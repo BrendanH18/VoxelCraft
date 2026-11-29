@@ -123,8 +123,8 @@ impl Kind {
             Self::EndRod => 2,
             // The enchanting glyphs' flight, tinted sea-blue.
             Self::Nautilus => 6,
-            // The soul flame's sprite stands in for Java's soul wisp.
-            Self::Soul => 14,
+            // R14: an original animated soul wisp.
+            Self::Soul => 18,
             Self::HappyVillager => 16,
             Self::Composter => 17,
         }

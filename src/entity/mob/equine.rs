@@ -73,7 +73,7 @@ pub fn fall_damage(fall: f64, safe: f64, multiplier: f64) -> f32 {
 
 /// `Entity.getBlockSpeedFactor` at a block position: the block's own
 /// factor, or the one below when the block has none.
-fn block_speed_factor<W: BlockSource + ?Sized>(world: &W, pos: DVec3) -> f32 {
+pub(super) fn block_speed_factor<W: BlockSource + ?Sized>(world: &W, pos: DVec3) -> f32 {
     let at = world.block(pos.floor().as_ivec3());
     let own = crate::player::travel::speed_factor(at);
     if own == 1.0 && at.is_none_or(|b| !b.holds_water()) {

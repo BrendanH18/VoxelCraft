@@ -171,6 +171,10 @@ impl ThrownPotion {
                     self.owner.is_none(),
                     self.owner.map(super::trident::Owner::Player),
                 ));
+                // R14: `onHitBlock`'s `douseFire` for water, in front of the face hit.
+                if self.potion.is_water() {
+                    events.push(EntityEvent::SplashWater { cell, face: entry_face(self.pos, next, cell) });
+                }
                 self.pos = next;
                 self.shatter(ctx, mobs, boss, rng, events);
                 return false;
@@ -213,13 +217,108 @@ impl ThrownPotion {
         events: &mut Vec<EntityEvent>,
     ) {
         events.push(EntityEvent::PotionSplashed { pos: self.pos, colour: self.potion.colour() });
+        // R14: `AbstractThrownPotion.onHit`: `affectEntitiesAround` for
+        // every potion (only water does anything), then `onHitAsPotion`
+        // only when it has effects: a lingering water, awkward, mundane or
+        // thick potion leaves no cloud.
+        let by = self.owner.map(super::trident::Owner::Player).or(self.thrower.map(super::trident::Owner::Mob));
+        if self.potion.is_water() {
+            let cause = crate::simulation::damage::Cause::potion_magic(by, false);
+            splash_water(self.pos, self.owner, cause, ctx, mobs, rng, events);
+        }
+        if !self.potion.has_effects() {
+            return;
+        }
         if self.lingering {
             events.push(EntityEvent::LingeringCloud { pos: self.pos, potion: self.potion, owner: self.owner });
         } else {
-            let by = self.owner.map(super::trident::Owner::Player).or(self.thrower.map(super::trident::Owner::Mob));
             let cause = crate::simulation::damage::Cause::potion_magic(by, false);
             splash_by(self.potion, self.owner, cause, self.pos, self.age, ctx, mobs, rng, events);
             splash_dragons(self.potion, self.owner, self.pos, self.age, boss, events);
+        }
+    }
+}
+
+/// R14: the face of `cell` a move from `from` to `to` entered through
+/// (the `BlockHitResult` direction): the axis whose boundary it crossed
+/// last. A move that starts inside the cell reads as a hit from above.
+fn entry_face(from: DVec3, to: DVec3, cell: glam::IVec3) -> glam::IVec3 {
+    let d = to - from;
+    let mut best: Option<(f64, usize)> = None;
+    for a in 0..3 {
+        if d[a] == 0.0 {
+            continue;
+        }
+        let boundary = if d[a] > 0.0 { f64::from(cell[a]) } else { f64::from(cell[a] + 1) };
+        let t = (boundary - from[a]) / d[a];
+        if (0.0..=1.0).contains(&t) && best.is_none_or(|(bt, _)| t > bt) {
+            best = Some((t, a));
+        }
+    }
+    let Some((_, axis)) = best else { return glam::IVec3::Y };
+    let mut face = glam::IVec3::ZERO;
+    face[axis] = if d[axis] > 0.0 { -1 } else { 1 };
+    face
+}
+
+/// R14: `AbstractThrownPotion.affectEntitiesAround` for a water bottle,
+/// splash or lingering. Every living entity whose box meets the potion's
+/// 0.25-wide box grown by 4 × 2 × 4, and whose position is within 4 blocks
+/// of the potion's (`distanceToSqr < 16`): the water-sensitive (endermen,
+/// blazes, striders and snow golems) take 1 of `indirectMagic(potion,
+/// owner)`, and the burning are put out. Every axolotl in the box gets
+/// 1800 ticks of air back (`rehydrate`).
+#[allow(clippy::too_many_arguments)]
+fn splash_water(
+    pos: DVec3,
+    owner: Option<PlayerId>,
+    cause: crate::simulation::damage::Cause,
+    ctx: &Ctx,
+    mobs: &mut [Mob],
+    rng: &mut Rng,
+    events: &mut Vec<EntityEvent>,
+) {
+    let lo = pos - DVec3::new(0.125 + REACH, REACH_Y, 0.125 + REACH);
+    let hi = pos + DVec3::new(0.125 + REACH, 0.25 + REACH_Y, 0.125 + REACH);
+    let meets = |min: DVec3, max: DVec3| max.cmpgt(lo).all() && min.cmplt(hi).all();
+    for t in ctx.players.iter().filter(|t| t.alive) {
+        let (min, max) = t.shape.aabb(t.pos);
+        if meets(min, max) && t.pos.distance_squared(pos) < REACH * REACH {
+            events.push(EntityEvent::PlayerDoused { player: t.id });
+        }
+    }
+    for mob in mobs.iter_mut().filter(|m| m.alive()) {
+        let (min, max) = mob.aabb();
+        if !meets(min, max) {
+            continue;
+        }
+        if mob.kind == MobKind::Axolotl
+            && let Some(a) = mob.aquatic.as_mut()
+        {
+            a.rehydrate();
+        }
+        if mob.pos.distance_squared(pos) >= REACH * REACH {
+            continue;
+        }
+        if mob.kind.hurt_by_water() || mob.kind == MobKind::SnowGolem {
+            if owner.is_some() {
+                mob.player_hit();
+            }
+            // `EnderMan.hurtServer`: a potion's hit goes through
+            // `hurtWithCleanWater`, then it tries to teleport away.
+            if mob.kind == MobKind::Enderman && mob.riding.is_none() {
+                mob.teleport_pending = true;
+            }
+            let (kind, burning, at) = (mob.kind, mob.burning, mob.pos);
+            mob.hit_cause = Some(cause);
+            let killed = mob.damage_bypassing_wolf_armor(1.0, None, rng);
+            mob.hit_cause = None;
+            if owner.is_some() {
+                events.push(EntityEvent::MobShot { kind, pos: at, killed, burning, player_kill: true, owner });
+            }
+        }
+        if mob.alive() {
+            mob.extinguish();
         }
     }
 }
@@ -379,6 +478,13 @@ pub(super) fn splash_by(
             let amount = instant_amount(base, amplifier, scale);
             if harms {
                 if owner.is_some() && mob.allay.as_ref().is_some_and(|s| s.player == owner) {
+                    continue;
+                }
+                // R14: `EnderMan.hurtServer`: a thrown potion's harm goes
+                // through `hurtWithCleanWater`, which refuses all but water,
+                // and it tries to teleport away (unless riding).
+                if mob.kind == MobKind::Enderman {
+                    mob.teleport_pending |= mob.riding.is_none();
                     continue;
                 }
                 let amount = if mob.kind == MobKind::Witch { amount * 0.15 } else { amount };
@@ -574,5 +680,124 @@ mod tests {
         }
         assert!(has(&mobs[1], Effect::Speed) && has(&mobs[1], Effect::Strength));
         assert!(!has(&mobs[1], Effect::Poison) && !has(&mobs[1], Effect::Regeneration));
+    }
+
+    /// R14 (PRO-02): `AbstractThrownPotion.onHitBlock`: a water bottle
+    /// that lands on the floor names the cell it hit and the top face, for
+    /// the world's `douseFire`; other potions don't.
+    #[test]
+    fn a_water_bottle_landing_douses_in_front_of_the_face_it_hit() {
+        let world = Grid::flat(10);
+        let throw = |potion| {
+            let mut p = ThrownPotion::new(potion, Some(PlayerId::HOST), DVec3::new(3.3, 12.0, 0.5), DVec3::new(1.0, -6.0, 0.0));
+            let mut events = Vec::new();
+            let c = ctx(vec![]);
+            while p.update(0.05, &world, &c, &mut [], &Default::default(), &mut Rng::new(1), &mut events) {}
+            events
+        };
+        let events = throw(Potion::WATER);
+        let water = events.iter().find_map(|e| match *e {
+            EntityEvent::SplashWater { cell, face } => Some((cell, face)),
+            _ => None,
+        });
+        let (cell, face) = water.expect("a water bottle douses");
+        assert_eq!((cell.y, face), (9, glam::IVec3::Y), "the floor's top face");
+        assert!(!throw(Potion::AWKWARD).iter().any(|e| matches!(e, EntityEvent::SplashWater { .. })));
+        // A move into a wall's side reads its side face.
+        let wall = glam::IVec3::new(5, 10, 0);
+        assert_eq!(entry_face(DVec3::new(4.9, 10.5, 0.5), DVec3::new(5.1, 10.4, 0.5), wall), glam::IVec3::NEG_X);
+        assert_eq!(entry_face(DVec3::new(5.5, 11.1, 0.5), DVec3::new(5.6, 10.9, 0.5), wall), glam::IVec3::Y);
+    }
+
+    /// R14 (PRO-02): `affectEntitiesAround` for water: water-sensitive mobs
+    /// (endermen, blazes, striders, snow golems) take 1 within 4 blocks,
+    /// burning mobs and players are put out, axolotls in the box get air
+    /// back; nothing else is harmed and no other potion does it.
+    #[test]
+    fn a_water_splash_hurts_the_water_sensitive_and_puts_out_fires() {
+        let at = DVec3::new(0.0, 10.0, 0.0);
+        let c = ctx(vec![
+            Target::new(PlayerId::HOST, at + DVec3::X, true),
+            Target::new(PlayerId(2), at + DVec3::X * 6.0, true),
+        ]);
+        let mut mobs = vec![
+            Mob::new(MobKind::Enderman, at + DVec3::new(2.0, 0.0, 0.0), 0.0),
+            Mob::new(MobKind::Blaze, at + DVec3::new(0.0, 0.0, 2.0), 0.0),
+            Mob::new(MobKind::Strider, at + DVec3::new(-2.0, 0.0, 0.0), 0.0),
+            Mob::new(MobKind::SnowGolem, at + DVec3::new(0.0, 0.0, -2.0), 0.0),
+            Mob::new(MobKind::Zombie, at + DVec3::new(1.0, 0.0, 1.0), 0.0),
+            Mob::new(MobKind::Enderman, at + DVec3::new(4.2, 0.0, 0.0), 0.0),
+            Mob::new(MobKind::Axolotl, at + DVec3::new(4.2, 0.0, 0.0), 0.0),
+        ];
+        mobs[4].ignite(8.0);
+        mobs[6].aquatic.as_mut().unwrap().set_dry(250.0);
+        let mut potion = ThrownPotion::new(Potion::WATER, Some(PlayerId::HOST), at, DVec3::ZERO);
+        let mut events = Vec::new();
+        potion.shatter(&c, &mut mobs, &Default::default(), &mut Rng::new(1), &mut events);
+        for i in 0..4 {
+            assert_eq!(mobs[i].health, mobs[i].kind.max_health() - 1.0, "{:?} takes 1", mobs[i].kind);
+        }
+        assert!(mobs[0].teleport_pending, "the enderman tries to teleport away");
+        assert_eq!(mobs[4].health, MobKind::Zombie.max_health(), "a zombie isn't hurt");
+        assert!(!mobs[4].burning, "but its fire is out");
+        assert_eq!(mobs[5].health, MobKind::Enderman.max_health(), "4.2 blocks away is out of reach");
+        assert_eq!(mobs[6].aquatic.as_ref().unwrap().dry(), 160.0, "the axolotl in the box gets 1800 ticks of air");
+        assert!(events.contains(&EntityEvent::PlayerDoused { player: PlayerId::HOST }));
+        assert!(!events.contains(&EntityEvent::PlayerDoused { player: PlayerId(2) }));
+        assert!(
+            !events.iter().any(|e| matches!(e, EntityEvent::LingeringCloud { .. })),
+            "water has no effects to splash"
+        );
+
+        // Awkward potions do nothing of this.
+        let mut mobs = vec![Mob::new(MobKind::Blaze, at + DVec3::X, 0.0)];
+        let mut events = Vec::new();
+        ThrownPotion::new(Potion::AWKWARD, None, at, DVec3::ZERO).shatter(
+            &c,
+            &mut mobs,
+            &Default::default(),
+            &mut Rng::new(1),
+            &mut events,
+        );
+        assert_eq!(mobs[0].health, MobKind::Blaze.max_health());
+        assert!(!events.iter().any(|e| matches!(e, EntityEvent::PlayerDoused { .. })));
+    }
+
+    /// R14 (PRO-02): `ThrownLingeringPotion.onHitAsPotion` runs only for a
+    /// potion with effects: lingering water and the effectless bases leave
+    /// no cloud.
+    #[test]
+    fn only_lingering_potions_with_effects_leave_a_cloud() {
+        let at = DVec3::new(0.0, 10.0, 0.0);
+        let c = ctx(vec![]);
+        for (potion, cloud) in [
+            (Potion::WATER, false),
+            (Potion::AWKWARD, false),
+            (Potion::from_id("mundane").unwrap(), false),
+            (Potion::from_id("thick").unwrap(), false),
+            (Potion::from_id("regeneration").unwrap(), true),
+        ] {
+            let mut p = ThrownPotion::new(potion, None, at, DVec3::ZERO);
+            p.lingering = true;
+            let mut events = Vec::new();
+            p.shatter(&c, &mut [], &Default::default(), &mut Rng::new(1), &mut events);
+            assert_eq!(events.iter().any(|e| matches!(e, EntityEvent::LingeringCloud { .. })), cloud, "{potion:?}");
+            assert!(events.iter().any(|e| matches!(e, EntityEvent::PotionSplashed { .. })), "it still breaks");
+        }
+    }
+
+    /// R14 (PRO-02): `EnderMan.hurtServer`: a thrown harming potion's hit
+    /// goes through `hurtWithCleanWater`, which refuses it, and the
+    /// enderman tries to teleport away; healing still heals it.
+    #[test]
+    fn endermen_shrug_off_thrown_harming_and_teleport() {
+        let at = DVec3::new(0.0, 10.0, 0.0);
+        let c = ctx(vec![]);
+        let mut mobs = [Mob::new(MobKind::Enderman, at + DVec3::X, 0.0), Mob::new(MobKind::Creeper, at - DVec3::X, 0.0)];
+        let harming = Potion::from_id("harming").unwrap();
+        splash(harming, Some(PlayerId::HOST), at, 0.0, &c, &mut mobs, &mut Rng::new(1), &mut Vec::new());
+        assert_eq!(mobs[0].health, MobKind::Enderman.max_health());
+        assert!(mobs[0].teleport_pending);
+        assert!(mobs[1].health < MobKind::Creeper.max_health(), "others take it");
     }
 }

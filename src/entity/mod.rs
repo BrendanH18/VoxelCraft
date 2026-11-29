@@ -94,6 +94,7 @@ pub mod shulker;
 pub mod silverfish;
 mod slime;
 pub mod sniffer;
+mod soul_speed;
 pub mod spawn_egg;
 mod spawn_lists;
 mod spawn_rules;
@@ -351,6 +352,20 @@ pub enum EntityEvent {
     PotionSplashed {
         pos: DVec3,
         colour: [u8; 3],
+    },
+    /// R14: a splash or lingering water bottle hit the solid `cell` on its
+    /// `face` (`AbstractThrownPotion.onHitBlock`): the world puts out fire,
+    /// lit candles and lit campfires in front of that face
+    /// ([`crate::world::World::splash_water_on_block`]).
+    SplashWater {
+        cell: IVec3,
+        face: IVec3,
+    },
+    /// R14: a splash or lingering water bottle broke within reach of this
+    /// burning player (`AbstractThrownPotion.affectEntitiesAround`'s
+    /// `extinguishFire`).
+    PlayerDoused {
+        player: PlayerId,
     },
     /// Magic damage (positive) or healing (negative) a splash potion dealt
     /// to this player, after distance falloff.
