@@ -2002,22 +2002,6 @@ impl Mob {
 
     /// Takes a hit. `knockback` replaces the horizontal velocity (its y is
     /// the upward pop). Returns `true` if this killed the mob.
-    /// The mob's `maxUpStep` (`step_height`): camels 1.5; copper golems,
-    /// ravagers, horses and controlled mounts 1; others 0.6.
-    pub fn step_height(&self) -> f64 {
-        if super::mounts::camel_like(self.kind) {
-            1.5
-        } else if self.kind == MobKind::CopperGolem
-            || self.kind == MobKind::Ravager
-            || super::mounts::equine(self.kind)
-            || self.mount.as_ref().is_some_and(|s| s.controlled())
-        {
-            1.
-        } else {
-            crate::player::STEP_HEIGHT
-        }
-    }
-
     pub fn damage(&mut self, amount: f32, knockback: Option<DVec3>, rng: &mut Rng) -> bool {
         self.damage_typed(amount, knockback, false, rng)
     }
@@ -4358,7 +4342,17 @@ impl Mob {
         };
         let from_y = self.pos.y;
         let falling = self.vel.y;
-        let step_height = self.step_height();
+        let step_height = if super::mounts::camel_like(self.kind) {
+            1.5
+        } else if self.kind == MobKind::CopperGolem
+            || self.kind == MobKind::Ravager
+            || super::mounts::equine(self.kind)
+            || self.mount.as_ref().is_some_and(|s| s.controlled())
+        {
+            1.
+        } else {
+            crate::player::STEP_HEIGHT
+        };
         let hit = if self.on_ground {
             {
                 let context = Some(self.collision_context());
