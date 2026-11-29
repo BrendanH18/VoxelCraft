@@ -129,8 +129,7 @@ pub fn spear_arm(head_x: f32, head_y: f32, low: bool, time: f32, k: crate::weapo
         let fast = mth(time * 30.0 * deg) * intensity;
         y += -fast * deg * intensity;
         z += -slow * deg * intensity * 0.5;
-        x += deg
-            * (-40.0 * start + 30.0 * middle - 20.0 * end + 20.0 * lower + 10.0 * back + 0.6 * slow * intensity);
+        x += deg * (-40.0 * start + 30.0 * middle - 20.0 * end + 20.0 * lower + 10.0 * back + 0.6 * slow * intensity);
     }
     [x, y, z]
 }
@@ -158,7 +157,11 @@ fn in_out_elastic(x: f32) -> f32 {
     let pi = f64::from(PI);
     let x = f64::from(x);
     let sin = ((20.0 * x - 11.125) * pi * 4.0 / 9.0).sin();
-    if x < 0.5 { (-(2f64.powf(20.0 * x - 10.0) * sin) / 2.0) as f32 } else { (2f64.powf(-20.0 * x + 10.0) * sin / 2.0 + 1.0) as f32 }
+    if x < 0.5 {
+        (-(2f64.powf(20.0 * x - 10.0) * sin) / 2.0) as f32
+    } else {
+        (2f64.powf(-20.0 * x + 10.0) * sin / 2.0 + 1.0) as f32
+    }
 }
 
 /// Render inputs belong to the view/player, never to a global camera.

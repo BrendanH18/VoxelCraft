@@ -699,7 +699,9 @@ mod tests {
     fn every_scene_name_is_accepted_and_others_are_not() {
         let bad = Options { scene: "nowhere".into(), ..Default::default() };
         assert!(run(&bad).is_err());
-        assert_eq!(SCENES.len(), 7);
+        // v1.0 round 2 R1: `hotspot`, the soak's slow stretch of seed 12345.
+        assert_eq!(SCENES.len(), 8);
+        assert_eq!(SCENES[7], "hotspot");
     }
 
     #[test]
