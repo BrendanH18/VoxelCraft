@@ -1411,6 +1411,7 @@ impl Game {
                 // v0.16 Track B: shulker box contents, fireworks, epic elytra.
                 None if stack.item.is_epic()
                     || voxelcraft::content::shulker_box::is_shulker_box(stack.item)
+                    || !voxelcraft::world::utilities::pots::tooltip_lines(&stack).is_empty()
                     || matches!(
                         stack.item,
                         voxelcraft::content::fireworks::FIREWORK_ROCKET | voxelcraft::content::fireworks::FIREWORK_STAR
@@ -1714,7 +1715,8 @@ impl Game {
     /// v0.16 Track B: a shulker box's contents
     /// (`ItemContainerContents.addToTooltip`, the "more" line italic in
     /// Java), a firework's flight and stars in grey (`Fireworks` and
-    /// `FireworkExplosion.addToTooltip`), then enchantments; epic items
+    /// `FireworkExplosion.addToTooltip`), a decorated pot's sides in grey
+    /// (`PotDecorations.addToTooltip`), then enchantments; epic items
     /// (the elytra) are named in light purple.
     fn flight_tooltip(&self, ui: &mut Ui, stack: Stack) {
         let title = capitalize(stack.display_name());
@@ -1729,6 +1731,10 @@ impl Game {
         let mut lines: Vec<(String, Color)> =
             voxelcraft::content::shulker_box::tooltip_lines(&stack).into_iter().map(|l| (l, WHITE)).collect();
         lines.extend(voxelcraft::content::fireworks::tooltip_lines(&stack).into_iter().map(|l| (l, grey)));
+        // v1.0 second gap round R5: a decorated pot's sides.
+        lines.extend(
+            voxelcraft::world::utilities::pots::tooltip_lines(&stack).into_iter().map(|l| (capitalize(&l), grey)),
+        );
         for (line, curse) in stack.enchants.lines() {
             lines.push((line, if curse { [1.0, 0.33, 0.33, 1.0] } else { grey }));
         }

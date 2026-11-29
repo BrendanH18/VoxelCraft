@@ -125,6 +125,7 @@ pub fn tick_world_rules_marked(
     world.simulation_player(player);
     world.clear_removed_banners();
     world.clear_removed_shulker_boxes();
+    world.clear_removed_pots();
     world.tick_shulker_boxes();
     world.tick_lids();
     world.tick_bells();
@@ -176,6 +177,7 @@ pub fn tick_unattended_world_rules(world: &mut World, fire_tick: bool, random_ti
     let nowhere = DVec3::ZERO;
     world.clear_removed_banners();
     world.clear_removed_shulker_boxes();
+    world.clear_removed_pots();
     if entities {
         world.tick_shulker_boxes();
         world.tick_lids();

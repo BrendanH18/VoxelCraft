@@ -42,9 +42,9 @@ mod tests {
 
     #[test]
     fn two_worn_tools_combine_with_a_five_percent_bonus_and_only_their_curses() {
-        let mut a = Stack::new(Item::DIAMOND_PICKAXE, 1);
+        let mut a = Stack::new(Item::tool(crate::item::ToolKind::Pickaxe, crate::item::Tier::Diamond), 1);
         let mut b = a;
-        let max = Item::DIAMOND_PICKAXE.durability().unwrap();
+        let max = Item::tool(crate::item::ToolKind::Pickaxe, crate::item::Tier::Diamond).durability().unwrap();
         assert_eq!(max, 1561);
         a.damage = 1000;
         b.damage = 1200;
@@ -66,7 +66,9 @@ mod tests {
         // Unworn ones combine too (Java needs only the components).
         assert!(result(&[Stack::new(Item::SHEARS, 1), Stack::new(Item::SHEARS, 1)]).is_some());
         // Different items, three stacks, stacked or undamageable items don't.
-        assert!(result(&[a, Stack::new(Item::IRON_PICKAXE, 1)]).is_none());
+        assert!(
+            result(&[a, Stack::new(Item::tool(crate::item::ToolKind::Pickaxe, crate::item::Tier::Iron), 1)]).is_none()
+        );
         assert!(result(&[a, b, b]).is_none());
         assert!(result(&[Stack::new(Item::STICK, 1), Stack::new(Item::STICK, 1)]).is_none());
         assert!(result(&[Stack::new(Item::BUCKET, 1), Stack::new(Item::BUCKET, 1)]).is_none());

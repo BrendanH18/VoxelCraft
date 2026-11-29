@@ -8,6 +8,7 @@
 
 mod dyed;
 mod passive;
+pub mod pot;
 pub mod repair;
 mod utilities;
 mod wolf_armor;
@@ -123,6 +124,11 @@ impl Grid {
         if let Some(result) = crate::content::banner_patterns::grid_special(&occupied)
             .or_else(|| crate::content::books::clone_result(&occupied))
         {
+            return Some(result);
+        }
+        // v1.0 second gap round R5: `DecoratedPotRecipe`, listed before the
+        // four-brick `decorated_pot_simple` in Java's registry.
+        if let Some(result) = pot::result(self.size, &self.cells) {
             return Some(result);
         }
         let (w, h, items) = self.trimmed()?;
