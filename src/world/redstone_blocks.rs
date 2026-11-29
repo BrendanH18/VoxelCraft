@@ -1,5 +1,6 @@
-//! Append-only redstone state registry. Connections and repeater locks are
-//! derived from neighbours, avoiding redundant saved state and texture layers.
+//! Append-only redstone state registry. Wire connections are derived from
+//! neighbours, avoiding redundant saved state and texture layers; repeater
+//! locks are stored (v1.0 second gap round R15, [`LOCKED_FIRST`]).
 use super::block::{Block, Facing, RenderKind, tex};
 
 pub const WIRE: Block = Block(1100);
@@ -129,7 +130,38 @@ pub fn hopper_direction(facing: u8) -> glam::IVec3 {
     if facing == 4 { glam::IVec3::NEG_Y } else { direction(facing) }
 }
 
+/// v1.0 second gap round R15 (AUT-01a): Java's `locked=true` repeaters,
+/// stored as `RepeaterBlock.updateShape` and `getStateForPlacement` keep
+/// them, in the unlocked states' layout (`1162 + on * 16 + (delay - 1) * 4
+/// + facing`) from 14270 (the track's reserved 14270–14301). Every rule but
+/// the lock reads them as their unlocked twin.
+pub const LOCKED_FIRST: u16 = 14270;
+pub const LOCKED_LAST: u16 = LOCKED_FIRST + 31;
+
+/// The unlocked repeater state a locked one stands for.
+pub const fn locked_twin(id: u16) -> Option<u16> {
+    if id >= LOCKED_FIRST && id <= LOCKED_LAST { Some(id - LOCKED_FIRST + REPEATER.0) } else { None }
+}
+
+/// Whether `b` is a locked repeater.
+pub const fn is_locked(b: Block) -> bool {
+    locked_twin(b.0).is_some()
+}
+
+/// Repeater `b` with its `locked` property set; any other block unchanged.
+pub const fn with_lock(b: Block, locked: bool) -> Block {
+    let id = match locked_twin(b.0) {
+        Some(id) => id,
+        None if b.0 >= REPEATER.0 && b.0 < REPEATER.0 + 32 => b.0,
+        None => return b,
+    };
+    Block(if locked { id - REPEATER.0 + LOCKED_FIRST } else { id })
+}
+
 pub const fn component(b: Block) -> Option<Component> {
+    if let Some(id) = locked_twin(b.0) {
+        return component(Block(id));
+    }
     // A wet trapdoor is the trapdoor (BLD-04f waterlog partner).
     let b = Block(super::waterlog::canonical(b.0));
     // Crimson and warped trapdoors, buttons and plates act as their oak twins.

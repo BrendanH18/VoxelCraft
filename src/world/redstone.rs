@@ -453,6 +453,16 @@ impl World {
             .unwrap_or(0)
     }
 
+    /// v1.0 second gap round R15: `RepeaterBlock.getStateForPlacement`: a
+    /// repeater placed at `p` takes `LOCKED` from its sides; any other
+    /// block is unchanged.
+    pub fn placed_repeater(&self, p: IVec3, b: Block) -> Block {
+        match r::component(b) {
+            Some(Component::Repeater { facing, .. }) => r::with_lock(b, self.diode_side(p, facing, true) > 0),
+            _ => b,
+        }
+    }
+
     pub fn repeater_locked(&self, p: IVec3) -> bool {
         matches!(self.get_block(p).and_then(r::component), Some(Component::Repeater { facing, .. }) if self.diode_side(p, facing, true) > 0)
     }
@@ -897,10 +907,12 @@ impl World {
             Some(Component::Repeater { facing, delay, on }) if !self.repeater_locked(p) => {
                 // `DiodeBlock.tick`.
                 let input = self.diode_input(p, facing) > 0;
+                // `setValue(POWERED, ..)` keeps the stored `LOCKED`.
+                let locked = r::is_locked(b);
                 if on && !input {
-                    self.set_block_flags(p, r::repeater(facing, delay, false), flags::UPDATE_CLIENTS);
+                    self.set_block_flags(p, r::with_lock(r::repeater(facing, delay, false), locked), flags::UPDATE_CLIENTS);
                 } else if !on {
-                    self.set_block_flags(p, r::repeater(facing, delay, true), flags::UPDATE_CLIENTS);
+                    self.set_block_flags(p, r::with_lock(r::repeater(facing, delay, true), locked), flags::UPDATE_CLIENTS);
                     if !input {
                         self.schedule_redstone(p, delay as u64 * 2, priority::VERY_HIGH);
                     }
@@ -1322,7 +1334,8 @@ impl World {
             Some(Component::Button { on: true, .. }) => return true,
             // `RepeaterBlock.useWithoutItem`: `setBlock(..., UPDATE_ALL)`.
             Some(Component::Repeater { facing, delay, on }) => {
-                return self.set_block_flags(p, r::repeater(facing, delay % 4 + 1, on), flags::UPDATE_ALL);
+                let next = r::with_lock(r::repeater(facing, delay % 4 + 1, on), r::is_locked(b));
+                return self.set_block_flags(p, next, flags::UPDATE_ALL);
             }
             // `ComparatorBlock.useWithoutItem`: `UPDATE_CLIENTS`, then `refreshOutputState`.
             Some(Component::Comparator { facing, subtract, on }) => {
@@ -1606,6 +1619,21 @@ impl World {
     /// the change came from their support and it no longer holds them.
     pub(super) fn redstone_shape_update(&mut self, p: IVec3, b: Block, toward: IVec3) {
         match r::component(b) {
+            // v1.0 second gap round R15: `RepeaterBlock.updateShape`: from
+            // any side off its own axis (up and down too) it stores
+            // `LOCKED` from `isLocked`, a `setBlock` (`updateOrDestroy`,
+            // `UPDATE_CLIENTS`) whose `onPlace` updates in front and whose
+            // shape updates observers see.
+            Some(Component::Repeater { facing, .. })
+                if toward != facing.offset()
+                    && toward != -facing.offset()
+                    && (toward != IVec3::NEG_Y || self.get_block(p - IVec3::Y).is_some_and(|below| b.can_stay_on(below))) =>
+            {
+                let next = r::with_lock(b, self.diode_side(p, facing, true) > 0);
+                if next != b {
+                    self.set_block_flags(p, next, flags::UPDATE_CLIENTS);
+                }
+            }
             Some(Component::Observer { facing, on: false }) if r::direction(facing) == toward => {
                 // `ObserverBlock.startSignal`.
                 if !self.redstone.pending.contains_key(&p) {
