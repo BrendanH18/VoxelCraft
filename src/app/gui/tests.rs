@@ -543,3 +543,58 @@ fn only_a_pause_screen_on_top_pauses() {
     stack.close_for_portal(&mut host);
     assert!(!stack.is_open());
 }
+
+/// R4: four lines that Enter walks through as the sign editor's do
+/// (`AbstractSignEditScreen.keyPressed`: `line + 1 & 3`), without
+/// activating anything.
+struct Lines([TextField; 4]);
+
+impl Screen<TestHost> for Lines {
+    type Id = usize;
+
+    fn title(&self, _: &TestHost) -> String {
+        "Lines".into()
+    }
+
+    fn widgets(&self, _: &TestHost, _: Size) -> Vec<Widget<usize>> {
+        (0..4).map(|i| Widget::field(i, [10.0, 10.0 + i as f32 * 20.0, 100.0, 18.0])).collect()
+    }
+
+    fn activate(&mut self, host: &mut TestHost, id: usize) -> Step<TestHost> {
+        host.log.push(format!("activate {id}"));
+        Step::Stay
+    }
+
+    fn field(&mut self, id: usize) -> Option<&mut TextField> {
+        self.0.get_mut(id)
+    }
+
+    fn field_ref(&self, id: usize) -> Option<&TextField> {
+        self.0.get(id)
+    }
+
+    fn initial_focus(&self) -> Option<usize> {
+        Some(0)
+    }
+
+    fn enter_focus(&self, id: usize) -> Option<usize> {
+        Some((id + 1) & 3)
+    }
+}
+
+#[test]
+fn enter_moves_to_the_next_line_where_a_screen_asks_for_it() {
+    let mut stack = Stack::with_clipboard(Box::new(Memory::default()));
+    let mut host = TestHost::default();
+    stack.open(Lines(std::array::from_fn(|_| TextField::new(15))));
+    stack.key(&mut host, &Key::typed("a"), SIZE);
+    assert_eq!(focused(&stack), Some(0), "the first line starts focused");
+    for expected in [1, 2, 3, 0] {
+        stack.key(&mut host, &key(KeyCode::Enter), SIZE);
+        assert_eq!(focused(&stack), Some(expected));
+    }
+    stack.key(&mut host, &Key::typed("b"), SIZE);
+    assert!(host.log.is_empty(), "Enter activates nothing: {:?}", host.log);
+    let entry = stack.entries.last_mut().unwrap();
+    assert_eq!(entry.screen.field_at(&host, SIZE, 0).unwrap().text(), "ab");
+}

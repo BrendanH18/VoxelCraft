@@ -1,9 +1,9 @@
 //! Java's sign edit screen (`AbstractSignEditScreen`, `SignEditScreen` and
 //! `HangingSignEditScreen`) on the menu toolkit: four lines on the sign's
 //! board, each as wide as the sign allows (90 font pixels, 60 on hanging
-//! signs), and Done. Up and Down move between lines; Done or Escape keeps
-//! the text, as Java's `onClose` sends it. Like every menu here it pauses
-//! an unshared world (Java's sign screen doesn't pause).
+//! signs), and Done. Up and Down move between lines, and so does Enter
+//! (from the last line back to the first); Done or Escape keeps the text, as
+//! Java's `onClose` sends it. It doesn't pause an unshared world.
 
 use glam::IVec3;
 
@@ -84,6 +84,15 @@ impl Screen<Game> for SignEdit {
     fn field_ref(&self, id: SignId) -> Option<&TextField> {
         match id {
             SignId::Line(i) => self.lines.get(i),
+            SignId::Done => None,
+        }
+    }
+
+    /// `AbstractSignEditScreen.keyPressed`: Enter moves to the next line,
+    /// from the last back to the first (`line + 1 & 3`).
+    fn enter_focus(&self, id: SignId) -> Option<SignId> {
+        match id {
+            SignId::Line(i) => Some(SignId::Line((i + 1) & 3)),
             SignId::Done => None,
         }
     }

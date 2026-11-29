@@ -1371,7 +1371,14 @@ impl Game {
         if blast.destroys_blocks {
             // TNT never sets fires, whoever lit it (its text may name a ghast).
             let fire = !cause.tnt && self.gamerules.explosion_fire(cause.text);
-            self.world.detonate(&cells, power, self.gamerules.bool("block_drops"), blast.drop_decay, fire);
+            let drops = self.gamerules.bool("block_drops");
+            // R4: beds and respawn anchors blow up with no source entity
+            // (`level.explode(null, ...)`), which snow's loot needs.
+            if cause.kind == voxelcraft::simulation::damage::Cause::BAD_RESPAWN_POINT.kind {
+                self.world.detonate_sourceless(&cells, power, drops, blast.drop_decay, fire);
+            } else {
+                self.world.detonate(&cells, power, drops, blast.drop_decay, fire);
+            }
         }
         // TNT caught in the blast goes off soon after, lit by whoever was
         // behind it (`TntBlock.wasExploded`: `explosion.getIndirectSourceEntity()`,

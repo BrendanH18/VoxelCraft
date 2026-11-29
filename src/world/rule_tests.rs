@@ -108,6 +108,26 @@ fn blasts_drop_snowballs_from_snow_layers() {
     assert_eq!(snowballs, 3, "three layers drop three snowballs");
 }
 
+/// R4 (BLD-03a): a bed's or respawn anchor's blast has no source entity
+/// (`level.explode(null, ...)`), so snow's `entity_properties` condition
+/// fails and the layers drop nothing; other blocks still drop.
+#[test]
+fn sourceless_blasts_drop_no_snowballs() {
+    let mut w = world();
+    w.set_tile_drops(true);
+    let snow = IVec3::new(0, FLOOR + 1, 0);
+    let dirt = IVec3::new(1, FLOOR + 1, 0);
+    w.edit(snow, super::overworld_blocks::snow_layer(3), false);
+    w.edit(dirt, Block::DIRT, false);
+    let center = DVec3::new(0.5, FLOOR as f64 + 1.5, 0.5);
+    let cells = w.exploded_cells(center, 5.0);
+    w.detonate_sourceless(&cells, 5.0, true, false, false);
+    assert_eq!((w.get_block(snow), w.get_block(dirt)), (Some(Block::AIR), Some(Block::AIR)));
+    assert!(w.drops.iter().all(|(_, s)| s.item != crate::item::Item::SNOWBALL), "{:?}", w.drops);
+    assert!(w.drops.iter().any(|(_, s)| s.item == crate::item::Item::from_block(Block::DIRT)));
+    assert!(!w.blast_without_entity, "the flag ends with the blast");
+}
+
 #[test]
 fn tnt_in_a_blast_chains_only_with_tnt_explodes() {
     for explodes in [true, false] {
