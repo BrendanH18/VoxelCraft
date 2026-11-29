@@ -6,7 +6,7 @@
 //! (eyes, bands, moss and flowers) in the palettes the adults had. No
 //! Mojang geometry file, texture or UV is used.
 
-use super::keyframes::{Anim, Pos, Rot, c, ch, l};
+use super::keyframes::{Anim, Pos, Rot, Scale, c, ch, l};
 use super::rig::{Bone, ROOT, Rig, bone, face, jbox, jboxg};
 use super::*;
 

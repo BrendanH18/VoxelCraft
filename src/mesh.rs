@@ -2286,6 +2286,25 @@ mod tests {
             ));
         }
         cases.push((crate::world::colour_blocks::candle::cake(0, true), glass, "j_candle_cakes", "lit=false".into()));
+        let name = |f: Facing| ["south", "north", "east", "west"][java_uv::facing_index(f)];
+        for id in [141, 146] {
+            let b = Block(id);
+            let Some(crate::world::block::Shaped::Gate { facing, open }) = b.shaped() else { panic!("{id} a gate") };
+            let label = format!("facing={},in_wall=false,open={open}", name(facing.opposite()));
+            cases.push((b, Block::AIR, "j_fence_gates", label));
+        }
+        for (mount, on) in [(0u8, false), (2, true), (5, false), (7, false), (10, true)] {
+            use crate::world::mount_states::{AttachFace, mount_attach};
+            let (face, facing) = mount_attach(mount);
+            let face = match face {
+                AttachFace::Floor => "floor",
+                AttachFace::Wall => "wall",
+                AttachFace::Ceiling => "ceiling",
+            };
+            let label = format!("face={face},facing={},powered={on}", name(facing));
+            cases.push((crate::world::redstone_blocks::button(mount, on, true), Block::AIR, "j_buttons", label.clone()));
+            cases.push((crate::world::redstone_blocks::lever(mount, on), Block::AIR, "j_levers", label));
+        }
         for (b, below, family, label) in cases {
             let mut blocks = vec![([5, 5, 5], b)];
             if below != Block::AIR {

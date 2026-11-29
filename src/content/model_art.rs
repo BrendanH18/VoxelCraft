@@ -49,7 +49,9 @@ pub const ATTACHED_STEM: u16 = TEX + 39;
 /// The piston's back and the face inside an extended piston.
 pub const PISTON_BOTTOM: u16 = TEX + 40;
 pub const PISTON_INNER: u16 = TEX + 41;
-pub const TEX_END: u16 = TEX + 42;
+/// The lever's handle (Java's `lever` texture's columns 7-8, rows 6-15).
+pub const LEVER: u16 = TEX + 42;
+pub const TEX_END: u16 = TEX + 43;
 const _: () = assert!(TEX_END <= 4224, "R6's reservation is 4096-4223");
 
 /// Java's stem tint by age (`StemBlock`'s colour: red `age * 32`, green
@@ -397,6 +399,15 @@ pub fn pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
                     0.95
                 },
             )
+        }
+        LEVER => {
+            // The handle down columns 7-8 from row 6, its end (rows 6-7)
+            // the top's lighter wood.
+            if (7..=8).contains(&x) && y >= 6 {
+                shade(oak, g * if y <= 7 { 1.1 } else if x == 7 { 0.95 } else { 0.8 })
+            } else {
+                CLEAR
+            }
         }
         OBSERVER_SIDE => {
             // Stone framed in darker stone with a groove down the middle.

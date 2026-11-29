@@ -592,6 +592,20 @@ def baked_families(jar, baked, fixture):
         ["bottom", "side", "top", "front"],
         "j_observers",
     )
+    # Fence gates (uvlock), row = facing * 4 + in_wall * 2 + open; buttons
+    # and levers, row = face (floor, wall, ceiling) * 8 + facing * 2 +
+    # powered.
+    simple(
+        "J_FENCE_GATES",
+        "oak_fence_gate",
+        [f"facing={f},in_wall={w},open={o}" for f in facings for w in ("false", "true") for o in ("false", "true")],
+        ["texture"],
+        "j_fence_gates",
+    )
+    faces3 = ("floor", "wall", "ceiling")
+    keys = [f"face={a},facing={f},powered={p}" for a in faces3 for f in facings for p in ("false", "true")]
+    simple("J_BUTTONS", "oak_button", keys, ["texture"], "j_buttons")
+    simple("J_LEVERS", "lever", keys, ["base", "lever"], "j_levers")
     # Cauldrons' bodies, baked for the inside's own texture (the contents
     # stay the game's box).
     simple("J_CAULDRONS", "cauldron", [""], ["side", "top", "bottom", "inside"], "j_cauldrons")

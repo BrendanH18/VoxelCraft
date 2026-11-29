@@ -206,6 +206,9 @@ pub(super) enum JKind {
     },
     /// The cauldron's body; its contents stay the game's last box.
     Cauldron,
+    /// One texture, the block's own (fence gates, buttons).
+    Plain,
+    Lever,
 }
 
 /// v1.0 second gap round R6: the cross-shaped blocks drawn from baked
@@ -241,7 +244,7 @@ fn six_way(facing: u8) -> usize {
 /// v1.0 second gap round R6: the baked faces of `b` (canonical), if the
 /// game draws any of its model from them. `neighbour` gives the
 /// (canonical) block beside it each way.
-pub(super) fn java_model(b: Block, _neighbour: impl Fn(Facing) -> Block) -> Option<JModel> {
+pub(super) fn java_model(b: Block, neighbour: impl Fn(Facing) -> Block) -> Option<JModel> {
     use crate::world::redstone_blocks::{Component, component};
     match component(b) {
         Some(Component::Repeater { facing, delay, on: true }) => {
@@ -266,6 +269,30 @@ pub(super) fn java_model(b: Block, _neighbour: impl Fn(Facing) -> Block) -> Opti
         return Some(JModel { faces: J_LANTERN_HANDLES[usize::from(hanging)], kind: JKind::LanternHandle });
     }
     let m = |faces: &'static [u16], kind| Some(JModel { faces, kind });
+    // Fence gates: Java's facing is the side the gate opens away from, the
+    // game's the side it opens toward; `in_wall` when walls stand on both
+    // of its sides (`FenceGateBlock.isWall`, either side here).
+    if let Some(Shaped::Gate { facing, open }) = b.shaped() {
+        let java = facing.opposite();
+        let wall = |f: Facing| matches!(neighbour(f).shaped(), Some(Shaped::Wall));
+        let in_wall = wall(java.clockwise()) || wall(java.counter_clockwise());
+        return m(J_FENCE_GATES[facing_index(java) * 4 + usize::from(in_wall) * 2 + usize::from(open)], JKind::Plain);
+    }
+    let attach = |mount: u8| {
+        use crate::world::mount_states::{AttachFace, mount_attach};
+        let (face, facing) = mount_attach(mount);
+        let f = match face {
+            AttachFace::Floor => 0,
+            AttachFace::Wall => 1,
+            AttachFace::Ceiling => 2,
+        };
+        f * 8 + facing_index(facing) * 2
+    };
+    match component(b) {
+        Some(Component::Button { mount, on, .. }) => return m(J_BUTTONS[attach(mount) + usize::from(on)], JKind::Plain),
+        Some(Component::Lever { mount, on }) => return m(J_LEVERS[attach(mount) + usize::from(on)], JKind::Lever),
+        _ => {}
+    }
     match component(b) {
         // The game's facing is the platform's (Java's).
         Some(Component::Piston { facing, sticky, extended }) => {
@@ -385,6 +412,7 @@ pub(super) fn java_item_model(b: Block) -> Option<JModel> {
         JKind::LightningRod { .. } => J_LIGHTNING_RODS[1],
         JKind::Piston { .. } if matches!(component(b), Some(Component::Piston { extended: false, .. })) => J_PISTONS[2],
         JKind::Observer { .. } => J_OBSERVERS[2],
+        JKind::Plain if matches!(b.shaped(), Some(Shaped::Gate { .. })) => J_FENCE_GATES[0],
         _ => return None,
     };
     Some(JModel { faces, ..jm })
@@ -411,6 +439,7 @@ impl JModel {
         !matches!(
             self.kind,
             JKind::Anvil
+                | JKind::Plain
                 | JKind::Cauldron
                 | JKind::Grindstone
                 | JKind::Lectern
@@ -448,7 +477,9 @@ impl JModel {
         let l: u16 = match self.kind {
             // The diode's glow planes: the lit torch's layer.
             JKind::Glow => return model_layer(b, tex, layer),
-            JKind::LanternHandle | JKind::Crop => return layer,
+            JKind::LanternHandle | JKind::Crop | JKind::Plain => return layer,
+            // `#base` (cobblestone), `#lever`.
+            JKind::Lever => [t::COBBLESTONE, a::LEVER][usize::from(tex.min(1))],
             // `#side`, `#top`, `#bottom`, `#inside` (Java's `cauldron_inner`).
             JKind::Cauldron => {
                 use crate::world::utilities::t as u;
