@@ -999,21 +999,22 @@ impl Entities {
                 // Peaceful still arrive once the difficulty goes up. The
                 // structure counts as populated only when all have spawned.
                 let mut complete = true;
-                for &(kind, p) in &b.residents {
+                let markers = resident_markers(&b.residents);
+                for (&(kind, p), &marker) in b.residents.iter().zip(&markers) {
                     if kind == MobKind::Cat
                         && let Some(old) = super::cat_spawner::legacy_hut_marker(&b, p)
                         && self.structures_populated.remove(&old)
                     {
                         self.structures_populated.insert(p);
                     }
-                    if self.structures_populated.contains(&p) {
+                    if self.structures_populated.contains(&marker) {
                         continue;
                     }
                     if difficulty == Difficulty::Peaceful && kind.is_hostile() {
                         complete = false;
                         continue;
                     }
-                    self.structures_populated.insert(p);
+                    self.structures_populated.insert(marker);
                     // R9: residents listed on one block (a generation 7
                     // mansion's group of allays) all spawn there at once.
                     let group = b.residents.iter().filter(|r| r.1 == p && r.0 == kind).count();
@@ -1037,14 +1038,37 @@ impl Entities {
                     }
                 }
                 if complete {
-                    for (_, p) in &b.residents {
-                        self.structures_populated.remove(p);
+                    for marker in &markers {
+                        self.structures_populated.remove(marker);
                     }
                     self.structures_populated.insert(b.bounds.min);
                 }
             }
         }
     }
+}
+
+/// Each resident's saved population marker: its cell, shared by every
+/// resident of its kind there (R9's groups spawn together), or, for a
+/// different kind sharing the cell (R8: a generation 7 swamp hut's witch
+/// and cat both stand at `SwampHutPiece`'s (2, 2, 5)), that cell moved
+/// 4096 blocks down per kind listed there before it, below any world, so
+/// the two are recorded apart (a Peaceful world spawns the cat and still
+/// owes the witch).
+fn resident_markers(residents: &[(MobKind, IVec3)]) -> Vec<IVec3> {
+    residents
+        .iter()
+        .map(|&(kind, p)| {
+            let mut kinds: Vec<MobKind> = Vec::new();
+            for &(k, q) in residents {
+                if q == p && !kinds.contains(&k) {
+                    kinds.push(k);
+                }
+            }
+            let before = kinds.iter().position(|&k| k == kind).unwrap_or(0);
+            p - IVec3::Y * 4096 * before as i32
+        })
+        .collect()
 }
 
 /// Whether every block cell a `kind` standing at `pos` would cover is loaded.
