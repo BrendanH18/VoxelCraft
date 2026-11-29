@@ -834,7 +834,7 @@ pub(super) fn draw_model(ui: &mut Ui, x: f32, y: f32, stack: Stack, dial: crate:
 /// [`draw_model`] `size` pixels across (16 in a slot), without the banner
 /// patterns.
 pub(super) fn draw_model_sized(ui: &mut Ui, x: f32, y: f32, size: f32, stack: Stack, dial: crate::item::Dial) {
-    let layer = stack.item.dial_layer(dial.for_stack(&stack)).or_else(|| stack.item.flat_layer());
+    let layer = stack.item.dial_layer(dial.for_stack(&stack)).or_else(|| crate::item::stack_flat_layer(&stack));
     let px = size / 16.0;
     // v1.0 gap track 6b: beds, banners, the shield and two plants in 3D.
     // v1.0 gap track 6c: 3D items in Java's GUI orientation, with the glint.

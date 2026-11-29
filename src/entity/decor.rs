@@ -558,6 +558,43 @@ impl Entities {
     pub fn hurt_decor(&mut self, eye: DVec3, dir: DVec3, reach: f64, creative: bool) -> Option<(DVec3, Effect)> {
         let (i, t) = self.decor_ray(eye, dir, reach)?;
         let at = eye + dir.normalize_or_zero() * t;
+        Some(self.hurt_decor_at(i, at, creative))
+    }
+
+    /// v1.0 second gap round R3: `Player.doSweepAttack` on armor stands
+    /// (living entities that aren't markers; VoxelCraft has no marker
+    /// stands): each stand whose box meets `target_box` grown by
+    /// (1, 0.25, 1), within three blocks of the attacker's feet `origin`,
+    /// takes the swept player hit as `ArmorStand.hurtServer` does: it
+    /// wobbles, or breaks on a second hit within five ticks or from a
+    /// creative player. Returns each stand's position and what the hit did.
+    pub fn sweep_stands(&mut self, target_box: (DVec3, DVec3), origin: DVec3, creative: bool) -> Vec<(DVec3, Effect)> {
+        use crate::knockback::{SWEEP_RANGE_SQR, in_sweep_box};
+        let mut swept: Vec<usize> = (0..self.decor.len())
+            .filter(|&i| {
+                let d = &self.decor[i];
+                d.kind == Kind::Stand
+                    && in_sweep_box(target_box, d.aabb())
+                    && d.pos.distance_squared(origin) < SWEEP_RANGE_SQR
+                    // The struck stand itself isn't swept (`nearby != entity`).
+                    && d.aabb() != target_box
+            })
+            .collect();
+        // Breaking removes stands, so the later ones go first.
+        swept.reverse();
+        swept
+            .into_iter()
+            .map(|i| {
+                let at = self.decor[i].pos;
+                let (at, effect) = self.hurt_decor_at(i, at, creative);
+                self.pending_sounds.push(super::EntityEvent::Sound { sound: super::MobSound::Decor(effect), pos: at });
+                (at, effect)
+            })
+            .collect()
+    }
+
+    /// [`Entities::hurt_decor`] on decoration `i`, struck at `at`.
+    fn hurt_decor_at(&mut self, i: usize, at: DVec3, creative: bool) -> (DVec3, Effect) {
         let now = self.decor_clock;
         let drops = !creative && self.entity_drops;
         let d = &mut self.decor[i];
@@ -569,16 +606,16 @@ impl Entities {
                 if let Some(s) = stack.filter(|_| drops) {
                     self.items.push(ItemEntity::new(s, spot, DVec3::ZERO, 0.5, &mut self.rng));
                 }
-                Some((at, Effect::ItemRemoved))
+                (at, Effect::ItemRemoved)
             }
             Kind::Stand if !creative && d.last_hit.is_none_or(|last| now.saturating_sub(last) > BREAK_WINDOW) => {
                 d.last_hit = Some(now);
                 d.wobble = WOBBLE_TICKS;
-                Some((at, Effect::Wobbled))
+                (at, Effect::Wobbled)
             }
             kind => {
                 self.break_decor(i, drops, drops);
-                Some((at, Effect::Broken(kind)))
+                (at, Effect::Broken(kind))
             }
         }
     }

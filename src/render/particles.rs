@@ -12,7 +12,7 @@ use crate::world::{
     block::{Block, tex},
 };
 
-const SPRITES: usize = 18;
+const SPRITES: usize = 19;
 const FRAMES: usize = 8;
 
 #[repr(C)]
@@ -267,6 +267,17 @@ fn sprites() -> Vec<u8> {
                         // glint, and a composter's crumb of compost.
                         16 => (dx.abs() < 1.0 && dy.abs() < 5.0) || (dy.abs() < 1.0 && dx.abs() < 5.0) || r < 2.0,
                         17 => r < 2.6 && noise > 1.0,
+                        // v1.0 second gap round R3: the sweep's crescent, an
+                        // arc over the upper half that a blade draws left to
+                        // right through the frames, thinning as it goes.
+                        18 => {
+                            let along = (dy.atan2(dx) + std::f32::consts::PI) / std::f32::consts::PI;
+                            let head = 0.35 + frame as f32 * 0.12;
+                            let tail = frame as f32 * 0.11;
+                            dy < 1.0
+                                && (5.0..7.6 - frame as f32 * 0.2).contains(&r)
+                                && (tail..=head.min(1.0)).contains(&along)
+                        }
                         _ => dx.abs() < 2.5 && dy.abs() < 4.0,
                     };
                     if !on {

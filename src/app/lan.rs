@@ -1354,6 +1354,9 @@ impl Game {
                             let _ = peer.connection.send(Packet::Chat(text));
                         }
                         Request::StopSprint => self.stop_sprint(&name),
+                        Request::Sweep { target_box, strength, held } => {
+                            self.sweep_lan_players(&PlayerRef::Agent(name.clone()), target_box, strength, held);
+                        }
                         Request::Open(Used::OpenMerchant(id)) => {
                             self.peer_open(peer, Container::Trading(id));
                         }
@@ -2741,6 +2744,54 @@ impl Game {
         Some((s.player.pos, crate::entity::Target::thorns_of(&s.inventory.armor), landed))
     }
 
+    /// v1.0 second gap round R3: the players a sweep round a mob or vehicle
+    /// reaches (`doSweepAttack` takes every `LivingEntity` round the struck
+    /// box): with PvP on, every other living player whose box meets
+    /// `target_box` grown by (1, 0.25, 1) within three blocks of the
+    /// attacker takes the swept hit with its two pushes, as in
+    /// [`Game::attack_lan_player`].
+    pub(super) fn sweep_lan_players(
+        &mut self,
+        attacker: &PlayerRef,
+        target_box: (DVec3, DVec3),
+        strength: f32,
+        held: Option<crate::inventory::Stack>,
+    ) {
+        if self.lan.host.is_none() || !self.lan.pvp {
+            return;
+        }
+        let Some(me) = self.player(attacker) else { return };
+        let (attacker_pos, yaw, attacker_id) = (me.player.pos, knockback::java_yaw_degrees(me.player.yaw), me.id);
+        let base = (crate::mining::attack_damage(held.map(|s| s.item)) + me.vitals.effects.attack_bonus()).max(0.0)
+            * (0.2 + strength * strength * 0.8);
+        let enchants = held.map_or(Default::default(), |s| s.active_enchants());
+        let bonus = crate::enchant::damage_bonus(enchants, crate::enchant::Creature::Other);
+        let level = u32::from(enchants.level(crate::enchant::Enchantment::SweepingEdge));
+        let swept = knockback::sweep_damage(base, level, bonus, strength);
+        let near_host = (!self.session.vitals.is_dead()).then_some((PlayerRef::Host, &self.session));
+        let near: Vec<PlayerRef> = near_host
+            .into_iter()
+            .chain(
+                self.agents
+                    .players
+                    .iter()
+                    .filter(|(_, b)| b.active && !b.agent.session.vitals.is_dead())
+                    .map(|(n, b)| (PlayerRef::Agent(n.clone()), &b.agent.session)),
+            )
+            .filter(|(who, s)| {
+                let p = &s.player;
+                who != attacker
+                    && knockback::in_sweep_box(target_box, p.collision_shape().aabb(p.pos))
+                    && p.pos.distance_squared(attacker_pos) < knockback::SWEEP_RANGE_SQR
+            })
+            .map(|(who, _)| who)
+            .collect();
+        for other in near {
+            let push = (attacker_pos, yaw, knockback::SWEEP_STRENGTH as f32);
+            self.hurt_player_ref(&other, swept, push, 0.0, attacker_id);
+        }
+    }
+
     /// Java's player melee against another player: the attack-strength charge
     /// scales damage; strong hits allow criticals while falling, sprint
     /// knockback and sword sweeps. Enchantment bonuses, Knockback, Fire Aspect
@@ -2837,21 +2888,42 @@ impl Game {
                 let push = (attacker_pos, yaw, knockback::SWEEP_STRENGTH as f32);
                 self.hurt_player_ref(&other, swept, push, 0.0, attacker_id);
             }
-            let mut burst = crate::particles::Burst::new(crate::particles::Kind::Poof, at + DVec3::Y, 3);
-            burst.spread = DVec3::splat(0.5);
-            self.mobs.entities.particles.push(crate::particles::Request::Burst(burst));
+            // v1.0 second gap round R3: `doSweepAttack` takes every living
+            // entity round the struck player, mobs and armor stands too.
+            if let Some(target_box) = target_box {
+                let sweep = crate::entity::PlayerSweep {
+                    held,
+                    base,
+                    strength,
+                    origin: attacker_pos,
+                    yaw,
+                    owner: attacker_id,
+                };
+                self.mobs.entities.player_sweep(target_box, None, sweep);
+                let creative = self.player(attacker).is_some_and(|s| s.mode.is_creative());
+                self.mobs.entities.sweep_stands(target_box, attacker_pos, creative);
+            }
+            // `doSweepAttack`'s `sweep_attack` particle one block ahead of
+            // the attacker, half its height up.
+            let (sin, cos) = knockback::facing_vector(yaw);
+            let height = self.player(attacker).map_or(1.8, |s| s.player.collision_shape().height);
+            let ahead = DVec3::new(attacker_pos.x - sin, attacker_pos.y + 0.5 * height, attacker_pos.z - cos);
+            self.mobs.entities.particles.push(crate::particles::Request::Burst(crate::particles::Burst::new(
+                crate::particles::Kind::SweepAttack,
+                ahead,
+                1,
+            )));
         }
         if critical {
             let mut burst = crate::particles::Burst::new(crate::particles::Kind::Crit, at + DVec3::Y, 16);
             burst.spread = DVec3::splat(0.4);
             self.mobs.entities.particles.push(crate::particles::Request::Burst(burst));
         }
-        self.audio.play(
-            crate::audio::sounds::Sound::Hit,
-            Some(at + DVec3::Y),
-            0.8,
-            if critical { (1.25, 1.4) } else { (0.9, 1.1) },
-        );
+        // v1.0 second gap round R3: `Player.attack`'s own sounds at the
+        // attacker's feet (`nodamage` for a hit the target refused).
+        for sound in knockback::attack_sounds(strong, sprint_knockback, critical, sweep, landed) {
+            self.mobs.entities.combat_sound(voxelcraft::combat_cues::Cue::attack(sound), attacker_pos);
+        }
         // Thorns: each piece 15% per level to hit back for 1-5.
         for level in thorns.into_iter().filter(|&l| l > 0) {
             if self.mobs.entities.roll_chance(0.15 * level as f32) {

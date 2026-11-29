@@ -494,6 +494,61 @@ mod tests {
         assert_ne!(Item::CROSSBOW.icon_layer(), Item::CHARGED_CROSSBOW.icon_layer());
         const { assert!(CROSSBOW_POWER > 1.0 && CROSSBOW_CHARGE_TICKS == 25) };
     }
+
+    /// v1.0 second gap round R3: a loaded crossbow shows Java's
+    /// `charge_type` icon (`items/crossbow.json`): `crossbow_arrow` for an
+    /// arrow, spectral or tipped arrow, `crossbow_firework` for a rocket.
+    /// Its load, enchantments and wear survive a save and reload, and the
+    /// reloaded crossbow fires what it held.
+    #[test]
+    fn loaded_crossbows_show_their_charge_type_and_survive_a_save() {
+        use crate::{enchant::Enchantment, inventory::Inventory, inventory::Stack, item::stack_flat_layer};
+        let (world, mut e) = (test_world(), Entities::new(8));
+        let rocket = crate::content::fireworks::FIREWORK_ROCKET;
+        let load = |ammo: Stack| {
+            let mut s = PlayerSession::new(PlayerId(30), DVec3::new(0., 140., 0.));
+            let mut bow = Stack::new(Item::CROSSBOW, 1);
+            bow.enchants = bow.enchants.with(Enchantment::Multishot, 1).with(Enchantment::QuickCharge, 2);
+            bow.damage = 7;
+            s.inventory.slots[0] = Some(bow);
+            s.inventory.offhand = Some(ammo);
+            s
+        };
+        let mut shown = Vec::new();
+        for ammo in [Stack::new(Item::ARROW, 4), Stack::new(rocket, 4), Stack::new(Item::SPECTRAL_ARROW, 4)] {
+            let mut s = load(ammo);
+            let (world, mut e) = (test_world(), Entities::new(8));
+            assert!(s.start_draw(0, &world, &mut e).is_some());
+            for _ in 0..30 {
+                s.tick_draw(0, true, &world, &mut e);
+            }
+            let loaded = s.inventory.get(0).unwrap();
+            assert_eq!(loaded.item, Item::CHARGED_CROSSBOW);
+            shown.push(stack_flat_layer(&loaded));
+            // Saved and reloaded with the inventory, the load, wear and
+            // enchantments stay; the icon with them.
+            let back = Inventory::deserialize(&s.inventory.serialize()).unwrap();
+            assert_eq!(back.slots[0], s.inventory.slots[0]);
+            assert_eq!(stack_flat_layer(&back.slots[0].unwrap()), stack_flat_layer(&loaded));
+        }
+        let arrow = Item::CHARGED_CROSSBOW.flat_layer();
+        assert_eq!(shown, vec![arrow, Some(crate::world::block::tex::item_layer(crate::item::crossbow_firework_icon())), arrow]);
+        assert_ne!(shown[1], Item::CROSSBOW.flat_layer());
+        assert_eq!(stack_flat_layer(&Stack::new(Item::CROSSBOW, 1)), Item::CROSSBOW.flat_layer());
+
+        // A rocket-loaded crossbow reloaded from its save fires rockets: three with Multishot.
+        let mut s = load(Stack::new(rocket, 4));
+        assert!(s.start_draw(0, &world, &mut e).is_some());
+        for _ in 0..30 {
+            s.tick_draw(0, true, &world, &mut e);
+        }
+        let mut reloaded = PlayerSession::new(PlayerId(31), DVec3::new(0., 140., 0.));
+        reloaded.inventory = Inventory::deserialize(&s.inventory.serialize()).unwrap();
+        assert!(reloaded.start_draw(0, &world, &mut e).is_some());
+        assert_eq!(e.fireworks.len(), 3);
+        assert_eq!(reloaded.inventory.get(0).unwrap().item, Item::CROSSBOW);
+        assert_eq!(stack_flat_layer(&reloaded.inventory.get(0).unwrap()), Item::CROSSBOW.flat_layer());
+    }
     #[test]
     fn tipped_bow_ammo_is_consumed_with_infinity_and_keeps_its_potion() {
         use crate::{inventory::Stack, potion::Potion};
