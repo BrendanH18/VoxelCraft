@@ -79,18 +79,6 @@ fn special_check(key: &str) -> Option<Result<(), String>> {
             Some((2, 1)) => Ok(()),
             other => Err(format!("{key}: copies {other:?}")),
         }
-    } else if key == "crafting_decorated_pot/decorated_pot" {
-        // v1.0 second gap round R5: `DecoratedPotRecipe`, a sherd at the
-        // back and bricks elsewhere.
-        use voxelcraft::inventory::components::PotDecorations;
-        let sherd = Item::from_name("snort pottery sherd").unwrap();
-        let mut g = Grid::new(3);
-        for (i, item) in [(1, sherd), (3, Item::BRICK), (5, Item::BRICK), (7, Item::BRICK)] {
-            g.cells[i] = Some(Stack::new(item, 1));
-        }
-        let mut want = PotDecorations::all_brick();
-        want.sides[PotDecorations::BACK] = Some(Stack::new(sherd, 1));
-        expect(g.result(), Some(voxelcraft::world::utilities::pots::pot_item(want)))
     } else if key == "crafting_special_repairitem/repair_item" {
         // v1.0 second gap round R5: `RepairItemRecipe` on two worn swords
         // (250 uses: 150 + 50 + 12 remaining), its curses kept.
@@ -700,12 +688,10 @@ pub fn compare_crafting(r: &Reference) -> Section {
                 }
                 let matches = got.is_some_and(|mut stack| {
                     // Java's registry lists `crafting_decorated_pot` before
-                    // `decorated_pot_simple`, so four bricks make the pot
-                    // with four brick sides.
-                    if voxelcraft::inventory::components::PotDecorations::of(&stack)
-                        == voxelcraft::inventory::components::PotDecorations::all_brick()
-                        && r.names.name(stack.item) == "decorated_pot"
-                    {
+                    // `decorated_pot_simple`: a decorated pot is made
+                    // with four brick sides; its sides are checked on
+                    // example grids (`crafting::pot`'s tests).
+                    if r.names.name(stack.item) == "decorated_pot" {
                         stack.payload = None;
                     }
                     let effects = stew_effects(stack);

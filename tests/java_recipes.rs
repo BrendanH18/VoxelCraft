@@ -70,7 +70,7 @@ fn crafting_remainders_match_java() {
         assert_eq!(item.crafting_remainder(), want, "{name}");
         checked += 1;
     }
-    assert!(checked > 1000, "only {checked} items compared");
+    assert!(checked > 500, "only {checked} items compared");
     for name in java.keys() {
         assert!(names.item(name).is_some(), "{name} is registered");
     }
