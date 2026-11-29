@@ -417,6 +417,7 @@ impl Game {
             menu: menu::startup_menu(args.open_menu.as_deref()),
             menu_action: None,
             death: Default::default(),
+            client_ticks: 0,
             anvil_name: Default::default(),
             death_respawn_sent: None,
             had_focus: false,

@@ -374,6 +374,12 @@ impl Title {
         self.menus.open(super::options::save_failed(reason));
     }
 
+    /// v1.0 R17: closing the window with an unwritable `options.txt` asks
+    /// first, as Quit Game does.
+    pub fn confirm_quit_unsaved(&mut self, reason: String) {
+        self.menus.open(super::options::quit_unsaved(reason, |_| Step::Out(Action::Quit)));
+    }
+
     /// Opens a world from outside the list (`--world`) the way the list
     /// does: a world saved by a newer version asks first.
     pub fn confirm_open(&mut self, dir: &str) -> Option<Action> {

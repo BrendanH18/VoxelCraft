@@ -57,6 +57,8 @@ struct Host {
     copied: Option<String>,
     offer: Option<String>,
     multiplayer: Cell<u32>,
+    /// v1.0 R17: what writing `options.txt` fails with, if it does.
+    options_error: Option<String>,
 }
 
 impl Host {
@@ -73,6 +75,7 @@ impl Host {
             copied: None,
             offer: None,
             multiplayer: Cell::new(0),
+            options_error: None,
         }
     }
 
@@ -112,7 +115,7 @@ impl OptionsHost for Host {
     }
     fn apply_settings(&mut self) {}
     fn save_settings(&self) -> Result<(), String> {
-        Ok(())
+        self.options_error.clone().map_or(Ok(()), Err)
     }
     fn apply_fullscreen(&mut self) {}
 }
@@ -773,4 +776,30 @@ fn screens_fit_every_window() {
             }
         }
     }
+}
+
+/// v1.0 R17 (UX-05a): Quit Game with an `options.txt` that can't be
+/// written tells the player why and asks; Cancel stays on the title,
+/// Quit Anyway quits. With the file writable it quits at once.
+#[test]
+fn quit_game_asks_when_options_cannot_be_saved() {
+    let mut host = Host::new("quit-unsaved");
+    host.options_error = Some("saves/options.txt: Read-only file system".into());
+    let mut stack = Stack::with_clipboard(Box::new(Memory::default()));
+    stack.open(Home);
+    // Home's buttons: Singleplayer, Multiplayer, Options..., Quit Game.
+    const QUIT: usize = 3;
+    assert!(click(&mut stack, &mut host, QUIT).is_none(), "doesn't quit without asking");
+    assert_eq!(stack.depth(), 2);
+    // Quit Anyway and Cancel.
+    assert_eq!(buttons(&stack, &host).len(), 2);
+    assert!(click(&mut stack, &mut host, 1).is_none(), "Cancel stays");
+    assert_eq!(stack.depth(), 1);
+    assert!(click(&mut stack, &mut host, QUIT).is_none());
+    assert!(matches!(click(&mut stack, &mut host, 0), Some(Action::Quit)), "Quit Anyway quits");
+    // Writable again: Quit Game quits straight away.
+    host.options_error = None;
+    let mut stack = Stack::with_clipboard(Box::new(Memory::default()));
+    stack.open(Home);
+    assert!(matches!(click(&mut stack, &mut host, QUIT), Some(Action::Quit)));
 }

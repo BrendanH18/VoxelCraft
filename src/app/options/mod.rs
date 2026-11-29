@@ -156,6 +156,31 @@ pub(in crate::app) fn save_failed(reason: String) -> gui::Notice {
     )
 }
 
+/// v1.0 R17: quitting when `options.txt` couldn't be written asks first,
+/// with the reason, instead of only logging it. Quit Anyway runs `quit`;
+/// Cancel stays in the game.
+pub(in crate::app) fn quit_unsaved<H: Host>(
+    reason: String,
+    quit: impl FnOnce(&mut H) -> Step<H> + 'static,
+) -> gui::Confirm<H> {
+    gui::Confirm::new(
+        "Couldn't save options",
+        vec![
+            "Options changed since the game started are lost if it closes now.".into(),
+            reason,
+            "Check that the folder exists, isn't read-only and has free space.".into(),
+        ],
+        "Quit Anyway",
+        quit,
+    )
+}
+
+/// The in-world message for an `options.txt` that couldn't be written
+/// outside the Options screens (F11, F3+H), as a failed world save shows.
+pub(in crate::app) fn save_failed_line(reason: &str) -> String {
+    format!("Could not save options: {reason}")
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Id {
     Fov,
