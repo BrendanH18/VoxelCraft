@@ -294,7 +294,7 @@ impl Entities {
         self.mob_index.rebuild(&self.mobs);
         self.watch_doors(dt as f32, &mut events);
         self.resolve_strikes(ctx, &mut events);
-        self.separate(dt);
+        self.separate(dt, ctx);
         self.position_undead_riders();
         self.nether_upkeep(ctx, &mut events);
         self.dolphin_items();
