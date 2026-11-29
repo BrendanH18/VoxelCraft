@@ -617,19 +617,6 @@ impl Sound {
             .chain(super::building::Cue::ALL.map(Sound::Building))
     }
 
-    /// v1.0 final Track F4: how far Java hears this sound, where it isn't
-    /// the mixer's usual falloff ([`super::mixer::attenuation`]): Java's
-    /// linear attenuation to `16 * max(volume, 1)` blocks
-    /// (`SoundEvent.getRange`). A goat horn plays at `range / 16` = 16
-    /// (256 blocks), a jukebox's song at 4 (64 blocks).
-    pub fn java_range(self) -> Option<f32> {
-        match self {
-            Sound::Horn(_) => Some(256.0),
-            Sound::Disc(_) => Some(64.0),
-            _ => None,
-        }
-    }
-
     /// Stable sound name used when exporting or identifying samples.
     pub fn name(self) -> String {
         match self {

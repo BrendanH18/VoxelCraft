@@ -2,7 +2,7 @@ use std::sync::{Arc, OnceLock};
 
 use super::dsp::{self, RATE};
 use super::export::{stats, wav_bytes};
-use super::mixer::{Command, FAR, MAX_OTHERS, MAX_VOICES, Mixer, NEAR, attenuation, pan_gains};
+use super::mixer::{Command, MAX_OTHERS, MAX_VOICES, Mixer, linear_attenuation, pan_gains};
 use super::sounds::{Call, ContainerCue, Material, Voice, material};
 use super::*;
 use crate::world::gadgets::Instrument;
@@ -84,16 +84,17 @@ fn block_materials() {
 
 #[test]
 fn attenuation_curve() {
-    assert_eq!(attenuation(0.0), 1.0);
-    assert_eq!(attenuation(NEAR), 1.0);
-    assert_eq!(attenuation(FAR), 0.0);
-    assert_eq!(attenuation(FAR * 2.0), 0.0);
-    let mut prev = 1.0;
-    for i in 0..100 {
-        let a = attenuation(NEAR + (FAR - NEAR) * i as f32 / 100.0);
-        assert!(a <= prev && a >= 0.0);
-        prev = a;
-    }
+    // v1.0 second gap round R16: Java's linear falloff for every sound.
+    assert_eq!(linear_attenuation(0.0, 16.0), 1.0);
+    assert_eq!(linear_attenuation(8.0, 16.0), 0.5);
+    assert_eq!(linear_attenuation(16.0, 16.0), 0.0);
+    assert_eq!(linear_attenuation(32.0, 16.0), 0.0);
+    assert_eq!(Sound::Click.java_range(), 16.0);
+    // `sounds.json`'s own distances, and louder sounds carry farther.
+    assert_eq!(Sound::Container(super::sounds::ContainerCue::ChestOpen).java_range(), 12.0);
+    assert_eq!(Sound::Explosion.java_range(), 64.0);
+    assert_eq!(Sound::Note(Instrument::ALL[0]).java_range(), 48.0);
+    assert_eq!(Sound::Warden(crate::entity::warden::Cue::Step).java_range(), 160.0);
 }
 
 #[test]
@@ -181,7 +182,7 @@ fn mixer_master_and_distance() {
     let (mut mixer, tx) = test_mixer(buf);
     tx.send(Command::Listener { pos: [0.0; 3], yaw: 0.0 }).unwrap();
     // Out of earshot: never becomes a voice.
-    tx.send(play(1.0, Some([FAR + 1.0, 0.0, 0.0]))).unwrap();
+    tx.send(play(1.0, Some([17.0, 0.0, 0.0]))).unwrap();
     let mut out = vec![0.0; 2 * 512];
     mixer.render(&mut out, 2);
     assert_eq!(mixer.active_voices(), 0);
@@ -190,7 +191,7 @@ fn mixer_master_and_distance() {
     mixer.render(&mut out, 2);
     let (l, r) = (out[1000], out[1001]);
     let (pl, pr) = pan_gains([0.0, 0.0, 10.0], 0.0);
-    let a = attenuation(10.0) * 0.5;
+    let a = linear_attenuation(10.0, 16.0) * 0.5;
     assert!((l - pl * a).abs() < 1e-4 && (r - pr * a).abs() < 1e-4, "{l} {r}");
     // Muting fades to silence within a few blocks.
     tx.send(Command::Volume(SoundSource::Master, 0.0)).unwrap();
@@ -202,13 +203,11 @@ fn mixer_master_and_distance() {
 
 /// v1.0 final Track F4: a goat horn is heard linearly to 256 blocks and a
 /// jukebox's song to 64 (Java's `Attenuation.LINEAR` to `16 * volume`),
-/// where every other sound has gone quiet at [`FAR`].
+/// where an ordinary sound has gone quiet at 16.
 #[test]
 fn horns_and_discs_reach_java_s_linear_range() {
-    use super::mixer::linear_attenuation;
-    assert_eq!(Sound::Horn(3).java_range(), Some(256.0));
-    assert_eq!(Sound::Disc(Instrument::ALL[0]).java_range(), Some(64.0));
-    assert_eq!(Sound::Note(Instrument::ALL[0]).java_range(), None);
+    assert_eq!(Sound::Horn(3).java_range(), 256.0);
+    assert_eq!(Sound::Disc(Instrument::ALL[0]).java_range(), 64.0);
     assert!((linear_attenuation(128.0, 256.0) - 0.5).abs() < 1e-6);
     assert_eq!(linear_attenuation(300.0, 256.0), 0.0);
     for (sound, dist) in [(Sound::Horn(0), 200.0f32), (Sound::Disc(Instrument::ALL[0]), 48.0)] {
@@ -219,7 +218,7 @@ fn horns_and_discs_reach_java_s_linear_range() {
         let mut out = vec![0.0; 2 * 512];
         mixer.render(&mut out, 2);
         assert_eq!(mixer.active_voices(), 1, "{} heard at {dist} blocks", sound.name());
-        let expected = linear_attenuation(dist, sound.java_range().unwrap()) * 0.5;
+        let expected = linear_attenuation(dist, sound.java_range()) * 0.5;
         let (pl, pr) = pan_gains([dist, 0.0, 0.0], 0.0);
         assert!((out[1000] - pl * expected).abs() < 1e-4 && (out[1001] - pr * expected).abs() < 1e-4);
     }

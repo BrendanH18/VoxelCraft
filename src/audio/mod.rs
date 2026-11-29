@@ -144,6 +144,7 @@ impl Audio {
         let master = if muted { 0.0 } else { volume };
         // Read the block sound types now rather than at the first footstep.
         block_sounds::warm();
+        events::warm_ranges();
         let bank = Arc::new(Bank::empty());
         let thread_bank = Arc::clone(&bank);
         let mixer_tx = tx.clone();

@@ -174,6 +174,85 @@ impl Sound {
     }
 }
 
+impl Sound {
+    /// v1.0 second gap round R16: the volume Java plays this sound at where
+    /// it is above 1, which carries it farther (`SoundEngine`: the range is
+    /// `max(volume, 1)` times the event's attenuation distance); 1 for the
+    /// rest. VoxelCraft's gains are its own loudness calibration, so the
+    /// range comes from here rather than from the gain.
+    pub fn java_loudness(self) -> f32 {
+        use crate::entity::warden::Cue as W;
+        match self {
+            // `ExplosionParticleInfo` / the explode packet: volume 4.
+            Sound::Explosion => 4.0,
+            // `LightningBolt`: thunder at 10000, heard everywhere.
+            Sound::Thunder => 10000.0,
+            // `InstrumentItem.play`: `range / 16`; `forJukeboxSong`: 4.
+            Sound::Horn(_) => 16.0,
+            Sound::Disc(_) => 4.0,
+            // `NoteBlock.triggerEvent`: 3; `BellBlockEntity`: 2.
+            Sound::Note(_) => 3.0,
+            Sound::Bell => 2.0,
+            Sound::Scream => 2.5,
+            Sound::DragonFlap => 5.0,
+            Sound::DragonGrowl => 2.5,
+            Sound::DragonDeath => 5.0,
+            Sound::Allay(crate::entity::allay::Sound::Give | crate::entity::allay::Sound::Take) => 2.0,
+            Sound::Weapon(crate::weapons::Cue::TridentThunder) => 5.0,
+            Sound::Weapon(crate::weapons::Cue::TridentReturn) => 10.0,
+            Sound::Sculk(crate::world::sculk::SculkCue::Shriek | crate::world::sculk::SculkCue::Bloom) => 2.0,
+            Sound::Raid(crate::entity::raid::Cue::Horn) => 64.0,
+            Sound::Wither(crate::entity::wither::Cue::Shoot | crate::entity::wither::Cue::BreakBlocks) => 2.0,
+            Sound::Flight(voxelcraft::content::fireworks::Cue::Launch) => 3.0,
+            Sound::Building(super::building::Cue::FireExtinguish) => 2.6,
+            Sound::Warden(c) => match c {
+                W::AttackImpact | W::Step => 10.0,
+                W::Agitated | W::Dig | W::Emerge | W::Heartbeat | W::Sniff | W::TendrilClicks => 5.0,
+                W::Roar | W::SonicBoom | W::SonicCharge => 3.0,
+                // `Warden.getSoundVolume`: 4 for its calls.
+                _ => 4.0,
+            },
+            // `getSoundVolume`: ghasts 5, an adult happy ghast 4.
+            Sound::Mob(Voice::Ghast, _) => 5.0,
+            Sound::Mob(Voice::HappyGhast, _) => 4.0,
+            _ => 1.0,
+        }
+    }
+
+    /// Java's range for this sound in blocks: heard linearly from full at
+    /// the source to nothing here (`Attenuation.LINEAR`, OpenAL's linear
+    /// model with reference distance 0), the event's attenuation distance
+    /// (16 unless `sounds.json` says otherwise) times
+    /// [`Sound::java_loudness`]. v1.0 final Track F4 did this for horns and
+    /// discs; v1.0 second gap round R16 for every sound.
+    pub fn java_range(self) -> f32 {
+        ranges().get(self.key()).copied().unwrap_or(16.0)
+    }
+}
+
+/// Every sound's [`Sound::java_range`], by key, read once from the fixture
+/// ([`warm_ranges`] at startup, off the audio callback).
+fn ranges() -> &'static [f32] {
+    static RANGES: std::sync::OnceLock<Vec<f32>> = std::sync::OnceLock::new();
+    RANGES.get_or_init(|| {
+        let fixture = super::block_sounds::fixture();
+        let mut out = vec![16.0; Sound::COUNT];
+        for sound in Sound::all() {
+            let distance = sound
+                .java_event()
+                .and_then(|e| fixture["attenuation_distances"][&e].as_f64())
+                .unwrap_or(16.0) as f32;
+            out[sound.key()] = distance * sound.java_loudness().max(1.0);
+        }
+        out
+    })
+}
+
+/// Reads the range table now (the game's start), so the mixer never does.
+pub fn warm_ranges() {
+    ranges();
+}
+
 /// A voice's call: `entity.<mob>.<call>`, or the event Java plays where the
 /// mob has no plain one (no ambient call, an idle sound instead, or the
 /// creaking's twitch for its hurt).

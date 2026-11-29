@@ -3172,7 +3172,7 @@ fn peer_sounds(
             return None;
         }
         // v1.0 final Track F4: horns and discs reach their Java range.
-        let range = sound.java_range().unwrap_or(64.0).max(64.0) as f64;
+        let range = sound.java_range().max(64.0) as f64;
         (pos.distance_squared(me) < range * range)
             .then(|| json!([sound.key(), pos.x, pos.y, pos.z, gain, lo, hi, source.index()]))
     });

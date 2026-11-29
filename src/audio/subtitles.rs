@@ -53,8 +53,9 @@ fn texts() -> &'static Texts {
                 texts.push(text);
                 texts.len() as u16 - 1
             });
-            let range = fixture["attenuation_distances"][&event].as_f64().unwrap_or(16.0) as f32;
-            by_sound[sound.key()] = Some((i, range));
+            // `SoundEngine`'s range: the event's distance times Java's
+            // volume above 1 (v1.0 second gap round R16: `java_range`).
+            by_sound[sound.key()] = Some((i, sound.java_range()));
         }
         Texts { by_sound, texts }
     })
@@ -145,7 +146,10 @@ impl Subtitles {
         if self.lines.len() >= MOST {
             return;
         }
-        let range = if relative { f32::INFINITY } else { range * gain.max(1.0) };
+        // VoxelCraft's gain is its own loudness calibration; Java's volume
+        // above 1 is already in the range.
+        let _ = gain;
+        let range = if relative { f32::INFINITY } else { range };
         self.lines.push(Line { text, range, looping: sound.is_loop(), played: vec![Played { at, time }] });
     }
 
@@ -243,8 +247,10 @@ mod tests {
         assert_eq!(arrow("Bell rings"), Some(Arrow::Left));
         // `ui.button.click` has no subtitle in Java.
         assert_eq!(shown.len(), 2);
-        // Walking 20 blocks away leaves the bell out of range (16 blocks).
-        let far = s.shown(DVec3::new(30.0, 0.0, 0.0), FORWARD, RIGHT, 0.2);
+        // Walking 40 blocks away leaves the bell out of range (Java plays
+        // it at volume 2: 32 blocks); the explosion (4: 64 blocks) stays.
+        let far = s.shown(DVec3::new(32.0, 0.0, 0.0), FORWARD, RIGHT, 0.2);
+        assert!(far.iter().any(|x| x.text == "Explosion"));
         assert!(far.iter().all(|x| x.text != "Bell rings"));
     }
 
