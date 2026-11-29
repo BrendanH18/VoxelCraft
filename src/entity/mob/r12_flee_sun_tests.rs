@@ -1,4 +1,5 @@
-//! v1.0 second gap round R12: `AbstractSkeleton`'s `FleeSunGoal` (3).
+//! v1.0 second gap round R12: `AbstractSkeleton`'s `FleeSunGoal` (3) and
+//! the spider's `LeapAtTargetGoal` (3).
 use glam::{DVec3, IVec3};
 
 use super::goals::{self, Goal as G};
@@ -60,6 +61,8 @@ fn a_burning_skeleton_walks_into_the_shade() {
     let ctx = day();
     let mut rng = Rng::new(9);
     let mut m = Mob::new(MobKind::Skeleton, DVec3::new(0.5, 10.0, 0.5), 0.0);
+    // On the ground: `canUpdatePath`.
+    m.on_ground = true;
     // Not burning: nothing to flee.
     for _ in 0..40 {
         m.run_goals(&Shade, &ctx, &mut rng);
@@ -101,4 +104,47 @@ fn a_burning_skeleton_walks_into_the_shade() {
         night.run_goals(&Shade, &dark, &mut rng);
     }
     assert!(helmeted.goals.hide.is_none() && chasing.goals.hide.is_none() && night.goals.hide.is_none());
+}
+
+/// v1.0 second gap round R12: the spider's `LeapAtTargetGoal(0.4)`: on the
+/// ground with its target 2 to 4 blocks off, one full update in 3 it leaps
+/// (0.4 toward the target plus a fifth of its motion, 0.4 up), stopping
+/// its attack goal, and nothing steers until it lands; never from 5
+/// blocks or in the air.
+#[test]
+fn spiders_leap_at_their_target() {
+    use crate::entity::{PlayerId, Target};
+    let world = crate::physics::test_util::Grid::flat(10);
+    let mut rng = Rng::new(4);
+    let target = Target::new(PlayerId::HOST, DVec3::new(3.5, 10.0, 0.5), true);
+    let mut m = Mob::new(MobKind::Spider, DVec3::new(0.5, 10.0, 0.5), 0.0);
+    m.on_ground = true;
+    let mut events = Vec::new();
+    let mut leapt = None;
+    for i in 0..60 {
+        let (wish, _) = m.chase_melee(&world, &target, 1.0, true, &mut rng, &mut events);
+        if m.melee.leaping {
+            assert!(wish.is_none() && !m.melee.running);
+            leapt = Some(i);
+            break;
+        }
+    }
+    assert!(leapt.is_some(), "it leapt");
+    let tick = crate::knockback::TICK_RATE;
+    assert!((m.vel.y / tick - f64::from(super::chase::LEAP_Y)).abs() < 1e-9);
+    assert!((m.vel.x / tick - 0.4).abs() < 1e-6 && m.vel.z.abs() < 1e-6, "{}", m.vel);
+    // In the air it keeps leaping; landed, the goal ends on a full update.
+    assert_eq!(m.chase_melee(&world, &target, 1.0, true, &mut rng, &mut events).0, None);
+    m.on_ground = true;
+    m.chase_melee(&world, &target, 1.0, true, &mut rng, &mut events);
+    assert!(!m.melee.leaping);
+    // Five blocks off: never.
+    let far = Target::new(PlayerId::HOST, DVec3::new(5.6, 10.0, 0.5), true);
+    let mut m = Mob::new(MobKind::Spider, DVec3::new(0.5, 10.0, 0.5), 0.0);
+    m.on_ground = true;
+    for _ in 0..60 {
+        m.chase_melee(&world, &far, 1.0, true, &mut rng, &mut events);
+        m.on_ground = true;
+        assert!(!m.melee.leaping);
+    }
 }

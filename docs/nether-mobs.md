@@ -322,11 +322,17 @@ different pitches.
     and mob arrows resolve through shared mob-hit retaliation/loot handling.
     Java 26.3 `CrossbowAttack` consumes any living attack target; it has no
     player-only restriction. AI and arrow regression tests cover the change.
-  - Adult piglins now equip an admired piece of golden armor into an empty slot
-    (Java `stopHoldingOffHandItem` → `equipItemIfPossible`); otherwise it goes to
-    the pocket. Replacing worn gear by `Mob.canReplaceCurrentItem` comparison, taking a
-    preferred crossbow while armed, and golden axes for brutes are not implemented;
-    piglins always spawn armed, so the crossbow pickup is unreachable in play.
+  - Adult piglins equip an admired piece of golden armor (Java
+    `stopHoldingOffHandItem` → `equipItemIfPossible`); otherwise it goes to the
+    pocket. Since v1.0 second gap round R12
+    ([record](verification/2026-11-29-v1.0-r2-r12-hostiles-end.md), implemented,
+    unverified) worn armor is replaced by `Piglin.canReplaceCurrentItem`: gold over
+    anything else and never the reverse, then `Mob.compareArmor` (armor, toughness,
+    enchantments, wear, a name), never over Curse of Binding; a piglin also picks up
+    non-gold armor it would wear, and the replaced piece drops by its slot's chance.
+    Weapons aren't compared (the piglin's weapon is `nether::Weapon`, not an item
+    stack), so taking a preferred crossbow or spear while armed and brutes' better
+    golden axes are not implemented.
   - Their pocket already has Java's eight slots, merging compatible stacks
     and throwing overflow. Existing regression tests cover saved components
     and full inventories; this inventory size is not a parity gap.
