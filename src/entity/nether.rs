@@ -746,7 +746,31 @@ impl Entities {
                 }
                 let anger = self.mobs[i].provocation();
                 let before = self.mobs[i].health;
-                let killed = self.mobs[i].damage(damage, Some(knockback), &mut self.rng);
+                // v1.0 second gap round R3: `Mob.doHurtTarget`'s knockback on
+                // a mob: `hurtServer`'s push away from the attacker, then
+                // `getKnockback` (`attack_knockback` plus its weapon's
+                // Knockback, over two) along its facing. Hoglins and zoglins
+                // toss (`throwTarget`) and iron golems lift instead, in their
+                // own impulses.
+                let java = self
+                    .mobs
+                    .iter()
+                    .find(|m| m.uid == attacker)
+                    .filter(|a| melee && !matches!(a.kind, MobKind::Hoglin | MobKind::Zoglin | MobKind::IronGolem))
+                    .map(|a| {
+                        let level = u32::from(crate::mining::weapon_extras(a.main_hand()).0);
+                        (a.pos, crate::knockback::attack_strength(a.attack_knockback(), level, false))
+                    });
+                let killed = match java {
+                    Some((from, extra)) => {
+                        let dir = (pos - from).with_y(0.0).normalize_or(DVec3::X);
+                        let yaw = (-dir.x).atan2(dir.z).to_degrees() as f32;
+                        let facing = (extra > 0.0).then(|| crate::knockback::Push::facing(f64::from(extra), yaw));
+                        let hurt = Some(crate::knockback::Push::hurt(from, pos));
+                        self.mobs[i].damage_knocked(damage, hurt, facing.as_slice(), &mut self.rng)
+                    }
+                    None => self.mobs[i].damage(damage, Some(knockback), &mut self.rng),
+                };
                 // `doPostAttackEffects` on a hit that hurt: Bane's Slowness IV.
                 if let Some(w) = weapon
                     && self.mobs[i].health < before
