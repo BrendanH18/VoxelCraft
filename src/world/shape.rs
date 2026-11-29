@@ -215,7 +215,7 @@ pub fn fence_connects(fence: Block, n: Block, side: Facing) -> bool {
 
 /// Java `WallBlock.connectsTo`: other walls, bars and panes, a gate across
 /// the run, or a sturdy face (fences don't count).
-fn wall_connects(n: Block, side: Facing) -> bool {
+pub fn wall_connects(n: Block, side: Facing) -> bool {
     let n = n.canonical();
     match n.shaped() {
         Some(Shaped::Wall | Shaped::Pane) => true,

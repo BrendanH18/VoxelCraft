@@ -321,7 +321,12 @@ impl World {
             }
         }
 
-        let humid = matches!(self.foliage_at(p.x, p.z), Some(1 | 3));
+        // `EnvironmentAttributes.INCREASED_FIRE_BURNOUT` at the fire: an
+        // attribute of eight Overworld biomes (R4: it was the swamp and jungle
+        // foliage groups, which took in dark forests, sparse jungles and lush
+        // caves and left out the three snowy peaks and slopes).
+        let humid = self.generator.dimension == super::terrain::Dimension::Overworld
+            && self.biome_at(p).increased_fire_burnout();
         // Direct neighbours are consumed, faster vertically. TNT primes
         // instead of dropping as an item; burned blocks never drop loot.
         for d in SIDES {
@@ -331,7 +336,9 @@ impl World {
             if b.fire_odds().1 == 0 || self.roll() % chance >= b.fire_odds().1 as u64 {
                 continue;
             }
-            let new = if b != Block::TNT && self.roll() % (age as u64 + 10) < 5 && !self.rains_on(q) {
+            // `checkBurnOut` replaces TNT too (with fire or air) before
+            // priming it.
+            let new = if self.roll() % (age as u64 + 10) < 5 && !self.rains_on(q) {
                 let age = (age + (self.roll() % 5 / 4) as u8).min(15);
                 self.fire_state(q, age)
             } else {
