@@ -248,6 +248,60 @@ fn respawns_stand_beside_the_bed_head_and_look_at_it_with_level_pitch() {
     assert_eq!(a.player.pitch, 0.0);
 }
 
+/// v1.0 R2: the angle stored with the spawn (`RespawnData.yaw`, the look
+/// the player had when they lay down) picks the bed's side, as
+/// `findStandUpPosition(..., yaw)` does: an east-facing bed's preferred side
+/// is north for Java yaw 0 and south for 180. A spawn point set with a
+/// rotation respawns facing it, pitch included (`RespawnPosAngle(pos, yaw,
+/// pitch)`), and the angle survives the session's save text.
+#[test]
+fn the_stored_spawn_angle_picks_the_bed_side_and_a_spawn_points_facing() {
+    let mut world = world();
+    let mut entities = Entities::new(1);
+    platform(&mut world);
+    bed(&mut world, IVec3::X);
+    let mut s = PlayerSession::new(PlayerId::HOST, DVec3::new(1.5, 150.0, 1.5));
+    s.spawn_bed = Some(FOOT);
+    assert_eq!(s.personal_spawn(&world).position, at(11.5, 150.0, 9.5));
+    s.spawn_angle = [180.0, 0.0];
+    assert_eq!(s.personal_spawn(&world).position, at(11.5, 150.0, 11.5));
+    // The look stored when lying down: Java yaw 180 faces north (-Z).
+    s.player.yaw = -std::f32::consts::FRAC_PI_2;
+    s.player.pitch = 0.4;
+    let look = s.look_angle();
+    assert!((look[0].rem_euclid(360.0) - 180.0).abs() < 1e-3 && (look[1] + 0.4f32.to_degrees()).abs() < 1e-3);
+    // Saved and read back; older saves and bad text give 0, 0.
+    let text = s.spawn_angle_to_string();
+    let mut back = PlayerSession::new(PlayerId::HOST, DVec3::ZERO);
+    back.restore_spawn_angle(Some(&text));
+    assert_eq!(back.spawn_angle, [180.0, 0.0]);
+    back.restore_spawn_angle(None);
+    assert_eq!(back.spawn_angle, [0.0, 0.0]);
+    back.restore_spawn_angle(Some("NaN,4"));
+    assert_eq!(back.spawn_angle, [0.0, 0.0]);
+
+    let mut a = loaded(GameMode::Survival);
+    a.tick_rules(&mut world, &mut entities, Default::default(), &rules(false));
+    let set = Command::parse("spawnpoint @s 4 150 4 90 -30").unwrap();
+    a.execute(set, &mut world, &mut entities, &[]).unwrap();
+    assert_eq!(a.spawn_angle, [90.0, -30.0]);
+    a.execute(Command::Kill, &mut world, &mut entities, &[]).unwrap();
+    a.execute(Command::Respawn, &mut world, &mut entities, &[]).unwrap();
+    assert_eq!(a.player.pos, DVec3::new(4.5, 150.0, 4.5));
+    // Java yaw 90 faces west (-X); pitch -30 looks up.
+    let forward = a.player.forward();
+    assert!((forward.x + 30f32.to_radians().cos()).abs() < 1e-5 && forward.z.abs() < 1e-5, "{forward}");
+    assert!((a.player.pitch - 30f32.to_radians()).abs() < 1e-5);
+    // Without a rotation `/spawnpoint` stores 0, 0 (`ZERO_ROTATION`); `~`
+    // counts from the player's look.
+    a.execute(Command::parse("spawnpoint").unwrap(), &mut world, &mut entities, &[]).unwrap();
+    assert_eq!(a.spawn_angle, [0.0, 0.0]);
+    a.player.yaw = std::f32::consts::FRAC_PI_2;
+    a.player.pitch = 0.0;
+    a.execute(Command::parse("spawnpoint @s ~ ~ ~ ~10 ~").unwrap(), &mut world, &mut entities, &[]).unwrap();
+    assert!((a.spawn_angle[0] - 10.0).abs() < 1e-4 && a.spawn_angle[1] == 0.0, "{:?}", a.spawn_angle);
+}
+
 /// `findStandUpPositionAtOffset` tries `bedStandUpOffsets` in order: the side
 /// the angle chose, round the foot end, the far side, then the head end, and
 /// finally on the bed itself; a spot needs a floor and 1.8 blocks of room.

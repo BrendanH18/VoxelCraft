@@ -166,7 +166,13 @@ impl Entities {
             return None;
         };
         let pos = self.mobs[index].pos;
-        self.pending_sounds.push(EntityEvent::Sound { sound: MobSound::Ambient(MobKind::Wolf), pos });
+        // v1.0 second gap round R3: putting it on plays `onEquipItem`'s
+        // `item.armor.equip_wolf` in the wolf's category.
+        let sound = match result {
+            Use::Equip => MobSound::MobEquip(crate::combat_cues::Cue::EquipWolf, false),
+            _ => MobSound::Ambient(MobKind::Wolf),
+        };
+        self.pending_sounds.push(EntityEvent::Sound { sound, pos });
         Some(result)
     }
 }

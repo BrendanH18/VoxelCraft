@@ -259,7 +259,7 @@ impl Game {
             None => stack
                 .item
                 .dial_layer(self.dial_of(&self.session.player).for_stack(&stack))
-                .or_else(|| stack.item.flat_layer()),
+                .or_else(|| crate::item::stack_flat_layer(&stack)),
         };
         let size = if block.is_some() { 1.0 } else { 0.5 };
         // v1.0 gap track 6d: a block item through its whole `ground`

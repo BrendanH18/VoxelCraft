@@ -14,6 +14,7 @@ use super::World;
 use super::block::Block;
 use super::chunk::{CHUNK_SIZE, CHUNK_SIZE_I, CHUNK_VOLUME, ChunkData, chunk_of};
 use super::shape::Box16;
+use super::terrain::Dimension;
 
 /// Java's `nether_portal[axis=x]` and `[axis=z]` (`HORIZONTAL_AXIS`),
 /// states 14022 and 14023 from Track 5's reservation. [`Block::NETHER_PORTAL`]
@@ -280,6 +281,11 @@ impl World {
     /// Lights the obsidian frame around the empty cell `p`, filling it with
     /// portal blocks. Returns whether there was a frame to light.
     pub fn light_portal(&mut self, p: IVec3) -> bool {
+        // `BaseFireBlock.inPortalDimension`: only the Overworld and the Nether
+        // light portals (v1.0 second gap round R9).
+        if !matches!(self.generator.dimension, Dimension::Overworld | Dimension::Nether) {
+            return false;
+        }
         for axis in [IVec3::X, IVec3::Z] {
             if let Some((corner, w, h)) = self.find_frame(p, axis) {
                 // `PortalShape.createPortalBlocks`: the frame's axis.
@@ -990,6 +996,39 @@ mod tests {
         let at = IVec3::new(-8, 220, 8);
         frame(&mut world, at, 1, 3);
         assert!(!world.light_portal(at));
+    }
+
+    /// R9: `BaseFireBlock.inPortalDimension`: fire lights no portal in the
+    /// End, and a Nether portal there (placed some other way) leads to the
+    /// Nether (`NetherPortalBlock.getPortalDestination`).
+    #[test]
+    fn the_end_lights_no_portals_and_its_portals_lead_to_the_nether() {
+        let generator = crate::world::terrain::Generator::with_generation(
+            3,
+            Dimension::End,
+            crate::world::terrain::Generation::LATEST,
+        );
+        let mut end = World::new_headless(Arc::new(generator), Default::default(), 2);
+        end.load_test_column(glam::IVec2::ZERO, 64);
+        let at = IVec3::new(4, 80, 4);
+        frame(&mut end, at, 2, 3);
+        assert!(!end.light_portal(at + IVec3::new(1, 2, 0)));
+        assert_eq!(end.get_block(at), Some(Block::AIR));
+        assert_eq!(Dimension::End.other(), Dimension::Nether);
+        assert_eq!(Dimension::Overworld.other(), Dimension::Nether);
+        assert_eq!(Dimension::Nether.other(), Dimension::Overworld);
+        let mut nether = World::new_headless(
+            Arc::new(crate::world::terrain::Generator::with_generation(
+                3,
+                Dimension::Nether,
+                crate::world::terrain::Generation::LATEST,
+            )),
+            Default::default(),
+            2,
+        );
+        nether.load_test_column(glam::IVec2::ZERO, 64);
+        frame(&mut nether, at, 2, 3);
+        assert!(nether.light_portal(at + IVec3::new(1, 2, 0)), "the Nether lights them");
     }
 
     /// A frame `w` wide along `dir` (X or Z) and `h` tall around `at`.

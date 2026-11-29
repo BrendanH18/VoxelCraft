@@ -223,14 +223,23 @@ impl Thrown {
             "age": self.age,
             "origin": v3(self.origin),
             "fire": self.fire,
+            // R9: Java's `PortalCooldown`.
+            "portal_cooldown": self.portal_cooldown,
         })
+    }
+
+    /// R9: Java's `yRot` (degrees), along its motion: `Projectile.shoot`
+    /// sets it so, and in flight its heading doesn't turn (gravity and drag
+    /// keep it), so `updateRotation`'s easing stays on it.
+    pub(super) fn java_yaw(&self) -> f32 {
+        super::projectile::rotation_of(self.vel).0
     }
 
     pub(super) fn load(v: &serde_json::Value) -> Option<Self> {
         use super::saved_projectiles as s;
         let pos = s::read_v3(&v["pos"])?;
         Some(Self {
-            portal_cooldown: 0,
+            portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
             kind: Kind::from_id(v["kind"].as_u64()?)?,
             owner: s::player_of(s::read_owner(&v["owner"])),
             shooter: v["shooter"].as_u64().and_then(|u| u32::try_from(u).ok()),
@@ -440,6 +449,8 @@ impl Thrown {
                         burning: self.burning(),
                         mob_owned: self.shooter.is_some(),
                         by: super::projectile::owner_of(self.owner, self.shooter),
+                        // A Bottle o' Enchanting isn't in `#impact_projectiles`.
+                        impact: self.kind != Kind::ExperienceBottle,
                     });
                 }
                 if self.kind == Kind::ExperienceBottle {
@@ -471,7 +482,12 @@ impl Thrown {
             {
                 if self.kind == Kind::BreezeWindCharge || self.owner != Some(t.id) {
                     events.push(EntityEvent::PlayerHit {
-                        java: None,
+                        // v1.0 second gap round R3: `hurtServer`'s default push
+                        // along the charge's flight (`Projectile.calculateHorizontalHurtKnockbackDirection`).
+                        java: Some(crate::knockback::Hit {
+                            pushes: [Some(crate::knockback::Push::projectile(self.vel)), None],
+                            ..Default::default()
+                        }),
                         player: t.id,
                         damage: super::wind::HIT_DAMAGE,
                         knockback: (DVec3::new(self.vel.x, 0.0, self.vel.z).normalize_or_zero() * 0.5).as_vec3(),
@@ -502,7 +518,12 @@ impl Thrown {
                 self.spit_on(u32::MAX - t.id.0);
                 if self.llama_lives(mobs) {
                     events.push(EntityEvent::PlayerHit {
-                        java: None,
+                        // v1.0 second gap round R3: `hurtServer`'s default push
+                        // along the spit's flight.
+                        java: Some(crate::knockback::Hit {
+                            pushes: [Some(crate::knockback::Push::projectile(self.vel)), None],
+                            ..Default::default()
+                        }),
                         player: t.id,
                         damage: 1.0,
                         knockback: (DVec3::new(self.vel.x, 0.0, self.vel.z).normalize_or_zero() * 0.5).as_vec3(),

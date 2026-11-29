@@ -375,7 +375,7 @@ impl Game {
             match event {
                 EntityEvent::ArrowEffectsStart { player } => arrow_effects.begin(player),
                 EntityEvent::ArrowEffectsEnd => arrow_effects.end(),
-                EntityEvent::ProjectileBlockHit { cell, pos, normal, arrow, burning, mob_owned, by } => {
+                EntityEvent::ProjectileBlockHit { cell, pos, normal, arrow, burning, mob_owned, by, impact } => {
                     self.world.hit_redstone_target(cell, pos, normal, arrow);
                     self.world.touch_redstone_ore(cell);
                     if burning {
@@ -384,8 +384,15 @@ impl Game {
                     }
                     // v0.16 Track A: `ChorusFlowerBlock.onProjectileHit`: a
                     // projectile that may break blocks breaks the flower.
-                    if self.gamerules.bool("projectiles_can_break_blocks") {
+                    // v1.0 R2: and `DecoratedPotBlock`'s, the pot; both need
+                    // `mayInteract` (a mob's projectile `mob_griefing`) and
+                    // `mayBreak` (an impact projectile and the rule).
+                    if impact
+                        && self.gamerules.bool("projectiles_can_break_blocks")
+                        && (!mob_owned || self.gamerules.bool("mob_griefing"))
+                    {
                         self.world.chorus_flower_shot(cell);
+                        self.world.decorated_pot_shot(cell);
                     }
                 }
                 EntityEvent::PlayerHit { player: PlayerId::HOST, damage, knockback, java, cause } => {
@@ -395,8 +402,21 @@ impl Game {
                         Some(away) => Some(-away),
                         None => Some(-knockback.as_dvec3()),
                     };
-                    let accepted = self.damage_player_from(self.difficulty.mob_damage(damage), cause, toward);
+                    // v1.0 second gap round R3: a mob's axe disables the
+                    // shield that stops it (`Player.blockUsingItem`).
+                    let disables = self.mobs.entities.hit_disables_shield(cause);
+                    let (accepted, blocked) =
+                        self.damage_player_shielded(self.difficulty.mob_damage(damage), cause, toward, disables);
                     arrow_effects.record_hit(PlayerId::HOST, if self.session.vitals.is_dead() { 0. } else { accepted });
+                    // A hoglin's or zoglin's `blockedByItem` tosses the
+                    // player all the same (`HoglinBase.throwTarget`).
+                    if blocked
+                        && self.mobs.entities.blocked_attacker_tosses(cause)
+                        && let Some(hit) = java
+                    {
+                        let entities = &mut self.mobs.entities;
+                        self.session.thrown_while_blocking(&hit, &mut || f64::from(entities.roll_range(0.0, 1.0)));
+                    }
                     if accepted > 0. {
                         if let Some(hit) = java {
                             let entities = &mut self.mobs.entities;
@@ -466,8 +486,9 @@ impl Game {
                     let damage = self.difficulty.mob_damage(damage);
                     let toward = from - self.session.player.pos;
                     let slot = self.body.actions.selected;
-                    if !self.session.shield_intercept(slot, damage, toward).blocked
-                        && self.damage_player(damage, Cause::SONIC_BOOM) > 0.0
+                    let shield = self.session.shield_intercept(slot, damage, toward);
+                    self.session.shield_sounds(shield, &mut self.mobs.entities);
+                    if !shield.blocked && self.damage_player(damage, Cause::SONIC_BOOM) > 0.0
                     {
                         let resistance = self.session.inventory.knockback_resistance();
                         self.session.player.vel += crate::simulation::survival::knockback_taken(
@@ -553,8 +574,11 @@ impl Game {
                         hit
                     } else if let Some(bot) = self.agents.by_id_mut(player) {
                         let toward = source.map(|p| p - bot.agent.session.player.pos);
-                        let blocked = toward
-                            .is_some_and(|d| bot.agent.session.shield_intercept(bot.agent.selected, damage, d).blocked);
+                        let shield = toward.map(|d| bot.agent.session.shield_intercept(bot.agent.selected, damage, d));
+                        if let Some(shield) = shield {
+                            bot.agent.session.shield_sounds(shield, &mut self.mobs.entities);
+                        }
+                        let blocked = shield.is_some_and(|s| s.blocked);
                         let hit = !blocked
                             && bot.agent.hurt(damage, Cause::BEE_STING, DVec3::ZERO, &mut self.mobs.entities) > 0.;
                         if hit && poison > 0 {
@@ -767,6 +791,10 @@ impl Game {
                             super::utilities::decor_feedback(&mut self.audio, pos, effect);
                             continue;
                         }
+                        MobSound::Decor(effect) => {
+                            super::utilities::decor_feedback(&mut self.audio, pos, effect);
+                            continue;
+                        }
                         MobSound::Allay(action) => (Sound::Allay(action), 0.8),
                         MobSound::Warden(cue) => (Sound::Warden(cue), warden_volume(cue)),
                         MobSound::Hurt(MobKind::Warden) => (Sound::Warden(voxelcraft::entity::warden::Cue::Hurt), 1.0),
@@ -876,6 +904,17 @@ impl Game {
                         MobSound::Step(cue) => {
                             let sound = Sound::MobStep(cue);
                             self.audio.play_in(sound.source(), sound, Some(pos), cue.volume(), (1.0, 1.0));
+                            continue;
+                        }
+                        // v1.0 second gap round R3: attack, shield and equip sounds.
+                        MobSound::Combat(cue) => {
+                            let sound = Sound::Combat(cue);
+                            self.audio.play_in(sound.source(), sound, Some(pos), cue.volume(), cue.pitch());
+                            continue;
+                        }
+                        MobSound::MobEquip(cue, hostile) => {
+                            let source = if hostile { SoundSource::Hostile } else { SoundSource::Neutral };
+                            self.audio.play_in(source, Sound::Combat(cue), Some(pos), cue.volume(), cue.pitch());
                             continue;
                         }
                         MobSound::BabyTurtle(death) => {

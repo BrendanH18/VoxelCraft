@@ -22,6 +22,10 @@ pub(super) struct State {
     /// lowers by; it restarts with the charge (attack, miss, item change).
     swap_ticker: u32,
     last_held: Option<Item>,
+    /// v1.0 second gap round R3: the armor and off-hand stacks as the last
+    /// tick left them (`None` before the first tick, Java's `firstTick`),
+    /// for the equip sounds of `LivingEntity.onEquipItem`.
+    equip_seen: Option<[Option<crate::inventory::Stack>; 5]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,6 +64,12 @@ pub enum Outcome {
         sprint_knockback: bool,
         /// A sword sweep struck (and `doSweepAttack` ran): its sound and particle.
         sweep: bool,
+        /// v1.0 second gap round R3: the target took the hit (`Player.attack`'s
+        /// `wasHurt`); a refused hit plays `entity.player.attack.nodamage`.
+        hurt: bool,
+        /// v1.0 second gap round R3: the struck entity's box a sweep spread
+        /// from, for adapters that sweep other players (LAN PvP).
+        sweep_box: Option<(DVec3, DVec3)>,
         /// The hit's extra knockback stopped the attacker's sprint and slowed its motion
         /// (`causeExtraKnockback`); adapters holding a sprint flag clear it.
         sprint_cancelled: bool,
@@ -98,15 +108,28 @@ pub struct Smash {
 }
 
 impl Outcome {
-    /// The sounds Java's `Player.attack` plays for this hit, in order.
+    /// The sounds Java's `Player.attack` plays for this hit, in order. A
+    /// deflected fireball plays only `nodamage` (`deflectProjectile`); a
+    /// fence knot, item frame or painting none (`skipAttackInteraction`).
     pub fn sounds(&self) -> Vec<crate::knockback::AttackSound> {
         match *self {
-            Outcome::Hit { critical, strong, sprint_knockback, sweep, .. } => {
-                crate::knockback::attack_sounds(strong, sprint_knockback, critical, sweep, true)
+            Outcome::Hit { target: Target::Fireball, .. } => vec![crate::knockback::AttackSound::NoDamage],
+            Outcome::Hit { target: Target::FenceKnot, .. } => Vec::new(),
+            Outcome::Hit { target: Target::Decor(effect), .. } if !effect.is_some_and(stand_hit) => Vec::new(),
+            Outcome::Hit { critical, strong, sprint_knockback, sweep, hurt, .. } => {
+                crate::knockback::attack_sounds(strong, sprint_knockback, critical, sweep, hurt)
             }
             Outcome::Jab { .. } | Outcome::Missed { .. } => Vec::new(),
         }
     }
+}
+
+/// v1.0 second gap round R3: a punch an armor stand took (`ArmorStand.hurtServer`
+/// returning true: a wobble or a break), unlike an item frame's or painting's,
+/// which `skipAttackInteraction` keeps out of `Player.attack`.
+fn stand_hit(effect: crate::entity::decor::Effect) -> bool {
+    use crate::entity::decor::{Effect, Kind};
+    matches!(effect, Effect::Wobbled | Effect::Broken(Kind::Stand))
 }
 
 impl PlayerSession {
@@ -205,6 +228,55 @@ impl PlayerSession {
         let resistance = f64::from(self.inventory.knockback_resistance()).clamp(-2.0, 1.0);
         let motion = hit.apply(self.player.vel / knockback::TICK_RATE, resistance, self.player.on_ground, jitter);
         self.player.vel = motion * knockback::TICK_RATE;
+    }
+
+    /// v1.0 second gap round R3: the items that went into this player's
+    /// armor slots or off-hand since the last call, each into the slot its
+    /// `Equippable` names: `LivingEntity.onEquipItem` plays their equip
+    /// sound whenever a slot is set to a stack that isn't the same item
+    /// with the same components, however it got there (using it, an
+    /// inventory click or shift-click, the swap key, a dispenser, a
+    /// command). Wear and repair change only the damage and play nothing;
+    /// taking a piece off plays nothing; nothing plays on the first call
+    /// (`firstTick`, a world just loaded) or for a spectator.
+    pub fn newly_equipped(&mut self) -> Vec<Item> {
+        use crate::inventory::Stack;
+        let inv = &self.inventory;
+        let now = [inv.armor[0], inv.armor[1], inv.armor[2], inv.armor[3], inv.offhand];
+        let Some(seen) = self.combat.equip_seen.replace(now) else { return Vec::new() };
+        if self.mode == crate::rules::GameMode::Spectator {
+            return Vec::new();
+        }
+        let unworn = |s: Stack| Stack { damage: 0, ..s };
+        now.into_iter()
+            .zip(seen)
+            .enumerate()
+            .filter_map(|(slot, (new, old))| {
+                let new = new?;
+                if old.is_some_and(|old| unworn(old) == unworn(new)) {
+                    return None;
+                }
+                let fits = match slot {
+                    4 => new.item == Item::SHIELD,
+                    piece => new.item.wear_slot().is_some_and(|p| p as usize == piece),
+                };
+                fits.then_some(new.item)
+            })
+            .collect()
+    }
+
+    /// v1.0 second gap round R3: [`Self::newly_equipped`]'s sounds, queued at
+    /// this player's feet with the entity sounds: `Equippable.equipSound`,
+    /// the elytra's `item.armor.equip_elytra` among them.
+    pub fn equip_sounds(&mut self, entities: &mut Entities) {
+        let at = self.player.pos;
+        for item in self.newly_equipped() {
+            if item == crate::content::elytra::ELYTRA {
+                entities.flight_sound(crate::content::fireworks::Cue::EquipElytra, at);
+            } else if let Some(cue) = crate::combat_cues::Cue::equip(item) {
+                entities.combat_sound(cue, at);
+            }
+        }
     }
 
     /// Restart the charge, as an attack or a swing at nothing does.
@@ -307,6 +379,10 @@ impl PlayerSession {
         let mut decor_effect = None;
         let landed;
         let mut swept = false;
+        // v1.0 second gap round R3: the struck entity's box, which a sweep
+        // spreads from (`doSweepAttack` runs after any hit the target took).
+        let mut target_box = None;
+        let mut mob_target = None;
         // Java `itemAttackInteraction` wears the weapon only against a
         // LivingEntity (a dragon part counts as its dragon), never a crystal or cart.
         let mut living_hit = false;
@@ -324,8 +400,21 @@ impl PlayerSession {
                         .cart_ray(eye, dir, cart_reach)
                         .is_some_and(|i| entities.minecarts[i].kind.cushion().is_some());
                 let cart = entities.cart_ray(eye, dir, cart_reach).map(|i| entities.minecarts[i].pos);
+                let struck = entities.cart_ray(eye, dir, cart_reach).map(|i| entities.minecarts[i].id);
+                target_box = entities.cart_ray(eye, dir, cart_reach).map(|i| entities.minecarts[i].aabb());
                 // `VehicleEntity.hurtServer` takes the attack's damage (v1.0 Track 7).
                 landed = !denied && entities.hurt_cart_by(eye, dir, cart_reach, self.mode.is_creative(), base + other);
+                // v1.0 second gap round R3: `causeExtraKnockback` pushes a
+                // vehicle it didn't break (`Entity.push`, it isn't living):
+                // `(-sin(yaw) * k, 0.1, cos(yaw) * k)` blocks a tick.
+                if landed
+                    && extra > 0.0
+                    && let Some(c) = entities.minecarts.iter_mut().find(|c| Some(c.id) == struck)
+                {
+                    let (sin, minus_cos) = knockback::facing_vector(yaw);
+                    let k = f64::from(extra);
+                    c.vel += DVec3::new(-sin * k, 0.1, -minus_cos * k);
+                }
                 // v1.0 Track 9: `VehicleEntity.hurtServer` posts `entity_damage`
                 // from the attacker.
                 if landed && let Some(at) = cart {
@@ -344,6 +433,7 @@ impl PlayerSession {
             }
             Target::Decor(_) => {
                 let decor = entities.decor_ray(eye, dir, reach).map(|(i, _)| entities.decor[i].pos);
+                target_box = entities.decor_ray(eye, dir, reach).map(|(i, _)| entities.decor[i].aabb());
                 let hit = entities.hurt_decor(eye, dir, reach, self.mode.is_creative());
                 landed = hit.is_some();
                 // v1.0 Track 9: a framed item knocked out posts `block_change`
@@ -363,10 +453,15 @@ impl PlayerSession {
                     }
                 }
                 decor_effect = hit.map(|(_, effect)| effect);
+                // An armor stand is a `LivingEntity`: the hit wears the
+                // weapon (`itemAttackInteraction`). Frames and paintings
+                // never reach `Player.attack` (`skipAttackInteraction`).
+                living_hit = decor_effect.is_some_and(stand_hit);
                 hit.map_or(eye + dir * 2.0, |(at, _)| at)
             }
             Target::Fight => {
                 let (hit, t) = entities.fight_raycast(eye, dir, reach).ok_or("target vanished")?;
+                target_box = entities.fight_box(hit);
                 living_hit = hit.is_dragon();
                 landed = entities.strike_as(hit, base + other, self.id, self.mode.is_creative());
                 if landed && other > 0.0 {
@@ -378,7 +473,8 @@ impl PlayerSession {
             }
             Target::Mob(i) => {
                 let at = entities.mobs[i].pos + DVec3::Y * 0.5;
-                landed = entities.mobs[i].alive();
+                mob_target = Some(i);
+                target_box = Some(entities.mobs[i].aabb());
                 let before = entities.mobs[i].health;
                 let hit = PlayerMelee {
                     held: stack,
@@ -394,7 +490,9 @@ impl PlayerSession {
                     armor_effectiveness,
                     pitch: -self.player.pitch.to_degrees(),
                 };
-                killed = entities.player_melee(i, hit);
+                // v1.0 second gap round R3: `landed` is `hurtServer`'s answer
+                // (the hurt cooldown and other refusals say no).
+                (killed, landed) = entities.player_melee_landed(i, hit);
                 living_hit = true;
                 swept = landed && sweep;
                 let hurt = killed.is_some() || entities.mobs.get(i).is_some_and(|m| m.health < before);
@@ -404,27 +502,84 @@ impl PlayerSession {
                 at
             }
         };
+        // v1.0 second gap round R3: `Player.attack` sweeps after a sword hit
+        // on any entity the hit hurt, not only a mob: a minecart or boat, an
+        // End crystal, a dragon part or an armor stand.
+        let hurt_any = landed && (!matches!(target, Target::Decor(_)) || living_hit);
+        let attacking = !matches!(target, Target::FenceKnot | Target::Fireball)
+            && (!matches!(target, Target::Decor(_)) || living_hit);
+        if sweep && hurt_any && mob_target.is_none() && attacking {
+            swept = true;
+            if let Some(target_box) = target_box {
+                let sweep = crate::entity::PlayerSweep {
+                    held: stack,
+                    base: base + smash_bonus,
+                    strength,
+                    origin,
+                    yaw,
+                    owner: self.id,
+                };
+                entities.player_sweep(target_box, None, sweep);
+            }
+        }
+        // Swept armor stands (`ArmorStand.hurtServer`), round any target.
+        if swept && let Some(target_box) = target_box {
+            use crate::entity::decor::Effect;
+            use crate::world::vibration::GameEvent as E;
+            let creative = self.mode.is_creative();
+            for (at, effect) in entities.sweep_stands(target_box, origin, creative) {
+                let event = if let Effect::Broken(_) = effect { E::EntityDie } else { E::EntityDamage };
+                entities.sculk.post(at, event, self.event_source(), None);
+            }
+        }
         if swept {
-            // `doSweepAttack`'s particle, one block ahead of the attacker: (x - sin, z + cos).
+            // `doSweepAttack`'s particle, one block ahead of the attacker:
+            // (x - sin, y + height / 2, z + cos), Java's `sweep_attack`.
             let (sin, cos) = knockback::facing_vector(yaw);
             let at = DVec3::new(origin.x - sin, origin.y + 0.5 * self.player.collision_shape().height, origin.z - cos);
             entities.particles.push(crate::particles::Request::Burst(crate::particles::Burst::new(
-                crate::particles::Kind::Poof,
+                crate::particles::Kind::SweepAttack,
                 at,
                 1,
             )));
         }
+        // v1.0 second gap round R3: `Player.attack`'s sounds, at the
+        // attacker's feet, for every player and input path.
+        let outcome_sounds = Outcome::Hit {
+            player: self.id,
+            target: if let Target::Decor(_) = target { Target::Decor(decor_effect) } else { target },
+            at: origin,
+            strength,
+            critical,
+            strong,
+            sprint_knockback,
+            sweep: swept,
+            hurt: landed,
+            sweep_box: None,
+            sprint_cancelled: false,
+            killed: None,
+            tool_broken: None,
+            smash: None,
+        }
+        .sounds();
+        // Nothing plays when the attack has no damage at all (`baseDamage > 0 || magicBoost > 0`).
+        if base + smash_bonus > 0.0 || other > 0.0 {
+            for sound in outcome_sounds {
+                entities.combat_sound(crate::combat_cues::Cue::attack(sound), origin);
+            }
+        }
         // `causeExtraKnockback`: any hit that pushes stops the sprint and slows the attacker.
-        // A deflected fireball and a leash knot return before any hurt.
-        let sprint_cancelled = landed && extra > 0.0 && matches!(target, Target::Mob(_) | Target::Fight | Target::Cart);
+        // A deflected fireball, a leash knot, an item frame and a painting return before any hurt.
+        let sprint_cancelled = landed && extra > 0.0 && attacking;
         if sprint_cancelled {
             self.player.vel = knockback::slow_attacker(self.player.vel);
             self.player.sprinting = false;
         }
         let mut tool_broken = None;
         if landed && self.mode.is_survival() {
-            // A fireball is only deflected (Java returns before exhaustion).
-            if matches!(target, Target::Mob(_) | Target::Fight | Target::Cart) {
+            // A fireball is only deflected (Java returns before exhaustion);
+            // an armor stand's hit costs it like any other.
+            if attacking {
                 self.vitals.hunger.exhaust(survival::EXHAUST_ATTACK);
             }
             if let Some(item) = held
@@ -444,6 +599,8 @@ impl PlayerSession {
             strong,
             sprint_knockback,
             sweep: swept,
+            hurt: landed,
+            sweep_box: target_box.filter(|_| swept),
             sprint_cancelled,
             killed,
             tool_broken,

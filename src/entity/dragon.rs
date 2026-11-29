@@ -528,7 +528,7 @@ impl Fight {
             fight.gateway_entities.load_section(s);
         }
         // Saves from before gateways kept their age: the gateways kills
-        // opened and the exits built for them, past their spawn beams.
+        // opened and the exits built for them, at Java's missing `Age`, 0.
         let opened: Vec<IVec3> =
             (0..fight.gateways).filter(|i| !fight.unbuilt.contains(i)).map(|i| fight.gateway_order[i]).collect();
         for p in opened.into_iter().chain(fight.links.iter().flat_map(|&(a, b)| [a, b])) {
@@ -2647,7 +2647,13 @@ impl BreathCloud {
                 if inside && !self.cooldowns.iter().any(|&(id, _)| id == t.id) {
                     self.cooldowns.push((t.id, 20));
                     events.push(EntityEvent::PlayerHit {
-                        java: None,
+                        // v1.0 second gap round R12: `indirectMagic(cloud,
+                        // dragon)` takes `hurtServer`'s push away from the
+                        // cloud (its source position).
+                        java: Some(crate::knockback::Hit {
+                            pushes: [Some(crate::knockback::Push::hurt(self.pos, t.pos)), None],
+                            ..Default::default()
+                        }),
                         player: t.id,
                         damage: self.damage,
                         knockback: glam::Vec3::ZERO,
