@@ -1010,6 +1010,7 @@ mod allay;
 mod animals;
 mod aquatic;
 mod babies;
+mod adult_rigs;
 mod baby_rigs;
 mod bee;
 mod breeze;
@@ -1028,7 +1029,6 @@ mod phantom;
 mod rig;
 mod rigged;
 mod shulker;
-mod sniffer;
 mod villager_outfit;
 mod warden;
 mod wither;
@@ -1200,7 +1200,7 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
             mounts::pose(m, time, alpha)
         }
         MobKind::Llama => mounts::llama(m),
-        MobKind::Camel | MobKind::CamelHusk => mounts::camel(m),
+        MobKind::Camel | MobKind::CamelHusk => mounts::camel(m, alpha),
         MobKind::HappyGhast => new_mobs::happy_ghast(m, time),
         MobKind::Wither => wither::pose(m, time),
         MobKind::Nautilus | MobKind::ZombieNautilus => new_mobs::nautilus(m, time),
@@ -1238,10 +1238,10 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
         MobKind::Frog => passive::frog(m),
         MobKind::PolarBear => passive::polar_bear(m),
         MobKind::Panda => passive::panda(m, time),
-        MobKind::Armadillo => passive::armadillo(m),
+        MobKind::Armadillo => adult_rigs::armadillo::pose(m, alpha),
         MobKind::Ocelot => passive::ocelot(m),
         MobKind::CopperGolem => copper_golem::pose(m, time),
-        MobKind::Sniffer => sniffer::pose(m, time),
+        MobKind::Sniffer => adult_rigs::sniffer::pose(m, alpha),
         MobKind::Warden => warden::pose(m, time),
         MobKind::Creaking => creaking::pose(m, time),
         MobKind::Allay => allay::pose(m, time, alpha),
@@ -2842,6 +2842,11 @@ mod tests {
                     // v1.0 gap Track 7e: `ZombieVillagerModel` isn't scaled
                     // like the villager's: its 10-pixel head tops 34 pixels.
                     MobKind::ZombieVillager => 0.175,
+                    // v1.0 second gap round R6: `GuardianModel`'s 16-pixel
+                    // body and its top spikes (to about 20.6 pixels) stand
+                    // above the 0.85 box; the elder's are scaled 2.35.
+                    MobKind::Guardian => 20.6 / 16.0 - 0.85,
+                    MobKind::ElderGuardian => 2.35 * 20.6 / 16.0 - kind.shape().height as f32,
                     _ => 0.0,
                 };
             assert!((hi.y - h).abs() < 0.15, "{kind:?} top {} vs box {h}", hi.y);

@@ -204,6 +204,8 @@ pub(super) enum JKind {
     Observer {
         on: bool,
     },
+    /// The cauldron's body; its contents stay the game's last box.
+    Cauldron,
 }
 
 /// v1.0 second gap round R6: the cross-shaped blocks drawn from baked

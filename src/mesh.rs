@@ -173,6 +173,34 @@ pub struct JavaItemFace {
     pub uv: [[f32; 2]; 4],
     pub layer: u16,
     pub normal: [f32; 3],
+    /// The face (0 +X .. 5 -Z) its brightness comes from.
+    pub shade: usize,
+}
+
+fn java_faces_of(b: Block, jm: java_uv::JModel) -> Vec<JavaItemFace> {
+    jm.faces
+        .iter()
+        .map(|&id| {
+            let f = java_uv::jface(id);
+            let corners: [[f32; 3]; 4] = std::array::from_fn(|k| f.vertex(k));
+            let uv = std::array::from_fn(|k| f.tex_uv(k));
+            let base = b.info().tex[usize::from(f.dir)] as u32;
+            let layer = jm.layer(b, f, base) as u16;
+            let (a, c) = (glam::Vec3::from(corners[0]), glam::Vec3::from(corners[1]));
+            let normal = (c - a).cross(glam::Vec3::from(corners[2]) - a).normalize_or_zero().to_array();
+            JavaItemFace { corners, uv, layer, normal, shade: usize::from(f.shade) }
+        })
+        .collect()
+}
+
+/// v1.0 second gap round R6: the baked Java faces of the placed state
+/// `block`, for blocks drawn outside the terrain (falling and moving
+/// blocks), where the game draws its whole model from them; `None`
+/// otherwise.
+pub fn java_block_faces(block: Block) -> Option<Vec<JavaItemFace>> {
+    let b = block.canonical();
+    let jm = java_uv::java_model(b, |_| Block::AIR).filter(|jm| jm.replaces())?;
+    Some(java_faces_of(b, jm))
 }
 
 /// v1.0 second gap round R6: the faces of `block`'s item model where it is
@@ -182,21 +210,7 @@ pub struct JavaItemFace {
 pub fn java_item_faces(block: Block) -> Option<Vec<JavaItemFace>> {
     let b = block.canonical();
     let jm = java_uv::java_item_model(b)?;
-    Some(
-        jm.faces
-            .iter()
-            .map(|&id| {
-                let f = java_uv::jface(id);
-                let corners: [[f32; 3]; 4] = std::array::from_fn(|k| f.vertex(k));
-                let uv = std::array::from_fn(|k| f.tex_uv(k));
-                let base = b.info().tex[usize::from(f.dir)] as u32;
-                let layer = jm.layer(b, f, base) as u16;
-                let (a, c) = (glam::Vec3::from(corners[0]), glam::Vec3::from(corners[1]));
-                let normal = (c - a).cross(glam::Vec3::from(corners[2]) - a).normalize_or_zero().to_array();
-                JavaItemFace { corners, uv, layer, normal }
-            })
-            .collect(),
-    )
+    Some(java_faces_of(b, jm))
 }
 
 /// Margin for adjacent face/corner light, AO and connected shape samples.
@@ -2505,7 +2519,7 @@ mod tests {
     fn cauldrons_are_javas_model_layout() {
         use crate::world::utilities::{Contents, cauldron, t as u};
         let fixture = baked_fixture();
-        let faces = &fixture["j_cauldrons"]["cauldron"];
+        let faces = &fixture["j_cauldrons"][""];
         let drawn = check_java_faces(&mesh_blocks(&[([5, 5, 5], cauldron(Contents::Empty))]), faces, "cauldron");
         assert_eq!(drawn.len(), faces.len());
         let layers = [u::CAULDRON_SIDE, u::CAULDRON_TOP, u::CAULDRON_BOTTOM, crate::content::model_art::CAULDRON_INNER]
