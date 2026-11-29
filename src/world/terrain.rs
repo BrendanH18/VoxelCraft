@@ -36,6 +36,11 @@ pub(in crate::world) use beard::{beard_reaches, beard_thin};
 #[path = "biome_features.rs"]
 mod biome_features;
 mod density;
+#[path = "java_plants.rs"]
+mod java_plants;
+#[path = "java_trees.rs"]
+mod java_trees;
+pub(in crate::world) use density::Carved;
 #[cfg(test)]
 mod gen5_tests;
 #[cfg(test)]
@@ -331,6 +336,10 @@ pub struct Generator {
     pub buried_treasure: super::buried_treasure::BuriedTreasure,
     columns: Mutex<FxHashMap<IVec2, Arc<ChunkColumns>>>,
     adapted_columns: Mutex<FxHashMap<IVec2, Arc<ChunkColumns>>>,
+    /// Generation 7 (v1.0 second gap round R7, GEN-02a): density fields
+    /// before floating rock is taken out, which the floating test reads
+    /// around each chunk column.
+    raw_columns: Mutex<FxHashMap<IVec2, Arc<ChunkColumns>>>,
     climate: ClimateNoise,
     caves: Caves,
     /// Surface patches: podzol, gravel, coarse dirt, moss.
@@ -409,6 +418,7 @@ impl Generator {
             buried_treasure: super::buried_treasure::BuriedTreasure::new(seed),
             columns: Mutex::new(FxHashMap::default()),
             adapted_columns: Mutex::new(FxHashMap::default()),
+            raw_columns: Mutex::new(FxHashMap::default()),
             climate: ClimateNoise::new(seed),
             caves: Caves::new(seed),
             patch: p(31),
@@ -984,6 +994,11 @@ impl Generator {
         // Java places geodes in `local_modifications`, after carvers and
         // before monster rooms, ores and cave vegetation.
         self.geodes.paint(self, &mut blocks, base);
+        // Generation 7 (R7, GEN-03): Java's icebergs and blue ice, in the
+        // same step.
+        if self.generation >= Generation::V7 {
+            super::icebergs::paint(self, &mut blocks, base);
+        }
         if base.y <= max_h {
             // Vein origins can lie outside the chunk: use their real biome
             // so both chunks agree on the vein.
@@ -1005,7 +1020,17 @@ impl Generator {
                     self.biome_at(IVec3::new(x, y, z))
                 }
             };
-            super::ore::paint(self.seed, self.generation, blocks.as_mut(), base, biome_at, cave_at);
+            // Generation 7 (R7, GEN-02b): air exposure reads the carved
+            // terrain across the chunk's border.
+            let mut carved = (self.generation >= Generation::V7).then(|| density::Carved::new(self));
+            let mut outside = |p: IVec3| carved.as_mut().map_or(Block::STONE, |c| c.block(p));
+            let outside: Option<&mut dyn FnMut(IVec3) -> Block> =
+                (self.generation >= Generation::V7).then_some(&mut outside);
+            super::ore::paint(self.seed, self.generation, blocks.as_mut(), base, biome_at, cave_at, outside);
+            // Generation 7 (R7): the step's disks and underwater magma.
+            if self.generation >= Generation::V7 {
+                super::disks::paint(self, &mut blocks, base);
+            }
             if base.y < max_h - 15 {
                 self.decorate_caves(&mut blocks, base, &columns);
             }
@@ -1015,12 +1040,21 @@ impl Generator {
         }
         if base.y <= max_h + TREE_TOP && top >= min_h - 40 {
             self.column_features(&mut blocks, base, &columns);
-            self.place_trees(&mut blocks, base);
-            if self.generation >= Generation::V2 {
-                self.place_ground_features(&mut blocks, base);
+            if self.generation >= Generation::V7 {
+                // R7 (GEN-03): Java's tree, huge mushroom, fallen tree,
+                // cactus and forest rock features.
+                self.place_trees_v7(&mut blocks, base);
+            } else {
+                self.place_trees(&mut blocks, base);
+                if self.generation >= Generation::V2 {
+                    self.place_ground_features(&mut blocks, base);
+                }
             }
             self.place_plants(&mut blocks, base, &columns);
-            if self.generation >= Generation::V2 {
+            if self.generation >= Generation::V7 {
+                // R7 (GEN-03): Java's surface plant patches.
+                self.place_plants_v7(&mut blocks, base);
+            } else if self.generation >= Generation::V2 {
                 self.place_biome_plants(&mut blocks, base, &columns);
             }
             if self.generation >= Generation::V3 {
@@ -1095,6 +1129,20 @@ impl Generator {
     /// Frozen oceans have holes in their ice; other frozen water freezes over.
     fn ice_sheet(&self, x: i32, z: i32, biome: Biome) -> bool {
         !biome.is_ocean() || self.feature.noise2(x as f32 / 23.0, z as f32 / 23.0) > -0.3
+    }
+
+    /// The lowest column top plants grow on. The sea fills up to y 62, so
+    /// ground at y 62 is dry; generations before 7 left it bare, while
+    /// Java decorates it (R7, the stabilisation record's "not fixed" item).
+    fn lowest_dry_ground(&self) -> i32 {
+        if self.generation >= Generation::V7 { SEA_LEVEL - 1 } else { SEA_LEVEL }
+    }
+
+    /// Whether the sea's top block over column `(x, z)` is ice (R7's
+    /// icebergs build over it).
+    pub(super) fn ice_sheet_at(&self, x: i32, z: i32) -> bool {
+        let col = self.column(x, z);
+        col.frozen && self.ice_sheet(x, z, col.biome)
     }
 
     /// Noise caves, ravines and aquifers.
@@ -1347,12 +1395,14 @@ impl Generator {
                     } else if matches!(col.biome, LukewarmOcean | DeepLukewarmOcean) && roll > 0.985 {
                         put(floor + 1, ob::sea_pickles(1 + (roll * 1000.0) as u8 % 4), is_water);
                     }
-                    if col.biome == Swamp && depth <= 2 && roll > 0.95 {
+                    // Generation 7 places Java's `patch_waterlily` (`world::terrain::java_trees`).
+                    if col.biome == Swamp && depth <= 2 && roll > 0.95 && self.generation < Generation::V7 {
                         put(SEA_LEVEL, ob::LILY_PAD, |b| b == Block::AIR);
                     }
                 }
-                // Icebergs: packed ice mounds rising from frozen seas.
-                if matches!(col.biome, FrozenOcean | DeepFrozenOcean) {
+                // Icebergs: packed ice mounds rising from frozen seas
+                // (generation 7 builds Java's instead, `world::icebergs`).
+                if matches!(col.biome, FrozenOcean | DeepFrozenOcean) && self.generation < Generation::V7 {
                     let n = self.feature.fbm2(wx as f32 / 30.0 - 50.0, wz as f32 / 30.0, 3);
                     if n > 0.38 {
                         let up = ((n - 0.38) * 70.0) as i32;
@@ -1637,7 +1687,7 @@ impl Generator {
             for x in 0..CHUNK_SIZE {
                 let col = *columns.at(x, z);
                 let y = col.height - base.y;
-                if !(0..CHUNK_SIZE_I - 2).contains(&y) || col.height < SEA_LEVEL {
+                if !(0..CHUNK_SIZE_I - 2).contains(&y) || col.height < self.lowest_dry_ground() {
                     continue;
                 }
                 let (wx, wz) = (base.x + x as i32, base.z + z as i32);
@@ -1653,9 +1703,14 @@ impl Generator {
                 }
                 let roll = hash_f(wx, 0, wz, self.seed ^ 0x9A5);
                 let grassy = matches!(soil, Block::GRASS | Block::SNOWY_GRASS) || soil == ob::PODZOL;
+                // Generation 7 places Java's patches instead (`java_plants`);
+                // only the bamboo and the pale gardens' moss carpets below
+                // stay from here (R7).
+                let java = self.generation >= Generation::V7;
 
                 // Sugar cane on the banks of rivers, lakes and the sea.
-                if matches!(soil, Block::GRASS | Block::SAND | Block::RED_SAND | Block::DIRT)
+                if !java
+                    && matches!(soil, Block::GRASS | Block::SAND | Block::RED_SAND | Block::DIRT)
                     && hash_f(wx, 1, wz, self.seed ^ 0xCA5) < 0.12
                     && Self::water_beside(blocks, x, y as usize, z)
                 {
@@ -1695,6 +1750,8 @@ impl Generator {
                     y as usize + 2 < CHUNK_SIZE && b[index(x, y as usize + 2, z)] == Block::AIR
                 };
                 let plant: Option<(Block, Option<Block>)> = match (col.biome, grassy) {
+                    (PaleGarden, true) if java && roll < 0.3 => Some((ob::PALE_MOSS_CARPET, None)),
+                    _ if java => None,
                     (_, true) if pumpkins && roll > 0.97 && !col.biome.is_cold() => Some((Block::PUMPKIN, None)),
                     (Plains | SunflowerPlains | Meadow, true) if flowery && roll < 0.07 => Some((flower, None)),
                     (SunflowerPlains, true) if roll < 0.12 && tall_grass(blocks) => {
@@ -1794,6 +1851,19 @@ impl Generator {
         );
         for p in attempts {
             let l = p - base;
+            // Generation 7 (R7): a flower on the chunk's lowest layer reads
+            // its soil, the top of the chunk below, from the terrain.
+            if l.y == 0 && self.generation >= Generation::V7 {
+                let col = self.terrain_column(p.x, p.z);
+                let i = index(l.x as usize, 0, l.z as usize);
+                if p.y - 1 == col.height
+                    && blocks[i] == Block::AIR
+                    && super::eyeblossom::CLOSED.can_stay_on(self.ground_block(col, p.x, p.z))
+                {
+                    blocks[i] = super::eyeblossom::CLOSED;
+                }
+                continue;
+            }
             if !(1..CHUNK_SIZE_I).contains(&l.y) {
                 continue;
             }
@@ -2483,6 +2553,13 @@ mod tests {
                     let at = IVec3::new(x, col.height, z);
                     let (top, above) = (block(&g, &mut new_chunks, at), block(&g, &mut new_chunks, at + IVec3::Y));
                     let pool = g.swamp_pool(biome, col.height, x, z);
+                    // Generation 7 (R7): Java's 25 mangroves a chunk root in
+                    // the shore; cells under a tree aren't shore to judge.
+                    if biome == Biome::MangroveSwamp
+                        && (top.is_log() || top == ob::MANGROVE_ROOTS || top == ob::MUDDY_MANGROVE_ROOTS)
+                    {
+                        continue;
+                    }
                     match top {
                         Block::WATER if pool => {
                             pools += 1;
@@ -2494,6 +2571,9 @@ mod tests {
                         }
                         Block::GRASS if biome == Biome::Swamp && !pool => dry += 1,
                         b if b == ob::MUD && biome == Biome::MangroveSwamp && !pool => dry += 1,
+                        // Generation 7 (R7): Java's `disk_grass` turns the mangrove
+                        // swamps' mud to grass in the open and dirt under cover.
+                        Block::GRASS | Block::DIRT if biome == Biome::MangroveSwamp && !pool => dry += 1,
                         Block::DIRT if biome == Biome::Swamp => panic!("bare dirt at {at}"),
                         _ => other += 1,
                     }
