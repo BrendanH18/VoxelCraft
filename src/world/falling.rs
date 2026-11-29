@@ -408,10 +408,13 @@ impl World {
 
     /// v1.0 R2: `FallingBlockEntity`'s `spawnAtLocation(block)` for a block
     /// that couldn't settle: its own item, only with `entity_drops`.
+    /// The item is the block's own (its loot, without a tool), whatever
+    /// `block_drops` is.
     pub(in crate::world) fn drop_fallen(&mut self, p: IVec3, block: Block) {
         if self.rules.entity_drops {
-            let item = crate::item::Item::from_block(block.canonical());
-            self.drops.push((p, crate::inventory::Stack::new(item, 1)));
+            let tile = std::mem::replace(&mut self.tile_drops, true);
+            self.spill_block(p, block);
+            self.tile_drops = tile;
         }
     }
 
