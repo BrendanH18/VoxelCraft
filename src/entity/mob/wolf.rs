@@ -152,6 +152,14 @@ impl Mob {
         self.wolf_ai().and_then(|w| w.target)
     }
 
+    /// The uid of the mob a wolf targets (`getTarget`), if it is a mob.
+    pub fn wolf_target_mob(&self) -> Option<u32> {
+        match self.wolf_target() {
+            Some(Foe::Mob(uid)) => Some(uid),
+            _ => None,
+        }
+    }
+
     /// `Mob.setTarget`.
     pub(crate) fn set_wolf_target(&mut self, target: Option<Foe>) {
         let w = self.wolf_ai_mut();
@@ -696,6 +704,15 @@ impl Entities {
                     seq,
                 )
             });
+            // `aiStep`'s `updatePersistentAnger` at the end of the tick that
+            // killed a mob target ends the anger before the target selector
+            // next looks (this game applies the bite after the mobs think).
+            if let Some(Foe::Mob(t)) = self.mobs[i].wolf_target()
+                && self.mobs[i].wolf_angry_mob() == Some(t)
+                && !self.mobs.iter().any(|c| c.uid == t && c.alive())
+            {
+                self.mobs[i].stop_being_angry();
+            }
             let full = selector::full_update(self.mobs[i].goals.ticks, uid);
             let mut rng = std::mem::replace(&mut self.rng, Rng::new(0));
             {

@@ -297,6 +297,8 @@ pub enum Sound {
     Brush(super::horns::BrushCue),
     /// v1.0 final Track F4: a mob's own footstep (`playStepSound`).
     MobStep(super::creatures::StepCue),
+    /// R11: leads tied, untied and breaking, and shears snipping them off.
+    Lead(crate::entity::leash::Cue),
 }
 
 /// v1.0 gap Track 5c: Java's `PORTAL_AMBIENT`, `PORTAL_TRIGGER` and
@@ -415,7 +417,8 @@ impl Sound {
     const HORN_END: usize = Self::WORK_END + 8;
     const DISC_END: usize = Self::HORN_END + Instrument::ALL.len();
     const BRUSH_END: usize = Self::DISC_END + super::horns::BrushCue::ALL.len();
-    pub const COUNT: usize = Self::BRUSH_END + super::creatures::StepCue::ALL.len();
+    const STEP_END: usize = Self::BRUSH_END + super::creatures::StepCue::ALL.len();
+    pub const COUNT: usize = Self::STEP_END + crate::entity::leash::Cue::ALL.len();
 
     /// Dense index in `0..COUNT`.
     pub fn key(self) -> usize {
@@ -458,6 +461,7 @@ impl Sound {
             Sound::Disc(i) => Self::HORN_END + i as usize,
             Sound::Brush(c) => Self::DISC_END + c as usize,
             Sound::MobStep(c) => Self::BRUSH_END + c as usize,
+            Sound::Lead(c) => Self::STEP_END + c as usize,
             Sound::Note(i) => 3 * M + 27 + Voice::ALL.len() * CALLS + i as usize,
             Sound::Thunder => Self::BASE_COUNT - 1,
             Sound::Bell => Self::BASE_COUNT - 4,
@@ -603,6 +607,7 @@ impl Sound {
             .chain(Instrument::ALL.map(Sound::Disc))
             .chain(super::horns::BrushCue::ALL.map(Sound::Brush))
             .chain(super::creatures::StepCue::ALL.map(Sound::MobStep))
+            .chain(crate::entity::leash::Cue::ALL.map(Sound::Lead))
     }
 
     /// v1.0 final Track F4: how far Java hears this sound, where it isn't
@@ -654,6 +659,7 @@ impl Sound {
             Sound::Disc(i) => format!("disc_{i:?}").to_ascii_lowercase(),
             Sound::Brush(c) => c.event().replace('.', "_"),
             Sound::MobStep(c) => c.event().replace('.', "_"),
+            Sound::Lead(c) => c.key().replace('.', "_"),
             Sound::Thunder => "lightning_thunder".into(),
             Sound::HoneySlide => "honey_block_slide".into(),
             Sound::HoneyDrink => "honey_drink".into(),
@@ -830,6 +836,9 @@ impl Sound {
             Sound::Brush(_) => SoundSource::Blocks,
             Sound::MobStep(super::creatures::StepCue::Silverfish) => SoundSource::Hostile,
             Sound::MobStep(_) => SoundSource::Neutral,
+            // `shearOffAllLeashConnections`: the player's source.
+            Sound::Lead(crate::entity::leash::Cue::ShearsSnip) => SoundSource::Players,
+            Sound::Lead(_) => SoundSource::Neutral,
             Sound::Mob(voice, _) => voice.source(),
         }
     }
@@ -865,6 +874,7 @@ impl Sound {
             Sound::Horn(_) | Sound::Disc(_) => 1,
             Sound::Brush(_) => 2,
             Sound::MobStep(_) => 3,
+            Sound::Lead(_) => 2,
             Sound::Warden(_) | Sound::Sculk(_) => 2,
             Sound::Sniffer(_) | Sound::Weapon(_) => 2,
             Sound::Step(_) => 4,
@@ -938,6 +948,7 @@ impl Sound {
             Sound::Disc(i) => note_sound(i, &mut rng),
             Sound::Brush(c) => super::horns::render_brush(c, &mut rng),
             Sound::MobStep(c) => super::creatures::render_step(c, &mut rng),
+            Sound::Lead(c) => super::leads::render(c, &mut rng),
             Sound::Thunder => thunder(&mut rng),
             Sound::HoneySlide => honey_sound(&mut rng, 0.35),
             Sound::HoneyDrink => honey_sound(&mut rng, 0.22),

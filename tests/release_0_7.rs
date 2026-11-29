@@ -179,7 +179,12 @@ fn wolf_attacks_its_owners_arrow_target() {
         }
     }
     assert!(e.mobs[1].health < MobKind::Cow.max_health(), "fixture arrow must hit the cow");
-    assert!(e.mobs[0].animal.as_ref().unwrap().foe.is_some(), "wolf should retaliate against its owner's target");
+    // R11: `OwnerHurtTargetGoal` takes it on the wolf's next full update.
+    let cow = e.mobs[1].uid;
+    for _ in 0..4 {
+        e.update(0.05, &Flat, &ctx());
+    }
+    assert_eq!(e.mobs[0].wolf_target_mob(), Some(cow), "wolf should retaliate against its owner's target");
 }
 #[test]
 fn wolf_defends_its_owner_from_a_zombie() {
@@ -194,11 +199,11 @@ fn wolf_defends_its_owner_from_a_zombie() {
     c.daylight = 0.;
     for _ in 0..80 {
         e.update(0.05, &Flat, &c);
-        if e.mobs[0].animal.as_ref().unwrap().foe.is_some() {
+        if e.mobs[0].wolf_target_mob().is_some() {
             break;
         }
     }
-    assert_eq!(e.mobs[0].animal.as_ref().unwrap().foe.map(|f| f.0), Some(zombie));
+    assert_eq!(e.mobs[0].wolf_target_mob(), Some(zombie));
 }
 
 fn run(e: &mut Entities, c: &Ctx, ticks: usize) -> Vec<voxelcraft::entity::EntityEvent> {

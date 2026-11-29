@@ -236,6 +236,8 @@ pub enum MobSound {
     /// v1.0 final F9: an item frame or painting a piston broke
     /// (`ITEM_FRAME_BREAK`, `GLOW_ITEM_FRAME_BREAK` or `PAINTING_BREAK`).
     DecorBroken(decor::Kind),
+    /// R11: leads tied, untied, breaking and sheared off.
+    Lead(leash::Cue),
 }
 
 /// Something an entity did that the game needs to react to.
@@ -1435,6 +1437,8 @@ pub struct Entities {
     /// Villagers meeting at each bell (Java `PoiTypes.MEETING`: 32 tickets).
     claimed_meetings: rustc_hash::FxHashMap<IVec3, u8>,
     pending_sounds: Vec<EntityEvent>,
+    /// R11: each fence knot's `checkInterval` (`leash::tick_knots`), not saved.
+    knot_checks: rustc_hash::FxHashMap<IVec3, u8>,
     /// Doors villagers opened, with seconds since a villager was last close by.
     door_watch: Vec<(IVec3, f32)>,
     trader_spawner: wandering_trader::Spawner,
@@ -1604,6 +1608,7 @@ impl Entities {
             claimed_jobs: Default::default(),
             claimed_meetings: Default::default(),
             pending_sounds: Vec::new(),
+            knot_checks: rustc_hash::FxHashMap::default(),
             door_watch: Vec::new(),
             trader_spawner: Default::default(),
             trader_leaders: Default::default(),

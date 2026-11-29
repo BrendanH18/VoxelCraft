@@ -116,7 +116,9 @@ fn wolves_leap_at_a_target_two_to_four_blocks_off() {
             let m = &e.mobs[0];
             if !was && m.slot_running(Slot::Leap) {
                 leaps += 1;
-                assert!((m.vel.y - 0.4 * 20.0).abs() < 1.0, "{}", m.vel.y);
+                // 0.4 a tick, less the same tick's gravity and drag
+                // ((0.4 - 0.08) * 0.98 in Java's travel).
+                assert!((5.5..=8.0).contains(&m.vel.y), "{}", m.vel.y);
                 assert!(!m.slot_running(Slot::Melee), "the leap took MOVE from the melee goal");
             }
         }

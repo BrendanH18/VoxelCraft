@@ -806,6 +806,7 @@ impl Game {
                         MobSound::SulfurCube(cue) => (Sound::SulfurCube(cue), 0.8),
                         // v1.0 gap Track 3b: `makeSound` at volume 1.
                         MobSound::Mount(cue) => (Sound::Mount(cue), 1.0),
+                        MobSound::Lead(cue) => (Sound::Lead(cue), 1.0),
                         // v1.0 gap Track 2f: the fox's own sounds; its night
                         // screech plays at volume 2.
                         MobSound::Fox(cue) => {
