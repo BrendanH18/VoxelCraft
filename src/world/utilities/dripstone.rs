@@ -84,9 +84,9 @@ impl World {
         if !speleothem(fell.block) {
             return false;
         }
-        if self.tile_drops {
-            self.spill_block(p, fell.block);
-        }
+        // v1.0 R2: `FallingBlockEntity`'s `spawnAtLocation(block)`, which
+        // `entity_drops` gates (not `block_drops`).
+        self.drop_fallen(p, fell.block);
         if fell.hurt > 0.0 {
             let damage = fall_damage(fell.from_y - p.y as f64, fell.hurt);
             if damage > 0.0 {

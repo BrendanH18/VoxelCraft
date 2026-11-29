@@ -260,7 +260,23 @@ impl Entities {
             {
                 let dir = (player.pos - pos).normalize_or_zero();
                 events.push(EntityEvent::PlayerHit {
-                    java: None,
+                    // v1.0 second gap round R3: `IronGolem.doHurtTarget`:
+                    // `hurtServer`'s push, then, for a hit that landed,
+                    // `0.4F * max(0, 1 - knockback_resistance)` blocks a tick
+                    // added upward (a `Throw` with no horizontal part and
+                    // `strength 1 * lift 0.8 * 0.5`).
+                    java: Some(crate::knockback::Hit {
+                        pushes: [Some(crate::knockback::Push::hurt(pos, player.pos)), None],
+                        punch: None,
+                        throw: Some(crate::knockback::Throw {
+                            strength: 1.0,
+                            dx: 0.0,
+                            dz: 0.0,
+                            turn: 0.0,
+                            reach: 0.0,
+                            lift: 0.8,
+                        }),
+                    }),
                     player: player.id,
                     damage: iron_damage(&mut self.rng),
                     knockback: (dir * 6.0 + DVec3::Y * 8.0).as_vec3(),

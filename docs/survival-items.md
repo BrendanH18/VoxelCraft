@@ -105,7 +105,8 @@ passes, Java tries the off-hand: `use_held` places blocks and torches, uses
 buckets and other items from it, and eating or drinking falls back to it, all
 through the same session code the desktop, controller, LAN and CLI paths share.
 A held use the main hand starts (food it can eat, a bow, its own shield) keeps
-the click. Drawing a bow from the off-hand is not implemented.
+the click; otherwise a bow or crossbow in the off-hand draws, loads or fires
+([v1.0 final F1](verification/2026-11-28-v1.0-final-f1-inventory.md)).
 
 The shield (item 1230, 336 durability, six planks around an iron ingot,
 repaired with planks, Unbreaking and Mending apply) is raised by holding use
@@ -115,12 +116,17 @@ explosion damage and their knockback; fall, drowning, fire, lava, hunger and
 magic have no source and bypass it. A blocked hit of 3 or more half hearts wears
 it by `1 + floor(damage)` (Unbreaking can save points; Creative loses none). An
 axe hit that a shield blocks disables it for 5 seconds with a draining overlay
-on its slot (PvP over LAN; no axe-wielding mob exists yet). Banner patterns on
-shields are out of scope (banners exist but the shield has no pattern slot);
-attackers are not pushed back by the block.
+on its slot: a player's axe over LAN, and since the
+[second gap round's R3](verification/2026-11-29-v1.0-r2-r3-combat.md) a
+vindicator's, a piglin brute's or any mob's that holds one. Blocking plays
+Java's `item.shield.block`, and a disabled or broken shield
+`item.shield.break`. A full block pushes no one, as in Java 26.3
+(`blockedByItem` pushes only after a partial block), except that a hoglin or
+zoglin still tosses the blocker and a ravager may be stunned. Shields take
+banner patterns ([v0.15 workstations](verification/2026-11-18-v0.15-workstations.md)).
+Armor plays its material's equip sound however it goes on.
 
-The totem of undying (item 1231, creative palette only until evokers exist)
-cancels a lethal hit from either hand: 1 half heart, Regeneration II 45 s,
+The totem of undying (item 1231, which evokers drop) cancels a lethal hit from either hand: 1 half heart, Regeneration II 45 s,
 Absorption II 5 s and Fire Resistance 40 s; void damage bypasses it.
 
 ## Honeycomb and hives (v0.15, implemented, unverified)

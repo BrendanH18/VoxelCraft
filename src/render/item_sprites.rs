@@ -606,9 +606,11 @@ pub fn pixel(sprite: Sprite, x: usize, y: usize) -> Rgba {
                 Some(tint([232, 188, 52], 1.0))
             }
         }
-        Sprite::Crossbow { loaded } => {
+        Sprite::Crossbow { .. } | Sprite::CrossbowFirework => {
             // A stock along the diagonal with a bowed limb across its top end.
             // `s` runs along the stock toward the top right, `k` across it.
+            let rocket = sprite == Sprite::CrossbowFirework;
+            let loaded = rocket || matches!(sprite, Sprite::Crossbow { loaded: true });
             let (s, k) = ((x - y) as f32, (x + y - 15) as f32);
             let limb = |x: i32, y: i32| {
                 let (s, k) = ((x - y) as f32, (x + y - 15) as f32);
@@ -620,8 +622,21 @@ pub fn pixel(sprite: Sprite, x: usize, y: usize) -> Rgba {
             } else {
                 k.abs() <= 6.0 && (s - 3.0).abs() <= 0.5
             };
-            let bolt = loaded && k == 0.0 && (-3.0..=9.0).contains(&s);
-            if bolt {
+            let bolt = loaded && !rocket && k == 0.0 && (-3.0..=9.0).contains(&s);
+            // v1.0 second gap round R3: `crossbow_firework` holds a rocket
+            // instead: a red paper tube with a white band and a pointed
+            // nose, wider than an arrow, along the stock.
+            let nose = s >= 7.0;
+            let tube = rocket && k.abs() <= 1.0 && (-3.0..=9.0).contains(&s) && (!nose || k == 0.0);
+            if tube {
+                Some(if nose {
+                    tint([214, 214, 220], 1.0)
+                } else if (2.0..=3.0).contains(&s) {
+                    tint([236, 236, 236], 1.0)
+                } else {
+                    tint([186, 40, 36], if k == 0.0 { 1.05 } else { 0.85 })
+                })
+            } else if bolt {
                 Some(if s >= 7.0 { tint([190, 190, 196], 1.0) } else { tint([150, 112, 60], 1.05) })
             } else if limb(x, y) {
                 shaded(&limb, x, y, [96, 96, 104], 0.05)

@@ -293,16 +293,13 @@ impl World {
                 self.wood.signs.remove(&p);
             }
             2 => {
-                if let Some(items) = self.wood.shelves.remove(&p)
-                    && self.tile_drops
-                {
+                // `Containers.dropContents`, which no rule gates (v1.0 R2).
+                if let Some(items) = self.wood.shelves.remove(&p) {
                     self.drops.extend(items.into_iter().flatten().map(|s| (p, s)));
                 }
             }
             3 => {
-                if let Some(b) = self.wood.bookshelves.remove(&p)
-                    && self.tile_drops
-                {
+                if let Some(b) = self.wood.bookshelves.remove(&p) {
                     self.drops.extend(b.books.into_iter().flatten().map(|s| (p, s)));
                 }
             }

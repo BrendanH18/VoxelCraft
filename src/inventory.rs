@@ -514,10 +514,22 @@ impl Inventory {
     /// of it, at least one use; unbreaking skips some). Returns the pieces
     /// that broke.
     pub fn wear_armor(&mut self, damage: f32) -> Vec<Item> {
+        self.wear_armor_by(damage, false)
+    }
+
+    /// v1.0 second gap round R3: [`Inventory::wear_armor`] for a hit whose
+    /// damage type is `#is_fire` when `fire` (`LivingEntity.doHurtEquipment`):
+    /// a piece whose `DAMAGE_RESISTANT` resists fire (netherite armor,
+    /// `fireResistant()`) isn't worn by it (`ItemStack.canBeHurtBy`), and
+    /// the elytra (`Equippable.damageOnHurt` false) is never worn by a hit.
+    pub fn wear_armor_by(&mut self, damage: f32, fire: bool) -> Vec<Item> {
         let uses = ((damage / 4.0) as u16).max(1);
         let mut broken = Vec::new();
         for slot in &mut self.armor {
             let Some(s) = slot else { continue };
+            if s.item == crate::content::elytra::ELYTRA || fire && s.item.fire_resistant() {
+                continue;
+            }
             let Some(max) = s.item.durability() else { continue };
             let worn = (0..uses).filter(|_| enchant::wears(s.enchants, true, enchant::roll())).count() as u16;
             s.damage = s.damage.saturating_add(worn);
