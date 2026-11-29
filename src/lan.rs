@@ -454,7 +454,10 @@ impl Packet {
                     1 => {
                         let (x, z, w, h) = (r.u8()?, r.u8()?, r.u8()?, r.u8()?);
                         let n = usize::from(w) * usize::from(h);
-                        if usize::from(x) + usize::from(w) > 128 || usize::from(z) + usize::from(h) > 128 || r.0.len() < n {
+                        if usize::from(x) + usize::from(w) > 128
+                            || usize::from(z) + usize::from(h) > 128
+                            || r.0.len() < n
+                        {
                             return Err(bad("invalid map patch"));
                         }
                         let (colors, rest) = r.0.split_at(n);

@@ -41,8 +41,14 @@ use crate::world::terrain::Carved;
 const JAVA_CELL: i32 = 16;
 const SALT: u64 = 0x9A7C_0007;
 /// Patches other code places (see `patches`).
-const SKIPPED: [&str; 6] =
-    ["sea_pickle", "pale_garden_flowers", "flower_pale_garden", "patch_cactus_desert", "patch_cactus_decorated", "patch_waterlily"];
+const SKIPPED: [&str; 6] = [
+    "sea_pickle",
+    "pale_garden_flowers",
+    "flower_pale_garden",
+    "patch_cactus_desert",
+    "patch_cactus_decorated",
+    "patch_waterlily",
+];
 
 /// One placed patch feature.
 struct Patch {
@@ -123,7 +129,12 @@ fn patches() -> &'static Patches {
                 let p = &table[name];
                 Patch {
                     name: name.to_owned(),
-                    biomes: p["biomes"].as_array().into_iter().flatten().filter_map(|b| Biome::from_name(b.as_str()?)).collect(),
+                    biomes: p["biomes"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|b| Biome::from_name(b.as_str()?))
+                        .collect(),
                     placement: p["placement"].as_array().cloned().unwrap_or_default(),
                     feature: p["feature"].clone(),
                 }
@@ -145,7 +156,8 @@ fn sample_int(v: &Value, rng: &mut Rng) -> i32 {
         return n as i32;
     }
     let int = |k: &str| v[k].as_i64().unwrap_or(0) as i32;
-    let between = |rng: &mut Rng, lo: i32, hi: i32| if hi <= lo { lo } else { lo + rng.below((hi - lo + 1) as u32) as i32 };
+    let between =
+        |rng: &mut Rng, lo: i32, hi: i32| if hi <= lo { lo } else { lo + rng.below((hi - lo + 1) as u32) as i32 };
     match v["type"].as_str().unwrap_or("") {
         "constant" => int("value"),
         "uniform" => between(rng, int("min_inclusive"), int("max_inclusive")),
@@ -190,15 +202,21 @@ fn sample_int(v: &Value, rng: &mut Rng) -> i32 {
 fn state(v: &Value) -> Option<(Block, Option<Block>)> {
     let (id, props) = match v {
         Value::String(id) => (id.as_str(), None),
-        Value::Object(o) => (o.get("id").or_else(|| o.get("Name"))?.as_str()?, o.get("properties").or_else(|| o.get("Properties"))),
+        Value::Object(o) => {
+            (o.get("id").or_else(|| o.get("Name"))?.as_str()?, o.get("properties").or_else(|| o.get("Properties")))
+        }
         _ => return None,
     };
     let base = crate::java_registry::block(id, "")?;
     let prop = |k: &str| props.and_then(|p| p.get(k)).and_then(Value::as_str);
     let block = match id {
         "sweet_berry_bush" => ob::berry_bush(prop("age").and_then(|a| a.parse().ok()).unwrap_or(0)),
-        "leaf_litter" => bp::with_segments(bp::LEAF_LITTER, prop("segment_amount").and_then(|a| a.parse().ok()).unwrap_or(1)),
-        "wildflowers" => bp::with_segments(bp::WILDFLOWERS, prop("flower_amount").and_then(|a| a.parse().ok()).unwrap_or(1)),
+        "leaf_litter" => {
+            bp::with_segments(bp::LEAF_LITTER, prop("segment_amount").and_then(|a| a.parse().ok()).unwrap_or(1))
+        }
+        "wildflowers" => {
+            bp::with_segments(bp::WILDFLOWERS, prop("flower_amount").and_then(|a| a.parse().ok()).unwrap_or(1))
+        }
         _ => base,
     };
     let upper = (ob::DOUBLE_PLANTS.contains(&block) || block == bp::TALL_DRY_GRASS).then(|| Block(block.0 + 1));
@@ -281,9 +299,7 @@ fn test(pred: &Value, r: &mut Reader, p: IVec3) -> bool {
                 _ => false,
             })
         }
-        "would_survive" => {
-            state(&pred["state"]).is_some_and(|(b, _)| b.can_stay_on(r.get(at - IVec3::Y)))
-        }
+        "would_survive" => state(&pred["state"]).is_some_and(|(b, _)| b.can_stay_on(r.get(at - IVec3::Y))),
         "solid" => r.get(at).is_solid(),
         "replaceable" => {
             let b = r.get(at);
@@ -434,7 +450,8 @@ impl Generator {
                 }
                 let tip = f["prioritize_tip"].as_bool().unwrap_or(false);
                 let mut cut = total - room;
-                let order: Vec<usize> = if tip { (0..heights.len()).collect() } else { (0..heights.len()).rev().collect() };
+                let order: Vec<usize> =
+                    if tip { (0..heights.len()).collect() } else { (0..heights.len()).rev().collect() };
                 for i in order {
                     let take = cut.min(heights[i]);
                     heights[i] -= take;
@@ -453,7 +470,6 @@ impl Generator {
             _ => {}
         }
     }
-
 
     #[cfg(test)]
     fn patch_names() -> Vec<&'static str> {
@@ -562,7 +578,8 @@ mod tests {
         for p in &patches().patches {
             let text = p.feature.to_string();
             for id in text.split('"').filter(|s| s.chars().all(|c| c.is_ascii_lowercase() || c == '_') && s.len() > 2) {
-                let block_like = ["grass", "fern", "flower", "bush", "mushroom", "tulip", "daisy", "poppy", "dandelion"];
+                let block_like =
+                    ["grass", "fern", "flower", "bush", "mushroom", "tulip", "daisy", "poppy", "dandelion"];
                 if block_like.iter().any(|k| id.contains(k)) && crate::java_registry::block(id, "").is_none() {
                     unresolved.push(id.to_owned());
                 }
@@ -582,7 +599,9 @@ mod tests {
     #[ignore]
     fn print_r7_capture_places() {
         let g = Generator::with_generation(42, Dimension::Overworld, Generation::V7);
-        for biome in [Biome::Forest, Biome::FrozenOcean, Biome::Plains, Biome::DarkForest, Biome::JaggedPeaks, Biome::River] {
+        for biome in
+            [Biome::Forest, Biome::FrozenOcean, Biome::Plains, Biome::DarkForest, Biome::JaggedPeaks, Biome::River]
+        {
             if let Some(p) = g.nearest_biome(IVec2::ZERO, biome, 20_000) {
                 let h = g.terrain_column(p.x, p.z).height.max(SEA_LEVEL);
                 println!("{}: {} {} {}  pose {},{},{},180,-35", biome.name(), p.x, h, p.z, p.x, h + 22, p.z + 30);
@@ -616,7 +635,9 @@ mod tests {
                     let b = data.get(x, ly as usize, z);
                     if b == Block::TALL_GRASS || b == ob::DOUBLE_TALL_GRASS {
                         grass += 1;
-                    } else if b.name().contains("tulip") || matches!(b.name(), "dandelion" | "poppy" | "azure bluet" | "oxeye daisy" | "cornflower") {
+                    } else if b.name().contains("tulip")
+                        || matches!(b.name(), "dandelion" | "poppy" | "azure bluet" | "oxeye daisy" | "cornflower")
+                    {
                         flowers += 1;
                     }
                 }

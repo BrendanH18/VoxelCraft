@@ -138,7 +138,10 @@ fn place_disk(g: &Generator, r: &mut Reader, disk: Disk, x: i32, z: i32, rng: &m
     let base = r.base;
     let radius = disk.radius(rng);
     // Its columns must reach this chunk, and its heights too.
-    if x + radius < base.x || x - radius >= base.x + CHUNK_SIZE_I || z + radius < base.z || z - radius >= base.z + CHUNK_SIZE_I
+    if x + radius < base.x
+        || x - radius >= base.x + CHUNK_SIZE_I
+        || z + radius < base.z
+        || z - radius >= base.z + CHUNK_SIZE_I
     {
         return;
     }

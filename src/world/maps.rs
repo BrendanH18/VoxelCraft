@@ -752,7 +752,7 @@ pub fn block_color(b: Block) -> u8 {
         // R7 (GEN-06): the fixture's last null besides the weathering
         // copper above: Java registers wheat with `MapColor.PLANT`.
         "wheat crops" => 7,
-        _ if name.contains("leaves")|| name.contains("grass") || name.contains("fern") || name.contains("vine") => 7,
+        _ if name.contains("leaves") || name.contains("grass") || name.contains("fern") || name.contains("vine") => 7,
         _ if name.contains("glass") && !name.contains("stained") || name.contains("torch") || name == "barrier" => 0,
         _ => 11,
     }

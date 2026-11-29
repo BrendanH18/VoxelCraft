@@ -510,10 +510,12 @@ impl Generator {
                 if !soil.is_opaque() {
                     continue;
                 }
-                Self::put(blocks, base, pos + IVec3::Y, crate::world::biome_plants::with_segments(
-                    crate::world::biome_plants::LEAF_LITTER,
-                    segments,
-                ));
+                Self::put(
+                    blocks,
+                    base,
+                    pos + IVec3::Y,
+                    crate::world::biome_plants::with_segments(crate::world::biome_plants::LEAF_LITTER, segments),
+                );
             }
         }
     }
@@ -733,7 +735,9 @@ mod tests {
         let c = crate::world::chunk::chunk_of(at);
         let whole = |cx: i32, cz: i32| {
             (0..=4).all(|i| {
-                (0..=4).all(|j| g.terrain_column(cx * CHUNK_SIZE_I + i * 7 + 1, cz * CHUNK_SIZE_I + j * 7 + 1).biome == biome)
+                (0..=4).all(|j| {
+                    g.terrain_column(cx * CHUNK_SIZE_I + i * 7 + 1, cz * CHUNK_SIZE_I + j * 7 + 1).biome == biome
+                })
             })
         };
         let mut picked = Vec::new();
