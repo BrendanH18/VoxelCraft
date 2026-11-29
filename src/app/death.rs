@@ -38,7 +38,12 @@ impl DeathHost for Game {
     fn death_text(&self) -> (Option<String>, u32) {
         // v1.0 gap Track 8f: `%1$s` is the player's profile name, as Java
         // names the victim by their display name.
-        let cause = self.session.vitals.death.as_ref().map(|cause| crate::simulation::death_message::line(&self.lan.profile, Some(cause)));
+        let cause = self
+            .session
+            .vitals
+            .death
+            .as_ref()
+            .map(|cause| crate::simulation::death_message::line(&self.lan.profile, Some(cause)));
         (cause, self.session.vitals.xp.total)
     }
 }

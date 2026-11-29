@@ -716,10 +716,8 @@ impl Fight {
         self.player_scan += 1;
         if self.player_scan >= PLAYER_SCAN_TICKS {
             self.player_scan = 0;
-            self.watchers = ctx
-                .players
-                .iter()
-                .any(|t| t.alive && t.pos.distance_squared(RESPAWN_BEAM.as_dvec3()) < ARENA * ARENA);
+            self.watchers =
+                ctx.players.iter().any(|t| t.alive && t.pos.distance_squared(RESPAWN_BEAM.as_dvec3()) < ARENA * ARENA);
         }
         let watched = self.watchers;
         let running = watched && self.arena_loaded(world);

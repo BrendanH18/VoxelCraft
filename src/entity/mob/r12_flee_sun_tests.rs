@@ -73,9 +73,13 @@ fn a_burning_skeleton_walks_into_the_shade() {
     assert!(fled, "the goal started");
     // A helmet keeps the sun off: no flight.
     let mut helmeted = Mob::new(MobKind::Skeleton, DVec3::new(0.5, 10.0, 0.5), 0.0);
-    helmeted
-        .equipment
-        .set(crate::entity::equipment::Slot::Head, Some(crate::inventory::Stack::new(crate::item::Item::armor(crate::item::ArmorPiece::Helmet, crate::item::ArmorMaterial::Iron), 1)));
+    helmeted.equipment.set(
+        crate::entity::equipment::Slot::Head,
+        Some(crate::inventory::Stack::new(
+            crate::item::Item::armor(crate::item::ArmorPiece::Helmet, crate::item::ArmorMaterial::Iron),
+            1,
+        )),
+    );
     helmeted.ignite(8.0);
     // So does chasing a target, or night.
     let mut chasing = Mob::new(MobKind::Skeleton, DVec3::new(0.5, 10.0, 0.5), 0.0);

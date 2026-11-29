@@ -247,7 +247,10 @@ pub const FANG_SHAPE: Shape = Shape::new(0.25, 0.8);
 /// the fangs' position (its source position: the fangs aren't a
 /// projectile); a bite with no evoker is `magic`, `#no_knockback`.
 pub(crate) fn fang_push(owned: bool, fangs: DVec3, victim: DVec3) -> crate::knockback::Hit {
-    crate::knockback::Hit { pushes: [owned.then(|| crate::knockback::Push::hurt(fangs, victim)), None], ..Default::default() }
+    crate::knockback::Hit {
+        pushes: [owned.then(|| crate::knockback::Push::hurt(fangs, victim)), None],
+        ..Default::default()
+    }
 }
 
 /// Where a cast puts its fangs, before each finds the ground: `(x, z,
