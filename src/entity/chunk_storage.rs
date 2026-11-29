@@ -243,7 +243,7 @@ impl EntityStorage {
 /// v1.0 round 2 R1: the projectiles and primed TNT
 /// ([`super::saved_projectiles::KEYS`]) too, as Java's `EntityStorage`
 /// writes every saved entity of the chunk.
-pub const RECORD_KEYS: [&str; 15] = [
+pub const RECORD_KEYS: [&str; 18] = [
     "potion_clouds",
     "items",
     "orbs",
@@ -259,6 +259,10 @@ pub const RECORD_KEYS: [&str; 15] = [
     "fireballs",
     "primed_tnt",
     "ender_eyes",
+    // v1.0 round 2 R1: `saved_motion::KEYS`.
+    "item_motion",
+    "orb_motion",
+    "decor_motion",
 ];
 
 /// The claims `village_upkeep` counts for a villager.

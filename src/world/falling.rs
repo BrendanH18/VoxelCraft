@@ -21,7 +21,7 @@ pub struct FallingBlock {
     speed: f64,
     /// v1.0 final F9: sideways speed (blocks a second, y unused) a slime
     /// block's horizontal push gave it (`deltaMovement`, 0.98 drag a tick).
-    /// Not saved.
+    /// v1.0 round 2 R1: saved in `falling_motion`.
     side: DVec3,
     /// Damage per block fallen to whatever it lands on
     /// (`FallingBlockEntity.setHurtsEntities`; only a stalactite's tip).
@@ -96,6 +96,29 @@ impl World {
         entries.join("|")
     }
 
+    /// v1.0 round 2 R1: the `falling_motion` dimension property, one `;`
+    /// entry per [`World::falling_to_string`] block in the same order: the
+    /// sideways speed and the height the fall began at (Java's `Motion` and
+    /// `fall_distance`), empty for a block falling straight from where it
+    /// is. Empty when every entry is.
+    pub fn falling_motion_to_string(&self) -> String {
+        let mut stored: Vec<_> = self.stored_falling.iter().collect();
+        stored.sort_unstable_by_key(|(p, _)| (p.x, p.y, p.z));
+        let entries: Vec<String> = self
+            .falling
+            .iter()
+            .chain(stored.into_iter().flat_map(|(_, blocks)| blocks))
+            .map(|f| {
+                if f.side == DVec3::ZERO && f.from_y == f.pos.y {
+                    String::new()
+                } else {
+                    format!("{},{},{}", f.side.x, f.side.z, f.from_y)
+                }
+            })
+            .collect();
+        if entries.iter().all(String::is_empty) { String::new() } else { entries.join(";") }
+    }
+
     /// Moves the falling blocks of chunk `pos`, which is unloading, into
     /// storage until the chunk loads again.
     pub(super) fn store_falling(&mut self, pos: IVec3) {
@@ -119,13 +142,22 @@ impl World {
     }
 
     pub fn load_falling(&mut self, text: &str) {
+        self.load_falling_with_motion(text, "");
+    }
+
+    /// [`World::load_falling`] with the `falling_motion` property
+    /// ([`World::falling_motion_to_string`]; v1.0 round 2 R1), whose entries
+    /// go with the blocks in order. A malformed motion entry is ignored.
+    pub fn load_falling_with_motion(&mut self, text: &str, motion: &str) {
         let mut entries = text.split('|');
         if entries.next() != Some("v1") {
             return;
         }
         self.falling.clear();
         self.stored_falling.clear();
+        let mut motions = motion.split(';');
         for entry in entries {
+            let motion = motions.next().unwrap_or("");
             let fields: Vec<_> = entry.split(',').collect();
             let parsed = (|| {
                 let (&[block, x, y, z, speed], tip) = fields.split_at_checked(5)? else {
@@ -150,7 +182,13 @@ impl World {
                     && (0.0..=TERMINAL_SPEED).contains(&speed))
                 .then_some(f)
             })();
-            if let Some(block) = parsed {
+            if let Some(mut block) = parsed {
+                let n: Vec<f64> =
+                    motion.split(',').filter_map(|v| v.parse().ok()).filter(|v: &f64| v.is_finite()).collect();
+                if let &[sx, sz, from_y] = &n[..] {
+                    block.side = DVec3::new(sx, 0.0, sz);
+                    block.from_y = from_y;
+                }
                 // Blocks of chunks that aren't loaded wait in storage.
                 let chunk = self.entity_chunk(block.pos);
                 if self.chunk_loaded(chunk) {
@@ -508,6 +546,32 @@ mod piston_tests {
     use std::sync::Arc;
 
     const O: IVec3 = IVec3::new(8, 140, 8);
+
+    /// v1.0 round 2 R1: a save keeps a pushed block's sideways speed and
+    /// where its fall began (`falling_motion`); `falling` keeps its format.
+    #[test]
+    fn a_saved_falling_block_keeps_its_sideways_speed_and_fall() {
+        let mut w = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
+        w.insert_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)), false);
+        let mut f = FallingBlock::new(Block::SAND, O.as_dvec3(), 3.0);
+        f.side = DVec3::new(2.5, 0.0, -1.0);
+        f.from_y = O.y as f64 + 6.0;
+        w.falling.push(FallingBlock::new(Block::GRAVEL, O.as_dvec3() + DVec3::X, 0.0));
+        w.falling.push(f);
+        let (blocks, motion) = (w.falling_to_string(), w.falling_motion_to_string());
+        assert_eq!(blocks.split('|').count(), 3, "v1 and two plain entries");
+        assert!(!blocks.contains(&format!("{}", O.y + 6)), "the old key's format is unchanged");
+        let mut loaded = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
+        loaded.insert_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)), false);
+        loaded.load_falling_with_motion(&blocks, &motion);
+        let sand = loaded.falling.iter().find(|b| b.block == Block::SAND).unwrap();
+        assert_eq!((sand.side, sand.from_y, sand.speed), (f.side, f.from_y, 3.0));
+        let gravel = loaded.falling.iter().find(|b| b.block == Block::GRAVEL).unwrap();
+        assert_eq!((gravel.side, gravel.from_y), (DVec3::ZERO, gravel.pos.y));
+        // Without the key (an older save), they fall from where they are.
+        loaded.load_falling(&blocks);
+        assert!(loaded.falling.iter().all(|b| b.side == DVec3::ZERO && b.from_y == b.pos.y));
+    }
 
     #[test]
     fn a_falling_block_in_front_of_a_pushed_stone_moves_with_it_and_lands_in_its_new_column() {

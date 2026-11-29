@@ -128,7 +128,13 @@ impl ItemEntity {
             self.fall_distance = 0.0;
             return true;
         }
-        let delta = self.vel * dt;
+        let mut delta = self.vel * dt;
+        // v1.0 round 2 R1: cobwebs and powder snow (`makeStuckInBlock`).
+        let (min, max) = SHAPE.aabb(self.pos);
+        if let Some(stuck) = physics::stuck_multiplier(world, min, max, None) {
+            delta *= stuck;
+            self.vel = DVec3::ZERO;
+        }
         let falling = self.vel.y;
         let start_y = self.pos.y;
         let hit = physics::move_box_context(world, &mut self.pos, &mut self.vel, delta, SHAPE, context);

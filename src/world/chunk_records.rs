@@ -321,7 +321,8 @@ fn take_falling(w: &mut World, at: At, out: &mut Out) {
     for (c, blocks) in taken {
         let live = std::mem::take(&mut w.falling);
         let stored = std::mem::replace(&mut w.stored_falling, [(c, blocks)].into_iter().collect());
-        let text = w.falling_to_string();
+        // v1.0 round 2 R1: the record keeps the blocks' motion on a second line.
+        let text = format!("{}\n{}", w.falling_to_string(), w.falling_motion_to_string());
         w.falling = live;
         w.stored_falling = stored;
         out.entry(c).or_default().push(("falling".to_string(), text));
@@ -331,7 +332,8 @@ fn take_falling(w: &mut World, at: At, out: &mut Out) {
 fn load_falling(w: &mut World, text: &str) {
     let live = std::mem::take(&mut w.falling);
     let stored = std::mem::take(&mut w.stored_falling);
-    w.load_falling(text);
+    let (blocks, motion) = text.split_once('\n').unwrap_or((text, ""));
+    w.load_falling_with_motion(blocks, motion);
     let read = std::mem::replace(&mut w.falling, live);
     let read_stored = std::mem::replace(&mut w.stored_falling, stored);
     w.falling.extend(read);
