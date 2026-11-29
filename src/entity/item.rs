@@ -41,8 +41,23 @@ pub struct ItemEntity {
     /// which powder snow reads; not saved.
     pub fall_distance: f64,
     /// v1.0 final Track F2: ticks until it can use a portal again
-    /// (`Entity.portalCooldown`; not saved).
+    /// (`Entity.portalCooldown`; saved since R9).
     pub portal_cooldown: u16,
+    /// R9: Java's `yRot`, random from the constructor
+    /// (`setYRot(random.nextFloat() * 360)`), which a trip through an End
+    /// portal or a turned Nether portal turns the motion by. VoxelCraft
+    /// radians.
+    pub yaw: f32,
+}
+
+/// R9: a random yaw for a new item or orb (Java draws it from the entity's
+/// own random, so any uniform draw is Java's; this one comes from the spin
+/// phase's bits rather than the shared random, whose sequence stays as it
+/// was).
+pub(super) fn random_yaw(phase: f32) -> f32 {
+    let mut s = u64::from(phase.to_bits()) ^ 0x5EED_0F_1A_DE;
+    let r = crate::world::noise::splitmix64(&mut s);
+    (r >> 40) as f32 / (1u64 << 24) as f32 * std::f32::consts::TAU
 }
 
 /// Health of a fresh dropped item (`ItemEntity.health`).
@@ -62,7 +77,14 @@ impl ItemEntity {
             phase: rng.range(0.0, std::f32::consts::TAU),
             health: HEALTH,
             fall_distance: 0.0,
+            yaw: 0.0,
         }
+        .with_random_yaw()
+    }
+
+    fn with_random_yaw(mut self) -> Self {
+        self.yaw = random_yaw(self.phase);
+        self
     }
 
     /// v1.0 final F7: `CollisionContext.of(item)`: scaffolding holds an
@@ -167,23 +189,34 @@ impl ItemEntity {
     }
 
     /// `x,y,z,age,stack` for the level file, then `,health` once hurt
-    /// (older builds read the first five fields).
+    /// (older builds read the first five fields). R9: then `,health,yaw`
+    /// (Java's `Rotation`, degrees), then `,pc=<ticks>` while its portal
+    /// cooldown runs.
     pub fn serialize(&self) -> String {
         let p = self.pos;
-        let health = if self.health == HEALTH { String::new() } else { format!(",{}", self.health) };
-        format!("{:.3},{:.3},{:.3},{:.1},{}{health}", p.x, p.y, p.z, self.age, stack_to_string(Some(self.stack)))
+        let tail = format!(",{},{:.2}", self.health, crate::knockback::java_yaw_degrees(self.yaw));
+        let cooldown = super::portal_travel::cooldown_field(self.portal_cooldown);
+        format!("{:.3},{:.3},{:.3},{:.1},{}{tail}{cooldown}", p.x, p.y, p.z, self.age, stack_to_string(Some(self.stack)))
     }
 
     pub fn deserialize(text: &str, rng: &mut Rng) -> Option<Self> {
-        let mut f = text.split(',');
+        let mut fields: Vec<&str> = text.split(',').collect();
+        let cooldown = super::portal_travel::take_cooldown_field(&mut fields).unwrap_or(0);
+        let mut f = fields.into_iter();
         let mut num = || f.next()?.parse::<f64>().ok();
         let pos = DVec3::new(num()?, num()?, num()?);
         let age = num()? as f32;
         let stack = stack_from_str(f.next()?)??;
         let mut item = Self::new(stack, pos, DVec3::ZERO, 0.0, rng);
         item.age = age;
+        item.portal_cooldown = cooldown;
         if let Some(health) = f.next() {
             item.health = health.parse().ok().filter(|h| (1..=HEALTH).contains(h))?;
+        }
+        // Older records have no yaw: the fresh random one stands.
+        if let Some(yaw) = f.next() {
+            let degrees: f32 = yaw.parse().ok().filter(|y: &f32| y.is_finite())?;
+            item.yaw = super::portal_travel::yaw_of_java(degrees);
         }
         Some(item)
     }

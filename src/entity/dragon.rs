@@ -473,7 +473,7 @@ impl Fight {
             fight.gateway_entities.load_section(s);
         }
         // Saves from before gateways kept their age: the gateways kills
-        // opened and the exits built for them, past their spawn beams.
+        // opened and the exits built for them, at Java's missing `Age`, 0.
         let opened: Vec<IVec3> =
             (0..fight.gateways).filter(|i| !fight.unbuilt.contains(i)).map(|i| fight.gateway_order[i]).collect();
         for p in opened.into_iter().chain(fight.links.iter().flat_map(|&(a, b)| [a, b])) {

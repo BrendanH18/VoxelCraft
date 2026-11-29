@@ -223,14 +223,23 @@ impl Thrown {
             "age": self.age,
             "origin": v3(self.origin),
             "fire": self.fire,
+            // R9: Java's `PortalCooldown`.
+            "portal_cooldown": self.portal_cooldown,
         })
+    }
+
+    /// R9: Java's `yRot` (degrees), along its motion: `Projectile.shoot`
+    /// sets it so, and in flight its heading doesn't turn (gravity and drag
+    /// keep it), so `updateRotation`'s easing stays on it.
+    pub(super) fn java_yaw(&self) -> f32 {
+        super::projectile::rotation_of(self.vel).0
     }
 
     pub(super) fn load(v: &serde_json::Value) -> Option<Self> {
         use super::saved_projectiles as s;
         let pos = s::read_v3(&v["pos"])?;
         Some(Self {
-            portal_cooldown: 0,
+            portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
             kind: Kind::from_id(v["kind"].as_u64()?)?,
             owner: s::player_of(s::read_owner(&v["owner"])),
             shooter: v["shooter"].as_u64().and_then(|u| u32::try_from(u).ok()),
