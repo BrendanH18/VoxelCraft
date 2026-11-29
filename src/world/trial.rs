@@ -310,10 +310,14 @@ pub fn pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
                     stone
                 }
             }
+            // Sides: a cage (R14: open between the bars, as Java's vault
+            // sides are, so the display item shows inside).
             3 | 4 => {
                 if frame || band {
                     accent
-                } else if lit && (x + y).is_multiple_of(6) {
+                } else if !x.is_multiple_of(3) {
+                    return [0, 0, 0, 0];
+                } else if lit && y.is_multiple_of(3) {
                     [accent[0] / 2 + 110, accent[1] / 2 + 100, accent[2] / 2 + 60]
                 } else {
                     stone
