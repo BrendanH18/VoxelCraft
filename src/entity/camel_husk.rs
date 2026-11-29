@@ -90,8 +90,50 @@ impl Entities {
                     self.spawn_zombie_nautilus_jockey(last, biome == Biome::WarmOcean);
                 }
             }
+            // v1.0 R2: `Spider.finalizeSpawn` (not the cave spider's): one
+            // time in a hundred a skeleton rides it, and on Hard, with
+            // chance 0.1 times the local difficulty's special multiplier, it
+            // keeps an infinite effect (`SpiderEffectsGroupData.
+            // setRandomEffect`: nextInt(5) 0-1 Speed, 2 Strength, 3
+            // Regeneration, 4 Invisibility).
+            MobKind::Spider => {
+                if self.rng.next_int(100) == 0 {
+                    self.spawn_spider_jockey(last);
+                }
+                let special = crate::simulation::difficulty::special_multiplier(self.difficulty.effective(
+                    self.clock_time,
+                    0,
+                    self.moon_brightness,
+                ));
+                if self.difficulty == crate::simulation::difficulty::Difficulty::Hard
+                    && self.rng.next_f32() < 0.1 * special
+                {
+                    use crate::simulation::effects::{Effect, INFINITE};
+                    let effect = match self.rng.next_int(5) {
+                        0 | 1 => Effect::Speed,
+                        2 => Effect::Strength,
+                        3 => Effect::Regeneration,
+                        _ => Effect::Invisibility,
+                    };
+                    self.mobs[last].effects.add(effect, 0, INFINITE);
+                }
+            }
             _ => {}
         }
+    }
+
+    /// v1.0 R2: the skeleton `Spider.finalizeSpawn` puts on spider `mount`
+    /// (`EntitySpawnReason.JOCKEY`), facing its way.
+    pub(super) fn spawn_spider_jockey(&mut self, mount: usize) {
+        let (pos, yaw) = (self.mobs[mount].pos, self.mobs[mount].yaw);
+        self.ensure_mob_ids();
+        let vehicle = MOB_VEHICLE | self.mobs[mount].uid;
+        self.spawn(MobKind::Skeleton, pos);
+        let m = self.mobs.last_mut().unwrap();
+        m.persistent = false;
+        m.yaw = yaw;
+        m.riding = Some(vehicle);
+        self.position_mob_riders();
     }
 
     /// Husk `rider` (already spawned) gets an iron spear and mounts a new
