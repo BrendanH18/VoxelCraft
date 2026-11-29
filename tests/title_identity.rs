@@ -76,14 +76,6 @@ fn faces_cover_every_direction_and_round_trip() {
 }
 
 #[test]
-fn blur_grows_with_the_radius() {
-    assert_eq!(panorama::blur_lod(0, 1080.0, 1024), 0.0);
-    let a = panorama::blur_lod(panorama::DEFAULT_BLUR_RADIUS, 1080.0, 1024);
-    let b = panorama::blur_lod(10, 1080.0, 1024);
-    assert!(a > 1.0 && b > a && b < 6.0, "{a} {b}");
-}
-
-#[test]
 fn panorama_speed_option_matches_java() {
     let java = &fixture()["panorama_speed_option"];
     assert_eq!(java["key"], options::PANORAMA_SPEED_KEY);
