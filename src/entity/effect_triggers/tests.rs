@@ -168,6 +168,24 @@ fn infested_hits_release_silverfish() {
     assert!((8..=60).contains(&fish), "{fish}");
 }
 
+/// v1.0 R2: 26.3's `die` keeps the effects, so the killing hit rolls
+/// Infested too.
+#[test]
+fn a_killing_hit_rolls_infested_too() {
+    let mut rng = Rng::new(11);
+    let mut rolled = 0u32;
+    for _ in 0..400 {
+        let mut m = Mob::new(MobKind::Zombie, DVec3::ZERO, 0.0);
+        m.effects.add(Effect::Infested, 0, 3600);
+        m.health = 1.0;
+        m.damage(5.0, None, &mut rng);
+        assert!(m.health <= 0.0);
+        rolled += u32::from(m.infested);
+    }
+    // 400 kills at 0.1, one or two each.
+    assert!((15..=120).contains(&rolled), "{rolled}");
+}
+
 /// The chance and counts match `MobEffects`.
 #[test]
 fn constants_match_mob_effects() {

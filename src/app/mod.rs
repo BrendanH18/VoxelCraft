@@ -31,6 +31,7 @@ mod gamepad;
 mod gui;
 mod hand;
 mod hands;
+mod hearts;
 mod hud;
 mod item_review;
 mod items;
@@ -209,6 +210,10 @@ struct Game {
     difficulty: Difficulty,
     /// World-wide one-life flag; locks difficulty to Hard.
     hardcore: bool,
+    /// v1.0 R2: the host's health hearts (`Hud`'s blink and tick count).
+    hearts: hearts::Hearts,
+    /// v1.0 R2: each agent's hearts, for the split-screen views.
+    seat_hearts: std::collections::HashMap<String, hearts::Hearts>,
     /// Java's `DifficultyLocked`: the Options screen's lock was used.
     difficulty_locked: bool,
     gamerules: GameRules,
@@ -1309,12 +1314,16 @@ impl Game {
             self.session.sleeping = None;
             self.audio.play(crate::audio::sounds::Sound::Hurt, None, 0.9, (0.92, 1.05));
         }
+        let saved = taken > 0.0 && self.session.vitals.is_dead() && self.session.totem_saves(self.body.actions.selected);
+        // v1.0 R2: `onMobHurt` at the hit (Infested's silverfish), after a
+        // totem and before the death step.
+        self.session.settle_effect_hooks(&mut self.mobs.entities);
+        if saved {
+            self.show_popup("Totem of Undying");
+            self.audio.play(crate::audio::sounds::Sound::Hurt, None, 0.6, (1.4, 1.6));
+            return (wear, taken);
+        }
         if taken > 0.0 && self.session.vitals.is_dead() {
-            if self.session.totem_saves(self.body.actions.selected) {
-                self.show_popup("Totem of Undying");
-                self.audio.play(crate::audio::sounds::Sound::Hurt, None, 0.6, (1.4, 1.6));
-                return (wear, taken);
-            }
             self.on_death();
         }
         (wear, taken)

@@ -315,6 +315,8 @@ impl Game {
             jump_pressed: false,
             difficulty,
             hardcore,
+            hearts: Default::default(),
+            seat_hearts: Default::default(),
             difficulty_locked: root_props.get("difficulty_locked").is_some_and(|v| v == "true"),
             gamerules,
             inventory_open: args.open_inventory,

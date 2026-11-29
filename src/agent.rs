@@ -1236,7 +1236,11 @@ impl Agent {
         // In the host's order (`Game::tick`); armor takes its share of the
         // types outside `#bypasses_armor` (lava, fire, magma, campfires and
         // stalactites), as `damage_player_armored` does for the host.
+        // v1.0 R2: Poison and Wither first, as the rule tick's effects came
+        // first before they went through the hurt path.
         for (damage, cause) in [
+            (hurts.poison, Cause::MAGIC),
+            (hurts.wither, Cause::WITHER),
             (hurts.freeze, Cause::FREEZE),
             (hurts.fall, Cause::FALL_HARD),
             (hurts.drown, Cause::DROWN),
@@ -1670,6 +1674,8 @@ impl Agent {
             self.session.inventory.wear_armor(wear);
         }
         self.session.sleeping = None;
+        // v1.0 R2: `onMobHurt` at the hit (Infested's silverfish).
+        self.session.settle_effect_hooks(entities);
         if self.session.vitals.is_dead() {
             self.drop_everything(entities);
             self.remaining = 0;
@@ -2217,6 +2223,54 @@ mod tests {
         a.inventory.offhand = None;
         a.tick(&mut world, &mut entities);
         assert!(!entities.has_bobber(a.session.id));
+    }
+
+    /// v1.0 R2: Poison and Wither are magic and wither damage through the
+    /// player's hurt path: armor points don't count (`#bypasses_armor`) but
+    /// Protection does, and Infested rolls at the hit.
+    #[test]
+    fn poison_and_wither_take_protection_and_roll_infested() {
+        use crate::enchant::{Enchantment, Enchants};
+        use crate::item::{ArmorMaterial, ArmorPiece};
+        let mut rules = crate::rules::GameRules::default();
+        rules.set("natural_health_regeneration", "false").unwrap();
+        let armored = || {
+            let mut a = Agent::new(DVec3::new(1.5, 150.0, 1.5));
+            for (i, piece) in
+                [ArmorPiece::Helmet, ArmorPiece::Chestplate, ArmorPiece::Leggings, ArmorPiece::Boots].into_iter().enumerate()
+            {
+                let mut s = Stack::new(Item::armor(piece, ArmorMaterial::Diamond), 1);
+                s.enchants = Enchants::NONE.with(Enchantment::Protection, 4);
+                a.inventory.armor[i] = Some(s);
+            }
+            a
+        };
+        for effect in [Effect::Poison, Effect::Wither] {
+            let mut w = world();
+            w.set_block(IVec3::new(1, 149, 1), Block::STONE);
+            let mut e = Entities::new(3);
+            let mut a = armored();
+            a.vitals.apply_effect(effect, 0, 600);
+            a.tick_rules(&mut w, &mut e, Default::default(), &rules);
+            // Protection IV on four pieces: 1 * (1 - 16 / 25); the diamond
+            // armor's points take nothing.
+            assert!((a.vitals.health - 19.64).abs() < 1e-4, "{effect:?}: {}", a.vitals.health);
+            assert!(a.vitals.cooling_down().is_some(), "{effect:?} started the hurt cooldown");
+        }
+        // Poison V hurts every tick the cooldown allows (every 10 ticks);
+        // Infested rolls on those hits.
+        let mut w = world();
+        w.set_block(IVec3::new(1, 149, 1), Block::STONE);
+        let mut e = Entities::new(5);
+        let mut a = Agent::new(DVec3::new(1.5, 150.0, 1.5));
+        a.vitals.apply_effect(Effect::Poison, 4, 2000);
+        a.vitals.apply_effect(Effect::Infested, 0, 2000);
+        for _ in 0..600 {
+            a.vitals.health = 20.0;
+            a.tick_rules(&mut w, &mut e, Default::default(), &rules);
+        }
+        let fish = e.mobs.iter().filter(|m| m.kind == crate::entity::MobKind::Silverfish).count();
+        assert!((1..=40).contains(&fish), "{fish}");
     }
 
     #[test]

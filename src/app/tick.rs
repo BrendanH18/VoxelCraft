@@ -185,6 +185,13 @@ impl Game {
             self.world.douse_in_cauldron(self.session.player.pos, top);
         }
         use voxelcraft::simulation::damage::Cause;
+        // v1.0 R2: Poison (magic) and Wither through the full hurt path,
+        // first, as the rule tick's effects came first before.
+        for (damage, cause) in [(hurts.poison, Cause::MAGIC), (hurts.wither, Cause::WITHER)] {
+            if damage > 0.0 {
+                self.damage_player_armored(damage, cause);
+            }
+        }
         if hurts.freeze > 0.0 {
             self.damage_player_armored(hurts.freeze, Cause::FREEZE);
         }
@@ -226,6 +233,15 @@ impl Game {
         let acting = !self.menu.is_open() && !self.console.open && self.mouse_grabbed && !self.inventory_open;
         self.act(acting, dt);
         self.tick_server_destroy();
+        // v1.0 R2: `Gui.tick` and `LocalPlayer.hurtTo` for every player's hearts.
+        let now = std::time::Instant::now();
+        let v = &self.session.vitals;
+        self.hearts.tick(v.health, !v.is_dead(), now);
+        for (name, bot) in &self.agents.players {
+            let v = &bot.agent.session.vitals;
+            self.seat_hearts.entry(name.clone()).or_default().tick(v.health, !v.is_dead(), now);
+        }
+        self.seat_hearts.retain(|name, _| self.agents.players.contains_key(name));
         self.drive_lan(dt);
         self.drive_pads(dt);
         self.tick_agents();

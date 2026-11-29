@@ -347,8 +347,12 @@ impl PlayerSession {
     /// v0.15 Track D: rolls the silverfish of hits taken under Infested
     /// since the last call. Every adapter calls it once a tick after damage.
     pub fn settle_effect_hooks(&mut self, entities: &mut Entities) {
+        // v1.0 R2: adapters settle right after each hit lands, so the roll
+        // happens at the hit, the killing one included (26.3's `die` keeps
+        // the effects). A totem that saved the player cleared Infested
+        // first, and its hit rolls nothing.
         let hits = std::mem::take(&mut self.vitals.infested_hits);
-        if hits > 0 && !self.vitals.is_dead() {
+        if hits > 0 && self.vitals.effects.has(crate::simulation::effects::Effect::Infested) {
             let at = self.player.pos + DVec3::Y * 0.9;
             entities.player_infested_hits(hits, at, self.player.forward().as_dvec3());
         }
