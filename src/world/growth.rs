@@ -472,8 +472,9 @@ impl World {
             return;
         }
         // A storage chunk contains eight Java 16³ sections. Tick only the
-        // sections whose horizontal Java chunk is block-ticking; the boundary
-        // may split a storage chunk in half.
+        // sections whose horizontal Java chunk is entity-ticking (v1.0 round
+        // 2 R1; block-ticking before); the boundary may split a storage chunk
+        // in half.
         let mut chunks: Vec<_> = match self.activity.block_columns() {
             // Only storage columns that reach the block-ticking border, not every loaded chunk.
             Some(bounds) => {
@@ -517,7 +518,11 @@ impl World {
                     for sx in 0..2 {
                         let corner = IVec3::new(sx, sy, sz) * 16;
                         let base = cpos * CHUNK_SIZE_I + corner;
-                        if !self.activity.contains(base, true) {
+                        // v1.0 round 2 R1: `ChunkMap.forEachBlockTickingChunk`
+                        // walks `forEachEntityTickingChunk`: random ticks reach
+                        // entity-ticking chunks (level 31), not the block-ticking
+                        // ring beyond them.
+                        if !self.activity.contains(base, false) {
                             continue;
                         }
                         for _ in 0..n {

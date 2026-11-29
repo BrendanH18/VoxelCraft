@@ -88,7 +88,11 @@ impl Game {
             (foot, head, Block::BED_FOOT.height())
         };
         let centre = foot.as_dvec3() + DVec3::splat(0.5);
-        let at = DVec3::new(centre.x, foot.y as f64 + height, centre.z);
+        // v1.0 round 2 R1: `AbstractBedBlock.useWithoutItem` sleeps in the
+        // head block, and `LivingEntity.setPosToBed` puts the sleeper at its
+        // centre, 0.125 above the sleep height (the sleeping box then settles).
+        let lie = head.map_or(foot, |(head, _)| head);
+        let at = DVec3::new(lie.x as f64 + 0.5, foot.y as f64 + height + 0.125, lie.z as f64 + 0.5);
         let monsters =
             || self.mobs.entities.mobs.iter().any(|m| m.kind.is_hostile() && m.pos.distance(centre) < MONSTER_RANGE);
         let host = self.session.sleeping.is_some().then_some(self.session.player.pos);

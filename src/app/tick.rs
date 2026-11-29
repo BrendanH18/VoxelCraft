@@ -89,6 +89,9 @@ impl Game {
                     .player
                     .wear_boots(crate::enchant::armor_level(armor, crate::enchant::Enchantment::DepthStrider));
                 self.session.player.auto_jump = self.settings.auto_jump;
+                self.session.player.sprint_window = self.settings.sprint_window;
+                // v1.0 round 2 R1: the boats, shulkers and ghasts it collides with.
+                self.session.player.solid_entities = self.mobs.entities.solid_boxes_for(&self.session.player);
                 self.session.player.tick(input, &self.world);
                 self.world.powder_snow_fire(&self.session.player, self.session.vitals.burning());
                 // `BigDripleafBlock.entityInside`: a leaf stood on starts to tilt.

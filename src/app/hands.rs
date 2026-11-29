@@ -41,6 +41,12 @@ pub(super) enum Request {
     MagicDamage(f32),
     /// An attack's extra knockback stopped this player's sprint (`setSprinting(false)`).
     StopSprint,
+    /// v1.0 round 2 R1: a mace smash or Wind Burst, which pushes the other
+    /// players around it too.
+    Smash(voxelcraft::session::combat::Smash),
+    /// v1.0 round 2 R1: a spear jab's reach, which stabs the other players
+    /// along it when PvP is on.
+    Stab(voxelcraft::session::combat::JabReach),
     /// v1.0 second gap round R3: this player's sword swept round a mob or
     /// vehicle's box (`doSweepAttack`), which reaches other players too
     /// when PvP is on: the box, the charge and the weapon.
@@ -130,10 +136,14 @@ impl Actor<'_> {
         let slot = self.body.actions.selected;
         let spear = self.held().is_some_and(voxelcraft::weapons::is_spear);
         let result = self.session.attack(slot, self.world, self.entities, self.sprinting);
-        if let Ok(Outcome::Jab { tool_broken, attack, hit, lunge, from, .. }) = result {
+        if let Ok(Outcome::Jab { tool_broken, attack, hit, lunge, from, reach, .. }) = result {
             super::items::weapon_sound(self.audio, attack, from);
             if let Some(hit) = hit {
                 super::items::weapon_sound(self.audio, hit, from);
+            }
+            // v1.0 round 2 R1: the jab stabs the other players along it too.
+            if let Some(reach) = reach {
+                self.requests.push(Request::Stab(reach));
             }
             if let Some(level) = lunge {
                 super::items::weapon_sound(self.audio, voxelcraft::weapons::Cue::lunge(level), from);
@@ -162,6 +172,7 @@ impl Actor<'_> {
                 }
                 voxelcraft::weapons::mace::wind_burst_blocks(self.world, center);
             }
+            self.requests.push(Request::Smash(smash));
         }
         if sprint_cancelled {
             self.requests.push(Request::StopSprint);

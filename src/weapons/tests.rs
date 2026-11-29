@@ -295,3 +295,62 @@ fn smash_impulse_measures_later_falls_from_the_impact() {
     }
     assert!(plain.tick(0.05, &ground(79.0), false).fall > 0.0);
 }
+
+/// v1.0 round 2 R1: a save mid-fall keeps the fall and a mace smash's
+/// impulse context (Java's `fall_distance`, `current_explosion_impact_pos`
+/// and `current_impulse_context_reset_grace_time`): after a reload the
+/// landing is measured as it would have been.
+#[test]
+fn a_reload_mid_fall_keeps_the_fall_and_the_smash_impulse() {
+    use crate::simulation::survival::{Env, Vitals};
+    let air = |y: f64| Env { y, ..Default::default() };
+    let ground = |y: f64| Env { y, on_ground: true, ..Default::default() };
+    let reload = |v: &Vitals| {
+        let saved = v.fall_state().expect("a fall in progress is saved").to_string();
+        let mut loaded = Vitals::default();
+        loaded.restore_fall_state(&serde_json::from_str(&saved).unwrap());
+        loaded
+    };
+    // A plain fall of 10 blocks, saved halfway: the reloaded player lands as hard.
+    let mut v = Vitals::default();
+    for y in [100.0, 97.0, 95.0] {
+        v.tick(0.05, &air(y), false);
+    }
+    let mut loaded = reload(&v);
+    for v in [&mut v, &mut loaded] {
+        v.tick(0.05, &air(92.0), false);
+    }
+    let (kept, fell) = (v.tick(0.05, &ground(90.0), false).fall, loaded.tick(0.05, &ground(90.0), false).fall);
+    assert!(kept > 0.0 && fell == kept, "{kept} {fell}");
+    // A smash at 80, saved on the way up: the landing at 79 still counts only from the impact.
+    let mut v = Vitals::default();
+    for y in [100.0, 90.0, 80.0] {
+        v.tick(0.05, &air(y), false);
+    }
+    v.smash_impulse(80.0);
+    for y in [83.0, 86.0] {
+        v.tick(0.05, &air(y), false);
+    }
+    let mut loaded = reload(&v);
+    assert_eq!(loaded.impulse_impact_y(), Some(80.0));
+    assert_eq!(loaded.impulse_grace, v.impulse_grace);
+    for y in [84.0, 81.0] {
+        loaded.tick(0.05, &air(y), false);
+    }
+    assert_eq!(loaded.tick(0.05, &ground(79.0), false).fall, 0.0, "only 1 block below the impact counts");
+    // Standing still, nothing is written.
+    let mut still = Vitals::default();
+    still.tick(0.05, &ground(64.0), false);
+    still.tick(0.05, &ground(64.0), false);
+    assert!(still.fall_state().is_none());
+}
+
+/// v1.0 round 2 R1: `Items.MACE` and the heavy core are `Rarity.EPIC`
+/// (their names show in the epic colour); the trident stays rare.
+#[test]
+fn the_mace_and_heavy_core_are_epic() {
+    use crate::item::Item;
+    assert!(super::MACE.is_epic());
+    assert!(Item::from_block(crate::world::heavy_core::HEAVY_CORE).is_epic());
+    assert!(!super::TRIDENT.is_epic());
+}

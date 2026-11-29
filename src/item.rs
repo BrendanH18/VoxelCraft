@@ -1722,6 +1722,9 @@ impl Item {
     /// Track C's dragon head.
     pub fn is_epic(self) -> bool {
         self == crate::content::elytra::ELYTRA
+            // v1.0 round 2 R1: `Items.MACE` and `Blocks.HEAVY_CORE` are
+            // `Rarity.EPIC` (the weapons' own rule, which the HUD never read).
+            || crate::weapons::is_epic(self)
             || crate::world::skulls::kind_of_item(self).is_some_and(|k| k.rarity() == 3)
     }
 

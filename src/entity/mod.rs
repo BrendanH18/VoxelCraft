@@ -116,6 +116,10 @@ pub mod wither;
 pub mod wolf_armor;
 pub mod zombie;
 mod zombie_villager;
+// v1.0 round 2 R1: the entities players collide with.
+mod solid;
+// v1.0 round 2 R1: the motion and fall of items, orbs and armor stands.
+pub(crate) mod saved_motion;
 
 use std::f32::consts::TAU;
 
@@ -2487,6 +2491,8 @@ impl Entities {
         }
         // v1.0 gap Track 8e: projectiles with their fire, and primed TNT.
         self.save_projectiles(props);
+        // v1.0 round 2 R1.
+        self.save_motion(props);
     }
 
     /// Restores [`Entities::save_props`]. Every entity starts in the level;
@@ -2499,17 +2505,10 @@ impl Entities {
         if let Some(v) = props.get("ominous_item_spawners").and_then(|t| serde_json::from_str(t).ok()) {
             self.load_item_spawners(&v);
         }
-        if let Some(items) = props.get("items") {
-            self.load_items(items);
-        }
-        if let Some(orbs) = props.get("orbs") {
-            self.load_orbs(orbs);
-        }
+        // v1.0 round 2 R1: `items`, `orbs` and `decor` with their motion.
+        self.load_with_motion(props);
         if let Some(carts) = props.get("minecarts") {
             self.load_minecarts(carts);
-        }
-        if let Some(decor) = props.get("decor") {
-            self.load_decor(decor);
         }
         if let Some(v) = props.get("villagers") {
             self.load_villagers(v);

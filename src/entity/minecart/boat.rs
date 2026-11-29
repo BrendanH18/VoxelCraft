@@ -339,8 +339,13 @@ impl Minecart {
     /// `Entity.move(SELF, deltaMovement)` for a boat: no step height, Java's
     /// axis order, then bounces, the speed factor and `checkFallDamage`.
     fn move_boat<W: BlockSource + ?Sized>(&mut self, world: &W) {
-        let delta = self.vel;
+        let mut delta = self.vel;
         let (min, max) = self.aabb();
+        // v1.0 round 2 R1: cobwebs and powder snow (`makeStuckInBlock`).
+        if let Some(stuck) = physics::stuck_multiplier(world, min, max, None) {
+            delta *= stuck;
+            self.vel = DVec3::ZERO;
+        }
         let mut colliders: Vec<Collider> = Vec::new();
         let (lo, hi, context) = (min.min(min + delta), max.max(max + delta), Some(self.collision_context()));
         physics::colliders_context(world, lo, hi, context, &mut colliders);

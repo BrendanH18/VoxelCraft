@@ -291,7 +291,7 @@ impl Decor {
         }
     }
 
-    fn deserialize(text: &str) -> Option<Decor> {
+    pub(super) fn deserialize(text: &str) -> Option<Decor> {
         let f: Vec<&str> = text.split(',').collect();
         let int = |i: usize| f.get(i).and_then(|s| s.parse::<i32>().ok());
         let ivec = |i: usize| Some(IVec3::new(int(i)?, int(i + 1)?, int(i + 2)?));
@@ -770,7 +770,16 @@ impl Entities {
                 .is_some_and(|s| s.item.as_armor() == Some((ArmorPiece::Boots, ArmorMaterial::Leather)));
             let context = Some(physics::CollisionContext::entity(d.pos.y, d.fall_distance, boots));
             let start_y = d.pos.y;
-            let hit = physics::move_box_context(world, &mut d.pos, &mut vel, DVec3::Y * d.vel_y, STAND_SHAPE, context);
+            // v1.0 round 2 R1: `makeStuckInBlock` for a living stand: cobwebs,
+            // berry bushes, and powder snow at its feet.
+            let mut delta = DVec3::Y * d.vel_y;
+            let (min, max) = STAND_SHAPE.aabb(d.pos);
+            if let Some(stuck) = physics::stuck_multiplier(world, min, max, Some(d.pos.floor().as_ivec3())) {
+                delta *= stuck;
+                d.vel_y = 0.0;
+                vel = DVec3::ZERO;
+            }
+            let hit = physics::move_box_context(world, &mut d.pos, &mut vel, delta, STAND_SHAPE, context);
             d.fall_distance = super::item::fallen(d.fall_distance, hit.on_ground, start_y, d.pos.y);
             if hit.on_ground {
                 d.vel_y = 0.0;
