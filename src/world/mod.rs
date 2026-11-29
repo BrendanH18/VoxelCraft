@@ -485,6 +485,11 @@ pub struct World {
     pub(crate) allay_notes: Vec<IVec3>,
     /// Tripwire hook clicks and attach sounds since the last frame.
     pub trip_sounds: Vec<(IVec3, gadgets::TripSound)>,
+    /// R4: block sounds the world plays itself since the last frame, by
+    /// Java sound event (`level.playSound(null, pos, ...)` at the cell's
+    /// centre): copper bulbs toggling, doors, trapdoors and gates that
+    /// redstone opens or closes, shelves powering.
+    pub event_sounds: Vec<(IVec3, &'static str)>,
     /// v1.0 Track 5: Soul Speed's `particle.soul_escape` (where, pitch),
     /// for the client to play.
     pub soul_sounds: Vec<(DVec3, f32)>,
@@ -925,6 +930,7 @@ impl World {
             notes: Vec::new(),
             allay_notes: Vec::new(),
             trip_sounds: Vec::new(),
+            event_sounds: Vec::new(),
             soul_sounds: Vec::new(),
             golem_heads: Vec::new(),
             wither_skulls: Vec::new(),

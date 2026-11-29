@@ -297,6 +297,9 @@ pub enum Sound {
     Brush(super::horns::BrushCue),
     /// v1.0 final Track F4: a mob's own footstep (`playStepSound`).
     MobStep(super::creatures::StepCue),
+    /// v1.0 second gap round R4: the building blocks' own interaction
+    /// sounds (copper bulbs and doors, waxing, shelves, candles, cushions…).
+    Building(super::building::Cue),
 }
 
 /// v1.0 gap Track 5c: Java's `PORTAL_AMBIENT`, `PORTAL_TRIGGER` and
@@ -415,7 +418,8 @@ impl Sound {
     const HORN_END: usize = Self::WORK_END + 8;
     const DISC_END: usize = Self::HORN_END + Instrument::ALL.len();
     const BRUSH_END: usize = Self::DISC_END + super::horns::BrushCue::ALL.len();
-    pub const COUNT: usize = Self::BRUSH_END + super::creatures::StepCue::ALL.len();
+    const MOB_STEP_END: usize = Self::BRUSH_END + super::creatures::StepCue::ALL.len();
+    pub const COUNT: usize = Self::MOB_STEP_END + super::building::Cue::ALL.len();
 
     /// Dense index in `0..COUNT`.
     pub fn key(self) -> usize {
@@ -458,6 +462,7 @@ impl Sound {
             Sound::Disc(i) => Self::HORN_END + i as usize,
             Sound::Brush(c) => Self::DISC_END + c as usize,
             Sound::MobStep(c) => Self::BRUSH_END + c as usize,
+            Sound::Building(c) => Self::MOB_STEP_END + c as usize,
             Sound::Note(i) => 3 * M + 27 + Voice::ALL.len() * CALLS + i as usize,
             Sound::Thunder => Self::BASE_COUNT - 1,
             Sound::Bell => Self::BASE_COUNT - 4,
@@ -603,6 +608,7 @@ impl Sound {
             .chain(Instrument::ALL.map(Sound::Disc))
             .chain(super::horns::BrushCue::ALL.map(Sound::Brush))
             .chain(super::creatures::StepCue::ALL.map(Sound::MobStep))
+            .chain(super::building::Cue::ALL.map(Sound::Building))
     }
 
     /// v1.0 final Track F4: how far Java hears this sound, where it isn't
@@ -654,6 +660,7 @@ impl Sound {
             Sound::Disc(i) => format!("disc_{i:?}").to_ascii_lowercase(),
             Sound::Brush(c) => c.event().replace('.', "_"),
             Sound::MobStep(c) => c.event().replace('.', "_"),
+            Sound::Building(c) => c.event().replace('.', "_"),
             Sound::Thunder => "lightning_thunder".into(),
             Sound::HoneySlide => "honey_block_slide".into(),
             Sound::HoneyDrink => "honey_drink".into(),
@@ -830,6 +837,15 @@ impl Sound {
             Sound::Brush(_) => SoundSource::Blocks,
             Sound::MobStep(super::creatures::StepCue::Silverfish) => SoundSource::Hostile,
             Sound::MobStep(_) => SoundSource::Neutral,
+            // Blocks, dyes, inks, honeycomb and axes play as `BLOCKS`; the
+            // cushion's own `Entity.playSound` calls (sit, get up, break) as
+            // the entity's `NEUTRAL`, and `CushionItem`'s place as `BLOCKS`.
+            Sound::Building(
+                super::building::Cue::CushionSit
+                | super::building::Cue::CushionGetUp
+                | super::building::Cue::CushionBreak,
+            ) => SoundSource::Neutral,
+            Sound::Building(_) => SoundSource::Blocks,
             Sound::Mob(voice, _) => voice.source(),
         }
     }
@@ -865,6 +881,7 @@ impl Sound {
             Sound::Horn(_) | Sound::Disc(_) => 1,
             Sound::Brush(_) => 2,
             Sound::MobStep(_) => 3,
+            Sound::Building(_) => 2,
             Sound::Warden(_) | Sound::Sculk(_) => 2,
             Sound::Sniffer(_) | Sound::Weapon(_) => 2,
             Sound::Step(_) => 4,
@@ -938,6 +955,7 @@ impl Sound {
             Sound::Disc(i) => note_sound(i, &mut rng),
             Sound::Brush(c) => super::horns::render_brush(c, &mut rng),
             Sound::MobStep(c) => super::creatures::render_step(c, &mut rng),
+            Sound::Building(c) => super::building::render(c, &mut rng),
             Sound::Thunder => thunder(&mut rng),
             Sound::HoneySlide => honey_sound(&mut rng, 0.35),
             Sound::HoneyDrink => honey_sound(&mut rng, 0.22),

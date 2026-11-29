@@ -10,6 +10,7 @@ use voxelcraft::world::vibration::GameEvent as ItemUse;
 
 use crate::audio::{
     Audio, SoundSource,
+    building::Cue as BuildingCue,
     sounds::{Material, Sound},
 };
 use crate::entity::Entities;
@@ -460,20 +461,34 @@ impl Actor<'_> {
             | Used::LecternBook { .. } => {
                 self.requests.push(Request::Open(done.used));
             }
-            // Dyes, ink sacs and glow ink sacs on signs; shelves and chiseled
-            // bookshelves (nearest existing sounds).
-            Used::SignInked { cell, .. } => {
-                audio.play(Sound::Place(Material::Wood), Some(centre(cell)), 0.6, (1.3, 1.5))
+            // R4: dyes, ink sacs and glow ink sacs on signs (`SignApplicator`:
+            // `DYE_USE`, `INK_SAC_USE`, `GLOW_INK_SAC_USE`, `BLOCKS`, 1, 1).
+            Used::SignInked { cell, item } => {
+                let cue = if item == Item::INK_SAC {
+                    BuildingCue::InkSacUse
+                } else if item == Item::GLOW_INK_SAC {
+                    BuildingCue::GlowInkSacUse
+                } else {
+                    BuildingCue::DyeUse
+                };
+                audio.play_in(SoundSource::Blocks, Sound::Building(cue), Some(centre(cell)), 1.0, (1.0, 1.0))
             }
+            // R4: shelves (`ShelfBlock.useItemOn`, `BLOCKS`, 1, 1) and chiseled
+            // bookshelves (`ChiseledBookShelfBlock.addBook`/`removeBook`).
             Used::Shelf { cell, used } => {
                 use crate::world::wood::ShelfUse;
-                let pitch = match used {
-                    ShelfUse::Placed | ShelfUse::BookIn { .. } => (1.0, 1.1),
-                    ShelfUse::Swapped { .. } | ShelfUse::BookOut { .. } => (1.2, 1.3),
-                    ShelfUse::Hotbar => (0.8, 0.9),
+                let cue = match used {
+                    ShelfUse::Placed => BuildingCue::ShelfPlaceItem,
+                    ShelfUse::Swapped { took: true } => BuildingCue::ShelfTakeItem,
+                    ShelfUse::Swapped { took: false } => BuildingCue::ShelfSingleSwap,
+                    ShelfUse::Hotbar => BuildingCue::ShelfMultiSwap,
+                    ShelfUse::BookIn { enchanted: false } => BuildingCue::BookshelfInsert,
+                    ShelfUse::BookIn { enchanted: true } => BuildingCue::BookshelfInsertEnchanted,
+                    ShelfUse::BookOut { enchanted: false } => BuildingCue::BookshelfPickup,
+                    ShelfUse::BookOut { enchanted: true } => BuildingCue::BookshelfPickupEnchanted,
                     ShelfUse::Nothing => return true,
                 };
-                audio.play(Sound::Place(Material::Wood), Some(centre(cell)), 0.8, pitch);
+                audio.play_in(SoundSource::Blocks, Sound::Building(cue), Some(centre(cell)), 1.0, (1.0, 1.0));
             }
             Used::Bucket(effect) => bucket::feedback(audio, effect),
             // Pearls, snowballs, eggs and fishing rods play in `NEUTRAL`, splash potions in `PLAYERS`.
@@ -506,7 +521,15 @@ impl Actor<'_> {
             }
             Used::Harvested { cell } => audio.play(Sound::Break(Material::Grass), Some(centre(cell)), 0.8, (1.0, 1.2)),
             Used::Door { cell, open: Some(open) } => {
-                audio.play(Sound::Door(open), Some(centre(cell)), 0.8, (0.9, 1.1));
+                // R4: copper doors and trapdoors have their own events
+                // (`BlockSetType.COPPER`); the rest keep the shared door sound.
+                let event = self.world.get_block(cell).and_then(|b| crate::world::redstone::door_sound_event(b, open));
+                match BuildingCue::ALL.into_iter().find(|c| Some(c.event()) == event) {
+                    Some(cue) => {
+                        audio.play_in(SoundSource::Blocks, Sound::Building(cue), Some(centre(cell)), 1.0, (0.9, 1.0))
+                    }
+                    None => audio.play(Sound::Door(open), Some(centre(cell)), 0.8, (0.9, 1.1)),
+                }
             }
             // TNT's fuse, flint and steel and fire are `BLOCKS` in Java.
             Used::TntPrimed { cell } => {
@@ -532,24 +555,47 @@ impl Actor<'_> {
             Used::CompassLocked { cell } => {
                 audio.play_in(SoundSource::Players, Sound::Place(Material::Stone), Some(centre(cell)), 1.0, (1.4, 1.6))
             }
-            // Nearest shared sound for `item.axe.scrape`: a high, scratchy stone step.
-            Used::Waxed { cell } => audio.play(Sound::Place(Material::Snow), Some(centre(cell)), 1.0, (0.9, 1.1)),
-            Used::Scraped { cell } => audio.play(Sound::Step(Material::Stone), Some(centre(cell)), 1.0, (1.5, 1.8)),
+            // R4: level event 3003 (`HONEYCOMB_WAX_ON`) and `AxeItem`'s
+            // `AXE_WAX_OFF` or `AXE_SCRAPE` (`BLOCKS`, 1, 1).
+            Used::Waxed { cell } => audio.play_in(
+                SoundSource::Blocks,
+                Sound::Building(BuildingCue::HoneycombWaxOn),
+                Some(centre(cell)),
+                1.0,
+                (1.0, 1.0),
+            ),
+            Used::Scraped { cell, wax_off } => {
+                let cue = if wax_off { BuildingCue::AxeWaxOff } else { BuildingCue::AxeScrape };
+                audio.play_in(SoundSource::Blocks, Sound::Building(cue), Some(centre(cell)), 1.0, (1.0, 1.0))
+            }
             Used::Statue { .. } | Used::BrushStarted | Used::BundleStarted => {}
-            // `CANDLE_EXTINGUISH` and `CAKE_ADD_CANDLE`, from the shared sound set.
-            Used::CandleExtinguished { cell } => {
-                audio.play_in(SoundSource::Blocks, Sound::Fuse, Some(centre(cell)), 0.3, (1.8, 2.0))
-            }
-            Used::CandlePlacedOnCake { cell } => {
-                audio.play_in(SoundSource::Blocks, Sound::Place(Material::Snow), Some(centre(cell)), 1.0, (1.0, 1.0))
-            }
-            // `CUSHION_PLACE` (0.75, 0.8) and `CUSHION_SIT`, from the shared wool set.
-            Used::CushionPlaced { at } => {
-                audio.play_in(SoundSource::Blocks, Sound::Place(Material::Snow), Some(at), 0.75, (0.8, 0.8))
-            }
+            // R4: `CANDLE_EXTINGUISH` (`AbstractCandleBlock.extinguish`, 1, 1)
+            // and `CAKE_ADD_CANDLE` (`CakeBlock.useItemOn`, 1, 1).
+            Used::CandleExtinguished { cell } => audio.play_in(
+                SoundSource::Blocks,
+                Sound::Building(BuildingCue::CandleExtinguish),
+                Some(centre(cell)),
+                1.0,
+                (1.0, 1.0),
+            ),
+            Used::CandlePlacedOnCake { cell } => audio.play_in(
+                SoundSource::Blocks,
+                Sound::Building(BuildingCue::CakeAddCandle),
+                Some(centre(cell)),
+                1.0,
+                (1.0, 1.0),
+            ),
+            // R4: `CUSHION_PLACE` (0.75, 0.8) and `CUSHION_SIT` (1, 1).
+            Used::CushionPlaced { at } => audio.play_in(
+                SoundSource::Blocks,
+                Sound::Building(BuildingCue::CushionPlace),
+                Some(at),
+                0.75,
+                (0.8, 0.8),
+            ),
             Used::Mounted(_) if sat_on_cushion => {
                 let at = self.session.player.pos;
-                audio.play_in(SoundSource::Neutral, Sound::Step(Material::Snow), Some(at), 1.0, (0.8, 0.9))
+                audio.play_in(SoundSource::Neutral, Sound::Building(BuildingCue::CushionSit), Some(at), 1.0, (1.0, 1.0))
             }
             Used::Tilled { cell } => {
                 audio.play_in(SoundSource::Blocks, Sound::Step(Material::Gravel), Some(centre(cell)), 1.0, (0.8, 0.9))

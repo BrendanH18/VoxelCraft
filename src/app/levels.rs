@@ -348,6 +348,7 @@ impl Game {
         w.chorus_events.clear();
         w.soul_sounds.clear();
         w.trip_sounds.clear();
+        w.event_sounds.clear();
         w.brews_done.clear();
         w.particles.drain().for_each(drop);
         drop(w.take_sculk_sounds());

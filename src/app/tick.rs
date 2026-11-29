@@ -69,11 +69,11 @@ impl Game {
                 && input.descend
                 && let Some(pos) = self.mobs.entities.dismount(&self.world, crate::entity::PlayerId::HOST)
             {
-                // `Cushion.removePassenger`: `CUSHION_GET_UP`, from the shared wool set.
+                // `Cushion.removePassenger`: `CUSHION_GET_UP` (1, 1).
                 if on_cushion {
                     let source = crate::audio::SoundSource::Neutral;
-                    let sound = crate::audio::sounds::Sound::Step(crate::audio::sounds::Material::Snow);
-                    self.audio.play_in(source, sound, Some(pos), 1.0, (1.1, 1.2));
+                    let sound = crate::audio::sounds::Sound::Building(crate::audio::building::Cue::CushionGetUp);
+                    self.audio.play_in(source, sound, Some(pos), 1.0, (1.0, 1.0));
                 }
                 self.session.player.pos = pos;
                 self.session.player.vehicle = None;

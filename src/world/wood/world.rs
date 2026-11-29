@@ -164,6 +164,8 @@ impl World {
             use crate::world::vibration::{EventSource, GameEvent};
             let event = if signal { GameEvent::BlockActivate } else { GameEvent::BlockDeactivate };
             self.emit_block_event(p, event, EventSource::NONE, Some(block));
+            // R4: `ShelfBlock.neighborChanged`'s `SHELF_ACTIVATE` or `_DEACTIVATE`.
+            self.event_sounds.push((p, if signal { "block.shelf.activate" } else { "block.shelf.deactivate" }));
         }
     }
 

@@ -15,6 +15,7 @@
 
 pub mod block_sounds;
 mod breeze;
+pub mod building;
 mod bundle;
 mod crafter;
 pub mod creatures;
