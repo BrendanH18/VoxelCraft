@@ -404,6 +404,10 @@ pub struct Vitals {
     pub infested_hits: u8,
     /// v1.0 Track 9: totems of undying used, for the game event. Not saved.
     pub totems_used: u32,
+    /// v1.0 R2: `Player.actuallyHurt`'s `DAMAGE_TAKEN` and `DAMAGE_ABSORBED`
+    /// awards (tenths, rounded per hit) not yet added to the session's
+    /// statistics ([`crate::session::PlayerSession::settle_effect_hooks`]).
+    pub damage_stats: [u32; 2],
 }
 
 impl Default for Vitals {
@@ -447,6 +451,7 @@ impl Default for Vitals {
             freeze_tick: 0,
             infested_hits: 0,
             totems_used: 0,
+            damage_stats: [0; 2],
         }
     }
 }
@@ -651,6 +656,10 @@ impl Vitals {
         // still lands (immunity, knockback, armor wear), so `taken` stays the
         // damage dealt before absorption.
         let lost = self.effects.absorb(taken);
+        // v1.0 R2: `awardStat(DAMAGE_ABSORBED)` and `DAMAGE_TAKEN`, in tenths.
+        let tenths = |v: f32| if v > 0.0 && v < f32::MAX { (v * 10.0).round() as u32 } else { 0 };
+        self.damage_stats[1] = self.damage_stats[1].saturating_add(tenths(taken - lost));
+        self.damage_stats[0] = self.damage_stats[0].saturating_add(tenths(lost));
         if lost > 0.0 {
             self.health = (self.health - lost).max(0.0);
             self.hunger.exhaust(cause.kind.exhaustion());
@@ -1791,6 +1800,19 @@ mod tests {
         assert_eq!(h.wither, 1.0);
         assert!(v.is_dead());
         assert_eq!(v.killed_by(), Some(super::super::damage::DamageType::Wither));
+    }
+
+    /// v1.0 R2: `Player.actuallyHurt`'s statistics, in tenths rounded per
+    /// hit: what absorption took (`DAMAGE_ABSORBED`) and what health lost
+    /// (`DAMAGE_TAKEN`).
+    #[test]
+    fn hits_count_damage_taken_and_absorbed() {
+        use super::super::effects::Effect;
+        let mut v = Vitals::default();
+        v.apply_effect(Effect::Absorption, 0, 2400);
+        v.damage(5.25, "test", false);
+        assert_eq!(v.damage_stats, [13, 40]);
+        assert_eq!(v.health, 18.75);
     }
 
     /// v1.0 R2: `hurtServer` runs `onMobHurt` after every hit that landed,

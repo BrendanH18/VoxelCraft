@@ -2259,6 +2259,9 @@ mod tests {
             // armor's points take nothing.
             assert!((a.vitals.health - 19.64).abs() < 1e-4, "{effect:?}: {}", a.vitals.health);
             assert!(a.vitals.cooling_down().is_some(), "{effect:?} started the hurt cooldown");
+            // `awardStat(DAMAGE_TAKEN, round(0.36 * 10))`, settled into the
+            // saved statistics at the hit.
+            assert_eq!(a.session.stats.get(crate::session::raid::Stats::DAMAGE_TAKEN), 4);
         }
         // Poison V hurts every tick the cooldown allows (every 10 ticks);
         // Infested rolls on those hits.

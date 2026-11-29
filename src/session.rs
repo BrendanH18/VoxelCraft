@@ -360,6 +360,10 @@ impl PlayerSession {
         // happens at the hit, the killing one included (26.3's `die` keeps
         // the effects). A totem that saved the player cleared Infested
         // first, and its hit rolls nothing.
+        // v1.0 R2: the hits' damage statistics.
+        let [taken, absorbed] = std::mem::take(&mut self.vitals.damage_stats);
+        self.stats.add(raid::Stats::DAMAGE_TAKEN, taken);
+        self.stats.add(raid::Stats::DAMAGE_ABSORBED, absorbed);
         let hits = std::mem::take(&mut self.vitals.infested_hits);
         if hits > 0 && self.vitals.effects.has(crate::simulation::effects::Effect::Infested) {
             let at = self.player.pos + DVec3::Y * 0.9;
