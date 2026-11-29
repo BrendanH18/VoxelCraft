@@ -228,7 +228,12 @@ impl Fireball {
                     None => crate::simulation::damage::Cause::UNATTRIBUTED_FIREBALL,
                 };
                 events.push(EntityEvent::PlayerHit {
-                    java: None,
+                    // v1.0 second gap round R3: `hurtServer`'s default push
+                    // along the fireball's flight.
+                    java: Some(crate::knockback::Hit {
+                        pushes: [Some(crate::knockback::Push::projectile(self.vel)), None],
+                        ..Default::default()
+                    }),
                     player: hit.id,
                     damage: LARGE_HIT,
                     knockback: push.as_vec3(),
@@ -249,7 +254,12 @@ impl Fireball {
         if let Some(hit) = player {
             let push = DVec3::new(self.vel.x, 0.0, self.vel.z).normalize_or_zero() * 2.0 + DVec3::Y * 2.0;
             events.push(EntityEvent::PlayerHit {
-                java: None,
+                // v1.0 second gap round R3: `hurtServer`'s default push along
+                // the fireball's flight.
+                java: Some(crate::knockback::Hit {
+                    pushes: [Some(crate::knockback::Push::projectile(self.vel)), None],
+                    ..Default::default()
+                }),
                 player: hit.id,
                 damage: DAMAGE,
                 knockback: push.as_vec3(),

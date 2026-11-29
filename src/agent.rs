@@ -1125,6 +1125,8 @@ impl Agent {
         }
         // Every agent (CLI, controller and LAN hands) charges here once per tick.
         self.session.tick_attack_strength(self.selected);
+        // v1.0 second gap round R3: `onEquipItem`'s equip sounds.
+        self.session.equip_sounds(entities);
         if let Some(shot) = self.session.tick_weapons(entities) {
             self.emit(Event::Shot(shot));
         }
@@ -1564,16 +1566,21 @@ impl Agent {
     /// agent killed this way drops everything. Returns the damage taken.
     pub fn hurt(&mut self, amount: f32, cause: impl Into<Cause>, knockback: DVec3, entities: &mut Entities) -> f32 {
         let cause = cause.into();
-        if knockback.with_y(0.0).length_squared() > 0.0 && self.shielded(amount, -knockback) {
+        if knockback.with_y(0.0).length_squared() > 0.0 && self.shielded(amount, cause, -knockback, entities) {
             return 0.0;
         }
         self.hurt_through(amount, cause, true, knockback, None, entities)
     }
 
     /// A raised shield facing `toward` (horizontally, from this agent to the
-    /// attacker) stops the hit.
-    fn shielded(&mut self, amount: f32, toward: DVec3) -> bool {
-        self.session.shield_intercept(self.selected, amount, toward).blocked
+    /// attacker) stops the hit. v1.0 second gap round R3: a mob's axe
+    /// disables it (`Player.blockUsingItem`), and the shield's block,
+    /// disable and break sounds play.
+    fn shielded(&mut self, amount: f32, cause: Cause, toward: DVec3, entities: &mut Entities) -> bool {
+        let disables = entities.hit_disables_shield(cause);
+        let hit = self.session.shield_intercept_by(self.selected, amount, toward, disables);
+        self.session.shield_sounds(hit, entities);
+        hit.blocked
     }
 
     /// Java's `setSprinting(false)` after a hit with extra knockback: held input stops
@@ -1593,8 +1600,13 @@ impl Agent {
     ) -> f32 {
         let cause = cause.into();
         if let Some(away) = hit.away()
-            && self.shielded(amount, -away)
+            && self.shielded(amount, cause, -away, entities)
         {
+            // A hoglin's or zoglin's `blockedByItem` tosses the agent all
+            // the same (`HoglinBase.throwTarget`).
+            if entities.blocked_attacker_tosses(cause) {
+                self.session.thrown_while_blocking(hit, &mut || f64::from(entities.roll_range(0.0, 1.0)));
+            }
             return 0.0;
         }
         self.hurt_through(amount, cause, true, DVec3::ZERO, Some(hit), entities)
@@ -1624,7 +1636,7 @@ impl Agent {
     /// reduce it, a shield raised toward the warden at `from` stops it, and it
     /// pushes by `push` (blocks per tick, before knockback resistance).
     pub fn hurt_sonic_boom(&mut self, damage: f32, push: DVec3, from: DVec3, entities: &mut Entities) -> f32 {
-        if self.shielded(damage, from - self.session.player.pos) {
+        if self.shielded(damage, Cause::SONIC_BOOM, from - self.session.player.pos, entities) {
             return 0.0;
         }
         self.hurt_through(damage, Cause::SONIC_BOOM, false, push * crate::knockback::TICK_RATE, None, entities)
@@ -1673,7 +1685,9 @@ impl Agent {
         // `doHurtEquipment` wears nothing for `#bypasses_armor` damage (no
         // `hurtArmor` call) or a zero hit.
         if wear > 0.0 {
-            self.session.inventory.wear_armor(wear);
+            // Fire spares netherite (`canBeHurtBy`, v1.0 second gap round R3).
+            let fire = cause.is(crate::simulation::damage::DamageTag::IsFire);
+            self.session.inventory.wear_armor_by(wear, fire);
         }
         self.session.sleeping = None;
         // v1.0 R2: `onMobHurt` at the hit (Infested's silverfish).

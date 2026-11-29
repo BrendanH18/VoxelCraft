@@ -140,7 +140,7 @@ impl Game {
                 let icon = stack
                     .item
                     .dial_layer(self.dial_of(&self.session.player).for_stack(&stack))
-                    .or_else(|| stack.item.flat_layer());
+                    .or_else(|| crate::item::stack_flat_layer(&stack));
                 crate::render::BlockModel {
                     patterns: None,
                     lid: None,
