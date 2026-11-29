@@ -278,6 +278,11 @@ pub struct Villager {
     /// world's random sequences, so [`Entities::fill_trades`] draws them
     /// on the world pass (at once after a trade); saved as `trades_due`.
     pub(crate) trades_due: u8,
+    /// v1.0 second gap round R13: loaded from a save whose times
+    /// (`last_restock`, `slept`, gossip decay) count the day clock; the
+    /// village pass moves them onto the game time once, keeping each
+    /// interval (saved as `day_clock` until then).
+    pub(crate) day_clock: bool,
     /// v0.15 Track E: players with Hero of the Village and its amplifier,
     /// copied in by the raid tick (not saved); [`Villager::priced_for`]
     /// passes the owner's to [`Villager::priced_with_hero`].
@@ -351,6 +356,7 @@ impl Villager {
             restocks: 0,
             last_restock: 0,
             trades_due: 0,
+            day_clock: false,
             heroes: Vec::new(),
         }
     }
@@ -923,7 +929,9 @@ impl Entities {
             }
         }
         let tick = (self.village_time.rem_euclid(1.0) * 24000.0) as u32;
-        let now = self.village_day * 24000 + tick as i64;
+        // v1.0 second gap round R13: Java times gossip decay, sleep and
+        // restocks by the game time, which a frozen daylight cycle doesn't stop.
+        let now = self.game_time;
         for i in 0..self.mobs.len() {
             let pos = self.mobs[i].pos;
             let threat = self
@@ -937,6 +945,19 @@ impl Entities {
                 continue;
             }
             let Some(v) = &mut m.villager else { continue };
+            if std::mem::take(&mut v.day_clock) {
+                // R13: an older save's day-clock times, shifted to game time.
+                let shift = now - (self.village_day * 24000 + tick as i64);
+                if v.last_restock != 0 {
+                    v.last_restock += shift;
+                }
+                if let Some(t) = &mut v.last_slept {
+                    *t += shift;
+                }
+                if v.gossip.last_decay != 0 {
+                    v.gossip.last_decay += shift;
+                }
+            }
             if v.map_variant.is_none() {
                 v.map_variant = Some(map_variant(world.biome(m.pos.x as i32, m.pos.z as i32)).into());
             }
@@ -1072,7 +1093,7 @@ impl Entities {
                 v.sleeping = m.pos.distance_squared(p.as_dvec3() + DVec3::new(0.5, 0.6, 0.5)) < 2.25;
             }
             if v.sleeping {
-                v.last_slept = Some(self.village_day * 24000 + tick as i64);
+                v.last_slept = Some(now);
                 if let Some(bed) = v.home
                     && let Some((at, yaw)) = bed_pose(world, bed)
                 {
@@ -1140,6 +1161,10 @@ impl Entities {
                     if v.trades_due != 0 {
                         saved["trades_due"] = json!(v.trades_due);
                     }
+                    // R13: times still on an older save's day clock.
+                    if v.day_clock {
+                        saved["day_clock"] = json!(true);
+                    }
                     // v0.14: `equipment` and `drop_chances` replace `armor` and `glint`.
                     m.equipment.save_into(&mut saved, false);
                     // A zombie villager's spawn attributes (leaders' health and reinforcements).
@@ -1164,7 +1189,8 @@ impl Entities {
                 _ => None,
             })
             .collect();
-        json!({"trader_spawner":[self.trader_spawner.delay,self.trader_spawner.chance],"next":self.next_villager_id,"mobs":mobs,"births":self.villager_births.iter().map(|p|p.to_array()).collect::<Vec<_>>()}).to_string()
+        // R13: `clock` marks villager times as game time (older saves: day clock).
+        json!({"clock":"game","trader_spawner":[self.trader_spawner.delay,self.trader_spawner.chance],"next":self.next_villager_id,"mobs":mobs,"births":self.villager_births.iter().map(|p|p.to_array()).collect::<Vec<_>>()}).to_string()
     }
     pub fn load_villagers(&mut self, text: &str) {
         let Ok(root) = serde_json::from_str::<Value>(text) else { return };
@@ -1189,6 +1215,7 @@ impl Entities {
                 }
             }
         }
+        let game_clock = root["clock"].as_str().filter(|c| *c == "game");
         let Some(mobs) = root["mobs"].as_array() else { return };
         for a in mobs {
             let load = || -> Option<Mob> {
@@ -1271,6 +1298,7 @@ impl Entities {
                 v.last_slept = a["slept"].as_i64();
                 v.golem_seen = a["golem_seen"].as_f64().unwrap_or(0.0).clamp(0.0, 30.0) as f32;
                 v.gossip = super::villager_gossip::Gossip::load(&a["gossip"]);
+                v.day_clock = game_clock.is_none() || a["day_clock"] == true;
                 v.reputation = i16::try_from(a["reputation"].as_i64().unwrap_or(0)).unwrap_or(0);
                 // v1.0 second gap round R13: sets still to draw. A save from
                 // before kept no such state: a merchant with a job but no

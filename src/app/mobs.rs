@@ -305,6 +305,7 @@ impl Game {
         self.mobs.entities.neutral_universal_anger = self.gamerules.bool("universal_anger");
         self.mobs.entities.village_time = self.day_time;
         self.mobs.entities.village_day = self.day_count;
+        self.mobs.entities.game_time = self.world.maps.game_ticks.min(i64::MAX as u64) as i64;
         // v1.0 gap Track 2d: each merchant's customer (`tradingPlayer`): the
         // host, a controller player or a LAN player with its screen open.
         let mut customers: Vec<(u64, crate::entity::PlayerId)> = Vec::new();

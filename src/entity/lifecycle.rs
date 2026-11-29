@@ -54,6 +54,8 @@ impl Entities {
         self.populate_end_cities(dt as f32, world, ctx);
         self.trader_tick(dt as f32, world, ctx);
         self.tick_decor(world);
+        self.player_boxes.clear();
+        self.player_boxes.extend(ctx.players.iter().filter(|t| t.alive && !t.spectator).map(|t| t.shape.aabb(t.pos)));
         self.village_upkeep(dt as f32, world);
         self.villager_pickup(world);
         self.populate_village_residents(world, difficulty);

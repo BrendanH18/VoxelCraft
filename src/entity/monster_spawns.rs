@@ -360,6 +360,13 @@ pub(super) fn valid_spawn_floor(b: Block, kind: MobKind) -> bool {
 /// not a full collision block, not a redstone power source, no fluid,
 /// no rails, and nothing that would hurt it.
 pub(super) fn valid_empty_cell(b: Block, kind: MobKind) -> bool {
+    valid_empty_cell_dry(b, kind) && !b.is_fluid() && !b.is_waterlogged()
+}
+
+/// v1.0 second gap round R13: [`valid_empty_cell`] with the fluid left
+/// out, as `IronGolem.checkSpawnObstruction` asks it for the golem's own
+/// cell (`Fluids.EMPTY.defaultFluidState()`).
+pub(super) fn valid_empty_cell_dry(b: Block, kind: MobKind) -> bool {
     use crate::world::redstone_blocks::{Component, component};
     let signal = matches!(
         component(b),
@@ -382,7 +389,37 @@ pub(super) fn valid_empty_cell(b: Block, kind: MobKind) -> bool {
     let burning = b.is_fire() || b.is_lava() || b == Block::MAGMA || b.name() == "campfire";
     let dangerous = (burning && !kind.fire_immune())
         || matches!(b.name(), "wither rose" | "sweet berry bush" | "cactus" | "powder snow");
-    !full_collision(b) && !signal && !b.is_fluid() && !b.is_waterlogged() && !b.is_rail() && !dangerous
+    !full_collision(b) && !signal && !b.is_rail() && !dangerous
+}
+
+/// v1.0 second gap round R13: `BlockState.entityCanStandOn`: the
+/// collision shape's top face is full.
+pub(super) fn entity_can_stand_on(b: Block) -> bool {
+    use crate::world::shape;
+    let boxes = shape::collision_or_cube(b, |_| Block::AIR, Block::AIR, shape::Above::NONE);
+    boxes.as_slice().iter().any(|x| x.max[1] == 16 && x.min[0] == 0 && x.min[2] == 0 && x.max[0] == 16 && x.max[2] == 16)
+}
+
+/// v1.0 second gap round R13: `BlockState.isSolid` (`calculateSolid`): a
+/// collision shape whose bounds average at least 0.7291667 of a block
+/// across their three sides, or are a full block high.
+pub(super) fn legacy_solid(b: Block) -> bool {
+    use crate::world::shape;
+    let boxes = shape::collision_or_cube(b, |_| Block::AIR, Block::AIR, shape::Above::NONE);
+    let s = boxes.as_slice();
+    if s.is_empty() {
+        return false;
+    }
+    let mut lo = [16u8; 3];
+    let mut hi = [0u8; 3];
+    for x in s {
+        for a in 0..3 {
+            lo[a] = lo[a].min(x.min[a]);
+            hi[a] = hi[a].max(x.max[a]);
+        }
+    }
+    let size = |a: usize| f64::from(hi[a].saturating_sub(lo[a])) / 16.0;
+    (size(0) + size(1) + size(2)) / 3.0 >= 0.7291666666666666 || size(1) >= 1.0
 }
 
 /// Java's `Monster.isDarkEnoughToSpawn` in the Overworld (`monster_spawn_block_light_limit`

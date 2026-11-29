@@ -1423,6 +1423,14 @@ pub struct Entities {
     pub difficulty: crate::simulation::difficulty::Difficulty,
     pub village_time: f64,
     pub village_day: i64,
+    /// v1.0 second gap round R13: the level's game time
+    /// (`Level.getGameTime()`, `maps.game_ticks`), which villagers' restocks,
+    /// gossip, sleep and golem checks read; the day clock is only the day
+    /// number `shouldRestock` compares.
+    pub game_time: i64,
+    /// R13: the boxes of the living, non-spectating players as of the
+    /// latest update, which a summoned golem's `isUnobstructed` reads.
+    pub(super) player_boxes: Vec<(DVec3, DVec3)>,
     next_villager_id: u64,
     /// v0.15 Track E: this dimension's raids, the patrol spawner, bell
     /// resonances and hero gifts (saved as the `raids` property).
@@ -1597,6 +1605,8 @@ impl Entities {
             difficulty: Default::default(),
             village_time: 0.25,
             village_day: 0,
+            game_time: 0,
+            player_boxes: Vec::new(),
             next_villager_id: 1,
             raids: Default::default(),
             raids_event_spawn: false,
@@ -1740,7 +1750,8 @@ impl Entities {
         if matches!(kind, MobKind::Villager | MobKind::ZombieVillager | MobKind::WanderingTrader) {
             **mob.villager.as_mut().unwrap() =
                 villager::Villager::new(self.next_villager_id, self.rng.next_int(u32::MAX) as u64);
-            mob.villager.as_mut().unwrap().gossip.last_decay = self.village_day * 24000;
+            // `lastGossipDecayTime` starts at 0: the first check sets it.
+            mob.villager.as_mut().unwrap().gossip.last_decay = 0;
             self.next_villager_id = self.next_villager_id.saturating_add(1);
         }
         if kind == MobKind::WanderingTrader {
