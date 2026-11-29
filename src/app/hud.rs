@@ -1912,11 +1912,9 @@ fn heart_sprite(ui: &mut Ui, x: f32, y: f32, size: f32, s: super::hearts::Sprite
         H::Container => (tex::HEART_EMPTY, [1.0; 3], [0.55, 0.3, 0.3]),
         H::Normal => (if s.half { tex::HEART_HALF } else { tex::HEART_FULL }, [1.0; 3], [1.0, 0.67, 0.67]),
         H::Frozen => (frozen, [1.0; 3], [0.86, 0.99, 1.0]),
-        H::Absorbing => (
-            if s.half { tex::HEART_ABSORBING_HALF } else { tex::HEART_ABSORBING_FULL },
-            [1.0; 3],
-            [1.0, 0.96, 0.67],
-        ),
+        H::Absorbing => {
+            (if s.half { tex::HEART_ABSORBING_HALF } else { tex::HEART_ABSORBING_FULL }, [1.0; 3], [1.0, 0.96, 0.67])
+        }
         // Frozen's blue (93, 190, 233) to a sickly yellow-green.
         H::Poisoned => (frozen, [1.59, 0.84, 0.13], [1.0, 0.83, 0.13]),
         // To a dark grey (42, 42, 42).

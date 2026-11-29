@@ -2238,8 +2238,9 @@ mod tests {
         rules.set("natural_health_regeneration", "false").unwrap();
         let armored = || {
             let mut a = Agent::new(DVec3::new(1.5, 150.0, 1.5));
-            for (i, piece) in
-                [ArmorPiece::Helmet, ArmorPiece::Chestplate, ArmorPiece::Leggings, ArmorPiece::Boots].into_iter().enumerate()
+            for (i, piece) in [ArmorPiece::Helmet, ArmorPiece::Chestplate, ArmorPiece::Leggings, ArmorPiece::Boots]
+                .into_iter()
+                .enumerate()
             {
                 let mut s = Stack::new(Item::armor(piece, ArmorMaterial::Diamond), 1);
                 s.enchants = Enchants::NONE.with(Enchantment::Protection, 4);
@@ -2292,7 +2293,10 @@ mod tests {
         a.execute(Command::parse("effect give @s instant_health 3").unwrap(), &mut w, &mut e, &[]).unwrap();
         assert_eq!(a.vitals.health, 2.0, "applied on the next tick, not at once");
         let saved = a.vitals.effects.serialize();
-        assert_eq!(crate::simulation::effects::Effects::deserialize(&saved).get(Effect::InstantHealth).map(|i| i.ticks), Some(3));
+        assert_eq!(
+            crate::simulation::effects::Effects::deserialize(&saved).get(Effect::InstantHealth).map(|i| i.ticks),
+            Some(3)
+        );
         a.tick_rules(&mut w, &mut e, Default::default(), &rules);
         assert_eq!(a.vitals.health, 6.0);
         a.tick_rules(&mut w, &mut e, Default::default(), &rules);

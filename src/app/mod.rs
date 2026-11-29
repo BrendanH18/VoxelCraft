@@ -1314,7 +1314,8 @@ impl Game {
             self.session.sleeping = None;
             self.audio.play(crate::audio::sounds::Sound::Hurt, None, 0.9, (0.92, 1.05));
         }
-        let saved = taken > 0.0 && self.session.vitals.is_dead() && self.session.totem_saves(self.body.actions.selected);
+        let saved =
+            taken > 0.0 && self.session.vitals.is_dead() && self.session.totem_saves(self.body.actions.selected);
         // v1.0 R2: `onMobHurt` at the hit (Infested's silverfish), after a
         // totem and before the death step.
         self.session.settle_effect_hooks(&mut self.mobs.entities);

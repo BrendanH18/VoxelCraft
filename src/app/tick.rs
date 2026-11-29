@@ -188,7 +188,9 @@ impl Game {
         use voxelcraft::simulation::damage::Cause;
         // v1.0 R2: Poison (magic) and Wither through the full hurt path,
         // first, as the rule tick's effects came first before.
-        for (damage, cause) in [(hurts.poison, Cause::MAGIC), (hurts.wither, Cause::WITHER), (hurts.magic, Cause::MAGIC)] {
+        for (damage, cause) in
+            [(hurts.poison, Cause::MAGIC), (hurts.wither, Cause::WITHER), (hurts.magic, Cause::MAGIC)]
+        {
             if damage > 0.0 {
                 self.damage_player_armored(damage, cause);
             }
