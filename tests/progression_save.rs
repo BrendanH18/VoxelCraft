@@ -168,8 +168,8 @@ fn progression_worker() {
         // cost, wear, potions and counts.
         let inventory = Inventory::deserialize(&level.props["inventory"]).unwrap();
         let expected = kit();
-        for i in 0..expected.slots.len() {
-            assert_eq!(inventory.slots[i], expected.slots[i], "slot {i}");
+        for (i, (got, want)) in inventory.slots.iter().zip(&expected.slots).enumerate() {
+            assert_eq!(got, want, "slot {i}");
         }
         assert_eq!(inventory.armor, expected.armor);
         assert_eq!(inventory.slots[0].unwrap().name.as_str(), Some("Dragonslayer"));

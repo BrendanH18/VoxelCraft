@@ -735,8 +735,8 @@ mod tests {
         let potion = ThrownPotion::new(Potion::WATER, Some(PlayerId::HOST), at, DVec3::ZERO);
         let mut events = Vec::new();
         potion.shatter(&c, &mut mobs, &Default::default(), &mut Rng::new(1), &mut events);
-        for i in 0..4 {
-            assert_eq!(mobs[i].health, mobs[i].kind.max_health() - 1.0, "{:?} takes 1", mobs[i].kind);
+        for m in &mobs[..4] {
+            assert_eq!(m.health, m.kind.max_health() - 1.0, "{:?} takes 1", m.kind);
         }
         assert!(mobs[0].teleport_pending, "the enderman tries to teleport away");
         assert_eq!(mobs[4].health, MobKind::Zombie.max_health(), "a zombie isn't hurt");
