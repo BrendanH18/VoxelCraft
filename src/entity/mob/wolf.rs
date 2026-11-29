@@ -381,7 +381,8 @@ impl Mob {
 /// `mob.getRandom()`), kept out of the shared stream the other mobs draw
 /// from.
 fn own_rng(uid: u32, tick: u32, salt: u64) -> Rng {
-    Rng::new((u64::from(uid) << 32 | u64::from(tick)) ^ salt.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x5EED_0F_A11)
+    let base = (u64::from(uid) << 32) | u64::from(tick);
+    Rng::new(base ^ salt.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x5EED_F00D_A11E_0001)
 }
 
 /// A mob the target goals may pick.
