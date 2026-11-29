@@ -991,6 +991,16 @@ impl Game {
         match request {
             Request::Popup(text) => self.pads.seats[i].message = Some((text, Instant::now())),
             Request::StopSprint => self.stop_sprint(&name),
+            Request::Smash(smash) => {
+                if let Some(id) = self.agents.players.get(&name).map(|b| b.id) {
+                    self.smash_players(id, &smash);
+                }
+            }
+            Request::Stab(reach) => {
+                if let Some(id) = self.agents.players.get(&name).map(|b| b.id) {
+                    self.stab_players(id, &reach);
+                }
+            }
             Request::Open(Used::OpenVehicle(id)) => self.pads.seats[i].open(Menu::items(Tab::Vehicle(id))),
             Request::Open(Used::OpenMerchant(id)) => self.pads.seats[i].open(Menu::items(Tab::Trading(id))),
             Request::Open(Used::Screen { cell, .. } | Used::Bed { cell }) => self.pad_use_block(i, cell),

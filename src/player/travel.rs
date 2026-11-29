@@ -846,7 +846,12 @@ impl Player {
         let speed = self.movement_speed();
         let mut dist_sq = diff.length_squared() as f32;
         if dist_sq <= 0.001 {
+            // v1.0 round 2 R1: Java's `KeyboardInput` move vector is always
+            // unit length (`Vec2.normalized`); a controller stick pushed part
+            // way looks as far ahead as a key.
             let (left, forward) = self.motion.move_vector;
+            let length = (left * left + forward * forward).sqrt();
+            let (left, forward) = if length > 1.0e-4 { (left / length, forward / length) } else { (0.0, 0.0) };
             let (input_xa, input_za) = (speed * left, speed * forward);
             let (sin, cos) = self.yaw_sin_cos();
             diff =

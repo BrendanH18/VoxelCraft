@@ -2359,6 +2359,8 @@ impl Game {
             match request {
                 // The host's sprint follows the held key, which Java's client also re-engages.
                 hands::Request::StopSprint => {}
+                hands::Request::Smash(smash) => self.smash_players(crate::entity::PlayerId::HOST, &smash),
+                hands::Request::Stab(reach) => self.stab_players(crate::entity::PlayerId::HOST, &reach),
                 hands::Request::Popup(text) => self.show_popup(&text),
                 hands::Request::Open(used) => self.present_use(used),
                 hands::Request::MagicDamage(amount) => {

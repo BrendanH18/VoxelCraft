@@ -1379,6 +1379,16 @@ impl Game {
                             let _ = peer.connection.send(Packet::Chat(text));
                         }
                         Request::StopSprint => self.stop_sprint(&name),
+                        Request::Smash(smash) => {
+                            if let Some(id) = self.agents.players.get(&name).map(|b| b.id) {
+                                self.smash_players(id, &smash);
+                            }
+                        }
+                        Request::Stab(reach) => {
+                            if let Some(id) = self.agents.players.get(&name).map(|b| b.id) {
+                                self.stab_players(id, &reach);
+                            }
+                        }
                         Request::Open(Used::OpenMerchant(id)) => {
                             self.peer_open(peer, Container::Trading(id));
                         }
@@ -2678,6 +2688,106 @@ impl Game {
         }
     }
 
+    /// v1.0 round 2 R1: `MaceItem.knockback` and Wind Burst's blast on the
+    /// players around a smash by `attacker` (the session already pushed the
+    /// attacker and the mobs): not the attacker or the player struck, not
+    /// spectators, the dead or creative players flying.
+    pub(super) fn smash_players(
+        &mut self,
+        attacker: crate::entity::PlayerId,
+        smash: &voxelcraft::session::combat::Smash,
+    ) {
+        use voxelcraft::weapons::mace;
+        let world = &self.world;
+        let host = std::iter::once(&mut self.session);
+        let agents = self.agents.players.values_mut().filter(|b| b.active).map(|b| &mut b.agent.session);
+        for s in host.chain(agents) {
+            let flying = s.mode.is_creative() && s.player.flying;
+            if s.id == attacker || s.vitals.is_dead() || s.mode == GameMode::Spectator || flying {
+                continue;
+            }
+            if let Some((centre, heavy)) = smash.knockback
+                && smash.target_player != Some(s.id)
+                && let Some(push) =
+                    mace::smash_push(centre, s.player.pos, heavy, f64::from(s.inventory.knockback_resistance()))
+            {
+                s.player.vel += push * knockback::TICK_RATE;
+            }
+            if let Some(center) = smash.wind_burst {
+                let (min, max) = s.player.collision_shape().aabb(s.player.pos);
+                let seen = voxelcraft::world::explosion::seen_percent(world, center, min, max);
+                let resistance = s.inventory.explosion_knockback_resistance();
+                if let Some(push) =
+                    mace::wind_burst_push(center, s.player.pos, s.player.eye(), seen, smash.wind_multiplier, resistance)
+                {
+                    s.player.vel += push * knockback::TICK_RATE;
+                }
+            }
+        }
+    }
+
+    /// v1.0 round 2 R1: a spear jab's stab on the players along its reach
+    /// (`PiercingWeapon.attack` takes every entity it crosses), when the
+    /// host allows PvP: hurt as a player attack and pushed.
+    pub(super) fn stab_players(&mut self, attacker: crate::entity::PlayerId, reach: &voxelcraft::session::combat::JabReach) {
+        if self.lan.host.is_none() || !self.lan.pvp {
+            return;
+        }
+        let host = std::iter::once((PlayerRef::Host, &self.session));
+        let agents =
+            self.agents.players.iter().filter(|(_, b)| b.active).map(|(n, b)| (PlayerRef::Agent(n.clone()), &b.agent.session));
+        let struck: Vec<PlayerRef> = host
+            .chain(agents)
+            .filter(|(_, s)| s.id != attacker && !s.vitals.is_dead() && s.mode != GameMode::Spectator)
+            .filter(|(_, s)| {
+                let (min, max) = s.player.collision_shape().aabb(s.player.pos);
+                voxelcraft::weapons::spear::stab_hits(&self.world, reach.from, reach.span, min, max, reach.margin)
+            })
+            .map(|(who, _)| who)
+            .collect();
+        for who in struck {
+            self.hurt_player_ref(&who, reach.damage, (reach.origin, reach.yaw, reach.extra), reach.fire, attacker);
+        }
+    }
+
+    /// v1.0 round 2 R1: a LAN PvP mace hit's aftermath, by the session's
+    /// `mace_aftermath`, then its sound, Wind Burst's blocks and the other
+    /// players' knockback.
+    fn lan_mace_aftermath(
+        &mut self,
+        attacker: &PlayerRef,
+        target: &PlayerRef,
+        fall: f64,
+        enchants: voxelcraft::enchant::Enchants,
+    ) {
+        use voxelcraft::session::combat::MaceTarget;
+        let Some((id, pos, on_ground)) = self.player(target).map(|s| (s.id, s.player.pos, s.player.on_ground)) else {
+            return;
+        };
+        let session = match attacker {
+            PlayerRef::Host => &mut self.session,
+            PlayerRef::Agent(name) => match self.agents.players.get_mut(name) {
+                Some(b) => &mut b.agent.session,
+                None => return,
+            },
+        };
+        let from = session.id;
+        let target = MaceTarget::Player(id);
+        let Some(smash) =
+            session.mace_aftermath(target, pos, on_ground, fall, enchants, &self.world, &mut self.mobs.entities)
+        else {
+            return;
+        };
+        super::items::weapon_sound(&mut self.audio, smash.cue, smash.at);
+        if let Some(center) = smash.wind_burst {
+            if smash.cue != voxelcraft::weapons::Cue::WindBurst {
+                super::items::weapon_sound(&mut self.audio, voxelcraft::weapons::Cue::WindBurst, center);
+            }
+            voxelcraft::weapons::mace::wind_burst_blocks(&mut self.world, center);
+        }
+        self.smash_players(from, &smash);
+    }
+
     fn player_mut(&mut self, who: &PlayerRef) -> Option<&mut voxelcraft::session::PlayerSession> {
         match who {
             PlayerRef::Host => Some(&mut self.session),
@@ -2791,7 +2901,13 @@ impl Game {
         let base = (crate::mining::attack_damage(held.map(|s| s.item)) + me.vitals.effects.attack_bonus()).max(0.0)
             * (0.2 + strength * strength * 0.8);
         let enchant_bonus = crate::enchant::damage_bonus(enchants, crate::enchant::Creature::Other);
-        let damage = base * if critical { 1.5 } else { 1.0 } + enchant_bonus * strength;
+        // v1.0 round 2 R1: a mace's smash (`getAttackDamageBonus`) joins
+        // after the charge scaling and before the critical multiplier, as
+        // against mobs.
+        let mace = held.is_some_and(|s| s.item == voxelcraft::weapons::MACE);
+        let fall = me.vitals.fall_distance(p.pos.y);
+        let smash_bonus = if mace { voxelcraft::weapons::mace::smash_bonus(fall, false, enchants) } else { 0.0 };
+        let damage = (base + smash_bonus) * if critical { 1.5 } else { 1.0 } + enchant_bonus * strength;
         let (knock_level, fire) = crate::mining::weapon_extras(held);
         let sprint_knockback = sprint && strong;
         let extra = knockback::attack_strength(0.0, u32::from(knock_level), sprint_knockback);
@@ -2821,6 +2937,11 @@ impl Game {
         // `Player.attack`: the extra knockback, sweep and post-attack effects
         // (Thorns) follow only a hit `hurtOrSimulate` accepted.
         let (extra, sweep, thorns) = if landed { (extra, sweep, thorns) } else { (0.0, false, [0; 4]) };
+        // v1.0 round 2 R1: `MaceItem.hurtEnemy` and Wind Burst after a mace
+        // hit on a player: the bounce, the impulse, the area knockback.
+        if landed && mace {
+            self.lan_mace_aftermath(attacker, &target, fall, enchants);
+        }
         // v1.0 gap Track 2g: the target's `lastHurtByMob`, which the foxes
         // that trust it defend against.
         if landed

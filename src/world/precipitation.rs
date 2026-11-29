@@ -51,7 +51,9 @@ impl World {
             for x in 0..2 {
                 for z in 0..2 {
                     let c = key * 2 + IVec2::new(x, z);
-                    if self.activity.contains(IVec3::new(c.x * 16, 0, c.y * 16), true) {
+                    // v1.0 round 2 R1: `ServerLevel.tickChunk` (precipitation
+                    // with the random ticks) runs on entity-ticking chunks.
+                    if self.activity.contains(IVec3::new(c.x * 16, 0, c.y * 16), false) {
                         chunks.push(c);
                     }
                 }
