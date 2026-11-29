@@ -23,9 +23,9 @@
 //!   (3, llamas), `MeleeAttackGoal` (5, every tick), `FollowOwnerGoal` (6),
 //!   `BreedGoal` (7), `WaterAvoidingRandomStrollGoal` (8), `BegGoal` (9,
 //!   `LOOK`), `LookAtPlayerGoal` (10, 8 blocks) and `RandomLookAroundGoal`
-//!   (10). `LeapAtTargetGoal` (4) isn't ported (wolves have no leap; R11's
-//!   wolves), and the wolf's combat is its existing code, held to the
-//!   melee goal's flags and priority.
+//!   (10); R11 added `LeapAtTargetGoal` (4, `JUMP` and `MOVE`) and Java's
+//!   `MeleeAttackGoal` body, on the target its target selector chooses
+//!   ([`super::wolf`]).
 //!
 //! Flags (`Goal.setFlags` in each class): `FloatGoal` `JUMP` (every tick);
 //! `PanicGoal`, the strolls and `AvoidEntityGoal` `MOVE`; `BreedGoal`,
@@ -63,8 +63,10 @@ pub(crate) enum Slot {
     EatGrass,
     /// `SitWhenOrderedToGoal`.
     Sit,
-    /// The wolf's `MeleeAttackGoal(1.0, true)`.
+    /// The wolf's `MeleeAttackGoal(1.0, true)` ([`super::wolf`]).
     Melee,
+    /// R11: `LeapAtTargetGoal(0.4)` ([`super::wolf`]).
+    Leap,
 }
 
 /// One `goalSelector.addGoal`.
@@ -128,6 +130,7 @@ const WOLF: &[Reg] = &[
     r(spec(1, MOVE), S::Table(0)),
     r(spec(2, JUMP | MOVE), S::Sit),
     r(spec(3, MOVE), S::Table(1)),
+    r(spec(4, JUMP | MOVE), S::Leap),
     r(every_tick(5, MOVE | LOOK), S::Melee),
     r(spec(6, MOVE | LOOK), S::Table(2)),
     r(spec(7, MOVE | LOOK), S::Table(3)),
@@ -240,8 +243,9 @@ impl<W: MobWorld + ?Sized> Host for Animal<'_, W> {
                 let n = reduced(if self.m.baby { 50 } else { 1000 }) as u32;
                 self.rng.next_int(n) == 0 && sheep_food_at(world, self.m.pos.floor().as_ivec3())
             }
-            S::Sit => self.m.sit_can_use(ctx),
-            S::Melee => self.m.wolf_melee_target(ctx),
+            S::Sit => self.m.wolf_sit_can_use(ctx),
+            S::Melee => self.m.wolf_melee_can_use(world, ctx),
+            S::Leap => self.m.wolf_leap_can_use(ctx, self.rng),
         }
     }
 
@@ -262,13 +266,17 @@ impl<W: MobWorld + ?Sized> Host for Animal<'_, W> {
             S::Beg => self.m.beg_can_continue(ctx),
             S::EatGrass => self.m.animal.as_ref().is_some_and(|a| a.grazing > 0.0),
             S::Sit => self.m.animal.as_ref().is_some_and(|a| a.sitting),
-            S::Melee => self.m.wolf_melee_target(ctx),
+            S::Melee => self.m.wolf_melee_can_continue(ctx),
+            // `LeapAtTargetGoal.canContinueToUse`: until it lands.
+            S::Leap => !self.m.on_ground,
         }
     }
 
     fn start(&mut self, goal: usize) {
         match self.table[goal].slot {
-            S::Float | S::Look(_) | S::Melee => {}
+            S::Float | S::Look(_) => {}
+            S::Melee => self.m.wolf_melee_start(),
+            S::Leap => self.m.wolf_leap_start(self.ctx),
             S::Table(t) => {
                 let e = self.entry(t);
                 match e.goal {
@@ -278,6 +286,10 @@ impl<W: MobWorld + ?Sized> Host for Animal<'_, W> {
                     G::Stroll => self.m.path_move = true,
                     G::FollowParent => self.m.goal_start(self.world, self.rng, e),
                     _ => {
+                        // R11: `WolfAvoidEntityGoal.start` drops the target.
+                        if matches!(e.goal, G::Avoid(_)) && self.m.kind == MobKind::Wolf {
+                            self.m.set_wolf_target(None);
+                        }
                         self.m.goals.running = Some(t);
                         self.m.goal_start(self.world, self.rng, e);
                     }
@@ -312,7 +324,8 @@ impl<W: MobWorld + ?Sized> Host for Animal<'_, W> {
 
     fn stop(&mut self, goal: usize) {
         match self.table[goal].slot {
-            S::Float | S::Melee => {}
+            S::Float | S::Leap => {}
+            S::Melee => self.m.wolf_melee_stop(self.ctx),
             S::Table(t) => {
                 let e = self.entry(t);
                 match e.goal {
@@ -357,9 +370,13 @@ impl<W: MobWorld + ?Sized> Host for Animal<'_, W> {
         match self.table[goal].slot {
             // The float jump is the mob's buoyancy in water and lava; the
             // panic, stroll, melee and eating run in their own code.
-            S::Float | S::EatGrass | S::Sit | S::Melee => {}
+            S::Float | S::EatGrass | S::Sit | S::Melee | S::Leap => {}
             S::Table(t) => {
                 let e = self.entry(t);
+                // R11: so does `WolfAvoidEntityGoal.tick`.
+                if matches!(e.goal, G::Avoid(_)) && self.m.kind == MobKind::Wolf {
+                    self.m.set_wolf_target(None);
+                }
                 if !matches!(e.goal, G::Panic | G::Stroll) {
                     self.m.goal_tick(self.world, self.ctx, self.rng, e);
                 }
@@ -423,28 +440,6 @@ impl Mob {
         if let Some((_, left)) = &mut self.goals.beg {
             *left -= 1;
         }
-    }
-
-    /// `SitWhenOrderedToGoal.canUse`: ordered to sit (or tame with its owner
-    /// away), out of water and on the ground. VoxelCraft doesn't track the
-    /// owner's `getLastHurtByMob`, so a nearby owner under attack doesn't
-    /// keep the wolf standing.
-    fn sit_can_use(&self, ctx: &Ctx) -> bool {
-        let Some(a) = self.animal.as_ref() else { return false };
-        if !a.sitting && a.owner.is_none() || self.in_water || !self.on_ground {
-            return false;
-        }
-        match a.owner {
-            Some(owner) if !ctx.players.iter().any(|t| t.id == owner) => true,
-            _ => a.sitting,
-        }
-    }
-
-    /// The wolf's `MeleeAttackGoal`: it has a target to attack (an angry
-    /// wolf's targetable player, or the foe it defends its owner from).
-    fn wolf_melee_target(&self, ctx: &Ctx) -> bool {
-        self.angry_player.is_some_and(|id| ctx.players.iter().any(|t| t.id == id && t.targetable))
-            || self.animal.as_ref().is_some_and(|a| a.foe.is_some())
     }
 
     /// Whether registered goal `slot` runs.

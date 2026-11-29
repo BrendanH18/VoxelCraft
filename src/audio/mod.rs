@@ -28,6 +28,7 @@ mod fox;
 mod goat;
 pub mod horns;
 mod illager;
+mod leads;
 mod minecart;
 pub mod mixer;
 mod mounts;

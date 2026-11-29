@@ -40,8 +40,6 @@ pub struct State {
     pub perched: Option<u8>,
     pub dancing: bool,
     pub imitate: f32,
-    pub foe: Option<(u32, DVec3)>,
-    pub foe_time: f32,
     pub ramming: f32,
     pub ram_goal: Option<DVec3>,
     pub ram_prepare: f32,
@@ -89,8 +87,6 @@ impl State {
             perched: None,
             dancing: false,
             imitate: 10.0,
-            foe: None,
-            foe_time: 0.0,
             ramming: 0.0,
             ram_goal: None,
             ram_prepare: 0.0,
@@ -176,6 +172,25 @@ impl MobKind {
                 | Self::Camel
                 | Self::Nautilus
         )
+    }
+    /// R11: Java's `Animal` class (`instanceof Animal`, which a boat's seat
+    /// reads): the breedable kinds and the other `Animal` subclasses
+    /// (mules, trader llamas, undead horses, camel husks, parrots, polar
+    /// bears, zombie nautiluses, happy ghasts).
+    pub fn is_java_animal(self) -> bool {
+        self.is_breedable()
+            || matches!(
+                self,
+                Self::Mule
+                    | Self::TraderLlama
+                    | Self::SkeletonHorse
+                    | Self::ZombieHorse
+                    | Self::CamelHusk
+                    | Self::Parrot
+                    | Self::PolarBear
+                    | Self::ZombieNautilus
+                    | Self::HappyGhast
+            )
     }
     /// Mates must match, except that a horse and a donkey make a mule.
     pub fn can_mate_with(self, other: MobKind) -> bool {
@@ -444,7 +459,7 @@ impl Entities {
         let a = m.animal.as_mut().unwrap();
         a.sitting = !a.sitting;
         a.perched = None;
-        a.foe = None;
+        m.set_wolf_target(None);
     }
 
     /// `tryToTame`: one in three for wolves and cats, one in ten for
@@ -459,7 +474,9 @@ impl Entities {
             m.nav.stop();
             let a = m.animal.as_mut().unwrap();
             a.owner = Some(player);
-            a.foe = None;
+            // `setTarget(null)`.
+            m.set_wolf_target(None);
+            let a = m.animal.as_mut().unwrap();
             if kind != MobKind::Parrot {
                 a.sitting = true;
             }
@@ -599,9 +616,11 @@ impl Entities {
             let sparkles = std::mem::take(&mut m.forced_sparkles);
             let (pos, shape) = (m.pos, m.shape());
             for _ in 0..sparkles {
-                let mut b =
-                    particles::Burst::new(particles::Kind::Effect, pos + DVec3::Y * (shape.height * 0.5 + 0.5), 1);
-                b.color = Some([0.35, 0.85, 0.3, 1.0]);
+                let mut b = particles::Burst::new(
+                    particles::Kind::HappyVillager,
+                    pos + DVec3::Y * (shape.height * 0.5 + 0.5),
+                    1,
+                );
                 b.spread = DVec3::new(shape.half_width * 2.0, shape.height, shape.half_width * 2.0);
                 self.particles.push(particles::Request::Burst(b));
             }
@@ -857,63 +876,29 @@ impl Mob {
                 a.sit_pose = true;
             }
         }
-        let attacking = !registered || self.slot_running(super::mob::registered::Slot::Melee);
         let a = self.animal.as_ref()?;
         if a.sit_pose || a.sleeping {
             self.stop_goal(w);
             return Some((None, 0.0));
         }
-        if self.kind == MobKind::Wolf
-            && attacking
-            && let Some(id) = self.angry_player
-        {
-            if let Some(t) = ctx.players.iter().find(|t| t.id == id && t.targetable) {
-                self.stop_goal(w);
-                let flat = (t.pos - self.pos) * DVec3::new(1.0, 0.0, 1.0);
-                if flat.length_squared() < 2.25 && self.attack_cooldown <= 0.0 {
-                    self.attack_cooldown = 1.0;
-                    // Wolves inherit `Mob.doHurtTarget`: the default push away
-                    // from the wolf, then its attack knockback (none) along its facing.
-                    let extra = crate::knockback::attack_strength(self.attack_knockback(), 0, false);
-                    let yaw = (-flat.x).atan2(flat.z).to_degrees() as f32;
-                    events.push(EntityEvent::PlayerHit {
-                        java: Some(crate::knockback::Hit::melee(self.pos, t.pos, yaw, extra)),
-                        player: id,
-                        damage: 4.0,
-                        knockback: (flat.normalize_or(DVec3::X) * 4.0 + DVec3::Y * 3.0).as_vec3(),
-                        // v1.0 final F8: a tamed wolf's owner takes the kill
-                        // credit (`resolvePlayerResponsibleForDamage`).
-                        cause: crate::simulation::damage::Cause::mob("was slain by a wolf")
-                            .by(Some(super::trident::Owner::Mob(self.uid)))
-                            .credited(self.animal.as_ref().and_then(|a| a.owner)),
-                    });
+        // R11: the wolf's `LeapAtTargetGoal` (4) flies until it lands
+        // (`travelInAir`'s 0.91 a tick, which the air steering leaves
+        // undamped), and its `MeleeAttackGoal` (5) chases and bites its
+        // target (`mob::wolf`).
+        if self.kind == MobKind::Wolf && registered {
+            use super::mob::registered::Slot;
+            if self.slot_running(Slot::Leap) {
+                if !self.on_ground {
+                    self.vel.x *= 0.91;
+                    self.vel.z *= 0.91;
                 }
-                return Some((self.pursue(w, t.pos, 3.0, true, true, rng), 3.0));
+                self.stop_goal(w);
+                return Some((None, 0.0));
             }
-            // `updatePersistentAnger` forgives a creative or spectating
-            // player; a dead one is left to `forgive_dead_players`.
-            if ctx.players.iter().any(|t| t.id == id && t.alive && !t.targetable) {
-                self.angry_player = None;
+            if self.slot_running(Slot::Melee) {
+                self.stop_goal(w);
+                return Some(self.wolf_melee_tick(w, ctx, rng, events));
             }
-        }
-        if let Some((target, goal)) = a.foe.filter(|_| attacking) {
-            self.stop_goal(w);
-            let flat = (goal - self.pos) * DVec3::new(1.0, 0.0, 1.0);
-            if flat.length_squared() < 2.25
-                && self.attack_cooldown <= 0.0
-                && super::mob::line_of_sight(w, self.pos + DVec3::Y * 0.7, goal + DVec3::Y * 0.5)
-            {
-                self.attack_cooldown = 1.0;
-                self.attack_anim = 0.3;
-                events.push(EntityEvent::MobHit {
-                    target,
-                    attacker: self.uid,
-                    damage: 4.0,
-                    knockback: flat.normalize_or(DVec3::X) * 4.0 + DVec3::Y * 2.0,
-                    melee: true,
-                });
-            }
-            return Some((self.pursue(w, goal, 3.0, true, true, rng), 3.0));
         }
         // v1.0 gap Track 2g: a goat readying or flying a long jump stands
         // (the jump carries it).
@@ -931,32 +916,16 @@ impl Mob {
     }
 }
 impl Entities {
-    /// Wolves defend the actual attacking profile, never an active pad slot.
+    /// Player `owner` hurt mob `index` (`setLastHurtMob`, with a fresh
+    /// timestamp): their wolves' `OwnerHurtTargetGoal` takes it
+    /// (`mob::wolf`; R11). The profile is the attacking player's, never an
+    /// active pad slot.
     pub(super) fn animals_owner_attack(&mut self, index: usize, owner: PlayerId) {
+        self.ensure_mob_ids();
         let Some(target) = self.mobs.get(index) else { return };
-        if matches!(target.kind, MobKind::Creeper | MobKind::Ghast)
-            || target.animal.as_ref().is_some_and(|a| a.owner == Some(owner))
-        {
-            return;
-        }
-        let foe = (target.uid, target.pos);
-        for m in &mut self.mobs {
-            if m.kind == MobKind::Wolf
-                && m.alive()
-                && m.pos.distance_squared(foe.1) < 256.0
-                && let Some(a) = m.animal.as_mut()
-                && a.owner == Some(owner)
-                && !a.sitting
-            {
-                a.foe = Some(foe);
-                a.foe_time = 30.0;
-            }
-        }
-    }
-    pub(super) fn animals_defend_owner(&mut self, attacker: u32, owner: PlayerId) {
-        if let Some(index) = self.mobs.iter().position(|m| m.uid == attacker) {
-            self.animals_owner_attack(index, owner);
-        }
+        let uid = target.uid;
+        self.player_hurts = self.player_hurts.wrapping_add(1);
+        self.player_hurt_mob.insert(owner, (uid, self.player_hurts));
     }
     pub fn cat_morning_gifts(&mut self, owner: PlayerId, pos: DVec3) {
         let eligible: Vec<_> = self
@@ -1000,8 +969,6 @@ impl Entities {
                 continue;
             }
             let Some(a) = self.mobs[i].animal.as_ref() else { continue };
-            let foe =
-                a.foe.and_then(|(id, _)| self.mobs.iter().find(|m| m.uid == id && m.alive()).map(|m| (id, m.pos)));
             let imitation = if self.mobs[i].kind == MobKind::Parrot && a.imitate <= dt {
                 self.mob_index
                     .nearest(&self.mobs, self.mobs[i].pos, 20.0, |b| b.kind.is_hostile() && b.alive())
@@ -1009,13 +976,6 @@ impl Entities {
             } else {
                 None
             };
-            let m = &mut self.mobs[i];
-            let a = m.animal.as_mut().unwrap();
-            a.foe = foe;
-            a.foe_time = (a.foe_time - dt).max(0.0);
-            if a.foe_time == 0.0 {
-                a.foe = None;
-            }
             let m = &mut self.mobs[i];
             let a = m.animal.as_mut().unwrap();
             // R10: a wolf begs while its `BegGoal` runs (`mob::registered`).
@@ -1425,10 +1385,13 @@ mod tests {
         assert_eq!(e.use_animal(0, Some(Stack::new(Item::ROTTEN_FLESH, 1)), PlayerId(71)), Some(true));
         assert_eq!(e.mobs[0].health, 40.0);
         assert_eq!(e.mobs[0].animal.as_ref().unwrap().love, 0.0);
+        // R11: the hit is the attacking profile's `lastHurtMob`, which only
+        // that player's wolves' `OwnerHurtTargetGoal` takes (`mob::wolf`).
         e.animals_owner_attack(1, PlayerId(72));
-        assert!(e.mobs[0].animal.as_ref().unwrap().foe.is_none());
+        assert_eq!(e.player_hurt_mob.get(&PlayerId(72)).map(|h| h.0), Some(2));
+        assert!(!e.player_hurt_mob.contains_key(&PlayerId(71)));
         e.animals_owner_attack(1, PlayerId(71));
-        assert_eq!(e.mobs[0].animal.as_ref().unwrap().foe.unwrap().0, 2);
+        assert_eq!(e.player_hurt_mob.get(&PlayerId(71)).map(|h| h.0), Some(2));
     }
     #[test]
     fn fox_babies_trust_both_feeders_without_becoming_tame() {
@@ -1842,5 +1805,20 @@ mod tests {
         // Unforced, untouched mobs still save as before.
         let plain = Mob::new(MobKind::Dolphin, DVec3::ZERO, 0.0);
         assert!(super::super::nether::save_mob(&plain).get("forced_age").is_none());
+    }
+
+    /// R11: a boat seats Java's `Animal` subclasses 0.2 further forward,
+    /// breedable or not; water animals, villagers and golems aren't.
+    #[test]
+    fn java_animals_include_the_unbreedable_subclasses() {
+        for k in [MobKind::Mule, MobKind::Parrot, MobKind::PolarBear, MobKind::ZombieHorse, MobKind::HappyGhast] {
+            assert!(k.is_java_animal() && !k.is_breedable(), "{k:?}");
+        }
+        for k in [MobKind::Cow, MobKind::Hoglin, MobKind::Camel] {
+            assert!(k.is_java_animal(), "{k:?}");
+        }
+        for k in [MobKind::Dolphin, MobKind::Villager, MobKind::IronGolem, MobKind::Tadpole, MobKind::Allay] {
+            assert!(!k.is_java_animal(), "{k:?}");
+        }
     }
 }

@@ -667,6 +667,9 @@ impl Game {
                 {
                     let d = look_delta(seat.held.look, dt, self.settings.sensitivity);
                     bot.agent.session.player.look(d.x, -d.y);
+                    // R11: `onPassengerTurned` clamps each turn in a boat.
+                    let id = bot.agent.session.id;
+                    self.mobs.entities.clamp_boat_rider(&mut bot.agent.session.player, id);
                 }
             }
         }

@@ -170,6 +170,7 @@ impl Sound {
             Sound::MobStep(c) => s(c.event()),
             Sound::Combat(c) => s(c.event()),
             Sound::Building(c) => s(c.event()),
+            Sound::Lead(c) => s(c.key()),
         }
     }
 }

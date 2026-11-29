@@ -541,10 +541,22 @@ impl Game {
                 // Its sounds and particles came from the entity pass.
                 EntityEvent::FireworkBurst { .. } => {}
                 EntityEvent::PlayerFall { player, damage } => {
+                    // R11: the rider's own `causeFallDamage` (through
+                    // `propagateFallToPassengers`): their Jump Boost raises
+                    // `SAFE_FALL_DISTANCE` by a block a level, and
+                    // `floor(d - 3 - n)` is `floor(d - 3) - n`.
                     if player == PlayerId::HOST {
-                        self.damage_player(damage, Cause::FALL);
+                        let boost = self.session.vitals.effects.jump_boost() as f32;
+                        let damage = (damage - boost).max(0.0);
+                        if damage > 0.0 {
+                            self.damage_player(damage, Cause::FALL);
+                        }
                     } else if let Some(bot) = self.agents.by_id_mut(player) {
-                        bot.agent.hurt_fall(damage, &mut self.mobs.entities);
+                        let boost = bot.agent.session.vitals.effects.jump_boost() as f32;
+                        let damage = (damage - boost).max(0.0);
+                        if damage > 0.0 {
+                            bot.agent.hurt_fall(damage, &mut self.mobs.entities);
+                        }
                     }
                 }
                 EntityEvent::PlayerBeam { player, physical, magic, guardian } => {
@@ -849,6 +861,7 @@ impl Game {
                         MobSound::SulfurCube(cue) => (Sound::SulfurCube(cue), 0.8),
                         // v1.0 gap Track 3b: `makeSound` at volume 1.
                         MobSound::Mount(cue) => (Sound::Mount(cue), 1.0),
+                        MobSound::Lead(cue) => (Sound::Lead(cue), 1.0),
                         // v1.0 gap Track 2f: the fox's own sounds; its night
                         // screech plays at volume 2.
                         MobSound::Fox(cue) => {
@@ -984,6 +997,11 @@ impl Game {
                 | EntityEvent::DragonStruck { .. }
                 | EntityEvent::DragonHealed { .. }
                 | EntityEvent::Vibration { .. } => {}
+                EntityEvent::MobTrample { cell, fall, width, height } => {
+                    let griefing = self.gamerules.bool("mob_griefing");
+                    let none = crate::world::vibration::EventSource::NONE;
+                    self.world.trample_farmland(cell, fall, width, height, griefing, none);
+                }
                 EntityEvent::AnimalBlock { cell, from, to } => {
                     self.world.animal_block(cell, from, to);
                 }
