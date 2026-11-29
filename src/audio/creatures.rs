@@ -43,11 +43,6 @@ pub fn render_step(cue: StepCue, rng: &mut Rng) -> Vec<f32> {
             mix_into(&mut out, &sand, 0.5, 0);
             dsp::finish(out, 0.55)
         }
-        StepCue::Silverfish => {
-            let mut out = crackle(rng, samples(0.12), (0.3, 1.0), |t| 1800.0 * dsp::ad(t, 0.005, 0.04));
-            Biquad::highpass(3500.0, 0.8).run(&mut out);
-            dsp::finish(out, 0.4)
-        }
         StepCue::Turtle | StepCue::BabyTurtle => {
             // The shell dragged over the ground: a short gritty scrape.
             let baby = cue == StepCue::BabyTurtle;
@@ -61,7 +56,163 @@ pub fn render_step(cue: StepCue, rng: &mut Rng) -> Vec<f32> {
             );
             dsp::finish(out, 0.45)
         }
+        // v1.0 second gap round R16: every other mob's own step, each a
+        // knock and scuff tuned to the foot (paw, hoof, claw, bone, shell)
+        // with the mob's own texture.
+        cue if cue.is_swim() => swim(cue, rng),
+        cue => {
+            let f = foot(cue);
+            let mut out = knock(rng, f.secs, f.thud, f.scuff, f.bright);
+            match f.texture {
+                Texture::None => {}
+                Texture::Claws => {
+                    let mut t = crackle(rng, out.len(), (0.2, 0.6), |t| 2600.0 * dsp::ad(t, 0.003, 0.03));
+                    Biquad::highpass(3800.0, 0.8).run(&mut t);
+                    mix_into(&mut out, &t, 0.5, 0);
+                }
+                Texture::Bone => {
+                    for (i, freq) in [1250.0, 1900.0].into_iter().enumerate() {
+                        let at = samples(0.004 + i as f32 * rng.range(0.012, 0.025));
+                        add_mode(&mut out, at, Mode { freq: freq * rng.range(0.95, 1.05), amp: 0.35, tau: 0.018, glide: 1.0, glide_tau: 1.0 });
+                    }
+                }
+                Texture::Squelch => {
+                    let mut t = noise(rng, out.len(), |t| dsp::ad(t, 0.01, 0.05) * 0.6);
+                    Biquad::bandpass(520.0, 2.5).run(&mut t);
+                    mix_into(&mut out, &t, 0.6, 0);
+                }
+                Texture::Wood => {
+                    add_mode(&mut out, 0, Mode { freq: rng.range(330.0, 380.0), amp: 0.5, tau: 0.035, glide: 1.0, glide_tau: 1.0 });
+                    add_mode(&mut out, 0, Mode { freq: rng.range(820.0, 900.0), amp: 0.2, tau: 0.02, glide: 1.0, glide_tau: 1.0 });
+                }
+                Texture::Gallop => {
+                    // Three hooves in quick succession.
+                    for i in 1..3 {
+                        let hit = knock(rng, f.secs * 0.6, f.thud, f.scuff, f.bright);
+                        mix_into(&mut out, &hit, 0.8, samples(i as f32 * 0.07));
+                    }
+                }
+                Texture::Lava => {
+                    let mut t = crackle(rng, out.len(), (0.5, 1.5), |t| 1800.0 * dsp::ad(t, 0.01, 0.12));
+                    Biquad::lowpass(1600.0, 0.7).run(&mut t);
+                    mix_into(&mut out, &t, 0.5, 0);
+                }
+                Texture::Rustle => {
+                    let mut t = noise(rng, out.len(), |t| dsp::ad(t, 0.01, 0.06) * 0.5);
+                    Biquad::bandpass(2400.0, 1.2).run(&mut t);
+                    mix_into(&mut out, &t, 0.5, 0);
+                }
+            }
+            dsp::finish(out, f.peak)
+        }
     }
+}
+
+/// What a mob's foot sounds like ([`render_step`]).
+struct Foot {
+    secs: f32,
+    thud: (f32, f32),
+    scuff: f32,
+    bright: f32,
+    texture: Texture,
+    peak: f32,
+}
+
+#[derive(Clone, Copy)]
+enum Texture {
+    None,
+    /// Fine clicking claws.
+    Claws,
+    /// Dry bones knocking.
+    Bone,
+    /// A wet, soft give.
+    Squelch,
+    /// A hollow wooden knock.
+    Wood,
+    /// More hooves following.
+    Gallop,
+    /// Bubbling heat.
+    Lava,
+    /// A papery rustle.
+    Rustle,
+}
+
+fn foot(cue: StepCue) -> Foot {
+    use Texture as T;
+    let f = |secs, thud, scuff, bright, texture, peak| Foot { secs, thud, scuff, bright, texture, peak };
+    match cue {
+        StepCue::Armadillo => f(0.12, (210.0, 240.0), 0.6, 2600.0, T::Claws, 0.4),
+        StepCue::CamelHusk => f(0.3, (80.0, 95.0), 0.7, 650.0, T::Bone, 0.55),
+        StepCue::CamelHuskSand => f(0.35, (80.0, 95.0), 0.9, 2300.0, T::Bone, 0.55),
+        StepCue::Chicken => f(0.08, (320.0, 380.0), 0.7, 3200.0, T::Claws, 0.35),
+        StepCue::BabyChicken => f(0.06, (480.0, 540.0), 0.6, 4200.0, T::Claws, 0.3),
+        StepCue::Cow => f(0.22, (95.0, 110.0), 0.6, 900.0, T::None, 0.5),
+        StepCue::Horse => f(0.2, (120.0, 140.0), 0.7, 1300.0, T::None, 0.5),
+        StepCue::HorseWood => f(0.2, (120.0, 140.0), 0.5, 1100.0, T::Wood, 0.5),
+        StepCue::BabyHorse => f(0.15, (170.0, 200.0), 0.6, 1700.0, T::None, 0.45),
+        StepCue::HorseGallop => f(0.18, (110.0, 130.0), 0.7, 1200.0, T::Gallop, 0.55),
+        StepCue::Frog => f(0.12, (240.0, 280.0), 0.5, 900.0, T::Squelch, 0.4),
+        StepCue::Panda => f(0.26, (80.0, 95.0), 0.5, 700.0, T::None, 0.5),
+        StepCue::Parrot => f(0.06, (420.0, 480.0), 0.5, 3800.0, T::Claws, 0.3),
+        StepCue::Pig => f(0.14, (150.0, 175.0), 0.6, 1500.0, T::None, 0.45),
+        StepCue::BabyPig => f(0.1, (230.0, 260.0), 0.6, 2100.0, T::None, 0.4),
+        StepCue::PolarBear => f(0.28, (70.0, 85.0), 0.8, 800.0, T::Claws, 0.55),
+        StepCue::Sheep => f(0.13, (170.0, 195.0), 0.7, 1800.0, T::None, 0.4),
+        StepCue::Sniffer => f(0.34, (60.0, 70.0), 0.7, 600.0, T::Rustle, 0.55),
+        StepCue::Wolf => f(0.12, (190.0, 220.0), 0.6, 2400.0, T::Claws, 0.4),
+        StepCue::BabyWolf => f(0.09, (280.0, 310.0), 0.6, 3000.0, T::Claws, 0.35),
+        StepCue::Creaking => f(0.26, (110.0, 130.0), 0.4, 900.0, T::Wood, 0.5),
+        StepCue::Hoglin => f(0.24, (80.0, 95.0), 0.8, 1000.0, T::None, 0.55),
+        StepCue::Piglin => f(0.16, (140.0, 160.0), 0.7, 1500.0, T::None, 0.45),
+        StepCue::PiglinBrute => f(0.2, (115.0, 130.0), 0.8, 1300.0, T::None, 0.5),
+        StepCue::Ravager => f(0.4, (50.0, 60.0), 0.8, 600.0, T::None, 0.6),
+        StepCue::Skeleton => f(0.1, (220.0, 260.0), 0.4, 2000.0, T::Bone, 0.4),
+        StepCue::Stray => f(0.1, (230.0, 270.0), 0.5, 3000.0, T::Bone, 0.4),
+        StepCue::WitherSkeleton => f(0.13, (150.0, 175.0), 0.5, 1500.0, T::Bone, 0.45),
+        StepCue::Bogged => f(0.11, (200.0, 240.0), 0.5, 1200.0, T::Squelch, 0.4),
+        StepCue::Parched => f(0.1, (210.0, 250.0), 0.7, 3400.0, T::Bone, 0.4),
+        StepCue::Spider => f(0.09, (260.0, 300.0), 0.5, 3600.0, T::Claws, 0.35),
+        StepCue::Strider => f(0.2, (100.0, 120.0), 0.5, 800.0, T::Squelch, 0.5),
+        StepCue::StriderLava => f(0.24, (95.0, 115.0), 0.5, 700.0, T::Lava, 0.5),
+        StepCue::Zoglin => f(0.24, (85.0, 100.0), 0.8, 1100.0, T::Squelch, 0.55),
+        StepCue::Zombie => f(0.16, (120.0, 140.0), 0.8, 1100.0, T::None, 0.45),
+        StepCue::Husk => f(0.16, (120.0, 140.0), 0.9, 2600.0, T::None, 0.45),
+        StepCue::Drowned => f(0.16, (110.0, 130.0), 0.6, 900.0, T::Squelch, 0.45),
+        StepCue::ZombieVillager => f(0.16, (130.0, 150.0), 0.8, 1300.0, T::None, 0.45),
+        _ => f(0.15, (150.0, 180.0), 0.6, 1500.0, T::None, 0.45),
+    }
+}
+
+/// v1.0 second gap round R16: a swimming stroke (`getSwimSound`): a swish
+/// of water whose size and bubbles follow the swimmer.
+fn swim(cue: StepCue, rng: &mut Rng) -> Vec<f32> {
+    // (seconds, swish centre Hz, bubbles, bubble pitch, low body Hz)
+    let (secs, centre, bubbles, bubble, body) = match cue {
+        StepCue::FishSwim => (0.25, 2600.0, 6, 1400.0, 0.0),
+        StepCue::TurtleSwim => (0.45, 900.0, 4, 500.0, 140.0),
+        StepCue::DolphinSwim => (0.5, 1500.0, 8, 900.0, 180.0),
+        StepCue::AxolotlSwim => (0.3, 2000.0, 7, 1200.0, 0.0),
+        StepCue::DrownedSwim => (0.45, 800.0, 5, 450.0, 110.0),
+        StepCue::NautilusSwim => (0.5, 1100.0, 9, 700.0, 160.0),
+        StepCue::BabyNautilusSwim => (0.35, 1800.0, 7, 1100.0, 0.0),
+        StepCue::ZombieNautilusSwim => (0.5, 950.0, 6, 600.0, 130.0),
+        StepCue::SkeletonHorseSwim => (0.5, 1000.0, 5, 550.0, 0.0),
+        StepCue::SkeletonHorseStepWater => (0.3, 1200.0, 3, 600.0, 120.0),
+        StepCue::SkeletonHorseGallopWater => (0.4, 1100.0, 6, 600.0, 110.0),
+        StepCue::HostileSwim => (0.45, 1000.0, 4, 520.0, 0.0),
+        _ => (0.4, 1300.0, 4, 650.0, 0.0),
+    };
+    let mut out = noise(rng, samples(secs), |t| swell(t, secs * 0.25, secs * 0.4, secs) * 0.7);
+    Biquad::bandpass(centre, 0.8).run(&mut out);
+    for _ in 0..bubbles {
+        let at = samples(rng.range(0.0, secs * 0.8));
+        let f = bubble * rng.range(0.7, 1.4);
+        add_mode(&mut out, at, Mode { freq: f, amp: rng.range(0.2, 0.45), tau: 0.025, glide: 1.7, glide_tau: 0.02 });
+    }
+    if body > 0.0 {
+        add_mode(&mut out, samples(secs * 0.15), Mode { freq: body, amp: 0.35, tau: secs * 0.3, glide: 0.8, glide_tau: 0.1 });
+    }
+    dsp::finish(out, 0.45)
 }
 
 /// An iron golem: no voice, only metal. Hurt is a clank and a low groan of

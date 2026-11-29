@@ -158,6 +158,15 @@ const MERGE_INTERVAL: f32 = 0.5;
 /// Player melee: cooldown between hits.
 pub const ATTACK_COOLDOWN: f64 = 0.5;
 
+/// v1.0 second gap round R16: which of a mob's voice sounds
+/// (`getAmbientSound`, `getHurtSound`, `getDeathSound`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cry {
+    Ambient,
+    Hurt,
+    Death,
+}
+
 /// Sounds entities make (the game maps them to audio).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MobSound {
@@ -218,8 +227,26 @@ pub enum MobSound {
     /// v1.0 gap Track 3b: camels sitting, standing and dashing, and
     /// horses, donkeys, mules, zombie horses and llamas made mad.
     Mount(mounts::Cue),
-    /// v1.0 final Track F4: a mob's own footstep (`playStepSound`).
-    Step(mob_steps::StepCue),
+    /// v1.0 final Track F4: a mob's own footstep (`playStepSound`), in
+    /// the mob's sound category (v1.0 second gap round R16: every mob).
+    Step(MobKind, mob_steps::StepCue),
+    /// v1.0 second gap round R16: a mob swimming (`waterSwimSound`), at
+    /// this volume in hundredths, in the mob's sound category.
+    Swim(MobKind, mob_steps::StepCue, u8),
+    /// v1.0 second gap round R16: `Entity.playStepSound`, the block's own
+    /// step sound, for a mob without its own.
+    BlockStep(MobKind, crate::world::block::Block),
+    /// v1.0 second gap round R16: `AbstractHorse.playStepSound` on this
+    /// block (a snow layer above counts), with the ridden horse's gallop
+    /// counter after this step; `horse` for a horse proper, which breathes
+    /// on one gallop in ten (`Horse.playGallopSound`).
+    HorseStep { baby: bool, horse: bool, gallop: Option<u32>, block: crate::world::block::Block },
+    /// v1.0 second gap round R16: a baby's call or cry: its own sound set
+    /// where Java gives it one, at `getVoicePitch`'s baby pitch.
+    Baby(MobKind, Cry),
+    /// v1.0 second gap round R16: `Goat.playStepSound` (`entity.goat.step`
+    /// at volume 0.15; the long jump's landing is [`MobSound::Goat`]).
+    GoatStep,
     /// v1.0 final Track F4: a baby turtle's hurt (false) or death (true)
     /// cry (`entity.turtle.hurt_baby`, `death_baby`).
     BabyTurtle(bool),

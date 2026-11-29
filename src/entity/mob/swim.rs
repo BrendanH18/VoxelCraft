@@ -407,6 +407,7 @@ impl Mob {
                     self.set_yrot(rng.next_f32() * 360.0);
                 }
                 self.on_ground = false;
+                self.flopped = true;
             }
         }
         if self.kind == MobKind::Blaze && !self.on_ground && dm.y < 0.0 {

@@ -841,7 +841,7 @@ impl Game {
                         // screech plays at volume 2.
                         MobSound::Fox(cue) => {
                             use voxelcraft::entity::fox::Cue;
-                            let ambient = 0.7 * mob_volume(MobKind::Fox);
+                            let ambient = 0.7 * mob_volume(MobKind::Fox, false);
                             let volume = match cue {
                                 Cue::Sleep => ambient,
                                 Cue::Screech => 2.0 * ambient,
@@ -851,6 +851,12 @@ impl Game {
                         }
                         // v1.0 gap Track 2g: the launch at volume 1, the
                         // landing's step at 2.
+                        // R16: `Goat.playStepSound`, volume 0.15, pitch 1.
+                        MobSound::GoatStep => {
+                            let sound = Sound::Goat(voxelcraft::entity::animals::long_jump::Cue::Step);
+                            self.audio.play_in(SoundSource::Neutral, sound, Some(pos), 0.15, (1.0, 1.0));
+                            continue;
+                        }
                         MobSound::Goat(cue) => {
                             let landing = cue == voxelcraft::entity::animals::long_jump::Cue::Step;
                             (Sound::Goat(cue), if landing { 2.0 } else { 1.0 })
@@ -904,9 +910,48 @@ impl Game {
                         }
                         // v1.0 final Track F4: mobs' own footsteps at their
                         // `playStepSound` volume and pitch 1.
-                        MobSound::Step(cue) => {
-                            let sound = Sound::MobStep(cue);
-                            self.audio.play_in(sound.source(), sound, Some(pos), cue.volume(), (1.0, 1.0));
+                        // R16: every mob's, in the mob's own category.
+                        MobSound::Step(kind, cue) => {
+                            use voxelcraft::entity::mob_steps::StepCue as C;
+                            let source = voice(kind).source();
+                            // A fish's flop is `makeSound`: `getVoicePitch`.
+                            let fish = matches!(
+                                cue,
+                                C::CodFlop | C::SalmonFlop | C::TropicalFishFlop | C::PufferfishFlop | C::TadpoleFlop
+                            );
+                            let pitch = if fish { self.audio.spread(0.2) } else { 1.0 };
+                            self.audio.play_in(source, Sound::MobStep(cue), Some(pos), cue.volume(), (pitch, pitch));
+                            continue;
+                        }
+                        // R16: `waterSwimSound`'s volume and `playSwimSound`'s
+                        // pitch, 1 ± 0.4 (triangular).
+                        MobSound::Swim(kind, cue, hundredths) => {
+                            let source = voice(kind).source();
+                            let pitch = self.audio.spread(0.4);
+                            let volume = f32::from(hundredths) / 100.0;
+                            self.audio.play_in(source, Sound::MobStep(cue), Some(pos), volume, (pitch, pitch));
+                            continue;
+                        }
+                        // R16: `Entity.playStepSound`, the block's own step.
+                        MobSound::BlockStep(kind, block) => {
+                            self.audio.block_step(block, pos, voice(kind).source());
+                            continue;
+                        }
+                        // R16: `AbstractHorse.playStepSound`: the horse's
+                        // event at the block's volume (× 0.15) and pitch.
+                        MobSound::HorseStep { baby, horse, gallop, block } => {
+                            use voxelcraft::entity::mob_steps::StepCue as C;
+                            let (name, volume, pitch) = crate::audio::block_sounds::sound_type(block)
+                                .map_or(("STONE", 1.0, 1.0), |(n, t)| (n, t.volume, t.pitch));
+                            let wood = matches!(name, "WOOD" | "NETHER_WOOD" | "STEM" | "CHERRY_WOOD" | "BAMBOO_WOOD");
+                            if let Some(cue) = voxelcraft::entity::mob_steps::horse_step(baby, wood, gallop) {
+                                let sound = Sound::MobStep(cue);
+                                self.audio.play_in(SoundSource::Neutral, sound, Some(pos), volume * 0.15, (pitch, pitch));
+                                if cue == C::HorseGallop && horse && self.audio.chance(0.1) {
+                                    let breathe = Sound::MobStep(C::HorseBreathe);
+                                    self.audio.play_in(SoundSource::Neutral, breathe, Some(pos), volume * 0.6, (pitch, pitch));
+                                }
+                            }
                             continue;
                         }
                         // v1.0 second gap round R3: attack, shield and equip sounds.
@@ -924,9 +969,30 @@ impl Game {
                             let call = if death { Call::Death } else { Call::Hurt };
                             (Sound::Mob(Voice::BabyTurtle, call), 0.9)
                         }
-                        MobSound::Ambient(kind) => (Sound::Mob(voice(kind), Call::Ambient), 0.7 * mob_volume(kind)),
-                        MobSound::Hurt(kind) => (Sound::Mob(voice(kind), Call::Hurt), 0.9 * mob_volume(kind)),
-                        MobSound::Death(kind) => (Sound::Mob(voice(kind), Call::Death), 0.9 * mob_volume(kind)),
+                        // R16: `getSoundVolume` and `getVoicePitch`
+                        // (`(r - r) × 0.2 + 1`, a baby's + 0.5).
+                        MobSound::Ambient(kind) | MobSound::Hurt(kind) | MobSound::Death(kind) | MobSound::Baby(kind, _) => {
+                            use voxelcraft::entity::Cry;
+                            let (baby, cry) = match sound {
+                                MobSound::Ambient(_) => (false, Cry::Ambient),
+                                MobSound::Hurt(_) => (false, Cry::Hurt),
+                                MobSound::Death(_) => (false, Cry::Death),
+                                MobSound::Baby(_, cry) => (true, cry),
+                                _ => unreachable!(),
+                            };
+                            let call = match cry {
+                                Cry::Ambient => Call::Ambient,
+                                Cry::Hurt => Call::Hurt,
+                                Cry::Death => Call::Death,
+                            };
+                            let base = if call == Call::Ambient { 0.7 } else { 0.9 };
+                            let v = if baby { baby_voice(kind) } else { voice(kind) };
+                            let pitch = voice_pitch(kind, baby) + (self.audio.spread(0.2) - 1.0);
+                            let gain = base * mob_volume(kind, baby);
+                            let source = source.unwrap_or(voice(kind).source());
+                            self.audio.play_in(source, Sound::Mob(v, call), Some(pos), gain, (pitch, pitch));
+                            continue;
+                        }
                         MobSound::Scream => (Sound::Scream, 1.0),
                         MobSound::Teleport => (Sound::Teleport, 0.8),
                         MobSound::Fireball => (Sound::Fireball, 0.9),
@@ -1150,14 +1216,60 @@ fn warden_volume(cue: voxelcraft::entity::warden::Cue) -> f32 {
     use voxelcraft::entity::warden::Cue;
     match cue {
         Cue::Heartbeat | Cue::TendrilClicks => 0.8,
-        Cue::Step => 0.7,
         _ => 1.0,
     }
 }
 
-// Java Bat.getSoundVolume; samples stay normalized like the other voices.
-fn mob_volume(kind: MobKind) -> f32 {
-    if kind == MobKind::Bat { 0.1 } else { 1.0 }
+/// `getSoundVolume` (v1.0 second gap round R16: every override): the
+/// voices' gain, at most 1 (Java's louder mobs carry farther instead,
+/// [`Sound::java_range`]); samples stay normalized like the other voices.
+fn mob_volume(kind: MobKind, baby: bool) -> f32 {
+    use MobKind as K;
+    match kind {
+        K::Bat => 0.1,
+        K::Allay | K::Squid | K::GlowSquid | K::Cow | K::Mooshroom | K::Bee | K::Wolf => 0.4,
+        // `AbstractCubeMob`: 0.4 × size (a small cube's).
+        K::Slime | K::MagmaCube => 0.4,
+        K::Horse
+        | K::Donkey
+        | K::Mule
+        | K::SkeletonHorse
+        | K::ZombieHorse
+        | K::Llama
+        | K::TraderLlama
+        | K::Camel
+        | K::CamelHusk => 0.8,
+        K::HappyGhast if baby => 1.0,
+        _ => 1.0,
+    }
+}
+
+/// `getVoicePitch`'s centre: 1, a baby's 1.5 (a baby zombie villager's 2);
+/// the happy ghast's is always 1, a bat's 0.95 of the usual.
+fn voice_pitch(kind: MobKind, baby: bool) -> f32 {
+    match kind {
+        MobKind::HappyGhast => 1.0,
+        MobKind::Bat => 0.95,
+        MobKind::ZombieVillager if baby => 2.0,
+        _ if baby => 1.5,
+        _ => 1.0,
+    }
+}
+
+/// R16: a baby's voice: its own sound set where Java has one
+/// (`PigSoundVariant.babySounds` and the like), else the adult's.
+fn baby_voice(kind: MobKind) -> Voice {
+    match kind {
+        MobKind::Pig => Voice::BabyPig,
+        MobKind::Chicken => Voice::BabyChicken,
+        MobKind::Wolf => Voice::BabyWolf,
+        MobKind::Cat => Voice::BabyCat,
+        MobKind::Horse => Voice::BabyHorse,
+        MobKind::Nautilus => Voice::BabyNautilus,
+        MobKind::PolarBear => Voice::BabyPolarBear,
+        MobKind::Turtle => Voice::BabyTurtle,
+        kind => voice(kind),
+    }
 }
 
 /// v0.16 Track C: `NOTE_BLOCK_IMITATE_*`, the sound a note block plays with
@@ -1207,7 +1319,7 @@ fn voice(kind: MobKind) -> Voice {
         MobKind::Allay => Voice::Allay,
         MobKind::CopperGolem => Voice::Skeleton,
         MobKind::Creaking => Voice::Creaking,
-        MobKind::Tadpole => Voice::Fish,
+        MobKind::Tadpole => Voice::Tadpole,
         MobKind::Sheep => Voice::Sheep,
         MobKind::Chicken => Voice::Chicken,
         MobKind::Zombie => Voice::Zombie,
@@ -1246,7 +1358,10 @@ fn voice(kind: MobKind) -> Voice {
         MobKind::Hoglin => Voice::Hoglin,
         MobKind::Zoglin => Voice::Zoglin,
         MobKind::Strider => Voice::Strider,
-        MobKind::Cod | MobKind::Salmon | MobKind::TropicalFish | MobKind::Pufferfish => Voice::Fish,
+        MobKind::Cod => Voice::Fish,
+        MobKind::Salmon => Voice::Salmon,
+        MobKind::TropicalFish => Voice::TropicalFish,
+        MobKind::Pufferfish => Voice::Pufferfish,
         MobKind::Turtle => Voice::Turtle,
         MobKind::Squid => Voice::Squid,
         MobKind::GlowSquid => Voice::GlowSquid,

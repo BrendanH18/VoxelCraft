@@ -15,8 +15,8 @@ use crate::world::gadgets::Instrument;
 /// Java's entity name for a voice's events (`entity.<name>.<call>`).
 fn voice_entity(voice: Voice) -> &'static str {
     match voice {
-        // Cod, salmon, tropical fish, pufferfish, tadpoles and turtles share
-        // one voice; cod's events stand for them.
+        // v1.0 second gap round R16: the cod's own voice (salmon, tropical
+        // fish, pufferfish and tadpoles have their own since).
         Voice::Fish => "cod",
         Voice::Allay => "allay",
         v => v.name(),
@@ -197,6 +197,14 @@ fn mob_event(v: Voice, c: Call) -> String {
         (Voice::BabyTurtle, Call::Death) => Some("entity.turtle.death_baby"),
         // Java's iron golem has no ambient call; this buffer never plays.
         (Voice::IronGolem, Call::Ambient) => Some("entity.iron_golem.repair"),
+        // R16: pufferfish and tadpoles have no ambient call either (these
+        // buffers never play), and the polar bear cub's call is its own
+        // while its cries are the adult's.
+        (Voice::Pufferfish, Call::Ambient) => Some("entity.puffer_fish.flop"),
+        (Voice::Tadpole, Call::Ambient) => Some("entity.tadpole.flop"),
+        (Voice::BabyPolarBear, Call::Ambient) => Some("entity.polar_bear.ambient_baby"),
+        (Voice::BabyPolarBear, Call::Hurt) => Some("entity.polar_bear.hurt"),
+        (Voice::BabyPolarBear, Call::Death) => Some("entity.polar_bear.death"),
         _ => None,
     };
     special.map_or_else(|| format!("entity.{}.{}", voice_entity(v), c.name()), str::to_string)

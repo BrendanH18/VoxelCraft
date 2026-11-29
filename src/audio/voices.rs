@@ -111,6 +111,23 @@ pub enum Voice {
     Zoglin,
     GlowSquid,
     ElderGuardian,
+    /// v1.0 second gap round R16: the fish that shared cod's voice
+    /// (`entity.salmon.*`, `entity.tropical_fish.*`, `entity.puffer_fish.*`
+    /// and `entity.tadpole.*`), and the babies with their own sound sets
+    /// (`entity.baby_pig.*`, `baby_chicken`, `baby_wolf`, `baby_cat`,
+    /// `baby_horse`, `baby_nautilus`, and the polar bear cub's
+    /// `ambient_baby`).
+    Salmon,
+    TropicalFish,
+    Pufferfish,
+    Tadpole,
+    BabyPig,
+    BabyChicken,
+    BabyWolf,
+    BabyCat,
+    BabyHorse,
+    BabyNautilus,
+    BabyPolarBear,
 }
 
 /// What kind of sound a voice makes.
@@ -123,7 +140,7 @@ pub enum Call {
 }
 
 impl Voice {
-    pub const ALL: [Voice; 80] = [
+    pub const ALL: [Voice; 91] = [
         Voice::Pig,
         Voice::Cow,
         Voice::Sheep,
@@ -204,6 +221,17 @@ impl Voice {
         Voice::Zoglin,
         Voice::GlowSquid,
         Voice::ElderGuardian,
+        Voice::Salmon,
+        Voice::TropicalFish,
+        Voice::Pufferfish,
+        Voice::Tadpole,
+        Voice::BabyPig,
+        Voice::BabyChicken,
+        Voice::BabyWolf,
+        Voice::BabyCat,
+        Voice::BabyHorse,
+        Voice::BabyNautilus,
+        Voice::BabyPolarBear,
     ];
 
     /// The category the creature plays in: `Monster`, `Ghast`, `Hoglin` and
@@ -297,6 +325,17 @@ impl Voice {
             | Voice::Donkey
             | Voice::Mule
             | Voice::GlowSquid
+            | Voice::Salmon
+            | Voice::TropicalFish
+            | Voice::Pufferfish
+            | Voice::Tadpole
+            | Voice::BabyPig
+            | Voice::BabyChicken
+            | Voice::BabyWolf
+            | Voice::BabyCat
+            | Voice::BabyHorse
+            | Voice::BabyNautilus
+            | Voice::BabyPolarBear
             => SoundSource::Neutral,
         }
     }
@@ -383,6 +422,17 @@ impl Voice {
             Voice::Zoglin => "zoglin",
             Voice::GlowSquid => "glow_squid",
             Voice::ElderGuardian => "elder_guardian",
+            Voice::Salmon => "salmon",
+            Voice::TropicalFish => "tropical_fish",
+            Voice::Pufferfish => "puffer_fish",
+            Voice::Tadpole => "tadpole",
+            Voice::BabyPig => "baby_pig",
+            Voice::BabyChicken => "baby_chicken",
+            Voice::BabyWolf => "baby_wolf",
+            Voice::BabyCat => "baby_cat",
+            Voice::BabyHorse => "baby_horse",
+            Voice::BabyNautilus => "baby_nautilus",
+            Voice::BabyPolarBear => "baby_polar_bear",
         }
     }
 }
@@ -701,6 +751,127 @@ pub fn render(voice: Voice, call: Call, rng: &mut Rng) -> Vec<f32> {
             rng,
         ),
 
+        Voice::Salmon => super::creatures::kin(
+            super::creatures::Kin {
+                base: Voice::Fish,
+                rate: 0.9,
+                low: 2800.0,
+                high: 0.0,
+                layer: super::creatures::Layer::Water,
+            },
+            call,
+            rng,
+        ),
+        Voice::TropicalFish => super::creatures::kin(
+            super::creatures::Kin {
+                base: Voice::Fish,
+                rate: 1.18,
+                low: 0.0,
+                high: 600.0,
+                layer: super::creatures::Layer::Frost,
+            },
+            call,
+            rng,
+        ),
+        Voice::Pufferfish => super::creatures::kin(
+            super::creatures::Kin {
+                base: Voice::Fish,
+                rate: 0.82,
+                low: 0.0,
+                high: 0.0,
+                layer: super::creatures::Layer::Hollow,
+            },
+            call,
+            rng,
+        ),
+        Voice::Tadpole => super::creatures::kin(
+            super::creatures::Kin {
+                base: Voice::Fish,
+                rate: 1.45,
+                low: 0.0,
+                high: 900.0,
+                layer: super::creatures::Layer::Water,
+            },
+            call,
+            rng,
+        ),
+        Voice::BabyPig => super::creatures::kin(
+            super::creatures::Kin {
+                base: Voice::Pig,
+                rate: 1.3,
+                low: 0.0,
+                high: 400.0,
+                layer: super::creatures::Layer::None,
+            },
+            call,
+            rng,
+        ),
+        Voice::BabyChicken => super::creatures::kin(
+            super::creatures::Kin {
+                base: Voice::Chicken,
+                rate: 1.35,
+                low: 0.0,
+                high: 900.0,
+                layer: super::creatures::Layer::None,
+            },
+            call,
+            rng,
+        ),
+        Voice::BabyWolf => super::creatures::kin(
+            super::creatures::Kin {
+                base: Voice::Wolf,
+                rate: 1.3,
+                low: 0.0,
+                high: 500.0,
+                layer: super::creatures::Layer::None,
+            },
+            call,
+            rng,
+        ),
+        Voice::BabyCat => super::creatures::kin(
+            super::creatures::Kin {
+                base: Voice::Cat,
+                rate: 1.3,
+                low: 0.0,
+                high: 600.0,
+                layer: super::creatures::Layer::None,
+            },
+            call,
+            rng,
+        ),
+        Voice::BabyHorse => super::creatures::kin(
+            super::creatures::Kin {
+                base: Voice::Horse,
+                rate: 1.25,
+                low: 0.0,
+                high: 350.0,
+                layer: super::creatures::Layer::Hum,
+            },
+            call,
+            rng,
+        ),
+        Voice::BabyNautilus => super::creatures::kin(
+            super::creatures::Kin {
+                base: Voice::Nautilus,
+                rate: 1.3,
+                low: 0.0,
+                high: 500.0,
+                layer: super::creatures::Layer::Water,
+            },
+            call,
+            rng,
+        ),
+        Voice::BabyPolarBear => super::creatures::kin(
+            super::creatures::Kin {
+                base: Voice::PolarBear,
+                rate: 1.3,
+                low: 0.0,
+                high: 300.0,
+                layer: super::creatures::Layer::Moss,
+            },
+            call,
+            rng,
+        ),
         Voice::Wolf | Voice::Fox | Voice::Parrot | Voice::Rabbit | Voice::Goat => animal_voice(voice, call, rng),
         Voice::Fish | Voice::Squid | Voice::Dolphin | Voice::Axolotl | Voice::Guardian | Voice::Cat => {
             aquatic(voice, call, rng)

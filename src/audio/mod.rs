@@ -292,6 +292,24 @@ impl Audio {
         }
     }
 
+    /// v1.0 second gap round R16: a mob's `Entity.playStepSound`, the
+    /// block's own step at Java's volume and pitch, in the mob's category.
+    pub fn block_step(&mut self, block: Block, pos: DVec3, source: SoundSource) {
+        self.block_sound(block, BlockCue::Step, Some(pos), 1.0, source);
+    }
+
+    /// v1.0 second gap round R16: Java's `1 + (nextFloat() - nextFloat()) *
+    /// width`, the triangular pitch spread many sounds use.
+    pub fn spread(&mut self, width: f32) -> f32 {
+        1.0 + (self.rng.f32() - self.rng.f32()) * width
+    }
+
+    /// v1.0 second gap round R16: true one time in `1 / p` (Java's
+    /// `random.nextInt(n) == 0` for sounds the client rolls).
+    pub fn chance(&mut self, p: f32) -> bool {
+        self.rng.f32() < p
+    }
+
     pub fn block_break(&mut self, block: Block, pos: IVec3) {
         self.block_sound(block, BlockCue::Break, Self::at_block(pos), 1.0, SoundSource::Blocks);
     }

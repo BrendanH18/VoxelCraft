@@ -842,8 +842,31 @@ impl Sound {
                 SoundSource::Players
             }
             Sound::Brush(_) => SoundSource::Blocks,
-            Sound::MobStep(super::creatures::StepCue::Silverfish) => SoundSource::Hostile,
-            Sound::MobStep(_) => SoundSource::Neutral,
+            // The mob's own category (played with `play_in` from the mob).
+            Sound::MobStep(c) => {
+                use super::creatures::StepCue as C;
+                match c {
+                    C::Skeleton
+                    | C::Stray
+                    | C::WitherSkeleton
+                    | C::Bogged
+                    | C::Parched
+                    | C::Spider
+                    | C::Zombie
+                    | C::Husk
+                    | C::Drowned
+                    | C::ZombieVillager
+                    | C::Creaking
+                    | C::Hoglin
+                    | C::Piglin
+                    | C::PiglinBrute
+                    | C::Ravager
+                    | C::Zoglin
+                    | C::HostileSwim
+                    | C::DrownedSwim => SoundSource::Hostile,
+                    _ => SoundSource::Neutral,
+                }
+            }
             // `Player.getSoundSource`: `PLAYERS`; a mob equipping plays in
             // its own category, which the caller passes.
             Sound::Combat(_) => SoundSource::Players,
