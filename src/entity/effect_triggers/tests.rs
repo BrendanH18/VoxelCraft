@@ -333,3 +333,32 @@ fn health_boost_raises_and_then_caps_mob_health() {
     assert!(!e.mobs[0].effects.has(Effect::HealthBoost));
     assert!(e.mobs[0].health <= base, "{}", e.mobs[0].health);
 }
+
+/// v1.0 R2: `LivingEntity.pushEntities`' cramming: a mob touching more
+/// than `max_entity_cramming - 1` pushable mobs takes 6 cramming damage one
+/// tick in four; 0 turns it off, and a crowd within the limit is safe.
+#[test]
+fn crowded_mobs_take_cramming_damage() {
+    let crowd = |max: i32| {
+        let mut e = Entities::new(9);
+        e.max_entity_cramming = max;
+        for _ in 0..30 {
+            e.spawn(MobKind::Cow, DVec3::new(0.5, 64.0, 0.5));
+        }
+        for m in &mut e.mobs {
+            m.simulation_active = true;
+        }
+        let mut events = Vec::new();
+        for _ in 0..40 {
+            e.separate(0.05, &mut events);
+        }
+        e
+    };
+    // 30 cows on one spot: each touches 29, more than 23.
+    let e = crowd(24);
+    assert!(e.mobs.iter().all(|m| m.health == m.max_health() - 6.0), "every cow was squished once");
+    for max in [0, 30, 31] {
+        let e = crowd(max);
+        assert!(e.mobs.iter().all(|m| m.health == m.max_health()), "{max}");
+    }
+}

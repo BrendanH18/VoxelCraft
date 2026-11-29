@@ -59,6 +59,9 @@ pub(super) struct Separation {
     next: Vec<u32>,
     parts: Vec<Part>,
     push: Vec<DVec3>,
+    /// v1.0 R2: how many pushable mobs each pushing mob touched this tick
+    /// (`getPushableEntities(...).size()`), for cramming.
+    crowd: Vec<u16>,
 }
 
 #[derive(Clone, Copy)]
@@ -100,6 +103,7 @@ impl Separation {
         self.heads.clear();
         self.next.clear();
         self.push.clear();
+        self.crowd.clear();
         let mut widest = 0.0f64;
         for m in mobs.iter() {
             let shape = m.shape();
@@ -121,6 +125,7 @@ impl Separation {
         }
         self.next.resize(mobs.len(), NONE);
         self.push.resize(mobs.len(), DVec3::ZERO);
+        self.crowd.resize(mobs.len(), 0);
         // Two boxes touch only within the sum of their half-widths.
         let cell = (widest * 2.0).max(1.0);
         let key = |p: DVec3| ((p.x / cell).floor() as i32, (p.z / cell).floor() as i32);
@@ -155,6 +160,7 @@ impl Separation {
                         if !touching {
                             continue;
                         }
+                        self.crowd[i] = self.crowd[i].saturating_add(1);
                         // `a.doPush(b)` is `b.push(a)`.
                         let Some(v) = java_push(a.pos, b.pos) else { continue };
                         self.push[at] -= v * scale;
@@ -169,6 +175,11 @@ impl Separation {
             m.vel += *push;
         }
     }
+
+    /// v1.0 R2: the pushable mobs mob `i` touched in the last [`Separation::run`].
+    pub fn crowd(&self, i: usize) -> u16 {
+        self.crowd.get(i).copied().unwrap_or(0)
+    }
 }
 
 /// v1.0 Track 3: entry counts for the long-session soak (`crate::soak`).
@@ -180,7 +191,7 @@ impl MobIndex {
 
 impl Separation {
     pub(super) fn soak_len(&self) -> usize {
-        self.heads.len() + self.next.len() + self.parts.len() + self.push.len()
+        self.heads.len() + self.next.len() + self.parts.len() + self.push.len() + self.crowd.len()
     }
 }
 

@@ -266,6 +266,11 @@ pub enum EntityEvent {
         /// v1.0 gap Track 8e: the projectile's owner, whom TNT it primes
         /// names (`TntBlock.onProjectileHit`).
         by: Option<trident::Owner>,
+        /// v1.0 R2: an `#impact_projectiles` projectile (arrows, tridents,
+        /// snowballs, eggs, fireballs, wither skulls, firework rockets and
+        /// wind charges), which `Projectile.mayBreak` lets break chorus
+        /// flowers and decorated pots.
+        impact: bool,
     },
     /// A mob or arrow hit `player`: apply `damage` and add `knockback` to
     /// their velocity; `cause` is the death message. A hit with `java` set
@@ -1437,6 +1442,9 @@ pub struct Entities {
     /// The entity_drops gamerule: destroyed boats and minecarts drop their
     /// item and contents.
     pub entity_drops: bool,
+    /// v1.0 R2: the block_drops gamerule, for armor stands, whose item and
+    /// equipment drop through `Block.popResource` (`ArmorStand.brokenByPlayer`).
+    pub block_drops: bool,
     /// The spawner_blocks_work gamerule: monster spawners tick.
     pub spawner_blocks: bool,
     /// The world spawn point when it lies in this dimension (Java's
@@ -1598,6 +1606,7 @@ impl Entities {
             monster_spawning: true,
             tnt_explodes: true,
             entity_drops: true,
+            block_drops: true,
             spawner_blocks: true,
             world_spawn: None,
             villager_griefing: true,
@@ -2519,9 +2528,32 @@ impl Entities {
         self.items.extend(text.split(';').filter(|s| !s.is_empty()).filter_map(|s| ItemEntity::deserialize(s, rng)));
     }
 
-    /// Gently pushes overlapping mobs apart.
-    fn separate(&mut self, dt: f64) {
+    /// Gently pushes overlapping mobs apart. v1.0 R2: then
+    /// `LivingEntity.pushEntities`' cramming: with `max_entity_cramming`
+    /// above 0, a mob touching more than `max_entity_cramming - 1` pushable
+    /// mobs takes 6 cramming damage one tick in four (`nextInt(4) == 0`).
+    fn separate(&mut self, dt: f64, events: &mut Vec<EntityEvent>) {
         self.separation.run(&mut self.mobs, dt);
+        let max = self.max_entity_cramming;
+        if max <= 0 {
+            return;
+        }
+        for i in 0..self.mobs.len() {
+            if i32::from(self.separation.crowd(i)) <= max - 1 || self.rng.next_int(4) != 0 {
+                continue;
+            }
+            let m = &mut self.mobs[i];
+            m.hit_cause = Some(crate::simulation::damage::Cause::CRAMMING);
+            if m.damage_bypassing_wolf_armor(6.0, None, &mut self.rng) {
+                events.push(EntityEvent::MobKilled {
+                    kind: m.kind,
+                    pos: m.pos,
+                    burning: m.burning,
+                    player_kill: m.player_hit_left > 0.0,
+                    looting: 0,
+                });
+            }
+        }
     }
 
     /// One spawn attempt per mob type around each player whose local cap

@@ -248,7 +248,8 @@ impl super::super::World {
             return false;
         }
         let stack = crate::inventory::Stack::new(Item::from_block(candle(colour, 1, false, false)), 1);
-        self.drops.push((p, stack));
+        // `dropResources`, which pops through `popResource` (v1.0 R2).
+        self.pop_resource(p, stack);
         true
     }
 }

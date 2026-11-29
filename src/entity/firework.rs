@@ -342,8 +342,10 @@ impl Entities {
                 // move, then `baseTick`'s burn.
                 super::projectile::tick_fire(&mut r.fire, world, r.pos, pos, SHAPE.half_width, SHAPE.height);
                 // A burning rocket's `onHitBlock` lights a candle or
-                // campfire or primes TNT (`onProjectileHit`).
-                if block_hit && r.burning() {
+                // campfire or primes TNT (`onProjectileHit`); v1.0 R2: any
+                // rocket, an impact projectile, breaks a chorus flower or a
+                // decorated pot.
+                if block_hit {
                     let toward = if hit.on_ground {
                         -DVec3::Y * 0.05
                     } else if hit.ceiling {
@@ -352,13 +354,16 @@ impl Entities {
                         movement.with_y(0.0).normalize_or_zero() * (SHAPE.half_width + 0.05)
                     };
                     let cell = (pos + toward).floor().as_ivec3();
-                    events.push(super::projectile::block_hit(
-                        cell,
-                        pos,
-                        true,
-                        r.shooter.is_some(),
-                        super::projectile::owner_of(r.owner, r.shooter),
-                    ));
+                    if r.burning() || world.block(cell).is_some_and(super::projectile::breaks_on_impact) {
+                        events.push(super::projectile::block_hit(
+                            cell,
+                            pos,
+                            r.burning(),
+                            r.shooter.is_some(),
+                            super::projectile::owner_of(r.owner, r.shooter),
+                            true,
+                        ));
+                    }
                 }
                 r.pos = pos;
                 // `setDeltaMovement(movement)`: the move doesn't slow it.

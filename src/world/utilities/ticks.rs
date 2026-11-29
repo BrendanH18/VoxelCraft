@@ -26,8 +26,8 @@ impl World {
         if decorated_pot_of(old).is_some()
             && decorated_pot_of(new).is_none()
             && let Some(stack) = self.utilities.decorated.remove(&p)
-            && self.tile_drops
         {
+            // `Containers.dropContents`, which no rule gates (v1.0 R2).
             self.drops.push((p, stack));
         }
         if crate::world::double_chest::state(old).is_some() && !crate::world::chest::is_chest(new) {
