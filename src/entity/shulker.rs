@@ -331,6 +331,63 @@ impl Bullet {
     }
 }
 
+impl Bullet {
+    /// v1.0 second gap round R12: `ShulkerBullet.addAdditionalSaveData` with
+    /// `Projectile`'s owner and `Entity`'s position and motion: `Target`,
+    /// `Dir` (Java's legacy id, `Direction.get3DDataValue`), `Steps` and the
+    /// target delta (`TXD`, `TYD`, `TZD`). The game's age (its stand-in for a
+    /// lifetime) goes with it.
+    pub(super) fn save(&self) -> Value {
+        use super::saved_projectiles::v3;
+        json!({
+            "pos": v3(self.pos),
+            "motion": v3(self.vel),
+            "owner": self.owner,
+            "target": self.target.map(|t| t.0),
+            "dir": self.dir.and_then(|d| Dir::ALL.iter().position(|&a| a == d)),
+            "steps": self.steps,
+            "delta": v3(self.delta),
+            "age": self.age,
+        })
+    }
+
+    /// Reads [`Bullet::save`]; `None` for a malformed entry.
+    pub(super) fn load(v: &Value) -> Option<Self> {
+        use super::saved_projectiles::read_v3;
+        let pos = read_v3(&v["pos"])?;
+        Some(Self {
+            pos,
+            previous_pos: pos,
+            vel: read_v3(&v["motion"]).unwrap_or(DVec3::ZERO),
+            owner: v["owner"].as_u64().and_then(|u| u32::try_from(u).ok()).unwrap_or(0),
+            target: v["target"].as_u64().and_then(|t| u32::try_from(t).ok()).map(PlayerId),
+            dir: v["dir"].as_u64().and_then(|d| Dir::ALL.get(d as usize).copied()),
+            steps: v["steps"].as_i64().and_then(|s| i32::try_from(s).ok()).unwrap_or(0),
+            delta: read_v3(&v["delta"]).unwrap_or(DVec3::ZERO),
+            carry: 0.0,
+            age: v["age"].as_u64().and_then(|a| u32::try_from(a).ok()).unwrap_or(0),
+        })
+    }
+}
+
+impl Entities {
+    /// v1.0 second gap round R12: the bullets in flight, under
+    /// `shulker_bullets`, written only when there are any (so older saves
+    /// resave unchanged). Java saves them with their chunk.
+    pub(super) fn save_shulker_bullets(&self, props: &mut std::collections::BTreeMap<String, String>) {
+        if !self.shulker_bullets.is_empty() {
+            let list: Vec<Value> = self.shulker_bullets.iter().map(Bullet::save).collect();
+            props.insert("shulker_bullets".to_string(), Value::Array(list).to_string());
+        }
+    }
+
+    pub(super) fn load_shulker_bullets(&mut self, props: &std::collections::BTreeMap<String, String>) {
+        if let Some(Ok(Value::Array(list))) = props.get("shulker_bullets").map(|t| serde_json::from_str::<Value>(t)) {
+            self.shulker_bullets.extend(list.iter().filter_map(Bullet::load));
+        }
+    }
+}
+
 fn axis_of(d: Dir) -> u8 {
     match d {
         Dir::West | Dir::East => 0,

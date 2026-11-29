@@ -366,6 +366,19 @@ impl Game {
     /// `isAllowedToTeleportOwner`: `canUsePortal(true)`, alive and not
     /// sleeping). The host goes once the levels have ticked.
     pub(super) fn pearl_owner_away(&mut self, owner: crate::entity::PlayerId, pos: DVec3) {
+        // v1.0 second gap round R12: the 5% endermite, in this (the pearl's)
+        // level at the thrower's coordinates in theirs.
+        let thrower = if owner == crate::entity::PlayerId::HOST {
+            (!self.session.vitals.is_dead() && self.session.mode != voxelcraft::rules::GameMode::Spectator)
+                .then(|| (self.session.player.pos, self.session.player.forward().as_dvec3()))
+        } else {
+            self.agents.targets().find(|t| t.id == owner && t.alive && !t.spectator).map(|t| (t.pos, t.look))
+        };
+        if let Some((at, look)) = thrower {
+            let spawn_mobs = self.gamerules.bool("spawn_mobs");
+            self.mobs.entities.monster_spawning = self.gamerules.bool("spawn_monsters");
+            self.mobs.entities.pearl_endermite_away(at, look, spawn_mobs);
+        }
         if owner == crate::entity::PlayerId::HOST {
             self.pearl_trip = Some((self.dimension, pos));
         } else {

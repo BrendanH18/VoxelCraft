@@ -466,7 +466,7 @@ impl Game {
                 crate::entity::trident::Owner::Mob(uid) => entities.attacker(uid),
             });
             if vitals.is_dead() && !bot.announced && self.gamerules.bool("show_death_messages") {
-                lines.push(format!("{name} {}", vitals.death.as_deref().unwrap_or("died")));
+                lines.push(crate::simulation::death_message::line(name, vitals.death.as_deref()));
             }
             bot.announced = vitals.is_dead();
             // `ServerPlayer.die` stores `lastDeathLocation` before an

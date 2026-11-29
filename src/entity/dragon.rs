@@ -747,8 +747,8 @@ impl Fight {
         // The `DRAGON` ticket (radius 9 round chunk 0, 0: level 24) makes
         // the chunks within 7 of it entity-ticking (level 31 or less).
         let ticketed = self.dragon.as_ref().is_some_and(|d| {
-            let chunk = d.pos.floor().as_ivec3() >> 4;
-            chunk.x.abs().max(chunk.z.abs()) <= DRAGON_TICKET_TICKING
+            let cell = d.pos.floor().as_ivec3();
+            (cell.x >> 4).abs().max((cell.z >> 4).abs()) <= DRAGON_TICKET_TICKING
         });
         let dragon_ticks = watched && ticketed || self.dragon_ticking;
         if let Some(mut dragon) = self.dragon.take_if(|_| dragon_ticks) {

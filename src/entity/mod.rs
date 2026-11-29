@@ -1366,7 +1366,7 @@ pub struct Entities {
     pub wither_skulls: Vec<wither::Skull>,
     /// v0.16 Track C: charged creeper blasts about to go off (never saved).
     pub(crate) charged_blasts: Vec<DVec3>,
-    /// v0.16 Track A: shulker bullets (not saved; see `shulker`).
+    /// v0.16 Track A: shulker bullets (saved since v1.0 second gap round R12).
     pub shulker_bullets: Vec<shulker::Bullet>,
     /// v1.0 Track 9: the vehicle stores each player has open, one entry per
     /// viewer ([`Entities::set_vehicle_viewers`]). Not saved.
@@ -2466,6 +2466,8 @@ impl Entities {
         props.insert("raids".to_string(), self.raids.save());
         // v0.16 Track H.
         props.insert("wither_skulls".to_string(), self.wither_skulls_json());
+        // v1.0 second gap round R12.
+        self.save_shulker_bullets(props);
         // v0.16 Track G: End crystals, saved even when there are none, so
         // a load knows the pillars' crystals are among them.
         props.insert("end_crystals".to_string(), self.crystals.serialize());
@@ -2511,6 +2513,8 @@ impl Entities {
         if let Some(r) = props.get("raids") {
             self.raids.load(r);
         }
+        // v1.0 second gap round R12.
+        self.load_shulker_bullets(props);
         if let Some(w) = props.get("wither_skulls") {
             self.load_wither_skulls_json(w);
         }
