@@ -59,6 +59,9 @@ pub(super) struct Separation {
     next: Vec<u32>,
     parts: Vec<Part>,
     push: Vec<DVec3>,
+    /// R10 (MOB-02a): per mob, the other mobs in its `getPushableEntities`
+    /// list that aren't passengers (`pushEntities`' cramming count).
+    pub(super) crowd: Vec<u16>,
 }
 
 #[derive(Clone, Copy)]
@@ -69,8 +72,11 @@ struct Part {
     /// Ticking and alive: runs `pushEntities` this tick.
     pushes: bool,
     /// `isPushable` (ticking, alive; not a sleeping or inactive villager) and
-    /// not a vehicle with a rider.
+    /// not a vehicle with a rider; moved by pushes (not a shulker).
     pushable: bool,
+    /// R10: counted toward a pusher's cramming (alive, pushable in Java's
+    /// sense, not a passenger; bats aren't pushable).
+    counted: bool,
 }
 
 const NONE: u32 = u32::MAX;
@@ -100,6 +106,7 @@ impl Separation {
         self.heads.clear();
         self.next.clear();
         self.push.clear();
+        self.crowd.clear();
         let mut widest = 0.0f64;
         for m in mobs.iter() {
             let shape = m.shape();
@@ -116,17 +123,23 @@ impl Separation {
                     && !asleep
                     && !vehicle
                     && m.riding.is_none()
-                    && m.creaking.as_ref().is_none_or(|s| s.can_move),
+                    && m.creaking.as_ref().is_none_or(|s| s.can_move)
+                    // R10 (MOB-02a): `Shulker.push(Entity)` does nothing and
+                    // its motion stays zero, so nothing pushes a shulker;
+                    // its own `pushEntities` still pushes the others away.
+                    && m.kind != super::MobKind::Shulker,
+                counted: m.alive() && m.riding.is_none() && m.kind != super::MobKind::Bat,
             });
         }
         self.next.resize(mobs.len(), NONE);
         self.push.resize(mobs.len(), DVec3::ZERO);
+        self.crowd.resize(mobs.len(), 0);
         // Two boxes touch only within the sum of their half-widths.
         let cell = (widest * 2.0).max(1.0);
         let key = |p: DVec3| ((p.x / cell).floor() as i32, (p.z / cell).floor() as i32);
         for i in 0..mobs.len() {
             let part = self.parts[i];
-            if part.pushable {
+            if part.pushable || part.counted {
                 self.next[i] = self.heads.insert(key(part.pos), i as u32).unwrap_or(NONE);
             }
         }
@@ -155,6 +168,12 @@ impl Separation {
                         if !touching {
                             continue;
                         }
+                        if b.counted {
+                            self.crowd[i] = self.crowd[i].saturating_add(1);
+                        }
+                        if !b.pushable {
+                            continue;
+                        }
                         // `a.doPush(b)` is `b.push(a)`.
                         let Some(v) = java_push(a.pos, b.pos) else { continue };
                         self.push[at] -= v * scale;
@@ -180,7 +199,7 @@ impl MobIndex {
 
 impl Separation {
     pub(super) fn soak_len(&self) -> usize {
-        self.heads.len() + self.next.len() + self.parts.len() + self.push.len()
+        self.heads.len() + self.next.len() + self.parts.len() + self.push.len() + self.crowd.len()
     }
 }
 
@@ -262,5 +281,66 @@ mod tests {
         let v = java_push(DVec3::new(4.0, 0.0, 0.0), DVec3::ZERO).unwrap() / 20.0;
         assert!((v.x - 0.05).abs() < 1e-12, "{v:?}");
         assert!(java_push(DVec3::new(0.005, 0.0, -0.009), DVec3::ZERO).is_none());
+    }
+
+    /// R10 (MOB-02a): nothing pushes a shulker (`Shulker.push(Entity)`
+    /// does nothing, its motion stays zero); its own `pushEntities` pushes a
+    /// mob touching it once a tick.
+    #[test]
+    fn shulkers_push_but_are_never_pushed() {
+        let mut mobs = vec![
+            Mob::new(MobKind::Shulker, DVec3::new(0.5, 1.0, 0.5), 0.0),
+            Mob::new(MobKind::Pig, DVec3::new(1.2, 1.0, 0.5), 0.0),
+        ];
+        Separation::default().run(&mut mobs, 0.05);
+        assert_eq!(mobs[0].vel, DVec3::ZERO);
+        let once = java_push(mobs[0].pos, mobs[1].pos).unwrap();
+        assert!((mobs[1].vel + once).length() < 1e-9, "{:?}", mobs[1].vel);
+        assert!(mobs[1].vel.x > 0.0, "away from the shell");
+    }
+
+    /// R10 (MOB-02a): `LivingEntity.pushEntities`' cramming: a mob meeting
+    /// more than `maxEntityCramming - 1` other pushable entities that aren't
+    /// passengers takes 6 `cramming` damage one tick in four; at the limit,
+    /// or with the rule at 0, nobody is hurt.
+    #[test]
+    fn crammed_mobs_take_cramming_damage_over_the_limit() {
+        use crate::entity::{Ctx, Entities, PlayerId, Target};
+        use crate::physics::test_util::Grid;
+        use crate::world::block::Block;
+        use glam::IVec3;
+        // A one-block pen keeps the pigs packed together.
+        let mut w = Grid::flat(0);
+        for y in 0..3 {
+            for (x, z) in [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)] {
+                w.set(IVec3::new(x, y, z), Block::STONE);
+            }
+        }
+        let c = Ctx {
+            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
+            players: vec![Target::new(PlayerId(1), DVec3::new(40.5, 0.0, 0.5), true)],
+            daylight: 1.0,
+            spawning: false,
+            raining: false,
+            dimension: crate::world::terrain::Dimension::Overworld,
+        };
+        let hurt = |count: usize, rule: i32| {
+            let mut e = Entities::new(21);
+            e.max_entity_cramming = rule;
+            for k in 0..count {
+                e.spawn(MobKind::Pig, DVec3::new(0.5 + k as f64 * 1e-3, 0.0, 0.5));
+            }
+            e.ensure_mob_ids();
+            for _ in 0..12 {
+                e.update(0.05, &w, &c);
+            }
+            assert!(e.separation.crowd.iter().all(|&n| (n as usize) < count));
+            e.mobs.iter().filter(|m| m.health < m.max_health() || !m.alive()).count()
+        };
+        assert!(hurt(25, 24) > 0, "25 pigs in one block cram each other");
+        assert_eq!(hurt(24, 24), 0, "24 is the limit: 23 others don't cram");
+        assert_eq!(hurt(25, 0), 0, "maxEntityCramming 0 turns it off");
+        assert!(hurt(5, 4) > 0, "the rule sets the limit");
+        assert_eq!(crate::simulation::damage::Cause::CRAMMING.kind, crate::simulation::damage::DamageType::Cramming);
     }
 }
