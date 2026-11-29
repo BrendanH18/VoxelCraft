@@ -573,8 +573,12 @@ fn generation_7_trap_rooms_hide_javas_infested_cobblestone() {
     let turns = [Rotation::None, Rotation::Clockwise90, Rotation::Clockwise180, Rotation::Counterclockwise90];
     for rotation in turns {
         for mirror in [Mirror::None, Mirror::LeftRight, Mirror::FrontBack] {
-            let piece =
-                Piece { template: template_index(rooms::INFESTED_ROOM).unwrap(), pos: IVec3::new(3, 64, 5), rotation, mirror };
+            let piece = Piece {
+                template: template_index(rooms::INFESTED_ROOM).unwrap(),
+                pos: IVec3::new(3, 64, 5),
+                rotation,
+                mirror,
+            };
             let placed = Placed { piece, bounds: piece.bounds() };
             let cells: Vec<IVec3> = rooms::INFESTED.iter().map(|&c| piece.world(IVec3::from(c))).collect();
             assert_eq!(cells.len(), 24);

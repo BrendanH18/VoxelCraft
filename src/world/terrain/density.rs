@@ -634,9 +634,10 @@ impl Generator {
                         ravines = Some((base, self.caves.ravines(base)));
                     }
                     let l = p - base;
-                    ravines.as_ref().and_then(|(_, m)| m.as_ref()).is_some_and(|m| {
-                        m[index(l.x as usize, l.y as usize, l.z as usize)]
-                    })
+                    ravines
+                        .as_ref()
+                        .and_then(|(_, m)| m.as_ref())
+                        .is_some_and(|m| m[index(l.x as usize, l.y as usize, l.z as usize)])
                 }
             };
             if !open {

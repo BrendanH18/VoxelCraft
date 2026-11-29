@@ -1165,8 +1165,7 @@ impl Layout {
                     let w = p.piece.world(IVec3::from(local));
                     if chunk.contains(w) {
                         let l = w - base;
-                        blocks[index(l.x as usize, l.y as usize, l.z as usize)] =
-                            super::infested::INFESTED_COBBLESTONE;
+                        blocks[index(l.x as usize, l.y as usize, l.z as usize)] = super::infested::INFESTED_COBBLESTONE;
                     }
                 }
             }
@@ -1210,12 +1209,7 @@ type Residents = Vec<(MobKind, IVec3)>;
 
 /// Chests, the spawner and fixed containers, and the mobs Java's data
 /// markers spawn (`WoodlandMansionPiece.handleDataMarker`).
-fn residents_and_features(
-    seed: u64,
-    start: &Start,
-    pieces: &[Placed],
-    v7: bool,
-) -> (Vec<(IVec3, Feature)>, Residents) {
+fn residents_and_features(seed: u64, start: &Start, pieces: &[Placed], v7: bool) -> (Vec<(IVec3, Feature)>, Residents) {
     let mut features = Vec::new();
     let mut residents = Vec::new();
     let salt = seed ^ (start.chunk.x as u64).wrapping_mul(0x9E37_79B9) ^ (start.chunk.y as u64) << 32;

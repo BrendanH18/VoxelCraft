@@ -617,7 +617,8 @@ impl Fortresses {
         use super::worldgen_random::{UNDERGROUND_DECORATION, WorldgenRandom};
         const FORTRESS_INDEX: i32 = 1;
         let chunk = IVec2::new(at.x.div_euclid(16), at.z.div_euclid(16));
-        let mut r = WorldgenRandom::structure(self.seed, chunk.x * 16, chunk.y * 16, FORTRESS_INDEX, UNDERGROUND_DECORATION);
+        let mut r =
+            WorldgenRandom::structure(self.seed, chunk.x * 16, chunk.y * 16, FORTRESS_INDEX, UNDERGROUND_DECORATION);
         for p in fortress.pieces.iter().filter_map(chest_cell) {
             if IVec2::new(p.x.div_euclid(16), p.z.div_euclid(16)) != chunk {
                 continue;
@@ -1122,7 +1123,8 @@ mod tests {
         use crate::world::terrain::Generation;
         use crate::world::worldgen_random::{UNDERGROUND_DECORATION, WorldgenRandom};
         let seed = 12345;
-        let (v6, v7) = (Fortresses::with_generation(seed, Generation::V6), Fortresses::with_generation(seed, Generation::V7));
+        let (v6, v7) =
+            (Fortresses::with_generation(seed, Generation::V6), Fortresses::with_generation(seed, Generation::V7));
         let mut checked = 0;
         for rz in -5..=5 {
             for rx in -5..=5 {

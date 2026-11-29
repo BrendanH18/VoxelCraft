@@ -551,7 +551,8 @@ pub(super) mod tests {
     fn generation_7_trail_ruins_are_buried() {
         let g7 = Generator::with_generation(12345, Dimension::Overworld, Generation::V7);
         let at = g7.trail_ruins.nearest(&g7, IVec2::ZERO, 6400).expect("trail ruins");
-        let base = IVec3::new(at.x.div_euclid(CHUNK_SIZE_I) * CHUNK_SIZE_I, 0, at.z.div_euclid(CHUNK_SIZE_I) * CHUNK_SIZE_I);
+        let base =
+            IVec3::new(at.x.div_euclid(CHUNK_SIZE_I) * CHUNK_SIZE_I, 0, at.z.div_euclid(CHUNK_SIZE_I) * CHUNK_SIZE_I);
         let mut pieces = Vec::new();
         g7.trail_ruins.terrain_pieces(&g7, base, |ps| pieces.extend_from_slice(ps));
         assert!(!pieces.is_empty(), "the ruins near {at}");
@@ -559,7 +560,9 @@ pub(super) mod tests {
         let mut none = Vec::new();
         g6.trail_ruins.terrain_pieces(&g6, base, |ps| none.extend_from_slice(ps));
         assert!(none.is_empty(), "generation 6 has no bury");
-        let p = pieces.iter().find(|p| jigsaw::trail_ruins().templates[p.template as usize].projection == Projection::Rigid);
+        let p = pieces
+            .iter()
+            .find(|p| jigsaw::trail_ruins().templates[p.template as usize].projection == Projection::Rigid);
         let p = p.expect("a rigid piece");
         let (x, z) = ((p.bounds.min.x + p.bounds.max.x) / 2, (p.bounds.min.z + p.bounds.max.z) / 2);
         let pos = IVec2::new(x.div_euclid(CHUNK_SIZE_I), z.div_euclid(CHUNK_SIZE_I));

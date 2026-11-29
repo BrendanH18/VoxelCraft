@@ -196,7 +196,14 @@ impl ItemEntity {
         let p = self.pos;
         let tail = format!(",{},{:.2}", self.health, crate::knockback::java_yaw_degrees(self.yaw));
         let cooldown = super::portal_travel::cooldown_field(self.portal_cooldown);
-        format!("{:.3},{:.3},{:.3},{:.1},{}{tail}{cooldown}", p.x, p.y, p.z, self.age, stack_to_string(Some(self.stack)))
+        format!(
+            "{:.3},{:.3},{:.3},{:.1},{}{tail}{cooldown}",
+            p.x,
+            p.y,
+            p.z,
+            self.age,
+            stack_to_string(Some(self.stack))
+        )
     }
 
     pub fn deserialize(text: &str, rng: &mut Rng) -> Option<Self> {
