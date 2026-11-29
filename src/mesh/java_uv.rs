@@ -167,20 +167,43 @@ pub(super) enum JKind {
     Stonecutter,
     /// The bell's frame (`bell_floor`); its body stays the game's boxes.
     Bell,
-    LightningRod { stage: u8, on: bool },
-    Chain { layer: u16 },
-    Campfire { soul: bool },
-    Candle { colour: u8, lit: bool },
-    CandleCake { colour: u8, lit: bool },
+    LightningRod {
+        stage: u8,
+        on: bool,
+    },
+    Chain {
+        layer: u16,
+    },
+    Campfire {
+        soul: bool,
+    },
+    Candle {
+        colour: u8,
+        lit: bool,
+    },
+    CandleCake {
+        colour: u8,
+        lit: bool,
+    },
     BrewingStand,
-    Stem { age: u8 },
+    Stem {
+        age: u8,
+    },
     AttachedStem,
     Crop,
     FlowerPot,
-    PottedCross { plant: u16 },
-    Piston { sticky: bool },
-    PistonHead { sticky: bool },
-    Observer { on: bool },
+    PottedCross {
+        plant: u16,
+    },
+    Piston {
+        sticky: bool,
+    },
+    PistonHead {
+        sticky: bool,
+    },
+    Observer {
+        on: bool,
+    },
 }
 
 /// v1.0 second gap round R6: the cross-shaped blocks drawn from baked
@@ -216,7 +239,7 @@ fn six_way(facing: u8) -> usize {
 /// v1.0 second gap round R6: the baked faces of `b` (canonical), if the
 /// game draws any of its model from them. `neighbour` gives the
 /// (canonical) block beside it each way.
-pub(super) fn java_model(b: Block, neighbour: impl Fn(Facing) -> Block) -> Option<JModel> {
+pub(super) fn java_model(b: Block, _neighbour: impl Fn(Facing) -> Block) -> Option<JModel> {
     use crate::world::redstone_blocks::{Component, component};
     match component(b) {
         Some(Component::Repeater { facing, delay, on: true }) => {
@@ -418,13 +441,11 @@ impl JModel {
             // `#body`, `#top` (the top's wear is the block's up face).
             JKind::Anvil => [t::ANVIL, b.info().tex[2]][usize::from(tex.min(1))],
             // `#pivot`, `#round`, `#side`, `#leg` (dark oak log).
-            JKind::Grindstone => {
-                [a::GRINDSTONE_PIVOT, a::GRINDSTONE_ROUND, a::GRINDSTONE_SIDE, t::DARK_OAK_LOG_SIDE][usize::from(tex.min(3))]
-            }
+            JKind::Grindstone => [a::GRINDSTONE_PIVOT, a::GRINDSTONE_ROUND, a::GRINDSTONE_SIDE, t::DARK_OAK_LOG_SIDE]
+                [usize::from(tex.min(3))],
             // `#bottom` (oak planks), `#base`, `#front`, `#sides`, `#top`.
-            JKind::Lectern => {
-                [t::PLANKS, a::LECTERN_BASE, a::LECTERN_FRONT, a::LECTERN_SIDES, a::LECTERN_TOP][usize::from(tex.min(4))]
-            }
+            JKind::Lectern => [t::PLANKS, a::LECTERN_BASE, a::LECTERN_FRONT, a::LECTERN_SIDES, a::LECTERN_TOP]
+                [usize::from(tex.min(4))],
             // `#bottom`, `#top`, `#side`, `#saw`.
             JKind::Stonecutter => {
                 let village = t::VILLAGE + 13 * 3;

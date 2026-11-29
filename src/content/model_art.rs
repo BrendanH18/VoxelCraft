@@ -123,7 +123,16 @@ pub fn pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
             // its edges.
             let edge = x == 0 || x == 15 || y == 0 || y == 15 || y == 6 || y == 7 || y == 14;
             let seam = y % 4 == 3;
-            shade(oak, g * if edge { 0.78 } else if seam { 0.86 } else { 1.0 })
+            shade(
+                oak,
+                g * if edge {
+                    0.78
+                } else if seam {
+                    0.86
+                } else {
+                    1.0
+                },
+            )
         }
         LECTERN_FRONT => {
             // Left half (0..8 by 0..13): the post's front, a carved panel;
@@ -134,7 +143,16 @@ pub fn pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
                 }
                 let frame = x == 0 || x == 7 || y == 0 || y == 12;
                 let inset = (2..=5).contains(&x) && (2..=10).contains(&y);
-                shade(oak, g * if frame { 0.8 } else if inset { 0.9 } else { 1.02 })
+                shade(
+                    oak,
+                    g * if frame {
+                        0.8
+                    } else if inset {
+                        0.9
+                    } else {
+                        1.02
+                    },
+                )
             } else {
                 if y < 3 {
                     return CLEAR;
@@ -156,7 +174,18 @@ pub fn pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
             // end (row 13) for the book.
             let frame = x == 0 || x == 15 || y <= 1;
             let ledge = y >= 12;
-            shade(oak, g * if ledge { 0.72 } else if frame { 0.82 } else if y % 4 == 1 { 0.9 } else { 1.04 })
+            shade(
+                oak,
+                g * if ledge {
+                    0.72
+                } else if frame {
+                    0.82
+                } else if y % 4 == 1 {
+                    0.9
+                } else {
+                    1.04
+                },
+            )
         }
         STONECUTTER_SAW => {
             // The blade (columns 1-14, rows 9-15): the top of a toothed disc
@@ -173,7 +202,16 @@ pub fn pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
             if r > 6.2 && !tooth {
                 return CLEAR;
             }
-            shade([186, 188, 192], g * if tooth { 0.8 } else if r < 2.0 { 0.7 } else { 1.0 })
+            shade(
+                [186, 188, 192],
+                g * if tooth {
+                    0.8
+                } else if r < 2.0 {
+                    0.7
+                } else {
+                    1.0
+                },
+            )
         }
         CAMPFIRE_LOG | CAMPFIRE_LOG_LIT | SOUL_CAMPFIRE_LOG_LIT => {
             let lit = layer != CAMPFIRE_LOG;
@@ -247,7 +285,16 @@ pub fn pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
             let terracotta = [150, 78, 54];
             if (5..=10).contains(&x) && (5..=15).contains(&y) {
                 let rim = y == 10;
-                shade(terracotta, g * if rim { 1.15 } else if y >= 14 { 0.85 } else { 1.0 })
+                shade(
+                    terracotta,
+                    g * if rim {
+                        1.15
+                    } else if y >= 14 {
+                        0.85
+                    } else {
+                        1.0
+                    },
+                )
             } else {
                 CLEAR
             }
@@ -271,9 +318,19 @@ pub fn pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
         }
         _ if (LIGHTNING_ROD..=LIGHTNING_ROD_ON).contains(&layer) => {
             // The tip (0..4 square) and the rod (columns 0-1, rows 4-15).
-            let c = if layer == LIGHTNING_ROD_ON { [255, 236, 210] } else { COPPER[usize::from(layer - LIGHTNING_ROD)] };
+            let c =
+                if layer == LIGHTNING_ROD_ON { [255, 236, 210] } else { COPPER[usize::from(layer - LIGHTNING_ROD)] };
             if x < 4 && y < 4 {
-                shade(c, g * if x == 0 || y == 0 { 1.2 } else if x == 3 || y == 3 { 0.8 } else { 1.0 })
+                shade(
+                    c,
+                    g * if x == 0 || y == 0 {
+                        1.2
+                    } else if x == 3 || y == 3 {
+                        0.8
+                    } else {
+                        1.0
+                    },
+                )
             } else if x < 2 && y >= 4 {
                 shade(c, g * if x == 0 { 1.15 } else { 0.85 })
             } else {
@@ -284,11 +341,29 @@ pub fn pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
             // Rows 0-3: the head's wooden plate; 4-15: the stone body with
             // its iron frame and the slot the arm runs in.
             if y < 4 {
-                shade(oak, g * if y == 3 { 0.75 } else if x % 4 == 3 { 0.88 } else { 1.0 })
+                shade(
+                    oak,
+                    g * if y == 3 {
+                        0.75
+                    } else if x % 4 == 3 {
+                        0.88
+                    } else {
+                        1.0
+                    },
+                )
             } else {
                 let frame = x == 0 || x == 15 || y == 15 || y == 4;
                 let slot = (6..=9).contains(&x) && (5..=11).contains(&y);
-                shade(stone, g * if frame { 0.7 } else if slot { 0.55 } else { 1.0 })
+                shade(
+                    stone,
+                    g * if frame {
+                        0.7
+                    } else if slot {
+                        0.55
+                    } else {
+                        1.0
+                    },
+                )
             }
         }
         PISTON_BOTTOM => {
@@ -296,20 +371,47 @@ pub fn pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
             let frame = x == 0 || x == 15 || y == 0 || y == 15;
             let (dx, dy) = (x as f32 - 7.5, y as f32 - 7.5);
             let plug = dx * dx + dy * dy < 9.0;
-            shade(stone, g * if frame { 0.7 } else if plug { 0.8 } else { 1.0 })
+            shade(
+                stone,
+                g * if frame {
+                    0.7
+                } else if plug {
+                    0.8
+                } else {
+                    1.0
+                },
+            )
         }
         PISTON_INNER => {
             // The extended piston's front: the arm's socket, a dark square
             // in the stone.
             let socket = (5..=10).contains(&x) && (5..=10).contains(&y);
             let frame = x == 0 || x == 15 || y == 0 || y == 15;
-            shade(stone, g * if socket { 0.45 } else if frame { 0.7 } else { 0.95 })
+            shade(
+                stone,
+                g * if socket {
+                    0.45
+                } else if frame {
+                    0.7
+                } else {
+                    0.95
+                },
+            )
         }
         OBSERVER_SIDE => {
             // Stone framed in darker stone with a groove down the middle.
             let frame = x == 0 || x == 15 || y == 0 || y == 15;
             let groove = (7..=8).contains(&x) && (2..=13).contains(&y);
-            shade([110, 110, 110], g * if frame { 0.7 } else if groove { 0.6 } else { 1.0 })
+            shade(
+                [110, 110, 110],
+                g * if frame {
+                    0.7
+                } else if groove {
+                    0.6
+                } else {
+                    1.0
+                },
+            )
         }
         OBSERVER_TOP => {
             // A groove arrow pointing to row 15 (the face toward the front,
@@ -317,14 +419,26 @@ pub fn pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
             let frame = x == 0 || x == 15 || y == 0 || y == 15;
             let shaft = (7..=8).contains(&x) && (2..=12).contains(&y);
             let head = (10..=13).contains(&y) && x + 13 >= 7 + y && x + y <= 21;
-            shade([110, 110, 110], g * if frame { 0.7 } else if shaft || head { 0.6 } else { 1.0 })
+            shade(
+                [110, 110, 110],
+                g * if frame {
+                    0.7
+                } else if shaft || head {
+                    0.6
+                } else {
+                    1.0
+                },
+            )
         }
         _ if (STEM..=ATTACHED_STEM_LOWER).contains(&layer) => {
             // The stalk down the middle from the top row (Java shows rows
             // 0 to the age's height), leaves paired at rows 3, 7 and 11.
             let tint = if layer == ATTACHED_STEM_LOWER { ATTACHED_TINT } else { stem_tint((layer - STEM) as u8) };
             let stalk = (7..=8).contains(&x);
-            let leaf = [3usize, 7, 11].iter().any(|&r| (y == r && (5..=10).contains(&x)) || (y == r + 1 && (4..=11).contains(&x) && !stalk && (x == 4 || x == 11)));
+            let leaf = [3usize, 7, 11].iter().any(|&r| {
+                (y == r && (5..=10).contains(&x))
+                    || (y == r + 1 && (4..=11).contains(&x) && !stalk && (x == 4 || x == 11))
+            });
             if stalk || leaf { tinted(tint, g * if x == 7 { 1.0 } else { 0.85 }) } else { CLEAR }
         }
         ATTACHED_STEM => {
@@ -339,11 +453,7 @@ pub fn pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
                 }
             };
             let px = path_x(y);
-            if x <= 8 && (x == px || x == px + 1 || (y <= 3 && x <= 1)) {
-                tinted(ATTACHED_TINT, g)
-            } else {
-                CLEAR
-            }
+            if x <= 8 && (x == px || x == px + 1 || (y <= 3 && x <= 1)) { tinted(ATTACHED_TINT, g) } else { CLEAR }
         }
         _ => CLEAR,
     }

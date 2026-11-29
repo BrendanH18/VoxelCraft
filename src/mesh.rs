@@ -769,6 +769,14 @@ fn mesh_region(r: &Region, foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE], origin: glam
                             }
                             // Low blocks (beds) show their lowered top under anything.
                             RenderKind::Cutout if face == 2 && b.top_drop() > 0 => true,
+                            // v1.0 second gap round R6: pistons and observers,
+                            // whose sides turn with them in Java's models.
+                            RenderKind::Opaque if java_uv::cube_model(b) => {
+                                if face == 0 {
+                                    shaped_cells.push((i as usize, Boxes::new()));
+                                }
+                                false
+                            }
                             // Ice: the only translucent block that isn't a fluid.
                             RenderKind::Opaque | RenderKind::Cutout | RenderKind::Translucent => face_visible(b, n),
                             // v1.0 second gap round R6: stems and crops are
@@ -781,14 +789,7 @@ fn mesh_region(r: &Region, foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE], origin: glam
                                 cross_cells.push(i as usize);
                                 false
                             }
-                            // v1.0 second gap round R6: pistons and observers,
-                            // whose sides turn with them in Java's models.
-                            RenderKind::Opaque if java_uv::cube_model(b) => {
-                                if face == 0 {
-                                    shaped_cells.push((i as usize, Boxes::new()));
-                                }
-                                false
-                            }
+
                             RenderKind::Shaped if face == 0 && side_cross(b).is_some() => {
                                 cross_cells.push(i as usize);
                                 false
@@ -2173,7 +2174,10 @@ mod tests {
             // The game's facing is the output side, Java's the input.
             let ours = java.clockwise().clockwise();
             for delay in 1..=4u8 {
-                let label = format!("delay={delay},facing={},locked=false,powered=true", ["south", "north", "east", "west"][fi]);
+                let label = format!(
+                    "delay={delay},facing={},locked=false,powered=true",
+                    ["south", "north", "east", "west"][fi]
+                );
                 let b = repeater_state(ours, delay, true);
                 let mesh = mesh_blocks(&[([5, 4, 5], Block::STONE), ([5, 5, 5], b)]);
                 let drawn = check_java_faces(&mesh, &fixture["j_repeater_glows"][&label], &label);
@@ -2200,6 +2204,123 @@ mod tests {
             let drawn = check_java_faces(&mesh_blocks(&blocks), &fixture["j_lantern_handles"][&label], &label);
             assert!(drawn.iter().all(|(f, _)| f.turned()), "{label}");
         }
+    }
+
+    /// v1.0 second gap round R6: each family drawn from Java's baked
+    /// faces meshes exactly its jar model's faces for a state of each kind
+    /// (on glass, or farmland for plants, so no face is culled), every
+    /// face's layer one of the family's, and its item model (where Java's is
+    /// the block model) is the unturned row.
+    #[test]
+    fn java_model_families_mesh_their_baked_faces() {
+        use crate::world::block::Crop;
+        use crate::world::crops::{Fruit, attached, stem_block};
+        use crate::world::redstone_blocks::{observer, piston, piston_head};
+        use crate::world::utilities::{Campfire, campfire};
+        let fixture = baked_fixture();
+        let glass = Block::GLASS;
+        let farmland = Block::FARMLAND;
+        let cases: Vec<(Block, Block, &str, String)> = vec![
+            (Block::ANVIL, glass, "j_anvils", "facing=south".into()),
+            (Block(Block::DAMAGED_ANVIL.0 + 1), glass, "j_anvils", "facing=east".into()),
+            (
+                crate::world::mount_states::grindstone_block(
+                    crate::world::mount_states::AttachFace::Floor,
+                    Facing::North,
+                ),
+                glass,
+                "j_grindstones",
+                "face=floor,facing=north".into(),
+            ),
+            (
+                crate::world::mount_states::grindstone_block(
+                    crate::world::mount_states::AttachFace::Wall,
+                    Facing::East,
+                ),
+                Block::AIR,
+                "j_grindstones",
+                "face=wall,facing=east".into(),
+            ),
+            (
+                crate::world::workstations::lectern_state(Facing::West, false, false),
+                glass,
+                "j_lecterns",
+                "facing=west,has_book=false,powered=false".into(),
+            ),
+            (Block::STONECUTTER.with_facing(Facing::North), glass, "j_stonecutters", "facing=north".into()),
+            (Block::BELL.with_facing(Facing::East), glass, "j_bells", "attachment=floor,facing=east".into()),
+            (Block::CHAIN, Block::AIR, "j_chains", "axis=y,waterlogged=false".into()),
+            (
+                campfire(Campfire { soul: false, lit: true, signal: false, wet: false, facing: Facing::South }),
+                glass,
+                "j_campfires",
+                "facing=south,lit=true,signal_fire=false".into(),
+            ),
+            (
+                campfire(Campfire { soul: true, lit: false, signal: false, wet: false, facing: Facing::West }),
+                glass,
+                "j_campfires",
+                "facing=west,lit=false,signal_fire=false".into(),
+            ),
+            (Block::BREWING_STAND, glass, "j_brewing_stands", "bottles=000".into()),
+            (stem_block(Fruit::Pumpkin, 3), farmland, "j_stems", "age=3".into()),
+            (attached(Fruit::Melon, Facing::North), farmland, "j_attached_stems", "facing=north".into()),
+            (Block::crop(Crop::Carrot, 2), farmland, "j_crops", "age=0".into()),
+            (crate::world::utilities::FLOWER_POT, glass, "j_flower_pots", "".into()),
+            (crate::world::utilities::potted(Block::POPPY).unwrap(), glass, "j_potted_crosses", "".into()),
+            (piston(1, false, false), Block::AIR, "j_pistons", "extended=false,facing=north".into()),
+            (piston(4, true, true), Block::AIR, "j_pistons", "extended=true,facing=up".into()),
+            (piston_head(2, false), Block::AIR, "j_piston_heads", "facing=east,short=false,type=normal".into()),
+            (observer(5, false), Block::AIR, "j_observers", "facing=down,powered=false".into()),
+        ];
+        let mut cases = cases;
+        for n in 1..=4u8 {
+            cases.push((
+                crate::world::colour_blocks::candle::candle(3, n, n == 2, false),
+                glass,
+                "j_candles",
+                format!("candles={n},lit=false,waterlogged=false"),
+            ));
+        }
+        cases.push((crate::world::colour_blocks::candle::cake(0, true), glass, "j_candle_cakes", "lit=false".into()));
+        for (b, below, family, label) in cases {
+            let mut blocks = vec![([5, 5, 5], b)];
+            if below != Block::AIR {
+                blocks.insert(0, ([5, 4, 5], below));
+            }
+            let what = format!("{} {label}", b.name());
+            let (mesh, placed) = mesh_placed(&blocks);
+            assert_eq!(placed.last(), Some(&b), "{what}: placed as asked");
+            let drawn = check_java_faces(&mesh, &fixture[family][&label], &what);
+            assert!(!drawn.is_empty(), "{what}");
+            assert!(drawn.iter().all(|&(_, l)| l != 0 || family == "j_bells"), "{what}: a layer for every face");
+        }
+    }
+
+    /// v1.0 second gap round R6: the item models that are Java's unturned
+    /// block models take the baked faces: the anvil's, grindstone's,
+    /// lectern's, stonecutter's, lightning rod's, piston's and observer's.
+    #[test]
+    fn java_item_models_are_the_unturned_rows() {
+        let fixture = baked_fixture();
+        for (b, family, label) in [
+            (Block::ANVIL, "j_anvils", "facing=south"),
+            (Block::GRINDSTONE, "j_grindstones", "face=floor,facing=north"),
+            (Block::LECTERN, "j_lecterns", "facing=north,has_book=false,powered=false"),
+            (Block::STONECUTTER, "j_stonecutters", "facing=north"),
+            (crate::world::redstone_blocks::observer(0, false), "j_observers", "facing=north,powered=false"),
+        ] {
+            let faces = java_item_faces(b).unwrap_or_else(|| panic!("{} has a baked item model", b.name()));
+            let java = &fixture[family][label];
+            assert_eq!(faces.len(), java.len(), "{}", b.name());
+            for (f, (_, _, _, verts)) in faces.iter().zip(java) {
+                for (c, (p, t)) in f.corners.iter().zip(verts) {
+                    assert!((0..3).all(|a| (c[a] - p[a]).abs() < 1e-3), "{}: {c:?} vs {p:?}", b.name());
+                    let _ = t;
+                }
+            }
+        }
+        assert!(java_item_faces(Block::STONE).is_none());
     }
 
     fn model_fixture() -> ModelFixture {
