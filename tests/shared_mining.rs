@@ -582,7 +582,7 @@ fn server_rejects_a_stop_destroy_below_the_tolerance_and_destroys_it_on_its_own_
     assert_eq!(w.get_block(AT), Some(Block::DIRT));
     // Back on the ground with Haste II the rate passes one by itself.
     s.player.on_ground = true;
-    s.vitals.effects.add(Effect::Haste, 1, 200);
+    s.vitals.effects.add(voxelcraft::simulation::effects::Effect::Haste, 1, 200);
     let out = s.tick_server_destroy(0, &mut w, &mut e, &rules);
     assert!(matches!(out, Some(Outcome::Broken { cell: AT, .. })), "{out:?}");
     // A block that goes away clears the waiting destroy, and so does a

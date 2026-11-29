@@ -646,7 +646,7 @@ impl Game {
             dial: self.dial_of(&a.player),
             vehicle: a.player.vehicle,
             shield_cooldown: a.session.shield_cooldown_fraction(),
-            hearts: self.seat_hearts.get(name.as_str()).unwrap_or(&NO_HEARTS),
+            hearts: self.seat_hearts.get(name).unwrap_or(&NO_HEARTS),
             hardcore: self.hardcore,
         };
         // Screens cover the hotbar, as Minecraft's do.

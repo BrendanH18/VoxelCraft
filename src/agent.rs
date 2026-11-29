@@ -422,11 +422,12 @@ impl Agent {
                 self.session.vitals.reset_fall();
             }
             Command::Rotate(turn) => command::rotate(&mut self.session.player, turn)?,
-            Command::SpawnPoint(pos) => {
+            Command::SpawnPoint(pos, rotation) => {
                 let pos = pos.resolve(self.session.player.pos)?.floor().as_ivec3();
                 self.session.spawn_bed = None;
                 self.session.spawn_anchor = None;
                 self.session.spawn_point = Some(pos);
+                self.session.spawn_angle = command::spawn_angle(rotation, &self.session.player);
             }
             Command::SetBlock(pos, block) => {
                 if !world.set_block(pos, block) {

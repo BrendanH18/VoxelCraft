@@ -70,7 +70,8 @@ pub enum Command {
     Teleport(PositionSpec, Option<Turn>),
     /// Java's `/rotate` (added in 1.21.2).
     Rotate(Turn),
-    SpawnPoint(PositionSpec),
+    /// v1.0 R2: with `/spawnpoint`'s optional rotation (yaw, pitch).
+    SpawnPoint(PositionSpec, Option<(Coordinate, Coordinate)>),
     SetBlock(IVec3, Block),
     Time(f64),
     TimeAdd(i64),
@@ -365,6 +366,19 @@ impl Turn {
             Turn::FacingSelf(Anchor::Eyes) => Ok(java_look_at(from, player.eye())),
         }
     }
+}
+
+/// v1.0 R2: `SetSpawnCommand.setSpawn`'s stored angle, in Java degrees:
+/// `rotation.getRotation(source)` (`~` counts from the player's look; none
+/// given is `ZERO_ROTATION`), the yaw wrapped and the pitch kept within 90.
+pub fn spawn_angle(rotation: Option<(Coordinate, Coordinate)>, player: &Player) -> [f32; 2] {
+    let Some((yaw, pitch)) = rotation else { return [0.0; 2] };
+    let (now_yaw, now_pitch) = java_rotation(player.yaw, player.pitch);
+    let angle = |c: Coordinate, now: f64| match c {
+        Coordinate::Absolute(v) => v,
+        Coordinate::Relative(v) => now + v,
+    };
+    [wrap_degrees(angle(yaw, now_yaw)) as f32, angle(pitch, now_pitch).clamp(-90.0, 90.0) as f32]
 }
 
 /// Java's `/tp`: moves the player to `pos`, then applies `turn`. Nothing
@@ -921,14 +935,17 @@ impl Command {
                 Self::Teleport(PositionSpec::parse_centered(x, y, z)?, parse_turn(turn)?)
             }
             ["rotate", "@s" | "@p", turn @ ..] => Self::Rotate(parse_turn(turn)?.ok_or_else(bad)?),
-            ["spawnpoint"] | ["spawnpoint", "@s" | "@p"] => Self::SpawnPoint(PositionSpec([
-                Coordinate::Relative(0.0),
-                Coordinate::Relative(0.0),
-                Coordinate::Relative(0.0),
-            ])),
+            ["spawnpoint"] | ["spawnpoint", "@s" | "@p"] => Self::SpawnPoint(
+                PositionSpec([Coordinate::Relative(0.0), Coordinate::Relative(0.0), Coordinate::Relative(0.0)]),
+                None,
+            ),
             ["spawnpoint", x, y, z] | ["spawnpoint", "@s" | "@p", x, y, z] => {
-                Self::SpawnPoint(PositionSpec::parse(x, y, z)?)
+                Self::SpawnPoint(PositionSpec::parse(x, y, z)?, None)
             }
+            ["spawnpoint", "@s" | "@p", x, y, z, yaw, pitch] => Self::SpawnPoint(
+                PositionSpec::parse(x, y, z)?,
+                Some((Coordinate::parse(yaw)?, Coordinate::parse(pitch)?)),
+            ),
             ["setworldspawn"] | ["setworldspawn", "@s" | "@p"] => Self::SetWorldSpawn(PositionSpec([
                 Coordinate::Relative(0.0),
                 Coordinate::Relative(0.0),
