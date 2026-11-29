@@ -749,7 +749,10 @@ pub fn block_color(b: Block) -> u8 {
         "deepslate" | "cobbled deepslate" => 59,
         "raw iron block" => 60,
         "glow lichen" => 61,
-        _ if name.contains("leaves") || name.contains("grass") || name.contains("fern") || name.contains("vine") => 7,
+        // R7 (GEN-06): the fixture's last null besides the weathering
+        // copper above: Java registers wheat with `MapColor.PLANT`.
+        "wheat crops" => 7,
+        _ if name.contains("leaves")|| name.contains("grass") || name.contains("fern") || name.contains("vine") => 7,
         _ if name.contains("glass") && !name.contains("stained") || name.contains("torch") || name == "barrier" => 0,
         _ => 11,
     }
@@ -786,6 +789,25 @@ mod tests {
             let scaled = m.scaled();
             assert_eq!(scaled.scale, (scale + 1).min(4));
             assert!(scaled.colors.iter().all(|&c| c == 0));
+        }
+    }
+    /// The fixture's null entries (R7): every weathering copper block takes
+    /// its age's colour (`WeatheringCopper`: orange, light grey terracotta,
+    /// warped stem, warped nylium) and wheat is `PLANT`.
+    #[test]
+    fn null_fixture_entries_take_javas_colours() {
+        assert_eq!(block_color(Block::wheat(0)), 7);
+        assert_eq!(block_color(Block::wheat(7)), 7);
+        for (name, colour) in [
+            ("copper block", 15),
+            ("exposed copper", 44),
+            ("weathered cut copper stairs", 56),
+            ("oxidized copper bulb", 55),
+            ("waxed weathered copper door", 56),
+        ] {
+            if let Some(b) = Block::from_name(name) {
+                assert_eq!(block_color(b), colour, "{name}");
+            }
         }
     }
     #[test]

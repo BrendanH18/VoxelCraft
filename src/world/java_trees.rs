@@ -631,7 +631,8 @@ impl Generator {
         for _ in 0..10 {
             let p = IVec3::new(at.x + trapezoid(rng, 7), top + trapezoid(rng, 3), at.y + trapezoid(rng, 7));
             // `biased_to_bottom` 1..=3 and the flower's weighted list.
-            let tall = 1 + rng.below(rng.below(3) + 1) as i32;
+            let bias = rng.below(3) + 1;
+            let tall = 1 + rng.below(bias) as i32;
             let flower = rng.below(4) == 0;
             let col = self.terrain_column(p.x, p.z);
             if p.y != col.height + 1 || col.height < SEA_LEVEL - 1 || !self.terrain_vegetation(p.x, p.z) {

@@ -168,6 +168,7 @@ fn a_generated_chunk_reloading_from_its_record_rolls_no_structure_loot_again() {
             fluid_ticks: Vec::new(),
             bubble_seeds: Vec::new(),
             rolled: Vec::new(),
+            block_ticks: Vec::new(),
         }
     };
     w.insert_generated(pos, generated(), None);
