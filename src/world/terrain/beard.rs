@@ -51,6 +51,8 @@ impl Adaptation {
 enum Mode {
     Thin,
     Junction,
+    /// R9: `TerrainAdjustment.BURY` (trail ruins, generation 7).
+    Bury,
 }
 #[derive(Clone, Copy)]
 struct Term {
@@ -63,9 +65,19 @@ impl Term {
     fn vertical_range(&self) -> (i32, i32) {
         match self.mode {
             Mode::Thin | Mode::Junction => (self.ground - 12, self.ground + 11),
+            // `getBuryContribution(dx, dy / 2, dz)` is zero from 6 out, so
+            // from 12 blocks above or below the ground plane.
+            Mode::Bury => (self.ground - 11, self.ground + 11),
         }
     }
 }
+/// R9: Java's `Beardifier.getBuryContribution` (floats, as Java's): one at
+/// the point, falling to zero six blocks out.
+fn bury(dx: f32, dy: f32, dz: f32) -> f32 {
+    let d2 = dx * dx + dy * dy + dz * dz;
+    if d2 >= 36.0 { 0.0 } else { 1.0 - d2.sqrt() / 6.0 }
+}
+
 fn distance(v: i32, lo: i32, hi: i32) -> i32 {
     (lo - v).max(v - hi).max(0)
 }
@@ -163,7 +175,7 @@ impl Generator {
                     .iter()
                     .filter_map(|t| {
                         let (dx, dz) = match t.mode {
-                            Mode::Thin => (
+                            Mode::Thin | Mode::Bury => (
                                 distance(x, t.bounds.min.x, t.bounds.max.x),
                                 distance(z, t.bounds.min.z, t.bounds.max.z),
                             ),
@@ -296,6 +308,8 @@ impl Generator {
         // v0.16 Track D: abandoned camps (`beard_thin`), generation 5 only.
         self.temples
             .camp_terrain_pieces(self, base, |p| add(&mut terms, jigsaw::abandoned_camps(), p, base, Mode::Thin));
+        // R9: trail ruins (`bury`), generation 7 only.
+        self.trail_ruins.terrain_pieces(self, base, |p| add(&mut terms, jigsaw::trail_ruins(), p, base, Mode::Bury));
         let c = if terms.is_empty() {
             self.chunk_columns(pos)
         } else {
@@ -336,6 +350,9 @@ impl Generator {
                                 .iter()
                                 .map(|(t, dx, dz)| match t.mode {
                                     Mode::Thin | Mode::Junction => t.weight * kernel(*dx, y - t.ground, *dz),
+                                    // `BURY`: `dy` is the height above the
+                                    // ground plane, halved.
+                                    Mode::Bury => bury(*dx as f32, (y - t.ground) as f32 / 2.0, *dz as f32),
                                 })
                                 .sum();
                             if beard == 0.0 {
@@ -514,6 +531,54 @@ pub(super) mod tests {
             println!("seed {seed} {style:?}: {changed} changed surface columns outside templates checked");
             assert!(changed >= 8);
         }
+    }
+
+    /// R9: Java's `getBuryContribution`: one at the point, linear to zero
+    /// six blocks out.
+    #[test]
+    fn bury_contribution_matches_java() {
+        assert_eq!(bury(0.0, 0.0, 0.0), 1.0);
+        assert!((bury(3.0, 0.0, 0.0) - 0.5).abs() < 1e-6);
+        assert!((bury(0.0, 4.0 / 2.0, 0.0) - (1.0 - 2.0 / 6.0)).abs() < 1e-6);
+        assert_eq!(bury(6.0, 0.0, 0.0), 0.0);
+        assert_eq!(bury(4.0, 4.0, 2.0), 0.0);
+    }
+
+    /// R9: generation 7 buries trail ruins (`terrain_adaptation: bury`):
+    /// around a piece's ground plane the terrain is made solid and kept from
+    /// carvers; generation 6 leaves them as before.
+    #[test]
+    fn generation_7_trail_ruins_are_buried() {
+        let g7 = Generator::with_generation(12345, Dimension::Overworld, Generation::V7);
+        let at = g7.trail_ruins.nearest(&g7, IVec2::ZERO, 6400).expect("trail ruins");
+        let base =
+            IVec3::new(at.x.div_euclid(CHUNK_SIZE_I) * CHUNK_SIZE_I, 0, at.z.div_euclid(CHUNK_SIZE_I) * CHUNK_SIZE_I);
+        let mut pieces = Vec::new();
+        g7.trail_ruins.terrain_pieces(&g7, base, |ps| pieces.extend_from_slice(ps));
+        assert!(!pieces.is_empty(), "the ruins near {at}");
+        let g6 = Generator::with_generation(12345, Dimension::Overworld, Generation::V6);
+        let mut none = Vec::new();
+        g6.trail_ruins.terrain_pieces(&g6, base, |ps| none.extend_from_slice(ps));
+        assert!(none.is_empty(), "generation 6 has no bury");
+        let p = pieces
+            .iter()
+            .find(|p| jigsaw::trail_ruins().templates[p.template as usize].projection == Projection::Rigid);
+        let p = p.expect("a rigid piece");
+        let (x, z) = ((p.bounds.min.x + p.bounds.max.x) / 2, (p.bounds.min.z + p.bounds.max.z) / 2);
+        let pos = IVec2::new(x.div_euclid(CHUNK_SIZE_I), z.div_euclid(CHUNK_SIZE_I));
+        let (lx, lz) = (x.rem_euclid(CHUNK_SIZE_I), z.rem_euclid(CHUNK_SIZE_I));
+        let c7 = g7.terrain_columns(pos);
+        let a = c7.relief.as_ref().and_then(|r| r.adaptation.as_ref()).expect("an adapted column");
+        // Within the bury's reach the density is raised (and kept from
+        // carvers); within half of it, by at least a half, so it is solid.
+        for y in p.ground_y - 10..=p.ground_y + 10 {
+            assert!(a.support(lx, y, lz), "raised at ({x}, {y}, {z})");
+        }
+        for y in p.ground_y - 6..=p.ground_y + 6 {
+            assert!(a.solid(lx, y, lz), "buried at ({x}, {y}, {z})");
+        }
+        let c6 = g6.terrain_columns(pos);
+        assert!(c6.relief.as_ref().and_then(|r| r.adaptation.as_ref()).is_none_or(|a| !a.support(lx, p.ground_y, lz)));
     }
 
     #[test]

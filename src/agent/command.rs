@@ -70,7 +70,8 @@ pub enum Command {
     Teleport(PositionSpec, Option<Turn>),
     /// Java's `/rotate` (added in 1.21.2).
     Rotate(Turn),
-    SpawnPoint(PositionSpec),
+    /// v1.0 R2: with `/spawnpoint`'s optional rotation (yaw, pitch).
+    SpawnPoint(PositionSpec, Option<(Coordinate, Coordinate)>),
     SetBlock(IVec3, Block),
     Time(f64),
     TimeAdd(i64),
@@ -367,6 +368,19 @@ impl Turn {
     }
 }
 
+/// v1.0 R2: `SetSpawnCommand.setSpawn`'s stored angle, in Java degrees:
+/// `rotation.getRotation(source)` (`~` counts from the player's look; none
+/// given is `ZERO_ROTATION`), the yaw wrapped and the pitch kept within 90.
+pub fn spawn_angle(rotation: Option<(Coordinate, Coordinate)>, player: &Player) -> [f32; 2] {
+    let Some((yaw, pitch)) = rotation else { return [0.0; 2] };
+    let (now_yaw, now_pitch) = java_rotation(player.yaw, player.pitch);
+    let angle = |c: Coordinate, now: f64| match c {
+        Coordinate::Absolute(v) => v,
+        Coordinate::Relative(v) => now + v,
+    };
+    [wrap_degrees(angle(yaw, now_yaw)) as f32, angle(pitch, now_pitch).clamp(-90.0, 90.0) as f32]
+}
+
 /// Java's `/tp`: moves the player to `pos`, then applies `turn`. Nothing
 /// changes when the position or the turn is invalid.
 pub fn teleport(player: &mut Player, pos: PositionSpec, turn: Option<Turn>) -> Result<(), String> {
@@ -459,7 +473,13 @@ impl EffectChange {
         match self {
             EffectChange::Give(effect, ticks, amp, particles) => {
                 let instance = effects::Active::new(effect, amp, ticks.max(1)).with_flags(false, particles, particles);
-                let (damage, changed) = vitals.give_effect(instance);
+                // v1.0 R2: `addEffect` keeps an instantaneous effect too; it
+                // heals or hurts on each tick it lasts.
+                let (damage, changed) = if effect.is_instant() {
+                    (0.0, !vitals.is_dead() && vitals.effects.add_lasting(instance))
+                } else {
+                    vitals.give_effect(instance)
+                };
                 if !changed {
                     return Err(GIVE_FAILED.into());
                 }
@@ -921,14 +941,17 @@ impl Command {
                 Self::Teleport(PositionSpec::parse_centered(x, y, z)?, parse_turn(turn)?)
             }
             ["rotate", "@s" | "@p", turn @ ..] => Self::Rotate(parse_turn(turn)?.ok_or_else(bad)?),
-            ["spawnpoint"] | ["spawnpoint", "@s" | "@p"] => Self::SpawnPoint(PositionSpec([
-                Coordinate::Relative(0.0),
-                Coordinate::Relative(0.0),
-                Coordinate::Relative(0.0),
-            ])),
+            ["spawnpoint"] | ["spawnpoint", "@s" | "@p"] => Self::SpawnPoint(
+                PositionSpec([Coordinate::Relative(0.0), Coordinate::Relative(0.0), Coordinate::Relative(0.0)]),
+                None,
+            ),
             ["spawnpoint", x, y, z] | ["spawnpoint", "@s" | "@p", x, y, z] => {
-                Self::SpawnPoint(PositionSpec::parse(x, y, z)?)
+                Self::SpawnPoint(PositionSpec::parse(x, y, z)?, None)
             }
+            ["spawnpoint", "@s" | "@p", x, y, z, yaw, pitch] => Self::SpawnPoint(
+                PositionSpec::parse(x, y, z)?,
+                Some((Coordinate::parse(yaw)?, Coordinate::parse(pitch)?)),
+            ),
             ["setworldspawn"] | ["setworldspawn", "@s" | "@p"] => Self::SetWorldSpawn(PositionSpec([
                 Coordinate::Relative(0.0),
                 Coordinate::Relative(0.0),

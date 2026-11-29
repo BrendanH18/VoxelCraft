@@ -66,6 +66,8 @@ impl Game {
         props.insert("inventory".to_string(), inventory.serialize());
         props.insert("health".to_string(), self.session.vitals.health.to_string());
         props.insert("air".to_string(), format!("{:.2}", self.session.vitals.air));
+        // R9: Java's `PortalCooldown` (`Entity.saveWithoutId`), in ticks.
+        props.insert("portal_cooldown".to_string(), super::dimension::save_portal_cooldown(self.portal_cooldown));
         props.insert("xp".to_string(), self.session.vitals.xp.serialize());
         props.insert("effects".to_string(), self.session.vitals.effects.serialize());
         props.insert("time_since_rest".into(), self.session.vitals.time_since_rest.to_string());
@@ -103,6 +105,8 @@ impl Game {
         if let Some(b) = self.session.spawn_bed {
             props.insert("bed".to_string(), format!("{},{},{}", b.x, b.y, b.z));
         }
+        // v1.0 R2: the angle stored with the spawn (an additive key).
+        props.insert("spawn_angle".to_string(), self.session.spawn_angle_to_string());
         props.insert("ender_chest".to_string(), self.ender_for_save().serialize());
         if let Some(a) = self.session.spawn_anchor {
             props.insert("spawn_anchor".to_string(), format!("{},{},{}", a.x, a.y, a.z));

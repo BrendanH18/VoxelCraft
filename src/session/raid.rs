@@ -87,6 +87,19 @@ impl Stats {
     /// `Stats.RAID_WIN`: this player was a hero of a won raid.
     pub const RAID_WIN: &'static str = "raid_win";
 
+    /// v1.0 R2: `Stats.DAMAGE_TAKEN`: health lost to hits, in tenths.
+    pub const DAMAGE_TAKEN: &'static str = "damage_taken";
+    /// v1.0 R2: `Stats.DAMAGE_ABSORBED`: hits absorption took, in tenths.
+    pub const DAMAGE_ABSORBED: &'static str = "damage_absorbed";
+
+    /// `Player.awardStat(stat, amount)`.
+    pub fn add(&mut self, name: &str, amount: u32) {
+        if amount > 0 {
+            let n = self.0.entry(name.to_string()).or_default();
+            *n = n.saturating_add(amount);
+        }
+    }
+
     /// `Player.awardStat(stat)`: one more.
     pub fn award(&mut self, name: &str) {
         let n = self.0.entry(name.to_string()).or_default();

@@ -60,10 +60,13 @@ pub enum Kind {
     /// v1.0 gap Track 2h: `SuspendedTownParticle.ComposterFillProvider`
     /// (`composter`), from a composter being filled (level event 1500).
     Composter,
+    /// v1.0 second gap round R3: `AttackSweepParticle` (`sweep_attack`),
+    /// the arc a sword's sweep leaves in front of the attacker.
+    SweepAttack,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 32] = [
+    pub const ALL: [Kind; 33] = [
         Kind::Smoke,
         Kind::LargeSmoke,
         Kind::Rain,
@@ -96,6 +99,7 @@ impl Kind {
         Kind::WaterDrip,
         Kind::HappyVillager,
         Kind::Composter,
+        Kind::SweepAttack,
     ];
 
     pub fn sprite(self) -> u16 {
@@ -124,9 +128,10 @@ impl Kind {
             // The enchanting glyphs' flight, tinted sea-blue.
             Self::Nautilus => 6,
             // R14: an original animated soul wisp.
-            Self::Soul => 18,
+            Self::Soul => 19,
             Self::HappyVillager => 16,
             Self::Composter => 17,
+            Self::SweepAttack => 18,
         }
     }
 }
@@ -654,6 +659,22 @@ impl System {
                 p.size *= 0.75;
                 p.lifetime = 16;
                 p.color = if kind == Kind::Heart { [1.0, 0.1, 0.1, 1.0] } else { [1.0; 4] };
+            }
+            Kind::SweepAttack => {
+                // v1.0 second gap round R3: `AttackSweepParticle`: still, no
+                // physics, 4 ticks through its eight frames
+                // (`setSpriteFromAge`), a grey of 0.4 to 1, quad size 1 (the
+                // server sends it with no speed, so `1 - 0 * 0.5`), full
+                // bright (`getLightCoords` 15728880).
+                p.physics = false;
+                p.gravity = 0.0;
+                p.friction = 1.0;
+                p.velocity = DVec3::ZERO;
+                let c = rng.next_f32() * 0.6 + 0.4;
+                p.color = [c, c, c, 1.0];
+                p.size = 1.0;
+                p.lifetime = 4;
+                p.emissive = true;
             }
             Kind::HappyVillager | Kind::Composter => {
                 // v1.0 gap Track 2h: `SuspendedTownParticle`: the base

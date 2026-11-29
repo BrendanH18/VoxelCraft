@@ -74,14 +74,24 @@ impl ThrownPotion {
         if let Some(uid) = self.thrower {
             v["thrower"] = uid.into();
         }
+        // R9: Java's `PortalCooldown`, written only while it runs.
+        if self.portal_cooldown > 0 {
+            v["portal_cooldown"] = self.portal_cooldown.into();
+        }
         v
+    }
+
+    /// R9: Java's `yRot` (degrees), along its motion (see
+    /// [`super::thrown::Thrown::java_yaw`]).
+    pub(super) fn java_yaw(&self) -> f32 {
+        super::projectile::rotation_of(self.vel).0
     }
 
     pub(super) fn load(v: &serde_json::Value) -> Option<Self> {
         use super::saved_projectiles as s;
         let pos = s::read_v3(&v["pos"])?;
         Some(Self {
-            portal_cooldown: 0,
+            portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
             potion: Potion::from_id(v["potion"].as_str()?)?,
             lingering: v["lingering"].as_bool().unwrap_or(false),
             owner: v["owner"].as_u64().and_then(|u| u32::try_from(u).ok()).map(PlayerId),
@@ -170,6 +180,7 @@ impl ThrownPotion {
                     self.burning(),
                     self.owner.is_none(),
                     self.owner.map(super::trident::Owner::Player),
+                    false,
                 ));
                 // R14: `onHitBlock`'s `douseFire` for water, in front of the face hit.
                 if self.potion.is_water() {
