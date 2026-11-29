@@ -2502,6 +2502,20 @@ impl Game {
         let eye = eye + glam::DVec3::Y * self.session.player.camera_eye_offset(alpha as f32);
         let distance = self.mobs.entities.camera_distance(self.session.player.vehicle);
         let (camera, forward) = self.camera.view_at(&self.world, eye, self.session.player.forward(), distance);
+        // v1.0 second gap round R5: the off-hand's stack and draw.
+        let off_drawing = self.session.drawing_slot() == Some(voxelcraft::inventory::OFFHAND);
+        let drawn = if off_drawing {
+            self.session.inventory.offhand
+        } else {
+            self.session.inventory.get(self.body.actions.selected)
+        };
+        self.hand.set_off(
+            self.session.inventory.offhand,
+            off_drawing,
+            voxelcraft::session::ranged::crossbow_charge_ticks(
+                drawn.map_or(Default::default(), |s| s.active_enchants()),
+            ),
+        );
         self.hand.update(
             dt as f32,
             self.held_item(),

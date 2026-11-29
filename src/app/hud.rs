@@ -587,8 +587,17 @@ impl Game {
         hand.invisible = session.vitals.effects.has(effects::Effect::Invisibility);
         // v1.0 final track F1: the off-hand's stack, drawn on the left
         // (`ItemInHandRenderer.renderHandsWithItems`), raised.
-        hand.off = session.inventory.offhand.filter(|_| hand.off_map.is_none()).map(|off| {
+        // v1.0 second gap round R5: the off-hand's own swing, height and
+        // draw, and the stack it shows until it is lowered out of view.
+        let (shown, swing, equip, draw_ticks) =
+            hand.off.take().map_or((None, 0.0, 0.0, None), |o| (o.stack, o.swing, o.equip, o.draw_ticks));
+        let charge_ticks = hand.charge_ticks;
+        hand.off = shown.filter(|_| hand.off_map.is_none()).map(|off| {
             Box::new(crate::render::hand::Hand {
+                swing,
+                equip,
+                draw_ticks,
+                charge_ticks,
                 item: Some(off.item),
                 block: voxelcraft::world::copper_golem_statue::item_model(off),
                 sky_light: hand.sky_light,
@@ -851,6 +860,21 @@ pub(super) fn draw_model_sized(ui: &mut Ui, x: f32, y: f32, size: f32, stack: St
 
 /// A stack's bars and count over its model (`GuiGraphics.itemDecorations`).
 pub(super) fn draw_decorations(ui: &mut Ui, x: f32, y: f32, stack: Stack, counts: bool) {
+    draw_decorations_coloured(ui, x, y, stack, counts, WHITE);
+}
+
+/// `ChatFormatting.YELLOW`, for a drag's counts cut to a slot's limit.
+const YELLOW: crate::render::ui::Color = [1.0, 1.0, 0.33, 1.0];
+
+/// [`draw_decorations`] with the count in `colour`.
+fn draw_decorations_coloured(
+    ui: &mut Ui,
+    x: f32,
+    y: f32,
+    stack: Stack,
+    counts: bool,
+    colour: crate::render::ui::Color,
+) {
     if let Some(wear) = stack.wear() {
         // Minecraft's bar: green when new, through yellow to red.
         let w = (13.0 * wear).round().max(1.0);
@@ -874,7 +898,7 @@ pub(super) fn draw_decorations(ui: &mut Ui, x: f32, y: f32, stack: Stack, counts
             2
         };
         let n = std::str::from_utf8(&digits[start..]).expect("decimal digits");
-        ui.text(x + 17.0 - Ui::text_width(n), y + 9.0, n, WHITE);
+        ui.text(x + 17.0 - Ui::text_width(n), y + 9.0, n, colour);
     }
 }
 
@@ -1296,11 +1320,11 @@ impl Game {
             style::slot(ui, x, y);
             // v1.0 final track F1: a dragged slot shows what it will hold
             // over Java's white highlight (`renderSlot` while quick crafting).
-            let dragged = self.screen_mouse.preview.as_ref().and_then(|(p, _)| p.iter().find(|(s, _)| *s == r));
+            let dragged = self.screen_mouse.preview.as_ref().and_then(|(p, _)| p.iter().find(|(s, ..)| *s == r));
             if dragged.is_some() {
                 ui.rect(x + 1.0, y + 1.0, 16.0, 16.0, [1.0, 1.0, 1.0, 0.5]);
             }
-            let stack = dragged.map(|(_, s)| *s).or_else(|| self.slot_stack(r));
+            let stack = dragged.map(|(_, s, _)| *s).or_else(|| self.slot_stack(r));
             // Faint outline of what goes in an empty armor or lapis slot.
             let outline = match (r, stack) {
                 // v1.0 gap Track 3b: a mount's saddle and body slots
@@ -1329,6 +1353,13 @@ impl Game {
                     super::bundles::draw_open_bundle(ui, x, y, stack, chosen, dial);
                 } else if matches!(self.body.container, Container::Trading(_)) {
                     draw_stack(ui, x, y, stack, true, self.dial_of(&self.session.player));
+                } else if dragged.is_some_and(|(.., full)| *full) {
+                    // v1.0 second gap round R5: a share cut to the slot's
+                    // limit shows its count in yellow (`renderSlot`).
+                    draw_model(ui, x, y, stack, self.dial_of(&self.session.player));
+                    draw_decorations(ui, x, y, stack, false);
+                    let n = stack.count.to_string();
+                    ui.text(x + 17.0 - Ui::text_width(&n), y + 9.0, &n, YELLOW);
                 } else {
                     self.stack_ui(ui, x, y, stack);
                 }
@@ -1438,6 +1469,12 @@ impl Game {
         if let Some(stack) = cursor {
             let scale = ui.scale;
             self.stack_ui(ui, self.cursor_px.0 / scale - 9.0, self.cursor_px.1 / scale - 9.0, stack);
+        } else if let (Some(held), Some((_, 0))) = (self.session.inventory.cursor, &self.screen_mouse.preview) {
+            // v1.0 second gap round R5: a drag that uses the whole stack
+            // leaves the cursor's item with a yellow "0" (`render`).
+            let (x, y) = (self.cursor_px.0 / ui.scale - 9.0, self.cursor_px.1 / ui.scale - 9.0);
+            draw_model(ui, x, y, held, self.dial_of(&self.session.player));
+            ui.text(x + 17.0 - Ui::text_width("0"), y + 9.0, "0", YELLOW);
         }
     }
 

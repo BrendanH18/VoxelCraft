@@ -246,6 +246,7 @@ impl Seat {
             last_click: None,
             last_quick: None,
             drag: None,
+            throw_since: None,
         }
     }
 
