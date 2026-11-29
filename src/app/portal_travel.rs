@@ -275,11 +275,8 @@ impl Game {
         let size = (d.width, d.height);
         let java_yaw = crate::knockback::java_yaw_degrees(d.yaw);
         let (to, route) = match (d.kind, self.dimension) {
-            // As for the host, a Nether portal in the End leads nowhere here.
-            (PortalKind::Nether, Dimension::End) => {
-                self.mobs.entities.arrive(&d.batch, d.pos, None, 0.0, false);
-                return;
-            }
+            // R9: from the End too, a Nether portal leads to the Nether
+            // (`NetherPortalBlock.getPortalDestination`).
             (PortalKind::Nether, from) => {
                 let to = from.other();
                 (to, Route::Nether(self.nether_trip(to, d.entry, d.pos, d.vel, size)))

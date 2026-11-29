@@ -811,11 +811,15 @@ impl Entities {
         }
     }
 
-    /// Spawns the shulkers of End city `Sentry` markers near players, once
-    /// each (like the other structures' residents), when their cells are
-    /// loaded. Java spawns them while the chunk generates; VoxelCraft's
-    /// structures populate when a player first comes near.
+    /// Spawns the shulkers of End city `Sentry` markers, once each, as soon
+    /// as their cells are loaded. Java spawns them while the chunk generates
+    /// (`EndCityPieces.handleDataMarker`), so they stand on a city from the
+    /// moment its chunks exist; R9: here they come with the chunk's loading,
+    /// at any distance the world loads (the render distance's 32 chunks at
+    /// most), rather than when a player first comes within 96 blocks.
     pub(super) fn populate_end_cities<W: MobWorld + ?Sized>(&mut self, dt: f32, w: &W, ctx: &Ctx) {
+        /// Beyond the farthest loaded chunk (32 Java chunks of 16 blocks).
+        const LOADED_REACH: i32 = 32 * 16 + 32;
         if ctx.dimension != crate::world::terrain::Dimension::End {
             return;
         }
@@ -826,7 +830,7 @@ impl Entities {
         self.end_city_timer = 1.0;
         let mut spawn = Vec::new();
         for t in &ctx.players {
-            for p in w.end_city_sentries(t.pos.floor().as_ivec3(), 96) {
+            for p in w.end_city_sentries(t.pos.floor().as_ivec3(), LOADED_REACH) {
                 if !w.loaded(p) || self.structures_populated.contains(&p) {
                     continue;
                 }
@@ -846,7 +850,7 @@ impl Entities {
         // (v0.16 Track B's item), hung once.
         let mut frames = Vec::new();
         for t in &ctx.players {
-            for (cell, facing) in w.end_city_elytra_frames(t.pos.floor().as_ivec3(), 96) {
+            for (cell, facing) in w.end_city_elytra_frames(t.pos.floor().as_ivec3(), LOADED_REACH) {
                 if w.loaded(cell) && !self.structures_populated.contains(&cell) && !frames.contains(&(cell, facing)) {
                     frames.push((cell, facing));
                 }

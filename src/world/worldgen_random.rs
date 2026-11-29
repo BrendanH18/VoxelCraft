@@ -14,6 +14,8 @@ use super::loot::Xoroshiro;
 pub const RAW_GENERATION: i32 = 0;
 /// `GenerationStep.Decoration.SURFACE_STRUCTURES.ordinal()`.
 pub const SURFACE_STRUCTURES: i32 = 4;
+/// `GenerationStep.Decoration.UNDERGROUND_DECORATION.ordinal()` (R9).
+pub const UNDERGROUND_DECORATION: i32 = 7;
 /// `GenerationStep.Decoration.VEGETAL_DECORATION.ordinal()`.
 pub const VEGETAL_DECORATION: i32 = 9;
 

@@ -125,3 +125,27 @@ fn generation_5_end_has_reachable_cities_with_loot_and_shulkers() {
     // Generation 4 has none.
     assert!(EndGen::new(42).nearest_city(IVec2::new(1500, 0), 3000).is_none());
 }
+
+/// R9: Java 26.3's `end_city/third_floor_2` holds an Ender chest at
+/// (7, 5, 2) beside the loot chest under its `Chest` marker (6, 6, 2), and
+/// sentries at (2, 5, 2) and (11, 5, 2) (read from the jar's template); the
+/// original template has each at Java's cell.
+#[test]
+fn the_third_floor_holds_an_ender_chest_beside_its_loot_chest() {
+    use templates::Cell;
+    let t = template(template_index("third_floor_2").unwrap());
+    assert!(matches!(t.cell(IVec3::new(7, 5, 2)), Some(Cell::EnderChest(_))));
+    assert!(matches!(t.cell(IVec3::new(6, 5, 2)), Some(Cell::Chest(_))));
+    let mut markers: Vec<(Marker, IVec3)> = t.markers().to_vec();
+    markers.sort_by_key(|m| (m.1.x, m.1.y, m.1.z));
+    assert_eq!(
+        markers,
+        [
+            (Marker::Sentry, IVec3::new(2, 5, 2)),
+            (Marker::Chest, IVec3::new(6, 6, 2)),
+            (Marker::Sentry, IVec3::new(11, 5, 2)),
+        ]
+    );
+    let ender = Cell::EnderChest(crate::world::block::Facing::South).resolve(crate::world::mansion::Rotation::None);
+    assert_eq!(ender.base(), crate::world::utilities::ENDER_CHEST.base());
+}
