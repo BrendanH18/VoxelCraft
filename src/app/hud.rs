@@ -1944,7 +1944,7 @@ fn debug_right_row(left_ends: &[f32], mut row: usize, x: f32) -> usize {
 /// v1.0 R2: one `Hud.HeartType` sprite (`getSprite(isHardcore, isHalf,
 /// isBlink)`) in the game's own heart art, which has no separate textures
 /// for most of Java's 48 sprites: poisoned and withered hearts recolour the
-/// frozen heart (withered with a grey highlight), a blinking sprite is the
+/// frozen heart (each with its own highlight), a blinking sprite is the
 /// heart washed white, and a hardcore heart carries a second highlight on
 /// its right lobe.
 fn heart_sprite(ui: &mut Ui, x: f32, y: f32, size: f32, s: super::hearts::Sprite, hardcore: bool) {
