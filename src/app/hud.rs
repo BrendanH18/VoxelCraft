@@ -1958,17 +1958,17 @@ fn heart_sprite(ui: &mut Ui, x: f32, y: f32, size: f32, s: super::hearts::Sprite
         H::Absorbing => {
             (if s.half { tex::HEART_ABSORBING_HALF } else { tex::HEART_ABSORBING_FULL }, [1.0; 3], [1.0, 0.96, 0.67])
         }
-        // Frozen's blue (93, 190, 233) to a sickly yellow-green.
-        H::Poisoned => (frozen, [1.59, 0.84, 0.13], [1.0, 0.83, 0.13]),
-        // To a dark grey (42, 42, 42).
-        H::Withered => (frozen, [0.45, 0.22, 0.18], [0.42, 0.42, 0.42]),
+        // Frozen's blue (93, 190, 233) to a sickly green (120, 150, 30).
+        H::Poisoned => (frozen, [1.29, 0.79, 0.13], [0.85, 0.95, 0.35]),
+        // To a dark grey (75, 75, 75), with a light grey highlight.
+        H::Withered => (frozen, [0.81, 0.39, 0.32], [0.67, 0.67, 0.67]),
     };
     let [r, g, b] = tint;
     ui.icon(x, y, size, layer, [r, g, b, 1.0]);
     // The texture's highlight sits at x 0..6, y 3..6 of 16; a half heart's
     // fill is its left half.
     let [hr, hg, hb] = highlight;
-    if s.kind == H::Withered {
+    if matches!(s.kind, H::Withered | H::Poisoned) {
         ui.icon_shape(x, y, size, layer, [0.0, 3.0 / 16.0, 6.0 / 16.0, 6.0 / 16.0], [hr, hg, hb, 1.0]);
     }
     if hardcore && s.kind != H::Container && !s.half {
