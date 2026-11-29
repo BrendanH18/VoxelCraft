@@ -1069,9 +1069,7 @@ mod tests {
             // before `decorated_pot_simple`, so four bricks make the pot with
             // four brick sides.
             let want = if recipe.result.item == Item::from(crate::world::utilities::DECORATED_POT) {
-                Some(crate::world::utilities::pots::pot_item(
-                    crate::inventory::components::PotDecorations::all_brick(),
-                ))
+                Some(crate::world::utilities::pots::pot_item(crate::inventory::components::PotDecorations::all_brick()))
             } else {
                 Some(recipe.result)
             };
