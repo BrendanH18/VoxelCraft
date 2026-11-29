@@ -992,6 +992,13 @@ impl Entities {
                         continue;
                     }
                     self.structures_populated.insert(p);
+                    // R9: residents listed on one block (a generation 7
+                    // mansion's group of allays) all spawn there at once.
+                    let group = b.residents.iter().filter(|r| r.1 == p && r.0 == kind).count();
+                    for _ in 1..group {
+                        self.spawn(kind, p.as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
+                        self.mobs.last_mut().unwrap().persistent = kind != MobKind::Pillager;
+                    }
                     self.spawn(kind, p.as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
                     let m = self.mobs.last_mut().unwrap();
                     m.persistent = kind != MobKind::Pillager;

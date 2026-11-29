@@ -213,6 +213,33 @@ impl TrailRuins {
         cache.entry(region).or_insert(found).clone()
     }
 
+    /// R9: the ruins whose pieces Java's `bury` adaptation may reach from the
+    /// chunk column at `base`: their pieces' reach plus the bury's six blocks
+    /// and the density column ring (generation 7; `trail_ruins` has
+    /// `terrain_adaptation: bury`).
+    pub(in crate::world) fn terrain_pieces(&self, g: &Generator, base: IVec3, mut f: impl FnMut(&[Placed])) {
+        if g.generation < Generation::V7 || g.dimension != Dimension::Overworld {
+            return;
+        }
+        let reach = REACH + 13;
+        let lo = IVec2::new(base.x, base.z);
+        let hi = lo + IVec2::splat(CHUNK_SIZE_I - 1);
+        let rlo = (lo - IVec2::splat(reach)).div_euclid(IVec2::splat(16 * SPACING));
+        let rhi = (hi + IVec2::splat(reach)).div_euclid(IVec2::splat(16 * SPACING));
+        for z in rlo.y..=rhi.y {
+            for x in rlo.x..=rhi.x {
+                let region = IVec2::new(x, z);
+                let c = self.start_chunk(region) * 16;
+                if c.x + reach < lo.x || c.x - reach > hi.x || c.y + reach < lo.y || c.y - reach > hi.y {
+                    continue;
+                }
+                if let Some(r) = self.get(g, region) {
+                    f(&r.pieces);
+                }
+            }
+        }
+    }
+
     pub fn paint(&self, g: &Generator, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3) {
         if g.generation < Generation::V3 {
             return;

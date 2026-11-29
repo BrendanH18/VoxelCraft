@@ -314,6 +314,9 @@ pub enum Sprite {
     Crossbow {
         loaded: bool,
     },
+    /// v1.0 second gap round R3: a crossbow loaded with a firework rocket
+    /// (Java's `item/crossbow_firework`).
+    CrossbowFirework,
     /// A plump square cushion of this colour.
     Cushion([u8; 3]),
     /// The v0.12 decorations: item frame, glow item frame, painting, armor stand.
@@ -2459,6 +2462,28 @@ pub fn open_bundle_sprite(index: u16) -> Option<Sprite> {
 /// sprites (`content::block_item_sprites`), after the open bundles.
 pub fn block_item_icon_base() -> u16 {
     open_bundle_icon_base() + OPEN_BUNDLE_ICONS as u16
+}
+
+/// v1.0 second gap round R3: the icon of a crossbow loaded with a firework
+/// rocket, after the block items drawn as sprites.
+pub fn crossbow_firework_icon() -> u16 {
+    block_item_icon_base() + crate::content::block_item_sprites::ICONS as u16
+}
+
+/// v1.0 second gap round R3: icons after the block items drawn as sprites
+/// (the rocket-loaded crossbow).
+pub const LATE_STACK_ICONS: u32 = 1;
+
+/// v1.0 second gap round R3: the flat layer `stack` shows: its item's
+/// [`Item::flat_layer`], except where Java's item model selects on the
+/// stack. A loaded crossbow follows `items/crossbow.json`'s `charge_type`:
+/// an arrow shows `crossbow_arrow` (the charged crossbow's own icon), a
+/// rocket `crossbow_firework`.
+pub fn stack_flat_layer(stack: &crate::inventory::Stack) -> Option<u16> {
+    if stack.item == Item::CHARGED_CROSSBOW && stack.entity_data == crate::session::ranged::FIREWORK_BOLT {
+        return Some(tex::item_layer(crossbow_firework_icon()));
+    }
+    stack.item.flat_layer()
 }
 
 impl Item {

@@ -7,6 +7,7 @@ pub mod atmosphere;
 pub mod camera;
 pub mod capture;
 pub mod color;
+pub mod combat_cues;
 pub mod content;
 pub mod control;
 pub mod crafting;

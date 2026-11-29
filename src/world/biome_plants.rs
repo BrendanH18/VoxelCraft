@@ -232,7 +232,8 @@ impl World {
                 true
             }
             BoneMeal::Drop(item) => {
-                self.drops.push((p, Stack::new(item, 1)));
+                // `FlowerBedBlock.performBonemeal`'s `popResource` (v1.0 R2).
+                self.pop_resource(p, Stack::new(item, 1));
                 true
             }
             BoneMeal::Tall => {

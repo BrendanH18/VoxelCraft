@@ -12,7 +12,7 @@ use crate::world::{
     block::{Block, tex},
 };
 
-const SPRITES: usize = 18;
+const SPRITES: usize = 19;
 const FRAMES: usize = 8;
 
 #[repr(C)]
@@ -267,6 +267,17 @@ fn sprites() -> Vec<u8> {
                         // glint, and a composter's crumb of compost.
                         16 => (dx.abs() < 1.0 && dy.abs() < 5.0) || (dy.abs() < 1.0 && dx.abs() < 5.0) || r < 2.0,
                         17 => r < 2.6 && noise > 1.0,
+                        // v1.0 second gap round R3: the sweep's crescent, an
+                        // arc over the upper half that a blade draws left to
+                        // right through the frames, thinning as it goes.
+                        18 => {
+                            let along = (dy.atan2(dx) + std::f32::consts::PI) / std::f32::consts::PI;
+                            let head = 0.35 + frame as f32 * 0.12;
+                            let tail = frame as f32 * 0.11;
+                            dy < 1.0
+                                && (5.0..7.6 - frame as f32 * 0.2).contains(&r)
+                                && (tail..=head.min(1.0)).contains(&along)
+                        }
                         _ => dx.abs() < 2.5 && dy.abs() < 4.0,
                     };
                     if !on {
@@ -292,4 +303,50 @@ fn sprites() -> Vec<u8> {
         }
     }
     data
+}
+
+#[cfg(test)]
+mod r3_capture {
+    /// v1.0 second gap round R3: `cargo test --profile ci --bin voxelcraft
+    /// r3_capture_sheet -- --ignored` writes target/r3-captures/crossbows_and_sweep.png:
+    /// the unloaded, arrow-loaded and rocket-loaded crossbow icons, then the
+    /// eight frames of the `sweep_attack` particle sprite, each magnified
+    /// eight times on a checkerboard.
+    #[test]
+    #[ignore]
+    fn r3_capture_sheet() {
+        use crate::item::Sprite;
+        const K: usize = 8;
+        let cells = 3 + super::FRAMES;
+        let (w, h) = (cells * 17 * K, 17 * K);
+        let mut img = vec![60u8; w * h * 4];
+        let sprites = super::sprites();
+        for cell in 0..cells {
+            let ox = cell * 17 * K;
+            for y in 0..16 * K {
+                for x in 0..16 * K {
+                    let p = match cell {
+                        0 => crate::render::item_sprites::pixel(Sprite::Crossbow { loaded: false }, x / K, y / K),
+                        1 => crate::render::item_sprites::pixel(Sprite::Crossbow { loaded: true }, x / K, y / K),
+                        2 => crate::render::item_sprites::pixel(Sprite::CrossbowFirework, x / K, y / K),
+                        f => {
+                            let i = (((18 * super::FRAMES + f - 3) * 16 + y / K) * 16 + x / K) * 4;
+                            [sprites[i], sprites[i + 1], sprites[i + 2], sprites[i + 3]]
+                        }
+                    };
+                    let o = (y * w + ox + x) * 4;
+                    let bg = if (x / K + y / K).is_multiple_of(2) { 90 } else { 110 };
+                    for c in 0..3 {
+                        img[o + c] = ((p[c] as u32 * p[3] as u32 + bg * (255 - p[3] as u32)) / 255) as u8;
+                    }
+                    img[o + 3] = 255;
+                }
+            }
+        }
+        std::fs::create_dir_all("target/r3-captures").unwrap();
+        let file = std::fs::File::create("target/r3-captures/crossbows_and_sweep.png").unwrap();
+        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w as u32, h as u32);
+        enc.set_color(png::ColorType::Rgba);
+        enc.write_header().unwrap().write_image_data(&img).unwrap();
+    }
 }

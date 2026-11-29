@@ -90,6 +90,32 @@ impl Entities {
                     self.spawn_zombie_nautilus_jockey(last, biome == Biome::WarmOcean);
                 }
             }
+            // v1.0 R2: `Spider.finalizeSpawn` (not the cave spider's): on
+            // Hard, with chance 0.1 times the local difficulty's special
+            // multiplier, it keeps an infinite effect
+            // (`SpiderEffectsGroupData.setRandomEffect`: nextInt(5) 0-1
+            // Speed, 2 Strength, 3 Regeneration, 4 Invisibility). Its one
+            // in a hundred skeleton jockey isn't made: spiders aren't mob
+            // mounts here.
+            MobKind::Spider => {
+                let special = crate::simulation::difficulty::special_multiplier(self.difficulty.effective(
+                    self.clock_time,
+                    0,
+                    self.moon_brightness,
+                ));
+                if self.difficulty == crate::simulation::difficulty::Difficulty::Hard
+                    && self.rng.next_f32() < 0.1 * special
+                {
+                    use crate::simulation::effects::{Effect, INFINITE};
+                    let effect = match self.rng.next_int(5) {
+                        0 | 1 => Effect::Speed,
+                        2 => Effect::Strength,
+                        3 => Effect::Regeneration,
+                        _ => Effect::Invisibility,
+                    };
+                    self.mobs[last].effects.add(effect, 0, INFINITE);
+                }
+            }
             _ => {}
         }
     }

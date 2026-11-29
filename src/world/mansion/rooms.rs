@@ -278,6 +278,41 @@ pub const FIXED: [FixedFacts; 5] = [
     },
 ];
 
+/// R9: the room whose cobblestone Java lays as infested cobblestone: the
+/// trap room `1x2_s2`.
+pub const INFESTED_ROOM: &str = "1x2_s2";
+
+/// R9: the 24 cells of Java 26.3's `woodland_mansion/1x2_s2` template that
+/// hold `infested_cobblestone` (read from the jar's template, which has no
+/// plain cobblestone). Generation 7 lays them over the original room
+/// (FE-02), so the room hides Java's count of silverfish in Java's places.
+pub const INFESTED: &[[i32; 3]] = &[
+    [0, 1, 0],
+    [0, 1, 1],
+    [0, 1, 2],
+    [0, 1, 13],
+    [0, 1, 14],
+    [1, 1, 0],
+    [2, 1, 0],
+    [2, 1, 10],
+    [2, 1, 11],
+    [2, 2, 10],
+    [3, 1, 0],
+    [3, 1, 10],
+    [3, 1, 11],
+    [3, 2, 10],
+    [4, 1, 0],
+    [4, 1, 10],
+    [4, 1, 11],
+    [4, 2, 10],
+    [5, 1, 0],
+    [6, 1, 0],
+    [6, 1, 1],
+    [6, 1, 2],
+    [6, 1, 13],
+    [6, 1, 14],
+];
+
 /// The chest [`FIXED`]`[i]` holds.
 pub fn fixed_chest(i: u8) -> crate::world::chest::Chest {
     let mut chest = crate::world::chest::Chest::default();

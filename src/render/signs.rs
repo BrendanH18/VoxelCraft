@@ -439,7 +439,7 @@ pub fn shelf_items(world: &World, camera: DVec3, out: &mut Vec<BlockModel>) {
             let mesh = item_models::has_mesh(stack.item).then_some((*stack, item_models::Context::OnShelf));
             let block = if mesh.is_some() { None } else { crate::item::model_block(stack) };
             let icon = match (mesh, block) {
-                (None, None) => stack.item.flat_layer(),
+                (None, None) => crate::item::stack_flat_layer(stack),
                 _ => None,
             };
             let local = item_models::Context::OnShelf.matrix(&item_display::drawn(stack));

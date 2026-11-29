@@ -42,11 +42,16 @@ pub struct XpOrb {
     /// Java's `ExperienceOrb.health`: explosions take it, and at 0 the orb is gone.
     pub health: i32,
     /// v1.0 final Track F2: ticks until it can use a portal again
-    /// (`Entity.portalCooldown`; not saved).
+    /// (`Entity.portalCooldown`; saved since R9).
     pub portal_cooldown: u16,
     /// v1.0 final F9: `Entity.fallDistance` (not saved), for powder snow's
     /// collision shape: falling adds up, landing resets it.
     pub fall_distance: f64,
+    /// R9: Java's `yRot`, random from the constructor
+    /// (`setYRot(random.nextDouble() * 360)`), which a trip through an End
+    /// portal or a turned Nether portal turns the motion by. VoxelCraft
+    /// radians.
+    pub yaw: f32,
 }
 
 /// Health of a fresh orb (`ExperienceOrb.health`).
@@ -68,6 +73,7 @@ impl XpOrb {
             phase,
             health: HEALTH,
             fall_distance: 0.0,
+            yaw: super::item::random_yaw(phase),
         }
     }
 
@@ -157,17 +163,21 @@ impl XpOrb {
     }
 
     /// `x,y,z,age,value,count` for the level file, then `,health` once hurt.
+    /// R9: then `,health,yaw` (Java's `Rotation`, degrees), then
+    /// `,pc=<ticks>` while its portal cooldown runs.
     pub fn serialize(&self) -> String {
         let p = self.pos;
-        let health = if self.health == HEALTH { String::new() } else { format!(",{}", self.health) };
-        format!("{:.3},{:.3},{:.3},{:.1},{},{}{health}", p.x, p.y, p.z, self.age, self.value, self.count)
+        let tail = format!(",{},{:.2}", self.health, crate::knockback::java_yaw_degrees(self.yaw));
+        let cooldown = super::portal_travel::cooldown_field(self.portal_cooldown);
+        format!("{:.3},{:.3},{:.3},{:.1},{},{}{tail}{cooldown}", p.x, p.y, p.z, self.age, self.value, self.count)
     }
 
     /// Restores a stationary orb, rejecting nonfinite positions and empty values or counts.
     pub fn deserialize(text: &str, rng: &mut Rng) -> Option<Self> {
-        let f: Vec<&str> = text.split(',').collect();
+        let mut f: Vec<&str> = text.split(',').collect();
+        let cooldown = super::portal_travel::take_cooldown_field(&mut f).unwrap_or(0);
         let (&[x, y, z, age, value, count], health) = (&f[..f.len().min(6)], f.get(6)) else { return None };
-        if f.len() > 7 {
+        if f.len() > 8 {
             return None;
         }
         let num = |s: &str| s.parse::<f64>().ok().filter(|v| v.is_finite());
@@ -177,6 +187,12 @@ impl XpOrb {
         orb.count = count.parse().ok().filter(|&c| c > 0)?;
         if let Some(health) = health {
             orb.health = health.parse().ok().filter(|h| (1..=HEALTH).contains(h))?;
+        }
+        orb.portal_cooldown = cooldown;
+        // Older records have no yaw: the fresh random one stands.
+        if let Some(yaw) = f.get(7) {
+            let degrees: f32 = yaw.parse().ok().filter(|y: &f32| y.is_finite())?;
+            orb.yaw = super::portal_travel::yaw_of_java(degrees);
         }
         Some(orb)
     }
