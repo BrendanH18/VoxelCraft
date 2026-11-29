@@ -295,6 +295,9 @@ struct Game {
     place: Vec<(glam::IVec3, Block)>,
     /// `--sign` front texts, written after `--place`.
     signs: Vec<(glam::IVec3, [String; 4])>,
+    /// v1.0 second gap round R5: `--pot` sides and `--draw` (captures).
+    pots: Vec<(glam::IVec3, [Option<Item>; 4])>,
+    draw: bool,
     carts: Vec<(crate::entity::minecart::CartKind, glam::IVec3, bool)>,
     /// v0.17 Track D1: ticks counted for the minecart sound stretches.
     cart_sound_tick: u32,
@@ -2017,6 +2020,16 @@ impl Game {
             }
         }
         self.world.tick_redstone();
+        // v1.0 second gap round R5: `--pot`'s sides, on the pot placed there.
+        for (pos, sides) in std::mem::take(&mut self.pots) {
+            let d = voxelcraft::inventory::components::PotDecorations {
+                sides: sides.map(|s| s.map(|i| crate::inventory::Stack::new(i, 1))),
+            };
+            self.world.restore_pot_item(pos, &voxelcraft::world::utilities::pots::pot_item(d));
+        }
+        if std::mem::take(&mut self.draw) {
+            self.with_hands(|h| h.use_button(true));
+        }
         for (pos, lines) in std::mem::take(&mut self.signs) {
             if let Err(e) = self.world.set_sign_text(pos, true, lines) {
                 log::warn!("--sign {pos}: {e}");
