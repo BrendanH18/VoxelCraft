@@ -164,7 +164,10 @@ impl Mob {
         // `setSpeed(getRiddenSpeed)`: a camel runs 0.1 faster while its
         // rider sprints and the dash is ready.
         let bonus = if camel && s.rider_sprinting() && s.dash_cooldown == 0 { camel::RUNNING_SPEED_BONUS } else { 0.0 };
-        let speed = f64::from(s.speed as f32 + bonus);
+        // R11: `getAttributeValue(MOVEMENT_SPEED)` carries the mount's own
+        // Speed and Slowness (`ADD_MULTIPLIED_TOTAL` modifiers).
+        let attribute = (s.speed * self.effects.speed_factor()) as f32;
+        let speed = f64::from(attribute + bonus);
         self.move_ctl.cur = speed;
         let from_y = self.pos.y;
         // `Camel.travel`: held in place on the ground while it refuses to move.

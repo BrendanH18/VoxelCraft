@@ -786,9 +786,11 @@ impl Entities {
         self.armadillo_hurt(i, Foe::Mob(attacker));
         self.endermite_hurt(i, Foe::Mob(attacker));
         self.illager_hurt(i, Foe::Mob(attacker));
-        if let Some(owner) = self.mobs[i].animal.as_ref().and_then(|a| a.owner) {
-            self.animals_defend_owner(attacker, owner);
-        }
+        // R11: a wolf's own `lastHurtByMob`, for its `HurtByTargetGoal`
+        // (`mob::wolf`); Java's other wolves answer only their owner's hurt.
+        self.player_hurts = self.player_hurts.wrapping_add(1);
+        let stamp = self.player_hurts;
+        self.mobs[i].wolf_hurt_by(super::mob::goals::Foe::Mob(attacker), stamp);
     }
 
     /// A player opened a container or broke a block piglins guard at `at`:
@@ -1784,6 +1786,10 @@ pub(crate) fn save_mob(m: &Mob) -> Value {
             "player": if timer { m.angry_player.map(|p| p.0) } else { None },
             "all_players": m.neutral_universal,
         });
+        // R11: a wolf's `angry_at` may be a mob (its uid), written only then.
+        if let Some(uid) = m.wolf_angry_mob() {
+            v["neutral_anger"]["mob"] = json!(uid);
+        }
     }
     if let Some(p) = &m.phantom {
         v["phantom"] = p.save();
@@ -1938,6 +1944,16 @@ pub(crate) fn load_mob(v: &Value) -> Option<Mob> {
         if matches!(kind, MobKind::Wolf | MobKind::Enderman | MobKind::ZombifiedPiglin) {
             m.provoked = anger["left"].as_f64().filter(|t| t.is_finite()).unwrap_or(0.0).clamp(0.0, 60.0) as f32;
             m.angry_player = anger["player"].as_u64().and_then(|p| u32::try_from(p).ok()).map(PlayerId);
+        }
+        // R11: `readPersistentAngerSaveData` also makes the anger target the
+        // wolf's target.
+        if kind == MobKind::Wolf {
+            let mob = anger["mob"].as_u64().and_then(|u| u32::try_from(u).ok());
+            m.set_wolf_angry_mob(mob);
+            let target = m.angry_player.map(super::mob::goals::Foe::Player).or(mob.map(super::mob::goals::Foe::Mob));
+            if target.is_some() {
+                m.set_wolf_target(target);
+            }
         }
         m.neutral_universal = anger["all_players"] == true;
     }

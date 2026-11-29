@@ -41,6 +41,7 @@ pub(crate) mod spear;
 mod sulfur_cube;
 pub(crate) mod swim;
 pub(crate) mod turtle;
+pub(crate) mod wolf;
 #[cfg(test)]
 pub(crate) use nether_ai::STABLE_LAVA_HEIGHT;
 
@@ -1320,6 +1321,9 @@ pub struct Mob {
     pub(super) fall_distance: f64,
     pub(super) pending_fall: f32,
     pub(super) pending_fall_cause: Cause,
+    /// R11: the farmland cell this tick's landing came down on, and the
+    /// fall (`FarmlandBlock.fallOn`); emitted as [`EntityEvent::MobTrample`].
+    pub(super) trample: Option<(glam::IVec3, f64)>,
     pub phantom: Option<Box<super::phantom::State>>,
     pub freezing: Option<super::hostiles::Freezing>,
     pub mooshroom: Option<Box<super::mooshroom::State>>,
@@ -1658,6 +1662,7 @@ impl Mob {
             fall_distance: 0.0,
             pending_fall: 0.0,
             pending_fall_cause: Cause::FALL,
+            trample: None,
             phantom: (kind == MobKind::Phantom).then(|| Box::new(super::phantom::State::new(pos))),
             mooshroom: (kind == MobKind::Mooshroom).then(Box::default),
             bat: (kind == MobKind::Bat).then(Box::default),
@@ -2844,6 +2849,17 @@ impl Mob {
             self.damage_from(wolf_fall, cause, rng);
         }
         self.take_fall(rng);
+        // R11: `FarmlandBlock.fallOn` for a landing mob (the world applies
+        // the 0.512 cubic-block size, the chance and `mobGriefing`).
+        if let Some((cell, fall)) = self.trample.take() {
+            let s = self.shape();
+            events.push(EntityEvent::MobTrample {
+                cell,
+                fall,
+                width: (s.half_width * 2.0) as f32,
+                height: s.height as f32,
+            });
+        }
         if let Some(s) = &mut self.mount {
             let damage = std::mem::take(&mut s.rider_fall);
             if damage > 0.
@@ -4406,6 +4422,10 @@ impl Mob {
                 s.fall_distance = 0.;
             }
             if hit.on_ground {
+                let fallen = s.fall_distance;
+                self.trample = (fallen > 0.0 && below.is_some_and(Block::is_farmland))
+                    .then(|| (super::item::below_pos(self.pos), fallen));
+                let Some(s) = &mut self.mount else { unreachable!() };
                 // v1.0 Track 7: `LivingEntity.calculateFallDamage` floors;
                 // a horse's safe fall is 6 and its multiplier 0.5.
                 let damage = if super::mounts::equine(self.kind) {

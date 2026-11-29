@@ -500,6 +500,16 @@ pub enum EntityEvent {
         player_kill: bool,
         looting: u8,
     },
+    /// R11: a mob landed on the farmland at `cell` after falling `fall`
+    /// blocks (`FarmlandBlock.fallOn`): with chance `fall - 0.5`, a mob
+    /// bigger than 0.512 cubic blocks tramples it under `mobGriefing`
+    /// ([`crate::world::World::trample_farmland`]).
+    MobTrample {
+        cell: IVec3,
+        fall: f64,
+        width: f32,
+        height: f32,
+    },
     /// The Ender Dragon flew through this block: remove it, without drops.
     BreakBlock {
         cell: IVec3,
@@ -1449,6 +1459,9 @@ pub struct Entities {
     /// hurt's number and its age in ticks, for the foxes'
     /// `DefendTrustedTargetGoal`.
     pub(crate) player_hurt_by: rustc_hash::FxHashMap<PlayerId, (fox::Attacker, u32, u32)>,
+    /// R11: each player's `lastHurtMob` (a mob uid) and its timestamp (the
+    /// hurt counter), which their wolves' `OwnerHurtTargetGoal` takes.
+    pub(crate) player_hurt_mob: rustc_hash::FxHashMap<PlayerId, (u32, u32)>,
     pub(crate) player_hurts: u32,
     /// v0.15 Track D: the `max_entity_cramming` gamerule, which caps
     /// Oozing's slimes.
@@ -1602,6 +1615,7 @@ impl Entities {
             world_spawn: None,
             villager_griefing: true,
             player_hurt_by: rustc_hash::FxHashMap::default(),
+            player_hurt_mob: rustc_hash::FxHashMap::default(),
             player_hurts: 0,
             max_entity_cramming: 24,
             effect_deaths: Vec::new(),
@@ -3366,8 +3380,8 @@ impl Entities {
         let m = &mut self.mobs[index];
         let retaliates = match m.kind {
             // Under `universal_anger` these two take the hit through `neutral`.
-            MobKind::Wolf if self.neutral_universal_anger => false,
-            MobKind::Wolf => m.animal.as_ref().is_some_and(|a| a.owner != Some(owner)),
+            // R11: a wolf answers through its `HurtByTargetGoal` (`mob::wolf`).
+            MobKind::Wolf => false,
             MobKind::IronGolem => !m.built && !self.neutral_universal_anger,
             MobKind::Llama => true,
             _ => false,

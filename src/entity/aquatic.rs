@@ -800,12 +800,16 @@ impl Entities {
             if let Some(uid) = a.mob_target {
                 a.prey = self.nether_view.iter().find(|v| v.uid == uid).map(|v| (v.uid, v.pos));
             }
+            // R11: a guardian's `NearestAttackableTargetGoal` searches at its
+            // roll on any full update, so its candidates are sensed every
+            // tick rather than twice a second.
+            let guardian = matches!(m.kind, MobKind::Guardian | MobKind::ElderGuardian);
             a.sense_timer -= dt;
-            if a.sense_timer > 0.0 {
+            if a.sense_timer > 0.0 && !guardian {
                 continue;
             }
             a.sense_timer = 0.5;
-            if matches!(m.kind, MobKind::Guardian | MobKind::ElderGuardian) {
+            if guardian {
                 // v1.0 gap Track 3: `GuardianAttackSelector`'s squid, glow
                 // squid and axolotls; the nearest within the follow range
                 // (`upkeep` checks distance, home and sight).
