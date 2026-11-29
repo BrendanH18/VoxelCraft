@@ -82,6 +82,10 @@ pub(crate) enum Goal {
     GoHome,
     Travel,
     Stroll,
+    /// v1.0 second gap round R12: `FleeSunGoal` (`AbstractSkeleton`, 3): a
+    /// burning skeleton without a target, by day under open sky and with
+    /// nothing on its head, walks to a spot under cover.
+    FleeSun,
 }
 
 /// One `goalSelector.addGoal(priority, goal)`; `speed` is the goal's speed
@@ -240,7 +244,10 @@ const PANDA: &[Entry] = &[
 ];
 const POLAR_BEAR: &[Entry] = &[e(1, G::Panic, 2.0), e(4, G::FollowParent, 1.25), e(5, G::Stroll, 1.0)];
 const TADPOLE: &[Entry] = &[e(0, G::Panic, 2.0), e(1, G::Tempt, 1.25), e(2, G::Stroll, 0.5)];
-const SKELETON: &[Entry] = &[avoid(3, Avoided::Wolf, 6.0, 1.0, 1.2)];
+// `AbstractSkeleton.registerGoals`: `FleeSunGoal` and the wolves'
+// `AvoidEntityGoal` both at 3, in that order (`RestrictSunGoal`, 2, is the
+// path's `avoid_sun`).
+const SKELETON: &[Entry] = &[e(3, G::FleeSun, 1.0), avoid(3, Avoided::Wolf, 6.0, 1.0, 1.2)];
 
 /// The movement goals `kind` registers, in registration order.
 pub(crate) fn table(kind: MobKind) -> &'static [Entry] {
@@ -408,6 +415,8 @@ pub(crate) struct Goals {
     pub water_free: bool,
     /// `MoveTowardsRestrictionGoal` is running (guardians).
     pub restricting: bool,
+    /// R12: `FleeSunGoal`'s `wantedX/Y/Z`, chosen by `canUse`.
+    pub hide: Option<DVec3>,
     /// R10: the shared selector for kinds with a whole registered table
     /// ([`super::registered`]).
     pub sel: super::selector::Selector,
@@ -655,6 +664,7 @@ impl Mob {
                 self.goals.water_free = false;
             }
             G::Avoid(_) => self.goals.avoiding = None,
+            G::FleeSun => self.goals.hide = None,
             G::Lava => {
                 if let Some(n) = &mut self.nether {
                     n.lava_goal = None;
@@ -767,8 +777,34 @@ impl Mob {
             G::Avoid(a) => self.avoid_can_use(world, ctx, rng, entry, a),
             G::LayEgg => self.lay_egg_can_use(world, rng),
             G::GoToWater => self.go_to_water_can_use(world, rng),
+            G::FleeSun => self.flee_sun_can_use(world, ctx, rng),
             G::Lava | G::Panic | G::Stroll | G::GoHome | G::Travel => false,
         }
+    }
+
+    /// `FleeSunGoal.canUse`: no target, `isBrightOutside`, on fire, under
+    /// open sky (`canSeeSky`), nothing in the head slot, and a hiding spot
+    /// (`getHidePos`: ten tries within 10 blocks across and 3 up or down for
+    /// one without sky whose walk target value is below 0).
+    fn flee_sun_can_use<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx, rng: &mut Rng) -> bool {
+        let here = self.pos.floor().as_ivec3();
+        if self.ai == Ai::Chase
+            || ctx.daylight <= 0.5
+            || self.fire_left <= 0.0
+            || !world.exposed(here)
+            || self.equipment.get(crate::entity::equipment::Slot::Head).is_some()
+        {
+            return false;
+        }
+        for _ in 0..10 {
+            let p = here
+                + IVec3::new(rng.next_int(20) as i32 - 10, rng.next_int(6) as i32 - 3, rng.next_int(20) as i32 - 10);
+            if !world.exposed(p) && self.walk_value(world, ctx, p) < 0.0 {
+                self.goals.hide = Some(p.as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
+                return true;
+            }
+        }
+        false
     }
 
     fn can_continue<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx, entry: Entry) -> bool {
@@ -798,6 +834,8 @@ impl Mob {
                     && self.owner_target(ctx).is_some_and(|t| t.pos.distance_squared(self.pos) > stop * stop)
             }
             G::Avoid(_) => !self.nav.is_done() && self.goals.avoiding.is_some(),
+            // `FleeSunGoal.canContinueToUse`: the path runs.
+            G::FleeSun => !self.nav.is_done(),
             G::LayEgg => self.move_to_block_can_continue(world, true),
             G::GoToWater => self.move_to_block_can_continue(world, false),
             // Its tick checks Strider's `canContinueToUse` every tick.
@@ -808,6 +846,13 @@ impl Mob {
 
     fn start_goal<W: MobWorld + ?Sized>(&mut self, world: &W, rng: &mut Rng, entry: Entry) {
         match entry.goal {
+            // `FleeSunGoal.start`: `moveTo(wanted, speedModifier)`.
+            G::FleeSun => {
+                if let Some(at) = self.goals.hide {
+                    let speed = self.goal_speed(entry.speed);
+                    self.walk_to(world, at.floor().as_ivec3(), 0, speed, false);
+                }
+            }
             G::LayEgg | G::GoToWater => {
                 let speed = self.goal_speed(entry.speed);
                 self.move_to_block_start(world, rng, entry.goal == G::LayEgg, speed);
@@ -929,7 +974,7 @@ impl Mob {
             }
             G::LayEgg => self.move_to_block_tick(world, rng, true, speed),
             G::GoToWater => self.move_to_block_tick(world, rng, false, speed),
-            G::Lava | G::Panic | G::Stroll | G::GoHome | G::Travel => {}
+            G::Lava | G::Panic | G::Stroll | G::GoHome | G::Travel | G::FleeSun => {}
         }
     }
 

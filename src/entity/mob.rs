@@ -4666,6 +4666,8 @@ impl Mob {
 }
 
 #[cfg(test)]
+mod r12_flee_sun_tests;
+#[cfg(test)]
 mod skylight_tests {
     use super::*;
     use crate::world::block::Block;
