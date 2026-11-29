@@ -79,6 +79,8 @@ mod honey;
 pub mod infested;
 pub mod java_pieces;
 pub mod jigsaw;
+mod java_fire;
+mod java_fire_table;
 pub mod jukebox;
 pub mod lids;
 mod light_shape;

@@ -581,130 +581,10 @@ mod tests {
         assert!(world.ignite(p));
     }
 
-    /// The (encouragement, flammability) a block family has in Java's public
-    /// flammability table (the wiki's "Fire" page), by registry name; `None`
-    /// for names the table does not mention (checked to burn nothing).
-    fn documented(name: &str) -> Option<(u8, u8)> {
-        const WOODS: [&str; 11] = [
-            "oak", "spruce", "birch", "jungle", "acacia", "dark oak", "mangrove", "cherry", "pale oak", "bamboo",
-            "poplar",
-        ];
-        let wood = WOODS.iter().find_map(|w| name.strip_prefix(w).and_then(|rest| rest.strip_prefix(' ')));
-        if let Some(kind) = wood {
-            return match kind {
-                "planks" | "slab" | "stairs" | "fence" | "fence gate" | "mosaic" | "roots" => Some((5, 20)),
-                "log" | "wood" | "block" => Some((5, 5)),
-                "leaves" => Some((30, 60)),
-                "shelf" => Some((30, 20)),
-                _ => None,
-            };
-        }
-        let stripped = name.strip_prefix("stripped ").unwrap_or(name);
-        if stripped.ends_with(" log") || stripped.ends_with(" wood") || name == "block of stripped bamboo" {
-            return Some((5, 5));
-        }
-        if name == "block of bamboo" {
-            return Some((5, 5));
-        }
-        Some(match name {
-            "azalea leaves" | "flowering azalea leaves" => (30, 60),
-            "orange poplar leaves" | "red poplar leaves" | "yellow poplar leaves" => (30, 60),
-            "red shrub" | "golden dandelion" => (60, 100),
-            "wool" => (30, 60),
-            n if n.ends_with(" wool") => (30, 60),
-            n if n.ends_with(" carpet") && !n.contains("moss") => (60, 20),
-            "bookshelf" | "lectern" => (30, 20),
-            "composter" | "beehive" => (5, 20),
-            "bee nest" => (30, 20),
-            "hay bale" => (60, 20),
-            "tnt" => (15, 100),
-            "vines" | "glow lichen" => (15, 100),
-            "leaf litter" | "wildflowers" | "bush" | "firefly bush" | "short dry grass" | "tall dry grass" => (60, 100),
-            "dried kelp block" => (30, 60),
-            "bamboo" | "scaffolding" => (60, 60),
-            "tall grass" | "fern" | "dead bush" | "large fern" | "sweet berry bush" | "dandelion" | "poppy"
-            | "blue orchid" | "allium" | "azure bluet" | "red tulip" | "orange tulip" | "white tulip"
-            | "pink tulip" | "oxeye daisy" | "cornflower" | "lily of the valley" | "sunflower" | "lilac"
-            | "rose bush" | "peony" | "open eyeblossom" | "closed eyeblossom" | "wither rose" => (60, 100),
-            _ => return None,
-        })
-    }
-
-    /// Every registered state, family by family, against the documented table.
-    #[test]
-    fn every_flammable_family_matches_the_documented_flammability_table() {
-        let mut checked = std::collections::BTreeSet::new();
-        for id in 0..crate::world::block::STATE_CAPACITY as u16 {
-            let b = Block(id);
-            if b.name() == "unknown" || b.is_waterlogged() || b.waterloggable() && b.with_water(false) != b {
-                continue;
-            }
-            // Wool stairs and slabs are VoxelCraft's, burning as the wool they are cut from.
-            if b.name().ends_with("wool slab") || b.name().ends_with("wool stairs") {
-                assert_eq!(b.fire_odds(), (30, 60), "{}", b.name());
-                continue;
-            }
-            // Top halves of tall plants answer as their bottoms.
-            let name = b.name().strip_suffix(" top").unwrap_or(b.name());
-            if let Some(odds) = documented(name) {
-                assert_eq!(b.fire_odds(), odds, "{} ({id})", b.name());
-                checked.insert(name.to_string());
-            } else if !matches!(
-                name,
-                "moss block"
-                    | "moss carpet"
-                    | "pale moss block"
-                    | "pale moss carpet"
-                    | "azalea"
-                    | "flowering azalea"
-                    | "cave vines"
-                    | "cave vines plant"
-                    | "spore blossom"
-                    | "hanging roots"
-                    | "pink petals"
-                    | "pale hanging moss"
-                    | "pale hanging moss plant"
-                    | "tall grass plant"
-                    | "straw bed"
-            ) {
-                assert_eq!(b.fire_odds(), (0, 0), "{} ({id}) is not in the flammability table", b.name());
-            }
-        }
-        // The sweep reached every family the table names.
-        for family in [
-            "oak planks",
-            "spruce slab",
-            "birch stairs",
-            "jungle fence",
-            "acacia fence gate",
-            "oak log",
-            "stripped oak log",
-            "oak wood",
-            "mangrove roots",
-            "dark oak leaves",
-            "azalea leaves",
-            "bookshelf",
-            "lectern",
-            "composter",
-            "hay bale",
-            "tnt",
-            "vines",
-            "dried kelp block",
-            "bamboo",
-            "scaffolding",
-            "wool",
-            "red carpet",
-            "dead bush",
-            "sunflower",
-            "sweet berry bush",
-            "bamboo mosaic",
-            "block of bamboo",
-            "block of stripped bamboo",
-            "pale oak shelf",
-        ] {
-            assert!(checked.contains(family), "no state of {family} was checked");
-        }
-    }
+    // R4: every state's odds and lava ignition are checked against the 26.3
+    // jar's `FireBlock.bootStrap` and `ignitedByLava` in
+    // `tests/java_building_blocks.rs`; the wiki-table sweep that stood here
+    // is gone with the data it read.
 
     #[test]
     fn doors_saplings_mushrooms_and_furniture_without_an_entry_do_not_burn_by_fire() {
@@ -732,12 +612,14 @@ mod tests {
                 assert_eq!(b.fire_odds(), (0, 0), "{name}");
             }
         }
-        // Wooden doors, ladders and containers still catch from lava.
-        for name in ["oak door", "acacia door", "ladder", "chest", "crafting table", "white banner"] {
+        // Wooden doors and containers still catch from lava; ladders don't
+        // (`Blocks.LADDER` has no `ignitedByLava`).
+        for name in ["oak door", "acacia door", "chest", "crafting table", "white banner"] {
             if let Some(b) = Block::from_name(name) {
                 assert!(b.ignited_by_lava(), "{name}");
             }
         }
+        assert!(!Block::LADDER.ignited_by_lava());
     }
 
     #[test]

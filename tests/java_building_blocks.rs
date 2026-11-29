@@ -95,6 +95,12 @@ fn waterloggable_blocks_match_javas_waterlogged_property() {
     // Per Java block: whether every state, or none, has a wet partner.
     let mut ours: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     for (b, id) in resolved() {
+        // Java's double slab carries `waterlogged` but can never take water
+        // (`SlabBlock.canPlaceLiquid` and `placeLiquid` refuse `DOUBLE`, and
+        // `getStateForPlacement` sets it false), so ours has no wet partner.
+        if ss::slab_type(b) == Some(SlabType::Double) {
+            continue;
+        }
         let e = ours.entry(id).or_default();
         if b.waterloggable() { e.0 += 1 } else { e.1 += 1 }
     }
@@ -141,8 +147,13 @@ fn property(b: Block, prop: &str) -> Option<String> {
     let shaped = b.shaped();
     Some(match prop {
         "facing" => {
+            // VoxelCraft's stairs face their low step and its doors the side
+            // their closed panel lies on; Java's `facing` is the opposite of
+            // both (the tall back, and the way the placer looked).
             if let Some(s) = ss::stairs(b) {
-                facing_name(s.facing).into()
+                facing_name(s.facing.opposite()).into()
+            } else if let Some(Shaped::Door { facing, .. }) = shaped {
+                facing_name(facing.opposite()).into()
             } else if let Some(s) = voxelcraft::world::wood::shelves::shelf(b) {
                 facing_name(s.facing).into()
             } else {
@@ -151,7 +162,7 @@ fn property(b: Block, prop: &str) -> Option<String> {
                     (Some(Component::Piston { facing, .. } | Component::PistonHead { facing, .. }), _) => {
                         direction_name(r::direction(facing)).into()
                     }
-                    (_, Some(Shaped::Gate { facing, .. } | Shaped::Door { facing, .. } | Shaped::Ladder(facing))) => {
+                    (_, Some(Shaped::Gate { facing, .. } | Shaped::Ladder(facing))) => {
                         facing_name(facing).into()
                     }
                     _ => return None,

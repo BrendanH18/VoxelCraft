@@ -221,7 +221,12 @@ pub fn collision_is_full(b: Block) -> bool {
 
 /// Unshaped blocks drawn as cubes whose Java shape is smaller than the cell.
 fn smaller_than_its_cell(b: Block) -> bool {
-    matches!(b.base(), Block::CHEST | Block::CACTUS | Block::HONEY_BLOCK) || super::copper::is_chest(b)
+    matches!(b.base(), Block::CHEST | Block::CACTUS | Block::HONEY_BLOCK)
+        || super::copper::is_chest(b)
+        // R4: every chest (trapped, every copper stage, waxed or not, and the
+        // ender chest) is `Block.column(14, 0, 14)`.
+        || super::double_chest::state(b).is_some()
+        || b.base() == super::utilities::ENDER_CHEST
 }
 
 // ---- Sturdy faces ------------------------------------------------------
@@ -247,6 +252,25 @@ fn covers_face(b: Block, dir: IVec3, support: Support) -> bool {
     // though player placement and inside collision are empty.
     if super::scaffolding::is_scaffolding(b) {
         return dir == IVec3::Y;
+    }
+    // R4 (BLD-04d): shapes the rules below missed, found by comparing every
+    // state with the 26.3 jar (`tests/java_building_blocks.rs`). Frosted ice
+    // and eight snow layers (`SnowLayerBlock.getBlockSupportShape`) are full
+    // cubes; a moving piston has no shape without its block entity.
+    if super::frosted_ice::owns(b.0) || super::overworld_blocks::snow_layers(b) == Some(8) {
+        return true;
+    }
+    if b == super::redstone_blocks::MOVING {
+        return false;
+    }
+    // Chests (`column(14, 0, 14)`), cactus and the chorus flower's support
+    // shape (`column(14, 0, 15)`): only the underside's centre.
+    if smaller_than_its_cell(b) || b == super::end_blocks::CHORUS_FLOWER {
+        return support == Support::Center && dir == IVec3::NEG_Y;
+    }
+    // `AzaleaBlock.SHAPE`: a full top half over a 4-wide stem.
+    if matches!(b, super::overworld_blocks::AZALEA | super::overworld_blocks::FLOWERING_AZALEA) {
+        return dir == IVec3::Y || (dir == IVec3::NEG_Y && support == Support::Center);
     }
     // `LeavesBlock.getBlockSupportShape` is empty.
     if b.is_leaves() || !b.is_solid() {
