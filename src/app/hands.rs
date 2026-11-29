@@ -42,6 +42,10 @@ pub(super) enum Request {
     MagicDamage(f32),
     /// An attack's extra knockback stopped this player's sprint (`setSprinting(false)`).
     StopSprint,
+    /// v1.0 second gap round R3: this player's sword swept round a mob or
+    /// vehicle's box (`doSweepAttack`), which reaches other players too
+    /// when PvP is on: the box, the charge and the weapon.
+    Sweep { target_box: (glam::DVec3, glam::DVec3), strength: f32, held: Option<voxelcraft::inventory::Stack> },
 }
 
 pub(super) struct Actor<'a> {
@@ -144,9 +148,13 @@ impl Actor<'_> {
         if spear {
             return true;
         }
-        let Ok(Outcome::Hit { target, at, critical, tool_broken, sprint_cancelled, smash, .. }) = result else {
+        let Ok(Outcome::Hit { target, at, tool_broken, sprint_cancelled, smash, sweep_box, strength, .. }) = result
+        else {
             return false;
         };
+        if let Some(target_box) = sweep_box {
+            self.requests.push(Request::Sweep { target_box, strength, held: self.session.inventory.get(slot) });
+        }
         if let Some(smash) = smash {
             super::items::weapon_sound(self.audio, smash.cue, smash.at);
             if let Some(center) = smash.wind_burst {
@@ -159,22 +167,12 @@ impl Actor<'_> {
         if sprint_cancelled {
             self.requests.push(Request::StopSprint);
         }
-        let (volume, pitch) = match target {
-            Hit::FenceKnot => (0.0, (1.0, 1.0)),
-            Hit::Cart => (0.7, (0.8, 1.0)),
-            Hit::Decor(effect) => {
-                if let Some(effect) = effect {
-                    super::utilities::decor_feedback(self.audio, at, effect);
-                }
-                (0.0, (1.0, 1.0))
-            }
-            Hit::Fireball => (0.7, (0.6, 0.8)),
-            Hit::Fight => (0.8, (0.9, 1.1)),
-            Hit::Mob(_) if critical => (0.8, (1.25, 1.4)),
-            Hit::Mob(_) => (0.8, (0.9, 1.1)),
-        };
-        if volume > 0.0 {
-            self.audio.play(Sound::Hit, Some(at), volume, pitch);
+        // v1.0 second gap round R3: the attack's own sounds (`Player.attack`:
+        // knockback, strong, weak, crit, sweep or no damage) come from the
+        // shared session with the entity sounds, for every player; the
+        // target's hurt cry is its own. Only a decoration's feedback is here.
+        if let Hit::Decor(Some(effect)) = target {
+            super::utilities::decor_feedback(self.audio, at, effect);
         }
         if let Some(item) = tool_broken {
             self.tool_broke(item);
@@ -298,6 +296,22 @@ impl Actor<'_> {
         }
     }
 
+    /// v1.0 R2: the server's delayed destroy (`ServerPlayerGameMode.tick`),
+    /// once a tick whether or not attack is held; a destroy it completes
+    /// sounds and wears the tool like any other.
+    pub fn server_destroy(&mut self) {
+        use voxelcraft::session::mining::Outcome;
+        let slot = self.body.actions.selected;
+        if let Some(Outcome::Broken { cell, block, tool_broken, .. }) =
+            self.session.tick_server_destroy(slot, self.world, self.entities, self.gamerules)
+        {
+            self.audio.block_break(block, cell);
+            if let Some(item) = tool_broken {
+                self.tool_broke(item);
+            }
+        }
+    }
+
     fn mine(&mut self, dt: f64) {
         use voxelcraft::session::mining::Outcome;
         let slot = self.body.actions.selected;
@@ -400,19 +414,10 @@ impl Actor<'_> {
             return false;
         }
         let s = &mut *self.session;
-        let elytra = s.inventory.get(slot).is_some_and(|s| s.item == voxelcraft::content::elytra::ELYTRA);
-        if !voxelcraft::survival_items::equip_armor(&s.player, &mut s.inventory, slot, s.mode, self.world) {
-            return false;
-        }
-        let eye = self.session.player.eye();
-        if elytra {
-            // v0.16 Track B: `ARMOR_EQUIP_ELYTRA`.
-            let sound = Sound::Flight(voxelcraft::content::fireworks::Cue::EquipElytra);
-            self.audio.play_in(SoundSource::Players, sound, Some(eye), 1.0, (1.0, 1.0));
-            return true;
-        }
-        self.audio.play_in(SoundSource::Players, Sound::Place(Material::Wood), Some(eye), 0.6, (1.4, 1.6));
-        true
+        // v1.0 second gap round R3: the equip sound (`Equippable.equipSound`,
+        // the elytra's too) plays from the slot change, as `onEquipItem`
+        // plays it for every way into the slot (`PlayerSession::equip_sounds`).
+        voxelcraft::survival_items::equip_armor(&s.player, &mut s.inventory, slot, s.mode, self.world)
     }
 
     fn start_draw(&mut self) -> bool {

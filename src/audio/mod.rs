@@ -17,6 +17,7 @@ pub mod block_sounds;
 mod breeze;
 pub mod building;
 mod bundle;
+mod combat;
 mod crafter;
 pub mod creatures;
 mod dsp;

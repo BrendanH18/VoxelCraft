@@ -305,6 +305,9 @@ pub struct WorldRules {
     pub max_snow_accumulation_height: u8,
     /// `spawn_wardens`: summoning shriekers answer with a warden.
     pub spawn_wardens: bool,
+    /// v1.0 R2: `entity_drops`: a falling block that breaks drops its item
+    /// (`FallingBlockEntity.tick`).
+    pub entity_drops: bool,
 }
 
 impl Default for WorldRules {
@@ -317,6 +320,7 @@ impl Default for WorldRules {
             difficulty: 2,
             max_snow_accumulation_height: 1,
             spawn_wardens: true,
+            entity_drops: true,
         }
     }
 }
@@ -1008,6 +1012,16 @@ impl World {
 
     pub fn set_tile_drops(&mut self, enabled: bool) {
         self.tile_drops = enabled;
+    }
+
+    /// v1.0 R2: Java's `Block.popResource`: an item a block lets go of by
+    /// itself (a harvest, bone meal, a candle off a cake) drops only with
+    /// `block_drops`. Container contents, records and lectern books use
+    /// plain item entities, which no rule gates.
+    pub(crate) fn pop_resource(&mut self, p: IVec3, stack: crate::inventory::Stack) {
+        if self.tile_drops {
+            self.drops.push((p, stack));
+        }
     }
 
     pub fn set_render_distance(&mut self, rd: i32) {

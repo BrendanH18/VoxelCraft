@@ -169,6 +169,7 @@ impl Pearl {
                     self.burning(),
                     false,
                     Some(super::trident::Owner::Player(self.owner)),
+                    false,
                 ));
                 // Land just outside the block it hit.
                 events.push(EntityEvent::PearlLanded { owner: self.owner, pos: self.pos });

@@ -36,44 +36,54 @@ impl Entities {
                 });
             }
             let Some(a) = m.animal.as_mut() else { continue };
-            if m.kind == MobKind::Sheep {
-                if a.grazing > 0.0 {
-                    // `EatBlockGoal.tick`: the meal lands when 4 of its 40
-                    // ticks are left (`eatAnimationTick == adjustedTickDelay(4)`),
-                    // and the sheep stands until the animation ends.
-                    let before = a.grazing;
-                    a.grazing = (a.grazing - dt).max(0.0);
-                    if before > EAT_AT && a.grazing <= EAT_AT {
-                        let target = if w.block(cell) == Some(Block::TALL_GRASS) {
-                            Some((cell, Block::TALL_GRASS, Block::AIR))
-                        } else if w.block(cell - IVec3::Y) == Some(Block::GRASS) {
-                            Some((cell - IVec3::Y, Block::GRASS, Block::DIRT))
-                        } else {
-                            None
-                        };
-                        if let Some((cell, from, to)) = target {
-                            if self.villager_griefing {
-                                events.push(EntityEvent::AnimalBlock { cell, from, to });
-                            }
-                            // `Mob.ate` from `EatBlockGoal`, griefing or not.
-                            events.push(EntityEvent::Vibration {
-                                pos: m.pos,
-                                event: crate::world::vibration::GameEvent::Eat,
-                                source: crate::world::vibration::EventSource::mob(m.uid),
+            // R10: `EatBlockGoal` starts in the sheep's goal selector
+            // (`mob::registered`); its meal runs here.
+            if m.kind == MobKind::Sheep && a.grazing > 0.0 {
+                // `EatBlockGoal.tick`: the meal lands when 4 of its 40
+                // ticks are left (`eatAnimationTick == adjustedTickDelay(4)`),
+                // and the sheep stands until the animation ends.
+                let before = a.grazing;
+                a.grazing = (a.grazing - dt).max(0.0);
+                if before > EAT_AT && a.grazing <= EAT_AT {
+                    // R10: `#edible_for_sheep` (short grass, short and
+                    // tall dry grass, fern) is destroyed; this game's tall
+                    // dry grass has a top half, which goes with it.
+                    let feet = w.block(cell);
+                    let target = if crate::entity::mob::registered::edible_for_sheep(feet) {
+                        let from = feet.unwrap_or(Block::AIR);
+                        let top = cell + IVec3::Y;
+                        if from == crate::world::biome_plants::TALL_DRY_GRASS
+                            && w.block(top) == Some(crate::world::biome_plants::TALL_DRY_GRASS_TOP)
+                            && self.villager_griefing
+                        {
+                            events.push(EntityEvent::AnimalBlock {
+                                cell: top,
+                                from: crate::world::biome_plants::TALL_DRY_GRASS_TOP,
+                                to: Block::AIR,
                             });
-                            m.sheared = false;
-                            if m.age < 0 {
-                                m.age = (m.age + 1200).min(0);
-                                m.baby = m.age < 0;
-                            }
+                        }
+                        Some((cell, from, Block::AIR))
+                    } else if w.block(cell - IVec3::Y) == Some(Block::GRASS) {
+                        Some((cell - IVec3::Y, Block::GRASS, Block::DIRT))
+                    } else {
+                        None
+                    };
+                    if let Some((cell, from, to)) = target {
+                        if self.villager_griefing {
+                            events.push(EntityEvent::AnimalBlock { cell, from, to });
+                        }
+                        // `Mob.ate` from `EatBlockGoal`, griefing or not.
+                        events.push(EntityEvent::Vibration {
+                            pos: m.pos,
+                            event: crate::world::vibration::GameEvent::Eat,
+                            source: crate::world::vibration::EventSource::mob(m.uid),
+                        });
+                        m.sheared = false;
+                        if m.age < 0 {
+                            m.age = (m.age + 1200).min(0);
+                            m.baby = m.age < 0;
                         }
                     }
-                } else if m.ai != crate::entity::mob::Ai::Panic
-                    && m.goals.running.is_none()
-                    && self.rng.chance(dt * if m.baby { 0.4 } else { 0.02 })
-                    && (w.block(cell) == Some(Block::TALL_GRASS) || w.block(cell - IVec3::Y) == Some(Block::GRASS))
-                {
-                    a.grazing = 2.0;
                 }
             }
             let Some(a) = m.animal.as_mut() else { continue };

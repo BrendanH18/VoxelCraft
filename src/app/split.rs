@@ -656,6 +656,8 @@ impl Game {
             dial: self.dial_of(&a.player),
             vehicle: a.player.vehicle,
             shield_cooldown: a.session.shield_cooldown_fraction(),
+            hearts: self.seat_hearts.get(name).unwrap_or(&NO_HEARTS),
+            hardcore: self.hardcore,
         };
         // Screens cover the hotbar, as Minecraft's do.
         let pad = self.pad_view(name).unwrap_or_default();
@@ -690,6 +692,9 @@ impl Game {
         ui.verts
     }
 }
+
+/// v1.0 R2: the hearts of an agent the tick hasn't seen yet.
+static NO_HEARTS: std::sync::LazyLock<super::hearts::Hearts> = std::sync::LazyLock::new(Default::default);
 
 #[cfg(test)]
 mod tests {

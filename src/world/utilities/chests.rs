@@ -22,6 +22,22 @@ impl World {
         self.utilities.decorated.entry(p).or_insert(stack);
     }
 
+    /// v1.0 R2: `DecoratedPotBlock.onProjectileHit` for a projectile that
+    /// may break blocks (the caller checks `mayInteract` and `mayBreak`): the
+    /// pot cracks (`setBlock(..., CRACKED, 260)`) and is destroyed with its
+    /// drops (`destroyBlock(pos, true, projectile)`): its four sides, or
+    /// bricks, and what it held. A waterlogged pot leaves its water. Returns
+    /// whether a pot broke.
+    pub fn decorated_pot_shot(&mut self, p: IVec3) -> bool {
+        let Some(b) = self.get_block(p) else { return false };
+        let Some((facing, _, wet)) = super::decorated_pot_of(b) else { return false };
+        let cracked = super::decorated_pot(facing, true, wet);
+        self.spill_block(p, cracked);
+        self.particles.push(crate::particles::Request::Break { cell: p, block: cracked });
+        self.set_block(p, if b.is_waterlogged() { Block::WATER } else { Block::AIR });
+        true
+    }
+
     /// Adds one item to the decorated pot at `p` (`DecoratedPotBlock.useItemOn`).
     pub fn decorated_pot_insert(&mut self, p: IVec3, one: Stack) -> bool {
         if !self.get_block(p).is_some_and(|b| super::decorated_pot_of(b).is_some()) {

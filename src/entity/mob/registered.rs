@@ -1,0 +1,542 @@
+//! v1.0 second gap round R10: whole `registerGoals` tables on the shared
+//! [`super::selector`], so every goal a kind registers runs through one
+//! `GoalSelector` with Java's priorities and flags, in registration order.
+//!
+//! Kinds here (Java 26.3 `registerGoals`):
+//!
+//! - **`AbstractCow`** (cows and mooshrooms) and **`Chicken`**: `FloatGoal`
+//!   (0), `PanicGoal` (1), `BreedGoal` (2), `TemptGoal` (3),
+//!   `FollowParentGoal` (4), `WaterAvoidingRandomStrollGoal` (5),
+//!   `LookAtPlayerGoal` (6, 6 blocks), `RandomLookAroundGoal` (7).
+//! - **`Pig`**: the same at 0, 1, 3, 4 (its carrot-on-a-stick and food
+//!   `TemptGoal`s, one entry here since they share priority, speed and
+//!   flags), 5, 6, 7 and 8.
+//! - **`Sheep`**: as the cow, with `EatBlockGoal` at 5 (`MOVE`, `LOOK` and
+//!   `JUMP`), strolling at 6 and the looks at 7 and 8.
+//! - **`Strider`**: `PanicGoal` (1), `BreedGoal` (2), `TemptGoal` (3),
+//!   `StriderGoToLavaGoal` (4, `MOVE` and `JUMP`, every tick),
+//!   `FollowParentGoal` (5), `RandomStrollGoal` (7, interval 60),
+//!   `LookAtPlayerGoal` (8), `RandomLookAroundGoal` (8) and
+//!   `LookAtPlayerGoal(Strider)` (9); no `FloatGoal`.
+//! - **`Wolf`**: `FloatGoal` (1), `TamableAnimalPanicGoal` (1),
+//!   `SitWhenOrderedToGoal` (2, `JUMP` and `MOVE`), `WolfAvoidEntityGoal`
+//!   (3, llamas), `MeleeAttackGoal` (5, every tick), `FollowOwnerGoal` (6),
+//!   `BreedGoal` (7), `WaterAvoidingRandomStrollGoal` (8), `BegGoal` (9,
+//!   `LOOK`), `LookAtPlayerGoal` (10, 8 blocks) and `RandomLookAroundGoal`
+//!   (10). `LeapAtTargetGoal` (4) isn't ported (wolves have no leap; R11's
+//!   wolves), and the wolf's combat is its existing code, held to the
+//!   melee goal's flags and priority.
+//!
+//! Flags (`Goal.setFlags` in each class): `FloatGoal` `JUMP` (every tick);
+//! `PanicGoal`, the strolls and `AvoidEntityGoal` `MOVE`; `BreedGoal`,
+//! `TemptGoal`, `FollowOwnerGoal` and `MeleeAttackGoal` `MOVE` and `LOOK`;
+//! `FollowParentGoal` none (it runs beside strolling, as in Java);
+//! `LookAtPlayerGoal` and `BegGoal` `LOOK`; `RandomLookAroundGoal` `MOVE`
+//! and `LOOK` (every tick).
+//!
+//! A goal's body is the existing code for it: the panic and stroll runs in
+//! `Ai::Panic` and `Ai::Wander` (damage arms the panic, the selector starts
+//! it), the table goals of [`super::goals`], the look goals of
+//! [`super::head`]; sitting, begging, eating grass and floating here. Other
+//! kinds keep the older split selectors until their tracks move them.
+use glam::DVec3;
+
+use super::goals::{self, Goal as G};
+use super::selector::{self, Host, JUMP, LOOK, MOVE, Spec, every_tick, reduced, spec};
+use super::{Ai, Mob, MobKind};
+use crate::entity::{Ctx, MobWorld, Rng};
+use crate::item::Item;
+use crate::world::block::Block;
+
+/// What a registered goal runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Slot {
+    /// `FloatGoal`.
+    Float,
+    /// Entry `i` of [`goals::table`].
+    Table(u8),
+    /// Entry `i` of the kind's idle look goals ([`super::head`]).
+    Look(u8),
+    /// `BegGoal(wolf, 8)`.
+    Beg,
+    /// `EatBlockGoal`.
+    EatGrass,
+    /// `SitWhenOrderedToGoal`.
+    Sit,
+    /// The wolf's `MeleeAttackGoal(1.0, true)`.
+    Melee,
+}
+
+/// One `goalSelector.addGoal`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Reg {
+    pub spec: Spec,
+    pub slot: Slot,
+}
+
+const fn r(spec: Spec, slot: Slot) -> Reg {
+    Reg { spec, slot }
+}
+
+use Slot as S;
+const COW: &[Reg] = &[
+    r(every_tick(0, JUMP), S::Float),
+    r(spec(1, MOVE), S::Table(0)),
+    r(spec(2, MOVE | LOOK), S::Table(1)),
+    r(spec(3, MOVE | LOOK), S::Table(2)),
+    r(spec(4, 0), S::Table(3)),
+    r(spec(5, MOVE), S::Table(4)),
+    r(spec(6, LOOK), S::Look(0)),
+    r(every_tick(7, MOVE | LOOK), S::Look(1)),
+];
+const PIG: &[Reg] = &[
+    r(every_tick(0, JUMP), S::Float),
+    r(spec(1, MOVE), S::Table(0)),
+    r(spec(3, MOVE | LOOK), S::Table(1)),
+    r(spec(4, MOVE | LOOK), S::Table(2)),
+    r(spec(5, 0), S::Table(3)),
+    r(spec(6, MOVE), S::Table(4)),
+    r(spec(7, LOOK), S::Look(0)),
+    r(every_tick(8, MOVE | LOOK), S::Look(1)),
+];
+const SHEEP: &[Reg] = &[
+    r(every_tick(0, JUMP), S::Float),
+    r(spec(1, MOVE), S::Table(0)),
+    r(spec(2, MOVE | LOOK), S::Table(1)),
+    r(spec(3, MOVE | LOOK), S::Table(2)),
+    r(spec(4, 0), S::Table(3)),
+    r(spec(5, MOVE | LOOK | JUMP), S::EatGrass),
+    r(spec(6, MOVE), S::Table(4)),
+    r(spec(7, LOOK), S::Look(0)),
+    r(every_tick(8, MOVE | LOOK), S::Look(1)),
+];
+// `Strider.registerGoals`: no `FloatGoal`; `StriderGoToLavaGoal` is a
+// `MoveToBlockGoal` (`MOVE` and `JUMP`, every tick).
+const STRIDER: &[Reg] = &[
+    r(spec(1, MOVE), S::Table(0)),
+    r(spec(2, MOVE | LOOK), S::Table(1)),
+    r(spec(3, MOVE | LOOK), S::Table(2)),
+    r(every_tick(4, MOVE | JUMP), S::Table(3)),
+    r(spec(5, 0), S::Table(4)),
+    r(spec(7, MOVE), S::Table(5)),
+    r(spec(8, LOOK), S::Look(0)),
+    r(every_tick(8, MOVE | LOOK), S::Look(1)),
+    r(spec(9, LOOK), S::Look(2)),
+];
+const WOLF: &[Reg] = &[
+    r(every_tick(1, JUMP), S::Float),
+    r(spec(1, MOVE), S::Table(0)),
+    r(spec(2, JUMP | MOVE), S::Sit),
+    r(spec(3, MOVE), S::Table(1)),
+    r(every_tick(5, MOVE | LOOK), S::Melee),
+    r(spec(6, MOVE | LOOK), S::Table(2)),
+    r(spec(7, MOVE | LOOK), S::Table(3)),
+    r(spec(8, MOVE), S::Table(4)),
+    r(spec(9, LOOK), S::Beg),
+    r(spec(10, LOOK), S::Look(0)),
+    r(every_tick(10, MOVE | LOOK), S::Look(1)),
+];
+
+/// The goals `kind` registers, if its whole table runs on the shared
+/// selector.
+pub(crate) fn table(kind: MobKind) -> Option<&'static [Reg]> {
+    use MobKind as K;
+    Some(match kind {
+        K::Cow | K::Mooshroom | K::Chicken => COW,
+        K::Pig => PIG,
+        K::Sheep => SHEEP,
+        K::Wolf => WOLF,
+        K::Strider => STRIDER,
+        _ => return None,
+    })
+}
+
+/// Whether `kind`'s goals run on a whole registered table.
+pub(crate) fn registered(kind: MobKind) -> bool {
+    table(kind).is_some()
+}
+
+/// The [`Spec`]s of a table, for [`selector::Selector::tick`] (built once
+/// per kind).
+fn specs(kind: MobKind) -> &'static [Spec] {
+    use std::sync::OnceLock;
+    static COW_S: OnceLock<Vec<Spec>> = OnceLock::new();
+    static PIG_S: OnceLock<Vec<Spec>> = OnceLock::new();
+    static SHEEP_S: OnceLock<Vec<Spec>> = OnceLock::new();
+    static WOLF_S: OnceLock<Vec<Spec>> = OnceLock::new();
+    static STRIDER_S: OnceLock<Vec<Spec>> = OnceLock::new();
+    let (cell, t) = match kind {
+        MobKind::Strider => (&STRIDER_S, STRIDER),
+        MobKind::Pig => (&PIG_S, PIG),
+        MobKind::Sheep => (&SHEEP_S, SHEEP),
+        MobKind::Wolf => (&WOLF_S, WOLF),
+        _ => (&COW_S, COW),
+    };
+    cell.get_or_init(|| t.iter().map(|g| g.spec).collect())
+}
+
+/// The registered index of `slot` in `kind`'s table.
+pub(crate) fn index_of(kind: MobKind, slot: Slot) -> Option<usize> {
+    table(kind)?.iter().position(|g| g.slot == slot)
+}
+
+/// `BegGoal.playerHoldingInteresting`: a bone or wolf food in hand.
+fn interesting(item: Option<Item>) -> bool {
+    item.is_some_and(|i| i == Item::BONE || crate::entity::animals::wolf_food(i))
+}
+
+/// `EatBlockGoal.IS_EDIBLE` (`#edible_for_sheep`) at the feet, or a grass
+/// block below.
+pub(crate) fn sheep_food_at<W: MobWorld + ?Sized>(world: &W, feet: glam::IVec3) -> bool {
+    edible_for_sheep(world.block(feet)) || world.block(feet - glam::IVec3::Y) == Some(Block::GRASS)
+}
+
+/// `#minecraft:edible_for_sheep` in 26.3: short grass (this game's
+/// `TALL_GRASS`), short dry grass, tall dry grass and fern.
+pub(crate) fn edible_for_sheep(b: Option<Block>) -> bool {
+    use crate::world::biome_plants as bp;
+    b.is_some_and(|b| b == Block::TALL_GRASS || b == Block::FERN || b == bp::SHORT_DRY_GRASS || b == bp::TALL_DRY_GRASS)
+}
+
+struct Animal<'a, W: MobWorld + ?Sized> {
+    m: &'a mut Mob,
+    world: &'a W,
+    ctx: &'a Ctx,
+    rng: &'a mut Rng,
+    table: &'static [Reg],
+}
+
+impl<W: MobWorld + ?Sized> Animal<'_, W> {
+    fn entry(&self, t: u8) -> goals::Entry {
+        goals::table(self.m.kind)[t as usize]
+    }
+}
+
+impl<W: MobWorld + ?Sized> Host for Animal<'_, W> {
+    fn can_use(&mut self, goal: usize) -> bool {
+        let (world, ctx) = (self.world, self.ctx);
+        match self.table[goal].slot {
+            S::Float => self.m.float_can_use(world),
+            S::Table(t) => {
+                let e = self.entry(t);
+                match e.goal {
+                    // `PanicGoal.canUse`: damage armed the run (`Ai::Panic`
+                    // with the hurt memory); it starts here.
+                    G::Panic => self.m.ai == Ai::Panic,
+                    G::Stroll => self.m.stroll_can_use(world, ctx, self.rng),
+                    // The lava goal keeps its own `canUse` state.
+                    G::Lava => self.m.go_to_lava_can_use(world, self.rng),
+                    _ => self.m.goal_can_use(world, ctx, self.rng, e),
+                }
+            }
+            S::Look(l) => self.m.look_slot_can_use(world, ctx, self.rng, l),
+            S::Beg => self.m.beg_can_use(world, ctx),
+            S::EatGrass => {
+                // This game saves the meal's timer (Java keeps it in the
+                // goal): a meal loaded mid-way resumes.
+                if self.m.animal.as_ref().is_some_and(|a| a.grazing > 0.0) {
+                    return true;
+                }
+                let n = reduced(if self.m.baby { 50 } else { 1000 }) as u32;
+                self.rng.next_int(n) == 0 && sheep_food_at(world, self.m.pos.floor().as_ivec3())
+            }
+            S::Sit => self.m.sit_can_use(ctx),
+            S::Melee => self.m.wolf_melee_target(ctx),
+        }
+    }
+
+    fn can_continue(&mut self, goal: usize) -> bool {
+        let (world, ctx) = (self.world, self.ctx);
+        match self.table[goal].slot {
+            S::Float => self.m.float_can_use(world),
+            S::Table(t) => {
+                let e = self.entry(t);
+                match e.goal {
+                    G::Panic => self.m.ai == Ai::Panic,
+                    // `RandomStrollGoal.canContinueToUse`: the path runs.
+                    G::Stroll => self.m.ai == Ai::Wander && self.m.path_move,
+                    _ => self.m.goal_can_continue(world, ctx, e),
+                }
+            }
+            S::Look(l) => self.m.look_slot_can_continue(ctx, l),
+            S::Beg => self.m.beg_can_continue(ctx),
+            S::EatGrass => self.m.animal.as_ref().is_some_and(|a| a.grazing > 0.0),
+            S::Sit => self.m.animal.as_ref().is_some_and(|a| a.sitting),
+            S::Melee => self.m.wolf_melee_target(ctx),
+        }
+    }
+
+    fn start(&mut self, goal: usize) {
+        match self.table[goal].slot {
+            S::Float | S::Look(_) | S::Melee => {}
+            S::Table(t) => {
+                let e = self.entry(t);
+                match e.goal {
+                    G::Panic => {}
+                    // `try_stroll` set off in `canUse` (`getPosition`);
+                    // `start` follows its path.
+                    G::Stroll => self.m.path_move = true,
+                    G::FollowParent => self.m.goal_start(self.world, self.rng, e),
+                    _ => {
+                        self.m.goals.running = Some(t);
+                        self.m.goal_start(self.world, self.rng, e);
+                    }
+                }
+            }
+            S::Beg => {
+                // `adjustedTickDelay(40 + nextInt(40))`; `setIsInterested`.
+                let time = reduced(40 + self.rng.next_int(40) as i32);
+                if let Some((_, left)) = &mut self.m.goals.beg {
+                    *left = time;
+                }
+                if let Some(a) = &mut self.m.animal {
+                    a.begging = true;
+                }
+            }
+            S::EatGrass => {
+                // `eatAnimationTick = adjustedTickDelay(40)` (2 seconds of
+                // full updates); `navigation.stop()`.
+                if let Some(a) = &mut self.m.animal {
+                    a.grazing = 2.0;
+                }
+                self.m.nav.stop();
+            }
+            S::Sit => {
+                self.m.stop_navigation();
+                if let Some(a) = &mut self.m.animal {
+                    a.sit_pose = true;
+                }
+            }
+        }
+    }
+
+    fn stop(&mut self, goal: usize) {
+        match self.table[goal].slot {
+            S::Float | S::Melee => {}
+            S::Table(t) => {
+                let e = self.entry(t);
+                match e.goal {
+                    G::Panic => {
+                        if self.m.ai == Ai::Panic {
+                            self.m.ai = Ai::Idle;
+                            self.m.ai_timer = 0.0;
+                            self.m.path_move = false;
+                            self.m.stop_navigation();
+                        }
+                    }
+                    G::Stroll => self.m.stop_stroll(),
+                    _ => {
+                        if self.m.goals.running == Some(t) {
+                            self.m.goals.running = None;
+                        }
+                        self.m.stop_table_goal(e.goal);
+                    }
+                }
+            }
+            S::Look(l) => self.m.look_slot_stop(l),
+            S::Beg => {
+                self.m.goals.beg = None;
+                if let Some(a) = &mut self.m.animal {
+                    a.begging = false;
+                }
+            }
+            S::EatGrass => {
+                if let Some(a) = &mut self.m.animal {
+                    a.grazing = 0.0;
+                }
+            }
+            S::Sit => {
+                if let Some(a) = &mut self.m.animal {
+                    a.sit_pose = false;
+                }
+            }
+        }
+    }
+
+    fn tick(&mut self, goal: usize) {
+        match self.table[goal].slot {
+            // The float jump is the mob's buoyancy in water and lava; the
+            // panic, stroll, melee and eating run in their own code.
+            S::Float | S::EatGrass | S::Sit | S::Melee => {}
+            S::Table(t) => {
+                let e = self.entry(t);
+                if !matches!(e.goal, G::Panic | G::Stroll) {
+                    self.m.goal_tick(self.world, self.ctx, self.rng, e);
+                }
+            }
+            S::Look(l) => self.m.look_slot_tick(self.ctx, l),
+            S::Beg => self.m.beg_tick(self.ctx),
+        }
+    }
+}
+
+impl Mob {
+    /// `FloatGoal.canUse`: deeper in water than `getFluidJumpThreshold`
+    /// (0.4, or 0 for an eye below 0.4), or in lava.
+    fn float_can_use<W: MobWorld + ?Sized>(&self, world: &W) -> bool {
+        let c = self.fluid_contact(world, false);
+        let threshold = if self.eye_height() < 0.4 { 0.0 } else { 0.4 };
+        c.water_height > threshold || c.in_lava()
+    }
+
+    /// `RandomStrollGoal.canUse`: not steered by a passenger, idle for less
+    /// than 100 ticks (`noActionTime`), one chance in
+    /// `reducedTickDelay(interval)`, and a spot to walk to (`try_stroll`
+    /// plans the path, `start` follows it).
+    fn stroll_can_use<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx, rng: &mut Rng) -> bool {
+        self.ai == Ai::Idle
+            && !self.head.carrying_mob
+            && self.idle < 5.0
+            && rng.next_int(reduced(self.kind.stroll_interval() as i32) as u32) == 0
+            && self.try_stroll(world, ctx, rng)
+    }
+
+    /// `BegGoal.canUse`: the nearest player within 8 blocks the wolf can
+    /// see (`TargetingConditions.forNonCombat().range(8)`) holding a bone or
+    /// wolf food.
+    fn beg_can_use<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx) -> bool {
+        let found = self.look_nearest_player(world, ctx, 8.0).filter(|t| interesting(t.held_item)).map(|t| t.id);
+        self.goals.beg = found.map(|id| (id, 0));
+        found.is_some()
+    }
+
+    fn beg_player<'a>(&self, ctx: &'a Ctx) -> Option<&'a crate::entity::Target> {
+        let (id, _) = self.goals.beg?;
+        ctx.players.iter().find(|t| t.id == id)
+    }
+
+    /// `BegGoal.canContinueToUse`: the player alive, within 8 blocks, still
+    /// holding it, and look time left.
+    fn beg_can_continue(&self, ctx: &Ctx) -> bool {
+        let left = self.goals.beg.map_or(0, |(_, l)| l);
+        self.beg_player(ctx).is_some_and(|t| {
+            t.alive && t.pos.distance_squared(self.pos) <= 64.0 && left > 0 && interesting(t.held_item)
+        })
+    }
+
+    /// `BegGoal.tick`: `setLookAt(player eyes, 10, getMaxHeadXRot())`.
+    fn beg_tick(&mut self, ctx: &Ctx) {
+        if let Some(eye) = self.beg_player(ctx).map(|t| t.eye()) {
+            let x = self.max_head_x_rot();
+            self.goal_look_at(eye, 10.0, x);
+        }
+        if let Some((_, left)) = &mut self.goals.beg {
+            *left -= 1;
+        }
+    }
+
+    /// `SitWhenOrderedToGoal.canUse`: ordered to sit (or tame with its owner
+    /// away), out of water and on the ground. VoxelCraft doesn't track the
+    /// owner's `getLastHurtByMob`, so a nearby owner under attack doesn't
+    /// keep the wolf standing.
+    fn sit_can_use(&self, ctx: &Ctx) -> bool {
+        let Some(a) = self.animal.as_ref() else { return false };
+        if !a.sitting && a.owner.is_none() || self.in_water || !self.on_ground {
+            return false;
+        }
+        match a.owner {
+            Some(owner) if !ctx.players.iter().any(|t| t.id == owner) => true,
+            _ => a.sitting,
+        }
+    }
+
+    /// The wolf's `MeleeAttackGoal`: it has a target to attack (an angry
+    /// wolf's targetable player, or the foe it defends its owner from).
+    fn wolf_melee_target(&self, ctx: &Ctx) -> bool {
+        self.angry_player.is_some_and(|id| ctx.players.iter().any(|t| t.id == id && t.targetable))
+            || self.animal.as_ref().is_some_and(|a| a.foe.is_some())
+    }
+
+    /// Whether registered goal `slot` runs.
+    pub(crate) fn slot_running(&self, slot: Slot) -> bool {
+        index_of(self.kind, slot).is_some_and(|i| self.goals.sel.running(i))
+    }
+
+    /// `Mob.updateControlFlags`: a mob passenger steering disables `MOVE`,
+    /// `LOOK` and `JUMP`; riding a boat disables `JUMP`.
+    fn update_control_flags(&mut self) {
+        let controlled = self.head.carrying_mob;
+        let sel = &mut self.goals.sel;
+        sel.set_control_flags(MOVE | LOOK, !controlled);
+        sel.set_control_flags(JUMP, !controlled && !self.head.in_boat);
+    }
+
+    /// Run a registered kind's whole goal table for this tick. `Some` is
+    /// this tick's movement from a running goal that isn't the panic or
+    /// stroll run.
+    pub(super) fn run_registered<W: MobWorld + ?Sized>(
+        &mut self,
+        world: &W,
+        ctx: &Ctx,
+        rng: &mut Rng,
+    ) -> Option<(Option<DVec3>, f64)> {
+        let table = table(self.kind)?;
+        let full = selector::full_update(self.goals.ticks, self.uid);
+        self.goals.ticks = self.goals.ticks.wrapping_add(1);
+        self.update_control_flags();
+        let mut sel = self.goals.sel;
+        sel.tick(specs(self.kind), full, &mut Animal { m: self, world, ctx, rng, table });
+        self.goals.sel = sel;
+        // Damage armed a panic the selector's full update couldn't start: it
+        // is dropped. (Between full updates the armed run already moves.)
+        let panic = index_of(self.kind, S::Table(0)).is_some_and(|i| sel.running(i));
+        if full && self.ai == Ai::Panic && !panic {
+            self.ai = Ai::Idle;
+            self.path_move = false;
+        }
+        if self.slot_running(S::EatGrass) || self.slot_running(S::Sit) {
+            self.nav.stop();
+            return Some((None, 0.0));
+        }
+        if let Some(t) = self.goals.running {
+            let entry = goals::table(self.kind)[t as usize];
+            // `StriderGoToLavaGoal` moves the strider itself every tick, and
+            // ends itself when its target goes.
+            if entry.goal == G::Lava {
+                return match self.go_to_lava_tick(world) {
+                    Some(wish) => Some(wish),
+                    None => {
+                        self.forget_registered(t);
+                        self.goals.running = None;
+                        None
+                    }
+                };
+            }
+            let speed = match entry.goal {
+                G::Avoid(a) => self.goal_speed(
+                    if self.goals.avoiding.is_some_and(|(_, at)| at.distance_squared(self.pos) < 49.0) {
+                        a.sprint
+                    } else {
+                        a.walk
+                    },
+                ),
+                _ => self.goal_speed(entry.speed),
+            };
+            return Some((self.follow_path(world, speed, false), speed));
+        }
+        // `FollowParentGoal` (flagless) walks its path when nothing that
+        // holds `MOVE` does; beside a stroll, the stroll's run follows the
+        // shared navigation.
+        let follow = goals::table(self.kind).iter().position(|e| e.goal == G::FollowParent);
+        if let Some(f) = follow
+            && self.slot_running(S::Table(f as u8))
+            && self.ai == Ai::Idle
+            && !self.nav.is_done()
+        {
+            let speed = self.goal_speed(goals::table(self.kind)[f].speed);
+            return Some((self.follow_path(world, speed, false), speed));
+        }
+        None
+    }
+
+    /// The running registered table goal `stop_goal` ends from outside the
+    /// selector (a mob that stops thinking, an armadillo rolling up).
+    pub(super) fn forget_registered(&mut self, t: u8) {
+        if let Some(i) = index_of(self.kind, S::Table(t)) {
+            self.goals.sel.forget(i);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

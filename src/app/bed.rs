@@ -58,6 +58,11 @@ impl Game {
         }
         let (foot, head, rest) = self.bed_rules(pos)?;
         // `straw_bed_rule`: `can_set_spawn` is never.
+        // v1.0 R2: `startSleepInBed` stores the look with the spawn every
+        // time, the same bed again included.
+        if !is_straw(self.world.get_block(foot)) {
+            self.session.spawn_angle = self.session.look_angle();
+        }
         if !is_straw(self.world.get_block(foot)) && self.session.spawn_bed != Some(foot) {
             self.session.spawn_bed = Some(foot);
             self.session.spawn_point = None;
@@ -129,6 +134,7 @@ impl Game {
         let straw = is_straw(self.world.get_block(foot));
         let changed = !straw && agent.session.spawn_bed != Some(foot);
         if !straw {
+            agent.session.spawn_angle = agent.session.look_angle();
             agent.session.spawn_bed = Some(foot);
             agent.session.spawn_point = None;
             agent.session.spawn_anchor = None;

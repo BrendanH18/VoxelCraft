@@ -31,6 +31,7 @@ mod gamepad;
 mod gui;
 mod hand;
 mod hands;
+mod hearts;
 mod hud;
 mod item_review;
 mod items;
@@ -209,6 +210,10 @@ struct Game {
     difficulty: Difficulty,
     /// World-wide one-life flag; locks difficulty to Hard.
     hardcore: bool,
+    /// v1.0 R2: the host's health hearts (`Hud`'s blink and tick count).
+    hearts: hearts::Hearts,
+    /// v1.0 R2: each agent's hearts, for the split-screen views.
+    seat_hearts: std::collections::HashMap<String, hearts::Hearts>,
     /// Java's `DifficultyLocked`: the Options screen's lock was used.
     difficulty_locked: bool,
     gamerules: GameRules,
@@ -1313,12 +1318,17 @@ impl Game {
             self.session.sleeping = None;
             self.audio.play(crate::audio::sounds::Sound::Hurt, None, 0.9, (0.92, 1.05));
         }
+        let saved =
+            taken > 0.0 && self.session.vitals.is_dead() && self.session.totem_saves(self.body.actions.selected);
+        // v1.0 R2: `onMobHurt` at the hit (Infested's silverfish), after a
+        // totem and before the death step.
+        self.session.settle_effect_hooks(&mut self.mobs.entities);
+        if saved {
+            self.show_popup("Totem of Undying");
+            self.audio.play(crate::audio::sounds::Sound::Hurt, None, 0.6, (1.4, 1.6));
+            return (wear, taken);
+        }
         if taken > 0.0 && self.session.vitals.is_dead() {
-            if self.session.totem_saves(self.body.actions.selected) {
-                self.show_popup("Totem of Undying");
-                self.audio.play(crate::audio::sounds::Sound::Hurt, None, 0.6, (1.4, 1.6));
-                return (wear, taken);
-            }
             self.on_death();
         }
         (wear, taken)
@@ -1333,20 +1343,33 @@ impl Game {
         cause: impl Into<voxelcraft::simulation::damage::Cause>,
         toward: Option<glam::DVec3>,
     ) -> f32 {
+        self.damage_player_shielded(amount, cause, toward, false).0
+    }
+
+    /// v1.0 second gap round R3: [`Game::damage_player_from`] for a living
+    /// attacker whose weapon `disables` blocking (a mob's axe), returning
+    /// the damage taken and whether a shield stopped the hit. The shield's
+    /// block, disable and break sounds are Java's (`item.shield.block`,
+    /// `item.shield.break`).
+    pub(crate) fn damage_player_shielded(
+        &mut self,
+        amount: f32,
+        cause: impl Into<voxelcraft::simulation::damage::Cause>,
+        toward: Option<glam::DVec3>,
+        disables: bool,
+    ) -> (f32, bool) {
         if let Some(toward) = toward {
             let slot = self.body.actions.selected;
-            let hit = self.session.shield_intercept(slot, amount, toward);
+            let hit = self.session.shield_intercept_by(slot, amount, toward, disables);
             if hit.blocked {
-                self.audio.play(crate::audio::sounds::Sound::Hit, None, 0.7, (0.5, 0.7));
+                self.session.shield_sounds(hit, &mut self.mobs.entities);
                 if hit.broke {
                     self.show_popup("Shield broke");
-                    let sound = crate::audio::sounds::Sound::Break(crate::audio::sounds::Material::Wood);
-                    self.audio.play_in(crate::audio::SoundSource::Players, sound, None, 0.8, (1.3, 1.5));
                 }
-                return 0.0;
+                return (0.0, true);
             }
         }
-        self.damage_player_armored(amount, cause)
+        (self.damage_player_armored(amount, cause), false)
     }
 
     /// Hurts the player through their armor (mobs, arrows, blasts, lava),
@@ -1357,10 +1380,13 @@ impl Game {
         amount: f32,
         cause: impl Into<voxelcraft::simulation::damage::Cause>,
     ) -> f32 {
-        let (wear, taken) = self.hurt_player(amount, cause.into(), true);
-        // `hurtArmor` wears by what landed (a stronger hit's excess).
+        let cause = cause.into();
+        let (wear, taken) = self.hurt_player(amount, cause, true);
+        // `hurtArmor` wears by what landed (a stronger hit's excess); fire
+        // spares netherite (v1.0 second gap round R3).
+        let fire = cause.is(voxelcraft::simulation::damage::DamageTag::IsFire);
         if taken > 0.0 && wear > 0.0 && self.session.mode.is_survival() {
-            for item in self.session.inventory.wear_armor(wear) {
+            for item in self.session.inventory.wear_armor_by(wear, fire) {
                 self.show_popup(&format!("{} broke", capitalize(item.name())));
                 let sound = crate::audio::sounds::Sound::Break(crate::audio::sounds::Material::Wood);
                 self.audio.play_in(crate::audio::SoundSource::Players, sound, None, 0.8, (1.3, 1.5));
@@ -2362,11 +2388,19 @@ impl Game {
     fn act(&mut self, acting: bool, dt: f64) {
         // Agents (controller/LAN hands) charge in their own tick; this is the host's.
         self.session.tick_attack_strength(self.body.actions.selected);
+        // v1.0 second gap round R3: `onEquipItem`'s equip sounds.
+        self.session.equip_sounds(&mut self.mobs.entities);
         if let Some(shot) = self.session.tick_weapons(&mut self.mobs.entities) {
             items::shot_sound(&mut self.audio, shot.ranged);
         }
         let aiming = self.attacking();
         self.with_hands(|hands| hands.act(acting, dt, aiming));
+    }
+
+    /// v1.0 R2: the host's `ServerPlayerGameMode.tick`, every tick after
+    /// its hands act (agents run theirs in their own tick).
+    fn tick_server_destroy(&mut self) {
+        self.with_hands(|hands| hands.server_destroy());
     }
 
     /// Runs `f` on the acting player's hands and resolves what it requests.
@@ -2396,6 +2430,9 @@ impl Game {
                 hands::Request::Open(used) => self.present_use(used),
                 hands::Request::MagicDamage(amount) => {
                     self.damage_player(amount, voxelcraft::simulation::damage::Cause::MAGIC);
+                }
+                hands::Request::Sweep { target_box, strength, held } => {
+                    self.sweep_lan_players(&lan::PlayerRef::Host, target_box, strength, held);
                 }
             }
         }

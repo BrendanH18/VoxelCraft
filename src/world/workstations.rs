@@ -212,9 +212,9 @@ impl World {
         }
         if is_lectern(old) && !is_lectern(new) {
             if let Some(l) = self.workstations.lecterns.remove(&p) {
-                if self.tile_drops {
-                    self.drops.push((p + IVec3::Y, l.book));
-                }
+                // `LecternBlockEntity.preRemoveSideEffects`: a plain item
+                // entity, which no rule gates (v1.0 R2).
+                self.drops.push((p + IVec3::Y, l.book));
                 self.workstations.version += 1;
             }
         } else if let Some((_, false, _)) = lectern(new.0)

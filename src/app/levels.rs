@@ -287,6 +287,7 @@ impl Game {
         self.sync_owned_pearls();
         self.world.set_tile_drops(self.gamerules.bool("block_drops"));
         self.mobs.entities.entity_drops = self.gamerules.bool("entity_drops");
+        self.mobs.entities.block_drops = self.gamerules.bool("block_drops");
         self.mobs.entities.tnt_explodes = self.gamerules.bool("tnt_explodes");
         self.world.rules =
             crate::world::WorldRules { difficulty: self.difficulty.id(), ..self.gamerules.world_rules() };
