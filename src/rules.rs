@@ -546,7 +546,9 @@ impl GameRules {
     /// `ServerLevel.isAllowedToEnterPortal` for a trip from `from`: only
     /// entering the Nether is gated.
     pub fn portal_allows_trip_from(&self, from: crate::world::terrain::Dimension) -> bool {
-        from != crate::world::terrain::Dimension::Overworld || self.bool("allow_entering_nether_using_portals")
+        // `ServerLevel.isAllowedToEnterPortal`: only trips into the Nether
+        // ask the rule (from the Overworld, or from the End, R9).
+        from == crate::world::terrain::Dimension::Nether || self.bool("allow_entering_nether_using_portals")
     }
 
     /// Whether a death skips the death screen: `immediate_respawn`, except in
@@ -1036,6 +1038,8 @@ mod tests {
         rules.set("allow_entering_nether_using_portals", "false").unwrap();
         assert!(!rules.portal_allows_trip_from(Dimension::Overworld));
         assert!(rules.portal_allows_trip_from(Dimension::Nether), "leaving the Nether is never blocked");
+        // R9: a Nether portal in the End leads to the Nether, so the rule asks.
+        assert!(!rules.portal_allows_trip_from(Dimension::End));
     }
 
     #[test]

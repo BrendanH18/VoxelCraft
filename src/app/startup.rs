@@ -129,6 +129,8 @@ impl Game {
         }
 
         let prop = |k: &str| existing.as_ref().and_then(|l| l.props.get(k));
+        // R9: Java's `PortalCooldown`, in ticks (none in older saves).
+        let portal_cooldown = super::dimension::load_portal_cooldown(prop("portal_cooldown").map(String::as_str));
         let mut vitals = Vitals::restore(
             prop("health").and_then(|s| s.parse().ok()).unwrap_or(survival::MAX_HEALTH),
             prop("air").and_then(|s| s.parse().ok()).unwrap_or(survival::MAX_AIR),
@@ -427,7 +429,7 @@ impl Game {
             portal: Default::default(),
             portal_seen: false,
             portal_locked: false,
-            portal_cooldown: 0.0,
+            portal_cooldown,
             owed_portals: root_props
                 .get(super::dimension::OWED_PORTALS_KEY)
                 .map_or_else(Vec::new, |t| super::dimension::parse_owed_portals(t)),

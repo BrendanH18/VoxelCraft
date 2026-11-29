@@ -177,7 +177,15 @@ impl Arrow {
             "fire": self.fire,
             "doused": self.doused,
             "java_base": self.java_base,
+            // R9: Java's `PortalCooldown`.
+            "portal_cooldown": self.portal_cooldown,
         })
+    }
+
+    /// R9: Java's `yRot` (degrees): the eased rotation once it has flown,
+    /// else its motion's (`Projectile.shoot`).
+    pub(super) fn java_yaw(&self) -> f32 {
+        self.rot.map_or_else(|| rotation_of(self.vel).0, |r| r.0)
     }
 
     pub(super) fn load(v: &serde_json::Value) -> Option<Self> {
@@ -196,7 +204,7 @@ impl Arrow {
             (y.is_finite() && x.is_finite()).then_some((y, x))
         });
         Some(Self {
-            portal_cooldown: 0,
+            portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
             tipped: v["tipped"].as_bool().unwrap_or(false),
             potion: v["potion"].as_str().and_then(crate::potion::Potion::from_id),
             custom_effect,

@@ -33,6 +33,31 @@ use crate::world::region::Props;
 /// `Entity.getDimensionChangingDelay` for an entity no player rides.
 pub const ENTITY_PORTAL_COOLDOWN: u16 = 300;
 
+/// R9: a saved `PortalCooldown` (Java's `getIntOr("PortalCooldown", 0)`):
+/// none, in older saves, is 0.
+pub(super) fn saved_cooldown(v: &serde_json::Value) -> u16 {
+    v.as_u64().map_or(0, |t| t.min(u64::from(u16::MAX)) as u16)
+}
+
+/// R9: the tail field a comma-separated entity record (items, orbs, carts)
+/// gives its running portal cooldown: `pc=<ticks>`, written only while it
+/// runs, so other records keep their older form.
+pub(super) fn cooldown_field(ticks: u16) -> String {
+    if ticks > 0 { format!(",pc={ticks}") } else { String::new() }
+}
+
+/// R9: splits a [`cooldown_field`] off the end of a record's fields.
+pub(super) fn take_cooldown_field(fields: &mut Vec<&str>) -> Option<u16> {
+    let ticks = fields.last()?.strip_prefix("pc=")?.parse().ok()?;
+    fields.pop();
+    Some(ticks)
+}
+
+/// R9: Java's yaw (`yRot`, degrees) as a VoxelCraft yaw (radians, 0 along +X).
+pub(super) fn yaw_of_java(degrees: f32) -> f32 {
+    (degrees + 90.0).to_radians().rem_euclid(std::f32::consts::TAU)
+}
+
 /// An entity on its way through a portal: taken out of the level with its
 /// passengers, as level file entity keys.
 #[derive(Clone, Debug, PartialEq)]
@@ -96,6 +121,13 @@ fn step(
     cooldown: &mut u16,
     open: &mut impl FnMut(IVec3) -> bool,
 ) -> Option<(PortalKind, IVec3)> {
+    // R9: only an entity that ticks takes the step (`ServerLevel.tick` ticks
+    // the entities of entity-ticking chunks); elsewhere even its cooldown
+    // waits.
+    let feet = DVec3::new((min.x + max.x) / 2.0, min.y, (min.z + max.z) / 2.0);
+    if !world.is_entity_ticking(feet.floor().as_ivec3()) {
+        return None;
+    }
     let mut go = None;
     if allowed
         && let Some((kind, cell)) = touched_portal(world, min, max)
@@ -269,17 +301,33 @@ impl Entities {
                     let c = &self.minecarts[i];
                     (c.pos, c.vel, c.yaw, c.aabb(), Some(c.id))
                 }
-                Root::Item(i) => (self.items[i].pos, self.items[i].vel, 0.0, self.items[i].aabb(), None),
-                Root::Orb(i) => (self.orbs[i].pos, self.orbs[i].vel, 0.0, small(self.orbs[i].pos, 0.25), None),
-                Root::Arrow(i) => (self.arrows[i].pos, self.arrows[i].vel, 0.0, small(self.arrows[i].pos, 0.25), None),
+                // R9: each entity's own `yRot`: an item's or orb's random
+                // one, an arrow's or trident's eased toward its motion, a
+                // thrown item's or potion's along its motion
+                // (`Projectile.shoot`, `updateRotation`).
+                Root::Item(i) => {
+                    let e = &self.items[i];
+                    (e.pos, e.vel, e.yaw, e.aabb(), None)
+                }
+                Root::Orb(i) => {
+                    let e = &self.orbs[i];
+                    (e.pos, e.vel, e.yaw, small(e.pos, 0.25), None)
+                }
+                Root::Arrow(i) => {
+                    let e = &self.arrows[i];
+                    (e.pos, e.vel, yaw_of_java(e.java_yaw()), small(e.pos, 0.25), None)
+                }
                 Root::Trident(i) => {
-                    (self.tridents[i].pos, self.tridents[i].vel, 0.0, small(self.tridents[i].pos, 0.25), None)
+                    let e = &self.tridents[i];
+                    (e.pos, e.vel, yaw_of_java(e.java_yaw()), small(e.pos, 0.25), None)
                 }
                 Root::Thrown(i) => {
-                    (self.thrown[i].pos, self.thrown[i].vel, 0.0, small(self.thrown[i].pos, 0.125), None)
+                    let e = &self.thrown[i];
+                    (e.pos, e.vel, yaw_of_java(e.java_yaw()), small(e.pos, 0.125), None)
                 }
                 Root::Potion(i) => {
-                    (self.potions[i].pos, self.potions[i].vel, 0.0, small(self.potions[i].pos, 0.125), None)
+                    let e = &self.potions[i];
+                    (e.pos, e.vel, yaw_of_java(e.java_yaw()), small(e.pos, 0.125), None)
                 }
             };
             // `teleportCrossDimension`: the passengers go with their vehicle.
@@ -428,12 +476,14 @@ impl Entities {
             e.pos += delta;
             e.previous_pos = e.pos;
             e.vel = vel.unwrap_or_else(|| turned(e.vel));
+            e.yaw = (e.yaw + turn).rem_euclid(std::f32::consts::TAU);
             e.portal_cooldown = ENTITY_PORTAL_COOLDOWN;
         }
         for e in &mut scratch.orbs {
             e.pos += delta;
             e.previous_pos = e.pos;
             e.vel = vel.unwrap_or_else(|| turned(e.vel));
+            e.yaw = (e.yaw + turn).rem_euclid(std::f32::consts::TAU);
             e.portal_cooldown = ENTITY_PORTAL_COOLDOWN;
         }
         for e in &mut scratch.arrows {
@@ -571,6 +621,65 @@ mod tests {
         let b = (DVec3::new(0.2, 66.0, 0.2), DVec3::new(0.8, 67.0, 0.8));
         assert_eq!(step(&w, b, true, &mut cd, &mut |_| true), None);
         assert_eq!(cd, 4);
+    }
+
+    /// R9: Java saves `PortalCooldown` with every entity: a mob, item, orb
+    /// and cart saved and reloaded within their cooldown can't go straight
+    /// back, and an item and orb keep their random yaw (`Rotation`).
+    #[test]
+    fn portal_cooldowns_and_yaws_survive_a_save_and_reload() {
+        let mut e = Entities::new(1);
+        e.spawn(MobKind::Cow, DVec3::new(0.5, 70.0, 0.5));
+        e.drop_from_block(Stack::new(Item::DIAMOND, 2), IVec3::new(4, 70, 0));
+        let orb = crate::entity::XpOrb::new(3, DVec3::new(8.5, 70.0, 0.5), &mut e.rng);
+        e.orbs.push(orb);
+        e.spawn_cart(super::super::minecart::CartKind::Rideable, DVec3::new(12.5, 70.0, 0.5));
+        e.mobs[0].portal_cooldown = 211;
+        e.items[0].portal_cooldown = 7;
+        e.orbs[0].portal_cooldown = 300;
+        e.minecarts[0].portal_cooldown = 1;
+        let (item_yaw, orb_yaw) = (e.items[0].yaw, e.orbs[0].yaw);
+        let mut props = std::collections::BTreeMap::new();
+        e.save_props(&mut props);
+        let mut back = Entities::new(2);
+        back.load_props(&props);
+        assert_eq!(back.mobs[0].portal_cooldown, 211);
+        assert_eq!(back.items[0].portal_cooldown, 7);
+        assert_eq!(back.orbs[0].portal_cooldown, 300);
+        assert_eq!(back.minecarts[0].portal_cooldown, 1);
+        assert!((back.items[0].yaw - item_yaw).abs() < 1e-3, "{} {}", back.items[0].yaw, item_yaw);
+        assert!((back.orbs[0].yaw - orb_yaw).abs() < 1e-3);
+        // Records without a cooldown keep their older form, and load at 0.
+        e.mobs[0].portal_cooldown = 0;
+        e.items[0].portal_cooldown = 0;
+        e.minecarts[0].portal_cooldown = 0;
+        assert!(!e.items[0].serialize().contains("pc="));
+        assert!(!e.minecarts[0].serialize().contains("pc="));
+        assert!(crate::entity::nether::save_mob(&e.mobs[0]).get("portal_cooldown").is_none());
+        // An older record: position, age and stack only.
+        let full = e.items[0].serialize();
+        let old_item = full.split(',').take(5).collect::<Vec<_>>().join(",");
+        let item = crate::entity::ItemEntity::deserialize(&old_item, &mut e.rng).expect("an older item");
+        assert_eq!((item.portal_cooldown, item.stack), (0, e.items[0].stack));
+    }
+
+    /// R9: an entity in a loaded chunk that doesn't tick entities takes no
+    /// portal step, and its cooldown waits (Java ticks only the entities of
+    /// entity-ticking chunks).
+    #[test]
+    fn entities_beyond_the_simulation_distance_take_no_portal_step() {
+        let mut w = world();
+        let portal = IVec3::new(4, 65, 4);
+        w.set_block(portal, Block::NETHER_PORTAL);
+        w.set_simulation_players_with_host(Some(DVec3::new(50_000.5, 70.0, 0.5)), [], [false]);
+        let mut cd = 5u16;
+        let b = (DVec3::new(4.2, 65.0, 4.2), DVec3::new(4.8, 66.0, 4.8));
+        assert!(!w.is_entity_ticking(portal));
+        assert_eq!(step(&w, b, true, &mut cd, &mut |_| true), None);
+        assert_eq!(cd, 5, "nothing ticks there");
+        w.set_simulation_players_with_host(Some(DVec3::new(4.5, 65.0, 4.5)), [], [false]);
+        cd = 0;
+        assert_eq!(step(&w, b, true, &mut cd, &mut |_| true), Some((PortalKind::Nether, portal)));
     }
 
     #[test]

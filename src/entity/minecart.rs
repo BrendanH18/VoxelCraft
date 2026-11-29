@@ -792,8 +792,10 @@ impl Minecart {
             Some(l) if self.kind.boat().is_some() => format!(",{}", super::leash::leash_code(l)),
             _ => String::new(),
         };
+        // R9: Java's `PortalCooldown`, a tagged last field while it runs.
+        let cooldown = super::portal_travel::cooldown_field(self.portal_cooldown);
         format!(
-            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}{furnace}{leash}",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}{furnace}{leash}{cooldown}",
             self.id,
             self.kind.code(),
             self.pos.x,
@@ -813,7 +815,9 @@ impl Minecart {
     }
 
     pub fn deserialize(text: &str) -> Option<Self> {
-        let mut parts = text.split(',');
+        let mut fields: Vec<&str> = text.split(',').collect();
+        let cooldown = super::portal_travel::take_cooldown_field(&mut fields).unwrap_or(0);
+        let mut parts = fields.into_iter();
         let id: u32 = parts.next()?.parse().ok()?;
         let kind = CartKind::from_u8(parts.next()?.parse().ok()?)?;
         let pos = DVec3::new(parts.next()?.parse().ok()?, parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
@@ -860,6 +864,7 @@ impl Minecart {
             return None;
         }
         let mut cart = Self::new(id, kind, pos);
+        cart.portal_cooldown = cooldown;
         cart.leash = leash;
         cart.fuel = fuel;
         cart.push = push;

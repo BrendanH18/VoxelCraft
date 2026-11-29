@@ -1918,6 +1918,10 @@ pub(crate) fn save_mob(m: &Mob) -> Value {
     if fall > 0.0 {
         v["fall_distance"] = json!(fall);
     }
+    // R9: Java's `PortalCooldown`, written only while it runs.
+    if m.portal_cooldown > 0 {
+        v["portal_cooldown"] = json!(m.portal_cooldown);
+    }
     v
 }
 
@@ -2158,6 +2162,7 @@ pub(crate) fn load_mob(v: &Value) -> Option<Mob> {
         });
     }
     m.restore_fall_distance(v["fall_distance"].as_f64().unwrap_or(0.0));
+    m.portal_cooldown = super::portal_travel::saved_cooldown(&v["portal_cooldown"]);
     Some(m)
 }
 
