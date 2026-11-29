@@ -104,6 +104,10 @@ pub(super) struct HudPlayer<'a> {
     pub vehicle: Option<u32>,
     /// Share of a disabled shield's cooldown left, 0..1.
     pub shield_cooldown: f32,
+    /// v1.0 R2: the client's heart blink and tick count for this player.
+    pub hearts: &'a super::hearts::Hearts,
+    /// v1.0 R2: hardcore hearts (`LevelData.isHardcore`).
+    pub hardcore: bool,
 }
 
 impl Game {
@@ -313,6 +317,8 @@ impl Game {
             dial: self.dial_of(&self.session.player),
             vehicle: self.session.player.vehicle,
             shield_cooldown: self.session.shield_cooldown_fraction(),
+            hearts: &self.hearts,
+            hardcore: self.hardcore,
         };
         let y0 = self.bar_ui(ui, &hud, now);
         let survival = hud.survival;
@@ -407,43 +413,30 @@ impl Game {
     }
 
     /// Hearts above the left half of the hotbar and air bubbles above the
-    /// right half, like Minecraft. Hearts shake after a hit and at low
-    /// health.
+    /// right half, like Minecraft. v1.0 R2: the hearts follow Java's
+    /// `Hud.extractHearts` ([`super::hearts`]): their style, the blink after
+    /// a change of health, Regeneration's bump and the low-health jitter.
     fn vitals_ui(&self, ui: &mut Ui, hud: &HudPlayer, left: f32, right: f32, y: f32, now: Instant) {
         const ICON: f32 = 9.0;
         const STEP: f32 = 8.0;
         let v = hud.vitals;
-        let half_hearts = v.health.ceil() as u32;
-        let absorption = v.effects.absorption().ceil() as u32;
-        let shaking = v.since_damage() < survival::INVULNERABLE || v.health + v.effects.absorption() <= 4.0;
-        // Re-roll the jitter 20 times a second.
+        // Re-roll the food jitter 20 times a second.
         let tick = ((now - self.started).as_secs_f32() * 20.0) as u32;
-        // Java's `Gui.renderHearts`: golden absorption hearts follow the
-        // health hearts, ten to a row, rows closing up as there are more.
-        // `Gui.extractPlayerHealth`: Health Boost adds hearts (`max_health`
-        // rounded up, in half hearts).
-        let health_hearts = (v.max_health().max(v.health).ceil() as u32).div_ceil(2);
-        let hearts = health_hearts + absorption.div_ceil(2);
-        let rows = hearts.div_ceil(10);
-        let row_step = (10 - (rows as i32 - 2)).max(3) as f32;
-        for i in 0..hearts {
-            let layer = match half_hearts.saturating_sub(i * 2) {
-                _ if i >= health_hearts => tex::HEART_EMPTY,
-                0 => tex::HEART_EMPTY,
-                1 if v.ticks_frozen >= 140 => tex::HEART_FROZEN_HALF,
-                1 => tex::HEART_HALF,
-                _ if v.ticks_frozen >= 140 => tex::HEART_FROZEN_FULL,
-                _ => tex::HEART_FULL,
-            };
-            let jitter = if shaking { (hash(i, tick) % 3) as f32 - 1.0 } else { 0.0 };
-            let (hx, hy) = (left + 1.0 + (i % 10) as f32 * STEP, y - (i / 10) as f32 * row_step + jitter);
-            ui.icon(hx, hy, ICON, layer, WHITE);
-            let absorbed = (i * 2).saturating_sub(health_hearts * 2);
-            if i >= health_hearts && absorbed < absorption {
-                let layer =
-                    if absorbed + 1 == absorption { tex::HEART_ABSORBING_HALF } else { tex::HEART_ABSORBING_FULL };
-                ui.icon(hx, hy, ICON, layer, WHITE);
-            }
+        let layout = hud.hearts.layout(super::hearts::Body {
+            health: v.health,
+            max_health: v.max_health(),
+            absorption: v.effects.absorption(),
+            poisoned: v.effects.has(effects::Effect::Poison),
+            withered: v.effects.has(effects::Effect::Wither),
+            frozen: v.ticks_frozen >= 140,
+            regenerating: v.effects.has(effects::Effect::Regeneration),
+        });
+        let rows = layout.rows;
+        let row_step = layout.row_step as f32;
+        for s in &layout.sprites {
+            let hx = left + 1.0 + s.column as f32 * STEP;
+            let hy = y - s.row as f32 * row_step + s.dy as f32;
+            heart_sprite(ui, hx, hy, ICON, *s, hud.hardcore);
         }
 
         // Armor points sit above the hearts: a full chestplate per two
@@ -1948,6 +1941,45 @@ fn debug_right_row(left_ends: &[f32], mut row: usize, x: f32) -> usize {
 }
 
 /// Small integer hash for HUD jitter.
+/// v1.0 R2: one `Hud.HeartType` sprite (`getSprite(isHardcore, isHalf,
+/// isBlink)`) in the game's own heart art, which has no separate textures
+/// for most of Java's 48 sprites: poisoned and withered hearts recolour the
+/// frozen heart (each with its own highlight), a blinking sprite is the
+/// heart washed white, and a hardcore heart carries a second highlight on
+/// its right lobe.
+fn heart_sprite(ui: &mut Ui, x: f32, y: f32, size: f32, s: super::hearts::Sprite, hardcore: bool) {
+    use super::hearts::HeartType as H;
+    let frozen = if s.half { tex::HEART_FROZEN_HALF } else { tex::HEART_FROZEN_FULL };
+    // (layer, tint, highlight colour)
+    let (layer, tint, highlight): (u16, [f32; 3], [f32; 3]) = match s.kind {
+        H::Container => (tex::HEART_EMPTY, [1.0; 3], [0.55, 0.3, 0.3]),
+        H::Normal => (if s.half { tex::HEART_HALF } else { tex::HEART_FULL }, [1.0; 3], [1.0, 0.67, 0.67]),
+        H::Frozen => (frozen, [1.0; 3], [0.86, 0.99, 1.0]),
+        H::Absorbing => {
+            (if s.half { tex::HEART_ABSORBING_HALF } else { tex::HEART_ABSORBING_FULL }, [1.0; 3], [1.0, 0.96, 0.67])
+        }
+        // Frozen's blue (93, 190, 233) to a sickly green (120, 150, 30).
+        H::Poisoned => (frozen, [1.29, 0.79, 0.13], [0.85, 0.95, 0.35]),
+        // To a dark grey (75, 75, 75), with a light grey highlight.
+        H::Withered => (frozen, [0.81, 0.39, 0.32], [0.67, 0.67, 0.67]),
+    };
+    let [r, g, b] = tint;
+    ui.icon(x, y, size, layer, [r, g, b, 1.0]);
+    // The texture's highlight sits at x 0..6, y 3..6 of 16; a half heart's
+    // fill is its left half.
+    let [hr, hg, hb] = highlight;
+    if matches!(s.kind, H::Withered | H::Poisoned) {
+        ui.icon_shape(x, y, size, layer, [0.0, 3.0 / 16.0, 6.0 / 16.0, 6.0 / 16.0], [hr, hg, hb, 1.0]);
+    }
+    if hardcore && s.kind != H::Container && !s.half {
+        ui.icon_shape(x, y, size, layer, [9.0 / 16.0, 3.0 / 16.0, 12.0 / 16.0, 5.0 / 16.0], [hr, hg, hb, 1.0]);
+    }
+    if s.blinking {
+        let right = if s.half && s.kind != H::Container { 0.5 } else { 1.0 };
+        ui.icon_shape(x, y, size, layer, [0.0, 0.0, right, 1.0], [1.0, 1.0, 1.0, 0.55]);
+    }
+}
+
 fn hash(a: u32, b: u32) -> u32 {
     let mut h = a.wrapping_mul(0x9E37_79B9) ^ b.wrapping_mul(0x85EB_CA6B);
     h ^= h >> 15;

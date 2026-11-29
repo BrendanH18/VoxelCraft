@@ -440,6 +440,8 @@ impl Thrown {
                         burning: self.burning(),
                         mob_owned: self.shooter.is_some(),
                         by: super::projectile::owner_of(self.owner, self.shooter),
+                        // A Bottle o' Enchanting isn't in `#impact_projectiles`.
+                        impact: self.kind != Kind::ExperienceBottle,
                     });
                 }
                 if self.kind == Kind::ExperienceBottle {

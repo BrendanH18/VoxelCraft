@@ -266,6 +266,11 @@ pub enum EntityEvent {
         /// v1.0 gap Track 8e: the projectile's owner, whom TNT it primes
         /// names (`TntBlock.onProjectileHit`).
         by: Option<trident::Owner>,
+        /// v1.0 R2: an `#impact_projectiles` projectile (arrows, tridents,
+        /// snowballs, eggs, fireballs, wither skulls, firework rockets and
+        /// wind charges), which `Projectile.mayBreak` lets break chorus
+        /// flowers and decorated pots.
+        impact: bool,
     },
     /// A mob or arrow hit `player`: apply `damage` and add `knockback` to
     /// their velocity; `cause` is the death message. A hit with `java` set
@@ -1437,6 +1442,9 @@ pub struct Entities {
     /// The entity_drops gamerule: destroyed boats and minecarts drop their
     /// item and contents.
     pub entity_drops: bool,
+    /// v1.0 R2: the block_drops gamerule, for armor stands, whose item and
+    /// equipment drop through `Block.popResource` (`ArmorStand.brokenByPlayer`).
+    pub block_drops: bool,
     /// The spawner_blocks_work gamerule: monster spawners tick.
     pub spawner_blocks: bool,
     /// The world spawn point when it lies in this dimension (Java's
@@ -1598,6 +1606,7 @@ impl Entities {
             monster_spawning: true,
             tnt_explodes: true,
             entity_drops: true,
+            block_drops: true,
             spawner_blocks: true,
             world_spawn: None,
             villager_griefing: true,
@@ -2520,16 +2529,16 @@ impl Entities {
     }
 
     /// Gently pushes overlapping mobs apart, and crams them (R10, MOB-02a).
-    fn separate(&mut self, dt: f64, ctx: &Ctx) {
+    fn separate(&mut self, dt: f64, ctx: &Ctx, events: &mut Vec<EntityEvent>) {
         self.separation.run(&mut self.mobs, dt);
-        self.cram(dt, ctx);
+        self.cram(dt, ctx, events);
     }
 
     /// R10 (MOB-02a): `LivingEntity.pushEntities`' cramming. A mob whose box
     /// meets more than `maxEntityCramming - 1` pushable entities that aren't
     /// passengers (mobs, players, minecarts and boats) takes 6 `cramming`
     /// damage one tick in four (`random.nextInt(4) == 0`).
-    fn cram(&mut self, dt: f64, ctx: &Ctx) {
+    fn cram(&mut self, dt: f64, ctx: &Ctx, events: &mut Vec<EntityEvent>) {
         let max = self.max_entity_cramming;
         if max <= 0 {
             return;
@@ -2568,8 +2577,18 @@ impl Entities {
             for _ in 0..ticks {
                 if self.rng.next_int(4) == 0 && self.mobs[i].alive() {
                     let rng = &mut self.rng;
-                    self.mobs[i].hit_cause = Some(crate::simulation::damage::Cause::CRAMMING);
-                    self.mobs[i].damage_bypassing_wolf_armor(6.0, None, rng);
+                    let m = &mut self.mobs[i];
+                    m.hit_cause = Some(crate::simulation::damage::Cause::CRAMMING);
+                    // v1.0 R2: a crammed mob's death drops its loot.
+                    if m.damage_bypassing_wolf_armor(6.0, None, rng) {
+                        events.push(EntityEvent::MobKilled {
+                            kind: m.kind,
+                            pos: m.pos,
+                            burning: m.burning,
+                            player_kill: m.player_hit_left > 0.0,
+                            looting: 0,
+                        });
+                    }
                 }
             }
         }

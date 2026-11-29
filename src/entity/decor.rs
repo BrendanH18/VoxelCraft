@@ -559,7 +559,11 @@ impl Entities {
         let (i, t) = self.decor_ray(eye, dir, reach)?;
         let at = eye + dir.normalize_or_zero() * t;
         let now = self.decor_clock;
-        let drops = !creative && self.entity_drops;
+        // v1.0 R2: an armor stand pops its item and equipment
+        // (`Block.popResource`, `block_drops`); frames and paintings follow
+        // `entity_drops`.
+        let rule = if self.decor[i].kind == Kind::Stand { self.block_drops } else { self.entity_drops };
+        let drops = !creative && rule;
         let d = &mut self.decor[i];
         match d.kind {
             Kind::Frame { .. } if d.item.is_some() => {
@@ -655,7 +659,8 @@ impl Entities {
         decor.sort_by_key(|&(i, _, _)| std::cmp::Reverse(i));
         decor.dedup_by_key(|&mut (i, _, _)| i);
         for (i, creative, source) in decor {
-            let drops = !creative && self.entity_drops;
+            let rule = if self.decor[i].kind == Kind::Stand { self.block_drops } else { self.entity_drops };
+            let drops = !creative && rule;
             // v1.0 Track 9: a framed item popping out posts `block_change`
             // (`ItemFrame.hurtServer`); anything else breaks (`kill`, `entity_die`).
             let framed = matches!(self.decor[i].kind, Kind::Frame { .. }) && self.decor[i].item.is_some();

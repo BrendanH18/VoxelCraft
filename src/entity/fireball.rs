@@ -148,7 +148,7 @@ impl Fireball {
                 // candle or campfire or primes TNT.
                 let cell = next.floor().as_ivec3();
                 let mob_owned = matches!(self.owner, Some(super::trident::Owner::Mob(_)));
-                events.push(super::projectile::block_hit(cell, self.pos, true, mob_owned, self.owner));
+                events.push(super::projectile::block_hit(cell, self.pos, true, mob_owned, self.owner, true));
                 self.impact(None, events);
                 return false;
             }

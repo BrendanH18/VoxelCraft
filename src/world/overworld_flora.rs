@@ -463,11 +463,12 @@ impl World {
             // Flowers that grow tall drop a copy of themselves.
             2041..=2048 => {
                 let (lower, _) = ob::double_of(b).unwrap();
-                self.drops.push((p, Stack::new(lower, 1)));
+                // `TallFlowerBlock.performBonemeal`'s `popResource` (v1.0 R2).
+                self.pop_resource(p, Stack::new(lower, 1));
                 true
             }
             2029 => {
-                self.drops.push((p, Stack::new(ob::PINK_PETALS, 1)));
+                self.pop_resource(p, Stack::new(ob::PINK_PETALS, 1));
                 true
             }
             // Saplings (2014..=2017) use the shared `apply_bone_meal` arm,
@@ -483,12 +484,13 @@ impl World {
         match b.0 {
             2060 | 2061 => {
                 let n = 1 + self.roll() % 2 + (b.0 == 2061) as u64;
-                self.drops.push((p, Stack::new(Item::SWEET_BERRIES, n as u8)));
+                // `popResource` (v1.0 R2): only with `block_drops`.
+                self.pop_resource(p, Stack::new(Item::SWEET_BERRIES, n as u8));
                 self.edit(p, ob::berry_bush(1), true);
                 true
             }
             1945 | 1947 => {
-                self.drops.push((p, Stack::new(Item::GLOW_BERRIES, 1)));
+                self.pop_resource(p, Stack::new(Item::GLOW_BERRIES, 1));
                 self.edit(p, Block(b.0 - 1), true);
                 true
             }

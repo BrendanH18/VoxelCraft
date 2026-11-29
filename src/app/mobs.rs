@@ -375,7 +375,7 @@ impl Game {
             match event {
                 EntityEvent::ArrowEffectsStart { player } => arrow_effects.begin(player),
                 EntityEvent::ArrowEffectsEnd => arrow_effects.end(),
-                EntityEvent::ProjectileBlockHit { cell, pos, normal, arrow, burning, mob_owned, by } => {
+                EntityEvent::ProjectileBlockHit { cell, pos, normal, arrow, burning, mob_owned, by, impact } => {
                     self.world.hit_redstone_target(cell, pos, normal, arrow);
                     self.world.touch_redstone_ore(cell);
                     if burning {
@@ -384,8 +384,15 @@ impl Game {
                     }
                     // v0.16 Track A: `ChorusFlowerBlock.onProjectileHit`: a
                     // projectile that may break blocks breaks the flower.
-                    if self.gamerules.bool("projectiles_can_break_blocks") {
+                    // v1.0 R2: and `DecoratedPotBlock`'s, the pot; both need
+                    // `mayInteract` (a mob's projectile `mob_griefing`) and
+                    // `mayBreak` (an impact projectile and the rule).
+                    if impact
+                        && self.gamerules.bool("projectiles_can_break_blocks")
+                        && (!mob_owned || self.gamerules.bool("mob_griefing"))
+                    {
                         self.world.chorus_flower_shot(cell);
+                        self.world.decorated_pot_shot(cell);
                     }
                 }
                 EntityEvent::PlayerHit { player: PlayerId::HOST, damage, knockback, java, cause } => {
