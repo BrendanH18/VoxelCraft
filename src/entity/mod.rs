@@ -2976,17 +2976,20 @@ impl Entities {
     /// The number is how many uses the rod spends.
     /// `owner_luck` is the player's Luck attribute (the Luck and Bad Luck
     /// effects); the biome at the hook is read now, as Java's loot context does.
-    pub fn reel<W: MobWorld + ?Sized>(
+    /// v1.0 second gap round R13: `loot` is the world's
+    /// `minecraft:gameplay/fishing` random sequence.
+    pub fn reel<W: MobWorld + ?Sized, R: crate::world::loot::Random>(
         &mut self,
         owner: PlayerId,
         player_pos: DVec3,
         owner_luck: i32,
         world: &W,
+        loot: &mut R,
     ) -> Option<u16> {
         let index = self.bobbers.iter().position(|b| b.owner == owner)?;
         let bobber = self.bobbers.swap_remove(index);
         let jungle = world.cave_biome(bobber.pos.floor().as_ivec3()).is_jungle();
-        let got = bobber.retrieve(&mut self.rng, owner_luck, jungle);
+        let got = bobber.retrieve(&mut self.rng, loot, owner_luck, jungle);
         // Java's `pullEntity`: a snagged mob gains a tenth of the way to the
         // owner a tick, in blocks a second here.
         if let Some(uid) = bobber.hooked_mob()
@@ -3849,7 +3852,7 @@ mod tests {
         let (min, max) = e.mobs[0].aabb();
         let hook = e.bobbers[0].pos;
         assert!((hook.y - (min.y + (max.y - min.y) * 0.8)).abs() < 1e-9 && (hook.z - e.mobs[0].pos.z).abs() < 1e-9);
-        let wear = e.reel(PlayerId::HOST, player, 0, &world);
+        let wear = e.reel(PlayerId::HOST, player, 0, &world, &mut Rng::new(1));
         assert_eq!(wear, Some(5));
         assert!(e.mobs[0].vel.z < -0.5, "pulled toward the owner: {:?}", e.mobs[0].vel);
         assert!(e.bobbers.is_empty());

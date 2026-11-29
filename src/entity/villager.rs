@@ -272,6 +272,12 @@ pub struct Villager {
     restocks: u8,
     /// Java `lastRestockGameTime` (absolute ticks).
     last_restock: i64,
+    /// v1.0 second gap round R13: the levels whose trade set waits to be
+    /// drawn (bit `level - 1`), Java's `offers == null` after a new
+    /// profession and the `updateTrades` of a promotion. Drawing needs the
+    /// world's random sequences, so [`Entities::fill_trades`] draws them
+    /// on the world pass (at once after a trade); saved as `trades_due`.
+    pub(crate) trades_due: u8,
     /// v0.15 Track E: players with Hero of the Village and its amplifier,
     /// copied in by the raid tick (not saved); [`Villager::priced_for`]
     /// passes the owner's to [`Villager::priced_with_hero`].
@@ -344,6 +350,7 @@ impl Villager {
             restock_day: 0,
             restocks: 0,
             last_restock: 0,
+            trades_due: 0,
             heroes: Vec::new(),
         }
     }
@@ -389,6 +396,8 @@ impl Villager {
             self.level = 1;
             self.xp = 0;
             self.offers = [None; 10];
+            // `setVillagerData`: a new profession nulls the offers.
+            self.trades_due = 0;
             self.unlock();
         }
     }
@@ -396,24 +405,57 @@ impl Villager {
     pub fn variant(&self) -> &str {
         self.map_variant.as_deref().unwrap_or("plains")
     }
-    /// `AbstractVillager.addOffersFromTradeSet` without duplicates: draws
-    /// the level's `amount` offers from its tag, removing each entry it
-    /// tries; an entry that yields no offer (wrong villager type, discarded
-    /// result, or an item the game lacks) is skipped and another drawn.
-    /// Offers append after the last one, as Java's offer list does.
-    fn unlock(&mut self) {
-        let seed = hash(self.seed ^ ((self.profession as u64) << 32) ^ self.level as u64);
-        let mut rng = crate::enchant::JavaRandom::new(seed as i64);
-        let mut left: Vec<&TradeDef> = trades::TRADES
-            .iter()
-            .filter(|(p, l, _)| *p == self.profession && *l == self.level)
-            .map(|(_, _, d)| d)
-            .collect();
+    /// Java `Villager.updateTrades`, due: the current level's trade set
+    /// waits for [`Villager::fill_trades`] (a profession with no trades,
+    /// the unemployed's and the nitwit's, draws nothing).
+    pub(crate) fn unlock(&mut self) {
+        if (1..=5).contains(&self.level) {
+            self.trades_due |= 1 << (self.level - 1);
+        }
+    }
+    /// v1.0 second gap round R13: `AbstractVillager.addOffersFromTradeSet`
+    /// for each due level (lowest first), or the wandering trader's three
+    /// sets (`WanderingTrader.updateTrades`). Each set draws from its
+    /// world random sequence `minecraft:trade_set/<profession>/level_<n>`
+    /// (`trade_set/wandering_trader/{buying,uncommon,common}`), created from
+    /// the world seed as Java's `RandomSequences` does:
+    /// `addOffersFromItemListingsWithoutDuplicates` takes the level's
+    /// `amount` offers, each `remove(nextInt(left))` from the tag's entries,
+    /// an entry yielding no offer (wrong villager type, discarded result)
+    /// skipped. Offers append after the last one, as Java's list does.
+    pub fn fill_trades(&mut self, sequences: &mut crate::world::loot::RandomSequences, world_seed: u64) {
+        let due = std::mem::take(&mut self.trades_due);
+        if due == 0 {
+            return;
+        }
+        let variant = self.variant().to_owned();
+        if self.wandering {
+            for (set, amount, defs) in trades::WANDERING {
+                let key = format!("minecraft:trade_set/wandering_trader/{set}");
+                self.draw_set(sequences.get(world_seed, &key), defs.iter().collect(), amount as usize, &variant);
+            }
+            return;
+        }
+        let profession = self.profession;
+        if matches!(profession, Profession::None | Profession::Nitwit) {
+            return;
+        }
+        for level in 1..=5u8 {
+            if due & (1 << (level - 1)) == 0 {
+                continue;
+            }
+            let defs: Vec<&TradeDef> =
+                trades::TRADES.iter().filter(|(p, l, _)| *p == profession && *l == level).map(|(_, _, d)| d).collect();
+            let key = format!("minecraft:trade_set/{}/level_{level}", profession.name().to_ascii_lowercase());
+            self.draw_set(sequences.get(world_seed, &key), defs, trades::amount(profession, level), &variant);
+        }
+    }
+    fn draw_set(&mut self, rng: &mut crate::world::loot::Xoroshiro, mut left: Vec<&TradeDef>, want: usize, variant: &str) {
+        use crate::world::loot::Random;
         let mut found = 0;
-        let want = trades::amount(self.profession, self.level);
         while found < want && !left.is_empty() {
-            let d = left.remove(rng.next_bounded(left.len() as i32) as usize);
-            if let Some(offer) = d.offer(hash(seed ^ rng.next_int() as u64), self.variant()) {
+            let d = left.remove(rng.bounded(left.len() as u32) as usize);
+            if let Some(offer) = d.offer(rng, variant) {
                 self.push_offer(offer);
                 found += 1;
             }
@@ -621,6 +663,8 @@ fn bed_pose<W: MobWorld + ?Sized>(world: &W, head: IVec3) -> Option<(DVec3, f32)
 impl Entities {
     /// Resolve deferred exploration modifiers before the merchant screen opens.
     pub fn prepare_merchant_maps(&mut self, world: &mut crate::world::World, id: u64) {
+        // R13: offers still due are drawn before the screen reads them.
+        self.fill_trades(world);
         let Some(m) = self.mobs.iter_mut().find(|m| m.villager.as_ref().is_some_and(|v| v.id == id)) else { return };
         let v = m.villager.as_mut().unwrap();
         if v.map_variant.is_none() {
@@ -643,6 +687,22 @@ impl Entities {
                 } else {
                     *slot = None;
                 }
+            }
+        }
+    }
+    /// v1.0 second gap round R13: draws every loaded merchant's due trade
+    /// sets ([`Villager::fill_trades`]) from the world's random sequences.
+    /// The world pass runs it each tick, the trading paths after a trade
+    /// (a promotion's `updateTrades` is immediate in Java).
+    pub fn fill_trades(&mut self, world: &mut crate::world::World) {
+        let seed = world.generator.seed;
+        for m in &mut self.mobs {
+            // A zombie villager keeps its profession but has no offers.
+            if matches!(m.kind, MobKind::Villager | MobKind::WanderingTrader)
+                && m.alive()
+                && let Some(v) = m.villager.as_mut().filter(|v| v.trades_due != 0)
+            {
+                v.fill_trades(&mut world.loot_sequences, seed);
             }
         }
     }
@@ -1076,6 +1136,10 @@ impl Entities {
                     if let Some(variant) = &v.map_variant {
                         saved["map_variant"] = json!(variant);
                     }
+                    // v1.0 second gap round R13: trade sets not drawn yet.
+                    if v.trades_due != 0 {
+                        saved["trades_due"] = json!(v.trades_due);
+                    }
                     // v0.14: `equipment` and `drop_chances` replace `armor` and `glint`.
                     m.equipment.save_into(&mut saved, false);
                     // A zombie villager's spawn attributes (leaders' health and reinforcements).
@@ -1208,6 +1272,18 @@ impl Entities {
                 v.golem_seen = a["golem_seen"].as_f64().unwrap_or(0.0).clamp(0.0, 30.0) as f32;
                 v.gossip = super::villager_gossip::Gossip::load(&a["gossip"]);
                 v.reputation = i16::try_from(a["reputation"].as_i64().unwrap_or(0)).unwrap_or(0);
+                // v1.0 second gap round R13: sets still to draw. A save from
+                // before kept no such state: a merchant with a job but no
+                // offers is Java's `offers == null` and draws its level's set.
+                v.trades_due = match a["trades_due"].as_u64() {
+                    Some(due) => (due & 0x1F) as u8,
+                    None if v.offers.iter().all(Option::is_none)
+                        && (v.wandering || !matches!(v.profession, Profession::None | Profession::Nitwit)) =>
+                    {
+                        if v.wandering { 1 } else { 1 << (v.level - 1) }
+                    }
+                    None => 0,
+                };
                 // Older saves could hold a promotion waiting on the merchant
                 // timer 26.3 no longer has; it lands now.
                 if a["promote_pending"] == true && a["promote"].as_f64().is_some_and(|t| t > 0.0) && v.level < 5 {
@@ -1273,7 +1349,9 @@ pub fn level_offers(profession: Profession, level: u8) -> Vec<Offer> {
     trades::TRADES
         .iter()
         .filter(|(p, l, _)| *p == profession && *l == level)
-        .filter_map(|(_, _, d)| d.offer(0, d.types.first().copied().unwrap_or("plains")))
+        .filter_map(|(_, _, d)| {
+            d.offer(&mut crate::enchant::JavaRandom::new(0), d.types.first().copied().unwrap_or("plains"))
+        })
         .collect()
 }
 
@@ -1283,6 +1361,14 @@ mod tests {
     use crate::entity::{Ctx, PlayerId, Target};
     use crate::physics::BlockSource;
     use rustc_hash::FxHashMap;
+    /// R13: a `java.util.Random` standing in for a trade set's sequence.
+    fn jr(seed: u64) -> crate::enchant::JavaRandom {
+        crate::enchant::JavaRandom::new(seed as i64)
+    }
+    /// R13: draws the due trade sets from a fresh world's sequences (seed 0).
+    fn drawn(v: &mut Villager) {
+        v.fill_trades(&mut crate::world::loot::RandomSequences::default(), 0);
+    }
     struct VillageGrid {
         blocks: FxHashMap<IVec3, Block>,
         loaded: bool,
@@ -1334,7 +1420,7 @@ mod tests {
     fn fixed() -> Villager {
         let mut v = Villager::new(1, 42);
         v.profession = Profession::Farmer;
-        v.offers[0] = def("farmer/1/wheat_emerald").offer(9, "plains");
+        v.offers[0] = def("farmer/1/wheat_emerald").offer(&mut jr(9), "plains");
         v
     }
     #[test]
@@ -1369,7 +1455,7 @@ mod tests {
     #[test]
     fn full_inventory_and_second_payment_leave_no_partial_trade() {
         let mut v = Villager::new(1, 6);
-        v.offers[0] = def("librarian/1/emerald_and_book_enchanted_book").offer(6, "plains");
+        v.offers[0] = def("librarian/1/emerald_and_book_enchanted_book").offer(&mut jr(6), "plains");
         let o = v.offers[0].unwrap();
         let mut inv = Inventory::default();
         inv.slots.fill(Some(Stack::new(Block::STONE, 64)));
@@ -1416,7 +1502,7 @@ mod tests {
     }
     #[test]
     fn special_prices_follow_update_special_prices() {
-        let o = def("farmer/1/wheat_emerald").offer(1, "plains").unwrap();
+        let o = def("farmer/1/wheat_emerald").offer(&mut jr(1), "plains").unwrap();
         assert_eq!(special_price_diff(o, 0, None), 0);
         assert_eq!(special_price_diff(o, 100, None), -5);
         assert_eq!(special_price_diff(o, -100, None), 5);
@@ -1424,7 +1510,7 @@ mod tests {
         assert_eq!(special_price_diff(o, 0, Some(0)), -6);
         assert_eq!(special_price_diff(o, 0, Some(4)), -11);
         // At least one off for cheap offers.
-        let bread = def("farmer/1/emerald_bread").offer(1, "plains").unwrap();
+        let bread = def("farmer/1/emerald_bread").offer(&mut jr(1), "plains").unwrap();
         assert_eq!(special_price_diff(bread, 0, Some(0)), -1);
         // The clamp applies once, after demand and the special price.
         let mut hot = o;
@@ -1532,6 +1618,7 @@ mod tests {
         v.level = 3;
         v.xp = 80;
         v.unlock();
+        drawn(v);
         v.offers[0].as_mut().unwrap().uses = 2;
         v.restock_day = 7;
         v.restocks = 2;
@@ -1573,13 +1660,17 @@ mod tests {
         {
             let mut v = Villager::new(1, 999);
             v.set_profession(p);
+            assert!(v.offers.iter().flatten().count() == 0, "{p:?} draws on the world pass");
+            drawn(&mut v);
             assert!(v.offers.iter().flatten().count() > 0, "{p:?}");
             let mut again = Villager::new(1, 999);
             again.set_profession(p);
+            drawn(&mut again);
             assert_eq!(v.offers, again.offers);
             for l in 2..=5 {
                 v.level = l;
                 v.unlock();
+                drawn(&mut v);
             }
             for o in v.offers.iter().flatten() {
                 assert!(o.cost.count > 0 && o.cost.count <= o.cost.max());
@@ -1587,13 +1678,13 @@ mod tests {
                 assert!(o.xp > 0);
             }
         }
-        let farmer = def("farmer/1/wheat_emerald").offer(4, "plains").unwrap();
+        let farmer = def("farmer/1/wheat_emerald").offer(&mut jr(4), "plains").unwrap();
         assert_eq!((farmer.cost.count, farmer.output.item, farmer.max_uses, farmer.xp), (20, Item::EMERALD, 16, 2));
-        let enchanted = def("toolsmith/5/emerald_enchanted_diamond_pickaxe").offer(4, "plains").unwrap();
+        let enchanted = def("toolsmith/5/emerald_enchanted_diamond_pickaxe").offer(&mut jr(4), "plains").unwrap();
         assert!(!enchanted.output.enchants.is_empty());
         assert!((18..=32).contains(&enchanted.cost.count));
         // `toItemCost` clamps to the stack size: one book and quill, not two.
-        let books = def("librarian/4/writable_book_emerald").offer(4, "plains").unwrap();
+        let books = def("librarian/4/writable_book_emerald").offer(&mut jr(4), "plains").unwrap();
         assert_eq!(books.cost, Stack::new(Item::WRITABLE_BOOK, 1));
     }
     /// Java 26.3 `villager_trade/cleric/5/emerald_experience_bottle.json`:
@@ -1615,6 +1706,7 @@ mod tests {
             for l in 2..=5 {
                 v.level = l;
                 v.unlock();
+                drawn(&mut v);
             }
             let offer = v
                 .offers
@@ -1636,7 +1728,7 @@ mod tests {
     fn master_fletcher_crossbows_have_their_enchantment() {
         let def = def("fletcher/5/emerald_enchanted_crossbow");
         for seed in 0..100 {
-            let offer = def.offer(seed, "plains").unwrap();
+            let offer = def.offer(&mut jr(seed), "plains").unwrap();
             assert_eq!(offer.output.item, Item::CROSSBOW);
             // `enchant_with_levels` over `#on_traded_equipment`, discarded unless enchanted.
             assert!(!offer.output.enchants.is_empty());
@@ -1844,6 +1936,12 @@ mod map_tests {
     use super::*;
     use crate::world::{World, terrain::Generator};
     use std::sync::Arc;
+    fn jr(seed: u64) -> crate::enchant::JavaRandom {
+        crate::enchant::JavaRandom::new(seed as i64)
+    }
+    fn drawn(v: &mut Villager) {
+        v.fill_trades(&mut crate::world::loot::RandomSequences::default(), 0);
+    }
     #[test]
     fn cartographer_explorer_offer_points_at_located_monument_and_reloads() {
         let generator = Arc::new(Generator::new(42));
@@ -1858,7 +1956,7 @@ mod map_tests {
             .iter()
             .find(|(_, _, d)| d.id == "cartographer/3/emerald_and_compass_ocean_monument_map")
             .unwrap();
-        v.push_offer(monument.2.offer(1, "desert").unwrap());
+        v.push_offer(monument.2.offer(&mut jr(1), "desert").unwrap());
         let id = v.id;
         entities.prepare_merchant_maps(&mut world, id);
         let offer = entities.mobs[0]
@@ -1899,6 +1997,7 @@ mod map_tests {
         v.set_profession(Profession::Cartographer);
         v.level = 5;
         v.unlock();
+        drawn(v);
         let id = v.id;
         entities.prepare_merchant_maps(&mut world, id);
         let map = crate::world::explorer_maps::WOODLAND_MANSION_MAP;
@@ -1922,6 +2021,7 @@ mod map_tests {
         v.set_profession(Profession::Cartographer);
         v.level = 5;
         v.unlock();
+        drawn(v);
         let id = v.id;
         let map = crate::world::explorer_maps::WOODLAND_MANSION_MAP;
         let index = v.offers.iter().position(|o| o.is_some_and(|o| o.output.item == map)).unwrap();

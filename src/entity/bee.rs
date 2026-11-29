@@ -186,6 +186,8 @@ impl Entities {
         difficulty: crate::simulation::difficulty::Difficulty,
     ) -> Vec<EntityEvent> {
         self.sculk_before(world);
+        // v1.0 second gap round R13: merchants' due trade sets.
+        self.fill_trades(world);
         self.tick_wardens(dt, world, ctx);
         self.tick_sniffers(dt, world, ctx);
         self.tick_creaking_hearts(dt, world, ctx, difficulty);

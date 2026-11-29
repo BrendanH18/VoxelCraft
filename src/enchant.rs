@@ -757,6 +757,21 @@ impl JavaRandom {
     }
 }
 
+/// v1.0 second gap round R13: the loot rolls' random interface, so the
+/// enchantment selection below runs on a `java.util.Random` (the table) or
+/// on a world random sequence (`XoroshiroRandomSource`: trades, fishing).
+impl crate::world::loot::Random for JavaRandom {
+    fn bounded(&mut self, n: u32) -> u32 {
+        self.next_bounded(n as i32) as u32
+    }
+    fn boolean(&mut self) -> bool {
+        self.next_boolean()
+    }
+    fn float(&mut self) -> f32 {
+        self.next_float()
+    }
+}
+
 /// A uniform roll in `0..1` for enchantment chances (unbreaking, mending)
 /// that don't need a seeded source.
 pub fn roll() -> f32 {
@@ -916,12 +931,12 @@ fn available(power: u32, item: Item, options: Options) -> Vec<(Enchantment, u8)>
 }
 
 /// Java's `WeightedRandom.getRandomItem`.
-fn weighted_pick(rng: &mut JavaRandom, list: &[(Enchantment, u8)]) -> Option<(Enchantment, u8)> {
+fn weighted_pick<R: crate::world::loot::Random>(rng: &mut R, list: &[(Enchantment, u8)]) -> Option<(Enchantment, u8)> {
     let total: u32 = list.iter().map(|(e, _)| e.def().weight).sum();
     if total == 0 {
         return None;
     }
-    let mut roll = rng.next_bounded(total as i32);
+    let mut roll = rng.bounded(total) as i32;
     for &(e, l) in list {
         roll -= e.def().weight as i32;
         if roll < 0 {
@@ -933,19 +948,21 @@ fn weighted_pick(rng: &mut JavaRandom, list: &[(Enchantment, u8)]) -> Option<(En
 
 /// Java's `selectEnchantment`: rolls the enchantments for an offer of
 /// `cost` levels.
-fn select(rng: &mut JavaRandom, item: Item, cost: u32, options: Options) -> Vec<(Enchantment, u8)> {
+fn select<R: crate::world::loot::Random>(rng: &mut R, item: Item, cost: u32, options: Options) -> Vec<(Enchantment, u8)> {
     let ench = enchantability(item) as i32;
     let mut picked = Vec::new();
     if ench == 0 {
         return picked;
     }
-    let mut level = cost as i32 + 1 + rng.next_bounded(ench / 4 + 1) + rng.next_bounded(ench / 4 + 1);
-    let f = (rng.next_float() + rng.next_float() - 1.0) * 0.15;
+    let mut level = cost as i32 + 1;
+    level += rng.bounded((ench / 4 + 1) as u32) as i32;
+    level += rng.bounded((ench / 4 + 1) as u32) as i32;
+    let f = (rng.float() + rng.float() - 1.0) * 0.15;
     level = ((level as f32 + level as f32 * f + 0.5).floor() as i32).max(1);
     let mut options = available(level as u32, item, options);
     if let Some(first) = weighted_pick(rng, &options) {
         picked.push(first);
-        while rng.next_bounded(50) <= level {
+        while rng.bounded(50) as i32 <= level {
             let (last, _) = *picked.last().expect("picked one");
             options.retain(|&(e, _)| last.compatible(e));
             match weighted_pick(rng, &options) {
@@ -977,12 +994,24 @@ fn offer_list(rng: &mut JavaRandom, item: Item, cost: u32) -> Vec<(Enchantment, 
 /// (`EnchantmentHelper.enchantItem`): `selectEnchantment` at `levels`, every
 /// pick applied, and a book turned into an enchanted book. Unlike the table,
 /// no enchantment is removed from a book.
-pub fn enchant_with_levels(rng: &mut JavaRandom, item: Item, levels: u32) -> (Item, Enchants) {
+pub fn enchant_with_levels<R: crate::world::loot::Random>(rng: &mut R, item: Item, levels: u32) -> (Item, Enchants) {
     let mut enchants = Enchants::NONE;
     for (e, level) in select(rng, item, levels, Options::RandomLoot) {
         enchants.set(e, level);
     }
     (if item == Item::BOOK { Item::ENCHANTED_BOOK } else { item }, enchants)
+}
+
+/// v1.0 second gap round R13: `EnchantWithLevelsFunction` with `options:
+/// #minecraft:on_traded_equipment` (= `#non_treasure`, the table's set), as
+/// the smiths', fletchers' and fishermen's trades roll it: every pick of
+/// `selectEnchantment` at `levels` applied, nothing removed.
+pub fn enchant_traded<R: crate::world::loot::Random>(rng: &mut R, item: Item, levels: u32) -> Enchants {
+    let mut enchants = Enchants::NONE;
+    for (e, level) in select(rng, item, levels, Options::Table) {
+        enchants.set(e, level);
+    }
+    enchants
 }
 
 /// Java mob_spawn_equipment provider: non-treasure, inclusive cost

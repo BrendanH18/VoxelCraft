@@ -652,6 +652,7 @@ impl Game {
                     // As the trading screen does: an offer unlocked since can be an unresolved map.
                     self.mobs.entities.prepare_merchant_maps(&mut self.world, id);
                     let xp = self.mobs.entities.trade_for(id, i, &mut self.session.inventory, self.session.id)?;
+                    self.mobs.entities.fill_trades(&mut self.world);
                     self.mobs.entities.spawn_xp(self.session.player.pos, xp);
                 } else {
                     self.body.container = super::Container::Trading(id);

@@ -334,6 +334,7 @@ fn hero_of_the_village_cuts_villager_prices() {
     e.spawn(MobKind::Villager, DVec3::ZERO);
     let v = e.mobs[0].villager.as_mut().unwrap();
     v.set_profession(Profession::Farmer);
+    v.fill_trades(&mut crate::world::loot::RandomSequences::default(), 0);
     let offer = v.offers.iter().flatten().next().copied().unwrap();
     let plain = v.priced_for(offer, PlayerId::HOST).count;
     v.heroes = vec![(PlayerId::HOST, 0)];

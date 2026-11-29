@@ -10,7 +10,8 @@
 //! `tests/fixtures/java/26.3/villagers.json` both ways.
 use super::{Offer, Profession};
 use crate::color::DyeColor;
-use crate::enchant::{Enchantment, JavaRandom};
+use crate::enchant::Enchantment;
+use crate::world::loot::Random;
 use crate::inventory::Stack;
 use crate::item::Item;
 use crate::potion::Potion;
@@ -108,52 +109,63 @@ impl TradeDef {
     /// `VillagerTrade.getOffer`: `None` when the merchant predicate fails,
     /// a modifier discards the result, a cost falls below one, or the game
     /// lacks an item. `variant` is the villager type.
-    pub fn offer(&self, seed: u64, variant: &str) -> Option<Offer> {
+    ///
+    /// v1.0 second gap round R13: `rng` is the loot context's random, the
+    /// trade set's world random sequence (`trade_set/<profession>/level_N`),
+    /// drawn exactly as the `given_item_modifier` functions draw it:
+    /// `enchant_with_levels` takes `Mth.nextInt(min, max)` and then
+    /// `selectEnchantment`; `enchant_randomly` takes `nextInt(options)`, the
+    /// level by `Mth.nextInt(min, max)` (no draw for a one-level
+    /// enchantment) and then the additional cost; `set_random_dyes` takes
+    /// the binomial's two `nextFloat`s and a `nextInt(16)` per dye;
+    /// `set_random_potion` and `set_stew_effect` one `nextInt` each. The
+    /// predicate and the costs, uses and XP (constants) draw nothing.
+    pub fn offer<R: Random>(&self, rng: &mut R, variant: &str) -> Option<Offer> {
         if !self.types.is_empty() && !self.types.contains(&variant) {
             return None;
         }
         if !self.available() {
             return None;
         }
-        let mut rng = JavaRandom::new(seed as i64);
         let mut output = Stack::new(item(self.gives.0)?, self.gives.1);
         let mut additional = 0i32;
         match self.modifier {
             Modifier::None | Modifier::Map(_) => {}
             Modifier::Enchant { min, max } => {
-                let levels = min as i32 + rng.next_bounded((max - min) as i32 + 1);
-                for (e, l) in crate::enchant::offer_enchants(seed as i32, output.item, 0, levels as u32) {
-                    output.enchants.set(e, l);
-                }
+                let levels = mth_next_int(rng, min as i32, max as i32);
+                output.enchants = crate::enchant::enchant_traded(rng, output.item, levels as u32);
+                // The `filtered` modifier discards an unenchanted result.
                 if output.enchants.is_empty() {
                     return None;
                 }
-                additional = levels;
+                if levels > 0 {
+                    additional = levels;
+                }
             }
             Modifier::Book => {
                 let tradeable = Enchantment::tradeable();
-                let e = tradeable[rng.next_bounded(tradeable.len() as i32) as usize];
-                let level = 1 + rng.next_bounded(e.def().max_level as i32);
+                let e = tradeable[rng.bounded(tradeable.len() as u32) as usize];
+                let level = mth_next_int(rng, 1, e.def().max_level as i32);
                 output.enchants.set(e, level as u8);
-                additional = 2 + rng.next_bounded(5 + level * 10) + 3 * level;
+                additional = 2 + rng.bounded((5 + level * 10) as u32) as i32 + 3 * level;
                 if double_trade_price(e) {
                     additional *= 2;
                 }
             }
             Modifier::Dyes => {
-                // `1 + binomial(2, 0.75)`.
-                let n = 1 + (0..2).filter(|_| rng.next_float() < 0.75).count();
+                // `add(1, binomial(2, 0.75))`, then `Util.getRandom(DyeColor.VALUES)` per dye.
+                let n = 1 + (0..2).filter(|_| rng.float() < 0.75).count();
                 let dyes: Vec<DyeColor> =
-                    (0..n).map(|_| DyeColor::ALL[rng.next_bounded(DyeColor::ALL.len() as i32) as usize]).collect();
+                    (0..n).map(|_| DyeColor::ALL[rng.bounded(DyeColor::ALL.len() as u32) as usize]).collect();
                 output = crate::inventory::components::apply_dyes(output, &dyes)?;
             }
             Modifier::Potion(p) => output = Stack::new(Item::potion(Potion::from_id(p)?), self.gives.1),
             Modifier::RandomPotion => {
-                let p = TRADEABLE_POTIONS[rng.next_bounded(TRADEABLE_POTIONS.len() as i32) as usize];
+                let p = TRADEABLE_POTIONS[rng.bounded(TRADEABLE_POTIONS.len() as u32) as usize];
                 output = Stack::tipped_arrow(Potion::from_id(p)?, self.gives.1);
             }
             Modifier::Stew => {
-                output.entity_data = STEW_EFFECTS[rng.next_bounded(STEW_EFFECTS.len() as i32) as usize].2;
+                output.entity_data = STEW_EFFECTS[rng.bounded(STEW_EFFECTS.len() as u32) as usize].2;
             }
         }
         // `TradeCost.toItemCost`: clamped to the item's stack size, then
@@ -174,6 +186,12 @@ impl TradeDef {
             multiplier: self.mult.max(0.0),
         })
     }
+}
+
+/// `Mth.nextInt(random, min, max)`: `min` without a draw when `min >= max`,
+/// else `nextInt(max - min + 1) + min`.
+pub fn mth_next_int<R: Random>(rng: &mut R, min: i32, max: i32) -> i32 {
+    if min >= max { min } else { rng.bounded((max - min + 1) as u32) as i32 + min }
 }
 
 fn cost_stack(name: &str, n: i32) -> Option<Stack> {

@@ -87,21 +87,14 @@ impl Spawner {
 impl Villager {
     /// Java 26.3 `WanderingTrader.updateTrades`: two `buying`, two
     /// `uncommon` and five `common` offers, each set drawn without
-    /// duplicates; entries naming items the game lacks are redrawn.
-    pub(super) fn trader_stock(&mut self, rng: &mut super::Rng) {
+    /// duplicates. v1.0 second gap round R13: the sets come from their
+    /// world random sequences, so the draw waits for
+    /// [`super::Entities::fill_trades`] (Java's offers are `null` until
+    /// first asked for).
+    pub(super) fn trader_stock(&mut self, _rng: &mut super::Rng) {
         self.wandering = true;
         self.offers = [None; 10];
-        for (_, amount, set) in super::villager::trades::WANDERING {
-            let mut left: Vec<&super::villager::trades::TradeDef> = set.iter().collect();
-            let mut found = 0;
-            while found < amount as usize && !left.is_empty() {
-                let d = left.remove(rng.next_int(left.len() as u32) as usize);
-                if let Some(offer) = d.offer(rng.next_int(u32::MAX) as u64, "plains") {
-                    self.push_offer(offer);
-                    found += 1;
-                }
-            }
-        }
+        self.trades_due = 1;
     }
 }
 fn spot<W: MobWorld + ?Sized>(
