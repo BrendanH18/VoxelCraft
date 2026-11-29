@@ -1102,7 +1102,8 @@ impl Game {
             CRAFT_H
         } else if super::workstations::is_workstation(self.body.container) {
             self.workstation_slots(px, py, &mut out);
-            CRAFT_H
+            // R14 (PRO-06): `BeaconMenu`'s inventory sits lower, at y 137.
+            if let Container::Beacon(_) = self.body.container { super::beacon::TOP_H } else { CRAFT_H }
         } else if let Container::Brewing(_) = self.body.container {
             // Java's layout: fuel top left, the ingredient over three
             // bottles in a fan.
