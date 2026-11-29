@@ -344,3 +344,13 @@ fn a_reload_mid_fall_keeps_the_fall_and_the_smash_impulse() {
     still.tick(0.05, &ground(64.0), false);
     assert!(still.fall_state().is_none());
 }
+
+/// v1.0 round 2 R1: `Items.MACE` and the heavy core are `Rarity.EPIC`
+/// (their names show in the epic colour); the trident stays rare.
+#[test]
+fn the_mace_and_heavy_core_are_epic() {
+    use crate::item::Item;
+    assert!(super::MACE.is_epic());
+    assert!(Item::from_block(crate::world::heavy_core::HEAVY_CORE).is_epic());
+    assert!(!super::TRIDENT.is_epic());
+}
