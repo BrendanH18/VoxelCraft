@@ -321,7 +321,7 @@ pub enum Payload {
     /// v0.16 Track B: `firework_explosion` on a firework star.
     Explosion(crate::content::fireworks::Explosion),
     /// v1.0 second gap round R5: `pot_decorations` on a decorated pot.
-    Pot(PotDecorations),
+    Pot(Box<PotDecorations>),
 }
 
 /// v1.0 second gap round R5: Java's `PotDecorations`, the stack each side
@@ -361,7 +361,7 @@ impl PotDecorations {
     /// component).
     pub fn of(stack: &Stack) -> Self {
         match stack.payload() {
-            Some(Payload::Pot(d)) => *d,
+            Some(Payload::Pot(d)) => **d,
             _ => Self::EMPTY,
         }
     }
@@ -432,7 +432,7 @@ impl Payload {
             // `Items.FIREWORK_ROCKET`'s default `Fireworks(1, [])`.
             Payload::Fireworks(f) => f.is_default(),
             Payload::Explosion(_) => false,
-            Payload::Pot(d) => *d == PotDecorations::EMPTY,
+            Payload::Pot(d) => **d == PotDecorations::EMPTY,
         }
     }
 
@@ -568,7 +568,7 @@ impl Payload {
                 for (side, v) in d.sides.iter_mut().zip(sides) {
                     *side = if v.is_null() { None } else { Some(stack_from_json(v)?) };
                 }
-                Payload::Pot(d)
+                Payload::Pot(Box::new(d))
             }
             _ => return None,
         };

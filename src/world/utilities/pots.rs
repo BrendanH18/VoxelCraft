@@ -15,7 +15,7 @@ use crate::world::{World, block::Block};
 
 /// A decorated pot item carrying `d` (`createDecoratedPotInstance`).
 pub fn pot_item(d: PotDecorations) -> Stack {
-    Stack::new(super::DECORATED_POT, 1).with_payload(Payload::Pot(d))
+    Stack::new(super::DECORATED_POT, 1).with_payload(Payload::Pot(Box::new(d)))
 }
 
 /// `PotDecorations.addToTooltip`: a blank line, then each side's name in
@@ -28,7 +28,49 @@ pub fn tooltip_lines(stack: &Stack) -> Vec<String> {
     std::iter::once(String::new()).chain(d.tooltip_order().map(|s| s.display_name().to_string())).collect()
 }
 
+/// The pot's sides that show a sherd, as quads just outside its body's
+/// faces (in block units, counter-clockwise from outside), drawn with the
+/// sherd's own art. `DecoratedPotRenderer` turns the pot so its front faces
+/// away from `facing` (the way the placer looked), its back toward it, its
+/// left to `facing`'s counter-clockwise side and its right to the
+/// clockwise one. Brick sides and missing ones show the pot's own side.
+pub fn sherd_quads(
+    facing: crate::world::block::Facing,
+    d: &PotDecorations,
+) -> Vec<crate::world::colour_blocks::banner::Quad> {
+    use glam::Vec3;
+    let dirs = [facing, facing.counter_clockwise(), facing.clockwise(), facing.opposite()];
+    let mut out = Vec::new();
+    for (side, dir) in d.sides.iter().zip(dirs) {
+        let Some(layer) = side.filter(|s| crate::crafting::pot::is_sherd(s.item)).and_then(|s| s.item.icon_layer())
+        else {
+            continue;
+        };
+        let n = dir.offset().as_vec3();
+        let right = Vec3::Y.cross(n);
+        // The body is 14 pixels wide and 13 high (`super::boxes`).
+        let centre = Vec3::new(0.5, 0.0, 0.5) + n * (7.0 / 16.0 + 0.002);
+        let (half, top) = (right * (7.0 / 16.0), Vec3::Y * (13.0 / 16.0));
+        out.push(crate::world::colour_blocks::banner::Quad {
+            corners: [centre - half, centre + half, centre + half + top, centre - half + top],
+            uv: [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]],
+            layer,
+            normal: n,
+            tint: None,
+        });
+    }
+    out
+}
+
 impl World {
+    /// Pots with at least one sherd side, for [`sherd_quads`].
+    pub fn sherd_pots(&self) -> impl Iterator<Item = (IVec3, crate::world::block::Facing, PotDecorations)> + '_ {
+        self.utilities.sherds.iter().filter_map(|(&p, d)| {
+            let (facing, ..) = self.get_block(p).and_then(decorated_pot_of)?;
+            d.sides.iter().flatten().any(|s| crate::crafting::pot::is_sherd(s.item)).then_some((p, facing, *d))
+        })
+    }
+
     /// What the pot at `p` is made of. A pot with no record is one built of
     /// four bricks: every pot of an older save (crafted from bricks, or
     /// generated) and Java's `trial_chambers/decor/undecorated_pot`.
@@ -179,6 +221,32 @@ mod tests {
         w.set_block(P, Block::AIR);
         w.spill_with_item(P, cracked, Some(pickaxe));
         assert!(w.drops.is_empty());
+    }
+
+    #[test]
+    fn sherd_sides_face_where_the_renderer_turns_them() {
+        use crate::world::block::Facing;
+        let mut d = PotDecorations::all_brick();
+        d.sides[PotDecorations::BACK] = Some(sherd("angler"));
+        d.sides[PotDecorations::LEFT] = Some(sherd("heart"));
+        // Placed looking south: the front faces north, the back south and
+        // the left east (the placer's left).
+        let quads = sherd_quads(Facing::South, &d);
+        assert_eq!(quads.len(), 2, "brick sides draw the pot's own side");
+        assert_eq!(quads[0].normal, glam::Vec3::Z);
+        assert_eq!(quads[0].layer, sherd("angler").item.icon_layer().unwrap());
+        assert_eq!(quads[1].normal, glam::Vec3::X);
+        for q in &quads {
+            let n = (q.corners[1] - q.corners[0]).cross(q.corners[2] - q.corners[0]);
+            assert!(n.normalize().abs_diff_eq(q.normal, 1e-5), "counter-clockwise from outside");
+            assert!(q.corners.iter().all(|c| c.y >= 0.0 && c.y <= 13.0 / 16.0 + 1e-6));
+        }
+        let mut w = world();
+        w.set_block(P, super::super::decorated_pot(Facing::South, false, false));
+        w.restore_pot_item(P, &pot_item(d));
+        assert_eq!(w.sherd_pots().collect::<Vec<_>>(), vec![(P, Facing::South, d)]);
+        w.restore_pot_item(P, &pot_item(PotDecorations::all_brick()));
+        assert_eq!(w.sherd_pots().count(), 0);
     }
 
     #[test]

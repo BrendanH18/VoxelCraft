@@ -1,6 +1,7 @@
 //! Banners and (v0.16 Track C) mob heads draw as free-standing models, as
 //! Java's `BannerRenderer` and `SkullBlockRenderer` draw them, within the
-//! block entity view distance of the camera.
+//! block entity view distance of the camera, and (v1.0 second gap round
+//! R5) decorated pots' sherd sides.
 
 use glam::DVec3;
 
@@ -41,6 +42,39 @@ impl Game {
                     swing: None,
                 }
             })
+            .chain(self.pot_models(camera))
             .collect()
+    }
+
+    /// v1.0 second gap round R5: decorated pots with sherd sides within the
+    /// view distance, drawn as their sides over the chunk mesh's pot.
+    fn pot_models(&self, camera: DVec3) -> impl Iterator<Item = BlockModel> + '_ {
+        use voxelcraft::inventory::components::Payload;
+        self.world
+            .sherd_pots()
+            .filter(move |(cell, ..)| {
+                (cell.as_dvec3() + DVec3::splat(0.5)).distance_squared(camera) < VIEW_DISTANCE.powi(2)
+            })
+            .map(|(cell, _, d)| {
+                let centre = cell.as_dvec3() + DVec3::splat(0.5);
+                BlockModel {
+                    min: cell.as_dvec3(),
+                    size: 1.0,
+                    block: self.world.get_block(cell).unwrap_or(crate::world::block::Block::AIR),
+                    sky_light: crate::entity::sky_light(&self.world, centre),
+                    block_light: self.torch_light(centre),
+                    yaw: 0.0,
+                    icon: None,
+                    orient: None,
+                    tint: [255; 4],
+                    glint: false,
+                    translucent: false,
+                    mesh: None,
+                    transform: None,
+                    patterns: Payload::Pot(Box::new(d)).intern(),
+                    lid: None,
+                    swing: None,
+                }
+            })
     }
 }
