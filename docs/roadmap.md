@@ -2385,6 +2385,41 @@ reference and save/reload records, unless the owner names exceptions
 owner plays the build, the integrator applies that rule, refreshes the
 inventory and §8, bumps the version to 1.0.0 and writes the release notes.
 
+<a id="v10-round-2-2026-11-29"></a>
+
+**v1.0 second gap round (owner, 2026-11-29).** After the owner's play of
+`1d3d4b2` verified 18 rows (21 in all), 103 rows stayed Implemented,
+unverified because their records name remaining Java differences, and
+BLD-05c stayed Partial. Asked whether to tag with them listed, the owner
+chose to close them first. Each track closes every remaining difference
+its rows and their linked records name, matching Java 26.3, adds the
+save/reload evidence a row lacks, and corrects stale row text.
+Generation 7 hasn't shipped, so its output may change; generations 1–6
+must not. PLY-04b, UX-04a and UX-04b have no Java counterpart: their own
+records and checks are their evidence (the integrator's reading, for the
+owner to overrule). IDs are reserved in
+[architecture](architecture.md#v10-second-gap-round-reservations).
+
+| Track | Rows |
+| --- | --- |
+| R1. Player movement and poses | PLY-01b, PLY-01c, PLY-02a, PLY-02b, PLY-02c, PLY-05d, PLY-06a |
+| R2. Player damage, effects and rules | PLY-03a, PLY-03b, PLY-03c, PLY-03d, PLY-04a, PLY-04b |
+| R3. Combat | PLY-05a, PLY-05b, PLY-05c |
+| R4. Building blocks | BLD-01a, BLD-01c, BLD-01d, BLD-03a, BLD-03b, BLD-04d, BLD-04e, BLD-04f, BLD-05a, ENV-02 |
+| R5. Crafting and container screens | BLD-02a, AUT-03, BLD-05b, UX-03c |
+| R6. Models and art | BLD-05c, UX-01, MOB-06 |
+| R7. Overworld terrain and features | GEN-02a, GEN-02b, GEN-02c, GEN-03, GEN-06 |
+| R8. Structures I | GEN-05a, GEN-05b, GEN-05c, GEN-05d, GEN-05e |
+| R9. Structures II, Nether, End and portals | GEN-05f, GEN-05g, GEN-05h, GEN-05i, GEN-05j, GEN-04a, GEN-04b, GEN-04c |
+| R10. Mob movement and AI | MOB-01a, MOB-01c, MOB-02a, MOB-02b, MOB-02c, MOB-02d |
+| R11. Animals, farming and mounts | MOB-03a, MOB-03b, MOB-03c, MOB-03d, MOB-03e, FOO-01b, FOO-02, FOO-04a, FOO-04b, FOO-04c |
+| R12. Hostile and Nether mobs, the End fight | MOB-04a, MOB-04b, MOB-04c, PRO-05 |
+| R13. Villagers, raids and loot | MOB-05a, MOB-05b, MOB-05c, MOB-05d, FOO-03 |
+| R14. Progression | PRO-01, PRO-02, PRO-03, PRO-04, PRO-06, PRO-07 |
+| R15. Environment and redstone | ENV-01a, ENV-01b, ENV-03, ENV-05, AUT-01a, AUT-01b, AUT-02, AUT-04a, AUT-04b, AUT-04c, AUT-05 |
+| R16. Sound and captions | UX-02, UX-03d |
+| R17. Screens, options, installers and saves | UX-03a, UX-03b, UX-03e, UX-03f, UX-03g, UX-04a, UX-04b, UX-05a, UX-05b |
+
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;
 fresh-world and long-session acceptance passes are recorded; save migration/

@@ -1552,6 +1552,35 @@ makes appended orderings contiguous in landing order.
 | 14054–14069 | — | 4066–4079 | 7. Art and motion |
 | 14070–14335 | 1938–1949, 1982–2199 | 4088–4095 | Integrator (2026-11-28, the final wave, from this row: F3 visuals states 14070–14101 and layers 4088–4091; F4 sounds items 1982–1991; F5 structures states 14102–14133 and items 1992–2001; F7 physics states 14134–14165) |
 
+### v1.0 second gap round reservations
+
+Reserved on 2026-11-29 for the [second gap round](roadmap.md#v10-round-2-2026-11-29),
+from the integrator's spare after the final wave (states 14166–14335,
+items 2002–2199). Every texture layer up to 4095 is in use: R6 alone may
+grow the block texture array, appending layers 4096–4223; other tracks
+redraw within their existing layers or record what they need. The rules
+of the reservations above apply.
+
+| Block states | Item IDs | Texture layers | Track |
+| --- | --- | --- | --- |
+| — | 2002–2003 | — | R1. Player movement and poses |
+| — | 2004–2005 | — | R2. Player damage, effects and rules |
+| — | 2006 | — | R3. Combat |
+| 14166–14197 | 2007–2016 | — | R4. Building blocks |
+| — | 2017–2021 | — | R5. Crafting and container screens |
+| 14198–14213 | 2022–2026 | 4096–4223 | R6. Models and art |
+| 14214–14229 | 2027–2031 | — | R7. Overworld terrain and features |
+| 14230–14245 | 2032–2036 | — | R8. Structures I |
+| 14246–14261 | 2037–2041 | — | R9. Structures II, Nether, End and portals |
+| — | 2042–2046 | — | R10. Mob movement and AI |
+| — | 2047–2051 | — | R11. Animals, farming and mounts |
+| — | 2052–2056 | — | R12. Hostile and Nether mobs, the End fight |
+| — | 2057–2061 | — | R13. Villagers, raids and loot |
+| 14262–14269 | 2062–2066 | — | R14. Progression |
+| 14270–14301 | 2067–2076 | — | R15. Environment and redstone |
+| — | — | — | R16. Sound and captions; R17. Screens, options, installers and saves |
+| 14302–14335 | 2077–2199 | — | Integrator |
+
 ## Assessment branch ID reservations
 
 The assessment inspected `main` and retained v0.7 `f5bf0d1` before allocating
