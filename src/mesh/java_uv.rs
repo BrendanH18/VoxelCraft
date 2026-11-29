@@ -161,6 +161,56 @@ pub(super) struct JModel {
 pub(super) enum JKind {
     Glow,
     LanternHandle,
+    Anvil,
+    Grindstone,
+    Lectern,
+    Stonecutter,
+    /// The bell's frame (`bell_floor`); its body stays the game's boxes.
+    Bell,
+    LightningRod { stage: u8, on: bool },
+    Chain { layer: u16 },
+    Campfire { soul: bool },
+    Candle { colour: u8, lit: bool },
+    CandleCake { colour: u8, lit: bool },
+    BrewingStand,
+    Stem { age: u8 },
+    AttachedStem,
+    Crop,
+    FlowerPot,
+    PottedCross { plant: u16 },
+    Piston { sticky: bool },
+    PistonHead { sticky: bool },
+    Observer { on: bool },
+}
+
+/// v1.0 second gap round R6: the cross-shaped blocks drawn from baked
+/// faces instead (stems and crops), meshed with the shaped blocks.
+pub(super) fn cross_model(b: Block) -> bool {
+    crate::world::crops::stem(b).is_some() || b.as_crop().is_some()
+}
+
+/// v1.0 second gap round R6: the full cubes drawn from baked faces instead
+/// (pistons and observers, whose side faces turn with their facing in
+/// Java's models), meshed with the shaped blocks.
+pub(super) fn cube_model(b: Block) -> bool {
+    use crate::world::redstone_blocks::{Component, component};
+    matches!(component(b), Some(Component::Piston { extended: false, .. } | Component::Observer { .. }))
+}
+
+/// Java's six-way rows (down, up, north, south, west, east) of the game's
+/// redstone facing (`redstone_blocks::direction`: the four horizontal
+/// facings, then up and down).
+fn six_way(facing: u8) -> usize {
+    match facing {
+        4 => 1,
+        5 => 0,
+        f => match Facing::ALL[usize::from(f)] {
+            Facing::North => 2,
+            Facing::South => 3,
+            Facing::West => 4,
+            Facing::East => 5,
+        },
+    }
 }
 
 /// v1.0 second gap round R6: the baked faces of `b` (canonical), if the
@@ -168,7 +218,6 @@ pub(super) enum JKind {
 /// (canonical) block beside it each way.
 pub(super) fn java_model(b: Block, neighbour: impl Fn(Facing) -> Block) -> Option<JModel> {
     use crate::world::redstone_blocks::{Component, component};
-    let _ = &neighbour;
     match component(b) {
         Some(Component::Repeater { facing, delay, on: true }) => {
             let java = facing.clockwise().clockwise();
@@ -191,19 +240,156 @@ pub(super) fn java_model(b: Block, neighbour: impl Fn(Facing) -> Block) -> Optio
     if let Some(hanging) = lantern_hanging(b) {
         return Some(JModel { faces: J_LANTERN_HANDLES[usize::from(hanging)], kind: JKind::LanternHandle });
     }
+    let m = |faces: &'static [u16], kind| Some(JModel { faces, kind });
+    match component(b) {
+        // The game's facing is the platform's (Java's).
+        Some(Component::Piston { facing, sticky, extended }) => {
+            return m(J_PISTONS[usize::from(extended) * 6 + six_way(facing)], JKind::Piston { sticky });
+        }
+        Some(Component::PistonHead { facing, sticky }) => {
+            return m(J_PISTON_HEADS[six_way(facing) * 2], JKind::PistonHead { sticky });
+        }
+        // The game's facing is the front's (Java's).
+        Some(Component::Observer { facing, on }) => return m(J_OBSERVERS[six_way(facing)], JKind::Observer { on }),
+        _ => {}
+    }
+    // Anvils: the game keeps only the top's axis; Java's south (top along
+    // z) and east (along x) rows.
+    if let Some(crate::world::block::Shaped::Anvil { along_x }) = b.shaped() {
+        return m(J_ANVILS[if along_x { 2 } else { 0 }], JKind::Anvil);
+    }
+    if let Some((face, facing)) = crate::world::mount_states::grindstone_state(b.0) {
+        use crate::world::mount_states::AttachFace;
+        let f = match face {
+            AttachFace::Floor => 0,
+            AttachFace::Wall => 1,
+            AttachFace::Ceiling => 2,
+        };
+        return m(J_GRINDSTONES[f * 4 + facing_index(facing)], JKind::Grindstone);
+    }
+    if let Some((facing, _, _)) = crate::world::workstations::lectern(b.0) {
+        return m(J_LECTERNS[facing_index(facing)], JKind::Lectern);
+    }
+    if let Some((base, facing)) = crate::world::village_blocks::oriented(b.0) {
+        if base == Block::STONECUTTER {
+            return m(J_STONECUTTERS[facing_index(facing)], JKind::Stonecutter);
+        }
+        // The game's bells stand on the floor (`attachment=floor`).
+        if base == Block::BELL {
+            return m(J_BELLS[facing_index(facing)], JKind::Bell);
+        }
+    }
+    if let Some(c) = crate::world::copper::state(b) {
+        use crate::world::copper::Family;
+        match c.family {
+            Family::Rod => {
+                // Local: up, down, then the four facings; powered from 12.
+                let row = match c.local % 6 {
+                    0 => 1,
+                    1 => 0,
+                    i => match Facing::ALL[usize::from(i - 2)] {
+                        Facing::North => 2,
+                        Facing::South => 3,
+                        Facing::West => 4,
+                        Facing::East => 5,
+                    },
+                };
+                return m(J_LIGHTNING_RODS[row], JKind::LightningRod { stage: c.stage as u8, on: c.local >= 12 });
+            }
+            Family::Chain => {
+                let layer = crate::content::model_art::COPPER_CHAIN + c.stage as u16;
+                return m(J_CHAINS[chain_row(c.local % 3)], JKind::Chain { layer });
+            }
+            _ => {}
+        }
+    }
+    if let Some(crate::world::block::Shaped::Chain(axis)) = b.shaped() {
+        return m(J_CHAINS[chain_row(u16::from(axis))], JKind::Chain { layer: crate::content::model_art::CHAIN });
+    }
+    if let Some(c) = crate::world::utilities::campfire_of(b) {
+        return m(J_CAMPFIRES[facing_index(c.facing) * 2 + usize::from(c.lit)], JKind::Campfire { soul: c.soul });
+    }
+    if let Some(c) = crate::world::colour_blocks::candle::decode(b.0) {
+        return m(J_CANDLES[usize::from(c.candles - 1)], JKind::Candle { colour: c.colour, lit: c.lit });
+    }
+    if let Some((colour, lit)) = crate::world::colour_blocks::candle::decode_cake(b.0) {
+        return m(J_CANDLE_CAKES[0], JKind::CandleCake { colour, lit });
+    }
+    if b == Block::BREWING_STAND {
+        // The game keeps no bottles in the block's state: Java's three
+        // empty arms (`has_bottle_*` false).
+        return m(J_BREWING_STANDS[0], JKind::BrewingStand);
+    }
+    if let Some((_, age, attached)) = crate::world::crops::stem(b) {
+        return match attached {
+            Some(facing) => m(J_ATTACHED_STEMS[facing_index(facing)], JKind::AttachedStem),
+            None => m(J_STEMS[usize::from(age.min(7))], JKind::Stem { age }),
+        };
+    }
+    if b.as_crop().is_some() {
+        return m(J_CROPS[0], JKind::Crop);
+    }
+    if crate::world::utilities::is_pot(b) {
+        return match crate::world::utilities::potted_plant(b) {
+            None => m(J_FLOWER_POTS[0], JKind::FlowerPot),
+            Some(plant) if plant.kind() == crate::world::block::RenderKind::Cross => {
+                m(J_POTTED_CROSSES[0], JKind::PottedCross { plant: plant.0 })
+            }
+            Some(_) => None,
+        };
+    }
     None
+}
+
+/// v1.0 second gap round R6: the baked faces of `b`'s item model, for the
+/// families whose item is the unturned block model (`items/*.json` naming
+/// `block/<name>`): anvils (facing south), grindstones (floor, north),
+/// lecterns and stonecutters (north), lightning rods (up), pistons and
+/// observers (north).
+pub(super) fn java_item_model(b: Block) -> Option<JModel> {
+    use crate::world::redstone_blocks::{Component, component};
+    let jm = java_model(b, |_| Block::AIR)?;
+    let faces = match jm.kind {
+        JKind::Anvil => J_ANVILS[0],
+        JKind::Grindstone => J_GRINDSTONES[facing_index(Facing::North)],
+        JKind::Lectern => J_LECTERNS[facing_index(Facing::North)],
+        JKind::Stonecutter => J_STONECUTTERS[facing_index(Facing::North)],
+        JKind::LightningRod { .. } => J_LIGHTNING_RODS[1],
+        JKind::Piston { .. } if matches!(component(b), Some(Component::Piston { extended: false, .. })) => J_PISTONS[2],
+        JKind::Observer { .. } => J_OBSERVERS[2],
+        _ => return None,
+    };
+    Some(JModel { faces, ..jm })
+}
+
+/// Java's chain rows (x, y, z) of the game's chain axis (0 y, 1 x, 2 z).
+fn chain_row(axis: u16) -> usize {
+    match axis {
+        1 => 0,
+        2 => 2,
+        _ => 1,
+    }
 }
 
 impl JModel {
     /// Whether the baked faces are the block's whole model (its boxes not
     /// drawn), rather than the parts other tables leave out.
     pub(super) fn replaces(&self) -> bool {
-        !matches!(self.kind, JKind::Glow | JKind::LanternHandle)
+        !matches!(self.kind, JKind::Glow | JKind::LanternHandle | JKind::Bell)
     }
     /// Whether the faces need the alpha test even when the block's are
     /// drawn opaque.
     pub(super) fn cutout(&self) -> bool {
-        matches!(self.kind, JKind::Glow | JKind::LanternHandle)
+        !matches!(
+            self.kind,
+            JKind::Anvil
+                | JKind::Grindstone
+                | JKind::Lectern
+                | JKind::Bell
+                | JKind::Piston { .. }
+                | JKind::PistonHead { .. }
+                | JKind::Observer { .. }
+        )
     }
     /// Whether the faces are lit flat whatever the model says (Java draws
     /// the lit diode's and lantern's planes without ambient occlusion:
@@ -212,14 +398,107 @@ impl JModel {
     pub(super) fn flat(&self) -> bool {
         matches!(self.kind, JKind::Glow | JKind::LanternHandle)
     }
-    /// The texture layer of slot `tex` on `b`, given the layer its face
-    /// would use (`layer`).
-    pub(super) fn layer(&self, b: Block, tex: u8, layer: u32) -> u32 {
-        match self.kind {
+    /// The number of the block's own boxes the baked faces stand in for
+    /// when they don't replace them all (the bell's frame: its posts and
+    /// bar come first, the body after).
+    pub(super) fn boxes_replaced(&self) -> usize {
+        if self.kind == JKind::Bell { 3 } else { 0 }
+    }
+
+    /// The texture layer of `face`'s slot on `b`, given the layer its
+    /// direction's face would use (`layer`).
+    pub(super) fn layer(&self, b: Block, face: &JFace, layer: u32) -> u32 {
+        use crate::content::model_art as a;
+        use crate::world::block::tex as t;
+        let tex = face.tex;
+        let l: u16 = match self.kind {
             // The diode's glow planes: the lit torch's layer.
-            JKind::Glow => model_layer(b, tex, layer),
-            JKind::LanternHandle => layer,
-        }
+            JKind::Glow => return model_layer(b, tex, layer),
+            JKind::LanternHandle | JKind::Crop => return layer,
+            // `#body`, `#top` (the top's wear is the block's up face).
+            JKind::Anvil => [t::ANVIL, b.info().tex[2]][usize::from(tex.min(1))],
+            // `#pivot`, `#round`, `#side`, `#leg` (dark oak log).
+            JKind::Grindstone => {
+                [a::GRINDSTONE_PIVOT, a::GRINDSTONE_ROUND, a::GRINDSTONE_SIDE, t::DARK_OAK_LOG_SIDE][usize::from(tex.min(3))]
+            }
+            // `#bottom` (oak planks), `#base`, `#front`, `#sides`, `#top`.
+            JKind::Lectern => {
+                [t::PLANKS, a::LECTERN_BASE, a::LECTERN_FRONT, a::LECTERN_SIDES, a::LECTERN_TOP][usize::from(tex.min(4))]
+            }
+            // `#bottom`, `#top`, `#side`, `#saw`.
+            JKind::Stonecutter => {
+                let village = t::VILLAGE + 13 * 3;
+                [village + 2, village + 1, village, a::STONECUTTER_SAW][usize::from(tex.min(3))]
+            }
+            // `#bar` (dark oak planks), `#post` (stone).
+            JKind::Bell => [t::DARK_OAK_PLANKS, t::STONE][usize::from(tex.min(1))],
+            JKind::LightningRod { on: true, .. } => a::LIGHTNING_ROD_ON,
+            JKind::LightningRod { stage, .. } => a::LIGHTNING_ROD + u16::from(stage),
+            JKind::Chain { layer } => layer,
+            // `#log`, `#lit_log`, `#fire` (the game's animated fire).
+            JKind::Campfire { soul } => match tex {
+                0 => a::CAMPFIRE_LOG,
+                1 if soul => a::SOUL_CAMPFIRE_LOG_LIT,
+                1 => a::CAMPFIRE_LOG_LIT,
+                _ if soul => 1300,
+                _ => 89,
+            },
+            // `#all`: the wax, the wick on its turned planes.
+            JKind::Candle { colour, lit } => candle_layer(colour, lit, face.turned()),
+            // `#bottom`, `#side`, `#top`, `#candle`.
+            JKind::CandleCake { colour, lit } => match tex {
+                0 => t::CAKE_BOTTOM,
+                1 => t::CAKE_SIDE,
+                2 => t::CAKE_TOP,
+                _ => candle_layer(colour, lit, face.turned()),
+            },
+            // `#base`, `#stand`.
+            JKind::BrewingStand => [a::BREWING_STAND_BASE, a::BREWING_STAND][usize::from(tex.min(1))],
+            JKind::Stem { age } => a::STEM + u16::from(age.min(7)),
+            JKind::AttachedStem => [a::ATTACHED_STEM_LOWER, a::ATTACHED_STEM][usize::from(tex.min(1))],
+            // `#flowerpot`, `#dirt` (and the plant).
+            JKind::FlowerPot => [a::FLOWER_POT, t::DIRT][usize::from(tex.min(1))],
+            JKind::PottedCross { plant } => match tex {
+                0 => a::FLOWER_POT,
+                1 => t::DIRT,
+                _ => Block(plant).info().tex[0],
+            },
+            // `#bottom`, `#platform`, `#side`, `#inside`.
+            JKind::Piston { sticky } => match tex {
+                0 => a::PISTON_BOTTOM,
+                1 if sticky => 1132,
+                1 => 1131,
+                2 => a::PISTON_SIDE,
+                _ => a::PISTON_INNER,
+            },
+            // `#platform`, `#side`, `#unsticky`.
+            JKind::PistonHead { sticky } => match tex {
+                0 if sticky => 1132,
+                0 => 1131,
+                1 => a::PISTON_SIDE,
+                _ => 1131,
+            },
+            // `#bottom` (the back), `#side`, `#top`, `#front`.
+            JKind::Observer { on } => match tex {
+                0 if on => 1135,
+                0 => 1134,
+                1 => a::OBSERVER_SIDE,
+                2 => a::OBSERVER_TOP,
+                _ => 1133,
+            },
+        };
+        u32::from(l)
+    }
+}
+
+/// A candle's layer: its colour's wax, or the wick (lit or not) on the
+/// wick's turned planes.
+fn candle_layer(colour: u8, lit: bool, wick: bool) -> u16 {
+    use crate::content::model_art as a;
+    if wick {
+        if lit { a::CANDLE_WICK_LIT } else { a::CANDLE_WICK }
+    } else {
+        crate::world::colour_blocks::tex::WAX + u16::from(colour)
     }
 }
 

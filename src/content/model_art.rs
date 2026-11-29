@@ -46,7 +46,10 @@ pub const STEM: u16 = TEX + 30;
 /// tint).
 pub const ATTACHED_STEM_LOWER: u16 = TEX + 38;
 pub const ATTACHED_STEM: u16 = TEX + 39;
-pub const TEX_END: u16 = TEX + 40;
+/// The piston's back and the face inside an extended piston.
+pub const PISTON_BOTTOM: u16 = TEX + 40;
+pub const PISTON_INNER: u16 = TEX + 41;
+pub const TEX_END: u16 = TEX + 42;
 const _: () = assert!(TEX_END <= 4224, "R6's reservation is 4096-4223");
 
 /// Java's stem tint by age (`StemBlock`'s colour: red `age * 32`, green
@@ -93,7 +96,7 @@ pub fn pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
             if x >= 8 || y >= 12 {
                 return CLEAR;
             }
-            let groove = y % 3 == 0;
+            let groove = y.is_multiple_of(3);
             shade([150, 146, 140], g * if groove { 0.82 } else { 1.0 })
         }
         GRINDSTONE_SIDE => {
@@ -166,7 +169,7 @@ pub fn pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
             if r > 7.4 {
                 return CLEAR;
             }
-            let tooth = r > 6.2 && (x + y) % 2 == 0;
+            let tooth = r > 6.2 && (x + y).is_multiple_of(2);
             if r > 6.2 && !tooth {
                 return CLEAR;
             }
@@ -251,7 +254,7 @@ pub fn pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
         }
         CAULDRON_INNER => {
             // The inside walls and floor: dark iron, a seam every 8 texels.
-            let seam = x % 8 == 0 || y % 8 == 0;
+            let seam = x.is_multiple_of(8) || y.is_multiple_of(8);
             shade([46, 46, 50], g * if seam { 0.8 } else { 1.0 })
         }
         _ if (CHAIN..COPPER_CHAIN + 4).contains(&layer) => {
@@ -260,7 +263,7 @@ pub fn pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
             let c = if layer == CHAIN { [72, 76, 86] } else { COPPER[usize::from(layer - COPPER_CHAIN)] };
             let flat = (y / 4).is_multiple_of(2);
             let on = match x {
-                0..=2 if flat => !(x == 1 && y % 4 != 0 && y % 4 != 3),
+                0..=2 if flat => !(x == 1 && !y.is_multiple_of(4) && y % 4 != 3),
                 3..=5 if !flat => x == 4,
                 _ => false,
             };
@@ -287,6 +290,20 @@ pub fn pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
                 let slot = (6..=9).contains(&x) && (5..=11).contains(&y);
                 shade(stone, g * if frame { 0.7 } else if slot { 0.55 } else { 1.0 })
             }
+        }
+        PISTON_BOTTOM => {
+            // Stone framed in iron, a round plug in the middle.
+            let frame = x == 0 || x == 15 || y == 0 || y == 15;
+            let (dx, dy) = (x as f32 - 7.5, y as f32 - 7.5);
+            let plug = dx * dx + dy * dy < 9.0;
+            shade(stone, g * if frame { 0.7 } else if plug { 0.8 } else { 1.0 })
+        }
+        PISTON_INNER => {
+            // The extended piston's front: the arm's socket, a dark square
+            // in the stone.
+            let socket = (5..=10).contains(&x) && (5..=10).contains(&y);
+            let frame = x == 0 || x == 15 || y == 0 || y == 15;
+            shade(stone, g * if socket { 0.45 } else if frame { 0.7 } else { 0.95 })
         }
         OBSERVER_SIDE => {
             // Stone framed in darker stone with a groove down the middle.

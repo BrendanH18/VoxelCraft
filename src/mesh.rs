@@ -165,6 +165,40 @@ pub fn item_face_uvs(block: Block, face: usize, min: [u8; 3], max: [u8; 3], uv: 
     out
 }
 
+/// v1.0 second gap round R6: one face of a block item's model baked from
+/// Java's: corners (block units, counter-clockwise seen from the front),
+/// UVs (texture units), texture layer and outward normal.
+pub struct JavaItemFace {
+    pub corners: [[f32; 3]; 4],
+    pub uv: [[f32; 2]; 4],
+    pub layer: u16,
+    pub normal: [f32; 3],
+}
+
+/// v1.0 second gap round R6: the faces of `block`'s item model where it is
+/// Java's unturned block model drawn from baked faces (anvils, grindstones,
+/// lecterns, stonecutters, lightning rods, pistons, observers); `None` for
+/// any other block.
+pub fn java_item_faces(block: Block) -> Option<Vec<JavaItemFace>> {
+    let b = block.canonical();
+    let jm = java_uv::java_item_model(b)?;
+    Some(
+        jm.faces
+            .iter()
+            .map(|&id| {
+                let f = java_uv::jface(id);
+                let corners: [[f32; 3]; 4] = std::array::from_fn(|k| f.vertex(k));
+                let uv = std::array::from_fn(|k| f.tex_uv(k));
+                let base = b.info().tex[usize::from(f.dir)] as u32;
+                let layer = jm.layer(b, f, base) as u16;
+                let (a, c) = (glam::Vec3::from(corners[0]), glam::Vec3::from(corners[1]));
+                let normal = (c - a).cross(glam::Vec3::from(corners[2]) - a).normalize_or_zero().to_array();
+                JavaItemFace { corners, uv, layer, normal }
+            })
+            .collect(),
+    )
+}
+
 /// Margin for adjacent face/corner light, AO and connected shape samples.
 pub const MARGIN: usize = 1;
 /// Region edge length.
@@ -574,7 +608,7 @@ fn push_java_faces(
             continue;
         }
         let base = tex::tinted(b.info().tex[dir], foliage[x + z * CHUNK_SIZE]) as u32;
-        let layer = jm.layer(b, f.tex, base);
+        let layer = jm.layer(b, f, base);
         let (ao, light) = if f.no_ao() || emits || jm.flat() {
             (0xFF, u32::from(sky[front] | blk[front] << 4) * 0x0101_0101)
         } else {
@@ -737,8 +771,22 @@ fn mesh_region(r: &Region, foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE], origin: glam
                             RenderKind::Cutout if face == 2 && b.top_drop() > 0 => true,
                             // Ice: the only translucent block that isn't a fluid.
                             RenderKind::Opaque | RenderKind::Cutout | RenderKind::Translucent => face_visible(b, n),
+                            // v1.0 second gap round R6: stems and crops are
+                            // Java's baked planes, drawn with the shaped blocks.
+                            RenderKind::Cross if face == 0 && java_uv::cross_model(b.canonical()) => {
+                                shaped_cells.push((i as usize, Boxes::new()));
+                                false
+                            }
                             RenderKind::Cross if face == 0 => {
                                 cross_cells.push(i as usize);
+                                false
+                            }
+                            // v1.0 second gap round R6: pistons and observers,
+                            // whose sides turn with them in Java's models.
+                            RenderKind::Opaque if java_uv::cube_model(b) => {
+                                if face == 0 {
+                                    shaped_cells.push((i as usize, Boxes::new()));
+                                }
                                 false
                             }
                             RenderKind::Shaped if face == 0 && side_cross(b).is_some() => {
@@ -1056,8 +1104,12 @@ fn mesh_region(r: &Region, foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE], origin: glam
             // v1.0 gap track 6e: Java's explicit face UVs (`java_uv`).
             let java_uvs = java_uv::has_ops(b);
             let frogspawn = b == crate::world::frog_blocks::FROGSPAWN;
+            let replaced = java_cells[k].map_or(0, |jm| jm.boxes_replaced());
             for (j, bx) in boxes.as_slice().iter().enumerate() {
                 if cauldron.is_some() && model_cells[k].is_some() && j < CAULDRON_BODY {
+                    continue;
+                }
+                if j < replaced {
                     continue;
                 }
                 // v1.0 gap track 6e: Java's frogspawn is a plane at 1.5/16
