@@ -732,7 +732,7 @@ mod tests {
         ];
         mobs[4].ignite(8.0);
         mobs[6].aquatic.as_mut().unwrap().set_dry(250.0);
-        let mut potion = ThrownPotion::new(Potion::WATER, Some(PlayerId::HOST), at, DVec3::ZERO);
+        let potion = ThrownPotion::new(Potion::WATER, Some(PlayerId::HOST), at, DVec3::ZERO);
         let mut events = Vec::new();
         potion.shatter(&c, &mut mobs, &Default::default(), &mut Rng::new(1), &mut events);
         for i in 0..4 {

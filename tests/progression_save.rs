@@ -18,7 +18,6 @@ use voxelcraft::{
     world::{
         World,
         beacon::{BEACON, Event},
-        block::Block,
         storage::{LevelInfo, Storage},
         terrain::{Dimension, Generator},
     },
@@ -80,19 +79,18 @@ fn kit() -> Inventory {
     inv.slots[6] = Some(Stack::new(voxelcraft::content::fireworks::FIREWORK_ROCKET, 64));
     inv.slots[7] = Some(Stack::new(Item::splash_potion(Potion::WATER), 1));
     inv.slots[8] = Some(Stack::new(Item::TOTEM_OF_UNDYING, 1));
-    inv.slots[9] = Some(Stack::new(Item::potion(Potion::from_id("fire_resistance").unwrap()), 2));
+    inv.slots[9] = Some(Stack::new(Item::potion(Potion::from_id("fire_resistance").unwrap()), 1));
     inv.slots[10] = Some(Stack::new(Item::BLAZE_ROD, 5));
-    let mut elytra = enchanted(
-        voxelcraft::content::elytra::ELYTRA,
-        &[(Enchantment::Unbreaking, 3), (Enchantment::Mending, 1)],
-    );
+    let mut elytra =
+        enchanted(voxelcraft::content::elytra::ELYTRA, &[(Enchantment::Unbreaking, 3), (Enchantment::Mending, 1)]);
     elytra.damage = 300;
     inv.armor[1] = Some(elytra);
     inv.armor[0] = Some(enchanted(
         Item::armor(ArmorPiece::Helmet, ArmorMaterial::Netherite),
         &[(Enchantment::Protection, 4), (Enchantment::Respiration, 3)],
     ));
-    inv.armor[2] = Some(enchanted(Item::armor(ArmorPiece::Leggings, ArmorMaterial::Diamond), &[(Enchantment::Protection, 4)]));
+    inv.armor[2] =
+        Some(enchanted(Item::armor(ArmorPiece::Leggings, ArmorMaterial::Diamond), &[(Enchantment::Protection, 4)]));
     inv.armor[3] = Some(enchanted(
         Item::armor(ArmorPiece::Boots, ArmorMaterial::Iron),
         &[(Enchantment::SoulSpeed, 3), (Enchantment::FeatherFalling, 4)],
@@ -133,7 +131,11 @@ fn progression_worker() {
             w.tick_beacons(t);
         }
         assert_eq!(w.beacon_levels(BEACON_AT), 4);
-        assert!(w.set_beacon_powers(BEACON_AT, Some(voxelcraft::simulation::effects::Effect::Haste), Some(voxelcraft::simulation::effects::Effect::Haste)));
+        assert!(w.set_beacon_powers(
+            BEACON_AT,
+            Some(voxelcraft::simulation::effects::Effect::Haste),
+            Some(voxelcraft::simulation::effects::Effect::Haste)
+        ));
         let mut effects = Effects::default();
         effects.add(voxelcraft::simulation::effects::Effect::Haste, 1, 340);
         let mut ender = Inventory::default();
@@ -182,7 +184,14 @@ fn progression_worker() {
         // The beacon keeps its pyramid and powers and pulses Haste II again.
         w.load_beacons(&level.props["beacons"]);
         let b = w.beacon(BEACON_AT).unwrap();
-        assert_eq!((b.levels, b.primary, b.secondary), (4, Some(voxelcraft::simulation::effects::Effect::Haste), Some(voxelcraft::simulation::effects::Effect::Haste)));
+        assert_eq!(
+            (b.levels, b.primary, b.secondary),
+            (
+                4,
+                Some(voxelcraft::simulation::effects::Effect::Haste),
+                Some(voxelcraft::simulation::effects::Effect::Haste)
+            )
+        );
         let mut powers = Vec::new();
         for t in 1..=160 {
             w.tick_beacons(t);
