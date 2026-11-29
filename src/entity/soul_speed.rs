@@ -6,7 +6,8 @@
 //! a block change, `movement_speed` and `movement_efficiency` while active
 //! (applied in `Mob::ground_speed`), boot wear, and the `soul` particle and
 //! `particle.soul_escape` sound every fifth tick while moving on soul sand
-//! or soul soil.
+//! or soul soil. Frost Walker's `location_changed` disk of frosted ice runs
+//! here too, as for players (`World::frost_walk_by`).
 
 use glam::DVec3;
 
@@ -17,6 +18,7 @@ use crate::world::World;
 impl Entities {
     /// Once a tick, for every living mob.
     pub(super) fn tick_mob_soul_speed(&mut self, world: &mut World) {
+        self.tick_mob_frost_walker(world);
         let rng = &mut self.rng;
         for m in self.mobs.iter_mut().filter(|m| m.alive()) {
             let boots = m.equipment.get(Slot::Feet).copied();
@@ -57,6 +59,39 @@ impl Entities {
                     world.soul_sounds.push((m.pos, 0.6 + 0.4 * rng.next_f32()));
                 }
             }
+        }
+    }
+}
+
+impl Entities {
+    /// `frost_walker.json`'s `location_changed` for mobs: on a block change
+    /// (or new boots), on the ground and not riding, water under air
+    /// within the disk turns to frosted ice where no entity stands.
+    fn tick_mob_frost_walker(&mut self, world: &mut World) {
+        let level_of = |m: &super::Mob| {
+            m.equipment.get(Slot::Feet).map_or(0, |s| s.enchants.level(crate::enchant::Enchantment::FrostWalker))
+        };
+        if !self.mobs.iter().any(|m| level_of(m) > 0 || m.frost_walk.1 > 0) {
+            return;
+        }
+        let boxes: Vec<(DVec3, DVec3)> = self.mobs.iter().filter(|m| m.alive()).map(|m| m.aabb()).collect();
+        for m in self.mobs.iter_mut().filter(|m| m.alive()) {
+            let level = level_of(m);
+            let cell = m.pos.floor().as_ivec3();
+            let equipped = std::mem::replace(&mut m.frost_walk.1, level) != level;
+            if m.frost_walk.0 == Some(cell) && !equipped {
+                continue;
+            }
+            m.frost_walk.0 = Some(cell);
+            if level == 0 || !m.on_ground || m.riding.is_some() {
+                continue;
+            }
+            let blocked = |p: glam::IVec3| {
+                let (lo, hi) = (p.as_dvec3(), p.as_dvec3() + DVec3::ONE);
+                boxes.iter().any(|&(a, b)| a.cmplt(hi).all() && b.cmpgt(lo).all())
+            };
+            let source = crate::world::vibration::EventSource::mob(m.uid);
+            world.frost_walk_by(m.pos, level, blocked, source);
         }
     }
 }
@@ -139,5 +174,35 @@ mod tests {
         e.mobs[0].equipment.set(Slot::Feet, None);
         e.tick_mob_soul_speed(&mut w);
         assert!(!e.mobs[0].soul.active && e.mobs[0].soul.level == 0);
+    }
+
+    /// Frost Walker on a mob: a zombie in Frost Walker II
+    /// boots standing at the water's edge freezes the water around it.
+    #[test]
+    fn mobs_in_frost_walker_boots_freeze_water() {
+        let mut w = World::new_headless(Arc::new(Generator::new(15)), Default::default(), 2);
+        w.load_test_column(IVec2::ZERO, 63);
+        for x in 2..12 {
+            for z in 2..12 {
+                w.set_block(IVec3::new(x, 63, z), Block::WATER);
+            }
+        }
+        let mut e = Entities::new(15);
+        e.spawn(MobKind::Zombie, DVec3::new(6.5, 64.0, 6.5));
+        let mut boots = boots(0);
+        boots.enchants.set(Enchantment::FrostWalker, 2);
+        e.mobs[0].equipment.set(Slot::Feet, Some(boots));
+        e.mobs[0].on_ground = true;
+        e.tick_mob_soul_speed(&mut w);
+        let ice = crate::world::frosted_ice::frosted_ice(0);
+        assert_eq!(w.get_block(IVec3::new(6, 63, 6)), Some(ice), "under its feet");
+        assert_eq!(w.get_block(IVec3::new(9, 63, 6)), Some(ice), "radius 4 at level II");
+        assert_eq!(w.get_block(IVec3::new(11, 63, 6)), Some(Block::WATER), "out of the disk");
+        // Riding or in the air, nothing more freezes.
+        w.set_block(IVec3::new(6, 63, 6), Block::WATER);
+        e.mobs[0].pos.x += 1.0;
+        e.mobs[0].on_ground = false;
+        e.tick_mob_soul_speed(&mut w);
+        assert_eq!(w.get_block(IVec3::new(6, 63, 6)), Some(Block::WATER));
     }
 }

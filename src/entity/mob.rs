@@ -1443,6 +1443,10 @@ pub struct Mob {
     /// ([`crate::player::soul_speed`]): `location_changed` runs for any
     /// living entity. Not saved (Java's modifiers are transient).
     pub(crate) soul: crate::player::soul_speed::SoulSpeed,
+    /// R14 (PRO-03): Frost Walker's `location_changed` on mobs: the cell
+    /// it last ran at and the boots' level then (a change reruns it, as
+    /// Java runs the effects for newly equipped boots). Not saved.
+    pub(crate) frost_walk: (Option<glam::IVec3>, u8),
     /// v1.0 gap Track 7b: Java's client-side animation state
     /// ([`super::mob_anim`]). Not saved.
     pub anim: super::mob_anim::Anim,
@@ -1724,6 +1728,7 @@ impl Mob {
             swing_seen: 0.0,
             tick_count: 0,
             soul: Default::default(),
+            frost_walk: (None, 0),
             anim: Default::default(),
             sky_light: 1.0,
             block_light: 0.0,
