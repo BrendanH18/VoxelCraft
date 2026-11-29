@@ -246,7 +246,11 @@ pub(super) fn render(cue: Cue, rng: &mut Rng) -> Vec<f32> {
             if cue == Cue::GlowInkSacUse {
                 for (i, k) in [2.0, 2.5, 3.0].into_iter().enumerate() {
                     let start = samples(0.04 + i as f32 * 0.05);
-                    add_mode(&mut out, start, Mode { freq: f * k * 2.0, amp: 0.12, tau: 0.15, glide: 1.0, glide_tau: 0.02 });
+                    add_mode(
+                        &mut out,
+                        start,
+                        Mode { freq: f * k * 2.0, amp: 0.12, tau: 0.15, glide: 1.0, glide_tau: 0.02 },
+                    );
                 }
             }
             0.4

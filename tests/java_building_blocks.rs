@@ -51,17 +51,22 @@ fn every_state_burns_as_fire_block_bootstrap_says() {
             None => (0, 0),
         };
         if b.fire_odds() != expected {
-            wrong.entry(id.clone()).or_insert((b.name(), b.fire_odds(), expected));
+            let line = format!("{id} ({}, state {}): ours {:?}, Java {expected:?}", b.name(), b.0, b.fire_odds());
+            wrong.entry(id.clone()).or_insert(line);
         }
         if b.ignited_by_lava() != lava.contains(id.as_str()) {
-            lava_wrong.entry(id.clone()).or_insert((b.name(), b.ignited_by_lava()));
+            let line = format!("{id} ({}, state {}): ours {}", b.name(), b.0, b.ignited_by_lava());
+            lava_wrong.entry(id.clone()).or_insert(line);
         }
     }
-    assert!(wrong.is_empty(), "{} blocks burn unlike Java (name, ours, Java's):\n{wrong:#?}", wrong.len());
+    let lines = |m: &BTreeMap<String, String>| m.values().cloned().collect::<Vec<_>>().join("\n");
     assert!(
-        lava_wrong.is_empty(),
-        "{} blocks take lava fire unlike Java (name, ours):\n{lava_wrong:#?}",
-        lava_wrong.len()
+        wrong.is_empty() && lava_wrong.is_empty(),
+        "{} blocks burn unlike Java:\n{}\n{} blocks take lava fire unlike Java:\n{}",
+        wrong.len(),
+        lines(&wrong),
+        lava_wrong.len(),
+        lines(&lava_wrong)
     );
 }
 
@@ -146,7 +151,9 @@ fn property(b: Block, prop: &str) -> Option<String> {
                     (Some(Component::Piston { facing, .. } | Component::PistonHead { facing, .. }), _) => {
                         direction_name(r::direction(facing)).into()
                     }
-                    (_, Some(Shaped::Gate { facing, .. } | Shaped::Door { facing, .. })) => facing_name(facing).into(),
+                    (_, Some(Shaped::Gate { facing, .. } | Shaped::Door { facing, .. } | Shaped::Ladder(facing))) => {
+                        facing_name(facing).into()
+                    }
                     _ => return None,
                 }
             }
@@ -207,7 +214,7 @@ fn fences_walls_and_panes_join_blocks_as_java_does() {
     for (b, id) in resolved() {
         let Some(rule) = rules.get(id.as_str()) else { panic!("{id} has no connection rule") };
         let expected = if let Some(all) = rule.get("all") {
-            all.clone()
+            (all.clone(), String::new())
         } else {
             let props = rule["props"].as_array().unwrap();
             let mut key = Vec::new();
@@ -223,19 +230,22 @@ fn fences_walls_and_panes_join_blocks_as_java_does() {
             if key.len() != props.len() {
                 continue;
             }
-            rule["cases"][key.join(",")].clone()
+            (rule["cases"][key.join(",")].clone(), key.join(","))
         };
+        let (expected, key) = expected;
         let expected: Vec<u64> = expected.as_array().unwrap().iter().map(|v| v.as_u64().unwrap()).collect();
         checked += 1;
         if masks(b).as_slice() != expected.as_slice() {
-            wrong.entry(id).or_insert((b.name(), masks(b), expected));
+            let line = format!("{id} [{key}] ({}, state {}): ours {:?}, Java {expected:?}", b.name(), b.0, masks(b));
+            wrong.entry(format!("{id} [{key}]")).or_insert(line);
         }
     }
     assert!(unmapped.is_empty(), "states with properties the test can't read: {unmapped:#?}");
     assert!(
         wrong.is_empty(),
-        "{} blocks join unlike Java ([oak fence, nether brick fence, wall, pane] masks, bit 0 north; ours, Java's):\n{wrong:#?}",
-        wrong.len()
+        "{} block states join unlike Java ([oak fence, nether brick fence, wall, pane] masks, bit 0 north):\n{}",
+        wrong.len(),
+        wrong.values().cloned().collect::<Vec<_>>().join("\n")
     );
     assert!(checked > 10_000, "{checked}");
 }

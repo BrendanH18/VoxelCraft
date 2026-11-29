@@ -1029,7 +1029,6 @@ impl World {
         self.copper_interaction_particles(p, [1., 0.7, 0.2, 1.]);
         true
     }
-
 }
 
 /// R4: whether `b` is waxed copper (a block, shape or golem statue) that an
@@ -1086,7 +1085,8 @@ impl World {
             self.edit(p, encode(Copper { local: lit as u16 + 2 * signal as u16, ..c }), false);
             // R4: `checkAndFlip` plays `COPPER_BULB_TURN_ON` or `_OFF`.
             if toggled {
-                self.event_sounds.push((p, if lit { "block.copper_bulb.turn_on" } else { "block.copper_bulb.turn_off" }));
+                self.event_sounds
+                    .push((p, if lit { "block.copper_bulb.turn_on" } else { "block.copper_bulb.turn_off" }));
             }
         }
     }

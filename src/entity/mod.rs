@@ -236,6 +236,9 @@ pub enum MobSound {
     /// v1.0 final F9: an item frame or painting a piston broke
     /// (`ITEM_FRAME_BREAK`, `GLOW_ITEM_FRAME_BREAK` or `PAINTING_BREAK`).
     DecorBroken(decor::Kind),
+    /// R4: a cushion of this `DyeColor` index broke (`Cushion.dropItem`:
+    /// `CUSHION_BREAK` and its wool's breaking particles).
+    CushionBroken(u8),
 }
 
 /// Something an entity did that the game needs to react to.

@@ -755,6 +755,21 @@ impl Game {
                             super::utilities::decor_feedback(&mut self.audio, pos, effect);
                             continue;
                         }
+                        // R4: `Cushion.dropItem`: `CUSHION_BREAK` (1, 1) and
+                        // ten of its wool's block particles (shown here as
+                        // the wool's breaking burst at its cell).
+                        MobSound::CushionBroken(colour) => {
+                            let dye = crate::color::DyeColor::ALL[usize::from(colour.min(15))];
+                            let wool = crate::world::block::Block::wool(dye);
+                            self.world.particles.push(crate::particles::Request::Break {
+                                cell: pos.floor().as_ivec3(),
+                                block: wool,
+                            });
+                            let cue = crate::audio::building::Cue::CushionBreak;
+                            let source = crate::audio::SoundSource::Neutral;
+                            self.audio.play_in(source, Sound::Building(cue), Some(pos), 1.0, (1.0, 1.0));
+                            continue;
+                        }
                         MobSound::Allay(action) => (Sound::Allay(action), 0.8),
                         MobSound::Warden(cue) => (Sound::Warden(cue), warden_volume(cue)),
                         MobSound::Hurt(MobKind::Warden) => (Sound::Warden(voxelcraft::entity::warden::Cue::Hurt), 1.0),
