@@ -193,6 +193,7 @@ fn sample_int(v: &Value, rng: &mut Rng) -> i32 {
             }
             0
         }
+        "clamped" => sample_int(&v["source"], rng).clamp(int("min_inclusive"), int("max_inclusive")),
         _ => 0,
     }
 }
@@ -336,21 +337,34 @@ impl Generator {
                     let salt = hash3(i as i32, 0x5A, 0x7C, SALT);
                     let mut rng = Rng(hash3(cx, cz, i as i32, self.seed ^ salt));
                     let origin = IVec3::new(cx * JAVA_CELL, 0, cz * JAVA_CELL);
-                    self.run(patch, 0, origin, &mut rng, &mut r, &noise);
+                    self.run(patch, &patch.placement, &patch.feature, origin, &mut rng, &mut r, &noise);
                 }
             }
         }
     }
 
-    /// Runs `patch`'s placement modifiers from `step` on, for one position.
-    fn run(&self, patch: &Patch, step: usize, p: IVec3, rng: &mut Rng, r: &mut Reader, noise: &Perlin) {
-        let Some(m) = patch.placement.get(step) else {
+    /// Runs placement modifiers `steps` (of `patch`, or of a selector's
+    /// choice) for one position, then `feature` where they all pass.
+    #[allow(clippy::too_many_arguments)]
+    fn run(
+        &self,
+        patch: &Patch,
+        steps: &[Value],
+        feature: &Value,
+        p: IVec3,
+        rng: &mut Rng,
+        r: &mut Reader,
+        noise: &Perlin,
+    ) {
+        let Some(m) = steps.first() else {
             // Every modifier passed: the feature, with its own stream.
             let mut own = Rng(rng.next_u64());
-            self.place_feature(patch, p, &mut own, r, noise);
+            self.place_feature(patch, feature, p, &mut own, r, noise);
             return;
         };
-        let next = |g: &Self, p: IVec3, rng: &mut Rng, r: &mut Reader| g.run(patch, step + 1, p, rng, r, noise);
+        let rest = &steps[1..];
+        let next =
+            |g: &Self, p: IVec3, rng: &mut Rng, r: &mut Reader| g.run(patch, rest, feature, p, rng, r, noise);
         match m["type"].as_str().unwrap_or("") {
             "count" => {
                 for _ in 0..sample_int(&m["count"], rng).max(0) {
@@ -396,7 +410,8 @@ impl Generator {
                 // A try (no offset left to come) only matters to the chunk
                 // its blocks are in; a filter on the patch's origin reads the
                 // same blocks in every chunk.
-                let try_filter = !patch.placement[step + 1..].iter().any(|m| m["type"] == "offset");
+                let try_filter = !rest.iter().any(|m| m["type"] == "offset")
+                    && feature["type"].as_str() != Some("simple_random_selector");
                 let reaches = !try_filter || (0..4).any(|dy| r.local(p + IVec3::Y * dy).is_some());
                 r.carved_only = !try_filter;
                 let pass = reaches && test(&m["predicate"], r, p);
@@ -409,14 +424,25 @@ impl Generator {
         }
     }
 
-    /// `SimpleBlockFeature.place` and `BlockColumnFeature.place`.
-    fn place_feature(&self, patch: &Patch, p: IVec3, rng: &mut Rng, r: &mut Reader, noise: &Perlin) {
+    /// `SimpleBlockFeature.place`, `BlockColumnFeature.place` and
+    /// `SimpleRandomSelectorFeature.place` (one of its placed patches,
+    /// chosen evenly, from here).
+    fn place_feature(&self, patch: &Patch, f: &Value, p: IVec3, rng: &mut Rng, r: &mut Reader, noise: &Perlin) {
+        if f["type"].as_str() == Some("simple_random_selector") {
+            let choices = f["features"].as_array().map(Vec::as_slice).unwrap_or_default();
+            if choices.is_empty() {
+                return;
+            }
+            let choice = &choices[rng.below(choices.len() as u32) as usize];
+            let steps = choice["placement"].as_array().map(Vec::as_slice).unwrap_or_default();
+            self.run(patch, steps, &choice["feature"], p, rng, r, noise);
+            return;
+        }
         // Structures are placed after features here (Java places them
         // first): keep plants off the ground blended under them, as trees.
         if !self.terrain_vegetation(p.x, p.z) {
             return;
         }
-        let f = &patch.feature;
         match f["type"].as_str().unwrap_or("") {
             "simple_block" => {
                 let Some((b, upper)) = provide(&f["to_place"], p, rng, noise) else { return };

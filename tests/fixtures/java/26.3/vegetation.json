@@ -877,6 +877,222 @@
     }
    ]
   },
+  "flower_forest_flowers": {
+   "biomes": [
+    "flower_forest"
+   ],
+   "feature": {
+    "features": [
+     {
+      "feature": {
+       "to_place": {
+        "id": "lilac",
+        "properties": {
+         "half": "lower"
+        }
+       },
+       "type": "simple_block"
+      },
+      "placement": [
+       {
+        "count": 96,
+        "type": "count"
+       },
+       {
+        "type": "offset",
+        "x": {
+         "max": 7,
+         "min": -7,
+         "plateau": 0,
+         "type": "trapezoid"
+        },
+        "y": {
+         "max": 3,
+         "min": -3,
+         "plateau": 0,
+         "type": "trapezoid"
+        },
+        "z": {
+         "max": 7,
+         "min": -7,
+         "plateau": 0,
+         "type": "trapezoid"
+        }
+       },
+       {
+        "predicate": {
+         "tag": "air",
+         "type": "matching_block_tag"
+        },
+        "type": "block_predicate_filter"
+       }
+      ]
+     },
+     {
+      "feature": {
+       "to_place": {
+        "id": "rose_bush",
+        "properties": {
+         "half": "lower"
+        }
+       },
+       "type": "simple_block"
+      },
+      "placement": [
+       {
+        "count": 96,
+        "type": "count"
+       },
+       {
+        "type": "offset",
+        "x": {
+         "max": 7,
+         "min": -7,
+         "plateau": 0,
+         "type": "trapezoid"
+        },
+        "y": {
+         "max": 3,
+         "min": -3,
+         "plateau": 0,
+         "type": "trapezoid"
+        },
+        "z": {
+         "max": 7,
+         "min": -7,
+         "plateau": 0,
+         "type": "trapezoid"
+        }
+       },
+       {
+        "predicate": {
+         "tag": "air",
+         "type": "matching_block_tag"
+        },
+        "type": "block_predicate_filter"
+       }
+      ]
+     },
+     {
+      "feature": {
+       "to_place": {
+        "id": "peony",
+        "properties": {
+         "half": "lower"
+        }
+       },
+       "type": "simple_block"
+      },
+      "placement": [
+       {
+        "count": 96,
+        "type": "count"
+       },
+       {
+        "type": "offset",
+        "x": {
+         "max": 7,
+         "min": -7,
+         "plateau": 0,
+         "type": "trapezoid"
+        },
+        "y": {
+         "max": 3,
+         "min": -3,
+         "plateau": 0,
+         "type": "trapezoid"
+        },
+        "z": {
+         "max": 7,
+         "min": -7,
+         "plateau": 0,
+         "type": "trapezoid"
+        }
+       },
+       {
+        "predicate": {
+         "tag": "air",
+         "type": "matching_block_tag"
+        },
+        "type": "block_predicate_filter"
+       }
+      ]
+     },
+     {
+      "feature": {
+       "to_place": {
+        "id": "lily_of_the_valley"
+       },
+       "type": "simple_block"
+      },
+      "placement": [
+       {
+        "count": 96,
+        "type": "count"
+       },
+       {
+        "type": "offset",
+        "x": {
+         "max": 7,
+         "min": -7,
+         "plateau": 0,
+         "type": "trapezoid"
+        },
+        "y": {
+         "max": 3,
+         "min": -3,
+         "plateau": 0,
+         "type": "trapezoid"
+        },
+        "z": {
+         "max": 7,
+         "min": -7,
+         "plateau": 0,
+         "type": "trapezoid"
+        }
+       },
+       {
+        "predicate": {
+         "tag": "air",
+         "type": "matching_block_tag"
+        },
+        "type": "block_predicate_filter"
+       }
+      ]
+     }
+    ],
+    "type": "simple_random_selector"
+   },
+   "placement": [
+    {
+     "chance": 7,
+     "type": "rarity_filter"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "count": {
+      "max_inclusive": 3,
+      "min_inclusive": 0,
+      "source": {
+       "max_inclusive": 3,
+       "min_inclusive": -1,
+       "type": "uniform"
+      },
+      "type": "clamped"
+     },
+     "type": "count"
+    },
+    {
+     "type": "biome"
+    }
+   ]
+  },
   "flower_meadow": {
    "biomes": [
     "meadow"
@@ -1175,6 +1391,225 @@
       "type": "matching_block_tag"
      },
      "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "forest_flowers": {
+   "biomes": [
+    "birch_forest",
+    "dark_forest",
+    "forest",
+    "old_growth_birch_forest"
+   ],
+   "feature": {
+    "features": [
+     {
+      "feature": {
+       "to_place": {
+        "id": "lilac",
+        "properties": {
+         "half": "lower"
+        }
+       },
+       "type": "simple_block"
+      },
+      "placement": [
+       {
+        "count": 96,
+        "type": "count"
+       },
+       {
+        "type": "offset",
+        "x": {
+         "max": 7,
+         "min": -7,
+         "plateau": 0,
+         "type": "trapezoid"
+        },
+        "y": {
+         "max": 3,
+         "min": -3,
+         "plateau": 0,
+         "type": "trapezoid"
+        },
+        "z": {
+         "max": 7,
+         "min": -7,
+         "plateau": 0,
+         "type": "trapezoid"
+        }
+       },
+       {
+        "predicate": {
+         "tag": "air",
+         "type": "matching_block_tag"
+        },
+        "type": "block_predicate_filter"
+       }
+      ]
+     },
+     {
+      "feature": {
+       "to_place": {
+        "id": "rose_bush",
+        "properties": {
+         "half": "lower"
+        }
+       },
+       "type": "simple_block"
+      },
+      "placement": [
+       {
+        "count": 96,
+        "type": "count"
+       },
+       {
+        "type": "offset",
+        "x": {
+         "max": 7,
+         "min": -7,
+         "plateau": 0,
+         "type": "trapezoid"
+        },
+        "y": {
+         "max": 3,
+         "min": -3,
+         "plateau": 0,
+         "type": "trapezoid"
+        },
+        "z": {
+         "max": 7,
+         "min": -7,
+         "plateau": 0,
+         "type": "trapezoid"
+        }
+       },
+       {
+        "predicate": {
+         "tag": "air",
+         "type": "matching_block_tag"
+        },
+        "type": "block_predicate_filter"
+       }
+      ]
+     },
+     {
+      "feature": {
+       "to_place": {
+        "id": "peony",
+        "properties": {
+         "half": "lower"
+        }
+       },
+       "type": "simple_block"
+      },
+      "placement": [
+       {
+        "count": 96,
+        "type": "count"
+       },
+       {
+        "type": "offset",
+        "x": {
+         "max": 7,
+         "min": -7,
+         "plateau": 0,
+         "type": "trapezoid"
+        },
+        "y": {
+         "max": 3,
+         "min": -3,
+         "plateau": 0,
+         "type": "trapezoid"
+        },
+        "z": {
+         "max": 7,
+         "min": -7,
+         "plateau": 0,
+         "type": "trapezoid"
+        }
+       },
+       {
+        "predicate": {
+         "tag": "air",
+         "type": "matching_block_tag"
+        },
+        "type": "block_predicate_filter"
+       }
+      ]
+     },
+     {
+      "feature": {
+       "to_place": {
+        "id": "lily_of_the_valley"
+       },
+       "type": "simple_block"
+      },
+      "placement": [
+       {
+        "count": 96,
+        "type": "count"
+       },
+       {
+        "type": "offset",
+        "x": {
+         "max": 7,
+         "min": -7,
+         "plateau": 0,
+         "type": "trapezoid"
+        },
+        "y": {
+         "max": 3,
+         "min": -3,
+         "plateau": 0,
+         "type": "trapezoid"
+        },
+        "z": {
+         "max": 7,
+         "min": -7,
+         "plateau": 0,
+         "type": "trapezoid"
+        }
+       },
+       {
+        "predicate": {
+         "tag": "air",
+         "type": "matching_block_tag"
+        },
+        "type": "block_predicate_filter"
+       }
+      ]
+     }
+    ],
+    "type": "simple_random_selector"
+   },
+   "placement": [
+    {
+     "chance": 7,
+     "type": "rarity_filter"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "count": {
+      "max_inclusive": 1,
+      "min_inclusive": 0,
+      "source": {
+       "max_inclusive": 1,
+       "min_inclusive": -3,
+       "type": "uniform"
+      },
+      "type": "clamped"
+     },
+     "type": "count"
+    },
+    {
+     "type": "biome"
     }
    ]
   },

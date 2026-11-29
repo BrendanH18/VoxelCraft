@@ -6,7 +6,8 @@ placed feature in an Overworld biome's `vegetal_decoration` step whose
 configured feature is a `simple_block` or a `block_column` placed by the
 shared patch placement (a count or rarity, `in_square`, a heightmap, the
 biome filter, a count of tries, a trapezoid or constant `offset` and a
-`block_predicate_filter`):
+`block_predicate_filter`), or a `simple_random_selector` of such patches
+(the forests' tall flowers):
 
 - the placement modifiers, as Java lists them;
 - the configured feature (its block or column provider);
@@ -74,14 +75,22 @@ def extract(server):
             if isinstance(feature, str):
                 feature = read(f"feature/{feature}.json")
             types = [p["type"] for p in placed["placement"]]
-            if feature["type"] not in PATCH_FEATURES or "offset" not in types:
+            # A `simple_random_selector` of patches (the forests' tall
+            # flowers) counts too: each choice is a placed patch of its own.
+            choices = feature.get("features", []) if feature["type"] == "simple_random_selector" else []
+            selector = bool(choices) and all(
+                isinstance(c, dict) and isinstance(c.get("feature"), dict) and c["feature"]["type"] in PATCH_FEATURES
+                for c in choices
+            )
+            if not selector and (feature["type"] not in PATCH_FEATURES or "offset" not in types):
                 continue
-            # Named providers live in the `block_state_provider` registry.
-            if isinstance(feature.get("to_place"), str):
-                feature["to_place"] = read(f"block_state_provider/{feature['to_place']}.json")
-            for layer in feature.get("layers", []):
-                if isinstance(layer["provider"], str):
-                    layer["provider"] = read(f"block_state_provider/{layer['provider']}.json")
+            for f in [c["feature"] for c in choices] if selector else [feature]:
+                # Named providers live in the `block_state_provider` registry.
+                if isinstance(f.get("to_place"), str):
+                    f["to_place"] = read(f"block_state_provider/{f['to_place']}.json")
+                for layer in f.get("layers", []):
+                    if isinstance(layer["provider"], str):
+                        layer["provider"] = read(f"block_state_provider/{layer['provider']}.json")
             patches[name] = {
                 "placement": placed["placement"],
                 "feature": feature,
