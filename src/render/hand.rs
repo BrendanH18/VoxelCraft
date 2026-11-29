@@ -53,6 +53,11 @@ pub struct Hand {
     /// v1.0 gap track 6e: ticks a held trident has been charged
     /// (`ItemUseAnimation.TRIDENT`), drawn thrown back.
     pub trident_charge: Option<f32>,
+    /// v1.0 second gap round R5: ticks a held bow or crossbow has been drawn
+    /// (`ItemUseAnimation.BOW`, the crossbow's loading pose), and a
+    /// crossbow's charge time in ticks.
+    pub draw_ticks: Option<f32>,
+    pub charge_ticks: f32,
     /// v1.0 final track F1: the off-hand's item, drawn mirrored on the left
     /// (`ItemInHandRenderer.renderArmWithItem` for `HumanoidArm.LEFT`);
     /// its own `item`, `stack`, `mesh`, `glint` and `equip` apply.
@@ -443,6 +448,50 @@ fn build(
         }
         None => arm,
     };
+    // v1.0 second gap round R5: a bow being drawn (`BOW`) or a crossbow
+    // being loaded, in either hand (the off-hand's pass is mirrored):
+    // no swing, raised and turned, shaking once past a tenth of its power,
+    // pulled back and stretched toward full power.
+    let shake = |power: f32, held: f32| {
+        if power > 0.1 {
+            translate(0.0, ((held - 0.1) * 1.3).sin() * (power - 0.1) * 0.004, 0.0)
+        } else {
+            Mat4::IDENTITY
+        }
+    };
+    let placed = bob * translate(0.56, -0.52 - hand.equip * 0.6, -0.72);
+    let arm = match hand.draw_ticks {
+        Some(held) if item == Item::BOW => {
+            let p = held / 20.0;
+            let power = ((p * p + p * 2.0) / 3.0).min(1.0);
+            placed
+                * translate(-0.278_568_2, 0.183_443_87, 0.157_315_31)
+                * rot_x(-13.935)
+                * rot_y(35.3)
+                * rot_z(-9.785)
+                * shake(power, held)
+                * translate(0.0, 0.0, power * 0.04)
+                * Mat4::from_scale(Vec3::new(1.0, 1.0, 1.0 + power * 0.2))
+                * rot_y(-45.0)
+        }
+        Some(held) if item == Item::CROSSBOW => {
+            let power = (held / hand.charge_ticks.max(1.0)).min(1.0);
+            placed
+                * translate(-0.478_568_2, -0.094_387, 0.057_315_31)
+                * rot_x(-11.935)
+                * rot_y(65.3)
+                * rot_z(-9.785)
+                * shake(power, held)
+                * translate(0.0, 0.0, power * 0.04)
+                * Mat4::from_scale(Vec3::new(1.0, 1.0, 1.0 + power * 0.2))
+                * rot_y(-45.0)
+        }
+        // A loaded crossbow in the main hand is held across, once still.
+        _ if item == Item::CHARGED_CROSSBOW && !mirror && s < 0.001 => {
+            arm * translate(-0.641_864, 0.0, 0.0) * rot_y(10.0)
+        }
+        _ => arm,
+    };
 
     // v1.0 final track F1: the left hand's display transform is the right
     // one's mirror, about the model's centre (`half`), so with the view
@@ -573,6 +622,37 @@ mod tests {
             bounds(&vertices(&hand, Vec3::NEG_Z, fov, WIDE_ASPECT, Mat4::IDENTITY, &mut a))
         );
     }
+    /// v1.0 second gap round R5: a bow drawn in either hand is raised and
+    /// pulled back (`ItemUseAnimation.BOW`), the off-hand's mirrored.
+    #[test]
+    fn a_drawn_bow_is_raised_and_pulled_back_in_either_hand() {
+        let mut masks = SpriteMasks::default();
+        let fov = 70f32.to_radians();
+        let bow = |draw_ticks| Hand { item: Some(Item::BOW), draw_ticks, sky_light: 1.0, ..Default::default() };
+        let rest = bounds(&vertices(&bow(None), Vec3::NEG_Z, fov, WIDE_ASPECT, Mat4::IDENTITY, &mut masks));
+        let drawn = bounds(&vertices(&bow(Some(20.0)), Vec3::NEG_Z, fov, WIDE_ASPECT, Mat4::IDENTITY, &mut masks));
+        assert_ne!(rest, drawn);
+        let centre = |b: (Vec3, Vec3)| (b.0 + b.1) / 2.0;
+        assert!(centre(drawn).y > centre(rest).y, "raised: {rest:?} {drawn:?}");
+        assert!(centre(drawn).x < centre(rest).x, "toward the middle");
+        // Off-hand: the mirror image, on the left.
+        let off = Hand { off: Some(Box::new(bow(Some(20.0)))), invisible: true, ..Default::default() };
+        let left = bounds(&vertices(&off, Vec3::NEG_Z, fov, WIDE_ASPECT, Mat4::IDENTITY, &mut masks));
+        assert!((left.0.x + drawn.1.x).abs() < 1e-4 && (left.1.x + drawn.0.x).abs() < 1e-4, "{left:?} {drawn:?}");
+        // A crossbow being loaded moves too.
+        let crossbow = |draw_ticks| Hand {
+            item: Some(Item::CROSSBOW),
+            draw_ticks,
+            charge_ticks: 25.0,
+            sky_light: 1.0,
+            ..Default::default()
+        };
+        assert_ne!(
+            bounds(&vertices(&crossbow(None), Vec3::NEG_Z, fov, WIDE_ASPECT, Mat4::IDENTITY, &mut masks)),
+            bounds(&vertices(&crossbow(Some(10.0)), Vec3::NEG_Z, fov, WIDE_ASPECT, Mat4::IDENTITY, &mut masks))
+        );
+    }
+
     #[test]
     fn camera_bob_is_applied_once_at_the_fixed_hand_fov() {
         let hand = Hand { item: Some(Item::STICK), sky_light: 1.0, ..Default::default() };

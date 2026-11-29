@@ -648,6 +648,23 @@ impl Game {
         true
     }
 
+    /// v1.0 second gap round R5: the screen slot under a controller
+    /// player's cursor, a palette cell as its stack (`None` for a recipe,
+    /// the name box or anything else that isn't a slot).
+    pub(super) fn pad_slot_ref(&self, tab: Tab, slot: Slot) -> Option<SlotRef> {
+        match slot {
+            Slot::Ref(s) => Some(s),
+            Slot::Palette(i) => match tab {
+                Tab::Palette(t) if !is_hotbar_tab(tab) => match palette(t, &self.hotbars).get(i)? {
+                    Some(stack) => Some(SlotRef::Palette(*stack)),
+                    None => Some(SlotRef::PaletteEmpty),
+                },
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// Closing a screen returns the stack on the cursor to the inventory,
     /// throwing whatever doesn't fit.
     /// v1.0 gap track 6b: the stack in `slot` of controller player

@@ -1728,6 +1728,20 @@ impl Item {
         self == crate::entity::wither::NETHER_STAR
     }
 
+    /// v1.0 second gap round R5: Java's `Item.getCraftingRemainder`
+    /// (`Item.Properties.craftRemainder`), what a crafting grid, a brewing
+    /// stand's ingredient or fuel and a furnace's fuel leave behind. Only
+    /// these five; stews leave their bowl when eaten ([`Item::remainder`]).
+    pub fn crafting_remainder(self) -> Option<Item> {
+        match self {
+            Self::MILK_BUCKET | Self::WATER_BUCKET | Self::LAVA_BUCKET => Some(Self::BUCKET),
+            Self::HONEY_BOTTLE | Self::DRAGON_BREATH => Some(Self::GLASS_BOTTLE),
+            _ => None,
+        }
+    }
+
+    /// What using the item up leaves (`usingConvertsTo`, and the dragon's
+    /// breath bottle the game's older paths returned).
     pub fn remainder(self) -> Option<Item> {
         if self == Self::DRAGON_BREATH {
             return Some(Self::GLASS_BOTTLE);
