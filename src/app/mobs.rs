@@ -760,6 +760,9 @@ impl Game {
                     let (sound, gain) = match sound {
                         MobSound::Thunder => {
                             self.audio.play_in(SoundSource::Weather, Sound::Thunder, None, 1., (0.8, 1.));
+                            // v1.0 second gap round R15 (ENV-03): `LightningBolt.tick`'s
+                            // separate impact at the bolt (volume 2, pitch 0.5–0.7).
+                            self.audio.env(voxelcraft::env_cues::Cue::LightningImpact, Some(pos));
                             continue;
                         }
                         MobSound::FrogAction(action) => {
