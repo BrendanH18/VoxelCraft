@@ -256,6 +256,12 @@ impl World {
             self.drops.push((p, stack));
             return;
         }
+        // v1.0 second gap round R5: a pot with its sides, or its sides once
+        // cracked.
+        if let Some(stacks) = self.pot_drops(p, block) {
+            self.drops.extend(stacks.into_iter().map(|s| (p, s)));
+            return;
+        }
         // v0.16 Track B: the box with its contents (`copy_components`).
         if let Some(stack) = self.shulker_box_drop(p, block) {
             self.drops.push((p, stack));

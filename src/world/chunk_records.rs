@@ -269,7 +269,7 @@ fn systems() -> [System; 20] {
             "utilities",
             utilities_to_string,
             load_utilities,
-            [a b: utilities.campfires, c d: utilities.decorated, e f: utilities.drips, g h: utilities.tilts]
+            [a b: utilities.campfires, c d: utilities.decorated, e f: utilities.drips, g h: utilities.tilts, i j: utilities.sherds]
         ),
         system!(
             "workstations",

@@ -15,6 +15,7 @@ pub mod chests;
 pub mod dripleaf;
 pub mod dripstone;
 pub mod interact;
+pub mod pots;
 mod ticks;
 
 #[cfg(test)]
@@ -39,6 +40,11 @@ pub struct State {
     pub(in crate::world) campfires: FxHashMap<IVec3, campfire::Slots>,
     /// The stack a decorated pot holds.
     pub(in crate::world) decorated: FxHashMap<IVec3, Stack>,
+    /// v1.0 second gap round R5: what each decorated pot is made of, where
+    /// that isn't four bricks ([`pots`]).
+    pub(in crate::world) sherds: FxHashMap<IVec3, crate::inventory::components::PotDecorations>,
+    /// Decorations of pots removed this tick, for their drops.
+    removed_pots: FxHashMap<IVec3, crate::inventory::components::PotDecorations>,
     /// Cauldrons a dripstone drip will reach, with ticks left
     /// (`PointedDripstoneBlock.maybeTransferFluid`'s scheduled tick).
     pub(in crate::world) drips: Vec<(IVec3, u16)>,

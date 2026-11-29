@@ -35,6 +35,7 @@ mod nether_ai;
 mod ocelot;
 mod polar_bear;
 mod raider;
+pub(crate) mod registered;
 pub(crate) mod selector;
 pub(crate) mod spear;
 mod sulfur_cube;
@@ -3134,6 +3135,9 @@ impl Mob {
                 return (None, 0.0);
             }
         }
+        // R10: a registered table's selector runs before the companion
+        // behaviours it holds the flags for (sitting, the wolf's attack).
+        let registered_goals = registered::registered(self.kind).then(|| self.run_goals(world, ctx, rng));
         if let Some(wish) = self.companion_think(dt, world, ctx, rng, events) {
             return wish;
         }
@@ -3158,7 +3162,7 @@ impl Mob {
         if self.panda.is_none()
             && self.ocelot.is_none()
             && self.fox.is_none()
-            && let Some(wish) = self.run_goals(world, ctx, rng)
+            && let Some(wish) = registered_goals.unwrap_or_else(|| self.run_goals(world, ctx, rng))
         {
             if self.sniffer.is_some() {
                 self.walking.walk = None;
@@ -3563,6 +3567,8 @@ impl Mob {
             Ai::Idle => {
                 if super::mounts::camel_like(self.kind) {
                     self.camel_idle(world, ctx, rng);
+                } else if registered::registered(self.kind) {
+                    // R10: the registered table's selector starts strolls.
                 } else if self.kind.walks_paths() {
                     // `RandomStrollGoal`: a 1-in-`interval` chance a tick (1 in
                     // half the interval per goal update, every other tick).

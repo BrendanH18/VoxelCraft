@@ -851,8 +851,11 @@ fn a_ringing_bell_lights_up_nearby_raiders() {
         }
     }
     assert!(resonated);
+    // The mob of `kind` nearest where it was spawned (the cow may stroll).
     let glowing = |kind: MobKind, x: f64| {
-        e.mobs.iter().find(|m| m.kind == kind && (m.pos.x - x).abs() < 3.0).unwrap().effects.has(Effect::Glowing)
+        let off = |m: &&Mob| (m.pos.x - x).abs();
+        let m = e.mobs.iter().filter(|m| m.kind == kind).min_by(|a, b| off(a).total_cmp(&off(b))).unwrap();
+        m.effects.has(Effect::Glowing)
     };
     assert!(glowing(MobKind::Pillager, 20.5), "within 48");
     assert!(glowing(MobKind::Vindicator, 40.5), "within 48");

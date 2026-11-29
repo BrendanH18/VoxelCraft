@@ -511,6 +511,9 @@ pub(crate) struct Head {
     /// Sensed by the entity pass: a living mob rides this one (its first
     /// passenger steers: `Mob.getControllingPassenger`).
     pub(crate) carrying_mob: bool,
+    /// R10: sensed by the entity pass: the mob sits in a boat
+    /// (`Mob.updateControlFlags` disables `JUMP`).
+    pub(crate) in_boat: bool,
     /// `NEAREST_VISIBLE_LIVING_ENTITIES` (mobs only; players are read live).
     pub(crate) seen: Vec<Seen>,
     /// A movement behaviour set `LOOK_TARGET` this tick, after the core
@@ -721,6 +724,17 @@ impl Mob {
         self.mount.as_ref().is_some_and(|s| s.rider == Some(id))
     }
 
+    /// R10: `Level.getNearestPlayer(TargetingConditions.forNonCombat()
+    /// .range(range), mob)`: visibility-scaled range and line of sight.
+    pub(super) fn look_nearest_player<'a, W: MobWorld + ?Sized>(
+        &self,
+        world: &W,
+        ctx: &'a Ctx,
+        range: f64,
+    ) -> Option<&'a Target> {
+        self.nearest_player(world, ctx, range, false, |_| true)
+    }
+
     /// The nearest player for a look selector: within `range` (scaled by
     /// its visibility unless `brain`), alive, not spectating, in sight.
     fn nearest_player<'a, W: MobWorld + ?Sized>(
@@ -823,7 +837,8 @@ impl Mob {
             self.brain_looks(world, ctx, rng);
         } else if crate::entity::mounts::camel_like(self.kind) {
             self.camel_random_look(rng);
-        } else {
+        } else if !super::registered::registered(self.kind) {
+            // R10: kinds with a full table run their looks in its selector.
             self.look_goals(world, ctx, rng, wish);
         }
         self.head.requested = false;
@@ -851,34 +866,12 @@ impl Mob {
         if let Some((i, r)) = self.head.running {
             let flags_move = matches!(table[i as usize].goal, Idle::Random | Idle::LookAt { interact: true, .. });
             let p = table[i as usize].priority;
-            if self.look_held(p) || flags_move && self.move_held(wish, p) || disabled {
+            if self.look_held(p)
+                || flags_move && self.move_held(wish, p)
+                || disabled
+                || full && !self.look_goal_can_continue(ctx, i, r)
+            {
                 self.head.running = None;
-            } else if full {
-                // `canContinueToUse`.
-                let keep = match r {
-                    Running::LookAt { at, left } => {
-                        let range = match table[i as usize].goal {
-                            Idle::LookAt { range, .. } => f64::from(range),
-                            _ => 8.0,
-                        };
-                        left > 0
-                            && self.tracked_pos(at, ctx).is_some_and(|p| {
-                                let feet = match at {
-                                    Tracked::Player(id) => ctx.players.iter().find(|t| t.id == id).map_or(p, |t| t.pos),
-                                    _ => p,
-                                };
-                                feet.distance_squared(self.pos) <= range * range
-                            })
-                            && (!matches!(at, Tracked::Mob(..))
-                                || self.head.seen.iter().any(|s| matches!(at, Tracked::Mob(u, _) if u == s.uid)))
-                            && !(table[i as usize].goal == Idle::Trading
-                                && self.villager.as_ref().and_then(|v| v.customer) != Some(at_player(at)))
-                    }
-                    Running::Random { left, .. } => left >= 0,
-                };
-                if !keep {
-                    self.head.running = None;
-                }
             }
         }
         if full && !disabled {
@@ -896,8 +889,41 @@ impl Mob {
                 }
             }
         }
-        // Tick: `LookAtPlayerGoal` on full updates, `RandomLookAroundGoal`
-        // every tick.
+        self.look_goal_tick(ctx, full);
+    }
+
+    /// R10: `LookAtPlayerGoal`/`InteractGoal`/`LookAtTradingPlayerGoal`/
+    /// `RandomLookAroundGoal.canContinueToUse` for the running look goal
+    /// `i` (state `r`).
+    fn look_goal_can_continue(&self, ctx: &Ctx, i: u8, r: Running) -> bool {
+        let table = goal_table(self.kind);
+        match r {
+            Running::LookAt { at, left } => {
+                let range = match table[i as usize].goal {
+                    Idle::LookAt { range, .. } => f64::from(range),
+                    _ => 8.0,
+                };
+                left > 0
+                    && self.tracked_pos(at, ctx).is_some_and(|p| {
+                        let feet = match at {
+                            Tracked::Player(id) => ctx.players.iter().find(|t| t.id == id).map_or(p, |t| t.pos),
+                            _ => p,
+                        };
+                        feet.distance_squared(self.pos) <= range * range
+                    })
+                    && (!matches!(at, Tracked::Mob(..))
+                        || self.head.seen.iter().any(|s| matches!(at, Tracked::Mob(u, _) if u == s.uid)))
+                    && !(table[i as usize].goal == Idle::Trading
+                        && self.villager.as_ref().and_then(|v| v.customer) != Some(at_player(at)))
+            }
+            Running::Random { left, .. } => left >= 0,
+        }
+    }
+
+    /// R10: the running look goal's `tick`: `LookAtPlayerGoal` on full
+    /// updates, `RandomLookAroundGoal` every tick.
+    fn look_goal_tick(&mut self, ctx: &Ctx, full: bool) {
+        let table = goal_table(self.kind);
         let Some((i, r)) = self.head.running else { return };
         match r {
             Running::LookAt { at, left } if full => {
@@ -916,6 +942,64 @@ impl Mob {
                 self.head.running = Some((i, Running::Random { rel, left: left - 1 }));
             }
             _ => {}
+        }
+    }
+
+    /// R10: the idle look goals `kind` registers, as (priority, whether the
+    /// goal holds `MOVE` too, whether it ticks every tick), for the shared
+    /// selector's tables ([`super::registered`]).
+    #[cfg(test)]
+    pub(super) fn look_goal_traits(kind: MobKind) -> Vec<(u8, bool, bool)> {
+        goal_table(kind)
+            .iter()
+            .map(|e| {
+                let random = e.goal == Idle::Random;
+                (e.priority, random || matches!(e.goal, Idle::LookAt { interact: true, .. }), random)
+            })
+            .collect()
+    }
+
+    /// R10: look goal `i`'s `canUse` and `start` on the shared selector.
+    pub(super) fn look_slot_can_use<W: MobWorld + ?Sized>(
+        &mut self,
+        world: &W,
+        ctx: &Ctx,
+        rng: &mut Rng,
+        i: u8,
+    ) -> bool {
+        let goal = goal_table(self.kind)[i as usize].goal;
+        match self.can_use_look(world, ctx, rng, goal) {
+            Some(r) => {
+                self.head.running = Some((i, r));
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// R10: look goal `i`'s `canContinueToUse` on the shared selector.
+    pub(super) fn look_slot_can_continue(&self, ctx: &Ctx, i: u8) -> bool {
+        matches!(self.head.running, Some((r, run)) if r == i && self.look_goal_can_continue(ctx, i, run))
+    }
+
+    /// R10: look goal `i`'s `tick` on the shared selector (which calls it on
+    /// full updates, and every tick for `RandomLookAroundGoal`).
+    pub(super) fn look_slot_tick(&mut self, ctx: &Ctx, i: u8) {
+        if self.head.running.is_some_and(|(r, _)| r == i) {
+            self.look_goal_tick(ctx, true);
+        }
+    }
+
+    /// Whether no idle look goal runs.
+    #[cfg(test)]
+    pub(crate) fn head_running_none(&self) -> bool {
+        self.head.running.is_none()
+    }
+
+    /// R10: look goal `i`'s `stop` on the shared selector.
+    pub(super) fn look_slot_stop(&mut self, i: u8) {
+        if self.head.running.is_some_and(|(r, _)| r == i) {
+            self.head.running = None;
         }
     }
 
@@ -1739,6 +1823,9 @@ impl crate::entity::Entities {
         }
         for i in 0..self.mobs.len() {
             self.mobs[i].head.carrying_mob = carrying[i];
+            let cart = self.mobs[i].riding.filter(|v| v & MOB_VEHICLE == 0);
+            self.mobs[i].head.in_boat =
+                cart.is_some_and(|id| self.minecarts.iter().any(|c| c.id == id && c.kind.boat().is_some()));
             let m = &self.mobs[i];
             if !m.simulation_active || !m.alive() || !senses_mobs(m.kind) {
                 continue;

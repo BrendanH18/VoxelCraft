@@ -408,6 +408,11 @@ pub(crate) struct Goals {
     pub water_free: bool,
     /// `MoveTowardsRestrictionGoal` is running (guardians).
     pub restricting: bool,
+    /// R10: the shared selector for kinds with a whole registered table
+    /// ([`super::registered`]).
+    pub sel: super::selector::Selector,
+    /// R10: `BegGoal.player` and `lookTime` (in full updates).
+    pub beg: Option<(PlayerId, i32)>,
 }
 
 impl Goals {
@@ -492,6 +497,9 @@ impl Mob {
         ctx: &Ctx,
         rng: &mut Rng,
     ) -> Option<(Option<DVec3>, f64)> {
+        if super::registered::registered(self.kind) {
+            return self.run_registered(world, ctx, rng);
+        }
         let t = table(self.kind);
         if t.is_empty() {
             return None;
@@ -600,7 +608,7 @@ impl Mob {
         Some((self.follow_path(world, speed, false), speed))
     }
 
-    fn stop_stroll(&mut self) {
+    pub(super) fn stop_stroll(&mut self) {
         if self.ai == Ai::Wander && self.path_move {
             self.ai = Ai::Idle;
             self.ai_timer = 0.0;
@@ -612,7 +620,14 @@ impl Mob {
     /// `Goal.stop` for the running table goal.
     pub(crate) fn stop_goal<W: MobWorld + ?Sized>(&mut self, _world: &W) {
         let Some(i) = self.goals.running.take() else { return };
-        let goal = table(self.kind)[i as usize].goal;
+        if super::registered::registered(self.kind) {
+            self.forget_registered(i);
+        }
+        self.stop_table_goal(table(self.kind)[i as usize].goal);
+    }
+
+    /// `Goal.stop` of table goal `goal`.
+    pub(super) fn stop_table_goal(&mut self, goal: Goal) {
         // Track 2d: `AnimalMakeLove.stop` and `FollowTemptation.stop` erase
         // `LOOK_TARGET`.
         if matches!(goal, G::Breed | G::Tempt) && super::head::brain(self.kind) {
@@ -701,6 +716,27 @@ impl Mob {
             return self.ocelot_tempt_allowed(t);
         }
         false
+    }
+
+    /// R10: a table goal's `canUse`, for [`super::registered`].
+    pub(super) fn goal_can_use<W: MobWorld + ?Sized>(&mut self, w: &W, ctx: &Ctx, rng: &mut Rng, e: Entry) -> bool {
+        self.can_use(w, ctx, rng, e)
+    }
+
+    /// R10: a table goal's `canContinueToUse`.
+    pub(super) fn goal_can_continue<W: MobWorld + ?Sized>(&mut self, w: &W, ctx: &Ctx, e: Entry) -> bool {
+        self.can_continue(w, ctx, e)
+    }
+
+    /// R10: a table goal's `start`.
+    pub(super) fn goal_start<W: MobWorld + ?Sized>(&mut self, w: &W, rng: &mut Rng, e: Entry) {
+        self.start_goal(w, rng, e)
+    }
+
+    /// R10: a table goal's `tick` (on full updates; every tick for
+    /// `MoveToBlockGoal`).
+    pub(super) fn goal_tick<W: MobWorld + ?Sized>(&mut self, w: &W, ctx: &Ctx, rng: &mut Rng, e: Entry) {
+        self.tick_goal(w, ctx, rng, e)
     }
 
     fn can_use<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx, rng: &mut Rng, entry: Entry) -> bool {
@@ -1216,6 +1252,11 @@ mod tests {
         assert_eq!(running(&e, i), Some(G::Tempt));
         let mut rng = crate::entity::Rng::new(1);
         e.mobs[i].damage(1.0, None, &mut rng);
+        // R10: damage arms `PanicGoal`, which takes `MOVE` on the selector's
+        // next full update (within two ticks).
+        for _ in 0..2 {
+            e.update(0.05, &w, &c);
+        }
         let mut fastest = 0.0f64;
         for _ in 0..20 {
             let before = e.mobs[i].pos;

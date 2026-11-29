@@ -171,6 +171,34 @@ struct Seat {
     /// v1.0 final track F1: a drag in progress: A (or X) held down with a
     /// stack on the cursor, and the slots the cursor has crossed.
     drag: Option<PadDrag>,
+    /// v1.0 second gap round R5: when LT went down over a slot, until it
+    /// throws one (released early) or the whole stack (held).
+    throw_since: Option<Instant>,
+}
+
+/// v1.0 second gap round R5: the slot keys of Java's container screens on
+/// a controller seat. Java 26.3 has no controller input, so these use the
+/// buttons screens leave free: LT is the drop key (`THROW`; a tap throws
+/// one, holding it half a second the whole stack, as B does in play), RT
+/// the middle button (`CLONE`, and in creative its fill drag), R3 the
+/// swap-hands key and View/Back the number key of the selected hotbar slot
+/// (`SWAP`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum SlotKey {
+    Throw { whole: bool },
+    Clone,
+    SwapOffhand,
+    SwapHotbar,
+}
+
+/// The slot key a button presses on an open screen (LT is timed apart).
+fn slot_key_for(button: Button) -> Option<SlotKey> {
+    Some(match button {
+        Button::RightTrigger2 => SlotKey::Clone,
+        Button::RightThumb => SlotKey::SwapOffhand,
+        Button::Select => SlotKey::SwapHotbar,
+        _ => return None,
+    })
 }
 
 /// A controller drag: the button's kind, the screen and the slots crossed.
@@ -212,6 +240,7 @@ impl Seat {
             last_click: None,
             last_quick: None,
             drag: None,
+            throw_since: None,
         }
     }
 
@@ -513,6 +542,7 @@ impl Game {
         let mut popups = Vec::new();
         let mut navs = Vec::new();
         let mut drag_ends = Vec::new();
+        let mut slot_keys = Vec::new();
         let mut picks = Vec::new();
         let mut host_navs = Vec::new();
         let mut closing = Vec::new();
@@ -532,6 +562,25 @@ impl Game {
                 (EventType::ButtonPressed(button, _), None) if self.menu.is_open() || self.death.is_open() => {
                     host_navs.extend(super::gui::Nav::from_pad(button));
                 }
+                // v1.0 second gap round R5: the slot keys on an open screen.
+                (EventType::ButtonPressed(Button::LeftTrigger2, _), Some(seat)) if seat.menu.is_some() => {
+                    seat.throw_since = Some(Instant::now());
+                }
+                (EventType::ButtonReleased(Button::LeftTrigger2, _), Some(seat)) if seat.throw_since.is_some() => {
+                    seat.throw_since = None;
+                    slot_keys.push((seat.name.clone(), SlotKey::Throw { whole: false }));
+                }
+                (EventType::ButtonPressed(button, _), Some(seat))
+                    if seat.menu.is_some()
+                        && let Some(key) = slot_key_for(button) =>
+                {
+                    slot_keys.push((seat.name.clone(), key));
+                }
+                (EventType::ButtonReleased(Button::RightTrigger2, _), Some(seat))
+                    if seat.drag.as_ref().is_some_and(|d| d.kind == crate::inventory::clicks::Drag::Clone) =>
+                {
+                    drag_ends.push(seat.name.clone());
+                }
                 (EventType::ButtonPressed(button, _), Some(seat)) => match button {
                     _ if seat.menu.is_some() => navs.extend(nav_for(button).map(|n| (seat.name.clone(), n))),
                     Button::Start => seat.open(Menu::Pause { choice: 0 }),
@@ -543,7 +592,9 @@ impl Game {
                     _ => seat.presses.extend(press_for(button)),
                 },
                 (EventType::ButtonReleased(Button::East, _), Some(seat)) => seat.drop_since = None,
-                (EventType::ButtonReleased(Button::South | Button::West, _), Some(seat)) if seat.drag.is_some() => {
+                (EventType::ButtonReleased(Button::South | Button::West, _), Some(seat))
+                    if seat.drag.as_ref().is_some_and(|d| d.kind != crate::inventory::clicks::Drag::Clone) =>
+                {
                     drag_ends.push(seat.name.clone());
                 }
                 (EventType::Connected, None) => {
@@ -589,6 +640,10 @@ impl Game {
                 using,
             );
             if seat.menu.is_some() {
+                if seat.throw_since.is_some_and(|t| now - t >= DROP_STACK_HOLD) {
+                    seat.throw_since = None;
+                    slot_keys.push((seat.name.clone(), SlotKey::Throw { whole: true }));
+                }
                 let stick = Vec2::new(pad.value(Axis::LeftStickX), pad.value(Axis::LeftStickY));
                 navs.extend(seat.stick_nav(stick, now).map(|n| (seat.name.clone(), n)));
                 picks.extend(seat.stick_pick(pad.value(Axis::RightStickY), now).map(|d| (seat.name.clone(), d)));
@@ -631,6 +686,9 @@ impl Game {
             if self.pad_nav(&name, nav) {
                 popups.push(format!("{name} left the game"));
             }
+        }
+        for (name, key) in slot_keys {
+            self.pad_slot_key(&name, key);
         }
         for name in drag_ends {
             self.pad_drag_end(&name);
@@ -1184,6 +1242,49 @@ impl Game {
         let kind = if right { crate::inventory::clicks::Drag::One } else { crate::inventory::clicks::Drag::Even };
         self.pads.seats[seat].drag = Some(PadDrag { kind, container, slots: vec![slot] });
         true
+    }
+
+    /// v1.0 second gap round R5: a slot key ([`SlotKey`]) over the slot
+    /// under a controller player's cursor, through the same screen
+    /// transactions as the keyboard's Q, F, number keys and middle button.
+    pub(super) fn pad_slot_key(&mut self, name: &str, key: SlotKey) {
+        let Some(seat) = self.pads.seats.iter().position(|s| s.name == name) else { return };
+        let Some(menu @ Menu::Items { tab, .. }) = self.pads.seats[seat].menu else { return };
+        let Some(cursor) = menu.slot(self.pad_lists(name, tab)) else { return };
+        let Some(slot) = self.pad_slot_ref(tab, cursor) else { return };
+        let Some(bot) = self.agents.players.get(name) else { return };
+        let (held, selected) = (bot.agent.session.inventory.cursor, bot.agent.selected);
+        let creative = bot.agent.session.mode.is_creative();
+        let (mut container, mut no_grid) = (tab.container(), crate::crafting::Grid::new(2));
+        match key {
+            SlotKey::Throw { whole } => {
+                self.agent_screen(name, &mut container, &mut no_grid, |s| s.throw_slot(slot, whole));
+            }
+            SlotKey::SwapOffhand => {
+                self.agent_screen(name, &mut container, &mut no_grid, |s| s.swap_slot(slot, None));
+            }
+            SlotKey::SwapHotbar => {
+                self.agent_screen(name, &mut container, &mut no_grid, |s| s.swap_slot(slot, Some(selected)));
+            }
+            // `CLONE` (`hasInfiniteMaterials`): a full stack onto an empty
+            // cursor; with a stack held, the middle button's fill drag.
+            SlotKey::Clone if !creative => return,
+            SlotKey::Clone if held.is_some() => {
+                if super::clicks::real_slot(slot) {
+                    let kind = crate::inventory::clicks::Drag::Clone;
+                    self.pads.seats[seat].drag = Some(PadDrag { kind, container, slots: vec![slot] });
+                }
+                return;
+            }
+            SlotKey::Clone => {
+                let stack = self.pad_slot_stack(name, tab, cursor);
+                if let Some(bot) = self.agents.players.get_mut(name) {
+                    voxelcraft::creative::clone(&mut bot.agent.session.inventory.cursor, stack);
+                }
+            }
+        }
+        self.pads.seats[seat].body.container = container;
+        self.audio.ui_click();
     }
 
     /// The cursor moved onto `slot` during a drag: it joins if it can.

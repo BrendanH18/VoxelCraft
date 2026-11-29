@@ -2518,9 +2518,60 @@ impl Entities {
         self.items.extend(text.split(';').filter(|s| !s.is_empty()).filter_map(|s| ItemEntity::deserialize(s, rng)));
     }
 
-    /// Gently pushes overlapping mobs apart.
-    fn separate(&mut self, dt: f64) {
+    /// Gently pushes overlapping mobs apart, and crams them (R10, MOB-02a).
+    fn separate(&mut self, dt: f64, ctx: &Ctx) {
         self.separation.run(&mut self.mobs, dt);
+        self.cram(dt, ctx);
+    }
+
+    /// R10 (MOB-02a): `LivingEntity.pushEntities`' cramming. A mob whose box
+    /// meets more than `maxEntityCramming - 1` pushable entities that aren't
+    /// passengers (mobs, players, minecarts and boats) takes 6 `cramming`
+    /// damage one tick in four (`random.nextInt(4) == 0`).
+    fn cram(&mut self, dt: f64, ctx: &Ctx) {
+        let max = self.max_entity_cramming;
+        if max <= 0 {
+            return;
+        }
+        let ticks = ((dt / 0.05).round() as u32).max(1);
+        for i in 0..self.mobs.len() {
+            let m = &self.mobs[i];
+            let crowd = i64::from(self.separation.crowd.get(i).copied().unwrap_or(0));
+            // Players and carts can only add their own numbers: most mobs
+            // are ruled out without looking at them.
+            let others = (ctx.players.len() + self.minecarts.len()) as i64;
+            if !m.alive() || !m.simulation_active || m.kind == MobKind::Bat || crowd + others < i64::from(max) {
+                continue;
+            }
+            let (min, max_corner) = m.aabb();
+            let meets = |a: DVec3, b: DVec3| a.cmplt(max_corner).all() && b.cmpgt(min).all();
+            let players = ctx
+                .players
+                .iter()
+                .filter(|t| {
+                    let (a, b) = t.shape.aabb(t.pos);
+                    t.alive && !t.spectator && !t.passenger && meets(a, b)
+                })
+                .count() as i64;
+            let carts = self
+                .minecarts
+                .iter()
+                .filter(|c| {
+                    let (a, b) = c.aabb();
+                    c.kind.cushion().is_none() && meets(a, b)
+                })
+                .count() as i64;
+            if crowd + players + carts < i64::from(max) {
+                continue;
+            }
+            for _ in 0..ticks {
+                if self.rng.next_int(4) == 0 && self.mobs[i].alive() {
+                    let rng = &mut self.rng;
+                    self.mobs[i].hit_cause = Some(crate::simulation::damage::Cause::CRAMMING);
+                    self.mobs[i].damage_bypassing_wolf_armor(6.0, None, rng);
+                }
+            }
+        }
     }
 
     /// One spawn attempt per mob type around each player whose local cap

@@ -846,18 +846,25 @@ impl Mob {
         // starts only on the ground and out of water (`canUse`) and runs
         // while the order stands (`canContinueToUse`).
         let (on_ground, in_water) = (self.on_ground, self.in_water);
+        // R10: a registered table (wolves) runs `SitWhenOrderedToGoal` and
+        // `MeleeAttackGoal` in its selector; their bodies are here.
+        let registered = super::mob::registered::registered(self.kind);
         let a = self.animal.as_mut()?;
-        if !a.sitting {
-            a.sit_pose = false;
-        } else if !a.sit_pose && on_ground && !in_water {
-            a.sit_pose = true;
+        if !registered {
+            if !a.sitting {
+                a.sit_pose = false;
+            } else if !a.sit_pose && on_ground && !in_water {
+                a.sit_pose = true;
+            }
         }
+        let attacking = !registered || self.slot_running(super::mob::registered::Slot::Melee);
         let a = self.animal.as_ref()?;
         if a.sit_pose || a.sleeping {
             self.stop_goal(w);
             return Some((None, 0.0));
         }
         if self.kind == MobKind::Wolf
+            && attacking
             && let Some(id) = self.angry_player
         {
             if let Some(t) = ctx.players.iter().find(|t| t.id == id && t.targetable) {
@@ -889,7 +896,7 @@ impl Mob {
                 self.angry_player = None;
             }
         }
-        if let Some((target, goal)) = a.foe {
+        if let Some((target, goal)) = a.foe.filter(|_| attacking) {
             self.stop_goal(w);
             let flat = (goal - self.pos) * DVec3::new(1.0, 0.0, 1.0);
             if flat.length_squared() < 2.25
@@ -1011,10 +1018,7 @@ impl Entities {
             }
             let m = &mut self.mobs[i];
             let a = m.animal.as_mut().unwrap();
-            a.begging = m.kind == MobKind::Wolf
-                && ctx.players.iter().any(|t| {
-                    t.pos.distance_squared(m.pos) < 64.0 && t.held_item.is_some_and(|i| i == Item::BONE || wolf_food(i))
-                });
+            // R10: a wolf begs while its `BegGoal` runs (`mob::registered`).
             if m.kind == MobKind::Fox {
                 // v1.0 gap Track 2e: `SleepGoal` (`mob::fox`) puts it to sleep.
                 a.mouth_time += dt;
@@ -1636,11 +1640,12 @@ mod tests {
         e.mobs[wolf].in_water = true;
         e.mobs[wolf].on_ground = true;
         let mut rng = Rng(1);
-        let mut events = Vec::new();
-        e.mobs[wolf].companion_think(0.05, &w, &c, &mut rng, &mut events);
+        // R10: the wolf's goal selector runs the goal (the first two ticks
+        // are full updates).
+        e.mobs[wolf].run_goals(&w, &c, &mut rng);
         assert!(!e.mobs[wolf].animal.as_ref().unwrap().sit_pose, "no sitting in water");
         e.mobs[wolf].in_water = false;
-        e.mobs[wolf].companion_think(0.05, &w, &c, &mut rng, &mut events);
+        e.mobs[wolf].run_goals(&w, &c, &mut rng);
         assert!(e.mobs[wolf].animal.as_ref().unwrap().sit_pose);
         let mut back = Entities::new(4);
         back.load_nether_mobs(&e.nether_mobs_to_string());

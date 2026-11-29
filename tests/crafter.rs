@@ -215,8 +215,8 @@ const SPECIAL: &[(&str, bool, &str)] = &[
     ("crafting_special_firework_star_fade", true, "star fades"),
     ("crafting_special_mapextending", true, "map zooming out (needs the world's maps)"),
     ("crafting_special_shielddecoration", true, "shield banners"),
-    ("crafting_special_repairitem", false, "gap: the matcher has no item-repair recipe"),
-    ("crafting_decorated_pot", false, "gap: only the plain brick pot; sherd faces aren't matched"),
+    ("crafting_special_repairitem", true, "two worn stacks of one damageable item"),
+    ("crafting_decorated_pot", true, "pots with sherd or brick sides"),
 ];
 
 #[test]
@@ -226,13 +226,28 @@ fn special_recipe_types_are_all_accounted_for() {
         f["special_recipes"].as_object().unwrap().values().map(|v| v.as_str().unwrap()).collect();
     let listed: std::collections::BTreeSet<&str> = SPECIAL.iter().map(|(t, ..)| *t).collect();
     assert_eq!(types, listed, "a new special recipe type needs a crafter support decision");
-    // The documented gap: two damaged pickaxes don't combine.
+    // v1.0 second gap round R5: two damaged wooden pickaxes (59 uses)
+    // combine, 29 + 29 + 2 remaining uses, and the crafter makes them.
     let mut grid = Grid::new(3);
-    let mut worn = Stack::new(Item::tool(voxelcraft::item::ToolKind::Pickaxe, voxelcraft::item::Tier::Wood), 1);
+    let pickaxe = Item::tool(voxelcraft::item::ToolKind::Pickaxe, voxelcraft::item::Tier::Wood);
+    let mut worn = Stack::new(pickaxe, 1);
     worn.damage = 30;
     grid.cells[0] = Some(worn);
-    grid.cells[1] = Some(worn);
-    assert_eq!(grid.result(), None, "RepairItemRecipe is listed as a gap");
+    grid.cells[4] = Some(worn);
+    assert_eq!(grid.result(), Some(Stack::new(pickaxe, 1)), "RepairItemRecipe");
+    worn.damage = 50;
+    grid.cells[4] = Some(worn);
+    let mut want = Stack::new(pickaxe, 1);
+    want.damage = 59 - (29 + 9 + 2);
+    assert_eq!(grid.result(), Some(want));
+    let mut w = world();
+    w.set_block(P, crafter_facing(IVec3::X));
+    fill(&mut w, P, &[(0, Some(worn)), (8, Some(worn))]);
+    w.set_block(P - IVec3::X, r::REDSTONE_BLOCK);
+    ticks(&mut w, 8);
+    let mut want = Stack::new(pickaxe, 1);
+    want.damage = 59 - (9 + 9 + 2);
+    assert_eq!(ejected(&mut w), vec![want]);
 }
 
 #[test]

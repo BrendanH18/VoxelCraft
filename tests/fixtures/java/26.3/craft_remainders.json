@@ -1,0 +1,10 @@
+{
+  "source": "net.minecraft.world.item.Items (Vineflower, client e877b6a0), Item.Properties.craftRemainder",
+  "remainders": {
+    "dragon_breath": "glass_bottle",
+    "honey_bottle": "glass_bottle",
+    "lava_bucket": "bucket",
+    "milk_bucket": "bucket",
+    "water_bucket": "bucket"
+  }
+}

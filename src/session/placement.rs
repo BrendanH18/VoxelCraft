@@ -438,6 +438,7 @@ impl PlayerSession {
         debug_assert!(placed, "validated loaded placement must succeed");
         world.restore_hive_item(cell, held.hive);
         world.restore_shulker_box_item(cell, &held);
+        world.restore_pot_item(cell, &held);
         world.name_copper_golem_statue(cell, held.name);
         if kind != Kind::Block
             && let Some((pos, partner)) = partner

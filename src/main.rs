@@ -105,6 +105,9 @@ pub struct Args {
     pub place: Vec<(glam::IVec3, world::block::Block)>,
     /// `--sign`: front text for signs placed with `--place` (screenshots).
     pub signs: Vec<(glam::IVec3, [String; 4])>,
+    /// v1.0 second gap round R5: `--pot x,y,z,back|left|right|front`, the
+    /// sides of a decorated pot placed there (captures of sherd faces).
+    pub pots: Vec<(glam::IVec3, [Option<item::Item>; 4])>,
     /// Opens the container at this block once loaded (screenshots).
     pub open_block: Option<glam::IVec3>,
     /// Debug cart placements on rails once the world loads.
@@ -387,6 +390,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         dimension: None,
         place: Vec::new(),
         signs: Vec::new(),
+        pots: Vec::new(),
         open_block: None,
         carts: Vec::new(),
         decor: Vec::new(),
@@ -592,6 +596,24 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                 .or_else(|| world::block::Block::from_name(name))
                 .ok_or_else(bad)?;
                 args.place.push((glam::IVec3::new(n[0], n[1], n[2]), block));
+            }
+            "--pot" => {
+                let v = value("--pot")?;
+                let parts: Vec<&str> = v.splitn(4, ',').collect();
+                let bad = || format!("--pot needs x,y,z,back|left|right|front (got {v})");
+                if parts.len() != 4 {
+                    return Err(bad());
+                }
+                let n: Vec<i32> =
+                    parts[..3].iter().map(|s| s.trim().parse().map_err(|_| bad())).collect::<Result<_, _>>()?;
+                let mut sides = [None; 4];
+                for (side, name) in sides.iter_mut().zip(parts[3].split('|')) {
+                    let name = name.trim().replace('_', " ");
+                    if !name.is_empty() {
+                        *side = Some(item::Item::from_name(&name).ok_or(format!("--pot: unknown item {name}"))?);
+                    }
+                }
+                args.pots.push((glam::IVec3::new(n[0], n[1], n[2]), sides));
             }
             "--sign" => {
                 let v = value("--sign")?;
