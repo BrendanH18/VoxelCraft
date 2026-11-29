@@ -588,18 +588,46 @@ impl Fortresses {
         let top = base + IVec3::splat(CHUNK_SIZE_I - 1);
         let chunk = Bounds { min: base, max: top };
         let mut out = self.bastions.features(cpos);
+        let java_seeds = self.generation >= super::terrain::Generation::V7;
         for fortress in self.near(IVec2::new(base.x, base.z), IVec2::new(top.x, top.z)) {
             for piece in fortress.pieces.iter().filter(|p| p.bounds.intersects(&chunk)) {
                 let found = match piece.kind {
                     Kind::Throne => Some((piece.world(3, 5, 5), Feature::Spawner(MobKind::Blaze))),
-                    Kind::RightTurn if piece.chest => Some((piece.world(1, 2, 3), Feature::Chest(piece.variant))),
-                    Kind::LeftTurn if piece.chest => Some((piece.world(3, 2, 3), Feature::Chest(piece.variant))),
+                    Kind::RightTurn | Kind::LeftTurn if piece.chest => {
+                        let p = chest_cell(piece).unwrap();
+                        let seed = if java_seeds { self.java_chest_seed(&fortress, p) } else { piece.variant };
+                        Some((p, Feature::Chest(seed)))
+                    }
                     _ => None,
                 };
                 out.extend(found.filter(|(p, _)| chunk.contains(*p)));
             }
         }
         out
+    }
+
+    /// R9 (generation 7): a chest's loot seed as Java draws it. The Java
+    /// chunk holding the chest decorates the fortress with the random
+    /// `applyBiomeDecoration` gives the fortress (its index 1 among the
+    /// `underground_decoration` structures: `ancient_city`, `fortress`,
+    /// `nether_fossil`), and `StructureStart.placeInChunk` runs the pieces in
+    /// order; only `createChest` draws from it (`random.nextLong()`), for
+    /// each chest in that chunk.
+    fn java_chest_seed(&self, fortress: &Fortress, at: IVec3) -> u64 {
+        use super::worldgen_random::{UNDERGROUND_DECORATION, WorldgenRandom};
+        const FORTRESS_INDEX: i32 = 1;
+        let chunk = IVec2::new(at.x.div_euclid(16), at.z.div_euclid(16));
+        let mut r = WorldgenRandom::structure(self.seed, chunk.x * 16, chunk.y * 16, FORTRESS_INDEX, UNDERGROUND_DECORATION);
+        for p in fortress.pieces.iter().filter_map(chest_cell) {
+            if IVec2::new(p.x.div_euclid(16), p.z.div_euclid(16)) != chunk {
+                continue;
+            }
+            let seed = r.next_long();
+            if p == at {
+                return seed as u64;
+            }
+        }
+        unreachable!("{at} is one of the fortress's chests")
     }
 
     /// Whether `p` is inside a fortress piece.
@@ -612,6 +640,16 @@ impl Fortresses {
     pub fn within_bounds(&self, p: IVec3) -> bool {
         let c = IVec2::new(p.x, p.z);
         self.near(c, c).iter().any(|f| f.bounds.contains(p))
+    }
+}
+
+/// The cell of a corridor turn's loot chest (`CastleSmallCorridorLeftTurnPiece`
+/// at (3, 2, 3), `RightTurn` at (1, 2, 3)), if the piece holds one.
+fn chest_cell(piece: &Piece) -> Option<IVec3> {
+    match piece.kind {
+        Kind::RightTurn if piece.chest => Some(piece.world(1, 2, 3)),
+        Kind::LeftTurn if piece.chest => Some(piece.world(3, 2, 3)),
+        _ => None,
     }
 }
 
@@ -1073,5 +1111,50 @@ mod tests {
             }
         }
         assert!(seen.contains(&Item::DIAMOND) && seen.contains(&Item::NETHER_WART));
+    }
+
+    /// R9: generation 7's fortress chests take Java's loot seeds: the
+    /// `nextLong` draws of the fortress's structure random (index 1 of
+    /// `underground_decoration`) in the Java chunk holding the chest, one per
+    /// chest there in piece order; generation 6 keeps its positional seeds.
+    #[test]
+    fn generation_7_chest_seeds_are_javas_structure_draws() {
+        use crate::world::terrain::Generation;
+        use crate::world::worldgen_random::{UNDERGROUND_DECORATION, WorldgenRandom};
+        let seed = 12345;
+        let (v6, v7) = (Fortresses::with_generation(seed, Generation::V6), Fortresses::with_generation(seed, Generation::V7));
+        let mut checked = 0;
+        for rz in -5..=5 {
+            for rx in -5..=5 {
+                let region = IVec2::new(rx, rz);
+                let Some(f) = v7.get(region) else { continue };
+                for p in f.pieces.iter().filter_map(chest_cell) {
+                    let chunk = IVec2::new(p.x.div_euclid(16), p.z.div_euclid(16));
+                    let mut r = WorldgenRandom::structure(seed, chunk.x * 16, chunk.y * 16, 1, UNDERGROUND_DECORATION);
+                    let mut expected = None;
+                    for q in f.pieces.iter().filter_map(chest_cell) {
+                        if IVec2::new(q.x.div_euclid(16), q.z.div_euclid(16)) == chunk {
+                            let s = r.next_long() as u64;
+                            if q == p {
+                                expected = Some(s);
+                                break;
+                            }
+                        }
+                    }
+                    let cpos = p.div_euclid(IVec3::splat(CHUNK_SIZE_I));
+                    let got = v7.features(cpos).into_iter().find(|(q, _)| *q == p).map(|(_, f)| f);
+                    assert_eq!(got, Some(Feature::Chest(expected.unwrap())), "{p}");
+                    checked += 1;
+                }
+                if let Some(old) = v6.get(region) {
+                    for piece in old.pieces.iter().filter(|piece| chest_cell(piece).is_some()) {
+                        let p = chest_cell(piece).unwrap();
+                        let got = v6.features(p.div_euclid(IVec3::splat(CHUNK_SIZE_I)));
+                        assert!(got.contains(&(p, Feature::Chest(piece.variant))), "generation 6 at {p}");
+                    }
+                }
+            }
+        }
+        assert!(checked > 0, "no fortress chest near the origin");
     }
 }
