@@ -253,8 +253,11 @@ mod tests {
             h.tick(11.0, true, now);
             b
         }));
+        // The fatal hit blinks; the death screen outlasts it.
         let (mut h, now) = settled(4.0);
-        h.tick(0.0, false, now);
+        for _ in 0..40 {
+            h.tick(0.0, false, now);
+        }
         h.tick(20.0, true, now);
         for _ in 0..20 {
             assert!(!h.blinking());

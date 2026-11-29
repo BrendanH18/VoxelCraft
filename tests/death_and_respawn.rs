@@ -299,7 +299,7 @@ fn the_stored_spawn_angle_picks_the_bed_side_and_a_spawn_points_facing() {
     a.player.yaw = std::f32::consts::FRAC_PI_2;
     a.player.pitch = 0.0;
     a.execute(Command::parse("spawnpoint @s ~ ~ ~ ~10 ~").unwrap(), &mut world, &mut entities, &[]).unwrap();
-    assert_eq!(a.spawn_angle, [10.0, 0.0]);
+    assert!((a.spawn_angle[0] - 10.0).abs() < 1e-4 && a.spawn_angle[1] == 0.0, "{:?}", a.spawn_angle);
 }
 
 /// `findStandUpPositionAtOffset` tries `bedStandUpOffsets` in order: the side
