@@ -50,7 +50,7 @@ fn the_wings_push_as_entity_push_then_hurt_with_javas_knockback() {
     let mut d = flying();
     let at = under_wing(&d);
     let mut events = Vec::new();
-    d.hit_players(&ctx(vec![Target::new(PlayerId::HOST, at, false)]), FAR, &mut events);
+    d.hit_players(&ctx(vec![Target::new(PlayerId::HOST, at, true)]), FAR, &mut events);
     let strike = d.strikes[0];
     // `entity.push(xd / dd * 4, 0.2F, zd / dd * 4)` from the body's centre.
     let centre = d.parts[0];
@@ -69,14 +69,14 @@ fn the_wings_push_as_entity_push_then_hurt_with_javas_knockback() {
     let mut perched = flying();
     perched.phase = Phase::SittingScanning;
     let mut events = Vec::new();
-    perched.hit_players(&ctx(vec![Target::new(PlayerId::HOST, at, false)]), FAR, &mut events);
+    perched.hit_players(&ctx(vec![Target::new(PlayerId::HOST, at, true)]), FAR, &mut events);
     assert!(matches!(events[..], [EntityEvent::PlayerPushed { .. }]), "{events:?}");
 
     // Hurt recently (`wasHurtRecently`): nothing at all.
     let mut hurt = flying();
     hurt.immune = (5, 1.0);
     let mut events = Vec::new();
-    hurt.hit_players(&ctx(vec![Target::new(PlayerId::HOST, at, false)]), FAR, &mut events);
+    hurt.hit_players(&ctx(vec![Target::new(PlayerId::HOST, at, true)]), FAR, &mut events);
     assert!(events.is_empty() && hurt.strikes.is_empty());
 }
 
@@ -87,7 +87,7 @@ fn the_bite_lands_beside_the_wings_from_the_heads_last_place() {
     // The head's box before this tick, around the player's feet.
     let bites = [(at - DVec3::splat(0.5), at + DVec3::splat(0.5)), FAR[0]];
     let mut events = Vec::new();
-    d.hit_players(&ctx(vec![Target::new(PlayerId::HOST, at, false)]), bites, &mut events);
+    d.hit_players(&ctx(vec![Target::new(PlayerId::HOST, at, true)]), bites, &mut events);
     let damages: Vec<f32> = events
         .iter()
         .filter_map(|e| if let EntityEvent::PlayerHit { damage, .. } = e { Some(*damage) } else { None })
@@ -140,7 +140,7 @@ fn the_fight_runs_on_until_its_next_player_scan() {
     let mut rng = Rng::new(3);
     let mut events = Vec::new();
     let ticks = |f: &Fight| f.dragon.as_ref().unwrap().ticks;
-    let here = ctx(vec![Target::new(PlayerId::HOST, DVec3::new(0.5, 70.0, 0.5), false)]);
+    let here = ctx(vec![Target::new(PlayerId::HOST, DVec3::new(0.5, 70.0, 0.5), true)]);
     let gone = ctx(Vec::new());
     // No other ticket keeps the dragon's chunk ticking.
     fight.dragon_ticking = false;
@@ -181,7 +181,7 @@ fn a_far_player_doesnt_count() {
     let mut rng = Rng::new(3);
     fight.dragon_ticking = false;
     // 192 blocks from (0, 128, 0), in three dimensions.
-    let far = ctx(vec![Target::new(PlayerId::HOST, DVec3::new(0.0, 128.0 - 193.0, 0.0), false)]);
+    let far = ctx(vec![Target::new(PlayerId::HOST, DVec3::new(0.0, 128.0 - 193.0, 0.0), true)]);
     for _ in 0..40 {
         fight.update(TICK, &Air, &far, &mut rng, &mut crystals, &mut Vec::new());
     }

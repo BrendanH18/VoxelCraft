@@ -1372,10 +1372,7 @@ impl super::Entities {
                 let mut hurt = false;
                 for reach in strike.wings {
                     if boxes_meet(body, reach) {
-                        // `Entity.push`: a shulker's motion stays zero.
-                        if m.shulker.is_none() {
-                            m.vel += strike.wing_push(m.pos) * crate::knockback::TICK_RATE;
-                        }
+                        m.vel += strike.wing_push(m.pos) * crate::knockback::TICK_RATE;
                         if !strike.sitting && !hurt {
                             hurt = true;
                             killed |= bite(m, 5.0);
@@ -1386,6 +1383,10 @@ impl super::Entities {
                     if boxes_meet(body, reach) {
                         killed |= bite(m, 10.0);
                     }
+                }
+                // `Shulker.setDeltaMovement` does nothing: no push moves it.
+                if m.shulker.is_some() {
+                    m.vel = DVec3::ZERO;
                 }
                 if killed {
                     events.push(EntityEvent::MobKilled {
@@ -3344,6 +3345,9 @@ mod tests {
     /// A dead dragon's End with `n` crystals on the exit portal's edges.
     fn ritual_ready(end: &EndGen, edges: usize) -> (Fight, Crystals, Vec<u32>) {
         let mut fight = Fight::load(end, Some("0,1,0,-,1,0"));
+        // The player has stood by the portal since before the fight's last
+        // player scan (R12: `updatePlayers` lists them).
+        fight.watchers = true;
         let mut crystals = Crystals::default();
         fight.spawn_pillar_crystals(&mut crystals);
         let center = fight.podium + IVec3::Y;
@@ -3629,7 +3633,11 @@ mod tests {
         crystals.load(&saved);
         fight.spawn_pillar_crystals(&mut crystals);
         let mut later = Vec::new();
-        // The rest: 401 - 123 + 101 ticks.
+        // R12: a reloaded fight lists its players at its first scan, 20
+        // ticks in (`ticksSinceLastPlayerScan` isn't saved), so the ritual
+        // resumes on that tick. Then the rest: 401 - 123 + 101 ticks.
+        run(&mut fight, &mut crystals, 19, &mut later);
+        assert_eq!(fight.respawn.as_ref().map(|r| r.time), Some(123), "waiting for the scan");
         run(&mut fight, &mut crystals, 401 - 123 + 100, &mut later);
         assert!(fight.dragon.is_none());
         run(&mut fight, &mut crystals, 1, &mut later);

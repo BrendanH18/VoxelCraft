@@ -31,7 +31,14 @@ impl MobWorld for Shade {
         p.y >= 10 && !Self::roofed(p)
     }
     fn sky_light_level(&self, p: IVec3) -> Option<u8> {
-        Some(if Self::roofed(p) { 14 } else { 15 })
+        // Bright under the leaves, dark in the ground.
+        Some(if p.y < 10 {
+            0
+        } else if Self::roofed(p) {
+            14
+        } else {
+            15
+        })
     }
 }
 
