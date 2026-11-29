@@ -393,7 +393,11 @@ mod tests {
         assert_eq!((w.strength, w.thunder), (0.0, 0.0), "no snap");
         run(&mut w, 1);
         assert!((w.strength - 0.01).abs() < 1e-6 && (w.thunder - 0.01).abs() < 1e-6, "one step a tick");
+        // `rainLevel += 0.01F` then `Mth.clamp`: 100 float steps fall just
+        // short of 1, and the 101st clamps it.
         run(&mut w, 99);
+        assert!(w.strength < 1.0 && w.strength > 0.9999);
+        run(&mut w, 1);
         assert_eq!((w.strength, w.thunder), (1.0, 1.0));
         w.command(false, false, Some(24_000));
         assert_eq!((ticks(w.clear_timer), w.timer, w.thunder_timer), (24_000, 0.0, 0.0));
