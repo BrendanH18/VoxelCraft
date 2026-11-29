@@ -55,7 +55,7 @@ pub struct ItemEntity {
 /// phase's bits rather than the shared random, whose sequence stays as it
 /// was).
 pub(super) fn random_yaw(phase: f32) -> f32 {
-    let mut s = u64::from(phase.to_bits()) ^ 0x5EED_0F_1A_DE;
+    let mut s = u64::from(phase.to_bits()) ^ 0x5E_ED0F_1ADE;
     let r = crate::world::noise::splitmix64(&mut s);
     (r >> 40) as f32 / (1u64 << 24) as f32 * std::f32::consts::TAU
 }
