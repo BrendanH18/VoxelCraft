@@ -2551,6 +2551,13 @@ mod tests {
                     let at = IVec3::new(x, col.height, z);
                     let (top, above) = (block(&g, &mut new_chunks, at), block(&g, &mut new_chunks, at + IVec3::Y));
                     let pool = g.swamp_pool(biome, col.height, x, z);
+                    // Generation 7 (R7): Java's 25 mangroves a chunk root in
+                    // the shore; cells under a tree aren't shore to judge.
+                    if biome == Biome::MangroveSwamp
+                        && (top.is_log() || top == ob::MANGROVE_ROOTS || top == ob::MUDDY_MANGROVE_ROOTS)
+                    {
+                        continue;
+                    }
                     match top {
                         Block::WATER if pool => {
                             pools += 1;
