@@ -48,3 +48,52 @@ fn stonecutting_recipes_match_java() {
 fn smithing_recipes_match_java() {
     check("smithing", &compare::compare_smithing(&Reference::load()), 9 + 18);
 }
+
+/// v1.0 second gap round R5: `Item.getCraftingRemainder` for every item
+/// both games register, against the five items Java 26.3's `Items` gives a
+/// `craftRemainder` (`craft_remainders.json`), and every grid that uses
+/// one leaves it in the ingredient's slot.
+#[test]
+fn crafting_remainders_match_java() {
+    use voxelcraft::{crafting::Grid, inventory::Stack, item::Item};
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/java/26.3/craft_remainders.json")).unwrap();
+    let java = fixture["remainders"].as_object().unwrap();
+    let names = compare::Names::load();
+    let mut checked = 0;
+    for item in Item::all_items() {
+        let name = names.name(item);
+        if name.starts_with('<') {
+            continue;
+        }
+        let want = java.get(&name).map(|v| names.item(v.as_str().unwrap()).expect("remainder registered"));
+        assert_eq!(item.crafting_remainder(), want, "{name}");
+        checked += 1;
+    }
+    assert!(checked > 1000, "only {checked} items compared");
+    for name in java.keys() {
+        assert!(names.item(name).is_some(), "{name} is registered");
+    }
+    // The cake's milk buckets stay in the grid as buckets.
+    let mut g = Grid::new(3);
+    for (i, item) in [
+        Item::MILK_BUCKET,
+        Item::MILK_BUCKET,
+        Item::MILK_BUCKET,
+        Item::SUGAR,
+        Item::EGG,
+        Item::SUGAR,
+        Item::WHEAT,
+        Item::WHEAT,
+        Item::WHEAT,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        g.cells[i] = Some(Stack::new(item, 1));
+    }
+    assert_eq!(g.result().map(|s| s.item), Some(Item::CAKE));
+    assert!(g.consume_with_remainders().is_empty());
+    assert_eq!(&g.cells[..3], &[Some(Stack::new(Item::BUCKET, 1)); 3]);
+    assert!(g.cells[3..].iter().all(Option::is_none));
+}

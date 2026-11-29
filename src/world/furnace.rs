@@ -470,7 +470,7 @@ impl Furnace {
     /// bucket's bucket) takes the emptied slot or is dropped.
     fn consume_fuel(&mut self) -> Option<Stack> {
         let fuel = self.fuel?;
-        let remainder = if fuel.item == Item::LAVA_BUCKET { Some(Item::BUCKET) } else { fuel.item.remainder() };
+        let remainder = fuel.item.crafting_remainder();
         self.fuel = take_one(self.fuel);
         let remainder = remainder.map(|i| Stack::new(i, 1));
         if self.fuel.is_none() {

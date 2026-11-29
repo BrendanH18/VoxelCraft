@@ -8,6 +8,7 @@
 
 mod dyed;
 mod passive;
+pub mod repair;
 mod utilities;
 mod wolf_armor;
 
@@ -100,7 +101,9 @@ impl Grid {
         if maps.len() == 1 && occupied.len() > 1 && occupied.iter().all(|s| s.item == Item::MAP || s == maps[0]) {
             return Some(Stack { count: occupied.len() as u8, ..*maps[0] });
         }
-        if let Some(result) = wolf_armor::dynamic(&occupied).or_else(|| dyed::dynamic(&occupied)) {
+        // v1.0 second gap round R5: `RepairItemRecipe` for every damageable
+        // item (it replaces the wolf armour's own pairing).
+        if let Some(result) = repair::result(&occupied).or_else(|| dyed::dynamic(&occupied)) {
             return Some(result);
         }
         // Bundle dyeing keeps the bundle's contents and other components,
@@ -173,7 +176,7 @@ impl Grid {
                 kept_book |= book.is_some();
                 book
             });
-            *rest = special.or_else(|| s.item.remainder().map(|item| Stack::new(item, 1)));
+            *rest = special.or_else(|| s.item.crafting_remainder().map(|item| Stack::new(item, 1)));
         }
         out
     }
