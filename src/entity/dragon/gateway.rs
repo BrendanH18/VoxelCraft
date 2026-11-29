@@ -99,11 +99,13 @@ impl Gateways {
         }
     }
 
-    /// A gateway from a save written before gateways kept their age: past
-    /// its spawn beam.
+    /// A gateway from a save written before gateways kept their age. R9:
+    /// as Java's `loadAdditional` reads a block entity with no `Age`
+    /// (`getLongOr("Age", 0L)`), it starts at 0, so it shows its spawn beam
+    /// for its first 200 ticks after loading.
     pub fn known(&mut self, pos: IVec3) {
         if self.get(pos).is_none() {
-            self.list.push(Gateway { pos, age: SPAWN_TICKS, cooldown: 0 });
+            self.list.push(Gateway { pos, age: 0, cooldown: 0 });
         }
     }
 

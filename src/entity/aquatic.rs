@@ -993,6 +993,13 @@ impl Entities {
                         continue;
                     }
                     self.structures_populated.insert(marker);
+                    // R9: residents listed on one block (a generation 7
+                    // mansion's group of allays) all spawn there at once.
+                    let group = b.residents.iter().filter(|r| r.1 == p && r.0 == kind).count();
+                    for _ in 1..group {
+                        self.spawn(kind, p.as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
+                        self.mobs.last_mut().unwrap().persistent = kind != MobKind::Pillager;
+                    }
                     self.spawn(kind, p.as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
                     let m = self.mobs.last_mut().unwrap();
                     m.persistent = kind != MobKind::Pillager;
@@ -1019,16 +1026,26 @@ impl Entities {
     }
 }
 
-/// Each resident's saved population marker: its cell, or, for a resident
-/// sharing a cell with an earlier one (R8: a generation 7 swamp hut's witch
+/// Each resident's saved population marker: its cell, shared by every
+/// resident of its kind there (R9's groups spawn together), or, for a
+/// different kind sharing the cell (R8: a generation 7 swamp hut's witch
 /// and cat both stand at `SwampHutPiece`'s (2, 2, 5)), that cell moved
-/// 4096 blocks down per earlier sharer, below any world, so the two are
-/// recorded apart (a Peaceful world spawns the cat and still owes the witch).
+/// 4096 blocks down per kind listed there before it, below any world, so
+/// the two are recorded apart (a Peaceful world spawns the cat and still
+/// owes the witch).
 fn resident_markers(residents: &[(MobKind, IVec3)]) -> Vec<IVec3> {
     residents
         .iter()
-        .enumerate()
-        .map(|(i, &(_, p))| p - IVec3::Y * 4096 * residents[..i].iter().filter(|(_, q)| *q == p).count() as i32)
+        .map(|&(kind, p)| {
+            let mut kinds: Vec<MobKind> = Vec::new();
+            for &(k, q) in residents {
+                if q == p && !kinds.contains(&k) {
+                    kinds.push(k);
+                }
+            }
+            let before = kinds.iter().position(|&k| k == kind).unwrap_or(0);
+            p - IVec3::Y * 4096 * before as i32
+        })
         .collect()
 }
 

@@ -164,11 +164,13 @@ impl Dimension {
         [Dimension::Overworld, Dimension::Nether, Dimension::End].into_iter().find(|d| d.name() == name)
     }
 
-    /// The other side of a Nether portal.
+    /// The other side of a Nether portal (`NetherPortalBlock.getPortalDestination`:
+    /// the Overworld from the Nether, the Nether from anywhere else, the End
+    /// included; v1.0 second gap round R9).
     pub fn other(self) -> Dimension {
         match self {
-            Dimension::Overworld => Dimension::Nether,
-            Dimension::Nether | Dimension::End => Dimension::Overworld,
+            Dimension::Overworld | Dimension::End => Dimension::Nether,
+            Dimension::Nether => Dimension::Overworld,
         }
     }
 

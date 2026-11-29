@@ -686,7 +686,15 @@ impl Trident {
             "in_block": self.last_block.map(|b| b.0),
             "dir": self.dir.to_array(),
             "fire": self.fire,
+            // R9: Java's `PortalCooldown`.
+            "portal_cooldown": self.portal_cooldown,
         })
+    }
+
+    /// R9: Java's `yRot` (degrees): the eased rotation once it has flown,
+    /// else its motion's.
+    pub(super) fn java_yaw(&self) -> f32 {
+        self.rot.map_or_else(|| super::projectile::rotation_of(self.vel).0, |r| r.0)
     }
 
     pub fn load(v: &Value) -> Option<Self> {
@@ -725,6 +733,7 @@ impl Trident {
             t.dir = d.normalize_or(DVec3::X).as_vec3();
         }
         t.fire = small("fire", u64::from(u16::MAX)) as u16;
+        t.portal_cooldown = super::portal_travel::saved_cooldown(&v["portal_cooldown"]);
         Some(t)
     }
 

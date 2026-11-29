@@ -524,6 +524,15 @@ fn place_structure(nether: &NetherGen, region: &mut Region, c: IVec2, structure:
                         f.paint_box(blocks, base, top);
                     }
                 });
+                // R9: `placeDriedGhast`, by the cell holding its cell, once
+                // the bones are down, where the cell is air.
+                for f in &fossils {
+                    let Some((p, ghast)) = super::nether_fossil::dried_ghast(nether.seed(), f.bounds) else { continue };
+                    let inside = (base.x..=top.x).contains(&p.x) && (base.z..=top.z).contains(&p.z);
+                    if inside && region.local(p).is_some() && region.block(p) == Block::AIR {
+                        region.claim(p, ghast);
+                    }
+                }
             }
         }
         Structure::RuinedPortalNether => {
