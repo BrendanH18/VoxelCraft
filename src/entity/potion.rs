@@ -689,7 +689,8 @@ mod tests {
     fn a_water_bottle_landing_douses_in_front_of_the_face_it_hit() {
         let world = Grid::flat(10);
         let throw = |potion| {
-            let mut p = ThrownPotion::new(potion, Some(PlayerId::HOST), DVec3::new(3.3, 12.0, 0.5), DVec3::new(1.0, -6.0, 0.0));
+            let mut p =
+                ThrownPotion::new(potion, Some(PlayerId::HOST), DVec3::new(3.3, 12.0, 0.5), DVec3::new(1.0, -6.0, 0.0));
             let mut events = Vec::new();
             let c = ctx(vec![]);
             while p.update(0.05, &world, &c, &mut [], &Default::default(), &mut Rng::new(1), &mut events) {}
@@ -793,7 +794,8 @@ mod tests {
     fn endermen_shrug_off_thrown_harming_and_teleport() {
         let at = DVec3::new(0.0, 10.0, 0.0);
         let c = ctx(vec![]);
-        let mut mobs = [Mob::new(MobKind::Enderman, at + DVec3::X, 0.0), Mob::new(MobKind::Creeper, at - DVec3::X, 0.0)];
+        let mut mobs =
+            [Mob::new(MobKind::Enderman, at + DVec3::X, 0.0), Mob::new(MobKind::Creeper, at - DVec3::X, 0.0)];
         let harming = Potion::from_id("harming").unwrap();
         splash(harming, Some(PlayerId::HOST), at, 0.0, &c, &mut mobs, &mut Rng::new(1), &mut Vec::new());
         assert_eq!(mobs[0].health, MobKind::Enderman.max_health());

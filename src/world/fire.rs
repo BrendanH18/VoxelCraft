@@ -1048,7 +1048,8 @@ mod tests {
         assert!(w.ignite(AT));
         let lit_candle = candle::candle(3, 2, true, false);
         w.set_block(AT + IVec3::X, lit_candle);
-        let fire = Campfire { soul: false, lit: true, signal: false, wet: false, facing: crate::world::block::Facing::North };
+        let fire =
+            Campfire { soul: false, lit: true, signal: false, wet: false, facing: crate::world::block::Facing::North };
         w.set_block(AT + IVec3::NEG_Z, campfire(fire));
         // Two cells away: out of the splash's reach.
         w.set_block(AT + IVec3::new(2, 0, 0), lit_candle);

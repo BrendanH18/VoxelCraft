@@ -944,6 +944,10 @@ impl Game {
         if self.mount_screen().is_some() {
             return SURVIVAL_TOP;
         }
+        // R14 (PRO-06): `BeaconMenu`'s inventory at y 137.
+        if let Container::Beacon(_) = self.body.container {
+            return super::beacon::TOP_H;
+        }
         match self.open_container_count() {
             5 => return SLOT + 14.0,
             // A double chest's six rows (`ContainerScreen`, 54 slots).
@@ -984,6 +988,17 @@ impl Game {
 
     fn search_h(&self) -> f32 {
         if self.shows_search() { super::search::HEIGHT } else { 0.0 }
+    }
+
+    /// R14 (PRO-06): the panel's drawn left edge and width for a panel at
+    /// `px`: the standard width, or the beacon's 230-wide image drawn
+    /// around it so its inventory lines up (`BeaconScreen`).
+    fn panel_span(&self, px: f32) -> (f32, f32) {
+        if let Container::Beacon(_) = self.body.container {
+            (px - super::beacon::JAVA_X, super::beacon::WIDTH)
+        } else {
+            (px, PANEL_W)
+        }
     }
 
     /// Top-left corner and height of the inventory panel.
@@ -1156,7 +1171,8 @@ impl Game {
         // `AbstractRecipeBookScreen.hasClickedOutside`: the book and its
         // tabs aren't outside.
         let on_book = self.book_control().is_some();
-        !Rect { x, y, w: PANEL_W, h }.contains(mouse) && !on_book && !self.book_covers_menu()
+        let (x, w) = self.panel_span(x);
+        !Rect { x, y, w, h }.contains(mouse) && !on_book && !self.book_covers_menu()
     }
 
     pub(super) fn slot_under_cursor(&self) -> Option<SlotRef> {
@@ -1201,7 +1217,8 @@ impl Game {
         }
         let (px, py, panel_h) = self.panel((sw, sh));
         effect_list_ui(ui, &self.session.vitals.effects, px, py);
-        style::panel(ui, px, py, PANEL_W, panel_h);
+        let (bg_x, bg_w) = self.panel_span(px);
+        style::panel(ui, bg_x, py, bg_w, panel_h);
         if self.shows_search() {
             self.search_ui(ui);
         }
@@ -1241,6 +1258,9 @@ impl Game {
         } else if let Container::Anvil(_) = self.body.container {
             // `AnvilScreen`'s title sits right of the hammer, at x 60.
             style::title(ui, px + 60.0, py + 6.0, title);
+        } else if let Container::Beacon(_) = self.body.container {
+            // R14: `BeaconScreen.extractLabels` draws only its two power
+            // labels, no title.
         } else {
             style::title(ui, px + 8.0, py + 6.0, title);
         }
@@ -1414,6 +1434,11 @@ impl Game {
             self.tooltip(ui, "Click to disable slot");
         } else if let Some(SlotRef::EnchantOffer(i)) = hovered {
             self.offer_tooltip(ui, i);
+        } else if let (Container::Beacon(_), Some(text)) =
+            (self.body.container, hovered.and_then(|h| super::beacon::tooltip(&self.session, h)))
+        {
+            // R14: the power buttons' and Done/Cancel's tooltips.
+            self.tooltip(ui, &text);
         } else if let Some(stack) = hovered_stack.filter(|s| {
             // v1.0 gap track 6b: `AbstractContainerScreen.extractTooltip`
             // shows a hovered stack's tooltip only with nothing held, or
