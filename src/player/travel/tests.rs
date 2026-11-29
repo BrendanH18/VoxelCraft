@@ -733,3 +733,105 @@ fn nether_lava_pushes_players_faster() {
     let (slow, fast) = (drift(false), drift(true));
     assert!(slow > 0.0 && fast > slow * 1.5, "{slow} {fast}");
 }
+
+/// v1.0 round 2 R1: the Sprint Window option (`sprintWindow`) sets the
+/// double-tap window; 0 turns the double tap off.
+#[test]
+fn the_sprint_window_option_sets_the_double_tap_window() {
+    let world = ground();
+    // A second press `gap` ticks after the first sprints when `gap` is less
+    // than the window (`sprintTriggerTime` counts down before it is read).
+    let tap = |window: u8, gap: usize| {
+        let mut p = standing(&world);
+        p.sprint_window = window;
+        run(&mut p, &world, forward(), 1);
+        run(&mut p, &world, MoveInput::default(), gap - 1);
+        run(&mut p, &world, forward(), 1);
+        p.sprinting
+    };
+    assert!(tap(7, 6) && !tap(7, 7), "Java's default: 7 ticks");
+    assert!(tap(10, 9) && !tap(10, 10));
+    assert!(!tap(0, 2), "OFF: no double-tap sprint");
+}
+
+/// v1.0 round 2 R1: `LocalPlayer.aiStep`'s creative flight toggle: a
+/// second fresh jump press within 7 ticks (`jumpTriggerTime`, counted down
+/// in `Player.aiStep`) toggles flight; taking off jumps from the ground.
+#[test]
+fn a_double_jump_inside_seven_ticks_toggles_creative_flight() {
+    let world = ground();
+    let jump = MoveInput { jump: true, ..Default::default() };
+    // Press, wait `gap - 1` ticks, press again.
+    let double = |gap: usize, can_fly: bool| {
+        let mut p = standing(&world);
+        p.can_fly = can_fly;
+        run(&mut p, &world, jump, 1);
+        run(&mut p, &world, MoveInput::default(), gap - 1);
+        run(&mut p, &world, jump, 1);
+        p
+    };
+    // The first press jumped; wait for the landing before pressing again.
+    let p = double(6, true);
+    assert!(p.flying, "a second press 6 ticks later toggles flight");
+    assert!(!p.on_ground);
+    assert!(!double(7, true).flying, "7 ticks later the window has closed");
+    assert!(!double(3, false).flying, "survival players can't fly");
+
+    // Flying, two presses land it back in walking mode (in the air).
+    let mut p = standing(&world);
+    p.can_fly = true;
+    p.flying = true;
+    p.pos.y += 3.0;
+    run(&mut p, &world, jump, 1);
+    run(&mut p, &world, MoveInput::default(), 1);
+    assert!(p.flying);
+    run(&mut p, &world, jump, 1);
+    assert!(!p.flying, "the second press stops flying");
+    // A held key is one press, never a double tap.
+    let mut p = standing(&world);
+    p.can_fly = true;
+    run(&mut p, &world, jump, 12);
+    assert!(!p.flying);
+
+    // A spectator always flies (`gameMode.isSpectator()`).
+    let mut p = standing(&world);
+    p.can_fly = true;
+    p.noclip = true;
+    run(&mut p, &world, MoveInput::default(), 1);
+    assert!(p.flying);
+}
+
+/// v1.0 round 2 R1: a sleeper takes `Pose.SLEEPING` (0.2 box, eyes 0.2),
+/// settles the 0.125 `setPosToBed` adds, and can't walk or jump
+/// (`Player.isImmobile`); waking stands them up.
+#[test]
+fn a_sleeper_lies_still_in_the_sleeping_pose() {
+    let world = ground();
+    let mut p = Player::new(DVec3::new(0.5, FLOOR as f64 + 0.125, 0.5));
+    p.sleeping = true;
+    let held = MoveInput { forward: 1.0, jump: true, sprint: true, ..Default::default() };
+    run(&mut p, &world, held, 10);
+    assert_eq!(p.pose, PlayerPose::Sleeping);
+    assert_eq!(p.pos, DVec3::new(0.5, FLOOR as f64, 0.5), "settled, not walked or jumped");
+    assert_eq!(p.eye().y - p.pos.y, 0.2_f32 as f64);
+    assert!(!p.sprinting && !p.crouching);
+    p.sleeping = false;
+    run(&mut p, &world, MoveInput::default(), 1);
+    assert_eq!(p.pose, PlayerPose::Standing);
+}
+
+/// v1.0 round 2 R1: Riptide's spin takes `Pose.SPIN_ATTACK` (0.6 box), so a
+/// spinning player passes a one-block gap standing upright can't.
+#[test]
+fn the_riptide_spin_takes_the_spin_attack_pose() {
+    let world = ground();
+    let mut p = standing(&world);
+    p.spin_attack = true;
+    run(&mut p, &world, MoveInput::default(), 1);
+    assert_eq!(p.pose, PlayerPose::SpinAttack);
+    assert_eq!(p.collision_shape().height, 0.6_f32 as f64);
+    assert!(!p.pose.crawling(p.in_water), "not crawling: full walking speed");
+    p.spin_attack = false;
+    run(&mut p, &world, MoveInput::default(), 1);
+    assert_eq!(p.pose, PlayerPose::Standing);
+}

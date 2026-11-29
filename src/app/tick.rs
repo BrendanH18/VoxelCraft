@@ -88,6 +88,7 @@ impl Game {
                     .player
                     .wear_boots(crate::enchant::armor_level(armor, crate::enchant::Enchantment::DepthStrider));
                 self.session.player.auto_jump = self.settings.auto_jump;
+                self.session.player.sprint_window = self.settings.sprint_window;
                 self.session.player.tick(input, &self.world);
                 self.world.powder_snow_fire(&self.session.player, self.session.vitals.burning());
                 // `BigDripleafBlock.entityInside`: a leaf stood on starts to tilt.

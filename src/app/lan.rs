@@ -396,6 +396,8 @@ fn state(agent: &Agent, name: &str) -> Value {
         "death":agent.session.vitals.death,"xp":agent.session.vitals.xp.serialize(),"effects":agent.session.vitals.effects.serialize(),"sleep":agent.session.sleeping,"vehicle":agent.session.player.vehicle,
         "respawns":agent.session.respawns,"drawing":agent.session.drawing_slot(),"consuming":agent.session.consuming(),
         "glide":agent.session.player.fall_flying,"glide_ticks":agent.session.player.fall_fly_ticks,
+        // v1.0 round 2 R1: the bed a sleeper lies in and Riptide's spin, for their poses.
+        "bed":bed_json(&agent.session.player),"spin":agent.session.player.spin_attack,
         "fire":agent.session.vitals.burning()})
 }
 /// What clients need of *other* players: pose, held item, armor and health, not their inventory.
@@ -427,8 +429,13 @@ fn state_lite(agent: &Agent, name: &str, swing: Option<f32>, eating: f32) -> Val
         "offhand":stack_appearance(agent.session.inventory.offhand),
         "time_since_rest":agent.session.vitals.time_since_rest,"ticks_frozen":agent.session.vitals.ticks_frozen,"health":agent.session.vitals.health,"death":agent.session.vitals.death,"sleep":agent.session.sleeping,"vehicle":agent.session.player.vehicle,
         "glide":agent.session.player.fall_flying,"glide_ticks":agent.session.player.fall_fly_ticks,
+        "bed":bed_json(&agent.session.player),"spin":agent.session.player.spin_attack,
         // v1.0 gap Track 8d: on fire, for Java's flame on other players.
         "fire":agent.session.vitals.burning()})
+}
+/// v1.0 round 2 R1: a sleeper's bed facing (`getBedOrientation`) as its x and z steps.
+fn bed_json(player: &crate::player::Player) -> Value {
+    player.bed_facing.map_or(Value::Null, |f| json!([f.offset().x, f.offset().z]))
 }
 fn apply(agent: &mut Agent, v: &Value) {
     if let Some(pos) = vector(&v["pos"]) {
@@ -488,6 +495,24 @@ fn apply(agent: &mut Agent, v: &Value) {
         agent.session.vitals.restore_boosted_health(v["health"].as_f64().unwrap_or(20.0) as f32);
     }
     agent.session.sleeping = v["sleep"].as_f64().map(|f| f as f32);
+    // v1.0 round 2 R1: the sleeping and Riptide poses, as the host has them.
+    {
+        use crate::entity::model::PlayerPose;
+        let player = &mut agent.session.player;
+        player.sleeping = agent.session.sleeping.is_some();
+        player.bed_facing = v["bed"].as_array().filter(|a| a.len() == 2).and_then(|a| {
+            let step = |i: usize| a[i].as_i64().and_then(|n| i32::try_from(n).ok());
+            crate::world::block::Facing::from_offset(glam::IVec3::new(step(0)?, 0, step(1)?))
+        });
+        player.spin_attack = v["spin"] == true;
+        if player.sleeping {
+            player.pose = PlayerPose::Sleeping;
+        } else if player.spin_attack {
+            player.pose = PlayerPose::SpinAttack;
+        } else if matches!(player.pose, PlayerPose::Sleeping | PlayerPose::SpinAttack) {
+            player.pose = PlayerPose::Standing;
+        }
+    }
     agent.session.player.vehicle = v["vehicle"].as_u64().and_then(|id| u32::try_from(id).ok());
     // v1.0 gap Track 8d: the host's word on whether this player burns (the
     // flame on them, the screen's fire); the next snapshot renews it.
@@ -1882,6 +1907,7 @@ impl Game {
         // v1.0 Track 9: the host simulates this player, so an auto-jump the
         // client's own move found goes to it as a jump press.
         self.session.player.auto_jump = self.settings.auto_jump;
+        self.session.player.sprint_window = self.settings.sprint_window;
         if self.session.player.take_auto_jump() {
             input.buttons |= 1;
         }

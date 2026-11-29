@@ -296,8 +296,13 @@ pub(super) fn pose(player: &Player, appearance: &PlayerAppearance, time: f32) ->
             [4.0, 8.0, 4.0],
             [0.0, 0.0],
             // v0.16 Track B: a gliding head looks 45 degrees up from the body.
-            ry(angle(player.animation.body_yaw - player.yaw))
-                * rx(if player.fall_flying { -std::f32::consts::FRAC_PI_4 } else { -player.pitch }),
+            // v1.0 round 2 R1: a sleeper's head lies straight (`xRot` 0).
+            if player.pose == PlayerPose::Sleeping {
+                Quat::IDENTITY
+            } else {
+                ry(angle(player.animation.body_yaw - player.yaw))
+                    * rx(if player.fall_flying { -std::f32::consts::FRAC_PI_4 } else { -player.pitch })
+            },
         ),
         limb(
             [0.0, if crouch { 20.8 } else { 24.0 }, 0.0],
@@ -339,6 +344,14 @@ pub(super) fn pose(player: &Player, appearance: &PlayerAppearance, time: f32) ->
                 * rz(if riding { -0.07853982 } else { -0.005 }),
         ),
     ]
+}
+
+/// v1.0 round 2 R1: Java's `Ry(sleepDirectionToRotation) * Rz(90) * Ry(270)`
+/// in this model's axes: the model's up (+Y) along `along` (the bed's foot
+/// to head) and its face (+Z) up.
+fn sleeping_rotation(along: Vec3) -> Quat {
+    let along = along.normalize_or(Vec3::X);
+    Quat::from_mat3(&glam::Mat3::from_cols(along.cross(Vec3::Y), along, Vec3::Y))
 }
 
 /// One texture-mapped box, as triangles (its faces are painted per vertex below).
@@ -428,9 +441,20 @@ pub fn build_player(
     appearance: PlayerAppearance,
     out: &mut super::model::EntityMesh,
 ) {
-    let origin = (position - camera).as_vec3();
+    let mut origin = (position - camera).as_vec3();
     let fall = appearance.death.map_or(0.0, |t| (((t * 20.0 - 1.0).max(0.0) / 20.0 * 1.6).sqrt()).min(1.0) * FRAC_PI_2);
     let mut body = Quat::from_rotation_y(FRAC_PI_2 - player.animation.body_yaw) * Quat::from_rotation_z(fall);
+    if player.pose == PlayerPose::Sleeping && appearance.death.is_none() {
+        // v1.0 round 2 R1: `LivingEntityRenderer.submit` and `setupRotations`
+        // for `Pose.SLEEPING`: lying on the back, head toward the bed's head,
+        // the feet moved back by the standing eye height less 0.1.
+        let (sin, cos) = player.animation.body_yaw.sin_cos();
+        let along = player.bed_facing.map_or(Vec3::new(cos, 0.0, sin), |f| f.offset().as_vec3());
+        if player.bed_facing.is_some() {
+            origin -= along * (PlayerPose::STANDING_EYE as f32 - 0.1);
+        }
+        body = sleeping_rotation(along);
+    }
     // v0.16 Track B: `AvatarRenderer.setupRotations` while gliding: the body
     // tips toward the look (scaled in over the first ten ticks) and rolls
     // toward the turn between motion and look.
@@ -447,6 +471,13 @@ pub fn build_player(
             let roll = (sign.signum() * dot.abs().min(1.0).acos()) as f32;
             body *= Quat::from_rotation_y(-roll);
         }
+    }
+    // v1.0 round 2 R1: `setupRotations` for `isAutoSpinAttack` (Riptide):
+    // the body tips along the look and turns 75 degrees a tick about its
+    // length (this model's y rotations are Java's negated).
+    if player.spin_attack && appearance.death.is_none() && player.pose != PlayerPose::Sleeping {
+        body *=
+            Quat::from_rotation_x(-FRAC_PI_2 + player.pitch) * Quat::from_rotation_y((time * 20.0 * 75.0).to_radians());
     }
     let light = (
         [(lighting.0.clamp(0.0, 1.0) * 255.0) as u8, 0, if appearance.hurt { 255 } else { 0 }, 0],

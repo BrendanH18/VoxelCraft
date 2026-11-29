@@ -335,7 +335,6 @@ impl Game {
             hand: Default::default(),
             camera: args.camera,
             scripted_ride: args.ride.clone(),
-            last_space: now - Duration::from_secs(1),
             last_frame: now,
             clock: Default::default(),
             previous_eye,

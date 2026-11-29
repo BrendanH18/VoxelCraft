@@ -313,6 +313,8 @@ impl PlayerSession {
         let push = tr::rotation_vector(y_rot, x_rot).normalize_or_zero() * f64::from(strength);
         self.player.vel += push * TICK_RATE;
         self.weapons.spin = Some(Spin { ticks: tr::SPIN_TICKS, stack });
+        // v1.0 round 2 R1: `isAutoSpinAttack` gives the `SPIN_ATTACK` pose.
+        self.player.spin_attack = true;
         self.weapons.last_pos = Some(self.player.pos);
         if self.player.on_ground {
             let lifted = self.player.pos + DVec3::Y * tr::RIPTIDE_LIFT;
@@ -343,6 +345,13 @@ impl PlayerSession {
     /// first mob its swept box touches with 8 damage and bounces back, or
     /// stops on a wall.
     pub fn tick_weapons(&mut self, entities: &mut Entities) -> Option<Shot> {
+        let shot = self.tick_spin(entities);
+        // v1.0 round 2 R1: the pose follows `isAutoSpinAttack`.
+        self.player.spin_attack = self.weapons.spin.is_some();
+        shot
+    }
+
+    fn tick_spin(&mut self, entities: &mut Entities) -> Option<Shot> {
         self.weapons.clock = self.weapons.clock.wrapping_add(1);
         let from = self.weapons.last_pos.replace(self.player.pos);
         let mut spin = self.weapons.spin?;

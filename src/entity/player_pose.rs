@@ -13,6 +13,12 @@ pub enum PlayerPose {
     Standing,
     Crouching,
     Swimming,
+    /// v1.0 round 2 R1: `Pose.FALL_FLYING` (gliding), the swimming box.
+    FallFlying,
+    /// v1.0 round 2 R1: `Pose.SPIN_ATTACK` (Riptide), the swimming box.
+    SpinAttack,
+    /// v1.0 round 2 R1: `Pose.SLEEPING`, `LivingEntity.SLEEPING_DIMENSIONS`.
+    Sleeping,
 }
 
 impl PlayerPose {
@@ -23,6 +29,9 @@ impl PlayerPose {
     pub const CROUCH_HEIGHT: f64 = 1.5_f32 as f64;
     pub const SWIM_HEIGHT: f64 = 0.6_f32 as f64;
     pub const HALF_WIDTH: f64 = 0.6_f32 as f64 / 2.0;
+    /// `EntityDimensions.fixed(0.2F, 0.2F).withEyeHeight(0.2F)`.
+    pub const SLEEP_SIZE: f64 = 0.2_f32 as f64;
+    pub const SLEEP_EYE: f64 = 0.2_f32 as f64;
 
     pub const STANDING_EYE: f64 = 1.62_f32 as f64;
     pub const CROUCH_EYE: f64 = 1.27_f32 as f64;
@@ -32,7 +41,8 @@ impl PlayerPose {
         match self {
             Self::Standing => Self::STANDING_HEIGHT,
             Self::Crouching => Self::CROUCH_HEIGHT,
-            Self::Swimming => Self::SWIM_HEIGHT,
+            Self::Swimming | Self::FallFlying | Self::SpinAttack => Self::SWIM_HEIGHT,
+            Self::Sleeping => Self::SLEEP_SIZE,
         }
     }
 
@@ -40,12 +50,17 @@ impl PlayerPose {
         match self {
             Self::Standing => Self::STANDING_EYE,
             Self::Crouching => Self::CROUCH_EYE,
-            Self::Swimming => Self::SWIM_EYE,
+            Self::Swimming | Self::FallFlying | Self::SpinAttack => Self::SWIM_EYE,
+            Self::Sleeping => Self::SLEEP_EYE,
         }
     }
 
+    pub fn half_width(self) -> f64 {
+        if self == Self::Sleeping { Self::SLEEP_SIZE / 2.0 } else { Self::HALF_WIDTH }
+    }
+
     pub fn shape(self) -> Shape {
-        Shape::new(Self::HALF_WIDTH, self.height())
+        Shape::new(self.half_width(), self.height())
     }
 
     /// HumanoidModel uses swimAmount while visually swimming (pose, not the sprint flag).
@@ -82,16 +97,24 @@ pub fn resolve_pose<W: BlockSource + ?Sized>(player: &Player, world: &W, shift: 
     if !fits_player(world, player, PlayerPose::Swimming) {
         return player.pose;
     }
-    // v0.16 Track B: `Pose.FALL_FLYING` has the swimming pose's 0.6 box and
-    // 0.4 eyes, so gliding takes it (the model tells them apart).
-    let desired = if player.swimming || player.fall_flying {
+    // `Player.getDesiredPose`. v1.0 round 2 R1: sleeping, gliding and the
+    // Riptide spin have poses of their own (gliding used to take the
+    // swimming pose, which made a glider count as crawling).
+    let desired = if player.sleeping {
+        PlayerPose::Sleeping
+    } else if player.swimming {
         PlayerPose::Swimming
+    } else if player.fall_flying {
+        PlayerPose::FallFlying
+    } else if player.spin_attack {
+        PlayerPose::SpinAttack
     } else if shift && !player.flying {
         PlayerPose::Crouching
     } else {
         PlayerPose::Standing
     };
-    if fits_player(world, player, desired) {
+    // A spectator (`noclip`) takes its desired pose wherever it is.
+    if player.noclip || fits_player(world, player, desired) {
         desired
     } else if fits_player(world, player, PlayerPose::Crouching) {
         PlayerPose::Crouching
@@ -130,6 +153,33 @@ mod tests {
         p.pose = PlayerPose::Standing;
         p.pose = resolve_pose(&p, &world, false);
         assert_eq!(p.pose, PlayerPose::Swimming);
+    }
+
+    /// v1.0 round 2 R1: `Avatar.POSES` for gliding and the spin attack
+    /// (0.6 by 0.6, eyes 0.4) and `SLEEPING_DIMENSIONS` (0.2 by 0.2, eyes 0.2).
+    #[test]
+    fn gliding_spinning_and_sleeping_take_javas_sizes() {
+        for pose in [PlayerPose::FallFlying, PlayerPose::SpinAttack] {
+            assert_eq!(
+                (pose.shape().half_width, pose.height(), pose.eye_height()),
+                (0.3_f32 as f64, 0.6_f32 as f64, 0.4_f32 as f64)
+            );
+            assert!(!pose.visually_swimming() && !pose.crawling(false));
+        }
+        let sleeping = PlayerPose::Sleeping;
+        assert_eq!(
+            (sleeping.shape().half_width * 2.0, sleeping.height(), sleeping.eye_height()),
+            (0.2_f32 as f64, 0.2_f32 as f64, 0.2_f32 as f64)
+        );
+        let world = Grid::flat(10);
+        let mut p = Player::new(DVec3::new(0.5, 10.0, 0.5));
+        p.spin_attack = true;
+        p.pose = resolve_pose(&p, &world, true);
+        assert_eq!(p.pose, PlayerPose::SpinAttack, "the spin outranks sneaking");
+        p.fall_flying = true;
+        assert_eq!(resolve_pose(&p, &world, false), PlayerPose::FallFlying);
+        p.sleeping = true;
+        assert_eq!(resolve_pose(&p, &world, false), PlayerPose::Sleeping);
     }
 
     #[test]

@@ -240,8 +240,26 @@ impl EntityStorage {
 }
 
 /// The level file entity keys a chunk record's entity batches hold.
-pub const RECORD_KEYS: [&str; 8] =
-    ["potion_clouds", "items", "orbs", "minecarts", "decor", "villagers", "nether_mobs", "tridents"];
+/// v1.0 round 2 R1: the projectiles and primed TNT
+/// ([`super::saved_projectiles::KEYS`]) too, as Java's `EntityStorage`
+/// writes every saved entity of the chunk.
+pub const RECORD_KEYS: [&str; 15] = [
+    "potion_clouds",
+    "items",
+    "orbs",
+    "minecarts",
+    "decor",
+    "villagers",
+    "nether_mobs",
+    "tridents",
+    "arrows",
+    "thrown",
+    "thrown_potions",
+    "fireworks",
+    "fireballs",
+    "primed_tnt",
+    "ender_eyes",
+];
 
 /// The claims `village_upkeep` counts for a villager.
 fn villager_claims(m: &Mob) -> Option<(Option<IVec3>, Option<IVec3>)> {
@@ -372,10 +390,9 @@ impl Entities {
     }
 
     /// Takes `chunks`' stored entities out of memory as level file entity
-    /// keys ([`RECORD_KEYS`]), one batch per chunk. Arrows, thrown items,
-    /// fireballs and primed TNT stay in memory, and the level file saves
-    /// them with the dimension (v1.0 gap Track 8e; eyes of ender since 8f).
-    /// Villagers' claims and heart-bound creakings stay indexed.
+    /// keys ([`RECORD_KEYS`]), one batch per chunk, projectiles and primed
+    /// TNT included (v1.0 round 2 R1; they used to wait in memory for the
+    /// level file). Villagers' claims and heart-bound creakings stay indexed.
     fn serialize_stored(&mut self, mut chunks: Vec<IVec3>) -> Vec<(IVec3, Props)> {
         if chunks.is_empty() {
             return Vec::new();
@@ -386,21 +403,8 @@ impl Entities {
         scratch.save_props(&mut empty);
         let mut out = Vec::new();
         for c in chunks {
-            let Some(mut ce) = self.storage.chunks.remove(&c) else { continue };
+            let Some(ce) = self.storage.chunks.remove(&c) else { continue };
             self.storage.len -= ce.len();
-            let kept = ChunkEntities {
-                arrows: std::mem::take(&mut ce.arrows),
-                potions: std::mem::take(&mut ce.potions),
-                thrown: std::mem::take(&mut ce.thrown),
-                eyes: std::mem::take(&mut ce.eyes),
-                fireballs: std::mem::take(&mut ce.fireballs),
-                tnt: std::mem::take(&mut ce.tnt),
-                ..Default::default()
-            };
-            if kept.len() > 0 {
-                self.storage.len += kept.len();
-                self.storage.chunks.insert(c, kept);
-            }
             for m in &ce.mobs {
                 self.storage.release_claims(m);
                 if let Some((home, job)) = villager_claims(m) {
@@ -417,6 +421,12 @@ impl Entities {
             scratch.clouds = ce.clouds;
             scratch.decor = ce.decor;
             scratch.tridents = ce.tridents;
+            scratch.arrows = ce.arrows;
+            scratch.potions = ce.potions;
+            scratch.thrown = ce.thrown;
+            scratch.eyes = ce.eyes;
+            scratch.fireballs = ce.fireballs;
+            scratch.tnt = ce.tnt;
             let mut props = std::collections::BTreeMap::new();
             scratch.save_props(&mut props);
             let batch: Props = props
@@ -430,6 +440,12 @@ impl Entities {
             scratch.clouds.clear();
             scratch.decor.clear();
             scratch.tridents.clear();
+            scratch.arrows.clear();
+            scratch.potions.clear();
+            scratch.thrown.clear();
+            scratch.eyes.clear();
+            scratch.fireballs.clear();
+            scratch.tnt.clear();
             if !batch.is_empty() {
                 out.push((c, batch));
             }
@@ -462,6 +478,13 @@ impl Entities {
             self.clouds.append(&mut scratch.clouds);
             self.decor.append(&mut scratch.decor);
             self.tridents.append(&mut scratch.tridents);
+            self.arrows.append(&mut scratch.arrows);
+            self.potions.append(&mut scratch.potions);
+            self.thrown.append(&mut scratch.thrown);
+            self.eyes.append(&mut scratch.eyes);
+            self.fireballs.append(&mut scratch.fireballs);
+            self.tnt.append(&mut scratch.tnt);
+            self.fireworks.append(&mut scratch.fireworks);
         }
     }
 
@@ -837,13 +860,24 @@ mod tests {
         e.sync_chunk_entities(&mut w);
         let before: Vec<String> = e.mobs.iter().filter(|m| m.pos.x >= 64.0).map(state).collect();
         let items = e.items.len() + e.orbs.len() + e.minecarts.len();
+        let shots = |e: &Entities| {
+            let mut v: Vec<String> = e.arrows.iter().map(|a| a.save().to_string()).collect();
+            v.extend(e.tnt.iter().map(|t| t.save().to_string()));
+            v
+        };
+        let projectiles = shots(&e);
+        assert_eq!(projectiles.len(), 2);
 
         for z in -1..=1 {
             w.unload_test_column(IVec2::new(2, z));
         }
         e.sync_chunk_entities(&mut w);
-        // Arrows and primed TNT were never saved: they wait in memory.
-        assert_eq!(e.stored_entities(), 2, "only the arrow and the primed TNT, never saved, stay in memory");
+        // v1.0 round 2 R1: the arrow and the primed TNT go into the chunk's
+        // record with the rest (Java's `EntityStorage`), not the level file.
+        assert_eq!(e.stored_entities(), 0, "nothing of the unloaded chunks stays in memory");
+        let mut level = std::collections::BTreeMap::new();
+        e.save_props(&mut level);
+        assert!(!level.contains_key("arrows") && !level.contains_key("primed_tnt"));
         assert_eq!(e.mobs.len(), 1);
         assert!(e.items.is_empty() && e.orbs.is_empty() && e.minecarts.is_empty());
         // The stored villager's claims outlast it in memory.
@@ -866,6 +900,7 @@ mod tests {
         assert_eq!(e.items.len() + e.orbs.len() + e.minecarts.len(), items);
         let live = e.mobs.len() + e.items.len() + e.orbs.len() + e.minecarts.len() + e.arrows.len() + e.tnt.len();
         assert_eq!(live, count + 1, "everything, and the cow that stayed");
+        assert_eq!(shots(&e), projectiles, "the arrow and the TNT's fuse as they were");
         assert!(e.storage.disk.beds.is_empty() && e.storage.disk.jobs.is_empty(), "the villager has its claims again");
         assert_eq!(e.stored_index_to_string(), "");
         let pig = e.mobs.iter().find(|m| m.kind == MobKind::Pig).unwrap();

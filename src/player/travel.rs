@@ -6,8 +6,6 @@
 //! Java mixes floats and doubles; constants written as `0.91_f32` are Java
 //! float literals and are widened exactly where Java widens them.
 
-use std::f32::consts::FRAC_PI_2;
-
 use glam::{DVec3, IVec3};
 
 use super::fluid::{self, FluidContact};
@@ -29,8 +27,8 @@ const SNEAKING_SPEED: f32 = 0.3;
 const ITEM_USE_SPEED: f32 = 0.2;
 /// `Abilities.flyingSpeed`.
 const FLYING_SPEED: f32 = 0.05;
-/// The default `sprintWindow` option: ticks to double-tap forward.
-const SPRINT_WINDOW: u8 = 7;
+/// `LocalPlayer.aiStep`: ticks a second jump press has to toggle flight.
+const FLIGHT_TOGGLE_WINDOW: u8 = 7;
 /// `Attributes.STEP_HEIGHT` for players, as `maxUpStep` returns it.
 const MAX_UP_STEP: f32 = 0.6;
 
@@ -63,6 +61,9 @@ pub(super) struct Motion {
     /// `ClientInput.getMoveVector()` this tick: the unit key vector (left,
     /// forward) before `modifyInput`.
     move_vector: (f32, f32),
+    /// v1.0 round 2 R1: `Player.jumpTriggerTime`, the ticks left for a
+    /// second jump press to toggle creative flight.
+    pub(super) jump_trigger_time: u8,
 }
 
 /// `Block.getFriction`.
@@ -269,8 +270,11 @@ impl Player {
             && !self.swimming
             && !riding
             && self.fits(world, PlayerPose::Crouching)
-            && (was_shift || !self.fits(world, PlayerPose::Standing));
+            && (was_shift || !self.sleeping && !self.fits(world, PlayerPose::Standing));
 
+        // v1.0 round 2 R1: `Player.isImmobile` while sleeping: no walking
+        // or jumping (`LivingEntity.aiStep`).
+        let input = if self.sleeping { MoveInput { descend: input.descend, ..Default::default() } } else { input };
         // `KeyboardInput.tick`: left and forward, unit length for keys.
         let (mut left, mut forward) = (-input.right as f32, input.forward as f32);
         let length = (left * left + forward * forward).sqrt();
@@ -286,7 +290,8 @@ impl Player {
         // `LocalPlayer.aiStep`: a pending auto-jump presses jump for this
         // tick (`input.makeJump()`).
         let mut input = input;
-        if self.motion.auto_jump_time > 0 {
+        let was_auto_jump = self.motion.auto_jump_time > 0;
+        if was_auto_jump {
             self.motion.auto_jump_time -= 1;
             input.jump = true;
         }
@@ -313,7 +318,7 @@ impl Player {
                 if self.motion.sprint_trigger_time > 0 {
                     self.sprinting = true;
                 } else {
-                    self.motion.sprint_trigger_time = SPRINT_WINDOW;
+                    self.motion.sprint_trigger_time = self.sprint_window;
                 }
             }
             if input.sprint {
@@ -342,7 +347,32 @@ impl Player {
         // a liquid.
         let fresh_jump = input.jump && !self.motion.was_jump;
         self.motion.was_jump = input.jump;
+        // v1.0 round 2 R1: `LocalPlayer.aiStep`'s creative flight: a
+        // spectator always flies; otherwise a fresh jump press (not an
+        // auto-jump) opens a 7-tick window, and a second one inside it
+        // toggles flight, taking off with a jump from the ground.
+        let mut just_toggled_flight = false;
+        if self.can_fly {
+            if self.noclip {
+                if !self.flying {
+                    self.flying = true;
+                    just_toggled_flight = true;
+                }
+            } else if fresh_jump && !was_auto_jump {
+                if self.motion.jump_trigger_time == 0 {
+                    self.motion.jump_trigger_time = FLIGHT_TOGGLE_WINDOW;
+                } else if !self.swimming && !riding {
+                    self.flying = !self.flying;
+                    if self.flying && self.on_ground {
+                        self.jump_from_ground(world, dm);
+                    }
+                    just_toggled_flight = true;
+                    self.motion.jump_trigger_time = 0;
+                }
+            }
+        }
         if fresh_jump
+            && !just_toggled_flight
             && !self.fall_flying
             && self.can_glide()
             && !self.motion.fluid.in_water()
@@ -367,6 +397,7 @@ impl Player {
             self.animation.update_bob(target);
         }
         // `Player.aiStep`.
+        self.motion.jump_trigger_time = self.motion.jump_trigger_time.saturating_sub(1);
         if self.flying && !riding {
             self.motion.fall_distance = 0.0;
         }
@@ -446,9 +477,9 @@ impl Player {
         }
         dm.y = dm.y.max(power as f64);
         if self.sprinting {
-            let angle = self.yaw - FRAC_PI_2;
-            dm.x += -angle.sin() as f64 * 0.2;
-            dm.z += angle.cos() as f64 * 0.2;
+            let (sin, cos) = self.yaw_sin_cos();
+            dm.x += -sin as f64 * 0.2;
+            dm.z += cos as f64 * 0.2;
         }
         self.jumped = true;
     }
@@ -457,7 +488,7 @@ impl Player {
     /// 0.6 of its vertical speed.
     fn travel<W: BlockSource + ?Sized>(&mut self, world: &W, input: DVec3, jumping: bool, dm: &mut DVec3) {
         if self.swimming {
-            let look_y = self.forward().y as f64;
+            let look_y = self.look_angle().y;
             let multiplier = if look_y < -0.2 { 0.085 } else { 0.06 };
             let head = DVec3::new(self.pos.x, self.pos.y + 1.0 - 0.1, self.pos.z).floor().as_ivec3();
             if look_y <= 0.0 || jumping || world.block(head).and_then(fluid::fluid_at).is_some() {
@@ -559,6 +590,14 @@ impl Player {
         }
     }
 
+    /// `Mth.sin` and `Mth.cos` of `getYRot() * DEG_TO_RAD`: Java's
+    /// 65,536-entry table at Java's float angle (`getYRot()` in degrees is
+    /// this yaw less a quarter turn).
+    pub(super) fn yaw_sin_cos(&self) -> (f32, f32) {
+        let radians = f64::from(crate::knockback::java_yaw_degrees(self.yaw) * crate::knockback::DEGREES_TO_RADIANS);
+        (crate::knockback::mth_sin(radians), crate::knockback::mth_cos(radians))
+    }
+
     /// `Entity.moveRelative` with `getInputVector`.
     fn move_relative(&self, speed: f32, input: DVec3, dm: &mut DVec3) {
         let length = input.length_squared();
@@ -566,8 +605,8 @@ impl Player {
             return;
         }
         let movement = if length > 1.0 { input.normalize() } else { input } * speed as f64;
-        let angle = self.yaw - FRAC_PI_2;
-        let (sin, cos) = (angle.sin() as f64, angle.cos() as f64);
+        let (sin, cos) = self.yaw_sin_cos();
+        let (sin, cos) = (sin as f64, cos as f64);
         *dm += DVec3::new(movement.x * cos - movement.z * sin, movement.y, movement.z * cos + movement.x * sin);
     }
 
@@ -809,9 +848,7 @@ impl Player {
         if dist_sq <= 0.001 {
             let (left, forward) = self.motion.move_vector;
             let (input_xa, input_za) = (speed * left, speed * forward);
-            // `getYRot()` in Java's degrees is this yaw less a quarter turn.
-            let angle = self.yaw - FRAC_PI_2;
-            let (sin, cos) = (angle.sin(), angle.cos());
+            let (sin, cos) = self.yaw_sin_cos();
             diff =
                 DVec3::new((input_xa * cos - input_za * sin) as f64, diff.y, (input_za * cos + input_xa * sin) as f64);
             dist_sq = diff.length_squared() as f32;
@@ -821,7 +858,7 @@ impl Player {
         }
         let inverted = 1.0 / dist_sq.sqrt();
         let dir = diff * inverted as f64;
-        let facing = self.forward().as_dvec3();
+        let facing = self.look_angle();
         if ((facing.x * dir.x + facing.z * dir.z) as f32) < -0.15 {
             return;
         }
@@ -949,8 +986,8 @@ impl Player {
     /// `LocalPlayer.isHorizontalCollisionMinor`: the wall turned the move by
     /// less than 8 degrees, which doesn't stop a sprint.
     fn horizontal_collision_minor(&self, movement: DVec3) -> bool {
-        let angle = self.yaw - FRAC_PI_2;
-        let (sin, cos) = (angle.sin() as f64, angle.cos() as f64);
+        let (sin, cos) = self.yaw_sin_cos();
+        let (sin, cos) = (sin as f64, cos as f64);
         let (xxa, zza) = (self.motion.xxa as f64, self.motion.zza as f64);
         let gx = xxa * cos - zza * sin;
         let gz = zza * cos + xxa * sin;

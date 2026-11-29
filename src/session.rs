@@ -120,6 +120,14 @@ struct SleepSpot {
 /// dimension change moves them further.
 const LIE_DRIFT: f64 = 0.05;
 
+/// v1.0 round 2 R1: whether a sleeper at `pos` still lies where they lay
+/// down at `lie`: Java's `setPosToBed` puts them 0.125 above the bed, and
+/// the sleeping box settles onto it, so they may sink that far.
+fn still_lying(lie: DVec3, pos: DVec3) -> bool {
+    let sink = lie.y - pos.y;
+    (lie - pos).with_y(0.0).length() < LIE_DRIFT && (-LIE_DRIFT..0.125 + LIE_DRIFT).contains(&sink)
+}
+
 /// The angle (Java degrees) a bed respawn assumes the player had when they set
 /// it. Java stores that yaw with the spawn; VoxelCraft's saves hold only the
 /// bed, and Java's own data fixer gives old spawns 0 as well.
@@ -484,6 +492,10 @@ impl PlayerSession {
         self.player.pos = at;
         self.player.vel = DVec3::ZERO;
         self.player.flying = false;
+        // v1.0 round 2 R1: `startSleeping` sets `Pose.SLEEPING`.
+        self.player.sleeping = true;
+        self.player.bed_facing = bed.map(|(_, facing)| facing);
+        self.player.pose = crate::entity::model::PlayerPose::Sleeping;
         self.sleeping = Some(0.0);
         self.vitals.time_since_rest = 0;
         self.sleep_spot = bed.map(|(head, facing)| SleepSpot { head, facing, lie: at });
@@ -503,9 +515,18 @@ impl PlayerSession {
     pub fn settle_wake(&mut self, world: &crate::world::World) {
         use crate::world::dismount;
         if self.sleeping.is_some() {
+            // A session restored asleep (a LAN snapshot) lies down too.
+            self.player.sleeping = true;
             return;
         }
-        let Some(spot) = self.sleep_spot.take().filter(|s| s.lie.distance(self.player.pos) < LIE_DRIFT) else { return };
+        if self.player.sleeping {
+            // v1.0 round 2 R1: `stopSleeping` stands the player up
+            // (`Pose.STANDING`) wherever the stand-up search puts them.
+            self.player.sleeping = false;
+            self.player.bed_facing = None;
+            self.player.pose = crate::entity::model::PlayerPose::Standing;
+        }
+        let Some(spot) = self.sleep_spot.take().filter(|s| still_lying(s.lie, self.player.pos)) else { return };
         if !world.get_block(spot.head).is_some_and(dismount::is_sleep_head) {
             return;
         }
