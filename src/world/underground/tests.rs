@@ -340,3 +340,48 @@ fn generation_2_underground_cost() {
         }
     }
 }
+
+/// Generation 7 (R7, GEN-02c): Java's `spring_lava_frozen` pours lava out
+/// of snow and ice in the frozen peaks, groves, jagged peaks and snowy
+/// slopes, and every spring judges its walls across the chunk's border
+/// too, so springs on a chunk's outer layer are placed (generation 2 skips
+/// them). Each placed spring is scheduled to flow.
+#[test]
+fn generation_7_springs_include_frozen_ones_and_chunk_edges() {
+    let snowy = |b: Block| b == Block::SNOW || b == crate::world::scaffolding::POWDER_SNOW || b == crate::world::gadgets::PACKED_ICE;
+    let mut frozen = 0;
+    let mut edge = [0usize; 2];
+    for (seed, generation) in [(12345u64, Generation::V7), (12345, Generation::V2)] {
+        let g = generator(seed, generation);
+        let peak = g
+            .nearest_biome(IVec2::ZERO, Biome::FrozenPeaks, 20_000)
+            .or_else(|| g.nearest_biome(IVec2::ZERO, Biome::SnowySlopes, 20_000))
+            .expect("snowy mountains");
+        let c = chunk_of(peak);
+        for dz in -2..=2 {
+            for dx in -2..=2 {
+                for cy in 2..8 {
+                    let cpos = IVec3::new(c.x + dx, cy, c.z + dz);
+                    let data = g.generate(cpos);
+                    for p in spring_ticks(&g, cpos, &data) {
+                        let l = p - cpos * CHUNK_SIZE_I;
+                        let on_edge = [l.x, l.y, l.z].iter().any(|&v| v == 0 || v == CHUNK_SIZE_I - 1);
+                        if on_edge {
+                            edge[(generation == Generation::V2) as usize] += 1;
+                        }
+                        let b = data.get(l.x as usize, l.y as usize, l.z as usize);
+                        if generation == Generation::V7 && b == Block::LAVA && !on_edge {
+                            let above = data.get(l.x as usize, l.y as usize + 1, l.z as usize);
+                            if snowy(above) {
+                                frozen += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("frozen lava springs {frozen}, springs on chunk edges: generation 7 {}, generation 2 {}", edge[0], edge[1]);
+    assert!(frozen > 0, "generation 7 has frozen lava springs");
+    assert!(edge[0] > 0, "generation 7 places springs on a chunk's outer layer");
+}

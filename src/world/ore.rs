@@ -28,6 +28,8 @@ use super::biome::Biome;
 use super::block::Block;
 use super::chunk::{CHUNK_SIZE_I, CHUNK_VOLUME, index};
 use super::chunk::{WORLD_MAX_Y, WORLD_MIN_Y};
+use rustc_hash::FxHashSet;
+
 use super::noise::{Perlin, hash_f, hash3};
 use super::structure::Rng;
 use super::terrain::Generation;
@@ -432,9 +434,20 @@ pub fn paint(
     base: IVec3,
     biome_at: impl Fn(i32, i32) -> Biome,
     cave_at: impl Fn(i32, i32, i32) -> Biome,
+    outside: Option<&mut dyn FnMut(IVec3) -> Block>,
 ) {
     if generation >= Generation::V2 {
         paint_ore_veins(seed, blocks, base);
+    }
+    if generation >= Generation::V7 {
+        let mut none = |_: IVec3| Block::STONE;
+        let outside = outside.unwrap_or(&mut none);
+        let mut java = Java { seed, blocks, base, outside, tested: FxHashSet::default() };
+        for &salt in JAVA_ORDER {
+            let feature = FEATURES.iter().find(|f| f.salt == salt).expect("every feature in Java's order");
+            java.feature(feature, &cave_at);
+        }
+        return;
     }
     for feature in FEATURES {
         let where_ = where_in(feature, generation);
@@ -775,6 +788,235 @@ fn paint_ore_veins(seed: u64, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3) {
     }
 }
 
+// ---- Generation 7: Java 26.3's rules ------------------------------------
+
+/// Generation 7: the features in the order Java 26.3 places them in the
+/// `underground_ores` step (the rocks, dirt and gravel first, so ores
+/// replace them), then `ore_infested` (`underground_decoration`). Java
+/// sorts every biome's features into one order (`FeatureSorter`); this is
+/// it for the Overworld's ores.
+const JAVA_ORDER: &[u64] = &[
+    0xD127, // ore_dirt
+    0x6AE1, // ore_gravel
+    0x6A02, // ore_granite_upper
+    0x6A01, // ore_granite_lower
+    0xD102, // ore_diorite_upper
+    0xD101, // ore_diorite_lower
+    0xA402, // ore_andesite_upper
+    0xA401, // ore_andesite_lower
+    0x7F01, // ore_tuff
+    0xC0A1, // ore_coal_upper
+    0xC0A2, // ore_coal_lower
+    0x1702, // ore_iron_upper
+    0x1701, // ore_iron_middle
+    0x1703, // ore_iron_small
+    0xA01D, // ore_gold
+    0xA01E, // ore_gold_lower
+    0x4ED5, // ore_redstone
+    0x4ED6, // ore_redstone_lower
+    0xD1A1, // ore_diamond
+    0xD1A3, // ore_diamond_medium
+    0xD1A2, // ore_diamond_large
+    0xD1A4, // ore_diamond_buried
+    0x1A91, // ore_lapis
+    0x1A92, // ore_lapis_buried
+    COPPER_LARGE,
+    COPPER_PLAIN,
+    0xA01F, // ore_gold_extra
+    0xE3E1, // ore_emerald
+    INFESTED,
+];
+
+/// Whether `ore` is one of the rocks (`ore_granite` and the rest, dirt and
+/// gravel), whose single target is `#base_stone_overworld`.
+fn is_rock(ore: Block) -> bool {
+    matches!(ore, Block::GRANITE | Block::DIORITE | Block::ANDESITE | Block::TUFF | Block::DIRT | Block::GRAVEL)
+}
+
+/// Java 26.3's `targets` of the ore features: what `ore` puts in place of
+/// `here` at height `y`, if anything. The rocks replace
+/// `#base_stone_overworld` (stone, granite, diorite, andesite, tuff,
+/// deepslate). Every other ore has two targets tried in order: its stone
+/// form replaces `#stone_ore_replaceables` (stone, granite, diorite,
+/// andesite) and `#height_specific_ore_replaceables` (tuff) at y >= 0;
+/// its deepslate form replaces `#deepslate_ore_replaceables` (deepslate)
+/// and tuff at y <= 8 (so tuff below 0).
+fn java_target(ore: Block, here: Block, y: i32) -> Option<Block> {
+    if is_rock(ore) {
+        return matches!(
+            here,
+            Block::STONE | Block::GRANITE | Block::DIORITE | Block::ANDESITE | Block::TUFF | Block::DEEPSLATE
+        )
+        .then_some(ore);
+    }
+    match here {
+        Block::STONE | Block::GRANITE | Block::DIORITE | Block::ANDESITE => Some(ore),
+        Block::TUFF if y >= 0 => Some(ore),
+        Block::DEEPSLATE | Block::TUFF => Some(deepslate_variant(ore)),
+        _ => None,
+    }
+}
+
+/// Generation 7's ore pass over one chunk.
+struct Java<'a> {
+    seed: u64,
+    blocks: &'a mut [Block; CHUNK_VOLUME],
+    base: IVec3,
+    /// The carved terrain outside the chunk, for air exposure.
+    outside: &'a mut dyn FnMut(IVec3) -> Block,
+    tested: FxHashSet<IVec3>,
+}
+
+impl Java<'_> {
+    fn feature(&mut self, feature: &Feature, cave_at: &impl Fn(i32, i32, i32) -> Biome) {
+        let reach = vein_reach(feature.size);
+        if !overlaps_chunk(feature.band, reach, self.base.y) {
+            return;
+        }
+        let base = self.base;
+        let min_cx = (base.x - reach).div_euclid(JAVA_CELL);
+        let max_cx = (base.x + CHUNK_SIZE_I - 1 + reach).div_euclid(JAVA_CELL);
+        let min_cz = (base.z - reach).div_euclid(JAVA_CELL);
+        let max_cz = (base.z + CHUNK_SIZE_I - 1 + reach).div_euclid(JAVA_CELL);
+        for cz in min_cz..=max_cz {
+            for cx in min_cx..=max_cx {
+                // The same streams as earlier generations: one per Java
+                // 16 × 16 chunk and feature, one per try for its shape.
+                let mut rng = Rng(hash3(cx, cz, feature.salt as i32, self.seed ^ feature.salt));
+                for t in 0..attempts(feature.tries, &mut rng) {
+                    let mut vein_rng = Rng(rng.next_u64());
+                    let x = cx * JAVA_CELL + rng.below(JAVA_CELL as u32) as i32;
+                    let z = cz * JAVA_CELL + rng.below(JAVA_CELL as u32) as i32;
+                    let Some(y) = sample_world_y(&mut rng, feature.band) else { continue };
+                    let misses = |origin: i32, chunk: i32| origin + reach < chunk || origin - reach >= chunk + CHUNK_SIZE_I;
+                    if misses(x, base.x) || misses(y, base.y) || misses(z, base.z) {
+                        continue;
+                    }
+                    // `BiomeFilter`: the biome at the origin, cave biomes included.
+                    let ok = match feature.salt {
+                        COPPER_LARGE => cave_at(x, y, z) == Biome::DripstoneCaves,
+                        COPPER_PLAIN => cave_at(x, y, z) != Biome::DripstoneCaves,
+                        _ => match feature.where_ {
+                            Where::Mountains => cave_at(x, y, z).is_mountain(),
+                            Where::Badlands => cave_at(x, y, z).is_badlands(),
+                            _ => true,
+                        },
+                    };
+                    if ok {
+                        let vein = hash3(cx, cz, t as i32, self.seed ^ feature.salt ^ 0x0E7E_7007);
+                        self.vein(&mut vein_rng, IVec3::new(x, y, z), feature, vein);
+                    }
+                }
+            }
+        }
+    }
+
+    /// `OreFeature.doPlace` in the chunk: the same spheres as
+    /// [`place_vein`], each block tried once (Java's `tested` bits), the
+    /// first target that matches placed, and air exposure judged against
+    /// the blocks round it, across the chunk's border too. The discard roll
+    /// is a hash of the block and the vein, so it is the same whichever
+    /// chunk paints it.
+    fn vein(&mut self, rng: &mut Rng, origin: IVec3, feature: &Feature, vein: u64) {
+        let size = feature.size;
+        let angle = rng.unit() as f32 * std::f32::consts::PI;
+        let spread = size as f32 / 8.0;
+        let (sin, cos) = (f64::from(angle.sin()), f64::from(angle.cos()));
+        let x0 = f64::from(origin.x) + sin * f64::from(spread);
+        let x1 = f64::from(origin.x) - sin * f64::from(spread);
+        let z0 = f64::from(origin.z) + cos * f64::from(spread);
+        let z1 = f64::from(origin.z) - cos * f64::from(spread);
+        let y0 = f64::from(origin.y + rng.below(3) as i32 - 2);
+        let y1 = f64::from(origin.y + rng.below(3) as i32 - 2);
+        let mut sphere = [(0.0f64, 0.0f64, 0.0f64, 0.0f64); 64];
+        let n = size.min(64) as usize;
+        for (i, s) in sphere.iter_mut().enumerate().take(n) {
+            let t = i as f32 / size as f32;
+            let radius_noise = rng.unit() * f64::from(size) / 16.0;
+            let blob = (f64::from((std::f32::consts::PI * t).sin()) + 1.0) * radius_noise + 1.0;
+            let lerp = |a: f64, b: f64| a + (b - a) * f64::from(t);
+            *s = (lerp(x0, x1), lerp(y0, y1), lerp(z0, z1), blob / 2.0);
+        }
+        for i in 0..n {
+            if sphere[i].3 <= 0.0 {
+                continue;
+            }
+            for j in (i + 1)..n {
+                if sphere[j].3 <= 0.0 {
+                    continue;
+                }
+                let dx = sphere[i].0 - sphere[j].0;
+                let dy = sphere[i].1 - sphere[j].1;
+                let dz = sphere[i].2 - sphere[j].2;
+                let dr = sphere[i].3 - sphere[j].3;
+                if dr * dr > dx * dx + dy * dy + dz * dz {
+                    if dr > 0.0 { sphere[j].3 = -1.0 } else { sphere[i].3 = -1.0 }
+                }
+            }
+        }
+        self.tested.clear();
+        let base = self.base;
+        let top = base + IVec3::splat(CHUNK_SIZE_I - 1);
+        for s in sphere.iter().take(n) {
+            let (cx, cy, cz, radius) = *s;
+            if radius < 0.0 {
+                continue;
+            }
+            let lo = IVec3::new((cx - radius).floor() as i32, (cy - radius).floor() as i32, (cz - radius).floor() as i32)
+                .max(base);
+            let hi = IVec3::new((cx + radius).floor() as i32, (cy + radius).floor() as i32, (cz + radius).floor() as i32)
+                .min(top);
+            for x in lo.x..=hi.x {
+                let dx = (f64::from(x) + 0.5 - cx) / radius;
+                if dx * dx >= 1.0 {
+                    continue;
+                }
+                for y in lo.y..=hi.y {
+                    let dy = (f64::from(y) + 0.5 - cy) / radius;
+                    if dx * dx + dy * dy >= 1.0 || !(WORLD_MIN_Y..WORLD_MAX_Y).contains(&y) {
+                        continue;
+                    }
+                    for z in lo.z..=hi.z {
+                        let dz = (f64::from(z) + 0.5 - cz) / radius;
+                        let p = IVec3::new(x, y, z);
+                        if dx * dx + dy * dy + dz * dz < 1.0 && self.tested.insert(p) {
+                            self.try_place(feature, p, vein);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// `AbstractOreFeature.canPlaceOre` for each target in turn.
+    fn try_place(&mut self, feature: &Feature, p: IVec3, vein: u64) {
+        let l = p - self.base;
+        let i = index(l.x as usize, l.y as usize, l.z as usize);
+        let Some(placed) = java_target(feature.ore, self.blocks[i], p.y) else { return };
+        // `shouldSkipAirCheck`: never for a chance of 1, always for 0.
+        let skip_air_check = feature.discard <= 0.0
+            || (feature.discard < 1.0 && hash_f(p.x, p.y, p.z, vein) >= feature.discard);
+        if skip_air_check || !self.exposed(p) {
+            self.blocks[i] = placed;
+        }
+    }
+
+    /// `isAdjacentToAir`.
+    fn exposed(&mut self, p: IVec3) -> bool {
+        const DIRS: [IVec3; 6] = [IVec3::NEG_Y, IVec3::Y, IVec3::NEG_Z, IVec3::Z, IVec3::NEG_X, IVec3::X];
+        DIRS.into_iter().any(|d| {
+            let q = p + d;
+            let l = q - self.base;
+            let b = if l.cmpge(IVec3::ZERO).all() && l.cmplt(IVec3::splat(CHUNK_SIZE_I)).all() {
+                self.blocks[index(l.x as usize, l.y as usize, l.z as usize)]
+            } else {
+                (self.outside)(q)
+            };
+            b == Block::AIR
+        })
+    }
+}
+
 fn exposed(blocks: &[Block; CHUNK_VOLUME], base: IVec3, p: IVec3) -> bool {
     const DIRS: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
     DIRS.into_iter().any(|d| {
@@ -820,7 +1062,7 @@ mod tests {
         for generation in [Generation::V1, Generation::V2] {
             let paint_at = |base: IVec3| {
                 let mut blocks = Box::new([Block::STONE; CHUNK_VOLUME]);
-                paint(11, generation, &mut blocks, base, |_, _| Biome::Plains, |_, _, _| Biome::Plains);
+                paint(11, generation, &mut blocks, base, |_, _| Biome::Plains, |_, _, _| Biome::Plains, None);
                 blocks
             };
             for y in [-64, -32, 0, 32, 64] {
@@ -850,7 +1092,7 @@ mod tests {
                     let base = IVec3::new(cx * CHUNK_SIZE_I, y, cz * CHUNK_SIZE_I);
                     let fill = if y < 0 { Block::DEEPSLATE } else { Block::STONE };
                     let mut blocks = Box::new([fill; CHUNK_VOLUME]);
-                    paint(5, generation, &mut blocks, base, |_, _| Biome::Plains, |_, _, _| cave);
+                    paint(5, generation, &mut blocks, base, |_, _| Biome::Plains, |_, _, _| cave, None);
                     n += blocks.iter().filter(|b| ores.contains(b)).count();
                 }
             }
@@ -883,7 +1125,7 @@ mod tests {
                     let base = IVec3::new(cx * CHUNK_SIZE_I, y, cz * CHUNK_SIZE_I);
                     let fill = if y < 0 { Block::DEEPSLATE } else { Block::STONE };
                     let mut blocks = Box::new([fill; CHUNK_VOLUME]);
-                    paint(21, Generation::V2, &mut blocks, base, |_, _| Biome::Plains, |_, _, _| Biome::Plains);
+                    paint(21, Generation::V2, &mut blocks, base, |_, _| Biome::Plains, |_, _, _| Biome::Plains, None);
                     for (i, &b) in blocks.iter().enumerate() {
                         let wy = y + (i / (CHUNK_SIZE * CHUNK_SIZE)) as i32;
                         match b {

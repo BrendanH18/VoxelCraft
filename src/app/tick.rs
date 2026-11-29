@@ -130,9 +130,13 @@ impl Game {
         if self.lan.client.is_none() {
             self.session.tick_recipe_book(&self.world);
         }
+        // A LAN guest's maps are the host's: their images arrive in map
+        // packets (R7, GEN-06).
+        let own_maps = self.lan.client.is_none();
         for stack in [self.session.inventory.get(self.body.actions.selected), self.session.inventory.offhand]
             .into_iter()
             .flatten()
+            .filter(|_| own_maps)
         {
             self.world.tick_map(stack, self.session.player.pos, self.session.id.0 as u64);
         }

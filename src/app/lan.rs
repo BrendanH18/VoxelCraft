@@ -21,6 +21,7 @@ use voxelcraft::agent::{Agent, Command};
 use voxelcraft::lan::{Connection, Input, Listener, Packet};
 
 mod inventory;
+mod maps;
 
 /// What a LAN client's use button was doing when it sampled an input: the
 /// part of a movement prediction that must replay as it was.
@@ -79,6 +80,8 @@ pub(super) struct Peer {
     /// v0.18 Track 5: the recipe book revision this client last got.
     recipe_book_sent: Option<u32>,
     inventory: inventory::Sender,
+    /// v1.0 second gap round R7 (GEN-06): the maps this client has.
+    maps: maps::Sent,
 }
 impl Peer {
     fn can_edit_book(&self, agent: &Agent, offhand: bool) -> bool {
@@ -114,6 +117,7 @@ impl Peer {
             book_open: None,
             recipe_book_sent: None,
             inventory: inventory::Sender::default(),
+            maps: maps::Sent::default(),
         }
     }
 }
@@ -675,6 +679,7 @@ impl Game {
                             break;
                         }
                     }
+                    Packet::Map(map) => maps::apply(&mut self.world.maps.maps, &map),
                     Packet::Chat(message) => self.chat_line(&message),
                     Packet::Disconnect(reason) => {
                         self.lan.lost = Some(reason);
@@ -1558,6 +1563,36 @@ impl Game {
             {
                 peer.connection.close(&e.to_string());
                 continue;
+            }
+            // v1.0 second gap round R7 (GEN-06): the images of the maps
+            // the player carries and of framed maps within its view, as
+            // Java's map data packets (changed colours only).
+            if peer.connection.queued_bytes() <= 512 * 1024 {
+                let pos = bot.agent.session.player.pos;
+                let reach = f64::from(peer.view.min(host_view) * voxelcraft::world::chunk::CHUNK_SIZE_I);
+                let mut ids: Vec<u32> = inventory
+                    .slots
+                    .iter()
+                    .chain([&inventory.offhand, &inventory.cursor])
+                    .flatten()
+                    .filter_map(|s| s.map_id)
+                    .collect();
+                ids.extend(
+                    voxelcraft::entity::decor::framed_maps(&self.mobs.entities.decor)
+                        .into_iter()
+                        .filter(|(_, cell, _)| (cell.as_dvec3() - pos).with_y(0.0).length() <= reach)
+                        .map(|(id, _, _)| id),
+                );
+                ids.sort_unstable();
+                ids.dedup();
+                peer.maps.retain(|id| ids.binary_search(&id).is_ok());
+                for id in ids {
+                    if let Some(map) = self.world.maps.maps.get(&id)
+                        && let Some(packet) = peer.maps.update(id, map)
+                    {
+                        let _ = peer.connection.send(Packet::Map(Box::new(packet)));
+                    }
+                }
             }
             let view = peer.view.min(host_view);
             let center = chunk_of(bot.agent.session.player.pos.floor().as_ivec3());

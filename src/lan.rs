@@ -21,7 +21,8 @@ use glam::IVec3;
 /// numbers, so a build still versioned 0.15.0 refuses v0.15 peers.
 /// It also adds the Book packet (issue #97), before any release used 5.
 /// 6: desktop hosts send inventory changes separately from tick state.
-pub const PROTOCOL: u16 = 7;
+/// 8: v1.0 second gap round R7 (GEN-06): the Map packet carries map images.
+pub const PROTOCOL: u16 = 8;
 pub const GAME_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const MAX_FRAME: usize = 256 * 1024;
 /// One inventory part per host tick leaves half the I/O budget for state and terrain.
@@ -107,7 +108,31 @@ pub enum Packet {
         last: bool,
         bytes: Vec<u8>,
     },
+    /// v1.0 second gap round R7 (GEN-06): a map's image and markers, as
+    /// Java's `ClientboundMapItemDataPacket` (only the changed colours).
+    Map(Box<MapPacket>),
 }
+
+/// A map's header, markers and changed colours for a LAN client.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MapPacket {
+    pub id: u32,
+    pub scale: u8,
+    /// 0 the Overworld, 1 the Nether, 2 the End.
+    pub dimension: u8,
+    pub center: (i32, i32),
+    pub tracking: bool,
+    pub unlimited: bool,
+    pub locked: bool,
+    /// Kind, x, z and Java rotation of each marker.
+    pub decorations: Vec<(String, f64, f64, f32)>,
+    /// Java's `MapPatch`: the rectangle (x, z, width, height) of colours
+    /// that changed, row by row, if any did.
+    pub patch: Option<(u8, u8, u8, u8, Vec<u8>)>,
+}
+
+/// Most markers a map packet carries.
+pub const MAX_MAP_DECORATIONS: usize = 1024;
 
 /// Most cells an `Edits` packet carries; more changes send the whole chunk.
 pub const MAX_EDITS: usize = 1024;
@@ -244,6 +269,38 @@ impl Packet {
                 out.extend_from_slice(&[11, u8::from(*last)]);
                 out.extend_from_slice(bytes);
             }
+            Self::Map(m) => {
+                if m.scale > 4 || m.dimension > 2 || m.decorations.len() > MAX_MAP_DECORATIONS {
+                    return Err(bad("invalid map"));
+                }
+                out.push(12);
+                out.extend_from_slice(&m.id.to_le_bytes());
+                out.extend_from_slice(&[m.scale, m.dimension]);
+                out.extend_from_slice(&m.center.0.to_le_bytes());
+                out.extend_from_slice(&m.center.1.to_le_bytes());
+                out.push(u8::from(m.tracking) | u8::from(m.unlimited) << 1 | u8::from(m.locked) << 2);
+                out.extend_from_slice(&(m.decorations.len() as u16).to_le_bytes());
+                for (kind, x, z, rotation) in &m.decorations {
+                    if kind.len() > 32 {
+                        return Err(bad("invalid map marker"));
+                    }
+                    string(&mut out, kind);
+                    out.extend_from_slice(&x.to_le_bytes());
+                    out.extend_from_slice(&z.to_le_bytes());
+                    out.extend_from_slice(&rotation.to_le_bytes());
+                }
+                match &m.patch {
+                    Some((x, z, w, h, colors)) => {
+                        let (w, h) = (usize::from(*w), usize::from(*h));
+                        if usize::from(*x) + w > 128 || usize::from(*z) + h > 128 || colors.len() != w * h {
+                            return Err(bad("invalid map patch"));
+                        }
+                        out.extend_from_slice(&[1, *x, *z, w as u8, h as u8]);
+                        out.extend_from_slice(colors);
+                    }
+                    None => out.push(0),
+                }
+            }
         }
         if out.len() > MAX_FRAME {
             return Err(bad("frame too large"));
@@ -372,6 +429,51 @@ impl Packet {
                 }
                 let bytes = std::mem::take(&mut r.0).to_vec();
                 Self::InventoryPart { last: last == 1, bytes }
+            }
+            12 => {
+                let id = r.u32()?;
+                let (scale, dimension) = (r.u8()?, r.u8()?);
+                let center = (r.i32()?, r.i32()?);
+                let flags = r.u8()?;
+                let count = r.u16()? as usize;
+                if scale > 4 || dimension > 2 || flags > 7 || count > MAX_MAP_DECORATIONS {
+                    return Err(bad("invalid map"));
+                }
+                let mut decorations = Vec::with_capacity(count);
+                for _ in 0..count {
+                    let kind = r.text(32)?;
+                    let (x, z) = (f64::from_le_bytes(r.take()?), f64::from_le_bytes(r.take()?));
+                    let rotation = r.f32()?;
+                    if !x.is_finite() || !z.is_finite() || !rotation.is_finite() {
+                        return Err(bad("invalid map marker"));
+                    }
+                    decorations.push((kind, x, z, rotation));
+                }
+                let patch = match r.u8()? {
+                    0 => None,
+                    1 => {
+                        let (x, z, w, h) = (r.u8()?, r.u8()?, r.u8()?, r.u8()?);
+                        let n = usize::from(w) * usize::from(h);
+                        if usize::from(x) + usize::from(w) > 128 || usize::from(z) + usize::from(h) > 128 || r.0.len() < n {
+                            return Err(bad("invalid map patch"));
+                        }
+                        let (colors, rest) = r.0.split_at(n);
+                        r.0 = rest;
+                        Some((x, z, w, h, colors.to_vec()))
+                    }
+                    _ => return Err(bad("invalid map patch")),
+                };
+                Self::Map(Box::new(MapPacket {
+                    id,
+                    scale,
+                    dimension,
+                    center,
+                    tracking: flags & 1 != 0,
+                    unlimited: flags & 2 != 0,
+                    locked: flags & 4 != 0,
+                    decorations,
+                    patch,
+                }))
             }
             _ => return Err(bad("unknown packet")),
         };

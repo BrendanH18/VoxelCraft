@@ -99,6 +99,28 @@ pub const fn open_at(day_ticks: u32) -> bool {
     t >= 12600 && t < 23401
 }
 
+/// v1.0 second gap round R7 (GEN-03): the generated eyeblossoms of the
+/// chunk at `cpos`. Java's `pale_garden_flowers` and `flower_pale_garden`
+/// place them with `simple_block`'s `schedule_tick`, so each gets a tick a
+/// game tick after generation and opens or shuts with the time of day.
+pub fn generated(data: &super::chunk::ChunkData, cpos: IVec3) -> Vec<IVec3> {
+    use super::chunk::{CHUNK_SIZE, CHUNK_SIZE_I};
+    if !data.contains(OPEN) && !data.contains(CLOSED) {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for y in 0..CHUNK_SIZE {
+        for z in 0..CHUNK_SIZE {
+            for x in 0..CHUNK_SIZE {
+                if matches!(data.get(x, y, z), OPEN | CLOSED) {
+                    out.push(cpos * CHUNK_SIZE_I + IVec3::new(x as i32, y as i32, z as i32));
+                }
+            }
+        }
+    }
+    out
+}
+
 impl World {
     /// `EyeblossomBlock.tryChangingState`, for a random or scheduled tick.
     pub(super) fn tick_eyeblossom(&mut self, p: IVec3, b: Block) -> bool {
