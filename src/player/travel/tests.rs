@@ -835,3 +835,54 @@ fn the_riptide_spin_takes_the_spin_attack_pose() {
     run(&mut p, &world, MoveInput::default(), 1);
     assert_eq!(p.pose, PlayerPose::Standing);
 }
+
+/// v1.0 round 2 R1: entities with collision boxes (`getEntityCollisions`:
+/// boats, shulkers, happy ghasts) stop a walk, carry a player standing on
+/// them, step up like blocks, and keep a crouching player from standing up.
+#[test]
+fn entity_collision_boxes_stop_carry_and_cover_the_player() {
+    let world = ground();
+    // A shulker's box ahead (a block: more than a step).
+    let shulker = (DVec3::new(2.0, FLOOR as f64, 0.0), DVec3::new(3.0, FLOOR as f64 + 1.0, 1.0));
+    let mut p = standing(&world);
+    p.solid_entities = vec![shulker];
+    run(&mut p, &world, forward(), 30);
+    near(p.pos.x, 2.0 - PlayerPose::HALF_WIDTH, 1e-9, "stopped flush against the box");
+    assert_eq!(p.pos.y, FLOOR as f64);
+    // Auto-Jump sees it (`getCollisions` includes entities) and climbs on.
+    let long = (shulker.0, DVec3::new(20.0, shulker.1.y, shulker.1.z));
+    let mut p = standing(&world);
+    p.solid_entities = vec![long];
+    p.auto_jump = true;
+    run(&mut p, &world, forward(), 30);
+    assert!(p.on_ground && p.pos.y == long.1.y, "on top: {}", p.pos);
+    // A boat (0.5625 high) is under the 0.6 step: walked onto.
+    let boat = (DVec3::new(2.0, FLOOR as f64, -0.6875), DVec3::new(3.375, FLOOR as f64 + 0.5625, 0.6875));
+    let mut p = standing(&world);
+    p.solid_entities = vec![boat];
+    assert_eq!(highest(&mut p, &world, forward(), 12), FLOOR as f64 + 0.5625);
+    // A shulker's box overhead keeps a sneaking player crouched.
+    let roof = (DVec3::new(-0.5, FLOOR as f64 + 1.6, -0.5), DVec3::new(1.5, FLOOR as f64 + 2.6, 1.5));
+    let mut p = standing(&world);
+    p.solid_entities = vec![roof];
+    run(&mut p, &world, MoveInput { descend: true, ..Default::default() }, 2);
+    assert_eq!(p.pose, PlayerPose::Crouching);
+    run(&mut p, &world, MoveInput::default(), 2);
+    assert_eq!(p.pose, PlayerPose::Crouching, "standing doesn't fit under the box");
+}
+
+/// v1.0 round 2 R1: the world border's outside is solid to a player close
+/// to it (`WorldBorder.isInsideCloseToBorder`, `getCollisionShape`).
+#[test]
+fn the_world_border_stops_a_player() {
+    let edge = crate::world::portal::BORDER.max_x;
+    let world = ground();
+    let mut p = Player::new(DVec3::new(edge - 3.5, FLOOR as f64, 0.5));
+    run(&mut p, &world, MoveInput::default(), 3);
+    run(&mut p, &world, forward(), 60);
+    near(p.pos.x, edge - PlayerPose::HALF_WIDTH, 1e-6, "flush with the border");
+    // Far from it, nothing changes.
+    let mut far = standing(&world);
+    run(&mut far, &world, forward(), 10);
+    assert!(far.pos.x > 1.5, "{}", far.pos);
+}

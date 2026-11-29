@@ -116,6 +116,8 @@ pub mod wither;
 pub mod wolf_armor;
 pub mod zombie;
 mod zombie_villager;
+// v1.0 round 2 R1: the entities players collide with.
+mod solid;
 
 use std::f32::consts::TAU;
 

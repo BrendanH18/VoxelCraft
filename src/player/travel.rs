@@ -713,7 +713,7 @@ impl Player {
     /// `Entity.isFree`: the box moved by `offset` hits no block and no liquid.
     fn is_free<W: BlockSource + ?Sized>(&self, world: &W, offset: DVec3) -> bool {
         let (min, max) = self.collision_shape().aabb(self.pos + offset);
-        if !physics::no_collision_context(world, min, max, Some(self.collision_context())) {
+        if !self.no_collision(world, min, max) {
             return false;
         }
         let (lo, hi) = (min.floor().as_ivec3(), max.ceil().as_ivec3() - IVec3::ONE);
@@ -897,6 +897,10 @@ impl Player {
         physics::colliders_context(world, test_min, test_max, context, &mut colliders);
         // `BlockCollisions` walks `Cursor3D`: x fastest, then y, then z.
         colliders.sort_by_key(|c| (c.cell.z, c.cell.y, c.cell.x));
+        // v1.0 round 2 R1: `getCollisions` puts the entities' boxes first.
+        let blocks = colliders.len();
+        self.extra_colliders(test_min, test_max, false, &mut colliders);
+        colliders.rotate_left(blocks);
         let hits = |c: &Collider, (a, b): (DVec3, DVec3)| {
             let (lo, hi) = (a.min(b), a.max(b));
             c.min.x < hi.x && c.max.x > lo.x && c.min.y < hi.y && c.max.y > lo.y && c.min.z < hi.z && c.max.z > lo.z
@@ -935,6 +939,55 @@ impl Player {
             if dy > 0.5 && dy <= jump_height {
                 self.motion.auto_jump_time = 1;
             }
+        }
+    }
+
+    /// v1.0 round 2 R1: `CollisionGetter.noCollision(entity, box)`: no block,
+    /// no entity this player collides with and no world border in the box.
+    pub(crate) fn no_collision<W: BlockSource + ?Sized>(&self, world: &W, min: DVec3, max: DVec3) -> bool {
+        if !physics::no_collision_context(world, min, max, Some(self.collision_context())) {
+            return false;
+        }
+        let mut extra = Vec::new();
+        self.extra_colliders(min, max, true, &mut extra);
+        !extra.iter().any(|c| c.min.cmplt(max).all() && c.max.cmpgt(min).all())
+    }
+
+    /// v1.0 round 2 R1: the colliders Java adds to the blocks'
+    /// (`Entity.collectCollidersIgnoringWorldBorder`): the boxes of
+    /// [`Player::solid_entities`] the area touches
+    /// (`EntityGetter.getEntityCollisions`: inflated by `1.0E-7`, none for an
+    /// area under `1.0E-7`) and, with `border`, the world border's outside
+    /// while the player is close to it (`WorldBorder.isInsideCloseToBorder`).
+    /// Each gets a cell of its own, far from any block's.
+    fn extra_colliders(&self, min: DVec3, max: DVec3, border: bool, out: &mut Vec<Collider>) {
+        let size = max - min;
+        if (size.x + size.y + size.z) / 3.0 >= 1.0e-7 {
+            let (lo, hi) = (min - DVec3::splat(1.0e-7), max + DVec3::splat(1.0e-7));
+            for (i, &(a, b)) in self.solid_entities.iter().enumerate() {
+                if a.cmplt(hi).all() && b.cmpgt(lo).all() {
+                    out.push(Collider { min: a, max: b, cell: IVec3::new(i32::MIN, i32::MIN + i as i32, i32::MIN) });
+                }
+            }
+        }
+        if !border {
+            return;
+        }
+        let edge = crate::world::portal::BORDER;
+        let reach = (size.x.abs().max(size.z.abs())).max(1.0);
+        let (x, z) = (self.pos.x, self.pos.z);
+        let distance = (x - edge.min_x).min(edge.max_x - x).min(z - edge.min_z).min(edge.max_z - z);
+        let inside =
+            x >= edge.min_x - reach && x < edge.max_x + reach && z >= edge.min_z - reach && z < edge.max_z + reach;
+        if distance < reach * 2.0 && inside {
+            // `getCollisionShape`: everything outside the border's blocks.
+            let (x0, x1, z0, z1) = (edge.min_x.floor(), edge.max_x.ceil(), edge.min_z.floor(), edge.max_z.ceil());
+            let inf = f64::INFINITY;
+            let cell = |i: i32| IVec3::new(i32::MAX, i32::MAX - i, i32::MAX);
+            out.push(Collider { min: DVec3::new(-inf, -inf, -inf), max: DVec3::new(x0, inf, inf), cell: cell(0) });
+            out.push(Collider { min: DVec3::new(x1, -inf, -inf), max: DVec3::new(inf, inf, inf), cell: cell(1) });
+            out.push(Collider { min: DVec3::new(x0, -inf, -inf), max: DVec3::new(x1, inf, z0), cell: cell(2) });
+            out.push(Collider { min: DVec3::new(x0, -inf, z1), max: DVec3::new(x1, inf, inf), cell: cell(3) });
         }
     }
 
@@ -1010,6 +1063,7 @@ impl Player {
         } else {
             let (qmin, qmax) = expand_towards(min, max, delta);
             physics::colliders_context(world, qmin, qmax, Some(self.collision_context()), &mut colliders);
+            self.extra_colliders(qmin, qmax, true, &mut colliders);
             physics::collide_with(&colliders, min, max, delta)
         };
         let mut result = step;
@@ -1023,6 +1077,7 @@ impl Player {
                 smin.y += -1.0e-5_f32 as f64;
             }
             physics::colliders_context(world, smin, smax, Some(self.collision_context()), &mut colliders);
+            self.extra_colliders(smin, smax, true, &mut colliders);
             let skip = step.y as f32;
             let mut candidates: Vec<f32> = Vec::new();
             for group in colliders.chunk_by(|a, b| a.cell == b.cell) {
@@ -1096,11 +1151,10 @@ impl Player {
     /// within `height`.
     fn can_fall_at_least<W: BlockSource + ?Sized>(&self, world: &W, dx: f64, dz: f64, height: f64) -> bool {
         let (min, max) = self.collision_shape().aabb(self.pos);
-        physics::no_collision_context(
+        self.no_collision(
             world,
             DVec3::new(min.x + JAVA_EPSILON + dx, min.y - height - JAVA_EPSILON, min.z + JAVA_EPSILON + dz),
             DVec3::new(max.x - JAVA_EPSILON + dx, min.y, max.z - JAVA_EPSILON + dz),
-            Some(self.collision_context()),
         )
     }
 

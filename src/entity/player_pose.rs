@@ -82,11 +82,13 @@ pub fn fits_at<W: BlockSource + ?Sized>(world: &W, pos: DVec3, pose: PlayerPose)
 }
 
 /// Player pose checks retain the original entity context for conditional
-/// scaffolding and powder-snow collision shapes.
+/// scaffolding and powder-snow collision shapes; v1.0 round 2 R1: and see
+/// the entities the player collides with and the world border
+/// (`level.noCollision(this, box)`).
 pub fn fits_player<W: BlockSource + ?Sized>(world: &W, player: &Player, pose: PlayerPose) -> bool {
     let (min, max) = pose.shape().aabb(player.pos);
     let inset = DVec3::splat(physics::JAVA_EPSILON);
-    physics::no_collision_context(world, min + inset, max - inset, Some(player.collision_context()))
+    player.no_collision(world, min + inset, max - inset)
 }
 
 /// Java `Player.updatePlayerPose` when the swimming box fits at the feet.

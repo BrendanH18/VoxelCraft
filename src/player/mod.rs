@@ -122,6 +122,10 @@ pub struct Player {
     /// v1.0 round 2 R1: Riptide's spin (`isAutoSpinAttack`), set by the
     /// session; the pose becomes `SPIN_ATTACK`.
     pub spin_attack: bool,
+    /// v1.0 round 2 R1: the collision boxes of the entities near this player
+    /// that it collides with (`getEntityCollisions`; see
+    /// `Entities::solid_boxes_for`), filled in by the game before each tick.
+    pub solid_entities: Vec<(DVec3, DVec3)>,
     /// Ticks since gliding began (`getFallFlyingTicks`); zero on foot.
     pub fall_fly_ticks: u32,
     /// `fly_into_wall` damage the last tick's glide took from a wall.
@@ -239,6 +243,7 @@ impl Player {
             sleeping: false,
             bed_facing: None,
             spin_attack: false,
+            solid_entities: Vec::new(),
             camera_eye: (EYE_HEIGHT, EYE_HEIGHT),
             eye_height_before: EYE_HEIGHT,
             motion: Default::default(),

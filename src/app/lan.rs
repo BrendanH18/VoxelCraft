@@ -1948,6 +1948,7 @@ impl Game {
                 &self.session.inventory.armor,
                 crate::enchant::Enchantment::DepthStrider,
             ));
+            self.session.player.solid_entities = self.mobs.entities.solid_boxes_for(&self.session.player);
             self.session.player.tick(movement, &self.world);
             self.lan.predictions.push_back((input, use_state));
         }
@@ -2062,6 +2063,7 @@ impl Game {
                 sampled.eating = self.lan.sample_use(&self.session, &self.world, &input, false).eating;
             }
             let movement = self.lan_movement(&input, LanUse { drawing, ..*sampled });
+            self.session.player.solid_entities = self.mobs.entities.solid_boxes_for(&self.session.player);
             self.session.player.tick(movement, &self.world);
         }
         self.lan.predictions = predictions;
