@@ -2739,7 +2739,8 @@ impl Mob {
                 let below = self.pos.floor().as_ivec3() - IVec3::Y;
                 s.on_grass = world.block(below) == Some(crate::world::block::Block::GRASS);
             }
-            super::mounts::control(self, dt, world, ctx, rng).unwrap_or_else(|| self.think(dtf, world, ctx, rng, events))
+            super::mounts::control(self, dt, world, ctx, rng)
+                .unwrap_or_else(|| self.think(dtf, world, ctx, rng, events))
         };
         let (wish, speed) = self.camel_hold(world, wish, speed);
         // v1.0 gap Track 2c: the idle look goals and brain look behaviours,

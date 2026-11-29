@@ -95,6 +95,10 @@ pub(crate) struct WolfAi {
     pub unseen_memory: i32,
     /// `NearestAttackableTargetGoal.target` found by `canUse`.
     pub found: Option<Foe>,
+    /// The running target goal's own target: `HurtByTargetGoal.targetMob`
+    /// (`TargetGoal.canContinueToUse` falls back to it and sets it again),
+    /// or a `NearestAttackableTargetGoal`'s `target`.
+    pub goal_target: Option<Foe>,
     /// The wolf's own `lastHurtByMob` and its timestamp (a hurt counter).
     pub hurt_by: Option<(Foe, u32)>,
     /// Ticks since `hurt_by` (forgotten after 100, `LivingEntity.baseTick`).
@@ -444,12 +448,9 @@ impl<W: MobWorld + ?Sized> Targets<'_, W> {
         let Some(v) = self.view_of(foe) else { return false };
         if let Some(r) = range {
             let r = match foe {
-                Foe::Player(id) => self
-                    .ctx
-                    .players
-                    .iter()
-                    .find(|t| t.id == id)
-                    .map_or(r, |t| t.detection_range_for(r, MobKind::Wolf)),
+                Foe::Player(id) => {
+                    self.ctx.players.iter().find(|t| t.id == id).map_or(r, |t| t.detection_range_for(r, MobKind::Wolf))
+                }
                 Foe::Mob(_) => r,
             };
             if self.m.pos.distance_squared(v.pos) > r * r {
@@ -567,10 +568,12 @@ impl<W: MobWorld + ?Sized> Host for Targets<'_, W> {
     }
 
     fn can_continue(&mut self, goal: usize) -> bool {
-        let Some(target) = self.m.wolf_target() else { return false };
+        let own = self.m.wolf_ai().and_then(|w| w.goal_target);
         // `NonTameRandomTargetGoal.canContinueToUse`: its conditions again
-        // (`forCombat().range(16)` with sight and the selector).
+        // on its own target (`forCombat().range(16)` with sight and the
+        // selector), whatever the mob's target now is.
         if matches!(goal, 4 | 5) {
+            let Some(target) = own else { return false };
             let ok = match target {
                 Foe::Mob(uid) => self.cands.iter().any(|c| {
                     c.uid == uid
@@ -580,7 +583,10 @@ impl<W: MobWorld + ?Sized> Host for Targets<'_, W> {
             };
             return ok && self.conditions(target, Some(FOLLOW_RANGE), true);
         }
-        // `TargetGoal.canContinueToUse`.
+        // `TargetGoal.canContinueToUse`: the mob's target, else
+        // `HurtByTargetGoal`'s `targetMob`, set as the target again.
+        let held = if goal == 2 { own } else { None };
+        let Some(target) = self.m.wolf_target().or(held) else { return false };
         if !self.can_attack(target) {
             return false;
         }
@@ -600,6 +606,7 @@ impl<W: MobWorld + ?Sized> Host for Targets<'_, W> {
                 }
             }
         }
+        self.m.set_wolf_target(Some(target));
         true
     }
 
@@ -627,11 +634,13 @@ impl<W: MobWorld + ?Sized> Host for Targets<'_, W> {
             _ => w.found,
         };
         w.found = None;
+        w.goal_target = target;
         self.m.set_wolf_target(target);
     }
 
     fn stop(&mut self, _goal: usize) {
         self.m.set_wolf_target(None);
+        self.m.wolf_ai_mut().goal_target = None;
     }
 
     fn tick(&mut self, _goal: usize) {}

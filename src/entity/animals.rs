@@ -616,8 +616,11 @@ impl Entities {
             let sparkles = std::mem::take(&mut m.forced_sparkles);
             let (pos, shape) = (m.pos, m.shape());
             for _ in 0..sparkles {
-                let mut b =
-                    particles::Burst::new(particles::Kind::HappyVillager, pos + DVec3::Y * (shape.height * 0.5 + 0.5), 1);
+                let mut b = particles::Burst::new(
+                    particles::Kind::HappyVillager,
+                    pos + DVec3::Y * (shape.height * 0.5 + 0.5),
+                    1,
+                );
                 b.spread = DVec3::new(shape.half_width * 2.0, shape.height, shape.half_width * 2.0);
                 self.particles.push(particles::Request::Burst(b));
             }

@@ -257,6 +257,7 @@ fn llamas_spit_at_wild_wolves_which_keep_away() {
         if spat.is_none() && !e.thrown.is_empty() {
             spat = Some(t);
         }
+        eprintln!("R11TRACE t{t} wolf {:.2} target {:?}", e.mobs[1].pos.x, e.mobs[1].wolf_target_mob());
     }
     assert!(spat.is_some_and(|t| t >= 39), "it spits at the wolf after aiming: {spat:?}");
     assert!(e.mobs[1].pos.x > 5.5, "the wolf runs from the llama");

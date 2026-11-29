@@ -286,6 +286,10 @@ impl<W: MobWorld + ?Sized> Host for Animal<'_, W> {
                     G::Stroll => self.m.path_move = true,
                     G::FollowParent => self.m.goal_start(self.world, self.rng, e),
                     _ => {
+                        // R11: `WolfAvoidEntityGoal.start` drops the target.
+                        if matches!(e.goal, G::Avoid(_)) && self.m.kind == MobKind::Wolf {
+                            self.m.set_wolf_target(None);
+                        }
                         self.m.goals.running = Some(t);
                         self.m.goal_start(self.world, self.rng, e);
                     }
@@ -369,6 +373,10 @@ impl<W: MobWorld + ?Sized> Host for Animal<'_, W> {
             S::Float | S::EatGrass | S::Sit | S::Melee | S::Leap => {}
             S::Table(t) => {
                 let e = self.entry(t);
+                // R11: so does `WolfAvoidEntityGoal.tick`.
+                if matches!(e.goal, G::Avoid(_)) && self.m.kind == MobKind::Wolf {
+                    self.m.set_wolf_target(None);
+                }
                 if !matches!(e.goal, G::Panic | G::Stroll) {
                     self.m.goal_tick(self.world, self.ctx, self.rng, e);
                 }
