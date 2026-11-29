@@ -1,0 +1,5865 @@
+{
+ "patches": {
+  "brown_mushroom_dappled_forest": {
+   "biomes": [
+    "dappled_forest"
+   ],
+   "feature": {
+    "to_place": {
+     "id": "brown_mushroom"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "chance": 2,
+     "type": "rarity_filter"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 96,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "brown_mushroom_normal": {
+   "biomes": [
+    "badlands",
+    "bamboo_jungle",
+    "beach",
+    "birch_forest",
+    "cold_ocean",
+    "dark_forest",
+    "deep_cold_ocean",
+    "deep_dark",
+    "deep_frozen_ocean",
+    "deep_lukewarm_ocean",
+    "deep_ocean",
+    "desert",
+    "dripstone_caves",
+    "eroded_badlands",
+    "flower_forest",
+    "forest",
+    "frozen_ocean",
+    "frozen_river",
+    "ice_spikes",
+    "jungle",
+    "lukewarm_ocean",
+    "ocean",
+    "old_growth_birch_forest",
+    "old_growth_pine_taiga",
+    "old_growth_spruce_taiga",
+    "plains",
+    "river",
+    "savanna",
+    "savanna_plateau",
+    "snowy_beach",
+    "snowy_plains",
+    "sparse_jungle",
+    "stony_shore",
+    "sunflower_plains",
+    "swamp",
+    "warm_ocean",
+    "windswept_forest",
+    "windswept_gravelly_hills",
+    "windswept_hills",
+    "windswept_savanna",
+    "wooded_badlands"
+   ],
+   "feature": {
+    "to_place": {
+     "id": "brown_mushroom"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "chance": 256,
+     "type": "rarity_filter"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 96,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "brown_mushroom_old_growth": {
+   "biomes": [
+    "old_growth_pine_taiga",
+    "old_growth_spruce_taiga"
+   ],
+   "feature": {
+    "to_place": {
+     "id": "brown_mushroom"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "count": 3,
+     "type": "count"
+    },
+    {
+     "chance": 4,
+     "type": "rarity_filter"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 96,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "brown_mushroom_swamp": {
+   "biomes": [
+    "swamp"
+   ],
+   "feature": {
+    "to_place": {
+     "id": "brown_mushroom"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "count": 2,
+     "type": "count"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 96,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "brown_mushroom_taiga": {
+   "biomes": [
+    "mushroom_fields",
+    "snowy_taiga",
+    "taiga"
+   ],
+   "feature": {
+    "to_place": {
+     "id": "brown_mushroom"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "chance": 4,
+     "type": "rarity_filter"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 96,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "cave_vines": {
+   "biomes": [
+    "lush_caves"
+   ],
+   "feature": {
+    "allowed_placement": {
+     "tag": "air",
+     "type": "matching_block_tag"
+    },
+    "direction": "down",
+    "layers": [
+     {
+      "height": {
+       "distribution": [
+        {
+         "data": {
+          "max_inclusive": 19,
+          "min_inclusive": 0,
+          "type": "uniform"
+         },
+         "weight": 2
+        },
+        {
+         "data": {
+          "max_inclusive": 2,
+          "min_inclusive": 0,
+          "type": "uniform"
+         },
+         "weight": 3
+        },
+        {
+         "data": {
+          "max_inclusive": 6,
+          "min_inclusive": 0,
+          "type": "uniform"
+         },
+         "weight": 10
+        }
+       ],
+       "type": "weighted_list"
+      },
+      "provider": {
+       "entries": [
+        {
+         "data": "cave_vines_plant",
+         "weight": 4
+        },
+        {
+         "data": {
+          "id": "cave_vines_plant",
+          "properties": {
+           "berries": "true"
+          }
+         },
+         "weight": 1
+        }
+       ],
+       "type": "weighted"
+      }
+     },
+     {
+      "height": 1,
+      "provider": {
+       "property": "age",
+       "source": {
+        "entries": [
+         {
+          "data": "cave_vines",
+          "weight": 4
+         },
+         {
+          "data": {
+           "id": "cave_vines",
+           "properties": {
+            "age": "0",
+            "berries": "true"
+           }
+          },
+          "weight": 1
+         }
+        ],
+        "type": "weighted"
+       },
+       "type": "randomized_int",
+       "values": {
+        "max_inclusive": 25,
+        "min_inclusive": 23,
+        "type": "uniform"
+       }
+      }
+     }
+    ],
+    "prioritize_tip": true,
+    "type": "block_column"
+   },
+   "placement": [
+    {
+     "count": 188,
+     "type": "count"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "height": {
+      "max_inclusive": {
+       "absolute": 256
+      },
+      "min_inclusive": {
+       "above_bottom": 0
+      },
+      "type": "uniform"
+     },
+     "type": "height_range"
+    },
+    {
+     "allowed_search_condition": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "direction_of_search": "up",
+     "max_steps": 12,
+     "target_condition": {
+      "direction": "down",
+      "type": "has_sturdy_face"
+     },
+     "type": "environment_scan"
+    },
+    {
+     "type": "offset",
+     "x": 0,
+     "y": -1,
+     "z": 0
+    },
+    {
+     "type": "biome"
+    }
+   ]
+  },
+  "flower_cherry": {
+   "biomes": [
+    "cherry_grove"
+   ],
+   "feature": {
+    "to_place": {
+     "entries": [
+      {
+       "data": "pink_petals",
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "pink_petals",
+        "properties": {
+         "facing": "east",
+         "flower_amount": "1"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "pink_petals",
+        "properties": {
+         "facing": "south",
+         "flower_amount": "1"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "pink_petals",
+        "properties": {
+         "facing": "west",
+         "flower_amount": "1"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "pink_petals",
+        "properties": {
+         "facing": "north",
+         "flower_amount": "2"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "pink_petals",
+        "properties": {
+         "facing": "east",
+         "flower_amount": "2"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "pink_petals",
+        "properties": {
+         "facing": "south",
+         "flower_amount": "2"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "pink_petals",
+        "properties": {
+         "facing": "west",
+         "flower_amount": "2"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "pink_petals",
+        "properties": {
+         "facing": "north",
+         "flower_amount": "3"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "pink_petals",
+        "properties": {
+         "facing": "east",
+         "flower_amount": "3"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "pink_petals",
+        "properties": {
+         "facing": "south",
+         "flower_amount": "3"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "pink_petals",
+        "properties": {
+         "facing": "west",
+         "flower_amount": "3"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "pink_petals",
+        "properties": {
+         "facing": "north",
+         "flower_amount": "4"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "pink_petals",
+        "properties": {
+         "facing": "east",
+         "flower_amount": "4"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "pink_petals",
+        "properties": {
+         "facing": "south",
+         "flower_amount": "4"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "pink_petals",
+        "properties": {
+         "facing": "west",
+         "flower_amount": "4"
+        }
+       },
+       "weight": 1
+      }
+     ],
+     "type": "weighted"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "above_noise": 10,
+     "below_noise": 5,
+     "noise_level": -0.8,
+     "type": "noise_threshold_count"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 96,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 6,
+      "min": -6,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 2,
+      "min": -2,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 6,
+      "min": -6,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "flower_default": {
+   "biomes": [
+    "beach",
+    "birch_forest",
+    "cold_ocean",
+    "dark_forest",
+    "deep_cold_ocean",
+    "deep_frozen_ocean",
+    "deep_lukewarm_ocean",
+    "deep_ocean",
+    "desert",
+    "forest",
+    "frozen_ocean",
+    "frozen_river",
+    "ice_spikes",
+    "lukewarm_ocean",
+    "ocean",
+    "old_growth_birch_forest",
+    "old_growth_pine_taiga",
+    "old_growth_spruce_taiga",
+    "river",
+    "snowy_beach",
+    "snowy_plains",
+    "snowy_taiga",
+    "stony_shore",
+    "taiga",
+    "warm_ocean",
+    "windswept_forest",
+    "windswept_gravelly_hills",
+    "windswept_hills",
+    "windswept_savanna"
+   ],
+   "feature": {
+    "to_place": {
+     "entries": [
+      {
+       "data": "poppy",
+       "weight": 2
+      },
+      {
+       "data": "dandelion",
+       "weight": 1
+      }
+     ],
+     "type": "weighted"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "chance": 32,
+     "type": "rarity_filter"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 64,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "flower_flower_forest": {
+   "biomes": [
+    "flower_forest"
+   ],
+   "feature": {
+    "to_place": {
+     "noise": {
+      "base_amplitude": 0.955388882960065,
+      "base_octave": 0
+     },
+     "scale": 0.020833334,
+     "seed": 2345,
+     "states": [
+      "dandelion",
+      "poppy",
+      "allium",
+      "azure_bluet",
+      "red_tulip",
+      "orange_tulip",
+      "white_tulip",
+      "pink_tulip",
+      "oxeye_daisy",
+      "cornflower",
+      "lily_of_the_valley"
+     ],
+     "type": "noise"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "count": 3,
+     "type": "count"
+    },
+    {
+     "chance": 2,
+     "type": "rarity_filter"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 96,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 6,
+      "min": -6,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 2,
+      "min": -2,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 6,
+      "min": -6,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "flower_meadow": {
+   "biomes": [
+    "meadow"
+   ],
+   "feature": {
+    "to_place": {
+     "noise": {
+      "base_amplitude": 0.955388882960065,
+      "base_octave": -3
+     },
+     "scale": 1.0,
+     "seed": 2345,
+     "slow_noise": {
+      "base_amplitude": 0.955388882960065,
+      "base_octave": -10
+     },
+     "slow_scale": 1.0,
+     "states": [
+      "tall_grass",
+      "allium",
+      "poppy",
+      "azure_bluet",
+      "dandelion",
+      "cornflower",
+      "oxeye_daisy",
+      "short_grass"
+     ],
+     "type": "dual_noise",
+     "variety": [
+      1,
+      3
+     ]
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 96,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 6,
+      "min": -6,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 2,
+      "min": -2,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 6,
+      "min": -6,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "flower_plains": {
+   "biomes": [
+    "deep_dark",
+    "dripstone_caves",
+    "plains",
+    "sunflower_plains"
+   ],
+   "feature": {
+    "to_place": {
+     "default_state": "dandelion",
+     "high_chance": 0.33333334,
+     "high_states": [
+      "poppy",
+      "azure_bluet",
+      "oxeye_daisy",
+      "cornflower"
+     ],
+     "low_states": [
+      "orange_tulip",
+      "red_tulip",
+      "pink_tulip",
+      "white_tulip"
+     ],
+     "noise": {
+      "base_amplitude": 0.955388882960065,
+      "base_octave": 0
+     },
+     "scale": 0.005,
+     "seed": 2345,
+     "threshold": -0.8,
+     "type": "noise_threshold"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "above_noise": 4,
+     "below_noise": 15,
+     "noise_level": -0.8,
+     "type": "noise_threshold_count"
+    },
+    {
+     "chance": 32,
+     "type": "rarity_filter"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 64,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 6,
+      "min": -6,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 2,
+      "min": -2,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 6,
+      "min": -6,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "flower_swamp": {
+   "biomes": [
+    "swamp"
+   ],
+   "feature": {
+    "to_place": {
+     "id": "blue_orchid"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "chance": 32,
+     "type": "rarity_filter"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 64,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 6,
+      "min": -6,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 2,
+      "min": -2,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 6,
+      "min": -6,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "flower_warm": {
+   "biomes": [
+    "bamboo_jungle",
+    "jungle",
+    "savanna",
+    "savanna_plateau",
+    "sparse_jungle"
+   ],
+   "feature": {
+    "to_place": {
+     "entries": [
+      {
+       "data": "poppy",
+       "weight": 2
+      },
+      {
+       "data": "dandelion",
+       "weight": 1
+      }
+     ],
+     "type": "weighted"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "chance": 16,
+     "type": "rarity_filter"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 64,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "pale_garden_flowers": {
+   "biomes": [
+    "pale_garden"
+   ],
+   "feature": {
+    "schedule_tick": true,
+    "to_place": {
+     "id": "closed_eyeblossom"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "chance": 8,
+     "type": "rarity_filter"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING_NO_LEAVES",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 96,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_berry_common": {
+   "biomes": [
+    "old_growth_pine_taiga",
+    "old_growth_spruce_taiga",
+    "taiga"
+   ],
+   "feature": {
+    "to_place": {
+     "id": "sweet_berry_bush",
+     "properties": {
+      "age": "3"
+     }
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "chance": 32,
+     "type": "rarity_filter"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "WORLD_SURFACE_WG",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 96,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "predicates": [
+       {
+        "tag": "air",
+        "type": "matching_block_tag"
+       },
+       {
+        "blocks": "grass_block",
+        "offset": [
+         0,
+         -1,
+         0
+        ],
+        "type": "matching_blocks"
+       }
+      ],
+      "type": "all_of"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_berry_rare": {
+   "biomes": [
+    "snowy_taiga"
+   ],
+   "feature": {
+    "to_place": {
+     "id": "sweet_berry_bush",
+     "properties": {
+      "age": "3"
+     }
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "chance": 384,
+     "type": "rarity_filter"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "WORLD_SURFACE_WG",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 96,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "predicates": [
+       {
+        "tag": "air",
+        "type": "matching_block_tag"
+       },
+       {
+        "blocks": "grass_block",
+        "offset": [
+         0,
+         -1,
+         0
+        ],
+        "type": "matching_blocks"
+       }
+      ],
+      "type": "all_of"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_bush": {
+   "biomes": [
+    "birch_forest",
+    "forest",
+    "frozen_river",
+    "old_growth_birch_forest",
+    "plains",
+    "river",
+    "windswept_forest",
+    "windswept_gravelly_hills",
+    "windswept_hills"
+   ],
+   "feature": {
+    "to_place": {
+     "id": "bush"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "chance": 4,
+     "type": "rarity_filter"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 24,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 5,
+      "min": -5,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 5,
+      "min": -5,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_cactus_decorated": {
+   "biomes": [
+    "badlands",
+    "eroded_badlands",
+    "wooded_badlands"
+   ],
+   "feature": {
+    "allowed_placement": {
+     "tag": "air",
+     "type": "matching_block_tag"
+    },
+    "direction": "up",
+    "layers": [
+     {
+      "height": {
+       "max_inclusive": 3,
+       "min_inclusive": 1,
+       "type": "biased_to_bottom"
+      },
+      "provider": {
+       "id": "cactus",
+       "properties": {
+        "age": "0"
+       }
+      }
+     },
+     {
+      "height": {
+       "distribution": [
+        {
+         "data": 0,
+         "weight": 3
+        },
+        {
+         "data": 1,
+         "weight": 1
+        }
+       ],
+       "type": "weighted_list"
+      },
+      "provider": {
+       "id": "cactus_flower"
+      }
+     }
+    ],
+    "prioritize_tip": false,
+    "type": "block_column"
+   },
+   "placement": [
+    {
+     "chance": 13,
+     "type": "rarity_filter"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 10,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "predicates": [
+       {
+        "tag": "air",
+        "type": "matching_block_tag"
+       },
+       {
+        "state": "cactus",
+        "type": "would_survive"
+       }
+      ],
+      "type": "all_of"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_cactus_desert": {
+   "biomes": [
+    "desert"
+   ],
+   "feature": {
+    "allowed_placement": {
+     "tag": "air",
+     "type": "matching_block_tag"
+    },
+    "direction": "up",
+    "layers": [
+     {
+      "height": {
+       "max_inclusive": 3,
+       "min_inclusive": 1,
+       "type": "biased_to_bottom"
+      },
+      "provider": {
+       "id": "cactus",
+       "properties": {
+        "age": "0"
+       }
+      }
+     },
+     {
+      "height": {
+       "distribution": [
+        {
+         "data": 0,
+         "weight": 3
+        },
+        {
+         "data": 1,
+         "weight": 1
+        }
+       ],
+       "type": "weighted_list"
+      },
+      "provider": {
+       "id": "cactus_flower"
+      }
+     }
+    ],
+    "prioritize_tip": false,
+    "type": "block_column"
+   },
+   "placement": [
+    {
+     "chance": 6,
+     "type": "rarity_filter"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 10,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "predicates": [
+       {
+        "tag": "air",
+        "type": "matching_block_tag"
+       },
+       {
+        "state": "cactus",
+        "type": "would_survive"
+       }
+      ],
+      "type": "all_of"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_dead_bush": {
+   "biomes": [
+    "mangrove_swamp",
+    "old_growth_pine_taiga",
+    "old_growth_spruce_taiga",
+    "swamp"
+   ],
+   "feature": {
+    "to_place": {
+     "id": "dead_bush"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "WORLD_SURFACE_WG",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 4,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_dead_bush_2": {
+   "biomes": [
+    "desert"
+   ],
+   "feature": {
+    "to_place": {
+     "id": "dead_bush"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "count": 2,
+     "type": "count"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "WORLD_SURFACE_WG",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 4,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_dead_bush_badlands": {
+   "biomes": [
+    "badlands",
+    "eroded_badlands",
+    "wooded_badlands"
+   ],
+   "feature": {
+    "to_place": {
+     "id": "dead_bush"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "count": 20,
+     "type": "count"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "WORLD_SURFACE_WG",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 4,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_dry_grass_badlands": {
+   "biomes": [
+    "badlands",
+    "eroded_badlands",
+    "wooded_badlands"
+   ],
+   "feature": {
+    "to_place": {
+     "entries": [
+      {
+       "data": "short_dry_grass",
+       "weight": 1
+      },
+      {
+       "data": "tall_dry_grass",
+       "weight": 1
+      }
+     ],
+     "type": "weighted"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "chance": 6,
+     "type": "rarity_filter"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 64,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_dry_grass_desert": {
+   "biomes": [
+    "desert"
+   ],
+   "feature": {
+    "to_place": {
+     "entries": [
+      {
+       "data": "short_dry_grass",
+       "weight": 1
+      },
+      {
+       "data": "tall_dry_grass",
+       "weight": 1
+      }
+     ],
+     "type": "weighted"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "chance": 3,
+     "type": "rarity_filter"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 64,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_firefly_bush_near_water": {
+   "biomes": [
+    "badlands",
+    "bamboo_jungle",
+    "beach",
+    "birch_forest",
+    "cold_ocean",
+    "dark_forest",
+    "deep_cold_ocean",
+    "deep_frozen_ocean",
+    "deep_lukewarm_ocean",
+    "deep_ocean",
+    "eroded_badlands",
+    "flower_forest",
+    "forest",
+    "frozen_ocean",
+    "frozen_river",
+    "ice_spikes",
+    "jungle",
+    "lukewarm_ocean",
+    "mangrove_swamp",
+    "mushroom_fields",
+    "ocean",
+    "old_growth_birch_forest",
+    "old_growth_pine_taiga",
+    "old_growth_spruce_taiga",
+    "pale_garden",
+    "plains",
+    "river",
+    "savanna",
+    "savanna_plateau",
+    "snowy_beach",
+    "snowy_plains",
+    "snowy_taiga",
+    "sparse_jungle",
+    "stony_shore",
+    "sunflower_plains",
+    "taiga",
+    "warm_ocean",
+    "windswept_forest",
+    "windswept_gravelly_hills",
+    "windswept_hills",
+    "windswept_savanna",
+    "wooded_badlands"
+   ],
+   "feature": {
+    "to_place": {
+     "id": "firefly_bush"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "count": 2,
+     "type": "count"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING_NO_LEAVES",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "predicate": {
+      "predicates": [
+       {
+        "tag": "air",
+        "type": "matching_block_tag"
+       },
+       {
+        "state": "firefly_bush",
+        "type": "would_survive"
+       },
+       {
+        "predicates": [
+         {
+          "fluids": [
+           "water",
+           "flowing_water"
+          ],
+          "offset": [
+           1,
+           -1,
+           0
+          ],
+          "type": "matching_fluids"
+         },
+         {
+          "fluids": [
+           "water",
+           "flowing_water"
+          ],
+          "offset": [
+           -1,
+           -1,
+           0
+          ],
+          "type": "matching_fluids"
+         },
+         {
+          "fluids": [
+           "water",
+           "flowing_water"
+          ],
+          "offset": [
+           0,
+           -1,
+           1
+          ],
+          "type": "matching_fluids"
+         },
+         {
+          "fluids": [
+           "water",
+           "flowing_water"
+          ],
+          "offset": [
+           0,
+           -1,
+           -1
+          ],
+          "type": "matching_fluids"
+         }
+        ],
+        "type": "any_of"
+       }
+      ],
+      "type": "all_of"
+     },
+     "type": "block_predicate_filter"
+    },
+    {
+     "count": 20,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 4,
+      "min": -4,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 4,
+      "min": -4,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_firefly_bush_near_water_swamp": {
+   "biomes": [
+    "swamp"
+   ],
+   "feature": {
+    "to_place": {
+     "id": "firefly_bush"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "count": 3,
+     "type": "count"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "predicate": {
+      "predicates": [
+       {
+        "tag": "air",
+        "type": "matching_block_tag"
+       },
+       {
+        "state": "firefly_bush",
+        "type": "would_survive"
+       },
+       {
+        "predicates": [
+         {
+          "fluids": [
+           "water",
+           "flowing_water"
+          ],
+          "offset": [
+           1,
+           -1,
+           0
+          ],
+          "type": "matching_fluids"
+         },
+         {
+          "fluids": [
+           "water",
+           "flowing_water"
+          ],
+          "offset": [
+           -1,
+           -1,
+           0
+          ],
+          "type": "matching_fluids"
+         },
+         {
+          "fluids": [
+           "water",
+           "flowing_water"
+          ],
+          "offset": [
+           0,
+           -1,
+           1
+          ],
+          "type": "matching_fluids"
+         },
+         {
+          "fluids": [
+           "water",
+           "flowing_water"
+          ],
+          "offset": [
+           0,
+           -1,
+           -1
+          ],
+          "type": "matching_fluids"
+         }
+        ],
+        "type": "any_of"
+       }
+      ],
+      "type": "all_of"
+     },
+     "type": "block_predicate_filter"
+    },
+    {
+     "count": 20,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 4,
+      "min": -4,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 4,
+      "min": -4,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_firefly_bush_swamp": {
+   "biomes": [
+    "swamp"
+   ],
+   "feature": {
+    "to_place": {
+     "id": "firefly_bush"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "chance": 8,
+     "type": "rarity_filter"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 20,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 4,
+      "min": -4,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 4,
+      "min": -4,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_grass_badlands": {
+   "biomes": [
+    "badlands",
+    "beach",
+    "cold_ocean",
+    "deep_cold_ocean",
+    "deep_frozen_ocean",
+    "deep_lukewarm_ocean",
+    "deep_ocean",
+    "desert",
+    "eroded_badlands",
+    "flower_forest",
+    "frozen_ocean",
+    "frozen_river",
+    "ice_spikes",
+    "lukewarm_ocean",
+    "ocean",
+    "river",
+    "snowy_beach",
+    "snowy_plains",
+    "stony_shore",
+    "warm_ocean",
+    "windswept_forest",
+    "windswept_gravelly_hills",
+    "windswept_hills",
+    "wooded_badlands"
+   ],
+   "feature": {
+    "to_place": {
+     "id": "short_grass"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "WORLD_SURFACE_WG",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 32,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_grass_forest": {
+   "biomes": [
+    "birch_forest",
+    "dappled_forest",
+    "dark_forest",
+    "forest",
+    "old_growth_birch_forest",
+    "pale_garden"
+   ],
+   "feature": {
+    "to_place": {
+     "id": "short_grass"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "count": 2,
+     "type": "count"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "WORLD_SURFACE_WG",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 32,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_grass_jungle": {
+   "biomes": [
+    "bamboo_jungle",
+    "jungle",
+    "sparse_jungle"
+   ],
+   "feature": {
+    "to_place": {
+     "entries": [
+      {
+       "data": "short_grass",
+       "weight": 3
+      },
+      {
+       "data": "fern",
+       "weight": 1
+      }
+     ],
+     "type": "weighted"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "count": 25,
+     "type": "count"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "WORLD_SURFACE_WG",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 32,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "predicates": [
+       {
+        "tag": "air",
+        "type": "matching_block_tag"
+       },
+       {
+        "predicate": {
+         "blocks": "podzol",
+         "offset": [
+          0,
+          -1,
+          0
+         ],
+         "type": "matching_blocks"
+        },
+        "type": "not"
+       }
+      ],
+      "type": "all_of"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_grass_meadow": {
+   "biomes": [
+    "meadow"
+   ],
+   "feature": {
+    "to_place": {
+     "id": "short_grass"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "above_noise": 10,
+     "below_noise": 5,
+     "noise_level": -0.8,
+     "type": "noise_threshold_count"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "WORLD_SURFACE_WG",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 16,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_grass_normal": {
+   "biomes": [
+    "mangrove_swamp",
+    "swamp",
+    "windswept_savanna"
+   ],
+   "feature": {
+    "to_place": {
+     "id": "short_grass"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "count": 5,
+     "type": "count"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "WORLD_SURFACE_WG",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 32,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_grass_plain": {
+   "biomes": [
+    "cherry_grove",
+    "deep_dark",
+    "dripstone_caves",
+    "plains",
+    "sunflower_plains"
+   ],
+   "feature": {
+    "to_place": {
+     "id": "short_grass"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "above_noise": 10,
+     "below_noise": 5,
+     "noise_level": -0.8,
+     "type": "noise_threshold_count"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "WORLD_SURFACE_WG",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 32,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_grass_savanna": {
+   "biomes": [
+    "savanna",
+    "savanna_plateau"
+   ],
+   "feature": {
+    "to_place": {
+     "id": "short_grass"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "count": 20,
+     "type": "count"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "WORLD_SURFACE_WG",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 32,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_grass_taiga": {
+   "biomes": [
+    "old_growth_pine_taiga",
+    "old_growth_spruce_taiga"
+   ],
+   "feature": {
+    "to_place": {
+     "entries": [
+      {
+       "data": "short_grass",
+       "weight": 1
+      },
+      {
+       "data": "fern",
+       "weight": 4
+      }
+     ],
+     "type": "weighted"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "count": 7,
+     "type": "count"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "WORLD_SURFACE_WG",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 32,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_grass_taiga_2": {
+   "biomes": [
+    "snowy_taiga",
+    "taiga"
+   ],
+   "feature": {
+    "to_place": {
+     "entries": [
+      {
+       "data": "short_grass",
+       "weight": 1
+      },
+      {
+       "data": "fern",
+       "weight": 4
+      }
+     ],
+     "type": "weighted"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "WORLD_SURFACE_WG",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 32,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_large_fern": {
+   "biomes": [
+    "old_growth_pine_taiga",
+    "old_growth_spruce_taiga",
+    "snowy_taiga",
+    "taiga"
+   ],
+   "feature": {
+    "to_place": {
+     "id": "large_fern",
+     "properties": {
+      "half": "lower"
+     }
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "chance": 5,
+     "type": "rarity_filter"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 96,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_leaf_litter": {
+   "biomes": [
+    "dark_forest"
+   ],
+   "feature": {
+    "to_place": {
+     "entries": [
+      {
+       "data": "leaf_litter",
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "leaf_litter",
+        "properties": {
+         "facing": "east",
+         "segment_amount": "1"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "leaf_litter",
+        "properties": {
+         "facing": "south",
+         "segment_amount": "1"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "leaf_litter",
+        "properties": {
+         "facing": "west",
+         "segment_amount": "1"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "leaf_litter",
+        "properties": {
+         "facing": "north",
+         "segment_amount": "2"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "leaf_litter",
+        "properties": {
+         "facing": "east",
+         "segment_amount": "2"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "leaf_litter",
+        "properties": {
+         "facing": "south",
+         "segment_amount": "2"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "leaf_litter",
+        "properties": {
+         "facing": "west",
+         "segment_amount": "2"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "leaf_litter",
+        "properties": {
+         "facing": "north",
+         "segment_amount": "3"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "leaf_litter",
+        "properties": {
+         "facing": "east",
+         "segment_amount": "3"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "leaf_litter",
+        "properties": {
+         "facing": "south",
+         "segment_amount": "3"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "leaf_litter",
+        "properties": {
+         "facing": "west",
+         "segment_amount": "3"
+        }
+       },
+       "weight": 1
+      }
+     ],
+     "type": "weighted"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "count": 2,
+     "type": "count"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "WORLD_SURFACE_WG",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 32,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "predicates": [
+       {
+        "tag": "air",
+        "type": "matching_block_tag"
+       },
+       {
+        "blocks": "grass_block",
+        "offset": [
+         0,
+         -1,
+         0
+        ],
+        "type": "matching_blocks"
+       }
+      ],
+      "type": "all_of"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_melon": {
+   "biomes": [
+    "bamboo_jungle",
+    "jungle"
+   ],
+   "feature": {
+    "to_place": {
+     "id": "melon"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "chance": 6,
+     "type": "rarity_filter"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 64,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "predicates": [
+       {
+        "type": "replaceable"
+       },
+       {
+        "fluids": "empty",
+        "type": "matching_fluids"
+       },
+       {
+        "blocks": "grass_block",
+        "offset": [
+         0,
+         -1,
+         0
+        ],
+        "type": "matching_blocks"
+       }
+      ],
+      "type": "all_of"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_melon_sparse": {
+   "biomes": [
+    "sparse_jungle"
+   ],
+   "feature": {
+    "to_place": {
+     "id": "melon"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "chance": 64,
+     "type": "rarity_filter"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 64,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "predicates": [
+       {
+        "type": "replaceable"
+       },
+       {
+        "fluids": "empty",
+        "type": "matching_fluids"
+       },
+       {
+        "blocks": "grass_block",
+        "offset": [
+         0,
+         -1,
+         0
+        ],
+        "type": "matching_blocks"
+       }
+      ],
+      "type": "all_of"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_pumpkin": {
+   "biomes": [
+    "badlands",
+    "bamboo_jungle",
+    "beach",
+    "birch_forest",
+    "cold_ocean",
+    "dark_forest",
+    "deep_cold_ocean",
+    "deep_dark",
+    "deep_frozen_ocean",
+    "deep_lukewarm_ocean",
+    "deep_ocean",
+    "desert",
+    "dripstone_caves",
+    "eroded_badlands",
+    "flower_forest",
+    "forest",
+    "frozen_ocean",
+    "frozen_river",
+    "grove",
+    "ice_spikes",
+    "jungle",
+    "lukewarm_ocean",
+    "ocean",
+    "old_growth_birch_forest",
+    "old_growth_pine_taiga",
+    "old_growth_spruce_taiga",
+    "pale_garden",
+    "plains",
+    "river",
+    "savanna",
+    "savanna_plateau",
+    "snowy_beach",
+    "snowy_plains",
+    "snowy_slopes",
+    "snowy_taiga",
+    "sparse_jungle",
+    "stony_shore",
+    "sunflower_plains",
+    "swamp",
+    "taiga",
+    "warm_ocean",
+    "windswept_forest",
+    "windswept_gravelly_hills",
+    "windswept_hills",
+    "windswept_savanna",
+    "wooded_badlands"
+   ],
+   "feature": {
+    "to_place": {
+     "id": "pumpkin"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "chance": 300,
+     "type": "rarity_filter"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 96,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "predicates": [
+       {
+        "tag": "air",
+        "type": "matching_block_tag"
+       },
+       {
+        "blocks": "grass_block",
+        "offset": [
+         0,
+         -1,
+         0
+        ],
+        "type": "matching_blocks"
+       }
+      ],
+      "type": "all_of"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_red_shrub": {
+   "biomes": [
+    "dappled_forest"
+   ],
+   "feature": {
+    "to_place": {
+     "id": "red_shrub"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "WORLD_SURFACE_WG",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 8,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_sugar_cane": {
+   "biomes": [
+    "bamboo_jungle",
+    "beach",
+    "birch_forest",
+    "cold_ocean",
+    "dark_forest",
+    "deep_cold_ocean",
+    "deep_frozen_ocean",
+    "deep_lukewarm_ocean",
+    "deep_ocean",
+    "flower_forest",
+    "forest",
+    "frozen_ocean",
+    "frozen_river",
+    "ice_spikes",
+    "jungle",
+    "lukewarm_ocean",
+    "mushroom_fields",
+    "ocean",
+    "old_growth_birch_forest",
+    "old_growth_pine_taiga",
+    "old_growth_spruce_taiga",
+    "pale_garden",
+    "plains",
+    "river",
+    "savanna",
+    "savanna_plateau",
+    "snowy_beach",
+    "snowy_plains",
+    "snowy_taiga",
+    "sparse_jungle",
+    "stony_shore",
+    "sunflower_plains",
+    "taiga",
+    "warm_ocean",
+    "windswept_forest",
+    "windswept_gravelly_hills",
+    "windswept_hills",
+    "windswept_savanna"
+   ],
+   "feature": {
+    "allowed_placement": {
+     "tag": "air",
+     "type": "matching_block_tag"
+    },
+    "direction": "up",
+    "layers": [
+     {
+      "height": {
+       "max_inclusive": 4,
+       "min_inclusive": 2,
+       "type": "biased_to_bottom"
+      },
+      "provider": {
+       "id": "sugar_cane",
+       "properties": {
+        "age": "0"
+       }
+      }
+     }
+    ],
+    "prioritize_tip": false,
+    "type": "block_column"
+   },
+   "placement": [
+    {
+     "chance": 6,
+     "type": "rarity_filter"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 20,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 4,
+      "min": -4,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 0,
+      "min": 0,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 4,
+      "min": -4,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "predicates": [
+       {
+        "tag": "air",
+        "type": "matching_block_tag"
+       },
+       {
+        "state": "sugar_cane",
+        "type": "would_survive"
+       },
+       {
+        "predicates": [
+         {
+          "fluids": [
+           "water",
+           "flowing_water"
+          ],
+          "offset": [
+           1,
+           -1,
+           0
+          ],
+          "type": "matching_fluids"
+         },
+         {
+          "fluids": [
+           "water",
+           "flowing_water"
+          ],
+          "offset": [
+           -1,
+           -1,
+           0
+          ],
+          "type": "matching_fluids"
+         },
+         {
+          "fluids": [
+           "water",
+           "flowing_water"
+          ],
+          "offset": [
+           0,
+           -1,
+           1
+          ],
+          "type": "matching_fluids"
+         },
+         {
+          "fluids": [
+           "water",
+           "flowing_water"
+          ],
+          "offset": [
+           0,
+           -1,
+           -1
+          ],
+          "type": "matching_fluids"
+         }
+        ],
+        "type": "any_of"
+       }
+      ],
+      "type": "all_of"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_sugar_cane_badlands": {
+   "biomes": [
+    "badlands",
+    "eroded_badlands",
+    "wooded_badlands"
+   ],
+   "feature": {
+    "allowed_placement": {
+     "tag": "air",
+     "type": "matching_block_tag"
+    },
+    "direction": "up",
+    "layers": [
+     {
+      "height": {
+       "max_inclusive": 4,
+       "min_inclusive": 2,
+       "type": "biased_to_bottom"
+      },
+      "provider": {
+       "id": "sugar_cane",
+       "properties": {
+        "age": "0"
+       }
+      }
+     }
+    ],
+    "prioritize_tip": false,
+    "type": "block_column"
+   },
+   "placement": [
+    {
+     "chance": 5,
+     "type": "rarity_filter"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 20,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 4,
+      "min": -4,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 0,
+      "min": 0,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 4,
+      "min": -4,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "predicates": [
+       {
+        "tag": "air",
+        "type": "matching_block_tag"
+       },
+       {
+        "state": "sugar_cane",
+        "type": "would_survive"
+       },
+       {
+        "predicates": [
+         {
+          "fluids": [
+           "water",
+           "flowing_water"
+          ],
+          "offset": [
+           1,
+           -1,
+           0
+          ],
+          "type": "matching_fluids"
+         },
+         {
+          "fluids": [
+           "water",
+           "flowing_water"
+          ],
+          "offset": [
+           -1,
+           -1,
+           0
+          ],
+          "type": "matching_fluids"
+         },
+         {
+          "fluids": [
+           "water",
+           "flowing_water"
+          ],
+          "offset": [
+           0,
+           -1,
+           1
+          ],
+          "type": "matching_fluids"
+         },
+         {
+          "fluids": [
+           "water",
+           "flowing_water"
+          ],
+          "offset": [
+           0,
+           -1,
+           -1
+          ],
+          "type": "matching_fluids"
+         }
+        ],
+        "type": "any_of"
+       }
+      ],
+      "type": "all_of"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_sugar_cane_desert": {
+   "biomes": [
+    "desert"
+   ],
+   "feature": {
+    "allowed_placement": {
+     "tag": "air",
+     "type": "matching_block_tag"
+    },
+    "direction": "up",
+    "layers": [
+     {
+      "height": {
+       "max_inclusive": 4,
+       "min_inclusive": 2,
+       "type": "biased_to_bottom"
+      },
+      "provider": {
+       "id": "sugar_cane",
+       "properties": {
+        "age": "0"
+       }
+      }
+     }
+    ],
+    "prioritize_tip": false,
+    "type": "block_column"
+   },
+   "placement": [
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 20,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 4,
+      "min": -4,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 0,
+      "min": 0,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 4,
+      "min": -4,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "predicates": [
+       {
+        "tag": "air",
+        "type": "matching_block_tag"
+       },
+       {
+        "state": "sugar_cane",
+        "type": "would_survive"
+       },
+       {
+        "predicates": [
+         {
+          "fluids": [
+           "water",
+           "flowing_water"
+          ],
+          "offset": [
+           1,
+           -1,
+           0
+          ],
+          "type": "matching_fluids"
+         },
+         {
+          "fluids": [
+           "water",
+           "flowing_water"
+          ],
+          "offset": [
+           -1,
+           -1,
+           0
+          ],
+          "type": "matching_fluids"
+         },
+         {
+          "fluids": [
+           "water",
+           "flowing_water"
+          ],
+          "offset": [
+           0,
+           -1,
+           1
+          ],
+          "type": "matching_fluids"
+         },
+         {
+          "fluids": [
+           "water",
+           "flowing_water"
+          ],
+          "offset": [
+           0,
+           -1,
+           -1
+          ],
+          "type": "matching_fluids"
+         }
+        ],
+        "type": "any_of"
+       }
+      ],
+      "type": "all_of"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_sugar_cane_swamp": {
+   "biomes": [
+    "swamp"
+   ],
+   "feature": {
+    "allowed_placement": {
+     "tag": "air",
+     "type": "matching_block_tag"
+    },
+    "direction": "up",
+    "layers": [
+     {
+      "height": {
+       "max_inclusive": 4,
+       "min_inclusive": 2,
+       "type": "biased_to_bottom"
+      },
+      "provider": {
+       "id": "sugar_cane",
+       "properties": {
+        "age": "0"
+       }
+      }
+     }
+    ],
+    "prioritize_tip": false,
+    "type": "block_column"
+   },
+   "placement": [
+    {
+     "chance": 3,
+     "type": "rarity_filter"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 20,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 4,
+      "min": -4,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 0,
+      "min": 0,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 4,
+      "min": -4,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "predicates": [
+       {
+        "tag": "air",
+        "type": "matching_block_tag"
+       },
+       {
+        "state": "sugar_cane",
+        "type": "would_survive"
+       },
+       {
+        "predicates": [
+         {
+          "fluids": [
+           "water",
+           "flowing_water"
+          ],
+          "offset": [
+           1,
+           -1,
+           0
+          ],
+          "type": "matching_fluids"
+         },
+         {
+          "fluids": [
+           "water",
+           "flowing_water"
+          ],
+          "offset": [
+           -1,
+           -1,
+           0
+          ],
+          "type": "matching_fluids"
+         },
+         {
+          "fluids": [
+           "water",
+           "flowing_water"
+          ],
+          "offset": [
+           0,
+           -1,
+           1
+          ],
+          "type": "matching_fluids"
+         },
+         {
+          "fluids": [
+           "water",
+           "flowing_water"
+          ],
+          "offset": [
+           0,
+           -1,
+           -1
+          ],
+          "type": "matching_fluids"
+         }
+        ],
+        "type": "any_of"
+       }
+      ],
+      "type": "all_of"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_sunflower": {
+   "biomes": [
+    "sunflower_plains"
+   ],
+   "feature": {
+    "to_place": {
+     "id": "sunflower",
+     "properties": {
+      "half": "lower"
+     }
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "chance": 3,
+     "type": "rarity_filter"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 96,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_tall_grass": {
+   "biomes": [
+    "savanna",
+    "savanna_plateau"
+   ],
+   "feature": {
+    "to_place": {
+     "id": "tall_grass",
+     "properties": {
+      "half": "lower"
+     }
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "chance": 5,
+     "type": "rarity_filter"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 96,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_tall_grass_2": {
+   "biomes": [
+    "cherry_grove",
+    "deep_dark",
+    "dripstone_caves",
+    "lush_caves",
+    "meadow",
+    "plains",
+    "sulfur_caves",
+    "sunflower_plains"
+   ],
+   "feature": {
+    "to_place": {
+     "id": "tall_grass",
+     "properties": {
+      "half": "lower"
+     }
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "above_noise": 7,
+     "below_noise": 0,
+     "noise_level": -0.8,
+     "type": "noise_threshold_count"
+    },
+    {
+     "chance": 32,
+     "type": "rarity_filter"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 96,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_waterlily": {
+   "biomes": [
+    "mangrove_swamp",
+    "swamp"
+   ],
+   "feature": {
+    "to_place": {
+     "id": "lily_pad"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "count": 4,
+     "type": "count"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "WORLD_SURFACE_WG",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 10,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "red_mushroom_normal": {
+   "biomes": [
+    "badlands",
+    "bamboo_jungle",
+    "beach",
+    "birch_forest",
+    "cold_ocean",
+    "dark_forest",
+    "deep_cold_ocean",
+    "deep_dark",
+    "deep_frozen_ocean",
+    "deep_lukewarm_ocean",
+    "deep_ocean",
+    "desert",
+    "dripstone_caves",
+    "eroded_badlands",
+    "flower_forest",
+    "forest",
+    "frozen_ocean",
+    "frozen_river",
+    "ice_spikes",
+    "jungle",
+    "lukewarm_ocean",
+    "ocean",
+    "old_growth_birch_forest",
+    "old_growth_pine_taiga",
+    "old_growth_spruce_taiga",
+    "plains",
+    "river",
+    "savanna",
+    "savanna_plateau",
+    "snowy_beach",
+    "snowy_plains",
+    "sparse_jungle",
+    "stony_shore",
+    "sunflower_plains",
+    "swamp",
+    "warm_ocean",
+    "windswept_forest",
+    "windswept_gravelly_hills",
+    "windswept_hills",
+    "windswept_savanna",
+    "wooded_badlands"
+   ],
+   "feature": {
+    "to_place": {
+     "id": "red_mushroom"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "chance": 512,
+     "type": "rarity_filter"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 96,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "red_mushroom_old_growth": {
+   "biomes": [
+    "old_growth_pine_taiga",
+    "old_growth_spruce_taiga"
+   ],
+   "feature": {
+    "to_place": {
+     "id": "red_mushroom"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "chance": 171,
+     "type": "rarity_filter"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 96,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "red_mushroom_swamp": {
+   "biomes": [
+    "swamp"
+   ],
+   "feature": {
+    "to_place": {
+     "id": "red_mushroom"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "chance": 64,
+     "type": "rarity_filter"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 96,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "red_mushroom_taiga": {
+   "biomes": [
+    "mushroom_fields",
+    "snowy_taiga",
+    "taiga"
+   ],
+   "feature": {
+    "to_place": {
+     "id": "red_mushroom"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "chance": 256,
+     "type": "rarity_filter"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 96,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "sea_pickle": {
+   "biomes": [
+    "warm_ocean"
+   ],
+   "feature": {
+    "to_place": {
+     "property": "pickles",
+     "source": {
+      "id": "sea_pickle",
+      "properties": {
+       "pickles": "1",
+       "waterlogged": "true"
+      }
+     },
+     "type": "randomized_int",
+     "values": {
+      "max_inclusive": 4,
+      "min_inclusive": 1,
+      "type": "uniform"
+     }
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "chance": 16,
+     "type": "rarity_filter"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "count": 20,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 0,
+      "min": 0,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "heightmap": "OCEAN_FLOOR",
+     "type": "heightmap"
+    },
+    {
+     "predicate": {
+      "blocks": "water",
+      "type": "matching_blocks"
+     },
+     "type": "block_predicate_filter"
+    },
+    {
+     "type": "biome"
+    }
+   ]
+  },
+  "spore_blossom": {
+   "biomes": [
+    "lush_caves"
+   ],
+   "feature": {
+    "to_place": {
+     "id": "spore_blossom"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "count": 25,
+     "type": "count"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "height": {
+      "max_inclusive": {
+       "absolute": 256
+      },
+      "min_inclusive": {
+       "above_bottom": 0
+      },
+      "type": "uniform"
+     },
+     "type": "height_range"
+    },
+    {
+     "allowed_search_condition": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "direction_of_search": "up",
+     "max_steps": 12,
+     "target_condition": {
+      "type": "solid"
+     },
+     "type": "environment_scan"
+    },
+    {
+     "type": "offset",
+     "x": 0,
+     "y": -1,
+     "z": 0
+    },
+    {
+     "type": "biome"
+    }
+   ]
+  },
+  "wildflowers_birch_forest": {
+   "biomes": [
+    "birch_forest",
+    "old_growth_birch_forest"
+   ],
+   "feature": {
+    "to_place": {
+     "entries": [
+      {
+       "data": "wildflowers",
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "wildflowers",
+        "properties": {
+         "facing": "east",
+         "flower_amount": "1"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "wildflowers",
+        "properties": {
+         "facing": "south",
+         "flower_amount": "1"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "wildflowers",
+        "properties": {
+         "facing": "west",
+         "flower_amount": "1"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "wildflowers",
+        "properties": {
+         "facing": "north",
+         "flower_amount": "2"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "wildflowers",
+        "properties": {
+         "facing": "east",
+         "flower_amount": "2"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "wildflowers",
+        "properties": {
+         "facing": "south",
+         "flower_amount": "2"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "wildflowers",
+        "properties": {
+         "facing": "west",
+         "flower_amount": "2"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "wildflowers",
+        "properties": {
+         "facing": "north",
+         "flower_amount": "3"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "wildflowers",
+        "properties": {
+         "facing": "east",
+         "flower_amount": "3"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "wildflowers",
+        "properties": {
+         "facing": "south",
+         "flower_amount": "3"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "wildflowers",
+        "properties": {
+         "facing": "west",
+         "flower_amount": "3"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "wildflowers",
+        "properties": {
+         "facing": "north",
+         "flower_amount": "4"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "wildflowers",
+        "properties": {
+         "facing": "east",
+         "flower_amount": "4"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "wildflowers",
+        "properties": {
+         "facing": "south",
+         "flower_amount": "4"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "wildflowers",
+        "properties": {
+         "facing": "west",
+         "flower_amount": "4"
+        }
+       },
+       "weight": 1
+      }
+     ],
+     "type": "weighted"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "count": 3,
+     "type": "count"
+    },
+    {
+     "chance": 2,
+     "type": "rarity_filter"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 64,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 6,
+      "min": -6,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 2,
+      "min": -2,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 6,
+      "min": -6,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "wildflowers_meadow": {
+   "biomes": [
+    "meadow"
+   ],
+   "feature": {
+    "to_place": {
+     "entries": [
+      {
+       "data": "wildflowers",
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "wildflowers",
+        "properties": {
+         "facing": "east",
+         "flower_amount": "1"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "wildflowers",
+        "properties": {
+         "facing": "south",
+         "flower_amount": "1"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "wildflowers",
+        "properties": {
+         "facing": "west",
+         "flower_amount": "1"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "wildflowers",
+        "properties": {
+         "facing": "north",
+         "flower_amount": "2"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "wildflowers",
+        "properties": {
+         "facing": "east",
+         "flower_amount": "2"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "wildflowers",
+        "properties": {
+         "facing": "south",
+         "flower_amount": "2"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "wildflowers",
+        "properties": {
+         "facing": "west",
+         "flower_amount": "2"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "wildflowers",
+        "properties": {
+         "facing": "north",
+         "flower_amount": "3"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "wildflowers",
+        "properties": {
+         "facing": "east",
+         "flower_amount": "3"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "wildflowers",
+        "properties": {
+         "facing": "south",
+         "flower_amount": "3"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "wildflowers",
+        "properties": {
+         "facing": "west",
+         "flower_amount": "3"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "wildflowers",
+        "properties": {
+         "facing": "north",
+         "flower_amount": "4"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "wildflowers",
+        "properties": {
+         "facing": "east",
+         "flower_amount": "4"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "wildflowers",
+        "properties": {
+         "facing": "south",
+         "flower_amount": "4"
+        }
+       },
+       "weight": 1
+      },
+      {
+       "data": {
+        "id": "wildflowers",
+        "properties": {
+         "facing": "west",
+         "flower_amount": "4"
+        }
+       },
+       "weight": 1
+      }
+     ],
+     "type": "weighted"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "above_noise": 10,
+     "below_noise": 5,
+     "noise_level": -0.8,
+     "type": "noise_threshold_count"
+    },
+    {
+     "type": "in_square"
+    },
+    {
+     "heightmap": "MOTION_BLOCKING",
+     "type": "heightmap"
+    },
+    {
+     "type": "biome"
+    },
+    {
+     "count": 8,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 6,
+      "min": -6,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 2,
+      "min": -2,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 6,
+      "min": -6,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  }
+ },
+ "reference": {
+  "server_sha1": "33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c",
+  "sources": [
+   "data/minecraft/worldgen/biome/*.json (vegetal_decoration, step 9)",
+   "data/minecraft/worldgen/placed_feature/<patch>.json",
+   "data/minecraft/worldgen/feature/<patch's feature>.json"
+  ],
+  "version": "26.3"
+ },
+ "vegetal_decoration": {
+  "badlands": [
+   "glow_lichen",
+   "patch_grass_badlands",
+   "patch_dry_grass_badlands",
+   "patch_dead_bush_badlands",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_sugar_cane_badlands",
+   "patch_pumpkin",
+   "patch_cactus_decorated",
+   "patch_firefly_bush_near_water"
+  ],
+  "bamboo_jungle": [
+   "glow_lichen",
+   "bamboo",
+   "bamboo_vegetation",
+   "flower_warm",
+   "patch_grass_jungle",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_pumpkin",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water",
+   "vines",
+   "patch_melon"
+  ],
+  "beach": [
+   "glow_lichen",
+   "flower_default",
+   "patch_grass_badlands",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_pumpkin",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water"
+  ],
+  "birch_forest": [
+   "glow_lichen",
+   "forest_flowers",
+   "wildflowers_birch_forest",
+   "trees_birch",
+   "patch_bush",
+   "flower_default",
+   "patch_grass_forest",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_pumpkin",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water"
+  ],
+  "cherry_grove": [
+   "glow_lichen",
+   "patch_tall_grass_2",
+   "patch_grass_plain",
+   "flower_cherry",
+   "trees_cherry"
+  ],
+  "cold_ocean": [
+   "glow_lichen",
+   "trees_water",
+   "flower_default",
+   "patch_grass_badlands",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_pumpkin",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water",
+   "seagrass_cold",
+   "kelp_cold"
+  ],
+  "dappled_forest": [
+   "glow_lichen",
+   "trees_dappled_forest",
+   "brown_mushroom_dappled_forest",
+   "patch_red_shrub",
+   "patch_grass_forest"
+  ],
+  "dark_forest": [
+   "glow_lichen",
+   "dark_forest_vegetation",
+   "forest_flowers",
+   "flower_default",
+   "patch_grass_forest",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_leaf_litter",
+   "patch_pumpkin",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water"
+  ],
+  "deep_cold_ocean": [
+   "glow_lichen",
+   "trees_water",
+   "flower_default",
+   "patch_grass_badlands",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_pumpkin",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water",
+   "seagrass_deep_cold",
+   "kelp_cold"
+  ],
+  "deep_dark": [
+   "glow_lichen",
+   "patch_tall_grass_2",
+   "trees_plains",
+   "flower_plains",
+   "patch_grass_plain",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_pumpkin"
+  ],
+  "deep_frozen_ocean": [
+   "glow_lichen",
+   "trees_water",
+   "flower_default",
+   "patch_grass_badlands",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_pumpkin",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water"
+  ],
+  "deep_lukewarm_ocean": [
+   "glow_lichen",
+   "trees_water",
+   "flower_default",
+   "patch_grass_badlands",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_pumpkin",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water",
+   "seagrass_deep_warm",
+   "kelp_warm"
+  ],
+  "deep_ocean": [
+   "glow_lichen",
+   "trees_water",
+   "flower_default",
+   "patch_grass_badlands",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_pumpkin",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water",
+   "seagrass_deep",
+   "kelp_cold"
+  ],
+  "desert": [
+   "glow_lichen",
+   "flower_default",
+   "patch_grass_badlands",
+   "patch_dry_grass_desert",
+   "patch_dead_bush_2",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_sugar_cane_desert",
+   "patch_pumpkin",
+   "patch_cactus_desert"
+  ],
+  "dripstone_caves": [
+   "glow_lichen",
+   "patch_tall_grass_2",
+   "trees_plains",
+   "flower_plains",
+   "patch_grass_plain",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_pumpkin"
+  ],
+  "eroded_badlands": [
+   "glow_lichen",
+   "patch_grass_badlands",
+   "patch_dry_grass_badlands",
+   "patch_dead_bush_badlands",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_sugar_cane_badlands",
+   "patch_pumpkin",
+   "patch_cactus_decorated",
+   "patch_firefly_bush_near_water"
+  ],
+  "flower_forest": [
+   "glow_lichen",
+   "flower_forest_flowers",
+   "trees_flower_forest",
+   "flower_flower_forest",
+   "patch_grass_badlands",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_pumpkin",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water"
+  ],
+  "forest": [
+   "glow_lichen",
+   "forest_flowers",
+   "trees_birch_and_oak_leaf_litter",
+   "patch_bush",
+   "flower_default",
+   "patch_grass_forest",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_pumpkin",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water"
+  ],
+  "frozen_ocean": [
+   "glow_lichen",
+   "trees_water",
+   "flower_default",
+   "patch_grass_badlands",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_pumpkin",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water"
+  ],
+  "frozen_peaks": [
+   "glow_lichen"
+  ],
+  "frozen_river": [
+   "glow_lichen",
+   "trees_water",
+   "patch_bush",
+   "flower_default",
+   "patch_grass_badlands",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_pumpkin",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water"
+  ],
+  "grove": [
+   "glow_lichen",
+   "trees_grove",
+   "patch_pumpkin"
+  ],
+  "ice_spikes": [
+   "glow_lichen",
+   "trees_snowy",
+   "flower_default",
+   "patch_grass_badlands",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_pumpkin",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water"
+  ],
+  "jagged_peaks": [
+   "glow_lichen"
+  ],
+  "jungle": [
+   "glow_lichen",
+   "bamboo_light",
+   "trees_jungle",
+   "flower_warm",
+   "patch_grass_jungle",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_pumpkin",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water",
+   "vines",
+   "patch_melon"
+  ],
+  "lukewarm_ocean": [
+   "glow_lichen",
+   "trees_water",
+   "flower_default",
+   "patch_grass_badlands",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_pumpkin",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water",
+   "seagrass_warm",
+   "kelp_warm"
+  ],
+  "lush_caves": [
+   "glow_lichen",
+   "patch_tall_grass_2",
+   "lush_caves_ceiling_vegetation",
+   "cave_vines",
+   "lush_caves_clay",
+   "lush_caves_vegetation",
+   "rooted_azalea_tree",
+   "spore_blossom",
+   "classic_vines_cave_feature"
+  ],
+  "mangrove_swamp": [
+   "glow_lichen",
+   "trees_mangrove",
+   "patch_grass_normal",
+   "patch_dead_bush",
+   "patch_waterlily",
+   "seagrass_swamp",
+   "patch_firefly_bush_near_water"
+  ],
+  "meadow": [
+   "glow_lichen",
+   "patch_tall_grass_2",
+   "patch_grass_meadow",
+   "flower_meadow",
+   "trees_meadow",
+   "wildflowers_meadow"
+  ],
+  "mushroom_fields": [
+   "glow_lichen",
+   "mushroom_island_vegetation",
+   "brown_mushroom_taiga",
+   "red_mushroom_taiga",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water"
+  ],
+  "ocean": [
+   "glow_lichen",
+   "trees_water",
+   "flower_default",
+   "patch_grass_badlands",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_pumpkin",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water",
+   "seagrass_normal",
+   "kelp_cold"
+  ],
+  "old_growth_birch_forest": [
+   "glow_lichen",
+   "forest_flowers",
+   "wildflowers_birch_forest",
+   "birch_tall",
+   "patch_bush",
+   "flower_default",
+   "patch_grass_forest",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_pumpkin",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water"
+  ],
+  "old_growth_pine_taiga": [
+   "glow_lichen",
+   "patch_large_fern",
+   "trees_old_growth_pine_taiga",
+   "flower_default",
+   "patch_grass_taiga",
+   "patch_dead_bush",
+   "brown_mushroom_old_growth",
+   "red_mushroom_old_growth",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_pumpkin",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water",
+   "patch_berry_common"
+  ],
+  "old_growth_spruce_taiga": [
+   "glow_lichen",
+   "patch_large_fern",
+   "trees_old_growth_spruce_taiga",
+   "flower_default",
+   "patch_grass_taiga",
+   "patch_dead_bush",
+   "brown_mushroom_old_growth",
+   "red_mushroom_old_growth",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_pumpkin",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water",
+   "patch_berry_common"
+  ],
+  "pale_garden": [
+   "glow_lichen",
+   "pale_garden_vegetation",
+   "pale_moss_patch",
+   "pale_garden_flowers",
+   "flower_pale_garden",
+   "patch_grass_forest",
+   "patch_pumpkin",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water"
+  ],
+  "plains": [
+   "glow_lichen",
+   "patch_tall_grass_2",
+   "patch_bush",
+   "trees_plains",
+   "flower_plains",
+   "patch_grass_plain",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_pumpkin",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water"
+  ],
+  "river": [
+   "glow_lichen",
+   "trees_water",
+   "patch_bush",
+   "flower_default",
+   "patch_grass_badlands",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_pumpkin",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water",
+   "seagrass_river"
+  ],
+  "savanna": [
+   "glow_lichen",
+   "patch_tall_grass",
+   "trees_savanna",
+   "flower_warm",
+   "patch_grass_savanna",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_pumpkin",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water"
+  ],
+  "savanna_plateau": [
+   "glow_lichen",
+   "patch_tall_grass",
+   "trees_savanna",
+   "flower_warm",
+   "patch_grass_savanna",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_pumpkin",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water"
+  ],
+  "snowy_beach": [
+   "glow_lichen",
+   "flower_default",
+   "patch_grass_badlands",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_pumpkin",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water"
+  ],
+  "snowy_plains": [
+   "glow_lichen",
+   "trees_snowy",
+   "flower_default",
+   "patch_grass_badlands",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_pumpkin",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water"
+  ],
+  "snowy_slopes": [
+   "glow_lichen",
+   "patch_pumpkin"
+  ],
+  "snowy_taiga": [
+   "glow_lichen",
+   "patch_large_fern",
+   "trees_taiga",
+   "flower_default",
+   "patch_grass_taiga_2",
+   "brown_mushroom_taiga",
+   "red_mushroom_taiga",
+   "patch_pumpkin",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water",
+   "patch_berry_rare"
+  ],
+  "sparse_jungle": [
+   "glow_lichen",
+   "trees_sparse_jungle",
+   "flower_warm",
+   "patch_grass_jungle",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_pumpkin",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water",
+   "vines",
+   "patch_melon_sparse"
+  ],
+  "stony_peaks": [
+   "glow_lichen"
+  ],
+  "stony_shore": [
+   "glow_lichen",
+   "flower_default",
+   "patch_grass_badlands",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_pumpkin",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water"
+  ],
+  "sulfur_caves": [
+   "glow_lichen",
+   "patch_tall_grass_2"
+  ],
+  "sunflower_plains": [
+   "glow_lichen",
+   "patch_tall_grass_2",
+   "patch_sunflower",
+   "trees_plains",
+   "flower_plains",
+   "patch_grass_plain",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_pumpkin",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water"
+  ],
+  "swamp": [
+   "glow_lichen",
+   "trees_swamp",
+   "flower_swamp",
+   "patch_grass_normal",
+   "patch_dead_bush",
+   "patch_waterlily",
+   "brown_mushroom_swamp",
+   "red_mushroom_swamp",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_sugar_cane_swamp",
+   "patch_pumpkin",
+   "patch_firefly_bush_swamp",
+   "patch_firefly_bush_near_water_swamp",
+   "seagrass_swamp"
+  ],
+  "taiga": [
+   "glow_lichen",
+   "patch_large_fern",
+   "trees_taiga",
+   "flower_default",
+   "patch_grass_taiga_2",
+   "brown_mushroom_taiga",
+   "red_mushroom_taiga",
+   "patch_pumpkin",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water",
+   "patch_berry_common"
+  ],
+  "warm_ocean": [
+   "glow_lichen",
+   "trees_water",
+   "flower_default",
+   "patch_grass_badlands",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_pumpkin",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water",
+   "warm_ocean_vegetation",
+   "seagrass_warm",
+   "sea_pickle"
+  ],
+  "windswept_forest": [
+   "glow_lichen",
+   "trees_windswept_forest",
+   "patch_bush",
+   "flower_default",
+   "patch_grass_badlands",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_pumpkin",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water"
+  ],
+  "windswept_gravelly_hills": [
+   "glow_lichen",
+   "trees_windswept_hills",
+   "patch_bush",
+   "flower_default",
+   "patch_grass_badlands",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_pumpkin",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water"
+  ],
+  "windswept_hills": [
+   "glow_lichen",
+   "trees_windswept_hills",
+   "patch_bush",
+   "flower_default",
+   "patch_grass_badlands",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_pumpkin",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water"
+  ],
+  "windswept_savanna": [
+   "glow_lichen",
+   "trees_windswept_savanna",
+   "flower_default",
+   "patch_grass_normal",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_pumpkin",
+   "patch_sugar_cane",
+   "patch_firefly_bush_near_water"
+  ],
+  "wooded_badlands": [
+   "glow_lichen",
+   "trees_badlands",
+   "patch_grass_badlands",
+   "patch_dry_grass_badlands",
+   "patch_dead_bush_badlands",
+   "brown_mushroom_normal",
+   "red_mushroom_normal",
+   "patch_sugar_cane_badlands",
+   "patch_pumpkin",
+   "patch_cactus_decorated",
+   "patch_firefly_bush_near_water"
+  ]
+ }
+}

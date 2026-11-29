@@ -888,7 +888,8 @@ impl Java<'_> {
                     let x = cx * JAVA_CELL + rng.below(JAVA_CELL as u32) as i32;
                     let z = cz * JAVA_CELL + rng.below(JAVA_CELL as u32) as i32;
                     let Some(y) = sample_world_y(&mut rng, feature.band) else { continue };
-                    let misses = |origin: i32, chunk: i32| origin + reach < chunk || origin - reach >= chunk + CHUNK_SIZE_I;
+                    let misses =
+                        |origin: i32, chunk: i32| origin + reach < chunk || origin - reach >= chunk + CHUNK_SIZE_I;
                     if misses(x, base.x) || misses(y, base.y) || misses(z, base.z) {
                         continue;
                     }
@@ -962,10 +963,12 @@ impl Java<'_> {
             if radius < 0.0 {
                 continue;
             }
-            let lo = IVec3::new((cx - radius).floor() as i32, (cy - radius).floor() as i32, (cz - radius).floor() as i32)
-                .max(base);
-            let hi = IVec3::new((cx + radius).floor() as i32, (cy + radius).floor() as i32, (cz + radius).floor() as i32)
-                .min(top);
+            let lo =
+                IVec3::new((cx - radius).floor() as i32, (cy - radius).floor() as i32, (cz - radius).floor() as i32)
+                    .max(base);
+            let hi =
+                IVec3::new((cx + radius).floor() as i32, (cy + radius).floor() as i32, (cz + radius).floor() as i32)
+                    .min(top);
             for x in lo.x..=hi.x {
                 let dx = (f64::from(x) + 0.5 - cx) / radius;
                 if dx * dx >= 1.0 {
@@ -994,8 +997,8 @@ impl Java<'_> {
         let i = index(l.x as usize, l.y as usize, l.z as usize);
         let Some(placed) = java_target(feature.ore, self.blocks[i], p.y) else { return };
         // `shouldSkipAirCheck`: never for a chance of 1, always for 0.
-        let skip_air_check = feature.discard <= 0.0
-            || (feature.discard < 1.0 && hash_f(p.x, p.y, p.z, vein) >= feature.discard);
+        let skip_air_check =
+            feature.discard <= 0.0 || (feature.discard < 1.0 && hash_f(p.x, p.y, p.z, vein) >= feature.discard);
         if skip_air_check || !self.exposed(p) {
             self.blocks[i] = placed;
         }

@@ -348,7 +348,9 @@ fn generation_2_underground_cost() {
 /// them). Each placed spring is scheduled to flow.
 #[test]
 fn generation_7_springs_include_frozen_ones_and_chunk_edges() {
-    let snowy = |b: Block| b == Block::SNOW || b == crate::world::scaffolding::POWDER_SNOW || b == crate::world::gadgets::PACKED_ICE;
+    let snowy = |b: Block| {
+        b == Block::SNOW || b == crate::world::scaffolding::POWDER_SNOW || b == crate::world::gadgets::PACKED_ICE
+    };
     let mut frozen = 0;
     let mut edge = [0usize; 2];
     for (seed, generation) in [(12345u64, Generation::V7), (12345, Generation::V2)] {
@@ -381,7 +383,10 @@ fn generation_7_springs_include_frozen_ones_and_chunk_edges() {
             }
         }
     }
-    eprintln!("frozen lava springs {frozen}, springs on chunk edges: generation 7 {}, generation 2 {}", edge[0], edge[1]);
+    eprintln!(
+        "frozen lava springs {frozen}, springs on chunk edges: generation 7 {}, generation 2 {}",
+        edge[0], edge[1]
+    );
     assert!(frozen > 0, "generation 7 has frozen lava springs");
     assert!(edge[0] > 0, "generation 7 places springs on a chunk's outer layer");
 }

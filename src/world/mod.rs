@@ -71,12 +71,11 @@ pub mod frosted_ice;
 pub mod furnace;
 pub mod gadgets;
 pub mod gen5_blocks;
-mod disks;
 pub mod geode;
-mod icebergs;
 pub(crate) mod growth;
 pub mod heavy_core;
 mod honey;
+mod icebergs;
 pub mod infested;
 pub mod java_pieces;
 pub mod jigsaw;
@@ -217,8 +216,6 @@ pub struct GeneratedChunk {
     /// The seeded loot chests among `features`, rolled here because an
     /// explorer map's preview would stall the main thread.
     rolled: Vec<(IVec3, loot::RolledChest)>,
-    /// R7 (GEN-03): generation 7's eyeblossoms, given their first tick.
-    block_ticks: Vec<IVec3>,
 }
 
 impl GeneratedChunk {
@@ -258,14 +255,7 @@ impl GeneratedChunk {
                 (seed != 0).then(|| (*p, loot::RolledChest::roll(generator, name, seed, *p)))
             })
             .collect();
-        let block_ticks = if generator.dimension == terrain::Dimension::Overworld
-            && generator.generation >= terrain::Generation::V7
-        {
-            eyeblossom::generated(&data, pos)
-        } else {
-            Vec::new()
-        };
-        Self { data, features, fluid_ticks, bubble_seeds, rolled, block_ticks }
+        Self { data, features, fluid_ticks, bubble_seeds, rolled }
     }
 }
 
@@ -1912,15 +1902,12 @@ impl World {
     /// Install a generated chunk whose generator-derived work is already
     /// done, with its region record's state if it has one (v1.0 Track 3b).
     fn insert_generated(&mut self, pos: IVec3, chunk: GeneratedChunk, record: Option<region::ChunkRecord>) {
-        let GeneratedChunk { data, features, fluid_ticks, bubble_seeds, rolled, block_ticks } = chunk;
+        let GeneratedChunk { data, features, fluid_ticks, bubble_seeds, rolled } = chunk;
         self.fluids.bubbles.extend(bubble_seeds);
         // Installed first, so `wake_fluids` sees this chunk's lava.
         self.install_chunk(pos, Arc::new(data), false, record, Some((features, rolled)));
         for p in fluid_ticks {
             self.wake_fluids(p);
-        }
-        for p in block_ticks {
-            self.schedule_redstone(p, 1, 0);
         }
     }
 

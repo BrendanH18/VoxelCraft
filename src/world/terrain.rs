@@ -35,9 +35,9 @@ mod beard;
 pub(in crate::world) use beard::{beard_reaches, beard_thin};
 #[path = "biome_features.rs"]
 mod biome_features;
+mod density;
 #[path = "java_trees.rs"]
 mod java_trees;
-mod density;
 pub(in crate::world) use density::Carved;
 #[cfg(test)]
 mod gen5_tests;

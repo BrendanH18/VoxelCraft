@@ -127,8 +127,10 @@ pub(super) fn paint(g: &Generator, blocks: &mut [Block; CHUNK_VOLUME], base: IVe
         return;
     }
     let reach = REACH + MARGIN;
-    let (lo_cx, hi_cx) = ((base.x - reach).div_euclid(JAVA_CELL), (base.x + CHUNK_SIZE_I + reach).div_euclid(JAVA_CELL));
-    let (lo_cz, hi_cz) = ((base.z - reach).div_euclid(JAVA_CELL), (base.z + CHUNK_SIZE_I + reach).div_euclid(JAVA_CELL));
+    let (lo_cx, hi_cx) =
+        ((base.x - reach).div_euclid(JAVA_CELL), (base.x + CHUNK_SIZE_I + reach).div_euclid(JAVA_CELL));
+    let (lo_cz, hi_cz) =
+        ((base.z - reach).div_euclid(JAVA_CELL), (base.z + CHUNK_SIZE_I + reach).div_euclid(JAVA_CELL));
     let mut bergs = Vec::new();
     for cz in lo_cz..=hi_cz {
         for cx in lo_cx..=hi_cx {
@@ -231,7 +233,17 @@ fn iceberg(w: &mut Scratch, random: &mut Rng, origin: IVec3, main: Block) {
     }
     let cut_out = if is_ellipse { random.next_double() > 0.1 } else { random.next_double() > 0.7 };
     if cut_out {
-        cut_out_berg(w, random, width, over_water_height, origin, is_ellipse, shape_ellipse_a, shape_angle, shape_ellipse_c);
+        cut_out_berg(
+            w,
+            random,
+            width,
+            over_water_height,
+            origin,
+            is_ellipse,
+            shape_ellipse_a,
+            shape_angle,
+            shape_ellipse_c,
+        );
     }
 }
 
@@ -245,10 +257,16 @@ struct Shape {
 
 impl Shape {
     /// `generateIcebergBlock`.
-    #[allow(clippy::too_many_arguments)]
     fn block(&self, w: &mut Scratch, random: &mut Rng, origin: IVec3, height: i32, off: IVec3, radius: i32, a: i32) {
         let signed = if self.is_ellipse {
-            signed_distance_ellipse(off.x, off.z, IVec2::ZERO, a, ellipse_c(off.y, height, self.shape_ellipse_c), self.shape_angle)
+            signed_distance_ellipse(
+                off.x,
+                off.z,
+                IVec2::ZERO,
+                a,
+                ellipse_c(off.y, height, self.shape_ellipse_c),
+                self.shape_angle,
+            )
         } else {
             signed_distance_circle(off.x, off.z, radius, random)
         };
@@ -455,11 +473,7 @@ fn blue_ice(w: &mut Scratch, random: &mut Rng, origin: IVec3) {
             continue;
         }
         let pos = origin
-            + IVec3::new(
-                random.next_int(xz) - random.next_int(xz),
-                y_off,
-                random.next_int(xz) - random.next_int(xz),
-            );
+            + IVec3::new(random.next_int(xz) - random.next_int(xz), y_off, random.next_int(xz) - random.next_int(xz));
         let state = w.get(pos);
         if (state == Block::AIR || state == Block::WATER || state == PACKED_ICE || state == Block::ICE)
             && all.iter().any(|&d| w.get(pos + d) == BLUE_ICE)
