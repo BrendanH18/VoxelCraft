@@ -386,7 +386,7 @@ pub mod tex {
         ];
         // v0.15 Track D's frosted ice (layers 4000..4004) and Track F's
         // explorer maps (4056..4066) set the count.
-        const ENDS2: [u32; 7] = [
+        const ENDS2: [u32; 8] = [
             super::super::frosted_ice::TEX_END as u32,
             super::super::explorer_maps::TEX_END as u32,
             // v0.16 Track A (layers 529..541).
@@ -399,6 +399,8 @@ pub mod tex {
             FIRE_1_END as u32,
             // v1.0 final F10: the repeater's and comparator's tops (4092..4096).
             crate::content::item_models::DIODE_TEX_END as u32,
+            // v1.0 second gap round R6: the Java models' art (4096..).
+            crate::content::model_art::TEX_END as u32,
         ];
         let mut max = 0;
         let mut i = 0;
@@ -427,11 +429,16 @@ pub mod tex {
     const _: () = assert!(super::super::overworld_blocks::TEX_END <= 1750);
     const _: () = assert!(super::super::overworld_blocks::TEX == 1450);
     const _: () = assert!((CRYING_OBSIDIAN as u32) < COUNT);
-    /// Twelve bits in the 12-byte quad record. Adapters whose array limit is
-    /// below [`COUNT`] bind up to eight pages of the largest power-of-two
-    /// size they support (two of 2048 on Apple GPUs; 256-layer pages hold
-    /// the first 2048 layers).
-    pub const CAPACITY: u32 = 4096;
+    /// Thirteen bits: the 12-byte quad record carries twelve, and v1.0
+    /// second gap round R6's baked Java faces (detail plane code 30) a
+    /// thirteenth, so layers from 4096 ([`crate::content::model_art`]'s)
+    /// are drawn by those faces only ([`QUAD_LAYERS`]). Adapters whose
+    /// array limit is below [`COUNT`] bind up to eight pages of the largest
+    /// power-of-two size they support (three of 2048 on Apple GPUs;
+    /// 256-layer pages hold the first 2048 layers).
+    pub const CAPACITY: u32 = 8192;
+    /// The layers every quad can address (twelve bits).
+    pub const QUAD_LAYERS: u32 = 4096;
     pub const PAGES: usize = 8;
     const _: () = assert!(COUNT <= CAPACITY);
 

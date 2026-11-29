@@ -18,6 +18,7 @@ pub mod harness;
 pub mod interaction;
 pub mod item_display;
 pub mod item_models;
+pub mod model_art;
 pub mod mining;
 pub mod placement;
 pub mod spawn_egg;

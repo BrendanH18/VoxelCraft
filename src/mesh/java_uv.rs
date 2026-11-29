@@ -67,7 +67,166 @@ const fn mf(face: u8, lo: [u8; 3], hi: [u8; 3], sym: u8, offset: [u8; 2], tex: u
     ModelFace { face, lo, hi, sym, offset, tex, cull, inset }
 }
 
+/// v1.0 second gap round R6: one face of a Java block model baked as
+/// `FaceBakery.bakeQuad` bakes it (`tools/extract_java_model_uvs.py`), for
+/// the models the 12-byte detail quad can't describe: faces turned by
+/// their element's `rotation` (22.5 or 45 degrees, rescaled or not),
+/// coordinates off the sixteenth grid, and texel offsets on faces Java
+/// draws with ambient occlusion. Vertices in `FaceInfo` order (rewound to
+/// the quad's direction as Java rewinds them), counter-clockwise seen from
+/// the front, in 1/4096 block; UVs in 1/4096 of the texture; `dir` the
+/// game face of Java's quad direction (`calculateFacing`), `shade` the
+/// face its brightness comes from (`shade_direction_override`, unturned,
+/// as Java keeps it), `cull` the turned cullface (6 for none), `tex` the
+/// family's texture slot and `flags` bit 0 for a face turned by its
+/// element (drawn in the double-sided pass, culled by the shader) and bit 1
+/// for a model with `ambientocclusion: false`. The renderer uploads every
+/// face once ([`gpu_words`]); a quad names its face by index (detail plane
+/// code 30, see [`crate::mesh`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct JFace {
+    pub(crate) pos: [[i16; 3]; 4],
+    pub(crate) uv: [[u16; 2]; 4],
+    pub(crate) dir: u8,
+    pub(crate) shade: u8,
+    pub(crate) cull: u8,
+    pub(crate) tex: u8,
+    pub(crate) flags: u8,
+}
+
+const fn jf(pos: [[i16; 3]; 4], uv: [[u16; 2]; 4], dir: u8, shade: u8, cull: u8, tex: u8, flags: u8) -> JFace {
+    JFace { pos, uv, dir, shade, cull, tex, flags }
+}
+
+/// The scale of [`JFace`]'s positions and UVs.
+pub(crate) const J_UNIT: f32 = 4096.0;
+
+impl JFace {
+    /// Whether the face is turned by its element's rotation.
+    pub(crate) fn turned(&self) -> bool {
+        self.flags & 1 != 0
+    }
+    /// Whether Java draws the face without ambient occlusion
+    /// (`ambientocclusion: false`).
+    pub(crate) fn no_ao(&self) -> bool {
+        self.flags & 2 != 0
+    }
+    /// A vertex in blocks.
+    pub(crate) fn vertex(&self, k: usize) -> [f32; 3] {
+        self.pos[k].map(|c| f32::from(c) / J_UNIT)
+    }
+    /// A vertex's UV in texture units.
+    pub(crate) fn tex_uv(&self, k: usize) -> [f32; 2] {
+        self.uv[k].map(|c| f32::from(c) / J_UNIT)
+    }
+    /// Whether the face lies flat on the cell's edge its direction points
+    /// to (its light then comes from the neighbour there).
+    pub(crate) fn on_edge(&self) -> bool {
+        let d = usize::from(self.dir / 2);
+        let edge = if self.dir.is_multiple_of(2) { 4096 } else { 0 };
+        !self.turned() && self.pos.iter().all(|p| p[d] == edge)
+    }
+}
+
 include!("java_uv_tables.rs");
+
+/// v1.0 second gap round R6: the u32 words the terrain shader reads a
+/// [`JFace`] from (`chunk.wgsl`'s `model_faces`), 12 a face: per vertex
+/// x and y (i16 pair), z and u, v and (on the first vertex) the shade face.
+pub fn gpu_words() -> Vec<u32> {
+    let mut out = Vec::with_capacity(JAVA_FACES.len() * 12);
+    for f in &JAVA_FACES {
+        for k in 0..4 {
+            let [x, y, z] = f.pos[k].map(|c| u32::from(c as u16));
+            let [u, v] = f.uv[k].map(u32::from);
+            out.push(x | y << 16);
+            out.push(z | u << 16);
+            out.push(v | if k == 0 { u32::from(f.shade) << 16 } else { 0 });
+        }
+    }
+    out
+}
+
+/// v1.0 second gap round R6: a block drawn (in whole or in part) from
+/// Java's baked faces: the face indices of its row and how to find each
+/// slot's texture layer.
+#[derive(Clone, Copy)]
+pub(super) struct JModel {
+    pub(super) faces: &'static [u16],
+    pub(super) kind: JKind,
+}
+
+/// Which family a [`JModel`] is, for [`JModel::layer`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum JKind {
+    Glow,
+    LanternHandle,
+}
+
+/// v1.0 second gap round R6: the baked faces of `b` (canonical), if the
+/// game draws any of its model from them. `neighbour` gives the
+/// (canonical) block beside it each way.
+pub(super) fn java_model(b: Block, neighbour: impl Fn(Facing) -> Block) -> Option<JModel> {
+    use crate::world::redstone_blocks::{Component, component};
+    let _ = &neighbour;
+    match component(b) {
+        Some(Component::Repeater { facing, delay, on: true }) => {
+            let java = facing.clockwise().clockwise();
+            return Some(JModel {
+                faces: J_REPEATER_GLOWS[facing_index(java) * 4 + usize::from(delay - 1)],
+                kind: JKind::Glow,
+            });
+        }
+        Some(Component::Comparator { facing, subtract, on }) if on || subtract => {
+            let java = facing.clockwise().clockwise();
+            let faces = if on {
+                J_COMPARATOR_GLOWS[facing_index(java) * 2 + usize::from(subtract)]
+            } else {
+                J_COMPARATOR_SUBTRACT_GLOWS[facing_index(java)]
+            };
+            return Some(JModel { faces, kind: JKind::Glow });
+        }
+        _ => {}
+    }
+    if let Some(hanging) = lantern_hanging(b) {
+        return Some(JModel { faces: J_LANTERN_HANDLES[usize::from(hanging)], kind: JKind::LanternHandle });
+    }
+    None
+}
+
+impl JModel {
+    /// Whether the baked faces are the block's whole model (its boxes not
+    /// drawn), rather than the parts other tables leave out.
+    pub(super) fn replaces(&self) -> bool {
+        !matches!(self.kind, JKind::Glow | JKind::LanternHandle)
+    }
+    /// Whether the faces need the alpha test even when the block's are
+    /// drawn opaque.
+    pub(super) fn cutout(&self) -> bool {
+        matches!(self.kind, JKind::Glow | JKind::LanternHandle)
+    }
+    /// Whether the faces are lit flat whatever the model says (Java draws
+    /// the lit diode's and lantern's planes without ambient occlusion:
+    /// the diodes' models by `ambientocclusion: false`, the lantern by its
+    /// light).
+    pub(super) fn flat(&self) -> bool {
+        matches!(self.kind, JKind::Glow | JKind::LanternHandle)
+    }
+    /// The texture layer of slot `tex` on `b`, given the layer its face
+    /// would use (`layer`).
+    pub(super) fn layer(&self, b: Block, tex: u8, layer: u32) -> u32 {
+        match self.kind {
+            // The diode's glow planes: the lit torch's layer.
+            JKind::Glow => model_layer(b, tex, layer),
+            JKind::LanternHandle => layer,
+        }
+    }
+}
+
+/// v1.0 second gap round R6: a baked face by its index.
+pub(super) fn jface(id: u16) -> &'static JFace {
+    &JAVA_FACES[usize::from(id)]
+}
 
 /// v1.0 gap track 6f: whether `b` (canonical) is iron or copper bars, whose
 /// mesh is Java's `template_bars_*` layout ([`BARS`]) rather than boxes.
