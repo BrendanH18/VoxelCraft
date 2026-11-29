@@ -2729,13 +2729,21 @@ impl Game {
     /// v1.0 round 2 R1: a spear jab's stab on the players along its reach
     /// (`PiercingWeapon.attack` takes every entity it crosses), when the
     /// host allows PvP: hurt as a player attack and pushed.
-    pub(super) fn stab_players(&mut self, attacker: crate::entity::PlayerId, reach: &voxelcraft::session::combat::JabReach) {
+    pub(super) fn stab_players(
+        &mut self,
+        attacker: crate::entity::PlayerId,
+        reach: &voxelcraft::session::combat::JabReach,
+    ) {
         if self.lan.host.is_none() || !self.lan.pvp {
             return;
         }
         let host = std::iter::once((PlayerRef::Host, &self.session));
-        let agents =
-            self.agents.players.iter().filter(|(_, b)| b.active).map(|(n, b)| (PlayerRef::Agent(n.clone()), &b.agent.session));
+        let agents = self
+            .agents
+            .players
+            .iter()
+            .filter(|(_, b)| b.active)
+            .map(|(n, b)| (PlayerRef::Agent(n.clone()), &b.agent.session));
         let struck: Vec<PlayerRef> = host
             .chain(agents)
             .filter(|(_, s)| s.id != attacker && !s.vitals.is_dead() && s.mode != GameMode::Spectator)
