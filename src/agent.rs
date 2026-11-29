@@ -2516,11 +2516,15 @@ mod tests {
         ));
         assert!(matches!(Command::parse("xp add @s 30 levels"), Ok(Command::Xp(XpChange { levels: true, .. }))));
         assert!(Command::parse("effect give @a speed").is_err(), "other targets stay rejected");
+        // v1.0 R2: `/effect give` keeps an instantaneous effect
+        // (`addEffect`); it heals or hurts on the ticks it lasts, not at once.
         let mut vitals = Vitals::default();
         vitals.health = 10.0;
-        assert_eq!(EffectChange::Give(Effect::InstantDamage, 1, 0, true).apply(&mut vitals, "Player").unwrap().0, 6.0);
+        assert_eq!(EffectChange::Give(Effect::InstantDamage, 1, 0, true).apply(&mut vitals, "Player").unwrap().0, 0.0);
+        assert!(vitals.effects.has(Effect::InstantDamage));
         EffectChange::Give(Effect::InstantHealth, 1, 1, true).apply(&mut vitals, "Player").unwrap();
-        assert_eq!(vitals.health, 18.0);
+        assert_eq!(vitals.health, 10.0);
+        assert!(vitals.effects.has(Effect::InstantHealth));
         assert!(matches!(Command::parse("/give dirt 64").unwrap(), Command::Give(_, 64)));
         assert!(matches!(
             Command::parse("/enchant silk_touch").unwrap(),
