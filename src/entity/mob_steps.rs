@@ -679,6 +679,20 @@ pub fn ambient_interval(kind: MobKind, ridden: bool) -> i32 {
 }
 
 impl super::mob::Mob {
+    /// v1.0 second gap round R16: `random.nextInt(bound)` from the mob's
+    /// own stream (a splitmix64 seeded from its uid), for its sound rolls.
+    pub(crate) fn sound_roll(&mut self, bound: u32) -> u32 {
+        if self.sound_rng == 0 {
+            self.sound_rng = (u64::from(self.uid) << 1 | 1) ^ 0x5D0D_5EED_A3B1_9C47;
+        }
+        self.sound_rng = self.sound_rng.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.sound_rng;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^= z >> 31;
+        ((z >> 32) * u64::from(bound) >> 32) as u32
+    }
+
     /// Carrying a rider (`isVehicle`).
     pub(crate) fn ridden(&self) -> bool {
         self.mount.as_ref().is_some_and(|s| s.rider.is_some() || s.passenger.is_some())

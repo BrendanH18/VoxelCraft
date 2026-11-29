@@ -1486,6 +1486,10 @@ pub struct Mob {
     /// up a tick at a time from `-getAmbientSoundInterval()` after each call
     /// or hurt cry. Not saved (Java doesn't save it).
     ambient_time: i32,
+    /// The mob's own random stream for that roll (Java's mob `random`),
+    /// kept apart from the shared one so the roll each tick doesn't move
+    /// every other random choice. Not saved.
+    pub(crate) sound_rng: u64,
     /// A hurt or death cry waiting to be reported by the next update.
     cry: Option<MobSound>,
     /// Endermen: teleport away at the next update (an arrow, water, fire).
@@ -1757,6 +1761,7 @@ impl Mob {
             detour: 0.0,
             detour_side: 1.0,
             ambient_time: 0,
+            sound_rng: 0,
             cry: None,
             teleport_pending: false,
             stare: 0.0,
@@ -2630,7 +2635,7 @@ impl Mob {
         for _ in 0..ticks {
             let time = self.ambient_time;
             self.ambient_time = time.saturating_add(1);
-            if self.alive() && (rng.next_int(1000) as i32) < time {
+            if self.alive() && (self.sound_roll(1000) as i32) < time {
                 self.ambient_time = -super::mob_steps::ambient_interval(self.kind, self.ridden());
                 call = true;
             }

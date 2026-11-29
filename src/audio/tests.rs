@@ -286,7 +286,7 @@ fn split_screen_players_hear_nearby_sounds() {
     mixer.render(&mut out, 2);
     assert_eq!(mixer.active_voices(), 1);
     let (pl, pr) = pan_gains([0.0, 0.0, 2.0], 0.0);
-    let a = attenuation(2.0) * 0.5;
+    let a = linear_attenuation(2.0, 16.0) * 0.5;
     assert!((out[1000] - pl * a).abs() < 1e-4 && (out[1001] - pr * a).abs() < 1e-4);
     // Once that player is gone, a new sound there is out of earshot.
     tx.send(Command::Others { count: 0, ears }).unwrap();
