@@ -36,6 +36,8 @@ pub(in crate::world) use beard::{beard_reaches, beard_thin};
 #[path = "biome_features.rs"]
 mod biome_features;
 mod density;
+#[path = "java_plants.rs"]
+mod java_plants;
 #[path = "java_trees.rs"]
 mod java_trees;
 pub(in crate::world) use density::Carved;
@@ -1047,7 +1049,10 @@ impl Generator {
                 }
             }
             self.place_plants(&mut blocks, base, &columns);
-            if self.generation >= Generation::V2 {
+            if self.generation >= Generation::V7 {
+                // R7 (GEN-03): Java's surface plant patches.
+                self.place_plants_v7(&mut blocks, base);
+            } else if self.generation >= Generation::V2 {
                 self.place_biome_plants(&mut blocks, base, &columns);
             }
             if self.generation >= Generation::V3 {
@@ -1696,9 +1701,14 @@ impl Generator {
                 }
                 let roll = hash_f(wx, 0, wz, self.seed ^ 0x9A5);
                 let grassy = matches!(soil, Block::GRASS | Block::SNOWY_GRASS) || soil == ob::PODZOL;
+                // Generation 7 places Java's patches instead (`java_plants`);
+                // only the bamboo and the pale gardens' moss carpets below
+                // stay from here (R7).
+                let java = self.generation >= Generation::V7;
 
                 // Sugar cane on the banks of rivers, lakes and the sea.
-                if matches!(soil, Block::GRASS | Block::SAND | Block::RED_SAND | Block::DIRT)
+                if !java
+                    && matches!(soil, Block::GRASS | Block::SAND | Block::RED_SAND | Block::DIRT)
                     && hash_f(wx, 1, wz, self.seed ^ 0xCA5) < 0.12
                     && Self::water_beside(blocks, x, y as usize, z)
                 {
@@ -1738,6 +1748,8 @@ impl Generator {
                     y as usize + 2 < CHUNK_SIZE && b[index(x, y as usize + 2, z)] == Block::AIR
                 };
                 let plant: Option<(Block, Option<Block>)> = match (col.biome, grassy) {
+                    (PaleGarden, true) if java && roll < 0.3 => Some((ob::PALE_MOSS_CARPET, None)),
+                    _ if java => None,
                     (_, true) if pumpkins && roll > 0.97 && !col.biome.is_cold() => Some((Block::PUMPKIN, None)),
                     (Plains | SunflowerPlains | Meadow, true) if flowery && roll < 0.07 => Some((flower, None)),
                     (SunflowerPlains, true) if roll < 0.12 && tall_grass(blocks) => {

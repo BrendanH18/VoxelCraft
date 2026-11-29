@@ -257,6 +257,7 @@ struct Shape {
 
 impl Shape {
     /// `generateIcebergBlock`.
+    #[allow(clippy::too_many_arguments)]
     fn block(&self, w: &mut Scratch, random: &mut Rng, origin: IVec3, height: i32, off: IVec3, radius: i32, a: i32) {
         let signed = if self.is_ellipse {
             signed_distance_ellipse(

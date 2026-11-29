@@ -24,7 +24,7 @@ use crate::world::block::{Facing, Wood};
 use crate::world::chunk::index;
 use crate::world::noise::hash3;
 use crate::world::structure::Rng;
-use crate::world::trees::{self, *};
+use crate::world::trees::*;
 
 const JAVA_CELL: i32 = 16;
 const TREE_SALT: u64 = 0x7EE7_0007;
@@ -325,7 +325,7 @@ impl Generator {
                 }
                 // In Java's feature order.
                 for f in FEATURES.into_iter().filter(|f| present.contains(f)) {
-                    let salt = TREE_SALT ^ (f as u64) << 32;
+                    let salt = TREE_SALT ^ ((f as u64) << 32);
                     let mut rng = Rng(hash3(cx, cz, f as i32, self.seed ^ salt));
                     for _ in 0..count(f, &mut rng) {
                         let x = cx * JAVA_CELL + rng.below(JAVA_CELL as u32) as i32;
@@ -665,7 +665,8 @@ impl Generator {
         for _ in 0..10 {
             let p = IVec3::new(at.x + trapezoid(rng, 7), top + trapezoid(rng, 3), at.y + trapezoid(rng, 7));
             // `biased_to_bottom` 1..=3 and the flower's weighted list.
-            let tall = 1 + rng.below(rng.below(3) + 1) as i32;
+            let bias = rng.below(3) + 1;
+            let tall = 1 + rng.below(bias) as i32;
             let flower = rng.below(4) == 0;
             let col = self.terrain_column(p.x, p.z);
             if p.y != col.height + 1 || col.height < SEA_LEVEL - 1 || !self.terrain_vegetation(p.x, p.z) {

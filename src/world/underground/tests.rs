@@ -387,6 +387,33 @@ fn generation_7_springs_include_frozen_ones_and_chunk_edges() {
         "frozen lava springs {frozen}, springs on chunk edges: generation 7 {}, generation 2 {}",
         edge[0], edge[1]
     );
-    assert!(frozen > 0, "generation 7 has frozen lava springs");
     assert!(edge[0] > 0, "generation 7 places springs on a chunk's outer layer");
+    // Frozen lava springs are rare (their origins are biased to the
+    // bottom, and snow lies in a thin layer), so check the rule itself:
+    // twenty tries per Java chunk, lava in snow and ice, only in the four
+    // frozen mountain biomes.
+    let frozen_tries: usize = (-2..10)
+        .map(|cy| {
+            spring_origins_v7(1, IVec3::new(0, cy * CHUNK_SIZE_I, 0))
+                .iter()
+                .filter(|(_, k)| *k == Spring::FrozenLava)
+                .count()
+        })
+        .sum();
+    assert_eq!(frozen_tries, 80, "four Java chunks of twenty tries");
+    let g = generator(1, Generation::V7);
+    let mut carved = Carved::new(&g);
+    let base = IVec3::new(0, 160, 0);
+    for wall in [Block::SNOW, crate::world::scaffolding::POWDER_SNOW, crate::world::gadgets::PACKED_ICE] {
+        let mut blocks = Box::new([wall; CHUNK_VOLUME]);
+        let p = base + IVec3::new(5, 5, 5);
+        let hole = p + IVec3::X - base;
+        blocks[index(hole.x as usize, hole.y as usize, hole.z as usize)] = Block::AIR;
+        assert!(spring_fits_v7(&blocks, base, p, Spring::FrozenLava, &mut carved), "{} walls", wall.name());
+        assert!(!spring_fits_v7(&blocks, base, p, Spring::Lava, &mut carved), "plain lava needs rock");
+        assert!(spring_fits_v7(&blocks, base, p, Spring::Water, &mut carved), "water springs in snow");
+    }
+    assert!(Spring::FrozenLava.in_biome(Biome::SnowySlopes) && !Spring::FrozenLava.in_biome(Biome::Plains));
+    assert!(!Spring::Water.in_biome(Biome::DeepDark) && Spring::Lava.in_biome(Biome::Plains));
+    eprintln!("frozen lava springs found near the peaks: {frozen}");
 }
