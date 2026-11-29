@@ -1279,6 +1279,14 @@ impl Agent {
                 Err(_) => {}
             }
         }
+        // v1.0 R2: `ServerPlayerGameMode.tick` runs every tick, held attack
+        // or not, after the tick's mining action (controller seats and LAN
+        // peers act through their hands before this tick).
+        if let Some(crate::session::mining::Outcome::Broken { cell, block, .. }) =
+            self.session.tick_server_destroy(self.selected, world, entities, rules)
+        {
+            self.emit(Event::Broke(cell, block));
+        }
         self.draw(world, entities);
         self.session.tick_blocking_unless_ticked(self.selected, self.eating && self.remaining > 0);
         self.session.tick_tooting(self.selected, self.eating && self.remaining > 0);

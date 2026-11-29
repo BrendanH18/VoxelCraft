@@ -295,6 +295,22 @@ impl Actor<'_> {
         }
     }
 
+    /// v1.0 R2: the server's delayed destroy (`ServerPlayerGameMode.tick`),
+    /// once a tick whether or not attack is held; a destroy it completes
+    /// sounds and wears the tool like any other.
+    pub fn server_destroy(&mut self) {
+        use voxelcraft::session::mining::Outcome;
+        let slot = self.body.actions.selected;
+        if let Some(Outcome::Broken { cell, block, tool_broken, .. }) =
+            self.session.tick_server_destroy(slot, self.world, self.entities, self.gamerules)
+        {
+            self.audio.block_break(block, cell);
+            if let Some(item) = tool_broken {
+                self.tool_broke(item);
+            }
+        }
+    }
+
     fn mine(&mut self, dt: f64) {
         use voxelcraft::session::mining::Outcome;
         let slot = self.body.actions.selected;

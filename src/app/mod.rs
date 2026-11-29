@@ -2344,6 +2344,12 @@ impl Game {
         self.with_hands(|hands| hands.act(acting, dt, aiming));
     }
 
+    /// v1.0 R2: the host's `ServerPlayerGameMode.tick`, every tick after
+    /// its hands act (agents run theirs in their own tick).
+    fn tick_server_destroy(&mut self) {
+        self.with_hands(|hands| hands.server_destroy());
+    }
+
     /// Runs `f` on the acting player's hands and resolves what it requests.
     fn with_hands<R>(&mut self, f: impl FnOnce(&mut hands::Actor) -> R) -> R {
         let sneaking = self.sneak_building();

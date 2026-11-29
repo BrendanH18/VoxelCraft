@@ -454,6 +454,7 @@ impl PlayerSession {
     pub fn respawn(&mut self, at: DVec3, yaw: f32, keep_inventory: bool) {
         self.cancel_consumption();
         self.cancel_mining();
+        self.reset_server_mining();
         // A stalactite that hit the body before respawning stays with it.
         self.stalactite = 0.0;
         self.respawns = self.respawns.wrapping_add(1);

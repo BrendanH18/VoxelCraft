@@ -225,6 +225,7 @@ impl Game {
         self.elytra_wind();
         let acting = !self.menu.is_open() && !self.console.open && self.mouse_grabbed && !self.inventory_open;
         self.act(acting, dt);
+        self.tick_server_destroy();
         self.drive_lan(dt);
         self.drive_pads(dt);
         self.tick_agents();
