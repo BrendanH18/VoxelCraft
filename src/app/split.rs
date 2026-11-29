@@ -369,6 +369,16 @@ impl Game {
                 bot.seen_swings = a.swings;
                 bot.hand.swing();
             }
+            // v1.0 second gap round R5: the off-hand's stack and draw.
+            let off_drawing = a.session.drawing_slot() == Some(voxelcraft::inventory::OFFHAND);
+            let drawn = if off_drawing { a.inventory.offhand } else { a.inventory.get(a.selected) };
+            bot.hand.set_off(
+                a.inventory.offhand,
+                off_drawing,
+                voxelcraft::session::ranged::crossbow_charge_ticks(
+                    drawn.map_or(Default::default(), |s| s.active_enchants()),
+                ),
+            );
             bot.hand.update(
                 dt,
                 a.inventory.get(a.selected).map(|s| s.item),

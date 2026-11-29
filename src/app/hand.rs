@@ -22,6 +22,18 @@ pub(super) struct HandAnim {
     shown: Option<Item>,
     /// Ticks the bow or crossbow has been drawn (third-person arm pose).
     draw: Option<u32>,
+    /// v1.0 second gap round R5: the off-hand's side
+    /// (`FirstPersonHandsAndItems.offHandHeight`, `offHandItem`): the stack
+    /// it holds now, the stack drawn (it only changes while lowered), its
+    /// height now and a tick ago, and its own swing.
+    off_held: Option<voxelcraft::inventory::Stack>,
+    off_shown: Option<voxelcraft::inventory::Stack>,
+    off_height: f32,
+    off_previous_height: f32,
+    off_swing: Option<f32>,
+    /// Whether the draw is the off-hand's, and a crossbow's charge time.
+    off_drawing: bool,
+    charge_ticks: f32,
 }
 
 impl HandAnim {
@@ -51,15 +63,38 @@ impl HandAnim {
         }
     }
 
+    /// v1.0 second gap round R5: the off-hand's own swing
+    /// (`swing(InteractionHand.OFF_HAND)`), when its use took the click.
+    /// A main-hand swing begun for the same click is taken back.
+    pub(super) fn swing_off(&mut self) {
+        if self.swing == Some(0.0) {
+            self.swing = None;
+        }
+        if self.off_swing.is_none_or(|t| t >= SWING_TIME * 0.5) {
+            self.off_swing = Some(0.0);
+        }
+    }
+
+    /// v1.0 second gap round R5: what the off-hand holds this frame,
+    /// whether the bow or crossbow being drawn is the off-hand's, and the
+    /// drawn crossbow's charge time in ticks (`CrossbowItem.getChargeDuration`).
+    pub(super) fn set_off(&mut self, held: Option<voxelcraft::inventory::Stack>, drawing: bool, charge_ticks: u32) {
+        self.off_held = held;
+        self.off_drawing = drawing;
+        self.charge_ticks = charge_ticks.max(1) as f32;
+    }
+
     /// Advances equip/swing animation. Walking bob is shared with the camera.
     /// `swap_scale` is the session's `getItemSwapScale`: the hand dips on an
     /// item switch and after every attack or miss, rising as the charge returns.
     pub(super) fn update(&mut self, dt: f32, held: Option<Item>, swap_scale: f32, draw: Option<u32>) {
         self.draw = draw;
-        if let Some(t) = &mut self.swing {
-            *t += dt;
-            if *t >= SWING_TIME {
-                self.swing = None;
+        for swing in [&mut self.swing, &mut self.off_swing] {
+            if let Some(t) = swing {
+                *t += dt;
+                if *t >= SWING_TIME {
+                    *swing = None;
+                }
             }
         }
         // Java `FirstPersonHandsAndItems.tick`: ease toward the cubed charge,
@@ -73,7 +108,35 @@ impl HandAnim {
             if self.height < 0.1 {
                 self.shown = held;
             }
+            // v1.0 second gap round R5: the off-hand eases toward 1, or down
+            // while the item shown differs, with no attack charge.
+            self.off_previous_height = self.off_height;
+            let same = self.off_held.map(|s| s.item) == self.off_shown.map(|s| s.item);
+            self.off_height += (if same { 1.0 } else { 0.0 } - self.off_height).clamp(-0.4, 0.4);
+            if self.off_height < 0.1 || same {
+                self.off_shown = self.off_held;
+            }
         }
+    }
+
+    /// The off-hand's 0 raised .. 1 lowered, interpolated within the tick.
+    fn off_equip(&self) -> f32 {
+        let t = (self.tick_time / TICK).min(1.0);
+        1.0 - (self.off_previous_height + (self.off_height - self.off_previous_height) * t)
+    }
+
+    /// Ticks the drawn bow or crossbow has been held, within the tick
+    /// (`useDuration - (remaining - partialTicks + 1)`).
+    fn held_ticks(&self) -> Option<f32> {
+        self.draw.map(|ticks| (ticks as f32 + self.tick_time / TICK - 1.0).max(0.0))
+    }
+
+    /// v1.0 second gap round R5: the off-hand's animation for
+    /// [`crate::render::hand::Hand::off`]: the stack it shows, its swing,
+    /// its height and a bow or crossbow it draws.
+    pub(super) fn off_view(&self) -> (Option<voxelcraft::inventory::Stack>, f32, f32, Option<f32>) {
+        let drawn = self.held_ticks().filter(|_| self.off_drawing);
+        (self.off_shown, self.off_swing.map_or(0.0, |t| t / SWING_TIME), self.off_equip(), drawn)
     }
 
     /// 0 raised .. 1 lowered, interpolated within the tick.
@@ -157,7 +220,14 @@ impl HandAnim {
                 .draw
                 .filter(|_| self.shown == Some(voxelcraft::weapons::TRIDENT))
                 .map(|ticks| (ticks as f32 + self.tick_time / TICK - 1.0).max(0.0)),
-            off: None,
+            // v1.0 second gap round R5: a main-hand bow or crossbow drawn.
+            draw_ticks: self.held_ticks().filter(|_| !self.off_drawing),
+            charge_ticks: self.charge_ticks,
+            // The off-hand's animation; `Game::map_hand` dresses it.
+            off: Some(Box::new({
+                let (stack, swing, equip, draw_ticks) = self.off_view();
+                Hand { stack, swing, equip, draw_ticks, ..Default::default() }
+            })),
         }
     }
 }
@@ -210,5 +280,41 @@ mod tests {
         assert!((h.height - 0.125).abs() < 1e-6);
         run(&mut h, 1, sword, 1.0);
         assert!((h.height - 0.525).abs() < 1e-6);
+    }
+
+    /// v1.0 second gap round R5: the off-hand lowers and raises on its own
+    /// when its item changes (`offHandHeight`, no attack charge), swings
+    /// on its own, and a bow it draws is the off-hand's.
+    #[test]
+    fn the_off_hand_has_its_own_height_swing_and_draw() {
+        use voxelcraft::inventory::Stack;
+        let mut h = HandAnim::default();
+        let torch = Stack::new(Item::STICK, 1);
+        h.set_off(Some(torch), false, 25);
+        run(&mut h, 5, None, 0.0);
+        let (shown, _, equip, _) = h.off_view();
+        assert_eq!(shown, Some(torch), "from nothing the item shows at once");
+        assert_eq!(equip, 0.0, "the main hand's attack charge doesn't lower it");
+        let bow = Stack::new(Item::BOW, 1);
+        h.set_off(Some(bow), false, 25);
+        run(&mut h, 2, None, 1.0);
+        assert_eq!(h.off_view().0, Some(torch), "still lowering the old item");
+        assert!((h.off_view().2 - 0.4).abs() < 1e-6, "0.4 a tick down");
+        run(&mut h, 1, None, 1.0);
+        assert_eq!(h.off_view().0, Some(bow));
+        run(&mut h, 4, None, 1.0);
+        assert_eq!(h.off_view().2, 0.0);
+        // A swing of its own takes back the main hand's fresh swing.
+        h.swing();
+        h.swing_off();
+        assert_eq!(h.view(0.0, 1.0, 0.0).swing, 0.0);
+        h.update(0.15, None, 1.0, Some(5));
+        assert!((h.off_view().1 - 0.5).abs() < 1e-5);
+        // Drawing from the off-hand: its view carries the draw, not the main's.
+        h.set_off(Some(bow), true, 25);
+        h.update(TICK, None, 1.0, Some(6));
+        assert!(h.off_view().3.is_some());
+        assert!(h.view(0.0, 1.0, 0.0).draw_ticks.is_none());
+        assert!(h.view(0.0, 1.0, 0.0).off.unwrap().draw_ticks.is_some());
     }
 }

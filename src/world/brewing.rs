@@ -213,7 +213,7 @@ impl BrewingStand {
             }
         }
         self.ingredient = if ingredient.count == 1 {
-            ingredient.item.remainder().map(|i| Stack::new(i, 1))
+            ingredient.item.crafting_remainder().map(|i| Stack::new(i, 1))
         } else {
             take_one(self.ingredient)
         };
@@ -299,7 +299,7 @@ impl World {
                 self.brews_done.push(p);
                 // `doBrew`: an ingredient's remainder (dragon's breath leaves
                 // a glass bottle) is dropped while some ingredient is left.
-                if let Some(rest) = stand.ingredient.and_then(|s| s.item.remainder()) {
+                if let Some(rest) = stand.ingredient.and_then(|s| s.item.crafting_remainder()) {
                     self.drops.push((p, Stack::new(rest, 1)));
                 }
             }

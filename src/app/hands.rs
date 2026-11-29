@@ -266,8 +266,10 @@ impl Actor<'_> {
             && !self.held().is_some_and(once_per_click)
             && !self.body.used_once
         {
-            self.use_held();
+            // v1.0 second gap round R5: an off-hand use swings that hand
+            // instead ([`HandAnim::swing_off`]).
             self.hand.swing();
+            self.use_held();
             self.body.action_cooldown = ACTION_REPEAT;
         }
         if !self.body.left_held {
@@ -450,6 +452,10 @@ impl Actor<'_> {
             self.body.used_once = true;
         }
         self.body.main_used |= !done.off_hand;
+        // v1.0 second gap round R5: `swing(InteractionHand.OFF_HAND)`.
+        if done.off_hand {
+            self.hand.swing_off();
+        }
         if let Some(item) = done.tool_broken {
             self.tool_broke(item);
         }
