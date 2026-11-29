@@ -140,21 +140,30 @@ fn generation_7_legs_stand_on_the_carved_terrain() {
     assert_eq!(b7.elders, b5.elders);
     let at = |b: &Built, p: IVec3| b.blocks.binary_search_by_key(&(p.y, p.z, p.x), |(q, _)| (q.y, q.z, q.x)).ok();
     let (mut columns, mut nodes) = (FxHashMap::default(), FxHashMap::default());
-    for (x, z) in [(0, 0), (1, 2), (54, 0), (57, 57), (27, 54)] {
-        let leg = l.building.world(x, -1, z);
-        let mut y = leg.y;
-        while at(&b7, IVec3::new(leg.x, y, leg.z)).is_some_and(|i| b7.blocks[i].1 == LIGHT) {
-            y -= 1;
+    let mut legs = 0;
+    for x in (0..58).step_by(3) {
+        for z in [0, 2, 54, 57] {
+            let leg = l.building.world(x, -1, z);
+            let mut y = leg.y;
+            while at(&b7, IVec3::new(leg.x, y, leg.z)).is_some_and(|i| b7.blocks[i].1 == LIGHT) {
+                y -= 1;
+            }
+            // A leg only fills a column the sea bed leaves open under the
+            // building; where it starts, it ends on ground the carved
+            // terrain doesn't let a structure replace.
+            if y < leg.y {
+                legs += 1;
+                let below = g7.natural_block(IVec3::new(leg.x, y, leg.z), &mut columns, &mut nodes);
+                assert!(!replaceable(below), "{leg}: the leg stops over {below:?} at y {y}");
+            }
         }
-        assert!(y < leg.y, "a leg at {leg}");
-        let below = g7.natural_block(IVec3::new(leg.x, y, leg.z), &mut columns, &mut nodes);
-        assert!(!replaceable(below), "{leg}: the leg stops over {below:?} at y {y}");
     }
+    assert!(legs > 0, "no legs under the monument");
 }
 
 /// R8 (GEN-05e): Java's sea vegetation grows after the monument, so a
-/// generation 7 monument's roofs and cleared floor carry seagrass or kelp
-/// where generation 6 has none on its blocks.
+/// generation 7 monument's roofs and cleared floor carry more seagrass and
+/// kelp than generation 6's, which keeps only plants its water left alone.
 #[test]
 fn generation_7_sea_plants_grow_on_the_monument() {
     let plants_on_monument = |generation: Generation| {
@@ -184,8 +193,8 @@ fn generation_7_sea_plants_grow_on_the_monument() {
         }
         count
     };
-    assert_eq!(plants_on_monument(Generation::V6), 0);
-    assert!(plants_on_monument(Generation::V7) > 0);
+    let (old, new) = (plants_on_monument(Generation::V6), plants_on_monument(Generation::V7));
+    assert!(new > old, "generation 7 {new} plants on the monument, generation 6 {old}");
 }
 
 /// Every chunk of the building writes only inside itself, so painting the

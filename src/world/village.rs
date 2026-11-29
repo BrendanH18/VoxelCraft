@@ -363,8 +363,7 @@ struct V7Palette(Style);
 
 /// Each Java village template's bed colours.
 fn java_beds() -> &'static FxHashMap<&'static str, Vec<crate::color::DyeColor>> {
-    static BEDS: std::sync::OnceLock<FxHashMap<&'static str, Vec<crate::color::DyeColor>>> =
-        std::sync::OnceLock::new();
+    static BEDS: std::sync::OnceLock<FxHashMap<&'static str, Vec<crate::color::DyeColor>>> = std::sync::OnceLock::new();
     BEDS.get_or_init(|| {
         include_str!("village/java_beds.txt")
             .lines()

@@ -329,7 +329,8 @@ impl super::World {
         let Ok(v) = serde_json::from_str::<Value>(text) else { return };
         let int = |a: &[Value], i: usize| a[i].as_i64().and_then(|n| i32::try_from(n).ok());
         for e in v["conduits"].as_array().into_iter().flatten() {
-            let Some(p) = e.as_array().filter(|a| a.len() == 3).and_then(|a| Some([int(a, 0)?, int(a, 1)?, int(a, 2)?]))
+            let Some(p) =
+                e.as_array().filter(|a| a.len() == 3).and_then(|a| Some([int(a, 0)?, int(a, 1)?, int(a, 2)?]))
             else {
                 continue;
             };

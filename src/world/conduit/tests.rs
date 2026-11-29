@@ -126,15 +126,15 @@ fn conduits_save_and_reload() {
 #[test]
 fn a_conduits_target_survives_a_reload() {
     let mut w = world();
-    let (p, q) = (IVec3::new(8, 100, 8), IVec3::new(40, 100, 8));
+    let p = IVec3::new(8, 100, 8);
     pool(&mut w, p, 42);
-    pool(&mut w, q, 42);
+    let untargeted = w.conduits_to_string();
+    assert!(!untargeted.contains("targets"), "{untargeted}");
     w.set_conduit_target(p, Some(77));
     let saved = w.conduits_to_string();
     let mut v = world();
     v.load_conduits(&saved);
     assert_eq!(v.conduit(p).unwrap().target, Some(77));
-    assert_eq!(v.conduit(q).unwrap().target, None);
     let old = r#"{"version":1,"conduits":[[8,100,8]]}"#;
     let mut u = world();
     u.load_conduits(old);

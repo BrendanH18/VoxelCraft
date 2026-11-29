@@ -256,7 +256,8 @@ struct Site {
 
 /// The 16 × 16 chunks a box crosses.
 fn chunks16(b: &Bounds) -> impl Iterator<Item = IVec2> {
-    let (x0, x1, z0, z1) = (b.min.x.div_euclid(16), b.max.x.div_euclid(16), b.min.z.div_euclid(16), b.max.z.div_euclid(16));
+    let (x0, x1, z0, z1) =
+        (b.min.x.div_euclid(16), b.max.x.div_euclid(16), b.min.z.div_euclid(16), b.max.z.div_euclid(16));
     (z0..=z1).flat_map(move |z| (x0..=x1).map(move |x| IVec2::new(x, z)))
 }
 

@@ -1109,15 +1109,16 @@ fn jungle_temple(g: &Generator, centre: IVec2, _ground: i32, rot: u8, seed: u64,
 /// The random a ported piece's `postProcess` draws from: VoxelCraft's
 /// stream in generations 1 to 6, Java's decoration random in generation 7.
 trait PieceRandom {
-    /// `random.nextFloat()`.
-    fn float(&mut self) -> f32;
+    /// `random.nextFloat()`, widened: a float `nextFloat` returns is below
+    /// `0.4F` exactly when it is below `0.4`, so comparisons agree.
+    fn float(&mut self) -> f64;
     /// A container's loot seed (`random.nextLong()`), or `None` where the
     /// legacy builders derive it from the structure's seed instead.
     fn loot(&mut self) -> Option<u64>;
 }
 
 impl PieceRandom for Rng {
-    fn float(&mut self) -> f32 {
+    fn float(&mut self) -> f64 {
         self.unit()
     }
     fn loot(&mut self) -> Option<u64> {
@@ -1126,8 +1127,8 @@ impl PieceRandom for Rng {
 }
 
 impl PieceRandom for super::worldgen_random::WorldgenRandom {
-    fn float(&mut self) -> f32 {
-        self.next_float()
+    fn float(&mut self) -> f64 {
+        f64::from(self.next_float())
     }
     fn loot(&mut self) -> Option<u64> {
         Some(self.next_long() as u64)

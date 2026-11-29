@@ -1741,10 +1741,7 @@ end
             assert_eq!(names, ["start", "high_child", "low_child", "high_grand", "low_grand"], "seed {seed}");
         }
         // Without the priorities either child could come first.
-        let plain = Library::parse(
-            &lib_text_without_priorities(),
-        )
-        .unwrap();
+        let plain = Library::parse(&lib_text_without_priorities()).unwrap();
         let firsts: std::collections::HashSet<String> = (0..32)
             .map(|seed| assemble(&plain, &settings, IVec2::ZERO, &flat, seed))
             .map(|pieces| plain.templates[pieces[1].template as usize].name.clone())

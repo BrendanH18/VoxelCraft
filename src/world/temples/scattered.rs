@@ -46,13 +46,13 @@ use crate::world::terrain::Generation;
 use crate::world::worldgen_random::{SURFACE_STRUCTURES, WorldgenRandom};
 
 /// Structure indices among `surface_structures` (the registry's order,
-/// structure ids sorted), which seed their decoration random.
+/// structure ids sorted), which seed their decoration random. (The swamp
+/// hut, 38, draws nothing.)
 pub(in crate::world) const DESERT_PYRAMID_INDEX: i32 = 19;
 pub(in crate::world) const IGLOO_INDEX: i32 = 21;
 pub(in crate::world) const JUNGLE_PYRAMID_INDEX: i32 = 22;
 pub(in crate::world) const OCEAN_RUIN_COLD_INDEX: i32 = 25;
 pub(in crate::world) const OCEAN_RUIN_WARM_INDEX: i32 = 26;
-pub(in crate::world) const SWAMP_HUT_INDEX: i32 = 38;
 
 /// Whether generation 7's ports build `kind` here.
 pub(super) fn handles(g: &Generator, kind: Kind) -> bool {
@@ -197,10 +197,11 @@ impl Builder {
         }
     }
 
-    /// Stairs of `base` with Java's local `FACING` `f` (the engine's facing
-    /// is the opposite side), turned with the piece.
-    fn java_stairs(&self, base: Block, f: Facing) -> Block {
-        Block::stairs_of(base).expect("stairs").with_facing(self.turn(f).opposite())
+    /// The stairs named `name` with Java's local `FACING` `f` (the engine's
+    /// facing is the opposite side), turned with the piece.
+    fn java_stairs(&self, name: &str, f: Facing) -> Block {
+        let stairs = Block::from_name(name).unwrap_or_else(|| panic!("no block {name}"));
+        stairs.with_facing(self.turn(f).opposite())
     }
 }
 
@@ -221,11 +222,11 @@ fn desert_pyramid(g: &Generator, start: IVec2, orient: Facing) -> Built {
     }
     let sink = decoration(g, start, DESERT_PYRAMID_INDEX).next_int(3);
     let mut b = Builder::scattered(IVec3::new(corner.x, lowest - sink, corner.y), orient, W, D);
-    let (sand, sandstone, cut, chiseled) = (Block::SAND, Block::SANDSTONE, sb::CUT_SANDSTONE, sb::CHISELED_SANDSTONE);
+    let (sandstone, cut, chiseled) = (Block::SANDSTONE, sb::CUT_SANDSTONE, sb::CHISELED_SANDSTONE);
     let air = Block::AIR;
     let orange = Block::stained_terracotta(DyeColor::Orange);
     let blue = Block::stained_terracotta(DyeColor::Blue);
-    let stairs = |b: &Builder, f: Facing| b.java_stairs(Block::SANDSTONE, f);
+    let stairs = |b: &Builder, f: Facing| b.java_stairs("sandstone stairs", f);
 
     b.java_box([0, -4, 0, W - 1, 0, D - 1], sandstone, sandstone, false);
     for pos in 1..=9 {
@@ -282,7 +283,7 @@ fn desert_pyramid(g: &Generator, start: IVec2, orient: Facing) -> Built {
     b.java_box([W - 3, 1, 3, W - 2, 2, 3], sandstone, sandstone, false);
     b.set(1, 1, 2, sandstone);
     b.set(W - 2, 1, 2, sandstone);
-    let slab = Block::slab_of(Block::SANDSTONE).expect("sandstone slab");
+    let slab = Block::from_name("sandstone slab").expect("sandstone slab");
     b.set(1, 2, 2, slab);
     b.set(W - 2, 2, 2, slab);
     let s = stairs(&b, West);
@@ -383,7 +384,7 @@ fn desert_cellar(g: &Generator, b: &mut Builder) {
     // Each block's chunk's region random: its stair variant (`nextBoolean`)
     // and then the collapsed roof's 25 floats.
     let region = |b: &Builder, lx: i32, ly: i32, lz: i32| region_random(g.seed, chunk16(b.world(lx, ly, lz)));
-    let west = b.java_stairs(Block::SANDSTONE, Facing::West);
+    let west = b.java_stairs("sandstone stairs", Facing::West);
     for (sx, sy) in [(13, -1), (14, -2), (15, -3)] {
         b.set(sx, sy, 17, west);
     }
@@ -493,7 +494,7 @@ fn swamp_hut(g: &Generator, start: IVec2, orient: Facing) -> Built {
     b.set(4, 2, 6, crate::world::utilities::CAULDRON);
     b.set(1, 2, 1, Block::OAK_FENCE);
     b.set(5, 2, 1, Block::OAK_FENCE);
-    let spruce = |b: &Builder, f: Facing| b.java_stairs(Block::SPRUCE_PLANKS, f);
+    let spruce = |b: &Builder, f: Facing| b.java_stairs("spruce stairs", f);
     let (n, e, w, s) = (spruce(&b, North), spruce(&b, East), spruce(&b, West), spruce(&b, South));
     b.java_box([0, 4, 1, 6, 4, 1], n, n, false);
     b.java_box([0, 4, 2, 0, 4, 7], e, e, false);
@@ -550,7 +551,7 @@ mod tests {
     /// origin, with their start chunks.
     fn starts(g: &Generator, kind: Kind, wanted: usize) -> Vec<(IVec2, Arc<Built>)> {
         let mut out = Vec::new();
-        'search: for r in 0..12 {
+        'search: for r in 0i32..12 {
             for rz in -r..=r {
                 for rx in -r..=r {
                     if rx.abs().max(rz.abs()) != r {
@@ -693,9 +694,9 @@ mod tests {
     fn jungle_temples_draw_their_moss_and_loot_from_the_decoration_random() {
         struct Count(WorldgenRandom, Vec<u64>, usize);
         impl PieceRandom for Count {
-            fn float(&mut self) -> f32 {
+            fn float(&mut self) -> f64 {
                 self.2 += 1;
-                self.0.next_float()
+                f64::from(self.0.next_float())
             }
             fn loot(&mut self) -> Option<u64> {
                 let s = self.0.next_long() as u64;
@@ -709,11 +710,18 @@ mod tests {
         let corner = start * 16;
         let y = average_ground(&g, corner, orient, 12, 15);
         let mut count = Count(decoration(&g, start, JUNGLE_PYRAMID_INDEX), Vec::new(), 0);
-        let replay =
-            jungle_temple_piece(Builder::scattered(IVec3::new(corner.x, y, corner.y), orient, 12, 15), 0, &mut count, sb::CHISELED_STONE_BRICKS);
+        let replay = jungle_temple_piece(
+            Builder::scattered(IVec3::new(corner.x, y, corner.y), orient, 12, 15),
+            0,
+            &mut count,
+            sb::CHISELED_STONE_BRICKS,
+        );
         assert_eq!(replay.blocks, b.blocks);
-        let seeds: Vec<u64> =
-            b.features.iter().filter_map(|(_, f)| if let Feature::TempleChest(s, _) = f { Some(*s) } else { None }).collect();
+        let seeds: Vec<u64> = b
+            .features
+            .iter()
+            .filter_map(|(_, f)| if let Feature::TempleChest(s, _) = f { Some(*s) } else { None })
+            .collect();
         assert_eq!(seeds, count.1, "the two dispensers, then the main and hidden chests");
         // Every cell of every moss box draws once: the solid base (12 × 5 ×
         // 15) alone is 900 of them.
@@ -729,16 +737,39 @@ mod tests {
         assert!(!found.is_empty(), "no generation 7 igloo near the origin");
         for (start, b) in found {
             let mut r = java_pieces::large_feature_random(g.seed, start);
-            let _ = r.next_bounded(4);
+            let rot = r.next_bounded(4) as u8;
             let basement = java_pieces::next_double(&mut r) < 0.5;
             let chest = b.features.iter().find(|(_, f)| matches!(f, Feature::TempleChest(_, LootTable::Igloo)));
             assert_eq!(chest.is_some(), basement, "igloo at {start}");
-            assert_eq!((b.bounds.min.x, b.bounds.min.z), (start.x * 16, start.y * 16));
+            // The igloo turns in place in its start chunk's corner 9 × 9.
+            let probe = Builder::new(IVec3::new(start.x * 16, 0, start.y * 16), IVec2::new(9, 9), rot);
+            let table = b.blocks.iter().find(|(_, block)| *block == Block::CRAFTING_TABLE).unwrap().0;
+            let want = probe.world(2, 0, 5);
+            assert_eq!((table.x, table.z), (want.x, want.z), "igloo at {start} turned {rot}");
             if let Some((p, _)) = chest {
                 let depth = r.next_bounded(8) + 4;
-                let floor = b.blocks.iter().filter(|(_, block)| *block == Block::CRAFTING_TABLE).next().unwrap().0.y;
-                assert_eq!(floor - p.y, depth * 3, "laboratory {depth} pieces down");
+                assert_eq!(table.y - p.y, depth * 3, "laboratory {depth} pieces down");
             }
+        }
+    }
+
+    /// Where the record's captures look: the nearest generation 7 pyramid,
+    /// temple, hut, igloo and monument to the origin for seed 12345, with
+    /// their boxes (`cargo test ... -- --ignored capture_spots --nocapture`).
+    #[test]
+    #[ignore = "prints capture positions"]
+    fn capture_spots() {
+        let g = generator(12345);
+        for kind in [Kind::DesertPyramid, Kind::JungleTemple, Kind::SwampHut, Kind::Igloo, Kind::Monument] {
+            if let Some(at) = g.temples.nearest(&g, kind, IVec2::ZERO, 6400) {
+                let q = IVec2::new(at.x, at.z);
+                let b = g.temples.around(&g, q - IVec2::splat(32), q + IVec2::splat(32));
+                let b = b.iter().find(|b| b.kind == kind).map(|b| b.bounds);
+                println!("spot {kind:?} {at} {b:?}");
+            }
+        }
+        if let Some(v) = g.villages.nearest(&g, IVec3::ZERO) {
+            println!("spot village {v}");
         }
     }
 
