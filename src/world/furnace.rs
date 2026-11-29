@@ -956,9 +956,16 @@ mod tests {
         run(&mut f2, 200);
         let mut rolls = [0.69, 0.71].into_iter();
         assert_eq!(f2.take_xp_awards(|| rolls.next().unwrap()), [1, 0]);
-        let mut whole = Furnace { recipes_used: vec![RecipeUse { recipe: Item(1), xp: 1.0, count: 2 }], ..Furnace::default() };
+        let mut whole =
+            Furnace { recipes_used: vec![RecipeUse { recipe: Item(1), xp: 1.0, count: 2 }], ..Furnace::default() };
         let mut drawn = 0;
-        assert_eq!(whole.take_xp_awards(|| { drawn += 1; 0.0 }), [2]);
+        assert_eq!(
+            whole.take_xp_awards(|| {
+                drawn += 1;
+                0.0
+            }),
+            [2]
+        );
         assert_eq!(drawn, 0, "`createExperience` draws only for a fraction");
     }
 

@@ -910,9 +910,17 @@ impl World {
                 // `setValue(POWERED, ..)` keeps the stored `LOCKED`.
                 let locked = r::is_locked(b);
                 if on && !input {
-                    self.set_block_flags(p, r::with_lock(r::repeater(facing, delay, false), locked), flags::UPDATE_CLIENTS);
+                    self.set_block_flags(
+                        p,
+                        r::with_lock(r::repeater(facing, delay, false), locked),
+                        flags::UPDATE_CLIENTS,
+                    );
                 } else if !on {
-                    self.set_block_flags(p, r::with_lock(r::repeater(facing, delay, true), locked), flags::UPDATE_CLIENTS);
+                    self.set_block_flags(
+                        p,
+                        r::with_lock(r::repeater(facing, delay, true), locked),
+                        flags::UPDATE_CLIENTS,
+                    );
                     if !input {
                         self.schedule_redstone(p, delay as u64 * 2, priority::VERY_HIGH);
                     }
@@ -1627,7 +1635,8 @@ impl World {
             Some(Component::Repeater { facing, .. })
                 if toward != facing.offset()
                     && toward != -facing.offset()
-                    && (toward != IVec3::NEG_Y || self.get_block(p - IVec3::Y).is_some_and(|below| b.can_stay_on(below))) =>
+                    && (toward != IVec3::NEG_Y
+                        || self.get_block(p - IVec3::Y).is_some_and(|below| b.can_stay_on(below))) =>
             {
                 let next = r::with_lock(b, self.diode_side(p, facing, true) > 0);
                 if next != b {
@@ -2012,7 +2021,9 @@ mod tests {
         // An observer above watches the repeater (`facing` down).
         put(&mut w, AT + IVec3::Y, r::observer(5, false));
         ticks(&mut w, 6);
-        let observer_on = |w: &World| matches!(w.get_block(AT + IVec3::Y).and_then(r::component), Some(Component::Observer { on: true, .. }));
+        let observer_on = |w: &World| {
+            matches!(w.get_block(AT + IVec3::Y).and_then(r::component), Some(Component::Observer { on: true, .. }))
+        };
         assert!(!observer_on(&w));
         // A powered repeater pointing into its side locks it.
         supported(&mut w, AT + IVec3::Z, r::repeater(Facing::North, 1, true));
