@@ -121,6 +121,33 @@ impl World {
         }
     }
 
+    /// R4 (BLD-05a): the cells under sitting cats this tick, from the
+    /// entities: `ChestBlock.isCatSittingOnChest` asks for cats in their
+    /// sitting pose whose box meets the unit cube above a chest half. A
+    /// chest they block doesn't open and its comparators read 0, so the
+    /// chests whose state changed tell their comparators.
+    pub fn set_sitting_cat_cells(&mut self, cells: rustc_hash::FxHashSet<IVec3>) {
+        if cells == self.utilities.sitting_cats {
+            return;
+        }
+        let old = std::mem::replace(&mut self.utilities.sitting_cats, cells);
+        let changed: Vec<IVec3> = old.symmetric_difference(&self.utilities.sitting_cats).copied().collect();
+        for p in changed {
+            if self.get_block(p).is_some_and(|b| crate::world::double_chest::state(b).is_some()) {
+                let (first, second) = self.chest_halves(p);
+                for q in std::iter::once(first).chain(second) {
+                    self.redstone_changed(q);
+                }
+            }
+        }
+    }
+
+    /// Whether a sitting cat blocks the chest half at `p` (see
+    /// [`World::set_sitting_cat_cells`]).
+    pub fn cat_sits_on(&self, p: IVec3) -> bool {
+        self.utilities.sitting_cats.contains(&p)
+    }
+
     /// Golem viewers are independent of player screen reconciliation.
     pub fn set_golem_chest_viewers(&mut self, open: impl IntoIterator<Item = IVec3>) {
         let mut viewers: rustc_hash::FxHashMap<IVec3, u8> = Default::default();

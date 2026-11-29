@@ -48,6 +48,29 @@ fn java_chunk(p: IVec3) -> IVec2 {
     IVec2::new(p.x >> 4, p.z >> 4)
 }
 
+/// What [`World::dowse_fire`] put out.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Dowsed {
+    /// Fire or soul fire, destroyed (its break sound plays).
+    Fire,
+    /// A candle or candle cake (`AbstractCandleBlock.extinguish`).
+    Candle,
+    /// A campfire (level event 1009).
+    Campfire,
+}
+
+impl Dowsed {
+    /// The Java sound event the put-out plays.
+    pub fn sound_event(self) -> &'static str {
+        match self {
+            // `destroyBlock`'s level event 2001: fire's `SoundType.WOOL` break.
+            Dowsed::Fire => "block.wool.break",
+            Dowsed::Candle => "block.candle.extinguish",
+            Dowsed::Campfire => "block.fire.extinguish",
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct FireState {
     /// Authoritative schedules; removed/replaced fires leave harmless stale
@@ -384,6 +407,53 @@ impl World {
                 }
             }
         }
+    }
+
+    /// `AbstractThrownPotion.dowseFire` (R4, BLD-01d): what a splash of
+    /// water does to the cell `p`: fire (and soul fire) is destroyed without
+    /// drops, a lit candle or candle cake goes out, and a lit campfire is
+    /// doused. Returns what it put out, so the caller can play the sound
+    /// (`Dowsed::sound_event`).
+    pub fn dowse_fire(&mut self, p: IVec3) -> Option<Dowsed> {
+        let b = self.get_block(p)?;
+        if b.is_fire() {
+            // `level.destroyBlock(pos, false, potion)`: break particles, no drops.
+            return self.set_block(p, Block::AIR).then_some(Dowsed::Fire);
+        }
+        if super::colour_blocks::candle::is_lit(b) {
+            return self.extinguish_candle(p).then_some(Dowsed::Candle);
+        }
+        if super::utilities::campfire_of(b).is_some_and(|c| c.lit) {
+            // Level event 1009 (`FIRE_EXTINGUISH` with smoke), then
+            // `CampfireBlock.dowse` and `LIT=false`; the food stays.
+            for i in 0..8 {
+                let mut smoke = crate::particles::Burst::new(
+                    crate::particles::Kind::LargeSmoke,
+                    p.as_dvec3() + DVec3::new(0.25 + f64::from(i % 2) * 0.5, 0.5, 0.25 + f64::from(i / 4) * 0.5),
+                    1,
+                );
+                smoke.velocity = DVec3::new(0.0, 0.05, 0.0);
+                self.particles.push(crate::particles::Request::Burst(smoke));
+            }
+            return self.douse_campfire(p).then_some(Dowsed::Campfire);
+        }
+        None
+    }
+
+    /// `AbstractThrownPotion.onHitBlock` for a splash or lingering water
+    /// bottle that hit `cell` on its `face`: [`World::dowse_fire`] on the
+    /// cell in front of that face, the hit cell itself and the four cells
+    /// beside the one in front. The hook R14's splash water calls; returns
+    /// each cell put out.
+    pub fn splash_water_on_block(&mut self, cell: IVec3, face: IVec3) -> Vec<(IVec3, Dowsed)> {
+        let front = cell + face;
+        let mut out = Vec::new();
+        for p in [front, cell].into_iter().chain(HORIZONTAL.map(|d| front + d)) {
+            if let Some(what) = self.dowse_fire(p) {
+                out.push((p, what));
+            }
+        }
+        out
     }
 
     /// `LightningBolt.spawnFire`: on Normal or Hard (with fire ticking
@@ -966,6 +1036,43 @@ mod tests {
         assert!(w.get_block(AT).unwrap().is_water());
         assert!(!w.fire.pending.contains_key(&AT));
         assert!(w.drops.is_empty());
+    }
+
+    /// R4 (BLD-01d): the hook R14's splash water calls
+    /// (`AbstractThrownPotion.onHitBlock`/`dowseFire`): a water bottle that
+    /// hits the floor's top face puts out the fire in front of it and the
+    /// four cells beside that, a lit candle and a lit campfire, without drops.
+    #[test]
+    fn splash_water_puts_out_fire_candles_and_campfires() {
+        use crate::world::colour_blocks::candle;
+        use crate::world::utilities::{Campfire, campfire, campfire_of};
+        let mut w = world();
+        for dz in -3..=3 {
+            for dx in -3..=3 {
+                w.edit(AT + IVec3::new(dx, -1, dz), Block::STONE, false);
+            }
+        }
+        assert!(w.ignite(AT));
+        let lit_candle = candle::candle(3, 2, true, false);
+        w.set_block(AT + IVec3::X, lit_candle);
+        let fire = Campfire { soul: false, lit: true, signal: false, wet: false, facing: crate::world::block::Facing::North };
+        w.set_block(AT + IVec3::NEG_Z, campfire(fire));
+        // Two cells away: out of the splash's reach.
+        w.set_block(AT + IVec3::new(2, 0, 0), lit_candle);
+        w.drops.clear();
+        let out = w.splash_water_on_block(AT - IVec3::Y, IVec3::Y);
+        assert_eq!(
+            out,
+            vec![(AT, Dowsed::Fire), (AT + IVec3::X, Dowsed::Candle), (AT + IVec3::NEG_Z, Dowsed::Campfire)]
+        );
+        assert_eq!(w.get_block(AT), Some(Block::AIR));
+        assert_eq!(w.get_block(AT + IVec3::X), Some(candle::candle(3, 2, false, false)));
+        assert_eq!(w.get_block(AT + IVec3::NEG_Z).and_then(campfire_of), Some(Campfire { lit: false, ..fire }));
+        assert_eq!(w.get_block(AT + IVec3::new(2, 0, 0)), Some(lit_candle));
+        assert!(w.drops.is_empty());
+        assert_eq!(Dowsed::Candle.sound_event(), "block.candle.extinguish");
+        // Nothing to put out: nothing happens.
+        assert!(w.splash_water_on_block(AT - IVec3::Y, IVec3::Y).is_empty());
     }
 
     #[test]
