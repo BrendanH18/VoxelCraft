@@ -121,17 +121,6 @@ impl Cue {
             Cue::PoplarLeavesAmbient => "block.poplar_leaves.ambient",
         }
     }
-
-    /// The copper door or trapdoor's sound for opening (`true`) or closing,
-    /// `BlockSetType.COPPER`'s events.
-    pub fn copper_door(trapdoor: bool, open: bool) -> Cue {
-        match (trapdoor, open) {
-            (false, true) => Cue::CopperDoorOpen,
-            (false, false) => Cue::CopperDoorClose,
-            (true, true) => Cue::CopperTrapdoorOpen,
-            (true, false) => Cue::CopperTrapdoorClose,
-        }
-    }
 }
 
 /// A short burst of noise through a band-pass at `freq`, `secs` long.
