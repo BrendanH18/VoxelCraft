@@ -241,6 +241,12 @@ pub enum MobSound {
     /// counter after this step; `horse` for a horse proper, which breathes
     /// on one gallop in ten (`Horse.playGallopSound`).
     HorseStep { baby: bool, horse: bool, gallop: Option<u32>, block: crate::world::block::Block },
+    /// v1.0 second gap round R16: a slime or magma cube of this size
+    /// landing (true: its squish) or jumping ([`mob_steps::cube_hop`]).
+    CubeHop(MobKind, u8, bool),
+    /// v1.0 second gap round R16: a tiny slime's or magma cube's
+    /// `hurt_small` or `death_small`.
+    SmallCube(MobKind, Cry),
     /// v1.0 second gap round R16: a baby's call or cry: its own sound set
     /// where Java gives it one, at `getVoicePitch`'s baby pitch.
     Baby(MobKind, Cry),

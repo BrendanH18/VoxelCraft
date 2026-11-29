@@ -205,6 +205,14 @@ fn mob_event(v: Voice, c: Call) -> String {
         (Voice::BabyPolarBear, Call::Ambient) => Some("entity.polar_bear.ambient_baby"),
         (Voice::BabyPolarBear, Call::Hurt) => Some("entity.polar_bear.hurt"),
         (Voice::BabyPolarBear, Call::Death) => Some("entity.polar_bear.death"),
+        // Tiny cubes: `hurt_small` and `death_small`; they never call (the
+        // buffer names the small squish, which their landing plays).
+        (Voice::SlimeSmall, Call::Ambient) => Some("entity.slime.squish_small"),
+        (Voice::SlimeSmall, Call::Hurt) => Some("entity.slime.hurt_small"),
+        (Voice::SlimeSmall, Call::Death) => Some("entity.slime.death_small"),
+        (Voice::MagmaCubeSmall, Call::Ambient) => Some("entity.magma_cube.squish_small"),
+        (Voice::MagmaCubeSmall, Call::Hurt) => Some("entity.magma_cube.hurt_small"),
+        (Voice::MagmaCubeSmall, Call::Death) => Some("entity.magma_cube.death_small"),
         _ => None,
     };
     special.map_or_else(|| format!("entity.{}.{}", voice_entity(v), c.name()), str::to_string)

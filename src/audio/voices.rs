@@ -128,6 +128,10 @@ pub enum Voice {
     BabyHorse,
     BabyNautilus,
     BabyPolarBear,
+    /// v1.0 second gap round R16: tiny slimes' and magma cubes' own cries
+    /// (`entity.slime.hurt_small`, `death_small`, and the magma cube's).
+    SlimeSmall,
+    MagmaCubeSmall,
 }
 
 /// What kind of sound a voice makes.
@@ -140,7 +144,7 @@ pub enum Call {
 }
 
 impl Voice {
-    pub const ALL: [Voice; 91] = [
+    pub const ALL: [Voice; 93] = [
         Voice::Pig,
         Voice::Cow,
         Voice::Sheep,
@@ -232,6 +236,8 @@ impl Voice {
         Voice::BabyHorse,
         Voice::BabyNautilus,
         Voice::BabyPolarBear,
+        Voice::SlimeSmall,
+        Voice::MagmaCubeSmall,
     ];
 
     /// The category the creature plays in: `Monster`, `Ghast`, `Hoglin` and
@@ -274,6 +280,8 @@ impl Voice {
             | Voice::Bogged
             | Voice::WitherSkeleton
             | Voice::MagmaCube
+            | Voice::SlimeSmall
+            | Voice::MagmaCubeSmall
             | Voice::PiglinBrute
             | Voice::Zoglin
             | Voice::ElderGuardian
@@ -433,6 +441,8 @@ impl Voice {
             Voice::BabyHorse => "baby_horse",
             Voice::BabyNautilus => "baby_nautilus",
             Voice::BabyPolarBear => "baby_polar_bear",
+            Voice::SlimeSmall => "slime_small",
+            Voice::MagmaCubeSmall => "magma_cube_small",
         }
     }
 }
@@ -868,6 +878,28 @@ pub fn render(voice: Voice, call: Call, rng: &mut Rng) -> Vec<f32> {
                 low: 0.0,
                 high: 300.0,
                 layer: super::creatures::Layer::Moss,
+            },
+            call,
+            rng,
+        ),
+        Voice::SlimeSmall => super::creatures::kin(
+            super::creatures::Kin {
+                base: Voice::Slime,
+                rate: 1.4,
+                low: 0.0,
+                high: 500.0,
+                layer: super::creatures::Layer::None,
+            },
+            call,
+            rng,
+        ),
+        Voice::MagmaCubeSmall => super::creatures::kin(
+            super::creatures::Kin {
+                base: Voice::MagmaCube,
+                rate: 1.4,
+                low: 0.0,
+                high: 500.0,
+                layer: super::creatures::Layer::Sizzle,
             },
             call,
             rng,

@@ -917,7 +917,12 @@ impl Game {
                             // A fish's flop is `makeSound`: `getVoicePitch`.
                             let fish = matches!(
                                 cue,
-                                C::CodFlop | C::SalmonFlop | C::TropicalFishFlop | C::PufferfishFlop | C::TadpoleFlop
+                                C::CodFlop
+                                    | C::SalmonFlop
+                                    | C::TropicalFishFlop
+                                    | C::PufferfishFlop
+                                    | C::TadpoleFlop
+                                    | C::SlimeAttack
                             );
                             let pitch = if fish { self.audio.spread(0.2) } else { 1.0 };
                             self.audio.play_in(source, Sound::MobStep(cue), Some(pos), cue.volume(), (pitch, pitch));
@@ -968,6 +973,29 @@ impl Game {
                         MobSound::BabyTurtle(death) => {
                             let call = if death { Call::Death } else { Call::Hurt };
                             (Sound::Mob(Voice::BabyTurtle, call), 0.9)
+                        }
+                        // R16: a slime's or magma cube's squish or jump.
+                        MobSound::CubeHop(kind, size, landing) => {
+                            if let Some((cue, volume, centre)) =
+                                voxelcraft::entity::mob_steps::cube_hop(kind, size, landing)
+                            {
+                                let pitch = if landing {
+                                    self.audio.spread(0.2) / 0.8
+                                } else {
+                                    self.audio.spread(0.2) * centre
+                                };
+                                let source = voice(kind).source();
+                                self.audio.play_in(source, Sound::MobStep(cue), Some(pos), volume.min(1.0), (pitch, pitch));
+                            }
+                            continue;
+                        }
+                        // R16: a tiny cube's `hurt_small` and `death_small`.
+                        MobSound::SmallCube(kind, cry) => {
+                            let v = if kind == MobKind::MagmaCube { Voice::MagmaCubeSmall } else { Voice::SlimeSmall };
+                            let call = if cry == voxelcraft::entity::Cry::Death { Call::Death } else { Call::Hurt };
+                            let pitch = self.audio.spread(0.2);
+                            self.audio.play_in(v.source(), Sound::Mob(v, call), Some(pos), 0.9 * 0.4, (pitch, pitch));
+                            continue;
                         }
                         // R16: `getSoundVolume` and `getVoicePitch`
                         // (`(r - r) × 0.2 + 1`, a baby's + 0.5).

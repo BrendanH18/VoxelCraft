@@ -122,10 +122,21 @@ pub enum StepCue {
     TadpoleFlop,
     GuardianFlop,
     ElderGuardianFlop,
+    /// The slimes' landing squish and jump (`AbstractCubeMob.tick` and its
+    /// `MoveControl`), small ones' (`isTiny`) apart, and a slime or magma
+    /// cube's hit (`entity.slime.attack`).
+    SlimeSquish,
+    SlimeSquishSmall,
+    SlimeJump,
+    SlimeJumpSmall,
+    MagmaCubeSquish,
+    MagmaCubeSquishSmall,
+    MagmaCubeJump,
+    SlimeAttack,
 }
 
 impl StepCue {
-    pub const ALL: [StepCue; 67] = [
+    pub const ALL: [StepCue; 75] = [
         StepCue::IronGolem,
         StepCue::Llama,
         StepCue::Camel,
@@ -193,6 +204,14 @@ impl StepCue {
         StepCue::TadpoleFlop,
         StepCue::GuardianFlop,
         StepCue::ElderGuardianFlop,
+        StepCue::SlimeSquish,
+        StepCue::SlimeSquishSmall,
+        StepCue::SlimeJump,
+        StepCue::SlimeJumpSmall,
+        StepCue::MagmaCubeSquish,
+        StepCue::MagmaCubeSquishSmall,
+        StepCue::MagmaCubeJump,
+        StepCue::SlimeAttack,
     ];
 
     /// The Java 26.3 sound event.
@@ -265,6 +284,14 @@ impl StepCue {
             StepCue::TadpoleFlop => "entity.tadpole.flop",
             StepCue::GuardianFlop => "entity.guardian.flop",
             StepCue::ElderGuardianFlop => "entity.elder_guardian.flop",
+            StepCue::SlimeSquish => "entity.slime.squish",
+            StepCue::SlimeSquishSmall => "entity.slime.squish_small",
+            StepCue::SlimeJump => "entity.slime.jump",
+            StepCue::SlimeJumpSmall => "entity.slime.jump_small",
+            StepCue::MagmaCubeSquish => "entity.magma_cube.squish",
+            StepCue::MagmaCubeSquishSmall => "entity.magma_cube.squish_small",
+            StepCue::MagmaCubeJump => "entity.magma_cube.jump",
+            StepCue::SlimeAttack => "entity.slime.attack",
         }
     }
 
@@ -280,7 +307,8 @@ impl StepCue {
             | StepCue::PufferfishFlop
             | StepCue::TadpoleFlop
             | StepCue::GuardianFlop
-            | StepCue::ElderGuardianFlop => 1.0,
+            | StepCue::ElderGuardianFlop
+            | StepCue::SlimeAttack => 1.0,
             _ => 0.15,
         }
     }
@@ -450,6 +478,26 @@ pub fn swim(kind: MobKind, baby: bool, on_ground: bool, gallop: Option<u32>) -> 
         _ if monster_swim(kind) => StepCue::HostileSwim,
         _ => StepCue::GenericSwim,
     })
+}
+
+/// A slime's or magma cube's landing squish (`landing`) or jump sound, by
+/// size (`isTiny`: size 1), and its `getSoundVolume` (0.4 × size) and pitch
+/// centre (the squish's `1 / 0.8`; the jump's `getSoundPitch`, 1.4 for a
+/// tiny cube and 0.8 otherwise), or `None` for other mobs.
+pub fn cube_hop(kind: MobKind, size: u8, landing: bool) -> Option<(StepCue, f32, f32)> {
+    let tiny = size <= 1;
+    let cue = match (kind, landing, tiny) {
+        (MobKind::Slime, true, false) => StepCue::SlimeSquish,
+        (MobKind::Slime, true, true) => StepCue::SlimeSquishSmall,
+        (MobKind::Slime, false, false) => StepCue::SlimeJump,
+        (MobKind::Slime, false, true) => StepCue::SlimeJumpSmall,
+        (MobKind::MagmaCube, true, false) => StepCue::MagmaCubeSquish,
+        (MobKind::MagmaCube, true, true) => StepCue::MagmaCubeSquishSmall,
+        (MobKind::MagmaCube, false, _) => StepCue::MagmaCubeJump,
+        _ => return None,
+    };
+    let pitch = if landing { 1.0 / 0.8 } else if tiny { 1.4 } else { 0.8 };
+    Some((cue, 0.4 * f32::from(size), pitch))
 }
 
 /// `getFlopSound` for a mob that flops on land, or `None`.

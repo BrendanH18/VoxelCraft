@@ -60,6 +60,73 @@ pub fn render_step(cue: StepCue, rng: &mut Rng) -> Vec<f32> {
         // knock and scuff tuned to the foot (paw, hoof, claw, bone, shell)
         // with the mob's own texture.
         cue if cue.is_swim() => swim(cue, rng),
+        StepCue::CodFlop
+        | StepCue::SalmonFlop
+        | StepCue::TropicalFishFlop
+        | StepCue::PufferfishFlop
+        | StepCue::TadpoleFlop
+        | StepCue::GuardianFlop
+        | StepCue::ElderGuardianFlop => flop(cue, rng),
+        StepCue::HorseBreathe => {
+            // A long snort through the nostrils.
+            let mut out = noise(rng, samples(0.55), |t| swell(t, 0.06, 0.25, 0.55) * 0.8);
+            Biquad::bandpass(rng.range(700.0, 850.0), 1.6).run(&mut out);
+            let mut flutter = noise(rng, out.len(), |t| swell(t, 0.03, 0.2, 0.55) * 0.3);
+            Biquad::lowpass(300.0, 0.9).run(&mut flutter);
+            mix_into(&mut out, &flutter, 0.6, 0);
+            dsp::finish(out, 0.4)
+        }
+        StepCue::HorseLand | StepCue::BabyHorseLand => {
+            let baby = cue == StepCue::BabyHorseLand;
+            let thud = if baby { (150.0, 170.0) } else { (75.0, 90.0) };
+            let mut out = knock(rng, 0.35, thud, 0.9, 900.0);
+            let second = knock(rng, 0.25, thud, 0.7, 900.0);
+            mix_into(&mut out, &second, 0.7, samples(0.05));
+            dsp::finish(out, 0.6)
+        }
+        StepCue::SlimeSquish
+        | StepCue::SlimeSquishSmall
+        | StepCue::MagmaCubeSquish
+        | StepCue::MagmaCubeSquishSmall => {
+            // A wet, elastic splat; magma's with a hiss.
+            let small = matches!(cue, StepCue::SlimeSquishSmall | StepCue::MagmaCubeSquishSmall);
+            let magma = matches!(cue, StepCue::MagmaCubeSquish | StepCue::MagmaCubeSquishSmall);
+            let secs = if small { 0.2 } else { 0.32 };
+            let mut out = noise(rng, samples(secs), |t| dsp::ad(t, 0.004, secs * 0.3));
+            Biquad::lowpass(if small { 1800.0 } else { 1100.0 }, 1.2).run(&mut out);
+            let body = if small { rng.range(260.0, 300.0) } else { rng.range(120.0, 150.0) };
+            add_mode(&mut out, 0, Mode { freq: body, amp: 0.8, tau: secs * 0.3, glide: 1.4, glide_tau: 0.03 });
+            if magma {
+                let mut hiss = crackle(rng, out.len(), (0.2, 0.8), |t| 2500.0 * dsp::ad(t, 0.01, secs * 0.5));
+                Biquad::highpass(3500.0, 0.7).run(&mut hiss);
+                mix_into(&mut out, &hiss, 0.4, 0);
+            }
+            dsp::finish(out, 0.5)
+        }
+        StepCue::SlimeJump | StepCue::SlimeJumpSmall | StepCue::MagmaCubeJump => {
+            // A rising, rubbery "boing".
+            let small = cue == StepCue::SlimeJumpSmall;
+            let base = if small { rng.range(240.0, 270.0) } else { rng.range(150.0, 175.0) };
+            let mut out = vec![0.0; samples(0.3)];
+            add_mode(&mut out, 0, Mode { freq: base, amp: 0.9, tau: 0.1, glide: 1.8, glide_tau: 0.06 });
+            add_mode(&mut out, 0, Mode { freq: base * 2.1, amp: 0.3, tau: 0.06, glide: 1.8, glide_tau: 0.06 });
+            let mut slap = noise(rng, out.len(), |t| dsp::ad(t, 0.002, 0.03) * 0.5);
+            Biquad::lowpass(1500.0, 0.8).run(&mut slap);
+            mix_into(&mut out, &slap, 0.6, 0);
+            if cue == StepCue::MagmaCubeJump {
+                let mut hiss = crackle(rng, out.len(), (0.2, 0.8), |t| 1800.0 * dsp::ad(t, 0.01, 0.12));
+                Biquad::highpass(3500.0, 0.7).run(&mut hiss);
+                mix_into(&mut out, &hiss, 0.3, 0);
+            }
+            dsp::finish(out, 0.45)
+        }
+        StepCue::SlimeAttack => {
+            // A heavy, wet smack.
+            let mut out = noise(rng, samples(0.25), |t| dsp::ad(t, 0.002, 0.05));
+            Biquad::lowpass(1400.0, 1.0).run(&mut out);
+            add_mode(&mut out, 0, Mode { freq: rng.range(95.0, 115.0), amp: 1.0, tau: 0.06, glide: 0.8, glide_tau: 0.03 });
+            dsp::finish(out, 0.6)
+        }
         cue => {
             let f = foot(cue);
             let mut out = knock(rng, f.secs, f.thud, f.scuff, f.bright);
@@ -181,6 +248,30 @@ fn foot(cue: StepCue) -> Foot {
         StepCue::ZombieVillager => f(0.16, (130.0, 150.0), 0.8, 1300.0, T::None, 0.45),
         _ => f(0.15, (150.0, 180.0), 0.6, 1500.0, T::None, 0.45),
     }
+}
+
+/// v1.0 second gap round R16: a fish slapping on dry land: two or three
+/// wet slaps, smaller and higher for the small fish and the tadpole, a
+/// heavy thrash for the guardians.
+fn flop(cue: StepCue, rng: &mut Rng) -> Vec<f32> {
+    let (slaps, body, bright, secs) = match cue {
+        StepCue::CodFlop => (2, 260.0, 2600.0, 0.3),
+        StepCue::SalmonFlop => (3, 220.0, 2200.0, 0.35),
+        StepCue::TropicalFishFlop => (2, 380.0, 3400.0, 0.25),
+        StepCue::PufferfishFlop => (2, 200.0, 1600.0, 0.3),
+        StepCue::TadpoleFlop => (2, 560.0, 4200.0, 0.18),
+        StepCue::GuardianFlop => (3, 120.0, 1400.0, 0.45),
+        _ => (3, 85.0, 1100.0, 0.55),
+    };
+    let mut out = vec![0.0; samples(secs)];
+    for i in 0..slaps {
+        let at = samples(i as f32 * secs / slaps as f32 + rng.range(0.0, 0.02));
+        let mut slap = noise(rng, samples(0.06), |t| dsp::ad(t, 0.001, 0.012));
+        Biquad::bandpass(bright * rng.range(0.85, 1.15), 1.1).run(&mut slap);
+        mix_into(&mut out, &slap, 0.8, at);
+        add_mode(&mut out, at, Mode { freq: body * rng.range(0.9, 1.1), amp: 0.5, tau: 0.03, glide: 0.9, glide_tau: 0.02 });
+    }
+    dsp::finish(out, 0.45)
 }
 
 /// v1.0 second gap round R16: a swimming stroke (`getSwimSound`): a swish

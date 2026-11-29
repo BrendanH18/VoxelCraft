@@ -1438,6 +1438,8 @@ pub struct Mob {
     /// v1.0 second gap round R16: a horse landed from more than a block
     /// (`AbstractHorse.causeFallDamage`'s `entity.horse.land`).
     pub(crate) horse_landed: bool,
+    /// v1.0 second gap round R16: a slime or magma cube jumped this update.
+    pub(crate) cube_jumped: bool,
     /// Seconds left of the arm swing after an attack.
     pub attack_anim: f32,
     /// v1.0 gap Track 7: Java's `SwingState`, started when an attack sets
@@ -1731,6 +1733,7 @@ impl Mob {
             gallop_steps: 0,
             flopped: false,
             horse_landed: false,
+            cube_jumped: false,
             attack_anim: 0.0,
             swing: Default::default(),
             swing_seen: 0.0,
@@ -2550,6 +2553,7 @@ impl Mob {
     ) {
         let event_start = events.len();
         let tick_start = self.pos;
+        let ground_start = self.on_ground;
         self.fast_lava = ctx.dimension == crate::world::terrain::Dimension::Nether;
         self.advance_swing();
         let before = self.kind;
@@ -2604,6 +2608,13 @@ impl Mob {
             let sound = match sound {
                 MobSound::Hurt(MobKind::Turtle) if self.is_baby() => MobSound::BabyTurtle(false),
                 MobSound::Death(MobKind::Turtle) if self.is_baby() => MobSound::BabyTurtle(true),
+                // R16: a tiny slime's or magma cube's own cries.
+                MobSound::Hurt(kind @ (MobKind::Slime | MobKind::MagmaCube)) if self.size <= 1 => {
+                    MobSound::SmallCube(kind, super::Cry::Hurt)
+                }
+                MobSound::Death(kind @ (MobKind::Slime | MobKind::MagmaCube)) if self.size <= 1 => {
+                    MobSound::SmallCube(kind, super::Cry::Death)
+                }
                 // R16: babies cry at their own pitch, in their own sound set.
                 MobSound::Hurt(kind) if self.is_baby() => MobSound::Baby(kind, super::Cry::Hurt),
                 MobSound::Death(kind) if self.is_baby() => MobSound::Baby(kind, super::Cry::Death),
@@ -2641,6 +2652,8 @@ impl Mob {
             // R16: `Pufferfish` has no `getAmbientSound`, and the slimes'
             // squish is their landing's, not a call.
             && self.kind != MobKind::Pufferfish
+            && self.kind != MobKind::Slime
+            && self.kind != MobKind::MagmaCube
             && self.kind != MobKind::Creeper
             && self.kind != MobKind::Warden
             && (self.bat.as_ref().is_none_or(|s| !s.resting) || rng.next_int(4) == 0)
@@ -2924,7 +2937,14 @@ impl Mob {
             self.advance_walk(DVec3::ZERO);
         }
         self.advance_walk(self.pos - tick_start);
+        // R16: `AbstractCubeMob.tick`'s squish on landing (any size above 0).
+        if self.alive() && self.on_ground && !ground_start && matches!(self.kind, MobKind::Slime | MobKind::MagmaCube) {
+            events.push(EntityEvent::Sound { sound: MobSound::CubeHop(self.kind, self.size, true), pos: self.pos });
+        }
         // R16: a land flop's sound (`makeSound(getFlopSound())`).
+        if std::mem::take(&mut self.cube_jumped) && matches!(self.kind, MobKind::Slime | MobKind::MagmaCube) {
+            events.push(EntityEvent::Sound { sound: MobSound::CubeHop(self.kind, self.size, false), pos: self.pos });
+        }
         if std::mem::take(&mut self.horse_landed) {
             use super::mob_steps::StepCue;
             let cue = if self.is_baby() { StepCue::BabyHorseLand } else { StepCue::HorseLand };
@@ -3487,6 +3507,11 @@ impl Mob {
                                 cause,
                             });
                             events.push(EntityEvent::OwnerHurt { player: target.id, attacker: self.uid });
+                            // R16: `AbstractCubeMob.dealDamage`'s `SLIME_ATTACK`.
+                            if matches!(self.kind, MobKind::Slime | MobKind::MagmaCube) {
+                                let cue = super::mob_steps::StepCue::SlimeAttack;
+                                events.push(EntityEvent::Sound { sound: MobSound::Step(self.kind, cue), pos: self.pos });
+                            }
                             // MOB-02d: the held weapon's Fire Aspect.
                             let fire = self.weapon_fire_seconds();
                             if fire > 0.0 {
@@ -4208,6 +4233,8 @@ impl Mob {
         let wish = if hopping && self.on_ground && self.hop_left > 0.0 { None } else { wish };
         if hopping && self.on_ground && self.alive() && self.hop_left <= 0.0 {
             self.vel.y = 8.4 + if self.kind == MobKind::MagmaCube { 2.0 * self.size as f64 } else { 0.0 };
+            // R16: the move control's jump sound (`doPlayJumpSound`).
+            self.cube_jumped = true;
             self.hop_left = self.hop_delay;
             if self.kind == MobKind::MagmaCube {
                 self.hop_left *= 4.0;
