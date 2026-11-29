@@ -614,6 +614,39 @@ impl Generator {
         WORLD_MIN_Y - 1
     }
 
+    /// R9 (generation 7): where `WoodlandMansionStructure.afterPlace` stops
+    /// filling cobblestone down from `y`: the highest block below it that is
+    /// neither air nor a liquid in the generated terrain, carver caves and
+    /// ravines included (Java walks the region as it stands; nothing earlier
+    /// in decoration builds under a mansion here). `WORLD_MIN_Y` if none, so
+    /// the fill stops above the bottom block as Java's `y > minY` does.
+    pub(in crate::world) fn foundation_ground(&self, x: i32, z: i32, y: i32) -> i32 {
+        let mut nodes = FxHashMap::default();
+        let mut ravines: Option<(IVec3, Option<Box<[bool]>>)> = None;
+        let mut at = y - 1;
+        while at > WORLD_MIN_Y {
+            let p = IVec3::new(x, at, z);
+            let open = match self.natural_block_v2(p, &mut nodes) {
+                Block::AIR | Block::WATER | Block::LAVA => true,
+                _ => {
+                    let base = p.div_euclid(IVec3::splat(CHUNK_SIZE_I)) * CHUNK_SIZE_I;
+                    if ravines.as_ref().is_none_or(|(b, _)| *b != base) {
+                        ravines = Some((base, self.caves.ravines(base)));
+                    }
+                    let l = p - base;
+                    ravines.as_ref().and_then(|(_, m)| m.as_ref()).is_some_and(|m| {
+                        m[index(l.x as usize, l.y as usize, l.z as usize)]
+                    })
+                }
+            };
+            if !open {
+                return at;
+            }
+            at -= 1;
+        }
+        WORLD_MIN_Y
+    }
+
     /// Generation 2's [`Generator::natural_block`].
     pub(super) fn natural_block_v2(&self, p: IVec3, nodes: &mut FxHashMap<IVec3, [f32; 7]>) -> Block {
         let columns = self.terrain_columns(IVec2::new(p.x.div_euclid(CHUNK_SIZE_I), p.z.div_euclid(CHUNK_SIZE_I)));

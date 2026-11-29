@@ -562,6 +562,121 @@ fn a_generated_mansion_has_its_rooms_chests_and_residents() {
     println!("mansion at {:?}: {} pieces, {} foundation columns", s.origin, layout.pieces.len(), foundations);
 }
 
+/// R9: the trap room's infested cobblestone sits at Java's 24 cells of
+/// `1x2_s2` in every rotation and mirror, in generation 7 only; elsewhere the
+/// room is as before.
+#[test]
+fn generation_7_trap_rooms_hide_javas_infested_cobblestone() {
+    use crate::world::chunk::{CHUNK_SIZE_I, CHUNK_VOLUME, index};
+    use crate::world::infested::INFESTED_COBBLESTONE;
+    let start = Start { chunk: IVec2::ZERO, origin: IVec3::new(0, 64, 0), rotation: Rotation::None };
+    let turns = [Rotation::None, Rotation::Clockwise90, Rotation::Clockwise180, Rotation::Counterclockwise90];
+    for rotation in turns {
+        for mirror in [Mirror::None, Mirror::LeftRight, Mirror::FrontBack] {
+            let piece =
+                Piece { template: template_index(rooms::INFESTED_ROOM).unwrap(), pos: IVec3::new(3, 64, 5), rotation, mirror };
+            let placed = Placed { piece, bounds: piece.bounds() };
+            let cells: Vec<IVec3> = rooms::INFESTED.iter().map(|&c| piece.world(IVec3::from(c))).collect();
+            assert_eq!(cells.len(), 24);
+            for infested in [false, true] {
+                let b = placed.bounds;
+                let area = ((b.max.x - b.min.x + 1) * (b.max.z - b.min.z + 1)) as usize;
+                let layout = Layout {
+                    start,
+                    pieces: vec![placed],
+                    bounds: b,
+                    floor_y: b.min.y,
+                    foundation: vec![i16::MAX; area],
+                    features: Vec::new(),
+                    residents: Vec::new(),
+                    infested,
+                };
+                let mut found = 0;
+                let lo = b.min.div_euclid(IVec3::splat(CHUNK_SIZE_I));
+                let hi = b.max.div_euclid(IVec3::splat(CHUNK_SIZE_I));
+                for cz in lo.z..=hi.z {
+                    for cy in lo.y..=hi.y {
+                        for cx in lo.x..=hi.x {
+                            let base = IVec3::new(cx, cy, cz) * CHUNK_SIZE_I;
+                            let mut blocks = Box::new([Block::AIR; CHUNK_VOLUME]);
+                            layout.paint(&mut blocks, base);
+                            for (i, block) in blocks.iter().enumerate() {
+                                if *block != INFESTED_COBBLESTONE {
+                                    continue;
+                                }
+                                let s = CHUNK_SIZE_I as usize;
+                                let l = IVec3::new((i % s) as i32, (i / (s * s)) as i32, (i / s % s) as i32);
+                                assert_eq!(index(l.x as usize, l.y as usize, l.z as usize), i);
+                                assert!(cells.contains(&(base + l)), "{rotation:?} {mirror:?}: {}", base + l);
+                                found += 1;
+                            }
+                        }
+                    }
+                }
+                assert_eq!(found, if infested { 24 } else { 0 }, "{rotation:?} {mirror:?}");
+            }
+        }
+    }
+}
+
+/// R9: in generation 7 a group of allays stands on its marker's block, as
+/// Java's `snapTo(position)` puts them; generation 4 still stacks them.
+#[test]
+fn generation_7_allays_group_on_their_marker() {
+    for (generation, stacked) in [(Generation::V4, true), (Generation::V7, false)] {
+        let g = Generator::with_generation(42, Dimension::Overworld, generation);
+        let s = find_start(&g);
+        let layout = Layout::build(&g, s);
+        let markers: Vec<IVec3> = layout
+            .pieces
+            .iter()
+            .flat_map(|p| {
+                template(p.piece.template)
+                    .markers()
+                    .iter()
+                    .filter(|m| m.0 == Marker::Allays)
+                    .map(|m| p.piece.world(m.1))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        assert!(!markers.is_empty(), "{generation:?}: the mansion has allay cells");
+        let allays: Vec<IVec3> = layout.residents.iter().filter(|r| r.0 == MobKind::Allay).map(|r| r.1).collect();
+        for m in &markers {
+            let on = allays.iter().filter(|p| *p == m).count();
+            if stacked {
+                assert_eq!(on, 1, "{generation:?}");
+            } else {
+                assert!((1..=3).contains(&on), "{generation:?}: {on} at {m}");
+            }
+        }
+        if !stacked {
+            assert!(allays.iter().all(|p| markers.contains(p)));
+        }
+    }
+}
+
+/// R9: generation 7's foundation goes on down through what isn't solid in
+/// the generated terrain (a carver cave, a ravine, water), as Java's
+/// `afterPlace` does, and stops on the first solid block; generation 4
+/// stops on base terrain.
+#[test]
+fn generation_7_foundations_reach_the_first_solid_block() {
+    let g = Generator::with_generation(42, Dimension::Overworld, Generation::V7);
+    let s = find_start(&g);
+    let layout = Layout::build(&g, s);
+    let mut columns = 0;
+    for z in layout.bounds.min.z..=layout.bounds.max.z {
+        for x in layout.bounds.min.x..=layout.bounds.max.x {
+            let Some((low, high)) = layout.foundation_at(x, z) else { continue };
+            assert_eq!(high, layout.floor_y - 1);
+            assert_eq!(g.foundation_ground(x, z, layout.floor_y), low - 1, "({x}, {z})");
+            assert!(g.foundation_ground(x, z, layout.floor_y) <= g.solid_below(x, z, layout.floor_y));
+            columns += 1;
+        }
+    }
+    assert!(columns > 0, "the mansion stands on a foundation somewhere");
+}
+
 /// Generation cost: laying out a mansion and generating its chunks, for
 /// the record (`cargo test --release mansion_generation_cost -- --ignored --nocapture`).
 #[test]

@@ -1070,6 +1070,9 @@ pub struct Layout {
     foundation: Vec<i16>,
     pub features: Vec<(IVec3, Feature)>,
     pub residents: Vec<(MobKind, IVec3)>,
+    /// R9: generation 7 lays the trap room's cobblestone at Java's cells as
+    /// infested cobblestone ([`rooms::INFESTED`]).
+    infested: bool,
 }
 
 impl Layout {
@@ -1105,15 +1108,24 @@ impl Layout {
                 continue;
             }
             let (x, z) = (bounds.min.x + i as i32 % width, bounds.min.z + i as i32 / width);
-            let ground = g.solid_below(x, z, floor_y);
+            // R9: generation 7 stops where Java's `afterPlace` does, at the
+            // first block below that is neither air nor liquid in the
+            // generated terrain, so carver caves and ravines under the floor
+            // fill too; earlier generations stop at base terrain.
+            let ground = if g.generation >= Generation::V7 {
+                g.foundation_ground(x, z, floor_y)
+            } else {
+                g.solid_below(x, z, floor_y)
+            };
             if ground < floor_y - 1 {
                 foundation[i] = (ground + 1) as i16;
                 lowest = lowest.min(ground + 1);
             }
         }
         bounds.min.y = lowest;
-        let (features, residents) = residents_and_features(g.seed, &start, &pieces);
-        Layout { start, pieces, bounds, floor_y, foundation, features, residents }
+        let v7 = g.generation >= Generation::V7;
+        let (features, residents) = residents_and_features(g.seed, &start, &pieces, v7);
+        Layout { start, pieces, bounds, floor_y, foundation, features, residents, infested: v7 }
     }
 
     /// Paints the part of the mansion inside the chunk at `base`.
@@ -1145,6 +1157,17 @@ impl Layout {
                 if chunk.contains(w) {
                     let l = w - base;
                     blocks[index(l.x as usize, l.y as usize, l.z as usize)] = marker.block(p.piece.rotation);
+                }
+            }
+            // R9: the trap room's infested cobblestone, at Java's cells.
+            if self.infested && p.piece.name() == rooms::INFESTED_ROOM {
+                for &local in rooms::INFESTED {
+                    let w = p.piece.world(IVec3::from(local));
+                    if chunk.contains(w) {
+                        let l = w - base;
+                        blocks[index(l.x as usize, l.y as usize, l.z as usize)] =
+                            super::infested::INFESTED_COBBLESTONE;
+                    }
                 }
             }
         }
@@ -1187,7 +1210,12 @@ type Residents = Vec<(MobKind, IVec3)>;
 
 /// Chests, the spawner and fixed containers, and the mobs Java's data
 /// markers spawn (`WoodlandMansionPiece.handleDataMarker`).
-fn residents_and_features(seed: u64, start: &Start, pieces: &[Placed]) -> (Vec<(IVec3, Feature)>, Residents) {
+fn residents_and_features(
+    seed: u64,
+    start: &Start,
+    pieces: &[Placed],
+    v7: bool,
+) -> (Vec<(IVec3, Feature)>, Residents) {
     let mut features = Vec::new();
     let mut residents = Vec::new();
     let salt = seed ^ (start.chunk.x as u64).wrapping_mul(0x9E37_79B9) ^ (start.chunk.y as u64) << 32;
@@ -1198,13 +1226,16 @@ fn residents_and_features(seed: u64, start: &Start, pieces: &[Placed]) -> (Vec<(
             match marker {
                 Marker::Mage => residents.push((MobKind::Evoker, w)),
                 Marker::Warrior => residents.push((MobKind::Vindicator, w)),
-                // `level.getRandom().nextInt(3) + 1` allays: the world's
-                // random, so a per-position roll stands in for it. Java
-                // spawns them on one block; here each takes the next block
-                // up the cell (residents are remembered by position).
+                // `level.getRandom().nextInt(3) + 1` allays: the decorating
+                // region's random, which every mob's `finalizeSpawn` in the
+                // chunk also draws from, so a per-position roll stands in
+                // for it. R9: generation 7 spawns them all on the marker
+                // block (`snapTo(position)`), as Java does; earlier
+                // generations stack them one per block up the cell.
                 Marker::Allays => {
                     let n = 1 + hash3(w.x, w.y, w.z, salt ^ 0xA11A) % 3;
-                    residents.extend((0..n as i32).map(|i| (MobKind::Allay, w + IVec3::Y * i)));
+                    let up = i32::from(!v7);
+                    residents.extend((0..n as i32).map(|i| (MobKind::Allay, w + IVec3::Y * i * up)));
                 }
                 _ => features.push((
                     w,
