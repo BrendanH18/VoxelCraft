@@ -2539,7 +2539,7 @@ impl Entities {
             return;
         }
         for i in 0..self.mobs.len() {
-            if i32::from(self.separation.crowd(i)) <= max - 1 || self.rng.next_int(4) != 0 {
+            if i32::from(self.separation.crowd(i)) < max || self.rng.next_int(4) != 0 {
                 continue;
             }
             let m = &mut self.mobs[i];
