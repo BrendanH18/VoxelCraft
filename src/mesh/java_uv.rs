@@ -214,15 +214,19 @@ pub(super) enum JKind {
 /// v1.0 second gap round R6: the cross-shaped blocks drawn from baked
 /// faces instead (stems and crops), meshed with the shaped blocks.
 pub(super) fn cross_model(b: Block) -> bool {
-    crate::world::crops::stem(b).is_some() || b.as_crop().is_some()
+    // Id ranges only: the mesher asks this of every plant cell.
+    // `Block::crop`'s wheat, carrots and potatoes; stems and beetroots.
+    matches!(b.0, 59..=66 | 522..=537) || crate::world::crops::owns(b.0)
 }
 
 /// v1.0 second gap round R6: the full cubes drawn from baked faces instead
 /// (pistons and observers, whose side faces turn with their facing in
 /// Java's models), meshed with the shaped blocks.
 pub(super) fn cube_model(b: Block) -> bool {
-    use crate::world::redstone_blocks::{Component, component};
-    matches!(component(b), Some(Component::Piston { extended: false, .. } | Component::Observer { .. }))
+    // Id ranges only (`redstone_blocks::component`'s retracted pistons and
+    // sticky pistons, and observers): the mesher asks this of every
+    // opaque cell it draws.
+    matches!(b.0, 1329..=1334 | 1341..=1346 | 1365..=1376)
 }
 
 /// Java's six-way rows (down, up, north, south, west, east) of the game's
