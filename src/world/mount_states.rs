@@ -265,7 +265,7 @@ fn covers_face(b: Block, dir: IVec3, support: Support) -> bool {
     }
     // Chests (`column(14, 0, 14)`), cactus and the chorus flower's support
     // shape (`column(14, 0, 15)`): only the underside's centre.
-    if smaller_than_its_cell(b) || b == super::end_blocks::CHORUS_FLOWER {
+    if smaller_than_its_cell(b) || super::end_blocks::flower_age(b).is_some() {
         return support == Support::Center && dir == IVec3::NEG_Y;
     }
     // `AzaleaBlock.SHAPE`: a full top half over a 4-wide stem.

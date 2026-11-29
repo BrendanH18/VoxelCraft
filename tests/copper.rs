@@ -186,3 +186,25 @@ fn a_sneaking_axe_scrapes_one_stage_and_wears() {
     assert!(s.use_held(0, &mut world, &mut entities, &ctx).is_err());
     assert_eq!(world.get_block(target), Some(copper::block(Family::Cut, Stage::Unaffected, 0)));
 }
+
+/// R4 (BLD-01c): `BlockItem.canPlace` tests the placed state's collision
+/// shape against players (`isUnobstructed`), so a lightning rod goes into a
+/// cell the player's body reaches into but its thin rod doesn't; a full
+/// block in the same cell is still refused.
+#[test]
+fn a_rod_places_beside_a_player_whose_body_reaches_into_its_cell() {
+    let floor = IVec3::new(5, 144, 4);
+    // Feet at x 4.95: the 0.6-wide body spans x 4.65..5.25, into the cell
+    // at x 5 but not to its rod (x 5.375..5.625).
+    let eye = DVec3::new(4.95, 145.0 + EYE_HEIGHT, 4.5);
+    let point = DVec3::new(5.5, 145.0, 4.5);
+    let (mut world, mut s) = scene(item(Family::Rod, Stage::Unaffected));
+    world.set_block(floor, Block::STONE);
+    let rod = place(&mut world, &mut s, eye, point);
+    assert_eq!(world.get_block(floor + IVec3::Y), Some(rod));
+    let (mut world, mut s) = scene(Item::from_block(Block::STONE));
+    world.set_block(floor, Block::STONE);
+    aim(&mut s, eye, point);
+    assert!(s.place_held(0, &mut world, &[]).is_err(), "a full block would enclose the player's body");
+    assert_eq!(world.get_block(floor + IVec3::Y), Some(Block::AIR));
+}

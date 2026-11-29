@@ -161,7 +161,10 @@ impl Game {
     pub(super) fn destroy_straw_bed(&mut self, head: IVec3) {
         if self.world.get_block(head).and_then(|b| straw_bed::decode(b.0)).is_some_and(|(_, h)| h) {
             self.world.set_block(head, Block::AIR);
-            self.audio.play(Sound::Break(Material::Grass), Some(head.as_dvec3() + DVec3::splat(0.5)), 1.0, (0.8, 1.0));
+            // R4: `STRAW_BED_BREAK_LEAVE`, the straw coming apart.
+            let cue = crate::audio::building::Cue::StrawBedBreakLeave;
+            let at = Some(head.as_dvec3() + DVec3::splat(0.5));
+            self.audio.play_in(crate::audio::SoundSource::Blocks, Sound::Building(cue), at, 1.0, (1.0, 1.0));
         }
     }
 
