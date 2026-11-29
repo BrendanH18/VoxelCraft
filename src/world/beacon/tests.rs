@@ -148,16 +148,19 @@ fn the_box_reaches_up_to_the_sky() {
 /// R14 (PRO-06): `BeaconBlockEntity.tick` climbs only to `lastSetBlock`,
 /// the `WORLD_SURFACE` heightmap (the cell above the column's highest
 /// block): a beam with seven cells to check finishes in one tick, and its
-/// last section ends one cell above the top block.
+/// last section ends one cell above the top block (the beam shows once
+/// the 80-tick update has read the pyramid, `getBeamSections`).
 #[test]
 fn the_beam_climbs_only_to_the_world_surface() {
     let mut w = world();
     let top = IVec3::new(8, 100, 8);
+    pyramid(&mut w, top, 1, Block::IRON_BLOCK);
     w.set_block(top, BEACON);
     w.set_block(top + IVec3::Y * 3, Block::stained_glass(crate::color::DyeColor::Red));
     w.set_block(top + IVec3::Y * 5, Block::stained_glass(crate::color::DyeColor::Blue));
     assert_eq!(w.world_surface_height(top.x, top.z), Some(top.y + 5));
-    run(&mut w, 1);
+    // Each tick's climb finishes; the 80-tick update reads the pyramid.
+    run(&mut w, 80);
     let heights: Vec<i32> = w.beacon(top).unwrap().beam().iter().map(|s| s.height).collect();
     assert_eq!(heights, [3, 2, 2], "beacon to the red glass, red, mixed to y 106");
     // A block higher up lengthens the scan to its own surface.
