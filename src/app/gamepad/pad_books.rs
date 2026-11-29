@@ -156,7 +156,8 @@ impl Game {
                 let Some(bot) = self.agents.players.get_mut(name) else { return false };
                 match bot.agent.session.take_lectern_book(&mut self.world, pos) {
                     Ok(Some(rest)) => {
-                        let (eye, dir) = (bot.agent.session.player.eye(), bot.agent.session.player.forward().as_dvec3());
+                        let (eye, dir) =
+                            (bot.agent.session.player.eye(), bot.agent.session.player.forward().as_dvec3());
                         self.mobs.entities.throw(rest, eye, dir);
                     }
                     Ok(None) => {}

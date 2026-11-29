@@ -6,7 +6,6 @@
 
 use glam::IVec3;
 
-use voxelcraft::env_cues::Cue;
 use crate::inventory::{HOTBAR_SLOTS, SLOTS, Stack, move_into};
 use crate::item::Item;
 use crate::render::ui::Ui;
@@ -14,6 +13,7 @@ use crate::world::World;
 use crate::world::block::Block;
 use voxelcraft::content::banner_patterns as bp;
 use voxelcraft::crafting::stonecutting;
+use voxelcraft::env_cues::Cue;
 use voxelcraft::inventory::components::BannerPattern;
 use voxelcraft::session::PlayerSession;
 

@@ -1,11 +1,11 @@
 //! Java 1.21 player leads and fence knots. Anchors use stable profile ids.
 use super::{Ctx, Entities, Mob, MobKind, MobWorld, PlayerId, Rng};
+use crate::world::vibration::{EventSource, GameEvent};
 use crate::{
     inventory::{Stack, StackName},
     item::Item,
     world::block::{Block, Shaped},
 };
-use crate::world::vibration::{EventSource, GameEvent};
 use glam::{DVec3, IVec3};
 use serde_json::{Value, json};
 

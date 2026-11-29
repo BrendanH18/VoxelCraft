@@ -13,14 +13,21 @@ impl Game {
         use voxelcraft::env_cues::Cue;
         let player = &self.session.player;
         let (min, max) = player.collision_shape().aabb(player.pos);
-        let (min, max) = (min + glam::DVec3::new(1.0e-6, 0.4 + 1.0e-6, 1.0e-6), max - glam::DVec3::new(1.0e-6, 0.4 + 1.0e-6, 1.0e-6));
+        let (min, max) = (
+            min + glam::DVec3::new(1.0e-6, 0.4 + 1.0e-6, 1.0e-6),
+            max - glam::DVec3::new(1.0e-6, 0.4 + 1.0e-6, 1.0e-6),
+        );
         let mut column = None;
         if min.y <= max.y {
             let (lo, hi) = (min.floor().as_ivec3(), max.floor().as_ivec3());
             'search: for y in lo.y..=hi.y {
                 for z in lo.z..=hi.z {
                     for x in lo.x..=hi.x {
-                        if let Some(b) = self.world.get_block(glam::IVec3::new(x, y, z)).filter(|&b| crate::world::bubble::is_column(b)) {
+                        if let Some(b) = self
+                            .world
+                            .get_block(glam::IVec3::new(x, y, z))
+                            .filter(|&b| crate::world::bubble::is_column(b))
+                        {
                             column = Some(crate::world::bubble::drags(b));
                             break 'search;
                         }

@@ -247,7 +247,12 @@ impl HeadlessHost {
                     .map(|&(_, d)| d)
                     .fold(0.0, f32::max);
                 if damage > 0.0 {
-                    agent.hurt(damage, crate::simulation::damage::Cause::FALLING_ANVIL, DVec3::ZERO, &mut self.entities);
+                    agent.hurt(
+                        damage,
+                        crate::simulation::damage::Cause::FALLING_ANVIL,
+                        DVec3::ZERO,
+                        &mut self.entities,
+                    );
                 }
             }
         }

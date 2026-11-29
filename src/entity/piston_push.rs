@@ -58,7 +58,15 @@ impl super::Entities {
             let shape = super::projectile::ARROW_SHAPE;
             push_body(
                 world,
-                PushBody { pos: &mut t.pos, vel: &mut t.vel, vel_per_tick: 1.0, shape, on_ground: None, noclip, step: 0.0 },
+                PushBody {
+                    pos: &mut t.pos,
+                    vel: &mut t.vel,
+                    vel_per_tick: 1.0,
+                    shape,
+                    on_ground: None,
+                    noclip,
+                    step: 0.0,
+                },
             );
         }
         // `EndCrystal.tick` never moves it, so a slime block's launch does
