@@ -412,11 +412,13 @@ impl Game {
             // interpolation, so the new facing shows at once; mouse motion
             // turns from it.
             Command::Rotate(turn) => voxelcraft::agent::command::rotate(&mut self.session.player, turn)?,
-            Command::SpawnPoint(pos) => {
+            Command::SpawnPoint(pos, rotation) => {
                 let p = pos.resolve(self.session.player.pos)?.floor().as_ivec3();
                 self.session.spawn_bed = None;
                 self.session.spawn_anchor = None;
                 self.session.spawn_point = Some(p);
+                // v1.0 R2: the stored angle (`SetSpawnCommand.setSpawn`).
+                self.session.spawn_angle = voxelcraft::agent::command::spawn_angle(rotation, &self.session.player);
                 return Ok(format!("Set spawn point to {} {} {}", p.x, p.y, p.z));
             }
             Command::Time(time) => {

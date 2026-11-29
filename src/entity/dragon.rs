@@ -2353,7 +2353,13 @@ impl Dragon {
             let bite = self.parts[3..5].iter().any(|&(_, min, max)| overlaps(t, min - DVec3::ONE, max + DVec3::ONE));
             if bite {
                 events.push(EntityEvent::PlayerHit {
-                    java: None,
+                    // v1.0 second gap round R3: `EnderDragon.hurt`'s
+                    // `hurtServer(mobAttack(this), 10)`: its default push
+                    // away from the dragon.
+                    java: Some(crate::knockback::Hit {
+                        pushes: [Some(crate::knockback::Push::hurt(self.pos, t.pos)), None],
+                        ..Default::default()
+                    }),
                     player: t.id,
                     damage: 10.0,
                     knockback: glam::Vec3::ZERO,

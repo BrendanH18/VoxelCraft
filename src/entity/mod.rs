@@ -236,6 +236,16 @@ pub enum MobSound {
     /// v1.0 final F9: an item frame or painting a piston broke
     /// (`ITEM_FRAME_BREAK`, `GLOW_ITEM_FRAME_BREAK` or `PAINTING_BREAK`).
     DecorBroken(decor::Kind),
+    /// v1.0 second gap round R3: a player's attack sounds, a shield's block
+    /// and break, and equip sounds, played at the player or mob in the
+    /// player's sound category (`crate::combat_cues`).
+    Combat(crate::combat_cues::Cue),
+    /// v1.0 second gap round R3: a mob's equip sound (`onEquipItem`), in
+    /// its category: hostile for monsters, neutral for animals.
+    MobEquip(crate::combat_cues::Cue, bool),
+    /// v1.0 second gap round R3: what a sweep did to an armor stand (a
+    /// wobble or a break), heard as a punch on one is.
+    Decor(decor::Effect),
 }
 
 /// Something an entity did that the game needs to react to.
@@ -266,6 +276,11 @@ pub enum EntityEvent {
         /// v1.0 gap Track 8e: the projectile's owner, whom TNT it primes
         /// names (`TntBlock.onProjectileHit`).
         by: Option<trident::Owner>,
+        /// v1.0 R2: an `#impact_projectiles` projectile (arrows, tridents,
+        /// snowballs, eggs, fireballs, wither skulls, firework rockets and
+        /// wind charges), which `Projectile.mayBreak` lets break chorus
+        /// flowers and decorated pots.
+        impact: bool,
     },
     /// A mob or arrow hit `player`: apply `damage` and add `knockback` to
     /// their velocity; `cause` is the death message. A hit with `java` set
@@ -1437,6 +1452,9 @@ pub struct Entities {
     /// The entity_drops gamerule: destroyed boats and minecarts drop their
     /// item and contents.
     pub entity_drops: bool,
+    /// v1.0 R2: the block_drops gamerule, for armor stands, whose item and
+    /// equipment drop through `Block.popResource` (`ArmorStand.brokenByPlayer`).
+    pub block_drops: bool,
     /// The spawner_blocks_work gamerule: monster spawners tick.
     pub spawner_blocks: bool,
     /// The world spawn point when it lies in this dimension (Java's
@@ -1598,6 +1616,7 @@ impl Entities {
             monster_spawning: true,
             tnt_explodes: true,
             entity_drops: true,
+            block_drops: true,
             spawner_blocks: true,
             world_spawn: None,
             villager_griefing: true,
@@ -2520,16 +2539,16 @@ impl Entities {
     }
 
     /// Gently pushes overlapping mobs apart, and crams them (R10, MOB-02a).
-    fn separate(&mut self, dt: f64, ctx: &Ctx) {
+    fn separate(&mut self, dt: f64, ctx: &Ctx, events: &mut Vec<EntityEvent>) {
         self.separation.run(&mut self.mobs, dt);
-        self.cram(dt, ctx);
+        self.cram(dt, ctx, events);
     }
 
     /// R10 (MOB-02a): `LivingEntity.pushEntities`' cramming. A mob whose box
     /// meets more than `maxEntityCramming - 1` pushable entities that aren't
     /// passengers (mobs, players, minecarts and boats) takes 6 `cramming`
     /// damage one tick in four (`random.nextInt(4) == 0`).
-    fn cram(&mut self, dt: f64, ctx: &Ctx) {
+    fn cram(&mut self, dt: f64, ctx: &Ctx, events: &mut Vec<EntityEvent>) {
         let max = self.max_entity_cramming;
         if max <= 0 {
             return;
@@ -2568,8 +2587,18 @@ impl Entities {
             for _ in 0..ticks {
                 if self.rng.next_int(4) == 0 && self.mobs[i].alive() {
                     let rng = &mut self.rng;
-                    self.mobs[i].hit_cause = Some(crate::simulation::damage::Cause::CRAMMING);
-                    self.mobs[i].damage_bypassing_wolf_armor(6.0, None, rng);
+                    let m = &mut self.mobs[i];
+                    m.hit_cause = Some(crate::simulation::damage::Cause::CRAMMING);
+                    // v1.0 R2: a crammed mob's death drops its loot.
+                    if m.damage_bypassing_wolf_armor(6.0, None, rng) {
+                        events.push(EntityEvent::MobKilled {
+                            kind: m.kind,
+                            pos: m.pos,
+                            burning: m.burning,
+                            player_kill: m.player_hit_left > 0.0,
+                            looting: 0,
+                        });
+                    }
                 }
             }
         }
@@ -2823,6 +2852,16 @@ impl Entities {
         let hit = self.fight_raycast_all(origin, dir, max_dist)?;
         let mob = self.raycast(origin, dir, max_dist).map_or(f64::INFINITY, |(_, t)| t);
         (hit.1 < mob).then_some(hit)
+    }
+
+    /// v1.0 second gap round R3: the box of an End crystal or dragon part,
+    /// which a sword's sweep spreads from (`Player.doSweepAttack`).
+    pub fn fight_box(&self, hit: dragon::Hit) -> Option<(DVec3, DVec3)> {
+        dragon::Boxes::new(self.fight.as_ref(), &self.wild_dragons, &self.crystals)
+            .list
+            .into_iter()
+            .find(|&(h, ..)| h == hit)
+            .map(|(_, min, max)| (min, max))
     }
 
     /// A player's melee `hit` on a crystal or the dragon for `damage`.
@@ -3203,6 +3242,15 @@ impl Entities {
     /// by `strength`; the attack knockback is the Knockback level over two,
     /// plus half a level for a sprint hit ([`crate::knockback::attack_strength`]).
     pub fn player_melee(&mut self, index: usize, hit: PlayerMelee) -> Option<MobKind> {
+        self.player_melee_landed(index, hit).0
+    }
+
+    /// v1.0 second gap round R3: [`Entities::player_melee`], also returning
+    /// whether the target's `hurtServer` took the hit (`Player.attack`'s
+    /// `wasHurt`): false when the mob was already dead, refused it (the hurt
+    /// cooldown, a charging Wither, an allay hit by its own player), which
+    /// plays `entity.player.attack.nodamage` instead of the attack sounds.
+    pub fn player_melee_landed(&mut self, index: usize, hit: PlayerMelee) -> (Option<MobKind>, bool) {
         use crate::enchant::Enchantment;
         let PlayerMelee {
             held,
@@ -3218,9 +3266,9 @@ impl Entities {
             armor_effectiveness,
             pitch,
         } = hit;
-        let target = self.mobs.get(index).filter(|m| m.alive())?;
+        let Some(target) = self.mobs.get(index).filter(|m| m.alive()) else { return (None, false) };
         if target.allay.as_ref().is_some_and(|s| s.player == Some(owner)) {
-            return None;
+            return (None, false);
         }
         let spiked = matches!(target.kind, MobKind::Guardian | MobKind::ElderGuardian)
             && target.aquatic.as_ref().is_some_and(|a| a.beam.is_some() || target.vel.length_squared() < 0.1);
@@ -3239,7 +3287,8 @@ impl Entities {
         let extra = crate::knockback::attack_strength(0.0, u32::from(knockback), sprint_knockback);
         // Fire Aspect is a post-attack effect: a hit `hurtServer` refuses
         // (the hurt cooldown, v1.0 gap Track 8d) sets nothing alight.
-        if fire > 0.0 && !self.mobs[index].refuses_hit(damage) {
+        let landed = !self.mobs[index].refuses_hit(damage);
+        if fire > 0.0 && landed {
             self.mobs[index].ignite(fire);
         }
         if spiked {
@@ -3266,7 +3315,7 @@ impl Entities {
             m.player_hit_by(owner);
             m.sulfur_knockback(eye, look, origin, damage, origin.x - pos.x, origin.z - pos.z);
             self.sulfur_sound(sulfur_cube::Cue::Hit, pos);
-            return None;
+            return (None, landed);
         }
         let hit = crate::knockback::Hit::melee(origin, pos, yaw, extra);
         self.mobs[index].armor_effectiveness = armor_effectiveness;
@@ -3300,49 +3349,66 @@ impl Entities {
             );
         }
         let sword = held.and_then(|s| s.item.as_tool()).is_some_and(|(k, _)| k == crate::item::ToolKind::Sword);
-        if sweep && sword {
-            use crate::knockback::{Push, SWEEP_RANGE_SQR, SWEEP_STRENGTH, in_sweep_box, sweep_damage};
-            let level = u32::from(enchants.level(Enchantment::SweepingEdge));
+        // `doSweepAttack` runs only after a hit `hurtOrSimulate` took.
+        if sweep && sword && landed {
             let target_box = self.mobs[index].aabb();
-            let near: Vec<usize> = (0..self.mobs.len())
-                .filter(|&i| {
-                    let m = &self.mobs[i];
-                    i != index
-                        && m.allay.as_ref().is_none_or(|s| s.player != Some(owner))
-                        && m.alive()
-                        && in_sweep_box(target_box, m.aabb())
-                        && m.pos.distance_squared(origin) < SWEEP_RANGE_SQR
-                })
-                .collect();
-            for i in near {
-                let bonus = crate::enchant::damage_bonus(enchants, self.mobs[i].kind.creature());
-                let damage = sweep_damage(base, level, bonus, strength);
-                if fire > 0.0 {
-                    self.mobs[i].ignite(fire);
-                }
-                // `hurtServer`'s push away from the attacker, then the sweep's along its facing.
-                let pushes = [Some(Push::hurt(origin, self.mobs[i].pos)), Some(Push::facing(SWEEP_STRENGTH, yaw))];
-                let old_health = self.mobs[i].health;
-                let killed = self.hurt_by_player(i, damage, &pushes, owner);
-                // The sweep hurts with the player's damage source, so swept mobs
-                // retaliate and remember it like the main target.
-                if self.mobs[i].health < old_health {
-                    self.player_hurt_mob(i, owner, killed.is_some());
-                    self.bane_slowness(i, enchants);
-                }
-                if let Some(kind) = killed {
-                    let at = self.mobs[i].pos;
-                    self.drop_loot_with_fire(
-                        kind,
-                        at,
-                        enchants.level(Enchantment::Looting),
-                        self.mobs[i].burning || fire > 0.0,
-                        true,
-                    );
-                }
+            self.player_sweep(target_box, Some(index), PlayerSweep { held, base, strength, origin, yaw, owner });
+        }
+        (killed, landed)
+    }
+
+    /// `Player.doSweepAttack` around the box of the entity a player's sword
+    /// hit (a mob, or since v1.0 second gap round R3 a minecart, an End
+    /// crystal or a dragon part): every living mob but the target (`exclude`)
+    /// whose box meets the target's grown by (1, 0.25, 1) and whose feet are
+    /// within three blocks of the attacker takes `1 + ratio * base` plus its
+    /// own enchantment bonus, scaled by the charge, then the hurt push and the
+    /// sweep's 0.4 push along the attacker's facing; Fire Aspect and the
+    /// other post-attack effects follow only a hit the mob took.
+    pub fn player_sweep(&mut self, target_box: (DVec3, DVec3), exclude: Option<usize>, sweep: PlayerSweep) {
+        use crate::enchant::Enchantment;
+        use crate::knockback::{Push, SWEEP_RANGE_SQR, SWEEP_STRENGTH, in_sweep_box, sweep_damage};
+        let PlayerSweep { held, base, strength, origin, yaw, owner } = sweep;
+        let enchants = held.map_or(Default::default(), |s| s.active_enchants());
+        let fire = crate::mining::weapon_extras(held).1;
+        let level = u32::from(enchants.level(Enchantment::SweepingEdge));
+        let near: Vec<usize> = (0..self.mobs.len())
+            .filter(|&i| {
+                let m = &self.mobs[i];
+                Some(i) != exclude
+                    && m.allay.as_ref().is_none_or(|s| s.player != Some(owner))
+                    && m.alive()
+                    && in_sweep_box(target_box, m.aabb())
+                    && m.pos.distance_squared(origin) < SWEEP_RANGE_SQR
+            })
+            .collect();
+        for i in near {
+            let bonus = crate::enchant::damage_bonus(enchants, self.mobs[i].kind.creature());
+            let damage = sweep_damage(base, level, bonus, strength);
+            if fire > 0.0 && !self.mobs[i].refuses_hit(damage) {
+                self.mobs[i].ignite(fire);
+            }
+            // `hurtServer`'s push away from the attacker, then the sweep's along its facing.
+            let pushes = [Some(Push::hurt(origin, self.mobs[i].pos)), Some(Push::facing(SWEEP_STRENGTH, yaw))];
+            let old_health = self.mobs[i].health;
+            let killed = self.hurt_by_player(i, damage, &pushes, owner);
+            // The sweep hurts with the player's damage source, so swept mobs
+            // retaliate and remember it like the main target.
+            if self.mobs[i].health < old_health {
+                self.player_hurt_mob(i, owner, killed.is_some());
+                self.bane_slowness(i, enchants);
+            }
+            if let Some(kind) = killed {
+                let at = self.mobs[i].pos;
+                self.drop_loot_with_fire(
+                    kind,
+                    at,
+                    enchants.level(Enchantment::Looting),
+                    self.mobs[i].burning || fire > 0.0,
+                    true,
+                );
             }
         }
-        killed
     }
 
     /// `bane_of_arthropods`' `post_attack` effect on a direct hit: a mob in
@@ -3394,6 +3460,22 @@ impl Entities {
             }
         }
     }
+}
+
+/// v1.0 second gap round R3: a player's sword sweep; see
+/// [`Entities::player_sweep`].
+#[derive(Clone, Copy, Debug)]
+pub struct PlayerSweep {
+    pub held: Option<crate::inventory::Stack>,
+    /// The hit's charge-scaled base damage (`Player.attack`'s `baseDamage`).
+    pub base: f32,
+    /// Attack-strength charge, 0..=1.
+    pub strength: f32,
+    /// The attacker's feet.
+    pub origin: DVec3,
+    /// The attacker's Java yaw in degrees.
+    pub yaw: f32,
+    pub owner: PlayerId,
 }
 
 /// A player's melee hit on a mob; see [`Entities::player_melee`].

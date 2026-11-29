@@ -195,6 +195,16 @@ pub struct Hurts {
     pub stalagmite: f32,
     /// v0.16 Track B: a glide into a wall (`fly_into_wall`).
     pub kinetic: f32,
+    /// v1.0 R2: Poison's hit this tick (`PoisonMobEffect.applyEffectTick`:
+    /// `hurtServer(magic, 1)` while health is above 1), which adapters send
+    /// through the full hurt path: hurt cooldown, protection, Resistance,
+    /// absorption, Infested.
+    pub poison: f32,
+    /// v1.0 R2: Wither's hit this tick (`hurtServer(wither, 1)`), the same way.
+    pub wither: f32,
+    /// v1.0 R2: a kept Instant Damage's hit this tick (`/effect give`;
+    /// `HealOrHarmMobEffect`'s `hurtServer(magic, 6 << amplifier)`).
+    pub magic: f32,
 }
 
 /// Minecraft's hunger: a food bar backed by a hidden saturation buffer that
@@ -389,10 +399,15 @@ pub struct Vitals {
     freeze_clock: f32,
     freeze_tick: u64,
     /// v0.15 Track D: hits taken under Infested since the session last
-    /// rolled them for silverfish (`InfestedMobEffect.onMobHurt`). Not saved.
+    /// rolled them for silverfish (`InfestedMobEffect.onMobHurt`); v1.0 R2:
+    /// adapters roll them as each hit lands. Not saved.
     pub infested_hits: u8,
     /// v1.0 Track 9: totems of undying used, for the game event. Not saved.
     pub totems_used: u32,
+    /// v1.0 R2: `Player.actuallyHurt`'s `DAMAGE_TAKEN` and `DAMAGE_ABSORBED`
+    /// awards (tenths, rounded per hit) not yet added to the session's
+    /// statistics ([`crate::session::PlayerSession::settle_effect_hooks`]).
+    pub damage_stats: [u32; 2],
 }
 
 impl Default for Vitals {
@@ -436,6 +451,7 @@ impl Default for Vitals {
             freeze_tick: 0,
             infested_hits: 0,
             totems_used: 0,
+            damage_stats: [0; 2],
         }
     }
 }
@@ -640,6 +656,10 @@ impl Vitals {
         // still lands (immunity, knockback, armor wear), so `taken` stays the
         // damage dealt before absorption.
         let lost = self.effects.absorb(taken);
+        // v1.0 R2: `awardStat(DAMAGE_ABSORBED)` and `DAMAGE_TAKEN`, in tenths.
+        let tenths = |v: f32| if v > 0.0 && v < f32::MAX { (v * 10.0).round() as u32 } else { 0 };
+        self.damage_stats[1] = self.damage_stats[1].saturating_add(tenths(taken - lost));
+        self.damage_stats[0] = self.damage_stats[0].saturating_add(tenths(lost));
         if lost > 0.0 {
             self.health = (self.health - lost).max(0.0);
             self.hunger.exhaust(cause.kind.exhaustion());
@@ -680,7 +700,11 @@ impl Vitals {
             self.killed_by = Some(cause.kind);
             self.killer = killer;
             self.time_since_rest = 0;
-        } else if self.effects.has(super::effects::Effect::Infested) {
+        }
+        // `hurtServer` calls every effect's `onMobHurt` after a hit that
+        // landed, the killing one too (26.3's `die` keeps the effects; a
+        // totem clears them first, which the settling sees).
+        if self.effects.has(super::effects::Effect::Infested) {
             self.infested_hits = self.infested_hits.saturating_add(1);
         }
         (landed, taken)
@@ -758,20 +782,21 @@ impl Vitals {
         if effect.food > 0 {
             self.hunger.eat(effect.food.min(255) as u8, effect.food as f32 * 2.0);
         }
-        // Poison never takes the last half heart, and armor doesn't help.
-        if effect.poison > 0.0 && self.health > 1.0 && !creative {
-            // Poison is magic damage through `hurtServer`: Resistance cuts it and
-            // absorption takes it before health.
-            let lost = self.effects.absorb(effect.poison * self.effects.resistance_factor());
-            self.health = (self.health - lost).max(1.0);
-            self.since_damage = 0.0;
+        // v1.0 R2: Poison and Wither hurt through `hurtServer` (magic and
+        // wither damage), so the adapter applies them like any other hit:
+        // the hurt cooldown, armor's protection enchantments (both bypass
+        // armor points), Resistance and absorption. Poison checks the health
+        // when it applies, not after, so 1.5 health falls to 0.5.
+        if effect.poison > 0.0 && self.health > 1.0 {
+            hurts.poison = effect.poison;
         }
         if effect.exhaustion > 0.0 {
             self.hunger.exhaust(effect.exhaustion);
         }
         if effect.wither > 0.0 {
-            self.damage(effect.wither, super::damage::Cause::WITHER, creative);
+            hurts.wither = effect.wither;
         }
+        hurts.magic = effect.damage;
         let fire_proof = self.effects.has(Effect::FireResistance);
         // Slow falling cancels falls; jump boost forgives a block per level.
         // `LivingEntity.travel` resets the fall under Slow Falling or Levitation.
@@ -1708,6 +1733,19 @@ mod tests {
         assert_eq!((v.effects.absorption(), v.health), (0.0, 16.0));
     }
 
+    /// One rule tick with the adapters' part: Poison and Wither through
+    /// [`Vitals::damage`] (no armor here).
+    fn tick_effects(v: &mut Vitals) -> Hurts {
+        use super::super::damage::Cause;
+        let h = v.tick_rules(0.05, &ground(0.0), false, Difficulty::Normal, false);
+        for (damage, cause) in [(h.poison, Cause::MAGIC), (h.wither, Cause::WITHER)] {
+            if damage > 0.0 {
+                v.damage(damage, cause, false);
+            }
+        }
+        h
+    }
+
     /// Poison is magic damage through `hurtServer`, so absorption takes it,
     /// and the spent effect ends on the following tick.
     #[test]
@@ -1717,16 +1755,81 @@ mod tests {
         v.apply_effect(Effect::Poison, 0, 600);
         v.apply_effect(Effect::Absorption, 0, 2400);
         for _ in 0..100 {
-            v.tick_rules(0.05, &ground(0.0), false, Difficulty::Normal, false);
+            tick_effects(&mut v);
         }
         // Poison I hurts at 600, 575, 550 and 525 ticks left: four points, all absorbed.
         assert_eq!(v.health, 20.0);
         assert_eq!(v.effects.absorption(), 0.0);
         assert!(!v.effects.has(Effect::Absorption));
         for _ in 0..50 {
-            v.tick_rules(0.05, &ground(0.0), false, Difficulty::Normal, false);
+            tick_effects(&mut v);
         }
         assert_eq!(v.health, 18.0, "500 and 475 ticks left hurt health");
+    }
+
+    /// v1.0 R2: `PoisonMobEffect.applyEffectTick` hurts while health is
+    /// above 1 (`hurtServer(magic, 1)`), and Wither always; the rule tick
+    /// hands both to the adapter instead of taking health itself, and the
+    /// hits start and respect the hurt cooldown like any other.
+    #[test]
+    fn poison_and_wither_are_hits_through_the_hurt_path() {
+        use super::super::effects::Effect;
+        let mut v = Vitals::default();
+        v.apply_effect(Effect::Poison, 0, 600);
+        let h = v.tick_rules(0.05, &ground(0.0), false, Difficulty::Normal, false);
+        assert_eq!((h.poison, h.wither, v.health), (1.0, 0.0, 20.0), "the rule tick takes nothing itself");
+        assert_eq!(v.damage(h.poison, super::super::damage::Cause::MAGIC, false), 1.0);
+        // The poison hit started the cooldown: a 3 inside it lands only 2.
+        assert_eq!(v.damage(3.0, "test", false), 2.0);
+        assert_eq!(v.health, 17.0);
+        // Health 1.5 is above 1, so the hit lands and leaves half a heart;
+        // at 0.5 Poison does nothing.
+        let mut v = Vitals::default();
+        v.apply_effect(Effect::Poison, 0, 600);
+        v.health = 1.5;
+        tick_effects(&mut v);
+        assert_eq!(v.health, 0.5);
+        for _ in 0..100 {
+            assert_eq!(tick_effects(&mut v).poison, 0.0);
+        }
+        assert_eq!(v.health, 0.5);
+        // Wither II (every 20 ticks) kills at half a heart.
+        v.effects.clear();
+        v.apply_effect(Effect::Wither, 1, 200);
+        let h = tick_effects(&mut v);
+        assert_eq!(h.wither, 1.0);
+        assert!(v.is_dead());
+        assert_eq!(v.killed_by(), Some(super::super::damage::DamageType::Wither));
+    }
+
+    /// v1.0 R2: `Player.actuallyHurt`'s statistics, in tenths rounded per
+    /// hit: what absorption took (`DAMAGE_ABSORBED`) and what health lost
+    /// (`DAMAGE_TAKEN`).
+    #[test]
+    fn hits_count_damage_taken_and_absorbed() {
+        use super::super::effects::Effect;
+        let mut v = Vitals::default();
+        v.apply_effect(Effect::Absorption, 0, 2400);
+        v.damage(5.25, "test", false);
+        assert_eq!(v.damage_stats, [13, 40]);
+        assert_eq!(v.health, 18.75);
+    }
+
+    /// v1.0 R2: `hurtServer` runs `onMobHurt` after every hit that landed,
+    /// the killing one too, but not after one the hurt cooldown refused.
+    #[test]
+    fn infested_counts_every_landed_hit_including_the_last() {
+        use super::super::effects::Effect;
+        let mut v = Vitals::default();
+        v.apply_effect(Effect::Infested, 0, 600);
+        v.damage(2.0, "test", false);
+        v.damage(1.0, "test", false);
+        assert_eq!(v.infested_hits, 1, "the second hit was refused");
+        v.health = 1.0;
+        v.tick_rules(0.6, &ground(0.0), false, Difficulty::Normal, false);
+        v.damage(5.0, "test", false);
+        assert!(v.is_dead());
+        assert_eq!(v.infested_hits, 2);
     }
 
     /// Real player physics on generated terrain feeding the rules.

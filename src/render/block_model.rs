@@ -73,7 +73,7 @@ pub fn held_model(h: &crate::entity::model::HeldItemModel) -> BlockModel {
     .then_some((stack, voxelcraft::content::item_models::Context::ThirdPersonRightHand));
     let block = if mesh.is_some() { None } else { h.block.or_else(|| crate::item::model_block(&stack)) };
     let icon = match (mesh, block) {
-        (None, None) => h.icon.or_else(|| stack.item.flat_layer()),
+        (None, None) => h.icon.or_else(|| crate::item::stack_flat_layer(&stack)),
         _ => None,
     };
     let tint =

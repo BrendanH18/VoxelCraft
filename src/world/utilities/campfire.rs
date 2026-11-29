@@ -258,8 +258,8 @@ impl World {
         if campfire_of(old).is_some()
             && campfire_of(new).is_none()
             && let Some(slots) = self.utilities.campfires.remove(&p)
-            && self.tile_drops
         {
+            // `Containers.dropContents`, which no rule gates (v1.0 R2).
             self.drops.extend(slots.items.into_iter().flatten().map(|s| (p, s)));
         }
         if let Some(c) = campfire_of(new)

@@ -200,14 +200,14 @@ pub const JAVA_RULES: [RuleDef; 59] = [
     boolean("advance_time", "doDaylightCycle", true, I),
     boolean("advance_weather", "doWeatherCycle", true, I),
     boolean("allow_entering_nether_using_portals", "allowEnteringNetherUsingPortals", true, I),
-    boolean("block_drops", "doTileDrops", true, P),
+    boolean("block_drops", "doTileDrops", true, I),
     boolean("block_explosion_drop_decay", "blockExplosionDropDecay", true, I),
     boolean("command_blocks_work", "enableCommandBlocks", true, M("unscheduled")),
     boolean("command_block_output", "commandBlockOutput", true, M("unscheduled")),
     boolean("drowning_damage", "drowningDamage", true, I),
     boolean("elytra_movement_check", "disableElytraMovementCheck", true, N("server anti-cheat")),
     boolean("ender_pearls_vanish_on_death", "enderPearlsVanishOnDeath", true, I),
-    boolean("entity_drops", "doEntityDrops", true, P),
+    boolean("entity_drops", "doEntityDrops", true, I),
     boolean("fall_damage", "fallDamage", true, I),
     boolean("fire_damage", "fireDamage", true, I),
     integer("fire_spread_radius_around_player", "fireSpreadRadiusAroundPlayer", 128, -1, i32::MAX, I),
@@ -223,7 +223,7 @@ pub const JAVA_RULES: [RuleDef; 59] = [
     integer("max_block_modifications", "commandModificationBlockLimit", 32768, 1, i32::MAX, N("no fill or clone")),
     integer("max_command_forks", "maxCommandForkCount", 65536, 0, i32::MAX, N("no functions")),
     integer("max_command_sequence_length", "maxCommandChainLength", 65536, 0, i32::MAX, N("no functions")),
-    integer("max_entity_cramming", "maxEntityCramming", 24, 0, i32::MAX, M("v0.17")),
+    integer("max_entity_cramming", "maxEntityCramming", 24, 0, i32::MAX, P),
     integer("max_minecart_speed", "minecartMaxSpeed", 8, 1, 1000, N("experimental minecart rewrite")),
     integer("max_snow_accumulation_height", "snowAccumulationHeight", 1, 0, 8, I),
     boolean("mob_drops", "doMobLoot", true, I),
@@ -234,7 +234,7 @@ pub const JAVA_RULES: [RuleDef; 59] = [
     integer("players_nether_portal_creative_delay", "playersNetherPortalCreativeDelay", 0, 0, i32::MAX, I),
     integer("players_nether_portal_default_delay", "playersNetherPortalDefaultDelay", 80, 0, i32::MAX, I),
     integer("players_sleeping_percentage", "playersSleepingPercentage", 100, 0, i32::MAX, I),
-    boolean("projectiles_can_break_blocks", "projectilesCanBreakBlocks", true, M("v0.12")),
+    boolean("projectiles_can_break_blocks", "projectilesCanBreakBlocks", true, I),
     boolean("pvp", "pvp", true, M("v1.x")),
     boolean("raids", "disableRaids", true, I),
     integer("random_tick_speed", "randomTickSpeed", 3, 0, i32::MAX, I),
@@ -504,6 +504,7 @@ impl GameRules {
             difficulty: crate::world::WorldRules::default().difficulty,
             max_snow_accumulation_height: self.int("max_snow_accumulation_height") as u8,
             spawn_wardens: self.bool("spawn_wardens"),
+            entity_drops: self.bool("entity_drops"),
         }
     }
 
@@ -1068,6 +1069,7 @@ mod tests {
                 difficulty: 2,
                 max_snow_accumulation_height: 1,
                 spawn_wardens: true,
+                entity_drops: true,
             }
         );
     }

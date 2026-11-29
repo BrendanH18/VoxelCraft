@@ -180,6 +180,7 @@ impl ThrownPotion {
                     self.burning(),
                     self.owner.is_none(),
                     self.owner.map(super::trident::Owner::Player),
+                    false,
                 ));
                 self.pos = next;
                 self.shatter(ctx, mobs, boss, rng, events);

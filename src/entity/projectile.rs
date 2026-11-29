@@ -620,6 +620,8 @@ impl Arrow {
                     ) || burning && lights(b)
                         // v0.16 Track A: `ChorusFlowerBlock.onProjectileHit`.
                         || crate::world::end_blocks::flower_age(b).is_some()
+                        // v1.0 R2: `DecoratedPotBlock.onProjectileHit`.
+                        || crate::world::utilities::decorated_pot_of(b).is_some()
                 }) {
                     events.push(EntityEvent::ProjectileBlockHit {
                         cell,
@@ -629,6 +631,7 @@ impl Arrow {
                         burning,
                         mob_owned: self.shooter.is_some(),
                         by: owner_of(self.owner, self.shooter),
+                        impact: true,
                     });
                 }
                 self.age = 0.0;
@@ -937,10 +940,17 @@ pub(super) fn in_rain<W: super::MobWorld + ?Sized>(world: &W, pos: DVec3, height
     world.rains_on(cell) || world.rains_on(glam::IVec3::new(cell.x, (pos.y + height).floor() as i32, cell.z))
 }
 
+/// v1.0 R2: a block an impact projectile breaks when `Projectile.mayBreak`
+/// allows: a chorus flower or a decorated pot.
+pub(crate) fn breaks_on_impact(b: crate::world::block::Block) -> bool {
+    crate::world::end_blocks::flower_age(b).is_some() || crate::world::utilities::decorated_pot_of(b).is_some()
+}
+
 /// v1.0 gap Track 8d: `Projectile.onHitBlock`'s `onProjectileHit` for a
 /// projectile other than an arrow or trident that entered the solid
 /// `cell` from `from`: target blocks and redstone ore react, and a burning
 /// one lights a candle or campfire or primes TNT.
+/// v1.0 R2: `impact` marks an `#impact_projectiles` projectile.
 /// `by` is its owner (v1.0 gap Track 8e).
 pub(super) fn block_hit(
     cell: glam::IVec3,
@@ -948,12 +958,13 @@ pub(super) fn block_hit(
     burning: bool,
     mob_owned: bool,
     by: Option<super::trident::Owner>,
+    impact: bool,
 ) -> EntityEvent {
     let d = from.floor().as_ivec3() - cell;
     let axis = (0..3).max_by_key(|&a| d[a].abs()).unwrap_or(1);
     let mut normal = glam::IVec3::ZERO;
     normal[axis] = d[axis].signum();
-    EntityEvent::ProjectileBlockHit { cell, pos: from, normal, arrow: false, burning, mob_owned, by }
+    EntityEvent::ProjectileBlockHit { cell, pos: from, normal, arrow: false, burning, mob_owned, by, impact }
 }
 
 /// v1.0 gap Track 8e: a projectile's owner from its player owner and the

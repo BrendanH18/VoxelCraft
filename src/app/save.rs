@@ -105,6 +105,8 @@ impl Game {
         if let Some(b) = self.session.spawn_bed {
             props.insert("bed".to_string(), format!("{},{},{}", b.x, b.y, b.z));
         }
+        // v1.0 R2: the angle stored with the spawn (an additive key).
+        props.insert("spawn_angle".to_string(), self.session.spawn_angle_to_string());
         props.insert("ender_chest".to_string(), self.ender_for_save().serialize());
         if let Some(a) = self.session.spawn_anchor {
             props.insert("spawn_anchor".to_string(), format!("{},{},{}", a.x, a.y, a.z));

@@ -25,9 +25,8 @@ impl World {
         self.track_campfire(p, old, new);
         if decorated_pot_of(old).is_some() && decorated_pot_of(new).is_none() {
             self.stash_pot(p);
-            if let Some(stack) = self.utilities.decorated.remove(&p)
-                && self.tile_drops
-            {
+            // `Containers.dropContents`, which no rule gates (v1.0 R2).
+            if let Some(stack) = self.utilities.decorated.remove(&p) {
                 self.drops.push((p, stack));
             }
         }

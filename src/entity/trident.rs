@@ -605,16 +605,20 @@ impl Trident {
             events.push(EntityEvent::Sound { sound: MobSound::Weapon(Cue::TridentThunder), pos: at });
         }
         // v1.0 gap Track 8b: a burning trident's `onProjectileHit` lights a
-        // candle or campfire, or primes TNT (`isOnFire`).
-        if self.burning() && block.is_some_and(super::projectile::lights) {
+        // candle or campfire, or primes TNT (`isOnFire`). v1.0 R2: any
+        // trident breaks a chorus flower or a decorated pot.
+        if (self.burning() && block.is_some_and(super::projectile::lights))
+            || block.is_some_and(super::projectile::breaks_on_impact)
+        {
             events.push(EntityEvent::ProjectileBlockHit {
                 cell,
                 pos: self.pos,
                 normal: IVec3::ZERO,
                 arrow: true,
-                burning: true,
+                burning: self.burning(),
                 mob_owned: matches!(self.owner, Some(Owner::Mob(_))),
                 by: self.owner,
+                impact: true,
             });
         }
         self.last_block = block;

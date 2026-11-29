@@ -43,6 +43,26 @@ impl Mob {
         self.equipment.main_hand().copied()
     }
 
+    /// v1.0 second gap round R3: the weapon this mob holds in its main hand
+    /// (`getWeaponItem`): its equipment's, or a piglin's, brute's or
+    /// zombified piglin's own weapon, which they keep apart.
+    pub fn weapon_item(&self) -> Option<Item> {
+        self.main_hand()
+            .map(|s| s.item)
+            .or_else(|| self.nether.as_ref().and_then(|n| n.weapon.item()))
+            .or_else(|| self.held.and_then(|w| w.item()))
+    }
+
+    /// v1.0 second gap round R3: `LivingEntity.getSecondsToDisableBlocking`
+    /// is above zero: the main-hand weapon has a `Weapon` component whose
+    /// `disable_blocking_for_seconds` is set, which in 26.3 only the axes'
+    /// (`Item.Properties.axe`, 5 seconds) is. A vindicator's iron axe, a
+    /// piglin brute's golden axe and any axe a mob picked up disable the
+    /// shield they hit.
+    pub fn disables_blocking(&self) -> bool {
+        self.weapon_item().and_then(Item::as_tool).is_some_and(|(kind, _)| kind == crate::item::ToolKind::Axe)
+    }
+
     /// What the main-hand weapon adds to a melee hit: its attack damage
     /// modifier (the player's attack damage with it, less the player's
     /// base 1) and Sharpness. Smite and Bane of Arthropods depend on the
@@ -209,6 +229,59 @@ pub fn equip_slot(m: &Mob, stack: &Stack) -> Option<Slot> {
 }
 
 impl Entities {
+    /// v1.0 second gap round R3: whether a hit with `cause` on a player is a
+    /// mob's melee attack (`mobAttack`, never a projectile) by a mob whose
+    /// weapon disables blocking ([`Mob::disables_blocking`]), so a shield
+    /// that stops it is disabled (`Player.blockUsingItem`).
+    pub fn hit_disables_shield(&self, cause: Cause) -> bool {
+        let Some(crate::entity::trident::Owner::Mob(uid)) = cause.by else { return false };
+        cause.kind == DamageType::MobAttack
+            && !cause.is(DamageTag::IsProjectile)
+            && self.mobs.iter().find(|m| m.uid == uid).is_some_and(Mob::disables_blocking)
+    }
+
+    /// v1.0 second gap round R3: whether the attacker behind `cause`
+    /// overrides `blockedByItem` to toss a player whose shield stopped its
+    /// melee hit: an adult hoglin or a zoglin that isn't a baby
+    /// (`HoglinBase.throwTarget`). Every other attacker's `blockedByItem`
+    /// pushes only after a partial block, which a shield never makes; the
+    /// ravager's stun is its own (`entity::illager`).
+    pub fn blocked_attacker_tosses(&self, cause: Cause) -> bool {
+        let Some(crate::entity::trident::Owner::Mob(uid)) = cause.by else { return false };
+        cause.kind == DamageType::MobAttack
+            && self
+                .mobs
+                .iter()
+                .find(|m| m.uid == uid)
+                .is_some_and(|m| matches!(m.kind, MobKind::Hoglin | MobKind::Zoglin) && !m.baby)
+    }
+
+    /// v1.0 second gap round R3: queues a combat sound (an attack, a
+    /// shield's block or break, an equip) at `pos`, which the client plays
+    /// with the entity update's other sounds.
+    pub fn combat_sound(&mut self, cue: crate::combat_cues::Cue, pos: DVec3) {
+        self.pending_sounds.push(EntityEvent::Sound { sound: super::MobSound::Combat(cue), pos });
+    }
+
+    /// v1.0 second gap round R3: the combat sounds queued for the next
+    /// update ([`Entities::combat_sound`]), in order, with where they play.
+    pub fn queued_combat_sounds(&self) -> Vec<(crate::combat_cues::Cue, DVec3)> {
+        self.pending_sounds
+            .iter()
+            .filter_map(|e| match *e {
+                EntityEvent::Sound { sound: super::MobSound::Combat(cue), pos } => Some((cue, pos)),
+                EntityEvent::Sound { sound: super::MobSound::MobEquip(cue, _), pos } => Some((cue, pos)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// v1.0 second gap round R3: queues a flight cue (the elytra's equip
+    /// sound) at `pos`.
+    pub fn flight_sound(&mut self, cue: crate::content::fireworks::Cue, pos: DVec3) {
+        self.pending_sounds.push(EntityEvent::Sound { sound: super::MobSound::Flight(cue), pos });
+    }
+
     /// `Mob.aiStep`'s looting pass for every mob with `CanPickUpLoot`, under
     /// `mobGriefing`: each item without a pickup delay whose box touches
     /// the mob's box grown by [`PICKUP_REACH`] is equipped if the mob wants
@@ -258,6 +331,15 @@ impl Entities {
                 m.equipment.set(slot, Some(taken));
                 m.equipment.set_guaranteed_drop(slot);
                 m.persistent = true;
+                // v1.0 second gap round R3: `onEquipItem` plays the piece's
+                // equip sound in the mob's category (`Monster`: hostile).
+                if !matches!(slot, Slot::MainHand | Slot::OffHand)
+                    && let Some(cue) = crate::combat_cues::Cue::equip(taken.item)
+                {
+                    let (pos, hostile) = (m.pos, m.kind.is_hostile());
+                    self.pending_sounds
+                        .push(EntityEvent::Sound { sound: super::MobSound::MobEquip(cue, hostile), pos });
+                }
                 let left = self.items[j].stack.count - taken.count;
                 if left == 0 {
                     self.items.swap_remove(j);

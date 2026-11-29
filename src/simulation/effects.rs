@@ -874,6 +874,21 @@ impl Effects {
             };
             return (out, true);
         }
+        (Outcome::default(), self.store(new))
+    }
+
+    /// v1.0 R2: `/effect give`'s `LivingEntity.addEffect`, which keeps an
+    /// instantaneous effect like any other (potions, arrows and clouds apply
+    /// theirs at once instead, through `applyInstantenousEffect`):
+    /// [`Effects::tick`] then applies Instant Health or Instant Damage on
+    /// every tick it lasts. Returns whether the effects changed.
+    pub fn add_lasting(&mut self, new: Active) -> bool {
+        self.store(new)
+    }
+
+    /// `addEffect`'s merge for a kept instance.
+    fn store(&mut self, new: Active) -> bool {
+        let Active { effect, amplifier, .. } = new;
         let changed = match self.active.iter().position(|a| a.effect == effect) {
             Some(head) => {
                 let mut chain = vec![self.active[head]];
@@ -896,7 +911,7 @@ impl Effects {
             self.set_absorption(self.absorption.max(((u32::from(amplifier) + 1) * 4) as f32));
         }
         self.clamp_absorption();
-        (Outcome::default(), changed)
+        changed
     }
 
     /// The active effects in Java's `MobEffectInstance.compareTo` order, as
@@ -979,6 +994,18 @@ impl Effects {
                     }
                     Effect::Hunger => {
                         out.exhaustion += 0.005 * (a.amplifier as f32 + 1.0);
+                        continue;
+                    }
+                    // v1.0 R2: a kept Instant Health or Instant Damage
+                    // (`InstantaneousMobEffect.shouldApplyEffectTickThisTick`:
+                    // `remainingDuration >= 1`, so every tick it lasts;
+                    // `HealOrHarmMobEffect.applyEffectTick`).
+                    Effect::InstantHealth => {
+                        out.heal += 4.0 * (1u32 << a.amplifier.min(30)) as f32;
+                        continue;
+                    }
+                    Effect::InstantDamage => {
+                        out.damage += 6.0 * (1u32 << a.amplifier.min(30)) as f32;
                         continue;
                     }
                     _ => continue,
@@ -1253,9 +1280,8 @@ impl Effects {
                 1.. if ticks < i64::from(INFINITE) => ticks as u32,
                 _ => continue,
             };
-            if effect.is_instant() {
-                continue;
-            }
+            // v1.0 R2: a kept Instant Health or Instant Damage (`/effect
+            // give`) is saved like any other effect.
             let mut a = Active::new(effect, amplifier, ticks);
             for flag in parts {
                 match flag {
