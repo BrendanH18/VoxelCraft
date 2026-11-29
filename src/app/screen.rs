@@ -5,10 +5,7 @@
 
 use glam::{DVec3, IVec3};
 
-use crate::audio::{
-    Audio, SoundSource,
-    sounds::{Material, Sound},
-};
+use crate::audio::{Audio, sounds::Sound};
 use crate::crafting::Grid;
 use crate::enchant::{self, AnvilResult, Offer};
 use crate::entity::Entities;
@@ -571,8 +568,8 @@ impl Screen<'_> {
         }
         self.session.vitals.xp.seed = enchant::new_seed();
         let at = pos.as_dvec3() + DVec3::splat(0.5);
-        // `ENCHANTMENT_TABLE_USE` is `BLOCKS`.
-        self.audio.play_in(SoundSource::Blocks, Sound::LevelUp, Some(at), 0.6, (1.5, 1.7));
+        // v1.0 second gap round R15: `ENCHANTMENT_TABLE_USE` in `BLOCKS`.
+        self.audio.env(voxelcraft::env_cues::Cue::EnchantmentTableUse, Some(at));
     }
 
     /// Shift-click from the inventory onto the table: lapis to its slot,
@@ -624,6 +621,8 @@ impl Screen<'_> {
             if xp > 0 {
                 self.world.xp_drops.push((pos, xp));
             }
+            // v1.0 second gap round R15: level event 1042.
+            self.audio.env(voxelcraft::env_cues::Cue::GrindstoneUse, Some(pos.as_dvec3() + DVec3::splat(0.5)));
             return Some(result.output);
         }
         let Container::Anvil(pos) = *self.container else { return None };
@@ -641,11 +640,14 @@ impl Screen<'_> {
         let broke = if survival { enchant::wear_anvil(self.world, pos) } else { None };
         // A broken anvil's screen closes on the next update (see
         // `Game::update_items`), returning what's held.
-        if broke == Some(true) {
-            self.audio.play(Sound::Break(Material::Stone), Some(at), 1.0, (0.5, 0.6));
+        // v1.0 second gap round R15: level events 1029 (destroyed) and
+        // 1030 (used, chipped or not).
+        let cue = if broke == Some(true) {
+            voxelcraft::env_cues::Cue::AnvilDestroy
         } else {
-            self.audio.play(Sound::Place(Material::Stone), Some(at), 0.9, (1.6, 1.8));
-        }
+            voxelcraft::env_cues::Cue::AnvilUse
+        };
+        self.audio.env(cue, Some(at));
         Some(result.output)
     }
 
@@ -707,8 +709,9 @@ impl Screen<'_> {
                 *input = None;
             }
         }
+        // v1.0 second gap round R15: level event 1044.
         let at = pos.as_dvec3() + DVec3::splat(0.5);
-        self.audio.play(Sound::Place(Material::Wood), Some(at), 0.8, (1.3, 1.5));
+        self.audio.env(voxelcraft::env_cues::Cue::SmithingTableUse, Some(at));
         Some(result)
     }
 

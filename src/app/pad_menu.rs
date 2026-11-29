@@ -154,6 +154,18 @@ pub(super) enum Menu {
         key: (usize, usize),
         shift: bool,
     },
+    /// v1.0 second gap round R15: a book on the lectern at `lectern`, or
+    /// held in `slot`; `write` for a book and quill, on the sign editor's
+    /// keyboard (`gamepad::pad_books`).
+    Book {
+        lectern: Option<IVec3>,
+        slot: usize,
+        page: usize,
+        key: (usize, usize),
+        shift: bool,
+        write: bool,
+        signing: bool,
+    },
 }
 
 /// A slot under the menu cursor.
@@ -180,6 +192,11 @@ pub(super) enum Action {
     /// Sign editor: type a character, or erase the last one.
     Type(char),
     Erase,
+    /// v1.0 second gap round R15: a book's page forward (true) or back,
+    /// taking a lectern's book, and signing a book and quill.
+    Page(bool),
+    Take,
+    Sign,
 }
 
 /// Lengths of the list tabs: craftable results, and palette items (zero
@@ -265,6 +282,7 @@ impl Menu {
                 }
                 Action::None
             }
+            Menu::Book { .. } => super::gamepad::pad_books::press(self, nav),
             Menu::Rename { pos, key, shift } => {
                 let pos = *pos;
                 match keyboard(nav, key, shift) {
@@ -331,7 +349,7 @@ impl Menu {
 /// The on-screen keyboard shared by the sign editor and the anvil's name
 /// box: the cursor moves over the keys, A types the key under it (or
 /// Shift, Space, Delete, Done), X erases, Y shifts, B or Start is Done.
-fn keyboard(nav: Nav, (col, row): &mut (usize, usize), shift: &mut bool) -> Action {
+pub(super) fn keyboard(nav: Nav, (col, row): &mut (usize, usize), shift: &mut bool) -> Action {
     let rows = KEYS.len() + 1;
     match nav {
         Nav::Up | Nav::Down => {
@@ -556,7 +574,11 @@ impl Game {
 
     /// Do what a menu press asked for seat `seat`, playing `name`. Returns
     /// false to close the menu.
-    pub(super) fn apply_menu(&mut self, seat: usize, name: &str, menu: Menu, action: Action) -> bool {
+    pub(super) fn apply_menu(&mut self, seat: usize, name: &str, menu: &mut Menu, action: Action) -> bool {
+        if let Menu::Book { .. } = menu {
+            return self.pad_book(seat, name, menu, action);
+        }
+        let menu = *menu;
         if let Menu::Rename { .. } = menu {
             match action {
                 Action::Type(c) => self.pad_rename_type(name, Some(c)),
@@ -585,7 +607,7 @@ impl Game {
             Action::Close | Action::Leave => return false,
             Action::Click(slot, right) => (slot, false, right),
             Action::QuickMove(slot) => (slot, true, false),
-            Action::Type(_) | Action::Erase => return true,
+            Action::Type(_) | Action::Erase | Action::Page(_) | Action::Take | Action::Sign => return true,
         };
         let slot = match slot {
             Slot::Ref(s) => s,
@@ -787,7 +809,7 @@ impl Game {
 
 /// The on-screen keyboard from `y`, centred, with key `key` lit; returns
 /// the y under it.
-fn pad_keyboard_ui(ui: &mut Ui, mut y: f32, key: (usize, usize), shift: bool) -> f32 {
+pub(super) fn pad_keyboard_ui(ui: &mut Ui, mut y: f32, key: (usize, usize), shift: bool) -> f32 {
     let sw = ui.size().0;
     {
         for row in 0..=KEYS.len() {
@@ -852,6 +874,10 @@ impl Game {
             }
             Menu::Rename { key, shift, .. } => {
                 self.pad_rename_ui(ui, name, key, shift);
+                return;
+            }
+            Menu::Book { .. } => {
+                self.pad_book_ui(ui, name, menu);
                 return;
             }
         };

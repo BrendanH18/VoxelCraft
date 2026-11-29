@@ -30,6 +30,8 @@ use crate::player::MoveInput;
 use crate::world::block::Block;
 use voxelcraft::agent::{Agent, Command};
 
+pub(super) mod pad_books;
+
 /// Stick travel ignored around the centre, as a fraction of full tilt.
 const DEADZONE: f32 = 0.15;
 /// Full right-stick tilt turns this fast (radians per second).
@@ -159,6 +161,10 @@ struct Seat {
     message: Option<(String, Instant)>,
     /// The lines of the sign side open in [`Menu::Sign`].
     sign_text: [String; 4],
+    /// v1.0 second gap round R15: the pages and title of the book and
+    /// quill open in [`Menu::Book`].
+    book_pages: Vec<String>,
+    book_title: String,
     /// v1.0 gap track 6b: the stack picked in the bundle under the screen
     /// cursor (the slot and its index), as the desktop wheel picks one
     /// (`BundleMouseActions`). Java 26.3 has no controller input; the
@@ -241,6 +247,8 @@ impl Seat {
             body: Body::default(),
             message: None,
             sign_text: Default::default(),
+            book_pages: Vec::new(),
+            book_title: String::new(),
             bundle: None,
             pick: None,
             last_click: None,
@@ -593,7 +601,13 @@ impl Game {
                 (EventType::ButtonPressed(button, _), Some(seat)) => match button {
                     _ if seat.menu.is_some() => navs.extend(nav_for(button).map(|n| (seat.name.clone(), n))),
                     Button::Start => seat.open(Menu::Pause { choice: 0 }),
-                    Button::North => seat.open(Menu::items(Tab::Inventory)),
+                    // v1.0 second gap round R15: riding, the inventory
+                    // button opens the vehicle's store (Java's `OPEN_INVENTORY`).
+                    Button::North => {
+                        let vehicle = self.agents.players.get(&seat.name).and_then(|b| b.agent.session.player.vehicle);
+                        let tab = self.mobs.entities.ridden_store(vehicle).map_or(Tab::Inventory, Tab::Vehicle);
+                        seat.open(Menu::items(tab));
+                    }
                     Button::East => {
                         seat.drop_since = Some(Instant::now());
                         seat.presses.push(Press::DropOne);
@@ -837,7 +851,7 @@ impl Game {
         let Some(mut menu) = self.pads.seats[i].menu else { return false };
         let tab = match menu {
             Menu::Items { tab, .. } => tab,
-            Menu::Pause { .. } | Menu::Sign { .. } | Menu::Rename { .. } => Tab::Inventory,
+            Menu::Pause { .. } | Menu::Sign { .. } | Menu::Rename { .. } | Menu::Book { .. } => Tab::Inventory,
         };
         // Moving off the bundle drops the pick (`onStopHovering`).
         if self.pad_bundle_pick(name).is_none() {
@@ -851,7 +865,7 @@ impl Game {
             self.leave_pad(name);
             return true;
         }
-        if self.apply_menu(i, name, menu, action) {
+        if self.apply_menu(i, name, &mut menu, action) {
             self.pads.seats[i].menu = Some(menu);
         } else {
             self.pads.seats[i].menu = None;
@@ -981,7 +995,10 @@ impl Game {
                             || agent.session.vitals.is_dead()
                     }
                     Menu::Pause { .. } => false,
+                    Menu::Book { .. } => false,
                 };
+                // v1.0 second gap round R15: a book menu closes with its book.
+                let gone = gone || self.pad_book_gone(i, menu);
                 if gone {
                     self.pads.seats[i].menu = None;
                     self.close_pad_menu(&name);
@@ -1086,6 +1103,9 @@ impl Game {
             }) => {
                 self.pads.seats[i].open(Menu::items(Tab::EnderChest(cell)));
             }
+            // v1.0 second gap round R15 (AUT-04c): lecterns and books.
+            Request::Open(Used::Lectern { cell }) => self.pad_open_lectern(i, cell),
+            Request::Open(Used::OpenBook { slot }) => self.pad_open_book(i, slot),
             Request::Open(_) => {}
             Request::MagicDamage(amount) => {
                 if let Some(bot) = self.agents.players.get_mut(&name) {

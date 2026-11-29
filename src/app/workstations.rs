@@ -6,7 +6,7 @@
 
 use glam::IVec3;
 
-use crate::audio::sounds::{Material, Sound};
+use voxelcraft::env_cues::Cue;
 use crate::inventory::{HOTBAR_SLOTS, SLOTS, Stack, move_into};
 use crate::item::Item;
 use crate::render::ui::Ui;
@@ -204,10 +204,15 @@ impl Screen<'_> {
             }
         }
         sync_work_menu(*self.container, self.session);
+        // v1.0 second gap round R15: each menu's own take sound at the
+        // block (`StonecutterMenu`, `LoomMenu`, `CartographyTableMenu`).
         let at = pos.as_dvec3() + glam::DVec3::splat(0.5);
-        let material =
-            if matches!(*self.container, Container::Stonecutter(_)) { Material::Stone } else { Material::Wood };
-        self.audio.play(Sound::Place(material), Some(at), 0.8, (1.2, 1.4));
+        let cue = match *self.container {
+            Container::Stonecutter(_) => Cue::StonecutterTakeResult,
+            Container::Loom(_) => Cue::LoomTakeResult,
+            _ => Cue::CartographyTakeResult,
+        };
+        self.audio.env(cue, Some(at));
         Some(result)
     }
 
@@ -225,14 +230,16 @@ impl Screen<'_> {
                 if i < cut_list(self.session).len() && cut_selected(self.session) != Some(i) {
                     self.session.work_choice = Some(i as u16);
                     self.session.work_input = self.session.work[0].map(|s| s.item);
-                    self.audio.ui_click();
+                    // `StonecutterScreen.mouseClicked`: the UI select sound.
+                    self.audio.env(Cue::StonecutterSelectRecipe, None);
                 }
             }
             SlotRef::LoomChoice(i) => {
                 let (list, _, _) = loom_view(self.session);
                 if let Some(&p) = list.get(i) {
                     self.session.work_choice = Some(pattern_index(p));
-                    self.audio.ui_click();
+                    // `LoomScreen.mouseClicked`: the UI select sound.
+                    self.audio.env(Cue::LoomSelectPattern, None);
                 }
             }
             SlotRef::CutResult | SlotRef::LoomResult | SlotRef::MapResult => {

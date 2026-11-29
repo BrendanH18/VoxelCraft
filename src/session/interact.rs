@@ -554,12 +554,13 @@ impl PlayerSession {
     ) -> Result<Option<Used>, &'static str> {
         let creative = self.mode.is_creative();
         let clicks = survival_items::Reach { block: self.block_reach(), entity: self.entity_reach() };
-        if let Some(id) = self.player.vehicle {
+        // v1.0 second gap round R15: a rider's click boosts a mount or
+        // passes to the held item (buckets included); the vehicle's store
+        // opens from the inventory key ([`Entities::ridden_store`]), as in
+        // Java, where a ridden horse's `mobInteract` passes.
+        if self.player.vehicle.is_some() {
             if entities.boost_mount(self.id, &mut self.inventory, slot, creative) {
                 return Ok(Some(Used::Boosted));
-            }
-            if entities.vehicle_slots(id).is_some_and(|slots| !slots.is_empty()) {
-                return Ok(Some(Used::OpenVehicle(id)));
             }
             return Ok(None);
         }

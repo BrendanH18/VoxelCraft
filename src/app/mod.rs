@@ -1584,8 +1584,7 @@ impl Game {
         }
         if !self.inventory_open
             && self.body.container == Container::Inventory
-            && let Some(id) = self.session.player.vehicle
-            && self.mobs.entities.vehicle_slots(id).is_some_and(|slots| !slots.is_empty())
+            && let Some(id) = self.mobs.entities.ridden_store(self.session.player.vehicle)
         {
             self.body.container = Container::Minecart(id);
         }
@@ -1905,14 +1904,9 @@ impl Game {
         }
         // Level event 1043, `BOOK_PAGE_TURN`: a lectern's page turned.
         for voxelcraft::world::workstations::PageTurn(pos) in std::mem::take(&mut self.world.page_turns) {
+            // v1.0 second gap round R15: its own sound.
             let at = pos.as_dvec3() + glam::DVec3::splat(0.5);
-            self.audio.play_in(
-                crate::audio::SoundSource::Blocks,
-                crate::audio::sounds::Sound::Click,
-                Some(at),
-                0.5,
-                (1.8, 2.0),
-            );
+            self.audio.env(voxelcraft::env_cues::Cue::BookPageTurn, Some(at));
         }
         // v0.16 Track A: level events 1033 and 1034 (`CHORUS_FLOWER_GROW`
         // and `CHORUS_FLOWER_DEATH`, `BLOCKS`), with the nearest shared sounds.
@@ -1972,14 +1966,10 @@ impl Game {
             Used::OpenBook { slot } => {
                 self.open_held_book(slot);
             }
+            // v1.0 second gap round R15: `LecternBlock.placeBook`'s `BOOK_PUT`.
             Used::LecternBook { cell } => {
                 let at = cell.as_dvec3() + DVec3::splat(0.5);
-                self.audio.play(
-                    crate::audio::sounds::Sound::Place(crate::audio::sounds::Material::Wood),
-                    Some(at),
-                    1.0,
-                    (1.4, 1.6),
-                );
+                self.audio.env(voxelcraft::env_cues::Cue::BookPut, Some(at));
             }
             Used::Utility { cell, effect } => self.present_utility(cell, effect),
             _ => {}

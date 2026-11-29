@@ -1716,6 +1716,15 @@ impl Entities {
 }
 
 impl Entities {
+    /// v1.0 second gap round R15: the store the inventory key opens for a
+    /// rider (`ServerGamePacketListenerImpl.handlePlayerCommand`'s
+    /// `OPEN_INVENTORY`: a vehicle that `HasCustomInventoryScreen`), if any.
+    /// A rider's use click never opens it (Java's `mobInteract` passes for a
+    /// ridden horse), so a held bucket or item acts instead.
+    pub fn ridden_store(&self, vehicle: Option<u32>) -> Option<u32> {
+        vehicle.filter(|&id| self.vehicle_slots(id).is_some_and(|slots| !slots.is_empty()))
+    }
+
     /// Shared container access: cart ids stay unchanged, equines use tagged mob ids.
     pub fn vehicle_slots(&self, id: u32) -> Option<&[Option<Stack>]> {
         if id & MOB_VEHICLE == 0 {

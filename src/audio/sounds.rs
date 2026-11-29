@@ -300,6 +300,9 @@ pub enum Sound {
     /// v1.0 second gap round R3: attack, shield and equip sounds
     /// (`voxelcraft::combat_cues`).
     Combat(voxelcraft::combat_cues::Cue),
+    /// v1.0 second gap round R15: bubble columns, anvils, workstations,
+    /// lecterns and the bolt's impact (`voxelcraft::env_cues`).
+    Environment(voxelcraft::env_cues::Cue),
 }
 
 /// v1.0 gap Track 5c: Java's `PORTAL_AMBIENT`, `PORTAL_TRIGGER` and
@@ -419,7 +422,8 @@ impl Sound {
     const DISC_END: usize = Self::HORN_END + Instrument::ALL.len();
     const BRUSH_END: usize = Self::DISC_END + super::horns::BrushCue::ALL.len();
     const STEP_END: usize = Self::BRUSH_END + super::creatures::StepCue::ALL.len();
-    pub const COUNT: usize = Self::STEP_END + voxelcraft::combat_cues::Cue::ALL.len();
+    const COMBAT_END: usize = Self::STEP_END + voxelcraft::combat_cues::Cue::ALL.len();
+    pub const COUNT: usize = Self::COMBAT_END + voxelcraft::env_cues::Cue::ALL.len();
 
     /// Dense index in `0..COUNT`.
     pub fn key(self) -> usize {
@@ -463,6 +467,7 @@ impl Sound {
             Sound::Brush(c) => Self::DISC_END + c as usize,
             Sound::MobStep(c) => Self::BRUSH_END + c as usize,
             Sound::Combat(c) => Self::STEP_END + c as usize,
+            Sound::Environment(c) => Self::COMBAT_END + c as usize,
             Sound::Note(i) => 3 * M + 27 + Voice::ALL.len() * CALLS + i as usize,
             Sound::Thunder => Self::BASE_COUNT - 1,
             Sound::Bell => Self::BASE_COUNT - 4,
@@ -609,6 +614,7 @@ impl Sound {
             .chain(super::horns::BrushCue::ALL.map(Sound::Brush))
             .chain(super::creatures::StepCue::ALL.map(Sound::MobStep))
             .chain(voxelcraft::combat_cues::Cue::ALL.map(Sound::Combat))
+            .chain(voxelcraft::env_cues::Cue::ALL.map(Sound::Environment))
     }
 
     /// v1.0 final Track F4: how far Java hears this sound, where it isn't
@@ -661,6 +667,7 @@ impl Sound {
             Sound::Brush(c) => c.event().replace('.', "_"),
             Sound::MobStep(c) => c.event().replace('.', "_"),
             Sound::Combat(c) => c.event().replace('.', "_"),
+            Sound::Environment(c) => c.event().replace('.', "_"),
             Sound::Thunder => "lightning_thunder".into(),
             Sound::HoneySlide => "honey_block_slide".into(),
             Sound::HoneyDrink => "honey_drink".into(),
@@ -840,6 +847,9 @@ impl Sound {
             // `Player.getSoundSource`: `PLAYERS`; a mob equipping plays in
             // its own category, which the caller passes.
             Sound::Combat(_) => SoundSource::Players,
+            Sound::Environment(voxelcraft::env_cues::Cue::LightningImpact) => SoundSource::Weather,
+            Sound::Environment(c) if c.ui() => SoundSource::Ui,
+            Sound::Environment(_) => SoundSource::Blocks,
             Sound::Mob(voice, _) => voice.source(),
         }
     }
@@ -876,6 +886,7 @@ impl Sound {
             Sound::Brush(_) => 2,
             Sound::MobStep(_) => 3,
             Sound::Combat(_) => 3,
+            Sound::Environment(_) => 2,
             Sound::Warden(_) | Sound::Sculk(_) => 2,
             Sound::Sniffer(_) | Sound::Weapon(_) => 2,
             Sound::Step(_) => 4,
@@ -950,6 +961,7 @@ impl Sound {
             Sound::Brush(c) => super::horns::render_brush(c, &mut rng),
             Sound::MobStep(c) => super::creatures::render_step(c, &mut rng),
             Sound::Combat(c) => super::combat::render(c, &mut rng),
+            Sound::Environment(c) => super::environment::render(c, &mut rng),
             Sound::Thunder => thunder(&mut rng),
             Sound::HoneySlide => honey_sound(&mut rng, 0.35),
             Sound::HoneyDrink => honey_sound(&mut rng, 0.22),

@@ -914,7 +914,14 @@ impl Game {
                 let view = c[5..].trim().parse::<i32>().map_err(|_| "Bad view distance".to_string())?;
                 peer.view = view.clamp(2, LAN_VIEW_MAX);
             }
-            "inventory" => self.peer_open(peer, Container::Inventory),
+            // v1.0 second gap round R15: riding, the guest's inventory key
+            // opens the vehicle's store (Java's `OPEN_INVENTORY`).
+            "inventory" => {
+                let vehicle =
+                    peer.profile.as_ref().and_then(|n| self.agents.players.get(n)).and_then(|b| b.agent.session.player.vehicle);
+                let container = self.mobs.entities.ridden_store(vehicle).map_or(Container::Inventory, Container::Minecart);
+                self.peer_open(peer, container)
+            }
             "close" => self.peer_close(peer),
             c if c.starts_with("recipe_") => self.remote_recipe_book(peer, c)?,
             // v0.18 Track 2: the guest typed in an anvil's name box

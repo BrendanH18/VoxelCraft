@@ -27,7 +27,7 @@ fn book_left(sw: f32) -> f32 {
 }
 
 /// The book's page and its indicator, as `BookViewScreen.render` lays them out.
-fn draw_page(ui: &mut Ui, sw: f32, page: &str, index: usize, count: usize, caret: bool) {
+pub(super) fn draw_page(ui: &mut Ui, sw: f32, page: &str, index: usize, count: usize, caret: bool) {
     let left = book_left(sw);
     ui.rect(left + 20.0, 2.0, IMAGE - 40.0, IMAGE - 10.0, [0.45, 0.3, 0.18, 1.0]);
     ui.rect(left + 24.0, 6.0, IMAGE - 48.0, IMAGE - 18.0, PAPER);
@@ -286,6 +286,10 @@ impl Screen<Game> for BookView {
         };
         if page != self.page {
             self.page = page;
+            // v1.0 second gap round R15: `PageButton.playDownSound`, the
+            // page turn as a UI sound (a lectern also plays level event
+            // 1043 at the block for everyone near).
+            game.audio.env(voxelcraft::env_cues::Cue::BookPageTurn, None);
             if let Some(pos) = self.lectern {
                 game.lectern_page(pos, page);
             }

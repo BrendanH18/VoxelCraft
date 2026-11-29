@@ -345,11 +345,13 @@ fn the_nautilus_inventory_opens_like_a_horses_on_every_path() {
     assert_eq!(slots[1].map(|s| s.item), Some(voxelcraft::equipment::IRON_NAUTILUS_ARMOR));
     assert!(s.inventory.slots[2].is_none(), "horse armor left the hotbar");
     assert!(s.inventory.slots[9..].iter().any(|s| s.is_some_and(|s| s.item == Item::IRON_HORSE_ARMOR)));
-    // A rider opens it from the saddle (the inventory key and use go
-    // through the same vehicle storage).
+    // A rider opens it from the saddle with the inventory key
+    // (`ridden_store`); v1.0 second gap round R15: a rider's use click
+    // passes to the held item instead, as Java's ridden `mobInteract` does.
     e.mobs[0].mount.as_mut().unwrap().rider = Some(PlayerId(6));
     s.player.vehicle = Some(id);
-    assert_eq!(use_on(&mut s, &mut w, &mut e, false), Some(Used::OpenVehicle(id)));
+    assert_eq!(e.ridden_store(s.player.vehicle), Some(id));
+    assert_ne!(use_on(&mut s, &mut w, &mut e, false), Some(Used::OpenVehicle(id)));
     // Someone else riding it: not for others (`openCustomInventoryScreen`).
     e.mobs[0].mount.as_mut().unwrap().rider = Some(PlayerId(9));
     s.player.vehicle = None;
