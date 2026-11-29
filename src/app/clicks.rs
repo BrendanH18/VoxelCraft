@@ -174,6 +174,19 @@ impl Screen<'_> {
             return;
         }
         let source = hotbar.map_or(SlotRef::Offhand, SlotRef::Inventory);
+        // v1.0 second gap round R5: `CrafterScreen.slotClicked`'s `SWAP`: a
+        // key whose slot holds something turns an empty disabled crafter
+        // slot back on, then swaps into it.
+        if let (SlotRef::Chest(i), Container::Chest(pos)) = (slot, *self.container)
+            && self.world.crafter(pos).is_some()
+            && self.world.chest_slot(pos, i).is_none()
+            && self.world.crafter_slot_disabled(pos, i)
+            && self.session.mode != voxelcraft::rules::GameMode::Spectator
+            && self.player_slot(source).is_some()
+        {
+            self.world.set_crafter_slot_enabled(pos, i, true);
+            self.audio.play(crate::audio::sounds::Sound::Click, None, 0.4, (1.0, 1.0));
+        }
         if matches!(slot, SlotRef::Palette(_) | SlotRef::PaletteEmpty | SlotRef::Destroy) {
             // v0.18 Track 4: a creative cell fills the key's slot with a full stack.
             if let SlotRef::Palette(s) = slot {
@@ -483,6 +496,10 @@ impl Cells for MenuCells<'_, '_> {
     }
 }
 
+/// A drag's preview: each dragged slot's stack once it ends (and whether
+/// its share was cut to the slot's limit), and the cursor's count.
+pub(super) type DragPreview = (Vec<(SlotRef, Stack, bool)>, u8);
+
 /// A drag in progress (`isQuickCrafting`, `quickCraftingSlots`).
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct ScreenDrag {
@@ -503,7 +520,7 @@ pub(super) struct ScreenMouse {
     pub last_quick_moved: Option<Stack>,
     /// This frame's drag preview: the dragged slots' stacks (and whether
     /// each was cut to its limit) and the cursor's remaining count.
-    pub preview: Option<(Vec<(SlotRef, Stack, bool)>, u8)>,
+    pub preview: Option<DragPreview>,
 }
 
 /// Java's double-click window (`mouseClicked`, 250 ms).
@@ -698,7 +715,7 @@ impl super::Game {
 
     /// The drag preview: each dragged slot's stack once the drag ends and
     /// the cursor's remaining count (`recalculateQuickCraftRemaining`).
-    pub(super) fn drag_preview(&mut self) -> Option<(Vec<(SlotRef, Stack, bool)>, u8)> {
+    pub(super) fn drag_preview(&mut self) -> Option<DragPreview> {
         let drag = self.screen_mouse.drag.clone()?;
         if drag.slots.len() < 2 || self.lan.client.is_some() {
             return None;
