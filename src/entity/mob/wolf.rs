@@ -377,6 +377,13 @@ impl Mob {
     }
 }
 
+/// The wolf's own random draws for its target goals and anger (Java's
+/// `mob.getRandom()`), kept out of the shared stream the other mobs draw
+/// from.
+fn own_rng(uid: u32, tick: u32, salt: u64) -> Rng {
+    Rng::new((u64::from(uid) << 32 | u64::from(tick)) ^ salt.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x5EED_0F_A11)
+}
+
 /// A mob the target goals may pick.
 #[derive(Clone, Copy)]
 struct Cand {
@@ -723,7 +730,7 @@ impl Entities {
                 self.mobs[i].stop_being_angry();
             }
             let full = selector::full_update(self.mobs[i].goals.ticks, uid);
-            let mut rng = std::mem::replace(&mut self.rng, Rng::new(0));
+            let mut rng = own_rng(uid, self.mobs[i].goals.ticks, 0);
             {
                 let m = &mut self.mobs[i];
                 let w = m.wolf_ai_mut();
@@ -748,7 +755,6 @@ impl Entities {
                 sel.tick(&TARGET_SPECS, full, &mut host);
                 self.mobs[i].wolf_ai_mut().tsel = sel;
             }
-            self.rng = rng;
             // `HurtByTargetGoal.alertOthers` when it started this tick: every
             // wolf of the same owner without a target in the box the follow
             // range spans (10 up and down) takes the attacker, unless it is
@@ -788,13 +794,12 @@ impl Entities {
                 }),
                 _ => None,
             };
-            let mut rng = std::mem::replace(&mut self.rng, Rng::new(0));
             let m = &mut self.mobs[i];
+            let mut rng = own_rng(m.uid, m.goals.ticks, 1);
             if let Some(w) = m.goals.wolf.as_deref_mut() {
                 w.view = view;
             }
             m.wolf_update_anger(target, view, ctx, peaceful, &mut rng);
-            self.rng = rng;
         }
     }
 }

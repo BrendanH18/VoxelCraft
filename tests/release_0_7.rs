@@ -244,9 +244,6 @@ fn llamas_spit_at_wild_wolves_which_keep_away() {
         m.baby = false;
         m.age = 0;
     }
-    // R11: a strength-5 llama is always avoided (`avoidLlama`: `strength >=
-    // nextInt(5)`), whatever the shared random stream draws.
-    e.mobs[0].mount.as_mut().unwrap().strength = 5;
     // v1.0 gap Track 2d: `RangedAttackGoal` aims for 40 ticks before the
     // first spit; the wolf, fleeing the llama at 1.5 meanwhile, has left the
     // spot the spit is aimed at (Java's `Llama.spit` doesn't lead), so the
@@ -257,7 +254,6 @@ fn llamas_spit_at_wild_wolves_which_keep_away() {
         if spat.is_none() && !e.thrown.is_empty() {
             spat = Some(t);
         }
-        eprintln!("R11TRACE t{t} wolf {:.2} target {:?}", e.mobs[1].pos.x, e.mobs[1].wolf_target_mob());
     }
     assert!(spat.is_some_and(|t| t >= 39), "it spits at the wolf after aiming: {spat:?}");
     assert!(e.mobs[1].pos.x > 5.5, "the wolf runs from the llama");
