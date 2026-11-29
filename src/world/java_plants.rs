@@ -363,8 +363,7 @@ impl Generator {
             return;
         };
         let rest = &steps[1..];
-        let next =
-            |g: &Self, p: IVec3, rng: &mut Rng, r: &mut Reader| g.run(patch, rest, feature, p, rng, r, noise);
+        let next = |g: &Self, p: IVec3, rng: &mut Rng, r: &mut Reader| g.run(patch, rest, feature, p, rng, r, noise);
         match m["type"].as_str().unwrap_or("") {
             "count" => {
                 for _ in 0..sample_int(&m["count"], rng).max(0) {
