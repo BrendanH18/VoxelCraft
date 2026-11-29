@@ -4315,7 +4315,8 @@ mod tests {
         }
         for b in [Block::OAK_DOOR, Block::LADDER, Block::CHEST, Block::CRAFTING_TABLE, Block::BED_FOOT] {
             assert_eq!(b.fire_odds(), (0, 0), "{} isn't consumed by fire", b.name());
-            assert!(b.ignited_by_lava());
+            // `Blocks.LADDER` has no `ignitedByLava` (R4, the 26.3 jar).
+            assert_eq!(b.ignited_by_lava(), b != Block::LADDER, "{}", b.name());
         }
         assert!(!Block::STONE.ignited_by_lava());
         assert_eq!(Block::NETHERRACK.fire_odds(), (0, 0));

@@ -162,9 +162,7 @@ fn property(b: Block, prop: &str) -> Option<String> {
                     (Some(Component::Piston { facing, .. } | Component::PistonHead { facing, .. }), _) => {
                         direction_name(r::direction(facing)).into()
                     }
-                    (_, Some(Shaped::Gate { facing, .. } | Shaped::Ladder(facing))) => {
-                        facing_name(facing).into()
-                    }
+                    (_, Some(Shaped::Gate { facing, .. } | Shaped::Ladder(facing))) => facing_name(facing).into(),
                     _ => return None,
                 }
             }

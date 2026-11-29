@@ -178,7 +178,7 @@ fn a_sneaking_axe_scrapes_one_stage_and_wears() {
     assert_eq!(s.block_target(&world).map(|(p, _)| p), Some(target));
     for stage in [Stage::Weathered, Stage::Exposed, Stage::Unaffected] {
         let used = s.use_held(0, &mut world, &mut entities, &ctx).unwrap().map(|u| u.used);
-        assert_eq!(used, Some(Used::Scraped { cell: target }));
+        assert_eq!(used, Some(Used::Scraped { cell: target, wax_off: false }));
         assert_eq!(world.get_block(target), Some(copper::block(Family::Cut, stage, 0)));
     }
     assert_eq!(s.inventory.get(0).map(|st| st.damage), Some(3), "one durability per scrape");
