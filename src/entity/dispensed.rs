@@ -156,7 +156,7 @@ impl Entities {
             if !m.alive() {
                 continue;
             }
-            if self.shear_leashes(i) {
+            if self.shear_leashes(i, None) {
                 return true;
             }
             let m = &mut self.mobs[i];

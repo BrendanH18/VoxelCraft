@@ -85,7 +85,7 @@ pub fn use_animal_target(
     if player.sneaking && entities.tie_led_mobs_to(index, owner) {
         return true;
     }
-    if held.is_some_and(|s| s.item == Item::SHEARS) && entities.shear_leashes(index) {
+    if held.is_some_and(|s| s.item == Item::SHEARS) && entities.shear_leashes(index, Some(owner)) {
         if !creative {
             inventory.wear(slot, 1);
         }

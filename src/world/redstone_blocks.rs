@@ -132,9 +132,9 @@ pub fn hopper_direction(facing: u8) -> glam::IVec3 {
 
 /// v1.0 second gap round R15 (AUT-01a): Java's `locked=true` repeaters,
 /// stored as `RepeaterBlock.updateShape` and `getStateForPlacement` keep
-/// them, in the unlocked states' layout (`1162 + on * 16 + (delay - 1) * 4
-/// + facing`) from 14270 (the track's reserved 14270–14301). Every rule but
-/// the lock reads them as their unlocked twin.
+/// them, in the unlocked states' layout (on, then delay, then facing) from
+/// 14270 (the track's reserved 14270–14301). Every rule but the lock reads
+/// them as their unlocked twin.
 pub const LOCKED_FIRST: u16 = 14270;
 pub const LOCKED_LAST: u16 = LOCKED_FIRST + 31;
 
