@@ -23,12 +23,13 @@ impl World {
             return;
         }
         self.track_campfire(p, old, new);
-        if decorated_pot_of(old).is_some()
-            && decorated_pot_of(new).is_none()
-            && let Some(stack) = self.utilities.decorated.remove(&p)
-            && self.tile_drops
-        {
-            self.drops.push((p, stack));
+        if decorated_pot_of(old).is_some() && decorated_pot_of(new).is_none() {
+            self.stash_pot(p);
+            if let Some(stack) = self.utilities.decorated.remove(&p)
+                && self.tile_drops
+            {
+                self.drops.push((p, stack));
+            }
         }
         if crate::world::double_chest::state(old).is_some() && !crate::world::chest::is_chest(new) {
             self.utilities.viewers.remove(&p);
@@ -64,7 +65,8 @@ impl World {
         self.dripstone_transfer(p, b);
     }
 
-    /// `c|x,y,z=slots` campfires, `p|x,y,z=stack` decorated pots, and
+    /// `c|x,y,z=slots` campfires, `p|x,y,z=stack` decorated pots' items,
+    /// `s|x,y,z=sides` what pots are made of, and
     /// `d|x,y,z=ticks` pending drips and `t|x,y,z=ticks` tilting dripleaves
     /// (Java saves both as scheduled block ticks), for the level file.
     pub fn utilities_to_string(&self) -> String {
@@ -75,6 +77,11 @@ impl World {
         }
         for (p, s) in &self.utilities.decorated {
             parts.push(format!("p{},{},{}={}", p.x, p.y, p.z, stack_to_string(Some(*s))));
+        }
+        // v1.0 second gap round R5: what a pot is made of, where that isn't
+        // four bricks (older builds skip the unknown kind).
+        for (p, d) in &self.utilities.sherds {
+            parts.push(format!("s{},{},{}={}", p.x, p.y, p.z, d.to_field()));
         }
         for (kind, list) in [("d", &self.utilities.drips), ("t", &self.utilities.tilts)] {
             for (p, ticks) in list {
@@ -97,6 +104,11 @@ impl World {
                 "p" => {
                     if let Some(Some(stack)) = stack_from_str(body) {
                         self.utilities.decorated.insert(p, stack);
+                    }
+                }
+                "s" => {
+                    if let Some(d) = crate::inventory::components::PotDecorations::from_field(body) {
+                        self.utilities.sherds.insert(p, d);
                     }
                 }
                 "d" | "t" => {

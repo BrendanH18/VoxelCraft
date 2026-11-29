@@ -1659,7 +1659,10 @@ impl PlayerSession {
             return None;
         }
         let item = picked_item(b);
-        let statue = world.copper_golem_statue_item(pos);
+        // v1.0 second gap round R5: a decorated pot picks with its sides
+        // (`DecoratedPotBlock.getCloneItemStack`), matched component for
+        // component like a statue.
+        let statue = world.copper_golem_statue_item(pos).or_else(|| world.pot_item_at(pos));
         let found = if let Some(stack) = statue {
             self.inventory.slots.iter().position(|s| s.is_some_and(|s| s.stacks_with(&stack)))
         } else {

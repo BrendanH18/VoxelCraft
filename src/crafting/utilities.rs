@@ -43,7 +43,7 @@ pub(super) fn add(r: &mut Vec<Recipe>) {
     r.extend([
         shaped(&["# #", "# #", "###"], &[('#', IRON)], b(u::CAULDRON), 1),
         shaped(&["# #", " # "], &[('#', BRICK)], b(u::FLOWER_POT), 1),
-        // `decorated_pot_simple`: four bricks; sherds come later.
+        // `decorated_pot_simple`: four bricks.
         shaped(&[" # ", "# #", " # "], &[('#', BRICK)], b(u::DECORATED_POT), 1),
         shaped(&[" S ", "SCS", "LLL"], &[('S', STICK), ('C', COALS), ('L', LOGS)], b(u::CAMPFIRE), 1),
         shaped(&[" S ", "S#S", "LLL"], &[('S', STICK), ('#', SOUL_FIRE_BASE), ('L', LOGS)], b(u::SOUL_CAMPFIRE), 1),
@@ -59,6 +59,17 @@ pub(super) fn add(r: &mut Vec<Recipe>) {
     let wool: &'static [Item] = Box::leak(
         crate::color::DyeColor::ALL.iter().map(|&c| b(Block::wool(c))).collect::<Vec<_>>().into_boxed_slice(),
     );
+    // v1.0 second gap round R5: `decorated_pot` (`DecoratedPotRecipe`):
+    // `#decorated_pot_ingredients` round an empty centre. The grid's
+    // result carries the sides (`super::pot`), which this entry lists for
+    // the recipe book and the comparison.
+    let sides: &'static [Item] = Box::leak(
+        std::iter::once(Item::BRICK)
+            .chain(Item::all_items().filter(|&i| super::pot::is_sherd(i)))
+            .collect::<Vec<_>>()
+            .into_boxed_slice(),
+    );
+    r.push(shaped(&[" # ", "# #", " # "], &[('#', sides)], b(u::DECORATED_POT), 1));
     r.extend([
         shaped(&["###", "#X#", "###"], &[('#', STICK), ('X', LEATHER)], Item::ITEM_FRAME, 1),
         shapeless(&[FRAME, GLOW_INK], Item::GLOW_ITEM_FRAME, 1),

@@ -133,6 +133,7 @@ pub fn set_components(stack: &Stack) -> Vec<&'static str> {
         Some(Payload::Fireworks(_)) if stack.item == Item::CHARGED_CROSSBOW => out.push("charged_projectiles"),
         Some(Payload::Fireworks(_)) => out.push("fireworks"),
         Some(Payload::Explosion(_)) => out.push("firework_explosion"),
+        Some(Payload::Pot(_)) => out.push("pot_decorations"),
         None => {}
     }
     out

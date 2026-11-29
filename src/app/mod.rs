@@ -295,6 +295,8 @@ struct Game {
     place: Vec<(glam::IVec3, Block)>,
     /// `--sign` front texts, written after `--place`.
     signs: Vec<(glam::IVec3, [String; 4])>,
+    /// v1.0 second gap round R5: `--pot` sides (captures).
+    pots: Vec<(glam::IVec3, [Option<Item>; 4])>,
     carts: Vec<(crate::entity::minecart::CartKind, glam::IVec3, bool)>,
     /// v0.17 Track D1: ticks counted for the minecart sound stretches.
     cart_sound_tick: u32,
@@ -819,6 +821,8 @@ impl ApplicationHandler for App {
                     } else if pressed {
                         game.note_screen_click(button);
                         game.inventory_click(button == MouseButton::Right);
+                    } else if button == MouseButton::Left && game.creative_release() {
+                        game.creative.dragging = false;
                     } else {
                         game.screen_release(button);
                         if button == MouseButton::Left {
@@ -2017,6 +2021,13 @@ impl Game {
             }
         }
         self.world.tick_redstone();
+        // v1.0 second gap round R5: `--pot`'s sides, on the pot placed there.
+        for (pos, sides) in std::mem::take(&mut self.pots) {
+            let d = voxelcraft::inventory::components::PotDecorations {
+                sides: sides.map(|s| s.map(|i| crate::inventory::Stack::new(i, 1))),
+            };
+            self.world.restore_pot_item(pos, &voxelcraft::world::utilities::pots::pot_item(d));
+        }
         for (pos, lines) in std::mem::take(&mut self.signs) {
             if let Err(e) = self.world.set_sign_text(pos, true, lines) {
                 log::warn!("--sign {pos}: {e}");
@@ -2502,6 +2513,20 @@ impl Game {
         let eye = eye + glam::DVec3::Y * self.session.player.camera_eye_offset(alpha as f32);
         let distance = self.mobs.entities.camera_distance(self.session.player.vehicle);
         let (camera, forward) = self.camera.view_at(&self.world, eye, self.session.player.forward(), distance);
+        // v1.0 second gap round R5: the off-hand's stack and draw.
+        let off_drawing = self.session.drawing_slot() == Some(voxelcraft::inventory::OFFHAND);
+        let drawn = if off_drawing {
+            self.session.inventory.offhand
+        } else {
+            self.session.inventory.get(self.body.actions.selected)
+        };
+        self.hand.set_off(
+            self.session.inventory.offhand,
+            off_drawing,
+            voxelcraft::session::ranged::crossbow_charge_ticks(
+                drawn.map_or(Default::default(), |s| s.active_enchants()),
+            ),
+        );
         self.hand.update(
             dt as f32,
             self.held_item(),

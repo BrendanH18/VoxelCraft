@@ -178,6 +178,14 @@ fn model_vertices(
             banner_vertices(out, m, b, min, ticks);
             return;
         }
+        // v1.0 second gap round R5: a decorated pot's sherd sides over the
+        // chunk mesh's pot (`DecoratedPotRenderer`'s side sprites).
+        if let Some((facing, ..)) = crate::world::utilities::decorated_pot_of(m.block)
+            && let Some(voxelcraft::inventory::components::Payload::Pot(d)) = m.patterns.map(|p| p.get())
+        {
+            quad_vertices(out, m, &crate::world::utilities::pots::sherd_quads(facing, d), min);
+            return;
+        }
         if let (Some(lid), Some(s)) = (m.lid, crate::world::shulker_box::decode(m.block)) {
             crate::world::shulker_box::quads(s, lid, |q| push_quad(out, m, min, q));
             return;
