@@ -5894,7 +5894,8 @@ mod tests {
         let saved = e.orbs[0].serialize();
         assert_eq!(orb::XpOrb::deserialize(&saved, &mut rng).map(|o| o.health), Some(1));
         let fresh = ItemEntity::new(stack, DVec3::ZERO, DVec3::ZERO, 0.0, &mut rng);
-        assert_eq!(fresh.serialize().split(',').count(), 5, "an unhurt item saves as before");
+        // v1.0 R9: every item saves its health and Java's `Rotation` yaw.
+        assert_eq!(fresh.serialize().split(',').count(), 7, "{}", fresh.serialize());
         // A blast that breaks no blocks (a mob's without mob griefing)
         // spares items but not orbs.
         let mut e = Entities::new(9);
