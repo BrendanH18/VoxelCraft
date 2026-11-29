@@ -2562,6 +2562,9 @@ mod tests {
                         }
                         Block::GRASS if biome == Biome::Swamp && !pool => dry += 1,
                         b if b == ob::MUD && biome == Biome::MangroveSwamp && !pool => dry += 1,
+                        // Generation 7 (R7): Java's `disk_grass` turns the mangrove
+                        // swamps' mud to grass in the open and dirt under cover.
+                        Block::GRASS | Block::DIRT if biome == Biome::MangroveSwamp && !pool => dry += 1,
                         Block::DIRT if biome == Biome::Swamp => panic!("bare dirt at {at}"),
                         _ => other += 1,
                     }

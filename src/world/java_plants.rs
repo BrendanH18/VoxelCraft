@@ -395,6 +395,11 @@ impl Generator {
 
     /// `SimpleBlockFeature.place` and `BlockColumnFeature.place`.
     fn place_feature(&self, patch: &Patch, p: IVec3, rng: &mut Rng, r: &mut Reader, noise: &Perlin) {
+        // Structures are placed after features here (Java places them
+        // first): keep plants off the ground blended under them, as trees.
+        if !self.terrain_vegetation(p.x, p.z) {
+            return;
+        }
         let f = &patch.feature;
         match f["type"].as_str().unwrap_or("") {
             "simple_block" => {
