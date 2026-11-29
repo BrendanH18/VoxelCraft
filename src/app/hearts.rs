@@ -273,7 +273,7 @@ mod tests {
         let (h, _) = settled(20.0);
         let l = h.layout(Body { regenerating: true, ..body(20.0) });
         let bumped: Vec<_> = l.sprites.iter().filter(|s| s.dy == -2).collect();
-        let index = (h.tick_count % 25) as u32;
+        let index = h.tick_count % 25;
         if index < 10 {
             assert!(bumped.iter().all(|s| s.column == index && s.row == 0) && !bumped.is_empty());
         } else {

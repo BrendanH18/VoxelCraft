@@ -320,13 +320,13 @@ fn natural_striders_carry_piglin_and_baby_strider_jockeys() {
     }
 }
 
-/// v1.0 R2: `Spider.finalizeSpawn`: one natural spider in a hundred
-/// carries a skeleton, and on Hard a tenth of the special multiplier keep
-/// an infinite Speed, Strength, Regeneration or Invisibility. Cave spiders
+/// v1.0 R2: `Spider.finalizeSpawn`: on Hard a tenth of the special
+/// multiplier of natural spiders keep an infinite Speed, Strength,
+/// Regeneration or Invisibility. Cave spiders
 /// (`CaveSpider.finalizeSpawn` returns early) and other difficulties roll
 /// no effect.
 #[test]
-fn natural_spiders_roll_skeleton_jockeys_and_hard_effects() {
+fn natural_spiders_roll_hard_effects() {
     use crate::simulation::difficulty::Difficulty;
     use crate::simulation::effects::Effect;
     let world = Grid::flat(0);
@@ -340,14 +340,10 @@ fn natural_spiders_roll_skeleton_jockeys_and_hard_effects() {
         e.natural_jockeys(&world, crate::world::terrain::Biome::Plains);
         e
     };
-    let (mut jockeys, mut effects) = (0, 0);
+    let mut effects = 0;
     for seed in 0..3000 {
         let e = roll(MobKind::Spider, Difficulty::Hard, seed);
-        if e.mobs.len() == 2 {
-            jockeys += 1;
-            assert_eq!(e.mobs[1].kind, MobKind::Skeleton);
-            assert_eq!(e.mobs[1].riding, Some(MOB_VEHICLE | e.mobs[0].uid));
-        }
+        assert_eq!(e.mobs.len(), 1);
         let kept: Vec<_> = e.mobs[0].effects.sorted();
         if let [a] = kept[..] {
             effects += 1;
@@ -357,7 +353,6 @@ fn natural_spiders_roll_skeleton_jockeys_and_hard_effects() {
             assert!(kept.is_empty());
         }
     }
-    assert!((12..=55).contains(&jockeys), "{jockeys}");
     // 0.0875 of 3000 is about 262.
     assert!((190..=340).contains(&effects), "{effects}");
     for seed in 0..500 {

@@ -693,6 +693,9 @@ impl Game {
     }
 }
 
+/// v1.0 R2: the hearts of an agent the tick hasn't seen yet.
+static NO_HEARTS: std::sync::LazyLock<super::hearts::Hearts> = std::sync::LazyLock::new(Default::default);
+
 #[cfg(test)]
 mod tests {
     use crate::world::{nether_biome::NetherBiome, terrain::Dimension};
@@ -729,6 +732,3 @@ mod tests {
         assert!(biome_visuals("the_end").is_some());
     }
 }
-
-/// v1.0 R2: the hearts of an agent the tick hasn't seen yet.
-static NO_HEARTS: std::sync::LazyLock<super::hearts::Hearts> = std::sync::LazyLock::new(Default::default);
