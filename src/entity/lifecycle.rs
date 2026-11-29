@@ -365,6 +365,8 @@ impl Entities {
         } else {
             self.crystal_time = 0.0;
         }
+        // v1.0 second gap round R12: the dragons' wings and bites on mobs.
+        self.dragon_strikes(&mut events);
         // v1.0 gap Track 8: `EnderDragon.aiStep`'s `processFlappingMovement`
         // posts `flap` at the dragon with each wing beat it sounds.
         for e in &events[dragons_from..] {

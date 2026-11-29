@@ -653,6 +653,13 @@ pub enum EntityEvent {
     /// v1.0 gap Track 2b: a mob's lowered spear struck another mob
     /// (`LivingEntity.stabAttack`; handled internally with the mob hits).
     MobStab(weapon_hits::MobStab),
+    /// v1.0 second gap round R12: `Entity.push(x, y, z)` on `player`:
+    /// `motion` (blocks per tick) added to theirs, which knockback
+    /// resistance doesn't reduce (the dragon's wings).
+    PlayerPushed {
+        player: PlayerId,
+        motion: DVec3,
+    },
     /// v1.0 gap Track 2b: a push on `player` without damage, as
     /// `causeExtraKnockback` gives (a spear contact that knocks back);
     /// applied whether or not a hit landed just before it.

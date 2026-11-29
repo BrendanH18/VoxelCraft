@@ -763,7 +763,9 @@ impl Entities {
                 let push = DVec3::new(b.vel.x, 0.0, b.vel.z).normalize_or_zero() * 2.0 + DVec3::Y * 2.0;
                 events.push(EntityEvent::ArrowEffectsStart { player });
                 events.push(EntityEvent::PlayerHit {
-                    java: None,
+                    // v1.0 second gap round R12: `mobProjectile` takes
+                    // `hurtServer`'s default push along the bullet's motion.
+                    java: Some(crate::knockback::Hit::arrow(b.vel, 0)),
                     player,
                     damage: BULLET_DAMAGE,
                     knockback: push.as_vec3(),
@@ -783,7 +785,9 @@ impl Entities {
                 let m = &mut self.mobs[j];
                 m.hit_cause = Some(BULLET_CAUSE);
                 let before = m.health;
-                m.damage_pushed(BULLET_DAMAGE, &[], &mut self.rng);
+                // v1.0 second gap round R12: the default push along the
+                // bullet's motion (it had none).
+                m.damage_pushed(BULLET_DAMAGE, &[crate::knockback::Push::projectile(b.vel)], &mut self.rng);
                 if m.health < before {
                     m.effects.add(crate::simulation::effects::Effect::Levitation, 0, LEVITATION_TICKS);
                     if let Some(s) = &mut m.shulker {

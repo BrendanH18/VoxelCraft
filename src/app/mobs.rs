@@ -422,6 +422,18 @@ impl Game {
                             .record_hit(player, if bot.agent.session.vitals.is_dead() { 0. } else { accepted });
                     }
                 }
+                // v1.0 second gap round R12: `Entity.push` (the dragon's
+                // wings), untouched by knockback resistance.
+                EntityEvent::PlayerPushed { player, motion } => {
+                    let add = motion * crate::knockback::TICK_RATE;
+                    if player == PlayerId::HOST {
+                        if !self.session.vitals.is_dead() {
+                            self.session.player.vel += add;
+                        }
+                    } else if let Some(bot) = self.agents.by_id_mut(player) {
+                        bot.agent.session.player.vel += add;
+                    }
+                }
                 // v1.0 gap Track 2b: a mob's spear contact that knocks back
                 // or dismounts without (or besides) damage.
                 EntityEvent::PlayerShove { player, pushes } => {
