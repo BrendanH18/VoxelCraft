@@ -354,13 +354,26 @@ impl FallLocation {
 
     /// The message after the victim's name: `death.fell.accident.<id>`.
     /// Java 26.3's `en_us.json` has no `death.fell.accident.water`, so its
-    /// chat shows the bare key (in practice never: a fall in water does no
-    /// damage).
+    /// chat shows the bare key without the name ([`line`]).
     pub fn message(self) -> &'static str {
         match self {
             Self::Water => "death.fell.accident.water",
             _ => variant(&format!("death.fell.accident.{}", self.id())).unwrap_or("fell from a high place"),
         }
+    }
+}
+
+/// v1.0 second gap round R12: the whole death line for `name` (the
+/// victim's display name), as Java's chat and death screen show
+/// `Component.translatable(key, name, …)`: the message after the name, or,
+/// for a key `en_us.json` doesn't have (`death.fell.accident.water`), the
+/// bare key alone, since an untranslated component shows its key without
+/// its arguments. No message is "died" (`death.attack.generic`).
+pub fn line(name: &str, death: Option<&str>) -> String {
+    match death {
+        Some(key) if key.starts_with("death.") => key.to_string(),
+        Some(death) => format!("{name} {death}"),
+        None => format!("{name} died"),
     }
 }
 
@@ -623,6 +636,19 @@ mod tests {
 
     /// v1.0 final F8: `FallLocation` and `getMostSignificantFall`'s
     /// alternative.
+    /// v1.0 second gap round R12: Java shows an untranslated key alone,
+    /// without the victim's name; every other message follows the name.
+    #[test]
+    fn an_untranslated_death_key_shows_alone() {
+        assert_eq!(line("Alex", Some(FallLocation::Water.message())), "death.fell.accident.water");
+        assert_eq!(line("Alex", Some(FallLocation::Ladder.message())), "Alex fell off a ladder");
+        assert_eq!(line("Alex", None), "Alex died");
+        let mut t = CombatTracker::default();
+        t.record(Cause::FALL, 9.0, 12.0, Some(FallLocation::Water));
+        let (death, _) = t.death_message(Cause::FALL, None);
+        assert_eq!(line("Steve", Some(&death)), "death.fell.accident.water");
+    }
+
     #[test]
     fn falls_name_where_the_player_fell_from() {
         use crate::world::block::Block;

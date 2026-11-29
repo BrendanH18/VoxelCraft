@@ -675,6 +675,13 @@ pub enum EntityEvent {
     /// v1.0 gap Track 2b: a mob's lowered spear struck another mob
     /// (`LivingEntity.stabAttack`; handled internally with the mob hits).
     MobStab(weapon_hits::MobStab),
+    /// v1.0 second gap round R12: `Entity.push(x, y, z)` on `player`:
+    /// `motion` (blocks per tick) added to theirs, which knockback
+    /// resistance doesn't reduce (the dragon's wings).
+    PlayerPushed {
+        player: PlayerId,
+        motion: DVec3,
+    },
     /// v1.0 gap Track 2b: a push on `player` without damage, as
     /// `causeExtraKnockback` gives (a spear contact that knocks back);
     /// applied whether or not a hit landed just before it.
@@ -1381,7 +1388,7 @@ pub struct Entities {
     pub wither_skulls: Vec<wither::Skull>,
     /// v0.16 Track C: charged creeper blasts about to go off (never saved).
     pub(crate) charged_blasts: Vec<DVec3>,
-    /// v0.16 Track A: shulker bullets (not saved; see `shulker`).
+    /// v0.16 Track A: shulker bullets (saved since v1.0 second gap round R12).
     pub shulker_bullets: Vec<shulker::Bullet>,
     /// v1.0 Track 9: the vehicle stores each player has open, one entry per
     /// viewer ([`Entities::set_vehicle_viewers`]). Not saved.
@@ -2485,6 +2492,8 @@ impl Entities {
         props.insert("raids".to_string(), self.raids.save());
         // v0.16 Track H.
         props.insert("wither_skulls".to_string(), self.wither_skulls_json());
+        // v1.0 second gap round R12.
+        self.save_shulker_bullets(props);
         // v0.16 Track G: End crystals, saved even when there are none, so
         // a load knows the pillars' crystals are among them.
         props.insert("end_crystals".to_string(), self.crystals.serialize());
@@ -2525,6 +2534,8 @@ impl Entities {
         if let Some(r) = props.get("raids") {
             self.raids.load(r);
         }
+        // v1.0 second gap round R12.
+        self.load_shulker_bullets(props);
         if let Some(w) = props.get("wither_skulls") {
             self.load_wither_skulls_json(w);
         }

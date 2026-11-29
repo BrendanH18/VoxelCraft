@@ -840,7 +840,10 @@ impl Entities {
                     player: id,
                     damage,
                     knockback: Vec3::ZERO,
-                    java: None,
+                    // v1.0 second gap round R12: `hurtServer`'s default push
+                    // along the skull's flight (`witherSkull` isn't
+                    // `#no_knockback`); an ownerless skull's `magic` is.
+                    java: Some(skull_push(owner.is_some(), k.motion)),
                     cause: if owner.is_some() { SKULL_CAUSE } else { Cause::MAGIC },
                 });
                 // v1.0 gap Track 2g: the Wither is the player's `lastHurtByMob`.
@@ -863,7 +866,12 @@ impl Entities {
                 if m.refuses_hit(damage) {
                     return;
                 }
-                let killed = m.damage(damage, None, &mut self.rng);
+                // v1.0 second gap round R12: the skull's push, as for players.
+                let killed = if owner.is_some() {
+                    m.damage_pushed(damage, &[crate::knockback::Push::projectile(k.motion)], &mut self.rng)
+                } else {
+                    m.damage(damage, None, &mut self.rng)
+                };
                 if owner.is_some() {
                     m.wither_credit = KILL_CREDIT_SECS;
                 }
@@ -1162,6 +1170,17 @@ pub struct Skull {
     /// The Wither that fired it (its uid).
     pub owner: Option<u32>,
     pub age: u32,
+}
+
+/// v1.0 second gap round R12: what a skull's hit does to a player's motion.
+/// `witherSkull(skull, wither)` takes `LivingEntity.dealDefaultKnockback`
+/// along the skull's motion (`Projectile.calculateHorizontalHurtKnockbackDirection`);
+/// the ownerless skull's `magic` is `#no_knockback`, so it pushes nothing.
+pub(crate) fn skull_push(owned: bool, motion: DVec3) -> crate::knockback::Hit {
+    crate::knockback::Hit {
+        pushes: [owned.then(|| crate::knockback::Push::projectile(motion)), None],
+        ..Default::default()
+    }
 }
 
 impl Skull {
