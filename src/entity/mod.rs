@@ -5878,7 +5878,7 @@ mod tests {
         assert_eq!(e.orbs[0].health, 1);
         // Their health saves.
         let saved = e.items[0].serialize();
-        assert!(saved.ends_with(",1"), "{saved}");
+        assert_eq!(saved.split(',').nth(5), Some("1"), "{saved}");
         assert_eq!(ItemEntity::deserialize(&saved, &mut rng).map(|i| i.health), Some(1));
         let saved = e.orbs[0].serialize();
         assert_eq!(orb::XpOrb::deserialize(&saved, &mut rng).map(|o| o.health), Some(1));
