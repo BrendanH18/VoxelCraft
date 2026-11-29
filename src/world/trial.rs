@@ -438,6 +438,12 @@ impl super::World {
         self.trial.vaults.get(&p.to_array())
     }
 
+    /// R14 (PRO-07): the vaults showing an item (`VaultRenderer`: a vault
+    /// whose shared data has a display item, `shouldDisplayActiveEffects`).
+    pub fn vault_displays(&self) -> impl Iterator<Item = (IVec3, crate::inventory::Stack)> + '_ {
+        self.trial.vaults.iter().filter_map(|(p, v)| v.display.map(|s| (IVec3::from_array(*p), s)))
+    }
+
     /// Sets which configuration a trial spawner uses (structure
     /// generation, `--place` scenes and tests). Returns whether one is there.
     pub fn set_trial_spawner_config(&mut self, p: IVec3, config: &str) -> bool {

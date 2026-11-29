@@ -237,6 +237,15 @@ impl Game {
             let bob = 0.1 + 0.1 * (item.age * 2.0 + item.phase).sin() as f64;
             self.dropped_models(item.stack, pos, item.age + item.phase, bob, camera, &mut out);
         }
+        // R14 (PRO-07): `VaultRenderer`: the display item at (0.5, 0.4, 0.5)
+        // of the vault, turning 10 degrees a tick (`VaultClientData`).
+        let spin = (self.started.elapsed().as_secs_f64() * 200.0).to_radians().rem_euclid(std::f64::consts::TAU) as f32;
+        for (p, stack) in self.world.vault_displays() {
+            let pos = p.as_dvec3() + DVec3::new(0.5, 0.4, 0.5);
+            if pos.distance_squared(self.session.player.pos) <= DRAW_DIST * DRAW_DIST {
+                self.dropped_models(stack, pos, spin, 0.0, camera, &mut out);
+            }
+        }
         // v1.0 gap track 6: `--item-review`'s staged item, at rest.
         if let Some((stack, pos, spin)) = self.item_review_drop() {
             self.dropped_models(stack, pos, spin, 0.0, camera, &mut out);

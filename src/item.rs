@@ -1720,6 +1720,12 @@ impl Item {
     pub fn is_epic(self) -> bool {
         self == crate::content::elytra::ELYTRA
             || crate::world::skulls::kind_of_item(self).is_some_and(|k| k.rarity() == 3)
+            // R14 (PRO-07): `Items.MACE` and `HEAVY_CORE`, `DRAGON_EGG` and
+            // the silence armor trim template.
+            || crate::weapons::is_epic(self)
+            || self == Item::from_block(Block::DRAGON_EGG)
+            || crate::content::trim::template_pattern(self)
+                .is_some_and(|p| crate::content::trim::rarity(p) == crate::content::trim::Rarity::Epic)
     }
 
     /// `DataComponents.DAMAGE_RESISTANT` with `#is_explosion`: dropped, the
@@ -2555,6 +2561,12 @@ mod tests {
         // Only the enchanted one has the glint override and RARE rarity.
         assert!(Item::ENCHANTED_GOLDEN_APPLE.has_glint() && Item::ENCHANTED_GOLDEN_APPLE.is_rare());
         assert!(!Item::GOLDEN_APPLE.has_glint() && !Item::GOLDEN_APPLE.is_rare());
+        // R14 (PRO-07): `Rarity.EPIC` registrations (light purple names).
+        for name in ["mace", "heavy_core", "dragon_egg", "elytra", "silence_armor_trim_smithing_template"] {
+            let item = Item::from_name(name).unwrap_or_else(|| panic!("{name}"));
+            assert!(item.is_epic() && !item.is_rare(), "{name}");
+        }
+        assert!(!Item::from_name("trident").unwrap().is_epic());
         assert_eq!(Item::from_name("minecraft:enchanted_golden_apple"), Some(Item::ENCHANTED_GOLDEN_APPLE));
         assert_eq!(Item::ENCHANTED_GOLDEN_APPLE.name(), "enchanted golden apple");
         // Modern Java has no crafting recipe for it.
