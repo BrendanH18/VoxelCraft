@@ -437,7 +437,7 @@ impl Minecart {
             return self.pos + DVec3::Y * (seat - attach);
         }
         let count = usize::from(self.passengers).max(index + 1);
-        self.pos + self.boat_attachment(index, count, mob.kind.is_breedable()) - DVec3::Y * attach
+        self.pos + self.boat_attachment(index, count, mob.kind.is_java_animal()) - DVec3::Y * attach
     }
 
     /// `AbstractBoat.clampRotation` for a mob aboard: it faces the boat's

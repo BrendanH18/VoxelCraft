@@ -1430,6 +1430,16 @@ impl Entities {
         }
     }
 
+    /// R11: `AbstractBoat.onPassengerTurned`: a rider's own turn (each mouse
+    /// or stick move, through `Entity.turn`) is held within 105° of the
+    /// boat's heading (`clampRotation`), without the boat's turn.
+    pub fn clamp_boat_rider(&self, player: &mut Player, id: PlayerId) {
+        let Some(cart) = player.vehicle.and_then(|v| self.cart(v)) else { return };
+        if cart.kind.boat().is_some() && (cart.rider == Some(id) || cart.second_rider == Some(id)) {
+            player.yaw = cart.clamp_boat_rider(player.yaw);
+        }
+    }
+
     pub fn mount(&self, vehicle: u32) -> Option<&Mob> {
         (vehicle & MOB_VEHICLE != 0)
             .then(|| self.mobs.iter().find(|m| m.uid == vehicle & !MOB_VEHICLE && m.alive()))

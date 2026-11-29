@@ -173,6 +173,25 @@ impl MobKind {
                 | Self::Nautilus
         )
     }
+    /// R11: Java's `Animal` class (`instanceof Animal`, which a boat's seat
+    /// reads): the breedable kinds and the other `Animal` subclasses
+    /// (mules, trader llamas, undead horses, camel husks, parrots, polar
+    /// bears, zombie nautiluses, happy ghasts).
+    pub fn is_java_animal(self) -> bool {
+        self.is_breedable()
+            || matches!(
+                self,
+                Self::Mule
+                    | Self::TraderLlama
+                    | Self::SkeletonHorse
+                    | Self::ZombieHorse
+                    | Self::CamelHusk
+                    | Self::Parrot
+                    | Self::PolarBear
+                    | Self::ZombieNautilus
+                    | Self::HappyGhast
+            )
+    }
     /// Mates must match, except that a horse and a donkey make a mule.
     pub fn can_mate_with(self, other: MobKind) -> bool {
         self == other || matches!((self, other), (Self::Horse, Self::Donkey) | (Self::Donkey, Self::Horse))
@@ -1783,5 +1802,20 @@ mod tests {
         // Unforced, untouched mobs still save as before.
         let plain = Mob::new(MobKind::Dolphin, DVec3::ZERO, 0.0);
         assert!(super::super::nether::save_mob(&plain).get("forced_age").is_none());
+    }
+
+    /// R11: a boat seats Java's `Animal` subclasses 0.2 further forward,
+    /// breedable or not; water animals, villagers and golems aren't.
+    #[test]
+    fn java_animals_include_the_unbreedable_subclasses() {
+        for k in [MobKind::Mule, MobKind::Parrot, MobKind::PolarBear, MobKind::ZombieHorse, MobKind::HappyGhast] {
+            assert!(k.is_java_animal() && !k.is_breedable(), "{k:?}");
+        }
+        for k in [MobKind::Cow, MobKind::Hoglin, MobKind::Camel] {
+            assert!(k.is_java_animal(), "{k:?}");
+        }
+        for k in [MobKind::Dolphin, MobKind::Villager, MobKind::IronGolem, MobKind::Tadpole, MobKind::Allay] {
+            assert!(!k.is_java_animal(), "{k:?}");
+        }
     }
 }
