@@ -822,6 +822,8 @@ impl ApplicationHandler for App {
                     } else if pressed {
                         game.note_screen_click(button);
                         game.inventory_click(button == MouseButton::Right);
+                    } else if button == MouseButton::Left && game.creative_release() {
+                        game.creative.dragging = false;
                     } else {
                         game.screen_release(button);
                         if button == MouseButton::Left {
