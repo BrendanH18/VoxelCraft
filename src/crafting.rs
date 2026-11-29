@@ -1065,7 +1065,17 @@ mod tests {
     fn guide_previews_match_their_recipes_and_display_alternatives() {
         for recipe in recipes() {
             let preview = recipe.preview();
-            assert_eq!(preview.result(), Some(recipe.result), "{} preview", recipe.result.item.name());
+            // v1.0 second gap round R5: Java's `crafting_decorated_pot` comes
+            // before `decorated_pot_simple`, so four bricks make the pot with
+            // four brick sides.
+            let want = if recipe.result.item == Item::from(crate::world::utilities::DECORATED_POT) {
+                Some(crate::world::utilities::pots::pot_item(
+                    crate::inventory::components::PotDecorations::all_brick(),
+                ))
+            } else {
+                Some(recipe.result)
+            };
+            assert_eq!(preview.result(), want, "{} preview", recipe.result.item.name());
             for (i, stack) in preview.cells.iter().enumerate() {
                 if let Some(stack) = stack {
                     assert!(recipe.alternatives(i).unwrap().contains(&stack.item));
