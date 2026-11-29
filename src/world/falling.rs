@@ -424,17 +424,35 @@ impl World {
                 .into_iter()
                 .any(|d| self.get_block(p + d).is_none());
             if scaffold && !unknown && super::scaffolding::distance(|q| self.get_block(q), p) == 7 {
-                self.spill_block(p, block);
+                // v1.0 R2: `spawnAtLocation(block)` with `entity_drops`.
+                self.drop_fallen(p, block);
                 continue;
             }
             if scaffold && unknown {
                 self.schedule_redstone(p, 1, 0);
             }
-            // Something may have been built in the way since; then it's lost.
-            if self.get_block(p).is_some_and(can_fall_into) {
-                self.edit(p, self.solidify_powder(p, block), true);
-                self.settle(p);
+            // Something may have been built in the way since: v1.0 R2,
+            // `mayReplace` fails and it drops as an item (`entity_drops`).
+            match self.get_block(p) {
+                Some(here) if can_fall_into(here) => {
+                    self.edit(p, self.solidify_powder(p, block), true);
+                    self.settle(p);
+                }
+                Some(_) => self.drop_fallen(p, block),
+                None => {}
             }
+        }
+    }
+
+    /// v1.0 R2: `FallingBlockEntity`'s `spawnAtLocation(block)` for a block
+    /// that couldn't settle: its own item, only with `entity_drops`.
+    /// The item is the block's own (its loot, without a tool), whatever
+    /// `block_drops` is.
+    pub(in crate::world) fn drop_fallen(&mut self, p: IVec3, block: Block) {
+        if self.rules.entity_drops {
+            let tile = std::mem::replace(&mut self.tile_drops, true);
+            self.spill_block(p, block);
+            self.tile_drops = tile;
         }
     }
 
@@ -524,9 +542,9 @@ impl World {
             return None;
         }
         if !wet && self.get_block(cell - IVec3::Y).is_some_and(can_fall_into) {
-            // `spawnAtLocation(block)`: the block's own item.
-            let item = crate::item::Item::from_block(f.block.canonical());
-            self.drops.push((cell, crate::inventory::Stack::new(item, 1)));
+            // `spawnAtLocation(block)`: the block's own item, with
+            // `entity_drops` (v1.0 R2).
+            self.drop_fallen(cell, f.block);
             return Some(None);
         }
         Some(Some(cell))

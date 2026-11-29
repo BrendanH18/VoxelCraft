@@ -440,6 +440,8 @@ impl Thrown {
                         burning: self.burning(),
                         mob_owned: self.shooter.is_some(),
                         by: super::projectile::owner_of(self.owner, self.shooter),
+                        // A Bottle o' Enchanting isn't in `#impact_projectiles`.
+                        impact: self.kind != Kind::ExperienceBottle,
                     });
                 }
                 if self.kind == Kind::ExperienceBottle {
@@ -471,7 +473,12 @@ impl Thrown {
             {
                 if self.kind == Kind::BreezeWindCharge || self.owner != Some(t.id) {
                     events.push(EntityEvent::PlayerHit {
-                        java: None,
+                        // v1.0 second gap round R3: `hurtServer`'s default push
+                        // along the charge's flight (`Projectile.calculateHorizontalHurtKnockbackDirection`).
+                        java: Some(crate::knockback::Hit {
+                            pushes: [Some(crate::knockback::Push::projectile(self.vel)), None],
+                            ..Default::default()
+                        }),
                         player: t.id,
                         damage: super::wind::HIT_DAMAGE,
                         knockback: (DVec3::new(self.vel.x, 0.0, self.vel.z).normalize_or_zero() * 0.5).as_vec3(),
@@ -502,7 +509,12 @@ impl Thrown {
                 self.spit_on(u32::MAX - t.id.0);
                 if self.llama_lives(mobs) {
                     events.push(EntityEvent::PlayerHit {
-                        java: None,
+                        // v1.0 second gap round R3: `hurtServer`'s default push
+                        // along the spit's flight.
+                        java: Some(crate::knockback::Hit {
+                            pushes: [Some(crate::knockback::Push::projectile(self.vel)), None],
+                            ..Default::default()
+                        }),
                         player: t.id,
                         damage: 1.0,
                         knockback: (DVec3::new(self.vel.x, 0.0, self.vel.z).normalize_or_zero() * 0.5).as_vec3(),

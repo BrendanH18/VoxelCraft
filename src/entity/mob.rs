@@ -2291,10 +2291,9 @@ impl Mob {
         {
             s.stand_if_possible(self.kind);
         }
-        // `InfestedMobEffect.onMobHurt`, after a hit that didn't kill (a
-        // death clears the effects first).
-        if self.health > 0.0
-            && self.effects.has(crate::simulation::effects::Effect::Infested)
+        // `InfestedMobEffect.onMobHurt`, after every hit that landed, the
+        // killing one too: 26.3's `die` keeps the effects (v1.0 R2).
+        if self.effects.has(crate::simulation::effects::Effect::Infested)
             && rng.next_f32() <= crate::simulation::effects::INFESTED_CHANCE
         {
             let (lo, hi) = crate::simulation::effects::INFESTED_SILVERFISH;

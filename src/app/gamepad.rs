@@ -1059,6 +1059,9 @@ impl Game {
                     self.stab_players(id, &reach);
                 }
             }
+            Request::Sweep { target_box, strength, held } => {
+                self.sweep_lan_players(&super::lan::PlayerRef::Agent(name), target_box, strength, held);
+            }
             Request::Open(Used::OpenVehicle(id)) => self.pads.seats[i].open(Menu::items(Tab::Vehicle(id))),
             Request::Open(Used::OpenMerchant(id)) => self.pads.seats[i].open(Menu::items(Tab::Trading(id))),
             Request::Open(Used::Screen { cell, .. } | Used::Bed { cell }) => self.pad_use_block(i, cell),

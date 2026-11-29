@@ -3,10 +3,11 @@
 //! both when waking (`LivingEntity.stopSleeping`) and when respawning at it
 //! (`ServerPlayer.findRespawnAndUseSpawnBlock`).
 //!
-//! Known differences: unloaded cells count as solid, as in the rest of
-//! `physics`; the world border is not modelled; lit campfires, wither roses,
-//! powder snow and lava cauldrons (part of `EntityType.isBlockDangerous`) are
-//! not blocks in VoxelCraft.
+//! v1.0 R2: the world border is checked (`isWithinBounds(aabb)`) and every
+//! block of `EntityType.isBlockDangerous` counts, lit campfires, wither
+//! roses, powder snow and lava cauldrons included. Unloaded cells count as
+//! solid, as in the rest of `physics`; Java would load them, and the host
+//! waits for the cells round its bed to load before respawning there.
 
 use glam::{DVec3, IVec3};
 
@@ -19,10 +20,19 @@ use crate::simulation::lighting::{mth_cos, mth_sin};
 const BODY: physics::Shape = crate::player::SHAPE;
 
 /// `EntityType.isBlockDangerous` for an entity that is neither fire immune
-/// nor immune to any block: burning blocks (fire, soul fire, lava, magma),
-/// sweet berry bushes and cacti.
+/// nor immune to any block: burning blocks (`NodeEvaluator.isBurningBlock`:
+/// fire, soul fire, lava, magma, a lit campfire, a lava cauldron), wither
+/// roses, sweet berry bushes, cacti and powder snow.
 pub fn is_block_dangerous(b: Block) -> bool {
-    b.is_fire() || b.is_lava() || b == Block::MAGMA || b == Block::CACTUS || b.name() == "sweet berry bush"
+    b.is_fire()
+        || b.is_lava()
+        || b == Block::MAGMA
+        || super::utilities::campfire_of(b).is_some_and(|c| c.lit)
+        || b == super::utilities::LAVA_CAULDRON
+        || b == super::wither_rose::WITHER_ROSE
+        || b == Block::CACTUS
+        || b.name() == "sweet berry bush"
+        || b == super::scaffolding::POWDER_SNOW
 }
 
 /// `BlockTags.INVALID_SPAWN_INSIDE`.
@@ -74,6 +84,10 @@ pub fn find_safe_dismount_location<W: BlockSource + ?Sized>(
         return None;
     }
     if invalid_spawn_inside(here) || invalid_spawn_inside(world.block(pos + IVec3::Y)?) {
+        return None;
+    }
+    // v1.0 R2: `getWorldBorder().isWithinBounds(aabb)`.
+    if !super::portal::BORDER.contains_box(min, max) {
         return None;
     }
     Some(at)
@@ -204,6 +218,34 @@ mod tests {
             surround_offsets(Facing::South, Facing::West),
             [(-1, 0), (-1, -1), (-1, -2), (0, -2), (1, -2), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1)]
         );
+    }
+
+    /// v1.0 R2: every block of `EntityType.isBlockDangerous` for a player,
+    /// and the world border round the body (`isWithinBounds(aabb)`).
+    #[test]
+    fn dangerous_blocks_and_the_world_border_refuse_a_spot() {
+        use super::super::utilities::{Campfire, campfire};
+        let lit = campfire(Campfire { soul: false, lit: true, signal: false, wet: false, facing: Facing::North });
+        let out = campfire(Campfire { soul: false, lit: false, signal: false, wet: false, facing: Facing::North });
+        for b in [lit, super::super::utilities::LAVA_CAULDRON, super::super::wither_rose::WITHER_ROSE] {
+            assert!(is_block_dangerous(b), "{}", b.name());
+        }
+        assert!(is_block_dangerous(super::super::scaffolding::POWDER_SNOW));
+        assert!(!is_block_dangerous(out) && !is_block_dangerous(Block::STONE));
+        // A wither rose beside the head steers the player round the foot.
+        let (mut grid, head) = bed();
+        grid.set(IVec3::new(1, 0, -1), super::super::wither_rose::WITHER_ROSE);
+        assert_eq!(stand(&grid, head, 0.0), Some(DVec3::new(0.5, 0.0, -0.5)));
+        // At the border's east edge (x = 29,999,984) the last cell inside
+        // fits and the first past it doesn't.
+        let edge = 29_999_984;
+        let mut grid = Grid::flat(0);
+        grid.set(IVec3::new(edge - 2, 0, 0), Block::BED_FOOT);
+        grid.set(IVec3::new(edge - 1, 0, 0), Block::BED_HEAD);
+        let head = IVec3::new(edge - 1, 0, 0);
+        assert!(find_safe_dismount_location(&grid, IVec3::new(edge - 1, 0, -1), true).is_some());
+        assert!(find_safe_dismount_location(&grid, IVec3::new(edge, 0, -1), true).is_none(), "outside");
+        assert!(find_stand_up_position(&grid, head, Facing::East, 0.0).is_some_and(|p| p.x < f64::from(edge)));
     }
 
     #[test]

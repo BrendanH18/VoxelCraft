@@ -422,11 +422,12 @@ impl Agent {
                 self.session.vitals.reset_fall();
             }
             Command::Rotate(turn) => command::rotate(&mut self.session.player, turn)?,
-            Command::SpawnPoint(pos) => {
+            Command::SpawnPoint(pos, rotation) => {
                 let pos = pos.resolve(self.session.player.pos)?.floor().as_ivec3();
                 self.session.spawn_bed = None;
                 self.session.spawn_anchor = None;
                 self.session.spawn_point = Some(pos);
+                self.session.spawn_angle = command::spawn_angle(rotation, &self.session.player);
             }
             Command::SetBlock(pos, block) => {
                 if !world.set_block(pos, block) {
@@ -1124,6 +1125,8 @@ impl Agent {
         }
         // Every agent (CLI, controller and LAN hands) charges here once per tick.
         self.session.tick_attack_strength(self.selected);
+        // v1.0 second gap round R3: `onEquipItem`'s equip sounds.
+        self.session.equip_sounds(entities);
         if let Some(shot) = self.session.tick_weapons(entities) {
             self.emit(Event::Shot(shot));
         }
@@ -1238,7 +1241,12 @@ impl Agent {
         // In the host's order (`Game::tick`); armor takes its share of the
         // types outside `#bypasses_armor` (lava, fire, magma, campfires and
         // stalactites), as `damage_player_armored` does for the host.
+        // v1.0 R2: Poison and Wither first, as the rule tick's effects came
+        // first before they went through the hurt path.
         for (damage, cause) in [
+            (hurts.poison, Cause::MAGIC),
+            (hurts.wither, Cause::WITHER),
+            (hurts.magic, Cause::MAGIC),
             (hurts.freeze, Cause::FREEZE),
             (hurts.fall, Cause::FALL_HARD),
             (hurts.drown, Cause::DROWN),
@@ -1280,6 +1288,14 @@ impl Agent {
                 Ok(_) => self.swings += 1,
                 Err(_) => {}
             }
+        }
+        // v1.0 R2: `ServerPlayerGameMode.tick` runs every tick, held attack
+        // or not, after the tick's mining action (controller seats and LAN
+        // peers act through their hands before this tick).
+        if let Some(crate::session::mining::Outcome::Broken { cell, block, .. }) =
+            self.session.tick_server_destroy(self.selected, world, entities, rules)
+        {
+            self.emit(Event::Broke(cell, block));
         }
         self.draw(world, entities);
         self.session.tick_blocking_unless_ticked(self.selected, self.eating && self.remaining > 0);
@@ -1552,16 +1568,21 @@ impl Agent {
     /// agent killed this way drops everything. Returns the damage taken.
     pub fn hurt(&mut self, amount: f32, cause: impl Into<Cause>, knockback: DVec3, entities: &mut Entities) -> f32 {
         let cause = cause.into();
-        if knockback.with_y(0.0).length_squared() > 0.0 && self.shielded(amount, -knockback) {
+        if knockback.with_y(0.0).length_squared() > 0.0 && self.shielded(amount, cause, -knockback, entities) {
             return 0.0;
         }
         self.hurt_through(amount, cause, true, knockback, None, entities)
     }
 
     /// A raised shield facing `toward` (horizontally, from this agent to the
-    /// attacker) stops the hit.
-    fn shielded(&mut self, amount: f32, toward: DVec3) -> bool {
-        self.session.shield_intercept(self.selected, amount, toward).blocked
+    /// attacker) stops the hit. v1.0 second gap round R3: a mob's axe
+    /// disables it (`Player.blockUsingItem`), and the shield's block,
+    /// disable and break sounds play.
+    fn shielded(&mut self, amount: f32, cause: Cause, toward: DVec3, entities: &mut Entities) -> bool {
+        let disables = entities.hit_disables_shield(cause);
+        let hit = self.session.shield_intercept_by(self.selected, amount, toward, disables);
+        self.session.shield_sounds(hit, entities);
+        hit.blocked
     }
 
     /// Java's `setSprinting(false)` after a hit with extra knockback: held input stops
@@ -1581,8 +1602,13 @@ impl Agent {
     ) -> f32 {
         let cause = cause.into();
         if let Some(away) = hit.away()
-            && self.shielded(amount, -away)
+            && self.shielded(amount, cause, -away, entities)
         {
+            // A hoglin's or zoglin's `blockedByItem` tosses the agent all
+            // the same (`HoglinBase.throwTarget`).
+            if entities.blocked_attacker_tosses(cause) {
+                self.session.thrown_while_blocking(hit, &mut || f64::from(entities.roll_range(0.0, 1.0)));
+            }
             return 0.0;
         }
         self.hurt_through(amount, cause, true, DVec3::ZERO, Some(hit), entities)
@@ -1612,7 +1638,7 @@ impl Agent {
     /// reduce it, a shield raised toward the warden at `from` stops it, and it
     /// pushes by `push` (blocks per tick, before knockback resistance).
     pub fn hurt_sonic_boom(&mut self, damage: f32, push: DVec3, from: DVec3, entities: &mut Entities) -> f32 {
-        if self.shielded(damage, from - self.session.player.pos) {
+        if self.shielded(damage, Cause::SONIC_BOOM, from - self.session.player.pos, entities) {
             return 0.0;
         }
         self.hurt_through(damage, Cause::SONIC_BOOM, false, push * crate::knockback::TICK_RATE, None, entities)
@@ -1661,9 +1687,13 @@ impl Agent {
         // `doHurtEquipment` wears nothing for `#bypasses_armor` damage (no
         // `hurtArmor` call) or a zero hit.
         if wear > 0.0 {
-            self.session.inventory.wear_armor(wear);
+            // Fire spares netherite (`canBeHurtBy`, v1.0 second gap round R3).
+            let fire = cause.is(crate::simulation::damage::DamageTag::IsFire);
+            self.session.inventory.wear_armor_by(wear, fire);
         }
         self.session.sleeping = None;
+        // v1.0 R2: `onMobHurt` at the hit (Infested's silverfish).
+        self.session.settle_effect_hooks(entities);
         if self.session.vitals.is_dead() {
             self.drop_everything(entities);
             self.remaining = 0;
@@ -2213,6 +2243,101 @@ mod tests {
         assert!(!entities.has_bobber(a.session.id));
     }
 
+    /// v1.0 R2: Poison and Wither are magic and wither damage through the
+    /// player's hurt path: armor points don't count (`#bypasses_armor`) but
+    /// Protection does, and Infested rolls at the hit.
+    #[test]
+    fn poison_and_wither_take_protection_and_roll_infested() {
+        use crate::enchant::{Enchantment, Enchants};
+        use crate::item::{ArmorMaterial, ArmorPiece};
+        let mut rules = crate::rules::GameRules::default();
+        rules.set("natural_health_regeneration", "false").unwrap();
+        let armored = || {
+            let mut a = Agent::new(DVec3::new(1.5, 150.0, 1.5));
+            for (i, piece) in [ArmorPiece::Helmet, ArmorPiece::Chestplate, ArmorPiece::Leggings, ArmorPiece::Boots]
+                .into_iter()
+                .enumerate()
+            {
+                let mut s = Stack::new(Item::armor(piece, ArmorMaterial::Diamond), 1);
+                s.enchants = Enchants::NONE.with(Enchantment::Protection, 4);
+                a.inventory.armor[i] = Some(s);
+            }
+            a
+        };
+        for effect in [Effect::Poison, Effect::Wither] {
+            let mut w = world();
+            w.set_block(IVec3::new(1, 149, 1), Block::STONE);
+            let mut e = Entities::new(3);
+            let mut a = armored();
+            a.vitals.apply_effect(effect, 0, 600);
+            a.tick_rules(&mut w, &mut e, Default::default(), &rules);
+            // Protection IV on four pieces: 1 * (1 - 16 / 25); the diamond
+            // armor's points take nothing.
+            assert!((a.vitals.health - 19.64).abs() < 1e-4, "{effect:?}: {}", a.vitals.health);
+            assert!(a.vitals.cooling_down().is_some(), "{effect:?} started the hurt cooldown");
+            // `awardStat(DAMAGE_TAKEN, round(0.36 * 10))`, settled into the
+            // saved statistics at the hit.
+            assert_eq!(a.session.stats.get(crate::session::raid::Stats::DAMAGE_TAKEN), 4);
+        }
+        // Poison V hurts every tick the cooldown allows (every 10 ticks);
+        // Infested rolls on those hits.
+        let mut w = world();
+        w.set_block(IVec3::new(1, 149, 1), Block::STONE);
+        let mut e = Entities::new(5);
+        let mut a = Agent::new(DVec3::new(1.5, 150.0, 1.5));
+        a.vitals.apply_effect(Effect::Poison, 4, 2000);
+        a.vitals.apply_effect(Effect::Infested, 0, 2000);
+        for _ in 0..600 {
+            a.vitals.health = 20.0;
+            a.tick_rules(&mut w, &mut e, Default::default(), &rules);
+        }
+        let fish = e.mobs.iter().filter(|m| m.kind == crate::entity::MobKind::Silverfish).count();
+        assert!((1..=40).contains(&fish), "{fish}");
+    }
+
+    /// v1.0 R2: `/effect give` keeps an instantaneous effect (`addEffect`),
+    /// and it heals or hurts on every tick it lasts
+    /// (`shouldApplyEffectTickThisTick`: `remainingDuration >= 1`), the
+    /// number being ticks; Instant Damage's repeats meet the hurt cooldown.
+    /// A kept one is saved like any other effect.
+    #[test]
+    fn commanded_instant_effects_apply_on_every_tick_they_last() {
+        let mut rules = crate::rules::GameRules::default();
+        rules.set("natural_health_regeneration", "false").unwrap();
+        let mut w = world();
+        w.set_block(IVec3::new(1, 149, 1), Block::STONE);
+        let mut e = Entities::new(3);
+        let mut a = Agent::new(DVec3::new(1.5, 150.0, 1.5));
+        a.vitals.health = 2.0;
+        a.execute(Command::parse("effect give @s instant_health 3").unwrap(), &mut w, &mut e, &[]).unwrap();
+        assert_eq!(a.vitals.health, 2.0, "applied on the next tick, not at once");
+        let saved = a.vitals.effects.serialize();
+        assert_eq!(
+            crate::simulation::effects::Effects::deserialize(&saved).get(Effect::InstantHealth).map(|i| i.ticks),
+            Some(3)
+        );
+        a.tick_rules(&mut w, &mut e, Default::default(), &rules);
+        assert_eq!(a.vitals.health, 6.0);
+        a.tick_rules(&mut w, &mut e, Default::default(), &rules);
+        a.tick_rules(&mut w, &mut e, Default::default(), &rules);
+        assert_eq!(a.vitals.health, 14.0, "three ticks, four each");
+        a.tick_rules(&mut w, &mut e, Default::default(), &rules);
+        assert_eq!(a.vitals.health, 14.0);
+        assert!(!a.vitals.effects.has(Effect::InstantHealth));
+        // Instant Damage for 20 ticks: a hit of 6 every 10 ticks (the
+        // cooldown refuses the equal hits between), with Resistance V
+        // taking all of it but the cooldown.
+        a.vitals.health = 20.0;
+        a.execute(Command::parse("effect give @s instant_damage 20").unwrap(), &mut w, &mut e, &[]).unwrap();
+        a.vitals.effects.add(Effect::Resistance, 3, 100);
+        for _ in 0..20 {
+            a.tick_rules(&mut w, &mut e, Default::default(), &rules);
+        }
+        // Resistance IV takes 80%: 1.2 a hit, two hits.
+        assert!((a.vitals.health - 17.6).abs() < 1e-4, "{}", a.vitals.health);
+        assert!(!a.vitals.effects.has(Effect::InstantDamage));
+    }
+
     #[test]
     fn a_totem_saves_from_wither() {
         let mut world = world();
@@ -2407,11 +2532,15 @@ mod tests {
         ));
         assert!(matches!(Command::parse("xp add @s 30 levels"), Ok(Command::Xp(XpChange { levels: true, .. }))));
         assert!(Command::parse("effect give @a speed").is_err(), "other targets stay rejected");
+        // v1.0 R2: `/effect give` keeps an instantaneous effect
+        // (`addEffect`); it heals or hurts on the ticks it lasts, not at once.
         let mut vitals = Vitals::default();
         vitals.health = 10.0;
-        assert_eq!(EffectChange::Give(Effect::InstantDamage, 1, 0, true).apply(&mut vitals, "Player").unwrap().0, 6.0);
+        assert_eq!(EffectChange::Give(Effect::InstantDamage, 1, 0, true).apply(&mut vitals, "Player").unwrap().0, 0.0);
+        assert!(vitals.effects.has(Effect::InstantDamage));
         EffectChange::Give(Effect::InstantHealth, 1, 1, true).apply(&mut vitals, "Player").unwrap();
-        assert_eq!(vitals.health, 18.0);
+        assert_eq!(vitals.health, 10.0);
+        assert!(vitals.effects.has(Effect::InstantHealth));
         assert!(matches!(Command::parse("/give dirt 64").unwrap(), Command::Give(_, 64)));
         assert!(matches!(
             Command::parse("/enchant silk_touch").unwrap(),

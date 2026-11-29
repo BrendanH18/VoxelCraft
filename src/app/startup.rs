@@ -258,6 +258,7 @@ impl Game {
             let n: Vec<i32> = text.split(',').filter_map(|value| value.parse().ok()).collect();
             (n.len() == 3).then(|| IVec3::new(n[0], n[1], n[2]))
         });
+        session.restore_spawn_angle(existing.as_ref().and_then(|l| l.props.get("spawn_angle")).map(String::as_str));
         if let Some(text) = existing.as_ref().and_then(|l| l.props.get("last_death")) {
             session.load_last_death(text);
         }
@@ -319,6 +320,8 @@ impl Game {
             jump_pressed: false,
             difficulty,
             hardcore,
+            hearts: Default::default(),
+            seat_hearts: Default::default(),
             difficulty_locked: root_props.get("difficulty_locked").is_some_and(|v| v == "true"),
             gamerules,
             inventory_open: args.open_inventory,
