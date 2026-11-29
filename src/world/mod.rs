@@ -62,6 +62,7 @@ pub mod eyeblossom;
 pub mod falling;
 pub mod farmland;
 mod fire;
+pub use fire::Dowsed;
 mod fluid;
 mod foraging;
 pub mod forms;
