@@ -1273,6 +1273,12 @@ impl super::Entities {
 
     fn drop_cart(&mut self, index: usize, item: Item, pos: DVec3, drop_item: bool) {
         let cart = self.minecarts.swap_remove(index);
+        // R4: `Cushion.dropItem` plays `CUSHION_BREAK` and shows its wool
+        // breaking, whatever broke it and whether it drops.
+        if let Some(colour) = cart.kind.cushion() {
+            let sound = super::MobSound::CushionBroken(colour);
+            self.pending_sounds.push(super::EntityEvent::Sound { sound, pos });
+        }
         // `AbstractBoat.remove`: a destroyed boat drops its lead.
         if cart.leash.is_some() && self.entity_drops {
             self.scatter(Stack::new(Item::LEAD, 1), cart.pos);

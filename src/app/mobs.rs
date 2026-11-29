@@ -779,6 +779,21 @@ impl Game {
                             super::utilities::decor_feedback(&mut self.audio, pos, effect);
                             continue;
                         }
+                        // R4: `Cushion.dropItem`: `CUSHION_BREAK` (1, 1) and
+                        // ten of its wool's block particles (shown here as
+                        // the wool's breaking burst at its cell).
+                        MobSound::CushionBroken(colour) => {
+                            let dye = crate::color::DyeColor::ALL[usize::from(colour.min(15))];
+                            let wool = crate::world::block::Block::wool(dye);
+                            self.world.particles.push(crate::particles::Request::Break {
+                                cell: pos.floor().as_ivec3(),
+                                block: wool,
+                            });
+                            let cue = crate::audio::building::Cue::CushionBreak;
+                            let source = crate::audio::SoundSource::Neutral;
+                            self.audio.play_in(source, Sound::Building(cue), Some(pos), 1.0, (1.0, 1.0));
+                            continue;
+                        }
                         MobSound::Decor(effect) => {
                             super::utilities::decor_feedback(&mut self.audio, pos, effect);
                             continue;
@@ -1410,7 +1425,14 @@ impl Game {
         if blast.destroys_blocks {
             // TNT never sets fires, whoever lit it (its text may name a ghast).
             let fire = !cause.tnt && self.gamerules.explosion_fire(cause.text);
-            self.world.detonate(&cells, power, self.gamerules.bool("block_drops"), blast.drop_decay, fire);
+            let drops = self.gamerules.bool("block_drops");
+            // R4: beds and respawn anchors blow up with no source entity
+            // (`level.explode(null, ...)`), which snow's loot needs.
+            if cause.kind == voxelcraft::simulation::damage::Cause::BAD_RESPAWN_POINT.kind {
+                self.world.detonate_sourceless(&cells, power, drops, blast.drop_decay, fire);
+            } else {
+                self.world.detonate(&cells, power, drops, blast.drop_decay, fire);
+            }
         }
         // TNT caught in the blast goes off soon after, lit by whoever was
         // behind it (`TntBlock.wasExploded`: `explosion.getIndirectSourceEntity()`,

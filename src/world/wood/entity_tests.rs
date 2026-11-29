@@ -196,6 +196,46 @@ fn signs_resting_on_signs_break_together_and_hanging_signs_hold_hanging_signs() 
     assert_eq!(Item::from_block(shelf(Kind::Oak, Facing::South)).info().max_stack, 64);
 }
 
+/// R4 (BLD-01a): a redstone edit runs the neighbours' support checks, as
+/// Java's `updateNeighbourShapes` does: a hanging sign under a trapdoor that
+/// redstone opens breaks at once, and so does a torch standing on a
+/// trapdoor that swings open.
+#[test]
+fn signs_and_torches_lose_support_when_redstone_opens_a_trapdoor() {
+    let mut w = world();
+    let hanging = Sign { kind: Kind::Oak, mount: Mount::Hanging { rotation: 0, attached: false }, wet: false };
+    let trap = AT + IVec3::Y;
+    w.set_block(trap, r::trapdoor(Facing::North, false, false, true));
+    w.set_block(AT, hanging.block());
+    assert_eq!(w.get_block(AT), Some(hanging.block()), "a closed bottom trapdoor holds a hanging sign");
+    // A torch standing on a closed top-half trapdoor elsewhere.
+    let floor = AT + IVec3::new(4, 0, 0);
+    w.set_block(floor, r::trapdoor(Facing::North, false, true, true));
+    w.set_block(floor + IVec3::Y, Block::TORCH);
+    assert_eq!(w.get_block(floor + IVec3::Y), Some(Block::TORCH));
+    w.drops.clear();
+    w.set_block(trap + IVec3::X, r::REDSTONE_BLOCK);
+    w.set_block(floor + IVec3::X, r::REDSTONE_BLOCK);
+    for _ in 0..4 {
+        w.tick_redstone();
+    }
+    assert!(matches!(w.get_block(trap).and_then(r::component), Some(r::Component::Trapdoor { open: true, .. })));
+    assert_eq!(w.get_block(AT), Some(Block::AIR), "the sign breaks when its trapdoor opens");
+    assert!(w.drops.iter().any(|(_, s)| s.item == Item::from_block(hanging.item_block())));
+    assert_eq!(w.get_block(floor + IVec3::Y), Some(Block::AIR), "so does the torch on the other");
+    // Power alone, without a change of shape, leaves supports alone: a lamp
+    // lighting under a hanging sign keeps it.
+    let lamp = AT + IVec3::new(-4, 1, 0);
+    w.set_block(lamp, r::LAMP);
+    w.set_block(lamp - IVec3::Y, hanging.block());
+    w.set_block(lamp + IVec3::X, r::REDSTONE_BLOCK);
+    for _ in 0..4 {
+        w.tick_redstone();
+    }
+    assert_eq!(w.get_block(lamp).and_then(r::component), Some(r::Component::Lamp(true)), "the lamp lit");
+    assert_eq!(w.get_block(lamp - IVec3::Y), Some(hanging.block()));
+}
+
 #[test]
 fn shelves_let_held_items_act_unless_aimed_at_their_front() {
     let mut w = world();

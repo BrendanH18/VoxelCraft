@@ -47,7 +47,7 @@ impl PlayerSession {
                 cell,
                 if was_waxed { [1., 0.8, 0.3, 1.] } else { [0.42, 0.82, 0.74, 1.] },
             );
-            Used::Scraped { cell }
+            Used::Scraped { cell, wax_off: was_waxed }
         } else if held.item == Item::SHEARS {
             let flower = state.shear()?;
             entities.drop_copper_golem_equipment(flower, pos + DVec3::Y * 1.5);

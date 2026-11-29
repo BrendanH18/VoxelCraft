@@ -233,3 +233,69 @@ fn legacy_iron_door_helper_also_samples_power_at_either_half() {
         }
     }
 }
+
+/// R4 (BLD-04e): every wall, floor and ceiling mounted state (buttons of
+/// every wood and stone, levers, grindstones, torches of each kind, lanterns)
+/// survives a file save and reload as the same state, each in a stone pocket
+/// that holds it whatever its mount.
+#[test]
+fn every_mounted_state_survives_a_file_save_and_reload() {
+    use voxelcraft::world::block::STATE_CAPACITY;
+    use voxelcraft::world::storage::{LevelInfo, Storage};
+    let mounted = |b: Block| {
+        let name = b.name();
+        matches!(r::component(b), Some(Component::Lever { .. } | Component::Button { .. } | Component::Torch { .. }))
+            || ms::grindstone_state(b.0).is_some()
+            || ms::lantern_of(b).is_some()
+            || name.ends_with("torch")
+            || name.ends_with(" button")
+            || (name.ends_with("lantern") && name != "jack o'lantern")
+            || name == "lever"
+            || name == "grindstone"
+    };
+    let states: Vec<Block> =
+        (0..STATE_CAPACITY as u16).map(Block).filter(|b| !b.name().is_empty() && mounted(*b)).collect();
+    let mut world = World::new_remote(Arc::new(Generator::new(7)), 2);
+    for cx in 0..3 {
+        world.receive_chunk(IVec3::new(cx, 4, 0), Arc::new(ChunkData::Uniform(Block::STONE)));
+    }
+    // Pockets two apart on every axis inside solid stone: whatever side a
+    // state hangs from, its support is there.
+    let cells: Vec<IVec3> = (0..48)
+        .flat_map(|x| (0..15).flat_map(move |z| (0..15).map(move |y| IVec3::new(1 + 2 * x, 129 + 2 * y, 1 + 2 * z))))
+        .collect();
+    assert!(states.len() > 300 && states.len() <= cells.len(), "{} states", states.len());
+    for (&p, &b) in cells.iter().zip(&states) {
+        world.set_block(p, Block::AIR);
+        world.set_block(p, b);
+    }
+    for (&p, &b) in cells.iter().zip(&states) {
+        assert_eq!(world.get_block(p), Some(b), "{} placed at {p}", b.name());
+    }
+    let dir = std::env::temp_dir().join(format!("voxelcraft-mounts-{}", std::process::id()));
+    let storage = Storage::new(&dir);
+    storage.save(&LevelInfo { seed: 7, player: None, props: Default::default() }, &world.modified_chunks()).unwrap();
+    let mut loaded = World::new_remote(Arc::new(Generator::new(7)), 2);
+    for (pos, data) in storage.load_chunks().unwrap() {
+        loaded.receive_chunk(pos, data);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+    let mut kinds = std::collections::BTreeSet::new();
+    for (&p, &b) in cells.iter().zip(&states) {
+        assert_eq!(loaded.get_block(p), Some(b), "{} at {p} after the reload", b.name());
+        kinds.insert(b.name());
+    }
+    for kind in [
+        "lever",
+        "grindstone",
+        "lantern",
+        "soul lantern",
+        "torch",
+        "soul torch",
+        "redstone torch",
+        "stone button",
+        "oak button",
+    ] {
+        assert!(kinds.contains(kind), "{kind} among {kinds:?}");
+    }
+}

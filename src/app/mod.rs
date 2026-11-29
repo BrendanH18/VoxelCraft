@@ -1930,6 +1930,20 @@ impl Game {
         for (pos, pitch) in std::mem::take(&mut self.world.soul_sounds) {
             self.audio.play(crate::audio::sounds::Sound::SoulEscape, Some(pos), 0.6, (pitch, pitch));
         }
+        // R4: the world's own block sounds, by Java event: the building
+        // blocks' cues where there is one, the shared door sound for the
+        // other doors, trapdoors and gates (pitch `0.9 + 0.1 x random`).
+        for (cell, event) in std::mem::take(&mut self.world.event_sounds) {
+            let at = Some(cell.as_dvec3() + glam::DVec3::splat(0.5));
+            let source = crate::audio::SoundSource::Blocks;
+            if let Some(cue) = crate::audio::building::Cue::ALL.into_iter().find(|c| c.event() == event) {
+                let pitch = if event.contains("door") { (0.9, 1.0) } else { (1.0, 1.0) };
+                self.audio.play_in(source, crate::audio::sounds::Sound::Building(cue), at, 1.0, pitch);
+            } else if event.ends_with(".open") || event.ends_with(".close") {
+                let sound = crate::audio::sounds::Sound::Door(event.ends_with(".open"));
+                self.audio.play_in(source, sound, at, 1.0, (0.9, 1.0));
+            }
+        }
         for (pos, sound) in std::mem::take(&mut self.world.trip_sounds) {
             // The existing click, at Java's volume 0.4 and the hook's pitch.
             self.audio.play_in(

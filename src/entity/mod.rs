@@ -250,6 +250,9 @@ pub enum MobSound {
     /// v1.0 second gap round R3: what a sweep did to an armor stand (a
     /// wobble or a break), heard as a punch on one is.
     Decor(decor::Effect),
+    /// R4: a cushion of this `DyeColor` index broke (`Cushion.dropItem`:
+    /// `CUSHION_BREAK` and its wool's breaking particles).
+    CushionBroken(u8),
 }
 
 /// Something an entity did that the game needs to react to.
