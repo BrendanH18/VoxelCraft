@@ -362,3 +362,24 @@ fn crowded_mobs_take_cramming_damage() {
         assert!(e.mobs.iter().all(|m| m.health == m.max_health()), "{max}");
     }
 }
+
+/// v1.0 R2: Invisibility hides a mob's body (`isBodyVisible`) but not its
+/// eyes layer (`EyesLayer`): an invisible spider still shows its eyes, an
+/// invisible cow nothing.
+#[test]
+fn invisible_mobs_draw_only_their_eyes() {
+    let size = |mobs: &[Mob]| {
+        let mut mesh = model::EntityMesh::default();
+        model::build(mobs, DVec3::ZERO, glam::Vec3::X, 64.0, 1.0, &mut mesh);
+        mesh.boxes().len() + mesh.len()
+    };
+    let mut spider = vec![Mob::new(MobKind::Spider, DVec3::new(2.0, 0.0, 0.0), 0.0)];
+    let seen = size(&spider);
+    spider[0].effects.add(Effect::Invisibility, 0, 200);
+    let hidden = size(&spider);
+    assert!(hidden > 0 && hidden < seen, "{hidden} of {seen}");
+    let mut cow = vec![Mob::new(MobKind::Cow, DVec3::new(2.0, 0.0, 0.0), 0.0)];
+    assert!(size(&cow) > 0);
+    cow[0].effects.add(Effect::Invisibility, 0, 200);
+    assert_eq!(size(&cow), 0);
+}
