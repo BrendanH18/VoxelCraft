@@ -168,6 +168,7 @@ impl Sound {
             Sound::Disc(_) => s("music_disc.13"),
             Sound::Brush(c) => s(c.event()),
             Sound::MobStep(c) => s(c.event()),
+            Sound::Combat(c) => s(c.event()),
             Sound::Lead(c) => s(c.key()),
         }
     }

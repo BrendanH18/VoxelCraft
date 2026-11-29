@@ -1614,6 +1614,15 @@ impl Entities {
             }
             m.persistent = true;
             let pos = m.pos;
+            // v1.0 second gap round R3: `onEquipItem`'s equip sound for
+            // horse or nautilus armor (`entity.horse.armor`,
+            // `item.armor.equip_nautilus`), in the animal's category.
+            if previous.is_none_or(|p| Stack { damage: 0, ..p } != Stack { damage: 0, ..worn })
+                && let Some(cue) = crate::combat_cues::Cue::equip(item)
+            {
+                self.pending_sounds
+                    .push(super::EntityEvent::Sound { sound: super::MobSound::MobEquip(cue, false), pos });
+            }
             if let Some(stack) = previous {
                 let count = inventory.add_stack(stack);
                 if count > 0 {

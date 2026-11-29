@@ -295,7 +295,7 @@ impl Entities {
         self.mob_index.rebuild(&self.mobs);
         self.watch_doors(dt as f32, &mut events);
         self.resolve_strikes(ctx, &mut events);
-        self.separate(dt, ctx);
+        self.separate(dt, ctx, &mut events);
         self.position_undead_riders();
         self.nether_upkeep(ctx, &mut events);
         self.dolphin_items();
@@ -571,6 +571,7 @@ impl Entities {
                             b.burning(),
                             false,
                             Some(super::trident::Owner::Player(b.owner)),
+                            false,
                         ));
                     }
                     i += 1;

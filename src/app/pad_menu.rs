@@ -392,7 +392,8 @@ fn row_len(tab: Tab, row: usize, lists: Lists) -> usize {
         Tab::Chest(_) | Tab::EnderChest(_) | Tab::Vehicle(_) if row < container_rows(lists) => {
             return (lists.container - row * container_cols(lists)).min(container_cols(lists));
         }
-        Tab::Inventory if row == 0 => return ArmorPiece::ALL.len(),
+        // v1.0 second gap round R3: the four armor slots and the off-hand.
+        Tab::Inventory if row == 0 => return ArmorPiece::ALL.len() + 1,
         Tab::Furnace(_) if row == 0 => return FURNACE.len(),
         Tab::Brewing(_) if row == 0 => return BREWING.len(),
         Tab::Enchanting(_) if row == 0 => return ENCHANTING.len(),
@@ -420,6 +421,7 @@ fn slot(tab: Tab, col: usize, row: usize, lists: Lists) -> Slot {
         Tab::Trading(_) if row < 2 => Slot::Ref(SlotRef::Trade(row * 5 + col)),
         Tab::Trading(_) if row == 5 => inv(col),
         Tab::Trading(_) => inv(COLS * (row - 1) + col),
+        Tab::Inventory if row == 0 && col == ArmorPiece::ALL.len() => Slot::Ref(SlotRef::Offhand),
         Tab::Inventory if row == 0 => Slot::Ref(SlotRef::Armor(ArmorPiece::ALL[col])),
         Tab::Furnace(_) if row == 0 => Slot::Ref(FURNACE[col]),
         Tab::Brewing(_) if row == 0 => Slot::Ref(BREWING[col]),
@@ -1011,6 +1013,7 @@ impl Game {
                 style::outline(ui, [x, y, 17.0, 17.0], style::veil(style::token::SLOT, 0.5));
                 let stack = match slot(tab, c, r, lists) {
                     Slot::Ref(SlotRef::Armor(p)) => inv.armor[p as usize],
+                    Slot::Ref(SlotRef::Offhand) => inv.offhand,
                     Slot::Ref(SlotRef::Trade(i)) => {
                         if let Tab::Trading(id) = tab {
                             self.mobs
@@ -1206,7 +1209,10 @@ mod tests {
         m.press(Nav::Left, NONE);
         assert_eq!(m.slot(NONE), inv(8));
         m.press(Nav::Down, NONE);
-        assert_eq!(m.slot(NONE), Some(Slot::Ref(SlotRef::Armor(ArmorPiece::Boots))), "wraps to armor, clamped");
+        // v1.0 second gap round R3: the armor row ends with the off-hand.
+        assert_eq!(m.slot(NONE), Some(Slot::Ref(SlotRef::Offhand)), "wraps to the armor row, clamped");
+        m.press(Nav::Left, NONE);
+        assert_eq!(m.slot(NONE), Some(Slot::Ref(SlotRef::Armor(ArmorPiece::Boots))));
         m.press(Nav::Down, NONE);
         assert_eq!(m.slot(NONE), inv(9 + 3));
         assert_eq!(m.press(Nav::A, NONE), Action::Click(Slot::Ref(SlotRef::Inventory(12)), false));

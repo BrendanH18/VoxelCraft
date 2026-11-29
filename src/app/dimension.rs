@@ -820,6 +820,9 @@ impl Game {
         let r = match arrival {
             Arrival::Portal(..) => SEARCH_RADIUS,
             Arrival::PortalAt(..) => 2,
+            // v1.0 R2: a bed's stand-up search looks up to two blocks round
+            // its head, which Java loads as it goes.
+            Arrival::Respawn if self.session.spawn_bed.is_some() => 2,
             Arrival::Respawn | Arrival::SpawnTop { .. } | Arrival::Pearl { .. } => 0,
             Arrival::Anchor(_) => 1,
             Arrival::EndSpawn { .. } => 2,

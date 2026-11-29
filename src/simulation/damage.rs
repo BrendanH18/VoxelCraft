@@ -578,8 +578,6 @@ impl Cause {
     /// `ThrownEnderpearl.onHit`'s 5 damage (`enderPearl()`).
     pub const ENDER_PEARL: Cause = Cause::new(DamageType::EnderPearl, super::survival::CAUSE_FALL);
     pub const DROWN: Cause = Cause::new(DamageType::Drown, super::survival::CAUSE_DROWN);
-    /// `death.attack.cramming`: "%1$s was squashed too much" (R10).
-    pub const CRAMMING: Cause = Cause::new(DamageType::Cramming, "was squashed too much");
     pub const LAVA: Cause = Cause::new(DamageType::Lava, super::survival::CAUSE_LAVA);
     /// Burning after leaving the fire (`onFire()`).
     pub const ON_FIRE: Cause = Cause::new(DamageType::OnFire, super::survival::CAUSE_FIRE);
@@ -608,6 +606,8 @@ impl Cause {
     pub const SPLASH_POTION: Cause = Cause::new(DamageType::IndirectMagic, "was killed by a splash potion using magic");
     pub const CLOUD: Cause = Cause::new(DamageType::IndirectMagic, "was killed by an area effect cloud using magic");
     pub const WITHER: Cause = Cause::new(DamageType::Wither, "withered away");
+    /// v1.0 R2: `cramming()` from `LivingEntity.pushEntities`.
+    pub const CRAMMING: Cause = Cause::new(DamageType::Cramming, "was squished too much");
     /// `/kill` (`genericKill()`).
     pub const GENERIC_KILL: Cause = Cause::new(DamageType::GenericKill, "was killed");
     pub const OUT_OF_WORLD: Cause = Cause::new(DamageType::OutOfWorld, "fell out of the world");

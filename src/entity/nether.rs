@@ -746,7 +746,31 @@ impl Entities {
                 }
                 let anger = self.mobs[i].provocation();
                 let before = self.mobs[i].health;
-                let killed = self.mobs[i].damage(damage, Some(knockback), &mut self.rng);
+                // v1.0 second gap round R3: `Mob.doHurtTarget`'s knockback on
+                // a mob: `hurtServer`'s push away from the attacker, then
+                // `getKnockback` (`attack_knockback` plus its weapon's
+                // Knockback, over two) along its facing. Hoglins and zoglins
+                // toss (`throwTarget`) and iron golems lift instead, in their
+                // own impulses.
+                let java = self
+                    .mobs
+                    .iter()
+                    .find(|m| m.uid == attacker)
+                    .filter(|a| melee && !matches!(a.kind, MobKind::Hoglin | MobKind::Zoglin | MobKind::IronGolem))
+                    .map(|a| {
+                        let level = u32::from(crate::mining::weapon_extras(a.main_hand()).0);
+                        (a.pos, crate::knockback::attack_strength(a.attack_knockback(), level, false))
+                    });
+                let killed = match java {
+                    Some((from, extra)) => {
+                        let dir = (pos - from).with_y(0.0).normalize_or(DVec3::X);
+                        let yaw = (-dir.x).atan2(dir.z).to_degrees() as f32;
+                        let facing = (extra > 0.0).then(|| crate::knockback::Push::facing(f64::from(extra), yaw));
+                        let hurt = Some(crate::knockback::Push::hurt(from, pos));
+                        self.mobs[i].damage_knocked(damage, hurt, facing.as_slice(), &mut self.rng)
+                    }
+                    None => self.mobs[i].damage(damage, Some(knockback), &mut self.rng),
+                };
                 // `doPostAttackEffects` on a hit that hurt: Bane's Slowness IV.
                 if let Some(w) = weapon
                     && self.mobs[i].health < before
@@ -1753,6 +1777,12 @@ pub(crate) fn save_mob(m: &Mob) -> Value {
     if m.forced_age != 0 {
         v["forced_age"] = m.forced_age.into();
     }
+    // v1.0 second gap round R3: `Entity.saveWithoutId`'s `Motion`, in
+    // blocks a tick, so a mob knocked back and saved mid-flight reloads
+    // still flying; written only while it moves.
+    if m.vel != DVec3::ZERO && m.vel.is_finite() {
+        v["motion"] = json!((m.vel / crate::knockback::TICK_RATE).to_array());
+    }
 
     // Optional additions preserve legacy records byte-for-byte when absent.
     // v0.15 Track D: a chicken's, cow's or pig's variant by registry name.
@@ -1900,6 +1930,14 @@ pub(crate) fn load_mob(v: &Value) -> Option<Mob> {
     }
     let mut m = Mob::new(kind, pos, v["yaw"].as_f64().unwrap_or(0.0) as f32);
     m.persistent = v["persistence_required"].as_bool().unwrap_or(true);
+    // v1.0 second gap round R3: `Motion`, blocks a tick (absent: at rest).
+    if let Some(motion) = v["motion"]
+        .as_array()
+        .and_then(|a| Some(DVec3::new(a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?)))
+        && motion.is_finite()
+    {
+        m.vel = motion * crate::knockback::TICK_RATE;
+    }
     super::leash::load(&mut m, &v["identity"]);
     m.uid =
         v["uid"].as_u64().and_then(|u| u32::try_from(u).ok()).filter(|u| *u < super::mounts::MOB_VEHICLE).unwrap_or(0);
