@@ -592,6 +592,9 @@ def baked_families(jar, baked, fixture):
         ["bottom", "side", "top", "front"],
         "j_observers",
     )
+    # Cauldrons' bodies, baked for the inside's own texture (the contents
+    # stay the game's box).
+    simple("J_CAULDRONS", "cauldron", [""], ["side", "top", "bottom", "inside"], "j_cauldrons")
     # A lit repeater's and comparator's glow planes (the half-sixteenth
     # elements the code-29 tables leave out): repeater rows facing * 4 +
     # delay - 1 (powered, unlocked), comparator rows facing * 2 + subtract
@@ -758,11 +761,7 @@ def main():
             v = variants[label]
             rows.append((label, [(v["model"], v.get("x", 0), v.get("y", 0))]))
     model_rows(jar, "cocoa", rows, ["cocoa"], lines, fixture, "COCOA")
-    # Cauldrons: the body (`cauldron`, the same 13 elements as every
-    # filled template's); the game draws the contents' plane itself.
-    v = jar.blockstate("cauldron")["variants"][""]
-    rows = [("cauldron", [(v["model"], v.get("x", 0), v.get("y", 0))])]
-    model_rows(jar, "cauldrons", rows, ["side", "top", "bottom", "inside"], lines, fixture, "CAULDRONS")
+    # Cauldrons: baked (`J_CAULDRONS`, v1.0 second gap round R6).
     # Glazed terracotta: the fixture only (the game turns its layers).
     for label, v in jar.blockstate("white_glazed_terracotta")["variants"].items():
         state_ops("glazed", label, v)

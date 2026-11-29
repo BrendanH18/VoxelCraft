@@ -1731,7 +1731,7 @@ fn fixture(kind: u16, palette: &[[u8; 3]], flame: [u8; 3]) -> Canvas {
             // round the flame; its top and bottom at (0, 9) to (5, 14),
             // the cap's top inside it at (1, 10) to (4, 13); the cap's
             // sides at (1, 0) to (4, 1); the handle's strips at (11, 1) and
-            // (11, 10) (the handle itself isn't drawn). The rest is metal.
+            // (11, 10). The rest is metal.
             let glow = ramp(flame, [840, 1000, 1120]);
             let (dim, mid, hot) = (c.ink(glow[0]), c.ink(glow[1]), c.ink(glow[2]));
             for (y, row) in c.g.iter_mut().enumerate() {
@@ -1751,7 +1751,11 @@ fn fixture(kind: u16, palette: &[[u8; 3]], flame: [u8; 3]) -> Canvas {
                         // Cap sides: a lit top row over a darker band.
                         (1..=4, 0) => 5,
                         (1..=4, 1) => 3,
-                        // The handle's strips, and unused metal.
+                        // The handle's strips, and unused metal. v1.0
+                        // second gap round R6: the handle is drawn (Java's
+                        // turned planes read (11, 1) to (13, 2) and (11, 10)
+                        // to (13, 11)): an arch, open under its middle.
+                        (12, 2 | 11) => HOLE,
                         (11..=13, 1..=4 | 6..=11) => 3,
                         _ => 1,
                     };

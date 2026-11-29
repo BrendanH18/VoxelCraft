@@ -338,6 +338,9 @@ pub(super) fn java_model(b: Block, _neighbour: impl Fn(Facing) -> Block) -> Opti
     if let Some((colour, lit)) = crate::world::colour_blocks::candle::decode_cake(b.0) {
         return m(J_CANDLE_CAKES[0], JKind::CandleCake { colour, lit });
     }
+    if crate::world::utilities::cauldron_of(b).is_some() {
+        return m(J_CAULDRONS[0], JKind::Cauldron);
+    }
     if b == Block::BREWING_STAND {
         // The game keeps no bottles in the block's state: Java's three
         // empty arms (`has_bottle_*` false).
@@ -398,7 +401,7 @@ impl JModel {
     /// Whether the baked faces are the block's whole model (its boxes not
     /// drawn), rather than the parts other tables leave out.
     pub(super) fn replaces(&self) -> bool {
-        !matches!(self.kind, JKind::Glow | JKind::LanternHandle | JKind::Bell)
+        !matches!(self.kind, JKind::Glow | JKind::LanternHandle | JKind::Bell | JKind::Cauldron)
     }
     /// Whether the faces need the alpha test even when the block's are
     /// drawn opaque.
@@ -406,6 +409,7 @@ impl JModel {
         !matches!(
             self.kind,
             JKind::Anvil
+                | JKind::Cauldron
                 | JKind::Grindstone
                 | JKind::Lectern
                 | JKind::Bell
@@ -425,7 +429,12 @@ impl JModel {
     /// when they don't replace them all (the bell's frame: its posts and
     /// bar come first, the body after).
     pub(super) fn boxes_replaced(&self) -> usize {
-        if self.kind == JKind::Bell { 3 } else { 0 }
+        match self.kind {
+            JKind::Bell => 3,
+            // `utilities::boxes`: the body's nine boxes, then the contents.
+            JKind::Cauldron => 9,
+            _ => 0,
+        }
     }
 
     /// The texture layer of `face`'s slot on `b`, given the layer its
@@ -438,6 +447,11 @@ impl JModel {
             // The diode's glow planes: the lit torch's layer.
             JKind::Glow => return model_layer(b, tex, layer),
             JKind::LanternHandle | JKind::Crop => return layer,
+            // `#side`, `#top`, `#bottom`, `#inside` (Java's `cauldron_inner`).
+            JKind::Cauldron => {
+                use crate::world::utilities::t as u;
+                [u::CAULDRON_SIDE, u::CAULDRON_TOP, u::CAULDRON_BOTTOM, a::CAULDRON_INNER][usize::from(tex.min(3))]
+            }
             // `#body`, `#top` (the top's wear is the block's up face).
             JKind::Anvil => [t::ANVIL, b.info().tex[2]][usize::from(tex.min(1))],
             // `#pivot`, `#round`, `#side`, `#leg` (dark oak log).
@@ -577,9 +591,8 @@ pub(super) fn model_faces(b: Block, neighbour: impl Fn(Facing) -> Block) -> Opti
         }
         _ => {}
     }
-    if crate::world::utilities::cauldron_of(b).is_some() {
-        return Some(CAULDRONS[0]);
-    }
+    // v1.0 second gap round R6: cauldrons are drawn from the baked faces
+    // ([`java_model`]) for the inside's own layer.
     if let Some((age, log)) = crate::world::overworld_blocks::cocoa_of(b) {
         // Java's facing is the log's side, as the game's.
         return Some(COCOA[facing_index(log) * 3 + usize::from(age.min(2))]);
@@ -655,15 +668,6 @@ pub(super) fn model_layer(b: Block, tex: u8, layer: u32) -> u32 {
     }
     if crate::world::overworld_blocks::cocoa_of(b).is_some() {
         return layer;
-    }
-    if crate::world::utilities::cauldron_of(b).is_some() {
-        // `#side`, `#top` (the rim), `#bottom`; `#inside` (Java's
-        // `cauldron_inner`, which the game has no layer for) the top's
-        // middle, as the game drew the floor before.
-        use crate::world::utilities::t as u;
-        return u32::from(
-            [u::CAULDRON_SIDE, u::CAULDRON_TOP, u::CAULDRON_BOTTOM, u::CAULDRON_TOP][usize::from(tex.min(3))],
-        );
     }
     if crate::world::end_blocks::is_end_rod(b) {
         return u32::from(crate::world::end_blocks::ROD_LAYER);
