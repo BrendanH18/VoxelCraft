@@ -115,7 +115,7 @@ impl Weather {
             if advance {
                 self.advance_tick();
             }
-            let step = 0.01_f32;
+            let step = 1.0 / (FADE * 20.0);
             let fade = |level: f32, on: bool| {
                 let target = if on { 1.0 } else { 0.0 };
                 if level < target { (level + step).min(target) } else { (level - step).max(target) }

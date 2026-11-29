@@ -231,6 +231,26 @@ impl HeadlessHost {
             let (min, max) = agent.player.collision_shape().aabb(agent.player.pos);
             agent.session.stalactite = agent.session.stalactite.max(self.world.stalactite_damage(min, max));
         }
+        // v1.0 second gap round R15: and a falling anvil hurts mobs and
+        // players (not creative or spectating) in its cell as it lands.
+        let hits = self.world.anvil_hits().to_vec();
+        if !hits.is_empty() {
+            self.entities.stalactite_hits(&hits);
+            for agent in self.players.values_mut() {
+                if matches!(agent.session.mode, crate::rules::GameMode::Creative | crate::rules::GameMode::Spectator) {
+                    continue;
+                }
+                let (min, max) = agent.player.collision_shape().aabb(agent.player.pos);
+                let damage = hits
+                    .iter()
+                    .filter(|(p, _)| p.as_dvec3().cmplt(max).all() && (p.as_dvec3() + DVec3::ONE).cmpgt(min).all())
+                    .map(|&(_, d)| d)
+                    .fold(0.0, f32::max);
+                if damage > 0.0 {
+                    agent.hurt(damage, crate::simulation::damage::Cause::FALLING_ANVIL, DVec3::ZERO, &mut self.entities);
+                }
+            }
+        }
         for cell in self.world.take_anchor_blasts() {
             let center = cell.as_dvec3() + DVec3::splat(0.5);
             let cells = self.world.exploded_cells(center, 5.0);

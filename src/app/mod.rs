@@ -1902,6 +1902,11 @@ impl Game {
                 self.show_popup(&format!("Now Playing: {}", crate::world::jukebox::song_title(song)));
             }
         }
+        // v1.0 second gap round R15: the world's own sounds (anvils landing
+        // and breaking).
+        for (pos, cue) in self.world.take_env_cues() {
+            self.audio.env(cue, Some(pos.as_dvec3() + glam::DVec3::splat(0.5)));
+        }
         // Level event 1043, `BOOK_PAGE_TURN`: a lectern's page turned.
         for voxelcraft::world::workstations::PageTurn(pos) in std::mem::take(&mut self.world.page_turns) {
             // v1.0 second gap round R15: its own sound.

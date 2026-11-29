@@ -203,10 +203,13 @@ impl Agent {
         if take && slot == 2 {
             let furnace = world.furnace_mut(pos).unwrap();
             let (kind, used): (_, Vec<Item>) = (furnace.kind, furnace.recipes_used.iter().map(|r| r.recipe).collect());
-            if let Some(xp) = furnace.take_output_xp(before_output, || entities.roll()) {
+            if let Some(awards) = furnace.take_output_awards(before_output, || entities.roll()) {
                 // v0.18 Track 5: the take teaches the recipes the tally holds.
                 self.session.recipe_book.cooked(kind, &used);
-                entities.spawn_xp(self.session.player.pos, xp);
+                // v1.0 second gap round R15: one `ExperienceOrb.award` per recipe.
+                for xp in awards {
+                    entities.spawn_xp(self.session.player.pos, xp);
+                }
             }
         }
         Ok(())
