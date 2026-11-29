@@ -46,6 +46,7 @@ const SKIPPED: [&str; 6] =
 
 /// One placed patch feature.
 struct Patch {
+    #[cfg_attr(not(test), allow(dead_code))]
     name: String,
     biomes: Vec<Biome>,
     placement: Vec<Value>,

@@ -737,7 +737,7 @@ mod tests {
             })
         };
         let mut picked = Vec::new();
-        for r in 0..10 {
+        for r in 0i32..10 {
             for dz in -r..=r {
                 for dx in -r..=r {
                     if (dx.abs() == r || dz.abs() == r) && picked.len() < 3 && whole(c.x + dx, c.z + dz) {

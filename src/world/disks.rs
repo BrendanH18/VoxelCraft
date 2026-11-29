@@ -200,7 +200,7 @@ fn magma(g: &Generator, r: &mut Reader, cx: i32, cz: i32) {
         let y = super::chunk::WORLD_MIN_Y + rng.below((256 - super::chunk::WORLD_MIN_Y + 1) as u32) as i32;
         let mut picks = Rng(rng.next_u64());
         // Patches reach a block round a floor at most five below.
-        if x + 1 < base.x || x - 1 >= base.x + CHUNK_SIZE_I || z + 1 < base.z || z - 1 >= base.z + CHUNK_SIZE_I {
+        if x + 1 < base.x || x > base.x + CHUNK_SIZE_I || z + 1 < base.z || z > base.z + CHUNK_SIZE_I {
             continue;
         }
         if y - 6 >= base.y + CHUNK_SIZE_I || y + 1 < base.y {
