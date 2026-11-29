@@ -1414,7 +1414,7 @@ mod tests {
     fn the_players_portal_cooldown_round_trips() {
         let text = save_portal_cooldown(PORTAL_COOLDOWN);
         assert_eq!(text, "10");
-        assert_eq!(load_portal_cooldown(Some(&text)), PORTAL_COOLDOWN);
+        assert_eq!(load_portal_cooldown(Some(text.as_str())), PORTAL_COOLDOWN);
         assert_eq!(save_portal_cooldown(3.0 / 20.0), "3");
         assert_eq!(load_portal_cooldown(None), 0.0);
         assert_eq!(load_portal_cooldown(Some("junk")), 0.0);

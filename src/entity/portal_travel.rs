@@ -656,9 +656,11 @@ mod tests {
         assert!(!e.items[0].serialize().contains("pc="));
         assert!(!e.minecarts[0].serialize().contains("pc="));
         assert!(crate::entity::nether::save_mob(&e.mobs[0]).get("portal_cooldown").is_none());
-        let old_item = "4.500,70.000,0.500,0.0,diamond:2";
-        let item = crate::entity::ItemEntity::deserialize(old_item, &mut e.rng).expect("an older item");
-        assert_eq!(item.portal_cooldown, 0);
+        // An older record: position, age and stack only.
+        let full = e.items[0].serialize();
+        let old_item = full.split(',').take(5).collect::<Vec<_>>().join(",");
+        let item = crate::entity::ItemEntity::deserialize(&old_item, &mut e.rng).expect("an older item");
+        assert_eq!((item.portal_cooldown, item.stack), (0, e.items[0].stack));
     }
 
     /// R9: an entity in a loaded chunk that doesn't tick entities takes no
