@@ -56,6 +56,12 @@ pub struct PushBody<'a> {
     pub on_ground: Option<bool>,
     /// `noPhysics` (spectators): moved without collision.
     pub noclip: bool,
+    /// v1.0 second gap round R15 (AUT-02): `maxUpStep` (the
+    /// `step_height` attribute: 0.6 for players and most mobs, 0 for
+    /// items, orbs, vehicles and projectiles). `Entity.move(PISTON)` runs
+    /// `collide`, which steps a grounded body up onto what it is pushed
+    /// into.
+    pub step: f64,
 }
 
 /// The world's blocks as Java's `NOCLIP` sees them while a piston pushes:
@@ -189,6 +195,18 @@ fn move_by_piston(world: &World, body: &mut PushBody, noclip: IVec3, v: DVec3, l
         *body.pos += v;
         return;
     }
+    // `Entity.collide`'s step: on the ground, a horizontal push into a
+    // block at most `maxUpStep` tall lifts the body onto it.
+    let grounded_now = body.on_ground.unwrap_or_else(|| grounded(world, *body.pos, body.shape));
+    if body.step > 0.0 && v.y == 0.0 && grounded_now {
+        let mut vel = DVec3::ZERO;
+        let start = *body.pos;
+        physics::move_box_stepping(&NoClip { world, dir: noclip }, body.pos, &mut vel, v, body.shape, body.step);
+        if body.pos.y > start.y {
+            body.on_ground = Some(true);
+        }
+        return;
+    }
     let (min, max) = body.shape.aabb(*body.pos);
     let mut colliders = Vec::new();
     physics::colliders(&NoClip { world, dir: noclip }, min.min(min + v), max.max(max + v), &mut colliders);
@@ -316,6 +334,7 @@ pub fn push_player(world: &World, player: &mut crate::player::Player) -> bool {
             shape,
             on_ground: Some(player.on_ground),
             noclip: player.noclip,
+            step: crate::player::STEP_HEIGHT,
         },
     )
 }

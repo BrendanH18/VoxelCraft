@@ -66,6 +66,7 @@ impl World {
                 shape: FALLING_SHAPE,
                 on_ground: Some(false),
                 noclip: false,
+                step: 0.0,
             };
             if super::piston::push_body(self, body) {
                 f.pos = feet - half;
