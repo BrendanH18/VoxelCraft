@@ -197,6 +197,8 @@ impl Entities {
         self.finish_copper_statues(world);
         world.tick_beehives(self, dt, ctx);
         let mut events = self.update_difficulty(dt, world, ctx, difficulty);
+        // R14 (PRO-03): Soul Speed boots on mobs.
+        self.tick_mob_soul_speed(world);
         // v0.15 Track D: Wind Charged, Weaving, Oozing and Infested.
         self.settle_effect_hooks(world, &mut events);
         self.mob_game_events(world);

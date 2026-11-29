@@ -310,10 +310,14 @@ pub fn pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
                     stone
                 }
             }
+            // Sides: a cage (R14: open between the bars, as Java's vault
+            // sides are, so the display item shows inside).
             3 | 4 => {
                 if frame || band {
                     accent
-                } else if lit && (x + y).is_multiple_of(6) {
+                } else if !x.is_multiple_of(3) {
+                    return [0, 0, 0, 0];
+                } else if lit && y.is_multiple_of(3) {
                     [accent[0] / 2 + 110, accent[1] / 2 + 100, accent[2] / 2 + 60]
                 } else {
                     stone
@@ -436,6 +440,12 @@ impl super::World {
 
     pub fn trial_vault(&self, p: IVec3) -> Option<&vault::Vault> {
         self.trial.vaults.get(&p.to_array())
+    }
+
+    /// R14 (PRO-07): the vaults showing an item (`VaultRenderer`: a vault
+    /// whose shared data has a display item, `shouldDisplayActiveEffects`).
+    pub fn vault_displays(&self) -> impl Iterator<Item = (IVec3, crate::inventory::Stack)> + '_ {
+        self.trial.vaults.iter().filter_map(|(p, v)| v.display.map(|s| (IVec3::from_array(*p), s)))
     }
 
     /// Sets which configuration a trial spawner uses (structure

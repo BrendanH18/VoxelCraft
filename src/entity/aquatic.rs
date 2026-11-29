@@ -57,6 +57,24 @@ impl Default for State {
     }
 }
 impl State {
+    /// R14: `Axolotl.rehydrate` (a splash of water): 1800 ticks more air,
+    /// up to the 6000 of `getMaxAirSupply`, here 90 seconds off the time
+    /// spent dry.
+    pub(super) fn rehydrate(&mut self) {
+        self.dry = (self.dry - 90.0).max(0.0);
+    }
+
+    /// R14: seconds spent out of water (tests).
+    #[cfg(test)]
+    pub(super) fn dry(&self) -> f32 {
+        self.dry
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_dry(&mut self, secs: f32) {
+        self.dry = secs;
+    }
+
     pub fn new() -> Self {
         Self {
             target: None,
