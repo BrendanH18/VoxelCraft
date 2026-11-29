@@ -866,6 +866,17 @@ impl Temples {
         }
     }
 
+    /// R8 (GEN-05d): whether column `(x, z)` lies in the footprint of a
+    /// generation 7 desert pyramid, jungle temple, swamp hut or igloo,
+    /// where Java's later vegetation can't root a tree.
+    pub(super) fn covers_column(&self, g: &Generator, x: i32, z: i32) -> bool {
+        let kinds = [Kind::DesertPyramid, Kind::JungleTemple, Kind::SwampHut, Kind::Igloo];
+        let q = IVec2::new(x, z);
+        self.around_kinds(g, q, q, &kinds)
+            .iter()
+            .any(|b| (b.bounds.min.x..=b.bounds.max.x).contains(&x) && (b.bounds.min.z..=b.bounds.max.z).contains(&z))
+    }
+
     /// R8 (GEN-05e): the floor each column of a generation 7 monument's
     /// box in the chunk at `base` is left with (chunk-local `x`, `z`): the
     /// monument's highest solid block under the sea's surface, else the

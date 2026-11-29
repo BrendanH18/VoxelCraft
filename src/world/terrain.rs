@@ -1527,6 +1527,11 @@ impl Generator {
                 if !self.terrain_vegetation(tx, tz) {
                     continue;
                 }
+                // R8: Java grows trees after its surface structures, so no
+                // trunk stands inside a generation 7 temple, hut or igloo.
+                if self.generation >= Generation::V7 && self.temples.covers_column(self, tx, tz) {
+                    continue;
+                }
                 let col = self.terrain_column(tx, tz);
                 // Nothing this chunk could hold: skip the rest of the work.
                 if col.height + TREE_TOP < base.y || col.height > base.y + CHUNK_SIZE_I {

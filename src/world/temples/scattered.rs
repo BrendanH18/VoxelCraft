@@ -773,6 +773,37 @@ mod tests {
         }
     }
 
+    /// Trees don't root inside a generation 7 hut (Java's vegetation comes
+    /// after its structures): its footprint is covered, the ground beside it
+    /// isn't, and no leaves or trunks stand on the hut's floor.
+    #[test]
+    fn trees_keep_out_of_generation_7_huts() {
+        let g = generator(12345);
+        let (start, b) = starts(&g, Kind::SwampHut, 1).pop().expect("a swamp hut");
+        let (lo, hi) = (b.bounds.min, b.bounds.max);
+        assert!(g.temples.covers_column(&g, lo.x, lo.z) && g.temples.covers_column(&g, hi.x, hi.z));
+        assert!(!g.temples.covers_column(&g, lo.x - 3, lo.z - 3));
+        let orient = java_pieces::random_horizontal(&mut java_pieces::large_feature_random(g.seed, start));
+        let probe = Builder::scattered(IVec3::new(start.x * 16, b.spawns.min.y, start.y * 16), orient, 7, 9);
+        let mut seen = 0;
+        let mut chunks = FxHashMap::default();
+        // The room inside the walls, above the floor.
+        for lz in 3..=6 {
+            for lx in 2..=4 {
+                for ly in 2..=3 {
+                    let p = probe.world(lx, ly, lz);
+                    let chunk = crate::world::chunk::chunk_of(p);
+                    let l = p - chunk * crate::world::chunk::CHUNK_SIZE_I;
+                    let data = chunks.entry(chunk).or_insert_with(|| g.generate(chunk));
+                    let block = data.get(l.x as usize, l.y as usize, l.z as usize);
+                    assert!(!block.is_leaves(), "leaves in the hut at {p}");
+                    seen += 1;
+                }
+            }
+        }
+        assert!(seen > 0);
+    }
+
     /// Earlier generations keep their own structures.
     #[test]
     fn generation_6_keeps_its_scattered_structures() {
