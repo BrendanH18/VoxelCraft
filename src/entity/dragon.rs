@@ -3466,8 +3466,10 @@ mod tests {
         run(&mut fight, &mut crystals, 5, &mut events);
         assert!(fight.respawn.is_none());
 
-        // With nobody near, the ritual waits.
+        // With nobody near, the ritual waits (R12: nobody listed by the
+        // last player scan either).
         let (mut fight, mut crystals, ritual) = ritual_ready(&end, 4);
+        fight.watchers = false;
         let mut out = Vec::new();
         let mut rng = Rng::new(1);
         for _ in 0..50 {

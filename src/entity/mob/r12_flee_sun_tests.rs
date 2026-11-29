@@ -7,12 +7,12 @@ use crate::entity::{Ctx, MobWorld, Rng};
 use crate::physics::BlockSource;
 use crate::world::block::Block;
 
-/// Flat ground at y 10 with a leaf roof at y 14 over x 3..=8, z −3..=3:
+/// Flat ground at y 10 with a leaf roof at y 12 over x 3..=8, z −3..=3:
 /// covered (no sky) but bright beneath, as under a tree.
 struct Shade;
 impl Shade {
     fn roofed(p: IVec3) -> bool {
-        (3..=8).contains(&p.x) && (-3..=3).contains(&p.z) && p.y < 14
+        (3..=8).contains(&p.x) && (-3..=3).contains(&p.z) && p.y < 12
     }
 }
 impl BlockSource for Shade {
@@ -25,7 +25,7 @@ impl MobWorld for Shade {
         true
     }
     fn surface(&self, x: i32, z: i32) -> Option<i32> {
-        Some(if Self::roofed(IVec3::new(x, 0, z)) { 14 } else { 9 })
+        Some(if Self::roofed(IVec3::new(x, 0, z)) { 12 } else { 9 })
     }
     fn exposed(&self, p: IVec3) -> bool {
         p.y >= 10 && !Self::roofed(p)

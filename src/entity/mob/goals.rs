@@ -846,11 +846,12 @@ impl Mob {
 
     fn start_goal<W: MobWorld + ?Sized>(&mut self, world: &W, rng: &mut Rng, entry: Entry) {
         match entry.goal {
-            // `FleeSunGoal.start`: `moveTo(wanted, speedModifier)`.
+            // `FleeSunGoal.start`: `moveTo(wanted, speedModifier)`, which
+            // paths to within 1 (`createPath(pos, 1)`).
             G::FleeSun => {
                 if let Some(at) = self.goals.hide {
                     let speed = self.goal_speed(entry.speed);
-                    self.walk_to(world, at.floor().as_ivec3(), 0, speed, false);
+                    self.walk_to(world, at.floor().as_ivec3(), 1, speed, false);
                 }
             }
             G::LayEgg | G::GoToWater => {
