@@ -1749,7 +1749,11 @@ impl Game {
                 .iter()
                 .filter(|c| c.pos.distance_squared(bot.agent.session.player.pos) < 160.0 * 160.0)
                 .take(64)
-                .map(|c| json!({"cart": c.serialize(), "paddle": c.paddle}))
+                .map(|c| {
+                    // v1.0 second gap round R15: a boat's bubble-column wobble.
+                    let b = &c.boat;
+                    json!({"cart": c.serialize(), "paddle": c.paddle, "bubble": [b.bubble_angle_o, b.bubble_angle, b.eye_under]})
+                })
                 .collect();
             let items = self
                 .mobs
@@ -2278,6 +2282,9 @@ impl Game {
                     let mut cart = crate::entity::minecart::Minecart::deserialize(c["cart"].as_str()?)?;
                     cart.previous_pos = previous.get(&cart.id).copied().unwrap_or(cart.pos);
                     cart.paddle = c["paddle"].as_f64().unwrap_or(0.0) as f32;
+                    cart.boat.bubble_angle_o = c["bubble"][0].as_f64().unwrap_or(0.0) as f32;
+                    cart.boat.bubble_angle = c["bubble"][1].as_f64().unwrap_or(0.0) as f32;
+                    cart.boat.eye_under = c["bubble"][2].as_bool().unwrap_or(false);
                     Some(cart)
                 })
                 .collect();

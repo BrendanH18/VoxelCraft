@@ -104,6 +104,9 @@ pub fn volume_pitch(cue: Cue) -> (f32, (f32, f32)) {
         | Cue::EnchantmentTableUse
         | Cue::BookPageTurn => (1.0, (0.9, 1.0)),
         Cue::LightningImpact => (2.0, (0.5, 0.7)),
+        // `0.2 + 0.2 * nextFloat` volume (its mean here), `0.9 + 0.15 *
+        // nextFloat` pitch.
+        Cue::BubbleUpwardsAmbient | Cue::WhirlpoolAmbient => (0.3, (0.9, 1.05)),
         _ => (1.0, (1.0, 1.0)),
     }
 }

@@ -878,6 +878,7 @@ impl Game {
                             }),
                             0.6,
                         ),
+                        MobSound::BoatSplash => (Sound::Break(crate::audio::sounds::Material::Water), 1.0),
                         MobSound::Fuse => (Sound::Fuse, 1.0),
                         MobSound::Bow => (Sound::Bow, 1.0),
                         // v1.0 gap Track 8f: `makeSound(VILLAGER_NO)` at volume 1
@@ -1117,7 +1118,7 @@ fn mob_sound_source(sound: MobSound) -> Option<SoundSource> {
         }
         MobSound::FrogAction(_) => Some(SoundSource::Neutral),
         // `AbstractVillager` and boats: `NEUTRAL`.
-        MobSound::TraderDrink(_) | MobSound::BoatPaddle(_) => Some(SoundSource::Neutral),
+        MobSound::TraderDrink(_) | MobSound::BoatPaddle(_) | MobSound::BoatSplash => Some(SoundSource::Neutral),
         // v1.0 gap Track 2h: the panda's `playSound`, `NEUTRAL`.
         MobSound::PandaEat => Some(SoundSource::Neutral),
         MobSound::Thunder => Some(SoundSource::Weather),

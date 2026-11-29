@@ -163,6 +163,9 @@ pub enum MobSound {
     /// A wandering trader finished its Invisibility potion (true) or milk (false).
     TraderDrink(bool),
     BoatPaddle(bool),
+    /// v1.0 second gap round R15: a boat's splash over a bubble column
+    /// (`getSwimSplashSound`, `entity.generic.splash`).
+    BoatSplash,
     /// A creeper lit its fuse.
     Fuse,
     /// A skeleton loosed an arrow.

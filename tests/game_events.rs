@@ -133,7 +133,7 @@ const COVERAGE: &[(&str, &str)] = &[
     ("world.entity.Entity.checkFallDamage", "posted: sculk player_moved, sculk_events (hit_ground)"),
     ("world.entity.Entity.doWaterSplashEffect", "posted: sculk player_moved, sculk_events (splash)"),
     ("world.entity.Entity.dropAllLeashConnections", "posted: leash shear_leashes"),
-    ("world.entity.Entity.interact", "gap: leash interactions on non-mob entities"),
+    ("world.entity.Entity.interact", "posted: leash boats use_boat_leash (unleashing a boat); mobs entity_use_event"),
     ("world.entity.Entity.kill", "absent: /kill targets only the player; nothing else is killed this way"),
     (
         "world.entity.Entity.processFlappingMovement",
