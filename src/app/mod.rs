@@ -295,9 +295,8 @@ struct Game {
     place: Vec<(glam::IVec3, Block)>,
     /// `--sign` front texts, written after `--place`.
     signs: Vec<(glam::IVec3, [String; 4])>,
-    /// v1.0 second gap round R5: `--pot` sides and `--draw` (captures).
+    /// v1.0 second gap round R5: `--pot` sides (captures).
     pots: Vec<(glam::IVec3, [Option<Item>; 4])>,
-    draw: bool,
     carts: Vec<(crate::entity::minecart::CartKind, glam::IVec3, bool)>,
     /// v0.17 Track D1: ticks counted for the minecart sound stretches.
     cart_sound_tick: u32,
@@ -2028,9 +2027,6 @@ impl Game {
                 sides: sides.map(|s| s.map(|i| crate::inventory::Stack::new(i, 1))),
             };
             self.world.restore_pot_item(pos, &voxelcraft::world::utilities::pots::pot_item(d));
-        }
-        if std::mem::take(&mut self.draw) {
-            self.with_hands(|h| h.use_button(true));
         }
         for (pos, lines) in std::mem::take(&mut self.signs) {
             if let Err(e) = self.world.set_sign_text(pos, true, lines) {

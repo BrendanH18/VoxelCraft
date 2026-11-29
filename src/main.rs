@@ -108,9 +108,6 @@ pub struct Args {
     /// v1.0 second gap round R5: `--pot x,y,z,back|left|right|front`, the
     /// sides of a decorated pot placed there (captures of sherd faces).
     pub pots: Vec<(glam::IVec3, [Option<item::Item>; 4])>,
-    /// v1.0 second gap round R5: `--draw`, hold use from the start (a bow
-    /// or crossbow in either hand drawn, for captures).
-    pub draw: bool,
     /// Opens the container at this block once loaded (screenshots).
     pub open_block: Option<glam::IVec3>,
     /// Debug cart placements on rails once the world loads.
@@ -394,7 +391,6 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         place: Vec::new(),
         signs: Vec::new(),
         pots: Vec::new(),
-        draw: false,
         open_block: None,
         carts: Vec::new(),
         decor: Vec::new(),
@@ -619,7 +615,6 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                 }
                 args.pots.push((glam::IVec3::new(n[0], n[1], n[2]), sides));
             }
-            "--draw" => args.draw = true,
             "--sign" => {
                 let v = value("--sign")?;
                 let parts: Vec<&str> = v.splitn(4, ',').collect();

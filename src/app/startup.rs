@@ -389,7 +389,6 @@ impl Game {
             place: args.place.clone(),
             signs: args.signs.clone(),
             pots: args.pots.clone(),
-            draw: args.draw,
             carts: args.carts.clone(),
             cart_sound_tick: 0,
             decor_scene: args.decor.clone(),
