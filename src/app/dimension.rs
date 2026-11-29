@@ -25,6 +25,19 @@ use super::Game;
 /// `Player.getDimensionChangingDelay`: 10 ticks, in seconds.
 const PORTAL_COOLDOWN: f64 = 10.0 / 20.0;
 
+/// R9: the player's portal cooldown as its level file saves it, Java's
+/// `PortalCooldown` in ticks.
+pub(super) fn save_portal_cooldown(seconds: f64) -> String {
+    ((seconds * 20.0).round().max(0.0) as u32).to_string()
+}
+
+/// R9: the saved `PortalCooldown` back in seconds; none (older saves) is 0,
+/// as Java's `getIntOr("PortalCooldown", 0)`.
+pub(super) fn load_portal_cooldown(text: Option<&str>) -> f64 {
+    let ticks = text.and_then(|t| t.trim().parse::<u16>().ok()).unwrap_or(0);
+    f64::from(ticks) / 20.0
+}
+
 /// v1.0 gap Track 8c: the root level file's key for [`OwedPortal`]s.
 pub(super) const OWED_PORTALS_KEY: &str = "owed_nether_portals";
 /// At most this many owed portals are kept (each refused trip from a
@@ -1149,7 +1162,9 @@ impl Game {
             self.inside_portal(PortalKind::End, cell);
             return;
         }
-        if self.dimension == Dimension::End || !touches || !self.in_portal(Block::NETHER_PORTAL, (0.0, 1.0)) {
+        // R9: a Nether portal in the End leads to the Nether, as Java's
+        // (`NetherPortalBlock.getPortalDestination`).
+        if !touches || !self.in_portal(Block::NETHER_PORTAL, (0.0, 1.0)) {
             self.portal_locked = false;
             return;
         }
@@ -1393,6 +1408,20 @@ mod tests {
         assert_eq!(parse_owed_portals("1,2,3,x;bad;4,5,6,y;7,8,9,z").len(), 2);
         assert!(parse_owed_portals("").is_empty());
         assert!(!DIMENSION_KEYS.contains(&OWED_PORTALS_KEY));
+    }
+
+    /// R9: the player's portal cooldown is saved in ticks (Java's
+    /// `PortalCooldown`) and read back; a save without it loads at 0, and
+    /// the key is the player's (the root level file's), not a dimension's.
+    #[test]
+    fn the_players_portal_cooldown_round_trips() {
+        let text = save_portal_cooldown(PORTAL_COOLDOWN);
+        assert_eq!(text, "10");
+        assert_eq!(load_portal_cooldown(Some(text.as_str())), PORTAL_COOLDOWN);
+        assert_eq!(save_portal_cooldown(3.0 / 20.0), "3");
+        assert_eq!(load_portal_cooldown(None), 0.0);
+        assert_eq!(load_portal_cooldown(Some("junk")), 0.0);
+        assert!(!DIMENSION_KEYS.contains(&"portal_cooldown"));
     }
 
     #[test]
