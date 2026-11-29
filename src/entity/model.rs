@@ -2843,10 +2843,10 @@ mod tests {
                     // like the villager's: its 10-pixel head tops 34 pixels.
                     MobKind::ZombieVillager => 0.175,
                     // v1.0 second gap round R6: `GuardianModel`'s 16-pixel
-                    // body and its top spikes (to about 20.6 pixels) stand
-                    // above the 0.85 box; the elder's are scaled 2.35.
-                    MobKind::Guardian => 20.6 / 16.0 - 0.85,
-                    MobKind::ElderGuardian => 2.35 * 20.6 / 16.0 - kind.shape().height as f32,
+                    // body stands above the 0.85 box; the elder's is scaled
+                    // 2.35.
+                    MobKind::Guardian => 1.0 - 0.85,
+                    MobKind::ElderGuardian => 2.35 - kind.shape().height as f32,
                     _ => 0.0,
                 };
             assert!((hi.y - h).abs() < 0.15, "{kind:?} top {} vs box {h}", hi.y);

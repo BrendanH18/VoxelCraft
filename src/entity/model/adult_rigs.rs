@@ -70,7 +70,7 @@ pub(super) mod armadillo {
             ],
             HEAD as u8,
             [0.0; 3],
-            [-0.3927, 0.0, 0.0],
+            [-std::f32::consts::FRAC_PI_8, 0.0, 0.0],
         ),
         bone(&[], HEAD as u8, [-1.0, -1.0, 0.0], [0.0; 3]),
         bone(
