@@ -202,6 +202,9 @@ pub struct Hurts {
     pub poison: f32,
     /// v1.0 R2: Wither's hit this tick (`hurtServer(wither, 1)`), the same way.
     pub wither: f32,
+    /// v1.0 R2: a kept Instant Damage's hit this tick (`/effect give`;
+    /// `HealOrHarmMobEffect`'s `hurtServer(magic, 6 << amplifier)`).
+    pub magic: f32,
 }
 
 /// Minecraft's hunger: a food bar backed by a hidden saturation buffer that
@@ -784,6 +787,7 @@ impl Vitals {
         if effect.wither > 0.0 {
             hurts.wither = effect.wither;
         }
+        hurts.magic = effect.damage;
         let fire_proof = self.effects.has(Effect::FireResistance);
         // Slow falling cancels falls; jump boost forgives a block per level.
         // `LivingEntity.travel` resets the fall under Slow Falling or Levitation.

@@ -473,7 +473,13 @@ impl EffectChange {
         match self {
             EffectChange::Give(effect, ticks, amp, particles) => {
                 let instance = effects::Active::new(effect, amp, ticks.max(1)).with_flags(false, particles, particles);
-                let (damage, changed) = vitals.give_effect(instance);
+                // v1.0 R2: `addEffect` keeps an instantaneous effect too; it
+                // heals or hurts on each tick it lasts.
+                let (damage, changed) = if effect.is_instant() {
+                    (0.0, !vitals.is_dead() && vitals.effects.add_lasting(instance))
+                } else {
+                    vitals.give_effect(instance)
+                };
                 if !changed {
                     return Err(GIVE_FAILED.into());
                 }

@@ -1242,6 +1242,7 @@ impl Agent {
         for (damage, cause) in [
             (hurts.poison, Cause::MAGIC),
             (hurts.wither, Cause::WITHER),
+            (hurts.magic, Cause::MAGIC),
             (hurts.freeze, Cause::FREEZE),
             (hurts.fall, Cause::FALL_HARD),
             (hurts.drown, Cause::DROWN),
@@ -2272,6 +2273,46 @@ mod tests {
         }
         let fish = e.mobs.iter().filter(|m| m.kind == crate::entity::MobKind::Silverfish).count();
         assert!((1..=40).contains(&fish), "{fish}");
+    }
+
+    /// v1.0 R2: `/effect give` keeps an instantaneous effect (`addEffect`),
+    /// and it heals or hurts on every tick it lasts
+    /// (`shouldApplyEffectTickThisTick`: `remainingDuration >= 1`), the
+    /// number being ticks; Instant Damage's repeats meet the hurt cooldown.
+    /// A kept one is saved like any other effect.
+    #[test]
+    fn commanded_instant_effects_apply_on_every_tick_they_last() {
+        let mut rules = crate::rules::GameRules::default();
+        rules.set("natural_health_regeneration", "false").unwrap();
+        let mut w = world();
+        w.set_block(IVec3::new(1, 149, 1), Block::STONE);
+        let mut e = Entities::new(3);
+        let mut a = Agent::new(DVec3::new(1.5, 150.0, 1.5));
+        a.vitals.health = 2.0;
+        a.execute(Command::parse("effect give @s instant_health 3").unwrap(), &mut w, &mut e, &[]).unwrap();
+        assert_eq!(a.vitals.health, 2.0, "applied on the next tick, not at once");
+        let saved = a.vitals.effects.serialize();
+        assert_eq!(crate::simulation::effects::Effects::deserialize(&saved).get(Effect::InstantHealth).map(|i| i.ticks), Some(3));
+        a.tick_rules(&mut w, &mut e, Default::default(), &rules);
+        assert_eq!(a.vitals.health, 6.0);
+        a.tick_rules(&mut w, &mut e, Default::default(), &rules);
+        a.tick_rules(&mut w, &mut e, Default::default(), &rules);
+        assert_eq!(a.vitals.health, 14.0, "three ticks, four each");
+        a.tick_rules(&mut w, &mut e, Default::default(), &rules);
+        assert_eq!(a.vitals.health, 14.0);
+        assert!(!a.vitals.effects.has(Effect::InstantHealth));
+        // Instant Damage for 20 ticks: a hit of 6 every 10 ticks (the
+        // cooldown refuses the equal hits between), with Resistance V
+        // taking all of it but the cooldown.
+        a.vitals.health = 20.0;
+        a.execute(Command::parse("effect give @s instant_damage 20").unwrap(), &mut w, &mut e, &[]).unwrap();
+        a.vitals.effects.add(Effect::Resistance, 3, 100);
+        for _ in 0..20 {
+            a.tick_rules(&mut w, &mut e, Default::default(), &rules);
+        }
+        // Resistance IV takes 80%: 1.2 a hit, two hits.
+        assert!((a.vitals.health - 17.6).abs() < 1e-4, "{}", a.vitals.health);
+        assert!(!a.vitals.effects.has(Effect::InstantDamage));
     }
 
     #[test]
