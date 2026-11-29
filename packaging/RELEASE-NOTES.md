@@ -829,6 +829,8 @@ new giant trees.
   created with 1.0; trail-ruin archaeology only in worlds created with
   1.0 too.
 - Decorated pots can't carry sherd patterns.
+- Splash water bottles don't put out fire or hurt endermen and blazes, and
+  shulker bullets in flight aren't saved.
 - Some block models still differ from Java's: anvils, grindstones,
   lecterns, chains, campfires, candles, brewing stands, crops and a few
   more.

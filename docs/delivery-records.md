@@ -457,7 +457,11 @@ release notes in `packaging/RELEASE-NOTES.md`. It is not tagged.
   bells, and F10's models); FE-05 (one running dimension) closed rather
   than accepted, in [final Track F11](verification/2026-11-28-v1.0-final-f11-dimensions.md),
   merged the same day: the other dimensions run on Java's chunk tickets.
-- **Waiting:** the owner's play of the build, which verifies rows; then
+- **Played (2026-11-29):** the owner played `1d3d4b2` and reported that
+  it plays well. 18 rows moved to Verified (21 in all); 103 stay
+  Implemented, unverified for the remaining Java differences their records
+  name.
+- **Waiting:** the owner's call on tagging with those 103 rows open; then
   the merge, the `1.0` tag and the published release.
 - **Not run:** no frame-time runs (dropped by the owner, 2026-11-27);
   nobody has played the build since the gap-closing work began.
