@@ -5891,6 +5891,28 @@ mod tests {
         assert_eq!((e.items.len(), e.items[0].health, e.orbs.len()), (1, 5, 0));
     }
 
+    /// v1.0 second gap round R15 (ENV-03): a bolt destroys a dropped
+    /// bundle or shulker box and it spills what it holds, as an explosion's
+    /// does (`ItemEntity.hurtServer`'s `onDestroyed`).
+    #[test]
+    fn a_container_item_struck_by_lightning_spills_its_contents() {
+        use crate::content::bundle;
+        use crate::inventory::{Stack, components::Payload};
+        let mut e = Entities::new(9);
+        let mut rng = Rng::new(2);
+        let held = [Stack::new(crate::item::Item::DIAMOND, 3), Stack::new(crate::item::Item::STICK, 5)];
+        let at = DVec3::new(1.0, 10.0, 0.5);
+        let filled = Stack::new(bundle::BUNDLE, 1).with_payload(Payload::Bundle(held.to_vec()));
+        e.items.push(ItemEntity::new(filled, at, DVec3::ZERO, 0.0, &mut rng));
+        let shulker = crate::content::shulker_box::item(None);
+        let boxed = Stack::new(shulker, 1).with_payload(Payload::Container(vec![None, Some(held[1])]));
+        e.items.push(ItemEntity::new(boxed, at, DVec3::ZERO, 0.0, &mut rng));
+        e.thunder_hit_objects(at);
+        let stacks: Vec<Stack> = e.items.iter().map(|i| i.stack).collect();
+        assert_eq!(stacks, [held[0], held[1], held[1]], "the containers are gone, their stacks left");
+        assert!(e.items.iter().all(|i| i.pos == at && i.vel.y == 4.0));
+    }
+
     #[test]
     fn a_bundle_blown_up_spills_its_contents_where_it_lay() {
         use crate::content::bundle;

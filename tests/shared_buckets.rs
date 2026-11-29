@@ -48,7 +48,7 @@ fn scene(dimension: Dimension) -> (World, Agent, Entities) {
 fn direct(world: &mut World, agent: &mut Agent, entities: &mut Entities) -> Option<Effect> {
     bucket::use_bucket(
         &agent.session.player,
-        &mut agent.inventory,
+        &mut agent.session.inventory,
         agent.selected,
         agent.session.mode,
         world,
@@ -61,7 +61,7 @@ fn direct(world: &mut World, agent: &mut Agent, entities: &mut Entities) -> Opti
 fn desktop_order(world: &mut World, agent: &mut Agent, entities: &mut Entities, sneaking: bool) -> Use {
     bucket::use_held(
         &agent.session.player,
-        &mut agent.inventory,
+        &mut agent.session.inventory,
         agent.selected,
         agent.session.mode,
         sneaking,
@@ -168,7 +168,7 @@ fn misses_out_of_reach_and_spectator_actions_leave_inventory_and_world_unchanged
     assert!(
         bucket::use_bucket(
             &agent.session.player,
-            &mut agent.inventory,
+            &mut agent.session.inventory,
             0,
             GameMode::Survival,
             &mut world,

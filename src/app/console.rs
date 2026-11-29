@@ -438,8 +438,8 @@ impl Game {
                     }
                 });
             }
-            Command::Weather(kind) => {
-                self.apply_weather(kind);
+            Command::Weather(kind, duration) => {
+                self.apply_weather(kind, duration);
             }
             Command::Difficulty(difficulty) => {
                 if self.hardcore {
@@ -689,11 +689,14 @@ impl Game {
         self.day_count = self.day_count.saturating_add(days);
     }
 
-    pub(super) fn apply_weather(&mut self, kind: WeatherKind) {
+    /// `WeatherCommand`: v1.0 second gap round R15: with Java's optional
+    /// duration, and the sky fading in or out at 0.01 a tick as Java's does
+    /// (the command no longer snaps it).
+    pub(super) fn apply_weather(&mut self, kind: WeatherKind, duration: Option<i32>) {
         match kind {
-            WeatherKind::Clear => self.weather.set(false, true),
-            WeatherKind::Rain => self.weather.set(true, true),
-            WeatherKind::Thunder => self.weather.set_thunder(true),
+            WeatherKind::Clear => self.weather.command(false, false, duration),
+            WeatherKind::Rain => self.weather.command(true, false, duration),
+            WeatherKind::Thunder => self.weather.command(true, true, duration),
         }
     }
 

@@ -107,18 +107,22 @@ impl Weather {
         self.remainder += dt.max(0.0) * 20.0;
         let whole = (self.remainder + 1e-9).floor();
         self.remainder = (self.remainder - whole).max(0.0);
-        if advance {
-            for _ in 0..whole as u32 {
+        // `ServerLevel.advanceWeatherCycle`: the timers (under
+        // `advance_weather`), then the thunder and rain levels step 0.01
+        // toward their state, every tick (v1.0 second gap round R15: whole
+        // ticks, as Java's, rather than by `dt`).
+        for _ in 0..whole as u32 {
+            if advance {
                 self.advance_tick();
             }
+            let step = 0.01_f32;
+            let fade = |level: f32, on: bool| {
+                let target = if on { 1.0 } else { 0.0 };
+                if level < target { (level + step).min(target) } else { (level - step).max(target) }
+            };
+            self.thunder = fade(self.thunder, self.thundering);
+            self.strength = fade(self.strength, self.raining);
         }
-        let step = dt as f32 / FADE;
-        let fade = |level: f32, on: bool| {
-            let target = if on { 1.0 } else { 0.0 };
-            if level < target { (level + step).min(target) } else { (level - step).max(target) }
-        };
-        self.strength = fade(self.strength, self.raining);
-        self.thunder = fade(self.thunder, self.thundering);
     }
 
     /// One tick of `ServerLevel.advanceWeatherCycle`'s timers. While clear
@@ -198,6 +202,26 @@ impl Weather {
         if now {
             self.strength = if raining { 1.0 } else { 0.0 };
             self.thunder = 0.0;
+        }
+    }
+
+    /// `WeatherCommand.setClear`, `setRain` and `setThunder`: a given
+    /// `duration` in ticks, or a sample of `RAIN_DELAY` (clear),
+    /// `RAIN_DURATION` (rain) or `THUNDER_DURATION` (thunder) from the
+    /// level's random, through `MinecraftServer.setWeatherParameters`. The
+    /// rain and thunder levels then fade at 0.01 a tick, as Java's do.
+    pub fn command(&mut self, raining: bool, thundering: bool, duration: Option<i32>) {
+        let range = match (raining, thundering) {
+            (false, _) => RAIN_DELAY,
+            (true, false) => RAIN_DURATION,
+            (true, true) => THUNDER_DURATION,
+        };
+        let ticks = duration.unwrap_or_else(|| self.sample(range));
+        let time = f64::from(ticks) / 20.0;
+        if raining {
+            self.set_parameters(0.0, time, true, thundering);
+        } else {
+            self.set_parameters(time, 0.0, false, false);
         }
     }
 
@@ -356,6 +380,36 @@ mod tests {
             steps += 1;
         }
         assert!(w.thunder_level() > 0.9 && (90..=92).contains(&steps), "{steps}");
+    }
+
+    /// v1.0 second gap round R15: `/weather` takes Java's duration (or
+    /// draws its spell) and leaves the sky to fade at 0.01 a tick.
+    #[test]
+    fn weather_commands_take_a_duration_and_fade_like_java() {
+        let mut w = Weather::new(3);
+        w.command(true, true, Some(600));
+        assert!(w.raining && w.thundering);
+        assert_eq!((ticks(w.timer), ticks(w.thunder_timer), ticks(w.clear_timer)), (600, 600, 0));
+        assert_eq!((w.strength, w.thunder), (0.0, 0.0), "no snap");
+        run(&mut w, 1);
+        assert!((w.strength - 0.01).abs() < 1e-6 && (w.thunder - 0.01).abs() < 1e-6, "one step a tick");
+        run(&mut w, 99);
+        assert_eq!((w.strength, w.thunder), (1.0, 1.0));
+        w.command(false, false, Some(24_000));
+        assert_eq!((ticks(w.clear_timer), w.timer, w.thunder_timer), (24_000, 0.0, 0.0));
+        run(&mut w, 50);
+        assert!((w.strength - 0.5).abs() < 1e-4, "{}", w.strength);
+        // No duration: the spell is a sample of the mode's range.
+        w.command(true, false, None);
+        assert!((RAIN_DURATION.0..=RAIN_DURATION.1).contains(&ticks(w.timer)) && !w.thundering);
+        w.command(true, true, None);
+        assert!((THUNDER_DURATION.0..=THUNDER_DURATION.1).contains(&ticks(w.timer)));
+        w.command(false, false, None);
+        assert!((RAIN_DELAY.0..=RAIN_DELAY.1).contains(&ticks(w.clear_timer)));
+        // A fractional `dt` still fades only on whole ticks.
+        let before = w.strength;
+        w.update(0.02);
+        assert_eq!(w.strength, before);
     }
 
     #[test]
