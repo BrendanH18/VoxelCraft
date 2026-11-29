@@ -47,6 +47,27 @@ four more Java 26.3 rules, checked against the 26.3 server jar
   Java's projection and `beard_thin` alone, without dropping pieces (see
   [villages](villages.md#generation-7-javas-terrain-adaptation)).
 
+### Second gap round R8 (generation 7)
+
+The same generation follows more of Java 26.3
+([record](verification/2026-11-29-v1.0-r2-r8-structures.md)):
+
+- **Desert pyramids, jungle temples, swamp huts and igloos** start at their
+  start chunk's corner, check the biome at the chunk's middle block and
+  surface height (pyramids and temples also need their four corners at sea
+  level or above), turn by Java's draws, and stand on Java's heights.
+  Desert pyramids (with the 26.3 cellar) and swamp huts are ports of
+  Java's pieces; the jungle temple gains its chiseled stone bricks. Their
+  mossy stone, chest and dispenser loot seeds come from each chunk's
+  decoration random, as Java's. A hut's witch and cat share their cell.
+- **Ocean ruins** pick warm or cold by the biome at the sea floor's height,
+  draw their chest seeds from the decoration random, and spawn the 26.3
+  templates' drowned counts, once per chunk a piece crosses.
+- **Monuments** read the terrain with its caves (legs reach into a cave
+  below), keep iceberg ice in their water box, and get seagrass and kelp on
+  their roofs, as Java's vegetation grows after structures.
+- **Conduits** remember their target across a reload.
+
 ## Placement and generation
 
 Placement uses Java's 48-bit random source, region seeding constants,

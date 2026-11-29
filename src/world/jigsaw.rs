@@ -8,8 +8,10 @@
 //! fallback pool.
 //!
 //! [`assemble`] follows `JigsawPlacement.Placer`: a start template at a
-//! random rotation sits on the surface at its centre; connectors are taken
-//! breadth first (every placement priority is 0), each connector's pool is
+//! random rotation sits on the surface at its centre; pieces are expanded
+//! by Java's `SequencedPriorityIterator` (highest placement priority first,
+//! first in first out within one), each piece's connectors shuffled then
+//! stably sorted by selection priority, and each connector's pool is
 //! shuffled by weight with the fallback pool after it (only the fallback at
 //! the maximum depth), an empty element stops the connector, rotations and
 //! the candidate's connectors are shuffled, and a candidate fits when a
@@ -19,12 +21,13 @@
 //! into its own piece uses that piece's interior instead, and every piece
 //! keeps using the space it was placed in. Rigid pieces line connectors up
 //! exactly; a terrain-following piece, or a child of one, is set from the
-//! surface at the connector. Not modelled: placement and selection
-//! priorities other than 0, Java's random sequence (layouts are original,
-//! so seeds can't match anyway), the "expansion hack" that grows a start's
-//! box, processors other than the bridge rule. Generation 3 villages and outposts
-//! use the terrain density beard in `terrain::beard`; foundations remain
-//! a fallback where its finite kernel cannot reach the existing ground.
+//! surface at the connector. Libraries with `use_expansion_hack` (villages)
+//! grow a candidate no taller than 16 to hold the tallest piece its
+//! inward connectors' pools could add ([`expansion`], Java's
+//! `getMaxSize` over the pool and its fallback). Generation 3 villages and
+//! outposts use the terrain density beard in `terrain::beard`;
+//! foundations remain a fallback where its finite kernel cannot reach the
+//! existing ground (generations 3 to 6; generation 7 has none).
 //!
 //! Besides the format documented in `jigsaw/village.txt`, templates take
 //! `fill x0 y0 z0 x1 y1 z1 <spec>` (an inclusive box of a block, role or
@@ -371,12 +374,17 @@ impl Library {
                     layers_seen.push(y);
                     layer = Some((y, 0));
                 }
-                "jigsaw" if words.len() == 8 => {
+                // R8 (GEN-05a): an optional placement and selection
+                // priority (Java's jigsaw `placement_priority` and
+                // `selection_priority`; in 26.3 only trial chambers set any).
+                "jigsaw" if words.len() == 8 || words.len() == 10 => {
                     let (facing, vertical) = match words[4] {
                         "up" => (Facing::North, 1),
                         "down" => (Facing::North, -1),
                         f => (parse_facing(f).map_err(err)?, 0),
                     };
+                    let (placement, selection) =
+                        if words.len() == 10 { (int(words[8])?, int(words[9])?) } else { (0, 0) };
                     jigsaws.push(Jigsaw {
                         pos: vec3(&words[1..4])?,
                         facing,
@@ -386,8 +394,8 @@ impl Library {
                         pool: words[7].to_string(),
                         top: Facing::North,
                         aligned: false,
-                        placement: 0,
-                        selection: 0,
+                        placement,
+                        selection,
                     })
                 }
                 "home" if words.len() == 7 => homes.push((vec3(&words[1..4])?, vec3(&words[4..7])?)),
@@ -1102,6 +1110,12 @@ impl Palette for NoFoundation<'_> {
     fn clear_above(&self) -> i32 {
         self.0.clear_above()
     }
+    fn door(&self, facing: Facing, upper: bool) -> Block {
+        self.0.door(facing, upper)
+    }
+    fn bed(&self, piece: &Placed, foot: IVec3, head: bool) -> Block {
+        self.0.bed(piece, foot, head)
+    }
 }
 
 /// What a structure's blocks are made of.
@@ -1135,6 +1149,16 @@ pub trait Palette {
     fn clear_above(&self) -> i32 {
         CLEAR_ABOVE
     }
+    /// A template door half, closed, facing `facing` (oak unless the
+    /// palette knows the template's wood).
+    fn door(&self, facing: Facing, upper: bool) -> Block {
+        Block::door(facing, false, upper)
+    }
+    /// A template bed half whose foot is at `foot` (red unless the palette
+    /// knows the template's colours).
+    fn bed(&self, _piece: &Placed, _foot: IVec3, head: bool) -> Block {
+        if head { Block::BED_HEAD } else { Block::BED_FOOT }
+    }
 }
 
 /// The ground a structure is painted onto.
@@ -1159,9 +1183,13 @@ pub fn resolve(
     let block = match spec.base {
         Base::Block(b) => b,
         Base::Role(r) => roles[r as usize]?,
-        Base::Door => return Some(Block::door(face(spec.facing.unwrap_or(Facing::North)), false, spec.upper)),
-        Base::BedFoot => Block::BED_FOOT,
-        Base::BedHead => Block::BED_HEAD,
+        Base::Door => return Some(palette.door(face(spec.facing.unwrap_or(Facing::North)), spec.upper)),
+        Base::BedFoot | Base::BedHead => {
+            let head = matches!(spec.base, Base::BedHead);
+            // The bed's foot cell, so both halves agree on its colour.
+            let to_head = face(spec.facing.unwrap_or(Facing::South)).offset();
+            palette.bed(piece, if head { pos - to_head } else { pos }, head)
+        }
         Base::Crop => palette.crop(hash3(pos.x, pos.y, pos.z, piece.seed)),
         Base::Job => palette.job(piece),
         Base::Chest | Base::Loot(_) => Block::CHEST,
@@ -1653,6 +1681,147 @@ end
                     }
                 }
             }
+        }
+    }
+
+    /// R8 (GEN-05a): `JigsawPlacement`'s priorities. A child of a higher
+    /// placement-priority connector expands first (`SequencedPriorityIterator`),
+    /// and a higher selection-priority connector is tried first whatever the
+    /// shuffle (`sortBySelectionPriority`).
+    #[test]
+    fn placement_and_selection_priorities_order_the_assembly() {
+        let lib = Library::parse(
+            r#"
+template start
+size 1 1 1
+jigsaw 0 0 0 east a low lows 0 0
+jigsaw 0 0 0 west b high highs 1 1
+end
+template low_child
+size 1 1 1
+jigsaw 0 0 0 west low x empty
+jigsaw 0 0 0 east lg lowg lowgs
+end
+template high_child
+size 1 1 1
+jigsaw 0 0 0 east high x empty
+jigsaw 0 0 0 west hg highg highgs
+end
+template low_grand
+size 1 1 1
+jigsaw 0 0 0 west lowg x empty
+end
+template high_grand
+size 1 1 1
+jigsaw 0 0 0 east highg x empty
+end
+pool starts
+1 start
+end
+pool lows
+1 low_child
+end
+pool highs
+1 high_child
+end
+pool lowgs
+1 low_grand
+end
+pool highgs
+1 high_grand
+end
+"#,
+        )
+        .unwrap();
+        let name = |p: &Placed| lib.templates[p.template as usize].name.clone();
+        let settings = Settings { start_pool: "starts", max_depth: 3, max_distance: 32 };
+        for seed in 0..32 {
+            let pieces = assemble(&lib, &settings, IVec2::ZERO, &flat, seed);
+            let names: Vec<String> = pieces.iter().map(name).collect();
+            assert_eq!(names, ["start", "high_child", "low_child", "high_grand", "low_grand"], "seed {seed}");
+        }
+        // Without the priorities either child could come first.
+        let plain = Library::parse(
+            &lib_text_without_priorities(),
+        )
+        .unwrap();
+        let firsts: std::collections::HashSet<String> = (0..32)
+            .map(|seed| assemble(&plain, &settings, IVec2::ZERO, &flat, seed))
+            .map(|pieces| plain.templates[pieces[1].template as usize].name.clone())
+            .collect();
+        assert_eq!(firsts.len(), 2, "{firsts:?}");
+    }
+
+    fn lib_text_without_priorities() -> String {
+        r#"
+template start
+size 1 1 1
+jigsaw 0 0 0 east a low lows
+jigsaw 0 0 0 west b high highs
+end
+template low_child
+size 1 1 1
+jigsaw 0 0 0 west low x empty
+end
+template high_child
+size 1 1 1
+jigsaw 0 0 0 east high x empty
+end
+pool starts
+1 start
+end
+pool lows
+1 low_child
+end
+pool highs
+1 high_child
+end
+"#
+        .to_string()
+    }
+
+    /// R8 (GEN-05a): the expansion hack grows a child no taller than 16 to
+    /// the tallest piece of the pools (and fallbacks) its inward connectors
+    /// name, as `tryPlacingChildren` does; a taller child or one whose
+    /// connectors all point out keeps its own box.
+    #[test]
+    fn the_expansion_hack_follows_java() {
+        let lib = Library::parse(
+            r#"
+template short
+size 3 3 3
+jigsaw 1 1 1 east in x tall
+jigsaw 2 1 1 east out x tall
+end
+template outward
+size 3 3 3
+jigsaw 2 1 1 east out x tall
+end
+template giant
+size 3 17 3
+jigsaw 1 1 1 east in x tall
+end
+template tower
+size 1 10 1
+end
+template hut
+size 1 4 1
+end
+pool tall fallback huts
+1 tower
+end
+pool huts
+1 hut
+end
+"#,
+        )
+        .unwrap();
+        let t = |n: &str| lib.template(n).unwrap();
+        let mut heights = FxHashMap::default();
+        for r in 0..4 {
+            assert_eq!(expansion(&lib, t("short"), r, &|p| p, &mut heights), 10, "rotation {r}");
+            assert_eq!(expansion(&lib, t("outward"), r, &|p| p, &mut heights), 0);
+            assert_eq!(expansion(&lib, t("giant"), r, &|p| p, &mut heights), 0);
         }
     }
 

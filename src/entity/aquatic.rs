@@ -977,21 +977,22 @@ impl Entities {
                 // Peaceful still arrive once the difficulty goes up. The
                 // structure counts as populated only when all have spawned.
                 let mut complete = true;
-                for &(kind, p) in &b.residents {
+                let markers = resident_markers(&b.residents);
+                for (&(kind, p), &marker) in b.residents.iter().zip(&markers) {
                     if kind == MobKind::Cat
                         && let Some(old) = super::cat_spawner::legacy_hut_marker(&b, p)
                         && self.structures_populated.remove(&old)
                     {
                         self.structures_populated.insert(p);
                     }
-                    if self.structures_populated.contains(&p) {
+                    if self.structures_populated.contains(&marker) {
                         continue;
                     }
                     if difficulty == Difficulty::Peaceful && kind.is_hostile() {
                         complete = false;
                         continue;
                     }
-                    self.structures_populated.insert(p);
+                    self.structures_populated.insert(marker);
                     self.spawn(kind, p.as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
                     let m = self.mobs.last_mut().unwrap();
                     m.persistent = kind != MobKind::Pillager;
@@ -1008,14 +1009,27 @@ impl Entities {
                     }
                 }
                 if complete {
-                    for (_, p) in &b.residents {
-                        self.structures_populated.remove(p);
+                    for marker in &markers {
+                        self.structures_populated.remove(marker);
                     }
                     self.structures_populated.insert(b.bounds.min);
                 }
             }
         }
     }
+}
+
+/// Each resident's saved population marker: its cell, or, for a resident
+/// sharing a cell with an earlier one (R8: a generation 7 swamp hut's witch
+/// and cat both stand at `SwampHutPiece`'s (2, 2, 5)), that cell moved
+/// 4096 blocks down per earlier sharer, below any world, so the two are
+/// recorded apart (a Peaceful world spawns the cat and still owes the witch).
+fn resident_markers(residents: &[(MobKind, IVec3)]) -> Vec<IVec3> {
+    residents
+        .iter()
+        .enumerate()
+        .map(|(i, &(_, p))| p - IVec3::Y * 4096 * residents[..i].iter().filter(|(_, q)| *q == p).count() as i32)
+        .collect()
 }
 
 /// Whether every block cell a `kind` standing at `pos` would cover is loaded.

@@ -466,8 +466,14 @@ pub struct Built {
 
 /// Runs `postProcess` in every Java chunk the building's box crosses.
 pub fn build(g: &Generator, layout: &Layout) -> Built {
-    let mut level =
-        Level { g, cells: FxHashMap::default(), heights: FxHashMap::default(), frozen: FxHashMap::default() };
+    let mut level = Level {
+        g,
+        cells: FxHashMap::default(),
+        heights: FxHashMap::default(),
+        frozen: FxHashMap::default(),
+        columns: FxHashMap::default(),
+        nodes: FxHashMap::default(),
+    };
     let mut elders = Vec::new();
     let b = layout.building;
     for cz in b.min.z.div_euclid(16)..=b.max.z.div_euclid(16) {
@@ -496,6 +502,9 @@ struct Level<'a> {
     cells: FxHashMap<IVec3, Block>,
     heights: FxHashMap<IVec2, i32>,
     frozen: FxHashMap<IVec2, Option<Block>>,
+    /// Generation 7's carved-terrain caches (`Generator::natural_block`).
+    columns: FxHashMap<IVec2, super::terrain::Column>,
+    nodes: FxHashMap<IVec3, [f32; 7]>,
 }
 
 impl Level<'_> {
@@ -507,6 +516,12 @@ impl Level<'_> {
         let g = self.g;
         let height = *self.heights.entry(xz).or_insert_with(|| g.column(p.x, p.z).height);
         if p.y <= height {
+            // R8 (GEN-05e): generation 7 reads the terrain with its caves
+            // carved, as Java's `postProcess` sees the chunk after its
+            // carvers (legs reach down into a cave under the sea floor).
+            if g.generation >= super::terrain::Generation::V7 {
+                return g.natural_block(p, &mut self.columns, &mut self.nodes);
+            }
             return Block::STONE;
         }
         if p.y >= SEA_LEVEL {
@@ -641,6 +656,16 @@ impl Run<'_, '_> {
     fn column_down(&mut self, f: &Frame, b: Block, x: i32, y: i32, z: i32) {
         let p = f.world(x, y, z);
         if !self.inside(p) {
+            return;
+        }
+        if self.level.g.generation >= super::terrain::Generation::V7 {
+            // R8: `isReplaceableByStructures` over the carved terrain, so a
+            // leg runs on down into a cave under the sea floor as Java's.
+            let mut q = p;
+            while q.y > super::chunk::WORLD_MIN_Y + 1 && replaceable(self.level.get(q)) {
+                self.level.cells.insert(q, b);
+                q.y -= 1;
+            }
             return;
         }
         let floor = self.level.g.solid_below(p.x, p.z, p.y + 1).max(super::chunk::WORLD_MIN_Y + 1);

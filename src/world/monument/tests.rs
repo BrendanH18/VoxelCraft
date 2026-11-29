@@ -128,6 +128,66 @@ fn a_built_monument_has_its_core_elders_and_materials() {
     }
 }
 
+/// R8 (GEN-05e): a generation 7 monument reads the carved terrain: each
+/// leg stops on the first block `isReplaceableByStructures` rejects in the
+/// terrain with its caves, and the building is otherwise generation 5's.
+#[test]
+fn generation_7_legs_stand_on_the_carved_terrain() {
+    let g7 = Generator::with_generation(42, Dimension::Overworld, Generation::V7);
+    let g5 = generator(42);
+    let l = layout(g7.seed, IVec2::new(0, 0));
+    let (b7, b5) = (build(&g7, &l), build(&g5, &l));
+    assert_eq!(b7.elders, b5.elders);
+    let at = |b: &Built, p: IVec3| b.blocks.binary_search_by_key(&(p.y, p.z, p.x), |(q, _)| (q.y, q.z, q.x)).ok();
+    let (mut columns, mut nodes) = (FxHashMap::default(), FxHashMap::default());
+    for (x, z) in [(0, 0), (1, 2), (54, 0), (57, 57), (27, 54)] {
+        let leg = l.building.world(x, -1, z);
+        let mut y = leg.y;
+        while at(&b7, IVec3::new(leg.x, y, leg.z)).is_some_and(|i| b7.blocks[i].1 == LIGHT) {
+            y -= 1;
+        }
+        assert!(y < leg.y, "a leg at {leg}");
+        let below = g7.natural_block(IVec3::new(leg.x, y, leg.z), &mut columns, &mut nodes);
+        assert!(!replaceable(below), "{leg}: the leg stops over {below:?} at y {y}");
+    }
+}
+
+/// R8 (GEN-05e): Java's sea vegetation grows after the monument, so a
+/// generation 7 monument's roofs and cleared floor carry seagrass or kelp
+/// where generation 6 has none on its blocks.
+#[test]
+fn generation_7_sea_plants_grow_on_the_monument() {
+    let plants_on_monument = |generation: Generation| {
+        let g = Generator::with_generation(12345, Dimension::Overworld, generation);
+        let at = g.temples.nearest(&g, crate::world::temples::Kind::Monument, IVec2::ZERO, 12_800).expect("a monument");
+        let c = crate::world::chunk::chunk_of(at);
+        let mut count = 0;
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                for cy in [1, 2] {
+                    let cpos = IVec3::new(c.x + dx, cy, c.z + dz);
+                    let data = g.generate(cpos);
+                    let size = crate::world::chunk::CHUNK_SIZE;
+                    for y in 1..size {
+                        for z in 0..size {
+                            for x in 0..size {
+                                let b = data.get(x, y, z);
+                                let plant = [ob::SEAGRASS, ob::TALL_SEAGRASS, ob::KELP, ob::KELP_PLANT].contains(&b);
+                                if plant && [GRAY, LIGHT, BLACK, LAMP].contains(&data.get(x, y - 1, z)) {
+                                    count += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        count
+    };
+    assert_eq!(plants_on_monument(Generation::V6), 0);
+    assert!(plants_on_monument(Generation::V7) > 0);
+}
+
 /// Every chunk of the building writes only inside itself, so painting the
 /// monument chunk by chunk can't depend on the order chunks generate in.
 #[test]
