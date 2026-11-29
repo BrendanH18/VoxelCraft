@@ -2847,6 +2847,8 @@ mod tests {
                     // 2.35.
                     MobKind::Guardian => 1.0 - 0.85,
                     MobKind::ElderGuardian => 2.35 - kind.shape().height as f32,
+                    // `SnifferModel`'s body (and its moss) tops 34 pixels.
+                    MobKind::Sniffer => 34.1 / 16.0 - 1.75,
                     _ => 0.0,
                 };
             assert!((hi.y - h).abs() < 0.15, "{kind:?} top {} vs box {h}", hi.y);
