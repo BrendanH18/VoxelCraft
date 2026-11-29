@@ -185,10 +185,9 @@ fn raised_shield(s: &mut PlayerSession) {
 fn axe_wielding_mobs_disable_shields() {
     let (_, mut s, mut e) = scene();
     let vindicator = spawn(&mut e, MobKind::Vindicator, 6.5, 4.5);
-    e.mobs[vindicator].equipment.set(
-        voxelcraft::entity::equipment::Slot::MainHand,
-        Some(Stack::new(Item::tool(ToolKind::Axe, Tier::Iron), 1)),
-    );
+    e.mobs[vindicator]
+        .equipment
+        .set(voxelcraft::entity::equipment::Slot::MainHand, Some(Stack::new(Item::tool(ToolKind::Axe, Tier::Iron), 1)));
     let zombie = spawn(&mut e, MobKind::Zombie, 6.5, 5.5);
     let by = |i: usize| Cause::mob("was slain by").by(Some(voxelcraft::entity::trident::Owner::Mob(e.mobs[i].uid)));
     assert!(e.hit_disables_shield(by(vindicator)));
@@ -236,7 +235,11 @@ fn hoglins_toss_a_blocking_player_and_others_push_nothing() {
     assert!(!e.blocked_attacker_tosses(by(baby)));
     assert!(!e.blocked_attacker_tosses(by(zombie)));
     let toss = Throw { strength: 1.0, dx: -2.0, dz: 0.0, turn: 3.0, reach: 0.5, lift: 0.5 };
-    let hit = Hit { pushes: [Some(Push::hurt(DVec3::new(6.5, 145.0, 4.5), s.player.pos)), None], punch: None, throw: Some(toss) };
+    let hit = Hit {
+        pushes: [Some(Push::hurt(DVec3::new(6.5, 145.0, 4.5), s.player.pos)), None],
+        punch: None,
+        throw: Some(toss),
+    };
     s.player.vel = DVec3::ZERO;
     s.thrown_while_blocking(&hit, &mut || 0.5);
     let expected = toss.push(0.0).unwrap() * knockback::TICK_RATE;

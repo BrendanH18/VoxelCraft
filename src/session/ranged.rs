@@ -532,7 +532,10 @@ mod tests {
             assert_eq!(stack_flat_layer(&back.slots[0].unwrap()), stack_flat_layer(&loaded));
         }
         let arrow = Item::CHARGED_CROSSBOW.flat_layer();
-        assert_eq!(shown, vec![arrow, Some(crate::world::block::tex::item_layer(crate::item::crossbow_firework_icon())), arrow]);
+        assert_eq!(
+            shown,
+            vec![arrow, Some(crate::world::block::tex::item_layer(crate::item::crossbow_firework_icon())), arrow]
+        );
         assert_ne!(shown[1], Item::CROSSBOW.flat_layer());
         assert_eq!(stack_flat_layer(&Stack::new(Item::CROSSBOW, 1)), Item::CROSSBOW.flat_layer());
 

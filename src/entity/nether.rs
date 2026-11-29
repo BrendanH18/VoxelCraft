@@ -1925,9 +1925,10 @@ pub(crate) fn load_mob(v: &Value) -> Option<Mob> {
     let mut m = Mob::new(kind, pos, v["yaw"].as_f64().unwrap_or(0.0) as f32);
     m.persistent = v["persistence_required"].as_bool().unwrap_or(true);
     // v1.0 second gap round R3: `Motion`, blocks a tick (absent: at rest).
-    if let Some(motion) = v["motion"].as_array().and_then(|a| {
-        Some(DVec3::new(a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?))
-    }) && motion.is_finite()
+    if let Some(motion) = v["motion"]
+        .as_array()
+        .and_then(|a| Some(DVec3::new(a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?)))
+        && motion.is_finite()
     {
         m.vel = motion * crate::knockback::TICK_RATE;
     }

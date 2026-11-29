@@ -337,7 +337,8 @@ impl Entities {
                     && let Some(cue) = crate::combat_cues::Cue::equip(taken.item)
                 {
                     let (pos, hostile) = (m.pos, m.kind.is_hostile());
-                    self.pending_sounds.push(EntityEvent::Sound { sound: super::MobSound::MobEquip(cue, hostile), pos });
+                    self.pending_sounds
+                        .push(EntityEvent::Sound { sound: super::MobSound::MobEquip(cue, hostile), pos });
                 }
                 let left = self.items[j].stack.count - taken.count;
                 if left == 0 {

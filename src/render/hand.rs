@@ -542,7 +542,9 @@ fn build(
                 Some(_) => item.flat_layer(),
                 // v1.0 second gap round R3: a rocket-loaded crossbow's own icon.
                 None => hand.icon.or_else(|| {
-                    hand.stack.filter(|s| s.item == item).map_or_else(|| item.icon_layer(), |s| crate::item::stack_flat_layer(&s))
+                    hand.stack
+                        .filter(|s| s.item == item)
+                        .map_or_else(|| item.icon_layer(), |s| crate::item::stack_flat_layer(&s))
                 }),
             }
             .unwrap_or(tex::ITEM_BASE);

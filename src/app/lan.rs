@@ -2891,14 +2891,8 @@ impl Game {
             // v1.0 second gap round R3: `doSweepAttack` takes every living
             // entity round the struck player, mobs and armor stands too.
             if let Some(target_box) = target_box {
-                let sweep = crate::entity::PlayerSweep {
-                    held,
-                    base,
-                    strength,
-                    origin: attacker_pos,
-                    yaw,
-                    owner: attacker_id,
-                };
+                let sweep =
+                    crate::entity::PlayerSweep { held, base, strength, origin: attacker_pos, yaw, owner: attacker_id };
                 self.mobs.entities.player_sweep(target_box, None, sweep);
                 let creative = self.player(attacker).is_some_and(|s| s.mode.is_creative());
                 self.mobs.entities.sweep_stands(target_box, attacker_pos, creative);

@@ -1573,7 +1573,8 @@ impl Entities {
             if previous.is_none_or(|p| Stack { damage: 0, ..p } != Stack { damage: 0, ..worn })
                 && let Some(cue) = crate::combat_cues::Cue::equip(item)
             {
-                self.pending_sounds.push(super::EntityEvent::Sound { sound: super::MobSound::MobEquip(cue, false), pos });
+                self.pending_sounds
+                    .push(super::EntityEvent::Sound { sound: super::MobSound::MobEquip(cue, false), pos });
             }
             if let Some(stack) = previous {
                 let count = inventory.add_stack(stack);
