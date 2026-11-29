@@ -109,8 +109,9 @@ fn the_body_follows_a_still_head_and_holds_it_while_moving() {
 }
 
 /// `LookAtPlayerGoal(Player, 6)` at the default 0.02 chance per full
-/// update: a cow looks at a player 5 blocks off for 20 to 39 full updates,
-/// and never at one 7 blocks off.
+/// update: a polar bear (the cow's look table; cows run theirs in their
+/// registered selector since R10, `mob::registered`) looks at a player 5
+/// blocks off for 20 to 39 full updates, and never at one 7 blocks off.
 #[test]
 fn a_cow_looks_at_a_nearby_player_for_javas_time() {
     let w = Grid::flat(64);
@@ -119,7 +120,7 @@ fn a_cow_looks_at_a_nearby_player_for_javas_time() {
     let far = ctx(&[DVec3::new(0.5, 64.0, 7.5)]);
     for seed in 0..10 {
         let mut rng = Rng::new(seed);
-        let mut m = mob(MobKind::Cow);
+        let mut m = mob(MobKind::PolarBear);
         for _ in 0..400 {
             m.head_goals(&w, &far, &mut rng, true);
             assert!(!matches!(m.head.running, Some((_, Running::LookAt { .. }))), "too far");
@@ -147,13 +148,14 @@ fn a_cow_looks_at_a_nearby_player_for_javas_time() {
 
 /// `RandomLookAroundGoal` holds MOVE: it never starts while a better goal
 /// moves the mob, starts at 2% a full update when it stands, and an
-/// attack goal (LOOK) stops it.
+/// attack goal (LOOK) stops it. (An iron golem: sheep run their looks in
+/// their registered selector since R10.)
 #[test]
 fn random_looks_wait_for_a_still_mob_and_yield_to_attacks() {
     let w = Grid::flat(64);
     let none = ctx(&[]);
     let mut rng = Rng::new(3);
-    let mut m = mob(MobKind::Sheep);
+    let mut m = mob(MobKind::IronGolem);
     for _ in 0..2000 {
         m.head_goals(&w, &none, &mut rng, true);
         assert!(m.head.running.is_none());

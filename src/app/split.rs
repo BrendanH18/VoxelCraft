@@ -369,6 +369,16 @@ impl Game {
                 bot.seen_swings = a.swings;
                 bot.hand.swing();
             }
+            // v1.0 second gap round R5: the off-hand's stack and draw.
+            let off_drawing = a.session.drawing_slot() == Some(voxelcraft::inventory::OFFHAND);
+            let drawn = if off_drawing { a.inventory.offhand } else { a.inventory.get(a.selected) };
+            bot.hand.set_off(
+                a.inventory.offhand,
+                off_drawing,
+                voxelcraft::session::ranged::crossbow_charge_ticks(
+                    drawn.map_or(Default::default(), |s| s.active_enchants()),
+                ),
+            );
             bot.hand.update(
                 dt,
                 a.inventory.get(a.selected).map(|s| s.item),
@@ -646,6 +656,8 @@ impl Game {
             dial: self.dial_of(&a.player),
             vehicle: a.player.vehicle,
             shield_cooldown: a.session.shield_cooldown_fraction(),
+            hearts: self.seat_hearts.get(name).unwrap_or(&NO_HEARTS),
+            hardcore: self.hardcore,
         };
         // Screens cover the hotbar, as Minecraft's do.
         let pad = self.pad_view(name).unwrap_or_default();
@@ -680,6 +692,9 @@ impl Game {
         ui.verts
     }
 }
+
+/// v1.0 R2: the hearts of an agent the tick hasn't seen yet.
+static NO_HEARTS: std::sync::LazyLock<super::hearts::Hearts> = std::sync::LazyLock::new(Default::default);
 
 #[cfg(test)]
 mod tests {

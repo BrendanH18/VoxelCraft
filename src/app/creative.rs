@@ -258,11 +258,9 @@ impl Game {
             return false;
         }
         let (screen, mouse) = self.creative_mouse();
-        if let Some(tab) = self.creative_tab_at(screen, mouse) {
-            if tab != self.creative.tab() {
-                self.creative_select(tab);
-                self.audio.ui_click();
-            }
+        // v1.0 second gap round R5: a press on a tab is taken; the tab
+        // changes when the button comes up over one (`mouseReleased`).
+        if self.creative_tab_at(screen, mouse).is_some() {
             return true;
         }
         if self.creative.kind() != Kind::Inventory && self.in_scrollbar() {
@@ -271,6 +269,22 @@ impl Game {
             return true;
         }
         false
+    }
+
+    /// v1.0 second gap round R5: `CreativeModeInventoryScreen.mouseReleased`:
+    /// the left button coming up over a tab selects it, wherever it went
+    /// down. Returns whether it did.
+    pub(super) fn creative_release(&mut self) -> bool {
+        if !self.inventory_open || !self.shows_palette() {
+            return false;
+        }
+        let (screen, mouse) = self.creative_mouse();
+        let Some(tab) = self.creative_tab_at(screen, mouse) else { return false };
+        if tab != self.creative.tab() {
+            self.creative_select(tab);
+            self.audio.ui_click();
+        }
+        true
     }
 
     /// `mouseDragged` while the scrollbar is held.

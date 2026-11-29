@@ -473,7 +473,7 @@ impl Fight {
             fight.gateway_entities.load_section(s);
         }
         // Saves from before gateways kept their age: the gateways kills
-        // opened and the exits built for them, past their spawn beams.
+        // opened and the exits built for them, at Java's missing `Age`, 0.
         let opened: Vec<IVec3> =
             (0..fight.gateways).filter(|i| !fight.unbuilt.contains(i)).map(|i| fight.gateway_order[i]).collect();
         for p in opened.into_iter().chain(fight.links.iter().flat_map(|&(a, b)| [a, b])) {
@@ -2353,7 +2353,13 @@ impl Dragon {
             let bite = self.parts[3..5].iter().any(|&(_, min, max)| overlaps(t, min - DVec3::ONE, max + DVec3::ONE));
             if bite {
                 events.push(EntityEvent::PlayerHit {
-                    java: None,
+                    // v1.0 second gap round R3: `EnderDragon.hurt`'s
+                    // `hurtServer(mobAttack(this), 10)`: its default push
+                    // away from the dragon.
+                    java: Some(crate::knockback::Hit {
+                        pushes: [Some(crate::knockback::Push::hurt(self.pos, t.pos)), None],
+                        ..Default::default()
+                    }),
                     player: t.id,
                     damage: 10.0,
                     knockback: glam::Vec3::ZERO,

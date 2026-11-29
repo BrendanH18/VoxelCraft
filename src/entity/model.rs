@@ -1711,6 +1711,11 @@ pub fn build(
         let grip_light = (f32::from(light[0]) / 255.0, f32::from(torch) / 255.0);
         allay::held(m, &posed, origin, body, scale * model_scale, alpha as f32, grip_light, out);
         copper_golem::cargo(m, &posed, origin, body, scale * model_scale, grip_light, out);
+        // v1.0 R2: Invisibility hides the body (`LivingEntityRenderer.
+        // isBodyVisible`); the eyes layers (`EyesLayer`: spiders' and
+        // endermen's) draw anyway, as do the armor and held items drawn
+        // after the body.
+        let invisible = m.effects.has(crate::simulation::effects::Effect::Invisibility);
         for (pi, p) in posed.iter().enumerate() {
             let rot = body * p.rot;
             let xf = |v: Vec3| origin + body * ((p.pivot + p.rot * (p.stretch * v)) * model_scale) * scale / 16.0;
@@ -1722,6 +1727,12 @@ pub fn build(
                 || matches!(m.kind, MobKind::Blaze | MobKind::GlowSquid);
             let light = if glow { [light[0], 0, light[2], 255] } else { light };
             for (ci, c) in p.boxes.iter().enumerate() {
+                if invisible
+                    && !std::ptr::eq(p.boxes, ENDERMAN_EYES)
+                    && !(matches!(m.kind, MobKind::Spider | MobKind::CaveSpider) && c.color == SPIDER_EYES)
+                {
+                    continue;
+                }
                 let mut cuboid = *c;
                 animals::colour(m, &mut cuboid);
                 mounts::colour(m, &mut cuboid);

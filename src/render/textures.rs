@@ -1013,6 +1013,10 @@ pub fn texel(layer: u16, x: usize, y: usize) -> Rgba {
     let recovery = clock + crate::item::CLOCK_FRAMES;
     let effects = recovery + crate::item::RECOVERY_FRAMES;
     match tex::item_index(layer) {
+        // v1.0 second gap round R3: the rocket-loaded crossbow.
+        Some(index) if index == crate::item::crossbow_firework_icon() => {
+            super::item_sprites::pixel(crate::item::Sprite::CrossbowFirework, x, y)
+        }
         Some(index) if index >= crate::item::block_item_icon_base() => {
             super::block_item_sprites::pixel(index - crate::item::block_item_icon_base(), x, y)
         }
@@ -1071,6 +1075,7 @@ pub fn item_layers() -> u32 {
         + crate::simulation::effects::Effect::ALL.len() as u32
         + crate::item::OPEN_BUNDLE_ICONS
         + voxelcraft::content::block_item_sprites::ICONS
+        + crate::item::LATE_STACK_ICONS
 }
 
 /// Mip levels of the item icon array (see [`generate_mips`]).

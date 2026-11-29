@@ -319,3 +319,45 @@ fn natural_striders_carry_piglin_and_baby_strider_jockeys() {
         assert!(e.mobs.iter().all(|m| m.kind != MobKind::ZombifiedPiglin));
     }
 }
+
+/// v1.0 R2: `Spider.finalizeSpawn`: on Hard a tenth of the special
+/// multiplier of natural spiders keep an infinite Speed, Strength,
+/// Regeneration or Invisibility. Cave spiders
+/// (`CaveSpider.finalizeSpawn` returns early) and other difficulties roll
+/// no effect.
+#[test]
+fn natural_spiders_roll_hard_effects() {
+    use crate::simulation::difficulty::Difficulty;
+    use crate::simulation::effects::Effect;
+    let world = Grid::flat(0);
+    let roll = |kind: MobKind, difficulty: Difficulty, seed: u64| {
+        let mut e = Entities::new(seed);
+        e.difficulty = difficulty;
+        // Day 150 under a full moon: effective 3.75, special 0.875.
+        e.clock_time = 3_600_000;
+        e.moon_brightness = 1.0;
+        e.spawn(kind, DVec3::new(0.5, 1.0, 0.5));
+        e.natural_jockeys(&world, crate::world::terrain::Biome::Plains);
+        e
+    };
+    let mut effects = 0;
+    for seed in 0..3000 {
+        let e = roll(MobKind::Spider, Difficulty::Hard, seed);
+        assert_eq!(e.mobs.len(), 1);
+        let kept: Vec<_> = e.mobs[0].effects.sorted();
+        if let [a] = kept[..] {
+            effects += 1;
+            assert!(a.is_infinite());
+            assert!(matches!(a.effect, Effect::Speed | Effect::Strength | Effect::Regeneration | Effect::Invisibility));
+        } else {
+            assert!(kept.is_empty());
+        }
+    }
+    // 0.0875 of 3000 is about 262.
+    assert!((190..=340).contains(&effects), "{effects}");
+    for seed in 0..500 {
+        assert!(roll(MobKind::Spider, Difficulty::Normal, seed).mobs[0].effects.is_empty());
+        let cave = roll(MobKind::CaveSpider, Difficulty::Hard, seed);
+        assert!(cave.mobs.len() == 1 && cave.mobs[0].effects.is_empty());
+    }
+}

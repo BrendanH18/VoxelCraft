@@ -129,6 +129,8 @@ impl Game {
         }
 
         let prop = |k: &str| existing.as_ref().and_then(|l| l.props.get(k));
+        // R9: Java's `PortalCooldown`, in ticks (none in older saves).
+        let portal_cooldown = super::dimension::load_portal_cooldown(prop("portal_cooldown").map(String::as_str));
         let mut vitals = Vitals::restore(
             prop("health").and_then(|s| s.parse().ok()).unwrap_or(survival::MAX_HEALTH),
             prop("air").and_then(|s| s.parse().ok()).unwrap_or(survival::MAX_AIR),
@@ -254,6 +256,7 @@ impl Game {
             let n: Vec<i32> = text.split(',').filter_map(|value| value.parse().ok()).collect();
             (n.len() == 3).then(|| IVec3::new(n[0], n[1], n[2]))
         });
+        session.restore_spawn_angle(existing.as_ref().and_then(|l| l.props.get("spawn_angle")).map(String::as_str));
         if let Some(text) = existing.as_ref().and_then(|l| l.props.get("last_death")) {
             session.load_last_death(text);
         }
@@ -315,6 +318,8 @@ impl Game {
             jump_pressed: false,
             difficulty,
             hardcore,
+            hearts: Default::default(),
+            seat_hearts: Default::default(),
             difficulty_locked: root_props.get("difficulty_locked").is_some_and(|v| v == "true"),
             gamerules,
             inventory_open: args.open_inventory,
@@ -388,6 +393,7 @@ impl Game {
             open_trading: args.open_trading,
             place: args.place.clone(),
             signs: args.signs.clone(),
+            pots: args.pots.clone(),
             carts: args.carts.clone(),
             cart_sound_tick: 0,
             decor_scene: args.decor.clone(),
@@ -423,7 +429,7 @@ impl Game {
             portal: Default::default(),
             portal_seen: false,
             portal_locked: false,
-            portal_cooldown: 0.0,
+            portal_cooldown,
             owed_portals: root_props
                 .get(super::dimension::OWED_PORTALS_KEY)
                 .map_or_else(Vec::new, |t| super::dimension::parse_owed_portals(t)),

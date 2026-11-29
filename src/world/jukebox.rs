@@ -494,9 +494,8 @@ impl World {
                 if j.playing.is_some() {
                     self.jukebox_events.push((p, JukeboxEvent::Stop));
                 }
-                if let Some(record) = j.record
-                    && self.tile_drops
-                {
+                // `popOutTheItem`: no rule gates it (v1.0 R2).
+                if let Some(record) = j.record {
                     self.drops.push((p, record));
                 }
             }

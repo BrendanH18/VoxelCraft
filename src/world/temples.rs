@@ -1212,7 +1212,29 @@ fn face_code(f: Facing) -> u8 {
     Facing::ALL.iter().position(|&a| a == f).unwrap() as u8
 }
 
+/// R10 (MOB-01c): `ScatteredFeaturePiece.updateAverageGroundHeight` for
+/// `SwampHutPiece`: the mean `MOTION_BLOCKING_NO_LEAVES` height over the
+/// piece's 7 × 9 footprint (water counts, so swamp water holds it at the
+/// surface), as the top block under it.
+fn hut_footprint_ground(g: &Generator, centre: IVec2, rot: u8) -> i32 {
+    let probe = Builder::new(IVec3::new(centre.x - 3, 0, centre.y - 4), IVec2::new(7, 9), rot);
+    let (a, c) = (probe.world(0, 0, 0), probe.world(6, 0, 8));
+    let (min, max) = (a.min(c), a.max(c));
+    let (mut total, mut count) = (0i64, 0i64);
+    for z in min.z..=max.z {
+        for x in min.x..=max.x {
+            total += i64::from(g.column(x, z).height.max(SEA_LEVEL));
+            count += 1;
+        }
+    }
+    total.div_euclid(count) as i32
+}
+
 fn swamp_hut(g: &Generator, centre: IVec2, ground: i32, rot: u8) -> Built {
+    // Generation 7 stands the hut on the footprint's average ground, as
+    // Java does; earlier generations keep the centre column's.
+    let ground =
+        if g.generation >= super::terrain::Generation::V7 { hut_footprint_ground(g, centre, rot) } else { ground };
     let floor = ground.max(SEA_LEVEL) + 2;
     let origin = IVec3::new(centre.x - 3, floor, centre.y - 4);
     let mut b = Builder::new(origin, IVec2::new(7, 9), rot);
@@ -1599,7 +1621,15 @@ fn monument(g: &Generator, centre: IVec2, rot: u8, rng: &mut Rng) -> Built {
     for (x, y, z) in [(10, 12, 38), (47, 12, 38), (29, 18, 43)] {
         b.residents.push((crate::entity::MobKind::ElderGuardian, b.world(x, y, z)));
     }
-    b.finish(Kind::Monument, 4)
+    // R10 (MOB-01c): `monument.json`'s overrides hold over the structure's
+    // full box, which is `MonumentBuilding`'s 58 × 23 × 58 from y 39 to 61
+    // (`makeBoundingBox(west, 39, north, direction, 58, 23, 58)`). This
+    // older building has the same footprint and base, so its box is that
+    // one: not the legs down to the sea floor, nor four blocks over the roof.
+    let (a, c) = (b.world(0, 0, 0), b.world(57, 22, 57));
+    let mut built = b.finish(Kind::Monument, 4);
+    built.spawns = Bounds { min: a.min(c), max: a.max(c) };
+    built
 }
 
 // Tables are the Java 26.3 chest loot tables, pinned in
@@ -2653,6 +2683,44 @@ mod tests {
 #[cfg(test)]
 mod swamp_hut_box_tests {
     use super::*;
+
+    /// R10 (MOB-01c): generation 7 stands the hut on its footprint's
+    /// average ground (`updateAverageGroundHeight`); earlier generations
+    /// keep the ground they were given, so their huts don't move.
+    #[test]
+    fn generation_7_huts_stand_on_the_footprint_average() {
+        use super::super::terrain::Generation;
+        let centre = IVec2::new(100, -40);
+        for rot in 0..4 {
+            let old = Generator::with_generation(7, Dimension::Overworld, Generation::V6);
+            let witch = |b: &Built| b.residents.iter().find(|(k, _)| *k == crate::entity::MobKind::Witch).unwrap().1;
+            assert_eq!(witch(&swamp_hut(&old, centre, 100, rot)).y, 103, "generation 6 keeps its ground");
+            let new = Generator::with_generation(7, Dimension::Overworld, Generation::V7);
+            let ground = hut_footprint_ground(&new, centre, rot);
+            assert!(ground >= SEA_LEVEL);
+            let b = swamp_hut(&new, centre, 100, rot);
+            assert_eq!(witch(&b).y, ground + 3, "rotation {rot}: floor a block over the average");
+            assert_eq!(b.spawns.min.y, ground + 1, "the piece's box starts at the average height");
+        }
+    }
+
+    /// R10 (MOB-01c): a legacy monument's spawn box is
+    /// `MonumentBuilding`'s 58 × 23 × 58 from y 39 to 61 over its footprint.
+    #[test]
+    fn legacy_monument_spawns_use_the_building_box() {
+        use super::super::terrain::Generation;
+        let g = Generator::with_generation(3, Dimension::Overworld, Generation::V4);
+        for rot in 0..4 {
+            let mut rng = Rng(9 + u64::from(rot));
+            let b = monument(&g, IVec2::new(200, 300), rot, &mut rng);
+            assert_eq!((b.spawns.min.y, b.spawns.max.y), (39, 61));
+            assert_eq!(b.spawns.max - b.spawns.min + IVec3::ONE, IVec3::new(58, 23, 58));
+            assert_eq!((b.spawns.min.x, b.spawns.min.z), (200 - 29, 300 - 29));
+            for (_, at) in &b.residents {
+                assert!(b.spawns.contains(*at), "elder guardian at {at}");
+            }
+        }
+    }
 
     /// v1.0 Track 6: `swamp_hut.json`'s witch and cat overrides hold inside
     /// `SwampHutPiece`'s 7 × 7 × 9 box (`bounding_box: piece`), which

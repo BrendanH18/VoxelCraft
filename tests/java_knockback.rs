@@ -795,7 +795,7 @@ fn the_sweep_particle_appears_ahead_of_the_attacker() {
     assert!(expected.x > 5.4, "ahead of the attacker, not behind");
     let found = e.particles.drain().any(|request| {
         matches!(&request, voxelcraft::particles::Request::Burst(b)
-            if b.kind == voxelcraft::particles::Kind::Poof && (b.pos - expected).abs().max_element() < 1e-6)
+            if b.kind == voxelcraft::particles::Kind::SweepAttack && (b.pos - expected).abs().max_element() < 1e-6)
     });
     assert!(found, "no sweep particle at {expected:?}");
 }

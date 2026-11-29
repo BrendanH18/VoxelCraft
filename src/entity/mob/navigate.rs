@@ -67,6 +67,8 @@ impl MobKind {
                 | MobKind::Turtle
                 | MobKind::Hoglin
                 | MobKind::Strider
+                // R10 (MOB-02b): `Bee extends Animal`.
+                | MobKind::Bee
         )
     }
 
@@ -202,6 +204,13 @@ impl MobKind {
             K::Wolf | K::Goat => m.with(T::PowderSnow, -1.0).with(T::OnTopOfPowderSnow, -1.0),
             K::Fox => m.with(T::DamagingInNeighbor, 0.0).with(T::Damaging, 0.0),
             K::Parrot => m.with(T::FireInNeighbor, -1.0).with(T::Fire, -1.0).with(T::Cocoa, -1.0),
+            // R10 (MOB-02b): `Bee`'s constructor.
+            K::Bee => m
+                .with(T::Fire, -1.0)
+                .with(T::Water, -1.0)
+                .with(T::WaterBorder, 16.0)
+                .with(T::Cocoa, -1.0)
+                .with(T::Fence, -1.0),
             K::Blaze => m.with(T::Water, -1.0).with(T::Lava, 8.0).with(T::FireInNeighbor, 0.0).with(T::Fire, 0.0),
             K::Strider => m.with(T::Water, -1.0).with(T::Lava, 0.0).with(T::FireInNeighbor, 0.0).with(T::Fire, 0.0),
             K::Enderman => m.with(T::Water, -1.0),
@@ -242,6 +251,11 @@ impl Mob {
             .kind
             .nav_caps((shape.half_width * 2.0) as f32, shape.height as f32)
             .follow_range(self.follow_range() as f32);
+        // R10 (MOB-02b): `Bee.createNavigation`'s `setRequiredPathLength(48)`
+        // (`getMaxPathLength` is the larger of it and the follow range).
+        if self.kind == MobKind::Bee {
+            caps = caps.follow_range(self.follow_range().max(48.0) as f32);
+        }
         if hunting {
             let id = match self.difficulty {
                 crate::simulation::difficulty::Difficulty::Peaceful => 0,
@@ -417,6 +431,10 @@ impl Mob {
                 return f32::NEG_INFINITY;
             }
             return 0.0;
+        }
+        // R10: `Bee.getWalkTargetValue`: air 10, anything else 0.
+        if self.kind == MobKind::Bee {
+            return if world.block(p) == Some(Block::AIR) { 10.0 } else { 0.0 };
         }
         // `Turtle.getWalkTargetValue`: water unless heading home, then sand.
         if self.kind == MobKind::Turtle {

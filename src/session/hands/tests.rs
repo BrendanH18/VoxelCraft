@@ -143,7 +143,7 @@ fn a_worn_out_shield_breaks_and_lowers() {
     s.inventory.slots[0] = Some(Stack { damage: 334, ..Stack::new(Item::SHIELD, 1) });
     raise(&mut s, 6);
     let hit = s.shield_intercept(0, 3.0, DVec3::X);
-    assert_eq!(hit, ShieldHit { blocked: true, broke: true });
+    assert_eq!(hit, ShieldHit { blocked: true, broke: true, disabled: false });
     assert_eq!(s.inventory.slots[0], None);
     assert!(!s.shield_raised());
 }

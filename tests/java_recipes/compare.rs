@@ -23,16 +23,7 @@ const REGISTRY: &str = include_str!("../fixtures/java/26.3/registry_names.json")
 
 /// Reference recipes that are registered but intentionally absent or
 /// different in VoxelCraft, each with the decision behind it.
-pub const JAVA_ALLOWED: &[(&str, &str)] = &[
-    (
-        "crafting_decorated_pot/decorated_pot",
-        "DEF-02, owner 2026-11-05: ocean-ruin sherds are plain items only; decorated-pot patterns stay deferred",
-    ),
-    (
-        "crafting_special_repairitem/repair_item",
-        "general grid repair remains deferred; wolf armor supports paired repair, and anvils/grindstones repair",
-    ),
-];
+pub const JAVA_ALLOWED: &[(&str, &str)] = &[];
 
 /// The special grid recipes v0.15 Track B implements, run on example grids
 /// (`BannerDuplicateRecipe`, `ShieldDecorationRecipe`, `BookCloningRecipe`,
@@ -88,6 +79,21 @@ fn special_check(key: &str) -> Option<Result<(), String>> {
             Some((2, 1)) => Ok(()),
             other => Err(format!("{key}: copies {other:?}")),
         }
+    } else if key == "crafting_special_repairitem/repair_item" {
+        // v1.0 second gap round R5: `RepairItemRecipe` on two worn swords
+        // (250 uses: 150 + 50 + 12 remaining), its curses kept.
+        let sword = Item::tool(voxelcraft::item::ToolKind::Sword, voxelcraft::item::Tier::Iron);
+        let mut a = Stack::new(sword, 1);
+        a.damage = 100;
+        a.enchants = voxelcraft::enchant::Enchants::NONE
+            .with(voxelcraft::enchant::Enchantment::Sharpness, 2)
+            .with(voxelcraft::enchant::Enchantment::VanishingCurse, 1);
+        let mut b = Stack::new(sword, 1);
+        b.damage = 200;
+        let mut want = Stack::new(sword, 1);
+        want.damage = 250 - (150 + 50 + 12);
+        want.enchants = voxelcraft::enchant::Enchants::NONE.with(voxelcraft::enchant::Enchantment::VanishingCurse, 1);
+        expect(grid(&[a, b]).result(), Some(want)).and_then(|_| expect(grid(&[a, b, b]).result(), None))
     } else if let Some(special) = firework_special(key) {
         // v0.16 Track B: `FireworkStarRecipe`, `FireworkStarFadeRecipe` and
         // `FireworkRocketRecipe` on example grids.
@@ -681,6 +687,13 @@ pub fn compare_crafting(r: &Reference) -> Section {
                     continue;
                 }
                 let matches = got.is_some_and(|mut stack| {
+                    // Java's registry lists `crafting_decorated_pot` before
+                    // `decorated_pot_simple`: a decorated pot is made
+                    // with four brick sides; its sides are checked on
+                    // example grids (`crafting::pot`'s tests).
+                    if r.names.name(stack.item) == "decorated_pot" {
+                        stack.payload = None;
+                    }
                     let effects = stew_effects(stack);
                     if stack.item == Item::SUSPICIOUS_STEW || voxelcraft::inventory::components::dyeable(stack.item) {
                         stack.entity_data = 0;

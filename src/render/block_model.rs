@@ -73,7 +73,7 @@ pub fn held_model(h: &crate::entity::model::HeldItemModel) -> BlockModel {
     .then_some((stack, voxelcraft::content::item_models::Context::ThirdPersonRightHand));
     let block = if mesh.is_some() { None } else { h.block.or_else(|| crate::item::model_block(&stack)) };
     let icon = match (mesh, block) {
-        (None, None) => h.icon.or_else(|| stack.item.flat_layer()),
+        (None, None) => h.icon.or_else(|| crate::item::stack_flat_layer(&stack)),
         _ => None,
     };
     let tint =
@@ -176,6 +176,14 @@ fn model_vertices(
         let s = m.size;
         if let Some(b) = crate::world::colour_blocks::banner::decode(m.block.0) {
             banner_vertices(out, m, b, min, ticks);
+            return;
+        }
+        // v1.0 second gap round R5: a decorated pot's sherd sides over the
+        // chunk mesh's pot (`DecoratedPotRenderer`'s side sprites).
+        if let Some((facing, ..)) = crate::world::utilities::decorated_pot_of(m.block)
+            && let Some(voxelcraft::inventory::components::Payload::Pot(d)) = m.patterns.map(|p| p.get())
+        {
+            quad_vertices(out, m, &crate::world::utilities::pots::sherd_quads(facing, d), min);
             return;
         }
         if let (Some(lid), Some(s)) = (m.lid, crate::world::shulker_box::decode(m.block)) {
