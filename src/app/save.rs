@@ -71,6 +71,10 @@ impl Game {
         props.insert("time_since_rest".into(), self.session.vitals.time_since_rest.to_string());
         props.insert("ticks_frozen".to_string(), self.session.vitals.ticks_frozen.to_string());
         props.insert("warden_spawn_tracker".into(), self.session.vitals.warden.save().to_string());
+        // v1.0 round 2 R1: a fall or a mace smash's impulse in progress.
+        if let Some(fall) = self.session.vitals.fall_state() {
+            props.insert("fall_state".into(), fall.to_string());
+        }
         let h = self.session.vitals.hunger;
         props.insert("hunger".to_string(), format!("{:.2},{:.2},{:.3}", h.food, h.saturation, h.exhaustion));
         if let Some(cause) = &self.session.vitals.death {

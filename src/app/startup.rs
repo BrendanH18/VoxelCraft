@@ -161,6 +161,10 @@ impl Game {
         if let Some(v) = prop("warden_spawn_tracker").and_then(|t| serde_json::from_str(t).ok()) {
             vitals.warden = crate::world::sculk::WardenSpawnTracker::load(&v);
         }
+        // v1.0 round 2 R1: a fall or a mace smash's impulse in progress.
+        if let Some(v) = prop("fall_state").and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok()) {
+            vitals.restore_fall_state(&v);
+        }
         if let Some(text) = prop("effects") {
             vitals.effects = crate::simulation::effects::Effects::deserialize(text);
             if let Some(h) = prop("health").and_then(|s| s.parse().ok()) {
