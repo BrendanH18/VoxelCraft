@@ -47,6 +47,9 @@ fn spawn(e: &mut Entities, kind: MobKind, x: f64, z: f64) -> usize {
     e.mobs[i].attrs.knockback_bonus = 0.0;
     e.mobs[i].on_ground = true;
     e.mobs[i].vel = DVec3::ZERO;
+    // The game gives each mob its uid on the next update; these tests name
+    // attackers before one runs.
+    e.mobs[i].uid = 100 + i as u32;
     i
 }
 
