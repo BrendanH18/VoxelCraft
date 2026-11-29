@@ -1420,13 +1420,11 @@ impl super::Entities {
                 }
                 let cart = &self.minecarts[i];
                 if !cart.kind.is_minecart() {
-                    // Boats keep the earlier contact push.
-                    if near_cart(m.pos, m.shape().half_width, at) {
-                        let delta = (at - m.pos).with_y(0.0);
-                        let dist = delta.length();
-                        if dist >= 0.01 {
-                            self.minecarts[i].vel += delta / dist * (1.0 / dist).min(1.0) * 0.05;
-                        }
+                    // R10 (MOB-02a): the mob's `pushEntities` meets the boat
+                    // (`AbstractBoat.push`, below).
+                    let ((min, max), (cmin, cmax)) = (m.aabb(), cart.aabb());
+                    if boxes_meet(min, max, cmin, cmax) {
+                        self.boat_push_mob(i, j);
                     }
                     continue;
                 }
@@ -1440,6 +1438,23 @@ impl super::Entities {
                 }
             }
         }
+    }
+
+    /// R10 (MOB-02a): `AbstractBoat.push(mob)`: a mob whose feet are no
+    /// higher than the boat's bottom gets `Entity.push` with it, 0.05 blocks a
+    /// tick along the larger axis' square root: the mob moves away (callers
+    /// pass only pushable mobs, [`mob_pushable`]) and so does the boat,
+    /// unless it carries someone (`isVehicle`).
+    fn boat_push_mob(&mut self, i: usize, j: usize) {
+        let (cart, m) = (&self.minecarts[i], &self.mobs[j]);
+        if m.pos.y > cart.pos.y || m.riding == Some(cart.id) {
+            return;
+        }
+        let Some(v) = super::mob_index::java_push(m.pos, cart.pos) else { return };
+        if !self.carrying(i) {
+            self.minecarts[i].vel -= v / 20.0;
+        }
+        self.mobs[j].vel += v;
     }
 
     /// `OldMinecartBehavior.pushAndPickupEntities` for minecart `i` after
@@ -1617,6 +1632,28 @@ impl super::Entities {
                 mob.persistent = true;
                 mob.pos = seat;
                 mob.vel = DVec3::ZERO;
+            }
+        }
+        // R10 (MOB-02a): every boat pushes the mobs its box grown 0.2
+        // across (and 0.01 less tall) meets and doesn't take aboard
+        // (`AbstractBoat.tick`, then `push`).
+        for c in 0..self.minecarts.len() {
+            let cart = &self.minecarts[c];
+            if cart.kind.boat().is_none() || !world.is_entity_ticking(cart.pos.floor().as_ivec3()) {
+                continue;
+            }
+            let (cmin, cmax) = cart.aabb();
+            let grow = DVec3::new(0.2, -0.01, 0.2);
+            let (cmin, cmax) = (cmin - grow, cmax + grow);
+            let mut near = Vec::new();
+            self.mob_index.visit(cart.pos, MOB_REACH, |j| near.push(j));
+            near.sort_unstable();
+            for j in near {
+                let m = &self.mobs[j];
+                let (min, max) = m.aabb();
+                if m.alive() && m.riding.is_none() && mob_pushable(m) && boxes_meet(min, max, cmin, cmax) {
+                    self.boat_push_mob(c, j);
+                }
             }
         }
         let n = self.minecarts.len();
