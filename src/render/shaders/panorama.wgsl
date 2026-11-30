@@ -2,12 +2,12 @@
 // view direction picks one of the six faces (`voxelcraft::title::panorama`,
 // north, east, south, west, up, down) and samples it at a fixed mip level,
 // so face seams never pick up the derivative jump of a cube's edges.
-// Screens over the panorama blur it: a disc of samples around the pixel,
-// each from a softer mip level, standing in for Java's screen blur.
+// v1.0 R17: screens over the panorama blur it with the world's blur passes
+// (`blur.wgsl`, Java's `blur` post effect), so this draws it sharp.
 
 struct Panorama {
     inv_view_proj: mat4x4<f32>,
-    // x: mip level, y: opacity, zw: the blur disc's radius in NDC (0: sharp)
+    // x: mip level, y: opacity, zw: unused
     params: vec4<f32>,
 };
 
@@ -69,24 +69,7 @@ fn sample_at(ndc: vec2<f32>) -> vec3<f32> {
     return textureSampleLevel(faces, faces_sampler, hit.xy, u32(hit.z), p.params.x).rgb;
 }
 
-// The centre, then two rings of six (the outer turned by 30 degrees).
-const TAPS = array<vec2<f32>, 13>(
-    vec2<f32>(0.0, 0.0),
-    vec2<f32>(0.45, 0.0), vec2<f32>(0.225, 0.39), vec2<f32>(-0.225, 0.39),
-    vec2<f32>(-0.45, 0.0), vec2<f32>(-0.225, -0.39), vec2<f32>(0.225, -0.39),
-    vec2<f32>(0.779, 0.45), vec2<f32>(0.0, 0.9), vec2<f32>(-0.779, 0.45),
-    vec2<f32>(-0.779, -0.45), vec2<f32>(0.0, -0.9), vec2<f32>(0.779, -0.45),
-);
-
 @fragment
 fn fs_panorama(in: Out) -> @location(0) vec4<f32> {
-    if p.params.z <= 0.0 {
-        return vec4<f32>(sample_at(in.ndc), p.params.y);
-    }
-    var taps = TAPS;
-    var sum = vec3<f32>(0.0);
-    for (var i = 0u; i < 13u; i++) {
-        sum += sample_at(in.ndc + taps[i] * p.params.zw);
-    }
-    return vec4<f32>(sum / 13.0, p.params.y);
+    return vec4<f32>(sample_at(in.ndc), p.params.y);
 }

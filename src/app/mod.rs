@@ -330,6 +330,9 @@ struct Game {
     /// v0.18 Track 2: the death screen and its quit confirmation, apart
     /// from `menu` because they don't pause the game.
     death: gui::Stack<Game>,
+    /// v1.0 R17: game ticks this client has run (Java's client ticks),
+    /// which the death screens' 20-tick delays count.
+    client_ticks: u64,
     /// When a LAN guest last asked the host to respawn it (the death
     /// screen stays closed meanwhile).
     death_respawn_sent: Option<Instant>,
@@ -682,7 +685,12 @@ impl ApplicationHandler for App {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         if let Some(title) = self.title.as_mut() {
             if matches!(event, WindowEvent::CloseRequested) {
-                event_loop.exit();
+                // v1.0 R17: as Quit Game, an unwritable `options.txt` asks first.
+                match title.save_settings() {
+                    Ok(()) => event_loop.exit(),
+                    Err(reason) => title.confirm_quit_unsaved(reason),
+                }
+                return;
             }
             match title.event(event) {
                 Some(title::Action::Play(dir, new)) => {
@@ -713,6 +721,14 @@ impl ApplicationHandler for App {
         }
         match event {
             WindowEvent::CloseRequested => {
+                // v1.0 R17: an `options.txt` that can't be written asks
+                // before the game closes (Quit Anyway or Cancel).
+                if game.benchmark.is_none()
+                    && let Err(reason) = game.save_settings()
+                {
+                    game.confirm_quit_unsaved(reason);
+                    return;
+                }
                 self.save_on_exit = game.benchmark.is_none();
                 event_loop.exit();
             }
@@ -757,8 +773,11 @@ impl ApplicationHandler for App {
                             return;
                         }
                         if game.menu.is_open() {
-                            if game.menu_key(&event) == Some(menu::MenuAction::Quit) {
-                                self.quit_to_title();
+                            match game.menu_key(&event) {
+                                Some(menu::MenuAction::Quit) => self.quit_to_title(),
+                                // Closed on the next frame, like the gamepad's.
+                                quit @ Some(menu::MenuAction::QuitGame) => game.menu_action = quit,
+                                None => {}
                             }
                             return;
                         }
@@ -799,8 +818,10 @@ impl ApplicationHandler for App {
                     return;
                 }
                 if game.menu.is_open() {
-                    if game.menu_click(button, pressed) == Some(menu::MenuAction::Quit) {
-                        self.quit_to_title();
+                    match game.menu_click(button, pressed) {
+                        Some(menu::MenuAction::Quit) => self.quit_to_title(),
+                        quit @ Some(menu::MenuAction::QuitGame) => game.menu_action = quit,
+                        None => {}
                     }
                     return;
                 }
@@ -863,9 +884,17 @@ impl ApplicationHandler for App {
             }
             WindowEvent::RedrawRequested => {
                 game.frame();
-                if game.menu_action.take() == Some(menu::MenuAction::Quit) {
-                    self.quit_to_title();
-                    return;
+                match game.menu_action.take() {
+                    Some(menu::MenuAction::Quit) => {
+                        self.quit_to_title();
+                        return;
+                    }
+                    Some(menu::MenuAction::QuitGame) => {
+                        self.save_on_exit = true;
+                        event_loop.exit();
+                        return;
+                    }
+                    None => {}
                 }
                 if let Some(reason) = game.lan.lost.take() {
                     self.quit_to_title();
@@ -1152,7 +1181,7 @@ impl Game {
                 } else {
                     "[Debug]: Advanced tooltips: hidden"
                 });
-                let _ = self.save_settings();
+                self.save_settings_or_show();
             }
             A::AdvancedTooltips => {}
             A::TogglePerspective => self.camera.cycle(),
@@ -1168,8 +1197,7 @@ impl Game {
                     _ => fullscreen::Mode::Off,
                 };
                 self.settings.fullscreen.apply(w);
-                // Logged; leaving Options or the world shows a failure on screen.
-                let _ = self.save_settings();
+                self.save_settings_or_show();
             }
             A::RenderDistanceDown | A::RenderDistanceUp => {
                 let step = if action == A::RenderDistanceDown { -1 } else { 1 };
@@ -2512,6 +2540,7 @@ impl Game {
             }
         }
         for _ in 0..ticks {
+            self.client_ticks += 1;
             if self.lan.client.is_some() {
                 self.tick_lan_client();
             } else {

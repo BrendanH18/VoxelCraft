@@ -1091,6 +1091,9 @@ impl Generator {
         self.mineshafts.paint(self, &mut blocks, base);
         self.villages.paint(self, &mut blocks, base);
         self.temples.paint(self, &mut blocks, base);
+        if self.generation >= Generation::V7 && base.y < SEA_LEVEL {
+            self.replant_after_monuments(&mut blocks, base, &columns);
+        }
         if self.generation >= Generation::V3 {
             self.trail_ruins.paint(self, &mut blocks, base);
             self.ancient_cities.paint(self, &mut blocks, base);
@@ -1360,6 +1363,37 @@ impl Generator {
         }
     }
 
+    /// R8 (GEN-05e): Java grows its sea vegetation after the surface
+    /// structures, so a monument's flooded box gets its seagrass and kelp on
+    /// the floor the monument leaves (its roofs and the cut sea bed), not on
+    /// the sea bed it cleared. Generation 7 plants the monument's columns
+    /// again by the same column rules at that floor, filling only water the
+    /// monument left; nothing else in the chunk changes.
+    fn replant_after_monuments(&self, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3, columns: &ChunkColumns) {
+        let floors = self.temples.monument_floors(self, base);
+        if floors.is_empty() {
+            return;
+        }
+        let mut moved = ChunkColumns { cols: columns.cols, max_h: columns.max_h, min_h: columns.min_h, relief: None };
+        for &(x, z, floor) in &floors {
+            moved.cols[z + M][x + M].height = floor;
+        }
+        let mut scratch = *blocks;
+        self.column_features(&mut scratch, base, &moved);
+        for (x, z, floor) in floors {
+            for ly in 0..CHUNK_SIZE {
+                let i = index(x, ly, z);
+                let wy = base.y + ly as i32;
+                if wy > floor
+                    && blocks[i] == Block::WATER
+                    && !matches!(scratch[i], Block::WATER | Block::ICE | super::gadgets::PACKED_ICE | ob::BLUE_ICE)
+                {
+                    blocks[i] = scratch[i];
+                }
+            }
+        }
+    }
+
     /// Features decided column by column, so they agree across chunk
     /// seams: ocean vegetation and coral, icebergs, ice spikes, lily pads.
     fn column_features(&self, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3, columns: &ChunkColumns) {
@@ -1576,6 +1610,11 @@ impl Generator {
                     continue;
                 }
                 if !self.terrain_vegetation(tx, tz) {
+                    continue;
+                }
+                // R8: Java grows trees after its surface structures, so no
+                // trunk stands inside a generation 7 temple, hut or igloo.
+                if self.generation >= Generation::V7 && self.temples.covers_column(self, tx, tz) {
                     continue;
                 }
                 let col = self.terrain_column(tx, tz);

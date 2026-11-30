@@ -352,6 +352,72 @@ impl jigsaw::Palette for V4Palette {
     }
 }
 
+/// R8 (GEN-05b): generation 7's palette: generation 4's, with each Java
+/// template's door wood (one per style in the 26.3 jar: oak in plains,
+/// jungle in the desert, acacia in the savanna, spruce in the taiga and
+/// snowy villages) and bed colours (`village/java_beds.txt`). Where a Java
+/// template mixes two colours, each bed takes one of them by its foot's
+/// position, as the original templates place their beds where Java's
+/// don't stand.
+struct V7Palette(Style);
+
+/// Each Java village template's bed colours.
+fn java_beds() -> &'static FxHashMap<&'static str, Vec<crate::color::DyeColor>> {
+    static BEDS: std::sync::OnceLock<FxHashMap<&'static str, Vec<crate::color::DyeColor>>> = std::sync::OnceLock::new();
+    BEDS.get_or_init(|| {
+        include_str!("village/java_beds.txt")
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.is_empty())
+            .map(|l| {
+                let mut words = l.split(' ');
+                let name = words.next().unwrap();
+                let colours = words
+                    .map(|w| {
+                        let w = w.replace('_', " ");
+                        *crate::color::DyeColor::ALL
+                            .iter()
+                            .find(|c| c.adjective() == w)
+                            .unwrap_or_else(|| panic!("bed colour {w}"))
+                    })
+                    .collect();
+                (name, colours)
+            })
+            .collect()
+    })
+}
+
+impl jigsaw::Palette for V7Palette {
+    fn clear_above(&self) -> i32 {
+        V4Palette(self.0).clear_above()
+    }
+    fn role(&self, role: &str) -> Option<Block> {
+        V4Palette(self.0).role(role)
+    }
+    fn process_at(&self, block: Block, at: IVec3, piece: &Placed, existing: Block) -> Option<Block> {
+        V4Palette(self.0).process_at(block, at, piece, existing)
+    }
+    fn door(&self, facing: Facing, upper: bool) -> Block {
+        let wood = match self.0 {
+            Style::Plains => return Block::door(facing, false, upper),
+            Style::Desert => 3,
+            Style::Savanna => 4,
+            Style::Taiga | Style::Snowy => 1,
+        };
+        super::forms::wood_id(wood, if upper { 22 } else { 14 + facing as u16 })
+    }
+    fn bed(&self, piece: &Placed, foot: IVec3, head: bool) -> Block {
+        let name = catalogue::library().templates[piece.template as usize].name.as_str();
+        let colour = match java_beds().get(name).map(Vec::as_slice) {
+            Some([one]) => *one,
+            Some(several @ [_, _, ..]) => {
+                several[(super::noise::hash3(foot.x, foot.y, foot.z, 0xBED) % several.len() as u64) as usize]
+            }
+            _ => crate::color::DyeColor::Red,
+        };
+        Block::colored_bed(colour, head)
+    }
+}
+
 /// A resident of Java's village spawn pieces (`villagers`, `animals`,
 /// `cats`, `iron_golem`, `camel` pools), as the template names it:
 /// `id[:profession:type][:baby][:variant][:persistent]`.
@@ -373,7 +439,15 @@ pub enum Resident {
     /// A horse of Java's `Variant`: coat in the low byte, markings above.
     Horse(u16),
     Camel,
+    /// An `armor_stand` marker as generations 4 to 6 list it (never spawned).
     ArmorStand,
+    /// R8 (GEN-05b): a generation 7 armor stand: its index among its
+    /// template's `armor_stand` markers and the piece's turn (Java's taiga
+    /// armorer house holds two, an iron helmet's and an iron chestplate's).
+    PosedArmorStand {
+        stand: u8,
+        rotation: u8,
+    },
 }
 
 impl Resident {
@@ -421,7 +495,7 @@ impl Village {
                 .reduce(|a, b| a.union(&b))
                 .unwrap_or(Bounds { min: center, max: center });
             let mut v = Village { center, style, v4: true, v4_cache: Vec::new(), pieces: Vec::new(), placed, bounds };
-            v.v4_cache = v.v4_features().collect();
+            v.v4_cache = v.v4_features(g.generation >= Generation::V7).collect();
             return v;
         }
         if g.generation >= Generation::V3 {
@@ -479,18 +553,30 @@ impl Village {
     /// Generation 4's block entities and residents: loot containers with
     /// their Java tables, job sites (for their block entities), bed heads
     /// and the residents of Java's spawn pieces.
-    fn v4_features(&self) -> impl Iterator<Item = (IVec3, Feature)> + '_ {
+    fn v4_features(&self, posed: bool) -> impl Iterator<Item = (IVec3, Feature)> + '_ {
         let lib = catalogue::library();
         let surface = |_: i32, _: i32| 0;
-        let markers = jigsaw::markers(lib, &self.placed, &surface).into_iter().filter_map(|m| match m {
+        let markers = jigsaw::markers(lib, &self.placed, &surface).into_iter().filter_map(move |m| match m {
             jigsaw::Marker::Loot(at, table, seed) => {
                 // The library's own copy of the name lives for the program.
                 let table: &'static str = lib.loot.iter().find(|l| l.as_str() == table)?.as_str();
                 Some((at, Feature::StructureLoot(seed, table.strip_prefix("chests/").unwrap_or(table))))
             }
-            jigsaw::Marker::Mob(at, name) => Resident::parse(name).map(|r| (at, Feature::VillageResident(r))),
-            jigsaw::Marker::Spawner(..) => None,
+            jigsaw::Marker::Mob(at, name) if !posed || name != "armor_stand" => {
+                Resident::parse(name).map(|r| (at, Feature::VillageResident(r)))
+            }
+            jigsaw::Marker::Mob(..) | jigsaw::Marker::Spawner(..) => None,
         });
+        // Generation 7's armor stands carry their index in the piece and
+        // its turn.
+        let stands = self.placed.iter().filter(move |_| posed).flat_map(move |p| {
+            let t = &lib.templates[p.template as usize];
+            t.mobs.iter().filter(|(_, name)| name == "armor_stand").enumerate().map(move |(i, (c, _))| {
+                let stand = Resident::PosedArmorStand { stand: i as u8, rotation: p.rotation };
+                (p.world(*c), Feature::VillageResident(stand))
+            })
+        });
+        let markers = markers.chain(stands);
         let blocks = self.placed.iter().flat_map(move |p| {
             lib.templates[p.template as usize].cells.iter().filter_map(move |c| match c.spec.base {
                 jigsaw::Base::Block(b) if JOBS.contains(&b.base()) || b.base() == Block::BELL => {
@@ -532,9 +618,9 @@ impl Village {
             let surface = |x: i32, z: i32| g.terrain_column(x, z).height.max(SEA_LEVEL - 1);
             let solid = |x: i32, z: i32| g.terrain_column(x, z).height;
             let ground = jigsaw::Ground { surface: &surface, solid: &solid };
-            let palette = V4Palette(self.style);
+            let (v4, v7) = (V4Palette(self.style), V7Palette(self.style));
             let palette: &dyn jigsaw::Palette =
-                if g.generation >= Generation::V7 { &jigsaw::NoFoundation(&palette) } else { &palette };
+                if g.generation >= Generation::V7 { &jigsaw::NoFoundation(&v7) } else { &v4 };
             jigsaw::paint(catalogue::library(), &self.placed, palette, &ground, blocks, base);
             return;
         }
