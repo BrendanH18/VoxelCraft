@@ -313,6 +313,8 @@ impl PlayerSession {
         let push = tr::rotation_vector(y_rot, x_rot).normalize_or_zero() * f64::from(strength);
         self.player.vel += push * TICK_RATE;
         self.weapons.spin = Some(Spin { ticks: tr::SPIN_TICKS, stack });
+        // v1.0 round 2 R1: `isAutoSpinAttack` gives the `SPIN_ATTACK` pose.
+        self.player.spin_attack = true;
         self.weapons.last_pos = Some(self.player.pos);
         if self.player.on_ground {
             let lifted = self.player.pos + DVec3::Y * tr::RIPTIDE_LIFT;
@@ -343,6 +345,13 @@ impl PlayerSession {
     /// first mob its swept box touches with 8 damage and bounces back, or
     /// stops on a wall.
     pub fn tick_weapons(&mut self, entities: &mut Entities) -> Option<Shot> {
+        let shot = self.tick_spin(entities);
+        // v1.0 round 2 R1: the pose follows `isAutoSpinAttack`.
+        self.player.spin_attack = self.weapons.spin.is_some();
+        shot
+    }
+
+    fn tick_spin(&mut self, entities: &mut Entities) -> Option<Shot> {
         self.weapons.clock = self.weapons.clock.wrapping_add(1);
         let from = self.weapons.last_pos.replace(self.player.pos);
         let mut spin = self.weapons.spin?;
@@ -539,6 +548,51 @@ mod tests {
         // 0.01 + 1.2 blocks a tick upward.
         assert!(s.player.vel.y > 20.0, "{}", s.player.vel.y);
         assert_eq!(s.vitals.impulse_impact_y(), Some(y));
+    }
+
+    /// v1.0 round 2 R1: a mace hit on another player (LAN PvP) has the
+    /// smash's aftermath too: the bounce, the impulse and the knockback of
+    /// the mobs around the struck player, whom the area knockback skips.
+    #[test]
+    fn a_smash_on_a_player_bounces_and_pushes_the_mobs_around_them() {
+        use crate::session::combat::MaceTarget;
+        let w = world();
+        let mut e = Entities::new(5);
+        let mut s = session(Stack::new(weapons::MACE, 1));
+        let target = s.player.pos + DVec3::new(2.0, 0.0, 0.0);
+        e.spawn(MobKind::Zombie, target + DVec3::new(0.0, 0.0, 2.5));
+        let y = s.player.pos.y;
+        let smash = s
+            .mace_aftermath(MaceTarget::Player(PlayerId(7)), target, true, 6.0, Default::default(), &w, &mut e)
+            .expect("a 6-block fall smashes");
+        assert_eq!(smash.knockback, Some((target, true)), "heavy past 5 blocks");
+        assert_eq!(smash.target_player, Some(PlayerId(7)));
+        assert!((s.player.vel.y - 0.2).abs() < 1e-3, "bounced");
+        assert_eq!(s.vitals.impulse_impact_y(), Some(y));
+        assert!(e.mobs[0].vel.y > 10.0, "the zombie beside the player is thrown up");
+        assert!(
+            s.mace_aftermath(MaceTarget::Player(PlayerId(7)), target, true, 1.0, Default::default(), &w, &mut e)
+                .is_none(),
+            "no smash below 1.5 blocks"
+        );
+    }
+
+    /// v1.0 round 2 R1: a jab reports its reach and stab, so the game can
+    /// stab the players along it (LAN PvP) as it stabbed the mobs.
+    #[test]
+    fn a_jab_reports_its_reach_for_other_players() {
+        let w = world();
+        let mut e = Entities::new(5);
+        let mut s = session(Stack::new(weapons::spear(Tier::Iron), 1));
+        charge(&mut s, 25);
+        let eye = s.player.eye();
+        let out = s.attack(0, &w, &mut e, false).unwrap();
+        let Outcome::Jab { reach: Some(reach), .. } = out else { panic!("{out:?}") };
+        let range = weapons::spear::player_range(false);
+        assert!((reach.from - (eye + DVec3::X * range.min)).length() < 1e-6, "{reach:?}");
+        assert!((reach.span.length() - (range.max - range.min)).abs() < 1e-6);
+        assert_eq!(reach.damage, 3.0, "the iron spear's charged attack, as on a zombie");
+        assert!((reach.extra - 0.4).abs() < 1e-6);
     }
 
     #[test]

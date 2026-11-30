@@ -116,6 +116,10 @@ pub mod wither;
 pub mod wolf_armor;
 pub mod zombie;
 mod zombie_villager;
+// v1.0 round 2 R1: the entities players collide with.
+mod solid;
+// v1.0 round 2 R1: the motion and fall of items, orbs and armor stands.
+pub(crate) mod saved_motion;
 
 use std::f32::consts::TAU;
 
@@ -249,6 +253,9 @@ pub enum MobSound {
     /// v1.0 second gap round R3: what a sweep did to an armor stand (a
     /// wobble or a break), heard as a punch on one is.
     Decor(decor::Effect),
+    /// R4: a cushion of this `DyeColor` index broke (`Cushion.dropItem`:
+    /// `CUSHION_BREAK` and its wool's breaking particles).
+    CushionBroken(u8),
 }
 
 /// Something an entity did that the game needs to react to.
@@ -671,6 +678,13 @@ pub enum EntityEvent {
     /// v1.0 gap Track 2b: a mob's lowered spear struck another mob
     /// (`LivingEntity.stabAttack`; handled internally with the mob hits).
     MobStab(weapon_hits::MobStab),
+    /// v1.0 second gap round R12: `Entity.push(x, y, z)` on `player`:
+    /// `motion` (blocks per tick) added to theirs, which knockback
+    /// resistance doesn't reduce (the dragon's wings).
+    PlayerPushed {
+        player: PlayerId,
+        motion: DVec3,
+    },
     /// v1.0 gap Track 2b: a push on `player` without damage, as
     /// `causeExtraKnockback` gives (a spear contact that knocks back);
     /// applied whether or not a hit landed just before it.
@@ -1377,7 +1391,7 @@ pub struct Entities {
     pub wither_skulls: Vec<wither::Skull>,
     /// v0.16 Track C: charged creeper blasts about to go off (never saved).
     pub(crate) charged_blasts: Vec<DVec3>,
-    /// v0.16 Track A: shulker bullets (not saved; see `shulker`).
+    /// v0.16 Track A: shulker bullets (saved since v1.0 second gap round R12).
     pub shulker_bullets: Vec<shulker::Bullet>,
     /// v1.0 Track 9: the vehicle stores each player has open, one entry per
     /// viewer ([`Entities::set_vehicle_viewers`]). Not saved.
@@ -2481,6 +2495,8 @@ impl Entities {
         props.insert("raids".to_string(), self.raids.save());
         // v0.16 Track H.
         props.insert("wither_skulls".to_string(), self.wither_skulls_json());
+        // v1.0 second gap round R12.
+        self.save_shulker_bullets(props);
         // v0.16 Track G: End crystals, saved even when there are none, so
         // a load knows the pillars' crystals are among them.
         props.insert("end_crystals".to_string(), self.crystals.serialize());
@@ -2490,6 +2506,8 @@ impl Entities {
         }
         // v1.0 gap Track 8e: projectiles with their fire, and primed TNT.
         self.save_projectiles(props);
+        // v1.0 round 2 R1.
+        self.save_motion(props);
     }
 
     /// Restores [`Entities::save_props`]. Every entity starts in the level;
@@ -2502,17 +2520,10 @@ impl Entities {
         if let Some(v) = props.get("ominous_item_spawners").and_then(|t| serde_json::from_str(t).ok()) {
             self.load_item_spawners(&v);
         }
-        if let Some(items) = props.get("items") {
-            self.load_items(items);
-        }
-        if let Some(orbs) = props.get("orbs") {
-            self.load_orbs(orbs);
-        }
+        // v1.0 round 2 R1: `items`, `orbs` and `decor` with their motion.
+        self.load_with_motion(props);
         if let Some(carts) = props.get("minecarts") {
             self.load_minecarts(carts);
-        }
-        if let Some(decor) = props.get("decor") {
-            self.load_decor(decor);
         }
         if let Some(v) = props.get("villagers") {
             self.load_villagers(v);
@@ -2526,6 +2537,8 @@ impl Entities {
         if let Some(r) = props.get("raids") {
             self.raids.load(r);
         }
+        // v1.0 second gap round R12.
+        self.load_shulker_bullets(props);
         if let Some(w) = props.get("wither_skulls") {
             self.load_wither_skulls_json(w);
         }
@@ -5879,12 +5892,13 @@ mod tests {
         assert_eq!(e.orbs[0].health, 1);
         // Their health saves.
         let saved = e.items[0].serialize();
-        assert!(saved.ends_with(",1"), "{saved}");
+        assert_eq!(saved.split(',').nth(5), Some("1"), "{saved}");
         assert_eq!(ItemEntity::deserialize(&saved, &mut rng).map(|i| i.health), Some(1));
         let saved = e.orbs[0].serialize();
         assert_eq!(orb::XpOrb::deserialize(&saved, &mut rng).map(|o| o.health), Some(1));
         let fresh = ItemEntity::new(stack, DVec3::ZERO, DVec3::ZERO, 0.0, &mut rng);
-        assert_eq!(fresh.serialize().split(',').count(), 5, "an unhurt item saves as before");
+        // v1.0 R9: every item saves its health and Java's `Rotation` yaw.
+        assert_eq!(fresh.serialize().split(',').count(), 7, "{}", fresh.serialize());
         // A blast that breaks no blocks (a mob's without mob griefing)
         // spares items but not orbs.
         let mut e = Entities::new(9);

@@ -200,3 +200,53 @@ fn an_open_shulker_hit_by_a_bullet_duplicates() {
     // Alone, a shulker that teleports always leaves a new one (failure 0).
     assert!(spawned > 0);
 }
+
+/// v1.0 second gap round R12: a bullet in flight is saved with its owner,
+/// target, heading and steps, reloads unchanged and flies on to its target
+/// (it used to vanish on a save). The bullet's hit pushes along its motion
+/// (`mobProjectile`'s default knockback).
+#[test]
+fn bullets_in_flight_save_and_fly_on_after_a_reload() {
+    let world = Grid::flat(10);
+    let mut e = Entities::new(7);
+    shulker(&mut e, 0.5, 0.5);
+    let player = Target::new(PlayerId::HOST, DVec3::new(6.5, 10.0, 0.5), true);
+    let c = ctx(vec![player]);
+    for _ in 0..600 {
+        e.update(0.05, &world, &c);
+        if !e.shulker_bullets.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(e.shulker_bullets.len(), 1, "it fired");
+    run(&mut e, &world, &c, 3);
+    let mut none = std::collections::BTreeMap::new();
+    Entities::new(1).save_props(&mut none);
+    assert!(!none.contains_key("shulker_bullets"), "no bullets, no key");
+    let mut props = std::collections::BTreeMap::new();
+    e.save_props(&mut props);
+    let mut loaded = Entities::new(8);
+    loaded.load_props(&props);
+    assert_eq!(loaded.shulker_bullets.len(), 1);
+    let (a, b) = (&e.shulker_bullets[0], &loaded.shulker_bullets[0]);
+    assert_eq!(a.save(), b.save());
+    assert!(b.target == Some(PlayerId::HOST) && b.owner == a.owner && b.dir.is_some());
+    // The reload flies on and strikes, pushed along its motion.
+    loaded.mobs.clear();
+    let mut events = Vec::new();
+    for _ in 0..400 {
+        events.extend(loaded.update(0.05, &world, &c));
+        if loaded.shulker_bullets.is_empty() {
+            break;
+        }
+    }
+    let hit = events.iter().find_map(|ev| match ev {
+        EntityEvent::PlayerHit { damage, java, .. } if *damage == BULLET_DAMAGE => Some(*java),
+        _ => None,
+    });
+    let hit = hit.expect("the reloaded bullet hit").expect("Java's knockback");
+    assert!(hit.pushes[0].is_some_and(|p| p.strength == crate::knockback::DEFAULT_STRENGTH));
+    let mut again = std::collections::BTreeMap::new();
+    loaded.save_props(&mut again);
+    assert!(!again.contains_key("shulker_bullets"));
+}

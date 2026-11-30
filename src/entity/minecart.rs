@@ -610,6 +610,16 @@ impl Minecart {
         let mut velocity = self.vel * 20.0;
         let speed = self.vel.x.hypot(self.vel.z);
         let context = Some(self.collision_context());
+        // v1.0 round 2 R1: cobwebs and powder snow (`makeStuckInBlock`).
+        let (min, max) = self.aabb();
+        let delta = match physics::stuck_multiplier(world, min, max, None) {
+            Some(stuck) => {
+                self.vel = DVec3::ZERO;
+                velocity = DVec3::ZERO;
+                delta * stuck
+            }
+            None => delta,
+        };
         let hit = physics::move_box_context(world, &mut self.pos, &mut velocity, delta, SHAPE, context);
         if self.kind == CartKind::Tnt && hit.horizontal && speed >= 0.1 {
             self.blast_now(speed);
@@ -759,7 +769,15 @@ impl Minecart {
         let from_y = self.pos.y;
         let speed = self.vel.x.hypot(self.vel.z);
         let context = Some(self.collision_context());
-        let hit = physics::move_box_context(world, &mut self.pos, &mut vel, self.vel, SHAPE, context);
+        // v1.0 round 2 R1: cobwebs and powder snow (`makeStuckInBlock`).
+        let mut delta = self.vel;
+        let (min, max) = self.aabb();
+        if let Some(stuck) = physics::stuck_multiplier(world, min, max, None) {
+            delta *= stuck;
+            self.vel = DVec3::ZERO;
+            vel = DVec3::ZERO;
+        }
+        let hit = physics::move_box_context(world, &mut self.pos, &mut vel, delta, SHAPE, context);
         self.fall_distance += (from_y - self.pos.y).max(0.0);
         if self.kind == CartKind::Tnt && (hit.horizontal && speed >= 0.1 || hit.on_ground && self.fall_distance >= 3.0)
         {
@@ -1255,6 +1273,12 @@ impl super::Entities {
 
     fn drop_cart(&mut self, index: usize, item: Item, pos: DVec3, drop_item: bool) {
         let cart = self.minecarts.swap_remove(index);
+        // R4: `Cushion.dropItem` plays `CUSHION_BREAK` and shows its wool
+        // breaking, whatever broke it and whether it drops.
+        if let Some(colour) = cart.kind.cushion() {
+            let sound = super::MobSound::CushionBroken(colour);
+            self.pending_sounds.push(super::EntityEvent::Sound { sound, pos });
+        }
         // `AbstractBoat.remove`: a destroyed boat drops its lead.
         if cart.leash.is_some() && self.entity_drops {
             self.scatter(Stack::new(Item::LEAD, 1), cart.pos);

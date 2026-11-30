@@ -266,6 +266,12 @@ pub(super) trait Screen<H: Host>: 'static {
     /// Keyboard, controller or mouse focus moved to a widget, as Java's
     /// lists select the focused row and tab bars show the focused tab.
     fn focus(&mut self, _host: &mut H, _id: Self::Id) {}
+    /// R4: Enter in the text field `id` moves the focus to the field this
+    /// returns instead of activating it (the sign editor's next line,
+    /// `AbstractSignEditScreen.keyPressed`).
+    fn enter_focus(&self, _id: Self::Id) -> Option<Self::Id> {
+        None
+    }
     /// A slider was moved to `t` (0..1).
     fn slide(&mut self, _host: &mut H, _id: Self::Id, _t: f32) {}
     fn field(&mut self, _id: Self::Id) -> Option<&mut TextField> {
@@ -381,6 +387,7 @@ pub(super) trait Dyn<H: Host> {
     fn activate_at(&mut self, host: &mut H, size: Size, index: usize) -> Step<H>;
     fn click_at(&mut self, host: &mut H, size: Size, index: usize) -> Step<H>;
     fn focus_at(&mut self, host: &mut H, size: Size, index: usize);
+    fn enter_focus_at(&self, host: &H, size: Size, index: usize) -> Option<usize>;
     fn slide_at(&mut self, host: &mut H, size: Size, index: usize, t: f32);
     fn field_at(&mut self, host: &H, size: Size, index: usize) -> Option<&mut TextField>;
     fn back_dyn(&mut self, host: &mut H) -> Step<H>;
@@ -455,6 +462,12 @@ impl<H: Host, S: Screen<H>> Dyn<H> for S {
         if let Some(w) = self.widgets(host, size).get(index).filter(|w| w.focusable()) {
             self.focus(host, w.id);
         }
+    }
+
+    fn enter_focus_at(&self, host: &H, size: Size, index: usize) -> Option<usize> {
+        let widgets = self.widgets(host, size);
+        let next = self.enter_focus(widgets.get(index)?.id)?;
+        widgets.iter().position(|w| w.id == next && w.focusable())
     }
 
     fn slide_at(&mut self, host: &mut H, size: Size, index: usize, t: f32) {
@@ -773,6 +786,11 @@ impl<H: Host> Stack<H> {
             && let Some(field) = entry.screen.field_at(host, size, i)
         {
             if matches!(key.code, KeyCode::Enter | KeyCode::NumpadEnter) {
+                if let Some(next) = entry.screen.enter_focus_at(host, size, i) {
+                    entry.focus = Some(next);
+                    notify_focus(entry, host, size, focus);
+                    return None;
+                }
                 if key.repeat {
                     return None;
                 }

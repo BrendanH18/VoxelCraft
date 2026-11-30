@@ -169,6 +169,7 @@ impl Sound {
             Sound::Brush(c) => s(c.event()),
             Sound::MobStep(c) => s(c.event()),
             Sound::Combat(c) => s(c.event()),
+            Sound::Building(c) => s(c.event()),
             Sound::Environment(c) => s(c.event()),
         }
     }

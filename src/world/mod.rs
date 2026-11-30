@@ -62,6 +62,7 @@ pub mod eyeblossom;
 pub mod falling;
 pub mod farmland;
 mod fire;
+pub use fire::Dowsed;
 mod fluid;
 mod foraging;
 pub mod forms;
@@ -76,6 +77,8 @@ pub(crate) mod growth;
 pub mod heavy_core;
 mod honey;
 pub mod infested;
+mod java_fire;
+mod java_fire_table;
 pub mod java_pieces;
 pub mod jigsaw;
 pub mod jukebox;
@@ -449,6 +452,9 @@ pub struct World {
     rng: u64,
     /// Java `doTileDrops`; block and block-entity removal still occurs when false.
     tile_drops: bool,
+    /// R4: the blast breaking blocks now has no source entity
+    /// ([`World::detonate_sourceless`]).
+    blast_without_entity: bool,
     /// The world-shaping gamerules, refreshed by the game each tick.
     pub rules: WorldRules,
     /// Items the world let go of (mined blocks, container contents, plants
@@ -485,6 +491,11 @@ pub struct World {
     pub(crate) allay_notes: Vec<IVec3>,
     /// Tripwire hook clicks and attach sounds since the last frame.
     pub trip_sounds: Vec<(IVec3, gadgets::TripSound)>,
+    /// R4: block sounds the world plays itself since the last frame, by
+    /// Java sound event (`level.playSound(null, pos, ...)` at the cell's
+    /// centre): copper bulbs toggling, doors, trapdoors and gates that
+    /// redstone opens or closes, shelves powering.
+    pub event_sounds: Vec<(IVec3, &'static str)>,
     /// v1.0 Track 5: Soul Speed's `particle.soul_escape` (where, pitch),
     /// for the client to play.
     pub soul_sounds: Vec<(DVec3, f32)>,
@@ -910,6 +921,7 @@ impl World {
             random_ticks: 0.0,
             rng,
             tile_drops: true,
+            blast_without_entity: false,
             rules: WorldRules::default(),
             drops: Vec::new(),
             generated_gateways: Vec::new(),
@@ -924,6 +936,7 @@ impl World {
             notes: Vec::new(),
             allay_notes: Vec::new(),
             trip_sounds: Vec::new(),
+            event_sounds: Vec::new(),
             soul_sounds: Vec::new(),
             golem_heads: Vec::new(),
             wither_skulls: Vec::new(),

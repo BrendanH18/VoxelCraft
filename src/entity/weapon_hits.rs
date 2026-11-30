@@ -201,8 +201,14 @@ impl Entities {
     /// Level event 2013's dust is requested at the target's feet.
     pub fn smash_knockback(&mut self, target: usize, attacker: PlayerId, heavy: bool) {
         let Some(centre) = self.mobs.get(target).map(|m| m.pos) else { return };
+        self.smash_knockback_at(centre, Some(target), attacker, heavy);
+    }
+
+    /// v1.0 round 2 R1: [`Self::smash_knockback`] around `centre`, skipping
+    /// mob `target` if the smash struck one (a struck player isn't a mob).
+    pub fn smash_knockback_at(&mut self, centre: DVec3, target: Option<usize>, attacker: PlayerId, heavy: bool) {
         for (i, m) in self.mobs.iter_mut().enumerate() {
-            if i == target || !m.alive() {
+            if Some(i) == target || !m.alive() {
                 continue;
             }
             let owned = m.animal.as_ref().is_some_and(|a| a.owner == Some(attacker));

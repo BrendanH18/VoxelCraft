@@ -21,6 +21,70 @@ fn open_event(open: bool) -> GameEvent {
     if open { GameEvent::BlockOpen } else { GameEvent::BlockClose }
 }
 
+/// R4: the Java sound event a door, trapdoor or fence gate `b` plays when
+/// it opens (`open`) or closes: its `BlockSetType`'s `doorOpen`,
+/// `trapdoorOpen` or its `WoodType`'s `fenceGateOpen` (and the `Close`
+/// events). `None` for other blocks.
+pub fn door_sound_event(b: Block, open: bool) -> Option<&'static str> {
+    let name = b.name();
+    let kind = if name.ends_with("trapdoor") {
+        1
+    } else if name.ends_with("door") {
+        0
+    } else if name.ends_with("fence gate") {
+        2
+    } else {
+        return None;
+    };
+    let set = if name.contains("copper") {
+        "copper"
+    } else if name.contains("iron") {
+        "iron"
+    } else if name.contains("cherry") {
+        "cherry"
+    } else if name.contains("bamboo") {
+        "bamboo"
+    } else if name.contains("crimson") || name.contains("warped") {
+        "nether"
+    } else {
+        "wooden"
+    };
+    Some(match (kind, set, open) {
+        (0, "copper", true) => "block.copper_door.open",
+        (0, "copper", false) => "block.copper_door.close",
+        (0, "iron", true) => "block.iron_door.open",
+        (0, "iron", false) => "block.iron_door.close",
+        (0, "cherry", true) => "block.cherry_wood_door.open",
+        (0, "cherry", false) => "block.cherry_wood_door.close",
+        (0, "bamboo", true) => "block.bamboo_wood_door.open",
+        (0, "bamboo", false) => "block.bamboo_wood_door.close",
+        (0, "nether", true) => "block.nether_wood_door.open",
+        (0, "nether", false) => "block.nether_wood_door.close",
+        (0, _, true) => "block.wooden_door.open",
+        (0, _, false) => "block.wooden_door.close",
+        (1, "copper", true) => "block.copper_trapdoor.open",
+        (1, "copper", false) => "block.copper_trapdoor.close",
+        (1, "iron", true) => "block.iron_trapdoor.open",
+        (1, "iron", false) => "block.iron_trapdoor.close",
+        (1, "cherry", true) => "block.cherry_wood_trapdoor.open",
+        (1, "cherry", false) => "block.cherry_wood_trapdoor.close",
+        (1, "bamboo", true) => "block.bamboo_wood_trapdoor.open",
+        (1, "bamboo", false) => "block.bamboo_wood_trapdoor.close",
+        (1, "nether", true) => "block.nether_wood_trapdoor.open",
+        (1, "nether", false) => "block.nether_wood_trapdoor.close",
+        (1, _, true) => "block.wooden_trapdoor.open",
+        (1, _, false) => "block.wooden_trapdoor.close",
+        (_, "cherry", true) => "block.cherry_wood_fence_gate.open",
+        (_, "cherry", false) => "block.cherry_wood_fence_gate.close",
+        (_, "bamboo", true) => "block.bamboo_wood_fence_gate.open",
+        (_, "bamboo", false) => "block.bamboo_wood_fence_gate.close",
+        (_, "nether", true) => "block.nether_wood_fence_gate.open",
+        (_, "nether", false) => "block.nether_wood_fence_gate.close",
+        (_, _, true) => "block.fence_gate.open",
+        (_, _, false) => "block.fence_gate.close",
+    })
+}
+
 /// The block a scheduled tick is keyed by: the redstone, rail or gadget
 /// family, or the plain base block (bells, composters).
 pub(super) fn family(b: Block) -> Block {
@@ -781,6 +845,7 @@ impl World {
                             }
                             // `DoorBlock` / `FenceGateBlock.neighborChanged`.
                             self.emit_block_event(lower, open_event(powered), EventSource::NONE, None);
+                            self.push_door_sound(lower, powered);
                         }
                     }
                 }
@@ -1117,6 +1182,8 @@ impl World {
                 // `DoorBlock.neighborChanged`: one event for the pair.
                 if changed {
                     self.emit_block_event(lower, open_event(on), EventSource::NONE, None);
+                    // `DoorBlock.playSound` (R4).
+                    self.push_door_sound(lower, on);
                 }
             }
             Some(Component::Trapdoor { facing, open, top, iron }) => {
@@ -1131,9 +1198,18 @@ impl World {
                     self.set_block_flags(p, keep_wood(b, r::trapdoor(facing, on, top, iron)), flags::UPDATE_CLIENTS);
                     // `TrapDoorBlock.playSound` from `neighborChanged`.
                     self.emit_block_event(p, open_event(on), EventSource::NONE, None);
+                    self.push_door_sound(p, on);
                 }
             }
             _ => {}
+        }
+    }
+
+    /// R4: the open or close sound of the door, trapdoor or gate now at
+    /// `p`, for the client ([`World::event_sounds`]).
+    pub(super) fn push_door_sound(&mut self, p: IVec3, open: bool) {
+        if let Some(event) = self.get_block(p).and_then(|b| door_sound_event(b, open)) {
+            self.event_sounds.push((p, event));
         }
     }
 

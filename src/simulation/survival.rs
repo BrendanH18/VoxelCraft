@@ -358,7 +358,7 @@ pub struct Vitals {
     previous_fall_y: Option<f64>,
     /// `LivingEntity.currentImpulseImpactPos` (its height): a mace smash's
     /// or a player's own wind charge's impact, below which a later landing's
-    /// fall damage is measured. Not saved.
+    /// fall damage is measured. v1.0 round 2 R1: saved ([`Vitals::fall_state`]).
     impulse_impact_y: Option<f64>,
     /// `currentImpulseContextResetGraceTime`, in ticks.
     pub impulse_grace: u32,
@@ -1052,6 +1052,35 @@ impl Vitals {
     /// The smash impact height fall damage is currently measured from.
     pub fn impulse_impact_y(&self) -> Option<f64> {
         self.impulse_impact_y
+    }
+
+    /// v1.0 round 2 R1: the fall in progress and the impulse context for a
+    /// save (Java's `fall_distance`, `current_explosion_impact_pos` and
+    /// `current_impulse_context_reset_grace_time`): the fall's peak, the
+    /// accumulated fall and the height it was last measured at, and the
+    /// impact height and its grace. `None` when there is nothing to keep.
+    pub fn fall_state(&self) -> Option<serde_json::Value> {
+        let idle = self.critical_fall_distance == 0.0 && self.impulse_impact_y.is_none() && self.impulse_grace == 0;
+        let level = self.fall_peak.is_none_or(|peak| self.previous_fall_y == Some(peak));
+        (!(idle && level)).then(|| {
+            serde_json::json!({
+                "peak": self.fall_peak,
+                "fall_distance": self.critical_fall_distance,
+                "last_y": self.previous_fall_y,
+                "impact_y": self.impulse_impact_y,
+                "grace": self.impulse_grace,
+            })
+        })
+    }
+
+    /// Restores [`Vitals::fall_state`]; unreadable values keep their defaults.
+    pub fn restore_fall_state(&mut self, v: &serde_json::Value) {
+        let finite = |k: &str| v[k].as_f64().filter(|f| f.is_finite());
+        self.fall_peak = finite("peak");
+        self.critical_fall_distance = finite("fall_distance").unwrap_or(0.0).max(0.0);
+        self.previous_fall_y = finite("last_y");
+        self.impulse_impact_y = finite("impact_y");
+        self.impulse_grace = v["grace"].as_u64().unwrap_or(0).min(u64::from(u32::MAX)) as u32;
     }
 
     /// Forgets the height a fall started from (after a teleport).

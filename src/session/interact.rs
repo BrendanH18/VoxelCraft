@@ -197,9 +197,11 @@ pub enum Used {
     Waxed {
         cell: IVec3,
     },
-    /// An axe removed wax or scraped copper back one oxidation stage.
+    /// An axe removed wax (`wax_off`) or scraped copper back one oxidation
+    /// stage.
     Scraped {
         cell: IVec3,
+        wax_off: bool,
     },
     Tilled {
         cell: IVec3,
@@ -1030,7 +1032,7 @@ impl PlayerSession {
             // `HoneycombItem` / `SignBlock` waxing: the new state.
             Used::Path { cell }
             | Used::Stripped { cell }
-            | Used::Scraped { cell }
+            | Used::Scraped { cell, .. }
             | Used::Tilled { cell }
             | Used::Waxed { cell }
             | Used::SignInked { cell, .. } => (cell, E::BlockChange, source, state(world, cell)),
@@ -1554,9 +1556,14 @@ impl PlayerSession {
             return Some(Used::Stripped { cell: pos });
         }
         // The axe's copper `scrape` transformer (Java's block_transformer/axe.json).
-        if tool == Some(ToolKind::Axe) && world.scrape_copper(pos) {
-            wear(self);
-            return Some(Used::Scraped { cell: pos });
+        if tool == Some(ToolKind::Axe) {
+            // R4: whether the axe takes wax off (`AXE_WAX_OFF`) or scrapes
+            // (`AXE_SCRAPE`).
+            let wax_off = crate::world::copper::waxed(block);
+            if world.scrape_copper(pos) {
+                wear(self);
+                return Some(Used::Scraped { cell: pos, wax_off });
+            }
         }
         if tool == Some(ToolKind::Hoe) {
             if matches!(block, Block::GRASS | Block::DIRT) && open_above && world.set_block(pos, Block::FARMLAND) {

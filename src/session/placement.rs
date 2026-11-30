@@ -395,15 +395,12 @@ impl PlayerSession {
                     } else {
                         None
                     };
-                    // Partial shapes (and signs and banners, which have no
-                    // collision) check their own collision (`isUnobstructed`).
-                    let shaped_half = ss::stairs(block).is_some()
-                        || ss::slab(block).is_some()
-                        || crate::world::wood::owns(block.0)
-                        || crate::world::copper_golem_statue::owns(block.0)
-                        || crate::world::skulls::owns(block.0)
-                        || cb::owns(block.0);
-                    if (block.is_solid() && if shaped_half { obstructed(world, at, block) } else { blocked(at) })
+                    // `BlockItem.canPlace`'s `isUnobstructed`: the placed
+                    // state's own collision shape against players (R4: every
+                    // block, so lightning rods, chains, lanterns and other
+                    // thin blocks place beside a player as in Java; full
+                    // cubes test the whole cell as before).
+                    if (block.is_solid() && obstructed(world, at, block))
                         || partner.is_some_and(|(p, b)| !free(world, p) || (b.is_solid() && blocked(p)))
                     {
                         return Err("placement intersects a player or occupied partner cell");

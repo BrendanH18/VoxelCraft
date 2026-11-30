@@ -110,6 +110,23 @@ impl Entities {
         }
     }
 
+    /// v1.0 second gap round R12: [`Entities::pearl_endermites`] for a pearl
+    /// that landed in this level while its thrower is in another
+    /// (`ThrownEnderpearl.onHit` on a trip across levels): the same 5% roll,
+    /// and the endermite goes into the pearl's level at the thrower's
+    /// coordinates in theirs, facing as they did, when this level spawns
+    /// monsters (`ServerLevel.isSpawningMonsters`: `spawn_mobs` and
+    /// `spawn_monsters`) and the difficulty isn't Peaceful.
+    pub fn pearl_endermite_away(&mut self, at: DVec3, look: DVec3, spawn_mobs: bool) {
+        if self.rng.next_f32() < PEARL_CHANCE
+            && spawn_mobs
+            && self.monster_spawning
+            && self.difficulty != crate::simulation::difficulty::Difficulty::Peaceful
+        {
+            self.mobs.push(Mob::new(MobKind::Endermite, at, yaw_of(look)));
+        }
+    }
+
     /// Per tick, for every loaded endermite: `aiStep` counts its life unless
     /// it is persistent and discards it at [`MAX_LIFE`]; its mob target is
     /// dropped when that mob died or left the follow range. Endermen that

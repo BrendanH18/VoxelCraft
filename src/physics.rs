@@ -390,6 +390,40 @@ pub fn move_box<W: BlockSource + ?Sized>(
     move_box_context(world, pos, vel, delta, shape, None)
 }
 
+/// v1.0 round 2 R1: `Entity.makeStuckInBlock` from the blocks an entity's
+/// box is inside (`checkInsideBlocks`, the box deflated by `1.0E-5`; the
+/// last block found wins, as each `entityInside` overwrites the last):
+/// cobwebs (`WebBlock`: 0.25, 0.05, 0.25), powder snow (`PowderSnowBlock`:
+/// 0.9, 1.5, 0.9; a living entity only when its feet's cell is powder snow)
+/// and, for living entities, sweet berry bushes (0.8, 0.75, 0.8). `feet` is
+/// a living entity's feet cell, `None` for other entities. The mover scales
+/// its next move by the result and stops (`Entity.move`).
+pub fn stuck_multiplier<W: BlockSource + ?Sized>(
+    world: &W,
+    min: DVec3,
+    max: DVec3,
+    feet: Option<IVec3>,
+) -> Option<DVec3> {
+    let (lo, hi) = ((min + DVec3::splat(1.0e-5)).floor().as_ivec3(), (max - DVec3::splat(1.0e-5)).floor().as_ivec3());
+    let snow = crate::world::scaffolding::POWDER_SNOW;
+    let mut stuck = None;
+    for y in lo.y..=hi.y {
+        for z in lo.z..=hi.z {
+            for x in lo.x..=hi.x {
+                let Some(b) = world.block(IVec3::new(x, y, z)) else { continue };
+                if b == Block::COBWEB {
+                    stuck = Some(DVec3::new(0.25, 0.05_f32 as f64, 0.25));
+                } else if b == snow && feet.is_none_or(|f| world.block(f) == Some(snow)) {
+                    stuck = Some(DVec3::new(f64::from(0.9_f32), 1.5, f64::from(0.9_f32)));
+                } else if feet.is_some() && crate::world::overworld_blocks::berry_age(b).is_some() {
+                    stuck = Some(DVec3::new(0.8_f32 as f64, 0.75, 0.8_f32 as f64));
+                }
+            }
+        }
+    }
+    stuck
+}
+
 /// [`move_box`] with an entity's collision context (v1.0 final F7: Java's
 /// `Entity.collide` passes `CollisionContext.of(entity)`, so scaffolding
 /// and powder snow treat mobs and items as they treat players).
@@ -733,6 +767,25 @@ pub mod test_util {
 mod tests {
     use super::test_util::Grid;
     use super::*;
+
+    /// v1.0 round 2 R1: `makeStuckInBlock` for entities other than players:
+    /// cobwebs and powder snow anywhere in the box; berry bushes, and powder
+    /// snow only at the feet, for living ones (armor stands).
+    #[test]
+    fn cobwebs_powder_snow_and_berry_bushes_make_entities_stuck() {
+        let mut world = Grid::flat(0);
+        let (min, max) = Shape::new(0.125, 0.25).aabb(DVec3::new(0.5, 1.0, 0.5));
+        assert_eq!(stuck_multiplier(&world, min, max, None), None);
+        world.set(IVec3::new(0, 1, 0), Block::COBWEB);
+        assert_eq!(stuck_multiplier(&world, min, max, None), Some(DVec3::new(0.25, 0.05_f32 as f64, 0.25)));
+        world.set(IVec3::new(0, 1, 0), crate::world::scaffolding::POWDER_SNOW);
+        let snow = Some(DVec3::new(f64::from(0.9_f32), 1.5, f64::from(0.9_f32)));
+        assert_eq!(stuck_multiplier(&world, min, max, None), snow);
+        // A living entity whose feet are above the snow isn't slowed.
+        let (tall_min, tall_max) = Shape::new(0.25, 1.975).aabb(DVec3::new(0.5, 1.5, 0.5));
+        assert_eq!(stuck_multiplier(&world, tall_min, tall_max, Some(IVec3::new(0, 1, 0))), snow);
+        assert_eq!(stuck_multiplier(&world, tall_min - DVec3::Y * 0.6, tall_max, Some(IVec3::new(0, 2, 0))), None);
+    }
 
     /// v1.0 gap track 6c: bamboo collides as Java's 3-wide column and is
     /// outlined as its 6- or 10-wide one, both moved by the column's offset;

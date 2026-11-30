@@ -88,7 +88,11 @@ impl Game {
             (foot, head, Block::BED_FOOT.height())
         };
         let centre = foot.as_dvec3() + DVec3::splat(0.5);
-        let at = DVec3::new(centre.x, foot.y as f64 + height, centre.z);
+        // v1.0 round 2 R1: `AbstractBedBlock.useWithoutItem` sleeps in the
+        // head block, and `LivingEntity.setPosToBed` puts the sleeper at its
+        // centre, 0.125 above the sleep height (the sleeping box then settles).
+        let lie = head.map_or(foot, |(head, _)| head);
+        let at = DVec3::new(lie.x as f64 + 0.5, foot.y as f64 + height + 0.125, lie.z as f64 + 0.5);
         let monsters =
             || self.mobs.entities.mobs.iter().any(|m| m.kind.is_hostile() && m.pos.distance(centre) < MONSTER_RANGE);
         let host = self.session.sleeping.is_some().then_some(self.session.player.pos);
@@ -167,7 +171,10 @@ impl Game {
     pub(super) fn destroy_straw_bed(&mut self, head: IVec3) {
         if self.world.get_block(head).and_then(|b| straw_bed::decode(b.0)).is_some_and(|(_, h)| h) {
             self.world.set_block(head, Block::AIR);
-            self.audio.play(Sound::Break(Material::Grass), Some(head.as_dvec3() + DVec3::splat(0.5)), 1.0, (0.8, 1.0));
+            // R4: `STRAW_BED_BREAK_LEAVE`, the straw coming apart.
+            let cue = crate::audio::building::Cue::StrawBedBreakLeave;
+            let at = Some(head.as_dvec3() + DVec3::splat(0.5));
+            self.audio.play_in(crate::audio::SoundSource::Blocks, Sound::Building(cue), at, 1.0, (1.0, 1.0));
         }
     }
 

@@ -92,9 +92,37 @@ pub enum Outcome {
         /// Lunge's level when it fired.
         lunge: Option<u8>,
         from: DVec3,
+        /// v1.0 round 2 R1: the segment the jab reached, for other players.
+        reach: Option<JabReach>,
     },
     /// Nothing attackable within reach; the charge restarts as in Java.
     Missed { player: PlayerId },
+}
+
+/// v1.0 round 2 R1: a spear jab's reach and stab (`PiercingWeapon.attack`,
+/// `Player.stabAttack`), for the players along it, whom the session can't
+/// see: their boxes grown by `margin` that cross `from..from + span` are
+/// hurt for `damage` (the charge-scaled attack and Sharpness) and pushed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct JabReach {
+    pub from: DVec3,
+    pub span: DVec3,
+    pub margin: f64,
+    pub damage: f32,
+    /// The attacker's feet and Java yaw, for the hurt push and the 0.4
+    /// stab push plus Knockback's (`extra`).
+    pub origin: DVec3,
+    pub yaw: f32,
+    pub extra: f32,
+    /// Fire Aspect's seconds of fire.
+    pub fire: f32,
+}
+
+/// v1.0 round 2 R1: what a mace struck.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MaceTarget {
+    Mob(usize),
+    Player(PlayerId),
 }
 
 /// What a mace smash did beyond the hit (`MaceItem.hurtEnemy`).
@@ -105,6 +133,14 @@ pub struct Smash {
     /// Wind Burst's blast centre; block interaction is Track C's wind charge
     /// explosion (`crate::weapons::mace::wind_burst_blocks` is the hook).
     pub wind_burst: Option<DVec3>,
+    /// v1.0 round 2 R1: the smash's centre (the target's feet) and whether
+    /// it was heavy, for `MaceItem.knockback` on the players around it;
+    /// `None` without a smash (Wind Burst alone).
+    pub knockback: Option<(DVec3, bool)>,
+    /// v1.0 round 2 R1: the player struck, whom the area knockback skips.
+    pub target_player: Option<PlayerId>,
+    /// v1.0 round 2 R1: Wind Burst's `knockback_multiplier`.
+    pub wind_multiplier: f32,
 }
 
 impl Outcome {
@@ -618,19 +654,37 @@ impl PlayerSession {
         world: &World,
         entities: &mut Entities,
     ) -> Option<Smash> {
+        let target = entities.mobs.get(i)?;
+        let (target_pos, target_on_ground) = (target.pos, target.on_ground);
+        self.mace_aftermath(MaceTarget::Mob(i), target_pos, target_on_ground, fall, enchants, world, entities)
+    }
+
+    /// v1.0 round 2 R1: [`Self::after_mace_hit`] for any target at
+    /// `target_pos` (a mob, or another player struck through LAN PvP). The
+    /// players around the target are pushed by the game ([`Smash::knockback`]).
+    #[allow(clippy::too_many_arguments)]
+    pub fn mace_aftermath(
+        &mut self,
+        target: MaceTarget,
+        target_pos: DVec3,
+        target_on_ground: bool,
+        fall: f64,
+        enchants: crate::enchant::Enchants,
+        world: &World,
+        entities: &mut Entities,
+    ) -> Option<Smash> {
         use crate::weapons::mace;
         let smashing = mace::can_smash(fall, false);
         let wind = mace::wind_burst_applies(enchants, fall, self.player.flying);
         if !smashing && !wind {
             return None;
         }
-        let target = entities.mobs.get(i)?;
-        let (target_pos, target_on_ground) = (target.pos, target.on_ground);
         let mut cue = crate::weapons::Cue::SmashAir;
         if smashing {
             self.player.vel.y = mace::BOUNCE * knockback::TICK_RATE;
             cue = crate::weapons::Cue::smash(mace::SmashSound::of(target_on_ground, fall));
-            entities.smash_knockback(i, self.id, fall > mace::HEAVY_THRESHOLD);
+            let mob = if let MaceTarget::Mob(i) = target { Some(i) } else { None };
+            entities.smash_knockback_at(target_pos, mob, self.id, fall > mace::HEAVY_THRESHOLD);
             // Level event 2013: dust of the block under the target.
             let below = (target_pos - DVec3::Y * 0.2).floor().as_ivec3();
             if let Some(block) = world.get_block(below).filter(|b| *b != crate::world::block::Block::AIR) {
@@ -665,7 +719,14 @@ impl PlayerSession {
         if !smashing {
             cue = crate::weapons::Cue::WindBurst;
         }
-        Some(Smash { cue, at: self.player.pos, wind_burst })
+        Some(Smash {
+            cue,
+            at: self.player.pos,
+            wind_burst,
+            knockback: smashing.then_some((target_pos, fall > mace::HEAVY_THRESHOLD)),
+            target_player: if let MaceTarget::Player(id) = target { Some(id) } else { None },
+            wind_multiplier: mace::wind_burst_multiplier(enchants.level(crate::enchant::Enchantment::WindBurst)),
+        })
     }
 
     /// `PiercingWeapon.attack` with the spear in `slot`: a stab on every mob
@@ -740,6 +801,22 @@ impl PlayerSession {
             tool_broken = Some(stack.item);
         }
         self.reset_attack_strength();
+        // v1.0 round 2 R1: the same segment `spear_targets` tests, for the
+        // players along it (`getHitEntitiesAlong` takes every entity).
+        let look = look.normalize_or_zero();
+        let end = block.map_or(range.max + along.max(0.0), |b| b.min(range.max + along.max(0.0)));
+        let (knockback_level, fire) = mining::weapon_extras(Some(stack));
+        let reach = (end >= range.min).then(|| JabReach {
+            from: eye + look * range.min,
+            span: look * (end - range.min),
+            margin: range.margin,
+            damage: base + sharpness,
+            origin: self.player.pos,
+            yaw,
+            extra: crate::knockback::DEFAULT_STRENGTH as f32
+                + knockback::attack_strength(0.0, u32::from(knockback_level), false),
+            fire,
+        });
         Outcome::Jab {
             player: self.id,
             hits,
@@ -749,6 +826,7 @@ impl PlayerSession {
             hit: (hits > 0).then(|| crate::weapons::Cue::spear(stack.item, false, true)),
             lunge,
             from: eye,
+            reach,
         }
     }
 }

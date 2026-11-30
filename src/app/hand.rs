@@ -190,6 +190,12 @@ impl HandAnim {
             }
             (Some(Item::CHARGED_CROSSBOW), _) => Aim::CrossbowHold,
             (Some(voxelcraft::weapons::TRIDENT), Some(_)) => Aim::Trident,
+            // v1.0 round 2 R1: a charging spear's `ArmPose.SPEAR`.
+            (Some(item), Some(_)) if voxelcraft::weapons::spear_tier(item).is_some() => {
+                voxelcraft::weapons::spear_tier(item).map_or(Aim::None, |tier| {
+                    Aim::Spear(self.held_ticks().unwrap_or(0.0), voxelcraft::weapons::spear::kinetic(tier))
+                })
+            }
             _ => Aim::None,
         }
     }
