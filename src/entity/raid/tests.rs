@@ -1024,7 +1024,7 @@ fn raid_witches_heal_raiders_they_can_see() {
         }
         if (50..75).contains(&t) {
             let m = &e.mobs[witch];
-            eprintln!("R12E-DEBUG3 t {t} drinking {} health {} max {} target {:?} goals {:?} view {:?}", m.drinking_potion(), m.health, MobKind::Witch.max_health(), m.hostile_target(), m.hostile_goals().map(|h| h.witch), m.hostile_view_for_tests());
+            eprintln!("R12E-DEBUG3 t {t} drinking {} health {} max {} target {:?} goals {:?} pos {:?}", m.drinking_potion(), m.health, MobKind::Witch.max_health(), m.hostile_target(), m.hostile_goals().map(|h| h.witch), m.pos);
         }
         if let Some(p) = e.potions.first() {
             assert!(p.pos.z > 0.0, "the raid's witch threw it");
