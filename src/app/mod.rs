@@ -259,6 +259,9 @@ struct Game {
     /// owner or the pearl is out of this level, saved with each owner's
     /// player data.
     owned_pearls: voxelcraft::entity::saved_projectiles::OwnedPearls,
+    /// v1.0 second gap round R8b: ticks into the elder guardian's curse
+    /// before the host's eyes (`ElderGuardianParticle`), while it shows.
+    elder_curse: Option<u32>,
     /// Shared Overworld spawn changed by `/setworldspawn`.
     world_spawn: glam::IVec3,
     weather: weather::Weather,
@@ -2672,6 +2675,10 @@ impl Game {
         );
         crate::entity::model::build_beacon_beams(&self.world, camera, scene.time, draw, verts);
         crate::entity::model::build_conduits(&self.world, camera, draw, verts);
+        crate::entity::model::build_spawner_displays(&self.world, camera, alpha, draw, verts);
+        if let Some(age) = self.elder_curse {
+            crate::entity::model::build_elder_curse(age as f32 + alpha as f32, forward, verts);
+        }
         if !self.camera.first_person() {
             let glow = verts.glow_start();
             let look = Self::stamp_look(

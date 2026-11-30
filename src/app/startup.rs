@@ -357,6 +357,7 @@ impl Game {
             credits_seen: root_props.get("credits_seen").is_some_and(|v| v == "1"),
             credits: None,
             owned_pearls: Default::default(),
+            elder_curse: None,
             world_spawn: root_props
                 .get("world_spawn")
                 .and_then(|text| {

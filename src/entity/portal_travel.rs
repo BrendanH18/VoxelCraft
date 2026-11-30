@@ -114,7 +114,7 @@ pub fn touched_portal(world: &World, min: DVec3, max: DVec3) -> Option<(PortalKi
 /// goes (`processPortalTeleportation` with a transition time of 0), its
 /// cooldown set again. `open` is the End gateway's own check (not cooling
 /// down; it starts its cooldown).
-fn step(
+pub fn step(
     world: &World,
     (min, max): (DVec3, DVec3),
     allowed: bool,
@@ -151,6 +151,12 @@ fn size((min, max): (DVec3, DVec3)) -> (f64, f64) {
     (f64::from((max.x - min.x) as f32), f64::from((max.y - min.y) as f32))
 }
 
+/// R8b: the yaw (VoxelCraft's) of an entity facing along its motion
+/// (`ProjectileUtil.rotateTowardsMovement`'s heading).
+fn along(vel: DVec3) -> f32 {
+    yaw_of_java(super::projectile::rotation_of(vel).0)
+}
+
 /// What a departing root entity is, by list and index.
 #[derive(Clone, Copy)]
 enum Root {
@@ -162,6 +168,22 @@ enum Root {
     Trident(usize),
     Thrown(usize),
     Potion(usize),
+    // v1.0 second gap round R8b.
+    Pearl(usize),
+    Fireball(usize),
+    Skull(usize),
+    Bullet(usize),
+    Rocket(usize),
+    Eye(usize),
+    Tnt(usize),
+    Cloud(usize),
+    Stand(usize),
+}
+
+/// The box of a projectile `size` blocks square with its feet at `pos`.
+fn square(pos: DVec3, size: f64) -> (DVec3, DVec3) {
+    let r = size / 2.0;
+    (pos - DVec3::new(r, 0.0, r), pos + DVec3::new(r, size, r))
 }
 
 impl Entities {
@@ -243,6 +265,61 @@ impl Entities {
                 roots.push((Root::Potion(i), kind, cell));
             }
         }
+        // v1.0 second gap round R8b: the rest of the entities Java lets use
+        // portals (`canUsePortal`: projectiles always, other entities alive
+        // and not riding). A pearl passes End gateways on its own (it carries
+        // its owner through, `ThrownEnderpearl.onInsideBlock`), so only
+        // Nether and End portals take it here.
+        for (i, e) in self.pearls.iter_mut().enumerate() {
+            let mut no_gateway = |_: IVec3| false;
+            if let Some((kind, cell)) = step(world, square(e.pos, 0.25), true, &mut e.portal_cooldown, &mut no_gateway)
+            {
+                roots.push((Root::Pearl(i), kind, cell));
+            }
+        }
+        for (i, e) in self.fireballs.iter_mut().enumerate() {
+            if let Some((kind, cell)) = step(world, square(e.pos, e.size()), true, &mut e.portal_cooldown, &mut open) {
+                roots.push((Root::Fireball(i), kind, cell));
+            }
+        }
+        for (i, e) in self.wither_skulls.iter_mut().enumerate() {
+            if let Some((kind, cell)) = step(world, square(e.pos, 0.3125), true, &mut e.portal_cooldown, &mut open) {
+                roots.push((Root::Skull(i), kind, cell));
+            }
+        }
+        for (i, e) in self.shulker_bullets.iter_mut().enumerate() {
+            if let Some((kind, cell)) = step(world, square(e.pos, 0.3125), true, &mut e.portal_cooldown, &mut open) {
+                roots.push((Root::Bullet(i), kind, cell));
+            }
+        }
+        for (i, e) in self.fireworks.iter_mut().enumerate() {
+            if let Some((kind, cell)) = step(world, square(e.pos, 0.25), true, &mut e.portal_cooldown, &mut open) {
+                roots.push((Root::Rocket(i), kind, cell));
+            }
+        }
+        for (i, e) in self.eyes.iter_mut().enumerate() {
+            if let Some((kind, cell)) = step(world, square(e.pos, 0.25), true, &mut e.portal_cooldown, &mut open) {
+                roots.push((Root::Eye(i), kind, cell));
+            }
+        }
+        for (i, e) in self.tnt.iter_mut().enumerate() {
+            if let Some((kind, cell)) = step(world, square(e.pos, 0.98), true, &mut e.portal_cooldown, &mut open) {
+                roots.push((Root::Tnt(i), kind, cell));
+            }
+        }
+        for (i, e) in self.clouds.iter_mut().enumerate() {
+            if let Some((kind, cell)) = step(world, e.aabb(), true, &mut e.portal_cooldown, &mut open) {
+                roots.push((Root::Cloud(i), kind, cell));
+            }
+        }
+        for (i, e) in self.decor.iter_mut().enumerate() {
+            if e.is_hanging() {
+                continue;
+            }
+            if let Some((kind, cell)) = step(world, e.aabb(), true, &mut e.portal_cooldown, &mut open) {
+                roots.push((Root::Stand(i), kind, cell));
+            }
+        }
         if roots.is_empty() {
             return Default::default();
         }
@@ -268,6 +345,15 @@ impl Entities {
             Root::Trident(i) => self.tridents[i].pos,
             Root::Thrown(i) => self.thrown[i].pos,
             Root::Potion(i) => self.potions[i].pos,
+            Root::Pearl(i) => self.pearls[i].pos,
+            Root::Fireball(i) => self.fireballs[i].pos,
+            Root::Skull(i) => self.wither_skulls[i].pos,
+            Root::Bullet(i) => self.shulker_bullets[i].pos,
+            Root::Rocket(i) => self.fireworks[i].pos,
+            Root::Eye(i) => self.eyes[i].pos,
+            Root::Tnt(i) => self.tnt[i].pos,
+            Root::Cloud(i) => self.clouds[i].pos,
+            Root::Stand(i) => self.decor[i].pos,
         }
     }
 
@@ -329,6 +415,45 @@ impl Entities {
                     let e = &self.potions[i];
                     (e.pos, e.vel, yaw_of_java(e.java_yaw()), small(e.pos, 0.125), None)
                 }
+                // R8b: each one's own box and yaw; those Java turns toward
+                // their motion (`Projectile.shoot`, `rotateTowardsMovement`)
+                // face along it, the rest keep none here.
+                Root::Pearl(i) => {
+                    let e = &self.pearls[i];
+                    (e.pos, e.vel, along(e.vel), square(e.pos, 0.25), None)
+                }
+                Root::Fireball(i) => {
+                    let e = &self.fireballs[i];
+                    (e.pos, e.vel, along(e.vel), square(e.pos, e.size()), None)
+                }
+                Root::Skull(i) => {
+                    let e = &self.wither_skulls[i];
+                    (e.pos, e.motion, along(e.motion), square(e.pos, 0.3125), None)
+                }
+                Root::Bullet(i) => {
+                    let e = &self.shulker_bullets[i];
+                    (e.pos, e.vel, along(e.vel), square(e.pos, 0.3125), None)
+                }
+                Root::Rocket(i) => {
+                    let e = &self.fireworks[i];
+                    (e.pos, e.vel, along(e.vel), square(e.pos, 0.25), None)
+                }
+                Root::Eye(i) => {
+                    let e = &self.eyes[i];
+                    (e.pos, e.vel, along(e.vel), square(e.pos, 0.25), None)
+                }
+                Root::Tnt(i) => {
+                    let e = &self.tnt[i];
+                    (e.pos, e.vel, 0.0, square(e.pos, 0.98), None)
+                }
+                Root::Cloud(i) => {
+                    let e = &self.clouds[i];
+                    (e.pos, DVec3::ZERO, 0.0, e.aabb(), None)
+                }
+                Root::Stand(i) => {
+                    let e = &self.decor[i];
+                    (e.pos, DVec3::new(0.0, e.vel_y, 0.0), yaw_of_java(e.yaw), e.aabb(), None)
+                }
             };
             // `teleportCrossDimension`: the passengers go with their vehicle.
             let riders: Vec<usize> = vehicle
@@ -347,6 +472,15 @@ impl Entities {
         let mut tridents: Vec<Option<_>> = self.tridents.drain(..).map(Some).collect();
         let mut thrown: Vec<Option<_>> = self.thrown.drain(..).map(Some).collect();
         let mut potions: Vec<Option<_>> = self.potions.drain(..).map(Some).collect();
+        let mut pearls: Vec<Option<_>> = self.pearls.drain(..).map(Some).collect();
+        let mut fireballs: Vec<Option<_>> = self.fireballs.drain(..).map(Some).collect();
+        let mut skulls: Vec<Option<_>> = self.wither_skulls.drain(..).map(Some).collect();
+        let mut bullets: Vec<Option<_>> = self.shulker_bullets.drain(..).map(Some).collect();
+        let mut rockets: Vec<Option<_>> = self.fireworks.drain(..).map(Some).collect();
+        let mut eyes: Vec<Option<_>> = self.eyes.drain(..).map(Some).collect();
+        let mut tnt: Vec<Option<_>> = self.tnt.drain(..).map(Some).collect();
+        let mut clouds: Vec<Option<_>> = self.clouds.drain(..).map(Some).collect();
+        let mut decor: Vec<Option<_>> = self.decor.drain(..).map(Some).collect();
         let mut out = Vec::with_capacity(plans.len());
         for (root, riders, mut departure) in plans {
             let mut scratch = Entities::new(0);
@@ -359,6 +493,15 @@ impl Entities {
                 Root::Trident(i) => scratch.tridents.extend(tridents[i].take()),
                 Root::Thrown(i) => scratch.thrown.extend(thrown[i].take()),
                 Root::Potion(i) => scratch.potions.extend(potions[i].take()),
+                Root::Pearl(i) => scratch.pearls.extend(pearls[i].take()),
+                Root::Fireball(i) => scratch.fireballs.extend(fireballs[i].take()),
+                Root::Skull(i) => scratch.wither_skulls.extend(skulls[i].take()),
+                Root::Bullet(i) => scratch.shulker_bullets.extend(bullets[i].take()),
+                Root::Rocket(i) => scratch.fireworks.extend(rockets[i].take()),
+                Root::Eye(i) => scratch.eyes.extend(eyes[i].take()),
+                Root::Tnt(i) => scratch.tnt.extend(tnt[i].take()),
+                Root::Cloud(i) => scratch.clouds.extend(clouds[i].take()),
+                Root::Stand(i) => scratch.decor.extend(decor[i].take()),
             }
             for j in riders {
                 scratch.mobs.extend(mobs[j].take());
@@ -371,6 +514,15 @@ impl Entities {
             }
             let mut props = std::collections::BTreeMap::new();
             scratch.save_props(&mut props);
+            // R8b: a pearl is saved with its owner, not the level; in the
+            // batch it goes under the key a level file's pearls once took.
+            if !scratch.pearls.is_empty() {
+                let list = scratch.pearls.iter().map(super::pearl::Pearl::save).collect();
+                props.insert(
+                    super::saved_projectiles::PEARLS_KEY.to_string(),
+                    serde_json::Value::Array(list).to_string(),
+                );
+            }
             departure.batch = props.into_iter().filter(|(k, v)| empty.get(k) != Some(v)).collect();
             out.push(departure);
         }
@@ -382,6 +534,15 @@ impl Entities {
         self.tridents = tridents.into_iter().flatten().collect();
         self.thrown = thrown.into_iter().flatten().collect();
         self.potions = potions.into_iter().flatten().collect();
+        self.pearls = pearls.into_iter().flatten().collect();
+        self.fireballs = fireballs.into_iter().flatten().collect();
+        self.wither_skulls = skulls.into_iter().flatten().collect();
+        self.shulker_bullets = bullets.into_iter().flatten().collect();
+        self.fireworks = rockets.into_iter().flatten().collect();
+        self.eyes = eyes.into_iter().flatten().collect();
+        self.tnt = tnt.into_iter().flatten().collect();
+        self.clouds = clouds.into_iter().flatten().collect();
+        self.decor = decor.into_iter().flatten().collect();
         out
     }
 
@@ -413,7 +574,16 @@ impl Entities {
             .or_else(|| scratch.arrows.first().map(|e| e.pos))
             .or_else(|| scratch.tridents.first().map(|e| e.pos))
             .or_else(|| scratch.thrown.first().map(|e| e.pos))
-            .or_else(|| scratch.potions.first().map(|e| e.pos))?;
+            .or_else(|| scratch.potions.first().map(|e| e.pos))
+            .or_else(|| scratch.pearls.first().map(|e| e.pos))
+            .or_else(|| scratch.fireballs.first().map(|e| e.pos))
+            .or_else(|| scratch.wither_skulls.first().map(|e| e.pos))
+            .or_else(|| scratch.shulker_bullets.first().map(|e| e.pos))
+            .or_else(|| scratch.fireworks.first().map(|e| e.pos))
+            .or_else(|| scratch.eyes.first().map(|e| e.pos))
+            .or_else(|| scratch.tnt.first().map(|e| e.pos))
+            .or_else(|| scratch.clouds.first().map(|e| e.pos))
+            .or_else(|| scratch.decor.first().map(|e| e.pos))?;
         let delta = pos - root_pos;
         let turned = |v: DVec3| {
             let (s, c) = (-turn as f64).sin_cos();
@@ -510,6 +680,72 @@ impl Entities {
             e.vel = vel.unwrap_or_else(|| turned(e.vel));
             e.portal_cooldown = ENTITY_PORTAL_COOLDOWN;
         }
+        // R8b.
+        for e in &mut scratch.pearls {
+            e.pos += delta;
+            e.previous_pos = e.pos;
+            e.vel = vel.unwrap_or_else(|| turned(e.vel));
+            e.portal_cooldown = ENTITY_PORTAL_COOLDOWN;
+        }
+        for e in &mut scratch.fireballs {
+            e.pos += delta;
+            e.previous_pos = e.pos;
+            e.vel = vel.unwrap_or_else(|| turned(e.vel));
+            e.portal_cooldown = ENTITY_PORTAL_COOLDOWN;
+        }
+        for e in &mut scratch.wither_skulls {
+            e.pos += delta;
+            e.previous_pos = e.pos;
+            e.motion = vel.unwrap_or_else(|| turned(e.motion));
+            e.portal_cooldown = ENTITY_PORTAL_COOLDOWN;
+        }
+        for e in &mut scratch.shulker_bullets {
+            e.pos += delta;
+            e.previous_pos = e.pos;
+            e.vel = vel.unwrap_or_else(|| turned(e.vel));
+            e.portal_cooldown = ENTITY_PORTAL_COOLDOWN;
+        }
+        for e in &mut scratch.fireworks {
+            e.pos += delta;
+            e.previous_pos = e.pos;
+            e.vel = vel.unwrap_or_else(|| turned(e.vel));
+            e.portal_cooldown = ENTITY_PORTAL_COOLDOWN;
+        }
+        for e in &mut scratch.eyes {
+            e.pos += delta;
+            e.previous_pos = e.pos;
+            e.vel = vel.unwrap_or_else(|| turned(e.vel));
+            e.portal_cooldown = ENTITY_PORTAL_COOLDOWN;
+        }
+        for e in &mut scratch.tnt {
+            e.pos += delta;
+            e.previous_pos = e.pos;
+            e.vel = vel.unwrap_or_else(|| turned(e.vel));
+            e.portal_cooldown = ENTITY_PORTAL_COOLDOWN;
+            // `PrimedTnt.teleport`: `setUsedPortal(true)`.
+            e.used_portal = true;
+        }
+        for e in &mut scratch.clouds {
+            e.pos += delta;
+            e.portal_cooldown = ENTITY_PORTAL_COOLDOWN;
+        }
+        for e in &mut scratch.decor {
+            e.pos += delta;
+            e.previous_pos = e.pos;
+            e.cell = e.pos.floor().as_ivec3();
+            e.vel_y = vel.map_or(e.vel_y, |v| v.y);
+            e.yaw += turn.to_degrees();
+            e.portal_cooldown = ENTITY_PORTAL_COOLDOWN;
+        }
+        self.pearls.append(&mut scratch.pearls);
+        self.fireballs.append(&mut scratch.fireballs);
+        self.wither_skulls.append(&mut scratch.wither_skulls);
+        self.shulker_bullets.append(&mut scratch.shulker_bullets);
+        self.fireworks.append(&mut scratch.fireworks);
+        self.eyes.append(&mut scratch.eyes);
+        self.tnt.append(&mut scratch.tnt);
+        self.clouds.append(&mut scratch.clouds);
+        self.decor.append(&mut scratch.decor);
         self.mobs.append(&mut scratch.mobs);
         self.minecarts.append(&mut scratch.minecarts);
         self.items.append(&mut scratch.items);
@@ -612,6 +848,85 @@ mod tests {
         // The Wither, a mob riding and a sleeping villager never use portals.
         e.spawn(MobKind::Wither, DVec3::new(4.5, 65.0, 4.5));
         assert!(!e.mob_uses_portals(0));
+    }
+
+    /// R8b: pearls, fireballs, Wither skulls, shulker bullets, rockets,
+    /// eyes of ender, primed TNT, clouds and armor stands use portals as
+    /// Java's do (`canUsePortal`): each leaves as its own batch, arrives on
+    /// its cooldown (TNT having `usedPortal`), and a save keeps each
+    /// cooldown (`PortalCooldown`). Item frames and paintings never move.
+    #[test]
+    fn projectiles_tnt_clouds_and_armor_stands_go_through_portals() {
+        let mut w = world();
+        let portal = IVec3::new(4, 65, 4);
+        w.set_block(portal, Block::NETHER_PORTAL);
+        let at = DVec3::new(4.5, 65.2, 4.5);
+        let mut e = Entities::new(1);
+        let mut pearl = super::super::pearl::Pearl::thrown(PlayerId::HOST, at, DVec3::X, DVec3::ZERO, &mut e.rng);
+        pearl.pos = at;
+        e.pearls.push(pearl);
+        e.fireballs.push(super::super::fireball::Fireball::large(at, DVec3::X));
+        e.wither_skulls.push(super::super::wither::Skull::new(at, DVec3::X, true, None));
+        e.shulker_bullets.push(super::super::shulker::Bullet::replica(at, at));
+        e.fireworks.push(super::super::firework::Rocket::replica(at, at));
+        e.eyes.push(super::super::eye::EnderEye::signalled(at, at + DVec3::X * 100.0, true));
+        e.tnt.push(super::super::tnt::PrimedTnt::new(at, DVec3::ZERO, 3.0));
+        e.clouds.push(super::super::lingering::Cloud::new(at, crate::potion::Potion(1), None));
+        e.decor.push(super::super::decor::Decor::dispensed_stand(portal, 90.0));
+        let frame = super::super::decor::Decor::structure_frame(portal, IVec3::X, Stack::new(Item::DIAMOND, 1));
+        e.decor.push(frame);
+        let (gone, refused) = e.portal_departures(&w, true, |_| true);
+        assert!(refused.is_empty());
+        assert_eq!(gone.len(), 9, "{gone:?}");
+        assert!(gone.iter().all(|d| d.kind == PortalKind::Nether && d.entry == portal));
+        assert!(e.pearls.is_empty() && e.fireballs.is_empty() && e.wither_skulls.is_empty());
+        assert!(e.shulker_bullets.is_empty() && e.fireworks.is_empty() && e.eyes.is_empty());
+        assert!(e.tnt.is_empty() && e.clouds.is_empty());
+        assert_eq!(e.decor.len(), 1, "the frame stays");
+        assert!(e.decor[0].is_hanging());
+        let mut to = Entities::new(2);
+        let there = DVec3::new(-30.5, 40.0, 12.5);
+        for d in &gone {
+            to.arrive(&d.batch, there, None, 0.0, false);
+        }
+        assert_eq!(to.pearls.len(), 1);
+        assert_eq!(to.pearls[0].owner, PlayerId::HOST, "a pearl keeps its owner");
+        assert!(to.tnt[0].used_portal, "`PrimedTnt.teleport` sets `usedPortal`");
+        let cooldowns = [
+            to.pearls[0].portal_cooldown,
+            to.fireballs[0].portal_cooldown,
+            to.wither_skulls[0].portal_cooldown,
+            to.shulker_bullets[0].portal_cooldown,
+            to.fireworks[0].portal_cooldown,
+            to.eyes[0].portal_cooldown,
+            to.tnt[0].portal_cooldown,
+            to.clouds[0].portal_cooldown,
+            to.decor[0].portal_cooldown,
+        ];
+        assert_eq!(cooldowns, [ENTITY_PORTAL_COOLDOWN; 9]);
+        assert!((to.decor[0].pos - DVec3::new(-30.5, 40.0, 12.5)).length() < 1e-3, "{:?}", to.decor[0].pos);
+        assert!((to.tnt[0].pos - there).length() < 1e-9 && (to.clouds[0].pos - there).length() < 1e-9);
+        // A save keeps every cooldown (the pearl's with its owner's data).
+        let mut props = std::collections::BTreeMap::new();
+        to.save_props(&mut props);
+        let mut back = Entities::new(3);
+        back.load_props(&props);
+        let pearl = super::super::pearl::Pearl::load(&to.pearls[0].save()).unwrap();
+        let cooldowns = [
+            pearl.portal_cooldown,
+            back.fireballs[0].portal_cooldown,
+            back.wither_skulls[0].portal_cooldown,
+            back.shulker_bullets[0].portal_cooldown,
+            back.fireworks[0].portal_cooldown,
+            back.eyes[0].portal_cooldown,
+            back.tnt[0].portal_cooldown,
+            back.clouds[0].portal_cooldown,
+            back.decor[0].portal_cooldown,
+        ];
+        assert_eq!(cooldowns, [ENTITY_PORTAL_COOLDOWN; 9]);
+        // Without a running cooldown an armor stand's record keeps its form.
+        back.decor[0].portal_cooldown = 0;
+        assert!(!back.decor_to_string().contains("pc="));
     }
 
     #[test]

@@ -742,6 +742,19 @@ impl World {
         )
     }
 
+    /// v1.0 second gap round R8b: [`World::exploded_cells`] for primed TNT
+    /// that came through a portal (`PrimedTnt.USED_PORTAL_DAMAGE_CALCULATOR`):
+    /// Nether portal blocks cost its rays nothing (`Optional.empty()`, not
+    /// even the 0.3) and are never destroyed.
+    pub fn portal_sparing_exploded_cells(&mut self, center: DVec3, radius: f32) -> Vec<IVec3> {
+        self.exploded_cells_with(
+            center,
+            radius,
+            |_, _, b| if b.is_nether_portal() { None } else { resistance_against(b) },
+            |_, _, b| !b.is_nether_portal(),
+        )
+    }
+
     /// [`World::exploded_cells`] with a wind charge's calculator
     /// (`SimpleExplosionDamageCalculator` with `immuneBlocks`
     /// `#blocks_wind_charge_explosions`): only those blocks (bedrock; the

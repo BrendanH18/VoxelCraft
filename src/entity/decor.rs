@@ -152,6 +152,10 @@ pub struct Decor {
     pub wobble: u8,
     pub sky_light: f32,
     pub block_light: f32,
+    /// v1.0 second gap round R8b: an armor stand's ticks until it can use a
+    /// portal again (`Entity.portalCooldown`), saved as Java's
+    /// `PortalCooldown` (the record's `pc=` tail, written while it runs).
+    pub portal_cooldown: u16,
 }
 
 impl Decor {
@@ -182,6 +186,7 @@ impl Decor {
             wobble: 0,
             sky_light: 1.0,
             block_light: 0.0,
+            portal_cooldown: 0,
         }
     }
 
@@ -287,12 +292,15 @@ impl Decor {
                 let p = self.pos;
                 let a = self.armor.map(stack_to_string);
                 format!("S,{:.3},{:.3},{:.3},{},{},{},{},{}", p.x, p.y, p.z, self.yaw, a[0], a[1], a[2], a[3])
+                    + &super::portal_travel::cooldown_field(self.portal_cooldown)
             }
         }
     }
 
     pub(super) fn deserialize(text: &str) -> Option<Decor> {
-        let f: Vec<&str> = text.split(',').collect();
+        let mut f: Vec<&str> = text.split(',').collect();
+        // R8b: an armor stand's running portal cooldown.
+        let cooldown = if f.first() == Some(&"S") { super::portal_travel::take_cooldown_field(&mut f) } else { None };
         let int = |i: usize| f.get(i).and_then(|s| s.parse::<i32>().ok());
         let ivec = |i: usize| Some(IVec3::new(int(i)?, int(i + 1)?, int(i + 2)?));
         match *f.first()? {
@@ -321,6 +329,7 @@ impl Decor {
                     // An unreadable slot is lost on its own, not the whole stand.
                     d.armor[i] = stack_from_str(f[5 + i]).flatten();
                 }
+                d.portal_cooldown = cooldown.unwrap_or(0);
                 Some(d)
             }
             _ => None,

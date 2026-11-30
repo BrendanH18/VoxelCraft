@@ -389,7 +389,7 @@ pub mod tex {
         const ENDS2: [u32; 7] = [
             super::super::frosted_ice::TEX_END as u32,
             super::super::explorer_maps::TEX_END as u32,
-            // v0.16 Track A (layers 529..541).
+            // v0.16 Track A (layers 529..541), and R8b's gateway beam (541).
             super::super::end_blocks::TEX_END as u32,
             // v1.0 gap Track 7: the potted bamboo's leaf (4066).
             super::super::utilities::GAP_TEX_END as u32,

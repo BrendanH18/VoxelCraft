@@ -1017,6 +1017,7 @@ mod camel_anim;
 mod conduit;
 mod copper_golem;
 mod creaking;
+mod elder_curse;
 mod fox_model;
 mod hostiles;
 mod illager;
@@ -1029,10 +1030,13 @@ mod rig;
 mod rigged;
 mod shulker;
 mod sniffer;
+mod spawner_display;
 mod villager_outfit;
 mod warden;
 mod wither;
 pub use conduit::build_conduits;
+pub use elder_curse::{CURSE_TICKS, build_elder_curse};
+pub use spawner_display::build_spawner_displays;
 pub use wither::{build_beacon_beams, build_wither_skulls};
 
 /// v1.0 gap Track 7: a limb's rotation as Java's model sets it, `xRot`,
