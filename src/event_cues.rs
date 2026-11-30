@@ -45,6 +45,41 @@ pub enum Category {
     Players,
 }
 
+/// R16b: a wolf's or cat's sound set (`WolfSoundVariants.SoundSet`,
+/// `CatSoundVariants.SoundSet`, and the babies' sets every variant shares).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum PetSet {
+    Wolf,
+    WolfPuglin,
+    WolfSad,
+    WolfAngry,
+    WolfGrumpy,
+    WolfBig,
+    WolfCute,
+    BabyWolf,
+    Cat,
+    CatRoyal,
+    BabyCat,
+}
+
+/// R16b: one call of a wolf's or cat's sound set (`WolfSoundSet`,
+/// `CatSoundSet`; steps are [`crate::entity::mob_steps`]').
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum PetCall {
+    Ambient,
+    Hurt,
+    Death,
+    Growl,
+    Pant,
+    Whine,
+    StrayAmbient,
+    Purr,
+    Purreow,
+    Hiss,
+    Beg,
+    Eat,
+}
+
 macro_rules! cues {
     ($($name:ident => $event:literal, $volume:expr, $pitch:expr, $cat:ident;)*) => {
         /// A Java sound event that had no sound of its own.
@@ -259,6 +294,268 @@ cues! {
     PlayerSplashHighSpeed => "entity.player.splash.high_speed", 1.0, Triangle(1.0, 0.4), Players;
     AmethystChime => "block.amethyst_block.chime", 1.3, Uniform(0.5, 1.7), Players;
     NetherWartPlant => "item.nether_wart.plant", 1.0, Fixed(0.8), Blocks;
+    // R16b: wolves' and cats' sound sets (`WolfSoundVariant`, `CatSoundVariant`):
+    // every call at `getSoundVolume` (a wolf's 0.4, a cat's 1) and
+    // `getVoicePitch` (a baby's 1.5 ± 0.2), the shake at the wolf's volume
+    // and 1 ± 0.2 (`Wolf.tick`), a cat's begging and eating at 1 and 1.
+    WolfGrowl => "entity.wolf.growl", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfPant => "entity.wolf.pant", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfWhine => "entity.wolf.whine", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfShake => "entity.wolf.shake", 0.4, Triangle(1.0, 0.2), Neutral;
+    BabyWolfGrowl => "entity.baby_wolf.growl", 0.4, Triangle(1.5, 0.2), Neutral;
+    BabyWolfPant => "entity.baby_wolf.pant", 0.4, Triangle(1.5, 0.2), Neutral;
+    BabyWolfWhine => "entity.baby_wolf.whine", 0.4, Triangle(1.5, 0.2), Neutral;
+    WolfPuglinAmbient => "entity.wolf_puglin.ambient", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfPuglinHurt => "entity.wolf_puglin.hurt", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfPuglinDeath => "entity.wolf_puglin.death", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfPuglinGrowl => "entity.wolf_puglin.growl", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfPuglinPant => "entity.wolf_puglin.pant", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfPuglinWhine => "entity.wolf_puglin.whine", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfSadAmbient => "entity.wolf_sad.ambient", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfSadHurt => "entity.wolf_sad.hurt", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfSadDeath => "entity.wolf_sad.death", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfSadGrowl => "entity.wolf_sad.growl", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfSadPant => "entity.wolf_sad.pant", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfSadWhine => "entity.wolf_sad.whine", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfAngryAmbient => "entity.wolf_angry.ambient", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfAngryHurt => "entity.wolf_angry.hurt", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfAngryDeath => "entity.wolf_angry.death", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfAngryGrowl => "entity.wolf_angry.growl", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfAngryPant => "entity.wolf_angry.pant", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfAngryWhine => "entity.wolf_angry.whine", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfGrumpyAmbient => "entity.wolf_grumpy.ambient", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfGrumpyHurt => "entity.wolf_grumpy.hurt", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfGrumpyDeath => "entity.wolf_grumpy.death", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfGrumpyGrowl => "entity.wolf_grumpy.growl", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfGrumpyPant => "entity.wolf_grumpy.pant", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfGrumpyWhine => "entity.wolf_grumpy.whine", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfBigAmbient => "entity.wolf_big.ambient", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfBigHurt => "entity.wolf_big.hurt", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfBigDeath => "entity.wolf_big.death", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfBigGrowl => "entity.wolf_big.growl", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfBigPant => "entity.wolf_big.pant", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfBigWhine => "entity.wolf_big.whine", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfCuteAmbient => "entity.wolf_cute.ambient", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfCuteHurt => "entity.wolf_cute.hurt", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfCuteDeath => "entity.wolf_cute.death", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfCuteGrowl => "entity.wolf_cute.growl", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfCutePant => "entity.wolf_cute.pant", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfCuteWhine => "entity.wolf_cute.whine", 0.4, Triangle(1.0, 0.2), Neutral;
+    CatStrayAmbient => "entity.cat.stray_ambient", 1.0, Triangle(1.0, 0.2), Neutral;
+    CatPurr => "entity.cat.purr", 1.0, Triangle(1.0, 0.2), Neutral;
+    CatPurreow => "entity.cat.purreow", 1.0, Triangle(1.0, 0.2), Neutral;
+    CatHiss => "entity.cat.hiss", 1.0, Triangle(1.0, 0.2), Neutral;
+    CatBegForFood => "entity.cat.beg_for_food", 1.0, Fixed(1.0), Neutral;
+    CatEat => "entity.cat.eat", 1.0, Fixed(1.0), Neutral;
+    CatRoyalAmbient => "entity.cat_royal.ambient", 1.0, Triangle(1.0, 0.2), Neutral;
+    CatRoyalHurt => "entity.cat_royal.hurt", 1.0, Triangle(1.0, 0.2), Neutral;
+    CatRoyalDeath => "entity.cat_royal.death", 1.0, Triangle(1.0, 0.2), Neutral;
+    CatRoyalStrayAmbient => "entity.cat_royal.stray_ambient", 1.0, Triangle(1.0, 0.2), Neutral;
+    CatRoyalPurr => "entity.cat_royal.purr", 1.0, Triangle(1.0, 0.2), Neutral;
+    CatRoyalPurreow => "entity.cat_royal.purreow", 1.0, Triangle(1.0, 0.2), Neutral;
+    CatRoyalHiss => "entity.cat_royal.hiss", 1.0, Triangle(1.0, 0.2), Neutral;
+    CatRoyalBegForFood => "entity.cat_royal.beg_for_food", 1.0, Fixed(1.0), Neutral;
+    CatRoyalEat => "entity.cat_royal.eat", 1.0, Fixed(1.0), Neutral;
+    BabyCatStrayAmbient => "entity.baby_cat.stray_ambient", 1.0, Triangle(1.5, 0.2), Neutral;
+    BabyCatPurr => "entity.baby_cat.purr", 1.0, Triangle(1.5, 0.2), Neutral;
+    BabyCatPurreow => "entity.baby_cat.purreow", 1.0, Triangle(1.5, 0.2), Neutral;
+    BabyCatHiss => "entity.baby_cat.hiss", 1.0, Triangle(1.5, 0.2), Neutral;
+    BabyCatBegForFood => "entity.baby_cat.beg_for_food", 1.0, Fixed(1.0), Neutral;
+    BabyCatEat => "entity.baby_cat.eat", 1.0, Fixed(1.0), Neutral;
+    // R16b: `Pufferfish.tick`'s puffing (`makeSound`: volume 1, the voice
+    // pitch) and its sting (`touch`, at the fish; on a player the client's
+    // `PUFFER_FISH_STING` game event, at the player).
+    PufferFishBlowUp => "entity.puffer_fish.blow_up", 1.0, Triangle(1.0, 0.2), Neutral;
+    PufferFishBlowOut => "entity.puffer_fish.blow_out", 1.0, Triangle(1.0, 0.2), Neutral;
+    PufferFishSting => "entity.puffer_fish.sting", 1.0, Fixed(1.0), Neutral;
+    // R16b: animated blocks and block entities. `BeehiveBlockEntity`
+    // (`addOccupant`, `releaseOccupant`, `serverTick`'s work one tick in
+    // 200) and the honey drop's landing (`HoneyFallAndLandParticle`, 0.3 to
+    // 1); `BubbleColumnBlock.animateTick` (0.2 to 0.4, 0.9 to 1.05) and
+    // `BubbleColumnAmbientSoundHandler` (entering one, at the player);
+    // `EyeblossomBlock` (random tick: long; scheduled: short; `animateTick`'s
+    // idle on pale moss); `TrialSpawner.tickClient` and `VaultBlockEntity`'s
+    // client tick (2%, 0.75 to 1, 0.5 to 1.5); `DriedGhastBlock`;
+    // `CreakingHeartBlock.animateTick` and `CreakingHeartBlockEntity`.
+    BeehiveEnter => "block.beehive.enter", 1.0, Fixed(1.0), Blocks;
+    BeehiveExit => "block.beehive.exit", 1.0, Fixed(1.0), Blocks;
+    BeehiveWork => "block.beehive.work", 1.0, Fixed(1.0), Blocks;
+    BeehiveDrip => "block.beehive.drip", 1.0, Fixed(1.0), Blocks;
+    BubbleColumnUpwardsAmbient => "block.bubble_column.upwards_ambient", 0.4, Uniform(0.9, 1.05), Blocks;
+    BubbleColumnWhirlpoolAmbient => "block.bubble_column.whirlpool_ambient", 0.4, Uniform(0.9, 1.05), Blocks;
+    BubbleColumnUpwardsInside => "block.bubble_column.upwards_inside", 1.0, Fixed(1.0), Players;
+    BubbleColumnWhirlpoolInside => "block.bubble_column.whirlpool_inside", 1.0, Fixed(1.0), Players;
+    EyeblossomOpen => "block.eyeblossom.open", 1.0, Fixed(1.0), Blocks;
+    EyeblossomClose => "block.eyeblossom.close", 1.0, Fixed(1.0), Blocks;
+    EyeblossomOpenLong => "block.eyeblossom.open_long", 1.0, Fixed(1.0), Blocks;
+    EyeblossomCloseLong => "block.eyeblossom.close_long", 1.0, Fixed(1.0), Blocks;
+    EyeblossomIdle => "block.eyeblossom.idle", 1.0, Fixed(1.0), Ambient;
+    TrialSpawnerAmbient => "block.trial_spawner.ambient", 1.0, Uniform(0.5, 1.5), Blocks;
+    TrialSpawnerAmbientOminous => "block.trial_spawner.ambient_ominous", 1.0, Uniform(0.5, 1.5), Blocks;
+    VaultAmbient => "block.vault.ambient", 1.0, Uniform(0.5, 1.5), Blocks;
+    DriedGhastAmbient => "block.dried_ghast.ambient", 1.0, Fixed(1.0), Blocks;
+    DriedGhastAmbientWater => "block.dried_ghast.ambient_water", 1.0, Fixed(1.0), Blocks;
+    DriedGhastPlaceInWater => "block.dried_ghast.place_in_water", 1.0, Fixed(1.0), Blocks;
+    DriedGhastTransition => "block.dried_ghast.transition", 1.0, Fixed(1.0), Blocks;
+    GhastlingSpawn => "entity.ghastling.spawn", 1.0, Fixed(1.0), Blocks;
+    // R16b: `HappyGhast`'s baby calls (`getAmbientSound`, `getHurtSound`,
+    // `getDeathSound`; `getSoundVolume` 1 for a ghastling, `getVoicePitch` 1).
+    GhastlingAmbient => "entity.ghastling.ambient", 1.0, Fixed(1.0), Neutral;
+    GhastlingHurt => "entity.ghastling.hurt", 1.0, Fixed(1.0), Neutral;
+    GhastlingDeath => "entity.ghastling.death", 1.0, Fixed(1.0), Neutral;
+    // R16b: `Parrot.imitateNearbyMobs` (volume 0.7) and `getAmbient`'s
+    // rare imitation, at the parrot's `getPitch`, in `NEUTRAL`.
+    ParrotImitateBlaze => "entity.parrot.imitate.blaze", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateBogged => "entity.parrot.imitate.bogged", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateBreeze => "entity.parrot.imitate.breeze", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateCamelHusk => "entity.parrot.imitate.camel_husk", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateCreaking => "entity.parrot.imitate.creaking", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateCreeper => "entity.parrot.imitate.creeper", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateDrowned => "entity.parrot.imitate.drowned", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateElderGuardian => "entity.parrot.imitate.elder_guardian", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateEnderDragon => "entity.parrot.imitate.ender_dragon", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateEndermite => "entity.parrot.imitate.endermite", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateEvoker => "entity.parrot.imitate.evoker", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateGhast => "entity.parrot.imitate.ghast", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateGuardian => "entity.parrot.imitate.guardian", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateHoglin => "entity.parrot.imitate.hoglin", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateHusk => "entity.parrot.imitate.husk", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateIllusioner => "entity.parrot.imitate.illusioner", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateMagmaCube => "entity.parrot.imitate.magma_cube", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateParched => "entity.parrot.imitate.parched", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitatePhantom => "entity.parrot.imitate.phantom", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitatePiglin => "entity.parrot.imitate.piglin", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitatePiglinBrute => "entity.parrot.imitate.piglin_brute", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitatePillager => "entity.parrot.imitate.pillager", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateRavager => "entity.parrot.imitate.ravager", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateShulker => "entity.parrot.imitate.shulker", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateSilverfish => "entity.parrot.imitate.silverfish", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateSkeleton => "entity.parrot.imitate.skeleton", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateSlime => "entity.parrot.imitate.slime", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateSpider => "entity.parrot.imitate.spider", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateStray => "entity.parrot.imitate.stray", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateVex => "entity.parrot.imitate.vex", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateVindicator => "entity.parrot.imitate.vindicator", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateWarden => "entity.parrot.imitate.warden", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateWitch => "entity.parrot.imitate.witch", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateWither => "entity.parrot.imitate.wither", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateWitherSkeleton => "entity.parrot.imitate.wither_skeleton", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateZoglin => "entity.parrot.imitate.zoglin", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateZombie => "entity.parrot.imitate.zombie", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateZombieHorse => "entity.parrot.imitate.zombie_horse", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateZombieNautilus => "entity.parrot.imitate.zombie_nautilus", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateZombieVillager => "entity.parrot.imitate.zombie_villager", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotEat => "entity.parrot.eat", 1.0, Triangle(1.0, 0.2), Neutral;
+    // R16b: milking (`AbstractCow.mobInteract`: at the player; `MushroomCow`'s
+    // stew, plain or suspicious, at the mooshroom), a brown mooshroom fed a
+    // flower (2, 1), and `Bucketable.bucketMobPickup` (at the creature).
+    CowMilk => "entity.cow.milk", 1.0, Fixed(1.0), Players;
+    MooshroomMilk => "entity.mooshroom.milk", 1.0, Fixed(1.0), Neutral;
+    MooshroomSuspiciousMilk => "entity.mooshroom.suspicious_milk", 1.0, Fixed(1.0), Neutral;
+    MooshroomEat => "entity.mooshroom.eat", 2.0, Fixed(1.0), Neutral;
+    BucketFillFish => "item.bucket.fill_fish", 1.0, Fixed(1.0), Neutral;
+    BucketFillAxolotl => "item.bucket.fill_axolotl", 1.0, Fixed(1.0), Neutral;
+    BucketFillTadpole => "item.bucket.fill_tadpole", 1.0, Fixed(1.0), Neutral;
+    // R16b: `ShovelItem.useOn`'s path (`BlockTransformers`), 1, 1.
+    ShovelFlatten => "item.shovel.flatten", 1.0, Fixed(1.0), Blocks;
+    ChickenEgg => "entity.chicken.egg", 1.0, Triangle(1.0, 0.2), Neutral;
+    // R16b: `Player.getDeathSound` (the lethal hit's, at the voice pitch)
+    // and the angry enderman's call (`Enderman.getAmbientSound` while
+    // `isCreepy`).
+    PlayerDeath => "entity.player.death", 1.0, Triangle(1.0, 0.2), Players;
+    // R16b: fishing (`FishingHook.catchingFish`; `FishingRodItem.use`:
+    // `0.4 / (r × 0.4 + 0.8)`).
+    FishingBobberSplash => "entity.fishing_bobber.splash", 0.25, Triangle(1.0, 0.4), Neutral;
+    // R16b: level events 2002 and 2007 (`SPLASH_POTION_BREAK`, 1, 0.9 to 1).
+    SplashPotionBreak => "entity.splash_potion.break", 1.0, Uniform(0.9, 1.0), Neutral;
+    // R16b: the calls Java picks by the mob's state (`getAmbientSound`,
+    // `getHurtSound`, `getDeathSound`, `PiglinAi`/`HoglinAi`'s
+    // `getSoundForCurrentActivity`): in water or out of it, in the air,
+    // a screaming goat, angry, retreating, admiring or celebrating; at
+    // the voice pitch (the caller adds a baby's half).
+    DolphinAmbientWater => "entity.dolphin.ambient_water", 1.0, Triangle(1.0, 0.2), Neutral;
+    DrownedAmbientWater => "entity.drowned.ambient_water", 1.0, Triangle(1.0, 0.2), Hostile;
+    GuardianAmbientLand => "entity.guardian.ambient_land", 1.0, Triangle(1.0, 0.2), Hostile;
+    ElderGuardianAmbientLand => "entity.elder_guardian.ambient_land", 1.0, Triangle(1.0, 0.2), Hostile;
+    AxolotlIdleAir => "entity.axolotl.idle_air", 1.0, Triangle(1.0, 0.2), Neutral;
+    BreezeIdleAir => "entity.breeze.idle_air", 1.0, Triangle(1.0, 0.2), Hostile;
+    GoatScreamingAmbient => "entity.goat.screaming.ambient", 1.0, Triangle(1.0, 0.2), Neutral;
+    GoatScreamingHurt => "entity.goat.screaming.hurt", 1.0, Triangle(1.0, 0.2), Neutral;
+    GoatScreamingDeath => "entity.goat.screaming.death", 1.0, Triangle(1.0, 0.2), Neutral;
+    NautilusAmbientLand => "entity.nautilus.ambient_land", 1.0, Triangle(1.0, 0.2), Neutral;
+    NautilusHurtLand => "entity.nautilus.hurt_land", 1.0, Triangle(1.0, 0.2), Neutral;
+    NautilusDeathLand => "entity.nautilus.death_land", 1.0, Triangle(1.0, 0.2), Neutral;
+    BabyNautilusAmbientLand => "entity.baby_nautilus.ambient_land", 1.0, Triangle(1.0, 0.2), Neutral;
+    BabyNautilusHurtLand => "entity.baby_nautilus.hurt_land", 1.0, Triangle(1.0, 0.2), Neutral;
+    BabyNautilusDeathLand => "entity.baby_nautilus.death_land", 1.0, Triangle(1.0, 0.2), Neutral;
+    ZombieNautilusAmbientLand => "entity.zombie_nautilus.ambient_land", 1.0, Triangle(1.0, 0.2), Hostile;
+    ZombieNautilusHurtLand => "entity.zombie_nautilus.hurt_land", 1.0, Triangle(1.0, 0.2), Hostile;
+    ZombieNautilusDeathLand => "entity.zombie_nautilus.death_land", 1.0, Triangle(1.0, 0.2), Hostile;
+    ZoglinAngry => "entity.zoglin.angry", 1.0, Triangle(1.0, 0.2), Hostile;
+    ZombifiedPiglinAngry => "entity.zombified_piglin.angry", 1.0, Triangle(1.0, 0.2), Hostile;
+    PiglinAngry => "entity.piglin.angry", 1.0, Triangle(1.0, 0.2), Hostile;
+    PiglinRetreat => "entity.piglin.retreat", 1.0, Triangle(1.0, 0.2), Hostile;
+    PiglinAdmiringItem => "entity.piglin.admiring_item", 1.0, Triangle(1.0, 0.2), Hostile;
+    PiglinCelebrate => "entity.piglin.celebrate", 1.0, Triangle(1.0, 0.2), Hostile;
+    PiglinBruteAngry => "entity.piglin_brute.angry", 1.0, Triangle(1.0, 0.2), Hostile;
+    HoglinAngry => "entity.hoglin.angry", 1.0, Triangle(1.0, 0.2), Hostile;
+    HoglinRetreat => "entity.hoglin.retreat", 1.0, Triangle(1.0, 0.2), Hostile;
+    // R16b: the armadillo's own (`Armadillo`, `ArmadilloAi`), where its call
+    // stood in: brushed, shedding (`1 ± 0.2`), rolling up and out (the voice
+    // pitch), landing rolled, starting to unroll, peeking, and the hurt it
+    // takes rolled up.
+    ArmadilloBrush => "entity.armadillo.brush", 1.0, Fixed(1.0), Neutral;
+    // R16b: `AbstractHorse.handleEating`'s `getEatingSound` and
+    // `AbstractChestedHorse.playChestEquipsSound` (1, `1 ± 0.2`).
+    HorseEat => "entity.horse.eat", 1.0, Triangle(1.0, 0.2), Neutral;
+    BabyHorseEat => "entity.baby_horse.eat", 1.0, Triangle(1.0, 0.2), Neutral;
+    DonkeyEat => "entity.donkey.eat", 1.0, Triangle(1.0, 0.2), Neutral;
+    MuleEat => "entity.mule.eat", 1.0, Triangle(1.0, 0.2), Neutral;
+    ZombieHorseEat => "entity.zombie_horse.eat", 1.0, Triangle(1.0, 0.2), Neutral;
+    LlamaEat => "entity.llama.eat", 1.0, Triangle(1.0, 0.2), Neutral;
+    CamelEat => "entity.camel.eat", 1.0, Triangle(1.0, 0.2), Neutral;
+    CamelHuskEat => "entity.camel_husk.eat", 1.0, Triangle(1.0, 0.2), Neutral;
+    DonkeyChest => "entity.donkey.chest", 1.0, Triangle(1.0, 0.2), Neutral;
+    MuleChest => "entity.mule.chest", 1.0, Triangle(1.0, 0.2), Neutral;
+    LlamaChest => "entity.llama.chest", 1.0, Triangle(1.0, 0.2), Neutral;
+    // R16b: `Rabbit.startJumping`: `((r - r) × 0.2 + 1) × 0.8`.
+    RabbitJump => "entity.rabbit.jump", 1.0, Triangle(0.8, 0.16), Neutral;
+    ArmadilloScuteDrop => "entity.armadillo.scute_drop", 1.0, Triangle(1.0, 0.2), Neutral;
+    ArmadilloRoll => "entity.armadillo.roll", 1.0, Triangle(1.0, 0.2), Neutral;
+    ArmadilloUnrollFinish => "entity.armadillo.unroll_finish", 1.0, Triangle(1.0, 0.2), Neutral;
+    ArmadilloUnrollStart => "entity.armadillo.unroll_start", 1.0, Fixed(1.0), Neutral;
+    ArmadilloLand => "entity.armadillo.land", 1.0, Fixed(1.0), Neutral;
+    ArmadilloPeek => "entity.armadillo.peek", 1.0, Fixed(1.0), Neutral;
+    ArmadilloHurtReduced => "entity.armadillo.hurt_reduced", 1.0, Triangle(1.0, 0.2), Neutral;
+    FishingBobberRetrieve => "entity.fishing_bobber.retrieve", 1.0, Throw, Neutral;
+    EndermanScream => "entity.enderman.scream", 1.0, Triangle(1.0, 0.2), Hostile;
+    CreakingHeartIdle => "block.creaking_heart.idle", 1.0, Fixed(1.0), Blocks;
+    CreakingHeartHurt => "block.creaking_heart.hurt", 1.0, Fixed(1.0), Blocks;
+    CreakingHeartSpawn => "block.creaking_heart.spawn", 1.0, Fixed(1.0), Blocks;
+    CreakingSpawn => "entity.creaking.spawn", 1.0, Triangle(1.0, 0.2), Hostile;
+    // R16b: `playEatingSound` (`Animal.mobInteract`, `TamableAnimal.feed`):
+    // `makeSound` (volume 1, the voice pitch; a baby's 1.5) for pigs (by
+    // sound set), armadillos and nautiluses; the goat and sniffer at 1 and
+    // 0.8 to 1.2.
+    PigEat => "entity.pig.eat", 1.0, Triangle(1.0, 0.2), Neutral;
+    PigBigEat => "entity.pig_big.eat", 1.0, Triangle(1.0, 0.2), Neutral;
+    PigMiniEat => "entity.pig_mini.eat", 1.0, Triangle(1.0, 0.2), Neutral;
+    BabyPigEat => "entity.baby_pig.eat", 1.0, Triangle(1.5, 0.2), Neutral;
+    GoatEat => "entity.goat.eat", 1.0, Uniform(0.8, 1.2), Neutral;
+    GoatScreamingEat => "entity.goat.screaming.eat", 1.0, Uniform(0.8, 1.2), Neutral;
+    SnifferEat => "entity.sniffer.eat", 1.0, Uniform(0.8, 1.2), Neutral;
+    ArmadilloEat => "entity.armadillo.eat", 1.0, Triangle(1.0, 0.2), Neutral;
+    NautilusEat => "entity.nautilus.eat", 1.0, Triangle(1.0, 0.2), Neutral;
+    BabyNautilusEat => "entity.baby_nautilus.eat", 1.0, Triangle(1.5, 0.2), Neutral;
+    ZombieNautilusEat => "entity.zombie_nautilus.eat", 1.0, Triangle(1.0, 0.2), Hostile;
+    // R16b: wolf armor (`Wolf.getHurtSound` while it absorbs the hit,
+    // `actuallyHurt`'s crack, the item's break sound from
+    // `onEquippedItemBroken`, the repair, and shearing it off).
+    WolfArmorDamage => "item.wolf_armor.damage", 0.4, Triangle(1.0, 0.2), Neutral;
+    WolfArmorCrack => "item.wolf_armor.crack", 1.0, Fixed(1.0), Neutral;
+    WolfArmorBreak => "item.wolf_armor.break", 0.8, Uniform(0.8, 1.2), Neutral;
+    WolfArmorRepair => "item.wolf_armor.repair", 1.0, Fixed(1.0), Neutral;
+    ArmorUnequipWolf => "item.armor.unequip_wolf", 1.0, Fixed(1.0), Neutral;
 }
 
 impl Cue {
@@ -318,6 +615,46 @@ impl Cue {
             Cue::ItemFrameBreak => Cue::GlowItemFrameBreak,
             other => other,
         }
+    }
+
+    /// R16b: a wolf's or cat's call: its sound set and which call.
+    pub fn pet(self) -> Option<(PetSet, PetCall)> {
+        let (entity, call) = self.event().strip_prefix("entity.")?.split_once('.')?;
+        let set = match entity {
+            "wolf" => PetSet::Wolf,
+            "wolf_puglin" => PetSet::WolfPuglin,
+            "wolf_sad" => PetSet::WolfSad,
+            "wolf_angry" => PetSet::WolfAngry,
+            "wolf_grumpy" => PetSet::WolfGrumpy,
+            "wolf_big" => PetSet::WolfBig,
+            "wolf_cute" => PetSet::WolfCute,
+            "baby_wolf" => PetSet::BabyWolf,
+            "cat" => PetSet::Cat,
+            "cat_royal" => PetSet::CatRoyal,
+            "baby_cat" => PetSet::BabyCat,
+            _ => return None,
+        };
+        let call = match call {
+            "ambient" => PetCall::Ambient,
+            "hurt" => PetCall::Hurt,
+            "death" => PetCall::Death,
+            "growl" => PetCall::Growl,
+            "pant" => PetCall::Pant,
+            "whine" => PetCall::Whine,
+            "stray_ambient" => PetCall::StrayAmbient,
+            "purr" => PetCall::Purr,
+            "purreow" => PetCall::Purreow,
+            "hiss" => PetCall::Hiss,
+            "beg_for_food" => PetCall::Beg,
+            "eat" => PetCall::Eat,
+            _ => return None,
+        };
+        Some((set, call))
+    }
+
+    /// R16b: the cue for `call` in sound set `set`, where Java has one.
+    pub fn of_pet(set: PetSet, call: PetCall) -> Option<Cue> {
+        Cue::ALL.iter().copied().find(|c| c.pet() == Some((set, call)))
     }
 
     /// Dense index in [`Cue::ALL`].

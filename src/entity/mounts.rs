@@ -1888,6 +1888,14 @@ impl Entities {
         {
             s.chest = true;
             consume = true;
+            // R16b: `AbstractChestedHorse.playChestEquipsSound` (1, `1 ± 0.2`).
+            let cue = match kind {
+                MobKind::Mule => crate::event_cues::Cue::MuleChest,
+                MobKind::Donkey => crate::event_cues::Cue::DonkeyChest,
+                _ => crate::event_cues::Cue::LlamaChest,
+            };
+            self.pending_sounds
+                .push(super::EntityEvent::Sound { sound: super::MobSound::Event(cue), pos: m.pos + DVec3::Y });
         } else if let Some((heal, temper, growth)) = held.and_then(|i| food(kind, i))
             && equine(kind)
         {
@@ -1912,6 +1920,22 @@ impl Entities {
             // food did something.
             let source = super::warden::mob_source(m);
             self.sculk.post(m.pos, crate::world::vibration::GameEvent::Eat, source, None);
+            // R16b: and plays `getEatingSound` (1, `1 ± 0.2`).
+            let eat = match kind {
+                MobKind::Horse if m.baby => Some(crate::event_cues::Cue::BabyHorseEat),
+                MobKind::Horse => Some(crate::event_cues::Cue::HorseEat),
+                MobKind::Donkey => Some(crate::event_cues::Cue::DonkeyEat),
+                MobKind::Mule => Some(crate::event_cues::Cue::MuleEat),
+                MobKind::ZombieHorse => Some(crate::event_cues::Cue::ZombieHorseEat),
+                MobKind::Llama => Some(crate::event_cues::Cue::LlamaEat),
+                MobKind::Camel => Some(crate::event_cues::Cue::CamelEat),
+                MobKind::CamelHusk => Some(crate::event_cues::Cue::CamelHuskEat),
+                _ => None,
+            };
+            if let Some(cue) = eat {
+                let pos = m.pos + DVec3::Y;
+                self.pending_sounds.push(super::EntityEvent::Sound { sound: super::MobSound::Event(cue), pos });
+            }
         } else if !m.baby
             && s.rider.is_none()
             && (equine(kind) && (s.tame || held.is_none())

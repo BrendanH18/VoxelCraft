@@ -21,9 +21,7 @@ const TOP: f32 = 2.0;
 const TEXT_X: f32 = 36.0;
 const TEXT_Y: f32 = TOP + 30.0;
 const LINE: f32 = 9.0;
-/// v1.0 R17b: `book.png`'s colours: the page's paper and the cover's
-/// leather from its dark edge in.
-const PAPER: [f32; 4] = crate::render::ui::rgb(0xFEF8EA);
+/// The page text's colour.
 const INK: [f32; 4] = crate::render::ui::rgb(0x000000);
 
 fn book_left(sw: f32) -> f32 {
@@ -32,17 +30,15 @@ fn book_left(sw: f32) -> f32 {
 
 /// v1.0 R17b: the open book as `book.png` lays it out at the book's top
 /// left: the cover from x 20 to 165 and y 1 to 180 (a dark edge, then the
-/// leather), the page from x 27 to 160 and y 8 to 171. Original drawing in
-/// the texture's colours.
+/// leather), the page inside it. v1.0 R17c: painted (`render::book_art`:
+/// grained leather, aged paper, the stitched binding and the curled
+/// corner), original art in the texture's layout and colours.
 fn draw_book(ui: &mut Ui, left: f32) {
-    let (x, y) = (left, TOP);
-    ui.rect(x + 20.0, y - 1.0, 146.0, 180.0, style::srgb(0x1C0F00));
-    ui.rect(x + 21.0, y, 144.0, 178.0, style::srgb(0x4C1A0B));
-    ui.rect(x + 22.0, y + 1.0, 142.0, 176.0, style::srgb(0x652816));
-    ui.rect(x + 23.0, y + 2.0, 140.0, 174.0, style::srgb(0x75321E));
-    ui.rect(x + 26.0, y + 5.0, 136.0, 168.0, style::srgb(0xD1BFA1));
-    ui.rect(x + 27.0, y + 6.0, 134.0, 166.0, style::srgb(0xF9EED0));
-    ui.rect(x + 28.0, y + 7.0, 132.0, 164.0, PAPER);
+    use crate::render::book_art::{BOOK_ORIGIN, BOOK_RECT};
+    let (x, y) = (left + BOOK_ORIGIN.0, TOP + BOOK_ORIGIN.1 - 2.0);
+    let r = BOOK_RECT;
+    let part = [r.x as f32, r.y as f32, r.w as f32, r.h as f32];
+    ui.image(x, y, r.w as f32, r.h as f32, part, crate::render::ui::WHITE);
 }
 
 /// The book's page and its indicator, as `BookViewScreen.visitText` lays
