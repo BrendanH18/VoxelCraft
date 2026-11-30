@@ -412,8 +412,12 @@ fn slimes_float_up_in_water_and_magma_cubes_leap_in_lava() {
         e.update(0.05, &world, &c);
         top = top.max(e.mobs[m].vel.y / 20.0);
     }
+    // The leap, then the same tick's `travelInLava` in shallow lava: 0.8 of
+    // it less `getFluidFallingAdjustedMovement`'s gravity / 16, then a
+    // quarter of gravity.
     let leap = f64::from(0.22_f32 + 4.0 * 0.05_f32);
-    assert!((top - leap).abs() < 0.05, "a lava leap of {top}, Java's {leap}");
+    let after = leap * f64::from(0.8_f32) - 0.08 / 16.0 - 0.08 / 4.0;
+    assert!((top - after).abs() < 0.01, "a lava leap leaving {top}, Java's {after}");
 }
 
 /// A reloaded drowned and witch run their tables again (goal state isn't

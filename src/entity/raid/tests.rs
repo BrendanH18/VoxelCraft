@@ -1018,7 +1018,10 @@ fn raid_witches_heal_raiders_they_can_see() {
     let healing = crate::potion::Potion::from_id("healing").unwrap();
     let mut thrown = None;
     for t in 0..400 {
-        tick(&mut e, &w, &c, Difficulty::Normal);
+        let evs = tick(&mut e, &w, &c, Difficulty::Normal);
+        if evs.iter().any(|ev| matches!(ev, EntityEvent::Sound { sound: crate::entity::MobSound::Event(crate::event_cues::Cue::WitchThrow), .. })) || !e.potions.is_empty() {
+            eprintln!("R12E-DEBUG2 t {t} potions {:?}", e.potions.iter().map(|p| (p.pos, p.vel, p.thrower, p.left_owner)).collect::<Vec<_>>());
+        }
         if let Some(p) = e.potions.first() {
             assert!(p.pos.z > 0.0, "the raid's witch threw it");
             thrown = Some((t, p.potion));
