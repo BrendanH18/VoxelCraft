@@ -145,8 +145,10 @@ fn every_release_world_is_optimized_into_region_records_and_reopens() {
         assert!(!entities.items.is_empty() || m["drop"].as_array().unwrap().is_empty(), "{tag}: the dropped stack");
         drop(world);
 
-        // Again: every record is current, so every chunk is skipped.
-        let records = before.len();
+        // Again: every record (the moved chunks', and those the level file's
+        // state and entities went to) is current, so every one is skipped.
+        let records = RegionStore::open(dir.join(REGION_DIR), false).unwrap().0.stored_at_open().len();
+        assert!(records >= before.len(), "{tag}");
         let again = run(&dir, false);
         assert_eq!((again.converted(), again.skipped(), again.total()), (0, records, records), "{tag}");
         assert_eq!(storage.load_level().unwrap().props, migrated.props, "{tag}: nothing rewritten");

@@ -277,11 +277,11 @@ pub fn run(dir: &Path, erase_cache: bool, progress: &Progress) -> Result<(), Str
         let n = legacy.len() + regions.iter().filter(|p| !legacy.contains_key(p)).count();
         progress.dimension_total[index(d)].store(n, Ordering::Relaxed);
         progress.total.fetch_add(n, Ordering::Relaxed);
-        plans.push((d, storage, legacy.len()));
+        plans.push((d, storage, legacy.len(), regions));
     }
     progress.set_stage(Stage::Upgrading);
     let _ = erase_cache; // Nothing cached is saved (module notes).
-    for (d, storage, legacy) in plans {
+    for (d, storage, legacy, mut positions) in plans {
         if progress.canceled() {
             return Ok(());
         }
@@ -289,13 +289,16 @@ pub fn run(dir: &Path, erase_cache: bool, progress: &Progress) -> Result<(), Str
         for _ in 0..migrated.len() {
             progress.done(d, true);
         }
-        // Every record: read back and checked.
+        // Every record counted before (the migration's own are new and
+        // current): read back and checked.
+        if positions.is_empty() {
+            continue;
+        }
         let (store, damage) = RegionStore::open(storage.dir().join(REGION_DIR), false)
             .map_err(|e| format!("{}: region files: {e}", d.name()))?;
         for notice in damage {
             log::warn!("{}", notice.notice(d.name()));
         }
-        let mut positions: Vec<_> = store.stored_at_open().iter().copied().collect();
         positions.sort_unstable_by_key(|p| (p.y, p.z, p.x));
         for p in positions {
             if progress.canceled() {
