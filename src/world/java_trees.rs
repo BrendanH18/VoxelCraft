@@ -18,8 +18,9 @@
 //! it, so a tree is whole whichever chunk is generated first.
 
 use glam::{IVec2, IVec3};
+use rustc_hash::FxHashMap;
 
-use super::{Biome, Block, CHUNK_SIZE_I, CHUNK_VOLUME, Generator, SEA_LEVEL, TREE_REACH, TREE_TOP, ob};
+use super::{Biome, Block, CHUNK_SIZE_I, CHUNK_VOLUME, Generator, SEA_LEVEL, ob};
 use crate::world::block::{Facing, Wood};
 use crate::world::chunk::index;
 use crate::world::java_feature::{self as jf, JavaRandom};
@@ -27,14 +28,17 @@ use crate::world::noise::hash3;
 use crate::world::structure::Rng;
 use serde_json::Value;
 
-use super::java_placed::{Base, Scratch};
+use super::java_placed::{Group, Overlay, Stage};
+use crate::world::java_feature::Level;
 
 const JAVA_CELL: i32 = 16;
 
 /// R7b: the first free height over the logs and leaves of each Java
 /// chunk's trees, per column: what Java's `MOTION_BLOCKING` heightmap adds
-/// for the plant patches decorated after them in the same chunk.
-pub(super) type TreeTops = rustc_hash::FxHashMap<(i32, i32), rustc_hash::FxHashMap<(i32, i32), i32>>;
+/// for the plant patches decorated after them in the same chunk. R7c:
+/// without leaves (`MOTION_BLOCKING_NO_LEAVES`) and with them, from the
+/// Java chunk's decoration up to its trees.
+pub(super) type TreeTops = rustc_hash::FxHashMap<(i32, i32), rustc_hash::FxHashMap<(i32, i32), (i32, i32)>>;
 const TREE_SALT: u64 = 0x7EE7_0007;
 
 /// A biome's tree placed feature in Java 26.3.
@@ -300,82 +304,81 @@ fn max_water_depth(f: Feature) -> Option<i32> {
 }
 
 impl Generator {
-    /// Generation 7's trees, huge mushrooms, fallen trees and cacti whose
-    /// origin can reach the chunk at `base`.
+    /// Generation 7's trees, huge mushrooms, fallen trees and cacti that
+    /// reach the chunk at `base`: the tree stage of each Java chunk's
+    /// decoration round it (R7c: a Java chunk's trees see the ones it grew
+    /// before them). A block is written where the chunk still holds the
+    /// block the tree replaced, and a log over another Java chunk's leaves
+    /// or plants.
     pub(super) fn place_trees_v7(&self, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3) -> TreeTops {
         let mut tops = TreeTops::default();
-        let reach = TREE_REACH + 8;
-        let lo = IVec2::new(base.x - reach, base.z - reach);
-        let hi = IVec2::new(base.x + CHUNK_SIZE_I + reach, base.z + CHUNK_SIZE_I + reach);
-        let mut terrain = Base::new(self);
-        for cz in lo.y.div_euclid(JAVA_CELL)..=hi.y.div_euclid(JAVA_CELL) {
-            for cx in lo.x.div_euclid(JAVA_CELL)..=hi.x.div_euclid(JAVA_CELL) {
-                // The features of the biomes in the Java chunk, sampled on
-                // its 4 × 4 biome grid as Java collects them.
-                let mut present: Vec<Feature> = Vec::new();
-                for qz in 0..4 {
-                    for qx in 0..4 {
-                        let biome = self.terrain_column(cx * JAVA_CELL + qx * 4 + 2, cz * JAVA_CELL + qz * 4 + 2).biome;
-                        for &f in features_of(biome) {
-                            if !present.contains(&f) {
-                                present.push(f);
-                            }
-                        }
-                    }
+        for (cx, cz) in self.decorations_near(base, Group::Surface) {
+            let dec = self.decoration(cx, cz, Group::Surface);
+            for c in dec.changes(Stage::Trees) {
+                let l = c.p - base;
+                if l.cmplt(IVec3::ZERO).any() || l.cmpge(IVec3::splat(CHUNK_SIZE_I)).any() {
+                    continue;
                 }
-                // In Java's feature order.
-                for f in FEATURES.into_iter().filter(|f| present.contains(f)) {
-                    let salt = TREE_SALT ^ ((f as u64) << 32);
-                    let mut rng = Rng(hash3(cx, cz, f as i32, self.seed ^ salt));
-                    for _ in 0..count(f, &mut rng) {
-                        let x = cx * JAVA_CELL + rng.below(JAVA_CELL as u32) as i32;
-                        let z = cz * JAVA_CELL + rng.below(JAVA_CELL as u32) as i32;
-                        let mut tree = Rng(rng.next_u64());
-                        if x < lo.x || x >= hi.x || z < lo.y || z >= hi.y {
-                            continue;
-                        }
-                        let grown = self.place_tree_v7(blocks, base, &mut terrain, f, IVec2::new(x, z), &mut tree);
-                        let cell = tops.entry((cx, cz)).or_default();
-                        for (p, b) in grown.into_iter().flatten() {
-                            if b.is_log() || b.is_leaves() {
-                                let top = cell.entry((p.x, p.z)).or_insert(i32::MIN);
-                                *top = (*top).max(p.y + 1);
-                            }
-                        }
-                    }
+                let i = index(l.x as usize, l.y as usize, l.z as usize);
+                let cur = blocks[i];
+                if cur == c.was
+                    || (c.now.is_log()
+                        && (cur.is_leaves() || cur.kind() == crate::world::block::RenderKind::Cross)
+                        && !cur.is_log())
+                {
+                    blocks[i] = c.now;
                 }
             }
+            tops.insert((cx, cz), dec.tops.clone());
         }
         tops
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn place_tree_v7(
-        &self,
-        blocks: &mut [Block; CHUNK_VOLUME],
-        base: IVec3,
-        terrain: &mut Base,
-        f: Feature,
-        at: IVec2,
-        rng: &mut Rng,
-    ) -> Option<Vec<(IVec3, Block)>> {
+    /// R7c: the trees, huge mushrooms, fallen trees, cacti, lily pads and
+    /// forest rocks of Java chunk `(cx, cz)`, in Java's feature order, into
+    /// its decoration (`level`), each seeing the ones before it.
+    pub(super) fn place_trees_in_java_chunk(&self, level: &mut Overlay, cx: i32, cz: i32) {
+        // The features of the biomes in the Java chunk, sampled on its
+        // 4 × 4 biome grid as Java collects them.
+        let mut present: Vec<Feature> = Vec::new();
+        for qz in 0..4 {
+            for qx in 0..4 {
+                let biome = self.terrain_column(cx * JAVA_CELL + qx * 4 + 2, cz * JAVA_CELL + qz * 4 + 2).biome;
+                for &f in features_of(biome) {
+                    if !present.contains(&f) {
+                        present.push(f);
+                    }
+                }
+            }
+        }
+        // In Java's feature order.
+        for f in FEATURES.into_iter().filter(|f| present.contains(f)) {
+            let salt = TREE_SALT ^ ((f as u64) << 32);
+            let mut rng = Rng(hash3(cx, cz, f as i32, self.seed ^ salt));
+            for _ in 0..count(f, &mut rng) {
+                let x = cx * JAVA_CELL + rng.below(JAVA_CELL as u32) as i32;
+                let z = cz * JAVA_CELL + rng.below(JAVA_CELL as u32) as i32;
+                let mut tree = Rng(rng.next_u64());
+                self.place_tree_v7(level, f, IVec2::new(x, z), &mut tree);
+            }
+        }
+    }
+
+    fn place_tree_v7(&self, level: &mut Overlay, f: Feature, at: IVec2, rng: &mut Rng) -> Option<()> {
         let col = self.terrain_column(at.x, at.y);
         if !features_of(col.biome).contains(&f) || !self.terrain_vegetation(at.x, at.y) {
             return None;
         }
-        if col.height + TREE_TOP < base.y || col.height - 8 > base.y + CHUNK_SIZE_I {
-            return None;
-        }
         if matches!(f, Feature::CactusDesert | Feature::CactusDecorated) {
-            self.cactus_patch(blocks, base, at, rng);
+            self.cactus_patch(level, at, rng);
             return None;
         }
         if f == Feature::Waterlily {
-            self.waterlily_patch(blocks, base, at, rng);
+            self.waterlily_patch(level, at, rng);
             return None;
         }
         if f == Feature::ForestRock {
-            self.forest_rock(blocks, base, IVec3::new(at.x, col.height + 1, at.y), rng);
+            self.forest_rock(level, IVec3::new(at.x, col.height + 1, at.y), rng);
             return None;
         }
         // `surface_water_depth_filter`: the sea fills up to y 62, over
@@ -403,7 +406,7 @@ impl Generator {
             }
             if choice == 3 {
                 let spruce = Value::String("spruce_checked".into());
-                return self.grow_v7(blocks, base, terrain, ground, &spruce, None, rng);
+                return self.grow_v7(level, ground, &spruce, None, rng);
             }
             let surface = self.ground_block(col, at.x, at.y);
             if !ob::dirt_like(surface) {
@@ -416,9 +419,9 @@ impl Generator {
             });
             if !tree_blocks.is_empty() && self.tree_terrain_clear(ground, &tree_blocks) {
                 for &(p, b) in &tree_blocks {
-                    Self::put(blocks, base, p, b);
+                    put_into(level, p, b);
                 }
-                return Some(tree_blocks);
+                return Some(());
             }
             return None;
         }
@@ -427,70 +430,54 @@ impl Generator {
         let mut probe = Rng(rng.0);
         let choice = choose(sel, &mut probe);
         if let Some((wood, super_birch)) = fallen(&choice) {
-            self.fallen_tree(blocks, base, ground, wood, super_birch, &mut probe);
+            self.fallen_tree(level, ground, wood, super_birch, &mut probe);
             return None;
         }
         let filter = top_sapling(f).map(|s| serde_json::json!({"type": "would_survive", "state": s}));
         let selector = serde_json::json!({ "feature": sel.clone(), "placement": [] });
-        self.grow_v7(blocks, base, terrain, ground, &selector, filter.as_ref(), rng)
+        self.grow_v7(level, ground, &selector, filter.as_ref(), rng)
     }
 
     /// Runs the placed feature `placed` (a tree selector or a tree) from the
-    /// trunk's foot over `ground`, against the carved terrain, and writes
-    /// this chunk's share: blocks no other tree took, logs over leaves and
-    /// plants. Trees read only the terrain and themselves, so every chunk
-    /// grows the same tree.
-    #[allow(clippy::too_many_arguments)]
+    /// trunk's foot over `ground`, against the Java chunk's decoration so
+    /// far (R7c: the terrain and the trees before it), and keeps it unless
+    /// it fails or cuts into an adapted terrain's relief.
     fn grow_v7(
         &self,
-        blocks: &mut [Block; CHUNK_VOLUME],
-        base: IVec3,
-        terrain: &mut Base,
+        level: &mut Overlay,
         ground: IVec3,
         placed: &Value,
         filter: Option<&Value>,
         rng: &mut Rng,
-    ) -> Option<Vec<(IVec3, Block)>> {
+    ) -> Option<()> {
         let origin = ground + IVec3::Y;
         let mut own = Rng(rng.next_u64());
-        let mut scratch = Scratch::new(terrain);
+        let mut layer = Layer::new(level);
         if let Some(filter) = filter
-            && !jf::test(filter, &mut scratch, origin)
+            && !jf::test(filter, &mut layer, origin)
         {
             return None;
         }
-        if !jf::place_placed(placed, &mut scratch, &mut own, origin) {
+        if !jf::place_placed(placed, &mut layer, &mut own, origin) {
             return None;
         }
-        let grown: Vec<(IVec3, Block)> =
-            scratch.placed.iter().filter(|(_, (was, now))| was != now).map(|(&p, &(_, now))| (p, now)).collect();
+        let grown = layer.changes();
         if grown.is_empty() || !self.tree_terrain_clear(ground, &grown) {
             return None;
         }
-        for (&p, &(was, now)) in &scratch.placed {
-            let l = p - base;
-            if was == now || l.cmplt(IVec3::ZERO).any() || l.cmpge(IVec3::splat(CHUNK_SIZE_I)).any() {
-                continue;
-            }
-            let i = index(l.x as usize, l.y as usize, l.z as usize);
-            let cur = blocks[i];
-            if cur == was
-                || (now.is_log()
-                    && (cur.is_leaves() || cur.kind() == crate::world::block::RenderKind::Cross)
-                    && !cur.is_log())
-            {
-                blocks[i] = now;
-            }
-        }
-        Some(grown)
+        layer.commit();
+        Some(())
     }
 
     /// Whether `p` is open for a fallen log (`TreeFeature.validTreePos`)
     /// and whether the block under it is solid ground, from the terrain
     /// heights, which every chunk sees alike.
-    fn fallen_cell(&self, p: IVec3) -> (bool, bool) {
+    fn fallen_cell(&self, level: &mut Overlay, p: IVec3) -> (bool, bool) {
         let col = self.terrain_column(p.x, p.z);
-        let open = p.y > col.height && (p.y >= SEA_LEVEL || col.height >= SEA_LEVEL - 1);
+        // R7c: and not a block an earlier tree of the Java chunk placed.
+        let b = level.get(p);
+        let free = jf::air(b) || jf::in_tag("replaceable_by_trees", b);
+        let open = free && p.y > col.height && (p.y >= SEA_LEVEL || col.height >= SEA_LEVEL - 1);
         (open, p.y - 1 == col.height && col.height >= SEA_LEVEL - 1)
     }
 
@@ -502,8 +489,7 @@ impl Generator {
     /// often as brown).
     fn fallen_tree(
         &self,
-        blocks: &mut [Block; CHUNK_VOLUME],
-        base: IVec3,
+        level: &mut Overlay,
         ground: IVec3,
         wood: Wood,
         super_birch: bool,
@@ -519,7 +505,7 @@ impl Generator {
                 (IVec3::NEG_Z, Facing::South),
                 (IVec3::Z, Facing::North),
             ] {
-                if rng.below(3) > 0 && self.fallen_cell(stump + d).0 {
+                if rng.below(3) > 0 && self.fallen_cell(level, stump + d).0 {
                     out.push((stump + d, ob::vine(facing)));
                 }
             }
@@ -535,7 +521,7 @@ impl Generator {
         let length = lo + rng.below((hi - lo + 1) as u32) as i32 - 2;
         let mut start = stump + dir * (2 + rng.below(2) as i32) + IVec3::Y;
         for _ in 0..6 {
-            let (open, over) = self.fallen_cell(start);
+            let (open, over) = self.fallen_cell(level, start);
             if open && over {
                 break;
             }
@@ -543,7 +529,7 @@ impl Generator {
         }
         let mut gap = 0;
         let fits = (0..length).all(|i| {
-            let (open, over) = self.fallen_cell(start + dir * i);
+            let (open, over) = self.fallen_cell(level, start + dir * i);
             gap = if over { 0 } else { gap + 1 };
             open && gap <= 2
         });
@@ -559,7 +545,7 @@ impl Generator {
             }
             for p in order {
                 let mushroom = if rng.below(3) < 2 { Block::RED_MUSHROOM } else { Block::BROWN_MUSHROOM };
-                if (rng.unit() as f32) <= 0.1 && self.fallen_cell(p + IVec3::Y).0 {
+                if (rng.unit() as f32) <= 0.1 && self.fallen_cell(level, p + IVec3::Y).0 {
                     out.push((p + IVec3::Y, mushroom));
                 }
             }
@@ -568,14 +554,14 @@ impl Generator {
             return;
         }
         for (p, b) in out {
-            Self::put(blocks, base, p, b);
+            put_into(level, p, b);
         }
     }
 
     /// `patch_waterlily` from origin `at`: ten tries offset by trapezoids
     /// (±7 across, ±3 up) from the `WORLD_SURFACE_WG` surface, each into
     /// air over still water (the sea, or a swamp's pools at y 62).
-    fn waterlily_patch(&self, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3, at: IVec2, rng: &mut Rng) {
+    fn waterlily_patch(&self, level: &mut Overlay, at: IVec2, rng: &mut Rng) {
         let surface = self.terrain_column(at.x, at.y).height.max(SEA_LEVEL - 1) + 1;
         let trapezoid = |rng: &mut Rng, r: i32| rng.below(r as u32 + 1) as i32 - rng.below(r as u32 + 1) as i32;
         for _ in 0..10 {
@@ -590,7 +576,7 @@ impl Generator {
                 col.height == SEA_LEVEL - 1 && self.ground_block(col, p.x, p.z) == Block::WATER
             };
             if water {
-                Self::put(blocks, base, p, ob::LILY_PAD);
+                put_into(level, p, ob::LILY_PAD);
             }
         }
     }
@@ -598,7 +584,7 @@ impl Generator {
     /// `forest_rock`: `BlockBlobFeature` of mossy cobblestone on the
     /// surface, three blobs of radius 0 to 1 per axis, each from a cell
     /// beside or below the last.
-    fn forest_rock(&self, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3, mut origin: IVec3, rng: &mut Rng) {
+    fn forest_rock(&self, level: &mut Overlay, mut origin: IVec3, rng: &mut Rng) {
         let mut out = Vec::new();
         for _ in 0..3 {
             let r = IVec3::new(rng.below(2) as i32, rng.below(2) as i32, rng.below(2) as i32);
@@ -616,7 +602,7 @@ impl Generator {
         }
         if self.tree_terrain_clear(origin, &out) {
             for (p, b) in out {
-                Self::put(blocks, base, p, b);
+                put_into(level, p, b);
             }
         }
     }
@@ -626,7 +612,7 @@ impl Generator {
     /// `MOTION_BLOCKING` surface, each into air a cactus survives in, a
     /// column one to three blocks tall (biased to the bottom) with a
     /// flower on top one time in four.
-    fn cactus_patch(&self, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3, at: IVec2, rng: &mut Rng) {
+    fn cactus_patch(&self, level: &mut Overlay, at: IVec2, rng: &mut Rng) {
         let top = self.terrain_column(at.x, at.y).height + 1;
         let trapezoid = |rng: &mut Rng, r: i32| rng.below(r as u32 + 1) as i32 - rng.below(r as u32 + 1) as i32;
         for _ in 0..10 {
@@ -651,12 +637,88 @@ impl Generator {
                 continue;
             }
             for dy in 0..tall {
-                Self::put(blocks, base, p + IVec3::Y * dy, Block::CACTUS);
+                put_into(level, p + IVec3::Y * dy, Block::CACTUS);
             }
             if flower {
-                Self::put(blocks, base, p + IVec3::Y * tall, crate::world::biome_plants::CACTUS_FLOWER);
+                put_into(level, p + IVec3::Y * tall, crate::world::biome_plants::CACTUS_FLOWER);
             }
         }
+    }
+}
+
+/// [`Generator::put`]'s rule against the Java chunk's decoration: a block
+/// goes into air, a non-leaf over leaves, mangrove roots and logs into
+/// water, mud and plants, a log over a plant, a creaking heart into a pale
+/// oak log.
+fn put_into(level: &mut Overlay, p: IVec3, b: Block) {
+    let slot = level.get(p);
+    let mangrove = b == ob::MANGROVE_ROOTS || b == Block::MANGROVE_LOG;
+    if slot == Block::AIR
+        || (!b.is_leaves() && slot.is_leaves())
+        || (mangrove && (slot == Block::WATER || slot == ob::MUD || slot.is_replaceable()))
+        || (b.is_log() && slot.kind() == crate::world::block::RenderKind::Cross)
+        || (crate::world::creaking::heart(b).is_some() && slot == ob::PALE_OAK_LOG)
+    {
+        level.set(p, b);
+    }
+}
+
+/// R7c: one tree's writes over the Java chunk's decoration, kept apart
+/// until the tree is accepted (a tree that fails, or would cut into an
+/// adapted terrain's relief, leaves nothing).
+struct Layer<'l, 'b, 'g> {
+    parent: &'l mut Overlay<'b, 'g>,
+    own: FxHashMap<IVec3, Block>,
+    order: Vec<IVec3>,
+}
+
+impl<'l, 'b, 'g> Layer<'l, 'b, 'g> {
+    fn new(parent: &'l mut Overlay<'b, 'g>) -> Self {
+        Self { parent, own: FxHashMap::default(), order: Vec::new() }
+    }
+
+    /// The blocks this tree changes, with their new states.
+    fn changes(&mut self) -> Vec<(IVec3, Block)> {
+        let mut out = Vec::new();
+        for &p in &self.order {
+            let b = self.own[&p];
+            if self.parent.get(p) != b {
+                out.push((p, b));
+            }
+        }
+        out
+    }
+
+    fn commit(self) {
+        for p in self.order {
+            self.parent.set(p, self.own[&p]);
+        }
+    }
+}
+
+impl Level for Layer<'_, '_, '_> {
+    fn get(&mut self, p: IVec3) -> Block {
+        match self.own.get(&p) {
+            Some(&b) => b,
+            None => self.parent.get(p),
+        }
+    }
+
+    fn set(&mut self, p: IVec3, b: Block) {
+        if !(crate::world::chunk::WORLD_MIN_Y..crate::world::chunk::WORLD_MAX_Y).contains(&p.y) {
+            return;
+        }
+        if self.own.insert(p, b).is_none() {
+            self.order.push(p);
+        }
+    }
+
+    fn ground_top(&mut self, x: i32, z: i32) -> i32 {
+        self.parent.ground_top(x, z)
+    }
+
+    fn heightmap(&mut self, kind: &str, x: i32, z: i32) -> i32 {
+        self.parent.heightmap(kind, x, z)
     }
 }
 

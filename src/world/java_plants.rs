@@ -411,7 +411,7 @@ impl Generator {
                         .get(&(p.x.div_euclid(JAVA_CELL), p.z.div_euclid(JAVA_CELL)))
                         .and_then(|c| c.get(&(p.x, p.z)))
                 {
-                    top = top.max(*t);
+                    top = top.max(t.1);
                 }
                 let q = IVec3::new(p.x, top, p.z);
                 next(self, q, rng, r);

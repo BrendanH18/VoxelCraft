@@ -205,6 +205,20 @@ pub fn eyeblossom_attempts(
     surface: &mut dyn FnMut(i32, i32) -> Option<i32>,
     out: &mut Vec<IVec3>,
 ) {
+    eyeblossom_attempts_heights(seed, chunk_x, chunk_z, &mut |x, z, _| surface(x, z), out);
+}
+
+/// [`eyeblossom_attempts`] with the heightmap each patch reads (v1.0
+/// second gap round R7c, generation 7): `surface(x, z, leaves)` is
+/// `MOTION_BLOCKING_NO_LEAVES` for `pale_garden_flowers` and, with
+/// `leaves`, `MOTION_BLOCKING` for `flower_pale_garden`.
+pub fn eyeblossom_attempts_heights(
+    seed: u64,
+    chunk_x: i32,
+    chunk_z: i32,
+    surface: &mut dyn FnMut(i32, i32, bool) -> Option<i32>,
+    out: &mut Vec<IVec3>,
+) {
     for cz in -1..=1 {
         for cx in -1..=1 {
             let (bx, bz) = (chunk_x + cx * 16, chunk_z + cz * 16);
@@ -212,7 +226,7 @@ pub fn eyeblossom_attempts(
             // `pale_garden_flowers`: rarity 8, in_square, heightmap, biome, count 96.
             if rng.int(8) == 0 {
                 let (x, z) = (bx + rng.int(16), bz + rng.int(16));
-                if let Some(h) = surface(x, z) {
+                if let Some(h) = surface(x, z, false) {
                     let tri = |rng: &mut Rng, half: u32| rng.int(half + 1) + rng.int(half + 1) - half as i32;
                     for _ in 0..96 {
                         let (dx, dy, dz) = (tri(&mut rng, 7), tri(&mut rng, 3), tri(&mut rng, 7));
@@ -227,7 +241,7 @@ pub fn eyeblossom_attempts(
             // `flower_pale_garden`: rarity 32, in_square, heightmap, biome.
             if cx == 0 && cz == 0 && rng.int(32) == 0 {
                 let (x, z) = (bx + rng.int(16), bz + rng.int(16));
-                if let Some(h) = surface(x, z) {
+                if let Some(h) = surface(x, z, true) {
                     out.push(IVec3::new(x, h + 1, z));
                 }
             }
@@ -248,6 +262,22 @@ pub fn eyeblossom_attempts_square(
     for dz in (0..size).step_by(16) {
         for dx in (0..size).step_by(16) {
             eyeblossom_attempts(seed, x0 + dx, z0 + dz, surface, out);
+        }
+    }
+}
+
+/// [`eyeblossom_attempts_heights`] for a storage chunk (R7c).
+pub fn eyeblossom_attempts_square_heights(
+    seed: u64,
+    x0: i32,
+    z0: i32,
+    size: i32,
+    surface: &mut dyn FnMut(i32, i32, bool) -> Option<i32>,
+    out: &mut Vec<IVec3>,
+) {
+    for dz in (0..size).step_by(16) {
+        for dx in (0..size).step_by(16) {
+            eyeblossom_attempts_heights(seed, x0 + dx, z0 + dz, surface, out);
         }
     }
 }
