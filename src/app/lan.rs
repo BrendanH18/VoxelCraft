@@ -905,6 +905,10 @@ impl Game {
         }
         session.cancel_mining();
         session.cancel_consumption();
+        // v1.0 R17c: a new merchant screen starts on the first offer.
+        if let Container::Trading(_) = container {
+            session.work_choice = None;
+        }
         let (id, at) = (session.id, session.player.pos);
         peer.body.let_go();
         peer.body.container = container;
@@ -1224,9 +1228,6 @@ impl Game {
         peer.body.container = container;
         for request in done.map(|(_, r)| r).unwrap_or_default() {
             match request {
-                super::screen::Request::Popup(text) => {
-                    let _ = peer.connection.send(Packet::Chat(text));
-                }
                 super::screen::Request::Close => self.peer_close(peer),
             }
         }
@@ -1288,9 +1289,6 @@ impl Game {
         peer.body.container = container;
         for request in done.map(|(_, r)| r).unwrap_or_default() {
             match request {
-                super::screen::Request::Popup(text) => {
-                    let _ = peer.connection.send(Packet::Chat(text));
-                }
                 super::screen::Request::Close => self.peer_close(peer),
             }
         }
@@ -1721,7 +1719,10 @@ impl Game {
                         "levels":levels})
                 }
                 Container::Trading(id) => match self.mobs.entities.merchant(id) {
-                    Some(m) => json!({"kind":"trading","uid":m.uid,"trade":m.trade_view()}),
+                    // v1.0 R17c: with the guest's prices, payment slots and
+                    // selected offer (`MerchantMenu`).
+                    Some(m) => json!({"kind":"trading","uid":m.uid,"trade":m.trade_view_for(bot.agent.session.id),
+                        "work":work,"choice":bot.agent.session.work_choice}),
                     None => json!({"kind":"inventory"}),
                 },
                 Container::Minecart(id) => {
@@ -2258,7 +2259,10 @@ impl Game {
                 }
             }
             (Some("trading"), _) => match c["trade"]["id"].as_u64() {
-                Some(id) => Container::Trading(id),
+                Some(id) => {
+                    self.session.work_choice = c["choice"].as_u64().and_then(|v| u16::try_from(v).ok());
+                    Container::Trading(id)
+                }
                 None => Container::Inventory,
             },
             (Some("vehicle"), _) => match c["id"].as_u64().and_then(|id| u32::try_from(id).ok()) {
@@ -2521,6 +2525,9 @@ pub(super) fn encode_slot(slot: SlotRef) -> Option<u16> {
         SlotRef::SmithAddition => 532,
         SlotRef::SmithResult => 533,
         SlotRef::Trade(i) if i < 10 => 540 + i as u16,
+        // v1.0 R17c: the merchant's payment slots and result.
+        SlotRef::TradePay(i) if i < 2 => 570 + i as u16,
+        SlotRef::TradeResult => 572,
         // v0.15 Track B workstations.
         SlotRef::CutInput => 550,
         SlotRef::CutResult => 551,
@@ -2591,6 +2598,9 @@ fn decode_slot(slot: u16, container: Container, mode: GameMode, grid_size: usize
             _ => SlotRef::SmithResult,
         }),
         540..=549 if matches!(container, Container::Trading(_)) => Some(SlotRef::Trade((slot - 540) as usize)),
+        570..=572 if matches!(container, Container::Trading(_)) => {
+            Some(if slot == 572 { SlotRef::TradeResult } else { SlotRef::TradePay((slot - 570) as usize) })
+        }
         550 | 551 | 600..=699 if matches!(container, Container::Stonecutter(_)) => Some(match slot {
             550 => SlotRef::CutInput,
             551 => SlotRef::CutResult,

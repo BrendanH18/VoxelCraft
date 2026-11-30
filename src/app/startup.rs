@@ -337,6 +337,7 @@ impl Game {
                 .unwrap_or_default(),
             hotbars_path,
             work_scroll: 0,
+            trade_drag: false,
             cursor_px: (0.0, 0.0),
             body: Default::default(),
             show_hud: !args.no_hud,

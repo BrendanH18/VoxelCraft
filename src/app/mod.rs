@@ -231,8 +231,11 @@ struct Game {
     /// `saves/hotbars.txt`; `None` in scripted runs, which save nothing.
     hotbars_path: Option<std::path::PathBuf>,
     /// Rows scrolled in the stonecutter's recipe list or the loom's
-    /// pattern list (v0.15 Track B).
+    /// pattern list (v0.15 Track B), or the merchant's offers (`scrollOff`,
+    /// v1.0 R17c).
     work_scroll: usize,
+    /// v1.0 R17c: the merchant screen's scroller is held (`isDragging`).
+    trade_drag: bool,
     /// Mouse position in physical pixels (for the inventory screen).
     cursor_px: (f32, f32),
     /// The host player's hands and open screen.
@@ -758,6 +761,7 @@ impl ApplicationHandler for App {
                     game.death_cursor_moved();
                 }
                 game.creative_drag();
+                game.trade_dragged();
                 game.screen_drag_moved();
             }
             WindowEvent::Focused(true) => game.had_focus = true,
@@ -862,12 +866,16 @@ impl ApplicationHandler for App {
                     {
                         game.creative_clone();
                     } else if pressed {
+                        // v1.0 R17c: the merchant's scroll bar (Java takes
+                        // any button there).
+                        game.trade_press();
                         game.note_screen_click(button);
                         game.inventory_click(button == MouseButton::Right);
                     } else if button == MouseButton::Left && game.creative_release() {
                         game.creative.dragging = false;
                     } else {
                         game.screen_release(button);
+                        game.trade_drag = false;
                         if button == MouseButton::Left {
                             game.creative.dragging = false;
                         }
@@ -1264,6 +1272,9 @@ impl Game {
             // v0.18 Track 4: `CreativeModeInventoryScreen.mouseScrolled`
             // takes the scaled wheel as it comes.
             self.creative_wheel(lines);
+        } else if self.inventory_open && matches!(self.body.container, Container::Trading(_)) {
+            // v1.0 R17c: `MerchantScreen.mouseScrolled`.
+            self.trade_wheel(lines);
         } else if self.inventory_open {
             // Small steps add up, as on the hotbar, so low sensitivities still scroll.
             if self.scroll != 0.0 && lines.signum() != self.scroll.signum() {
@@ -1801,7 +1812,6 @@ impl Game {
         let mut close = false;
         for request in std::mem::take(&mut s.requests) {
             match request {
-                screen::Request::Popup(text) => self.show_popup(&text),
                 screen::Request::Close => close = true,
             }
         }
