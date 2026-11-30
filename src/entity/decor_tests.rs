@@ -61,16 +61,16 @@ fn frames_hang_on_solid_faces_hold_and_turn_items_and_pop_them() {
 
     let (eye, dir) = aim(GROUND as f64 + 2.5);
     let mut inv = inventory(Item::DIAMOND, 3);
-    assert_eq!(e.use_decor(eye, dir, 3.0, &mut inv, 0, false).map(|u| u.1), Some(Effect::ItemAdded));
+    assert_eq!(e.use_decor(eye, dir, 3.0, &mut inv, 0, false).map(|u| u.1), Some(Effect::ItemAdded { glow: false }));
     assert_eq!(inv.slots[0].map(|s| s.count), Some(2));
     assert_eq!(e.decor[0].item.map(|s| (s.item, s.count)), Some((Item::DIAMOND, 1)));
     // A full frame turns its item an eighth each click, eight to a turn.
     for turn in 1..=9 {
-        assert_eq!(e.use_decor(eye, dir, 3.0, &mut inv, 0, false).map(|u| u.1), Some(Effect::ItemRotated));
+        assert_eq!(e.use_decor(eye, dir, 3.0, &mut inv, 0, false).map(|u| u.1), Some(Effect::ItemRotated { glow: false }));
         assert_eq!(e.decor[0].rotation, turn % ROTATIONS);
     }
     // A hit pops the item out and leaves the frame; the next breaks it.
-    assert_eq!(e.hurt_decor(eye, dir, 3.0, false).map(|h| h.1), Some(Effect::ItemRemoved));
+    assert_eq!(e.hurt_decor(eye, dir, 3.0, false).map(|h| h.1), Some(Effect::ItemRemoved { glow: false }));
     assert_eq!(e.items.last().map(|i| i.stack.item), Some(Item::DIAMOND));
     assert_eq!(e.hurt_decor(eye, dir, 3.0, false).map(|h| h.1), Some(Effect::Broken(Kind::Frame { glow: false })));
     assert_eq!(e.items.last().map(|i| i.stack.item), Some(Item::ITEM_FRAME));
@@ -155,7 +155,7 @@ fn armor_stands_face_the_player_wear_armor_and_break_on_a_double_hit() {
 
     let (eye, dir) = (DVec3::new(3.5, GROUND as f64 + 2.4, 6.0), DVec3::NEG_Z);
     let mut inv = inventory(Item::armor(ArmorPiece::Chestplate, ArmorMaterial::Diamond), 1);
-    assert_eq!(e.use_decor(eye, dir, 4.0, &mut inv, 0, false).map(|u| u.1), Some(Effect::Equipped));
+    assert!(matches!(e.use_decor(eye, dir, 4.0, &mut inv, 0, false).map(|u| u.1), Some(Effect::Equipped(_))));
     assert!(inv.slots[0].is_none());
     assert_eq!(
         e.decor[0].armor[ArmorPiece::Chestplate as usize].map(|s| s.item),
@@ -166,7 +166,7 @@ fn armor_stands_face_the_player_wear_armor_and_break_on_a_double_hit() {
     assert_eq!(e.use_decor(eye, dir, 4.0, &mut stick, 0, false).map(|u| u.1), Some(Effect::Refused));
     // Empty-handed at chest height takes the chestplate back.
     let chest = (DVec3::new(3.5, GROUND as f64 + 2.2, 6.0), DVec3::NEG_Z);
-    assert_eq!(e.use_decor(chest.0, chest.1, 4.0, &mut inv, 0, false).map(|u| u.1), Some(Effect::Equipped));
+    assert!(matches!(e.use_decor(chest.0, chest.1, 4.0, &mut inv, 0, false).map(|u| u.1), Some(Effect::Equipped(_))));
     assert_eq!(inv.slots[0].map(|s| s.item), Some(Item::armor(ArmorPiece::Chestplate, ArmorMaterial::Diamond)));
     e.use_decor(eye, dir, 4.0, &mut inv, 0, false);
 

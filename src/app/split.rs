@@ -314,7 +314,9 @@ impl Game {
                 match event {
                     Event::Broke(pos, block) => self.audio.block_break(block, pos),
                     Event::Placed(pos, block) => self.audio.block_place(block, pos),
-                    Event::Bucket(effect) => super::bucket::feedback(&mut self.audio, effect),
+                    Event::Bucket(effect) => {
+                        super::bucket::feedback(&mut self.audio, effect, bot.agent.session.player.pos)
+                    }
                     Event::HoneyDrink => {
                         self.audio.play(
                             crate::audio::Sound::HoneyDrink,

@@ -22,6 +22,7 @@ mod crafter;
 pub mod creatures;
 mod dsp;
 mod events;
+pub mod event_sounds;
 mod export;
 mod flight;
 mod fox;
@@ -303,6 +304,35 @@ impl Audio {
     /// width`, the triangular pitch spread many sounds use.
     pub fn spread(&mut self, width: f32) -> f32 {
         1.0 + (self.rng.f32() - self.rng.f32()) * width
+    }
+
+    /// v1.0 second gap round R16: one of the Java events that used to play
+    /// a stand-in, at Java's volume (gain at most 1; louder carries farther,
+    /// [`Sound::java_range`]) and pitch roll, in its category unless
+    /// `source` says otherwise (an entity's or the player's own).
+    pub fn play_event(&mut self, cue: voxelcraft::event_cues::Cue, pos: Option<DVec3>, source: Option<SoundSource>) {
+        let (a, b) = (self.rng.f32(), self.rng.f32());
+        let pitch = cue.pitch().roll(a, b);
+        self.play_event_at(cue, pos, source, pitch);
+    }
+
+    /// [`Audio::play_event`] at a pitch the caller worked out.
+    pub fn play_event_at(
+        &mut self,
+        cue: voxelcraft::event_cues::Cue,
+        pos: Option<DVec3>,
+        source: Option<SoundSource>,
+        pitch: f32,
+    ) {
+        let volume = cue.volume_roll(self.rng.f32()).min(1.0);
+        let sound = Sound::Event(cue);
+        self.play_in(source.unwrap_or(sound.source()), sound, pos, volume, (pitch, pitch));
+    }
+
+    /// v1.0 second gap round R16: a uniform roll in `0..1` (Java's
+    /// `nextFloat`) for a sound's pitch or volume.
+    pub fn uniform(&mut self) -> f32 {
+        self.rng.f32()
     }
 
     /// v1.0 second gap round R16: true one time in `1 / p` (Java's

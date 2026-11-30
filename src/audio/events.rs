@@ -170,6 +170,7 @@ impl Sound {
             Sound::MobStep(c) => s(c.event()),
             Sound::Combat(c) => s(c.event()),
             Sound::Building(c) => s(c.event()),
+            Sound::Event(c) => s(c.event()),
         }
     }
 }
@@ -205,6 +206,8 @@ impl Sound {
             Sound::Wither(crate::entity::wither::Cue::Shoot | crate::entity::wither::Cue::BreakBlocks) => 2.0,
             Sound::Flight(voxelcraft::content::fireworks::Cue::Launch) => 3.0,
             Sound::Building(super::building::Cue::FireExtinguish) => 2.6,
+            Sound::Event(voxelcraft::event_cues::Cue::ShulkerShoot | voxelcraft::event_cues::Cue::FrogEat) => 2.0,
+            Sound::Event(voxelcraft::event_cues::Cue::FrogTongue) => 2.0,
             Sound::Warden(c) => match c {
                 W::AttackImpact | W::Step => 10.0,
                 W::Agitated | W::Dig | W::Emerge | W::Heartbeat | W::Sniff | W::TendrilClicks => 5.0,

@@ -391,15 +391,16 @@ pub fn clicked_slot(armor: &[Option<Stack>; 4], y: f64) -> Option<ArmorPiece> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
     Placed(Kind),
-    /// An item went into a frame (`ITEM_FRAME_ADD_ITEM`).
-    ItemAdded,
-    ItemRotated,
-    ItemRemoved,
+    /// An item went into a frame (`ITEM_FRAME_ADD_ITEM`; a glow frame's own).
+    ItemAdded { glow: bool },
+    ItemRotated { glow: bool },
+    ItemRemoved { glow: bool },
     Broken(Kind),
     /// A first hit on an armor stand.
     Wobbled,
-    /// An armor stand took or gave a piece.
-    Equipped,
+    /// An armor stand took or gave a piece; the item it now wears there
+    /// (v1.0 second gap round R16: its equip sound).
+    Equipped(Option<Item>),
     /// The decoration took the click but nothing happened (Java's `FAIL`).
     Refused,
 }
@@ -508,17 +509,17 @@ impl Entities {
         let held = inventory.get(slot);
         let d = &mut self.decor[i];
         match d.kind {
-            Kind::Frame { .. } => {
+            Kind::Frame { glow } => {
                 if d.item.is_some() {
                     d.rotation = (d.rotation + 1) % ROTATIONS;
-                    return Some((at, Effect::ItemRotated));
+                    return Some((at, Effect::ItemRotated { glow }));
                 }
                 let stack = held?;
                 d.item = Some(Stack { count: 1, ..stack });
                 if !creative {
                     inventory.take_one(slot);
                 }
-                Some((at, Effect::ItemAdded))
+                Some((at, Effect::ItemAdded { glow }))
             }
             Kind::Painting(_) => None,
             Kind::Stand => {
@@ -547,7 +548,7 @@ impl Entities {
                         inventory.slots[slot] = worn;
                     }
                 }
-                Some((at, Effect::Equipped))
+                Some((at, Effect::Equipped(d.armor[piece as usize].map(|s| s.item))))
             }
         }
     }
@@ -603,14 +604,14 @@ impl Entities {
         let drops = !creative && rule;
         let d = &mut self.decor[i];
         match d.kind {
-            Kind::Frame { .. } if d.item.is_some() => {
+            Kind::Frame { glow } if d.item.is_some() => {
                 // The framed item pops out; the frame stays.
                 let stack = d.item.take();
                 let spot = drop_spot(d);
                 if let Some(s) = stack.filter(|_| drops) {
                     self.items.push(ItemEntity::new(s, spot, DVec3::ZERO, 0.5, &mut self.rng));
                 }
-                (at, Effect::ItemRemoved)
+                (at, Effect::ItemRemoved { glow })
             }
             Kind::Stand if !creative && d.last_hit.is_none_or(|last| now.saturating_sub(last) > BREAK_WINDOW) => {
                 d.last_hit = Some(now);
