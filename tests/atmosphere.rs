@@ -52,6 +52,7 @@ fn plains_noon() -> Eye {
         darkness: None,
         night_vision: 0.0,
         water_vision: 0.0,
+        boss_darkening: 0.0,
     }
 }
 

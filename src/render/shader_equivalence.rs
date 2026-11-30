@@ -1,11 +1,15 @@
-//! v1.0 Track 2: the chunk shader's cheaper lighting and fog give the same
-//! pixels. These tests mirror `shaders/chunk.wgsl` in `f32` (the mirror is
-//! checked against the shader's text) and compare the v0.18 per-fragment
-//! form with the v1.0 one, byte for byte on the sRGB target:
+//! v1.0 Track 2: the chunk shader's cheaper fog gives the same pixels, and
+//! v1.0 R15b: every lit shader's lightmap is Java 26.3's. These tests
+//! mirror the shaders in `f32` (the mirror is checked against each
+//! shader's text):
 //!
-//! - **Lightmap.** v0.18 ran `overworld_light` (three `pow`s) on every
-//!   fragment. When a quad's four corners carry the same light, v1.0 runs it
-//!   once per vertex and the fragment only multiplies by the corner shade.
+//! - **Lightmap.** Java's `Lightmap` renders `lightmap.fsh` into a 16 × 16
+//!   RGBA8 texture, and `terrain.vsh`, `block.vsh`, `entity.vsh`,
+//!   `particle.vsh` and the weather pass sample it per vertex with linear
+//!   filtering at `sample_lightmap.glsl`'s coordinates. The shaders work out
+//!   the texels they read (`lightmap_texel`, rounded to 8 bits) and blend
+//!   them as the filter does (`sample_lightmap`); the chunk shader does it
+//!   per corner and interpolates the colour, as Java's vertex colour is.
 //! - **Fog colour.** v0.18 encoded the constant fog colour to sRGB on every
 //!   fragment (three `pow`s); v1.0 encodes it once per frame on the CPU
 //!   (`Globals::fog_srgb`), and returns the fog colour itself where the fog
@@ -15,15 +19,25 @@ use glam::Vec3;
 use voxelcraft::atmosphere;
 
 const SHADER: &str = include_str!("shaders/chunk.wgsl");
+/// Every shader that samples the lightmap.
+const LIT_SHADERS: [(&str, &str); 5] = [
+    ("chunk.wgsl", include_str!("shaders/chunk.wgsl")),
+    ("block_model.wgsl", include_str!("shaders/block_model.wgsl")),
+    ("entity.wgsl", include_str!("shaders/entity.wgsl")),
+    ("particles.wgsl", include_str!("shaders/particles.wgsl")),
+    ("weather.wgsl", include_str!("shaders/weather.wgsl")),
+];
 
-/// The uniforms the lighting reads.
+/// `LightmapRenderState`: the uniforms the lightmap reads.
 #[derive(Clone, Copy)]
 struct Uniforms {
-    /// `g.params.z` (daylight) and `g.params.w` (rain).
-    daylight: f32,
-    rain: f32,
-    sun: Vec3,
-    enhanced: bool,
+    /// `g.params.z`: `SkyFactor`.
+    sky_factor: f32,
+    /// `g.lightmap.x`: `BlockFactor`, 1.4 plus the flicker.
+    block_factor: f32,
+    /// `g.lightmap.y`: `BossOverlayWorldDarkeningFactor`.
+    boss: f32,
+    block_tint: Vec3,
     sky_light: Vec3,
     ambient: Vec3,
     night_vision: f32,
@@ -31,6 +45,8 @@ struct Uniforms {
     /// `g.effects.z`: Darkness's lightmap scale.
     darkness: f32,
 }
+
+const TINT: Vec3 = Vec3::new(1.0, 216.0 / 255.0, 140.0 / 255.0);
 
 fn to_srgb(c: Vec3) -> Vec3 {
     let f = |x: f32| {
@@ -48,58 +64,74 @@ fn from_srgb(c: Vec3) -> Vec3 {
     Vec3::new(f(c.x), f(c.y), f(c.z))
 }
 
-fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
-    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
-fn brightness(u: &Uniforms, lit: Vec3) -> Vec3 {
-    let c = lit.clamp(Vec3::ZERO, Vec3::ONE);
+/// The shaders' `lightmap_texel`, line for line.
+fn lightmap_texel(u: &Uniforms, block: f32, sky: f32) -> Vec3 {
+    let brightness = |l: f32| l / (4.0 - 3.0 * l);
+    let (block_level, sky_level) = (block / 15.0, sky / 15.0);
+    let block_brightness = brightness(block_level) * u.block_factor;
+    let sky_brightness = brightness(sky_level) * u.sky_factor;
+    let mut color = u.ambient.max(Vec3::splat(153.0 / 255.0 * u.night_vision));
+    color += u.sky_light * sky_brightness;
+    let p = (2.0 * block_level - 1.0) * (2.0 * block_level - 1.0);
+    color += u.block_tint.lerp(Vec3::ONE, 0.9 * p) * block_brightness;
+    color = color.lerp(color * Vec3::new(0.7, 0.6, 0.6), u.boss);
+    let c = (color - Vec3::splat(u.darkness)).clamp(Vec3::ZERO, Vec3::ONE);
     let peak = c.x.max(c.y).max(c.z.max(1e-4));
     let inverted = 1.0 - peak;
     let curved = c * ((1.0 - inverted * inverted * inverted * inverted) / peak);
-    c.lerp(curved, u.brightness)
+    (c.lerp(curved, u.brightness) * 255.0).round() / 255.0
 }
 
-/// `ambient_light`: the ambient colour, or night vision's colour times its
-/// strength where brighter.
-fn ambient_light(u: &Uniforms) -> Vec3 {
-    u.ambient.max(Vec3::splat(153.0 / 255.0 * u.night_vision))
-}
-
-fn lightmap(u: &Uniforms, raw: Vec3) -> Vec3 {
-    brightness(u, raw - Vec3::splat(u.darkness))
-}
-
-fn daylight_tint(u: &Uniforms, normal: Vec3) -> Vec3 {
-    if !u.enhanced {
-        return Vec3::ONE;
+/// The shaders' `sample_lightmap`.
+fn sample_lightmap(u: &Uniforms, block: f32, sky: f32) -> Vec3 {
+    let (b, s) = (block.clamp(0.0, 15.0), sky.clamp(0.0, 15.0));
+    let (b0, s0) = (b.floor(), s.floor());
+    let (fb, fs) = (b - b0, s - s0);
+    let mut c = lightmap_texel(u, b0, s0);
+    if fb > 0.0 || fs > 0.0 {
+        let (b1, s1) = ((b0 + 1.0).min(15.0), (s0 + 1.0).min(15.0));
+        c = c
+            .lerp(lightmap_texel(u, b1, s0), fb)
+            .lerp(lightmap_texel(u, b0, s1).lerp(lightmap_texel(u, b1, s1), fb), fs);
     }
-    let moon = u.sun.y < 0.0;
-    let dir = if moon { -u.sun } else { u.sun };
-    let dusk = 1.0 - smoothstep(0.05, 0.45, dir.y.abs());
-    let warm = Vec3::ONE.lerp(Vec3::new(1.12, 0.80, 0.58), dusk);
-    let tint = if moon { Vec3::ONE } else { warm };
-    let diffuse = normal.dot(dir).max(0.0);
-    (tint * (0.62 + 0.38 * diffuse)).lerp(Vec3::splat(0.85), u.rain)
+    c
 }
 
-fn overworld_light(u: &Uniforms, sky_level: f32, block_level: f32, normal: Vec3, shade: f32) -> Vec3 {
-    let (lit, sun) = overworld_parts(u, sky_level, block_level, normal);
-    lit * shade * sun
+/// Java 26.3's `lightmap.fsh` for the texel at `(x, y)` of the 16 × 16
+/// texture, in its own order, stored as `RGBA8_UNORM`.
+fn java_texel(u: &Uniforms, x: usize, y: usize) -> [u8; 3] {
+    let get_brightness = |level: f32| level / (4.0 - 3.0 * level);
+    let tex = |i: usize| (i as f32 + 0.5) / 16.0;
+    let block_level = (tex(x) * 16.0).floor() / 15.0;
+    let sky_level = (tex(y) * 16.0).floor() / 15.0;
+    let block_brightness = get_brightness(block_level) * u.block_factor;
+    let sky_brightness = get_brightness(sky_level) * u.sky_factor;
+    let night_vision_color = Vec3::splat(153.0 / 255.0) * u.night_vision;
+    let mut color = u.ambient.max(night_vision_color);
+    color += u.sky_light * sky_brightness;
+    let parabolic = (2.0 * block_level - 1.0) * (2.0 * block_level - 1.0);
+    let block_light_color = u.block_tint.lerp(Vec3::ONE, 0.9 * parabolic);
+    color += block_light_color * block_brightness;
+    color = color.lerp(color * Vec3::new(0.7, 0.6, 0.6), u.boss);
+    color -= Vec3::splat(u.darkness);
+    color = color.clamp(Vec3::ZERO, Vec3::ONE);
+    let max = color.x.max(color.y).max(color.z);
+    let not_gamma = color * ((1.0 - (1.0 - max).powi(4)) / max);
+    let out = if max > 0.0 { color.lerp(not_gamma, u.brightness) } else { color };
+    out.to_array().map(|v| (v * 255.0).round() as u8)
 }
 
-fn overworld_parts(u: &Uniforms, sky_level: f32, block_level: f32, normal: Vec3) -> (Vec3, Vec3) {
-    let sky = (sky_level / (4.0 - 3.0 * sky_level)) * u.daylight * u.sky_light;
-    let p = (2.0 * block_level - 1.0) * (2.0 * block_level - 1.0);
-    let hue = Vec3::new(1.0, 0.847, 0.549).lerp(Vec3::ONE, 0.9 * p);
-    let block = hue * (block_level / (4.0 - 3.0 * block_level)) * 1.4;
-    let raw = ambient_light(u) + sky + block;
-    let s = sky.x.max(sky.y).max(sky.z);
-    let b = block.x.max(block.y).max(block.z);
-    let share = (s / (s + b).max(1e-4)).clamp(0.0, 1.0);
-    let sun = Vec3::ONE.lerp(daylight_tint(u, normal), share);
-    (from_srgb(lightmap(u, raw)), sun)
+/// `texture(lightMap, clamp(uv / 256.0 + 0.5 / 16.0, 0.5 / 16.0, 15.5 / 16.0))`
+/// with `FilterMode.LINEAR` on the texture `java_texel` fills, for `UV2`
+/// (block, sky) in sixteenths of a level.
+fn java_sample(u: &Uniforms, uv: (i32, i32)) -> Vec3 {
+    let coord = |v: i32| (v as f32 / 256.0 + 0.5 / 16.0).clamp(0.5 / 16.0, 15.5 / 16.0) * 16.0 - 0.5;
+    let (x, y) = (coord(uv.0), coord(uv.1));
+    let (x0, y0) = (x.floor() as usize, y.floor() as usize);
+    let (x1, y1) = ((x0 + 1).min(15), (y0 + 1).min(15));
+    let (fx, fy) = (x - x0 as f32, y - y0 as f32);
+    let t = |x, y| Vec3::from(java_texel(u, x, y).map(|v| v as f32 / 255.0));
+    t(x0, y0).lerp(t(x1, y0), fx).lerp(t(x0, y1).lerp(t(x1, y1), fx), fy)
 }
 
 /// What the sRGB target stores, as bytes.
@@ -109,23 +141,28 @@ fn bytes(c: Vec3) -> [u8; 3] {
 
 /// The shader lines the mirror copies, so a change to one shows up here.
 #[test]
-fn the_mirror_follows_the_shader() {
+fn the_mirror_follows_the_shaders() {
+    for (name, shader) in LIT_SHADERS {
+        for line in [
+            "let block_brightness = light_brightness(block_level) * g.lightmap.x;",
+            "let sky_brightness = light_brightness(sky_level) * g.params.z;",
+            "color += g.sky_light.rgb * sky_brightness;",
+            "color += mix(g.block_tint.rgb, vec3<f32>(1.0), 0.9 * p) * block_brightness;",
+            "color = mix(color, color * vec3<f32>(0.7, 0.6, 0.6), g.lightmap.y);",
+            "return round(lightmap(color) * 255.0) / 255.0;",
+            "c = mix(mix(c, lightmap_texel(b1, s0), fb), mix(lightmap_texel(b0, s1), lightmap_texel(b1, s1), fb), fs);",
+            "lightmap: vec4<f32>",
+            "block_tint: vec4<f32>",
+        ] {
+            assert!(shader.contains(line), "{name} no longer has: {line}");
+        }
+    }
     for line in [
-        "let sky = (sky_level / (4.0 - 3.0 * sky_level)) * g.params.z * g.sky_light.rgb;",
-        "let hue = mix(vec3<f32>(1.0, 0.847, 0.549), vec3<f32>(1.0), 0.9 * p);",
-        "let block = hue * (block_level / (4.0 - 3.0 * block_level)) * 1.4;",
-        "let share = clamp(s / max(s + b, 1e-4), 0.0, 1.0);",
-        "return o.lit * shade * o.sun;",
-        "return OverworldLight(from_srgb(lightmap(raw)), sun);",
-        "let raw = ambient_light() + sky + block;",
         "const NIGHT_VISION_COLOR: f32 = 153.0 / 255.0;",
         "return max(g.ambient.rgb, vec3<f32>(NIGHT_VISION_COLOR * g.effects.x));",
         "return brightness(raw - vec3<f32>(g.effects.z));",
-        "return mix(tint * (0.62 + 0.38 * diffuse), vec3<f32>(0.85), g.params.w);",
-        // v1.0 gap track 6f: a model face's one light is uniform too.
-        "let uniform_light = model_face || w2 == (w2 & 255u) * 0x01010101u;",
-        "let o = overworld_parts(out.light.x, out.light.y, out.normal);",
-        "return in.lightmap.rgb * in.shade * in.sun_tint;",
+        "out.lightmap = sample_lightmap(block_level, sky_level);",
+        "return from_srgb(in.lightmap) * in.shade * in.sun_tint;",
         "if f >= 1.0 { return g.fog_color.rgb; }",
         "return from_srgb(mix(to_srgb(color), g.fog_srgb.rgb, f));",
     ] {
@@ -135,22 +172,29 @@ fn the_mirror_follows_the_shader() {
 
 fn settings() -> Vec<Uniforms> {
     let mut out = Vec::new();
-    let suns = [Vec3::new(0.3, 0.9, 0.2).normalize(), Vec3::new(0.9, 0.12, 0.1).normalize(), Vec3::new(0.2, -0.8, 0.1)];
-    for (daylight, sky_light) in
-        [(1.0, Vec3::ONE), (0.24, Vec3::new(0.478, 0.478, 1.0)), (0.6, Vec3::new(0.8, 0.8, 1.0))]
-    {
-        for sun in suns {
-            for (rain, enhanced) in [(0.0, true), (1.0, true), (0.0, false)] {
+    // (SkyFactor, sky colour, ambient): Overworld noon, night, dusk with an
+    // End flash's worth; the Nether; the End.
+    let dimensions = [
+        (1.0, Vec3::ONE, Vec3::splat(10.0 / 255.0)),
+        (0.24, Vec3::new(0.478, 0.478, 1.0), Vec3::splat(10.0 / 255.0)),
+        (0.6, Vec3::new(0.8, 0.8, 1.0), Vec3::splat(10.0 / 255.0)),
+        (0.0, Vec3::new(122.0, 122.0, 255.0) / 255.0, Vec3::new(48.0, 40.0, 33.0) / 255.0),
+        (0.0, Vec3::new(172.0, 96.0, 205.0) / 255.0, Vec3::new(63.0, 71.0, 63.0) / 255.0),
+        (0.7, Vec3::new(172.0, 96.0, 205.0) / 255.0, Vec3::new(63.0, 71.0, 63.0) / 255.0),
+    ];
+    for (sky_factor, sky_light, ambient) in dimensions {
+        for block_factor in [1.4, 1.33, 1.47] {
+            for boss in [0.0, 0.35, 1.0] {
                 for (night_vision, brightness, darkness) in
                     [(0.0, 0.0, 0.0), (0.0, 0.5, 0.0), (1.0, 1.0, 0.0), (0.4, 0.0, 0.0), (0.0, 0.2, 0.3)]
                 {
                     out.push(Uniforms {
-                        daylight,
-                        rain,
-                        sun,
-                        enhanced,
+                        sky_factor,
+                        block_factor,
+                        boss,
+                        block_tint: TINT,
                         sky_light,
-                        ambient: Vec3::splat(10.0 / 255.0),
+                        ambient,
                         night_vision,
                         brightness,
                         darkness,
@@ -162,63 +206,83 @@ fn settings() -> Vec<Uniforms> {
     out
 }
 
-/// A quad whose corners all carry light byte `light`: the vertex form, then
-/// the interpolated corner shade, against the fragment form at the
-/// interpolated light, at many points of the quad, for every light byte,
-/// normal and lighting setting.
-///
-/// How the hardware interpolates four equal corner values decides whether
-/// the old form saw exactly the corner value. Interpolating as
-/// `v0 + w1 (v1 - v0) + w2 (v2 - v0)` gives it exactly, and then the two
-/// forms agree bit for bit. Summing `v w0 + v w1 + v w2` can be off by an
-/// ulp, which moved the old form's output off its exact value; against
-/// that the new form differs in a handful of rounding ties, by one byte.
+/// Every texel the shaders work out against Java's texture, byte for byte,
+/// in every dimension and through the flicker, a Wither's darkening, night
+/// vision, the Brightness and Darkness. Rounding the f32 sum the same way
+/// can still land a tie on the other side; at most one byte, rarely.
 #[test]
-fn uniformly_lit_quads_light_the_same_per_vertex() {
-    let normals = [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y, Vec3::Z, -Vec3::Z, Vec3::new(-0.707, 0.0, 0.707)];
-    let shades = [0.8 * 0.42, 0.55 * 0.62, 1.0 * 0.82, 0.68, 1.0];
-    // (fragments, differing exactly-interpolated, differing summed, largest summed difference)
-    let (mut compared, mut exact_differing, mut summed_differing, mut worst) = (0u64, 0u64, 0u64, 0f32);
-    let mut rng = 0x9E37_79B9_7F4A_7C15u64;
-    let mut next = || {
-        rng ^= rng << 13;
-        rng ^= rng >> 7;
-        rng ^= rng << 17;
-        (rng >> 40) as f32 / (1u64 << 24) as f32
-    };
+fn the_shaders_texels_are_javas_lightmap() {
+    let (mut compared, mut differing) = (0u64, 0u64);
     for u in settings() {
-        for light in 0..=255u32 {
-            let corner = Vec3::new((light & 15) as f32 / 15.0, (light >> 4) as f32 / 15.0, 0.0);
-            for normal in normals {
-                let (lit, sun) = overworld_parts(&u, corner.x, corner.y, normal);
-                for _ in 0..4 {
-                    let (a, b) = (next(), next());
-                    let (w0, w1) = (a.min(b), (a.max(b) - a.min(b)));
-                    let w2 = 1.0 - w0 - w1;
-                    let (s0, s1, s2) = (shades[light as usize % 5], shades[(light as usize + 1) % 5], 1.0);
-                    let shade = s0 + w1 * (s1 - s0) + w2 * (s2 - s0);
-                    let new = lit * shade * sun;
-                    // Edge-function interpolation of equal values: the corner value.
-                    let exact = overworld_light(&u, corner.x, corner.y, normal, shade);
-                    // Barycentric sums.
-                    let level = corner.x * w0 + corner.x * w1 + corner.x * w2;
-                    let block = corner.y * w0 + corner.y * w1 + corner.y * w2;
-                    let summed = overworld_light(&u, level, block, normal, shade);
-                    compared += 1;
-                    exact_differing += u64::from(exact != new);
-                    worst = worst.max((summed - new).abs().max_element());
-                    summed_differing += u64::from(bytes(summed) != bytes(new));
+        for block in 0..16 {
+            for sky in 0..16 {
+                let shader = lightmap_texel(&u, block as f32, sky as f32).to_array().map(|v| (v * 255.0).round() as u8);
+                let java = java_texel(&u, block, sky);
+                for c in 0..3 {
+                    assert!(shader[c].abs_diff(java[c]) <= 1, "block {block} sky {sky}: {shader:?} {java:?}");
+                }
+                compared += 1;
+                differing += u64::from(shader != java);
+            }
+        }
+    }
+    eprintln!("lightmap: {compared} texels, {differing} a byte off");
+    assert!(differing * 1000 < compared, "{differing} of {compared}");
+}
+
+/// `sample_lightmap` against Java's linear sampling of its texture at
+/// every `UV2` the game can pass: whole levels (a corner's or an
+/// entity's) read their texel, and the sixteenths between levels (a
+/// portal particle's brightening) blend as the filter does.
+#[test]
+fn sampling_is_javas_linear_filter() {
+    for u in settings().into_iter().step_by(7) {
+        for block in 0..=240 {
+            for sky in (0..=240).step_by(4) {
+                let ours = sample_lightmap(&u, block as f32 / 16.0, sky as f32 / 16.0);
+                let java = java_sample(&u, (block, sky));
+                assert!(
+                    (ours - java).abs().max_element() <= 1.0 / 255.0 + 1e-6,
+                    "uv ({block}, {sky}): {ours} against {java}"
+                );
+                if block % 16 == 0 && sky % 16 == 0 {
+                    assert_eq!(ours, lightmap_texel(&u, (block / 16) as f32, (sky / 16) as f32));
                 }
             }
         }
     }
-    eprintln!(
-        "lightmap: {compared} fragments; exactly interpolated: {exact_differing} differ in any bit; \
-         summed: {summed_differing} with another byte, largest linear difference {worst:e}"
-    );
-    assert_eq!(exact_differing, 0, "{exact_differing} of {compared} fragments changed");
-    assert!(summed_differing * 10_000 < compared, "{summed_differing} of {compared}");
-    assert!(worst < 1e-5, "{worst}");
+}
+
+/// Darkness and night vision against `lightmap.fsh`: at Darkness's peak
+/// dim corners go black while daylight beside a torch stays bright; full
+/// night vision lifts an unlit block to #999999 before the Brightness, 0.4
+/// of it to 0.24, and leaves daylight alone; a Wither's darkening takes
+/// (0.7, 0.6, 0.6) of the light before the clamp.
+#[test]
+fn darkness_night_vision_and_the_wither_follow_lightmap_fsh() {
+    let base = Uniforms {
+        sky_factor: 1.0,
+        block_factor: 1.4,
+        boss: 0.0,
+        block_tint: TINT,
+        sky_light: Vec3::ONE,
+        ambient: Vec3::ZERO,
+        night_vision: 0.0,
+        brightness: 0.0,
+        darkness: 0.0,
+    };
+    let peak = Uniforms { darkness: 0.45, ..base };
+    assert_eq!(lightmap_texel(&peak, 0.0, 4.0), Vec3::ZERO);
+    assert_eq!(lightmap_texel(&peak, 15.0, 15.0), Vec3::ONE);
+    let dark = Uniforms { night_vision: 1.0, sky_factor: 0.0, ..base };
+    assert_eq!(lightmap_texel(&dark, 0.0, 0.0), Vec3::splat(153.0 / 255.0));
+    let low = Uniforms { night_vision: 0.4, ..dark };
+    assert_eq!(lightmap_texel(&low, 0.0, 0.0), Vec3::splat(61.0 / 255.0));
+    let day = Uniforms { night_vision: 1.0, ..base };
+    assert_eq!(lightmap_texel(&day, 0.0, 15.0), lightmap_texel(&base, 0.0, 15.0));
+    let wither = Uniforms { boss: 1.0, ..base };
+    let darkened = lightmap_texel(&wither, 0.0, 15.0);
+    assert!((darkened - Vec3::new(0.7, 0.6, 0.6)).abs().max_element() <= 0.5 / 255.0 + 1e-6, "{darkened}");
 }
 
 /// The fog blend with the colour encoded once on the CPU, and the total
@@ -255,121 +319,6 @@ fn the_fog_blend_is_the_same_with_the_fog_colour_encoded_once() {
     );
     assert_eq!(differing, 0, "{differing} of {compared} fragments changed (largest difference {worst:e})");
     assert!(worst < 1e-5 && worst_encode < 1e-6, "{worst} {worst_encode}");
-}
-
-/// Darkness against Java 26.3's `lightmap.fsh`: without night vision the
-/// mirror is `clamp(ambient + sky + block - DarknessScale)` moved toward
-/// `notGamma` by the Brightness the CPU lowered, so dim light goes black at
-/// the pulse's peak while light well above full (daylight with a torch)
-/// stays bright; with no Darkness every light is as before.
-#[test]
-fn darkness_comes_off_the_lightmap_before_its_clamp() {
-    let not_gamma = |c: Vec3| {
-        let peak = c.max_element();
-        let inv = 1.0 - peak;
-        c * ((1.0 - inv * inv * inv * inv) / peak)
-    };
-    let base = Uniforms {
-        daylight: 1.0,
-        rain: 0.0,
-        sun: Vec3::Y,
-        enhanced: false,
-        sky_light: Vec3::ONE,
-        ambient: Vec3::ZERO,
-        night_vision: 0.0,
-        brightness: 0.5,
-        darkness: 0.0,
-    };
-    for (daylight, scale, gamma) in [(1.0, 0.45, 0.0), (0.24, 0.3, 0.5), (0.6, 0.12, 0.2), (1.0, 0.0, 0.5)] {
-        let u = Uniforms { daylight, darkness: scale, brightness: gamma, ..base };
-        for sky in 0..16 {
-            for block in 0..16 {
-                let (s, b) = (sky as f32 / 15.0, block as f32 / 15.0);
-                let (lit, _) = overworld_parts(&u, s, b, Vec3::Y);
-                // lightmap.fsh, in Java's own order.
-                let sky_light = (s / (4.0 - 3.0 * s)) * daylight * u.sky_light;
-                let p = (2.0 * b - 1.0) * (2.0 * b - 1.0);
-                let tint = Vec3::new(1.0, 0.847, 0.549).lerp(Vec3::ONE, 0.9 * p);
-                let color = (u.ambient + sky_light + tint * (b / (4.0 - 3.0 * b)) * 1.4 - Vec3::splat(scale))
-                    .clamp(Vec3::ZERO, Vec3::ONE);
-                let java = if color.max_element() > 0.0 { color.lerp(not_gamma(color), gamma) } else { color };
-                assert!(
-                    (lit - from_srgb(java)).abs().max_element() < 1e-5,
-                    "sky {sky} block {block} scale {scale}: {lit} against {}",
-                    from_srgb(java)
-                );
-            }
-        }
-    }
-    // At the peak, dark corners go black and daylight beside a torch doesn't.
-    let peak = Uniforms { darkness: 0.45, brightness: 0.0, ..base };
-    assert_eq!(overworld_parts(&peak, 4.0 / 15.0, 0.0, Vec3::Y).0, Vec3::ZERO);
-    assert_eq!(overworld_parts(&peak, 1.0, 1.0, Vec3::Y).0, Vec3::ONE);
-}
-
-/// v1.0 gap Track 5c: night vision against Java 26.3's `lightmap.fsh`, in
-/// Java's own order: `max(AmbientColor, NightVisionColor · factor)` (the
-/// colour #999999), plus sky and block light, less Darkness's scale, clamped
-/// and moved toward `notGamma` by the Brightness, for every sky and block
-/// level at strengths through the flicker, with and without Darkness. Full
-/// night vision lifts unlit blocks to 0.6 before the Brightness and leaves
-/// light already above it alone; Darkness's pulse still comes off after.
-#[test]
-fn night_vision_is_the_lightmaps_ambient_term() {
-    let not_gamma = |c: Vec3| {
-        let peak = c.max_element();
-        let inv = 1.0 - peak;
-        c * ((1.0 - inv * inv * inv * inv) / peak)
-    };
-    let base = Uniforms {
-        daylight: 1.0,
-        rain: 0.0,
-        sun: Vec3::Y,
-        enhanced: false,
-        sky_light: Vec3::ONE,
-        ambient: Vec3::splat(10.0 / 255.0),
-        night_vision: 0.0,
-        brightness: 0.5,
-        darkness: 0.0,
-    };
-    let night_vision_color = Vec3::splat(153.0 / 255.0);
-    for (night_vision, daylight, scale, gamma) in [
-        (1.0, 0.24, 0.0, 0.5),
-        (0.4, 0.24, 0.0, 0.0),
-        (0.7, 1.0, 0.0, 1.0),
-        (1.0, 0.24, 0.45, 0.0),
-        (1.0, 0.6, 0.2, 0.3),
-        (0.0, 0.24, 0.3, 0.5),
-    ] {
-        let u = Uniforms { night_vision, daylight, darkness: scale, brightness: gamma, ..base };
-        for sky in 0..16 {
-            for block in 0..16 {
-                let (s, b) = (sky as f32 / 15.0, block as f32 / 15.0);
-                let (lit, _) = overworld_parts(&u, s, b, Vec3::Y);
-                let mut color = u.ambient.max(night_vision_color * night_vision);
-                color += u.sky_light * ((s / (4.0 - 3.0 * s)) * daylight);
-                let p = (2.0 * b - 1.0) * (2.0 * b - 1.0);
-                color += Vec3::new(1.0, 0.847, 0.549).lerp(Vec3::ONE, 0.9 * p) * ((b / (4.0 - 3.0 * b)) * 1.4);
-                let color = (color - Vec3::splat(scale)).clamp(Vec3::ZERO, Vec3::ONE);
-                let java = if color.max_element() > 0.0 { color.lerp(not_gamma(color), gamma) } else { color };
-                assert!(
-                    (lit - from_srgb(java)).abs().max_element() < 1e-5,
-                    "night vision {night_vision} sky {sky} block {block} scale {scale}: {lit} against {}",
-                    from_srgb(java)
-                );
-            }
-        }
-    }
-    // Full night vision in the dark, no Brightness: 0.6, not full white as
-    // the older formula gave; the flicker's low point 0.4 of it.
-    let dark = Uniforms { night_vision: 1.0, daylight: 0.0, brightness: 0.0, ..base };
-    assert_eq!(overworld_parts(&dark, 0.0, 0.0, Vec3::Y).0, from_srgb(night_vision_color));
-    let low = Uniforms { night_vision: 0.4, ..dark };
-    assert!((overworld_parts(&low, 0.0, 0.0, Vec3::Y).0 - from_srgb(Vec3::splat(0.24))).abs().max_element() < 1e-6);
-    // Daylight is unchanged by it.
-    let day = Uniforms { daylight: 1.0, ..dark };
-    let no_vision = Uniforms { night_vision: 0.0, ..day };
-    assert_eq!(overworld_parts(&day, 1.0, 0.0, Vec3::Y).0, overworld_parts(&no_vision, 1.0, 0.0, Vec3::Y).0);
 }
 
 /// v1.0 gap track 6c: `chunk.wgsl`'s `block_offset` in 32-bit arithmetic,

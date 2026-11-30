@@ -44,7 +44,8 @@ fn statue_use_prevents_food_and_drink_start_but_sneaking_passes() {
                     entities.cart_mut(id).unwrap().rider = Some(session.id);
                     session.player.vehicle = Some(id);
                 }
-                let bypass = sneaking || mount.is_some();
+                // v1.0 R15b (ENV-01b): riders use the statue as Java's do.
+                let bypass = sneaking;
                 let rules = GameRules::default();
                 let mut actor = Actor {
                     session: &mut session,
@@ -65,7 +66,7 @@ fn statue_use_prevents_food_and_drink_start_but_sneaking_passes() {
                     actor.act(true, 0.05, false);
                 }
                 if bypass {
-                    assert_ne!(actor.session.inventory, before, "sneaking and riding permit consumption");
+                    assert_ne!(actor.session.inventory, before, "sneaking permits consumption");
                 } else {
                     assert_eq!(actor.session.inventory, before, "statue use consumes this action");
                     assert!(!actor.session.consuming());

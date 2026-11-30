@@ -413,15 +413,29 @@ impl World {
     /// water does to the cell `p`: fire (and soul fire) is destroyed without
     /// drops, a lit candle or candle cake goes out, and a lit campfire is
     /// doused. Returns what it put out, so the caller can play the sound
-    /// (`Dowsed::sound_event`).
-    pub fn dowse_fire(&mut self, p: IVec3) -> Option<Dowsed> {
+    /// (`Dowsed::sound_event`). v1.0 R15b (AUT-01b): with Java's game
+    /// events: the fire's `block_destroy` from the potion
+    /// (`Level.destroyBlock`), the candle's `block_change` from no one
+    /// (`AbstractCandleBlock.extinguish(null, …)`) and the campfire's
+    /// `block_change` from the thrower (`CampfireBlock.douse(getOwner(), …)`).
+    pub fn dowse_fire(&mut self, p: IVec3, owner: Option<crate::entity::PlayerId>) -> Option<Dowsed> {
+        use super::vibration::{EntityRef, EventSource, GameEvent};
         let b = self.get_block(p)?;
         if b.is_fire() {
             // `level.destroyBlock(pos, false, potion)`: break particles, no drops.
-            return self.set_block(p, Block::AIR).then_some(Dowsed::Fire);
+            let destroyed = self.set_block(p, Block::AIR);
+            if destroyed {
+                let potion = EventSource::projectile(owner.map(EntityRef::Player));
+                self.emit_block_event(p, GameEvent::BlockDestroy, potion, Some(b));
+            }
+            return destroyed.then_some(Dowsed::Fire);
         }
         if super::colour_blocks::candle::is_lit(b) {
-            return self.extinguish_candle(p).then_some(Dowsed::Candle);
+            let out = self.extinguish_candle(p);
+            if out {
+                self.emit_block_event(p, GameEvent::BlockChange, EventSource::NONE, None);
+            }
+            return out.then_some(Dowsed::Candle);
         }
         if super::utilities::campfire_of(b).is_some_and(|c| c.lit) {
             // Level event 1009 (`FIRE_EXTINGUISH` with smoke), then
@@ -435,6 +449,8 @@ impl World {
                 smoke.velocity = DVec3::new(0.0, 0.05, 0.0);
                 self.particles.push(crate::particles::Request::Burst(smoke));
             }
+            let source = owner.map_or(EventSource::NONE, |id| EventSource::player(id, false));
+            self.emit_block_event(p, GameEvent::BlockChange, source, None);
             return self.douse_campfire(p).then_some(Dowsed::Campfire);
         }
         None
@@ -445,11 +461,16 @@ impl World {
     /// cell in front of that face, the hit cell itself and the four cells
     /// beside the one in front. The hook R14's splash water calls; returns
     /// each cell put out.
-    pub fn splash_water_on_block(&mut self, cell: IVec3, face: IVec3) -> Vec<(IVec3, Dowsed)> {
+    pub fn splash_water_on_block(
+        &mut self,
+        cell: IVec3,
+        face: IVec3,
+        owner: Option<crate::entity::PlayerId>,
+    ) -> Vec<(IVec3, Dowsed)> {
         let front = cell + face;
         let mut out = Vec::new();
         for p in [front, cell].into_iter().chain(HORIZONTAL.map(|d| front + d)) {
-            if let Some(what) = self.dowse_fire(p) {
+            if let Some(what) = self.dowse_fire(p, owner) {
                 out.push((p, what));
             }
         }
@@ -943,7 +964,9 @@ mod tests {
         // Two cells away: out of the splash's reach.
         w.set_block(AT + IVec3::new(2, 0, 0), lit_candle);
         w.drops.clear();
-        let out = w.splash_water_on_block(AT - IVec3::Y, IVec3::Y);
+        w.set_entity_listeners(true);
+        w.take_entity_game_events();
+        let out = w.splash_water_on_block(AT - IVec3::Y, IVec3::Y, Some(crate::entity::PlayerId(4)));
         assert_eq!(
             out,
             vec![(AT, Dowsed::Fire), (AT + IVec3::X, Dowsed::Candle), (AT + IVec3::NEG_Z, Dowsed::Campfire)]
@@ -954,8 +977,23 @@ mod tests {
         assert_eq!(w.get_block(AT + IVec3::new(2, 0, 0)), Some(lit_candle));
         assert!(w.drops.is_empty());
         assert_eq!(Dowsed::Candle.sound_event(), "block.candle.extinguish");
+        // v1.0 R15b (AUT-01b): the fire's `block_destroy` from the potion
+        // (owned by the thrower), the candle's `block_change` from no one,
+        // the campfire's from the thrower (`CampfireBlock.douse`).
+        use crate::world::vibration::{EntityRef, GameEvent};
+        let events: Vec<_> =
+            w.take_entity_game_events().into_iter().map(|e| (e.event, e.source.entity, e.source.player)).collect();
+        let thrower = Some(crate::entity::PlayerId(4));
+        assert_eq!(
+            events,
+            [
+                (GameEvent::BlockDestroy, None, thrower),
+                (GameEvent::BlockChange, None, None),
+                (GameEvent::BlockChange, Some(EntityRef::Player(crate::entity::PlayerId(4))), thrower),
+            ]
+        );
         // Nothing to put out: nothing happens.
-        assert!(w.splash_water_on_block(AT - IVec3::Y, IVec3::Y).is_empty());
+        assert!(w.splash_water_on_block(AT - IVec3::Y, IVec3::Y, None).is_empty());
     }
 
     #[test]

@@ -187,6 +187,7 @@ impl World {
                 while let Some(v) = self.get_block(at).filter(|v| matches!(Vine::of(*v), Some((Vine::Weeping, _)))) {
                     self.edit(at, Block::AIR, true);
                     self.spill_block(at, v);
+                    self.post_destroyed(at, v);
                     at -= IVec3::Y;
                 }
                 continue;

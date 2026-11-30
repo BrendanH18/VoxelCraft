@@ -311,7 +311,11 @@ impl super::World {
     pub fn break_bed_partner(&mut self, pos: glam::IVec3, half: Block, drops: bool) {
         let Some(other) = self.bed_partner(pos, half) else { return };
         let partner = Block::colored_bed(half.bed_color().unwrap(), !half.is_bed_head());
-        self.set_block(other, Block::AIR);
+        if self.set_block(other, Block::AIR) {
+            // v1.0 R15b (AUT-01b): `BedBlock.updateShape`'s air is
+            // `updateOrDestroy`'s `destroyBlock`.
+            self.post_destroyed(other, partner);
+        }
         if drops {
             self.spill_block(other, partner);
         }

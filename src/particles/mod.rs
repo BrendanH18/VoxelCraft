@@ -75,6 +75,10 @@ pub enum Motion {
     Glyph,
     Stationary,
     DripHang,
+    /// v1.0 R15b: `WaterCurrentDownParticle.tick`'s spiral angle.
+    CurrentDown {
+        angle: f32,
+    },
     /// v1.0 second gap round R16: Java's `FallingParticle` (falling
     /// leaves): its flow-away and swirl scales (`xaFlowScale`,
     /// `zaFlowScale`), swirl period (radians), side acceleration and flags.
@@ -207,6 +211,14 @@ impl Particle {
                 self.pos = self.origin + self.velocity * (1.0 + t - 2.0 * t * t) + DVec3::Y * (1.0 - t);
                 return true;
             }
+            // v1.0 R15b: `WaterCurrentDownParticle.tick`: the sideways speed
+            // swings toward the angle and keeps 0.07 of itself; the angle
+            // turns 0.08 a tick; it sinks at 0.05.
+            Motion::CurrentDown { ref mut angle } => {
+                self.velocity.x = (self.velocity.x + f64::from(0.6f32 * angle.cos())) * 0.07;
+                self.velocity.z = (self.velocity.z + f64::from(0.6f32 * angle.sin())) * 0.07;
+                *angle += 0.08;
+            }
             Motion::Glyph => {
                 self.pos = self.origin + self.velocity * (1.0 - t) - DVec3::Y * (1.2 * t.powi(4));
                 return true;
@@ -232,7 +244,8 @@ impl Particle {
                 self.roll_o = self.roll;
                 self.roll += self.spin / 20.0;
             }
-            Motion::Bubble => self.velocity.y += 0.002,
+            // `SingleQuadParticle.tick`'s `yd -= 0.04 * gravity`.
+            Motion::Bubble => self.velocity.y -= 0.04 * self.gravity,
             Motion::Splash => self.velocity.y -= self.gravity,
             Motion::Normal => self.velocity.y -= 0.04 * self.gravity,
         }
@@ -334,7 +347,9 @@ impl Particle {
         if self.style == Kind::WaterDrip && world.block(self.pos.floor().as_ivec3()).is_some_and(Block::holds_water) {
             return false;
         }
-        if self.motion == Motion::Bubble && !world.block(self.pos.floor().as_ivec3()).is_some_and(Block::holds_water) {
+        if matches!(self.motion, Motion::Bubble | Motion::CurrentDown { .. })
+            && !world.block(self.pos.floor().as_ivec3()).is_some_and(Block::holds_water)
+        {
             return false;
         }
         if self.motion == Motion::Splash

@@ -97,6 +97,14 @@ struct Globals {
     /// sRGB fog blend need not convert a constant per fragment (v1.0
     /// Track 2); w: unused.
     fog_srgb: [f32; 4],
+    /// v1.0 R15b: Java 26.3's lightmap inputs the shaders' `lightmap_texel`
+    /// reads: x: `BlockFactor`, y: `BossOverlayWorldDarkeningFactor`.
+    lightmap: [f32; 4],
+    /// rgb: `visual/block_light_tint` (#FFD88C; no 26.3 dimension or biome
+    /// sets another).
+    block_tint: [f32; 4],
+    /// xyz: the way to the End's flash, w: its intensity (0 when none).
+    end_flash: [f32; 4],
 }
 
 struct ChunkMesh {
@@ -192,7 +200,36 @@ pub struct FrameParams {
     /// `Effects::darkness_blend` and `Effects::darkness_scale`). Both 0
     /// without the effect.
     pub darkness: Darkness,
+    /// v1.0 R15b: the lightmap's block-light flicker and a Wither boss
+    /// bar's world darkening.
+    pub lightmap: LightmapInputs,
 }
+
+/// v1.0 R15b: the lightmap inputs `LightmapRenderStateExtractor` takes from
+/// the client beyond the environment attributes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LightmapInputs {
+    /// `blockFactor`: 1.4 plus `blockLightFlicker`.
+    pub block_factor: f32,
+    /// `GameRenderer.bossOverlayWorldDarkening(partial)`, 0..1.
+    pub boss_darkening: f32,
+    /// The End's flash (`EndFlashState`): the way to its sprite and its
+    /// intensity, while one shows.
+    pub end_flash: Option<[f32; 4]>,
+}
+
+impl Default for LightmapInputs {
+    fn default() -> Self {
+        Self { block_factor: BLOCK_FACTOR, boss_darkening: 0.0, end_flash: None }
+    }
+}
+
+/// `LightmapRenderStateExtractor`'s base `blockFactor`.
+pub const BLOCK_FACTOR: f32 = 1.4;
+
+/// `visual/block_light_tint`'s default, `DimensionDefaults.BLOCK_LIGHT_TINT`
+/// (-10100, #FFD88C).
+const BLOCK_LIGHT_TINT: [f32; 3] = [1.0, 216.0 / 255.0, 140.0 / 255.0];
 
 /// The two numbers Darkness gives Java 26.3's lightmap.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -1881,6 +1918,9 @@ impl Renderer {
                 let [r, g, b] = voxelcraft::atmosphere::encode(p.fog_color);
                 [r, g, b, 0.0]
             },
+            lightmap: [p.lightmap.block_factor, p.lightmap.boss_darkening, 0.0, 0.0],
+            block_tint: [BLOCK_LIGHT_TINT[0], BLOCK_LIGHT_TINT[1], BLOCK_LIGHT_TINT[2], 0.0],
+            end_flash: p.lightmap.end_flash.unwrap_or([0.0, 1.0, 0.0, 0.0]),
         };
         self.queue.write_buffer(&self.globals_buf, 0, bytemuck::bytes_of(&globals));
 
