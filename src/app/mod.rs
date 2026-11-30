@@ -2277,6 +2277,15 @@ impl Game {
                     || self.screenshot_settled.get_or_insert_with(Instant::now).elapsed() >= SCREENSHOT_FLUID_WAIT)
                 && self.mobs.waited() =>
             {
+                if let Some(age) = self.gateway_age {
+                    log::info!(
+                        "--gateway-age {age}: {}",
+                        self.mobs.entities.fight.as_ref().map_or("no End fight here".to_string(), |f| format!(
+                            "{} gateways known",
+                            f.gateway_entities.list.len()
+                        ))
+                    );
+                }
                 if let Some(age) = self.gateway_age
                     && let Some(fight) = &mut self.mobs.entities.fight
                 {
@@ -2296,6 +2305,7 @@ impl Game {
                     for g in &mut fight.gateway_entities.list {
                         (g.age, g.cooldown) = (age, 0);
                     }
+                    log::info!("--gateway-age {age}: {} gateways after the scan", fight.gateway_entities.list.len());
                 }
                 self.screenshot_state = 1;
                 false
