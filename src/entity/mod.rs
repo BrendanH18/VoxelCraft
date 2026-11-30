@@ -398,6 +398,12 @@ pub enum EntityEvent {
         player: PlayerId,
         poison: u32,
     },
+    /// R18: the arrow just before it (a `PlayerHit`) had no Piercing: if
+    /// that hit hurt, it stays stuck in the player
+    /// (`AbstractArrow.onHitEntity`'s `setArrowCount(getArrowCount() + 1)`).
+    ArrowStuck {
+        player: PlayerId,
+    },
     PlayerSting {
         player: PlayerId,
         damage: f32,

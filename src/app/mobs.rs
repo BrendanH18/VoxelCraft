@@ -644,6 +644,16 @@ impl Game {
                         bot.agent.hurt_beam(physical, magic, by, &mut self.mobs.entities);
                     }
                 }
+                // R18: the arrow that just hurt this player stays stuck in them.
+                EntityEvent::ArrowStuck { player } => {
+                    if arrow_effects.landed_on(player) {
+                        if player == PlayerId::HOST {
+                            self.session.player.stuck.add_arrow();
+                        } else if let Some(bot) = self.agents.by_id_mut(player) {
+                            bot.agent.session.player.stuck.add_arrow();
+                        }
+                    }
+                }
                 EntityEvent::BeeSting { uid, player, poison } => {
                     let source = self.mobs.entities.mobs.iter().find(|m| m.uid == uid).map(|m| m.pos);
                     let damage = self.difficulty.mob_damage(2.);
@@ -674,6 +684,15 @@ impl Game {
                     } else {
                         false
                     };
+                    // R18: a sting that hurt leaves its stinger
+                    // (`setStingerCount(getStingerCount() + 1)`).
+                    if applied {
+                        if player == PlayerId::HOST {
+                            self.session.player.stuck.add_stinger();
+                        } else if let Some(bot) = self.agents.by_id_mut(player) {
+                            bot.agent.session.player.stuck.add_stinger();
+                        }
+                    }
                     // `Bee.doHurtTarget`'s `BEE_STING` on a sting that hurt
                     // plays from the bee (R11d's `confirm_bee_sting`).
                     self.mobs.entities.confirm_bee_sting(uid, applied);

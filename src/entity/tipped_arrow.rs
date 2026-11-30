@@ -29,6 +29,10 @@ impl ArrowEffectGate {
     pub fn allows(&self) -> bool {
         self.allowed
     }
+    /// R18: whether the last recorded hit was on `player` and hurt.
+    pub fn landed_on(&self, player: PlayerId) -> bool {
+        self.last == Some((player, true))
+    }
 }
 
 /// v0.15 Track D: the `entity_data` of a crossbow charged with a spectral

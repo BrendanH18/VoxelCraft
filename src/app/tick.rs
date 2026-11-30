@@ -322,6 +322,8 @@ impl Game {
             self.audio.play_event(voxelcraft::event_cues::Cue::ItemBreak, None, None);
         }
         self.session.tick_elytra();
+        // R18: `LivingEntity.tick` sheds stuck arrows and stingers.
+        self.session.player.stuck.tick();
         let acting = !self.menu.is_open() && !self.console.open && self.mouse_grabbed && !self.inventory_open;
         self.act(acting, dt);
         self.tick_server_destroy();
