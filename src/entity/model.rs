@@ -3003,8 +3003,11 @@ mod farm_variant_shapes {
         p.data[..p.len].iter().map(|p| p.boxes).collect()
     }
 
+    /// Whether a part draws exactly `wanted`'s boxes (a `const` slice has no
+    /// fixed address to compare).
     fn has(parts: &[&'static [Cuboid]], wanted: &'static [Cuboid]) -> bool {
-        parts.iter().any(|b| std::ptr::eq(*b, wanted))
+        let same = |a: &Cuboid, b: &Cuboid| a.min == b.min && a.max == b.max && a.color == b.color;
+        parts.iter().any(|b| b.len() == wanted.len() && b.iter().zip(wanted).all(|(x, y)| same(x, y)))
     }
 
     #[test]
