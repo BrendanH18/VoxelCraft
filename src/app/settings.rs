@@ -1041,6 +1041,7 @@ mod tests {
             mipmap_levels: 2,
             menu_blur: 9,
             panorama_speed: 0.5,
+            notification_time: 2.5,
             clouds: voxelcraft::atmosphere::Clouds::Fast,
             cloud_range: 32,
             hide_lightning_flashes: true,

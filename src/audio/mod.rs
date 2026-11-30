@@ -659,13 +659,14 @@ impl Audio {
         let moved = self.prev_pos.map_or(glam::DVec3::ZERO, |p| player.pos - p);
         let moved = if moved.length_squared() > 16.0 { glam::DVec3::ZERO } else { moved };
         self.prev_pos = Some(player.pos);
-        if player.on_ground && !player.in_water {
-            if let Some(b) = ground_block(player, world) {
-                if self.ground != Some(b) {
-                    self.prefetch_block(b);
-                }
-                self.ground = Some(b);
+        if player.on_ground
+            && !player.in_water
+            && let Some(b) = ground_block(player, world)
+        {
+            if self.ground != Some(b) {
+                self.prefetch_block(b);
             }
+            self.ground = Some(b);
         }
         // v1.0 second gap round R16: Java's steps and strokes
         // (`Entity.move`); landings sound from the fall damage
