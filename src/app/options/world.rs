@@ -237,7 +237,8 @@ impl<H: OptionsHost> Screen<H> for WorldOptions {
         let rules = host.game_rules().map(|_| {
             let w = Widget::button(Id::GameRules, z, "Edit Game Rules...");
             let denied = "Updating game rules requires operator permissions.";
-            gated(w, hardcore, me.initial_allow.unwrap_or(true), None, denied, "Cannot change game rules in a hardcore world.")
+            let hc = "Cannot change game rules in a hardcore world.";
+            gated(w, hardcore, me.initial_allow.unwrap_or(true), None, denied, hc)
         });
         let difficulty = if let (Some(initial), Some(wanted)) = (initial, wanted) {
             // `updateDifficultyButtonsState`: both follow the world's own lock;

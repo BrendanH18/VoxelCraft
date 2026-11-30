@@ -175,11 +175,11 @@ impl CreateWorld {
     /// `WorldCreationUiState.isAllowCommands`: off in Hardcore, else the
     /// player's choice, else on only for Creative.
     fn allow_commands(&self) -> bool {
-        match self.mode {
-            Mode::Hardcore => false,
-            Mode::Creative => self.allow_commands.unwrap_or(true),
-            Mode::Survival => self.allow_commands.unwrap_or(false),
+        if self.mode == Mode::Hardcore {
+            return false;
         }
+        let mode = if self.mode == Mode::Creative { GameMode::Creative } else { GameMode::Survival };
+        self.allow_commands.unwrap_or_else(|| crate::app::commands::creation_default(mode, false))
     }
 
     fn name(&self) -> String {

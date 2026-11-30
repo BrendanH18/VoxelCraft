@@ -64,7 +64,7 @@ pub(super) fn starting_allow_commands(
     if let Some(props) = existing {
         return args.allow_commands || saved_allow_commands(props);
     }
-    args.allow_commands || (!hardcore && (mode == GameMode::Creative || args.agent_cheats || args.lan_cheats))
+    args.allow_commands || creation_default(mode, hardcore) || (!hardcore && (args.agent_cheats || args.lan_cheats))
 }
 
 /// The default game mode a starting world has: the game mode chosen on
@@ -229,7 +229,8 @@ mod tests {
             // The player's own mode stays apart from the world's.
             assert_eq!(saved.get("mode").map(String::as_str), Some(player));
             // `--allow-commands` turns a saved world's flag on, never off.
-            assert!(starting_allow_commands(None, Some(&saved), &args(&["--allow-commands"]), GameMode::Survival, false));
+            let flag = args(&["--allow-commands"]);
+            assert!(starting_allow_commands(None, Some(&saved), &flag, GameMode::Survival, false));
         }
         // A world saved before R17d: commands on, the player's mode.
         let old = BTreeMap::from([("mode".to_string(), "creative".to_string())]);

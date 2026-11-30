@@ -1184,9 +1184,7 @@ impl PermissionLevel {
         match name {
             "give" | "clear" | "kill" | "summon" | "gamemode" | "defaultgamemode" | "tp" | "teleport" | "rotate"
             | "spawnpoint" | "setworldspawn" | "setblock" | "time" | "weather" | "difficulty" | "gamerule"
-            | "locate" | "xp" | "experience" | "effect" | "enchant" | "say" | "dimension" | "pvp" => {
-                Self::Gamemasters
-            }
+            | "locate" | "xp" | "experience" | "effect" | "enchant" | "say" | "dimension" | "pvp" => Self::Gamemasters,
             "kick" => Self::Admins,
             "save-all" | "stop" => Self::Owners,
             // `help`, `list` (`players`), `seed` (level 0 on an integrated
