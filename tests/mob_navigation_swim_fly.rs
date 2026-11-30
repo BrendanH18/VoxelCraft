@@ -116,14 +116,16 @@ fn following_parrot_flies_round_a_wall_and_across_a_gap() {
         e.update(0.05, &scene, &ctx);
         let p = e.mobs[0].pos;
         went_around |= p.z.abs() > 2.5 || p.y >= 8.0;
-        reached |= p.x > 8.0;
+        // R11f: past the wall and most of the gap. Within 5 blocks of its
+        // owner `FollowOwnerGoal` doesn't start again once its path ends,
+        // and Java's `FlyingMoveControl` (not hovering in place) lets a
+        // waiting parrot glide down, at most `0.08 × 0.91 × 0.6 / (1 -
+        // 0.546)` (about 0.096) a tick, never a free fall.
+        reached |= p.x > 6.5;
         if reached {
             break;
         }
-        // R11f: flying nodes on the pit's top cells put its feet at 0, which
-        // Java's slowed descent overshoots by a few hundredths; a fall
-        // would take it far down the pit.
-        assert!(p.y > -0.5, "parrot fell through the gap: {p:?}");
+        assert!(e.mobs[0].vel.y > -0.1 * 20.0, "parrot fell through the gap: {p:?} {:?}", e.mobs[0].vel);
     }
     assert!(went_around && reached, "parrot failed wall/gap route: {:?}", e.mobs[0].pos);
 }
