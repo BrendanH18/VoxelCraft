@@ -195,22 +195,32 @@ fn move_by_piston(world: &World, body: &mut PushBody, noclip: IVec3, v: DVec3, l
         *body.pos += v;
         return;
     }
-    // `Entity.collide`'s step: on the ground, a horizontal push into a
-    // block at most `maxUpStep` tall lifts the body onto it.
-    let grounded_now = body.on_ground.unwrap_or_else(|| grounded(world, *body.pos, body.shape));
-    if body.step > 0.0 && v.y == 0.0 && grounded_now {
-        let mut vel = DVec3::ZERO;
-        let start = *body.pos;
-        physics::move_box_stepping(&NoClip { world, dir: noclip }, body.pos, &mut vel, v, body.shape, body.step);
-        if body.pos.y > start.y {
+    let shape = body.shape;
+    let collide = |pos: DVec3, d: DVec3| {
+        let (min, max) = shape.aabb(pos);
+        let mut colliders = Vec::new();
+        physics::colliders(&NoClip { world, dir: noclip }, min.min(min + d), max.max(max + d), &mut colliders);
+        physics::collide_with(&colliders, min, max, d)
+    };
+    let start = *body.pos;
+    let moved = collide(start, v);
+    let mut end = start + moved;
+    // `Entity.collide`'s step: on the ground, a horizontal push stopped by
+    // something at most `maxUpStep` tall rises, moves across and settles
+    // onto it, when that gets further.
+    let blocked = (moved.x - v.x).abs() > 1.0e-7 || (moved.z - v.z).abs() > 1.0e-7;
+    if body.step > 0.0 && v.y == 0.0 && blocked && body.on_ground.unwrap_or_else(|| grounded(world, start, shape)) {
+        let up = collide(start, DVec3::Y * body.step);
+        let raised = start + up;
+        let across = raised + collide(raised, DVec3::new(v.x, 0.0, v.z));
+        let stepped = across + collide(across, DVec3::new(0.0, -up.y, 0.0));
+        let flat = |q: DVec3| (q.x - start.x).powi(2) + (q.z - start.z).powi(2);
+        if stepped.y > start.y && flat(stepped) > flat(end) + 1.0e-9 {
+            end = stepped;
             body.on_ground = Some(true);
         }
-        return;
     }
-    let (min, max) = body.shape.aabb(*body.pos);
-    let mut colliders = Vec::new();
-    physics::colliders(&NoClip { world, dir: noclip }, min.min(min + v), max.max(max + v), &mut colliders);
-    *body.pos += physics::collide_with(&colliders, min, max, v);
+    *body.pos = end;
 }
 
 fn grounded(world: &World, pos: DVec3, shape: Shape) -> bool {

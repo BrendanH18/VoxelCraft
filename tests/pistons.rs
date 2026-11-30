@@ -340,7 +340,8 @@ fn pushed_bodies_step_up_like_javas_collide() {
             body.push(&w);
         }
         if climbs {
-            assert!(close(body.pos.y - at.y, 0.375), "stepped onto the detector: {:?}", body.pos);
+            // On top, within the game's collision skin (1e-5).
+            assert!((body.pos.y - at.y - 0.375).abs() < 1e-4, "stepped onto the detector: {:?}", body.pos);
             assert!(body.pos.x - at.x > 0.2 + 1e-6, "and on past its edge: {:?}", body.pos);
         } else {
             assert!(close(body.pos.y, at.y) && close(body.pos.x - at.x, 0.2), "{:?}", body.pos);
