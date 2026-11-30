@@ -1192,7 +1192,7 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             // `GhastShootFireballGoal.canUse`: a target.
             G::GhastShoot => self.m.hostile_target().is_some(),
             G::Egg => self.m.egg_can_use(world, self.rng),
-            G::GoToWater => self.m.go_to_water_can_use(world, ctx, self.rng),
+            G::GoToWater => self.m.drowned_water_can_use(world, ctx, self.rng),
             G::Trident => self.m.trident_can_use(ctx),
             G::GoToBeach => self.m.beach_can_use(world, ctx, self.rng),
             G::SwimUp => self.m.swim_up_can_use(world, ctx),
@@ -1289,7 +1289,7 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             G::GhastLook => {}
             G::GhastShoot => self.m.ghast_shoot_start(),
             G::Egg => self.m.egg_start(self.world, self.rng),
-            G::GoToWater => self.m.go_to_water_start(self.world),
+            G::GoToWater => self.m.drowned_water_start(self.world),
             G::Trident => self.m.trident_start(),
             G::GoToBeach => self.m.beach_start(self.world, self.rng),
             G::SwimUp => self.m.swim_up_start(),

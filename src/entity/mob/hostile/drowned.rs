@@ -164,7 +164,7 @@ impl Mob {
 
     /// `DrownedGoToWaterGoal.canUse`: by day, out of water, a water block
     /// among ten random spots within 10 across, 2 up and 5 down.
-    pub(super) fn go_to_water_can_use<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx, rng: &mut Rng) -> bool {
+    pub(super) fn drowned_water_can_use<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx, rng: &mut Rng) -> bool {
         if !super::bright_outside(ctx) || self.touching_water(world) {
             return false;
         }
@@ -183,7 +183,7 @@ impl Mob {
     }
 
     /// `start`: `moveTo` the water block's bottom centre at 1.0.
-    pub(super) fn go_to_water_start<W: MobWorld + ?Sized>(&mut self, world: &W) {
+    pub(super) fn drowned_water_start<W: MobWorld + ?Sized>(&mut self, world: &W) {
         let speed = self.zombie_goal_speed();
         let at = self.drowned().water;
         self.walk_to(world, at, 0, speed, false);
