@@ -120,7 +120,10 @@ fn following_parrot_flies_round_a_wall_and_across_a_gap() {
         if reached {
             break;
         }
-        assert!(p.y > 0.0, "parrot fell through the gap: {p:?}");
+        // R11f: flying nodes on the pit's top cells put its feet at 0, which
+        // Java's slowed descent overshoots by a few hundredths; a fall
+        // would take it far down the pit.
+        assert!(p.y > -0.5, "parrot fell through the gap: {p:?}");
     }
     assert!(went_around && reached, "parrot failed wall/gap route: {:?}", e.mobs[0].pos);
 }
