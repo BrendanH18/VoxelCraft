@@ -112,6 +112,7 @@ const fn owner(priority: u8, start: f64, stop: f64) -> Entry {
 
 use Goal as G;
 // `AbstractCow.registerGoals`.
+const SNIFFER: &[Entry] = &[e(1, G::Panic, 2.0), e(2, G::Breed, 1.0), e(3, G::Tempt, 1.25)];
 const COW: &[Entry] = &[
     e(1, G::Panic, 2.0),
     e(2, G::Breed, 1.0),
@@ -263,7 +264,10 @@ const SKELETON: &[Entry] = &[e(3, G::FleeSun, 1.0), avoid(3, Avoided::Wolf, 6.0,
 pub(crate) fn table(kind: MobKind) -> &'static [Entry] {
     use MobKind as K;
     match kind {
-        K::Sniffer => COW,
+        // R11d: `SnifferAi`: `AnimalPanic(2.0)` (core), `AnimalMakeLove`
+        // and `FollowTemptation(1.25)`; no `BabyFollowAdult` and no stroll
+        // (the idle `RunOne` walks, `mob::brain_walk`).
+        K::Sniffer => SNIFFER,
         K::Cow | K::Mooshroom => COW,
         K::Frog => FROG,
         K::PolarBear => POLAR_BEAR,
@@ -932,6 +936,10 @@ impl Mob {
                 // `AnimalMakeLove` locks both gazes through `LOOK_TARGET`.
                 if super::head::brain(self.kind) {
                     self.set_look_target(super::head::Tracked::Mob(uid, at + DVec3::Y * self.eye_height()));
+                } else if crate::entity::mounts::camel_like(self.kind) {
+                    // R11d: the camel brain's `AnimalMakeLove`.
+                    let eye = at + DVec3::Y * self.eye_height();
+                    self.camel_look_at(crate::entity::mounts::LookAt::Mob(uid), eye, rng);
                 } else {
                     let x = self.max_head_x_rot();
                     self.goal_look_at(at + DVec3::Y * self.eye_height(), 10.0, x);
@@ -954,6 +962,10 @@ impl Mob {
                 // a brain's `FollowTemptation` sets `LOOK_TARGET` every tick.
                 if super::head::brain(self.kind) {
                     self.set_look_target(super::head::Tracked::Player(t.id));
+                } else if crate::entity::mounts::camel_like(self.kind) {
+                    // R11d: the camel brain's `FollowTemptation`.
+                    let eye = at + DVec3::Y * super::head::player_eye(t);
+                    self.camel_look_at(crate::entity::mounts::LookAt::Player(t.id), eye, rng);
                 } else {
                     let (y, x) = (self.max_head_y_rot() + 20.0, self.max_head_x_rot());
                     self.goal_look_at(at + DVec3::Y * super::head::player_eye(t), y, x);
@@ -979,7 +991,11 @@ impl Mob {
                 let Some((uid, at)) = self.goals.parent else { return };
                 // Track 2d: `BabyFollowAdult` sets `LOOK_TARGET` on the adult's
                 // eyes with the walk target.
-                if self.head.target.is_none() {
+                if crate::entity::mounts::camel_like(self.kind) {
+                    // R11d: the camel's `BabyFollowAdult`.
+                    let eye = at + DVec3::Y * self.adult_eye_height();
+                    self.camel_look_at(crate::entity::mounts::LookAt::Mob(uid), eye, rng);
+                } else if self.head.target.is_none() {
                     let eye = at + DVec3::Y * self.adult_eye_height();
                     self.set_look_target(super::head::Tracked::Mob(uid, eye));
                 }

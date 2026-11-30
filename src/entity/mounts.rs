@@ -31,6 +31,13 @@ pub fn rideable(kind: MobKind) -> bool {
 }
 /// The camel and the camel husk (`CamelHusk extends Camel`): two seats,
 /// sitting, the dash and no taming.
+/// R11d: what the camel brain's `LOOK_TARGET` follows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LookAt {
+    Player(PlayerId),
+    Mob(u32),
+}
+
 pub fn camel_like(kind: MobKind) -> bool {
     matches!(kind, MobKind::Camel | MobKind::CamelHusk)
 }
@@ -468,7 +475,9 @@ pub struct State {
     /// within 6 blocks, set by `SetEntityLookTargetSometimes` and erased by
     /// `LookAtTargetSink` after 45 to 89 ticks), its ticker, and the sink's
     /// ticks left.
-    pub(super) look_target: Option<(PlayerId, DVec3)>,
+    /// R11d: a mob too (its uid): `AnimalMakeLove`'s partner and
+    /// `BabyFollowAdult`'s adult; `FollowTemptation` writes its player.
+    pub(super) look_target: Option<(LookAt, DVec3)>,
     pub(super) look_ticker: i32,
     pub(super) look_left: u16,
     /// v1.0 gap Track 2d: a llama's `RangedAttackGoal.attackTime` in ticks

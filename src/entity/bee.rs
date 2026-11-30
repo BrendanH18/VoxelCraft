@@ -1,7 +1,7 @@
 //! Bee lifecycle and goal rules from pinned Java 26.3. No natural spawn list:
 //! bees originate in the tree decorator's nests, or shared animal breeding.
 use super::{Ctx, Entities, EntityEvent, Mob, MobKind, MobWorld, PlayerId, Rng};
-use crate::world::{World, bees, block::Block};
+use crate::world::{World, block::Block};
 use glam::{DVec3, IVec3};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -22,19 +22,22 @@ pub struct State {
     pub search: u16,
     pub buzz: u16,
     pub enter: bool,
-    pub boost: bool,
     /// v1.0 gap Track 7b: `Bee.isRolling`, an angry bee within two blocks
     /// of its target (it tumbles as it stings). Not saved.
     pub rolling: bool,
-    /// R16c: `BeePollinateGoal.lastSoundPlayedTick`, the pollinating tick
-    /// of its last `BEE_POLLINATE`. Not saved.
-    pub pollinate_sound: u16,
+    /// R11d: the persistent anger target (`angry_at`) when it is a mob, by
+    /// uid (a player's is `target`). Saved.
+    pub angry_mob: Option<u32>,
+    /// R11d: `BeePollinateGoal.pollinating` (`mob::bee_goals`); a hurt
+    /// clears it. Not saved, as in Java.
+    pub pollinating: bool,
 }
 impl State {
-    /// v1.0 gap Track 2d: `BeePollinateGoal.isPollinating`, the goal running
-    /// toward or at its saved flower (its look control then keeps the pitch).
+    /// v1.0 gap Track 2d: `BeePollinateGoal.isPollinating` (its look control
+    /// then keeps the pitch; the navigation holds still). R11d: the goal's
+    /// own flag.
     pub fn pollinating(&self) -> bool {
-        self.flower.is_some() && !self.nectar && self.anger == 0
+        self.pollinating
     }
 }
 
@@ -77,6 +80,19 @@ pub fn flower(b: Block) -> bool {
             | "pitcher plant"
     )
 }
+/// R11d: `Bee.attractsBees`: `#bee_attractive`, not waterlogged, and only
+/// the upper half of a sunflower (the other double flowers count whole).
+pub fn attracts(b: Block) -> bool {
+    if b.is_waterlogged() {
+        return false;
+    }
+    if let Some((lower, upper)) = crate::world::overworld_blocks::double_of(b)
+        && lower.name() == "sunflower"
+    {
+        return upper;
+    }
+    flower(b)
+}
 pub(crate) fn near_fire<W: MobWorld + ?Sized>(world: &W, p: IVec3) -> bool {
     (-1..=1).any(|x| {
         (-1..=1).any(|y| (-1..=1).any(|z| world.block(p + IVec3::new(x, y, z)).is_some_and(|b| b.fire_age().is_some())))
@@ -99,7 +115,8 @@ impl State {
             self.crops,
             self.underwater,
             self.search,
-            self.buzz
+            self.buzz,
+            self.angry_mob
         ])
     }
     pub fn load(v: &serde_json::Value) -> Self {
@@ -122,17 +139,10 @@ impl State {
             search: small(13),
             buzz: small(14),
             enter: false,
-            boost: false,
             rolling: false,
-            pollinate_sound: 0,
+            angry_mob: v[15].as_u64().and_then(|v| v.try_into().ok()),
+            pollinating: false,
         }
-    }
-}
-impl State {
-    pub fn anger(&mut self, player: PlayerId, ticks: u16) {
-        self.anger = ticks;
-        self.target = Some(player.0);
-        self.pollination = 0;
     }
 }
 /// The same saved mob payload as a free bee, plus BeehiveBlockEntity's
@@ -217,15 +227,32 @@ impl Entities {
         let mut i = 0;
         while i < self.mobs.len() {
             let m = &mut self.mobs[i];
-            let Some(s) = m.bee.as_mut() else {
+            if m.bee.is_none() {
                 i += 1;
                 continue;
-            };
-            if std::mem::take(&mut s.boost) {
-                for d in 1..=2 {
-                    if self.mobs[i].bee.is_some_and(|s| s.crops >= 10) {
-                        break;
+            }
+            // R11d: `Bee.tick`: a bee with nectar that hasn't grown ten
+            // crops drips one or two `FALLING_NECTAR` one tick in twenty,
+            // within 0.3 across of it at half its height.
+            if m.alive() && m.bee.is_some_and(|s| s.nectar && s.crops < 10) {
+                let (pos, half) = (m.pos, m.shape().height * 0.5);
+                for _ in 0..((dt * 20.0).round() as u32).max(1) {
+                    if self.rng.next_f32() < 0.05 {
+                        for _ in 0..self.rng.next_int(2) + 1 {
+                            let x = pos.x - 0.3 + self.rng.next_f64() * 0.6;
+                            let z = pos.z - 0.3 + self.rng.next_f64() * 0.6;
+                            let at = DVec3::new(x, pos.y + half, z);
+                            self.particles.push(crate::particles::Request::Nectar { pos: at });
+                        }
                     }
+                }
+            }
+            let m = &mut self.mobs[i];
+            // R11d: `BeeGrowCropGoal.tick`'s roll (`mob::bee_goals`) grows
+            // what bees grow one and two blocks below.
+            let grow = std::mem::take(&mut m.bee_goals_mut().grow);
+            if grow {
+                for d in 1..=2 {
                     let p = self.mobs[i].pos.floor().as_ivec3() - IVec3::Y * d;
                     if world.bee_grow_crop(p) {
                         self.mobs[i].bee.as_mut().unwrap().crops += 1;
@@ -257,25 +284,56 @@ impl Entities {
         }
         events
     }
+    /// `Bee.doHurtTarget` on a player after the app applied the sting:
+    /// when it hurt, the bee has stung, stops being angry and plays
+    /// `entity.bee.sting` (R11d).
     pub fn confirm_bee_sting(&mut self, uid: u32, hurt: bool) {
-        if hurt && let Some(s) = self.mobs.iter_mut().find(|m| m.uid == uid && m.alive()).and_then(|m| m.bee.as_mut()) {
-            s.stung = true;
-            s.anger = 0;
-            s.target = None;
+        if hurt && let Some(m) = self.mobs.iter_mut().find(|m| m.uid == uid && m.alive() && m.bee.is_some()) {
+            m.bee_stung();
+            let pos = m.pos;
+            self.pending_sounds
+                .push(EntityEvent::Sound { sound: super::MobSound::Event(crate::event_cues::Cue::BeeSting), pos });
         }
     }
+    /// R11d: where `player` was at the last update (for the hive's
+    /// `emptyAllLivingFromHive`).
+    pub(crate) fn player_spot(&self, player: PlayerId) -> Option<DVec3> {
+        self.player_spots.iter().find(|(id, _)| *id == player).map(|&(_, p)| p)
+    }
+    /// Tests: where `player` stands for the hive's release.
+    #[cfg(test)]
+    pub(crate) fn set_player_spot(&mut self, player: PlayerId, at: DVec3) {
+        self.player_spots.retain(|(id, _)| *id != player);
+        self.player_spots.push((player, at));
+    }
+    /// `BeehiveBlock.angerNearbyBees`: every bee in the hive's box grown 8
+    /// across and 6 up and down without a target takes a random player of
+    /// those in the box as its target (none in it: nothing happens); the
+    /// anger follows (`updatePersistentAnger`, R11d). The players are where
+    /// the last update saw them; before any update, `player` (who acted).
     pub fn anger_bees(&mut self, p: IVec3, player: PlayerId) {
         let min = p.as_dvec3() - DVec3::new(8., 6., 8.);
         let max = (p + IVec3::ONE).as_dvec3() + DVec3::new(8., 6., 8.);
-        for m in &mut self.mobs {
+        let inside = |at: DVec3| {
+            // A player's 0.6 by 1.8 box against the hive's.
+            let (lo, hi) = (at - DVec3::new(0.3, 0.0, 0.3), at + DVec3::new(0.3, 1.8, 0.3));
+            lo.cmplt(max).all() && hi.cmpgt(min).all()
+        };
+        let players: Vec<PlayerId> = if self.player_spots.is_empty() {
+            vec![player]
+        } else {
+            self.player_spots.iter().filter(|(_, at)| inside(*at)).map(|(id, _)| *id).collect()
+        };
+        if players.is_empty() {
+            return;
+        }
+        for i in 0..self.mobs.len() {
+            let m = &self.mobs[i];
             let (lo, hi) = m.aabb();
-            if m.alive()
-                && lo.cmplt(max).all()
-                && hi.cmpgt(min).all()
-                && let Some(s) = &mut m.bee
-                && s.target.is_none()
-            {
-                s.anger(player, 400 + self.rng.next_int(381) as u16);
+            if m.alive() && m.bee.is_some() && lo.cmplt(max).all() && hi.cmpgt(min).all() && m.bee_target().is_none() {
+                // `Util.getRandom(players, level.getRandom())`.
+                let pick = players[self.rng.next_int(players.len() as u32) as usize];
+                self.mobs[i].set_bee_target_player(pick);
             }
         }
     }
@@ -294,7 +352,14 @@ pub(crate) fn upkeep(m: &mut Mob, dt: f32, rng: &mut Rng, events: &mut Vec<Entit
     s.buzz = s.buzz.saturating_sub(ticks);
     if s.buzz == 0 {
         s.buzz = 20;
-        events.push(EntityEvent::Sound { sound: super::MobSound::Ambient(MobKind::Bee), pos: m.pos });
+        // R11d: an angry bee's loop is `entity.bee.loop_aggressive`
+        // (`BeeAggressiveSoundInstance`).
+        let sound = if s.anger > 0 {
+            super::MobSound::Event(crate::event_cues::Cue::BeeLoopAggressive)
+        } else {
+            super::MobSound::Ambient(MobKind::Bee)
+        };
+        events.push(EntityEvent::Sound { sound, pos: m.pos });
     }
     if m.in_water {
         s.underwater = s.underwater.saturating_add(ticks);
@@ -302,6 +367,8 @@ pub(crate) fn upkeep(m: &mut Mob, dt: f32, rng: &mut Rng, events: &mut Vec<Entit
         // 20 under water, which the hurt cooldown spaces (v1.0 gap Track 8d).
         if s.underwater > 20 {
             m.damage_from(1., crate::simulation::damage::Cause::DROWN, rng);
+            // `hurtServer` stopped the pollinating on the live state.
+            s.pollinating = m.bee.is_some_and(|b| b.pollinating);
         }
     } else {
         s.underwater = 0;
@@ -318,161 +385,6 @@ pub(crate) fn upkeep(m: &mut Mob, dt: f32, rng: &mut Rng, events: &mut Vec<Entit
         s.since_pollination = s.since_pollination.saturating_add(ticks as u32);
     }
     m.bee = Some(s);
-}
-/// Called after the common breed/tempt goals; aggressive bees take priority.
-pub(crate) fn steer<W: MobWorld + ?Sized>(
-    m: &mut Mob,
-    dt: f32,
-    world: &W,
-    ctx: &Ctx,
-    rng: &mut Rng,
-    events: &mut Vec<EntityEvent>,
-) -> (Option<DVec3>, f64) {
-    if dt <= 0. {
-        return (None, 0.);
-    }
-    let mut s = m.bee.unwrap_or_default();
-    let ticks = (dt * 20.).round().max(1.) as u16;
-    let mut goal = None;
-    s.rolling = false;
-    if s.anger > 0 && !s.stung {
-        if let Some(t) = ctx.players.iter().find(|t| Some(t.id.0) == s.target && t.targetable) {
-            // `customServerAiStep`'s `shouldRoll`.
-            s.rolling = m.pos.distance_squared(t.pos) < 4.0;
-            goal = Some(t.pos + DVec3::Y);
-            if m.pos.distance(t.pos + DVec3::Y) < 1.0 && super::mob::line_of_sight(world, m.pos, t.pos + DVec3::Y) {
-                let poison = match m.difficulty {
-                    crate::simulation::difficulty::Difficulty::Normal => 200,
-                    crate::simulation::difficulty::Difficulty::Hard => 360,
-                    _ => 0,
-                };
-                if m.attack_cooldown <= 0. {
-                    events.push(EntityEvent::BeeSting { uid: m.uid, player: t.id, poison });
-                    m.attack_cooldown = 1.;
-                }
-            }
-        }
-    } else {
-        let wants_hive = s.cannot_enter == 0
-            && s.pollination == 0
-            && !s.stung
-            && !s.hive.is_some_and(|p| near_fire(world, IVec3::from_array(p)))
-            && (s.nectar || s.since_pollination > 3600 || ctx.raining || world.bee_night(ctx.daylight));
-        if let Some(p) = s.hive.map(IVec3::from_array)
-            && (world.block(p).is_some_and(|b| bees::hive(b).is_none()) || world.bee_hive_full(p))
-        {
-            s.hive = None;
-        }
-        if ctx.raining {
-            s.pollination = 0;
-        }
-        if wants_hive {
-            if s.hive.is_none() && s.search == 0 {
-                s.search = 200;
-                let mut best: Option<(i32, IVec3)> = None;
-                world.bee_hives(m.pos.floor().as_ivec3(), &mut |p, full| {
-                    let d = (p - m.pos.floor().as_ivec3()).length_squared();
-                    if !full && d <= 400 && !near_fire(world, p) && best.is_none_or(|(n, _)| d < n) {
-                        best = Some((d, p));
-                    }
-                });
-                s.hive = best.map(|(_, p)| p.to_array());
-            }
-            if let Some(p) = s.hive.map(IVec3::from_array)
-                && let Some((_, f, _)) = world.block(p).and_then(bees::hive)
-            {
-                let entry = (p + f.offset()).as_dvec3() + DVec3::new(0.5, 0.1, 0.5);
-                goal = Some(entry);
-                if m.pos.distance(entry) < 0.7 {
-                    s.enter = true;
-                }
-            }
-        }
-        if goal.is_none() && !s.nectar && s.flower_cooldown == 0 && !ctx.raining {
-            if let Some(p) = s.flower.map(IVec3::from_array)
-                && !world.block(p).is_some_and(flower)
-            {
-                s.flower = None;
-                s.pollination = 0;
-            }
-            if s.flower.is_none() && s.search == 0 {
-                s.search = 20;
-                let center = m.pos.floor().as_ivec3();
-                // Java flower search range five; one bounded search each second.
-                let mut best: Option<(i32, IVec3)> = None;
-                for dy in -5..=5 {
-                    for dx in -5..=5 {
-                        for dz in -5..=5 {
-                            let d = IVec3::new(dx, dy, dz);
-                            let p = center + d;
-                            if world.block(p).is_some_and(flower)
-                                && world.block(p + IVec3::Y) == Some(Block::AIR)
-                                && best.is_none_or(|(n, _)| d.length_squared() < n)
-                            {
-                                best = Some((d.length_squared(), p));
-                            }
-                        }
-                    }
-                }
-                s.flower = best.map(|(_, p)| p.to_array());
-                if s.flower.is_none() {
-                    s.flower_cooldown = 20 + (rng.next_u64() % 41) as u16;
-                }
-            }
-            if let Some(p) = s.flower.map(IVec3::from_array) {
-                let at = p.as_dvec3() + DVec3::new(0.5, 0.6, 0.5);
-                goal = Some(at);
-                if m.pos.distance(at) < 0.6 {
-                    // v1.0 gap Track 2d: hovering at its flower it looks at it
-                    // (`getLookControl().setLookAt(flowerPos)`).
-                    m.look_toward(at);
-                    s.pollination = s.pollination.saturating_add(ticks);
-                    // R16c: `BeePollinateGoal.tick`: one tick in 20, at least
-                    // 60 pollinating ticks after the last, `BEE_POLLINATE`
-                    // (1, 1), from the bee's own sound stream.
-                    if s.pollinate_sound > s.pollination {
-                        s.pollinate_sound = 0;
-                    }
-                    if s.pollination > s.pollinate_sound.saturating_add(60) && m.sound_roll(20) == 0 {
-                        s.pollinate_sound = s.pollination;
-                        let sound = EntityEvent::Sound {
-                            sound: super::MobSound::Event(crate::event_cues::Cue::BeePollinate),
-                            pos: m.pos,
-                        };
-                        events.push(sound);
-                    }
-                    if s.pollination > 400 && rng.chance(0.8) {
-                        s.nectar = true;
-                        s.pollination = 0;
-                        s.crops = 0;
-                        s.since_pollination = 0;
-                        s.flower_cooldown = 200;
-                    }
-                    m.bee = Some(s);
-                    return (None, 0.);
-                }
-            }
-        }
-        if s.nectar && s.crops < 10 && s.hive.is_some() && rng.chance(0.7 / 30.) {
-            s.boost = true;
-        }
-    }
-    m.bee = Some(s);
-    if let Some(at) = goal {
-        if m.pos.distance_squared(at) < 0.04 {
-            return (None, 0.);
-        }
-        let wish = m.pursue(world, at, 1., true, false, rng);
-        return (wish, 1.);
-    }
-    // Fly along the engine's bounded Java flying navigator for idle wandering.
-    m.ai_timer -= dt;
-    if m.ai_timer <= 0. {
-        m.ai_timer = rng.range(1., 3.);
-        let p = m.pos + DVec3::new(rng.range(-8., 8.) as f64, rng.range(-2., 2.) as f64, rng.range(-8., 8.) as f64);
-        m.walk_to(world, p.floor().as_ivec3(), 0, 1., false);
-    }
-    (m.follow_path(world, 1., false), 1.)
 }
 /// FlyingMoveControl + no-gravity LivingEntity air travel, in Java ticks.
 /// Inputs retain Java's 0.98 attenuation; air acceleration is 0.02 and drag 0.91/0.98.

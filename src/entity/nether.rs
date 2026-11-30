@@ -824,6 +824,8 @@ impl Entities {
                 if melee {
                     self.hostile_melee_effects(i, attacker);
                 }
+                // R11d: a bee's sting that hurt (`Bee.doHurtTarget`).
+                self.bee_stung_mob(i, attacker, events);
                 let wolf_kill = self.mobs.iter().any(|m| {
                     m.uid == attacker && m.kind == MobKind::Wolf && m.animal.as_ref().is_some_and(|a| a.owner.is_some())
                 });

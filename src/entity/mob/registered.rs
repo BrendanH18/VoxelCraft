@@ -277,6 +277,8 @@ const TABLES: &[&[Reg]] = &[
     super::fish::PUFFERFISH,
     super::fish::SQUID,
     super::panda_ai::PANDA,
+    // R11d.
+    super::bee_goals::BEE,
 ];
 
 /// The goals `kind` registers, if its whole table runs on the shared
@@ -307,6 +309,8 @@ pub(crate) fn table(kind: MobKind) -> Option<&'static [Reg]> {
         K::Pufferfish => super::fish::PUFFERFISH,
         K::Squid | K::GlowSquid => super::fish::SQUID,
         K::Panda => super::panda_ai::PANDA,
+        // R11d.
+        K::Bee => super::bee_goals::BEE,
         _ => return None,
     })
 }
@@ -753,6 +757,7 @@ impl Mob {
             MobKind::Turtle => self.turtle_can_use(w, ctx, rng, i),
             MobKind::Panda => self.panda_can_use(w, rng, i),
             k if k.is_fish() || matches!(k, MobKind::Squid | MobKind::GlowSquid) => self.fish_can_use(w, ctx, rng, i),
+            MobKind::Bee => self.bee_can_use(w, ctx, i),
             _ => false,
         }
     }
@@ -766,6 +771,7 @@ impl Mob {
             MobKind::Cat | MobKind::Ocelot => self.feline_can_continue(w, ctx, i),
             MobKind::Rabbit => self.rabbit_can_continue(w, i),
             MobKind::Parrot => self.parrot_can_continue(ctx, i),
+            MobKind::Bee => self.bee_can_continue(w, ctx, i),
             _ => false,
         }
     }
@@ -779,6 +785,7 @@ impl Mob {
             MobKind::Turtle => self.turtle_start(w, rng, i),
             MobKind::Panda => self.panda_start(w, i),
             k if k.is_fish() || matches!(k, MobKind::Squid | MobKind::GlowSquid) => self.fish_start(w, i),
+            MobKind::Bee => self.bee_start(w, i),
             _ => {}
         }
     }
@@ -791,6 +798,7 @@ impl Mob {
             MobKind::Turtle => self.turtle_stop(i),
             MobKind::Panda => self.panda_stop(rng, i),
             k if k.is_fish() => self.fish_stop(i),
+            MobKind::Bee => self.bee_stop(i),
             _ => {}
         }
     }
@@ -805,6 +813,7 @@ impl Mob {
             MobKind::Turtle => self.turtle_goal_tick(w, ctx, rng, i),
             MobKind::Panda => self.panda_goal_tick(i),
             k if k.is_fish() || matches!(k, MobKind::Squid | MobKind::GlowSquid) => self.fish_goal_tick(w, ctx, rng, i),
+            MobKind::Bee => self.bee_tick(w, ctx, i),
             _ => {}
         }
     }
@@ -817,6 +826,7 @@ impl Mob {
             MobKind::Parrot => self.parrot_wish(w),
             MobKind::Turtle => self.turtle_wish(w),
             k if k.is_fish() => self.fish_wish(w),
+            MobKind::Bee => self.bee_wish(w),
             _ => None,
         }
     }

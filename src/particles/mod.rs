@@ -122,6 +122,9 @@ pub struct Particle {
     pub dripstone: bool,
     /// R16b: a beehive's honey drop, which lands with its own sound.
     pub honey: bool,
+    /// R11d: a bee's falling nectar (`DripParticle.FallingParticle`), gone
+    /// where it lands.
+    pub nectar: bool,
     /// R16b: `SingleQuadParticle.roll` (radians), last tick's, and
     /// `FallingParticle`'s `rotSpeed` and `spinAcceleration`.
     pub roll: f32,
@@ -160,6 +163,7 @@ impl Particle {
             spark: None,
             dripstone: false,
             honey: false,
+            nectar: false,
             roll: 0.0,
             roll_o: 0.0,
             spin: 0.0,
@@ -277,6 +281,9 @@ impl Particle {
                         self.velocity.z *= 0.7;
                         // The falling drop gives way to `LANDING_LAVA` where it
                         // lands; a dripstone's also sounds (`landed`).
+                        if self.nectar {
+                            return false;
+                        }
                         if self.style == Kind::LavaDrip && self.motion == Motion::Normal {
                             self.motion = Motion::Stationary;
                             self.age = 0;
@@ -407,6 +414,18 @@ pub enum Request {
         count: u8,
         bone_meal: bool,
     },
+    /// R11d: `count` `BlockParticleOption` particles of `block` at `pos`
+    /// with no speed of their own (`Sniffer.emitDiggingParticles`' 30 a
+    /// tick at the head).
+    Terrain {
+        pos: DVec3,
+        block: Block,
+        count: u8,
+    },
+    /// R11d: one of `Bee.tick`'s `FALLING_NECTAR` particles at `pos`.
+    Nectar {
+        pos: DVec3,
+    },
     /// HoneyBlock entity events 53/54 and slide sound.
     Honey {
         pos: DVec3,
@@ -457,6 +476,8 @@ impl Request {
             Request::Explosion { pos, .. }
             | Request::EyeBreak { pos }
             | Request::Honey { pos, .. }
+            | Request::Terrain { pos, .. }
+            | Request::Nectar { pos }
             | Request::Item { pos, .. }
             | Request::Firework { pos, .. } => *pos,
             Request::Break { cell, .. }
@@ -484,6 +505,8 @@ impl Request {
             Request::EyeBreak { pos } => json!({"t": "e", "p": v(*pos)}),
             Request::Item { pos, vel, item } => json!({"t": "it", "p": v(*pos), "v": v(*vel), "i": item.0}),
             Request::Honey { pos, count, sound } => json!({"t": "honey", "p": v(*pos), "n": count, "sound": sound}),
+            Request::Terrain { pos, block, count } => json!({"t": "td", "p": v(*pos), "b": block.0, "n": count}),
+            Request::Nectar { pos } => json!({"t": "nc", "p": v(*pos)}),
             Request::Composter { cell } => json!({"t": "cf", "p": c(*cell)}),
             Request::Growth { cell, count, bone_meal } => json!({"t": "gr", "p": c(*cell), "n": count, "b": bone_meal}),
             Request::Firework { pos, vel, fireworks } => {
@@ -543,6 +566,10 @@ impl Request {
                 count: u8::try_from(j["n"].as_u64()?).ok()?.min(10),
                 sound: j["sound"] == true,
             },
+            "nc" => Request::Nectar { pos: v("p")? },
+            "td" => {
+                Request::Terrain { pos: v("p")?, block: block()?, count: u8::try_from(j["n"].as_u64()?).ok()?.min(64) }
+            }
             "cf" => Request::Composter { cell: c("p")? },
             "gr" => Request::Growth {
                 cell: c("p")?,
@@ -715,6 +742,9 @@ mod tests {
             Request::Break { cell: IVec3::new(4, 5, 6), block: Block::STONE },
             Request::Hit { cell: IVec3::ONE, block: Block::DIRT, face: IVec3::Y },
             Request::EyeBreak { pos: DVec3::Z },
+            // R11d: the sniffer's dig spray and a bee's falling nectar.
+            Request::Terrain { pos: DVec3::new(1.5, 2.0, 3.5), block: Block::DIRT, count: 30 },
+            Request::Nectar { pos: DVec3::new(0.25, 1.0, 0.5) },
         ] {
             let back = Request::from_json(&r.to_json().unwrap()).unwrap();
             assert_eq!(format!("{back:?}"), format!("{r:?}"));

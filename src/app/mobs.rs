@@ -674,11 +674,8 @@ impl Game {
                     } else {
                         false
                     };
-                    // R16c: `Bee.doHurtTarget`'s `BEE_STING` (1, 1) on a sting
-                    // that hurt.
-                    if applied && let Some(at) = source {
-                        self.audio.play_event(voxelcraft::event_cues::Cue::BeeSting, Some(at), None);
-                    }
+                    // `Bee.doHurtTarget`'s `BEE_STING` on a sting that hurt
+                    // plays from the bee (R11d's `confirm_bee_sting`).
                     self.mobs.entities.confirm_bee_sting(uid, applied);
                 }
                 EntityEvent::PlayerSting { player, damage, cause, poison } => {

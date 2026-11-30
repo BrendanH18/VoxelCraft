@@ -91,12 +91,8 @@ impl Mob {
     pub(super) fn stop_being_angry(&mut self) {
         self.neutral_universal = false;
         match self.kind {
-            MobKind::Bee => {
-                if let Some(s) = &mut self.bee {
-                    s.anger = 0;
-                    s.target = None;
-                }
-            }
+            // R11d: and its target, mob target and last attacker.
+            MobKind::Bee => self.bee_stop_being_angry(),
             MobKind::PolarBear => {
                 if let Some(s) = &mut self.polar_bear {
                     s.calm();
@@ -246,8 +242,14 @@ impl Entities {
         for i in 0..self.mobs.len() {
             let m = &self.mobs[i];
             // R12d: an enderman's `EndermanLookForPlayerGoal` picks its
-            // player on its own target table (`hostile::enderman`).
-            if !m.neutral_universal || !m.simulation_active || m.kind == MobKind::Enderman {
+            // player on its own target table (`hostile::enderman`); R11d:
+            // bees pick theirs in their own target selector
+            // (`BeeBecomeAngryTargetGoal`, `mob::bee_goals`).
+            if !m.neutral_universal
+                || !m.simulation_active
+                || m.kind == MobKind::Enderman
+                || m.kind == MobKind::Bee
+            {
                 continue;
             }
             if !m.alive() || !m.angry_at_all_players() || m.anger_target().is_some() {
