@@ -769,14 +769,14 @@ fn golem_chest_events_name_the_golem() {
     w.take_entity_game_events();
     w.set_golem_chest_viewers([(p, 7)]);
     let posted = w.take_entity_game_events();
-    assert_eq!(posted.iter().map(|e| (e.event, e.source)).collect::<Vec<_>>(), [(
-        GameEvent::ContainerOpen,
-        EventSource::mob(7)
-    )]);
+    assert_eq!(
+        posted.iter().map(|e| (e.event, e.source)).collect::<Vec<_>>(),
+        [(GameEvent::ContainerOpen, EventSource::mob(7))]
+    );
     w.set_golem_chest_viewers([]);
     let posted = w.take_entity_game_events();
-    assert_eq!(posted.iter().map(|e| (e.event, e.source)).collect::<Vec<_>>(), [(
-        GameEvent::ContainerClose,
-        EventSource::mob(7)
-    )]);
+    assert_eq!(
+        posted.iter().map(|e| (e.event, e.source)).collect::<Vec<_>>(),
+        [(GameEvent::ContainerClose, EventSource::mob(7))]
+    );
 }
