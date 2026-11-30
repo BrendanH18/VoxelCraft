@@ -6,7 +6,7 @@
 //!
 //! 0. this track: the UI view (the texture's non-sRGB view, `SRGB_UI`);
 //! 1. the fallback for adapters without that view (`SRGB_UI` off, the sRGB
-//!    view, the shader decoding the colour and raising the alpha);
+//!    view, the shader imitating Java's blend as `style::veil` did);
 //! 2. before this track: the colour converted to linear on the CPU, with
 //!    `style::veil`'s compensation as it was, blended in linear light.
 //!

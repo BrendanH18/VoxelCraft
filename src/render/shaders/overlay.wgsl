@@ -138,14 +138,23 @@ fn texel(c: vec4<f32>) -> vec4<f32> {
 }
 
 // A UI fragment worked out in sRGB values, as its target takes it. On the
-// sRGB fallback the colour is decoded, and the alpha raised so a black veil
-// darkens as Java's does (it keeps `1 - a` of the sRGB value behind, which
-// is `(1 - a)^2.2` of its light).
+// sRGB fallback, which blends linear light, a translucent fragment imitates
+// Java's sRGB blend as `style::veil` did before v1.0 R17b: the alpha is
+// raised so black darkens as Java's does (it keeps `1 - a` of the sRGB
+// value behind, `(1 - a)^2.2` of its light), and the colour picked so the
+// result over mid grey is Java's.
 fn ui_target(c: vec4<f32>) -> vec4<f32> {
     if SRGB_UI {
         return c;
     }
-    return vec4<f32>(decode_srgb(c.rgb), 1.0 - pow(1.0 - clamp(c.a, 0.0, 1.0), 2.2));
+    let a = clamp(c.a, 0.0, 1.0);
+    if a <= 0.0 || a >= 1.0 {
+        return vec4<f32>(decode_srgb(c.rgb), a);
+    }
+    let la = 1.0 - pow(1.0 - a, 2.2);
+    let mid = decode_srgb(vec3<f32>(0.5));
+    let java = decode_srgb(c.rgb * a + vec3<f32>(0.5 * (1.0 - a)));
+    return vec4<f32>(clamp((java - mid * (1.0 - la)) / la, vec3<f32>(0.0), vec3<f32>(1.0)), la);
 }
 
 @fragment

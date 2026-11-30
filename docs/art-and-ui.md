@@ -74,7 +74,8 @@ longer converts anything, `style::veil` and `render::ui::shade` take
 Java's alpha as it is, and gradients shade between sRGB values as Java's
 do. An adapter that can't view the frame in another format (no
 `SURFACE_VIEW_FORMATS`) falls back to the sRGB view, where the shader
-decodes the colour and raises the alpha as `veil` used to. The [R17b
+imitates Java's blend as `veil` used to (alpha raised, colour matched over
+mid grey). The [R17b
 record](verification/2026-11-29-v1.0-r2-r17b-options-screens.md) has the
 measurement.
 

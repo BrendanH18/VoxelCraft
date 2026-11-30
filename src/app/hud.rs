@@ -1252,6 +1252,9 @@ impl Game {
         } else if let Container::Anvil(_) = self.body.container {
             // `AnvilScreen`'s title sits right of the hammer, at x 60.
             style::title(ui, px + 60.0, py + 6.0, title);
+        } else if let Container::Cartography(_) = self.body.container {
+            // v1.0 R17b: `CartographyTableScreen` raises its title 2 pixels.
+            style::title(ui, px + 8.0, py + 4.0, title);
         } else if let Container::Beacon(_) = self.body.container {
             // R14: `BeaconScreen.extractLabels` draws only its two power
             // labels, no title.
