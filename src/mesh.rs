@@ -2512,11 +2512,12 @@ mod tests {
             } else {
                 None
             };
-            let mut blocks = vec![([5, 5, 5], b)];
-            blocks.extend(support);
+            // The support first, so the block survives its own placement.
+            let mut blocks: Vec<([usize; 3], Block)> = support.into_iter().collect();
+            blocks.push(([5, 5, 5], b));
             let what = format!("{} {label}", b.name());
             let (mesh, placed) = mesh_placed(&blocks);
-            assert_eq!(placed[0], b, "{what}: placed as asked");
+            assert_eq!(placed.last(), Some(&b), "{what}: placed as asked");
             let drawn = check_java_faces(&mesh, &fixture[family][label], &what);
             assert!(!drawn.is_empty() && drawn.iter().all(|&(_, l)| l != 0), "{what}");
         }
