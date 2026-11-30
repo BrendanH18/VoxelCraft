@@ -266,10 +266,4 @@ impl Audio {
             self.send(Command::PauseInstances(paused));
         }
     }
-
-    /// R18: whether the instance `id` is playing (tests).
-    #[cfg(test)]
-    pub fn instance_playing(&self, id: u64) -> bool {
-        self.instances.find(id).is_some()
-    }
 }
