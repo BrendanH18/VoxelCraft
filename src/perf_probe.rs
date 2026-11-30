@@ -532,11 +532,13 @@ fn time_stream_nether_rd8() {
 }
 
 /// Natural spawning's structure lookup (`MobWorld::structures_near`, 160
-/// blocks round the player, once a tick) along the `streaming` scene's
-/// route of seed 12345, 12 blocks a second for 60 seconds, while the
-/// shared structure cache is churned the way generation churns it: each
-/// tick, the structures round four chunk columns of the area streaming
-/// would be generating (up to 256 blocks out). Only the lookups are timed.
+/// blocks round the player, once a tick) on a straight flight at 12
+/// blocks a second along z 0 of seed 12345, while the shared structure
+/// cache is churned the way streaming churns it: each tick, the structures
+/// round four chunk columns within 256 blocks of the player. The flight
+/// first covers 2,400 blocks untimed, so the cache (256 entries) is full
+/// and evicting as it is on a long flight, then the next 60 seconds'
+/// lookups are timed.
 #[test]
 #[ignore = "timing for A/B runs"]
 fn time_structure_lookups() {
@@ -550,11 +552,10 @@ fn time_structure_lookups() {
         rng ^= rng << 17;
         rng
     };
+    let (warmup, ticks) = (4000, 1200);
     let (mut total, mut worst, mut over_5ms) = (0.0f64, 0.0f64, 0);
-    let ticks = 1200;
-    for tick in 0..ticks {
-        let t = f64::from(tick) * 0.05;
-        let p = IVec3::new((t * 12.0) as i32, 80, ((t * 0.08).sin() * 32.0) as i32);
+    for tick in 0..warmup + ticks {
+        let p = IVec3::new(-2_400 + (f64::from(tick) * 0.6) as i32, 80, 0);
         for _ in 0..4 {
             let dx = (next() % 513) as i32 - 256;
             let dz = (next() % 513) as i32 - 256;
@@ -562,10 +563,12 @@ fn time_structure_lookups() {
         }
         let start = std::time::Instant::now();
         std::hint::black_box(world.structures_near(p, 160));
-        let ms = start.elapsed().as_secs_f64() * 1e3;
-        total += ms;
-        worst = worst.max(ms);
-        over_5ms += u32::from(ms > 5.0);
+        if tick >= warmup {
+            let ms = start.elapsed().as_secs_f64() * 1e3;
+            total += ms;
+            worst = worst.max(ms);
+            over_5ms += u32::from(ms > 5.0);
+        }
     }
     time("structure_lookup_mean", total / f64::from(ticks), "ms/tick");
     time("structure_lookup_max", worst, "ms");
