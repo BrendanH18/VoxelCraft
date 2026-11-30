@@ -106,7 +106,9 @@ fn wither_skeletons_and_cave_spiders_hit_mobs_with_their_effects() {
     let pig = spawn(&mut e, MobKind::Pig, DVec3::new(1.5, 0.0, 0.5));
     hit(&mut e, pig, ws);
     assert_eq!(e.mobs[pig].effects.get(Effect::Wither).map(|a| (a.amplifier, a.ticks)), Some((0, 200)));
-    for (difficulty, ticks) in [(Difficulty::Easy, None), (Difficulty::Normal, Some(140)), (Difficulty::Hard, Some(300))] {
+    for (difficulty, ticks) in
+        [(Difficulty::Easy, None), (Difficulty::Normal, Some(140)), (Difficulty::Hard, Some(300))]
+    {
         let mut e = Entities::new(3);
         let cs = spawn(&mut e, MobKind::CaveSpider, DVec3::new(0.5, 0.0, 0.5));
         let pig = spawn(&mut e, MobKind::Pig, DVec3::new(1.5, 0.0, 0.5));
@@ -169,14 +171,241 @@ fn skeleton_arrows_at_mobs_are_javas() {
     e.mobs[turtle].baby = true;
     let uid = e.mobs[stray].uid;
     let c = ctx(Vec::new(), SpawnLight::NIGHT, 0.0);
-    let mut arrow = None;
+    let mut effect = None;
     for _ in 0..300 {
         e.update(0.05, &world, &c);
         if let Some(a) = e.arrows.iter().find(|a| a.shooter == Some(uid)) {
-            arrow = Some(a.clone());
+            effect = Some(a.custom_effect.map(|(e, _, _)| e));
             break;
         }
     }
-    let arrow = arrow.expect("the stray shoots the turtle");
-    assert_eq!(arrow.custom_effect.map(|(e, _, _)| e), Some(Effect::Slowness));
+    let effect = effect.expect("the stray shoots the turtle");
+    assert_eq!(effect, Some(Effect::Slowness));
+}
+
+// ------------------------------------------------------------ endermen
+
+/// `Enderman.registerGoals`: the goal and target tables in Java's order,
+/// priorities and flags.
+#[test]
+fn the_enderman_tables_are_javas() {
+    let (g, gs, t, ts) = tables(MobKind::Enderman).unwrap();
+    let goals: Vec<(G, u8, u8, bool)> = g.iter().zip(gs).map(|(&g, s)| (g, s.priority, s.flags, s.every_tick)).collect();
+    assert_eq!(
+        goals,
+        [
+            (G::Float, 0, JUMP, true),
+            (G::Freeze, 1, JUMP | MOVE, false),
+            (G::Melee, 2, MOVE | LOOK, true),
+            (G::Stroll, 7, MOVE, false),
+            (G::Look, 8, LOOK, false),
+            (G::RandomLook, 8, MOVE | LOOK, true),
+            (G::LeaveBlock, 10, 0, false),
+            (G::TakeBlock, 11, 0, false),
+        ]
+    );
+    let targets: Vec<(T, u8, u8)> = t.iter().zip(ts).map(|(&t, s)| (t, s.priority, s.flags)).collect();
+    assert_eq!(
+        targets,
+        [(T::EndermanLook, 1, TARGET), (T::HurtBy, 2, TARGET), (T::Endermites, 3, TARGET), (T::ResetAnger, 4, TARGET)]
+    );
+    // `#enderman_holdable` resolves whole in the game's registry.
+    assert_eq!(holdable_blocks().len(), enderman_holdable_names(), "every holdable block resolves");
+    assert!(holdable(Block::GRASS) && holdable(Block::POPPY) && !holdable(Block::STONE));
+}
+
+fn enderman_holdable_names() -> usize {
+    45
+}
+
+/// A player's stare: `EndermanLookForPlayerGoal` holds the starer
+/// pending for `adjustedTickDelay(5)` updates, then targets them with the
+/// stare sound; a carved pumpkin on their head hides the stare.
+#[test]
+fn a_stare_angers_an_enderman_unless_the_player_wears_a_carved_pumpkin() {
+    let world = Grid::flat(0);
+    for disguised in [false, true] {
+        let mut e = Entities::new(21);
+        let m = spawn(&mut e, MobKind::Enderman, DVec3::new(10.5, 0.0, 0.5));
+        let player = DVec3::new(0.5, 0.0, 0.5);
+        let eye = player + DVec3::Y * crate::player::EYE_HEIGHT;
+        let look = (e.mobs[m].pos + DVec3::Y * e.mobs[m].eye_height() - eye).normalize();
+        let t = Target { look, gaze_disguise: disguised, ..Target::new(PlayerId(1), player, true) };
+        let c = ctx(vec![t], SpawnLight::NIGHT, 0.0);
+        let (mut screamed, mut targeted_at) = (false, None);
+        for tick in 0..40 {
+            let events = e.update(0.05, &world, &c);
+            screamed |= events.iter().any(|ev| matches!(ev, EntityEvent::Sound { sound: MobSound::Scream, .. }));
+            if targeted_at.is_none() && e.mobs[m].hostile_target().is_some() {
+                targeted_at = Some(tick);
+            }
+        }
+        if disguised {
+            assert_eq!(targeted_at, None, "a carved pumpkin hides the stare");
+            assert!(!screamed);
+        } else {
+            // `canUse` on a full update, then three more updates.
+            let at = targeted_at.expect("the stare angers it");
+            assert!((4..=10).contains(&at), "{at}");
+            assert!(screamed);
+            assert_eq!(e.mobs[m].anger_target(), Some(PlayerId(1)), "the persistent anger target");
+            assert!(e.mobs[m].provoked >= 20.0 && e.mobs[m].provoked <= 39.0);
+        }
+    }
+}
+
+/// `LivingEntity.randomTeleport` for `Enderman.teleport(x, y, z)`: down to
+/// the first solid block, not onto `#enderman_does_not_teleport_to`, not
+/// where the block under its feet holds water, not into a block.
+#[test]
+fn enderman_teleports_are_javas_random_teleport() {
+    let mut world = Grid::flat(0);
+    world.set(IVec3::new(5, -1, 5), Block::WATER);
+    world.set(IVec3::new(7, -1, 7), crate::world::block::Block::MAGMA);
+    world.set(IVec3::new(9, 0, 9), Block::STONE);
+    world.set(IVec3::new(9, 1, 9), Block::STONE);
+    world.set(IVec3::new(9, 2, 9), Block::STONE);
+    let mut m = Mob::new(MobKind::Enderman, DVec3::new(0.5, 0.0, 0.5), 0.0);
+    let mut events = Vec::new();
+    assert!(m.enderman_teleport_to(&world, DVec3::new(3.5, 12.0, 3.5), &mut events));
+    assert_eq!(m.pos, DVec3::new(3.5, 0.0, 3.5), "dropped onto the ground");
+    assert!(events.iter().any(|ev| matches!(ev, EntityEvent::Sound { sound: MobSound::Teleport, .. })));
+    assert!(!m.enderman_teleport_to(&world, DVec3::new(5.5, 3.0, 5.5), &mut events), "over water");
+    assert!(!m.enderman_teleport_to(&world, DVec3::new(7.5, 3.0, 7.5), &mut events), "onto magma");
+    // Over a pillar it stands on top; inside it, never.
+    assert!(m.enderman_teleport_to(&world, DVec3::new(9.5, 5.0, 9.5), &mut events));
+    assert_eq!(m.pos.y, 3.0);
+    assert!(!m.enderman_teleport_to(&world, DVec3::new(9.5, 1.5, 9.5), &mut events), "inside the pillar");
+    // Not while riding.
+    m.riding = Some(7);
+    assert!(!m.enderman_teleport_to(&world, DVec3::new(3.5, 3.0, 3.5), &mut events));
+}
+
+/// `EndermanTakeBlockGoal.tick` takes a holdable block its clip reaches
+/// first (the default state, `removeBlock` with `block_destroy`), and
+/// `EndermanLeaveBlockGoal.tick` puts it down in air over a full block,
+/// never into an occupied cell.
+#[test]
+fn endermen_take_and_leave_blocks() {
+    let mut world = Grid::flat(0);
+    // Poppies at its feet all round, on grass.
+    for x in -2..=2 {
+        for z in -2..=2 {
+            world.set(IVec3::new(x, -1, z), Block::GRASS);
+            if (x, z) != (0, 0) {
+                world.set(IVec3::new(x, 0, z), Block::POPPY);
+            }
+        }
+    }
+    let mut m = Mob::new(MobKind::Enderman, DVec3::new(0.5, 0.0, 0.5), 0.0);
+    let mut rng = Rng::new(3);
+    let mut events = Vec::new();
+    for _ in 0..500 {
+        m.take_block_tick(&world, &mut rng, &mut events);
+        if m.carried_block.is_some() {
+            break;
+        }
+    }
+    assert_eq!(m.carried_block, Some(Block::POPPY));
+    let taken = events.iter().find_map(|ev| match ev {
+        EntityEvent::AnimalBlock { cell, from, to: Block::AIR, by } if *from == Block::POPPY => Some((*cell, *by)),
+        _ => None,
+    });
+    let (cell, by) = taken.expect("removeBlock");
+    assert_eq!(by, Some(m.uid));
+    // Within one cell (the clip from its block reaches a poppy farther off
+    // only past the nearer ones' outlines when they don't cross it).
+    assert!((cell - IVec3::new(0, 0, 0)).abs().max_element() <= 2 && cell.y == 0, "{cell}");
+
+    // Leave it: flat stone, nothing in the way.
+    let world = Grid::flat(0);
+    let mut events = Vec::new();
+    for _ in 0..200 {
+        m.leave_block_tick(&world, &mut rng, &|_| false, &mut events);
+        if m.carried_block.is_none() {
+            break;
+        }
+    }
+    // A poppy can't stay on stone (`canSurvive`): it never went down.
+    assert_eq!(m.carried_block, Some(Block::POPPY));
+    assert!(events.is_empty(), "{events:?}");
+    // On grass it does, but never into an occupied cell.
+    let mut grass = Grid::flat(0);
+    for x in -2..=2 {
+        for z in -2..=2 {
+            grass.set(IVec3::new(x, -1, z), Block::GRASS);
+        }
+    }
+    m.carried_block = Some(Block::POPPY);
+    let mut events = Vec::new();
+    for _ in 0..200 {
+        m.leave_block_tick(&grass, &mut rng, &|_| true, &mut events);
+    }
+    assert!(m.carried_block.is_some() && events.is_empty(), "every cell occupied");
+    for _ in 0..200 {
+        m.leave_block_tick(&grass, &mut rng, &|_| false, &mut events);
+        if m.carried_block.is_none() {
+            break;
+        }
+    }
+    let placed = events.iter().find_map(|ev| match ev {
+        EntityEvent::AnimalBlock { cell, from: Block::AIR, to, .. } if *to == Block::POPPY => Some(*cell),
+        _ => None,
+    });
+    let cell = placed.expect("placed on grass");
+    assert_eq!(cell.y, 0, "at its feet, over the grass");
+}
+
+/// Save and reload: the carried block (`carriedBlockState`) and the
+/// anger survive; the enderman stays persistent while it carries; killed,
+/// it drops the block (`dropCustomDeathLoot` with a Silk Touch axe).
+#[test]
+fn an_enderman_keeps_its_block_through_a_save_and_drops_it_on_death() {
+    let mut e = Entities::new(5);
+    let m = spawn(&mut e, MobKind::Enderman, DVec3::new(0.5, 0.0, 0.5));
+    e.mobs[m].carried_block = Some(Block::GRASS);
+    e.mobs[m].angry_player = Some(PlayerId(1));
+    e.mobs[m].provoked = 25.0;
+    let text = e.nether_mobs_to_string();
+    let mut loaded = Entities::new(1);
+    loaded.load_nether_mobs(&text);
+    let r = &loaded.mobs[0];
+    assert_eq!((r.kind, r.carried_block), (MobKind::Enderman, Some(Block::GRASS)));
+    assert_eq!(r.anger_target(), Some(PlayerId(1)));
+    // `readPersistentAngerSaveData` makes the anger target its target.
+    assert_eq!(r.hostile_target(), Some(Foe::Player(PlayerId(1))));
+    // A record from before R12d (no `carried_block`) loads empty-handed,
+    // and a stray id that isn't a holdable block is dropped.
+    assert!(text.contains(&format!("\"carried_block\":{}", Block::GRASS.0)), "{text}");
+    let old = text.replace(&format!("\"carried_block\":{}", Block::GRASS.0), "\"carried_block\":1");
+    let mut loaded = Entities::new(1);
+    loaded.load_nether_mobs(&old);
+    assert_eq!(loaded.mobs[0].carried_block, None);
+
+    // Killed: the grass block drops.
+    let pos = e.mobs[m].pos;
+    e.mobs[m].dying = Some(0.0);
+    e.mobs[m].health = 0.0;
+    e.drop_loot_killed(MobKind::Enderman, pos, 0, false);
+    assert!(e.items.iter().any(|it| it.stack.item == crate::item::Item::from_block(Block::GRASS)), "the block drops");
+    assert_eq!(e.mobs[m].carried_block, None);
+}
+
+/// `customServerAiStep`: by day, under the open sky and 600 ticks after
+/// its target last changed, an enderman teleports away.
+#[test]
+fn endermen_teleport_out_of_daylight_after_600_ticks() {
+    let world = Grid::flat(0);
+    let mut e = Entities::new(13);
+    spawn(&mut e, MobKind::Enderman, DVec3::new(0.5, 0.0, 0.5));
+    let c = ctx(Vec::new(), SpawnLight::DAY, 1.0);
+    let mut first = None;
+    for tick in 0..900 {
+        let events = e.update(0.05, &world, &c);
+        if first.is_none() && events.iter().any(|ev| matches!(ev, EntityEvent::Sound { sound: MobSound::Teleport, .. })) {
+            first = Some(tick);
+        }
+    }
+    let at = first.expect("it teleports in daylight");
+    assert!(at >= 600, "not before 600 ticks: {at}");
 }

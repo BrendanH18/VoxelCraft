@@ -145,6 +145,8 @@ impl Entities {
                 || m.kind == MobKind::Wither
                 || m.ocelot.as_ref().is_some_and(|s| s.trusting || s.ticks <= 2400)
                 || m.persistent
+                // R12d: `Enderman.requiresCustomPersistence` while it carries a block.
+                || m.carried_block.is_some()
                 || m.creaking.as_ref().is_some_and(|s| s.home.is_some())
                 || m.built
                 || m.riding.is_some()

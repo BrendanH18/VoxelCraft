@@ -1274,9 +1274,19 @@ pub struct Target {
     /// The world's difficulty, which scales a mob's hit on a player
     /// (`Player.hurtServer`'s `scalesWithDifficulty`).
     pub difficulty: crate::simulation::difficulty::Difficulty,
+    /// v1.0 second gap round R12d: a helmet in `#gaze_disguise_equipment`
+    /// (a carved pumpkin), which endermen don't see a stare through
+    /// (`LivingEntity.PLAYER_NOT_WEARING_DISGUISE_ITEM`).
+    pub gaze_disguise: bool,
 }
 
 impl Target {
+    /// v1.0 second gap round R12d: whether `helmet` is in
+    /// `#gaze_disguise_equipment` (26.3: the carved pumpkin).
+    pub fn gaze_disguise_of(helmet: Option<crate::inventory::Stack>) -> bool {
+        helmet.and_then(|s| s.item.block()).is_some_and(|b| b.base() == crate::world::block::Block::CARVED_PUMPKIN)
+    }
+
     /// v1.0 gap Track 8d: whether this player's `hurtServer` refuses a hit of
     /// `damage` outright (creative, or a hit no harder than the last within
     /// the hurt cooldown), after the difficulty scales a mob's hit (`scaled`).
@@ -1370,6 +1380,7 @@ impl Target {
             invulnerable: false,
             last_hurt: None,
             difficulty: crate::simulation::difficulty::Difficulty::Normal,
+            gaze_disguise: false,
             blocking: false,
             fall_flying: false,
             vel: DVec3::ZERO,
@@ -2316,6 +2327,19 @@ impl Entities {
         // `LivingEntity.dropAllDeathLoot`: equipment drops before the experience.
         self.equipment_drops(kind, pos, looting, player_kill);
         self.mob_equipment_drops(kind, pos, looting, player_kill);
+        // v1.0 second gap round R12d: `Enderman.dropCustomDeathLoot`: the
+        // carried block's drops as a Silk Touch diamond axe breaks it
+        // (`enderman_loot_drop`): the block itself.
+        if kind == MobKind::Enderman
+            && let Some(block) = self
+                .mobs
+                .iter_mut()
+                .find(|m| m.kind == kind && !m.alive() && m.pos.distance_squared(pos) < 0.01)
+                .and_then(|m| m.carried_block.take())
+        {
+            let item = crate::mining::silk_drop(block).unwrap_or_else(|| crate::item::Item::from_block(block));
+            self.scatter(crate::inventory::Stack::new(item, 1), pos);
+        }
         if player_kill {
             let xp = if kind == MobKind::SulfurCube {
                 // `SulfurCube.getBaseExperienceReward`: babies give none.

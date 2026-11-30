@@ -1517,6 +1517,9 @@ pub struct Mob {
     cry: Option<MobSound>,
     /// Endermen: teleport away at the next update (an arrow, water, fire).
     pub teleport_pending: bool,
+    /// v1.0 second gap round R12d: the block an enderman carries
+    /// (`DATA_CARRY_STATE`, saved as `carried_block`).
+    pub carried_block: Option<Block>,
     /// Endermen: seconds a player has been looking it in the eye.
     stare: f32,
     /// Endermen: seconds spent far from the target, and since the last
@@ -1803,6 +1806,7 @@ impl Mob {
             sound_rng: 0,
             cry: None,
             teleport_pending: false,
+            carried_block: None,
             stare: 0.0,
             teleport_timer: 0.0,
             since_anger: 1e3,
@@ -2464,8 +2468,11 @@ impl Mob {
         if self.kind == MobKind::IronGolem && !self.built && self.player_hit_left > 0.0 {
             self.player_hit_left = self.player_hit_left.max(15.0);
         }
-        self.provoked =
-            self.provoked.max(if self.kind == MobKind::Enderman { ENDERMAN_ANGER_TIME } else { PROVOKED_TIME });
+        // R12d: an enderman's anger is its `NeutralMob` timer, which its
+        // target goals and `updatePersistentAnger` keep (`hostile::enderman`).
+        if self.kind != MobKind::Enderman {
+            self.provoked = self.provoked.max(PROVOKED_TIME);
+        }
         if self.health <= 0.0 {
             self.dying = Some(0.0);
             // A killing hit inside the hurt cooldown dies silently.
@@ -2836,7 +2843,9 @@ impl Mob {
 
         if self.teleport_pending && self.alive() {
             self.teleport_pending = false;
-            self.teleport(world, rng, None, events);
+            // R12d: `Enderman.repeatedlyTryToTeleport` (a projectile, a
+            // thrown potion): Java's single tries, up to 64.
+            self.enderman_repeatedly_teleport(world, rng, events);
         }
 
         if self.alive() {
@@ -3117,10 +3126,12 @@ impl Mob {
         }
         // Endermen hurt by anything but a mob or player usually teleport,
         // and only get angry at attackers.
+        // R12d: `Enderman.hurtServer`: a hurt from no living attacker sends
+        // it on one `teleport()` try, nine times in ten.
         if self.kind == MobKind::Enderman {
             self.provoked = provoked;
-            if self.health < health && rng.chance(0.9) {
-                self.teleport_pending = true;
+            if self.health < health && rng.next_int(10) != 0 {
+                self.enderman_teleport(world, rng, events);
             }
         }
         if self.alive() && self.kind == MobKind::Villager && self.age != 0 {
@@ -5047,6 +5058,12 @@ impl super::Entities {
         for (uid, player) in std::mem::take(&mut self.hurt_by) {
             let Some(index) = self.mobs.iter().position(|m| m.uid == uid) else { continue };
             let kind = self.mobs[index].kind;
+            // R12d: the hostile tables' `HurtByTargetGoal` and
+            // `ResetUniversalAngerTargetGoal` read `getLastHurtByMob`
+            // themselves (`hostile`).
+            if hostile::registered(kind) {
+                continue;
+            }
             // `ResetUniversalAngerTargetGoal` takes a player's hit instead of
             // `HurtByTargetGoal` under `universal_anger`, with no attack check.
             if self.neutral_universal_anger && kind != MobKind::PolarBear && super::neutral::is_neutral(kind) {

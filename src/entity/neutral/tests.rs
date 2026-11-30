@@ -54,7 +54,26 @@ fn provoked(kind: MobKind, forgive: bool, universal: bool, extra: &[DVec3]) -> E
     e.spawn_ticks = u64::from(e.mobs[0].uid);
     e.attack(0, DVec3::X, 0.5);
     e.update(0.05, &grid(), &ctx(dimension(kind)));
+    // R12d: an enderman takes the hit through its target table
+    // (`HurtByTargetGoal` or `ResetUniversalAngerTargetGoal` on a full
+    // update, then `updatePersistentAnger` on the next tick).
+    if kind == MobKind::Enderman {
+        for _ in 0..4 {
+            e.update(0.05, &grid(), &ctx(dimension(kind)));
+        }
+    }
     e
+}
+
+/// One sense of the players under `universal_anger`: `neutral`'s for the
+/// kinds it drives, the whole update for an enderman, whose
+/// `EndermanLookForPlayerGoal` runs on its target table (R12d).
+fn sense(e: &mut Entities, world: &Grid, c: &Ctx) {
+    if e.mobs[0].kind == MobKind::Enderman {
+        e.update(0.05, world, c);
+    } else {
+        e.neutral_sense(world, c);
+    }
 }
 
 #[test]
@@ -192,7 +211,7 @@ fn angry_at_everyone(kind: MobKind) {
     let mut e = provoked(kind, true, false, &[]);
     let c = ctx(dimension(kind));
     for _ in 0..40 {
-        e.neutral_sense(&grid(), &c);
+        sense(&mut e, &grid(), &c);
         e.spawn_ticks += 1;
     }
     assert_eq!(e.mobs[0].anger_target(), Some(HOST), "{kind:?} off");
@@ -201,7 +220,7 @@ fn angry_at_everyone(kind: MobKind) {
     assert!(e.mobs[0].angry_at_all_players(), "{kind:?}");
     assert_eq!(e.mobs[0].anger_target(), None, "{kind:?}");
     for _ in 0..200 {
-        e.neutral_sense(&grid(), &c);
+        sense(&mut e, &grid(), &c);
         e.spawn_ticks += 1;
         if e.mobs[0].anger_target().is_some() {
             break;
@@ -245,7 +264,7 @@ fn universal_anger_needs_a_valid_visible_player_in_follow_range() {
         c.players[0].pos = DVec3::new(range + 2.0, 1.0, 0.5);
         c.players[1].targetable = false;
         for _ in 0..200 {
-            e.neutral_sense(&grid(), &c);
+            sense(&mut e, &grid(), &c);
             e.spawn_ticks += 1;
         }
         assert_eq!(e.mobs[0].anger_target(), None, "{kind:?}: nobody in range is valid");
@@ -257,7 +276,7 @@ fn universal_anger_needs_a_valid_visible_player_in_follow_range() {
     let mut c = ctx(Dimension::Overworld);
     c.players[0].pos = DVec3::new(30.5, 1.0, 0.5);
     for _ in 0..200 {
-        e.neutral_sense(&grid(), &c);
+        sense(&mut e, &grid(), &c);
         e.spawn_ticks += 1;
     }
     assert_eq!(e.mobs[0].anger_target(), None);
@@ -280,14 +299,19 @@ fn universal_anger_needs_a_line_of_sight_and_a_difficulty_above_peaceful() {
         let c = ctx(dimension(kind));
         let mut e = provoked(kind, true, true, &[]);
         for _ in 0..200 {
-            e.neutral_sense(&walled, &c);
+            sense(&mut e, &walled, &c);
             e.spawn_ticks += 1;
         }
         assert_eq!(e.mobs[0].anger_target(), None, "{kind:?} sees nobody through the walls");
+        // R12d: an enderman senses in its whole update, which on Peaceful
+        // despawns it (`Monster`) before anything else.
+        if kind == MobKind::Enderman {
+            continue;
+        }
         let mut e = provoked(kind, true, true, &[]);
         e.difficulty = crate::simulation::difficulty::Difficulty::Peaceful;
         for _ in 0..200 {
-            e.neutral_sense(&grid(), &c);
+            sense(&mut e, &grid(), &c);
             e.spawn_ticks += 1;
         }
         assert_eq!(e.mobs[0].anger_target(), None, "{kind:?} on peaceful");

@@ -2023,10 +2023,17 @@ pub(crate) fn save_mob(m: &Mob) -> Value {
             "player": if timer { m.angry_player.map(|p| p.0) } else { None },
             "all_players": m.neutral_universal,
         });
-        // R11: a wolf's `angry_at` may be a mob (its uid), written only then.
-        if let Some(uid) = m.wolf_angry_mob() {
+        // R11: a wolf's `angry_at` may be a mob (its uid), written only then;
+        // R12d: an enderman's too.
+        if let Some(uid) = m.wolf_angry_mob().or(m.enderman_angry_mob().filter(|_| m.kind == MobKind::Enderman)) {
             v["neutral_anger"]["mob"] = json!(uid);
         }
+    }
+    // v1.0 second gap round R12d: `Enderman.addAdditionalSaveData`'s
+    // `carriedBlockState` (the block's state id, append-only), written only
+    // while it carries one.
+    if let Some(b) = m.carried_block.filter(|_| m.kind == MobKind::Enderman) {
+        v["carried_block"] = json!(b.0);
     }
     if let Some(p) = &m.phantom {
         v["phantom"] = p.save();
@@ -2215,6 +2222,24 @@ pub(crate) fn load_mob(v: &Value) -> Option<Mob> {
             }
         }
         m.neutral_universal = anger["all_players"] == true;
+        // R12d: an enderman's mob anger target, and `readPersistentAngerSaveData`'s
+        // `setTarget` to the persistent target.
+        if kind == MobKind::Enderman {
+            let mob = anger["mob"].as_u64().and_then(|u| u32::try_from(u).ok());
+            m.set_enderman_angry_mob(mob);
+            let target = m.angry_player.map(super::mob::goals::Foe::Player).or(mob.map(super::mob::goals::Foe::Mob));
+            if target.is_some() {
+                m.set_hostile_target(target);
+            }
+        }
+    }
+    // R12d: the carried block, kept only when it is one an enderman can
+    // carry (a state id from another build that isn't is dropped).
+    if kind == MobKind::Enderman {
+        m.carried_block = v["carried_block"]
+            .as_u64()
+            .and_then(|id| u16::try_from(id).ok())
+            .and_then(|id| super::mob::hostile::holdable_blocks().iter().copied().find(|b| b.0 == id));
     }
     m.sheared = v["sheared"].as_bool().unwrap_or(false);
     if kind == MobKind::Skeleton && v["freezing"].is_object() {

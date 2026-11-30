@@ -228,6 +228,7 @@ impl Game {
             effects: self.session.vitals.effects.mask(),
             armor_pieces: self.session.inventory.armor.iter().flatten().count() as u8,
             head: self.session.inventory.armor[0].and_then(|s| crate::world::skulls::kind_of_item(s.item)),
+            gaze_disguise: Target::gaze_disguise_of(self.session.inventory.armor[0]),
             sneaking: self.session.player.sneaking,
             darkness_ticks: self
                 .session
