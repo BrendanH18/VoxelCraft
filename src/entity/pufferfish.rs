@@ -80,12 +80,20 @@ impl Entities {
             .filter(|t| t.alive && !t.spectator && !t.invulnerable)
             .map(|t| t.shape.aabb(t.pos))
             .collect();
-        let mobs: Vec<(u32, (DVec3, DVec3))> = self
+        let mut mobs: Vec<(u32, (DVec3, DVec3))> = self
             .mobs
             .iter()
             .filter(|m| m.alive() && !not_scary(m.kind))
             .map(|m| (m.uid, m.shape().aabb(m.pos)))
             .collect();
+        // R16c: `PufferfishPuffGoal` looks for any `LivingEntity`, and an
+        // armor stand is one outside `#not_scary_for_pufferfish`.
+        mobs.extend(
+            self.decor
+                .iter()
+                .filter(|d| d.kind == super::decor::Kind::Stand)
+                .map(|d| (u32::MAX, super::decor::STAND_SHAPE.aabb(d.pos))),
+        );
         for i in 0..self.mobs.len() {
             let m = &mut self.mobs[i];
             if m.kind != MobKind::Pufferfish || !m.alive() {
@@ -219,6 +227,21 @@ mod tests {
 
     fn puff(e: &Entities) -> u8 {
         e.mobs[0].aquatic.as_ref().unwrap().puff
+    }
+
+    /// R16c: an armor stand is a `LivingEntity` outside
+    /// `#not_scary_for_pufferfish`, so one within reach puffs it up too.
+    #[test]
+    fn an_armor_stand_scares_a_pufferfish() {
+        let mut e = fish();
+        let far = ctx(DVec3::new(30.0, 0.0, 0.0));
+        let mut ev = vec![];
+        e.pufferfish_upkeep(0.05, &far, &mut ev);
+        assert_eq!(puff(&e), 0);
+        e.decor.push(crate::entity::decor::Decor::dispensed_stand(glam::IVec3::new(1, 0, 0), 0.0));
+        e.pufferfish_upkeep(0.05, &far, &mut ev);
+        e.pufferfish_upkeep(0.05, &far, &mut ev);
+        assert_eq!(puff(&e), 1, "{ev:?}");
     }
 
     /// `Pufferfish.tick`: half puffed at once, full after 40 more ticks;
