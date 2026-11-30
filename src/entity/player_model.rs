@@ -202,6 +202,58 @@ pub struct PlayerAppearance {
     /// The camera's look, which the flame faces (`Vec3::ZERO`: toward the
     /// camera's position instead).
     pub view: Vec3,
+    /// v1.0 R17b: the skin's outer layers shown (Skin Customization).
+    pub model_parts: ModelParts,
+}
+
+/// v1.0 R17b: Java's `PlayerModelPart` mask, the Skin Customization
+/// toggles: which of the skin's outer layers the model draws. Bits as
+/// Java's (`getMask`), all shown by default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModelParts(pub u8);
+
+impl ModelParts {
+    pub const CAPE: u8 = 1 << 0;
+    pub const JACKET: u8 = 1 << 1;
+    pub const LEFT_SLEEVE: u8 = 1 << 2;
+    pub const RIGHT_SLEEVE: u8 = 1 << 3;
+    pub const LEFT_PANTS_LEG: u8 = 1 << 4;
+    pub const RIGHT_PANTS_LEG: u8 = 1 << 5;
+    pub const HAT: u8 = 1 << 6;
+    pub const ALL: ModelParts = ModelParts(0x7F);
+    /// Java's parts in its order (`PlayerModelPart.values()`), with their
+    /// `options.txt` ids (`modelPart_<id>`) and labels.
+    pub const JAVA: [(u8, &'static str, &'static str); 7] = [
+        (Self::CAPE, "cape", "Cape"),
+        (Self::JACKET, "jacket", "Jacket"),
+        (Self::LEFT_SLEEVE, "left_sleeve", "Left Sleeve"),
+        (Self::RIGHT_SLEEVE, "right_sleeve", "Right Sleeve"),
+        (Self::LEFT_PANTS_LEG, "left_pants_leg", "Left Pants Leg"),
+        (Self::RIGHT_PANTS_LEG, "right_pants_leg", "Right Pants Leg"),
+        (Self::HAT, "hat", "Hat"),
+    ];
+    /// The outer layer of each of [`pose`]'s six parts: head, body, right
+    /// arm, left arm, right leg, left leg.
+    const OUTER: [u8; 6] =
+        [Self::HAT, Self::JACKET, Self::RIGHT_SLEEVE, Self::LEFT_SLEEVE, Self::RIGHT_PANTS_LEG, Self::LEFT_PANTS_LEG];
+
+    pub fn shows(self, part: u8) -> bool {
+        self.0 & part != 0
+    }
+
+    pub fn set(&mut self, part: u8, on: bool) {
+        if on {
+            self.0 |= part;
+        } else {
+            self.0 &= !part;
+        }
+    }
+}
+
+impl Default for ModelParts {
+    fn default() -> Self {
+        Self::ALL
+    }
 }
 
 const PLAYER_SCALE: f32 = 0.9375;
@@ -584,6 +636,10 @@ pub fn build_player(
     const OVERLAYS: [[f32; 2]; 6] = [[32., 0.], [16., 32.], [40., 32.], [48., 48.], [0., 32.], [0., 48.]];
     for (i, p) in parts.iter().enumerate().filter(|_| !appearance.invisible) {
         textured_box(out, p, 0.0, origin, body, light, 1, 0, PLAYER_SCALE, UNTINTED);
+        // v1.0 R17b: Skin Customization hides an outer layer.
+        if !appearance.model_parts.shows(ModelParts::OUTER[i]) {
+            continue;
+        }
         let mut overlay = *p;
         overlay.uv = OVERLAYS[i];
         textured_box(out, &overlay, if i == 0 { 0.5 } else { 0.25 }, origin, body, light, 1, 0, PLAYER_SCALE, UNTINTED);
@@ -893,6 +949,29 @@ mod tests {
         assert!((extent(false) - 5.0 / 16.0).abs() < 1e-5);
         assert!((extent(true) - 4.5 / 16.0).abs() < 1e-5);
         assert!(out.iter().any(|v| v.color[3] == 255));
+    }
+
+    /// v1.0 R17b: Skin Customization: each part's outer layer is a box of
+    /// its own, left out when its toggle is off; the cape's bit changes
+    /// nothing (the skin has no cape).
+    #[test]
+    fn skin_customization_hides_outer_layers() {
+        let p = Player::new(DVec3::ZERO);
+        let mesh = |parts: ModelParts| {
+            let mut out = crate::entity::model::EntityMesh::flat();
+            let look = PlayerAppearance { alpha: 1.0, model_parts: parts, ..Default::default() };
+            build_player(&p, DVec3::ZERO, DVec3::new(0.0, 1.0, -4.0), (1.0, 0.0), 0.0, look, &mut out);
+            out.len()
+        };
+        let all = mesh(ModelParts::default());
+        assert_eq!(all, mesh(ModelParts::ALL));
+        let bare = mesh(ModelParts(ModelParts::CAPE));
+        assert_eq!(bare, mesh(ModelParts(0)), "no cape to hide");
+        for (bit, id, _) in ModelParts::JAVA.into_iter().skip(1) {
+            let mut parts = ModelParts::ALL;
+            parts.set(bit, false);
+            assert_eq!(6 * (all - mesh(parts)), all - bare, "{id}");
+        }
     }
 
     #[test]

@@ -9,7 +9,7 @@ use glam::IVec3;
 
 use super::Game;
 use super::gui::{BUTTON_H, Screen, Size, Step, TextField, Widget};
-use crate::render::ui::Ui;
+use crate::render::ui::{Ui, WHITE};
 use crate::world::wood::entities::MAX_LINE_CHARS;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -22,8 +22,11 @@ pub(super) struct SignEdit {
     cell: IVec3,
     front: bool,
     hanging: bool,
-    /// The board's colour, from the sign's planks.
-    board: [f32; 4],
+    /// v1.0 R17b: a wall sign shows only the board (`displayedHeight` 12),
+    /// a standing one its post too (26).
+    wall: bool,
+    /// The board's texture: the sign's planks.
+    board: u16,
     lines: [TextField; 4],
 }
 
@@ -31,6 +34,25 @@ impl SignEdit {
     /// The board's text width in font pixels (`getMaxTextLineWidth`).
     fn max_width(&self) -> f32 {
         if self.hanging { 60.0 } else { 90.0 }
+    }
+
+    /// v1.0 R17b: `AbstractSignEditScreen.extractSign`'s centre height
+    /// (`getSignYOffset`: 90, or 125 for hanging signs) and line spacing
+    /// (`getTextLineHeight`: 10, 9 hanging).
+    fn centre_y(&self) -> f32 {
+        if self.hanging { 125.0 } else { 90.0 }
+    }
+
+    fn line_height(&self) -> f32 {
+        if self.hanging { 9.0 } else { 10.0 }
+    }
+
+    /// The top of line `i`: `i * lineHeight - 2 * lineHeight` from the
+    /// centre, scaled by the text scale (0.9765628 on standing and wall
+    /// signs).
+    fn line_y(&self, i: usize) -> f32 {
+        let scale = if self.hanging { 1.0 } else { 0.976_562_8 };
+        (self.centre_y() + (i as f32 - 2.0) * self.line_height() * scale).round()
     }
 
     /// The lines as typed, cut to the sign's width.
@@ -46,12 +68,19 @@ impl Screen<Game> for SignEdit {
         if self.hanging { "Edit Hanging Sign Message".into() } else { "Edit Sign Message".into() }
     }
 
+    /// `AbstractSignEditScreen`: the title centred at y 40.
+    fn title_y(&self, _: Size, _: f32) -> f32 {
+        40.0
+    }
+
     fn widgets(&self, _: &Game, (sw, sh): Size) -> Vec<Widget<SignId>> {
         let cx = (sw / 2.0).floor();
         let w = self.max_width() + 8.0;
-        let top = (sh / 2.0 - 34.0).floor();
+        // v1.0 R17b: each line on the board where Java draws it.
         let mut out: Vec<Widget<SignId>> = (0..4)
-            .map(|i| Widget::field(SignId::Line(i), [cx - (w / 2.0).floor(), top + i as f32 * 14.0, w, 13.0]))
+            .map(|i| {
+                Widget::field(SignId::Line(i), [cx - (w / 2.0).floor(), self.line_y(i), w, self.line_height() - 1.0])
+            })
             .collect();
         // Java: Done at (width / 2 - 100, height / 4 + 144).
         let y = ((sh / 4.0 + 144.0).min(sh - BUTTON_H - 8.0)).floor();
@@ -118,15 +147,41 @@ impl Screen<Game> for SignEdit {
         Step::Stay
     }
 
-    fn background(&self, _: &Game, ui: &mut Ui, (sw, sh): Size) {
+    /// v1.0 R17b: `extractSignBackground`: the sign at Java's size and
+    /// place, drawn with its planks' texture at the sign texture's density.
+    /// A standing or wall sign (`SignEditScreen`) is 24 x 12 texels scaled
+    /// 3.9 times, its top 50.7 pixels above y 117, with the 2-texel post 14
+    /// texels long below a standing sign's board; a hanging sign
+    /// (`HangingSignEditScreen`) is 16 x 16 texels scaled 4.5 times around
+    /// y 112.
+    fn background(&self, _: &Game, ui: &mut Ui, size: Size) {
+        self.background_parts(ui, size);
+    }
+}
+
+impl SignEdit {
+    /// [`Screen::background`] without the game: the veil and the sign.
+    fn background_parts(&self, ui: &mut Ui, (sw, sh): Size) {
         ui.rect(0.0, 0.0, sw, sh, [0.0, 0.0, 0.0, 0.45]);
-        // The board behind the lines.
-        let cx = (sw / 2.0).floor();
-        let w = self.max_width() + 24.0;
-        let top = (sh / 2.0 - 34.0).floor() - 8.0;
-        ui.rect(cx - (w / 2.0).floor(), top, w, 4.0 * 14.0 + 14.0, self.board);
-        if !self.hanging {
-            ui.rect(cx - 3.0, top + 70.0, 6.0, 40.0, self.board.map(|c| c * 0.8));
+        let cx = sw / 2.0;
+        let tiled = |ui: &mut Ui, x: f32, y: f32, texels: (f32, f32), k: f32| {
+            let (u, v) = (texels.0 / 16.0, texels.1 / 16.0);
+            let (w, h) = (texels.0 * k, texels.1 * k);
+            ui.quad(
+                [[x, y], [x + w, y], [x + w, y + h], [x, y + h]],
+                [[0.0, 0.0], [u, 0.0], [u, v], [0.0, v]],
+                f32::from(self.board),
+                WHITE,
+            );
+        };
+        if self.hanging {
+            tiled(ui, cx - 36.0, 125.0 - 13.0 - 36.0, (16.0, 16.0), 4.5);
+            return;
+        }
+        let top = 90.0 + 27.0 - 13.0 * 3.9;
+        tiled(ui, cx - 12.0 * 3.9, top, (24.0, 12.0), 3.9);
+        if !self.wall {
+            tiled(ui, cx - 3.9, top + 12.0 * 3.9, (2.0, 14.0), 3.9);
         }
     }
 }
@@ -138,19 +193,17 @@ impl Game {
     pub(super) fn open_sign_editor(&mut self, cell: IVec3, front: bool) -> bool {
         let Some((sign, entity)) = self.world.sign_at(cell) else { return false };
         let side = entity.side(front);
-        let board = match sign.kind {
-            crate::world::wood::Kind::Crimson => [0.40, 0.19, 0.27, 1.0],
-            crate::world::wood::Kind::Warped => [0.17, 0.41, 0.39, 1.0],
-            crate::world::wood::Kind::Cherry
-            | crate::world::wood::Kind::PaleOak
-            | crate::world::wood::Kind::Birch
-            | crate::world::wood::Kind::Poplar => [0.80, 0.70, 0.55, 1.0],
-            crate::world::wood::Kind::DarkOak | crate::world::wood::Kind::Spruce => [0.30, 0.21, 0.12, 1.0],
-            _ => [0.60, 0.47, 0.29, 1.0],
-        };
+        // v1.0 R17b: the board in its planks' texture, the text in the
+        // side's dye colour (`DyeColor.getTextColor`).
+        let board = sign.kind.planks().info().tex[2];
+        let colour = crate::world::wood::entities::text_color(side.color).map(|c| f32::from(c) / 255.0);
+        let colour = [colour[0], colour[1], colour[2], 1.0];
         let width = sign.max_line_width() as i32;
-        let lines = std::array::from_fn(|i| TextField::with_text(&side.lines[i], MAX_LINE_CHARS).max_width(width));
-        let editor = SignEdit { cell, front, hanging: sign.hanging(), board, lines };
+        let lines = std::array::from_fn(|i| {
+            TextField::with_text(&side.lines[i], MAX_LINE_CHARS).max_width(width).on_sign(colour)
+        });
+        let wall = matches!(sign.mount, crate::world::wood::signs::Mount::Wall { .. });
+        let editor = SignEdit { cell, front, hanging: sign.hanging(), wall, board, lines };
         if self.inventory_open {
             self.toggle_inventory();
         }
@@ -179,5 +232,36 @@ impl Game {
         if let Err(e) = self.session.edit_sign(&mut self.world, cell, front, lines) {
             log::info!("sign edit at {cell} not applied: {e}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn editor(hanging: bool, wall: bool) -> SignEdit {
+        let lines = std::array::from_fn(|_| TextField::with_text("Hi", MAX_LINE_CHARS).on_sign(WHITE));
+        SignEdit { cell: IVec3::ZERO, front: true, hanging, wall, board: 0, lines }
+    }
+
+    /// v1.0 R17b: the lines sit where `extractSignText` puts them: around
+    /// y 90 at 10 pixels scaled by 0.9765628 on standing and wall signs,
+    /// around y 125 at 9 on hanging signs.
+    #[test]
+    fn sign_lines_sit_where_java_draws_them() {
+        let standing = editor(false, false);
+        assert_eq!((0..4).map(|i| standing.line_y(i)).collect::<Vec<_>>(), [70.0, 80.0, 90.0, 100.0]);
+        let hanging = editor(true, false);
+        assert_eq!((0..4).map(|i| hanging.line_y(i)).collect::<Vec<_>>(), [107.0, 116.0, 125.0, 134.0]);
+        // The board: a standing sign's post adds a quad a wall sign hasn't.
+        let quads = |e: &SignEdit| {
+            let mut ui = Ui::with_scale(400.0, 300.0, 1.0);
+            let before = ui.verts.len();
+            let size = (400.0, 300.0);
+            // The veil, then the board.
+            e.background_parts(&mut ui, size);
+            (ui.verts.len() - before) / 6
+        };
+        assert_eq!(quads(&standing), quads(&editor(false, true)) + 1);
     }
 }

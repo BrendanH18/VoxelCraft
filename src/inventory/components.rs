@@ -787,8 +787,8 @@ pub fn dye_tint_bytes(stack: Stack) -> [u8; 4] {
 }
 
 /// [`dye_tint`] as a UI colour (white when untinted): the sRGB tint as
-/// 0..1 values. The UI converts every colour it draws to linear itself
-/// (`render::ui::linear` in the game), so it is not decoded here.
+/// 0..1 values. The game's UI works in sRGB values, so it is not decoded
+/// here.
 pub fn dye_tint_f32(stack: Stack) -> [f32; 4] {
     dye_tint_bytes(stack).map(|c| f32::from(c) / 255.0)
 }

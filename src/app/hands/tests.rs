@@ -10,7 +10,7 @@ use voxelcraft::{
 
 #[test]
 fn statue_use_prevents_food_and_drink_start_but_sneaking_passes() {
-    let mut audio = Audio::new(true, 0.);
+    let mut audio = Audio::new(true, 0., "");
     for item in [Item::APPLE, Item::HONEY_BOTTLE] {
         for offhand in [false, true] {
             for (sneaking, mount) in [

@@ -19,6 +19,7 @@ mod dialog;
 mod layout;
 pub(in crate::app) mod style;
 mod text_field;
+mod toast;
 
 use std::time::Instant;
 
@@ -31,6 +32,7 @@ pub(super) use clipboard::{Clipboard, SystemClipboard};
 pub(super) use dialog::{Confirm, Notice};
 pub(super) use layout::{FOOTER, HEADER, LIST_W, OptionList, centred_rows};
 pub(super) use text_field::TextField;
+pub(super) use toast::SystemToast;
 
 /// x, y, width, height in UI pixels.
 pub(super) type Rect = [f32; 4];
@@ -988,9 +990,18 @@ fn neighbour(shape: &Shape, from: usize, nav: Nav) -> Option<usize> {
             // Rows ahead in the list come before anything outside it, so Down
             // from a wide row doesn't skip to a centred Done below the list.
             let leaves_list = f.scrolls && !s.scrolls;
-            Some((i, ((leaves_list, !overlaps), ahead + across * 2.0)))
+            // v1.0 R17b: up or down onto widgets overlapping this one, the
+            // nearest row comes first, then the nearest in it, so Down from
+            // a full-width row reaches the half-width one under it before a
+            // centred one further down (Java's `nextFocusPathInDirection`
+            // takes the closest child that way).
+            let score = if vertical && overlaps { (ahead.round(), across) } else { (ahead + across * 2.0, 0.0) };
+            Some((i, ((leaves_list, !overlaps), score)))
         })
-        .min_by(|a, b| a.1.0.cmp(&b.1.0).then(a.1.1.total_cmp(&b.1.1)))
+        .min_by(|a, b| {
+            let ((ka, (a0, a1)), (kb, (b0, b1))) = (a.1, b.1);
+            ka.cmp(&kb).then(a0.total_cmp(&b0)).then(a1.total_cmp(&b1))
+        })
         .map(|(i, _)| i)
 }
 
