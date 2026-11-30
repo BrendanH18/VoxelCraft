@@ -170,8 +170,8 @@ pub struct StuckInBody {
     /// What places them (`StuckInBodyLayer` seeds its random with the
     /// entity id): the player's id here.
     pub seed: i64,
-    remove_arrow_time: i32,
-    remove_stinger_time: i32,
+    pub remove_arrow_time: i32,
+    pub remove_stinger_time: i32,
 }
 
 impl StuckInBody {

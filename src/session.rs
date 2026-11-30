@@ -242,7 +242,12 @@ impl PlayerSession {
     pub fn new(id: PlayerId, pos: DVec3) -> Self {
         Self {
             id,
-            player: Player { stuck: crate::player::StuckInBody { seed: i64::from(id.0), ..Default::default() }, ..Player::new(pos) },
+            player: {
+                // R18: stuck arrows and stingers are placed by the player's id.
+                let mut player = Player::new(pos);
+                player.stuck.seed = i64::from(id.0);
+                player
+            },
             inventory: Inventory::default(),
             vitals: Vitals::default(),
             mode: GameMode::Survival,
