@@ -139,7 +139,7 @@ fn the_dragon_turns_bubble_columns_to_water_and_they_re_form() {
     for griefing in [true, false] {
         let mut d = Dragon::new(DVec3::new(8.5, 40.0, 8.5));
         let mut events = Vec::new();
-        d.check_walls(&grid, griefing, &mut Rng::new(4), &mut events);
+        d.check_walls(&grid, griefing, &mut events);
         let broke = events.iter().any(|e| matches!(e, EntityEvent::BreakBlock { cell: c } if *c == cell));
         let smashed = events.iter().any(|e| matches!(e, EntityEvent::DragonSmashed { .. }));
         assert_eq!((broke, smashed, d.in_wall), (griefing, griefing, !griefing), "griefing {griefing}");
@@ -148,7 +148,7 @@ fn the_dragon_turns_bubble_columns_to_water_and_they_re_form() {
     grid.set(cell, Block::WATER);
     let mut d = Dragon::new(DVec3::new(8.5, 40.0, 8.5));
     let mut events = Vec::new();
-    d.check_walls(&grid, true, &mut Rng::new(4), &mut events);
+    d.check_walls(&grid, true, &mut events);
     assert!(events.is_empty() && !d.in_wall);
 
     // The world's side.

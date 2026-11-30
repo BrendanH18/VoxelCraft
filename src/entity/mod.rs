@@ -459,6 +459,16 @@ pub enum EntityEvent {
         cause: crate::simulation::damage::Cause,
         credit_player: bool,
     },
+    /// v1.0 second gap round R8b: an [`EntityEvent::Explosion`] of primed
+    /// TNT that came through a portal (`PrimedTnt.usedPortal`): its blast
+    /// neither breaks Nether portal blocks nor is slowed by them
+    /// (`USED_PORTAL_DAMAGE_CALCULATOR`).
+    PortalTntExplosion {
+        center: DVec3,
+        power: f32,
+        cause: crate::simulation::damage::Cause,
+        credit_player: bool,
+    },
     /// v0.17 Track D1: a TNT minecart's blast (`MinecartTNT.explode`, a TNT
     /// explosion). A cart that had been primed spares rails and the blocks
     /// under them (`getBlockExplosionResistance`, `shouldBlockExplode`).
@@ -602,6 +612,12 @@ pub enum EntityEvent {
     },
     /// The Ender Dragon flew through this block: remove it, without drops.
     BreakBlock {
+        cell: IVec3,
+    },
+    /// v1.0 second gap round R12b: a zombie's `ZombieAttackTurtleEggGoal`
+    /// broke the turtle egg at `cell` (`removeBlock`, no drops; poof
+    /// particles and the egg's break sound).
+    ZombieBrokeEgg {
         cell: IVec3,
     },
     /// v1.0 gap Track 2f: level event 2001 (`addDestroyBlockEffect` and the

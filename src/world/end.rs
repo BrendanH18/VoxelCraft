@@ -183,6 +183,12 @@ pub const CENTRE_CHUNKS_SQUARED: i64 = 4096;
 const CHORUS_CACHE: usize = 256;
 
 impl EndGen {
+    /// The world seed this End was made from (v1.0 second gap round R12b:
+    /// it seeds the fight's dragons' random draws).
+    pub fn seed(&self) -> u64 {
+        self.seed
+    }
+
     pub fn new(seed: u64) -> Self {
         Self::with_generation(seed, super::terrain::Generation::V4)
     }

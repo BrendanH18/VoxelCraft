@@ -38,6 +38,7 @@ mod items;
 mod keys;
 mod lan;
 mod levels;
+pub(crate) mod mac_quit;
 mod menu;
 mod mobs;
 mod options;
@@ -264,6 +265,9 @@ struct Game {
     /// owner or the pearl is out of this level, saved with each owner's
     /// player data.
     owned_pearls: voxelcraft::entity::saved_projectiles::OwnedPearls,
+    /// v1.0 second gap round R8b: ticks into the elder guardian's curse
+    /// before the host's eyes (`ElderGuardianParticle`), while it shows.
+    elder_curse: Option<u32>,
     /// Shared Overworld spawn changed by `/setworldspawn`.
     world_spawn: glam::IVec3,
     weather: weather::Weather,
@@ -312,6 +316,8 @@ struct Game {
     decor_scene: Vec<(IVec3, IVec3, Item, Option<Item>)>,
     /// `--brush`: strokes on suspicious blocks, after `--place`.
     brush_scene: Vec<(IVec3, IVec3, u8)>,
+    /// R8b: `--gateway-age`, applied once the screenshot's world settles.
+    gateway_age: Option<u64>,
     /// v1.0 gap Track 8c: `--projectile` arrows and tridents to stick in blocks.
     projectile_scene: Vec<(bool, IVec3, bool)>,
     /// `--open-block`: a container to open once placements are done.
@@ -552,6 +558,8 @@ impl Shell {
         self.audio.set_volumes(|source| s.sound_volume(source));
         self.audio.set_subtitles(s.show_subtitles);
         self.audio.set_notification_time(s.notification_time);
+        // v1.0 R17b: the sound Device option.
+        self.audio.set_device(s.sound_device.name());
     }
 }
 
@@ -572,6 +580,30 @@ fn apply_session_overrides(settings: &mut settings::Settings, args: &Args) {
     // they pick a scale; `Ui::gui_scale` still caps it to the window.
     if let Some(scale) = args.gui_scale {
         settings.gui_scale = scale;
+    }
+}
+
+impl App {
+    /// The window's close request (and macOS Command-Q, `mac_quit`). v1.0
+    /// R17: as Quit Game, an `options.txt` that can't be written asks
+    /// before the game closes (Quit Anyway or Cancel).
+    fn close_requested(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(title) = self.title.as_mut() {
+            match title.save_settings() {
+                Ok(()) => event_loop.exit(),
+                Err(reason) => title.confirm_quit_unsaved(reason),
+            }
+            return;
+        }
+        let Some(game) = self.game.as_mut() else { return };
+        if game.benchmark.is_none()
+            && let Err(reason) = game.save_settings()
+        {
+            game.confirm_quit_unsaved(reason);
+            return;
+        }
+        self.save_on_exit = game.benchmark.is_none();
+        event_loop.exit();
     }
 }
 
@@ -624,7 +656,7 @@ impl ApplicationHandler for App {
         };
         let mut renderer = pollster::block_on(Renderer::new(window, settings.vsync, options));
         renderer.force_offscreen = self.args.benchmark_scene.is_some() && self.args.benchmark_offscreen;
-        let mut audio = crate::audio::Audio::new(self.args.mute, settings.volume);
+        let mut audio = crate::audio::Audio::new(self.args.mute, settings.volume, settings.sound_device.name());
         audio.set_volumes(|source| settings.sound_volume(source));
         audio.set_subtitles(settings.show_subtitles);
         audio.set_notification_time(settings.notification_time);
@@ -690,15 +722,11 @@ impl ApplicationHandler for App {
 
     /// Route window events to the active title/game screen and handle exit requests.
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        if matches!(event, WindowEvent::CloseRequested) {
+            self.close_requested(event_loop);
+            return;
+        }
         if let Some(title) = self.title.as_mut() {
-            if matches!(event, WindowEvent::CloseRequested) {
-                // v1.0 R17: as Quit Game, an unwritable `options.txt` asks first.
-                match title.save_settings() {
-                    Ok(()) => event_loop.exit(),
-                    Err(reason) => title.confirm_quit_unsaved(reason),
-                }
-                return;
-            }
             match title.event(event) {
                 Some(title::Action::Play(dir, new)) => {
                     let shell = self.title.take().expect("title screen").into_shell();
@@ -727,18 +755,6 @@ impl ApplicationHandler for App {
             return;
         }
         match event {
-            WindowEvent::CloseRequested => {
-                // v1.0 R17: an `options.txt` that can't be written asks
-                // before the game closes (Quit Anyway or Cancel).
-                if game.benchmark.is_none()
-                    && let Err(reason) = game.save_settings()
-                {
-                    game.confirm_quit_unsaved(reason);
-                    return;
-                }
-                self.save_on_exit = game.benchmark.is_none();
-                event_loop.exit();
-            }
             WindowEvent::Resized(size) => game.renderer.resize(size.width, size.height),
             WindowEvent::CursorMoved { position, .. } => {
                 game.cursor_px = (position.x as f32, position.y as f32);
@@ -937,8 +953,10 @@ impl ApplicationHandler for App {
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
-        // macOS Command-Q emits LoopExiting without a CloseRequested event.
-        // Scripted captures/benchmarks only save if the user explicitly quits.
+        // v1.0 R17b: macOS Command-Q arrives as a close request
+        // (`mac_quit`); an exit without one (the system ending the app)
+        // still saves here. Scripted captures/benchmarks only save if the
+        // user explicitly quits.
         if self.save_on_exit
             && let Some(game) = &mut self.game
         {
@@ -952,7 +970,11 @@ impl ApplicationHandler for App {
         }
     }
 
-    fn about_to_wait(&mut self, _el: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        // v1.0 R17b: macOS Command-Q, held back as a close request.
+        if mac_quit::take() {
+            self.close_requested(el);
+        }
         if let Some(game) = &self.game {
             game.renderer.window.request_redraw();
         }
@@ -2254,6 +2276,26 @@ impl Game {
                     || self.screenshot_settled.get_or_insert_with(Instant::now).elapsed() >= SCREENSHOT_FLUID_WAIT)
                 && self.mobs.waited() =>
             {
+                if let Some(age) = self.gateway_age.take()
+                    && let Some(fight) = &mut self.mobs.entities.fight
+                {
+                    // Gateways within 24 blocks join the fight's list if
+                    // they aren't in it, so a fresh capture world shows them.
+                    let at = self.session.player.pos.floor().as_ivec3();
+                    for dy in -24..=24 {
+                        for dz in -24..=24 {
+                            for dx in -24..=24 {
+                                let p = at + IVec3::new(dx, dy, dz);
+                                if self.world.get_block(p) == Some(Block::END_GATEWAY) {
+                                    fight.gateway_entities.placed(p);
+                                }
+                            }
+                        }
+                    }
+                    for g in &mut fight.gateway_entities.list {
+                        (g.age, g.cooldown) = (age, 0);
+                    }
+                }
                 self.screenshot_state = 1;
                 false
             }
@@ -2718,6 +2760,10 @@ impl Game {
         );
         crate::entity::model::build_beacon_beams(&self.world, camera, scene.time, draw, verts);
         crate::entity::model::build_conduits(&self.world, camera, draw, verts);
+        crate::entity::model::build_spawner_displays(&self.world, camera, alpha, draw, verts);
+        if let Some(age) = self.elder_curse {
+            crate::entity::model::build_elder_curse(age as f32 + alpha as f32, forward, verts);
+        }
         if !self.camera.first_person() {
             let glow = verts.glow_start();
             let look = Self::stamp_look(
@@ -2731,7 +2777,12 @@ impl Game {
                     self.session.inventory.offhand,
                 ),
             );
-            let look = crate::entity::model::PlayerAppearance { view: forward, ..look };
+            // v1.0 R17b: Skin Customization's outer layers.
+            let look = crate::entity::model::PlayerAppearance {
+                view: forward,
+                model_parts: self.settings.model_parts,
+                ..look
+            };
             crate::entity::model::build_player(
                 &self.session.player,
                 eye - (self.session.player.eye() - self.session.player.pos),

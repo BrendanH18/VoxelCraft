@@ -359,6 +359,7 @@ impl Game {
             credits_seen: root_props.get("credits_seen").is_some_and(|v| v == "1"),
             credits: None,
             owned_pearls: Default::default(),
+            elder_curse: None,
             world_spawn: root_props
                 .get("world_spawn")
                 .and_then(|text| {
@@ -403,6 +404,7 @@ impl Game {
             cart_sound_tick: 0,
             decor_scene: args.decor.clone(),
             brush_scene: args.brush.clone(),
+            gateway_age: args.gateway_age,
             projectile_scene: args.projectiles.clone(),
             open_block: args.open_block,
             drop: args.drop.clone(),

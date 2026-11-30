@@ -1171,6 +1171,9 @@ pub struct Skull {
     /// The Wither that fired it (its uid).
     pub owner: Option<u32>,
     pub age: u32,
+    /// v1.0 second gap round R8b: ticks until it can use a portal again
+    /// (`Entity.portalCooldown`), saved as Java's `PortalCooldown`.
+    pub portal_cooldown: u16,
 }
 
 /// v1.0 second gap round R12: what a skull's hit does to a player's motion.
@@ -1195,12 +1198,13 @@ impl Skull {
             dangerous,
             owner,
             age: 0,
+            portal_cooldown: 0,
         }
     }
 
     /// A LAN client's copy, drawn only.
     pub fn replica(pos: DVec3, previous_pos: DVec3, dangerous: bool) -> Self {
-        Skull { pos, previous_pos, motion: DVec3::ZERO, dangerous, owner: None, age: 0 }
+        Skull { pos, previous_pos, motion: DVec3::ZERO, dangerous, owner: None, age: 0, portal_cooldown: 0 }
     }
 
     /// `getInertia`: 0.73 for a dangerous skull, else 0.95; 0.8 in water.
@@ -1285,6 +1289,7 @@ impl Skull {
             "motion": self.motion.to_array(),
             "dangerous": self.dangerous,
             "owner": self.owner,
+            "portal_cooldown": self.portal_cooldown,
         })
     }
 
@@ -1302,6 +1307,7 @@ impl Skull {
             dangerous: v["dangerous"].as_bool().unwrap_or(false),
             owner: v["owner"].as_u64().and_then(|u| u32::try_from(u).ok()),
             age: 0,
+            portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
         })
     }
 }

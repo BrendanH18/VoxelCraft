@@ -34,6 +34,9 @@ pub struct Pearl {
     /// was in when its last tick began (neither is saved, as in Java).
     ticket_timer: i32,
     ticket_chunk: Option<glam::IVec2>,
+    /// v1.0 second gap round R8b: ticks until it can use a portal again
+    /// (`Entity.portalCooldown`), saved as Java's `PortalCooldown`.
+    pub portal_cooldown: u16,
 }
 
 impl Pearl {
@@ -64,6 +67,7 @@ impl Pearl {
             "motion": v3(self.vel),
             "age": self.age,
             "fire": self.fire,
+            "portal_cooldown": self.portal_cooldown,
         })
     }
 
@@ -79,6 +83,7 @@ impl Pearl {
             fire: s::read_fire(v),
             ticket_timer: 0,
             ticket_chunk: None,
+            portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
         })
     }
 
@@ -103,6 +108,7 @@ impl Pearl {
             fire: 0,
             ticket_timer: 0,
             ticket_chunk: None,
+            portal_cooldown: 0,
         }
     }
 
@@ -121,6 +127,7 @@ impl Pearl {
             fire: 0,
             ticket_timer: 0,
             ticket_chunk: None,
+            portal_cooldown: 0,
         }
     }
 

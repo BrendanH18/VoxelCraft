@@ -184,6 +184,17 @@ fn sample_block_grad(uv: vec2<f32>, layer: u32, dx: vec2<f32>, dy: vec2<f32>) ->
 }
 
 @group(2) @binding(0) var<storage, read> quads: array<u32>;
+// v1.0 second gap round R6: Java's baked model faces (src/mesh/java_uv.rs's
+// `gpu_words`), 12 words a face: per vertex x | y << 16 and z | u << 16
+// (i16 positions in 1/4096 block, u16 UVs in 1/4096 of the texture), then
+// v and, on the first vertex, the shade face in bits 16-18.
+@group(0) @binding(1) var<storage, read> model_faces: array<u32>;
+
+fn java_face_vertex(face: u32, k: u32) -> vec3<f32> {
+    let a = model_faces[face * 12u + k * 3u];
+    let b = model_faces[face * 12u + k * 3u + 1u];
+    return vec3<f32>(f32(bitcast<i32>(a << 16u) >> 16u), f32(bitcast<i32>(a) >> 16u), f32(bitcast<i32>(b << 16u) >> 16u)) / 4096.0;
+}
 
 struct VsOut {
     @builtin(position) clip: vec4<f32>,
@@ -392,7 +403,10 @@ fn vs_main(@builtin(vertex_index) vi: u32, @location(1) offset: vec3<f32>, @loca
     // Negative faces run in reverse for winding; `flip` rotates by one so
     // the index pattern's diagonal becomes the other one.
     var order = array<u32, 4>(0u, 1u, 2u, 3u);
-    if (real_face & 1u) == 1u && real_face < 6u {
+    // v1.0 second gap round R6: plane code 30, a baked Java face whose
+    // vertices are stored counter-clockwise seen from the front.
+    let java_face = detail && face < 6u && ((w1 >> 26u) & 31u) == 30u;
+    if (real_face & 1u) == 1u && real_face < 6u && !java_face {
         order = array<u32, 4>(0u, 3u, 2u, 1u);
     }
     let c = order[((vi & 3u) + (w0 >> 31u)) & 3u];
@@ -410,7 +424,23 @@ fn vs_main(@builtin(vertex_index) vi: u32, @location(1) offset: vec3<f32>, @loca
     // light in w2's low byte and its UV offset in texels in bits 8-15.
     var model_face = false;
     var model_shift = vec2<f32>(0.0);
-    if fine {
+    var java_shade = 0u;
+    var java_back = false;
+    if java_face {
+        // The face's index in the table: word 0 bits 21-29, word 1 bits 16-24.
+        let id = ((w0 >> 21u) & 511u) | (((w1 >> 16u) & 511u) << 9u);
+        let p = java_face_vertex(id, c);
+        let b = model_faces[id * 12u + c * 3u + 1u];
+        let v = model_faces[id * 12u + c * 3u + 2u];
+        local = vec3<f32>(base) + p;
+        uv = vec2<f32>(f32(b >> 16u), f32(v & 0xFFFFu)) / 4096.0;
+        java_shade = (model_faces[id * 12u + 2u] >> 16u) & 7u;
+        // Turned faces are drawn in the double-sided cross pass: drop the
+        // face when its back is toward the camera, as Java's culling does.
+        let p0 = java_face_vertex(id, 0u);
+        let n = cross(java_face_vertex(id, 1u) - p0, java_face_vertex(id, 2u) - p0);
+        java_back = dot(offset + vec3<f32>(base) + p0, n) >= 0.0;
+    } else if fine {
         // Fine quad: bounds and plane as codes ([`fine_coord`]), moved by
         // the stalk's offset. A leaf plane stretches its whole texture over
         // its 0.8 to 15.2 (Java's UVs 0 to 16).
@@ -558,14 +588,23 @@ fn vs_main(@builtin(vertex_index) vi: u32, @location(1) offset: vec3<f32>, @loca
     let rel = offset + local;
     var out: VsOut;
     out.clip = g.view_proj * vec4<f32>(rel, 1.0);
+    if java_back {
+        // Every corner at one point beyond the far plane: nothing drawn.
+        out.clip = vec4<f32>(0.0, 0.0, 2.0, 1.0);
+    }
     out.uv = uv;
     let layer_high = select((w1 >> 21u) & 15u,
         ((w0 >> 5u) & 1u) | (((w0 >> 11u) & 1u) << 1u) | (((w0 >> 17u) & 1u) << 2u) | (((w0 >> 30u) & 1u) << 3u),
         detail);
     let fine_high = ((w0 >> 5u) & 1u) | (((w0 >> 11u) & 1u) << 1u) | (((w0 >> 17u) & 1u) << 2u) | (((w0 >> 18u) & 1u) << 3u);
     out.layer = (w1 & 255u) | (select(layer_high, fine_high, fine) << 8u);
-    // A bamboo leaf is shaded as a face up (`shade_direction_override`).
-    let shade_face = select(real_face, 2u, leaf);
+    if java_face {
+        // Layer bit 12 (word 1 bit 25): the layers from 4096.
+        out.layer |= ((w1 >> 25u) & 1u) << 12u;
+    }
+    // A bamboo leaf is shaded as a face up (`shade_direction_override`);
+    // a baked Java face by its own shade face.
+    let shade_face = select(select(real_face, 2u, leaf), java_shade, java_face);
     out.shade = face_shade[shade_face] * ao_curve[ao];
     out.dist = fog_distances(rel);
     out.rel = rel;

@@ -5,6 +5,12 @@
 //! blur it back onto the frame, and the menu is drawn over that. The two
 //! targets are made the first time a menu blurs and kept at the window's
 //! size; frames without a blurring menu don't touch them.
+//!
+//! v1.0 R17b: Java's blur averages the framebuffer's sRGB values. Where the
+//! adapter allows a non-sRGB view of an sRGB texture, the targets are read
+//! and written through such views (and the result lands on the frame's UI
+//! view), so the blur averages sRGB values too; the world still draws into
+//! the scene through its sRGB view.
 
 /// Java's `post_effect/blur.json`: three horizontal and vertical pairs.
 pub(super) const PASSES: usize = 6;
@@ -24,9 +30,12 @@ const STRIDE: u64 = 256;
 
 struct Targets {
     size: (u32, u32),
-    /// What the world and HUD are drawn into, and the blur's ping-pong
-    /// partner.
+    /// What the world is drawn into (in the frame's format), and the same
+    /// target in the blur's format, which the HUD under a menu and the
+    /// blur passes write.
     scene: wgpu::TextureView,
+    scene_ui: wgpu::TextureView,
+    /// The blur's ping-pong partner, in the blur's format.
     swap: wgpu::TextureView,
     /// Read `scene` horizontally, and `swap` vertically.
     read_scene: wgpu::BindGroup,
@@ -38,12 +47,21 @@ pub(super) struct Blur {
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     uniforms: wgpu::Buffer,
+    /// The frame's format, which the world draws in.
     format: wgpu::TextureFormat,
+    /// What the passes read and write: the frame's UI format when there is
+    /// one ([`super::srgb_ui_format`]), otherwise `format`.
+    blur_format: wgpu::TextureFormat,
     targets: Option<Targets>,
 }
 
 impl Blur {
-    pub(super) fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+    pub(super) fn new(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        ui_format: Option<wgpu::TextureFormat>,
+    ) -> Self {
+        let blur_format = ui_format.unwrap_or(format);
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("blur layout"),
             entries: &[
@@ -100,7 +118,11 @@ impl Blur {
                 module: &shader,
                 entry_point: Some("fs_blur"),
                 compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: blur_format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
             }),
             multiview_mask: None,
             cache: None,
@@ -117,7 +139,7 @@ impl Blur {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        Self { pipeline, layout, sampler, uniforms, format, targets: None }
+        Self { pipeline, layout, sampler, uniforms, format, blur_format, targets: None }
     }
 
     /// Makes (or remakes, for a new `size`) the targets and sets the
@@ -139,27 +161,36 @@ impl Blur {
         }
     }
 
-    /// The target the world and HUD are drawn into (after [`Blur::prepare`]).
+    /// The target the world is drawn into (after [`Blur::prepare`]).
     pub(super) fn scene(&self) -> Option<&wgpu::TextureView> {
         self.targets.as_ref().map(|t| &t.scene)
     }
 
+    /// The same target as a UI view, for the HUD under a menu.
+    pub(super) fn scene_ui(&self) -> Option<&wgpu::TextureView> {
+        self.targets.as_ref().map(|t| &t.scene_ui)
+    }
+
     fn make_targets(&self, device: &wgpu::Device, (w, h): (u32, u32)) -> Targets {
+        let views: &[wgpu::TextureFormat] = if self.blur_format == self.format { &[] } else { &[self.blur_format] };
         let target = |label| {
-            device
-                .create_texture(&wgpu::TextureDescriptor {
-                    label: Some(label),
-                    size: wgpu::Extent3d { width: w.max(1), height: h.max(1), depth_or_array_layers: 1 },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: self.format,
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-                    view_formats: &[],
-                })
-                .create_view(&Default::default())
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d { width: w.max(1), height: h.max(1), depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: self.format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: views,
+            })
         };
-        let (scene, swap) = (target("blur scene"), target("blur swap"));
+        let blur_view = |texture: &wgpu::Texture| {
+            texture.create_view(&wgpu::TextureViewDescriptor { format: Some(self.blur_format), ..Default::default() })
+        };
+        let (scene_texture, swap_texture) = (target("blur scene"), target("blur swap"));
+        let scene = scene_texture.create_view(&Default::default());
+        let (scene_ui, swap) = (blur_view(&scene_texture), blur_view(&swap_texture));
         let read = |view: &wgpu::TextureView, slot: u64| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("blur read"),
@@ -178,12 +209,13 @@ impl Blur {
                 ],
             })
         };
-        let (read_scene, read_swap) = (read(&scene, 0), read(&swap, 1));
-        Targets { size: (w, h), scene, swap, read_scene, read_swap }
+        let (read_scene, read_swap) = (read(&scene_ui, 0), read(&swap, 1));
+        Targets { size: (w, h), scene, scene_ui, swap, read_scene, read_swap }
     }
 
-    /// Blurs the scene drawn since [`Blur::begin`] onto `out`, within the
-    /// viewport `vp` (x, y, width, height in pixels).
+    /// Blurs the scene drawn since [`Blur::begin`] onto `out` (a view in
+    /// the blur's format: the frame's UI view), within the viewport `vp`
+    /// (x, y, width, height in pixels).
     pub(super) fn finish(&self, encoder: &mut wgpu::CommandEncoder, out: &wgpu::TextureView, vp: [u32; 4]) {
         let Some(t) = &self.targets else { return };
         for pass in 0..PASSES {
@@ -194,7 +226,7 @@ impl Blur {
             } else if pass + 1 == PASSES {
                 (&t.read_swap, out)
             } else {
-                (&t.read_swap, &t.scene)
+                (&t.read_swap, &t.scene_ui)
             };
             let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("menu blur"),

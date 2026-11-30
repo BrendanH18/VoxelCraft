@@ -220,8 +220,8 @@ mod tests {
         m.baby = true;
         m.age = -24000;
         m.persistent = true;
+        m.set_nether_weapon(crate::entity::nether::Weapon::None);
         if let Some(n) = m.nether.as_mut() {
-            n.weapon = crate::entity::nether::Weapon::None;
             n.immune = true;
         }
         i

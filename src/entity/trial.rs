@@ -22,6 +22,9 @@ pub struct TrialPlayer {
     pub eye: DVec3,
     /// `PlayerDetector.NO_CREATIVE_PLAYERS`: alive, not Creative or Spectator.
     pub counts: bool,
+    /// v1.0 second gap round R8b: `PlayerDetector.INCLUDING_CREATIVE_PLAYERS`
+    /// (vaults' detector, `VaultConfig.DEFAULT`): not a Spectator.
+    pub counts_for_vaults: bool,
     pub bad_omen: Option<u8>,
     pub trial_omen: bool,
 }
@@ -131,6 +134,12 @@ impl Entities {
             let Some(mut data) = world.trial.spawners.get(&key).cloned() else { continue };
             let mut ominous = ominous;
             let next = self.tick_spawner(world, p, now, state, &mut ominous, &mut data, players, rules, &mut out);
+            // R8b: `TrialSpawner.tickClient`'s spin of the display mob.
+            if let Some(speed) = next.spinning_mob_speed() {
+                let delay = (data.next_mob_spawns_at - now).max(0) as f64;
+                data.o_spin = data.spin;
+                data.spin = (data.spin + speed / (delay + 200.0)) % 360.0;
+            }
             world.trial.spawners.insert(key, data);
             let block = spawner_block(next, ominous);
             if world.get_block(p) != Some(block) {
@@ -698,7 +707,7 @@ fn update_connected(v: &mut Vault, now: i64, center: DVec3, range: f64, players:
         .iter()
         .filter(|t| {
             let b = t.pos.floor().as_ivec3() - p;
-            t.counts
+            t.counts_for_vaults
                 && f64::from(b.x).powi(2) + f64::from(b.y).powi(2) + f64::from(b.z).powi(2) < range * range
                 && !v.rewarded.contains(&t.id.0)
         })

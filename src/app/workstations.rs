@@ -186,6 +186,98 @@ pub(super) fn sync_work_menu(container: Container, session: &mut PlayerSession) 
     }
 }
 
+/// v1.0 R17b: the cartography table's arrow from the inputs toward the
+/// preview: a 3-pixel shaft and a head narrowing to a point, 22 x 15.
+fn map_arrow(ui: &mut Ui, x: f32, y: f32, colour: crate::render::ui::Color) {
+    ui.rect(x, y + 6.0, 14.0, 3.0, colour);
+    for i in 0..8 {
+        let half = 7.0 - i as f32;
+        ui.rect(x + 14.0 + i as f32, y + 7.5 - half, 1.0, 2.0 * half, colour);
+    }
+}
+
+/// `cartography_table/error` (28 x 21) over the arrow: the panel grey, the
+/// arrow, and a red cross over it.
+fn map_error(ui: &mut Ui, x: f32, y: f32) {
+    ui.rect(x, y, 28.0, 21.0, style::srgb(style::token::PANEL));
+    map_arrow(ui, x + 2.0, y + 3.0, style::srgb(style::token::SLOT));
+    let (edge, middle) = (style::srgb(0x962300), style::srgb(0xBA370F));
+    for i in 0..14 {
+        let (a, b) = (x + 6.0 + i as f32, y + 3.0 + i as f32);
+        let back = y + 16.0 - i as f32;
+        for (cx, cy) in [(a, b), (a, back)] {
+            ui.rect(cx, cy, 2.0, 1.0, edge);
+            ui.rect(cx + 1.0, cy, 1.0, 1.0, middle);
+        }
+    }
+}
+
+/// A sheet of map paper `w` wide and 66 tall (`cartography_table/map`,
+/// `scaled_map` and `duplicated_map`): a dark edge, a brown rim and the
+/// paper; `scaled` marks the smaller map's square with a dotted line.
+fn map_sheet(ui: &mut Ui, x: f32, y: f32, w: f32, scaled: bool) {
+    let h = if w < 66.0 { 61.0 } else { 66.0 };
+    ui.rect(x, y, w, h, style::srgb(0x373737));
+    ui.rect(x + 1.0, y + 1.0, w - 2.0, h - 2.0, style::srgb(0x99876C));
+    ui.rect(x + 2.0, y + 2.0, w - 4.0, h - 4.0, style::srgb(0xD6BE96));
+    if scaled {
+        let ink = style::srgb(0x000000);
+        let mut t = 4.0;
+        while t < 62.0 {
+            ui.rect(x + t, y + 4.0, 2.0, 1.0, ink);
+            ui.rect(x + t, y + 61.0, 2.0, 1.0, ink);
+            ui.rect(x + 4.0, y + t, 1.0, 2.0, ink);
+            ui.rect(x + 61.0, y + t, 1.0, 2.0, ink);
+            t += 3.0;
+        }
+    }
+}
+
+/// `cartography_table/locked` (10 x 14): a padlock.
+fn map_padlock(ui: &mut Ui, x: f32, y: f32) {
+    let (dark, body, light) = (style::srgb(0x2A2A2A), style::srgb(0xA0A0A0), style::srgb(0xD6D6D6));
+    ui.rect(x + 2.0, y, 6.0, 1.0, dark);
+    ui.rect(x + 1.0, y + 1.0, 1.0, 5.0, dark);
+    ui.rect(x + 8.0, y + 1.0, 1.0, 5.0, dark);
+    ui.rect(x + 2.0, y + 1.0, 6.0, 1.0, light);
+    ui.rect(x, y + 6.0, 10.0, 8.0, dark);
+    ui.rect(x + 1.0, y + 7.0, 8.0, 6.0, body);
+    ui.rect(x + 1.0, y + 7.0, 8.0, 1.0, light);
+    ui.rect(x + 4.0, y + 9.0, 2.0, 3.0, style::srgb(0x454545));
+}
+
+/// The map's 128 x 128 colours drawn `k` UI pixels per map pixel with its
+/// top left at (x, y), as `MapRenderer` draws the map (nearest texels):
+/// map pixels are taken in blocks no smaller than a screen pixel, and runs
+/// of one colour along a row become one quad.
+fn draw_map(ui: &mut Ui, data: Option<&voxelcraft::world::maps::MapData>, x: f32, y: f32, k: f32) {
+    let Some(data) = data else { return };
+    let step = (1.0 / (k * ui.scale)).ceil().max(1.0) as usize;
+    let cell = k * step as f32;
+    for (row, my) in (0..128).step_by(step).enumerate() {
+        let mut col = 0;
+        let cols: Vec<u8> = (0..128).step_by(step).map(|mx| data.colors[my * 128 + mx]).collect();
+        while col < cols.len() {
+            let c = cols[col];
+            let start = col;
+            while col < cols.len() && cols[col] == c {
+                col += 1;
+            }
+            let [r, g, b, a] = voxelcraft::world::maps::rgba(c);
+            if a > 0 {
+                let colour = [r, g, b].map(|v| f32::from(v) / 255.0);
+                ui.rect(
+                    x + start as f32 * cell,
+                    y + row as f32 * cell,
+                    (col - start) as f32 * cell,
+                    cell,
+                    [colour[0], colour[1], colour[2], 1.0],
+                );
+            }
+        }
+    }
+}
+
 /// Where a stack goes when shift-clicked into the open workstation:
 /// `quickMoveStack`'s routing.
 fn input_for(container: Container, item: Item) -> Option<usize> {
@@ -488,10 +580,12 @@ impl Game {
                 out.push((SlotRef::LoomPattern, px + 22.0, py + 44.0));
                 out.push((SlotRef::LoomResult, px + 142.0, py + 49.0));
             }
+            // v1.0 R17b: `CartographyTableMenu`'s slots, items at (15, 15),
+            // (15, 52) and (145, 39).
             Container::Cartography(_) => {
                 out.push((SlotRef::MapInput, px + 14.0, py + 14.0));
-                out.push((SlotRef::MapExtra, px + 14.0, py + 46.0));
-                out.push((SlotRef::MapResult, px + 144.0, py + 30.0));
+                out.push((SlotRef::MapExtra, px + 14.0, py + 51.0));
+                out.push((SlotRef::MapResult, px + 144.0, py + 38.0));
             }
             Container::Beacon(_) => {
                 let (x, y) = super::beacon::PAYMENT;
@@ -524,7 +618,6 @@ impl Game {
 
     /// Draws the recipe list, pattern list or map preview.
     pub(super) fn workstation_ui(&self, ui: &mut Ui, px: f32, py: f32) {
-        let dark = [0.45, 0.45, 0.45, 1.0];
         let mouse = (self.cursor_px.0 / ui.scale, self.cursor_px.1 / ui.scale);
         let hovered = self.work_button_at(px, py, mouse.0, mouse.1);
         match self.body.container {
@@ -575,35 +668,61 @@ impl Game {
                     ui.text_flat(px + 60.0, py + 72.0 - 12.0, "Too many layers", [0.7, 0.2, 0.2, 1.0]);
                 }
             }
-            Container::Cartography(_) => {
-                ui.rect(px + 66.0, py + 12.0, 66.0, 52.0, dark);
-                ui.rect(px + 67.0, py + 13.0, 64.0, 50.0, [0.82, 0.76, 0.6, 1.0]);
-                let [map, extra, _] = self.session.work;
-                let text = match (map.and_then(|m| self.world.maps.describe(&m)), extra.map(|e| e.item)) {
-                    (Some((scale, locked)), extra) => match extra {
-                        Some(Item::PAPER) if locked => "Locked".to_string(),
-                        Some(Item::PAPER) if scale >= voxelcraft::world::maps::MAX_SCALE => {
-                            "Fully zoomed out".to_string()
-                        }
-                        Some(Item::PAPER) => format!("Zoom out: 1:{}", 1u32 << (scale + 1)),
-                        Some(Item::MAP) => "Copy".to_string(),
-                        Some(i) if i == Item::from_block(Block::GLASS_PANE) && locked => "Already locked".into(),
-                        Some(i) if i == Item::from_block(Block::GLASS_PANE) => "Lock".to_string(),
-                        _ => format!("Scale 1:{}", 1u32 << scale),
-                    },
-                    _ => String::new(),
-                };
-                ui.text_flat(px + 70.0, py + 34.0, &text, [0.2, 0.15, 0.1, 1.0]);
-                for i in 0..5 {
-                    ui.rect(px + 116.0 + 20.0 + i as f32, py + 33.0 + i as f32, 1.0, 9.0 - 2.0 * i as f32, dark);
-                }
-            }
+            Container::Cartography(_) => self.cartography_ui(ui, px, py),
             Container::Beacon(pos) => {
                 let levels = self.world.beacon(pos).map_or(0, |b| b.levels);
                 let dial = self.dial_of(&self.session.player);
                 super::beacon::draw(ui, &self.session, levels, px, py, hovered, dial);
             }
             _ => {}
+        }
+    }
+
+    /// v1.0 R17b: `CartographyTableScreen.extractBackground`: the "+"
+    /// between the inputs and the arrow toward the preview (the background
+    /// texture's), the error cross over the arrow when the paper or glass
+    /// can't be used, and the result's preview: the map on a sheet, smaller
+    /// on a sheet marked for zooming out, two overlapping sheets for a copy,
+    /// or with a padlock for locking, the map's own pixels drawn on it.
+    fn cartography_ui(&self, ui: &mut Ui, px: f32, py: f32) {
+        let grey = style::srgb(style::token::SLOT);
+        ui.rect(px + 20.0, py + 35.0, 3.0, 13.0, grey);
+        ui.rect(px + 15.0, py + 40.0, 13.0, 3.0, grey);
+        map_arrow(ui, px + 37.0, py + 34.0, grey);
+        let [map, extra, _] = self.session.work;
+        let extra = extra.map(|e| e.item);
+        let (copying, scaling) = (extra == Some(Item::MAP), extra == Some(Item::PAPER));
+        let locking = extra == Some(Item::from_block(Block::GLASS_PANE));
+        let data = map.and_then(|m| m.map_id).and_then(|id| self.world.maps.maps.get(&id));
+        let mut blocked = false;
+        if let (Some(map), Some(data)) = (map, data) {
+            if data.locked {
+                blocked = true;
+                if scaling || locking {
+                    map_error(ui, px + 35.0, py + 31.0);
+                }
+            }
+            if scaling
+                && (!voxelcraft::world::maps::extendable(map.item) || data.scale >= voxelcraft::world::maps::MAX_SCALE)
+            {
+                blocked = true;
+                map_error(ui, px + 35.0, py + 31.0);
+            }
+        }
+        if scaling && !blocked {
+            map_sheet(ui, px + 67.0, py + 13.0, 66.0, true);
+            draw_map(ui, data, px + 85.0, py + 31.0, 0.226);
+        } else if copying {
+            map_sheet(ui, px + 83.0, py + 13.0, 50.0, false);
+            draw_map(ui, data, px + 86.0, py + 16.0, 0.34);
+            map_sheet(ui, px + 67.0, py + 29.0, 50.0, false);
+            draw_map(ui, data, px + 70.0, py + 32.0, 0.34);
+        } else {
+            map_sheet(ui, px + 67.0, py + 13.0, 66.0, false);
+            draw_map(ui, data, px + 71.0, py + 17.0, 0.45);
+            if locking {
+                map_padlock(ui, px + 118.0, py + 60.0);
+            }
         }
     }
 
@@ -683,6 +802,31 @@ mod tests {
         s.work[2] = None;
         sync_work_menu(loom, &mut s);
         assert_eq!(loom_view(&s).1, None, "the globe isn't in the plain list");
+    }
+
+    /// v1.0 R17b: the cartography preview draws the map's own pixels at
+    /// `CartographyTableScreen`'s scale, in blocks no smaller than a screen
+    /// pixel, one quad per run of a colour; an unexplored map draws none.
+    #[test]
+    fn the_cartography_preview_draws_the_maps_pixels() {
+        use voxelcraft::world::maps::MapData;
+        let mut data = MapData::fresh(0, 0, 0, voxelcraft::world::terrain::Dimension::Overworld, true, false);
+        let mut ui = Ui::with_scale(400.0, 300.0, 2.0);
+        draw_map(&mut ui, Some(&data), 71.0, 17.0, 0.45);
+        assert!(ui.verts.is_empty());
+        for (i, c) in data.colors.iter_mut().enumerate() {
+            *c = if i % 128 < 64 { 4 * 7 + 1 } else { 4 * 12 + 2 };
+        }
+        draw_map(&mut ui, Some(&data), 71.0, 17.0, 0.45);
+        // 0.45 UI pixels at GUI scale 2 is 0.9 of a screen pixel: map
+        // pixels go in pairs, 64 rows of two runs.
+        assert_eq!(ui.verts.len() / 6, 64 * 2);
+        let ui_x = |v: &crate::render::ui::UiVertex| (v.pos[0] + 1.0) / 2.0 * 200.0;
+        let (lo, hi) = ui.verts.iter().map(ui_x).fold((f32::MAX, f32::MIN), |(lo, hi), x| (lo.min(x), hi.max(x)));
+        assert!(lo >= 70.9 && hi <= 71.0 + 128.0 * 0.45 + 0.6, "{lo} {hi}");
+        let mut big = Ui::with_scale(400.0, 300.0, 4.0);
+        draw_map(&mut big, Some(&data), 71.0, 17.0, 0.45);
+        assert_eq!(big.verts.len() / 6, 128 * 2, "every map pixel at GUI scale 4");
     }
 
     #[test]

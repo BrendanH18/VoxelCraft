@@ -37,10 +37,13 @@
 //!   mob factor on every speed threshold.
 use glam::{DVec3, IVec3};
 
-use super::selector::{self, Host, LOOK, MOVE, Selector, Spec};
+use super::selector::{self, Selector};
 use super::{Ai, Mob, MobWorld, Rng, line_of_sight};
 use crate::entity::{Ctx, EntityEvent, MobKind, Target};
 use crate::weapons::spear;
+
+pub(crate) mod zombie;
+pub(crate) use zombie::ZombieGoals;
 
 /// `reducedTickDelay(10)`: `NearestAttackableTargetGoal`'s default
 /// `randomInterval`.
@@ -129,19 +132,6 @@ impl SpearUse {
 pub(crate) struct SpearCharge {
     pub used: u32,
     pub stabbed: Vec<(super::spear::Stabbed, u32)>,
-}
-
-/// The zombie goals the selector runs (the door goal runs on its own).
-const SPEAR: usize = 0;
-const ATTACK: usize = 1;
-
-/// `addBehaviourGoals`: zombified piglins rank both goals one higher.
-fn zombie_specs(kind: MobKind) -> [Spec; 2] {
-    let first = if kind == MobKind::ZombifiedPiglin { 1 } else { 2 };
-    [
-        selector::spec(first, MOVE | LOOK),
-        Spec { priority: first + 1, flags: MOVE | LOOK, interruptable: true, every_tick: true },
-    ]
 }
 
 /// Kinds whose chase runs the zombie goal table: `Zombie` and the
@@ -433,38 +423,6 @@ impl Mob {
         true
     }
 
-    /// The zombie goal table for one tick of the chase: the door goal, then
-    /// `SpearUseGoal` and `ZombieAttackGoal` through the selector.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn zombie_chase<W: MobWorld + ?Sized>(
-        &mut self,
-        world: &W,
-        ctx: &Ctx,
-        t: &Target,
-        speed: f64,
-        full: bool,
-        rng: &mut Rng,
-        events: &mut Vec<EntityEvent>,
-    ) -> (Option<DVec3>, f64) {
-        let specs = zombie_specs(self.kind);
-        let mut selector = std::mem::take(&mut self.chase_goals);
-        let mut host = ZombieHost { m: self, world, ctx, t, speed, rng, events, wish: None };
-        selector.tick(&specs, full, &mut host);
-        let wish = host.wish;
-        self.chase_goals = selector;
-        if let Some(wish) = wish {
-            return wish;
-        }
-        // Between its full updates `SpearUseGoal` doesn't tick, but the
-        // navigation it set keeps walking.
-        if self.spear.is_some() && self.riding.is_none() {
-            let speed = self.spear.as_ref().map_or(1.0, |s| s.speed);
-            let speed = self.kind.chase_speed() * speed * if self.baby { 1.5 } else { 1.0 };
-            return (self.follow_path(world, speed, true), speed);
-        }
-        (None, 0.0)
-    }
-
     /// `SpearUseGoal.tick` (on full updates).
     fn spear_tick<W: MobWorld + ?Sized>(
         &mut self,
@@ -679,58 +637,6 @@ impl Mob {
 /// Java's `RandomSource.nextDouble`: 53 random bits.
 fn next_double(rng: &mut Rng) -> f64 {
     (rng.next_u64() >> 11) as f64 * (1.0 / (1u64 << 53) as f64)
-}
-
-/// The zombie goals as the selector's host.
-struct ZombieHost<'a, W: MobWorld + ?Sized> {
-    m: &'a mut Mob,
-    world: &'a W,
-    ctx: &'a Ctx,
-    t: &'a Target,
-    speed: f64,
-    rng: &'a mut Rng,
-    events: &'a mut Vec<EntityEvent>,
-    wish: Option<(Option<DVec3>, f64)>,
-}
-
-impl<W: MobWorld + ?Sized> Host for ZombieHost<'_, W> {
-    fn can_use(&mut self, goal: usize) -> bool {
-        match goal {
-            // `SpearUseGoal.canUse`: a target, a kinetic weapon, not using it.
-            SPEAR => self.m.holds_spear().is_some() && self.m.spear_use.is_none(),
-            ATTACK => self.m.melee_can_use(self.world, self.t, self.speed),
-            _ => false,
-        }
-    }
-    fn can_continue(&mut self, goal: usize) -> bool {
-        match goal {
-            SPEAR => self.m.holds_spear().is_some() && self.m.spear.is_some_and(|s| !s.done),
-            ATTACK => self.m.melee_can_continue(self.t),
-            _ => false,
-        }
-    }
-    fn start(&mut self, goal: usize) {
-        match goal {
-            SPEAR => self.m.spear = Some(SpearUse::new()),
-            _ => self.m.melee_start(),
-        }
-    }
-    fn stop(&mut self, goal: usize) {
-        match goal {
-            SPEAR => {
-                self.m.spear = None;
-                self.m.spear_use = None;
-            }
-            _ => self.m.melee.running = false,
-        }
-        self.m.stop_navigation();
-    }
-    fn tick(&mut self, goal: usize) {
-        self.wish = Some(match goal {
-            SPEAR => self.m.spear_tick(self.world, self.ctx, self.t, self.rng),
-            _ => self.m.melee_tick(self.world, self.t, self.speed, self.rng, self.events),
-        });
-    }
 }
 
 impl Mob {

@@ -50,7 +50,7 @@ fn the_wings_push_as_entity_push_then_hurt_with_javas_knockback() {
     let mut d = flying();
     let at = under_wing(&d);
     let mut events = Vec::new();
-    d.hit_players(&ctx(vec![Target::new(PlayerId::HOST, at, true)]), FAR, &mut events);
+    d.hit_players(&ctx(vec![Target::new(PlayerId::HOST, at, true)]), FAR, &[], &mut events);
     let strike = d.strikes[0];
     // `entity.push(xd / dd * 4, 0.2F, zd / dd * 4)` from the body's centre.
     let centre = d.parts[0];
@@ -58,10 +58,12 @@ fn the_wings_push_as_entity_push_then_hurt_with_javas_knockback() {
     let dd = (xd * xd + zd * zd).max(0.1);
     let push = DVec3::new(xd / dd * 4.0, f64::from(0.2f32), zd / dd * 4.0);
     assert!((strike.wing_push(at) - push).length() < 1e-12);
-    assert_eq!(events.len(), 2, "{events:?}");
+    assert_eq!(events.len(), 3, "{events:?}");
     assert_eq!(events[0], EntityEvent::PlayerPushed { player: PlayerId::HOST, motion: strike.wing_push(at) });
     let EntityEvent::PlayerHit { damage, java: Some(hit), .. } = &events[1] else { panic!("{events:?}") };
     assert_eq!(*damage, 5.0);
+    // R12b: the hit makes the dragon the player's `lastHurtByMob`.
+    assert_eq!(events[2], EntityEvent::OwnerHurt { player: PlayerId::HOST, attacker: super::DRAGON_UID });
     // `mobAttack(dragon)`: `hurtServer`'s 0.4 away from the dragon.
     assert_eq!(hit.pushes, [Some(Push::hurt(d.pos, at)), None]);
 
@@ -69,14 +71,14 @@ fn the_wings_push_as_entity_push_then_hurt_with_javas_knockback() {
     let mut perched = flying();
     perched.phase = Phase::SittingScanning;
     let mut events = Vec::new();
-    perched.hit_players(&ctx(vec![Target::new(PlayerId::HOST, at, true)]), FAR, &mut events);
+    perched.hit_players(&ctx(vec![Target::new(PlayerId::HOST, at, true)]), FAR, &[], &mut events);
     assert!(matches!(events[..], [EntityEvent::PlayerPushed { .. }]), "{events:?}");
 
     // Hurt recently (`wasHurtRecently`): nothing at all.
     let mut hurt = flying();
     hurt.immune = (5, 1.0);
     let mut events = Vec::new();
-    hurt.hit_players(&ctx(vec![Target::new(PlayerId::HOST, at, true)]), FAR, &mut events);
+    hurt.hit_players(&ctx(vec![Target::new(PlayerId::HOST, at, true)]), FAR, &[], &mut events);
     assert!(events.is_empty() && hurt.strikes.is_empty());
 }
 
@@ -87,7 +89,7 @@ fn the_bite_lands_beside_the_wings_from_the_heads_last_place() {
     // The head's box before this tick, around the player's feet.
     let bites = [(at - DVec3::splat(0.5), at + DVec3::splat(0.5)), FAR[0]];
     let mut events = Vec::new();
-    d.hit_players(&ctx(vec![Target::new(PlayerId::HOST, at, true)]), bites, &mut events);
+    d.hit_players(&ctx(vec![Target::new(PlayerId::HOST, at, true)]), bites, &[], &mut events);
     let damages: Vec<f32> = events
         .iter()
         .filter_map(|e| if let EntityEvent::PlayerHit { damage, .. } = e { Some(*damage) } else { None })
@@ -105,7 +107,7 @@ fn the_wings_reach_mobs() {
     let d = &mut e.wild_dragons.dragons.iter_mut().find(|w| w.id == id).unwrap().dragon;
     d.phase = Phase::HoldingPattern;
     let at = under_wing(d);
-    d.hit_players(&ctx(Vec::new()), FAR, &mut Vec::new());
+    d.hit_players(&ctx(Vec::new()), FAR, &[], &mut Vec::new());
     let strike: Strike = d.strikes[0];
     let mut cow = Mob::new(MobKind::Cow, at, 0.0);
     cow.on_ground = false;

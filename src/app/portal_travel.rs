@@ -30,6 +30,11 @@ use super::dimension::OwedPortal;
 /// The root level file's key for [`PortalArrival`]s, written only when
 /// some are waiting.
 pub(super) const PORTAL_ARRIVALS_KEY: &str = "portal_arrivals";
+/// v1.0 second gap round R8b: a falling block's batch keys: its entry of
+/// the level's `falling` property and of `falling_motion`.
+const FALLING_KEY: &str = "falling_block";
+const FALLING_MOTION_KEY: &str = "falling_block_motion";
+
 /// At most this many travellers wait; later ones stay where they are.
 const MAX_PORTAL_ARRIVALS: usize = 4096;
 
@@ -246,7 +251,7 @@ impl Game {
         let mut fight = self.mobs.entities.fight.take();
         // `EndGatewayBlock.entityInside`: a gateway not cooling down starts
         // its cooldown and lets the entity in.
-        let open = |cell: IVec3| {
+        let mut open = |cell: IVec3| {
             in_end
                 && fight.as_mut().is_some_and(|f| {
                     if f.gateway_entities.cooling(cell) {
@@ -256,7 +261,35 @@ impl Game {
                     true
                 })
         };
-        let (departures, refused) = self.mobs.entities.portal_departures(&self.world, nether_allowed, open);
+        let (mut departures, mut refused) =
+            self.mobs.entities.portal_departures(&self.world, nether_allowed, &mut open);
+        // v1.0 second gap round R8b: falling blocks, which the world keeps.
+        let falling = self.world.falling_portal_departures(|world, aabb, cooldown| {
+            crate::entity::portal_travel::step(world, aabb, true, cooldown, &mut open)
+        });
+        for (kind, entry, f) in falling {
+            let feet = f.pos + DVec3::new(0.5, 0.0, 0.5);
+            if kind == PortalKind::Nether && !nether_allowed {
+                refused.push(crate::entity::portal_travel::Refused { entry, pos: feet });
+                self.world.arrive_falling(f, feet, f.motion(), crate::entity::portal_travel::ENTITY_PORTAL_COOLDOWN);
+                continue;
+            }
+            let (text, motion) = f.entry();
+            let mut batch = vec![(FALLING_KEY.to_string(), text)];
+            if !motion.is_empty() {
+                batch.push((FALLING_MOTION_KEY.to_string(), motion));
+            }
+            departures.push(Departure {
+                kind,
+                entry,
+                pos: feet,
+                vel: f.motion(),
+                yaw: 0.0,
+                width: f64::from(0.98f32),
+                height: f64::from(0.98f32),
+                batch,
+            });
+        }
         self.mobs.entities.fight = fight;
         // A refused trip still owes the Nether its exit portal, as the
         // host's does (v1.0 gap Track 8c).
@@ -292,7 +325,7 @@ impl Game {
         };
         if self.portal_arrivals.len() >= MAX_PORTAL_ARRIVALS {
             log::warn!("too many entities wait to arrive in other dimensions: this one stays");
-            self.mobs.entities.arrive(&d.batch, d.pos, None, 0.0, false);
+            self.arrive_batch(&d.batch, d.pos, None, 0.0);
             return;
         }
         log::info!("an entity went through a portal to the {}", to.name());
@@ -313,7 +346,7 @@ impl Game {
     /// loaded) leaves the entity where it was.
     fn entity_through_gateway(&mut self, d: Departure) {
         let stay = |game: &mut Self, d: &Departure| {
-            game.mobs.entities.arrive(&d.batch, d.pos, Some(d.vel), 0.0, false);
+            game.arrive_batch(&d.batch, d.pos, Some(d.vel), 0.0);
         };
         if self.dimension != Dimension::End || self.world.get_block(d.entry) != Some(Block::END_GATEWAY) {
             return stay(self, &d);
@@ -352,7 +385,7 @@ impl Game {
             },
             _ => return stay(self, &d),
         };
-        self.mobs.entities.arrive(&d.batch, pos, Some(d.vel), 0.0, false);
+        self.arrive_batch(&d.batch, pos, Some(d.vel), 0.0);
         // v1.0 final F11: `PLACE_PORTAL_TICKET` where it comes out.
         self.place_portal_ticket(pos.floor().as_ivec3());
     }
@@ -435,7 +468,7 @@ impl Game {
             Route::At { pos, vel } => (pos, vel, 0.0),
         };
         self.portal_arrivals.remove(i);
-        self.mobs.entities.arrive(&a.batch, pos, Some(vel), turn, false);
+        self.arrive_batch(&a.batch, pos, Some(vel), turn);
         match (ticket_at, a.route) {
             (Some(at), _) => self.place_portal_ticket(at),
             (None, Route::At { .. }) => {}
@@ -489,6 +522,21 @@ impl Game {
             y -= 1;
         }
         DVec3::new(f64::from(s.x) + 0.5, f64::from(y + 1), f64::from(s.z) + 0.5)
+    }
+
+    /// A traveller's batch arrives (`addDuringTeleport`): a falling block
+    /// joins the world's (R8b), anything else the level's entities
+    /// ([`crate::entity::Entities::arrive`]). Riders stay behind.
+    fn arrive_batch(&mut self, batch: &Props, pos: DVec3, vel: Option<DVec3>, turn: f32) {
+        let get = |key: &str| batch.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
+        if let Some(entry) = get(FALLING_KEY) {
+            if let Some(f) = crate::world::falling::FallingBlock::parse(entry, get(FALLING_MOTION_KEY).unwrap_or("")) {
+                let vel = vel.unwrap_or_else(|| f.motion());
+                self.world.arrive_falling(f, pos, vel, crate::entity::portal_travel::ENTITY_PORTAL_COOLDOWN);
+            }
+            return;
+        }
+        self.mobs.entities.arrive(batch, pos, vel, turn, false);
     }
 
     /// `EndPlatformFeature.createEndPlatform(.., true)`: every block of the

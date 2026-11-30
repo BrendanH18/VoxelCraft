@@ -44,13 +44,10 @@ impl Mob {
     }
 
     /// v1.0 second gap round R3: the weapon this mob holds in its main hand
-    /// (`getWeaponItem`): its equipment's, or a piglin's, brute's or
-    /// zombified piglin's own weapon, which they keep apart.
+    /// (`getWeaponItem`): its equipment's (a piglin's or brute's too since
+    /// R12b), or a zombified piglin's own weapon, which it keeps apart.
     pub fn weapon_item(&self) -> Option<Item> {
-        self.main_hand()
-            .map(|s| s.item)
-            .or_else(|| self.nether.as_ref().and_then(|n| n.weapon.item()))
-            .or_else(|| self.held.and_then(|w| w.item()))
+        self.main_hand().map(|s| s.item).or_else(|| self.held.and_then(|w| w.item()))
     }
 
     /// v1.0 second gap round R3: `LivingEntity.getSecondsToDisableBlocking`
@@ -138,7 +135,7 @@ pub fn prefers(kind: MobKind, item: Item) -> Option<bool> {
 
 /// `getApproximateAttributeWith(stack, ATTACK_DAMAGE, MAINHAND)` less the
 /// shared base: the item's attack damage modifier.
-fn attack_modifier(item: Item) -> f32 {
+pub(crate) fn attack_modifier(item: Item) -> f32 {
     crate::mining::attack_damage(Some(item)) - 1.0
 }
 
@@ -206,6 +203,8 @@ pub fn can_replace(kind: MobKind, new: &Stack, current: Option<&Stack>, slot: Sl
 /// sacs, drowned and skeletons spears, and a riding baby zombie eggs.
 pub fn wants(kind: MobKind, item: Item, baby: bool, riding: bool) -> bool {
     match kind {
+        // R12b: `PiglinBrute.wantsToPickUp`: golden axes only.
+        MobKind::PiglinBrute => item == Item::tool(crate::item::ToolKind::Axe, crate::item::Tier::Gold),
         MobKind::Drowned => !crate::weapons::is_spear(item),
         k if k.is_zombie() => item != Item::GLOW_INK_SAC && !(baby && riding && item == Item::EGG),
         MobKind::Skeleton | MobKind::Stray | MobKind::Bogged | MobKind::WitherSkeleton => {

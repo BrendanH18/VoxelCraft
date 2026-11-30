@@ -19,6 +19,7 @@ pub mod interaction;
 pub mod item_display;
 pub mod item_models;
 pub mod mining;
+pub mod model_art;
 pub mod placement;
 pub mod spawn_egg;
 pub mod spyglass;

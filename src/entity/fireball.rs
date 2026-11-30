@@ -41,6 +41,9 @@ pub struct Fireball {
     /// that shot it, the player who punched it back (`deflect` hands it to
     /// them), none from a dispenser. TNT it primes or sets off names them.
     pub owner: Option<super::trident::Owner>,
+    /// v1.0 second gap round R8b: ticks until it can use a portal again
+    /// (`Entity.portalCooldown`), saved as Java's `PortalCooldown`.
+    pub portal_cooldown: u16,
 }
 
 impl Fireball {
@@ -56,6 +59,7 @@ impl Fireball {
             "large": self.large,
             "deflected": self.deflected,
             "owner": owner_json(self.owner),
+            "portal_cooldown": self.portal_cooldown,
         })
     }
 
@@ -71,6 +75,7 @@ impl Fireball {
             large: v["large"].as_bool().unwrap_or(false),
             deflected: v["deflected"].as_bool().unwrap_or(false),
             owner: s::read_owner(&v["owner"]),
+            portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
         })
     }
 
@@ -91,6 +96,7 @@ impl Fireball {
             large: false,
             deflected: false,
             owner: None,
+            portal_cooldown: 0,
         }
     }
 

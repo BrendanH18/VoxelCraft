@@ -476,6 +476,36 @@ mod tests {
     use super::*;
     use rustc_hash::FxHashMap;
 
+    /// R8b: a generation 7 return gateway near (1100, 0) of seed 12345,
+    /// for the gateway beam capture (a freshly generated gateway shows its
+    /// spawn beam for 200 ticks). Run by hand:
+    /// `cargo test --lib end_portal::tests::capture_spot -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn capture_spot() {
+        use crate::world::terrain::{Dimension, Generation, Generator};
+        let g = Generator::with_generation(12345, Dimension::End, Generation::V7);
+        let end = g.end().expect("the End");
+        let mut found = 0;
+        'search: for r in 0..40 {
+            for cz in -r..=r {
+                for cx in [-r, r] {
+                    for (x, z) in [(cx, cz), (cz, cx)] {
+                        let chunk = glam::IVec2::new(1100 / 16 + x, z);
+                        if let Some(at) = end.return_gateway_at_chunk(chunk) {
+                            println!("spot return gateway {at}");
+                            found += 1;
+                            if found >= 3 {
+                                break 'search;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(found > 0);
+    }
+
     #[test]
     fn egg_draws_match_the_java_fixture_in_xyz_order() {
         let fixture: serde_json::Value =
