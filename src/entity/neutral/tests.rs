@@ -71,6 +71,9 @@ fn provoked(kind: MobKind, forgive: bool, universal: bool, extra: &[DVec3]) -> E
 fn sense(e: &mut Entities, world: &Grid, c: &Ctx) {
     if e.mobs[0].kind == MobKind::Enderman {
         e.update(0.05, world, c);
+        // Where it stood: the sense, not a stroll or teleport out of the
+        // scene, is what these tests look at.
+        e.mobs[0].pos = DVec3::new(0.5, 1.0, 0.5);
     } else {
         e.neutral_sense(world, c);
     }

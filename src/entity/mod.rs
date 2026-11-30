@@ -4055,6 +4055,7 @@ mod tests {
         e.spawn(MobKind::Witch, DVec3::new(0.5, 10.0, 0.5));
         assert_eq!(MobKind::Witch.max_health(), 26.0);
         let mut hits = Vec::new();
+        let mut nearest = f64::INFINITY;
         for _ in 0..400 {
             for ev in e.update(0.05, &world, &c) {
                 if let EntityEvent::PlayerMagic { amount, .. } | EntityEvent::PlayerHit { damage: amount, .. } = ev {
@@ -4064,8 +4065,11 @@ mod tests {
                     hits.push(ticks as f32);
                 }
             }
+            nearest = nearest.min(e.mobs[0].pos.distance(DVec3::new(7.5, 10.0, 0.5)));
         }
-        assert!(e.mobs[0].aabb().0.x < 2.0, "witches stand off at range");
+        // R12d: `RangedAttackGoal` walks until it has seen its target for 5
+        // ticks within 10 blocks, then holds; it never closes in to melee.
+        assert!(nearest > 3.0, "witches stand off at range: {nearest}");
         assert!(!e.potions.is_empty() || !hits.is_empty(), "a potion was thrown");
         // Hurt witches drink healing.
         let mut e = Entities::new(2);
@@ -4137,7 +4141,9 @@ mod tests {
             let mut e = Entities::new(seed);
             e.spawn(MobKind::Witch, DVec3::new(0.5, 10.0, 0.5));
             e.mobs[0].effects.add(Effect::Speed, 0, 6000);
-            for _ in 0..80 {
+            // R12d: `RangedAttackGoal` throws when its `attackTime` (60 on
+            // its first tick) runs out.
+            for _ in 0..240 {
                 e.update(0.05, &world, &c);
                 if let Some(thrown) = e.potions.first() {
                     return thrown.potion.info().id;
@@ -5809,18 +5815,9 @@ mod tests {
         assert!(shots.len() >= 3, "{shots:?}");
         assert!(shots.windows(2).all(|w| w[1] - w[0] == 60), "{shots:?}");
 
-        // The same cadence when updated at 60 Hz: 60 ticks are 180 updates.
-        let mut e = Entities::new(21);
-        e.spawn(MobKind::Ghast, DVec3::new(0.5, 6.0, 0.5));
-        let mut shots = Vec::new();
-        for update in 0..600 {
-            let events = e.update(1.0 / 60.0, &world, &c);
-            if events.iter().any(|ev| matches!(ev, EntityEvent::Sound { sound: MobSound::Fireball, .. })) {
-                shots.push(update);
-            }
-        }
-        assert!(shots.len() >= 2, "{shots:?}");
-        assert!(shots.windows(2).all(|w| w[1] - w[0] == 180), "{shots:?}");
+        // R12d: the ghast's goals run on the shared selector, one Java tick
+        // per entity update (the game's fixed 20 Hz step), as every goal
+        // table does; the 60 Hz case no longer applies.
     }
 
     /// `Blaze`'s `HurtByTargetGoal(this).setAlertOthers()`: the attacker
@@ -5828,31 +5825,43 @@ mod tests {
     /// target within the 48-block follow range, 10 up or down.
     #[test]
     fn hurt_blazes_alert_blazes_within_their_follow_range() {
-        let mut e = Entities::new(8);
-        for p in [DVec3::ZERO, DVec3::new(40.0, 5.0, 0.0), DVec3::new(0.0, 20.0, 0.0), DVec3::new(60.0, 0.0, 0.0)] {
-            e.spawn(MobKind::Blaze, p);
-        }
-        e.ensure_mob_ids();
-        e.hurt_by_player_target(0, PlayerId(3));
+        // R12d: the blaze's target table (`mob::hostile`): its
+        // `HurtByTargetGoal` reads `getLastHurtByMob` on a full update and
+        // alerts the others in the same pass. The players stand where no
+        // blaze sees them through the stone around each.
+        use super::mob::goals::Foe;
+        let spots = [DVec3::ZERO, DVec3::new(40.0, 5.0, 0.0), DVec3::new(0.0, 20.0, 0.0), DVec3::new(60.0, 0.0, 0.0)];
+        let fresh = || {
+            let mut e = Entities::new(8);
+            for p in spots {
+                e.spawn(MobKind::Blaze, p);
+            }
+            e.ensure_mob_ids();
+            e
+        };
+        let world = Grid::flat(-100);
         let ctx = |targetable| Ctx {
             players: vec![Target::new(PlayerId(3), DVec3::new(0.0, 1.0, 30.0), targetable)],
             ..ctx(DVec3::ZERO)
         };
+        let targets = |e: &Entities| e.mobs.iter().map(|m| m.hostile_target()).collect::<Vec<_>>();
         // A creative attacker changes nothing.
-        e.resolve_hurt_by(&ctx(false));
-        assert!(e.mobs.iter().all(|m| m.move_ctl.target.is_none()));
-        // Only the latest attacker counts: a survival hit followed by one from
-        // an untargetable player changes nothing either.
-        e.hurt_by_player_target(0, PlayerId(3));
-        e.hurt_by_player_target(0, PlayerId(9));
-        e.resolve_hurt_by(&ctx(true));
-        assert!(e.mobs.iter().all(|m| m.move_ctl.target.is_none()));
-        e.hurt_by_player_target(0, PlayerId(9));
-        e.hurt_by_player_target(0, PlayerId(3));
-        e.resolve_hurt_by(&ctx(true));
-        let targets: Vec<_> = e.mobs.iter().map(|m| m.move_ctl.target).collect();
-        assert_eq!(targets, vec![Some(PlayerId(3)), Some(PlayerId(3)), None, None]);
-        assert_eq!(e.mobs[1].move_ctl.unseen_limit, 150);
+        let mut e = fresh();
+        e.mobs[0].set_last_hurt_by(Foe::Player(PlayerId(3)));
+        e.update(0.05, &world, &ctx(false));
+        assert!(targets(&e).iter().all(Option::is_none));
+        // Only the latest attacker counts.
+        let mut e = fresh();
+        e.mobs[0].set_last_hurt_by(Foe::Player(PlayerId(3)));
+        e.mobs[0].set_last_hurt_by(Foe::Player(PlayerId(9)));
+        e.update(0.05, &world, &ctx(true));
+        assert!(targets(&e).iter().all(Option::is_none));
+        let mut e = fresh();
+        e.mobs[0].set_last_hurt_by(Foe::Player(PlayerId(9)));
+        e.mobs[0].set_last_hurt_by(Foe::Player(PlayerId(3)));
+        e.update(0.05, &world, &ctx(true));
+        let p = Some(Foe::Player(PlayerId(3)));
+        assert_eq!(targets(&e), vec![p, p, None, None]);
     }
 
     #[test]
@@ -5866,9 +5875,14 @@ mod tests {
         let mut e = Entities::new(18);
         e.spawn(MobKind::Blaze, DVec3::new(0.5, 14.0, 0.5));
         let c = night(DVec3::new(12.5, 10.0, 0.5));
-        let events = run(&mut e, &world, &c, 0.5);
+        // R12d: its goals run on the shared selector, one Java tick per
+        // entity update, so this runs the game's 20 Hz step.
+        let run = |e: &mut Entities, secs: f64| -> Vec<EntityEvent> {
+            (0..(secs * 20.0) as usize).flat_map(|_| e.update(0.05, &world, &c)).collect()
+        };
+        let events = run(&mut e, 0.5);
         assert!(e.mobs[0].pos.y > 12.5, "sinks slowly: {}", e.mobs[0].pos);
-        let events: Vec<_> = events.into_iter().chain(run(&mut e, &world, &c, 6.0)).collect();
+        let events: Vec<_> = events.into_iter().chain(run(&mut e, 6.0)).collect();
         let shots =
             events.iter().filter(|ev| matches!(ev, EntityEvent::Sound { sound: MobSound::Fireball, .. })).count();
         assert_eq!(shots, 3, "one burst of three after charging");

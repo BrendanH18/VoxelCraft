@@ -562,7 +562,7 @@ impl Mob {
 
 /// `Level.clip` with `ClipContext.Block.OUTLINE` and `Fluid.NONE` from
 /// `from` to `to`: the first cell whose outline the segment crosses.
-fn first_outline_hit<W: MobWorld + ?Sized>(world: &W, from: DVec3, to: DVec3) -> Option<IVec3> {
+pub(super) fn first_outline_hit<W: MobWorld + ?Sized>(world: &W, from: DVec3, to: DVec3) -> Option<IVec3> {
     let d = to - from;
     let mut cell = from.floor().as_ivec3();
     let end = to.floor().as_ivec3();
