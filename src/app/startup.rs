@@ -467,6 +467,18 @@ impl Game {
             .unwrap_or_default();
         game.world.maps =
             root_props.get("maps").and_then(|s| crate::world::maps::MapStorage::load(s)).unwrap_or_default();
+        // v1.0 second gap round R7c (captures): a filled map given with
+        // `--give` or `--offhand` has no map yet; it gets a fresh one centred
+        // where the player stands, as using an empty map there would.
+        let at = game.session.player.pos.floor().as_ivec3();
+        let dimension = game.world.generator.dimension;
+        let inventory = &mut game.session.inventory;
+        for slot in inventory.slots.iter_mut().chain(std::iter::once(&mut inventory.offhand)) {
+            if let Some(stack) = slot.as_mut().filter(|s| s.item == crate::item::Item::FILLED_MAP && s.map_id.is_none()) {
+                let data = crate::world::maps::MapData::fresh(at.x, at.z, 0, dimension, true, false);
+                stack.map_id = game.world.maps.create(data, crate::item::Item::FILLED_MAP).map_id;
+            }
+        }
         game.restore_dimension(&dimension_props);
         game.load_owned_pearls(&root_props);
         // v1.0 final F11: the other dimensions whose tickets are still

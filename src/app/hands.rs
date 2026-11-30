@@ -665,6 +665,11 @@ impl Actor<'_> {
                     }
                 }
             }
+            // R7c (GEN-06): `EmptyMapItem.use` plays the cartography table's
+            // take sound at the player, `PLAYERS`, 1, 1.
+            Used::MapCreated => {
+                audio.play_event(EventCue::CartographyTableTakeResult, Some(feet), Some(SoundSource::Players));
+            }
             _ => {}
         }
         true
