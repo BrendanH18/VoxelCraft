@@ -1408,6 +1408,7 @@ impl Target {
             time_since_rest: 0,
             sleeping: false,
             sleep_ticks: 0,
+            flying: false,
             in_powder_snow: false,
             darkness_ticks: 0,
             head: None,
