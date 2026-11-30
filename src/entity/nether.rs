@@ -837,6 +837,8 @@ impl Entities {
     /// armadillos', endermites' and raiders' anger, and a tamed animal's
     /// owner's wolves. `direct` as for [`Entities::warden_hurt`].
     pub(super) fn hurt_by_mob(&mut self, i: usize, attacker: u32, direct: bool) {
+        // R12b: `setLastHurtByMob`'s timestamp.
+        self.mobs[i].hurt_by_mob_ticks = 0;
         self.warden_hurt(i, crate::world::vibration::EntityRef::Mob(attacker), direct);
         self.nether_hurt(i, Foe::Mob(attacker));
         self.polar_hurt(i, Foe::Mob(attacker));

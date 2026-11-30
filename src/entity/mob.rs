@@ -1466,6 +1466,11 @@ pub struct Mob {
     fire_left: f32,
     /// Java credits environmental deaths for five seconds after a player hit.
     pub(super) player_hit_left: f32,
+    /// v1.0 second gap round R12b: ticks since a living attacker (a mob,
+    /// a player, the dragon) last hurt this mob (`tickCount −
+    /// lastHurtByMobTimestamp`), which the dragon's wings read. Not saved
+    /// (Java's timestamp isn't either).
+    pub(super) hurt_by_mob_ticks: u32,
     light_timer: f32,
     /// Blocked horizontally on the last physics step.
     pub(super) blocked: bool,
@@ -1736,6 +1741,7 @@ impl Mob {
             burn_timer: 0.0,
             fire_left: 0.0,
             player_hit_left: 0.0,
+            hurt_by_mob_ticks: u32::MAX,
             light_timer: 0.0,
             fuse: 0.0,
             swelling: false,
@@ -2412,6 +2418,7 @@ impl Mob {
 
     pub(super) fn player_hit(&mut self) {
         self.player_hit_left = 5.0;
+        self.hurt_by_mob_ticks = 0;
     }
 
     /// [`Self::player_hit`] by `owner`, melee or projectile: a raider
@@ -2666,6 +2673,7 @@ impl Mob {
             self.effects.add(crate::simulation::effects::Effect::Wither, 0, ticks);
         }
         self.weakness_left = (self.weakness_left - dtf).max(0.0);
+        self.hurt_by_mob_ticks = self.hurt_by_mob_ticks.saturating_add(1);
         self.advance_cure(dtf, world, rng, events);
         self.freeze_in_powder_snow(dtf, world);
         if let Some(v) = &mut self.villager {

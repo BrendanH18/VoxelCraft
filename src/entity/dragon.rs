@@ -24,6 +24,8 @@ pub use wild::{SHAPE as WILD_SHAPE, Wild, WildDragon};
 #[cfg(test)]
 mod r12_tests;
 #[cfg(test)]
+mod r12b_tests;
+#[cfg(test)]
 mod track4c_tests;
 #[cfg(test)]
 mod track8_tests;
@@ -253,12 +255,21 @@ pub struct BreathCloud {
     pub pos: DVec3,
     pub radius: f32,
     grow: f32,
+    /// `tickCount`.
     pub age: u32,
+    /// `duration`, counted once the `waitTime` is over.
     pub duration: u32,
     damage: f32,
-    /// Ticks until each player in it can be hurt again.
-    cooldowns: Vec<(PlayerId, u32)>,
+    /// `victims`: each player (by id) and mob (`1 << 32 | uid`) dosed, and
+    /// the tick it may be dosed again (v1.0 second gap round R12b).
+    victims: Vec<(u64, u32)>,
 }
+
+/// `AreaEffectCloud.waitTime`'s default, which neither of the dragon's
+/// clouds changes.
+const BREATH_WAIT: u32 = 20;
+/// `AreaEffectCloud.reapplicationDelay`'s default.
+const BREATH_REAPPLY: u32 = 20;
 
 /// `DragonRespawnStage`, in order (the respawn ritual).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -341,6 +352,9 @@ pub struct Fight {
     /// The `mobGriefing` game rule is off (the dragon breaks nothing and
     /// every block in its way slows it); set each tick by the entities.
     pub griefing_off: bool,
+    /// v1.0 second gap round R12b: the players a living attacker hurt in the
+    /// last two ticks; set each tick by the entities.
+    pub recent_mob_hurt: Vec<PlayerId>,
     /// v1.0 final F11: whether the fight's dragon is in an entity-ticking
     /// chunk, set before each update. With no player in the fight's area
     /// there is no `DRAGON` ticket, so the dragon moves only where another
@@ -398,6 +412,7 @@ impl Fight {
             links: Vec::new(),
             gateway_entities: Default::default(),
             griefing_off: false,
+            recent_mob_hurt: Vec::new(),
             dragon_ticking: true,
             player_scan: 0,
             watchers: false,
@@ -478,6 +493,7 @@ impl Fight {
             links: Vec::new(),
             gateway_entities: Default::default(),
             griefing_off: false,
+            recent_mob_hurt: Vec::new(),
             dragon_ticking: true,
             player_scan: 0,
             watchers: false,
@@ -760,6 +776,7 @@ impl Fight {
                 top: crate::world::terrain::Dimension::End.max_y(),
                 floor: crate::world::terrain::Dimension::End.min_y(),
                 griefing: !self.griefing_off,
+                recent_mob_hurt: &self.recent_mob_hurt,
             };
             let keep = dragon.tick(&mut arena, world, ctx, rng, crystals, events);
             if keep {
@@ -1075,6 +1092,9 @@ pub(super) struct Arena<'a> {
     pub(super) floor: i32,
     /// The `mobGriefing` game rule (`checkWalls`).
     pub(super) griefing: bool,
+    /// v1.0 second gap round R12b: the players a living attacker hurt in the
+    /// last two ticks (the wings' `getLastHurtByMobTimestamp` rule).
+    pub(super) recent_mob_hurt: &'a [PlayerId],
 }
 
 impl Arena<'_> {
@@ -1365,16 +1385,23 @@ impl super::Entities {
                 let mut bite = |m: &mut super::Mob, damage: f32| {
                     m.hit_cause = Some(crate::simulation::damage::Cause::ENDER_DRAGON);
                     let push = crate::knockback::Push::hurt(strike.pos, m.pos);
+                    // R12b: a hit `hurtServer` takes sets `lastHurtByMob`
+                    // (the dragon) and its timestamp.
+                    let landed = !m.refuses_hit(damage);
                     let dead = m.damage_pushed(damage, &[push], rng);
+                    if landed {
+                        m.hurt_by_mob_ticks = 0;
+                    }
                     m.hit_cause = None;
                     dead
                 };
-                let mut hurt = false;
                 for reach in strike.wings {
                     if boxes_meet(body, reach) {
                         m.vel += strike.wing_push(m.pos) * crate::knockback::TICK_RATE;
-                        if !strike.sitting && !hurt {
-                            hurt = true;
+                        // R12b: `getLastHurtByMobTimestamp() < tickCount - 2`:
+                        // not hurt by a mob (the other wing included) in the
+                        // last two ticks.
+                        if !strike.sitting && m.hurt_by_mob_ticks > 2 {
                             killed |= bite(m, 5.0);
                         }
                     }
@@ -1939,7 +1966,7 @@ impl Dragon {
         let bites = [self.parts[3], self.parts[4]].map(|(_, min, max)| (min, max));
         self.place_parts();
         self.check_walls(world, arena.griefing, rng, events);
-        self.hit_players(ctx, bites, events);
+        self.hit_players(ctx, bites, arena.recent_mob_hurt, events);
         true
     }
 
@@ -2473,7 +2500,13 @@ impl Dragon {
     /// R12: Java's wing push, the bite and the wings together, and on mobs
     /// through [`Dragon::strikes`]). Nothing while it was hurt recently
     /// (`wasHurtRecently`).
-    fn hit_players(&mut self, ctx: &Ctx, bites: [(DVec3, DVec3); 2], events: &mut Vec<EntityEvent>) {
+    fn hit_players(
+        &mut self,
+        ctx: &Ctx,
+        bites: [(DVec3, DVec3); 2],
+        recent: &[PlayerId],
+        events: &mut Vec<EntityEvent>,
+    ) {
         if self.immune.0 > 0 {
             return;
         }
@@ -2502,15 +2535,20 @@ impl Dragon {
         for t in ctx.players.iter().filter(|t| t.targetable) {
             let body = crate::player::SHAPE.aabb(t.pos);
             // Each wing in turn: `entity.push`, then, unless perched, 5 if
-            // the player wasn't hurt by a mob in the last two ticks (here:
-            // by the first wing this tick; the hurt cooldown refuses the
-            // rest, as it would most of Java's).
-            let mut hurt = false;
+            // the player wasn't hurt by a mob in the last two ticks
+            // (`getLastHurtByMobTimestamp() < tickCount - 2`; v1.0 second gap
+            // round R12b: `recent` lists the players a living attacker hurt
+            // in those ticks, this one's earlier hits included, and the
+            // first wing's hit counts for the second).
+            let mut hurt = recent.contains(&t.id)
+                || events.iter().any(|e| matches!(e, EntityEvent::OwnerHurt { player, .. } if *player == t.id));
+            let mut landed = false;
             for reach in strike.wings {
                 if boxes_meet(body, reach) {
                     events.push(EntityEvent::PlayerPushed { player: t.id, motion: strike.wing_push(t.pos) });
                     if !strike.sitting && !hurt {
                         hurt = true;
+                        landed |= !t.refuses_hit(5.0, true);
                         events.push(hit(5.0, t));
                     }
                 }
@@ -2519,8 +2557,14 @@ impl Dragon {
             // cooldown lands nothing more).
             for reach in strike.bites {
                 if boxes_meet(body, reach) {
+                    landed |= !t.refuses_hit(10.0, true);
                     events.push(hit(10.0, t));
                 }
+            }
+            // A hit that lands makes the dragon the player's `lastHurtByMob`
+            // (`resolveMobResponsibleForDamage`), stamped now.
+            if landed {
+                events.push(EntityEvent::OwnerHurt { player: t.id, attacker: DRAGON_UID });
             }
         }
     }
@@ -2628,42 +2672,145 @@ impl DragonFireball {
 
 impl BreathCloud {
     pub(super) fn new(pos: DVec3, radius: f32, grow: f32, duration: u32, damage: f32) -> Self {
-        Self { pos, radius, grow, age: 0, duration, damage, cooldowns: Vec::new() }
+        Self { pos, radius, grow, age: 0, duration, damage, victims: Vec::new() }
     }
 
-    /// Spreads and hurts players standing in it, once a second each.
+    /// Whether this tick doses what stands in it (`tickCount % 5 == 0`
+    /// once the wait is over).
+    fn dosing(&self) -> bool {
+        self.age >= BREATH_WAIT && self.age.is_multiple_of(5)
+    }
+
+    /// Whether a box from `min` to `max` with its feet at `feet` is in it:
+    /// the cloud's box (`radius` each way, 0.5 tall) meets it and the feet
+    /// are within `radius` across.
+    fn holds(&self, feet: DVec3, min: DVec3, max: DVec3) -> bool {
+        min.y < self.pos.y + 0.5
+            && max.y > self.pos.y
+            && (feet - self.pos).with_y(0.0).length_squared() <= f64::from(self.radius).powi(2)
+    }
+
+    /// `victims.put(entity, tickCount + reapplicationDelay)` unless it is
+    /// already one.
+    fn take_victim(&mut self, key: u64) -> bool {
+        if self.victims.iter().any(|&(k, _)| k == key) {
+            return false;
+        }
+        self.victims.push((key, self.age + BREATH_REAPPLY));
+        true
+    }
+
+    /// `HealOrHarmMobEffect.applyInstantaneousEffect` at the cloud's 0.5
+    /// scale: `(int)(0.5 × (4 << amplifier) + 0.5)` health for the undead,
+    /// two thirds of the harm (2 for the perched dragon's flame, 4 for a
+    /// fireball's breath).
+    fn heal(&self) -> f32 {
+        (self.damage * 2.0 / 3.0).round()
+    }
+
+    /// `AreaEffectCloud.serverTick` for the players: discarded `duration`
+    /// ticks after its 20-tick wait; then it spreads each tick, and every
+    /// fifth tick doses each player standing in it that it hasn't dosed in
+    /// the last 20 ticks. (v1.0 second gap round R12b: Java's wait,
+    /// cadence and lifetime; it used to dose from its 11th tick on any
+    /// tick. [`Entities::breath_on_mobs`] doses the mobs.)
     fn tick(&mut self, ctx: &Ctx, events: &mut Vec<EntityEvent>) -> bool {
         self.age += 1;
+        if self.age >= BREATH_WAIT + self.duration {
+            return false;
+        }
+        if self.age < BREATH_WAIT {
+            return true;
+        }
         self.radius += self.grow;
-        self.cooldowns.retain_mut(|(_, t)| {
-            *t -= 1;
-            *t > 0
-        });
-        // Java waits ten ticks before the first dose.
-        if self.age > 10 {
-            for t in ctx.players.iter().filter(|t| t.targetable) {
-                let d = t.pos - self.pos;
-                let inside = d.y > -crate::player::HEIGHT && d.y < 0.5 && d.with_y(0.0).length() <= self.radius as f64;
-                if inside && !self.cooldowns.iter().any(|&(id, _)| id == t.id) {
-                    self.cooldowns.push((t.id, 20));
-                    events.push(EntityEvent::PlayerHit {
-                        // v1.0 second gap round R12: `indirectMagic(cloud,
-                        // dragon)` takes `hurtServer`'s push away from the
-                        // cloud (its source position).
-                        java: Some(crate::knockback::Hit {
-                            pushes: [Some(crate::knockback::Push::hurt(self.pos, t.pos)), None],
-                            ..Default::default()
-                        }),
-                        player: t.id,
-                        damage: self.damage,
-                        knockback: glam::Vec3::ZERO,
-                        // v1.0 final F8: `indirectMagic(cloud, dragon)`.
-                        cause: crate::simulation::damage::Cause::DRAGON_BREATH.by(Some(DRAGON_OWNER)),
+        if !self.age.is_multiple_of(5) {
+            return true;
+        }
+        let age = self.age;
+        self.victims.retain(|&(_, until)| age < until);
+        for t in ctx.players.iter().filter(|t| t.targetable) {
+            let (min, max) = t.shape.aabb(t.pos);
+            if !self.holds(t.pos, min, max) || !self.take_victim(u64::from(t.id.0)) {
+                continue;
+            }
+            events.push(EntityEvent::PlayerHit {
+                // v1.0 second gap round R12: `indirectMagic(cloud,
+                // dragon)` takes `hurtServer`'s push away from the
+                // cloud (its source position).
+                java: Some(crate::knockback::Hit {
+                    pushes: [Some(crate::knockback::Push::hurt(self.pos, t.pos)), None],
+                    ..Default::default()
+                }),
+                player: t.id,
+                damage: self.damage,
+                knockback: glam::Vec3::ZERO,
+                // v1.0 final F8: `indirectMagic(cloud, dragon)`.
+                cause: crate::simulation::damage::Cause::DRAGON_BREATH.by(Some(DRAGON_OWNER)),
+            });
+        }
+        true
+    }
+}
+
+impl super::Entities {
+    /// v1.0 second gap round R12b: the players a living attacker (a mob, a
+    /// player, the dragon) hurt in the last two ticks: their
+    /// `lastHurtByMob` (`player_hurt_by`, aged once a tick before the
+    /// dragons move) is at most 2 ticks old, so the wings'
+    /// `getLastHurtByMobTimestamp() < tickCount - 2` spares them.
+    pub(super) fn recent_mob_hurt(&self) -> Vec<PlayerId> {
+        let mut out: Vec<PlayerId> =
+            self.player_hurt_by.iter().filter(|(_, (_, _, age))| *age <= 2).map(|(p, _)| *p).collect();
+        out.sort_unstable_by_key(|p| p.0);
+        out
+    }
+
+    /// v1.0 second gap round R12b: the dragons' breath on mobs, on the tick
+    /// the cloud doses (after [`BreathCloud::tick`]): every living mob in it
+    /// that it hasn't dosed in the last 20 ticks is hurt by
+    /// `indirectMagic(cloud, dragon)` (a witch takes 15% of it; the push is
+    /// away from the cloud; the dragon becomes its `lastHurtByMob`), or,
+    /// undead, healed.
+    pub(super) fn breath_on_mobs(&mut self, events: &mut Vec<EntityEvent>) {
+        let rng = &mut self.rng;
+        let mobs = &mut self.mobs;
+        let fight = self.fight.iter_mut().flat_map(|f| f.clouds.iter_mut());
+        for c in fight.chain(self.wild_dragons.clouds.iter_mut()) {
+            if !c.dosing() {
+                continue;
+            }
+            for m in mobs.iter_mut().filter(|m| m.alive()) {
+                let (min, max) = m.aabb();
+                if !c.holds(m.pos, min, max) || !c.take_victim((1u64 << 32) | u64::from(m.uid)) {
+                    continue;
+                }
+                if m.kind.creature() == crate::enchant::Creature::Undead {
+                    m.health = (m.health + c.heal()).min(m.max_health());
+                    continue;
+                }
+                let damage = if m.kind == super::MobKind::Witch { c.damage * 0.15 } else { c.damage };
+                m.hit_cause = Some(crate::simulation::damage::Cause::DRAGON_BREATH.by(Some(DRAGON_OWNER)));
+                let landed = !m.refuses_hit(damage);
+                let push = crate::knockback::Push::hurt(c.pos, m.pos);
+                let killed = m.damage_pushed(damage, &[push], rng);
+                m.hit_cause = None;
+                if landed {
+                    m.hurt_by_mob_ticks = 0;
+                }
+                if m.shulker.is_some() {
+                    m.vel = DVec3::ZERO;
+                }
+                if killed {
+                    events.push(EntityEvent::MobKilled {
+                        kind: m.kind,
+                        pos: m.pos,
+                        burning: m.burning,
+                        player_kill: m.player_hit_left > 0.0,
+                        looting: 0,
                     });
                 }
             }
         }
-        self.age < self.duration
     }
 }
 
@@ -3139,6 +3286,7 @@ mod tests {
             top: 256,
             floor: 0,
             griefing: true,
+            recent_mob_hurt: &[],
         };
         d.phase = Phase::HoldingPattern;
         let first = (1..=200)
