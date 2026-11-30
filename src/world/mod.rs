@@ -79,6 +79,7 @@ pub mod heavy_core;
 mod honey;
 mod icebergs;
 pub mod infested;
+pub mod java_feature;
 mod java_fire;
 mod java_fire_table;
 pub mod java_pieces;

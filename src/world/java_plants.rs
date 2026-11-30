@@ -233,6 +233,9 @@ struct Reader<'a, 'g> {
     /// Read only the carved terrain (filters on a patch's origin, so every
     /// chunk sees the same).
     carved_only: bool,
+    /// R7b: the trees of each Java chunk, which its patches' heightmaps
+    /// count (`java_trees::TreeTops`).
+    tops: &'a super::java_trees::TreeTops,
 }
 
 impl Reader<'_, '_> {
@@ -313,11 +316,16 @@ fn test(pred: &Value, r: &mut Reader, p: IVec3) -> bool {
 impl Generator {
     /// Generation 7's surface plant patches whose blocks can reach the
     /// chunk at `base`.
-    pub(super) fn place_plants_v7(&self, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3) {
+    pub(super) fn place_plants_v7(
+        &self,
+        blocks: &mut [Block; CHUNK_VOLUME],
+        base: IVec3,
+        tops: &super::java_trees::TreeTops,
+    ) {
         let table = patches();
         // Patches spread at most 8 across from their origin.
         let reach = 8;
-        let mut r = Reader { blocks, base, carved: Carved::new(self), carved_only: false };
+        let mut r = Reader { blocks, base, carved: Carved::new(self), carved_only: false, tops };
         let noise = Perlin::new(self.seed ^ SALT);
         let cells = |lo: i32, hi: i32| (lo - reach).div_euclid(JAVA_CELL)..=(hi + reach).div_euclid(JAVA_CELL);
         for cz in cells(base.z, base.z + CHUNK_SIZE_I - 1) {
@@ -391,9 +399,21 @@ impl Generator {
             }
             "heightmap" => {
                 // The terrain's top with the sea over it (both heightmaps the
-                // patches use count fluids).
+                // patches use count fluids). R7b: `MOTION_BLOCKING` also
+                // counts the logs and leaves of the trees this Java chunk
+                // placed before its plants (another chunk's trees are
+                // decorated after it, one of Java's orders).
                 let col = self.terrain_column(p.x, p.z);
-                let q = IVec3::new(p.x, col.height.max(SEA_LEVEL - 1) + 1, p.z);
+                let mut top = col.height.max(SEA_LEVEL - 1) + 1;
+                if m["heightmap"].as_str().is_some_and(|k| k.starts_with("MOTION_BLOCKING") || k == "WORLD_SURFACE")
+                    && let Some(t) = r
+                        .tops
+                        .get(&(p.x.div_euclid(JAVA_CELL), p.z.div_euclid(JAVA_CELL)))
+                        .and_then(|c| c.get(&(p.x, p.z)))
+                {
+                    top = top.max(*t);
+                }
+                let q = IVec3::new(p.x, top, p.z);
                 next(self, q, rng, r);
             }
             "biome" => {
