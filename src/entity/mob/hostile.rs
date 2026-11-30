@@ -180,9 +180,12 @@ fn targets(kind: MobKind) -> (&'static [T], &'static [Spec]) {
     }
 }
 
+#[cfg(test)]
+type Tables = (&'static [G], &'static [Spec], &'static [T], &'static [Spec]);
+
 /// The registered goal and target tables of `kind`, for tests.
 #[cfg(test)]
-pub(crate) fn tables(kind: MobKind) -> Option<(&'static [G], &'static [Spec], &'static [T], &'static [Spec])> {
+pub(crate) fn tables(kind: MobKind) -> Option<Tables> {
     let (g, gs) = table(kind)?;
     let (t, ts) = targets(kind);
     Some((g, gs, t, ts))

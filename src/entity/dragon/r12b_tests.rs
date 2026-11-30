@@ -59,7 +59,7 @@ fn the_wings_spare_a_player_a_mob_hurt_in_the_last_two_ticks() {
         cause: crate::simulation::damage::Cause::mob("was slain by a zombie"),
     };
     let owner = EntityEvent::OwnerHurt { player: PlayerId::HOST, attacker: 7 };
-    let mut events = vec![zombie_hit(3.0), owner.clone()];
+    let mut events = vec![zombie_hit(3.0), owner];
     d.hit_players(&here(), FAR, &[], &mut events);
     assert_eq!(hits(&events), [3.0], "{events:?}");
     // R12c: a hit the cooldown refused (no harder than the last) doesn't.
