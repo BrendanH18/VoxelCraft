@@ -59,7 +59,7 @@ pub use export::{export_music, export_sounds};
 use mixer::{Command, Mixer};
 pub use sounds::{Bank, BlockCue, Sound};
 pub use source::SoundSource;
-use voxelcraft::music::{Context, MusicReader, MusicStream};
+use voxelcraft::music::{Context, MusicStream};
 
 /// Horizontal distance between footsteps, in blocks (Minecraft's ~1.67).
 const STRIDE: f64 = 1.67;
@@ -170,7 +170,7 @@ impl Audio {
             match device::Output::open(mixer, wanted, thread_devices) {
                 Ok(mut output) => {
                     // Serve first uses until the game drops its `Audio`.
-                    serve(&thread_bank, &synth_rx, &mixer_tx, &stop_rx, &device_rx, &mut output);
+                    serve(&thread_bank, &synth_rx, &mixer_tx, &stop_rx, Some((&device_rx, &mut output)));
                 }
                 Err(e) => log::warn!("audio disabled, running silently: {e}"),
             }
@@ -659,10 +659,16 @@ pub(crate) fn serve(
     synth: &crossbeam_channel::Receiver<Synth>,
     mixer: &Sender<Command>,
     stop: &crossbeam_channel::Receiver<()>,
-    requests: &crossbeam_channel::Receiver<DeviceRequest>,
-    output: &mut device::Output,
+    mut device: Option<(&crossbeam_channel::Receiver<DeviceRequest>, &mut device::Output)>,
 ) {
-    let check = crossbeam_channel::tick(std::time::Duration::from_secs(1));
+    // Without an output (tests), the device's channels never fire.
+    let never = crossbeam_channel::never();
+    let requests = device.as_ref().map_or(&never, |(requests, _)| *requests);
+    let check = if device.is_some() {
+        crossbeam_channel::tick(std::time::Duration::from_secs(1))
+    } else {
+        crossbeam_channel::never()
+    };
     loop {
         crossbeam_channel::select! {
             recv(stop) -> _ => return,
@@ -674,12 +680,16 @@ pub(crate) fn serve(
                     let _ = mixer.try_send(play);
                 }
             }
-            recv(requests) -> msg => match msg {
-                Ok(DeviceRequest::Use(name)) => output.choose(name),
-                Ok(DeviceRequest::List) => output.list(),
-                Err(_) => return,
+            recv(requests) -> msg => match (msg, device.as_mut()) {
+                (Ok(DeviceRequest::Use(name)), Some((_, output))) => output.choose(name),
+                (Ok(DeviceRequest::List), Some((_, output))) => output.list(),
+                _ => return,
             },
-            recv(check) -> _ => output.check(),
+            recv(check) -> _ => {
+                if let Some((_, output)) = device.as_mut() {
+                    output.check();
+                }
+            }
         }
     }
 }
