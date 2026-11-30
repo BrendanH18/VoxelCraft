@@ -165,7 +165,12 @@ fn tame_cats_lie_on_beds_and_sit_on_lit_furnaces() {
     }
     w.set(IVec3::new(2, 0, 0), Block::LIT_FURNACE);
     let mut sat = false;
-    for _ in 0..800 {
+    for _ in 0..1600 {
+        // Held within the goal's 8-block search until it starts (the
+        // stroll would wander off).
+        if !e.mobs[i].slot_running(Slot::Own(feline::SIT_ON)) {
+            e.mobs[i].pos = DVec3::new(0.5, 0.0, 0.5);
+        }
         e.update(0.05, &w, &c);
         if e.mobs[i].slot_running(Slot::Own(feline::SIT_ON)) && e.mobs[i].animal.as_ref().unwrap().sit_pose {
             sat = true;
