@@ -245,11 +245,7 @@ impl Entities {
             // player on its own target table (`hostile::enderman`); R11d:
             // bees pick theirs in their own target selector
             // (`BeeBecomeAngryTargetGoal`, `mob::bee_goals`).
-            if !m.neutral_universal
-                || !m.simulation_active
-                || m.kind == MobKind::Enderman
-                || m.kind == MobKind::Bee
-            {
+            if !m.neutral_universal || !m.simulation_active || m.kind == MobKind::Enderman || m.kind == MobKind::Bee {
                 continue;
             }
             if !m.alive() || !m.angry_at_all_players() || m.anger_target().is_some() {

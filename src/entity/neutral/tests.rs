@@ -90,7 +90,12 @@ fn sense(e: &mut Entities, world: &Grid, c: &Ctx) {
         e.update(0.05, world, c);
         pin(e);
     } else if e.mobs[0].kind == MobKind::Bee {
-        // R11d: a bee's players come from its own target selector.
+        // R11d: a bee's players come from its own target selector, which
+        // reads the difficulty `Entities::update` hands each mob.
+        let difficulty = e.difficulty;
+        for m in &mut e.mobs {
+            m.difficulty = difficulty;
+        }
         e.bee_targets_only(world, c);
     } else {
         e.neutral_sense(world, c);
