@@ -309,7 +309,8 @@ impl Entities {
                         .by(Some(super::trident::Owner::Mob(self.mobs[i].uid))),
                 });
                 // R16c: `doHurtTarget`'s `IRON_GOLEM_ATTACK` (1, 1).
-                events.push(EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::IronGolemAttack), pos });
+                events
+                    .push(EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::IronGolemAttack), pos });
                 continue;
             }
             if kind.is_zombie() {

@@ -276,11 +276,8 @@ impl PlayerSession {
         // R16c: `onUseTick`'s charging sounds, by the share of the charge
         // the ticks used so far make.
         if held == Some(Item::CROSSBOW) && charge > 0 {
-            let quick = self
-                .inventory
-                .get(slot)
-                .map_or(0, |s| s.active_enchants().level(Enchantment::QuickCharge))
-                .min(3);
+            let quick =
+                self.inventory.get(slot).map_or(0, |s| s.active_enchants().level(Enchantment::QuickCharge)).min(3);
             let share = |t: u32| t as f32 / charge as f32;
             let crossed = |at: f32| share(ticks) >= at && (ticks == 0 || share(ticks - 1) < at);
             let middle = quick == 0 && crossed(0.5);

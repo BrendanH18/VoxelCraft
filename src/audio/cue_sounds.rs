@@ -552,7 +552,12 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
             mix_at(&mut o, &c, 0.7, 0.03);
             (o, 0.5)
         }
-        HorseSaddle | CamelSaddle | CamelHuskSaddle | PigSaddle | NautilusSaddleEquip | NautilusSaddleUnderwaterEquip => {
+        HorseSaddle
+        | CamelSaddle
+        | CamelHuskSaddle
+        | PigSaddle
+        | NautilusSaddleEquip
+        | NautilusSaddleUnderwaterEquip => {
             // Leather settling and a buckle.
             let mut o = scrape(rng, 0.3, 900.0, 1500.0, (1.0, 3.0));
             let thump = knock(rng, 0.15, 170.0, 900.0, 0.3);
@@ -752,7 +757,11 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
             mix_at(&mut o, &k, 0.6, 0.04);
             (o, 0.55)
         }
-        CrossbowLoadingStart | CrossbowLoadingMiddle | CrossbowQuickCharge1 | CrossbowQuickCharge2 | CrossbowQuickCharge3 => {
+        CrossbowLoadingStart
+        | CrossbowLoadingMiddle
+        | CrossbowQuickCharge1
+        | CrossbowQuickCharge2
+        | CrossbowQuickCharge3 => {
             // The string drawn back over the stock: a ratchet, quicker and
             // brighter the faster the enchantment charges it.
             let (secs, band) = match cue {

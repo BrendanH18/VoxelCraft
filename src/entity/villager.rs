@@ -1027,7 +1027,8 @@ impl Entities {
         if traded.is_ok() {
             self.notify_trade(id);
         }
-        let m = self.mobs.iter_mut().find(|m| m.villager.as_ref().is_some_and(|v| v.id == id)).ok_or("villager gone")?;
+        let m =
+            self.mobs.iter_mut().find(|m| m.villager.as_ref().is_some_and(|v| v.id == id)).ok_or("villager gone")?;
         let xp = traded?;
         // `rewardTradeXp`: a promotion comes with Regeneration for 200 ticks.
         if m.kind == MobKind::Villager && m.villager.as_ref().unwrap().level > level {

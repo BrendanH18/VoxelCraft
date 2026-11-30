@@ -1993,7 +1993,8 @@ impl Dragon {
                 self.ambient = -80;
                 // R16c: `ENDER_DRAGON_AMBIENT` at `getSoundVolume`'s 5.
                 let pitch = self.voice_pitch();
-                let sound = MobSound::EventWith(crate::event_cues::Cue::EnderDragonAmbient, 5000, (pitch * 1000.0) as u16);
+                let sound =
+                    MobSound::EventWith(crate::event_cues::Cue::EnderDragonAmbient, 5000, (pitch * 1000.0) as u16);
                 events.push(EntityEvent::Sound { sound, pos: self.pos });
             }
         }

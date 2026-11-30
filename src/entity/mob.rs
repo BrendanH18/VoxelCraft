@@ -1909,7 +1909,10 @@ impl Mob {
                 self.player_hit();
                 // R16c: `playSecondaryHurtSound`: thorns damage plays
                 // `THORNS_HIT` (1, 1) at the mob, in `HOSTILE`.
-                events.push(EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::ThornsHit), pos: self.pos });
+                events.push(EntityEvent::Sound {
+                    sound: MobSound::Event(crate::event_cues::Cue::ThornsHit),
+                    pos: self.pos,
+                });
                 if self.damage_bypassing_wolf_armor(back, Some(-knockback * 0.5 + DVec3::Y * 3.0), rng) {
                     events.push(EntityEvent::MobKilled {
                         kind: self.kind,
@@ -4125,7 +4128,10 @@ impl Mob {
                 // ambient call and the blaze's shot stood in).
                 let block = self.pos.floor() + DVec3::splat(0.5);
                 if c.charge == 10 {
-                    events.push(EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::GhastWarn), pos: block });
+                    events.push(EntityEvent::Sound {
+                        sound: MobSound::Event(crate::event_cues::Cue::GhastWarn),
+                        pos: block,
+                    });
                 }
                 if c.charge == 20 {
                     let view = yaw_dir(self.yaw);
@@ -4137,7 +4143,10 @@ impl Mob {
                         large: true,
                         shooter: self.uid,
                     });
-                    events.push(EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::GhastShoot), pos: block });
+                    events.push(EntityEvent::Sound {
+                        sound: MobSound::Event(crate::event_cues::Cue::GhastShoot),
+                        pos: block,
+                    });
                     c.charge = -40;
                 }
             } else if c.charge > 0 {

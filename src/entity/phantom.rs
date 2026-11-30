@@ -153,7 +153,10 @@ impl Mob {
             // pitch) as the wing beat's cosine, offset by `getId() * 3`,
             // falls through 0.
             s.ticks = s.ticks.wrapping_add(1);
-            let beat = |t: u32| ((self.uid.wrapping_mul(3).wrapping_add(t)) as f32 * 7.448451_f32.to_radians() + std::f32::consts::PI).cos();
+            let beat = |t: u32| {
+                ((self.uid.wrapping_mul(3).wrapping_add(t)) as f32 * 7.448451_f32.to_radians() + std::f32::consts::PI)
+                    .cos()
+            };
             if beat(s.ticks) > 0.0 && beat(s.ticks + 1) <= 0.0 {
                 let sound = super::MobSound::Event(crate::event_cues::Cue::PhantomFlap);
                 events.push(EntityEvent::Sound { sound, pos: self.pos });

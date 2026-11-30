@@ -18,7 +18,10 @@ impl Entities {
             // R16c: `convertVillagerToZombieVillager`'s level event 1026,
             // `ZOMBIE_INFECT`, at the zombie.
             let at = self.mobs[attacker].pos.floor() + glam::DVec3::splat(0.5);
-            events.push(EntityEvent::Sound { sound: super::MobSound::Event(crate::event_cues::Cue::ZombieInfect), pos: at });
+            events.push(EntityEvent::Sound {
+                sound: super::MobSound::Event(crate::event_cues::Cue::ZombieInfect),
+                pos: at,
+            });
             let mob = &mut self.mobs[victim];
             mob.kind = MobKind::ZombieVillager;
             mob.health = MobKind::ZombieVillager.max_health();
@@ -125,7 +128,10 @@ impl Mob {
         if self.convert_left == 0.0 {
             // R16c: level event 1027, `ZOMBIE_VILLAGER_CONVERTED`.
             let at = self.pos.floor() + glam::DVec3::splat(0.5);
-            events.push(EntityEvent::Sound { sound: super::MobSound::Event(crate::event_cues::Cue::ZombieVillagerConverted), pos: at });
+            events.push(EntityEvent::Sound {
+                sound: super::MobSound::Event(crate::event_cues::Cue::ZombieVillagerConverted),
+                pos: at,
+            });
             for stack in self.finish_cure() {
                 events.push(EntityEvent::DropEquipment { stack, pos: self.pos });
             }
