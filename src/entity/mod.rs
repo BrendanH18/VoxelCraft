@@ -4277,12 +4277,13 @@ mod tests {
     }
 
     /// A witch with a far target drinks Swiftness (Java: 50% a tick beyond 11
-    /// blocks); a burning one drinks Fire Resistance.
+    /// blocks); a burning one drinks Fire Resistance. R12e: the target
+    /// within her 16-block follow range, which her target goal searches.
     #[test]
     fn witches_drink_swiftness_and_fire_resistance() {
         use crate::simulation::effects::Effect;
         let world = Grid::flat(10);
-        let mut c = ctx(DVec3::new(20.5, 10.0, 0.5));
+        let mut c = ctx(DVec3::new(14.5, 10.0, 0.5));
         c.daylight = 0.0;
         c.players[0].targetable = true;
         let mut e = Entities::new(5);

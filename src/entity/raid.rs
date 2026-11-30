@@ -1193,7 +1193,6 @@ impl Entities {
         raids.append(&mut self.raids.raids);
         self.raids.raids = raids;
         self.raider_upkeep(world);
-        self.witch_heal_tick(world, events);
         self.patrol_tick(world, ctx);
         self.bell_tick(events);
         self.gift_tick(world, ctx);
@@ -2323,93 +2322,6 @@ impl Entities {
         let v = self.mobs[i].villager.as_mut().unwrap();
         v.celebrate = v.celebrate.saturating_sub(1).max(1);
     }
-
-    /// v1.0 Track 6: a raid witch's `NearestHealableRaiderTargetGoal`
-    /// (target priority 2) and its `RangedAttackGoal` throw. On a target
-    /// selector update (every other tick), with the cooldown over and a
-    /// coin flip, a witch in an active raid picks the nearest raider other
-    /// than a witch within its 16-block follow range that it can see, and
-    /// waits 200 ticks (`reducedTickDelay`, 100 updates) before picking
-    /// again; it can't target players meanwhile (`setCanAttack(false)`).
-    /// Within 10 blocks of a raider it sees, it throws Healing at one with
-    /// 4 health or less and Regeneration otherwise, then drops the target.
-    fn witch_heal_tick<W: MobWorld + ?Sized>(&mut self, world: &W, events: &mut Vec<EntityEvent>) {
-        for i in 0..self.mobs.len() {
-            let m = &self.mobs[i];
-            if m.kind != MobKind::Witch || !m.alive() {
-                continue;
-            }
-            let Some(s) = &m.illager else { continue };
-            let (uid, active, target) = (m.uid, s.raider.raid_active, s.raider.heal_target);
-            let cooldown = s.raider.heal_cooldown - 1;
-            let eye = m.pos + DVec3::Y * WITCH_EYE;
-            let reach = WITCH_FOLLOW_RANGE * WITCH_FOLLOW_RANGE;
-            let raider = |b: &super::Mob| {
-                b.alive() && b.uid != uid && b.kind != MobKind::Witch && super::illager::is_raider(b.kind)
-            };
-            let mut target = target.and_then(|(t, ..)| {
-                self.mobs.iter().find(|b| b.uid == t && raider(b) && b.pos.distance_squared(m.pos) <= reach)
-            });
-            let mut cooldown_next = cooldown;
-            if target.is_none()
-                && active
-                && cooldown <= 0
-                && (self.raids.tick + i64::from(uid)) % 2 == 0
-                && self.rng.next_int(2) == 0
-            {
-                target = self
-                    .mobs
-                    .iter()
-                    .filter(|b| {
-                        raider(b)
-                            && b.pos.distance_squared(m.pos) <= reach
-                            && super::mob::line_of_sight(world, eye, b.look_eye())
-                    })
-                    .min_by(|a, b| a.pos.distance_squared(m.pos).total_cmp(&b.pos.distance_squared(m.pos)));
-                if target.is_some() {
-                    cooldown_next = WITCH_HEAL_COOLDOWN;
-                }
-            }
-            let target = target.map(|b| (b.uid, b.pos, b.vel, b.health, b.eye_height()));
-            let mut keep = target.map(|(t, p, _, _, h)| (t, p, h));
-            if let Some((_, at, vel, health, height)) = target
-                && m.attack_cooldown <= 0.0
-                && !m.drinking_potion()
-            {
-                let flat = (at - m.pos).with_y(0.0);
-                let sees = super::mob::line_of_sight(world, eye, at + DVec3::Y * height);
-                if flat.length() <= WITCH_HEAL_RANGE && sees {
-                    // `performRangedAttack`: the target's next position, its
-                    // eye less 1.1, lobbed by a fifth of the distance.
-                    let lead = at + vel / 20.0;
-                    let (xd, zd) = (lead.x - m.pos.x, lead.z - m.pos.z);
-                    let dist = (xd * xd + zd * zd).sqrt();
-                    let yd = at.y + height - 1.1 - m.pos.y;
-                    let aim = DVec3::new(xd, yd + dist * 0.2, zd).normalize_or(DVec3::X);
-                    let speed = if dist <= 2.0 { WITCH_SPEED_CLOSE } else { super::potion::WITCH_SPEED };
-                    let id = if health <= 4.0 { "healing" } else { "regeneration" };
-                    if let Some(potion) = crate::potion::Potion::from_id(id) {
-                        // Out of its own box, as the witch's attack throws (an
-                        // ownerless potion would break on the witch).
-                        events.push(EntityEvent::ThrowPotion {
-                            from: eye + aim * 0.4,
-                            vel: aim * speed,
-                            potion,
-                            thrower: m.uid,
-                        });
-                    }
-                    keep = None;
-                    let m = &mut self.mobs[i];
-                    m.attack_cooldown = 3.0;
-                    m.attack_anim = 0.35;
-                }
-            }
-            if let Some(s) = &mut self.mobs[i].illager {
-                s.raider.heal_cooldown = cooldown_next.max(-1);
-                s.raider.heal_target = keep;
-            }
-        }
-    }
 }
 
 /// `RingBell.BELL_RING_CHANCE`: a ring needs `nextFloat()` above it.
@@ -2418,17 +2330,6 @@ pub const BELL_RING_PASS: f32 = 0.95;
 pub const CELEBRATION_TICKS: u16 = 600;
 /// A villager's eye height, where its fireworks start.
 const VILLAGER_EYE: f64 = 1.62;
-/// A witch's eye height.
-const WITCH_EYE: f64 = 1.62;
-/// The witch's `FOLLOW_RANGE` (16), the heal goal's search range.
-pub const WITCH_FOLLOW_RANGE: f64 = 16.0;
-/// `NearestHealableRaiderTargetGoal.start`: `reducedTickDelay(200)`
-/// selector updates, counted down a tick at a time by `Witch.aiStep`.
-pub const WITCH_HEAL_COOLDOWN: i32 = 100;
-/// `RangedAttackGoal(witch, 1.0, 60, 10)`'s attack radius.
-pub const WITCH_HEAL_RANGE: f64 = 10.0;
-/// `performRangedAttack`'s power within 2 blocks (0.45 a tick).
-const WITCH_SPEED_CLOSE: f64 = 9.0;
 
 /// Java's `noActionTime` for a raider (R13b): `idle` counts the seconds
 /// since it was last reset (hurt, a player within 32 blocks, a player or

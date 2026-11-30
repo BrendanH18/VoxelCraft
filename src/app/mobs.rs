@@ -1340,7 +1340,14 @@ impl Game {
                     self.world.trample_farmland(cell, fall, width, height, griefing, none);
                 }
                 EntityEvent::AnimalBlock { cell, from, to, by } => {
-                    self.world.animal_block_by(cell, from, to, by);
+                    let applied = self.world.animal_block_by(cell, from, to, by);
+                    // R12e: an enderman's take or put the world refused (the
+                    // cell changed first in this tick) is undone, as Java's
+                    // synchronous `removeBlock` and `setBlockAndUpdate` never
+                    // leave it carrying a block that stayed, or lose one.
+                    if !applied && let Some(uid) = by {
+                        self.mobs.entities.enderman_block_refused(uid, from, to);
+                    }
                 }
                 EntityEvent::VillagerDoor { cell } => {
                     if self.world.get_block(cell).is_some_and(|b| {
