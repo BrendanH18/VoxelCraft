@@ -29,10 +29,13 @@ pub enum Cue {
     BookPut,
     BookPageTurn,
     LightningImpact,
+    /// v1.0 second gap round R15c: level event 1502, a redstone torch
+    /// burning out (`RedstoneTorchBlock.tick`).
+    RedstoneTorchBurnout,
 }
 
 impl Cue {
-    pub const ALL: [Cue; 18] = [
+    pub const ALL: [Cue; 19] = [
         Cue::BubbleUpwardsAmbient,
         Cue::BubbleUpwardsInside,
         Cue::WhirlpoolAmbient,
@@ -51,6 +54,7 @@ impl Cue {
         Cue::BookPut,
         Cue::BookPageTurn,
         Cue::LightningImpact,
+        Cue::RedstoneTorchBurnout,
     ];
 
     /// The Java sound event.
@@ -74,6 +78,7 @@ impl Cue {
             Cue::BookPut => "item.book.put",
             Cue::BookPageTurn => "item.book.page_turn",
             Cue::LightningImpact => "entity.lightning_bolt.impact",
+            Cue::RedstoneTorchBurnout => "block.redstone_torch.burnout",
         }
     }
 
@@ -104,6 +109,10 @@ pub fn volume_pitch(cue: Cue) -> (f32, (f32, f32)) {
         | Cue::EnchantmentTableUse
         | Cue::BookPageTurn => (1.0, (0.9, 1.0)),
         Cue::LightningImpact => (2.0, (0.5, 0.7)),
+        // Level event 1502: volume 0.5, pitch `2.6 + (nextFloat -
+        // nextFloat) * 0.8`, which `SoundEngine.calculatePitch` clamps to
+        // 2 except below its 3% tail.
+        Cue::RedstoneTorchBurnout => (0.5, (2.0, 2.0)),
         // `0.2 + 0.2 * nextFloat` volume (its mean here), `0.9 + 0.15 *
         // nextFloat` pitch.
         Cue::BubbleUpwardsAmbient | Cue::WhirlpoolAmbient => (0.3, (0.9, 1.05)),

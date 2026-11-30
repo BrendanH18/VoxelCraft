@@ -378,3 +378,36 @@ fn a_zombified_piglin_steers_its_strider() {
     e.update(0.05, &world, &c);
     assert!(!e.mobs[0].mob_steered);
 }
+
+/// R13b: the vindicator's `RaiderOpenDoorGoal` (`OpenDoorGoal(raider,
+/// false)`): in an active raid, pressed against the door its path crosses,
+/// it opens the door's lower half at `start`, and with `closeDoor` false the
+/// next full update shuts it (`stop`) before it may open it again; outside
+/// a raid it never starts. A raided vindicator's paths open doors.
+#[test]
+fn raid_vindicators_open_doors_and_shut_them_on_the_next_update() {
+    let (zombie, world) = zombie_at_door(Difficulty::Normal);
+    let mut m = Mob::new(MobKind::Vindicator, zombie.pos, 0.0);
+    m.blocked = true;
+    m.nav.path = zombie.nav.path.clone();
+    let mut events = Vec::new();
+    m.raider_open_door(&world, true, &mut events);
+    assert!(events.is_empty(), "no raid, no door");
+    {
+        let r = &mut m.illager.as_mut().unwrap().raider;
+        r.raid_active = true;
+        r.raided = true;
+    }
+    assert!(m.caps(false).can_open_doors, "`setCanOpenDoors(isRaided)`");
+    m.raider_open_door(&world, true, &mut events);
+    assert!(matches!(events[..], [EntityEvent::VillagerDoor { cell }] if cell == IVec3::new(2, 0, 0)));
+    events.clear();
+    m.raider_open_door(&world, false, &mut events);
+    assert!(events.is_empty(), "between full updates it holds");
+    m.raider_open_door(&world, true, &mut events);
+    assert!(
+        matches!(events[..], [EntityEvent::VillagerDoorClose { cell: a }, EntityEvent::VillagerDoor { cell: b }]
+            if a == IVec3::new(2, 0, 0) && b == a),
+        "`stop` shuts it, then it starts again while still pressed against it: {events:?}"
+    );
+}

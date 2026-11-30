@@ -43,6 +43,8 @@ fn village(blocks: &[(IVec3, Block)]) -> Village {
 
 fn villager(e: &mut Entities, at: DVec3) -> usize {
     e.spawn(MobKind::Villager, at);
+    // R13b: the sensor's list holds uids, as the entity pass gives them.
+    e.ensure_mob_ids();
     e.mobs.len() - 1
 }
 
@@ -193,6 +195,8 @@ fn an_unemployed_villager_yields_its_potential_job_site_to_a_nearby_librarian() 
     }
     // The librarian has no job site; the unemployed one claims it first.
     e.mobs[a].villager.as_mut().unwrap().potential_job = Some(lectern);
+    // R13b: `NearestLivingEntitySensor` scans on this tick.
+    e.mobs[a].villager.as_mut().unwrap().sense_in = Some(1);
     run(&mut e, &w, 1);
     assert_eq!(v(&e, a).potential_job, None);
     assert_eq!(v(&e, b).potential_job, Some(lectern));
@@ -210,6 +214,8 @@ fn the_most_experienced_villager_keeps_a_shared_job_site() {
         s.set_profession(Profession::Librarian);
         s.job = Some(lectern);
         s.xp = xp;
+        // R13b: `NearestLivingEntitySensor` scans on this tick.
+        s.sense_in = Some(1);
     }
     run(&mut e, &w, 1);
     assert_eq!((v(&e, a).job, v(&e, b).job), (None, Some(lectern)));

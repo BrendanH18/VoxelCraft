@@ -179,6 +179,11 @@ impl Entities {
     /// enderman with no player to be angry at walks at the nearest endermite
     /// within its 64-block follow range that it can see.
     fn endermen_hunt<W: MobWorld + ?Sized>(&mut self, world: &W) {
+        // v1.0 second gap round R12d: the enderman's target table holds this
+        // goal now (`mob::hostile`).
+        if super::mob::hostile::registered(MobKind::Enderman) {
+            return;
+        }
         let mites: Vec<DVec3> = self
             .mobs
             .iter()

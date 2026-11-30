@@ -205,9 +205,12 @@ impl ThrownPotion {
                 return false;
             }
             let hit_player = ctx.players.iter().any(|t| t.alive && t.contains(next) && self.owner != Some(t.id));
+            // R12d: never the witch that threw it (Java's `canHitEntity`
+            // skips the owner until the potion has left its box; a witch's
+            // potion starts inside it, at her eyes).
             let hit_mob = mobs.iter().position(|m| {
                 let (min, max) = m.aabb();
-                m.alive() && next.cmpge(min).all() && next.cmple(max).all()
+                m.alive() && self.thrower != Some(m.uid) && next.cmpge(min).all() && next.cmple(max).all()
             });
             if hit_player || hit_mob.is_some() {
                 if self.lingering {
@@ -319,8 +322,9 @@ fn splash_water(
             continue;
         }
         if mob.kind.hurt_by_water() || mob.kind == MobKind::SnowGolem {
-            if owner.is_some() {
-                mob.player_hit();
+            // R13b: `indirectMagic(potion, owner)`'s source entity.
+            if let Some(owner) = owner {
+                mob.player_hit_by(owner);
             }
             // `EnderMan.hurtServer`: a potion's hit goes through
             // `hurtWithCleanWater`, then it tries to teleport away.
@@ -506,8 +510,9 @@ pub(super) fn splash_by(
                     continue;
                 }
                 let amount = if mob.kind == MobKind::Witch { amount * 0.15 } else { amount };
-                if owner.is_some() {
-                    mob.player_hit();
+                // R13b: `indirectMagic(potion, owner)`'s source entity.
+                if let Some(owner) = owner {
+                    mob.player_hit_by(owner);
                 }
                 let (kind, burning, at) = (mob.kind, mob.burning, mob.pos);
                 let killed = mob.damage_bypassing_wolf_armor(amount, None, rng);

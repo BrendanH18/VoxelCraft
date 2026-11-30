@@ -201,11 +201,10 @@ impl Game {
     pub(super) fn tick_lightmap_clock(&mut self) {
         let darken = !self.mobs.entities.wither_bars(self.session.player.pos).is_empty();
         self.lightmap_clock.tick(voxelcraft::enchant::roll, darken);
-        // `ClientLevel.tick`: the End's flashes run on its clock (here the
-        // day clock: `day_count` days and the time of day, in ticks).
+        // `ClientLevel.tick`: the End's flashes run on its clock
+        // (`WorldClocks.THE_END`, R15c).
         if self.dimension == crate::world::terrain::Dimension::End {
-            let clock = self.day_count.saturating_mul(24_000) + (self.day_time * 24_000.0).round() as i64;
-            self.end_flash.tick(clock);
+            self.end_flash.tick(self.end_clock);
             // R16c: `ClientLevel.tick`: a flash starting (not under the
             // credits) plays `WEATHER_END_FLASH` 30 ticks later, from its
             // way ten blocks off the camera, without falling off.
@@ -557,6 +556,7 @@ impl Game {
             );
             crate::entity::model::build_beacon_beams(&self.world, camera, scene.time, draw, verts);
             crate::entity::model::build_conduits(&self.world, camera, forward, draw, verts);
+            crate::entity::model::build_lectern_books(&self.world, camera, draw, verts);
             crate::entity::model::build_spawner_displays(&self.world, camera, scene.alpha, draw, verts);
             if !bot.camera.first_person() {
                 crate::entity::model::build_player(
@@ -694,6 +694,12 @@ impl Game {
         let a = &bot.agent;
         let mut ui = Ui::with_scale(w as f32, h as f32, self.view_scale((w, h)));
         let (sw, sh) = ui.size();
+        // R15c (AUT-04c): `Hud.extractSpyglassOverlay` in this player's own
+        // view, as the host's (first person, scoping).
+        let first_person = self.followed().any(|(n, b)| n == name && b.camera.first_person());
+        if self.show_hud && first_person && a.session.scoping() {
+            super::hud::spyglass_overlay(&mut ui, sw, sh, a.session.scoping_ticks());
+        }
         super::hud::frozen_overlay(&mut ui, sw, sh, a.vitals.ticks_frozen);
         let underwater = a.player.head_in_water(&self.world);
         if underwater {

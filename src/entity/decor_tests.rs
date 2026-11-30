@@ -568,3 +568,24 @@ fn falling_anvils_lose_a_quarter_on_mob_heads() {
     assert!((before.0 - e.mobs[0].health - 8.0).abs() < 1e-4, "{}", e.mobs[0].health);
     assert!((before.1 - e.mobs[1].health - 6.0).abs() < 1e-4, "{}", e.mobs[1].health);
 }
+
+/// R15c (ENV-03): snow growing into a decoration's cell teleports it
+/// (`Block.pushEntitiesUp`, `BlockAttachedEntity.setPos`): an item frame's
+/// centre stays in its cell, so it stays put; a two-tall painting's centre
+/// sits on its top edge, so it moves a block up.
+#[test]
+fn snow_pushes_hanging_decorations_as_java_teleports_them() {
+    let cell = IVec3::new(4, 100, 4);
+    let tall = PAINTINGS.iter().position(|&(_, w, h, _)| w == 1 && h == 2).expect("a 1 × 2 painting") as u8;
+    let mut e = Entities::new(1);
+    e.decor.push(Decor::new(Kind::Painting(tall), cell, IVec3::Z));
+    e.decor.push(Decor::new(Kind::Frame { glow: false }, cell + IVec3::X * 3, IVec3::Y));
+    let frame_cell = cell + IVec3::X * 3;
+    // A layer of snow becoming two (collision 0 → 2 pixels) in each cell.
+    e.apply_block_pushes(&[(cell, 0.0, 0.125), (frame_cell, 0.0, 0.125)]);
+    assert_eq!(e.decor[0].cell, cell + IVec3::Y, "the painting moves up a block");
+    assert_eq!(e.decor[1].cell, frame_cell, "a frame's centre stays in its cell");
+    // Snow that doesn't reach the painting's box leaves it.
+    e.apply_block_pushes(&[(cell + IVec3::Z, 0.0, 0.125)]);
+    assert_eq!(e.decor[0].cell, cell + IVec3::Y);
+}

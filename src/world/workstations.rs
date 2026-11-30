@@ -234,6 +234,15 @@ impl World {
         self.workstations.lecterns.get(&p)
     }
 
+    /// R15d (AUT-04c): every loaded lectern holding a book, with its
+    /// facing, for `LecternRenderer`'s book.
+    pub fn lectern_books(&self) -> impl Iterator<Item = (IVec3, Facing)> + '_ {
+        self.workstations.lecterns.keys().filter_map(|&p| {
+            let (facing, true, _) = self.get_block(p).and_then(|b| lectern(b.0))? else { return None };
+            Some((p, facing))
+        })
+    }
+
     /// `LecternBlock.tryPlaceBook`: an empty lectern takes one book (any
     /// `#lectern_books` item). Returns whether it did.
     pub fn place_lectern_book(&mut self, p: IVec3, book: Stack) -> bool {
@@ -243,9 +252,10 @@ impl World {
         }
         self.workstations.lecterns.insert(p, Lectern { book: Stack { count: 1, ..book }, page: 0 });
         self.workstations.version += 1;
-        // `resetBookState`: has_book, unpowered.
-        self.set_block(p, lectern_state(facing, true, false));
-        self.redstone_changed(p);
+        // `LecternBlockEntity.setBook`'s `setChanged`, then `resetBookState`:
+        // has_book, unpowered, `setBlockAndUpdate` and `updateBelow`.
+        self.container_changed(p);
+        self.lectern_set_and_update_below(p, lectern_state(facing, true, false));
         true
     }
 
@@ -254,8 +264,8 @@ impl World {
         let l = self.workstations.lecterns.remove(&p)?;
         self.workstations.version += 1;
         if let Some((facing, _, _)) = self.get_block(p).and_then(|b| lectern(b.0)) {
-            self.set_block(p, lectern_state(facing, false, false));
-            self.redstone_changed(p);
+            // `onBookItemRemove`: `resetBookState(false)`.
+            self.lectern_set_and_update_below(p, lectern_state(facing, false, false));
         }
         Some(l.book)
     }
@@ -271,10 +281,11 @@ impl World {
         }
         l.page = page;
         self.workstations.version += 1;
-        // `signalPageChange`.
+        // `setChanged`, then `signalPageChange`: `changePowered(true)` and
+        // the tick that ends the pulse.
+        self.container_changed(p);
         if let Some((facing, book, _)) = self.get_block(p).and_then(|b| lectern(b.0)) {
-            self.set_block(p, lectern_state(facing, book, true));
-            self.redstone_changed(p);
+            self.lectern_set_and_update_below(p, lectern_state(facing, book, true));
             self.schedule_redstone(p, PAGE_PULSE_TICKS, 0);
         }
         if self.page_turns.len() < 64 {
@@ -286,9 +297,15 @@ impl World {
     /// The scheduled end of a page-turn pulse (`LecternBlock.tick`).
     pub(super) fn end_lectern_pulse(&mut self, p: IVec3) -> bool {
         let Some((facing, book, true)) = self.get_block(p).and_then(|b| lectern(b.0)) else { return false };
-        self.set_block(p, lectern_state(facing, book, false));
-        self.redstone_changed(p);
+        // `changePowered(false)`.
+        self.lectern_set_and_update_below(p, lectern_state(facing, book, false));
         true
+    }
+
+    /// `level.setBlockAndUpdate` then `LecternBlock.updateBelow`.
+    fn lectern_set_and_update_below(&mut self, p: IVec3, state: Block) {
+        self.set_block_flags(p, state, super::redstone_order::flags::UPDATE_ALL);
+        self.update_neighbors_at(p - IVec3::Y);
     }
 
     /// `getAnalogOutputSignal`.

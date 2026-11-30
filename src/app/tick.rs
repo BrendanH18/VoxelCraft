@@ -1,12 +1,37 @@
 //! Fixed gameplay tick coordination, separate from frame rendering.
 use super::*;
 impl Game {
+    /// R15c (AUT-02): the moving-piston block entities, after the entities
+    /// moved, then the pushes they made. R15d (AUT-01b): the vibration
+    /// listeners' block-entity tick first, with every game event the
+    /// entities posted this tick delivered.
+    pub(super) fn tick_moving_pistons_and_push(&mut self) {
+        self.mobs.entities.flush_sculk_events(&mut self.world);
+        self.world.tick_sculk();
+        self.world.tick_daylight_detectors();
+        self.world.tick_moving_pistons();
+        if !self.world.piston_pushes().is_empty() {
+            crate::world::piston::push_player(&self.world, &mut self.session.player);
+            for bot in self.agents.players.values_mut().filter(|b| b.active) {
+                crate::world::piston::push_player(&self.world, &mut bot.agent.session.player);
+            }
+            self.mobs.entities.apply_piston_pushes(&self.world);
+        }
+    }
+
     /// One fixed gameplay step. Rendering and worker polling never
     /// change the amount of simulation time advanced here.
     pub(super) fn tick(&mut self) {
         // v1.0 final F11: every level ticks each game tick, in Java's order
         // (the Overworld, the Nether, the End): first those before the
         // host's, then the host's, then those after it ([`super::levels`]).
+        // R15c (ENV-05): `ServerClockManager.tick`: every clock advances once a
+        // server tick while `advance_time` holds; the End's has its own count.
+        if self.gamerules.bool("advance_time") {
+            self.end_clock = self.end_clock.saturating_add(1);
+        }
+        // R13b: villagers' POI tickets in the dimensions they left.
+        self.share_foreign_claims();
         self.tick_levels(true);
         // v1.0 second gap round R8b: the curse's particle ages and goes.
         self.elder_curse = self.elder_curse.map(|a| a + 1).filter(|&a| a < crate::entity::model::CURSE_TICKS);
@@ -376,7 +401,7 @@ impl Game {
         let vehicles: Vec<u32> =
             host_vehicle.into_iter().chain(self.pads.open_vehicles()).chain(self.open_vehicles()).collect();
         self.mobs.entities.set_vehicle_viewers(vehicles);
-        crate::simulation::tick_world_rules(
+        crate::simulation::tick_world_rules_before_entities(
             &mut self.world,
             self.session.player.pos,
             self.gamerules.int("fire_spread_radius_around_player") != 0,
@@ -419,15 +444,6 @@ impl Game {
             }
         }
         self.mobs.entities.apply_block_pushes(&block_pushes);
-        // v0.17 Track B: blocks pistons moved this tick push and launch
-        // players and entities (`PistonMovingBlockEntity.moveCollidedEntities`).
-        if !self.world.piston_pushes().is_empty() {
-            crate::world::piston::push_player(&self.world, &mut self.session.player);
-            for bot in self.agents.players.values_mut().filter(|b| b.active) {
-                crate::world::piston::push_player(&self.world, &mut bot.agent.session.player);
-            }
-            self.mobs.entities.apply_piston_pushes(&self.world);
-        }
         self.play_notes();
         self.mobs.entities.stalactite_hits(self.world.stalactite_hits());
         // Players in a stalactite's cell as it lands are hit too, wherever
@@ -503,6 +519,11 @@ impl Game {
         self.take_pearl_tickets();
         self.apply_raid_outcomes();
         self.update_items();
+        // v0.17 Track B, R15c (AUT-02): `tickBlockEntities` after the
+        // entities moved: each moving block advances and pushes and launches
+        // the players and entities it meets
+        // (`PistonMovingBlockEntity.moveCollidedEntities`).
+        self.tick_moving_pistons_and_push();
         self.tick_particles();
         (self.day_time, self.day_count) =
             crate::simulation::advance_day(self.day_time, self.day_count, dt, &self.gamerules);

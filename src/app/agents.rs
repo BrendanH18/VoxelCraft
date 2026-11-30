@@ -109,6 +109,7 @@ impl Agents {
             effects: b.agent.session.vitals.effects.mask(),
             armor_pieces: b.agent.session.inventory.armor.iter().flatten().count() as u8,
             head: b.agent.session.inventory.armor[0].and_then(|s| crate::world::skulls::kind_of_item(s.item)),
+            gaze_disguise: Target::gaze_disguise_of(b.agent.session.inventory.armor[0]),
             sneaking: b.agent.session.player.sneaking,
             darkness_ticks: b
                 .agent
@@ -449,6 +450,13 @@ impl Game {
                             return Err("player is dead; respawn first".into());
                         }
                         Command::Sleep => {}
+                        // R15c (ENV-05): the End's own clock there.
+                        Command::Time(t) if self.dimension == crate::world::terrain::Dimension::End => {
+                            self.end_clock = (t * 24_000.0).round().max(0.0) as i64;
+                        }
+                        Command::TimeAdd(ticks) if self.dimension == crate::world::terrain::Dimension::End => {
+                            self.end_clock = self.end_clock.saturating_add(ticks).max(0);
+                        }
                         Command::Time(t) => self.day_time = t.rem_euclid(1.0),
                         Command::TimeAdd(ticks) => self.add_time_ticks(ticks),
                         Command::Weather(kind, duration) => self.apply_weather(kind, duration),

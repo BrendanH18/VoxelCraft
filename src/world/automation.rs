@@ -446,7 +446,7 @@ impl World {
                         // `setChanged` updates comparators at once
                         // (`updateNeighbourForOutputSignal`), not at the
                         // start of the next tick.
-                        self.drain_redstone_changes();
+                        self.flush_redstone_changes();
                     }
                 }
                 Some(_) => {
@@ -1096,6 +1096,9 @@ impl World {
         } else {
             self.hopper_phase(Some(entities));
         }
+        // R15c: the entity pass's container and cart changes tell
+        // comparators before the tick ends.
+        self.flush_redstone_changes();
     }
 
     /// `ejectItems` into minecart `i`: the first hopper slot whose one item

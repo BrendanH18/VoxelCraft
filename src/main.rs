@@ -135,6 +135,9 @@ pub struct Args {
     pub spawn_held: Vec<(usize, item::Item)>,
     /// `--spawn kind,x,y,z,baby`: spawned mobs that are babies (by index).
     pub spawn_baby: Vec<usize>,
+    /// R13b, `--spawn kind,x,y,z,captain`: spawned raiders made patrol
+    /// captains with the ominous banner on their heads (by index).
+    pub spawn_captain: Vec<usize>,
     /// v1.0 gap Track 7e, `--spawn villager,x,y,z,type[:profession[:level]]`:
     /// a spawned villager's or zombie villager's type, job and level (by
     /// index), for the capture scenes' outfits; R11b: a farm animal's
@@ -305,7 +308,8 @@ voxelcraft [options]
                     (leather, chainmail, iron, gold, diamond, netherite) and
                     glint equip a zombie or skeleton; allay,x,y,z,item gives
                     an allay an item to hold, and any other mob that item in
-                    its main hand; kind,x,y,z,baby[,item] spawns a baby (holding
+                    its main hand; kind,x,y,z,captain makes a raider a captain
+                    with the ominous banner; kind,x,y,z,baby[,item] spawns a baby (holding
                     the item); villager,x,y,z,type[:job[:level]]
                     dresses a villager or zombie villager (with baby, armor
                     or an item in the other field); chicken|cow|pig,x,y,z,
@@ -426,6 +430,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         spawn: Vec::new(),
         spawn_held: Vec::new(),
         spawn_baby: Vec::new(),
+        spawn_captain: Vec::new(),
         spawn_villager: Vec::new(),
         wait: 0.0,
         animation_time: None,
@@ -756,7 +761,8 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                 let v = value("--spawn")?;
                 let parts: Vec<&str> = v.split(',').map(str::trim).collect();
                 let bad = || format!("--spawn needs kind,x,y,z (got {v})");
-                if !(4..=6).contains(&parts.len()) {
+                // `kind,x,y,z,baby,material,glint` is the one seven-part form.
+                if !(4..=6).contains(&parts.len()) && !(parts.len() == 7 && parts[4] == "baby") {
                     return Err(bad());
                 }
                 let kind = entity::MobKind::from_name(parts[0]).ok_or_else(bad)?;
@@ -784,15 +790,30 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                         }
                     }
                     armor
+                } else if parts.len() == 5 && parts[4] == "captain" {
+                    // R13b: a raid or patrol captain (`--spawn pillager,x,y,z,captain`).
+                    args.spawn_captain.push(args.spawn.len());
+                    None
                 } else if parts.len() >= 5 && parts[4] == "baby" {
                     // v1.0 gap Track 7f: `kind,x,y,z,baby,item`, a baby
-                    // holding an item (a fox kit's mouth item).
+                    // holding an item (a fox kit's mouth item); v1.0 second
+                    // gap round R6c: `kind,x,y,z,baby,material[,glint]`, a
+                    // baby zombie or piglin in armor.
                     args.spawn_baby.push(args.spawn.len());
-                    if let Some(p) = parts.get(5) {
-                        let held = item::Item::from_name(p).ok_or_else(|| format!("--spawn: unknown item {p}"))?;
-                        args.spawn_held.push((args.spawn.len(), held));
+                    let wears =
+                        kind.is_zombie() || matches!(kind, entity::MobKind::Piglin | entity::MobKind::ZombifiedPiglin);
+                    match parts.get(5) {
+                        Some(p) if wears && entity::armor::ArmorKind::from_name(p).is_some() => {
+                            let material = entity::armor::ArmorKind::from_name(p).expect("checked");
+                            Some(entity::armor::Equipped { kind: material, glint: parts.get(6) == Some(&"glint") })
+                        }
+                        Some(p) => {
+                            let held = item::Item::from_name(p).ok_or_else(|| format!("--spawn: unknown item {p}"))?;
+                            args.spawn_held.push((args.spawn.len(), held));
+                            None
+                        }
+                        None => None,
                     }
-                    None
                 } else if parts.len() == 5 && kind == entity::MobKind::Parrot && parts[4] == "shoulder" {
                     // R11f: `parrot,x,y,z,shoulder`, a parrot on the host's
                     // shoulder (in their shoulder data), for the capture
@@ -1006,6 +1027,7 @@ impl Args {
         self.spawn.clear();
         self.spawn_held.clear();
         self.spawn_baby.clear();
+        self.spawn_captain.clear();
         self.spawn_villager.clear();
         self.still_mobs = false;
         self.gateway_age = None;

@@ -1838,15 +1838,55 @@ impl Entities {
         if id & MOB_VEHICLE != 0 { self.mount(id).map(|m| m.pos) } else { self.cart(id).map(|c| c.pos) }
     }
     pub fn mount_for_player(&self, player: PlayerId) -> Option<u32> {
+        self.mount_for_player_except(player, None)
+    }
+
+    /// [`Entities::mount_for_player`] other than `except`: the mount a
+    /// rider just boarded from its old vehicle's seat.
+    pub fn mount_for_player_except(&self, player: PlayerId, except: Option<u32>) -> Option<u32> {
         self.mobs
             .iter()
             .find(|m| {
                 m.alive()
+                    && except != Some(MOB_VEHICLE | m.uid)
                     && m.mount.as_ref().is_some_and(|s| {
                         s.rider == Some(player) || s.passenger == Some(player) || s.seats.contains(&Some(player))
                     })
             })
             .map(|m| MOB_VEHICLE | m.uid)
+    }
+
+    /// R15d (ENV-01b): `Entity.startRiding` from a seat stops riding first
+    /// (`stopRiding` → `removeVehicle`): the old vehicle lets go of
+    /// `player` (a mount's rear passenger slides forward, a happy ghast's
+    /// riders move up a seat, a cart's second rider takes the first seat),
+    /// and the player isn't moved, as the new vehicle seats it. Returns
+    /// where the old vehicle is, for its `entity_dismount`.
+    pub fn leave_vehicle(&mut self, player: PlayerId, vehicle: u32) -> Option<DVec3> {
+        if vehicle & MOB_VEHICLE == 0 {
+            let cart = self.cart_mut(vehicle).filter(|c| c.seat_for(player).is_some())?;
+            if cart.rider == Some(player) {
+                cart.rider = cart.second_rider.take();
+            } else {
+                cart.second_rider = None;
+            }
+            return Some(cart.pos);
+        }
+        let m = self.mount_mut(vehicle)?;
+        let pos = m.pos;
+        if m.kind == MobKind::HappyGhast {
+            super::happy_ghast::dismount(m, player);
+            return Some(pos);
+        }
+        let s = m.mount.as_mut()?;
+        if s.rider == Some(player) {
+            s.rider = s.passenger.take();
+        } else if s.passenger == Some(player) {
+            s.passenger = None;
+        } else {
+            return None;
+        }
+        Some(pos)
     }
     pub fn mount_input(
         &mut self,

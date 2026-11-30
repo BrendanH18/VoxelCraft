@@ -30,9 +30,12 @@ and hoppers change without neighbour updates. Observers react to shape
 updates from their watched face; attached switches, torches, plates and
 wire break on the shape update from their support.
 
-Each tick collects every due scheduled tick (at most 65,536), ordered by
-trigger tick, priority and sub-tick order, then runs them; ticks scheduled
-meanwhile wait for a later tick. Repeaters schedule EXTREMELY_HIGH when
+Each tick collects the due scheduled ticks in `LevelTicks`' order (each
+chunk column by trigger tick, priority and sub-tick order, merged by the
+columns' heads), at most 65,536 of them, then runs them; ticks scheduled
+meanwhile wait for a later tick. Neighbour updates run in any loaded cell,
+ticking or not; shape updates carry `Block.updateOrDestroy`'s 512-deep
+`updateLimit`. Repeaters schedule EXTREMELY_HIGH when
 the block in front is a diode not facing back, else VERY_HIGH turning off
 and HIGH turning on, and skip if already collected (`willTickThisTick`).
 Comparators schedule HIGH or NORMAL; torches, lamps and observers NORMAL.
@@ -40,20 +43,26 @@ Block events (`World::queue_block_event`) are deduplicated and run at the
 end of the tick, after the random ticks, as in `ServerLevel.tick`. Idle
 circuits perform no block scans, allocate no memory and produce no work.
 
-Changes from outside a ported Java behaviour keep a few compatibility
-notifications (`flags::COMPAT`): container, sensor and cart notifications
-run at the start of the next tick, before the clock advances; newly placed
-blocks without a ported placement check check themselves then; and
-unported strong sources update around the block they power. The
-[record](verification/2026-11-23-v0.17-update-order.md#differences-from-java)
-lists these and the other differences: derived repeater locks and wire
-connections, and non-ticking cells parking their updates. Timing uses Java
+A container's change is `BlockEntity.setChanged`: comparators beside it
+(or beyond one conductor) hear it when the operation that made it returns,
+inside the tick (`World::container_changed`); sensors, lecterns, lightning
+rods, detector rails and trapped chests make their own Java update calls,
+and placement runs each block's own `onPlace` (a player's placement also
+`getStateForPlacement` and `setPlacedBy`). Tripwire hooks and strings are
+Java's `calculateState` and `updateSource`, and a switch or plate written
+directly in a powered state updates only as Java's `setBlock` (or
+`/setblock`'s `updateNeighboursOnBlockSet`) does: its own six neighbours,
+not the block it hangs on
+([R15d record](verification/2026-11-30-v1.0-r2-r15d-redstone.md); the
+[update-order record](verification/2026-11-23-v0.17-update-order.md#differences-from-java)
+lists the original differences). Wire connections are derived. Timing uses Java
 game ticks: torch inversion 2, repeater delay 2/4/6/8, comparator 2, lamp
 off 4, stone button 20, wooden button 30. Scheduled repeater rising edges
 stretch short input pulses. Only side-facing repeaters and comparators lock
-repeaters. Eight torch off-toggles within 60 ticks schedule a 160-tick tick,
-and the torch relights on it once fewer than eight toggles remain in the
-window.
+repeaters. Eight torch off-toggles within 60 ticks (`RECENT_TOGGLES`, one list for
+the level) burn a torch out with a fizz and smoke and schedule a 160-tick
+tick, and the torch relights on it once fewer than eight toggles remain in
+the window.
 
 Wire power, facing, delay and on/off states are in the chunk block data (`VXC2`, or `VXC3` once a saved state ID is 4096 or above; see [architecture](architecture.md#block-and-texture-ids)). A versioned
 `redstone` dimension property (v2; v1 still loads) preserves queued work,
@@ -143,7 +152,9 @@ used, stepped on or hit by arrows, and goes dark on a random tick like Java's
 `RedStoneOreBlock.randomTick` (no fixed expiry; lighting a lit ore schedules
 nothing); stone/deepslate ore harvest and fortune rules remain.
 
-Daylight detectors update every 20 ticks and invert on use. They follow
+Daylight detectors update every 20 ticks (on game times divisible by 20,
+in the block-entity phase after the entities, as Java's ticker runs; R15d)
+and invert on use. They follow
 `DaylightDetectorBlock.updateSignalStrength`: propagated sky light at the
 detector minus the shared `skyDarken`, then, unless inverted, scaled by the
 cosine of the sun angle eased 20% toward noon or midnight and rounded
@@ -229,8 +240,10 @@ cell drops its moved block. Block entities tick right after the block events
 (`World::tick_moving_pistons`), which ends Java's `handlingTick`. The free-block renderer interpolates moving
 blocks and draws retracting bases in place.
 
-**Entities.** Each moving-block tick records what its shape sweeps. After
-the world tick, players (host, controllers and CLI agents), mobs, items,
+**Entities.** Each moving-block tick records what its shape sweeps. The
+game's levels tick their moving blocks after their entities moved, as
+`ServerLevel.tick` runs `tickBlockEntities` (R15c), and then players (host,
+controllers and CLI agents), mobs, items,
 experience orbs, minecarts and boats, primed TNT, arrows and tridents, End
 crystals and armor stands are moved by that sweep plus 0.01
 through the shared collision path, with moving blocks going the same way
@@ -267,12 +280,17 @@ block state changes. Fire ageing does: `FireBlock.tick` writes the new age
 with flags 260, which still update neighbour shapes, so an observer facing
 fire sees it age (v0.17 Track E2).
 
-Known differences from Java: entity pushes run once per
-tick after the world tick instead of inside each block entity's tick, so an
-entity's later pushes in a tick see every moving block already advanced;
-pushed entities don't step up; the short piston-head shape is not modelled;
-honey's `isSupportedBy` is approximated by standing on the moving cell's top;
-thrown potions, pearls, snowballs and eggs, eyes of ender, fireballs,
+A push leaves the entity's `onGround` as its `Entity.move` sets it (off
+the ground after a sideways or upward push); a moving head is `SHORT` while
+`extending != (1 − progress < 0.25)` and otherwise reaches 4 pixels behind
+its cell; honey carries an entity whose main supporting block is the moving
+cell (`findSupportingBlock`), or whose feet are over it; LAN guests receive
+the moving blocks (R15c).
+
+Known differences from Java: each block's pushes are applied once the
+level's moving blocks have ticked, in block-entity order per entity, after
+the entities and hoppers rather than interleaved with hoppers;
+`applyEffectsFromBlocks` doesn't run after a push; thrown potions, pearls, snowballs and eggs, eyes of ender, fireballs,
 fireworks, wither skulls, shulker bullets, fishing bobbers and evoker fangs
 are not pushed (Java pushes them; they rarely sit in a moving block's path);
 a pushed falling block falls straight down its new column rather than
@@ -280,8 +298,7 @@ colliding with the cells its box overlaps, and keeps no sideways speed
 from a slime block; item frames and paintings broken by a piston make no
 break sound; Java saves the previous progress and
 replays one step after a reload, VoxelCraft resumes exactly; Java
-loads chunks a push reaches, VoxelCraft stops at unloaded ones; and LAN
-clients don't receive moving-block entities, so they see moving cells empty. Directional
+loads chunks a push reaches, VoxelCraft stops at unloaded ones. Directional
 devices use the nearest look direction, including vertical placement,
 through the same host/pad/CLI placement path.
 
@@ -675,10 +692,13 @@ Hooks (1557–1572) mount on solid horizontal faces and string items place
 tripwire (1573–1580). Opposing hooks connect across 1–40 string blocks, including
 chunk boundaries. Entities crossing the wire power both hooks with strength
 15; a hook strongly powers its supporting block. Occupancy rechecks every ten
-game ticks. Cutting an armed, attached string holds a ten-tick alarm pulse;
-shears disarm before removal and suppress that pulse. String always drops as
-string. Hook facing, wire attachment/disarmed state, note pitch and powered
-state are block states; pending alarm deadlines survive redstone saves.
+game ticks. Cutting an armed string powers its hooks until their ten-tick
+recheck (`TripWireBlock.affectNeighborsAfterRemoval` updates them as a
+powered string); shears disarm before removal, so the line detaches at once.
+String always drops as string. Hook facing, wire attachment/disarmed state,
+note pitch and powered state are block states; the hooks' pending rechecks
+survive redstone saves as scheduled ticks (R15d: Java's `calculateState`,
+which replaced the saved alarm deadlines).
 
 A played note releases Java's `NoteParticle` 1.2 blocks above the block, tinted by
 `note / 24` (three sines 120 degrees apart); a hook line plays Java's
@@ -788,7 +808,9 @@ Redstone posts what Java posts, at the block's centre:
 | Dispensed projectile | `projectile_shoot`, no owner | `Projectile.tick` |
 
 The dispenser posts live in Track C2's `dispense` and the piston posts in
-`piston_trigger_event` and `move_piston_blocks` (`world::piston::events`). Sensor timing is unchanged and matches Java: a candidate
+`piston_trigger_event` and `move_piston_blocks` (`world::piston::events`). Sensor timing matches Java: the listeners tick as block
+entities, after the entities (R15d: every game event the entities posted
+that tick is delivered first, so none waits a tick), and a candidate
 is chosen a tick after it is heard (nearest, then highest frequency),
 travels `floor(distance)` ticks, activates the sensor for 30 ticks (the
 calibrated sensor 10) with power `max(1, 15 - floor(15 / radius * distance))`,

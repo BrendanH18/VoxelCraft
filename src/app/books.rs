@@ -125,11 +125,129 @@ pub(super) struct BookEdit {
     page: usize,
     /// The sign screen's title box, while signing.
     signing: Option<TextField>,
+    /// R15c (AUT-04c): `MultiLineEditBox`'s cursor and the selection's other
+    /// end, byte offsets into the current page (on a character boundary).
+    caret: usize,
+    anchor: usize,
+}
+
+/// R15c (AUT-04c): the byte span of each wrapped line of `page`, in order
+/// ([`books::wrap`]'s lines found in the page).
+fn line_spans(page: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut pos = 0;
+    for line in books::wrap(page, books::PAGE_WIDTH, Ui::text_width) {
+        // A wrapped line starts after the spaces its break dropped.
+        let start = pos + page[pos..].find(line.as_str()).unwrap_or(0);
+        pos = start + line.len();
+        spans.push((start, pos));
+        // A paragraph's newline ends its last line.
+        if page[pos..].starts_with('\n') {
+            pos += 1;
+        }
+    }
+    spans
+}
+
+/// The wrapped line holding byte `at`, and its span.
+fn line_of(spans: &[(usize, usize)], at: usize) -> (usize, (usize, usize)) {
+    let i = spans.iter().rposition(|&(start, _)| start <= at).unwrap_or(0);
+    (i, spans.get(i).copied().unwrap_or((0, 0)))
+}
+
+fn prev_char(s: &str, at: usize) -> usize {
+    s[..at].char_indices().next_back().map_or(0, |(i, _)| i)
+}
+
+fn next_char(s: &str, at: usize) -> usize {
+    s[at..].chars().next().map_or(at, |c| at + c.len_utf8())
 }
 
 impl BookEdit {
     fn current(&mut self) -> &mut String {
         &mut self.pages[self.page]
+    }
+
+    /// `MultiLineEditBox.setValue` on a page change: the cursor at the end.
+    fn caret_to_end(&mut self) {
+        self.caret = self.pages[self.page].len();
+        self.anchor = self.caret;
+    }
+
+    fn selection(&self) -> (usize, usize) {
+        (self.caret.min(self.anchor), self.caret.max(self.anchor))
+    }
+
+    /// Removes the selection; whether there was one.
+    fn delete_selection(&mut self) -> bool {
+        let (a, b) = self.selection();
+        if a == b {
+            return false;
+        }
+        self.current().replace_range(a..b, "");
+        self.caret = a;
+        self.anchor = a;
+        true
+    }
+
+    /// Moves the cursor, extending the selection with Shift
+    /// (`Textfield.seekCursor`).
+    fn seek(&mut self, to: usize, shift: bool) {
+        self.caret = to;
+        if !shift {
+            self.anchor = to;
+        }
+    }
+
+    /// `MultiLineEditBox.renderContents`: the selection highlighted behind
+    /// the text, and the cursor blinking every 300 ms in the text's colour:
+    /// a bar inside a line, `_` at its end.
+    fn draw_cursor(&self, ui: &mut Ui, sw: f32) {
+        let page = &self.pages[self.page];
+        let left = book_left(sw);
+        let spans = line_spans(page);
+        let (a, b) = self.selection();
+        for (i, &(s, e)) in spans.iter().enumerate().take(books::PAGE_LINES) {
+            let (from, to) = (a.max(s), b.min(e));
+            if from < to {
+                let (x0, x1) = (Ui::text_width(&page[s..from]), Ui::text_width(&page[s..to]));
+                let y = TEXT_Y + i as f32 * LINE - 1.0;
+                ui.rect(left + TEXT_X + x0, y, x1 - x0, LINE, [0.0, 0.0, 1.0, 0.45]);
+            }
+        }
+        let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+        if !(millis / 300).is_multiple_of(2) {
+            return;
+        }
+        let (row, (s, e)) = line_of(&spans, self.caret);
+        if row >= books::PAGE_LINES {
+            return;
+        }
+        let x = left + TEXT_X + Ui::text_width(&page[s..self.caret.clamp(s, page.len())]);
+        let y = TEXT_Y + row as f32 * LINE;
+        if self.caret >= e {
+            ui.text_flat(x, y, "_", INK);
+        } else {
+            ui.rect(x, y - 1.0, 1.0, LINE + 1.0, INK);
+        }
+    }
+
+    /// `MultiLineEditBox.seekCursorLine`: the same x on the line above or
+    /// below.
+    fn line_step(&self, down: bool) -> usize {
+        let page = &self.pages[self.page];
+        let spans = line_spans(page);
+        let (i, (start, _)) = line_of(&spans, self.caret);
+        let x = Ui::text_width(&page[start..self.caret]);
+        let target = if down { i + 1 } else { i.wrapping_sub(1) };
+        let Some(&(s, e)) = spans.get(target) else {
+            return if down { page.len() } else { 0 };
+        };
+        let mut at = s;
+        while at < e && Ui::text_width(&page[s..next_char(page, at)]) <= x {
+            at = next_char(page, at);
+        }
+        at
     }
 
     /// `MultiLineEditBox`'s limits: 1024 characters and 14 lines a page.
@@ -138,12 +256,17 @@ impl BookEdit {
             && books::wrap(page, books::PAGE_WIDTH, Ui::text_width).len() <= books::PAGE_LINES
     }
 
+    /// Types `text` at the cursor over the selection, a character at a time
+    /// while the page still fits (`MultiLineEditBox.insertText`).
     fn insert(&mut self, text: &str) {
+        self.delete_selection();
         for c in text.chars().filter(|&c| c == '\n' || voxelcraft::font::allowed(c)) {
             let mut next = self.current().clone();
-            next.push(c);
+            next.insert(self.caret, c);
             if Self::fits(&next) {
                 *self.current() = next;
+                self.caret += c.len_utf8();
+                self.anchor = self.caret;
             }
         }
     }
@@ -154,6 +277,12 @@ impl BookEdit {
             self.pages.push(String::new());
         }
         self.page = (self.page + 1).min(self.pages.len() - 1);
+        self.caret_to_end();
+    }
+
+    fn back_page(&mut self) {
+        self.page = self.page.saturating_sub(1);
+        self.caret_to_end();
     }
 
     /// `eraseEmptyTrailingPages`.
@@ -196,7 +325,7 @@ impl Screen<Game> for BookEdit {
 
     fn activate(&mut self, game: &mut Game, id: EditId) -> Step<Game> {
         match id {
-            EditId::Back => self.page = self.page.saturating_sub(1),
+            EditId::Back => self.back_page(),
             EditId::Forward => self.forward(),
             EditId::Sign => self.signing = Some(TextField::new(books::SIGN_TITLE_LENGTH)),
             EditId::Cancel => self.signing = None,
@@ -232,18 +361,78 @@ impl Screen<Game> for BookEdit {
         None
     }
 
-    /// The page takes typing, Backspace, Enter (a new line) and Page Up /
-    /// Page Down (`BookEditScreen.keyPressed`).
+    /// The page takes typing at the cursor, Backspace and Delete, the arrow
+    /// keys, Home and End (Shift selecting), Ctrl+A, C, X and V, Enter (a
+    /// new line) and Page Up / Page Down (`BookEditScreen.keyPressed` and
+    /// `MultiLineEditBox`, R15c).
     fn typed(&mut self, _: &mut Game, key: &Key) -> bool {
+        use super::gui::{Clipboard, SystemClipboard};
         if self.signing.is_some() {
             return false;
         }
+        let shift = key.shift;
+        let len = self.pages[self.page].len();
         match key.code {
             KeyCode::Backspace => {
-                self.current().pop();
+                if !self.delete_selection() && self.caret > 0 {
+                    let (at, caret) = (prev_char(&self.pages[self.page], self.caret), self.caret);
+                    self.current().replace_range(at..caret, "");
+                    self.seek(at, false);
+                }
+            }
+            KeyCode::Delete => {
+                if !self.delete_selection() && self.caret < len {
+                    let (at, caret) = (next_char(&self.pages[self.page], self.caret), self.caret);
+                    self.current().replace_range(caret..at, "");
+                }
+            }
+            KeyCode::ArrowLeft => {
+                let (a, _) = self.selection();
+                let to = if !shift && a != self.caret.max(self.anchor) {
+                    a
+                } else {
+                    prev_char(&self.pages[self.page], self.caret)
+                };
+                self.seek(to, shift);
+            }
+            KeyCode::ArrowRight => {
+                let (_, b) = self.selection();
+                let to = if !shift && b != self.caret.min(self.anchor) {
+                    b
+                } else {
+                    next_char(&self.pages[self.page], self.caret)
+                };
+                self.seek(to, shift);
+            }
+            KeyCode::ArrowUp => self.seek(self.line_step(false), shift),
+            KeyCode::ArrowDown => self.seek(self.line_step(true), shift),
+            KeyCode::Home | KeyCode::End if key.command => {
+                self.seek(if key.code == KeyCode::Home { 0 } else { len }, shift);
+            }
+            KeyCode::Home | KeyCode::End => {
+                let (_, (start, end)) = line_of(&line_spans(&self.pages[self.page]), self.caret);
+                self.seek(if key.code == KeyCode::Home { start } else { end }, shift);
+            }
+            KeyCode::KeyA if key.command => {
+                self.anchor = 0;
+                self.caret = len;
+            }
+            KeyCode::KeyC | KeyCode::KeyX if key.command => {
+                let (a, b) = self.selection();
+                if a != b {
+                    SystemClipboard.set(&self.pages[self.page][a..b]);
+                    if key.code == KeyCode::KeyX {
+                        self.delete_selection();
+                    }
+                }
+            }
+            KeyCode::KeyV if key.command => {
+                if let Some(text) = SystemClipboard.get() {
+                    self.insert(&text);
+                }
             }
             KeyCode::Enter | KeyCode::NumpadEnter => self.insert("\n"),
-            KeyCode::PageUp => self.page = self.page.saturating_sub(1),
+            KeyCode::PageUp => self.back_page(),
             KeyCode::PageDown => self.forward(),
             KeyCode::Escape | KeyCode::Tab => return false,
             _ => match &key.text {
@@ -276,7 +465,8 @@ impl Screen<Game> for BookEdit {
             let note = "will no longer be editable.";
             ui.text_flat(cx - Ui::text_width(note) / 2.0, 117.0, note, INK);
         } else {
-            draw_page(ui, sw, &self.pages[self.page], self.page, self.pages.len(), true);
+            draw_page(ui, sw, &self.pages[self.page], self.page, self.pages.len(), false);
+            self.draw_cursor(ui, sw);
         }
     }
 }
@@ -425,7 +615,8 @@ impl Game {
             if pages.is_empty() {
                 pages.push(String::new());
             }
-            self.open_book_screen(BookEdit { slot, pages, page: 0, signing: None });
+            let end = pages.first().map_or(0, String::len);
+            self.open_book_screen(BookEdit { slot, pages, page: 0, signing: None, caret: end, anchor: end });
             true
         } else if stack.item == books::WRITTEN_BOOK {
             self.open_book_screen(BookView { lectern: None, pages: books::pages(&stack), page: 0 });
@@ -483,5 +674,44 @@ impl Game {
             Ok(None) => {}
             Err(e) => log::info!("lectern book not taken: {e}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod cursor_tests {
+    use super::*;
+
+    fn editor(text: &str) -> BookEdit {
+        BookEdit {
+            slot: 0,
+            pages: vec![text.to_string()],
+            page: 0,
+            signing: None,
+            caret: text.len(),
+            anchor: text.len(),
+        }
+    }
+
+    /// R15c (AUT-04c): `MultiLineEditBox` types at its cursor, over a
+    /// selection, and moves between wrapped lines at the same x.
+    #[test]
+    fn the_book_editor_types_at_its_cursor() {
+        let mut e = editor("abc");
+        e.seek(1, false);
+        e.insert("XÉ");
+        assert_eq!(e.pages[0], "aXÉbc", "Latin-1 the font draws, at the cursor");
+        assert_eq!(e.caret, "aXÉ".len());
+        e.seek(0, true);
+        e.insert("z");
+        assert_eq!(e.pages[0], "zbc", "typing replaces the selection");
+        assert!(!e.delete_selection());
+        let mut e = editor("first\nsecond line");
+        e.seek(2, false);
+        let down = e.line_step(true);
+        // `plainSubstrByWidth`: "fi" is 7 pixels, so "s" (6) fits, "se" not.
+        assert_eq!(&e.pages[0][..down], "first\ns", "the same x a line down");
+        e.seek(down, false);
+        assert_eq!(e.line_step(false), 1, "and back up: \"f\" fits in 6");
+        assert_eq!(line_spans("ab\n\ncd"), vec![(0, 2), (3, 3), (4, 6)]);
     }
 }

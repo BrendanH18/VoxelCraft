@@ -444,7 +444,8 @@ impl World {
         }
         let changed = c.disabled != before;
         if changed {
-            self.redstone_changed(p);
+            // `CrafterBlockEntity.setSlotState`: `setChanged`.
+            self.container_changed(p);
         }
         changed
     }

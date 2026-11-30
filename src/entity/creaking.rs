@@ -231,7 +231,8 @@ impl Entities {
             let old = w.creaking_hearts.get(&key).map_or(0, |h| h.signal);
             w.creaking_hearts.insert(key, h);
             if old != w.creaking_hearts[&key].signal {
-                w.redstone_changed(p);
+                // `CreakingHeartBlockEntity.tick`: `updateNeighbourForOutputSignal`.
+                w.container_changed(p);
             }
         }
         self.pending_sounds.extend(sounds);

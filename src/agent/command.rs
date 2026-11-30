@@ -76,6 +76,11 @@ pub enum Command {
     /// v1.0 R2: with `/spawnpoint`'s optional rotation (yaw, pitch).
     SpawnPoint(PositionSpec, Option<(Coordinate, Coordinate)>),
     SetBlock(IVec3, Block),
+    /// R15c (AUT-01b): `/setblock … destroy`: the block there is broken
+    /// first (`Level.destroyBlock(pos, true)`: drops, `block_destroy`).
+    SetBlockDestroy(IVec3, Block),
+    /// R15c: `/setblock … keep`: only into an empty block.
+    SetBlockKeep(IVec3, Block),
     Time(f64),
     TimeAdd(i64),
     TimeQuery(TimeQuery),
@@ -988,8 +993,14 @@ impl Command {
             ["setworldspawn", x, y, z] | ["setworldspawn", "@s" | "@p", x, y, z] => {
                 Self::SetWorldSpawn(PositionSpec::parse(x, y, z)?)
             }
-            ["setblock", x, y, z, name] => {
+            ["setblock", x, y, z, name] | ["setblock", x, y, z, name, "replace"] => {
                 Self::SetBlock(xyz(x, y, z)?.floor().as_ivec3(), Block::from_name(name).ok_or_else(bad)?)
+            }
+            ["setblock", x, y, z, name, "destroy"] => {
+                Self::SetBlockDestroy(xyz(x, y, z)?.floor().as_ivec3(), Block::from_name(name).ok_or_else(bad)?)
+            }
+            ["setblock", x, y, z, name, "keep"] => {
+                Self::SetBlockKeep(xyz(x, y, z)?.floor().as_ivec3(), Block::from_name(name).ok_or_else(bad)?)
             }
             ["time", "set", t] => Self::Time(parse_time_fraction(t)?),
             ["time", "add", n] => Self::TimeAdd(n.parse::<i64>().map_err(|_| "time add needs an integer".to_string())?),
@@ -1132,6 +1143,8 @@ impl Command {
                 | Self::Rotate(..)
                 | Self::SpawnPoint(..)
                 | Self::SetBlock(..)
+                | Self::SetBlockDestroy(..)
+                | Self::SetBlockKeep(..)
                 | Self::Time(..)
                 | Self::Weather(..)
                 | Self::TimeAdd(..)

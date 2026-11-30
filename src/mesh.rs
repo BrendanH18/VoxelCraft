@@ -2521,6 +2521,36 @@ mod tests {
             let drawn = check_java_faces(&mesh, &fixture[family][label], &what);
             assert!(!drawn.is_empty() && drawn.iter().all(|&(_, l)| l != 0), "{what}");
         }
+        // v1.0 second gap round R6c: stems and small dripleaves of every
+        // facing, dry and holding water, draw their facing's rows.
+        use crate::world::model_states::{dripleaf_stem, small_dripleaf};
+        for facing in Facing::ALL {
+            let name = match facing {
+                Facing::North => "north",
+                Facing::East => "east",
+                Facing::South => "south",
+                Facing::West => "west",
+            };
+            for wet in [false, true] {
+                let lower = small_dripleaf(facing, false, wet);
+                for (b, support, family, label) in [
+                    (dripleaf_stem(facing, wet), Block::DIRT, "j_dripleaf_stems", format!("facing={name}")),
+                    (lower, Block::DIRT, "j_small_dripleaves", format!("facing={name},half=lower")),
+                    (
+                        small_dripleaf(facing, true, wet),
+                        lower,
+                        "j_small_dripleaves",
+                        format!("facing={name},half=upper"),
+                    ),
+                ] {
+                    let what = format!("{} {label} wet={wet}", b.name());
+                    let (mesh, placed) = mesh_placed(&[([5, 4, 5], support), ([5, 5, 5], b)]);
+                    assert_eq!(placed.last(), Some(&b), "{what}: placed as asked");
+                    let drawn = check_java_faces(&mesh, &fixture[family][&label], &what);
+                    assert!(!drawn.is_empty() && drawn.iter().all(|&(_, l)| l != 0), "{what}");
+                }
+            }
+        }
     }
 
     /// v1.0 second gap round R6b: a rail's underside takes Java's UVs (the
@@ -2529,9 +2559,15 @@ mod tests {
     #[test]
     fn rail_undersides_mirror_v_as_javas_models() {
         for b in [Block::rail(crate::world::block::RailShape::ALL[0]), Block(506), Block(503)] {
-            let m = mesh_blocks(&[([5, 5, 5], b)]);
+            // R15c: placement runs Java's `onPlace`, so the rail needs a
+            // block to stand on and, sloped, one to climb onto
+            // (`BaseRailBlock.shouldBeRemoved`).
+            let stone = |p: [usize; 3]| (p, Block::STONE);
+            let support = [stone([5, 4, 5]), stone([4, 5, 5]), stone([6, 5, 5]), stone([5, 5, 4]), stone([5, 5, 6])];
+            let (m, placed) = mesh_placed(&[&support[..], &[([5, 5, 5], b)]].concat());
+            assert_eq!(placed.last(), Some(&b), "{b:?} stays as placed");
             let rails: Vec<_> = m.quads.iter().filter(|q| q[1] & DETAIL != 0 && (q[0] >> 18 & 7) >= 2).collect();
-            assert!(rails.iter().any(|q| q[0] >> 18 & 7 == 3) && rails.iter().any(|q| q[0] >> 18 & 7 == 2));
+            assert!(rails.iter().any(|q| q[0] >> 18 & 7 == 3) && rails.iter().any(|q| q[0] >> 18 & 7 == 2), "{b:?}");
             for q in rails {
                 let down = q[0] >> 18 & 7 == 3;
                 assert_eq!(q[1] >> 20 & 1 == 1, down, "{b:?} face {}", q[0] >> 18 & 7);

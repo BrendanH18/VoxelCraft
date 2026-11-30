@@ -531,8 +531,12 @@ pub struct Raider {
     pub patrol_target: Option<IVec3>,
     /// `Raider.ticksOutsideRaid` (not saved, as in Java).
     pub ticks_outside: i32,
-    /// The last player to hit it, credited as a hero if it dies in a raid.
+    /// The last player to hit it.
     pub last_player: Option<super::PlayerId>,
+    /// v1.0 second gap round R13b: the player whose damage killed it
+    /// (`Raider.die`'s `source.getEntity()`), credited as a hero if it
+    /// dies in a raid. Not saved.
+    pub killer: Option<super::PlayerId>,
     /// Its death has been handled by the raid tick.
     pub dead_seen: bool,
     /// Goal inputs from the raid tick: the active raid's centre while it is
@@ -541,8 +545,18 @@ pub struct Raider {
     /// ominous banner to fetch (`ObtainRaidLeaderBannerGoal`).
     pub raid_center: Option<IVec3>,
     pub in_village: bool,
+    /// R13b: the running `RaiderMoveThroughVillageGoal`'s home (`poiPos`),
+    /// the homes within 48 blocks the raid tick found for its `canUse` on
+    /// this full update (empty when the raid isn't valid or it has a
+    /// target), the spot its navigation walks to and its `stuck` flag.
     pub village_target: Option<IVec3>,
+    pub village_near: Vec<IVec3>,
+    pub village_walk: Option<glam::DVec3>,
+    pub village_stuck: bool,
     pub visited: Vec<IVec3>,
+    /// R13b: an active raid is within 96 blocks (`ServerLevel.isRaided`),
+    /// which lets a vindicator's paths open doors.
+    pub raided: bool,
     pub banner_target: Option<glam::DVec3>,
     /// `LongDistancePatrolGoal`: other patrollers within 16, the step a
     /// leader just chose for its companions, and the cooldown after a
@@ -644,6 +658,9 @@ pub struct State {
     pub(crate) hunted: Option<u32>,
     /// The mob target and where it stands this tick (`illager_upkeep`).
     pub(crate) foe_at: Option<(u32, DVec3, Shape, f64)>,
+    /// R13b: the mob target is an iron golem (`Raider.aiStep` resets a
+    /// raid member's `noActionTime` while it targets a player or golem).
+    pub(crate) foe_golem: bool,
     /// `spellCastingTickCount` (saved as `spell_ticks`).
     pub spell_ticks: i32,
     /// The spell being cast (`DATA_SPELL_CASTING_ID`).
@@ -691,6 +708,13 @@ pub struct State {
     pub(crate) actions: Vec<Action>,
     /// v0.15 Track E: where a raid or patrol goal is walking.
     pub(crate) raider_walk: Option<DVec3>,
+    /// R13b: `HoldGroundAttackGoal` is running, and the target it shouts to
+    /// the raiders within 8 blocks this tick (with `setAggressive` when
+    /// it stops), which the raid tick hands out. Neither is saved.
+    pub(crate) holding: bool,
+    pub(crate) shout: Option<(super::nether::Foe, bool)>,
+    /// R13b: the door a running `RaiderOpenDoorGoal` opened (not saved).
+    pub(crate) door_opened: Option<IVec3>,
 }
 
 impl Default for State {
@@ -703,6 +727,7 @@ impl Default for State {
             hurt_by: None,
             hunted: None,
             foe_at: None,
+            foe_golem: false,
             spell_ticks: 0,
             spell: Spell::None,
             casting: None,
@@ -731,6 +756,9 @@ impl Default for State {
             aggressive: false,
             actions: Vec::new(),
             raider_walk: None,
+            holding: false,
+            shout: None,
+            door_opened: None,
         }
     }
 }
@@ -1045,8 +1073,24 @@ impl Entities {
             if at_hurt.is_none() {
                 s.hurt_by = None;
             }
+            let was_hunted = s.hunted;
             s.hunted = at_hunt.map(|f| f.0);
             s.foe_at = at_hurt.or(at_hunt);
+            let foe_kind = s.foe_at.and_then(|f| view.iter().find(|v| v.0 == f.0)).map(|v| v.1);
+            s.foe_golem = foe_kind == Some(MobKind::IronGolem);
+            // R13b: `VindicatorJohnnyAttackGoal.start` (a target no other
+            // target goal takes) resets `noActionTime`.
+            let johnny_start = johnny
+                && s.hunted.is_some()
+                && s.hunted != was_hunted
+                && at_hurt.is_none()
+                && !matches!(
+                    s.hunted.and_then(|u| view.iter().find(|v| v.0 == u)).map(|v| v.1),
+                    Some(MobKind::Villager | MobKind::WanderingTrader | MobKind::IronGolem)
+                );
+            if johnny_start {
+                self.mobs[i].idle = 0.0;
+            }
             if kind == MobKind::Evoker && full {
                 self.evoker_senses(i);
             }

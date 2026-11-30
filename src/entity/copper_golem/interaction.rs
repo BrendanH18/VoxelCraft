@@ -85,7 +85,10 @@ impl Entities {
         }
         // Conversion cannot leave a chest open on behalf of the removed mob.
         world.set_golem_chest_viewers(
-            self.mobs.iter().filter(|m| m.alive()).filter_map(|m| m.copper_golem.as_ref().and_then(|s| s.opened_chest)),
+            self.mobs
+                .iter()
+                .filter(|m| m.alive())
+                .filter_map(|m| Some((m.copper_golem.as_ref()?.opened_chest?, m.uid))),
         );
     }
 }

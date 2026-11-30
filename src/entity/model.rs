@@ -1014,10 +1014,14 @@ impl Part {
 struct Parts {
     data: [Part; 24],
     len: usize,
+    /// v1.0 second gap round R6c: the model root's turn (a rig's root
+    /// part and any whole-model turn since), for pieces Java hangs from the
+    /// root (a baby's armor waist).
+    root: Quat,
 }
 impl Parts {
     fn new() -> Self {
-        Self { data: [part(&[], [0.0; 3], Quat::IDENTITY); 24], len: 0 }
+        Self { data: [part(&[], [0.0; 3], Quat::IDENTITY); 24], len: 0, root: Quat::IDENTITY }
     }
     fn push(&mut self, p: Part) {
         self.data[self.len] = p;
@@ -1045,6 +1049,7 @@ impl Parts {
         for p in &mut self.data[..self.len] {
             (p.pivot, p.rot) = (offset + rot * p.pivot, rot * p.rot);
         }
+        self.root = rot * self.root;
     }
 }
 impl FromIterator<Part> for Parts {
@@ -1074,6 +1079,7 @@ mod baby_rigs;
 mod bee;
 mod breeze;
 mod camel_anim;
+mod captain_banner;
 mod conduit;
 mod copper_golem;
 mod creaking;
@@ -1082,6 +1088,7 @@ mod fox_model;
 mod hostiles;
 mod illager;
 mod keyframes;
+mod lectern_book;
 mod mounts;
 mod new_mobs;
 mod passive;
@@ -1095,6 +1102,7 @@ mod warden;
 mod wither;
 pub use conduit::build_conduits;
 pub use elder_curse::{CURSE_TICKS, build_elder_curse};
+pub use lectern_book::{BOOK_SHEET_LAYER, build_lectern_books, sheet_pixels as lectern_book_sheet};
 pub use spawner_display::build_spawner_displays;
 pub use wither::{build_beacon_beams, build_wither_skulls};
 
@@ -1594,6 +1602,14 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
             for arm in [&mut h.right_arm, &mut h.left_arm] {
                 arm.x = half(arm.x);
             }
+            // v1.0 second gap round R12d: carrying a block, both arms reach
+            // forward to hold it.
+            if m.carried_block.is_some() {
+                h.right_arm.x = -0.5;
+                h.left_arm.x = -0.5;
+                h.right_arm.z = 0.05;
+                h.left_arm.z = -0.05;
+            }
             let lift = if angry { 5.0 } else { 0.0 };
             let mut parts = parts![
                 part(ENDERMAN_BODY, [0.0; 3], h.body()),
@@ -1900,35 +1916,21 @@ pub fn build(
             }
         }
         // Zombie villagers wear their armor on `ZombieVillagerModel`'s
-        // humanoid parts (v1.0 gap Track 7d: the cub; Track 7e: the adult).
-        let villager_cub = m.kind == MobKind::ZombieVillager && m.is_baby();
-        if m.kind.is_zombie() || m.kind.is_bow_skeleton() || m.kind == MobKind::Piglin {
+        // humanoid parts (v1.0 gap Track 7e: the adult). Zombified piglins
+        // wear it as piglins do (`ZOMBIFIED_PIGLIN_ARMOR`).
+        if m.kind.is_zombie()
+            || m.kind.is_bow_skeleton()
+            || m.kind == MobKind::Piglin
+            || m.kind == MobKind::ZombifiedPiglin
+        {
             let worn = m.equipment.worn();
-            if m.kind == MobKind::ZombieVillager && !villager_cub {
+            if let Some(armor) = m.is_baby().then(|| babies::baby_armor(m.kind, &posed)).flatten() {
+                // v1.0 second gap round R6c: Java's baby armor mesh and its
+                // `humanoid_baby` sheets.
+                super::player_model::draw_baby_armor(out, &armor.slots(), &worn, origin, body, scale, (light, torch));
+            } else if m.kind == MobKind::ZombieVillager {
                 let limbs = villager_outfit::zombie_villager_armor(&posed);
                 super::player_model::draw_armor(out, &limbs, &worn, origin, body, scale, (light, torch));
-            } else if villager_cub {
-                use baby_rigs::zombie_villager as z;
-                let (head, rest) = z::armor(&posed);
-                let draw = |out: &mut EntityMesh,
-                            limbs: &[super::player_model::Limb; 6],
-                            worn: &[Option<super::armor::Worn>; 4],
-                            k: f32| {
-                    super::player_model::draw_armor(out, limbs, worn, origin, body, scale * k, (light, torch));
-                };
-                draw(out, &head, &[worn[0], None, None, None], z::HEAD_ARMOR);
-                draw(out, &rest, &[None, worn[1], worn[2], worn[3]], z::BODY_ARMOR);
-            } else if m.is_baby() && babies::has_model(m.kind) {
-                // v1.0 gap Track 7b: the baby's armor at Java's baby scales.
-                let (head, rest) = babies::armor(&posed);
-                let draw = |out: &mut EntityMesh,
-                            limbs: &[super::player_model::Limb; 6],
-                            worn: &[Option<super::armor::Worn>; 4],
-                            k: f32| {
-                    super::player_model::draw_armor(out, limbs, worn, origin, body, scale * k, (light, torch));
-                };
-                draw(out, &head, &[worn[0], None, None, None], babies::HEAD_ARMOR);
-                draw(out, &rest, &[None, worn[1], worn[2], worn[3]], babies::BODY_ARMOR);
             } else {
                 let limbs = humanoid_armor(&posed);
                 super::player_model::draw_armor(out, &limbs, &worn, origin, body, scale, (light, torch));
@@ -1943,6 +1945,13 @@ pub fn build(
             } else {
                 draw_held(out, &posed[4], stack, origin, body, scale, (light, torch), false);
             }
+        }
+        // R13b: `IllagerRenderer`'s `CustomHeadLayer`: a banner on the head
+        // (a captain's ominous banner).
+        if matches!(m.kind, MobKind::Pillager | MobKind::Vindicator | MobKind::Evoker | MobKind::Illusioner)
+            && let Some(stack) = captain_banner::worn_banner(m)
+        {
+            captain_banner::draw(out, &posed[5], stack, origin, body, scale, (light, torch));
         }
         // v1.0 gap Track 7e: `CrossedArmsItemLayer`, the shown trade held up
         // in front of the folded arms (a child's `arms` part sits at Java's
@@ -1960,6 +1969,12 @@ pub fn build(
         }
         if m.kind == MobKind::SulfurCube {
             new_mobs::sulfur_block(m, origin, body, scale, (light, torch), out);
+        }
+        // v1.0 second gap round R12d: `CarriedBlockLayer`.
+        if m.kind == MobKind::Enderman
+            && let Some(block) = m.carried_block
+        {
+            carried_block(block, origin, body, scale, (light, torch), out);
         }
         // v1.0 gap Track 8d: `displayFireAnimation` submits Java's flame
         // over the mob's box (it replaces rising cubes and an orange tint).
@@ -2450,6 +2465,45 @@ pub(super) fn build_minecarts(
     }
 }
 
+/// v1.0 second gap round R12d: `CarriedBlockLayer.submit`: the enderman's
+/// carried block drawn as its block model in its hands, placed in the
+/// model's root frame (`LivingEntityRenderer`'s `scale(-1, -1, 1)` and
+/// `translate(0, -1.501, 0)`): `translate(0, 0.6875, -0.75)`, 20 degrees
+/// about x, 45 about y, `translate(0.25, 0.1875, 0.25)`, `scale(-0.5, -0.5,
+/// 0.5)` and 90 degrees about y.
+fn carried_block(
+    block: crate::world::block::Block,
+    origin: Vec3,
+    body: Quat,
+    scale: f32,
+    light: ([u8; 4], u8),
+    out: &mut EntityMesh,
+) {
+    use glam::Mat4;
+    let root = Mat4::from_translation(origin)
+        * Mat4::from_quat(body)
+        * Mat4::from_scale(Vec3::splat(scale / 16.0))
+        * Mat4::from_translation(Vec3::new(0.0, 1.501 * 16.0, 0.0))
+        // Java's model frame: y down, z back, in blocks.
+        * Mat4::from_rotation_x(PI)
+        * Mat4::from_scale(Vec3::splat(16.0));
+    let layer = Mat4::from_translation(Vec3::new(0.0, 0.6875, -0.75))
+        * Mat4::from_rotation_x(20f32.to_radians())
+        * Mat4::from_rotation_y(45f32.to_radians())
+        * Mat4::from_translation(Vec3::new(0.25, 0.1875, 0.25))
+        * Mat4::from_scale(Vec3::new(-0.5, -0.5, 0.5))
+        * Mat4::from_rotation_y(90f32.to_radians());
+    out.push_held(HeldItemModel {
+        stack: crate::inventory::Stack::new(block, 1),
+        transform: root * layer,
+        sky_light: f32::from(light.0[0]) / 255.0,
+        block_light: f32::from(light.1) / 255.0,
+        block: Some(block),
+        icon: None,
+        tint: None,
+    });
+}
+
 /// R11b: a cart's display block (`getDefaultDisplayBlockState`) drawn as its
 /// textured block model, as `AbstractMinecartRenderer.submit` places it:
 /// 0.375 up, scaled by 0.75, offset by `(getDisplayOffset() - 8) / 16`
@@ -2912,6 +2966,37 @@ mod tests {
             assert!(apart(gills, body) > 100, "variant {variant}: gills stand out from the body");
             assert!(saturation(gills) > saturation(body), "variant {variant}: gills are the vivid part");
         }
+    }
+
+    /// v1.0 second gap round R6c (UX-01's "pattern-only mobs' hand
+    /// detail"): no mob, adult or baby, is drawn from material patterns
+    /// alone: each has hand-drawn detail (eyes, mouths, markings: boxes
+    /// drawn in a plain colour) besides its patterned surface.
+    #[test]
+    fn every_mob_and_baby_has_hand_detail() {
+        let mut bare = Vec::new();
+        for kind in MobKind::ALL {
+            for baby in [false, true] {
+                if baby && !babies::has_model(kind) {
+                    continue;
+                }
+                let mut m = Mob::new(kind, DVec3::new(10.0, 64.0, 0.0), 0.0);
+                m.on_ground = true;
+                m.in_water = kind.is_aquatic();
+                if baby {
+                    m.baby = true;
+                    m.age = crate::entity::animals::BABY_AGE;
+                }
+                let mut out = EntityMesh::flat();
+                build(std::slice::from_ref(&m), DVec3::new(0.0, 64.0, 0.0), Vec3::X, 100.0, 1.0, &mut out);
+                let detail = out.iter().filter(|v| v.torch[1] == 0).count() / 36;
+                let patterned = out.iter().filter(|v| v.torch[1] == PATTERN_MATERIAL).count() / 36;
+                if detail == 0 {
+                    bare.push((kind, baby, patterned));
+                }
+            }
+        }
+        assert!(bare.is_empty(), "drawn without hand detail (kind, baby, patterned boxes): {bare:?}");
     }
 
     #[test]

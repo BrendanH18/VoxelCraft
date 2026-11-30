@@ -7,7 +7,7 @@ use glam::DVec3;
 
 use crate::world::{
     World,
-    piston::{PushBody, push_body},
+    piston::{PushBody, push_body, push_body_grounded},
 };
 
 impl super::Entities {
@@ -24,7 +24,7 @@ impl super::Entities {
             let shape = m.shape();
             // v1.0 second gap round R15: mobs step up as they're pushed.
             let step = m.step_height();
-            push_body(
+            let (_, ground) = push_body_grounded(
                 world,
                 PushBody {
                     pos: &mut m.pos,
@@ -36,6 +36,10 @@ impl super::Entities {
                     step,
                 },
             );
+            // R15c: the push's `Entity.move` sets `onGround`.
+            if let Some(ground) = ground {
+                m.on_ground = ground;
+            }
         }
         for i in &mut self.items {
             body(&mut i.pos, &mut i.vel, 20.0, super::item::SHAPE, None);

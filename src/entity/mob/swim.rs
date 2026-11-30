@@ -192,6 +192,11 @@ impl Mob {
             MobKind::Rabbit => true,
             k if super::super::nautilus::is_nautilus(k) => true,
             MobKind::Blaze => self.alive() && (!self.on_ground || self.lift),
+            // v1.0 second gap round R12d: a cube's `CubeMobMoveControl` on
+            // land (`hostile::cube`); liquids keep the shared fluid motion.
+            MobKind::Slime | MobKind::MagmaCube => {
+                self.alive() && !self.touching_water(world) && !self.touching_lava(world)
+            }
             _ => false,
         }
     }
@@ -438,6 +443,7 @@ impl Mob {
             MobKind::Blaze => self.blaze_tick(world, &mut dm, wish, speed),
             MobKind::Parrot => self.parrot_fly_tick(world, &mut dm, in_water, alive),
             MobKind::Rabbit => self.rabbit_hop_tick(world, &mut dm, in_water, alive),
+            MobKind::Slime | MobKind::MagmaCube => self.cube_tick(world, &mut dm, rng),
             _ => {}
         }
         // `Dolphin.tick` flops after the entity tick, when dry.

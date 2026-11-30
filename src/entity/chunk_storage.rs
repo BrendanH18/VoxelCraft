@@ -28,6 +28,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::{Arrow, Entities, ItemEntity, Mob, MobKind, XpOrb, decor, eye, fireball, minecart, potion, thrown, tnt};
 use crate::world::World;
 use crate::world::region::Props;
+use crate::world::terrain::Dimension;
 
 /// The entities of one unloaded storage chunk (Java's `ChunkEntities`).
 #[derive(Default)]
@@ -72,6 +73,11 @@ pub(super) struct EntityStorage {
     /// Beds and job sites claimed by stored villagers, with claim counts.
     beds: FxHashMap<IVec3, u32>,
     jobs: FxHashMap<IVec3, u32>,
+    /// R13b: the meeting bells stored villagers hold one of the bell's 32
+    /// tickets on, with ticket counts.
+    meetings: FxHashMap<IVec3, u32>,
+    /// R13b: the tickets stored villagers hold in other dimensions.
+    away: FxHashMap<Away, u32>,
     /// The same claims by 16-block cell, one entry per claim, so a raid's
     /// bell can find stored claims near it without walking them all.
     claim_cells: FxHashMap<IVec3, Vec<IVec3>>,
@@ -93,6 +99,57 @@ struct Claims {
     beds: FxHashMap<IVec3, u32>,
     jobs: FxHashMap<IVec3, u32>,
     cells: FxHashMap<IVec3, Vec<IVec3>>,
+    /// R13b: meeting bell tickets (not in `cells`).
+    meetings: FxHashMap<IVec3, u32>,
+    /// R13b: tickets in other dimensions.
+    away: FxHashMap<Away, u32>,
+}
+
+/// R13b: a ticket a stored villager holds in another dimension.
+type Away = (Dimension, super::villager_poi::AwayClaim);
+
+/// R13b: one more (`add`) or one fewer ticket of villager `m` in other
+/// dimensions in `map`.
+fn count_away(map: &mut FxHashMap<Away, u32>, m: &Mob, add: bool) {
+    let Some(v) = m.villager.as_deref().filter(|_| m.kind == MobKind::Villager && m.alive()) else { return };
+    for c in super::villager_poi::away_claims(v) {
+        if add {
+            *map.entry(c).or_default() += 1;
+        } else if let Some(n) = map.get_mut(&c) {
+            *n -= 1;
+            if *n == 0 {
+                map.remove(&c);
+            }
+        }
+    }
+}
+
+/// R13b: the stored index's number for a dimension.
+fn dimension_code(d: Dimension) -> u8 {
+    match d {
+        Dimension::Overworld => 0,
+        Dimension::Nether => 1,
+        Dimension::End => 2,
+    }
+}
+
+/// R13b: one more ticket on `p` in `map`.
+fn add_count(map: &mut FxHashMap<IVec3, u32>, p: Option<IVec3>) {
+    if let Some(p) = p {
+        *map.entry(p).or_default() += 1;
+    }
+}
+
+/// R13b: one ticket on `p` fewer in `map`.
+fn release_count(map: &mut FxHashMap<IVec3, u32>, p: Option<IVec3>) {
+    if let Some(p) = p
+        && let Some(n) = map.get_mut(&p)
+    {
+        *n -= 1;
+        if *n == 0 {
+            map.remove(&p);
+        }
+    }
 }
 
 impl Claims {
@@ -125,6 +182,7 @@ impl Claims {
         }
     }
 
+    #[cfg(test)]
     fn near(&self, p: IVec3, radius: f64) -> bool {
         let r = radius.ceil() as i32;
         let (lo, hi) =
@@ -173,6 +231,18 @@ impl EntityStorage {
         self.jobs.keys().chain(self.disk.jobs.keys()).copied()
     }
 
+    /// R13b: the tickets stored villagers (in memory and in records) hold
+    /// in other dimensions.
+    pub(super) fn away_claims(&self) -> impl Iterator<Item = Away> + '_ {
+        let all = self.away.iter().chain(self.disk.away.iter());
+        all.flat_map(|(&c, &n)| std::iter::repeat_n(c, n as usize))
+    }
+
+    /// R13b: the tickets stored villagers hold on meeting bell `p`.
+    pub(super) fn meeting_claims(&self, p: IVec3) -> u32 {
+        self.meetings.get(&p).copied().unwrap_or(0) + self.disk.meetings.get(&p).copied().unwrap_or(0)
+    }
+
     /// Whether a mob with uid `id` waits in storage, in memory or in a record.
     pub(super) fn holds_mob(&self, id: u32) -> bool {
         self.disk_creakings.contains(&id) || self.mobs().any(|m| m.uid == id)
@@ -180,6 +250,9 @@ impl EntityStorage {
 
     /// Whether a stored villager has claimed a bed or job site within
     /// `radius` blocks of `p`.
+    /// (R13b: the raid's bells read the stored meeting tickets instead;
+    /// kept for the storage tests.)
+    #[cfg(test)]
     pub(super) fn claimed_near(&self, p: IVec3, radius: f64) -> bool {
         if self.disk.near(p, radius) {
             return true;
@@ -204,6 +277,8 @@ impl EntityStorage {
     }
 
     pub(super) fn store_mob(&mut self, chunk: IVec3, m: Mob) {
+        add_count(&mut self.meetings, villager_meeting(&m));
+        count_away(&mut self.away, &m, true);
         if let Some((home, job)) = villager_claims(&m) {
             for (map, p) in [(&mut self.beds, home), (&mut self.jobs, job)] {
                 if let Some(p) = p {
@@ -216,6 +291,8 @@ impl EntityStorage {
     }
 
     fn release_claims(&mut self, m: &Mob) {
+        release_count(&mut self.meetings, villager_meeting(m));
+        count_away(&mut self.away, m, false);
         let Some((home, job)) = villager_claims(m) else { return };
         for (map, p) in [(&mut self.beds, home), (&mut self.jobs, job)] {
             if let Some(p) = p
@@ -273,6 +350,13 @@ fn villager_claims(m: &Mob) -> Option<(Option<IVec3>, Option<IVec3>)> {
     use super::villager_poi::Memory;
     let job = v.job.filter(|_| v.job_local()).or(v.potential_job.filter(|_| v.local(Memory::PotentialJob)));
     Some((v.home.filter(|_| v.local(Memory::Home)), job))
+}
+
+/// R13b: the meeting bell a villager holds a ticket on (Java's `MEETING`
+/// POI ticket lasts while the villager is stored with its chunk).
+fn villager_meeting(m: &Mob) -> Option<IVec3> {
+    let v = m.villager.as_ref().filter(|_| m.kind == MobKind::Villager && m.alive())?;
+    v.meeting.filter(|_| v.local(super::villager_poi::Memory::Meeting))
 }
 
 /// Moves the entries of `list` that `away` places in an unloaded chunk into
@@ -418,6 +502,8 @@ impl Entities {
                 if let Some((home, job)) = villager_claims(m) {
                     self.storage.disk.add(home, job);
                 }
+                add_count(&mut self.storage.disk.meetings, villager_meeting(m));
+                count_away(&mut self.storage.disk.away, m, true);
                 if m.alive() && m.creaking.as_ref().is_some_and(|s| s.home.is_some()) {
                     self.storage.disk_creakings.insert(m.uid);
                 }
@@ -477,9 +563,12 @@ impl Entities {
                 if let Some((home, job)) = villager_claims(m) {
                     self.storage.disk.release(home, job);
                 }
+                release_count(&mut self.storage.disk.meetings, villager_meeting(m));
+                count_away(&mut self.storage.disk.away, m, false);
                 self.storage.disk_creakings.remove(&m.uid);
             }
             self.mobs.append(&mut scratch.mobs);
+            self.raiders_returned();
             self.items.append(&mut scratch.items);
             self.orbs.append(&mut scratch.orbs);
             self.minecarts.append(&mut scratch.minecarts);
@@ -501,10 +590,18 @@ impl Entities {
     pub fn stored_index_to_string(&self) -> String {
         let mut claims: Vec<String> = Vec::new();
         let pos = |p: &IVec3| format!("{},{},{}", p.x, p.y, p.z);
-        for (kind, map) in [("b", &self.storage.disk.beds), ("j", &self.storage.disk.jobs)] {
+        // R13b: "m" entries are meeting bell tickets (older games skip them).
+        for (kind, map) in
+            [("b", &self.storage.disk.beds), ("j", &self.storage.disk.jobs), ("m", &self.storage.disk.meetings)]
+        {
             for (p, n) in map {
                 claims.push(format!("{kind}{}x{n}", pos(p)));
             }
+        }
+        // R13b: "A" entries are tickets in other dimensions: the dimension,
+        // the kind, the POI (older games skip them).
+        for ((d, c), n) in &self.storage.disk.away {
+            claims.push(format!("A{},{},{}x{n}", dimension_code(*d), c.kind, pos(&c.pos)));
         }
         let mut uids: Vec<u32> = self.storage.disk_creakings.iter().copied().collect();
         uids.sort_unstable();
@@ -525,12 +622,25 @@ impl Entities {
             }
             let Some((at, n)) = rest.split_once('x') else { continue };
             let c: Vec<i32> = at.split(',').filter_map(|v| v.parse().ok()).collect();
+            if kind == "A" {
+                let (&[d, k, x, y, z], Ok(n)) = (&c[..], n.parse::<u32>()) else { continue };
+                let d = match d {
+                    0 => Dimension::Overworld,
+                    1 => Dimension::Nether,
+                    2 => Dimension::End,
+                    _ => continue,
+                };
+                let claim = super::villager_poi::AwayClaim { kind: k.clamp(0, 2) as u8, pos: IVec3::new(x, y, z) };
+                *self.storage.disk.away.entry((d, claim)).or_default() += n.min(64);
+                continue;
+            }
             let (&[x, y, z], Ok(n)) = (&c[..], n.parse::<u32>()) else { continue };
             let p = Some(IVec3::new(x, y, z));
             for _ in 0..n.min(64) {
                 match kind {
                     "b" => self.storage.disk.add(p, None),
                     "j" => self.storage.disk.add(None, p),
+                    "m" => add_count(&mut self.storage.disk.meetings, p),
                     _ => {}
                 }
             }
@@ -574,6 +684,7 @@ impl Entities {
             self.storage.release_claims(m);
         }
         self.mobs.extend(c.mobs);
+        self.raiders_returned();
         self.items.extend(c.items);
         self.orbs.extend(c.orbs);
         self.minecarts.extend(c.minecarts);
@@ -615,6 +726,9 @@ impl Entities {
                 )
             })
             .collect();
+        // R13b: raid members leaving with their chunk, which the raid keeps
+        // counting until its next `updateRaiders`.
+        let mut departed: Vec<(u32, super::raid::Departed)> = Vec::new();
         unload(
             &mut self.mobs,
             |m| {
@@ -636,7 +750,20 @@ impl Entities {
                 let perched = m.animal.as_ref().is_some_and(|a| a.perched.is_some());
                 if ridden || perched { None } else { away(m.pos) }
             },
-            |chunk, m| storage.store_mob(chunk, m),
+            |chunk, m| {
+                if let Some(s) = m.illager.as_ref().filter(|_| m.alive())
+                    && let Some(id) = s.raider.raid
+                {
+                    let d = super::raid::Departed {
+                        uid: m.uid,
+                        health: m.health,
+                        wave: s.raider.wave,
+                        leader: s.raider.patrol_leader,
+                    };
+                    departed.push((id, d));
+                }
+                storage.store_mob(chunk, m)
+            },
         );
         unload(&mut self.items, |e| away(e.pos), |chunk, e| storage.entry(chunk).items.push(e));
         unload(&mut self.orbs, |e| away(e.pos), |chunk, e| storage.entry(chunk).orbs.push(e));
@@ -654,6 +781,9 @@ impl Entities {
             |d| away(if d.is_hanging() { d.cell.as_dvec3() + DVec3::splat(0.5) } else { d.pos }),
             |chunk, d| storage.entry(chunk).decor.push(d),
         );
+        if !departed.is_empty() {
+            self.raiders_departed(departed);
+        }
     }
 }
 
@@ -1268,6 +1398,48 @@ mod tests {
         e.village_upkeep(1.0, &w);
         e.village_upkeep(1.0, &w);
         assert_eq!(e.mobs[0].villager.as_ref().unwrap().home, Some(home));
+    }
+
+    /// R13b: a stored villager keeps a ticket on its meeting bell (its 32
+    /// tickets count it) and its tickets in the dimension it came from,
+    /// in memory, in region records and through the level file's index.
+    #[test]
+    fn stored_villagers_hold_their_bell_and_other_dimension_tickets() {
+        let mut w = world([IVec2::new(0, 0), IVec2::new(2, 0)]);
+        let bell = IVec3::new(66, GROUND + 1, 6);
+        let nether_bed = IVec3::new(12, 70, -3);
+        let mut e = Entities::new(5);
+        e.spawn(MobKind::Villager, at(70.5, 4.5));
+        {
+            let v = e.mobs[0].villager.as_mut().unwrap();
+            v.meeting = Some(bell);
+            v.home = Some(nether_bed);
+            v.dims[crate::entity::villager_poi::Memory::Home as usize] = Some(Dimension::Nether);
+        }
+        let away = (Dimension::Nether, crate::entity::villager_poi::AwayClaim { kind: 0, pos: nether_bed });
+        w.unload_test_column(IVec2::new(2, 0));
+        e.sync_chunk_entities(&mut w);
+        assert!(e.mobs.is_empty());
+        assert_eq!(e.storage.meeting_claims(bell), 1);
+        assert_eq!(e.away_claims(), vec![away]);
+        assert!(!e.storage.claims_bed(nether_bed), "the Nether bed isn't this level's");
+        // Into a region record: the index keeps them.
+        let batches = e.take_stored_batches(&mut w);
+        assert_eq!(batches.len(), 1);
+        assert_eq!(e.storage.meeting_claims(bell), 1);
+        assert_eq!(e.away_claims(), vec![away]);
+        // And through the level file.
+        let index = e.stored_index_to_string();
+        let mut back = Entities::new(5);
+        back.load_stored_index(&index);
+        assert_eq!(back.storage.meeting_claims(bell), 1);
+        assert_eq!(back.away_claims(), vec![away]);
+        assert_eq!(back.stored_index_to_string(), index);
+        // An older game's index (no "m" or "A" entries) still loads.
+        let mut old = Entities::new(5);
+        old.load_stored_index("b67,65,28x1|j65,65,24x2");
+        assert!(old.storage.claims_bed(IVec3::new(67, 65, 28)));
+        assert_eq!(old.storage.meeting_claims(bell), 0);
     }
 
     #[test]

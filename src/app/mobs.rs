@@ -24,6 +24,8 @@ pub(super) struct Mobs {
     held: Vec<(usize, crate::item::Item)>,
     /// `--spawn kind,x,y,z,baby`: babies by index into `pending`.
     babies: Vec<usize>,
+    /// R13b: `--spawn kind,x,y,z,captain`: captains by index into `pending`.
+    captains: Vec<usize>,
     /// v1.0 gap Track 7e: `type[:profession[:level]]` of spawned villagers.
     villagers: Vec<(usize, String)>,
     /// `--wait`: seconds to keep simulating before a `--screenshot`.
@@ -44,6 +46,7 @@ impl Mobs {
             pending: spawn,
             held: Vec::new(),
             babies: Vec::new(),
+            captains: Vec::new(),
             villagers: Vec::new(),
             wait,
             wait_start: None,
@@ -59,6 +62,10 @@ impl Mobs {
 
     pub fn babies(self, babies: Vec<usize>) -> Self {
         Self { babies, ..self }
+    }
+
+    pub fn captains(self, captains: Vec<usize>) -> Self {
+        Self { captains, ..self }
     }
 
     pub fn villagers(self, villagers: Vec<(usize, String)>) -> Self {
@@ -147,6 +154,7 @@ impl Game {
         }
         let held = std::mem::take(&mut self.mobs.held);
         let babies = std::mem::take(&mut self.mobs.babies);
+        let captains = std::mem::take(&mut self.mobs.captains);
         let villagers = std::mem::take(&mut self.mobs.villagers);
         for (i, (kind, mut pos, armor)) in std::mem::take(&mut self.mobs.pending).into_iter().enumerate() {
             if pos.y == i32::MIN {
@@ -172,8 +180,19 @@ impl Game {
                 let stack = crate::inventory::Stack::new(item, 1);
                 match mob.allay.as_mut() {
                     Some(allay) => allay.liked = Some(stack),
+                    // v1.0 second gap round R12d: an enderman carries a
+                    // holdable block (`--spawn enderman,x,y,z,grass_block`).
+                    None if mob.kind == entity::MobKind::Enderman && item.block().is_some() => {
+                        mob.carried_block = item.block();
+                    }
                     None => mob.equipment.set(crate::entity::equipment::Slot::MainHand, Some(stack)),
                 }
+            }
+            // R13b: a captain wearing the ominous banner.
+            if captains.contains(&i)
+                && let Some(mob) = self.mobs.entities.mobs.last_mut()
+            {
+                crate::entity::raid::make_captain(mob);
             }
             // v1.0 gap Track 7e: a dressed villager for the outfit scenes.
             if let Some((_, spec)) = villagers.iter().find(|(at, _)| *at == i)
@@ -241,6 +260,7 @@ impl Game {
             effects: self.session.vitals.effects.mask(),
             armor_pieces: self.session.inventory.armor.iter().flatten().count() as u8,
             head: self.session.inventory.armor[0].and_then(|s| crate::world::skulls::kind_of_item(s.item)),
+            gaze_disguise: Target::gaze_disguise_of(self.session.inventory.armor[0]),
             sneaking: self.session.player.sneaking,
             darkness_ticks: self
                 .session
@@ -1354,7 +1374,7 @@ impl Game {
                         self.toggle_door(cell, glam::Vec3::ZERO);
                     }
                 }
-                EntityEvent::VillagerHarvest { cell } => {
+                EntityEvent::VillagerHarvest { cell, villager } => {
                     if let Some(block) = self.world.get_block(cell)
                         && let Some((crop, age)) = block.as_crop()
                         && age == crop.max_age()
@@ -1366,20 +1386,22 @@ impl Game {
                         self.world.set_block(cell, crate::world::block::Block::AIR);
                         self.world.particles.push(crate::particles::Request::Break { cell, block });
                         self.audio.block_break(block, cell);
-                        let none = crate::world::vibration::EventSource::NONE;
+                        // R15d (AUT-01b): `destroyBlock(…, body)`: from the farmer.
+                        let source = crate::world::vibration::EventSource::mob(villager);
                         let destroy = crate::world::vibration::GameEvent::BlockDestroy;
-                        self.world.emit_block_event(cell, destroy, none, Some(block));
+                        self.world.emit_block_event(cell, destroy, source, Some(block));
                     }
                 }
-                EntityEvent::VillagerPlant { cell, block } => {
+                EntityEvent::VillagerPlant { cell, block, villager } => {
                     if self.world.get_block(cell) == Some(crate::world::block::Block::AIR)
                         && self.world.get_block(cell - glam::IVec3::Y).is_some_and(|b| b.is_farmland())
                         && self.world.set_block(cell, block)
                     {
-                        // `setBlockAndUpdate`, `block_place`, `item.crop.plant`.
-                        let none = crate::world::vibration::EventSource::NONE;
+                        // `setBlockAndUpdate`, `block_place` (`Context.of(body,
+                        // state)`, R15d: from the farmer), `item.crop.plant`.
+                        let source = crate::world::vibration::EventSource::mob(villager);
                         let place = crate::world::vibration::GameEvent::BlockPlace;
-                        self.world.emit_block_event(cell, place, none, Some(block));
+                        self.world.emit_block_event(cell, place, source, Some(block));
                         self.audio.block_place(block, cell);
                     }
                 }
