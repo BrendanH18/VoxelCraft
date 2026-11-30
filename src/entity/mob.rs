@@ -2738,6 +2738,8 @@ impl Mob {
                 let below = self.pos.floor().as_ivec3() - IVec3::Y;
                 s.on_grass = world.block(below) == Some(crate::world::block::Block::GRASS);
             }
+            // R11b: the mount pass may run a registered selector first.
+            self.goals.pre = None;
             super::mounts::control(self, dt, world, ctx, rng)
                 .unwrap_or_else(|| self.think(dtf, world, ctx, rng, events))
         };
@@ -3096,6 +3098,13 @@ impl Mob {
             self.stop_goal(world);
             return (None, 0.0);
         }
+        // R10: a registered table's selector runs before the behaviours it
+        // holds the flags for (sitting, the wolf's and polar bear's attacks).
+        // R11b: unless the mount pass already ran it this tick.
+        let registered_goals = match self.goals.pre.take() {
+            Some(pre) => Some(pre),
+            None => registered::registered(self.kind).then(|| self.run_goals(world, ctx, rng)),
+        };
         if self.ocelot.is_some() {
             let base = self.run_goals(world, ctx, rng);
             if let Some(wish) = self.ocelot_think(world, rng, events) {
@@ -3151,9 +3160,6 @@ impl Mob {
                 return (None, 0.0);
             }
         }
-        // R10: a registered table's selector runs before the companion
-        // behaviours it holds the flags for (sitting, the wolf's attack).
-        let registered_goals = registered::registered(self.kind).then(|| self.run_goals(world, ctx, rng));
         if let Some(wish) = self.companion_think(dt, world, ctx, rng, events) {
             return wish;
         }

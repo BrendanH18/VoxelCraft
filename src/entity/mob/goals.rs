@@ -163,6 +163,12 @@ const RABBIT: &[Entry] = &[
 // `AbstractHorse.registerGoals` + `addBehaviourGoals` (`MountPanicGoal` 1.2).
 const HORSE: &[Entry] =
     &[e(1, G::Panic, 1.2), e(2, G::Breed, 1.0), e(3, G::Tempt, 1.25), e(4, G::FollowParent, 1.0), e(6, G::Stroll, 0.7)];
+// R11b: `ZombieHorse.addBehaviourGoals` registers no panic, and its
+// `TemptGoal` follows `#zombie_horse_food`; `SkeletonHorse` registers none of
+// the behaviour goals.
+const ZOMBIE_HORSE: &[Entry] =
+    &[e(2, G::Breed, 1.0), e(3, G::Tempt, 1.25), e(4, G::FollowParent, 1.0), e(6, G::Stroll, 0.7)];
+const SKELETON_HORSE: &[Entry] = &[e(2, G::Breed, 1.0), e(4, G::FollowParent, 1.0), e(6, G::Stroll, 0.7)];
 const LLAMA: &[Entry] =
     &[e(3, G::Panic, 1.2), e(4, G::Breed, 1.0), e(5, G::Tempt, 1.25), e(6, G::FollowParent, 1.0), e(7, G::Stroll, 0.7)];
 // `TraderLlama` adds `PanicGoal(2.0)` at 1 to the llama's goals.
@@ -270,6 +276,8 @@ pub(crate) fn table(kind: MobKind) -> &'static [Entry] {
         K::Fox => FOX,
         K::Rabbit => RABBIT,
         K::Horse | K::Donkey | K::Mule => HORSE,
+        K::ZombieHorse => ZOMBIE_HORSE,
+        K::SkeletonHorse => SKELETON_HORSE,
         K::Llama => LLAMA,
         K::TraderLlama => TRADER_LLAMA,
         K::Turtle => TURTLE,
@@ -351,6 +359,8 @@ pub(crate) fn tempted_by(kind: MobKind, item: Item) -> bool {
         K::Horse | K::Donkey | K::Mule => {
             matches!(item, Item::GOLDEN_CARROT | Item::GOLDEN_APPLE | Item::ENCHANTED_GOLDEN_APPLE)
         }
+        // R11b: `#zombie_horse_food`.
+        K::ZombieHorse => item == Item::from_block(crate::world::block::Block::RED_MUSHROOM),
         K::TraderLlama => K::Llama.breeding_food(item),
         K::Wolf | K::Fox | K::Parrot | K::Hoglin => false,
         _ => kind.breeding_food(item),
@@ -424,6 +434,12 @@ pub(crate) struct Goals {
     pub beg: Option<(PlayerId, i32)>,
     /// R11: the wolf's target selector, leap and melee state.
     pub wolf: Option<Box<super::wolf::WolfAi>>,
+    /// R11b: a goal's spot chosen by its `canUse` (`RunAroundLikeCrazyGoal`'s
+    /// `posX/Y/Z`).
+    pub spot: Option<DVec3>,
+    /// R11b: this tick's registered-table result, when the mount pass ran
+    /// the selector before the rest of the mob's AI (so it runs once a tick).
+    pub pre: Option<Option<(Option<DVec3>, f64)>>,
 }
 
 impl Goals {

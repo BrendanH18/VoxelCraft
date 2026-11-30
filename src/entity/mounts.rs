@@ -1194,6 +1194,83 @@ fn run_around_like_crazy<W: super::MobWorld + ?Sized>(
     (mob.follow_path(world, speed, false), speed)
 }
 
+impl Mob {
+    /// R11b: `RunAroundLikeCrazyGoal.canUse` on a registered table: not
+    /// steered by a mob, untamed, carrying a rider, and a
+    /// `DefaultRandomPos.getPos(5, 4)` spot.
+    pub(crate) fn run_around_can_use<W: super::MobWorld + ?Sized>(
+        &mut self,
+        world: &W,
+        ctx: &super::Ctx,
+        rng: &mut Rng,
+    ) -> bool {
+        if self.head.carrying_mob || !self.mount.as_ref().is_some_and(|s| !s.tame && s.rider.is_some()) {
+            return false;
+        }
+        self.goals.spot = self.random_pos(world, ctx, rng, 5, 4, false);
+        self.goals.spot.is_some()
+    }
+
+    /// `canContinueToUse`: untamed, the path not done, still ridden.
+    pub(crate) fn run_around_can_continue(&self) -> bool {
+        self.mount.as_ref().is_some_and(|s| !s.tame && s.rider.is_some()) && !self.nav.is_done()
+    }
+
+    /// `start`: `moveTo` the spot at 1.2.
+    pub(crate) fn run_around_start<W: super::MobWorld + ?Sized>(&mut self, world: &W) {
+        if let Some(p) = self.goals.spot.take() {
+            let speed = self.goal_speed(1.2);
+            self.walk_to(world, p, 0, speed, false);
+        }
+    }
+
+    /// `tick` (full updates): one chance in `adjustedTickDelay(50)`: with a
+    /// player aboard, `nextInt(maxTemper) < temper` tames the mount to them,
+    /// otherwise its temper rises by 5, the rider is thrown and it is made
+    /// mad.
+    pub(crate) fn run_around_tick(&mut self, rng: &mut Rng) {
+        let kind = self.kind;
+        let Some(s) = self.mount.as_mut() else { return };
+        let Some(rider) = s.rider.filter(|_| !s.tame) else { return };
+        if rng.next_int(super::mob::selector::reduced(50) as u32) != 0 {
+            return;
+        }
+        let max = max_temper(kind);
+        if max > 0 && rng.next_int(u32::from(max)) < u32::from(s.temper) {
+            s.tame = true;
+            s.owner = Some(rider);
+        } else {
+            s.temper = (s.temper + 5).min(max);
+            s.rider = None;
+            s.make_mad(kind);
+        }
+        self.stop_navigation();
+    }
+
+    /// R11b: `RandomStandGoal.canUse`, on the selector's full updates:
+    /// `nextStand` counts up from `-getAmbientStandInterval()`; once past 0 a
+    /// `nextStand`-in-1000 roll resets it and, one time in ten, the goal
+    /// starts unless the mount is immobile.
+    pub(crate) fn random_stand_can_use(&mut self, rng: &mut Rng) -> bool {
+        let Some(s) = self.mount.as_mut() else { return false };
+        s.next_stand += 1;
+        if s.next_stand > 0 && (rng.next_int(1000) as i32) < s.next_stand {
+            s.next_stand = -AMBIENT_STAND_INTERVAL;
+            return !s.immobile() && rng.next_int(10) == 0;
+        }
+        false
+    }
+
+    /// `RandomStandGoal.start`: `standIfPossible` and the stand sound.
+    pub(crate) fn random_stand_start(&mut self) {
+        let kind = self.kind;
+        if let Some(s) = self.mount.as_mut() {
+            s.stand_if_possible(kind);
+            s.events.push(Event::Ambient);
+        }
+    }
+}
+
 /// Run before ordinary AI movement. Untamed mounts run and occasionally buck/tame.
 /// Tamed unsaddled animals and pigs without a steering item keep their normal AI.
 pub(super) fn control<W: super::MobWorld + ?Sized>(
@@ -1224,9 +1301,13 @@ pub(super) fn control<W: super::MobWorld + ?Sized>(
         s.regen_ticks = 0.;
     }
     // v1.0 gap Track 3b: `AbstractHorse`'s rearing a tick at a time;
-    // `RandomStandGoal` runs while the AI does (not while it rears).
+    // `RandomStandGoal` runs while the AI does (not while it rears). R11b: a
+    // registered table runs it in its selector (the horse family's tables,
+    // which register `RunAroundLikeCrazyGoal`; pigs and striders don't).
+    let registered =
+        super::mob::registered::index_of(mob.kind, super::mob::registered::Slot::RunAround).is_some();
     for _ in 0..ticks {
-        let ai = !s.immobile();
+        let ai = !s.immobile() && !registered;
         s.rear_tick(mob.kind, ai, rng);
         s.eat_tick(mob.kind, mob.health > 0.0, rng);
     }
@@ -1261,6 +1342,19 @@ pub(super) fn control<W: super::MobWorld + ?Sized>(
             // `LlamaFollowCaravanGoal` doesn't look (v1.0 gap Track 2c).
             return Some((Some(flat.normalize()), 2.6));
         }
+    }
+    // R11b: a registered table runs its whole selector here, unless a
+    // player steers (the ridden tick below); `RunAroundLikeCrazyGoal` moves
+    // the mount, and anything else is left to the mob's AI, which takes this
+    // tick's result instead of running the selector again.
+    if registered && !(s.tame && s.steering && s.rider.is_some()) {
+        let base = mob.run_goals(world, ctx, rng);
+        if mob.slot_running(super::mob::registered::Slot::RunAround) {
+            let speed = mob.goal_speed(1.2);
+            return Some((mob.follow_path(world, speed, false), speed));
+        }
+        mob.goals.pre = Some(base);
+        return None;
     }
     let rider = s.rider?;
     if !s.tame {
@@ -2052,7 +2146,9 @@ mod tests {
         m.mount.as_mut().unwrap().rider = Some(PlayerId(7));
         let (mut ticks, mut walked) = (0, false);
         while m.mount.as_ref().unwrap().rider.is_some() {
-            let (wish, speed) = ctl(&mut m, 0.05, &mut rng).unwrap();
+            // R11b: the registered selector runs the goal; a tick it doesn't
+            // run leaves the horse to its other goals (`None`).
+            let (wish, speed) = ctl(&mut m, 0.05, &mut rng).unwrap_or((None, 0.0));
             walked |= wish.is_some() && (speed - m.goal_speed(1.2)).abs() < 1e-9;
             ticks += 1;
             assert!(ticks < 2000);

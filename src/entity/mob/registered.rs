@@ -67,6 +67,15 @@ pub(crate) enum Slot {
     Melee,
     /// R11: `LeapAtTargetGoal(0.4)` ([`super::wolf`]).
     Leap,
+    /// R11b: `RunAroundLikeCrazyGoal(1.2)` (horses and llamas;
+    /// [`crate::entity::mounts`]).
+    RunAround,
+    /// R11b: `RandomStandGoal` (no flags, every tick; horses, donkeys,
+    /// mules and the undead horses, not llamas).
+    Stand,
+    /// R11b: `PolarBearMeleeAttackGoal` (`MeleeAttackGoal(1.25, true)`,
+    /// [`super::polar_bear`]) on the target its target goals chose.
+    PolarMelee,
 }
 
 /// One `goalSelector.addGoal`.
@@ -140,6 +149,65 @@ const WOLF: &[Reg] = &[
     r(every_tick(10, MOVE | LOOK), S::Look(1)),
 ];
 
+// R11b: `AbstractHorse.registerGoals` in registration order, then
+// `addBehaviourGoals` (`FloatGoal` 0, `MountPanicGoal(1.2)` 1, `TemptGoal`
+// 3). The goals table (`goals::HORSE`) is panic, breed, tempt, follow parent,
+// stroll.
+const HORSE: &[Reg] = &[
+    r(spec(1, MOVE), S::RunAround),
+    r(spec(2, MOVE | LOOK), S::Table(1)),
+    r(spec(4, 0), S::Table(3)),
+    r(spec(6, MOVE), S::Table(4)),
+    r(spec(7, LOOK), S::Look(0)),
+    r(every_tick(8, MOVE | LOOK), S::Look(1)),
+    r(every_tick(9, 0), S::Stand),
+    r(every_tick(0, JUMP), S::Float),
+    r(spec(1, MOVE), S::Table(0)),
+    r(spec(3, MOVE | LOOK), S::Table(2)),
+];
+// `ZombieHorse.addBehaviourGoals`: `FloatGoal` and its `TemptGoal`, no panic
+// (`goals::ZOMBIE_HORSE`: breed, tempt, follow parent, stroll).
+const ZOMBIE_HORSE: &[Reg] = &[
+    r(spec(1, MOVE), S::RunAround),
+    r(spec(2, MOVE | LOOK), S::Table(0)),
+    r(spec(4, 0), S::Table(2)),
+    r(spec(6, MOVE), S::Table(3)),
+    r(spec(7, LOOK), S::Look(0)),
+    r(every_tick(8, MOVE | LOOK), S::Look(1)),
+    r(every_tick(9, 0), S::Stand),
+    r(every_tick(0, JUMP), S::Float),
+    r(spec(3, MOVE | LOOK), S::Table(1)),
+];
+// `SkeletonHorse.addBehaviourGoals` adds nothing (`goals::SKELETON_HORSE`:
+// breed, follow parent, stroll).
+const SKELETON_HORSE: &[Reg] = &[
+    r(spec(1, MOVE), S::RunAround),
+    r(spec(2, MOVE | LOOK), S::Table(0)),
+    r(spec(4, 0), S::Table(1)),
+    r(spec(6, MOVE), S::Table(2)),
+    r(spec(7, LOOK), S::Look(0)),
+    r(every_tick(8, MOVE | LOOK), S::Look(1)),
+    r(every_tick(9, 0), S::Stand),
+];
+
+// R11b: `PolarBear.registerGoals`: `FloatGoal` (0),
+// `PolarBearMeleeAttackGoal` (1, every tick), `PanicGoal(2.0)` (1, its
+// damage tags), `FollowParentGoal(1.25)` (4), `RandomStrollGoal` (5),
+// `LookAtPlayerGoal` (6) and `RandomLookAroundGoal` (7). `goals::POLAR_BEAR`
+// is panic, follow parent, stroll.
+const POLAR_BEAR: &[Reg] = &[
+    r(every_tick(0, JUMP), S::Float),
+    r(every_tick(1, MOVE | LOOK), S::PolarMelee),
+    r(spec(1, MOVE), S::Table(0)),
+    r(spec(4, 0), S::Table(1)),
+    r(spec(5, MOVE), S::Table(2)),
+    r(spec(6, LOOK), S::Look(0)),
+    r(every_tick(7, MOVE | LOOK), S::Look(1)),
+];
+
+/// Every registered table, for [`specs`].
+const TABLES: &[&[Reg]] = &[COW, PIG, SHEEP, STRIDER, WOLF, HORSE, ZOMBIE_HORSE, SKELETON_HORSE, POLAR_BEAR];
+
 /// The goals `kind` registers, if its whole table runs on the shared
 /// selector.
 pub(crate) fn table(kind: MobKind) -> Option<&'static [Reg]> {
@@ -150,6 +218,10 @@ pub(crate) fn table(kind: MobKind) -> Option<&'static [Reg]> {
         K::Sheep => SHEEP,
         K::Wolf => WOLF,
         K::Strider => STRIDER,
+        K::Horse | K::Donkey | K::Mule => HORSE,
+        K::ZombieHorse => ZOMBIE_HORSE,
+        K::SkeletonHorse => SKELETON_HORSE,
+        K::PolarBear => POLAR_BEAR,
         _ => return None,
     })
 }
@@ -163,19 +235,11 @@ pub(crate) fn registered(kind: MobKind) -> bool {
 /// per kind).
 fn specs(kind: MobKind) -> &'static [Spec] {
     use std::sync::OnceLock;
-    static COW_S: OnceLock<Vec<Spec>> = OnceLock::new();
-    static PIG_S: OnceLock<Vec<Spec>> = OnceLock::new();
-    static SHEEP_S: OnceLock<Vec<Spec>> = OnceLock::new();
-    static WOLF_S: OnceLock<Vec<Spec>> = OnceLock::new();
-    static STRIDER_S: OnceLock<Vec<Spec>> = OnceLock::new();
-    let (cell, t) = match kind {
-        MobKind::Strider => (&STRIDER_S, STRIDER),
-        MobKind::Pig => (&PIG_S, PIG),
-        MobKind::Sheep => (&SHEEP_S, SHEEP),
-        MobKind::Wolf => (&WOLF_S, WOLF),
-        _ => (&COW_S, COW),
-    };
-    cell.get_or_init(|| t.iter().map(|g| g.spec).collect())
+    static SPECS: OnceLock<Vec<Vec<Spec>>> = OnceLock::new();
+    let all = SPECS.get_or_init(|| TABLES.iter().map(|t| t.iter().map(|g| g.spec).collect()).collect());
+    let t = table(kind).unwrap_or(COW);
+    let i = TABLES.iter().position(|x| std::ptr::eq(*x, t)).expect("a listed table");
+    &all[i]
 }
 
 /// The registered index of `slot` in `kind`'s table.
@@ -246,6 +310,9 @@ impl<W: MobWorld + ?Sized> Host for Animal<'_, W> {
             S::Sit => self.m.wolf_sit_can_use(ctx),
             S::Melee => self.m.wolf_melee_can_use(world, ctx),
             S::Leap => self.m.wolf_leap_can_use(ctx, self.rng),
+            S::RunAround => self.m.run_around_can_use(world, ctx, self.rng),
+            S::Stand => self.m.random_stand_can_use(self.rng),
+            S::PolarMelee => self.m.polar_melee_target(),
         }
     }
 
@@ -269,12 +336,18 @@ impl<W: MobWorld + ?Sized> Host for Animal<'_, W> {
             S::Melee => self.m.wolf_melee_can_continue(ctx),
             // `LeapAtTargetGoal.canContinueToUse`: until it lands.
             S::Leap => !self.m.on_ground,
+            S::RunAround => self.m.run_around_can_continue(),
+            // `RandomStandGoal.canContinueToUse` is false.
+            S::Stand => false,
+            S::PolarMelee => self.m.polar_melee_target(),
         }
     }
 
     fn start(&mut self, goal: usize) {
         match self.table[goal].slot {
-            S::Float | S::Look(_) => {}
+            S::Float | S::Look(_) | S::PolarMelee => {}
+            S::RunAround => self.m.run_around_start(self.world),
+            S::Stand => self.m.random_stand_start(),
             S::Melee => self.m.wolf_melee_start(),
             S::Leap => self.m.wolf_leap_start(self.ctx),
             S::Table(t) => {
@@ -324,7 +397,9 @@ impl<W: MobWorld + ?Sized> Host for Animal<'_, W> {
 
     fn stop(&mut self, goal: usize) {
         match self.table[goal].slot {
-            S::Float | S::Leap => {}
+            S::Float | S::Leap | S::RunAround | S::Stand => {}
+            // `MeleeAttackGoal.stop`: the navigation stops.
+            S::PolarMelee => self.m.stop_navigation(),
             S::Melee => self.m.wolf_melee_stop(self.ctx),
             S::Table(t) => {
                 let e = self.entry(t);
@@ -370,7 +445,9 @@ impl<W: MobWorld + ?Sized> Host for Animal<'_, W> {
         match self.table[goal].slot {
             // The float jump is the mob's buoyancy in water and lava; the
             // panic, stroll, melee and eating run in their own code.
-            S::Float | S::EatGrass | S::Sit | S::Melee | S::Leap => {}
+            // The polar bear's chase and bite run in `polar_think`.
+            S::Float | S::EatGrass | S::Sit | S::Melee | S::Leap | S::Stand | S::PolarMelee => {}
+            S::RunAround => self.m.run_around_tick(self.rng),
             S::Table(t) => {
                 let e = self.entry(t);
                 // R11: so does `WolfAvoidEntityGoal.tick`.
@@ -474,7 +551,13 @@ impl Mob {
         self.goals.sel = sel;
         // Damage armed a panic the selector's full update couldn't start: it
         // is dropped. (Between full updates the armed run already moves.)
-        let panic = index_of(self.kind, S::Table(0)).is_some_and(|i| sel.running(i));
+        // R11b: a table without a panic goal (skeleton and zombie horses)
+        // drops it too.
+        let panic = goals::table(self.kind)
+            .iter()
+            .position(|e| e.goal == G::Panic)
+            .and_then(|t| index_of(self.kind, S::Table(t as u8)))
+            .is_some_and(|i| sel.running(i));
         if full && self.ai == Ai::Panic && !panic {
             self.ai = Ai::Idle;
             self.path_move = false;

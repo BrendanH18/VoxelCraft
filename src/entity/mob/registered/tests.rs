@@ -304,3 +304,156 @@ fn a_cow_looks_at_players_from_its_selector() {
         assert!((38..=84).contains(&held), "seed {seed}: {held}");
     }
 }
+
+/// R11b: the horse family's and the polar bear's tables hold every goal of
+/// their movement and look tables once, at its 26.3 priority and flags, and
+/// their own goals where `registerGoals` puts them.
+#[test]
+fn r11b_tables_hold_every_goal_with_javas_flags() {
+    use MobKind as K;
+    for kind in [K::Horse, K::Donkey, K::Mule, K::ZombieHorse, K::SkeletonHorse, K::PolarBear] {
+        let t = table(kind).unwrap();
+        for (i, e) in goals::table(kind).iter().enumerate() {
+            let regs: Vec<_> = t.iter().filter(|r| r.slot == Slot::Table(i as u8)).collect();
+            assert_eq!(regs.len(), 1, "{kind:?} {:?}", e.goal);
+            assert_eq!(regs[0].spec.priority, e.priority, "{kind:?} {:?}", e.goal);
+            let flags = match e.goal {
+                G::Panic | G::Stroll => MOVE,
+                G::Breed | G::Tempt => MOVE | LOOK,
+                G::FollowParent => 0,
+                other => panic!("{kind:?}: unexpected {other:?}"),
+            };
+            assert_eq!(regs[0].spec.flags, flags, "{kind:?} {:?}", e.goal);
+        }
+        for (i, (priority, moves, every)) in crate::entity::mob::Mob::look_goal_traits(kind).into_iter().enumerate() {
+            let regs: Vec<_> = t.iter().filter(|r| r.slot == Slot::Look(i as u8)).collect();
+            assert_eq!(regs.len(), 1, "{kind:?} look {i}");
+            assert_eq!(
+                (regs[0].spec.priority, regs[0].spec.flags, regs[0].spec.every_tick),
+                (priority, if moves { MOVE | LOOK } else { LOOK }, every)
+            );
+        }
+        let find = |s| t.iter().find(|r| r.slot == s).map(|r| (r.spec.priority, r.spec.flags, r.spec.every_tick));
+        // `SkeletonHorse.addBehaviourGoals` registers no `FloatGoal`.
+        assert_eq!(find(Slot::Float), (kind != K::SkeletonHorse).then_some((0, JUMP, true)), "{kind:?}");
+        if kind == K::PolarBear {
+            assert_eq!(find(Slot::PolarMelee), Some((1, MOVE | LOOK, true)));
+            // Registered before the panic goal at the same priority.
+            let melee = t.iter().position(|r| r.slot == Slot::PolarMelee).unwrap();
+            assert!(melee < index_of(kind, Slot::Table(0)).unwrap());
+        } else {
+            assert_eq!(find(Slot::RunAround), Some((1, MOVE, false)), "{kind:?}");
+            assert_eq!(find(Slot::Stand), Some((9, 0, true)), "{kind:?}");
+            // `registerGoals` before `addBehaviourGoals`: the run-around
+            // goal is registered first, the float goal after the stand goal.
+            assert_eq!(t[0].slot, Slot::RunAround);
+            let has_panic = goals::table(kind).iter().any(|e| e.goal == G::Panic);
+            assert_eq!(has_panic, matches!(kind, K::Horse | K::Donkey | K::Mule), "{kind:?}: MountPanicGoal");
+        }
+    }
+    // Zombie horses follow red mushrooms (`#zombie_horse_food`), horses the
+    // golden foods.
+    let mushroom = Item::from_block(Block::RED_MUSHROOM);
+    assert!(goals::tempted_by(MobKind::ZombieHorse, mushroom));
+    assert!(!goals::tempted_by(MobKind::Horse, mushroom));
+    assert!(goals::tempted_by(MobKind::Horse, Item::GOLDEN_CARROT));
+}
+
+/// R11b: an untamed horse carrying a player runs `RunAroundLikeCrazyGoal`
+/// (1, `MOVE`) from its selector, walking at 1.2, which keeps the stroll and
+/// the random look (both `MOVE`) off; the rider is thrown or the horse tamed
+/// on the goal's own roll.
+#[test]
+fn an_untamed_ridden_horse_runs_around_from_its_selector() {
+    let w = Grid::flat(0);
+    let c = ctx(vec![player(1, DVec3::new(20.5, 0.0, 0.5), None)]);
+    let mut e = Entities::new(21);
+    let i = spawn(&mut e, MobKind::Horse, DVec3::new(0.5, 0.0, 0.5));
+    e.mobs[i].mount.as_mut().unwrap().rider = Some(PlayerId(1));
+    let mut ran = false;
+    for _ in 0..400 {
+        e.update(0.05, &w, &c);
+        let s = e.mobs[i].mount.as_ref().unwrap();
+        if s.rider.is_none() || s.tame {
+            break;
+        }
+        if e.mobs[i].slot_running(Slot::RunAround) {
+            ran = true;
+            assert_eq!(holder(&e, i, MOVE), Some(Slot::RunAround));
+            assert!(!e.mobs[i].slot_running(Slot::Look(1)));
+        }
+    }
+    assert!(ran, "the goal ran");
+    let s = e.mobs[i].mount.as_ref().unwrap();
+    assert!(s.rider.is_none() || s.tame, "thrown or tamed within 20 seconds");
+    assert!(!e.mobs[i].slot_running(Slot::RunAround) || s.tame);
+}
+
+/// R11b: `PolarBearMeleeAttackGoal` (1) holds `MOVE` and `LOOK` while the
+/// bear has a target, so `PanicGoal` (1, registered after it) can't take
+/// over; a cub never runs it.
+#[test]
+fn a_polar_bears_attack_runs_in_its_selector() {
+    use crate::entity::nether::Foe;
+    use crate::entity::polar_bear::Aim;
+    let w = Grid::flat(0);
+    let c = ctx(vec![]);
+    let mut e = Entities::new(23);
+    let i = spawn(&mut e, MobKind::PolarBear, DVec3::new(0.5, 0.0, 0.5));
+    let mut rng = crate::entity::Rng::new(3);
+    let aim = Aim {
+        foe: Foe::Player(PlayerId(1)),
+        pos: DVec3::new(6.5, 0.0, 0.5),
+        shape: crate::player::SHAPE,
+        eye: crate::player::EYE_HEIGHT,
+    };
+    e.mobs[i].polar_bear.as_mut().unwrap().current = Some(aim);
+    for _ in 0..2 {
+        e.mobs[i].run_goals(&w, &c, &mut rng);
+    }
+    assert_eq!(holder(&e, i, MOVE), Some(Slot::PolarMelee));
+    assert_eq!(holder(&e, i, LOOK), Some(Slot::PolarMelee));
+    e.mobs[i].damage(1.0, None, &mut rng);
+    for _ in 0..4 {
+        e.mobs[i].run_goals(&w, &c, &mut rng);
+    }
+    assert_eq!(holder(&e, i, MOVE), Some(Slot::PolarMelee), "panic at the same priority can't take over");
+    e.mobs[i].polar_bear.as_mut().unwrap().current = None;
+    for _ in 0..2 {
+        e.mobs[i].run_goals(&w, &c, &mut rng);
+    }
+    assert!(!e.mobs[i].slot_running(Slot::PolarMelee));
+    let cub = spawn(&mut e, MobKind::PolarBear, DVec3::new(4.5, 0.0, 0.5));
+    e.mobs[cub].baby = true;
+    e.mobs[cub].polar_bear.as_mut().unwrap().current = Some(aim);
+    for _ in 0..4 {
+        e.mobs[cub].run_goals(&w, &c, &mut rng);
+    }
+    assert!(!e.mobs[cub].slot_running(Slot::PolarMelee));
+}
+
+/// R11b save and reload: a horse's temper and tameness are saved, its goals
+/// aren't (as in Java); after a reload a rider starts the run-around goal
+/// from the selector again.
+#[test]
+fn a_reloaded_horse_runs_its_selector_again() {
+    let w = Grid::flat(0);
+    let c = ctx(vec![player(1, DVec3::new(20.5, 0.0, 0.5), None)]);
+    let mut e = Entities::new(25);
+    let i = spawn(&mut e, MobKind::Horse, DVec3::new(0.5, 0.0, 0.5));
+    e.mobs[i].mount.as_mut().unwrap().temper = 35;
+    let mut back = Entities::new(26);
+    back.load_nether_mobs(&e.nether_mobs_to_string());
+    back.ensure_mob_ids();
+    let h = back.mobs.iter().position(|m| m.kind == MobKind::Horse).unwrap();
+    let s = back.mobs[h].mount.as_ref().unwrap();
+    assert_eq!((s.temper, s.tame), (35, false));
+    assert!(!back.mobs[h].goals.sel.any_running(), "goals aren't saved");
+    back.mobs[h].mount.as_mut().unwrap().rider = Some(PlayerId(1));
+    let mut ran = false;
+    for _ in 0..40 {
+        back.update(0.05, &w, &c);
+        ran |= back.mobs[h].slot_running(Slot::RunAround);
+    }
+    assert!(ran);
+}
