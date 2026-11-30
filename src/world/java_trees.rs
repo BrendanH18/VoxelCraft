@@ -30,6 +30,11 @@ use serde_json::Value;
 use super::java_placed::{Base, Scratch};
 
 const JAVA_CELL: i32 = 16;
+
+/// R7b: the first free height over the logs and leaves of each Java
+/// chunk's trees, per column: what Java's `MOTION_BLOCKING` heightmap adds
+/// for the plant patches decorated after them in the same chunk.
+pub(super) type TreeTops = rustc_hash::FxHashMap<(i32, i32), rustc_hash::FxHashMap<(i32, i32), i32>>;
 const TREE_SALT: u64 = 0x7EE7_0007;
 
 /// A biome's tree placed feature in Java 26.3.
@@ -291,7 +296,8 @@ fn max_water_depth(f: Feature) -> Option<i32> {
 impl Generator {
     /// Generation 7's trees, huge mushrooms, fallen trees and cacti whose
     /// origin can reach the chunk at `base`.
-    pub(super) fn place_trees_v7(&self, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3) {
+    pub(super) fn place_trees_v7(&self, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3) -> TreeTops {
+        let mut tops = TreeTops::default();
         let reach = TREE_REACH + 8;
         let lo = IVec2::new(base.x - reach, base.z - reach);
         let hi = IVec2::new(base.x + CHUNK_SIZE_I + reach, base.z + CHUNK_SIZE_I + reach);
@@ -322,11 +328,19 @@ impl Generator {
                         if x < lo.x || x >= hi.x || z < lo.y || z >= hi.y {
                             continue;
                         }
-                        self.place_tree_v7(blocks, base, &mut terrain, f, IVec2::new(x, z), &mut tree);
+                        let grown = self.place_tree_v7(blocks, base, &mut terrain, f, IVec2::new(x, z), &mut tree);
+                        let cell = tops.entry((cx, cz)).or_default();
+                        for (p, b) in grown.into_iter().flatten() {
+                            if b.is_log() || b.is_leaves() {
+                                let top = cell.entry((p.x, p.z)).or_insert(i32::MIN);
+                                *top = (*top).max(p.y + 1);
+                            }
+                        }
                     }
                 }
             }
         }
+        tops
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -338,36 +352,35 @@ impl Generator {
         f: Feature,
         at: IVec2,
         rng: &mut Rng,
-    ) {
+    ) -> Option<Vec<(IVec3, Block)>> {
         let col = self.terrain_column(at.x, at.y);
         if !features_of(col.biome).contains(&f) || !self.terrain_vegetation(at.x, at.y) {
-            return;
+            return None;
         }
         if col.height + TREE_TOP < base.y || col.height - 8 > base.y + CHUNK_SIZE_I {
-            return;
+            return None;
         }
         if matches!(f, Feature::CactusDesert | Feature::CactusDecorated) {
             self.cactus_patch(blocks, base, at, rng);
-            return;
+            return None;
         }
         if f == Feature::Waterlily {
             self.waterlily_patch(blocks, base, at, rng);
-            return;
+            return None;
         }
         if f == Feature::ForestRock {
             self.forest_rock(blocks, base, IVec3::new(at.x, col.height + 1, at.y), rng);
-            return;
+            return None;
         }
         // `surface_water_depth_filter`: the sea fills up to y 62, over
         // ground lower than that.
         if let Some(depth) = max_water_depth(f)
             && SEA_LEVEL - 1 - col.height > depth
         {
-            return;
+            return None;
         }
         let ground = IVec3::new(at.x, col.height, at.y);
-        let origin = ground + IVec3::Y;
-        let Some(sel) = jf::configured_named(selector(f)) else { return };
+        let Some(sel) = jf::configured_named(selector(f)) else { return None };
         // Generation 5's poplars stay the engine's port (`poplar_trees`);
         // the dappled forest's spruces are Java's `spruce_checked` (R7b).
         if f == Feature::Dappled {
@@ -384,12 +397,11 @@ impl Generator {
             }
             if choice == 3 {
                 let spruce = Value::String("spruce_checked".into());
-                self.grow_v7(blocks, base, terrain, ground, &spruce, None, rng);
-                return;
+                return self.grow_v7(blocks, base, terrain, ground, &spruce, None, rng);
             }
             let surface = self.ground_block(col, at.x, at.y);
             if !ob::dirt_like(surface) {
-                return;
+                return None;
             }
             let mut tree_blocks: Vec<(IVec3, Block)> = Vec::new();
             let ground_at = |x: i32, z: i32| Some(self.terrain_column(x, z).height);
@@ -397,23 +409,24 @@ impl Generator {
                 tree_blocks.push((p, b))
             });
             if !tree_blocks.is_empty() && self.tree_terrain_clear(ground, &tree_blocks) {
-                for (p, b) in tree_blocks {
+                for &(p, b) in &tree_blocks {
                     Self::put(blocks, base, p, b);
                 }
+                return Some(tree_blocks);
             }
-            return;
+            return None;
         }
         // Java's selectors draw first: a fallen tree is R7's port of
         // `FallenTreeFeature`, everything else runs from Java's data.
         let mut probe = Rng(rng.0);
         let choice = choose(sel, &mut probe);
         if let Some((wood, super_birch)) = fallen(&choice) {
-            return self.fallen_tree(blocks, base, ground, wood, super_birch, &mut probe);
+            self.fallen_tree(blocks, base, ground, wood, super_birch, &mut probe);
+            return None;
         }
         let filter = top_sapling(f).map(|s| serde_json::json!({"type": "would_survive", "state": s}));
         let selector = serde_json::json!({ "feature": sel.clone(), "placement": [] });
-        self.grow_v7(blocks, base, terrain, ground, &selector, filter.as_ref(), rng);
-        let _ = origin;
+        self.grow_v7(blocks, base, terrain, ground, &selector, filter.as_ref(), rng)
     }
 
     /// Runs the placed feature `placed` (a tree selector or a tree) from the
@@ -431,22 +444,22 @@ impl Generator {
         placed: &Value,
         filter: Option<&Value>,
         rng: &mut Rng,
-    ) {
+    ) -> Option<Vec<(IVec3, Block)>> {
         let origin = ground + IVec3::Y;
         let mut own = Rng(rng.next_u64());
         let mut scratch = Scratch::new(terrain);
         if let Some(filter) = filter
             && !jf::test(filter, &mut scratch, origin)
         {
-            return;
+            return None;
         }
         if !jf::place_placed(placed, &mut scratch, &mut own, origin) {
-            return;
+            return None;
         }
         let grown: Vec<(IVec3, Block)> =
             scratch.placed.iter().filter(|(_, (was, now))| was != now).map(|(&p, &(_, now))| (p, now)).collect();
         if grown.is_empty() || !self.tree_terrain_clear(ground, &grown) {
-            return;
+            return None;
         }
         for (&p, &(was, now)) in &scratch.placed {
             let l = p - base;
@@ -463,6 +476,7 @@ impl Generator {
                 blocks[i] = now;
             }
         }
+        Some(grown)
     }
 
     /// Whether `p` is open for a fallen log (`TreeFeature.validTreePos`)

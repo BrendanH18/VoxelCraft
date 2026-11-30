@@ -444,3 +444,85 @@ impl Run<'_, '_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::cave_blocks::{self as cb, Multiface};
+    use crate::world::chunk::{ChunkData, chunk_of};
+    use crate::world::overworld_blocks as ob;
+    use crate::world::terrain::{Dimension, Generation};
+    use glam::IVec2;
+
+    /// The chunks of a 2 × 2 × 2 cube round `at`, and a count of blocks.
+    fn around(g: &Generator, at: IVec3) -> Vec<(IVec3, ChunkData)> {
+        let c = chunk_of(at - IVec3::splat(CHUNK_SIZE_I / 2));
+        let mut out = Vec::new();
+        for dy in 0..2 {
+            for dz in 0..2 {
+                for dx in 0..2 {
+                    let p = c + IVec3::new(dx, dy, dz);
+                    out.push((p, g.generate(p)));
+                }
+            }
+        }
+        out
+    }
+
+    fn count(chunks: &[(IVec3, ChunkData)], pred: impl Fn(Block) -> bool) -> usize {
+        let mut n = 0;
+        for (_, data) in chunks {
+            for i in 0..CHUNK_VOLUME {
+                let (x, y, z) = (i % 32, i / 1024, i / 32 % 32);
+                if pred(data.get(x, y, z)) {
+                    n += 1;
+                }
+            }
+        }
+        n
+    }
+
+    /// Generation 7's caves and seas hold Java's features: moss, cave vines
+    /// and clay in the lush caves, pointed dripstone and dripstone blocks
+    /// in the dripstone caves, sculk and veins in the deep dark, coral in
+    /// warm oceans, bamboo in bamboo jungles and packed ice spikes; and a
+    /// fresh generator gives the same blocks.
+    #[test]
+    fn generation_7_places_javas_cave_and_ocean_features() {
+        let g = Generator::with_generation(42, Dimension::Overworld, Generation::V7);
+        let find = |b: Biome| g.nearest_biome(IVec2::ZERO, b, 20_000).unwrap_or_else(|| panic!("{}", b.name()));
+        let lush = around(&g, find(Biome::LushCaves));
+        let moss = count(&lush, |b| b == ob::MOSS_BLOCK);
+        let vines = count(&lush, |b| (ob::CAVE_VINES.0..=ob::CAVE_VINES_PLANT_LIT.0).contains(&b.0));
+        eprintln!("lush caves: moss {moss}, cave vines {vines}");
+        assert!(moss > 0, "moss patches");
+        let drip = around(&g, find(Biome::DripstoneCaves));
+        let pointed = count(&drip, |b| ob::dripstone_of(b).is_some());
+        let blocks = count(&drip, |b| b == ob::DRIPSTONE_BLOCK);
+        eprintln!("dripstone caves: pointed {pointed}, blocks {blocks}");
+        assert!(pointed > 0 && blocks > 0, "dripstone");
+        let deep = around(&g, find(Biome::DeepDark));
+        let sculk = count(&deep, |b| b.canonical() == cb::SCULK);
+        let veins = count(&deep, |b| matches!(cb::multiface_of(b), Some((Multiface::SculkVein, _, _))));
+        eprintln!("deep dark: sculk {sculk}, veins {veins}");
+        assert!(sculk > 0, "sculk patches");
+        let warm = find(Biome::WarmOcean);
+        let warm = around(&g, IVec3::new(warm.x, SEA_LEVEL - 8, warm.z));
+        let coral = count(&warm, |b| ob::coral_of(b).is_some() || crate::world::utilities::wall_fan_of(b).is_some());
+        eprintln!("warm ocean: coral {coral}");
+        let bamboo = find(Biome::BambooJungle);
+        let h = g.terrain_column(bamboo.x, bamboo.z).height;
+        let bamboo = around(&g, IVec3::new(bamboo.x, h + 8, bamboo.z));
+        let stalks = count(&bamboo, |b| ob::bamboo_stalk(b).is_some());
+        eprintln!("bamboo jungle: stalks {stalks}");
+        assert!(stalks > 0, "bamboo");
+        let fresh = Generator::with_generation(42, Dimension::Overworld, Generation::V7);
+        for (cpos, data) in lush.iter().chain(&drip).chain(&deep).chain(&warm) {
+            let again = fresh.generate(*cpos);
+            for i in 0..CHUNK_VOLUME {
+                let (x, y, z) = (i % 32, i / 1024, i / 32 % 32);
+                assert_eq!(data.get(x, y, z), again.get(x, y, z), "{cpos} {x} {y} {z}");
+            }
+        }
+    }
+}

@@ -1057,12 +1057,13 @@ impl Generator {
         }
         if base.y <= max_h + TREE_TOP && top >= min_h - 40 {
             self.column_features(&mut blocks, base, &columns);
+            let mut tops = Default::default();
             if self.generation >= Generation::V7 {
                 // R7b: Java's bamboo comes before the trees.
                 self.java_placed_v7(&mut blocks, base, java_placed::Pass::BeforeTrees);
                 // R7 (GEN-03): Java's tree, huge mushroom, fallen tree,
                 // cactus and forest rock features.
-                self.place_trees_v7(&mut blocks, base);
+                tops = self.place_trees_v7(&mut blocks, base);
             } else {
                 self.place_trees(&mut blocks, base);
                 if self.generation >= Generation::V2 {
@@ -1072,7 +1073,7 @@ impl Generator {
             self.place_plants(&mut blocks, base, &columns);
             if self.generation >= Generation::V7 {
                 // R7 (GEN-03): Java's surface plant patches.
-                self.place_plants_v7(&mut blocks, base);
+                self.place_plants_v7(&mut blocks, base, &tops);
                 // R7b: vines, pale moss patches and the ocean vegetation.
                 self.java_placed_v7(&mut blocks, base, java_placed::Pass::Vegetal);
             } else if self.generation >= Generation::V2 {

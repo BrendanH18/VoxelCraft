@@ -677,6 +677,7 @@ impl Spreader<'_> {
     }
 
     /// `MultifaceSpreader.spreadAll` with the sculk vein's spreader.
+    #[allow(clippy::needless_range_loop)]
     fn spread_veins(&mut self, state: Block, pos: IVec3, same_cell: bool) -> u32 {
         let (faces, other) = match vein(state) {
             Some((f, _)) => (f, false),

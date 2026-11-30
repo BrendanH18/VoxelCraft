@@ -138,7 +138,7 @@ fn huge_mushrooms_follow_java() {
         let mut level = Flat::land();
         tree::huge_mushroom(cfg("huge_brown_mushroom"), &mut level, &mut Rng(seed), IVec3::new(0, 65, 0)).unwrap();
         let caps: Vec<i32> =
-            level.set.iter().filter(|(_, &b)| b == ob::BROWN_MUSHROOM_BLOCK).map(|(p, _)| p.y).collect();
+            level.set.iter().filter(|(_, b)| **b == ob::BROWN_MUSHROOM_BLOCK).map(|(p, _)| p.y).collect();
         assert_eq!(caps.len(), 7 * 7 - 4, "a 7 × 7 cap without corners");
         assert!(caps.windows(2).all(|w| w[0] == w[1]));
     }
