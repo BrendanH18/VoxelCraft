@@ -501,3 +501,73 @@ fn cubes_hurt_by_contact_and_target_within_four_blocks_up_or_down() {
         assert_eq!(e.mobs[m].hostile_target().is_some(), targets, "{up} up");
     }
 }
+
+// ------------------------------------------------------------ endermites, blazes, ghasts
+
+/// `Endermite`, `Blaze` and `Ghast.registerGoals` in Java's order,
+/// priorities and flags.
+#[test]
+fn the_endermite_blaze_and_ghast_tables_are_javas() {
+    let rows = |kind| {
+        let (g, gs, t, ts) = tables(kind).unwrap();
+        let goals: Vec<(G, u8, u8, bool)> =
+            g.iter().zip(gs).map(|(&g, s)| (g, s.priority, s.flags, s.every_tick)).collect();
+        let targets: Vec<(T, u8)> = t.iter().zip(ts).map(|(&t, s)| (t, s.priority)).collect();
+        (goals, targets)
+    };
+    let (g, t) = rows(MobKind::Endermite);
+    assert_eq!(
+        g,
+        [
+            (G::Float, 1, JUMP, true),
+            (G::Climb, 1, JUMP, true),
+            (G::Melee, 2, MOVE | LOOK, true),
+            (G::Stroll, 3, MOVE, false),
+            (G::Look, 7, LOOK, false),
+            (G::RandomLook, 8, MOVE | LOOK, true),
+        ]
+    );
+    assert_eq!(t, [(T::HurtBy, 1), (T::Players, 2)]);
+    assert!(alerts_others(MobKind::Endermite) && alerts_others(MobKind::Blaze));
+    let (g, t) = rows(MobKind::Blaze);
+    assert_eq!(
+        g,
+        [
+            (G::BlazeAttack, 4, MOVE | LOOK, true),
+            (G::TowardsHome, 5, MOVE, false),
+            (G::Stroll, 7, MOVE, false),
+            (G::Look, 8, LOOK, false),
+            (G::RandomLook, 8, MOVE | LOOK, true),
+        ]
+    );
+    assert_eq!(t, [(T::HurtBy, 1), (T::Players, 2)]);
+    let (g, t) = rows(MobKind::Ghast);
+    assert_eq!(g, [(G::GhastFloat, 5, MOVE, false), (G::GhastLook, 7, LOOK, true), (G::GhastShoot, 7, 0, true)]);
+    assert_eq!(t, [(T::Players, 1)]);
+}
+
+/// `BlazeAttackGoal` in ticks: in sight within its follow range a blaze
+/// charges 60 ticks, then fires three small fireballs 6 ticks apart and
+/// rests 100: the first volley's shots land on ticks 61, 67 and 73 after
+/// it starts, the next burst 106 ticks later.
+#[test]
+fn blazes_fire_their_bursts_on_javas_ticks() {
+    let world = Grid::flat(0);
+    let mut e = Entities::new(12);
+    let b = spawn(&mut e, MobKind::Blaze, DVec3::new(0.5, 0.0, 0.5));
+    let c = ctx(vec![Target::new(PlayerId(1), DVec3::new(10.5, 0.0, 0.5), true)], SpawnLight::NIGHT, 0.0);
+    let mut shots = Vec::new();
+    let mut started = None;
+    for tick in 0..400 {
+        let events = e.update(0.05, &world, &c);
+        if started.is_none() && e.mobs[b].hostile_target().is_some() {
+            started = Some(tick);
+        }
+        if events.iter().any(|ev| matches!(ev, EntityEvent::Fireball { large: false, .. })) {
+            shots.push(tick);
+        }
+    }
+    assert!(shots.len() >= 6, "{shots:?}");
+    let gaps: Vec<i32> = shots.windows(2).map(|w| w[1] - w[0]).take(4).collect();
+    assert_eq!(gaps, [6, 6, 106, 6], "{shots:?} (target at {started:?})");
+}

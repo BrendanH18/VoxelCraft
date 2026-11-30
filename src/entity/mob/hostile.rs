@@ -64,7 +64,9 @@ use crate::simulation::damage::Cause;
 
 mod cube;
 mod enderman;
+mod fiery;
 pub(crate) use cube::CubeGoals;
+pub(crate) use fiery::FieryGoals;
 pub(crate) use enderman::{EndermanGoals, holdable_blocks};
 
 /// The goals these tables register.
@@ -114,6 +116,16 @@ pub(crate) enum G {
     CubeJumping,
     /// R12d: `CubeMobAttackGoal`.
     CubeAttack,
+    /// R12d: `Blaze.BlazeAttackGoal`.
+    BlazeAttack,
+    /// R12d: `MoveTowardsRestrictionGoal(1.0)`.
+    TowardsHome,
+    /// R12d: `Ghast.RandomFloatAroundGoal`.
+    GhastFloat,
+    /// R12d: `Ghast.GhastLookGoal`.
+    GhastLook,
+    /// R12d: `Ghast.GhastShootFireballGoal`.
+    GhastShoot,
 }
 
 /// The target goals these tables register.
@@ -213,6 +225,18 @@ const CUBE_SPECS: [Spec; 4] = [every_tick(1, JUMP | MOVE), spec(4, LOOK), spec(5
 const CUBE_T: [T; 2] = [T::Players, T::Golems];
 const CUBE_T_SPECS: [Spec; 2] = [spec(1, TARGET), spec(3, TARGET)];
 
+// R12d: `Blaze.registerGoals`.
+const BLAZE: [G; 5] = [G::BlazeAttack, G::TowardsHome, G::Stroll, G::Look, G::RandomLook];
+const BLAZE_SPECS: [Spec; 5] =
+    [every_tick(4, MOVE | LOOK), spec(5, MOVE), spec(7, MOVE), spec(8, LOOK), every_tick(8, MOVE | LOOK)];
+const BLAZE_T: [T; 2] = [T::HurtBy, T::Players];
+const BLAZE_T_SPECS: [Spec; 2] = [spec(1, TARGET), spec(2, TARGET)];
+// R12d: `Ghast.registerGoals`.
+const GHAST: [G; 3] = [G::GhastFloat, G::GhastLook, G::GhastShoot];
+const GHAST_SPECS: [Spec; 3] = [spec(5, MOVE), every_tick(7, LOOK), every_tick(7, 0)];
+const GHAST_T: [T; 1] = [T::Players];
+const GHAST_T_SPECS: [Spec; 1] = [spec(1, TARGET)];
+
 const SKELETON_T: [T; 4] = [T::HurtBy, T::Players, T::Golems, T::BabyTurtles];
 const SKELETON_T_SPECS: [Spec; 4] = [spec(1, TARGET), spec(2, TARGET), spec(3, TARGET), spec(3, TARGET)];
 const WITHER_T: [T; 5] = [T::Piglins, T::HurtBy, T::Players, T::Golems, T::BabyTurtles];
@@ -240,6 +264,8 @@ fn table(kind: MobKind) -> Option<(&'static [G], &'static [Spec])> {
         K::Enderman => (&ENDERMAN, &ENDERMAN_SPECS),
         K::Endermite => (&ENDERMITE, &ENDERMITE_SPECS),
         K::Slime | K::MagmaCube => (&CUBE, &CUBE_SPECS),
+        K::Blaze => (&BLAZE, &BLAZE_SPECS),
+        K::Ghast => (&GHAST, &GHAST_SPECS),
         _ => return None,
     })
 }
@@ -254,6 +280,8 @@ fn targets(kind: MobKind) -> (&'static [T], &'static [Spec]) {
         K::Enderman => (&ENDERMAN_T, &ENDERMAN_T_SPECS),
         K::Endermite => (&ENDERMITE_T, &ENDERMITE_T_SPECS),
         K::Slime | K::MagmaCube => (&CUBE_T, &CUBE_T_SPECS),
+        K::Blaze => (&BLAZE_T, &BLAZE_T_SPECS),
+        K::Ghast => (&GHAST_T, &GHAST_T_SPECS),
         _ => (&SKELETON_T, &SKELETON_T_SPECS),
     }
 }
@@ -310,7 +338,7 @@ const BOW_RADIUS_SQR: f64 = 15.0 * 15.0;
 /// Kinds whose `HurtByTargetGoal` alerts the others of their kind
 /// (`setAlertOthers()`).
 fn alerts_others(kind: MobKind) -> bool {
-    matches!(kind, MobKind::Silverfish | MobKind::Endermite)
+    matches!(kind, MobKind::Silverfish | MobKind::Endermite | MobKind::Blaze)
 }
 
 /// `TargetGoal.unseenMemoryTicks`' default.
@@ -386,6 +414,8 @@ pub(crate) struct HostileGoals {
     pub(crate) enderman: EndermanGoals,
     /// R12d: a slime's or magma cube's move control and goal state.
     pub(crate) cube: CubeGoals,
+    /// R12d: a blaze's or ghast's goal state.
+    pub(crate) fiery: FieryGoals,
     /// R12d: the boxes of the entities near a block-carrying enderman,
     /// which `EndermanLeaveBlockGoal` won't place a block into.
     nearby_boxes: Vec<(DVec3, DVec3)>,
@@ -567,6 +597,10 @@ impl Mob {
         if enderman {
             self.enderman_custom_ai(world, ctx, rng, events);
         }
+        // `Blaze.customServerAiStep` after the goals.
+        if self.kind == MobKind::Blaze {
+            self.blaze_custom_ai(ctx, rng);
+        }
         // R12d: a cube's contact damage (`playerTouch`, `push`); its move
         // control moves it in `cube_tick`, or in a liquid the shared fluid
         // motion carries it its way.
@@ -596,7 +630,7 @@ impl Mob {
             };
             return (self.follow_path(world, speed, false), speed);
         }
-        if running(G::Stroll) || running(G::Merge) {
+        if running(G::Stroll) || running(G::Merge) || running(G::TowardsHome) {
             let speed = self.goal_speed(stroll_modifier(self.kind));
             return (self.follow_path(world, speed, false), speed);
         }
@@ -1008,6 +1042,13 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             // `CubeMobKeepOnJumpingGoal.canUse`: not riding.
             G::CubeJumping => self.m.riding.is_none(),
             G::CubeAttack => self.m.cube_attack_can_use(ctx),
+            G::BlazeAttack => self.m.blaze_attack_can_use(ctx),
+            G::TowardsHome => self.m.towards_home_can_use(world, ctx, self.rng),
+            G::GhastFloat => self.m.ghast_float_can_use(),
+            // `GhastLookGoal.canUse`: always.
+            G::GhastLook => true,
+            // `GhastShootFireballGoal.canUse`: a target.
+            G::GhastShoot => self.m.hostile_target().is_some(),
         }
     }
 
@@ -1044,6 +1085,11 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             G::Freeze | G::LeaveBlock | G::TakeBlock => self.can_use(goal),
             G::CubeFloat | G::CubeDirection | G::CubeJumping => self.can_use(goal),
             G::CubeAttack => self.m.cube_attack_can_continue(ctx),
+            G::BlazeAttack | G::GhastLook | G::GhastShoot => self.can_use(goal),
+            // `MoveTowardsRestrictionGoal.canContinueToUse`: the path runs.
+            G::TowardsHome => !self.m.nav.is_done(),
+            // `RandomFloatAroundGoal.canContinueToUse`: false.
+            G::GhastFloat => false,
         }
     }
 
@@ -1070,6 +1116,11 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             G::Freeze => self.m.stop_navigation(),
             G::CubeAttack => self.m.cube_attack_start(),
             G::CubeFloat | G::CubeDirection | G::CubeJumping => {}
+            G::BlazeAttack => self.m.blaze_attack_start(),
+            G::TowardsHome => self.m.path_move = true,
+            G::GhastFloat => self.m.ghast_float(self.rng),
+            G::GhastLook => {}
+            G::GhastShoot => self.m.ghast_shoot_start(),
         }
     }
 
@@ -1077,6 +1128,13 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
         match self.slots[goal] {
             G::Float | G::Leap | G::Climb | G::Wake | G::Freeze | G::LeaveBlock | G::TakeBlock => {}
             G::CubeFloat | G::CubeDirection | G::CubeJumping | G::CubeAttack => {}
+            G::GhastFloat | G::GhastLook => {}
+            G::BlazeAttack => self.m.blaze_attack_stop(),
+            G::GhastShoot => self.m.ghast_shoot_stop(),
+            G::TowardsHome => {
+                self.m.path_move = false;
+                self.m.nav.stop();
+            }
             G::RestrictSun => self.m.nav.avoid_sun = false,
             G::Table(t) => {
                 let e = self.entry(t);
@@ -1143,6 +1201,10 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             G::CubeDirection => self.m.cube_random_direction_tick(self.rng),
             G::CubeJumping => self.m.cube_keep_jumping_tick(),
             G::CubeAttack => self.m.cube_attack_tick(ctx),
+            G::BlazeAttack => self.wish = Some(self.m.blaze_attack_tick(world, ctx, self.rng, self.events)),
+            G::TowardsHome | G::GhastFloat => {}
+            G::GhastLook => self.m.ghast_look_tick(ctx),
+            G::GhastShoot => self.m.ghast_shoot_tick(world, ctx, self.events),
         }
     }
 }
