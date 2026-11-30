@@ -105,6 +105,37 @@ impl Mob {
         self.pet_cue(call).map(MobSound::Event)
     }
 
+    /// R16c: a piglin's call past its fighting, retreating, admiring and
+    /// celebrating ones (`PiglinAi.getSoundForCurrentActivity`): jealous
+    /// while it sees a player holding a loved item
+    /// (`NEAREST_PLAYER_HOLDING_WANTED_ITEM`), else retreating near a
+    /// repellent (`PiglinSpecificSensor.findNearestRepellent`: a
+    /// `#piglin_repellents` block within 8 across and 4 up or down, a soul
+    /// campfire only lit). The game's piglins don't flee repellents yet;
+    /// this is only the call.
+    pub(crate) fn piglin_mood<W: super::MobWorld + ?Sized>(&self, world: &W, ctx: &super::Ctx) -> Option<Cue> {
+        if self.sees_loved_item_holder(world, ctx) {
+            return Some(Cue::PiglinJealous);
+        }
+        let at = self.pos.floor().as_ivec3();
+        for dy in -4..=4 {
+            for dz in -8..=8 {
+                for dx in -8..=8 {
+                    let Some(b) = world.block(at + glam::IVec3::new(dx, dy, dz)) else { continue };
+                    let repels = match b.name() {
+                        "soul fire" | "soul torch" | "soul wall torch" | "soul lantern" => true,
+                        "soul campfire" => crate::world::utilities::campfire_of(b).is_some_and(|c| c.lit),
+                        _ => false,
+                    };
+                    if repels {
+                        return Some(Cue::PiglinRetreat);
+                    }
+                }
+            }
+        }
+        None
+    }
+
     /// R16b: `cue` at its volume and this mob's `getVoicePitch` (`1 ± 0.2`
     /// triangular; a baby's 0.5 higher), from the mob's own sound stream.
     pub(crate) fn voice_cue(&mut self, cue: Cue) -> MobSound {
@@ -119,7 +150,7 @@ impl Mob {
     /// goat, an angry zoglin, zombified piglin, piglin brute, piglin or
     /// hoglin, and a piglin or hoglin running away (or turning) and a
     /// piglin admiring gold or celebrating.
-    fn state_ambient(&self) -> Option<Cue> {
+    pub(crate) fn state_ambient(&self) -> Option<Cue> {
         use Cue as C;
         let water = self.in_water;
         let n = self.nether.as_deref();

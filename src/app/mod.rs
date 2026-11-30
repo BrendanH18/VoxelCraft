@@ -242,6 +242,9 @@ struct Game {
     /// R16c: the mount and its saddle and body slots last seen on its
     /// screen, so gear put on there sounds as `onEquipItem` plays it.
     mount_seen: Option<(u32, [Option<crate::item::Item>; 2])>,
+    /// R16c: `Hud.lastBubblePopSoundPlayed`, the air bubble whose pop last
+    /// sounded (0 out of water).
+    bubble_popped: i32,
     /// Mouse position in physical pixels (for the inventory screen).
     cursor_px: (f32, f32),
     /// The host player's hands and open screen.

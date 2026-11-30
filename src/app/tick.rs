@@ -197,6 +197,17 @@ impl Game {
             let top = self.session.player.collision_shape().aabb(self.session.player.pos).1.y;
             self.world.douse_in_cauldron(self.session.player.pos, top);
         }
+        self.air_bubble_pops();
+        // R16c: `MobEffect.onEffectAdded`'s sound as Bad Omen or Raid Omen
+        // is newly given (`PLAYERS`, 1, 1, at the player).
+        for effect in self.session.vitals.effects.take_added_sounds() {
+            use voxelcraft::simulation::effects::Effect;
+            let cue = match effect {
+                Effect::RaidOmen => voxelcraft::event_cues::Cue::RaidOmenAdded,
+                _ => voxelcraft::event_cues::Cue::BadOmenAdded,
+            };
+            self.audio.play_event(cue, None, Some(crate::audio::SoundSource::Players));
+        }
         // R16c: `playEntityOnFireExtinguishedSound` as water, rain or powder
         // snow puts the player's fire out (`PLAYERS`, 0.7, `1.6 + (r - r) × 0.4`).
         if burning && !self.session.vitals.burning() && (env.in_water || env.wet || env.in_powder_snow) {
@@ -494,5 +505,33 @@ impl Game {
         self.tick_particles();
         (self.day_time, self.day_count) =
             crate::simulation::advance_day(self.day_time, self.day_count, dt, &self.gamerules);
+    }
+}
+
+impl Game {
+    /// R16c: `Hud.extractAirBubbles`' pop sound: under water, as the air
+    /// supply crosses into another bubble that is popping (the bubble two
+    /// ticks of air ahead is gone), `BUBBLE_POP` once per bubble at the
+    /// player (`PLAYERS`), louder and higher as the bar empties:
+    /// `0.5 + 0.1 × max(0, empty - 2)` and `1 + 0.1 × max(0, empty - 4)`.
+    pub(super) fn air_bubble_pops(&mut self) {
+        let under = self.session.player.head_in_water(&self.world);
+        let max = voxelcraft::simulation::survival::MAX_AIR * 20.0;
+        let air = (self.session.vitals.air * 20.0).round().clamp(0.0, max);
+        if !under {
+            self.bubble_popped = 0;
+            return;
+        }
+        let bubble = |offset: f32| ((air + offset) * 10.0 / max).ceil() as i32;
+        let (full, popping) = (bubble(-2.0), bubble(0.0));
+        let delay = if air != 0.0 { 1.0 } else { 0.0 };
+        let empty = 10 - bubble(delay);
+        if full != popping && (1..=10).contains(&popping) && self.bubble_popped != popping {
+            self.bubble_popped = popping;
+            let volume = 0.5 + 0.1 * (empty - 2).max(0) as f32;
+            let pitch = 1.0 + 0.1 * (empty - 4).max(0) as f32;
+            let cue = voxelcraft::event_cues::Cue::HudBubblePop;
+            self.audio.play_event_with(cue, None, Some(crate::audio::SoundSource::Players), volume, pitch);
+        }
     }
 }

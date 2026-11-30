@@ -796,9 +796,17 @@ impl Entities {
                 vel = DVec3::ZERO;
             }
             let hit = physics::move_box_context(world, &mut d.pos, &mut vel, delta, STAND_SHAPE, context);
+            let fell = d.fall_distance + (start_y - d.pos.y).max(0.0);
             d.fall_distance = super::item::fallen(d.fall_distance, hit.on_ground, start_y, d.pos.y);
             if hit.on_ground {
                 d.vel_y = 0.0;
+                // R16c: `LivingEntity.causeFallDamage`: a landing that would
+                // hurt (`calculateFallDamage` over the safe 3 blocks) plays
+                // `getFallDamageSound`, the stand's `ARMOR_STAND_FALL` (1, 1).
+                if fell > 3.0 + 1e-6 {
+                    let sound = super::MobSound::Event(crate::event_cues::Cue::ArmorStandFall);
+                    self.pending_sounds.push(super::EntityEvent::Sound { sound, pos: d.pos });
+                }
             }
             if d.pos.y < -128.0 {
                 gone.push(i);

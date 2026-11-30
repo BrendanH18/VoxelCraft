@@ -340,6 +340,7 @@ impl Game {
             trade_drag: false,
             trade_seen: None,
             mount_seen: None,
+            bubble_popped: 0,
             cursor_px: (0.0, 0.0),
             body: Default::default(),
             show_hud: !args.no_hud,

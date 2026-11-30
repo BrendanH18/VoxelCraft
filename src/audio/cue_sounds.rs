@@ -5,7 +5,7 @@
 //! generators R16 wrote ([`super::event_sounds`]) and a few of its own.
 
 use super::dsp::{self, Biquad, Mode, Rng, add_mode, crackle, mix_into, noise, samples};
-use super::event_sounds::{blip, bubbles, glint, knock, pour, scrape, swish, warp};
+use super::event_sounds::{blip, knock, pour, scrape, swish, warp};
 use super::voices::{Call, Voice};
 use voxelcraft::event_cues::Cue;
 
@@ -47,6 +47,19 @@ fn conversion(rng: &mut Rng, from: &str, to: &str) -> Vec<f32> {
     let w = warp(rng, 1.0, 1800.0, 500.0, 0.0);
     mix_at(&mut out, &w, 0.35, 0.1);
     out
+}
+
+/// Bubbles over `secs` of `out`, kept inside the buffer.
+fn bubbles(out: &mut [f32], rng: &mut Rng, secs: f32, count: u32, pitch: f32, amp: f32) {
+    let room = (out.len() as f32 / dsp::RATE - 0.05).max(0.0);
+    super::event_sounds::bubbles(out, rng, secs.min(room), count, pitch, amp);
+}
+
+/// A glint at `at` seconds, only where it starts inside the buffer.
+fn glint(out: &mut [f32], at: f32, base: f32, amp: f32) {
+    if samples(at) < out.len() {
+        super::event_sounds::glint(out, at, base, amp);
+    }
 }
 
 /// A ringing mode added only where it fits in `out`.
@@ -705,6 +718,118 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
             let k = knock(rng, 0.1, 200.0, 1200.0, 0.25);
             mix_at(&mut o, &k, 0.6, 0.0);
             (o, 0.45)
+        }
+        DolphinSplash | AxolotlSplash => {
+            let big = cue == DolphinSplash;
+            let mut o = noise(rng, samples(0.5), |t| dsp::ad(t, 0.005, 0.12));
+            Biquad::bandpass(if big { 1100.0 } else { 1600.0 }, 0.7).run(&mut o);
+            bubbles(&mut o, rng, 0.4, if big { 10 } else { 6 }, if big { 600.0 } else { 900.0 }, 0.4);
+            (o, 0.5)
+        }
+        BreezeSlide => {
+            let mut o = swish(rng, 0.45, 1400.0, 0.8);
+            let w = warp(rng, 0.4, 2200.0, 900.0, 0.0);
+            mix_at(&mut o, &w, 0.4, 0.0);
+            (o, 0.5)
+        }
+        BreezeWindBurst => {
+            let mut o = noise(rng, samples(0.8), |t| dsp::ad(t, 0.004, 0.18));
+            Biquad::lowpass(1600.0, 0.7).run(&mut o);
+            ring(&mut o, 0.0, 90.0, 0.7, 0.15, 0.7);
+            let w = swish(rng, 0.6, 2400.0, 0.9);
+            mix_at(&mut o, &w, 0.5, 0.05);
+            (o, 0.6)
+        }
+        ParrotFly => {
+            let mut o = swish(rng, 0.18, 1800.0, 1.4);
+            let s2 = swish(rng, 0.12, 2600.0, 1.6);
+            mix_at(&mut o, &s2, 0.6, 0.05);
+            (o, 0.4)
+        }
+        ArmorStandFall => {
+            let mut o = knock(rng, 0.3, 140.0, 1100.0, 0.3);
+            let k = knock(rng, 0.12, 380.0, 2400.0, 0.2);
+            mix_at(&mut o, &k, 0.6, 0.04);
+            (o, 0.55)
+        }
+        CrossbowLoadingStart | CrossbowLoadingMiddle | CrossbowQuickCharge1 | CrossbowQuickCharge2 | CrossbowQuickCharge3 => {
+            // The string drawn back over the stock: a ratchet, quicker and
+            // brighter the faster the enchantment charges it.
+            let (secs, band) = match cue {
+                CrossbowLoadingMiddle => (0.3, 2200.0),
+                CrossbowQuickCharge1 => (0.3, 2600.0),
+                CrossbowQuickCharge2 => (0.25, 2900.0),
+                CrossbowQuickCharge3 => (0.2, 3200.0),
+                _ => (0.35, 2000.0),
+            };
+            let mut o = scrape(rng, secs, band * 0.8, band * 1.2, (0.4, 1.0));
+            let creak = blip(rng, secs * 0.8, 420.0, 520.0, 0.4);
+            mix_at(&mut o, &creak, 0.4, 0.0);
+            (o, 0.45)
+        }
+        GoldenDandelionUse | GoldenDandelionUnuse => {
+            let up = cue == GoldenDandelionUse;
+            let mut o = vec![0.0; samples(0.7)];
+            let notes: [f32; 3] = if up { [784.0, 988.0, 1175.0] } else { [1175.0, 988.0, 784.0] };
+            for (i, f) in notes.into_iter().enumerate() {
+                glint(&mut o, 0.07 * i as f32, f, 0.35);
+            }
+            let r = scrape(rng, 0.2, 2400.0, 3200.0, (0.3, 0.8));
+            mix_at(&mut o, &r, 0.2, 0.0);
+            (o, 0.45)
+        }
+        BadOmenAdded | RaidOmenAdded => {
+            // A low, ominous swell (the raid's darker).
+            let raid = cue == RaidOmenAdded;
+            let mut o = vec![0.0; samples(1.6)];
+            for (f, a) in [(110.0, 1.0), (164.8, 0.5), (233.1, 0.35)] {
+                let f = if raid { f * 0.84 } else { f };
+                ring(&mut o, 0.0, f, a, 0.6, 1.0);
+            }
+            let w = warp(rng, 1.2, 300.0, 900.0, if raid { 0.0 } else { 600.0 });
+            mix_at(&mut o, &w, 0.3, 0.1);
+            (o, 0.55)
+        }
+        HudBubblePop => {
+            let mut o = blip(rng, 0.07, 700.0, 1400.0, 0.0);
+            let n = noise(rng, samples(0.03), |t| dsp::ad(t, 0.001, 0.008));
+            mix_at(&mut o, &n, 0.3, 0.0);
+            (o, 0.4)
+        }
+        SmallSulfurCubeHurt | SmallSulfurCubeDeath => {
+            let call = if cue == SmallSulfurCubeHurt { Call::Hurt } else { Call::Death };
+            let mut o = voice(rng, "sulfur_cube", call, 1.35);
+            Biquad::highpass(300.0, 0.7).run(&mut o);
+            (o, 0.5)
+        }
+        SmallSulfurCubeJump => {
+            let mut o = blip(rng, 0.12, 300.0, 520.0, 0.3);
+            let sq = noise(rng, samples(0.1), |t| dsp::ad(t, 0.005, 0.03));
+            mix_at(&mut o, &sq, 0.3, 0.0);
+            (o, 0.45)
+        }
+        PiglinJealous => {
+            let mut o = voice(rng, "piglin", Call::Ambient, 0.95);
+            let g = voice(rng, "piglin", Call::Hurt, 1.1);
+            mix_at(&mut o, &g, 0.4, 0.1);
+            (o, 0.55)
+        }
+        BabyHorseBreathe => {
+            let mut o = noise(rng, samples(0.5), |t| dsp::ad(t, 0.08, 0.15));
+            Biquad::bandpass(1400.0, 1.0).run(&mut o);
+            (o, 0.4)
+        }
+        DecoratedPotInsertFail => {
+            let mut o = knock(rng, 0.15, 330.0, 2400.0, 0.25);
+            let k = knock(rng, 0.1, 290.0, 2000.0, 0.2);
+            mix_at(&mut o, &k, 0.6, 0.09);
+            (o, 0.5)
+        }
+        ShelfMushroomBounce => {
+            let mut o = blip(rng, 0.2, 220.0, 380.0, 0.3);
+            let k = knock(rng, 0.15, 150.0, 900.0, 0.3);
+            mix_at(&mut o, &k, 0.7, 0.0);
+            (o, 0.5)
         }
         _ => return None,
     };

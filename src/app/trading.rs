@@ -238,10 +238,11 @@ impl Game {
         let (kind, pos, in_water) = (m.kind, m.pos, m.in_water);
         use voxelcraft::entity::MobSound;
         let mut sounds = Vec::new();
-        if gear[0] != was[0] && gear[0] == Some(crate::item::Item::SADDLE) {
-            if let Some(cue) = voxelcraft::entity::mounts::saddle_cue(kind, in_water) {
-                sounds.push(MobSound::Event(cue));
-            }
+        if gear[0] != was[0]
+            && gear[0] == Some(crate::item::Item::SADDLE)
+            && let Some(cue) = voxelcraft::entity::mounts::saddle_cue(kind, in_water)
+        {
+            sounds.push(MobSound::Event(cue));
         }
         if gear[1] != was[1]
             && let Some(item) = gear[1]

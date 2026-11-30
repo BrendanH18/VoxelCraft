@@ -376,8 +376,11 @@ fn copper_golem_event(a: crate::entity::copper_golem::Sound, stage: u8) -> Strin
         C::Spawn => "entity.copper_golem.spawn".into(),
         C::Spin => format!("entity.{golem}.spin"),
         C::Step => format!("entity.{golem}.step"),
-        C::Get => "entity.copper_golem.item_drop".into(),
-        C::NoGet => "entity.copper_golem.no_item_get".into(),
+        // R16c: `CopperGolemAi`'s pickup sounds as 26.3 registers them:
+        // `COPPER_GOLEM_ITEM_GET` is `no_item_get` and `COPPER_GOLEM_ITEM_NO_GET`
+        // is `no_item_no_get` (the drop's event stood in for the first).
+        C::Get => "entity.copper_golem.no_item_get".into(),
+        C::NoGet => "entity.copper_golem.no_item_no_get".into(),
         C::Drop => "entity.copper_golem.item_drop".into(),
         C::NoDrop => "entity.copper_golem.item_no_drop".into(),
         C::Shear => "entity.copper_golem.shear".into(),

@@ -1117,7 +1117,12 @@ impl Game {
                                 let sound = Sound::MobStep(cue);
                                 self.audio.play_in(SoundSource::Neutral, sound, Some(pos), volume * 0.15, (pitch, pitch));
                                 if cue == C::HorseGallop && horse && self.audio.chance(0.1) {
-                                    let breathe = Sound::MobStep(C::HorseBreathe);
+                                    // R16c: `playGallopSound`'s baby breath for a foal.
+                                    let breathe = if baby {
+                                        Sound::Event(voxelcraft::event_cues::Cue::BabyHorseBreathe)
+                                    } else {
+                                        Sound::MobStep(C::HorseBreathe)
+                                    };
                                     self.audio.play_in(SoundSource::Neutral, breathe, Some(pos), volume * 0.6, (pitch, pitch));
                                 }
                             }
@@ -1627,13 +1632,16 @@ impl Game {
             sessions.extend(self.agents.players.values_mut().filter(|b| b.active).map(|b| &mut b.agent.session));
         }
         voxelcraft::entity::wind::wind_burst(&mut self.world, &mut self.mobs.entities, &mut sessions, burst);
-        self.audio.play_in(
-            SoundSource::Neutral,
-            Sound::Breeze(voxelcraft::entity::breeze::Cue::Burst),
-            Some(burst.center),
-            1.0,
-            (0.9, 1.1),
-        );
+        // R16c: a breeze's charge (`BreezeWindCharge.explode`) and the Wind
+        // Charged effect's burst (`WindChargedMobEffect`) play
+        // `BREEZE_WIND_CHARGE_BURST`; a player's charge its own.
+        let breeze = burst.knockback == voxelcraft::entity::wind::BREEZE_KNOCKBACK && !burst.resets_fall;
+        let sound = if breeze {
+            Sound::Event(voxelcraft::event_cues::Cue::BreezeWindBurst)
+        } else {
+            Sound::Breeze(voxelcraft::entity::breeze::Cue::Burst)
+        };
+        self.audio.play_in(SoundSource::Neutral, sound, Some(burst.center), 1.0, (0.9, 1.1));
     }
 
     /// Before a save: End crystal hits still queued for the next tick are

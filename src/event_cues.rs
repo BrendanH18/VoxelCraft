@@ -763,6 +763,45 @@ cues! {
     ArrowHitPlayer => "entity.arrow.hit_player", 0.18, Fixed(0.45), Players;
     BoatPaddleWater => "entity.boat.paddle_water", 1.0, Uniform(0.8, 1.2), Neutral;
     BoatPaddleLand => "entity.boat.paddle_land", 1.0, Uniform(0.8, 1.2), Neutral;
+    // Dolphins and axolotls splashing into water (`doWaterSplashEffect`:
+    // the move's volume, `1 ± 0.4`); the breeze's slide (1, 1) and its
+    // charge's burst (the wind charge's volume and pitch).
+    DolphinSplash => "entity.dolphin.splash", 1.0, Triangle(1.0, 0.4), Neutral;
+    AxolotlSplash => "entity.axolotl.splash", 1.0, Triangle(1.0, 0.4), Neutral;
+    BreezeSlide => "entity.breeze.slide", 1.0, Fixed(1.0), Hostile;
+    BreezeWindBurst => "entity.breeze.wind_burst", 1.0, Uniform(0.9, 1.1), Neutral;
+    // A parrot's wing beat (`onFlap`: 0.15, 1), an armor stand's hard
+    // landing (`getFallDamageSound`: 1, 1), a crossbow charging
+    // (`onUseTick`: `PLAYERS`, 0.5, 1), a golden dandelion locking or
+    // freeing a baby's age (`PLAYERS`, 1, 1) and Bad Omen or Raid Omen
+    // given (`onEffectAdded`: 1, 1).
+    ParrotFly => "entity.parrot.fly", 0.15, Fixed(1.0), Neutral;
+    ArmorStandFall => "entity.armor_stand.fall", 1.0, Fixed(1.0), Neutral;
+    CrossbowLoadingStart => "item.crossbow.loading_start", 0.5, Fixed(1.0), Players;
+    CrossbowLoadingMiddle => "item.crossbow.loading_middle", 0.5, Fixed(1.0), Players;
+    CrossbowQuickCharge1 => "item.crossbow.quick_charge_1", 0.5, Fixed(1.0), Players;
+    CrossbowQuickCharge2 => "item.crossbow.quick_charge_2", 0.5, Fixed(1.0), Players;
+    CrossbowQuickCharge3 => "item.crossbow.quick_charge_3", 0.5, Fixed(1.0), Players;
+    GoldenDandelionUse => "item.golden_dandelion.use", 1.0, Fixed(1.0), Players;
+    GoldenDandelionUnuse => "item.golden_dandelion.unuse", 1.0, Fixed(1.0), Players;
+    BadOmenAdded => "event.mob_effect.bad_omen", 1.0, Fixed(1.0), Players;
+    RaidOmenAdded => "event.mob_effect.raid_omen", 1.0, Fixed(1.0), Players;
+    // The air bar's pop (`Hud.playAirBubblePoppedSound`, its own volume
+    // and pitch, `PLAYERS`).
+    HudBubblePop => "ui.hud.bubble_pop", 1.0, Fixed(1.0), Players;
+    // A tiny sulfur cube's hurt, death (`makeSound`: `getSoundVolume`'s
+    // 0.4, the voice pitch) and hop.
+    SmallSulfurCubeHurt => "entity.small_sulfur_cube.hurt", 0.4, Triangle(1.5, 0.2), Neutral;
+    SmallSulfurCubeDeath => "entity.small_sulfur_cube.death", 0.4, Triangle(1.5, 0.2), Neutral;
+    SmallSulfurCubeJump => "entity.small_sulfur_cube.jump", 0.4, Triangle(1.4, 0.28), Neutral;
+    // A piglin's jealous call (`makeSound`), a foal's breath at a gallop
+    // (`playGallopSound`: the step's volume × 0.6, its pitch).
+    PiglinJealous => "entity.piglin.jealous", 1.0, Triangle(1.0, 0.2), Hostile;
+    BabyHorseBreathe => "entity.baby_horse.breathe", 0.6, Fixed(1.0), Neutral;
+    // A decorated pot refusing an item (`useWithoutItem`: 1, 1) and a shelf
+    // mushroom bouncing someone (`bounceOn`: 1, 1).
+    DecoratedPotInsertFail => "block.decorated_pot.insert_fail", 1.0, Fixed(1.0), Blocks;
+    ShelfMushroomBounce => "block.shelf_mushroom.bounce", 1.0, Fixed(1.0), Blocks;
 }
 
 impl Cue {

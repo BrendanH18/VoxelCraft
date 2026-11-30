@@ -136,7 +136,7 @@ impl Game {
             MobKind::Nautilus | MobKind::ZombieNautilus => (C::NautilusRiding, true),
             _ => return,
         };
-        let eye = m.pos + DVec3::Y * f64::from(m.shape().height) * 0.85;
+        let eye = m.pos + DVec3::Y * m.shape().height * 0.85;
         let eye_in_water = self.world.get_block(eye.floor().as_ivec3()).is_some_and(|b| b.holds_water());
         let speed = (m.vel / 20.0).length() as f32;
         if eye_in_water != underwater || speed < 0.01 {

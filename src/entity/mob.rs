@@ -2721,6 +2721,13 @@ impl Mob {
                 MobSound::Death(kind @ (MobKind::Slime | MobKind::MagmaCube)) if self.size <= 1 => {
                     MobSound::SmallCube(kind, super::Cry::Death)
                 }
+                // R16c: a tiny sulfur cube's own cries (`isTiny`).
+                MobSound::Hurt(MobKind::SulfurCube) if self.is_baby() => {
+                    self.voice_cue(crate::event_cues::Cue::SmallSulfurCubeHurt)
+                }
+                MobSound::Death(MobKind::SulfurCube) if self.is_baby() => {
+                    self.voice_cue(crate::event_cues::Cue::SmallSulfurCubeDeath)
+                }
                 // R16: babies cry at their own pitch, in their own sound set.
                 MobSound::Hurt(kind) if self.is_baby() => MobSound::Baby(kind, super::Cry::Hurt),
                 MobSound::Death(kind) if self.is_baby() => MobSound::Baby(kind, super::Cry::Death),
@@ -2772,6 +2779,15 @@ impl Mob {
             // purr or purreow (`getAmbientSound`).
             let sound = match self.fox_ambient(ctx, rng) {
                 Some(sound) => sound,
+                // R16c: `PiglinAi.getSoundForCurrentActivity` past the states
+                // `state_ambient` covers: jealous while it sees a player
+                // holding a loved item, then retreating near a repellent.
+                None if self.kind == MobKind::Piglin
+                    && self.state_ambient().is_none()
+                    && let Some(cue) = self.piglin_mood(world, ctx) =>
+                {
+                    self.voice_cue(cue)
+                }
                 None => self.pet_ambient().unwrap_or_else(|| self.voiced(MobSound::Ambient(self.kind))),
             };
             let sound = match sound {
@@ -4441,11 +4457,29 @@ impl Mob {
             return;
         }
         let shape = self.shape();
+        let was_in_water = self.in_water;
         self.in_water = if self.kind.is_aquatic() || self.kind == MobKind::Frog {
             world.block((self.pos + DVec3::Y * 0.2).floor().as_ivec3()).is_some_and(Block::holds_water)
         } else {
             physics::is_fluid_at(world, self.pos + DVec3::new(0.0, 0.3, 0.0))
         };
+        // R16c: `doWaterSplashEffect` as a dolphin or axolotl enters water:
+        // its own `getSwimSplashSound` under a speed of 0.25 (at that
+        // volume, `1 ± 0.4`), above it the generic high-speed splash.
+        if !was_in_water && self.in_water && matches!(self.kind, MobKind::Dolphin | MobKind::Axolotl) {
+            let m = self.vel / 20.0;
+            let volume = ((m.x * m.x * 0.2 + m.y * m.y + m.z * m.z * 0.2).sqrt() * 0.2).min(1.0) as f32;
+            let spread = self.sound_roll(1000) as i32 - self.sound_roll(1000) as i32;
+            let pitch = (1000 + spread * 2 / 5) as u16;
+            let sound = if volume >= 0.25 {
+                MobSound::BoatSplash
+            } else if self.kind == MobKind::Dolphin {
+                MobSound::EventWith(crate::event_cues::Cue::DolphinSplash, (volume * 1000.0) as u16, pitch)
+            } else {
+                MobSound::EventWith(crate::event_cues::Cue::AxolotlSplash, (volume * 1000.0) as u16, pitch)
+            };
+            self.cry_after = Some(sound);
+        }
         let hopping = self.kind.is_cube();
         let speed = if hopping { (0.2 + 0.1 * self.size as f64) * 10.0 * effect_speed } else { speed };
         let wish = if hopping && self.on_ground && self.hop_left > 0.0 { None } else { wish };
@@ -4673,6 +4707,10 @@ impl Mob {
         if hit.on_ground && bounce > 0.0 && -falling > 0.08 * 20.0 {
             self.vel.y = -falling * bounce * BOUNCE_DRAG;
             self.bounces = self.bounces.wrapping_add(1);
+            // R16c: `ShelfMushroomBlock.bounceOn` for a living mob.
+            if below.is_some_and(|b| crate::world::gen5_blocks::shelf_of(b).is_some()) {
+                self.cry_after = Some(MobSound::Event(crate::event_cues::Cue::ShelfMushroomBounce));
+            }
         }
         if let Some(s) = &mut self.mount {
             if self.in_water {

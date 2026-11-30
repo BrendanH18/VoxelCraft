@@ -346,6 +346,18 @@ pub(super) fn shot_sound(audio: &mut Audio, ranged: voxelcraft::session::ranged:
     use voxelcraft::session::ranged::Ranged;
     match ranged {
         Ranged::Drawing => {}
+        // R16c: `CrossbowItem.onUseTick`'s charging sounds (`PLAYERS`, 0.5, 1).
+        Ranged::CrossbowCharging { from, quick, middle } => {
+            use voxelcraft::event_cues::Cue as C;
+            let cue = match (middle, quick) {
+                (true, _) => C::CrossbowLoadingMiddle,
+                (false, 1) => C::CrossbowQuickCharge1,
+                (false, 2) => C::CrossbowQuickCharge2,
+                (false, 3) => C::CrossbowQuickCharge3,
+                _ => C::CrossbowLoadingStart,
+            };
+            audio.play_event(cue, Some(from), None);
+        }
         // R16: `CrossbowItem`'s own events: the loading end at 1 and
         // `1 / (r × 0.5 + 1) + 0.2`, the shot at 1 and `getShotPitch`
         // (`1 / (r × 0.5 + 1.8) + 0.53` for the middle arrow).
