@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Generate the procedural grass-block app icon using only the standard library."""
+"""Generate VoxelCraft's app icon using only the standard library.
+
+The mark (owner, 2026-11-30) is the project's own: an isometric cube with an
+amber top and slate sides, and a V notch cut into the top face. It replaced a
+grass block, whose motif belongs to Minecraft's own launcher.
+"""
 
 import struct
 import zlib
@@ -30,27 +35,19 @@ def render(size):
                 offset = (y * size + start) * 4
                 pixels[offset : offset + (end - start) * 4] = bytes(colour) * (end - start)
 
-    def face(origin, along, down, side):
-        def point(u, v):
-            return (origin[0] + along[0] * u + down[0] * v, origin[1] + along[1] * u + down[1] * v)
-
-        for row in range(8):
-            for col in range(8):
-                noise = ((col * 31 + row * 17 + side * 13) % 19) - 9
-                grass = side == 0 or row < 1 + (col * 7 % 3)
-                base = (
-                    ((107, 177, 66), (75, 133, 43), (54, 105, 38))[side]
-                    if grass
-                    else ((0, 0, 0), (141, 96, 60), (108, 70, 46))[side]
-                )
-                colour = tuple(max(0, min(255, c + noise)) for c in base) + (255,)
-                u, v = col / 8, row / 8
-                polygon([point(u, v), point(u + 1 / 8, v), point(u + 1 / 8, v + 1 / 8), point(u, v + 1 / 8)], colour)
-
-    polygon([(128, 134), (246, 188), (128, 252), (10, 188)], (12, 22, 14, 35))
-    face((128, 20), (110, 62), (-110, 62), 0)
-    face((18, 82), (110, 62), (0, 98), 1)
-    face((128, 144), (110, -62), (0, 98), 2)
+    amber, amber_deep, amber_wall = (232, 163, 61, 255), (140, 86, 24, 255), (186, 118, 34, 255)
+    slate_light, slate_dark = (59, 71, 84, 255), (37, 46, 56, 255)
+    polygon([(128, 134), (246, 188), (128, 252), (10, 188)], (12, 18, 24, 40))
+    polygon([(128, 20), (238, 82), (128, 144), (18, 82)], amber)
+    polygon([(18, 82), (128, 144), (128, 242), (18, 180)], slate_light)
+    polygon([(128, 144), (238, 82), (238, 180), (128, 242)], slate_dark)
+    # The V notch, cut into the top face with its point toward the viewer:
+    # its left arm in a deeper amber, its right arm a lighter wall.
+    polygon([(80, 60), (102, 60), (128, 99), (128, 126)], amber_deep)
+    polygon([(128, 99), (154, 60), (176, 60), (128, 126)], amber_wall)
+    # A light rim on the cube's front edges.
+    polygon([(18, 82), (128, 144), (128, 148), (18, 86)], (255, 214, 150, 255))
+    polygon([(128, 144), (238, 82), (238, 86), (128, 148)], (255, 214, 150, 255))
     rows = b"".join(b"\0" + pixels[y * size * 4 : (y + 1) * size * 4] for y in range(size))
     return (
         b"\x89PNG\r\n\x1a\n"

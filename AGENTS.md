@@ -107,8 +107,10 @@ Docs: https://docs.boat.dev/llms.txt. Prices and limits: run `boat limits`; neve
 - No step requires an agent to play the game through computer use (owner,
   2026-11-14). The owner's own play is the hands-on evidence, and nothing
   waits for an agent's hands-on pass.
-- Build and test in Boat, not on the agent's machine (owner, 2026-11-20); Namespace
-  runs CI only. Each worktree has one long-lived `large` sandbox, reused by
+- Build and test in Boat, not on the agent's machine (owner, 2026-11-20). CI
+  runs on GitHub-hosted standard runners (owner, 2026-11-30; it ran on
+  Namespace before): `ubuntu-24.04`, `macos-26` and `windows-latest`, free
+  for this public repository. Never use paid larger runners. Each worktree has one long-lived `large` sandbox, reused by
   every `boat-check.sh` run: it starts from the warm snapshot when one
   exists, keeps cargo's target directory between checks, stops as soon as
   each check ends (`VC_BOAT_IDLE` keeps it up longer) and is deleted with

@@ -885,6 +885,11 @@ new giant trees.
 
 ## Known limitations
 
+VoxelCraft follows Minecraft Java Edition 26.3 closely, but not everywhere
+yet. The [requirement inventory](https://github.com/BrendanH18/VoxelCraft/blob/main/docs/requirements.md)
+lists each remaining difference with its reason; these are the ones you're
+most likely to notice:
+
 - World generation is VoxelCraft's own: worlds aren't seed-compatible with
   Minecraft, and structures are VoxelCraft's own designs laid out the way
   Java lays them out, not Java's buildings.

@@ -6,8 +6,8 @@ No verified publisher signing certificates or notarization are used.
 
 ## Automated builds
 
-`.github/workflows/release.yml` builds on native Windows (GitHub-hosted) and Mac
-(Namespace) runners using the Rust toolchain `rust-toolchain.toml` pins (the
+`.github/workflows/release.yml` builds on native Windows and Mac (Apple silicon)
+GitHub-hosted runners using the Rust toolchain `rust-toolchain.toml` pins (the
 one CI tests with) and the committed Cargo.lock. It checks
 formatting, runs Clippy and tests, generates dependency license notices, then
 packages and smoke-tests the downloads. Windows uses a static C runtime so users

@@ -164,10 +164,10 @@ Sandboxes run Linux, like the Linux CI job: they check the code and tests
 but not macOS- or Windows-only code, the GPU or performance. Run the game,
 screenshots, scripted scenes and benchmarks locally; frame-time runs, when
 one is made, are measured on the reference M5 MacBook Pro. CI runs the same checks on every
-pull request: Linux on the owner's `namespace-profile-gitrunner` Namespace
-profile, macOS on an inline `nscloud-*` label with a cache volume, and
-Windows on GitHub's `windows-latest`, since the Namespace plan doesn't allow
-Windows instances.
+pull request on GitHub-hosted standard runners (owner, 2026-11-30; before
+that, Linux and macOS ran on Namespace): `ubuntu-24.04`, `macos-26` and
+`windows-latest`, with `Swatinem/rust-cache` keeping cargo's build between
+runs.
 
 ## Headless simulation foundation
 

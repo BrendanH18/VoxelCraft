@@ -472,9 +472,15 @@ release notes in `packaging/RELEASE-NOTES.md`. It is not tagged.
   Implemented, unverified, so 104 rows are Implemented, unverified: 42
   with nothing open, 62 still naming items, several of them owner
   decisions [listed with the round](roadmap.md#v10-round-2-2026-11-29).
-- **Waiting on the owner's play** of the round-2 build, the owner's
-  decisions and the captures awaiting a look; then the merge, the `1.0`
-  tag and the published release.
+- **Owner, 2026-11-30:** the gap rounds stop; the 62 rows that still
+  name items ship in 1.0 as known gaps
+  ([requirements](requirements.md)), with the round's open decisions
+  after 1.0. The owner approved the round's looks, the new GitHub About
+  text, topics and homepage, the new app icon (an original amber cube
+  mark in place of the grass block) and deleting `docs/vanilla-recipes/`;
+  all were applied the same day.
+- **Waiting on the owner's go-ahead** for the merge, the `1.0` tag and the
+  published release; the owner's play still verifies rows.
 - **Not run:** no frame-time runs (dropped by the owner, 2026-11-27);
   nobody has played the build since the second gap round began. The
   integration head with R11f, R7c and these documents passed the full
