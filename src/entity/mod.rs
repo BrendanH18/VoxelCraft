@@ -109,6 +109,7 @@ pub mod undead_mounts;
 pub mod villager;
 mod villager_breeding;
 mod villager_gossip;
+mod villager_poi;
 pub mod wandering_trader;
 pub mod warden;
 pub mod weapon_hits;
@@ -1502,6 +1503,23 @@ pub struct Entities {
     pub difficulty: crate::simulation::difficulty::Difficulty,
     pub village_time: f64,
     pub village_day: i64,
+    /// v1.0 second gap round R13: the level's game time
+    /// (`Level.getGameTime()`, `maps.game_ticks`), which villagers' restocks,
+    /// gossip, sleep and golem checks read; the day clock is only the day
+    /// number `shouldRestock` compares.
+    pub game_time: i64,
+    /// R13: the boxes of the living, non-spectating players as of the
+    /// latest update, which a summoned golem's `isUnobstructed` reads.
+    pub(super) player_boxes: Vec<(DVec3, DVec3)>,
+    /// R13: this level's dimension (set by the host), which tags villagers'
+    /// POI memories through portals.
+    pub dimension: Dimension,
+    /// R13: beds players sleep in (`BedBlock.OCCUPIED`), set by the host.
+    pub player_beds: Vec<IVec3>,
+    /// R13: the villagers' brain clock for `AcquirePoi` and the job-site
+    /// walk (ticks counted by the village pass; Java reads the game time,
+    /// and only intervals matter).
+    pub(super) poi_clock: i64,
     next_villager_id: u64,
     /// v0.15 Track E: this dimension's raids, the patrol spawner, bell
     /// resonances and hero gifts (saved as the `raids` property).
@@ -1681,6 +1699,11 @@ impl Entities {
             difficulty: Default::default(),
             village_time: 0.25,
             village_day: 0,
+            game_time: 0,
+            player_boxes: Vec::new(),
+            dimension: Dimension::Overworld,
+            player_beds: Vec::new(),
+            poi_clock: 0,
             next_villager_id: 1,
             raids: Default::default(),
             raids_event_spawn: false,
@@ -1826,7 +1849,8 @@ impl Entities {
         if matches!(kind, MobKind::Villager | MobKind::ZombieVillager | MobKind::WanderingTrader) {
             **mob.villager.as_mut().unwrap() =
                 villager::Villager::new(self.next_villager_id, self.rng.next_int(u32::MAX) as u64);
-            mob.villager.as_mut().unwrap().gossip.last_decay = self.village_day * 24000;
+            // `lastGossipDecayTime` starts at 0: the first check sets it.
+            mob.villager.as_mut().unwrap().gossip.last_decay = 0;
             self.next_villager_id = self.next_villager_id.saturating_add(1);
         }
         if kind == MobKind::WanderingTrader {
@@ -3061,17 +3085,20 @@ impl Entities {
     /// The number is how many uses the rod spends.
     /// `owner_luck` is the player's Luck attribute (the Luck and Bad Luck
     /// effects); the biome at the hook is read now, as Java's loot context does.
-    pub fn reel<W: MobWorld + ?Sized>(
+    /// v1.0 second gap round R13: `loot` is the world's
+    /// `minecraft:gameplay/fishing` random sequence.
+    pub fn reel<W: MobWorld + ?Sized, R: crate::world::loot::Random>(
         &mut self,
         owner: PlayerId,
         player_pos: DVec3,
         owner_luck: i32,
         world: &W,
+        loot: &mut R,
     ) -> Option<u16> {
         let index = self.bobbers.iter().position(|b| b.owner == owner)?;
         let bobber = self.bobbers.swap_remove(index);
         let jungle = world.cave_biome(bobber.pos.floor().as_ivec3()).is_jungle();
-        let got = bobber.retrieve(&mut self.rng, owner_luck, jungle);
+        let got = bobber.retrieve(&mut self.rng, loot, owner_luck, jungle);
         // Java's `pullEntity`: a snagged mob gains a tenth of the way to the
         // owner a tick, in blocks a second here.
         if let Some(uid) = bobber.hooked_mob()
@@ -3934,7 +3961,7 @@ mod tests {
         let (min, max) = e.mobs[0].aabb();
         let hook = e.bobbers[0].pos;
         assert!((hook.y - (min.y + (max.y - min.y) * 0.8)).abs() < 1e-9 && (hook.z - e.mobs[0].pos.z).abs() < 1e-9);
-        let wear = e.reel(PlayerId::HOST, player, 0, &world);
+        let wear = e.reel(PlayerId::HOST, player, 0, &world, &mut Rng::new(1));
         assert_eq!(wear, Some(5));
         assert!(e.mobs[0].vel.z < -0.5, "pulled toward the owner: {:?}", e.mobs[0].vel);
         assert!(e.bobbers.is_empty());

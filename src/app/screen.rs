@@ -746,6 +746,8 @@ impl Screen<'_> {
         self.entities.prepare_merchant_maps(self.world, id);
         match self.entities.trade_for(id, index, &mut self.session.inventory, self.session.id) {
             Ok(xp) => {
+                // R13: a promotion's new trade set is drawn at once.
+                self.entities.fill_trades(self.world);
                 self.entities.spawn_xp(self.session.player.pos, xp);
                 self.audio.ui_click();
             }
