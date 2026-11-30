@@ -247,9 +247,9 @@ impl Mob {
             let c = self.fluid_contact(w, false);
             let height = if lava { c.lava_height } else { c.water_height };
             let wet = in_water && height > 0.0;
-            if wet && !(self.on_ground && height <= threshold) {
-                dm.y += f64::from(0.04_f32);
-            } else if lava && !(self.on_ground && height <= threshold) {
+            // `jumpInLiquid` in water (or lava) the rabbit isn't standing in
+            // shallowly.
+            if (wet || lava) && !(self.on_ground && height <= threshold) {
                 dm.y += f64::from(0.04_f32);
             } else if (self.on_ground || wet && height <= threshold) && h.no_jump_delay == 0 {
                 self.rabbit_jump_from_ground(w, dm, &h, node);
@@ -357,7 +357,7 @@ impl Mob {
         let here = w.block(self.pos.floor().as_ivec3());
         let below = w.block((self.pos - DVec3::Y * 0.5).floor().as_ivec3());
         let factor = match crate::player::travel::jump_factor(here) {
-            f if f == 1.0 => crate::player::travel::jump_factor(below),
+            1.0 => crate::player::travel::jump_factor(below),
             f => f,
         };
         let boost = self
