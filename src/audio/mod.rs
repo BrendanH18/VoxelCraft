@@ -20,6 +20,7 @@ mod bundle;
 mod combat;
 mod crafter;
 pub mod creatures;
+mod cue_sounds;
 mod dsp;
 mod environment;
 pub mod event_sounds;

@@ -552,6 +552,51 @@ cues! {
     WolfArmorBreak => "item.wolf_armor.break", 0.8, Uniform(0.8, 1.2), Neutral;
     WolfArmorRepair => "item.wolf_armor.repair", 1.0, Fixed(1.0), Neutral;
     ArmorUnequipWolf => "item.armor.unequip_wolf", 1.0, Fixed(1.0), Neutral;
+    // R16c: redstone parts. Buttons and pressure plates play their block
+    // set's `BlockSetType` sounds (`ButtonBlock.playSound`,
+    // `BasePressurePlateBlock.checkPressed`: `BLOCKS`, 1, 1); the lever
+    // (`LeverBlock.playSound`: 0.3, 0.6 on, 0.5 off) and comparator
+    // (`ComparatorBlock.useWithoutItem`: 0.3, 0.55 subtract, 0.5 compare)
+    // pass their pitch with the sound.
+    StoneButtonClickOn => "block.stone_button.click_on", 1.0, Fixed(1.0), Blocks;
+    StoneButtonClickOff => "block.stone_button.click_off", 1.0, Fixed(1.0), Blocks;
+    WoodenButtonClickOn => "block.wooden_button.click_on", 1.0, Fixed(1.0), Blocks;
+    WoodenButtonClickOff => "block.wooden_button.click_off", 1.0, Fixed(1.0), Blocks;
+    CherryWoodButtonClickOn => "block.cherry_wood_button.click_on", 1.0, Fixed(1.0), Blocks;
+    CherryWoodButtonClickOff => "block.cherry_wood_button.click_off", 1.0, Fixed(1.0), Blocks;
+    BambooWoodButtonClickOn => "block.bamboo_wood_button.click_on", 1.0, Fixed(1.0), Blocks;
+    BambooWoodButtonClickOff => "block.bamboo_wood_button.click_off", 1.0, Fixed(1.0), Blocks;
+    NetherWoodButtonClickOn => "block.nether_wood_button.click_on", 1.0, Fixed(1.0), Blocks;
+    NetherWoodButtonClickOff => "block.nether_wood_button.click_off", 1.0, Fixed(1.0), Blocks;
+    StonePressurePlateClickOn => "block.stone_pressure_plate.click_on", 1.0, Fixed(1.0), Blocks;
+    StonePressurePlateClickOff => "block.stone_pressure_plate.click_off", 1.0, Fixed(1.0), Blocks;
+    WoodenPressurePlateClickOn => "block.wooden_pressure_plate.click_on", 1.0, Fixed(1.0), Blocks;
+    WoodenPressurePlateClickOff => "block.wooden_pressure_plate.click_off", 1.0, Fixed(1.0), Blocks;
+    MetalPressurePlateClickOn => "block.metal_pressure_plate.click_on", 1.0, Fixed(1.0), Blocks;
+    MetalPressurePlateClickOff => "block.metal_pressure_plate.click_off", 1.0, Fixed(1.0), Blocks;
+    CherryWoodPressurePlateClickOn => "block.cherry_wood_pressure_plate.click_on", 1.0, Fixed(1.0), Blocks;
+    CherryWoodPressurePlateClickOff => "block.cherry_wood_pressure_plate.click_off", 1.0, Fixed(1.0), Blocks;
+    BambooWoodPressurePlateClickOn => "block.bamboo_wood_pressure_plate.click_on", 1.0, Fixed(1.0), Blocks;
+    BambooWoodPressurePlateClickOff => "block.bamboo_wood_pressure_plate.click_off", 1.0, Fixed(1.0), Blocks;
+    NetherWoodPressurePlateClickOn => "block.nether_wood_pressure_plate.click_on", 1.0, Fixed(1.0), Blocks;
+    NetherWoodPressurePlateClickOff => "block.nether_wood_pressure_plate.click_off", 1.0, Fixed(1.0), Blocks;
+    LeverClick => "block.lever.click", 0.3, Fixed(0.6), Blocks;
+    ComparatorClick => "block.comparator.click", 0.3, Fixed(0.5), Blocks;
+    // `PistonBaseBlock.triggerEvent`: 0.5, `0.6 + r × 0.25` out, `× 0.15` in.
+    PistonExtend => "block.piston.extend", 0.5, Uniform(0.6, 0.85), Blocks;
+    PistonContract => "block.piston.contract", 0.5, Uniform(0.6, 0.75), Blocks;
+    // `TripWireHookBlock.emitState`'s `playSound`: 0.4 and fixed pitches;
+    // the detach's `1.2 / (r × 0.2 + 0.9)`.
+    TripwireClickOn => "block.tripwire.click_on", 0.4, Fixed(0.6), Blocks;
+    TripwireClickOff => "block.tripwire.click_off", 0.4, Fixed(0.5), Blocks;
+    TripwireAttach => "block.tripwire.attach", 0.4, Fixed(0.7), Blocks;
+    TripwireDetach => "block.tripwire.detach", 0.4, Ratio(1.2, 0.2, 0.9), Blocks;
+    // Level events 1000, 1001 and 1002 (`LevelEventHandler`).
+    DispenserDispense => "block.dispenser.dispense", 1.0, Fixed(1.0), Blocks;
+    DispenserFail => "block.dispenser.fail", 1.0, Fixed(1.2), Blocks;
+    DispenserLaunch => "block.dispenser.launch", 1.0, Fixed(1.2), Blocks;
+    // Level event 1502: 0.5, `2.6 + (r - r) × 0.8`.
+    RedstoneTorchBurnout => "block.redstone_torch.burnout", 0.5, Triangle(2.6, 0.8), Blocks;
 }
 
 impl Cue {
@@ -653,9 +698,65 @@ impl Cue {
         Cue::ALL.iter().copied().find(|c| c.pet() == Some((set, call)))
     }
 
+    /// R16c: a button's click (`BlockSetType.buttonClickOn`/`Off`) by the
+    /// block's name: stone and polished blackstone (and the metal sets)
+    /// click as stone, cherry, bamboo and the nether woods as their own
+    /// woods, every other wood as wood.
+    pub fn button(name: &str, on: bool) -> Cue {
+        let pair = match set_of(name) {
+            Set::Stone | Set::Metal => (Cue::StoneButtonClickOn, Cue::StoneButtonClickOff),
+            Set::Cherry => (Cue::CherryWoodButtonClickOn, Cue::CherryWoodButtonClickOff),
+            Set::Bamboo => (Cue::BambooWoodButtonClickOn, Cue::BambooWoodButtonClickOff),
+            Set::Nether => (Cue::NetherWoodButtonClickOn, Cue::NetherWoodButtonClickOff),
+            Set::Wood => (Cue::WoodenButtonClickOn, Cue::WoodenButtonClickOff),
+        };
+        if on { pair.0 } else { pair.1 }
+    }
+
+    /// R16c: a pressure plate's click (`BlockSetType.pressurePlateClickOn`/
+    /// `Off`) by the block's name; the weighted plates are iron and gold,
+    /// whose sets click as metal.
+    pub fn pressure_plate(name: &str, on: bool) -> Cue {
+        let pair = match set_of(name) {
+            Set::Stone => (Cue::StonePressurePlateClickOn, Cue::StonePressurePlateClickOff),
+            Set::Metal => (Cue::MetalPressurePlateClickOn, Cue::MetalPressurePlateClickOff),
+            Set::Cherry => (Cue::CherryWoodPressurePlateClickOn, Cue::CherryWoodPressurePlateClickOff),
+            Set::Bamboo => (Cue::BambooWoodPressurePlateClickOn, Cue::BambooWoodPressurePlateClickOff),
+            Set::Nether => (Cue::NetherWoodPressurePlateClickOn, Cue::NetherWoodPressurePlateClickOff),
+            Set::Wood => (Cue::WoodenPressurePlateClickOn, Cue::WoodenPressurePlateClickOff),
+        };
+        if on { pair.0 } else { pair.1 }
+    }
+
     /// Dense index in [`Cue::ALL`].
     pub fn index(self) -> usize {
         Cue::ALL.iter().position(|&c| c == self).unwrap_or(0)
+    }
+}
+
+/// R16c: the sound family of a button's or plate's `BlockSetType`.
+enum Set {
+    Stone,
+    Metal,
+    Wood,
+    Cherry,
+    Bamboo,
+    Nether,
+}
+
+fn set_of(name: &str) -> Set {
+    if name.contains("weighted") || name.contains("iron") || name.contains("gold") || name.contains("copper") {
+        Set::Metal
+    } else if name.contains("stone") {
+        Set::Stone
+    } else if name.contains("cherry") {
+        Set::Cherry
+    } else if name.contains("bamboo") {
+        Set::Bamboo
+    } else if name.contains("crimson") || name.contains("warped") {
+        Set::Nether
+    } else {
+        Set::Wood
     }
 }
 
@@ -676,5 +777,14 @@ mod tests {
         assert_eq!(Cue::frame(true, Cue::ItemFrameBreak), Cue::GlowItemFrameBreak);
         assert_eq!(Cue::GenericEat.volume_roll(0.2), 0.5);
         assert_eq!(Cue::GenericEat.volume_roll(0.7), 1.0);
+        // R16c: each block set's button and plate.
+        assert_eq!(Cue::button("polished blackstone button", true), Cue::StoneButtonClickOn);
+        assert_eq!(Cue::button("cherry button", false), Cue::CherryWoodButtonClickOff);
+        assert_eq!(Cue::button("warped button", true), Cue::NetherWoodButtonClickOn);
+        assert_eq!(Cue::button("spruce button", true), Cue::WoodenButtonClickOn);
+        assert_eq!(Cue::pressure_plate("heavy weighted pressure plate", true), Cue::MetalPressurePlateClickOn);
+        assert_eq!(Cue::pressure_plate("stone pressure plate", false), Cue::StonePressurePlateClickOff);
+        assert_eq!(Cue::pressure_plate("bamboo pressure plate", true), Cue::BambooWoodPressurePlateClickOn);
+        assert_eq!(Cue::pressure_plate("oak pressure plate", false), Cue::WoodenPressurePlateClickOff);
     }
 }

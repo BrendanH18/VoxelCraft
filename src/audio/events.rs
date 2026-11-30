@@ -213,6 +213,9 @@ impl Sound {
             // The ambient fire's and campfire's middle volume; each play
             // carries its own rolled volume's range (`play_event_with`).
             Sound::Event(voxelcraft::event_cues::Cue::FireAmbient) => 1.5,
+            // R16c: its events' volumes above 1 (ghasts' and the dragon's
+            // shots, conversions, swoops, dripstone drips).
+            Sound::Event(c) if super::cue_sounds::loudness(c).is_some() => super::cue_sounds::loudness(c).unwrap_or(1.0),
             Sound::Warden(c) => match c {
                 W::AttackImpact | W::Step => 10.0,
                 W::Agitated | W::Dig | W::Emerge | W::Heartbeat | W::Sniff | W::TendrilClicks => 5.0,

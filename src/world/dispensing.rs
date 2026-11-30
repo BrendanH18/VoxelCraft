@@ -587,6 +587,13 @@ impl World {
                     }
                     _ => Outcome::Drop,
                 };
+            // R16c: the optional behaviours' 1000 or 1001.
+            let cue = if matches!(outcome, Outcome::Keep) {
+                crate::event_cues::Cue::DispenserFail
+            } else {
+                crate::event_cues::Cue::DispenserDispense
+            };
+            self.block_cue_sound(p, cue);
             match outcome {
                 Outcome::Keep => {}
                 Outcome::Consume => self.set_container_stack(

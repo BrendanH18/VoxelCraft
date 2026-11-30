@@ -567,6 +567,9 @@ pub struct World {
     /// R16b: Java events blocks and block entities play
     /// (`world::event_sounds`): beehives, eyeblossoms, dried ghasts.
     cue_sounds: Vec<(glam::DVec3, crate::event_cues::Cue)>,
+    /// R16c: block events whose pitch the block chose (a lever's, a
+    /// comparator's), played at the event's own volume.
+    pitched_cue_sounds: Vec<(glam::DVec3, crate::event_cues::Cue, f32)>,
     /// v1.0 final track F3: bells shaking after a ring (`world::bell`).
     bell_shakes: rustc_hash::FxHashMap<IVec3, bell::Shake>,
     /// Whether it's raining (set by the game each frame).
@@ -674,6 +677,24 @@ impl World {
     /// R16b: the queued block events since the last call.
     pub fn take_cue_sounds(&mut self) -> Vec<(glam::DVec3, crate::event_cues::Cue)> {
         std::mem::take(&mut self.cue_sounds)
+    }
+
+    /// R16c: [`World::cue_sound`] at the centre of block `p`.
+    pub fn block_cue_sound(&mut self, p: IVec3, cue: crate::event_cues::Cue) {
+        self.cue_sound(p.as_dvec3() + glam::DVec3::splat(0.5), cue);
+    }
+
+    /// R16c: a block's Java event at a pitch the block chose, at the centre
+    /// of block `p` (at most 64 a tick).
+    pub fn block_cue_sound_at(&mut self, p: IVec3, cue: crate::event_cues::Cue, pitch: f32) {
+        if self.pitched_cue_sounds.len() < 64 {
+            self.pitched_cue_sounds.push((p.as_dvec3() + glam::DVec3::splat(0.5), cue, pitch));
+        }
+    }
+
+    /// R16c: the queued pitched block events since the last call.
+    pub fn take_pitched_cue_sounds(&mut self) -> Vec<(glam::DVec3, crate::event_cues::Cue, f32)> {
+        std::mem::take(&mut self.pitched_cue_sounds)
     }
 
     /// Create a world that generates terrain and submits render meshes as `update` polls streaming.
@@ -994,6 +1015,7 @@ impl World {
             bone_meal_sounds: Vec::new(),
             bell_rings: Vec::new(),
             cue_sounds: Vec::new(),
+            pitched_cue_sounds: Vec::new(),
             bell_shakes: Default::default(),
             raining: false,
             mesh_uploads: Vec::new(),

@@ -2012,14 +2012,17 @@ impl Game {
             }
         }
         for (pos, sound) in std::mem::take(&mut self.world.trip_sounds) {
-            // The existing click, at Java's volume 0.4 and the hook's pitch.
-            self.audio.play_in(
-                crate::audio::SoundSource::Blocks,
-                crate::audio::sounds::Sound::Click,
-                Some(pos.as_dvec3() + glam::DVec3::splat(0.5)),
-                0.4,
-                sound.pitch(),
-            );
+            // R16c: the hook's own events (`TripWireHookBlock.emitState`),
+            // at Java's volume 0.4 and pitch (the shared click before).
+            use crate::world::gadgets::TripSound as T;
+            use voxelcraft::event_cues::Cue as C;
+            let cue = match sound {
+                T::ClickOn => C::TripwireClickOn,
+                T::ClickOff => C::TripwireClickOff,
+                T::Attach => C::TripwireAttach,
+                T::Detach => C::TripwireDetach,
+            };
+            self.audio.play_event(cue, Some(pos.as_dvec3() + glam::DVec3::splat(0.5)), None);
         }
     }
 
