@@ -923,7 +923,7 @@ fn sign_pixel(layer: u16, x: usize, y: usize, g: f32) -> [u8; 4] {
     let board = |c: [u8; 3], frame: bool| {
         let f = if frame {
             0.78
-        } else if y % 3 == 0 {
+        } else if y.is_multiple_of(3) {
             0.9
         } else {
             1.0

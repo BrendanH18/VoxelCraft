@@ -2496,9 +2496,8 @@ mod tests {
             ),
         ];
         for (b, family, label) in more {
-            let support: Option<([usize; 3], Block)> = if crate::world::gadgets::hook_state(b).is_some() {
-                Some(([6, 5, 5], Block::GLASS))
-            } else if b == ob::vine(Facing::East) {
+            let hook = crate::world::gadgets::hook_state(b).is_some();
+            let support: Option<([usize; 3], Block)> = if hook || b == ob::vine(Facing::East) {
                 Some(([6, 5, 5], Block::GLASS))
             } else if b == ob::vine(Facing::North) {
                 Some(([5, 5, 4], Block::GLASS))
