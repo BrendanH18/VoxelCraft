@@ -25,6 +25,8 @@ impl Game {
         if self.gamerules.bool("advance_time") {
             self.end_clock = self.end_clock.saturating_add(1);
         }
+        // R13b: villagers' POI tickets in the dimensions they left.
+        self.share_foreign_claims();
         self.tick_levels(true);
         // v1.0 second gap round R8b: the curse's particle ages and goes.
         self.elder_curse = self.elder_curse.map(|a| a + 1).filter(|&a| a < crate::entity::model::CURSE_TICKS);

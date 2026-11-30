@@ -7704,6 +7704,47 @@
    ]
   },
   {
+   "name": "raid-captain-banners",
+   "group": "mobs",
+   "description": "v1.0 second gap round R13b: raid captains wearing the ominous banner on their heads (CustomHeadLayer) at noon, pinned with --still-mobs and facing the camera: pillager, vindicator and evoker captains, and a plain pillager, which is how a captain was drawn before",
+   "pose": [
+    0.5,
+    154.5,
+    12.5,
+    90,
+    -8
+   ],
+   "hud": false,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     150,
+     13,
+     8,
+     150,
+     26,
+     "grass"
+    ]
+   ],
+   "place": [],
+   "spawn": [
+    "pillager,-3,151,19,captain",
+    "vindicator,-1,151,19,captain",
+    "evoker,1,151,19,captain",
+    "pillager,3,151,19"
+   ],
+   "args": [
+    "--still-mobs"
+   ]
+  },
+  {
    "name": "mobs-still-animals",
    "group": "mobs",
    "description": "Pinned close-up (v0.18 Track 6 round 2): horse, llama, goat, fox, cat, rabbit, panda and polar bear at noon, facing the camera",

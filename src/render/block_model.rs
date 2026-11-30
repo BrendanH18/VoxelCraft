@@ -88,7 +88,8 @@ pub fn held_model(h: &crate::entity::model::HeldItemModel) -> BlockModel {
         icon,
         orient: None,
         tint,
-        patterns: None,
+        // R13b: a banner's patterns (a captain's ominous banner on its head).
+        patterns: voxelcraft::content::banner_patterns::banner_color(stack.item).and(stack.payload),
         lid: None,
         swing: None,
         glint: stack.has_foil(),
@@ -386,6 +387,20 @@ fn transformed_vertices(
             let normal = (c[1] - c[0]).cross(c[2] - c[0]);
             push(c.map(|p| p + depth), normal, uv, layer, m.tint);
         });
+        return;
+    }
+    // R13b: a banner item's special model, the standing banner's
+    // block-entity model in the unit cell, with its patterns (still: the
+    // item's flag doesn't sway).
+    if let Some(b) = crate::world::colour_blocks::banner::decode(m.block.0) {
+        use crate::world::colour_blocks::banner;
+        let layers = match m.patterns.map(|p| p.get()) {
+            Some(voxelcraft::inventory::components::Payload::Banner(p)) => p.layers.as_slice(),
+            _ => &[],
+        };
+        for q in banner::quads(b, 0.0).into_iter().chain(banner::pattern_quads(b, 0.0, layers)) {
+            push(q.corners, q.normal, q.uv, q.layer, q.tint.unwrap_or(m.tint));
+        }
         return;
     }
     let block = m.block.item_facing();

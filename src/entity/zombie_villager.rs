@@ -22,6 +22,8 @@ impl Entities {
                 sound: super::MobSound::Event(crate::event_cues::Cue::ZombieInfect),
                 pos: at,
             });
+            // R13b: `setTradeOffers(villager.getOffers().copy())` reads them.
+            self.read_offers(victim);
             let mob = &mut self.mobs[victim];
             mob.kind = MobKind::ZombieVillager;
             mob.health = MobKind::ZombieVillager.max_health();

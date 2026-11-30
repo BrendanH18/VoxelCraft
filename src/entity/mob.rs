@@ -1489,6 +1489,11 @@ pub struct Mob {
     fire_left: f32,
     /// Java credits environmental deaths for five seconds after a player hit.
     pub(super) player_hit_left: f32,
+    /// v1.0 second gap round R13b: the player behind the hit being dealt
+    /// (`DamageSource.getEntity` when it is a player), set by
+    /// [`Mob::player_hit_by`] and taken by the hit's `take_damage`; a
+    /// killing hit hands it to the raid (`Raider.die`). Never saved.
+    pub(super) hit_player: Option<super::PlayerId>,
     /// v1.0 second gap round R12b: ticks since a living attacker (a mob,
     /// a player, the dragon) last hurt this mob (`tickCount −
     /// lastHurtByMobTimestamp`), which the dragon's wings read. Not saved
@@ -1798,6 +1803,7 @@ impl Mob {
             burn_timer: 0.0,
             fire_left: 0.0,
             player_hit_left: 0.0,
+            hit_player: None,
             hurt_by_mob_ticks: u32::MAX,
             hurt_by: None,
             face: None,
@@ -1921,7 +1927,8 @@ impl Mob {
         for level in target.thorns.into_iter().filter(|&l| l > 0) {
             if rng.chance(0.15 * level as f32) {
                 let back = rng.range(1.0, 5.0);
-                self.player_hit();
+                // R13b: `thorns(player)`: the wearer is the source entity.
+                self.player_hit_by(target.id);
                 // R16c: `playSecondaryHurtSound`: thorns damage plays
                 // `THORNS_HIT` (1, 1) at the mob, in `HOSTILE`.
                 events.push(EntityEvent::Sound {
@@ -2284,6 +2291,8 @@ impl Mob {
     }
 
     fn take_damage(&mut self, amount: f32, attacked: bool, bypass_wolf_armor: bool, rng: &mut Rng) -> bool {
+        // R13b: this hit's player source, if a player is behind it.
+        let source = self.hit_player.take();
         // A trap's `setInvulnerableTime(60)` sets `Entity.invulnerableTime`
         // (not the hurt cooldown): `isInvulnerableToBase` refuses ordinary
         // damage until it runs out.
@@ -2504,6 +2513,11 @@ impl Mob {
             self.provoked.max(if self.kind == MobKind::Enderman { ENDERMAN_ANGER_TIME } else { PROVOKED_TIME });
         if self.health <= 0.0 {
             self.dying = Some(0.0);
+            // R13b: `Raider.die` credits the killing damage's source entity
+            // when it is a player.
+            if let Some(s) = &mut self.illager {
+                s.raider.killer = source;
+            }
             // A killing hit inside the hurt cooldown dies silently.
             if full {
                 self.cry = Some(if let Some(s) = &self.copper_golem {
@@ -2561,6 +2575,8 @@ impl Mob {
         if let Some(s) = &mut self.illager {
             s.raider.last_player = Some(owner);
         }
+        // R13b: the player is this hit's source entity.
+        self.hit_player = Some(owner);
     }
 
     /// v0.18 Track 6: what the model's pose is drawn from: body yaw, head
@@ -2691,6 +2707,8 @@ impl Mob {
         }
         let dtf = dt as f32;
         self.idle += dtf;
+        // R13b: a hit's player source never outlives its hit.
+        self.hit_player = None;
         if let Some(s) = &mut self.creaking {
             s.hit_cooldown = (s.hit_cooldown - dtf).max(0.0);
         }
@@ -3467,9 +3485,15 @@ impl Mob {
                 self.walking.walk = None;
                 return (None, 0.0);
             }
+            if v.fleeing && self.kind == MobKind::Villager {
+                // R13b: `VillagerGoalPackages.getPanicPackage`.
+                let Some(wish) = self.panic_walk(world, ctx, rng) else { return (None, 0.0) };
+                self.open_path_doors(world, events);
+                return wish;
+            }
             if v.goal.is_some() {
                 // The game's own walks (home, job site, bell, crops, a
-                // partner, fleeing) take `WALK_TARGET`.
+                // partner) take `WALK_TARGET`.
                 self.walking.walk = None;
             } else if self.kind == MobKind::Villager {
                 // v1.0 gap Track 2e: the brain's idle movement replaces the
@@ -3483,7 +3507,12 @@ impl Mob {
             }
             let v = self.villager.as_ref().unwrap();
             if let Some(goal) = v.goal {
-                let speed = if v.fleeing { 4.0 } else { 2.0 };
+                // R13b: a brain package's walk at its Java speed.
+                let speed = match v.goal_modifier {
+                    Some(modifier) if !v.fleeing => self.goal_speed(f64::from(modifier)),
+                    _ if v.fleeing => 4.0,
+                    _ => 2.0,
+                };
                 let flat = (goal - self.pos) * DVec3::new(1.0, 0.0, 1.0);
                 if flat.length_squared() < 1.0 {
                     self.stop_navigation();

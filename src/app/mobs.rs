@@ -24,6 +24,8 @@ pub(super) struct Mobs {
     held: Vec<(usize, crate::item::Item)>,
     /// `--spawn kind,x,y,z,baby`: babies by index into `pending`.
     babies: Vec<usize>,
+    /// R13b: `--spawn kind,x,y,z,captain`: captains by index into `pending`.
+    captains: Vec<usize>,
     /// v1.0 gap Track 7e: `type[:profession[:level]]` of spawned villagers.
     villagers: Vec<(usize, String)>,
     /// `--wait`: seconds to keep simulating before a `--screenshot`.
@@ -44,6 +46,7 @@ impl Mobs {
             pending: spawn,
             held: Vec::new(),
             babies: Vec::new(),
+            captains: Vec::new(),
             villagers: Vec::new(),
             wait,
             wait_start: None,
@@ -59,6 +62,10 @@ impl Mobs {
 
     pub fn babies(self, babies: Vec<usize>) -> Self {
         Self { babies, ..self }
+    }
+
+    pub fn captains(self, captains: Vec<usize>) -> Self {
+        Self { captains, ..self }
     }
 
     pub fn villagers(self, villagers: Vec<(usize, String)>) -> Self {
@@ -147,6 +154,7 @@ impl Game {
         }
         let held = std::mem::take(&mut self.mobs.held);
         let babies = std::mem::take(&mut self.mobs.babies);
+        let captains = std::mem::take(&mut self.mobs.captains);
         let villagers = std::mem::take(&mut self.mobs.villagers);
         for (i, (kind, mut pos, armor)) in std::mem::take(&mut self.mobs.pending).into_iter().enumerate() {
             if pos.y == i32::MIN {
@@ -174,6 +182,12 @@ impl Game {
                     Some(allay) => allay.liked = Some(stack),
                     None => mob.equipment.set(crate::entity::equipment::Slot::MainHand, Some(stack)),
                 }
+            }
+            // R13b: a captain wearing the ominous banner.
+            if captains.contains(&i)
+                && let Some(mob) = self.mobs.entities.mobs.last_mut()
+            {
+                crate::entity::raid::make_captain(mob);
             }
             // v1.0 gap Track 7e: a dressed villager for the outfit scenes.
             if let Some((_, spec)) = villagers.iter().find(|(at, _)| *at == i)

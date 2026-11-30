@@ -58,7 +58,10 @@ impl Entities {
                 v.sleeping = false;
                 v.trading = false;
                 v.customer = None;
-                v.goal = v.home.map(|p| p.as_dvec3() + DVec3::new(0.5, 0.6, 0.5));
+                // R13b: `LocateHidingPlace` picks where to hide next tick
+                // (`Entities::villager_hiding`); `SetHiddenState` starts over.
+                (v.hide_at, v.hide_walk, v.hidden_ticks) = (None, false, 0);
+                v.goal = None;
             }
         });
     }

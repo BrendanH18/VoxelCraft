@@ -164,7 +164,9 @@ impl Entities {
             let near = ctx.nearest_player_dist2(m.pos);
             let far = m.kind.category().despawn_distance();
             let calm = category::MobCategory::NO_DESPAWN_DISTANCE;
-            let idle_out = m.idle > 30.0
+            // R13b: `noActionTime > 600` on Java's count (a raider's three a
+            // tick).
+            let idle_out = super::raid::no_action_time(m) > 600
                 && near.is_some_and(|d| d > calm * calm)
                 && (!patrolling || near.is_some_and(|d| d > super::raid::PATROL_DESPAWN_SQR));
             let gone = m.trader.as_ref().is_some_and(|t| t.despawn <= 0.0)
@@ -280,6 +282,18 @@ impl Entities {
             self.mobs[i].local_difficulty = local_difficulty;
             self.mobs[i].trader_night = (0.5..0.96).contains(&self.village_time);
             self.mobs[i].update(dt, world, ctx, &mut self.rng, &mut events);
+            // R13b: `TradeWithVillager`'s gaze lock reaches its partner now.
+            self.apply_gaze_lock(i);
+            // R13b: `HoldGroundAttackGoal`'s shout reaches the raiders now.
+            self.raider_shout(i);
+            // R13b: `ShowTradesToPlayer` read due offers: draw them and let it
+            // finish its tick with them.
+            if self.trade_sequences.is_some()
+                && self.mobs[i].villager.as_ref().is_some_and(|v| v.offers_wanted && v.trades_due != 0)
+            {
+                self.read_offers(i);
+                self.mobs[i].show_trades_tick(ctx);
+            }
             let m = &self.mobs[i];
             if let Some((tame, rider)) = before_tame
                 && let Some(s) = &m.mount

@@ -147,8 +147,9 @@ impl Cloud {
                     let harms = (effect == Effect::InstantDamage) != undead;
                     let amount = (if harms { 3. } else { 2. }) * (1u32 << amp.min(20)) as f32;
                     if harms {
-                        if self.owner.is_some() {
-                            m.player_hit();
+                        // R13b: `indirectMagic(cloud, owner)`'s source entity.
+                        if let Some(owner) = self.owner {
+                            m.player_hit_by(owner);
                         }
                         // Magic bypasses wolf armor (`BYPASSES_WOLF_ARMOR`).
                         let killed = m.damage_bypassing_wolf_armor(

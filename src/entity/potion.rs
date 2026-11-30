@@ -319,8 +319,9 @@ fn splash_water(
             continue;
         }
         if mob.kind.hurt_by_water() || mob.kind == MobKind::SnowGolem {
-            if owner.is_some() {
-                mob.player_hit();
+            // R13b: `indirectMagic(potion, owner)`'s source entity.
+            if let Some(owner) = owner {
+                mob.player_hit_by(owner);
             }
             // `EnderMan.hurtServer`: a potion's hit goes through
             // `hurtWithCleanWater`, then it tries to teleport away.
@@ -506,8 +507,9 @@ pub(super) fn splash_by(
                     continue;
                 }
                 let amount = if mob.kind == MobKind::Witch { amount * 0.15 } else { amount };
-                if owner.is_some() {
-                    mob.player_hit();
+                // R13b: `indirectMagic(potion, owner)`'s source entity.
+                if let Some(owner) = owner {
+                    mob.player_hit_by(owner);
                 }
                 let (kind, burning, at) = (mob.kind, mob.burning, mob.pos);
                 let killed = mob.damage_bypassing_wolf_armor(amount, None, rng);
