@@ -306,7 +306,7 @@ mod tests {
     #[test]
     fn a_piglin_draws_its_crossbow_over_its_charge() {
         let mut m = Mob::new(MobKind::Piglin, DVec3::ZERO, 0.0);
-        m.nether.as_mut().unwrap().weapon = crate::entity::nether::Weapon::Crossbow;
+        m.set_nether_weapon(crate::entity::nether::Weapon::Crossbow);
         m.ai = super::super::Ai::Chase;
         let arm = |m: &Mob| pose(m, 0.0, 1.0)[3].rot;
         m.set_crossbow_draw(Some(0.0));

@@ -1684,7 +1684,9 @@ impl Mob {
             sulfur_cube: (kind == MobKind::SulfurCube).then(Box::default),
             silverfish: (kind == MobKind::Silverfish).then(Box::default),
             illager: super::illager::State::for_kind(kind),
-            can_pick_up_loot: false,
+            // R12b: `AbstractPiglin` sets `CanPickUpLoot`; a brute picks up only
+            // golden axes (`PiglinBrute.wantsToPickUp`, `mob_combat::wants`).
+            can_pick_up_loot: kind == MobKind::PiglinBrute,
             happy_ghast: (kind == MobKind::HappyGhast).then(Box::default),
             nautilus: super::nautilus::is_nautilus(kind).then(Box::default),
             wolf_armor: (kind == MobKind::Wolf).then(Box::default),
