@@ -2666,8 +2666,9 @@ mod tests {
             &mut rng,
         ));
         run(&mut e, &world, &ctx, 10.0);
-        let n = e.mobs[0].nether.as_ref().unwrap();
-        assert_eq!(n.pocket.first().map(|s| s.item), Some(Item::GOLD_INGOT), "babies don't barter");
+        // R12b: a baby holds the admired ingot in its main hand
+        // (`stopHoldingOffHandItem`'s `holdInMainHand`).
+        assert_eq!(e.mobs[0].main_hand().map(|s| s.item), Some(Item::GOLD_INGOT), "babies don't barter");
     }
 
     #[test]
@@ -2712,7 +2713,11 @@ mod tests {
         loaded.load_nether_mobs(&saved);
         assert_eq!(loaded.mobs[0].nether.as_ref().unwrap().offhand, Some(gift));
         loaded.finish_admiring(0, &nether(vec![]));
-        assert_eq!(loaded.mobs[0].nether.as_ref().unwrap().pocket, vec![gift]);
+        // R12b: `equipItemIfPossible`: the enchanted sword replaces the
+        // spawn one (equal attack damage, more enchantments), its drop
+        // guaranteed, so it keeps its wear when the piglin dies.
+        assert_eq!(loaded.mobs[0].main_hand(), Some(gift));
+        assert!(loaded.mobs[0].nether.as_ref().unwrap().pocket.is_empty());
         loaded.attack(0, DVec3::X, 100.0);
         loaded.drop_loot(MobKind::Piglin, loaded.mobs[0].pos);
         assert!(loaded.items.iter().any(|i| i.stack == gift));
@@ -2730,6 +2735,9 @@ mod tests {
         let mut e = Entities::new(23);
         let i = swordsman(&mut e);
         e.mobs[i].equipment = Default::default();
+        // R12b: the weapon is in the equipment; it keeps the main hand, which
+        // would otherwise take armor its slot refuses (`equipItemIfPossible`).
+        e.mobs[i].set_nether_weapon(Weapon::GoldenSword);
         let mut boots = Stack::new(Item::armor(ArmorPiece::Boots, ArmorMaterial::Gold), 1);
         boots.damage = 5;
         e.mobs[i].nether.as_mut().unwrap().offhand = Some(boots);
@@ -2743,13 +2751,14 @@ mod tests {
         e.mobs[i].nether.as_mut().unwrap().offhand = Some(boots);
         e.finish_admiring(i, &nether(vec![]));
         assert_eq!(e.mobs[i].nether.as_ref().unwrap().pocket, vec![boots]);
-        // Babies never equip.
+        // R12b: babies equip too (`stopHoldingOffHandItem`'s baby branch:
+        // `equipItemIfPossible`, else the main hand).
         let b = swordsman(&mut e);
         e.mobs[b].baby = true;
         e.mobs[b].equipment = Default::default();
         e.mobs[b].nether.as_mut().unwrap().offhand = Some(boots);
         e.finish_admiring(b, &nether(vec![]));
-        assert!(e.mobs[b].equipment.is_empty());
+        assert_eq!(e.mobs[b].equipment.get(feet), Some(&boots));
     }
 
     /// v1.0 second gap round R12: `Piglin.canReplaceCurrentItem` and

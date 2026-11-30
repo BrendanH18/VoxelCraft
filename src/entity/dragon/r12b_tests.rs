@@ -110,9 +110,12 @@ fn the_breath_harms_mobs_and_heals_the_undead_on_javas_cadence() {
     let mut e = Entities::new(2);
     let centre = DVec3::new(0.5, 10.0, 0.5);
     e.wild_dragons.clouds.push(BreathCloud::new(centre, 3.0, 0.0, 100, 6.0));
-    for (kind, dx) in [(MobKind::Cow, 1.0), (MobKind::Witch, -1.0), (MobKind::Zombie, 0.0), (MobKind::Cow, 8.0)] {
+    for (uid, (kind, dx)) in
+        [(MobKind::Cow, 1.0), (MobKind::Witch, -1.0), (MobKind::Zombie, 0.0), (MobKind::Cow, 8.0)].into_iter().enumerate()
+    {
         let mut m = Mob::new(kind, centre + DVec3::X * dx, 0.0);
         m.on_ground = false;
+        m.uid = 100 + uid as u32;
         e.mobs.push(m);
     }
     e.mobs[2].health = 10.0;
