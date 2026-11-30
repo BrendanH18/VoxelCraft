@@ -13,9 +13,9 @@ pub const BOOK_RECT: ImageRect = ImageRect { x: 0, y: 512, w: 146, h: 180 };
 pub const BOOK_ORIGIN: (f32, f32) = (20.0, 1.0);
 
 /// A stable hash of a pixel and a channel, 0..1.
-fn noise(x: i32, y: i32, salt: u32) -> f32 {
+fn noise(x: i32, y: i32, stream: u32) -> f32 {
     let mut h =
-        (x as u32).wrapping_mul(0x9E37_79B9) ^ (y as u32).wrapping_mul(0x85EB_CA6B) ^ salt.wrapping_mul(0xC2B2_AE35);
+        (x as u32).wrapping_mul(0x9E37_79B9) ^ (y as u32).wrapping_mul(0x85EB_CA6B) ^ stream.wrapping_mul(0xC2B2_AE35);
     h ^= h >> 15;
     h = h.wrapping_mul(0x2C1B_3C6D);
     h ^= h >> 12;
@@ -25,10 +25,10 @@ fn noise(x: i32, y: i32, salt: u32) -> f32 {
 }
 
 /// Noise smoothed over `cell`-pixel blocks (bilinear), for broad patches.
-fn smooth(x: i32, y: i32, cell: i32, salt: u32) -> f32 {
+fn smooth(x: i32, y: i32, cell: i32, stream: u32) -> f32 {
     let (cx, cy) = (x.div_euclid(cell), y.div_euclid(cell));
     let (fx, fy) = ((x.rem_euclid(cell)) as f32 / cell as f32, (y.rem_euclid(cell)) as f32 / cell as f32);
-    let n = |dx, dy| noise(cx + dx, cy + dy, salt);
+    let n = |dx, dy| noise(cx + dx, cy + dy, stream);
     let top = n(0, 0) * (1.0 - fx) + n(1, 0) * fx;
     let bottom = n(0, 1) * (1.0 - fx) + n(1, 1) * fx;
     top * (1.0 - fy) + bottom * fy
