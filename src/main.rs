@@ -135,6 +135,9 @@ pub struct Args {
     pub spawn_held: Vec<(usize, item::Item)>,
     /// `--spawn kind,x,y,z,baby`: spawned mobs that are babies (by index).
     pub spawn_baby: Vec<usize>,
+    /// R13b, `--spawn kind,x,y,z,captain`: spawned raiders made patrol
+    /// captains with the ominous banner on their heads (by index).
+    pub spawn_captain: Vec<usize>,
     /// v1.0 gap Track 7e, `--spawn villager,x,y,z,type[:profession[:level]]`:
     /// a spawned villager's or zombie villager's type, job and level (by
     /// index), for the capture scenes' outfits; R11b: a farm animal's
@@ -305,7 +308,8 @@ voxelcraft [options]
                     (leather, chainmail, iron, gold, diamond, netherite) and
                     glint equip a zombie or skeleton; allay,x,y,z,item gives
                     an allay an item to hold, and any other mob that item in
-                    its main hand; kind,x,y,z,baby[,item] spawns a baby (holding
+                    its main hand; kind,x,y,z,captain makes a raider a captain
+                    with the ominous banner; kind,x,y,z,baby[,item] spawns a baby (holding
                     the item); villager,x,y,z,type[:job[:level]]
                     dresses a villager or zombie villager (with baby, armor
                     or an item in the other field); chicken|cow|pig,x,y,z,
@@ -426,6 +430,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         spawn: Vec::new(),
         spawn_held: Vec::new(),
         spawn_baby: Vec::new(),
+        spawn_captain: Vec::new(),
         spawn_villager: Vec::new(),
         wait: 0.0,
         animation_time: None,
@@ -784,6 +789,10 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                         }
                     }
                     armor
+                } else if parts.len() == 5 && parts[4] == "captain" {
+                    // R13b: a raid or patrol captain (`--spawn pillager,x,y,z,captain`).
+                    args.spawn_captain.push(args.spawn.len());
+                    None
                 } else if parts.len() >= 5 && parts[4] == "baby" {
                     // v1.0 gap Track 7f: `kind,x,y,z,baby,item`, a baby
                     // holding an item (a fox kit's mouth item).
@@ -995,6 +1004,7 @@ impl Args {
         self.spawn.clear();
         self.spawn_held.clear();
         self.spawn_baby.clear();
+        self.spawn_captain.clear();
         self.spawn_villager.clear();
         self.still_mobs = false;
         self.gateway_age = None;

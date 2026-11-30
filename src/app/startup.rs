@@ -425,6 +425,7 @@ impl Game {
             mobs: mobs::Mobs::new(seed, args.spawn.clone(), args.wait)
                 .holding(args.spawn_held.clone())
                 .babies(args.spawn_baby.clone())
+                .captains(args.spawn_captain.clone())
                 .villagers(args.spawn_villager.clone())
                 .still(args.still_mobs)
                 .burning(args.burning),

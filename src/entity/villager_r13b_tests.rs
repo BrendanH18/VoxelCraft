@@ -124,6 +124,12 @@ fn homes_in_range_follow_javas_chunk_order() {
         fn loaded(&self, _: IVec3) -> bool {
             true
         }
+        fn surface(&self, _: i32, _: i32) -> Option<i32> {
+            None
+        }
+        fn exposed(&self, _: IVec3) -> bool {
+            true
+        }
         fn village_pois(&self, visit: &mut dyn FnMut(IVec3, Block)) {
             for &p in &self.0 {
                 visit(p, Block::BED_HEAD);

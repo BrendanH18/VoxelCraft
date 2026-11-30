@@ -1197,7 +1197,7 @@ fn stored_raiders_count_until_the_raid_next_updates_its_raiders() {
     assert_eq!(e.raiders_alive(id), 1, "still counted");
     assert!((e.raider_health(id) - health).abs() < 1e-4);
     // Back before the check: counted once.
-    e.mobs.push(m.clone());
+    e.mobs.push(m);
     e.raiders_returned();
     assert_eq!(e.raiders_alive(id), 1);
     assert!(e.raids.get(id).unwrap().departed.is_empty());
@@ -1312,8 +1312,8 @@ fn villagers_hide_at_a_random_home_and_come_out_after_sixteen_ticks() {
     let homes: Vec<IVec3> = w.pois.iter().map(|p| p.0).collect();
     let mut picked = Vec::new();
     for _ in 0..60 {
-        let v = e.mobs[0].villager.as_mut().unwrap();
         e.mobs[0].pos = DVec3::new(0.5, f64::from(FLOOR), 0.5);
+        let v = e.mobs[0].villager.as_mut().unwrap();
         v.bell_hide = 15.0;
         (v.hide_at, v.hide_walk, v.hidden_ticks) = (None, false, 0);
         e.villager_hiding(&w);
