@@ -391,8 +391,13 @@ pub fn shape(block: Block, neighbour: impl Fn(Facing) -> Block, below: Block) ->
 }
 
 /// [`shape`] with what is above the cell (walls read it).
+#[inline]
 pub fn shape_with(block: Block, neighbour: impl Fn(Facing) -> Block, below: Block, above: Above) -> Boxes {
-    if let Some(boxes) = super::end_blocks::boxes(block, &neighbour, below, above.block) {
+    shape_with_inner(block, &neighbour, below, above)
+}
+
+fn shape_with_inner(block: Block, neighbour: &dyn Fn(Facing) -> Block, below: Block, above: Above) -> Boxes {
+    if let Some(boxes) = super::end_blocks::boxes(block, neighbour, below, above.block) {
         return boxes;
     }
     if super::sniffer_egg::owns(block.0) {
@@ -587,7 +592,12 @@ fn diode_shape(block: Block) -> Option<Boxes> {
 }
 
 /// [`outline`] with what is above the cell (walls read it).
+#[inline]
 pub fn outline_with(block: Block, neighbour: impl Fn(Facing) -> Block, below: Block, above: Above) -> Boxes {
+    outline_with_inner(block, &neighbour, below, above)
+}
+
+fn outline_with_inner(block: Block, neighbour: &dyn Fn(Facing) -> Block, below: Block, above: Above) -> Boxes {
     // v1.0 gap Track 8g: fire and soul fire are a sixteenth-high floor
     // (`BaseFireBlock.SHAPE`, `Block.column(16, 0, 1)`), where the
     // crosshair stops.
@@ -602,7 +612,7 @@ pub fn outline_with(block: Block, neighbour: impl Fn(Facing) -> Block, below: Bl
         let along_x = super::portal::along_x(block, neighbour(Facing::East), neighbour(Facing::West));
         return Boxes::from_box(super::portal::plane(along_x));
     }
-    if let Some(boxes) = super::end_blocks::outline(block, &neighbour, below, above.block) {
+    if let Some(boxes) = super::end_blocks::outline(block, neighbour, below, above.block) {
         return boxes;
     }
     if super::sniffer_egg::owns(block.0) {
@@ -694,7 +704,12 @@ pub fn outline_with(block: Block, neighbour: impl Fn(Facing) -> Block, below: Bl
 
 /// Redstone dust includes diagonal/vertical neighbours while ordinary shapes
 /// need only the four horizontal blocks. Meshing supplies the full lookup.
+#[inline]
 pub fn redstone_shape(block: Block, neighbour: impl Fn(glam::IVec3) -> Block) -> Boxes {
+    redstone_shape_inner(block, &neighbour)
+}
+
+fn redstone_shape_inner(block: Block, neighbour: &dyn Fn(glam::IVec3) -> Block) -> Boxes {
     use super::redstone_blocks::{self as r, Component};
     let block = block.canonical();
     let neighbour = |d: glam::IVec3| neighbour(d).canonical();
@@ -854,14 +869,19 @@ pub fn collision(block: Block, neighbour: impl Fn(Facing) -> Block, below: Block
 /// bottom slab's half) gets a box as high as the block, and other unshaped
 /// blocks (air, fluids, plants) none. Collision of shaped blocks is drawn
 /// by [`collision_with`]; this is for rules that compare whole shapes.
+#[inline]
 pub fn collision_or_cube(block: Block, neighbour: impl Fn(Facing) -> Block, below: Block, above: Above) -> Boxes {
+    collision_or_cube_inner(block, &neighbour, below, above)
+}
+
+fn collision_or_cube_inner(block: Block, neighbour: &dyn Fn(Facing) -> Block, below: Block, above: Above) -> Boxes {
     let block = block.canonical();
     if let Some((age, false)) = super::sniffer_plants::pitcher_state(block) {
         let (lo, hi, h) = if age == 0 { (5, 11, 3) } else { (3, 13, 5) };
         return Boxes::from_box(b([lo, 0, lo], [hi, h, hi]));
     }
     if block.kind() == super::block::RenderKind::Shaped {
-        return collision_with(block, neighbour, below, above);
+        return collision_with_inner(block, neighbour, below, above);
     }
     let mut out = Boxes::new();
     match block.base() {
@@ -877,7 +897,12 @@ pub fn collision_or_cube(block: Block, neighbour: impl Fn(Facing) -> Block, belo
 }
 
 /// [`collision`] with what is above the cell (a wall's raised post).
+#[inline]
 pub fn collision_with(block: Block, neighbour: impl Fn(Facing) -> Block, below: Block, above: Above) -> Boxes {
+    collision_with_inner(block, &neighbour, below, above)
+}
+
+fn collision_with_inner(block: Block, neighbour: &dyn Fn(Facing) -> Block, below: Block, above: Above) -> Boxes {
     if let Some(boxes) = diode_shape(block) {
         return boxes;
     }
@@ -885,7 +910,7 @@ pub fn collision_with(block: Block, neighbour: impl Fn(Facing) -> Block, below: 
         let (lo, hi, h) = if age == 0 { (5, 11, 3) } else { (3, 13, 5) };
         return Boxes::from_box(b([lo, 0, lo], [hi, h, hi]));
     }
-    if let Some(boxes) = super::end_blocks::outline(block, &neighbour, below, above.block) {
+    if let Some(boxes) = super::end_blocks::outline(block, neighbour, below, above.block) {
         return boxes;
     }
     if super::sniffer_egg::owns(block.0) {
