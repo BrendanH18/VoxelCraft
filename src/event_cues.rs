@@ -38,6 +38,7 @@ impl Pitch {
 /// it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Category {
+    Ambient,
     Blocks,
     Neutral,
     Hostile,
@@ -225,6 +226,23 @@ cues! {
     PlayerHurtOnFire => "entity.player.hurt_on_fire", 1.0, Fixed(1.0), Players;
     PlayerHurtFreeze => "entity.player.hurt_freeze", 1.0, Fixed(1.0), Players;
     PlayerHurtSweetBerryBush => "entity.player.hurt_sweet_berry_bush", 1.0, Fixed(1.0), Players;
+    // Blocks' `animateTick` sounds (the caller rolls the volume and pitch
+    // where Java's vary): `AmbientDesertBlockSoundsPlayer`,
+    // `FireflyBushBlock`, `AmbientLeavesBlockSoundPlayer`, the furnaces,
+    // campfires, fire and the fluids.
+    SandIdle => "block.sand.idle", 1.0, Fixed(1.0), Ambient;
+    DeadBushIdle => "block.deadbush.idle", 1.0, Fixed(1.0), Ambient;
+    DryGrassAmbient => "block.dry_grass.ambient", 1.0, Fixed(1.0), Ambient;
+    FireflyBushIdle => "block.firefly_bush.idle", 1.0, Fixed(1.0), Ambient;
+    PoplarLeavesAmbient => "block.poplar_leaves.ambient", 1.0, Fixed(1.0), Ambient;
+    FurnaceFireCrackle => "block.furnace.fire_crackle", 1.0, Fixed(1.0), Blocks;
+    BlastFurnaceFireCrackle => "block.blastfurnace.fire_crackle", 1.0, Fixed(1.0), Blocks;
+    SmokerSmoke => "block.smoker.smoke", 1.0, Fixed(1.0), Blocks;
+    CampfireCrackle => "block.campfire.crackle", 1.5, Uniform(0.6, 1.3), Blocks;
+    FireAmbient => "block.fire.ambient", 2.0, Uniform(0.3, 1.0), Blocks;
+    LavaPop => "block.lava.pop", 0.4, Uniform(0.9, 1.05), Ambient;
+    LavaAmbient => "block.lava.ambient", 0.4, Uniform(0.9, 1.05), Ambient;
+    WaterAmbient => "block.water.ambient", 1.0, Uniform(0.5, 1.5), Ambient;
 }
 
 impl Cue {

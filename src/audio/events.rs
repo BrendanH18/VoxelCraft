@@ -208,6 +208,9 @@ impl Sound {
             Sound::Building(super::building::Cue::FireExtinguish) => 2.6,
             Sound::Event(voxelcraft::event_cues::Cue::ShulkerShoot | voxelcraft::event_cues::Cue::FrogEat) => 2.0,
             Sound::Event(voxelcraft::event_cues::Cue::FrogTongue) => 2.0,
+            // The ambient fire's and campfire's middle volume; each play
+            // carries its own rolled volume's range (`play_event_with`).
+            Sound::Event(voxelcraft::event_cues::Cue::FireAmbient) => 1.5,
             Sound::Warden(c) => match c {
                 W::AttackImpact | W::Step => 10.0,
                 W::Agitated | W::Dig | W::Emerge | W::Heartbeat | W::Sniff | W::TendrilClicks => 5.0,

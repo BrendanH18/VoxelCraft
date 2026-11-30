@@ -78,6 +78,17 @@ impl Game {
         for (pos, lava, volume) in std::mem::take(&mut self.particles.drip_sounds) {
             self.audio.play(crate::audio::Sound::DripstoneDrip(lava), Some(pos), volume, (1.0, 1.0));
         }
+        // R16: blocks' other `animateTick` sounds, at Java's rolled volume and
+        // pitch; poplar leaves' is R4's sound.
+        for s in std::mem::take(&mut self.particles.block_sounds) {
+            let pos = if s.at_listener { None } else { Some(s.pos) };
+            if s.cue == voxelcraft::event_cues::Cue::PoplarLeavesAmbient {
+                let sound = crate::audio::sounds::Sound::Building(crate::audio::building::Cue::PoplarLeavesAmbient);
+                self.audio.play_in(crate::audio::SoundSource::Ambient, sound, pos, s.volume, (s.pitch, s.pitch));
+            } else {
+                self.audio.play_event_with(s.cue, pos, None, s.volume, s.pitch);
+            }
+        }
         for pos in std::mem::take(&mut self.particles.gas_sounds) {
             let cue = voxelcraft::world::potent_sulfur::Cue::NoxiousGas;
             self.audio.play(crate::audio::Sound::Geyser(cue), Some(pos), 1.0, (1.0, 1.0));

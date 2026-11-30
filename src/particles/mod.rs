@@ -13,7 +13,7 @@ mod ambient;
 mod firework;
 mod types;
 pub use firework::Spark;
-pub use types::{Burst, Kind, System};
+pub use types::{BlockSound, Burst, Kind, System};
 
 pub const CAPACITY: usize = 16_384;
 /// v0.16 Track B: the most firework trail copies spawned in one tick.

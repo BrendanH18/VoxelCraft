@@ -231,6 +231,19 @@ impl Audio {
     /// than the sound's own (see [`Sound::source`]), such as a footstep
     /// standing in for a hoe tilling soil (`BLOCKS`).
     pub fn play_in(&mut self, source: SoundSource, sound: Sound, pos: Option<DVec3>, gain: f32, pitch: (f32, f32)) {
+        self.play_ranged(source, sound, pos, gain, pitch, 0.0);
+    }
+
+    /// [`Audio::play_in`] heard to `range` blocks (0: the sound's own).
+    fn play_ranged(
+        &mut self,
+        source: SoundSource,
+        sound: Sound,
+        pos: Option<DVec3>,
+        gain: f32,
+        pitch: (f32, f32),
+        range: f32,
+    ) {
         if self.suppressed {
             return;
         }
@@ -249,7 +262,7 @@ impl Audio {
         let variant = self.rng.next_u32();
         let pitch = self.rng.range(pitch.0, pitch.1);
         let pos = pos.map(|p| p.as_vec3().to_array());
-        let play = Command::Play { sound, variant, gain, pitch, source, pos };
+        let play = Command::Play { sound, variant, gain, pitch, source, pos, range };
         if Bank::lazy(sound) && !self.bank.is_ready(sound) {
             // First use: the audio thread renders it, then plays it.
             self.request(Synth { sound, play: Some(play) });
@@ -331,6 +344,23 @@ impl Audio {
         let volume = cue.volume_roll(self.rng.f32()).min(1.0);
         let sound = Sound::Event(cue);
         self.play_in(source.unwrap_or(sound.source()), sound, pos, volume, (pitch, pitch));
+    }
+
+    /// v1.0 second gap round R16: one of the event cues at a volume and
+    /// pitch the caller rolled as Java does: gain at most 1, and a volume
+    /// above 1 carries it farther (`max(volume, 1)` times its distance).
+    pub fn play_event_with(
+        &mut self,
+        cue: voxelcraft::event_cues::Cue,
+        pos: Option<DVec3>,
+        source: Option<SoundSource>,
+        volume: f32,
+        pitch: f32,
+    ) {
+        let sound = Sound::Event(cue);
+        let distance = sound.java_range() / sound.java_loudness().max(1.0);
+        let source = source.unwrap_or(sound.source());
+        self.play_ranged(source, sound, pos, volume.min(1.0), (pitch, pitch), distance * volume.max(1.0));
     }
 
     /// v1.0 second gap round R16: a uniform roll in `0..1` (Java's

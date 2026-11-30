@@ -2709,7 +2709,10 @@ impl Game {
             let right = forward.cross(glam::DVec3::Y).normalize_or_zero();
             self.captions = self.audio.subtitles(self.session.player.eye(), forward, right);
         }
+        // R16: with the HUD hidden (F1) Java still draws an open in-game
+        // screen such as the inventory, and the captions over it.
         let (ui, blur_from) = if self.show_hud
+            || self.inventory_open
             || self.session.vitals.is_dead()
             || self.menu.is_open()
             || self.console.open

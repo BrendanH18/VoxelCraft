@@ -624,6 +624,78 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Vec<f32> {
             mix_into(&mut o, &s, 0.5, samples(0.02));
             (o, 0.55)
         }
+        // Blocks' ambient sounds.
+        SandIdle => {
+            let mut o = crackle(rng, samples(1.2), (0.3, 1.0), |t| 900.0 * (t * 2.6).sin().abs() * dsp::ad(t, 0.2, 0.5));
+            Biquad::bandpass(3400.0, 0.7).run(&mut o);
+            (o, 0.35)
+        }
+        DeadBushIdle => {
+            let mut o = crackle(rng, samples(0.6), (0.4, 1.2), |t| 1600.0 * dsp::ad(t, 0.05, 0.2));
+            Biquad::bandpass(2600.0, 1.0).run(&mut o);
+            (o, 0.35)
+        }
+        DryGrassAmbient => {
+            let mut o = noise(rng, samples(1.8), |t| (t * 1.7).sin().max(0.0) * 0.6);
+            Biquad::bandpass(2200.0, 0.6).run(&mut o);
+            let rustle = crackle(rng, o.len(), (0.3, 0.9), |t| 500.0 * (t * 1.7).sin().max(0.0));
+            mix_into(&mut o, &rustle, 0.3, 0);
+            (o, 0.3)
+        }
+        FireflyBushIdle => {
+            let mut o = vec![0.0; samples(1.0)];
+            for i in 0..5 {
+                let at = 0.1 + 0.15 * i as f32 + rng.range(0.0, 0.05);
+                add_mode(&mut o, samples(at), Mode { freq: rng.range(3800.0, 4600.0), amp: 0.5, tau: 0.03, glide: 1.0, glide_tau: 1.0 });
+            }
+            (o, 0.3)
+        }
+        PoplarLeavesAmbient => (swish(rng, 1.2, 1800.0, 0.6), 0.3),
+        FurnaceFireCrackle | BlastFurnaceFireCrackle => {
+            let blast = cue == BlastFurnaceFireCrackle;
+            let mut o = crackle(rng, samples(0.8), (0.3, 1.0), |t| if blast { 1500.0 } else { 900.0 } * dsp::ad(t, 0.02, 0.35));
+            Biquad::bandpass(if blast { 2600.0 } else { 1800.0 }, 0.8).run(&mut o);
+            let mut roar = noise(rng, o.len(), |t| dsp::ad(t, 0.1, 0.3) * 0.3);
+            Biquad::lowpass(500.0, 0.7).run(&mut roar);
+            mix_into(&mut o, &roar, 1.0, 0);
+            (o, 0.45)
+        }
+        SmokerSmoke => {
+            let mut o = noise(rng, samples(0.9), |t| dsp::ad(t, 0.15, 0.35) * 0.7);
+            Biquad::bandpass(1400.0, 0.7).run(&mut o);
+            (o, 0.4)
+        }
+        CampfireCrackle | FireAmbient => {
+            let fire = cue == FireAmbient;
+            let secs = if fire { 1.5 } else { 0.7 };
+            let mut o = crackle(rng, samples(secs), (0.3, 1.2), |t| 1100.0 * dsp::ad(t, 0.05, secs * 0.4));
+            Biquad::bandpass(2000.0, 0.8).run(&mut o);
+            if fire {
+                let mut roar = noise(rng, o.len(), |t| dsp::ad(t, 0.3, 0.6) * 0.6);
+                Biquad::lowpass(700.0, 0.7).run(&mut roar);
+                mix_into(&mut o, &roar, 1.0, 0);
+            }
+            (o, 0.45)
+        }
+        LavaPop => {
+            let mut o = blip(rng, 0.12, 180.0, 420.0, 0.4);
+            let mut sizzle = crackle(rng, o.len(), (0.2, 0.6), |t| 2500.0 * dsp::ad(t, 0.005, 0.05));
+            Biquad::highpass(2500.0, 0.7).run(&mut sizzle);
+            mix_into(&mut o, &sizzle, 0.4, 0);
+            (o, 0.45)
+        }
+        LavaAmbient => {
+            let mut o = noise(rng, samples(1.6), |t| dsp::ad(t, 0.3, 0.7) * 0.5);
+            Biquad::lowpass(400.0, 0.8).run(&mut o);
+            bubbles(&mut o, rng, 1.4, 6, 160.0, 0.6);
+            (o, 0.45)
+        }
+        WaterAmbient => {
+            let mut o = noise(rng, samples(1.4), |t| dsp::ad(t, 0.2, 0.6) * 0.4);
+            Biquad::bandpass(900.0, 0.7).run(&mut o);
+            bubbles(&mut o, rng, 1.2, 10, 600.0, 0.4);
+            (o, 0.4)
+        }
         // Doors, trapdoors and gates are rendered above.
         _ => (door_set(rng, 0, 0, true), 0.55),
     };

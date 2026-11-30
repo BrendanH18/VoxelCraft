@@ -877,6 +877,7 @@ impl Sound {
             Sound::Event(c) => {
                 use voxelcraft::event_cues::Category;
                 match c.category() {
+                    Category::Ambient => SoundSource::Ambient,
                     Category::Blocks => SoundSource::Blocks,
                     Category::Neutral => SoundSource::Neutral,
                     Category::Hostile => SoundSource::Hostile,

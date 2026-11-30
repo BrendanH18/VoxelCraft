@@ -40,6 +40,10 @@ pub enum Command {
         /// World position, or `None` for sounds at the listener (UI, own
         /// footsteps).
         pos: Option<[f32; 3]>,
+        /// v1.0 second gap round R16: Java's range for this play in blocks,
+        /// or 0 for the sound's own ([`Sound::java_range`]); a play louder
+        /// than 1 carries farther.
+        range: f32,
     },
     Listener {
         pos: [f32; 3],
@@ -228,8 +232,8 @@ impl Mixer {
 
     pub fn apply(&mut self, cmd: Command) {
         match cmd {
-            Command::Play { sound, variant, gain, pitch, source, pos } => {
-                self.play(sound, variant, gain, pitch, source, pos)
+            Command::Play { sound, variant, gain, pitch, source, pos, range } => {
+                self.play(sound, variant, gain, pitch, source, pos, range)
             }
             Command::Listener { pos, yaw } => {
                 self.listener = pos;
@@ -254,7 +258,17 @@ impl Mixer {
         }
     }
 
-    fn play(&mut self, sound: Sound, variant: u32, gain: f32, pitch: f32, source: SoundSource, pos: Option<[f32; 3]>) {
+    #[allow(clippy::too_many_arguments)]
+    fn play(
+        &mut self,
+        sound: Sound,
+        variant: u32,
+        gain: f32,
+        pitch: f32,
+        source: SoundSource,
+        pos: Option<[f32; 3]>,
+        range: f32,
+    ) {
         let (start, count) = self.bank.variants(sound);
         if count == 0 || gain.is_nan() || pitch.is_nan() || gain <= 0.0 || pitch <= 0.0 {
             return;
@@ -277,7 +291,7 @@ impl Mixer {
             step: pitch as f64 * RATE as f64 / self.out_rate as f64,
             gain,
             spatial: pos,
-            range: sound.java_range(),
+            range: if range > 0.0 { range } else { sound.java_range() },
             source: source.index() as u8,
             cur: (0.0, 0.0),
         };
