@@ -1,11 +1,6 @@
 //! Java 26.3 panda genes and the action/retaliation state on shared animal goals.
 use super::{Ctx, Entities, Mob, MobKind, MobWorld, PlayerId, Rng, nether::Foe};
-use crate::{
-    inventory::Stack,
-    item::Item,
-    physics::Shape,
-    world::overworld_blocks as o,
-};
+use crate::{inventory::Stack, item::Item, physics::Shape, world::overworld_blocks as o};
 use glam::{DVec3, IVec3};
 use serde_json::{Value, json};
 

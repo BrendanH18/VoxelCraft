@@ -84,10 +84,7 @@ fn r11e_tables_follow_javas_registration() {
         })
         .collect();
     use goals::Avoided as A;
-    assert_eq!(
-        avoided,
-        vec![(A::Player, 16.0, 1.6, 1.4), (A::Wolf, 8.0, 1.6, 1.4), (A::PolarBear, 8.0, 1.6, 1.4)]
-    );
+    assert_eq!(avoided, vec![(A::Player, 16.0, 1.6, 1.4), (A::Wolf, 8.0, 1.6, 1.4), (A::PolarBear, 8.0, 1.6, 1.4)]);
     assert_eq!(
         regs(MobKind::Turtle),
         vec![
@@ -137,7 +134,11 @@ fn r11e_tables_follow_javas_registration() {
     // The pufferfish's flagless puff goal (1) runs in R16b's upkeep.
     assert_eq!(
         regs(MobKind::Pufferfish),
-        vec![(0, m, false, true, Own(fish::PANIC)), (2, m, false, true, T("avoid")), (4, m, false, true, Own(fish::SWIM))]
+        vec![
+            (0, m, false, true, Own(fish::PANIC)),
+            (2, m, false, true, T("avoid")),
+            (4, m, false, true, Own(fish::SWIM))
+        ]
     );
     for kind in [MobKind::Squid, MobKind::GlowSquid] {
         assert_eq!(

@@ -31,9 +31,9 @@
 //! on the updates the selector ticks it, and its path every tick
 //! ([`Mob::fox_goal_wish`]). The target selector is in
 //! [`crate::entity::fox`].
-use super::*;
 use super::registered::{Reg, Slot as S, r};
 use super::selector::{JUMP, LOOK, MOVE, Spec, every_tick, spec};
+use super::*;
 use crate::entity::fox::{Prey, Running};
 
 /// `BlockPos.closerToCenterThan(pos, d)`.
@@ -206,14 +206,22 @@ impl Mob {
         }
     }
 
-    pub(super) fn fox_own_can_continue<W: MobWorld + ?Sized>(&mut self, w: &W, ctx: &Ctx, rng: &mut Rng, i: u8) -> bool {
+    pub(super) fn fox_own_can_continue<W: MobWorld + ?Sized>(
+        &mut self,
+        w: &W,
+        ctx: &Ctx,
+        rng: &mut Rng,
+        i: u8,
+    ) -> bool {
         match i {
             FLOAT => self.fox_float_can_use(w),
             CLIMB => self.climb_snow_can_use(w),
             // `canUse() && countdown > 0`.
             FACEPLANT => {
                 let s = self.fox.as_ref();
-                s.is_some_and(|s| s.faceplanted && matches!(s.running, Some(Running::Faceplant { countdown }) if countdown > 0))
+                s.is_some_and(|s| {
+                    s.faceplanted && matches!(s.running, Some(Running::Faceplant { countdown }) if countdown > 0)
+                })
             }
             POUNCE => self.pounce_continues(),
             _ => match self.fox.as_ref().and_then(|s| s.running).filter(|&r| own_of(r) == i) {

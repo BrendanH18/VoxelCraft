@@ -1313,9 +1313,9 @@ mod tests {
         let bubbles = (0..20)
             .filter(|_| {
                 e.update(0.05, &w, &c);
-                e.particles.drain().any(|r| {
-                    matches!(r, crate::particles::Request::Burst(b) if b.kind == crate::particles::Kind::Bubble)
-                })
+                e.particles.drain().any(
+                    |r| matches!(r, crate::particles::Request::Burst(b) if b.kind == crate::particles::Kind::Bubble),
+                )
             })
             .count();
         assert!(bubbles >= 1, "a bubble every tenth flee tick");
@@ -1323,10 +1323,8 @@ mod tests {
         for _ in 0..120 {
             e.update(0.05, &w, &c);
         }
-        let flee = crate::entity::mob::registered::index_of(
-            MobKind::Squid,
-            crate::entity::mob::registered::Slot::Own(1),
-        );
+        let flee =
+            crate::entity::mob::registered::index_of(MobKind::Squid, crate::entity::mob::registered::Slot::Own(1));
         assert!(!flee.is_some_and(|g| e.mobs[0].goals.sel.running(g)));
     }
 

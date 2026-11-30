@@ -93,9 +93,13 @@ fn foxes_target_by_variant_and_range() {
     }
     let t = e.mobs[0].fox.as_ref().unwrap().target.expect("a rabbit within 32 blocks is a target");
     assert_eq!((t.kind, t.hunt, t.priority), (MobKind::Rabbit, Hunt::Land, 4));
-    // Out of the follow range it is let go.
+    // Out of the follow range it is let go (R11e: `canContinueToUse` on the
+    // fox's next full update).
     e.mobs[1].pos.x = 40.5;
-    e.fox_upkeep(&ctx(0.0));
+    for _ in 0..2 {
+        e.fox_upkeep(&ctx(0.0));
+        e.mobs[0].goals.ticks = e.mobs[0].goals.ticks.wrapping_add(1);
+    }
     assert!(e.mobs[0].fox.as_ref().unwrap().target.is_none());
     assert_eq!(hunts(1)[0], (4, Hunt::Fish));
 }
@@ -276,9 +280,13 @@ fn foxes_defend_a_trusted_player_from_another_player() {
         let t = s.target.expect("the attacking player is its target");
         assert_eq!((t.player, t.hunt, t.priority), (Some(PlayerId(2)), Hunt::Defend, 3));
         assert!(s.defending);
-        // A creative attacker can't be attacked: the target goes.
+        // A creative attacker can't be attacked: the target goes (R11e: on
+        // the fox's next full update).
         c.players[1].targetable = false;
-        e.fox_upkeep(&c);
+        for _ in 0..2 {
+            e.fox_upkeep(&c);
+            e.mobs[f].goals.ticks = e.mobs[f].goals.ticks.wrapping_add(1);
+        }
         assert!(e.mobs[f].fox.as_ref().unwrap().target.is_none_or(|t| t.player.is_none()));
     }
 }
@@ -391,7 +399,10 @@ fn foxes_pick_up_items_spit_them_out_for_food_and_eat_it() {
     assert_eq!(mouth(&e).map(|s| s.item), Some(Item::SWEET_BERRIES));
     assert!(e.items.iter().any(|i| i.stack.item == Item::STICK && i.stack.count == 1), "the stick spat out");
     let _ = before;
-    // Held 30 seconds on the ground with no target, it is eaten.
+    // Held 30 seconds on the ground with no target, it is eaten. (The sticks
+    // go first: with its mouth empty again it would take one up, as
+    // `canHoldItem` allows.)
+    e.items.clear();
     for _ in 0..(31 * 20) {
         e.mobs[0].on_ground = true;
         e.update(0.05, &w, &ctx(1.0));
@@ -401,8 +412,11 @@ fn foxes_pick_up_items_spit_them_out_for_food_and_eat_it() {
 
 /// R11e: a fox saved asleep (`Sleeping`) loads asleep, and on the shared
 /// selector its `SleepGoal` (7) takes `MOVE`, `LOOK` and `JUMP` again
-/// (`canUse`: still, and `canSleep() || isSleeping()`), holding it still;
-/// a player walking up alerts it, ending the goal (`clearStates` wakes it).
+/// (`canUse`: still, and `canSleep() || isSleeping()`). As in Java the
+/// goal's countdown (`nextInt(reducedTickDelay(140))`, not saved) can wake
+/// it once (`canContinueToUse` is `canSleep`) before it settles asleep by
+/// day under cover; a player walking up alerts it, ending the goal
+/// (`clearStates` wakes it).
 #[test]
 fn a_fox_saved_asleep_sleeps_on_after_a_reload() {
     use crate::entity::mob::selector::{JUMP, LOOK, MOVE};
@@ -417,11 +431,11 @@ fn a_fox_saved_asleep_sleeps_on_after_a_reload() {
     loaded.mobs[0].on_ground = true;
     assert!(loaded.mobs[0].animal.as_ref().unwrap().sleeping, "loads asleep");
     let sleep = crate::entity::mob::registered::index_of(MobKind::Fox, crate::entity::mob::registered::Slot::Own(7));
-    for _ in 0..40 {
+    for _ in 0..600 {
         loaded.update(0.05, &covered, &ctx(1.0));
     }
     let m = &loaded.mobs[0];
-    assert!(m.animal.as_ref().unwrap().sleeping, "still asleep by day under cover");
+    assert!(m.animal.as_ref().unwrap().sleeping, "asleep by day under cover");
     for flag in [MOVE, LOOK, JUMP] {
         assert_eq!(m.goals.sel.holder(flag), sleep, "the sleep goal holds {flag}");
     }

@@ -129,10 +129,7 @@ impl Mob {
             }
             // `PandaLieOnBackGoal.canUse`.
             LIE => {
-                s.back_cooldown < ticks
-                    && variant == Gene::Lazy
-                    && can_act
-                    && rng.next_int(reduced(400) as u32) == 1
+                s.back_cooldown < ticks && variant == Gene::Lazy && can_act && rng.next_int(reduced(400) as u32) == 1
             }
             // `PandaSneezeGoal.canUse`.
             SNEEZE => {

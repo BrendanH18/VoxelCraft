@@ -679,7 +679,8 @@ impl Mob {
         // R11e: the turtle's own `TurtlePanicGoal` keeps trying while the
         // hit is fresh (`turtle_after_goals`).
         // R11e: so do the fish's (`mob::fish`).
-        if full && self.ai == Ai::Panic && !panic && self.kind != MobKind::Turtle && !super::fish::own_panic(self.kind) {
+        if full && self.ai == Ai::Panic && !panic && self.kind != MobKind::Turtle && !super::fish::own_panic(self.kind)
+        {
             self.ai = Ai::Idle;
             self.path_move = false;
         }

@@ -286,7 +286,9 @@ impl Mob {
         match i {
             PANIC => self.turtle_panic_can_use(w, ctx, rng),
             // `TurtleGoHomeGoal.canUse`.
-            GO_HOME => !self.baby && (self.has_egg() || rng.next_int(reduced(700) as u32) == 0 && !self.home_within(64.0)),
+            GO_HOME => {
+                !self.baby && (self.has_egg() || rng.next_int(reduced(700) as u32) == 0 && !self.home_within(64.0))
+            }
             // `TurtleTravelGoal.canUse`.
             TRAVEL => !self.turtle_going_home() && !self.has_egg() && self.in_water,
             // `TurtleRandomStrollGoal.canUse`: on land, not heading home,
@@ -761,7 +763,10 @@ mod tests {
         assert!(e.mobs[0].turtle_going_home());
         for _ in 0..2 {
             e.mobs[0].damage(1.0, None, &mut Rng::new(3));
-            e.update(0.05, &w, &ctx());
+            // R11e: the panic goal starts on the turtle's next full update.
+            for _ in 0..2 {
+                e.update(0.05, &w, &ctx());
+            }
             let target = e.mobs[0].nav.target().expect("a panic path");
             assert!(w.block(target).is_some_and(Block::holds_water), "ran for {target}");
         }

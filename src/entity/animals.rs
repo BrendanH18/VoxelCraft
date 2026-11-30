@@ -1241,7 +1241,8 @@ impl Entities {
                     // R11e: `ServerPlayer.setEntityOnShoulder` refuses an
                     // owner riding, off the ground, in water or in powder snow.
                     let seat = t.on_ground && !t.passenger && !t.in_water && !t.in_powder_snow;
-                    if a.perched.is_none() && wants && touching && seat {
+                    let landed = a.perched.is_none() && wants && touching && seat;
+                    if landed {
                         // Two shoulders per player: check every parrot already sitting on one.
                         let taken = |side: u8| {
                             self.mobs.iter().enumerate().any(|(j, b)| {
@@ -1268,7 +1269,12 @@ impl Entities {
                         // dead or spectating, once it has sat for more than
                         // 20 ticks; it comes back 0.7 above the player's feet
                         // and waits its 100-tick `rideCooldownCounter` again.
-                        let sat = m.goals.parrot.sat_ticks.map_or(u32::MAX, |n| n.saturating_add(1));
+                        // Ticks since it landed (0 on the landing tick).
+                        let sat = match m.goals.parrot.sat_ticks {
+                            Some(n) if !landed => n.saturating_add(1),
+                            Some(n) => n,
+                            None => u32::MAX,
+                        };
                         m.goals.parrot.sat_ticks = Some(sat);
                         let leave = t.fall_distance > 0.5
                             || t.in_water

@@ -78,7 +78,10 @@ fn a_pounce_landing_in_snow_faceplants_the_fox_for_forty_ticks() {
         m.run_goals(&w, &ctx, &mut rng);
         if m.fox.as_ref().unwrap().faceplanted {
             planted += 1;
-            assert_eq!(m.goals.sel.holder(selector::MOVE), super::registered::index_of(MobKind::Fox, S::Own(FACEPLANT)));
+            assert_eq!(
+                m.goals.sel.holder(selector::MOVE),
+                super::registered::index_of(MobKind::Fox, S::Own(FACEPLANT))
+            );
         }
     }
     assert!((38..=42).contains(&planted), "{planted}");
