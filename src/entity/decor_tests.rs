@@ -493,3 +493,78 @@ fn mob_stabs_wobble_and_break_armor_stands_only_with_mob_griefing() {
     assert!(e.decor.is_empty(), "a second within five ticks breaks it");
     assert!(e.items.iter().any(|i| i.stack.item == Item::ARMOR_STAND));
 }
+
+/// v1.0 R15b (AUT-01b): `ArmorStand.hurtServer` for fire. Standing in fire
+/// sets a stand alight (8 s) and each tick's `in_fire` takes 0.15 from it;
+/// every 20th burning tick `on_fire` takes 4 (`#burns_armor_stands`), each
+/// posting `entity_damage`; at half a heart it breaks, dropping only what it
+/// wears, posting `entity_die`. A burning stand saves its health and fire,
+/// and water puts it out.
+#[test]
+fn armor_stands_burn_down_in_fire_and_save_their_burns() {
+    use crate::world::vibration::GameEvent;
+    let mut w = world();
+    let cell = IVec3::new(2, GROUND, 2);
+    w.set_block(cell, Block::FIRE);
+    let mut e = Entities::new(1);
+    let mut stand = Decor::dispensed_stand(cell, 0.0);
+    let helmet = Item::armor(ArmorPiece::Helmet, ArmorMaterial::Iron);
+    stand.armor[ArmorPiece::Helmet as usize] = Some(Stack::new(helmet, 1));
+    e.decor.push(stand);
+    e.tick_decor(&w);
+    assert!(e.decor[0].burning(), "fire sets it alight");
+    assert_eq!(e.decor[0].fire, 160);
+    assert!((e.decor[0].health - 19.85).abs() < 1e-4, "{}", e.decor[0].health);
+    // A save mid-burn keeps its health and fire.
+    let saved = e.decor_to_string();
+    let mut back = Entities::new(2);
+    back.load_decor(&saved);
+    assert_eq!((back.decor[0].health, back.decor[0].fire), (e.decor[0].health, e.decor[0].fire));
+    // An old record (no health or fire) loads fresh.
+    let old: Vec<&str> = saved.split(',').take(9).collect();
+    let fresh = Decor::deserialize(&old.join(",")).unwrap();
+    assert_eq!((fresh.health, fresh.fire), (STAND_HEALTH, -1));
+    let mut ticks = 1;
+    while !e.decor.is_empty() && ticks < 400 {
+        e.tick_decor(&w);
+        ticks += 1;
+    }
+    assert!(e.decor.is_empty(), "burnt down");
+    // Standing in fire re-ignites it to 160 every tick, so every tick's
+    // `baseTick` finds the fire at a multiple of 20 and burns 4 off, with
+    // 0.15 from the fire itself: 19.85, 15.7, 11.55, 7.4, 3.25, gone.
+    assert_eq!(ticks, 6);
+    assert_eq!(e.items.len(), 1, "only the helmet drops");
+    let events: Vec<_> = e.sculk.events.iter().map(|p| p.1).collect();
+    assert!(events.contains(&GameEvent::EntityDamage) && events.last() == Some(&GameEvent::EntityDie), "{events:?}");
+
+    // Water puts a burning stand out.
+    let mut e = Entities::new(3);
+    let wet = IVec3::new(5, GROUND, 5);
+    w.set_block(wet, Block::WATER);
+    let mut stand = Decor::dispensed_stand(wet, 0.0);
+    stand.fire = 100;
+    e.decor.push(stand);
+    e.tick_decor(&w);
+    assert!(!e.decor[0].burning());
+}
+
+/// v1.0 R15b (AUT-04b): `LivingEntity.hurtServer` takes a quarter off a
+/// falling anvil's hit (`#damages_helmet`) on a mob with anything on its
+/// head; without a head item the whole hit lands.
+#[test]
+fn falling_anvils_lose_a_quarter_on_mob_heads() {
+    use crate::entity::equipment::Slot;
+    use crate::simulation::damage::Cause;
+    let mut e = Entities::new(5);
+    let (bare, capped) = (DVec3::new(2.5, 70.0, 2.5), DVec3::new(6.5, 70.0, 2.5));
+    e.spawn(crate::entity::MobKind::Skeleton, bare);
+    e.spawn(crate::entity::MobKind::Skeleton, capped);
+    let pumpkin = Stack::new(Item::from_block(crate::world::block::Block::CARVED_PUMPKIN), 1);
+    e.mobs[1].equipment.set(Slot::Head, Some(pumpkin));
+    let before = (e.mobs[0].health, e.mobs[1].health);
+    let hits = [(bare.floor().as_ivec3(), 8.0), (capped.floor().as_ivec3(), 8.0)];
+    e.falling_block_hits(&hits, Cause::FALLING_ANVIL);
+    assert!((before.0 - e.mobs[0].health - 8.0).abs() < 1e-4, "{}", e.mobs[0].health);
+    assert!((before.1 - e.mobs[1].health - 6.0).abs() < 1e-4, "{}", e.mobs[1].health);
+}

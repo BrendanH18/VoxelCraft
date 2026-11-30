@@ -72,6 +72,8 @@ impl World {
             // `destroyBlock(pos, false)`: break effects without drops.
             self.edit(p, Block::AIR, false);
             self.particles.push(crate::particles::Request::Break { cell: p, block: b });
+            // v1.0 R15b (AUT-01b): and its `block_destroy`.
+            self.post_destroyed(p, b);
             self.sniffer_egg_events.push((p, true));
         }
     }

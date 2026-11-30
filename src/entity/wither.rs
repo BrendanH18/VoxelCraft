@@ -596,6 +596,7 @@ impl Entities {
                     min: IVec3::new(b.x - width, b.y, b.z - width),
                     max: IVec3::new(b.x + width, b.y + height, b.z + width),
                     pos: m.pos,
+                    uid: m.uid,
                 });
             }
         }
@@ -1263,6 +1264,13 @@ impl Skull {
             if let Some(hit) = boss.hit_at(next, true) {
                 return Some(Hit::Boss(hit));
             }
+        }
+        // v1.0 R15b (ENV-01a): `AbstractHurtingProjectile.tick`'s
+        // `applyEffectsFromBlocks`: `Projectile`'s bubble column pushes.
+        let from = self.previous_pos;
+        let dy = self.motion.y;
+        if let Some(dy) = super::projectile::bubble_columns(world, from, self.pos, 0.15625, 0.3125, dy, false) {
+            self.motion.y = dy;
         }
         None
     }

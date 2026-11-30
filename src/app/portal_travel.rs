@@ -556,6 +556,10 @@ impl Game {
                         self.world.particles.push(crate::particles::Request::Break { cell, block: was });
                     }
                     self.world.set_block(cell, want);
+                    // v1.0 R15b (AUT-01b): `destroyBlock`'s `block_destroy`.
+                    if was != Block::AIR {
+                        self.world.post_destroyed(cell, was);
+                    }
                 }
             }
         }

@@ -697,9 +697,9 @@ impl Game {
                 // the face it hit, with each put-out's sound: fire's break
                 // (`SoundType.WOOL`, level event 2001), the candle's
                 // extinguish and level event 1009's fizz for a campfire.
-                EntityEvent::SplashWater { cell, face } => {
+                EntityEvent::SplashWater { cell, face, owner } => {
                     use crate::audio::sounds::Material;
-                    for (p, what) in self.world.splash_water_on_block(cell, face) {
+                    for (p, what) in self.world.splash_water_on_block(cell, face, owner) {
                         let at = Some(p.as_dvec3() + DVec3::splat(0.5));
                         let (sound, gain, pitch) = match what {
                             crate::world::Dowsed::Fire => (Sound::Break(Material::Snow), 1.0, (0.8, 0.8)),
@@ -774,7 +774,7 @@ impl Game {
                 EntityEvent::WitherBlast { center, power, dangerous, owner } => {
                     self.wither_explode(center, power, dangerous, owner)
                 }
-                EntityEvent::WitherBreak { min, max, pos } => self.wither_break(min, max, pos),
+                EntityEvent::WitherBreak { min, max, pos, uid } => self.wither_break(min, max, pos, uid),
                 EntityEvent::WitherRose { pos } => self.wither_rose(pos),
                 // v1.0 final F11: its owner is in another level, and goes
                 // there (`ThrownEnderpearl.onHit`).
@@ -811,15 +811,23 @@ impl Game {
                 | EntityEvent::ThrowPotion { .. }
                 | EntityEvent::ThrowTrident { .. }
                 | EntityEvent::ShootWindCharge { .. } => {}
-                EntityEvent::MobGrief { cell, block, drops } => {
+                EntityEvent::MobGrief { cell, block, drops, by } => {
                     // `destroyBlock(pos, true, ravager)` or the door goal's
                     // `removeBlock`, both under `mobGriefing`.
                     if self.gamerules.bool("mob_griefing") && self.world.get_block(cell) == Some(block) {
                         if drops {
                             self.world.spill_block(cell, block);
                         }
-                        self.world.set_block(cell, crate::world::block::Block::AIR);
+                        let removed = self.world.set_block(cell, crate::world::block::Block::AIR);
                         self.audio.block_break(block, cell);
+                        // v1.0 R15b (AUT-01b): `destroyBlock`'s `block_destroy`
+                        // from the ravager (`removeBlock` posts none).
+                        if drops && removed {
+                            self.world.particles.push(crate::particles::Request::Break { cell, block });
+                            let source = crate::world::vibration::EventSource::mob(by);
+                            let destroy = crate::world::vibration::GameEvent::BlockDestroy;
+                            self.world.emit_block_event(cell, destroy, source, Some(block));
+                        }
                     }
                 }
                 EntityEvent::DoorBroken { cell } => {
@@ -862,7 +870,10 @@ impl Game {
                     let source = mob_sound_source(sound);
                     let (sound, gain) = match sound {
                         MobSound::Thunder => {
-                            self.audio.play_in(SoundSource::Weather, Sound::Thunder, None, 1., (0.8, 1.));
+                            // R15b (ENV-03): `playLocalSound` at the bolt, at
+                            // volume 10000 (`java_loudness`): heard everywhere,
+                            // panned toward it.
+                            self.audio.play_in(SoundSource::Weather, Sound::Thunder, Some(pos), 1., (0.8, 1.));
                             // v1.0 second gap round R15 (ENV-03): `LightningBolt.tick`'s
                             // separate impact at the bolt (volume 2, pitch 0.5–0.7).
                             self.audio.env(voxelcraft::env_cues::Cue::LightningImpact, Some(pos));
@@ -1235,8 +1246,8 @@ impl Game {
                     let none = crate::world::vibration::EventSource::NONE;
                     self.world.trample_farmland(cell, fall, width, height, griefing, none);
                 }
-                EntityEvent::AnimalBlock { cell, from, to } => {
-                    self.world.animal_block(cell, from, to);
+                EntityEvent::AnimalBlock { cell, from, to, by } => {
+                    self.world.animal_block_by(cell, from, to, by);
                 }
                 EntityEvent::VillagerDoor { cell } => {
                     if self.world.get_block(cell).is_some_and(|b| {

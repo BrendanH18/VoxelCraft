@@ -333,6 +333,10 @@ impl PlayerSession {
         if !self.mode.can_interact() || self.vitals.is_dead() || self.sleeping.is_some() {
             return Err("player cannot attack now");
         }
+        // v1.0 R15b: `Minecraft.startAttack` refuses while steering a boat.
+        if self.player.hands_busy {
+            return Err("hands are busy steering");
+        }
         if slot >= HOTBAR_SLOTS {
             return Err("selected slot out of range");
         }

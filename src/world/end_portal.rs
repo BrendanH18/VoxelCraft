@@ -454,7 +454,17 @@ impl World {
         let Some(center) = find_portal(pos, |p| self.get_block(p)) else { return Some(false) };
         for dz in -1..=1 {
             for dx in -1..=1 {
-                self.set_block(center + IVec3::new(dx, 0, dz), Block::END_PORTAL);
+                let cell = center + IVec3::new(dx, 0, dz);
+                // v1.0 R15b (AUT-01b): `EnderEyeItem.useOn`'s
+                // `destroyBlock(pos, true, null)` first: whatever stood
+                // there breaks with its drops and its `block_destroy`.
+                if let Some(old) = self.get_block(cell).filter(|&b| b != Block::AIR && !b.is_fluid()) {
+                    self.spill_block(cell, old);
+                    if self.set_block(cell, Block::AIR) {
+                        self.post_destroyed(cell, old);
+                    }
+                }
+                self.set_block(cell, Block::END_PORTAL);
             }
         }
         Some(true)

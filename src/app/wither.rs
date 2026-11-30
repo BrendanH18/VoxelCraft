@@ -86,7 +86,7 @@ impl Game {
 
     /// `destroyBlocksTick` running out: every block in the box the Wither
     /// can destroy breaks with its drops, and level event 1022 plays.
-    pub(super) fn wither_break(&mut self, min: IVec3, max: IVec3, pos: DVec3) {
+    pub(super) fn wither_break(&mut self, min: IVec3, max: IVec3, pos: DVec3, uid: u32) {
         if !self.gamerules.bool("mob_griefing") {
             return;
         }
@@ -102,6 +102,11 @@ impl Game {
                     self.world.spill_block(cell, b);
                     if self.world.set_block(cell, Block::AIR) {
                         self.world.particles.push(crate::particles::Request::Break { cell, block: b });
+                        // v1.0 R15b (AUT-01b): `Level.destroyBlock`'s
+                        // `block_destroy` from the Wither.
+                        let source = crate::world::vibration::EventSource::mob(uid);
+                        let destroy = crate::world::vibration::GameEvent::BlockDestroy;
+                        self.world.emit_block_event(cell, destroy, source, Some(b));
                         destroyed = true;
                     }
                 }

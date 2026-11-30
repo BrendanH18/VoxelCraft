@@ -416,11 +416,21 @@ impl System {
             if self.rng.next_int(200) == 0 && self.bubble_sounds.len() < 16 {
                 self.bubble_sounds.push((base, down));
             }
-            let mut pos = base + random_vec(&mut self.rng);
-            pos.y = base.y + if down { 0.8 } else { 0.0 };
-            let mut b = Burst::new(Kind::Bubble, pos, 1);
-            b.velocity = DVec3::new(0.0, if down { -0.5 } else { 0.5 }, 0.0);
-            self.burst(b, setting);
+            // v1.0 R15b: Java's own particles: over magma one
+            // `CURRENT_DOWN` at (x + 0.5, y + 0.8, z); over soul sand two
+            // `BUBBLE_COLUMN_UP`s rising at 0.04, one at the cell's middle
+            // bottom and one anywhere in it.
+            if down {
+                self.burst(Burst::new(Kind::CurrentDown, base + DVec3::new(0.5, 0.8, 0.0), 1), setting);
+            } else {
+                let mut b = Burst::new(Kind::BubbleColumnUp, base + DVec3::new(0.5, 0.0, 0.5), 1);
+                b.velocity = DVec3::new(0.0, 0.04, 0.0);
+                self.burst(b, setting);
+                let r = DVec3::new(self.rng.next_f32() as f64, self.rng.next_f32() as f64, self.rng.next_f32() as f64);
+                let mut b = Burst::new(Kind::BubbleColumnUp, base + r, 1);
+                b.velocity = DVec3::new(0.0, 0.04, 0.0);
+                self.burst(b, setting);
+            }
         } else if crate::world::gen5_blocks::potent_state(block)
             .is_some_and(|s| s != crate::world::gen5_blocks::Potent::Dry)
         {

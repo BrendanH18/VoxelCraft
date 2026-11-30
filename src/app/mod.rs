@@ -203,6 +203,11 @@ struct Game {
     frame_limit: frame_limit::FrameLimit,
     /// Nausea and portal warp (Distortion Effects).
     distortion: distortion::Distortion,
+    /// v1.0 R15b: the lightmap's block-light flicker and a Wither boss
+    /// bar's world darkening.
+    lightmap_clock: voxelcraft::atmosphere::LightmapClock,
+    /// v1.0 R15b: the End's flashes (`EndFlashState`).
+    end_flash: voxelcraft::atmosphere::EndFlash,
     /// Shift / Ctrl state (shift-click, Ctrl+Q, sneak-placing).
     modifiers: winit::keyboard::ModifiersState,
     mouse_grabbed: bool,
@@ -1919,6 +1924,12 @@ impl Game {
         if self.session.player.vehicle.is_some() {
             wish.push((crate::entity::PlayerId::HOST, rider(&self.session.player, input)));
         }
+        // v1.0 R15b (ENV-01b): `rideTick`'s `handsBusy`, cleared off a boat.
+        self.session.player.hands_busy = self.mobs.entities.hands_busy(crate::entity::PlayerId::HOST, &input);
+        for bot in self.agents.players.values_mut().filter(|b| b.active) {
+            let input = bot.agent.movement_input();
+            bot.agent.session.player.hands_busy = self.mobs.entities.hands_busy(bot.agent.session.id, &input);
+        }
         for bot in self.agents.players.values().filter(|b| b.active && b.agent.session.player.vehicle.is_some()) {
             wish.push((bot.agent.session.id, rider(&bot.agent.session.player, bot.agent.movement_input())));
         }
@@ -2700,6 +2711,7 @@ impl Game {
             self.held_item(),
             self.session.item_swap_scale(self.body.actions.selected, 1.0),
             self.session.draw_ticks(),
+            self.session.player.hands_busy,
         );
         self.animate_hands(dt as f32, alpha, paused);
         for (pos, mesh) in self.world.mesh_uploads.drain(..) {
@@ -2882,7 +2894,11 @@ impl Game {
             sky_light_color: [1.0; 3],
             clouds: self.cloud_params(&scene, atmosphere.cloud_color),
             cloud_color: [0.0; 4],
-            daylight: if self.dimension.has_sky() { atmosphere.sky_light.0 } else { scene.sky.daylight },
+            daylight: if self.dimension.has_sky() {
+                atmosphere.sky_light.0
+            } else {
+                scene.sky.daylight + self.end_flash_light(alpha as f32)
+            },
             zenith_color: [0.0; 3],
             sun_dir: scene.sky.sun_dir,
             dimension: self.dimension,
@@ -2928,6 +2944,7 @@ impl Game {
                 alpha as f32,
                 self.settings.darkness_effect_scale,
             ),
+            lightmap: self.lightmap_inputs(alpha as f32),
             ui,
             // v0.18 Track 2: a menu over the world blurs what is under it.
             blur: blur_from.map_or(0, |_| self.settings.menu_blur),

@@ -3,6 +3,10 @@ struct Globals {
     zenith_color: vec4<f32>, sun: vec4<f32>, params: vec4<f32>, clouds: vec4<f32>,
     environment: vec4<f32>, effects: vec4<f32>, ambient: vec4<f32>,
     fog: vec4<f32>, fog_ends: vec4<f32>, sky_light: vec4<f32>, sunrise: vec4<f32>,
+    cloud_color: vec4<f32>, fog_srgb: vec4<f32>,
+    // v1.0 R15b: x: the lightmap's `BlockFactor`, y: a Wither boss bar's
+    // world darkening; rgb: `visual/block_light_tint`.
+    lightmap: vec4<f32>, block_tint: vec4<f32>,
 };
 struct Axes { right: vec4<f32>, up: vec4<f32> };
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -92,21 +96,61 @@ struct Output {
     out.color = color; out.light = light; out.dist = fog_distances(center);
     return out;
 }
-fn curve(l: f32) -> f32 { return l / (4. - 3. * l); }
-// Java 26.3 adds the environment ambient colour to sky and block light.
-// The Overworld retains its existing daylight presentation in this scoped fix.
 // v1.0 gap Track 5c: night vision is lightmap.fsh's ambient term, the
 // brighter of the ambient colour and `visual/night_vision_color` (#999999)
 // times its strength (g.effects.x), as in chunk.wgsl.
 fn ambient_light() -> vec3<f32> {
     return max(g.ambient.rgb, vec3<f32>(153. / 255. * g.effects.x));
 }
-fn dimension_light(sky: vec3<f32>, torch: vec3<f32>) -> vec3<f32> {
-    if g.ambient.w > 0.0 {
-        return ambient_light() + sky + torch;
+// Darkness (g.effects.z) comes off before the clamp; Brightness (Java's
+// gamma, g.effects.y) curves it, as in chunk.wgsl.
+fn lightmap(raw: vec3<f32>) -> vec3<f32> {
+    let c = clamp(raw - vec3<f32>(g.effects.z), vec3<f32>(0.), vec3<f32>(1.));
+    let top = max(max(c.r, c.g), max(c.b, 1e-4));
+    let inv = 1. - top;
+    return mix(c, c * ((1. - inv * inv * inv * inv) / top), g.effects.y);
+}
+// v1.0 R15b: Java 26.3's lightmap (`Lightmap`, `lightmap.fsh`), a 16 x 16
+// RGBA8 texture of every block and sky light level rebuilt each frame from
+// `LightmapRenderState`: the ambient colour (or night vision's), plus sky
+// light (the curve times `SkyFactor` and `visual/sky_light_color`), plus
+// block light (`visual/block_light_tint` mixed toward white by
+// 0.9 (2l - 1)^2, times the curve and `BlockFactor`, 1.4 plus the flicker),
+// darkened by a Wither's boss bar, less Darkness's pulse, clamped and
+// curved by Brightness. `lightmap_texel` is one texel in Java's gamma
+// space, rounded to the texture's 8 bits.
+fn light_brightness(level: f32) -> f32 {
+    return level / (4.0 - 3.0 * level);
+}
+fn lightmap_texel(block: f32, sky: f32) -> vec3<f32> {
+    let block_level = block / 15.0;
+    let sky_level = sky / 15.0;
+    let block_brightness = light_brightness(block_level) * g.lightmap.x;
+    let sky_brightness = light_brightness(sky_level) * g.params.z;
+    var color = ambient_light();
+    color += g.sky_light.rgb * sky_brightness;
+    let p = (2.0 * block_level - 1.0) * (2.0 * block_level - 1.0);
+    color += mix(g.block_tint.rgb, vec3<f32>(1.0), 0.9 * p) * block_brightness;
+    color = mix(color, color * vec3<f32>(0.7, 0.6, 0.6), g.lightmap.y);
+    return round(lightmap(color) * 255.0) / 255.0;
+}
+// `sample_lightmap.glsl` for block and sky levels 0..15 (Java's UV2 / 16):
+// the texture's linear filter blends the four nearest texels, clamped to
+// its edge texels. Whole levels read one texel.
+fn sample_lightmap(block: f32, sky: f32) -> vec3<f32> {
+    let b = clamp(block, 0.0, 15.0);
+    let s = clamp(sky, 0.0, 15.0);
+    let b0 = floor(b);
+    let s0 = floor(s);
+    let fb = b - b0;
+    let fs = s - s0;
+    var c = lightmap_texel(b0, s0);
+    if fb > 0.0 || fs > 0.0 {
+        let b1 = min(b0 + 1.0, 15.0);
+        let s1 = min(s0 + 1.0, 15.0);
+        c = mix(mix(c, lightmap_texel(b1, s0), fb), mix(lightmap_texel(b0, s1), lightmap_texel(b1, s1), fb), fs);
     }
-    // The Overworld's ambient #0a0a0a (about 0.04), or night vision's.
-    return max(sky, torch) * 0.96 + max(ambient_light(), vec3<f32>(0.04));
+    return c;
 }
 
 @fragment fn fs_main(in: Output) -> @location(0) vec4<f32> {
@@ -124,18 +168,11 @@ fn dimension_light(sky: vec3<f32>, torch: vec3<f32>) -> vec3<f32> {
     let screen = vec2<u32>(in.clip.xy);
     let threshold = f32((screen.x & 3u) * 4u + (screen.y & 3u)) / 16.;
     if in.color.a < threshold { discard; }
-    let sky = curve(in.light.x) * g.params.z;
-    let torch = curve(in.light.y) * vec3<f32>(1., 0.86, 0.66);
-    var lit = dimension_light(vec3<f32>(sky), torch);
-    // Darkness (g.effects.z) comes off the light before its clamp, as in
-    // chunk.wgsl; full-bright particles keep their light.
-    var dark = g.effects.z;
-    if (in.light.w % 4.) > 1.5 { lit = vec3<f32>(1.); dark = 0.; }
-    lit = clamp(lit - vec3<f32>(dark), vec3<f32>(0.), vec3<f32>(1.));
-    // Brightness (Java's gamma, g.effects.y), as in chunk.wgsl.
-    let top = max(max(lit.r, lit.g), max(lit.b, 1e-4));
-    let inv = 1. - top;
-    lit = mix(lit, lit * ((1. - inv * inv * inv * inv) / top), g.effects.y);
+    // v1.0 R15b: particle.vsh's `sample_lightmap` at the particle's light;
+    // full-bright particles read `FULL_BRIGHT`'s texel (block and sky 15).
+    var light = in.light.xy * 15.;
+    if (in.light.w % 4.) > 1.5 { light = vec2<f32>(15.); }
+    let lit = from_srgb(sample_lightmap(light.y, light.x));
     let base = texel.rgb * pow(in.color.rgb, vec3<f32>(2.2)) * lit;
     return vec4<f32>(apply_fog(base, in.dist), 1.);
 }

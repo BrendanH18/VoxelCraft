@@ -486,6 +486,49 @@ fn buckets_and_bottles_refuse_blocks_outside_the_world_border() {
 /// v1.0 second gap round R15: a rider's use click reaches the held bucket
 /// even on a vehicle with a store (Java's ridden `mobInteract` passes); the
 /// store opens from the inventory key (`Entities::ridden_store`).
+/// v1.0 R15b (ENV-01b): riders use blocks as Java's do (`startUseItem`'s
+/// `useItemOn` has no vehicle check): a chest opens from a minecart seat.
+/// Steering a boat with a movement key down (`isHandsBusy`) refuses every
+/// use, attack and new break; a still boat's rider opens the chest too.
+#[test]
+fn riders_use_blocks_unless_their_hands_steer_a_boat() {
+    use voxelcraft::{
+        entity::PlayerId,
+        entity::minecart::CartKind,
+        player::MoveInput,
+        session::interact::{UseContext, Used},
+    };
+    let ctx = UseContext { sneaking: false, others: &[] };
+    let (mut world, mut agent, mut entities) = scene(Dimension::Overworld);
+    world.set_block(HIT, Block::CHEST);
+    let cart = entities.spawn_cart(CartKind::Rideable, DVec3::new(5.5, 101.0, 2.5));
+    agent.player.vehicle = Some(cart);
+    let used = agent.use_held(0, &mut world, &mut entities, &ctx);
+    assert!(
+        matches!(used, Ok(Some(ref u)) if matches!(u.used, Used::Screen { cell: HIT, .. })),
+        "{:?}",
+        used.map(|u| u.map(|u| u.used))
+    );
+
+    let boat = entities.spawn_cart(CartKind::Boat { wood: 0, chest: false }, DVec3::new(5.5, 101.0, 2.5));
+    agent.player.vehicle = Some(boat);
+    entities.minecarts.iter_mut().find(|c| c.id == boat).unwrap().rider = Some(agent.session.id);
+    let still = MoveInput::default();
+    let paddling = MoveInput { forward: 1.0, ..MoveInput::default() };
+    assert!(!entities.hands_busy(agent.session.id, &still));
+    assert!(entities.hands_busy(agent.session.id, &paddling));
+    assert!(!entities.hands_busy(PlayerId(99), &paddling), "not this player's boat");
+    agent.player.hands_busy = true;
+    assert_eq!(
+        agent.use_held(0, &mut world, &mut entities, &ctx).map(|u| u.map(|u| u.used)),
+        Err("hands are busy steering")
+    );
+    assert!(agent.session.attack(0, &world, &mut entities, false).is_err());
+    agent.player.hands_busy = false;
+    let used = agent.use_held(0, &mut world, &mut entities, &ctx);
+    assert!(matches!(used, Ok(Some(ref u)) if matches!(u.used, Used::Screen { cell: HIT, .. })));
+}
+
 #[test]
 fn riders_of_a_chest_vehicle_use_buckets() {
     use voxelcraft::{
