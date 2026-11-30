@@ -249,7 +249,7 @@ mod tests {
                 assert!(b.is_anvil() && b.has_gravity());
                 assert_eq!(b.base(), anvil_block(wear, Facing::South).base());
                 assert_eq!(b.drop(), anvil_block(wear, Facing::South).drop());
-                assert_eq!(b.info().name, anvil_block(wear, Facing::South).info().name);
+                assert_eq!(b.name(), anvil_block(wear, Facing::South).name());
                 // Wear keeps the facing; a damaged anvil breaks.
                 let worse = b.anvil_damaged();
                 assert_eq!(worse.map(anvil), if wear < 2 { Some(Some((wear + 1, facing))) } else { None });
@@ -262,7 +262,7 @@ mod tests {
             assert_eq!(b.base(), Block::BREWING_STAND);
             assert_eq!(b.drop(), Block::BREWING_STAND.drop());
             assert_eq!(b.shaped(), Block::BREWING_STAND.shaped());
-            assert_eq!(b.info().name, Block::BREWING_STAND.info().name);
+            assert_eq!(b.name(), Block::BREWING_STAND.name());
             assert_eq!(b.hardness(), Block::BREWING_STAND.hardness());
         }
         assert_eq!(bottles(Block::STONE), None);
@@ -285,7 +285,7 @@ mod tests {
                 assert_eq!(stem.is_waterlogged(), wet, "{stem:?}");
                 assert_eq!(stem.with_water(!wet), dripleaf_stem(facing, !wet));
                 let north = dripleaf_stem(Facing::North, wet);
-                assert_eq!(stem.info().name, north.info().name);
+                assert_eq!(stem.name(), north.name());
                 assert_eq!(stem.kind(), north.kind());
                 assert_eq!(stem.drop(), north.drop());
                 assert_eq!(stem.base(), north.base());
@@ -302,7 +302,7 @@ mod tests {
                         dripleaf_original(b),
                         Some(if upper { ob::SMALL_DRIPLEAF_TOP } else { ob::SMALL_DRIPLEAF })
                     );
-                    assert_eq!(b.info().name, n.info().name);
+                    assert_eq!(b.name(), n.name());
                     assert_eq!(b.kind(), n.kind());
                     assert_eq!(b.drop(), n.drop());
                     assert_eq!(b.base(), n.base());

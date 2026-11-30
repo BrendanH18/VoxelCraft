@@ -12,7 +12,7 @@ use voxelcraft::{
     item::{BLOCK_ITEM_BASE, FIRST_ITEM, Item},
     potion::Potion,
     simulation::effects::{Effect, Effects},
-    world::block::{INFO, RenderKind, tex},
+    world::block::{Block, INFO, RenderKind, tex},
 };
 
 /// A face that names a layer past `tex::COUNT` samples outside the texture
@@ -22,7 +22,12 @@ fn block_faces_name_generated_texture_layers() {
     const { assert!(tex::COUNT <= tex::CAPACITY) };
     for (id, info) in INFO.iter().enumerate().filter(|(_, i)| i.kind != RenderKind::Invisible) {
         for layer in info.tex {
-            assert!(u32::from(layer) < tex::COUNT, "state {id} ({}) names layer {layer} of {}", info.name, tex::COUNT);
+            assert!(
+                u32::from(layer) < tex::COUNT,
+                "state {id} ({}) names layer {layer} of {}",
+                Block(id as u16).name(),
+                tex::COUNT
+            );
         }
     }
 }
