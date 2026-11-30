@@ -384,7 +384,6 @@ impl Actor<'_> {
         self.body.actions.eat_timer = f64::from(step.progress) * EAT_TIME;
         // v1.0 gap Track 2h: on Java's rhythm (`shouldEmitParticlesAndSounds`).
         if step.effects {
-            let eye = self.session.player.eye();
             // `Consumable.emitParticlesAndSounds`: the item's consume sound
             // at the player (honey's own; R16: eating and drinking their own
             // events), drinking at 0.5 and 0.9 to 1.

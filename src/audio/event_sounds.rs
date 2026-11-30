@@ -129,7 +129,8 @@ fn door_set(rng: &mut Rng, kind: u8, set: u8, open: bool) -> Vec<f32> {
     if kind == 2 {
         // A gate's latch clacks.
         let clack = knock(rng, 0.06, 900.0, 3000.0, 0.15);
-        mix_into(&mut out, &clack, 0.4, if open { 0 } else { out.len().saturating_sub(clack.len() + 1) });
+        let at = if open { 0 } else { out.len().saturating_sub(clack.len() + 1) };
+        mix_into(&mut out, &clack, 0.4, at);
     }
     out
 }
