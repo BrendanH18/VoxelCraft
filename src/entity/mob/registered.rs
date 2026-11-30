@@ -268,6 +268,8 @@ const TABLES: &[&[Reg]] = &[
     // R11c.
     super::feline::CAT,
     super::feline::OCELOT,
+    super::rabbit::RABBIT,
+    super::parrot::PARROT,
 ];
 
 /// The goals `kind` registers, if its whole table runs on the shared
@@ -289,6 +291,8 @@ pub(crate) fn table(kind: MobKind) -> Option<&'static [Reg]> {
         // R11c.
         K::Cat => super::feline::CAT,
         K::Ocelot => super::feline::OCELOT,
+        K::Rabbit => super::rabbit::RABBIT,
+        K::Parrot => super::parrot::PARROT,
         _ => return None,
     })
 }
@@ -713,6 +717,8 @@ impl Mob {
     pub(super) fn own_can_use<W: MobWorld + ?Sized>(&mut self, w: &W, ctx: &Ctx, rng: &mut Rng, i: u8) -> bool {
         match self.kind {
             MobKind::Cat | MobKind::Ocelot => self.feline_can_use(w, ctx, rng, i),
+            MobKind::Rabbit => self.rabbit_can_use(w, rng, i),
+            MobKind::Parrot => self.parrot_can_use(w, ctx, rng, i),
             _ => false,
         }
     }
@@ -720,26 +726,36 @@ impl Mob {
     pub(super) fn own_can_continue<W: MobWorld + ?Sized>(&mut self, w: &W, ctx: &Ctx, i: u8) -> bool {
         match self.kind {
             MobKind::Cat | MobKind::Ocelot => self.feline_can_continue(w, ctx, i),
+            MobKind::Rabbit => self.rabbit_can_continue(w, i),
+            MobKind::Parrot => self.parrot_can_continue(ctx, i),
             _ => false,
         }
     }
 
     pub(super) fn own_start<W: MobWorld + ?Sized>(&mut self, w: &W, rng: &mut Rng, i: u8) {
-        if matches!(self.kind, MobKind::Cat | MobKind::Ocelot) {
-            self.feline_start(w, rng, i);
+        match self.kind {
+            MobKind::Cat | MobKind::Ocelot => self.feline_start(w, rng, i),
+            MobKind::Rabbit => self.rabbit_start(w, rng, i),
+            MobKind::Parrot => self.parrot_start(w, i),
+            _ => {}
         }
     }
 
     pub(super) fn own_stop(&mut self, rng: &mut Rng, i: u8) {
-        if matches!(self.kind, MobKind::Cat | MobKind::Ocelot) {
-            self.feline_stop(rng, i);
+        match self.kind {
+            MobKind::Cat | MobKind::Ocelot => self.feline_stop(rng, i),
+            MobKind::Parrot => self.parrot_stop(i),
+            _ => {}
         }
     }
 
     pub(super) fn own_tick<W: MobWorld + ?Sized>(&mut self, w: &W, ctx: &Ctx, rng: &mut Rng, i: u8) {
         let _ = rng;
-        if matches!(self.kind, MobKind::Cat | MobKind::Ocelot) {
-            self.feline_tick(w, ctx, i);
+        match self.kind {
+            MobKind::Cat | MobKind::Ocelot => self.feline_tick(w, ctx, i),
+            MobKind::Rabbit => self.rabbit_tick(w, i),
+            MobKind::Parrot => self.parrot_tick(w, i),
+            _ => {}
         }
     }
 
@@ -747,6 +763,8 @@ impl Mob {
     fn own_wish<W: MobWorld + ?Sized>(&mut self, w: &W) -> Option<(Option<DVec3>, f64)> {
         match self.kind {
             MobKind::Cat | MobKind::Ocelot => self.feline_wish(w),
+            MobKind::Rabbit => self.rabbit_wish(w),
+            MobKind::Parrot => self.parrot_wish(w),
             _ => None,
         }
     }

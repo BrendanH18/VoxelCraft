@@ -23,6 +23,8 @@ mod endermite;
 pub(crate) mod equine;
 mod eyes;
 pub(crate) mod feline;
+mod parrot;
+mod rabbit;
 pub(crate) use eyes::baby_shape;
 mod frog;
 pub(crate) mod goals;
@@ -3153,6 +3155,9 @@ impl Mob {
         if matches!(self.kind, MobKind::Cat | MobKind::Ocelot) {
             self.feline_after_goals(registered_goals.flatten(), events);
         }
+        if self.kind == MobKind::Rabbit {
+            self.rabbit_after_goals(rng, events);
+        }
         if self.panda.is_some() {
             let base = self.run_goals(world, ctx, rng);
             if let Some(wish) = self.panda_think(world, rng, events) {
@@ -4354,7 +4359,13 @@ impl Mob {
             if matches!(self.kind, MobKind::Chicken | MobKind::Parrot) {
                 self.vel.y = self.vel.y.max(-2.5); // flaps its way down
             }
-            if matches!(self.kind, MobKind::Spider | MobKind::CaveSpider)
+            // R11c: `handleRelativeFrictionAndCalculateMovement`: a mob that
+            // walks on powder snow, jumping (`ClimbOnTopOfPowderSnowGoal`)
+            // while in it, rises 0.2 a tick.
+            let climb_snow = std::mem::take(&mut self.goals.climb_snow);
+            if climb_snow && self.alive() && self.walks_on_powder_snow() && self.in_powder_snow(world) {
+                self.vel.y = 4.0;
+            } else if matches!(self.kind, MobKind::Spider | MobKind::CaveSpider)
                 && self.blocked
                 && wish.is_some()
                 && self.alive()

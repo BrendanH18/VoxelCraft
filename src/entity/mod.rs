@@ -1178,6 +1178,10 @@ pub struct Target {
     /// cats relax on a sleeping owner.
     pub sleeping: bool,
     pub sleep_ticks: u32,
+    /// R11c: `abilities.flying` and `isInPowderSnow` (a parrot won't land
+    /// on the shoulder of a player flying or in powder snow).
+    pub flying: bool,
+    pub in_powder_snow: bool,
     /// Ticks of Darkness left (0 without it): wardens and shriekers only
     /// renew it once under 200.
     pub darkness_ticks: u32,
@@ -1290,6 +1294,8 @@ impl Target {
             time_since_rest: 0,
             sleeping: false,
             sleep_ticks: 0,
+            flying: false,
+            in_powder_snow: false,
             darkness_ticks: 0,
             head: None,
             invulnerable: false,

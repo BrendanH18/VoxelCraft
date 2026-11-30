@@ -440,6 +440,14 @@ pub(crate) struct Goals {
     /// R11b: this tick's registered-table result, when the mount pass ran
     /// the selector before the rest of the mob's AI (so it runs once a tick).
     pub pre: Option<Option<(Option<DVec3>, f64)>>,
+    /// R11c: `RaidGardenGoal` ([`super::rabbit`]) and the block changes its
+    /// tick made, for the mob's tick to send.
+    pub raid: super::rabbit::Raid,
+    pub raid_events: Vec<crate::entity::EntityEvent>,
+    /// R11c: `ClimbOnTopOfPowderSnowGoal` jumped this tick.
+    pub climb_snow: bool,
+    /// R11c: the parrot's own goals ([`super::parrot`]).
+    pub parrot: super::parrot::Goals,
 }
 
 impl Goals {

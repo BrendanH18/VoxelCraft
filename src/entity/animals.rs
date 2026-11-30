@@ -65,6 +65,10 @@ pub struct State {
     /// R11b: a cow's, pig's or chicken's sound variant other than `classic`
     /// (saved as `sound_variant`, its registry name, only when set).
     pub sound_variant: Option<FarmVoice>,
+    /// R11c: `Rabbit.moreCarrotTicks` (saved as `more_carrot_ticks`, Java's
+    /// `MoreCarrotTicks`, only when set): a rabbit that ate a carrot waits
+    /// before it raids again.
+    pub more_carrot_ticks: i32,
 }
 
 /// R11b: Java 26.3's non-classic sound variants (`cow_sound_variant`,
@@ -155,6 +159,7 @@ impl State {
             partner: None,
             breed_now: None,
             sound_variant: None,
+            more_carrot_ticks: 0,
         }
     }
 }
@@ -779,10 +784,15 @@ pub(super) fn save(a: &State) -> Value {
     if let Some(s) = a.sound_variant {
         v["sound_variant"] = json!(s.name());
     }
+    // R11c: written only when set.
+    if a.more_carrot_ticks > 0 {
+        v["more_carrot_ticks"] = json!(a.more_carrot_ticks);
+    }
     v
 }
 pub(super) fn load(a: &mut State, v: &Value) {
     a.sound_variant = v["sound_variant"].as_str().and_then(FarmVoice::from_name);
+    a.more_carrot_ticks = v["more_carrot_ticks"].as_i64().unwrap_or(0).clamp(0, 1 << 20) as i32;
     let timer =
         |key: &str, max: f32| v[key].as_f64().filter(|f| f.is_finite()).unwrap_or(0.0).clamp(0.0, max as f64) as f32;
     a.variant = v["variant"].as_u64().unwrap_or(0).min(8) as u8;
@@ -1122,14 +1132,17 @@ impl Entities {
                     }
                 }
                 let m = &mut self.mobs[i];
+                let (lo, hi) = m.aabb();
+                let wants = m.goals.parrot.wants_shoulder;
                 let a = m.animal.as_mut().unwrap();
                 if let Some(t) = ctx.players.iter().find(|t| Some(t.id) == a.owner && t.alive) {
-                    if a.perched.is_none()
-                        && !a.sitting
-                        && !t.in_water
-                        && t.on_ground
-                        && m.pos.distance_squared(t.pos) < 1.0
-                    {
+                    // R11c: `LandOnOwnersShoulderGoal.tick` (`mob::parrot`)
+                    // wants the shoulder; `setEntityOnShoulder` when its box
+                    // touches the owner's.
+                    let w = DVec3::new(t.shape.half_width, 0.0, t.shape.half_width);
+                    let (tlo, thi) = (t.pos - w, t.pos + w + DVec3::Y * t.shape.height);
+                    let touching = lo.cmplt(thi).all() && hi.cmpgt(tlo).all();
+                    if a.perched.is_none() && wants && touching {
                         // Two shoulders per player: check every parrot already sitting on one.
                         let taken = |side: u8| {
                             self.mobs.iter().enumerate().any(|(j, b)| {
@@ -1148,7 +1161,13 @@ impl Entities {
                     let m = &mut self.mobs[i];
                     let a = m.animal.as_mut().unwrap();
                     if let Some(side) = a.perched {
-                        if t.in_water || !t.on_ground || !t.alive {
+                        // `Player.aiStep`'s `removeEntitiesOnShoulder`: falling
+                        // (here, off the ground), in water, flying, asleep or
+                        // in powder snow; a parrot that leaves waits its
+                        // 100-tick `rideCooldownCounter` again.
+                        if t.in_water || !t.on_ground || !t.alive || t.flying || t.sleeping || t.in_powder_snow {
+                            m.goals.parrot.ride_cooldown = 0;
+                            let a = m.animal.as_mut().unwrap();
                             a.perched = None;
                             m.pos = t.pos + DVec3::Y * 1.5;
                             m.vel = DVec3::Y * 2.0;

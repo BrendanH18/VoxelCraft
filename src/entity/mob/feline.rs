@@ -44,7 +44,7 @@
 use glam::{DVec3, IVec3};
 
 use super::JavaGoals;
-use super::goals::{self, Foe, Goal as G};
+use super::goals::{self, Goal as G};
 use super::registered::{Reg, Slot as S, r};
 use super::selector::{self, Host, JUMP, LOOK, MOVE, Selector, Spec, TARGET, every_tick, reduced, spec};
 use super::wolf::View;
