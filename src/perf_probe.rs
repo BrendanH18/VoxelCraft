@@ -289,3 +289,126 @@ fn probe_ticks_entities() {
 fn probe_ticks_village() {
     report(&tick_digests("village", 400));
 }
+
+/// Timings for the A/B runs of the same work (one `TIME name value unit`
+/// line each); run one at a time on an otherwise idle machine:
+///
+/// ```sh
+/// libtest --ignored --exact --test-threads 1 --nocapture perf_probe::time_nether_generation
+/// ```
+fn time(name: &str, value: f64, unit: &str) {
+    println!("TIME {name} {value:.3} {unit}");
+}
+
+/// Generation 7 Nether chunks round spawn, one thread (`--bench`'s set).
+#[test]
+#[ignore = "timing for A/B runs"]
+fn time_nether_generation() {
+    let g = Generator::for_dimension(12345, Dimension::Nether);
+    let chunks = area(Dimension::Nether, 0, 0, 3);
+    let t = std::time::Instant::now();
+    for &p in &chunks {
+        std::hint::black_box(g.generate(p));
+    }
+    time("nether_generation", t.elapsed().as_secs_f64() * 1e3 / chunks.len() as f64, "ms/chunk");
+}
+
+/// Generation 7 Overworld chunks round spawn and in the soak's slow
+/// stretch of seed 12345, one thread.
+#[test]
+#[ignore = "timing for A/B runs"]
+fn time_overworld_generation() {
+    for (name, x, z, r) in [("spawn", 0, 0, 2), ("hotspot", 10_400, -2_575, 1)] {
+        let g = Generator::new(12345);
+        let chunks = area(Dimension::Overworld, x, z, r);
+        let t = std::time::Instant::now();
+        for &p in &chunks {
+            std::hint::black_box(g.generate(p));
+        }
+        time(
+            &format!("overworld_generation_{name}"),
+            t.elapsed().as_secs_f64() * 1e3 / chunks.len() as f64,
+            "ms/chunk",
+        );
+    }
+}
+
+/// `--bench`'s gameplay light initialization and single-thread meshing of
+/// seed 12345's 7 × 7 columns round spawn.
+#[test]
+#[ignore = "timing for A/B runs"]
+fn time_light_and_meshing() {
+    let r = 3;
+    let g = Generator::new(12345);
+    let positions = area(Dimension::Overworld, 0, 0, r);
+    let chunks: Vec<_> = positions.iter().map(|&p| (p, Arc::new(g.generate(p)))).collect();
+    let mut world = World::new_remote(Arc::new(Generator::new(12345)), 8);
+    let t = std::time::Instant::now();
+    for (p, c) in &chunks {
+        world.receive_chunk(*p, Arc::clone(c));
+    }
+    world.update_block_light();
+    time("light_initialization", t.elapsed().as_secs_f64() * 1e3, "ms");
+    let mut region = crate::mesh::Region::default();
+    let (mut meshed, mut quads) = (0, 0);
+    let t = std::time::Instant::now();
+    for (p, c) in &chunks {
+        if p.x.abs() == r || p.z.abs() == r || c.uniform().is_some() {
+            continue;
+        }
+        let input = world.mesh_input(*p);
+        quads += crate::mesh::build(&input, &mut region).quads.len();
+        meshed += 1;
+    }
+    time("meshing", t.elapsed().as_secs_f64() * 1e3 / f64::from(meshed), "ms/chunk");
+    time("mesh_quads", quads as f64, "quads");
+}
+
+/// `--bench`'s streaming pipeline on the worker pool: everything within
+/// `rd` of a point generated, lit and meshed.
+fn time_stream(dimension: Dimension, x: f64, z: f64, rd: i32) {
+    let generator = Arc::new(Generator::for_dimension(12345, dimension));
+    let y = if dimension == Dimension::Nether { 64.0 } else { f64::from(generator.column(x as i32, z as i32).height) };
+    let at = glam::DVec3::new(x, y + 2.0, z);
+    let mut world = World::new(generator, Default::default(), rd);
+    let t = std::time::Instant::now();
+    let mut uploads = 0usize;
+    loop {
+        world.update(at);
+        uploads += world.mesh_uploads.drain(..).count();
+        if world.pending_jobs() == 0 && uploads > 0 {
+            world.update(at);
+            uploads += world.mesh_uploads.drain(..).count();
+            if world.pending_jobs() == 0 {
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_micros(200));
+    }
+    let name = format!("stream_{}_{x}_{z}_rd{rd}", dimension.name());
+    time(&name, t.elapsed().as_secs_f64(), &format!("s ({} chunks, {uploads} meshed)", world.loaded_chunks()));
+}
+
+#[test]
+#[ignore = "timing for A/B runs"]
+fn time_stream_overworld_rd8() {
+    time_stream(Dimension::Overworld, 0.0, 0.0, 8);
+}
+
+#[test]
+#[ignore = "timing for A/B runs"]
+fn time_stream_overworld_rd12() {
+    time_stream(Dimension::Overworld, 0.0, 0.0, 12);
+}
+
+#[test]
+#[ignore = "timing for A/B runs"]
+fn time_stream_hotspot_rd8() {
+    time_stream(Dimension::Overworld, 10_400.0, -2_575.0, 8);
+}
+
+#[test]
+#[ignore = "timing for A/B runs"]
+fn time_stream_nether_rd8() {
+    time_stream(Dimension::Nether, 0.0, 0.0, 8);
+}
