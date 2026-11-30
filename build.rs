@@ -3,6 +3,7 @@ fn main() {
     embed_assets();
     embed_mining_tags();
     embed_recipe_book();
+    embed_minified_json();
     println!("cargo:rerun-if-env-changed=VOXELCRAFT_BUILD_REVISION");
     if let Ok(revision) = std::env::var("VOXELCRAFT_BUILD_REVISION") {
         println!("cargo:rustc-env=VOXELCRAFT_BUILD_REVISION={revision}");
@@ -316,4 +317,24 @@ fn embed_recipe_book() {
     generated.push_str(&format!("];\n/// The special (never learnable) recipes, NUL-separated.\npub(super) const SPECIAL: &str = {special_joined:?};\n"));
     fs::write(PathBuf::from(std::env::var("OUT_DIR").expect("build output")).join("recipe_book.rs"), generated)
         .expect("write recipe book table");
+}
+
+/// Strip indentation and whitespace from JSON fixtures embedded into the binary.
+fn embed_minified_json() {
+    use std::{fs, path::PathBuf};
+    let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("build output"));
+    for (src, dst) in [
+        ("tests/fixtures/java/26.3/creative_tabs.json", "creative_tabs.min.json"),
+        ("tests/fixtures/java/26.3/sounds.json", "sounds.min.json"),
+        ("tests/fixtures/java/26.3/registry_names.json", "registry_names.min.json"),
+        ("tests/fixtures/java/26.3/item_components.json", "item_components.min.json"),
+        ("tests/fixtures/java/26.3/lightning_weather.json", "lightning_weather.min.json"),
+    ] {
+        println!("cargo:rerun-if-changed={src}");
+        let parsed: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(src).unwrap_or_else(|_| panic!("read {src}")))
+                .unwrap_or_else(|_| panic!("parse {src}"));
+        let compact = serde_json::to_string(&parsed).unwrap_or_else(|_| panic!("minify {src}"));
+        fs::write(out_dir.join(dst), compact).unwrap_or_else(|_| panic!("write {dst}"));
+    }
 }

@@ -161,8 +161,7 @@ impl Game {
 /// Every registered item: the Java 26.3 item ids the game resolves, then
 /// the game's own items no id stands for, each item once, with its label.
 fn registered() -> Vec<(String, Item)> {
-    let reference: serde_json::Value =
-        serde_json::from_str(include_str!("../../tests/fixtures/java/26.3/registry_names.json")).unwrap_or_default();
+    let reference = voxelcraft::java_registry::registry_names();
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for (id, english) in reference["items"].as_object().into_iter().flatten() {
