@@ -18,7 +18,9 @@ fn facts() -> Value {
 
 fn ctx(players: Vec<Target>) -> Ctx {
     Ctx {
-        spawn_light: SpawnLight::DAY,
+        // R12d: the night's light too (`isBrightOutside` reads the sky
+        // darkening).
+        spawn_light: SpawnLight::NIGHT,
         players,
         // Night: endermen in daylight wander off by teleporting.
         daylight: 0.0,
@@ -356,7 +358,8 @@ fn endermites_hunt_the_nearest_visible_player_and_bite_for_two() {
         let events = e.update(0.05, &walled, &c);
         assert!(!events.iter().any(|ev| matches!(ev, EntityEvent::PlayerHit { .. })));
     }
-    assert!(e.mobs[0].move_ctl.target.is_none());
+    // R12d: the target is the shared hostile table's.
+    assert!(e.mobs[0].hostile_target().is_none());
 }
 
 #[test]
@@ -373,17 +376,26 @@ fn a_hurt_endermite_alerts_the_endermites_around_it() {
     mite(&mut e, DVec3::new(-15.6, 1.0, 0.5));
     mite(&mut e, DVec3::new(0.5, -9.2, 0.5));
     mite(&mut e, DVec3::new(-15.8, 1.0, 0.5));
-    e.hurt_by_player_target(0, PlayerId::HOST);
-    e.resolve_hurt_by(&c);
-    let targets: Vec<_> = e.mobs.iter().map(|m| m.move_ctl.target).collect();
-    let host = Some(PlayerId::HOST);
+    // R12d: the hostile table's `HurtByTargetGoal` reads the hit
+    // (`getLastHurtByMob`) on the next full update; the others are told in
+    // the same pass. Open space all round, so nobody falls first.
+    let open = Grid::flat(-30);
+    e.mobs[0].set_last_hurt_by(goals::Foe::Player(PlayerId::HOST));
+    for _ in 0..2 {
+        e.update(0.05, &open, &c);
+    }
+    let host = Some(goals::Foe::Player(PlayerId::HOST));
+    let targets: Vec<_> = e.mobs.iter().map(|m| m.hostile_target()).collect();
     assert_eq!(targets, [host, host, None, None, host, host, None]);
     // A creative player's hit turns nobody (`canAttack` refuses it).
     let mut e = Entities::new(32);
     mite(&mut e, DVec3::new(0.5, 1.0, 0.5));
-    e.hurt_by_player_target(0, PlayerId::HOST);
-    e.resolve_hurt_by(&ctx(vec![bystander(DVec3::new(2.5, 1.0, 0.5))]));
-    assert!(e.mobs[0].move_ctl.target.is_none());
+    e.mobs[0].set_last_hurt_by(goals::Foe::Player(PlayerId::HOST));
+    let creative = ctx(vec![bystander(DVec3::new(2.5, 1.0, 0.5))]);
+    for _ in 0..2 {
+        e.update(0.05, &Grid::flat(1), &creative);
+    }
+    assert!(e.mobs[0].hostile_target().is_none());
 }
 
 #[test]
@@ -400,7 +412,8 @@ fn endermen_in_sight_hunt_endermites_and_the_endermites_fight_back() {
         e.update(0.05, &world, &c);
         let alive = e.mobs.iter().find(|m| m.kind == MobKind::Endermite && m.alive());
         if let Some(m) = alive {
-            endermite_hit_back |= m.endermite.as_ref().unwrap().foe.is_some();
+            // R12d: its `HurtByTargetGoal` on the shared hostile table.
+            endermite_hit_back |= matches!(m.hostile_target(), Some(goals::Foe::Mob(_)));
         } else {
             killed = true;
             break;
@@ -420,13 +433,20 @@ fn endermen_in_sight_hunt_endermites_and_the_endermites_fight_back() {
     let mut e = Entities::new(42);
     e.spawn(MobKind::Enderman, DVec3::new(0.5, 1.0, 0.5));
     mite(&mut e, DVec3::new(8.5, 1.0, 0.5));
-    e.update(0.05, &walled, &c);
-    assert!(e.mobs[0].hunt.is_none());
-    // An enderman angry at a player keeps after the player.
+    for _ in 0..40 {
+        e.update(0.05, &walled, &c);
+    }
+    assert!(e.mobs[0].hostile_target().is_none());
+    // An enderman angry at a player keeps after the player: its
+    // `EndermanLookForPlayerGoal` (1) outranks the endermite goal (3).
     let mut e = Entities::new(43);
     e.spawn(MobKind::Enderman, DVec3::new(0.5, 1.0, 0.5));
     mite(&mut e, DVec3::new(4.5, 1.0, 0.5));
+    e.mobs[0].angry_player = Some(PlayerId::HOST);
     e.mobs[0].anger(30.0);
-    e.endermite_upkeep(0.05, &world);
-    assert!(e.mobs[0].hunt.is_none());
+    let angry = ctx(vec![Target::new(PlayerId::HOST, DVec3::new(0.5, 1.0, 12.5), true)]);
+    for _ in 0..20 {
+        e.update(0.05, &world, &angry);
+    }
+    assert_eq!(e.mobs[0].hostile_target(), Some(goals::Foe::Player(PlayerId::HOST)));
 }

@@ -25,7 +25,7 @@ use std::sync::OnceLock;
 use glam::{DVec3, IVec3};
 
 use super::{Foe, Mob, MobWorld, Rng};
-use crate::entity::{Ctx, EntityEvent, MobKind, MobSound, Target};
+use crate::entity::{Ctx, EntityEvent, MobSound, Target};
 use crate::physics;
 use crate::world::block::Block;
 
@@ -435,12 +435,10 @@ impl Mob {
             Some(Teleport::Away) => {
                 self.enderman_teleport(world, rng, events);
             }
-            Some(Teleport::Towards(at, eye)) => {
-                if self.enderman_teleport_towards(world, rng, at, eye, events) {
-                    self.enderman_goals_mut().teleport_time = 0;
-                }
+            Some(Teleport::Towards(at, eye)) if self.enderman_teleport_towards(world, rng, at, eye, events) => {
+                self.enderman_goals_mut().teleport_time = 0;
             }
-            None => {}
+            _ => {}
         }
     }
 
@@ -700,7 +698,7 @@ impl Mob {
         if self.riding.is_some() {
             return None;
         }
-        let Some(t) = ctx.players.iter().find(|t| t.id == id) else { return None };
+        let t = ctx.players.iter().find(|t| t.id == id)?;
         let d2 = t.pos.distance_squared(self.pos);
         if self.enderman_stared_by(world, t) {
             if d2 < FLEE_DIST_SQR {

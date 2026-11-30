@@ -211,7 +211,7 @@ fn the_enderman_tables_are_javas() {
     );
     // `#enderman_holdable` resolves whole in the game's registry.
     assert_eq!(holdable_blocks().len(), enderman_holdable_names(), "every holdable block resolves");
-    assert!(holdable(Block::GRASS) && holdable(Block::POPPY) && !holdable(Block::STONE));
+    assert!(enderman::holdable(Block::GRASS) && enderman::holdable(Block::POPPY) && !enderman::holdable(Block::STONE));
 }
 
 fn enderman_holdable_names() -> usize {
@@ -408,4 +408,96 @@ fn endermen_teleport_out_of_daylight_after_600_ticks() {
     }
     let at = first.expect("it teleports in daylight");
     assert!(at >= 600, "not before 600 ticks: {at}");
+}
+
+// ------------------------------------------------------------ cubes
+
+/// `AbstractCubeMob.registerGoals` with the slime's and magma cube's
+/// behaviour and target goals.
+#[test]
+fn the_cube_tables_are_javas() {
+    for kind in [MobKind::Slime, MobKind::MagmaCube] {
+        let (g, gs, t, ts) = tables(kind).unwrap();
+        let goals: Vec<(G, u8, u8, bool)> =
+            g.iter().zip(gs).map(|(&g, s)| (g, s.priority, s.flags, s.every_tick)).collect();
+        assert_eq!(
+            goals,
+            [
+                (G::CubeFloat, 1, JUMP | MOVE, true),
+                (G::CubeDirection, 4, LOOK, false),
+                (G::CubeJumping, 5, JUMP | MOVE, false),
+                (G::CubeAttack, 2, LOOK, true),
+            ]
+        );
+        let targets: Vec<(T, u8)> = t.iter().zip(ts).map(|(&t, s)| (t, s.priority)).collect();
+        assert_eq!(targets, [(T::Players, 1), (T::Golems, 3)]);
+    }
+}
+
+/// `CubeMobMoveControl`: a calm slime jumps after `getJumpDelay` (10 to 29)
+/// counted on the full updates only (the jumping goal asks every other
+/// tick), so at least 20 ticks apart; a magma cube waits four times as
+/// long. Each jump is the jump power (a magma cube's plus a tenth of its
+/// size).
+#[test]
+fn cubes_jump_on_javas_delays() {
+    let world = Grid::flat(0);
+    for (kind, min_gap) in [(MobKind::Slime, 20), (MobKind::MagmaCube, 80)] {
+        let mut e = Entities::new(8);
+        let m = spawn(&mut e, kind, DVec3::new(0.5, 0.0, 0.5));
+        e.mobs[m].size = 2;
+        let c = ctx(Vec::new(), SpawnLight::NIGHT, 0.0);
+        let (mut takeoffs, mut was_ground, mut peak_vy) = (Vec::new(), true, 0.0f64);
+        for tick in 0..800 {
+            e.update(0.05, &world, &c);
+            let mob = &e.mobs[m];
+            if was_ground && !mob.on_ground {
+                takeoffs.push(tick);
+                peak_vy = peak_vy.max(mob.vel.y / crate::knockback::TICK_RATE);
+            }
+            was_ground = mob.on_ground;
+        }
+        assert!(takeoffs.len() >= 2, "{kind:?} jumps: {takeoffs:?}");
+        assert!(takeoffs.windows(2).all(|w| w[1] - w[0] >= min_gap), "{kind:?}: {takeoffs:?}");
+        // The first tick's motion after the jump and gravity: below the
+        // jump power, above it less one tick's fall.
+        let power = 0.42 + if kind == MobKind::MagmaCube { 0.2 } else { 0.0 };
+        assert!(peak_vy <= power + 1e-3 && peak_vy > power - 0.2, "{kind:?} {peak_vy}");
+    }
+}
+
+/// `dealDamage` by contact: a big slime touching a player hits for its
+/// size (the player's hurt cooldown decides how often); a tiny slime never
+/// hurts; a tiny magma cube hits for 3. A player 5 blocks up isn't a
+/// target (the predicate allows 4); one 3 up is.
+#[test]
+fn cubes_hurt_by_contact_and_target_within_four_blocks_up_or_down() {
+    let world = Grid::flat(0);
+    for (kind, size, damage) in [(MobKind::Slime, 4u8, Some(4.0)), (MobKind::Slime, 1, None), (MobKind::MagmaCube, 1, Some(3.0))] {
+        let mut e = Entities::new(9);
+        let m = spawn(&mut e, kind, DVec3::new(0.5, 0.0, 0.5));
+        e.mobs[m].size = size;
+        let player = Target::new(PlayerId(1), DVec3::new(0.5 + f64::from(size) * 0.51 + 0.4, 0.0, 0.5), true);
+        let c = ctx(vec![player], SpawnLight::NIGHT, 0.0);
+        let mut hit = None;
+        for _ in 0..10 {
+            for ev in e.update(0.05, &world, &c) {
+                if let EntityEvent::PlayerHit { damage, .. } = ev {
+                    hit = Some(damage);
+                }
+            }
+        }
+        assert_eq!(hit, damage, "{kind:?} size {size}");
+    }
+    for (up, targets) in [(5.0, false), (3.0, true)] {
+        let mut e = Entities::new(10);
+        let m = spawn(&mut e, MobKind::Slime, DVec3::new(0.5, 0.0, 0.5));
+        let mut world = Grid::flat(0);
+        world.set(IVec3::new(8, i32::try_from(up as i64).unwrap() - 1, 0), Block::STONE);
+        let c = ctx(vec![Target::new(PlayerId(1), DVec3::new(8.5, up, 0.5), true)], SpawnLight::NIGHT, 0.0);
+        for _ in 0..60 {
+            e.update(0.05, &world, &c);
+        }
+        assert_eq!(e.mobs[m].hostile_target().is_some(), targets, "{up} up");
+    }
 }
