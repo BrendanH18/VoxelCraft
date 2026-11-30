@@ -600,8 +600,18 @@ impl PlayerSession {
         self.use_other_entity(slot, world, entities, ctx, tool_broken, creative, clicks, riding)
     }
 
+    /// R15d (ENV-01b): the old vehicle's `stopRiding` when a rider boards
+    /// another: it lets go and posts `entity_dismount` from the rider, before
+    /// the new vehicle's `entity_mount` (`Used::Mounted`).
+    fn leave_old_vehicle(&mut self, world: &mut World, entities: &mut Entities, old: Option<u32>) {
+        if let Some(at) = old.and_then(|old| entities.leave_vehicle(self.id, old)) {
+            let source = crate::world::vibration::EventSource::player(self.id, self.player.sneaking);
+            world.emit_game_event(at, crate::world::vibration::GameEvent::EntityDismount, source, None);
+        }
+    }
+
     /// The rest of [`Self::use_entity`], with the rider's own vehicle out of
-    /// the pick. A rider doesn't mount another vehicle from its seat.
+    /// the pick. A rider boards another vehicle from its seat (R15d).
     #[allow(clippy::too_many_arguments)]
     fn use_other_entity(
         &mut self,
@@ -659,8 +669,12 @@ impl PlayerSession {
         ) {
             return Ok(Some(Used::Animal));
         }
-        if !riding && entities.use_mount(eye, dir, reach, self.id, &mut self.inventory, slot, creative) {
-            if let Some(id) = entities.mount_for_player(self.id) {
+        // R15d (ENV-01b): a rider boards another vehicle from its seat,
+        // leaving the old one first (`Entity.startRiding`'s `stopRiding`).
+        let old = self.player.vehicle.filter(|_| riding);
+        if entities.use_mount(eye, dir, reach, self.id, &mut self.inventory, slot, creative) {
+            if let Some(id) = entities.mount_for_player_except(self.id, old) {
+                self.leave_old_vehicle(world, entities, old);
                 self.player.vehicle = Some(id);
                 return Ok(Some(Used::Mounted(id)));
             }
@@ -683,10 +697,8 @@ impl PlayerSession {
         // `Cushion.interact` passes while sneaking.
         let sneaking_at_cushion = ctx.sneaking
             && entities.cart_ray(eye, dir, reach).is_some_and(|i| entities.minecarts[i].kind.cushion().is_some());
-        if !sneaking_at_cushion
-            && !riding
-            && let Some(id) = entities.mount_cart(eye, dir, reach, self.id)
-        {
+        if !sneaking_at_cushion && let Some(id) = entities.mount_cart(eye, dir, reach, self.id) {
+            self.leave_old_vehicle(world, entities, old);
             self.player.vehicle = Some(id);
             return Ok(Some(Used::Mounted(id)));
         }

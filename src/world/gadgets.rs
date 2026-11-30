@@ -547,9 +547,7 @@ impl World {
             .map(|(&p, _)| p)
             .collect();
         for p in touched {
-            if self.get_block(p).and_then(wire_state).is_some_and(|(on, _, _)| !on)
-                && !self.redstone_tick_scheduled(p)
-            {
+            if self.get_block(p).and_then(wire_state).is_some_and(|(on, _, _)| !on) && !self.redstone_tick_scheduled(p) {
                 self.tripwire_check_pressed(p, true);
             }
         }

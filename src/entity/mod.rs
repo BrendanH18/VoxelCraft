@@ -1259,9 +1259,6 @@ pub struct Target {
     pub swimming: bool,
     pub sprinting: bool,
     pub passenger: bool,
-    /// R15c (ENV-01a): `abilities.flying` (a creative player in flight):
-    /// `Player.onAboveBubbleColumn` sends no splashes.
-    pub flying: bool,
     /// Current health in half hearts (witches choose potions from it).
     pub health: f32,
     /// Bit set of the target's active [`crate::simulation::effects::Effect`]s.
@@ -1275,7 +1272,8 @@ pub struct Target {
     pub sleeping: bool,
     pub sleep_ticks: u32,
     /// R11c: `abilities.flying` and `isInPowderSnow` (a parrot won't land
-    /// on the shoulder of a player flying or in powder snow).
+    /// on the shoulder of a player flying or in powder snow); R15c
+    /// (ENV-01a): `Player.onAboveBubbleColumn` sends a flyer no splashes.
     pub flying: bool,
     pub in_powder_snow: bool,
     /// Ticks of Darkness left (0 without it): wardens and shriekers only
@@ -1383,7 +1381,6 @@ impl Target {
             swimming: false,
             sprinting: false,
             passenger: false,
-            flying: false,
             health: crate::simulation::survival::MAX_HEALTH,
             effects: 0,
             armor_pieces: 0,

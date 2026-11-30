@@ -254,7 +254,6 @@ impl Game {
             blocking: self.session.blocking(),
             fall_flying: self.session.player.fall_flying,
             passenger: self.session.player.vehicle.is_some(),
-            flying: self.session.player.flying,
             vel: self.session.player.vel,
             ..Target::new(
                 PlayerId::HOST,
