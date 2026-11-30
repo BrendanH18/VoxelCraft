@@ -101,22 +101,6 @@ pub mod panorama {
         let right = Vec3::new(yaw.cos(), 0.0, yaw.sin());
         (forward, right.cross(forward).normalize())
     }
-
-    /// How far the blur's samples reach, in screen pixels per unit of Menu
-    /// Background Blur (VoxelCraft's match by eye of Java's default of 5).
-    pub const BLUR_SPREAD: f32 = 2.0;
-
-    /// The mip level that blurs the panorama by about `radius` screen pixels
-    /// in a window `height` pixels tall: an approximation of Java's
-    /// two-pass blur of the screen (see the verification record).
-    pub fn blur_lod(radius: u32, height: f32, face_size: u32) -> f32 {
-        if radius == 0 || height <= 0.0 {
-            return 0.0;
-        }
-        let focal = height * 0.5 / (FOV_DEGREES.to_radians() * 0.5).tan();
-        let pixels_per_texel = focal / (face_size as f32 * 0.5);
-        (2.0 * radius as f32 / pixels_per_texel).max(1.0).log2()
-    }
 }
 
 /// World icons (Java's `icon.png`): captured from the first frames of a

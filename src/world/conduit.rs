@@ -135,7 +135,8 @@ pub struct Conduit {
     pub hunting: bool,
     /// The frame cells `updateShape` found, in its order.
     pub frame: Vec<IVec3>,
-    /// The mob it is hurting (`destroyTarget`), by uid; not saved.
+    /// The mob it is hurting (`destroyTarget`), by uid; saved with the
+    /// conduit (Java's `Target`), as mob uids are.
     pub target: Option<u32>,
     /// `activeRotation`, counted in ticks.
     pub rotation: f32,
@@ -305,22 +306,46 @@ impl super::World {
         self.tick_conduits(t, || 0);
     }
 
-    /// `conduits` dimension property: each conduit's position.
+    /// `conduits` dimension property: each conduit's position, and (R8,
+    /// 2026-11-29) under `targets` each hunting conduit's target by mob uid
+    /// with its position, as Java saves `Target` (an `EntityReference`).
+    /// Older saves have no `targets`; older readers ignore it.
     pub fn conduits_to_string(&self) -> String {
         let list: Vec<Value> = self.conduits.conduits.keys().map(|p| json!(p)).collect();
-        json!({"version": 1, "conduits": list}).to_string()
+        let targets: Vec<Value> = self
+            .conduits
+            .conduits
+            .iter()
+            .filter_map(|(p, c)| c.target.map(|uid| json!([p[0], p[1], p[2], uid])))
+            .collect();
+        if targets.is_empty() {
+            json!({"version": 1, "conduits": list}).to_string()
+        } else {
+            json!({"version": 1, "conduits": list, "targets": targets}).to_string()
+        }
     }
 
     pub fn load_conduits(&mut self, text: &str) {
         let Ok(v) = serde_json::from_str::<Value>(text) else { return };
+        let int = |a: &[Value], i: usize| a[i].as_i64().and_then(|n| i32::try_from(n).ok());
         for e in v["conduits"].as_array().into_iter().flatten() {
-            let Some(p) = e.as_array().filter(|a| a.len() == 3).and_then(|a| {
-                let c = |i: usize| a[i].as_i64().and_then(|n| i32::try_from(n).ok());
-                Some([c(0)?, c(1)?, c(2)?])
-            }) else {
+            let Some(p) =
+                e.as_array().filter(|a| a.len() == 3).and_then(|a| Some([int(a, 0)?, int(a, 1)?, int(a, 2)?]))
+            else {
                 continue;
             };
             self.conduits.conduits.insert(p, Conduit::default());
+        }
+        for e in v["targets"].as_array().into_iter().flatten() {
+            let Some((p, uid)) = e.as_array().filter(|a| a.len() == 4).and_then(|a| {
+                let uid = a[3].as_u64().and_then(|u| u32::try_from(u).ok()).filter(|&u| u != 0)?;
+                Some(([int(a, 0)?, int(a, 1)?, int(a, 2)?], uid))
+            }) else {
+                continue;
+            };
+            if let Some(c) = self.conduits.conduits.get_mut(&p) {
+                c.target = Some(uid);
+            }
         }
     }
 }

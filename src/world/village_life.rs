@@ -39,10 +39,12 @@ impl World {
             match f {
                 Feature::VillageHome(spawn) => {
                     let l = local_of(p);
-                    if data.get(l.x as usize, l.y as usize, l.z as usize) == Block::BED_HEAD {
+                    if data.get(l.x as usize, l.y as usize, l.z as usize).is_bed_head() {
                         self.village_homes.insert(p, spawn);
                     }
                 }
+                // Generations 4 to 6 list armor stands they never spawn.
+                Feature::VillageResident(super::village::Resident::ArmorStand) => {}
                 Feature::VillageResident(r) => {
                     self.village_residents.insert(p, r);
                 }
@@ -78,7 +80,7 @@ impl World {
     }
     pub fn visit_village_homes(&self, visit: &mut dyn FnMut(IVec3, IVec3)) {
         for (&p, &spawn) in &self.village_homes {
-            if self.get_block(p) == Some(Block::BED_HEAD) && self.is_loaded(spawn) {
+            if self.get_block(p).is_some_and(Block::is_bed_head) && self.is_loaded(spawn) {
                 visit(p, spawn)
             }
         }
