@@ -91,6 +91,12 @@ fn normalized(props: &BTreeMap<String, String>) -> BTreeMap<String, Vec<String>>
                 if let Some(record) = m.as_object_mut() {
                     record.remove("armor");
                     record.remove("glint");
+                    // v1.0 R12b: a piglin's weapon is also saved as its
+                    // main-hand stack (`equipment.mainhand`), which an old
+                    // record with only `weapon` gets on load.
+                    if record.get("kind").and_then(|k| k.as_str()) == Some("piglin") {
+                        record.remove("equipment");
+                    }
                     // v1.0 R13: villager times of a save without the
                     // `"clock":"game"` mark stay on the day clock, marked
                     // `day_clock`, until a village pass moves them onto
