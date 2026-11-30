@@ -12,6 +12,7 @@ mod bow;
 mod bucket;
 mod bundles;
 mod clicks;
+mod commands;
 mod conduit;
 mod console;
 mod containers;
@@ -222,6 +223,12 @@ struct Game {
     seat_hearts: std::collections::HashMap<String, hearts::Hearts>,
     /// Java's `DifficultyLocked`: the Options screen's lock was used.
     difficulty_locked: bool,
+    /// v1.0 R17d: Java's `allowCommands` (`level.dat`): whether the
+    /// world's owner, and guests given command access, may run commands.
+    allow_commands: bool,
+    /// v1.0 R17d: Java's world `GameType` (`level.dat`), the default game
+    /// mode new players start in, apart from the host's own.
+    default_mode: GameMode,
     gamerules: GameRules,
     inventory_open: bool,
     /// Crafting grid of the open screen: 2x2 in the inventory, 3x3 at a
@@ -1176,6 +1183,10 @@ impl Game {
             } else {
                 "/gamemode creative"
             }),
+            // v1.0 R17d: as Java's F3 + N without permission (`debug.creative_spectator.error`).
+            A::GameMode if self.host_level() < voxelcraft::agent::PermissionLevel::Gamemasters => {
+                self.chat_line(&format!("{} Unable to switch game mode; no permission", lan::DEBUG_PREFIX));
+            }
             A::GameMode if !self.hardcore => {
                 let mode = match self.session.mode {
                     GameMode::Survival => GameMode::Creative,

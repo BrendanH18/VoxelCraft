@@ -8,7 +8,8 @@ own protocol; it does not connect to vanilla Minecraft servers.
 ## Host and join
 
 1. Load a world, press **Esc → Open to LAN**, select the joining players'
-   Survival/Creative mode, Allow Cheats and PvP, then **Start LAN World**.
+   Survival/Creative mode (it starts at the world's default game mode),
+   Command Access and PvP, then **Start LAN World**.
    The pause menu and chat show the chosen port. The world keeps ticking
    while the host's menus are open after publishing, as in Java Edition.
 2. On another instance, select **Multiplayer**. A discovered world fills in
@@ -36,12 +37,19 @@ instances need different profile names. Profiles are offline identities,
 without account authentication. Use this on a trusted local network.
 
 Host console commands **/kick NAME** and **/pvp on|off** manage players, and
-**/save-all** saves the world (LAN players can use it too when cheats are on).
+**/save-all** saves the world; like every command that needs permission,
+they need the world's **Allow Cheats** (v1.0 R17d). Java's `/save-all`
+needs the owner's level, so LAN players can't use it.
 PvP defaults off. With it on, players fight with Java's rules: criticals while
 falling, enchantment bonuses, Knockback and sprint shoves, Fire Aspect, sword
-sweeps, Thorns, and arrows with Power, Punch and Flame. Allow Cheats enables
-supported player commands such as `/give`, `/gamemode`, `/tp`, `/xp` and
-`/effect`; world-management commands remain host-only. A LAN player's
+sweeps, Thorns, and arrows with Power, Punch and Flame. Command Access
+(Java 26.3's `guestCommandAccess`) gives LAN players Java's gamemaster
+commands, such as `/give`, `/gamemode`, `/tp`, `/xp`, `/effect` and
+`/defaultgamemode`, while the world's Allow Cheats is on; with Allow Cheats
+off it is greyed. It starts off each time the world opens, as Java's does.
+Without it, a LAN player joining outside Hardcore is put into the LAN
+game mode (Java's Force Game Mode, on by default); the other
+world-management commands remain host-only. A LAN player's
 `/rotate`, or `/tp` with a rotation or `facing`, doesn't turn their camera
 yet: their client keeps sending its own facing.
 
@@ -253,8 +261,9 @@ Measured on an Apple M5 (macOS, release build, 2026-10-12, loopback):
   VoxelCraft to VoxelCraft only, not to Minecraft servers.
 - Input is coalesced per server tick with correction and replay rather than a
   jitter buffer, so high-latency links (beyond a home LAN) will feel rubbery.
-- Cheats and PvP are remembered in the world's save (`lan_rules`) and are the
-  defaults the next time it opens; the game mode is the host's own saved mode.
+- PvP is remembered in the world's save (`lan_rules`) and is the default
+  the next time it opens; Command Access starts off, as Java's does; the
+  game mode starts at the world's default game mode.
 - Automated checks run separate processes on one Mac; play across real
   Windows, macOS and Linux machines on a home network still needs a hands-on
   pass.
