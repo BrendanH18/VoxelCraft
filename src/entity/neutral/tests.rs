@@ -57,10 +57,13 @@ fn provoked(kind: MobKind, forgive: bool, universal: bool, extra: &[DVec3]) -> E
     // R12d: an enderman takes the hit through its target table
     // (`HurtByTargetGoal` or `ResetUniversalAngerTargetGoal` on a full
     // update, then `updatePersistentAnger` on the next tick).
-    // One more: its first two updates are both full ones (`tickCount <=
-    // 1`), so the goal started in the first, and the anger follows.
+    // One more, with nobody about: its first two updates are both full ones
+    // (`tickCount <= 1`), so the goal started in the first and the anger
+    // follows in this one, before its `EndermanLookForPlayerGoal` could
+    // pick anyone for the scenario's own players.
     if kind == MobKind::Enderman {
-        e.update(0.05, &grid(), &ctx(dimension(kind)));
+        let nobody = Ctx { players: Vec::new(), ..ctx(dimension(kind)) };
+        e.update(0.05, &grid(), &nobody);
     }
     e
 }
