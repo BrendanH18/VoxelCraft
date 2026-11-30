@@ -2944,7 +2944,7 @@ impl Block {
 
     pub fn name(self) -> &'static str {
         // SAFETY: `slot` is < STATE_CAPACITY for every id the game constructs.
-        unsafe { *NAMES.get_unchecked(self.slot()) }
+        unsafe { NAMES.get_unchecked(self.slot()) }
     }
 
     /// Looks a block up by name (spaces or underscores).

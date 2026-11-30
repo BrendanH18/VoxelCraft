@@ -83,12 +83,12 @@ fn tool_flags(block: Block) -> u16 {
         .into_iter()
         .map(|(bit, names)| (bit, names.split('\0').filter(|s| !s.is_empty()).collect()))
         .collect();
-        let all_blocks: rustc_hash::FxHashSet<&str> =
-            TOOL_RULE_BLOCKS.split('\0').filter(|s| !s.is_empty()).collect();
+        let all_blocks: rustc_hash::FxHashSet<&str> = TOOL_RULE_BLOCKS.split('\0').filter(|s| !s.is_empty()).collect();
         (0..STATE_CAPACITY)
             .map(|id| {
                 let name = reference_name(Block(id as u16).base());
-                let mut flags = tagged.iter().filter(|(_, names)| names.contains(name)).fold(0, |all, (bit, _)| all | bit);
+                let mut flags =
+                    tagged.iter().filter(|(_, names)| names.contains(name)).fold(0, |all, (bit, _)| all | bit);
                 if flags != 0 || all_blocks.contains(name) {
                     flags |= KNOWN;
                 }

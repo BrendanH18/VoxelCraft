@@ -53,9 +53,8 @@ fn tables() -> &'static Tables {
                 ids.entry(item).or_insert(id.as_str());
             }
         }
-        let fixture: Value =
-            serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/item_components.min.json")))
-                .unwrap_or_default();
+        let fixture: Value = serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/item_components.min.json")))
+            .unwrap_or_default();
         let defaults = fixture["items"]
             .as_object()
             .into_iter()

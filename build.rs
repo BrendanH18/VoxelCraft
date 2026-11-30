@@ -308,11 +308,14 @@ fn embed_recipe_book() {
     for span in &name_spans {
         generated.push_str(&format!("{span:?},\n"));
     }
-    generated.push_str("];\n/// Ingredient alternatives as spans into `U16_POOL`.\npub(super) static ALTS: &[(u32, u16)] = &[\n");
+    generated.push_str(
+        "];\n/// Ingredient alternatives as spans into `U16_POOL`.\npub(super) static ALTS: &[(u32, u16)] = &[\n",
+    );
     for span in &alt_spans {
         generated.push_str(&format!("{span:?},\n"));
     }
-    generated.push_str("];\n/// Every learnable Java 26.3 recipe, by ID.\npub(super) static LEARNABLE: &[PackedRaw] = &[\n");
+    generated
+        .push_str("];\n/// Every learnable Java 26.3 recipe, by ID.\npub(super) static LEARNABLE: &[PackedRaw] = &[\n");
     generated.push_str(&rows);
     generated.push_str(&format!("];\n/// The special (never learnable) recipes, NUL-separated.\npub(super) const SPECIAL: &str = {special_joined:?};\n"));
     fs::write(PathBuf::from(std::env::var("OUT_DIR").expect("build output")).join("recipe_book.rs"), generated)
