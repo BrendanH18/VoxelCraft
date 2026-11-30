@@ -43,6 +43,8 @@ pub enum Category {
     Neutral,
     Hostile,
     Players,
+    /// R16c: the End flash's.
+    Weather,
 }
 
 /// R16b: a wolf's or cat's sound set (`WolfSoundVariants.SoundSet`,
@@ -811,6 +813,8 @@ cues! {
     GuardianAttack => "entity.guardian.attack", 1.0, Fixed(1.0), Hostile;
     // An invisible illusioner's images moving (`aiStep`: 1, 1).
     IllusionerMirrorMove => "entity.illusioner.mirror_move", 1.0, Fixed(1.0), Hostile;
+    // The End's flash (`DirectionalSoundInstance`, `WEATHER`, 1, 1).
+    WeatherEndFlash => "weather.end_flash", 1.0, Fixed(1.0), Weather;
 }
 
 impl Cue {

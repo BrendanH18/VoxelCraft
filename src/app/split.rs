@@ -206,6 +206,22 @@ impl Game {
         if self.dimension == crate::world::terrain::Dimension::End {
             let clock = self.day_count.saturating_mul(24_000) + (self.day_time * 24_000.0).round() as i64;
             self.end_flash.tick(clock);
+            // R16c: `ClientLevel.tick`: a flash starting (not under the
+            // credits) plays `WEATHER_END_FLASH` 30 ticks later, from its
+            // way ten blocks off the camera, without falling off.
+            if self.end_flash.started() && self.credits.is_none() {
+                self.end_flash_sound = Some(30);
+            }
+        }
+        if let Some(left) = self.end_flash_sound {
+            if left <= 1 {
+                self.end_flash_sound = None;
+                let [x, y, z] = self.end_flash.sound_direction();
+                let at = self.session.player.eye() + glam::DVec3::new(f64::from(x), f64::from(y), f64::from(z)) * 10.0;
+                self.audio.play_event_unattenuated(voxelcraft::event_cues::Cue::WeatherEndFlash, at);
+            } else {
+                self.end_flash_sound = Some(left - 1);
+            }
         }
     }
 

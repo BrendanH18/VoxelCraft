@@ -319,6 +319,7 @@ impl Game {
             distortion: Default::default(),
             lightmap_clock: Default::default(),
             end_flash: Default::default(),
+            end_flash_sound: None,
             modifiers: Default::default(),
             mouse_grabbed: false,
             jump_pressed: false,

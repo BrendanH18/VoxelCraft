@@ -207,6 +207,8 @@ struct Game {
     lightmap_clock: voxelcraft::atmosphere::LightmapClock,
     /// v1.0 R15b: the End's flashes (`EndFlashState`).
     end_flash: voxelcraft::atmosphere::EndFlash,
+    /// R16c: ticks until the last End flash's sound (`playDelayed(…, 30)`).
+    end_flash_sound: Option<u8>,
     /// Shift / Ctrl state (shift-click, Ctrl+Q, sneak-placing).
     modifiers: winit::keyboard::ModifiersState,
     mouse_grabbed: bool,

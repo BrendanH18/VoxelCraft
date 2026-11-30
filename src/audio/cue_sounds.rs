@@ -865,6 +865,15 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
             mix_at(&mut o, &w, 0.5, 0.05);
             (o, 0.5)
         }
+        WeatherEndFlash => {
+            // A distant, hollow boom rolling away.
+            let mut o = noise(rng, samples(2.4), |t| dsp::ad(t, 0.08, 0.7));
+            Biquad::lowpass(420.0, 0.7).run(&mut o);
+            ring(&mut o, 0.05, 55.0, 0.7, 0.9, 0.8);
+            let w = warp(rng, 1.6, 900.0, 300.0, 0.0);
+            mix_at(&mut o, &w, 0.25, 0.1);
+            (o, 0.55)
+        }
         _ => return None,
     };
     Some(dsp::finish(pad(out), peak))
