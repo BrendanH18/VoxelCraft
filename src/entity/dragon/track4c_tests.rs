@@ -337,5 +337,5 @@ fn a_fishing_hook_catches_on_the_dragon() {
     }
     let b = &e.bobbers[0];
     assert!(b.pos.distance(aim) < 3.0, "riding the body: {} vs {aim}", b.pos);
-    assert_eq!(b.retrieve(&mut rng, 0, false).wear, 5);
+    assert_eq!(b.retrieve(&mut rng, &mut Rng::new(1), 0, false).wear, 5);
 }

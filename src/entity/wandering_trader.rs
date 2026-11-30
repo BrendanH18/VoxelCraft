@@ -18,7 +18,12 @@ pub struct Trader {
     pub hide_left: f32,
     pub drink: f32,
     pub leader: u64,
-    pub destination: DVec3,
+    /// The trader's `wanderTarget` (`WanderToPositionGoal` walks to it and
+    /// clears it within 2 blocks, R13), or a llama's merchant.
+    pub destination: Option<DVec3>,
+    /// v1.0 second gap round R13: `setHomeTo(referencePos, 16)`, mirrored
+    /// in the mob's `restrict` (`home_pos`, saved here).
+    pub home: Option<IVec3>,
 }
 impl Trader {
     pub(super) fn save(&self) -> serde_json::Value {
@@ -27,8 +32,9 @@ impl Trader {
             self.invisible,
             self.drink,
             self.leader,
-            self.destination.to_array(),
-            self.hide_left
+            self.destination.map(|d| d.to_array()),
+            self.hide_left,
+            self.home.map(|h| h.to_array())
         ])
     }
     pub(super) fn load(v: &serde_json::Value, pos: DVec3) -> Option<Self> {
@@ -37,71 +43,130 @@ impl Trader {
         t.invisible = v[1].as_bool()?;
         t.drink = (v[2].as_f64()? as f32).clamp(0.0, 1.6);
         t.leader = v[3].as_u64()?;
-        let p = v[4].as_array()?;
-        if p.len() != 3 {
-            return None;
-        }
-        t.destination = DVec3::new(p[0].as_f64()?, p[1].as_f64()?, p[2].as_f64()?);
+        // R13: a reached wander target is saved as null.
+        t.destination = match v[4].as_array() {
+            None if v[4].is_null() => None,
+            None => return None,
+            Some(p) if p.len() == 3 => Some(DVec3::new(p[0].as_f64()?, p[1].as_f64()?, p[2].as_f64()?)),
+            Some(_) => return None,
+        };
+        t.home = v[6].as_array().filter(|a| a.len() == 3).and_then(|a| {
+            Some(IVec3::new(
+                i32::try_from(a[0].as_i64()?).ok()?,
+                i32::try_from(a[1].as_i64()?).ok()?,
+                i32::try_from(a[2].as_i64()?).ok()?,
+            ))
+        });
         // Older saves hold no timer: an invisible trader gets a fresh potion's worth.
         t.hide_left =
             if t.invisible { v[5].as_f64().map_or(HIDE_TIME, |s| (s as f32).clamp(0.0, HIDE_TIME)) } else { 0.0 };
-        t.destination.is_finite().then_some(t)
+        t.destination.is_none_or(|d| d.is_finite()).then_some(t)
     }
     pub fn new(pos: DVec3) -> Self {
-        Self { despawn: 2400.0, invisible: false, hide_left: 0.0, drink: 0.0, leader: 0, destination: pos }
+        Self {
+            despawn: 2400.0,
+            invisible: false,
+            hide_left: 0.0,
+            drink: 0.0,
+            leader: 0,
+            destination: Some(pos),
+            home: None,
+        }
     }
 }
 /// `WanderingTraderSpawner`: every `DEFAULT_TICK_DELAY` (1200) ticks it
-/// counts down a `DEFAULT_SPAWN_DELAY`-tick wait, here counted in seconds
-/// as one span; the chance starts at 25, rises by 25 to 75 per failed day
-/// and resets on a spawn; a spawn also needs one in ten, and takes ten
-/// tries for a spot.
+/// takes 1200 from the saved `DEFAULT_SPAWN_DELAY` (24000) wait and, once
+/// that reaches 0, rolls; the chance starts at 25, rises by 25 to 75 per
+/// failed day and resets on a spawn; a spawn also needs one in ten, and
+/// takes ten tries for a spot.
 pub(super) const SPAWN_DELAY: u32 = 24000;
 pub(super) const MIN_CHANCE: u8 = 25;
 pub(super) const MAX_CHANCE: u8 = 75;
 pub(super) const CHANCE_STEP: u8 = 25;
 pub(super) const ONE_IN: u32 = 10;
 pub(super) const SPAWN_ATTEMPTS: u32 = 10;
+/// The spawner's search radius around the player or bell.
+const RADIUS: i32 = 48;
+/// `setHomeTo(referencePos, 16)`.
+pub(super) const HOME_RADIUS: i32 = 16;
+
+/// v1.0 second gap round R13: `PoiManager.find(MEETING, any, player, 48,
+/// ANY)`: the first bell `getInRange`'s stream reaches within 48 blocks
+/// (`BlockPos.distSqr`) of the player's block, in Java's stream order
+/// ([`super::villager::poi_stream_order`]), not the nearest.
+pub(super) fn first_meeting_point<W: MobWorld + ?Sized>(world: &W, center: IVec3, radius: i32) -> Option<IVec3> {
+    let mut bells = Vec::new();
+    world.village_pois(&mut |p, b| {
+        if b.base() == Block::BELL {
+            bells.push(p);
+        }
+    });
+    let per_section = |p: IVec3| {
+        bells.iter().filter(|q| (**q).div_euclid(IVec3::splat(16)) == p.div_euclid(IVec3::splat(16))).count()
+    };
+    bells
+        .iter()
+        .copied()
+        .filter(|&p| {
+            (p.x - center.x).abs() <= radius
+                && (p.z - center.z).abs() <= radius
+                && super::villager::block_dist_sqr(p, center) <= i64::from(radius * radius)
+        })
+        .min_by_key(|&p| super::villager::poi_stream_order(center, radius, p, per_section(p)))
+}
 #[derive(Clone, Copy)]
 pub(super) struct Spawner {
+    /// The saved `spawnDelay`, in seconds (ticks / 20).
     pub delay: f32,
     pub chance: u8,
+    /// v1.0 second gap round R13: the spawner's own `tickDelay` (ticks;
+    /// 1200 when the world starts, never saved, as Java's).
+    tick_delay: i32,
 }
 impl Default for Spawner {
     fn default() -> Self {
-        Self { delay: SPAWN_DELAY as f32 / 20.0, chance: MIN_CHANCE }
+        Self { delay: SPAWN_DELAY as f32 / 20.0, chance: MIN_CHANCE, tick_delay: TICK_DELAY }
     }
 }
+/// `DEFAULT_TICK_DELAY`.
+const TICK_DELAY: i32 = 1200;
 impl Spawner {
+    /// One spawner tick per 0.05 s of `dt`: `--tickDelay <= 0` resets it to
+    /// 1200 and takes 1200 ticks from the spawn delay, which at 0 or below
+    /// goes back to 24000 and yields the chance to roll.
     fn attempt(&mut self, dt: f32) -> Option<u8> {
-        self.delay -= dt;
-        if self.delay > 0.0 {
-            return None;
+        let ticks = (dt * 20.0).round().max(1.0) as i32;
+        let mut roll = None;
+        for _ in 0..ticks {
+            self.tick_delay -= 1;
+            if self.tick_delay > 0 {
+                continue;
+            }
+            self.tick_delay = TICK_DELAY;
+            let left = (self.delay * 20.0).round() as i32 - TICK_DELAY;
+            self.delay = left as f32 / 20.0;
+            if left > 0 {
+                continue;
+            }
+            self.delay = SPAWN_DELAY as f32 / 20.0;
+            let chance = self.chance;
+            self.chance = (self.chance + CHANCE_STEP).clamp(MIN_CHANCE, MAX_CHANCE);
+            roll = Some(chance);
         }
-        self.delay += SPAWN_DELAY as f32 / 20.0;
-        let chance = self.chance;
-        self.chance = (self.chance + CHANCE_STEP).clamp(MIN_CHANCE, MAX_CHANCE);
-        Some(chance)
+        roll
     }
 }
 impl Villager {
     /// Java 26.3 `WanderingTrader.updateTrades`: two `buying`, two
     /// `uncommon` and five `common` offers, each set drawn without
-    /// duplicates; entries naming items the game lacks are redrawn.
-    pub(super) fn trader_stock(&mut self, rng: &mut super::Rng) {
+    /// duplicates. v1.0 second gap round R13: the sets come from their
+    /// world random sequences, so the draw waits for
+    /// [`super::Entities::fill_trades`] (Java's offers are `null` until
+    /// first asked for).
+    pub(super) fn trader_stock(&mut self, _rng: &mut super::Rng) {
         self.wandering = true;
         self.offers = [None; 10];
-        for (_, amount, set) in super::villager::trades::WANDERING {
-            let mut left: Vec<&super::villager::trades::TradeDef> = set.iter().collect();
-            let mut found = 0;
-            while found < amount as usize && !left.is_empty() {
-                let d = left.remove(rng.next_int(left.len() as u32) as usize);
-                if let Some(offer) = d.offer(rng.next_int(u32::MAX) as u64, "plains") {
-                    self.push_offer(offer);
-                    found += 1;
-                }
-            }
-        }
+        self.trades_due = 1;
     }
 }
 fn spot<W: MobWorld + ?Sized>(
@@ -152,27 +217,34 @@ impl Entities {
         if self.rng.next_int(ONE_IN) != 0 {
             return;
         }
-        let mut center = player.pos;
-        let mut nearest = 48.0 * 48.0;
-        world.village_pois(&mut |p, b| {
-            let d = p.as_dvec3().distance_squared(player.pos);
-            if b.base() == Block::BELL && d < nearest {
-                nearest = d;
-                center = p.as_dvec3() + 0.5;
-            }
-        });
-        self.spawn_trader(world, center);
+        let player_cell = player.pos.floor().as_ivec3();
+        let reference = first_meeting_point(world, player_cell, RADIUS).unwrap_or(player_cell);
+        self.spawn_trader(world, reference);
     }
-    fn spawn_trader<W: MobWorld + ?Sized>(&mut self, world: &W, center: DVec3) -> bool {
-        let Some(pos) = spot(world, center, 48, MobKind::WanderingTrader, &mut self.rng) else {
+    /// `WanderingTraderSpawner.spawn` from `reference` (the bell, or the
+    /// player's block): a spot within 48 (`findSpawnPositionNear`) with a
+    /// 2×3×2 box of empty collision shapes (`hasEnoughSpace`), the trader
+    /// with its 48000-tick despawn delay, `setWanderTarget(reference)` and
+    /// `setHomeTo(reference, 16)`, and two llamas within 4.
+    fn spawn_trader<W: MobWorld + ?Sized>(&mut self, world: &W, reference: IVec3) -> bool {
+        let center = reference.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
+        let Some(pos) = spot(world, center, RADIUS, MobKind::WanderingTrader, &mut self.rng) else {
             return false;
         };
-        // Java requires a 2x3x2 clear space for the trader event.
         let cell = pos.floor().as_ivec3();
         for y in 0..3 {
             for z in 0..2 {
                 for x in 0..2 {
-                    if world.block(cell + IVec3::new(x, y, z)).is_none_or(|b| b.is_solid()) {
+                    let open = world.block(cell + IVec3::new(x, y, z)).is_some_and(|b| {
+                        crate::world::shape::collision_or_cube(
+                            b,
+                            |_| Block::AIR,
+                            Block::AIR,
+                            crate::world::shape::Above::NONE,
+                        )
+                        .is_empty()
+                    });
+                    if !open {
                         return false;
                     }
                 }
@@ -180,7 +252,9 @@ impl Entities {
         }
         self.spawn(MobKind::WanderingTrader, pos);
         let trader = self.mobs.last_mut().unwrap();
-        trader.trader.as_mut().unwrap().destination = center;
+        trader.restrict = Some((reference, HOME_RADIUS));
+        trader.trader.as_mut().unwrap().home = Some(reference);
+        trader.trader.as_mut().unwrap().destination = Some(center);
         let id = trader.villager.as_ref().unwrap().id;
         for _ in 0..2 {
             if let Some(at) = spot(world, pos, 4, MobKind::TraderLlama, &mut self.rng) {
@@ -209,7 +283,7 @@ impl Entities {
             let Some(t) = &mut m.trader else { continue };
             if let Some(&(pos, despawn, _)) = self.trader_leaders.get(&t.leader) {
                 t.despawn = despawn;
-                t.destination = pos;
+                t.destination = Some(pos);
                 m.hunt = (m.pos.distance_squared(pos) > 4.0).then_some(pos);
                 // Use the existing lead renderer and replica projection. An
                 // explicit player/fence lead takes precedence over the merchant.
@@ -261,7 +335,13 @@ impl Mob {
             v.goal = if trading || t.drink > 0.0 {
                 None
             } else {
-                self.hunt.or_else(|| (self.pos.distance_squared(t.destination) > 4.0).then_some(t.destination))
+                // `WanderToPositionGoal`: walk while 2 or more blocks from the
+                // target, which `stop` then clears (R13).
+                // (`closerToCenterThan`: from the block's centre.)
+                if t.destination.is_some_and(|d| self.pos.distance_squared(d + DVec3::Y * 0.5) < 4.0) {
+                    t.destination = None;
+                }
+                self.hunt.or(t.destination)
             };
         }
         drank
@@ -280,11 +360,85 @@ mod tests {
     use super::*;
     use crate::item::Item;
     use crate::physics::test_util::Grid;
+
+    /// Bells on stone at y < 0.
+    struct Bells(Vec<IVec3>);
+    impl crate::physics::BlockSource for Bells {
+        fn block(&self, p: IVec3) -> Option<Block> {
+            Some(if self.0.contains(&p) {
+                Block::BELL
+            } else if p.y < 0 {
+                Block::STONE
+            } else {
+                Block::AIR
+            })
+        }
+    }
+    impl MobWorld for Bells {
+        fn loaded(&self, _: IVec3) -> bool {
+            true
+        }
+        fn surface(&self, _: i32, _: i32) -> Option<i32> {
+            Some(-1)
+        }
+        fn exposed(&self, _: IVec3) -> bool {
+            true
+        }
+        fn village_pois(&self, visit: &mut dyn FnMut(IVec3, Block)) {
+            for &b in &self.0 {
+                visit(b, Block::BELL);
+            }
+        }
+    }
+
+    /// R13: `PoiManager.find` returns the first bell of `getInRange`'s
+    /// stream, not the nearest: chunks from the low corner, x fastest.
+    #[test]
+    fn the_spawner_meets_at_the_first_bell_javas_poi_stream_reaches() {
+        let near = IVec3::new(3, 0, 3);
+        let far = IVec3::new(5, 0, -20);
+        assert_eq!(first_meeting_point(&Bells(vec![near, far]), IVec3::ZERO, 48), Some(far));
+        let west = IVec3::new(-20, 0, 5);
+        assert_eq!(first_meeting_point(&Bells(vec![near, west]), IVec3::ZERO, 48), Some(west), "x before x");
+        // Outside the 48-block sphere (`distSqr`) there is none.
+        assert_eq!(first_meeting_point(&Bells(vec![IVec3::new(40, 0, 40)]), IVec3::ZERO, 48), None);
+        // One chunk column: the lower section first.
+        let (high, low) = (IVec3::new(1, 20, 1), IVec3::new(2, 3, 2));
+        assert_eq!(first_meeting_point(&Bells(vec![high, low]), IVec3::ZERO, 48), Some(low));
+    }
+
+    /// R13: `setHomeTo(referencePos, 16)` and `WanderToPositionGoal`
+    /// clearing a reached wander target, both kept by a save.
+    #[test]
+    fn the_trader_keeps_its_home_and_forgets_a_reached_wander_target_through_a_save() {
+        let mut e = Entities::new(6);
+        let w = Grid::flat(0);
+        let home = IVec3::new(2, 0, 3);
+        assert!(e.spawn_trader(&w, home));
+        assert_eq!(e.mobs[0].restrict, Some((home, HOME_RADIUS)));
+        assert_eq!(e.mobs[0].trader.as_ref().unwrap().destination, Some(DVec3::new(2.5, 0.0, 3.5)));
+        let saved = e.villagers_to_string();
+        let mut copy = Entities::new(9);
+        copy.load_villagers(&saved);
+        assert_eq!(copy.mobs[0].restrict, Some((home, HOME_RADIUS)));
+        assert_eq!(copy.mobs[0].trader.as_ref().unwrap().destination, Some(DVec3::new(2.5, 0.0, 3.5)));
+        // Within 2 blocks of the target block's centre the goal stops and
+        // clears it; the home stays.
+        e.mobs[0].pos = DVec3::new(2.5, 0.0, 3.0);
+        e.mobs[0].update_trader(0.05, false);
+        assert_eq!(e.mobs[0].trader.as_ref().unwrap().destination, None);
+        let mut copy = Entities::new(9);
+        copy.load_villagers(&e.villagers_to_string());
+        assert_eq!(copy.mobs[0].restrict, Some((home, HOME_RADIUS)));
+        assert_eq!(copy.mobs[0].trader.as_ref().unwrap().destination, None);
+    }
     #[test]
     fn merchant_leads_render_after_reload_and_clear_when_the_merchant_is_gone() {
         let mut e = Entities::new(6);
         let w = Grid::flat(0);
-        assert!(e.spawn_trader(&w, DVec3::ZERO));
+        assert!(e.spawn_trader(&w, IVec3::ZERO));
+        // R13: the stock draws from the world's trade-set sequences.
+        e.mobs[0].villager.as_mut().unwrap().fill_trades(&mut crate::world::loot::RandomSequences::default(), 0);
         let saved = e.villagers_to_string();
         let mut loaded = Entities::new(7);
         loaded.load_villagers(&saved);
@@ -329,18 +483,29 @@ mod tests {
     }
     #[test]
     fn chance_progresses_daily_and_caps() {
+        // R13: the wait is counted down 1200 ticks at a time.
         let mut s = Spawner::default();
-        assert_eq!(s.attempt(1199.0), None);
-        assert_eq!(s.attempt(1.0), Some(25));
-        assert_eq!(s.attempt(1200.0), Some(50));
-        assert_eq!(s.attempt(1200.0), Some(75));
-        assert_eq!(s.attempt(1200.0), Some(75));
+        let mut rolls = Vec::new();
+        for tick in 1..=24000 * 4 {
+            if let Some(c) = s.attempt(0.05) {
+                rolls.push((tick, c));
+            }
+        }
+        assert_eq!(rolls, [(24000, 25), (48000, 50), (72000, 75), (96000, 75)]);
+        // A saved wait that isn't a whole number of steps rolls at the step
+        // that takes it to 0 or below.
+        let mut s = Spawner { delay: 2470.0 / 20.0, ..Spawner::default() };
+        let first = (1..=24000).find(|_| s.attempt(0.05).is_some());
+        assert_eq!(first, Some(3600));
+        assert_eq!(s.delay, 1200.0);
     }
     #[test]
     fn caravan_stock_lifetime_and_potions() {
         let mut e = Entities::new(6);
         let w = Grid::flat(0);
-        assert!(e.spawn_trader(&w, DVec3::ZERO));
+        assert!(e.spawn_trader(&w, IVec3::ZERO));
+        // R13: the stock draws from the world's trade-set sequences.
+        e.mobs[0].villager.as_mut().unwrap().fill_trades(&mut crate::world::loot::RandomSequences::default(), 0);
         assert_eq!(e.count(MobKind::WanderingTrader), 1);
         assert_eq!(e.count(MobKind::TraderLlama), 2);
         let v = e.mobs[0].villager.as_ref().unwrap();
@@ -370,7 +535,9 @@ mod tests {
     fn caravan_save_preserves_stock_leaders_timers_and_spawn_progress() {
         let mut e = Entities::new(6);
         let w = Grid::flat(0);
-        assert!(e.spawn_trader(&w, DVec3::ZERO));
+        assert!(e.spawn_trader(&w, IVec3::ZERO));
+        // R13: the stock draws from the world's trade-set sequences.
+        e.mobs[0].villager.as_mut().unwrap().fill_trades(&mut crate::world::loot::RandomSequences::default(), 0);
         e.trader_spawner.delay = 123.5;
         e.trader_spawner.chance = 75;
         e.mobs[0].villager.as_mut().unwrap().offers[0].as_mut().unwrap().uses = 1;

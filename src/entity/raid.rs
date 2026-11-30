@@ -973,8 +973,10 @@ impl Entities {
     /// villagers' claims: Java counts a POI section while any of its
     /// village POIs is occupied. Beds and job sites count when a villager
     /// claims them (stored villagers too, as Java's POI tickets outlive the
-    /// entity's chunk); bells, whose meeting claims VoxelCraft doesn't
-    /// track, count within 48 blocks of a claimed POI.
+    /// entity's chunk); a bell counts when a loaded villager has it as its
+    /// meeting point (R13), or, for villagers stored with their chunks
+    /// (whose meeting points the storage index doesn't keep), when it is
+    /// within 48 blocks of one of their beds or job sites.
     pub(super) fn refresh_villages<W: MobWorld + ?Sized>(&mut self, world: &W, force: bool) {
         let now = self.raids.tick;
         if !force && self.raids.villages.built.is_some_and(|t| now - t < 20 && t <= now) {
@@ -984,13 +986,17 @@ impl Entities {
         // loaded POI in the storage's claim indexes, so the cost doesn't
         // grow with the explored save.
         let mut claimed: FxHashSet<IVec3> = FxHashSet::default();
+        let mut meetings: FxHashSet<IVec3> = FxHashSet::default();
         for m in &self.mobs {
             if m.kind == MobKind::Villager
                 && m.alive()
                 && let Some(v) = &m.villager
             {
-                claimed.extend(v.home);
-                claimed.extend(v.job);
+                use super::villager_poi::Memory;
+                claimed.extend(v.home.filter(|_| v.local(Memory::Home)));
+                claimed.extend(v.job.filter(|_| v.job_local()));
+                claimed.extend(v.potential_job.filter(|_| v.local(Memory::PotentialJob)));
+                meetings.extend(v.meeting.filter(|_| v.local(Memory::Meeting)));
             }
         }
         let mut v = VillageSections { built: Some(now), ..Default::default() };
@@ -1008,9 +1014,7 @@ impl Entities {
             }
         });
         for p in bells {
-            if claimed.iter().any(|c| c.as_dvec3().distance_squared(p.as_dvec3()) <= 48.0 * 48.0)
-                || self.storage.claimed_near(p, 48.0)
-            {
+            if meetings.contains(&p) || self.storage.claimed_near(p, 48.0) {
                 v.insert(p);
             }
         }
