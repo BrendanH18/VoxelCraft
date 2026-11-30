@@ -602,10 +602,8 @@ impl Entities {
         let tame = m.mount.as_ref().is_some_and(|s| s.tame);
         let breeding = m.animal.as_ref().is_some_and(|a| a.love > 0.0);
         let ridden = m.mount.as_ref().is_some_and(|s| s.rider.is_some());
-        let tempted = ctx
-            .players
-            .iter()
-            .any(|p| p.holds(food) && p.pos.distance_squared(m.pos) < TEMPT_RANGE * TEMPT_RANGE);
+        let tempted =
+            ctx.players.iter().any(|p| p.holds(food) && p.pos.distance_squared(m.pos) < TEMPT_RANGE * TEMPT_RANGE);
         let pos = m.pos;
         let shape = m.shape();
         let speed = if m.kind == MobKind::ZombieNautilus { ZOMBIE_CHARGE_SPEED } else { CHARGE_SPEED };

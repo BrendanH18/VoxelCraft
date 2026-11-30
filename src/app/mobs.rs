@@ -179,6 +179,13 @@ impl Game {
                 }
                 v.level = fields.next().and_then(|l| l.parse().ok()).unwrap_or(v.level).clamp(1, 5);
             }
+            // R11b: a farm animal's climate variant for the capture scenes.
+            if let Some((_, spec)) = villagers.iter().find(|(at, _)| *at == i)
+                && let Some(v) = voxelcraft::content::farm_variant::FarmVariant::from_name(spec)
+                && let Some(mob) = self.mobs.entities.mobs.last_mut()
+            {
+                mob.set_farm_variant(v);
+            }
             // v1.0 gap Track 7b: a baby for the capture scenes' baby models.
             if babies.contains(&i)
                 && let Some(mob) = self.mobs.entities.mobs.last_mut()

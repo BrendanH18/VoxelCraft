@@ -389,7 +389,11 @@ fn an_untamed_ridden_horse_runs_around_from_its_selector() {
     assert!(ran, "the goal ran");
     let s = e.mobs[i].mount.as_ref().unwrap();
     assert!(s.rider.is_none() || s.tame, "thrown or tamed within 20 seconds");
-    assert!(!e.mobs[i].slot_running(Slot::RunAround) || s.tame);
+    // `canContinueToUse` fails on the next full update.
+    for _ in 0..2 {
+        e.update(0.05, &w, &c);
+    }
+    assert!(!e.mobs[i].slot_running(Slot::RunAround));
 }
 
 /// R11b: `PolarBearMeleeAttackGoal` (1) holds `MOVE` and `LOOK` while the

@@ -733,10 +733,7 @@ impl Mob {
             .players
             .iter()
             .filter(|t| {
-                t.alive
-                    && !t.spectator
-                    && t.pos.distance_squared(self.pos) <= 100.0
-                    && t.holds(|i| tempted_by(kind, i))
+                t.alive && !t.spectator && t.pos.distance_squared(self.pos) <= 100.0 && t.holds(|i| tempted_by(kind, i))
             })
             .min_by(|a, b| a.pos.distance_squared(self.pos).total_cmp(&b.pos.distance_squared(self.pos)))
             .map(|t| t.id);

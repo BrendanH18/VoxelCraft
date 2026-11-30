@@ -625,7 +625,7 @@ impl PlayerSession {
         }
         // v1.0 Track 6: a boat's lead (`Entity.interact`) before boarding it.
         let held = self.inventory.get(slot).map(|s| s.item);
-        if let Some(used) = entities.use_boat_leash(eye, dir, reach, self.id, held, creative) {
+        if let Some(used) = entities.use_boat_leash(eye, dir, reach, self.id, held, creative, ctx.sneaking) {
             if used && !creative {
                 self.inventory.take_one(slot);
             }

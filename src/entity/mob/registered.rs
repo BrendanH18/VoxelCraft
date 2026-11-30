@@ -504,9 +504,8 @@ impl Mob {
     /// holding it, and look time left.
     fn beg_can_continue(&self, ctx: &Ctx) -> bool {
         let left = self.goals.beg.map_or(0, |(_, l)| l);
-        self.beg_player(ctx).is_some_and(|t| {
-            t.alive && t.pos.distance_squared(self.pos) <= 64.0 && left > 0 && t.holds(interesting)
-        })
+        self.beg_player(ctx)
+            .is_some_and(|t| t.alive && t.pos.distance_squared(self.pos) <= 64.0 && left > 0 && t.holds(interesting))
     }
 
     /// `BegGoal.tick`: `setLookAt(player eyes, 10, getMaxHeadXRot())`.

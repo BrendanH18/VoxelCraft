@@ -130,7 +130,8 @@ pub struct Args {
     pub spawn_baby: Vec<usize>,
     /// v1.0 gap Track 7e, `--spawn villager,x,y,z,type[:profession[:level]]`:
     /// a spawned villager's or zombie villager's type, job and level (by
-    /// index), for the capture scenes' outfits.
+    /// index), for the capture scenes' outfits; R11b: a farm animal's
+    /// climate variant (`cold`, `warm` or `temperate`).
     pub spawn_villager: Vec<(usize, String)>,
     /// Seconds to keep running after loading before `--screenshot`.
     pub wait: f64,
@@ -286,7 +287,8 @@ voxelcraft [options]
                     its main hand; kind,x,y,z,baby[,item] spawns a baby (holding
                     the item); villager,x,y,z,type[:job[:level]]
                     dresses a villager or zombie villager (with baby, armor
-                    or an item in the other field)
+                    or an item in the other field); chicken|cow|pig,x,y,z,
+                    cold|warm sets a farm animal's climate variant
   --wait <secs>     with --screenshot: keep simulating this long first
   --animation-time <secs>  hold the animation clock (idle animations, clouds, water) at this time, for comparable captures
   --still-mobs      landed mobs stop moving and face the starting camera, for comparable captures
@@ -754,6 +756,13 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                         let held = item::Item::from_name(p).ok_or_else(|| format!("--spawn: unknown item {p}"))?;
                         args.spawn_held.push((args.spawn.len(), held));
                     }
+                    None
+                } else if parts.len() == 5
+                    && voxelcraft::content::farm_variant::FarmVariant::from_name(parts[4]).is_some()
+                {
+                    // R11b: `kind,x,y,z,cold|warm|temperate`, a chicken's,
+                    // cow's or pig's climate variant, for the capture scenes.
+                    args.spawn_villager.push((args.spawn.len(), parts[4].to_owned()));
                     None
                 } else if parts.len() == 5
                     && (kind == entity::MobKind::Allay || entity::armor::ArmorKind::from_name(parts[4]).is_none())
