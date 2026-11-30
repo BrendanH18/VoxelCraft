@@ -488,7 +488,11 @@ impl Game {
             // `ServerPlayer.die` stores `lastDeathLocation` before an
             // immediate or hardcore respawn can clear the dead state.
             bot.agent.session.record_death(&self.world);
-            if self.hardcore {
+            // v1.0 R17c: a LAN guest's own Game Over screen chooses
+            // Spectate World (the `respawn` command); CLI agents, with no
+            // screen, become spectators at once.
+            let guest = self.lan.bodies().any(|b| b.0 == name.as_str());
+            if self.hardcore && !guest {
                 bot.agent.hardcore_spectate();
             } else if self.gamerules.respawns_immediately(false) && bot.agent.session.vitals.is_dead() {
                 let _ = bot.agent.execute(Command::Respawn, &mut self.world, &mut self.mobs.entities, &[]);

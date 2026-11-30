@@ -1238,8 +1238,10 @@ impl Game {
             return;
         }
         let (px, py, panel_h) = self.panel((sw, sh));
-        effect_list_ui(ui, &self.session.vitals.effects, px, py);
+        // v1.0 R17c: left of the drawn image (the merchant's and beacon's
+        // are wider than the standard panel).
         let (bg_x, bg_w) = self.panel_span(px);
+        effect_list_ui(ui, &self.session.vitals.effects, bg_x, py);
         style::panel(ui, bg_x, py, bg_w, panel_h);
         if self.shows_search() {
             self.search_ui(ui);

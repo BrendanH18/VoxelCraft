@@ -1063,6 +1063,11 @@ impl Game {
                     agent.session.player.pos = at;
                     agent.session.player.yaw = yaw;
                     agent.previous_pos = at;
+                    // v1.0 R17c: the guest's Spectate World in Hardcore, as
+                    // the server does for `PERFORM_RESPAWN`.
+                    if self.hardcore {
+                        agent.set_mode(GameMode::Spectator);
+                    }
                     peer.body = Body::default();
                     peer.open = false;
                 }
@@ -1905,6 +1910,9 @@ impl Game {
             // v1.0 final F6: the raid bar this guest's player is on, as
             // `ServerBossEvent.addPlayer` shows it to each raid player.
             snapshot["raid_bar"] = raid_bar_json(self.mobs.entities.raids.bar_for(bot.agent.session.id));
+            // v1.0 R17c: a Hardcore world, for the guest's own Game Over
+            // screen and hearts (`LevelData.isHardcore`).
+            snapshot["hardcore"] = json!(self.hardcore);
             // v1.0 final Track F4: brushed finds rising out of their blocks.
             snapshot["emerging"] = json!(self.world.emerging_near(here, crate::render::signs::RANGE));
             // v1.0 final track F3: bells shaking after a ring.
@@ -2217,6 +2225,10 @@ impl Game {
         self.world.apply_shulker_lids(&snapshot["shulker_lids"]);
         self.world.apply_lids(&snapshot["lids"]);
         self.lan.raid_bar = raid_bar_from(&snapshot["raid_bar"]);
+        // v1.0 R17c: older hosts don't say; their guests keep Survival's.
+        if let Some(hardcore) = snapshot["hardcore"].as_bool() {
+            self.hardcore = hardcore;
+        }
         self.world.apply_emerging(&snapshot["emerging"]);
         self.world.apply_bells(&snapshot["bells"]);
         let edit = &snapshot["sign_edit"];
