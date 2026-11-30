@@ -378,3 +378,40 @@ fn a_hurt_silverfish_alerts_the_others() {
     assert_eq!(e.mobs[near].hostile_target(), Some(Foe::Player(PlayerId(1))));
     assert_eq!(e.mobs[far].hostile_target(), None);
 }
+
+#[test]
+fn zz_debug_skeleton() {
+    let world = Grid::flat(0);
+    let mut e = Entities::new(5);
+    let s = spawn(&mut e, MobKind::Skeleton, DVec3::new(0.5, 0.0, 0.5));
+    bow(&mut e, s);
+    let player = Target::new(PlayerId(1), DVec3::new(10.5, 0.0, 0.5), true);
+    let c = ctx(vec![player], 0.0);
+    for tick in 0..60 {
+        let events = e.update(0.05, &world, &c);
+        let m = &e.mobs[s];
+        let (slots, _) = table(m.kind).unwrap();
+        let running: Vec<G> = (0..slots.len()).filter(|&i| m.goals.sel.running(i)).map(|i| slots[i]).collect();
+        eprintln!(
+            "t{tick} pos {:.2?} ai {:?} target {:?} bow {:?} holds {} running {:?} jg {} ev {}",
+            m.pos,
+            m.ai,
+            m.hostile_target(),
+            m.hostile_goals().map(|h| h.bow),
+            m.holds_bow(),
+            running,
+            m.java_goals.is_some(),
+            events.len()
+        );
+    }
+    let mut e = Entities::new(9);
+    let s = spawn(&mut e, MobKind::Spider, DVec3::new(0.5, 0.0, 0.5));
+    let c = ctx(vec![Target::new(PlayerId(1), DVec3::new(6.5, 0.0, 0.5), true)], 0.0);
+    for tick in 0..80 {
+        e.update(0.05, &world, &c);
+        let m = &e.mobs[s];
+        let (slots, _) = table(m.kind).unwrap();
+        let running: Vec<G> = (0..slots.len()).filter(|&i| m.goals.sel.running(i)).map(|i| slots[i]).collect();
+        eprintln!("s{tick} pos {:.2?} ground {} target {:?} running {:?}", m.pos, m.on_ground, m.hostile_target(), running);
+    }
+}
