@@ -246,6 +246,8 @@ cues! {
     // The `CROP`, `HARD_CROP` and `NETHER_WART` sound types' place event
     // (outside `block.*`), played with the block's place volume and pitch.
     CropPlant => "item.crop.plant", 1.0, Fixed(0.8), Blocks;
+    // The cracked decorated pot's break (`SoundType.DECORATED_POT_CRACKED`).
+    DecoratedPotShatter => "block.decorated_pot.shatter", 1.0, Fixed(0.8), Blocks;
     // The player's own movement: `causeFallDamage`'s small fall (the big one
     // is the game's landing sound), `doWaterSplashEffect`'s fast splash and
     // the amethyst chime of `playAmethystStepSound` (rolled by the caller).

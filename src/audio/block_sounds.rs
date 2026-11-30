@@ -300,6 +300,13 @@ pub fn warm() {
 /// Java block's.
 pub fn sound_type(block: Block) -> Option<(&'static str, SoundType)> {
     let t = table();
+    // v1.0 second gap round R16: `DecoratedPotBlock.getSoundType`, the
+    // cracked pot's own type (it breaks with `decorated_pot.shatter`).
+    if crate::world::utilities::decorated_pot_of(block).is_some_and(|(_, cracked, _)| cracked)
+        && let Some(cracked) = t.types.iter().find(|(n, _)| n == "DECORATED_POT_CRACKED")
+    {
+        return Some((cracked.0.as_str(), cracked.1));
+    }
     let i = *t.by_state.get(block.0 as usize)?;
     t.types.get(i as usize).map(|(n, s)| (n.as_str(), *s))
 }
@@ -334,6 +341,7 @@ pub fn play(block: Block, cue: BlockCue) -> Option<(Sound, f32, f32)> {
     // longer their break family's); an `intentionally_empty` event (the
     // dried ghast's place, a cactus flower's steps) plays nothing.
     let plant = match (cue, name) {
+        (BlockCue::Break, "DECORATED_POT_CRACKED") => Some(voxelcraft::event_cues::Cue::DecoratedPotShatter),
         (BlockCue::Place, "CROP" | "HARD_CROP") => Some(voxelcraft::event_cues::Cue::CropPlant),
         (BlockCue::Place, "NETHER_WART") => Some(voxelcraft::event_cues::Cue::NetherWartPlant),
         _ => None,

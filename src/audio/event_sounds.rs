@@ -637,6 +637,14 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Vec<f32> {
             mix_into(&mut o, &s, 0.5, samples(0.02));
             (o, 0.55)
         }
+        DecoratedPotShatter => {
+            let mut o = knock(rng, 0.4, 260.0, 2600.0, 0.2);
+            for i in 0..6 {
+                let shard = knock(rng, 0.1, 900.0 + 300.0 * i as f32, 4000.0, 0.15);
+                mix_into(&mut o, &shard, 0.5, samples(0.02 + 0.04 * i as f32));
+            }
+            (o, 0.6)
+        }
         PlayerSmallFall => (knock(rng, 0.2, 140.0, 900.0, 0.3), 0.5),
         PlayerSplashHighSpeed => {
             let mut o = noise(rng, samples(0.8), |t| dsp::ad(t, 0.01, 0.25));
