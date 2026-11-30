@@ -41,6 +41,10 @@ pub struct Crystal {
     /// `setPermanentlyInvulnerable`: the respawn ritual's new pillar
     /// crystals until the dragon appears.
     pub invulnerable: bool,
+    /// v1.0 second gap round R8c: ticks until it can use a portal again
+    /// (`Entity.portalCooldown`; `EndCrystal.tick` calls `handlePortal`),
+    /// saved as a sixth field while it runs.
+    pub portal_cooldown: u16,
 }
 
 impl Crystal {
@@ -179,7 +183,7 @@ impl Crystals {
         // Java starts `time` at `random.nextInt(100000)`; only the spin
         // and bob read it.
         let age = (id.wrapping_mul(2_654_435_761) >> 8) % 100_000;
-        self.list.push(Crystal { id, pos, age, beam, show_bottom, invulnerable });
+        self.list.push(Crystal { id, pos, age, beam, show_bottom, invulnerable, portal_cooldown: 0 });
         id
     }
 
@@ -353,6 +357,11 @@ impl Crystals {
             let beam = c.beam.map_or("-".to_string(), |b| format!("{},{},{}", b.x, b.y, b.z));
             let flags = u8::from(c.show_bottom) | u8::from(c.invulnerable) << 1;
             out += &format!("{} {} {} {beam} {flags}", c.pos.x, c.pos.y, c.pos.z);
+            // R8c: `PortalCooldown`, only while it runs (older saves have
+            // five fields).
+            if c.portal_cooldown > 0 {
+                out += &format!(" {}", c.portal_cooldown);
+            }
         }
         out
     }
@@ -361,7 +370,10 @@ impl Crystals {
     pub fn load(&mut self, text: &str) {
         for entry in text.split(';').filter(|s| !s.is_empty()) {
             let f: Vec<&str> = entry.split(' ').collect();
-            let [x, y, z, beam, flags] = f[..] else { continue };
+            let (&[x, y, z, beam, flags], cooldown) = (f.get(..5).unwrap_or_default(), f.get(5)) else { continue };
+            if f.len() > 6 {
+                continue;
+            }
             let (Ok(x), Ok(y), Ok(z)) = (x.parse::<f64>(), y.parse::<f64>(), z.parse::<f64>()) else { continue };
             let pos = DVec3::new(x, y, z);
             if !pos.is_finite() {
@@ -375,7 +387,10 @@ impl Crystals {
                 }
             };
             let flags: u8 = flags.parse().unwrap_or(1);
-            self.spawn(pos, beam, flags & 1 != 0, flags & 2 != 0);
+            let id = self.spawn(pos, beam, flags & 1 != 0, flags & 2 != 0);
+            if let (Some(c), Some(cooldown)) = (self.get_mut(id), cooldown.and_then(|t| t.parse().ok())) {
+                c.portal_cooldown = cooldown;
+            }
         }
     }
 
@@ -427,6 +442,7 @@ impl Crystals {
                             beam,
                             show_bottom: c.get(5).and_then(|v| v.as_bool()).unwrap_or(true),
                             invulnerable: false,
+                            portal_cooldown: 0,
                         })
                     })
                     .collect()

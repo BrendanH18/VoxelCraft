@@ -254,6 +254,10 @@ pub struct DragonFireball {
     pub(super) vel: DVec3,
     dir: DVec3,
     age: u32,
+    /// v1.0 second gap round R8c: ticks until it can use a portal again
+    /// (`Entity.portalCooldown`; `AbstractHurtingProjectile.tick` calls
+    /// `handlePortal`).
+    pub portal_cooldown: u16,
 }
 
 /// A spreading cloud of dragon's breath (Java's `AreaEffectCloud` with
@@ -1272,6 +1276,7 @@ fn fireballs_from_replica(v: &serde_json::Value) -> Vec<DragonFireball> {
                         vel: DVec3::ZERO,
                         dir: replica_v3(&f[2]).unwrap_or(DVec3::X),
                         age: 0,
+                        portal_cooldown: 0,
                     })
                 })
                 .collect()
@@ -2673,8 +2678,46 @@ fn immune(b: Block) -> bool {
 }
 
 impl DragonFireball {
-    fn new(from: DVec3, dir: DVec3) -> Self {
-        Self { pos: from, previous_pos: from, vel: dir * 0.1, dir, age: 0 }
+    pub(in crate::entity) fn new(from: DVec3, dir: DVec3) -> Self {
+        Self { pos: from, previous_pos: from, vel: dir * 0.1, dir, age: 0, portal_cooldown: 0 }
+    }
+
+    /// v1.0 second gap round R8c: its motion in blocks a tick.
+    pub fn motion(&self) -> DVec3 {
+        self.vel
+    }
+
+    /// v1.0 second gap round R8c: moved to `pos` with motion `vel` (blocks
+    /// a tick), on `cooldown`, as it arrives through a portal; it keeps its
+    /// acceleration's heading turned as its motion is.
+    pub fn arrive(&mut self, pos: DVec3, vel: DVec3, cooldown: u16) {
+        let (a, b) = (self.vel.with_y(0.0), vel.with_y(0.0));
+        if a.length_squared() >= 1e-12 && b.length_squared() >= 1e-12 {
+            let (s, c) = (b.z.atan2(b.x) - a.z.atan2(a.x)).sin_cos();
+            let v = self.dir;
+            self.dir = DVec3::new(v.x * c - v.z * s, v.y, v.x * s + v.z * c);
+        }
+        (self.pos, self.previous_pos, self.vel, self.portal_cooldown) = (pos, pos, vel, cooldown);
+    }
+
+    /// v1.0 second gap round R8c: `[x, y, z, motion..., heading..., age,
+    /// portal cooldown]` (Java saves its `DragonFireball`s; VoxelCraft only
+    /// those no fight owns, `dragon_fireballs`, and a portal batch's).
+    pub fn save(&self) -> serde_json::Value {
+        let (p, v, d) = (self.pos, self.vel, self.dir);
+        serde_json::json!([p.x, p.y, p.z, v.x, v.y, v.z, d.x, d.y, d.z, self.age, self.portal_cooldown])
+    }
+
+    /// Reads [`DragonFireball::save`]; `None` for a malformed entry.
+    pub fn load(v: &serde_json::Value) -> Option<Self> {
+        let a = v.as_array()?;
+        let n = |i: usize| a.get(i).and_then(|v| v.as_f64()).filter(|v| v.is_finite());
+        let pos = DVec3::new(n(0)?, n(1)?, n(2)?);
+        let mut f = Self::new(pos, DVec3::new(n(6)?, n(7)?, n(8)?));
+        f.vel = DVec3::new(n(3)?, n(4)?, n(5)?);
+        f.age = n(9)?.clamp(0.0, 600.0) as u32;
+        f.portal_cooldown = n(10).unwrap_or(0.0).clamp(0.0, f64::from(u16::MAX)) as u16;
+        Some(f)
     }
 
     pub fn heading(&self) -> glam::Vec3 {

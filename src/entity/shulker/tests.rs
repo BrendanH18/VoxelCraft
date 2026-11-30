@@ -250,3 +250,31 @@ fn bullets_in_flight_save_and_fly_on_after_a_reload() {
     loaded.save_props(&mut again);
     assert!(!again.contains_key("shulker_bullets"));
 }
+
+/// v1.0 second gap round R8c: `ShulkerBullet.tick` moves, then calls
+/// `handlePortal` when it is inside a portal this tick, and only a bullet
+/// still alive hits (`hitTargetOrDeflectSelf`). One whose move ends in a
+/// Nether portal stays for its portal step without hitting the player
+/// standing there; without the portal it hits, and on its portal cooldown
+/// it hits too.
+#[test]
+fn a_bullet_whose_move_ends_in_a_portal_goes_before_its_hit() {
+    let fire = |portal: bool, cooldown: u16| {
+        let mut world = Grid::flat(10);
+        if portal {
+            world.set(IVec3::new(4, 11, 0), Block::NETHER_PORTAL);
+        }
+        let mut e = Entities::new(7);
+        let mut b = Bullet::replica(DVec3::new(3.95, 11.0, 0.5), DVec3::new(3.95, 11.0, 0.5));
+        b.vel = DVec3::new(0.3, 0.0, 0.0);
+        b.portal_cooldown = cooldown;
+        e.shulker_bullets.push(b);
+        let c = ctx(vec![Target::new(PlayerId::HOST, DVec3::new(4.5, 10.0, 0.5), true)]);
+        let events = run(&mut e, &world, &c, 1);
+        let hit = events.iter().any(|ev| matches!(ev, EntityEvent::PlayerHit { .. }));
+        (hit, e.shulker_bullets.first().map(|b| b.portal_bound))
+    };
+    assert_eq!(fire(true, 0), (false, Some(true)), "bound for the portal, no hit");
+    assert_eq!(fire(false, 0), (true, None), "without the portal it hits");
+    assert_eq!(fire(true, 300), (true, None), "on cooldown it can't use the portal");
+}

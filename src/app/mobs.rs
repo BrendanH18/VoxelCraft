@@ -667,6 +667,9 @@ impl Game {
                         // (`GUARDIAN_ELDER_EFFECT` to each player it fatigued).
                         if is_elder_curse(effect, amplifier, ticks) {
                             self.elder_curse = Some(0);
+                            // R8c: with its sound at the player.
+                            let at = self.session.player.pos;
+                            self.audio.play_event(voxelcraft::event_cues::Cue::ElderGuardianCurse, Some(at), None);
                         }
                     }
                 }
