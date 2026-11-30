@@ -881,7 +881,8 @@ impl Entities {
                 continue;
             }
             let pos = self.decor[i].pos;
-            self.pending_sounds.push(super::EntityEvent::Sound { sound: super::MobSound::DecorBroken(Kind::Stand), pos });
+            self.pending_sounds
+                .push(super::EntityEvent::Sound { sound: super::MobSound::DecorBroken(Kind::Stand), pos });
             self.post_decor_event(i, GameEvent::EntityDie, EventSource::NONE);
             let d = self.decor.swap_remove(i);
             let spot = (d.pos + DVec3::Y).floor() + DVec3::new(0.5, 0.5, 0.5);

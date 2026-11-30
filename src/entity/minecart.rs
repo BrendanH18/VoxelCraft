@@ -1635,8 +1635,7 @@ impl super::Entities {
                     let (pos, rider) = (cart.pos, cart.rider);
                     self.pending_sounds.push(super::EntityEvent::Sound { sound: super::MobSound::BoatSplash, pos });
                     // v1.0 R15b: with it, one `SPLASH` at (x + r, y + 0.7, z + r).
-                    let at = pos
-                        + DVec3::new(f64::from(self.rng.next_f32()), 0.7, f64::from(self.rng.next_f32()));
+                    let at = pos + DVec3::new(f64::from(self.rng.next_f32()), 0.7, f64::from(self.rng.next_f32()));
                     self.particles.push(crate::particles::Request::Burst(crate::particles::Burst::new(
                         crate::particles::Kind::Splash,
                         at,

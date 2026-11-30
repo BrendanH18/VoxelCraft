@@ -100,6 +100,8 @@ struct Globals {
     /// rgb: `visual/block_light_tint` (#FFD88C; no 26.3 dimension or biome
     /// sets another).
     block_tint: [f32; 4],
+    /// xyz: the way to the End's flash, w: its intensity (0 when none).
+    end_flash: [f32; 4],
 }
 
 struct ChunkMesh {
@@ -208,11 +210,14 @@ pub struct LightmapInputs {
     pub block_factor: f32,
     /// `GameRenderer.bossOverlayWorldDarkening(partial)`, 0..1.
     pub boss_darkening: f32,
+    /// The End's flash (`EndFlashState`): the way to its sprite and its
+    /// intensity, while one shows.
+    pub end_flash: Option<[f32; 4]>,
 }
 
 impl Default for LightmapInputs {
     fn default() -> Self {
-        Self { block_factor: BLOCK_FACTOR, boss_darkening: 0.0 }
+        Self { block_factor: BLOCK_FACTOR, boss_darkening: 0.0, end_flash: None }
     }
 }
 
@@ -1775,6 +1780,7 @@ impl Renderer {
             },
             lightmap: [p.lightmap.block_factor, p.lightmap.boss_darkening, 0.0, 0.0],
             block_tint: [BLOCK_LIGHT_TINT[0], BLOCK_LIGHT_TINT[1], BLOCK_LIGHT_TINT[2], 0.0],
+            end_flash: p.lightmap.end_flash.unwrap_or([0.0, 1.0, 0.0, 0.0]),
         };
         self.queue.write_buffer(&self.globals_buf, 0, bytemuck::bytes_of(&globals));
 

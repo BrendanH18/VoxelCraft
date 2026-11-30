@@ -546,3 +546,23 @@ fn armor_stands_burn_down_in_fire_and_save_their_burns() {
     e.tick_decor(&w);
     assert!(!e.decor[0].burning());
 }
+
+/// v1.0 R15b (AUT-04b): `LivingEntity.hurtServer` takes a quarter off a
+/// falling anvil's hit (`#damages_helmet`) on a mob with anything on its
+/// head; without a head item the whole hit lands.
+#[test]
+fn falling_anvils_lose_a_quarter_on_mob_heads() {
+    use crate::entity::equipment::Slot;
+    use crate::simulation::damage::Cause;
+    let mut e = Entities::new(5);
+    let (bare, capped) = (DVec3::new(2.5, 70.0, 2.5), DVec3::new(6.5, 70.0, 2.5));
+    e.spawn(crate::entity::MobKind::Skeleton, bare);
+    e.spawn(crate::entity::MobKind::Skeleton, capped);
+    let pumpkin = Stack::new(Item::from_block(crate::world::block::Block::CARVED_PUMPKIN), 1);
+    e.mobs[1].equipment.set(Slot::Head, Some(pumpkin));
+    let before = (e.mobs[0].health, e.mobs[1].health);
+    let hits = [(bare.floor().as_ivec3(), 8.0), (capped.floor().as_ivec3(), 8.0)];
+    e.falling_block_hits(&hits, Cause::FALLING_ANVIL);
+    assert!((before.0 - e.mobs[0].health - 8.0).abs() < 1e-4, "{}", e.mobs[0].health);
+    assert!((before.1 - e.mobs[1].health - 6.0).abs() < 1e-4, "{}", e.mobs[1].health);
+}

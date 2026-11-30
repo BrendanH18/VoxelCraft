@@ -835,6 +835,72 @@ impl LightmapClock {
     }
 }
 
+/// v1.0 R15b (ENV-05): Java 26.3's `EndFlashState`: every 600 ticks of the
+/// End's clock a flash, its offset (0 to 200 ticks into the interval),
+/// length (100 to 380, within the interval) and direction drawn from a
+/// random seeded by the interval's number; its intensity rises and falls
+/// as `sin` over the flash. It lights the End's sky (`SkyRenderer`) and
+/// adds to the lightmap's `SkyFactor` (`LightmapRenderStateExtractor`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct EndFlash {
+    seed: i64,
+    offset: i32,
+    duration: i32,
+    intensity: f32,
+    old: f32,
+    /// Degrees, as `xAngle` and `yAngle`.
+    x_angle: f32,
+    y_angle: f32,
+}
+
+impl EndFlash {
+    /// `EndFlashState.tick(clockTime)`.
+    pub fn tick(&mut self, clock: i64) {
+        let seed = clock / 600;
+        if seed != self.seed {
+            let mut r = crate::enchant::JavaRandom::new(seed);
+            r.next_float();
+            self.offset = r.next_bounded(201);
+            self.duration = r.next_bounded(380.min(600 - self.offset) - 100 + 1) + 100;
+            self.x_angle = r.next_float() * 70.0 - 60.0;
+            self.y_angle = r.next_float() * 360.0 - 180.0;
+            self.seed = seed;
+        }
+        self.old = self.intensity;
+        let t = clock % 600;
+        self.intensity = if t >= i64::from(self.offset) && t <= i64::from(self.offset + self.duration) {
+            // `Mth.sin` of a float angle (0 / 0 only before the first
+            // interval's draw, where the table's index is 0).
+            let angle = (t - i64::from(self.offset)) as f32 * std::f32::consts::PI / self.duration as f32;
+            let angle = if angle.is_nan() { 0.0 } else { angle };
+            crate::knockback::mth_sin(f64::from(angle))
+        } else {
+            0.0
+        };
+    }
+
+    /// `getIntensity(partialTicks)`.
+    pub fn intensity(&self, partial: f32) -> f32 {
+        lerp(partial, self.old, self.intensity)
+    }
+
+    /// `flashStartedThisTick`.
+    pub fn started(&self) -> bool {
+        self.intensity > 0.0 && self.old <= 0.0
+    }
+
+    /// The way to the flash's sprite: `SkyRenderer.renderEndFlash` turns
+    /// a quad 100 blocks up by `-90 - xAngle` about x, then
+    /// `180 - yAngle` about y.
+    pub fn direction(&self) -> [f32; 3] {
+        let a = (-90.0 - self.x_angle).to_radians();
+        let b = (180.0 - self.y_angle).to_radians();
+        // Up, about +x by `a`, then about +y by `b` (JOML's right-handed turns).
+        let (y, z) = (a.cos(), a.sin());
+        [z * b.sin(), y, z * b.cos()]
+    }
+}
+
 /// `LocalPlayer.getWaterVision` from the ticks spent under water.
 pub fn water_vision(ticks: u32) -> f32 {
     if ticks >= 600 {
@@ -962,6 +1028,41 @@ mod tests {
         let dark = fog(&Eye { boss_darkening: 1.0, ..eye() }, RainFog(0.0)).color;
         let want = [clear[0] * 0.7, clear[1] * 0.6, clear[2] * 0.6];
         assert!((0..3).all(|i| (dark[i] - want[i]).abs() < 1e-6), "{dark:?} {clear:?}");
+    }
+
+    /// v1.0 R15b (ENV-05): `EndFlashState`: nothing in the first interval
+    /// (its seed 0 never draws), then one flash in every 600 ticks, starting
+    /// 0 to 200 ticks in and lasting 100 to 380, rising and falling as
+    /// `sin`; its direction is a unit vector above the horizon's -60 degrees.
+    #[test]
+    fn end_flashes_come_once_every_600_ticks() {
+        let mut f = EndFlash::default();
+        for t in 0..600 {
+            f.tick(t);
+            assert_eq!(f.intensity(1.0), 0.0, "{t}");
+        }
+        for interval in 1..20i64 {
+            let (mut starts, mut lit, mut peak) = (0, 0, 0.0f32);
+            for t in interval * 600..(interval + 1) * 600 {
+                f.tick(t);
+                starts += i32::from(f.started());
+                let i = f.intensity(1.0);
+                assert!((-1.0e-6..=1.0).contains(&i), "{t}: {i}");
+                lit += i32::from(i > 1.0e-6);
+                peak = peak.max(i);
+            }
+            assert_eq!(starts, 1, "interval {interval}");
+            assert!((98..=380).contains(&lit), "interval {interval}: {lit}");
+            assert!(peak > 0.99, "{peak}");
+            let [x, y, z] = f.direction();
+            assert!(((x * x + y * y + z * z).sqrt() - 1.0).abs() < 1e-5);
+        }
+        // The draws depend on the clock alone.
+        let (mut a, mut b) = (EndFlash::default(), EndFlash::default());
+        a.tick(12_345);
+        b.tick(12_000);
+        b.tick(12_345);
+        assert_eq!(a.direction(), b.direction());
     }
 
     #[test]

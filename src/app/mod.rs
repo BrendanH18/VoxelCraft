@@ -204,6 +204,8 @@ struct Game {
     /// v1.0 R15b: the lightmap's block-light flicker and a Wither boss
     /// bar's world darkening.
     lightmap_clock: voxelcraft::atmosphere::LightmapClock,
+    /// v1.0 R15b: the End's flashes (`EndFlashState`).
+    end_flash: voxelcraft::atmosphere::EndFlash,
     /// Shift / Ctrl state (shift-click, Ctrl+Q, sneak-placing).
     modifiers: winit::keyboard::ModifiersState,
     mouse_grabbed: bool,
@@ -2801,7 +2803,11 @@ impl Game {
             sky_light_color: [1.0; 3],
             clouds: self.cloud_params(&scene, atmosphere.cloud_color),
             cloud_color: [0.0; 4],
-            daylight: if self.dimension.has_sky() { atmosphere.sky_light.0 } else { scene.sky.daylight },
+            daylight: if self.dimension.has_sky() {
+                atmosphere.sky_light.0
+            } else {
+                scene.sky.daylight + self.end_flash_light(alpha as f32)
+            },
             zenith_color: [0.0; 3],
             sun_dir: scene.sky.sun_dir,
             dimension: self.dimension,

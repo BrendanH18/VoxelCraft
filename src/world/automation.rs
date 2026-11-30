@@ -1587,7 +1587,7 @@ mod tests {
         assert_eq!(w.chest(P).unwrap().slots[0], Some(Stack::new(Item::DIAMOND, 2)));
         assert!(e.items.is_empty());
         // Full: the dropper keeps its diamond.
-        e.cart_mut(id).unwrap().slots.fill(Some(Stack::new(Item::STONE, 64)));
+        e.cart_mut(id).unwrap().slots.fill(Some(Stack::new(Item::IRON_INGOT, 64)));
         put(&mut w, P - IVec3::X, Block::AIR);
         ticks(&mut w, 1);
         put(&mut w, P - IVec3::X, r::REDSTONE_BLOCK);
