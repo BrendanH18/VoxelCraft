@@ -13,6 +13,7 @@ pub mod arena;
 mod block_item_sprites;
 pub mod block_model;
 mod blur;
+pub mod book_art;
 pub mod brushable;
 pub mod clouds;
 pub mod entity;
@@ -810,6 +811,22 @@ impl Renderer {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
+        // v1.0 R17c: the painted book, drawn by the book screens.
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &ui_images,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x: book_art::BOOK_RECT.x, y: book_art::BOOK_RECT.y, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
+            &book_art::book(),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(book_art::BOOK_RECT.w * 4),
+                rows_per_image: Some(book_art::BOOK_RECT.h),
+            },
+            wgpu::Extent3d { width: book_art::BOOK_RECT.w, height: book_art::BOOK_RECT.h, depth_or_array_layers: 1 },
+        );
         let ui_images_view = ui_images.create_view(&Default::default());
         let plain_texture = |binding| wgpu::BindGroupLayoutEntry {
             binding,

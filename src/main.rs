@@ -78,6 +78,10 @@ pub struct Args {
     pub open_inventory: bool,
     /// Open the targeted villager after its first job claim (screenshots).
     pub open_trading: bool,
+    /// v1.0 R17c: open the held book once loaded (screenshots).
+    pub open_book: bool,
+    /// v1.0 R17c: `--main-hand left|right` for this session (captures).
+    pub left_handed: Option<bool>,
     /// Seat a virtual controller player with this screen open (screenshots).
     pub pad_player: Option<String>,
     pub inventory_search: Option<String>,
@@ -225,6 +229,9 @@ voxelcraft [options]
   --f3              start with the debug overlay open
   --inventory-search <text>  initial inventory search query
   --open-trading    open a targeted villager once it claims a job (screenshots)
+  --open-book       open the held book and quill or written book once loaded
+                    (screenshots)
+  --main-hand <h>   left or right: Main Hand for this session, never saved
   --open-inventory  start with the inventory screen open (screenshots)
   --open-recipe-book  start with the recipe book open, in the inventory or
                     beside --open-block's crafting table (screenshots)
@@ -248,7 +255,7 @@ voxelcraft [options]
                     the last played)
   --open-block x,y,z  open the crafting table, furnace, chest, brewing stand,
                     enchanting table, anvil, smithing table or another
-                    workstation once loaded (screenshots)
+                    workstation, or a sign's editor, once loaded (screenshots)
   --place x,y,z,b   set a block once loaded (repeatable; y may be ~ for the
                     terrain surface, e.g. 0,~,0,water; b may be a raw block id)
   --sign x,y,z,text write a sign's front text once placed, lines split by |
@@ -384,6 +391,8 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         mode: None,
         open_inventory: false,
         open_trading: false,
+        open_book: false,
+        left_handed: None,
         pad_player: None,
         inventory_search: None,
         open_menu: None,
@@ -536,6 +545,14 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             "--inventory-search" => args.inventory_search = Some(value("--inventory-search")?),
             "--open-inventory" => args.open_inventory = true,
             "--open-trading" => args.open_trading = true,
+            "--open-book" => args.open_book = true,
+            "--main-hand" => {
+                args.left_handed = Some(match value("--main-hand")?.as_str() {
+                    "left" => true,
+                    "right" => false,
+                    other => return Err(format!("--main-hand: expected left or right, got {other}")),
+                })
+            }
             "--pad-player" => {
                 let m = value("--pad-player")?;
                 if !matches!(m.as_str(), "play" | "pause" | "inventory" | "crafting" | "palette") {
@@ -945,6 +962,7 @@ impl Args {
         self.mode = None;
         self.open_inventory = false;
         self.open_trading = false;
+        self.open_book = false;
         self.pad_player = None;
         self.inventory_search = None;
         self.open_console = false;

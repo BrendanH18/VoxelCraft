@@ -231,8 +231,11 @@ struct Game {
     /// `saves/hotbars.txt`; `None` in scripted runs, which save nothing.
     hotbars_path: Option<std::path::PathBuf>,
     /// Rows scrolled in the stonecutter's recipe list or the loom's
-    /// pattern list (v0.15 Track B).
+    /// pattern list (v0.15 Track B), or the merchant's offers (`scrollOff`,
+    /// v1.0 R17c).
     work_scroll: usize,
+    /// v1.0 R17c: the merchant screen's scroller is held (`isDragging`).
+    trade_drag: bool,
     /// Mouse position in physical pixels (for the inventory screen).
     cursor_px: (f32, f32),
     /// The host player's hands and open screen.
@@ -300,6 +303,8 @@ struct Game {
     /// When `--screenshot` first found streaming settled (see [`SCREENSHOT_FLUID_WAIT`]).
     screenshot_settled: Option<Instant>,
     open_trading: bool,
+    /// v1.0 R17c: `--open-book`, done once the world is loaded.
+    open_book: bool,
     place: Vec<(glam::IVec3, Block)>,
     /// `--sign` front texts, written after `--place`.
     signs: Vec<(glam::IVec3, [String; 4])>,
@@ -564,6 +569,10 @@ fn apply_session_overrides(settings: &mut settings::Settings, args: &Args) {
     if let Some(rd) = args.render_distance {
         settings.render_distance = rd;
     }
+    // v1.0 R17c: `--main-hand`.
+    if let Some(left) = args.left_handed {
+        settings.left_handed = left;
+    }
     if let Some(v) = args.volume {
         settings.volume = v;
     }
@@ -758,6 +767,7 @@ impl ApplicationHandler for App {
                     game.death_cursor_moved();
                 }
                 game.creative_drag();
+                game.trade_dragged();
                 game.screen_drag_moved();
             }
             WindowEvent::Focused(true) => game.had_focus = true,
@@ -862,12 +872,16 @@ impl ApplicationHandler for App {
                     {
                         game.creative_clone();
                     } else if pressed {
+                        // v1.0 R17c: the merchant's scroll bar (Java takes
+                        // any button there).
+                        game.trade_press();
                         game.note_screen_click(button);
                         game.inventory_click(button == MouseButton::Right);
                     } else if button == MouseButton::Left && game.creative_release() {
                         game.creative.dragging = false;
                     } else {
                         game.screen_release(button);
+                        game.trade_drag = false;
                         if button == MouseButton::Left {
                             game.creative.dragging = false;
                         }
@@ -1264,6 +1278,9 @@ impl Game {
             // v0.18 Track 4: `CreativeModeInventoryScreen.mouseScrolled`
             // takes the scaled wheel as it comes.
             self.creative_wheel(lines);
+        } else if self.inventory_open && matches!(self.body.container, Container::Trading(_)) {
+            // v1.0 R17c: `MerchantScreen.mouseScrolled`.
+            self.trade_wheel(lines);
         } else if self.inventory_open {
             // Small steps add up, as on the hotbar, so low sensitivities still scroll.
             if self.scroll != 0.0 && lines.signum() != self.scroll.signum() {
@@ -1806,7 +1823,6 @@ impl Game {
         let mut close = false;
         for request in std::mem::take(&mut s.requests) {
             match request {
-                screen::Request::Popup(text) => self.show_popup(&text),
                 screen::Request::Close => close = true,
             }
         }
@@ -2199,8 +2215,15 @@ impl Game {
                 Some(b) if voxelcraft::world::workstations::lectern(b.0).is_some_and(|(_, book, _)| book) => {
                     self.open_lectern(p);
                 }
+                // v1.0 R17c: a sign opens its front's editor.
+                Some(_) if self.world.sign_at(p).is_some() => {
+                    self.open_sign_editor(p, true);
+                }
                 _ => log::warn!("--open-block {p}: no container there"),
             }
+        }
+        if std::mem::take(&mut self.open_book) && !self.open_held_book(self.body.actions.selected) {
+            log::warn!("--open-book: no book in hand");
         }
         self.spawn_pending_mobs();
         if let Some(name) = self.scripted_ride.take() {
@@ -2719,7 +2742,7 @@ impl Game {
                 (
                     &b.agent.session.player,
                     b.agent.previous_pos.lerp(b.agent.session.player.pos, alpha),
-                    Self::stamp_look(
+                    b.dress(Self::stamp_look(
                         pose,
                         b.hand.appearance(
                             &b.agent.session.vitals,
@@ -2729,7 +2752,7 @@ impl Game {
                             b.agent.session.inventory.get(b.agent.selected),
                             b.agent.session.inventory.offhand,
                         ),
-                    ),
+                    )),
                     name.as_str(),
                 )
             })
@@ -2773,10 +2796,11 @@ impl Game {
                     self.session.inventory.offhand,
                 ),
             );
-            // v1.0 R17b: Skin Customization's outer layers.
+            // v1.0 R17b: Skin Customization's outer layers; R17c: Main Hand.
             let look = crate::entity::model::PlayerAppearance {
                 view: forward,
                 model_parts: self.settings.model_parts,
+                left_handed: self.settings.left_handed,
                 ..look
             };
             crate::entity::model::build_player(
@@ -2878,14 +2902,16 @@ impl Game {
                 let eye = self.session.player.eye();
                 let eating = (self.body.actions.eat_timer / EAT_TIME) as f32;
                 let held = self.session.inventory.get(self.body.actions.selected);
-                self.map_hand(
+                let hand = self.map_hand(
                     &self.session,
                     self.body.actions.selected,
                     Self::stamp_hand(
                         held.map_or(dial, |s| dial.for_stack(&s)),
                         self.hand.view(eating, crate::entity::sky_light(&self.world, eye), self.torch_light(eye)),
                     ),
-                )
+                );
+                // v1.0 R17c: Main Hand.
+                crate::render::hand::Hand { left_handed: self.settings.left_handed, ..hand }
             }),
             rain: scene.rain,
             night_vision: atmosphere.night_vision,
