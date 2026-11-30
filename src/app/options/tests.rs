@@ -376,6 +376,24 @@ fn skin_customization_toggles_each_outer_layer() {
     assert_eq!(label(&Options, &host, Id::Skin), "Skin Customization...");
 }
 
+/// v1.0 R17b: the sound Device cycles as Java's `CycleButton` over
+/// System Default and each device, and a device that's gone goes back to
+/// System Default.
+#[test]
+fn the_sound_device_cycles_through_the_devices() {
+    use sound::{device_label, next_device};
+    let devices = ["Speakers".to_string(), "Headphones".to_string()];
+    assert_eq!(next_device("", &devices), "Speakers");
+    assert_eq!(next_device("Speakers", &devices), "Headphones");
+    assert_eq!(next_device("Headphones", &devices), "");
+    assert_eq!(next_device("Unplugged", &devices), "");
+    assert_eq!(next_device("", &[]), "");
+    assert_eq!(device_label(""), "Device: System Default");
+    assert_eq!(device_label("Headphones"), "Device: Headphones");
+    let host = Host::default();
+    assert_eq!(label(&MusicAndSounds, &host, sound::Id::Device), "Device: System Default");
+}
+
 /// Every sound category has a slider, laid out as Java's Music & Sound Options.
 #[test]
 fn music_and_sounds_follows_javas_layout() {

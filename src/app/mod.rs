@@ -547,6 +547,8 @@ impl Shell {
         self.renderer.set_mipmap_levels(s.mipmap_levels);
         self.audio.set_volumes(|source| s.sound_volume(source));
         self.audio.set_subtitles(s.show_subtitles);
+        // v1.0 R17b: the sound Device option.
+        self.audio.set_device(s.sound_device.name());
     }
 }
 
@@ -643,7 +645,7 @@ impl ApplicationHandler for App {
         };
         let mut renderer = pollster::block_on(Renderer::new(window, settings.vsync, options));
         renderer.force_offscreen = self.args.benchmark_scene.is_some() && self.args.benchmark_offscreen;
-        let mut audio = crate::audio::Audio::new(self.args.mute, settings.volume);
+        let mut audio = crate::audio::Audio::new(self.args.mute, settings.volume, settings.sound_device.name());
         audio.set_volumes(|source| settings.sound_volume(source));
         audio.set_subtitles(settings.show_subtitles);
         let root = self.saves_dir.parent().unwrap_or(&self.saves_dir);

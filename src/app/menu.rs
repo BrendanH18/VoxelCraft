@@ -52,6 +52,10 @@ impl OptionsHost for Game {
         Some(self.renderer.size())
     }
 
+    fn sound_devices(&self) -> Vec<String> {
+        self.audio.devices()
+    }
+
     fn difficulty(&self) -> Option<options::WorldDifficulty> {
         // A LAN client's difficulty is the host's: nothing here would change it.
         if self.lan.client.is_some() {
@@ -348,6 +352,8 @@ impl Game {
         self.renderer.set_mipmap_levels(s.mipmap_levels);
         self.audio.set_volumes(|source| s.sound_volume(source));
         self.audio.set_subtitles(s.show_subtitles);
+        // v1.0 R17b: the sound Device option.
+        self.audio.set_device(s.sound_device.name());
     }
 
     /// v1.0 R17: writes `options.txt` outside the Options screens (F11,

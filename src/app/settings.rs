@@ -9,6 +9,46 @@ use crate::audio::SoundSource;
 pub const SPRINT_WINDOW_DEFAULT: u8 = 7;
 pub const SPRINT_WINDOW_MAX: u8 = 10;
 
+/// v1.0 R17b: Java's `soundDevice`: the output device's name, empty for
+/// the system default. Kept in a buffer of its own so `Settings` stays
+/// `Copy`; a longer name is cut at a character boundary (it then matches no
+/// device, so the system default plays, as for a device that's gone).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct SoundDevice {
+    len: u8,
+    bytes: [u8; SoundDevice::MAX],
+}
+
+impl SoundDevice {
+    pub const MAX: usize = 120;
+
+    pub fn new(name: &str) -> Self {
+        let mut end = name.len().min(Self::MAX);
+        while !name.is_char_boundary(end) {
+            end -= 1;
+        }
+        let mut bytes = [0; Self::MAX];
+        bytes[..end].copy_from_slice(&name.as_bytes()[..end]);
+        Self { len: end as u8, bytes }
+    }
+
+    pub fn name(&self) -> &str {
+        std::str::from_utf8(&self.bytes[..self.len as usize]).unwrap_or("")
+    }
+}
+
+impl Default for SoundDevice {
+    fn default() -> Self {
+        Self::new("")
+    }
+}
+
+impl std::fmt::Debug for SoundDevice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}", self.name())
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Settings {
     /// In 32-block chunks.
@@ -124,6 +164,8 @@ pub struct Settings {
     pub chat: ChatOptions,
     /// v1.0 R17b: Skin Customization's toggles (`modelPart_<part>`, all on).
     pub model_parts: voxelcraft::entity::player_model::ModelParts,
+    /// v1.0 R17b: the sound Device (`soundDevice`, the system default).
+    pub sound_device: SoundDevice,
     pub keys: super::keys::Bindings,
 }
 
@@ -354,6 +396,7 @@ impl Default for Settings {
             voice_volume: 1.0,
             chat: ChatOptions::default(),
             model_parts: Default::default(),
+            sound_device: SoundDevice::default(),
             keys: Default::default(),
         }
     }
@@ -538,6 +581,8 @@ impl Settings {
             "chatHeightUnfocused" => {
                 self.chat.height_unfocused = num().map_or(self.chat.height_unfocused, |v| v as f32)
             }
+            // v1.0 R17b: the device's name as it is (empty: the default).
+            "soundDevice" => self.sound_device = SoundDevice::new(value),
             // v1.0 R17b: Java's `modelPart_<id>` lines.
             key if let Some((bit, _, _)) = key.strip_prefix("modelPart_").and_then(|id| {
                 voxelcraft::entity::player_model::ModelParts::JAVA.into_iter().find(|(_, name, _)| *name == id)
@@ -607,6 +652,7 @@ impl Settings {
         for (bit, id, _) in voxelcraft::entity::player_model::ModelParts::JAVA {
             out.push_str(&format!("modelPart_{id}={}\n", self.model_parts.shows(bit)));
         }
+        out.push_str(&format!("soundDevice={}\n", self.sound_device.name()));
         self.keys.serialize(out);
     }
 
@@ -780,6 +826,21 @@ mod tests {
     /// v1.0 Track 9: Java 26.3's control options under its `options.txt`
     /// keys and defaults (Hold, Hold, Auto-Jump off, Crosshair), kept across a
     /// save; an attack indicator id out of range wraps like Java's codec.
+    /// v1.0 R17b: the sound Device under Java's `soundDevice`, empty for
+    /// the system default; a name with `=` in it reads back whole.
+    #[test]
+    fn the_sound_device_uses_javas_key() {
+        assert_eq!(Settings::default().sound_device.name(), "");
+        assert_eq!(Settings::parse("fov=70").sound_device.name(), "");
+        let s = Settings::parse("soundDevice=Speakers (Realtek(R) Audio)");
+        assert_eq!(s.sound_device.name(), "Speakers (Realtek(R) Audio)");
+        assert!(s.serialize().contains("soundDevice=Speakers (Realtek(R) Audio)\n"));
+        assert_eq!(Settings::parse("soundDevice=a=b").sound_device.name(), "a=b");
+        let long = "é".repeat(100);
+        let cut = SoundDevice::new(&long);
+        assert!(cut.name().len() <= SoundDevice::MAX && long.starts_with(cut.name()));
+    }
+
     /// v1.0 R17b: Skin Customization's parts under Java's `modelPart_<id>`
     /// keys, all shown by default and in older files without them.
     #[test]
@@ -1076,6 +1137,7 @@ mod tests {
                 height_unfocused: 0.75,
             },
             model_parts: voxelcraft::entity::player_model::ModelParts(0b010_1010),
+            sound_device: SoundDevice::new("USB Audio Device = Speakers"),
             keys,
         };
         let dir = std::env::temp_dir().join(format!("voxelcraft-options-reload-{}", std::process::id()));

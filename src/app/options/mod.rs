@@ -48,6 +48,10 @@ pub(super) trait OptionsHost: Host {
     fn window_size(&self) -> Option<(u32, u32)> {
         None
     }
+    /// v1.0 R17b: the output devices the sound Device option offers.
+    fn sound_devices(&self) -> Vec<String> {
+        Vec::new()
+    }
     /// The open world's difficulty; `None` on the title screen.
     fn difficulty(&self) -> Option<WorldDifficulty> {
         None

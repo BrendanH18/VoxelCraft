@@ -204,6 +204,12 @@ impl Mixer {
         }
     }
 
+    /// v1.0 R17b: the output's sample rate, when the sound Device changes.
+    /// Sounds already playing keep the step they started with.
+    pub fn set_out_rate(&mut self, out_rate: f32) {
+        self.out_rate = out_rate;
+    }
+
     pub fn with_music(mut self, music: voxelcraft::music::MusicReader) -> Self {
         self.music = Some(music);
         self

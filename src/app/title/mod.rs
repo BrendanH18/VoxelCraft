@@ -232,6 +232,10 @@ impl OptionsHost for Title {
     fn apply_fullscreen(&mut self) {
         self.shell.settings.fullscreen.apply(&self.shell.renderer.window);
     }
+
+    fn sound_devices(&self) -> Vec<String> {
+        self.shell.audio.devices()
+    }
 }
 
 impl TitleHost for Title {
