@@ -1028,9 +1028,11 @@ fn raid_witches_heal_raiders_they_can_see() {
     }
     let (_, potion) = thrown.expect("the witch threw a potion at the hurt vindicator");
     assert_eq!(potion, healing, "Healing at 4 health or less");
-    let r = &e.mobs[witch].illager.as_ref().unwrap().raider;
-    assert!(r.heal_target.is_none(), "it drops its target after the throw");
-    assert!(r.heal_cooldown > 0 && r.heal_cooldown <= WITCH_HEAL_COOLDOWN);
+    // R12e: the heal goal is the witch's own target goal now.
+    let h = e.mobs[witch].hostile_goals().expect("the witch's tables");
+    assert!(h.target.is_none(), "it drops its target after the throw");
+    // `reducedTickDelay(200)`, counted down a tick at a time.
+    assert!(h.witch.heal_cooldown > 0 && h.witch.heal_cooldown <= 100);
     assert!(e.mobs[loner].illager.is_none());
 }
 

@@ -328,7 +328,8 @@ impl Mob {
         let wanted = self.nav.tick(world, &caps, &mover);
         // `followThePath` sets the move control's wanted position; swimmers
         // steer by it in `swim`.
-        if self.kind.java_swimmer() {
+        // R12e: so does a drowned's (`DrownedMoveControl`, in water).
+        if self.kind.java_swimmer() || self.kind == MobKind::Drowned {
             self.set_wanted(wanted, speed);
         }
         let wanted = wanted?;

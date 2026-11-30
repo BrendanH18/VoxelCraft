@@ -297,8 +297,7 @@ impl Mob {
             }
             MobKind::Drowned => {
                 // `updateSwimAmount`: `Drowned.updateSwimming` swims (is
-                // visually swimming) under water while it wants to swim,
-                // here while it hunts in the water.
+                // visually swimming) under water while it wants to swim.
                 let swimming = alive && in_water && hunts;
                 (a.o_swim, a.swim) =
                     (a.swim, if swimming { (a.swim + 0.09).min(1.0) } else { (a.swim - 0.09).max(0.0) });
@@ -380,9 +379,11 @@ impl Mob {
         a.was_on_ground = on_ground;
     }
 
-    /// Whether a drowned swims (`Drowned.wantsToSwim`): it hunts.
+    /// Whether a drowned swims: R12e: `isSwimming`, which
+    /// `Drowned.updateSwimming` sets under water while it wants to swim
+    /// (`wantsToSwim`: a target in water, or looking for land).
     fn drowned_swims(&self) -> bool {
-        self.ai == super::mob::Ai::Chase || self.hunt.is_some()
+        self.drowned().swimming
     }
 
     /// v1.0 gap Track 7b: `KeyframeAnimation.apply`'s place in a looping

@@ -47,6 +47,11 @@ pub struct ThrownPotion {
     /// v1.0 final Track F2: ticks until it can use a portal again
     /// (`Entity.portalCooldown`; not saved).
     pub portal_cooldown: u16,
+    /// v1.0 second gap round R12e: `Projectile.leftOwner`: the potion has
+    /// left its thrower's box (grown by its motion and a block), and
+    /// `canHitEntity` lets it hit the thrower from then on. Saved as
+    /// `left_owner` (Java's `LeftOwner`), written only once set.
+    pub left_owner: bool,
 }
 
 /// Aims `dir` twenty degrees higher, Java's throw offset for potions.
@@ -78,6 +83,10 @@ impl ThrownPotion {
         if self.portal_cooldown > 0 {
             v["portal_cooldown"] = self.portal_cooldown.into();
         }
+        // R12e: Java's `LeftOwner`, written only once true.
+        if self.left_owner {
+            v["left_owner"] = true.into();
+        }
         v
     }
 
@@ -101,6 +110,7 @@ impl ThrownPotion {
             vel: s::read_v3(&v["motion"]).unwrap_or(DVec3::ZERO),
             age: s::read_f32(v, "age", 0.0).clamp(0.0, MAX_FLIGHT),
             fire: s::read_fire(v),
+            left_owner: v["left_owner"].as_bool().unwrap_or(false),
         })
     }
 
@@ -127,6 +137,7 @@ impl ThrownPotion {
             vel: DVec3::ZERO,
             age: 0.0,
             fire: 0,
+            left_owner: false,
         }
     }
 
@@ -142,6 +153,7 @@ impl ThrownPotion {
             vel,
             age: 0.0,
             fire: 0,
+            left_owner: false,
         }
     }
 
@@ -175,6 +187,10 @@ impl ThrownPotion {
         {
             self.vel.y = dy * 20.0;
         }
+        // R12e: `Projectile.tick`'s `checkLeftOwner` before the move.
+        if !self.left_owner {
+            self.left_owner = self.outside_owner(ctx, mobs);
+        }
         let steps = (delta.length() / STEP).ceil().max(1.0) as u32;
         for _ in 0..steps {
             let next = self.pos + delta / steps as f64;
@@ -204,20 +220,20 @@ impl ThrownPotion {
                 self.shatter(ctx, mobs, boss, rng, events);
                 return false;
             }
-            let hit_player = ctx.players.iter().any(|t| t.alive && t.contains(next) && self.owner != Some(t.id));
-            // R12d: never the witch that threw it (Java's `canHitEntity`
-            // skips the owner until the potion has left its box; a witch's
-            // potion starts inside it, at her eyes).
+            // R12e: `canHitEntity`: its thrower (player or witch) only once
+            // the potion has left the thrower's box (`leftOwner`).
+            let left = self.left_owner;
+            let hit_player = ctx.players.iter().any(|t| t.alive && t.contains(next) && (left || self.owner != Some(t.id)));
             let hit_mob = mobs.iter().position(|m| {
                 let (min, max) = m.aabb();
-                m.alive() && self.thrower != Some(m.uid) && next.cmpge(min).all() && next.cmple(max).all()
+                m.alive() && (left || self.thrower != Some(m.uid)) && next.cmpge(min).all() && next.cmple(max).all()
             });
             if hit_player || hit_mob.is_some() {
                 if self.lingering {
                     if let Some(i) = hit_mob {
                         self.pos = mobs[i].pos;
                     } else if let Some(t) =
-                        ctx.players.iter().find(|t| t.alive && t.contains(next) && self.owner != Some(t.id))
+                        ctx.players.iter().find(|t| t.alive && t.contains(next) && (left || self.owner != Some(t.id)))
                     {
                         self.pos = t.pos;
                     }
@@ -227,6 +243,33 @@ impl ThrownPotion {
             }
         }
         !(self.age >= MAX_FLIGHT || self.pos.y < -128.0)
+    }
+
+    /// R12e: `Projectile.isOutsideOwnerCollisionRange`: no box of its
+    /// thrower meets the potion's (0.25 wide) grown along its motion this
+    /// tick and by a block each way; a thrower gone from the world counts
+    /// as left (`getOwner()` is null).
+    fn outside_owner(&self, ctx: &Ctx, mobs: &[Mob]) -> bool {
+        let half = DVec3::new(0.125, 0.0, 0.125);
+        let (mut lo, mut hi) = (self.pos - half, self.pos + half + DVec3::Y * 0.25);
+        let motion = self.vel / crate::knockback::TICK_RATE;
+        lo += motion.min(DVec3::ZERO);
+        hi += motion.max(DVec3::ZERO);
+        let (lo, hi) = (lo - DVec3::ONE, hi + DVec3::ONE);
+        let meets = |a: DVec3, b: DVec3| a.cmplt(hi).all() && b.cmpgt(lo).all();
+        if let Some(id) = self.owner {
+            return ctx.players.iter().filter(|t| t.id == id && t.alive).all(|t| {
+                let h = DVec3::new(t.shape.half_width, 0.0, t.shape.half_width);
+                !meets(t.pos - h, t.pos + h + DVec3::Y * t.shape.height)
+            });
+        }
+        match self.thrower {
+            Some(uid) => mobs.iter().filter(|m| m.uid == uid && m.alive()).all(|m| {
+                let (a, b) = m.aabb();
+                !meets(a, b)
+            }),
+            None => true,
+        }
     }
 
     fn shatter(

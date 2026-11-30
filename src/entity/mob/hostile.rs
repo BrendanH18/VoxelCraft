@@ -63,10 +63,12 @@ use crate::physics::Shape;
 use crate::simulation::damage::Cause;
 
 mod cube;
+mod drowned;
 mod enderman;
 mod fiery;
 mod witch;
 pub(crate) use cube::CubeGoals;
+pub(crate) use drowned::DrownedGoals;
 pub(crate) use enderman::{EndermanGoals, holdable_blocks};
 pub(crate) use fiery::FieryGoals;
 pub(crate) use witch::WitchGoals;
@@ -128,6 +130,30 @@ pub(crate) enum G {
     GhastLook,
     /// R12d: `Ghast.GhastShootFireballGoal`.
     GhastShoot,
+    /// R12e: `Zombie.ZombieAttackTurtleEggGoal(1.0, 3)` (the drowned's).
+    Egg,
+    /// R12e: `Drowned.DrownedGoToWaterGoal(1.0)`.
+    GoToWater,
+    /// R12e: `Drowned.DrownedTridentAttackGoal(1.0, 40, 10)`.
+    Trident,
+    /// R12e: `Drowned.DrownedGoToBeachGoal(1.0)`.
+    GoToBeach,
+    /// R12e: `Drowned.DrownedSwimUpGoal(1.0, seaLevel)`.
+    SwimUp,
+    /// R12e: `RandomStrollGoal(1.0)` (not water-avoiding).
+    RandomStroll,
+    /// R12e: `PatrollingMonster.LongDistancePatrolGoal(0.7, 0.595)`.
+    Patrol,
+    /// R12e: `Raider.ObtainRaidLeaderBannerGoal`.
+    RaidBanner,
+    /// R12e: `PathfindToRaidGoal`.
+    RaidPathfind,
+    /// R12e: `Raider.RaiderMoveThroughVillageGoal(1.05, 1)`.
+    RaidVillage,
+    /// R12e: `Raider.RaiderCelebration`.
+    Celebrate,
+    /// R12e: the witch's `RangedAttackGoal(1.0, 60, 10)`.
+    WitchRanged,
 }
 
 /// The target goals these tables register.
@@ -150,6 +176,14 @@ pub(crate) enum T {
     Endermites,
     /// R12d: `ResetUniversalAngerTargetGoal(false)`.
     ResetAnger,
+    /// R12e: `NearestAttackableTargetGoal<AbstractVillager>(mustSee false)`.
+    Villagers,
+    /// R12e: `NearestAttackableTargetGoal<Axolotl>(mustSee)`.
+    Axolotls,
+    /// R12e: `NearestHealableRaiderTargetGoal<Raider>` (a witch's).
+    HealRaider,
+    /// R12e: `NearestAttackableWitchTargetGoal<Player>(10, mustSee)`.
+    WitchPlayers,
 }
 
 const SKELETON: [G; 8] =
@@ -239,6 +273,55 @@ const GHAST_SPECS: [Spec; 3] = [spec(5, MOVE), every_tick(7, LOOK), every_tick(7
 const GHAST_T: [T; 1] = [T::Players];
 const GHAST_T_SPECS: [Spec; 1] = [spec(1, TARGET)];
 
+// R12e: `Zombie.registerGoals`, then `Drowned.addBehaviourGoals`.
+const DROWNED: [G; 9] =
+    [G::Egg, G::Look, G::RandomLook, G::GoToWater, G::Trident, G::Melee, G::GoToBeach, G::SwimUp, G::RandomStroll];
+const DROWNED_SPECS: [Spec; 9] = [
+    every_tick(4, MOVE | JUMP),
+    spec(8, LOOK),
+    every_tick(8, MOVE | LOOK),
+    spec(1, MOVE),
+    every_tick(2, MOVE | LOOK),
+    every_tick(2, MOVE | LOOK),
+    every_tick(5, MOVE | JUMP),
+    spec(6, 0),
+    spec(7, MOVE),
+];
+const DROWNED_T: [T; 6] = [T::HurtBy, T::Players, T::Villagers, T::Golems, T::Axolotls, T::BabyTurtles];
+const DROWNED_T_SPECS: [Spec; 6] =
+    [spec(1, TARGET), spec(2, TARGET), spec(3, TARGET), spec(3, TARGET), spec(3, TARGET), spec(5, TARGET)];
+
+// R12e: `PatrollingMonster.registerGoals`, `Raider.registerGoals`, then
+// `Witch.registerGoals`. The raider goals call R13b's shared raider code
+// (`mob::raider`), which plans its walks on the selector's full updates
+// and steers every tick, so their slots tick every tick.
+const WITCH: [G; 10] = [
+    G::Patrol,
+    G::RaidBanner,
+    G::RaidPathfind,
+    G::RaidVillage,
+    G::Celebrate,
+    G::Float,
+    G::WitchRanged,
+    G::Stroll,
+    G::Look,
+    G::RandomLook,
+];
+const WITCH_SPECS: [Spec; 10] = [
+    every_tick(4, MOVE),
+    every_tick(1, MOVE),
+    every_tick(3, MOVE),
+    every_tick(4, MOVE),
+    spec(5, MOVE),
+    every_tick(1, JUMP),
+    every_tick(2, MOVE | LOOK),
+    spec(2, MOVE),
+    spec(3, LOOK),
+    every_tick(3, MOVE | LOOK),
+];
+const WITCH_T: [T; 3] = [T::HurtBy, T::HealRaider, T::WitchPlayers];
+const WITCH_T_SPECS: [Spec; 3] = [spec(1, TARGET), spec(2, TARGET), spec(3, TARGET)];
+
 const SKELETON_T: [T; 4] = [T::HurtBy, T::Players, T::Golems, T::BabyTurtles];
 const SKELETON_T_SPECS: [Spec; 4] = [spec(1, TARGET), spec(2, TARGET), spec(3, TARGET), spec(3, TARGET)];
 const WITHER_T: [T; 5] = [T::Piglins, T::HurtBy, T::Players, T::Golems, T::BabyTurtles];
@@ -268,6 +351,8 @@ fn table(kind: MobKind) -> Option<(&'static [G], &'static [Spec])> {
         K::Slime | K::MagmaCube => (&CUBE, &CUBE_SPECS),
         K::Blaze => (&BLAZE, &BLAZE_SPECS),
         K::Ghast => (&GHAST, &GHAST_SPECS),
+        K::Drowned => (&DROWNED, &DROWNED_SPECS),
+        K::Witch => (&WITCH, &WITCH_SPECS),
         _ => return None,
     })
 }
@@ -284,6 +369,8 @@ fn targets(kind: MobKind) -> (&'static [T], &'static [Spec]) {
         K::Slime | K::MagmaCube => (&CUBE_T, &CUBE_T_SPECS),
         K::Blaze => (&BLAZE_T, &BLAZE_T_SPECS),
         K::Ghast => (&GHAST_T, &GHAST_T_SPECS),
+        K::Drowned => (&DROWNED_T, &DROWNED_T_SPECS),
+        K::Witch => (&WITCH_T, &WITCH_T_SPECS),
         _ => (&SKELETON_T, &SKELETON_T_SPECS),
     }
 }
@@ -340,7 +427,17 @@ const BOW_RADIUS_SQR: f64 = 15.0 * 15.0;
 /// Kinds whose `HurtByTargetGoal` alerts the others of their kind
 /// (`setAlertOthers()`).
 fn alerts_others(kind: MobKind) -> bool {
-    matches!(kind, MobKind::Silverfish | MobKind::Endermite | MobKind::Blaze)
+    matches!(kind, MobKind::Silverfish | MobKind::Endermite | MobKind::Blaze | MobKind::Drowned)
+}
+
+/// R12e: `HurtByTargetGoal`'s `toIgnoreDamage`: the drowned's ignores
+/// other drowned, the witch's raiders.
+fn ignores_hurt_by(kind: MobKind, attacker: MobKind) -> bool {
+    match kind {
+        MobKind::Drowned => attacker == MobKind::Drowned,
+        MobKind::Witch => crate::entity::illager::is_raider(attacker),
+        _ => false,
+    }
 }
 
 /// `TargetGoal.unseenMemoryTicks`' default.
@@ -365,6 +462,21 @@ pub(crate) struct Cand {
     view: View,
     baby: bool,
     in_water: bool,
+}
+
+/// R12e: what the goals read of a mob target beyond its [`View`]: whether
+/// it is in water (the drowned's `okTarget` and `wantsToSwim`), and for
+/// the witch's throw its motion (blocks a tick), health, effects and
+/// whether it is a raider.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Extra {
+    pub in_water: bool,
+    pub vel: DVec3,
+    pub health: f32,
+    pub slowed: bool,
+    pub poisoned: bool,
+    pub weak: bool,
+    pub raider: bool,
 }
 
 /// `RangedBowAttackGoal`'s state.
@@ -420,6 +532,10 @@ pub(crate) struct HostileGoals {
     pub(crate) fiery: FieryGoals,
     /// R12d: a witch's `RangedAttackGoal` state.
     pub(crate) witch: WitchGoals,
+    /// R12e: the drowned's goal and move-control state.
+    pub(crate) drowned: DrownedGoals,
+    /// R12e: the mob target's extra state.
+    pub(crate) extra: Extra,
     /// R12d: the boxes of the entities near a block-carrying enderman,
     /// which `EndermanLeaveBlockGoal` won't place a block into.
     nearby_boxes: Vec<(DVec3, DVec3)>,
@@ -588,6 +704,16 @@ impl Mob {
         let full = selector::full_update(self.goals.ticks, self.uid);
         self.goals.ticks = self.goals.ticks.wrapping_add(1);
         self.hostile_control_flags();
+        // R12e: the drowned's `wantsToSwim` and `updateSwimming`; its
+        // `BreakDoorGoal` (1, no flags) beside the table, as a zombie's.
+        if self.kind == MobKind::Drowned {
+            self.drowned_pre_goals(world, ctx);
+            if self.has_door_goal() {
+                self.door_goal(world, full, rng, events);
+            } else {
+                self.door_break = None;
+            }
+        }
         let enderman = self.kind == MobKind::Enderman;
         if enderman {
             self.enderman_pre_goals(world, rng, events);
@@ -606,8 +732,7 @@ impl Mob {
             self.blaze_custom_ai(ctx, rng);
         }
         // R12d: a cube's contact damage (`playerTouch`, `push`); its move
-        // control moves it in `cube_tick`, or in a liquid the shared fluid
-        // motion carries it its way.
+        // control moves it in `cube_tick` (R12e: in liquids too).
         if self.kind.is_cube() {
             self.cube_contact(world, ctx, rng, events);
             return (Some(super::yaw_dir(self.yaw)), 0.0);
@@ -615,10 +740,19 @@ impl Mob {
         if super::climb_snow::climbs(self.kind) {
             self.was_in_powder_snow = self.in_powder_snow(world);
         }
+        // R12e: a drinking witch's speed is gone (`SPEED_MODIFIER_DRINKING`).
+        if self.kind == MobKind::Witch && self.drinking_potion() {
+            return (None, 0.0);
+        }
         if let Some(wish) = wish {
             return wish;
         }
         let running = |g: G| slots.iter().position(|&s| s == g).is_some_and(|i| sel.running(i));
+        // R12e: the drowned's walking goals between their full updates.
+        if running(G::GoToWater) || running(G::RandomStroll) || running(G::SwimUp) && !self.nav.is_done() {
+            let speed = self.zombie_goal_speed();
+            return (self.follow_path(world, speed, false), speed);
+        }
         // A running table goal (fleeing the sun, avoiding) walks its path.
         if let Some(t) = self.goals.running {
             let e = goals::table(self.kind)[t as usize];
@@ -1028,6 +1162,10 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
                 if skeleton(self.m.kind) && self.m.holds_bow() {
                     return false;
                 }
+                // R12e: `DrownedAttackGoal`: `okTarget` too.
+                if self.m.kind == MobKind::Drowned && !self.m.drowned_ok_target(ctx) {
+                    return false;
+                }
                 self.m.hostile_melee_can_use(world, ctx)
             }
             G::Stroll => self.m.hostile_stroll_can_use(world, ctx, self.rng),
@@ -1053,6 +1191,18 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             G::GhastLook => true,
             // `GhastShootFireballGoal.canUse`: a target.
             G::GhastShoot => self.m.hostile_target().is_some(),
+            G::Egg => self.m.egg_can_use(world, self.rng),
+            G::GoToWater => self.m.go_to_water_can_use(world, ctx, self.rng),
+            G::Trident => self.m.trident_can_use(ctx),
+            G::GoToBeach => self.m.beach_can_use(world, ctx, self.rng),
+            G::SwimUp => self.m.swim_up_can_use(world, ctx),
+            G::RandomStroll => self.m.drowned_stroll_can_use(world, ctx, self.rng),
+            G::Patrol => self.m.patrol_can_use(),
+            G::RaidBanner => self.m.raid_banner_can_use(),
+            G::RaidPathfind => self.m.raid_pathfind_can_use(),
+            G::RaidVillage => self.m.raid_village_can_use(),
+            G::Celebrate => self.m.celebrate_can_use(),
+            G::WitchRanged => self.m.witch_ranged_can_use(ctx),
         }
     }
 
@@ -1070,6 +1220,9 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             G::Leap => !self.m.on_ground,
             G::Melee => {
                 if skeleton(self.m.kind) && self.m.holds_bow() {
+                    return false;
+                }
+                if self.m.kind == MobKind::Drowned && !self.m.drowned_ok_target(ctx) {
                     return false;
                 }
                 self.m.hostile_melee_can_continue(world, ctx, self.rng)
@@ -1094,6 +1247,16 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             G::TowardsHome => !self.m.nav.is_done(),
             // `RandomFloatAroundGoal.canContinueToUse`: false.
             G::GhastFloat => false,
+            G::Egg => self.m.egg_can_continue(world),
+            // `DrownedGoToWaterGoal.canContinueToUse`: the path runs.
+            G::GoToWater => !self.m.nav.is_done(),
+            G::Trident => self.m.trident_can_continue(ctx),
+            G::GoToBeach => self.m.beach_can_continue(world),
+            G::SwimUp => self.m.swim_up_can_continue(world, ctx),
+            G::RandomStroll => self.m.ai == Ai::Wander && self.m.path_move,
+            G::Patrol | G::RaidBanner | G::RaidPathfind | G::RaidVillage | G::Celebrate => self.can_use(goal),
+            // `canUse() || target.isAlive() && !navigation.isDone()`.
+            G::WitchRanged => self.m.witch_ranged_can_use(ctx) || !self.m.nav.is_done(),
         }
     }
 
@@ -1125,6 +1288,13 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             G::GhastFloat => self.m.ghast_float(self.rng),
             G::GhastLook => {}
             G::GhastShoot => self.m.ghast_shoot_start(),
+            G::Egg => self.m.egg_start(self.world, self.rng),
+            G::GoToWater => self.m.go_to_water_start(self.world),
+            G::Trident => self.m.trident_start(),
+            G::GoToBeach => self.m.beach_start(self.world, self.rng),
+            G::SwimUp => self.m.swim_up_start(),
+            G::RandomStroll => self.m.path_move = true,
+            G::Patrol | G::RaidBanner | G::RaidPathfind | G::RaidVillage | G::Celebrate | G::WitchRanged => {}
         }
     }
 
@@ -1133,6 +1303,23 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             G::Float | G::Leap | G::Climb | G::Wake | G::Freeze | G::LeaveBlock | G::TakeBlock => {}
             G::CubeFloat | G::CubeDirection | G::CubeJumping | G::CubeAttack => {}
             G::GhastFloat | G::GhastLook => {}
+            G::GoToWater | G::GoToBeach | G::Patrol | G::RaidBanner | G::RaidPathfind | G::Celebrate => {}
+            G::Egg => {
+                self.m.egg_stop();
+                self.m.stop_navigation();
+            }
+            G::Trident => self.m.trident_stop(),
+            G::SwimUp => self.m.swim_up_stop(),
+            G::RaidVillage => self.m.stop_village_walk(),
+            G::WitchRanged => self.m.witch_ranged_stop(),
+            G::RandomStroll => {
+                self.m.path_move = false;
+                if self.m.ai == Ai::Wander {
+                    self.m.ai = Ai::Idle;
+                    self.m.ai_timer = 0.0;
+                }
+                self.m.nav.stop();
+            }
             G::BlazeAttack => self.m.blaze_attack_stop(),
             G::GhastShoot => self.m.ghast_shoot_stop(),
             G::TowardsHome => {
@@ -1209,6 +1396,17 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             G::TowardsHome | G::GhastFloat => {}
             G::GhastLook => self.m.ghast_look_tick(ctx),
             G::GhastShoot => self.m.ghast_shoot_tick(world, ctx, self.events),
+            G::Egg => self.wish = Some(self.m.egg_tick(world, self.rng, self.events)),
+            G::Trident => self.wish = Some(self.m.trident_tick(world, ctx, self.rng, self.events)),
+            G::GoToBeach => self.wish = Some(self.m.beach_tick(world)),
+            G::SwimUp => self.m.swim_up_tick(world, ctx, self.rng),
+            G::GoToWater | G::RandomStroll => {}
+            G::Patrol => self.wish = Some(self.m.patrol_tick(world, self.rng)),
+            G::RaidBanner => self.wish = Some(self.m.raid_banner_tick(world, self.rng)),
+            G::RaidPathfind => self.wish = Some(self.m.raid_pathfind_tick(world, ctx, self.rng)),
+            G::RaidVillage => self.wish = Some(self.m.raid_village_tick(world, ctx, self.rng)),
+            G::Celebrate => self.m.celebrate_tick(self.rng, self.events),
+            G::WitchRanged => self.wish = Some(self.m.witch_ranged_tick(world, ctx, self.rng, self.events)),
         }
     }
 }
@@ -1269,16 +1467,19 @@ impl<W: MobWorld + ?Sized> Targets<'_, W> {
     fn nearest(&self, slot: T) -> Option<Foe> {
         let eye = self.m.look_eye();
         let range = self.m.follow_range();
-        if slot == T::Players {
+        if matches!(slot, T::Players | T::WitchPlayers) {
             // R12d: the slimes', magma cubes' and ghasts' player predicate:
             // within 4 blocks up or down.
             let level = matches!(self.m.kind, MobKind::Slime | MobKind::MagmaCube | MobKind::Ghast);
+            // R12e: the drowned's `okTarget`: by day only a player in water.
+            let ok = |t: &Target| self.m.kind != MobKind::Drowned || !bright_outside(self.ctx) || t.in_water;
             let y = self.m.pos.y;
             return self
                 .ctx
                 .players
                 .iter()
                 .filter(|t| !level || (t.pos.y - y).abs() <= 4.0)
+                .filter(|t| ok(t))
                 .filter(|t| self.conditions(Foe::Player(t.id), Some(range), true))
                 .min_by(|a, b| a.pos.distance_squared(eye).total_cmp(&b.pos.distance_squared(eye)))
                 .map(|t| Foe::Player(t.id));
@@ -1291,12 +1492,17 @@ impl<W: MobWorld + ?Sized> Targets<'_, W> {
                 T::BabyTurtles => c.kind == MobKind::Turtle && c.baby && !c.in_water,
                 T::Piglins => matches!(c.kind, MobKind::Piglin | MobKind::PiglinBrute),
                 T::Endermites => c.kind == MobKind::Endermite,
+                T::Villagers => drowned::villager(c.kind),
+                T::Axolotls => c.kind == MobKind::Axolotl,
+                // `Raider`, with the witch's selector: in an active raid,
+                // not a witch.
+                T::HealRaider => crate::entity::illager::is_raider(c.kind) && c.kind != MobKind::Witch,
                 _ => false,
             })
             .filter(|c| {
                 // `getTargetSearchArea`: the box the follow range spans.
                 (c.view.pos - self.m.pos).abs().max_element() <= range
-                    && self.conditions(Foe::Mob(c.uid), Some(range), true)
+                    && self.conditions(Foe::Mob(c.uid), Some(range), must_see(slot))
             })
             .min_by(|a, b| a.view.pos.distance_squared(eye).total_cmp(&b.view.pos.distance_squared(eye)))
             .map(|c| Foe::Mob(c.uid))
@@ -1305,6 +1511,17 @@ impl<W: MobWorld + ?Sized> Targets<'_, W> {
     fn spider(&self) -> bool {
         matches!(self.m.kind, MobKind::Spider | MobKind::CaveSpider)
     }
+
+    /// R12e: `Raider.hasActiveRaid`.
+    fn active_raid(&self) -> bool {
+        self.m.illager.as_ref().is_some_and(|s| s.raider.raid_active)
+    }
+}
+
+/// `TargetGoal.mustSee`: every target goal here but the drowned's
+/// `<AbstractVillager>(false)`.
+fn must_see(slot: T) -> bool {
+    slot != T::Villagers
 }
 
 impl<W: MobWorld + ?Sized> Targets<'_, W> {
@@ -1322,15 +1539,17 @@ impl<W: MobWorld + ?Sized> Targets<'_, W> {
         if self.m.pos.distance_squared(v.pos) > range * range {
             return false;
         }
-        // Every goal here must see (`mustSee`).
-        let seen = self.m.sees_view(self.world, &v);
-        let h = self.m.hostile_goals_mut();
-        if seen {
-            h.unseen = 0;
-        } else {
-            h.unseen += 1;
-            if h.unseen > reduced(h.unseen_memory) {
-                return false;
+        // `mustSee` (R12e: all but the drowned's villager goal).
+        if must_see(self.slots[goal]) {
+            let seen = self.m.sees_view(self.world, &v);
+            let h = self.m.hostile_goals_mut();
+            if seen {
+                h.unseen = 0;
+            } else {
+                h.unseen += 1;
+                if h.unseen > reduced(h.unseen_memory) {
+                    return false;
+                }
             }
         }
         self.m.set_hostile_target(Some(target));
@@ -1362,12 +1581,34 @@ impl<W: MobWorld + ?Sized> Host for Targets<'_, W> {
                 if matches!(foe, Foe::Player(_)) && self.universal_anger {
                     return false;
                 }
+                // R12e: `toIgnoreDamage` (the drowned's other drowned, the
+                // witch's raiders).
+                if let Foe::Mob(uid) = foe
+                    && self.cands.iter().any(|c| c.uid == uid && ignores_hurt_by(self.m.kind, c.kind))
+                {
+                    return false;
+                }
                 // `HURT_BY_TARGETING` ignores sight and invisibility, no range.
                 self.conditions(foe, None, false)
+            }
+            // R12e: `NearestHealableRaiderTargetGoal.canUse`: the cooldown
+            // over, a coin flip, an active raid, then the nearest raider
+            // (not a witch) it sees.
+            T::HealRaider => {
+                if !self.m.witch_can_attack() || self.rng.next_int(2) != 0 || !self.active_raid() {
+                    return false;
+                }
+                let pick = self.nearest(slot);
+                self.m.hostile_goals_mut().found = pick;
+                pick.is_some()
             }
             _ => {
                 // `SpiderTargetGoal.canUse`: not in bright light.
                 if self.spider() && spider_bright(self.m, self.world, self.ctx) {
+                    return false;
+                }
+                // R12e: `NearestAttackableWitchTargetGoal.canAttack`.
+                if slot == T::WitchPlayers && !self.m.witch_can_attack() {
                     return false;
                 }
                 if self.rng.next_int(reduced(10) as u32) != 0 {
@@ -1403,6 +1644,10 @@ impl<W: MobWorld + ?Sized> Host for Targets<'_, W> {
         let hurt = self.m.last_hurt_by();
         let alerts = alerts_others(self.m.kind);
         let h = self.m.hostile_goals_mut();
+        // R12e: `NearestHealableRaiderTargetGoal.start`: the cooldown.
+        if self.slots[goal] == T::HealRaider {
+            h.witch.heal_cooldown = witch::HEAL_COOLDOWN;
+        }
         h.unseen = 0;
         h.unseen_memory = UNSEEN_MEMORY;
         let target = match self.slots[goal] {
@@ -1486,12 +1731,13 @@ impl Entities {
             if !registered(m.kind) || !m.alive() || !m.simulation_active || m.dying.is_some() {
                 continue;
             }
-            let (pos, uid, range) = (m.pos, m.uid, m.follow_range());
+            let (pos, uid, range, own) = (m.pos, m.uid, m.follow_range(), m.kind);
             let wanted = |k: MobKind| {
                 matches!(
                     k,
                     MobKind::IronGolem | MobKind::Turtle | MobKind::Piglin | MobKind::PiglinBrute | MobKind::Endermite
-                )
+                ) || own == MobKind::Drowned && (drowned::villager(k) || k == MobKind::Axolotl)
+                    || own == MobKind::Witch && crate::entity::illager::is_raider(k)
             };
             let target_uid = match m.hostile_target() {
                 Some(Foe::Mob(u)) => Some(u),
@@ -1523,6 +1769,15 @@ impl Entities {
             }
             let full = selector::full_update(self.mobs[i].goals.ticks, uid);
             let mut rng = own_rng(uid, self.mobs[i].goals.ticks);
+            // R12e: `Witch.aiStep` before its target selector: the heal
+            // goal's cooldown and the drinking.
+            if self.mobs[i].kind == MobKind::Witch {
+                self.mobs[i].witch_ai_step(world, ctx, &mut rng);
+            }
+            // R12e: a zombie reinforcement's `setTarget` (a drowned's).
+            if let Some(id) = self.mobs[i].reinforce_target.take() {
+                self.mobs[i].set_hostile_target(Some(Foe::Player(id)));
+            }
             // R12d: `Enderman.aiStep`'s `updatePersistentAnger` before its
             // target selector, and the boxes `EndermanLeaveBlockGoal` keeps
             // clear of.
@@ -1595,6 +1850,22 @@ impl Entities {
                 }),
                 _ => None,
             };
+            // R12e: what the drowned and the witch read of a mob target.
+            let extra = match self.mobs[i].hostile_target() {
+                Some(Foe::Mob(u)) => self.mobs.iter().find(|c| c.uid == u).map(|c| {
+                    use crate::simulation::effects::Effect;
+                    Extra {
+                        in_water: c.in_water,
+                        vel: c.vel / crate::knockback::TICK_RATE,
+                        health: c.health,
+                        slowed: c.effects.has(Effect::Slowness),
+                        poisoned: c.effects.has(Effect::Poison),
+                        weak: c.effects.has(Effect::Weakness),
+                        raider: crate::entity::illager::is_raider(c.kind),
+                    }
+                }),
+                _ => None,
+            };
             if let Some(Foe::Mob(_)) = self.mobs[i].hostile_target() {
                 match view {
                     Some(v) => self.mobs[i].hostile_goals_mut().view = Some(v),
@@ -1602,6 +1873,7 @@ impl Entities {
                     // update; nothing to aim at meanwhile.
                     None => self.mobs[i].hostile_goals_mut().view = None,
                 }
+                self.mobs[i].hostile_goals_mut().extra = extra.unwrap_or_default();
             }
         }
     }
