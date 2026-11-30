@@ -135,7 +135,7 @@ pub(crate) fn wrap_degrees(a: f32) -> f32 {
 }
 
 /// `MoveControl.rotlerp`: turn `a` toward `b` by at most `max` degrees.
-fn rotlerp(a: f32, b: f32, max: f32) -> f32 {
+pub(super) fn rotlerp(a: f32, b: f32, max: f32) -> f32 {
     let r = a + wrap_degrees(b - a).clamp(-max, max);
     if r < 0.0 {
         r + 360.0
@@ -157,7 +157,7 @@ fn yaw_to(d: DVec3) -> f32 {
 }
 
 /// `Block.getFriction` of what a mob stands on.
-fn friction(b: Option<Block>) -> f64 {
+pub(super) fn friction(b: Option<Block>) -> f64 {
     match b {
         Some(Block::ICE | crate::world::gadgets::PACKED_ICE) => 0.98,
         Some(b) if crate::world::frosted_ice::owns(b.0) => 0.98,
@@ -186,6 +186,10 @@ impl Mob {
             MobKind::Axolotl | MobKind::Turtle | MobKind::PolarBear => self.touching_water(world),
             MobKind::Panda | MobKind::Ocelot => !self.touching_water(world),
             MobKind::Ghast | MobKind::Bat | MobKind::Frog | MobKind::HappyGhast => true,
+            // R11f: `FlyingMoveControl` and `travel` (`mob::parrot`).
+            MobKind::Parrot => true,
+            // R11f: `RabbitMoveControl` and `travel` (`mob::rabbit`).
+            MobKind::Rabbit => true,
             k if super::super::nautilus::is_nautilus(k) => true,
             MobKind::Blaze => self.alive() && (!self.on_ground || self.lift),
             _ => false,
@@ -432,6 +436,8 @@ impl Mob {
             MobKind::HappyGhast => self.happy_ghast_tick(world, &mut dm, rng),
             k if super::super::nautilus::is_nautilus(k) => self.nautilus_tick(world, &mut dm, in_water, alive),
             MobKind::Blaze => self.blaze_tick(world, &mut dm, wish, speed),
+            MobKind::Parrot => self.parrot_fly_tick(world, &mut dm, in_water, alive),
+            MobKind::Rabbit => self.rabbit_hop_tick(world, &mut dm, in_water, alive),
             _ => {}
         }
         // `Dolphin.tick` flops after the entity tick, when dry.

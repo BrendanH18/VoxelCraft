@@ -448,6 +448,8 @@ pub(crate) struct Goals {
     /// R11c: `RaidGardenGoal` ([`super::rabbit`]) and the block changes its
     /// tick made, for the mob's tick to send.
     pub raid: super::rabbit::Raid,
+    /// R11f: the rabbit's move and jump controls.
+    pub hop: super::rabbit::Hop,
     pub raid_events: Vec<crate::entity::EntityEvent>,
     /// R11c: `ClimbOnTopOfPowderSnowGoal` jumped this tick.
     pub climb_snow: bool,
@@ -628,7 +630,6 @@ impl Mob {
         let speed = match entry.goal {
             // Turtles follow whichever goal last planned, flagless ones too.
             _ if self.kind == MobKind::Turtle && !self.nav.is_done() => self.nav.speed,
-            G::FollowOwner { .. } if self.kind == MobKind::Parrot => 2.5,
             G::Avoid(a) => {
                 self.goal_speed(if self.goals.avoiding.is_some_and(|(_, at)| at.distance_squared(self.pos) < 49.0) {
                     a.sprint
@@ -993,9 +994,10 @@ impl Mob {
                     if teleport {
                         self.teleport_to_owner(world, at, rng);
                     } else {
-                        let speed = if self.kind == MobKind::Parrot { 2.5 } else { speed };
-                        let goal = if self.kind == MobKind::Parrot { at + DVec3::Y * 1.5 } else { at };
-                        self.walk_to(world, goal.floor().as_ivec3(), 1, speed, false);
+                        // R11f: `navigation.moveTo(owner, speedModifier)`,
+                        // the parrot's flying navigation to the owner's
+                        // block like the others'.
+                        self.walk_to(world, at.floor().as_ivec3(), 1, speed, false);
                     }
                 }
             }

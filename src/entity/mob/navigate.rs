@@ -324,11 +324,15 @@ impl Mob {
         let wanted = self.nav.tick(world, &caps, &mover);
         // `followThePath` sets the move control's wanted position; swimmers
         // steer by it in `swim`.
-        if self.kind.java_swimmer() {
+        // R11f: so do the parrot's `FlyingMoveControl` and the rabbit's
+        // `RabbitMoveControl`.
+        if self.kind.java_swimmer() || matches!(self.kind, MobKind::Parrot | MobKind::Rabbit) {
             self.set_wanted(wanted, speed);
         }
         let wanted = wanted?;
+        // R11f: the rabbit's move control turns it (`mob::rabbit`).
         if caps.evaluator == Evaluator::Fly
+            || self.kind == MobKind::Rabbit
             || (matches!(caps.evaluator, Evaluator::Swim { .. }) || caps.evaluator.amphibious()) && self.in_water
         {
             self.pathing = true;

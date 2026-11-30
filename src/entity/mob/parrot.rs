@@ -68,11 +68,16 @@ pub(crate) struct Goals {
     /// R11e: ticks since it landed on the shoulder
     /// (`ServerPlayer.timeEntitySatOnShoulder`, not saved: `None`, long ago).
     pub(crate) sat_ticks: Option<u32>,
+    /// R11f: `Entity.isNoGravity`, which `FlyingMoveControl` sets while it
+    /// moves the parrot and clears when it waits (`hoversInPlace` false).
+    pub(crate) no_gravity: bool,
 }
 
-/// The flying speed (blocks a second) this game's parrot flight uses for a
-/// goal's speed modifier 1.0, as `FollowOwnerGoal` already does for parrots.
-const FLY_SPEED: f64 = 2.5;
+/// `Parrot.createAttributes`: `MOVEMENT_SPEED` 0.2 and `FLYING_SPEED` 0.4.
+const MOVEMENT_SPEED: f64 = 0.2;
+const FLYING_SPEED: f64 = 0.4;
+/// `Attributes.GRAVITY`.
+const GRAVITY: f64 = 0.08;
 
 /// `#minecraft:logs` or a `LeavesBlock` (`getTreePos`).
 fn tree_block(b: Block) -> bool {
@@ -285,7 +290,7 @@ impl Mob {
         match goal {
             WANDER => {
                 if let Some(at) = self.parrot().wanted {
-                    let speed = FLY_SPEED;
+                    let speed = self.goal_speed(1.0);
                     self.walk_to(w, at.floor().as_ivec3(), 1, speed, false);
                 }
             }
@@ -343,7 +348,7 @@ impl Mob {
         }
         self.goals.parrot.recalc = reduced(10);
         let d = self.pos.distance_squared(at);
-        let speed = FLY_SPEED;
+        let speed = self.goal_speed(1.0);
         if d > 9.0 {
             self.walk_to(w, at.floor().as_ivec3(), 1, speed, false);
         } else {
@@ -365,9 +370,128 @@ impl Mob {
         if !matches!(table[g].slot, S::Own(WANDER | FOLLOW_MOB)) {
             return None;
         }
-        let speed = FLY_SPEED;
+        let speed = self.goal_speed(1.0);
         Some((self.follow_path(w, speed, false), speed))
     }
+}
+
+impl Mob {
+    /// R11f: one Java tick of the parrot's movement: `FlyingMoveControl(10,
+    /// false)` toward the navigation's wanted position, `FloatGoal`'s
+    /// `jumpInLiquid`, `LivingEntity.travel` (`travelInAir`, its vertical
+    /// drag 0.91 as an `omnidirectionalAirMover`, or `travelInFluid`), then
+    /// `calculateFlapping`'s slowed fall. `dm` is the motion in blocks a
+    /// tick, after `aiStep` dropped tiny components.
+    pub(super) fn parrot_fly_tick<W: MobWorld + ?Sized>(&mut self, w: &W, dm: &mut DVec3, in_water: bool, alive: bool) {
+        use super::swim::{move_relative, rotlerp};
+        let mut input = DVec3::ZERO;
+        match self.move_ctl.wanted.filter(|_| alive && !self.nav.is_done()) {
+            // `operation == MOVE_TO`.
+            Some(wanted) => {
+                self.goals.parrot.no_gravity = true;
+                let d = wanted - self.pos;
+                if d.length_squared() >= f64::from(2.500_000_3e-7_f32) {
+                    let yaw = (d.z.atan2(d.x).to_degrees() as f32) - 90.0;
+                    let r = rotlerp(self.yrot(), yaw, 90.0);
+                    self.set_yrot(r);
+                    // `speedModifier`: the navigation's ground speed back
+                    // to Java's (`move_ctl.speed` is modifier × 0.2).
+                    let modifier = self.move_ctl.speed / MOVEMENT_SPEED;
+                    let speed = if self.on_ground {
+                        f64::from((modifier * MOVEMENT_SPEED * self.effects.speed_factor()) as f32)
+                    } else {
+                        f64::from((modifier * FLYING_SPEED) as f32)
+                    };
+                    self.move_ctl.cur = speed;
+                    let horizontal = d.x.hypot(d.z);
+                    let mut up = 0.0;
+                    if d.y.abs() > 1e-5 || horizontal > 1e-5 {
+                        let pitch = -(d.y.atan2(horizontal).to_degrees() as f32);
+                        self.move_ctl.pitch = rotlerp(self.move_ctl.pitch, pitch, 10.0);
+                        up = if d.y > 0.0 { speed } else { -speed };
+                    }
+                    input = DVec3::new(0.0, up, speed);
+                }
+            }
+            // `WAIT`: gravity back on, no input.
+            None => self.goals.parrot.no_gravity = false,
+        }
+        let lava = self.touching_lava(w);
+        // `FloatGoal` (every tick) jumps while deeper than the threshold or
+        // in lava; `jumpInLiquid` adds 0.04.
+        if alive && (in_water || lava) && self.float_can_use(w) {
+            dm.y += f64::from(0.04_f32);
+        }
+        // `getEffectiveGravity`: none under `NoGravity`; Slow Falling caps a
+        // fall's at 0.01.
+        let falling = dm.y <= 0.0;
+        let mut gravity = if self.goals.parrot.no_gravity { 0.0 } else { GRAVITY };
+        if falling && self.effects.has(crate::simulation::effects::Effect::SlowFalling) {
+            gravity = gravity.min(0.01);
+        }
+        if in_water || lava {
+            // `travelInFluid`: 0.02 a tick, water drag 0.8 (lava 0.5), the
+            // fluid-falling adjustment, and the hop out at a bank.
+            let from_y = self.pos.y;
+            move_relative(dm, f64::from(0.02_f32), input, self.yrot());
+            self.java_move(w, dm, self.step_height());
+            if in_water {
+                // `getWaterSlowDown` 0.8 and 0.8 up and down.
+                *dm *= f64::from(0.8_f32);
+                *dm = fluid_falling(gravity, falling, *dm);
+            } else {
+                *dm *= 0.5;
+                if gravity != 0.0 {
+                    dm.y -= gravity / 4.0;
+                }
+            }
+            let bank = DVec3::new(dm.x, dm.y + f64::from(0.6_f32) - self.pos.y + from_y, dm.z);
+            // `isFree`: no collision and no liquid there.
+            let to = self.pos + bank;
+            if self.blocked
+                && !crate::physics::overlaps_solid(w, to, self.shape())
+                && !crate::physics::touches_block(w, to, self.shape(), |b| b.holds_water() || b.is_lava())
+            {
+                dm.y = f64::from(0.3_f32);
+            }
+        } else {
+            // `travelInAir`.
+            let below = (self.pos - DVec3::Y * 0.5).floor().as_ivec3();
+            let f = if self.on_ground { super::swim::friction(w.block(below)) } else { 1.0 };
+            let speed = if !self.on_ground {
+                f64::from(0.02_f32)
+            } else if f > 0.6 {
+                self.move_ctl.cur * (0.216 / (f * f * f))
+            } else {
+                self.move_ctl.cur
+            };
+            move_relative(dm, speed, input, self.yrot());
+            self.java_move(w, dm, self.step_height());
+            let y = match self.effects.levitation() {
+                Some(a) => dm.y + (0.05 * (f64::from(a) + 1.0) - dm.y) * 0.2,
+                None => dm.y - gravity,
+            };
+            let drag = f * f64::from(0.91_f32);
+            *dm = DVec3::new(dm.x * drag, y * f64::from(0.91_f32), dm.z * drag);
+        }
+        // `Parrot.calculateFlapping`: a parrot off the ground falls at 0.6.
+        if !self.on_ground && dm.y < 0.0 {
+            dm.y *= 0.6;
+        }
+    }
+}
+
+/// `LivingEntity.getFluidFallingAdjustedMovement` (not sprinting).
+fn fluid_falling(gravity: f64, falling: bool, m: DVec3) -> DVec3 {
+    if gravity == 0.0 {
+        return m;
+    }
+    let y = if falling && (m.y - 0.005).abs() >= 0.003 && (m.y - gravity / 16.0).abs() < 0.003 {
+        -0.003
+    } else {
+        m.y - gravity / 16.0
+    };
+    m.with_y(y)
 }
 
 impl crate::entity::Entities {
