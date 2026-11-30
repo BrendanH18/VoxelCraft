@@ -59,7 +59,7 @@ impl World {
         };
         // `BlockEntity.setChanged` wakes comparators reading the pot.
         if added {
-            self.redstone_changed(p);
+            self.container_changed(p);
         }
         added
     }
@@ -123,7 +123,12 @@ impl World {
             .chain(self.utilities.viewers.keys().filter(|q| !old.contains_key(q)).copied())
             .collect();
         for q in changed {
-            self.redstone_changed(q);
+            // `TrappedChestBlockEntity.signalOpenCount`: a trapped chest's
+            // count updates its neighbours (and below, `COMPAT`'s strong
+            // side); a plain chest's tells nobody.
+            if self.get_block(q).and_then(super::trapped_chest_of).is_some() {
+                self.redstone_changed(q);
+            }
             // `ContainerOpenersCounter.decrementOpeners`: the last viewer left
             // (golems count too). Opening is posted by the player's use.
             if old.contains_key(&q)
@@ -155,7 +160,7 @@ impl World {
             if self.get_block(p).is_some_and(|b| crate::world::double_chest::state(b).is_some()) {
                 let (first, second) = self.chest_halves(p);
                 for q in std::iter::once(first).chain(second) {
-                    self.redstone_changed(q);
+                    self.container_changed(q);
                 }
             }
         }
@@ -183,7 +188,9 @@ impl World {
             let old = std::mem::replace(&mut self.utilities.golem_viewers, viewers);
             let changed: Vec<_> = old.keys().chain(self.utilities.golem_viewers.keys()).copied().collect();
             for p in changed {
-                self.redstone_changed(p);
+                if self.get_block(p).and_then(super::trapped_chest_of).is_some() {
+                    self.redstone_changed(p);
+                }
                 // A golem is a `ContainerUser`: the first opener posts
                 // `container_open`, the last to leave `container_close`.
                 let (was, now) = (old.contains_key(&p), self.utilities.golem_viewers.contains_key(&p));

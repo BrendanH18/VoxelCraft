@@ -2002,8 +2002,11 @@ impl Game {
             // R15c: level event 1502's five `SMOKE` at `pos + 0.2 + 0.6 *
             // nextDouble` on each axis.
             if cue == voxelcraft::env_cues::Cue::RedstoneTorchBurnout {
-                let mut burst =
-                    crate::particles::Burst::new(crate::particles::Kind::Smoke, pos.as_dvec3() + glam::DVec3::splat(0.5), 5);
+                let mut burst = crate::particles::Burst::new(
+                    crate::particles::Kind::Smoke,
+                    pos.as_dvec3() + glam::DVec3::splat(0.5),
+                    5,
+                );
                 burst.spread = glam::DVec3::splat(0.3);
                 self.mobs.entities.particles.push(crate::particles::Request::Burst(burst));
             }

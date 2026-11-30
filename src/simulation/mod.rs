@@ -132,25 +132,34 @@ pub fn tick_world_rules_marked(
     // `ServerLevel.tick`: scheduled block ticks, fluid ticks, then the
     // chunk tick (random ticks), then block events; entities and block
     // entities follow in the caller (docs/redstone.md "Tick phases").
+    // R15c: after each step, the container and signal changes it made
+    // reach comparators and neighbours inside this tick, as Java's
+    // `setChanged` and update calls do (`World::flush_redstone_changes`).
     world.tick_block_ticks();
     world.tick_sculk();
+    world.flush_redstone_changes();
     mark(0);
     world.tick_fluids(TICK_SECONDS);
     world.tick_falling(TICK_SECONDS);
+    world.flush_redstone_changes();
     mark(1);
     world.tick_furnaces(TICK_SECONDS);
+    world.flush_redstone_changes();
     world.tick_brewing(TICK_SECONDS);
+    world.flush_redstone_changes();
     world.tick_utilities();
     world.tick_jukeboxes();
     if fire_tick {
         world.tick_fire(TICK_SECONDS, player);
     }
+    world.flush_redstone_changes();
     mark(2);
     world.update_block_light_within(LIGHT_TICK_BUDGET);
     mark(3);
     world.tick_precipitation(random_tick_speed);
     world.tick_random_rules(TICK_SECONDS, player, random_tick_speed, fire_tick);
     world.tick_leaf_decay(TICK_SECONDS);
+    world.flush_redstone_changes();
     mark(4);
     world.run_block_events();
     mark(5);
@@ -189,17 +198,21 @@ pub fn tick_unattended_world_rules(world: &mut World, fire_tick: bool, random_ti
     if entities {
         world.tick_falling(TICK_SECONDS);
         world.tick_furnaces(TICK_SECONDS);
+        world.flush_redstone_changes();
         world.tick_brewing(TICK_SECONDS);
+        world.flush_redstone_changes();
         world.tick_utilities();
         world.tick_jukeboxes();
     }
     if fire_tick {
         world.tick_fire(TICK_SECONDS, nowhere);
     }
+    world.flush_redstone_changes();
     world.update_block_light_within(LIGHT_TICK_BUDGET);
     world.tick_precipitation(random_tick_speed);
     world.tick_random_rules(TICK_SECONDS, nowhere, random_tick_speed, fire_tick);
     world.tick_leaf_decay(TICK_SECONDS);
+    world.flush_redstone_changes();
     world.run_block_events();
     if entities {
         world.tick_moving_pistons();

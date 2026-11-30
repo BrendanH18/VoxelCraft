@@ -171,6 +171,7 @@ impl World {
                     self.landed_shape_updates(p, landed);
                     self.neighbor_changed_at(p);
                     self.settle(p);
+                    self.flush_redstone_changes();
                 }
             } else {
                 let m = *m;

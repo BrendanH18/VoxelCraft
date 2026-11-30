@@ -657,7 +657,7 @@ impl World {
     }
 
     pub fn furnace_mut(&mut self, p: IVec3) -> Option<&mut Furnace> {
-        self.redstone_changed(p);
+        self.container_changed(p);
         self.furnaces.get_mut(&p)
     }
 
@@ -706,7 +706,7 @@ impl World {
         for (p, lit, changed, dropped) in relight {
             self.drops.extend(dropped.into_iter().map(|s| (p, s)));
             if changed {
-                self.redstone_changed(p);
+                self.container_changed(p);
             }
             let Some((_, facing)) = self.get_block(p).filter(|&b| is_furnace(b)).and_then(Block::oriented) else {
                 continue;

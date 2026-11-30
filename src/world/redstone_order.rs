@@ -217,7 +217,9 @@ impl World {
             while let Some(top) = self.redstone.order.stack.last_mut() {
                 let (step, more) = match top {
                     Update::Neighbor { pos } => (Some((*pos, None)), false),
-                    Update::Shape { pos, toward, flags, limit } => (Some((*pos, Some((*toward, *flags, *limit)))), false),
+                    Update::Shape { pos, toward, flags, limit } => {
+                        (Some((*pos, Some((*toward, *flags, *limit)))), false)
+                    }
                     Update::Multi { source, skip, idx } => {
                         let d = UPDATE_ORDER[*idx as usize];
                         *idx += 1;
@@ -255,11 +257,10 @@ impl World {
         if !super::redstone::participates(b) {
             return;
         }
-        // Unloaded or non-ticking cells keep their update until they tick.
-        if !self.is_block_ticking(p) {
-            self.park_redstone_update(p);
-            return;
-        }
+        // `NeighborUpdater.executeUpdate` runs in any loaded chunk, ticking
+        // or not (R15c, difference 6); the ticks it schedules there wait in
+        // `LevelTicks` until the chunk ticks, and an unloaded cell has no
+        // block to update.
         self.redstone_update(p);
     }
 
@@ -278,6 +279,11 @@ impl World {
             self.redstone.order.next_limit = None;
         }
         changed
+    }
+
+    /// Whether a neighbour-update run is in progress (`addAndRun`'s count).
+    pub(super) fn redstone_updates_running(&self) -> bool {
+        self.redstone.order.count > 0
     }
 
     /// Run `f` as one batch: updates it causes wait until it returns, as if
@@ -474,6 +480,7 @@ impl World {
                 // Pistons are the only answer, and `world::piston` ports
                 // `triggerEvent` with Java's flags and updates: no batch.
                 self.trigger_block_event(event);
+                self.flush_redstone_changes();
             }
         }
         for event in waiting {
@@ -527,6 +534,8 @@ impl World {
             {
                 self.record(|_| Traced::Tick(p, b));
                 self.redstone_scheduled_tick(p);
+                // R15c: what the tick changed tells comparators now.
+                self.flush_redstone_changes();
             }
         }
         self.redstone.order.collected.clear();

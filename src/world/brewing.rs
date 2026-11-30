@@ -270,7 +270,7 @@ impl World {
     }
 
     pub fn brewing_stand_mut(&mut self, p: IVec3) -> Option<&mut BrewingStand> {
-        self.redstone_changed(p);
+        self.container_changed(p);
         self.brewing_stands.get_mut(&p)
     }
 
@@ -310,7 +310,7 @@ impl World {
             }
         }
         for p in changed {
-            self.redstone_changed(p);
+            self.container_changed(p);
         }
     }
 

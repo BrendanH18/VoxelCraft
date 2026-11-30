@@ -168,8 +168,9 @@ pub(super) struct RedstoneState {
     /// Due work in unloaded chunks. Woken only by a chunk load, never retried each tick.
     suspended: FxHashMap<IVec3, Vec<ScheduledTick>>,
     sleeping_updates: FxHashMap<IVec3, Vec<IVec3>>,
-    /// Saved `redstone_changed` notifications whose chunk hasn't loaded yet.
-    sleeping_changes: FxHashMap<IVec3, Vec<IVec3>>,
+    /// Saved notifications whose chunk hasn't loaded yet, with their kind
+    /// (`true` for [`World::redstone_changed`]'s).
+    sleeping_changes: FxHashMap<IVec3, Vec<(IVec3, bool)>>,
     /// Pack relative scheduled delays while a storage chunk is unloaded.
     unloaded_at: FxHashMap<IVec3, u64>,
     /// Detector-rail comparator output, filled by the minecart tick.
@@ -193,9 +194,11 @@ pub(super) struct RedstoneState {
     sun_angle: f32,
     /// Java's neighbour update stack, tick collection and block events.
     pub(super) order: order::UpdateOrder,
-    /// Deferred `redstone_changed` notifications, in arrival order.
+    /// Notifications waiting for their operation to return, in arrival
+    /// order, and their kind (`true`: a signal change, which also updates
+    /// neighbours; `false`: `setChanged`'s comparator update alone).
     changed: Vec<IVec3>,
-    changed_set: FxHashSet<IVec3>,
+    changed_set: FxHashMap<IVec3, bool>,
 }
 
 impl World {
@@ -210,41 +213,66 @@ impl World {
         self.redstone.sleeping_updates.entry(super::chunk::chunk_of(p)).or_default().push(p);
     }
 
-    /// Something at `p` changed its signal or analog output outside a ported
-    /// Java block behaviour (containers, sensors, finished piston moves): the
-    /// block re-evaluates itself, its neighbours hear `neighborChanged`, the
+    /// Something at `p` changed its signal outside a ported Java block
+    /// behaviour (sensors, lecterns, jukeboxes, tripwire hooks): the block
+    /// re-evaluates itself, its neighbours hear `neighborChanged`, the
     /// neighbours of the block it strongly powers too, and comparators read
-    /// its output (`updateNeighbourForOutputSignal`).
+    /// its output (`updateNeighbourForOutputSignal`). Runs when the change's
+    /// operation returns ([`World::flush_redstone_changes`]).
+    pub fn redstone_changed(&mut self, p: IVec3) {
+        self.queue_change(p, true);
+    }
+
+    /// `BlockEntity.setChanged`: a container's contents (or another
+    /// comparator reading) changed, so comparators beside it, or beyond one
+    /// conductor, check it (`Level.updateNeighbourForOutputSignal`), and
+    /// nothing else hears it.
     ///
     /// Callers notify before they finish mutating (`chest_mut` hands out the
-    /// contents after notifying), so the notification runs at the start of
-    /// the next tick, before the clock advances: comparators still schedule
-    /// their tick for the same game tick as a synchronous Java notification.
-    pub fn redstone_changed(&mut self, p: IVec3) {
-        if self.redstone.changed_set.insert(p) {
-            self.redstone.changed.push(p);
+    /// contents after notifying), so the notification runs when the
+    /// operation that made it returns, inside the same tick: after each
+    /// scheduled tick, block event, moving block, hopper, crafter, furnace
+    /// or brewing stand, and entity pass. Changes made between ticks (a
+    /// player's clicks, Java's packets) run at the start of the next tick,
+    /// before the clock advances, as Java handles packets before it.
+    pub fn container_changed(&mut self, p: IVec3) {
+        self.queue_change(p, false);
+    }
+
+    fn queue_change(&mut self, p: IVec3, signal: bool) {
+        match self.redstone.changed_set.entry(p) {
+            std::collections::hash_map::Entry::Occupied(mut e) => *e.get_mut() |= signal,
+            std::collections::hash_map::Entry::Vacant(e) => {
+                e.insert(signal);
+                self.redstone.changed.push(p);
+            }
         }
     }
 
-    /// Run the notifications `redstone_changed` deferred.
+    /// Run the waiting notifications now, unless an update run is in
+    /// progress (its own end runs them). For the end of each operation
+    /// that changes containers or signals inside a tick.
+    pub(crate) fn flush_redstone_changes(&mut self) {
+        if !self.redstone.changed.is_empty() && !self.redstone_updates_running() {
+            self.drain_redstone_changes();
+        }
+    }
+
+    /// Run the waiting notifications, in order.
     pub(super) fn drain_redstone_changes(&mut self) {
-        if self.redstone.changed.is_empty() {
-            return;
-        }
-        let changed = std::mem::take(&mut self.redstone.changed);
-        self.redstone.changed_set.clear();
-        for &p in &changed {
-            self.neighbor_changed_at(p);
-            self.update_neighbors_at(p);
-            if let Some(d) = self.get_block(p).and_then(compat_strong_side) {
-                self.update_neighbors_at(p + d);
+        while !self.redstone.changed.is_empty() {
+            let changed = std::mem::take(&mut self.redstone.changed);
+            let kinds = std::mem::take(&mut self.redstone.changed_set);
+            for &p in &changed {
+                if kinds.get(&p).copied().unwrap_or(true) {
+                    self.neighbor_changed_at(p);
+                    self.update_neighbors_at(p);
+                    if let Some(d) = self.get_block(p).and_then(compat_strong_side) {
+                        self.update_neighbors_at(p + d);
+                    }
+                }
+                self.update_neighbour_for_output_signal(p);
             }
-            self.update_neighbour_for_output_signal(p);
-        }
-        let mut changed = changed;
-        changed.clear();
-        if self.redstone.changed.is_empty() {
-            self.redstone.changed = changed;
         }
     }
 
@@ -286,8 +314,8 @@ impl World {
         if let Some(updates) = self.redstone.sleeping_updates.remove(&c) {
             self.redstone.updates.extend(updates);
         }
-        for p in self.redstone.sleeping_changes.remove(&c).unwrap_or_default() {
-            self.redstone_changed(p);
+        for (p, signal) in self.redstone.sleeping_changes.remove(&c).unwrap_or_default() {
+            self.queue_change(p, signal);
         }
         if let Some(ticks) = self.redstone.suspended.remove(&c) {
             self.redstone.scheduled.extend(ticks);
@@ -598,14 +626,15 @@ impl World {
         for (p, signal) in signals {
             next.entry(p).or_insert(signal);
         }
+        // `DetectorRailBlock.checkPressed`: `updateNeighbourForOutputSignal`.
         for (&p, &signal) in &next {
             if previous.get(&p) != Some(&signal) {
-                self.redstone_changed(p);
+                self.container_changed(p);
             }
         }
         for p in previous.keys() {
             if !next.contains_key(p) {
-                self.redstone_changed(*p);
+                self.container_changed(*p);
             }
         }
         self.redstone.cart_signal = next;
@@ -625,8 +654,9 @@ impl World {
             .chain(self.redstone.frame_signal.iter().filter(|&(k, v)| previous.get(k) != Some(v)))
             .map(|(&(cell, _), _)| cell)
             .collect();
+        // `ItemFrame`: `updateNeighbourForOutputSignal(pos)`.
         for cell in changed {
-            self.redstone_changed(cell);
+            self.container_changed(cell);
         }
     }
 
@@ -1504,10 +1534,12 @@ impl World {
         for (p, power) in &self.redstone.comparator {
             entries.push(format!("c,{},{},{},{}", p.x, p.y, p.z, power));
         }
-        // Deferred `redstone_changed` notifications (a container changed
-        // since the last tick), in order, so a save between ticks keeps them.
-        for p in self.redstone.changed.iter().chain(self.redstone.sleeping_changes.values().flatten()) {
-            entries.push(format!("n,{},{},{}", p.x, p.y, p.z));
+        // Waiting notifications (a container changed since the last tick),
+        // in order, so a save between ticks keeps them: `n` a signal
+        // change, `o` (R15c) `setChanged`'s comparator update alone.
+        let waiting = self.redstone.changed.iter().map(|p| (*p, self.redstone.changed_set.get(p).copied().unwrap_or(true)));
+        for (p, signal) in waiting.chain(self.redstone.sleeping_changes.values().flatten().copied()) {
+            entries.push(format!("{},{},{},{}", if signal { "n" } else { "o" }, p.x, p.y, p.z));
         }
         // `RedstoneTorchBlock.RECENT_TOGGLES` lives in memory only, as in
         // Java: a restart forgets it (older saves' `h` entries still load).
@@ -1586,12 +1618,12 @@ impl World {
                     self.redstone.comparator.insert(p, power as u8);
                 }
                 // A saved notification runs once its chunk is loaded.
-                ("n", []) => {
+                (kind @ ("n" | "o"), []) => {
                     let c = super::chunk::chunk_of(p);
                     if self.chunks.contains_key(&c) {
-                        self.redstone_changed(p);
+                        self.queue_change(p, kind == "n");
                     } else {
-                        self.redstone.sleeping_changes.entry(c).or_default().push(p);
+                        self.redstone.sleeping_changes.entry(c).or_default().push((p, kind == "n"));
                     }
                 }
                 ("e", values) => self.load_block_event(p, values),
@@ -1956,7 +1988,7 @@ impl RedstoneState {
             ("redstone.scheduled", self.scheduled.len()),
             ("redstone.suspended", self.suspended.values().map(Vec::len).sum()),
             ("redstone.sleeping_updates", sum(&self.sleeping_updates)),
-            ("redstone.sleeping_changes", sum(&self.sleeping_changes)),
+            ("redstone.sleeping_changes", self.sleeping_changes.values().map(Vec::len).sum()),
             ("redstone.unloaded_at", self.unloaded_at.len()),
             ("redstone.cart_signal", self.cart_signal.len()),
             ("redstone.frame_signal", self.frame_signal.len()),
@@ -2255,6 +2287,51 @@ mod tests {
         assert_eq!(w.comparator_target(AT, Facing::East, false), 1);
         w.chest_mut(AT - IVec3::X).unwrap().slots.fill(Some(Stack::new(Item::DIAMOND, 64)));
         assert_eq!(w.container_signal(AT - IVec3::X), Some(15));
+    }
+
+    /// R15c (difference 4 of the update-order record): a container's
+    /// change is `BlockEntity.setChanged`: comparators beside it hear it
+    /// when the operation returns, inside the tick, and its other
+    /// neighbours hear nothing (a piston beside a chest isn't a BUD for its
+    /// contents). The waiting kind survives a save.
+    #[test]
+    fn container_changes_reach_only_comparators_in_the_same_tick() {
+        let mut w = world();
+        let chest = AT - IVec3::X;
+        supported(&mut w, AT, r::comparator(Facing::East, false, false));
+        put(&mut w, chest, Block::CHEST);
+        supported(&mut w, chest + IVec3::Z, r::WIRE);
+        ticks(&mut w, 3);
+        w.trace_redstone(true);
+        w.chest_mut(chest).unwrap().slots[0] = Some(Stack::new(Item::DIAMOND, 64));
+        // A save between ticks keeps the waiting comparator update.
+        let save = w.redstone_to_string();
+        assert!(save.contains(&format!("|o,{},{},{}", chest.x, chest.y, chest.z)), "{save}");
+        w.flush_redstone_changes();
+        let neighbours: Vec<IVec3> = w
+            .take_redstone_trace()
+            .into_iter()
+            .filter_map(|t| match t {
+                order::Traced::Neighbor(q, _) => Some(q),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(neighbours, vec![AT], "only the comparator hears it");
+        let due = w.redstone.pending[&AT].0;
+        assert_eq!(due, w.redstone.tick + 2, "scheduled as Java's `scheduleTick(pos, 2)` at the change");
+        ticks(&mut w, 2);
+        assert_eq!(w.redstone_power(AT + IVec3::X), 1);
+        // A signal change (a sensor's) still updates every neighbour.
+        w.redstone_changed(chest);
+        w.flush_redstone_changes();
+        assert!(w.take_redstone_trace().iter().any(|t| matches!(t, order::Traced::Neighbor(q, _) if *q == chest + IVec3::Z)));
+        let mut restored = world();
+        for (pos, slot) in &w.chunks {
+            restored.insert_chunk(*pos, slot.data.clone(), true);
+        }
+        restored.load_redstone(&save);
+        assert_eq!(restored.redstone.changed, vec![chest]);
+        assert_eq!(restored.redstone.changed_set.get(&chest), Some(&false));
     }
 
     #[test]
