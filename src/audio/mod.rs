@@ -120,6 +120,9 @@ pub struct Audio {
     /// v0.18 Track 9: Closed Captions, and the captions while it is on.
     show_subtitles: bool,
     subtitles: subtitles::Subtitles,
+    /// v1.0 second gap round R16: Notification Time, the captions' display
+    /// time multiplier.
+    notification_time: f64,
     /// The listener's eye, where sounds with no position play.
     listener: DVec3,
     /// When this `Audio` started: captions time their sounds from it.
@@ -202,6 +205,7 @@ impl Audio {
             hit_timer: 0.0,
             show_subtitles: false,
             subtitles: Default::default(),
+            notification_time: 1.0,
             listener: DVec3::ZERO,
             clock: Instant::now(),
         }
@@ -368,6 +372,11 @@ impl Audio {
         self.show_subtitles = on;
     }
 
+    /// v1.0 second gap round R16: Notification Time (0.5 to 10).
+    pub fn set_notification_time(&mut self, multiplier: f64) {
+        self.notification_time = multiplier.clamp(0.5, 10.0);
+    }
+
     /// The captions to draw now for a listener at `ear` looking along
     /// `forward` (`right` to its right), oldest first.
     pub fn subtitles(&mut self, ear: DVec3, forward: DVec3, right: DVec3) -> Vec<subtitles::Shown> {
@@ -375,7 +384,7 @@ impl Audio {
             return Vec::new();
         }
         let time = self.clock.elapsed().as_secs_f64();
-        self.subtitles.shown(ear, forward, right, time)
+        self.subtitles.shown(ear, forward, right, time, self.notification_time)
     }
 
     /// Fades out the world's ambience and lifts underwater muffling (back

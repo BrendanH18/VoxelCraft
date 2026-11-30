@@ -334,6 +334,7 @@ impl Game {
         self.renderer.set_mipmap_levels(s.mipmap_levels);
         self.audio.set_volumes(|source| s.sound_volume(source));
         self.audio.set_subtitles(s.show_subtitles);
+        self.audio.set_notification_time(s.notification_time);
     }
 
     /// Writes `options.txt`, logging and returning what went wrong.

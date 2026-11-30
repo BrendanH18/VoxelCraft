@@ -543,6 +543,7 @@ impl Shell {
         self.renderer.set_mipmap_levels(s.mipmap_levels);
         self.audio.set_volumes(|source| s.sound_volume(source));
         self.audio.set_subtitles(s.show_subtitles);
+        self.audio.set_notification_time(s.notification_time);
     }
 }
 
@@ -618,6 +619,7 @@ impl ApplicationHandler for App {
         let mut audio = crate::audio::Audio::new(self.args.mute, settings.volume);
         audio.set_volumes(|source| settings.sound_volume(source));
         audio.set_subtitles(settings.show_subtitles);
+        audio.set_notification_time(settings.notification_time);
         let root = self.saves_dir.parent().unwrap_or(&self.saves_dir);
         let source = match &self.args.update_source {
             Some(dir) => crate::update::Source::Folder(dir.clone()),

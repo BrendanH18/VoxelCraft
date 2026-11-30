@@ -349,6 +349,15 @@ fn accessibility_sliders_use_javas_labels_and_curves() {
     assert_eq!(label(&screen, &host, accessibility::Id::PanoramaSpeed), "Panorama Scroll Speed: 0%");
     screen.slide(&mut host, accessibility::Id::PanoramaSpeed, 0.25);
     assert_eq!(host.settings.panorama_speed, 0.25);
+    // v1.0 second gap round R16: Notification Time, Java's "1.0x" in tenths.
+    assert_eq!(label(&screen, &host, accessibility::Id::NotificationTime), "Notification Time: 1.0x");
+    screen.slide(&mut host, accessibility::Id::NotificationTime, 1.0);
+    assert_eq!(host.settings.notification_time, 10.0);
+    assert_eq!(label(&screen, &host, accessibility::Id::NotificationTime), "Notification Time: 10.0x");
+    screen.slide(&mut host, accessibility::Id::NotificationTime, 0.0);
+    assert_eq!(label(&screen, &host, accessibility::Id::NotificationTime), "Notification Time: 0.5x");
+    screen.slide(&mut host, accessibility::Id::NotificationTime, 15.0 / 95.0);
+    assert_eq!(host.settings.notification_time, 2.0);
     screen.activate(&mut host, accessibility::Id::ViewBobbing);
     assert!(!host.settings.view_bobbing);
     assert_eq!(crate::app::fov_effects(1.2, 0.0), 1.0, "FOV Effects OFF keeps the FOV");
