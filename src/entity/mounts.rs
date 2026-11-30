@@ -1369,11 +1369,7 @@ impl Mob {
     /// `RangedAttackGoal.tick`'s movement: within 20 blocks the llama stops
     /// (it aims and spits in `tick_llamas`), farther it walks to the target
     /// at 1.25.
-    fn spit_move<W: super::MobWorld + ?Sized>(
-        &mut self,
-        world: &W,
-        rng: &mut Rng,
-    ) -> (Option<DVec3>, f64) {
+    fn spit_move<W: super::MobWorld + ?Sized>(&mut self, world: &W, rng: &mut Rng) -> (Option<DVec3>, f64) {
         let Some((at, eye)) = self.mount.as_ref().and_then(|s| s.spit_at) else { return (None, 0.0) };
         if at.distance_squared(self.pos) <= 400.0 {
             self.stop_navigation();
