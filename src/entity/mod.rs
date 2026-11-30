@@ -3797,7 +3797,15 @@ mod tests {
             let mut c = ctx(DVec3::new(100.0, 10.0, 0.5));
             c.daylight = 0.0;
             c.players.push(Target::new(PlayerId(2), DVec3::new(1.0, 10.0, 0.5), true));
-            let events = e.update_difficulty(0.05, &Grid::flat(10), &c, difficulty);
+            // R12c: the spider's target goal rolls one full update in five
+            // (`reducedTickDelay(10)`) before it bites, so give it a few.
+            let mut events = Vec::new();
+            for _ in 0..60 {
+                events = e.update_difficulty(0.05, &Grid::flat(10), &c, difficulty);
+                if events.iter().any(|e| matches!(e, EntityEvent::PlayerHit { .. })) {
+                    break;
+                }
+            }
             let poison = events.iter().find(|e| matches!(e, EntityEvent::PlayerEffect { .. }));
             assert_eq!(
                 poison.copied(),
@@ -5255,7 +5263,12 @@ mod tests {
         e.spawn(MobKind::Spider, DVec3::new(0.5, 10.0, 0.5));
         run(&mut e, &world, &day, 1.0);
         assert_ne!(e.mobs[0].ai, Ai::Chase, "calm in daylight");
+        // R12c: `HurtByTargetGoal` takes the hit's attacker
+        // (`getLastHurtByMob`): a hit with none provokes nothing.
         e.mobs[0].damage(1.0, None, &mut Rng::new(2));
+        run(&mut e, &world, &day, 0.2);
+        assert_ne!(e.mobs[0].ai, Ai::Chase, "no attacker, no target");
+        e.mobs[0].set_last_hurt_by(mob::goals::Foe::Player(PlayerId::HOST));
         run(&mut e, &world, &day, 0.2);
         assert_eq!(e.mobs[0].ai, Ai::Chase, "provoked");
         let mut e = Entities::new(6);

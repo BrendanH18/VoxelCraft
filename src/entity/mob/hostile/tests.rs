@@ -140,17 +140,18 @@ fn skeletons_draw_for_20_ticks_and_shoot_on_javas_interval() {
         let c = ctx(vec![player], 0.0);
         let interval = bow_interval(MobKind::Skeleton, difficulty == Difficulty::Hard);
         let mut shots = Vec::new();
-        let mut drew = false;
+        let (mut drew, mut flew) = (false, false);
         for tick in 0..400 {
             e.update(0.05, &world, &c);
             drew |= e.mobs[s].drawing_bow();
+            flew |= e.arrows.iter().any(|a| a.shooter == Some(uid));
             // The tick it looses the arrow: the draw ends and `attackTime`
             // is set to the interval.
             if shot(&e, s, interval) {
                 shots.push(tick);
             }
         }
-        assert!(e.arrows.iter().any(|a| a.shooter == Some(uid)), "its arrows fly");
+        assert!(flew, "its arrows fly");
         assert_eq!(e.mobs[s].hostile_target(), Some(Foe::Player(PlayerId(1))));
         assert!(drew && shots.len() >= 4, "{difficulty:?}: {shots:?}");
         for w in shots.windows(2) {
@@ -364,12 +365,13 @@ fn a_reloaded_skeleton_runs_its_tables_again() {
     assert_eq!(back.mobs[i].hostile_target(), None, "targets aren't saved");
     back.ensure_mob_ids();
     let uid = back.mobs[i].uid;
-    let mut fired = false;
+    let (mut fired, mut flew) = (false, false);
     for _ in 0..200 {
         back.update(0.05, &world, &c);
         fired |= shot(&back, i, bow_interval(MobKind::Skeleton, false));
+        flew |= back.arrows.iter().any(|a| a.shooter == Some(uid));
     }
-    assert!(fired && back.arrows.iter().any(|a| a.shooter == Some(uid)));
+    assert!(fired && flew);
 }
 
 /// `Silverfish`'s `HurtByTargetGoal(this).setAlertOthers()`: a hit
