@@ -1352,7 +1352,10 @@ impl Game {
                 T::Freeze => Some(C::PlayerHurtFreeze),
                 _ => None,
             };
+            // R16b: `LivingEntity.hurtServer`: a lethal hit plays no hurt
+            // cry; the death sound (or the totem) follows below.
             match own {
+                _ if self.session.vitals.is_dead() => {}
                 Some(cue) => self.audio.play_event(cue, None, None),
                 None => self.audio.play(crate::audio::sounds::Sound::Hurt, None, 0.9, (0.92, 1.05)),
             }
@@ -1369,6 +1372,8 @@ impl Game {
             return (wear, taken);
         }
         if taken > 0.0 && self.session.vitals.is_dead() {
+            // R16b: `makeSound(getDeathSound())`: `entity.player.death`.
+            self.audio.play_event(voxelcraft::event_cues::Cue::PlayerDeath, None, None);
             self.on_death();
         }
         (wear, taken)

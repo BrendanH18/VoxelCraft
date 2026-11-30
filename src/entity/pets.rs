@@ -78,6 +78,10 @@ impl Mob {
                     return None;
                 }
             }
+            // R16b: the state's own calls.
+            _ if let Some(cue) = self.state_ambient() => return Some(self.voice_cue(cue)),
+            // `Enderman.getAmbientSound`: screams while it is after a player.
+            MobKind::Enderman if self.angry_player.is_some() => return Some(MobSound::Event(Cue::EndermanScream)),
             // `Parrot.getAmbient`: off Peaceful, one call in 1000 imitates
             // any of the mobs it knows (at the call's volume, 1).
             MobKind::Parrot => {
@@ -100,6 +104,74 @@ impl Mob {
             _ => return None,
         };
         self.pet_cue(call).map(MobSound::Event)
+    }
+
+    /// R16b: `cue` at its volume and this mob's `getVoicePitch` (`1 ± 0.2`
+    /// triangular; a baby's 0.5 higher), from the mob's own sound stream.
+    pub(crate) fn voice_cue(&mut self, cue: Cue) -> MobSound {
+        let spread = self.sound_roll(1000) as i32 - self.sound_roll(1000) as i32;
+        let pitch = 1000 + spread / 5 + if self.is_baby() { 500 } else { 0 };
+        MobSound::EventWith(cue, (cue.volume() * 1000.0) as u16, pitch as u16)
+    }
+
+    /// R16b: the ambient call Java picks by this mob's state, where it
+    /// isn't the plain one: a dolphin or drowned in water, a guardian, an
+    /// axolotl or a nautilus out of it, a breeze in the air, a screaming
+    /// goat, an angry zoglin, zombified piglin, piglin brute, piglin or
+    /// hoglin, and a piglin or hoglin running away (or turning) and a
+    /// piglin admiring gold or celebrating.
+    fn state_ambient(&self) -> Option<Cue> {
+        use Cue as C;
+        let water = self.in_water;
+        let n = self.nether.as_deref();
+        let fighting = n.is_some_and(|n| n.foe.is_some());
+        let retreating = n.is_some_and(|n| n.flee_left > 0.0 || n.zombify > 0.0);
+        Some(match self.kind {
+            MobKind::Dolphin if water => C::DolphinAmbientWater,
+            MobKind::Drowned if water => C::DrownedAmbientWater,
+            MobKind::Guardian if !water => C::GuardianAmbientLand,
+            MobKind::ElderGuardian if !water => C::ElderGuardianAmbientLand,
+            MobKind::Axolotl if !water => C::AxolotlIdleAir,
+            MobKind::Breeze if !self.on_ground => C::BreezeIdleAir,
+            MobKind::Goat if self.animal.as_ref().is_some_and(|a| a.screaming) => C::GoatScreamingAmbient,
+            MobKind::Nautilus if !water && self.is_baby() => C::BabyNautilusAmbientLand,
+            MobKind::Nautilus if !water => C::NautilusAmbientLand,
+            MobKind::ZombieNautilus if !water => C::ZombieNautilusAmbientLand,
+            MobKind::Zoglin if fighting => C::ZoglinAngry,
+            MobKind::ZombifiedPiglin if self.angry_player.is_some() || self.provoked > 0.0 => C::ZombifiedPiglinAngry,
+            MobKind::PiglinBrute if fighting => C::PiglinBruteAngry,
+            MobKind::Piglin if fighting => C::PiglinAngry,
+            MobKind::Piglin if retreating => C::PiglinRetreat,
+            MobKind::Piglin if n.is_some_and(|n| n.is_admiring()) => C::PiglinAdmiringItem,
+            MobKind::Piglin if n.is_some_and(|n| n.dancing) => C::PiglinCelebrate,
+            MobKind::Hoglin if fighting => C::HoglinAngry,
+            MobKind::Hoglin if retreating => C::HoglinRetreat,
+            _ => return None,
+        })
+    }
+
+    /// R16b: a hurt or death cry Java picks by state: a screaming goat's,
+    /// and a nautilus's out of water.
+    pub(crate) fn state_cry(&mut self, sound: MobSound) -> MobSound {
+        use Cue as C;
+        let water = self.in_water;
+        let screaming = self.animal.as_ref().is_some_and(|a| a.screaming);
+        let cue = match sound {
+            MobSound::Hurt(MobKind::Goat) if screaming => C::GoatScreamingHurt,
+            // `Armadillo.getHurtSound` rolled up.
+            MobSound::Hurt(MobKind::Armadillo) if self.armadillo.as_deref().is_some_and(|s| s.scared()) => {
+                C::ArmadilloHurtReduced
+            }
+            MobSound::Death(MobKind::Goat) if screaming => C::GoatScreamingDeath,
+            MobSound::Hurt(MobKind::Nautilus) if !water && self.is_baby() => C::BabyNautilusHurtLand,
+            MobSound::Death(MobKind::Nautilus) if !water && self.is_baby() => C::BabyNautilusDeathLand,
+            MobSound::Hurt(MobKind::Nautilus) if !water => C::NautilusHurtLand,
+            MobSound::Death(MobKind::Nautilus) if !water => C::NautilusDeathLand,
+            MobSound::Hurt(MobKind::ZombieNautilus) if !water => C::ZombieNautilusHurtLand,
+            MobSound::Death(MobKind::ZombieNautilus) if !water => C::ZombieNautilusDeathLand,
+            other => return other,
+        };
+        self.voice_cue(cue)
     }
 
     /// R16b: a wolf's or cat's hurt or death cry in its sound variant
@@ -206,6 +278,10 @@ impl Entities {
                         }
                     }
                 }
+                // R16b: `Rabbit.startJumping`'s `RABBIT_JUMP` as a hop begins.
+                MobKind::Rabbit if m.anim.hop_started() => {
+                    events.push(EntityEvent::Sound { sound: MobSound::Event(Cue::RabbitJump), pos: m.pos });
+                }
                 _ => {}
             }
         }
@@ -234,6 +310,12 @@ impl Entities {
                 events.push(EntityEvent::Sound { sound: MobSound::Event(cue), pos });
             }
         }
+    }
+
+    /// R16b: an event at `pos` (for callers outside the entities: milking
+    /// at the player).
+    pub fn play_cue_at(&mut self, cue: Cue, pos: DVec3) {
+        self.pending_sounds.push(EntityEvent::Sound { sound: MobSound::Event(cue), pos });
     }
 
     /// R16b: `playEatingSound` for an animal fed by hand (`Animal.mobInteract`

@@ -676,9 +676,9 @@ impl Game {
                     burst.color =
                         Some([colour[0] as f32 / 255.0, colour[1] as f32 / 255.0, colour[2] as f32 / 255.0, 1.0]);
                     self.world.particles.push(crate::particles::Request::Burst(burst));
-                    // `SPLASH_POTION_BREAK` plays in `NEUTRAL`.
-                    let glass = Sound::Break(crate::audio::sounds::Material::Glass);
-                    self.audio.play_in(SoundSource::Neutral, glass, Some(pos), 1.0, (0.9, 1.1));
+                    // `SPLASH_POTION_BREAK` plays in `NEUTRAL` (R16b: its own
+                    // event, no longer the glass's break).
+                    self.audio.play_event(voxelcraft::event_cues::Cue::SplashPotionBreak, Some(pos), None);
                 }
                 // R14: a water bottle's `douseFire` on the cells in front of
                 // the face it hit, with each put-out's sound: fire's break

@@ -442,6 +442,76 @@ cues! {
     ParrotImitateZombieNautilus => "entity.parrot.imitate.zombie_nautilus", 0.7, Triangle(1.0, 0.2), Neutral;
     ParrotImitateZombieVillager => "entity.parrot.imitate.zombie_villager", 0.7, Triangle(1.0, 0.2), Neutral;
     ParrotEat => "entity.parrot.eat", 1.0, Triangle(1.0, 0.2), Neutral;
+    // R16b: milking (`AbstractCow.mobInteract`: at the player; `MushroomCow`'s
+    // stew, plain or suspicious, at the mooshroom), a brown mooshroom fed a
+    // flower (2, 1), and `Bucketable.bucketMobPickup` (at the creature).
+    CowMilk => "entity.cow.milk", 1.0, Fixed(1.0), Players;
+    MooshroomMilk => "entity.mooshroom.milk", 1.0, Fixed(1.0), Neutral;
+    MooshroomSuspiciousMilk => "entity.mooshroom.suspicious_milk", 1.0, Fixed(1.0), Neutral;
+    MooshroomEat => "entity.mooshroom.eat", 2.0, Fixed(1.0), Neutral;
+    BucketFillFish => "item.bucket.fill_fish", 1.0, Fixed(1.0), Neutral;
+    BucketFillAxolotl => "item.bucket.fill_axolotl", 1.0, Fixed(1.0), Neutral;
+    BucketFillTadpole => "item.bucket.fill_tadpole", 1.0, Fixed(1.0), Neutral;
+    // R16b: `ShovelItem.useOn`'s path (`BlockTransformers`), 1, 1.
+    ShovelFlatten => "item.shovel.flatten", 1.0, Fixed(1.0), Blocks;
+    ChickenEgg => "entity.chicken.egg", 1.0, Triangle(1.0, 0.2), Neutral;
+    // R16b: `Player.getDeathSound` (the lethal hit's, at the voice pitch)
+    // and the angry enderman's call (`Enderman.getAmbientSound` while
+    // `isCreepy`).
+    PlayerDeath => "entity.player.death", 1.0, Triangle(1.0, 0.2), Players;
+    // R16b: fishing (`FishingHook.catchingFish`; `FishingRodItem.use`:
+    // `0.4 / (r × 0.4 + 0.8)`).
+    FishingBobberSplash => "entity.fishing_bobber.splash", 0.25, Triangle(1.0, 0.4), Neutral;
+    // R16b: level events 2002 and 2007 (`SPLASH_POTION_BREAK`, 1, 0.9 to 1).
+    SplashPotionBreak => "entity.splash_potion.break", 1.0, Uniform(0.9, 1.0), Neutral;
+    // R16b: the calls Java picks by the mob's state (`getAmbientSound`,
+    // `getHurtSound`, `getDeathSound`, `PiglinAi`/`HoglinAi`'s
+    // `getSoundForCurrentActivity`): in water or out of it, in the air,
+    // a screaming goat, angry, retreating, admiring or celebrating; at
+    // the voice pitch (the caller adds a baby's half).
+    DolphinAmbientWater => "entity.dolphin.ambient_water", 1.0, Triangle(1.0, 0.2), Neutral;
+    DrownedAmbientWater => "entity.drowned.ambient_water", 1.0, Triangle(1.0, 0.2), Hostile;
+    GuardianAmbientLand => "entity.guardian.ambient_land", 1.0, Triangle(1.0, 0.2), Hostile;
+    ElderGuardianAmbientLand => "entity.elder_guardian.ambient_land", 1.0, Triangle(1.0, 0.2), Hostile;
+    AxolotlIdleAir => "entity.axolotl.idle_air", 1.0, Triangle(1.0, 0.2), Neutral;
+    BreezeIdleAir => "entity.breeze.idle_air", 1.0, Triangle(1.0, 0.2), Hostile;
+    GoatScreamingAmbient => "entity.goat.screaming.ambient", 1.0, Triangle(1.0, 0.2), Neutral;
+    GoatScreamingHurt => "entity.goat.screaming.hurt", 1.0, Triangle(1.0, 0.2), Neutral;
+    GoatScreamingDeath => "entity.goat.screaming.death", 1.0, Triangle(1.0, 0.2), Neutral;
+    NautilusAmbientLand => "entity.nautilus.ambient_land", 1.0, Triangle(1.0, 0.2), Neutral;
+    NautilusHurtLand => "entity.nautilus.hurt_land", 1.0, Triangle(1.0, 0.2), Neutral;
+    NautilusDeathLand => "entity.nautilus.death_land", 1.0, Triangle(1.0, 0.2), Neutral;
+    BabyNautilusAmbientLand => "entity.baby_nautilus.ambient_land", 1.0, Triangle(1.0, 0.2), Neutral;
+    BabyNautilusHurtLand => "entity.baby_nautilus.hurt_land", 1.0, Triangle(1.0, 0.2), Neutral;
+    BabyNautilusDeathLand => "entity.baby_nautilus.death_land", 1.0, Triangle(1.0, 0.2), Neutral;
+    ZombieNautilusAmbientLand => "entity.zombie_nautilus.ambient_land", 1.0, Triangle(1.0, 0.2), Hostile;
+    ZombieNautilusHurtLand => "entity.zombie_nautilus.hurt_land", 1.0, Triangle(1.0, 0.2), Hostile;
+    ZombieNautilusDeathLand => "entity.zombie_nautilus.death_land", 1.0, Triangle(1.0, 0.2), Hostile;
+    ZoglinAngry => "entity.zoglin.angry", 1.0, Triangle(1.0, 0.2), Hostile;
+    ZombifiedPiglinAngry => "entity.zombified_piglin.angry", 1.0, Triangle(1.0, 0.2), Hostile;
+    PiglinAngry => "entity.piglin.angry", 1.0, Triangle(1.0, 0.2), Hostile;
+    PiglinRetreat => "entity.piglin.retreat", 1.0, Triangle(1.0, 0.2), Hostile;
+    PiglinAdmiringItem => "entity.piglin.admiring_item", 1.0, Triangle(1.0, 0.2), Hostile;
+    PiglinCelebrate => "entity.piglin.celebrate", 1.0, Triangle(1.0, 0.2), Hostile;
+    PiglinBruteAngry => "entity.piglin_brute.angry", 1.0, Triangle(1.0, 0.2), Hostile;
+    HoglinAngry => "entity.hoglin.angry", 1.0, Triangle(1.0, 0.2), Hostile;
+    HoglinRetreat => "entity.hoglin.retreat", 1.0, Triangle(1.0, 0.2), Hostile;
+    // R16b: the armadillo's own (`Armadillo`, `ArmadilloAi`), where its call
+    // stood in: brushed, shedding (`1 ± 0.2`), rolling up and out (the voice
+    // pitch), landing rolled, starting to unroll, peeking, and the hurt it
+    // takes rolled up.
+    ArmadilloBrush => "entity.armadillo.brush", 1.0, Fixed(1.0), Neutral;
+    // R16b: `Rabbit.startJumping`: `((r - r) × 0.2 + 1) × 0.8`.
+    RabbitJump => "entity.rabbit.jump", 1.0, Triangle(0.8, 0.16), Neutral;
+    ArmadilloScuteDrop => "entity.armadillo.scute_drop", 1.0, Triangle(1.0, 0.2), Neutral;
+    ArmadilloRoll => "entity.armadillo.roll", 1.0, Triangle(1.0, 0.2), Neutral;
+    ArmadilloUnrollFinish => "entity.armadillo.unroll_finish", 1.0, Triangle(1.0, 0.2), Neutral;
+    ArmadilloUnrollStart => "entity.armadillo.unroll_start", 1.0, Fixed(1.0), Neutral;
+    ArmadilloLand => "entity.armadillo.land", 1.0, Fixed(1.0), Neutral;
+    ArmadilloPeek => "entity.armadillo.peek", 1.0, Fixed(1.0), Neutral;
+    ArmadilloHurtReduced => "entity.armadillo.hurt_reduced", 1.0, Triangle(1.0, 0.2), Neutral;
+    FishingBobberRetrieve => "entity.fishing_bobber.retrieve", 1.0, Throw, Neutral;
+    EndermanScream => "entity.enderman.scream", 1.0, Triangle(1.0, 0.2), Hostile;
     CreakingHeartIdle => "block.creaking_heart.idle", 1.0, Fixed(1.0), Blocks;
     CreakingHeartHurt => "block.creaking_heart.hurt", 1.0, Fixed(1.0), Blocks;
     CreakingHeartSpawn => "block.creaking_heart.spawn", 1.0, Fixed(1.0), Blocks;

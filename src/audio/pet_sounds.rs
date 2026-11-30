@@ -563,6 +563,171 @@ fn wolf_armor(rng: &mut Rng, cue: Cue) -> Vec<f32> {
     }
 }
 
+/// Milk squirting into a pail or bowl: rhythmic squirts with a ringing
+/// vessel; suspicious milk has a strange glimmer in it.
+fn milking(rng: &mut Rng, cue: Cue) -> Vec<f32> {
+    let mut out = vec![0.0; samples(0.7)];
+    let ring = if cue == Cue::CowMilk { 520.0 } else { 760.0 };
+    for i in 0..3 {
+        let at = 0.05 + 0.2 * i as f32 + rng.range(0.0, 0.03);
+        let mut squirt = noise(rng, samples(0.12), |t| dsp::ad(t, 0.01, 0.04));
+        Biquad::bandpass(rng.range(2200.0, 2800.0), 1.4).run(&mut squirt);
+        mix_into(&mut out, &squirt, 0.8, samples(at));
+        add_mode(&mut out, samples(at), Mode { freq: ring * rng.range(0.98, 1.02), amp: 0.3, tau: 0.08, glide: 1.0, glide_tau: 1.0 });
+    }
+    if cue == Cue::MooshroomSuspiciousMilk {
+        for f in [1180.0, 1570.0] {
+            add_mode(&mut out, samples(0.1), Mode { freq: f, amp: 0.25, tau: 0.3, glide: 1.06, glide_tau: 0.3 });
+        }
+    }
+    out
+}
+
+/// A creature scooped up in a bucket: a slosh and its splashing.
+fn scoop(rng: &mut Rng, cue: Cue) -> Vec<f32> {
+    let mut out = noise(rng, samples(0.5), |t| dsp::ad(t, 0.02, 0.12) * 0.7);
+    Biquad::bandpass(900.0, 0.8).run(&mut out);
+    let (count, pitch) = match cue {
+        Cue::BucketFillAxolotl => (6, 700.0),
+        Cue::BucketFillTadpole => (10, 1100.0),
+        _ => (8, 850.0),
+    };
+    for _ in 0..count {
+        let at = samples(rng.range(0.0, 0.4));
+        add_mode(&mut out, at, Mode { freq: pitch * rng.range(0.7, 1.4), amp: 0.35, tau: 0.025, glide: 1.7, glide_tau: 0.02 });
+    }
+    add_mode(&mut out, 0, Mode { freq: 210.0, amp: 0.5, tau: 0.06, glide: 1.5, glide_tau: 0.08 });
+    out
+}
+
+/// A call Java picks by the mob's state (`entity.<mob>.<call>`): the mob's
+/// own voice in the call's mood: wet and bubbling in water, drier on land,
+/// airy aloft, harsher when angry, quicker in retreat, warm and humming
+/// while admiring gold, bouncing while celebrating, shrill for a
+/// screaming goat.
+fn state_call(rng: &mut Rng, cue: Cue) -> Option<Vec<f32>> {
+    let (entity, call) = cue.event().strip_prefix("entity.")?.split_once('.')?;
+    let mood = [
+        "ambient_water",
+        "ambient_land",
+        "hurt_land",
+        "death_land",
+        "idle_air",
+        "angry",
+        "retreat",
+        "admiring_item",
+        "celebrate",
+        "screaming.ambient",
+        "screaming.hurt",
+        "screaming.death",
+    ];
+    if !mood.contains(&call) {
+        return None;
+    }
+    let name = if entity == "baby_nautilus" { "baby_nautilus" } else { entity };
+    let voice = Voice::ALL.iter().copied().find(|v| v.name() == name).unwrap_or(Voice::Parrot);
+    let base = if call.contains("hurt") {
+        Call::Hurt
+    } else if call.contains("death") {
+        Call::Death
+    } else {
+        Call::Ambient
+    };
+    let src = super::voices::render(voice, base, rng);
+    let rate = match call {
+        "angry" => 0.9,
+        "retreat" => 1.2,
+        "admiring_item" => 1.05,
+        "celebrate" => 1.15,
+        c if c.starts_with("screaming") => 1.3,
+        "idle_air" => 1.1,
+        _ => 1.0,
+    };
+    let mut out = resample(&src, rate);
+    let peak = out.iter().fold(0.0f32, |m, s| m.max(s.abs())).max(1e-6);
+    let secs = out.len() as f32 / dsp::RATE;
+    let env = |t: f32| (t / secs * std::f32::consts::PI).sin().max(0.0);
+    match call {
+        "ambient_water" => {
+            for _ in 0..8 {
+                let at = samples(rng.range(0.0, secs * 0.9));
+                add_mode(&mut out, at, Mode { freq: rng.range(400.0, 1000.0), amp: 0.3 * peak, tau: 0.02, glide: 1.6, glide_tau: 0.015 });
+            }
+        }
+        "ambient_land" | "hurt_land" | "death_land" => Biquad::lowpass(1600.0, 0.7).run(&mut out),
+        "idle_air" => {
+            let mut air = noise(rng, out.len(), |t| env(t) * 0.4);
+            Biquad::bandpass(2500.0, 0.8).run(&mut air);
+            mix_into(&mut out, &air, peak, 0);
+        }
+        "angry" => {
+            let mut rasp = crackle(rng, out.len(), (0.2, 0.7), |t| 2000.0 * env(t));
+            Biquad::bandpass(1200.0, 1.0).run(&mut rasp);
+            mix_into(&mut out, &rasp, 0.4 * peak, 0);
+        }
+        "admiring_item" => {
+            let f = rng.range(180.0, 220.0);
+            let hum: Vec<f32> = (0..out.len()).map(|i| (std::f32::consts::TAU * f * i as f32 / dsp::RATE).sin()).collect();
+            mix_into(&mut out, &hum, 0.15 * peak, 0);
+        }
+        "celebrate" => {
+            for (i, s) in out.iter_mut().enumerate() {
+                *s *= 0.75 + 0.25 * (std::f32::consts::TAU * 7.0 * i as f32 / dsp::RATE).sin();
+            }
+        }
+        c if c.starts_with("screaming") => Biquad::highpass(600.0, 0.7).run(&mut out),
+        _ => {}
+    }
+    Some(out)
+}
+
+/// The armadillo's shell: plates clicking shut as it rolls, a dull thump
+/// landing rolled, a creak opening, a peek's soft click, a scute's tick as
+/// it falls, a brush's bristles, and a muffled cry inside the shell.
+fn armadillo(rng: &mut Rng, cue: Cue) -> Vec<f32> {
+    let clicks = |rng: &mut Rng, n: usize, gap: f32, f: f32| {
+        let mut o = vec![0.0; samples(gap * n as f32 + 0.15)];
+        for i in 0..n {
+            let at = samples(gap * i as f32 + rng.range(0.0, gap * 0.3));
+            add_mode(&mut o, at, Mode { freq: f * rng.range(0.9, 1.1), amp: 0.6, tau: 0.015, glide: 1.0, glide_tau: 1.0 });
+        }
+        o
+    };
+    match cue {
+        Cue::ArmadilloRoll => clicks(rng, 6, 0.035, 1400.0),
+        Cue::ArmadilloUnrollFinish => clicks(rng, 5, 0.05, 1100.0),
+        Cue::ArmadilloUnrollStart => {
+            let mut o = crackle(rng, samples(0.4), (0.6, 1.6), |t| 900.0 * dsp::ad(t, 0.05, 0.15));
+            Biquad::bandpass(900.0, 1.2).run(&mut o);
+            o
+        }
+        Cue::ArmadilloLand => {
+            let mut o = noise(rng, samples(0.25), |t| dsp::ad(t, 0.003, 0.04));
+            Biquad::lowpass(700.0, 0.8).run(&mut o);
+            add_mode(&mut o, 0, Mode { freq: 170.0, amp: 0.8, tau: 0.06, glide: 0.9, glide_tau: 0.05 });
+            o
+        }
+        Cue::ArmadilloPeek => clicks(rng, 2, 0.06, 1800.0),
+        Cue::ArmadilloScuteDrop => {
+            let mut o = clicks(rng, 1, 0.05, 2200.0);
+            let tap = clicks(rng, 2, 0.04, 1300.0);
+            mix_into(&mut o, &tap, 0.6, samples(0.06));
+            o
+        }
+        Cue::ArmadilloBrush => {
+            let mut o = noise(rng, samples(0.45), |t| (t / 0.45 * std::f32::consts::PI).sin() * 0.7);
+            Biquad::bandpass(4200.0, 1.0).run(&mut o);
+            o
+        }
+        _ => {
+            let src = super::voices::render(Voice::Armadillo, Call::Hurt, rng);
+            let mut o = resample(&src, 0.9);
+            Biquad::lowpass(1200.0, 0.7).run(&mut o);
+            o
+        }
+    }
+}
+
 /// R16b's sounds: `None` for the other cues.
 pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
     if let Some((set, call)) = cue.pet() {
@@ -570,6 +735,9 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
     }
     if let Some(mob) = cue.event().strip_prefix("entity.parrot.imitate.") {
         return Some(dsp::finish(pad(imitation(rng, mob)), 0.55));
+    }
+    if let Some(out) = state_call(rng, cue) {
+        return Some(dsp::finish(pad(out), 0.55));
     }
     let (out, peak) = match cue {
         Cue::WolfShake => (shake(rng), 0.5),
@@ -636,6 +804,85 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
         | Cue::BabyNautilusEat
         | Cue::ZombieNautilusEat
         | Cue::ParrotEat => (eating(rng, cue), 0.5),
+        Cue::CowMilk | Cue::MooshroomMilk | Cue::MooshroomSuspiciousMilk => (milking(rng, cue), 0.5),
+        Cue::MooshroomEat => (eating(rng, Cue::SnifferEat), 0.5),
+        Cue::PlayerDeath => {
+            let src = super::voices::render(Voice::Villager, Call::Death, rng);
+            let mut o = resample(&src, 0.8);
+            Biquad::lowpass(1800.0, 0.7).run(&mut o);
+            (o, 0.55)
+        }
+        Cue::EndermanScream => {
+            let src = super::voices::render(Voice::Enderman, Call::Hurt, rng);
+            let mut o = resample(&src, 1.15);
+            let peak = o.iter().fold(0.0f32, |m, s| m.max(s.abs())).max(1e-6);
+            let mut shriek = noise(rng, o.len(), |t| dsp::ad(t, 0.05, 0.3) * 0.5);
+            Biquad::bandpass(3200.0, 2.0).run(&mut shriek);
+            mix_into(&mut o, &shriek, peak, 0);
+            (o, 0.6)
+        }
+        Cue::FishingBobberSplash => {
+            let mut o = noise(rng, samples(0.4), |t| dsp::ad(t, 0.005, 0.08));
+            Biquad::bandpass(1400.0, 0.8).run(&mut o);
+            for _ in 0..6 {
+                let at = samples(rng.range(0.0, 0.25));
+                add_mode(&mut o, at, Mode { freq: rng.range(600.0, 1300.0), amp: 0.3, tau: 0.02, glide: 1.6, glide_tau: 0.015 });
+            }
+            (o, 0.5)
+        }
+        Cue::FishingBobberRetrieve => {
+            let mut o = noise(rng, samples(0.3), |t| {
+                let x = t / 0.3;
+                (x * std::f32::consts::PI).sin()
+            });
+            Biquad::bandpass(2000.0, 1.0).run(&mut o);
+            let mut whirr = crackle(rng, o.len(), (0.1, 0.3), |t| 1500.0 * (t / 0.3 * std::f32::consts::PI).sin());
+            Biquad::bandpass(3500.0, 1.5).run(&mut whirr);
+            mix_into(&mut o, &whirr, 0.5, 0);
+            (o, 0.45)
+        }
+        Cue::SplashPotionBreak => {
+            let mut o = vec![0.0; samples(0.6)];
+            for i in 0..5 {
+                let f = rng.range(2400.0, 4200.0);
+                add_mode(&mut o, samples(0.004 * i as f32), Mode { freq: f, amp: 0.4, tau: 0.06, glide: 1.0, glide_tau: 1.0 });
+            }
+            let mut slosh = noise(rng, o.len(), |t| dsp::ad(t, 0.01, 0.12) * 0.7);
+            Biquad::bandpass(900.0, 0.8).run(&mut slosh);
+            mix_into(&mut o, &slosh, 1.0, samples(0.01));
+            (o, 0.55)
+        }
+        Cue::ArmadilloBrush
+        | Cue::ArmadilloScuteDrop
+        | Cue::ArmadilloRoll
+        | Cue::ArmadilloUnrollFinish
+        | Cue::ArmadilloUnrollStart
+        | Cue::ArmadilloLand
+        | Cue::ArmadilloPeek
+        | Cue::ArmadilloHurtReduced => (armadillo(rng, cue), 0.5),
+        Cue::RabbitJump => {
+            let mut o = noise(rng, samples(0.18), |t| dsp::ad(t, 0.005, 0.04) * 0.6);
+            Biquad::bandpass(1600.0, 1.0).run(&mut o);
+            add_mode(&mut o, 0, Mode { freq: 340.0, amp: 0.5, tau: 0.03, glide: 1.3, glide_tau: 0.03 });
+            (o, 0.45)
+        }
+        Cue::ChickenEgg => {
+            let mut o = vec![0.0; samples(0.3)];
+            add_mode(&mut o, 0, Mode { freq: rng.range(820.0, 900.0), amp: 0.6, tau: 0.05, glide: 0.8, glide_tau: 0.05 });
+            let mut plop = noise(rng, o.len(), |t| dsp::ad(t, 0.004, 0.03));
+            Biquad::bandpass(1100.0, 1.2).run(&mut plop);
+            mix_into(&mut o, &plop, 0.6, samples(0.06));
+            (o, 0.5)
+        }
+        Cue::BucketFillFish | Cue::BucketFillAxolotl | Cue::BucketFillTadpole => (scoop(rng, cue), 0.55),
+        Cue::ShovelFlatten => {
+            let mut o = crackle(rng, samples(0.35), (0.5, 1.6), |t| 2000.0 * dsp::ad(t, 0.01, 0.1));
+            Biquad::bandpass(1300.0, 0.8).run(&mut o);
+            let mut thud = noise(rng, o.len(), |t| dsp::ad(t, 0.004, 0.05));
+            Biquad::lowpass(500.0, 0.8).run(&mut thud);
+            mix_into(&mut o, &thud, 0.8, 0);
+            (o, 0.5)
+        }
         Cue::WolfArmorDamage
         | Cue::WolfArmorCrack
         | Cue::WolfArmorBreak

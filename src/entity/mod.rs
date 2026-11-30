@@ -3129,6 +3129,8 @@ impl Entities {
     ) -> Option<u16> {
         let index = self.bobbers.iter().position(|b| b.owner == owner)?;
         let bobber = self.bobbers.swap_remove(index);
+        // R16b: `FishingRodItem.use`'s `FISHING_BOBBER_RETRIEVE` at the player.
+        self.play_cue_at(crate::event_cues::Cue::FishingBobberRetrieve, player_pos + DVec3::Y);
         let jungle = world.cave_biome(bobber.pos.floor().as_ivec3()).is_jungle();
         let got = bobber.retrieve(&mut self.rng, loot, owner_luck, jungle);
         // Java's `pullEntity`: a snagged mob gains a tenth of the way to the

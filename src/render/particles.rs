@@ -473,3 +473,93 @@ mod r3_capture {
         enc.write_header().unwrap().write_image_data(&img).unwrap();
     }
 }
+
+#[cfg(test)]
+mod r16b_capture {
+    /// R16b: `cargo test --profile ci --bin voxelcraft r16b_leaf_sheet --
+    /// --ignored` writes target/r16b-captures/falling_leaves.png, eight
+    /// times magnified on a checkerboard. Row 1, before: the random quarter
+    /// of the oak, birch, cherry and pale oak leaves textures the falling
+    /// leaves drew (their blocks' own colours). Rows 2 to 4, after: the
+    /// twelve tinted leaves in plains oak, swamp oak and birch colours
+    /// (`leaf_tint` of each leaves texture), each turned by a
+    /// different roll as they spin; rows 5 to 7, the twelve cherry petals,
+    /// the twelve pale oak leaves, and the red, orange and yellow poplars'
+    /// four each.
+    #[test]
+    #[ignore]
+    fn r16b_leaf_sheet() {
+        use crate::world::block::{Block, tex};
+        const K: usize = 8;
+        let cols = 12;
+        let rows = 7;
+        let (w, h) = (cols * 17 * K, rows * 17 * K);
+        let mut img = vec![60u8; w * h * 4];
+        let sprites = super::sprites();
+        let oak = Block::LEAVES.info().tex[0];
+        let quarter = |layer: u16, x: usize, y: usize, i: usize| {
+            let (u, v) = ((i % 3) * 4, (i / 3) * 4);
+            crate::render::textures::texel(layer, u + x / 4, v + y / 4)
+        };
+        let leaves = [
+            oak,
+            crate::world::block::Block::from_name("birch leaves").map_or(oak, |b| b.info().tex[0]),
+            crate::world::block::Block::from_name("cherry leaves").map_or(oak, |b| b.info().tex[0]),
+            crate::world::block::Block::from_name("pale oak leaves").map_or(oak, |b| b.info().tex[0]),
+        ];
+        let tints = [super::leaf_tint(oak), super::leaf_tint(tex::tinted(oak, 1)), super::leaf_tint(leaves[1])];
+        for row in 0..rows {
+            for col in 0..cols {
+                let (ox, oy) = (col * 17 * K, row * 17 * K);
+                for y in 0..16 * K {
+                    for x in 0..16 * K {
+                        let p: [u8; 4] = match row {
+                            0 if col < 8 => quarter(leaves[col / 2], x / K, y / K, col),
+                            0 => [0; 4],
+                            1..=3 => {
+                                // Turned by the roll a spinning leaf reaches.
+                                let roll = col as f32 * 0.5;
+                                let (s, c) = roll.sin_cos();
+                                let (dx, dy) = (x as f32 / K as f32 - 7.5, y as f32 / K as f32 - 7.5);
+                                let (sx, sy) = (dx * c + dy * s + 7.5, -dx * s + dy * c + 7.5);
+                                if !(0.0..16.0).contains(&sx) || !(0.0..16.0).contains(&sy) {
+                                    [0; 4]
+                                } else {
+                                    let i = (((20 * super::FRAMES + col) * 16 + sy as usize) * 16 + sx as usize) * 4;
+                                    let t = tints[row - 1];
+                                    let a = sprites[i + 3];
+                                    [
+                                        (sprites[i] as f32 * t[0]) as u8,
+                                        (sprites[i + 1] as f32 * t[1]) as u8,
+                                        (sprites[i + 2] as f32 * t[2]) as u8,
+                                        a,
+                                    ]
+                                }
+                            }
+                            r => {
+                                let slot = match r {
+                                    4 => 16 + col,
+                                    5 => 32 + col,
+                                    _ => 48 + col,
+                                };
+                                let i = (((20 * super::FRAMES + slot) * 16 + y / K) * 16 + x / K) * 4;
+                                [sprites[i], sprites[i + 1], sprites[i + 2], sprites[i + 3]]
+                            }
+                        };
+                        let o = ((oy + y) * w + ox + x) * 4;
+                        let bg = if (x / K + y / K).is_multiple_of(2) { 90 } else { 110 };
+                        for c in 0..3 {
+                            img[o + c] = ((p[c] as u32 * p[3] as u32 + bg * (255 - p[3] as u32)) / 255) as u8;
+                        }
+                        img[o + 3] = 255;
+                    }
+                }
+            }
+        }
+        std::fs::create_dir_all("target/r16b-captures").unwrap();
+        let file = std::fs::File::create("target/r16b-captures/falling_leaves.png").unwrap();
+        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w as u32, h as u32);
+        enc.set_color(png::ColorType::Rgba);
+        enc.write_header().unwrap().write_image_data(&img).unwrap();
+    }
+}

@@ -572,6 +572,12 @@ impl Entities {
                 {
                     // v1.0 gap Track 8d: the block its flight hit.
                     let b = &mut self.bobbers[i];
+                    // R16b: `FishingHook.catchingFish`: a bite splashes (0.25,
+                    // `1 ± 0.4`).
+                    if std::mem::take(&mut b.splashed) {
+                        let cue = crate::event_cues::Cue::FishingBobberSplash;
+                        events.push(EntityEvent::Sound { sound: MobSound::Event(cue), pos: b.pos });
+                    }
                     if let Some(cell) = b.struck.take() {
                         events.push(super::projectile::block_hit(
                             cell,

@@ -2656,8 +2656,10 @@ impl Mob {
             if matches!(sound, MobSound::Hurt(_)) {
                 self.ambient_time = -super::mob_steps::ambient_interval(self.kind, self.ridden());
             }
-            // R16b: a wolf whose armor took the hit (`Wolf.getHurtSound`).
+            // R16b: a wolf whose armor took the hit (`Wolf.getHurtSound`),
+            // and the cries Java picks by state.
             let armored = self.wolf_armor.as_mut().is_some_and(|s| std::mem::take(&mut s.absorbed));
+            let sound = self.state_cry(sound);
             // v1.0 final Track F4: a hatchling turtle's own cries.
             let sound = match sound {
                 MobSound::Hurt(MobKind::Wolf) if armored => MobSound::Event(crate::event_cues::Cue::WolfArmorDamage),
@@ -3090,6 +3092,11 @@ impl Mob {
             if self.egg_timer <= 0.0 {
                 self.egg_timer = rng.range(300.0, 600.0);
                 events.push(EntityEvent::LaidEgg { pos: self.pos, variant: self.farm_variant() });
+                // R16b: `Chicken.aiStep`'s `CHICKEN_EGG` (1, `1 ± 0.2`).
+                events.push(EntityEvent::Sound {
+                    sound: MobSound::Event(crate::event_cues::Cue::ChickenEgg),
+                    pos: self.pos + DVec3::Y * 0.4,
+                });
             }
         }
         // A lethal Thorns response is emitted during thinking, before the

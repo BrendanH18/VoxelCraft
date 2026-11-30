@@ -2965,6 +2965,9 @@ mod tests {
                     // v1.0 gap Track 7e: `ZombieVillagerModel` isn't scaled
                     // like the villager's: its 10-pixel head tops 34 pixels.
                     MobKind::ZombieVillager => 0.175,
+                    // R16b: a flat pufferfish's box is half its type's 0.7
+                    // (`getScale`).
+                    MobKind::Pufferfish => -0.35,
                     _ => 0.0,
                 };
             assert!((hi.y - h).abs() < 0.15, "{kind:?} top {} vs box {h}", hi.y);
