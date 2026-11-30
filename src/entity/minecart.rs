@@ -2749,6 +2749,7 @@ mod tests {
         w.set_block(p, Block::RAIL);
         c.step(&w, DVec3::ZERO, false);
         assert!(c.disabled);
+        w.set_block(p - IVec3::Y, Block::STONE);
         w.set_block(p, rails::ACTIVATOR_RAIL);
         c.step(&w, DVec3::ZERO, false);
         assert!(!c.disabled);
