@@ -56,7 +56,7 @@ fn sample_block_level(uv: vec2<f32>, layer: u32) -> vec4<f32> {
     }
 }
 
-// Item icons, addressed as layers from 4096 on (see `tex::ITEM_BASE`).
+// Item icons, addressed as layers from 8192 on (see `tex::ITEM_BASE`).
 @group(1) @binding(2) var items: texture_2d_array<f32>;
 @group(2) @binding(0) var font: texture_2d<f32>;
 // v0.18 Track 7: the UI image atlas (wordmark, world icons).
@@ -117,13 +117,13 @@ fn vs_ui(
 @fragment
 fn fs_ui(in: UiOut) -> @location(0) vec4<f32> {
     // layer -3: UI image, -2: font glyph, -1: flat colour, >= 0: tinted block texture,
-    // >= 4096: tinted item icon. A negative alpha fills the texture's shape
+    // >= 8192: tinted item icon. A negative alpha fills the texture's shape
     // with the colour instead (the enchantment glint).
     if in.layer >= 0.0 && in.color.a < 0.0 {
         let layer = i32(in.layer + 0.5);
         var a = 0.0;
-        if layer >= 4096 {
-            a = textureSampleLevel(items, blocks_sampler, in.uv, layer - 4096, 0.0).a;
+        if layer >= 8192 {
+            a = textureSampleLevel(items, blocks_sampler, in.uv, layer - 8192, 0.0).a;
         } else {
             a = sample_block_level(in.uv, u32(layer)).a;
         }
@@ -140,8 +140,8 @@ fn fs_ui(in: UiOut) -> @location(0) vec4<f32> {
         return in.color;
     }
     let layer = i32(in.layer + 0.5);
-    if layer >= 4096 {
-        return textureSampleLevel(items, blocks_sampler, in.uv, layer - 4096, 0.0) * in.color;
+    if layer >= 8192 {
+        return textureSampleLevel(items, blocks_sampler, in.uv, layer - 8192, 0.0) * in.color;
     }
     return sample_block_level(in.uv, u32(layer)) * in.color;
 }

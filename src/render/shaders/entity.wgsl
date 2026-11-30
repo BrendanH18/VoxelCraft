@@ -325,9 +325,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let block_uv = select(in.uv, in.uv / 16.0, in.material == 6u);
     // v1.0 final track F3: a flame's `fire_1` quad (material 7) names its
     // packed layer in bits 0-11 and the frame's channel in bits 12-13.
-    let block_layer = select(min(in.layer, 4095u), in.layer & 4095u, in.material == 7u);
+    let block_layer = select(min(in.layer, 8191u), in.layer & 4095u, in.material == 7u);
     let held_block = sample_block(block_uv, block_layer);
-    let held_icon = textureSample(items, blocks_sampler, in.uv, max(in.layer, 4096u) - 4096u);
+    let held_icon = textureSample(items, blocks_sampler, in.uv, max(in.layer, 8192u) - 8192u);
     let texel = clamp(vec2<i32>(floor(in.uv)), vec2<i32>(0), vec2<i32>(63));
     // v0.18 Track 6: a ground shadow (`entity/shadow.rs`). The uv runs 0..1
     // across the shadow's diameter; alpha is the piece's strength. The disc
@@ -360,8 +360,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         if tex.a < 0.5 { discard; }
         base = tex.rgb;
     } else if in.material == 2u {
-        // Block layers are below tex::ITEM_BASE (4096); icons are at and above it.
-        let tex = select(held_block, held_icon, in.layer >= 4096u);
+        // Block layers are below tex::ITEM_BASE (8192); icons are at and above it.
+        let tex = select(held_block, held_icon, in.layer >= 8192u);
         if tex.a < 0.5 { discard; }
         // Vertex colour is the item's `minecraft:dye` tint (white for the
         // rest), authored in sRGB like the armor sheet's.

@@ -1731,7 +1731,7 @@ fn fixture(kind: u16, palette: &[[u8; 3]], flame: [u8; 3]) -> Canvas {
             // round the flame; its top and bottom at (0, 9) to (5, 14),
             // the cap's top inside it at (1, 10) to (4, 13); the cap's
             // sides at (1, 0) to (4, 1); the handle's strips at (11, 1) and
-            // (11, 10) (the handle itself isn't drawn). The rest is metal.
+            // (11, 10). The rest is metal.
             let glow = ramp(flame, [840, 1000, 1120]);
             let (dim, mid, hot) = (c.ink(glow[0]), c.ink(glow[1]), c.ink(glow[2]));
             for (y, row) in c.g.iter_mut().enumerate() {
@@ -1751,7 +1751,11 @@ fn fixture(kind: u16, palette: &[[u8; 3]], flame: [u8; 3]) -> Canvas {
                         // Cap sides: a lit top row over a darker band.
                         (1..=4, 0) => 5,
                         (1..=4, 1) => 3,
-                        // The handle's strips, and unused metal.
+                        // The handle's strips, and unused metal. v1.0
+                        // second gap round R6: the handle is drawn (Java's
+                        // turned planes read (11, 1) to (13, 2) and (11, 10)
+                        // to (13, 11)): an arch, open under its middle.
+                        (12, 2 | 11) => HOLE,
                         (11..=13, 1..=4 | 6..=11) => 3,
                         _ => 1,
                     };
@@ -3416,7 +3420,7 @@ mod tests {
         (2138, 0x3de6c3f2026fe1b5),
         (2139, 0x731fa3347d9e79e5),
         (2140, 0xa5b70fafce98fc44),
-        (2141, 0x1d086ba51f617a3d),
+        (2141, 0x74036594360522d5),
         (2142, 0x0585c1a9cbc9b318),
         (2143, 0x0eca70ea55bf8b79),
         (2144, 0x11fbc63c4957ad39),
@@ -3426,7 +3430,7 @@ mod tests {
         (2156, 0x0b24b2ebd91b181c),
         (2157, 0xd42568255e176f5d),
         (2158, 0xf3fbd78218c42e30),
-        (2159, 0x4a9b8fd800e025b7),
+        (2159, 0x4f0bf55bd381f45f),
         (2160, 0xab0d76f65230b8af),
         (2161, 0x682007550aa1ccca),
         (2162, 0x3674961bb031d758),
@@ -3436,7 +3440,7 @@ mod tests {
         (2174, 0x011fa15042acdf5c),
         (2175, 0xe8e266f9ae4a06cb),
         (2176, 0x5b18a88f59c7b610),
-        (2177, 0x16ff0d8e969863f7),
+        (2177, 0xf6f5f3f90f985933),
         (2178, 0xc9e08ec1fe2fad42),
         (2179, 0xb72573ee3c015027),
         (2180, 0x90306aa6713f5adc),
@@ -3446,15 +3450,15 @@ mod tests {
         (2192, 0xbaa328890bcbe2fe),
         (2193, 0x46127e43b1699de5),
         (2194, 0xc7eb76088effe6e7),
-        (2195, 0x1f23075385d48f55),
+        (2195, 0x02cf92823285aba9),
         (2196, 0xcbc26c27e346c191),
         (2197, 0xab23d4829b77d117),
         (2198, 0x568ec4fe1a5a80bb),
         (2199, 0x6c4b739df1090887),
         (161, 0x23d69bd266a9a8e5),
         (256, 0x6c60f59f1b09b064),
-        (1761, 0x6bfe6103d8ab8ce1),
-        (1762, 0x3077177eb138eab1),
+        (1761, 0x34d67562e517025d),
+        (1762, 0x7c559f24e0e53835),
         (1123, 0x2a1dc190ced09380),
         (1311, 0x79c389f18a2ca92d),
         (1312, 0x5ef781220cbddd83),

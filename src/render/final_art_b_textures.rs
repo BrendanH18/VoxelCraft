@@ -814,8 +814,9 @@ mod tests {
         // in-hand models' layers, 4084-4085), gap track 6f (the hopper's
         // top and inside, 4086-4087), final track F3 (fire's second
         // texture, 4088-4090) and final F10 (the repeater's and
-        // comparator's tops, 4092-4095) have grown the array since.
-        assert_eq!(crate::world::block::tex::COUNT, 4096, "the block array grew");
+        // comparator's tops, 4092-4095) and the second gap round's R6 (the
+        // Java models' art, 4096-4138) have grown the array since.
+        assert_eq!(crate::world::block::tex::COUNT, 4139, "the block array grew");
         for &l in &layers {
             tile(l);
         }

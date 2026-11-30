@@ -443,6 +443,19 @@ pub fn glint_clock() -> f32 {
 pub fn block_item_quads(block: Block) -> Vec<voxelcraft::world::colour_blocks::banner::Quad> {
     use glam::Vec3;
     let block = block.item_facing();
+    // v1.0 second gap round R6: Java's baked item models.
+    if let Some(faces) = voxelcraft::mesh::java_item_faces(block) {
+        return faces
+            .into_iter()
+            .map(|f| voxelcraft::world::colour_blocks::banner::Quad {
+                corners: f.corners.map(Vec3::from_array),
+                uv: f.uv,
+                layer: f.layer,
+                normal: Vec3::from_array(f.normal),
+                tint: None,
+            })
+            .collect();
+    }
     let tex = block.info().tex;
     let head = crate::world::skulls::decode(block.canonical()).is_some();
     if matches!(block.shaped(), Some(voxelcraft::world::block::Shaped::Fence)) {
