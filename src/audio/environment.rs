@@ -166,6 +166,17 @@ pub(super) fn render(cue: Cue, rng: &mut Rng) -> Vec<f32> {
             flick(&mut out, rng, 0.0, 0.35, 0.8);
             dsp::finish(out, 0.4)
         }
+        Cue::RedstoneTorchBurnout => {
+            // A short, high fizz of a flame snuffed out.
+            let mut out = vec![0.0; samples(0.5)];
+            let mut hiss = noise(rng, samples(0.45), |t| dsp::ad(t, 0.004, 0.12));
+            Biquad::highpass(3000.0, 0.7).run(&mut hiss);
+            mix_into(&mut out, &hiss, 0.8, 0);
+            let mut sizzle = dsp::crackle(rng, samples(0.35), (0.3, 0.8), |t| 1800.0 * dsp::ad(t, 0.01, 0.15));
+            Biquad::bandpass(5200.0, 1.2).run(&mut sizzle);
+            mix_into(&mut out, &sizzle, 0.4, 0);
+            dsp::finish(out, 0.45)
+        }
         Cue::LightningImpact => {
             // The bolt's crack where it lands, under the far thunder.
             let mut out = vec![0.0; samples(1.4)];

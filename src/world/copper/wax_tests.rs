@@ -86,9 +86,13 @@ fn all_waxed_states_survive_chunk_storage() {
         let n = (id - WAXED_FIRST) as i32;
         IVec3::new(n % 15 * 2, 140 + n / 225 * 2, (n / 15 % 15) * 2)
     };
+    // `/setblock … strict` (no `onPlace`, R15c).
+    let strict = crate::world::redstone_order::flags::UPDATE_CLIENTS
+        | crate::world::redstone_order::flags::UPDATE_KNOWN_SHAPE
+        | crate::world::redstone_order::flags::UPDATE_SKIP_ON_PLACE;
     for id in WAXED_FIRST..WAXED_END {
         if decode(id).is_some() {
-            w.edit_exact(at(id), Block(id), false);
+            w.edit_exact_flags(at(id), Block(id), strict);
         }
     }
     let dir = std::env::temp_dir().join(format!("voxelcraft-waxed-copper-{}", std::process::id()));

@@ -347,6 +347,8 @@ fn comparators_read_every_state_only_analog_block() {
     put(&mut w, AT, Block::cake(0));
     let comparator = AT + IVec3::Z;
     put(&mut w, comparator, r::comparator(Facing::South, false, false));
+    // R15c: a player's placement (`DiodeBlock.setPlacedBy`) ticks it.
+    w.redstone_placed_by(comparator);
     ticks(&mut w, 3);
     assert_eq!(w.redstone_power(comparator + IVec3::Z), 14);
 }

@@ -311,7 +311,7 @@ impl Game {
         self.world.set_container_viewers(&[]);
         self.world.set_chest_viewers(Vec::new());
         self.mobs.entities.set_vehicle_viewers(Vec::new());
-        crate::simulation::tick_unattended_world_rules(
+        crate::simulation::tick_unattended_world_rules_before_entities(
             &mut self.world,
             self.gamerules.int("fire_spread_radius_around_player") != 0,
             self.gamerules.int("random_tick_speed") as u32,
@@ -319,9 +319,6 @@ impl Game {
         );
         let block_pushes = self.world.take_block_pushes();
         self.mobs.entities.apply_block_pushes(&block_pushes);
-        if !self.world.piston_pushes().is_empty() {
-            self.mobs.entities.apply_piston_pushes(&self.world);
-        }
         self.mobs.entities.stalactite_hits(self.world.stalactite_hits());
         // v1.0 second gap round R15: falling anvils hurt mobs as stalactites do.
         self.mobs.entities.stalactite_hits(self.world.anvil_hits());
@@ -333,6 +330,12 @@ impl Game {
             self.tick_potent_sulfur();
             self.explode_anchors();
             self.update_mobs(dt);
+            // R15c (AUT-02): the moving pistons after the entities (no
+            // player is in this level).
+            self.world.tick_moving_pistons();
+            if !self.world.piston_pushes().is_empty() {
+                self.mobs.entities.apply_piston_pushes(&self.world);
+            }
         } else {
             // `entityManager.tick` runs whatever `emptyTime` says: entities
             // leave with their chunks and come back with them.

@@ -473,17 +473,49 @@ impl World {
         }
     }
 
-    /// A detector rail's scheduled check: stay on while a cart sits on it.
+    /// A detector rail's scheduled check (`DetectorRailBlock.tick`): a
+    /// powered one checks whether a cart still sits on it.
     pub(super) fn detector_tick(&mut self, p: IVec3, b: Block) {
-        let occupied = self.redstone.contacts.get(&p).is_some_and(|c| c.carts > 0);
-        if occupied {
-            if !is_powered(b) {
-                self.edit(p, with_power(b, true), false);
-            }
-            self.schedule_redstone(p, 20, 0);
-        } else if is_powered(b) {
-            self.edit(p, with_power(b, false), false);
+        if is_powered(b) {
+            let occupied = self.redstone.contacts.get(&p).is_some_and(|c| c.carts > 0);
+            self.detector_check_pressed(p, b, occupied);
         }
+    }
+
+    /// `DetectorRailBlock.checkPressed` with the cart search's answer: a
+    /// change is `setBlockAndUpdate`, then `updatePowerToConnected`, then
+    /// updates around the rail and below it; a pressed rail checks again
+    /// in 20 ticks, and comparators hear it each time (R15c: the rail's own
+    /// update calls, no longer the compatibility notification).
+    pub(super) fn detector_check_pressed(&mut self, p: IVec3, b: Block, pressed: bool) {
+        use super::redstone_order::flags;
+        if self.rail_unsupported(p, b.rail_shape().unwrap_or(RailShape::NorthSouth)) {
+            return;
+        }
+        if pressed != is_powered(b) {
+            let next = with_power(b, pressed);
+            self.set_block_flags(p, next, flags::UPDATE_ALL);
+            // `updatePowerToConnected`: each joined rail's `neighborChanged`.
+            for q in self.rail_connections(p) {
+                self.neighbor_changed_at(q);
+            }
+            self.update_neighbors_at(p);
+            self.update_neighbors_at(p - IVec3::Y);
+        }
+        if pressed {
+            self.schedule_redstone(p, 20, 0);
+        }
+        self.update_neighbour_for_output_signal(p);
+    }
+
+    /// `RailState.getConnections` after `removeSoftConnections`: the rails
+    /// the rail at `p` joins and that join it back.
+    pub(super) fn rail_connections(&self, p: IVec3) -> Vec<IVec3> {
+        let Some(b) = self.rail_block(p) else { return Vec::new() };
+        let Some(shape) = b.rail_shape() else { return Vec::new() };
+        let mut rs = RailState::new(p, shape, kind(b) != Some(RailKind::Plain));
+        self.soften(&mut rs);
+        rs.conns[..rs.n].to_vec()
     }
 }
 

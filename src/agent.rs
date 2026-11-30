@@ -445,6 +445,18 @@ impl Agent {
                     return Err("block is unchanged or unloaded".into());
                 }
             }
+            // R15c (AUT-01b): `SetBlockCommand`'s `destroy` and `keep` modes.
+            Command::SetBlockDestroy(pos, block) => {
+                let broke = world.destroy_block(pos, true);
+                if !world.set_block(pos, block) && !broke {
+                    return Err("block is unchanged or unloaded".into());
+                }
+            }
+            Command::SetBlockKeep(pos, block) => {
+                if world.get_block(pos) != Some(Block::AIR) || !world.set_block(pos, block) {
+                    return Err("Could not set the block".into());
+                }
+            }
             Command::Place
                 if self.session.inventory.get(self.selected).is_some_and(|s| s.item.equip_piece().is_some())
                     && !self.session.block_takes_use(self.selected, world, self.session.player.sneaking) =>

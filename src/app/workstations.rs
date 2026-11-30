@@ -158,6 +158,14 @@ pub(super) fn loom_view(session: &PlayerSession) -> (Vec<BannerPattern>, Option<
     (list, selected.filter(|_| !full), result)
 }
 
+/// R15c (AUT-04c): `LoomScreen`'s tooltip over choice `i`: the pattern's
+/// name in the dye slot's colour (`DataComponents.DYE`, white without one).
+pub(super) fn loom_choice_tooltip(session: &PlayerSession, i: usize) -> Option<String> {
+    let (list, _, _) = loom_view(session);
+    let dye = session.work[1].and_then(|d| bp::loom_dye(d.item)).unwrap_or(crate::color::DyeColor::White);
+    list.get(i).map(|&p| bp::layer_title(p, dye))
+}
+
 pub(super) fn cartography_result(session: &PlayerSession, world: &World) -> Option<Stack> {
     world.maps.cartography_result(session.work[0], session.work[1])
 }
@@ -198,6 +206,21 @@ fn map_arrow(ui: &mut Ui, x: f32, y: f32, colour: crate::render::ui::Color) {
 
 /// `cartography_table/error` (28 x 21) over the arrow: the panel grey, the
 /// arrow, and a red cross over it.
+/// R15c (AUT-04c): `container/loom/error`, 26 × 26 over the result slot: a
+/// red cross on the slot's recess (original drawing in the sprite's
+/// colours).
+fn loom_error(ui: &mut Ui, x: f32, y: f32) {
+    let (edge, middle) = (style::srgb(0x962300), style::srgb(0xBA370F));
+    for i in 0..18 {
+        let (a, b) = (x + 4.0 + i as f32, y + 4.0 + i as f32);
+        let back = y + 21.0 - i as f32;
+        for (cx, cy) in [(a, b), (a, back)] {
+            ui.rect(cx, cy, 2.0, 1.0, edge);
+            ui.rect(cx + 1.0, cy, 1.0, 1.0, middle);
+        }
+    }
+}
+
 fn map_error(ui: &mut Ui, x: f32, y: f32) {
     ui.rect(x, y, 28.0, 21.0, style::srgb(style::token::PANEL));
     map_arrow(ui, x + 2.0, y + 3.0, style::srgb(style::token::SLOT));
@@ -311,6 +334,19 @@ fn draw_markers(ui: &mut Ui, data: Option<&voxelcraft::world::maps::MapData>, x:
             "frame" => {
                 solid(ui, [p(0.0, 4.5), p(3.5, -3.5), p(0.0, -1.5), p(-3.5, -3.5)], 0x0F3A0F);
                 solid(ui, [p(0.0, 3.0), p(2.5, -2.5), p(0.0, -1.0), p(-2.5, -2.5)], 0x3FBF3F);
+            }
+            // R15c (AUT-04c): a banner's marker, upright (Java turns every
+            // one 180°): a dark crossbar over a cloth in the banner's dye
+            // (original glyph).
+            kind if voxelcraft::world::maps::banner_decoration_colour(kind).is_some() => {
+                let colour = voxelcraft::world::maps::banner_decoration_colour(kind).unwrap_or(0);
+                let [r, g, b] = crate::color::DyeColor::ALL[colour as usize].rgb();
+                let cloth = u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b);
+                let rect = |ui: &mut Ui, x0: f32, y0: f32, x1: f32, y1: f32, c: u32| {
+                    ui.rect(cx + x0 * k, cy + y0 * k, (x1 - x0) * k, (y1 - y0) * k, style::srgb(c));
+                };
+                rect(ui, -3.5, -4.5, 3.5, 4.5, 0x202020);
+                rect(ui, -2.5, -2.5, 2.5, 3.5, cloth);
             }
             kind if kind.contains("treasure") || kind == "target_x" || kind == "red_x" => {
                 for (a, b) in [((-3.0, -3.0), (3.0, 3.0)), ((3.0, -3.0), (-3.0, 3.0))] {
@@ -724,14 +760,17 @@ impl Game {
                     super::patterns::draw_flag(ui, px + x + 4.0, py + y + 2.0, 6.0, 10.0, base, &[layer]);
                 }
                 self.list_scrollbar(ui, px + 119.0, py + 13.0);
-                // The result banner, large, right of the list.
-                if let Some(r) = result.or(banner) {
+                // R15c (AUT-04c): `LoomScreen.extractBackground`: the result's
+                // flag, Java's 20 × 40 flag model in the rect from (141, 8),
+                // only while there is a result; a banner with its six layers
+                // shows the error sprite over the result slot instead.
+                let full = banner.is_some_and(|b| bp::patterns(&b).layers.len() >= bp::MAX_LAYERS);
+                if full {
+                    loom_error(ui, px + 143.0 - 5.0, py + 57.0 - 5.0);
+                } else if let Some(r) = result {
                     let p = bp::patterns(&r);
                     let base = bp::banner_color(r.item).unwrap_or(crate::color::DyeColor::White);
-                    super::patterns::draw_flag(ui, px + 146.0, py + 6.0, 10.0, 20.0, base, &p.layers);
-                }
-                if banner.is_some_and(|b| bp::patterns(&b).layers.len() >= bp::MAX_LAYERS) {
-                    ui.text_flat(px + 60.0, py + 72.0 - 12.0, "Too many layers", [0.7, 0.2, 0.2, 1.0]);
+                    super::patterns::draw_flag(ui, px + 141.0, py + 8.0, 20.0, 40.0, base, &p.layers);
                 }
             }
             Container::Cartography(_) => self.cartography_ui(ui, px, py),

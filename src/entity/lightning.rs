@@ -384,6 +384,22 @@ impl super::Entities {
             for d in self.decor.iter_mut().filter(|d| d.kind == super::decor::Kind::Stand) {
                 up(&mut d.pos, super::decor::STAND_SHAPE, cell, bottom, top);
             }
+            // R15c (ENV-03): item frames and paintings are teleported too
+            // (`teleportRelative(0, 1 + offset, 0)`, the box coming down onto
+            // the new shape from a block up), and `BlockAttachedEntity.setPos`
+            // makes the block holding the moved centre theirs: a frame's
+            // centre stays in its cell, an even-sized painting's (on a block
+            // edge) moves it a block up, or along the wall.
+            let (low, high) = (cell.as_dvec3() + DVec3::Y * bottom, cell.as_dvec3() + DVec3::new(1.0, top, 1.0));
+            for d in self.decor.iter_mut().filter(|d| d.is_hanging()) {
+                let (lo, hi) = d.aabb();
+                if !(hi.cmpgt(low).all() && lo.cmplt(high).all()) {
+                    continue;
+                }
+                let lift = (high.y - lo.y).clamp(0.0, 1.0);
+                let centre = (lo + hi) * 0.5 + DVec3::Y * lift;
+                d.cell = centre.floor().as_ivec3();
+            }
         }
     }
 }

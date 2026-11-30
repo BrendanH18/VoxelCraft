@@ -565,10 +565,12 @@ impl World {
             e.last_frequency = frequency;
             e.power = power;
         }
-        self.edit(p, cb::with_phase(b, Phase::Active), false);
+        // `setBlockAndUpdate`, the tick, then `updateNeighbours` (around the
+        // sensor and below it).
+        self.set_block_flags(p, cb::with_phase(b, Phase::Active), super::redstone_order::flags::UPDATE_ALL);
         self.schedule_redstone(p, if calibrated { CALIBRATED_ACTIVE_TICKS } else { SENSOR_ACTIVE_TICKS }, 0);
-        self.redstone_changed(p);
-        self.redstone_changed(p - IVec3::Y);
+        self.update_neighbors_at(p);
+        self.update_neighbors_at(p - IVec3::Y);
         // `tryResonateVibration`: amethyst blocks beside it re-emit the frequency.
         if (1..=15).contains(&frequency) {
             for d in cb::DIRS {
@@ -594,10 +596,14 @@ impl World {
                 Phase::Active => {
                     // `deactivate`: cooldown, no power, wake the neighbours.
                     self.sculk_entity_mut(p).power = 0;
-                    self.edit(p, cb::with_phase(b, Phase::Cooldown), false);
+                    self.set_block_flags(
+                        p,
+                        cb::with_phase(b, Phase::Cooldown),
+                        super::redstone_order::flags::UPDATE_ALL,
+                    );
                     self.schedule_redstone(p, SENSOR_COOLDOWN_TICKS, 0);
-                    self.redstone_changed(p);
-                    self.redstone_changed(p - IVec3::Y);
+                    self.update_neighbors_at(p);
+                    self.update_neighbors_at(p - IVec3::Y);
                 }
                 Phase::Cooldown => {
                     self.edit(p, cb::with_phase(b, Phase::Inactive), false);

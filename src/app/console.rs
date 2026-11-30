@@ -435,6 +435,16 @@ impl Game {
                 self.session.spawn_angle = voxelcraft::agent::command::spawn_angle(rotation, &self.session.player);
                 return Ok(format!("Set spawn point to {} {} {}", p.x, p.y, p.z));
             }
+            // R15c (ENV-05): in the End, `/time` sets the End's own clock
+            // (`TimeCommand`'s default clock is the dimension's).
+            Command::Time(time) if self.dimension == crate::world::terrain::Dimension::End => {
+                self.end_clock = (time * 24_000.0).round().max(0.0) as i64;
+                return Ok(format!("Set time to {}", self.end_clock));
+            }
+            Command::TimeAdd(ticks) if self.dimension == crate::world::terrain::Dimension::End => {
+                self.end_clock = self.end_clock.saturating_add(ticks).max(0);
+                return Ok(format!("Added {ticks} ticks"));
+            }
             Command::Time(time) => {
                 self.day_time = time.rem_euclid(1.0);
                 return Ok(format!("Set time to {}", (self.day_time * 24_000.0).round() as i64));
@@ -602,6 +612,20 @@ impl Game {
             Command::SetBlock(pos, block) => {
                 if !self.world.set_block(pos, block) {
                     return Err("block unchanged or unloaded".into());
+                }
+            }
+            // R15c (AUT-01b): `SetBlockCommand`'s `destroy` and `keep` modes.
+            Command::SetBlockDestroy(pos, block) => {
+                let broke = self.world.destroy_block(pos, true);
+                if !self.world.set_block(pos, block) && !broke {
+                    return Err("block unchanged or unloaded".into());
+                }
+            }
+            Command::SetBlockKeep(pos, block) => {
+                if self.world.get_block(pos) != Some(crate::world::block::Block::AIR)
+                    || !self.world.set_block(pos, block)
+                {
+                    return Err("Could not set the block".into());
                 }
             }
             Command::Dimension(to) => {

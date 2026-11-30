@@ -367,6 +367,9 @@ impl Game {
                 .or_else(|| existing.as_ref().and_then(|l| l.props.get("time")).and_then(|t| t.parse().ok()))
                 .unwrap_or(0.08),
             day_count: root_props.get("day_count").and_then(|value| value.parse().ok()).unwrap_or(0),
+            // R15c: older saves start the End's clock at 0, as a world new to
+            // Java's clocks does.
+            end_clock: root_props.get("end_clock").and_then(|value| value.parse().ok()).unwrap_or(0),
             credits_seen: root_props.get("credits_seen").is_some_and(|v| v == "1"),
             credits: None,
             owned_pearls: Default::default(),

@@ -639,6 +639,21 @@ impl World {
         self.emit_block_event(p, GameEvent::BlockDestroy, EventSource::NONE, Some(old));
     }
 
+    /// R15c (AUT-01b): `Level.destroyBlock(pos, drop)` from no entity (the
+    /// `/setblock … destroy` mode): break particles, the block's drops when
+    /// `drop`, air (its water kept), and `block_destroy`. False for air.
+    pub fn destroy_block(&mut self, p: IVec3, drop: bool) -> bool {
+        let Some(old) = self.get_block(p).filter(|&b| b != Block::AIR && !b.is_fluid()) else { return false };
+        if drop {
+            self.spill_block(p, old);
+        }
+        if !self.set_block(p, Block::AIR) {
+            return false;
+        }
+        self.post_destroyed(p, old);
+        true
+    }
+
     /// A mob changed the block at `cell` from `from` to `to`
     /// ([`crate::entity::EntityEvent::AnimalBlock`]), posting Java's event:
     /// `block_place` for a laid turtle egg or frogspawn

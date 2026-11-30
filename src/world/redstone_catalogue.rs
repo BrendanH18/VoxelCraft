@@ -115,6 +115,12 @@ fn analog(b: Block) -> bool {
         || super::wood::bookshelf::slots(b).is_some()
 }
 
+/// Java's `BlockBehaviour.hasAnalogOutputSignal` (the engine's
+/// `world::redstone::has_analog_output`).
+pub fn has_analog_output_signal(b: Block) -> bool {
+    analog(b)
+}
+
 /// Reacts to its power: the families `World::redstone_update` (and the
 /// automation and rail updates it hands on to) acts on when powered.
 fn reads_power(b: Block) -> bool {

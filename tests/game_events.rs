@@ -717,6 +717,57 @@ fn mob_block_changes_post_place_and_destroy() {
 /// v1.0 R15b (AUT-01b): `Level.destroyBlock`'s `block_destroy`: a torch
 /// losing its floor (`updateOrDestroy`, from no entity, naming the torch)
 /// and a mob's break (a silverfish's, from the mob).
+/// R15c (AUT-01b): a bone-mealed fungus breaks the plants its stem grows
+/// over (`HugeFungusFeature.placeStem`'s `destroyBlock(pos, true)`), which
+/// drop their loot and post `block_destroy` from no entity.
+#[test]
+fn a_planted_huge_fungus_destroys_the_plants_it_grows_over() {
+    use voxelcraft::world::nether_biome_blocks::{CRIMSON_FUNGUS, CRIMSON_NYLIUM, CRIMSON_ROOTS};
+    let mut w = world();
+    let roots = P + IVec3::Y;
+    w.set_block(P - IVec3::Y, CRIMSON_NYLIUM);
+    w.set_block(P, CRIMSON_FUNGUS);
+    w.set_block(roots, CRIMSON_ROOTS);
+    w.take_entity_game_events();
+    w.drops.clear();
+    // 40% of uses grow it.
+    for _ in 0..64 {
+        assert!(w.apply_bone_meal(P));
+        if w.get_block(roots) != Some(CRIMSON_ROOTS) {
+            break;
+        }
+    }
+    assert_ne!(w.get_block(roots), Some(CRIMSON_ROOTS), "the fungus grew");
+    let posted = at(&mut w, roots);
+    assert!(
+        posted.iter().any(|e| e.event == GameEvent::BlockDestroy && e.affected == Some(CRIMSON_ROOTS)),
+        "{posted:?}"
+    );
+    assert!(posted.iter().filter(|e| e.event == GameEvent::BlockDestroy).all(|e| e.source == EventSource::NONE));
+    assert!(w.drops.iter().any(|(_, s)| s.item == Item::from(CRIMSON_ROOTS)), "{:?}", w.drops);
+}
+
+/// R15c (AUT-01b): `/setblock … destroy` breaks what is there first
+/// (`SetBlockCommand`'s `Level.destroyBlock(pos, true)`): its drops and a
+/// `block_destroy` from no entity, naming the old block.
+#[test]
+fn setblock_destroy_posts_block_destroy() {
+    use voxelcraft::agent::command::Command;
+    assert!(matches!(Command::parse("setblock 8 145 8 stone destroy"), Ok(Command::SetBlockDestroy(..))));
+    assert!(matches!(Command::parse("setblock 8 145 8 stone keep"), Ok(Command::SetBlockKeep(..))));
+    assert!(matches!(Command::parse("setblock 8 145 8 stone replace"), Ok(Command::SetBlock(..))));
+    let mut w = world();
+    w.set_block(P, Block::PLANKS);
+    w.take_entity_game_events();
+    w.drops.clear();
+    assert!(w.destroy_block(P, true));
+    let posted = at(&mut w, P);
+    assert_eq!(kinds(&posted), [GameEvent::BlockDestroy]);
+    assert_eq!((posted[0].source, posted[0].affected), (EventSource::NONE, Some(Block::PLANKS)));
+    assert!(w.drops.iter().any(|(_, s)| s.item == Item::from(Block::PLANKS)), "{:?}", w.drops);
+    assert!(!w.destroy_block(P, true), "air has nothing to destroy");
+}
+
 #[test]
 fn destroyed_blocks_post_block_destroy() {
     let mut w = world();

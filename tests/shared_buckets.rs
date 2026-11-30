@@ -548,3 +548,25 @@ fn riders_of_a_chest_vehicle_use_buckets() {
     );
     assert_eq!(world.get_block(POUR), Some(Block::WATER));
 }
+
+/// R15c (ENV-01b): a rider uses entities from its seat, as Java's
+/// `startUseItem` has no vehicle check: shears in hand, the sheep under
+/// the crosshair is sheared.
+#[test]
+fn riders_use_entities_from_their_seat() {
+    use voxelcraft::{
+        entity::{MobKind, minecart::CartKind},
+        session::interact::{UseContext, Used},
+    };
+    let (mut world, mut agent, mut entities) = scene(Dimension::Overworld);
+    let cart = entities.spawn_cart(CartKind::Rideable, DVec3::new(5.5, 101.0, 2.5));
+    agent.player.vehicle = Some(cart);
+    entities.spawn(MobKind::Sheep, DVec3::new(5.5, 101.6, 3.9));
+    agent.inventory.slots[0] = Some(Stack::new(Item::SHEARS, 1));
+    let used = agent.use_held(0, &mut world, &mut entities, &UseContext { sneaking: false, others: &[] });
+    assert!(
+        matches!(used, Ok(Some(ref u)) if matches!(u.used, Used::Sheep { sheared: true })),
+        "{:?}",
+        used.map(|u| u.map(|u| u.used))
+    );
+}
