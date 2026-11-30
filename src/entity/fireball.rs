@@ -47,7 +47,6 @@ pub struct Fireball {
 }
 
 impl Fireball {
-
     /// v1.0 gap Track 8e: the level file's copy. A fireball is always on
     /// fire (`shouldBurn`), so its `Fire` is not kept.
     pub(super) fn save(&self) -> serde_json::Value {
