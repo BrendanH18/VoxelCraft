@@ -1,13 +1,39 @@
-//! v1.0 gap Track 2e: the fox's goals outside the shared table
-//! (`Fox.registerGoals`): `FaceplantGoal` (1), `StalkPreyGoal` (5),
-//! `FoxPounceGoal` and `SeekShelterGoal` (6), `FoxMeleeAttackGoal` and
-//! `SleepGoal` (7), `FoxEatBerriesGoal` and `LeapAtTargetGoal` (10),
-//! `FoxSearchForItemsGoal` (11)
-//! and `PerchAndSearchGoal` (13), each holding `MOVE`, beside the table's
-//! panic (2), breeding (3), avoiding (4), following a parent (8) and
-//! strolling (11). A goal starts only over goals of a strictly worse
-//! priority, and the pounce can't be interrupted.
+//! The fox's goals (`Fox.registerGoals`). R11e (v1.0 second gap round)
+//! moved them onto the shared selector ([`super::selector`]); the table is
+//! [`FOX`], in Java 26.3's registration order:
+//!
+//! | Priority | Goal | Flags |
+//! |---|---|---|
+//! | 0 | `FoxFloatGoal` | jump (every tick) |
+//! | 0 | `ClimbOnTopOfPowderSnowGoal` | jump (every tick) |
+//! | 1 | `FaceplantGoal` | look, jump, move |
+//! | 2 | `FoxPanicGoal(2.2)` | move |
+//! | 3 | `FoxBreedGoal(1.0)` | move, look |
+//! | 4 | `AvoidEntityGoal<Player>(16, 1.6, 1.4)` | move |
+//! | 4 | `AvoidEntityGoal<Wolf>(8, 1.6, 1.4)` | move |
+//! | 4 | `AvoidEntityGoal<PolarBear>(8, 1.6, 1.4)` | move |
+//! | 5 | `StalkPreyGoal` | move, look |
+//! | 6 | `FoxPounceGoal` (not interruptable) | move, jump |
+//! | 6 | `SeekShelterGoal(1.25)` | move |
+//! | 7 | `FoxMeleeAttackGoal(1.2)` | move, look (every tick) |
+//! | 7 | `SleepGoal` | move, look, jump |
+//! | 8 | `FoxFollowParentGoal(1.25)` | none |
+//! | 9 | `FoxStrollThroughVillageGoal(32, 200)` | move |
+//! | 10 | `FoxEatBerriesGoal(1.2, 12, 1)` | move, jump (every tick) |
+//! | 10 | `LeapAtTargetGoal(0.4)` | jump, move |
+//! | 11 | `WaterAvoidingRandomStrollGoal(1.0)` | move |
+//! | 11 | `FoxSearchForItemsGoal` | move |
+//! | 12 | `FoxLookAtPlayerGoal(24)` | look |
+//! | 13 | `PerchAndSearchGoal` | move, look |
+//!
+//! Every own goal but the float and the climb holds `MOVE`, so at most one
+//! runs at a time and its state is `fox::State::running`. Its `tick` runs
+//! on the updates the selector ticks it, and its path every tick
+//! ([`Mob::fox_goal_wish`]). The target selector is in
+//! [`crate::entity::fox`].
 use super::*;
+use super::registered::{Reg, Slot as S, r};
+use super::selector::{JUMP, LOOK, MOVE, Spec, every_tick, spec};
 use crate::entity::fox::{Prey, Running};
 
 /// `BlockPos.closerToCenterThan(pos, d)`.
@@ -92,26 +118,16 @@ impl Mob {
         self.fox.as_ref()?.target
     }
 
-    /// The `MOVE` holder of the fox's goals, for the shared table: the
-    /// running goal's priority (0 for the pounce, which nothing interrupts).
-    pub(crate) fn fox_move_priority(&self) -> Option<u8> {
-        let r = self.fox.as_ref()?.running?;
-        Some(if r.interruptable() { r.priority() } else { 0 })
-    }
-
-    /// The fox's `tick`, `aiStep` and its goals that outrank the shared table
-    /// (the faceplant and a running pounce), before the table runs.
-    pub(crate) fn fox_pre_think<W: MobWorld + ?Sized>(
-        &mut self,
-        world: &W,
-        rng: &mut Rng,
-        full: bool,
-        events: &mut Vec<EntityEvent>,
-    ) -> Option<(Option<DVec3>, f64)> {
+    /// `Fox.tick` and `Fox.aiStep` around the goal selectors (the fox's
+    /// tick count, the eased crouch and interest, the snarl and the
+    /// faceplant's block particles, losing the crouch without a target, and
+    /// water, a target or thunder waking it). The goals run on the shared
+    /// selector ([`FOX`]).
+    pub(crate) fn fox_ai_step(&mut self, rng: &mut Rng, events: &mut Vec<EntityEvent>) {
         let in_water = self.in_water;
         let at = self.pos + DVec3::Y * (self.shape().height * 0.8);
         let cell = self.pos.floor().as_ivec3();
-        let s = self.fox.as_mut()?;
+        let Some(s) = self.fox.as_mut() else { return };
         s.ticks = s.ticks.wrapping_add(1);
         s.animate();
         // v1.0 gap Track 2f: `aiStep`: one tick in 20 a defending fox
@@ -127,10 +143,6 @@ impl Mob {
         if s.target.is_none() {
             s.crouching = false;
             s.interested = false;
-        }
-        // `FoxFloatGoal.start` clears the states.
-        if in_water && s.running != Some(Running::Pounce) {
-            s.clear();
         }
         // `tick`: water, a target or thunder wakes it; water or sleep ends
         // sitting.
@@ -148,99 +160,119 @@ impl Mob {
             self.vel.x *= 0.91;
             self.vel.z *= 0.91;
         }
-        match s.running {
-            Some(Running::Pounce) => {
-                if full && !self.pounce_continues() {
-                    self.fox_stop(world);
-                } else {
-                    if full {
-                        self.pounce_tick(world, events);
-                    }
-                    self.stop_goal(world);
-                    return Some((None, 0.0));
-                }
-            }
-            Some(Running::Faceplant { countdown }) => {
-                if full {
-                    let left = countdown - 1;
-                    if !s.faceplanted || countdown <= 0 {
-                        self.fox_stop(world);
-                    } else {
-                        self.fox.as_mut().unwrap().running = Some(Running::Faceplant { countdown: left });
-                    }
-                }
-                if self.fox.as_ref().unwrap().running.is_some() {
-                    self.stop_goal(world);
-                    self.stop_navigation();
-                    self.hold_look();
-                    return Some((None, 0.0));
-                }
-            }
-            _ => {}
-        }
-        // `FaceplantGoal.canUse` (priority 1 takes MOVE from everything).
-        if full && self.fox.as_ref().unwrap().faceplanted {
-            self.fox_stop(world);
-            self.stop_goal(world);
-            self.stop_navigation();
-            self.fox.as_mut().unwrap().running = Some(Running::Faceplant { countdown: adjusted(40) });
-            self.hold_look();
-            return Some((None, 0.0));
-        }
-        None
     }
 
-    /// The fox's goals at priority 5 and worse, after the shared table ran:
-    /// `Some` is this tick's movement from one of them.
-    pub(super) fn fox_think<W: MobWorld + ?Sized>(
+    /// R11e: this tick's movement from the fox's own goal holding `MOVE`,
+    /// after the selector ran: its `tick` on the updates the selector ticked
+    /// it (`ticked`), and its path every tick.
+    pub(super) fn fox_goal_wish<W: MobWorld + ?Sized>(
         &mut self,
         world: &W,
         ctx: &Ctx,
         rng: &mut Rng,
-        full: bool,
         events: &mut Vec<EntityEvent>,
     ) -> Option<(Option<DVec3>, f64)> {
-        self.fox.as_ref()?;
-        let table = self.table_move_priority();
-        // A better table goal (or panic) took `MOVE`: the running goal stops.
-        if let Some(r) = self.fox.as_ref().unwrap().running
-            && table.is_some_and(|p| p < r.priority())
-        {
-            self.fox_stop(world);
+        let s = self.fox.as_mut()?;
+        let ticked = std::mem::take(&mut s.ticked);
+        let r = s.running?;
+        let wish = self.fox_tick(world, ctx, rng, ticked, r, events);
+        if matches!(r, Running::Faceplant { .. }) {
+            self.stop_navigation();
+            self.hold_look();
         }
-        if full {
-            if let Some(r) = self.fox.as_ref().unwrap().running
-                && !self.fox_continues(world, ctx, rng, r)
-            {
-                self.fox_stop(world);
-            }
-            let held = self.fox.as_ref().unwrap().running.map(|r| r.priority());
-            let blocker = held.into_iter().chain(table).min();
-            for (priority, goal) in CANDIDATES {
-                if blocker.is_some_and(|b| b <= *priority) {
-                    break;
-                }
-                if let Some(r) = self.fox_can_use(world, ctx, rng, *goal) {
-                    self.fox_stop(world);
-                    self.stop_goal(world);
-                    self.stop_navigation();
-                    if self.ai == Ai::Wander {
-                        self.ai = Ai::Idle;
-                        self.path_move = false;
-                    }
-                    self.fox_start(world, ctx, rng, r);
-                    break;
-                }
-            }
-        }
-        let r = self.fox.as_ref().unwrap().running?;
-        Some(self.fox_tick(world, ctx, rng, full, r, events))
+        Some(wish)
     }
 
-    /// The priority of the shared table's goal holding `MOVE` (a running
-    /// table goal, panic or a stroll).
-    fn table_move_priority(&self) -> Option<u8> {
-        self.table_holder().map(|(p, _)| p)
+    /// R11e: `FoxFloatGoal.canUse`: deeper than 0.25 in water, or in lava.
+    fn fox_float_can_use<W: MobWorld + ?Sized>(&self, world: &W) -> bool {
+        let c = self.fluid_contact(world, false);
+        c.water_height > 0.25 || c.in_lava()
+    }
+
+    pub(super) fn fox_own_can_use<W: MobWorld + ?Sized>(&mut self, w: &W, ctx: &Ctx, rng: &mut Rng, i: u8) -> bool {
+        match i {
+            FLOAT => self.fox_float_can_use(w),
+            CLIMB => self.climb_snow_can_use(w),
+            // `FaceplantGoal.canUse`.
+            FACEPLANT => self.fox.as_ref().is_some_and(|s| s.faceplanted),
+            _ => {
+                let Some(goal) = candidate(i) else { return false };
+                let found = self.fox_can_use(w, ctx, rng, goal);
+                if let Some(s) = self.fox.as_mut() {
+                    s.pending = found;
+                }
+                found.is_some()
+            }
+        }
+    }
+
+    pub(super) fn fox_own_can_continue<W: MobWorld + ?Sized>(&mut self, w: &W, ctx: &Ctx, rng: &mut Rng, i: u8) -> bool {
+        match i {
+            FLOAT => self.fox_float_can_use(w),
+            CLIMB => self.climb_snow_can_use(w),
+            // `canUse() && countdown > 0`.
+            FACEPLANT => {
+                let s = self.fox.as_ref();
+                s.is_some_and(|s| s.faceplanted && matches!(s.running, Some(Running::Faceplant { countdown }) if countdown > 0))
+            }
+            POUNCE => self.pounce_continues(),
+            _ => match self.fox.as_ref().and_then(|s| s.running).filter(|&r| own_of(r) == i) {
+                Some(r) => self.fox_continues(w, ctx, rng, r),
+                None => false,
+            },
+        }
+    }
+
+    pub(super) fn fox_own_start<W: MobWorld + ?Sized>(&mut self, w: &W, ctx: &Ctx, rng: &mut Rng, i: u8) {
+        match i {
+            // `FoxFloatGoal.start`: `clearStates`.
+            FLOAT => self.fox_clear_states(),
+            CLIMB => {}
+            // `countdown = adjustedTickDelay(40)`.
+            FACEPLANT => {
+                self.stop_navigation();
+                if let Some(s) = self.fox.as_mut() {
+                    s.running = Some(Running::Faceplant { countdown: adjusted(40) });
+                }
+            }
+            _ => {
+                if let Some(r) = self.fox.as_mut().and_then(|s| s.pending.take()) {
+                    self.fox_start(w, ctx, rng, r);
+                }
+            }
+        }
+    }
+
+    pub(super) fn fox_own_stop<W: MobWorld + ?Sized>(&mut self, w: &W, rng: &mut Rng, i: u8) {
+        if matches!(i, FLOAT | CLIMB) {
+            return;
+        }
+        if self.fox.as_ref().and_then(|s| s.running).is_some_and(|r| own_of(r) == i) {
+            self.fox_stop(w, rng);
+        }
+    }
+
+    pub(super) fn fox_own_tick(&mut self, i: u8) {
+        match i {
+            FLOAT => {}
+            // `jumpControl.jump()` (see the rabbit's).
+            CLIMB => self.goals.climb_snow = true,
+            _ => {
+                if let Some(s) = self.fox.as_mut() {
+                    if let Some(Running::Faceplant { countdown }) = &mut s.running {
+                        // `FaceplantGoal.tick`.
+                        *countdown -= 1;
+                    } else {
+                        s.ticked = true;
+                    }
+                }
+            }
+        }
+    }
+
+    /// After the goals: `wasInPowderSnow` for the next tick's climb goal.
+    pub(super) fn fox_after_goals<W: MobWorld + ?Sized>(&mut self, w: &W) {
+        self.was_in_powder_snow = self.in_powder_snow(w);
     }
 
     fn fox_can_use<W: MobWorld + ?Sized>(
@@ -358,7 +390,7 @@ impl Mob {
                 }
                 s.berries_next = selector::reduced(200 + rng.next_int(200) as i32);
                 let block = self.nearest_berries(world)?;
-                Some(Running::Berries { block, tries: 0, stay: 0, waited: 0 })
+                Some(Running::Berries { block, tries: 0, stay: 0, waited: 0, reached: false })
             }
             Candidate::Leap => {
                 let t = target?;
@@ -523,7 +555,7 @@ impl Mob {
                 };
                 let speed = self.goal_speed(1.2);
                 self.walk_to(world, block + IVec3::Y, 1, speed, false);
-                r = Running::Berries { block, tries: 0, stay, waited: 0 };
+                r = Running::Berries { block, tries: 0, stay, waited: 0, reached: false };
             }
             Running::Items => {
                 if let Some(at) = self.fox.as_ref().unwrap().item_near {
@@ -550,7 +582,7 @@ impl Mob {
     }
 
     /// `Goal.stop` for the running fox goal.
-    fn fox_stop<W: MobWorld + ?Sized>(&mut self, world: &W) {
+    fn fox_stop<W: MobWorld + ?Sized>(&mut self, world: &W, rng: &mut Rng) {
         let Some(r) = self.fox.as_mut().and_then(|s| s.running.take()) else { return };
         let target = self.fox_target();
         match r {
@@ -574,9 +606,10 @@ impl Mob {
                 s.interested = false;
                 s.pouncing = false;
             }
+            // `SleepGoal.stop`: a new countdown, `clearStates`.
             Running::Sleep => {
                 let s = self.fox.as_mut().unwrap();
-                s.sleep_countdown = None;
+                s.sleep_countdown = Some(rng.next_int(selector::reduced(140) as u32) as i32);
                 self.fox_clear_states();
             }
             Running::Perch { .. } => self.fox.as_mut().unwrap().sitting = false,
@@ -669,11 +702,12 @@ impl Mob {
                 (None, 0.0)
             }
             Running::Leap => (None, 0.0),
-            Running::Berries { block, tries, stay, waited } => {
-                // `FoxEatBerriesGoal.tick` and `MoveToBlockGoal.tick` (every tick).
+            Running::Berries { block, tries, stay, waited, reached } => {
+                // `FoxEatBerriesGoal.tick` (every tick) reads the last
+                // tick's `isReachedTarget`, then `MoveToBlockGoal.tick`
+                // (accepted distance 2, a new path every 100 tries).
                 let speed = self.goal_speed(1.2);
                 let above = block + IVec3::Y;
-                let reached = (above.as_dvec3() + 0.5).distance_squared(self.pos) < 4.0;
                 let mut waited = waited;
                 if reached {
                     if waited >= 40 {
@@ -686,11 +720,12 @@ impl Mob {
                     let at = self.pos + DVec3::Y * (self.shape().height * 0.8);
                     events.push(EntityEvent::Sound { sound: MobSound::Fox(crate::entity::fox::Cue::Sniff), pos: at });
                 }
+                let reached = (above.as_dvec3() + 0.5).distance_squared(self.pos) < 4.0;
                 let tries = if reached { tries - 1 } else { tries + 1 };
                 if !reached && tries % 100 == 0 {
                     self.walk_to(world, above, 1, speed, false);
                 }
-                self.fox.as_mut().unwrap().running = Some(Running::Berries { block, tries, stay, waited });
+                self.fox.as_mut().unwrap().running = Some(Running::Berries { block, tries, stay, waited, reached });
                 if reached {
                     return (None, 0.0);
                 }
@@ -843,10 +878,21 @@ impl Mob {
             if count > 0 {
                 events.push(EntityEvent::DropEquipment { stack: Stack::new(Item::SWEET_BERRIES, count), pos });
             }
-            events.push(EntityEvent::AnimalBlock { cell, from: b, to: ob::berry_bush(1), by: None });
+            // R11e: `SWEET_BERRY_BUSH_PICK_BERRIES` at the fox (1, 1) and
+            // `gameEvent(BLOCK_CHANGE, fox)`.
+            use crate::event_cues::Cue;
+            events.push(EntityEvent::Sound {
+                sound: MobSound::EventWith(Cue::SweetBerryBushPickBerries, 1000, 1000),
+                pos: self.pos,
+            });
+            events.push(EntityEvent::AnimalBlock { cell, from: b, to: ob::berry_bush(1), by: Some(self.uid) });
         } else if glow_berries(b) {
+            // R11e: `CaveVines.use`: the berry, `CAVE_VINES_PICK_BERRIES` at
+            // the vine, `gameEvent(BLOCK_CHANGE, fox)`.
             events.push(EntityEvent::DropEquipment { stack: Stack::new(Item::GLOW_BERRIES, 1), pos });
-            events.push(EntityEvent::AnimalBlock { cell, from: b, to: Block(b.0 - 1), by: None });
+            let cue = crate::event_cues::Cue::CaveVinesPickBerries;
+            events.push(EntityEvent::Sound { sound: MobSound::Event(cue), pos });
+            events.push(EntityEvent::AnimalBlock { cell, from: b, to: Block(b.0 - 1), by: Some(self.uid) });
         }
     }
 
@@ -899,8 +945,8 @@ fn perch_look(rng: &mut Rng) -> ((f64, f64), i32) {
     ((a.cos(), a.sin()), adjusted(80 + rng.next_int(20) as i32))
 }
 
-/// The fox goals the selector tries, in priority order (the faceplant
-/// runs before the table).
+/// The fox's own goals the shared selector runs through `fox_can_use`
+/// and its siblings.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Candidate {
     Stalk,
@@ -915,17 +961,81 @@ enum Candidate {
     Perch,
 }
 
-const CANDIDATES: &[(u8, Candidate)] = &[
-    (5, Candidate::Stalk),
-    (6, Candidate::Pounce),
-    (6, Candidate::Shelter),
-    (7, Candidate::Melee),
-    (7, Candidate::Sleep),
-    (9, Candidate::VillageStroll),
-    (10, Candidate::Berries),
-    (10, Candidate::Leap),
-    (11, Candidate::Items),
-    (13, Candidate::Perch),
+/// R11e: the fox's own goals ([`S::Own`]).
+pub(super) const FLOAT: u8 = 0;
+pub(super) const CLIMB: u8 = 1;
+pub(super) const FACEPLANT: u8 = 2;
+pub(super) const STALK: u8 = 3;
+pub(super) const POUNCE: u8 = 4;
+pub(super) const SHELTER: u8 = 5;
+pub(super) const MELEE: u8 = 6;
+pub(super) const SLEEP: u8 = 7;
+pub(super) const VILLAGE: u8 = 8;
+pub(super) const BERRIES: u8 = 9;
+pub(super) const LEAP: u8 = 10;
+pub(super) const ITEMS: u8 = 11;
+pub(super) const PERCH: u8 = 12;
+
+/// The candidate behind own goal `i`.
+fn candidate(i: u8) -> Option<Candidate> {
+    Some(match i {
+        STALK => Candidate::Stalk,
+        POUNCE => Candidate::Pounce,
+        SHELTER => Candidate::Shelter,
+        MELEE => Candidate::Melee,
+        SLEEP => Candidate::Sleep,
+        VILLAGE => Candidate::VillageStroll,
+        BERRIES => Candidate::Berries,
+        LEAP => Candidate::Leap,
+        ITEMS => Candidate::Items,
+        PERCH => Candidate::Perch,
+        _ => return None,
+    })
+}
+
+/// The own goal a running state belongs to.
+fn own_of(r: Running) -> u8 {
+    match r {
+        Running::Faceplant { .. } => FACEPLANT,
+        Running::Stalk => STALK,
+        Running::Pounce => POUNCE,
+        Running::Shelter => SHELTER,
+        Running::Melee { .. } => MELEE,
+        Running::Sleep => SLEEP,
+        Running::VillageStroll { .. } => VILLAGE,
+        Running::Berries { .. } => BERRIES,
+        Running::Leap => LEAP,
+        Running::Items => ITEMS,
+        Running::Perch { .. } => PERCH,
+    }
+}
+
+/// R11e: `Fox.registerGoals` in registration order (`goals::FOX` is panic,
+/// breed, the three avoid goals, follow parent, stroll). Flags from each
+/// goal's `setFlags`: `MoveToBlockGoal`, `MeleeAttackGoal` and the jump
+/// goals tick every update; `FoxPounceGoal` can't be interrupted.
+pub(super) const FOX: &[Reg] = &[
+    r(every_tick(0, JUMP), S::Own(FLOAT)),
+    r(every_tick(0, JUMP), S::Own(CLIMB)),
+    r(spec(1, LOOK | JUMP | MOVE), S::Own(FACEPLANT)),
+    r(spec(2, MOVE), S::Table(0)),
+    r(spec(3, MOVE | LOOK), S::Table(1)),
+    r(spec(4, MOVE), S::Table(2)),
+    r(spec(4, MOVE), S::Table(3)),
+    r(spec(4, MOVE), S::Table(4)),
+    r(spec(5, MOVE | LOOK), S::Own(STALK)),
+    r(Spec { priority: 6, flags: MOVE | JUMP, interruptable: false, every_tick: false }, S::Own(POUNCE)),
+    r(spec(6, MOVE), S::Own(SHELTER)),
+    r(every_tick(7, MOVE | LOOK), S::Own(MELEE)),
+    r(spec(7, MOVE | LOOK | JUMP), S::Own(SLEEP)),
+    r(spec(8, 0), S::Table(5)),
+    r(spec(9, MOVE), S::Own(VILLAGE)),
+    r(every_tick(10, MOVE | JUMP), S::Own(BERRIES)),
+    r(spec(10, JUMP | MOVE), S::Own(LEAP)),
+    r(spec(11, MOVE), S::Table(6)),
+    r(spec(11, MOVE), S::Own(ITEMS)),
+    r(spec(12, LOOK), S::Look(0)),
+    r(spec(13, MOVE | LOOK), S::Own(PERCH)),
 ];
 
 #[cfg(test)]

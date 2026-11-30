@@ -1,29 +1,29 @@
-//! Java 26.3 turtle goals (`Turtle.registerGoals`), in priority order:
+//! Java 26.3 turtle goals (`Turtle.registerGoals`). R11e (v1.0 second gap
+//! round) moved them onto the shared selector ([`super::selector`]); the
+//! table is [`TURTLE`], in registration order:
 //!
 //! | Priority | Goal | Flags | Here |
 //! |---|---|---|---|
-//! | 0 | `TurtlePanicGoal` (1.2) | move | [`Mob::turtle_steer`] |
+//! | 0 | `TurtlePanicGoal` (1.2) | move | own: [`PANIC`] |
 //! | 1 | `TurtleBreedGoal` (1.0) | move, look | the shared `BreedGoal` |
-//! | 1 | `TurtleLayEggGoal` (1.0, 16 blocks) | move, jump | `goals::Goal::LayEgg` |
+//! | 1 | `TurtleLayEggGoal` (1.0, 16 blocks) | move, jump (every tick) | `goals::Goal::LayEgg` |
 //! | 2 | `TemptGoal` (1.1, seagrass) | move, look | the shared `TemptGoal` |
-//! | 3 | `TurtleGoToWaterGoal` (1.0, 24 blocks) | move, jump | `goals::Goal::GoToWater` |
-//! | 4 | `TurtleGoHomeGoal` (1.0) | none | [`Mob::turtle_side_goals`] |
-//! | 7 | `TurtleTravelGoal` (1.0) | none | [`Mob::turtle_side_goals`] |
-//! | 8 | `LookAtPlayerGoal` | look | not modelled: it only turns the head |
-//! | 9 | `TurtleRandomStrollGoal` (1.0, every 100) | move | [`Mob::turtle_steer`] |
+//! | 3 | `TurtleGoToWaterGoal` (1.0, 24 blocks) | move, jump (every tick) | `goals::Goal::GoToWater` |
+//! | 4 | `TurtleGoHomeGoal` (1.0) | none | own: [`GO_HOME`] |
+//! | 7 | `TurtleTravelGoal` (1.0) | none | own: [`TRAVEL`] |
+//! | 8 | `LookAtPlayerGoal` (8) | look | the shared look goal |
+//! | 9 | `TurtleRandomStrollGoal` (1.0, every 100) | move | own: [`STROLL`] |
 //!
-//! The move goals share the one-goal selector in [`super::goals`], which is
-//! exact for goals that all hold `MOVE`. Going home and travelling have no
-//! flags, so they run beside whatever move goal is running: each replans
-//! only when navigation is done, as in Java. They are evaluated after the
-//! move goals of priority 3 or better and before the stroll, which is their
-//! place in Java's registration order.
+//! Going home and travelling have no flags, so they run beside whatever
+//! move goal is running and plan a leg only when navigation is done, as in
+//! Java; the turtle follows whichever path was planned last.
 //!
 //! Java saves only `home_pos` and `has_egg` (VoxelCraft's `animals::State`
 //! `home` and `pregnant`); everything here is transient.
 use glam::{DVec3, IVec3};
 
-use super::selector::reduced;
+use super::registered::{Reg, Slot as S, r};
+use super::selector::{JUMP, LOOK, MOVE, every_tick, reduced, spec};
 use super::{Ai, JavaGoals, Mob};
 use crate::entity::{Ctx, MobWorld, Rng};
 use crate::world::{block::Block, terrain::SEA_LEVEL};
@@ -46,7 +46,6 @@ pub(crate) struct Goals {
     close_to_home_ticks: i32,
     /// `Turtle.travelPos`: `TurtleTravelGoal` is running while it is set.
     travel: Option<IVec3>,
-    travel_running: bool,
     travel_stuck: bool,
     water: MoveToBlock,
     nest: MoveToBlock,
@@ -56,7 +55,32 @@ pub(crate) struct Goals {
     lay_counter: i32,
     /// An egg clutch the lay goal placed this tick: the cell and egg count.
     pub(crate) laid: Option<(IVec3, u8)>,
+    /// R11e: `PanicGoal.posX/Y/Z`, found by `canUse`.
+    panic_to: Option<IVec3>,
+    /// R11e: `RandomStrollGoal.wantedX/Y/Z`, found by `canUse`.
+    stroll_to: Option<IVec3>,
 }
+
+/// R11e: the turtle's own goals ([`S::Own`]).
+pub(super) const PANIC: u8 = 0;
+pub(super) const GO_HOME: u8 = 1;
+pub(super) const TRAVEL: u8 = 2;
+pub(super) const STROLL: u8 = 3;
+
+/// R11e: `Turtle.registerGoals` (`goals::TURTLE` is panic, breed, lay egg,
+/// tempt, go to water, go home, travel, stroll; the own goals replace its
+/// panic, home, travel and stroll entries).
+pub(super) const TURTLE: &[Reg] = &[
+    r(spec(0, MOVE), S::Own(PANIC)),
+    r(spec(1, MOVE | LOOK), S::Table(1)),
+    r(every_tick(1, MOVE | JUMP), S::Table(2)),
+    r(spec(2, MOVE | LOOK), S::Table(3)),
+    r(every_tick(3, MOVE | JUMP), S::Table(4)),
+    r(spec(4, 0), S::Own(GO_HOME)),
+    r(spec(7, 0), S::Own(TRAVEL)),
+    r(spec(8, LOOK), S::Look(0)),
+    r(spec(9, MOVE), S::Own(STROLL)),
+];
 
 /// `TurtleEggBlock.isSand`.
 fn sand<W: MobWorld + ?Sized>(w: &W, p: IVec3) -> bool {
@@ -258,52 +282,125 @@ impl Mob {
         }
     }
 
-    /// `TurtleGoHomeGoal` and `TurtleTravelGoal`, which have no flags: on the
-    /// full update, stop them if they can't continue, start them if they can,
-    /// and tick the running ones.
-    pub(crate) fn turtle_side_goals<W: MobWorld + ?Sized>(&mut self, w: &W, ctx: &Ctx, rng: &mut Rng) {
-        let in_love = self.animal.as_ref().is_some_and(|a| a.love > 0.0);
-        let has_egg = self.has_egg();
-        // Cleanup.
-        let nav_done = self.nav.is_done();
+    pub(super) fn turtle_can_use<W: MobWorld + ?Sized>(&mut self, w: &W, ctx: &Ctx, rng: &mut Rng, i: u8) -> bool {
+        match i {
+            PANIC => self.turtle_panic_can_use(w, ctx, rng),
+            // `TurtleGoHomeGoal.canUse`.
+            GO_HOME => !self.baby && (self.has_egg() || rng.next_int(reduced(700) as u32) == 0 && !self.home_within(64.0)),
+            // `TurtleTravelGoal.canUse`.
+            TRAVEL => !self.turtle_going_home() && !self.has_egg() && self.in_water,
+            // `TurtleRandomStrollGoal.canUse`: on land, not heading home,
+            // without eggs, then `RandomStrollGoal.canUse` (not steered, idle
+            // under 100 ticks, one chance in `reducedTickDelay(100)`,
+            // `DefaultRandomPos.getPos(10, 7)`).
+            STROLL => {
+                let found = (self.turtle_may_stroll()
+                    && !self.head.carrying_mob
+                    && self.idle < 5.0
+                    && rng.next_int(reduced(100) as u32) == 0)
+                    .then(|| self.default_random_pos(w, ctx, rng, 10, 7))
+                    .flatten();
+                self.turtle_mut().stroll_to = found;
+                found.is_some()
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn turtle_can_continue(&mut self, i: u8) -> bool {
+        let (nav_done, in_love, has_egg) =
+            (self.nav.is_done(), self.animal.as_ref().is_some_and(|a| a.love > 0.0), self.has_egg());
         let home_far = !self.home_within(7.0);
         let t = self.turtle_mut();
-        if t.going_home && !(home_far && !t.home_stuck && t.close_to_home_ticks <= 300) {
-            t.going_home = false;
+        match i {
+            // `PanicGoal.canContinueToUse`, `RandomStrollGoal.canContinueToUse`.
+            PANIC | STROLL => !nav_done,
+            GO_HOME => home_far && !t.home_stuck && t.close_to_home_ticks <= reduced(600),
+            TRAVEL => !nav_done && !t.travel_stuck && !t.going_home && !in_love && !has_egg,
+            _ => false,
         }
-        if t.travel_running && !(!nav_done && !t.travel_stuck && !t.going_home && !in_love && !has_egg) {
-            t.travel_running = false;
-            t.travel = None;
-        }
-        // Start, in registration order.
-        if !self.turtle_going_home()
-            && !self.baby
-            && (has_egg || rng.next_int(reduced(700) as u32) == 0 && !self.home_within(64.0))
-        {
-            let t = self.turtle_mut();
-            t.going_home = true;
-            t.home_stuck = false;
-            t.close_to_home_ticks = 0;
-        }
-        let (in_water, pos) = (self.in_water, self.pos);
-        let t = self.turtle_mut();
-        if !t.travel_running && !t.going_home && !has_egg && in_water {
-            let dx = rng.next_int(1025) as i32 - 512;
-            let mut dy = rng.next_int(9) as i32 - 4;
-            let dz = rng.next_int(1025) as i32 - 512;
-            if dy as f64 + pos.y > (SEA_LEVEL - 1) as f64 {
-                dy = 0;
+    }
+
+    pub(super) fn turtle_start<W: MobWorld + ?Sized>(&mut self, w: &W, rng: &mut Rng, i: u8) {
+        match i {
+            // `PanicGoal.start`: `moveTo(pos, 1.2)`.
+            PANIC => {
+                if let Some(p) = self.turtle_mut().panic_to.take() {
+                    let s = self.panic_speed();
+                    self.walk_to(w, p, 1, s, false);
+                }
             }
-            t.travel = Some((pos + IVec3::new(dx, dy, dz).as_dvec3()).floor().as_ivec3());
-            t.travel_running = true;
-            t.travel_stuck = false;
+            GO_HOME => {
+                let t = self.turtle_mut();
+                t.going_home = true;
+                t.home_stuck = false;
+                t.close_to_home_ticks = 0;
+            }
+            // `TurtleTravelGoal.start`: a spot up to 512 across and 4 up or
+            // down (not above sea level).
+            TRAVEL => {
+                let pos = self.pos;
+                let dx = rng.next_int(1025) as i32 - 512;
+                let mut dy = rng.next_int(9) as i32 - 4;
+                let dz = rng.next_int(1025) as i32 - 512;
+                if dy as f64 + pos.y > (SEA_LEVEL - 1) as f64 {
+                    dy = 0;
+                }
+                let t = self.turtle_mut();
+                t.travel = Some((pos + IVec3::new(dx, dy, dz).as_dvec3()).floor().as_ivec3());
+                t.travel_stuck = false;
+            }
+            STROLL => {
+                if let Some(p) = self.turtle_mut().stroll_to.take() {
+                    let s = self.stroll_speed();
+                    self.walk_to(w, p, 1, s, false);
+                }
+            }
+            _ => {}
         }
-        // Tick.
-        if self.turtle_going_home() {
-            self.go_home_tick(w, ctx, rng);
+    }
+
+    pub(super) fn turtle_stop(&mut self, i: u8) {
+        let t = self.turtle_mut();
+        match i {
+            GO_HOME => t.going_home = false,
+            TRAVEL => t.travel = None,
+            _ => {}
         }
-        if self.turtle().is_some_and(|t| t.travel_running) {
-            self.travel_tick(w, ctx, rng);
+    }
+
+    pub(super) fn turtle_goal_tick<W: MobWorld + ?Sized>(&mut self, w: &W, ctx: &Ctx, rng: &mut Rng, i: u8) {
+        match i {
+            GO_HOME => self.go_home_tick(w, ctx, rng),
+            TRAVEL => self.travel_tick(w, ctx, rng),
+            _ => {}
+        }
+    }
+
+    /// The turtle's movement: the panic's or stroll's path while it holds
+    /// `MOVE`, or, with no goal holding `MOVE`, the leg the home or travel
+    /// goal planned (`None` leaves a table goal's walk to the selector).
+    pub(super) fn turtle_wish<W: MobWorld + ?Sized>(&mut self, w: &W) -> Option<(Option<DVec3>, f64)> {
+        let table = super::registered::table(self.kind)?;
+        let speed = match self.goals.sel.holder(MOVE).map(|g| table[g].slot) {
+            Some(S::Own(PANIC)) => self.panic_speed(),
+            Some(S::Own(STROLL)) => self.stroll_speed(),
+            Some(_) => return None,
+            None if !self.nav.is_done() => self.nav.speed,
+            None => return None,
+        };
+        Some((self.follow_path(w, speed, false), speed))
+    }
+
+    /// After the goals: the hit's panic wears off (`getLastDamageSource`
+    /// forgets it), and the move control's stop when nothing moves it.
+    pub(super) fn turtle_after_goals(&mut self, dt: f32) {
+        if self.ai == Ai::Panic {
+            self.ai_timer -= dt;
+            if self.ai_timer <= 0.0 && !self.slot_running(S::Own(PANIC)) {
+                self.ai = Ai::Idle;
+                self.path_move = false;
+            }
         }
     }
 
@@ -361,82 +458,12 @@ impl Mob {
         }
     }
 
-    /// Movement when no move goal of priority 3 or better runs: panic, the
-    /// land stroll, then whatever path the go-home or travel goal planned.
-    pub(crate) fn turtle_steer<W: MobWorld + ?Sized>(
-        &mut self,
-        dt: f32,
-        w: &W,
-        ctx: &Ctx,
-        rng: &mut Rng,
-    ) -> (Option<DVec3>, f64) {
-        if let Some(wish) = self.turtle_panic(dt, w, ctx, rng) {
-            return wish;
-        }
-        if self.ai == Ai::Panic {
-            self.ai = Ai::Idle;
-        }
-        // `TurtleRandomStrollGoal` (`RandomStrollGoal`, every 100 ticks): on
-        // land, not heading home, without eggs; it runs until its path ends.
-        if self.ai == Ai::Wander && self.path_move && self.nav.is_done() {
-            self.ai = Ai::Idle;
-            self.path_move = false;
-        }
-        let full = self.goals.ticks.wrapping_sub(1).wrapping_add(self.uid).is_multiple_of(2)
-            || self.goals.ticks.wrapping_sub(1) <= 1;
-        if self.ai == Ai::Idle
-            && full
-            && self.turtle_may_stroll()
-            && self.idle < 5.0
-            && rng.next_int(reduced(100) as u32) == 0
-            && let Some(p) = self.default_random_pos(w, ctx, rng, 10, 7)
-        {
-            let s = self.stroll_speed();
-            if self.walk_to(w, p, 1, s, false) {
-                self.ai = Ai::Wander;
-                self.ai_timer = 30.0;
-                self.path_move = true;
-            }
-        }
-        if self.nav.is_done() {
-            return (None, 0.0);
-        }
-        let s = self.nav.speed;
-        (self.follow_path(w, s, false), s)
-    }
-
-    /// `TurtlePanicGoal`: run to water within 7 blocks (Manhattan, one up or
-    /// down) unless standing inside a block, else to a random spot within 5;
-    /// a fresh target each time the last is reached while the hit is fresh.
-    fn turtle_panic<W: MobWorld + ?Sized>(
-        &mut self,
-        dt: f32,
-        w: &W,
-        ctx: &Ctx,
-        rng: &mut Rng,
-    ) -> Option<(Option<DVec3>, f64)> {
-        if self.ai != Ai::Panic {
-            return None;
-        }
-        self.ai_timer -= dt;
-        if self.ai_timer <= 0.0 && self.nav.is_done() {
-            self.ai = Ai::Idle;
-            self.path_move = false;
-            self.stop_navigation();
-            return None;
-        }
-        self.turtle_panic_plan(w, ctx, rng);
-        let s = self.panic_speed();
-        Some((self.follow_path(w, s, false), s))
-    }
-
-    /// `TurtlePanicGoal.canUse`/`start`: while the hit is fresh and the last
-    /// run is done, plan the next one. Runs before the flagless goals tick
-    /// (priority 0 starts before they do), so a going-home turtle that is
-    /// hurt runs for water rather than along a path home planned that tick.
-    pub(crate) fn turtle_panic_plan<W: MobWorld + ?Sized>(&mut self, w: &W, ctx: &Ctx, rng: &mut Rng) {
-        if self.ai != Ai::Panic || self.ai_timer <= 0.0 || !self.nav.is_done() {
-            return;
+    /// `TurtlePanicGoal.canUse`: while the hit is fresh (`shouldPanic`),
+    /// water within 7 blocks (Manhattan, one up or down) unless standing
+    /// inside a block, else `DefaultRandomPos.getPos(5, 4)`.
+    fn turtle_panic_can_use<W: MobWorld + ?Sized>(&mut self, w: &W, ctx: &Ctx, rng: &mut Rng) -> bool {
+        if self.ai != Ai::Panic || self.ai_timer <= 0.0 {
+            return false;
         }
         let feet = self.pos.floor().as_ivec3();
         let open = crate::physics::collision_top(w, feet).is_none();
@@ -448,10 +475,8 @@ impl Mob {
             })
             .flatten()
             .or_else(|| self.default_random_pos(w, ctx, rng, 5, 4));
-        if let Some(p) = target {
-            let s = self.panic_speed();
-            self.walk_to(w, p, 1, s, false);
-        }
+        self.turtle_mut().panic_to = target;
+        target.is_some()
     }
 
     /// The egg clutch the lay goal placed this tick, if any.

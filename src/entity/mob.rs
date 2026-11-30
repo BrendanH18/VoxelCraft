@@ -36,7 +36,9 @@ pub(crate) mod hostile;
 mod illager;
 mod navigate;
 pub(crate) use navigate::is_sand;
+mod fish;
 mod fox;
+pub(crate) mod panda_ai;
 mod nether_ai;
 mod ocelot;
 mod polar_bear;
@@ -3344,6 +3346,10 @@ impl Mob {
             self.stop_goal(world);
             return (None, 0.0);
         }
+        // R11e: `Fox.tick`/`aiStep` before its goals.
+        if self.fox.is_some() {
+            self.fox_ai_step(rng, events);
+        }
         // R10: a registered table's selector runs before the behaviours it
         // holds the flags for (sitting, the wolf's and polar bear's attacks).
         // R11b: unless the mount pass already ran it this tick.
@@ -3360,8 +3366,15 @@ impl Mob {
         if self.kind == MobKind::Rabbit {
             self.rabbit_after_goals(world, rng, events);
         }
+        if self.kind == MobKind::Turtle {
+            self.turtle_after_goals(dt);
+        }
+        if self.kind.is_fish() {
+            self.fish_after_goals(dt);
+        }
+        // R11e: the panda's whole table runs on the shared selector.
         if self.panda.is_some() {
-            let base = self.run_goals(world, ctx, rng);
+            let base = registered_goals.flatten();
             if let Some(wish) = self.panda_think(world, rng, events) {
                 return wish;
             }
@@ -3372,20 +3385,13 @@ impl Mob {
         if let Some(wish) = self.polar_think(world, rng, events) {
             return wish;
         }
-        // v1.0 gap Track 2e: the fox's goals around the shared table
-        // (`FoxMoveControl` holds it still while it can't move).
+        // v1.0 gap Track 2e: the fox's goals (R11e: its whole table on the
+        // shared selector, `mob::fox`); `FoxMoveControl` holds it still
+        // while it can't move.
         if self.fox.is_some() {
-            let full = self.goals.full(self.uid);
-            let wish = match self.fox_pre_think(world, rng, full, events) {
-                Some(wish) => {
-                    self.goals.ticks = self.goals.ticks.wrapping_add(1);
-                    Some(wish)
-                }
-                None => {
-                    let base = self.run_goals(world, ctx, rng);
-                    self.fox_think(world, ctx, rng, full, events).or(base)
-                }
-            };
+            self.fox_after_goals(world);
+            let base = registered_goals.flatten();
+            let wish = self.fox_goal_wish(world, ctx, rng, events).or(base);
             let s = self.fox.as_ref().unwrap();
             let can_move = s.can_move(self.animal.as_ref().is_some_and(|a| a.sleeping));
             let wish = wish.map(|w| if can_move { w } else { (None, 0.0) });
@@ -3451,8 +3457,9 @@ impl Mob {
         if self.kind == MobKind::Bee {
             return super::bee::steer(self, dt, world, ctx, rng, events);
         }
+        // R11e: the turtle's goals all run in its registered table.
         if self.kind == MobKind::Turtle {
-            return self.turtle_steer(dt, world, ctx, rng);
+            return (None, 0.0);
         }
         if self.frog.is_some() {
             return self.frog_steer(dt, world, ctx, rng);

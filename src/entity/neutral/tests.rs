@@ -54,6 +54,12 @@ fn provoked(kind: MobKind, forgive: bool, universal: bool, extra: &[DVec3]) -> E
     e.spawn_ticks = u64::from(e.mobs[0].uid);
     e.attack(0, DVec3::X, 0.5);
     e.update(0.05, &grid(), &ctx(dimension(kind)));
+    // R11e: a polar bear's anger follows its target, which its
+    // `HurtByTargetGoal` (or `ResetUniversalAngerTargetGoal`) takes on its
+    // next full update, as R11's wolf tests read it.
+    if kind == MobKind::PolarBear {
+        e.update(0.05, &grid(), &ctx(dimension(kind)));
+    }
     e
 }
 

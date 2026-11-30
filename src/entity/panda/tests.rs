@@ -3,7 +3,10 @@ use crate::{
     entity::{Target, monster_spawns::PackGroup},
     physics::{BlockSource, test_util::Grid},
     simulation::lighting::SpawnLight,
-    world::terrain::{Biome, Dimension},
+    world::{
+        block::Block,
+        terrain::{Biome, Dimension},
+    },
 };
 struct Habitat(Grid);
 impl BlockSource for Habitat {

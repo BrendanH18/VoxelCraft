@@ -295,7 +295,8 @@ fn thunder_wakes_foxes_and_sends_them_for_cover() {
     e.fox_upkeep(&ctx(1.0));
     let mut events = Vec::new();
     let mut rng = crate::entity::Rng::new(1);
-    e.mobs[f].fox_pre_think(&w, &mut rng, true, &mut events);
+    let _ = &w;
+    e.mobs[f].fox_ai_step(&mut rng, &mut events);
     assert!(!e.mobs[f].animal.as_ref().unwrap().sleeping);
     assert!(e.mobs[f].fox.as_ref().unwrap().thundering);
 }
@@ -332,7 +333,8 @@ fn faceplanted_foxes_kick_up_the_snow() {
     for _ in 0..100 {
         e.mobs[f].fox.as_mut().unwrap().faceplanted = true;
         let mut events = Vec::new();
-        e.mobs[f].fox_pre_think(&w, &mut rng, false, &mut events);
+        let _ = &w;
+        e.mobs[f].fox_ai_step(&mut rng, &mut events);
         kicks += events
             .iter()
             .filter(

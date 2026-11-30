@@ -46,6 +46,8 @@ pub(crate) enum Avoided {
     Vindicator,
     Vex,
     Illusioner,
+    /// R11e: the fox's `AvoidEntityGoal<PolarBear>`.
+    PolarBear,
 }
 
 /// `AvoidEntityGoal(mob, class, maxDist, walkSpeedModifier, sprintSpeedModifier)`.
@@ -78,7 +80,8 @@ pub(crate) enum Goal {
     /// `TurtleGoToWaterGoal` (`MoveToBlockGoal`, every tick).
     GoToWater,
     /// `TurtleGoHomeGoal` and `TurtleTravelGoal`: flagless goals that run
-    /// beside the move goals (`turtle::Mob::turtle_side_goals`).
+    /// beside the move goals (R11e: the turtle's own goals on the shared
+    /// selector, `mob::turtle`; these entries keep the table's indices).
     GoHome,
     Travel,
     Stroll,
@@ -142,12 +145,13 @@ const CAT: &[Entry] = &[
     e(10, G::Breed, 0.8),
     e(11, G::Stroll, 0.8),
 ];
-// Foxes have no tempt goal either.
+// Foxes have no tempt goal either. R11e: the polar bear's avoid goal.
 const FOX: &[Entry] = &[
     e(2, G::Panic, 2.2),
     e(3, G::Breed, 1.0),
     avoid(4, Avoided::Player, 16.0, 1.6, 1.4),
     avoid(4, Avoided::Wolf, 8.0, 1.6, 1.4),
+    avoid(4, Avoided::PolarBear, 8.0, 1.6, 1.4),
     e(8, G::FollowParent, 1.25),
     e(11, G::Stroll, 1.0),
 ];
@@ -390,6 +394,7 @@ pub(crate) fn avoided_kind(what: Avoided, kind: MobKind) -> bool {
         Avoided::Vindicator => kind == MobKind::Vindicator,
         Avoided::Vex => kind == MobKind::Vex,
         Avoided::Illusioner => kind == MobKind::Illusioner,
+        Avoided::PolarBear => kind == MobKind::PolarBear,
     }
 }
 
@@ -450,6 +455,8 @@ pub(crate) struct Goals {
     pub parrot: super::parrot::Goals,
     /// R11c: the llama's target selector ([`super::llama`]).
     pub llama: Option<Box<super::llama::LlamaAi>>,
+    /// R11e: the fish's panic and swim spots ([`super::fish`]).
+    pub fish: super::fish::Goals,
 }
 
 impl Goals {
@@ -507,11 +514,6 @@ impl Mob {
     }
 
     fn priority_of_running(&self, t: &[Entry]) -> Option<u8> {
-        // v1.0 gap Track 2e: a running fox goal holds `MOVE` at its priority.
-        if let Some(p) = self.fox_move_priority() {
-            let table = self.goals.running.map(|i| t[i as usize].priority);
-            return Some(table.map_or(p, |q| q.min(p)));
-        }
         if let Some(i) = self.goals.running {
             return Some(t[i as usize].priority);
         }
@@ -606,12 +608,6 @@ impl Mob {
                 self.stop_stroll();
                 self.nav.stop();
                 return Some((None, 0.0));
-            }
-        }
-        if self.kind == MobKind::Turtle {
-            self.turtle_panic_plan(world, ctx, rng);
-            if full {
-                self.turtle_side_goals(world, ctx, rng);
             }
         }
         let i = self.goals.running?;
@@ -1070,6 +1066,9 @@ impl Mob {
                         t.targetable
                             && t.alive
                             && !trusted.contains(&Some(t.id))
+                            // R11e: the fox's `AVOID_PLAYERS` skips discreet
+                            // (sneaking) players.
+                            && !(self.kind == MobKind::Fox && t.sneaking)
                             && d.x.abs() <= a.dist + self.shape().half_width
                             && d.z.abs() <= a.dist + self.shape().half_width
                             && d.y.abs() <= 3.0 + self.shape().height
@@ -1113,10 +1112,10 @@ impl Mob {
             // `CatAvoidEntityGoal` and `WolfAvoidEntityGoal`: untamed only.
             (MobKind::Cat | MobKind::Wolf, _) => !tame,
             (MobKind::Ocelot, _) => !self.ocelot.as_ref().is_some_and(|s| s.trusting),
-            // Foxes asleep don't flee; nor (v1.0 gap Track 2f) defending ones.
-            (MobKind::Fox, _) => {
-                !self.animal.as_ref().is_some_and(|s| s.sleeping) && !self.fox.as_ref().is_some_and(|s| s.defending)
-            }
+            // v1.0 gap Track 2f: defending foxes don't flee (each avoid
+            // goal's predicate; R11e: sleeping ones do, as in Java: the
+            // goal outranks `SleepGoal`, whose `stop` wakes them).
+            (MobKind::Fox, _) => !self.fox.as_ref().is_some_and(|s| s.defending),
             // `TradeWithPlayerGoal` shares priority 1 and was registered first.
             (MobKind::WanderingTrader, _) => !self.villager.as_ref().is_some_and(|v| v.trading || v.sleeping),
             _ => true,
