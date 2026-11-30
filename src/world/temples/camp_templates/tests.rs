@@ -148,7 +148,10 @@ fn common_chests_give_camp_maps_for_other_biomes_only() {
         for s in items.iter().filter(|s| s.item == CAMP_MAP) {
             let i = s.entity_data as usize - 1;
             assert_ne!(DESTINATIONS[i].0, Biome::Swamp, "never a map to the swamp camp from a swamp");
-            assert_eq!(s.name.as_str(), Some(DESTINATIONS[i].1));
+            // R7c: Java's `item_name`, not a custom name.
+            assert_eq!(s.name.as_str(), None);
+            assert_eq!(s.item_name.map(|n| n.text()), Some(DESTINATIONS[i].1));
+            assert_eq!(s.display_name(), DESTINATIONS[i].1);
             seen.insert(i);
         }
     }

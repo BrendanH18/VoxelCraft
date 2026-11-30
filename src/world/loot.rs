@@ -715,7 +715,13 @@ fn roll_table(
                     "set_instrument" => {
                         stack.item = crate::item::Item(crate::item::Item::GOAT_HORN.0 + rng.bounded(4) as u16);
                     }
-                    // v0.16 Track D: an abandoned camp map's `filled_map.*` name.
+                    // v0.16 Track D: an abandoned camp map's `filled_map.*` name,
+                    // R7c: as Java's `item_name` where the function targets it.
+                    "set_name" if m["target"].as_str() == Some("item_name") => {
+                        if let Some(key) = m["name"]["translate"].as_str() {
+                            stack.item_name = crate::inventory::ItemName::new(key);
+                        }
+                    }
                     "set_name" => {
                         if let Some(key) = m["name"]["translate"].as_str().and_then(|k| k.strip_prefix("filled_map.")) {
                             let words: Vec<String> = key
@@ -734,7 +740,7 @@ fn roll_table(
                             stack.entity_data = i as u32 + 1;
                         }
                         if let Some(mapped) = resolve(stack) {
-                            stack = crate::inventory::Stack { name: stack.name, ..mapped };
+                            stack = crate::inventory::Stack { name: stack.name, item_name: stack.item_name, ..mapped };
                         } else {
                             discard = true;
                         }

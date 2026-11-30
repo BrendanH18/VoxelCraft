@@ -357,7 +357,16 @@ fn stack_strings_round_trip_every_component() {
         assert_eq!(stack_from_str(&format!("{id}:1:0::0::0:~:~:~:{bad}")), None, "{bad}");
     }
     assert_eq!(stack_from_str(&format!("{id}:1:0::0::0:~:~:~:~:not*base64")), None);
-    assert_eq!(stack_from_str(&format!("{id}:1:0::0::0:~:~:~:~:~:extra")), None);
+    // R7c: Java's `item_name` is the field after the payload.
+    let named = Stack { item_name: voxelcraft::inventory::ItemName::new("filled_map.bamboo_camp_map"), ..Stack::new(Item::FILLED_MAP, 1) };
+    let text = stack_to_string(Some(named));
+    assert_eq!(text, format!("{}:1:0::0::0:~:~:~:~:~:filled_map.bamboo_camp_map", Item::FILLED_MAP.0));
+    let back = stack_from_str(&text).unwrap().unwrap();
+    assert_eq!(back, named);
+    assert_eq!(back.display_name(), "Bamboo Camp Map");
+    assert!(!back.stacks_with(&Stack::new(Item::FILLED_MAP, 1)));
+    assert_eq!(stack_from_str(&format!("{id}:1:0::0::0:~:~:~:~:~:Not-A-Key")), None);
+    assert_eq!(stack_from_str(&format!("{id}:1:0::0::0:~:~:~:~:~:~:extra")), None);
     // A saved payload past Java's limits is rejected.
     let json = serde_json::to_vec(&serde_json::json!({"writable_book": vec!["p"; 101]})).unwrap();
     assert_eq!(c::Payload::from_field(&base64(&json)), None);
