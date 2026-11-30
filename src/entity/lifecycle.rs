@@ -279,6 +279,8 @@ impl Entities {
             self.mobs[i].local_difficulty = local_difficulty;
             self.mobs[i].trader_night = (0.5..0.96).contains(&self.village_time);
             self.mobs[i].update(dt, world, ctx, &mut self.rng, &mut events);
+            // R13b: `TradeWithVillager`'s gaze lock reaches its partner now.
+            self.apply_gaze_lock(i);
             // R13b: `ShowTradesToPlayer` read due offers: draw them and let it
             // finish its tick with them.
             if self.trade_sequences.is_some()

@@ -206,6 +206,23 @@ impl Game {
         self.open_waiting_levels();
     }
 
+    /// R13b: a villager keeps the POI tickets of memories from the
+    /// dimension it left (Java's tickets stay with that dimension's
+    /// `PoiManager` until the memory is forgotten): each tick every level
+    /// learns the tickets the other levels' villagers hold on its POIs.
+    pub(super) fn share_foreign_claims(&mut self) {
+        let mut away = self.mobs.entities.away_claims();
+        for l in &self.levels {
+            away.extend(l.entities.away_claims());
+        }
+        let here = self.dimension;
+        self.mobs.entities.set_foreign_claims(away.iter().filter(|(d, _)| *d == here).map(|(_, c)| *c));
+        for l in &mut self.levels {
+            let d = l.dimension;
+            l.entities.set_foreign_claims(away.iter().filter(|(e, _)| *e == d).map(|(_, c)| *c));
+        }
+    }
+
     /// Ticks the background levels that come before (`before`) or after the
     /// host's level in Java's level order.
     pub(super) fn tick_levels(&mut self, before: bool) {

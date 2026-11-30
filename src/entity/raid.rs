@@ -698,6 +698,27 @@ impl VillageSections {
         7
     }
 
+    /// R13b: [`VillageSections::sections_to_village`] for the sections
+    /// within two of section `s` (x fastest, then y, then z): the Chebyshev
+    /// distance to the nearest village section, at most 7.
+    pub fn distance_grid(&self, s: IVec3) -> Vec<u8> {
+        let mut out = vec![7u8; 125];
+        for v in &self.sections {
+            let d = *v - s;
+            if d.abs().max_element() > 8 {
+                continue;
+            }
+            for (i, cell) in out.iter_mut().enumerate() {
+                let c = IVec3::new(i as i32 % 5 - 2, i as i32 / 5 % 5 - 2, i as i32 / 25 - 2);
+                let r = (d - c).abs().max_element();
+                if r <= 6 {
+                    *cell = (*cell).min(r as u8);
+                }
+            }
+        }
+        out
+    }
+
     /// Track 2f: whether section `s` (section coordinates) holds an
     /// occupied village POI.
     pub fn has_section(&self, s: IVec3) -> bool {
@@ -1015,6 +1036,14 @@ impl Entities {
                 claimed.extend(v.job.filter(|_| v.job_local()));
                 claimed.extend(v.potential_job.filter(|_| v.local(Memory::PotentialJob)));
                 meetings.extend(v.meeting.filter(|_| v.local(Memory::Meeting)));
+            }
+        }
+        // R13b: tickets villagers in other dimensions hold here.
+        for c in &self.foreign_claims {
+            if c.kind == 2 {
+                meetings.insert(c.pos);
+            } else {
+                claimed.insert(c.pos);
             }
         }
         let mut v = VillageSections { built: Some(now), ..Default::default() };

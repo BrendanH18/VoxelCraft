@@ -150,7 +150,7 @@ impl Generation {
 }
 
 /// Which world a generator, world or save belongs to.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub enum Dimension {
     #[default]
     Overworld,

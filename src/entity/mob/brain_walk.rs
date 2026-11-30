@@ -198,6 +198,13 @@ pub(crate) struct Walking {
     stroll_ok: u32,
     /// `SetClosestHomeAsWalkTarget`'s `lastUpdate` (in the mob's ticks).
     home_next: u32,
+    /// R13b: its `batchCache` (positions and when they expire, in the
+    /// mob's ticks).
+    home_cache: Vec<(IVec3, i64)>,
+    /// R13b: `sectionsToVillage` for the sections within two of the mob's
+    /// (x fastest, then y, then z), sensed with `toward_village` for
+    /// `GoToClosestVillage`'s scorer.
+    pub(crate) village_grid: Option<(IVec3, Vec<u8>)>,
     ticks: u32,
     /// Sensed by the entity pass for `VillageBoundRandomStroll`: whether the
     /// mob is in a village, and the section centre it heads for otherwise.
@@ -1059,26 +1066,32 @@ impl Mob {
                 if walking || self.walking.ticks < self.walking.home_next {
                     return false;
                 }
+                // `findClosest(HOME, .., 48, ANY)`: the closest in the stream
+                // (the first on a tie), more than two blocks off.
                 let here = self.pos.floor().as_ivec3();
-                let mut best: Option<(i32, IVec3)> = None;
-                world.village_pois(&mut |p, b| {
-                    let d = (p - here).length_squared();
-                    if b.is_bed_head() && d <= 48 * 48 && best.is_none_or(|(e, _)| d < e) {
-                        best = Some((d, p));
-                    }
-                });
-                let Some((d, bed)) = best.filter(|&(d, _)| d > 4) else { return false };
-                let _ = d;
-                self.walking.home_next = self.walking.ticks + 20 + rng.next_int(20);
-                let speed_now = self.walk_speed(speed);
-                if self.walk_to(world, bed, 1, speed_now, false) {
-                    self.set_walk(Some(Walk {
+                let stream = crate::entity::villager::homes_in_range(world, here, 48);
+                let closest = stream.iter().copied().min_by_key(|&p| crate::entity::villager::block_dist_sqr(p, here));
+                if closest.is_none_or(|p| crate::entity::villager::block_dist_sqr(p, here) <= 4) {
+                    return false;
+                }
+                // R13b: Java's batch: at most four homes in the stream its
+                // 40-tick cache doesn't hold, and the one a path reaches.
+                let last = i64::from(self.walking.ticks) + i64::from(rng.next_int(20));
+                self.walking.home_next = last as u32 + 20;
+                let mut cache = std::mem::take(&mut self.walking.home_cache);
+                let (batch, tried) = crate::entity::villager::home_batch(&stream, &mut cache, last);
+                let start = path::Start { pos: self.pos, on_ground: self.on_ground, in_water: self.in_water };
+                let found = path::find_path(world, &self.caps(false), start, &batch, 1);
+                match found.filter(|p| p.reached).map(|p| p.target).filter(|t| batch.contains(t)) {
+                    Some(bed) => self.set_walk(Some(Walk {
                         to: WalkTo::Point(bed.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)),
                         speed,
                         close: 1,
-                    }));
+                    })),
+                    None if tried < 5 => cache.retain(|&(_, t)| t >= last),
+                    None => {}
                 }
-                self.stop_navigation();
+                self.walking.home_cache = cache;
                 true
             }
             Opt::InsideBrownian(speed) => {
@@ -1108,11 +1121,35 @@ impl Mob {
                 if walking || self.walking.in_village {
                     return false;
                 }
-                if let Some(at) = self
-                    .walking
-                    .toward_village
-                    .and_then(|c| self.pos_towards(world, ctx, rng, 15, 7, c, std::f64::consts::FRAC_PI_2))
-                {
+                // R13b: Java's five `LandRandomPos.getPos(15, 7)` spots scored
+                // by `-sectionsToVillage`: the first nearer the village than
+                // the villager's own section, else the last as near.
+                let Some((base, grid)) = self.walking.village_grid.clone() else { return true };
+                let sections = |p: IVec3| {
+                    let d = p.div_euclid(IVec3::splat(16)) - base;
+                    if d.abs().max_element() > 2 {
+                        7
+                    } else {
+                        i32::from(grid[((d.z + 2) * 25 + (d.y + 2) * 5 + d.x + 2) as usize])
+                    }
+                };
+                let here = sections(self.pos.floor().as_ivec3());
+                let mut target = None;
+                for _ in 0..5 {
+                    let Some(p) = self.random_pos_by(world, rng, 15, 7, true, |q| -f64::from(sections(q))) else {
+                        continue;
+                    };
+                    let d = sections(p);
+                    if d < here {
+                        target = Some(p);
+                        break;
+                    }
+                    if d == here {
+                        target = Some(p);
+                    }
+                }
+                let _ = ctx;
+                if let Some(at) = target {
                     self.set_walk(Some(Walk {
                         to: WalkTo::Point(at.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)),
                         speed,

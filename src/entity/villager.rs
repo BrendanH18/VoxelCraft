@@ -308,6 +308,15 @@ pub struct Villager {
     /// R13: each `AcquirePoi` instance (potential job site, home, meeting
     /// point; not saved).
     pub(crate) acquire: [super::villager_poi::Acquire; 3],
+    /// R13b: `NearestLivingEntitySensor` (`scanRate` 20): ticks to its next
+    /// scan (`None` before its first, which comes `nextInt(20)` ticks in)
+    /// and the villagers of `NEAREST_LIVING_ENTITIES` from the last, nearest
+    /// first. Not saved, as Java's sensors and this memory aren't.
+    pub(crate) sense_in: Option<i32>,
+    pub(crate) nearest_living: Vec<u32>,
+    /// R13b: `NearestBedSensor`'s `batchCache` (positions and when they
+    /// expire, in game ticks). Not saved.
+    pub(crate) bed_cache: Vec<(IVec3, i64)>,
     /// R13: the dimension of the potential job site, home, meeting point
     /// and job site memories (`GlobalPos`), `None` for this one. A villager
     /// keeps them through a portal; the walk that needs one forgets it
@@ -422,6 +431,9 @@ impl Villager {
             potential_job: None,
             job_walk: None,
             acquire: Default::default(),
+            sense_in: None,
+            nearest_living: Vec::new(),
+            bed_cache: Vec::new(),
             dims: [None; 4],
             special: None,
             heroes: Vec::new(),
@@ -898,6 +910,50 @@ pub(crate) fn poi_stream_order(
         cap *= 2;
     }
     (pz - (cz - chunk_radius), px - (cx - chunk_radius), p.y.div_euclid(16), spread & (cap as u32 - 1), [p.y, p.z, p.x])
+}
+
+/// R13b: the HOME POIs (bed heads) within `radius` blocks of `center`
+/// (`distSqr`) in Java's `PoiManager.getInRange` stream order.
+pub(crate) fn homes_in_range<W: MobWorld + ?Sized>(world: &W, center: IVec3, radius: i32) -> Vec<IVec3> {
+    let mut all: Vec<IVec3> = Vec::new();
+    world.village_pois(&mut |p, b| {
+        if b.is_bed_head() {
+            all.push(p);
+        }
+    });
+    let section = |p: IVec3| p.div_euclid(IVec3::splat(16));
+    let mut found: Vec<((i32, i32, i32, u32, [i32; 3]), IVec3)> = all
+        .iter()
+        .copied()
+        .filter(|&p| block_dist_sqr(p, center) <= i64::from(radius) * i64::from(radius))
+        .map(|p| {
+            let n = all.iter().filter(|&&q| section(q) == section(p)).count();
+            (poi_stream_order(center, radius, p, n), p)
+        })
+        .collect();
+    found.sort_by_key(|&(order, _)| order);
+    found.into_iter().map(|(_, p)| p).collect()
+}
+
+/// R13b: the batch `NearestBedSensor` and `SetClosestHomeAsWalkTarget`
+/// path to: the homes of `stream` its cache doesn't hold, each counted
+/// (`triedCount`) and, while the count is under five, taken and cached
+/// until `last_update + 40`. Returns the batch and the count.
+pub(crate) fn home_batch(stream: &[IVec3], cache: &mut Vec<(IVec3, i64)>, last_update: i64) -> (Vec<IVec3>, u32) {
+    let mut tried = 0;
+    let mut batch = Vec::new();
+    for &p in stream {
+        if cache.iter().any(|&(q, _)| q == p) {
+            continue;
+        }
+        tried += 1;
+        if tried >= 5 {
+            continue;
+        }
+        cache.push((p, last_update + 40));
+        batch.push(p);
+    }
+    (batch, tried)
 }
 
 /// `BlockPos.distSqr` between block positions.
@@ -1420,6 +1476,8 @@ impl Entities {
             if !m.alive() || !world.entity_ticking(m.pos.floor().as_ivec3()) {
                 continue;
             }
+            // R13b: the bed sensor's path capabilities.
+            let bed_caps = (m.age < 0).then(|| m.caps(false));
             let Some(v) = &mut m.villager else { continue };
             if std::mem::take(&mut v.day_clock) {
                 // R13: an older save's day-clock times, shifted to game time.
@@ -1446,16 +1504,21 @@ impl Entities {
             // run every tick in `villager_poi_tick`.
             let adult = m.age >= 0;
             // v1.0 gap Track 2e: `NearestBedSensor` (babies' `NEAREST_BED`
-            // for `JumpOnBed`): the closest bed within 48 blocks.
+            // for `JumpOnBed`). R13b: Java's sensor: at most four homes
+            // within 48 in the POI stream that its 40-tick cache doesn't
+            // hold, and the one a path reaches; the memory stays otherwise.
             if m.age < 0 {
-                let mut best: Option<(f64, IVec3)> = None;
-                world.village_pois(&mut |p, b| {
-                    let d = m.pos.distance_squared(p.as_dvec3() + 0.5);
-                    if b.is_bed() && d <= 48.0 * 48.0 && best.is_none_or(|(e, _)| d < e) {
-                        best = Some((d, p));
-                    }
-                });
-                m.walking.nearest_bed = best.map(|(_, p)| p);
+                let cell = m.pos.floor().as_ivec3();
+                let last = now + i64::from(self.rng.next_int(20));
+                let stream = homes_in_range(world, cell, 48);
+                let (batch, tried) = home_batch(&stream, &mut v.bed_cache, last);
+                let start = super::path::Start { pos: m.pos, on_ground: m.on_ground, in_water: m.in_water };
+                let path = bed_caps.and_then(|caps| super::path::find_path(world, &caps, start, &batch, 1));
+                match path.filter(|p| p.reached).map(|p| p.target).filter(|t| batch.contains(t)) {
+                    Some(bed) => m.walking.nearest_bed = Some(bed),
+                    None if tried < 5 => v.bed_cache.retain(|&(_, t)| t >= last),
+                    None => {}
+                }
             }
             let activity = schedule_activity(tick, m.age < 0);
             v.activity = activity;

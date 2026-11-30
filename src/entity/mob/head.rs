@@ -1964,32 +1964,43 @@ impl crate::entity::Entities {
                         }
                     }
                 }
+                // R13b: `GoToClosestVillage`'s scorer outside a village.
+                let grid = (!in_village).then(|| {
+                    let s = at.div_euclid(glam::IVec3::splat(16));
+                    (s, self.raids.villages.distance_grid(s))
+                });
                 let w = &mut self.mobs[i].walking;
                 w.in_village = in_village;
                 w.toward_village = toward;
                 w.villages = villages;
+                w.village_grid = grid;
             }
         }
         // Track 2f: `lockGazeAndWalkToEachOther`'s other half: the partner
         // looks at and walks to the villager that locked it (0.5, 2 short).
-        let locks: Vec<(usize, u32, DVec3, DVec3)> = self
-            .mobs
-            .iter_mut()
-            .filter_map(|m| {
-                let uid = m.walking.lock_with.take()?;
-                Some((*by_uid.get(&uid)?, m.uid, m.pos, m.look_eye()))
-            })
-            .collect();
-        for (j, uid, pos, eye) in locks {
-            let b = &mut self.mobs[j];
-            if b.alive() && b.kind == MobKind::Villager {
-                b.head.target = Some(Tracked::Mob(uid, eye));
-                b.walking.walk = Some(super::brain_walk::Walk {
-                    to: super::brain_walk::WalkTo::Mob(uid, pos),
-                    speed: 0.5,
-                    close: 2,
-                });
-            }
+        // R13b: the entity pass hands each lock over as the villager's tick
+        // ends ([`Entities::apply_gaze_lock`]); any left go here.
+        for i in 0..self.mobs.len() {
+            self.apply_gaze_lock(i);
+        }
+    }
+
+    /// R13b: `lockGazeAndWalkToEachOther`'s other half for the lock mob `i`
+    /// just made: the partner's `LOOK_TARGET` and `WALK_TARGET` are set at
+    /// once, so a partner whose tick comes later in this one turns this
+    /// tick, as in Java.
+    pub(crate) fn apply_gaze_lock(&mut self, i: usize) {
+        let Some(m) = self.mobs.get_mut(i) else { return };
+        let Some(uid) = m.walking.lock_with.take() else { return };
+        let (me, pos, eye) = (m.uid, m.pos, m.look_eye());
+        let Some(b) = self.mobs.iter_mut().find(|b| b.uid == uid) else { return };
+        if b.alive() && b.kind == MobKind::Villager {
+            b.head.target = Some(Tracked::Mob(me, eye));
+            b.walking.walk = Some(super::brain_walk::Walk {
+                to: super::brain_walk::WalkTo::Mob(me, pos),
+                speed: 0.5,
+                close: 2,
+            });
         }
     }
 }

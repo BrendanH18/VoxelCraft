@@ -28,6 +28,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::{Arrow, Entities, ItemEntity, Mob, MobKind, XpOrb, decor, eye, fireball, minecart, potion, thrown, tnt};
 use crate::world::World;
 use crate::world::region::Props;
+use crate::world::terrain::Dimension;
 
 /// The entities of one unloaded storage chunk (Java's `ChunkEntities`).
 #[derive(Default)]
@@ -75,6 +76,8 @@ pub(super) struct EntityStorage {
     /// R13b: the meeting bells stored villagers hold one of the bell's 32
     /// tickets on, with ticket counts.
     meetings: FxHashMap<IVec3, u32>,
+    /// R13b: the tickets stored villagers hold in other dimensions.
+    away: FxHashMap<Away, u32>,
     /// The same claims by 16-block cell, one entry per claim, so a raid's
     /// bell can find stored claims near it without walking them all.
     claim_cells: FxHashMap<IVec3, Vec<IVec3>>,
@@ -98,6 +101,36 @@ struct Claims {
     cells: FxHashMap<IVec3, Vec<IVec3>>,
     /// R13b: meeting bell tickets (not in `cells`).
     meetings: FxHashMap<IVec3, u32>,
+    /// R13b: tickets in other dimensions.
+    away: FxHashMap<Away, u32>,
+}
+
+/// R13b: a ticket a stored villager holds in another dimension.
+type Away = (Dimension, super::villager_poi::AwayClaim);
+
+/// R13b: one more (`add`) or one fewer ticket of villager `m` in other
+/// dimensions in `map`.
+fn count_away(map: &mut FxHashMap<Away, u32>, m: &Mob, add: bool) {
+    let Some(v) = m.villager.as_deref().filter(|_| m.kind == MobKind::Villager && m.alive()) else { return };
+    for c in super::villager_poi::away_claims(v) {
+        if add {
+            *map.entry(c).or_default() += 1;
+        } else if let Some(n) = map.get_mut(&c) {
+            *n -= 1;
+            if *n == 0 {
+                map.remove(&c);
+            }
+        }
+    }
+}
+
+/// R13b: the stored index's number for a dimension.
+fn dimension_code(d: Dimension) -> u8 {
+    match d {
+        Dimension::Overworld => 0,
+        Dimension::Nether => 1,
+        Dimension::End => 2,
+    }
 }
 
 /// R13b: one more ticket on `p` in `map`.
@@ -198,6 +231,13 @@ impl EntityStorage {
         self.jobs.keys().chain(self.disk.jobs.keys()).copied()
     }
 
+    /// R13b: the tickets stored villagers (in memory and in records) hold
+    /// in other dimensions.
+    pub(super) fn away_claims(&self) -> impl Iterator<Item = Away> + '_ {
+        let all = self.away.iter().chain(self.disk.away.iter());
+        all.flat_map(|(&c, &n)| std::iter::repeat_n(c, n as usize))
+    }
+
     /// R13b: the tickets stored villagers hold on meeting bell `p`.
     pub(super) fn meeting_claims(&self, p: IVec3) -> u32 {
         self.meetings.get(&p).copied().unwrap_or(0) + self.disk.meetings.get(&p).copied().unwrap_or(0)
@@ -238,6 +278,7 @@ impl EntityStorage {
 
     pub(super) fn store_mob(&mut self, chunk: IVec3, m: Mob) {
         add_count(&mut self.meetings, villager_meeting(&m));
+        count_away(&mut self.away, &m, true);
         if let Some((home, job)) = villager_claims(&m) {
             for (map, p) in [(&mut self.beds, home), (&mut self.jobs, job)] {
                 if let Some(p) = p {
@@ -251,6 +292,7 @@ impl EntityStorage {
 
     fn release_claims(&mut self, m: &Mob) {
         release_count(&mut self.meetings, villager_meeting(m));
+        count_away(&mut self.away, m, false);
         let Some((home, job)) = villager_claims(m) else { return };
         for (map, p) in [(&mut self.beds, home), (&mut self.jobs, job)] {
             if let Some(p) = p
@@ -461,6 +503,7 @@ impl Entities {
                     self.storage.disk.add(home, job);
                 }
                 add_count(&mut self.storage.disk.meetings, villager_meeting(m));
+                count_away(&mut self.storage.disk.away, m, true);
                 if m.alive() && m.creaking.as_ref().is_some_and(|s| s.home.is_some()) {
                     self.storage.disk_creakings.insert(m.uid);
                 }
@@ -521,6 +564,7 @@ impl Entities {
                     self.storage.disk.release(home, job);
                 }
                 release_count(&mut self.storage.disk.meetings, villager_meeting(m));
+                count_away(&mut self.storage.disk.away, m, false);
                 self.storage.disk_creakings.remove(&m.uid);
             }
             self.mobs.append(&mut scratch.mobs);
@@ -554,6 +598,11 @@ impl Entities {
                 claims.push(format!("{kind}{}x{n}", pos(p)));
             }
         }
+        // R13b: "A" entries are tickets in other dimensions: the dimension,
+        // the kind, the POI (older games skip them).
+        for ((d, c), n) in &self.storage.disk.away {
+            claims.push(format!("A{},{},{}x{n}", dimension_code(*d), c.kind, pos(&c.pos)));
+        }
         let mut uids: Vec<u32> = self.storage.disk_creakings.iter().copied().collect();
         uids.sort_unstable();
         claims.extend(uids.iter().map(|u| format!("c{u}")));
@@ -573,6 +622,18 @@ impl Entities {
             }
             let Some((at, n)) = rest.split_once('x') else { continue };
             let c: Vec<i32> = at.split(',').filter_map(|v| v.parse().ok()).collect();
+            if kind == "A" {
+                let (&[d, k, x, y, z], Ok(n)) = (&c[..], n.parse::<u32>()) else { continue };
+                let d = match d {
+                    0 => Dimension::Overworld,
+                    1 => Dimension::Nether,
+                    2 => Dimension::End,
+                    _ => continue,
+                };
+                let claim = super::villager_poi::AwayClaim { kind: k.clamp(0, 2) as u8, pos: IVec3::new(x, y, z) };
+                *self.storage.disk.away.entry((d, claim)).or_default() += n.min(64);
+                continue;
+            }
             let (&[x, y, z], Ok(n)) = (&c[..], n.parse::<u32>()) else { continue };
             let p = Some(IVec3::new(x, y, z));
             for _ in 0..n.min(64) {
