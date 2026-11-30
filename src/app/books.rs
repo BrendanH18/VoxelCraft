@@ -8,33 +8,53 @@
 use glam::IVec3;
 
 use super::Game;
-use super::gui::{BUTTON_H, Key, Screen, Size, Step, TextField, Widget};
+use super::gui::{BUTTON_H, Key, Look, Rect, Screen, Size, Step, TextField, Widget, style};
 use crate::render::ui::Ui;
 use voxelcraft::content::books;
 use voxelcraft::inventory::components::{WRITABLE_MAX_PAGES, WRITABLE_PAGE_LENGTH};
 use winit::keyboard::KeyCode;
 
-/// `BookViewScreen.IMAGE_WIDTH`/`IMAGE_HEIGHT`, the page text's offsets.
+/// `BookViewScreen.IMAGE_WIDTH`/`IMAGE_HEIGHT`, the page text's offsets
+/// from the book's top left, which `backgroundTop` puts 2 pixels down.
 const IMAGE: f32 = 192.0;
+const TOP: f32 = 2.0;
 const TEXT_X: f32 = 36.0;
-const TEXT_Y: f32 = 30.0;
+const TEXT_Y: f32 = TOP + 30.0;
 const LINE: f32 = 9.0;
-const PAPER: [f32; 4] = [0.93, 0.89, 0.78, 1.0];
-const INK: [f32; 4] = [0.05, 0.05, 0.05, 1.0];
+/// v1.0 R17b: `book.png`'s colours: the page's paper and the cover's
+/// leather from its dark edge in.
+const PAPER: [f32; 4] = crate::render::ui::rgb(0xFEF8EA);
+const INK: [f32; 4] = crate::render::ui::rgb(0x000000);
 
 fn book_left(sw: f32) -> f32 {
     ((sw - IMAGE) / 2.0).floor()
 }
 
-/// The book's page and its indicator, as `BookViewScreen.render` lays them out.
+/// v1.0 R17b: the open book as `book.png` lays it out at the book's top
+/// left: the cover from x 20 to 165 and y 1 to 180 (a dark edge, then the
+/// leather), the page from x 27 to 160 and y 8 to 171. Original drawing in
+/// the texture's colours.
+fn draw_book(ui: &mut Ui, left: f32) {
+    let (x, y) = (left, TOP);
+    ui.rect(x + 20.0, y - 1.0, 146.0, 180.0, style::srgb(0x1C0F00));
+    ui.rect(x + 21.0, y, 144.0, 178.0, style::srgb(0x4C1A0B));
+    ui.rect(x + 22.0, y + 1.0, 142.0, 176.0, style::srgb(0x652816));
+    ui.rect(x + 23.0, y + 2.0, 140.0, 174.0, style::srgb(0x75321E));
+    ui.rect(x + 26.0, y + 5.0, 136.0, 168.0, style::srgb(0xD1BFA1));
+    ui.rect(x + 27.0, y + 6.0, 134.0, 166.0, style::srgb(0xF9EED0));
+    ui.rect(x + 28.0, y + 7.0, 132.0, 164.0, PAPER);
+}
+
+/// The book's page and its indicator, as `BookViewScreen.visitText` lays
+/// them out: the indicator right-aligned at x 148, y 16, and at most 14
+/// lines (`128 / 9`) from (36, 30), all in black.
 pub(super) fn draw_page(ui: &mut Ui, sw: f32, page: &str, index: usize, count: usize, caret: bool) {
     let left = book_left(sw);
-    ui.rect(left + 20.0, 2.0, IMAGE - 40.0, IMAGE - 10.0, [0.45, 0.3, 0.18, 1.0]);
-    ui.rect(left + 24.0, 6.0, IMAGE - 48.0, IMAGE - 18.0, PAPER);
+    draw_book(ui, left);
     let indicator = format!("Page {} of {}", index + 1, count.max(1));
-    ui.text_flat(left + IMAGE - 44.0 - Ui::text_width(&indicator), 18.0, &indicator, INK);
+    ui.text_flat(left + 148.0 - Ui::text_width(&indicator), TOP + 16.0, &indicator, INK);
     let lines = books::wrap(page, books::PAGE_WIDTH, Ui::text_width);
-    for (i, line) in lines.iter().take(books::PAGE_LINES + 2).enumerate() {
+    for (i, line) in lines.iter().take(books::PAGE_LINES).enumerate() {
         ui.text_flat(left + TEXT_X, TEXT_Y + i as f32 * LINE, line, INK);
     }
     if caret {
@@ -44,17 +64,49 @@ pub(super) fn draw_page(ui: &mut Ui, sw: f32, page: &str, index: usize, count: u
     }
 }
 
-/// The page buttons (`PageButton` at x 43 and 116, y 157).
+/// The page buttons (`PageButton` at x 43 and 116, y 157 from the book's
+/// top), drawn by [`draw_page_arrow`].
 fn page_buttons<Id>(sw: f32, back: Id, forward: Id, show_back: bool, show_forward: bool) -> Vec<Widget<Id>> {
     let left = book_left(sw);
     let mut out = Vec::new();
     if show_back {
-        out.push(Widget::button(back, [left + 43.0, 157.0, 23.0, 13.0], "<"));
+        out.push(Widget::custom(back, [left + 43.0, TOP + 157.0, 23.0, 13.0]));
     }
     if show_forward {
-        out.push(Widget::button(forward, [left + 116.0, 157.0, 23.0, 13.0], ">"));
+        out.push(Widget::custom(forward, [left + 116.0, TOP + 157.0, 23.0, 13.0]));
     }
     out
+}
+
+/// v1.0 R17b: `PageButton`'s arrow (`widget/page_forward`, 23 x 13, and
+/// `page_backward` mirrored), paper-coloured, red while hovered or
+/// focused: a curled shaft into a head. Original drawing in the sprites'
+/// colours.
+fn draw_page_arrow(ui: &mut Ui, [x, y, w, _]: Rect, forward: bool, look: Look) {
+    let (edge, fill) = if look.hot() {
+        (style::srgb(0xCE1F00), style::srgb(0xE58A62))
+    } else {
+        (style::srgb(0xC5B091), style::srgb(0xFDF6E5))
+    };
+    // Rows of (start, length) from the left, for the forward arrow.
+    const HEAD: [(f32, f32); 8] =
+        [(14.0, 7.0), (13.0, 8.0), (14.0, 7.0), (15.0, 6.0), (14.0, 7.0), (13.0, 8.0), (13.0, 4.0), (16.0, 3.0)];
+    const SHAFT: [(f32, f32); 5] = [(6.0, 1.0), (5.0, 3.0), (4.0, 5.0), (3.0, 11.0), (4.0, 10.0)];
+    let at = |sx: f32, len: f32| if forward { x + sx } else { x + w - sx - len };
+    for (row, &(sx, len)) in HEAD.iter().enumerate() {
+        ui.rect(at(sx, len), y + 2.0 + row as f32, len, 1.0, edge);
+        if len > 2.0 {
+            ui.rect(at(sx + 1.0, len - 2.0), y + 2.0 + row as f32, len - 2.0, 1.0, fill);
+        }
+    }
+    for (row, &(sx, len)) in SHAFT.iter().enumerate() {
+        ui.rect(at(sx, len), y + 4.0 + row as f32, len, 1.0, edge);
+        if len > 2.0 {
+            ui.rect(at(sx + 1.0, len - 2.0), y + 4.0 + row as f32, len - 2.0, 1.0, fill);
+        }
+    }
+    ui.rect(at(5.0, 9.0), y + 9.0, 9.0, 1.0, edge);
+    ui.rect(at(6.0, 8.0), y + 10.0, 8.0, 1.0, edge);
 }
 
 // ---- Book and quill ---------------------------------------------------------
@@ -120,6 +172,10 @@ impl BookEdit {
 
 impl Screen<Game> for BookEdit {
     type Id = EditId;
+
+    fn draw_custom(&self, _: &Game, ui: &mut Ui, id: EditId, rect: Rect, look: Look) {
+        draw_page_arrow(ui, rect, id != EditId::Back, look);
+    }
 
     fn title(&self, _: &Game) -> String {
         if self.signing.is_some() { String::new() } else { "Edit Book".into() }
@@ -213,9 +269,7 @@ impl Screen<Game> for BookEdit {
     fn background(&self, _: &Game, ui: &mut Ui, (sw, sh): Size) {
         ui.rect(0.0, 0.0, sw, sh, [0.0, 0.0, 0.0, 0.45]);
         if self.signing.is_some() {
-            let left = book_left(sw);
-            ui.rect(left + 20.0, 2.0, IMAGE - 40.0, IMAGE - 10.0, [0.45, 0.3, 0.18, 1.0]);
-            ui.rect(left + 24.0, 6.0, IMAGE - 48.0, IMAGE - 18.0, PAPER);
+            draw_book(ui, book_left(sw));
             let cx = (sw / 2.0).floor();
             let label = "Enter Book Title:";
             ui.text_flat(cx - Ui::text_width(label) / 2.0, 46.0, label, INK);
@@ -250,6 +304,10 @@ pub(super) struct BookView {
 
 impl Screen<Game> for BookView {
     type Id = ViewId;
+
+    fn draw_custom(&self, _: &Game, ui: &mut Ui, id: ViewId, rect: Rect, look: Look) {
+        draw_page_arrow(ui, rect, id != ViewId::Back, look);
+    }
 
     fn title(&self, _: &Game) -> String {
         String::new()

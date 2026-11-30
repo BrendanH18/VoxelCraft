@@ -240,8 +240,9 @@ voxelcraft [options]
                     inventory, with play, pause, inventory, crafting or
                     palette (creative) open
                     (screenshots)
-  --open-menu <m>   start with a menu open (screenshots): pause, options, video, sound,
-                    controls, mouse, keybinds, accessibility, chat, world or lan in a world; title,
+  --open-menu <m>   start with a menu open (screenshots): pause, options, skin, video,
+                    sound, controls, mouse, keybinds, accessibility, chat, world or lan in a
+                    world; title,
                     select, create, edit, recreate, backup, multiplayer or direct on the
                     title screens (edit, recreate and backup use --world's save, else
                     the last played)
@@ -544,9 +545,10 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             }
             "--open-menu" => {
                 let m = value("--open-menu")?;
-                const MENUS: [&str; 19] = [
+                const MENUS: [&str; 20] = [
                     "pause",
                     "options",
+                    "skin",
                     "video",
                     "sound",
                     "controls",
@@ -1108,6 +1110,8 @@ fn main() {
     log::info!("VoxelCraft {} ({}/{})", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH);
     log::info!("data folder: {}", data_dir.display());
     let event_loop = EventLoop::new().expect("create event loop");
+    // v1.0 R17b: macOS Command-Q becomes a close request the game answers.
+    app::mac_quit::install();
     event_loop.set_control_flow(ControlFlow::Poll);
     event_loop.run_app(&mut app::App::new(args, data_dir.join("saves"))).expect("event loop");
 }
