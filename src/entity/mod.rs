@@ -75,6 +75,8 @@ pub mod neutral;
 pub mod ocelot;
 pub mod orb;
 pub mod panda;
+pub mod pets;
+pub mod pufferfish;
 pub mod pearl;
 pub mod phantom;
 pub mod piglin_ride;
@@ -298,6 +300,13 @@ pub enum MobSound {
     /// R11b: a cow's, pig's or chicken's call in its sound variant: the
     /// variant and the call (0 ambient, 1 hurt, 2 death).
     Farm(animals::FarmVoice, u8),
+    /// R16b: a Java event with its own sound ([`crate::event_cues`]) at
+    /// its Java volume and pitch roll: wolves' and cats' sound sets, the
+    /// pufferfish's puffing and stings, block entities' ambience.
+    Event(crate::event_cues::Cue),
+    /// R16b: an event cue at a volume and pitch the entity rolled, in
+    /// thousandths (a lying cat's purr: `0.6 + 0.4 × (r - r)`, pitch 1).
+    EventWith(crate::event_cues::Cue, u16, u16),
 }
 
 /// Something an entity did that the game needs to react to.

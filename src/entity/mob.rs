@@ -554,7 +554,9 @@ impl MobKind {
             // Java's 1.3964844 x 1.4.
             MobKind::Hoglin | MobKind::Zoglin => Shape::new(0.698, 1.4),
             MobKind::Strider => Shape::new(0.45, 1.7),
-            MobKind::Cod | MobKind::TropicalFish | MobKind::Pufferfish => Shape::new(0.25, 0.4),
+            MobKind::Cod | MobKind::TropicalFish => Shape::new(0.25, 0.4),
+            // R16b: `EntityTypes.PUFFERFISH`, 0.7 × 0.7 (the live box follows the puff).
+            MobKind::Pufferfish => Shape::new(0.35, 0.7),
             MobKind::Salmon => Shape::new(0.35, 0.4),
             MobKind::Squid | MobKind::GlowSquid => Shape::new(0.4, 0.8),
             MobKind::Dolphin => Shape::new(0.45, 0.6),
@@ -2001,6 +2003,9 @@ impl Mob {
             Shape::new(base * 0.5, base)
         } else if self.kind.is_cube() {
             Shape::new(0.255 * self.size as f64, 0.51 * self.size as f64)
+        } else if self.kind == MobKind::Pufferfish {
+            // R16b: `Pufferfish.getDefaultDimensions` by its puff.
+            super::pufferfish::shape(self.aquatic.as_ref().map_or(0, |a| a.puff))
         } else if let Some(s) = self.mount.as_ref().filter(|_| super::mounts::camel_like(self.kind)) {
             // v1.0 gap Track 3: `Camel.getDefaultDimensions` by pose and age.
             let (width, height) = super::mounts::camel::dimensions(self.baby || self.age < 0, s.camel_sitting);
@@ -2651,8 +2656,11 @@ impl Mob {
             if matches!(sound, MobSound::Hurt(_)) {
                 self.ambient_time = -super::mob_steps::ambient_interval(self.kind, self.ridden());
             }
+            // R16b: a wolf whose armor took the hit (`Wolf.getHurtSound`).
+            let armored = self.wolf_armor.as_mut().is_some_and(|s| std::mem::take(&mut s.absorbed));
             // v1.0 final Track F4: a hatchling turtle's own cries.
             let sound = match sound {
+                MobSound::Hurt(MobKind::Wolf) if armored => MobSound::Event(crate::event_cues::Cue::WolfArmorDamage),
                 MobSound::Hurt(MobKind::Turtle) if self.is_baby() => MobSound::BabyTurtle(false),
                 MobSound::Death(MobKind::Turtle) if self.is_baby() => MobSound::BabyTurtle(true),
                 // R16: a tiny slime's or magma cube's own cries.
@@ -2706,7 +2714,12 @@ impl Mob {
             && self.kind != MobKind::Warden
             && (self.bat.as_ref().is_none_or(|s| !s.resting) || rng.next_int(4) == 0)
         {
-            let sound = self.fox_ambient(ctx, rng).unwrap_or_else(|| self.voiced(MobSound::Ambient(self.kind)));
+            // R16b: a wolf's growl, pant or whine and a cat's stray call,
+            // purr or purreow (`getAmbientSound`).
+            let sound = match self.fox_ambient(ctx, rng) {
+                Some(sound) => sound,
+                None => self.pet_ambient().unwrap_or_else(|| self.voiced(MobSound::Ambient(self.kind))),
+            };
             let sound = match sound {
                 MobSound::Ambient(kind) if self.is_baby() => MobSound::Baby(kind, super::Cry::Ambient),
                 sound => sound,

@@ -50,6 +50,11 @@ pub struct State {
     /// selector updates.
     pub(super) flock_start: i32,
     pub(super) flock_recalc: i32,
+    /// R16b: the pufferfish's `inflateCounter` and `deflateTimer`, and
+    /// which tick its puff goal's selector update falls on.
+    pub(super) inflate: i32,
+    pub(super) deflate: i32,
+    pub(super) puff_parity: bool,
 }
 impl Default for State {
     fn default() -> Self {
@@ -99,6 +104,9 @@ impl State {
             school: 1,
             flock_start: 0,
             flock_recalc: 0,
+            inflate: 0,
+            deflate: 0,
+            puff_parity: false,
         }
     }
 }
@@ -319,22 +327,7 @@ pub(super) fn upkeep<W: MobWorld + ?Sized>(
         a.beam = None;
         a.charge = 0.0;
     }
-    if m.kind == MobKind::Pufferfish {
-        let near = ctx.players.iter().any(|t| t.targetable && t.alive && t.pos.distance_squared(m.pos) < 4.0);
-        a.charge = if near { (a.charge + dt).min(2.0) } else { (a.charge - dt * 0.3).max(0.0) };
-        a.puff = if a.charge > 0.5 { 2 } else { u8::from(a.charge > 0.0) };
-        if a.puff > 0 && a.contact_timer <= 0.0 {
-            for t in ctx.players.iter().filter(|t| t.targetable && t.alive && t.pos.distance_squared(m.pos) < 1.0) {
-                events.push(EntityEvent::PlayerSting {
-                    player: t.id,
-                    damage: 1.0 + a.puff as f32,
-                    cause: crate::simulation::damage::Cause::PUFFERFISH,
-                    poison: 60 * a.puff as u32,
-                });
-                a.contact_timer = 1.0;
-            }
-        }
-    }
+    // R16b: the pufferfish puffs in `Entities::pufferfish_upkeep`.
     if m.kind == MobKind::Axolotl && a.play_dead > 0.0 {
         a.play_dead -= dt;
         m.health = (m.health + dt * 0.4).min(m.kind.max_health());

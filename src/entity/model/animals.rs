@@ -89,7 +89,9 @@ pub(super) fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
         MobKind::Wolf => {
             let sitting = a.is_some_and(|a| a.sit_pose);
             let sleeping = a.is_some_and(|a| a.sleeping);
-            let body_rot = if sitting { rx(-0.7) } else { Quat::IDENTITY };
+            // R16b: `WolfModel.shakeOffWater`: the body rolls as it shakes.
+            let roll = Quat::from_rotation_z(m.wolf_roll(-0.16));
+            let body_rot = if sitting { rx(-0.7) * roll } else { roll };
             let y = if sleeping { -3.0 } else { 0.0 };
             let mut p = parts![
                 part(WOLF_BODY, [0.0, y, 0.0], body_rot),

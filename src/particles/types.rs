@@ -385,12 +385,13 @@ impl System {
         // v1.0 gap track 6e: a dripstone drop landed: water leaves Java's
         // `SPLASH` (no velocity given) where it fell, and both sound.
         let landed = std::mem::take(&mut self.pool.landed);
-        for &(pos, lava) in &landed {
+        for &(pos, lava, dripstone) in &landed {
             if !lava && self.accept(setting, false, false) {
                 let splash = self.make(Kind::Splash, pos, DVec3::ZERO);
                 self.pool.spawn(splash);
             }
-            if self.drip_sounds.len() < 64 {
+            // R16b: a leaf's rain drip lands silently.
+            if dripstone && self.drip_sounds.len() < 64 {
                 let volume = 0.3 + self.rng.next_f32() * 0.7;
                 self.drip_sounds.push((pos, lava, volume));
             }

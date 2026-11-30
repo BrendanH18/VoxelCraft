@@ -33,6 +33,7 @@ mod leads;
 mod minecart;
 pub mod mixer;
 mod mounts;
+mod pet_sounds;
 mod raid;
 mod sniffer;
 pub mod sounds;

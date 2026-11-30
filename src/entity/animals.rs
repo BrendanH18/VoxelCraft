@@ -65,6 +65,12 @@ pub struct State {
     /// R11b: a cow's, pig's or chicken's sound variant other than `classic`
     /// (saved as `sound_variant`, its registry name, only when set).
     pub sound_variant: Option<FarmVoice>,
+    /// R16b: `Wolf.isWet`, `isShaking` and `shakeAnim` (never saved, as
+    /// Java's aren't), and `Cat.tickCount` for its begging.
+    pub wet: bool,
+    pub shaking: bool,
+    pub shake: f32,
+    pub(crate) pet_ticks: u32,
 }
 
 /// R11b: Java 26.3's non-classic sound variants (`cow_sound_variant`,
@@ -79,6 +85,15 @@ pub enum FarmVoice {
     PigBig,
     PigMini,
     ChickenPicky,
+    /// R16b: `WolfSoundVariants`' `puglin`, `sad`, `angry`, `grumpy`, `big`
+    /// and `cute`, and `CatSoundVariants`' `royal` (saved the same way).
+    WolfPuglin,
+    WolfSad,
+    WolfAngry,
+    WolfGrumpy,
+    WolfBig,
+    WolfCute,
+    CatRoyal,
 }
 
 impl FarmVoice {
@@ -89,6 +104,13 @@ impl FarmVoice {
             FarmVoice::PigBig => "big",
             FarmVoice::PigMini => "mini",
             FarmVoice::ChickenPicky => "picky",
+            FarmVoice::WolfPuglin => "puglin",
+            FarmVoice::WolfSad => "sad",
+            FarmVoice::WolfAngry => "angry",
+            FarmVoice::WolfGrumpy => "grumpy",
+            FarmVoice::WolfBig => "big",
+            FarmVoice::WolfCute => "cute",
+            FarmVoice::CatRoyal => "royal",
         }
     }
 
@@ -99,12 +121,29 @@ impl FarmVoice {
             .find(|v| v.name() == name)
     }
 
+    /// R16b: `kind`'s variant called `name` (a wolf's `big` isn't a pig's).
+    pub fn for_kind(kind: MobKind, name: &str) -> Option<Self> {
+        let name = name.strip_prefix("minecraft:").unwrap_or(name);
+        FarmVoice::of(kind).iter().flatten().copied().find(|v| v.name() == name)
+    }
+
     /// A kind's sound variants in registry order, `None` for `classic`.
     pub fn of(kind: MobKind) -> &'static [Option<FarmVoice>] {
         match kind {
             MobKind::Cow => &[None, Some(FarmVoice::CowMoody)],
             MobKind::Pig => &[None, Some(FarmVoice::PigBig), Some(FarmVoice::PigMini)],
             MobKind::Chicken => &[None, Some(FarmVoice::ChickenPicky)],
+            // R16b: `Wolf` and `Cat.finalizeSpawn`'s `pickRandomSoundVariant`.
+            MobKind::Wolf => &[
+                None,
+                Some(FarmVoice::WolfPuglin),
+                Some(FarmVoice::WolfSad),
+                Some(FarmVoice::WolfAngry),
+                Some(FarmVoice::WolfGrumpy),
+                Some(FarmVoice::WolfBig),
+                Some(FarmVoice::WolfCute),
+            ],
+            MobKind::Cat => &[None, Some(FarmVoice::CatRoyal)],
             _ => &[],
         }
     }
@@ -155,6 +194,10 @@ impl State {
             partner: None,
             breed_now: None,
             sound_variant: None,
+            wet: false,
+            shaking: false,
+            shake: 0.0,
+            pet_ticks: 0,
         }
     }
 }
@@ -435,7 +478,10 @@ impl Entities {
             }
             MobKind::Cat if !tame && food.is_some_and(cat_food) => {
                 self.mobs[index].persistent = true;
-                return Some(self.try_to_tame(index, player));
+                let result = self.try_to_tame(index, player);
+                // R16b: `Cat.mobInteract`'s `playEatingSound`.
+                self.eating_sound(index);
+                return Some(result);
             }
             MobKind::Parrot if !tame && food.is_some_and(seeds) => {
                 return Some(self.try_to_tame(index, player));
@@ -490,6 +536,8 @@ impl Entities {
                     // `feed(player, hand, stack, 1, 1)`.
                     let heal = food.and_then(Item::food).map_or(1.0, |f| f.0 as f32);
                     m.health = (m.health + heal).min(m.max_health());
+                    // R16b: `feed`'s `playEatingSound`.
+                    self.eating_sound(index);
                     return Some(true);
                 }
                 if let Some(result) = self.feed_for_love(index, food, player) {
@@ -582,6 +630,8 @@ impl Entities {
         if !baby {
             self.animal_hearts(index);
         }
+        // R16b: `Animal.mobInteract`'s `playEatingSound`.
+        self.eating_sound(index);
         Some(true)
     }
     pub(super) fn animal_hearts(&mut self, index: usize) {
@@ -615,6 +665,14 @@ impl Entities {
             }
             if child.kind == MobKind::Wolf && c.owner.is_some() {
                 child.health = 40.0;
+            }
+            // R16b: `Wolf.getBreedOffspring` picks the pup a sound variant
+            // (a cat's kitten keeps the classic set), from a roll of its own
+            // so the shared stream is unchanged.
+            if child.kind == MobKind::Wolf {
+                let voices = FarmVoice::of(MobKind::Wolf);
+                let mut roll = Rng::new(a.pos.x.to_bits() ^ b.pos.z.to_bits().rotate_left(23) ^ 0x3F0F);
+                c.sound_variant = voices[roll.next_int(voices.len() as u32) as usize];
             }
             c.collar = inherit_color(
                 a.animal.as_ref().map_or(DyeColor::Red, |a| a.collar),
@@ -874,6 +932,10 @@ impl Mob {
     /// babies of pigs and chickens keep the classic baby sounds).
     pub(crate) fn voiced(&self, sound: super::MobSound) -> super::MobSound {
         use super::MobSound as S;
+        // R16b: wolves' and cats' variants play their own events.
+        if matches!(self.kind, MobKind::Wolf | MobKind::Cat) {
+            return self.pet_voiced(sound);
+        }
         let Some(v) = self.animal.as_ref().and_then(|a| a.sound_variant) else { return sound };
         if !v.speaks(self.kind, self.is_baby()) {
             return sound;

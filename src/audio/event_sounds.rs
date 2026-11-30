@@ -144,6 +144,10 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Vec<f32> {
     if let Some((kind, set, open)) = cue.door() {
         return dsp::finish(door_set(rng, kind, set, open), 0.55);
     }
+    // R16b: wolves' and cats' sound sets, the pufferfish and animated blocks.
+    if let Some(out) = super::pet_sounds::render(cue, rng) {
+        return out;
+    }
     let (out, peak) = match cue {
         // Wooden frames and stands: knocks; glow frames add a glint.
         ItemFramePlace | GlowItemFramePlace => {

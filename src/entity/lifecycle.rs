@@ -96,6 +96,10 @@ impl Entities {
         self.ocelot_upkeep(dt, ctx);
         self.fox_upkeep(ctx);
         self.wolf_upkeep(world, ctx);
+        // R16b: wolves shaking dry, cats begging and hissing.
+        self.pets_upkeep(dt, world, &mut events);
+        self.cats_hiss(&mut events);
+        self.pufferfish_upkeep(dt, ctx, &mut events);
         self.fox_village_stroll(world, ctx);
         self.tick_allays(dt, world, ctx, &mut events);
         self.tick_animals(dt as f32, world, ctx, &mut events);

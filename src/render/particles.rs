@@ -12,7 +12,8 @@ use crate::world::{
     block::{Block, tex},
 };
 
-const SPRITES: usize = 20;
+/// R16b: 28 with the falling leaves' (`particles::ambient::LEAF_SPRITES`).
+const SPRITES: usize = 28;
 const FRAMES: usize = 8;
 
 #[repr(C)]
@@ -24,9 +25,14 @@ struct Instance {
     color: [f32; 4],
     /// sky, block, texture array layer, block/sprite flag
     light: [f32; 4],
+    /// R16b: the quad's roll in radians (falling leaves spin), then unused.
+    roll: [f32; 4],
 }
 
 pub(super) struct ParticlePass {
+    /// R16b: the average colour of a leaves texture layer, for the falling
+    /// leaves' tint.
+    leaf_tints: std::collections::HashMap<u16, [f32; 3]>,
     pipeline: wgpu::RenderPipeline,
     buffer: wgpu::Buffer,
     camera: wgpu::Buffer,
@@ -118,7 +124,7 @@ impl ParticlePass {
                 module: &shader, entry_point: Some("vs_main"), compilation_options: Default::default(),
                 buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<Instance>() as u64, step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4],
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32x4],
                 })],
             },
             primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
@@ -138,7 +144,15 @@ impl ParticlePass {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        Self { pipeline, buffer, camera, sprites, staging: Vec::with_capacity(CAPACITY), count: 0 }
+        Self {
+            leaf_tints: Default::default(),
+            pipeline,
+            buffer,
+            camera,
+            sprites,
+            staging: Vec::with_capacity(CAPACITY),
+            count: 0,
+        }
     }
 
     pub(super) fn draw(&self, pass: &mut wgpu::RenderPass<'_>) -> usize {
@@ -166,7 +180,20 @@ impl Renderer {
                 continue;
             }
             let t = ((p.age as f32 + alpha as f32) / p.lifetime.max(1) as f32).clamp(0.0, 1.0);
+            let mut color = p.color;
             let (layer, terrain) = match p.texture {
+                // R16b: a falling leaf's sprite in its leaves' colour.
+                Texture::Leaf { tint, layer } => {
+                    if let Some(b) = tint {
+                        let group = world.foliage_at(p.origin.x as i32, p.origin.z as i32).unwrap_or(0);
+                        let tex = tex::tinted(b.base().info().tex[0], group);
+                        let c = *pass.leaf_tints.entry(tex).or_insert_with(|| leaf_tint(tex));
+                        for (k, v) in c.iter().enumerate() {
+                            color[k] *= v;
+                        }
+                    }
+                    (f32::from(layer), 0.0)
+                }
                 Texture::Block(b) => {
                     let b = if b == Block::GRASS { Block::DIRT } else { b.base() };
                     let layer = tex::tinted(
@@ -179,7 +206,7 @@ impl Renderer {
                 // v1.0 gap Track 2g: the item icon array.
                 Texture::Item(layer) => (f32::from(layer), 4.0),
             };
-            let scale = if matches!(p.texture, Texture::Block(_) | Texture::Item(_)) {
+            let scale = if matches!(p.texture, Texture::Block(_) | Texture::Item(_) | Texture::Leaf { .. }) {
                 1.0
             } else {
                 match p.style {
@@ -200,7 +227,7 @@ impl Renderer {
                 center: (pos - camera).as_vec3().to_array(),
                 size: p.size * scale,
                 uv: p.uv,
-                color: p.color,
+                color,
                 light: [
                     if p.emissive { 1.0 } else { sky },
                     if p.emissive {
@@ -213,6 +240,7 @@ impl Renderer {
                     layer,
                     terrain + if p.emissive { 2.0 } else { 0.0 },
                 ],
+                roll: [p.roll_o + (p.roll - p.roll_o) * alpha as f32, 0.0, 0.0, 0.0],
             });
         }
         pass.count = pass.staging.len() as u32;
@@ -223,10 +251,88 @@ impl Renderer {
     }
 }
 
+/// R16b: a leaves texture's average colour, brightened to stand for the
+/// tint Java multiplies its grey leaf sprite by (its leaves' colour).
+fn leaf_tint(layer: u16) -> [f32; 3] {
+    let (mut sum, mut n) = ([0.0f32; 3], 0.0f32);
+    for y in 0..16 {
+        for x in 0..16 {
+            let p = super::textures::texel(layer, x, y);
+            if p[3] > 0 {
+                for k in 0..3 {
+                    sum[k] += f32::from(p[k]) / 255.0;
+                }
+                n += 1.0;
+            }
+        }
+    }
+    let avg = sum.map(|v| v / n.max(1.0));
+    let peak = avg.iter().fold(0.0f32, |m, v| m.max(*v)).max(1e-3);
+    // Java's foliage tints peak around 0.7 (`#48B518`'s green is 0.71).
+    avg.map(|v| (v / peak * 0.72).min(1.0))
+}
+
+/// R16b: an original falling-leaf sprite: shape `i` (0..12) of `kind`
+/// (0 a leaf drawn in grey for its tint, 1 a cherry petal, 2 a pale oak
+/// leaf, 3 a red, 4 an orange and 5 a yellow poplar leaf), or `None` off
+/// the shape.
+fn leaf_sprite(kind: usize, i: usize, x: usize, y: usize) -> Option<[u8; 4]> {
+    let angle = i as f32 * 0.52 + if kind == 1 { 0.3 } else { 0.0 };
+    let (s, c) = angle.sin_cos();
+    let (dx, dy) = (x as f32 - 7.5, y as f32 - 7.5);
+    // Into the leaf's frame: `u` along it, `v` across.
+    let u = dx * c + dy * s;
+    let v = -dx * s + dy * c;
+    let (len, wide) = match kind {
+        1 => (3.0 + (i % 3) as f32 * 0.6, 2.4 + (i % 2) as f32 * 0.5),
+        3..=5 => (5.5 + (i % 2) as f32, 2.2),
+        _ => (4.2 + (i % 4) as f32 * 0.5, 2.4 + (i % 3) as f32 * 0.4),
+    };
+    let edge = (u / len).powi(2) + (v / wide).powi(2);
+    // A stem off the base, but for petals.
+    let stem = kind != 1 && v.abs() < 0.6 && u < -len + 0.2 && u > -len - 1.8;
+    if edge > 1.0 && !stem {
+        return None;
+    }
+    let vein = kind != 1 && v.abs() < 0.5 && u.abs() < len - 0.5;
+    let shade = 1.0 - 0.18 * ((v + wide) / (2.0 * wide)) - if vein || stem { 0.2 } else { 0.0 };
+    let base: [f32; 3] = match kind {
+        0 => [235.0, 235.0, 235.0],
+        1 => [246.0, 178.0, 214.0],
+        2 => [168.0, 176.0, 158.0],
+        3 => [196.0, 52.0, 36.0],
+        4 => [226.0, 128.0, 38.0],
+        _ => [232.0, 196.0, 60.0],
+    };
+    let (r, g, b) = (base[0] * shade, base[1] * shade, base[2] * shade);
+    Some([r as u8, g as u8, b as u8, 255])
+}
+
 /// Original procedural 16px sprites, eight stages each. No external assets.
 fn sprites() -> Vec<u8> {
     let mut data = vec![0; SPRITES * FRAMES * 16 * 16 * 4];
-    for kind in 0..SPRITES {
+    // R16b: the falling leaves' sprites: twelve leaves, twelve petals and
+    // twelve pale oak leaves over two kinds each, then four of each poplar.
+    for slot in 0..(SPRITES - 20) * FRAMES {
+        let (kind, i) = match slot {
+            0..12 => (0, slot),
+            16..28 => (1, slot - 16),
+            32..44 => (2, slot - 32),
+            48..52 => (3, slot - 48),
+            52..56 => (4, slot - 52),
+            56..60 => (5, slot - 56),
+            _ => continue,
+        };
+        for y in 0..16 {
+            for x in 0..16 {
+                if let Some(c) = leaf_sprite(kind, i, x, y) {
+                    let at = (((20 * FRAMES + slot) * 16 + y) * 16 + x) * 4;
+                    data[at..at + 4].copy_from_slice(&c);
+                }
+            }
+        }
+    }
+    for kind in 0..20 {
         for frame in 0..FRAMES {
             for y in 0..16 {
                 for x in 0..16 {

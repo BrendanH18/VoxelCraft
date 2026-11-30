@@ -12,6 +12,12 @@ use crate::world::nether_biome::{Ambient, NetherBiome};
 use crate::world::{World, block::Block, nether_biome_blocks::SOUL_TORCH};
 use glam::{DVec2, DVec3, IVec2, IVec3};
 
+/// R16b: the first sprite layer of the falling leaves' original sprites
+/// (`render::particles` draws them): tinted leaves, cherry petals and pale
+/// oak leaves (twelve each), then the poplars' (red, orange, yellow; four
+/// each).
+pub const LEAF_SPRITES: (u16, u16, u16, u16) = (20 * 8, 22 * 8, 24 * 8, 26 * 8);
+
 /// Quarts each side of the camera's quart: the 32-block sampling range.
 const BIOME_REACH: i32 = 9;
 const BIOME_WIDTH: usize = 2 * BIOME_REACH as usize + 1;
@@ -276,6 +282,8 @@ impl System {
             return;
         }
         if block.is_leaves() {
+            // R16b: `LeavesBlock.animateTick`: the rain's drips first.
+            self.leaf_drip(world, cell, setting);
             self.falling_leaves(world, cell, block, setting);
         }
         if block == Block::TORCH || block == SOUL_TORCH {
@@ -404,18 +412,33 @@ impl System {
     /// from `spawnParticleBelow` with its provider's `FallingParticle`
     /// numbers (cherry: 0.25 fall, 2 side, flowing away; the rest: 0.07
     /// fall, 10 side, swirling, twice the size, starting at 0.021 down).
+    /// R16b: each kind's own sprite set (original sprites: twelve tinted
+    /// leaves, twelve cherry petals, twelve pale oak leaves, four of each
+    /// poplar), the tinted ones in the leaves' colour where they grow and
+    /// the azaleas' in Java's fixed `#70922D`, spinning as they fall
+    /// (`FallingParticle`'s `rotSpeed` of ±30° a second, quickening by
+    /// ±5° a second each tick).
     fn falling_leaves(&mut self, world: &World, cell: IVec3, block: Block, setting: Setting) {
         use crate::world::block::Wood;
+        use crate::world::wood::poplar;
         let base = block.base();
         let azalea = base == crate::world::overworld_blocks::AZALEA_LEAVES
             || base == crate::world::overworld_blocks::FLOWERING_AZALEA_LEAVES;
         let wood = block.wood();
-        let chance = match wood {
+        // (chance, first sprite layer, sprites, tinted by the block, colour).
+        let white = [1.0; 4];
+        let (chance, first, sprites, tint, color) = match wood {
             Some(Wood::Spruce) => return,
-            Some(Wood::Cherry) => 0.1,
-            Some(Wood::PaleOak) => 0.02,
-            Some(_) => 0.01,
-            None if azalea => 0.01,
+            Some(Wood::Cherry) => (0.1, LEAF_SPRITES.1, 12, None, white),
+            Some(Wood::PaleOak) => (0.02, LEAF_SPRITES.2, 12, None, white),
+            Some(_) => (0.01, LEAF_SPRITES.0, 12, Some(block), white),
+            None if azalea => (0.01, LEAF_SPRITES.0, 12, None, [112.0 / 255.0, 146.0 / 255.0, 45.0 / 255.0, 1.0]),
+            None if poplar::is_leaves(block) => {
+                let at = poplar::LEAVES.iter().position(|&l| l.base() == base).unwrap_or(0);
+                // Orange, red, yellow (`poplar::LEAVES` order).
+                let first = [LEAF_SPRITES.3 + 4, LEAF_SPRITES.3, LEAF_SPRITES.3 + 8][at];
+                (0.01, first, 4, None, white)
+            }
             None => return,
         };
         if self.rng.next_f32() >= chance {
@@ -435,7 +458,9 @@ impl System {
             f64::from(cell.y) - 0.05,
             f64::from(cell.z) + f64::from(self.rng.next_f32()),
         );
-        let mut p = super::Particle::new(pos, super::Texture::Block(block));
+        let layer = first + self.rng.next_int(sprites) as u16;
+        let mut p = super::Particle::new(pos, super::Texture::Leaf { tint, layer });
+        p.color = color;
         p.gravity = f64::from(fall * 1.2 * 0.0025);
         p.size = scale * if self.rng.chance(0.5) { 0.05 } else { 0.075 };
         p.collision_size = f64::from(p.size);
@@ -453,10 +478,34 @@ impl System {
             swirl,
             flow,
         };
-        let u = self.rng.range(0.0, 0.75);
-        let v = self.rng.range(0.0, 0.75);
-        p.uv = [u + 0.25, v, u, v + 0.25];
+        p.spin = if self.rng.chance(0.5) { -30f32 } else { 30.0 }.to_radians();
+        p.spin_accel = if self.rng.chance(0.5) { -5f32 } else { 5.0 }.to_radians();
+        p.uv = [0.0, 0.0, 1.0, 1.0];
         self.pool.spawn(p);
+    }
+
+    /// R16b: `LeavesBlock.makeDrippingWaterParticles`: in the rain (on the
+    /// block above), one leaves block in 15 drips water from under it
+    /// unless the block below has a full top (`spawnParticleBelow`'s
+    /// `DRIPPING_WATER`).
+    fn leaf_drip(&mut self, world: &World, cell: IVec3, setting: Setting) {
+        if self.rng.next_int(15) != 1 || !world.rains_on(cell + IVec3::Y) {
+            return;
+        }
+        if world.get_block(cell - IVec3::Y).is_some_and(|b| b.is_opaque() && b.height() == 1.0) {
+            return;
+        }
+        if !self.accept(setting, false, false) {
+            return;
+        }
+        let pos = DVec3::new(
+            f64::from(cell.x) + f64::from(self.rng.next_f32()),
+            f64::from(cell.y) - 0.05,
+            f64::from(cell.z) + f64::from(self.rng.next_f32()),
+        );
+        let mut drop = self.make(Kind::WaterDrip, pos, DVec3::ZERO);
+        drop.dripstone = false;
+        self.pool.spawn(drop);
     }
 
     /// Large smoke: three rising puffs when the block below can burn or has
@@ -661,6 +710,19 @@ impl System {
                         -self.rng.next_f32() as f64,
                         self.rng.range(-1.0, 1.0) as f64,
                     );
+                    self.burst(b, setting);
+                }
+            } else if let Some(shake) = mob.wolf_shake().filter(|s| *s > 0.4) {
+                // R16b: `Wolf.tick`'s `SPLASH` as it shakes: `sin((shake -
+                // 0.4) × π) × 7` drops, 0.8 up, within its width, moving with it.
+                let count = (((shake - 0.4) * std::f32::consts::PI).sin() * 7.0) as i32;
+                let width = mob.shape().half_width * 2.0;
+                let movement = mob.vel / crate::knockback::TICK_RATE;
+                for _ in 0..count {
+                    let xo = (self.rng.next_f32() * 2.0 - 1.0) as f64 * width * 0.5;
+                    let zo = (self.rng.next_f32() * 2.0 - 1.0) as f64 * width * 0.5;
+                    let mut b = Burst::new(Kind::Splash, mob.pos + DVec3::new(xo, 0.8, zo), 1);
+                    b.velocity = movement;
                     self.burst(b, setting);
                 }
             } else if mob.kind == MobKind::Blaze {

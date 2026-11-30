@@ -56,6 +56,13 @@ pub enum Texture {
     /// v1.0 gap Track 2g: a layer of the item icon array (Java's item
     /// atlas sprite for `ItemParticleOption`).
     Item(u16),
+    /// R16b: a falling leaf's own sprite (`layer` in the sprite array), in
+    /// the colour of `tint`'s leaves where it grows (`TintedLeavesProvider`'s
+    /// `getClientLeafTintColor`), or its own colour without one.
+    Leaf {
+        tint: Option<Block>,
+        layer: u16,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -109,6 +116,12 @@ pub struct Particle {
     /// v1.0 gap track 6e: a pointed dripstone's drop
     /// (`DripstoneFallAndLandParticle`), which sounds as it lands.
     pub dripstone: bool,
+    /// R16b: `SingleQuadParticle.roll` (radians), last tick's, and
+    /// `FallingParticle`'s `rotSpeed` and `spinAcceleration`.
+    pub roll: f32,
+    pub roll_o: f32,
+    pub spin: f32,
+    pub spin_accel: f32,
     /// Set by the tick a dripstone drop lands in, for [`Pool::tick`].
     landed: bool,
     stopped: bool,
@@ -140,6 +153,10 @@ impl Particle {
             landing_lifetime: 20,
             spark: None,
             dripstone: false,
+            roll: 0.0,
+            roll_o: 0.0,
+            spin: 0.0,
+            spin_accel: 0.0,
             landed: false,
             stopped: false,
             on_ground: false,
@@ -203,6 +220,10 @@ impl Particle {
                 self.velocity.x += ax * 0.0025;
                 self.velocity.z += az * 0.0025;
                 self.velocity.y -= self.gravity;
+                // R16b: the spin, quickening (`rotSpeed`, `roll`).
+                self.spin += self.spin_accel / 20.0;
+                self.roll_o = self.roll;
+                self.roll += self.spin / 20.0;
             }
             Motion::Bubble => self.velocity.y += 0.002,
             Motion::Splash => self.velocity.y -= self.gravity,
@@ -557,7 +578,8 @@ pub struct Pool {
     trails: Vec<Particle>,
     /// v1.0 gap track 6e: where dripstone drops landed this tick, and
     /// whether each was lava.
-    pub(super) landed: Vec<(DVec3, bool)>,
+    /// R16b: and whether it was a dripstone's (which sounds).
+    pub(super) landed: Vec<(DVec3, bool, bool)>,
 }
 
 impl Default for Pool {
@@ -594,7 +616,7 @@ impl Pool {
             if p.landed {
                 p.landed = false;
                 if landed.len() < LANDED_CAPACITY {
-                    landed.push((p.pos, p.style == Kind::LavaDrip));
+                    landed.push((p.pos, p.style == Kind::LavaDrip, p.dripstone));
                 }
             }
             if keep
