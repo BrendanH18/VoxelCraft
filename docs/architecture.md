@@ -1583,7 +1583,8 @@ textures, and R7c 4352–4383 for the dappled forest's tint.
 | 14262–14269 | 2062–2066 | — | R14. Progression |
 | 14270–14301 | 2067–2076 | — | R15. Environment and redstone |
 | — | — | — | R16. Sound and captions; R17. Screens, options, installers and saves |
-| 14302–14335 | 2077–2199 | — | Integrator |
+| 14302–14317 | — | — | R6c. Dripleaf facings (from the integrator, 2026-11-30) |
+| 14318–14335 | 2077–2199 | — | Integrator |
 
 ## Assessment branch ID reservations
 
