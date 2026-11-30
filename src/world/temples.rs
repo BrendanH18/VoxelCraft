@@ -2807,6 +2807,9 @@ mod lever_puzzle_tests {
         let mut queue = std::collections::VecDeque::from([from]);
         parent.insert(from, from);
         while let Some(p) = queue.pop_front() {
+            if w.get_block(p).is_none_or(|b| b.is_solid()) {
+                continue;
+            }
             if (p - chest).abs().element_sum() == 1 {
                 let mut out = vec![(p, w.get_block(p).unwrap_or(Block::AIR))];
                 let mut at = p;
@@ -2815,9 +2818,6 @@ mod lever_puzzle_tests {
                     out.push((at, w.get_block(at).unwrap_or(Block::AIR)));
                 }
                 return Some(out);
-            }
-            if w.get_block(p).is_none_or(|b| b.is_solid()) {
-                continue;
             }
             for d in [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z] {
                 let q = p + d;

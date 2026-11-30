@@ -734,6 +734,27 @@ pub(super) mod tests {
         assert_eq!(wrapped.vertical_range(), (-11, 31));
     }
 
+    /// R8c: where to look at a generation 7 city and chamber (for captures;
+    /// run with `--ignored --nocapture`).
+    #[test]
+    #[ignore]
+    fn capture_spots() {
+        let g7 = Generator::with_generation(12345, Dimension::Overworld, Generation::V7);
+        let at = g7.ancient_cities.nearest(&g7, IVec2::ZERO, 8000).expect("a city");
+        let region = IVec2::new(at.x, at.z).div_euclid(IVec2::splat(16 * crate::world::ancient_city::SPACING));
+        let city = g7.ancient_cities.get(&g7, region).unwrap();
+        for p in city.pieces.iter().take(6) {
+            eprintln!("city piece {:?} ground {}", p.bounds, p.ground_y);
+        }
+        let chamber = (0..4)
+            .flat_map(|x| (0..4).map(move |z| IVec2::new(x, z)))
+            .find_map(|r| g7.trial_chambers.get(&g7, r))
+            .expect("a trial chamber");
+        for p in chamber.pieces.iter().take(4) {
+            eprintln!("chamber piece {:?}", p.bounds);
+        }
+    }
+
     /// R8c (generation 7): an ancient city's `beard_box` opens the rock
     /// beside its pieces from their ground to their top and holds the rock
     /// below; a trial chamber's `encapsulate` keeps caves out of the eight

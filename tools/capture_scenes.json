@@ -10067,6 +10067,86 @@
     "advance_weather=false",
     "fire_damage=false"
    ]
+  },
+  {
+   "name": "conduit-active",
+   "group": "structures",
+   "description": "v1.0 second gap round R8c: an active conduit (a ring of sixteen prismarine round it, in a glass tank of water) at noon, 5.5 blocks away, after four seconds: Java's ConduitRenderer parts in Java's texture layouts with original art (the turning cage, the two winds, the eye facing the camera, closed as nothing is hunted); before R8c, original boxes",
+   "pose": [
+    0.5,
+    151.5,
+    6.5,
+    90,
+    0
+   ],
+   "wait": 4,
+   "hud": false,
+   "size": [
+    1280,
+    720
+   ],
+   "fill": [
+    [
+     -3,
+     148,
+     9,
+     3,
+     154,
+     15,
+     "glass"
+    ],
+    [
+     -2,
+     149,
+     10,
+     2,
+     153,
+     14,
+     "water"
+    ]
+   ],
+   "place": [
+    "-2,151,10,prismarine",
+    "-2,151,11,prismarine",
+    "-2,151,12,prismarine",
+    "-2,151,13,prismarine",
+    "-2,151,14,prismarine",
+    "-1,151,10,prismarine",
+    "-1,151,14,prismarine",
+    "0,151,10,prismarine",
+    "0,151,14,prismarine",
+    "1,151,10,prismarine",
+    "1,151,14,prismarine",
+    "2,151,10,prismarine",
+    "2,151,11,prismarine",
+    "2,151,12,prismarine",
+    "2,151,13,prismarine",
+    "2,151,14,prismarine",
+    "0,151,12,30849"
+   ]
+  },
+  {
+   "name": "gateway-beam",
+   "group": "structures",
+   "description": "v1.0 second gap round R8c: seed 12345's generation 7 return gateway at (1592, 67, 365) in the End, seen from 7.5 blocks west and below, its age held at 100 ticks (--gateway-age) until the capture: Java's spawn beam (magenta) from TheEndGatewayRenderer; R8b's capture showed none, as the 200-tick beam ended while the software renderer drew",
+   "seed": 12345,
+   "dimension": "end",
+   "pose": [
+    1584.5,
+    66,
+    365.5,
+    0,
+    20
+   ],
+   "hud": false,
+   "size": [
+    1280,
+    720
+   ],
+   "args": [
+    "--gateway-age",
+    "100"
+   ]
   }
  ]
 }

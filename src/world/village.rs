@@ -1195,6 +1195,24 @@ mod pane_tests {
     //! panes, generation 7.
     use super::*;
 
+    /// R8c: generation 7 villages with a plant patch element near the
+    /// origin (for captures; run with `--ignored --nocapture`).
+    #[test]
+    #[ignore]
+    fn patch_capture_spots() {
+        for seed in [12345u64, 42, 7] {
+            let g = Generator::with_generation(seed, Dimension::Overworld, Generation::V7);
+            let Some(at) = g.villages.nearest(&g, IVec3::ZERO) else { continue };
+            let region = IVec2::new(at.x, at.z).div_euclid(IVec2::splat(16 * SPACING));
+            let Some(v) = g.villages.get(&g, region) else { continue };
+            for p in &v.placed {
+                if let Some(name) = patch_name(p) {
+                    eprintln!("seed {seed} village {at} {:?}: {name} at {}", v.style, p.bounds.min);
+                }
+            }
+        }
+    }
+
     /// `zombie_plains`' rules: a pane that escapes the cobweb (half of
     /// them, by `Mth.getSeed`) turns brown only when it stands straight; a
     /// corner or lone pane stays clear. Generation 4 to 6's `apply` keeps
