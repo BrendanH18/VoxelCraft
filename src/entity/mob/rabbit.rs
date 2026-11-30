@@ -31,7 +31,7 @@ use glam::{DVec3, IVec3};
 
 use super::registered::{Reg, Slot as S, r};
 use super::selector::{JUMP, LOOK, MOVE, every_tick, reduced, spec};
-use super::{Mob, MobKind};
+use super::Mob;
 use crate::entity::{EntityEvent, MobWorld, Rng};
 use crate::world::block::{Block, Crop};
 
