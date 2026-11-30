@@ -478,8 +478,9 @@ impl Mob {
             }
         }
         let animal = self.kind.is_animal();
-        // `Warden.getWalkTargetValue` is 0 everywhere.
-        if !animal && !self.kind.is_hostile() || self.kind == MobKind::Warden {
+        // `Warden.getWalkTargetValue` and (R12d) `Enderman.getWalkTargetValue`
+        // are 0 everywhere.
+        if !animal && !self.kind.is_hostile() || matches!(self.kind, MobKind::Warden | MobKind::Enderman) {
             return 0.0;
         }
         // `Guardian.getWalkTargetValue`: water scores 10 plus the light cost.

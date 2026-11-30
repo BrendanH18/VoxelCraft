@@ -324,6 +324,8 @@ pub(crate) fn movement_speed(kind: MobKind) -> f64 {
         K::Vindicator | K::Pillager => f64::from(0.35_f32),
         K::Evoker | K::Illusioner => 0.5,
         K::Ravager => 0.3,
+        // R12d: `Enderman.createAttributes`' 0.3F.
+        K::Enderman => f64::from(0.3_f32),
         // `Mob.createMobAttributes` leaves the vex the 0.7 default.
         K::Vex => 0.7,
         K::Sheep | K::Zombie => 0.23,
@@ -472,6 +474,11 @@ impl Mob {
         }
         if let Some(s) = self.illager.as_ref().filter(|_| self.kind == MobKind::Ravager) {
             return s.ravager_speed;
+        }
+        // R12d: `Enderman.setTarget` adds `SPEED_MODIFIER_ATTACKING`
+        // (+0.15) while it has a target.
+        if self.kind == MobKind::Enderman && self.hostile_target().is_some() {
+            return movement_speed(self.kind) + f64::from(0.15_f32);
         }
         match &self.mount {
             Some(s) if super::super::mounts::equine(self.kind) && s.speed > 0.0 => s.speed,

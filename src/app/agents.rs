@@ -103,6 +103,7 @@ impl Agents {
             effects: b.agent.session.vitals.effects.mask(),
             armor_pieces: b.agent.session.inventory.armor.iter().flatten().count() as u8,
             head: b.agent.session.inventory.armor[0].and_then(|s| crate::world::skulls::kind_of_item(s.item)),
+            gaze_disguise: Target::gaze_disguise_of(b.agent.session.inventory.armor[0]),
             sneaking: b.agent.session.player.sneaking,
             darkness_ticks: b
                 .agent

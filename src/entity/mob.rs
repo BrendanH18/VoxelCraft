@@ -94,7 +94,6 @@ pub(super) const PROVOKED_TIME: f32 = 12.0;
 pub const PIGLIN_ANGER_TIME: f32 = 30.0;
 /// Witches throw from up to this far (Java's attack radius).
 const WITCH_RANGE: f64 = 10.0;
-const WITCH_SPEED: f64 = crate::entity::potion::WITCH_SPEED;
 /// Seconds from lighting the fuse to the explosion (`maxSwell`, 30 ticks;
 /// R12c: the creeper's `SwellGoal` and `Creeper.tick` in
 /// [`hostile`]).
@@ -1530,6 +1529,9 @@ pub struct Mob {
     pub(super) cry_after: Option<MobSound>,
     /// Endermen: teleport away at the next update (an arrow, water, fire).
     pub teleport_pending: bool,
+    /// v1.0 second gap round R12d: the block an enderman carries
+    /// (`DATA_CARRY_STATE`, saved as `carried_block`).
+    pub carried_block: Option<Block>,
     /// Endermen: seconds a player has been looking it in the eye.
     stare: f32,
     /// Endermen: seconds spent far from the target, and since the last
@@ -1820,6 +1822,7 @@ impl Mob {
             cry: None,
             cry_after: None,
             teleport_pending: false,
+            carried_block: None,
             stare: 0.0,
             teleport_timer: 0.0,
             since_anger: 1e3,
@@ -2509,8 +2512,11 @@ impl Mob {
         if self.kind == MobKind::IronGolem && !self.built && self.player_hit_left > 0.0 {
             self.player_hit_left = self.player_hit_left.max(15.0);
         }
-        self.provoked =
-            self.provoked.max(if self.kind == MobKind::Enderman { ENDERMAN_ANGER_TIME } else { PROVOKED_TIME });
+        // R12d: an enderman's anger is its `NeutralMob` timer, which its
+        // target goals and `updatePersistentAnger` keep (`hostile::enderman`).
+        if self.kind != MobKind::Enderman {
+            self.provoked = self.provoked.max(PROVOKED_TIME);
+        }
         if self.health <= 0.0 {
             self.dying = Some(0.0);
             // R13b: `Raider.die` credits the killing damage's source entity
@@ -2921,7 +2927,9 @@ impl Mob {
 
         if self.teleport_pending && self.alive() {
             self.teleport_pending = false;
-            self.teleport(world, rng, None, events);
+            // R12d: `Enderman.repeatedlyTryToTeleport` (a projectile, a
+            // thrown potion): Java's single tries, up to 64.
+            self.enderman_repeatedly_teleport(world, rng, events);
         }
 
         if self.alive() {
@@ -3202,10 +3210,12 @@ impl Mob {
         }
         // Endermen hurt by anything but a mob or player usually teleport,
         // and only get angry at attackers.
+        // R12d: `Enderman.hurtServer`: a hurt from no living attacker sends
+        // it on one `teleport()` try, nine times in ten.
         if self.kind == MobKind::Enderman {
             self.provoked = provoked;
-            if self.health < health && rng.chance(0.9) {
-                self.teleport_pending = true;
+            if self.health < health && rng.next_int(10) != 0 {
+                self.enderman_teleport(world, rng, events);
             }
         }
         if self.alive() && self.kind == MobKind::Villager && self.age != 0 {
@@ -3552,8 +3562,13 @@ impl Mob {
         {
             return wish;
         }
-        if self.kind == MobKind::Witch && self.witch_upkeep(dt, world, rng) {
-            return (None, 0.0);
+        // R12d: `Witch.aiStep`'s drinking, in ticks (`hostile::witch`).
+        if self.kind == MobKind::Witch {
+            let target = self.chase_target.and_then(|id| ctx.players.iter().find(|t| t.id == id)).map(|t| t.pos);
+            if self.witch_drink_tick(world, target, rng) {
+                self.witch_ranged_stop();
+                return (None, 0.0);
+            }
         }
         // v0.15 Track E: a raid witch not chasing anyone walks the raid.
         if self.kind == MobKind::Witch
@@ -3656,6 +3671,9 @@ impl Mob {
         let hdist = flat.length();
 
         if self.ai != Ai::Chase {
+            if self.kind == MobKind::Witch {
+                self.witch_ranged_stop();
+            }
             self.fuse = (self.fuse - dt).max(0.0);
             self.swelling = false;
             self.lift = false;
@@ -3693,7 +3711,8 @@ impl Mob {
                     MobKind::Drowned if self.holds_trident() => {
                         return self.drowned_trident_tactics(dt, world, &target, rng, events);
                     }
-                    MobKind::Witch => return self.witch_tactics(world, &target, dir, hdist, rng, events),
+                    // R12d: Java's `RangedAttackGoal` and `performRangedAttack`.
+                    MobKind::Witch => return self.witch_ranged_tick(world, &target, rng, events),
                     // v1.0 gap Track 2: Java's `MeleeAttackGoal` (the
                     // zombies' table runs above since R12b).
                     k if chase::java_melee(k) => {
@@ -4333,104 +4352,9 @@ impl Mob {
         false
     }
 
-    /// Java's witch `aiStep`: each tick it may start drinking Water Breathing
-    /// (15%, eye in water), Fire Resistance (15%, burning) or Healing (5%,
-    /// hurt), and its drink (1.6 s, standing still) applies the potion's
-    /// effects to itself. Returns whether it is mid-drink.
-    /// A witch is drinking a potion (`isDrinkingPotion`).
+    /// A witch is drinking a potion (`isDrinkingPotion`; R12d: `hostile::witch`).
     pub fn drinking_potion(&self) -> bool {
         self.drink_left > 0.0
-    }
-
-    fn witch_upkeep<W: MobWorld + ?Sized>(&mut self, dt: f32, world: &W, rng: &mut Rng) -> bool {
-        use crate::simulation::effects::Effect;
-        if self.drink_left > 0.0 {
-            self.drink_left -= dt;
-            if self.drink_left <= 0.0
-                && let Some(potion) = crate::potion::Potion::from_id(self.drinking)
-            {
-                for (effect, amplifier, ticks) in potion.effects() {
-                    let outcome = self.effects.add(effect, amplifier, ticks);
-                    self.health = (self.health + outcome.heal).min(self.kind.max_health());
-                }
-            }
-            return self.drink_left > 0.0;
-        }
-        let eye = self.look_eye();
-        let eye_in_water = world.block(eye.floor().as_ivec3()).is_some_and(Block::holds_water);
-        let tick_chance = |rng: &mut Rng, p: f32| rng.chance(1.0 - (1.0 - p).powf(dt * 20.0));
-        let drink = if eye_in_water && !self.effects.has(Effect::WaterBreathing) && tick_chance(rng, 0.15) {
-            "water_breathing"
-        } else if self.burning && !self.effects.has(Effect::FireResistance) && tick_chance(rng, 0.15) {
-            "fire_resistance"
-        } else if self.health < self.kind.max_health() && tick_chance(rng, 0.05) {
-            "healing"
-        } else {
-            return false;
-        };
-        self.drink_left = 1.6;
-        self.drinking = drink;
-        // R16c: `Witch.aiStep`'s `WITCH_DRINK` (1, `0.8 + r × 0.4`) as it starts.
-        self.cry_after = Some(MobSound::Event(crate::event_cues::Cue::WitchDrink));
-        true
-    }
-
-    /// Java's witch `performRangedAttack`: a splash potion every three
-    /// seconds from up to ten blocks away, chosen from the target's state
-    /// (Slowness from 8+ blocks, then Poison at 8+ health, Weakness 25% of
-    /// the time within 3 blocks, otherwise Harming). It drinks Swiftness to
-    /// close a gap of more than 11 blocks, and stands still while it has a
-    /// clear throw.
-    fn witch_tactics<W: MobWorld + ?Sized>(
-        &mut self,
-        world: &W,
-        target: &super::Target,
-        dir: DVec3,
-        hdist: f64,
-        rng: &mut Rng,
-        events: &mut Vec<EntityEvent>,
-    ) -> (Option<DVec3>, f64) {
-        use crate::simulation::effects::Effect;
-        let player = target.pos;
-        let eye = self.look_eye();
-        let aim_at = player + DVec3::Y * 1.2;
-        let sees = line_of_sight(world, eye, aim_at);
-        if !self.effects.has(Effect::Speed) && (player - self.pos).length_squared() > 121.0 && rng.chance(0.5) {
-            self.drink_left = 1.6;
-            self.drinking = "swiftness";
-            self.cry_after = Some(MobSound::Event(crate::event_cues::Cue::WitchDrink));
-            return (None, 0.0);
-        }
-        if hdist <= WITCH_RANGE && sees {
-            if self.attack_cooldown <= 0.0 {
-                let id = if hdist >= 8.0 && !target.has_effect(Effect::Slowness) {
-                    "slowness"
-                } else if target.health >= 8.0 && !target.has_effect(Effect::Poison) {
-                    "poison"
-                } else if hdist <= 3.0 && !target.has_effect(Effect::Weakness) && rng.chance(0.25) {
-                    "weakness"
-                } else {
-                    "harming"
-                };
-                let flat = DVec3::new(aim_at.x - eye.x, 0.0, aim_at.z - eye.z);
-                let aim = DVec3::new(flat.x, aim_at.y - 1.1 - eye.y + flat.length() * 0.2, flat.z).normalize_or(dir);
-                if let Some(potion) = crate::potion::Potion::from_id(id) {
-                    events.push(EntityEvent::ThrowPotion {
-                        from: eye + dir * 0.4,
-                        vel: aim * WITCH_SPEED,
-                        potion,
-                        thrower: self.uid,
-                    });
-                    // R16c: `performRangedAttack`'s `WITCH_THROW` (1, `0.8 + r × 0.4`).
-                    let sound = MobSound::Event(crate::event_cues::Cue::WitchThrow);
-                    events.push(EntityEvent::Sound { sound, pos: self.pos });
-                }
-                self.attack_cooldown = 3.0;
-                self.attack_anim = 0.35;
-            }
-            return (None, 0.0);
-        }
-        (Some(dir), self.kind.chase_speed())
     }
 
     pub(super) fn physics_step<W: BlockSource + ?Sized>(
@@ -5219,6 +5143,12 @@ impl super::Entities {
         for (uid, player) in std::mem::take(&mut self.hurt_by) {
             let Some(index) = self.mobs.iter().position(|m| m.uid == uid) else { continue };
             let kind = self.mobs[index].kind;
+            // R12d: the hostile tables' `HurtByTargetGoal` and
+            // `ResetUniversalAngerTargetGoal` read `getLastHurtByMob`
+            // themselves (`hostile`).
+            if hostile::registered(kind) {
+                continue;
+            }
             // `ResetUniversalAngerTargetGoal` takes a player's hit instead of
             // `HurtByTargetGoal` under `universal_anger`, with no attack check.
             if self.neutral_universal_anger && kind != MobKind::PolarBear && super::neutral::is_neutral(kind) {

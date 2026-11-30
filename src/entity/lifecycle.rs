@@ -148,6 +148,8 @@ impl Entities {
                 || m.kind == MobKind::Wither
                 || m.ocelot.as_ref().is_some_and(|s| s.trusting || s.ticks <= 2400)
                 || m.persistent
+                // R12d: `Enderman.requiresCustomPersistence` while it carries a block.
+                || m.carried_block.is_some()
                 || m.creaking.as_ref().is_some_and(|s| s.home.is_some())
                 || m.built
                 || m.riding.is_some()
@@ -436,6 +438,11 @@ impl Entities {
                 EntityEvent::MobArrow { from, vel, cause, shooter, enchants } => {
                     let mut arrow = Arrow::mob_shot(from, vel, cause, shooter);
                     arrow.enchants = enchants;
+                    // R12d: a stray's, bogged's or parched's arrow at a mob
+                    // carries its kind's effect, as at a player.
+                    arrow.custom_effect =
+                        self.mobs.iter().find(|m| m.uid == shooter).and_then(|m| m.kind.arrow_effect());
+                    arrow.tipped = arrow.custom_effect.is_some();
                     let source = crate::world::vibration::EventSource::mob(shooter);
                     self.sculk.post(from, crate::world::vibration::GameEvent::ProjectileShoot, source, None);
                     self.arrows.push(arrow);

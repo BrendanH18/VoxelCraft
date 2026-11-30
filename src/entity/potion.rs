@@ -205,9 +205,12 @@ impl ThrownPotion {
                 return false;
             }
             let hit_player = ctx.players.iter().any(|t| t.alive && t.contains(next) && self.owner != Some(t.id));
+            // R12d: never the witch that threw it (Java's `canHitEntity`
+            // skips the owner until the potion has left its box; a witch's
+            // potion starts inside it, at her eyes).
             let hit_mob = mobs.iter().position(|m| {
                 let (min, max) = m.aabb();
-                m.alive() && next.cmpge(min).all() && next.cmple(max).all()
+                m.alive() && self.thrower != Some(m.uid) && next.cmpge(min).all() && next.cmple(max).all()
             });
             if hit_player || hit_mob.is_some() {
                 if self.lingering {

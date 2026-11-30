@@ -180,6 +180,11 @@ impl Game {
                 let stack = crate::inventory::Stack::new(item, 1);
                 match mob.allay.as_mut() {
                     Some(allay) => allay.liked = Some(stack),
+                    // v1.0 second gap round R12d: an enderman carries a
+                    // holdable block (`--spawn enderman,x,y,z,grass_block`).
+                    None if mob.kind == entity::MobKind::Enderman && item.block().is_some() => {
+                        mob.carried_block = item.block();
+                    }
                     None => mob.equipment.set(crate::entity::equipment::Slot::MainHand, Some(stack)),
                 }
             }
@@ -249,6 +254,7 @@ impl Game {
             effects: self.session.vitals.effects.mask(),
             armor_pieces: self.session.inventory.armor.iter().flatten().count() as u8,
             head: self.session.inventory.armor[0].and_then(|s| crate::world::skulls::kind_of_item(s.item)),
+            gaze_disguise: Target::gaze_disguise_of(self.session.inventory.armor[0]),
             sneaking: self.session.player.sneaking,
             darkness_ticks: self
                 .session

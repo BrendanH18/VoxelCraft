@@ -1594,6 +1594,14 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
             for arm in [&mut h.right_arm, &mut h.left_arm] {
                 arm.x = half(arm.x);
             }
+            // v1.0 second gap round R12d: carrying a block, both arms reach
+            // forward to hold it.
+            if m.carried_block.is_some() {
+                h.right_arm.x = -0.5;
+                h.left_arm.x = -0.5;
+                h.right_arm.z = 0.05;
+                h.left_arm.z = -0.05;
+            }
             let lift = if angry { 5.0 } else { 0.0 };
             let mut parts = parts![
                 part(ENDERMAN_BODY, [0.0; 3], h.body()),
@@ -1963,6 +1971,12 @@ pub fn build(
         }
         if m.kind == MobKind::SulfurCube {
             new_mobs::sulfur_block(m, origin, body, scale, (light, torch), out);
+        }
+        // v1.0 second gap round R12d: `CarriedBlockLayer`.
+        if m.kind == MobKind::Enderman
+            && let Some(block) = m.carried_block
+        {
+            carried_block(block, origin, body, scale, (light, torch), out);
         }
         // v1.0 gap Track 8d: `displayFireAnimation` submits Java's flame
         // over the mob's box (it replaces rising cubes and an orange tint).
@@ -2451,6 +2465,45 @@ pub(super) fn build_minecarts(
         }
         cart_cargo(cart, rel, rot, light, out);
     }
+}
+
+/// v1.0 second gap round R12d: `CarriedBlockLayer.submit`: the enderman's
+/// carried block drawn as its block model in its hands, placed in the
+/// model's root frame (`LivingEntityRenderer`'s `scale(-1, -1, 1)` and
+/// `translate(0, -1.501, 0)`): `translate(0, 0.6875, -0.75)`, 20 degrees
+/// about x, 45 about y, `translate(0.25, 0.1875, 0.25)`, `scale(-0.5, -0.5,
+/// 0.5)` and 90 degrees about y.
+fn carried_block(
+    block: crate::world::block::Block,
+    origin: Vec3,
+    body: Quat,
+    scale: f32,
+    light: ([u8; 4], u8),
+    out: &mut EntityMesh,
+) {
+    use glam::Mat4;
+    let root = Mat4::from_translation(origin)
+        * Mat4::from_quat(body)
+        * Mat4::from_scale(Vec3::splat(scale / 16.0))
+        * Mat4::from_translation(Vec3::new(0.0, 1.501 * 16.0, 0.0))
+        // Java's model frame: y down, z back, in blocks.
+        * Mat4::from_rotation_x(PI)
+        * Mat4::from_scale(Vec3::splat(16.0));
+    let layer = Mat4::from_translation(Vec3::new(0.0, 0.6875, -0.75))
+        * Mat4::from_rotation_x(20f32.to_radians())
+        * Mat4::from_rotation_y(45f32.to_radians())
+        * Mat4::from_translation(Vec3::new(0.25, 0.1875, 0.25))
+        * Mat4::from_scale(Vec3::new(-0.5, -0.5, 0.5))
+        * Mat4::from_rotation_y(90f32.to_radians());
+    out.push_held(HeldItemModel {
+        stack: crate::inventory::Stack::new(block, 1),
+        transform: root * layer,
+        sky_light: f32::from(light.0[0]) / 255.0,
+        block_light: f32::from(light.1) / 255.0,
+        block: Some(block),
+        icon: None,
+        tint: None,
+    });
 }
 
 /// R11b: a cart's display block (`getDefaultDisplayBlockState`) drawn as its
