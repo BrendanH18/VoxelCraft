@@ -1018,33 +1018,18 @@ fn raid_witches_heal_raiders_they_can_see() {
     let healing = crate::potion::Potion::from_id("healing").unwrap();
     let mut thrown = None;
     for t in 0..400 {
-        let evs = tick(&mut e, &w, &c, Difficulty::Normal);
-        if evs.iter().any(|ev| matches!(ev, EntityEvent::Sound { sound: crate::entity::MobSound::Event(crate::event_cues::Cue::WitchThrow), .. })) || !e.potions.is_empty() {
-            eprintln!("R12E-DEBUG2 t {t} potions {:?}", e.potions.iter().map(|p| (p.pos, p.vel, p.thrower, p.left_owner)).collect::<Vec<_>>());
-        }
-        if (50..75).contains(&t) {
-            let m = &e.mobs[witch];
-            eprintln!("R12E-DEBUG3 t {t} drinking {} health {} max {} target {:?} goals {:?} pos {:?}", m.drinking_potion(), m.health, MobKind::Witch.max_health(), m.hostile_target(), m.hostile_goals().map(|h| h.witch), m.pos);
-        }
+        tick(&mut e, &w, &c, Difficulty::Normal);
         if let Some(p) = e.potions.first() {
             assert!(p.pos.z > 0.0, "the raid's witch threw it");
             thrown = Some((t, p.potion));
             break;
         }
         e.mobs[hurt].health = e.mobs[hurt].health.min(3.0);
-        if t % 25 == 0 {
-            let m = &e.mobs[witch];
-            let r = &m.illager.as_ref().unwrap().raider;
-            eprintln!(
-                "R12E-DEBUG t {t} target {:?} goals {:?} active {} center {:?} sim {} pos {:?}",
-                m.hostile_target(),
-                m.hostile_goals().map(|h| (h.witch, h.extra)),
-                r.raid_active,
-                r.raid_center,
-                m.simulation_active,
-                m.pos
-            );
-        }
+        // R12e: held where it stands; left alone it walks off to the
+        // village and the witch, on her own target goal now, loses it past
+        // her follow range (drinking Swiftness on the way, as Java's).
+        e.mobs[hurt].pos = DVec3::new(4.5, f64::from(FLOOR), 30.5);
+        e.mobs[hurt].vel = DVec3::ZERO;
     }
     let (_, potion) = thrown.expect("the witch threw a potion at the hurt vindicator");
     assert_eq!(potion, healing, "Healing at 4 health or less");
