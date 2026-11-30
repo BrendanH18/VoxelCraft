@@ -78,7 +78,13 @@ dimensions run as Java's do. The owner played the build at `1d3d4b2` on
 rows to Verified (21 in all), and 103 stay Implemented, unverified for
 the remaining Java differences their records name. The M7 exit asks for
 every mandatory row Verified, so tagging with those 103 open is the
-owner's call.
+owner's call. The owner chose to close them first: the
+[second gap round](#v10-round-2-2026-11-29)'s 18 tracks and 24
+follow-ups merged by 2026-11-30, and the inventory was refreshed from the
+integration head `b138a314`. 42 of the 104 rows now have nothing open, 62
+still name items (several of them owner decisions, listed with the
+round), and BLD-05c is no longer Partial. The round is done; the build
+waits for the owner's play.
 
 **Play (owner, 2026-11-27): v1.0 plays really well.** The owner played
 the v1.0 build on `main` and reported that it plays really well. That is
@@ -735,7 +741,7 @@ optional for 1.0 unless the owner records a deferral or fidelity exception.
 | v0.16 | The End and the Wither | Close M3; M5 | End cities and ships (the last GEN-05 structures, then the M3 exit checks), shulkers and shulker boxes, elytra and fireworks, dragon respawn; Wither summoning, Nether stars and beacons; the no-cheat progression playthrough. Added by the 2026-11-09 audit ([list](#content-assigned-by-the-2026-11-09-audit)): poplar, cinnabar and sulfur with their terrain and the sulfur cube, abandoned camps, mob heads, infested blocks, nether gold ore, conduits, and the reassessment of dungeons, mineshafts, strongholds, shipwrecks and monuments | Released (owner, 2026-11-23): played by the owner, tagged `v0.16` at `0848508` ([#113](https://github.com/BrendanH18/VoxelCraft/pull/113)) and published as the latest release, without its offscreen frame-time run (owner exception above). Rows stay Implemented, unverified. Implemented (2026-11-21): scope approved by the owner, eight tracks in two waves, all merged and integrated: wave 1 (Outer End, flight and storage, Wither and beacons, generation 5 Overworld) on 2026-11-20, wave 2 (classic and ocean structures, dragon respawn and the M5 audit, wave 1 leftovers, the M3 exit audit) on 2026-11-21. The offscreen frame-time run remains. See the [v0.16 scope](#v016-scope-the-end-and-the-wither) |
 | v0.17 | Redstone and automation | M6 | Java update order, pistons with entity push and slime/honey, the crafter, remaining sensors and workstations; reference farms, clocks and sorters across save/reload. Added by the 2026-11-09 audit: the furnace minecart | Released (owner, 2026-11-23): played by the owner, tagged `v0.17` at `d5c1fee` after [#116](https://github.com/BrendanH18/VoxelCraft/pull/116) and [#117](https://github.com/BrendanH18/VoxelCraft/pull/117) and published as the latest release, without its offscreen frame-time run (owner exception above). Rows stay Implemented, unverified. Implemented (2026-11-23): scope approved by the owner; all ten tracks merged and integrated ([#115](https://github.com/BrendanH18/VoxelCraft/pull/115)), and every reference contraption matches Java. The offscreen frame-time run remains. See the [v0.17 scope](#v017-scope-redstone-and-automation) |
 | v0.18 | Polish and performance | M7: UX, §6 | Typography/contrast, material and mob art, inventory/recipe navigation, HUD/workstations, title/world identity, atmosphere and accessibility ([scope](#v020-scope-presentation-and-performance)); subtitles, asset and sound review in play (including the v0.12 blocks' own sounds), and menu fixes found since v0.11; the 120 FPS gate in every scene, including v0.8's streaming budget (PERF-03), and the performance check for the v0.8 and v0.9 rows, v0.11's menu and title frame-time run and v0.12's `materials` runs, which moved here unverified ([v0.12 profile](verification/2026-10-29-v0.12-finish.md#frame-time)). The per-frame entity model rebuild that profile found was removed on 2026-11-09 ([record](verification/2026-11-09-entity-frame-time.md)); the streaming route's main-thread terrain column rebuilds from mob biome queries were addressed in the [streaming follow-up](verification/2026-11-09-streaming-biomes-and-gen07.md); the remaining tick work and per-frame sign text are still owed, and the gate was to be measured again here (v0.14 passed it on 2026-11-16, [record](verification/2026-11-16-tag-gate-run.md)). The performance runs in this scope moved to v1.0 and were dropped by the owner on 2026-11-27 | Played by the owner (2026-11-25); to be tagged and released without its frame-time runs (owner exception above), which moved to v1.0 with v0.18's unmet exit and were dropped on 2026-11-27. The tag and the published release follow this record's merge. Rows stay Implemented, unverified or Partial. Implemented, unverified (2026-11-24): the owner approved an eleven-track plan ([v0.18 plan](#v018-plan-2026-11-23)); all eleven tracks are merged and integrated, every art round's look approved by the owner and the code reviewed; the owner's play and the frame-time runs remain. Presentation scope expanded by the owner on 2026-11-05. Each release then recorded its own frame-time run ([§6.1](#61-reference-configuration-and-frame-time-gate)), so what stayed here was the final gate (dropped with all release runs on 2026-11-27) |
-| v1.0 | Acceptance | M7 exit, §8 | Every mandatory row Verified; fresh-world and long-session playthroughs; save-compatibility policy; installer and update checks; current stable Java scope reconciled | In progress (2026-11-25): the owner approved a ten-track acceptance build ([v1.0 plan](#v10-plan-2026-11-25)); Java 26.3 is still the current stable release. Implemented, unverified (2026-11-26): all ten tracks and five follow-ups merged and integrated. Played by the owner (2026-11-27), who reported that it plays really well; the frame-time runs were dropped by the owner the same day. The owner chose to close the Partial rows first (2026-11-27); the gap-closing tracks and the final wave (2026-11-27 to 2026-11-28) closed them but BLD-05c, the version is 1.0.0 and the release notes are written ([gap plan](#v10-gap-plan-2026-11-27)). The owner approved the overnight looks and chose to close FE-05 (final Track F11) on 2026-11-28. F11 merged the same day. Played by the owner at `1d3d4b2` (2026-11-29), which verified 18 more rows (21 Verified, 103 Implemented, unverified, 1 Partial); the tag waits on the owner's call on the 103 |
+| v1.0 | Acceptance | M7 exit, §8 | Every mandatory row Verified; fresh-world and long-session playthroughs; save-compatibility policy; installer and update checks; current stable Java scope reconciled | In progress (2026-11-25): the owner approved a ten-track acceptance build ([v1.0 plan](#v10-plan-2026-11-25)); Java 26.3 is still the current stable release. Implemented, unverified (2026-11-26): all ten tracks and five follow-ups merged and integrated. Played by the owner (2026-11-27), who reported that it plays really well; the frame-time runs were dropped by the owner the same day. The owner chose to close the Partial rows first (2026-11-27); the gap-closing tracks and the final wave (2026-11-27 to 2026-11-28) closed them but BLD-05c, the version is 1.0.0 and the release notes are written ([gap plan](#v10-gap-plan-2026-11-27)). The owner approved the overnight looks and chose to close FE-05 (final Track F11) on 2026-11-28. F11 merged the same day. Played by the owner at `1d3d4b2` (2026-11-29), which verified 18 more rows (21 Verified, 103 Implemented, unverified, 1 Partial); the tag waits on the owner's call on the 103. The owner chose to close them first ([second gap round](#v10-round-2-2026-11-29), 2026-11-29): its 18 tracks and 24 follow-ups merged by 2026-11-30 and the inventory was refreshed (21 Verified, 104 Implemented, unverified, none Partial; 42 rows with nothing open, 62 with items left). Round done; the build waits for the owner's play and the owner decisions listed with the round |
 
 Notes:
 
@@ -2400,25 +2406,220 @@ records and checks are their evidence (the integrator's reading, for the
 owner to overrule). IDs are reserved in
 [architecture](architecture.md#v10-second-gap-round-reservations).
 
-| Track | Rows |
-| --- | --- |
-| R1. Player movement and poses | PLY-01b, PLY-01c, PLY-02a, PLY-02b, PLY-02c, PLY-05d, PLY-06a |
-| R2. Player damage, effects and rules | PLY-03a, PLY-03b, PLY-03c, PLY-03d, PLY-04a, PLY-04b |
-| R3. Combat | PLY-05a, PLY-05b, PLY-05c |
-| R4. Building blocks | BLD-01a, BLD-01c, BLD-01d, BLD-03a, BLD-03b, BLD-04d, BLD-04e, BLD-04f, BLD-05a, ENV-02 |
-| R5. Crafting and container screens | BLD-02a, AUT-03, BLD-05b, UX-03c |
-| R6. Models and art | BLD-05c, UX-01, MOB-06 |
-| R7. Overworld terrain and features | GEN-02a, GEN-02b, GEN-02c, GEN-03, GEN-06 |
-| R8. Structures I | GEN-05a, GEN-05b, GEN-05c, GEN-05d, GEN-05e |
-| R9. Structures II, Nether, End and portals | GEN-05f, GEN-05g, GEN-05h, GEN-05i, GEN-05j, GEN-04a, GEN-04b, GEN-04c |
-| R10. Mob movement and AI | MOB-01a, MOB-01c, MOB-02a, MOB-02b, MOB-02c, MOB-02d |
-| R11. Animals, farming and mounts | MOB-03a, MOB-03b, MOB-03c, MOB-03d, MOB-03e, FOO-01b, FOO-02, FOO-04a, FOO-04b, FOO-04c |
-| R12. Hostile and Nether mobs, the End fight | MOB-04a, MOB-04b, MOB-04c, PRO-05 |
-| R13. Villagers, raids and loot | MOB-05a, MOB-05b, MOB-05c, MOB-05d, FOO-03 |
-| R14. Progression | PRO-01, PRO-02, PRO-03, PRO-04, PRO-06, PRO-07 |
-| R15. Environment and redstone | ENV-01a, ENV-01b, ENV-03, ENV-05, AUT-01a, AUT-01b, AUT-02, AUT-04a, AUT-04b, AUT-04c, AUT-05 |
-| R16. Sound and captions | UX-02, UX-03d |
-| R17. Screens, options, installers and saves | UX-03a, UX-03b, UX-03e, UX-03f, UX-03g, UX-04a, UX-04b, UX-05a, UX-05b |
+| Track | Rows | What it closed | Record | State |
+| --- | --- | --- | --- | --- |
+| R1. Player movement and poses | PLY-01b, PLY-01c, PLY-02a, PLY-02b, PLY-02c, PLY-05d, PLY-06a | sleeping, elytra and spin poses; `Mth.sin`; flight toggle; entity and border collision; Sprint Window; the sleeping camera; maces and spears on LAN players; saved falls; unloaded projectiles in region records | [R1](verification/2026-11-29-v1.0-r2-r1-movement.md) | Merged |
+| R2. Player damage, effects and rules | PLY-03a, PLY-03b, PLY-03c, PLY-03d, PLY-04a, PLY-04b | Poison and Wither through the hurt path; Java's hearts and Glowing outline; the saved spawn angle; block and entity drops, cramming and projectile rules; the delayed destroy | [R2](verification/2026-11-29-v1.0-r2-r2-damage-rules.md) | Merged |
+| R3. Combat | PLY-05a, PLY-05b, PLY-05c | attack sounds; the sweep particle; Java's knockback sources; axes disabling shields; armor equip sounds; loaded crossbow icons | [R3](verification/2026-11-29-v1.0-r2-r3-combat.md) | Merged |
+| R4. Building blocks | BLD-01a, BLD-01c, BLD-01d, BLD-03a, BLD-03b, BLD-04d, BLD-04e, BLD-04f, BLD-05a, ENV-02 | fire odds, connections and waterlogging checked against the jar; copper and block sounds; the splash-water hook; cats keeping chests shut | [R4](verification/2026-11-29-v1.0-r2-r4-blocks.md) | Merged |
+| R5. Crafting and container screens | BLD-02a, AUT-03, BLD-05b, UX-03c | grid repair and sherd pots (empty allow-list); the crafter; decorated pot sides; the off-hand's swing and bow; controller slot keys | [R5](verification/2026-11-29-v1.0-r2-r5-crafting-screens.md) | Merged |
+| R6. Models and art | BLD-05c, UX-01, MOB-06 | 21 block families on Java's baked models; guardian, horse, armadillo, sniffer and camel models | [R6](verification/2026-11-29-v1.0-r2-r6-models-art.md) | Merged |
+| R6b (follow-up) | BLD-05c, UX-01, MOB-06 | beds, brewing stand bottles, anvil facings, the saw; signs and the other explicit-UV models; foal markings | [R6b](verification/2026-11-29-v1.0-r2-r6b-models-art.md) | Merged |
+| R6c (follow-up) | UX-01, MOB-06 | dripleaf facings; the baby armor mesh | [R6c](verification/2026-11-30-v1.0-r2-r6c-models-art.md) | Merged |
+| R7. Overworld terrain and features | GEN-02a, GEN-02b, GEN-02c, GEN-03, GEN-06 | generation 7 ores, disks, springs, geodes, plant placement and icebergs; LAN map images | [R7](verification/2026-11-29-v1.0-r2-r7-terrain.md) | Merged |
+| R7b (follow-up) | GEN-02b, GEN-02c, GEN-03, GEN-06 | Java's trees, lush, dripstone and deep-dark features, reefs, bamboo and ice spikes; map tooltips | [R7b](verification/2026-11-29-v1.0-r2-r7b-features.md) | Merged |
+| R7c (follow-up) | GEN-02c, GEN-03, GEN-06 | features in Java's per-chunk order; ceiling vines; saplings grow Java's trees; the dappled forest's tint; held map poses | [R7c](verification/2026-11-30-v1.0-r2-r7c-features.md) | Merged |
+| R8. Structures I | GEN-05a, GEN-05b, GEN-05c, GEN-05d, GEN-05e | generation 7 pyramids and huts as Java's pieces; village door woods, bed colours and armor stands; ocean ruins and monuments; template priorities | [R8](verification/2026-11-29-v1.0-r2-r8-structures.md) | Merged |
+| R8b (follow-up) | GEN-04a, GEN-04b, GEN-04c, GEN-05a, GEN-05b, GEN-05e, GEN-05j | portals for every entity kind; gateway beams; the fuzzy biome zoom; the village start biome; spawner and vault displays; the elder's curse | [R8b](verification/2026-11-29-v1.0-r2-r8b-structures.md) | Merged |
+| R8c (follow-up) | GEN-04b, GEN-04c, GEN-05a to GEN-05e, GEN-05j | `beard_box` and `encapsulate`; village patches, residents and panes; the conduit model; the lever puzzle test; silverfish goals | [R8c](verification/2026-11-29-v1.0-r2-r8c-structures.md) | Merged |
+| R9. Structures II, Nether, End and portals | GEN-05f, GEN-05g, GEN-05h, GEN-05i, GEN-05j, GEN-04a, GEN-04b, GEN-04c | saved portal cooldowns; trail ruins' `bury`; mansion foundations, allays and infested blocks; fortress chest seeds; city loot | [R9](verification/2026-11-29-v1.0-r2-r9-structures-dimensions.md) | Merged |
+| R10. Mob movement and AI | MOB-01a, MOB-01c, MOB-02a, MOB-02b, MOB-02c, MOB-02d | Java's `GoalSelector` with whole goal tables; cramming; boat pushes; structure spawn boxes | [R10](verification/2026-11-29-v1.0-r2-r10-mob-ai.md) | Merged |
+| R11. Animals, farming and mounts | MOB-03a, MOB-03b, MOB-03c, MOB-03d, MOB-03e, FOO-01b, FOO-02, FOO-04a, FOO-04b, FOO-04c | the wolf's target selector and leap; farmland trampling; lead sounds; mount effects | [R11](verification/2026-11-29-v1.0-r2-r11-animals-mounts.md) | Merged |
+| R11b (follow-up) | MOB-03a, MOB-03b, MOB-03d, FOO-04b | horse, llama and polar bear tables; variant models and sound variants; leads on boats; textured cargo | [R11b](verification/2026-11-29-v1.0-r2-r11b-animals.md) | Merged |
+| R11c (follow-up) | MOB-03b, MOB-03d, MOB-03e, FOO-04c | cat, ocelot, rabbit and parrot tables; trader llamas spitting | [R11c](verification/2026-11-29-v1.0-r2-r11c-animals.md) | Merged |
+| R11d (follow-up) | MOB-03e, FOO-01b, FOO-04c | bees' goal table and `SnifferAi`; hive rules; camel details | [R11d](verification/2026-11-30-v1.0-r2-r11d-bees-sniffer.md) | Merged |
+| R11e (follow-up) | MOB-03b | fox, turtle, panda, fish and squid tables | [R11e](verification/2026-11-30-v1.0-r2-r11e-animals.md) | Merged |
+| R11f (follow-up) | MOB-03b | parrot flight and shoulder storage; rabbit hops; feline models | [R11f](verification/2026-11-30-v1.0-r2-r11f-animals.md) | Merged |
+| R12. Hostile and Nether mobs, the End fight | MOB-04a, MOB-04b, MOB-04c, PRO-05 | fleeing the sun; spider leaps; saved shulker bullets; piglin armor; the dragon's wings | [R12](verification/2026-11-29-v1.0-r2-r12-hostiles-end.md) | Merged |
+| R12b (follow-up) | MOB-04a, MOB-04c, PRO-05 | the zombie family's tables; piglin weapon stacks; the dragon's own random | [R12b](verification/2026-11-29-v1.0-r2-r12b-hostile-goals.md) | Merged |
+| R12c (follow-up) | MOB-04a, MOB-04b, MOB-04c, PRO-05 | skeleton, creeper, spider and silverfish goal and target tables | [R12c](verification/2026-11-29-v1.0-r2-r12c-hostile-goals.md) | Merged |
+| R12d (follow-up) | MOB-04a, MOB-04b, MOB-04c | endermen with carried blocks; slimes, magma cubes, blazes, ghasts; witches' throws | [R12d](verification/2026-11-30-v1.0-r2-r12d-hostile-goals.md) | Merged |
+| R12e (follow-up) | MOB-04a, MOB-04c, MOB-05d | drowned and witch tables; cubes in water and lava | [R12e](verification/2026-11-30-v1.0-r2-r12e-hostile-goals.md) | Merged |
+| R13. Villagers, raids and loot | MOB-05a, MOB-05b, MOB-05c, MOB-05d, FOO-03 | trade and fishing random sequences; `AcquirePoi`; game-time schedules; golem placement; the trader's home | [R13](verification/2026-11-29-v1.0-r2-r13-villagers-loot.md) | Merged |
+| R13b (follow-up) | MOB-05a, MOB-05d, MOB-04a | offers drawn at `getOffers`; bell and other-dimension tickets; raid heroes and raider goals; captains' banners | [R13b](verification/2026-11-30-v1.0-r2-r13b-villagers-raids.md) | Merged |
+| R14. Progression | PRO-01, PRO-02, PRO-03, PRO-04, PRO-06, PRO-07 | splash water; mobs' Soul Speed and Frost Walker; the beacon screen and beam; a progression save test | [R14](verification/2026-11-29-v1.0-r2-r14-progression.md) | Merged |
+| R15. Environment and redstone | ENV-01a, ENV-01b, ENV-03, ENV-05, AUT-01a, AUT-01b, AUT-02, AUT-04a, AUT-04b, AUT-04c, AUT-05 | bubble column sounds and boat wobble; `/weather`; falling anvils; stored repeater locks; workstation sounds; controller lecterns | [R15](verification/2026-11-29-v1.0-r2-r15-environment-redstone.md) | Merged |
+| R15b (follow-up) | ENV-01a, ENV-01b, ENV-03, ENV-05, AUT-01b, AUT-03, AUT-04a, AUT-04b, AUT-04c | Java's lightmap texels; carts and projectiles in columns; `destroyBlock` events; orb merging | [R15b](verification/2026-11-29-v1.0-r2-r15b-environment-redstone.md) | Merged |
+| R15c (follow-up) | AUT-01a, AUT-01b, AUT-02, AUT-04c, ENV-01a, ENV-01b, ENV-03, ENV-05 | Java's update order and burnout; piston arms; loom and map banners; the End's clock | [R15c](verification/2026-11-30-v1.0-r2-r15c-redstone.md) | Merged |
+| R15d (follow-up) | AUT-01a, AUT-01b, AUT-02, AUT-04c, ENV-01b, ENV-05 | tripwire `calculateState`; the lectern's book; listener timing; switching vehicles | [R15d](verification/2026-11-30-v1.0-r2-r15d-redstone.md) | Merged |
+| R16. Sound and captions | UX-02, UX-03d | Java's step and swim sounds; stand-ins as their own events; block ambience; Notification Time | [R16](verification/2026-11-29-v1.0-r2-r16-sound.md) | Merged |
+| R16b (follow-up) | UX-02, UX-03d | wolf and cat sound variants; the pufferfish's puff; falling-leaf sprites (823 subtitles) | [R16b](verification/2026-11-29-v1.0-r2-r16b-sound.md) | Merged |
+| R16c (follow-up) | UX-02, UX-03d | redstone, block and mob action sounds (967 of 977 subtitles) | [R16c](verification/2026-11-30-v1.0-r2-r16c-sound.md) | Merged |
+| R17. Screens, options, installers and saves | UX-03a, UX-03b, UX-03e, UX-03f, UX-03g, UX-04a, UX-04b, UX-05a, UX-05b | Optimize World; the panorama blur; Windows rollback; options failure prompts; a Nether and End save fixture | [R17](verification/2026-11-29-v1.0-r2-r17-screens-saves.md) | Merged |
+| R17b (follow-up) | UX-03a, UX-03b, UX-03f, UX-03g, UX-05a | toasts; Skin Customization and sound Device; sRGB UI blending; cartography, book and sign screens; Command-Q | [R17b](verification/2026-11-29-v1.0-r2-r17b-options-screens.md) | Merged |
+| R17c (follow-up) | UX-03b, UX-03g | Main Hand; the merchant screen; World Options' game mode and rules | [R17c](verification/2026-11-29-v1.0-r2-r17c-screens-options.md) | Merged |
+| R17d (follow-up) | UX-03b, UX-05b | Allow Cheats per world; default game mode; permission levels | [R17d](verification/2026-11-30-v1.0-r2-r17d-commands.md) | Merged |
+| R18. Engine: sound instances and inhabited time | UX-02, MOB-03e, FOO-01b, FOO-04b, FOO-04c, PLY-03d, PLY-05c, PRO-05 | Java's looping sound instances; chunk inhabited time; stingers and arrows drawn on players | [R18](verification/2026-11-30-v1.0-r2-r18-engine.md) | Merged |
+
+Every track and follow-up is merged into `t3/prep-release-1-0`; this
+section and the [inventory](requirements.md) were refreshed on 2026-11-30
+from the integration head `b138a314` (all 42 records merged). Follow-ups
+took over the remaining items of earlier tracks for the same rows, so the
+inventory names only what is still open. The round moved no row to
+Verified: 42 rows have nothing open and wait only for the owner's play,
+62 still name items (each with its record), and BLD-05c moved from
+Partial to Implemented, unverified. The build waits for the owner's play.
+
+**Open decisions for the owner** (raised by the round's records; none is
+an approved exception yet):
+
+1. **Decoration randomness inside the original templates**: porting
+   Java's per-chunk decoration draws onto FE-02's templates changes which
+   numbers are used but can't reproduce Java's blocks; covered by FE-01 and
+   FE-02, or ported with Java's templates? Includes bastion chest
+   randomness and stronghold and mineshaft interiors (GEN-04a, GEN-05c,
+   GEN-05f, GEN-05g; [R8b](verification/2026-11-29-v1.0-r2-r8b-structures.md#for-the-owner-decoration-randomness-inside-original-templates),
+   [R9](verification/2026-11-29-v1.0-r2-r9-structures-dimensions.md#remaining-differences)).
+2. **The jigsaw and village random sequences**, the same question for
+   assembly: Java's draws reproduce its layouts only over Java's connector
+   positions (GEN-05a, GEN-05b, GEN-05j; [R8c](verification/2026-11-29-v1.0-r2-r8c-structures.md#for-the-owner-with-decoration-randomness)).
+3. **Igloo bed facing**: needs 96 bed states reserved (GEN-05d;
+   [R8c](verification/2026-11-29-v1.0-r2-r8c-structures.md)).
+4. **Snowy podzol and mycelium states**: an enderman putting either under
+   snow places the plain block; adding the states is block and model work
+   ([R12e](verification/2026-11-30-v1.0-r2-r12e-hostile-goals.md#remaining-differences)).
+5. **Wire and tripwire stored connections**: Java's 1,296 wire and 128
+   tripwire states are beyond every reservation, so connections stay
+   derived (AUT-01a; [R15c](verification/2026-11-30-v1.0-r2-r15c-redstone.md#remaining-differences),
+   [R15d](verification/2026-11-30-v1.0-r2-r15d-redstone.md#remaining-differences)).
+6. **The piston reload rule**: Java's `progressO` reload repeats a moving
+   block's last step, which breaks AUT-06's tick-exact resume tests; follow
+   Java and change the corpus, or keep the exact resume (AUT-02;
+   [R15c](verification/2026-11-30-v1.0-r2-r15c-redstone.md#remaining-differences),
+   [R15d](verification/2026-11-30-v1.0-r2-r15d-redstone.md#remaining-differences)).
+7. **Block effects along pushes** (`applyEffectsFromBlocks` on a pushed
+   body's path): needs a movement list on every entity kind (AUT-02;
+   [R15d](verification/2026-11-30-v1.0-r2-r15d-redstone.md#remaining-differences)).
+8. **Smooth-lighting quad size**: Java's quarter light levels at corners
+   need a fourth quad word (16-byte quads, a third more vertex memory) and
+   a meshing benchmark (ENV-05; [R15d](verification/2026-11-30-v1.0-r2-r15d-redstone.md#remaining-differences)).
+9. **32 × 32 sign art**: 78 more block texture layers or a 32 × 32 array
+   page (UX-01; [R6c](verification/2026-11-30-v1.0-r2-r6c-models-art.md#remaining-differences)).
+   The same layer budget holds the conduit wind's 22 frames (264 layers,
+   GEN-05e; [R8c](verification/2026-11-29-v1.0-r2-r8c-structures.md)),
+   per-potion tipped arrow and lingering icons (PRO-02;
+   [R14](verification/2026-11-29-v1.0-r2-r14-progression.md#remaining-differences))
+   and the tripwire's attached and detached textures (FOO-04b;
+   [R11b](verification/2026-11-29-v1.0-r2-r11b-animals.md#remaining-differences)).
+10. **Vines on several faces**: vine states for the face combinations and
+    Java's spreading (UX-01, GEN-02c; [R6b](verification/2026-11-29-v1.0-r2-r6b-models-art.md#remaining-differences),
+    [R6c](verification/2026-11-30-v1.0-r2-r6c-models-art.md#remaining-differences),
+    [R7c](verification/2026-11-30-v1.0-r2-r7c-features.md#remaining-differences)).
+11. **A textured mob renderer** for the details Java paints as textures
+    (nautilus cut-outs, profession clothes; MOB-06;
+    [R6b](verification/2026-11-29-v1.0-r2-r6b-models-art.md#remaining-differences),
+    [R6c](verification/2026-11-30-v1.0-r2-r6c-models-art.md#remaining-differences)).
+12. **Biome Blend**: needs each biome's Java colours, a per-block tint in
+    the chunk mesh and the shader (UX-03b; [R17b](verification/2026-11-29-v1.0-r2-r17b-options-screens.md#remaining-differences),
+    [R17c](verification/2026-11-29-v1.0-r2-r17c-screens-options.md#remaining-differences)).
+    With it, UX-03b's other options left out, each with its reason:
+    Directional Audio (HRTF), Web Links and Prompt on Links, Cape,
+    Language, Resource Packs, Monochrome Logo and Restrictions: work or
+    exceptions.
+13. **Allow Commands on old worlds**: worlds saved before R17d open with
+    commands on (Java's default for a new Survival world is off); confirm
+    (UX-03b, UX-05b; [R17d](verification/2026-11-30-v1.0-r2-r17d-commands.md)).
+14. **Open to LAN and Force Game Mode**: Java 26.3 puts LAN, the port,
+    Command Access and Force Game Mode in World Options' Multiplayer
+    section; the game keeps its Open to LAN screen, and Force Game Mode is
+    always on (UX-03b; [R17d](verification/2026-11-30-v1.0-r2-r17d-commands.md#remaining-differences)).
+15. **The POI insertion order**: matching Java's ties between POIs in one
+    hash bucket needs a saved per-section POI order, a save-format change
+    (MOB-05a; [R13b](verification/2026-11-30-v1.0-r2-r13b-villagers-raids.md#remaining-differences)).
+16. **The tick hot spot and the desktop harness**: the soak's slow ticks
+    at seed 12345 don't reproduce in the tick bench; the next step is a
+    `perf` run of the soak's third leg (about an hour on Boat). A headless
+    desktop-adapter harness means splitting `Game` from its renderer
+    (PLY-01b, PLY-01c; [R1](verification/2026-11-29-v1.0-r2-r1-movement.md#the-hot-spot)).
+17. **Loaded chunks' state and scheduling in the level file** (region
+    storage's open decisions 1 and 2, left by Track 3b; PLY-01b;
+    [R1](verification/2026-11-29-v1.0-r2-r1-movement.md#remaining-differences)).
+18. **Can't-match items** to accept as recorded: Java's clock-seeded level
+    random (ENV-03, AUT-04a), identity-hashed orders (AUT-04a, AUT-04b;
+    [R15b](verification/2026-11-29-v1.0-r2-r15b-environment-redstone.md))
+    and the dragon's unseeded random (PRO-05;
+    [R12b](verification/2026-11-29-v1.0-r2-r12b-hostile-goals.md#remaining-differences)).
+19. **The heart art** is original, a licence matter (PLY-03a;
+    [R2](verification/2026-11-29-v1.0-r2-r2-damage-rules.md#remaining-differences)).
+20. **Rows with no Java counterpart** (PLY-04b, UX-04a, UX-04b) rest on
+    their own records and checks: the integrator's reading, for the owner
+    to overrule ([R2](verification/2026-11-29-v1.0-r2-r2-damage-rules.md),
+    [R17](verification/2026-11-29-v1.0-r2-r17-screens-saves.md)).
+
+**Captures awaiting the owner's look.** Rendered on Boat with software
+Vulkan (appearance only). Each record's Captures section has the
+before/after pairs, what to look for and the command that made them. Only
+three tracks' worktrees still exist on this machine (checked
+2026-11-30); the others were removed after merging, so their captures are
+gone and their records' commands render them again.
+
+- On disk:
+  - R2 hearts and Glowing, before and after:
+    `/home/pi/.t3/worktrees/VoxelCraft/t3-39cf9f58-449a4b13704a6af3/target/captures/r2-before/`
+    and `…/r2-after-1/` (`hearts-hardcore-poison.png`,
+    `hearts-wither.png`, `glow.png`).
+  - R7c dappled forest, dark forest, sulfur caves, lush cave and four
+    held maps, before and after:
+    `/home/pi/.t3/worktrees/VoxelCraft/t3-add7cf57-31664c26251c8a4b/target/captures/r7c-before/`
+    and `…/r7c-after/`.
+  - R11f felines and shoulder parrots:
+    `/home/pi/.t3/worktrees/VoxelCraft/t3-94699e53-a6decb1950e431c4/target/captures/r11f-before/r11f-felines.png`,
+    `…/r11f-after/r11f-felines.png` and
+    `…/r11f-after-shoulders/r11f-shoulder-parrots.png`.
+- Removed with their worktrees (paths as recorded):
+  - R6 block families and mobs:
+    `/home/pi/.t3/worktrees/VoxelCraft/t3-edcba851-32ad7434d28502d5/target/captures/r6-before/`
+    and `…/r6-after/`.
+  - R6b beds, anvils, signs and explicit-UV models:
+    `/home/pi/.t3/worktrees/VoxelCraft/t3-0a5fd5fd-f22fb7225a3a2062/target/captures/r6b-before/`
+    and `…/r6b-after/`.
+  - R6c dripleaves and baby armor:
+    `/home/pi/.t3/worktrees/VoxelCraft/t3-0bcc26e0-e098d47c071e61fc/target/captures/r6c-before/`,
+    `…/r6c-before-armor/` and `…/r6c-after/`.
+  - R8b vault and spawner displays:
+    `/home/pi/.t3/worktrees/VoxelCraft/t3-51eefc88-44ec946b1554561a/target/captures-r8b/before/`
+    and `…/after/`.
+  - R8c conduit, gateway beam, village flower patch and ancient city:
+    `/home/pi/.t3/worktrees/VoxelCraft/t3-2e2b0f9b-f6f0bdab7800490c/target/captures-r8c/`
+    (`before/`, `before2/`, `after/`, `after2/`, `after4/`).
+  - R12d endermen carrying blocks:
+    `/home/pi/.t3/worktrees/VoxelCraft/t3-959c7769-765f5e25dcd52228/target/captures/r12d/enderman-carried-blocks.png`.
+  - R13b raid captains' banners:
+    `/home/pi/.t3/worktrees/VoxelCraft/t3-ca4f5008-0ece39a2bf675b0f/target/captures/dafada3510a2/raid-captain-banners.png`.
+  - R14 beacon screen and vault:
+    `/home/pi/.t3/worktrees/VoxelCraft/t3-b711d75b-0b9e4b9a80e13152/target/captures/r14-before/`
+    and `…/r14-after/`.
+  - R15d lectern books:
+    `/home/pi/.t3/worktrees/VoxelCraft/t3-93b39cd7-0975504ec7320792/target/captures/r15d/before/`
+    and `…/after/`.
+  - R17 world list, Create New World and workstation lists:
+    `/home/pi/.t3/worktrees/VoxelCraft/t3-9b48989f-6dcf9cf4afd0c892/target/captures/r17-before/`
+    and `…/r17-after/`.
+  - R17b screens, skin settings and cartography:
+    `/home/pi/.t3/worktrees/VoxelCraft/t3-84b0245e-fe7a29e535b93ae3/target/captures/r17b-before/`,
+    `…/r17b-after/`, `…/r17b-after-extra/` and `…/r17b-before-extra/`.
+  - R17c merchant screen, book, sign editor and left hand:
+    `/home/pi/.t3/worktrees/VoxelCraft/t3-434fe352-550976ed9039d5e3/target/captures/r17c-before/`,
+    `…/r17c-after/` and `…/r17c-after-hand/`.
+  - R17d Create New World and World Options:
+    `/home/pi/.t3/worktrees/VoxelCraft/t3-842790e0-dd6917d22b469f4d/target/captures/r17d-before/`
+    and `…/r17d-after/`.
+  - Recorded relative to their own worktrees, also removed: R3 crossbow
+    icons and sweep (`target/r3-captures/crossbows_and_sweep.png`), R4
+    fences (`target/captures/r4/`), R5 decorated pots
+    (`target/captures/r5/`), R7 terrain (`target/captures/r7-before/`,
+    `r7-after/`), R7b features (`target/captures/r7b-before/`,
+    `r7b-after/`), R8 structures (`target/captures/r8/`), R10 swamp hut
+    (`target/r10/captures/`), R11b cargo carts and farm animals
+    (`target/r11b/captures/`), R11c cats (`target/r11c/captures/`), R12c
+    piglin weapons (`target/captures/r12c/`), R15 boat over a bubble column
+    (`target/captures/r15/`), R15b light in the Nether and End
+    (`target/captures/r15b/`), R16b falling leaves
+    (`target/r16b-captures/`).
+- No capture; seen only in play: R1's sleeping, Riptide and spear poses;
+  R9's buried trail ruins and mansion foundations; R11's and R13's
+  particles; R11d's nectar, sniffer spray and camel ears; R15b's End
+  flash and burning armor stands; the drawn bow and crossbow poses (R5).
 
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;
@@ -2572,7 +2773,7 @@ notes.
 ## 8. Final acceptance record for 1.0
 
 - [x] Current stable Java reference and exact core scope recorded. (2026-11-25: Java 26.3 is still the current stable release, with 26.4 at its first pre-release; the scope is unchanged, see the [v1.0 plan](#v10-plan-2026-11-25).)
-- [ ] Every mandatory core feature individually Verified with evidence. (2026-11-28: every core row is Implemented, unverified except BLD-05c, Partial while the last block models are drawn; the owner's play of the 1.0 build verifies rows by the [§2 rule](#2-status-and-tracking-rules).) (2026-11-29: the owner's play of `1d3d4b2` moved 18 rows to Verified, 21 in all; 103 stay Implemented, unverified because their records name remaining Java differences, and BLD-05c stays Partial. See the [inventory](requirements.md).)
+- [ ] Every mandatory core feature individually Verified with evidence. (2026-11-28: every core row is Implemented, unverified except BLD-05c, Partial while the last block models are drawn; the owner's play of the 1.0 build verifies rows by the [§2 rule](#2-status-and-tracking-rules).) (2026-11-29: the owner's play of `1d3d4b2` moved 18 rows to Verified, 21 in all; 103 stay Implemented, unverified because their records name remaining Java differences, and BLD-05c stays Partial. See the [inventory](requirements.md).) (2026-11-30: the [second gap round](#v10-round-2-2026-11-29) is merged; no row is Partial, 104 are Implemented, unverified, 42 of them with nothing open; the owner's next play verifies them by the §2 rule.)
 - [x] Side-feature deferrals resolved (boundary approved 2026-10-19, §1.4); fidelity exceptions explicit. (2026-11-28: FE-01 to FE-04 approved; FE-05, one running dimension, proposed and then closed by final Track F11, so no exception remains open.)
 - [x] Fresh-world survival progression and continued post-boss play passed. (The owner's play; `tests/progression_paths.rs` checks every acquisition path.) (2026-11-29: the owner played the 1.0 build at `1d3d4b2` and reported that it plays well.)
 - [x] Building, exploration, farming, animals, villagers, travel and automation scenarios passed. (2026-11-29: the owner played the 1.0 build at `1d3d4b2` and reported that it plays well.)
@@ -2584,7 +2785,7 @@ notes.
   - ~~The frame-time runs moved here by the 2026-11-25 exception passed: the offscreen and windowed suites for v0.16, v0.17 and v0.18, PERF-03's streaming budget, v0.11's menu and title run and v0.12's `materials` runs (including the render-distance slowdown the owner first reported for v0.18).~~
 - [ ] Existing supported-platform checks and installer/update smoke passed. (CI's tests pass on Linux, macOS and Windows; the package and installer smoke tests run in the `1.0` tag build.)
 - [x] Existing controller/agent/multiplayer shared-code regressions addressed. (The controller, agent and LAN adapter tests pass in CI on the 1.0 build.)
-- [x] Release documentation accurately states delivered scope and remaining limitations. (2026-11-28: the 1.0.0 release notes, rebuilt from the tracks' records and an audit of 0.18's known limitations.)
+- [x] Release documentation accurately states delivered scope and remaining limitations. (2026-11-28: the 1.0.0 release notes, rebuilt from the tracks' records and an audit of 0.18's known limitations.) (2026-11-30: refreshed for the second gap round's changes and its remaining limitations.)
 
 Multiplayer and additional side features receive their own roadmap after
 this single-player acceptance milestone. They are not prerequisites for 1.0.

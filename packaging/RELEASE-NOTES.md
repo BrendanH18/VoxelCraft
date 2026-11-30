@@ -36,7 +36,15 @@ Choose your download:
   proper posts on load. A world saved by a newer version asks before it
   opens, and an interrupted save never leaves a world half written.
 - Arrows, potions, fireworks, fireballs, ender pearls and lit TNT are
-  saved with the world, burning ones still burning.
+  saved with the world, burning ones still burning, even in chunks you've
+  left behind.
+- Edit World can optimize a world, with Java's backup prompt and progress
+  screen.
+- Each world has its own Allow Cheats and default game mode, as in Java:
+  new Survival worlds start with cheats off, and worlds from earlier
+  versions keep commands on. World Options changes both.
+- Places where players spend time grow harder over time (Java's local
+  difficulty), and parrots on your shoulders are saved with you.
 
 ### New worlds: generation 7
 
@@ -49,6 +57,17 @@ Choose your download:
 - **The Overworld:** chest minecarts in mineshafts, strongholds placed by
   Java's biome search, ancient cities that cave water can't flood, and
   villages, outposts and camps that keep every building on steep ground.
+- **Features:** Java's trees, huge mushrooms, fallen trees, coral reefs,
+  kelp, bamboo, ice spikes and icebergs; lush caves with moss, cave vines,
+  dripleaves and azaleas; dripstone caves; deep-dark sculk; ores in
+  granite, diorite, andesite and tuff; frozen lava springs; the dappled
+  forest's orange grass and leaves. Each chunk is decorated in Java's
+  order, so trees and plants see each other.
+- **Structures:** desert pyramids (with the cellar) and swamp huts are
+  Java's own; village doors and beds use each style's wood and colours,
+  with flower patches and armor stands; ancient cities and trial chambers
+  shape the rock round them; trail ruins are buried; mansions sit on full
+  foundations and hide infested stone in their trap room.
 - Existing worlds keep the terrain they were created with.
 
 ### Portals and travel
@@ -62,14 +81,18 @@ Choose your download:
   dimensions run as Java's do: a mob you send through a portal walks on
   in its new dimension for 15 seconds, and an ender pearl keeps flying
   there and brings you across when it lands.
-- End portals and gateways use Java's timing; gateways show their beams
-  and cool down between trips.
+- End portals and gateways use Java's timing; gateways show Java's
+  textured beam and cool down between trips. Falling blocks, End
+  crystals, armor stands and lit TNT use portals too, and every portal
+  cooldown is saved.
 
 ### The Ender Dragon
 
 - The dragon flies Java's route tick for tick, lands on the portal to
   scan for players, and flies to the portal to die. Every projectile
   meets it as in Java, and with mob griefing off every block stops it.
+- The dragon's wings knock back and hurt players and mobs, and its breath
+  hurts mobs too.
 - An Ender Dragon spawn egg (Creative or commands) spawns a free dragon.
 
 ### Mobs
@@ -94,6 +117,22 @@ Choose your download:
   and mobs walk, swing, flap, hop, swim and fall over as Java's do.
 - Goat horns can be blown, and iron golems, llamas, camels, snow golems,
   phantoms, silverfish, turtles and many more have their own voices.
+- Every animal and monster now chooses what to do by Java's own goals.
+  Wolves leap and bite; cats sit on chests and beds, curl up on a
+  sleeping owner and leave a morning gift; parrots fly as Java's and ride
+  on your shoulders; rabbits hop and raid carrot farms; pandas show their
+  personalities; bees pollinate, defend their hive and hold grudges;
+  sniffers sniff and dig.
+- Skeletons strafe and keep to the shade, creepers swell as Java's,
+  spiders leap, endermen react to your stare, teleport and carry blocks,
+  drowned head for water by day and come ashore at night, witches throw
+  and drink as Java's, and blazes and ghasts attack on Java's timing.
+  Piglins swap for better weapons and armor.
+- Cold and warm cows, pigs and chickens have their own looks and voices,
+  and wolves and cats have Java's sound variants. Crowded mobs get
+  crushed, and mobs trample farmland.
+- In raids, captains wear the banner, vindicators open doors and
+  villagers hide in random homes; trades are drawn as Java draws them.
 
 ### Items and inventory
 
@@ -107,6 +146,11 @@ Choose your download:
   shields. Enchanted items glint wherever they are.
 - Bundles have their sounds, show their contents and empty out when you
   hold use. F3+H shows advanced tooltips.
+- Decorated pots show their sherd patterns, and items can be repaired in
+  the crafting grid. Trading uses Java's merchant screen, with its trade
+  slots. Held maps take Java's poses.
+- Banners and shields list their patterns, the loom shows its result,
+  banners can be marked on maps, and a lectern shows its book.
 
 ### Blocks and the world
 
@@ -121,6 +165,11 @@ Choose your download:
   items land on scaffolding and powder snow as Java's do.
 - Farmland dries through Java's eight levels, crops die in the dark, pale
   oaks grow from saplings, and lightning strikes items and vehicles.
+- Anvils, beds, brewing stands (with their bottles), campfires, candles,
+  chains, crops, lecterns, pistons, signs, scaffolding, dripleaves and
+  many more blocks have Java's shapes. Dripleaves face four ways, vines
+  hang from ceilings, and saplings grow Java's trees.
+- The Nether and the End are lit as Java lights them.
 
 ### Combat and effects
 
@@ -132,6 +181,12 @@ Choose your download:
   campfires and TNT; burning mobs and players show Java's flames.
 - Soul Speed, trail ruin archaeology and the End city and mansion loot are
   in.
+- Attacks play Java's sounds and sweeps show Java's sweep; mobs with axes
+  disable shields; armor makes its own sound when you put it on.
+- Poison and Wither respect armor, and the hearts show Java's poisoned,
+  withered, frozen and hardcore styles. Splash water puts out fire and
+  hurts endermen and blazes. A loaded crossbow shows its arrow or rocket,
+  and arrows that hit you stay stuck in you for a while.
 
 ### Options and screens
 
@@ -141,12 +196,21 @@ Choose your download:
   Java 26.3, and Create New World's More tab edits the game rules.
 - Auto-Jump, Attack/Use Toggle, the Debug Modifier Key and Java's camera
   and view bobbing. LAN guests see the raid bar.
+- Skin Customization, Main Hand (left-handed play), the sound output
+  device and Sprint Window. The beacon, cartography table, book and sign
+  editor screens are laid out as Java's, and menus blend their colours as
+  Java's do.
 
 ### Art and sound
 
 - Doors, trapdoors, chests, plants, corals, amethyst and more redrawn in
   0.18's style. Composters, brushing, discs and many mobs have their own
   sounds.
+- Mobs step and swim with Java's sounds, babies and fish have their own
+  voices, and redstone, blocks, trading and mobs' actions play their own
+  sounds; all but a handful of Java's captions now appear. Minecarts,
+  elytra, bees and guardian beams play continuous sounds, and leaves fall
+  from trees.
 
 ## What's new in 0.18.0 (if you're coming from 0.17.0 or earlier)
 
@@ -828,18 +892,18 @@ new giant trees.
   dry ancient cities and steep-ground villages appear only in worlds
   created with 1.0; trail-ruin archaeology only in worlds created with
   1.0 too.
-- Decorated pots can't carry sherd patterns.
-- Splash water bottles don't put out fire or hurt endermen and blazes, and
-  shulker bullets in flight aren't saved.
-- Some block models still differ from Java's: anvils, grindstones,
-  lecterns, chains, campfires, candles, brewing stands, crops and a few
-  more.
-- Fish and tadpoles share one voice, and most mobs don't play their own
-  footsteps.
-- Some Java options aren't in: biome blend, the sound output device,
-  directional audio, the monochrome logo, chat links, language, resource
-  packs and skin customisation. Edit World can't optimize a world.
-  Multiplayer lists LAN games only.
+- Signs are drawn at half the resolution of Java's sign art, a vine block
+  covers one side at a time, and some mob details Java paints on (the
+  nautilus's cut-outs, villagers' clothes) are simple shapes.
+- Tipped arrows and lingering potions share one icon whatever their
+  effect, mob heads worn on the head aren't drawn, and the Wither's boss
+  bar doesn't darken the world.
+- Every sound is VoxelCraft's own, and a few rare Java sounds aren't
+  played yet (shearing gear off horses and llamas, for example).
+- Some Java options aren't in: biome blend, directional audio, the
+  monochrome logo, chat links, language, resource packs, capes and chat
+  restrictions. Open to LAN keeps its own screen, and guests always take
+  the world's game mode. Multiplayer lists LAN games only.
 - Commands accept `@s` and `@p` only.
 - Streaming in new terrain quickly can still cause an occasional long
   frame. If a high render distance runs slowly, lower Render Distance or
@@ -848,9 +912,8 @@ new giant trees.
   installed by the installer or dragged into a folder you can change, such as
   Applications. A Mac app run straight from the disk image shows a link to the
   release page instead.
-- On Windows, if a new version installs but won't start, reinstall it from the
-  release page; your worlds are in the backup. On a Mac, a new version that
-  doesn't start is replaced by the old one automatically.
+- A new version that installs but doesn't start is replaced by the old one
+  automatically, on Windows and on a Mac.
 - LAN is for VoxelCraft players on a trusted local network: there are no
   accounts or encryption, and it can't join Minecraft servers. Everyone stays
   in the host's dimension; when the host travels, the others follow. It has

@@ -461,10 +461,25 @@ release notes in `packaging/RELEASE-NOTES.md`. It is not tagged.
   it plays well. 18 rows moved to Verified (21 in all); 103 stay
   Implemented, unverified for the remaining Java differences their records
   name.
-- **Waiting:** the owner's call on tagging with those 103 rows open; then
-  the merge, the `1.0` tag and the published release.
+- **Owner decision (2026-11-29):** close the remaining Java differences
+  before tagging, in the [second gap round](roadmap.md#v10-round-2-2026-11-29).
+- **Second gap round done (2026-11-30):** its 18 tracks (R1 to R18) and 24
+  follow-ups are merged into `t3/prep-release-1-0`; the inventory, the
+  roadmap and the release notes were refreshed from the integration head
+  `b138a314`. Records: `verification/2026-11-29-v1.0-r2-*.md` and
+  `verification/2026-11-30-v1.0-r2-*.md`, each with its targeted Boat
+  checks. No row became Verified (21 stay); BLD-05c moved from Partial to
+  Implemented, unverified, so 104 rows are Implemented, unverified: 42
+  with nothing open, 62 still naming items, several of them owner
+  decisions [listed with the round](roadmap.md#v10-round-2-2026-11-29).
+- **Waiting on the owner's play** of the round-2 build, the owner's
+  decisions and the captures awaiting a look; then the merge, the `1.0`
+  tag and the published release.
 - **Not run:** no frame-time runs (dropped by the owner, 2026-11-27);
-  nobody has played the build since the gap-closing work began.
+  nobody has played the build since the second gap round began. The integration
+  head `b138a314` (with R11f and R7c) is ahead of origin's
+  `t3/prep-release-1-0` (`097e58e1` on 2026-11-30), so CI hasn't run on
+  it yet.
 
 ## Assessment follow-ups, 2026-10-13 to 2026-10-16
 
