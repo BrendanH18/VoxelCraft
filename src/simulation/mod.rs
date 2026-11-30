@@ -175,6 +175,8 @@ fn world_rules(
     mark(2);
     world.update_block_light_within(LIGHT_TICK_BUDGET);
     mark(3);
+    // R18: `tickSpawningChunk`'s inhabited time, before the chunks' ticks.
+    world.tick_inhabited_time();
     world.tick_precipitation(random_tick_speed);
     world.tick_random_rules(TICK_SECONDS, player, random_tick_speed, fire_tick);
     world.tick_leaf_decay(TICK_SECONDS);

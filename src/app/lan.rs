@@ -433,6 +433,8 @@ fn state(agent: &Agent, name: &str) -> Value {
         "glide":agent.session.player.fall_flying,"glide_ticks":agent.session.player.fall_fly_ticks,
         // v1.0 round 2 R1: the bed a sleeper lies in and Riptide's spin, for their poses.
         "bed":bed_json(&agent.session.player),"spin":agent.session.player.spin_attack,
+        // R18: arrows and stingers stuck in the player.
+        "in_body":[agent.session.player.stuck.arrows, agent.session.player.stuck.stingers],
         "fire":agent.session.vitals.burning(),
         // R11f: the parrots on the shoulders, by variant.
         "shoulders":agent.session.shoulders.view()})
@@ -468,6 +470,8 @@ fn state_lite(agent: &Agent, name: &str, swing: Option<f32>, eating: f32) -> Val
         "glide":agent.session.player.fall_flying,"glide_ticks":agent.session.player.fall_fly_ticks,
         "bed":bed_json(&agent.session.player),"spin":agent.session.player.spin_attack,
         // v1.0 gap Track 8d: on fire, for Java's flame on other players.
+        // R18: and what is stuck in them, for `ArrowLayer` and `BeeStingerLayer`.
+        "in_body":[agent.session.player.stuck.arrows, agent.session.player.stuck.stingers],
         "fire":agent.session.vitals.burning(),
         // R11f: the parrots on the shoulders, by variant.
         "shoulders":agent.session.shoulders.view()})
@@ -555,6 +559,13 @@ fn apply(agent: &mut Agent, v: &Value) {
         }
     }
     agent.session.player.vehicle = v["vehicle"].as_u64().and_then(|id| u32::try_from(id).ok());
+    // R18: the host's counts of what is stuck in the player (Java syncs them
+    // as entity data), placed by the player's id.
+    if let Some(n) = v["in_body"].as_array().filter(|n| n.len() == 2) {
+        let count = |i: usize| n[i].as_i64().unwrap_or(0).clamp(0, 64) as i32;
+        let stuck = &mut agent.session.player.stuck;
+        (stuck.arrows, stuck.stingers, stuck.seed) = (count(0), count(1), i64::from(agent.session.id.0));
+    }
     // v1.0 gap Track 8d: the host's word on whether this player burns (the
     // flame on them, the screen's fire); the next snapshot renews it.
     if v["fire"] == true {
@@ -1668,6 +1679,8 @@ impl Game {
         let effects = std::mem::take(&mut self.lan.effects);
         let host_pos = self.session.player.pos;
         let breaking = self.all_breaking();
+        // R18: the entities' sound instances, sent to the clients near them.
+        let world_loops = self.lan_world_instances();
         let host_view = self.settings.render_distance.clamp(2, LAN_VIEW_MAX);
         let widest = self.lan.peers.iter().map(|p| p.view.min(host_view)).max().unwrap_or(2);
         self.world.set_agent_radius(widest + 2);
@@ -1886,6 +1899,9 @@ impl Game {
             peer.looked = looked;
             let me = bot.agent.session.player.pos;
             let sounds = peer_sounds(&sounds, &horns, bot.agent.session.id, me, host_pos);
+            // R18: the entities' sound instances near this player (bees,
+            // guardians, sniffers, minecarts), which the client keeps playing.
+            let loops = super::sound_instances::lan_loops(&world_loops, me);
             let effects: Vec<_> = effects
                 .iter()
                 .filter(|(p, _)| p.distance_squared(me) < 96.0 * 96.0)
@@ -1948,7 +1964,7 @@ impl Game {
                 peer.sign_edit.map(|(p, front, n)| json!({"pos": p.to_array(), "front": front, "serial": n}));
             // Everyone but this client itself (it has its own full state).
             let others: Vec<&Value> = players.iter().filter(|p| p["id"] != bot.id.0).collect();
-            let snapshot = json!({"sequence":peer.applied,"self":state(&bot.agent,name),"players":others,"time":self.day_time,"end_clock":self.end_clock,"rain":self.weather.raining,"rain_strength":self.weather.strength,"thunder":self.weather.thundering,"dimension":self.dimension.name(),"seed":self.world.generator.seed,"view":view,"open":peer.open,"container":container,"grid_size":peer.grid.size,"mobs":mobs,"carts":carts,"items":items,"decor":decor,"arrows":arrows,"extras":extras,"falling":falling,"sounds":sounds,"effects":effects,"cracks":cracks,"wood":wood,"sign_edit":sign_edit});
+            let snapshot = json!({"sequence":peer.applied,"self":state(&bot.agent,name),"players":others,"time":self.day_time,"end_clock":self.end_clock,"rain":self.weather.raining,"rain_strength":self.weather.strength,"thunder":self.weather.thundering,"dimension":self.dimension.name(),"seed":self.world.generator.seed,"view":view,"open":peer.open,"container":container,"grid_size":peer.grid.size,"mobs":mobs,"carts":carts,"items":items,"decor":decor,"arrows":arrows,"extras":extras,"falling":falling,"sounds":sounds,"loops":loops,"effects":effects,"cracks":cracks,"wood":wood,"sign_edit":sign_edit});
             let mut snapshot = snapshot;
             snapshot["copper_golem_statues"] = json!(self.world.copper_golem_statues_near(here));
             // v0.15 Track B: banner patterns and lectern books near the player.
@@ -2067,6 +2083,10 @@ impl Game {
     }
 
     pub(super) fn tick_lan_client(&mut self) {
+        // R18: the host's sound instances from its last snapshot.
+        let mut loops = std::mem::take(&mut self.sound_instances);
+        self.audio.tick_instances(&mut loops);
+        self.sound_instances = loops;
         let mut input = self.sample_lan_input();
         // v1.0 Track 9: the host simulates this player, so an auto-jump the
         // client's own move found goes to it as a jump press.
@@ -2556,6 +2576,9 @@ impl Game {
                     self.audio.play_in(source, sound, Some(pos), gain.clamp(0.0, 4.0) as f32, pitch);
                 }
             }
+        }
+        if let Some(loops) = snapshot["loops"].as_array() {
+            self.apply_lan_sound_instances(loops);
         }
         if let Some(effects) = snapshot["effects"].as_array() {
             let setting = self.settings.particles;

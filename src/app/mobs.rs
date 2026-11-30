@@ -669,6 +669,16 @@ impl Game {
                         bot.agent.hurt_beam(physical, magic, by, &mut self.mobs.entities);
                     }
                 }
+                // R18: the arrow that just hurt this player stays stuck in them.
+                EntityEvent::ArrowStuck { player } => {
+                    if arrow_effects.landed_on(player) {
+                        if player == PlayerId::HOST {
+                            self.session.player.stuck.add_arrow();
+                        } else if let Some(bot) = self.agents.by_id_mut(player) {
+                            bot.agent.session.player.stuck.add_arrow();
+                        }
+                    }
+                }
                 EntityEvent::BeeSting { uid, player, poison } => {
                     let source = self.mobs.entities.mobs.iter().find(|m| m.uid == uid).map(|m| m.pos);
                     let damage = self.difficulty.mob_damage(2.);
@@ -699,6 +709,15 @@ impl Game {
                     } else {
                         false
                     };
+                    // R18: a sting that hurt leaves its stinger
+                    // (`setStingerCount(getStingerCount() + 1)`).
+                    if applied {
+                        if player == PlayerId::HOST {
+                            self.session.player.stuck.add_stinger();
+                        } else if let Some(bot) = self.agents.by_id_mut(player) {
+                            bot.agent.session.player.stuck.add_stinger();
+                        }
+                    }
                     // `Bee.doHurtTarget`'s `BEE_STING` on a sting that hurt
                     // plays from the bee (R11d's `confirm_bee_sting`).
                     self.mobs.entities.confirm_bee_sting(uid, applied);
@@ -971,13 +990,6 @@ impl Game {
                             // v1.0 second gap round R15 (ENV-03): `LightningBolt.tick`'s
                             // separate impact at the bolt (volume 2, pitch 0.5–0.7).
                             self.audio.env(voxelcraft::env_cues::Cue::LightningImpact, Some(pos));
-                            continue;
-                        }
-                        // R16c: the guardian's beam charging, heard without distance.
-                        MobSound::EventWith(voxelcraft::event_cues::Cue::GuardianAttack, volume, pitch) if volume > 0 => {
-                            let (volume, pitch) = (f32::from(volume) / 1000.0, f32::from(pitch) / 1000.0);
-                            let cue = voxelcraft::event_cues::Cue::GuardianAttack;
-                            self.audio.play_event_with(cue, None, None, volume, pitch);
                             continue;
                         }
                         // R16c: the shooter's own arrow-hit ding, at their ears.

@@ -245,7 +245,12 @@ impl PlayerSession {
     pub fn new(id: PlayerId, pos: DVec3) -> Self {
         Self {
             id,
-            player: Player::new(pos),
+            player: {
+                // R18: stuck arrows and stingers are placed by the player's id.
+                let mut player = Player::new(pos);
+                player.stuck.seed = i64::from(id.0);
+                player
+            },
             inventory: Inventory::default(),
             vitals: Vitals::default(),
             mode: GameMode::Survival,
@@ -494,6 +499,8 @@ impl PlayerSession {
         self.stalactite = 0.0;
         self.respawns = self.respawns.wrapping_add(1);
         self.player = Player::new(at);
+        // R18: a respawned player has nothing stuck in it.
+        self.player.stuck.seed = i64::from(self.id.0);
         self.player.yaw = yaw.rem_euclid(std::f32::consts::TAU);
         // v1.0 R2: a spawn point's stored pitch, else level.
         self.player.pitch = std::mem::take(&mut self.respawn_pitch);

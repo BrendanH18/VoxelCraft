@@ -31,6 +31,7 @@ mod fox;
 mod goat;
 pub mod horns;
 mod illager;
+pub mod instances;
 mod leads;
 mod minecart;
 pub mod mixer;
@@ -169,6 +170,8 @@ pub struct Audio {
     /// R16b: `BubbleColumnAmbientSoundHandler.wasInBubbleColumn`, `None`
     /// before its first tick.
     bubble_column: Option<bool>,
+    /// R18: the sound instances playing (Java's `TickableSoundInstance`s).
+    instances: instances::Instances,
 }
 
 impl Audio {
@@ -272,6 +275,7 @@ impl Audio {
             listener: DVec3::ZERO,
             clock: Instant::now(),
             bubble_column: None,
+            instances: Default::default(),
         }
     }
 
@@ -522,6 +526,8 @@ impl Audio {
         self.muffle = 0.0;
         self.send(Command::Muffle(0.0));
         self.send(Command::Ambience { wind: 0.0, cave: 0.0, rain: 0.0 });
+        self.stop_instances();
+        self.pause_instances(false);
     }
 
     pub fn ui_click(&mut self) {
@@ -725,6 +731,7 @@ impl Audio {
         }
         let count = others.len().min(mixer::MAX_OTHERS) as u8;
         self.send(Command::Others { count, ears });
+        self.instances.set_others(others.iter().map(|(p, _)| p.eye()));
 
         let listeners = || std::iter::once((player, rain)).chain(others.iter().copied());
         // Fully muffled only when everyone is underwater, so one diver

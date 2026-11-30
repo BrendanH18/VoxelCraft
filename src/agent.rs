@@ -1298,6 +1298,8 @@ impl Agent {
         self.session.frost_walk(world, entities);
         self.session.tick_soul_speed(world);
         self.session.tick_elytra();
+        // R18: stuck arrows and stingers fall out (`LivingEntity.tick`).
+        self.session.player.stuck.tick();
         if self.session.vitals.is_dead() {
             self.drop_everything(entities);
             self.remaining = 0;

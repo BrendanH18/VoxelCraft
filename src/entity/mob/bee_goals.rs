@@ -327,9 +327,10 @@ impl Mob {
         if s.cannot_enter > 0 || s.pollinating || s.stung || self.bee_target().is_some() {
             return false;
         }
-        // `BEES_STAY_IN_HIVE` (the night and the rain) or 3600 ticks
-        // without nectar.
-        let wants = s.nectar || s.since_pollination > 3600 || ctx.raining || w.bee_night(ctx.daylight);
+        // `BEES_STAY_IN_HIVE` (the night and, R18, the rain level above 0)
+        // or 3600 ticks without nectar.
+        let wants =
+            s.nectar || s.since_pollination > 3600 || w.bees_stay_for_rain(ctx.raining) || w.bee_night(ctx.daylight);
         wants && !s.hive.is_some_and(|p| bee::near_fire(w, IVec3::from_array(p)))
     }
 

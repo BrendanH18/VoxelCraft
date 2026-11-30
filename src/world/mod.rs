@@ -79,6 +79,7 @@ pub mod heavy_core;
 mod honey;
 mod icebergs;
 pub mod infested;
+pub mod inhabited;
 pub mod java_feature;
 mod java_fire;
 mod java_fire_table;
@@ -133,6 +134,7 @@ pub mod ruined_portal;
 #[cfg(test)]
 mod rule_tests;
 pub use chunk_records::{CHUNK_KEYS, FLUID_TICKS_KEY, GENERATION_KEY, REGION_KEY};
+pub use inhabited::INHABITED_KEY;
 pub mod scaffolding;
 pub mod sculk;
 pub mod sculk_spread;
@@ -351,6 +353,9 @@ pub struct World {
     /// v1.0 final F7: walls from `chunks.bin` whose post waits for a
     /// neighbouring chunk to load (`wall_states`); not saved.
     legacy_walls: FxHashSet<IVec3>,
+    /// R18: chunk inhabited time by column ([`inhabited`]), keyed by the
+    /// column's corner at y 0.
+    inhabited: FxHashMap<IVec3, i64>,
     /// v1.0 Track 3b: where unloaded chunks go (see [`chunk_records`]);
     /// `None` keeps them in memory.
     regions: Option<region::RegionStore>,
@@ -575,6 +580,10 @@ pub struct World {
     bell_shakes: rustc_hash::FxHashMap<IVec3, bell::Shake>,
     /// Whether it's raining (set by the game each frame).
     pub raining: bool,
+    /// R18: Java's `getRainLevel(1)` here (0 without a sky), set with
+    /// `raining`: the faded level, which `BEES_STAY_IN_HIVE`'s weather layer
+    /// reads ([`World::bees_stay_for_rain`]).
+    pub rain_level: f32,
     pub mesh_uploads: Vec<(IVec3, MeshData)>,
     pub mesh_removals: Vec<IVec3>,
 }
@@ -905,6 +914,7 @@ impl World {
             columns: FxHashMap::default(),
             saved,
             legacy_walls: FxHashSet::default(),
+            inhabited: FxHashMap::default(),
             regions: None,
             region_records: Default::default(),
             gen_in_flight: FxHashSet::default(),
@@ -1019,6 +1029,7 @@ impl World {
             pitched_cue_sounds: Vec::new(),
             bell_shakes: Default::default(),
             raining: false,
+            rain_level: 0.0,
             mesh_uploads: Vec::new(),
             mesh_removals: Vec::new(),
         }
@@ -1360,6 +1371,15 @@ impl World {
         let col = self.columns.get(&column_of(chunk_of(IVec3::new(x, 0, z))))?;
         let l = local_of(IVec3::new(x, 0, z));
         col.snow.as_ref().map(|f| f[(l.x + l.z * CHUNK_SIZE_I) as usize])
+    }
+
+    /// R18: `BEES_STAY_IN_HIVE`'s weather layer (`WeatherAttributes`): the
+    /// rain and thunder entries set it while their levels are above 0 (a
+    /// not-interpolated attribute's state change takes the new value at any
+    /// level), so bees stay in from the first tick of rain fading in to the
+    /// last of it fading out; `isRaining` waits for 0.2.
+    pub fn bees_stay_for_rain(&self) -> bool {
+        self.rain_level > 0.0
     }
 
     /// Whether rain (not snow) is falling on cell `p` right now.

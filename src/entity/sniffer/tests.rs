@@ -254,13 +254,17 @@ fn digging_cycle_plays_java_cues_and_sprays_the_dug_block() {
     let s = e.mobs[0].sniffer.as_mut().unwrap();
     s.start_dig(160);
     w.particles.drain().for_each(drop);
+    // R18: the dig's start begins `SnifferSoundInstance` (event 63), which
+    // plays on while it digs.
+    assert_eq!(e.mobs[0].sniffer_digging_sound(), Some(true));
     for _ in 0..159 {
         e.tick_sniffers(0.05, &mut w, &c);
     }
+    assert_eq!(e.mobs[0].sniffer_digging_sound(), Some(false));
     let heard = cues(&mut e);
     let count = |want: MobSound| heard.iter().filter(|&&s| s == want).count();
     assert_eq!(count(MobSound::Sniffer(Cue::DropSeed)), 1);
-    assert_eq!(count(MobSound::Sniffer(Cue::Digging)), 8, "{heard:?}");
+    assert_eq!(count(MobSound::Sniffer(Cue::Digging)), 0, "an instance, not repeated cues: {heard:?}");
     // Hit sounds every 10 ticks inside the 1.7 s – 6 s particle window.
     assert_eq!(count(MobSound::SnifferDigHit(Block::DIRT)), 8);
     // R11d: 30 particles a tick at the head, as Java sprays them.
@@ -271,8 +275,9 @@ fn digging_cycle_plays_java_cues_and_sprays_the_dug_block() {
         e.tick_sniffers(0.05, &mut w, &c);
     }
     let heard = cues(&mut e);
-    // The dig's last tick still loops its sound (`Digging` stops on time,
-    // `FinishedDigging` starts on the next brain tick, as in Java).
+    // `Digging` stops on time, `FinishedDigging` starts on the next brain
+    // tick, as in Java; rising stops the digging sound.
+    assert_eq!(e.mobs[0].sniffer_digging_sound(), None);
     let at = |want: Cue| heard.iter().position(|&s| s == MobSound::Sniffer(want));
     assert!(at(Cue::DiggingStop).is_some_and(|i| at(Cue::Happy).is_some_and(|j| i < j)), "{heard:?}");
     // Interruptions return to idle silently.

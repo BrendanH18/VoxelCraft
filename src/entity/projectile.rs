@@ -689,6 +689,11 @@ impl Arrow {
                         self.cause.by(self.shooter.map(crate::entity::trident::Owner::Mob))
                     },
                 });
+                // R18: an arrow without Piercing that hurts sticks in the
+                // player (`getPierceLevel() <= 0`).
+                if self.enchants.level(crate::enchant::Enchantment::Piercing) == 0 {
+                    events.push(EntityEvent::ArrowStuck { player: hit.id });
+                }
                 // R16c: `onHitEntity` sends the shooting player
                 // `PLAY_ARROW_HIT_SOUND`, `ARROW_HIT_PLAYER` at their own ears
                 // (`PLAYERS`, 0.18, 0.45); only the host hears sounds here.

@@ -57,6 +57,7 @@ mod search;
 mod settings;
 mod sign_edit;
 mod smithing;
+mod sound_instances;
 mod split;
 mod startup;
 mod tick;
@@ -338,8 +339,10 @@ struct Game {
     /// v1.0 second gap round R5: `--pot` sides (captures).
     pots: Vec<(glam::IVec3, [Option<Item>; 4])>,
     carts: Vec<(crate::entity::minecart::CartKind, glam::IVec3, bool)>,
-    /// v0.17 Track D1: ticks counted for the minecart sound stretches.
-    cart_sound_tick: u32,
+    /// R18: the sound instances wanted this tick (kept to reuse its room),
+    /// and the host's elytra wind instance.
+    sound_instances: Vec<crate::audio::instances::Instance>,
+    elytra_sound: sound_instances::ElytraSound,
     decor_scene: Vec<(IVec3, IVec3, Item, Option<Item>)>,
     /// `--brush`: strokes on suspicious blocks, after `--place`.
     brush_scene: Vec<(IVec3, IVec3, u8)>,
@@ -2641,6 +2644,8 @@ impl Game {
             self.menu.pauses(),
             self.agents.host.is_some() || self.lan.host.is_some() || self.lan.client.is_some(),
         );
+        // R18: the pause screen pauses the sound instances.
+        self.audio.pause_instances(paused);
         self.respawn_if_due();
         self.sync_death_screen();
         self.track_bundle_hover();

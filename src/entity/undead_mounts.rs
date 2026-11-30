@@ -176,11 +176,7 @@ impl Entities {
                 self.ensure_mob_ids();
                 let uid = self.mobs[h].uid;
                 self.spawn(MobKind::Skeleton, pos);
-                let special = crate::simulation::difficulty::special_multiplier(self.difficulty.effective(
-                    self.clock_time,
-                    0,
-                    self.moon_brightness,
-                ));
+                let special = crate::simulation::difficulty::special_multiplier(self.local_difficulty_at(pos));
                 let r = self.mobs.last_mut().unwrap();
                 r.persistent = true;
                 r.riding = Some(super::mounts::MOB_VEHICLE | uid);

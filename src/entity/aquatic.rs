@@ -275,21 +275,11 @@ pub(super) fn upkeep<W: MobWorld + ?Sized>(
             a.target = player_id;
             a.mob_target = mob_id;
             a.beam = Some(to);
-            let charged = a.charge;
             a.charge += dt;
             m.yaw = ((to.z - eye.z) as f32).atan2((to.x - eye.x) as f32);
             let duration = if elder { 3.0 } else { 4.0 };
-            // R16c: `GuardianAttackSoundInstance` while the beam charges: a
-            // loop heard without distance (`HOSTILE`) at `scale²` and pitch
-            // `0.7 + 0.5 × scale` of the charge so far, played as a stretch
-            // every five ticks.
-            if a.charge > 0.0 && (charged / 0.25).floor() != (a.charge / 0.25).floor() {
-                let scale = (a.charge / duration).clamp(0.0, 1.0);
-                let volume = (scale * scale * 1000.0) as u16;
-                let pitch = ((0.7 + 0.5 * scale) * 1000.0) as u16;
-                let sound = super::MobSound::EventWith(crate::event_cues::Cue::GuardianAttack, volume, pitch);
-                events.push(EntityEvent::Sound { sound, pos: m.pos });
-            }
+            // R18: `GuardianAttackSoundInstance` follows the charge
+            // (`Mob::guardian_beam_scale`).
             if a.charge >= duration {
                 let magic = if m.difficulty == Difficulty::Hard { 3.0 } else { 1.0 };
                 let physical = if elder { 8.0 } else { 6.0 };
@@ -356,6 +346,21 @@ pub(super) fn upkeep<W: MobWorld + ?Sized>(
 
 /// `RandomStrollGoal.canUse` on the selector's full update: not idle for
 /// 100 ticks, and a one in `reducedTickDelay(interval)` roll.
+impl Mob {
+    /// R18: a guardian's `getAttackAnimationScale(0)` while its beam
+    /// charges (`clientSideAttackTime / getAttackDuration`, the charge so
+    /// far over 80 ticks, an elder's 60), which `GuardianAttackSoundInstance`
+    /// plays at; `None` while it charges nothing.
+    pub fn guardian_beam_scale(&self) -> Option<f32> {
+        if !matches!(self.kind, MobKind::Guardian | MobKind::ElderGuardian) {
+            return None;
+        }
+        let a = self.aquatic.as_ref()?;
+        let duration = if self.kind == MobKind::ElderGuardian { 3.0 } else { 4.0 };
+        (a.beam.is_some() && a.charge > 0.0).then(|| (a.charge / duration).clamp(0.0, 1.0))
+    }
+}
+
 fn stroll_roll(m: &Mob, rng: &mut Rng, interval: u32) -> bool {
     m.idle < 5.0 && rng.next_int(interval.div_ceil(2)) == 0
 }

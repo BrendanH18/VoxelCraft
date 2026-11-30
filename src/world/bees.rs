@@ -378,7 +378,8 @@ impl World {
                 .chain([IVec3::Y, -IVec3::Y])
                 .any(|d| self.get_block(p + d).is_some_and(|b| b.fire_age().is_some()));
             let near_fire = crate::entity::bee::near_fire(self, p);
-            let rest = ctx.raining || self.bee_night(ctx.daylight);
+            // R18: `BEES_STAY_IN_HIVE` follows the rain level, not `isRaining`.
+            let rest = self.bees_stay_for_rain() || self.bee_night(ctx.daylight);
             let mut h = self.beehives.hives.remove(&key).unwrap();
             let mut changed = false;
             for slot in &mut h.bees {
@@ -479,7 +480,7 @@ impl World {
     /// blocked, and keep their nectar.
     pub fn release_hive_bees(&mut self, entities: &mut Entities, p: IVec3) {
         let front = self.get_block(p).and_then(hive).map(|(_, f, _)| p + f.offset());
-        let stay = self.beehives.night.unwrap_or(false) || self.raining;
+        let stay = self.beehives.night.unwrap_or(false) || self.bees_stay_for_rain();
         if stay || front.is_none_or(|f| self.bee_exit_blocked(f)) {
             return;
         }

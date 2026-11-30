@@ -339,7 +339,7 @@ impl Entities {
     }
 }
 /// Server AI counters advance independently of the movement goal.
-pub(crate) fn upkeep(m: &mut Mob, dt: f32, rng: &mut Rng, events: &mut Vec<EntityEvent>) {
+pub(crate) fn upkeep(m: &mut Mob, dt: f32, rng: &mut Rng, _events: &mut Vec<EntityEvent>) {
     if dt <= 0. || !m.alive() || m.bee.is_none() {
         return;
     }
@@ -349,18 +349,8 @@ pub(crate) fn upkeep(m: &mut Mob, dt: f32, rng: &mut Rng, events: &mut Vec<Entit
     s.flower_cooldown = s.flower_cooldown.saturating_sub(ticks);
     s.search = s.search.saturating_sub(ticks);
     s.anger = s.anger.saturating_sub(ticks);
-    s.buzz = s.buzz.saturating_sub(ticks);
-    if s.buzz == 0 {
-        s.buzz = 20;
-        // R11d: an angry bee's loop is `entity.bee.loop_aggressive`
-        // (`BeeAggressiveSoundInstance`).
-        let sound = if s.anger > 0 {
-            super::MobSound::Event(crate::event_cues::Cue::BeeLoopAggressive)
-        } else {
-            super::MobSound::Ambient(MobKind::Bee)
-        };
-        events.push(EntityEvent::Sound { sound, pos: m.pos });
-    }
+    // R18: the bee's loops are sound instances (`BeeFlyingSoundInstance`,
+    // `BeeAggressiveSoundInstance`); `buzz` is kept for saves.
     if m.in_water {
         s.underwater = s.underwater.saturating_add(ticks);
         // `Bee.customServerAiStep`: `hurtServer(drown, 1)` each tick past
