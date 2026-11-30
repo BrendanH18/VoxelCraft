@@ -737,7 +737,8 @@ mod tests {
     /// R15d (AUT-01a): a hook a player places runs `setPlacedBy`'s
     /// `calculateState`, one written by `/setblock` waits for its line to
     /// change, and a hook whose support goes breaks by its `updateShape`,
-    /// its removal detaching the far hook at once (`onRemoved`).
+    /// its removal detaching the far hook at once (`onRemoved`) but not
+    /// the strings.
     #[test]
     fn hooks_place_and_break_as_javas_calculate_state() {
         let mut w = world();
@@ -759,7 +760,9 @@ mod tests {
         w.set_block(b + IVec3::X, Block::AIR);
         assert_eq!(w.get_block(b), Some(Block::AIR), "an unsupported hook breaks");
         assert_eq!(hook_state(w.get_block(a).unwrap()), Some((Facing::East, false, false)));
-        assert!(!wire_state(w.get_block(a + IVec3::X).unwrap()).unwrap().1);
+        // `calculateState` returns once it finds its own hook gone, before
+        // the strings' update: they stay attached, as in Java.
+        assert!(wire_state(w.get_block(a + IVec3::X).unwrap()).unwrap().1);
     }
 
     /// R15d (AUT-01a): `TripWireBlock.entityInside` checks only an unpowered

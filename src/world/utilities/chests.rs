@@ -174,17 +174,21 @@ impl World {
     }
 
     /// Golem viewers are independent of player screen reconciliation.
-    pub fn set_golem_chest_viewers(&mut self, open: impl IntoIterator<Item = IVec3>) {
+    /// Each entry is a chest cell a golem has open and the golem's uid.
+    pub fn set_golem_chest_viewers(&mut self, open: impl IntoIterator<Item = (IVec3, u32)>) {
         let mut viewers: rustc_hash::FxHashMap<IVec3, u8> = Default::default();
-        for p in open {
+        let mut openers: rustc_hash::FxHashMap<IVec3, u32> = Default::default();
+        for (p, golem) in open {
             let (first, second) = self.chest_halves(p);
             for q in std::iter::once(first).chain(second) {
                 if self.get_block(q).is_some_and(|b| crate::world::double_chest::state(b).is_some()) {
                     let n = viewers.entry(q).or_default();
                     *n = n.saturating_add(1);
+                    openers.entry(q).or_insert(golem);
                 }
             }
         }
+        let old_openers = std::mem::replace(&mut self.utilities.golem_openers, openers);
         if viewers != self.utilities.golem_viewers {
             let old = std::mem::replace(&mut self.utilities.golem_viewers, viewers);
             let changed: Vec<_> = old.keys().chain(self.utilities.golem_viewers.keys()).copied().collect();
@@ -197,12 +201,17 @@ impl World {
                 // `container_open`, the last to leave `container_close`.
                 let (was, now) = (old.contains_key(&p), self.utilities.golem_viewers.contains_key(&p));
                 if was != now && !self.utilities.viewers.contains_key(&p) {
-                    let event = if now {
-                        crate::world::vibration::GameEvent::ContainerOpen
+                    // R15d (AUT-01b): from the golem opening it, or the one
+                    // that had it open (`gameEvent(user, …)`).
+                    let (event, golem) = if now {
+                        (crate::world::vibration::GameEvent::ContainerOpen, self.utilities.golem_openers.get(&p))
                     } else {
-                        crate::world::vibration::GameEvent::ContainerClose
+                        (crate::world::vibration::GameEvent::ContainerClose, old_openers.get(&p))
                     };
-                    self.emit_block_event(p, event, crate::world::vibration::EventSource::NONE, None);
+                    let source = golem.map_or(crate::world::vibration::EventSource::NONE, |&uid| {
+                        crate::world::vibration::EventSource::mob(uid)
+                    });
+                    self.emit_block_event(p, event, source, None);
                 }
             }
         }

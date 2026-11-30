@@ -2253,14 +2253,19 @@ mod tests {
         let mut w = world();
         supported(&mut w, AT, r::TORCH);
         // Edits between ticks update synchronously, so a torch inverts on
-        // the second tick after its input changes, as in Java.
+        // the second tick after its input changes, as in Java. The lever is
+        // pulled (`LeverBlock.pull` updates around its support, the torch's
+        // block); R15d: one merely written powered updates only its own
+        // neighbours, as Java's `setBlock` does.
+        let lever = AT - IVec3::Y + IVec3::X;
+        put(&mut w, lever, r::lever(3, false));
         for n in 0..8 {
-            put(&mut w, AT - IVec3::Y + IVec3::X, r::lever(3, true));
+            assert!(w.use_redstone(lever));
             ticks(&mut w, 1);
             assert!(on(&w, AT));
             ticks(&mut w, 1);
             assert!(!on(&w, AT));
-            put(&mut w, AT - IVec3::Y + IVec3::X, r::lever(3, false));
+            assert!(w.use_redstone(lever));
             ticks(&mut w, 2);
             assert_eq!(on(&w, AT), n < 7);
         }

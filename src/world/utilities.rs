@@ -51,6 +51,11 @@ pub struct State {
     /// Players looking into each trapped chest.
     viewers: FxHashMap<IVec3, u8>,
     golem_viewers: FxHashMap<IVec3, u8>,
+    /// R15d (AUT-01b): a golem with each chest cell open, by [`Mob::uid`]:
+    /// the `ContainerUser` that `container_open` and `container_close` name.
+    ///
+    /// [`Mob::uid`]: crate::entity::Mob::uid
+    golem_openers: FxHashMap<IVec3, u32>,
     /// R4 (BLD-05a): cells whose unit cube above meets a cat in its sitting
     /// pose (`ChestBlock.isCatSittingOnChest`), set by the entities each tick.
     pub(in crate::world) sitting_cats: rustc_hash::FxHashSet<IVec3>,
