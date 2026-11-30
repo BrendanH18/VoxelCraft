@@ -153,15 +153,73 @@ impl CollisionContext {
         self.feet_y > p.y as f64 + top - f64::from(1.0e-5_f32)
     }
 }
+/// [`cell_boxes_context`]'s per-state collision class (2026-11-30
+/// performance work): `CELL_EMPTY` for states with no collision and
+/// `CELL_BLOCK` for a plain box (`Block::height` tall), both meeting none
+/// of the special shapes below; `CELL_GENERAL` for every state one of them
+/// may take (extended pistons, scaffolding, powder snow, bamboo,
+/// speleothems, pitcher plants, moving blocks, honey and shaped blocks).
+const CELL_GENERAL: u8 = 0;
+const CELL_EMPTY: u8 = 1;
+const CELL_BLOCK: u8 = 2;
+
+fn cell_classes() -> &'static [u8] {
+    static CLASSES: std::sync::OnceLock<Box<[u8]>> = std::sync::OnceLock::new();
+    CLASSES.get_or_init(|| {
+        use crate::world::redstone_blocks as r;
+        (0..crate::world::block::STATE_CAPACITY)
+            .map(|id| {
+                let b = Block(id as u16);
+                let special = matches!(r::component(b), Some(r::Component::Piston { extended: true, .. }))
+                    || crate::world::scaffolding::properties(b).is_some()
+                    || b == crate::world::scaffolding::POWDER_SNOW
+                    || crate::world::overworld_blocks::bamboo_stalk(b.canonical()).is_some()
+                    || crate::world::speleothem::of(b).is_some()
+                    || crate::world::sniffer_plants::pitcher_state(b).is_some()
+                    || b == r::MOVING
+                    || b == Block::HONEY_BLOCK
+                    || b.kind() == RenderKind::Shaped;
+                if special {
+                    CELL_GENERAL
+                } else if b.is_solid() {
+                    CELL_BLOCK
+                } else {
+                    CELL_EMPTY
+                }
+            })
+            .collect()
+    })
+}
+
 pub(crate) fn cell_boxes_context<W: BlockSource + ?Sized>(
     world: &W,
     p: IVec3,
     context: Option<CollisionContext>,
     mut f: impl FnMut(DVec3, DVec3),
 ) {
-    use crate::world::scaffolding as sc;
     let lo = p.as_dvec3();
     let b = world.block(p);
+    // Air and plain blocks skip the special shapes' tests.
+    if let Some(block) = b {
+        match cell_classes()[usize::from(block.0)] {
+            CELL_EMPTY => return,
+            CELL_BLOCK => return f(lo, lo + DVec3::new(1.0, block.height(), 1.0)),
+            _ => {}
+        }
+    }
+    cell_boxes_general(world, p, b, context, f);
+}
+
+/// [`cell_boxes_context`] for any state, `b` being the block at `p`.
+fn cell_boxes_general<W: BlockSource + ?Sized>(
+    world: &W,
+    p: IVec3,
+    b: Option<Block>,
+    context: Option<CollisionContext>,
+    mut f: impl FnMut(DVec3, DVec3),
+) {
+    use crate::world::scaffolding as sc;
+    let lo = p.as_dvec3();
     // R15d (AUT-02): `PistonHeadBlock`'s long arm reaches 4 pixels into the
     // extended base's cell (`SHAPES`). Java's `BlockCollisions` meets it
     // through the head's large collision shape; here the base's cell
@@ -792,6 +850,36 @@ pub mod test_util {
 mod tests {
     use super::test_util::Grid;
     use super::*;
+
+    /// Every state the collision class table settles gets the boxes the
+    /// general path gives it, in any context.
+    #[test]
+    fn collision_classes_match_the_general_path() {
+        let p = IVec3::new(3, 5, -7);
+        let contexts =
+            [None, Some(CollisionContext::entity(6.0, 0.0, false)), Some(CollisionContext::entity(5.2, 3.0, true))];
+        let (mut empty, mut plain) = (0, 0);
+        for id in 0..crate::world::block::STATE_CAPACITY {
+            let b = Block(id as u16);
+            let class = cell_classes()[id];
+            if class == CELL_GENERAL {
+                continue;
+            }
+            let mut world = Grid::flat(0);
+            world.set(p, b);
+            for context in contexts {
+                let (mut fast, mut general) = (Vec::new(), Vec::new());
+                cell_boxes_context(&world, p, context, |a, c| fast.push((a, c)));
+                cell_boxes_general(&world, p, Some(b), context, |a, c| general.push((a, c)));
+                assert_eq!(fast, general, "{b:?}");
+            }
+            empty += (class == CELL_EMPTY) as u32;
+            plain += (class == CELL_BLOCK) as u32;
+        }
+        assert!(empty > 100 && plain > 100, "{empty} empty and {plain} plain states");
+        assert_eq!(cell_classes()[usize::from(Block::AIR.0)], CELL_EMPTY);
+        assert_eq!(cell_classes()[usize::from(Block::STONE.0)], CELL_BLOCK);
+    }
 
     /// v1.0 round 2 R1: `makeStuckInBlock` for entities other than players:
     /// cobwebs and powder snow anywhere in the box; berry bushes, and powder

@@ -1728,6 +1728,24 @@ impl World {
         None
     }
 
+    /// Whether [`World::world_surface_height`] is `Some`: the column is
+    /// loaded and holds a block that isn't air. With a sky the column's
+    /// light heightmap answers at once when it holds a block (only a block
+    /// stops sky light), so the scan runs only for empty columns
+    /// (2026-11-30 performance work: natural spawning asks this of every
+    /// chunk round each player every tick).
+    pub fn has_world_surface(&self, x: i32, z: i32) -> bool {
+        let key = column_of(chunk_of(IVec3::new(x, 0, z)));
+        let Some(col) = self.columns.get(&key).filter(|c| c.loaded == self.column_chunks()) else {
+            return false;
+        };
+        let l = local_of(IVec3::new(x, 0, z));
+        if self.generator.dimension.has_skylight() && col.heights[(l.x + l.z * CHUNK_SIZE_I) as usize] != NO_HEIGHT {
+            return true;
+        }
+        self.world_surface_height(x, z).is_some()
+    }
+
     /// Updates the heightmap for an edited block; returns (old, new) heights.
     fn update_height(&mut self, p: IVec3, block: Block) -> (i32, i32) {
         if !self.generator.dimension.has_skylight() {
@@ -2528,6 +2546,33 @@ mod tests {
             assert!(Instant::now() < deadline, "world never settled");
             std::thread::sleep(Duration::from_millis(1));
         }
+    }
+
+    /// The spawner's quick surface check agrees with the scan, in loaded
+    /// and unloaded columns and after a column is dug out to the void.
+    #[test]
+    fn has_world_surface_agrees_with_the_surface_scan() {
+        let mut world = settled_world(DVec3::new(0.5, 80.0, 0.5));
+        let check = |world: &World| {
+            let mut loaded = 0;
+            for x in (-200..200).step_by(5) {
+                for z in (-200..200).step_by(7) {
+                    assert_eq!(world.has_world_surface(x, z), world.world_surface_height(x, z).is_some(), "{x} {z}");
+                    loaded += usize::from(world.column_loaded(x, z));
+                }
+            }
+            assert!(loaded > 0 && loaded < 80 * 58, "both loaded and unloaded columns");
+        };
+        check(&world);
+        let min = world.generator.dimension.min_y();
+        for y in min..world.generator.dimension.max_y() {
+            world.set_block(IVec3::new(3, y, 4), Block::AIR);
+        }
+        assert!(!world.has_world_surface(3, 4));
+        assert_eq!(world.world_surface_height(3, 4), None);
+        world.set_block(IVec3::new(3, min + 10, 4), Block::GLASS);
+        assert!(world.has_world_surface(3, 4));
+        check(&world);
     }
 
     #[test]
