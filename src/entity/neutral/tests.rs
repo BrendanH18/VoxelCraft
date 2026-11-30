@@ -73,11 +73,16 @@ fn provoked(kind: MobKind, forgive: bool, universal: bool, extra: &[DVec3]) -> E
 /// `EndermanLookForPlayerGoal` runs on its target table (R12d).
 fn sense(e: &mut Entities, world: &Grid, c: &Ctx) {
     if e.mobs[0].kind == MobKind::Enderman {
+        // Where it stood: the sense, not the hit's knockback, a stroll or a
+        // teleport out of the scene, is what these tests look at.
+        let pin = |e: &mut Entities| {
+            let y = e.mobs[0].pos.y;
+            e.mobs[0].pos = DVec3::new(0.5, y, 0.5);
+            e.mobs[0].vel = DVec3::ZERO;
+        };
+        pin(e);
         e.update(0.05, world, c);
-        // Where it stood: the sense, not a stroll or teleport out of the
-        // scene, is what these tests look at.
-        let y = e.mobs[0].pos.y;
-        e.mobs[0].pos = DVec3::new(0.5, y, 0.5);
+        pin(e);
     } else {
         e.neutral_sense(world, c);
     }
