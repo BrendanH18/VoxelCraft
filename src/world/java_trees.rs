@@ -271,16 +271,21 @@ fn choose(cfg: &Value, rng: &mut Rng) -> Value {
     }
 }
 
-/// A fallen tree's wood and whether it is the super birch's, from the
-/// placed or configured feature's name.
-fn fallen(choice: &Value) -> Option<(Wood, bool)> {
-    let name = match choice {
+/// The placed or configured feature's name a selector's choice names.
+fn placed_name(choice: &Value) -> String {
+    match choice {
         Value::String(s) => s.trim_start_matches("minecraft:").to_owned(),
         Value::Object(o) => {
             o.get("feature").and_then(Value::as_str).unwrap_or("").trim_start_matches("minecraft:").to_owned()
         }
-        _ => return None,
-    };
+        _ => String::new(),
+    }
+}
+
+/// A fallen tree's wood and whether it is the super birch's, from the
+/// placed or configured feature's name.
+fn fallen(choice: &Value) -> Option<(Wood, bool)> {
+    let name = placed_name(choice);
     Some(match name.as_str() {
         "fallen_oak_tree" => (Wood::Oak, false),
         "fallen_birch_tree" => (Wood::Birch, false),
@@ -390,52 +395,32 @@ impl Generator {
         }
         let ground = IVec3::new(at.x, col.height, at.y);
         let sel = jf::configured_named(selector(f))?;
-        // Generation 5's poplars stay the engine's port (`poplar_trees`);
-        // the dappled forest's spruces are Java's `spruce_checked` (R7b).
-        if f == Feature::Dappled {
-            let h = rng.next_u64();
-            let total: u64 = super::super::poplar_trees::DAPPLED_SELECTOR.iter().map(|e| e.1).sum();
-            let mut pick = (h >> 40) % total;
-            let mut choice = 0;
-            for (i, &(_, weight)) in super::super::poplar_trees::DAPPLED_SELECTOR.iter().enumerate() {
-                if pick < weight {
-                    choice = i;
-                    break;
-                }
-                pick -= weight;
-            }
-            if choice == 3 {
-                let spruce = Value::String("spruce_checked".into());
-                return self.grow_v7(level, ground, &spruce, None, rng);
-            }
-            let surface = self.ground_block(col, at.x, at.y);
-            if !ob::dirt_like(surface) {
-                return None;
-            }
-            let mut tree_blocks: Vec<(IVec3, Block)> = Vec::new();
-            let ground_at = |x: i32, z: i32| Some(self.terrain_column(x, z).height);
-            super::super::poplar_trees::dappled_forest_tree(ground, h, &ground_at, &mut |p, b| {
-                tree_blocks.push((p, b))
-            });
-            if !tree_blocks.is_empty() && self.tree_terrain_clear(ground, &tree_blocks) {
-                for &(p, b) in &tree_blocks {
-                    put_into(level, p, b);
-                }
-                return Some(());
-            }
-            return None;
-        }
-        // Java's selectors draw first: a fallen tree is R7's port of
-        // `FallenTreeFeature`, everything else runs from Java's data.
+        // Java's selectors draw first, and the chosen feature goes on with
+        // the same stream (R7c: the choice is the one placed). A fallen
+        // tree is R7's port of `FallenTreeFeature` (the poplars' the
+        // generation 5 port), everything else runs from Java's data: the
+        // dappled forest's poplars too since R7c.
         let mut probe = Rng(rng.0);
         let choice = choose(sel, &mut probe);
         if let Some((wood, super_birch)) = fallen(&choice) {
             self.fallen_tree(level, ground, wood, super_birch, &mut probe);
             return None;
         }
+        if placed_name(&choice) == "fallen_poplar_tree" {
+            let mut out: Vec<(IVec3, Block)> = Vec::new();
+            let ground_at = |x: i32, z: i32| Some(self.terrain_column(x, z).height);
+            super::super::poplar_trees::fallen_poplar(ground, probe.next_u64(), &ground_at, &mut |p, b| {
+                out.push((p, b))
+            });
+            if !out.is_empty() && self.tree_terrain_clear(ground, &out) {
+                for (p, b) in out {
+                    put_into(level, p, b);
+                }
+            }
+            return None;
+        }
         let filter = top_sapling(f).map(|s| serde_json::json!({"type": "would_survive", "state": s}));
-        let selector = serde_json::json!({ "feature": sel.clone(), "placement": [] });
-        self.grow_v7(level, ground, &selector, filter.as_ref(), rng)
+        self.grow_v7(level, ground, &choice, filter.as_ref(), &mut probe)
     }
 
     /// Runs the placed feature `placed` (a tree selector or a tree) from the

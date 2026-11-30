@@ -992,27 +992,31 @@ mod order_tests {
     use crate::world::terrain::{Dimension, Generation};
     use glam::IVec2;
 
-    /// In one Java chunk's decoration a second oak beside the first finds
-    /// the first's trunk in its way (`getMaxFreeTreeHeight`) and isn't
-    /// placed; on its own it grows.
+    /// In one Java chunk's decoration a feature sees the blocks the ones
+    /// before it placed: an oak whose trunk would run into a forest rock an
+    /// earlier feature left (`getMaxFreeTreeHeight`) isn't placed, and its
+    /// leaves never replace an earlier tree's logs; without them it grows.
     #[test]
-    fn a_java_chunks_later_trees_see_its_earlier_ones() {
+    fn a_java_chunks_later_features_see_its_earlier_ones() {
         let g = Generator::with_generation(42, Dimension::Overworld, Generation::V7);
         let oak = jf::configured_named("oak").expect("oak");
         let p = IVec3::new(8, 200, 8);
         let mut base = Base::new(&g);
         let mut level = Overlay::new(&mut base);
-        assert!(jf::place(oak, &mut level, &mut Rng(1), p));
-        assert!(level.get(p + IVec3::Y).is_log());
-        assert!(!jf::place(oak, &mut level, &mut Rng(2), p + IVec3::X), "the second oak meets the first's trunk");
+        level.set(p + IVec3::Y * 2, Block::MOSSY_COBBLESTONE);
+        assert!(!jf::place(oak, &mut level, &mut Rng(2), p), "the oak meets the rock");
         let mut base = Base::new(&g);
         let mut alone = Overlay::new(&mut base);
-        assert!(jf::place(oak, &mut alone, &mut Rng(2), p + IVec3::X), "alone it grows");
+        assert!(jf::place(oak, &mut alone, &mut Rng(2), p), "alone it grows");
+        // A second oak's leaves leave the first one's logs alone.
+        let first: Vec<IVec3> = alone.now.iter().filter(|(_, b)| b.is_log()).map(|(&q, _)| q).collect();
+        assert!(jf::place(oak, &mut alone, &mut Rng(3), p + IVec3::new(2, 0, 1)));
+        assert!(first.iter().all(|&q| alone.get(q).is_log()));
         // The heightmaps follow what the chunk placed (Java's follow every
         // `setBlock`), but for the `_WG` ones fixed before features.
-        let top = level.heightmap("MOTION_BLOCKING", p.x, p.z);
+        let top = alone.heightmap("MOTION_BLOCKING", p.x, p.z);
         assert!(top > p.y + 3, "{top}");
-        assert!(level.heightmap("WORLD_SURFACE_WG", p.x, p.z) < p.y);
+        assert!(alone.heightmap("WORLD_SURFACE_WG", p.x, p.z) < p.y);
     }
 
     /// A forest's and a lush cave's chunks are the same whichever order
@@ -1034,6 +1038,81 @@ mod order_tests {
                     let (x, y, z) = (i % 32, i / 1024, i / 32 % 32);
                     assert_eq!(data.get(x, y, z), again.get(x, y, z), "{} {q} {x} {y} {z}", biome.name());
                 }
+            }
+        }
+    }
+}
+
+/// R7c: capture poses (run with `--ignored --nocapture`): the nearest
+/// sulfur caves and lush caves, scored for their spikes and ceiling vines,
+/// and cameras over a dappled forest and a dark forest.
+#[cfg(test)]
+mod r7c_capture_places {
+    use super::*;
+    use crate::world::chunk::chunk_of;
+    use crate::world::terrain::{Dimension, Generation};
+    use glam::IVec2;
+
+    #[test]
+    #[ignore]
+    fn print_r7c_capture_places() {
+        let g = Generator::with_generation(42, Dimension::Overworld, Generation::V7);
+        for biome in [Biome::SulfurCaves, Biome::LushCaves] {
+            let at = g.nearest_biome(IVec2::ZERO, biome, 20_000).expect("cave biome");
+            let c0 = chunk_of(at);
+            let mut chunks = FxHashMap::default();
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    for dx in -1..=1 {
+                        let c = c0 + IVec3::new(dx, dy, dz);
+                        chunks.insert(c, g.generate(c));
+                    }
+                }
+            }
+            let get = |p: IVec3| {
+                let c = chunk_of(p);
+                let l = p - c * CHUNK_SIZE_I;
+                chunks.get(&c).map_or(Block::STONE, |d| d.get(l.x as usize, l.y as usize, l.z as usize))
+            };
+            let feature = |b: Block| {
+                crate::world::gen5_blocks::spike_of(b.canonical()).is_some()
+                    || b == crate::world::overworld_blocks::CEILING_VINE
+            };
+            let mut best = (0, at);
+            let lo = c0 * CHUNK_SIZE_I;
+            for y in (0..CHUNK_SIZE_I).step_by(2) {
+                for z in (0..CHUNK_SIZE_I).step_by(3) {
+                    for x in (0..CHUNK_SIZE_I).step_by(3) {
+                        let p = lo + IVec3::new(x, y, z);
+                        if get(p) != Block::AIR || get(p + IVec3::Y) != Block::AIR {
+                            continue;
+                        }
+                        let mut score = 0;
+                        for dz in 1..=14 {
+                            for dy in -4..=4 {
+                                for dx in -5..=5 {
+                                    let b = get(p + IVec3::new(dx, dy - dz / 4, -dz));
+                                    if b == Block::AIR {
+                                        score += 1;
+                                    } else if feature(b) {
+                                        score += 10;
+                                    }
+                                }
+                            }
+                        }
+                        if score > best.0 {
+                            best = (score, p);
+                        }
+                    }
+                }
+            }
+            let p = best.1;
+            println!("{}: score {} pose {},{},{},180,-5", biome.name(), best.0, p.x, p.y, p.z);
+        }
+        for biome in [Biome::DappledForest, Biome::DarkForest] {
+            if let Some(p) = g.nearest_biome(IVec2::ZERO, biome, 20_000) {
+                let h = g.terrain_column(p.x, p.z).height.max(SEA_LEVEL);
+                println!("{}: {} {} {}  pose {},{},{},180,-35", biome.name(), p.x, h, p.z, p.x, h + 22, p.z + 30);
             }
         }
     }
