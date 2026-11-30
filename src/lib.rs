@@ -27,6 +27,7 @@ pub mod mesh;
 pub mod mining;
 #[path = "audio/music.rs"]
 pub mod music;
+pub mod optimize;
 pub mod particles;
 pub mod performance;
 pub mod physics;

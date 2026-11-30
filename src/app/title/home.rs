@@ -22,6 +22,15 @@ pub(in crate::app) enum Id {
     Update,
 }
 
+/// Quit Game writes `options.txt` first (v1.0 R17); if it can't, the
+/// player sees why and chooses Quit Anyway or Cancel.
+pub(in crate::app) fn quit<H: TitleHost>(host: &mut H) -> Step<H> {
+    match host.save_settings() {
+        Ok(()) => Step::Out(super::Action::Quit),
+        Err(reason) => Step::push(options::quit_unsaved(reason, |_| Step::Out(super::Action::Quit))),
+    }
+}
+
 /// Java's half-width buttons (Options... and Quit Game).
 const HALF_W: f32 = 98.0;
 const UPDATE_W: f32 = 100.0;
@@ -68,7 +77,7 @@ impl<H: TitleHost> Screen<H> for Home {
             Id::Singleplayer => Step::push(select::SelectWorld::new(host)),
             Id::Multiplayer => host.multiplayer(),
             Id::Options => Step::push(options::Options),
-            Id::Quit => Step::Out(super::Action::Quit),
+            Id::Quit => quit(host),
             Id::Update => host.updates(),
         }
     }

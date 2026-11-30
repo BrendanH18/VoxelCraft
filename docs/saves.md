@@ -370,7 +370,9 @@ Bug** button is left out.
 | --- | --- |
 | Start, build and save a world, quit by closing the window, reopen and quit again, on Linux | `tools/save_fixtures/cycle-current.sh` on Boat (Linux has no release package, so this is the `ci` source build) |
 | The same cycle for every tagged release v0.8.0–v0.18 | `tools/save_fixtures/run-tag.sh` on Boat, once per tag; its results are the fixtures |
-| Windows install, reinstall and uninstall keeping a save | CI's Windows installer job ([releases](releases.md#manual-validation-before-publishing)) |
+| A world built and saved in the Nether and the End by v0.18 (v1.0 R17) | `tools/save_fixtures/make-dimension-fixture.sh v0.18` on Boat (after `build-tag.sh v0.18`); its result is `tests/fixtures/saves/dimensions-v0.18`, checked by `tests/save_dimensions.rs` |
+| Windows install, reinstall, the updater's install and rollback, and uninstall keeping a save | CI's Windows installer job ([releases](releases.md#manual-validation-before-publishing)) |
+| The Mac disk image mounted read-only, its signatures and the app launched from it | CI's Mac package job (`packaging/macos/smoke-test.sh`) |
 | Installing the Mac app from the disk image, launching it from Finder, saving, quitting with Command-Q and with the window's close button, and reopening | The owner, on a Mac |
 | Installing with the Windows installer, launching from the Start Menu, playing, saving, quitting and reopening | The owner, on Windows |
 | Updating a real install to the next release, with its pre-update backup | The owner (row UX-04b) |
