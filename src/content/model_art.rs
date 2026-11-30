@@ -85,7 +85,37 @@ pub const SMALL_DRIPLEAF_LEAF: u16 = SCAFFOLD_SIDE + 13;
 pub const SMALL_DRIPLEAF_STEM_TOP: u16 = SCAFFOLD_SIDE + 14;
 pub const SMALL_DRIPLEAF_STEM_BOTTOM: u16 = SCAFFOLD_SIDE + 15;
 pub const PROPAGULE_HANGING: u16 = SCAFFOLD_SIDE + 16;
-pub const TEX_END: u16 = SCAFFOLD_SIDE + 17;
+/// v1.0 second gap round R6b: 26.3's sign textures (`<wood>_sign`,
+/// `<wood>_hanging_sign`) for each of the thirteen woods in
+/// `world::wood::Kind` order, standing then hanging ([`sign_layer`]), laid
+/// out as the sign models sample them (Java's are 32 × 32; these are the
+/// game's 16).
+pub const SIGNS: u16 = SCAFFOLD_SIDE + 17;
+pub const TEX_END: u16 = SIGNS + 26;
+
+/// The layer of a wood's sign (`hanging` for the hanging sign's).
+pub const fn sign_layer(wood: u8, hanging: bool) -> u16 {
+    SIGNS + wood as u16 * 2 + hanging as u16
+}
+
+/// The woods' plank and stripped-log colours, in `world::wood::Kind`
+/// order (oak, spruce, birch, jungle, acacia, dark oak, mangrove, cherry,
+/// pale oak, bamboo, crimson, warped, poplar).
+const WOOD: [([u8; 3], [u8; 3]); 13] = [
+    ([168, 134, 82], [178, 144, 88]),
+    ([114, 84, 48], [124, 94, 56]),
+    ([196, 178, 122], [204, 186, 130]),
+    ([160, 114, 80], [170, 126, 84]),
+    ([168, 90, 50], [176, 96, 58]),
+    ([74, 52, 30], [86, 62, 38]),
+    ([118, 54, 48], [124, 60, 52]),
+    ([226, 178, 172], [222, 168, 160]),
+    ([226, 216, 206], [232, 224, 214]),
+    ([196, 172, 92], [200, 180, 96]),
+    ([104, 46, 70], [126, 58, 86]),
+    ([44, 104, 98], [58, 126, 116]),
+    ([180, 166, 128], [190, 176, 136]),
+];
 const _: () = assert!(TEX_END <= 4352, "R6's and R6b's reservation is 4096-4351");
 
 /// A bed texture that differs by colour (Java's `<colour>_bed_head_up`,
@@ -143,7 +173,10 @@ pub fn pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
     if (BED..=BED_HEAD_NORTH).contains(&layer) {
         return bed_pixel(layer, x, y, g);
     }
-    if (SCAFFOLD_SIDE..TEX_END).contains(&layer) {
+    if (SIGNS..TEX_END).contains(&layer) {
+        return sign_pixel(layer, x, y, g);
+    }
+    if (SCAFFOLD_SIDE..SIGNS).contains(&layer) {
         return family_pixel(layer, x, y, g);
     }
     if (SAW_FRAMES..SAW_FRAMES + 2).contains(&layer) {
@@ -859,6 +892,50 @@ fn family_pixel(layer: u16, x: usize, y: usize, g: f32) -> [u8; 4] {
             }
         }
         _ => CLEAR,
+    }
+}
+
+/// A sign texture, where 26.3's sign models sample it. Standing: the
+/// board's front (0-11 by 1-6) and back (0-11 by 8-13), its edges (column
+/// 12) and its top and bottom rows (0 and 14), the post down columns 14-15.
+/// Hanging: the board's front (1-7 by 8-12) and back (9-15 by 8-12), edges
+/// and top and bottom, the chains (10-15 by 0-6) and the wall bar (0-9 by
+/// 0-6).
+fn sign_pixel(layer: u16, x: usize, y: usize, g: f32) -> [u8; 4] {
+    let i = usize::from(layer - SIGNS);
+    let (planks, stripped) = WOOD[i / 2];
+    let board = |c: [u8; 3], frame: bool| {
+        let f = if frame {
+            0.78
+        } else if y % 3 == 0 {
+            0.9
+        } else {
+            1.0
+        };
+        shade(c, g * f)
+    };
+    if i.is_multiple_of(2) {
+        match (x, y) {
+            (14..=15, _) => shade(planks, g * if x == 14 { 0.74 } else { 0.66 }),
+            (0..=11, 1..=6) | (0..=11, 8..=13) => {
+                board(planks, x == 0 || x == 11 || y == 1 || y == 6 || y == 8 || y == 13)
+            }
+            (12, 1..=6) | (12, 8..=13) | (0..=11, 0) | (0..=11, 14) => shade(planks, g * 0.8),
+            _ => CLEAR,
+        }
+    } else {
+        let chain = [72, 76, 86];
+        match (x, y) {
+            (1..=7, 8..=12) | (9..=15, 8..=12) => {
+                board(stripped, x == 1 || x == 7 || x == 9 || x == 15 || y == 8 || y == 12)
+            }
+            (0, 8..=12) | (8, 8..=12) | (1..=7, 7) | (1..=7, 13) => shade(stripped, g * 0.8),
+            (10..=15, 0..=6) => {
+                if (x + y).is_multiple_of(2) { shade(chain, g * 1.1) } else { shade(chain, g * 0.8) }
+            }
+            (0..=9, 0..=6) => shade(stripped, g * if y < 2 { 1.05 } else { 0.86 }),
+            _ => CLEAR,
+        }
     }
 }
 

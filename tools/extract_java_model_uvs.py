@@ -876,6 +876,26 @@ def baked_families(jar, baked, fixture):
         ["front", "side", "top", "bottom"],
         "j_vaults",
     )
+    # Signs (drawn outside the terrain, `render::signs`): standing rows =
+    # rotation; wall rows = facing; hanging rows = attached * 16 +
+    # rotation; wall hanging rows = facing. Every wood's are oak's models
+    # with its own texture.
+    simple("J_SIGNS", "oak_sign", [f"rotation={r}" for r in range(16)], ["all"], "j_signs")
+    simple("J_WALL_SIGNS", "oak_wall_sign", [f"facing={f}" for f in facings], ["all"], "j_wall_signs")
+    simple(
+        "J_HANGING_SIGNS",
+        "oak_hanging_sign",
+        [f"attached={a},rotation={r}" for a in ("false", "true") for r in range(16)],
+        ["all"],
+        "j_hanging_signs",
+    )
+    simple(
+        "J_WALL_HANGING_SIGNS",
+        "oak_wall_hanging_sign",
+        [f"facing={f}" for f in facings],
+        ["all"],
+        "j_wall_hanging_signs",
+    )
     # Sniffer eggs: row = hatch.
     simple(
         "J_SNIFFER_EGGS",

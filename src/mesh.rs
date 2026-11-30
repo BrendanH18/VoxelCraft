@@ -168,6 +168,7 @@ pub fn item_face_uvs(block: Block, face: usize, min: [u8; 3], max: [u8; 3], uv: 
 /// v1.0 second gap round R6: one face of a block item's model baked from
 /// Java's: corners (block units, counter-clockwise seen from the front),
 /// UVs (texture units), texture layer and outward normal.
+#[derive(Clone, Copy, Debug)]
 pub struct JavaItemFace {
     pub corners: [[f32; 3]; 4],
     pub uv: [[f32; 2]; 4],
@@ -231,6 +232,37 @@ pub fn java_bed_item_faces(colour: crate::color::DyeColor) -> Vec<JavaItemFace> 
         }));
     }
     out
+}
+
+/// v1.0 second gap round R6b: which of 26.3's sign block models a sign
+/// draws, for [`java_sign_faces`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignRow {
+    /// `rotation` 0-15 (`template_sign_rot_*` turned by the blockstate).
+    Standing(u8),
+    /// `facing` (`template_wall_sign`).
+    Wall(Facing),
+    /// `rotation` 0-15, `attached` (`template_hanging_sign_*`).
+    Hanging { rotation: u8, attached: bool },
+    /// `facing` (the wall hanging sign).
+    WallHanging(Facing),
+}
+
+/// v1.0 second gap round R6b: the baked faces of a sign's block model,
+/// every face in `layer` (the wood's sign texture, `content::model_art`'s
+/// [`sign_layer`](crate::content::model_art::sign_layer)).
+pub fn java_sign_faces(row: SignRow, layer: u16) -> Vec<JavaItemFace> {
+    java_uv::sign_row(row)
+        .iter()
+        .map(|&id| {
+            let f = java_uv::jface(id);
+            let corners: [[f32; 3]; 4] = std::array::from_fn(|k| f.vertex(k));
+            let uv = std::array::from_fn(|k| f.tex_uv(k));
+            let (a, c) = (glam::Vec3::from(corners[0]), glam::Vec3::from(corners[1]));
+            let normal = (c - a).cross(glam::Vec3::from(corners[2]) - a).normalize_or_zero().to_array();
+            JavaItemFace { corners, uv, layer, normal, shade: usize::from(f.shade) }
+        })
+        .collect()
 }
 
 /// Margin for adjacent face/corner light, AO and connected shape samples.

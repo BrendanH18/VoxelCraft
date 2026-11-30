@@ -816,8 +816,8 @@ mod tests {
         // texture, 4088-4090) and final F10 (the repeater's and
         // comparator's tops, 4092-4095) and the second gap round's R6 (the
         // Java models' art, 4096-4138) and R6b (the saw's frames, beds and
-        // UX-01's families, 4139-4271) have grown the array since.
-        assert_eq!(crate::world::block::tex::COUNT, 4272, "the block array grew");
+        // UX-01's families and signs, 4139-4297) have grown the array since.
+        assert_eq!(crate::world::block::tex::COUNT, 4298, "the block array grew");
         for &l in &layers {
             tile(l);
         }

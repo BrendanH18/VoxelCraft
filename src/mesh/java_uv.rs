@@ -803,6 +803,17 @@ fn candle_layer(colour: u8, lit: bool, wick: bool) -> u16 {
     }
 }
 
+/// v1.0 second gap round R6b: a sign model's baked faces.
+pub(super) fn sign_row(row: super::SignRow) -> &'static [u16] {
+    use super::SignRow;
+    match row {
+        SignRow::Standing(r) => J_SIGNS[usize::from(r & 15)],
+        SignRow::Wall(f) => J_WALL_SIGNS[facing_index(f)],
+        SignRow::Hanging { rotation, attached } => J_HANGING_SIGNS[usize::from(attached) * 16 + usize::from(rotation & 15)],
+        SignRow::WallHanging(f) => J_WALL_HANGING_SIGNS[facing_index(f)],
+    }
+}
+
 /// v1.0 second gap round R6: a baked face by its index.
 pub(super) fn jface(id: u16) -> &'static JFace {
     &JAVA_FACES[usize::from(id)]
