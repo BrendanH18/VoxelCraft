@@ -160,9 +160,30 @@ pub struct Audio {
     listener: DVec3,
     /// When this `Audio` started: captions time their sounds from it.
     clock: Instant,
+    /// R16b: `BubbleColumnAmbientSoundHandler.wasInBubbleColumn`, `None`
+    /// before its first tick.
+    bubble_column: Option<bool>,
 }
 
 impl Audio {
+    /// R16b: `BubbleColumnAmbientSoundHandler.tick`: entering a bubble
+    /// column (`Some(drags)` while the listener's box, 0.4 shorter at each
+    /// end, is in one) plays its inside sound at the listener, unless it
+    /// spectates.
+    pub fn bubble_column(&mut self, column: Option<bool>, spectator: bool) {
+        let was = self.bubble_column.replace(column.is_some());
+        if let (Some(false), Some(drags)) = (was, column)
+            && !spectator
+        {
+            let cue = if drags {
+                voxelcraft::event_cues::Cue::BubbleColumnWhirlpoolInside
+            } else {
+                voxelcraft::event_cues::Cue::BubbleColumnUpwardsInside
+            };
+            self.play_event(cue, None, None);
+        }
+    }
+
     /// v1.0 final F11: while `on`, nothing played reaches anyone (a level
     /// nobody is in is ticking). Returns the previous setting.
     pub fn suppress(&mut self, on: bool) -> bool {
@@ -238,6 +259,7 @@ impl Audio {
             notification_time: 1.0,
             listener: DVec3::ZERO,
             clock: Instant::now(),
+            bubble_column: None,
         }
     }
 

@@ -469,10 +469,107 @@ fn creaking(rng: &mut Rng, cue: Cue) -> Vec<f32> {
     out
 }
 
+/// A parrot's imitation of `mob`'s call (Java's `entity.parrot.imitate.*`):
+/// the mob's own call, sped up and thinned, with a squawk's rasp.
+fn imitation(rng: &mut Rng, mob: &str) -> Vec<f32> {
+    let voice = Voice::ALL.iter().copied().find(|v| v.name() == mob).unwrap_or(Voice::Parrot);
+    let src = super::voices::render(voice, Call::Ambient, rng);
+    let mut out = resample(&src, 1.35);
+    Biquad::highpass(450.0, 0.7).run(&mut out);
+    let peak = out.iter().fold(0.0f32, |m, s| m.max(s.abs())).max(1e-6);
+    let secs = out.len() as f32 / dsp::RATE;
+    let mut rasp = crackle(rng, out.len(), (0.2, 0.6), |t| 1500.0 * (t / secs * std::f32::consts::PI).sin());
+    Biquad::bandpass(2600.0, 1.2).run(&mut rasp);
+    mix_into(&mut out, &rasp, 0.3 * peak, 0);
+    out
+}
+
+/// An animal eating from the hand: crunches coloured by who eats.
+fn eating(rng: &mut Rng, cue: Cue) -> Vec<f32> {
+    let (rate, low, wet) = match cue {
+        Cue::PigEat | Cue::PigBigEat | Cue::PigMiniEat => (0.9, 2600.0, false),
+        Cue::BabyPigEat => (1.3, 0.0, false),
+        Cue::GoatEat | Cue::GoatScreamingEat => (1.05, 0.0, false),
+        Cue::SnifferEat => (0.7, 1800.0, false),
+        Cue::ArmadilloEat => (1.25, 0.0, false),
+        Cue::NautilusEat | Cue::ZombieNautilusEat => (0.85, 2000.0, true),
+        Cue::BabyNautilusEat => (1.3, 2600.0, true),
+        _ => (1.15, 0.0, false),
+    };
+    let mut out = resample(&crunch(rng), rate);
+    if low > 0.0 {
+        Biquad::lowpass(low, 0.7).run(&mut out);
+    }
+    let snort = match cue {
+        Cue::PigEat | Cue::PigMiniEat | Cue::BabyPigEat => Some(1.0),
+        Cue::PigBigEat => Some(0.8),
+        Cue::GoatScreamingEat => Some(1.4),
+        _ => None,
+    };
+    if let Some(k) = snort {
+        let mut s = noise(rng, samples(0.12), |t| dsp::ad(t, 0.01, 0.04));
+        Biquad::bandpass(700.0 * k, 2.0).run(&mut s);
+        mix_into(&mut out, &s, 0.7, samples(0.02));
+    }
+    if wet {
+        for _ in 0..5 {
+            let at = samples(rng.range(0.0, 0.5));
+            add_mode(&mut out, at, Mode { freq: rng.range(400.0, 900.0), amp: 0.3, tau: 0.02, glide: 1.6, glide_tau: 0.02 });
+        }
+    }
+    out
+}
+
+/// Wolf armor: a dull knock of scute on a hit it takes, a brittle crack,
+/// a shattering break, a scraping repair and a buckle undone.
+fn wolf_armor(rng: &mut Rng, cue: Cue) -> Vec<f32> {
+    let knock = |rng: &mut Rng, f: f32, secs: f32| {
+        let mut o = noise(rng, samples(secs), |t| dsp::ad(t, 0.002, secs * 0.2));
+        Biquad::bandpass(f * 4.0, 1.2).run(&mut o);
+        add_mode(&mut o, 0, Mode { freq: f, amp: 0.8, tau: secs * 0.3, glide: 0.97, glide_tau: 0.03 });
+        o
+    };
+    match cue {
+        Cue::WolfArmorDamage => knock(rng, 320.0, 0.2),
+        Cue::WolfArmorCrack => {
+            let mut o = knock(rng, 420.0, 0.25);
+            let mut c = crackle(rng, o.len(), (0.2, 0.5), |t| 4000.0 * dsp::ad(t, 0.002, 0.04));
+            Biquad::highpass(2500.0, 0.7).run(&mut c);
+            mix_into(&mut o, &c, 0.8, 0);
+            o
+        }
+        Cue::WolfArmorBreak => {
+            let mut o = knock(rng, 260.0, 0.5);
+            for i in 0..6 {
+                let shard = knock(rng, 700.0 + 260.0 * i as f32, 0.12);
+                mix_into(&mut o, &shard, 0.5, samples(0.015 + 0.035 * i as f32));
+            }
+            o
+        }
+        Cue::WolfArmorRepair => {
+            let mut o = crackle(rng, samples(0.35), (0.3, 1.0), |t| 1800.0 * dsp::ad(t, 0.04, 0.12));
+            Biquad::bandpass(1900.0, 0.9).run(&mut o);
+            let k = knock(rng, 520.0, 0.12);
+            mix_into(&mut o, &k, 0.8, samples(0.2));
+            o
+        }
+        _ => {
+            let mut o = noise(rng, samples(0.3), |t| dsp::ad(t, 0.03, 0.08) * 0.6);
+            Biquad::bandpass(1600.0, 1.0).run(&mut o);
+            let k = knock(rng, 600.0, 0.08);
+            mix_into(&mut o, &k, 0.7, samples(0.12));
+            o
+        }
+    }
+}
+
 /// R16b's sounds: `None` for the other cues.
 pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
     if let Some((set, call)) = cue.pet() {
         return Some(dsp::finish(pad(pet(set, call, rng)), if call == PetCall::Ambient { 0.55 } else { 0.6 }));
+    }
+    if let Some(mob) = cue.event().strip_prefix("entity.parrot.imitate.") {
+        return Some(dsp::finish(pad(imitation(rng, mob)), 0.55));
     }
     let (out, peak) = match cue {
         Cue::WolfShake => (shake(rng), 0.5),
@@ -507,6 +604,17 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
         | Cue::DriedGhastAmbientWater
         | Cue::DriedGhastTransition
         | Cue::DriedGhastPlaceInWater => (dried_ghast(rng, cue), 0.45),
+        Cue::GhastlingAmbient | Cue::GhastlingHurt | Cue::GhastlingDeath => {
+            let call = match cue {
+                Cue::GhastlingAmbient => Call::Ambient,
+                Cue::GhastlingHurt => Call::Hurt,
+                _ => Call::Death,
+            };
+            let src = super::voices::render(Voice::HappyGhast, call, rng);
+            let mut o = resample(&src, 1.6);
+            Biquad::highpass(300.0, 0.7).run(&mut o);
+            (o, 0.5)
+        }
         Cue::GhastlingSpawn => {
             let mut o = super::voices::render(Voice::HappyGhast, Call::Ambient, rng);
             o = resample(&o, 1.5);
@@ -516,6 +624,23 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
             (o, 0.5)
         }
         Cue::CreakingHeartHurt | Cue::CreakingHeartSpawn | Cue::CreakingSpawn => (creaking(rng, cue), 0.55),
+        Cue::PigEat
+        | Cue::PigBigEat
+        | Cue::PigMiniEat
+        | Cue::BabyPigEat
+        | Cue::GoatEat
+        | Cue::GoatScreamingEat
+        | Cue::SnifferEat
+        | Cue::ArmadilloEat
+        | Cue::NautilusEat
+        | Cue::BabyNautilusEat
+        | Cue::ZombieNautilusEat
+        | Cue::ParrotEat => (eating(rng, cue), 0.5),
+        Cue::WolfArmorDamage
+        | Cue::WolfArmorCrack
+        | Cue::WolfArmorBreak
+        | Cue::WolfArmorRepair
+        | Cue::ArmorUnequipWolf => (wolf_armor(rng, cue), 0.55),
         _ => return None,
     };
     Some(dsp::finish(pad(out), peak))

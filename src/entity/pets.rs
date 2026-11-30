@@ -78,6 +78,25 @@ impl Mob {
                     return None;
                 }
             }
+            // `Parrot.getAmbient`: off Peaceful, one call in 1000 imitates
+            // any of the mobs it knows (at the call's volume, 1).
+            MobKind::Parrot => {
+                if self.difficulty == crate::simulation::difficulty::Difficulty::Peaceful
+                    || self.sound_roll(1000) != 0
+                {
+                    return None;
+                }
+                let all: Vec<_> = imitations().collect();
+                let pick = all[self.sound_roll(all.len() as u32) as usize];
+                // `getPitch`: `(r - r) × 0.2 + 1`.
+                let spread = self.sound_roll(1000) as i32 - self.sound_roll(1000) as i32;
+                let pitch = (1000 + spread / 5) as u16;
+                return Some(match pick {
+                    Some(cue) => MobSound::EventWith(cue, 1000, pitch),
+                    // The happy ghast's is empty: a call of silence.
+                    None => MobSound::EventWith(Cue::ParrotImitateZombie, 0, pitch),
+                });
+            }
             _ => return None,
         };
         self.pet_cue(call).map(MobSound::Event)
@@ -229,6 +248,23 @@ impl Entities {
     }
 }
 
+/// R16b: `Parrot.MOB_SOUND_MAP`: the mobs a parrot imitates, and the
+/// event it imitates each with (`None` for the happy ghast's empty one).
+pub fn imitation(kind: MobKind) -> Option<Option<Cue>> {
+    let name = match kind {
+        MobKind::CaveSpider => "spider",
+        MobKind::HappyGhast => return Some(None),
+        k => k.name(),
+    };
+    Cue::from_event(&format!("entity.parrot.imitate.{name}")).map(Some)
+}
+
+/// R16b: every event a parrot imitates with, in `MOB_SOUND_MAP`'s order
+/// of the mobs here (for `getAmbient`'s rare random imitation).
+pub fn imitations() -> impl Iterator<Item = Option<Cue>> {
+    MobKind::ALL.into_iter().filter_map(imitation)
+}
+
 /// R16b: the event a mob's `playEatingSound` plays, if any.
 pub fn eating_cue(m: &Mob) -> Option<Cue> {
     use crate::event_cues::Cue as C;
@@ -242,6 +278,8 @@ pub fn eating_cue(m: &Mob) -> Option<Cue> {
             _ => C::PigEat,
         },
         MobKind::Frog => C::FrogEat,
+        // `Parrot.mobInteract`, taming it with seeds.
+        MobKind::Parrot => C::ParrotEat,
         MobKind::Goat if m.animal.as_ref().is_some_and(|a| a.screaming) => C::GoatScreamingEat,
         MobKind::Goat => C::GoatEat,
         MobKind::Sniffer => C::SnifferEat,

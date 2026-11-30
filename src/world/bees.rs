@@ -229,6 +229,8 @@ impl World {
         let h = self.beehives.hives.entry(p.to_array()).or_default();
         if let Some(slot) = h.bees.iter_mut().find(|o| o.is_none()) {
             *slot = Some(bee);
+            // R16b: `addOccupant`'s `BEEHIVE_ENTER`, at the block's corner.
+            self.cue_sound(p.as_dvec3(), crate::event_cues::Cue::BeehiveEnter);
             true
         } else {
             false
@@ -262,6 +264,8 @@ impl World {
             a.partner = None;
         }
         *entities.mobs.last_mut().unwrap() = restored;
+        // R16b: `releaseOccupant`'s `BEEHIVE_EXIT`.
+        self.cue_sound(p.as_dvec3() + glam::DVec3::splat(0.5), crate::event_cues::Cue::BeehiveExit);
         // v1.0 Track 9: `BeehiveBlockEntity.releaseOccupant` posts
         // `block_change` from the released bee.
         let hive = self.get_block(p);
@@ -320,6 +324,11 @@ impl World {
                 }
             }
             h.honey = honey;
+            // R16b: `serverTick`'s `BEEHIVE_WORK`, one tick in 200 while bees
+            // are inside.
+            if h.bees.iter().any(Option::is_some) && (0..ticks).any(|_| self.roll() % 1000 < 5) {
+                self.cue_sound(p.as_dvec3() + glam::DVec3::new(0.5, 0.0, 0.5), crate::event_cues::Cue::BeehiveWork);
+            }
             self.beehives.hives.insert(key, h);
             if self.get_block(p) != Some(block(nest, f, honey)) {
                 self.set_block(p, block(nest, f, honey));

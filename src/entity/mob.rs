@@ -2661,6 +2661,13 @@ impl Mob {
             // v1.0 final Track F4: a hatchling turtle's own cries.
             let sound = match sound {
                 MobSound::Hurt(MobKind::Wolf) if armored => MobSound::Event(crate::event_cues::Cue::WolfArmorDamage),
+                // R16b: a ghastling's own cries.
+                MobSound::Hurt(MobKind::HappyGhast) if self.is_baby() => {
+                    MobSound::Event(crate::event_cues::Cue::GhastlingHurt)
+                }
+                MobSound::Death(MobKind::HappyGhast) if self.is_baby() => {
+                    MobSound::Event(crate::event_cues::Cue::GhastlingDeath)
+                }
                 MobSound::Hurt(MobKind::Turtle) if self.is_baby() => MobSound::BabyTurtle(false),
                 MobSound::Death(MobKind::Turtle) if self.is_baby() => MobSound::BabyTurtle(true),
                 // R16: a tiny slime's or magma cube's own cries.
@@ -2721,6 +2728,10 @@ impl Mob {
                 None => self.pet_ambient().unwrap_or_else(|| self.voiced(MobSound::Ambient(self.kind))),
             };
             let sound = match sound {
+                // R16b: a ghastling's own call.
+                MobSound::Ambient(MobKind::HappyGhast) if self.is_baby() => {
+                    MobSound::Event(crate::event_cues::Cue::GhastlingAmbient)
+                }
                 MobSound::Ambient(kind) if self.is_baby() => MobSound::Baby(kind, super::Cry::Ambient),
                 sound => sound,
             };

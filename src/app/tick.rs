@@ -212,6 +212,27 @@ impl Game {
         let landed_on = self.world.get_block(below);
         let powder = landed_on == Some(crate::world::scaffolding::POWDER_SNOW) && hurts.landed > 0.0;
         self.audio.fall_sounds(hurts.fall, powder.then_some(hurts.landed), landed_on, None);
+        // R16b: `BubbleColumnAmbientSoundHandler`: the first bubble column in
+        // the box, 0.4 shorter at each end.
+        let (lo, hi) = self.session.player.collision_shape().aabb(self.session.player.pos);
+        let (lo, hi) = (lo + DVec3::new(1e-6, 0.4 + 1e-6, 1e-6), hi - DVec3::new(1e-6, 0.4 + 1e-6, 1e-6));
+        let mut column = None;
+        if lo.y <= hi.y {
+            'cells: for y in lo.y.floor() as i32..=hi.y.floor() as i32 {
+                for z in lo.z.floor() as i32..=hi.z.floor() as i32 {
+                    for x in lo.x.floor() as i32..=hi.x.floor() as i32 {
+                        if let Some(b) = self.world.get_block(glam::IVec3::new(x, y, z))
+                            && crate::world::bubble::is_column(b)
+                        {
+                            column = Some(crate::world::bubble::drags(b));
+                            break 'cells;
+                        }
+                    }
+                }
+            }
+        }
+        let spectator = self.session.mode == voxelcraft::rules::GameMode::Spectator;
+        self.audio.bubble_column(column, spectator);
         // Armor takes its share of each type outside `#bypasses_armor`.
         for (damage, cause) in [
             (hurts.fall, Cause::FALL),

@@ -39,7 +39,6 @@ pub struct State {
     pub mouth_time: f32,
     pub perched: Option<u8>,
     pub dancing: bool,
-    pub imitate: f32,
     pub ramming: f32,
     pub ram_goal: Option<DVec3>,
     pub ram_prepare: f32,
@@ -178,7 +177,6 @@ impl State {
             mouth_time: 0.0,
             perched: None,
             dancing: false,
-            imitate: 10.0,
             ramming: 0.0,
             ram_goal: None,
             ram_prepare: 0.0,
@@ -484,6 +482,8 @@ impl Entities {
                 return Some(result);
             }
             MobKind::Parrot if !tame && food.is_some_and(seeds) => {
+                // R16b: `Parrot.mobInteract`'s `PARROT_EAT`.
+                self.eating_sound(index);
                 return Some(self.try_to_tame(index, player));
             }
             MobKind::Parrot if tame => {
@@ -1107,11 +1107,37 @@ impl Entities {
             if !self.mobs[i].alive() || !w.entity_ticking(self.mobs[i].pos.floor().as_ivec3()) {
                 continue;
             }
-            let Some(a) = self.mobs[i].animal.as_ref() else { continue };
-            let imitation = if self.mobs[i].kind == MobKind::Parrot && a.imitate <= dt {
-                self.mob_index
-                    .nearest(&self.mobs, self.mobs[i].pos, 20.0, |b| b.kind.is_hostile() && b.alive())
-                    .map(|j| self.mobs[j].kind)
+            if self.mobs[i].animal.is_none() {
+                continue;
+            }
+            // R16b: `Parrot.aiStep`: one tick in 400, `imitateNearbyMobs`: one
+            // time in two, a random mob it knows within its box grown by 20
+            // (`MOB_SOUND_MAP`), from the parrot's own sound stream.
+            let imitation = if self.mobs[i].kind == MobKind::Parrot {
+                let ticks = ((dt / 0.05).round() as u32).max(1);
+                let parrot = &mut self.mobs[i];
+                if (0..ticks).any(|_| parrot.sound_roll(400) == 0) && parrot.sound_roll(2) == 0 {
+                    let (lo, hi) = parrot.shape().aabb(parrot.pos);
+                    let (lo, hi) = (lo - DVec3::splat(20.0), hi + DVec3::splat(20.0));
+                    let near: Vec<Option<crate::event_cues::Cue>> = self
+                        .mobs
+                        .iter()
+                        .filter(|b| b.alive() && b.kind != MobKind::Parrot)
+                        .filter(|b| {
+                            let (a0, a1) = b.shape().aabb(b.pos);
+                            a0.cmplt(hi).all() && lo.cmplt(a1).all()
+                        })
+                        .filter_map(|b| super::pets::imitation(b.kind))
+                        .collect();
+                    if near.is_empty() {
+                        None
+                    } else {
+                        let pick = near[self.mobs[i].sound_roll(near.len() as u32) as usize];
+                        Some(pick)
+                    }
+                } else {
+                    None
+                }
             } else {
                 None
             };
@@ -1182,12 +1208,10 @@ impl Entities {
                 }
             }
             if m.kind == MobKind::Parrot {
-                a.imitate -= dt;
-                if a.imitate <= 0.0 {
-                    a.imitate = self.rng.range(10.0, 30.0);
-                    if let Some(kind) = imitation {
-                        events.push(EntityEvent::Sound { sound: super::MobSound::Ambient(kind), pos: m.pos });
-                    }
+                // R16b: the imitation, at 0.7 and `getPitch` (the happy
+                // ghast's is empty).
+                if let Some(Some(cue)) = imitation {
+                    events.push(EntityEvent::Sound { sound: super::MobSound::Event(cue), pos: m.pos });
                 }
                 let m = &mut self.mobs[i];
                 let a = m.animal.as_mut().unwrap();

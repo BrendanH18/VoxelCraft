@@ -906,7 +906,15 @@ impl World {
             return self.hatch_frogspawn(p);
         }
         if matches!(b, super::eyeblossom::OPEN | super::eyeblossom::CLOSED) {
-            self.tick_eyeblossom(p, b);
+            // R16b: a scheduled tick's change plays the short one.
+            if self.tick_eyeblossom(p, b) {
+                let cue = if b == super::eyeblossom::CLOSED {
+                    crate::event_cues::Cue::EyeblossomOpen
+                } else {
+                    crate::event_cues::Cue::EyeblossomClose
+                };
+                self.cue_sound(p.as_dvec3() + glam::DVec3::splat(0.5), cue);
+            }
             return;
         }
         if super::scaffolding::is_scaffolding(b) {

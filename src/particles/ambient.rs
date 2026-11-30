@@ -223,6 +223,60 @@ impl System {
                     }
                 }
             }
+            // R16b: `BubbleColumnBlock.animateTick`: one time in 200, at the
+            // block's corner (0.2 to 0.4, 0.9 to 1.05).
+            _ if crate::world::bubble::is_column(block) => {
+                if self.rng.next_int(200) == 0 {
+                    let cue = if crate::world::bubble::drags(block) {
+                        C::BubbleColumnWhirlpoolAmbient
+                    } else {
+                        C::BubbleColumnUpwardsAmbient
+                    };
+                    let volume = 0.2 + self.rng.next_f32() * 0.2;
+                    let pitch = 0.9 + self.rng.next_f32() * 0.15;
+                    self.block_sound(base, cue, volume, pitch);
+                }
+            }
+            // R16b: `EyeblossomBlock.animateTick`: an open one on pale moss,
+            // one time in 700, at its corner (`AMBIENT`).
+            crate::world::eyeblossom::OPEN => {
+                if self.rng.next_int(700) == 0
+                    && world.get_block(cell - IVec3::Y) == Some(crate::world::overworld_blocks::PALE_MOSS_BLOCK)
+                {
+                    self.block_sound(base, C::EyeblossomIdle, 1.0, 1.0);
+                }
+            }
+            _ if crate::world::dried_ghast::decode(block).is_some() => {
+                // R16b: `DriedGhastBlock.animateTick`: one time in 40, dry on
+                // soul sand or soil, or in water.
+                let wet = crate::world::dried_ghast::decode(block).is_some_and(|s| s.waterlogged);
+                if self.rng.next_int(40) == 0 {
+                    let below = world.get_block(cell - IVec3::Y);
+                    let soul = below
+                        .is_some_and(|b| b == Block::SOUL_SAND || b == crate::world::nether_biome_blocks::SOUL_SOIL);
+                    if wet {
+                        self.block_sound(centre, C::DriedGhastAmbientWater, 1.0, 1.0);
+                    } else if soul {
+                        self.block_sound(centre, C::DriedGhastAmbient, 1.0, 1.0);
+                    }
+                }
+            }
+            _ if crate::world::creaking::heart(block).is_some() => {
+                // R16b: `CreakingHeartBlock.animateTick`: while creakings are
+                // active (the night), a heart not uprooted, one time in 16,
+                // with pale oak logs on all six sides.
+                let uprooted = crate::world::creaking::heart(block)
+                    .is_some_and(|(_, a, _)| matches!(a, crate::world::creaking::Activity::Uprooted));
+                if world.creaking_night == Some(true)
+                    && !uprooted
+                    && self.rng.next_int(16) == 0
+                    && [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z]
+                        .iter()
+                        .all(|d| world.get_block(cell + *d).is_some_and(crate::world::creaking::pale_log))
+                {
+                    self.block_sound(base, C::CreakingHeartIdle, 1.0, 1.0);
+                }
+            }
             _ => {
                 if let Some(c) = crate::world::utilities::campfire_of(block) {
                     if c.lit && self.rng.next_int(10) == 0 {
@@ -280,6 +334,11 @@ impl System {
                 }
             }
             return;
+        }
+        if let Some((_, _, honey)) = crate::world::bees::hive(block)
+            && honey >= 5
+        {
+            self.honey_drip(world, cell, setting);
         }
         if block.is_leaves() {
             // R16b: `LeavesBlock.animateTick`: the rain's drips first.
@@ -482,6 +541,63 @@ impl System {
         p.spin_accel = if self.rng.chance(0.5) { -5f32 } else { 5.0 }.to_radians();
         p.uv = [0.0, 0.0, 1.0, 1.0];
         self.pool.spawn(p);
+    }
+
+    /// R16b: `BeehiveBlock.animateTick`'s honey: a full hive (honey 5)
+    /// drips 7 ticks in 10 from under itself (`trySpawnDripParticles`)
+    /// unless the block below is full or holds fluid; the drop hangs for
+    /// 100 ticks (`HoneyHangProvider`), falls slowly (`HoneyFallProvider`,
+    /// gravity 0.01) and lands with `block.beehive.drip` (0.3 to 1).
+    fn honey_drip(&mut self, world: &World, cell: IVec3, setting: Setting) {
+        if self.rng.next_f32() < 0.3 {
+            return;
+        }
+        let below = world.get_block(cell - IVec3::Y).unwrap_or(Block::AIR);
+        if (below.is_opaque() && below.height() == 1.0) || below.is_fluid() || below.is_waterlogged() {
+            return;
+        }
+        if !self.accept(setting, false, false) {
+            return;
+        }
+        let pos = DVec3::new(
+            f64::from(cell.x) + f64::from(self.rng.next_f32()),
+            f64::from(cell.y) - 0.05,
+            f64::from(cell.z) + f64::from(self.rng.next_f32()),
+        );
+        let mut drop = self.make(Kind::LavaDrip, pos, DVec3::ZERO);
+        drop.honey = true;
+        drop.dripstone = false;
+        drop.lifetime = 100;
+        drop.color = [0.622, 0.508, 0.082, 1.0];
+        self.pool.spawn(drop);
+    }
+
+    /// R16b: `TrialSpawner`'s and `VaultBlockEntity`'s client ticks: each
+    /// tick, two in 100 trial spawners that can spawn (waiting for players
+    /// or active) hum (ominous ones their own way), and so do vaults
+    /// showing an item (0.75 to 1, pitch 0.5 to 1.5, at the corner).
+    pub fn trial_ambience(&mut self, world: &World, centers: &[DVec3]) {
+        use crate::event_cues::Cue as C;
+        use crate::world::trial::{SpawnerState, spawner};
+        let near = |p: IVec3| centers.iter().any(|c| p.as_dvec3().distance_squared(*c) <= 48.0 * 48.0);
+        let spawners: Vec<IVec3> = world.trial_spawner_cells().filter(|p| near(*p)).collect();
+        for p in spawners {
+            let Some((state, ominous)) = world.get_block(p).and_then(spawner) else { continue };
+            if matches!(state, SpawnerState::WaitingForPlayers | SpawnerState::Active) && self.rng.next_f32() <= 0.02 {
+                let volume = self.rng.next_f32() * 0.25 + 0.75;
+                let pitch = self.rng.next_f32() + 0.5;
+                let cue = if ominous { C::TrialSpawnerAmbientOminous } else { C::TrialSpawnerAmbient };
+                self.block_sound(p.as_dvec3(), cue, volume, pitch);
+            }
+        }
+        let vaults: Vec<IVec3> = world.vault_displays().map(|(p, _)| p).filter(|p| near(*p)).collect();
+        for p in vaults {
+            if self.rng.next_f32() <= 0.02 {
+                let volume = self.rng.next_f32() * 0.25 + 0.75;
+                let pitch = self.rng.next_f32() + 0.5;
+                self.block_sound(p.as_dvec3(), C::VaultAmbient, volume, pitch);
+            }
+        }
     }
 
     /// R16b: `LeavesBlock.makeDrippingWaterParticles`: in the rain (on the
@@ -816,16 +932,19 @@ fn dripstone_drip(world: &World, cell: IVec3, block: Block) -> Option<Option<(bo
     })
 }
 
-/// `AmbientDesertBlockSoundsPlayer.shouldPlayAmbientSandSound`: at least
-/// three of the four columns eight blocks away carry open sand within five
-/// blocks of this one's height (searching ten down from six up when their
-/// surface is farther).
+/// `AmbientDesertBlockSoundsPlayer.shouldPlayAmbientSandSound`: all four
+/// columns eight blocks away carry open sand (Java's
+/// `matchingBlocksFound++ >= 3` passes on the fourth), at their
+/// `WORLD_SURFACE` within five blocks of this one's height (searching ten
+/// down from six up when their surface is farther).
 fn sand_sound_spot(world: &World, cell: IVec3) -> bool {
     let sand = |b: Option<Block>| matches!(b, Some(Block::SAND | Block::RED_SAND));
     let mut found = 0;
     for (checked, side) in [IVec3::NEG_Z, IVec3::X, IVec3::Z, IVec3::NEG_X].into_iter().enumerate() {
         let p = cell + side * 8;
-        let column = match world.surface_height(p.x, p.z) {
+        // R16b: Java's `WORLD_SURFACE` (the highest non-air block), which
+        // `columnContainsTriggeringBlock` reads, not the light heightmap.
+        let column = match world.world_surface_height(p.x, p.z) {
             Some(surface) if (surface - p.y).abs() <= 5 => {
                 world.get_block(IVec3::new(p.x, surface + 1, p.z)) == Some(Block::AIR)
                     && sand(world.get_block(IVec3::new(p.x, surface, p.z)))

@@ -394,6 +394,54 @@ cues! {
     DriedGhastPlaceInWater => "block.dried_ghast.place_in_water", 1.0, Fixed(1.0), Blocks;
     DriedGhastTransition => "block.dried_ghast.transition", 1.0, Fixed(1.0), Blocks;
     GhastlingSpawn => "entity.ghastling.spawn", 1.0, Fixed(1.0), Blocks;
+    // R16b: `HappyGhast`'s baby calls (`getAmbientSound`, `getHurtSound`,
+    // `getDeathSound`; `getSoundVolume` 1 for a ghastling, `getVoicePitch` 1).
+    GhastlingAmbient => "entity.ghastling.ambient", 1.0, Fixed(1.0), Neutral;
+    GhastlingHurt => "entity.ghastling.hurt", 1.0, Fixed(1.0), Neutral;
+    GhastlingDeath => "entity.ghastling.death", 1.0, Fixed(1.0), Neutral;
+    // R16b: `Parrot.imitateNearbyMobs` (volume 0.7) and `getAmbient`'s
+    // rare imitation, at the parrot's `getPitch`, in `NEUTRAL`.
+    ParrotImitateBlaze => "entity.parrot.imitate.blaze", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateBogged => "entity.parrot.imitate.bogged", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateBreeze => "entity.parrot.imitate.breeze", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateCamelHusk => "entity.parrot.imitate.camel_husk", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateCreaking => "entity.parrot.imitate.creaking", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateCreeper => "entity.parrot.imitate.creeper", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateDrowned => "entity.parrot.imitate.drowned", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateElderGuardian => "entity.parrot.imitate.elder_guardian", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateEnderDragon => "entity.parrot.imitate.ender_dragon", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateEndermite => "entity.parrot.imitate.endermite", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateEvoker => "entity.parrot.imitate.evoker", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateGhast => "entity.parrot.imitate.ghast", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateGuardian => "entity.parrot.imitate.guardian", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateHoglin => "entity.parrot.imitate.hoglin", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateHusk => "entity.parrot.imitate.husk", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateIllusioner => "entity.parrot.imitate.illusioner", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateMagmaCube => "entity.parrot.imitate.magma_cube", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateParched => "entity.parrot.imitate.parched", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitatePhantom => "entity.parrot.imitate.phantom", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitatePiglin => "entity.parrot.imitate.piglin", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitatePiglinBrute => "entity.parrot.imitate.piglin_brute", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitatePillager => "entity.parrot.imitate.pillager", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateRavager => "entity.parrot.imitate.ravager", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateShulker => "entity.parrot.imitate.shulker", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateSilverfish => "entity.parrot.imitate.silverfish", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateSkeleton => "entity.parrot.imitate.skeleton", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateSlime => "entity.parrot.imitate.slime", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateSpider => "entity.parrot.imitate.spider", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateStray => "entity.parrot.imitate.stray", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateVex => "entity.parrot.imitate.vex", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateVindicator => "entity.parrot.imitate.vindicator", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateWarden => "entity.parrot.imitate.warden", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateWitch => "entity.parrot.imitate.witch", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateWither => "entity.parrot.imitate.wither", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateWitherSkeleton => "entity.parrot.imitate.wither_skeleton", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateZoglin => "entity.parrot.imitate.zoglin", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateZombie => "entity.parrot.imitate.zombie", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateZombieHorse => "entity.parrot.imitate.zombie_horse", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateZombieNautilus => "entity.parrot.imitate.zombie_nautilus", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotImitateZombieVillager => "entity.parrot.imitate.zombie_villager", 0.7, Triangle(1.0, 0.2), Neutral;
+    ParrotEat => "entity.parrot.eat", 1.0, Triangle(1.0, 0.2), Neutral;
     CreakingHeartIdle => "block.creaking_heart.idle", 1.0, Fixed(1.0), Blocks;
     CreakingHeartHurt => "block.creaking_heart.hurt", 1.0, Fixed(1.0), Blocks;
     CreakingHeartSpawn => "block.creaking_heart.spawn", 1.0, Fixed(1.0), Blocks;

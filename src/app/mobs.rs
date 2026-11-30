@@ -847,6 +847,8 @@ impl Game {
                             self.audio.play_event(cue, Some(pos), None);
                             continue;
                         }
+                        // A volume of 0 is Java's empty event: nothing plays.
+                        MobSound::EventWith(_, 0, _) => continue,
                         MobSound::EventWith(cue, volume, pitch) => {
                             let (volume, pitch) = (f32::from(volume) / 1000.0, f32::from(pitch) / 1000.0);
                             self.audio.play_event_with(cue, Some(pos), None, volume, pitch);

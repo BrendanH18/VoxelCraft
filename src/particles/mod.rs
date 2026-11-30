@@ -116,6 +116,8 @@ pub struct Particle {
     /// v1.0 gap track 6e: a pointed dripstone's drop
     /// (`DripstoneFallAndLandParticle`), which sounds as it lands.
     pub dripstone: bool,
+    /// R16b: a beehive's honey drop, which lands with its own sound.
+    pub honey: bool,
     /// R16b: `SingleQuadParticle.roll` (radians), last tick's, and
     /// `FallingParticle`'s `rotSpeed` and `spinAcceleration`.
     pub roll: f32,
@@ -153,6 +155,7 @@ impl Particle {
             landing_lifetime: 20,
             spark: None,
             dripstone: false,
+            honey: false,
             roll: 0.0,
             roll_o: 0.0,
             spin: 0.0,
@@ -171,9 +174,13 @@ impl Particle {
                 self.motion = Motion::Normal;
                 self.age = 0;
                 self.lifetime = self.successor_lifetime;
-                self.gravity = 1.5;
+                // R16b: honey falls slowly (`HoneyFallProvider`: gravity
+                // 0.01) in its falling colour.
+                self.gravity = if self.honey { 0.25 } else { 1.5 };
                 self.friction = 0.98;
-                if self.style == Kind::LavaDrip {
+                if self.honey {
+                    self.color = [0.582, 0.448, 0.082, 1.0];
+                } else if self.style == Kind::LavaDrip {
                     self.color = [1.0, 0.2857143, 0.083333336, 1.0];
                 }
             } else {
@@ -191,7 +198,7 @@ impl Particle {
             Motion::Stationary => return true,
             Motion::DripHang => {
                 // `CoolingDripHangParticle`: lava cools from yellow to red.
-                if self.style == Kind::LavaDrip {
+                if self.style == Kind::LavaDrip && !self.honey {
                     self.color = [1.0, 16.0 / (self.age as f32 + 16.0), 4.0 / (self.age as f32 + 8.0), 1.0];
                 }
                 self.velocity.y -= 0.0012;
@@ -261,7 +268,13 @@ impl Particle {
                             self.motion = Motion::Stationary;
                             self.age = 0;
                             self.lifetime = self.landing_lifetime;
-                            self.landed = self.dripstone;
+                            self.landed = self.dripstone || self.honey;
+                            // R16b: `HoneyLandProvider`: 128 / (r × 0.8 + 0.2)
+                            // ticks, in the landed colour.
+                            if self.honey {
+                                self.lifetime = self.landing_lifetime * 8;
+                                self.color = [0.522, 0.408, 0.082, 1.0];
+                            }
                         }
                         // v1.0 gap track 6e: a falling dripstone water drop is
                         // gone where it lands; `Pool::tick` reports it, and the
@@ -579,7 +592,7 @@ pub struct Pool {
     /// v1.0 gap track 6e: where dripstone drops landed this tick, and
     /// whether each was lava.
     /// R16b: and whether it was a dripstone's (which sounds).
-    pub(super) landed: Vec<(DVec3, bool, bool)>,
+    pub(super) landed: Vec<(DVec3, bool, bool, bool)>,
 }
 
 impl Default for Pool {
@@ -616,7 +629,7 @@ impl Pool {
             if p.landed {
                 p.landed = false;
                 if landed.len() < LANDED_CAPACITY {
-                    landed.push((p.pos, p.style == Kind::LavaDrip, p.dripstone));
+                    landed.push((p.pos, p.style == Kind::LavaDrip, p.dripstone, p.honey));
                 }
             }
             if keep

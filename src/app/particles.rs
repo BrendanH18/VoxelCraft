@@ -68,6 +68,8 @@ impl Game {
                 );
             }
         }
+        // R16b: trial spawners' and vaults' client-tick hums.
+        self.particles.trial_ambience(&self.world, centers);
         // `NetherPortalBlock.animateTick`: `PORTAL_AMBIENT` at volume 0.5,
         // pitch 0.8 to 1.2.
         for pos in std::mem::take(&mut self.particles.portal_sounds) {
