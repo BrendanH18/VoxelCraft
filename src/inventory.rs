@@ -19,6 +19,54 @@ pub const OFFHAND: usize = 40;
 /// each, so any name it allows fits (the old inline form kept 64).
 pub const STACK_NAME_MAX: usize = 150;
 
+/// v1.0 second gap round R7c (GEN-06): Java's `item_name` component
+/// (`DataComponents.ITEM_NAME`), a stack's own default name: shown in place
+/// of the item's name unless a custom name is set, not italic, and no bar
+/// to the map tooltip's "Id" line (`MapId.addToTooltip` tests
+/// `CUSTOM_NAME` only). Loot's `set_name` with `target: item_name` writes
+/// it. It keeps the translation key, interned with its English text (a
+/// few per world: the abandoned camp maps' eight).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ItemName(&'static (String, String));
+
+impl ItemName {
+    /// The name with translation key `key` (`[a-z0-9_.]`, at most 96
+    /// bytes); `None` for anything else.
+    pub fn new(key: &str) -> Option<Self> {
+        let ok = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'.';
+        if key.is_empty() || key.len() > 96 || !key.bytes().all(ok) {
+            return None;
+        }
+        static TABLE: std::sync::OnceLock<std::sync::Mutex<Vec<&'static (String, String)>>> =
+            std::sync::OnceLock::new();
+        let mut table = TABLE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(&found) = table.iter().find(|e| e.0 == key) {
+            return Some(Self(found));
+        }
+        let entry: &'static (String, String) = Box::leak(Box::new((key.to_owned(), english(key))));
+        table.push(entry);
+        Some(Self(entry))
+    }
+
+    /// The translation key (`filled_map.bamboo_camp_map`).
+    pub fn key(self) -> &'static str {
+        &self.0.0
+    }
+
+    /// The English text (`Bamboo Camp Map`).
+    pub fn text(self) -> &'static str {
+        &self.0.1
+    }
+}
+
+/// English for an `item_name` key: Java's `en_us` text for the keys loot
+/// sets (each word of the key's last part, capitalised: the camp maps'
+/// `filled_map.<biome>_camp_map`).
+fn english(key: &str) -> String {
+    let last = key.rsplit('.').next().unwrap_or(key);
+    last.split('_').filter(|w| !w.is_empty()).map(|w| w[..1].to_uppercase() + &w[1..]).collect::<Vec<_>>().join(" ")
+}
+
 /// A stack's custom display name. Java stores a rich text component; this
 /// keeps the plain text through saves and item transforms. v1.0 R15b: the
 /// text is interned (one copy of each distinct name for the session), so
@@ -121,6 +169,8 @@ pub struct Stack {
     /// The interned variable-size component: bundle contents, book content
     /// or banner patterns (see [`components`]). `None` is the item default.
     pub payload: Option<StackPayload>,
+    /// v1.0 second gap round R7c: Java's `item_name` ([`ItemName`]).
+    pub item_name: Option<ItemName>,
 }
 
 /// Java's `LodestoneTracker` (always `tracked`, as a lodestone makes it):
@@ -166,6 +216,7 @@ impl Stack {
             hive: None,
             trim: None,
             payload: None,
+            item_name: None,
         }
     }
 
@@ -184,6 +235,7 @@ impl Stack {
             && self.hive == other.hive
             && self.trim == other.trim
             && self.payload == other.payload
+            && self.item_name == other.item_name
     }
 
     /// This stack with `payload` interned into its payload slot (an item
@@ -255,6 +307,12 @@ impl Stack {
             && let Some(p) = self.lingering_contents()
         {
             return crate::item::lingering_name(p);
+        }
+        // R7c: Java's `item_name` stands in for the item's name.
+        if self.name.as_str().is_none()
+            && let Some(name) = self.item_name
+        {
+            return name.text();
         }
         // `WrittenBookItem.getName`: the title; the ominous banner's `item_name`.
         if self.name.as_str().is_none() {
@@ -662,8 +720,9 @@ impl Inventory {
 /// then the `entity_data` component), or `-` for nothing. Optional trailing
 /// fields follow, written up to the last one present with `~` for an absent
 /// one: a lodestone compass's target, the map id, the hive payload, the
-/// armor trim (`pattern.material`) and the interned payload (unpadded
-/// base64 JSON). Fields are only ever appended, so every older string loads.
+/// armor trim (`pattern.material`), the interned payload (unpadded
+/// base64 JSON) and (R7c) the `item_name` translation key. Fields are only
+/// ever appended, so every older string loads.
 pub fn stack_to_string(stack: Option<Stack>) -> String {
     match stack {
         None => "-".to_string(),
@@ -676,7 +735,8 @@ pub fn stack_to_string(stack: Option<Stack>) -> String {
                 || s.map_id.is_some()
                 || s.hive.is_some()
                 || s.trim.is_some()
-                || s.payload.is_some() =>
+                || s.payload.is_some()
+                || s.item_name.is_some() =>
         {
             let mut text = format!(
                 "{}:{}:{}:{}:{}:{}:{}",
@@ -694,6 +754,7 @@ pub fn stack_to_string(stack: Option<Stack>) -> String {
                 s.hive.map(|h| h.to_hex()),
                 s.trim.map(Trim::to_field),
                 s.payload.map(|p| p.field().to_owned()),
+                s.item_name.map(|n| n.key().to_owned()),
             ];
             if let Some(last) = tail.iter().rposition(Option::is_some) {
                 for field in &tail[..=last] {
@@ -743,6 +804,10 @@ pub fn stack_from_str(text: &str) -> Option<Option<Stack>> {
         Some("~") | None => None,
         Some(s) => Payload::from_field(s)?,
     };
+    let item_name = match fields.next() {
+        Some("~") | None => None,
+        Some(s) => Some(ItemName::new(s)?),
+    };
     if fields.next().is_some() {
         return None;
     }
@@ -764,6 +829,7 @@ pub fn stack_from_str(text: &str) -> Option<Option<Stack>> {
         hive,
         trim,
         payload,
+        item_name,
     }))
 }
 

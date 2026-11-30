@@ -804,6 +804,23 @@ fn column_scan(
     Some((floor, ceiling))
 }
 
+/// A speleothem feature's `pointed_block`: pointed dripstone, or (R7c)
+/// the sulfur caves' sulfur spike; pointing down or up, its thickness and
+/// whether it holds water.
+type Pointed = fn(bool, Thickness, bool) -> Block;
+
+fn pointed_of(cfg: &Value) -> Pointed {
+    match cfg["pointed_block"].as_str().map(|s| s.trim_start_matches("minecraft:")) {
+        Some("sulfur_spike") => crate::world::gen5_blocks::spike,
+        _ => |down, t, wet| ob::pointed_dripstone(down, t).with_water(wet),
+    }
+}
+
+/// Whether `b` is a pointed block of either kind.
+fn is_pointed(b: Block) -> bool {
+    ob::dripstone_of(b).is_some() || crate::world::gen5_blocks::spike_of(b.canonical()).is_some()
+}
+
 /// `SpeleothemUtils.growSpeleothem`.
 #[allow(clippy::too_many_arguments)]
 fn grow_speleothem(
@@ -814,6 +831,7 @@ fn grow_speleothem(
     merged: bool,
     base: Block,
     replaceable: &Value,
+    point: Pointed,
 ) {
     let tip = if down { IVec3::NEG_Y } else { IVec3::Y };
     if !is_base(level.get(start - tip), base, replaceable) {
@@ -835,7 +853,7 @@ fn grow_speleothem(
     let mut pos = start;
     for t in column {
         let wet = level.get(pos).holds_water();
-        level.set(pos, ob::pointed_dripstone(down, t).with_water(wet));
+        level.set(pos, point(down, t, wet));
         pos += tip;
     }
 }
@@ -889,7 +907,7 @@ pub fn speleothem(cfg: &Value, level: &mut dyn Level, rng: &mut Rng, origin: IVe
     }
     let taller = fnum(cfg, "chance_of_taller_generation", 0.2);
     let height = if rng.next_float() < taller && empty_or_water(level.get(origin + tip)) { 2 } else { 1 };
-    grow_speleothem(level, origin, down, height, false, base, replaceable);
+    grow_speleothem(level, origin, down, height, false, base, replaceable, pointed_of(cfg));
     true
 }
 
@@ -993,10 +1011,30 @@ pub fn speleothem_cluster(cfg: &Value, level: &mut dyn Level, rng: &mut Rng, ori
                 && actual_mite > 0
                 && column_height == Some(actual_tite + actual_mite);
             if let Some(c) = ceiling {
-                grow_speleothem(level, IVec3::new(pos.x, c - 1, pos.z), true, actual_tite, merge, base, replaceable);
+                let point = pointed_of(cfg);
+                grow_speleothem(
+                    level,
+                    IVec3::new(pos.x, c - 1, pos.z),
+                    true,
+                    actual_tite,
+                    merge,
+                    base,
+                    replaceable,
+                    point,
+                );
             }
             if let Some(f) = floor {
-                grow_speleothem(level, IVec3::new(pos.x, f + 1, pos.z), false, actual_mite, merge, base, replaceable);
+                let point = pointed_of(cfg);
+                grow_speleothem(
+                    level,
+                    IVec3::new(pos.x, f + 1, pos.z),
+                    false,
+                    actual_mite,
+                    merge,
+                    base,
+                    replaceable,
+                    point,
+                );
             }
         }
     }
@@ -1005,7 +1043,7 @@ pub fn speleothem_cluster(cfg: &Value, level: &mut dyn Level, rng: &mut Rng, ori
 
 fn can_place_pool(level: &mut dyn Level, p: IVec3, base: Block) -> bool {
     let b = level.get(p);
-    if b == Block::WATER || super::norm(b) == super::norm(base) || ob::dripstone_of(b).is_some() {
+    if b == Block::WATER || super::norm(b) == super::norm(base) || is_pointed(b) {
         return false;
     }
     if level.get(p + IVec3::Y).holds_water() {

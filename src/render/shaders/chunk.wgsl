@@ -623,6 +623,11 @@ fn vs_main(@builtin(vertex_index) vi: u32, @location(1) offset: vec3<f32>, @loca
         // Layer bit 12 (word 1 bit 25): the layers from 4096.
         out.layer |= ((w1 >> 25u) & 1u) << 12u;
     }
+    if !detail {
+        // v1.0 second gap round R7c: a normal or cross quad's layer bit 12
+        // (word 1 bit 29), the dappled forest's tinted layers.
+        out.layer |= ((w1 >> 29u) & 1u) << 12u;
+    }
     // A bamboo leaf is shaded as a face up (`shade_direction_override`);
     // a baked Java face by its own shade face.
     let shade_face = select(select(real_face, 2u, leaf), java_shade, java_face);

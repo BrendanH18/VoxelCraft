@@ -779,7 +779,13 @@ pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
         l if (tex::CRACK_0..tex::CRACK_0 + tex::CRACK_STAGES as u16).contains(&l) => {
             crack((l - tex::CRACK_0) as u8, x, y)
         }
-        l if let Some((base, group)) = tex::untinted(l) => tint_foliage(pixel(base, x, y), group),
+        l if let Some((base, group)) = tex::untinted(l) => {
+            if group == tex::DAPPLED {
+                tint_dappled(pixel(base, x, y), base)
+            } else {
+                tint_foliage(pixel(base, x, y), group)
+            }
+        }
         _ => {
             // Missing texture: magenta checkerboard.
             if (x / 4 + y / 4).is_multiple_of(2) { [255, 0, 255, 255] } else { [0, 0, 0, 255] }
@@ -895,6 +901,27 @@ fn tint_foliage(p: Rgba, group: u8) -> Rgba {
     };
     let c = |v: u8, k: f32| (v as f32 * k).clamp(0.0, 255.0) as u8;
     [c(r, f[0]), c(g, f[1]), c(b, f[2]), p[3]]
+}
+
+/// v1.0 second gap round R7c: a foliage texel in the dappled forest. The
+/// plain textures are drawn in the plains' colours (Java's colour maps at
+/// temperature 0.8 and downfall 0.4: grass #91bd59, foliage #77ab2f), so
+/// each channel is scaled by the dappled forest's colour over the plains'
+/// one: `grass_color` #df6827 for grass, tall grass and ferns,
+/// `foliage_color` #e68e30 for leaves (`dappled_forest.json`'s effects).
+/// Dirt and transparent texels stay, as for the other groups.
+fn tint_dappled(p: Rgba, base: u16) -> Rgba {
+    let (r, g, b) = (p[0], p[1], p[2]);
+    if p[3] == 0 || g <= r || g < b {
+        return p;
+    }
+    let (to, from): ([f32; 3], [f32; 3]) = if base == tex::LEAVES {
+        ([230.0, 142.0, 48.0], [119.0, 171.0, 47.0])
+    } else {
+        ([223.0, 104.0, 39.0], [145.0, 189.0, 89.0])
+    };
+    let c = |v: u8, k: usize| (v as f32 * to[k] / from[k]).clamp(0.0, 255.0) as u8;
+    [c(r, 0), c(g, 1), c(b, 2), p[3]]
 }
 
 /// The eye of ender set in a frame: green with a dark slit pupil, `y`

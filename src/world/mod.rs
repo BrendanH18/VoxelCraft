@@ -83,6 +83,7 @@ pub mod inhabited;
 pub mod java_feature;
 mod java_fire;
 mod java_fire_table;
+mod java_growth;
 pub mod java_pieces;
 pub mod jigsaw;
 pub mod jukebox;

@@ -308,3 +308,112 @@ fn saplings_advance_through_stage_one_before_growing() {
         }
     }
 }
+
+/// v1.0 second gap round R7c (GEN-03): saplings, azaleas and mushrooms grow
+/// Java 26.3's configured features (`TreeGrower`, `MushroomBlock`,
+/// `AzaleaBlock`), and the grown tree is saved and loads back unchanged.
+#[test]
+fn saplings_grow_javas_trees_and_the_tree_stays_after_reload() {
+    use voxelcraft::world::storage::{LevelInfo, Storage};
+    let ground = |w: &mut World, b: Block| {
+        for x in -4..=5 {
+            for z in -4..=5 {
+                w.set_block(P + IVec3::new(x, -1, z), b);
+            }
+        }
+    };
+    let count = |w: &World, pred: &dyn Fn(Block) -> bool| {
+        let mut n = 0;
+        for x in -10..=10 {
+            for z in -10..=10 {
+                for y in -1..40 {
+                    if w.get_block(P + IVec3::new(x, y, z)).is_some_and(pred) {
+                        n += 1;
+                    }
+                }
+            }
+        }
+        n
+    };
+    // An oak: Java's `oak` (straight trunk, blob foliage) or `fancy_oak`,
+    // trunk standing where the sapling was, dirt under it.
+    let mut w = world(Dimension::Overworld);
+    ground(&mut w, Block::GRASS);
+    w.set_block(P, Block::OAK_SAPLING);
+    assert!(w.grow_tree(P));
+    assert_eq!(w.get_block(P), Some(Block::LOG));
+    assert_eq!(w.get_block(P - IVec3::Y), Some(Block::DIRT), "soil_beneath_tree");
+    let logs = count(&w, &|b| b == Block::LOG);
+    let leaves = count(&w, &|b| b.is_leaves());
+    assert!(logs >= 4 && leaves > 20, "{logs} logs, {leaves} leaves");
+
+    // Saved and loaded again, every block of the tree is where it grew.
+    let dir = std::env::temp_dir().join(format!(
+        "voxelcraft-r7c-sapling-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    let storage = Storage::new(dir.clone());
+    {
+        let _lock = storage.lock().unwrap();
+        storage.save(&LevelInfo { seed: 7, player: None, props: Default::default() }, &w.modified_chunks()).unwrap();
+    }
+    let mut again = World::new_remote(Arc::new(Generator::for_dimension(7, Dimension::Overworld)), 2);
+    for (pos, data) in storage.load_chunks().unwrap() {
+        again.receive_chunk(pos, data);
+    }
+    for x in -10..=10 {
+        for z in -10..=10 {
+            for y in -1..40 {
+                let q = P + IVec3::new(x, y, z);
+                // Chunks the tree never touched aren't saved; every block
+                // of the tree and its ground is.
+                if w.get_block(q).is_some_and(|b| b != Block::AIR) {
+                    assert_eq!(again.get_block(q), w.get_block(q), "{q} after reload");
+                }
+            }
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+
+    // Four spruce saplings: Java's `mega_spruce` or `mega_pine`, a 2 × 2
+    // trunk with podzol round it (`alter_ground`).
+    let mut w = world(Dimension::Overworld);
+    ground(&mut w, Block::GRASS);
+    for d in [IVec3::ZERO, IVec3::X, IVec3::Z, IVec3::new(1, 0, 1)] {
+        w.set_block(P + d, Block::SPRUCE_SAPLING);
+    }
+    assert!(w.grow_tree(P + IVec3::X));
+    for d in [IVec3::ZERO, IVec3::X, IVec3::Z, IVec3::new(1, 0, 1)] {
+        assert_eq!(w.get_block(P + d + IVec3::Y * 4), Some(Block::SPRUCE_LOG), "{d}");
+    }
+    assert!(count(&w, &|b| b == ob::PODZOL) > 0, "podzol");
+
+    // A red mushroom on mycelium: bone meal grows Java's huge red mushroom
+    // 40% of the time.
+    let mut w = world(Dimension::Overworld);
+    ground(&mut w, ob::MYCELIUM);
+    w.set_block(P, Block::RED_MUSHROOM);
+    for _ in 0..64 {
+        assert!(w.apply_bone_meal(P) || w.get_block(P) != Some(Block::RED_MUSHROOM));
+        if w.get_block(P) != Some(Block::RED_MUSHROOM) {
+            break;
+        }
+    }
+    assert!(count(&w, &|b| b.name().contains("mushroom block")) > 10, "huge red mushroom cap");
+    assert!(count(&w, &|b| b.name().contains("mushroom stem")) >= 4, "huge mushroom stem");
+
+    // An azalea on moss: `azalea_tree`, rooted dirt under its bending trunk.
+    let mut w = world(Dimension::Overworld);
+    ground(&mut w, ob::MOSS_BLOCK);
+    w.set_block(P, ob::AZALEA);
+    for _ in 0..64 {
+        assert!(w.apply_bone_meal(P) || w.get_block(P) != Some(ob::AZALEA));
+        if w.get_block(P) != Some(ob::AZALEA) {
+            break;
+        }
+    }
+    assert_eq!(w.get_block(P), Some(Block::LOG));
+    assert_eq!(w.get_block(P - IVec3::Y), Some(ob::ROOTED_DIRT));
+    assert!(count(&w, &|b| b == ob::AZALEA_LEAVES || b == ob::FLOWERING_AZALEA_LEAVES) > 10);
+}

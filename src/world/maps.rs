@@ -491,6 +491,15 @@ impl MapStorage {
         Some(self.create(data, item))
     }
 
+    /// R7c: [`MapStorage::claim_target`] for an abandoned camp map to
+    /// destination `i` (its tag, `on_abandoned_camp_<biome>`, names the
+    /// references, as `skip_existing_chunks` keys them).
+    pub fn claim_camp_target(&mut self, i: usize, data: &MapData) -> bool {
+        let Some(d) = data.decorations.iter().find(|d| d.kind == super::camp_maps::DECORATION) else { return true };
+        let key = (super::camp_maps::tag(i), (d.x as i32).div_euclid(16), (d.z as i32).div_euclid(16));
+        self.references.insert(key)
+    }
+
     /// Whether an explorer map drawn away from the world (a worker's chest)
     /// points at a start an earlier map already referenced; otherwise the
     /// start gains its reference. Maps without `skip_existing_chunks`

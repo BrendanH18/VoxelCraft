@@ -1,5 +1,6 @@
 //! VoxelCraft LAN protocol. Nonblocking, bounded TCP; all simulation stays on the authority.
 pub mod headless;
+pub mod maps;
 
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};

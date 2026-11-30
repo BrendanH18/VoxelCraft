@@ -69,6 +69,9 @@ ROOT_PLACED = [
     "ice_spike",
     "ice_patch",
     "sulfur_pool",
+    # R7c: the sulfur caves' spikes (underground decoration).
+    "sulfur_spike_cluster",
+    "sulfur_spike",
 ]
 ROOT_CONFIGURED = [
     "trees_plains",
@@ -98,6 +101,17 @@ ROOT_CONFIGURED = [
     "swamp_oak",
     "acacia",
     "azalea_tree",
+    # R7c: the rest of `TreeGrower`'s trees (saplings), and the dappled
+    # forests' selector with its poplars.
+    "birch",
+    "birch_bees_005",
+    "jungle_tree_no_vine",
+    "dark_oak",
+    "pale_oak_bonemeal",
+    "trees_dappled_forest",
+    "red_poplar",
+    "orange_poplar",
+    "yellow_poplar",
 ]
 
 

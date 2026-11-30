@@ -2005,7 +2005,8 @@ mod tests {
         // comparator's tops, 4092-4095) and the second gap round's R6 (the
         // Java models' art, 4096-4138) and R6b (the saw's frames, beds and
         // UX-01's families, signs and the vault's ejecting tops, 4139-4299) have grown the array since.
-        assert_eq!(tex::COUNT, 4300, "the block array grew");
+        // R7c: the dappled forest's tint layers (4352..4357).
+        assert_eq!(tex::COUNT, 4357, "the block array grew");
         for &l in &layers {
             tile(l);
         }

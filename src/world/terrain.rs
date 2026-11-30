@@ -342,6 +342,9 @@ pub struct Generator {
     /// before floating rock is taken out, which the floating test reads
     /// around each chunk column.
     raw_columns: Mutex<FxHashMap<IVec2, Arc<ChunkColumns>>>,
+    /// Generation 7 (v1.0 second gap round R7c): each Java chunk's
+    /// decoration, computed once (`java_placed`).
+    decorations: java_placed::DecorationCache,
     climate: ClimateNoise,
     caves: Caves,
     /// Surface patches: podzol, gravel, coarse dirt, moss.
@@ -421,6 +424,7 @@ impl Generator {
             columns: Mutex::new(FxHashMap::default()),
             adapted_columns: Mutex::new(FxHashMap::default()),
             raw_columns: Mutex::new(FxHashMap::default()),
+            decorations: Default::default(),
             climate: ClimateNoise::new(seed),
             caves: Caves::new(seed),
             patch: p(31),
@@ -1049,7 +1053,10 @@ impl Generator {
             } else if base.y < max_h - 15 {
                 self.decorate_caves(&mut blocks, base, &columns);
             }
-            if self.generation >= Generation::V5 {
+            // Generation 7 (R7c): Java's `sulfur_spike_cluster` and
+            // `sulfur_spike` (`java_placed`'s underground pass) replace the
+            // generation 5 spikes, as R7b's `sulfur_pool` did the pools.
+            if self.generation >= Generation::V5 && self.generation < Generation::V7 {
                 self.sulfur_features(&mut blocks, base, &columns);
             }
         }
@@ -1083,7 +1090,7 @@ impl Generator {
                 self.place_biome_plants(&mut blocks, base, &columns);
             }
             if self.generation >= Generation::V3 {
-                self.place_eyeblossoms(&mut blocks, base);
+                self.place_eyeblossoms(&mut blocks, base, &tops);
             }
             self.freeze(&mut blocks, base, &columns);
         }
@@ -1912,16 +1919,23 @@ impl Generator {
 
     /// Generation 3 closed eyeblossoms (`pale_garden_flowers`,
     /// `flower_pale_garden`; see [`super::pale_garden::eyeblossom_attempts`]).
-    fn place_eyeblossoms(&self, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3) {
+    fn place_eyeblossoms(&self, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3, tops: &java_trees::TreeTops) {
         let mut attempts = Vec::new();
-        let mut surface = |x: i32, z: i32| {
+        // Generation 7 (R7c): the patches' heightmaps count the trees their
+        // Java chunk grew before them (`MOTION_BLOCKING_NO_LEAVES` their
+        // logs, `MOTION_BLOCKING` their leaves too).
+        let mut surface = |x: i32, z: i32, leaves: bool| {
             if self.climate_biome(x, z) != Biome::PaleGarden {
                 return None;
             }
             let c = self.terrain_column(x, z);
-            (c.biome == Biome::PaleGarden && c.height >= SEA_LEVEL).then_some(c.height)
+            if c.biome != Biome::PaleGarden || c.height < SEA_LEVEL {
+                return None;
+            }
+            let trees = tops.get(&(x.div_euclid(16), z.div_euclid(16))).and_then(|t| t.get(&(x, z)));
+            Some(trees.map_or(c.height, |&(logs, any)| c.height.max(if leaves { any } else { logs } - 1)))
         };
-        super::pale_garden::eyeblossom_attempts_square(
+        super::pale_garden::eyeblossom_attempts_square_heights(
             self.seed,
             base.x,
             base.z,

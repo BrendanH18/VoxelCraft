@@ -51,14 +51,19 @@ pub fn bamboo(cfg: &Value, level: &mut dyn Level, rng: &mut Rng, origin: IVec3) 
     true
 }
 
-/// `VinesFeature.place`. The engine's vines hang on walls only, so a face
-/// on the block above (Java's `up`) is skipped.
+/// `VinesFeature.place`: the first face, in `Direction.values()` order
+/// but down (up, north, south, west, east), whose neighbour a vine can
+/// attach to (`MultifaceBlock.canAttachTo`); under a ceiling that is the
+/// up face (R7c: [`ob::CEILING_VINE`]).
 pub fn vines(level: &mut dyn Level, origin: IVec3) -> bool {
     if !air(level.get(origin)) {
         return false;
     }
-    // `Direction.values()` but down (and up, see above): north, south,
-    // west, east.
+    let above = level.get(origin + IVec3::Y);
+    if sturdy(above, IVec3::NEG_Y) && !above.is_leaves() {
+        level.set(origin, ob::CEILING_VINE);
+        return true;
+    }
     for d in [IVec3::NEG_Z, IVec3::Z, IVec3::NEG_X, IVec3::X] {
         let n = level.get(origin + d);
         if sturdy(n, -d) && !n.is_leaves() {

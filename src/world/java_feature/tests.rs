@@ -68,12 +68,8 @@ fn cfg(name: &str) -> &'static Value {
 /// trunk of its log under leaves, inside Java's height limits.
 #[test]
 fn every_java_tree_grows_from_its_placers() {
-    let names: Vec<String> = data()
-        .configured
-        .iter()
-        .filter(|(n, v)| v["type"] == "tree" && !n.contains("poplar"))
-        .map(|(n, _)| n.clone())
-        .collect();
+    let names: Vec<String> =
+        data().configured.iter().filter(|(_, v)| v["type"] == "tree").map(|(n, _)| n.clone()).collect();
     assert!(names.len() > 30, "{} trees", names.len());
     for name in names {
         let mut grew = 0;
@@ -226,4 +222,58 @@ fn bamboo_and_ice_spikes_follow_java() {
     level.top = Block::SNOW;
     assert!(place(cfg("ice_spike"), &mut level, &mut Rng(1), IVec3::new(0, 65, 0)));
     assert!(level.count(|b| b == crate::world::gadgets::PACKED_ICE) > 20);
+}
+
+/// R7c (GEN-02c): `VinesFeature` tries the up face first, so a vine under
+/// a ceiling is a ceiling vine; beside a wall with open sky it is a wall
+/// vine.
+#[test]
+fn vines_feature_hangs_under_ceilings_first() {
+    let mut cave = Flat::cave(70, 72);
+    let under = IVec3::new(0, 72, 0);
+    assert!(place(cfg("vines"), &mut cave, &mut Rng(1), under));
+    assert_eq!(cave.get(under), ob::CEILING_VINE);
+    let mut land = Flat::land();
+    let wall = IVec3::new(0, 66, 0);
+    land.set(wall, Block::STONE);
+    let beside = wall + IVec3::Z;
+    assert!(place(cfg("vines"), &mut land, &mut Rng(1), beside));
+    assert_eq!(land.get(beside), ob::vine(crate::world::block::Facing::North));
+    assert!(!place(cfg("vines"), &mut land, &mut Rng(1), IVec3::new(5, 70, 5)), "nothing to hold");
+}
+
+/// R7c: the sulfur caves' `sulfur_spike` and `sulfur_spike_cluster` are
+/// Java's speleothem features with sulfur: spikes grow from sulfur floors
+/// and ceilings, and the cluster lays sulfur and its spikes.
+#[test]
+fn sulfur_spikes_grow_from_javas_speleothem_features() {
+    let sulfur = state(&Value::String("sulfur".into())).expect("sulfur");
+    let spikes = |level: &Flat| level.count(|b| crate::world::gen5_blocks::spike_of(b.canonical()).is_some());
+    // A cave with sulfur floor and ceiling layers, as the sulfur caves'
+    // strata give.
+    let sulfur_cave = || {
+        let mut cave = Flat::cave(70, 74);
+        for x in -12..=12 {
+            for z in -12..=12 {
+                for y in [68, 69, 75, 76] {
+                    cave.set(IVec3::new(x, y, z), sulfur);
+                }
+            }
+        }
+        cave
+    };
+    for seed in 0..8 {
+        let mut cave = sulfur_cave();
+        assert!(place(cfg("sulfur_spike"), &mut cave, &mut Rng(seed), IVec3::new(0, 72, 0)), "seed {seed}");
+        assert!(spikes(&cave) > 0, "seed {seed}");
+        assert!(cave.count(|b| ob::dripstone_of(b).is_some()) == 0, "no dripstone");
+    }
+    let mut grown = 0;
+    for seed in 0..8 {
+        let mut cave = sulfur_cave();
+        if place(cfg("sulfur_spike_cluster"), &mut cave, &mut Rng(seed), IVec3::new(0, 72, 0)) {
+            grown += spikes(&cave);
+        }
+    }
+    assert!(grown > 0, "cluster spikes");
 }

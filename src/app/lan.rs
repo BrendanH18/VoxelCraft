@@ -22,7 +22,7 @@ use voxelcraft::entity::player_model::ModelParts;
 use voxelcraft::lan::{Connection, Input, Listener, Packet};
 
 mod inventory;
-mod maps;
+use voxelcraft::lan::maps;
 
 /// What a LAN client's use button was doing when it sampled an input: the
 /// part of a movement prediction that must replay as it was.
