@@ -500,9 +500,7 @@ fn build(
                 * rot_y(-45.0)
         }
         // A loaded crossbow in the main hand is held across, once still.
-        _ if item == Item::CHARGED_CROSSBOW && main && s < 0.001 => {
-            arm * translate(-0.641_864, 0.0, 0.0) * rot_y(10.0)
-        }
+        _ if item == Item::CHARGED_CROSSBOW && main && s < 0.001 => arm * translate(-0.641_864, 0.0, 0.0) * rot_y(10.0),
         _ => arm,
     };
 

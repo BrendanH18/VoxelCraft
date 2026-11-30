@@ -238,6 +238,8 @@ impl HandAnim {
                 let (stack, swing, equip, draw_ticks) = self.off_view();
                 Hand { stack, swing, equip, draw_ticks, ..Default::default() }
             })),
+            // v1.0 R17c: set from Main Hand where the host's view is built.
+            left_handed: false,
         }
     }
 }

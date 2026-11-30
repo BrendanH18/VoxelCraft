@@ -412,7 +412,8 @@ pub(super) fn pose(player: &Player, appearance: &PlayerAppearance, time: f32) ->
         right_arm -= hit;
     }
     left_arm += turn;
-    let (right_attack, left_attack) = if lh { (0.0, (attack * PI).sin() * 0.4) } else { ((attack * PI).sin() * 0.4, 0.0) };
+    let (right_attack, left_attack) =
+        if lh { (0.0, (attack * PI).sin() * 0.4) } else { ((attack * PI).sin() * 0.4, 0.0) };
     let (right_turn, left_turn) = if lh { (turn, turn * 3.0) } else { (turn * 3.0, turn) };
     let riding = player.vehicle.is_some();
     if riding {

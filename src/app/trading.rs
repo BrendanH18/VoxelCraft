@@ -74,7 +74,7 @@ fn future_xp(v: &Villager, session: &PlayerSession) -> u16 {
 impl Screen<'_> {
     fn merchant(&self) -> Option<(u64, &Villager)> {
         let Container::Trading(id) = *self.container else { return None };
-        Some((id, self.entities.merchant(id)?.villager.as_ref()?))
+        Some((id, self.entities.merchant(id)?.villager.as_deref()?))
     }
 
     /// What the result slot holds for this player.
@@ -275,7 +275,7 @@ impl Game {
     /// The open merchant and its villager state.
     fn open_villager(&self) -> Option<&Villager> {
         let Container::Trading(id) = self.body.container else { return None };
-        self.mobs.entities.merchant(id)?.villager.as_ref()
+        self.mobs.entities.merchant(id)?.villager.as_deref()
     }
 
     /// The result slot's stack for the host's screen.

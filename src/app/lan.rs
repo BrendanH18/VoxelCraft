@@ -1583,20 +1583,18 @@ impl Game {
             v
         };
         let host_look = (self.settings.model_parts, self.settings.left_handed);
-        let players: Vec<_> = std::iter::once(look(
-            state_lite(&host, &self.lan.profile, self.hand.swing_time(), host_eating),
-            host_look,
-        ))
-        .filter(|_| host_here)
-        .chain(self.agents.players.iter().filter(|(_, b)| b.active).map(|(n, b)| {
-            let eating = self
-                .pad_view(n)
-                .map(|p| p.eating)
-                .or_else(|| self.lan.bodies().find(|x| x.0 == n).map(|x| x.2))
-                .unwrap_or_else(|| b.agent.eating());
-            look(state_lite(&b.agent, n, b.hand.swing_time(), eating), b.look)
-        }))
-        .collect();
+        let players: Vec<_> =
+            std::iter::once(look(state_lite(&host, &self.lan.profile, self.hand.swing_time(), host_eating), host_look))
+                .filter(|_| host_here)
+                .chain(self.agents.players.iter().filter(|(_, b)| b.active).map(|(n, b)| {
+                    let eating = self
+                        .pad_view(n)
+                        .map(|p| p.eating)
+                        .or_else(|| self.lan.bodies().find(|x| x.0 == n).map(|x| x.2))
+                        .unwrap_or_else(|| b.agent.eating());
+                    look(state_lite(&b.agent, n, b.hand.swing_time(), eating), b.look)
+                }))
+                .collect();
         self.lan.look_ticks = self.lan.look_ticks.wrapping_add(1);
         self.lan.stats_ticks += 1;
         if self.lan.stats_ticks >= 200 {

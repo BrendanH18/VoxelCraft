@@ -550,6 +550,34 @@ impl Game {
         turns
     }
 
+    /// A filled map `session`'s player carries, with their own marker
+    /// added while it tracks them in this dimension (`tickCarriedBy`; in
+    /// the Nether the marker spins).
+    pub(super) fn carried_map(
+        &self,
+        session: &voxelcraft::session::PlayerSession,
+        stack: Option<Stack>,
+    ) -> Option<crate::world::maps::MapData> {
+        let stack = stack.filter(|s| s.item.is_map() && s.item != Item::MAP)?;
+        let mut map = self.world.maps.maps.get(&stack.map_id?)?.clone();
+        if map.tracking && map.dimension == self.dimension {
+            let rotation = if self.dimension == crate::world::terrain::Dimension::Nether {
+                let tick = (self.world.maps.game_ticks / 10) as i32;
+                ((tick.wrapping_mul(tick).wrapping_mul(34187121).wrapping_add(tick.wrapping_mul(121)) >> 15) & 15) as f32
+                    * 22.5
+            } else {
+                session.player.yaw.to_degrees() - 90.0
+            };
+            map.decorations.push(crate::world::maps::Decoration {
+                kind: "player".into(),
+                x: session.player.pos.x,
+                z: session.player.pos.z,
+                rotation,
+            });
+        }
+        Some(map)
+    }
+
     pub(super) fn map_hand(
         &self,
         session: &voxelcraft::session::PlayerSession,
@@ -567,27 +595,7 @@ impl Game {
                 || voxelcraft::content::item_models::has_in_hand_mesh(s.item)
         });
         hand.stack = held;
-        let image = |stack: Option<Stack>| {
-            let stack = stack.filter(|s| s.item.is_map() && s.item != Item::MAP)?;
-            let mut map = self.world.maps.maps.get(&stack.map_id?)?.clone();
-            if map.tracking && map.dimension == self.dimension {
-                let rotation = if self.dimension == crate::world::terrain::Dimension::Nether {
-                    let tick = (self.world.maps.game_ticks / 10) as i32;
-                    ((tick.wrapping_mul(tick).wrapping_mul(34187121).wrapping_add(tick.wrapping_mul(121)) >> 15) & 15)
-                        as f32
-                        * 22.5
-                } else {
-                    session.player.yaw.to_degrees() - 90.0
-                };
-                map.decorations.push(crate::world::maps::Decoration {
-                    kind: "player".into(),
-                    x: session.player.pos.x,
-                    z: session.player.pos.z,
-                    rotation,
-                });
-            }
-            Some(Box::new(map))
-        };
+        let image = |stack: Option<Stack>| self.carried_map(session, stack).map(Box::new);
         hand.map = image(main);
         hand.off_map = image(session.inventory.offhand);
         hand.map_small = session.inventory.offhand.is_some();
