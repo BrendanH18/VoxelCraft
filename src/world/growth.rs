@@ -581,7 +581,15 @@ impl World {
             RandomRule::GlowingOre => self.extinguish_ore(p, b),
             RandomRule::Cane => self.tick_cane(p, b),
             RandomRule::Eyeblossom => {
-                self.tick_eyeblossom(p, b);
+                // R16b: a random tick's change plays the long switch sound.
+                if self.tick_eyeblossom(p, b) {
+                    let cue = if b == super::eyeblossom::CLOSED {
+                        crate::event_cues::Cue::EyeblossomOpenLong
+                    } else {
+                        crate::event_cues::Cue::EyeblossomCloseLong
+                    };
+                    self.cue_sound(p.as_dvec3() + glam::DVec3::splat(0.5), cue);
+                }
             }
             RandomRule::Copper => self.tick_copper(p, b),
             RandomRule::Statue => self.tick_copper_golem_statue(p, b),

@@ -817,6 +817,8 @@ impl Entities {
                     self.mobs[i].set_provocation(anger);
                 }
                 self.hurt_by_mob(i, attacker, true);
+                // R16b: a pufferfish's sting poisons and sounds once it hurts.
+                self.pufferfish_stung(i, attacker, events);
                 let wolf_kill = self.mobs.iter().any(|m| {
                     m.uid == attacker && m.kind == MobKind::Wolf && m.animal.as_ref().is_some_and(|a| a.owner.is_some())
                 });
@@ -2122,6 +2124,12 @@ pub(crate) fn save_mob(m: &Mob) -> Value {
     if m.portal_cooldown > 0 {
         v["portal_cooldown"] = json!(m.portal_cooldown);
     }
+    // R16b: `Pufferfish`'s `PuffState`, written only while puffed.
+    if m.kind == MobKind::Pufferfish
+        && let Some(a) = m.aquatic.as_ref().filter(|a| a.puff > 0)
+    {
+        v["puff_state"] = json!(a.puff);
+    }
     v
 }
 
@@ -2154,6 +2162,10 @@ pub(crate) fn load_mob(v: &Value) -> Option<Mob> {
     }
     if let Some(a) = &mut m.aquatic {
         a.variant = v["variant"].as_u64().unwrap_or(0).min(255) as u8;
+        // R16b: `readAdditionalSaveData`: `min(PuffState, 2)`.
+        if kind == MobKind::Pufferfish {
+            a.puff = v["puff_state"].as_u64().unwrap_or(0).min(2) as u8;
+        }
     }
     m.undead_mount = super::undead_mounts::State::load(&v["undead_mount"]);
     m.lightning_charged = v["lightning_charged"] == true;
@@ -2289,6 +2301,9 @@ pub(crate) fn load_mob(v: &Value) -> Option<Mob> {
     }
     if let Some(a) = m.animal.as_mut() {
         super::animals::load(a, &v["animal"]);
+        // R16b: the variant by kind (a wolf's `big` isn't a pig's).
+        a.sound_variant =
+            v["animal"]["sound_variant"].as_str().and_then(|n| super::animals::FarmVoice::for_kind(kind, n));
         if kind == MobKind::Cat {
             a.variant = v["animal"]["variant"].as_u64().unwrap_or(0).min(10) as u8;
         }

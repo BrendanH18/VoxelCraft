@@ -630,15 +630,28 @@ impl Game {
                     // Pufferfish contact (`mobAttack`) and guardian thorns both
                     // have a living, non-player cause, so difficulty scales them.
                     let damage = self.difficulty.mob_damage(damage);
+                    // R16b: the pufferfish's sting that hurts sends Java's
+                    // `PUFFER_FISH_STING` game event: the sting sound at the player.
+                    let puffer = cause == Cause::PUFFERFISH;
                     if player == PlayerId::HOST {
-                        if self.damage_player_armored(damage, cause) > 0.0 && poison > 0 {
-                            self.session.vitals.apply_effect(crate::simulation::effects::Effect::Poison, 0, poison);
+                        if self.damage_player_armored(damage, cause) > 0.0 {
+                            if poison > 0 {
+                                self.session.vitals.apply_effect(crate::simulation::effects::Effect::Poison, 0, poison);
+                            }
+                            if puffer {
+                                self.audio.play_event(voxelcraft::event_cues::Cue::PufferFishSting, None, None);
+                            }
                         }
                     } else if let Some(bot) = self.agents.by_id_mut(player)
                         && bot.agent.hurt(damage, cause, DVec3::ZERO, &mut self.mobs.entities) > 0.0
-                        && poison > 0
                     {
-                        bot.agent.session.vitals.apply_effect(crate::simulation::effects::Effect::Poison, 0, poison);
+                        if poison > 0 {
+                            bot.agent.session.vitals.apply_effect(crate::simulation::effects::Effect::Poison, 0, poison);
+                        }
+                        if puffer {
+                            let at = bot.agent.session.player.pos;
+                            self.audio.play_event(voxelcraft::event_cues::Cue::PufferFishSting, Some(at), None);
+                        }
                     }
                 }
                 EntityEvent::PlayerEffect { player: PlayerId::HOST, effect, amplifier, ticks } => {
@@ -676,9 +689,9 @@ impl Game {
                     burst.color =
                         Some([colour[0] as f32 / 255.0, colour[1] as f32 / 255.0, colour[2] as f32 / 255.0, 1.0]);
                     self.world.particles.push(crate::particles::Request::Burst(burst));
-                    // `SPLASH_POTION_BREAK` plays in `NEUTRAL`.
-                    let glass = Sound::Break(crate::audio::sounds::Material::Glass);
-                    self.audio.play_in(SoundSource::Neutral, glass, Some(pos), 1.0, (0.9, 1.1));
+                    // `SPLASH_POTION_BREAK` plays in `NEUTRAL` (R16b: its own
+                    // event, no longer the glass's break).
+                    self.audio.play_event(voxelcraft::event_cues::Cue::SplashPotionBreak, Some(pos), None);
                 }
                 // R14: a water bottle's `douseFire` on the cells in front of
                 // the face it hit, with each put-out's sound: fire's break
@@ -853,6 +866,18 @@ impl Game {
                             // v1.0 second gap round R15 (ENV-03): `LightningBolt.tick`'s
                             // separate impact at the bolt (volume 2, pitch 0.5–0.7).
                             self.audio.env(voxelcraft::env_cues::Cue::LightningImpact, Some(pos));
+                            continue;
+                        }
+                        // R16b: Java events at their own volume and pitch.
+                        MobSound::Event(cue) => {
+                            self.audio.play_event(cue, Some(pos), None);
+                            continue;
+                        }
+                        // A volume of 0 is Java's empty event: nothing plays.
+                        MobSound::EventWith(_, 0, _) => continue,
+                        MobSound::EventWith(cue, volume, pitch) => {
+                            let (volume, pitch) = (f32::from(volume) / 1000.0, f32::from(pitch) / 1000.0);
+                            self.audio.play_event_with(cue, Some(pos), None, volume, pitch);
                             continue;
                         }
                         // R16: the frog's own events (`ShootTongue`,
@@ -1104,6 +1129,10 @@ impl Game {
                                 F::PigBig => Voice::PigBig,
                                 F::PigMini => Voice::PigMini,
                                 F::ChickenPicky => Voice::ChickenPicky,
+                                // R16b: wolves' and cats' variants play their own
+                                // events (`MobSound::Event`), never this.
+                                F::CatRoyal => Voice::Cat,
+                                _ => Voice::Wolf,
                             };
                             let call = [Call::Ambient, Call::Hurt, Call::Death][usize::from(call.min(2))];
                             (Sound::Mob(voice, call), if call == Call::Ambient { 0.7 } else { 0.9 })

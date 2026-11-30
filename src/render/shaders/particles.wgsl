@@ -77,11 +77,15 @@ struct Output {
 @vertex fn vs_main(
     @builtin(vertex_index) vertex: u32, @location(0) center: vec3<f32>,
     @location(1) size: f32, @location(2) uv: vec4<f32>, @location(3) color: vec4<f32>,
-    @location(4) light: vec4<f32>,
+    @location(4) light: vec4<f32>, @location(5) roll: vec4<f32>,
 ) -> Output {
     let corners = array<vec2<f32>, 6>(vec2<f32>(0., 1.), vec2<f32>(1., 1.), vec2<f32>(1., 0.), vec2<f32>(1., 0.), vec2<f32>(0., 0.), vec2<f32>(0., 1.));
     let c = corners[vertex];
-    let pos = center + axes.right.xyz * ((c.x * 2. - 1.) * size) + axes.up.xyz * ((1. - c.y * 2.) * size);
+    // R16b: the quad's roll (`SingleQuadParticle.roll`) in the view plane.
+    let off = vec2<f32>((c.x * 2. - 1.) * size, (1. - c.y * 2.) * size);
+    let cr = cos(roll.x); let sr = sin(roll.x);
+    let turned = vec2<f32>(off.x * cr - off.y * sr, off.x * sr + off.y * cr);
+    let pos = center + axes.right.xyz * turned.x + axes.up.xyz * turned.y;
     var out: Output;
     out.clip = g.view_proj * vec4<f32>(pos, 1.);
     out.uv = mix(uv.xy, uv.zw, c);

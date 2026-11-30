@@ -78,6 +78,10 @@ impl Game {
             // Level event 1505: `BONE_MEAL_USE`, `BLOCKS`, 1, 1 (R16).
             self.audio.play_event(voxelcraft::event_cues::Cue::BoneMealUse, Some(at), None);
         }
+        // R16b: the other block events (beehives, eyeblossoms, dried ghasts).
+        for (at, cue) in self.world.take_cue_sounds() {
+            self.audio.play_event(cue, Some(at), None);
+        }
     }
 
     /// The crafter screen's own parts, over the shared chest slots: disabled
