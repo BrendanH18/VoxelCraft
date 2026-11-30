@@ -62,9 +62,8 @@ impl Screen<'_> {
             }
             Container::Cartography(_) => vec![SlotRef::MapInput, SlotRef::MapExtra, SlotRef::MapResult],
             Container::Beacon(_) => vec![SlotRef::BeaconPayment],
-            // `MerchantMenu`'s payment slots aren't kept: a trade is bought
-            // from its offer at once.
-            Container::Trading(_) => Vec::new(),
+            // v1.0 R17c: `MerchantMenu`'s payments and result.
+            Container::Trading(_) => vec![SlotRef::TradePay(0), SlotRef::TradePay(1), SlotRef::TradeResult],
         };
         out.extend((crate::inventory::HOTBAR_SLOTS..crate::inventory::SLOTS).map(SlotRef::Inventory));
         out.extend((0..crate::inventory::HOTBAR_SLOTS).map(SlotRef::Inventory));
@@ -261,6 +260,7 @@ impl Screen<'_> {
     fn slot_now(&mut self, slot: SlotRef) -> Option<Stack> {
         match slot {
             SlotRef::CraftResult => self.craft_result(),
+            SlotRef::TradeResult => self.trade_shown(),
             _ => self.with_cells(|c| c.index(slot).and_then(|i| c.get(i))),
         }
     }
@@ -347,6 +347,7 @@ fn is_result(slot: SlotRef) -> bool {
             | SlotRef::CutResult
             | SlotRef::LoomResult
             | SlotRef::MapResult
+            | SlotRef::TradeResult
     )
 }
 
@@ -408,6 +409,7 @@ impl Cells for MenuCells<'_, '_> {
             SlotRef::EnchantItem | SlotRef::AnvilLeft | SlotRef::SmithTemplate => s.work[0],
             SlotRef::EnchantLapis | SlotRef::AnvilRight | SlotRef::SmithBase => s.work[1],
             SlotRef::SmithAddition => s.work[2],
+            SlotRef::TradePay(j) => s.work[j],
             r if is_result(r) => None,
             w if ws::work_index(w).is_some() => s.work[ws::work_index(w).unwrap()],
             other => {
@@ -432,6 +434,7 @@ impl Cells for MenuCells<'_, '_> {
             SlotRef::EnchantItem | SlotRef::AnvilLeft | SlotRef::SmithTemplate => s.work[0] = stack,
             SlotRef::EnchantLapis | SlotRef::AnvilRight | SlotRef::SmithBase => s.work[1] = stack,
             SlotRef::SmithAddition => s.work[2] = stack,
+            SlotRef::TradePay(j) => s.work[j] = stack,
             r if is_result(r) => {}
             w if ws::work_index(w).is_some() => s.work[ws::work_index(w).unwrap()] = stack,
             other => {
@@ -456,6 +459,7 @@ impl Cells for MenuCells<'_, '_> {
             SlotRef::SmithTemplate => crate::smithing::is_template(stack.item),
             SlotRef::SmithBase => crate::smithing::is_base(stack.item),
             SlotRef::SmithAddition => crate::smithing::is_addition(stack.item),
+            SlotRef::TradePay(_) => true,
             r if is_result(r) => false,
             w if ws::work_index(w).is_some() => ws::accepts(w, stack),
             other => match storage_slot(other) {

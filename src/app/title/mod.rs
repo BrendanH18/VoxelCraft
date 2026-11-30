@@ -39,7 +39,7 @@ mod multiplayer;
 mod optimize;
 mod prompts;
 mod recover;
-mod rules;
+pub(in crate::app) mod rules;
 mod select;
 mod update;
 mod worlds;
