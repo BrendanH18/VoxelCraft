@@ -1,5 +1,6 @@
-//! v1.0 second gap round R12c: the skeletons', creepers' and spiders' whole
-//! 26.3 goal and target tables on the shared [`selector`](super::selector),
+//! v1.0 second gap round R12c: the skeletons', creepers', spiders' and
+//! silverfish's whole 26.3 goal and target tables on the shared
+//! [`selector`](super::selector),
 //! replacing Track 2's split scheduling for them (the shared chase's
 //! `chase_schedule`, `skeleton_tactics`, `creeper_fuse`, `chase_melee` with
 //! the spider's leap, the one-at-a-time movement goals of
@@ -23,6 +24,14 @@
 //! | 6 | 6 | 6 | `RandomLookAroundGoal` (every tick) | `MOVE`, `LOOK` |
 //! | 4 | – | – | `RangedBowAttackGoal(1.0, interval, 15)` holding a bow, else `MeleeAttackGoal(1.2, false)` (every tick) | `MOVE`, `LOOK` |
 //!
+//! Silverfish (`Silverfish.registerGoals`): `FloatGoal` and
+//! `ClimbOnTopOfPowderSnowGoal` (1, `JUMP`, every tick),
+//! `SilverfishWakeUpFriendsGoal` (3, no flags), `MeleeAttackGoal(1.0,
+//! false)` (4) and `SilverfishMergeWithStoneGoal` (5, `MOVE`; failing the
+//! merge, a `RandomStrollGoal(1.0, 10)`); the wake-up scan and the merge
+//! roll stay in the entity pass ([`crate::entity::silverfish`]), which
+//! changes blocks and discards the silverfish.
+//!
 //! **Target selectors** (`TARGET`), in order:
 //!
 //! - skeletons: `HurtByTargetGoal` (1), `NearestAttackableTargetGoal`
@@ -31,7 +40,8 @@
 //! - creepers: `<Player>` (1), `HurtByTargetGoal` (2);
 //! - spiders: `HurtByTargetGoal` (1), `SpiderTargetGoal<Player>` (2) and
 //!   `<IronGolem>` (3), which don't start while the spider's light level is
-//!   bright (`getLightLevelDependentMagicValue() >= 0.5`).
+//!   bright (`getLightLevelDependentMagicValue() >= 0.5`);
+//! - silverfish: `HurtByTargetGoal().setAlertOthers()` (1), `<Player>` (2).
 //!
 //! `NearestAttackableTargetGoal.canUse` rolls one in `reducedTickDelay(10)`
 //! and takes the nearest match to the mob's eyes it can see within its
