@@ -158,8 +158,11 @@ fn crossbows_load_after_twenty_five_ticks_and_fire_on_the_next_use() {
     let (w, mut s, mut e) = scene(Some(Item::CROSSBOW));
     s.inventory.slots[1] = Some(Stack::new(Item::ARROW, 1));
     s.start_draw(0, &w, &mut e).unwrap();
+    // v1.0 R16c: the charge reports only `onUseTick`'s start and middle
+    // sounds until it loads.
     for _ in 0..CROSSBOW_CHARGE_TICKS - 1 {
-        assert_eq!(s.tick_draw(0, true, &w, &mut e), None);
+        let charging = s.tick_draw(0, true, &w, &mut e);
+        assert!(charging.is_none_or(|c| matches!(c.ranged, Ranged::CrossbowCharging { .. })), "{charging:?}");
     }
     let loaded = s.tick_draw(0, true, &w, &mut e).unwrap();
     assert!(matches!(loaded.ranged, Ranged::CrossbowLoaded { .. }));
@@ -353,7 +356,8 @@ fn crossbow_enchantments_change_loading_volley_wear_and_pickup() {
     assert_eq!(crossbow_charge_ticks(s.inventory.get(0).unwrap().enchants), 10);
     s.start_draw(0, &w, &mut e).unwrap();
     for _ in 0..9 {
-        assert_eq!(s.tick_draw(0, true, &w, &mut e), None);
+        let charging = s.tick_draw(0, true, &w, &mut e);
+        assert!(charging.is_none_or(|c| matches!(c.ranged, Ranged::CrossbowCharging { .. })), "{charging:?}");
     }
     assert!(matches!(s.tick_draw(0, true, &w, &mut e).unwrap().ranged, Ranged::CrossbowLoaded { .. }));
     assert_eq!(s.inventory.get(0).unwrap().item, Item::CHARGED_CROSSBOW);
@@ -372,7 +376,8 @@ fn crossbow_enchantments_change_loading_volley_wear_and_pickup() {
     s.inventory.slots[1] = Some(Stack::new(Item::ARROW, 2));
     s.start_draw(0, &w, &mut e).unwrap();
     for _ in 0..24 {
-        assert_eq!(s.tick_draw(0, true, &w, &mut e), None);
+        let charging = s.tick_draw(0, true, &w, &mut e);
+        assert!(charging.is_none_or(|c| matches!(c.ranged, Ranged::CrossbowCharging { .. })), "{charging:?}");
     }
     assert!(s.tick_draw(0, true, &w, &mut e).is_some());
     s.start_draw(0, &w, &mut e).unwrap();
