@@ -530,8 +530,10 @@ fn armor_stands_burn_down_in_fire_and_save_their_burns() {
         ticks += 1;
     }
     assert!(e.decor.is_empty(), "burnt down");
-    // 0.15 a tick and 4 every 20th: gone in under three seconds.
-    assert!((40..70).contains(&ticks), "{ticks}");
+    // Standing in fire re-ignites it to 160 every tick, so every tick's
+    // `baseTick` finds the fire at a multiple of 20 and burns 4 off, with
+    // 0.15 from the fire itself: 19.85, 15.7, 11.55, 7.4, 3.25, gone.
+    assert_eq!(ticks, 6);
     assert_eq!(e.items.len(), 1, "only the helmet drops");
     let events: Vec<_> = e.sculk.events.iter().map(|p| p.1).collect();
     assert!(events.contains(&GameEvent::EntityDamage) && events.last() == Some(&GameEvent::EntityDie), "{events:?}");
