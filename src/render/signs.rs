@@ -72,9 +72,6 @@ pub fn models(world: &World, camera: DVec3) -> Vec<SignModel> {
     out
 }
 
-/// Face shading, ordered +X, -X, +Y, -Y, +Z, -Z (as in `chunk.wgsl`).
-const FACE_SHADE: [f32; 6] = [0.8, 0.8, 1.0, 0.55, 0.68, 0.68];
-
 /// Face shading by the face a baked face is shaded as, ordered +X, -X, +Y,
 /// -Y, +Z, -Z (as in `chunk.wgsl`).
 const FACE_SHADE: [f32; 6] = [0.8, 0.8, 1.0, 0.55, 0.68, 0.68];
