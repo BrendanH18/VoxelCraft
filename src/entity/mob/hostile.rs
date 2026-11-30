@@ -1,0 +1,1164 @@
+//! v1.0 second gap round R12c: the skeletons', creepers' and spiders' whole
+//! 26.3 goal and target tables on the shared [`selector`](super::selector),
+//! replacing Track 2's split scheduling for them (the shared chase's
+//! `chase_schedule`, `skeleton_tactics`, `creeper_fuse`, `chase_melee` with
+//! the spider's leap, the one-at-a-time movement goals of
+//! [`super::goals`] and the look goals the head code inferred).
+//!
+//! **Goal selectors**, in registration order with Java's priorities and
+//! flags (`registerGoals`, then `AbstractSkeleton.reassessWeaponGoal`, which
+//! removes and adds its weapon goal at 4, so it comes last):
+//!
+//! | Skeletons | Creeper | Spiders | Goal | Flags |
+//! | --- | --- | --- | --- | --- |
+//! | – | 1 | 1 | `FloatGoal` (every tick) | `JUMP` |
+//! | 2 | – | – | `RestrictSunGoal` | – |
+//! | 3 | – | – | `FleeSunGoal(1.0)` | `MOVE` |
+//! | 3 | 3 | 2 | `AvoidEntityGoal` (wolves; ocelots and cats; armadillos not scared) | `MOVE` |
+//! | – | 2 | – | `SwellGoal` (every tick) | `MOVE` |
+//! | – | – | 3 | `LeapAtTargetGoal(0.4)` | `JUMP`, `MOVE` |
+//! | – | 4 | 4 | `MeleeAttackGoal(1.0, false)`; `SpiderAttackGoal` (`(1.0, true)`) (every tick) | `MOVE`, `LOOK` |
+//! | 5 | 5 | 5 | `WaterAvoidingRandomStrollGoal` (1.0; 0.8; 0.8) | `MOVE` |
+//! | 6 | 6 | 6 | `LookAtPlayerGoal(Player, 8)` | `LOOK` |
+//! | 6 | 6 | 6 | `RandomLookAroundGoal` (every tick) | `MOVE`, `LOOK` |
+//! | 4 | – | – | `RangedBowAttackGoal(1.0, interval, 15)` holding a bow, else `MeleeAttackGoal(1.2, false)` (every tick) | `MOVE`, `LOOK` |
+//!
+//! **Target selectors** (`TARGET`), in order:
+//!
+//! - skeletons: `HurtByTargetGoal` (1), `NearestAttackableTargetGoal`
+//!   `<Player>` (2), `<IronGolem>` (3) and `<Turtle>` (3, babies on land);
+//!   the wither skeleton first registers `<AbstractPiglin>` (3);
+//! - creepers: `<Player>` (1), `HurtByTargetGoal` (2);
+//! - spiders: `HurtByTargetGoal` (1), `SpiderTargetGoal<Player>` (2) and
+//!   `<IronGolem>` (3), which don't start while the spider's light level is
+//!   bright (`getLightLevelDependentMagicValue() >= 0.5`).
+//!
+//! `NearestAttackableTargetGoal.canUse` rolls one in `reducedTickDelay(10)`
+//! and takes the nearest match to the mob's eyes it can see within its
+//! follow range (`forCombat`); `TargetGoal.canContinueToUse` keeps a target
+//! it can still attack within the follow range, seen within
+//! `reducedTickDelay(60)` full updates (300 for a hurt-by target).
+//! `HurtByTargetGoal` takes the mob's `getLastHurtByMob` (a player or a mob,
+//! within 100 ticks of the hurt, once per hurt). The entity pass runs the
+//! target selector before the mobs think ([`Entities::hostile_upkeep`]), as
+//! `Mob.serverAiStep` runs it before the goal selector, with the mobs each
+//! kind may target sensed around it.
+use glam::DVec3;
+
+use super::goals::{self, Foe, Goal as GoalKind};
+use super::selector::{self, Host, JUMP, LOOK, MOVE, Selector, Spec, TARGET, every_tick, reduced, spec};
+use super::{Ai, JavaGoals, Mob, MobWorld, Rng, head, line_of_sight};
+use crate::entity::{Ctx, Entities, EntityEvent, MobKind, MobSound, Target};
+use crate::physics::Shape;
+use crate::simulation::damage::Cause;
+
+/// The goals these tables register.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum G {
+    /// `FloatGoal`.
+    Float,
+    /// `RestrictSunGoal`.
+    RestrictSun,
+    /// Entry `i` of [`goals::table`] (`FleeSunGoal`, `AvoidEntityGoal`).
+    Table(u8),
+    /// `SwellGoal`.
+    Swell,
+    /// `LeapAtTargetGoal(0.4)`.
+    Leap,
+    /// `MeleeAttackGoal` (the spider's `SpiderAttackGoal`, the skeleton's
+    /// melee goal while it holds no bow).
+    Melee,
+    /// `WaterAvoidingRandomStrollGoal`.
+    Stroll,
+    /// `LookAtPlayerGoal(Player, 8)`.
+    Look,
+    /// `RandomLookAroundGoal`.
+    RandomLook,
+    /// `RangedBowAttackGoal`.
+    Bow,
+}
+
+/// The target goals these tables register.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum T {
+    /// `HurtByTargetGoal`.
+    HurtBy,
+    /// `NearestAttackableTargetGoal<Player>` (`SpiderTargetGoal` for spiders).
+    Players,
+    /// `NearestAttackableTargetGoal<IronGolem>`.
+    Golems,
+    /// `NearestAttackableTargetGoal<Turtle>(10, true, false,
+    /// BABY_ON_LAND_SELECTOR)`.
+    BabyTurtles,
+    /// `NearestAttackableTargetGoal<AbstractPiglin>`.
+    Piglins,
+}
+
+const SKELETON: [G; 8] = [G::RestrictSun, G::Table(0), G::Table(1), G::Stroll, G::Look, G::RandomLook, G::Bow, G::Melee];
+const SKELETON_SPECS: [Spec; 8] = [
+    spec(2, 0),
+    spec(3, MOVE),
+    spec(3, MOVE),
+    spec(5, MOVE),
+    spec(6, LOOK),
+    every_tick(6, MOVE | LOOK),
+    every_tick(4, MOVE | LOOK),
+    every_tick(4, MOVE | LOOK),
+];
+const CREEPER: [G; 7] = [G::Float, G::Swell, G::Table(0), G::Melee, G::Stroll, G::Look, G::RandomLook];
+const CREEPER_SPECS: [Spec; 7] = [
+    every_tick(1, JUMP),
+    every_tick(2, MOVE),
+    spec(3, MOVE),
+    every_tick(4, MOVE | LOOK),
+    spec(5, MOVE),
+    spec(6, LOOK),
+    every_tick(6, MOVE | LOOK),
+];
+const SPIDER: [G; 7] = [G::Float, G::Table(0), G::Leap, G::Melee, G::Stroll, G::Look, G::RandomLook];
+const SPIDER_SPECS: [Spec; 7] = [
+    every_tick(1, JUMP),
+    spec(2, MOVE),
+    spec(3, JUMP | MOVE),
+    every_tick(4, MOVE | LOOK),
+    spec(5, MOVE),
+    spec(6, LOOK),
+    every_tick(6, MOVE | LOOK),
+];
+
+const SKELETON_T: [T; 4] = [T::HurtBy, T::Players, T::Golems, T::BabyTurtles];
+const SKELETON_T_SPECS: [Spec; 4] = [spec(1, TARGET), spec(2, TARGET), spec(3, TARGET), spec(3, TARGET)];
+const WITHER_T: [T; 5] = [T::Piglins, T::HurtBy, T::Players, T::Golems, T::BabyTurtles];
+const WITHER_T_SPECS: [Spec; 5] =
+    [spec(3, TARGET), spec(1, TARGET), spec(2, TARGET), spec(3, TARGET), spec(3, TARGET)];
+const CREEPER_T: [T; 2] = [T::Players, T::HurtBy];
+const CREEPER_T_SPECS: [Spec; 2] = [spec(1, TARGET), spec(2, TARGET)];
+const SPIDER_T: [T; 3] = [T::HurtBy, T::Players, T::Golems];
+const SPIDER_T_SPECS: [Spec; 3] = [spec(1, TARGET), spec(2, TARGET), spec(3, TARGET)];
+
+/// Kinds whose goals run on these tables.
+pub(crate) fn registered(kind: MobKind) -> bool {
+    table(kind).is_some()
+}
+
+fn table(kind: MobKind) -> Option<(&'static [G], &'static [Spec])> {
+    use MobKind as K;
+    Some(match kind {
+        K::Skeleton | K::Stray | K::Bogged | K::Parched | K::WitherSkeleton => (&SKELETON, &SKELETON_SPECS),
+        K::Creeper => (&CREEPER, &CREEPER_SPECS),
+        K::Spider | K::CaveSpider => (&SPIDER, &SPIDER_SPECS),
+        _ => return None,
+    })
+}
+
+fn targets(kind: MobKind) -> (&'static [T], &'static [Spec]) {
+    use MobKind as K;
+    match kind {
+        K::WitherSkeleton => (&WITHER_T, &WITHER_T_SPECS),
+        K::Creeper => (&CREEPER_T, &CREEPER_T_SPECS),
+        K::Spider | K::CaveSpider => (&SPIDER_T, &SPIDER_T_SPECS),
+        _ => (&SKELETON_T, &SKELETON_T_SPECS),
+    }
+}
+
+/// The registered goal and target tables of `kind`, for tests.
+#[cfg(test)]
+pub(crate) fn tables(kind: MobKind) -> Option<(&'static [G], &'static [Spec], &'static [T], &'static [Spec])> {
+    let (g, gs) = table(kind)?;
+    let (t, ts) = targets(kind);
+    Some((g, gs, t, ts))
+}
+
+/// `WaterAvoidingRandomStrollGoal`'s speed modifier.
+fn stroll_modifier(kind: MobKind) -> f64 {
+    match kind {
+        MobKind::Creeper | MobKind::Spider | MobKind::CaveSpider => 0.8,
+        _ => 1.0,
+    }
+}
+
+/// `MeleeAttackGoal`'s speed modifier and `followingTargetEvenIfNotSeen`.
+fn melee_traits(kind: MobKind) -> (f64, bool) {
+    match kind {
+        // `AbstractSkeleton.meleeGoal`: `MeleeAttackGoal(this, 1.2, false)`.
+        k if k.is_bow_skeleton() || k == MobKind::WitherSkeleton => (1.2, false),
+        // `SpiderAttackGoal`: `super(mob, 1.0, true)`.
+        MobKind::Spider | MobKind::CaveSpider => (1.0, true),
+        _ => (1.0, false),
+    }
+}
+
+/// `RangedBowAttackGoal`'s `attackRadius` (15 for every skeleton).
+const BOW_RADIUS_SQR: f64 = 15.0 * 15.0;
+/// `TargetGoal.unseenMemoryTicks`' default.
+const UNSEEN_MEMORY: i32 = 60;
+/// `LivingEntity.baseTick` forgets `lastHurtByMob` 100 ticks after the hurt.
+const HURT_BY_MEMORY: u32 = 100;
+
+/// What a mob knows of a mob it may target, refreshed by the entity pass.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct View {
+    pub pos: DVec3,
+    pub eye: f64,
+    pub shape: Shape,
+    pub alive: bool,
+}
+
+/// A mob the target goals may pick.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Cand {
+    uid: u32,
+    kind: MobKind,
+    view: View,
+    baby: bool,
+    in_water: bool,
+}
+
+/// `RangedBowAttackGoal`'s state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Bow {
+    attack_time: i32,
+    see_time: i32,
+    clockwise: bool,
+    backwards: bool,
+    strafe_time: i32,
+    /// `startUsingItem`: ticks the bow has been drawn.
+    drawn: Option<u32>,
+}
+
+impl Default for Bow {
+    fn default() -> Self {
+        Self { attack_time: -1, see_time: 0, clockwise: false, backwards: false, strafe_time: -1, drawn: None }
+    }
+}
+
+/// The tables' state (never saved, as Java's goals aren't).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct HostileGoals {
+    /// `Mob.target`.
+    pub(crate) target: Option<Foe>,
+    /// The target's latest view when it is a mob.
+    view: Option<View>,
+    /// The target selector.
+    tsel: Selector,
+    /// `NearestAttackableTargetGoal.target` found by `canUse`.
+    found: Option<Foe>,
+    /// The running target goal's own target (`HurtByTargetGoal.targetMob`).
+    goal_target: Option<Foe>,
+    /// `HurtByTargetGoal.timestamp`.
+    hurt_by_stamp: u32,
+    /// `TargetGoal.unseenTicks` and `unseenMemoryTicks`.
+    unseen: i32,
+    unseen_memory: i32,
+    /// `MeleeAttackGoal.lastCanUseCheck` and `ticksUntilNextAttack`.
+    melee_check: Option<u32>,
+    next_attack: i32,
+    bow: Bow,
+    /// `SwellGoal.target`.
+    swell_target: Option<Foe>,
+}
+
+/// A target's view: where it is, its eyes and box, whether it lives.
+fn player_view(t: &Target) -> View {
+    View { pos: t.pos, eye: t.eye_height(), shape: t.shape, alive: t.alive && !t.spectator }
+}
+
+impl Mob {
+    pub(crate) fn hostile_goals(&self) -> Option<&HostileGoals> {
+        match self.java_goals.as_deref() {
+            Some(JavaGoals::Hostile(h)) => Some(h),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn hostile_goals_mut(&mut self) -> &mut HostileGoals {
+        let goals = self.java_goals.get_or_insert_with(|| Box::new(JavaGoals::Hostile(HostileGoals::default())));
+        if !matches!(goals.as_ref(), JavaGoals::Hostile(_)) {
+            **goals = JavaGoals::Hostile(HostileGoals::default());
+        }
+        match goals.as_mut() {
+            JavaGoals::Hostile(h) => h,
+            _ => unreachable!(),
+        }
+    }
+
+    /// `Mob.getTarget` of a mob on these tables.
+    pub(crate) fn hostile_target(&self) -> Option<Foe> {
+        self.hostile_goals().and_then(|h| h.target)
+    }
+
+    /// `Mob.setTarget` (a creeper refuses goats, which it never picks here).
+    /// The player target is mirrored in `chase_target` for code reading it
+    /// (a skeleton horseman's mount).
+    pub(crate) fn set_hostile_target(&mut self, target: Option<Foe>) {
+        let h = self.hostile_goals_mut();
+        if h.target != target {
+            h.view = None;
+        }
+        h.target = target;
+        self.chase_target = match target {
+            Some(Foe::Player(id)) => Some(id),
+            _ => None,
+        };
+    }
+
+    /// The target's view this tick.
+    fn hostile_view(&self, ctx: &Ctx) -> Option<(Foe, View)> {
+        let h = self.hostile_goals()?;
+        match h.target? {
+            Foe::Player(id) => ctx.players.iter().find(|t| t.id == id).map(|t| (Foe::Player(id), player_view(t))),
+            Foe::Mob(uid) => h.view.map(|v| (Foe::Mob(uid), v)),
+        }
+    }
+
+    /// `Sensing.hasLineOfSight` from the mob's eyes to the target's.
+    fn sees_view<W: MobWorld + ?Sized>(&self, world: &W, v: &View) -> bool {
+        line_of_sight(world, self.look_eye(), v.pos + DVec3::Y * v.eye)
+    }
+
+    /// `getLastHurtByMob` within its 100 ticks, with its timestamp.
+    fn last_hurt_by(&self) -> Option<(Foe, u32)> {
+        self.hurt_by.filter(|_| self.hurt_by_mob_ticks <= HURT_BY_MEMORY)
+    }
+
+    /// R12c: `setLastHurtByMob(by)`: a fresh timestamp for the hurt-by goals.
+    pub(crate) fn set_last_hurt_by(&mut self, by: Foe) {
+        let stamp = self.hurt_by.map_or(1, |(_, s)| s.wrapping_add(1));
+        self.hurt_by = Some((by, stamp));
+        self.hurt_by_mob_ticks = 0;
+    }
+
+    /// `Mob.isHolding(Items.BOW)` (either hand; this game's mobs hold it in
+    /// the main hand).
+    fn holds_bow(&self) -> bool {
+        self.equipment.main_hand().is_some_and(|s| s.item == crate::item::Item::BOW)
+    }
+
+    /// `AbstractSkeleton.reassessWeaponGoal`'s bow interval: the hard one on
+    /// Hard (20; the bogged's and parched's 50), else 40 (70).
+    fn bow_interval_ticks(&self) -> i32 {
+        let hard = self.difficulty == crate::simulation::difficulty::Difficulty::Hard;
+        match (self.kind, hard) {
+            (MobKind::Bogged | MobKind::Parched, true) => 50,
+            (MobKind::Bogged | MobKind::Parched, false) => 70,
+            (_, true) => 20,
+            (_, false) => 40,
+        }
+    }
+
+    /// `Mob.updateControlFlags`: a mob passenger steering disables `MOVE`,
+    /// `LOOK` and `JUMP`; riding a boat disables `JUMP`.
+    fn hostile_control_flags(&mut self) {
+        let controlled = self.head.carrying_mob;
+        let sel = &mut self.goals.sel;
+        sel.set_control_flags(MOVE | LOOK, !controlled);
+        sel.set_control_flags(JUMP, !controlled && !self.head.in_boat);
+    }
+
+    /// `Creeper.tick`: the swell follows `swellDir` each tick (the primed
+    /// hiss as it starts), and the creeper explodes once it reaches
+    /// `maxSwell` (30 ticks). `fuse` keeps the swell in seconds, as saved.
+    fn creeper_swell(&mut self, events: &mut Vec<EntityEvent>) {
+        const MAX_SWELL: f32 = super::FUSE_TIME;
+        if self.swelling && self.fuse == 0.0 {
+            events.push(EntityEvent::Sound { sound: MobSound::Fuse, pos: self.pos });
+            events.push(EntityEvent::Vibration {
+                pos: self.pos,
+                event: crate::world::vibration::GameEvent::PrimeFuse,
+                source: crate::world::vibration::EventSource::mob(self.uid),
+            });
+        }
+        self.fuse = (self.fuse + if self.swelling { 0.05 } else { -0.05 }).max(0.0);
+        if self.fuse >= MAX_SWELL - 1e-4 {
+            self.fuse = MAX_SWELL;
+            self.creeper_explode(events);
+        }
+    }
+
+    /// `Creeper.explodeCreeper`.
+    fn creeper_explode(&mut self, events: &mut Vec<EntityEvent>) {
+        let center = self.pos + DVec3::Y * (self.shape().height * 0.5);
+        if self.lightning_charged {
+            events.push(EntityEvent::ChargedBlast { center });
+        }
+        events.push(EntityEvent::Explosion {
+            center,
+            power: super::CREEPER_POWER * if self.lightning_charged { 2. } else { 1. },
+            // `explosion(creeper, creeper)`: TNT it sets off is the
+            // creeper's, who is gone by the time that goes off.
+            cause: Cause::CREEPER.by(Some(crate::entity::trident::Owner::Mob(self.uid))),
+            credit_player: false,
+        });
+        // Gone in the blast: no death animation, no loot.
+        self.health = 0.0;
+        self.dying = Some(super::DEATH_TIME);
+    }
+
+    /// The tables for one tick, after the target selector ran in the entity
+    /// pass. Returns this tick's movement.
+    pub(super) fn hostile_think<W: MobWorld + ?Sized>(
+        &mut self,
+        world: &W,
+        ctx: &Ctx,
+        rng: &mut Rng,
+        events: &mut Vec<EntityEvent>,
+    ) -> (Option<DVec3>, f64) {
+        let Some((slots, specs)) = table(self.kind) else { return (None, 0.0) };
+        if self.kind == MobKind::Creeper {
+            self.creeper_swell(events);
+            if self.dying.is_some() {
+                return (None, 0.0);
+            }
+        }
+        // `getTarget() != null` for the goals that read it (`FleeSunGoal`).
+        let targeted = self.hostile_target().is_some();
+        if targeted && self.ai != Ai::Chase {
+            self.ai = Ai::Chase;
+        } else if !targeted && self.ai == Ai::Chase {
+            self.ai = Ai::Idle;
+            self.ai_timer = 0.0;
+        }
+        let full = selector::full_update(self.goals.ticks, self.uid);
+        self.goals.ticks = self.goals.ticks.wrapping_add(1);
+        self.hostile_control_flags();
+        let mut sel = self.goals.sel;
+        let mut host = Table { m: self, world, ctx, rng, events, slots, wish: None };
+        sel.tick(specs, full, &mut host);
+        let wish = host.wish;
+        self.goals.sel = sel;
+        if let Some(wish) = wish {
+            return wish;
+        }
+        let running = |g: G| slots.iter().position(|&s| s == g).is_some_and(|i| sel.running(i));
+        // A running table goal (fleeing the sun, avoiding) walks its path.
+        if let Some(t) = self.goals.running {
+            let e = goals::table(self.kind)[t as usize];
+            let speed = match e.goal {
+                GoalKind::Avoid(a) => self.goal_speed(
+                    if self.goals.avoiding.is_some_and(|(_, at)| at.distance_squared(self.pos) < 49.0) {
+                        a.sprint
+                    } else {
+                        a.walk
+                    },
+                ),
+                _ => self.goal_speed(e.speed),
+            };
+            return (self.follow_path(world, speed, false), speed);
+        }
+        if running(G::Stroll) {
+            let speed = self.goal_speed(stroll_modifier(self.kind));
+            return (self.follow_path(world, speed, false), speed);
+        }
+        // `MeleeAttackGoal` between its moves keeps walking the path it set.
+        (None, 0.0)
+    }
+
+    // ------------------------------------------------------------ melee
+
+    /// `MeleeAttackGoal.canUse` (at most every 20 ticks): a living target
+    /// with a path to it, or within reach; the spider's also with no
+    /// passenger (`!isVehicle()`).
+    fn hostile_melee_can_use<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx) -> bool {
+        if matches!(self.kind, MobKind::Spider | MobKind::CaveSpider) && self.head.carrying_mob {
+            return false;
+        }
+        let now = self.goals.ticks;
+        if self.hostile_goals().and_then(|h| h.melee_check).is_some_and(|t| now.wrapping_sub(t) < 20) {
+            return false;
+        }
+        self.hostile_goals_mut().melee_check = Some(now);
+        let Some((_, v)) = self.hostile_view(ctx) else { return false };
+        if !v.alive {
+            return false;
+        }
+        let speed = self.goal_speed(melee_traits(self.kind).0);
+        self.walk_to(world, v.pos.floor().as_ivec3(), 0, speed, true)
+            || crate::entity::endermite::within_melee(self.pos, self.shape(), v.pos, v.shape)
+    }
+
+    /// `MeleeAttackGoal.canContinueToUse`; the spider's `SpiderAttackGoal`
+    /// first lets go one time in 100 in bright light, dropping its target.
+    fn hostile_melee_can_continue(&mut self, ctx: &Ctx, rng: &mut Rng) -> bool {
+        if matches!(self.kind, MobKind::Spider | MobKind::CaveSpider)
+            && spider_bright(ctx)
+            && rng.next_int(100) == 0
+        {
+            self.set_hostile_target(None);
+            return false;
+        }
+        let Some((foe, v)) = self.hostile_view(ctx) else { return false };
+        if !v.alive {
+            return false;
+        }
+        if !melee_traits(self.kind).1 {
+            return !self.nav.is_done();
+        }
+        match foe {
+            Foe::Player(id) => ctx.players.iter().any(|t| t.id == id && t.targetable),
+            Foe::Mob(_) => true,
+        }
+    }
+
+    /// `MeleeAttackGoal.start`.
+    fn hostile_melee_start(&mut self) {
+        self.hostile_goals_mut().next_attack = 0;
+        self.repath_in = 0;
+        self.pathed = None;
+    }
+
+    /// `MeleeAttackGoal.stop`: a creative or spectating player target is
+    /// dropped; the navigation stops.
+    fn hostile_melee_stop(&mut self, ctx: &Ctx) {
+        if let Some(Foe::Player(id)) = self.hostile_target()
+            && !ctx.players.iter().any(|t| t.id == id && t.targetable)
+        {
+            self.set_hostile_target(None);
+        }
+        self.stop_navigation();
+    }
+
+    /// `MeleeAttackGoal.tick`, every tick: look at the target, follow it,
+    /// and hit when the 20-tick wait is over, within reach and in sight.
+    fn hostile_melee_tick<W: MobWorld + ?Sized>(
+        &mut self,
+        world: &W,
+        ctx: &Ctx,
+        rng: &mut Rng,
+        events: &mut Vec<EntityEvent>,
+    ) -> (Option<DVec3>, f64) {
+        let Some((foe, v)) = self.hostile_view(ctx) else { return (None, 0.0) };
+        self.set_look_at(v.pos + DVec3::Y * v.eye, head::ATTACK_LOOK, head::ATTACK_LOOK);
+        let (modifier, unseen) = melee_traits(self.kind);
+        let speed = self.goal_speed(modifier);
+        let sees = self.sees_view(world, &v);
+        let wish = self.pursue(world, v.pos, speed, sees || unseen, true, rng);
+        let h = self.hostile_goals_mut();
+        h.next_attack = (h.next_attack - 1).max(0);
+        if h.next_attack <= 0 && crate::entity::endermite::within_melee(self.pos, self.shape(), v.pos, v.shape) && sees
+        {
+            self.hostile_goals_mut().next_attack = 20;
+            self.attack_cooldown = 1.0;
+            let dir = (v.pos - self.pos).with_y(0.0).normalize_or(DVec3::X);
+            match foe {
+                Foe::Player(id) => {
+                    if let Some(t) = ctx.players.iter().find(|t| t.id == id) {
+                        self.hostile_melee_hit(t, dir, rng, events);
+                    }
+                }
+                Foe::Mob(target) => {
+                    self.attack_anim = 0.35;
+                    let (damage, _) = self.melee_attack();
+                    events.push(EntityEvent::MobHit {
+                        target,
+                        attacker: self.uid,
+                        damage,
+                        knockback: dir * 4.0 + DVec3::Y * 2.0,
+                        melee: true,
+                    });
+                }
+            }
+        }
+        (wish, speed)
+    }
+
+    // ------------------------------------------------------------ bow
+
+    /// `RangedBowAttackGoal.tick`, every tick: approach until within 15
+    /// blocks and seen for 20 ticks, then strafe (changing direction now
+    /// and then, backing off inside a quarter of the radius and closing in
+    /// past three quarters); draw the bow once the interval is over and
+    /// loose it after 20 ticks of drawing while the target is in sight.
+    fn bow_tick<W: MobWorld + ?Sized>(
+        &mut self,
+        world: &W,
+        ctx: &Ctx,
+        rng: &mut Rng,
+        events: &mut Vec<EntityEvent>,
+    ) -> (Option<DVec3>, f64) {
+        let Some((foe, v)) = self.hostile_view(ctx) else { return (None, 0.0) };
+        let interval = self.bow_interval_ticks();
+        let d2 = self.pos.distance_squared(v.pos);
+        let sees = self.sees_view(world, &v);
+        let target_eye = v.pos + DVec3::Y * v.eye;
+        let mut b = self.hostile_goals().map(|h| h.bow).unwrap_or_default();
+        // `LivingEntity.updatingUsingItem` counts the draw before the goals.
+        if let Some(d) = &mut b.drawn {
+            *d += 1;
+        }
+        if sees != (b.see_time > 0) {
+            b.see_time = 0;
+        }
+        b.see_time += if sees { 1 } else { -1 };
+        let mut wish = (None, 0.0);
+        if d2 <= BOW_RADIUS_SQR && b.see_time >= 20 {
+            self.stop_navigation();
+            b.strafe_time += 1;
+        } else {
+            // `navigation.moveTo(target, 1.0)`.
+            let speed = self.goal_speed(1.0);
+            wish = (self.pursue(world, v.pos, speed, true, true, rng), speed);
+            b.strafe_time = -1;
+        }
+        if b.strafe_time >= 20 {
+            if rng.next_f32() < 0.3 {
+                b.clockwise = !b.clockwise;
+            }
+            if rng.next_f32() < 0.3 {
+                b.backwards = !b.backwards;
+            }
+            b.strafe_time = 0;
+        }
+        if b.strafe_time > -1 {
+            if d2 > BOW_RADIUS_SQR * 0.75 {
+                b.backwards = false;
+            } else if d2 < BOW_RADIUS_SQR * 0.25 {
+                b.backwards = true;
+            }
+            // `MoveControl.strafe(±0.5, ±0.5)` at a quarter of the movement
+            // speed, relative to the body, which `lookAt(target, 30, 30)`
+            // turns toward the target.
+            let to = (v.pos - self.pos).with_y(0.0).normalize_or(DVec3::X);
+            let target_yaw = (to.z as f32).atan2(to.x as f32);
+            self.yaw = super::turn_toward(self.yaw, target_yaw, 30f32.to_radians());
+            let fwd = super::yaw_dir(self.yaw);
+            let left = DVec3::new(fwd.z, 0.0, -fwd.x);
+            let forward = if b.backwards { -0.5 } else { 0.5 };
+            let side = if b.clockwise { 0.5 } else { -0.5 };
+            let input = fwd * forward + left * side;
+            let speed = crate::entity::path::ground_speed(0.25 * goals::movement_speed(self.kind)) * input.length();
+            self.face = Some(self.yaw);
+            wish = (Some(input.normalize_or(fwd)), speed);
+        }
+        self.set_look_at(target_eye, head::ATTACK_LOOK, head::ATTACK_LOOK);
+        match b.drawn {
+            Some(_) if !sees && b.see_time < -60 => b.drawn = None,
+            Some(pull) if sees && pull >= 20 => {
+                b.drawn = None;
+                self.loose_arrow(foe, &v, events);
+                b.attack_time = interval;
+            }
+            Some(_) => {}
+            None => {
+                b.attack_time -= 1;
+                if b.attack_time <= 0 && b.see_time >= -60 {
+                    b.drawn = Some(0);
+                }
+            }
+        }
+        self.hostile_goals_mut().bow = b;
+        wish
+    }
+
+    /// `AbstractSkeleton.performRangedAttack`: an arrow at a third of the
+    /// target's height (the shared arrow aims and spreads it), the bow
+    /// sound.
+    fn loose_arrow(&mut self, foe: Foe, v: &View, events: &mut Vec<EntityEvent>) {
+        let eye = self.look_eye();
+        let dir = (v.pos - self.pos).with_y(0.0).normalize_or(DVec3::X);
+        // Players keep the shared aim point the game's arrows were tuned
+        // to; a mob's is its third of the height, the same offset above.
+        let target = match foe {
+            Foe::Player(_) => v.pos + DVec3::Y * 1.2,
+            Foe::Mob(_) => v.pos + DVec3::Y * (v.shape.height / 3.0 + 0.6),
+        };
+        self.attack_anim = 0.35;
+        events.push(EntityEvent::Shoot {
+            from: eye + dir * 0.5,
+            target,
+            cause: match self.kind {
+                MobKind::Stray => Cause::STRAY_ARROW,
+                MobKind::Bogged => Cause::BOGGED_ARROW,
+                MobKind::Parched => Cause::PARCHED_ARROW,
+                _ => Cause::SKELETON_ARROW,
+            },
+            shooter: self.uid,
+        });
+        events.push(EntityEvent::Sound { sound: MobSound::Bow, pos: eye });
+    }
+
+    /// Whether the skeleton is drawing its bow (`isUsingItem`).
+    #[cfg(test)]
+    pub(crate) fn drawing_bow(&self) -> bool {
+        self.hostile_goals().is_some_and(|h| h.bow.drawn.is_some())
+    }
+
+    // ------------------------------------------------------------ swell, leap
+
+    /// `SwellGoal.tick`: swell toward a living target within 7 blocks in
+    /// sight, else shrink.
+    fn swell_tick<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx) {
+        let held = self.hostile_goals().and_then(|h| h.swell_target);
+        let view = held.and_then(|foe| match foe {
+            Foe::Player(id) => ctx.players.iter().find(|t| t.id == id).map(player_view),
+            Foe::Mob(_) => self.hostile_view(ctx).filter(|(f, _)| *f == foe).map(|(_, v)| v),
+        });
+        self.swelling = match view {
+            Some(v) if v.alive => self.pos.distance_squared(v.pos) <= 49.0 && self.sees_view(world, &v),
+            _ => false,
+        };
+    }
+
+    /// `LeapAtTargetGoal.canUse`.
+    fn leap_can_use(&self, ctx: &Ctx, rng: &mut Rng) -> bool {
+        if self.head.carrying_mob {
+            return false;
+        }
+        let Some((_, v)) = self.hostile_view(ctx) else { return false };
+        let d = self.pos.distance_squared(v.pos);
+        (4.0..=16.0).contains(&d) && self.on_ground && rng.next_int(reduced(5) as u32) == 0
+    }
+
+    /// `LeapAtTargetGoal.start`: 0.4 a tick toward the target plus a fifth
+    /// of the motion, and 0.4 up.
+    fn leap_start(&mut self, ctx: &Ctx) {
+        let Some((_, v)) = self.hostile_view(ctx) else { return };
+        let tick = crate::knockback::TICK_RATE;
+        let mut d = DVec3::new(v.pos.x - self.pos.x, 0.0, v.pos.z - self.pos.z);
+        if d.length_squared() > 1.0e-7 {
+            d = d.normalize() * 0.4 + self.vel / tick * 0.2;
+        }
+        self.vel = DVec3::new(d.x, f64::from(super::chase::LEAP_Y), d.z) * tick;
+        self.on_ground = false;
+    }
+
+    /// `RestrictSunGoal.canUse`: `isBrightOutside`, nothing on its head, a
+    /// ground navigation.
+    fn restrict_sun_can_use(&self, ctx: &Ctx) -> bool {
+        ctx.daylight > 0.5
+            && self.equipment.get(crate::entity::equipment::Slot::Head).is_none()
+            && self.kind.walks_paths()
+    }
+
+    /// `WaterAvoidingRandomStrollGoal.canUse` on these tables.
+    fn hostile_stroll_can_use<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx, rng: &mut Rng) -> bool {
+        self.ai == Ai::Idle
+            && !self.head.carrying_mob
+            && self.idle < 5.0
+            && rng.next_int(reduced(self.kind.stroll_interval() as i32) as u32) == 0
+            && self.try_stroll(world, ctx, rng)
+    }
+}
+
+/// `SpiderTargetGoal` and `SpiderAttackGoal`: the spider's
+/// `getLightLevelDependentMagicValue() >= 0.5`, the shared chase's
+/// daylight threshold for it.
+fn spider_bright(ctx: &Ctx) -> bool {
+    ctx.daylight >= super::SPIDER_CALM_DAYLIGHT
+}
+
+/// The goal table as the selector's host.
+struct Table<'a, W: MobWorld + ?Sized> {
+    m: &'a mut Mob,
+    world: &'a W,
+    ctx: &'a Ctx,
+    rng: &'a mut Rng,
+    events: &'a mut Vec<EntityEvent>,
+    slots: &'static [G],
+    wish: Option<(Option<DVec3>, f64)>,
+}
+
+impl<W: MobWorld + ?Sized> Table<'_, W> {
+    fn entry(&self, t: u8) -> goals::Entry {
+        goals::table(self.m.kind)[t as usize]
+    }
+}
+
+impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
+    fn can_use(&mut self, goal: usize) -> bool {
+        let (world, ctx) = (self.world, self.ctx);
+        match self.slots[goal] {
+            G::Float => self.m.float_can_use(world),
+            G::RestrictSun => self.m.restrict_sun_can_use(ctx),
+            G::Table(t) => {
+                let e = self.entry(t);
+                self.m.goal_can_use(world, ctx, self.rng, e)
+            }
+            // `SwellGoal.canUse`: swelling, or a living target within 3 blocks.
+            G::Swell => {
+                self.m.swelling
+                    || self.m.hostile_view(ctx).is_some_and(|(_, v)| v.alive && self.m.pos.distance_squared(v.pos) < 9.0)
+            }
+            G::Leap => self.m.leap_can_use(ctx, self.rng),
+            G::Melee => {
+                // The skeleton's melee goal is registered only without a bow.
+                if self.m.kind.is_bow_skeleton() && self.m.holds_bow() {
+                    return false;
+                }
+                self.m.hostile_melee_can_use(world, ctx)
+            }
+            G::Stroll => self.m.hostile_stroll_can_use(world, ctx, self.rng),
+            G::Look => self.m.look_slot_can_use(world, ctx, self.rng, 0),
+            G::RandomLook => self.m.look_slot_can_use(world, ctx, self.rng, 1),
+            // `RangedBowAttackGoal.canUse`: a target, holding a bow.
+            G::Bow => self.m.hostile_target().is_some() && self.m.holds_bow(),
+        }
+    }
+
+    fn can_continue(&mut self, goal: usize) -> bool {
+        let (world, ctx) = (self.world, self.ctx);
+        match self.slots[goal] {
+            G::Float => self.m.float_can_use(world),
+            G::RestrictSun => self.m.restrict_sun_can_use(ctx),
+            G::Table(t) => {
+                let e = self.entry(t);
+                self.m.goal_can_continue(world, ctx, e)
+            }
+            G::Swell => self.can_use(goal),
+            // `LeapAtTargetGoal.canContinueToUse`: until it lands.
+            G::Leap => !self.m.on_ground,
+            G::Melee => {
+                if self.m.kind.is_bow_skeleton() && self.m.holds_bow() {
+                    return false;
+                }
+                self.m.hostile_melee_can_continue(ctx, self.rng)
+            }
+            // `RandomStrollGoal.canContinueToUse`: the path runs.
+            G::Stroll => self.m.ai == Ai::Wander && self.m.path_move,
+            G::Look => self.m.look_slot_can_continue(ctx, 0),
+            G::RandomLook => self.m.look_slot_can_continue(ctx, 1),
+            // `(canUse() || !navigation.isDone()) && isHoldingBow()`.
+            G::Bow => (self.m.hostile_target().is_some() || !self.m.nav.is_done()) && self.m.holds_bow(),
+        }
+    }
+
+    fn start(&mut self, goal: usize) {
+        match self.slots[goal] {
+            G::Float | G::Look | G::RandomLook => {}
+            // `RestrictSunGoal.start`: `setAvoidSun(true)`.
+            G::RestrictSun => self.m.nav.avoid_sun = true,
+            G::Table(t) => {
+                let e = self.entry(t);
+                self.m.goals.running = Some(t);
+                self.m.goal_start(self.world, self.rng, e);
+            }
+            G::Swell => {
+                self.m.stop_navigation();
+                let target = self.m.hostile_target();
+                self.m.hostile_goals_mut().swell_target = target;
+            }
+            G::Leap => self.m.leap_start(self.ctx),
+            G::Melee => self.m.hostile_melee_start(),
+            G::Stroll => self.m.path_move = true,
+            G::Bow => {}
+        }
+    }
+
+    fn stop(&mut self, goal: usize) {
+        match self.slots[goal] {
+            G::Float | G::Leap => {}
+            G::RestrictSun => self.m.nav.avoid_sun = false,
+            G::Table(t) => {
+                let e = self.entry(t);
+                if self.m.goals.running == Some(t) {
+                    self.m.goals.running = None;
+                }
+                self.m.stop_table_goal(e.goal);
+            }
+            G::Swell => self.m.hostile_goals_mut().swell_target = None,
+            G::Melee => self.m.hostile_melee_stop(self.ctx),
+            G::Stroll => {
+                self.m.path_move = false;
+                if self.m.ai == Ai::Wander {
+                    self.m.ai = Ai::Idle;
+                    self.m.ai_timer = 0.0;
+                }
+                self.m.nav.stop();
+            }
+            G::Look => self.m.look_slot_stop(0),
+            G::RandomLook => self.m.look_slot_stop(1),
+            // `RangedBowAttackGoal.stop`: `seeTime = 0`, `attackTime = -1`,
+            // `stopUsingItem`.
+            G::Bow => {
+                let b = &mut self.m.hostile_goals_mut().bow;
+                b.see_time = 0;
+                b.attack_time = -1;
+                b.drawn = None;
+            }
+        }
+    }
+
+    fn tick(&mut self, goal: usize) {
+        let (world, ctx) = (self.world, self.ctx);
+        match self.slots[goal] {
+            G::Float | G::RestrictSun | G::Leap | G::Stroll => {}
+            G::Table(t) => {
+                let e = self.entry(t);
+                self.m.goal_tick(world, ctx, self.rng, e);
+            }
+            G::Swell => self.m.swell_tick(world, ctx),
+            G::Melee => self.wish = Some(self.m.hostile_melee_tick(world, ctx, self.rng, self.events)),
+            G::Look => self.m.look_slot_tick(ctx, 0),
+            G::RandomLook => self.m.look_slot_tick(ctx, 1),
+            G::Bow => self.wish = Some(self.m.bow_tick(world, ctx, self.rng, self.events)),
+        }
+    }
+}
+
+// ------------------------------------------------------------------ targets
+
+/// The target selector's goals for one mob.
+struct Targets<'a, W: MobWorld + ?Sized> {
+    m: &'a mut Mob,
+    world: &'a W,
+    ctx: &'a Ctx,
+    rng: &'a mut Rng,
+    cands: &'a [Cand],
+    slots: &'static [T],
+    universal_anger: bool,
+}
+
+impl<W: MobWorld + ?Sized> Targets<'_, W> {
+    fn view_of(&self, foe: Foe) -> Option<View> {
+        match foe {
+            Foe::Player(id) => self.ctx.players.iter().find(|t| t.id == id).map(player_view),
+            Foe::Mob(uid) => self.cands.iter().find(|c| c.uid == uid).map(|c| c.view),
+        }
+    }
+
+    /// `Mob.canAttack`: a living target, never a creative or spectating
+    /// player (`EntitySelector.ATTACK_ALLOWED`).
+    fn can_attack(&self, foe: Foe) -> bool {
+        match foe {
+            Foe::Player(id) => self.ctx.players.iter().any(|t| t.id == id && t.alive && t.targetable),
+            Foe::Mob(uid) => uid != self.m.uid && self.cands.iter().any(|c| c.uid == uid && c.view.alive),
+        }
+    }
+
+    /// `TargetingConditions.forCombat` with `range` (a player's scaled by
+    /// its visibility) and line of sight unless ignored.
+    fn conditions(&self, foe: Foe, range: Option<f64>, sight: bool) -> bool {
+        if !self.can_attack(foe) {
+            return false;
+        }
+        let Some(v) = self.view_of(foe) else { return false };
+        if let Some(r) = range {
+            let r = match foe {
+                Foe::Player(id) => {
+                    self.ctx.players.iter().find(|t| t.id == id).map_or(r, |t| t.detection_range_for(r, self.m.kind))
+                }
+                Foe::Mob(_) => r,
+            };
+            if self.m.pos.distance_squared(v.pos) > r * r {
+                return false;
+            }
+        }
+        !sight || self.m.sees_view(self.world, &v)
+    }
+
+    /// The nearest match to the mob's eyes (`getNearestEntity` /
+    /// `getNearestPlayer`) under `forCombat().range(followRange)`.
+    fn nearest(&self, slot: T) -> Option<Foe> {
+        let eye = self.m.look_eye();
+        let range = self.m.follow_range();
+        if slot == T::Players {
+            return self
+                .ctx
+                .players
+                .iter()
+                .filter(|t| self.conditions(Foe::Player(t.id), Some(range), true))
+                .min_by(|a, b| a.pos.distance_squared(eye).total_cmp(&b.pos.distance_squared(eye)))
+                .map(|t| Foe::Player(t.id));
+        }
+        self.cands
+            .iter()
+            .filter(|c| match slot {
+                T::Golems => c.kind == MobKind::IronGolem,
+                // `Turtle.BABY_ON_LAND_SELECTOR`.
+                T::BabyTurtles => c.kind == MobKind::Turtle && c.baby && !c.in_water,
+                T::Piglins => matches!(c.kind, MobKind::Piglin | MobKind::PiglinBrute),
+                _ => false,
+            })
+            .filter(|c| {
+                // `getTargetSearchArea`: the box the follow range spans.
+                (c.view.pos - self.m.pos).abs().max_element() <= range
+                    && self.conditions(Foe::Mob(c.uid), Some(range), true)
+            })
+            .min_by(|a, b| a.view.pos.distance_squared(eye).total_cmp(&b.view.pos.distance_squared(eye)))
+            .map(|c| Foe::Mob(c.uid))
+    }
+
+    fn spider(&self) -> bool {
+        matches!(self.m.kind, MobKind::Spider | MobKind::CaveSpider)
+    }
+}
+
+impl<W: MobWorld + ?Sized> Host for Targets<'_, W> {
+    fn can_use(&mut self, goal: usize) -> bool {
+        let slot = self.slots[goal];
+        match slot {
+            T::HurtBy => {
+                let Some((foe, stamp)) = self.m.last_hurt_by() else { return false };
+                let seen = self.m.hostile_goals().map_or(0, |h| h.hurt_by_stamp);
+                if stamp == seen {
+                    return false;
+                }
+                if matches!(foe, Foe::Player(_)) && self.universal_anger {
+                    return false;
+                }
+                // `HURT_BY_TARGETING` ignores sight and invisibility, no range.
+                self.conditions(foe, None, false)
+            }
+            _ => {
+                // `SpiderTargetGoal.canUse`: not in bright light.
+                if self.spider() && spider_bright(self.ctx) {
+                    return false;
+                }
+                if self.rng.next_int(reduced(10) as u32) != 0 {
+                    return false;
+                }
+                let pick = self.nearest(slot);
+                self.m.hostile_goals_mut().found = pick;
+                pick.is_some()
+            }
+        }
+    }
+
+    fn can_continue(&mut self, goal: usize) -> bool {
+        // `TargetGoal.canContinueToUse`: the mob's target, else
+        // `HurtByTargetGoal`'s `targetMob`, set as the target again.
+        let own = self.m.hostile_goals().and_then(|h| h.goal_target);
+        let held = if self.slots[goal] == T::HurtBy { own } else { None };
+        let Some(target) = self.m.hostile_target().or(held) else { return false };
+        if !self.can_attack(target) {
+            return false;
+        }
+        let Some(v) = self.view_of(target) else { return false };
+        let range = self.m.follow_range();
+        if self.m.pos.distance_squared(v.pos) > range * range {
+            return false;
+        }
+        // Every goal here must see (`mustSee`).
+        let seen = self.m.sees_view(self.world, &v);
+        let h = self.m.hostile_goals_mut();
+        if seen {
+            h.unseen = 0;
+        } else {
+            h.unseen += 1;
+            if h.unseen > reduced(h.unseen_memory) {
+                return false;
+            }
+        }
+        self.m.set_hostile_target(Some(target));
+        true
+    }
+
+    fn start(&mut self, goal: usize) {
+        let hurt = self.m.last_hurt_by();
+        let h = self.m.hostile_goals_mut();
+        h.unseen = 0;
+        h.unseen_memory = UNSEEN_MEMORY;
+        let target = match self.slots[goal] {
+            T::HurtBy => {
+                let (foe, stamp) = hurt.expect("canUse saw it");
+                h.hurt_by_stamp = stamp;
+                h.unseen_memory = 300;
+                Some(foe)
+            }
+            _ => h.found,
+        };
+        h.found = None;
+        h.goal_target = target;
+        self.m.set_hostile_target(target);
+    }
+
+    fn stop(&mut self, _goal: usize) {
+        self.m.set_hostile_target(None);
+        self.m.hostile_goals_mut().goal_target = None;
+    }
+
+    fn tick(&mut self, _goal: usize) {}
+}
+
+impl Entities {
+    /// v1.0 second gap round R12c: the target selector of each mob on the
+    /// hostile tables, before the mobs think (`Mob.serverAiStep` runs it
+    /// before the goal selector), with the mobs it may target sensed within
+    /// its follow range; then the views of mob targets.
+    pub(in crate::entity) fn hostile_upkeep<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx) {
+        if !self.mobs.iter().any(|m| registered(m.kind)) {
+            return;
+        }
+        self.ensure_mob_ids();
+        self.mob_index.rebuild(&self.mobs);
+        let universal_anger = self.neutral_universal_anger;
+        for i in 0..self.mobs.len() {
+            let m = &self.mobs[i];
+            if !registered(m.kind) || !m.alive() || !m.simulation_active || m.dying.is_some() {
+                continue;
+            }
+            let (pos, uid, range) = (m.pos, m.uid, m.follow_range());
+            let wanted = |k: MobKind| {
+                matches!(k, MobKind::IronGolem | MobKind::Turtle | MobKind::Piglin | MobKind::PiglinBrute)
+            };
+            let target_uid = match m.hostile_target() {
+                Some(Foe::Mob(u)) => Some(u),
+                _ => None,
+            };
+            let hurt_uid = match m.last_hurt_by() {
+                Some((Foe::Mob(u), _)) => Some(u),
+                _ => None,
+            };
+            let mut cands: Vec<Cand> = Vec::new();
+            let mut push = |j: usize, mobs: &[Mob], any: bool| {
+                let c = &mobs[j];
+                if c.uid == uid || !(any || wanted(c.kind)) || cands.iter().any(|k| k.uid == c.uid) {
+                    return;
+                }
+                cands.push(Cand {
+                    uid: c.uid,
+                    kind: c.kind,
+                    view: View { pos: c.pos, eye: c.eye_height(), shape: c.shape(), alive: c.alive() },
+                    baby: c.baby,
+                    in_water: c.in_water,
+                });
+            };
+            self.mob_index.visit(pos, range + 2.0, |j| push(j, &self.mobs, false));
+            for want in [target_uid, hurt_uid].into_iter().flatten() {
+                if let Some(j) = self.mobs.iter().position(|c| c.uid == want) {
+                    push(j, &self.mobs, true);
+                }
+            }
+            let full = selector::full_update(self.mobs[i].goals.ticks, uid);
+            let mut rng = own_rng(uid, self.mobs[i].goals.ticks);
+            let m = &mut self.mobs[i];
+            let (slots, specs) = targets(m.kind);
+            let mut sel = m.hostile_goals_mut().tsel;
+            let mut host = Targets { m, world, ctx, rng: &mut rng, cands: &cands, slots, universal_anger };
+            sel.tick(specs, full, &mut host);
+            self.mobs[i].hostile_goals_mut().tsel = sel;
+        }
+        // The views of mob targets, read by the goals.
+        for i in 0..self.mobs.len() {
+            if !registered(self.mobs[i].kind) || !self.mobs[i].alive() {
+                continue;
+            }
+            let view = match self.mobs[i].hostile_target() {
+                Some(Foe::Mob(u)) => self.mobs.iter().find(|c| c.uid == u).map(|c| View {
+                    pos: c.pos,
+                    eye: c.eye_height(),
+                    shape: c.shape(),
+                    alive: c.alive(),
+                }),
+                _ => None,
+            };
+            if let Some(Foe::Mob(_)) = self.mobs[i].hostile_target() {
+                match view {
+                    Some(v) => self.mobs[i].hostile_goals_mut().view = Some(v),
+                    // Gone from the world: `canAttack` fails on the next
+                    // update; nothing to aim at meanwhile.
+                    None => self.mobs[i].hostile_goals_mut().view = None,
+                }
+            }
+        }
+    }
+}
+
+/// The mob's own random draws for its target goals (Java's
+/// `mob.getRandom()`), kept out of the shared stream.
+fn own_rng(uid: u32, tick: u32) -> Rng {
+    let base = (u64::from(uid) << 32) | u64::from(tick);
+    Rng::new(base ^ 0x4057_11E5_EED5_0012)
+}
+
+#[cfg(test)]
+mod tests;

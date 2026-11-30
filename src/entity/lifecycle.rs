@@ -97,6 +97,8 @@ impl Entities {
         self.ocelot_upkeep(dt, ctx);
         self.fox_upkeep(ctx);
         self.wolf_upkeep(world, ctx);
+        // v1.0 second gap round R12c: the hostile tables' target selectors.
+        self.hostile_upkeep(world, ctx);
         self.fox_village_stroll(world, ctx);
         self.tick_allays(dt, world, ctx, &mut events);
         self.tick_animals(dt as f32, world, ctx, &mut events);

@@ -1886,8 +1886,9 @@ pub fn build(
 /// MOB-02d: the main-hand item drawn in the weapon hand (the `x = 5` arm
 /// of the humanoid models) of the mobs whose models don't carry their own
 /// weapon: zombies, husks and drowned, skeletons, strays and bogged
-/// holding something other than their bow, and illagers and vexes when
-/// `ItemInHandLayer` shows it.
+/// holding something other than their bow, illagers and vexes when
+/// `ItemInHandLayer` shows it, and piglins holding a weapon their arm
+/// models don't carry (R12c).
 fn held_stack(m: &Mob) -> Option<crate::inventory::Stack> {
     let stack = m.main_hand()?;
     let shown = match m.kind {
@@ -1897,6 +1898,13 @@ fn held_stack(m: &Mob) -> Option<crate::inventory::Stack> {
         k if k.is_bow_skeleton() => stack.item != crate::item::Item::BOW,
         MobKind::Pillager | MobKind::Vindicator | MobKind::Evoker | MobKind::Illusioner | MobKind::Vex => {
             illager::shows_item(m)
+        }
+        // v1.0 second gap round R12c: the piglin models' right arms carry
+        // the golden sword, axe and spear and the crossbow; any other weapon
+        // a piglin picked up (and a zombified piglin kept) is drawn in that
+        // hand as `PiglinRenderer`'s `ItemInHandLayer` draws it.
+        MobKind::Piglin | MobKind::ZombifiedPiglin => {
+            super::nether::Weapon::of(stack.item) == super::nether::Weapon::Other
         }
         _ => false,
     };

@@ -1418,6 +1418,7 @@ impl super::Entities {
                     let dead = m.damage_pushed(damage, &[push], rng);
                     if landed {
                         m.hurt_by_mob_ticks = 0;
+                        m.hurt_by = None;
                     }
                     m.hit_cause = None;
                     dead
@@ -2866,6 +2867,9 @@ impl super::Entities {
                 m.hit_cause = None;
                 if landed {
                     m.hurt_by_mob_ticks = 0;
+                    // R12c: the dragon isn't a mob the hostile tables'
+                    // `HurtByTargetGoal` can target.
+                    m.hurt_by = None;
                 }
                 if m.shulker.is_some() {
                     m.vel = DVec3::ZERO;
