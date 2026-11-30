@@ -206,25 +206,6 @@ static GUARDIAN_BONES: &[rig::Bone] = &{
         spike(11),
     ]
 };
-const CAT: &[Cuboid] = &[
-    cube([-2.5, 3.0, -6.0], [2.5, 7.0, 5.0], [30, 29, 31], 18),
-    cube([-3.0, 5.0, 4.0], [3.0, 10.0, 9.0], [27, 27, 29], 15),
-    cube([-3.0, 10.0, 5.0], [-1.5, 12.0, 7.0], [24, 24, 26], 12),
-    cube([1.5, 10.0, 5.0], [3.0, 12.0, 7.0], [24, 24, 26], 12),
-    cube([-2.5, 7.0, 9.0], [-1.0, 8.0, 9.1], [167, 186, 62], 0),
-    cube([1.0, 7.0, 9.0], [2.5, 8.0, 9.1], [167, 186, 62], 0),
-    // v0.18 Track 6: slit pupils, a pink nose, a pale muzzle and
-    // forehead stripes.
-    cube([-1.9, 7.0, 9.1], [-1.6, 8.0, 9.15], [20, 22, 16], 0),
-    cube([1.6, 7.0, 9.1], [1.9, 8.0, 9.15], [20, 22, 16], 0),
-    cube([-0.5, 6.0, 9.0], [0.5, 6.6, 9.05], [214, 140, 150], 0),
-    cube([-1.5, 5.0, 9.0], [1.5, 6.0, 9.02], [150, 140, 130], 0),
-    cube([-1.5, 10.0, 5.5], [-0.8, 10.05, 8.0], [20, 20, 22], 0),
-    cube([0.8, 10.0, 5.5], [1.5, 10.05, 8.0], [20, 20, 22], 0),
-];
-const CAT_COLLAR: &[Cuboid] = &[cube([-2.6, 4.0, 3.0], [2.6, 7.0, 4.0], [255, 0, 254], 0)];
-const CAT_LEG: &[Cuboid] = &[cube([-0.8, -3.0, -0.8], [0.8, 0.0, 0.8], [27, 27, 29], 16)];
-const CAT_TAIL: &[Cuboid] = &[cube([-0.6, 0.0, -8.0], [0.6, 1.2, 0.0], [27, 27, 29], 18)];
 const TURTLE_SHELL: &[Cuboid] = &[
     cube([-7.0, 2.0, -8.0], [7.0, 6.0, 8.0], [70, 110, 62], 26),
     cube([-6.0, 6.0, -6.0], [6.0, 8.0, 6.0], [86, 126, 74], 22),
@@ -365,39 +346,6 @@ pub(super) fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
                 r.at[GUARD_SPIKE_BONE + i] = [at[0] * out, 16.0 + at[1] * out, at[2] * out];
             }
             r.parts()
-        }
-        MobKind::Cat => {
-            let mut p = parts![
-                part(CAT, [0.0; 3], Quat::IDENTITY),
-                part(CAT_TAIL, [0.0, 5.0, -6.0], tail),
-                // v1.0 gap Track 7: `AdultFelineModel`, every leg on
-                // `cos(pos * 0.6662) * speed`, the left hind leading.
-                // (v1.0 gap Track 7c: Java's right legs on -X.)
-                part(CAT_LEG, [-2.0, 3.0, 3.0], Quat::from_rotation_x(walk_cos(m))),
-                part(CAT_LEG, [2.0, 3.0, 3.0], Quat::from_rotation_x(-walk_cos(m))),
-                part(CAT_LEG, [-2.0, 3.0, -4.0], Quat::from_rotation_x(-walk_cos(m))),
-                part(CAT_LEG, [2.0, 3.0, -4.0], Quat::from_rotation_x(walk_cos(m)))
-            ];
-            if m.animal.as_ref().is_some_and(|a| a.owner.is_some()) {
-                p.push(part(CAT_COLLAR, [0.0; 3], Quat::IDENTITY));
-            }
-            // R11c: `AdultFelineModel`'s sitting pose (the body raised 45
-            // degrees at the front over folded hind legs) on this model,
-            // and `CatRenderer.setupRotations`' lying down: the whole cat
-            // rolled `rotLerp(lieDownAmount, 0, 90)` degrees onto its side,
-            // shifted 0.4, 0.15 and 0.1 blocks by the amount.
-            let a = &m.anim;
-            let lie = lerp(alpha, a.o_lie, a.lie);
-            if lie <= 0.0 && m.animal.as_ref().is_some_and(|a| a.sit_pose) {
-                p.turn_about(Vec3::new(0.0, 3.0, -4.0), rx(-PI / 4.0));
-            }
-            if lie > 0.0 {
-                p.turn_about(Vec3::ZERO, Quat::from_rotation_z(lie * PI / 2.0));
-                // `translate` before `rotateDegrees`: the roll carries the
-                // body's centre 0.4 to the side, which the shift brings back.
-                p.transform(Vec3::new(0.4, 0.15, 0.1) * 16.0 * lie, Quat::IDENTITY);
-            }
-            p
         }
         MobKind::Turtle => {
             // v1.0 gap Track 7: `TurtleModel`. On land the flippers sweep

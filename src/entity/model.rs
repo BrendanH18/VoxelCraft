@@ -1064,6 +1064,7 @@ impl std::ops::Deref for Parts {
 }
 macro_rules! parts {($($p:expr),* $(,)?) => {{let mut out=Parts::new();$(out.push($p);)*out}}}
 
+mod adult_feline;
 mod adult_rigs;
 mod allay;
 mod animals;
@@ -1277,8 +1278,9 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
         | MobKind::Axolotl
         | MobKind::Guardian
         | MobKind::ElderGuardian
-        | MobKind::Cat
         | MobKind::Turtle => aquatic::pose(m, time, alpha),
+        // R11f: Java's `AdultFelineModel` part tree.
+        MobKind::Cat | MobKind::Ocelot => adult_feline::pose(m, alpha),
         MobKind::Pillager | MobKind::Vindicator | MobKind::Evoker | MobKind::Illusioner => {
             illager::pose(m, head, time, alpha)
         }
@@ -1307,7 +1309,6 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
         MobKind::PolarBear => passive::polar_bear(m),
         MobKind::Panda => passive::panda(m, time),
         MobKind::Armadillo => adult_rigs::armadillo::pose(m, alpha),
-        MobKind::Ocelot => passive::ocelot(m),
         MobKind::CopperGolem => copper_golem::pose(m, time),
         MobKind::Sniffer => adult_rigs::sniffer::pose(m, alpha),
         MobKind::Warden => warden::pose(m, time),

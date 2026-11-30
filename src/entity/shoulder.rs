@@ -133,7 +133,8 @@ impl Entities {
                 };
                 match side {
                     Some(side) => {
-                        let mut m = self.mobs.swap_remove(i);
+                        // `discard`, keeping the other mobs' order.
+                        let mut m = self.mobs.remove(i);
                         if let Some(a) = m.animal.as_mut() {
                             a.perched = None;
                         }

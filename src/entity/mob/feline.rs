@@ -158,6 +158,10 @@ pub(crate) struct Goals {
     pub(crate) gift: bool,
     /// `Cat.isLying` and `isRelaxStateOne` (synced entity data).
     pub(crate) lying: bool,
+    /// R11f: `isLyingOnTopOfSleepingPlayer`: lying with a sleeping player
+    /// in its block grown by 2 (`handleLieDown`), which the renderer
+    /// shifts 0.15 further.
+    pub(crate) on_sleeper: bool,
     pub(crate) relax_one: bool,
     /// `CatTemptGoal.selectedPlayer`.
     selected: Option<PlayerId>,
@@ -898,6 +902,17 @@ impl Entities {
                 let asleep = owner_t.filter(|t| t.sleeping).map(|t| t.sleep_ticks);
                 asleep.or_else(|| self.cat_wake.get(&o).map(|left| 100 + (10 - u32::from(*left))))
             });
+            // R11f: `handleLieDown`'s sleeping players in the cat's block
+            // grown by 2.
+            let on_sleeper = self.mobs[i].cat_lying() && {
+                let cell = pos.floor();
+                let (lo, hi) = (cell - DVec3::splat(2.0), cell + DVec3::splat(3.0));
+                ctx.players.iter().any(|t| {
+                    let w = DVec3::new(t.shape.half_width, 0.0, t.shape.half_width);
+                    let (a, b) = (t.pos - w, t.pos + w + DVec3::Y * t.shape.height);
+                    t.sleeping && a.cmplt(hi).all() && b.cmpgt(lo).all()
+                })
+            };
             let owner_attacked = owner.is_some_and(|o| self.player_hurt_by.contains_key(&o))
                 && owner_t.is_some_and(|t| t.pos.distance_squared(pos) < 144.0);
             let full = selector::full_update(self.mobs[i].goals.ticks, uid);
@@ -913,6 +928,7 @@ impl Entities {
                     .collect();
                 f.owner_sleep = owner_sleep;
                 f.owner_attacked = owner_attacked;
+                f.on_sleeper = on_sleeper;
                 // Refresh the target's view, or lose a target that's gone.
                 if let Some((u, _)) = f.target {
                     f.target = f.cands.iter().find(|c| c.uid == u).map(|c| (u, c.view));
