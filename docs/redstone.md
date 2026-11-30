@@ -152,7 +152,9 @@ used, stepped on or hit by arrows, and goes dark on a random tick like Java's
 `RedStoneOreBlock.randomTick` (no fixed expiry; lighting a lit ore schedules
 nothing); stone/deepslate ore harvest and fortune rules remain.
 
-Daylight detectors update every 20 ticks and invert on use. They follow
+Daylight detectors update every 20 ticks (on game times divisible by 20,
+in the block-entity phase after the entities, as Java's ticker runs; R15d)
+and invert on use. They follow
 `DaylightDetectorBlock.updateSignalStrength`: propagated sky light at the
 detector minus the shared `skyDarken`, then, unless inverted, scaled by the
 cosine of the sun angle eased 20% toward noon or midnight and rounded
@@ -806,7 +808,9 @@ Redstone posts what Java posts, at the block's centre:
 | Dispensed projectile | `projectile_shoot`, no owner | `Projectile.tick` |
 
 The dispenser posts live in Track C2's `dispense` and the piston posts in
-`piston_trigger_event` and `move_piston_blocks` (`world::piston::events`). Sensor timing is unchanged and matches Java: a candidate
+`piston_trigger_event` and `move_piston_blocks` (`world::piston::events`). Sensor timing matches Java: the listeners tick as block
+entities, after the entities (R15d: every game event the entities posted
+that tick is delivered first, so none waits a tick), and a candidate
 is chosen a tick after it is heard (nearest, then highest frequency),
 travels `floor(distance)` ticks, activates the sensor for 30 ticks (the
 calibrated sensor 10) with power `max(1, 15 - floor(15 / radius * distance))`,

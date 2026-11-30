@@ -190,6 +190,7 @@ fn world_rules(
     // events included, here or after the caller's entities.
     if pistons {
         world.tick_sculk();
+        world.tick_daylight_detectors();
         world.tick_moving_pistons();
     } else {
         world.end_block_event_phase();
@@ -257,8 +258,9 @@ fn unattended_world_rules(world: &mut World, fire_tick: bool, random_tick_speed:
     world.flush_redstone_changes();
     world.run_block_events();
     if entities && pistons {
-        // R15d: the listeners' block-entity tick (see `world_rules`).
+        // R15d: the listeners' and detectors' block-entity ticks (see `world_rules`).
         world.tick_sculk();
+        world.tick_daylight_detectors();
         world.tick_moving_pistons();
     } else {
         world.end_block_event_phase();

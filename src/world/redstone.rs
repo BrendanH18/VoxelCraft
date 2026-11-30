@@ -182,6 +182,9 @@ pub(super) struct RedstoneState {
     /// neighbours; `false`: `setChanged`'s comparator update alone).
     changed: Vec<IVec3>,
     changed_set: FxHashMap<IVec3, bool>,
+    /// R15d (AUT-01a): daylight detectors whose tick came due this tick,
+    /// for the block-entity phase ([`World::tick_daylight_detectors`]).
+    daylight_due: Vec<IVec3>,
 }
 
 impl World {
@@ -1043,15 +1046,9 @@ impl World {
             Some(Component::GlowingOre(deep)) => {
                 self.edit(p, if deep { Block::DEEPSLATE_REDSTONE_ORE } else { Block::REDSTONE_ORE }, false);
             }
-            Some(Component::Daylight { power, inverted }) => {
-                // Unknown skylight beside unloaded terrain keeps the output.
-                if let Some(value) = self.daylight_power(p, inverted)
-                    && value != power
-                {
-                    self.edit(p, r::daylight(value, inverted), false);
-                }
-                self.schedule_daylight(p);
-            }
+            // R15d: `DaylightDetectorBlockEntity`'s ticker runs in the
+            // block-entity phase; the due tick waits for it there.
+            Some(Component::Daylight { .. }) => self.redstone.daylight_due.push(p),
             Some(Component::Lamp(true)) if self.redstone_power(p) == 0 => {
                 self.set_block_flags(p, r::LAMP, flags::UPDATE_CLIENTS);
             }
@@ -1101,6 +1098,8 @@ impl World {
     pub fn tick_redstone(&mut self) {
         self.tick_block_ticks();
         self.run_block_events();
+        // R15d: the daylight detectors' block-entity ticker.
+        self.tick_daylight_detectors();
         // v0.17 Track B: the moving-piston block entities, then Track C2's
         // hoppers (both `tickBlockEntities`).
         self.tick_moving_pistons();
@@ -1953,6 +1952,25 @@ impl World {
             if !same(old, new) {
                 self.copper_bulb_update(p, new);
             }
+        }
+    }
+
+    /// R15d (AUT-01a): the daylight detectors due this game tick, in the
+    /// block-entity phase after the entities, where Java's ticker runs
+    /// (`DaylightDetectorBlock.tickEntity` → `updateSignalStrength`).
+    pub fn tick_daylight_detectors(&mut self) {
+        for p in std::mem::take(&mut self.redstone.daylight_due) {
+            let Some(Component::Daylight { power, inverted }) = self.get_block(p).and_then(r::component) else {
+                continue;
+            };
+            // Unknown skylight beside unloaded terrain keeps the output.
+            if let Some(value) = self.daylight_power(p, inverted)
+                && value != power
+            {
+                self.edit(p, r::daylight(value, inverted), false);
+            }
+            self.schedule_daylight(p);
+            self.flush_redstone_changes();
         }
     }
 

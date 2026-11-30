@@ -335,6 +335,7 @@ impl Game {
             // listeners first, with the entities' game events delivered.
             self.mobs.entities.flush_sculk_events(&mut self.world);
             self.world.tick_sculk();
+            self.world.tick_daylight_detectors();
             self.world.tick_moving_pistons();
             if !self.world.piston_pushes().is_empty() {
                 self.mobs.entities.apply_piston_pushes(&self.world);

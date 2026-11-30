@@ -755,3 +755,28 @@ fn a_projectile_breaks_a_decorated_pot_into_its_sides_and_contents() {
     assert!(!w.decorated_pot_shot(p));
     assert_eq!(w.get_block(p), Some(Block::STONE));
 }
+
+/// R15d (AUT-01b): a copper golem is its chest's `ContainerUser`: the first
+/// golem opening it posts `container_open` from that golem, and the last to
+/// leave posts `container_close` from itself.
+#[test]
+fn golem_chest_events_name_the_golem() {
+    use crate::world::vibration::{EventSource, GameEvent};
+    let mut w = world();
+    let p = IVec3::new(4, 140, 4);
+    w.set_block(p, Block::CHEST);
+    w.set_entity_listeners(true);
+    w.take_entity_game_events();
+    w.set_golem_chest_viewers([(p, 7)]);
+    let posted = w.take_entity_game_events();
+    assert_eq!(posted.iter().map(|e| (e.event, e.source)).collect::<Vec<_>>(), [(
+        GameEvent::ContainerOpen,
+        EventSource::mob(7)
+    )]);
+    w.set_golem_chest_viewers([]);
+    let posted = w.take_entity_game_events();
+    assert_eq!(posted.iter().map(|e| (e.event, e.source)).collect::<Vec<_>>(), [(
+        GameEvent::ContainerClose,
+        EventSource::mob(7)
+    )]);
+}
