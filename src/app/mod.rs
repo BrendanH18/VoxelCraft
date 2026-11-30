@@ -310,6 +310,8 @@ struct Game {
     decor_scene: Vec<(IVec3, IVec3, Item, Option<Item>)>,
     /// `--brush`: strokes on suspicious blocks, after `--place`.
     brush_scene: Vec<(IVec3, IVec3, u8)>,
+    /// R8b: `--gateway-age`, applied once the screenshot's world settles.
+    gateway_age: Option<u64>,
     /// v1.0 gap Track 8c: `--projectile` arrows and tridents to stick in blocks.
     projectile_scene: Vec<(bool, IVec3, bool)>,
     /// `--open-block`: a container to open once placements are done.
@@ -2241,6 +2243,13 @@ impl Game {
                     || self.screenshot_settled.get_or_insert_with(Instant::now).elapsed() >= SCREENSHOT_FLUID_WAIT)
                 && self.mobs.waited() =>
             {
+                if let Some(age) = self.gateway_age.take()
+                    && let Some(fight) = &mut self.mobs.entities.fight
+                {
+                    for g in &mut fight.gateway_entities.list {
+                        (g.age, g.cooldown) = (age, 0);
+                    }
+                }
                 self.screenshot_state = 1;
                 false
             }
