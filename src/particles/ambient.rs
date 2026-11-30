@@ -269,6 +269,9 @@ impl System {
             }
             return;
         }
+        if block.is_leaves() {
+            self.falling_leaves(world, cell, block, setting);
+        }
         if block == Block::TORCH || block == SOUL_TORCH {
             let pos = base + DVec3::new(0.5, 0.7, 0.5);
             let flame = if block == SOUL_TORCH { Kind::SoulFlame } else { Kind::Flame };
@@ -387,6 +390,67 @@ impl System {
                 }
             }
         }
+    }
+
+    /// v1.0 second gap round R16: `FallingParticlesLeavesBlock`'s falling
+    /// leaves: each leaves block's `leafParticleChance` (0.01; cherry 0.1,
+    /// pale oak 0.02; spruce none), over a block whose top isn't full,
+    /// from `spawnParticleBelow` with its provider's `FallingParticle`
+    /// numbers (cherry: 0.25 fall, 2 side, flowing away; the rest: 0.07
+    /// fall, 10 side, swirling, twice the size, starting at 0.021 down).
+    fn falling_leaves(&mut self, world: &World, cell: IVec3, block: Block, setting: Setting) {
+        use crate::world::block::Wood;
+        let base = block.base();
+        let azalea = base == crate::world::overworld_blocks::AZALEA_LEAVES
+            || base == crate::world::overworld_blocks::FLOWERING_AZALEA_LEAVES;
+        let wood = block.wood();
+        let chance = match wood {
+            Some(Wood::Spruce) => return,
+            Some(Wood::Cherry) => 0.1,
+            Some(Wood::PaleOak) => 0.02,
+            Some(_) => 0.01,
+            None if azalea => 0.01,
+            None => return,
+        };
+        if self.rng.next_f32() >= chance {
+            return;
+        }
+        if world.get_block(cell - IVec3::Y).is_some_and(|b| b.is_opaque() && b.height() == 1.0) {
+            return;
+        }
+        if !self.accept(setting, false, false) {
+            return;
+        }
+        let cherry = wood == Some(Wood::Cherry);
+        let (fall, side, swirl, flow, scale, start) =
+            if cherry { (0.25, 2.0, false, true, 1.0, 0.0) } else { (0.07, 10.0, true, false, 2.0, 0.021) };
+        let pos = DVec3::new(
+            f64::from(cell.x) + f64::from(self.rng.next_f32()),
+            f64::from(cell.y) - 0.05,
+            f64::from(cell.z) + f64::from(self.rng.next_f32()),
+        );
+        let mut p = super::Particle::new(pos, super::Texture::Block(block));
+        p.gravity = f64::from(fall * 1.2 * 0.0025);
+        p.size = scale * if self.rng.chance(0.5) { 0.05 } else { 0.075 };
+        p.collision_size = f64::from(p.size);
+        p.friction = 1.0;
+        p.lifetime = 300;
+        p.physics = true;
+        p.velocity = DVec3::new(0.0, -start, 0.0);
+        let r = self.rng.next_f32();
+        let wind = side;
+        p.motion = super::Motion::FallingLeaves {
+            xa: (r * 60.0).to_radians().cos() * wind,
+            za: (r * 60.0).to_radians().sin() * wind,
+            period: (1000.0 + r * 3000.0).to_radians(),
+            wind,
+            swirl,
+            flow,
+        };
+        let u = self.rng.range(0.0, 0.75);
+        let v = self.rng.range(0.0, 0.75);
+        p.uv = [u + 0.25, v, u, v + 0.25];
+        self.pool.spawn(p);
     }
 
     /// Large smoke: three rising puffs when the block below can burn or has
