@@ -421,3 +421,36 @@ fn piglins_draw_other_weapons_in_hand() {
     zombified.held = Some(Weapon::Other);
     assert_eq!(held(&zombified), 1);
 }
+
+#[test]
+fn zz_debug_spider_wall() {
+    let mut world = Grid::flat(1);
+    for x in 3..=12 {
+        for z in -30..=30 {
+            for y in 1..=3 {
+                world.set(glam::IVec3::new(x, y, z), crate::world::block::Block::STONE);
+            }
+        }
+    }
+    let c = ctx(vec![Target::new(PlayerId::HOST, DVec3::new(3.5, 4.0, 0.5), true)], 0.0);
+    let mut e = Entities::new(19);
+    let s = spawn(&mut e, MobKind::Spider, DVec3::new(0.5, 1.0, 0.5));
+    for tick in 0..120 {
+        e.update(0.05, &world, &c);
+        let m = &e.mobs[s];
+        let (slots, _) = table(m.kind).unwrap();
+        let running: Vec<G> = (0..slots.len()).filter(|&i| m.goals.sel.running(i)).map(|i| slots[i]).collect();
+        eprintln!(
+            "w{tick} pos {:.2?} vel {:.2?} ground {} blocked {} target {:?} running {:?} nav_done {} path {:?} climb {:?}",
+            m.pos,
+            m.vel,
+            m.on_ground,
+            m.blocked,
+            m.hostile_target(),
+            running,
+            m.nav.is_done(),
+            m.nav.path.as_ref().map(|p| (p.nodes.len(), p.reached, p.nodes.last().map(|n| n.pos))),
+            m.nav.climb_target,
+        );
+    }
+}
