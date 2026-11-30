@@ -1673,6 +1673,8 @@ impl Game {
         let effects = std::mem::take(&mut self.lan.effects);
         let host_pos = self.session.player.pos;
         let breaking = self.all_breaking();
+        // R18: the entities' sound instances, sent to the clients near them.
+        let world_loops = self.lan_world_instances();
         let host_view = self.settings.render_distance.clamp(2, LAN_VIEW_MAX);
         let widest = self.lan.peers.iter().map(|p| p.view.min(host_view)).max().unwrap_or(2);
         self.world.set_agent_radius(widest + 2);
@@ -1893,7 +1895,7 @@ impl Game {
             let sounds = peer_sounds(&sounds, &horns, bot.agent.session.id, me, host_pos);
             // R18: the entities' sound instances near this player (bees,
             // guardians, sniffers, minecarts), which the client keeps playing.
-            let loops = self.lan_sound_instances(me);
+            let loops = super::sound_instances::lan_loops(&world_loops, me);
             let effects: Vec<_> = effects
                 .iter()
                 .filter(|(p, _)| p.distance_squared(me) < 96.0 * 96.0)

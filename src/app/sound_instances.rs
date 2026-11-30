@@ -197,30 +197,16 @@ impl Game {
 }
 
 impl Game {
-    /// R18: a LAN snapshot's sound instances for a player at `me`:
-    /// `[kind, owner, sound, x, y, z, volume, pitch, flags]` (flags: 1
-    /// looping, 2 linear, 4 starts).
-    pub(super) fn lan_sound_instances(&self, me: DVec3) -> Vec<serde_json::Value> {
+    /// R18: the entities' sound instances near any LAN client, for
+    /// [`lan_loops`].
+    pub(super) fn lan_world_instances(&self) -> Vec<Instance> {
+        let clients: Vec<DVec3> = self.agents.positions();
         let mut wanted = Vec::new();
-        self.world_sound_instances(&|p| p.distance_squared(me) < TRACKED * TRACKED, &mut wanted);
+        if !clients.is_empty() {
+            let near = |p: DVec3| clients.iter().any(|c| c.distance_squared(p) < TRACKED * TRACKED);
+            self.world_sound_instances(&near, &mut wanted);
+        }
         wanted
-            .iter()
-            .take(64)
-            .map(|i| {
-                let flags = u8::from(i.looping) | u8::from(i.linear) << 1 | u8::from(i.starts) << 2;
-                serde_json::json!([
-                    i.id >> 56,
-                    i.id & ((1 << 56) - 1),
-                    i.sound.key(),
-                    i.pos.x,
-                    i.pos.y,
-                    i.pos.z,
-                    i.volume,
-                    i.pitch,
-                    flags
-                ])
-            })
-            .collect()
     }
 
     /// R18: a LAN client takes the host's sound instances
@@ -271,6 +257,31 @@ impl Game {
             });
         }
     }
+}
+
+/// R18: a LAN snapshot's sound instances for a client at `me`:
+/// `[kind, owner, sound, x, y, z, volume, pitch, flags]` (flags: 1
+/// looping, 2 linear, 4 starts).
+pub(super) fn lan_loops(instances: &[Instance], me: DVec3) -> Vec<serde_json::Value> {
+    instances
+        .iter()
+        .filter(|i| i.pos.distance_squared(me) < TRACKED * TRACKED)
+        .take(64)
+        .map(|i| {
+            let flags = u8::from(i.looping) | u8::from(i.linear) << 1 | u8::from(i.starts) << 2;
+            serde_json::json!([
+                i.id >> 56,
+                i.id & ((1 << 56) - 1),
+                i.sound.key(),
+                i.pos.x,
+                i.pos.y,
+                i.pos.z,
+                i.volume,
+                i.pitch,
+                flags
+            ])
+        })
+        .collect()
 }
 
 /// R18: the host's `ElytraOnPlayerSoundInstance`: which glide it belongs to
