@@ -1418,6 +1418,34 @@ impl World {
         changed
     }
 
+    /// R15d: Java's `/setblock` (`SetBlockCommand.setBlock`, not `strict`):
+    /// the block is placed with `UPDATE_CLIENTS` (its `onPlace` and shape
+    /// updates run, no neighbour updates), then
+    /// `ServerLevel.updateNeighboursOnBlockSet` updates around it. A switch
+    /// written in a powered state so updates only its six neighbours, as
+    /// Java's does, not the block it hangs on like a toggle.
+    pub fn set_block_by_command(&mut self, p: IVec3, block: Block) -> bool {
+        let old = self.get_block(p);
+        let flags = redstone_order::flags::UPDATE_CLIENTS | redstone_order::flags::COMMAND;
+        let block = match old {
+            Some(old) => waterlog::carried(old, block),
+            None => block,
+        };
+        let changed = self.edit_exact_inner(p, block, true, true, flags);
+        if changed
+            && block == Block::AIR
+            && let Some(old) = old.filter(|b| *b != Block::AIR && !b.is_fluid())
+        {
+            self.particles.push(crate::particles::Request::Break { cell: p, block: old });
+        }
+        if changed {
+            self.settle(p);
+            self.break_unsupported_portals(p);
+        }
+        self.update_block_light();
+        changed
+    }
+
     /// Changes a block and schedules remeshing of every chunk whose geometry
     /// or lighting depends on it (synchronously for geometry if `sync`).
     /// The cell's water follows Java's fluid states ([`waterlog::carried`]):
@@ -1435,7 +1463,7 @@ impl World {
     /// drop a cell's water: bucket pickup and sponges drying a waterlogged
     /// block, sponges clearing kelp and seagrass, pistons moving blocks.
     pub(crate) fn edit_exact(&mut self, p: IVec3, block: Block, sync: bool) -> bool {
-        self.edit_exact_inner(p, block, sync, true, redstone_order::flags::UPDATE_ALL | redstone_order::flags::COMPAT)
+        self.edit_exact_inner(p, block, sync, true, redstone_order::flags::UPDATE_ALL)
     }
 
     /// [`World::edit`] with Java's `Level.setBlock` flags, for ported block

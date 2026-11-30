@@ -301,7 +301,7 @@ impl World {
             let Some(wall) = self.get_block(p).filter(|&b| up(b).is_some()) else { continue };
             let next = reshaped(wall, |d| self.get_block(p + d).unwrap_or(Block::AIR));
             if next != wall {
-                let flags = super::redstone_order::flags::UPDATE_ALL | super::redstone_order::flags::COMPAT;
+                let flags = super::redstone_order::flags::UPDATE_ALL;
                 self.edit_exact_inner(p, next, false, true, flags);
             }
         }
@@ -338,7 +338,7 @@ impl World {
                     next,
                     sync,
                     false,
-                    super::redstone_order::flags::UPDATE_ALL | super::redstone_order::flags::COMPAT,
+                    super::redstone_order::flags::UPDATE_ALL,
                 );
                 n -= IVec3::Y;
             }

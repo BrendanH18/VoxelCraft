@@ -610,20 +610,20 @@ impl Game {
                 return Ok(self.locate_message(at, biome.name()));
             }
             Command::SetBlock(pos, block) => {
-                if !self.world.set_block(pos, block) {
+                if !self.world.set_block_by_command(pos, block) {
                     return Err("block unchanged or unloaded".into());
                 }
             }
             // R15c (AUT-01b): `SetBlockCommand`'s `destroy` and `keep` modes.
             Command::SetBlockDestroy(pos, block) => {
                 let broke = self.world.destroy_block(pos, true);
-                if !self.world.set_block(pos, block) && !broke {
+                if !self.world.set_block_by_command(pos, block) && !broke {
                     return Err("block unchanged or unloaded".into());
                 }
             }
             Command::SetBlockKeep(pos, block) => {
                 if self.world.get_block(pos) != Some(crate::world::block::Block::AIR)
-                    || !self.world.set_block(pos, block)
+                    || !self.world.set_block_by_command(pos, block)
                 {
                     return Err("Could not set the block".into());
                 }

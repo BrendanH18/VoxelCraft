@@ -124,8 +124,8 @@ impl World {
             .collect();
         for q in changed {
             // `TrappedChestBlockEntity.signalOpenCount`: a trapped chest's
-            // count updates its neighbours (and below, `COMPAT`'s strong
-            // side); a plain chest's tells nobody.
+            // count updates its neighbours and below; a plain chest's tells
+            // nobody.
             if self.get_block(q).and_then(super::trapped_chest_of).is_some() {
                 self.update_neighbors_at(q);
                 self.update_neighbors_at(q - IVec3::Y);
