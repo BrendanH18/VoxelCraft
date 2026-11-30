@@ -747,6 +747,27 @@ fn a_planted_huge_fungus_destroys_the_plants_it_grows_over() {
     assert!(w.drops.iter().any(|(_, s)| s.item == Item::from(CRIMSON_ROOTS)), "{:?}", w.drops);
 }
 
+/// R15c (AUT-01b): `/setblock … destroy` breaks what is there first
+/// (`SetBlockCommand`'s `Level.destroyBlock(pos, true)`): its drops and a
+/// `block_destroy` from no entity, naming the old block.
+#[test]
+fn setblock_destroy_posts_block_destroy() {
+    use voxelcraft::agent::command::Command;
+    assert!(matches!(Command::parse("setblock 8 145 8 stone destroy"), Ok(Command::SetBlockDestroy(..))));
+    assert!(matches!(Command::parse("setblock 8 145 8 stone keep"), Ok(Command::SetBlockKeep(..))));
+    assert!(matches!(Command::parse("setblock 8 145 8 stone replace"), Ok(Command::SetBlock(..))));
+    let mut w = world();
+    w.set_block(P, Block::PLANKS);
+    w.take_entity_game_events();
+    w.drops.clear();
+    assert!(w.destroy_block(P, true));
+    let posted = at(&mut w, P);
+    assert_eq!(kinds(&posted), [GameEvent::BlockDestroy]);
+    assert_eq!((posted[0].source, posted[0].affected), (EventSource::NONE, Some(Block::PLANKS)));
+    assert!(w.drops.iter().any(|(_, s)| s.item == Item::from(Block::PLANKS)), "{:?}", w.drops);
+    assert!(!w.destroy_block(P, true), "air has nothing to destroy");
+}
+
 #[test]
 fn destroyed_blocks_post_block_destroy() {
     let mut w = world();
