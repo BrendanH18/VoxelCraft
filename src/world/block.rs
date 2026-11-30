@@ -170,6 +170,13 @@ pub mod tex {
     pub const FOLIAGE_0: u16 = 131;
     pub const FOLIAGE: [u16; 5] = [GRASS_TOP, GRASS_SIDE, LEAVES, TALL_GRASS, FERN];
     pub const FOLIAGE_GROUPS: u8 = 5;
+    /// v1.0 second gap round R7c: the dappled forest's own group (Java's
+    /// fixed `grass_color` and `foliage_color`), whose tinted copies of
+    /// [`FOLIAGE`] are in R7's layers from 4352 (the groups above end at
+    /// [`END_STONE`]).
+    pub const DAPPLED: u8 = 5;
+    pub const DAPPLED_0: u16 = 4352;
+    pub const DAPPLED_END: u16 = DAPPLED_0 + FOLIAGE.len() as u16;
     pub const END_STONE: u16 = FOLIAGE_0 + (FOLIAGE_GROUPS as u16 - 1) * FOLIAGE.len() as u16;
     pub const SPAWNER: u16 = END_STONE + 1;
     /// Nether wart's three looks: ages 0-1, age 2 and ripe (age 3).
@@ -386,7 +393,7 @@ pub mod tex {
         ];
         // v0.15 Track D's frosted ice (layers 4000..4004) and Track F's
         // explorer maps (4056..4066) set the count.
-        const ENDS2: [u32; 8] = [
+        const ENDS2: [u32; 9] = [
             super::super::frosted_ice::TEX_END as u32,
             super::super::explorer_maps::TEX_END as u32,
             // v0.16 Track A (layers 529..541), and R8b's gateway beam (541).
@@ -401,6 +408,8 @@ pub mod tex {
             crate::content::item_models::DIODE_TEX_END as u32,
             // v1.0 second gap round R6: the Java models' art (4096..).
             crate::content::model_art::TEX_END as u32,
+            // v1.0 second gap round R7c: the dappled forest's tint (4352..).
+            DAPPLED_END as u32,
         ];
         let mut max = 0;
         let mut i = 0;
@@ -478,14 +487,27 @@ pub mod tex {
         if group == 0 {
             return layer;
         }
+        if group == DAPPLED {
+            return FOLIAGE.iter().position(|&l| l == layer).map_or(layer, |i| DAPPLED_0 + i as u16);
+        }
         match FOLIAGE.iter().position(|&l| l == layer) {
             Some(i) => FOLIAGE_0 + (group as u16 - 1) * FOLIAGE.len() as u16 + i as u16,
             None => layer,
         }
     }
 
+    /// The group a detail quad tints with: those quads address 4096
+    /// layers, so the dappled forest's falls back to the dry group.
+    #[inline]
+    pub fn detail_group(group: u8) -> u8 {
+        if group == DAPPLED { 2 } else { group }
+    }
+
     /// The plain layer and foliage group a tinted layer was made from.
     pub fn untinted(layer: u16) -> Option<(u16, u8)> {
+        if (DAPPLED_0..DAPPLED_END).contains(&layer) {
+            return Some((FOLIAGE[(layer - DAPPLED_0) as usize], DAPPLED));
+        }
         let i = layer.checked_sub(FOLIAGE_0)? as usize;
         (i < (FOLIAGE_GROUPS as usize - 1) * FOLIAGE.len())
             .then(|| (FOLIAGE[i % FOLIAGE.len()], (i / FOLIAGE.len()) as u8 + 1))
@@ -1302,6 +1324,8 @@ impl Block {
         let c = if super::portal::owns(c.0) { Block::NETHER_PORTAL } else { c };
         // A thin bamboo stalk answers as the thick one (v1.0 gap track 6c).
         let c = super::overworld_blocks::thick_bamboo(c);
+        // A ceiling vine answers as the vine (v1.0 second gap round R7c).
+        let c = if c == super::overworld_blocks::CEILING_VINE { super::overworld_blocks::VINE } else { c };
         (c != self).then_some(c)
     }
 
@@ -3361,6 +3385,11 @@ pub(super) const fn make(id: u16) -> BlockInfo {
     if let Some(unlocked) = super::redstone_blocks::locked_twin(id) {
         return make(unlocked);
     }
+    // v1.0 second gap round R7c: a ceiling vine is registered and drawn
+    // as the vine (its shape is `overworld_blocks::boxes`').
+    if id == super::overworld_blocks::CEILING_VINE.0 {
+        return make(super::overworld_blocks::VINE.0);
+    }
     // A BLD-04f waterlog partner looks and collides like its original.
     let canonical = super::waterlog::canonical(id);
     if canonical != id {
@@ -4440,7 +4469,8 @@ mod tests {
 
     #[test]
     fn foliage_layers_round_trip() {
-        for group in 0..tex::FOLIAGE_GROUPS {
+        // R7c: the dappled forest's group, in its own layers.
+        for group in (0..tex::FOLIAGE_GROUPS).chain([tex::DAPPLED]) {
             for layer in tex::FOLIAGE {
                 let t = tex::tinted(layer, group);
                 assert!((t as u32) < tex::COUNT);

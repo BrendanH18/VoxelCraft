@@ -2004,7 +2004,8 @@ mod tests {
         // texture, 4088-4090) and final F10 (the repeater's and
         // comparator's tops, 4092-4095) and the second gap round's R6 (the
         // Java models' art, 4096-4138) have grown the array since.
-        assert_eq!(tex::COUNT, 4139, "the block array grew");
+        // R7c: the dappled forest's tint layers (4352..4357).
+        assert_eq!(tex::COUNT, 4357, "the block array grew");
         for &l in &layers {
             tile(l);
         }

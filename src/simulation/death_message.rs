@@ -324,7 +324,7 @@ impl FallLocation {
             )
         {
             Self::Ladder
-        } else if crate::world::overworld_blocks::vine_wall(b).is_some() {
+        } else if crate::world::overworld_blocks::is_vine(b) {
             Self::Vines
         } else if let Some((vine, _)) = nb::Vine::of(b) {
             match vine {

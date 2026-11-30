@@ -45,6 +45,7 @@ impl World {
                 && ob::bud_facing(b).is_none()
                 && super::gen5_blocks::spike_of(b).is_none()
                 && super::gen5_blocks::shelf_of(b).is_none()
+                && b != ob::CEILING_VINE
             {
                 continue;
             }
@@ -553,7 +554,7 @@ impl World {
     /// plants need a ceiling, wall plants a wall, waterlogged plants water.
     pub fn overworld_placement_ok(&self, at: IVec3, block: Block) -> Option<bool> {
         let block = block.canonical();
-        if !(ob::FIRST..=ob::LAST).contains(&block.0) && ob::bud_facing(block).is_none() {
+        if !(ob::FIRST..=ob::LAST).contains(&block.0) && ob::bud_facing(block).is_none() && block != ob::CEILING_VINE {
             return None;
         }
         // Kelp and seagrass need a water source (`KelpBlock`/`SeagrassBlock`
@@ -712,6 +713,29 @@ mod tests {
         w.set_block(vine, ob::vine(Facing::North));
         assert_eq!(w.overworld_placement_ok(vine, ob::vine(Facing::North)), Some(true));
         w.set_block(wall, Block::AIR);
+        assert_eq!(w.get_block(vine), Some(Block::AIR));
+    }
+    /// v1.0 second gap round R7c (GEN-02c): Java's vine `up` face. A vine
+    /// placed on a block's underside hangs under it, holds while the block
+    /// is there, drops as a vine and is climbable, and falls when it goes.
+    #[test]
+    fn ceiling_vines_hang_under_their_block_and_fall_without_it() {
+        let mut w = world();
+        let roof = IVec3::new(6, 80, 6);
+        w.set_block(roof, Block::STONE);
+        let vine = roof - IVec3::Y;
+        let placed = ob::placed(ob::VINE, IVec3::NEG_Y).unwrap();
+        assert_eq!(placed, ob::CEILING_VINE);
+        assert_eq!(w.overworld_placement_ok(vine, placed), Some(true));
+        assert_eq!(w.overworld_placement_ok(vine + IVec3::X * 3, placed), Some(false), "no ceiling");
+        w.set_block(vine, placed);
+        assert_eq!(w.get_block(vine), Some(ob::CEILING_VINE));
+        assert!(ob::is_vine(placed) && ob::vine_wall(placed).is_none());
+        assert!(placed.is_climbable() && placed.is_replaceable());
+        assert_eq!(placed.name(), "vines");
+        assert_eq!(placed.base(), ob::VINE);
+        assert_eq!(ob::boxes(placed).map(|b| (b[0].min, b[0].max)), Some(([0, 15, 0], [16, 16, 16])));
+        w.set_block(roof, Block::AIR);
         assert_eq!(w.get_block(vine), Some(Block::AIR));
     }
     #[test]

@@ -21,6 +21,7 @@
 //! | 1    | 16-20 | water surface drop of the upper edge, 1/16 block   |
 //! | 1    | 21-24 | texture layer, high 4 bits (normal and cross quads) |
 //! | 1    | 25-26 | random variant group (v1.0 final track F3)         |
+//! | 1    | 29    | texture layer bit 12 (normal and cross quads, R7c) |
 //! | 2    | 0-31  | per corner: sky light (low 4 bits), block light    |
 //!
 //! For a face on axis `d` the u and v axes are `(d + 1) % 3` and
@@ -476,6 +477,11 @@ const DROP_SHIFT: u64 = 26;
 const GROUP_SHIFT: u64 = 12;
 /// Word 1 bits of a normal quad's variant group (see the module docs).
 const WORD_GROUP_SHIFT: u32 = 25;
+/// v1.0 second gap round R7c: layer bit 12 of a normal or cross quad, for
+/// the dappled forest's tinted layers (4352..): word 1 bit 29, and bit 15
+/// of the merge key (the variant group uses its bits 12-13).
+const WORD_LAYER_BIT_12: u32 = 29;
+const LAYER_BIT_12_SHIFT: u64 = 15;
 
 /// What face culling and water surfaces see: waterlogged blocks are water
 /// (their own model is added separately), except a waterlogged cube that
@@ -828,6 +834,9 @@ fn mesh_region(r: &Region, foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE], origin: glam
                             _ => (uu, slice),
                         };
                         let layer = tex::tinted(b.info().tex[face], foliage[x + z * CHUNK_SIZE]) as u64;
+                        // R7c: layer bit 12 (the dappled tint's layers) in
+                        // key bit 15, above the variant group's two bits.
+                        let layer = (layer & 0xFFF) | (layer >> 12 & 1) << LAYER_BIT_12_SHIFT;
                         let drop = (b.top_drop() as u64) << DROP_SHIFT;
                         let group = if kind == 0 { variants::group(b) as u64 } else { 0 };
                         key = PRESENT
@@ -879,7 +888,7 @@ fn mesh_region(r: &Region, foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE], origin: glam
                     // (For water the AO bits hold the surface drop.)
                     let flip = flip_diagonal(((key >> AO_SHIFT) & 0xFF) as u32, (key >> LIGHT_SHIFT) as u32);
                     let kind = ((key >> KIND_SHIFT) & 3) as usize;
-                    let layer = (key & 0xFFF) as u32;
+                    let layer = ((key & 0xFFF) | (key >> LAYER_BIT_12_SHIFT & 1) << 12) as u32;
                     // Water has no AO; its upper edge is lowered instead.
                     let (corner_ao, drop) = if kind == 2 {
                         (0xFF, ((key >> AO_SHIFT) & 31) as u32)
@@ -901,8 +910,9 @@ fn mesh_region(r: &Region, foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE], origin: glam
                         (layer & 255)
                             | corner_ao << 8
                             | drop << 16
-                            | (layer >> 8) << 21
-                            | (((key >> GROUP_SHIFT) & 15) as u32) << WORD_GROUP_SHIFT,
+                            | (layer >> 8 & 15) << 21
+                            | (((key >> GROUP_SHIFT) & 7) as u32) << WORD_GROUP_SHIFT
+                            | (layer >> 12 & 1) << WORD_LAYER_BIT_12,
                         (key >> LIGHT_SHIFT) as u32,
                     ]);
                     uu += w;
@@ -950,7 +960,7 @@ fn mesh_region(r: &Region, foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE], origin: glam
                     Some(crate::world::redstone_blocks::Component::Trapdoor { .. })
                 )
                 || b.is_ladder()
-                || crate::world::overworld_blocks::vine_wall(b).is_some()
+                || crate::world::overworld_blocks::is_vine(b)
                 || b.is_door()
                 || b.is_rail()
                 || b == crate::world::frog_blocks::FROGSPAWN
@@ -975,7 +985,9 @@ fn mesh_region(r: &Region, foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE], origin: glam
                 OPAQUE
             };
             let (x, y, z) = (i % D - MARGIN, i / (D * D) - MARGIN, i / D % D - MARGIN);
-            let layer = tex::tinted(b.info().tex[face], foliage[x + z * CHUNK_SIZE]) as u32;
+            // R7c: detail quads address 4096 layers, so the dappled tint's
+            // (from 4352) falls back to the dry group there.
+            let layer = tex::tinted(b.info().tex[face], tex::detail_group(foliage[x + z * CHUNK_SIZE])) as u32;
             if let Some(rail) = b.rail_shape() {
                 if face == 2 || face == 3 {
                     // Detail lower-u values 17..20 tag the four slopes; all
@@ -1221,7 +1233,7 @@ fn mesh_region(r: &Region, foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE], origin: glam
         for face in [6u32, 7] {
             cross.push([
                 pos | face << 18 | turn | shift,
-                (layer & 255) | 0xFF << 8 | (layer >> 8) << 21,
+                (layer & 255) | 0xFF << 8 | (layer >> 8 & 15) << 21 | (layer >> 12 & 1) << WORD_LAYER_BIT_12,
                 l * 0x0101_0101,
             ]);
         }
@@ -1417,6 +1429,33 @@ mod tests {
         world.update_block_light();
         let placed = blocks.iter().map(|&(p, _)| world.get_block(at(p)).unwrap_or(Block::AIR)).collect();
         (build(&world.mesh_input(glam::IVec3::new(0, 2, 0)), &mut Region::default()), placed)
+    }
+
+    /// v1.0 second gap round R7c: in a dappled forest column (foliage
+    /// group 5) grass tops, oak leaves and tall grass draw the dappled
+    /// tint's layers from 4352, whose bit 12 normal and cross quads carry
+    /// in word 1 bit 29; a cell elsewhere keeps the plain layer.
+    #[test]
+    fn dappled_forest_foliage_draws_its_own_layers() {
+        let columns = (-1..=1).flat_map(|z| (-1..=1).map(move |x| glam::IVec2::new(x, z)));
+        let mut world = crate::world::lighting::flat_test_world(columns, -64);
+        world.edit(glam::IVec3::new(4, 70, 4), Block::GRASS, false);
+        world.edit(glam::IVec3::new(8, 70, 8), Block::LEAVES, false);
+        world.edit(glam::IVec3::new(12, 70, 12), Block::TALL_GRASS, false);
+        let mut input = world.mesh_input(glam::IVec3::new(0, 2, 0));
+        input.foliage = Box::new([tex::DAPPLED; CHUNK_SIZE * CHUNK_SIZE]);
+        let m = build(&input, &mut Region::default());
+        let layers: Vec<u32> = m
+            .quads
+            .iter()
+            .filter(|q| q[1] & DETAIL == 0)
+            .map(|q| (q[1] & 255) | (q[1] >> 21 & 15) << 8 | (q[1] >> WORD_LAYER_BIT_12 & 1) << 12)
+            .collect();
+        for plain in [tex::GRASS_TOP, tex::LEAVES, tex::TALL_GRASS] {
+            let tinted = u32::from(tex::tinted(plain, tex::DAPPLED));
+            assert!(tinted >= u32::from(tex::DAPPLED_0) && tinted < u32::from(tex::DAPPLED_END));
+            assert!(layers.contains(&tinted), "{plain} as {tinted}: {layers:?}");
+        }
     }
 
     #[test]

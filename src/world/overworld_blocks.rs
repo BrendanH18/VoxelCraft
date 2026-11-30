@@ -423,6 +423,17 @@ pub const fn vine(wall: Facing) -> Block {
     Block(2054 + wall as u16)
 }
 
+/// v1.0 second gap round R7c (GEN-02c): Java's vine with only its `up`
+/// face, under a ceiling (`VineBlock.UP`; `VinesFeature` tries the block
+/// above first). R7's first reserved state; it answers as the vine for
+/// every property but its shape and support ([`Block::alias`]).
+pub const CEILING_VINE: Block = Block(14214);
+
+/// Any vine: on a wall or under a ceiling.
+pub fn is_vine(b: Block) -> bool {
+    vine_wall(b).is_some() || b == CEILING_VINE
+}
+
 /// The wall a vine hangs on.
 pub fn vine_wall(b: Block) -> Option<Facing> {
     (2054..=2057).contains(&b.0).then(|| Facing::ALL[(b.0 - 2054) as usize])
@@ -666,7 +677,7 @@ pub const fn base(id: u16) -> Option<Block> {
         2023 | 2024 => BAMBOO,
         2031 => PALE_HANGING_MOSS_TIP,
         2042 | 2044 | 2046 | 2048 | 2050 | 2052 => Block(id - 1),
-        2055..=2057 => VINE,
+        2055..=2057 | 14214 => VINE,
         2059..=2061 => SWEET_BERRY_BUSH,
         2160..=2164 => MANGROVE_PROPAGULE,
         SAPLING_STAGE_ONE..=SAPLING_STAGE_ONE_LAST => STAGE_ZERO[(id - SAPLING_STAGE_ONE) as usize],
@@ -981,6 +992,8 @@ pub fn hangs_from(block: Block, above: Block) -> Option<bool> {
         1944..=1947 => sturdy(above) || matches!(above.0, 1944..=1947),
         1948 | 1949 => sturdy(above),
         2030 | 2031 => sturdy(above) || above.is_leaves() || above == PALE_HANGING_MOSS,
+        // R7c: a ceiling vine holds to what a wall vine holds to.
+        14214 => sturdy(above) || above.is_leaves() || above.is_log(),
         _ => return None,
     })
 }
@@ -1057,6 +1070,8 @@ pub fn boxes(b: Block) -> Option<&'static [super::shape::Box16]> {
         [bx([0, 0, 0], [1, 16, 16])],
     ];
     static DRIPLEAF: [B; 1] = [bx([0, 11, 0], [16, 15, 16])];
+    // `VineBlock`'s up face: the plate under the ceiling.
+    static CEILING_VINE_BOX: [B; 1] = [bx([0, 15, 0], [16, 16, 16])];
     static BAMBOO_POST: [B; 1] = [bx([6, 0, 6], [10, 16, 10])];
     static COCOA_PODS: [[[B; 1]; 4]; 3] = {
         // Age 0 is 4x5x4, age 1 6x7x6, age 2 8x9x8, hanging under the top
@@ -1111,6 +1126,7 @@ pub fn boxes(b: Block) -> Option<&'static [super::shape::Box16]> {
     Some(match thick_bamboo(b).0 {
         2400..=2415 => &WALL_BUD_BOXES[(b.0 - WALL_BUDS) as usize],
         2054..=2057 => &VINES[(b.0 - 2054) as usize],
+        14214 => &CEILING_VINE_BOX,
         1950 => &DRIPLEAF,
         2022..=2024 => &BAMBOO_POST,
         2062..=2073 => {
@@ -1177,6 +1193,8 @@ pub fn placed(block: Block, normal: IVec3) -> Option<Block> {
         1914 => pointed_dripstone(normal.y < 0, Thickness::Tip),
         1926..=1929 if normal.y < 0 => Block(block.0 + 4),
         1926..=1929 if normal.y == 0 => amethyst_bud_facing(block.0 - 1926, normal),
+        // R7c: on a block's underside, the vine's up face.
+        2054 if normal.y < 0 => CEILING_VINE,
         2054 => {
             let wall = Facing::from_offset(-normal)?;
             vine(wall)
