@@ -211,7 +211,13 @@ impl World {
             if self.get_block(p) != Some(landed) {
                 return;
             }
-            self.redstone_shape_update(p, landed, d);
+            self.redstone_shape_update(
+                p,
+                landed,
+                d,
+                super::super::redstone_order::flags::UPDATE_CLIENTS,
+                super::super::redstone_order::SHAPE_UPDATE_LIMIT,
+            );
         }
     }
 

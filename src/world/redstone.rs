@@ -126,9 +126,11 @@ fn is_diode(b: Block) -> bool {
     matches!(r::component(b), Some(Component::Repeater { .. } | Component::Comparator { .. }))
 }
 
-/// Java's `hasAnalogOutputSignal`: blocks a comparator reads.
-pub(super) fn has_analog_output(w: &World, p: IVec3, b: Block) -> bool {
-    b != Block::AIR && w.container_signal(p).is_some()
+/// Java's `hasAnalogOutputSignal`: blocks a comparator reads, a property
+/// of the block (the catalogue's `analog` column, compared with Java 26.3's
+/// inventory both ways), whatever its block entity holds.
+pub(super) fn has_analog_output(b: Block) -> bool {
+    super::redstone_catalogue::has_analog_output_signal(b)
 }
 
 /// The six sides, in the order signal reads take them (any order gives
@@ -176,8 +178,10 @@ pub(super) struct RedstoneState {
     /// by the entity tick.
     frame_signal: FxHashMap<(IVec3, IVec3), u8>,
     pub(super) trip_pulse: FxHashMap<IVec3, u64>,
-    /// `RedstoneTorchBlock.RECENT_TOGGLES`, by torch.
-    toggles: FxHashMap<IVec3, VecDeque<u64>>,
+    /// `RedstoneTorchBlock.RECENT_TOGGLES`: one list for the level, in
+    /// toggle order, pruned from the front as entries pass 60 ticks. A
+    /// broken torch's entries stay until they age out, as Java's do.
+    toggles: VecDeque<(IVec3, u64)>,
     comparator: FxHashMap<IVec3, u8>,
     /// Tracks powered edges for manually operable doors and gates.
     powered: FxHashSet<IVec3>,
@@ -252,7 +256,6 @@ impl World {
             // The observer's `affectNeighborsAfterRemoval` asks whether a tick was pending.
             self.redstone.order.removed_tick = self.redstone.pending.remove(&p).map(|_| p);
             self.redstone.comparator.remove(&p);
-            self.redstone.toggles.remove(&p);
             self.redstone.powered.remove(&p);
         }
         self.track_tripwire(p, old, new);
@@ -527,6 +530,15 @@ impl World {
         }
     }
 
+    /// `RedstoneTorchBlock.isToggledTooFrequently`: records a toggle at `p`
+    /// when `add`, then whether the level's list holds eight at `p`.
+    fn torch_toggled_too_often(&mut self, p: IVec3, add: bool) -> bool {
+        if add {
+            self.redstone.toggles.push_back((p, self.redstone.tick));
+        }
+        self.redstone.toggles.iter().filter(|&&(q, _)| q == p).take(8).count() >= 8
+    }
+
     pub fn repeater_locked(&self, p: IVec3) -> bool {
         matches!(self.get_block(p).and_then(r::component), Some(Component::Repeater { facing, .. }) if self.diode_side(p, facing, true) > 0)
     }
@@ -555,15 +567,22 @@ impl World {
     fn comparator_input(&self, p: IVec3, facing: Facing) -> u8 {
         let mut input = self.diode_input(p, facing);
         let rear = p - facing.offset();
-        // Shelves and chiseled bookshelves read by side (`world::wood`).
-        let signal = |q: IVec3| self.wood_comparator_signal(q, p - q).or_else(|| self.container_signal(q));
+        // `hasAnalogOutputSignal` decides; `getAnalogOutputSignal` reads it
+        // (shelves and chiseled bookshelves by side, `world::wood`), 0 when
+        // its block entity holds nothing to read.
+        let signal = |q: IVec3| {
+            let b = self.get_block(q)?;
+            has_analog_output(b).then(|| {
+                self.wood_comparator_signal(q, facing.offset()).or_else(|| self.container_signal(q)).unwrap_or(0)
+            })
+        };
         if let Some(value) = signal(rear) {
             input = value;
         } else if input < 15 && self.get_block(rear).is_some_and(conductor) {
             // `ComparatorBlock.getInputSignal`: through a conductor, the larger
             // of the block behind it and an item frame hung on its far side.
             let far = rear - facing.offset();
-            let block = self.wood_comparator_signal(far, facing.offset()).or_else(|| self.container_signal(far));
+            let block = signal(far);
             let frame = self.redstone.frame_signal.get(&(far, -facing.offset())).copied();
             if let Some(value) = block.max(frame) {
                 input = value;
@@ -954,27 +973,25 @@ impl World {
                 | Component::Hopper { .. },
             ) => self.automation_tick(p, b),
             Some(Component::Torch { mount, lit }) => {
-                // `RedstoneTorchBlock.tick` with its `RECENT_TOGGLES` window.
+                // `RedstoneTorchBlock.tick` with its `RECENT_TOGGLES` window:
+                // the level's list loses its entries older than 60 ticks.
                 let powered = self.signal_from(p + r::support(mount), -r::support(mount), true) > 0;
                 let now = self.redstone.tick;
-                let history = self.redstone.toggles.entry(p).or_default();
-                while history.front().is_some_and(|&t| now - t > 60) {
-                    history.pop_front();
+                while self.redstone.toggles.front().is_some_and(|&(_, t)| now - t > 60) {
+                    self.redstone.toggles.pop_front();
                 }
                 if lit {
                     if powered {
                         self.set_block_flags(p, r::torch(mount, false), flags::UPDATE_ALL);
-                        let history = self.redstone.toggles.entry(p).or_default();
-                        history.push_back(now);
-                        if history.len() >= 8 {
+                        if self.torch_toggled_too_often(p, true) {
+                            // `levelEvent(1502)`: the burnout's fizz and
+                            // smoke, then a tick for the block now there.
+                            self.env_cue(p, crate::env_cues::Cue::RedstoneTorchBurnout);
                             self.schedule_redstone(p, 160, priority::NORMAL);
                         }
                     }
-                } else if !powered && self.redstone.toggles.get(&p).is_none_or(|h| h.len() < 8) {
+                } else if !powered && !self.torch_toggled_too_often(p, false) {
                     self.set_block_flags(p, r::torch(mount, true), flags::UPDATE_ALL);
-                }
-                if self.redstone.toggles.get(&p).is_some_and(VecDeque::is_empty) {
-                    self.redstone.toggles.remove(&p);
                 }
             }
             Some(Component::Repeater { facing, delay, on }) if !self.repeater_locked(p) => {
@@ -1111,9 +1128,10 @@ impl World {
         self.redstone.tick += 1;
         // Java's `handlingTick` spans block ticks and block events.
         self.pistons.handling_tick = true;
+        // Every due tick in a ticking cell, in the global drain order; the
+        // cap applies to the merged order below, as Java's does.
         let mut due_ticks = Vec::new();
-        while due_ticks.len() < order::MAX_SCHEDULED_TICKS {
-            let Some(&Reverse((due, priority, sequence, xyz, family))) = self.redstone.scheduled.peek() else { break };
+        while let Some(&Reverse((due, priority, sequence, xyz, family))) = self.redstone.scheduled.peek() {
             if due > self.redstone.tick {
                 break;
             }
@@ -1136,7 +1154,12 @@ impl World {
         }
         if !due_ticks.is_empty() {
             let mut collected = std::mem::take(&mut self.redstone.order.collected);
-            World::order_collected(&mut due_ticks, &mut collected);
+            World::order_collected(&mut due_ticks, &mut collected, order::MAX_SCHEDULED_TICKS);
+            // Ticks past the cap stay scheduled for a later tick.
+            for (due, priority, sequence, p, family) in due_ticks {
+                self.redstone.pending.insert(p, (due, family, sequence));
+                self.redstone.scheduled.push(Reverse((due, priority, sequence, p.to_array(), family)));
+            }
             for &(p, family) in &collected {
                 self.redstone.order.this_tick.insert(p, family);
             }
@@ -1573,7 +1596,9 @@ impl World {
                 }
                 ("e", values) => self.load_block_event(p, values),
                 ("h", &[age]) if (0..=60).contains(&age) && age as u64 <= tick => {
-                    self.redstone.toggles.entry(p).or_default().push_back(tick - age as u64);
+                    let at = tick - age as u64;
+                    let i = self.redstone.toggles.partition_point(|&(_, t)| t <= at);
+                    self.redstone.toggles.insert(i, (p, at));
                 }
                 ("w", &[delay]) if delay > 0 => {
                     self.redstone.trip_pulse.insert(p, tick.saturating_add(delay as u64));
@@ -1709,7 +1734,9 @@ impl World {
     /// `updateShape` reactions: observers start a pulse when their watched
     /// neighbour changes; attached switches, torches and plates break when
     /// the change came from their support and it no longer holds them.
-    pub(super) fn redstone_shape_update(&mut self, p: IVec3, b: Block, toward: IVec3) {
+    /// `updateShape` of `b` at `p` for its neighbour at `p + toward`, with
+    /// the shape update's flags and `updateLimit` for `updateOrDestroy`.
+    pub(super) fn redstone_shape_update(&mut self, p: IVec3, b: Block, toward: IVec3, flags: u16, limit: u16) {
         match r::component(b) {
             // v1.0 second gap round R15: `RepeaterBlock.updateShape`: from
             // any side off its own axis (up and down too) it stores
@@ -1724,7 +1751,8 @@ impl World {
             {
                 let next = r::with_lock(b, self.diode_side(p, facing, true) > 0);
                 if next != b {
-                    self.set_block_flags(p, next, flags::UPDATE_CLIENTS);
+                    // `updateOrDestroy`: `setBlock(flags & -33, updateLimit)`.
+                    self.set_block_limited(p, next, flags & !flags::UPDATE_SUPPRESS_DROPS, limit);
                 }
             }
             Some(Component::Observer { facing, on: false }) if r::direction(facing) == toward => {
@@ -1738,21 +1766,21 @@ impl World {
                     && self.get_block(p + toward).is_some()
                     && !self.redstone_supported(p, b) =>
             {
-                self.destroy_redstone_block(p, b);
+                self.destroy_redstone_block_limited(p, b, limit);
             }
             // `PistonHeadBlock.updateShape`: from its base's side, a head
             // that can't survive breaks (v0.17 Track B).
             Some(Component::PistonHead { facing, sticky })
                 if toward == -r::direction(facing) && !self.head_survives(p, facing, sticky) =>
             {
-                self.destroy_redstone_block(p, b);
+                self.destroy_redstone_block_limited(p, b, limit);
             }
             // `BasePressurePlateBlock`/`RedStoneWireBlock.updateShape` toward `DOWN`.
             Some(Component::Plate { .. } | Component::Wire(_))
                 if toward == IVec3::NEG_Y
                     && self.get_block(p - IVec3::Y).is_some_and(|below| !b.can_stay_on(below)) =>
             {
-                self.destroy_redstone_block(p, b);
+                self.destroy_redstone_block_limited(p, b, limit);
             }
             _ => {}
         }
@@ -1760,8 +1788,14 @@ impl World {
 
     /// `Level.destroyBlock` with drops.
     fn destroy_redstone_block(&mut self, p: IVec3, b: Block) {
+        self.destroy_redstone_block_limited(p, b, order::SHAPE_UPDATE_LIMIT);
+    }
+
+    /// `Level.destroyBlock(pos, true, null, updateLimit)`: drops, then
+    /// `setBlock(air, UPDATE_ALL, updateLimit)`.
+    fn destroy_redstone_block_limited(&mut self, p: IVec3, b: Block, limit: u16) {
         self.spill_block(p, b);
-        self.set_block_flags(p, Block::AIR, flags::UPDATE_ALL);
+        self.set_block_limited(p, Block::AIR, flags::UPDATE_ALL, limit);
     }
 
     /// `BlockBehaviour.affectNeighborsAfterRemoval` for `old`.
@@ -1971,6 +2005,30 @@ mod tests {
         put(w, p, b);
     }
 
+    /// R15c (difference 8 of the update-order record): a shape update's
+    /// `setBlock` passes `updateLimit - 1` on, and at 0 sends none.
+    #[test]
+    fn shape_updates_stop_at_javas_update_limit() {
+        let mut w = world();
+        let shapes =
+            |w: &mut World| w.take_redstone_trace().iter().filter(|t| matches!(t, order::Traced::Shape(..))).count();
+        w.trace_redstone(true);
+        put(&mut w, AT, Block::STONE);
+        assert_eq!(shapes(&mut w), 6);
+        assert!(w.set_block_limited(AT, Block::DIRT, flags::UPDATE_ALL, 1));
+        assert_eq!(shapes(&mut w), 6);
+        assert!(w.set_block_limited(AT, Block::STONE, flags::UPDATE_ALL, 0));
+        assert_eq!(shapes(&mut w), 0);
+        // An observer watching the cell misses a change made at the limit.
+        let observer = AT + IVec3::X;
+        put(&mut w, observer, r::observer(Facing::West as u8, false));
+        ticks(&mut w, 4);
+        assert!(w.set_block_limited(AT, Block::DIRT, flags::UPDATE_ALL, 0));
+        assert!(!w.redstone.pending.contains_key(&observer));
+        assert!(w.set_block_limited(AT, Block::STONE, flags::UPDATE_ALL, 1));
+        assert!(w.redstone.pending.contains_key(&observer));
+    }
+
     #[test]
     fn wire_decays_fifteen_steps_and_clears_loops_without_recursion() {
         let mut w = world();
@@ -2059,7 +2117,8 @@ mod tests {
         }
         // `RedstoneTorchBlock.tick`: the eighth toggle in 60 ticks schedules
         // a 160-tick tick, which relights it once the toggles age out.
-        assert_eq!(w.redstone.toggles[&AT].len(), 8);
+        assert_eq!(w.redstone.toggles.iter().filter(|t| t.0 == AT).count(), 8);
+        assert_eq!(w.take_env_cues(), vec![(AT, crate::env_cues::Cue::RedstoneTorchBurnout)]);
         ticks(&mut w, 157);
         assert!(!on(&w, AT));
         ticks(&mut w, 1);
@@ -2273,7 +2332,7 @@ mod tests {
         ticks(&mut w, 10);
         assert_eq!(w.get_block(AT), Some(Block(1211)));
         assert!(!w.redstone.pending.contains_key(&AT));
-        w.redstone.toggles.entry(AT).or_default().push_back(w.redstone.tick - 2);
+        w.redstone.toggles.push_back((AT, w.redstone.tick - 2));
         let save = w.redstone_to_string();
         assert!(save.starts_with("v2,"), "{save}");
         restored.load_redstone(&save);
@@ -2285,7 +2344,7 @@ mod tests {
         // A v1 save's burnout deadline is dropped; its history and pending tick still load.
         restored.load_redstone("v1,40,3|b,8,145,8,120|h,8,145,8,2");
         assert_eq!(restored.redstone.tick, 40);
-        assert_eq!(restored.redstone.toggles[&AT], VecDeque::from([38]));
+        assert_eq!(restored.redstone.toggles, VecDeque::from([(AT, 38)]));
     }
 
     #[test]
