@@ -286,7 +286,8 @@ impl Generator {
                     }
                     let mut rng = Rng(hash3(cx, cz, i as i32, self.seed ^ SALT));
                     let origin = IVec3::new(cx * JAVA_CELL, 0, cz * JAVA_CELL);
-                    let mut run = Run { g: self, base: &mut b, blocks: &mut *blocks, lo, hi, biomes, noise: &noise, chunk: base };
+                    let mut run =
+                        Run { g: self, base: &mut b, blocks: &mut *blocks, lo, hi, biomes, noise: &noise, chunk: base };
                     run.step(steps, cfg, origin, &mut rng);
                 }
             }
@@ -359,7 +360,10 @@ impl Run<'_, '_> {
         let ty = m["type"].as_str().unwrap_or("").trim_start_matches("minecraft:");
         let has_height = |s: &[Value]| {
             s.iter().any(|m| {
-                matches!(m["type"].as_str().unwrap_or("").trim_start_matches("minecraft:"), "height_range" | "heightmap")
+                matches!(
+                    m["type"].as_str().unwrap_or("").trim_start_matches("minecraft:"),
+                    "height_range" | "heightmap"
+                )
             })
         };
         // Positions a step can still move by (in_square: 15, offsets: 10).
@@ -370,7 +374,9 @@ impl Run<'_, '_> {
                     "count" => jf::int(&m["count"], rng),
                     "noise_based_count" => {
                         let factor = m["noise_factor"].as_f64().unwrap_or(1.0);
-                        let n = f64::from(self.noise.noise2((f64::from(p.x) / factor) as f32, (f64::from(p.z) / factor) as f32));
+                        let n = f64::from(
+                            self.noise.noise2((f64::from(p.x) / factor) as f32, (f64::from(p.z) / factor) as f32),
+                        );
                         let offset = m["noise_offset"].as_f64().unwrap_or(0.0);
                         ((n + offset) * m["noise_to_count_ratio"].as_f64().unwrap_or(1.0)).ceil() as i32
                     }

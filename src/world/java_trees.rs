@@ -22,8 +22,8 @@ use glam::{IVec2, IVec3};
 use super::{Biome, Block, CHUNK_SIZE_I, CHUNK_VOLUME, Generator, SEA_LEVEL, TREE_REACH, TREE_TOP, ob};
 use crate::world::block::{Facing, Wood};
 use crate::world::chunk::index;
-use crate::world::noise::hash3;
 use crate::world::java_feature::{self as jf, JavaRandom};
+use crate::world::noise::hash3;
 use crate::world::structure::Rng;
 use serde_json::Value;
 
@@ -244,7 +244,11 @@ fn choose(cfg: &Value, rng: &mut Rng) -> Value {
             cfg["default"].clone()
         }
         "random_boolean_selector" => {
-            if rng.next_bool() { cfg["feature_true"].clone() } else { cfg["feature_false"].clone() }
+            if rng.next_bool() {
+                cfg["feature_true"].clone()
+            } else {
+                cfg["feature_false"].clone()
+            }
         }
         "weighted_random_selector" => {
             let f = list("features");
@@ -268,7 +272,9 @@ fn choose(cfg: &Value, rng: &mut Rng) -> Value {
 fn fallen(choice: &Value) -> Option<(Wood, bool)> {
     let name = match choice {
         Value::String(s) => s.trim_start_matches("minecraft:").to_owned(),
-        Value::Object(o) => o.get("feature").and_then(Value::as_str).unwrap_or("").trim_start_matches("minecraft:").to_owned(),
+        Value::Object(o) => {
+            o.get("feature").and_then(Value::as_str).unwrap_or("").trim_start_matches("minecraft:").to_owned()
+        }
         _ => return None,
     };
     Some(match name.as_str() {
@@ -380,7 +386,7 @@ impl Generator {
             return None;
         }
         let ground = IVec3::new(at.x, col.height, at.y);
-        let Some(sel) = jf::configured_named(selector(f)) else { return None };
+        let sel = jf::configured_named(selector(f))?;
         // Generation 5's poplars stay the engine's port (`poplar_trees`);
         // the dappled forest's spruces are Java's `spruce_checked` (R7b).
         if f == Feature::Dappled {

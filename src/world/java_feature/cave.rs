@@ -295,9 +295,7 @@ fn multiface_state(kind: Multiface, old: Block, d: usize, against: Block) -> Opt
         return None;
     }
     match cb::multiface_of(old) {
-        Some((k, faces, wet)) if k == kind => {
-            (faces & (1 << d) == 0).then(|| cb::multiface(kind, faces | 1 << d, wet))
-        }
+        Some((k, faces, wet)) if k == kind => (faces & (1 << d) == 0).then(|| cb::multiface(kind, faces | 1 << d, wet)),
         _ if air(old) || old == Block::WATER => Some(cb::multiface(kind, 1 << d, old == Block::WATER)),
         _ => None,
     }

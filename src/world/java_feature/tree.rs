@@ -467,7 +467,8 @@ impl<'a> Tree<'a, '_> {
                         let dx = origin.x - start.x;
                         let dz = origin.z - start.z;
                         let branch_height = f64::from(start.y) - f64::from(dx * dx + dz * dz).sqrt() * 0.381;
-                        let branch_top = if branch_height > f64::from(trunk_top) { trunk_top } else { branch_height as i32 };
+                        let branch_top =
+                            if branch_height > f64::from(trunk_top) { trunk_top } else { branch_height as i32 };
                         let base = IVec3::new(origin.x, branch_top, origin.z);
                         if self.make_limb(base, start, false) {
                             coords.push((start, base.y));
@@ -871,7 +872,8 @@ impl<'a> Tree<'a, '_> {
                     self.leaves_row(fp, at, r, y, a.double);
                     y -= 1;
                 }
-                let (hang, ext) = (fnum(fp, "hanging_leaves_chance", 0.0), fnum(fp, "hanging_leaves_extension_chance", 0.0));
+                let (hang, ext) =
+                    (fnum(fp, "hanging_leaves_chance", 0.0), fnum(fp, "hanging_leaves_extension_chance", 0.0));
                 self.leaves_row_hanging(fp, at, r, -1, a.double, hang, ext);
                 self.leaves_row_hanging(fp, at, r - 1, -2, a.double, hang, ext);
             }
@@ -925,19 +927,11 @@ impl<'a> Tree<'a, '_> {
 
     /// `shouldSkipLocationSigned`.
     fn skip_signed(&mut self, fp: &Value, dx: i32, y: i32, dz: i32, r: i32, double: bool) -> bool {
-        if ty(fp) == "dark_oak_foliage_placer"
-            && y == 0
-            && double
-            && (dx == -r || dx >= r)
-            && (dz == -r || dz >= r)
-        {
+        if ty(fp) == "dark_oak_foliage_placer" && y == 0 && double && (dx == -r || dx >= r) && (dz == -r || dz >= r) {
             return true;
         }
-        let (mx, mz) = if double {
-            (dx.abs().min((dx - 1).abs()), dz.abs().min((dz - 1).abs()))
-        } else {
-            (dx.abs(), dz.abs())
-        };
+        let (mx, mz) =
+            if double { (dx.abs().min((dx - 1).abs()), dz.abs().min((dz - 1).abs())) } else { (dx.abs(), dz.abs()) };
         self.skip(fp, mx, y, mz, r, double)
     }
 
@@ -1047,7 +1041,9 @@ impl<'a> Tree<'a, '_> {
                     let base = lowest(&logs, &roots);
                     let Some(min_y) = base.first().map(|p| p.y) else { continue };
                     for &p in base.iter().filter(|p| p.y == min_y) {
-                        for c in [IVec3::new(-1, 0, -1), IVec3::new(2, 0, -1), IVec3::new(-1, 0, 2), IVec3::new(2, 0, 2)] {
+                        for c in
+                            [IVec3::new(-1, 0, -1), IVec3::new(2, 0, -1), IVec3::new(-1, 0, 2), IVec3::new(2, 0, 2)]
+                        {
                             self.ground_circle(&d["provider"], p + c);
                         }
                         for _ in 0..5 {
@@ -1074,7 +1070,10 @@ impl<'a> Tree<'a, '_> {
                         })
                     });
                     if let Some(p) = site {
-                        self.decoration(p, crate::world::creaking::block(0, crate::world::creaking::Activity::Dormant, true));
+                        self.decoration(
+                            p,
+                            crate::world::creaking::block(0, crate::world::creaking::Activity::Dormant, true),
+                        );
                     }
                 }
                 "pale_moss" => {
@@ -1196,11 +1195,8 @@ impl<'a> Tree<'a, '_> {
         let lo = lo - IVec3::new(radius, height, radius);
         let hi = hi + IVec3::new(radius, height, radius);
         for _ in 0..tries {
-            let p = IVec3::new(
-                self.rng.between(lo.x, hi.x),
-                self.rng.between(lo.y, hi.y),
-                self.rng.between(lo.z, hi.z),
-            );
+            let p =
+                IVec3::new(self.rng.between(lo.x, hi.x), self.rng.between(lo.y, hi.y), self.rng.between(lo.z, hi.z));
             let above = p + IVec3::Y;
             let up = self.level.get(above);
             if (air(up) || ob::vine_wall(up).is_some())

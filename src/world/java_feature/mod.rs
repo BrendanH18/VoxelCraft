@@ -80,13 +80,7 @@ pub fn data() -> &'static Data {
                 (biome.clone(), steps)
             })
             .collect();
-        Data {
-            placed: table("placed"),
-            configured: table("configured"),
-            providers: table("providers"),
-            tags,
-            steps,
-        }
+        Data { placed: table("placed"), configured: table("configured"), providers: table("providers"), tags, steps }
     })
 }
 
@@ -474,9 +468,7 @@ fn with_int(b: Block, property: &str, n: i32) -> Block {
             let wet = b.is_waterlogged();
             ob::sea_pickles(n.clamp(1, 4) as u8).with_water(wet)
         }
-        "age" if ob::propagule_age(b.canonical()).is_some() => {
-            ob::hanging_propagule(n.clamp(0, 4) as u8)
-        }
+        "age" if ob::propagule_age(b.canonical()).is_some() => ob::hanging_propagule(n.clamp(0, 4) as u8),
         // The kelp's and cave vines' ages only time their growth here.
         _ => b,
     }
@@ -707,7 +699,11 @@ pub fn modify(m: &Value, level: &mut dyn Level, rng: &mut Rng, p: IVec3, out: &m
                         let ex = x == 0 || x == width;
                         let ey = y == 0 || y == height;
                         let ez = z == 0 || z == length;
-                        if (edges || !ex || !ey) && (edges || !ez || !ey) && (edges || !ex || !ez) && (interior || ex || ey || ez) {
+                        if (edges || !ex || !ey)
+                            && (edges || !ez || !ey)
+                            && (edges || !ex || !ez)
+                            && (interior || ex || ey || ez)
+                        {
                             out.push(p + IVec3::new(x, y, z));
                         }
                     }
