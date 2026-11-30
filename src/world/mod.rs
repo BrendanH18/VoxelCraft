@@ -365,13 +365,6 @@ pub struct World {
     mesh_in_flight: usize,
     /// Chunks in mesh range that need (re)meshing.
     dirty: FxHashSet<IVec3>,
-    /// The last mesh pass over `dirty` found nothing it could start, and
-    /// nothing that could change that has happened since (2026-11-30
-    /// performance work: `stream` gathered and sorted the whole set every
-    /// frame while it waited). Whatever can make a chunk ready to mesh
-    /// clears it: a worker's result, a chunk loaded or unloaded, a chunk
-    /// marked dirty and a change of background.
-    mesh_pass_idle: bool,
     /// Geometry edits whose synchronous meshes await settled gameplay light.
     sync_meshes: FxHashSet<IVec3>,
     load_list: Vec<IVec3>,
@@ -843,7 +836,6 @@ impl World {
         self.register_beehives(pos, &data, true);
         self.register_creaking_hearts(pos, &data);
         self.register_potent_sulfur(pos, &data);
-        self.mesh_pass_idle = false;
         self.chunks.insert(
             pos,
             ChunkSlot {
@@ -898,7 +890,7 @@ impl World {
         for p in affected {
             let slot = self.chunks.get_mut(&p).unwrap();
             slot.version = slot.version.wrapping_add(1);
-            self.mark_dirty(p);
+            self.dirty.insert(p);
         }
     }
 
@@ -929,7 +921,6 @@ impl World {
             gen_in_flight: FxHashSet::default(),
             mesh_in_flight: 0,
             dirty: FxHashSet::default(),
-            mesh_pass_idle: false,
             sync_meshes: FxHashSet::default(),
             load_list: Vec::new(),
             load_cursor: 0,
@@ -1239,7 +1230,6 @@ impl World {
             return;
         }
         self.background = background;
-        self.mesh_pass_idle = false;
         if background {
             self.meshes_when_viewed = self.meshes_enabled;
             self.meshes_enabled = false;
@@ -1703,7 +1693,7 @@ impl World {
                     if sync && geometry(c) {
                         self.sync_meshes.insert(c);
                     } else if self.in_mesh_range(c) {
-                        self.mark_dirty(c);
+                        self.dirty.insert(c);
                     }
                 }
             }
@@ -1876,7 +1866,7 @@ impl World {
             if let Some(slot) = self.chunks.get_mut(&p) {
                 slot.version = slot.version.wrapping_add(1);
                 if self.in_mesh_range(p) {
-                    self.mark_dirty(p);
+                    self.dirty.insert(p);
                 }
             }
         }
@@ -1919,7 +1909,7 @@ impl World {
             return;
         }
         if !self.ready_to_mesh(pos) {
-            self.mark_dirty(pos);
+            self.dirty.insert(pos);
             return;
         }
         let input = self.mesh_input(pos);
@@ -1968,9 +1958,6 @@ impl World {
             if needs && self.in_mesh_range(pos) {
                 newly_dirty.push(pos);
             }
-        }
-        if !newly_dirty.is_empty() {
-            self.mesh_pass_idle = false;
         }
         self.dirty.extend(newly_dirty);
         let out_of_range: Vec<IVec3> = self.dirty.iter().copied().filter(|&p| !self.in_mesh_range(p)).collect();
@@ -2120,7 +2107,6 @@ impl World {
                 *h = (*h).max(new);
             }
         }
-        self.mesh_pass_idle = false;
         self.chunks.insert(
             pos,
             ChunkSlot {
@@ -2163,7 +2149,7 @@ impl World {
         }
         self.load_fluids(pos);
         if self.in_mesh_range(pos) {
-            self.mark_dirty(pos);
+            self.dirty.insert(pos);
         }
         self.retry_legacy_wall_posts(pos);
     }
@@ -2176,7 +2162,6 @@ impl World {
         self.unload_beehives(pos);
         self.creaking_active.retain(|p| chunk::chunk_of(IVec3::from_array(*p)) != pos);
         self.unload_sculk(pos);
-        self.mesh_pass_idle = false;
         let slot = self.chunks.remove(&pos).unwrap();
         self.entity_loads.remove(&pos);
         // A LAN replica's falling blocks come from the host's snapshots.
@@ -2253,7 +2238,6 @@ impl World {
 
         // Collect finished work.
         while let Some(result) = self.workers.try_recv() {
-            self.mesh_pass_idle = false;
             match result {
                 JobResult::Generated(pos, chunk, record) => {
                     self.gen_in_flight.remove(&pos);
@@ -2288,7 +2272,7 @@ impl World {
                         slot.meshed_version = Some(version);
                         self.mesh_uploads.push((pos, mesh));
                     } else if slot.meshed_version != Some(slot.version) && in_range {
-                        self.mark_dirty(pos);
+                        self.dirty.insert(pos);
                     }
                 }
             }
@@ -2325,25 +2309,21 @@ impl World {
             }
         };
 
-        // Mesh the nearest ready chunks, unless the last pass found none
-        // and nothing has changed since.
-        if settled && !self.dirty.is_empty() && self.mesh_in_flight < cap && !self.mesh_pass_idle {
+        // Mesh the nearest ready chunks.
+        if settled && !self.dirty.is_empty() && self.mesh_in_flight < cap {
             let mut candidates: Vec<(i32, IVec3)> = self.dirty.iter().map(|&p| (self.priority(p), p)).collect();
             candidates.sort_unstable_by_key(|&(k, _)| k);
-            let mut idle = true;
             for (_, pos) in candidates {
                 if self.mesh_in_flight >= cap {
                     break;
                 }
                 let Some(slot) = self.chunks.get(&pos) else {
                     self.dirty.remove(&pos);
-                    idle = false;
                     continue;
                 };
                 if slot.mesh_in_flight || !self.ready_to_mesh(pos) {
                     continue;
                 }
-                idle = false;
                 self.dirty.remove(&pos);
                 if self.trivially_empty(pos) {
                     let slot = self.chunks.get_mut(&pos).unwrap();
@@ -2357,14 +2337,7 @@ impl World {
                 self.mesh_in_flight += 1;
                 self.workers.submit(Job::Mesh { pos, version: slot.version, input });
             }
-            self.mesh_pass_idle = idle;
         }
-    }
-
-    /// Queues `pos` for (re)meshing.
-    fn mark_dirty(&mut self, pos: IVec3) {
-        self.mesh_pass_idle = false;
-        self.dirty.insert(pos);
     }
 
     /// All player-modified chunks, loaded or not, for saving.
