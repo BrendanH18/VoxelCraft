@@ -279,7 +279,7 @@ impl Entities {
                     }
                 }
                 // R16b: `Rabbit.startJumping`'s `RABBIT_JUMP` as a hop begins.
-                MobKind::Rabbit if m.anim.hop_started() => {
+                MobKind::Rabbit if m.hop_started() => {
                     events.push(EntityEvent::Sound { sound: MobSound::Event(Cue::RabbitJump), pos: m.pos });
                 }
                 _ => {}
