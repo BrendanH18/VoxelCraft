@@ -1875,7 +1875,6 @@ pub(super) mod strider {
 
 pub(super) mod zombie_villager {
     use super::*;
-    use crate::entity::player_model::Limb;
 
     const BODY: usize = 0;
     const LEFT_LEG: usize = 1;
@@ -1945,42 +1944,6 @@ pub(super) mod zombie_villager {
             p.transform(Vec3::new((time * 18.0).sin() * 1.5, 0.0, 0.0), Quat::IDENTITY);
         }
         p
-    }
-
-    /// v1.0 gap Track 7d: the scale the cub's head armor and the rest of
-    /// its armor are drawn at.
-    pub const HEAD_ARMOR: f32 = 0.9;
-    pub const BODY_ARMOR: f32 = 0.5;
-
-    /// v1.0 gap Track 7d: `HumanoidArmorLayer` on the cub
-    /// (`ZOMBIE_VILLAGER_BABY_ARMOR`, `HumanoidModel.createBabyArmorMeshSet`
-    /// with the baby deformations): this game's armor pieces, in their
-    /// texture layout, on the cub's own pivots and sized to Java's baby
-    /// armor: a helmet about 9 pixels across standing half a pixel proud of
-    /// the head, a chestplate a little wider than the body, arms and legs
-    /// as long as the cub's. The parts are [`pose`]'s, in the humanoid
-    /// order (body, left and right leg, left and right arm, head).
-    pub fn armor(parts: &[Part]) -> ([Limb; 6], [Limb; 6]) {
-        let at = |p: &Part, k: f32, min: [f32; 3], max: [f32; 3], uv: [f32; 2]| Limb {
-            pivot: p.pivot / k,
-            rot: p.rot,
-            min,
-            max,
-            uv,
-        };
-        let arm = |p: &Part, uv| at(p, BODY_ARMOR, [-2.0, -10.0, -2.0], [2.0, 0.0, 2.0], uv);
-        let leg = |p: &Part, uv| at(p, BODY_ARMOR, [-2.0, -4.5, -2.0], [2.0, 1.0, 2.0], uv);
-        let body = [
-            at(&parts[HEAD], BODY_ARMOR, [-4.0, 0.0, -4.0], [4.0, 8.0, 4.0], [0.0, 0.0]),
-            at(&parts[BODY], BODY_ARMOR, [-4.0, -4.0, -2.4], [4.0, 5.0, 2.4], [16.0, 16.0]),
-            arm(&parts[RIGHT_ARM], [40.0, 16.0]),
-            arm(&parts[LEFT_ARM], [32.0, 48.0]),
-            leg(&parts[RIGHT_LEG], [0.0, 16.0]),
-            leg(&parts[LEFT_LEG], [16.0, 48.0]),
-        ];
-        let mut head = body;
-        head[0] = at(&parts[HEAD], HEAD_ARMOR, [-4.0, 0.5, -4.0], [4.0, 8.5, 4.0], [0.0, 0.0]);
-        (head, body)
     }
 }
 

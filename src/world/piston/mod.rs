@@ -15,7 +15,7 @@ pub use entities::{
     PUSH_OFFSET, PistonPush, PushBody, STICKY_TOP, TICK_MOVEMENT, push_body, push_body_grounded, push_player,
     pushes_box,
 };
-pub use moving::{Moving, SHORT_HEAD, SPIT_PROGRESS, STEP};
+pub use moving::{Moving, SHORT_HEAD, SPIT_PROGRESS, STEP, head_arm_outside};
 pub use reaction::{
     PistonClass, PushReaction, has_block_entity, is_sticky, piston_class, push_reaction, stick_together,
 };

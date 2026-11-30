@@ -234,6 +234,15 @@ impl World {
         self.workstations.lecterns.get(&p)
     }
 
+    /// R15d (AUT-04c): every loaded lectern holding a book, with its
+    /// facing, for `LecternRenderer`'s book.
+    pub fn lectern_books(&self) -> impl Iterator<Item = (IVec3, Facing)> + '_ {
+        self.workstations.lecterns.keys().filter_map(|&p| {
+            let (facing, true, _) = self.get_block(p).and_then(|b| lectern(b.0))? else { return None };
+            Some((p, facing))
+        })
+    }
+
     /// `LecternBlock.tryPlaceBook`: an empty lectern takes one book (any
     /// `#lectern_books` item). Returns whether it did.
     pub fn place_lectern_book(&mut self, p: IVec3, book: Stack) -> bool {

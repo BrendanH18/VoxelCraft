@@ -250,9 +250,9 @@ pub(super) fn cross_model(b: Block) -> bool {
 
 /// v1.0 second gap round R6b: the cross-kind blocks of UX-01's families
 /// (dripleaf stems, small dripleaves, sea pickles, mangrove propagules),
-/// by id range.
+/// by id range; R6c: the turned stems and small dripleaves.
 pub(super) fn cross_family(b: Block) -> bool {
-    matches!(b.0, 1951..=1953 | 1965..=1968 | 2015 | 2160..=2164)
+    matches!(b.0, 1951..=1953 | 1965..=1968 | 2015 | 2160..=2164 | 14211..=14213 | 14302..=14316)
 }
 
 /// v1.0 second gap round R6b: [`java_model`] for the cell's stored block
@@ -539,14 +539,13 @@ fn ux01_family(b: Block, neighbour: &impl Fn(Facing) -> Block) -> Option<JModel>
     if let Some((facing, tilt, _)) = utilities::dripleaf_of(b) {
         return m(J_BIG_DRIPLEAVES[facing_index(facing) * 4 + tilt as usize], JKind::BigDripleaf);
     }
-    // The game keeps no facing for stems and small dripleaves: Java's
-    // north rows.
-    if b == ob::BIG_DRIPLEAF_STEM {
-        return m(J_DRIPLEAF_STEMS[facing_index(Facing::North)], JKind::DripleafStem);
+    // Stems and small dripleaves keep Java's facing (v1.0 second gap round
+    // R6c's states; the older states are the north ones).
+    if let Some((facing, _)) = crate::world::model_states::stem_of(b) {
+        return m(J_DRIPLEAF_STEMS[facing_index(facing)], JKind::DripleafStem);
     }
-    if b == ob::SMALL_DRIPLEAF || b == ob::SMALL_DRIPLEAF_TOP {
-        let upper = b == ob::SMALL_DRIPLEAF_TOP;
-        return m(J_SMALL_DRIPLEAVES[facing_index(Facing::North) * 2 + usize::from(upper)], JKind::SmallDripleaf);
+    if let Some((facing, upper, _)) = crate::world::model_states::small_dripleaf_of(b) {
+        return m(J_SMALL_DRIPLEAVES[facing_index(facing) * 2 + usize::from(upper)], JKind::SmallDripleaf);
     }
     if b == ob::MANGROVE_PROPAGULE {
         return m(J_PROPAGULES[0], JKind::Propagule);

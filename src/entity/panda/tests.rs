@@ -3,7 +3,10 @@ use crate::{
     entity::{Target, monster_spawns::PackGroup},
     physics::{BlockSource, test_util::Grid},
     simulation::lighting::SpawnLight,
-    world::terrain::{Biome, Dimension},
+    world::{
+        block::Block,
+        terrain::{Biome, Dimension},
+    },
 };
 struct Habitat(Grid);
 impl BlockSource for Habitat {
@@ -273,6 +276,13 @@ fn pandas_retaliate_once_but_aggressive_relatives_keep_fighting_and_accept_bambo
     assert!(e.mobs[0].panda.as_ref().unwrap().target.is_some());
     assert!(e.mobs[1].panda.as_ref().unwrap().target.is_none());
     assert!(e.mobs[2].panda.as_ref().unwrap().target.is_some());
+    // R11e: `PandaAttackGoal` (3) takes `MOVE` on the shared selector, and
+    // the panda bites its target within reach.
+    let mut rng = Rng::new(5);
+    for _ in 0..2 {
+        e.mobs[0].run_goals(&w, &c, &mut rng);
+    }
+    assert_eq!(e.mobs[0].panda_move_goal(), Some(crate::entity::mob::panda_ai::ATTACK));
     let mut hits = Vec::new();
     e.mobs[0].panda_think(&w, &mut e.rng, &mut hits);
     assert!(hits.iter().any(|h| matches!(h, super::super::EntityEvent::PlayerHit { damage: 6.0, .. })));
@@ -320,6 +330,14 @@ fn panda_ground_food_keeps_the_whole_stack_and_obeys_mob_griefing() {
     tick(&mut e, &w, &c, 1);
     assert!(e.items.is_empty());
     assert_eq!(e.mobs[0].animal.as_ref().unwrap().mouth, Some(Stack::new(BAMBOO, 16)));
+    // R11e: `pickUpItem` doesn't sit it down; `PandaSitGoal` (7) does,
+    // holding food, on the shared selector (`tick`: `tryToSit`).
+    assert!(!e.mobs[0].panda.as_ref().unwrap().sitting);
+    let mut rng = Rng::new(2);
+    for _ in 0..2 {
+        e.mobs[0].run_goals(&w, &c, &mut rng);
+    }
+    assert!(e.mobs[0].panda.as_ref().unwrap().sitting);
     tick(&mut e, &w, &c, 3000);
     assert!(e.mobs[0].animal.as_ref().unwrap().mouth.is_none());
     e.items.push(super::super::item::ItemEntity::new(

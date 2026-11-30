@@ -51,6 +51,11 @@ pub struct State {
     /// Players looking into each trapped chest.
     viewers: FxHashMap<IVec3, u8>,
     golem_viewers: FxHashMap<IVec3, u8>,
+    /// R15d (AUT-01b): a golem with each chest cell open, by [`Mob::uid`]:
+    /// the `ContainerUser` that `container_open` and `container_close` name.
+    ///
+    /// [`Mob::uid`]: crate::entity::Mob::uid
+    golem_openers: FxHashMap<IVec3, u32>,
     /// R4 (BLD-05a): cells whose unit cube above meets a cat in its sitting
     /// pose (`ChestBlock.isCatSittingOnChest`), set by the entities each tick.
     pub(in crate::world) sitting_cats: rustc_hash::FxHashSet<IVec3>,
@@ -919,7 +924,13 @@ pub fn placed(
         return Some(decorated_pot(look, false, wet));
     }
     if block.canonical() == super::overworld_blocks::BIG_DRIPLEAF {
-        return Some(big_dripleaf(toward, Tilt::None, wet));
+        // `BigDripleafBlock.getStateForPlacement`: on a big dripleaf or its
+        // stem, that one's facing (v1.0 second gap round R6c).
+        let below = get(at - IVec3::Y);
+        let facing = below
+            .and_then(|b| dripleaf_of(b).map(|(f, _, _)| f).or(super::model_states::stem_of(b).map(|(f, _)| f)))
+            .unwrap_or(toward);
+        return Some(big_dripleaf(facing, Tilt::None, wet));
     }
     None
 }

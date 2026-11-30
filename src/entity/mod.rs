@@ -670,12 +670,16 @@ pub enum EntityEvent {
     /// `HarvestFarmland`'s `destroyBlock`, which drops its items).
     VillagerHarvest {
         cell: IVec3,
+        /// R15d (AUT-01b): the farmer, by [`Mob::uid`], `block_destroy`'s source.
+        villager: u32,
     },
     /// v1.0 gap Track 2g: a farmer plants `block` from its inventory on the
     /// farmland under `cell` (`HarvestFarmland`, `item.crop.plant`).
     VillagerPlant {
         cell: IVec3,
         block: crate::world::block::Block,
+        /// R15d (AUT-01b): the farmer, `block_place`'s source.
+        villager: u32,
     },
     /// v1.0 gap Track 2g: a villager uses bone meal on the crop at `cell`
     /// (`UseBonemeal`: `BoneMealItem.growCrop`, level event 1505).
@@ -720,6 +724,8 @@ pub enum EntityEvent {
     LaidEgg {
         pos: DVec3,
         variant: crate::content::farm_variant::FarmVariant,
+        /// R15d (AUT-01b): the hen, by [`Mob::uid`], the event's source.
+        hen: u32,
     },
     /// A thrown egg hatched `count` chicks (one or four) of the egg's
     /// variant at `pos`.
@@ -1283,6 +1289,8 @@ pub struct Target {
     pub darkness_ticks: u32,
     /// v0.16 Track B: gliding on elytra (`isFallFlying`): a held rocket pushes.
     pub fall_flying: bool,
+    /// R11e: `fallDistance` (a shoulder parrot leaves past 0.5).
+    pub fall_distance: f64,
     /// Velocity in blocks a second (a lead's spring reads its movement).
     pub vel: DVec3,
     /// v0.16 Track C: the mob head worn in the helmet slot, which halves
@@ -1393,7 +1401,6 @@ impl Target {
             swimming: false,
             sprinting: false,
             passenger: false,
-            flying: false,
             health: crate::simulation::survival::MAX_HEALTH,
             effects: 0,
             armor_pieces: 0,
@@ -1401,6 +1408,7 @@ impl Target {
             time_since_rest: 0,
             sleeping: false,
             sleep_ticks: 0,
+            flying: false,
             in_powder_snow: false,
             darkness_ticks: 0,
             head: None,
@@ -1410,6 +1418,7 @@ impl Target {
             gaze_disguise: false,
             blocking: false,
             fall_flying: false,
+            fall_distance: 0.0,
             vel: DVec3::ZERO,
         }
     }

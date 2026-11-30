@@ -2,8 +2,13 @@
 use super::*;
 impl Game {
     /// R15c (AUT-02): the moving-piston block entities, after the entities
-    /// moved, then the pushes they made.
+    /// moved, then the pushes they made. R15d (AUT-01b): the vibration
+    /// listeners' block-entity tick first, with every game event the
+    /// entities posted this tick delivered.
     pub(super) fn tick_moving_pistons_and_push(&mut self) {
+        self.mobs.entities.flush_sculk_events(&mut self.world);
+        self.world.tick_sculk();
+        self.world.tick_daylight_detectors();
         self.world.tick_moving_pistons();
         if !self.world.piston_pushes().is_empty() {
             crate::world::piston::push_player(&self.world, &mut self.session.player);

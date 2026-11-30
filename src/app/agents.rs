@@ -118,12 +118,13 @@ impl Agents {
             // R11c: `isSleeping` and `getSleepTimer()` (cats relax on it).
             sleeping: b.agent.session.sleeping.is_some(),
             sleep_ticks: b.agent.session.sleeping.map_or(0, |t| (t * 20.0) as u32),
+            flying: b.agent.session.player.flying,
             in_powder_snow: b.agent.session.player.in_powder_snow,
             sprinting: b.agent.session.player.sprinting,
             blocking: b.agent.session.blocking(),
             passenger: b.agent.session.player.vehicle.is_some(),
-            flying: b.agent.session.player.flying,
             fall_flying: b.agent.session.player.fall_flying,
+            fall_distance: b.agent.session.player.collision_context().fall_distance,
             vel: b.agent.session.player.vel,
             ..Target::new(b.id, b.agent.session.player.pos, b.agent.targetable())
         })

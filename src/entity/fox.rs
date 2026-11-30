@@ -8,6 +8,7 @@
 //! variant's priorities) and what its goals sense from the mobs around it
 //! (`FoxBehaviorGoal.alertable`, the items `FoxSearchForItemsGoal` walks to).
 //! The goals themselves are in `mob::fox`.
+use super::mob::selector::{self, Host, Spec, TARGET, spec};
 use super::{Entities, Mob, MobKind, MobWorld};
 use glam::{DVec3, IVec3};
 use serde_json::{Value, json};
@@ -118,7 +119,7 @@ pub(crate) enum Attacker {
     Player(super::PlayerId),
 }
 
-/// The running goal outside the shared table, with its state.
+/// The fox's running own goal (they all hold `MOVE`), with its state.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Running {
     /// `FaceplantGoal` (1): `countdown` full updates.
@@ -135,8 +136,8 @@ pub(crate) enum Running {
     /// `SleepGoal` (7).
     Sleep,
     /// `FoxEatBerriesGoal` (10), a `MoveToBlockGoal(1.2, 12, 1)`: the bush
-    /// or vine, `tryTicks`, `maxStayTicks`, `ticksWaited`.
-    Berries { block: glam::IVec3, tries: i32, stay: i32, waited: i32 },
+    /// or vine, `tryTicks`, `maxStayTicks`, `ticksWaited`, `reachedTarget`.
+    Berries { block: glam::IVec3, tries: i32, stay: i32, waited: i32, reached: bool },
     /// `LeapAtTargetGoal` (10), until it lands.
     Leap,
     /// `FoxSearchForItemsGoal` (11).
@@ -145,26 +146,6 @@ pub(crate) enum Running {
     Perch { rel: (f64, f64), look: i32, looks: i32 },
     /// v1.0 gap Track 2f: `FoxStrollThroughVillageGoal` (9), `wantedPos`.
     VillageStroll { wanted: glam::IVec3 },
-}
-
-impl Running {
-    pub(crate) fn priority(self) -> u8 {
-        match self {
-            Running::Faceplant { .. } => 1,
-            Running::Stalk => 5,
-            Running::Pounce | Running::Shelter => 6,
-            Running::Melee { .. } | Running::Sleep => 7,
-            Running::VillageStroll { .. } => 9,
-            Running::Leap | Running::Berries { .. } => 10,
-            Running::Items => 11,
-            Running::Perch { .. } => 13,
-        }
-    }
-
-    /// `Goal.isInterruptable` (only `FoxPounceGoal` refuses).
-    pub(crate) fn interruptable(self) -> bool {
-        !matches!(self, Running::Pounce)
-    }
 }
 
 /// The fox's state beside [`super::animals::State`].
@@ -219,6 +200,12 @@ pub struct State {
     /// v1.0 gap Track 2f: `FoxStrollThroughVillageGoal.canUse`'s roll and
     /// spot, found by the entity pass: `wantedPos` near a village at night.
     pub(crate) village_stroll: Option<glam::IVec3>,
+    /// R11e: what an own goal's `canUse` found, for its `start`.
+    pub(crate) pending: Option<Running>,
+    /// R11e: the selector ticked the running own goal this tick.
+    pub(crate) ticked: bool,
+    /// R11e: the target selector (never saved, as in Java).
+    pub(crate) tsel: selector::Selector,
 }
 
 impl State {
@@ -328,6 +315,180 @@ fn alerts(m: &Mob) -> bool {
     }
 }
 
+/// What the fox targets in a mob.
+fn mob_prey(t: &Mob, hunt: Hunt, priority: u8) -> Prey {
+    let s = t.shape();
+    Prey {
+        uid: t.uid,
+        kind: t.kind,
+        pos: t.pos,
+        vel: t.vel,
+        eye: t.eye_height(),
+        half_width: s.half_width,
+        height: s.height,
+        hunt,
+        priority,
+        player: None,
+    }
+}
+
+/// v1.0 gap Track 2g: a player target (a trusted player's attacker).
+fn player_prey(t: &super::Target, hunt: Hunt, priority: u8) -> Prey {
+    Prey {
+        uid: u32::MAX,
+        kind: MobKind::Fox,
+        pos: t.pos,
+        vel: t.vel,
+        eye: t.eye_height(),
+        half_width: t.shape.half_width,
+        height: t.shape.height,
+        hunt,
+        priority,
+        player: Some(t.id),
+    }
+}
+
+/// R11e: the fox's target goals, each holding `TARGET`: goal 0 is
+/// `DefendTrustedTargetGoal` (3), goals 1 to 3 the variant's [`hunts`].
+fn target_specs(variant: u8) -> [Spec; 4] {
+    let h = hunts(variant);
+    [spec(3, TARGET), spec(h[0].0, TARGET), spec(h[1].0, TARGET), spec(h[2].0, TARGET)]
+}
+
+/// R11e: the fox's target selector's goals.
+struct Targets<'a> {
+    mobs: &'a [Mob],
+    index: &'a super::mob_index::MobIndex,
+    by_uid: &'a rustc_hash::FxHashMap<u32, usize>,
+    rng: &'a mut super::Rng,
+    hurt_by: &'a rustc_hash::FxHashMap<super::PlayerId, (Attacker, u32, u32)>,
+    ctx: &'a super::Ctx,
+    fox: usize,
+    hunts: [(u8, Hunt); 3],
+    /// `Mob.getTarget`.
+    target: Option<Prey>,
+    /// What `canUse` found, for `start`.
+    found: Option<Prey>,
+    /// The trusted player's hurt the defence answered (`timestamp`).
+    defended: Option<u32>,
+}
+
+impl Targets<'_> {
+    fn me(&self) -> &Mob {
+        &self.mobs[self.fox]
+    }
+
+    /// `DefendTrustedTargetGoal.canUse` (one time in `reducedTickDelay(10)`):
+    /// the first trusted player in the world, hurt since the hurt the goal
+    /// last answered, by a mob or player the fox may attack (`forCombat`,
+    /// range 32, not trusted).
+    fn defend_can_use(&mut self) -> bool {
+        if self.rng.next_int(selector::reduced(10) as u32) != 0 {
+            return false;
+        }
+        let m = self.me();
+        let (pos, uid) = (m.pos, m.uid);
+        let trusted = m.animal.as_ref().map(|a| a.trusted).unwrap_or_default();
+        let stamp = m.fox.as_ref().unwrap().defend_stamp;
+        let Some(p) = trusted.iter().flatten().find(|id| self.ctx.players.iter().any(|t| t.id == **id)) else {
+            return false;
+        };
+        let Some(&(attacker, seq, _)) = self.hurt_by.get(p) else { return false };
+        if Some(seq) == stamp {
+            return false;
+        }
+        let found = match attacker {
+            Attacker::Mob(a) => self
+                .by_uid
+                .get(&a)
+                .map(|&j| &self.mobs[j])
+                .filter(|t| a != uid && t.alive() && t.pos.distance_squared(pos) <= FOLLOW_RANGE * FOLLOW_RANGE)
+                .map(|t| mob_prey(t, Hunt::Defend, 3)),
+            // Track 2g: another player, unless the fox trusts it (the
+            // goal's selector) or can't attack it.
+            Attacker::Player(a) => self
+                .ctx
+                .players
+                .iter()
+                .find(|t| t.id == a)
+                .filter(|t| {
+                    !trusted.contains(&Some(a))
+                        && t.alive
+                        && t.targetable
+                        && t.pos.distance_squared(pos) <= FOLLOW_RANGE * FOLLOW_RANGE
+                })
+                .map(|t| player_prey(t, Hunt::Defend, 3)),
+        };
+        self.found = found;
+        self.defended = found.map(|_| seq);
+        found.is_some()
+    }
+
+    /// `NearestAttackableTargetGoal.canUse`: one time in
+    /// `reducedTickDelay(randomInterval)` (10 for land and turtle prey, 20
+    /// for fish), the match nearest the fox's eyes within its box grown 32
+    /// and 32 blocks of its feet (no sight needed).
+    fn hunt_can_use(&mut self, priority: u8, hunt: Hunt) -> bool {
+        let interval = if hunt == Hunt::Fish { 20 } else { 10 };
+        if self.rng.next_int(selector::reduced(interval) as u32) != 0 {
+            return false;
+        }
+        let m = self.me();
+        let (pos, uid, eye) = (m.pos, m.uid, m.look_eye());
+        self.found = self
+            .index
+            .nearest(self.mobs, eye, FOLLOW_RANGE + 2.0, |t| {
+                t.alive()
+                    && t.uid != uid
+                    && hunt.matches(t)
+                    && (t.pos - pos).abs().max_element() <= FOLLOW_RANGE + 0.5
+                    && t.pos.distance_squared(pos) <= FOLLOW_RANGE * FOLLOW_RANGE
+            })
+            .map(|j| mob_prey(&self.mobs[j], hunt, priority));
+        self.found.is_some()
+    }
+}
+
+impl Host for Targets<'_> {
+    fn can_use(&mut self, goal: usize) -> bool {
+        match goal {
+            0 => self.defend_can_use(),
+            g => {
+                let (priority, hunt) = self.hunts[g - 1];
+                self.hunt_can_use(priority, hunt)
+            }
+        }
+    }
+
+    /// `TargetGoal.canContinueToUse` (`mustSee` false): the fox's target
+    /// alive, attackable and within its follow range.
+    fn can_continue(&mut self, _goal: usize) -> bool {
+        let pos = self.me().pos;
+        self.target.is_some_and(|t| {
+            let attackable = match t.player {
+                Some(id) => self.ctx.players.iter().any(|p| p.id == id && p.alive && p.targetable),
+                None => true,
+            };
+            attackable && t.pos.distance_squared(pos) <= FOLLOW_RANGE * FOLLOW_RANGE
+        })
+    }
+
+    /// `NearestAttackableTargetGoal.start`: `mob.setTarget(target)`.
+    fn start(&mut self, goal: usize) {
+        self.target = self.found.take();
+        if goal != 0 {
+            self.defended = None;
+        }
+    }
+
+    /// `TargetGoal.stop`: `mob.setTarget(null)`.
+    fn stop(&mut self, _goal: usize) {
+        self.target = None;
+    }
+
+    fn tick(&mut self, _goal: usize) {}
+}
+
 impl Entities {
     /// v1.0 gap Track 2g: player `attacker` hurt player `victim` (a PvP hit
     /// that landed): `victim`'s `lastHurtByMob`, which foxes that trust it
@@ -371,116 +532,48 @@ impl Entities {
             }
             let m = &self.mobs[i];
             let (pos, uid) = (m.pos, m.uid);
-            let eye = m.look_eye();
             let full = m.goals.full(uid);
             let variant = m.animal.as_ref().map_or(0, |a| a.variant);
-            let prey = |j: usize, hunt: Hunt, priority: u8| {
-                let t = &self.mobs[j];
-                let s = t.shape();
-                Prey {
-                    uid: t.uid,
-                    kind: t.kind,
-                    pos: t.pos,
-                    vel: t.vel,
-                    eye: t.eye_height(),
-                    half_width: s.half_width,
-                    height: s.height,
-                    hunt,
-                    priority,
-                    player: None,
-                }
-            };
-            // v1.0 gap Track 2g: a player target (a trusted player's attacker).
-            let player_prey = |t: &super::Target, hunt: Hunt, priority: u8| Prey {
-                uid: u32::MAX,
-                kind: MobKind::Fox,
-                pos: t.pos,
-                vel: t.vel,
-                eye: t.eye_height(),
-                half_width: t.shape.half_width,
-                height: t.shape.height,
-                hunt,
-                priority,
-                player: Some(t.id),
-            };
-            // `TargetGoal.canContinueToUse`: alive and within the follow range.
-            let kept = m.fox.as_ref().unwrap().target.and_then(|p| {
+            let prey = |j: usize, hunt: Hunt, priority: u8| mob_prey(&self.mobs[j], hunt, priority);
+            // The target the fox holds (`Mob.getTarget`), followed to where
+            // it is now; one that is gone or dead is dropped at once (Java
+            // keeps the dead entity until the next full update's
+            // `canContinueToUse`, which ends the goal either way).
+            let held = m.fox.as_ref().unwrap().target.and_then(|p| {
                 if let Some(id) = p.player {
-                    // `canAttack`: a living player that isn't creative or
-                    // spectating.
                     let t = ctx.players.iter().find(|t| t.id == id)?;
-                    return (t.alive && t.targetable && t.pos.distance_squared(pos) <= FOLLOW_RANGE * FOLLOW_RANGE)
-                        .then(|| player_prey(t, p.hunt, p.priority));
+                    return t.alive.then(|| player_prey(t, p.hunt, p.priority));
                 }
                 let &j = by_uid.get(&p.uid)?;
-                let t = &self.mobs[j];
-                (t.alive() && t.pos.distance_squared(pos) <= FOLLOW_RANGE * FOLLOW_RANGE)
-                    .then(|| prey(j, p.hunt, p.priority))
+                self.mobs[j].alive().then(|| prey(j, p.hunt, p.priority))
             });
-            let mut target = kept;
-            // v1.0 gap Track 2f: `DefendTrustedTargetGoal` (priority 3, one
-            // time in `reducedTickDelay(10)`): the first trusted player in
-            // the world, hurt by a mob since the hurt it last answered, and
-            // that mob within the follow range.
+            let mut target = held;
             let mut defended = None;
-            if full && target.is_none_or(|t| t.priority > 3) && self.rng.next_int(5) == 0 {
-                let trusted = m.animal.as_ref().map(|a| a.trusted).unwrap_or_default();
-                let stamp = m.fox.as_ref().unwrap().defend_stamp;
-                if let Some(p) = trusted.iter().flatten().find(|id| ctx.players.iter().any(|t| t.id == **id))
-                    && let Some(&(attacker, seq, _)) = self.player_hurt_by.get(p)
-                    && Some(seq) != stamp
-                {
-                    match attacker {
-                        Attacker::Mob(a) => {
-                            if let Some(&j) = by_uid.get(&a)
-                                && a != uid
-                                && self.mobs[j].alive()
-                                && self.mobs[j].pos.distance_squared(pos) <= FOLLOW_RANGE * FOLLOW_RANGE
-                            {
-                                target = Some(prey(j, Hunt::Defend, 3));
-                                defended = Some(seq);
-                            }
-                        }
-                        // Track 2g: another player, unless the fox trusts it
-                        // (the goal's selector) or can't attack it.
-                        Attacker::Player(a) => {
-                            if let Some(t) = ctx.players.iter().find(|t| t.id == a)
-                                && !trusted.contains(&Some(a))
-                                && t.alive
-                                && t.targetable
-                                && t.pos.distance_squared(pos) <= FOLLOW_RANGE * FOLLOW_RANGE
-                            {
-                                target = Some(player_prey(t, Hunt::Defend, 3));
-                                defended = Some(seq);
-                            }
-                        }
-                    }
-                }
-            }
+            // R11e: Java's target selector (`registerGoals`'
+            // `DefendTrustedTargetGoal` at 3, then `setTargetGoals`' three
+            // `NearestAttackableTargetGoal`s in the variant's order) on the
+            // shared selector, on the fox's full updates.
             if full {
-                for (priority, hunt) in hunts(variant) {
-                    // A target goal starts only over a worse running one.
-                    if target.is_some_and(|t| t.priority <= priority) {
-                        continue;
-                    }
-                    if self.rng.next_int(5) != 0 {
-                        continue;
-                    }
-                    let found = self
-                        .mob_index
-                        .nearest(&self.mobs, eye, FOLLOW_RANGE + 2.0, |t| {
-                            t.alive()
-                                && t.uid != uid
-                                && hunt.matches(t)
-                                && (t.pos - pos).abs().max_element() <= FOLLOW_RANGE + 0.5
-                                && t.pos.distance_squared(pos) <= FOLLOW_RANGE * FOLLOW_RANGE
-                        })
-                        .map(|j| prey(j, hunt, priority));
-                    if found.is_some() {
-                        target = found;
-                        break;
-                    }
-                }
+                let mut sel = m.fox.as_ref().unwrap().tsel;
+                let specs = target_specs(variant);
+                let hunts = hunts(variant);
+                let mut host = Targets {
+                    mobs: &self.mobs,
+                    index: &self.mob_index,
+                    by_uid: &by_uid,
+                    rng: &mut self.rng,
+                    hurt_by: &self.player_hurt_by,
+                    ctx,
+                    fox: i,
+                    hunts,
+                    target,
+                    found: None,
+                    defended: None,
+                };
+                sel.tick(&specs, true, &mut host);
+                target = host.target;
+                defended = host.defended;
+                self.mobs[i].fox.as_mut().unwrap().tsel = sel;
             }
             let fox = &self.mobs[i];
             let alertable = self

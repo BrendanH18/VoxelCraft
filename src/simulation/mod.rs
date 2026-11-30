@@ -156,7 +156,6 @@ fn world_rules(
     // reach comparators and neighbours inside this tick, as Java's
     // `setChanged` and update calls do (`World::flush_redstone_changes`).
     world.tick_block_ticks();
-    world.tick_sculk();
     world.flush_redstone_changes();
     mark(0);
     world.tick_fluids(TICK_SECONDS);
@@ -185,8 +184,13 @@ fn world_rules(
     mark(5);
     // v0.17 Track B: `tickBlockEntities` for moving pistons (Java runs the
     // entities between; the caller applies their pushes after this, or,
-    // R15c, ticks them itself after its entities).
+    // R15c, ticks them itself after its entities). R15d (AUT-01b): the
+    // vibration listeners are block entities too (`VibrationSystem.Ticker`
+    // in their ticker), so they select what this tick posted, block
+    // events included, here or after the caller's entities.
     if pistons {
+        world.tick_sculk();
+        world.tick_daylight_detectors();
         world.tick_moving_pistons();
     } else {
         world.end_block_event_phase();
@@ -233,7 +237,6 @@ fn unattended_world_rules(world: &mut World, fire_tick: bool, random_tick_speed:
         world.tick_bells();
     }
     world.tick_block_ticks();
-    world.tick_sculk();
     world.tick_fluids(TICK_SECONDS);
     if entities {
         world.tick_falling(TICK_SECONDS);
@@ -255,6 +258,9 @@ fn unattended_world_rules(world: &mut World, fire_tick: bool, random_tick_speed:
     world.flush_redstone_changes();
     world.run_block_events();
     if entities && pistons {
+        // R15d: the listeners' and detectors' block-entity ticks (see `world_rules`).
+        world.tick_sculk();
+        world.tick_daylight_detectors();
         world.tick_moving_pistons();
     } else {
         world.end_block_event_phase();

@@ -54,6 +54,11 @@ pub struct State {
     pub(super) inflate: i32,
     pub(super) deflate: i32,
     pub(super) puff_parity: bool,
+    /// R11e: where a squid's attacker (a mob) is, from the entity pass;
+    /// `SquidFleeGoal.fleeTicks`; a bubble its flee asked for this tick.
+    pub(super) attacker_at: Option<DVec3>,
+    pub(super) flee_ticks: i32,
+    pub(super) bubble: bool,
 }
 impl Default for State {
     fn default() -> Self {
@@ -105,6 +110,9 @@ impl State {
             inflate: 0,
             deflate: 0,
             puff_parity: false,
+            attacker_at: None,
+            flee_ticks: 0,
+            bubble: false,
         }
     }
 }
@@ -367,12 +375,9 @@ fn start_stroll<W: MobWorld + ?Sized>(m: &mut Mob, w: &W, cell: IVec3, speed: f6
 /// The movement goals of swimmers with no running table goal, steering by
 /// navigation into their `MoveControl` (`mob::swim`):
 ///
-/// - fish: `PanicGoal` (1.25), `FishSwimGoal` (`RandomSwimmingGoal`, 1.0
-///   every 40 ticks) and, for schooling fish, `FollowFlockLeaderGoal`;
 /// - dolphins: `BreathAirGoal` below 140 ticks of air, then
 ///   `RandomSwimmingGoal` (1.0 every 10 ticks);
 /// - guardians: `RandomStrollGoal` (1.0 every 80 ticks);
-/// - squid: `SquidRandomMovementGoal` and `SquidFleeGoal`;
 /// - axolotls: the brain's attack (0.6 in water, 0.15 on land) and its idle
 ///   `RandomStroll.swim(0.5)` or `stroll(0.15)` whenever it has no walk target.
 ///
@@ -385,6 +390,11 @@ pub(super) fn steer<W: MobWorld + ?Sized>(
     rng: &mut Rng,
     events: &mut Vec<EntityEvent>,
 ) -> (Option<DVec3>, f64) {
+    // R11e: fish and squid run their whole tables on the shared selector
+    // (`mob::fish`).
+    if super::mob::registered::registered(m.kind) {
+        return (None, 0.0);
+    }
     // Kinds without a goal table count their own selector ticks.
     if super::mob::goals::table(m.kind).is_empty() {
         m.goals.ticks = m.goals.ticks.wrapping_add(1);
@@ -392,47 +402,21 @@ pub(super) fn steer<W: MobWorld + ?Sized>(
     let t = m.goals.ticks.wrapping_sub(1);
     let full = t.wrapping_add(m.uid).is_multiple_of(2) || t <= 1;
     let speed = |m: &Mob, modifier: f64| m.goal_speed(modifier);
-    match m.kind {
-        MobKind::Squid | MobKind::GlowSquid => {
-            squid(m, w, ctx, rng, full);
-            return (None, 0.0);
-        }
-        MobKind::Axolotl => return axolotl(m, w, ctx, rng, events),
-        _ => {}
+    if m.kind == MobKind::Axolotl {
+        return axolotl(m, w, ctx, rng, events);
     }
     if m.kind == MobKind::Dolphin {
         return m.dolphin_steer(w, ctx, rng, events, full);
     }
-    if m.kind.is_fish() && m.ai == Ai::Panic {
-        // `PanicGoal`: a fresh spot five blocks out each time the last is
-        // reached, until the hit is forgotten and the path is done.
-        m.ai_timer -= dt;
-        if m.ai_timer <= 0.0 && m.nav.is_done() {
-            m.ai = Ai::Idle;
-            m.path_move = false;
-            m.stop_navigation();
-        } else {
-            let s = m.panic_speed();
-            if m.ai_timer > 0.0
-                && m.nav.is_done()
-                && let Some(p) = m.default_random_pos(w, ctx, rng, 5, 4)
-            {
-                m.walk_to(w, p, 1, s, false);
-            }
-            return (m.follow_path(w, s, false), s);
-        }
-    } else if !m.kind.is_fish() && m.ai == Ai::Panic {
+    if m.ai == Ai::Panic {
         m.ai = Ai::Idle;
     }
-    let following = m.aquatic.as_ref().and_then(|a| a.leader);
     if m.ai == Ai::Wander && m.path_move {
         let s = m.stroll_speed();
         match m.follow_path(w, s, false) {
             Some(dir) if m.ai_timer > 0.0 => {
                 m.ai_timer -= dt;
-                if following.is_none() {
-                    return (Some(dir), s);
-                }
+                return (Some(dir), s);
             }
             _ => {
                 m.ai = Ai::Idle;
@@ -440,20 +424,6 @@ pub(super) fn steer<W: MobWorld + ?Sized>(
                 m.stop_navigation();
             }
         }
-    }
-    // `FollowFlockLeaderGoal` (no flags: it runs beside the swim goal): path
-    // to the leader every `adjustedTickDelay(10)`.
-    if let Some((_, leader)) = following {
-        let s = speed(m, 1.0);
-        if full {
-            let a = m.aquatic.as_mut().unwrap();
-            a.flock_recalc -= 1;
-            if a.flock_recalc <= 0 {
-                a.flock_recalc = 5;
-                m.walk_to(w, leader.floor().as_ivec3(), 1, s, false);
-            }
-        }
-        return (m.follow_path(w, s, false), s);
     }
     // `MoveTowardsRestrictionGoal` (5, move and look) outranks the guardian's
     // stroll (7): head back toward a home it has left.
@@ -516,60 +486,6 @@ pub(crate) fn air_above<W: MobWorld + ?Sized>(w: &W, pos: DVec3) -> IVec3 {
         }
     }
     (pos + DVec3::Y * 8.0).floor().as_ivec3()
-}
-
-/// `SquidRandomMovementGoal` on full updates and `SquidFleeGoal` every
-/// tick. The attacker is the nearest player for five seconds after a player
-/// hit (`getLastHurtByMob` lasts 100 ticks).
-fn squid<W: MobWorld + ?Sized>(m: &mut Mob, w: &W, ctx: &Ctx, rng: &mut Rng, full: bool) {
-    let in_water = m.in_water;
-    let idle = m.idle;
-    let pos = m.pos;
-    let attacker = (m.player_hit_left > 0.0)
-        .then(|| {
-            ctx.players
-                .iter()
-                .filter(|t| t.alive)
-                .min_by(|l, r| l.pos.distance_squared(pos).total_cmp(&r.pos.distance_squared(pos)))
-                .map(|t| t.pos)
-        })
-        .flatten();
-    let a = m.aquatic.as_mut().unwrap();
-    if full {
-        if idle > 5.0 {
-            a.vector = DVec3::ZERO;
-        } else if rng.next_int(25) == 0 || !in_water || a.vector.length_squared() <= 1e-5 {
-            let angle = rng.next_f32() * std::f32::consts::TAU;
-            a.vector = DVec3::new(
-                (angle.cos() * 0.2) as f64,
-                (-0.1 + rng.next_f32() * 0.2) as f64,
-                (angle.sin() * 0.2) as f64,
-            );
-        }
-    }
-    if let Some(from) = attacker.filter(|f| in_water && f.distance_squared(pos) < 100.0) {
-        let mut flee = pos - from;
-        let probe = (pos + flee).floor().as_ivec3();
-        let block = w.block(probe);
-        let air = block == Some(Block::AIR);
-        if air || block.is_some_and(Block::holds_water) {
-            let len = flee.length();
-            if len > 0.0 {
-                // Java normalizes into a discarded vector: only the scale applies.
-                let mut avoid = 3.0;
-                if len > 5.0 {
-                    avoid -= (len - 5.0) / 5.0;
-                }
-                if avoid > 0.0 {
-                    flee *= avoid;
-                }
-            }
-            if air {
-                flee.y = 0.0;
-            }
-            a.vector = flee / 20.0;
-        }
-    }
 }
 
 /// The axolotl brain's movement: `SetWalkTargetFromAttackTargetIfTargetOutOfReach`
@@ -829,6 +745,20 @@ impl Entities {
                 continue;
             }
             let Some(a) = &mut m.aquatic else { continue };
+            // R11e: a squid's attacker, if a mob (`getLastHurtByMob`), and
+            // the bubble its `SquidFleeGoal` asked for last tick.
+            if matches!(m.kind, MobKind::Squid | MobKind::GlowSquid) {
+                a.attacker_at = match m.hurt_by {
+                    Some((super::mob::goals::Foe::Mob(uid), _)) => {
+                        self.nether_view.iter().find(|v| v.uid == uid).map(|v| v.pos)
+                    }
+                    _ => None,
+                };
+                if std::mem::take(&mut a.bubble) {
+                    let b = crate::particles::Burst::new(crate::particles::Kind::Bubble, m.pos, 1);
+                    self.particles.push(crate::particles::Request::Burst(b));
+                }
+            }
             // A guardian follows the squid or axolotl it aims at every tick.
             if let Some(uid) = a.mob_target {
                 a.prey = self.nether_view.iter().find(|v| v.uid == uid).map(|v| (v.uid, v.pos));
@@ -1328,6 +1258,74 @@ mod tests {
         let mut events = vec![];
         steer(&mut e.mobs[3], 0.05, &w, &ctx(DVec3::ZERO), &mut Rng::new(1), &mut events);
         assert!(events.iter().any(|e| matches!(e, EntityEvent::MobHit { damage: 2.0, .. })));
+    }
+
+    /// R11e: on the shared selector a school's followers run
+    /// `FollowFlockLeaderGoal` (5, no flags) and never `FishSwimGoal`
+    /// (`canRandomSwim` is false for a follower), while the leader swims;
+    /// a follower whose leader swims past 11 blocks stops following.
+    #[test]
+    fn school_followers_follow_their_leader_on_the_selector() {
+        use crate::entity::mob::registered::{Slot, index_of};
+        let w = pool();
+        let mut e = Entities::new(4);
+        for x in [0.5, 3.5, 5.5] {
+            e.spawn(MobKind::Cod, DVec3::new(x, 2.0, 0.5));
+        }
+        e.ensure_mob_ids();
+        // A player far off keeps the fish acting (`noActionTime`).
+        let c = ctx(DVec3::new(0.5, 30.0, 0.5));
+        let flock = index_of(MobKind::Cod, Slot::Own(2));
+        let swim = index_of(MobKind::Cod, Slot::Own(1));
+        let mut followed = false;
+        for _ in 0..200 {
+            e.update(0.05, &w, &c);
+            for m in &e.mobs[1..] {
+                if m.aquatic.as_ref().unwrap().leader.is_some() {
+                    assert!(!swim.is_some_and(|g| m.goals.sel.running(g)), "followers don't swim at random");
+                    followed |= flock.is_some_and(|g| m.goals.sel.running(g));
+                }
+            }
+        }
+        assert!(followed, "a follower runs the flock goal");
+    }
+
+    /// R11e: `SquidFleeGoal` flees `getLastHurtByMob` within 10 blocks, a
+    /// mob too (an axolotl's or guardian's hit), at up to 3 blocks a second
+    /// (`movementVector`, 0.15 a tick at 5 blocks), and puffs a bubble every
+    /// tenth tick; the random movement goal runs beside it.
+    #[test]
+    fn squid_flee_the_mob_that_hurt_them() {
+        let w = pool();
+        let mut e = Entities::new(8);
+        e.spawn(MobKind::Squid, DVec3::new(10.5, 3.0, 0.5));
+        e.spawn(MobKind::Guardian, DVec3::new(5.5, 3.0, 0.5));
+        e.ensure_mob_ids();
+        let guardian = e.mobs[1].uid;
+        e.mobs[0].set_last_hurt_by(crate::entity::mob::goals::Foe::Mob(guardian));
+        let c = ctx(DVec3::new(0.5, 30.0, 0.5));
+        for _ in 0..4 {
+            e.update(0.05, &w, &c);
+        }
+        let v = e.mobs[0].aquatic.as_ref().unwrap().vector;
+        assert!(v.x > 0.05, "flees east, away from the guardian: {v}");
+        e.particles.drain().for_each(drop);
+        let bubbles = (0..20)
+            .filter(|_| {
+                e.update(0.05, &w, &c);
+                e.particles.drain().any(
+                    |r| matches!(r, crate::particles::Request::Burst(b) if b.kind == crate::particles::Kind::Bubble),
+                )
+            })
+            .count();
+        assert!(bubbles >= 1, "a bubble every tenth flee tick");
+        // Past 100 ticks the hurt is forgotten and the flee ends.
+        for _ in 0..120 {
+            e.update(0.05, &w, &c);
+        }
+        let flee =
+            crate::entity::mob::registered::index_of(MobKind::Squid, crate::entity::mob::registered::Slot::Own(1));
+        assert!(!flee.is_some_and(|g| e.mobs[0].goals.sel.running(g)));
     }
 
     /// `AvoidEntityGoal(Player, 8, 1.6, 1.4)`: fish swim away from a

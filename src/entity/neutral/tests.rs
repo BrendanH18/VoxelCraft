@@ -65,6 +65,12 @@ fn provoked(kind: MobKind, forgive: bool, universal: bool, extra: &[DVec3]) -> E
         let nobody = Ctx { players: Vec::new(), ..ctx(dimension(kind)) };
         e.update(0.05, &grid(), &nobody);
     }
+    // R11e: a polar bear's anger follows its target, which its
+    // `HurtByTargetGoal` (or `ResetUniversalAngerTargetGoal`) takes on its
+    // next full update, as R11's wolf tests read it.
+    if kind == MobKind::PolarBear {
+        e.update(0.05, &grid(), &ctx(dimension(kind)));
+    }
     e
 }
 

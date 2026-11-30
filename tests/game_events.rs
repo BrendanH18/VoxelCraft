@@ -341,7 +341,7 @@ const COVERAGE: &[(&str, &str)] = &[
     ("world.level.block.TntBlock.prime", "posted: interact, redstone update, fire"),
     ("world.level.block.TrapDoorBlock.playSound", "posted: World::use_redstone_by, redstone update"),
     ("world.level.block.TripWireBlock.playerWillDestroy", "posted: mining"),
-    ("world.level.block.TripWireHookBlock.emitState", "posted: gadgets connect_hook"),
+    ("world.level.block.TripWireHookBlock.emitState", "posted: gadgets emit_hook_state"),
     ("world.level.block.TurtleEggBlock.decreaseEggs", "posted: World::animal_block"),
     ("world.level.block.TurtleEggBlock.randomTick", "posted: overworld flora random tick"),
     ("world.level.block.entity.BeehiveBlockEntity.addOccupant", "posted: bee entering"),
