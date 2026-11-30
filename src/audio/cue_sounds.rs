@@ -386,12 +386,20 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
             (o, 0.55)
         }
         BeeLoopAggressive => {
-            // The bee's buzz made harsher and faster.
-            let mut o = voice(rng, "bee", Call::Ambient, 1.18);
-            let mut rasp = noise(rng, o.len(), |t| 0.3 * (t * 90.0).sin().abs());
+            // The bee's buzz made harsher and higher, as a seamless loop
+            // (R18: `BeeAggressiveSoundInstance` loops it).
+            let (pre, looped, xfade) = (0.1, 1.0, 0.2);
+            let n = samples(looped);
+            let mut o = super::voices::bee_loop(rng, 1.18);
+            let mut rasp = noise(rng, samples(pre + looped + xfade), |_| 1.0);
             Biquad::bandpass(1400.0, 3.0).run(&mut rasp);
-            mix_into(&mut o, &rasp, 0.5, 0);
-            (o, 0.5)
+            let rasp = dsp::finish_loop(rasp, samples(pre), n, samples(xfade), 0.3);
+            for (i, (s, r)) in o.iter_mut().zip(&rasp).enumerate() {
+                // A flutter of whole cycles in the loop.
+                let flutter = (std::f32::consts::TAU * 14.0 * i as f32 / dsp::RATE).sin().abs();
+                *s += r * flutter;
+            }
+            return Some(dsp::finish_loop(o, 0, n, 0, 0.5));
         }
         BeePollinate => {
             let mut o = voice(rng, "bee", Call::Ambient, 1.3);
@@ -619,18 +627,19 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
             (o, 0.45)
         }
         HappyGhastRiding | NautilusRiding => {
-            // A stretch of wind (or water) rushing past, long enough to
-            // overlap the next one five ticks later.
+            // R18: wind (or water) rushing past as a seamless loop
+            // (`RidingEntitySoundInstance` loops it).
             let ghast = cue == HappyGhastRiding;
-            let mut o = noise(rng, samples(0.55), |t| {
-                let x = t / 0.55;
-                (x * std::f32::consts::PI).sin().powf(0.7)
-            });
+            let (pre, looped, xfade) = (0.1, 1.2, 0.25);
+            let mut o = noise(rng, samples(pre + looped + xfade), |_| 1.0);
             Biquad::bandpass(if ghast { 700.0 } else { 450.0 }, 0.6).run(&mut o);
             if !ghast {
-                bubbles(&mut o, rng, 0.5, 5, 500.0, 0.3);
+                // Bubbles inside the loop, clear of the crossfade.
+                let mut b = vec![0.0; samples(looped)];
+                bubbles(&mut b, rng, looped - 0.4, 6, 500.0, 0.3);
+                mix_into(&mut o, &b, 1.0, samples(pre + 0.3));
             }
-            (o, 0.35)
+            return Some(dsp::finish_loop(o, samples(pre), samples(looped), samples(xfade), 0.35));
         }
         SpongeAbsorb => {
             let mut o = pour(rng, 0.5, 700.0, 450.0, 9);
@@ -848,18 +857,21 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
             (o, 0.5)
         }
         GuardianAttack => {
-            // A stretch of the beam's whine, long enough to overlap the next.
-            let mut o = vec![0.0; samples(0.4)];
-            for (f, a) in [(620.0, 0.6), (930.0, 0.35), (1240.0, 0.2)] {
-                ring(&mut o, 0.0, f, a, 0.5, 1.02);
-            }
-            let mut buzz = noise(rng, o.len(), |t| {
-                let x = t / 0.4;
-                (x * std::f32::consts::PI).sin()
-            });
+            // R18: the beam's whine as a seamless loop
+            // (`GuardianAttackSoundInstance` loops it): whole cycles of its
+            // tones in the loop, and a crossfaded buzz.
+            let (pre, looped, xfade) = (0.1, 1.0, 0.2);
+            let n = samples(looped);
+            let mut buzz = noise(rng, samples(pre + looped + xfade), |_| 1.0);
             Biquad::bandpass(1200.0, 4.0).run(&mut buzz);
-            mix_into(&mut o, &buzz, 0.3, 0);
-            (o, 0.4)
+            let mut o = dsp::finish_loop(buzz, samples(pre), n, samples(xfade), 0.3);
+            for (i, s) in o.iter_mut().enumerate() {
+                let t = i as f32 / dsp::RATE;
+                for (f, a) in [(620.0, 0.6), (930.0, 0.35), (1240.0, 0.2)] {
+                    *s += a * (std::f32::consts::TAU * f * t).sin();
+                }
+            }
+            return Some(dsp::finish_loop(o, 0, n, 0, 0.4));
         }
         IllusionerMirrorMove => {
             let mut o = warp(rng, 0.6, 2600.0, 1100.0, 1800.0);

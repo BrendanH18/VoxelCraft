@@ -249,17 +249,13 @@ fn reachable(w: &World, m: &Mob, p: IVec3) -> bool {
     let start = super::path::Start { pos: m.pos, on_ground: m.on_ground, in_water: m.in_water };
     super::path::find_path(w, &m.caps(false), start, &[p], 1).is_some_and(|path| path.reached)
 }
-/// Per-tick effects of the current state. `SnifferSoundInstance` loops
-/// `SNIFFER_DIGGING` while searching or digging (an original one-second cue
-/// every 20 ticks here); `playSearchingSound` adds `SNIFFER_SEARCHING` every
-/// 20 ticks; `emitDiggingParticles` sprays 30 particles of the block below
+/// Per-tick effects of the current state (R18: `SnifferSoundInstance` is a
+/// sound instance, [`Mob::sniffer_digging_sound`]); `playSearchingSound`
+/// adds `SNIFFER_SEARCHING` every 20 ticks; `emitDiggingParticles` sprays 30 particles of the block below
 /// the head a tick between 1.7 s and 6 s of the dig (R11d: at Java's spot,
 /// 0.65 below the head block's centre), with its hit sound every 10 ticks.
 fn effects(w: &mut World, s: &State, head: IVec3, pos: DVec3, sounds: &mut Vec<EntityEvent>) {
     let mut cue = |sound| sounds.push(EntityEvent::Sound { sound, pos });
-    if matches!(s.pose, SEARCHING | DIGGING) && s.elapsed % 20 == 1 {
-        cue(MobSound::Sniffer(Cue::Digging));
-    }
     if s.pose == SEARCHING && s.elapsed % 20 == 11 {
         cue(MobSound::Sniffer(Cue::Searching));
     }
@@ -274,6 +270,14 @@ fn effects(w: &mut World, s: &State, head: IVec3, pos: DVec3, sounds: &mut Vec<E
     }
 }
 impl Mob {
+    /// R18: `SnifferSoundInstance`: `Some` while it plays on (searching or
+    /// digging, `canPlayDiggingSound`), `Some(true)` on the dig's first tick
+    /// (`onDiggingStart`'s entity event 63 begins it; it plays once).
+    pub fn sniffer_digging_sound(&self) -> Option<bool> {
+        let s = self.sniffer.as_ref()?;
+        matches!(s.pose, SEARCHING | DIGGING).then_some(s.pose == DIGGING && s.elapsed <= 1)
+    }
+
     /// R11d: the sniffer's movement is its brain's: the core
     /// `MoveToTargetSink` walks `WALK_TARGET` (the search's spot included);
     /// nothing else moves it while it scents, sniffs, digs or rises.

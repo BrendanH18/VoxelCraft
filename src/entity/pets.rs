@@ -180,15 +180,14 @@ impl Mob {
             // while a player trades with them.
             MobKind::Villager if self.villager.as_ref().is_some_and(|v| v.trading) => C::VillagerTrade,
             MobKind::WanderingTrader if self.villager.as_ref().is_some_and(|v| v.trading) => C::WanderingTraderTrade,
-            // `Panda.getAmbientSound` by its gene, and an angry bee's loop
-            // (`BeeAggressiveSoundInstance`; the bee's loop plays as its call).
+            // `Panda.getAmbientSound` by its gene (R18: a bee has no call;
+            // its loops are sound instances).
             MobKind::Panda if self.panda.as_ref().is_some_and(|s| s.variant() == super::panda::Gene::Aggressive) => {
                 C::PandaAggressiveAmbient
             }
             MobKind::Panda if self.panda.as_ref().is_some_and(|s| s.variant() == super::panda::Gene::Worried) => {
                 C::PandaWorriedAmbient
             }
-            MobKind::Bee if self.bee.as_ref().is_some_and(|s| s.anger > 0) => C::BeeLoopAggressive,
             _ => return None,
         })
     }

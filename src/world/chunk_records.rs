@@ -245,7 +245,7 @@ macro_rules! system {
 /// restored (the order `Game::restore_dimension` loads the level file in).
 /// Redstone and hopper scheduling (`redstone`, `automation`) stay in the
 /// level file: they are scheduled ticks with a world-wide clock.
-fn systems() -> [System; 20] {
+fn systems() -> [System; 21] {
     [
         System { key: "falling", take: take_falling, load: load_falling },
         system!("brewing", brewing_stands_to_string, load_brewing_stands, [a b: brewing_stands]),
@@ -283,12 +283,14 @@ fn systems() -> [System; 20] {
         system!("potent_sulfur", potent_sulfur_to_string, load_potent_sulfur, [a b: potent_sulfur.cells]),
         // v1.0 final F9: legacy walls waiting for a neighbouring chunk.
         system!("legacy_walls", legacy_walls_to_string, load_legacy_walls, [a b: legacy_walls]),
+        // R18: chunk inhabited time (`InhabitedTime`).
+        system!("inhabited", inhabited_to_string, load_inhabited, [a b: inhabited]),
     ]
 }
 
 /// The level file keys whose entries move into chunk records. With region
 /// storage the level file holds only the loaded chunks' entries for them.
-pub const CHUNK_KEYS: [&str; 20] = [
+pub const CHUNK_KEYS: [&str; 21] = [
     "falling",
     "brewing",
     "furnaces",
@@ -309,6 +311,7 @@ pub const CHUNK_KEYS: [&str; 20] = [
     "crafters",
     "potent_sulfur",
     "legacy_walls",
+    "inhabited",
 ];
 
 /// Falling blocks stored in unloaded chunks (Java keeps them with the

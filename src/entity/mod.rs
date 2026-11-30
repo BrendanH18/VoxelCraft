@@ -398,6 +398,12 @@ pub enum EntityEvent {
         player: PlayerId,
         poison: u32,
     },
+    /// R18: the arrow just before it (a `PlayerHit`) had no Piercing: if
+    /// that hit hurt, it stays stuck in the player
+    /// (`AbstractArrow.onHitEntity`'s `setArrowCount(getArrowCount() + 1)`).
+    ArrowStuck {
+        player: PlayerId,
+    },
     PlayerSting {
         player: PlayerId,
         damage: f32,
@@ -982,6 +988,14 @@ pub trait MobWorld: BlockSource {
     fn bee_night(&self, daylight: f32) -> bool {
         daylight < 0.35
     }
+    /// R18: every loaded column's inhabited time (Java chunk column, ticks)
+    /// for local difficulty; a synthetic world has none.
+    fn inhabited_columns(&self, _visit: &mut dyn FnMut(glam::IVec2, i64)) {}
+    /// R18: `BEES_STAY_IN_HIVE`'s rain layer (the rain level above 0); a
+    /// synthetic world has only the pass's raining flag.
+    fn bees_stay_for_rain(&self, raining: bool) -> bool {
+        raining
+    }
     fn bee_hive_full(&self, _p: IVec3) -> bool {
         false
     }
@@ -1090,6 +1104,12 @@ impl MobWorld for World {
     }
     fn bee_night(&self, daylight: f32) -> bool {
         self.beehives.night.unwrap_or(daylight < 0.35)
+    }
+    fn bees_stay_for_rain(&self, _raining: bool) -> bool {
+        World::bees_stay_for_rain(self)
+    }
+    fn inhabited_columns(&self, visit: &mut dyn FnMut(glam::IVec2, i64)) {
+        World::inhabited_columns(self, visit);
     }
     fn bee_hive_full(&self, p: IVec3) -> bool {
         self.beehive(p).is_some_and(|h| h.bees.iter().all(Option::is_some))
@@ -1609,6 +1629,10 @@ pub struct Entities {
     /// Global thunder state, independent of local rain precipitation.
     pub thundering: bool,
     pub moon_brightness: f32,
+    /// R18: the loaded columns' inhabited time (Java chunk column, ticks),
+    /// copied from the world at the start of each update
+    /// ([`MobWorld::inhabited_columns`]) for local difficulty.
+    inhabited: rustc_hash::FxHashMap<glam::IVec2, i64>,
     /// The overworld clock in ticks (Java's `getOverworldClockTime`), for local difficulty.
     pub clock_time: i64,
     /// The world's difficulty as of the latest update (Java's
@@ -1833,6 +1857,7 @@ impl Entities {
             neutral_universal_anger: false,
             thundering: false,
             moon_brightness: 1.0,
+            inhabited: Default::default(),
             clock_time: 0,
             difficulty: Default::default(),
             village_time: 0.25,
@@ -1982,6 +2007,18 @@ impl Entities {
         }
     }
 
+    /// R18: the inhabited time of the column holding `pos`, as of this
+    /// update (`getCurrentDifficultyAt`; 0 where it isn't loaded).
+    pub fn inhabited_time(&self, pos: DVec3) -> i64 {
+        let c = glam::IVec2::new((pos.x.floor() as i32) >> 4, (pos.z.floor() as i32) >> 4);
+        self.inhabited.get(&c).copied().unwrap_or(0)
+    }
+
+    /// R18: Java's `DifficultyInstance.getEffectiveDifficulty` at `pos`.
+    pub fn local_difficulty_at(&self, pos: DVec3) -> f32 {
+        self.difficulty.effective(self.clock_time, self.inhabited_time(pos), self.moon_brightness)
+    }
+
     pub fn spawn(&mut self, kind: MobKind, pos: DVec3) {
         let yaw = self.rng.range(0.0, TAU);
         let mut mob = Mob::new(kind, pos, yaw);
@@ -2015,10 +2052,10 @@ impl Entities {
                 mob.age = -24000;
             }
         }
-        // Java's local difficulty at the spawn; chunk inhabited time is not tracked.
+        // Java's local difficulty at the spawn (R18: with its column's inhabited time).
         let special = crate::simulation::difficulty::special_multiplier(self.difficulty.effective(
             self.clock_time,
-            0,
+            self.inhabited_time(pos),
             self.moon_brightness,
         ));
         // `Mob.populateDefaultEquipmentSlots` (zombies, husks, zombie

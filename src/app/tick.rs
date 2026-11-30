@@ -185,6 +185,8 @@ impl Game {
         self.update_sleep(dt);
         // Java's isRaining compares the faded rain level, not the target state.
         self.world.raining = self.weather.is_raining() && self.dimension.has_sky();
+        // R18: the faded level, for `BEES_STAY_IN_HIVE`.
+        self.world.rain_level = if self.dimension.has_sky() { self.weather.rain_level() } else { 0.0 };
         let env = crate::simulation::survival::Env {
             respiration: crate::enchant::armor_level(
                 &self.session.inventory.armor,
@@ -320,7 +322,8 @@ impl Game {
             self.audio.play_event(voxelcraft::event_cues::Cue::ItemBreak, None, None);
         }
         self.session.tick_elytra();
-        self.elytra_wind();
+        // R18: `LivingEntity.tick` sheds stuck arrows and stingers.
+        self.session.player.stuck.tick();
         let acting = !self.menu.is_open() && !self.console.open && self.mouse_grabbed && !self.inventory_open;
         self.act(acting, dt);
         self.tick_server_destroy();
@@ -338,8 +341,8 @@ impl Game {
         self.tick_agents();
         self.explode_anchors();
         self.ride_minecarts(input);
-        self.minecart_sounds();
-        self.riding_mob_sounds();
+        // R18: the sound instances (loops that follow their entity).
+        self.tick_sound_instances();
         // Detectors share Java's skyDarken with spawning, then apply the sun
         // angle themselves (DaylightDetectorBlock.updateSignalStrength).
         let ticks = (self.day_time.rem_euclid(1.) * 24000.).floor() as u32;

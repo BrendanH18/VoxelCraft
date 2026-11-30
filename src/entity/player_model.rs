@@ -698,6 +698,8 @@ pub fn build_player(
         textured_box(out, &overlay, if i == 0 { 0.5 } else { 0.25 }, origin, body, light, 1, 0, PLAYER_SCALE, UNTINTED);
     }
     draw_armor(out, &parts, &appearance.armor, origin, body, PLAYER_SCALE, light);
+    // R18: `ArrowLayer` and `BeeStingerLayer`, drawn on an invisible player too.
+    draw_stuck(out, player.stuck, &parts, origin, body, light);
     if appearance.elytra {
         draw_wings(out, player, appearance.alpha, origin, body, light);
     }
@@ -762,6 +764,84 @@ fn hand_display(display: &crate::content::item_display::Display, left: bool) -> 
         * display.transform(Context::ThirdPersonRightHand).matrix()
         * mirror
         * Mat4::from_translation(Vec3::splat(-0.5))
+}
+
+/// R18: `PlayerModel.bodyParts` in Java's order (head, body, left arm,
+/// right arm, left leg, right leg): each part's place in [`pose`]'s array
+/// and its one cube in Java's model space (y down, back +Z; this model's
+/// y and z are Java's negated).
+const STUCK_PARTS: [(usize, [f32; 3], [f32; 3]); 6] = [
+    (0, [-4.0, -8.0, -4.0], [4.0, 0.0, 4.0]),
+    (1, [-4.0, 0.0, -2.0], [4.0, 12.0, 2.0]),
+    (3, [-1.0, -2.0, -2.0], [3.0, 10.0, 2.0]),
+    (2, [-3.0, -2.0, -2.0], [1.0, 10.0, 2.0]),
+    (5, [-2.0, 0.0, -2.0], [2.0, 12.0, 2.0]),
+    (4, [-2.0, 0.0, -2.0], [2.0, 12.0, 2.0]),
+];
+
+/// R18: an arrow stuck in a player, the size `ArrowLayer` draws
+/// `ArrowModel` (its length from 10.8 pixels outside the point to 3.6
+/// inside, scaled 0.9), along +Z toward the body, in the game's own arrow
+/// colours (`model::ARROW`).
+const STUCK_ARROW: [super::model::Cuboid; 4] = [
+    cube([-0.5, -0.5, -10.8], [0.5, 0.5, 3.6], [140, 104, 64], 10),
+    cube([-0.75, -0.75, 2.1], [0.75, 0.75, 3.6], [150, 150, 150], 10),
+    cube([-1.5, -0.2, -10.8], [1.5, 0.2, -7.2], [235, 235, 235], 0),
+    cube([-0.2, -1.5, -10.8], [0.2, 1.5, -7.2], [235, 235, 235], 0),
+];
+
+/// R18: a bee's stinger, `BeeStingerModel`'s two pixels across the point,
+/// in an original dark brown.
+const STINGER: [super::model::Cuboid; 1] = [cube([-0.25, -0.25, -1.0], [0.25, 0.25, 1.0], [52, 40, 30], 4)];
+
+/// R18: where `StuckInBodyLayer.submit` puts `count` items for the entity
+/// `seed`: for each, a random part ([`STUCK_PARTS`]) and its cube
+/// (`getRandomBodyPart`, `getRandomCube`), a random point in it (on the
+/// surface for stingers: one axis snapped to the far face or the middle,
+/// `snapToFace`), pointing at the cube's centre. Returns the part's index
+/// in [`pose`]'s array, and the point and direction in this model's space.
+pub(crate) fn stuck_placements(seed: i64, count: i32, on_surface: bool) -> Vec<(usize, Vec3, Vec3)> {
+    let mut random = crate::enchant::JavaRandom::new(seed);
+    (0..count.clamp(0, 64))
+        .map(|_| {
+            let (part, min, max) = STUCK_PARTS[random.next_bounded(6) as usize];
+            // The part's only cube.
+            random.next_bounded(1);
+            let mut mid = [random.next_float(), random.next_float(), random.next_float()];
+            if on_surface {
+                let plane = random.next_bounded(3) as usize;
+                mid[plane] = if mid[plane] > 0.5 { 1.0 } else { 0.5 };
+            }
+            let at: [f32; 3] = std::array::from_fn(|i| min[i] + mid[i] * (max[i] - min[i]));
+            let toward: [f32; 3] = std::array::from_fn(|i| -(mid[i] * 2.0 - 1.0));
+            (part, Vec3::new(at[0], -at[1], -at[2]), Vec3::new(toward[0], -toward[1], -toward[2]))
+        })
+        .collect()
+}
+
+/// R18: `ArrowLayer` and `BeeStingerLayer` (`StuckInBodyLayer`): the
+/// player's stuck arrows inside its cubes and stingers on them, each
+/// pointing in toward its cube's centre, moving with its part.
+fn draw_stuck(
+    out: &mut super::model::EntityMesh,
+    stuck: crate::player::StuckInBody,
+    parts: &[Limb; 6],
+    origin: Vec3,
+    body: Quat,
+    light: ([u8; 4], u8),
+) {
+    let s = PLAYER_SCALE / 16.0;
+    for (count, on_surface, model) in [(stuck.arrows, false, &STUCK_ARROW[..]), (stuck.stingers, true, &STINGER[..])] {
+        for (i, (part, at, toward)) in stuck_placements(stuck.seed, count, on_surface).into_iter().enumerate() {
+            let p = &parts[part];
+            let point = p.pivot + p.rot * at;
+            let turn = body * p.rot * Quat::from_rotation_arc(Vec3::Z, toward.normalize_or(Vec3::Z));
+            for c in model {
+                let xf = |v: Vec3| origin + (body * point + turn * v) * s;
+                super::model::push_cuboid(out, c, &xf, turn, light, ([0.0; 3], 0.0), i as f32);
+            }
+        }
+    }
 }
 
 /// v0.16 Track B: `WingsLayer` with `ElytraModel`: two 10x20x2 wings
@@ -1062,6 +1142,48 @@ mod tests {
         assert!((extent(false) - 5.0 / 16.0).abs() < 1e-5);
         assert!((extent(true) - 4.5 / 16.0).abs() < 1e-5);
         assert!(out.iter().any(|v| v.color[3] == 255));
+    }
+
+    /// R18: `StuckInBodyLayer`'s placements follow Java's random: a part
+    /// (`nextInt(6)`), its cube (`nextInt(1)`), three floats, and for a
+    /// stinger a face (`nextInt(3)`); arrows point in toward the cube's
+    /// centre, and stuck items add geometry that moves with their part.
+    #[test]
+    fn stuck_arrows_and_stingers_are_placed_as_java_places_them() {
+        let mut r = crate::enchant::JavaRandom::new(42);
+        let part = r.next_bounded(6) as usize;
+        r.next_bounded(1);
+        let mid = [r.next_float(), r.next_float(), r.next_float()];
+        let placed = stuck_placements(42, 3, false);
+        assert_eq!(placed.len(), 3);
+        let (vc, min, max) = STUCK_PARTS[part];
+        assert_eq!(placed[0].0, vc);
+        let x = min[0] + mid[0] * (max[0] - min[0]);
+        assert!((placed[0].1.x - x).abs() < 1e-5 && (placed[0].2.x - (1.0 - 2.0 * mid[0])).abs() < 1e-5);
+        assert_eq!(placed, stuck_placements(42, 3, false), "the same seed places them the same way");
+        // Stingers: one axis at the far face (1) or the middle (0.5).
+        for (part, at, toward) in stuck_placements(7, 20, true) {
+            let (_, min, max) = STUCK_PARTS.iter().copied().find(|s| s.0 == part).unwrap();
+            let java = [at.x, -at.y, -at.z];
+            let snapped = (0..3).any(|i| {
+                let f = (java[i] - min[i]) / (max[i] - min[i]);
+                (f - 1.0).abs() < 1e-5 || (f - 0.5).abs() < 1e-5
+            });
+            assert!(snapped && toward.is_finite(), "{at} {toward}");
+        }
+        let mesh = |stuck: crate::player::StuckInBody| {
+            let mut p = Player::new(DVec3::ZERO);
+            p.stuck = stuck;
+            let mut out = crate::entity::model::EntityMesh::flat();
+            let look = PlayerAppearance { alpha: 1.0, invisible: true, ..Default::default() };
+            build_player(&p, DVec3::ZERO, DVec3::new(0.0, 1.0, -4.0), (1.0, 0.0), 0.0, look, &mut out);
+            out.len()
+        };
+        let none = mesh(Default::default());
+        let arrows = mesh(crate::player::StuckInBody { arrows: 2, ..Default::default() });
+        let stingers = mesh(crate::player::StuckInBody { stingers: 2, ..Default::default() });
+        assert_eq!(arrows - none, 2 * STUCK_ARROW.len() * 36, "drawn on an invisible player too");
+        assert_eq!(stingers - none, 2 * STINGER.len() * 36);
     }
 
     /// v1.0 R17b: Skin Customization: each part's outer layer is a box of

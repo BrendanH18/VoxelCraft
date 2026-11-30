@@ -154,6 +154,55 @@ pub struct Player {
     eye_height_before: f64,
     /// Java movement state carried between ticks.
     motion: travel::Motion,
+    /// R18: arrows and bee stingers stuck in the player
+    /// (`LivingEntity.getArrowCount`, `getStingerCount`), drawn by
+    /// `ArrowLayer` and `BeeStingerLayer`, and their shedding timers
+    /// (`removeArrowTime`, `removeStingerTime`). Java keeps them in synced
+    /// entity data, not the save, so they aren't saved.
+    pub stuck: StuckInBody,
+}
+
+/// R18: what [`Player::stuck`] holds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StuckInBody {
+    pub arrows: i32,
+    pub stingers: i32,
+    /// What places them (`StuckInBodyLayer` seeds its random with the
+    /// entity id): the player's id here.
+    pub seed: i64,
+    pub remove_arrow_time: i32,
+    pub remove_stinger_time: i32,
+}
+
+impl StuckInBody {
+    /// `LivingEntity.tick`'s server side: while any are stuck, one falls
+    /// out every `20 × (30 − count)` ticks (the timer is set when it runs
+    /// out, so the first goes after that many ticks).
+    pub fn tick(&mut self) {
+        fn shed(count: &mut i32, timer: &mut i32) {
+            if *count > 0 {
+                if *timer <= 0 {
+                    *timer = 20 * (30 - *count);
+                }
+                *timer -= 1;
+                if *timer <= 0 {
+                    *count -= 1;
+                }
+            }
+        }
+        shed(&mut self.arrows, &mut self.remove_arrow_time);
+        shed(&mut self.stingers, &mut self.remove_stinger_time);
+    }
+
+    /// `AbstractArrow.onHitEntity`: an arrow without Piercing that hurt.
+    pub fn add_arrow(&mut self) {
+        self.arrows = self.arrows.saturating_add(1);
+    }
+
+    /// `Bee.doHurtTarget`: a sting that hurt.
+    pub fn add_stinger(&mut self) {
+        self.stingers = self.stingers.saturating_add(1);
+    }
 }
 
 /// What status effects and equipment do to movement.
@@ -252,6 +301,7 @@ impl Player {
             camera_eye: (EYE_HEIGHT, EYE_HEIGHT),
             eye_height_before: EYE_HEIGHT,
             motion: Default::default(),
+            stuck: StuckInBody::default(),
         }
     }
 

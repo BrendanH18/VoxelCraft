@@ -177,7 +177,9 @@ impl super::Entities {
                     if world.rains_on(target) {
                         let difficulty =
                             crate::simulation::difficulty::Difficulty::ALL[usize::from(world.rules.difficulty.min(3))];
-                        let local = difficulty.effective(self.clock_time, 0, self.moon_brightness);
+                        // R18: `getCurrentDifficultyAt(pos)`, with the column's inhabited time.
+                        let local =
+                            difficulty.effective(self.clock_time, world.inhabited_time(target), self.moon_brightness);
                         let trap = ctx.spawning
                             && self.rng.chance(local * 0.01)
                             && !world

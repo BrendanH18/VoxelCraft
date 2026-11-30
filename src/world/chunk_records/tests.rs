@@ -187,3 +187,28 @@ fn a_generated_chunk_reloading_from_its_record_rolls_no_structure_loot_again() {
     drop(w);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// R18: a column's inhabited time leaves with its chunk into the record
+/// and comes back when it loads; a fresh world (an old save) reads 0.
+#[test]
+fn inhabited_time_goes_to_the_record_and_comes_back() {
+    let dir = temp("inhabited");
+    let mut w = world(&dir, Some(FxHashSet::default()));
+    w.load_test_column(IVec2::new(0, 0), GROUND);
+    w.load_test_column(IVec2::new(1, 0), GROUND);
+    let (near, far) = (IVec3::new(8, GROUND, 8), IVec3::new(40, GROUND, 8));
+    w.set_inhabited_time(near, 1200);
+    w.set_inhabited_time(far, 3_600_000);
+    w.unload_test_column(IVec2::new(1, 0));
+    assert_eq!(w.inhabited_time(far), 0, "unloaded: `getCurrentDifficultyAt` reads 0");
+    assert_eq!(w.inhabited_to_string(), "0,0,1200", "the level file holds only the loaded column's");
+    w.flush_regions().unwrap();
+    w.load_test_column(IVec2::new(1, 0), GROUND);
+    assert_eq!(w.inhabited_time(far), 3_600_000);
+    assert_eq!(w.inhabited_time(near), 1200);
+    drop(w);
+    let mut fresh = world(&temp("inhabited-old"), Some(FxHashSet::default()));
+    fresh.load_test_column(IVec2::new(0, 0), GROUND);
+    assert_eq!(fresh.inhabited_time(near), 0);
+    std::fs::remove_dir_all(dir).unwrap();
+}

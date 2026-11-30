@@ -1379,7 +1379,7 @@ pub struct Mob {
     hop_delay: f32,
     pub(super) difficulty: crate::simulation::difficulty::Difficulty,
     /// Java's `DifficultyInstance.getEffectiveDifficulty` where the mob stands
-    /// (chunk inhabited time is not tracked), refreshed every update.
+    /// (R18: with its column's inhabited time), refreshed every update.
     pub(super) local_difficulty: f32,
     /// Cart this mob is sitting in.
     pub riding: Option<u32>,
@@ -2831,6 +2831,9 @@ impl Mob {
                 .as_ref()
                 .is_none_or(|s| !matches!(s.pose, super::sniffer::SEARCHING | super::sniffer::DIGGING))
             && self.kind != MobKind::Tadpole
+            // R18: `Bee.getAmbientSound` is null; its loops are sound
+            // instances.
+            && self.kind != MobKind::Bee
             // R16: `Pufferfish` has no `getAmbientSound`, and the slimes'
             // squish is their landing's, not a call.
             && self.kind != MobKind::Pufferfish
