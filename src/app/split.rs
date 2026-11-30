@@ -438,17 +438,21 @@ impl Game {
                 others.push((
                     &self.session.player,
                     host_feet,
-                    Self::stamp_look(
-                        host_dial,
-                        self.hand.appearance(
-                            &self.session.vitals,
-                            (self.body.actions.eat_timer / super::EAT_TIME) as f32,
-                            scene.alpha,
-                            self.session.inventory.armor,
-                            self.session.inventory.get(self.body.actions.selected),
-                            self.session.inventory.offhand,
-                        ),
-                    ),
+                    crate::entity::model::PlayerAppearance {
+                        model_parts: self.settings.model_parts,
+                        left_handed: self.settings.left_handed,
+                        ..Self::stamp_look(
+                            host_dial,
+                            self.hand.appearance(
+                                &self.session.vitals,
+                                (self.body.actions.eat_timer / super::EAT_TIME) as f32,
+                                scene.alpha,
+                                self.session.inventory.armor,
+                                self.session.inventory.get(self.body.actions.selected),
+                                self.session.inventory.offhand,
+                            ),
+                        )
+                    },
                     self.lan.profile.as_str(),
                 ));
             }
@@ -457,7 +461,7 @@ impl Game {
                     others.push((
                         &b.agent.session.player,
                         b.agent.previous_pos.lerp(b.agent.session.player.pos, scene.alpha),
-                        Self::stamp_look(
+                        b.dress(Self::stamp_look(
                             host_dial.at(
                                 b.agent.session.player.yaw,
                                 b.agent.session.player.pos.x,
@@ -471,7 +475,7 @@ impl Game {
                                 b.agent.session.inventory.get(b.agent.selected),
                                 b.agent.session.inventory.offhand,
                             ),
-                        ),
+                        )),
                         other.as_str(),
                     ));
                 }

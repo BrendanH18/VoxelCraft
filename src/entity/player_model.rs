@@ -204,6 +204,10 @@ pub struct PlayerAppearance {
     pub view: Vec3,
     /// v1.0 R17b: the skin's outer layers shown (Skin Customization).
     pub model_parts: ModelParts,
+    /// v1.0 R17c: Main Hand is Left (`Player.getMainArm`): the held item,
+    /// its poses and the attack swing are the left arm's, the off-hand's
+    /// stack the right's.
+    pub left_handed: bool,
 }
 
 /// v1.0 R17b: Java's `PlayerModelPart` mask, the Skin Customization
@@ -335,39 +339,48 @@ pub(super) fn pose(player: &Player, appearance: &PlayerAppearance, time: f32) ->
     }
     let phase = position * 0.6662;
     let walk_right = (phase + PI).cos() * amount;
-    let mut right_arm = walk_right;
-    let mut left_arm = phase.cos() * amount;
+    let walk_left = phase.cos() * amount;
+    // v1.0 R17c: the poses below are worked out for the main arm (`main`)
+    // and the other one as Java's `poseRightArm` does for a right-handed
+    // player; a left-handed one (`poseLeftArm`, `isRightHanded` false)
+    // is their mirror, with the head's turn mirrored going in and the
+    // arms swapped and their turns mirrored coming out. The walk swing
+    // stays each arm's own.
+    let lh = appearance.left_handed;
+    let (main_walk, other_walk) = if lh { (walk_left, walk_right) } else { (walk_right, walk_left) };
+    let mut main = main_walk;
+    let mut other = other_walk;
     if appearance.held.is_some() {
-        right_arm = right_arm * 0.5 - PI / 10.0;
+        main = main * 0.5 - PI / 10.0;
     }
     if appearance.using > 0.0 {
-        right_arm = -FRAC_PI_2 - player.pitch;
+        main = -FRAC_PI_2 - player.pitch;
     }
     // Java's ranged arm poses (`HumanoidModel.poseRightArm` and `AnimationUtils`),
     // with its Y rotations negated for this model's flipped axes.
-    let head_yaw = angle(player.animation.body_yaw - player.yaw);
-    let (mut right_yaw, mut left_yaw) = (None, None);
+    let head_yaw = angle(player.animation.body_yaw - player.yaw) * if lh { -1.0 } else { 1.0 };
+    let (mut main_yaw, mut other_yaw) = (None, None);
     let mut spear_z = 0.0;
     match appearance.aim {
         Aim::None => {}
         Aim::Bow => {
-            (right_arm, left_arm) = (-FRAC_PI_2 - player.pitch, -FRAC_PI_2 - player.pitch);
-            (right_yaw, left_yaw) = (Some(0.1 + head_yaw), Some(-0.5 + head_yaw));
+            (main, other) = (-FRAC_PI_2 - player.pitch, -FRAC_PI_2 - player.pitch);
+            (main_yaw, other_yaw) = (Some(0.1 + head_yaw), Some(-0.5 + head_yaw));
         }
         Aim::CrossbowCharge(done) => {
-            right_arm = -0.97079635;
-            left_arm = -0.97079635 + (-FRAC_PI_2 + 0.97079635) * done;
-            (right_yaw, left_yaw) = (Some(0.8), Some(-(0.4 + (0.85 - 0.4) * done)));
+            main = -0.97079635;
+            other = -0.97079635 + (-FRAC_PI_2 + 0.97079635) * done;
+            (main_yaw, other_yaw) = (Some(0.8), Some(-(0.4 + (0.85 - 0.4) * done)));
         }
         Aim::CrossbowHold => {
-            (right_arm, left_arm) = (-FRAC_PI_2 - player.pitch + 0.1, -1.5 - player.pitch);
-            (right_yaw, left_yaw) = (Some(0.3 + head_yaw), Some(-0.6 + head_yaw));
+            (main, other) = (-FRAC_PI_2 - player.pitch + 0.1, -1.5 - player.pitch);
+            (main_yaw, other_yaw) = (Some(0.3 + head_yaw), Some(-0.6 + head_yaw));
         }
         // `HumanoidModel.poseRightArm`'s `THROW_TRIDENT`, in place of the
         // held item's pose: half the walk swing, a half turn back.
         Aim::Trident => {
-            right_arm = walk_right * 0.5 - PI;
-            right_yaw = Some(0.0);
+            main = main_walk * 0.5 - PI;
+            main_yaw = Some(0.0);
         }
         // v1.0 round 2 R1: `ArmPose.SPEAR` (Java's head angles are this
         // model's pitch and head yaw negated, and its y and z turn the
@@ -375,16 +388,32 @@ pub(super) fn pose(player: &Player, appearance: &PlayerAppearance, time: f32) ->
         Aim::Spear(time, kinetic) => {
             let low = player.fall_flying || player.swim_amount > 0.0;
             let [x, y, z] = spear_arm(-player.pitch, -head_yaw, low, time, kinetic);
-            right_arm = x;
-            right_yaw = Some(-y);
+            main = x;
+            main_yaw = Some(-y);
             spear_z = -z;
         }
     }
+    let mirror = |yaw: Option<f32>| if lh { yaw.map(|y| -y) } else { yaw };
+    let (mut right_arm, mut left_arm, right_yaw, left_yaw, right_z, left_z) = if lh {
+        (other, main, mirror(other_yaw), mirror(main_yaw), 0.0, -spear_z)
+    } else {
+        (main, other, main_yaw, other_yaw, spear_z, 0.0)
+    };
+    // `setupAttackAnimation` on the attack arm (the main one): the body
+    // turns the other way for a left arm, and Java adds the body's turn to
+    // the left arm's pitch whichever arm swings.
     let attack = appearance.swing.clamp(0.0, 1.0);
-    let turn = (attack.sqrt() * TAU).sin() * 0.2;
+    let turn = (attack.sqrt() * TAU).sin() * 0.2 * if lh { -1.0 } else { 1.0 };
     let ease = 1.0 - (1.0 - attack).powi(4);
-    right_arm -= (ease * PI).sin() * 1.2 + (attack * PI).sin() * (player.pitch + 0.7) * 0.75;
+    let hit = (ease * PI).sin() * 1.2 + (attack * PI).sin() * (player.pitch + 0.7) * 0.75;
+    if lh {
+        left_arm -= hit;
+    } else {
+        right_arm -= hit;
+    }
     left_arm += turn;
+    let (right_attack, left_attack) = if lh { (0.0, (attack * PI).sin() * 0.4) } else { ((attack * PI).sin() * 0.4, 0.0) };
+    let (right_turn, left_turn) = if lh { (turn, turn * 3.0) } else { (turn * 3.0, turn) };
     let riding = player.vehicle.is_some();
     if riding {
         right_arm -= std::f32::consts::PI / 5.;
@@ -454,16 +483,14 @@ pub(super) fn pose(player: &Player, appearance: &PlayerAppearance, time: f32) ->
             [-3.0, -10.0, -2.0],
             [1.0, 2.0, 2.0],
             [40.0, 16.0],
-            ry(right_yaw.unwrap_or(turn * 3.0))
-                * rx(right_arm + idle_x)
-                * rz(-(attack * PI).sin() * 0.4 + idle_z + spear_z),
+            ry(right_yaw.unwrap_or(right_turn)) * rx(right_arm + idle_x) * rz(-right_attack + idle_z + right_z),
         ),
         limb(
             [turn.cos() * 5.0, arm_y, turn.sin() * 5.0],
             [-1.0, -10.0, -2.0],
             [3.0, 2.0, 2.0],
             [32.0, 48.0],
-            ry(left_yaw.unwrap_or(turn)) * rx(left_arm - idle_x) * rz(-idle_z),
+            ry(left_yaw.unwrap_or(left_turn)) * rx(left_arm - idle_x) * rz(-left_attack - idle_z + left_z),
         ),
         limb(
             [-1.9, leg_y, leg_z],
@@ -648,38 +675,39 @@ pub fn build_player(
     if appearance.elytra {
         draw_wings(out, player, appearance.alpha, origin, body, light);
     }
+    // v1.0 R17c: the main hand's arm is the left one for a left-handed
+    // player, the off-hand's the right one.
+    let (main_arm, off_arm) = if appearance.left_handed { (parts[3], parts[2]) } else { (parts[2], parts[3]) };
     if let Some(item) = appearance.held {
         // v1.0 gap track 6c: the item's own model (a block's boxes, a 3D
         // item mesh or the extruded sprite) with its third-person display
         // transform, drawn by the item model pass.
-        let arm = parts[2];
         let stack = appearance.held_stack.filter(|s| s.item == item).unwrap_or(crate::inventory::Stack::new(item, 1));
-        let hand = third_person_hand(arm.pivot, arm.rot, origin, body, PLAYER_SCALE, false);
+        let left = appearance.left_handed;
+        let hand = third_person_hand(main_arm.pivot, main_arm.rot, origin, body, PLAYER_SCALE, false)
+            * if left { Mat4::from_translation(Vec3::new(-2.0, 0.0, 0.0) / 16.0) } else { Mat4::IDENTITY };
         let mut model =
             held_item(stack, hand, lighting, appearance.held_statue, appearance.held_icon, appearance.held_tint);
         // v1.0 gap track 6e: Java's trident item definition switches to
         // `item/trident_throwing` while it is used (`minecraft:using_item`).
-        if appearance.aim == Aim::Trident && item == crate::weapons::TRIDENT {
-            model.transform = hand
-                * crate::content::item_display::Context::ThirdPersonRightHand
-                    .matrix(&crate::content::item_display::TRIDENT_THROWING);
-        }
+        let display = if appearance.aim == Aim::Trident && item == crate::weapons::TRIDENT {
+            crate::content::item_display::TRIDENT_THROWING
+        } else {
+            crate::content::item_display::held(&stack)
+        };
+        model.transform = hand * hand_display(&display, left);
         out.push_held(model);
     }
     if let Some(stack) = appearance.off_stack {
         // v1.0 final track F1: the left arm's grip, Java's offset of
         // (-1, 2, -10) sixteenths, and the left hand's display transform:
         // the right one's mirror (`ItemTransform.apply` with `leftHand`).
-        let arm = parts[3];
-        let hand = third_person_hand(arm.pivot, arm.rot, origin, body, PLAYER_SCALE, false)
-            * Mat4::from_translation(Vec3::new(-2.0, 0.0, 0.0) / 16.0);
+        // A left-handed player holds it in the right hand.
+        let left = !appearance.left_handed;
+        let hand = third_person_hand(off_arm.pivot, off_arm.rot, origin, body, PLAYER_SCALE, false)
+            * if left { Mat4::from_translation(Vec3::new(-2.0, 0.0, 0.0) / 16.0) } else { Mat4::IDENTITY };
         let display = crate::content::item_display::held(&stack);
-        let mirror = Mat4::from_scale(Vec3::new(-1.0, 1.0, 1.0));
-        let transform = hand
-            * mirror
-            * display.transform(crate::content::item_display::Context::ThirdPersonRightHand).matrix()
-            * mirror
-            * Mat4::from_translation(Vec3::splat(-0.5));
+        let transform = hand * hand_display(&display, left);
         let block = crate::world::copper_golem_statue::item_model(stack);
         let tint = crate::inventory::components::dye_tint(&stack);
         out.push_held(super::model::HeldItemModel {
@@ -692,6 +720,22 @@ pub fn build_player(
             tint,
         });
     }
+}
+
+/// The third-person display transform from an item's model space: the
+/// right hand's (`thirdperson_righthand`), or for the left hand its mirror
+/// (`ItemTransform.apply` with `leftHand`), so the item keeps its own
+/// handedness.
+fn hand_display(display: &crate::content::item_display::Display, left: bool) -> Mat4 {
+    use crate::content::item_display::Context;
+    if !left {
+        return Context::ThirdPersonRightHand.matrix(display);
+    }
+    let mirror = Mat4::from_scale(Vec3::new(-1.0, 1.0, 1.0));
+    mirror
+        * display.transform(Context::ThirdPersonRightHand).matrix()
+        * mirror
+        * Mat4::from_translation(Vec3::splat(-0.5))
 }
 
 /// v0.16 Track B: `WingsLayer` with `ElytraModel`: two 10x20x2 wings

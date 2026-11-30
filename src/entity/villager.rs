@@ -2550,7 +2550,10 @@ mod merchant_menu_tests {
         assert_eq!(v.xp, 5);
         // Out of stock: the offer stays active with no result.
         v.offers[0].as_mut().unwrap().uses = 12;
-        assert_eq!(v.sell_item([Some(Stack::new(Item::EMERALD, 9)), None], None, PlayerId::HOST), (Some((0, false)), None));
+        assert_eq!(
+            v.sell_item([Some(Stack::new(Item::EMERALD, 9)), None], None, PlayerId::HOST),
+            (Some((0, false)), None)
+        );
     }
 
     #[test]

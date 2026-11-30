@@ -2721,7 +2721,7 @@ impl Game {
                 (
                     &b.agent.session.player,
                     b.agent.previous_pos.lerp(b.agent.session.player.pos, alpha),
-                    Self::stamp_look(
+                    b.dress(Self::stamp_look(
                         pose,
                         b.hand.appearance(
                             &b.agent.session.vitals,
@@ -2731,7 +2731,7 @@ impl Game {
                             b.agent.session.inventory.get(b.agent.selected),
                             b.agent.session.inventory.offhand,
                         ),
-                    ),
+                    )),
                     name.as_str(),
                 )
             })
@@ -2775,10 +2775,11 @@ impl Game {
                     self.session.inventory.offhand,
                 ),
             );
-            // v1.0 R17b: Skin Customization's outer layers.
+            // v1.0 R17b: Skin Customization's outer layers; R17c: Main Hand.
             let look = crate::entity::model::PlayerAppearance {
                 view: forward,
                 model_parts: self.settings.model_parts,
+                left_handed: self.settings.left_handed,
                 ..look
             };
             crate::entity::model::build_player(
@@ -2880,14 +2881,16 @@ impl Game {
                 let eye = self.session.player.eye();
                 let eating = (self.body.actions.eat_timer / EAT_TIME) as f32;
                 let held = self.session.inventory.get(self.body.actions.selected);
-                self.map_hand(
+                let hand = self.map_hand(
                     &self.session,
                     self.body.actions.selected,
                     Self::stamp_hand(
                         held.map_or(dial, |s| dial.for_stack(&s)),
                         self.hand.view(eating, crate::entity::sky_light(&self.world, eye), self.torch_light(eye)),
                     ),
-                )
+                );
+                // v1.0 R17c: Main Hand.
+                crate::render::hand::Hand { left_handed: self.settings.left_handed, ..hand }
             }),
             rain: scene.rain,
             night_vision: atmosphere.night_vision,

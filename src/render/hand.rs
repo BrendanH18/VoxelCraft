@@ -62,6 +62,10 @@ pub struct Hand {
     /// (`ItemInHandRenderer.renderArmWithItem` for `HumanoidArm.LEFT`);
     /// its own `item`, `stack`, `mesh`, `glint` and `equip` apply.
     pub off: Option<Box<Hand>>,
+    /// v1.0 R17c: Main Hand is Left (`Player.getMainArm`): the main hand is
+    /// drawn on the left (mirrored) and the off-hand on the right, as
+    /// `renderHandsWithItems` picks each hand's `HumanoidArm`.
+    pub left_handed: bool,
 }
 
 /// Minecraft draws the hand with this field of view, whatever the setting.
@@ -223,16 +227,20 @@ pub(super) fn vertices(
     view_effect: Mat4,
     masks: &mut SpriteMasks,
 ) -> Vec<BlockVertex> {
-    let mut out = build(hand, forward, fov_y, aspect, view_effect, masks, false);
+    let left = hand.left_handed;
+    let mut out = build(hand, forward, fov_y, aspect, view_effect, masks, left, true);
     // v1.0 final track F1: the off-hand item, unless a two-handed or
     // off-hand map already took that side.
     if let Some(off) = hand.off.as_deref().filter(|o| o.item.is_some() && hand.off_map.is_none()) {
         let off = Hand { invisible: true, map: None, off_map: None, off: None, ..off.clone() };
-        out.extend(build(&off, forward, fov_y, aspect, view_effect, masks, true));
+        out.extend(build(&off, forward, fov_y, aspect, view_effect, masks, !left, false));
     }
     out
 }
 
+/// One hand's triangles: `mirror` draws it on the left (Java's `side = -1`),
+/// `main` says it is the main hand.
+#[allow(clippy::too_many_arguments)]
 fn build(
     hand: &Hand,
     forward: Vec3,
@@ -241,6 +249,7 @@ fn build(
     view_effect: Mat4,
     masks: &mut SpriteMasks,
     mirror: bool,
+    main: bool,
 ) -> Vec<BlockVertex> {
     let mut out = Vec::new();
     // View frame -> camera-relative world, squeezed to the hand's FOV.
@@ -263,7 +272,10 @@ fn build(
     let inward = 0.56 * (1.0 - (aspect / WIDE_ASPECT).clamp(0.0, 1.0));
     let bob = translate(-inward, 0.0, 0.0);
 
-    for (map, small, left) in [(&hand.map, hand.map_small, false), (&hand.off_map, true, true)] {
+    // v1.0 R17c: maps are drawn unmirrored, on the side of the hand that
+    // holds them (`renderOneHandedMap`'s `flip`).
+    b.mirror = false;
+    for (map, small, left) in [(&hand.map, hand.map_small, mirror), (&hand.off_map, true, !mirror)] {
         let Some(map) = map else { continue };
         let size = (if small { 0.52 } else { 1.05 }) * (aspect / 0.95).clamp(0.25, 1.0);
         let offset = if small { (0.45 - inward).max(0.1) * if left { -1.0 } else { 1.0 } } else { 0.0 };
@@ -388,6 +400,7 @@ fn build(
     if hand.map.is_some() {
         return out;
     }
+    b.mirror = mirror;
 
     let Some(item) = hand.item else {
         if hand.invisible {
@@ -487,7 +500,7 @@ fn build(
                 * rot_y(-45.0)
         }
         // A loaded crossbow in the main hand is held across, once still.
-        _ if item == Item::CHARGED_CROSSBOW && !mirror && s < 0.001 => {
+        _ if item == Item::CHARGED_CROSSBOW && main && s < 0.001 => {
             arm * translate(-0.641_864, 0.0, 0.0) * rot_y(10.0)
         }
         _ => arm,

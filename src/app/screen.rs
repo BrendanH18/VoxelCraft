@@ -442,7 +442,9 @@ impl Screen<'_> {
                 crate::inventory::click_slot(&mut self.craft.cells[i], &mut self.session.inventory.cursor, right)
             }
             Some(SlotRef::CraftResult) => self.take_craft_result(),
-            Some(s @ (SlotRef::Trade(_) | SlotRef::TradePay(_) | SlotRef::TradeResult)) => self.merchant_click(s, right),
+            Some(s @ (SlotRef::Trade(_) | SlotRef::TradePay(_) | SlotRef::TradeResult)) => {
+                self.merchant_click(s, right)
+            }
             Some(SlotRef::Offhand) => self.session.inventory.click_offhand(right),
             Some(SlotRef::Armor(piece)) => {
                 self.session.inventory.click_armor(piece, right, self.session.mode.is_creative())

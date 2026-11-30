@@ -27,6 +27,10 @@ pub(super) struct Bot {
     /// v1.0 gap Track 8f: this death's message has gone out (a death from
     /// a blast or another player's hit lands outside the agent's own tick).
     pub announced: bool,
+    /// v1.0 R17c: the player's Skin Customization parts and Main Hand
+    /// (Java's `ClientInformation.modelCustomisation` and `mainHand`): a LAN
+    /// guest's own, sent with `client_info`; Java's defaults otherwise.
+    pub look: (voxelcraft::entity::player_model::ModelParts, bool),
 }
 
 impl Bot {
@@ -47,7 +51,13 @@ impl Bot {
             drawn_feet,
             stride: Default::default(),
             announced,
+            look: Default::default(),
         }
+    }
+
+    /// v1.0 R17c: `appearance` with this player's outer layers and main arm.
+    pub fn dress(&self, appearance: crate::entity::model::PlayerAppearance) -> crate::entity::model::PlayerAppearance {
+        crate::entity::model::PlayerAppearance { model_parts: self.look.0, left_handed: self.look.1, ..appearance }
     }
 }
 #[derive(Default)]

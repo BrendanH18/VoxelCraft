@@ -211,7 +211,7 @@ fn fill_payment(session: &mut PlayerSession, slot: usize, cost: &Stack) {
         let have = current.map_or(0, |c| c.count);
         let max = item.max();
         let moving = (max.saturating_sub(have)).min(item.count);
-        session.inventory.slots[i] = item.with_count(item.count - moving);
+        session.inventory.slots[i] = (item.count > moving).then_some(Stack { count: item.count - moving, ..item });
         session.work[slot] = Some(Stack { count: have + moving, ..item });
         if have + moving >= max {
             break;

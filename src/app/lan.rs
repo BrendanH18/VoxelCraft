@@ -18,6 +18,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use voxelcraft::agent::{Agent, Command};
+use voxelcraft::entity::player_model::ModelParts;
 use voxelcraft::lan::{Connection, Input, Listener, Packet};
 
 mod inventory;
@@ -121,10 +122,31 @@ impl Peer {
         }
     }
 }
+/// v1.0 R17c: the `client_info` command a guest sends: its model parts'
+/// mask and main arm.
+fn client_info((parts, left): (ModelParts, bool)) -> String {
+    format!("client_info {} {}", parts.0, if left { "left" } else { "right" })
+}
+
+/// Reads [`client_info`]'s command.
+fn parse_client_info(command: &str) -> Option<(ModelParts, bool)> {
+    let mut words = command.strip_prefix("client_info ")?.split_whitespace();
+    let parts = words.next()?.parse::<u8>().ok()? & ModelParts::ALL.0;
+    let left = match words.next()? {
+        "left" => true,
+        "right" => false,
+        _ => return None,
+    };
+    words.next().is_none().then_some((ModelParts(parts), left))
+}
+
 #[derive(Default)]
 pub(super) struct Lan {
     /// Host ticks with peers, to refresh mob looks once a second.
     look_ticks: u32,
+    /// v1.0 R17c: the Skin Customization parts and Main Hand a guest last
+    /// sent its host.
+    sent_look: Option<(ModelParts, bool)>,
     /// Particle effects since the last state, for clients to replay (JSON requests).
     pub effects: Vec<(DVec3, Value)>,
     /// Raid horns for other players since the last state, each positioned
@@ -694,6 +716,7 @@ impl Game {
                         self.reset_lan_world(seed, generation, dimension);
                         let view = self.lan.offline_render_distance.unwrap_or(LAN_VIEW_MAX).clamp(2, LAN_VIEW_MAX);
                         self.lan_command(&format!("view {view}"));
+                        self.lan.sent_look = None;
                     }
                     Packet::Chunk { pos, data } => self.world.receive_chunk(pos, data),
                     Packet::Edits { pos, cells } => self.world.receive_edits(pos, &cells),
@@ -943,6 +966,13 @@ impl Game {
                     return Err("Too many queued button edges".into());
                 }
                 peer.edges.push((if command.starts_with("attack") { 8 } else { 16 }, command.ends_with("down")));
+            }
+            // v1.0 R17c: the guest's Skin Customization and Main Hand
+            // (`ServerboundClientInformationPacket`).
+            c if let Some(look) = parse_client_info(c) => {
+                if let Some(bot) = peer.profile.as_ref().and_then(|n| self.agents.players.get_mut(n)) {
+                    bot.look = look;
+                }
             }
             c if c.starts_with("view ") => {
                 let view = c[5..].trim().parse::<i32>().map_err(|_| "Bad view distance".to_string())?;
@@ -1544,18 +1574,29 @@ impl Game {
         // v1.0 gap Track 8e: a host watching the credits has left the level
         // (`ServerPlayer.showEndCredits`), so guests don't see them.
         let host_here = self.credits.is_none();
-        let players: Vec<_> =
-            std::iter::once(state_lite(&host, &self.lan.profile, self.hand.swing_time(), host_eating))
-                .filter(|_| host_here)
-                .chain(self.agents.players.iter().filter(|(_, b)| b.active).map(|(n, b)| {
-                    let eating = self
-                        .pad_view(n)
-                        .map(|p| p.eating)
-                        .or_else(|| self.lan.bodies().find(|x| x.0 == n).map(|x| x.2))
-                        .unwrap_or_else(|| b.agent.eating());
-                    state_lite(&b.agent, n, b.hand.swing_time(), eating)
-                }))
-                .collect();
+        // v1.0 R17c: each player's outer layers and main arm go along
+        // (Java's player entity data, `DATA_PLAYER_MODE_CUSTOMISATION` and
+        // `DATA_PLAYER_MAIN_HAND`).
+        let look = |mut v: Value, (parts, left): (ModelParts, bool)| {
+            v["parts"] = json!(parts.0);
+            v["lh"] = json!(left);
+            v
+        };
+        let host_look = (self.settings.model_parts, self.settings.left_handed);
+        let players: Vec<_> = std::iter::once(look(
+            state_lite(&host, &self.lan.profile, self.hand.swing_time(), host_eating),
+            host_look,
+        ))
+        .filter(|_| host_here)
+        .chain(self.agents.players.iter().filter(|(_, b)| b.active).map(|(n, b)| {
+            let eating = self
+                .pad_view(n)
+                .map(|p| p.eating)
+                .or_else(|| self.lan.bodies().find(|x| x.0 == n).map(|x| x.2))
+                .unwrap_or_else(|| b.agent.eating());
+            look(state_lite(&b.agent, n, b.hand.swing_time(), eating), b.look)
+        }))
+        .collect();
         self.lan.look_ticks = self.lan.look_ticks.wrapping_add(1);
         self.lan.stats_ticks += 1;
         if self.lan.stats_ticks >= 200 {
@@ -2001,6 +2042,13 @@ impl Game {
         let use_state = self.lan.sample_use(&self.session, &self.world, &input, pressed);
         let movement = self.lan_movement(&input, use_state);
         self.lan_send(Packet::Input(input));
+        // v1.0 R17c: Skin Customization and Main Hand go to the host when
+        // they change (Java's `broadcastOptions`).
+        let look = (self.settings.model_parts, self.settings.left_handed);
+        if self.lan.sent_look != Some(look) {
+            self.lan.sent_look = Some(look);
+            self.lan_command(&client_info(look));
+        }
         self.previous_eye = self.session.player.eye();
         // A seated client takes its position from the host; the vehicle moves it.
         if self.lan.ready && self.session.player.vehicle.is_some() {
@@ -2298,6 +2346,12 @@ impl Game {
                 bot.hand.set_swing_time(p["swing"].as_f64().map(|t| t as f32));
                 bot.agent.show_eating(p["eat"].as_f64().unwrap_or(0.0) as f32);
                 bot.id = voxelcraft::entity::PlayerId(p["id"].as_u64().unwrap_or(0) as u32);
+                // v1.0 R17c: their outer layers and main arm (older hosts
+                // send neither: Java's defaults).
+                bot.look = (
+                    ModelParts(p["parts"].as_u64().map_or(ModelParts::ALL.0, |v| v as u8 & ModelParts::ALL.0)),
+                    p["lh"] == true,
+                );
             }
         }
         if let Some(mobs) = snapshot["mobs"].as_array() {
@@ -3241,6 +3295,19 @@ fn peer_sounds(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v1.0 R17c: a guest's Skin Customization and Main Hand reach the
+    /// host whole, and nothing else reads as them.
+    #[test]
+    fn client_info_carries_the_parts_and_main_hand() {
+        let look = (ModelParts(0b101_0101), true);
+        assert_eq!(parse_client_info(&client_info(look)), Some(look));
+        assert_eq!(parse_client_info("client_info 127 right"), Some((ModelParts::ALL, false)));
+        assert_eq!(parse_client_info("client_info 255 right"), Some((ModelParts::ALL, false)));
+        assert_eq!(parse_client_info("client_info 3 middle"), None);
+        assert_eq!(parse_client_info("client_info 3 left x"), None);
+        assert_eq!(parse_client_info("view 8"), None);
+    }
 
     /// v1.0 final F6: the raid bar reaches a LAN guest with its title and
     /// progress; a snapshot without one (no raid, or an older host) clears it.

@@ -383,6 +383,13 @@ fn skin_customization_toggles_each_outer_layer() {
     screen.activate(&mut host, skin::Id::Part(ModelParts::HAT));
     assert_eq!(host.settings.model_parts, ModelParts::ALL);
     assert_eq!(label(&Options, &host, Id::Skin), "Skin Customization...");
+    // v1.0 R17c: Main Hand ends the list and cycles Right and Left.
+    assert_eq!(label(&screen, &host, skin::Id::MainHand), "Main Hand: Right");
+    screen.activate(&mut host, skin::Id::MainHand);
+    assert!(host.settings.left_handed);
+    assert_eq!(label(&screen, &host, skin::Id::MainHand), "Main Hand: Left");
+    screen.activate(&mut host, skin::Id::MainHand);
+    assert!(!host.settings.left_handed);
 }
 
 /// v1.0 R17b: the sound Device cycles as Java's `CycleButton` over
