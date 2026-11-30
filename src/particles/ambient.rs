@@ -428,7 +428,7 @@ impl System {
             return;
         }
         let cherry = wood == Some(Wood::Cherry);
-        let (fall, side, swirl, flow, scale, start) =
+        let (fall, side, swirl, flow, scale, start): (f32, f32, bool, bool, f32, f64) =
             if cherry { (0.25, 2.0, false, true, 1.0, 0.0) } else { (0.07, 10.0, true, false, 2.0, 0.021) };
         let pos = DVec3::new(
             f64::from(cell.x) + f64::from(self.rng.next_f32()),
@@ -754,6 +754,43 @@ fn dripstone_drip(world: &World, cell: IVec3, block: Block) -> Option<Option<(bo
     })
 }
 
+/// `AmbientDesertBlockSoundsPlayer.shouldPlayAmbientSandSound`: at least
+/// three of the four columns eight blocks away carry open sand within five
+/// blocks of this one's height (searching ten down from six up when their
+/// surface is farther).
+fn sand_sound_spot(world: &World, cell: IVec3) -> bool {
+    let sand = |b: Option<Block>| matches!(b, Some(Block::SAND | Block::RED_SAND));
+    let mut found = 0;
+    for (checked, side) in [IVec3::NEG_Z, IVec3::X, IVec3::Z, IVec3::NEG_X].into_iter().enumerate() {
+        let p = cell + side * 8;
+        let column = match world.surface_height(p.x, p.z) {
+            Some(surface) if (surface - p.y).abs() <= 5 => {
+                world.get_block(IVec3::new(p.x, surface + 1, p.z)) == Some(Block::AIR)
+                    && sand(world.get_block(IVec3::new(p.x, surface, p.z)))
+            }
+            _ => {
+                let mut above = world.get_block(p + IVec3::Y * 6);
+                (0..10).any(|i| {
+                    let here = world.get_block(p + IVec3::Y * (5 - i));
+                    let hit = above == Some(Block::AIR) && sand(here);
+                    above = here;
+                    hit
+                })
+            }
+        };
+        if column {
+            found += 1;
+            if found > 3 {
+                return true;
+            }
+        }
+        if 4 - (checked + 1) + found < 3 {
+            return false;
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1057,41 +1094,4 @@ mod tests {
         system.entities(&w, &entities, &[pos + DVec3::X * 40.0], Setting::All);
         assert_eq!(system.pool.iter().count(), 0);
     }
-}
-
-/// `AmbientDesertBlockSoundsPlayer.shouldPlayAmbientSandSound`: at least
-/// three of the four columns eight blocks away carry open sand within five
-/// blocks of this one's height (searching ten down from six up when their
-/// surface is farther).
-fn sand_sound_spot(world: &World, cell: IVec3) -> bool {
-    let sand = |b: Option<Block>| matches!(b, Some(Block::SAND | Block::RED_SAND));
-    let mut found = 0;
-    for (checked, side) in [IVec3::NEG_Z, IVec3::X, IVec3::Z, IVec3::NEG_X].into_iter().enumerate() {
-        let p = cell + side * 8;
-        let column = match world.surface_height(p.x, p.z) {
-            Some(surface) if (surface - p.y).abs() <= 5 => {
-                world.get_block(IVec3::new(p.x, surface + 1, p.z)) == Some(Block::AIR)
-                    && sand(world.get_block(IVec3::new(p.x, surface, p.z)))
-            }
-            _ => {
-                let mut above = world.get_block(p + IVec3::Y * 6);
-                (0..10).any(|i| {
-                    let here = world.get_block(p + IVec3::Y * (5 - i));
-                    let hit = above == Some(Block::AIR) && sand(here);
-                    above = here;
-                    hit
-                })
-            }
-        };
-        if column {
-            found += 1;
-            if found > 3 {
-                return true;
-            }
-        }
-        if 4 - (checked + 1) + found < 3 {
-            return false;
-        }
-    }
-    false
 }
