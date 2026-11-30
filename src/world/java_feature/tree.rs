@@ -285,6 +285,7 @@ impl<'a> Tree<'a, '_> {
                 vec![Attachment::new(origin + IVec3::Y * h, 0, false)]
             }
             "forking_trunk_placer" => self.forking(h, origin),
+            "poplar_trunk_placer" => self.poplar_trunk(tp, h, origin),
             "giant_trunk_placer" => self.giant(h, origin),
             "mega_jungle_trunk_placer" => {
                 let mut out = self.giant(h, origin);
@@ -337,6 +338,29 @@ impl<'a> Tree<'a, '_> {
             "cherry_trunk_placer" => self.cherry(tp, h, origin),
             _ => Vec::new(),
         }
+    }
+
+    /// R7c: `PoplarTrunkPlacer` (the dappled forest's poplars): a straight
+    /// trunk with one to four sideways logs at the foliage's foot, in a
+    /// shuffled order of the four horizontal directions (drawn each layer,
+    /// `Direction.allShuffled`).
+    fn poplar_trunk(&mut self, tp: &Value, h: i32, origin: IVec3) -> Vec<Attachment> {
+        self.below_trunk(origin - IVec3::Y);
+        let up_to = h - int(&tp["trunk_height_above_branches"], self.rng);
+        for y in 0..h {
+            let p = origin + IVec3::Y * y;
+            self.place_log(p, 0);
+            let mut all = super::DIRECTIONS;
+            self.rng.shuffle(&mut all);
+            let dirs: Vec<IVec3> = all.into_iter().filter(|d| d.y == 0).collect();
+            if up_to - 1 == y {
+                let branches = int(&tp["branch_amount"], self.rng).clamp(0, 4) as usize;
+                for &d in &dirs[..branches] {
+                    self.place_log(p + d, if d.x != 0 { 1 } else { 2 });
+                }
+            }
+        }
+        vec![Attachment::new(origin + IVec3::Y * up_to, 0, false)]
     }
 
     fn forking(&mut self, h: i32, origin: IVec3) -> Vec<Attachment> {
@@ -746,7 +770,7 @@ impl<'a> Tree<'a, '_> {
             "acacia_foliage_placer" => 0,
             "dark_oak_foliage_placer" => 4,
             "random_spread_foliage_placer" => int(&fp["foliage_height"], self.rng),
-            "cherry_foliage_placer" => int(&fp["height"], self.rng),
+            "cherry_foliage_placer" | "poplar_foliage_placer" => int(&fp["height"], self.rng),
             _ => num(fp, "height", 0),
         }
     }
@@ -761,6 +785,24 @@ impl<'a> Tree<'a, '_> {
         let fho = fh + a.height_offset;
         let ro = a.radius_offset;
         match ty(fp) {
+            // R7c: `PoplarFoliagePlacer.createFoliage`.
+            "poplar_foliage_placer" => {
+                let pos = a.pos + IVec3::Y * offset;
+                let r = lr + ro - 1;
+                let flip = self.rng.next_bool();
+                let hole = fnum(fp, "side_hole_chance", 0.0);
+                self.poplar_row(pos, r - 2, fho - 1, fho, flip, hole);
+                self.poplar_row(pos, r - 1, fho - 2, fho, flip, hole);
+                self.poplar_row(pos, r - 1, fho - 3, fho, flip, hole);
+                let mut y = fho - 4;
+                while y >= 1 {
+                    self.poplar_row(pos, r, y, fho, flip, hole);
+                    y -= 1;
+                }
+                self.poplar_logs(pos, r, fho - 4, fho, flip);
+                self.poplar_row(pos, r - 1, 0, fho, flip, hole);
+                self.poplar_row(pos, (r - 2).clamp(1, 2), -1, fho, flip, hole);
+            }
             "blob_foliage_placer" => {
                 let mut yo = offset;
                 while yo >= offset - fho {
@@ -893,6 +935,52 @@ impl<'a> Tree<'a, '_> {
         }
     }
 
+    /// R7c: `PoplarFoliagePlacer.placeLeavesRow` with its
+    /// `shouldSkipLocation` (a rhombus, its top two rows cut at the edge,
+    /// side holes by chance).
+    fn poplar_row(&mut self, origin: IVec3, r: i32, y: i32, fh: i32, flip: bool, hole: f32) {
+        let partial = fh - 1 == y || fh - 2 == y;
+        for dx in -r..=r {
+            for dz in -r..=r {
+                let corner = rhombus_cut(dx, dz, r, partial, flip);
+                let (ax, az) = (dx.abs(), dz.abs());
+                let skip = if partial && (ax == r || az == r) {
+                    true
+                } else {
+                    let extra = i32::from(self.rng.next_float() <= hole);
+                    !in_rhombus(r, ax, az, corner, extra)
+                };
+                if !skip {
+                    self.try_leaf(origin + IVec3::new(dx, y, dz));
+                }
+            }
+        }
+    }
+
+    /// R7c: `PoplarFoliagePlacer.replaceLeavesWithLog`: sideways logs out
+    /// along the axes where the row is wide, in place of the leaves there.
+    fn poplar_logs(&mut self, origin: IVec3, r: i32, y: i32, fh: i32, flip: bool) {
+        let partial = fh - 1 == y || fh - 2 == y;
+        for dx in -r..=r {
+            for dz in -r..=r {
+                let (ax, az) = (dx.abs(), dz.abs());
+                let corner = rhombus_cut(dx, dz, r, partial, flip);
+                if !(in_rhombus(r, ax, az, corner, 2) && ((az == 0 && r - ax >= 4) || (ax == 0 && r - az >= 4))) {
+                    continue;
+                }
+                let p = origin + IVec3::new(dx, y, dz);
+                // `tryPlaceLog`: where the foliage provider's state is.
+                let cfg: &'a Value = self.cfg;
+                let foliage = provide_state(&cfg["foliage_provider"], self.level, self.rng, p);
+                if self.level.get(p) == foliage {
+                    let log = provide_state(&cfg["trunk_provider"], self.level, self.rng, p);
+                    let d = if az == 0 { IVec3::X } else { IVec3::Z };
+                    self.leaf(p, crate::world::wood::axis_placed(log, d).unwrap_or(log));
+                }
+            }
+        }
+    }
+
     /// `placeLeavesRowWithHangingLeavesBelow`.
     #[allow(clippy::too_many_arguments)]
     fn leaves_row_hanging(&mut self, fp: &Value, origin: IVec3, r: i32, y: i32, double: bool, chance: f32, ext: f32) {
@@ -992,6 +1080,7 @@ impl<'a> Tree<'a, '_> {
             roots.sort_by_key(|p| p.y);
             match ty(d) {
                 "beehive" => self.beehive(fnum(d, "probability", 0.0), &logs, &leaves),
+                "shelf_mushroom" => self.shelf_mushrooms(fnum(d, "probability", 0.0), &logs),
                 "cocoa" => {
                     if self.rng.next_float() >= fnum(d, "probability", 0.0) || logs.is_empty() {
                         continue;
@@ -1209,6 +1298,65 @@ impl<'a> Tree<'a, '_> {
         }
     }
 
+    /// R7c: `ShelfMushroomDecorator.place`: on a standing trunk, from its
+    /// second to fifth log, one mushroom a layer at most on one of two
+    /// perpendicular sides (each tried one time in four), never over
+    /// another; along a fallen log, on its two sides.
+    fn shelf_mushrooms(&mut self, probability: f32, logs: &[IVec3]) {
+        if self.rng.next_float() >= probability || logs.is_empty() {
+            return;
+        }
+        let shelf = |level: &mut dyn Level, p: IVec3| {
+            crate::world::gen5_blocks::shelf_of(level.get(p).canonical()).is_some()
+        };
+        let (first, last) = (logs[0], logs[logs.len() - 1]);
+        if first.y == last.y {
+            let sides = if first.x != last.x { [IVec3::NEG_Z, IVec3::Z] } else { [IVec3::X, IVec3::NEG_X] };
+            for &log in logs {
+                for d in sides {
+                    if self.rng.next_float() > 0.25 {
+                        continue;
+                    }
+                    let p = log + d;
+                    if self.shelf_room(p)
+                        && !HORIZONTAL.iter().any(|&h| shelf(self.level, p + h) || shelf(self.level, log + h))
+                    {
+                        let age = self.rng.next_int(2) as u16;
+                        self.decoration(p, crate::world::gen5_blocks::shelf_mushroom(facing(d), age));
+                    }
+                }
+            }
+            return;
+        }
+        let a = HORIZONTAL[self.rng.next_int(4) as usize];
+        let sides = [a, IVec3::new(-a.z, 0, a.x)];
+        for &log in logs {
+            if !(1..=4).contains(&(log.y - first.y)) {
+                continue;
+            }
+            for d in sides {
+                if self.rng.next_float() > 0.25 {
+                    continue;
+                }
+                let p = log + d;
+                if !self.shelf_room(p) || shelf(self.level, p - IVec3::Y) {
+                    continue;
+                }
+                let age = self.rng.next_int(2) as u16;
+                self.decoration(p, crate::world::gen5_blocks::shelf_mushroom(facing(d), age));
+                break;
+            }
+        }
+    }
+
+    /// `isBlockReplaceableWithShelfMushroom`: a replaceable cell with no
+    /// water in it or beside it.
+    fn shelf_room(&mut self, p: IVec3) -> bool {
+        let b = self.level.get(p);
+        (air(b) || b.is_replaceable())
+            && !super::DIRECTIONS.iter().chain([IVec3::ZERO].iter()).any(|&d| self.level.get(p + d).holds_water())
+    }
+
     /// `PaleMossDecorator.addMossHanger`.
     fn moss_hanger(&mut self, mut p: IVec3) {
         while air(self.level.get(p - IVec3::Y)) && self.rng.next_float() >= 0.5 {
@@ -1216,6 +1364,23 @@ impl<'a> Tree<'a, '_> {
             p -= IVec3::Y;
         }
         self.decoration(p, ob::PALE_HANGING_MOSS_TIP);
+    }
+}
+
+/// `FoliagePlacer.isWithinRhombusShape`.
+fn in_rhombus(r: i32, dx: i32, dz: i32, corner: i32, extra: i32) -> bool {
+    dx + dz <= r * 2 - (corner + extra)
+}
+
+/// `FoliagePlacer.getCornerBlocksToCutForRhombusShape`.
+fn rhombus_cut(dx: i32, dz: i32, r: i32, partial: bool, flip: bool) -> i32 {
+    let small = if flip { (dx > 0 && dz > 0) || (dz < 0 && dx < 0) } else { (dx > 0 && dz < 0) || (dz > 0 && dx < 0) };
+    if small {
+        r - 1
+    } else if partial {
+        r + 1
+    } else {
+        r
     }
 }
 

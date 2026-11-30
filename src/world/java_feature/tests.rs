@@ -71,7 +71,7 @@ fn every_java_tree_grows_from_its_placers() {
     let names: Vec<String> = data()
         .configured
         .iter()
-        .filter(|(n, v)| v["type"] == "tree" && !n.contains("poplar"))
+        .filter(|(_, v)| v["type"] == "tree")
         .map(|(n, _)| n.clone())
         .collect();
     assert!(names.len() > 30, "{} trees", names.len());

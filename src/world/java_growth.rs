@@ -15,9 +15,10 @@
 //! The features run through R7b's interpreter ([`super::java_feature`])
 //! on the world itself, so growth is the same in every generation: the
 //! trees are generation 7's, read from `tests/fixtures/java/26.3/features.json`.
-//! Poplars (`TreeGrower.POPLAR`) grow the generation 5 port of Java's
-//! poplar placers ([`super::poplar_trees`]), which the interpreter doesn't
-//! run. Draws come from the world's stream (FE-01).
+//! Poplars (`TreeGrower.POPLAR`) grow Java's poplars too: the interpreter
+//! runs `PoplarTrunkPlacer`, `PoplarFoliagePlacer` and
+//! `ShelfMushroomDecorator` since R7c. Draws come from the world's stream
+//! (FE-01).
 
 use glam::IVec3;
 
@@ -194,9 +195,6 @@ impl World {
         let Some(state) = self.get_block(p) else { return false };
         let Some(grower) = grower_of(state) else { return false };
         let mut rng = Rng(self.roll());
-        if grower.name == "poplar" {
-            return self.grow_poplar(p, &mut rng);
-        }
         if let Some(mega) = pick(grower.mega, &mut rng)
             && let Some(corner) = self.two_by_two_of(p, state)
         {
@@ -292,32 +290,6 @@ impl World {
             if !self.grow_feature(name, p, &mut rng) {
                 self.edit(p, mushroom, false);
             }
-        }
-        true
-    }
-
-    /// `TreeGrower.POPLAR`: red, orange or yellow poplar, each as likely,
-    /// from the generation 5 port of Java's poplar placers.
-    fn grow_poplar(&mut self, p: IVec3, rng: &mut Rng) -> bool {
-        let colour = rng.next_int(3) as u16;
-        let seed = rng.next_u64();
-        let mut blocks = Vec::new();
-        super::poplar_trees::poplar(colour, p - IVec3::Y, seed, None, &mut |q, b| blocks.push((q, b)));
-        let room = blocks.iter().filter(|(_, b)| b.is_log()).all(|&(q, _)| {
-            q == p || self.get_block(q).is_some_and(|b| b == Block::AIR || b.is_replaceable() || b.is_leaves())
-        });
-        if !room {
-            return false;
-        }
-        for (q, b) in blocks {
-            let free = self.get_block(q).is_some_and(|cur| cur == Block::AIR || (b.is_log() && !cur.is_log()));
-            if q == p || free {
-                self.edit(q, b, false);
-            }
-        }
-        let soil = p - IVec3::Y;
-        if self.get_block(soil) == Some(Block::GRASS) || self.get_block(soil).is_some_and(Block::is_farmland) {
-            self.edit(soil, Block::DIRT, false);
         }
         true
     }
