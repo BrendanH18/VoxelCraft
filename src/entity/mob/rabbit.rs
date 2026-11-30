@@ -192,7 +192,10 @@ impl Mob {
             && let Some((Crop::Carrot, age)) = b.as_crop()
         {
             let to = if age == 0 { Block::AIR } else { Block::crop(Crop::Carrot, age - 1) };
-            events.push(EntityEvent::AnimalBlock { cell: crop, from: b, to });
+            // Age 0: `setBlock(AIR, 2)` posts nothing (`destroyBlock` then
+            // finds air); older: `gameEvent(BLOCK_CHANGE, rabbit)`.
+            let by = (age > 0).then_some(self.uid);
+            events.push(EntityEvent::AnimalBlock { cell: crop, from: b, to, by });
             if age > 0 {
                 events.push(EntityEvent::DestroyEffect { cell: crop });
             }

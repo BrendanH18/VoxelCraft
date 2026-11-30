@@ -284,7 +284,7 @@ fn rabbits_raid_ripe_carrots_and_save_their_wait() {
         e.mobs[i].pos = DVec3::new(0.5, 0.0, 0.5);
         let events = e.update(0.05, &w, &c);
         for ev in events {
-            if let EntityEvent::AnimalBlock { cell, from, to } = ev {
+            if let EntityEvent::AnimalBlock { cell, from, to, .. } = ev {
                 ate = Some((cell, from, to));
                 break 'ticks;
             }
