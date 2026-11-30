@@ -163,6 +163,10 @@ impl Game {
         if let Some(v) = prop("warden_spawn_tracker").and_then(|t| serde_json::from_str(t).ok()) {
             vitals.warden = crate::world::sculk::WardenSpawnTracker::load(&v);
         }
+        // v1.0 round 2 R1: a fall or a mace smash's impulse in progress.
+        if let Some(v) = prop("fall_state").and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok()) {
+            vitals.restore_fall_state(&v);
+        }
         if let Some(text) = prop("effects") {
             vitals.effects = crate::simulation::effects::Effects::deserialize(text);
             if let Some(h) = prop("health").and_then(|s| s.parse().ok()) {
@@ -340,7 +344,6 @@ impl Game {
             hand: Default::default(),
             camera: args.camera,
             scripted_ride: args.ride.clone(),
-            last_space: now - Duration::from_secs(1),
             last_frame: now,
             clock: Default::default(),
             previous_eye,
@@ -417,6 +420,7 @@ impl Game {
             menu: menu::startup_menu(args.open_menu.as_deref()),
             menu_action: None,
             death: Default::default(),
+            client_ticks: 0,
             anvil_name: Default::default(),
             death_respawn_sent: None,
             had_focus: false,

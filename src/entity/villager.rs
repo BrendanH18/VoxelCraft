@@ -778,6 +778,21 @@ impl Entities {
                     self.villager_births.insert(p);
                     continue;
                 }
+                R::PosedArmorStand { stand, rotation } => {
+                    // R8 (GEN-05b): the taiga armorer's stands as Java's
+                    // template places them: an iron helmet at yaw 45, an
+                    // iron chestplate at yaw 90, turned with the piece
+                    // (`Entity.rotate`). Only generation 7 lists them.
+                    self.villager_births.insert(p);
+                    use crate::item::{ArmorMaterial, ArmorPiece, Item};
+                    let (yaw, piece) =
+                        if stand == 0 { (45.0, ArmorPiece::Helmet) } else { (90.0, ArmorPiece::Chestplate) };
+                    let mut d = super::decor::Decor::dispensed_stand(p, yaw + 90.0 * f32::from(rotation));
+                    d.armor[piece as usize] =
+                        Some(crate::inventory::Stack::new(Item::armor(piece, ArmorMaterial::Iron), 1));
+                    self.decor.push(d);
+                    continue;
+                }
             };
             if difficulty == crate::simulation::difficulty::Difficulty::Peaceful && kind.is_hostile() {
                 continue;

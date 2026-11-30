@@ -87,6 +87,81 @@ pub enum Aim {
     /// arm raised behind the head and the trident's `item/trident_throwing`
     /// display.
     Trident,
+    /// v1.0 round 2 R1: a spear being charged (`ArmPose.SPEAR`,
+    /// `SpearAnimations.thirdPersonHandUse`): ticks used and the spear's
+    /// `KineticWeapon`.
+    Spear(f32, crate::weapons::spear::Kinetic),
+}
+
+/// v1.0 round 2 R1: `SpearAnimations.progress`.
+fn spear_progress(time: f32, start: f32, end: f32) -> f32 {
+    if end == start { if time >= end { 1.0 } else { 0.0 } } else { ((time - start) / (end - start)).clamp(0.0, 1.0) }
+}
+
+/// v1.0 round 2 R1: `SpearAnimations.thirdPersonHandUse`'s arm rotation
+/// (Java's x, y and z, before this model's negated y and z) for a spear
+/// held `time` ticks, from the head's Java angles; `low` while gliding or
+/// swimming. `UseParams.fromKineticWeapon` with `Ease`'s curves.
+pub fn spear_arm(head_x: f32, head_y: f32, low: bool, time: f32, k: crate::weapons::spear::Kinetic) -> [f32; 3] {
+    let deg = PI / 180.0;
+    let mut y = -0.1 + head_y;
+    let mut x = -FRAC_PI_2 + head_x + 0.8;
+    if low {
+        x -= 0.9599311;
+    }
+    y = deg * (y / deg).clamp(-60.0, 60.0);
+    x = deg * (x / deg).clamp(-120.0, 30.0);
+    let mut z = 0.0;
+    if time > 0.0 {
+        let raising = k.delay_ticks as f32;
+        let swayed = (k.dismount.max_ticks + k.delay_ticks) as f32;
+        let lowered = (k.knockback.max_ticks + k.delay_ticks) as f32;
+        let raised_back = (k.damage.max_ticks + k.delay_ticks) as f32;
+        let raise = spear_progress(time, 0.0, raising);
+        let (start, middle, end) =
+            (spear_progress(raise, 0.0, 0.5), spear_progress(raise, 0.5, 0.8), spear_progress(raise, 0.8, 1.0));
+        let sway = spear_progress(time, swayed - 20.0, swayed);
+        let lower = out_cubic(in_out_elastic(spear_progress(time - 20.0, lowered - 40.0, lowered)));
+        let back = spear_progress(time, raised_back - 5.0, raised_back);
+        let intensity = 2.0 * out_circ(sway) - 2.0 * in_circ(back);
+        let mth = |a: f32| crate::knockback::mth_sin(f64::from(a));
+        let slow = mth(time * 19.0 * deg) * intensity;
+        let fast = mth(time * 30.0 * deg) * intensity;
+        y += -fast * deg * intensity;
+        z += -slow * deg * intensity * 0.5;
+        x += deg * (-40.0 * start + 30.0 * middle - 20.0 * end + 20.0 * lower + 10.0 * back + 0.6 * slow * intensity);
+    }
+    [x, y, z]
+}
+
+/// `Ease.outCubic`.
+fn out_cubic(x: f32) -> f32 {
+    1.0 - (1.0 - x).powi(3)
+}
+
+/// `Ease.outCirc`.
+fn out_circ(x: f32) -> f32 {
+    (1.0 - (x - 1.0) * (x - 1.0)).sqrt()
+}
+
+/// `Ease.inCirc`.
+fn in_circ(x: f32) -> f32 {
+    -(1.0 - x * x).sqrt() + 1.0
+}
+
+/// `Ease.inOutElastic`.
+fn in_out_elastic(x: f32) -> f32 {
+    if x == 0.0 || x == 1.0 {
+        return x;
+    }
+    let pi = f64::from(PI);
+    let x = f64::from(x);
+    let sin = ((20.0 * x - 11.125) * pi * 4.0 / 9.0).sin();
+    if x < 0.5 {
+        (-(2f64.powf(20.0 * x - 10.0) * sin) / 2.0) as f32
+    } else {
+        (2f64.powf(-20.0 * x + 10.0) * sin / 2.0 + 1.0) as f32
+    }
 }
 
 /// Render inputs belong to the view/player, never to a global camera.
@@ -220,6 +295,7 @@ pub(super) fn pose(player: &Player, appearance: &PlayerAppearance, time: f32) ->
     // with its Y rotations negated for this model's flipped axes.
     let head_yaw = angle(player.animation.body_yaw - player.yaw);
     let (mut right_yaw, mut left_yaw) = (None, None);
+    let mut spear_z = 0.0;
     match appearance.aim {
         Aim::None => {}
         Aim::Bow => {
@@ -240,6 +316,16 @@ pub(super) fn pose(player: &Player, appearance: &PlayerAppearance, time: f32) ->
         Aim::Trident => {
             right_arm = walk_right * 0.5 - PI;
             right_yaw = Some(0.0);
+        }
+        // v1.0 round 2 R1: `ArmPose.SPEAR` (Java's head angles are this
+        // model's pitch and head yaw negated, and its y and z turn the
+        // other way here).
+        Aim::Spear(time, kinetic) => {
+            let low = player.fall_flying || player.swim_amount > 0.0;
+            let [x, y, z] = spear_arm(-player.pitch, -head_yaw, low, time, kinetic);
+            right_arm = x;
+            right_yaw = Some(-y);
+            spear_z = -z;
         }
     }
     let attack = appearance.swing.clamp(0.0, 1.0);
@@ -296,8 +382,13 @@ pub(super) fn pose(player: &Player, appearance: &PlayerAppearance, time: f32) ->
             [4.0, 8.0, 4.0],
             [0.0, 0.0],
             // v0.16 Track B: a gliding head looks 45 degrees up from the body.
-            ry(angle(player.animation.body_yaw - player.yaw))
-                * rx(if player.fall_flying { -std::f32::consts::FRAC_PI_4 } else { -player.pitch }),
+            // v1.0 round 2 R1: a sleeper's head lies straight (`xRot` 0).
+            if player.pose == PlayerPose::Sleeping {
+                Quat::IDENTITY
+            } else {
+                ry(angle(player.animation.body_yaw - player.yaw))
+                    * rx(if player.fall_flying { -std::f32::consts::FRAC_PI_4 } else { -player.pitch })
+            },
         ),
         limb(
             [0.0, if crouch { 20.8 } else { 24.0 }, 0.0],
@@ -311,7 +402,9 @@ pub(super) fn pose(player: &Player, appearance: &PlayerAppearance, time: f32) ->
             [-3.0, -10.0, -2.0],
             [1.0, 2.0, 2.0],
             [40.0, 16.0],
-            ry(right_yaw.unwrap_or(turn * 3.0)) * rx(right_arm + idle_x) * rz(-(attack * PI).sin() * 0.4 + idle_z),
+            ry(right_yaw.unwrap_or(turn * 3.0))
+                * rx(right_arm + idle_x)
+                * rz(-(attack * PI).sin() * 0.4 + idle_z + spear_z),
         ),
         limb(
             [turn.cos() * 5.0, arm_y, turn.sin() * 5.0],
@@ -339,6 +432,14 @@ pub(super) fn pose(player: &Player, appearance: &PlayerAppearance, time: f32) ->
                 * rz(if riding { -0.07853982 } else { -0.005 }),
         ),
     ]
+}
+
+/// v1.0 round 2 R1: Java's `Ry(sleepDirectionToRotation) * Rz(90) * Ry(270)`
+/// in this model's axes: the model's up (+Y) along `along` (the bed's foot
+/// to head) and its face (+Z) up.
+fn sleeping_rotation(along: Vec3) -> Quat {
+    let along = along.normalize_or(Vec3::X);
+    Quat::from_mat3(&glam::Mat3::from_cols(along.cross(Vec3::Y), along, Vec3::Y))
 }
 
 /// One texture-mapped box, as triangles (its faces are painted per vertex below).
@@ -428,9 +529,20 @@ pub fn build_player(
     appearance: PlayerAppearance,
     out: &mut super::model::EntityMesh,
 ) {
-    let origin = (position - camera).as_vec3();
+    let mut origin = (position - camera).as_vec3();
     let fall = appearance.death.map_or(0.0, |t| (((t * 20.0 - 1.0).max(0.0) / 20.0 * 1.6).sqrt()).min(1.0) * FRAC_PI_2);
     let mut body = Quat::from_rotation_y(FRAC_PI_2 - player.animation.body_yaw) * Quat::from_rotation_z(fall);
+    if player.pose == PlayerPose::Sleeping && appearance.death.is_none() {
+        // v1.0 round 2 R1: `LivingEntityRenderer.submit` and `setupRotations`
+        // for `Pose.SLEEPING`: lying on the back, head toward the bed's head,
+        // the feet moved back by the standing eye height less 0.1.
+        let (sin, cos) = player.animation.body_yaw.sin_cos();
+        let along = player.bed_facing.map_or(Vec3::new(cos, 0.0, sin), |f| f.offset().as_vec3());
+        if player.bed_facing.is_some() {
+            origin -= along * (PlayerPose::STANDING_EYE as f32 - 0.1);
+        }
+        body = sleeping_rotation(along);
+    }
     // v0.16 Track B: `AvatarRenderer.setupRotations` while gliding: the body
     // tips toward the look (scaled in over the first ten ticks) and rolls
     // toward the turn between motion and look.
@@ -447,6 +559,13 @@ pub fn build_player(
             let roll = (sign.signum() * dot.abs().min(1.0).acos()) as f32;
             body *= Quat::from_rotation_y(-roll);
         }
+    }
+    // v1.0 round 2 R1: `setupRotations` for `isAutoSpinAttack` (Riptide):
+    // the body tips along the look and turns 75 degrees a tick about its
+    // length (this model's y rotations are Java's negated).
+    if player.spin_attack && appearance.death.is_none() && player.pose != PlayerPose::Sleeping {
+        body *=
+            Quat::from_rotation_x(-FRAC_PI_2 + player.pitch) * Quat::from_rotation_y((time * 20.0 * 75.0).to_radians());
     }
     let light = (
         [(lighting.0.clamp(0.0, 1.0) * 255.0) as u8, 0, if appearance.hurt { 255 } else { 0 }, 0],
@@ -782,5 +901,29 @@ mod tests {
         assert_eq!(skin.len(), 64 * 64 * 4);
         assert_eq!(skin[(12 * 64 + 10) * 4 + 3], 255);
         assert_eq!(skin[(12 * 64 + 42) * 4 + 3], 0);
+    }
+}
+
+#[cfg(test)]
+mod spear_pose_tests {
+    use super::*;
+
+    /// v1.0 round 2 R1: `SpearAnimations.thirdPersonHandUse`: the arm points
+    /// 0.8 below straight ahead and 0.1 inward, then the raise (-40, +30
+    /// and -20 degrees over the delay) lifts it; gliding lowers it.
+    #[test]
+    fn a_charging_spear_raises_the_arm_as_java_does() {
+        let k = crate::weapons::spear::kinetic(crate::item::Tier::Iron);
+        let [x, y, z] = spear_arm(0.0, 0.0, false, 0.0, k);
+        assert!((x - (-FRAC_PI_2 + 0.8)).abs() < 1e-6 && (y + 0.1).abs() < 1e-6 && z == 0.0);
+        // Raised over the delay (-40 + 30 - 20 degrees, give or take the
+        // sway and lowering that may overlap the delay's end).
+        let raised = spear_arm(0.0, 0.0, false, k.delay_ticks as f32, k)[0];
+        assert!(raised < x - 10.0_f32.to_radians(), "{raised} {x}");
+        let low = spear_arm(0.0, 0.0, true, 0.0, k)[0];
+        assert!((low - (x - 0.9599311)).abs() < 1e-6);
+        // The clamps: no more than 60 degrees aside or 120 up.
+        let [x, y, _] = spear_arm(-3.0, 3.0, false, 0.0, k);
+        assert!((y - 60.0_f32.to_radians()).abs() < 1e-5 && (x + 120.0_f32.to_radians()).abs() < 1e-5);
     }
 }

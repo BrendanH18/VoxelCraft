@@ -47,6 +47,8 @@ use crate::weapons::spear;
 pub const TARGET_INTERVAL: u32 = 5;
 /// `reducedTickDelay(60)`: `TargetGoal.unseenMemoryTicks` in full updates.
 pub const UNSEEN_UPDATES: i32 = 30;
+/// `Spider.registerGoals`' `LeapAtTargetGoal(this, 0.4F)`.
+pub const LEAP_Y: f32 = 0.4;
 /// `MeleeAttackGoal.COOLDOWN_BETWEEN_CAN_USE_CHECKS`.
 pub const CAN_USE_COOLDOWN: u32 = 20;
 /// `MeleeAttackGoal.getAttackInterval`: `adjustedTickDelay(20)`, and the
@@ -69,6 +71,8 @@ pub(crate) struct Melee {
     pub wait: i32,
     /// `ZombieAttackGoal.raiseArmTicks`.
     pub raise_arm: u32,
+    /// R12: the spider's `LeapAtTargetGoal` is running.
+    pub leaping: bool,
 }
 
 /// `SpearUseGoal.SpearUseState` (never saved).
@@ -373,6 +377,12 @@ impl Mob {
         rng: &mut Rng,
         events: &mut Vec<EntityEvent>,
     ) -> (Option<DVec3>, f64) {
+        // v1.0 second gap round R12: the spider's `LeapAtTargetGoal(0.4)`
+        // (3, `JUMP` and `MOVE`) outranks `SpiderAttackGoal` (4): while it
+        // runs the attack goal is stopped and nothing steers.
+        if matches!(self.kind, MobKind::Spider | MobKind::CaveSpider) && self.spider_leap(t, full, rng) {
+            return (None, 0.0);
+        }
         if full {
             if self.melee.running && !self.melee_can_continue(t) {
                 self.melee.running = false;
@@ -383,6 +393,44 @@ impl Mob {
             }
         }
         if self.melee.running { self.melee_tick(world, t, speed, rng, events) } else { (None, 0.0) }
+    }
+
+    /// `LeapAtTargetGoal`: on a full update, a spider on the ground with no
+    /// controlling passenger and its target 2 to 4 blocks away leaps one
+    /// time in `reducedTickDelay(5)` = 3: its motion becomes 0.4 toward the
+    /// target plus a fifth of its old horizontal motion, and 0.4 up
+    /// (blocks a tick). The goal runs until it is on the ground again
+    /// (`canContinueToUse`, checked on full updates). Returns whether it is
+    /// leaping.
+    fn spider_leap(&mut self, t: &Target, full: bool, rng: &mut Rng) -> bool {
+        if self.melee.leaping {
+            if full && self.on_ground {
+                self.melee.leaping = false;
+            }
+            return self.melee.leaping;
+        }
+        if !full || self.head.carrying_mob || !self.on_ground {
+            return false;
+        }
+        let d = self.pos.distance_squared(t.pos);
+        if !(4.0..=16.0).contains(&d) || rng.next_int(selector::reduced(5) as u32) != 0 {
+            return false;
+        }
+        // `start`, taking `MOVE` from the running attack goal.
+        if self.melee.running {
+            self.melee.running = false;
+            self.stop_navigation();
+        }
+        let tick = crate::knockback::TICK_RATE;
+        let old = self.vel / tick;
+        let mut delta = DVec3::new(t.pos.x - self.pos.x, 0.0, t.pos.z - self.pos.z);
+        if delta.length_squared() > 1.0e-7 {
+            delta = delta.normalize() * 0.4 + old * 0.2;
+        }
+        self.vel = DVec3::new(delta.x, f64::from(LEAP_Y), delta.z) * tick;
+        self.on_ground = false;
+        self.melee.leaping = true;
+        true
     }
 
     /// The zombie goal table for one tick of the chase: the door goal, then

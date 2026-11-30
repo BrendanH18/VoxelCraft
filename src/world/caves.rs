@@ -300,6 +300,9 @@ impl Status {
     }
 }
 
+/// Aquifer cells already resolved: centre and status by cell.
+pub type AquiferCells = FxHashMap<IVec3, (IVec3, Status)>;
+
 /// Resolves what fills carved cells, caching aquifer cells.
 pub struct Aquifer<'a, F: FnMut(i32, i32) -> i32> {
     caves: &'a Caves,
@@ -322,6 +325,23 @@ impl<'a, F: FnMut(i32, i32) -> i32> Aquifer<'a, F> {
     /// [`LAVA_LEVEL`] still fills it.
     pub fn with_exclusion(caves: &'a Caves, surface: F, exclusion: &'a dyn Fn(IVec3, i32) -> bool) -> Self {
         Self { caves, surface, exclusion: Some(exclusion), cells: FxHashMap::default() }
+    }
+
+    /// v1.0 second gap round R7: an aquifer resuming the cell cache of an
+    /// earlier one ([`Aquifer::into_cells`]), with Java's exclusion when
+    /// one is given.
+    pub fn with_cells(
+        caves: &'a Caves,
+        surface: F,
+        exclusion: Option<&'a dyn Fn(IVec3, i32) -> bool>,
+        cells: AquiferCells,
+    ) -> Self {
+        Self { caves, surface, exclusion, cells }
+    }
+
+    /// The aquifer cells resolved so far, for [`Aquifer::with_cells`].
+    pub fn into_cells(self) -> AquiferCells {
+        self.cells
     }
 
     fn cell(&mut self, c: IVec3) -> (IVec3, Status) {

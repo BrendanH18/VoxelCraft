@@ -1184,9 +1184,6 @@ impl Renderer {
         let Some(mut frame) = self.begin_frame() else { return false };
         self.panorama.prepare(&self.queue, view, self.size());
         let blurred = view.blur > 0;
-        if blurred {
-            self.panorama.ensure_blur_target(&self.device, self.size());
-        }
         if ui.len() > self.ui_capacity {
             self.ui_capacity = ui.len().next_power_of_two();
             self.ui_buf = Self::create_ui_buffer(&self.device, self.ui_capacity);
@@ -1195,24 +1192,33 @@ impl Renderer {
             self.queue.write_buffer(&self.ui_buf, 0, bytemuck::cast_slice(ui));
         }
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        if let Some(target) = self.panorama.blur_view().filter(|_| blurred) {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("title blur"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            self.panorama.draw_blur(&mut pass);
+        // v1.0 R17: under a screen, the panorama is drawn sharp into the
+        // menu blur's scene target and blurred onto the frame by the same
+        // passes as the world (Java's `Screen.extractBlurredBackground` and
+        // `GameRenderer.processBlurEffect`).
+        if blurred {
+            let (w, h) = self.size();
+            self.blur.prepare(&self.device, &self.queue, (w, h), view.blur, [0.0, 0.0, w as f32, h as f32]);
+            if let Some(scene) = self.blur.scene() {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("title blur"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: scene,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                self.panorama.draw_blur(&mut pass);
+            }
+            self.blur.finish(&mut encoder, &frame.view, [0, 0, w, h]);
         }
         let timed = self.gpu_timer.as_mut().and_then(|timer| timer.next_pass());
         {
@@ -1223,7 +1229,8 @@ impl Renderer {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        // The blur passes already wrote a blurred frame.
+                        load: if blurred { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(wgpu::Color::BLACK) },
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -1242,9 +1249,7 @@ impl Renderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            if blurred {
-                self.panorama.draw_upscale(&mut pass);
-            } else {
+            if !blurred {
                 self.panorama.draw(&mut pass);
             }
             if !ui.is_empty() {
@@ -1258,7 +1263,7 @@ impl Renderer {
         }
         self.last_submission = Some(self.queue.submit([encoder.finish()]));
         frame.drawn = true;
-        self.stats.draw_calls = 1 + usize::from(blurred) + usize::from(!ui.is_empty());
+        self.stats.draw_calls = 1 + if blurred { blur::PASSES } else { 0 } + usize::from(!ui.is_empty());
         self.end_frame(frame);
         true
     }

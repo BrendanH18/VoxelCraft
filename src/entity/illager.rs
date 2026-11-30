@@ -242,6 +242,17 @@ pub const FANG_DAMAGE: f32 = 6.0;
 pub const FANG_INFLATE: f64 = 0.2;
 pub const FANG_SHAPE: Shape = Shape::new(0.25, 0.8);
 
+/// v1.0 second gap round R12: a bite's push on a player at `victim`.
+/// `indirectMagic(fangs, evoker)` takes `dealDefaultKnockback` away from
+/// the fangs' position (its source position: the fangs aren't a
+/// projectile); a bite with no evoker is `magic`, `#no_knockback`.
+pub(crate) fn fang_push(owned: bool, fangs: DVec3, victim: DVec3) -> crate::knockback::Hit {
+    crate::knockback::Hit {
+        pushes: [owned.then(|| crate::knockback::Push::hurt(fangs, victim)), None],
+        ..Default::default()
+    }
+}
+
 /// Where a cast puts its fangs, before each finds the ground: `(x, z,
 /// yaw in radians, warmup ticks)`, relative to the evoker at the origin,
 /// for a target `angle` radians away (`atan2(dz, dx)`, as Java's) at
@@ -1370,6 +1381,12 @@ impl Entities {
                 }
             }
             let (kind, pos, burning) = (m.kind, m.pos, m.burning);
+            // v1.0 second gap round R12: `indirectMagic(fangs, evoker)`
+            // takes `hurtServer`'s default push away from the fangs (an
+            // ownerless `magic` bite is `#no_knockback`).
+            if owner.is_some() && !m.refuses_hit(FANG_DAMAGE) && m.full_hit() {
+                m.knock_back(crate::knockback::Push::hurt(fang.pos, pos), &mut self.rng);
+            }
             if m.damage_bypassing_wolf_armor(FANG_DAMAGE, None, &mut self.rng) {
                 let player_kill = m.player_hit_left > 0.0;
                 events.push(EntityEvent::MobKilled { kind, pos, burning, player_kill, looting: 0 });
@@ -1377,18 +1394,16 @@ impl Entities {
         }
         // v1.0 final F8: `EvokerFangs.dealDamageTo`: `indirectMagic(fangs,
         // evoker)` while the evoker is in the level, else plain `magic`.
-        let cause = if fang.owner != 0 && self.mobs.iter().any(|m| m.uid == fang.owner) {
-            FANGS_CAUSE.by(Some(super::trident::Owner::Mob(fang.owner)))
-        } else {
-            Cause::MAGIC
-        };
+        let owned = fang.owner != 0 && self.mobs.iter().any(|m| m.uid == fang.owner);
+        let cause = if owned { FANGS_CAUSE.by(Some(super::trident::Owner::Mob(fang.owner))) } else { Cause::MAGIC };
         for t in &ctx.players {
             if t.targetable && touches(t.pos, t.shape) {
                 events.push(EntityEvent::PlayerHit {
                     player: t.id,
                     damage: FANG_DAMAGE,
                     knockback: glam::Vec3::ZERO,
-                    java: None,
+                    // v1.0 second gap round R12: as for mobs above.
+                    java: Some(fang_push(owned, fang.pos, t.pos)),
                     cause,
                 });
             }

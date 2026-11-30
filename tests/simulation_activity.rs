@@ -221,7 +221,9 @@ fn random_ticks_respect_the_java_section_boundary_and_overlapping_players() {
     // Nether wart needs no skylight and has no support/hydration randomness.
     fn run(players: &[DVec3]) -> (Vec<Block>, Vec<Block>) {
         let mut world = small_world();
-        let cells: Vec<_> = [96, 112]
+        // v1.0 R1: Java random-ticks entity-ticking chunks only, one ring
+        // inside the block-ticking ones (`forEachBlockTickingChunk`).
+        let cells: Vec<_> = [80, 96]
             .into_iter()
             .flat_map(|x| (0..16).flat_map(move |dx| (0..16).map(move |z| IVec3::new(x + dx, 144, z))))
             .collect();

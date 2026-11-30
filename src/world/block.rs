@@ -772,86 +772,20 @@ impl Block {
         (165..=180).contains(&self.0) || self == super::nether_biome_blocks::SOUL_FIRE
     }
 
-    /// Minecraft's (encouragement, consumption) fire odds. Wooden doors,
-    /// ladders and containers can kindle lava fires but aren't consumed.
+    /// Java's `(igniteOdds, burnOdds)` from `FireBlock.bootStrap` (R4: one
+    /// table read from the 26.3 jar, [`super::java_fire`]); waterlogged
+    /// states never burn (`FireBlock.getBurnOdds`/`getIgniteOdds`).
     pub fn fire_odds(self) -> (u8, u8) {
-        if let Some((nest, _, _)) = super::bees::hive(self) {
-            return (if nest { 30 } else { 5 }, 20);
-        }
-        // `FireBlock.getBurnOdds`/`getIgniteOdds`: waterlogged states never burn.
         if super::waterlog::wet(self.0) {
             return (0, 0);
         }
-        if let Some(odds) = super::cave_blocks::fire_odds(self) {
-            return odds;
-        }
-        if let Some(odds) = super::gen5_blocks::fire_odds(self) {
-            return odds;
-        }
-        if let Some(p) = super::wood::props(self) {
-            return p.fire;
-        }
-        if let Some(c) = self.alias() {
-            return c.fire_odds();
-        }
-        if let Some(odds) = super::colour_blocks::fire_odds(self) {
-            return odds;
-        }
-        if super::scaffolding::is_scaffolding(self) {
-            return (60, 60);
-        }
-        if self.carpet_color().is_some() {
-            return (60, 20);
-        }
-        if let Some(odds) = super::overworld_blocks::fire_odds(self).or_else(|| super::biome_plants::fire_odds(self)) {
-            return odds;
-        }
-        if matches!(self, super::eyeblossom::OPEN | super::eyeblossom::CLOSED | super::wither_rose::WITHER_ROSE) {
-            return (60, 100);
-        }
-        // `FireBlock.bootStrap` lists no doors: the wooden ones only burn from lava.
-        if self.is_door() || matches!(super::forms::wood_form(self.0), Some(super::forms::WoodForm::Door { .. })) {
-            return (0, 0);
-        }
-        match self.material() {
-            b if b.is_log() => (5, 5),
-            b if b.is_planks() => (5, 20),
-            b if b.is_leaves() || b.wool_color().is_some() => (30, 60),
-            Block::TNT => (15, 100),
-            // Wooden furniture of the village, as `FireBlock` lists it.
-            Block::BOOKSHELF | Block::LECTERN => (30, 20),
-            Block::COMPOSTER => (5, 20),
-            Block::HAY_BALE => (60, 20),
-            Block::TALL_GRASS
-            | Block::FERN
-            | Block::DEAD_BUSH
-            | Block::DANDELION
-            | Block::POPPY
-            | Block::BLUE_ORCHID => (60, 100),
-            _ => (0, 0),
-        }
+        super::java_fire::odds(self)
     }
 
+    /// Java's `BlockStateBase.ignitedByLava` (R4: the 26.3 jar's table,
+    /// [`super::java_fire`]): what lava's random ticks set fire beside.
     pub fn ignited_by_lava(self) -> bool {
-        // `Blocks.JUKEBOX`: `ignitedByLava()`.
-        if super::jukebox::is_jukebox(self) {
-            return true;
-        }
-        if let Some(p) = super::wood::props(self) {
-            return p.lava;
-        }
-        if let Some(c) = self.alias() {
-            return c.ignited_by_lava();
-        }
-        self.fire_odds().0 > 0
-            // Wooden doors (not the nether woods') catch from lava though fire leaves them alone.
-            || super::forms::planks_of(self).is_some_and(|planks| planks.fire_odds().0 > 0)
-            || super::colour_blocks::ignited_by_lava(self)
-            || self.is_bed()
-            || matches!(
-                self.base(),
-                Block::OAK_DOOR | Block::LADDER | Block::CRAFTING_TABLE | Block::CHEST | Block::SMITHING_TABLE
-            )
+        super::java_fire::ignited_by_lava(self)
     }
 
     /// A complete top face can support fire, even on glass; top slabs and
@@ -4388,7 +4322,8 @@ mod tests {
         }
         for b in [Block::OAK_DOOR, Block::LADDER, Block::CHEST, Block::CRAFTING_TABLE, Block::BED_FOOT] {
             assert_eq!(b.fire_odds(), (0, 0), "{} isn't consumed by fire", b.name());
-            assert!(b.ignited_by_lava());
+            // `Blocks.LADDER` has no `ignitedByLava` (R4, the 26.3 jar).
+            assert_eq!(b.ignited_by_lava(), b != Block::LADDER, "{}", b.name());
         }
         assert!(!Block::STONE.ignited_by_lava());
         assert_eq!(Block::NETHERRACK.fire_odds(), (0, 0));

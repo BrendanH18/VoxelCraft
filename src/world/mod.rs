@@ -46,6 +46,7 @@ pub mod creaking;
 pub mod crops;
 pub mod deep_dark;
 pub mod diagnostics;
+mod disks;
 pub mod dismount;
 pub mod dispensing;
 pub mod double_chest;
@@ -62,6 +63,7 @@ pub mod eyeblossom;
 pub mod falling;
 pub mod farmland;
 mod fire;
+pub use fire::Dowsed;
 mod fluid;
 mod foraging;
 pub mod forms;
@@ -75,7 +77,10 @@ pub mod geode;
 pub(crate) mod growth;
 pub mod heavy_core;
 mod honey;
+mod icebergs;
 pub mod infested;
+mod java_fire;
+mod java_fire_table;
 pub mod java_pieces;
 pub mod jigsaw;
 pub mod jukebox;
@@ -215,6 +220,8 @@ pub struct GeneratedChunk {
     /// The seeded loot chests among `features`, rolled here because an
     /// explorer map's preview would stall the main thread.
     rolled: Vec<(IVec3, loot::RolledChest)>,
+    /// R7 (GEN-03): generation 7's eyeblossoms, given their first tick.
+    block_ticks: Vec<IVec3>,
 }
 
 impl GeneratedChunk {
@@ -254,7 +261,14 @@ impl GeneratedChunk {
                 (seed != 0).then(|| (*p, loot::RolledChest::roll(generator, name, seed, *p)))
             })
             .collect();
-        Self { data, features, fluid_ticks, bubble_seeds, rolled }
+        let block_ticks = if generator.dimension == terrain::Dimension::Overworld
+            && generator.generation >= terrain::Generation::V7
+        {
+            eyeblossom::generated(&data, pos)
+        } else {
+            Vec::new()
+        };
+        Self { data, features, fluid_ticks, bubble_seeds, rolled, block_ticks }
     }
 }
 
@@ -449,6 +463,9 @@ pub struct World {
     rng: u64,
     /// Java `doTileDrops`; block and block-entity removal still occurs when false.
     tile_drops: bool,
+    /// R4: the blast breaking blocks now has no source entity
+    /// ([`World::detonate_sourceless`]).
+    blast_without_entity: bool,
     /// The world-shaping gamerules, refreshed by the game each tick.
     pub rules: WorldRules,
     /// Items the world let go of (mined blocks, container contents, plants
@@ -485,6 +502,11 @@ pub struct World {
     pub(crate) allay_notes: Vec<IVec3>,
     /// Tripwire hook clicks and attach sounds since the last frame.
     pub trip_sounds: Vec<(IVec3, gadgets::TripSound)>,
+    /// R4: block sounds the world plays itself since the last frame, by
+    /// Java sound event (`level.playSound(null, pos, ...)` at the cell's
+    /// centre): copper bulbs toggling, doors, trapdoors and gates that
+    /// redstone opens or closes, shelves powering.
+    pub event_sounds: Vec<(IVec3, &'static str)>,
     /// v1.0 Track 5: Soul Speed's `particle.soul_escape` (where, pitch),
     /// for the client to play.
     pub soul_sounds: Vec<(DVec3, f32)>,
@@ -910,6 +932,7 @@ impl World {
             random_ticks: 0.0,
             rng,
             tile_drops: true,
+            blast_without_entity: false,
             rules: WorldRules::default(),
             drops: Vec::new(),
             generated_gateways: Vec::new(),
@@ -924,6 +947,7 @@ impl World {
             notes: Vec::new(),
             allay_notes: Vec::new(),
             trip_sounds: Vec::new(),
+            event_sounds: Vec::new(),
             soul_sounds: Vec::new(),
             golem_heads: Vec::new(),
             wither_skulls: Vec::new(),
@@ -1915,12 +1939,15 @@ impl World {
     /// Install a generated chunk whose generator-derived work is already
     /// done, with its region record's state if it has one (v1.0 Track 3b).
     fn insert_generated(&mut self, pos: IVec3, chunk: GeneratedChunk, record: Option<region::ChunkRecord>) {
-        let GeneratedChunk { data, features, fluid_ticks, bubble_seeds, rolled } = chunk;
+        let GeneratedChunk { data, features, fluid_ticks, bubble_seeds, rolled, block_ticks } = chunk;
         self.fluids.bubbles.extend(bubble_seeds);
         // Installed first, so `wake_fluids` sees this chunk's lava.
         self.install_chunk(pos, Arc::new(data), false, record, Some((features, rolled)));
         for p in fluid_ticks {
             self.wake_fluids(p);
+        }
+        for p in block_ticks {
+            self.schedule_redstone(p, 1, 0);
         }
     }
 

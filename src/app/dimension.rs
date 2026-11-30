@@ -84,7 +84,13 @@ pub(super) fn parse_owed_portals(text: &str) -> Vec<OwedPortal> {
 }
 
 /// Level properties that belong to one dimension rather than the player.
-pub(super) const DIMENSION_KEYS: [&str; 42] = [
+pub(super) const DIMENSION_KEYS: [&str; 46] = [
+    // v1.0 round 2 R1: the motion and fall of items, orbs, armor stands and
+    // falling blocks.
+    "falling_motion",
+    "item_motion",
+    "orb_motion",
+    "decor_motion",
     "furnaces",
     "chests",
     "items",
@@ -359,6 +365,11 @@ impl Game {
         props.insert("redstone".to_string(), self.world.redstone_to_string());
         props.insert("automation".to_string(), self.world.automation_to_string());
         props.insert("falling".to_string(), self.world.falling_to_string());
+        // v1.0 round 2 R1: their sideways speed and fall, in a key of its own.
+        let motion = self.world.falling_motion_to_string();
+        if !motion.is_empty() {
+            props.insert("falling_motion".to_string(), motion);
+        }
         props.insert("furnaces".to_string(), self.world.furnaces_to_string());
         props.insert("brewing".to_string(), self.world.brewing_stands_to_string());
         props.insert("chests".to_string(), self.world.chests_to_string());
@@ -422,7 +433,7 @@ impl Game {
             self.world.load_automation(a);
         }
         if let Some(f) = props.get("falling") {
-            self.world.load_falling(f);
+            self.world.load_falling_with_motion(f, props.get("falling_motion").map_or("", String::as_str));
         }
         if let Some(b) = props.get("brewing") {
             self.world.load_brewing_stands(b);

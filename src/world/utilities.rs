@@ -51,6 +51,9 @@ pub struct State {
     /// Players looking into each trapped chest.
     viewers: FxHashMap<IVec3, u8>,
     golem_viewers: FxHashMap<IVec3, u8>,
+    /// R4 (BLD-05a): cells whose unit cube above meets a cat in its sitting
+    /// pose (`ChestBlock.isCatSittingOnChest`), set by the entities each tick.
+    pub(in crate::world) sitting_cats: rustc_hash::FxHashSet<IVec3>,
     /// Tilting big dripleaves, with ticks to their next tilt.
     pub(in crate::world) tilts: Vec<(IVec3, u16)>,
     /// Cells where a falling stalactite landed this tick, with its damage.

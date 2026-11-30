@@ -187,6 +187,16 @@ none, so on a slope steeper than the beard's 12-block kernel a house
 overhangs or sinks into the hill as Java's does. Generations 3 to 6 keep
 the envelope and foundations below.
 
+Since the second gap round's R8
+([record](verification/2026-11-29-v1.0-r2-r8-structures.md)), generation
+7 villages also take Java 26.3's furnishings: each style's door wood (oak
+in plains, jungle in the desert, acacia in the savanna, spruce in the
+taiga and snowy villages), each template's bed colours (white and yellow
+plains beds, cyan, green and lime desert beds, orange and red savanna beds, blue,
+red and white snowy beds, blue and purple taiga beds), and the taiga
+armorer house's two armor stands, one with an iron helmet and one with an
+iron chestplate. Generations 4 to 6 keep oak doors, red beds and no stands.
+
 ## Residents and trading
 
 Each generated house registers one resident and a permanent birth receipt.

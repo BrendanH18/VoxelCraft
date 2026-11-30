@@ -246,7 +246,7 @@ impl HeadlessHost {
                     agent.session.player.vel += push;
                 }
             }
-            self.world.detonate(&cells, 5.0, true, true, true);
+            self.world.detonate_sourceless(&cells, 5.0, true, true, true);
         }
         // This harness simulates no item or TNT entities: what blocks drop
         // and TNT a blast primes are discarded rather than kept forever.

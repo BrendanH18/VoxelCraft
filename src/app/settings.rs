@@ -5,6 +5,10 @@ use std::path::Path;
 
 use crate::audio::SoundSource;
 
+/// v1.0 round 2 R1: Java's `sprintWindow` default and `IntRange` top.
+pub const SPRINT_WINDOW_DEFAULT: u8 = 7;
+pub const SPRINT_WINDOW_MAX: u8 = 10;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Settings {
     /// In 32-block chunks.
@@ -100,6 +104,9 @@ pub struct Settings {
     pub toggle_use: bool,
     /// Auto-Jump (`autoJump`, off in Java 26.3): `LocalPlayer.updateAutoJump`.
     pub auto_jump: bool,
+    /// v1.0 round 2 R1: Sprint Window (`sprintWindow`, 0 to 10, 7): the
+    /// ticks a second tap of forward has to start a sprint; 0 is OFF.
+    pub sprint_window: u8,
     /// Attack Indicator (`attackIndicator`, Crosshair).
     pub attack_indicator: AttackIndicator,
     /// v1.0 final F6: Entity Distance (`entityDistanceScaling`, 0.5 to 5 in
@@ -337,6 +344,7 @@ impl Default for Settings {
             toggle_attack: false,
             toggle_use: false,
             auto_jump: false,
+            sprint_window: SPRINT_WINDOW_DEFAULT,
             attack_indicator: AttackIndicator::Crosshair,
             entity_distance: 1.0,
             weather_radius: WEATHER_RADIUS.1,
@@ -485,6 +493,12 @@ impl Settings {
             "toggleAttack" => flag(&mut self.toggle_attack),
             "toggleUse" => flag(&mut self.toggle_use),
             "autoJump" => flag(&mut self.auto_jump),
+            // `IntRange(0, 10)`: a value outside it keeps the option as it was.
+            "sprintWindow" => {
+                if let Some(ticks) = value.parse::<u8>().ok().filter(|&t| t <= SPRINT_WINDOW_MAX) {
+                    self.sprint_window = ticks;
+                }
+            }
             "attackIndicator" => {
                 if let Ok(id) = value.parse::<i32>() {
                     self.attack_indicator = AttackIndicator::from_id(id);
@@ -557,6 +571,7 @@ impl Settings {
             self.attack_indicator.id(),
             self.view_bobbing,
         ));
+        out.push_str(&format!("sprintWindow={}\n", self.sprint_window));
         out.push_str(&format!("advancedItemTooltips={}\n", self.advanced_tooltips));
         let c = &self.chat;
         out.push_str(&format!(
@@ -726,6 +741,23 @@ mod tests {
         assert_eq!(Settings::parse("cloudRange=1").cloud_range, 2);
         assert_eq!(Settings::parse("cloudRange=500").cloud_range, 128);
         assert!(Settings::parse("hideLightningFlashes=true").hide_lightning_flashes);
+    }
+
+    /// v1.0 round 2 R1: Sprint Window under Java's `sprintWindow` key,
+    /// 7 by default, 0 to 10, kept across a save; a value outside the range
+    /// is ignored.
+    #[test]
+    fn sprint_window_uses_javas_key_range_and_default() {
+        let d = Settings::default();
+        assert_eq!(d.sprint_window, 7);
+        assert!(d.serialize().contains("sprintWindow=7\n"));
+        for ticks in [0, 3, 10] {
+            let s = Settings { sprint_window: ticks, ..Settings::default() };
+            assert_eq!(Settings::parse(&s.serialize()).sprint_window, ticks);
+        }
+        assert_eq!(Settings::parse("sprintWindow=11").sprint_window, 7);
+        assert_eq!(Settings::parse("sprintWindow=-1").sprint_window, 7);
+        assert_eq!(Settings::parse("sprintWindow=x").sprint_window, 7);
     }
 
     /// v1.0 Track 9: Java 26.3's control options under its `options.txt`
@@ -933,6 +965,110 @@ mod tests {
             ..Settings::default()
         };
         assert_eq!(Settings::parse(&s.serialize()), s);
+    }
+
+    /// v1.0 R17 (UX-05a): every option, each away from its default, is
+    /// written to `options.txt` on disk, read back by a fresh load and
+    /// comes back whole. The literal names every field, so a new option
+    /// can't be added without joining this check.
+    #[test]
+    fn every_option_survives_a_save_and_reload() {
+        use super::super::keys::{Action, Input};
+        let mut keys = super::super::keys::Bindings::default();
+        keys.set(Action::Jump, Input::Mouse(winit::event::MouseButton::Back));
+        keys.set(Action::Drop, Input::Unbound);
+        let s = Settings {
+            render_distance: 12,
+            simulation_distance: 6,
+            fov: 95.0,
+            sensitivity: 1.5,
+            volume: 0.75,
+            music_volume: 0.25,
+            vsync: false,
+            enhanced_graphics: false,
+            show_fps: true,
+            view_bobbing: false,
+            particles: crate::particles::Setting::Minimal,
+            fullscreen: super::super::fullscreen::Mode::Borderless,
+            check_updates: false,
+            skip_update: crate::update::Version::parse("1.2.0"),
+            record_volume: 0.1,
+            weather_volume: 0.2,
+            block_volume: 0.3,
+            hostile_volume: 0.4,
+            neutral_volume: 0.5,
+            player_volume: 0.6,
+            ambient_volume: 0.7,
+            ui_volume: 0.8,
+            gui_scale: 2,
+            max_fps: 90,
+            brightness: 1.0,
+            fov_effects: 0.25,
+            distortion: 0.5,
+            damage_tilt: 0.75,
+            toggle_sneak: true,
+            toggle_sprint: true,
+            invert_mouse_x: true,
+            invert_mouse_y: true,
+            scroll_sensitivity: 0.5,
+            discrete_scroll: true,
+            show_subtitles: true,
+            advanced_tooltips: true,
+            text_background_opacity: 0.25,
+            background_for_chat_only: false,
+            mipmap_levels: 2,
+            menu_blur: 9,
+            panorama_speed: 0.5,
+            clouds: voxelcraft::atmosphere::Clouds::Fast,
+            cloud_range: 32,
+            hide_lightning_flashes: true,
+            entity_shadows: false,
+            toggle_attack: true,
+            toggle_use: true,
+            auto_jump: true,
+            attack_indicator: AttackIndicator::Hotbar,
+            entity_distance: 2.5,
+            weather_radius: 5,
+            darkness_effect_scale: 0.5,
+            voice_volume: 0.25,
+            sprint_window: 3,
+            chat: ChatOptions {
+                visibility: ChatVisibility::System,
+                colors: false,
+                opacity: 0.5,
+                scale: 0.75,
+                line_spacing: 0.5,
+                delay: 1.5,
+                width: 0.5,
+                height_focused: 0.25,
+                height_unfocused: 0.75,
+            },
+            keys,
+        };
+        let dir = std::env::temp_dir().join(format!("voxelcraft-options-reload-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("saves").join("options.txt");
+        assert_eq!(save_or_report(&s, &path), Ok(()));
+        let read = Settings::load(&path);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(read, s);
+        assert_ne!(read, Settings::default());
+    }
+
+    /// v1.0 R17 (UX-05a): a file that can't be written is reported with
+    /// its path, for the notice and the in-world message.
+    #[test]
+    fn an_unwritable_options_file_is_reported_with_its_path() {
+        let dir = std::env::temp_dir().join(format!("voxelcraft-options-unwritable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // A folder where the file should be can't be written over.
+        let path = dir.join("options.txt");
+        std::fs::create_dir_all(&path).unwrap();
+        let reason = save_or_report(&Settings::default(), &path).unwrap_err();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(reason.starts_with(&format!("{}: ", path.display())), "{reason}");
+        assert!(super::super::options::save_failed_line(&reason).starts_with("Could not save options: "));
     }
 
     #[test]

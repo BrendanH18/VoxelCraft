@@ -41,7 +41,7 @@ use super::chunk::{CHUNK_SIZE_I, CHUNK_VOLUME, WORLD_MAX_Y, WORLD_MIN_Y, index};
 use super::noise::{Perlin, hash3};
 use super::overworld_blocks as ob;
 use super::structure::{Bounds, Rng};
-use super::terrain::Generator;
+use super::terrain::{Carved, Generation, Generator};
 
 const SALT: u64 = 0x0047_454F_4445_5331;
 const NOISE_SALT: u64 = 0x0047_454F_4E4F_4953;
@@ -90,9 +90,15 @@ pub fn invalid_block(b: Block) -> bool {
 }
 
 /// `#minecraft:features_cannot_replace` members this engine has
-/// (reinforced deepslate, trial spawners and vaults do not exist yet).
+/// (all of Java 26.3's: bedrock, spawners, chests, end portal frames,
+/// reinforced deepslate, trial spawners and vaults).
 pub fn cannot_replace(b: Block) -> bool {
-    b == Block::BEDROCK || b == Block::SPAWNER || b.base() == Block::CHEST || b.base() == Block::END_PORTAL_FRAME
+    b == Block::BEDROCK
+        || b == Block::SPAWNER
+        || b.base() == Block::CHEST
+        || b.base() == Block::END_PORTAL_FRAME
+        || b == super::jukebox::REINFORCED_DEEPSLATE
+        || super::trial::owns(b.0)
 }
 
 /// Java's geode noise: a one-octave `NormalNoise` with first octave -4,
@@ -219,7 +225,14 @@ impl Geodes {
     pub fn build(&self, generator: &Generator, origin: IVec3, mut rng: Rng) -> Option<Geode> {
         let mut heights = FxHashMap::default();
         let mut nodes = FxHashMap::default();
+        // Generation 7 (R7, GEN-02c): Java reads the carved world, ravines
+        // and aquifer water and lava included.
+        let java = generator.generation >= Generation::V7;
+        let mut carved = Carved::new(generator);
         let mut terrain = |p: IVec3| {
+            if java {
+                return carved.block(p);
+            }
             if generator.bedrock_at(p) {
                 return Block::BEDROCK;
             }
@@ -346,7 +359,9 @@ impl Geodes {
                 // `BuddingAmethystBlock.canClusterGrowAtState`: air or a
                 // full water source.
                 if here == Block::AIR || here == Block::WATER {
-                    safe_set(&mut layout, q, ob::amethyst_bud_facing(size, dir));
+                    // Generation 7: `waterlogged` from the source it replaces.
+                    let bud = ob::amethyst_bud_facing(size, dir);
+                    safe_set(&mut layout, q, if java { bud.with_water(here == Block::WATER) } else { bud });
                     break;
                 }
             }

@@ -818,6 +818,24 @@ impl World {
         cells
     }
 
+    /// [`World::detonate`] for a blast with no source entity (a bed or
+    /// respawn anchor going off, `level.explode(null, ...)`): loot tables
+    /// that need an entity (`entity_properties` on `this`, as snow's does)
+    /// give nothing (R4, BLD-03a).
+    pub fn detonate_sourceless(
+        &mut self,
+        cells: &[IVec3],
+        radius: f32,
+        drop_blocks: bool,
+        decay: bool,
+        fire: bool,
+    ) -> usize {
+        self.blast_without_entity = true;
+        let removed = self.detonate(cells, radius, drop_blocks, decay, fire);
+        self.blast_without_entity = false;
+        removed
+    }
+
     /// Breaks the exploded `cells` (`interactWithBlocks`, then `createFire`
     /// with `fire`). `decay` is `DESTROY_WITH_DECAY`: drops are rolled with
     /// the explosion `radius`; without it every drop stays. TNT is primed
@@ -884,6 +902,12 @@ impl World {
             super::redstone_blocks::MOVING => self.moving_piston_drop(p).unwrap_or(block),
             _ => block,
         };
+        // The snow table's `entity_properties` condition on `this`: a blast
+        // with a source entity (TNT, a creeper, a fireball) supplies one, a
+        // bed's or respawn anchor's doesn't.
+        if self.blast_without_entity && super::overworld_blocks::snow_layers(block.canonical()).is_some() {
+            return;
+        }
         let start = self.drops.len();
         self.spill_with_item(p, block, None);
         let Some(radius) = radius else { return };

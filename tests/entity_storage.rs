@@ -51,7 +51,8 @@ fn temp_dir(tag: &str) -> std::path::PathBuf {
     ))
 }
 
-/// Save properties with each entity list in a fixed order, without the
+/// Save properties with each entity list in a fixed order (items and orbs
+/// cut to the fields a v0.8 record has), without the
 /// keys later versions retired: `animal.nest_time` (VoxelCraft's nesting
 /// timer, replaced by Java's unsaved `TurtleLayEggGoal` counter), and a
 /// mob's `armor` and `glint` (v0.14 saves `equipment` slots instead, and
@@ -60,7 +61,18 @@ fn temp_dir(tag: &str) -> std::path::PathBuf {
 fn normalized(props: &BTreeMap<String, String>) -> BTreeMap<String, Vec<String>> {
     let mut out = BTreeMap::new();
     for key in ["items", "orbs", "minecarts"] {
-        let mut parts: Vec<_> = props[key].split(';').filter(|s| !s.is_empty()).map(str::to_string).collect();
+        // v1.0 R9: items and orbs append their health and Java's saved yaw
+        // (`Rotation`), which an old record lacks and gets on load.
+        let keep = match key {
+            "items" => 5,
+            "orbs" => 6,
+            _ => usize::MAX,
+        };
+        let mut parts: Vec<_> = props[key]
+            .split(';')
+            .filter(|s| !s.is_empty())
+            .map(|s| s.split(',').take(keep).collect::<Vec<_>>().join(","))
+            .collect();
         parts.sort();
         out.insert(key.to_string(), parts);
     }

@@ -1169,6 +1169,8 @@ impl Agent {
                 &self.session.inventory.armor,
                 crate::enchant::Enchantment::DepthStrider,
             ));
+            // v1.0 round 2 R1: the boats, shulkers and ghasts it collides with.
+            self.session.player.solid_entities = entities.solid_boxes_for(&self.session.player);
             self.session.player.tick(input, world);
             world.powder_snow_fire(&self.session.player, self.session.vitals.burning());
             world.dripleaf_step(self.session.player.pos, self.session.player.on_ground);
