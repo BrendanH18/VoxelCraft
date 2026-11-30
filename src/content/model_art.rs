@@ -661,7 +661,7 @@ fn family_pixel(layer: u16, x: usize, y: usize, g: f32) -> [u8; 4] {
         SCAFFOLD_SIDE => {
             // The poles down columns 0-1 and 14-15 (a node every five
             // rows), and the beams' faces in rows 0-3 between them.
-            if x < 2 || x >= 14 {
+            if !(2..14).contains(&x) {
                 shade(
                     bamboo,
                     g * if y % 5 == 4 {
@@ -681,11 +681,11 @@ fn family_pixel(layer: u16, x: usize, y: usize, g: f32) -> [u8; 4] {
         SCAFFOLD_BOTTOM => {
             // The poles' cut ends in the corners, the beams' undersides
             // along the edges.
-            let edge = x < 2 || x >= 14 || y < 2 || y >= 14;
+            let edge = !(2..14).contains(&x) || !(2..14).contains(&y);
             if !edge {
                 return CLEAR;
             }
-            let corner = (x < 2 || x >= 14) && (y < 2 || y >= 14);
+            let corner = !(2..14).contains(&x) && !(2..14).contains(&y);
             shade(bamboo, g * if corner { 1.12 } else { 0.86 })
         }
         FRAME_EYE => {
@@ -737,10 +737,10 @@ fn family_pixel(layer: u16, x: usize, y: usize, g: f32) -> [u8; 4] {
             // inner cap (8-11 by 1-4), and the tufts on top (1-2 and 13-14
             // by 0-4).
             let body = [92, 132, 48];
-            if y >= 5 && y < 12 {
+            if (5..12).contains(&y) {
                 shade(
                     body,
-                    g * if x % 4 == 0 {
+                    g * if x.is_multiple_of(4) {
                         0.78
                     } else if x % 4 == 2 {
                         1.08
@@ -776,7 +776,7 @@ fn family_pixel(layer: u16, x: usize, y: usize, g: f32) -> [u8; 4] {
             }
             let stage = usize::from(layer - TURTLE_EGG);
             let spot = crate::world::noise::hash_f(x as i32, y as i32, 61, 0x7D) > 0.78;
-            let crack = stage > 0 && (x * 3 + y * 5) % (9 - stage * 3) == 0;
+            let crack = stage > 0 && (x * 3 + y * 5).is_multiple_of(9 - stage * 3);
             if crack {
                 shade([92, 84, 64], g)
             } else if spot {
