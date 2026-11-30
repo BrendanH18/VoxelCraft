@@ -221,9 +221,14 @@ impl Game {
                 mob.pose_cat_for_capture(spec == "lying");
             }
             // R11f: a parrot on the host's shoulder, for the capture scenes.
+            // `--pose` holds the player in flight, which would let it go
+            // (`handleShoulderEntities`), so the host stands instead.
             if villagers.iter().any(|(at, spec)| *at == i && spec == "shoulder") {
                 let last = self.mobs.entities.mobs.len() - 1;
                 self.session.shoulders.seat_parrot(&mut self.mobs.entities, last, PlayerId::HOST);
+                if !self.session.mode.can_fly() {
+                    self.session.player.flying = false;
+                }
                 continue;
             }
             // v1.0 gap Track 7b: a baby for the capture scenes' baby models.

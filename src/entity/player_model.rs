@@ -1061,6 +1061,28 @@ mod tests {
         let done = toward_front(Aim::CrossbowCharge(1.0)).1;
         assert!(low.y < -0.3 && done.y.abs() < 0.05 && done.x < low.x, "{low} {done}");
     }
+    /// R11f: `ParrotOnShoulderLayer` draws a parrot on each shoulder held,
+    /// a shoulder's width apart and up at the shoulders' height.
+    #[test]
+    fn shoulder_parrots_are_drawn_on_the_shoulders() {
+        let p = Player::new(DVec3::ZERO);
+        let camera = DVec3::new(4.0, 1.5, 0.0);
+        let bare = PlayerAppearance { alpha: 1.0, view: Vec3::NEG_X, ..Default::default() };
+        let mut plain = super::super::model::EntityMesh::flat();
+        build_player(&p, DVec3::ZERO, camera, (1.0, 0.0), 0.0, bare, &mut plain);
+        let mut both = super::super::model::EntityMesh::flat();
+        let held = PlayerAppearance { shoulders: [Some(0), Some(3)], ..bare };
+        build_player(&p, DVec3::ZERO, camera, (1.0, 0.0), 0.0, held, &mut both);
+        let extra: Vec<Vec3> = both.iter().skip(plain.iter().count()).map(|v| Vec3::from_array(v.pos)).collect();
+        assert!(!extra.is_empty(), "no parrots drawn");
+        let lo = extra.iter().fold(Vec3::splat(f32::MAX), |a, b| a.min(*b));
+        let hi = extra.iter().fold(Vec3::splat(f32::MIN), |a, b| a.max(*b));
+        // Camera-relative: the shoulders are 1.5 * 0.9375 up, 0.4 * 0.9375
+        // to each side; each parrot is about half a block tall.
+        let up = 1.5 * 0.9375 - camera.y as f32;
+        assert!((lo.y - up).abs() < 0.1 && hi.y - lo.y > 0.4, "{lo} {hi}");
+        assert!(hi.z - lo.z > 0.7, "both sides: {lo} {hi}");
+    }
     #[test]
     fn opposing_limbs_and_sneak_pivots_match_java() {
         let mut p = Player::new(DVec3::ZERO);
