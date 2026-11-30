@@ -1374,6 +1374,11 @@ impl Generator {
         if floors.is_empty() {
             return;
         }
+        if self.generation >= Generation::V7 {
+            // R7b: Java's ocean features, again over the monument's floors.
+            self.replant_monuments_v7(blocks, base, &floors);
+            return;
+        }
         let mut moved = ChunkColumns { cols: columns.cols, max_h: columns.max_h, min_h: columns.min_h, relief: None };
         for &(x, z, floor) in &floors {
             moved.cols[z + M][x + M].height = floor;
@@ -2646,6 +2651,9 @@ mod tests {
                         // Generation 7 (R7): Java's `disk_grass` turns the mangrove
                         // swamps' mud to grass in the open and dirt under cover.
                         Block::GRASS | Block::DIRT if biome == Biome::MangroveSwamp && !pool => dry += 1,
+                        // R7b: Java's trees turn the soil under their trunks
+                        // to dirt (`soil_beneath_tree`).
+                        Block::DIRT if biome == Biome::Swamp && above.is_log() => dry += 1,
                         Block::DIRT if biome == Biome::Swamp => panic!("bare dirt at {at}"),
                         _ => other += 1,
                     }

@@ -130,11 +130,15 @@ pub(super) struct Base<'g> {
     g: &'g Generator,
     carved: Carved<'g>,
     columns: FxHashMap<(i32, i32), Column>,
+    /// R8's monuments: the chunk as painted (`snapshot`, from `chunk`) and
+    /// the floor each monument column leaves, which the replant reads.
+    snapshot: Option<(Box<[Block; CHUNK_VOLUME]>, IVec3)>,
+    floors: FxHashMap<(i32, i32), i32>,
 }
 
 impl<'g> Base<'g> {
     pub(super) fn new(g: &'g Generator) -> Self {
-        Self { g, carved: Carved::new(g), columns: FxHashMap::default() }
+        Self { g, carved: Carved::new(g), columns: FxHashMap::default(), snapshot: None, floors: FxHashMap::default() }
     }
 
     pub(super) fn column(&mut self, x: i32, z: i32) -> Column {
@@ -145,6 +149,12 @@ impl<'g> Base<'g> {
     pub(super) fn block(&mut self, p: IVec3) -> Block {
         if !(WORLD_MIN_Y..WORLD_MAX_Y).contains(&p.y) {
             return Block::AIR;
+        }
+        if let Some((blocks, chunk)) = &self.snapshot {
+            let l = p - *chunk;
+            if l.cmpge(IVec3::ZERO).all() && l.cmplt(IVec3::splat(CHUNK_SIZE_I)).all() {
+                return blocks[index(l.x as usize, l.y as usize, l.z as usize)];
+            }
         }
         let col = self.column(p.x, p.z);
         if p.y > col.height && p.y >= SEA_LEVEL {
@@ -157,7 +167,11 @@ impl<'g> Base<'g> {
     /// counts for all but the ocean floor ones).
     pub(super) fn heightmap(&mut self, kind: &str, x: i32, z: i32) -> i32 {
         let col = self.column(x, z);
-        if kind.starts_with("OCEAN_FLOOR") { col.height + 1 } else { col.height.max(SEA_LEVEL - 1) + 1 }
+        if kind.starts_with("OCEAN_FLOOR") {
+            self.floors.get(&(x, z)).copied().unwrap_or(col.height) + 1
+        } else {
+            col.height.max(SEA_LEVEL - 1) + 1
+        }
     }
 }
 
@@ -173,11 +187,17 @@ impl<'b, 'g> Scratch<'b, 'g> {
         Self { base, placed: FxHashMap::default() }
     }
 
-    /// Writes this chunk's share: blocks no earlier feature changed.
+    /// Writes this chunk's share: blocks no earlier feature changed (and
+    /// with monument floors set, only water over those floors).
     pub(super) fn merge(&self, blocks: &mut [Block; CHUNK_VOLUME], origin: IVec3) {
         for (&p, &(was, now)) in &self.placed {
             let l = p - origin;
             if l.cmplt(IVec3::ZERO).any() || l.cmpge(IVec3::splat(CHUNK_SIZE_I)).any() || was == now {
+                continue;
+            }
+            if !self.base.floors.is_empty()
+                && (was != Block::WATER || self.base.floors.get(&(p.x, p.z)).is_none_or(|&f| p.y <= f))
+            {
                 continue;
             }
             let i = index(l.x as usize, l.y as usize, l.z as usize);
@@ -260,10 +280,32 @@ impl Generator {
     /// Generation 7's data-driven placed features of `pass` whose blocks can
     /// reach the chunk at `base`.
     pub(super) fn java_placed_v7(&self, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3, pass: Pass) {
+        self.java_placed_in(blocks, base, pass, Base::new(self), |_| true);
+    }
+
+    /// R8 (GEN-05e) in generation 7: Java grows its sea vegetation after
+    /// the surface structures, so the ocean features run again over the
+    /// floors a monument leaves (`floors`: chunk-local columns and their
+    /// floor heights), filling only water over them.
+    pub(super) fn replant_monuments_v7(&self, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3, floors: &[(usize, usize, i32)]) {
         let mut b = Base::new(self);
+        b.snapshot = Some((Box::new(*blocks), base));
+        b.floors = floors.iter().map(|&(x, z, f)| ((base.x + x as i32, base.z + z as i32), f)).collect();
+        let sea = |name: &str| ["seagrass_", "kelp_", "sea_pickle", "warm_ocean"].iter().any(|k| name.starts_with(k));
+        self.java_placed_in(blocks, base, Pass::Vegetal, b, sea);
+    }
+
+    fn java_placed_in(
+        &self,
+        blocks: &mut [Block; CHUNK_VOLUME],
+        base: IVec3,
+        pass: Pass,
+        mut b: Base,
+        wanted: impl Fn(&str) -> bool,
+    ) {
         let noise = Perlin::new(self.seed ^ SALT);
         let mut present: FxHashMap<(i32, i32), FxHashSet<Biome>> = FxHashMap::default();
-        for (i, entry) in ENTRIES.iter().enumerate().filter(|(_, e)| e.pass == pass) {
+        for (i, entry) in ENTRIES.iter().enumerate().filter(|(_, e)| e.pass == pass && wanted(e.name)) {
             let Some((steps, cfg)) = jf::placed_named(entry.name) else { continue };
             let biomes = biomes_of(entry.name);
             if biomes.is_empty() {
@@ -582,6 +624,24 @@ mod capture_places {
             }
             let p = best.1;
             println!("{}: open {} pose {},{},{},180,-15", biome.name(), best.0, p.x, p.y, p.z);
+        }
+        // A warm ocean reef: the first of a few warm ocean spots whose floor
+        // chunk holds coral (`warm_ocean_vegetation` only counts where its
+        // noise is positive).
+        'reef: for i in 0..16 {
+            let from = IVec2::new((i % 4) * 1024 - 1536, (i / 4) * 1024 - 1536);
+            let Some(p) = g.nearest_biome(from, Biome::WarmOcean, 4_000) else { continue };
+            let floor = g.terrain_column(p.x, p.z).height;
+            let data = g.generate(chunk_of(IVec3::new(p.x, floor, p.z)));
+            let c = chunk_of(IVec3::new(p.x, floor, p.z)) * CHUNK_SIZE_I;
+            for i in 0..CHUNK_VOLUME {
+                let (x, y, z) = (i % 32, i / 1024, i / 32 % 32);
+                if crate::world::overworld_blocks::coral_of(data.get(x, y, z)).is_some() {
+                    let q = c + IVec3::new(x as i32, y as i32, z as i32);
+                    println!("warm_ocean reef: {} {} {}  pose {},{},{},180,-35", q.x, q.y, q.z, q.x, q.y + 6, q.z + 10);
+                    break 'reef;
+                }
+            }
         }
         for biome in [Biome::Forest, Biome::WarmOcean, Biome::BambooJungle, Biome::IceSpikes] {
             if let Some(p) = g.nearest_biome(IVec2::ZERO, biome, 20_000) {
