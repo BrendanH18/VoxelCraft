@@ -72,14 +72,14 @@ impl Entities {
         }
         let ticks = ((dt / 0.05).round() as u32).max(1);
         // Living things that scare a pufferfish: their boxes and who they are.
-        let players: Vec<(PlayerId, (DVec3, DVec3))> = ctx
+        let players: Vec<(PlayerId, (DVec3, DVec3))> =
+            ctx.players.iter().filter(|t| t.alive && !t.spectator).map(|t| (t.id, t.shape.aabb(t.pos))).collect();
+        let scary_players: Vec<(DVec3, DVec3)> = ctx
             .players
             .iter()
-            .filter(|t| t.alive && !t.spectator)
-            .map(|t| (t.id, t.shape.aabb(t.pos)))
+            .filter(|t| t.alive && !t.spectator && !t.invulnerable)
+            .map(|t| t.shape.aabb(t.pos))
             .collect();
-        let scary_players: Vec<(DVec3, DVec3)> =
-            ctx.players.iter().filter(|t| t.alive && !t.spectator && !t.invulnerable).map(|t| t.shape.aabb(t.pos)).collect();
         let mobs: Vec<(u32, (DVec3, DVec3))> = self
             .mobs
             .iter()

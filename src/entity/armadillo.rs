@@ -129,7 +129,8 @@ impl Entities {
             // R16b: `rollUp`'s `ARMADILLO_ROLL`.
             if !was_scared {
                 let pos = m.pos;
-                self.pending_sounds.push(EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::ArmadilloRoll), pos });
+                self.pending_sounds
+                    .push(EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::ArmadilloRoll), pos });
             }
         }
     }
@@ -143,7 +144,8 @@ impl Entities {
         let pos = m.pos;
         self.scatter(Stack::new(Item::ARMADILLO_SCUTE, 1), pos + DVec3::Y * 0.2);
         // R16b: `ARMADILLO_BRUSH`.
-        self.pending_sounds.push(EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::ArmadilloBrush), pos });
+        self.pending_sounds
+            .push(EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::ArmadilloBrush), pos });
         // `Armadillo.brushOffScute`: `entity_interact` from the armadillo.
         self.post_mob_event(index, crate::world::vibration::GameEvent::EntityInteract);
         true
@@ -181,7 +183,10 @@ impl Entities {
                     self.scatter(Stack::new(Item::ARMADILLO_SCUTE, 1), pos + DVec3::Y * 0.2);
                     s.scute_time = 6000 + self.rng.next_int(6000) as i32;
                     // R16b: `ARMADILLO_SCUTE_DROP`.
-                    events.push(EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::ArmadilloScuteDrop), pos });
+                    events.push(EntityEvent::Sound {
+                        sound: MobSound::Event(crate::event_cues::Cue::ArmadilloScuteDrop),
+                        pos,
+                    });
                     // `Armadillo.customServerAiStep`: the shed scute's `entity_place`.
                     self.post_mob_event(i, crate::world::vibration::GameEvent::EntityPlace);
                 }
@@ -235,7 +240,10 @@ impl Entities {
                         a.breed_now = None;
                     }
                     // R16b: `rollUp`'s `ARMADILLO_ROLL`.
-                    events.push(EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::ArmadilloRoll), pos: m.pos });
+                    events.push(EntityEvent::Sound {
+                        sound: MobSound::Event(crate::event_cues::Cue::ArmadilloRoll),
+                        pos: m.pos,
+                    });
                 }
                 if s.danger == 0 {
                     if s.scared() {
@@ -252,7 +260,10 @@ impl Entities {
                     s.switch(SCARED);
                     // R16b: `ArmadilloBallUp`: `ARMADILLO_LAND` on the ground.
                     if self.mobs[i].on_ground {
-                        events.push(EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::ArmadilloLand), pos: self.mobs[i].pos });
+                        events.push(EntityEvent::Sound {
+                            sound: MobSound::Event(crate::event_cues::Cue::ArmadilloLand),
+                            pos: self.mobs[i].pos,
+                        });
                     }
                     continue;
                 }

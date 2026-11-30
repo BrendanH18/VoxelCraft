@@ -243,7 +243,8 @@ fn pet(set: PetSet, call: PetCall, rng: &mut Rng) -> Vec<f32> {
     let c = colour(set);
     // A purr's beat and a hiss's breath keep their speed; their colour
     // changes them a little less.
-    let rate = if matches!(call, PetCall::Purr | PetCall::Hiss | PetCall::Eat) { 1.0 + (c.rate - 1.0) * 0.4 } else { c.rate };
+    let rate =
+        if matches!(call, PetCall::Purr | PetCall::Hiss | PetCall::Eat) { 1.0 + (c.rate - 1.0) * 0.4 } else { c.rate };
     let mut out = if (rate - 1.0).abs() > 1e-3 { resample(&base, rate) } else { base };
     if c.low > 0.0 {
         Biquad::lowpass(c.low, 0.7).run(&mut out);
@@ -399,7 +400,11 @@ fn trial_hum(rng: &mut Rng, ominous: bool, vault: bool) -> Vec<f32> {
     mix_into(&mut out, &air, 1.0, 0);
     if vault {
         for k in [1.0, 2.76] {
-            add_mode(&mut out, samples(0.2), Mode { freq: 880.0 * k, amp: 0.25, tau: 0.35, glide: 1.0, glide_tau: 1.0 });
+            add_mode(
+                &mut out,
+                samples(0.2),
+                Mode { freq: 880.0 * k, amp: 0.25, tau: 0.35, glide: 1.0, glide_tau: 1.0 },
+            );
         }
     } else {
         let mut c = crackle(rng, n, (0.2, 0.7), |t| 700.0 * (t / secs * std::f32::consts::PI).sin());
@@ -515,7 +520,11 @@ fn eating(rng: &mut Rng, cue: Cue) -> Vec<f32> {
         let secs = out.len() as f32 / dsp::RATE;
         for _ in 0..5 {
             let at = samples(rng.range(0.0, secs * 0.8));
-            add_mode(&mut out, at, Mode { freq: rng.range(400.0, 900.0), amp: 0.3, tau: 0.02, glide: 1.6, glide_tau: 0.02 });
+            add_mode(
+                &mut out,
+                at,
+                Mode { freq: rng.range(400.0, 900.0), amp: 0.3, tau: 0.02, glide: 1.6, glide_tau: 0.02 },
+            );
         }
     }
     out
@@ -574,7 +583,11 @@ fn milking(rng: &mut Rng, cue: Cue) -> Vec<f32> {
         let mut squirt = noise(rng, samples(0.12), |t| dsp::ad(t, 0.01, 0.04));
         Biquad::bandpass(rng.range(2200.0, 2800.0), 1.4).run(&mut squirt);
         mix_into(&mut out, &squirt, 0.8, samples(at));
-        add_mode(&mut out, samples(at), Mode { freq: ring * rng.range(0.98, 1.02), amp: 0.3, tau: 0.08, glide: 1.0, glide_tau: 1.0 });
+        add_mode(
+            &mut out,
+            samples(at),
+            Mode { freq: ring * rng.range(0.98, 1.02), amp: 0.3, tau: 0.08, glide: 1.0, glide_tau: 1.0 },
+        );
     }
     if cue == Cue::MooshroomSuspiciousMilk {
         for f in [1180.0, 1570.0] {
@@ -595,7 +608,11 @@ fn scoop(rng: &mut Rng, cue: Cue) -> Vec<f32> {
     };
     for _ in 0..count {
         let at = samples(rng.range(0.0, 0.4));
-        add_mode(&mut out, at, Mode { freq: pitch * rng.range(0.7, 1.4), amp: 0.35, tau: 0.025, glide: 1.7, glide_tau: 0.02 });
+        add_mode(
+            &mut out,
+            at,
+            Mode { freq: pitch * rng.range(0.7, 1.4), amp: 0.35, tau: 0.025, glide: 1.7, glide_tau: 0.02 },
+        );
     }
     add_mode(&mut out, 0, Mode { freq: 210.0, amp: 0.5, tau: 0.06, glide: 1.5, glide_tau: 0.08 });
     out
@@ -652,7 +669,11 @@ fn state_call(rng: &mut Rng, cue: Cue) -> Option<Vec<f32>> {
         "ambient_water" => {
             for _ in 0..8 {
                 let at = samples(rng.range(0.0, secs * 0.9));
-                add_mode(&mut out, at, Mode { freq: rng.range(400.0, 1000.0), amp: 0.3 * peak, tau: 0.02, glide: 1.6, glide_tau: 0.015 });
+                add_mode(
+                    &mut out,
+                    at,
+                    Mode { freq: rng.range(400.0, 1000.0), amp: 0.3 * peak, tau: 0.02, glide: 1.6, glide_tau: 0.015 },
+                );
             }
         }
         "ambient_land" | "hurt_land" | "death_land" => Biquad::lowpass(1600.0, 0.7).run(&mut out),
@@ -668,7 +689,8 @@ fn state_call(rng: &mut Rng, cue: Cue) -> Option<Vec<f32>> {
         }
         "admiring_item" => {
             let f = rng.range(180.0, 220.0);
-            let hum: Vec<f32> = (0..out.len()).map(|i| (std::f32::consts::TAU * f * i as f32 / dsp::RATE).sin()).collect();
+            let hum: Vec<f32> =
+                (0..out.len()).map(|i| (std::f32::consts::TAU * f * i as f32 / dsp::RATE).sin()).collect();
             mix_into(&mut out, &hum, 0.15 * peak, 0);
         }
         "celebrate" => {
@@ -690,7 +712,11 @@ fn armadillo(rng: &mut Rng, cue: Cue) -> Vec<f32> {
         let mut o = vec![0.0; samples(gap * n as f32 + 0.15)];
         for i in 0..n {
             let at = samples(gap * i as f32 + rng.range(0.0, gap * 0.3));
-            add_mode(&mut o, at, Mode { freq: f * rng.range(0.9, 1.1), amp: 0.6, tau: 0.015, glide: 1.0, glide_tau: 1.0 });
+            add_mode(
+                &mut o,
+                at,
+                Mode { freq: f * rng.range(0.9, 1.1), amp: 0.6, tau: 0.015, glide: 1.0, glide_tau: 1.0 },
+            );
         }
         o
     };
@@ -750,7 +776,11 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
         Cue::BeehiveWork => (hive(rng, None, 1.4), 0.45),
         Cue::BeehiveDrip => {
             let mut o = vec![0.0; samples(0.25)];
-            add_mode(&mut o, 0, Mode { freq: rng.range(520.0, 640.0), amp: 1.0, tau: 0.05, glide: 0.7, glide_tau: 0.04 });
+            add_mode(
+                &mut o,
+                0,
+                Mode { freq: rng.range(520.0, 640.0), amp: 1.0, tau: 0.05, glide: 0.7, glide_tau: 0.04 },
+            );
             let mut s = noise(rng, o.len(), |t| dsp::ad(t, 0.004, 0.03) * 0.4);
             Biquad::lowpass(1500.0, 0.7).run(&mut s);
             mix_into(&mut o, &s, 1.0, 0);
@@ -827,7 +857,11 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
             Biquad::bandpass(1400.0, 0.8).run(&mut o);
             for _ in 0..6 {
                 let at = samples(rng.range(0.0, 0.25));
-                add_mode(&mut o, at, Mode { freq: rng.range(600.0, 1300.0), amp: 0.3, tau: 0.02, glide: 1.6, glide_tau: 0.015 });
+                add_mode(
+                    &mut o,
+                    at,
+                    Mode { freq: rng.range(600.0, 1300.0), amp: 0.3, tau: 0.02, glide: 1.6, glide_tau: 0.015 },
+                );
             }
             (o, 0.5)
         }
@@ -846,7 +880,11 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
             let mut o = vec![0.0; samples(0.6)];
             for i in 0..5 {
                 let f = rng.range(2400.0, 4200.0);
-                add_mode(&mut o, samples(0.004 * i as f32), Mode { freq: f, amp: 0.4, tau: 0.06, glide: 1.0, glide_tau: 1.0 });
+                add_mode(
+                    &mut o,
+                    samples(0.004 * i as f32),
+                    Mode { freq: f, amp: 0.4, tau: 0.06, glide: 1.0, glide_tau: 1.0 },
+                );
             }
             let mut slosh = noise(rng, o.len(), |t| dsp::ad(t, 0.01, 0.12) * 0.7);
             Biquad::bandpass(900.0, 0.8).run(&mut slosh);
@@ -899,7 +937,11 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
         }
         Cue::ChickenEgg => {
             let mut o = vec![0.0; samples(0.3)];
-            add_mode(&mut o, 0, Mode { freq: rng.range(820.0, 900.0), amp: 0.6, tau: 0.05, glide: 0.8, glide_tau: 0.05 });
+            add_mode(
+                &mut o,
+                0,
+                Mode { freq: rng.range(820.0, 900.0), amp: 0.6, tau: 0.05, glide: 0.8, glide_tau: 0.05 },
+            );
             let mut plop = noise(rng, o.len(), |t| dsp::ad(t, 0.004, 0.03));
             Biquad::bandpass(1100.0, 1.2).run(&mut plop);
             mix_into(&mut o, &plop, 0.6, samples(0.06));

@@ -2302,7 +2302,8 @@ pub(crate) fn load_mob(v: &Value) -> Option<Mob> {
     if let Some(a) = m.animal.as_mut() {
         super::animals::load(a, &v["animal"]);
         // R16b: the variant by kind (a wolf's `big` isn't a pig's).
-        a.sound_variant = v["animal"]["sound_variant"].as_str().and_then(|n| super::animals::FarmVoice::for_kind(kind, n));
+        a.sound_variant =
+            v["animal"]["sound_variant"].as_str().and_then(|n| super::animals::FarmVoice::for_kind(kind, n));
         if kind == MobKind::Cat {
             a.variant = v["animal"]["variant"].as_u64().unwrap_or(0).min(10) as u8;
         }

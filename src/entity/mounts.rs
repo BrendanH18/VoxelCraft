@@ -1894,7 +1894,8 @@ impl Entities {
                 MobKind::Donkey => crate::event_cues::Cue::DonkeyChest,
                 _ => crate::event_cues::Cue::LlamaChest,
             };
-            self.pending_sounds.push(super::EntityEvent::Sound { sound: super::MobSound::Event(cue), pos: m.pos + DVec3::Y });
+            self.pending_sounds
+                .push(super::EntityEvent::Sound { sound: super::MobSound::Event(cue), pos: m.pos + DVec3::Y });
         } else if let Some((heal, temper, growth)) = held.and_then(|i| food(kind, i))
             && equine(kind)
         {

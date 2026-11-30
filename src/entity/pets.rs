@@ -85,8 +85,7 @@ impl Mob {
             // `Parrot.getAmbient`: off Peaceful, one call in 1000 imitates
             // any of the mobs it knows (at the call's volume, 1).
             MobKind::Parrot => {
-                if self.difficulty == crate::simulation::difficulty::Difficulty::Peaceful
-                    || self.sound_roll(1000) != 0
+                if self.difficulty == crate::simulation::difficulty::Difficulty::Peaceful || self.sound_roll(1000) != 0
                 {
                     return None;
                 }
@@ -274,7 +273,8 @@ impl Entities {
                         a.pet_ticks = a.pet_ticks.wrapping_add(1);
                         let beg = tempted && a.pet_ticks.is_multiple_of(100);
                         if beg && let Some(cue) = m.pet_cue(PetCall::Beg) {
-                            events.push(EntityEvent::Sound { sound: MobSound::Event(cue), pos: m.pos + DVec3::Y * 0.5 });
+                            events
+                                .push(EntityEvent::Sound { sound: MobSound::Event(cue), pos: m.pos + DVec3::Y * 0.5 });
                         }
                     }
                 }
@@ -425,10 +425,7 @@ mod tests {
         let mut pig = Mob::new(MobKind::Pig, DVec3::ZERO, 0.0);
         pig.animal.as_mut().unwrap().sound_variant = Some(FarmVoice::PigBig);
         let v = crate::entity::nether::save_mob(&pig);
-        assert_eq!(
-            crate::entity::nether::load_mob(&v).unwrap().animal.unwrap().sound_variant,
-            Some(FarmVoice::PigBig)
-        );
+        assert_eq!(crate::entity::nether::load_mob(&v).unwrap().animal.unwrap().sound_variant, Some(FarmVoice::PigBig));
         let mut cat = Mob::new(MobKind::Cat, DVec3::ZERO, 0.0);
         cat.animal.as_mut().unwrap().sound_variant = Some(FarmVoice::CatRoyal);
         let v = crate::entity::nether::save_mob(&cat);
