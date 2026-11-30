@@ -110,6 +110,9 @@ pub struct PlayerSession {
     /// v0.18 Track 5: known and highlighted recipes and the book's
     /// settings (Java's saved `recipeBook`).
     pub recipe_book: crate::crafting::book::RecipeBook,
+    /// v1.0 second gap round R11f: the parrots on this player's shoulders
+    /// (`ServerPlayer.shoulderEntityLeft`/`Right`).
+    pub shoulders: crate::entity::shoulder::Shoulders,
     /// v0.18 Track 2: the anvil's name box (`AnvilMenu.itemName`) and the
     /// left-hand stack it was typed for. Not saved: Java's menu forgets it
     /// when the screen closes or the left input changes.
@@ -276,6 +279,7 @@ impl PlayerSession {
             stats: Default::default(),
             recipe_book: Default::default(),
             anvil_name: None,
+            shoulders: Default::default(),
         }
     }
 
@@ -316,6 +320,7 @@ impl PlayerSession {
             stats: Default::default(),
             recipe_book: Default::default(),
             anvil_name: None,
+            shoulders: Default::default(),
         }
     }
 

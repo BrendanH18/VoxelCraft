@@ -208,6 +208,9 @@ pub struct PlayerAppearance {
     /// its poses and the attack swing are the left arm's, the off-hand's
     /// stack the right's.
     pub left_handed: bool,
+    /// R11f: the parrots on the left and right shoulders, by variant
+    /// (`ParrotOnShoulderLayer`).
+    pub shoulders: [Option<u8>; 2],
 }
 
 /// v1.0 R17b: Java's `PlayerModelPart` mask, the Skin Customization
@@ -673,6 +676,7 @@ pub fn build_player(
         textured_box(out, &overlay, if i == 0 { 0.5 } else { 0.25 }, origin, body, light, 1, 0, PLAYER_SCALE, UNTINTED);
     }
     draw_armor(out, &parts, &appearance.armor, origin, body, PLAYER_SCALE, light);
+    shoulder_parrots(player, position, camera, lighting, &appearance, body, out);
     if appearance.elytra {
         draw_wings(out, player, appearance.alpha, origin, body, light);
     }
@@ -776,6 +780,44 @@ fn draw_wings(
 
 /// HumanoidArmorLayer part order: head, body, right arm, left arm, right leg, left leg.
 /// Outer pieces inflate by 1; leggings by 0.5. Leather draws an undyed trim just outside.
+/// R11f: `ParrotOnShoulderLayer`: each shoulder's parrot in
+/// `ParrotModel.Pose.ON_SHOULDER`, 0.4 to the side and 1.5 up (1.3
+/// crouching) in the player's model space, so at its scale (0.9375), turned
+/// with the body, its head with the player's and its tail with the
+/// player's walk.
+fn shoulder_parrots(
+    player: &Player,
+    position: DVec3,
+    camera: DVec3,
+    lighting: (f32, f32),
+    appearance: &PlayerAppearance,
+    body: Quat,
+    out: &mut super::model::EntityMesh,
+) {
+    let crouch = player.pose == PlayerPose::Crouching;
+    for (side, variant) in appearance.shoulders.into_iter().enumerate() {
+        let Some(variant) = variant else { continue };
+        // The left shoulder is this model's +x.
+        let x = if side == 0 { 0.4 } else { -0.4 } * 16.0;
+        let local = Vec3::new(x, if crouch { 20.8 } else { 24.0 }, 0.0) * (PLAYER_SCALE / 16.0);
+        let feet = position + (body * local).as_dvec3();
+        let mut m = super::Mob::new(super::MobKind::Parrot, feet, player.animation.body_yaw);
+        m.previous_pos = feet;
+        m.on_ground = true;
+        m.head_yaw = angle(player.yaw - player.animation.body_yaw);
+        m.head_pitch = player.pitch;
+        m.limb_phase = player.animation.position;
+        m.limb_amp = player.animation.speed;
+        m.sky_light = lighting.0;
+        m.block_light = lighting.1;
+        if let Some(a) = m.animal.as_mut() {
+            a.variant = variant;
+            a.perched = Some(side as u8);
+        }
+        super::model::build(std::slice::from_ref(&m), camera, appearance.view, 512.0, 1.0, out);
+    }
+}
+
 pub(crate) fn draw_armor(
     out: &mut Vec<EntityVertex>,
     parts: &[Limb; 6],

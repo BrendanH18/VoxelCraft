@@ -1727,6 +1727,10 @@ pub fn build(
                 2.35
             } else if m.kind == MobKind::Pufferfish {
                 0.8 + m.aquatic.as_ref().map_or(0.0, |a| a.puff as f32 * 0.4)
+            } else if m.kind == MobKind::Parrot && m.animal.as_ref().is_some_and(|a| a.perched.is_some()) {
+                // R11f: a shoulder parrot is drawn inside the player's
+                // 0.9375 scale (`ParrotOnShoulderLayer`).
+                0.9375
             } else if m.baby || m.age < 0 {
                 if babies::has_model(m.kind) {
                     // v1.0 gap Tracks 7b and 7c: Java's baby models, drawn at

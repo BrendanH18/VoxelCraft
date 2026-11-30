@@ -499,6 +499,7 @@ impl Game {
                     crate::entity::model::PlayerAppearance {
                         model_parts: self.settings.model_parts,
                         left_handed: self.settings.left_handed,
+                        shoulders: self.session.shoulders.variants,
                         ..Self::stamp_look(
                             host_dial,
                             self.hand.appearance(
@@ -569,6 +570,7 @@ impl Game {
                     scene.time,
                     crate::entity::model::PlayerAppearance {
                         view: forward,
+                        shoulders: a.shoulders.variants,
                         ..Self::stamp_look(
                             host_dial.at(a.player.yaw, a.player.pos.x, a.player.pos.z),
                             bot.hand.appearance(

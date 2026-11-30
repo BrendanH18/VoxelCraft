@@ -350,11 +350,16 @@ fn parrots_land_on_their_owners_shoulder_after_the_cooldown() {
     let mut e = Entities::new(80);
     let i = spawn(&mut e, MobKind::Parrot, DVec3::new(0.6, 1.0, 0.5));
     tame(&mut e, i, 1);
+    // R11f: it lands into the player's shoulder data
+    // (`Entities::shoulder_pass`) and leaves the world.
+    let mut sh = crate::entity::shoulder::Shoulders::default();
     let mut first = None;
     for t in 0..200 {
         e.mobs[i].pos = DVec3::new(0.6, 1.0, 0.5);
         e.update(0.05, &w, &c);
-        if e.mobs[i].animal.as_ref().unwrap().perched.is_some() {
+        e.shoulder_pass(&c.players[0], &mut sh, &mut Vec::new());
+        if sh.records[0].is_some() {
+            assert!(e.mobs.iter().all(|m| m.kind != MobKind::Parrot));
             first = Some(t);
             break;
         }
@@ -365,10 +370,12 @@ fn parrots_land_on_their_owners_shoulder_after_the_cooldown() {
     let i = spawn(&mut e, MobKind::Parrot, DVec3::new(0.6, 1.0, 0.5));
     tame(&mut e, i, 1);
     e.mobs[i].animal.as_mut().unwrap().sitting = true;
+    let mut sh = crate::entity::shoulder::Shoulders::default();
     for _ in 0..200 {
         e.mobs[i].pos = DVec3::new(0.6, 1.0, 0.5);
         e.update(0.05, &w, &c);
-        assert!(e.mobs[i].animal.as_ref().unwrap().perched.is_none(), "ordered to sit");
+        e.shoulder_pass(&c.players[0], &mut sh, &mut Vec::new());
+        assert!(sh.is_empty(), "ordered to sit");
     }
 }
 

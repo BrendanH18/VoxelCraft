@@ -2857,6 +2857,8 @@ impl Game {
                 view: forward,
                 model_parts: self.settings.model_parts,
                 left_handed: self.settings.left_handed,
+                // R11f: the parrots on the host's shoulders.
+                shoulders: self.session.shoulders.variants,
                 ..look
             };
             crate::entity::model::build_player(

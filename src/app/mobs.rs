@@ -254,6 +254,8 @@ impl Game {
             blocking: self.session.blocking(),
             fall_flying: self.session.player.fall_flying,
             fall_distance: self.session.player.collision_context().fall_distance,
+            // R11f: Riptide's spin lets shoulder parrots go.
+            spin_attack: self.session.player.spin_attack,
             passenger: self.session.player.vehicle.is_some(),
             vel: self.session.player.vel,
             ..Target::new(
@@ -404,7 +406,19 @@ impl Game {
         self.mobs.entities.tick_lightning(dt, &mut self.world, &ctx, self.weather.is_thundering());
         let mut smashed = Vec::new();
         let mut arrow_effects = crate::entity::ArrowEffectGate::default();
-        let events = self.mobs.entities.update_world(dt, &mut self.world, &ctx, self.difficulty);
+        let mut events = self.mobs.entities.update_world(dt, &mut self.world, &ctx, self.difficulty);
+        // v1.0 second gap round R11f: each player's shoulder parrots
+        // (`entity::shoulder`): landings, the shoulder ambient and releases.
+        for t in &ctx.players {
+            let shoulders = if t.id == PlayerId::HOST {
+                Some(&mut self.session.shoulders)
+            } else {
+                self.agents.by_id_mut(t.id).map(|b| &mut b.agent.session.shoulders)
+            };
+            if let Some(shoulders) = shoulders {
+                self.mobs.entities.shoulder_pass(t, shoulders, &mut events);
+            }
+        }
         // v1.0 second gap round R12c: the players a living attacker hit this
         // tick (`OwnerHurt` goes with the hit); a hit the hurt cooldown
         // accepts stamps their `lastHurtByMobTimestamp`.

@@ -433,7 +433,9 @@ fn state(agent: &Agent, name: &str) -> Value {
         "glide":agent.session.player.fall_flying,"glide_ticks":agent.session.player.fall_fly_ticks,
         // v1.0 round 2 R1: the bed a sleeper lies in and Riptide's spin, for their poses.
         "bed":bed_json(&agent.session.player),"spin":agent.session.player.spin_attack,
-        "fire":agent.session.vitals.burning()})
+        "fire":agent.session.vitals.burning(),
+        // R11f: the parrots on the shoulders, by variant.
+        "shoulders":agent.session.shoulders.view()})
 }
 /// What clients need of *other* players: pose, held item, armor and health, not their inventory.
 /// Rounds to a millimetre (or a thousandth of a radian): plenty for drawing, far fewer bytes.
@@ -466,7 +468,9 @@ fn state_lite(agent: &Agent, name: &str, swing: Option<f32>, eating: f32) -> Val
         "glide":agent.session.player.fall_flying,"glide_ticks":agent.session.player.fall_fly_ticks,
         "bed":bed_json(&agent.session.player),"spin":agent.session.player.spin_attack,
         // v1.0 gap Track 8d: on fire, for Java's flame on other players.
-        "fire":agent.session.vitals.burning()})
+        "fire":agent.session.vitals.burning(),
+        // R11f: the parrots on the shoulders, by variant.
+        "shoulders":agent.session.shoulders.view()})
 }
 /// v1.0 round 2 R1: a sleeper's bed facing (`getBedOrientation`) as its x and z steps.
 fn bed_json(player: &crate::player::Player) -> Value {
@@ -510,6 +514,8 @@ fn apply(agent: &mut Agent, v: &Value) {
         agent.session.inventory.offhand = v["offhand"].as_str().and_then(stack_from_str).flatten();
     }
     agent.session.player.sneaking = v["sneak"] == true;
+    // R11f: the shoulder parrots the host draws (older hosts send none).
+    agent.session.shoulders.set_view(&v["shoulders"]);
     agent.session.vitals = crate::simulation::survival::Vitals::restore(
         v["health"].as_f64().unwrap_or(20.0) as f32,
         v["air"].as_f64().unwrap_or(15.0) as f32,
