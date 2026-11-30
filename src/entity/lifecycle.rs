@@ -102,6 +102,8 @@ impl Entities {
         self.wolf_upkeep(world, ctx);
         // v1.0 second gap round R12c: the hostile tables' target selectors.
         self.hostile_upkeep(world, ctx);
+        // v1.0 second gap round R11d: the bees' target selectors.
+        self.bee_upkeep(world, ctx);
         // R16b: wolves shaking dry, cats begging and hissing.
         self.pets_upkeep(dt, world, &mut events);
         self.cats_hiss(&mut events);
@@ -286,7 +288,7 @@ impl Entities {
             self.mobs[i].update(dt, world, ctx, &mut self.rng, &mut events);
             // R11f: a rabbit's hop dust (entity event 1, `spawnSprintParticle`).
             if let Some((pos, vel, cell, block)) = self.mobs[i].goals.hop.dust.take() {
-                self.particles.push(crate::particles::Request::Terrain { pos, vel, cell, block });
+                self.particles.push(crate::particles::Request::Sprint { pos, vel, cell, block });
             }
             // R13b: `TradeWithVillager`'s gaze lock reaches its partner now.
             self.apply_gaze_lock(i);

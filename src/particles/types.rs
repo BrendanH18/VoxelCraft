@@ -279,10 +279,36 @@ impl System {
                 }
             }
             Request::Hit { cell, block, face } => self.hit_block(cell, block, face, world),
-            Request::Terrain { pos, vel, cell, block } => {
+            Request::Sprint { pos, vel, cell, block } => {
                 if self.accept(setting, false, false) {
                     let p = self.terrain(pos, cell.as_dvec3(), block, vel);
                     self.pool.spawn(p);
+                }
+            }
+            Request::Nectar { pos } => {
+                // `NectarFallProvider`: 16 / (r × 0.8 + 0.2) ticks, gravity
+                // 0.007 a tick (0.175 of the particles' 0.04), its colour.
+                if self.accept(setting, false, false) {
+                    let mut p = self.make(Kind::LavaDrip, pos, DVec3::ZERO);
+                    p.motion = Motion::Normal;
+                    p.velocity = DVec3::ZERO;
+                    p.friction = 0.98;
+                    p.gravity = 0.175;
+                    p.lifetime = (16.0 / (self.rng.next_f32() * 0.8 + 0.2)) as u16;
+                    p.color = [0.92, 0.782, 0.72, 1.0];
+                    p.dripstone = false;
+                    p.nectar = true;
+                    self.pool.spawn(p);
+                }
+            }
+            Request::Terrain { pos, block, count } => {
+                if block != Block::AIR && !block.is_fluid() {
+                    for _ in 0..count {
+                        if self.accept(setting, false, false) {
+                            let p = self.terrain(pos, pos.floor(), block, DVec3::ZERO);
+                            self.pool.spawn(p);
+                        }
+                    }
                 }
             }
             Request::Burst(b) => self.burst(b, setting),

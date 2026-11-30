@@ -128,6 +128,17 @@ pub(crate) fn move_relative(dm: &mut DVec3, speed: f64, input: DVec3, yrot: f32)
     *dm += DVec3::new(v.x * c - v.z * s, v.y, v.z * c + v.x * s);
 }
 
+/// `LivingEntity.getFluidFallingAdjustedMovement` with the default
+/// gravity, for a mob that isn't sprinting.
+pub(crate) fn fluid_falling(m: DVec3, falling: bool) -> DVec3 {
+    let y = if falling && (m.y - 0.005).abs() >= 0.003 && (m.y - GRAVITY / 16.0).abs() < 0.003 {
+        -0.003
+    } else {
+        m.y - GRAVITY / 16.0
+    };
+    DVec3::new(m.x, y, m.z)
+}
+
 /// `Mth.wrapDegrees`.
 pub(crate) fn wrap_degrees(a: f32) -> f32 {
     let a = a.rem_euclid(360.0);
@@ -135,7 +146,7 @@ pub(crate) fn wrap_degrees(a: f32) -> f32 {
 }
 
 /// `MoveControl.rotlerp`: turn `a` toward `b` by at most `max` degrees.
-pub(super) fn rotlerp(a: f32, b: f32, max: f32) -> f32 {
+pub(crate) fn rotlerp(a: f32, b: f32, max: f32) -> f32 {
     let r = a + wrap_degrees(b - a).clamp(-max, max);
     if r < 0.0 {
         r + 360.0
@@ -192,11 +203,14 @@ impl Mob {
             MobKind::Rabbit => true,
             k if super::super::nautilus::is_nautilus(k) => true,
             MobKind::Blaze => self.alive() && (!self.on_ground || self.lift),
-            // v1.0 second gap round R12d: a cube's `CubeMobMoveControl` on
-            // land (`hostile::cube`); liquids keep the shared fluid motion.
-            MobKind::Slime | MobKind::MagmaCube => {
-                self.alive() && !self.touching_water(world) && !self.touching_lava(world)
-            }
+            // v1.0 second gap round R12d: a cube's `CubeMobMoveControl`
+            // (`hostile::cube`); R12e: in water and lava too, with
+            // `travelInFluid`.
+            MobKind::Slime | MobKind::MagmaCube => self.alive(),
+            // R12e: a drowned in water: `DrownedMoveControl` and its
+            // `travelInWater` (`hostile::drowned`); a dying one still
+            // travels (`LivingEntity.aiStep` only stops its AI).
+            MobKind::Drowned => self.touching_water(world),
             _ => false,
         }
     }
@@ -307,7 +321,7 @@ impl Mob {
     }
 
     /// The wanted position while navigation still has a path to follow.
-    fn move_target(&self) -> Option<DVec3> {
+    pub(crate) fn move_target(&self) -> Option<DVec3> {
         self.move_ctl.wanted.filter(|_| !self.nav.is_done())
     }
 
@@ -335,7 +349,8 @@ impl Mob {
     /// R15: piston pushes step by it too.
     pub(crate) fn step_height(&self) -> f64 {
         match self.kind {
-            MobKind::Turtle | MobKind::Axolotl | MobKind::Frog => 1.0,
+            // R12e: `Drowned.createAttributes`' 1.0 too.
+            MobKind::Turtle | MobKind::Axolotl | MobKind::Frog | MobKind::Drowned => 1.0,
             // `AbstractHorse.createBaseHorseAttributes` (v1.0 Track 7);
             // camels set 1.5.
             k if super::super::mounts::camel_like(k) => 1.5,
@@ -367,6 +382,52 @@ impl Mob {
         *dm = DVec3::new(dm.x * f * 0.91, y * 0.98, dm.z * f * 0.91);
     }
 
+    /// v1.0 second gap round R12e: `LivingEntity.travelInFluid` for a mob
+    /// with no water movement efficiency: in water `travelInWater` (0.02 of
+    /// `input`, the move, `getWaterSlowDown` across and 0.8 up and down,
+    /// then `getFluidFallingAdjustedMovement`), else `travelInLava` (0.02,
+    /// the move, 0.5 across and 0.8 up and down in shallow lava with the
+    /// falling adjustment, else 0.5 every way, and a quarter of the
+    /// gravity); then `jumpOutOfFluid`.
+    pub(crate) fn travel_in_fluid<W: BlockSource + ?Sized>(&mut self, world: &W, dm: &mut DVec3, input: DVec3) {
+        let falling = dm.y <= 0.0;
+        let old_y = self.pos.y;
+        if self.touching_water(world) {
+            let slow = self.water_slow_down();
+            move_relative(dm, f64::from(0.02_f32), input, self.yrot());
+            self.java_move(world, dm, self.step_height());
+            *dm = fluid_falling(DVec3::new(dm.x * slow, dm.y * f64::from(0.8_f32), dm.z * slow), falling);
+        } else {
+            move_relative(dm, f64::from(0.02_f32), input, self.yrot());
+            self.java_move(world, dm, self.step_height());
+            if self.fluid_contact(world, false).lava_height <= self.fluid_jump_threshold() {
+                *dm = fluid_falling(DVec3::new(dm.x * 0.5, dm.y * f64::from(0.8_f32), dm.z * 0.5), falling);
+            } else {
+                *dm *= 0.5;
+            }
+            dm.y -= GRAVITY / 4.0;
+        }
+        self.jump_out_of_fluid(world, dm, old_y);
+    }
+
+    /// `LivingEntity.jumpOutOfFluid`: against a wall, 0.3 up when the box
+    /// is free (no block, no liquid) 0.6 above where it started the tick.
+    pub(crate) fn jump_out_of_fluid<W: BlockSource + ?Sized>(&self, world: &W, dm: &mut DVec3, old_y: f64) {
+        let shape = self.shape();
+        let at = self.pos + DVec3::new(dm.x, dm.y + f64::from(0.6_f32) - self.pos.y + old_y, dm.z);
+        if self.blocked
+            && !physics::overlaps_solid(world, at, shape)
+            && !physics::touches_block(world, at, shape, |b| b.holds_water() || b.is_lava())
+        {
+            dm.y = f64::from(0.3_f32);
+        }
+    }
+
+    /// `Entity.getFluidJumpThreshold`: 0.4, or 0 with eyes below 0.4.
+    pub(crate) fn fluid_jump_threshold(&self) -> f64 {
+        if self.eye_height() < 0.4 { 0.0 } else { 0.4 }
+    }
+
     /// One Java tick of movement; `wish`/`speed` are the ground steering for
     /// the airborne blaze. `self.vel` is read and written in blocks a second.
     pub(super) fn java_tick<W: MobWorld + ?Sized>(
@@ -392,7 +453,9 @@ impl Mob {
         let mut dm = self.vel * TICK;
         // `Entity.baseTick`: flowing water pushes guardians, polar bears and
         // the other pushed mobs before they move (v1.0 gap Track 3).
-        dm += self.water_current(world, dm, false);
+        // R12e: a swimming drowned isn't pushed (`isPushedByFluid`).
+        let swimming = self.kind == MobKind::Drowned && self.drowned().swimming;
+        dm += self.water_current(world, dm, swimming);
         let in_water = self.touching_water(world);
         self.in_water = in_water;
         if in_water && self.polar_water_tick(world, wish, speed, rng) {
@@ -444,6 +507,7 @@ impl Mob {
             MobKind::Parrot => self.parrot_fly_tick(world, &mut dm, in_water, alive),
             MobKind::Rabbit => self.rabbit_hop_tick(world, &mut dm, in_water, alive),
             MobKind::Slime | MobKind::MagmaCube => self.cube_tick(world, &mut dm, rng),
+            MobKind::Drowned => self.drowned_water_tick(world, &mut dm, alive),
             _ => {}
         }
         // `Dolphin.tick` flops after the entity tick, when dry.
@@ -746,7 +810,7 @@ impl Mob {
 
     /// `speedModifier * getAttributeValue(MOVEMENT_SPEED)`: the wanted speed
     /// with Speed and Slowness applied to the attribute.
-    fn target_speed(&self) -> f64 {
+    pub(crate) fn target_speed(&self) -> f64 {
         self.move_ctl.speed * self.effects.speed_factor()
     }
 

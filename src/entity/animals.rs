@@ -1281,6 +1281,10 @@ impl Entities {
             let baby = match m.kind {
                 // FoxGroupData never rolls babies; the third fox on is one.
                 MobKind::Fox => pack_size >= 2,
+                // R11d: `Strider.finalizeSpawn` hands every adult a fresh
+                // `AgeableMobGroupData(0.5F)` (or a jockey's `(0.0F)`) of
+                // size 0, so no pack member is rolled a baby.
+                MobKind::Strider => false,
                 // The first member of a pack is always an adult.
                 _ if pack_size == 0 => false,
                 // RabbitGroupData's baby chance is 1.

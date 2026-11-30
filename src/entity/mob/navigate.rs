@@ -328,9 +328,10 @@ impl Mob {
         let wanted = self.nav.tick(world, &caps, &mover);
         // `followThePath` sets the move control's wanted position; swimmers
         // steer by it in `swim`.
-        // R11f: so do the parrot's `FlyingMoveControl` and the rabbit's
+        // R12e: so does a drowned's (`DrownedMoveControl`, in water); R11f:
+        // and the parrot's `FlyingMoveControl` and the rabbit's
         // `RabbitMoveControl`.
-        if self.kind.java_swimmer() || matches!(self.kind, MobKind::Parrot | MobKind::Rabbit) {
+        if self.kind.java_swimmer() || matches!(self.kind, MobKind::Drowned | MobKind::Parrot | MobKind::Rabbit) {
             self.set_wanted(wanted, speed);
         }
         let wanted = wanted?;
@@ -773,7 +774,10 @@ impl Mob {
         match self.kind {
             // `TurtlePathNavigation`: water while travelling.
             MobKind::Turtle if self.turtle_travelling() => world.block(p).is_some_and(Block::is_water),
-            MobKind::Axolotl | MobKind::Turtle => world.block(p - IVec3::Y).is_some_and(|b| b != Block::AIR),
+            // `AmphibiousPathNavigation` (R12e: the drowned's too).
+            MobKind::Axolotl | MobKind::Turtle | MobKind::Drowned => {
+                world.block(p - IVec3::Y).is_some_and(|b| b != Block::AIR)
+            }
             _ if matches!(self.caps(false).evaluator, Evaluator::Swim { .. }) => {
                 world.block(p).is_some_and(|b| !(b.is_solid() && b.is_opaque()))
             }

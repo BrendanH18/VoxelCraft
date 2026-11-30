@@ -1210,7 +1210,10 @@ impl Mob {
             Opt::Scenting => {
                 let tempted = self.goals.tempt_player.is_some();
                 let Some(s) = self.sniffer.as_mut() else { return false };
-                if s.pose != crate::entity::sniffer::IDLE || s.target.is_some() || tempted || self.ai == Ai::Panic {
+                // R11d: `Scenting`'s memories: no digging, sniffing target
+                // or happiness (a search that found nothing may leave its
+                // pose behind, as in Java).
+                if s.digging || s.happy || s.target.is_some() || tempted || self.ai == Ai::Panic {
                     return false;
                 }
                 if self.animal.as_ref().is_some_and(|a| a.partner.is_some()) {
@@ -1226,7 +1229,9 @@ impl Mob {
                     return false;
                 }
                 let Some(s) = self.sniffer.as_mut() else { return false };
-                if s.pose != crate::entity::sniffer::IDLE || s.target.is_some() || s.cooldown > 0 {
+                // R11d: `Sniffing`'s memories: no sniffing target and no
+                // `SNIFF_COOLDOWN` (the idle activity has no digging).
+                if s.digging || s.target.is_some() || s.cooldown > 0 {
                     return false;
                 }
                 let d = 40 + rng.next_int(41) as u16;

@@ -12,6 +12,7 @@ use crate::world::terrain::Dimension;
 
 use super::{Ctx, EntityEvent, MobSound, MobWorld, Rng, path};
 
+pub(crate) mod bee_goals;
 pub(crate) mod brain_walk;
 mod breeze;
 pub(crate) mod chase;
@@ -94,8 +95,6 @@ const SPIDER_CALM_DAYLIGHT: f32 = 0.45;
 pub(super) const PROVOKED_TIME: f32 = 12.0;
 /// Seconds zombified piglins stay angry after one of them is hit.
 pub const PIGLIN_ANGER_TIME: f32 = 30.0;
-/// Witches throw from up to this far (Java's attack radius).
-const WITCH_RANGE: f64 = 10.0;
 /// Seconds from lighting the fuse to the explosion (`maxSwell`, 30 ticks;
 /// R12c: the creeper's `SwellGoal` and `Creeper.tick` in
 /// [`hostile`]).
@@ -1672,6 +1671,8 @@ pub(crate) enum JavaGoals {
     /// v1.0 second gap round R12c: the skeletons', creepers' and spiders'
     /// goal and target tables.
     Hostile(hostile::HostileGoals),
+    /// v1.0 second gap round R11d: the bee's goal and target tables.
+    Bee(bee_goals::Goals),
 }
 
 impl Mob {
@@ -2318,6 +2319,10 @@ impl Mob {
             if self.armadillo.as_ref().is_some_and(|s| s.scared()) { ((amount - 1.0) / 2.0).max(0.0) } else { amount };
         if self.armadillo.is_some() && amount <= 0.0 {
             return false;
+        }
+        // R11d: `Bee.hurtServer` stops the pollinating.
+        if let Some(s) = &mut self.bee {
+            s.pollinating = false;
         }
         // v1.0 R15b (AUT-04b): `LivingEntity.hurtServer` takes a quarter off a
         // `#damages_helmet` hit (falling anvils, blocks and stalactites) on
@@ -3053,7 +3058,16 @@ impl Mob {
             self.look_tick();
         }
 
-        if std::mem::take(&mut self.jump) && self.on_ground && wish.is_some() && !controlled && self.alive() {
+        // R12e: cubes and the drowned in water jump in their Java tick
+        // (`LivingEntity.aiStep`'s jump, `jumpInLiquid`).
+        let java_jump = java && matches!(self.kind, MobKind::Slime | MobKind::MagmaCube | MobKind::Drowned);
+        if !java_jump
+            && std::mem::take(&mut self.jump)
+            && self.on_ground
+            && wish.is_some()
+            && !controlled
+            && self.alive()
+        {
             self.vel.y = JUMP_VELOCITY;
         }
         let steps = (dt / MAX_STEP).ceil().max(1.0) as u32;
@@ -3307,22 +3321,6 @@ impl Mob {
         {
             return wish;
         }
-        // v1.0 Track 6: a raid witch with a raider to heal walks until it
-        // sees it within 10 blocks (`RangedAttackGoal`); the raid tick throws.
-        if self.kind == MobKind::Witch
-            && let Some((_, at, at_eye)) = self.illager.as_ref().and_then(|s| s.raider.heal_target)
-        {
-            let eye = self.look_eye();
-            let sees = line_of_sight(world, eye, at + DVec3::Y * at_eye);
-            // `RangedAttackGoal.tick`: `setLookAt(target, 30, 30)`.
-            self.set_look_at(at + DVec3::Y * at_eye, head::ATTACK_LOOK, head::ATTACK_LOOK);
-            if (at - self.pos).with_y(0.0).length() <= WITCH_RANGE && sees {
-                self.stop_navigation();
-                return (None, 0.0);
-            }
-            let speed = self.kind.chase_speed();
-            return (self.pursue(world, at, speed, sees, true, rng), speed);
-        }
         // Raid witches carry the raider state but keep the witch's own goals.
         if self.illager.is_some()
             && self.kind != MobKind::Witch
@@ -3402,6 +3400,10 @@ impl Mob {
             self.fish_after_goals(dt);
         }
         // R11e: the panda's whole table runs on the shared selector.
+        // R11d: the bee's `customServerAiStep` after its goals.
+        if self.kind == MobKind::Bee {
+            self.bee_after_goals(world, ctx, events);
+        }
         if self.panda.is_some() {
             let base = registered_goals.flatten();
             if let Some(wish) = self.panda_think(world, rng, events) {
@@ -3463,9 +3465,6 @@ impl Mob {
             self.stop_goal(world);
             return (None, 0.0);
         }
-        if self.kind == MobKind::Bee && self.bee.is_some_and(|s| s.anger > 0) {
-            return super::bee::steer(self, dt, world, ctx, rng, events);
-        }
         if self.frog_priority() {
             return self.frog_steer(dt, world, ctx, rng);
         }
@@ -3482,9 +3481,6 @@ impl Mob {
         // targets (`MoveToTargetSink(500, 700)`) instead of wandering.
         if self.sniffer.is_some() && self.ai != Ai::Panic {
             return self.walk_sink(world, ctx, rng, (500, 700)).unwrap_or((None, 0.0));
-        }
-        if self.kind == MobKind::Bee {
-            return super::bee::steer(self, dt, world, ctx, rng, events);
         }
         // R11e: the turtle's goals all run in its registered table.
         if self.kind == MobKind::Turtle {
@@ -3570,22 +3566,6 @@ impl Mob {
         {
             return wish;
         }
-        // R12d: `Witch.aiStep`'s drinking, in ticks (`hostile::witch`).
-        if self.kind == MobKind::Witch {
-            let target = self.chase_target.and_then(|id| ctx.players.iter().find(|t| t.id == id)).map(|t| t.pos);
-            if self.witch_drink_tick(world, target, rng) {
-                self.witch_ranged_stop();
-                return (None, 0.0);
-            }
-        }
-        // v0.15 Track E: a raid witch not chasing anyone walks the raid.
-        if self.kind == MobKind::Witch
-            && self.ai != Ai::Chase
-            && self.illager.is_some()
-            && let Some(wish) = self.raider_goals(world, ctx, rng)
-        {
-            return wish;
-        }
         // v1.0 gap Track 2: `Mount.create(0.8)` walks a baby piglin to its
         // ride target.
         if self.kind == MobKind::Piglin
@@ -3645,9 +3625,6 @@ impl Mob {
             let aggressive = match self.kind {
                 MobKind::Spider | MobKind::CaveSpider => ctx.daylight < SPIDER_CALM_DAYLIGHT || self.provoked > 0.0,
                 MobKind::ZombifiedPiglin => self.provoked > 0.0,
-                // `NearestAttackableWitchTargetGoal.canAttack` is off while
-                // the heal goal cools down (v1.0 Track 6).
-                MobKind::Witch => self.illager.as_ref().is_none_or(|s| s.raider.heal_cooldown <= 0),
                 MobKind::Enderman => self.enderman_anger(dt, world, ctx, rng, events),
                 _ => true,
             };
@@ -3679,9 +3656,6 @@ impl Mob {
         let hdist = flat.length();
 
         if self.ai != Ai::Chase {
-            if self.kind == MobKind::Witch {
-                self.witch_ranged_stop();
-            }
             self.fuse = (self.fuse - dt).max(0.0);
             self.swelling = false;
             self.lift = false;
@@ -3716,11 +3690,6 @@ impl Mob {
                     return (None, 0.0);
                 }
                 match self.kind {
-                    MobKind::Drowned if self.holds_trident() => {
-                        return self.drowned_trident_tactics(dt, world, &target, rng, events);
-                    }
-                    // R12d: Java's `RangedAttackGoal` and `performRangedAttack`.
-                    MobKind::Witch => return self.witch_ranged_tick(world, &target, rng, events),
                     // v1.0 gap Track 2: Java's `MeleeAttackGoal` (the
                     // zombies' table runs above since R12b).
                     k if chase::java_melee(k) => {
@@ -4428,31 +4397,6 @@ impl Mob {
         } else {
             target
         };
-        // Java's `Drowned.wantsToSwim` (a target): otherwise they sink like
-        // other mobs in water below. Swimmers with their own `travelInWater`
-        // move in `swim`.
-        let swims = self.kind == MobKind::Drowned && self.alive() && (self.ai == Ai::Chase || self.hunt.is_some());
-        if swims && self.in_water {
-            self.vel += (target - self.vel) * (dt * 3.0).min(1.0);
-            let delta = self.vel * dt;
-            let hit = {
-                let context = Some(self.collision_context());
-                physics::move_box_context(world, &mut self.pos, &mut self.vel, delta, shape, context)
-            };
-            self.on_ground = hit.on_ground;
-            self.blocked = hit.horizontal;
-            // `travelInWater`: lift onto a bank only when the way ahead is free
-            // 0.6 higher, so underwater walls don't launch them.
-            if self.blocked
-                && let Some(w) = wish
-            {
-                let ahead = self.pos + DVec3::new(w.x, 0.0, w.z).normalize_or_zero() * 0.3 + DVec3::Y * 0.6;
-                if !physics::overlaps_solid(world, ahead, shape) {
-                    self.vel.y = self.vel.y.max(4.5);
-                }
-            }
-            return;
-        }
         if self.in_water {
             let k = (dt * 4.0).min(1.0);
             // Flowing water and lava carry the mob in `Mob::current` (v1.0
@@ -4502,6 +4446,10 @@ impl Mob {
             } else if super::mounts::equine(self.kind) {
                 // Java: gravity 0.08 blocks/tick and vertical drag 0.98.
                 ((self.vel.y - 32.0 * dt) * 0.98f64.powf(dt * 20.)).max(-78.)
+            } else if self.kind == MobKind::Drowned && self.alive() && !self.on_ground {
+                // R12e: `DrownedMoveControl.tick` out of water adds 0.008 a
+                // tick of fall (3.2 blocks a second squared).
+                (self.vel.y - (GRAVITY + 3.2) * dt).max(-78.)
             } else {
                 (self.vel.y - GRAVITY * dt).max(-78.)
             };
@@ -5054,6 +5002,10 @@ mod equipment_effect_tests {
         }
     }
 
+    /// R12e: a drowned in water moves by `travelInFluid`, whose
+    /// `jumpOutOfFluid` lifts it 0.3 against a wall only where its box,
+    /// 0.6 higher, is clear of blocks and liquid: onto a dry bank at the
+    /// surface, never up a tall wall under water.
     #[test]
     fn swimming_drowned_climb_low_banks_but_not_tall_underwater_walls() {
         // Water from y = 11 to 20 over a stone floor, a stone wall at x = 1.
@@ -5065,22 +5017,27 @@ mod equipment_effect_tests {
             }
         }
         let mut m = Mob::new(MobKind::Drowned, DVec3::new(0.5, 13., 0.5), 0.);
-        m.ai = Ai::Chase;
+        // Facing +x (Java's `yRot` -90).
+        m.set_yrot(-90.0);
+        let mut dm = DVec3::ZERO;
         for _ in 0..20 {
-            m.physics_step(0.05, &world, Some(DVec3::X), 3.);
+            m.travel_in_fluid(&world, &mut dm, DVec3::Z);
         }
         assert!(m.pos.y < 13.5, "a tall wall launched the drowned to {:?}", m.pos);
-        // Lower the wall to a bank whose top is within 0.6 of its feet: now it climbs.
+        // The surface at 13: a bank whose top is within 0.6 of its feet, dry above.
         for y in 13..=20 {
             for z in -2..=2 {
-                world.set(IVec3::new(1, y, z), Block::WATER);
+                world.set(IVec3::new(0, y, z), Block::AIR);
+                world.set(IVec3::new(1, y, z), Block::AIR);
             }
         }
         m.pos.y = 12.6;
+        let (mut dm, mut top) = (DVec3::ZERO, 0.0f64);
         for _ in 0..20 {
-            m.physics_step(0.05, &world, Some(DVec3::X), 3.);
+            m.travel_in_fluid(&world, &mut dm, DVec3::Z);
+            top = top.max(m.pos.y);
         }
-        assert!(m.pos.x > 1.0, "the drowned never climbed the bank: {:?}", m.pos);
+        assert!(top > 13.0, "the drowned never climbed the bank: {:?}", m.pos);
     }
 
     #[test]
@@ -5150,8 +5107,9 @@ impl super::Entities {
             let kind = self.mobs[index].kind;
             // R12d: the hostile tables' `HurtByTargetGoal` and
             // `ResetUniversalAngerTargetGoal` read `getLastHurtByMob`
-            // themselves (`hostile`).
-            if hostile::registered(kind) {
+            // themselves (`hostile`); R11d: so does a bee's target selector
+            // (`mob::bee_goals`), the universal anger reset included.
+            if hostile::registered(kind) || kind == MobKind::Bee {
                 continue;
             }
             // `ResetUniversalAngerTargetGoal` takes a player's hit instead of
@@ -5169,7 +5127,6 @@ impl super::Entities {
                 continue;
             }
             match self.mobs[index].kind {
-                MobKind::Bee => self.anger_bees(self.mobs[index].pos.floor().as_ivec3(), player),
                 MobKind::Dolphin => self.dolphin_hurt_by(index, player),
                 MobKind::Blaze => self.blaze_hurt_by(index, player),
                 MobKind::Wither => self.wither_hurt_by(index, player),

@@ -38,7 +38,7 @@
 use glam::DVec3;
 
 use super::{Mob, MobKind, MobWorld, swim};
-use crate::entity::mounts::{self, camel, camel_like};
+use crate::entity::mounts::{self, LookAt, camel, camel_like};
 use crate::entity::{Ctx, Rng};
 use crate::physics::{self, BlockSource};
 use crate::world::block::Block;
@@ -351,11 +351,17 @@ impl Mob {
         let mut target = s.look_target;
         let mut left = s.look_left;
         let mut ticker = s.look_ticker;
-        if let Some((id, _)) = target {
-            let seen = ctx.players.iter().find(|p| p.id == id && visible(p));
+        if let Some((who, at)) = target {
+            // R11d: a mob target's eyes are where its writer last put them.
+            let seen = match who {
+                LookAt::Player(id) => ctx.players.iter().find(|p| p.id == id && visible(p)).map(|p| p.eye()),
+                LookAt::Mob(_) => {
+                    (at.distance_squared(self.pos) <= 16.0 * 16.0 && super::line_of_sight(world, eye, at)).then_some(at)
+                }
+            };
             match seen {
-                Some(p) if left > 1 => {
-                    target = Some((id, p.eye()));
+                Some(at) if left > 1 => {
+                    target = Some((who, at));
                     left -= 1;
                 }
                 _ => {
@@ -378,7 +384,7 @@ impl Mob {
                     ticker == 0
                 };
                 if fire {
-                    target = Some((p.id, p.eye()));
+                    target = Some((LookAt::Player(p.id), p.eye()));
                     // `Behavior.tryStart`: `minDuration + nextInt(max + 1 - min)`.
                     left = 45 + rng.next_int(46) as u16;
                 }
@@ -395,6 +401,19 @@ impl Mob {
             let _ = eye;
             self.look_toward(at);
         }
+    }
+
+    /// R11d: the camel brain's other `LOOK_TARGET` writers:
+    /// `FollowTemptation` (its player, every tick), `AnimalMakeLove`
+    /// (`lockGazeAndWalkToEachOther`) and `BabyFollowAdult`
+    /// (`setWalkAndLookTargetMemories`). `LookAtTargetSink` starts on it
+    /// for 45 to 90 ticks if it isn't running.
+    pub(crate) fn camel_look_at(&mut self, who: LookAt, at: DVec3, rng: &mut Rng) {
+        let Some(s) = self.mount.as_mut().filter(|_| camel_like(self.kind)) else { return };
+        if s.look_left == 0 {
+            s.look_left = 45 + rng.next_int(46) as u16;
+        }
+        s.look_target = Some((who, at));
     }
 
     /// v1.0 gap Track 3b: `CamelBodyRotationControl` (Java's
@@ -801,6 +820,45 @@ mod tests {
             }
             assert!((45..=90).contains(&held), "seed {seed}: {held}");
         }
+    }
+
+    /// R11d: the camel brain's other `LOOK_TARGET` writers (`AnimalMakeLove`'s
+    /// partner, `BabyFollowAdult`'s adult, `FollowTemptation`'s player) start
+    /// `LookAtTargetSink` for 45 to 90 ticks; it follows the mob while it is
+    /// in sight and lets go when it isn't.
+    #[test]
+    fn camels_look_at_their_partner_adult_and_tempter() {
+        let w = Grid::flat(64);
+        let ctx = Ctx {
+            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
+            players: Vec::new(),
+            daylight: 1.0,
+            spawning: false,
+            raining: false,
+            dimension: crate::world::terrain::Dimension::Overworld,
+        };
+        let mut rng = Rng::new(3);
+        let mut m = Mob::new(MobKind::Camel, DVec3::new(0.5, 64.0, 0.5), 0.0);
+        let partner = DVec3::new(3.5, 66.0, 0.5);
+        m.camel_look_at(LookAt::Mob(9), partner, &mut rng);
+        let s = m.mount.as_ref().unwrap();
+        assert_eq!(s.look_target, Some((LookAt::Mob(9), partner)));
+        let left = s.look_left;
+        assert!((45..=90).contains(&left), "{left}");
+        // A writer while the sink runs keeps its time.
+        m.camel_look_at(LookAt::Mob(9), partner + DVec3::X, &mut rng);
+        assert_eq!(m.mount.as_ref().unwrap().look_left, left);
+        m.camel_look(&w, &ctx, &mut rng);
+        assert!(m.mount.as_ref().unwrap().look_target.is_some());
+        assert!(m.look.looking());
+        // Out of the 16-block range: the sink lets go.
+        m.camel_look_at(LookAt::Mob(9), DVec3::new(40.5, 66.0, 0.5), &mut rng);
+        m.camel_look(&w, &ctx, &mut rng);
+        assert!(m.mount.as_ref().unwrap().look_target.is_none());
+        // Other mobs don't take the camel's memory.
+        let mut cow = Mob::new(MobKind::Cow, DVec3::ZERO, 0.0);
+        cow.camel_look_at(LookAt::Mob(9), partner, &mut rng);
+        assert!(cow.mount.as_ref().is_none_or(|s| s.look_target.is_none()));
     }
 
     /// v1.0 gap Track 3b: flowing lava pushes a ridden mount (0.0023 a

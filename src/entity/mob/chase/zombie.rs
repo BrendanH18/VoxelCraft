@@ -78,8 +78,10 @@ pub(crate) fn walks_villages(kind: MobKind) -> bool {
 }
 
 /// `RemoveBlockGoal`'s (a `MoveToBlockGoal`'s) state. Goals aren't saved.
+/// R12e: the drowned keep theirs on the hostile tables
+/// ([`crate::entity::mob::hostile`]).
 #[derive(Clone, Copy, Debug, Default)]
-struct Egg {
+pub(crate) struct Egg {
     next_start: i32,
     try_ticks: i32,
     max_stay: i32,
@@ -192,46 +194,62 @@ impl Mob {
         }
     }
 
+    /// R12e: the egg goal's state: the zombie table's, or a drowned's on
+    /// the hostile tables (`Zombie.registerGoals` gives both the goal).
+    fn egg_mut(&mut self) -> &mut Egg {
+        if self.kind == MobKind::Drowned {
+            &mut self.hostile_goals_mut().drowned.egg
+        } else {
+            &mut self.zombie_goals_mut().egg
+        }
+    }
+
+    fn egg(&self) -> Option<&Egg> {
+        if self.kind == MobKind::Drowned {
+            self.hostile_goals().map(|h| &h.drowned.egg)
+        } else {
+            self.zombie_goals().map(|z| &z.egg)
+        }
+    }
+
     /// `RemoveBlockGoal.canUse`: under `mobGriefing`, once its
     /// `nextStartTick` ran out, the nearest turtle egg in
     /// `MoveToBlockGoal`'s search order (then it waits `reducedTickDelay(20)`
     /// before the next start, or `reducedTickDelay(200 + nextInt(200))` when
     /// it found none).
-    fn egg_can_use<W: MobWorld + ?Sized>(&mut self, world: &W, rng: &mut Rng) -> bool {
+    pub(crate) fn egg_can_use<W: MobWorld + ?Sized>(&mut self, world: &W, rng: &mut Rng) -> bool {
         if !self.griefing {
             return false;
         }
-        let g = &mut self.zombie_goals_mut().egg;
+        let g = &mut self.egg_mut();
         if g.next_start > 0 {
             g.next_start -= 1;
             return false;
         }
         match self.find_nearest_block(world, EGG_SEARCH, 0, EGG_VERTICAL, egg_target) {
             Some(p) => {
-                let g = &mut self.zombie_goals_mut().egg;
+                let g = &mut self.egg_mut();
                 g.block = p;
                 g.next_start = reduced(20);
                 true
             }
             None => {
-                self.zombie_goals_mut().egg.next_start = reduced(200 + rng.next_int(200) as i32);
+                self.egg_mut().next_start = reduced(200 + rng.next_int(200) as i32);
                 false
             }
         }
     }
 
     /// `MoveToBlockGoal.canContinueToUse`.
-    fn egg_can_continue<W: MobWorld + ?Sized>(&self, world: &W) -> bool {
-        self.zombie_goals().is_some_and(|z| {
-            z.egg.try_ticks >= -z.egg.max_stay && z.egg.try_ticks <= 1200 && egg_target(world, z.egg.block)
-        })
+    pub(crate) fn egg_can_continue<W: MobWorld + ?Sized>(&self, world: &W) -> bool {
+        self.egg().is_some_and(|g| g.try_ticks >= -g.max_stay && g.try_ticks <= 1200 && egg_target(world, g.block))
     }
 
     /// `MoveToBlockGoal.start` and `RemoveBlockGoal.start`: walk to the cell
     /// above the egg.
-    fn egg_start<W: MobWorld + ?Sized>(&mut self, world: &W, rng: &mut Rng) {
+    pub(crate) fn egg_start<W: MobWorld + ?Sized>(&mut self, world: &W, rng: &mut Rng) {
         let speed = self.zombie_goal_speed();
-        let g = &mut self.zombie_goals_mut().egg;
+        let g = &mut self.egg_mut();
         g.try_ticks = 0;
         g.since_reached = 0;
         let bound = rng.next_int(1200) + 1200;
@@ -245,7 +263,7 @@ impl Mob {
     /// away from it; there, stamp on the egg at the feet (or below, beside,
     /// or two below) — 0.3 up on odd ticks after the first, 0.3 down on even
     /// ones, the egg crumbling — and break it after 60 ticks.
-    fn egg_tick<W: MobWorld + ?Sized>(
+    pub(crate) fn egg_tick<W: MobWorld + ?Sized>(
         &mut self,
         world: &W,
         rng: &mut Rng,
@@ -253,7 +271,7 @@ impl Mob {
     ) -> (Option<DVec3>, f64) {
         let speed = self.zombie_goal_speed();
         let pos = self.pos;
-        let g = &mut self.zombie_goals_mut().egg;
+        let g = &mut self.egg_mut();
         let target = g.block + IVec3::Y;
         let mut replan = false;
         if closer_to_center(target, pos, EGG_REACH) {
@@ -275,7 +293,7 @@ impl Mob {
             .map(|d| feet + d)
             .find(|&p| turtle_egg(world.block(p)));
         if reached && let Some(eat) = eat {
-            let since = self.zombie_goals_mut().egg.since_reached;
+            let since = self.egg_mut().since_reached;
             let tick = crate::knockback::TICK_RATE;
             if since > 0 {
                 self.vel.y = 0.3 * tick;
@@ -301,19 +319,19 @@ impl Mob {
                 // `level.removeBlock(eatPos, false)` and the turtle egg's break.
                 events.push(EntityEvent::ZombieBrokeEgg { cell: eat });
             }
-            self.zombie_goals_mut().egg.since_reached += 1;
+            self.egg_mut().since_reached += 1;
         }
         (self.follow_path(world, speed, false), speed)
     }
 
     /// `RemoveBlockGoal.stop`: `fallDistance = 1`.
-    fn egg_stop(&mut self) {
+    pub(crate) fn egg_stop(&mut self) {
         self.fall_distance = 1.0;
     }
 
     /// The goals' speed modifier 1 on the zombie's movement speed (the
     /// chase's, a baby's 50% faster).
-    fn zombie_goal_speed(&self) -> f64 {
+    pub(crate) fn zombie_goal_speed(&self) -> f64 {
         self.kind.chase_speed() * if self.baby { 1.5 } else { 1.0 }
     }
 

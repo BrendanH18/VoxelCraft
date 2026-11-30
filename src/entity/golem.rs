@@ -246,7 +246,8 @@ impl Entities {
                         .mob_index
                         .nearest(&self.mobs, pos, GOLEM_RANGE, |o| o.kind.is_hostile() && o.kind != MobKind::Creeper)
                         .map(|j| (self.mobs[j].pos, self.mobs[j].eye_height())),
-                    MobKind::Zombie | MobKind::Husk | MobKind::Drowned | MobKind::ZombieVillager => self
+                    // R12e: the drowned's villager goal is on its table.
+                    MobKind::Zombie | MobKind::Husk | MobKind::ZombieVillager => self
                         .mob_index
                         .nearest(&self.mobs, pos, GOLEM_RANGE, |o| o.kind == MobKind::Villager)
                         .filter(|&j| {

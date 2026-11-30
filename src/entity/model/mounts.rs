@@ -394,7 +394,9 @@ pub(super) fn camel(m: &Mob, alpha: f32) -> Parts {
     let mut off = anim::Offsets::default();
     let mut walking = true;
     if let Some(s) = s {
-        let t = s.pose_time as f32;
+        // R11d: Java's `AnimationState` runs on `ageInTicks`, the partial
+        // tick included.
+        let t = s.pose_time as f32 + alpha;
         if s.camel_sitting {
             walking = false;
             if s.pose_time < crate::entity::mounts::camel::SITDOWN_TICKS {
@@ -406,7 +408,7 @@ pub(super) fn camel(m: &Mob, alpha: f32) -> Parts {
             if s.dashing {
                 // `updateWalkAnimation`: no walk while the dash plays.
                 walking = false;
-                anim::DASH.apply(f32::from(s.dash_ticks), &mut off);
+                anim::DASH.apply(f32::from(s.dash_ticks) + alpha, &mut off);
             }
             if s.in_pose_transition() {
                 anim::STAND_UP.apply(t, &mut off);

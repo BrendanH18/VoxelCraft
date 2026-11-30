@@ -769,6 +769,19 @@ mod tests {
         assert!(e.mobs.iter().filter(|m| m.baby).all(|m| m.age == super::super::animals::BABY_AGE));
     }
 
+    /// R11d: `Strider.finalizeSpawn` gives each adult a fresh group of size
+    /// 0, so a pack's striders are never rolled babies (a baby strider only
+    /// rides one, a jockey).
+    #[test]
+    fn strider_packs_have_no_baby_members() {
+        let mut e = Entities::new(12);
+        let mut group = PackGroup::default();
+        for _ in 0..300 {
+            e.spawn_natural(MobKind::Strider, DVec3::new(0.5, 32.0, 0.5), Biome::Plains, &mut group);
+        }
+        assert!(e.mobs.iter().filter(|m| m.kind == MobKind::Strider && m.riding.is_none()).all(|m| !m.baby));
+    }
+
     fn fixture() -> Value {
         serde_json::from_str(include_str!("../../tests/fixtures/java/26.3/lighting_spawning.json")).unwrap()
     }

@@ -94,7 +94,7 @@ impl Mob {
     /// `start` resets `noActionTime` and walks to the home; when the walk
     /// is done (`tick`) it walks to `DefaultRandomPos.getPosTowards(16, 7,
     /// home, PI/10)`, else `(8, 7, home, PI/2)`, else it is stuck.
-    fn village_walk<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx, rng: &mut Rng) -> Option<Wish> {
+    pub(super) fn village_walk<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx, rng: &mut Rng) -> Option<Wish> {
         let full = self.goals.full(self.uid);
         let width = self.shape().half_width * 2.0;
         let s = self.illager.as_ref()?;
@@ -173,7 +173,7 @@ impl Mob {
     /// `DefaultRandomPos.getPosTowards(mob, 15, 4, centre's bottom centre,
     /// PI / 2)` (R13: R10's port of it, with Java's ten tries, stable
     /// ground and walk values, in place of a point on the column surface).
-    fn raid_step_toward<W: MobWorld + ?Sized>(
+    pub(super) fn raid_step_toward<W: MobWorld + ?Sized>(
         &mut self,
         world: &W,
         ctx: &Ctx,
@@ -195,7 +195,11 @@ impl Mob {
     /// toward the patrol target, curving around it; the leader picks a new
     /// target within 10 blocks of the old and hands each step to its
     /// companions; a member with no companions stops patrolling.
-    fn patrol_goal<W: MobWorld + ?Sized>(&mut self, world: &W, rng: &mut Rng) -> Option<(Option<DVec3>, f64)> {
+    pub(super) fn patrol_goal<W: MobWorld + ?Sized>(
+        &mut self,
+        world: &W,
+        rng: &mut Rng,
+    ) -> Option<(Option<DVec3>, f64)> {
         let s = self.illager.as_mut()?;
         let r = &mut s.raider;
         if r.patrol_cooldown > 0 {
