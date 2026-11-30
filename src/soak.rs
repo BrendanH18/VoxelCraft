@@ -778,6 +778,7 @@ impl Soak {
         e.clock_time = self.day_count * 24_000 + (self.day_time * 24_000.0).round() as i64;
         e.village_time = self.day_time;
         e.village_day = self.day_count;
+        e.game_time = w.maps.game_ticks.min(i64::MAX as u64) as i64;
         e.thundering = thundering;
         for (cell, short_fuse) in std::mem::take(&mut w.primed_tnt) {
             e.prime_tnt(cell, short_fuse, None);

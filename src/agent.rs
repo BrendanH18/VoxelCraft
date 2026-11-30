@@ -681,6 +681,7 @@ impl Agent {
                 entities.prepare_merchant_maps(world, id);
                 if let Some(i) = index {
                     let xp = entities.trade_for(id, i, &mut self.session.inventory, self.session.id)?;
+                    entities.fill_trades(world);
                     entities.spawn_xp(self.session.player.pos, xp);
                 }
             }
@@ -3121,6 +3122,7 @@ mod village_agent_tests {
         e.spawn(MobKind::Villager, DVec3::new(3.5, 150.0, 1.5));
         let v = e.mobs[0].villager.as_mut().unwrap();
         v.set_profession(Profession::Farmer);
+        v.fill_trades(&mut w.loot_sequences, w.generator.seed);
         let o = v.offers[0].unwrap();
         a.inventory.slots[0] = Some(o.price());
         a.execute(Command::parse("trade").unwrap(), &mut w, &mut e, &[]).unwrap();
