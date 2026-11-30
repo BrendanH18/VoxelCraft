@@ -462,12 +462,17 @@ impl Entities {
             if s.rider.is_some() {
                 return None;
             }
-            let saddle = s.slots[0].take()?;
+            // R16c: `Mob.attemptToShearEquipment` takes the first shearable
+            // piece in `EquipmentSlot.VALUES` order, the body (nautilus
+            // armor) before the saddle, and plays its `shearingSound`.
+            let (stack, cue) = match s.slots[1].take() {
+                Some(armor) => (armor, crate::event_cues::Cue::ArmorUnequipNautilus),
+                None => (s.slots[0].take()?, crate::event_cues::Cue::SaddleUnequip),
+            };
             let pos = m.pos + DVec3::Y * 0.5;
             let at = m.pos;
-            self.scatter(saddle, pos);
-            // R16c: the saddle's `shearingSound`, `SADDLE_UNEQUIP` (1, 1).
-            self.play_cue_at(crate::event_cues::Cue::SaddleUnequip, at);
+            self.scatter(stack, pos);
+            self.play_cue_at(cue, at);
             return Some(Use::Sheared);
         }
         if !food(item) {

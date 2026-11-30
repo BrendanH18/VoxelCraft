@@ -2805,7 +2805,19 @@ impl Mob {
         {
             events.push(EntityEvent::Sound { sound: MobSound::TraderDrink(vanished), pos: self.pos + DVec3::Y });
         }
+        // R16c: `Illusioner.aiStep`: while invisible, its images shuffle with
+        // `ILLUSIONER_MIRROR_MOVE` (1, 1) on the last tick of a hurt
+        // (`hurtTime == 1`) and every 1200 ticks.
+        let hurt_left = self.hurt;
         self.hurt = (self.hurt - dtf).max(0.0);
+        if self.kind == MobKind::Illusioner
+            && self.alive()
+            && self.effects.has(crate::simulation::effects::Effect::Invisibility)
+            && (hurt_left > 0.05 + 1e-4 && self.hurt <= 0.05 + 1e-4 || self.tick_count.is_multiple_of(1200))
+        {
+            let sound = MobSound::Event(crate::event_cues::Cue::IllusionerMirrorMove);
+            events.push(EntityEvent::Sound { sound, pos: self.pos });
+        }
         self.hurt_age = self.hurt_age.saturating_add(1);
         // `LivingEntity.baseTick`: the hurt cooldown counts down a tick.
         self.damage_cooldown = self.damage_cooldown.saturating_sub(1);

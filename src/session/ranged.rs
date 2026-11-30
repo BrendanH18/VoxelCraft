@@ -280,7 +280,7 @@ impl PlayerSession {
                 .inventory
                 .get(slot)
                 .map_or(0, |s| s.active_enchants().level(Enchantment::QuickCharge))
-                .min(3) as u8;
+                .min(3);
             let share = |t: u32| t as f32 / charge as f32;
             let crossed = |at: f32| share(ticks) >= at && (ticks == 0 || share(ticks - 1) < at);
             let middle = quick == 0 && crossed(0.5);

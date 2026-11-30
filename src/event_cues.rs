@@ -802,6 +802,15 @@ cues! {
     // mushroom bouncing someone (`bounceOn`: 1, 1).
     DecoratedPotInsertFail => "block.decorated_pot.insert_fail", 1.0, Fixed(1.0), Blocks;
     ShelfMushroomBounce => "block.shelf_mushroom.bounce", 1.0, Fixed(1.0), Blocks;
+    // The ominous item spawner's warning (`NEUTRAL`, 1, 1) and nautilus
+    // armor sheared off (`shearingSound`, 1, 1).
+    TrialSpawnerAboutToSpawnItem => "block.trial_spawner.about_to_spawn_item", 1.0, Fixed(1.0), Neutral;
+    ArmorUnequipNautilus => "item.armor.unequip_nautilus", 1.0, Fixed(1.0), Neutral;
+    // A guardian's beam charging (`GuardianAttackSoundInstance`, `HOSTILE`:
+    // `scale²`, `0.7 + 0.5 × scale`).
+    GuardianAttack => "entity.guardian.attack", 1.0, Fixed(1.0), Hostile;
+    // An invisible illusioner's images moving (`aiStep`: 1, 1).
+    IllusionerMirrorMove => "entity.illusioner.mirror_move", 1.0, Fixed(1.0), Hostile;
 }
 
 impl Cue {

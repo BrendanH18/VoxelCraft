@@ -831,6 +831,40 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
             mix_at(&mut o, &k, 0.7, 0.0);
             (o, 0.5)
         }
+        TrialSpawnerAboutToSpawnItem => {
+            let mut o = warp(rng, 1.0, 500.0, 1600.0, 1200.0);
+            let mut hum = vec![0.0; o.len()];
+            ring(&mut hum, 0.0, 180.0, 0.6, 0.5, 1.6);
+            mix_into(&mut o, &hum, 0.5, 0);
+            (o, 0.5)
+        }
+        ArmorUnequipNautilus => {
+            let mut o = knock(rng, 0.06, 2800.0, 6000.0, 0.1);
+            let shell = knock(rng, 0.2, 520.0, 3000.0, 0.3);
+            mix_at(&mut o, &shell, 0.7, 0.08);
+            ring(&mut o, 0.08, 1240.0, 0.3, 0.15, 1.0);
+            (o, 0.5)
+        }
+        GuardianAttack => {
+            // A stretch of the beam's whine, long enough to overlap the next.
+            let mut o = vec![0.0; samples(0.4)];
+            for (f, a) in [(620.0, 0.6), (930.0, 0.35), (1240.0, 0.2)] {
+                ring(&mut o, 0.0, f, a, 0.5, 1.02);
+            }
+            let mut buzz = noise(rng, o.len(), |t| {
+                let x = t / 0.4;
+                (x * std::f32::consts::PI).sin()
+            });
+            Biquad::bandpass(1200.0, 4.0).run(&mut buzz);
+            mix_into(&mut o, &buzz, 0.3, 0);
+            (o, 0.4)
+        }
+        IllusionerMirrorMove => {
+            let mut o = warp(rng, 0.6, 2600.0, 1100.0, 1800.0);
+            let w = swish(rng, 0.4, 1800.0, 1.2);
+            mix_at(&mut o, &w, 0.5, 0.05);
+            (o, 0.5)
+        }
         _ => return None,
     };
     Some(dsp::finish(pad(out), peak))
