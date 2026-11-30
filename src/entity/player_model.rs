@@ -208,6 +208,9 @@ pub struct PlayerAppearance {
     /// its poses and the attack swing are the left arm's, the off-hand's
     /// stack the right's.
     pub left_handed: bool,
+    /// R11f: the parrots on the left and right shoulders, by variant
+    /// (`ParrotOnShoulderLayer`).
+    pub shoulders: [Option<u8>; 2],
 }
 
 /// v1.0 R17b: Java's `PlayerModelPart` mask, the Skin Customization
@@ -700,6 +703,7 @@ pub fn build_player(
     draw_armor(out, &parts, &appearance.armor, origin, body, PLAYER_SCALE, light);
     // R18: `ArrowLayer` and `BeeStingerLayer`, drawn on an invisible player too.
     draw_stuck(out, player.stuck, &parts, origin, body, light);
+    shoulder_parrots(player, position, camera, lighting, &appearance, body, out);
     if appearance.elytra {
         draw_wings(out, player, appearance.alpha, origin, body, light);
     }
@@ -881,6 +885,44 @@ fn draw_wings(
 
 /// HumanoidArmorLayer part order: head, body, right arm, left arm, right leg, left leg.
 /// Outer pieces inflate by 1; leggings by 0.5. Leather draws an undyed trim just outside.
+/// R11f: `ParrotOnShoulderLayer`: each shoulder's parrot in
+/// `ParrotModel.Pose.ON_SHOULDER`, 0.4 to the side and 1.5 up (1.3
+/// crouching) in the player's model space, so at its scale (0.9375), turned
+/// with the body, its head with the player's and its tail with the
+/// player's walk.
+fn shoulder_parrots(
+    player: &Player,
+    position: DVec3,
+    camera: DVec3,
+    lighting: (f32, f32),
+    appearance: &PlayerAppearance,
+    body: Quat,
+    out: &mut super::model::EntityMesh,
+) {
+    let crouch = player.pose == PlayerPose::Crouching;
+    for (side, variant) in appearance.shoulders.into_iter().enumerate() {
+        let Some(variant) = variant else { continue };
+        // The left shoulder is this model's +x.
+        let x = if side == 0 { 0.4 } else { -0.4 } * 16.0;
+        let local = Vec3::new(x, if crouch { 20.8 } else { 24.0 }, 0.0) * (PLAYER_SCALE / 16.0);
+        let feet = position + (body * local).as_dvec3();
+        let mut m = super::Mob::new(super::MobKind::Parrot, feet, player.animation.body_yaw);
+        m.previous_pos = feet;
+        m.on_ground = true;
+        m.head_yaw = angle(player.yaw - player.animation.body_yaw);
+        m.head_pitch = player.pitch;
+        m.limb_phase = player.animation.position;
+        m.limb_amp = player.animation.speed;
+        m.sky_light = lighting.0;
+        m.block_light = lighting.1;
+        if let Some(a) = m.animal.as_mut() {
+            a.variant = variant;
+            a.perched = Some(side as u8);
+        }
+        super::model::build(std::slice::from_ref(&m), camera, appearance.view, 512.0, 1.0, out);
+    }
+}
+
 pub(crate) fn draw_armor(
     out: &mut Vec<EntityVertex>,
     parts: &[Limb; 6],
@@ -1098,6 +1140,28 @@ mod tests {
         let low = toward_front(Aim::CrossbowCharge(0.0)).1;
         let done = toward_front(Aim::CrossbowCharge(1.0)).1;
         assert!(low.y < -0.3 && done.y.abs() < 0.05 && done.x < low.x, "{low} {done}");
+    }
+    /// R11f: `ParrotOnShoulderLayer` draws a parrot on each shoulder held,
+    /// a shoulder's width apart and up at the shoulders' height.
+    #[test]
+    fn shoulder_parrots_are_drawn_on_the_shoulders() {
+        let p = Player::new(DVec3::ZERO);
+        let camera = DVec3::new(4.0, 1.5, 0.0);
+        let bare = PlayerAppearance { alpha: 1.0, view: Vec3::NEG_X, ..Default::default() };
+        let mut plain = super::super::model::EntityMesh::flat();
+        build_player(&p, DVec3::ZERO, camera, (1.0, 0.0), 0.0, bare, &mut plain);
+        let mut both = super::super::model::EntityMesh::flat();
+        let held = PlayerAppearance { shoulders: [Some(0), Some(3)], ..bare };
+        build_player(&p, DVec3::ZERO, camera, (1.0, 0.0), 0.0, held, &mut both);
+        let extra: Vec<Vec3> = both.iter().skip(plain.iter().count()).map(|v| Vec3::from_array(v.pos)).collect();
+        assert!(!extra.is_empty(), "no parrots drawn");
+        let lo = extra.iter().fold(Vec3::splat(f32::MAX), |a, b| a.min(*b));
+        let hi = extra.iter().fold(Vec3::splat(f32::MIN), |a, b| a.max(*b));
+        // Camera-relative: the shoulders are 1.5 * 0.9375 up, 0.4 * 0.9375
+        // to each side; each parrot is about half a block tall.
+        let up = 1.5 * 0.9375 - camera.y as f32;
+        assert!((lo.y - up).abs() < 0.1 && hi.y - lo.y > 0.4, "{lo} {hi}");
+        assert!(hi.z - lo.z > 0.7, "both sides: {lo} {hi}");
     }
     #[test]
     fn opposing_limbs_and_sneak_pivots_match_java() {

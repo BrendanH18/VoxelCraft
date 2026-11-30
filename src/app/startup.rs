@@ -274,6 +274,12 @@ impl Game {
         if let Some(text) = existing.as_ref().and_then(|l| l.props.get("stats")) {
             session.stats = voxelcraft::session::raid::Stats::parse(text);
         }
+        // R11f: the parrots on the host's shoulders.
+        if let Some(text) = existing.as_ref().and_then(|l| l.props.get("shoulders")) {
+            session.shoulders = voxelcraft::entity::shoulder::Shoulders::load(
+                &serde_json::from_str(text).unwrap_or(serde_json::Value::Null),
+            );
+        }
         // v0.18 Track 5: a save from before the recipe book starts from Java's
         // initial book; the first tick checks the loaded inventory.
         if let Some(text) = existing.as_ref().and_then(|l| l.props.get("recipe_book")) {

@@ -150,8 +150,11 @@ fn parrot(m: &Mob, time: f32, alpha: f32, head: Quat) -> Parts {
     let fa = super::flap_angle(m, alpha);
     let age = age_ticks(time);
     let party = a.is_some_and(|a| a.dancing);
-    let sitting = !party && a.is_some_and(|a| a.sit_pose);
-    let flying = !party && !sitting && !m.on_ground;
+    // R11f: `ON_SHOULDER` (a parrot drawn by the player's shoulder layer):
+    // the standing pose without the walking legs.
+    let shoulder = a.is_some_and(|a| a.perched.is_some());
+    let sitting = !party && !shoulder && a.is_some_and(|a| a.sit_pose);
+    let flying = !party && !sitting && !shoulder && !m.on_ground;
     let (rx, rz) = (Quat::from_rotation_x, Quat::from_rotation_z);
     // Java's `y` runs down: its `+= bob` is a drop here.
     let (mut shift, mut head_rot, mut tail, mut legs, mut wing, mut legs_y) = (Vec3::ZERO, head, 0.0, 0.0, 0.0873, 0.0);
@@ -176,7 +179,7 @@ fn parrot(m: &Mob, time: f32, alpha: f32, head: Quat) -> Parts {
         wing += fa;
         if flying {
             legs = PI * 2.0 / 9.0;
-        } else {
+        } else if !shoulder {
             walk = walk_cos(m) * motion::LEG_SWING;
         }
     }

@@ -291,6 +291,10 @@ impl Entities {
             self.mobs[i].local_difficulty = self.local_difficulty_at(self.mobs[i].pos);
             self.mobs[i].trader_night = (0.5..0.96).contains(&self.village_time);
             self.mobs[i].update(dt, world, ctx, &mut self.rng, &mut events);
+            // R11f: a rabbit's hop dust (entity event 1, `spawnSprintParticle`).
+            if let Some((pos, vel, cell, block)) = self.mobs[i].goals.hop.dust.take() {
+                self.particles.push(crate::particles::Request::Sprint { pos, vel, cell, block });
+            }
             // R13b: `TradeWithVillager`'s gaze lock reaches its partner now.
             self.apply_gaze_lock(i);
             // R13b: `HoldGroundAttackGoal`'s shout reaches the raiders now.

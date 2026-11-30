@@ -132,6 +132,11 @@ impl Game {
             props.insert("raid_omen_position".to_string(), text);
         }
         props.insert("stats".to_string(), self.session.stats.serialize());
+        // R11f: the parrots on the host's shoulders (an additive key, written
+        // only when one sits there).
+        if !self.session.shoulders.is_empty() {
+            props.insert("shoulders".to_string(), self.session.shoulders.save().to_string());
+        }
         props.insert("recipe_book".to_string(), self.session.recipe_book.serialize());
         if let Some(p) = self.session.spawn_point {
             props.insert("spawn_point".to_string(), format!("{},{},{}", p.x, p.y, p.z));

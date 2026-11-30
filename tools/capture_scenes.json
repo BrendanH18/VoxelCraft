@@ -10416,6 +10416,88 @@
     "--effect",
     "night_vision,infinite"
    ]
+  },
+  {
+   "name": "r11f-felines",
+   "group": "mobs",
+   "description": "v1.0 second gap round R11f: adult cats and an ocelot on Java's AdultFelineModel part tree (the cat at CAT_TRANSFORMER's 0.8), pinned at noon facing the camera: a wild cat standing, a tame cat sitting, a tame cat lying, an ocelot and a kitten; before R11f, this game's own adult models",
+   "pose": [
+    0.5,
+    154.2,
+    13.5,
+    90,
+    -16
+   ],
+   "hud": false,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -11,
+     150,
+     13,
+     11,
+     150,
+     30,
+     "grass"
+    ]
+   ],
+   "spawn": [
+    "cat,-6,151,19",
+    "cat,-3,151,19,sitting",
+    "cat,0,151,19,lying",
+    "ocelot,3,151,19",
+    "cat,6,151,19,baby"
+   ],
+   "args": [
+    "--still-mobs"
+   ]
+  },
+  {
+   "name": "r11f-shoulder-parrots",
+   "group": "mobs",
+   "description": "v1.0 second gap round R11f: two parrots on a survival player's shoulders (in the player's shoulder data, --spawn parrot,x,y,z,shoulder), seen in third person from the front at noon: ParrotOnShoulderLayer's 0.4 to each side and 1.5 up at the player's 0.9375 scale, in ParrotModel's ON_SHOULDER pose",
+   "mode": "survival",
+   "pose": [
+    0.5,
+    151,
+    0.5,
+    90,
+    0
+   ],
+   "render_distance": 4,
+   "hud": false,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -3,
+     150,
+     -3,
+     3,
+     150,
+     3,
+     "stone"
+    ]
+   ],
+   "spawn": [
+    "parrot,0,151,2,shoulder",
+    "parrot,0,151,2,shoulder"
+   ],
+   "args": [
+    "--camera",
+    "front"
+   ]
   }
  ]
 }

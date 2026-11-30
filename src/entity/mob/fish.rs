@@ -254,7 +254,9 @@ impl Mob {
 
     /// `SquidFleeGoal.tick` (every tick): away from the attacker at up to 3
     /// blocks a second (less beyond 5 blocks), level where the cell that
-    /// far away is air, and a bubble every tenth tick.
+    /// far away is air. Its bubble every tenth tick (`fleeTicks % 10 == 5`)
+    /// is `level().addParticle` on the server level, an empty method there
+    /// (R11f): Java draws none.
     fn squid_flee_tick<W: MobWorld + ?Sized>(&mut self, w: &W, ctx: &Ctx) {
         let from = self.squid_attacker(ctx);
         let pos = self.pos;
@@ -281,9 +283,6 @@ impl Mob {
                 flee.y = 0.0;
             }
             a.vector = flee / 20.0;
-        }
-        if a.flee_ticks % 10 == 5 {
-            a.bubble = true;
         }
     }
 

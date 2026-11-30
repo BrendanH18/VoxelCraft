@@ -182,6 +182,8 @@ impl HandAnim {
             model_parts: Default::default(),
             // v1.0 R17c: likewise Main Hand (`Bot::dress` for others).
             left_handed: false,
+            // R11f: likewise the shoulder parrots.
+            shoulders: [None; 2],
         }
     }
 

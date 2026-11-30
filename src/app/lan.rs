@@ -435,7 +435,9 @@ fn state(agent: &Agent, name: &str) -> Value {
         "bed":bed_json(&agent.session.player),"spin":agent.session.player.spin_attack,
         // R18: arrows and stingers stuck in the player.
         "in_body":[agent.session.player.stuck.arrows, agent.session.player.stuck.stingers],
-        "fire":agent.session.vitals.burning()})
+        "fire":agent.session.vitals.burning(),
+        // R11f: the parrots on the shoulders, by variant.
+        "shoulders":agent.session.shoulders.view()})
 }
 /// What clients need of *other* players: pose, held item, armor and health, not their inventory.
 /// Rounds to a millimetre (or a thousandth of a radian): plenty for drawing, far fewer bytes.
@@ -470,7 +472,9 @@ fn state_lite(agent: &Agent, name: &str, swing: Option<f32>, eating: f32) -> Val
         // v1.0 gap Track 8d: on fire, for Java's flame on other players.
         // R18: and what is stuck in them, for `ArrowLayer` and `BeeStingerLayer`.
         "in_body":[agent.session.player.stuck.arrows, agent.session.player.stuck.stingers],
-        "fire":agent.session.vitals.burning()})
+        "fire":agent.session.vitals.burning(),
+        // R11f: the parrots on the shoulders, by variant.
+        "shoulders":agent.session.shoulders.view()})
 }
 /// v1.0 round 2 R1: a sleeper's bed facing (`getBedOrientation`) as its x and z steps.
 fn bed_json(player: &crate::player::Player) -> Value {
@@ -514,6 +518,8 @@ fn apply(agent: &mut Agent, v: &Value) {
         agent.session.inventory.offhand = v["offhand"].as_str().and_then(stack_from_str).flatten();
     }
     agent.session.player.sneaking = v["sneak"] == true;
+    // R11f: the shoulder parrots the host draws (older hosts send none).
+    agent.session.shoulders.set_view(&v["shoulders"]);
     agent.session.vitals = crate::simulation::survival::Vitals::restore(
         v["health"].as_f64().unwrap_or(20.0) as f32,
         v["air"].as_f64().unwrap_or(15.0) as f32,
@@ -2218,6 +2224,8 @@ impl Game {
         // v1.0 gap Track 1: the client's own Darkness blend and tick count.
         self.session.vitals.effects.keep_client_view(&previous, !self.lan.ready);
         self.session.sleeping = own.session.sleeping;
+        // R11f: the parrots the host keeps on this player's shoulders.
+        self.session.shoulders.variants = own.session.shoulders.variants;
         if !self.lan.ready {
             self.body.actions.selected = own.selected;
             self.previous_eye = self.session.player.eye();

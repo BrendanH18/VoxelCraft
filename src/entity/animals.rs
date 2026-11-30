@@ -1112,7 +1112,7 @@ impl Entities {
         &mut self,
         dt: f32,
         w: &W,
-        ctx: &Ctx,
+        _ctx: &Ctx,
         events: &mut Vec<EntityEvent>,
     ) {
         self.mob_index.rebuild(&self.mobs);
@@ -1227,78 +1227,8 @@ impl Entities {
                 if let Some(Some(cue)) = imitation {
                     events.push(EntityEvent::Sound { sound: super::MobSound::Event(cue), pos: m.pos });
                 }
-                let m = &mut self.mobs[i];
-                let (lo, hi) = m.aabb();
-                let wants = m.goals.parrot.wants_shoulder;
-                let a = m.animal.as_mut().unwrap();
-                if let Some(t) = ctx.players.iter().find(|t| Some(t.id) == a.owner && t.alive) {
-                    // R11c: `LandOnOwnersShoulderGoal.tick` (`mob::parrot`)
-                    // wants the shoulder; `setEntityOnShoulder` when its box
-                    // touches the owner's.
-                    let w = DVec3::new(t.shape.half_width, 0.0, t.shape.half_width);
-                    let (tlo, thi) = (t.pos - w, t.pos + w + DVec3::Y * t.shape.height);
-                    let touching = lo.cmplt(thi).all() && hi.cmpgt(tlo).all();
-                    // R11e: `ServerPlayer.setEntityOnShoulder` refuses an
-                    // owner riding, off the ground, in water or in powder snow.
-                    let seat = t.on_ground && !t.passenger && !t.in_water && !t.in_powder_snow;
-                    let landed = a.perched.is_none() && wants && touching && seat;
-                    if landed {
-                        // Two shoulders per player: check every parrot already sitting on one.
-                        let taken = |side: u8| {
-                            self.mobs.iter().enumerate().any(|(j, b)| {
-                                j != i
-                                    && b.kind == MobKind::Parrot
-                                    && b.alive()
-                                    && b.animal
-                                        .as_ref()
-                                        .is_some_and(|a| a.owner == Some(t.id) && a.perched == Some(side))
-                            })
-                        };
-                        if let Some(side) = [0, 1].into_iter().find(|&side| !taken(side)) {
-                            self.mobs[i].animal.as_mut().unwrap().perched = Some(side);
-                            self.mobs[i].goals.parrot.sat_ticks = Some(0);
-                        }
-                    }
-                    let m = &mut self.mobs[i];
-                    let a = m.animal.as_mut().unwrap();
-                    if let Some(side) = a.perched {
-                        // R11e: `ServerPlayer.handleShoulderEntities`' and
-                        // `hurtServer`'s, `die`'s and `setGameMode`'s
-                        // `removeEntitiesOnShoulder`: past half a block of
-                        // fall, in water, flying, asleep, in powder snow, hurt,
-                        // dead or spectating, once it has sat for more than
-                        // 20 ticks; it comes back 0.7 above the player's feet
-                        // and waits its 100-tick `rideCooldownCounter` again.
-                        // Ticks since it landed (0 on the landing tick).
-                        let sat = match m.goals.parrot.sat_ticks {
-                            Some(n) if !landed => n.saturating_add(1),
-                            Some(n) => n,
-                            None => u32::MAX,
-                        };
-                        m.goals.parrot.sat_ticks = Some(sat);
-                        let leave = t.fall_distance > 0.5
-                            || t.in_water
-                            || t.flying
-                            || t.sleeping
-                            || t.in_powder_snow
-                            || t.last_hurt.is_some()
-                            || t.spectator;
-                        if !t.alive || leave && sat > 20 {
-                            m.goals.parrot.ride_cooldown = 0;
-                            m.goals.parrot.sat_ticks = None;
-                            let a = m.animal.as_mut().unwrap();
-                            a.perched = None;
-                            m.pos = t.pos + DVec3::Y * 0.7;
-                            m.vel = DVec3::ZERO;
-                        } else {
-                            let right = DVec3::new(-t.look.z, 0.0, t.look.x).normalize_or(DVec3::Z);
-                            m.pos = t.pos + DVec3::Y * 1.45 + right * if side == 0 { -0.35 } else { 0.35 };
-                            m.vel = DVec3::ZERO;
-                        }
-                    }
-                } else {
-                    a.perched = None;
-                }
+                // R11f: the landing on and leaving of the owner's shoulder
+                // are `Entities::shoulder_pass`'s (`entity::shoulder`).
             }
         }
         self.items.retain(|i| i.stack.count > 0);
@@ -1633,32 +1563,38 @@ mod tests {
         let mut c = ctx();
         let w = Flat(Grid::flat(0));
         // R11c: `LandOnOwnersShoulderGoal` (`mob::parrot`) wants the
-        // shoulder; it lands when its box touches the owner's.
-        e.tick_companions(0.05, &w, &c, &mut Vec::new());
-        assert!(e.mobs[0].animal.as_ref().unwrap().perched.is_none(), "not without the goal");
+        // shoulder; R11f: it lands when its box touches the owner's, into
+        // the player's shoulder data (`entity::shoulder`).
+        let mut sh = super::super::shoulder::Shoulders::default();
+        let mut ev = Vec::new();
+        e.tick_companions(0.05, &w, &c, &mut ev);
+        e.shoulder_pass(&c.players[0], &mut sh, &mut ev);
+        assert_eq!((e.mobs.len(), sh.is_empty()), (1, true), "not without the goal");
         e.mobs[0].goals.parrot.wants_shoulder = true;
         e.mobs[0].pos = c.players[0].pos + DVec3::Y;
-        e.tick_companions(0.05, &w, &c, &mut Vec::new());
-        assert!(e.mobs[0].animal.as_ref().unwrap().perched.is_some());
+        e.shoulder_pass(&c.players[0], &mut sh, &mut ev);
+        assert!(e.mobs.is_empty() && sh.records[0].is_some(), "on the left shoulder, out of the world");
         // R11e: a jump doesn't shake it off; past half a block of fall it
         // leaves, but only once it has sat for more than 20 ticks
         // (`removeEntitiesOnShoulder`), 0.7 above the player's feet.
         c.players[0].on_ground = false;
-        e.tick_companions(0.05, &w, &c, &mut Vec::new());
-        assert!(e.mobs[0].animal.as_ref().unwrap().perched.is_some(), "a jump keeps it");
+        e.shoulder_pass(&c.players[0], &mut sh, &mut ev);
+        assert!(e.mobs.is_empty(), "a jump keeps it");
         c.players[0].fall_distance = 1.0;
         for _ in 0..19 {
-            e.tick_companions(0.05, &w, &c, &mut Vec::new());
-            assert!(e.mobs[0].animal.as_ref().unwrap().perched.is_some(), "held for 20 ticks");
+            e.shoulder_pass(&c.players[0], &mut sh, &mut ev);
+            assert!(e.mobs.is_empty(), "held for 20 ticks");
         }
-        e.tick_companions(0.05, &w, &c, &mut Vec::new());
-        assert!(e.mobs[0].animal.as_ref().unwrap().perched.is_none());
-        assert_eq!(e.mobs[0].pos, c.players[0].pos + DVec3::Y * 0.7);
+        e.shoulder_pass(&c.players[0], &mut sh, &mut ev);
+        assert!(sh.is_empty());
+        assert_eq!(e.mobs.len(), 1);
+        assert_eq!(e.mobs[0].pos, c.players[0].pos + DVec3::Y * f64::from(0.7_f32));
+        assert_eq!(e.mobs[0].animal.as_ref().unwrap().owner, Some(PlayerId::HOST));
         // An owner off the ground can't take it.
         e.mobs[0].goals.parrot.wants_shoulder = true;
         e.mobs[0].pos = c.players[0].pos + DVec3::Y;
-        e.tick_companions(0.05, &w, &c, &mut Vec::new());
-        assert!(e.mobs[0].animal.as_ref().unwrap().perched.is_none(), "not on a falling owner");
+        e.shoulder_pass(&c.players[0], &mut sh, &mut ev);
+        assert!(sh.is_empty() && e.mobs.len() == 1, "not on a falling owner");
         assert_eq!(e.use_animal(0, Some(Stack::new(Item::COOKIE, 1)), PlayerId::HOST), Some(true));
         assert!(!e.mobs[0].alive());
         assert!(e.items.iter().any(|i| i.stack.item == Item::FEATHER));

@@ -168,7 +168,7 @@ fn yaw_to(d: DVec3) -> f32 {
 }
 
 /// `Block.getFriction` of what a mob stands on.
-fn friction(b: Option<Block>) -> f64 {
+pub(super) fn friction(b: Option<Block>) -> f64 {
     match b {
         Some(Block::ICE | crate::world::gadgets::PACKED_ICE) => 0.98,
         Some(b) if crate::world::frosted_ice::owns(b.0) => 0.98,
@@ -197,6 +197,10 @@ impl Mob {
             MobKind::Axolotl | MobKind::Turtle | MobKind::PolarBear => self.touching_water(world),
             MobKind::Panda | MobKind::Ocelot => !self.touching_water(world),
             MobKind::Ghast | MobKind::Bat | MobKind::Frog | MobKind::HappyGhast => true,
+            // R11f: `FlyingMoveControl` and `travel` (`mob::parrot`).
+            MobKind::Parrot => true,
+            // R11f: `RabbitMoveControl` and `travel` (`mob::rabbit`).
+            MobKind::Rabbit => true,
             k if super::super::nautilus::is_nautilus(k) => true,
             MobKind::Blaze => self.alive() && (!self.on_ground || self.lift),
             // v1.0 second gap round R12d: a cube's `CubeMobMoveControl`
@@ -500,6 +504,8 @@ impl Mob {
             MobKind::HappyGhast => self.happy_ghast_tick(world, &mut dm, rng),
             k if super::super::nautilus::is_nautilus(k) => self.nautilus_tick(world, &mut dm, in_water, alive),
             MobKind::Blaze => self.blaze_tick(world, &mut dm, wish, speed),
+            MobKind::Parrot => self.parrot_fly_tick(world, &mut dm, in_water, alive),
+            MobKind::Rabbit => self.rabbit_hop_tick(world, &mut dm, in_water, alive),
             MobKind::Slime | MobKind::MagmaCube => self.cube_tick(world, &mut dm, rng),
             MobKind::Drowned => self.drowned_water_tick(world, &mut dm, alive),
             _ => {}

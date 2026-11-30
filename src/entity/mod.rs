@@ -93,6 +93,7 @@ mod replica;
 pub mod saved_projectiles;
 pub mod sculk_events;
 pub mod shadow;
+pub mod shoulder;
 pub mod shulker;
 pub mod silverfish;
 mod slime;
@@ -497,6 +498,13 @@ pub enum EntityEvent {
         spares_rails: bool,
     },
     Sound {
+        sound: MobSound,
+        pos: DVec3,
+    },
+    /// R11f: a shoulder parrot's call at its player, in the player's sound
+    /// category (`playShoulderEntityAmbientSound`, `imitateNearbyMobs`):
+    /// `Ambient(Parrot)`, or an imitation as `EventWith`.
+    ShoulderSound {
         sound: MobSound,
         pos: DVec3,
     },
@@ -1311,6 +1319,9 @@ pub struct Target {
     pub fall_flying: bool,
     /// R11e: `fallDistance` (a shoulder parrot leaves past 0.5).
     pub fall_distance: f64,
+    /// R11f: Riptide's spin (`isAutoSpinAttack`; `startAutoSpinAttack`
+    /// lets shoulder parrots go).
+    pub spin_attack: bool,
     /// Velocity in blocks a second (a lead's spring reads its movement).
     pub vel: DVec3,
     /// v0.16 Track C: the mob head worn in the helmet slot, which halves
@@ -1439,6 +1450,7 @@ impl Target {
             blocking: false,
             fall_flying: false,
             fall_distance: 0.0,
+            spin_attack: false,
             vel: DVec3::ZERO,
         }
     }

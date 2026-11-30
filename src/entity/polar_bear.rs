@@ -283,39 +283,46 @@ impl<W: MobWorld + ?Sized> super::mob::selector::Host for PolarTargets<'_, W> {
 
 impl Entities {
     pub(super) fn polar_hurt(&mut self, index: usize, foe: Foe) {
-        let Some(m) = self.mobs.get(index).filter(|m| m.kind == MobKind::PolarBear && m.alive()) else { return };
-        let (pos, shape, baby) = (m.pos, m.shape(), m.baby);
+        if !self.mobs.get(index).is_some_and(|m| m.kind == MobKind::PolarBear && m.alive()) {
+            return;
+        }
         let now = self.spawn_ticks.min(i64::MAX as u64) as i64;
+        // R11c: its own `HurtByTargetGoal` takes the hurt on the next full
+        // update (`getLastHurtByMobTimestamp`). R11e: so does the anger:
+        // `updatePersistentAnger` starts it once that goal has set the
+        // target (or, under `universal_anger`, `ResetUniversalAngerTargetGoal`
+        // starts it for every player). R11f: a cub's goal, on its own next
+        // full update, alerts the adults (`polar_cub_alert`).
+        if let Some(s) = self.mobs[index].polar_bear.as_mut() {
+            s.hurt = Some((foe, now as u32 ^ 0x8000_0000));
+        }
+    }
+
+    /// R11f: a cub's `PolarBearHurtByTargetGoal` on its full update: unless
+    /// a player's hurt under `universal_anger` (no hurt goal starts) or a
+    /// foe it can't attack, `start` alerts every adult bear without a
+    /// target whose box meets the cub's block grown by 20 across and 10 up
+    /// and down (`alertOthers`, `alertOther`: `setTarget`), then stops.
+    fn polar_cub_alert(&mut self, cub: usize, foe: Foe, ctx: &Ctx) {
         let universal = self.neutral_universal_anger && matches!(foe, Foe::Player(_));
+        if universal || self.polar_aim(foe, ctx).is_none() {
+            return;
+        }
+        let cell = self.mobs[cub].pos;
+        let (lo, hi) = (cell - DVec3::new(20.0, 10.0, 20.0), cell + DVec3::new(21.0, 11.0, 21.0));
         for (i, m) in self.mobs.iter_mut().enumerate() {
-            if m.kind != MobKind::PolarBear || !m.alive() || m.baby || (!baby && i != index) || foe == Foe::Mob(m.uid) {
+            if i == cub || m.kind != MobKind::PolarBear || !m.alive() || m.baby || !m.simulation_active {
                 continue;
             }
-            if baby && (!m.simulation_active || !intersects(pos, shape, m.pos, m.shape(), 20.0, 10.0)) {
+            let (a, b) = m.aabb();
+            if !(a.cmplt(hi).all() && b.cmpgt(lo).all()) || foe == Foe::Mob(m.uid) {
                 continue;
             }
-            let s = m.polar_bear.as_mut().unwrap();
-            if i == index {
-                // R11c: its own `HurtByTargetGoal` takes the hurt on the
-                // next full update (`getLastHurtByMobTimestamp`). R11e: so
-                // does the anger: `updatePersistentAnger` starts it once that
-                // goal has set the target (or, under `universal_anger`,
-                // `ResetUniversalAngerTargetGoal` starts it for every player).
-                s.hurt = Some((foe, now as u32 ^ 0x8000_0000));
-                continue;
-            }
-            // A cub's goal alerts the adults (`alertOther`: `setTarget`; not
-            // under `universal_anger`, where a player's hurt starts no hurt
-            // goal); their anger follows the target.
-            if !universal {
+            let Some(s) = m.polar_bear.as_mut() else { continue };
+            if s.current.is_none() && s.pending.is_none() {
                 s.pending = Some(foe);
-                s.current = None;
                 s.unseen = 0;
             }
-        }
-        // The cub's own goal starts, alerts and stops at once.
-        if baby && let Some(s) = self.mobs[index].polar_bear.as_mut() {
-            s.hurt = None;
         }
     }
     fn polar_aim(&self, foe: Foe, ctx: &Ctx) -> Option<Aim> {
@@ -363,7 +370,12 @@ impl Entities {
             let eye = m.look_eye();
             if m.baby {
                 s.calm();
+                let full = (self.spawn_ticks + u64::from(m.uid)).is_multiple_of(2);
+                let hurt = if full { s.hurt.take() } else { None };
                 self.mobs[i].polar_bear = Some(s);
+                if let Some((foe, _)) = hurt {
+                    self.polar_cub_alert(i, foe, ctx);
+                }
                 continue;
             }
             // A dead player is forgiven by `Entities::player_died` alone.

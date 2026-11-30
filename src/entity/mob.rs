@@ -4388,10 +4388,6 @@ impl Mob {
                 self.hop_left /= 3.0;
             }
         }
-        if self.kind == MobKind::Rabbit && self.on_ground && wish.is_some() && self.hop_left <= 0.0 {
-            self.vel.y = if self.blocked { 8.4 } else { 4.6 };
-            self.hop_left = 0.5;
-        }
         let target = wish.map_or(DVec3::ZERO, |d| d * speed);
         // R14 (PRO-03): `Entity.move`'s block speed factor (soul sand and
         // honey, 0.4), which `LivingEntity.getBlockSpeedFactor` lerps toward
@@ -4404,10 +4400,7 @@ impl Mob {
         } else {
             target
         };
-        if self.alive() && self.kind == MobKind::Parrot && wish.is_some() {
-            let k = (dt * 1.6).min(1.0);
-            self.vel += (target - self.vel) * k;
-        } else if self.in_water {
+        if self.in_water {
             let k = (dt * 4.0).min(1.0);
             // Flowing water and lava carry the mob in `Mob::current` (v1.0
             // gap Track 3b; see `fluid_current_flow`).
@@ -4463,7 +4456,7 @@ impl Mob {
             } else {
                 (self.vel.y - GRAVITY * dt).max(-78.)
             };
-            if matches!(self.kind, MobKind::Chicken | MobKind::Parrot) {
+            if self.kind == MobKind::Chicken {
                 self.vel.y = self.vel.y.max(-2.5); // flaps its way down
             }
             // R11c: `handleRelativeFrictionAndCalculateMovement`: a mob that
@@ -4887,6 +4880,8 @@ impl Mob {
 mod r11c_tests;
 #[cfg(test)]
 mod r11e_tests;
+#[cfg(test)]
+mod r11f_tests;
 #[cfg(test)]
 mod r12_flee_sun_tests;
 #[cfg(test)]

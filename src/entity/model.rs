@@ -1069,6 +1069,7 @@ impl std::ops::Deref for Parts {
 }
 macro_rules! parts {($($p:expr),* $(,)?) => {{let mut out=Parts::new();$(out.push($p);)*out}}}
 
+mod adult_feline;
 mod adult_rigs;
 mod allay;
 mod animals;
@@ -1285,8 +1286,9 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
         | MobKind::Axolotl
         | MobKind::Guardian
         | MobKind::ElderGuardian
-        | MobKind::Cat
         | MobKind::Turtle => aquatic::pose(m, time, alpha),
+        // R11f: Java's `AdultFelineModel` part tree.
+        MobKind::Cat | MobKind::Ocelot => adult_feline::pose(m, alpha),
         MobKind::Pillager | MobKind::Vindicator | MobKind::Evoker | MobKind::Illusioner => {
             illager::pose(m, head, time, alpha)
         }
@@ -1315,7 +1317,6 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
         MobKind::PolarBear => passive::polar_bear(m),
         MobKind::Panda => passive::panda(m, time),
         MobKind::Armadillo => adult_rigs::armadillo::pose(m, alpha),
-        MobKind::Ocelot => passive::ocelot(m),
         MobKind::CopperGolem => copper_golem::pose(m, time),
         MobKind::Sniffer => adult_rigs::sniffer::pose(m, alpha),
         MobKind::Warden => warden::pose(m, time),
@@ -1743,6 +1744,10 @@ pub fn build(
                 2.35
             } else if m.kind == MobKind::Pufferfish {
                 0.8 + m.aquatic.as_ref().map_or(0.0, |a| a.puff as f32 * 0.4)
+            } else if m.kind == MobKind::Parrot && m.animal.as_ref().is_some_and(|a| a.perched.is_some()) {
+                // R11f: a shoulder parrot is drawn inside the player's
+                // 0.9375 scale (`ParrotOnShoulderLayer`).
+                0.9375
             } else if m.baby || m.age < 0 {
                 if babies::has_model(m.kind) {
                     // v1.0 gap Tracks 7b and 7c: Java's baby models, drawn at
@@ -3069,6 +3074,9 @@ mod tests {
                 // and Java's rabbit's front paws dip a fraction of a pixel
                 // below its feet.
                 || kind == MobKind::Rabbit && (-0.01..0.0).contains(&lo.y)
+                // R11f: and `AdultFelineModel`'s front legs a tenth of a
+                // pixel (the cat's at its 0.8).
+                || matches!(kind, MobKind::Cat | MobKind::Ocelot) && (-0.01..0.0).contains(&lo.y)
                 // and (Track 7d) Java's adult nautilus's lower mouth, a
                 // hundredth of a pixel.
                 || matches!(kind, MobKind::Nautilus | MobKind::ZombieNautilus) && (-0.01..0.0).contains(&lo.y);

@@ -124,6 +124,10 @@ impl Mob {
         // crouch and sprint (`customServerAiStep`).
         if let Some(f) = self.feline() {
             v["feline"] = json!({"lying": f.lying, "relax": f.relax_one, "crouch": f.crouching, "sprint": f.sprinting});
+            // R11f: `isLyingOnTopOfSleepingPlayer`, which its renderer reads.
+            if f.on_sleeper {
+                v["feline"]["on_sleeper"] = json!(true);
+            }
         }
         if let Some(a) = &self.animal {
             v["animal"] = json!({
@@ -336,6 +340,7 @@ impl Mob {
             f.relax_one = w["relax"] == true;
             f.crouching = w["crouch"] == true;
             f.sprinting = w["sprint"] == true;
+            f.on_sleeper = w["on_sleeper"] == true;
         }
         if let (Some(a), w) = (self.animal.as_mut(), &v["animal"])
             && w.is_object()

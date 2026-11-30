@@ -69,8 +69,8 @@ impl Game {
                 // v1.0 gap Track 2g: an ordinary particle's 32 blocks.
                 Request::Item { pos, .. } => (*pos, 32.0),
                 // R11d: the sniffer's dig spray and a bee's falling nectar,
-                // ordinary particles.
-                Request::Terrain { pos, .. } | Request::Nectar { pos } => (*pos, 32.0),
+                // ordinary particles; R11f: a hop's sprint particle too.
+                Request::Terrain { pos, .. } | Request::Nectar { pos } | Request::Sprint { pos, .. } => (*pos, 32.0),
             };
             centers.iter().any(|center| pos.distance_squared(*center) <= radius * radius)
         };

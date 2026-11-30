@@ -400,6 +400,15 @@ pub enum Request {
         vel: DVec3,
         item: crate::item::Item,
     },
+    /// R11f: one `BlockParticleOption(BLOCK)` terrain particle of `block`
+    /// at `pos` moving at `vel` (blocks a tick), from the block at `cell`:
+    /// `Entity.spawnSprintParticle` (a rabbit's hop, entity event 1).
+    Sprint {
+        pos: DVec3,
+        vel: DVec3,
+        cell: IVec3,
+        block: Block,
+    },
     /// v1.0 gap Track 2h: level event 1500 (`ComposterBlock.handleFill`):
     /// a composter at `cell` was filled (its sound is the game's).
     Composter {
@@ -479,6 +488,7 @@ impl Request {
             | Request::Terrain { pos, .. }
             | Request::Nectar { pos }
             | Request::Item { pos, .. }
+            | Request::Sprint { pos, .. }
             | Request::Firework { pos, .. } => *pos,
             Request::Break { cell, .. }
             | Request::Hit { cell, .. }
@@ -504,6 +514,9 @@ impl Request {
             Request::Hit { cell, block, face } => json!({"t": "h", "p": c(*cell), "b": block.0, "d": c(*face)}),
             Request::EyeBreak { pos } => json!({"t": "e", "p": v(*pos)}),
             Request::Item { pos, vel, item } => json!({"t": "it", "p": v(*pos), "v": v(*vel), "i": item.0}),
+            Request::Sprint { pos, vel, cell, block } => {
+                json!({"t": "sp", "p": v(*pos), "v": v(*vel), "c": c(*cell), "b": block.0})
+            }
             Request::Honey { pos, count, sound } => json!({"t": "honey", "p": v(*pos), "n": count, "sound": sound}),
             Request::Terrain { pos, block, count } => json!({"t": "td", "p": v(*pos), "b": block.0, "n": count}),
             Request::Nectar { pos } => json!({"t": "nc", "p": v(*pos)}),
@@ -556,6 +569,12 @@ impl Request {
             "r" => Request::Break { cell: c("p")?, block: block()? },
             "h" => Request::Hit { cell: c("p")?, block: block()?, face: c("d")?.clamp(IVec3::NEG_ONE, IVec3::ONE) },
             "e" => Request::EyeBreak { pos: v("p")? },
+            "sp" => Request::Sprint {
+                pos: v("p")?,
+                vel: v("v")?.clamp(DVec3::splat(-4.0), DVec3::splat(4.0)),
+                cell: c("c")?,
+                block: block()?,
+            },
             "it" => Request::Item {
                 pos: v("p")?,
                 vel: v("v")?.clamp(DVec3::splat(-4.0), DVec3::splat(4.0)),

@@ -279,6 +279,12 @@ impl System {
                 }
             }
             Request::Hit { cell, block, face } => self.hit_block(cell, block, face, world),
+            Request::Sprint { pos, vel, cell, block } => {
+                if self.accept(setting, false, false) {
+                    let p = self.terrain(pos, cell.as_dvec3(), block, vel);
+                    self.pool.spawn(p);
+                }
+            }
             Request::Nectar { pos } => {
                 // `NectarFallProvider`: 16 / (r × 0.8 + 0.2) ticks, gravity
                 // 0.007 a tick (0.175 of the particles' 0.04), its colour.

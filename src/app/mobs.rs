@@ -220,6 +220,17 @@ impl Game {
             {
                 mob.pose_cat_for_capture(spec == "lying");
             }
+            // R11f: a parrot on the host's shoulder, for the capture scenes.
+            // `--pose` holds the player in flight, which would let it go
+            // (`handleShoulderEntities`), so the host stands instead.
+            if villagers.iter().any(|(at, spec)| *at == i && spec == "shoulder") {
+                let last = self.mobs.entities.mobs.len() - 1;
+                self.session.shoulders.seat_parrot(&mut self.mobs.entities, last, PlayerId::HOST);
+                if !self.session.mode.can_fly() {
+                    self.session.player.flying = false;
+                }
+                continue;
+            }
             // v1.0 gap Track 7b: a baby for the capture scenes' baby models.
             if babies.contains(&i)
                 && let Some(mob) = self.mobs.entities.mobs.last_mut()
@@ -274,6 +285,8 @@ impl Game {
             blocking: self.session.blocking(),
             fall_flying: self.session.player.fall_flying,
             fall_distance: self.session.player.collision_context().fall_distance,
+            // R11f: Riptide's spin lets shoulder parrots go.
+            spin_attack: self.session.player.spin_attack,
             passenger: self.session.player.vehicle.is_some(),
             vel: self.session.player.vel,
             ..Target::new(
@@ -424,7 +437,19 @@ impl Game {
         self.mobs.entities.tick_lightning(dt, &mut self.world, &ctx, self.weather.is_thundering());
         let mut smashed = Vec::new();
         let mut arrow_effects = crate::entity::ArrowEffectGate::default();
-        let events = self.mobs.entities.update_world(dt, &mut self.world, &ctx, self.difficulty);
+        let mut events = self.mobs.entities.update_world(dt, &mut self.world, &ctx, self.difficulty);
+        // v1.0 second gap round R11f: each player's shoulder parrots
+        // (`entity::shoulder`): landings, the shoulder ambient and releases.
+        for t in &ctx.players {
+            let shoulders = if t.id == PlayerId::HOST {
+                Some(&mut self.session.shoulders)
+            } else {
+                self.agents.by_id_mut(t.id).map(|b| &mut b.agent.session.shoulders)
+            };
+            if let Some(shoulders) = shoulders {
+                self.mobs.entities.shoulder_pass(t, shoulders, &mut events);
+            }
+        }
         // v1.0 second gap round R12c: the players a living attacker hit this
         // tick (`OwnerHurt` goes with the hit); a hit the hurt cooldown
         // accepts stamps their `lastHurtByMobTimestamp`.
@@ -940,6 +965,20 @@ impl Game {
                         self.audio.block_break(block, cell);
                     }
                 }
+                // R11f: a shoulder parrot's call, in the player's category.
+                EntityEvent::ShoulderSound { sound, pos } => match sound {
+                    MobSound::EventWith(cue, volume, pitch) if volume > 0 => {
+                        let (volume, pitch) = (f32::from(volume) / 1000.0, f32::from(pitch) / 1000.0);
+                        self.audio.play_event_with(cue, Some(pos), Some(SoundSource::Players), volume, pitch);
+                    }
+                    MobSound::Ambient(kind) => {
+                        let pitch = voice_pitch(kind, false) + (self.audio.spread(0.2) - 1.0);
+                        let gain = 0.7 * mob_volume(kind, false);
+                        let sound = Sound::Mob(voice(kind), Call::Ambient);
+                        self.audio.play_in(SoundSource::Players, sound, Some(pos), gain, (pitch, pitch));
+                    }
+                    _ => {}
+                },
                 EntityEvent::Sound { sound, pos } => {
                     let source = mob_sound_source(sound);
                     let (sound, gain) = match sound {

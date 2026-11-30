@@ -67,7 +67,363 @@ pub(crate) struct Raid {
     can_raid: bool,
 }
 
+/// R11f: `Rabbit`'s movement state, `RabbitMoveControl`'s and
+/// `RabbitJumpControl`'s (never saved, as in Java: a new or reloaded
+/// rabbit's constructor `setSpeedModifier(0)` wants the world origin, as
+/// `MOVE_TO`, at speed 0, so it hops in place until a goal moves it).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Hop {
+    /// `MoveControl.wantedX/Y/Z`, `speedModifier` and `operation`.
+    wanted: DVec3,
+    modifier: f64,
+    op: Op,
+    /// `RabbitMoveControl.nextJumpSpeed`.
+    next: f64,
+    /// `Rabbit.jumpDelayTicks` and `wasOnGround`.
+    delay: i32,
+    was_on_ground: bool,
+    /// `LivingEntity.jumping` and `noJumpDelay`; `JumpControl.jump`.
+    jumping: bool,
+    no_jump_delay: i32,
+    want_jump: bool,
+    /// `Rabbit.jumpTicks` and `jumpDuration`.
+    jump_ticks: u8,
+    jump_duration: u8,
+    /// `getSpeed()` and the forward input (`zza`) the move control set.
+    speed: f64,
+    zza: f64,
+    /// `startJumping` ran this tick (its `RABBIT_JUMP`).
+    pub(crate) started: bool,
+    /// `jumpFromGround`'s entity event 1: the client's
+    /// `spawnSprintParticle` (position, motion, the block's cell and the
+    /// block), for the entity pass to draw.
+    pub(crate) dust: Option<(DVec3, DVec3, IVec3, Block)>,
+}
+
+impl Default for Hop {
+    fn default() -> Self {
+        Self {
+            wanted: DVec3::ZERO,
+            modifier: 0.0,
+            op: Op::MoveTo,
+            next: 0.0,
+            delay: 0,
+            was_on_ground: false,
+            jumping: false,
+            no_jump_delay: 0,
+            want_jump: false,
+            jump_ticks: 0,
+            jump_duration: 0,
+            speed: 0.0,
+            zza: 0.0,
+            started: false,
+            dust: None,
+        }
+    }
+}
+
+/// `MoveControl.Operation` (`STRAFE` isn't used by rabbits).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Op {
+    Wait,
+    MoveTo,
+    Jumping,
+}
+
+/// `Rabbit.createAttributes`: `MOVEMENT_SPEED` 0.3.
+const MOVEMENT_SPEED: f64 = 0.3;
+/// `Attributes.GRAVITY`.
+const GRAVITY: f64 = 0.08;
+
+impl Hop {
+    /// `MoveControl.setWantedPosition` with `RabbitMoveControl`'s
+    /// `nextJumpSpeed`.
+    fn set_wanted(&mut self, at: DVec3, modifier: f64, in_water: bool) {
+        let modifier = if in_water { 1.5 } else { modifier };
+        self.wanted = at;
+        self.modifier = modifier;
+        if self.op != Op::Jumping {
+            self.op = Op::MoveTo;
+        }
+        if modifier > 0.0 {
+            self.next = modifier;
+        }
+    }
+
+    /// `Rabbit.setSpeedModifier`: the navigation's speed and the move
+    /// control's wanted position again at `modifier`.
+    fn set_speed_modifier(&mut self, modifier: f64, in_water: bool) {
+        let at = self.wanted;
+        self.set_wanted(at, modifier, in_water);
+    }
+
+    /// `startJumping`: `setJumping(true)` (with its sound) and the 15-tick
+    /// jump.
+    fn start_jumping(&mut self) {
+        self.jumping = true;
+        self.started = true;
+        self.jump_duration = 15;
+        self.jump_ticks = 0;
+    }
+}
+
 impl Mob {
+    /// R11f: `Rabbit`'s movement for one Java tick, from the navigation's
+    /// wanted position on: `customServerAiStep`'s hop timing,
+    /// `RabbitMoveControl.tick` (no speed on the ground between hops),
+    /// `MoveControl.tick`, `RabbitJumpControl.tick`, `LivingEntity.aiStep`'s
+    /// jump (`jumpFromGround` with `getJumpPower` 0.2, 0.3 or 0.5 and the
+    /// slow hop's `moveRelative(0.1, …)`), `travel` and `Rabbit.aiStep`.
+    /// `dm` is the motion in blocks a tick after `aiStep` dropped tiny
+    /// components.
+    pub(super) fn rabbit_hop_tick<W: MobWorld + ?Sized>(&mut self, w: &W, dm: &mut DVec3, in_water: bool, alive: bool) {
+        use super::swim::{move_relative, rotlerp};
+        let mut h = self.goals.hop;
+        h.started = false;
+        h.no_jump_delay = (h.no_jump_delay - 1).max(0);
+        let lava = self.touching_lava(w);
+        let liquid = in_water || lava;
+        // The navigation's `setWantedPosition(next node, speedModifier)`
+        // (`RabbitMoveControl`'s override: 1.5 in water).
+        let node = self.move_ctl.wanted.filter(|_| alive && !self.nav.is_done());
+        if let Some(at) = node {
+            // The goal's modifier back from the ground speed, to Java's
+            // exact value (its `< 2.2` decides the landing delay).
+            let modifier = (self.move_ctl.speed / MOVEMENT_SPEED * 1e6).round() / 1e6;
+            h.set_wanted(at, modifier, in_water);
+        }
+        // `FloatGoal` and `ClimbOnTopOfPowderSnowGoal` call
+        // `jumpControl.jump()` in their ticks.
+        let climb = std::mem::take(&mut self.goals.climb_snow);
+        if alive && (liquid && self.float_can_use(w) || climb) {
+            h.want_jump = true;
+        }
+        if alive {
+            // `customServerAiStep`.
+            if h.delay > 0 {
+                h.delay -= 1;
+            }
+            if self.on_ground {
+                if !h.was_on_ground {
+                    h.jumping = false;
+                    // `checkLandingDelay`.
+                    h.delay = if h.modifier < 2.2 { 10 } else { 3 };
+                }
+                if !h.want_jump && h.op == Op::MoveTo && h.delay == 0 {
+                    // `facePoint` the next node (or the wanted position).
+                    let at = node.unwrap_or(h.wanted);
+                    let yaw = ((at.z - self.pos.z).atan2(at.x - self.pos.x).to_degrees() as f32) - 90.0;
+                    self.set_yrot(yaw);
+                    h.start_jumping();
+                }
+            }
+            h.was_on_ground = self.on_ground;
+            // `RabbitMoveControl.tick`.
+            if self.on_ground && !h.jumping && !h.want_jump {
+                h.set_speed_modifier(0.0, in_water);
+            } else if h.op == Op::MoveTo || h.op == Op::Jumping {
+                h.set_speed_modifier(h.next, in_water);
+            }
+            let attribute = MOVEMENT_SPEED * self.effects.speed_factor();
+            match h.op {
+                Op::MoveTo => {
+                    h.op = Op::Wait;
+                    let d = h.wanted - self.pos;
+                    if d.length_squared() < f64::from(2.500_000_3e-7_f32) {
+                        h.zza = 0.0;
+                    } else {
+                        let yaw = (d.z.atan2(d.x).to_degrees() as f32) - 90.0;
+                        let r = rotlerp(self.yrot(), yaw, 90.0);
+                        self.set_yrot(r);
+                        h.speed = f64::from((h.modifier * attribute) as f32);
+                        h.zza = h.speed;
+                        let shape = self.shape();
+                        let jump = crate::entity::path::steer(
+                            w,
+                            self.pos,
+                            self.yaw,
+                            h.wanted,
+                            self.step_height() as f32,
+                            (shape.half_width * 2.0) as f32,
+                        )
+                        .is_some_and(|(_, jump)| jump);
+                        if jump {
+                            h.want_jump = true;
+                            h.op = Op::Jumping;
+                        }
+                    }
+                }
+                Op::Jumping => {
+                    h.speed = f64::from((h.modifier * attribute) as f32);
+                    h.zza = h.speed;
+                    if self.on_ground || liquid {
+                        h.op = Op::Wait;
+                    }
+                }
+                Op::Wait => h.zza = 0.0,
+            }
+            // `RabbitJumpControl.tick`.
+            if std::mem::take(&mut h.want_jump) {
+                h.start_jumping();
+            }
+        } else {
+            h.jumping = false;
+            h.zza = 0.0;
+        }
+        // `LivingEntity.aiStep`'s jump.
+        let threshold = if self.eye_height() < 0.4 { 0.0 } else { 0.4 };
+        if h.jumping {
+            let c = self.fluid_contact(w, false);
+            let height = if lava { c.lava_height } else { c.water_height };
+            let wet = in_water && height > 0.0;
+            // `jumpInLiquid` in water (or lava) the rabbit isn't standing in
+            // shallowly.
+            if (wet || lava) && !(self.on_ground && height <= threshold) {
+                dm.y += f64::from(0.04_f32);
+            } else if (self.on_ground || wet && height <= threshold) && h.no_jump_delay == 0 {
+                self.rabbit_jump_from_ground(w, dm, &h, node);
+                h.dust = self.goals.hop.dust.take();
+                h.no_jump_delay = 10;
+            }
+        } else {
+            h.no_jump_delay = 0;
+        }
+        // `travel`.
+        let input = DVec3::new(0.0, 0.0, h.zza);
+        let falling = dm.y <= 0.0;
+        let gravity =
+            if falling && self.effects.has(crate::simulation::effects::Effect::SlowFalling) { 0.01 } else { GRAVITY };
+        if liquid {
+            let from_y = self.pos.y;
+            move_relative(dm, f64::from(0.02_f32), input, self.yrot());
+            self.java_move(w, dm, self.step_height());
+            if in_water {
+                *dm *= f64::from(0.8_f32);
+                if !(falling && (dm.y - 0.005).abs() >= 0.003 && (dm.y - gravity / 16.0).abs() < 0.003) {
+                    dm.y -= gravity / 16.0;
+                } else {
+                    dm.y = -0.003;
+                }
+            } else {
+                *dm *= 0.5;
+                dm.y -= gravity / 4.0;
+            }
+            let to = self.pos + DVec3::new(dm.x, dm.y + f64::from(0.6_f32) - self.pos.y + from_y, dm.z);
+            if self.blocked
+                && !crate::physics::overlaps_solid(w, to, self.shape())
+                && !crate::physics::touches_block(w, to, self.shape(), |b| b.holds_water() || b.is_lava())
+            {
+                dm.y = f64::from(0.3_f32);
+            }
+        } else {
+            self.move_ctl.cur = h.speed;
+            self.rabbit_travel_in_air(w, dm, input, gravity, h.jumping);
+        }
+        // `Rabbit.aiStep`: the jump ends 15 ticks after it started.
+        if h.jump_ticks != h.jump_duration {
+            h.jump_ticks += 1;
+        } else if h.jump_duration != 0 {
+            h.jump_ticks = 0;
+            h.jump_duration = 0;
+            h.jumping = false;
+        }
+        self.goals.hop = h;
+    }
+
+    /// `travelInAir`: `getSpeed()` on the ground (by the block's
+    /// friction), 0.02 in the air, gravity, 0.98 vertical drag.
+    fn rabbit_travel_in_air<W: MobWorld + ?Sized>(
+        &mut self,
+        w: &W,
+        dm: &mut DVec3,
+        input: DVec3,
+        gravity: f64,
+        jumping: bool,
+    ) {
+        let below = (self.pos - DVec3::Y * 0.5).floor().as_ivec3();
+        let f = if self.on_ground { super::swim::friction(w.block(below)) } else { 1.0 };
+        let speed = if !self.on_ground {
+            f64::from(0.02_f32)
+        } else if f > 0.6 {
+            self.move_ctl.cur * (0.216 / (f * f * f))
+        } else {
+            self.move_ctl.cur
+        };
+        super::swim::move_relative(dm, speed, input, self.yrot());
+        // `handleOnClimbable`: 0.15 a tick at most on a ladder or vine.
+        let climbable = w.block(self.pos.floor().as_ivec3()).is_some_and(Block::is_climbable);
+        if climbable {
+            *dm = DVec3::new(dm.x.clamp(-0.15, 0.15), dm.y.max(-0.15), dm.z.clamp(-0.15, 0.15));
+        }
+        self.java_move(w, dm, self.step_height());
+        // Climbing, or out of powder snow it walks on, 0.2 a tick up.
+        if (self.blocked || jumping) && (climbable || self.was_in_powder_snow && self.walks_on_powder_snow()) {
+            dm.y = 0.2;
+        }
+        let y = match self.effects.levitation() {
+            Some(a) => dm.y + (0.05 * (f64::from(a) + 1.0) - dm.y) * 0.2,
+            None => dm.y - gravity,
+        };
+        let drag = f * f64::from(0.91_f32);
+        *dm = DVec3::new(dm.x * drag, y * f64::from(0.98_f32), dm.z * drag);
+    }
+
+    /// `Rabbit.jumpFromGround`: `getJumpPower` (0.2 at a speed modifier up
+    /// to 0.6, else 0.3; 0.5 up to a node or wanted position more than half
+    /// a block higher, or against a wall), times the block's jump factor,
+    /// plus Jump Boost; a hop from near rest gets `moveRelative(0.1, (0,
+    /// 1.5, 1))` (0.5 up for a baby).
+    fn rabbit_jump_from_ground<W: MobWorld + ?Sized>(&mut self, w: &W, dm: &mut DVec3, h: &Hop, node: Option<DVec3>) {
+        let mut base = if h.modifier <= 0.6 { 0.2_f32 } else { 0.3 };
+        if node.is_some_and(|n| n.y > self.pos.y + 0.5) {
+            base = 0.5;
+        }
+        if self.blocked || h.jumping && h.wanted.y > self.pos.y + 0.5 {
+            base = 0.5;
+        }
+        let here = w.block(self.pos.floor().as_ivec3());
+        let below = w.block((self.pos - DVec3::Y * 0.5).floor().as_ivec3());
+        let factor = match crate::player::travel::jump_factor(here) {
+            1.0 => crate::player::travel::jump_factor(below),
+            f => f,
+        };
+        let boost = self
+            .effects
+            .get(crate::simulation::effects::Effect::JumpBoost)
+            .map_or(0.0, |e| 0.1 * (f32::from(e.amplifier) + 1.0));
+        let power = 0.42_f32 * (base / 0.42) * factor + boost;
+        if power > 1.0e-5 {
+            dm.y = dm.y.max(f64::from(power));
+        }
+        if h.modifier > 0.0 && dm.x * dm.x + dm.z * dm.z < 0.01 {
+            let up = if self.baby { 0.5 } else { 1.5 };
+            super::swim::move_relative(dm, f64::from(0.1_f32), DVec3::new(0.0, up, 1.0), self.yrot());
+        }
+        // Entity event 1: `spawnSprintParticle` from the block under the
+        // rabbit (`getOnPosLegacy`), unless it draws nothing (air, fluids).
+        let on = (self.pos - DVec3::Y * f64::from(0.2_f32)).floor().as_ivec3();
+        if let Some(block) = w.block(on).filter(|b| *b != Block::AIR && !b.is_fluid()) {
+            let width = self.shape().half_width * 2.0;
+            let here = self.pos.floor().as_ivec3();
+            let roll = |seed: u32| f64::from(crate::entity::mob_anim::roll(self.uid, self.tick_count, seed));
+            let mut x = self.pos.x + (roll(11) - 0.5) * width;
+            let mut z = self.pos.z + (roll(12) - 0.5) * width;
+            if here.x != on.x {
+                x = x.clamp(f64::from(on.x), f64::from(on.x) + 1.0);
+            }
+            if here.z != on.z {
+                z = z.clamp(f64::from(on.z), f64::from(on.z) + 1.0);
+            }
+            let vel = DVec3::new(dm.x * -4.0, 1.5, dm.z * -4.0);
+            self.goals.hop.dust = Some((DVec3::new(x, self.pos.y + 0.1, z), vel, on, block));
+        }
+    }
+
+    /// R11f: a hop started this tick (`startJumping`'s `RABBIT_JUMP`).
+    pub(crate) fn rabbit_started_jumping(&self) -> bool {
+        self.goals.hop.started
+    }
+
     fn raid(&self) -> Raid {
         self.goals.raid
     }

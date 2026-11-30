@@ -55,10 +55,9 @@ pub struct State {
     pub(super) deflate: i32,
     pub(super) puff_parity: bool,
     /// R11e: where a squid's attacker (a mob) is, from the entity pass;
-    /// `SquidFleeGoal.fleeTicks`; a bubble its flee asked for this tick.
+    /// `SquidFleeGoal.fleeTicks`.
     pub(super) attacker_at: Option<DVec3>,
     pub(super) flee_ticks: i32,
-    pub(super) bubble: bool,
 }
 impl Default for State {
     fn default() -> Self {
@@ -112,7 +111,6 @@ impl State {
             puff_parity: false,
             attacker_at: None,
             flee_ticks: 0,
-            bubble: false,
         }
     }
 }
@@ -750,8 +748,7 @@ impl Entities {
                 continue;
             }
             let Some(a) = &mut m.aquatic else { continue };
-            // R11e: a squid's attacker, if a mob (`getLastHurtByMob`), and
-            // the bubble its `SquidFleeGoal` asked for last tick.
+            // R11e: a squid's attacker, if a mob (`getLastHurtByMob`).
             if matches!(m.kind, MobKind::Squid | MobKind::GlowSquid) {
                 a.attacker_at = match m.hurt_by {
                     Some((super::mob::goals::Foe::Mob(uid), _)) => {
@@ -759,10 +756,6 @@ impl Entities {
                     }
                     _ => None,
                 };
-                if std::mem::take(&mut a.bubble) {
-                    let b = crate::particles::Burst::new(crate::particles::Kind::Bubble, m.pos, 1);
-                    self.particles.push(crate::particles::Request::Burst(b));
-                }
             }
             // A guardian follows the squid or axolotl it aims at every tick.
             if let Some(uid) = a.mob_target {
@@ -1297,8 +1290,10 @@ mod tests {
 
     /// R11e: `SquidFleeGoal` flees `getLastHurtByMob` within 10 blocks, a
     /// mob too (an axolotl's or guardian's hit), at up to 3 blocks a second
-    /// (`movementVector`, 0.15 a tick at 5 blocks), and puffs a bubble every
-    /// tenth tick; the random movement goal runs beside it.
+    /// (`movementVector`, 0.15 a tick at 5 blocks); the random movement goal
+    /// runs beside it. R11f: its bubble every tenth tick is
+    /// `level().addParticle` on the server, which draws nothing (only
+    /// `ClientLevel` overrides it), so no bubble shows.
     #[test]
     fn squid_flee_the_mob_that_hurt_them() {
         let w = pool();
@@ -1323,7 +1318,7 @@ mod tests {
                 )
             })
             .count();
-        assert!(bubbles >= 1, "a bubble every tenth flee tick");
+        assert_eq!(bubbles, 0, "Java's server-side `addParticle` draws no bubble");
         // Past 100 ticks the hurt is forgotten and the flee ends.
         for _ in 0..120 {
             e.update(0.05, &w, &c);
