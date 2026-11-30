@@ -170,6 +170,14 @@ pub(crate) struct Goals {
     pub(crate) sprinting: bool,
 }
 
+#[cfg(test)]
+impl Goals {
+    /// Make `id` the `CatTemptGoal.selectedPlayer`.
+    pub(crate) fn select_for_test(&mut self, id: PlayerId) {
+        self.selected = Some(id);
+    }
+}
+
 /// What the cat's and ocelot's target goals hunt.
 fn prey(kind: MobKind, goal: usize, c: &Cand) -> bool {
     match (kind, goal) {
@@ -482,7 +490,10 @@ impl Mob {
     fn attack_view(&self) -> Option<View> {
         let f = self.feline()?;
         let uid = f.attack?;
-        f.target.filter(|(u, _)| *u == uid).map(|(_, v)| v).or_else(|| f.cands.iter().find(|c| c.uid == uid).map(|c| c.view))
+        f.target
+            .filter(|(u, _)| *u == uid)
+            .map(|(_, v)| v)
+            .or_else(|| f.cands.iter().find(|c| c.uid == uid).map(|c| c.view))
     }
 
     /// `OcelotAttackGoal.tick` (every tick): look at the target, walk to it
@@ -568,7 +579,8 @@ impl Mob {
                 Some((self.follow_path(w, speed, false), speed))
             }
             _ => {
-                let relax = super::registered::index_of(self.kind, S::Own(RELAX)).is_some_and(|i| self.goals.sel.running(i));
+                let relax =
+                    super::registered::index_of(self.kind, S::Own(RELAX)).is_some_and(|i| self.goals.sel.running(i));
                 if relax && !self.nav.is_done() {
                     let speed = self.goal_speed(1.1);
                     return Some((self.follow_path(w, speed, false), speed));
@@ -653,10 +665,7 @@ impl Mob {
         match goal {
             RELAX => self.relax_can_use(w, ctx),
             LIE => {
-                self.tame()
-                    && !self.ordered_to_sit()
-                    && !self.cat_lying()
-                    && self.feline_block_can_use(w, rng, true)
+                self.tame() && !self.ordered_to_sit() && !self.cat_lying() && self.feline_block_can_use(w, rng, true)
             }
             SIT_ON => self.tame() && !self.ordered_to_sit() && self.feline_block_can_use(w, rng, false),
             LEAP => self.feline_leap_can_use(rng),
@@ -680,10 +689,11 @@ impl Mob {
                 let Some(v) = self.attack_view() else { return false };
                 v.alive
                     && self.pos.distance_squared(v.pos) <= 225.0
-                    && (!self.nav.is_done() || self.feline_target().is_some_and(|(u, _)| {
-                        self.feline_mut().attack = Some(u);
-                        true
-                    }))
+                    && (!self.nav.is_done()
+                        || self.feline_target().is_some_and(|(u, _)| {
+                            self.feline_mut().attack = Some(u);
+                            true
+                        }))
             }
             _ => false,
         }
@@ -880,7 +890,11 @@ impl Entities {
             {
                 let f = m.feline_mut();
                 f.cands = cands;
-                f.busy_near = busy.iter().filter(|(u, p)| *u != uid && p.distance_squared(pos) < 400.0).map(|(_, p)| *p).collect();
+                f.busy_near = busy
+                    .iter()
+                    .filter(|(u, p)| *u != uid && p.distance_squared(pos) < 400.0)
+                    .map(|(_, p)| *p)
+                    .collect();
                 f.owner_sleep = owner_sleep;
                 f.owner_attacked = owner_attacked;
                 // Refresh the target's view, or lose a target that's gone.

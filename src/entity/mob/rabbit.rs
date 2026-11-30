@@ -86,7 +86,9 @@ impl Mob {
     /// `ClimbOnTopOfPowderSnowGoal.canUse`: in powder snow, a kind that
     /// walks on it, and powder snow or nothing solid above.
     fn climb_can_use<W: MobWorld + ?Sized>(&self, w: &W) -> bool {
-        if !self.in_powder_snow(w) || !matches!(self.kind, MobKind::Rabbit | MobKind::Endermite | MobKind::Silverfish | MobKind::Fox) {
+        if !self.in_powder_snow(w)
+            || !matches!(self.kind, MobKind::Rabbit | MobKind::Endermite | MobKind::Silverfish | MobKind::Fox)
+        {
             return false;
         }
         let above = self.pos.floor().as_ivec3() + IVec3::Y;
@@ -98,11 +100,13 @@ impl Mob {
     /// finding one sets `canRaid`.
     fn raid_valid<W: MobWorld + ?Sized>(&mut self, w: &W, p: IVec3) -> bool {
         let r = self.goals.raid;
-        if w.block(p).is_some_and(|b| b.is_farmland()) && r.wants_to_raid && !r.can_raid {
-            if w.block(p + IVec3::Y).and_then(Block::as_crop) == Some((Crop::Carrot, 7)) {
-                self.goals.raid.can_raid = true;
-                return true;
-            }
+        if w.block(p).is_some_and(|b| b.is_farmland())
+            && r.wants_to_raid
+            && !r.can_raid
+            && w.block(p + IVec3::Y).and_then(Block::as_crop) == Some((Crop::Carrot, 7))
+        {
+            self.goals.raid.can_raid = true;
+            return true;
         }
         false
     }
@@ -199,16 +203,17 @@ impl Mob {
             return;
         }
         let crop = block + IVec3::Y;
-        if can_raid && let Some(b) = w.block(crop) {
-            if let Some((Crop::Carrot, age)) = b.as_crop() {
-                let to = if age == 0 { Block::AIR } else { Block::crop(Crop::Carrot, age - 1) };
-                events.push(EntityEvent::AnimalBlock { cell: crop, from: b, to });
-                if age > 0 {
-                    events.push(EntityEvent::DestroyEffect { cell: crop });
-                }
-                if let Some(a) = &mut self.animal {
-                    a.more_carrot_ticks = 40;
-                }
+        if can_raid
+            && let Some(b) = w.block(crop)
+            && let Some((Crop::Carrot, age)) = b.as_crop()
+        {
+            let to = if age == 0 { Block::AIR } else { Block::crop(Crop::Carrot, age - 1) };
+            events.push(EntityEvent::AnimalBlock { cell: crop, from: b, to });
+            if age > 0 {
+                events.push(EntityEvent::DestroyEffect { cell: crop });
+            }
+            if let Some(a) = &mut self.animal {
+                a.more_carrot_ticks = 40;
             }
         }
         let r = &mut self.goals.raid;
@@ -276,11 +281,5 @@ impl Mob {
     pub(super) fn rabbit_after_goals(&mut self, rng: &mut Rng, events: &mut Vec<EntityEvent>) {
         events.append(&mut self.goals.raid_events);
         self.rabbit_server_step(rng);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn rabbit_raid_target(&self) -> Option<IVec3> {
-        let r = self.raid();
-        r.can_raid.then_some(r.block)
     }
 }

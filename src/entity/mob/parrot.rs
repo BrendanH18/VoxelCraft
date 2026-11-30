@@ -160,10 +160,7 @@ impl Mob {
             // world, its home and a stable destination (a block flying
             // navigation can stand on).
             let p = (m.pos + d.as_dvec3()).floor().as_ivec3();
-            if !(crate::world::chunk::WORLD_MIN_Y..=319).contains(&p.y)
-                || !m.within_home(p)
-                || !Self::solid_at(w, p)
-            {
+            if !(crate::world::chunk::WORLD_MIN_Y..=319).contains(&p.y) || !m.within_home(p) || !Self::solid_at(w, p) {
                 return None;
             }
             // `moveUpToAboveSolid(pos, nextInt(3) + 1)`.
