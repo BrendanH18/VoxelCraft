@@ -113,6 +113,19 @@ pub struct Player {
     pub vehicle: Option<u32>,
     /// v0.16 Track B: gliding on elytra (`isFallFlying`, shared flag 7).
     pub fall_flying: bool,
+    /// v1.0 round 2 R1: in a bed (`isSleeping`), set by the session; the
+    /// pose becomes `SLEEPING`.
+    pub sleeping: bool,
+    /// v1.0 round 2 R1: `getBedOrientation`, the bed's foot-to-head facing
+    /// while sleeping in a whole bed, for the camera and the model.
+    pub bed_facing: Option<crate::world::block::Facing>,
+    /// v1.0 round 2 R1: Riptide's spin (`isAutoSpinAttack`), set by the
+    /// session; the pose becomes `SPIN_ATTACK`.
+    pub spin_attack: bool,
+    /// v1.0 round 2 R1: the collision boxes of the entities near this player
+    /// that it collides with (`getEntityCollisions`; see
+    /// `Entities::solid_boxes_for`), filled in by the game before each tick.
+    pub solid_entities: Vec<(DVec3, DVec3)>,
     /// Ticks since gliding began (`getFallFlyingTicks`); zero on foot.
     pub fall_fly_ticks: u32,
     /// `fly_into_wall` damage the last tick's glide took from a wall.
@@ -126,6 +139,9 @@ pub struct Player {
     /// v1.0 Track 9: the Auto-Jump option (`autoJump`), copied in by the
     /// client that drives this player (`LocalPlayer.autoJumpEnabled`).
     pub auto_jump: bool,
+    /// v1.0 round 2 R1: the Sprint Window option (`sprintWindow`), copied
+    /// in by the client that drives this player: ticks to double-tap forward.
+    pub sprint_window: u8,
     /// v1.0 Track 9: `Camera.eyeHeightOld` and `eyeHeight`: the camera's
     /// eye height eases halfway to the pose's each tick (sneaking).
     camera_eye: (f64, f64),
@@ -223,6 +239,11 @@ impl Player {
             elytra_rot: [ELYTRA_REST; 2],
             fov: (1.0, 1.0),
             auto_jump: false,
+            sprint_window: 7,
+            sleeping: false,
+            bed_facing: None,
+            spin_attack: false,
+            solid_entities: Vec::new(),
             camera_eye: (EYE_HEIGHT, EYE_HEIGHT),
             eye_height_before: EYE_HEIGHT,
             motion: Default::default(),

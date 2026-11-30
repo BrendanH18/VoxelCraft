@@ -240,7 +240,6 @@ struct Game {
     /// v0.18 Track 9: this frame's captions (Closed Captions).
     captions: Vec<crate::audio::subtitles::Shown>,
     hand: hand::HandAnim,
-    last_space: Instant,
     last_frame: Instant,
     clock: crate::simulation::FixedClock,
     previous_eye: DVec3,
@@ -924,6 +923,9 @@ impl ApplicationHandler for App {
                 delta.0 as f32 * k * sign(game.settings.invert_mouse_x),
                 delta.1 as f32 * k * sign(game.settings.invert_mouse_y),
             );
+            // R11: `Entity.turn` → `AbstractBoat.onPassengerTurned`: every
+            // mouse move is held within 105° of the boat (`clampRotation`).
+            game.mobs.entities.clamp_boat_rider(&mut game.session.player, crate::entity::PlayerId::HOST);
         }
     }
 
@@ -1144,16 +1146,9 @@ impl Game {
             }
             // Waiting in bed for other players: jumping gets up.
             A::Jump if self.session.sleeping.is_some() => self.session.sleeping = None,
-            A::Jump => {
-                self.jump_pressed = true;
-                // Double-tap jump toggles flight, like Minecraft creative.
-                let now = Instant::now();
-                if self.session.player.can_fly && now - self.last_space < Duration::from_millis(280) {
-                    self.session.player.flying = !self.session.player.flying;
-                    self.session.player.vel.y = 0.0;
-                }
-                self.last_space = now;
-            }
+            // v1.0 round 2 R1: a double tap toggles creative flight in the
+            // player's tick (`LocalPlayer.aiStep`'s 7-tick `jumpTriggerTime`).
+            A::Jump => self.jump_pressed = true,
             // Java's `ToggleKeyMapping`: a press flips the held state.
             A::Sneak if self.settings.toggle_sneak => self.sneak_toggled = !self.sneak_toggled,
             A::Sprint if self.settings.toggle_sprint => self.sprint_toggled = !self.sprint_toggled,
@@ -1434,7 +1429,7 @@ impl Game {
             self.session.vitals.killer.as_ref().and_then(|k| self.attacker(k.owner, &self.player_attackers()));
         self.session.vitals.name_killer(|_| attacker);
         if self.gamerules.bool("show_death_messages") {
-            let line = format!("{} {}", self.lan.profile, self.session.vitals.death.as_deref().unwrap_or("died"));
+            let line = crate::simulation::death_message::line(&self.lan.profile, self.session.vitals.death.as_deref());
             log::info!("{line}");
             // A LAN guest's death goes out from the host, which runs it.
             if self.lan.client.is_none() {
@@ -1966,6 +1961,20 @@ impl Game {
         for (pos, pitch) in std::mem::take(&mut self.world.soul_sounds) {
             self.audio.play(crate::audio::sounds::Sound::SoulEscape, Some(pos), 0.6, (pitch, pitch));
         }
+        // R4: the world's own block sounds, by Java event: the building
+        // blocks' cues where there is one, the shared door sound for the
+        // other doors, trapdoors and gates (pitch `0.9 + 0.1 x random`).
+        for (cell, event) in std::mem::take(&mut self.world.event_sounds) {
+            let at = Some(cell.as_dvec3() + glam::DVec3::splat(0.5));
+            let source = crate::audio::SoundSource::Blocks;
+            if let Some(cue) = crate::audio::building::Cue::ALL.into_iter().find(|c| c.event() == event) {
+                let pitch = if event.contains("door") { (0.9, 1.0) } else { (1.0, 1.0) };
+                self.audio.play_in(source, crate::audio::sounds::Sound::Building(cue), at, 1.0, pitch);
+            } else if event.ends_with(".open") || event.ends_with(".close") {
+                let sound = crate::audio::sounds::Sound::Door(event.ends_with(".open"));
+                self.audio.play_in(source, sound, at, 1.0, (0.9, 1.0));
+            }
+        }
         for (pos, sound) in std::mem::take(&mut self.world.trip_sounds) {
             // The existing click, at Java's volume 0.4 and the hook's pitch.
             self.audio.play_in(
@@ -2440,6 +2449,8 @@ impl Game {
             match request {
                 // The host's sprint follows the held key, which Java's client also re-engages.
                 hands::Request::StopSprint => {}
+                hands::Request::Smash(smash) => self.smash_players(crate::entity::PlayerId::HOST, &smash),
+                hands::Request::Stab(reach) => self.stab_players(crate::entity::PlayerId::HOST, &reach),
                 hands::Request::Popup(text) => self.show_popup(&text),
                 hands::Request::Open(used) => self.present_use(used),
                 hands::Request::MagicDamage(amount) => {
@@ -2578,7 +2589,12 @@ impl Game {
         // the rider's camera distance.
         let eye = eye + glam::DVec3::Y * self.session.player.camera_eye_offset(alpha as f32);
         let distance = self.mobs.entities.camera_distance(self.session.player.vehicle);
-        let (camera, forward) = self.camera.view_at(&self.world, eye, self.session.player.forward(), distance);
+        let (camera, forward) =
+            match voxelcraft::camera::sleeping_view(&self.session.player, self.camera.first_person()) {
+                // v1.0 round 2 R1: `Camera.setup` for a sleeper in first person.
+                Some((lift, forward)) => (eye + lift, forward),
+                None => self.camera.view_at(&self.world, eye, self.session.player.forward(), distance),
+            };
         // v1.0 second gap round R5: the off-hand's stack and draw.
         let off_drawing = self.session.drawing_slot() == Some(voxelcraft::inventory::OFFHAND);
         let drawn = if off_drawing {

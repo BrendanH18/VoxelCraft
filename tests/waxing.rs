@@ -95,10 +95,10 @@ fn honeycomb_then_axe_keeps_the_stage_before_the_next_scrape() {
     assert!(wax.waxed);
     assert_eq!((wax.stage, wax.local), (Stage::Weathered, 1));
     s.inventory.slots[0] = Some(Stack::new(Item::tool(ToolKind::Axe, Tier::Iron), 1));
-    assert_eq!(use_held(&mut w, &mut s, &mut e, false), Some(Used::Scraped { cell: P }));
+    assert_eq!(use_held(&mut w, &mut s, &mut e, false), Some(Used::Scraped { cell: P, wax_off: true }));
     assert_eq!(w.get_block(P), Some(original));
     assert_eq!(s.inventory.slots[0].unwrap().damage, 1);
-    assert_eq!(use_held(&mut w, &mut s, &mut e, false), Some(Used::Scraped { cell: P }));
+    assert_eq!(use_held(&mut w, &mut s, &mut e, false), Some(Used::Scraped { cell: P, wax_off: false }));
     assert_eq!(copper::state(w.get_block(P).unwrap()).unwrap().stage, Stage::Exposed);
 }
 #[test]

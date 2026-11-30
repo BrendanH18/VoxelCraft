@@ -191,7 +191,10 @@ const WALL_TEST_SIDE: Box16 = b([7, 0, 0], [9, 16, 9]);
 /// Java `Block.isExceptionForConnection`: blocks with sturdy faces that
 /// fences, panes and walls still don't join (leaves, pumpkins, melons).
 fn connection_exception(n: Block) -> bool {
-    n.is_leaves() || matches!(n.base(), Block::PUMPKIN | Block::CARVED_PUMPKIN | Block::JACK_O_LANTERN | Block::MELON)
+    n.is_leaves()
+        || matches!(n.base(), Block::PUMPKIN | Block::CARVED_PUMPKIN | Block::JACK_O_LANTERN | Block::MELON)
+        // R4: and `#shulker_boxes`.
+        || super::shulker_box::owns(n.0)
 }
 
 /// Java `BlockState.isFaceSturdy(FULL)` for the face of `n` that points
@@ -215,7 +218,7 @@ pub fn fence_connects(fence: Block, n: Block, side: Facing) -> bool {
 
 /// Java `WallBlock.connectsTo`: other walls, bars and panes, a gate across
 /// the run, or a sturdy face (fences don't count).
-fn wall_connects(n: Block, side: Facing) -> bool {
+pub fn wall_connects(n: Block, side: Facing) -> bool {
     let n = n.canonical();
     match n.shaped() {
         Some(Shaped::Wall | Shaped::Pane) => true,

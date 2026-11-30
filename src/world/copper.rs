@@ -1029,7 +1029,18 @@ impl World {
         self.copper_interaction_particles(p, [1., 0.7, 0.2, 1.]);
         true
     }
+}
 
+/// R4: whether `b` is waxed copper (a block, shape or golem statue) that an
+/// axe would take the wax off.
+pub fn waxed(b: Block) -> bool {
+    match super::copper_golem_statue::decode(b) {
+        Some(statue) => statue.waxed,
+        None => state(b).is_some_and(|c| c.waxed && c.family.weathers()),
+    }
+}
+
+impl World {
     /// The axe's `scrape` block transformer (`block_transformer/axe.json`):
     /// copper one stage back, keeping its properties (both door halves).
     /// Returns whether it scraped.
@@ -1069,8 +1080,14 @@ impl World {
         let c = state(b).unwrap();
         let signal = self.redstone_power(p) > 0;
         if signal != powered {
+            let toggled = !powered;
             let lit = if powered { lit } else { !lit };
             self.edit(p, encode(Copper { local: lit as u16 + 2 * signal as u16, ..c }), false);
+            // R4: `checkAndFlip` plays `COPPER_BULB_TURN_ON` or `_OFF`.
+            if toggled {
+                self.event_sounds
+                    .push((p, if lit { "block.copper_bulb.turn_on" } else { "block.copper_bulb.turn_off" }));
+            }
         }
     }
 

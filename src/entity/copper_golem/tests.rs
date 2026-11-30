@@ -565,3 +565,27 @@ fn visited_and_unreachable_brain_memory_survives_saving_with_loaded_tick_ttl() {
     assert_eq!((s.visited_ttl, s.unreachable_ttl), (5932, 2331));
     assert!(s.look()["visited"].is_null());
 }
+
+/// R4 (BLD-05a): `ChestBlock.isCatSittingOnChest`: a cat sitting on either
+/// half of a double chest keeps it shut for players too (and its
+/// comparators at 0); standing up or walking off frees it.
+#[test]
+fn a_sitting_cat_keeps_a_chest_shut() {
+    let mut w = world();
+    let mut e = Entities::new(14);
+    let p = IVec3::new(2, 64, 2);
+    chest(&mut w, p, double_chest::Kind::Plain);
+    assert!(w.chest_opens(p));
+    e.spawn(MobKind::Cat, DVec3::new(2.5, 64.875, 2.5));
+    e.mobs[0].animal.as_mut().unwrap().sitting = true;
+    e.mobs[0].animal.as_mut().unwrap().sit_pose = true;
+    w.set_sitting_cat_cells(e.sitting_cat_cells());
+    assert!(!w.chest_opens(p), "the cat sits on it");
+    e.mobs[0].animal.as_mut().unwrap().sit_pose = false;
+    w.set_sitting_cat_cells(e.sitting_cat_cells());
+    assert!(w.chest_opens(p), "a standing cat doesn't block it");
+    e.mobs[0].animal.as_mut().unwrap().sit_pose = true;
+    e.mobs[0].pos += DVec3::X * 10.;
+    w.set_sitting_cat_cells(e.sitting_cat_cells());
+    assert!(w.chest_opens(p), "nor one sitting elsewhere");
+}

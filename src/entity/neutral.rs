@@ -105,6 +105,9 @@ impl Mob {
             MobKind::Wolf | MobKind::Enderman | MobKind::ZombifiedPiglin => {
                 self.angry_player = None;
                 self.provoked = 0.0;
+                // R11: `setLastHurtByMob(null)`, `setTarget(null)` and a mob
+                // anger target.
+                self.wolf_forget_anger();
             }
             MobKind::IronGolem => {
                 self.angry_player = None;
@@ -123,7 +126,8 @@ impl Mob {
                     s.pollination = 0;
                 }
             }
-            MobKind::Wolf => self.provoked = self.provoked.max(super::mob::PROVOKED_TIME),
+            // R11: `Wolf.PERSISTENT_ANGER_TIME`, 20 to 39 seconds.
+            MobKind::Wolf => self.wolf_anger_timer(rng),
             MobKind::Enderman => self.provoked = self.provoked.max(super::mob::ENDERMAN_ANGER_TIME),
             MobKind::ZombifiedPiglin => self.provoked = self.provoked.max(super::mob::PIGLIN_ANGER_TIME),
             MobKind::IronGolem => self.player_hit_left = self.player_hit_left.max(5.0),
@@ -204,9 +208,13 @@ impl Entities {
     pub(super) fn neutral_hurt_by(&mut self, index: usize, player: PlayerId) {
         let Some(m) = self.mobs.get_mut(index) else { return };
         match m.kind {
-            MobKind::Wolf if m.animal.as_ref().is_none_or(|a| a.owner != Some(player)) => {
-                m.angry_player = Some(player);
-                m.neutral_universal = false;
+            // R11: the wolf's `HurtByTargetGoal` takes the hit on its next
+            // full update (`mob::wolf`); `TamableAnimal.canAttack` refuses
+            // the owner there.
+            MobKind::Wolf => {
+                self.player_hurts = self.player_hurts.wrapping_add(1);
+                let stamp = self.player_hurts;
+                self.mobs[index].wolf_hurt_by(super::mob::goals::Foe::Player(player), stamp);
             }
             MobKind::IronGolem if !m.built => {
                 m.angry_player = Some(player);

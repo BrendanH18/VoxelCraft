@@ -171,7 +171,7 @@ fn honeycomb_and_axe_change_only_wax_and_oxidation_and_charge_the_held_stack() {
     let axe = Item::tool(ToolKind::Axe, Tier::Iron);
     s.inventory.slots[0] = Some(Stack::new(axe, 1));
     let used = s.use_held(0, &mut w, &mut entities, &ctx).unwrap().unwrap();
-    assert_eq!(used.used, Used::Scraped { cell: P });
+    assert_eq!(used.used, Used::Scraped { cell: P, wax_off: true });
     assert_eq!(statue::decode(w.get_block(P).unwrap()), Some(before));
     assert_eq!(s.inventory.get(0).unwrap().damage, 1);
     s.use_held(0, &mut w, &mut entities, &ctx).unwrap().unwrap();
@@ -377,7 +377,8 @@ fn empty_hand_returns_full_cargo_and_poppy_shears_wax_and_axe_use_the_same_entit
     assert!(e.mobs[0].copper_golem.as_ref().unwrap().waxed());
     s.inventory.slots[0] = Some(Stack::new(Item::tool(ToolKind::Axe, Tier::Iron), 1));
     for stage in [Stage::Weathered, Stage::Exposed, Stage::Unaffected] {
-        assert_eq!(s.use_held(0, &mut w, &mut e, &ctx).unwrap().unwrap().used, Used::Scraped { cell: P });
+        let used = s.use_held(0, &mut w, &mut e, &ctx).unwrap().unwrap().used;
+        assert!(matches!(used, Used::Scraped { cell: P, .. }), "{used:?}");
         let state = e.mobs[0].copper_golem.as_ref().unwrap();
         assert_eq!(state.stage, stage);
         assert!(!state.waxed());

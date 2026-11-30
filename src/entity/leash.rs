@@ -31,6 +31,35 @@ const TORSION: f64 = 10.0;
 pub const MISSING_HOLDER_TICKS: u16 = 100;
 /// `Leashable.leashableInArea`: the cube searched around a holder.
 const AREA: f64 = 16.0;
+/// R11: `BlockAttachedEntity.tick`'s `checkInterval`: a knot checks that its
+/// fence still stands (`survives`) once in 101 ticks.
+pub const KNOT_CHECK_INTERVAL: u8 = 100;
+
+/// R11: the lead sounds (`SoundEvents.LEAD_TIED`, `LEAD_UNTIED`,
+/// `LEAD_BREAK` and `SHEARS_SNIP` as leads are sheared off), at volume and
+/// pitch 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Cue {
+    Tied,
+    Untied,
+    Break,
+    ShearsSnip,
+}
+
+impl Cue {
+    pub const ALL: [Cue; 4] = [Cue::Tied, Cue::Untied, Cue::Break, Cue::ShearsSnip];
+
+    /// The Java sound event.
+    pub fn key(self) -> &'static str {
+        match self {
+            Cue::Tied => "item.lead.tied",
+            Cue::Untied => "item.lead.untied",
+            Cue::Break => "item.lead.break",
+            Cue::ShearsSnip => "item.shears.snip",
+        }
+    }
+}
+
 /// `LeashFenceKnotEntity`: its position is 0.375 above the fence's base,
 /// and its box (`EntityType.LEASH_KNOT`) is 0.375 wide and 0.5 tall.
 pub const KNOT_Y: f64 = 0.375;
@@ -268,12 +297,11 @@ impl Entities {
                     rope: t.pos + DVec3::Y * 1.2,
                 })
             }
+            // R11: the knot stays until its own check finds the fence gone
+            // (`tick_knots`), as the entity does.
             Leash::Fence(p) => {
                 if !w.loaded(p) {
                     return Err(false);
-                }
-                if !w.block(p).is_some_and(fence) {
-                    return Err(true);
                 }
                 Ok(Holder::knot(p))
             }
@@ -350,7 +378,10 @@ impl Entities {
             return Some(true);
         }
         if m.leash == Some(Leash::Player(player)) {
+            let pos = m.pos;
             self.drop_leash(index, !infinite);
+            // R11: `Entity.interact`'s `LEAD_UNTIED`.
+            self.lead_sound(Cue::Untied, pos);
             return Some(false);
         }
         if held.is_some_and(|s| s.item == Item::LEAD) && m.can_be_leashed(controlled) {
@@ -363,9 +394,16 @@ impl Entities {
             if let Some(a) = &mut m.animal {
                 a.perched = None;
             }
+            let pos = m.pos;
+            self.lead_sound(Cue::Tied, pos);
             return Some(true);
         }
         None
+    }
+
+    /// R11: a lead sound (`Entity.playSound`, volume and pitch 1) at `pos`.
+    pub(super) fn lead_sound(&mut self, cue: Cue, pos: DVec3) {
+        self.pending_sounds.push(super::EntityEvent::Sound { sound: super::MobSound::Lead(cue), pos });
     }
 
     /// Java's `isMobControlled`: a living mob rides mob `index` (mob riders
@@ -393,6 +431,10 @@ impl Entities {
                 tied = true;
             }
         }
+        if tied {
+            let pos = self.mobs[index].pos;
+            self.lead_sound(Cue::Tied, pos);
+        }
         tied
     }
 
@@ -408,7 +450,13 @@ impl Entities {
         for &i in &tied {
             self.drop_leash(i, true);
         }
-        leashed || !tied.is_empty()
+        let dropped = leashed || !tied.is_empty();
+        if dropped {
+            // R11: `SHEARS_SNIP` at the mob's block.
+            let cell = self.mobs[index].pos.floor();
+            self.lead_sound(Cue::ShearsSnip, cell + DVec3::splat(0.5));
+        }
+        dropped
     }
 
     /// Using a fence (`FenceBlock.useWithoutItem`, `LeadItem.useOn`) or its
@@ -424,6 +472,10 @@ impl Entities {
                 self.mobs[i].leash = Some(Leash::Fence(p));
                 tied = true;
             }
+        }
+        // R11: `bindPlayerMobs`' `playPlacementSound` (`LEAD_TIED`) at the knot.
+        if tied {
+            self.lead_sound(Cue::Tied, knot);
         }
         if tied || sneaking || !self.has_fence_knot(p) {
             return tied;
@@ -441,6 +493,10 @@ impl Entities {
                 taken = true;
             }
         }
+        // R11: `LeashFenceKnotEntity.interact`'s `LEAD_TIED`.
+        if taken {
+            self.lead_sound(Cue::Tied, knot);
+        }
         taken
     }
 
@@ -455,9 +511,28 @@ impl Entities {
             || self.minecarts.iter().any(|c| c.leash == Some(Leash::Fence(p)))
     }
 
-    /// The knot on `p` is broken or sheared: every mob tied to it drops its
-    /// lead where it stands (the knot itself drops nothing).
+    /// The knot on `p` is broken: every mob tied to it drops its lead where
+    /// it stands (the knot itself drops nothing; its `dropItem` plays
+    /// `LEAD_UNTIED`, R11).
     pub fn break_fence_knot(&mut self, p: IVec3) -> bool {
+        let broke = self.drop_knot_leads(p);
+        if broke {
+            self.lead_sound(Cue::Untied, Holder::knot(p).center());
+        }
+        broke
+    }
+
+    /// Shears dispensed on the knot on `p` (`shearOffAllLeashConnections`):
+    /// its leads drop with `SHEARS_SNIP`, and the knot goes without a sound.
+    pub fn shear_fence_knot(&mut self, p: IVec3) -> bool {
+        let sheared = self.drop_knot_leads(p);
+        if sheared {
+            self.lead_sound(Cue::ShearsSnip, p.as_dvec3() + DVec3::splat(0.5));
+        }
+        sheared
+    }
+
+    fn drop_knot_leads(&mut self, p: IVec3) -> bool {
         let tied: Vec<usize> = (0..self.mobs.len()).filter(|&i| self.mobs[i].leash == Some(Leash::Fence(p))).collect();
         for &i in &tied {
             self.drop_leash(i, true);
@@ -467,7 +542,44 @@ impl Entities {
         for &i in &boats {
             self.drop_boat_leash(i, true);
         }
+        self.knot_checks.remove(&p);
         !tied.is_empty() || !boats.is_empty()
+    }
+
+    /// R11: `BlockAttachedEntity.tick` for each knot (a fence some lead is
+    /// tied to): every 101st tick (`checkInterval++ == 100`) a knot whose
+    /// fence is gone (`survives`) is discarded and drops its leads, with
+    /// `dropItem`'s `LEAD_UNTIED`. A knot in an unloaded chunk doesn't tick.
+    pub(super) fn tick_knots<W: MobWorld + ?Sized>(&mut self, w: &W) {
+        let mut knots: Vec<IVec3> = self
+            .mobs
+            .iter()
+            .filter_map(|m| match m.leash {
+                Some(Leash::Fence(p)) if m.alive() => Some(p),
+                _ => None,
+            })
+            .chain(self.minecarts.iter().filter_map(|c| match c.leash {
+                Some(Leash::Fence(p)) => Some(p),
+                _ => None,
+            }))
+            .collect();
+        knots.sort_by_key(|p| (p.x, p.y, p.z));
+        knots.dedup();
+        self.knot_checks.retain(|p, _| knots.contains(p));
+        for p in knots {
+            if !w.loaded(p) {
+                continue;
+            }
+            let check = self.knot_checks.entry(p).or_insert(0);
+            let old = *check;
+            *check = check.saturating_add(1);
+            if old == KNOT_CHECK_INTERVAL {
+                *check = 0;
+                if !w.block(p).is_some_and(fence) {
+                    self.break_fence_knot(p);
+                }
+            }
+        }
     }
 
     /// `Leashable.tickLeash` for every leashed mob: a lead whose holder is
@@ -478,6 +590,7 @@ impl Entities {
     /// toward the holder ([`Mob::leash_think`]).
     pub(super) fn tick_leashes<W: MobWorld + ?Sized>(&mut self, dt: f32, w: &W, ctx: &Ctx) {
         let ticks = f64::from(dt) * 20.0;
+        self.tick_knots(w);
         for i in 0..self.mobs.len() {
             let Some(leash) = self.mobs[i].leash else { continue };
             if !w.entity_ticking(self.mobs[i].pos.floor().as_ivec3()) {
@@ -507,6 +620,8 @@ impl Entities {
             m.leash_close = false;
             if distance > snap {
                 self.drop_leash(i, true);
+                // R11: `tickLeash`'s `LEAD_BREAK` at the holder's feet.
+                self.lead_sound(Cue::Break, holder.pos);
                 continue;
             }
             let body = Body {
@@ -693,6 +808,70 @@ mod tests {
         assert_eq!(e.mobs[0].leash, Some(Leash::Fence(post)));
         assert!(e.break_fence_knot(post));
         assert_eq!(e.mobs[0].leash, None);
+        assert_eq!(leads(&e), 1);
+    }
+
+    /// R11: the lead sounds at Java's call sites: tied from the hand and to
+    /// a knot (`LEAD_TIED`), untied by the leading player (`LEAD_UNTIED`),
+    /// a broken knot (`dropItem`'s `LEAD_UNTIED`), shears (`SHEARS_SNIP`)
+    /// and a snap (`LEAD_BREAK`, at the holder).
+    #[test]
+    fn leads_sound_where_java_plays_them() {
+        use super::super::{EntityEvent, MobSound};
+        let cues = |e: &mut Entities| -> Vec<Cue> {
+            std::mem::take(&mut e.pending_sounds)
+                .into_iter()
+                .filter_map(|ev| match ev {
+                    EntityEvent::Sound { sound: MobSound::Lead(c), .. } => Some(c),
+                    _ => None,
+                })
+                .collect()
+        };
+        let mut e = Entities::new(1);
+        e.spawn(MobKind::Cow, DVec3::new(2.0, 1.0, 0.0));
+        assert_eq!(e.use_animal(0, Some(Stack::new(Item::LEAD, 1)), PlayerId(3)), Some(true));
+        assert_eq!(cues(&mut e), [Cue::Tied]);
+        assert_eq!(e.use_animal(0, None, PlayerId(3)), Some(false));
+        assert_eq!(cues(&mut e), [Cue::Untied]);
+        e.use_animal(0, Some(Stack::new(Item::LEAD, 1)), PlayerId(3));
+        let post = IVec3::new(0, 1, 0);
+        assert!(e.use_fence_knot(PlayerId(3), post));
+        assert_eq!(cues(&mut e), [Cue::Tied, Cue::Tied]);
+        assert!(e.break_fence_knot(post));
+        assert_eq!(cues(&mut e), [Cue::Untied]);
+        e.use_animal(0, Some(Stack::new(Item::LEAD, 1)), PlayerId(3));
+        cues(&mut e);
+        assert!(e.shear_leashes(0));
+        assert_eq!(cues(&mut e), [Cue::ShearsSnip]);
+        // Past twelve blocks the lead snaps.
+        e.use_animal(0, Some(Stack::new(Item::LEAD, 1)), PlayerId(3));
+        cues(&mut e);
+        let w = Flat(Grid::flat(0));
+        e.tick_leashes(0.05, &w, &ctx(DVec3::new(30.0, 1.0, 0.0)));
+        assert_eq!(e.mobs[0].leash, None);
+        assert_eq!(cues(&mut e), [Cue::Break]);
+    }
+
+    /// R11: `BlockAttachedEntity.tick`: a knot whose fence is gone stays
+    /// until its check every 101 ticks (`checkInterval++ == 100`), then
+    /// drops its leads with `LEAD_UNTIED`.
+    #[test]
+    fn a_knot_checks_its_fence_every_hundred_and_one_ticks() {
+        let mut e = Entities::new(1);
+        e.spawn(MobKind::Cow, DVec3::new(2.0, 1.0, 0.0));
+        e.use_animal(0, Some(Stack::new(Item::LEAD, 1)), PlayerId(3));
+        let post = IVec3::new(0, 1, 0);
+        assert!(e.use_fence_knot(PlayerId(3), post));
+        // `Flat` has no fence at the post: the knot is there until it checks.
+        let w = Flat(Grid::flat(0));
+        let c = ctx(DVec3::new(0.5, 1.0, 0.5));
+        let mut ticks = 0;
+        while e.mobs[0].leash.is_some() {
+            e.tick_leashes(0.05, &w, &c);
+            ticks += 1;
+            assert!(ticks <= 101, "the knot checks within 101 ticks");
+        }
+        assert_eq!(ticks, 101);
         assert_eq!(leads(&e), 1);
     }
 

@@ -36,8 +36,6 @@ const DEADZONE: f32 = 0.15;
 const LOOK_RATE: f32 = 4.0;
 /// Trigger travel that counts as pressed.
 const TRIGGER: f32 = 0.3;
-/// Two jumps this close toggle flight in creative (Java uses 7 ticks).
-const DOUBLE_TAP_TICKS: u32 = 7;
 /// Menu cursor repeat while the left stick is held over.
 const NAV_DELAY: Duration = Duration::from_millis(350);
 const NAV_REPEAT: Duration = Duration::from_millis(120);
@@ -148,8 +146,6 @@ struct Seat {
     drop_since: Option<Instant>,
     sneaking: bool,
     sprinting: bool,
-    /// Ticks since the last jump press.
-    since_jump: u32,
     /// Open screen; gameplay input is ignored while it's up.
     menu: Option<Menu>,
     /// Left-stick menu direction and when it next repeats.
@@ -219,7 +215,6 @@ struct TickInput {
     actions: Vec<Press>,
     /// A was pressed (respawns when dead, leaves a bed).
     jumped: bool,
-    toggle_flight: bool,
 }
 
 impl Seat {
@@ -235,7 +230,6 @@ impl Seat {
             drop_since: None,
             sneaking: false,
             sprinting: false,
-            since_jump: u32::MAX,
             menu: None,
             nav: None,
             body: Body::default(),
@@ -354,36 +348,33 @@ impl Seat {
     /// Consume this tick's presses into agent input. Sprint lasts until the
     /// player stops walking forward, like Java's sprint key.
     fn tick_input(&mut self) -> TickInput {
-        let mut toggle_flight = false;
         let mut jumped = false;
         let mut actions = Vec::new();
         for press in self.presses.drain(..) {
             match press {
                 Press::Sneak => self.sneaking = !self.sneaking,
                 Press::Sprint => self.sprinting = true,
-                Press::Jump => {
-                    jumped = true;
-                    toggle_flight |= self.since_jump <= DOUBLE_TAP_TICKS;
-                    self.since_jump = if toggle_flight { u32::MAX } else { 0 };
-                }
+                // v1.0 round 2 R1: a double tap toggles flight in the
+                // player's tick, as Java's `jumpTriggerTime` does.
+                Press::Jump => jumped = true,
                 other => actions.push(other),
             }
         }
-        self.since_jump = self.since_jump.saturating_add(1);
         let walk = self.held.walk;
         self.sprinting &= walk.y > 0.5;
         TickInput {
             input: MoveInput {
                 forward: walk.y as f64,
                 right: walk.x as f64,
-                jump: self.held.jump,
+                // A tap between two ticks still reaches the tick (as the
+                // desktop's `jump_pressed` does), so double taps toggle flight.
+                jump: self.held.jump || jumped,
                 descend: self.sneaking,
                 sprint: self.sprinting,
                 ..Default::default()
             },
             actions,
             jumped,
-            toggle_flight,
         }
     }
 }
@@ -676,6 +667,9 @@ impl Game {
                 {
                     let d = look_delta(seat.held.look, dt, self.settings.sensitivity);
                     bot.agent.session.player.look(d.x, -d.y);
+                    // R11: `onPassengerTurned` clamps each turn in a boat.
+                    let id = bot.agent.session.id;
+                    self.mobs.entities.clamp_boat_rider(&mut bot.agent.session.player, id);
                 }
             }
         }
@@ -1031,14 +1025,6 @@ impl Game {
                 }
                 continue;
             }
-            if tick.toggle_flight && agent.session.player.can_fly {
-                let _ = agent.execute(
-                    Command::Fly(!agent.session.player.flying),
-                    &mut self.world,
-                    &mut self.mobs.entities,
-                    &[],
-                );
-            }
             let mut presses = Vec::new();
             for action in tick.actions {
                 match action {
@@ -1051,6 +1037,7 @@ impl Game {
             agent.hold(tick.input, false, false);
             // v1.0 Track 9: a controller seat is a local player too.
             agent.session.player.auto_jump = self.settings.auto_jump;
+            agent.session.player.sprint_window = self.settings.sprint_window;
             let mut body = std::mem::take(&mut self.pads.seats[i].body);
             let fighter = super::lan::PlayerRef::Agent(name.clone());
             let mut requests = Vec::new();
@@ -1094,6 +1081,16 @@ impl Game {
         match request {
             Request::Popup(text) => self.pads.seats[i].message = Some((text, Instant::now())),
             Request::StopSprint => self.stop_sprint(&name),
+            Request::Smash(smash) => {
+                if let Some(id) = self.agents.players.get(&name).map(|b| b.id) {
+                    self.smash_players(id, &smash);
+                }
+            }
+            Request::Stab(reach) => {
+                if let Some(id) = self.agents.players.get(&name).map(|b| b.id) {
+                    self.stab_players(id, &reach);
+                }
+            }
             Request::Sweep { target_box, strength, held } => {
                 self.sweep_lan_players(&super::lan::PlayerRef::Agent(name), target_box, strength, held);
             }
@@ -1563,26 +1560,6 @@ mod tests {
         let full = look_delta(Vec2::new(1.0, 0.0), 1.0, 1.0).x;
         assert!((full - LOOK_RATE).abs() < 1e-5);
         assert!(half < full / 4.0, "{half} vs {full}");
-    }
-
-    #[test]
-    fn double_tapping_jump_toggles_flight_once() {
-        let mut s = seat();
-        s.presses.push(Press::Jump);
-        assert!(!s.tick_input().toggle_flight);
-        for _ in 0..3 {
-            s.tick_input();
-        }
-        s.presses.push(Press::Jump);
-        assert!(s.tick_input().toggle_flight);
-        // A third tap starts a new pair rather than toggling back.
-        s.presses.push(Press::Jump);
-        assert!(!s.tick_input().toggle_flight);
-        for _ in 0..DOUBLE_TAP_TICKS + 1 {
-            s.tick_input();
-        }
-        s.presses.push(Press::Jump);
-        assert!(!s.tick_input().toggle_flight, "slow taps don't fly");
     }
 
     #[test]

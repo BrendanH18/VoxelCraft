@@ -634,7 +634,7 @@ impl Game {
             // adapter respawns it.
             if !self.pads.seated(name) {
                 ui.rect(0.0, 0.0, sw, sh, [0.5, 0.0, 0.0, 0.45]);
-                let msg = format!("{name} {}", a.vitals.death.as_deref().unwrap_or("died"));
+                let msg = crate::simulation::death_message::line(name, a.vitals.death.as_deref());
                 ui.text(((sw - Ui::text_width(&msg)) / 2.0).floor(), (sh / 2.0 - 10.0).floor(), &msg, WHITE);
                 let hint = "Waiting to respawn";
                 ui.text(((sw - Ui::text_width(hint)) / 2.0).floor(), (sh / 2.0 + 4.0).floor(), hint, WHITE);

@@ -834,22 +834,22 @@ impl Entities {
             let sparkles = std::mem::take(&mut m.forced_sparkles);
             for _ in 0..sparkles {
                 let mut b = crate::particles::Burst::new(
-                    crate::particles::Kind::Effect,
+                    // R11: Java's `happy_villager` sprite (Track 2h's).
+                    crate::particles::Kind::HappyVillager,
                     pos + DVec3::Y * (shape.height * 0.5 + 0.5),
                     1,
                 );
-                b.color = Some([0.35, 0.85, 0.3, 1.0]);
                 b.spread = DVec3::new(shape.half_width * 2.0, shape.height, shape.half_width * 2.0);
                 self.particles.push(crate::particles::Request::Burst(b));
             }
             let Some(d) = m.dolphin_mut() else { continue };
             if std::mem::take(&mut d.happy) {
                 let mut b = crate::particles::Burst::new(
-                    crate::particles::Kind::Effect,
+                    // R11: Java's `happy_villager` sprite (Track 2h's).
+                    crate::particles::Kind::HappyVillager,
                     pos + DVec3::Y * (shape.height * 0.5 + 0.2),
                     7,
                 );
-                b.color = Some([0.35, 0.85, 0.3, 1.0]);
                 b.spread = DVec3::new(shape.half_width * 2.0, shape.height * 0.5, shape.half_width * 2.0);
                 self.particles.push(crate::particles::Request::Burst(b));
             }

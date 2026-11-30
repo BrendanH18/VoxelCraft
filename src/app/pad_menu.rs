@@ -882,7 +882,7 @@ impl Game {
         }
         let Some(bot) = self.agents.players.get(name) else { return };
         let vitals = &bot.agent.session.vitals;
-        let cause = vitals.death.as_ref().map(|cause| format!("{name} {cause}"));
+        let cause = vitals.death.as_deref().map(|cause| crate::simulation::death_message::line(name, Some(cause)));
         death::draw_text(ui, DeathScreen::title_text(self.hardcore), cause.as_deref(), vitals.xp.total, sw);
         let [respawn, title] = death::button_rects(size);
         button(ui, respawn, if self.hardcore { "Spectate World" } else { "Respawn" }, state(0));

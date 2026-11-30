@@ -209,4 +209,32 @@ mod tests {
         w.set_simulation_players_with_host(Some(here), [], [false]);
         assert!(w.is_entity_ticking(cell));
     }
+
+    /// v1.0 round 2 R1: random ticks (`ServerLevel.tickChunk`, through
+    /// `ChunkMap.forEachBlockTickingChunk`, which walks the entity-ticking
+    /// chunks) reach the simulation distance, not the block-ticking ring
+    /// one chunk beyond it.
+    #[test]
+    fn random_ticks_stop_at_the_entity_ticking_border() {
+        use crate::world::block::Block;
+        use crate::world::farmland::farmland;
+        let columns = (-1..=3).flat_map(|x| (-1..=1).map(move |z| IVec2::new(x, z)));
+        let mut w = crate::world::lighting::flat_test_world(columns, 63);
+        w.set_simulation_distance(5);
+        // Java chunk 5 is entity-ticking for a player in chunk 0; chunk 6
+        // only block-ticks.
+        let (inside, ring) = (IVec3::new(88, 63, 8), IVec3::new(100, 63, 8));
+        for p in [inside, ring] {
+            w.set_block(p, farmland(7));
+        }
+        let player = DVec3::new(8.5, 64.0, 8.5);
+        w.set_simulation_players([player]);
+        assert!(w.is_block_ticking(ring) && !w.is_entity_ticking(ring));
+        for _ in 0..30 {
+            w.tick_random_rules(0.05, player, 40_000, true);
+        }
+        assert_ne!(w.get_block(inside), Some(farmland(7)), "dry farmland in reach dries");
+        assert_eq!(w.get_block(ring), Some(farmland(7)), "the block-ticking ring gets no random ticks");
+        assert!(w.get_block(inside).is_some_and(|b| b != Block::AIR));
+    }
 }

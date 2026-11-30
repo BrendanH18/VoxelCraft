@@ -5,6 +5,10 @@ use std::path::Path;
 
 use crate::audio::SoundSource;
 
+/// v1.0 round 2 R1: Java's `sprintWindow` default and `IntRange` top.
+pub const SPRINT_WINDOW_DEFAULT: u8 = 7;
+pub const SPRINT_WINDOW_MAX: u8 = 10;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Settings {
     /// In 32-block chunks.
@@ -100,6 +104,9 @@ pub struct Settings {
     pub toggle_use: bool,
     /// Auto-Jump (`autoJump`, off in Java 26.3): `LocalPlayer.updateAutoJump`.
     pub auto_jump: bool,
+    /// v1.0 round 2 R1: Sprint Window (`sprintWindow`, 0 to 10, 7): the
+    /// ticks a second tap of forward has to start a sprint; 0 is OFF.
+    pub sprint_window: u8,
     /// Attack Indicator (`attackIndicator`, Crosshair).
     pub attack_indicator: AttackIndicator,
     /// v1.0 final F6: Entity Distance (`entityDistanceScaling`, 0.5 to 5 in
@@ -337,6 +344,7 @@ impl Default for Settings {
             toggle_attack: false,
             toggle_use: false,
             auto_jump: false,
+            sprint_window: SPRINT_WINDOW_DEFAULT,
             attack_indicator: AttackIndicator::Crosshair,
             entity_distance: 1.0,
             weather_radius: WEATHER_RADIUS.1,
@@ -485,6 +493,12 @@ impl Settings {
             "toggleAttack" => flag(&mut self.toggle_attack),
             "toggleUse" => flag(&mut self.toggle_use),
             "autoJump" => flag(&mut self.auto_jump),
+            // `IntRange(0, 10)`: a value outside it keeps the option as it was.
+            "sprintWindow" => {
+                if let Some(ticks) = value.parse::<u8>().ok().filter(|&t| t <= SPRINT_WINDOW_MAX) {
+                    self.sprint_window = ticks;
+                }
+            }
             "attackIndicator" => {
                 if let Ok(id) = value.parse::<i32>() {
                     self.attack_indicator = AttackIndicator::from_id(id);
@@ -557,6 +571,7 @@ impl Settings {
             self.attack_indicator.id(),
             self.view_bobbing,
         ));
+        out.push_str(&format!("sprintWindow={}\n", self.sprint_window));
         out.push_str(&format!("advancedItemTooltips={}\n", self.advanced_tooltips));
         let c = &self.chat;
         out.push_str(&format!(
@@ -726,6 +741,23 @@ mod tests {
         assert_eq!(Settings::parse("cloudRange=1").cloud_range, 2);
         assert_eq!(Settings::parse("cloudRange=500").cloud_range, 128);
         assert!(Settings::parse("hideLightningFlashes=true").hide_lightning_flashes);
+    }
+
+    /// v1.0 round 2 R1: Sprint Window under Java's `sprintWindow` key,
+    /// 7 by default, 0 to 10, kept across a save; a value outside the range
+    /// is ignored.
+    #[test]
+    fn sprint_window_uses_javas_key_range_and_default() {
+        let d = Settings::default();
+        assert_eq!(d.sprint_window, 7);
+        assert!(d.serialize().contains("sprintWindow=7\n"));
+        for ticks in [0, 3, 10] {
+            let s = Settings { sprint_window: ticks, ..Settings::default() };
+            assert_eq!(Settings::parse(&s.serialize()).sprint_window, ticks);
+        }
+        assert_eq!(Settings::parse("sprintWindow=11").sprint_window, 7);
+        assert_eq!(Settings::parse("sprintWindow=-1").sprint_window, 7);
+        assert_eq!(Settings::parse("sprintWindow=x").sprint_window, 7);
     }
 
     /// v1.0 Track 9: Java 26.3's control options under its `options.txt`

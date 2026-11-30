@@ -1151,9 +1151,58 @@ pub fn food(kind: MobKind, item: Item) -> Option<(f32, u8, i32)> {
     })
 }
 
+/// R11: `RunAroundLikeCrazyGoal(1.2)` (1, `MOVE`) of an untamed horse with
+/// a rider (Java 26.3). `canUse`: a `DefaultRandomPos.getPos(5, 4)` spot,
+/// walked at 1.2 (`start`) until the path is done (`canContinueToUse`), then
+/// another. `tick` (on the selector's full updates): one chance in
+/// `adjustedTickDelay(50)`: with a player aboard, `nextInt(maxTemper) <
+/// temper` tames it to them (`tameWithName`), otherwise the temper rises by
+/// 5; then the rider is thrown off and the horse is made mad.
+fn run_around_like_crazy<W: super::MobWorld + ?Sized>(
+    mob: &mut Mob,
+    rider: PlayerId,
+    world: &W,
+    ctx: &super::Ctx,
+    rng: &mut Rng,
+) -> (Option<DVec3>, f64) {
+    let full = mob.goals.full(mob.uid);
+    mob.goals.ticks = mob.goals.ticks.wrapping_add(1);
+    let speed = mob.goal_speed(1.2);
+    if full {
+        if mob.nav.is_done()
+            && let Some(p) = mob.random_pos(world, ctx, rng, 5, 4, false)
+        {
+            mob.walk_to(world, p, 0, speed, false);
+        }
+        if rng.next_int(super::mob::selector::reduced(50) as u32) == 0 {
+            let kind = mob.kind;
+            let s = mob.mount.as_mut().expect("a mount");
+            let max = max_temper(kind);
+            if max > 0 && rng.next_int(u32::from(max)) < u32::from(s.temper) {
+                s.tame = true;
+                s.owner = Some(rider);
+                mob.stop_navigation();
+                return (None, 0.0);
+            }
+            s.temper = (s.temper + 5).min(max);
+            s.rider = None;
+            s.make_mad(kind);
+            mob.stop_navigation();
+            return (None, 0.0);
+        }
+    }
+    (mob.follow_path(world, speed, false), speed)
+}
+
 /// Run before ordinary AI movement. Untamed mounts run and occasionally buck/tame.
 /// Tamed unsaddled animals and pigs without a steering item keep their normal AI.
-pub(super) fn control(mob: &mut Mob, dt: f64, rng: &mut Rng) -> Option<(Option<DVec3>, f64)> {
+pub(super) fn control<W: super::MobWorld + ?Sized>(
+    mob: &mut Mob,
+    dt: f64,
+    world: &W,
+    ctx: &super::Ctx,
+    rng: &mut Rng,
+) -> Option<(Option<DVec3>, f64)> {
     if mob.kind == MobKind::HappyGhast || super::nautilus::is_nautilus(mob.kind) {
         // Flying and swimming mounts travel in their own Java ticks
         // (`happy_ghast`, `nautilus`); a steering rider replaces their AI.
@@ -1215,19 +1264,7 @@ pub(super) fn control(mob: &mut Mob, dt: f64, rng: &mut Rng) -> Option<(Option<D
     }
     let rider = s.rider?;
     if !s.tame {
-        if rng.chance((dt as f32 * 20. / 50.).min(1.)) {
-            if rng.next_int(max_temper(mob.kind) as u32) < s.temper as u32 {
-                s.tame = true;
-                s.owner = Some(rider);
-            } else {
-                // `RunAroundLikeCrazyGoal.tick`: more temper, the rider
-                // thrown off, then `makeMad` (v1.0 gap Track 3b).
-                s.temper = (s.temper + 5).min(max_temper(mob.kind));
-                s.rider = None;
-                s.make_mad(mob.kind);
-            }
-        }
-        return Some((Some(DVec3::new(mob.yaw.cos() as f64, 0., mob.yaw.sin() as f64)), 2.4));
+        return Some(run_around_like_crazy(mob, rider, world, ctx, rng));
     }
     if !s.steering {
         return None;
@@ -1427,6 +1464,16 @@ impl Entities {
         let Some(cart) = player.vehicle.and_then(|v| self.cart(v)) else { return };
         if cart.kind.boat().is_some() && (cart.rider == Some(id) || cart.second_rider == Some(id)) {
             player.yaw = cart.turn_boat_rider(player.yaw);
+        }
+    }
+
+    /// R11: `AbstractBoat.onPassengerTurned`: a rider's own turn (each mouse
+    /// or stick move, through `Entity.turn`) is held within 105° of the
+    /// boat's heading (`clampRotation`), without the boat's turn.
+    pub fn clamp_boat_rider(&self, player: &mut Player, id: PlayerId) {
+        let Some(cart) = player.vehicle.and_then(|v| self.cart(v)) else { return };
+        if cart.kind.boat().is_some() && (cart.rider == Some(id) || cart.second_rider == Some(id)) {
+            player.yaw = cart.clamp_boat_rider(player.yaw);
         }
     }
 
@@ -1878,6 +1925,19 @@ mod tests {
     use glam::IVec3;
     use std::sync::Arc;
 
+    /// [`control`] on flat ground with no players.
+    fn ctl(m: &mut Mob, dt: f64, rng: &mut Rng) -> Option<(Option<DVec3>, f64)> {
+        let ctx = super::super::Ctx {
+            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
+            players: Vec::new(),
+            daylight: 1.0,
+            spawning: false,
+            raining: false,
+            dimension: crate::world::terrain::Dimension::Overworld,
+        };
+        control(m, dt, &crate::physics::test_util::Grid::flat(0), &ctx, rng)
+    }
+
     fn world() -> World {
         let mut w = World::new_headless(Arc::new(Generator::new(1)), Default::default(), 2);
         w.insert_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)), false);
@@ -1981,20 +2041,37 @@ mod tests {
         assert!(!MobKind::Mule.is_breedable());
     }
     #[test]
+    /// R11: `RunAroundLikeCrazyGoal`: an untamed horse with a rider walks
+    /// to `DefaultRandomPos(5, 4)` spots at 1.2 and, one full update in 25,
+    /// throws the rider (temper + 5) or, by `nextInt(maxTemper) < temper`,
+    /// is tamed to them.
     fn bucking_raises_temper_and_a_full_temper_mount_tames_to_its_rider() {
-        let mut m = Mob::new(MobKind::Horse, DVec3::ZERO, 0.);
+        let mut m = Mob::new(MobKind::Horse, DVec3::new(0.5, 0.0, 0.5), 0.);
+        m.on_ground = true;
         let mut rng = Rng::new(5);
         m.mount.as_mut().unwrap().rider = Some(PlayerId(7));
-        control(&mut m, 2.5, &mut rng);
+        let (mut ticks, mut walked) = (0, false);
+        while m.mount.as_ref().unwrap().rider.is_some() {
+            let (wish, speed) = ctl(&mut m, 0.05, &mut rng).unwrap();
+            walked |= wish.is_some() && (speed - m.goal_speed(1.2)).abs() < 1e-9;
+            ticks += 1;
+            assert!(ticks < 2000);
+        }
+        assert!(walked, "it runs around on a path at 1.2");
+        assert!(ticks > 2, "the roll is one full update in 25, not at once: {ticks}");
         let s = m.mount.as_ref().unwrap();
         assert_eq!((s.temper, s.rider, s.tame), (5, None, false));
         let s = m.mount.as_mut().unwrap();
         s.temper = 100;
         s.rider = Some(PlayerId(7));
-        control(&mut m, 2.5, &mut rng);
+        let mut ticks = 0;
+        while !m.mount.as_ref().unwrap().tame {
+            ctl(&mut m, 0.05, &mut rng);
+            ticks += 1;
+            assert!(ticks < 2000);
+        }
         let s = m.mount.as_ref().unwrap();
-        assert!(s.tame);
-        assert_eq!(s.owner, Some(PlayerId(7)));
+        assert_eq!((s.owner, s.rider), (Some(PlayerId(7)), Some(PlayerId(7))));
     }
     #[test]
     fn pig_needs_a_saddle_and_matching_stick_and_boost_uses_durability_once() {
@@ -2071,7 +2148,7 @@ mod tests {
         // v1.0 Track 7: the released jump waits for the Java ridden tick.
         // `LocalPlayer`: the press tick starts at 0, nine held ticks reach
         // 0.9, a full jump.
-        control(&mut m, 0.05, &mut Rng::new(1));
+        ctl(&mut m, 0.05, &mut Rng::new(1));
         let charge = m.mount.as_mut().unwrap().take_pending_jump().unwrap();
         assert_eq!(charge, 9.0 * 0.1f32);
         assert_eq!(crate::entity::mob::equine::jump_scale(charge), 1.0);
@@ -2127,7 +2204,7 @@ mod tests {
             s.slots[0] = Some(Stack::new(Item::SADDLE, 1));
             let item = if kind == MobKind::Pig { Item::CARROT_ON_A_STICK } else { Item::WARPED_FUNGUS_ON_A_STICK };
             s.input(kind, &Player::new(DVec3::ZERO), MoveInput::default(), Some(item), None);
-            assert_eq!(control(&mut m, 0.05, &mut Rng::new(1)).unwrap().1, speed);
+            assert_eq!(ctl(&mut m, 0.05, &mut Rng::new(1)).unwrap().1, speed);
         }
     }
     #[test]

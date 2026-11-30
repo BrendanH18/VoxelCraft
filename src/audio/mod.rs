@@ -15,6 +15,7 @@
 
 pub mod block_sounds;
 mod breeze;
+pub mod building;
 mod bundle;
 mod combat;
 mod crafter;
@@ -27,6 +28,7 @@ mod fox;
 mod goat;
 pub mod horns;
 mod illager;
+mod leads;
 mod minecart;
 pub mod mixer;
 mod mounts;

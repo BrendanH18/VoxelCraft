@@ -960,6 +960,18 @@ fn controls_list_javas_toggles_and_auto_jump_in_order() {
     use controls::ControlsId as C;
     assert!(at(C::Sneak) < at(C::Sprint) && at(C::Sprint) < at(C::Attack));
     assert!(at(C::Attack) < at(C::Use) && at(C::Use) < at(C::AutoJump));
+    // v1.0 round 2 R1: Sprint Window follows Auto-Jump, 7 ticks by default.
+    assert!(at(C::AutoJump) < at(C::SprintWindow));
+    assert_eq!(label(&controls, &host, C::SprintWindow), "Sprint Window: 7");
+    controls.slide(&mut host, C::SprintWindow, 0.0);
+    assert_eq!(
+        (host.settings.sprint_window, label(&controls, &host, C::SprintWindow).as_str()),
+        (0, "Sprint Window: OFF")
+    );
+    controls.slide(&mut host, C::SprintWindow, 1.0);
+    assert_eq!(host.settings.sprint_window, 10);
+    controls.slide(&mut host, C::SprintWindow, 0.7);
+    assert_eq!(host.settings.sprint_window, 7);
     assert_eq!(label(&controls, &host, C::Attack), "Attack/Destroy: Hold");
     assert_eq!(label(&controls, &host, C::Use), "Use Item/Place Block: Hold");
     assert_eq!(label(&controls, &host, C::AutoJump), "Auto-Jump: OFF");
