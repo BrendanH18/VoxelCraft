@@ -312,8 +312,7 @@ fn a_sting_on_a_mob_leaves_the_bee_stung() {
     e.mobs[a].bee.as_mut().unwrap().anger = 300;
     e.mobs[a].bee.as_mut().unwrap().angry_mob = Some(pig);
     let attacker = e.mobs[a].uid;
-    let mut events =
-        vec![EntityEvent::MobHit { target: pig, attacker, damage: 2.0, knockback: DVec3::X, melee: true }];
+    let mut events = vec![EntityEvent::MobHit { target: pig, attacker, damage: 2.0, knockback: DVec3::X, melee: true }];
     e.resolve_mob_hits(&mut events);
     let s = e.mobs[a].bee.unwrap();
     assert!(s.stung && s.anger == 0 && s.angry_mob.is_none(), "{s:?}");
