@@ -64,6 +64,7 @@ impl World {
                 {
                     self.edit(at, Block::AIR, true);
                     self.spill_block(at, h);
+                    self.post_destroyed(at, h);
                     at -= IVec3::Y;
                 }
                 continue;
@@ -73,6 +74,7 @@ impl World {
             {
                 self.edit(q, Block::AIR, true);
                 self.spill_block(q, b);
+                self.post_destroyed(q, b);
                 continue;
             }
             if let Some((lower, upper)) = ob::double_of(b) {
@@ -80,6 +82,8 @@ impl World {
                 let partner = Block(if upper { lower.0 } else { lower.0 + 1 });
                 if self.get_block(other).is_some_and(|o| o.canonical() != partner) {
                     self.edit(q, Block::AIR, true);
+                    // v1.0 R15b (AUT-01b): `updateOrDestroy`'s `block_destroy`.
+                    self.post_destroyed(q, b);
                     // Tall grass and large fern loot needs both halves
                     // (`location_check`), so an orphaned lower half drops nothing.
                     if !upper && !matches!(b, ob::LARGE_FERN | ob::DOUBLE_TALL_GRASS) {

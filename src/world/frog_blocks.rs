@@ -122,6 +122,8 @@ impl World {
                 if self.get_block(at) == Some(FROGSPAWN) && self.get_block(at - IVec3::Y).is_some_and(|b| !supports(b))
                 {
                     self.edit(at, Block::AIR, false);
+                    // v1.0 R15b (AUT-01b): `updateOrDestroy`'s `block_destroy`.
+                    self.post_destroyed(at, FROGSPAWN);
                 }
             }
         }
@@ -132,6 +134,8 @@ impl World {
         }
         let valid = self.get_block(p - IVec3::Y).is_some_and(supports);
         self.edit(p, Block::AIR, false);
+        // v1.0 R15b (AUT-01b): `destroyBlock(pos, false)`'s `block_destroy`.
+        self.post_destroyed(p, FROGSPAWN);
         if valid {
             let count = 2 + (self.roll() % 4) as u8;
             self.hatched_tadpoles.push((p, count));

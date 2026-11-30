@@ -765,6 +765,8 @@ impl World {
         }
         self.particles.push(crate::particles::Request::Break { cell: p, block: b });
         self.edit(p, Block::AIR, true);
+        // v1.0 R15b (AUT-01b): `destroyBlock`'s `block_destroy`.
+        self.post_destroyed(p, b);
         self.update_chorus(p);
     }
 
@@ -820,6 +822,9 @@ impl World {
         self.spill_block(p, b);
         self.particles.push(crate::particles::Request::Break { cell: p, block: b });
         self.set_block(p, Block::AIR);
+        // v1.0 R15b (AUT-01b): `block_destroy` from the projectile.
+        let projectile = crate::world::vibration::EventSource::projectile(None);
+        self.emit_block_event(p, crate::world::vibration::GameEvent::BlockDestroy, projectile, Some(b));
         true
     }
 }

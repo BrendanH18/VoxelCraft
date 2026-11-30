@@ -833,7 +833,9 @@ pub fn silk_drop(b: Block) -> Option<Item> {
 
 /// Plants, snow and vines that placing a block overwrites.
 pub fn replaceable(b: Block) -> bool {
-    matches!(b.0, 1910 | 1949 | 1962..=1964 | 2049..=2052 | 2054..=2057 | 2030 | 2031)
+    // v1.0 R15b (AUT-04b): pale hanging moss (2030, 2031) isn't
+    // `Properties.replaceable()` in 26.3 and has no `canBeReplaced` of its own.
+    matches!(b.0, 1910 | 1949 | 1962..=1964 | 2049..=2052 | 2054..=2057)
 }
 
 /// Java's `BlockTags.CLIMBABLE` members from this module.

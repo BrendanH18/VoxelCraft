@@ -353,6 +353,7 @@ impl Arrow {
         self.turn_toward_motion();
         self.vel.y -= GRAVITY * dt;
         let delta = self.vel * dt;
+        let start = self.pos;
         let steps = (delta.length() / STEP).ceil().max(1.0) as u32;
         // `Entity.baseTick` (in flight only) burns the fire down a tick at a time.
         self.fire = self.fire.saturating_sub((dt * 20.0).round() as u16);
@@ -706,6 +707,12 @@ impl Arrow {
                 return false;
             }
         }
+        // v1.0 R15b (ENV-01a): the bubble columns it flew through
+        // (`AbstractArrow.onAboveBubbleColumn` and `onInsideBubbleColumn`,
+        // only while not in the ground).
+        if let Some(dy) = bubble_columns(world, start, self.pos, ARROW_HALF, ARROW_HEIGHT, self.vel.y / 20.0, false) {
+            self.vel.y = dy * 20.0;
+        }
         self.age < MAX_FLIGHT && self.pos.y > -64.0
     }
 
@@ -913,6 +920,57 @@ impl Touched {
     }
 }
 
+/// v1.0 R15b (ENV-01a): the bubble columns a box (`half` each way across,
+/// `height` tall) touches moving `from` to `to`, each cell once
+/// (`applyEffectsFromBlocks`), acting on the vertical speed `dy` (blocks
+/// per tick) through `BubbleColumnBlock.entityInside`: `Projectile`'s
+/// uncapped `onAboveBubbleColumn` / `onInsideBubbleColumn` (-0.03 over
+/// magma, +0.1 at an upward column's top, +0.06 under it), or with `capped`
+/// `Entity`'s (an Ender pearl's), [`crate::world::bubble::push`]. `None`
+/// outside columns. Returns too where the box was above a column's top,
+/// for its splashes (`sendBubbleColumnParticles`).
+pub(super) fn bubble_columns<W: BlockSource + ?Sized>(
+    world: &W,
+    from: DVec3,
+    to: DVec3,
+    half: f64,
+    height: f64,
+    mut dy: f64,
+    capped: bool,
+) -> Option<f64> {
+    use crate::world::{block::Block, bubble};
+    let mut seen: Vec<glam::IVec3> = Vec::new();
+    let samples = ((to - from).length() / 0.25).ceil().clamp(1.0, 64.0) as u32;
+    for i in 0..=samples {
+        let at = from.lerp(to, f64::from(i) / f64::from(samples));
+        let (min, max) = (at - DVec3::new(half, 0.0, half), at + DVec3::new(half, height, half));
+        let (lo, hi) = (min.floor().as_ivec3(), (max - DVec3::splat(1e-7)).floor().as_ivec3());
+        for y in lo.y..=hi.y {
+            for z in lo.z..=hi.z {
+                for x in lo.x..=hi.x {
+                    let p = glam::IVec3::new(x, y, z);
+                    let Some(b) = world.block(p).filter(|&b| bubble::is_column(b)) else { continue };
+                    if seen.contains(&p) {
+                        continue;
+                    }
+                    seen.push(p);
+                    let (down, surface) = (bubble::drags(b), world.block(p + glam::IVec3::Y) == Some(Block::AIR));
+                    dy = if capped {
+                        bubble::push(dy, down, surface)
+                    } else {
+                        dy + match (down, surface) {
+                            (true, _) => -0.03,
+                            (false, true) => 0.1,
+                            (false, false) => 0.06,
+                        }
+                    };
+                }
+            }
+        }
+    }
+    (!seen.is_empty()).then_some(dy)
+}
+
 /// The cells the box sweeps, sampled every quarter block along the move.
 pub(super) fn touched_blocks<W: BlockSource + ?Sized>(
     world: &W,
@@ -1049,6 +1107,36 @@ mod tests {
     use crate::world::block::Block;
     use crate::world::terrain::Dimension;
     use glam::IVec3;
+
+    /// v1.0 R15b (ENV-01a): `Projectile`'s bubble column handlers add to
+    /// the vertical speed for every column cell the move touches, once each
+    /// and uncapped: +0.06 inside an upward column, +0.1 at its top, -0.03
+    /// over magma; `Entity`'s (an Ender pearl's) cap as `bubble::push`.
+    #[test]
+    fn projectiles_meet_bubble_columns_once_a_cell() {
+        use crate::world::bubble::{DOWN, UP};
+        let mut g = Grid::flat(0);
+        for y in 0..5 {
+            g.set(IVec3::new(0, y, 0), UP);
+            g.set(IVec3::new(2, y, 0), DOWN);
+        }
+        let inside = DVec3::new(0.5, 1.2, 0.5);
+        // One cell inside, once however long the box lingers in it.
+        assert_eq!(bubble_columns(&g, inside, inside + DVec3::Y * 0.3, 0.125, 0.25, 0.0, false), Some(0.06));
+        // Rising through two cells and into the top one: 0.06 + 0.06 + 0.1.
+        let up = bubble_columns(&g, DVec3::new(0.5, 2.2, 0.5), DVec3::new(0.5, 4.2, 0.5), 0.125, 0.25, 0.0, false);
+        assert!((up.unwrap() - 0.22).abs() < 1e-9, "{up:?}");
+        // Uncapped, where an `Entity` stops at 0.7 inside a column.
+        let uncapped = bubble_columns(&g, inside, inside, 0.125, 0.25, 0.68, false).unwrap();
+        assert!((uncapped - 0.74).abs() < 1e-9, "{uncapped}");
+        assert_eq!(bubble_columns(&g, inside, inside, 0.125, 0.25, 0.68, true), Some(0.7));
+        // Over magma.
+        let down = DVec3::new(2.5, 1.2, 0.5);
+        assert_eq!(bubble_columns(&g, down, down, 0.125, 0.25, 0.0, false), Some(-0.03));
+        // Outside a column nothing happens.
+        let out = DVec3::new(5.5, 1.2, 0.5);
+        assert_eq!(bubble_columns(&g, out, out, 0.125, 0.25, 0.0, false), None);
+    }
 
     #[test]
     fn mob_arrows_hit_other_mobs_skip_the_shooter_and_keep_mob_credit() {

@@ -843,10 +843,10 @@ impl Mob {
             if count > 0 {
                 events.push(EntityEvent::DropEquipment { stack: Stack::new(Item::SWEET_BERRIES, count), pos });
             }
-            events.push(EntityEvent::AnimalBlock { cell, from: b, to: ob::berry_bush(1) });
+            events.push(EntityEvent::AnimalBlock { cell, from: b, to: ob::berry_bush(1), by: None });
         } else if glow_berries(b) {
             events.push(EntityEvent::DropEquipment { stack: Stack::new(Item::GLOW_BERRIES, 1), pos });
-            events.push(EntityEvent::AnimalBlock { cell, from: b, to: Block(b.0 - 1) });
+            events.push(EntityEvent::AnimalBlock { cell, from: b, to: Block(b.0 - 1), by: None });
         }
     }
 

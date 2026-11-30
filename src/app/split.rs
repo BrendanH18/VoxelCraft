@@ -195,6 +195,46 @@ impl Game {
         }
     }
 
+    /// v1.0 R15b: one client tick of the lightmap's flicker and a Wither
+    /// boss bar's darkening (`BossHealthOverlay.shouldDarkenScreen`: any
+    /// Wither whose bar the host sees).
+    pub(super) fn tick_lightmap_clock(&mut self) {
+        let darken = !self.mobs.entities.wither_bars(self.session.player.pos).is_empty();
+        self.lightmap_clock.tick(voxelcraft::enchant::roll, darken);
+        // `ClientLevel.tick`: the End's flashes run on its clock (here the
+        // day clock: `day_count` days and the time of day, in ticks).
+        if self.dimension == crate::world::terrain::Dimension::End {
+            let clock = self.day_count.saturating_mul(24_000) + (self.day_time * 24_000.0).round() as i64;
+            self.end_flash.tick(clock);
+        }
+    }
+
+    /// v1.0 R15b: the lightmap inputs for a frame `partial` ticks on.
+    pub(super) fn lightmap_inputs(&self, partial: f32) -> crate::render::LightmapInputs {
+        let end = self.dimension == crate::world::terrain::Dimension::End;
+        let flash = if end { self.end_flash.intensity(partial) } else { 0.0 };
+        crate::render::LightmapInputs {
+            block_factor: self.lightmap_clock.block_factor(),
+            boss_darkening: self.lightmap_clock.boss_darkening(partial),
+            end_flash: (flash > 1.0e-5).then(|| {
+                let [x, y, z] = self.end_flash.direction();
+                [x, y, z, flash]
+            }),
+        }
+    }
+
+    /// v1.0 R15b: `LightmapRenderStateExtractor`'s End flash on the sky
+    /// factor (unless Hide Sky Flashes is on): all of it, or a third under
+    /// a boss bar that fogs the world (the dragon's).
+    pub(super) fn end_flash_light(&self, partial: f32) -> f32 {
+        if self.dimension != crate::world::terrain::Dimension::End || self.settings.hide_lightning_flashes {
+            return 0.0;
+        }
+        let flash = self.end_flash.intensity(partial);
+        let fog = self.mobs.entities.fight.as_ref().is_some_and(|f| f.boss_bar(self.session.player.pos).is_some());
+        if fog { flash / 3.0 } else { flash }
+    }
+
     /// Java 26.3's fog, sky and clouds seen from `camera` in view `view`
     /// (0 is the host's) by a player with `vitals`, looking along `forward`.
     /// Each view keeps its own biome blend, rain fog and water vision, as
@@ -282,6 +322,7 @@ impl Game {
             darkness,
             night_vision: if darkness.is_some() { 0.0 } else { effects.night_vision(scene.alpha as f32) },
             water_vision: if medium == Medium::Water { atm::water_vision(state.water_ticks as u32) } else { 0.0 },
+            boss_darkening: self.lightmap_clock.boss_darkening(scene.alpha as f32),
         };
         state.rain.update(&eye, scene.ticks);
         Atmosphere {
@@ -389,6 +430,7 @@ impl Game {
                 a.inventory.get(a.selected).map(|s| s.item),
                 a.session.item_swap_scale(a.selected, 1.0),
                 a.session.draw_ticks(),
+                a.session.player.hands_busy,
             );
         }
     }
@@ -563,7 +605,11 @@ impl Game {
                 sky_light_color: [1.0; 3],
                 clouds: self.cloud_params(scene, atmosphere.cloud_color),
                 cloud_color: [0.0; 4],
-                daylight: if self.dimension.has_sky() { atmosphere.sky_light.0 } else { scene.sky.daylight },
+                daylight: if self.dimension.has_sky() {
+                    atmosphere.sky_light.0
+                } else {
+                    scene.sky.daylight + self.end_flash_light(scene.alpha as f32)
+                },
                 zenith_color: [0.0; 3],
                 sun_dir: scene.sky.sun_dir,
                 dimension: self.dimension,
@@ -612,6 +658,7 @@ impl Game {
                     scene.alpha as f32,
                     self.settings.darkness_effect_scale,
                 ),
+                lightmap: self.lightmap_inputs(scene.alpha as f32),
                 ui,
                 // Controller players' screens are in-game panels: no blur.
                 blur: 0,

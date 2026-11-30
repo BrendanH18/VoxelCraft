@@ -274,9 +274,9 @@ impl PlayerSession {
     pub fn block_takes_use(&self, slot: usize, world: &World, sneaking: bool) -> bool {
         let held = self.inventory.get(slot).map(|s| s.item);
         let Some((pos, _)) = self.block_target(world) else { return false };
+        // v1.0 R15b (ENV-01b): riders too (`useItemOn` has no vehicle check).
         if world.get_block(pos).and_then(crate::world::copper_golem_statue::decode).is_some() {
-            return self.player.vehicle.is_none()
-                && !(sneaking && (held.is_some() || self.inventory.offhand.is_some()));
+            return !(sneaking && (held.is_some() || self.inventory.offhand.is_some()));
         }
         crate::content::interaction::block_use_precedes_stack(
             world,
@@ -318,6 +318,11 @@ impl PlayerSession {
         }
         if !self.player.pos.is_finite() || !self.player.yaw.is_finite() || !self.player.pitch.is_finite() {
             return Err("player view is unavailable");
+        }
+        // v1.0 R15b (ENV-01b): `Minecraft.startUseItem` does nothing while
+        // the hands steer a boat.
+        if self.player.hands_busy {
+            return Err("hands are busy steering");
         }
         let mut tool_broken = None;
         let mut off_hand = false;
@@ -426,8 +431,10 @@ impl PlayerSession {
         if let Some(u) = used {
             self.item_use_event(world, entities, u);
         }
-        // Riders use items (Java `Item.use` has no vehicle check) but not blocks.
-        if used.is_none() && self.player.vehicle.is_none() {
+        // v1.0 R15b (ENV-01b): riders use blocks too (doors, chests, levers):
+        // `startUseItem`'s `useItemOn` has no vehicle check, only
+        // `isHandsBusy` (above).
+        if used.is_none() {
             used = self.use_block(slot, world, entities, ctx, tool_broken)?;
         }
         Ok(used)

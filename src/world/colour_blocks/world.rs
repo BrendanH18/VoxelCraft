@@ -95,6 +95,7 @@ impl World {
             if breaks {
                 self.edit(at, Block::AIR, true);
                 self.spill_block(at, b);
+                self.post_destroyed(at, b);
             }
         }
     }

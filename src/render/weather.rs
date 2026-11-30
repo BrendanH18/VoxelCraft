@@ -15,7 +15,7 @@ pub struct WeatherVertex {
     pub uv: [f32; 2],
     /// Per-column random offset, so neighbouring sheets don't match.
     pub seed: f32,
-    /// x: 255 for snow, y: sky light, z: opacity.
+    /// x: 255 for snow, y: sky light, z: opacity, w: block light (levels × 17).
     pub params: [u8; 4],
 }
 
