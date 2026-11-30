@@ -94,6 +94,8 @@ impl Entities {
         self.panda_upkeep(dt, world, ctx, &mut events);
         self.armadillo_upkeep(dt, world, ctx, &mut events);
         self.ocelot_upkeep(dt, ctx);
+        // R11c: the cats' and ocelots' target selectors.
+        self.feline_upkeep(world, ctx, &mut events);
         self.fox_upkeep(ctx);
         self.wolf_upkeep(world, ctx);
         self.fox_village_stroll(world, ctx);

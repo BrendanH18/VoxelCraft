@@ -230,6 +230,9 @@ impl Game {
             in_water: self.session.player.in_water,
             swimming: self.session.player.swimming,
             time_since_rest: self.session.vitals.time_since_rest,
+            // R11c: `isSleeping` and `getSleepTimer()` (cats relax on it).
+            sleeping: self.session.sleeping.is_some(),
+            sleep_ticks: self.session.sleeping.map_or(0, |t| (t * 20.0) as u32),
             sprinting: self.session.player.sprinting,
             blocking: self.session.blocking(),
             fall_flying: self.session.player.fall_flying,

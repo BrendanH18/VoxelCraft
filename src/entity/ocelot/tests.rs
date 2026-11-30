@@ -244,22 +244,29 @@ fn ocelot_hunts_chickens_and_baby_land_turtles_and_repels_creepers() {
     let mut e = Entities::new(8);
     ocelot(&mut e);
     e.spawn(MobKind::Chicken, DVec3::new(1.2, 64.0, 0.5));
-    for _ in 0..30 {
+    for _ in 0..60 {
         e.update(0.05, &w, &ctx());
     }
     assert!(e.mobs.iter().filter(|m| m.kind == MobKind::Chicken).all(|m| m.health < 4.0));
+    // R11c: the target selector's `NearestAttackableTargetGoal<Turtle>`
+    // takes only a baby turtle out of the water.
     e.mobs.truncate(1);
-    e.mobs[0].ocelot.as_mut().unwrap().prey = None;
     e.spawn(MobKind::Turtle, DVec3::new(1.2, 64.0, 0.5));
-    e.ocelot_upkeep(0.5, &ctx());
-    assert!(e.mobs[0].ocelot.as_ref().unwrap().prey.is_none());
+    e.ensure_mob_ids();
     e.mobs[1].baby = true;
     e.mobs[1].in_water = true;
-    e.ocelot_upkeep(0.5, &ctx());
-    assert!(e.mobs[0].ocelot.as_ref().unwrap().prey.is_none());
+    for _ in 0..100 {
+        e.feline_upkeep(&w, &ctx(), &mut Vec::new());
+        e.mobs[0].goals.ticks += 1;
+        e.mobs[1].in_water = true;
+    }
+    assert!(e.mobs[0].feline_target().is_none());
     e.mobs[1].in_water = false;
-    e.ocelot_upkeep(0.5, &ctx());
-    assert!(e.mobs[0].ocelot.as_ref().unwrap().prey.is_some());
+    for _ in 0..100 {
+        e.feline_upkeep(&w, &ctx(), &mut Vec::new());
+        e.mobs[0].goals.ticks += 1;
+    }
+    assert_eq!(e.mobs[0].feline_target().map(|(u, _)| u), Some(e.mobs[1].uid));
     let mut e = Entities::new(9);
     e.spawn(MobKind::Creeper, DVec3::new(3.5, 64.0, 0.5));
     ocelot(&mut e);

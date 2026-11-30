@@ -120,6 +120,11 @@ impl Mob {
                 v["bee_roll"] = json!(true);
             }
         }
+        // R11c: a cat's `IS_LYING` and `RELAX_STATE_ONE`, and a feline's
+        // crouch and sprint (`customServerAiStep`).
+        if let Some(f) = self.feline() {
+            v["feline"] = json!({"lying": f.lying, "relax": f.relax_one, "crouch": f.crouching, "sprint": f.sprinting});
+        }
         if let Some(a) = &self.animal {
             v["animal"] = json!({
                 "variant": a.variant,
@@ -323,6 +328,14 @@ impl Mob {
             let mut bee = super::bee::State::load(&v["bee"]);
             bee.rolling = v["bee_roll"] == true;
             self.bee = Some(bee);
+        }
+        if matches!(self.kind, MobKind::Cat | MobKind::Ocelot) && v["feline"].is_object() {
+            let w = &v["feline"];
+            let f = self.feline_mut();
+            f.lying = w["lying"] == true;
+            f.relax_one = w["relax"] == true;
+            f.crouching = w["crouch"] == true;
+            f.sprinting = w["sprint"] == true;
         }
         if let (Some(a), w) = (self.animal.as_mut(), &v["animal"])
             && w.is_object()

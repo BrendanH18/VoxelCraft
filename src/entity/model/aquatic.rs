@@ -347,6 +347,20 @@ pub(super) fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
             if m.animal.as_ref().is_some_and(|a| a.owner.is_some()) {
                 p.push(part(CAT_COLLAR, [0.0; 3], Quat::IDENTITY));
             }
+            // R11c: `AdultFelineModel`'s sitting pose (the body raised 45
+            // degrees at the front over folded hind legs) on this model,
+            // and `CatRenderer.setupRotations`' lying down: the whole cat
+            // rolled `rotLerp(lieDownAmount, 0, 90)` degrees onto its side,
+            // shifted 0.4, 0.15 and 0.1 blocks by the amount.
+            let a = &m.anim;
+            let lie = lerp(alpha, a.o_lie, a.lie);
+            if lie <= 0.0 && m.animal.as_ref().is_some_and(|a| a.sit_pose) {
+                p.turn_about(Vec3::new(0.0, 3.0, -4.0), rx(-PI / 4.0));
+            }
+            if lie > 0.0 {
+                p.turn_about(Vec3::ZERO, Quat::from_rotation_z(lie * PI / 2.0));
+                p.transform(Vec3::new(-0.4, 0.15, 0.1) * 16.0 * lie + Vec3::Y * 3.0 * lie, Quat::IDENTITY);
+            }
             p
         }
         MobKind::Turtle => {

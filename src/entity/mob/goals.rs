@@ -738,6 +738,10 @@ impl Mob {
             .min_by(|a, b| a.pos.distance_squared(self.pos).total_cmp(&b.pos.distance_squared(self.pos)))
             .map(|t| t.id);
         if let Some(t) = self.goals.tempt_player.and_then(|id| ctx.players.iter().find(|t| t.id == id)) {
+            // R11c: `CatTemptGoal.canScare` (`mob::feline`).
+            if self.kind == MobKind::Cat {
+                return self.cat_tempt_allowed(t);
+            }
             return self.ocelot_tempt_allowed(t);
         }
         false
@@ -848,7 +852,13 @@ impl Mob {
                     && !self.unable_to_move_to_owner()
                     && self.owner_target(ctx).is_some_and(|t| t.pos.distance_squared(self.pos) > stop * stop)
             }
-            G::Avoid(_) => !self.nav.is_done() && self.goals.avoiding.is_some(),
+            // R11c: `CatAvoidEntityGoal` and `OcelotAvoidEntityGoal` test
+            // tameness and trust in `canContinueToUse` too.
+            G::Avoid(a) => {
+                !self.nav.is_done()
+                    && self.goals.avoiding.is_some()
+                    && (!matches!(self.kind, MobKind::Cat | MobKind::Ocelot) || self.avoid_allowed(a))
+            }
             // `FleeSunGoal.canContinueToUse`: the path runs.
             G::FleeSun => !self.nav.is_done(),
             G::LayEgg => self.move_to_block_can_continue(world, true),

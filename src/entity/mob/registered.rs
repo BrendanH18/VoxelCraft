@@ -81,6 +81,10 @@ pub(crate) enum Slot {
     /// R11b: the llama's `RangedAttackGoal(1.25, 40, 20)`: it aims and
     /// spits in `Entities::tick_llamas`.
     Spit,
+    /// R11c: goal `i` of the kind's own goals (cats' and ocelots' in
+    /// [`super::feline`]), dispatched by [`Mob::own_can_use`] and its
+    /// siblings.
+    Own(u8),
 }
 
 /// One `goalSelector.addGoal`.
@@ -90,7 +94,7 @@ pub(crate) struct Reg {
     pub slot: Slot,
 }
 
-const fn r(spec: Spec, slot: Slot) -> Reg {
+pub(super) const fn r(spec: Spec, slot: Slot) -> Reg {
     Reg { spec, slot }
 }
 
@@ -249,8 +253,22 @@ const TRADER_LLAMA: &[Reg] = &[
 ];
 
 /// Every registered table, for [`specs`].
-const TABLES: &[&[Reg]] =
-    &[COW, PIG, SHEEP, STRIDER, WOLF, HORSE, ZOMBIE_HORSE, SKELETON_HORSE, POLAR_BEAR, LLAMA, TRADER_LLAMA];
+const TABLES: &[&[Reg]] = &[
+    COW,
+    PIG,
+    SHEEP,
+    STRIDER,
+    WOLF,
+    HORSE,
+    ZOMBIE_HORSE,
+    SKELETON_HORSE,
+    POLAR_BEAR,
+    LLAMA,
+    TRADER_LLAMA,
+    // R11c.
+    super::feline::CAT,
+    super::feline::OCELOT,
+];
 
 /// The goals `kind` registers, if its whole table runs on the shared
 /// selector.
@@ -268,6 +286,9 @@ pub(crate) fn table(kind: MobKind) -> Option<&'static [Reg]> {
         K::PolarBear => POLAR_BEAR,
         K::Llama => LLAMA,
         K::TraderLlama => TRADER_LLAMA,
+        // R11c.
+        K::Cat => super::feline::CAT,
+        K::Ocelot => super::feline::OCELOT,
         _ => return None,
     })
 }
@@ -362,6 +383,7 @@ impl<W: MobWorld + ?Sized> Host for Animal<'_, W> {
             S::PolarMelee => self.m.polar_melee_target(),
             S::Caravan => self.m.caravan_can_use(),
             S::Spit => self.m.spit_target(),
+            S::Own(i) => self.m.own_can_use(world, ctx, self.rng, i),
         }
     }
 
@@ -391,6 +413,7 @@ impl<W: MobWorld + ?Sized> Host for Animal<'_, W> {
             S::PolarMelee => self.m.polar_melee_target(),
             S::Caravan => self.m.caravan_can_continue(),
             S::Spit => self.m.spit_target(),
+            S::Own(i) => self.m.own_can_continue(world, ctx, i),
         }
     }
 
@@ -398,6 +421,7 @@ impl<W: MobWorld + ?Sized> Host for Animal<'_, W> {
         match self.table[goal].slot {
             S::Float | S::Look(_) | S::PolarMelee | S::Caravan | S::Spit => {}
             S::RunAround => self.m.run_around_start(self.world),
+            S::Own(i) => self.m.own_start(self.world, self.rng, i),
             S::Stand => self.m.random_stand_start(),
             S::Melee => self.m.wolf_melee_start(),
             S::Leap => self.m.wolf_leap_start(self.ctx),
@@ -449,6 +473,7 @@ impl<W: MobWorld + ?Sized> Host for Animal<'_, W> {
     fn stop(&mut self, goal: usize) {
         match self.table[goal].slot {
             S::Float | S::Leap | S::RunAround | S::Stand => {}
+            S::Own(i) => self.m.own_stop(self.rng, i),
             // `MeleeAttackGoal.stop`: the navigation stops.
             S::PolarMelee => self.m.stop_navigation(),
             S::Caravan => self.m.caravan_stop(),
@@ -502,6 +527,7 @@ impl<W: MobWorld + ?Sized> Host for Animal<'_, W> {
             S::Float | S::EatGrass | S::Sit | S::Melee | S::Leap | S::Stand | S::PolarMelee | S::Spit => {}
             S::Caravan => self.m.caravan_tick(self.world),
             S::RunAround => self.m.run_around_tick(self.rng),
+            S::Own(i) => self.m.own_tick(self.world, self.ctx, self.rng, i),
             S::Table(t) => {
                 let e = self.entry(t);
                 // R11: so does `WolfAvoidEntityGoal.tick`.
@@ -510,6 +536,10 @@ impl<W: MobWorld + ?Sized> Host for Animal<'_, W> {
                 }
                 if !matches!(e.goal, G::Panic | G::Stroll) {
                     self.m.goal_tick(self.world, self.ctx, self.rng, e);
+                }
+                // R11c: `CatTemptGoal.tick`'s `selectedPlayer`.
+                if e.goal == G::Tempt && self.m.kind == MobKind::Cat {
+                    self.m.cat_tempt_tick(self.rng);
                 }
             }
             S::Look(l) => self.m.look_slot_tick(self.ctx, l),
@@ -624,6 +654,10 @@ impl Mob {
             self.nav.stop();
             return Some((None, 0.0));
         }
+        // R11c: a kind's own goals that move it.
+        if let Some(wish) = self.own_wish(world) {
+            return Some(wish);
+        }
         if let Some(t) = self.goals.running {
             let entry = goals::table(self.kind)[t as usize];
             // `StriderGoToLavaGoal` moves the strider itself every tick, and
@@ -670,6 +704,50 @@ impl Mob {
     pub(super) fn forget_registered(&mut self, t: u8) {
         if let Some(i) = index_of(self.kind, S::Table(t)) {
             self.goals.sel.forget(i);
+        }
+    }
+}
+
+/// R11c: the kinds' own goals ([`Slot::Own`]), by kind.
+impl Mob {
+    pub(super) fn own_can_use<W: MobWorld + ?Sized>(&mut self, w: &W, ctx: &Ctx, rng: &mut Rng, i: u8) -> bool {
+        match self.kind {
+            MobKind::Cat | MobKind::Ocelot => self.feline_can_use(w, ctx, rng, i),
+            _ => false,
+        }
+    }
+
+    pub(super) fn own_can_continue<W: MobWorld + ?Sized>(&mut self, w: &W, ctx: &Ctx, i: u8) -> bool {
+        match self.kind {
+            MobKind::Cat | MobKind::Ocelot => self.feline_can_continue(w, ctx, i),
+            _ => false,
+        }
+    }
+
+    pub(super) fn own_start<W: MobWorld + ?Sized>(&mut self, w: &W, rng: &mut Rng, i: u8) {
+        if matches!(self.kind, MobKind::Cat | MobKind::Ocelot) {
+            self.feline_start(w, rng, i);
+        }
+    }
+
+    pub(super) fn own_stop(&mut self, rng: &mut Rng, i: u8) {
+        if matches!(self.kind, MobKind::Cat | MobKind::Ocelot) {
+            self.feline_stop(rng, i);
+        }
+    }
+
+    pub(super) fn own_tick<W: MobWorld + ?Sized>(&mut self, w: &W, ctx: &Ctx, rng: &mut Rng, i: u8) {
+        let _ = rng;
+        if matches!(self.kind, MobKind::Cat | MobKind::Ocelot) {
+            self.feline_tick(w, ctx, i);
+        }
+    }
+
+    /// This tick's movement from a running own goal, if one moves the mob.
+    fn own_wish<W: MobWorld + ?Sized>(&mut self, w: &W) -> Option<(Option<DVec3>, f64)> {
+        match self.kind {
+            MobKind::Cat | MobKind::Ocelot => self.feline_wish(w),
+            _ => None,
         }
     }
 }

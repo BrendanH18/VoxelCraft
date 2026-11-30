@@ -829,6 +829,21 @@ pub fn seeds(food: Item) -> bool {
     )
 }
 /// `#cat_food`: what tames, heals and breeds cats.
+/// R11c: one roll of `gameplay/cat_morning_gift` (rabbit hide, rabbit
+/// foot, raw chicken, feather, rotten flesh and string at weight 10 each,
+/// phantom membrane at 2).
+pub(crate) fn cat_gift_roll(rng: &mut Rng) -> Item {
+    let roll = rng.next_int(62);
+    match roll / 10 {
+        0 => Item::RABBIT_HIDE,
+        1 => Item::RABBIT_FOOT,
+        2 => Item::RAW_CHICKEN,
+        3 => Item::FEATHER,
+        4 => Item::ROTTEN_FLESH,
+        5 => Item::STRING,
+        _ => Item::PHANTOM_MEMBRANE,
+    }
+}
 pub fn cat_food(food: Item) -> bool {
     matches!(food, Item::COD | Item::SALMON)
 }
@@ -1004,33 +1019,12 @@ impl Entities {
         self.player_hurts = self.player_hurts.wrapping_add(1);
         self.player_hurt_mob.insert(owner, (uid, self.player_hurts));
     }
-    pub fn cat_morning_gifts(&mut self, owner: PlayerId, pos: DVec3) {
-        let eligible: Vec<_> = self
-            .mobs
-            .iter()
-            .filter(|m| {
-                m.kind == MobKind::Cat
-                    && m.alive()
-                    && m.pos.distance_squared(pos) < 100.0
-                    && m.animal.as_ref().is_some_and(|a| a.owner == Some(owner) && !a.sitting)
-            })
-            .map(|m| m.pos)
-            .collect();
-        for at in eligible {
-            if self.rng.chance(0.7) {
-                let roll = self.rng.next_int(62);
-                let item = match roll / 10 {
-                    0 => Item::RABBIT_FOOT,
-                    1 => Item::RABBIT_HIDE,
-                    2 => Item::STRING,
-                    3 => Item::ROTTEN_FLESH,
-                    4 => Item::FEATHER,
-                    5 => Item::RAW_CHICKEN,
-                    _ => Item::PHANTOM_MEMBRANE,
-                };
-                self.scatter(Stack::new(item, 1), at);
-            }
-        }
+    /// The bed code's morning wake of `owner` (`stopSleepInBed(false,
+    /// true)`, which leaves `getSleepTimer()` at 100 for ten ticks). R11c:
+    /// Java's gift comes from each cat whose `CatRelaxOnOwnerGoal` stops
+    /// then (`mob::feline`); `_pos` is no longer needed.
+    pub fn cat_morning_gifts(&mut self, owner: PlayerId, _pos: DVec3) {
+        self.cat_wake.insert(owner, 10);
     }
     pub(super) fn tick_companions<W: MobWorld + ?Sized>(
         &mut self,

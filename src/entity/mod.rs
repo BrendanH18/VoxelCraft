@@ -897,6 +897,11 @@ pub trait MobWorld: BlockSource {
         false
     }
     fn bee_hives(&self, _center: IVec3, _visit: &mut dyn FnMut(IVec3, bool)) {}
+    /// R11c: `ChestBlockEntity.getOpenCount` at `p` (players and copper
+    /// golems looking in); cats sit only on closed chests.
+    fn chest_open_count(&self, _p: IVec3) -> u8 {
+        0
+    }
     fn spawners(&self) -> Vec<(IVec3, MobKind)> {
         Vec::new()
     }
@@ -983,6 +988,9 @@ pub trait MobWorld: BlockSource {
 impl MobWorld for World {
     fn redstone_signal(&self, p: IVec3) -> u8 {
         self.redstone_power(p)
+    }
+    fn chest_open_count(&self, p: IVec3) -> u8 {
+        self.chest_viewers(self.chest_halves(p).0)
     }
     fn bee_night(&self, daylight: f32) -> bool {
         self.beehives.night.unwrap_or(daylight < 0.35)
@@ -1166,6 +1174,10 @@ pub struct Target {
     pub armor_pieces: u8,
     pub sneaking: bool,
     pub time_since_rest: u32,
+    /// R11c: `isSleeping`, and `getSleepTimer()` while asleep (ticks in bed);
+    /// cats relax on a sleeping owner.
+    pub sleeping: bool,
+    pub sleep_ticks: u32,
     /// Ticks of Darkness left (0 without it): wardens and shriekers only
     /// renew it once under 200.
     pub darkness_ticks: u32,
@@ -1276,6 +1288,8 @@ impl Target {
             armor_pieces: 0,
             sneaking: false,
             time_since_rest: 0,
+            sleeping: false,
+            sleep_ticks: 0,
             darkness_ticks: 0,
             head: None,
             invulnerable: false,
@@ -1545,6 +1559,10 @@ pub struct Entities {
     /// hurt counter), which their wolves' `OwnerHurtTargetGoal` takes.
     pub(crate) player_hurt_mob: rustc_hash::FxHashMap<PlayerId, (u32, u32)>,
     pub(crate) player_hurts: u32,
+    /// R11c: owners the bed code woke in the morning, with the ticks left of
+    /// the ten their `getSleepTimer()` stays at 100 or more (cats' morning
+    /// gifts, [`mob::feline`]).
+    pub(crate) cat_wake: rustc_hash::FxHashMap<PlayerId, u8>,
     /// v0.15 Track D: the `max_entity_cramming` gamerule, which caps
     /// Oozing's slimes.
     pub max_entity_cramming: i32,
@@ -1705,6 +1723,7 @@ impl Entities {
             villager_griefing: true,
             player_hurt_by: rustc_hash::FxHashMap::default(),
             player_hurt_mob: rustc_hash::FxHashMap::default(),
+            cat_wake: rustc_hash::FxHashMap::default(),
             player_hurts: 0,
             max_entity_cramming: 24,
             effect_deaths: Vec::new(),
