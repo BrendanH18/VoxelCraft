@@ -175,7 +175,8 @@ fn random_looks_wait_for_a_still_mob_and_yield_to_attacks() {
 }
 
 /// `Mob.updateControlFlags`: a strider carrying a zombified piglin loses
-/// LOOK, so its look goals stop; the rider keeps its own.
+/// LOOK, so its look goals stop; the rider keeps its own (since R12b on its
+/// goal table's selector).
 #[test]
 fn a_mob_steered_strider_stops_its_look_goals_and_the_rider_keeps_its_own() {
     let w = Grid::flat(64);
@@ -186,10 +187,11 @@ fn a_mob_steered_strider_stops_its_look_goals_and_the_rider_keeps_its_own() {
     let mut rider = mob(MobKind::ZombifiedPiglin);
     rider.riding = Some(s.uid | crate::entity::mounts::MOB_VEHICLE);
     let mut looked = false;
-    for _ in 0..3000 {
+    let mut events = Vec::new();
+    for tick in 0..3000 {
         s.head_goals(&w, &near, &mut rng, false);
         assert!(s.head.running.is_none());
-        rider.head_goals(&w, &near, &mut rng, false);
+        rider.zombie_table_tick(&w, &near, None, 2.4, tick % 2 == 0, &mut rng, &mut events);
         looked |= rider.head.running.is_some();
     }
     assert!(looked, "the rider's LookAtPlayerGoal and RandomLookAroundGoal run");
