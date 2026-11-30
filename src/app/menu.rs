@@ -15,6 +15,8 @@ use crate::simulation::difficulty::Difficulty;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum MenuAction {
     Quit,
+    /// v1.0 R17: close the game (Quit Anyway after options failed to save).
+    QuitGame,
 }
 
 impl gui::Host for Game {
@@ -334,6 +336,23 @@ impl Game {
         self.renderer.set_mipmap_levels(s.mipmap_levels);
         self.audio.set_volumes(|source| s.sound_volume(source));
         self.audio.set_subtitles(s.show_subtitles);
+    }
+
+    /// v1.0 R17: writes `options.txt` outside the Options screens (F11,
+    /// F3+H); a failure shows on screen, as a failed world save does.
+    pub(super) fn save_settings_or_show(&mut self) {
+        if let Err(reason) = self.save_settings() {
+            self.show_popup(&options::save_failed_line(&reason));
+        }
+    }
+
+    /// v1.0 R17: closing the window when `options.txt` can't be written
+    /// opens the pause menu and asks, with the reason.
+    pub(super) fn confirm_quit_unsaved(&mut self, reason: String) {
+        if !self.menu.is_open() {
+            self.open_menu();
+        }
+        self.menu.open(options::quit_unsaved(reason, |_| Step::Out(MenuAction::QuitGame)));
     }
 
     /// Writes `options.txt`, logging and returning what went wrong.

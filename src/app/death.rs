@@ -28,6 +28,9 @@ pub(super) trait DeathHost: gui::Host<Out = MenuAction> {
     fn respawn_from_death(&mut self);
     /// The death message ("Alex fell from a high place") and the score.
     fn death_text(&self) -> (Option<String>, u32);
+    /// v1.0 R17: client ticks run so far, which the screens' 20-tick
+    /// delays count (`Screen.tick` runs once a client tick).
+    fn client_ticks(&self) -> u64;
 }
 
 impl DeathHost for Game {
@@ -46,12 +49,16 @@ impl DeathHost for Game {
             .map(|cause| crate::simulation::death_message::line(&self.lan.profile, Some(cause)));
         (cause, self.session.vitals.xp.total)
     }
+
+    fn client_ticks(&self) -> u64 {
+        self.client_ticks
+    }
 }
 
-/// `DeathScreen.tick`: the buttons come alive on the 20th client tick.
+/// `DeathScreen.tick`: the buttons come alive on the 20th client tick
+/// after the screen opens (`++delayTicker == 20`), counted in the game's
+/// own ticks, so a stalled or slow game waits as Java's does.
 pub(super) const DELAY_TICKS: u32 = 20;
-/// [`DELAY_TICKS`] at Java's 20 client ticks a second.
-pub(super) const DELAY: Duration = Duration::from_millis(DELAY_TICKS as u64 * 50);
 /// How long a LAN guest's death screen stays away after Respawn while the
 /// host's answer is on its way.
 const RESPAWN_WAIT: Duration = Duration::from_secs(2);
@@ -71,29 +78,53 @@ pub(super) enum DeathId {
 /// The death screen for a player who died in a world that is `hardcore`.
 pub(super) struct DeathScreen {
     hardcore: bool,
-    opened: Instant,
+    /// The client tick it opened on.
+    opened: u64,
     /// Respawn was pressed (Java greys the button until the screen goes).
     respawning: bool,
 }
 
 impl DeathScreen {
-    pub fn new(hardcore: bool) -> Self {
-        Self::opened_at(hardcore, Instant::now())
-    }
-
-    /// A death screen that opened at `opened` (tests start it in the past).
-    pub fn opened_at(hardcore: bool, opened: Instant) -> Self {
+    /// A death screen opened on client tick `opened`.
+    pub fn new(hardcore: bool, opened: u64) -> Self {
         Self { hardcore, opened, respawning: false }
     }
 
-    fn live(&self) -> bool {
-        self.opened.elapsed() >= DELAY
+    fn live(&self, host: &impl DeathHost) -> bool {
+        live(self.opened, host)
     }
 
     /// `deathScreen.title` or `deathScreen.title.hardcore`.
     pub fn title_text(hardcore: bool) -> &'static str {
         if hardcore { "Game Over!" } else { "You Died!" }
     }
+}
+
+/// Whether 20 client ticks have run since tick `opened`.
+fn live(opened: u64, host: &impl DeathHost) -> bool {
+    live_since(opened, host.client_ticks())
+}
+
+/// Whether 20 client ticks have run from tick `opened` to tick `now`
+/// (also a controller seat's death screen, v1.0 R17).
+pub(super) fn live_since(opened: u64, now: u64) -> bool {
+    now.saturating_sub(opened) >= u64::from(DELAY_TICKS)
+}
+
+/// The death screen's title at twice its size, the death message and the
+/// score with its number in yellow (`DeathScreen.extractRenderState`).
+pub(super) fn draw_text(ui: &mut Ui, title: &str, cause: Option<&str>, score: u32, sw: f32) {
+    let tw = Ui::text_width(title) * TITLE_SCALE;
+    ui.text_scaled(((sw - tw) / 2.0).floor(), TITLE_Y, title, WHITE, TITLE_SCALE);
+    if let Some(msg) = cause {
+        ui.text(((sw - Ui::text_width(msg)) / 2.0).floor(), CAUSE_Y, msg, WHITE);
+    }
+    // `deathScreen.score.value`, the number in yellow.
+    let score = score.to_string();
+    let x = ((sw - Ui::text_width(&format!("Score: {score}"))) / 2.0).floor();
+    let n = x + Ui::text_width("Score: ") + 1.0;
+    ui.text(x, SCORE_Y, "Score: ", WHITE);
+    ui.text(n, SCORE_Y, &score, style::srgb(style::token::YELLOW_TEXT));
 }
 
 /// The two button rects: 200 x 20, centred, at a quarter of the height
@@ -112,9 +143,9 @@ impl<H: DeathHost> Screen<H> for DeathScreen {
         String::new()
     }
 
-    fn widgets(&self, _: &H, size: Size) -> Vec<Widget<DeathId>> {
+    fn widgets(&self, host: &H, size: Size) -> Vec<Widget<DeathId>> {
         let [respawn, title] = button_rects(size);
-        let live = self.live();
+        let live = self.live(host);
         let first = if self.hardcore { "Spectate World" } else { "Respawn" };
         vec![
             Widget::button(DeathId::Respawn, respawn, first).enabled(live && !self.respawning),
@@ -123,7 +154,7 @@ impl<H: DeathHost> Screen<H> for DeathScreen {
     }
 
     fn activate(&mut self, host: &mut H, id: DeathId) -> Step<H> {
-        if !self.live() {
+        if !self.live(host) {
             return Step::Stay;
         }
         match id {
@@ -133,7 +164,7 @@ impl<H: DeathHost> Screen<H> for DeathScreen {
                 Step::Close
             }
             DeathId::TitleScreen if self.hardcore => Step::Out(MenuAction::Quit),
-            DeathId::TitleScreen => Step::push(QuitConfirm::new()),
+            DeathId::TitleScreen => Step::push(QuitConfirm::new(host.client_ticks())),
         }
     }
 
@@ -151,19 +182,8 @@ impl<H: DeathHost> Screen<H> for DeathScreen {
     }
 
     fn draw(&self, host: &H, ui: &mut Ui, (sw, _): Size, _: f32) {
-        let title = Self::title_text(self.hardcore);
-        let tw = Ui::text_width(title) * TITLE_SCALE;
-        ui.text_scaled(((sw - tw) / 2.0).floor(), TITLE_Y, title, WHITE, TITLE_SCALE);
         let (cause, score) = host.death_text();
-        if let Some(msg) = cause {
-            ui.text(((sw - Ui::text_width(&msg)) / 2.0).floor(), CAUSE_Y, &msg, WHITE);
-        }
-        // `deathScreen.score.value`, the number in yellow.
-        let score = score.to_string();
-        let x = ((sw - Ui::text_width(&format!("Score: {score}"))) / 2.0).floor();
-        let n = x + Ui::text_width("Score: ") + 1.0;
-        ui.text(x, SCORE_Y, "Score: ", WHITE);
-        ui.text(n, SCORE_Y, &score, style::srgb(style::token::YELLOW_TEXT));
+        draw_text(ui, Self::title_text(self.hardcore), cause.as_deref(), score, sw);
     }
 }
 
@@ -178,21 +198,18 @@ pub(super) enum ConfirmId {
 /// `DeathScreen.TitleConfirmScreen`: "Are you sure you want to quit?"
 /// over the death screen's red, with Title Screen and Respawn.
 pub(super) struct QuitConfirm {
-    opened: Instant,
+    /// The client tick it opened on.
+    opened: u64,
 }
 
 impl QuitConfirm {
-    pub fn new() -> Self {
-        Self::opened_at(Instant::now())
-    }
-
-    pub fn opened_at(opened: Instant) -> Self {
+    pub fn new(opened: u64) -> Self {
         Self { opened }
     }
 
-    /// `ConfirmScreen.setDelay(20)`.
-    fn live(&self) -> bool {
-        self.opened.elapsed() >= DELAY
+    /// `ConfirmScreen.setDelay(20)`: live when `--delayTicker` reaches 0.
+    fn live(&self, host: &impl DeathHost) -> bool {
+        live(self.opened, host)
     }
 }
 
@@ -215,9 +232,9 @@ impl<H: DeathHost> Screen<H> for QuitConfirm {
         "Are you sure you want to quit?".into()
     }
 
-    fn widgets(&self, _: &H, size: Size) -> Vec<Widget<ConfirmId>> {
+    fn widgets(&self, host: &H, size: Size) -> Vec<Widget<ConfirmId>> {
         let (_, [quit, respawn]) = confirm_layout(size);
-        let live = self.live();
+        let live = self.live(host);
         vec![
             Widget::button(ConfirmId::Quit, quit, "Title Screen").enabled(live),
             Widget::button(ConfirmId::Respawn, respawn, "Respawn").enabled(live),
@@ -225,7 +242,7 @@ impl<H: DeathHost> Screen<H> for QuitConfirm {
     }
 
     fn activate(&mut self, host: &mut H, id: ConfirmId) -> Step<H> {
-        if !self.live() {
+        if !self.live(host) {
             return Step::Stay;
         }
         match id {
@@ -267,7 +284,7 @@ impl Game {
             self.death_respawn_sent = None;
         }
         if dead && !self.respawn_due && !waiting && !self.death.is_open() && self.credits.is_none() {
-            self.death.open(DeathScreen::new(self.hardcore));
+            self.death.open(DeathScreen::new(self.hardcore, self.client_ticks));
         } else if !dead && self.death.is_open() {
             self.death.close();
         }
@@ -365,6 +382,7 @@ mod tests {
     struct Dead {
         respawns: u32,
         clicks: u32,
+        ticks: u64,
     }
 
     impl gui::Host for Dead {
@@ -381,10 +399,14 @@ mod tests {
         fn death_text(&self) -> (Option<String>, u32) {
             (Some("Player fell from a high place".into()), 7)
         }
+        fn client_ticks(&self) -> u64 {
+            self.ticks
+        }
     }
 
     const SIZE: Size = (480.0, 270.0);
-    const LONG_AGO: Duration = Duration::from_secs(5);
+    /// A screen opened this long ago is live (`LONG_AGO` ticks run).
+    const LONG_AGO: u64 = 100;
 
     fn stack(screen: impl Screen<Dead>) -> Stack<Dead> {
         let mut stack = Stack::with_clipboard(Box::new(Memory::default()));
@@ -401,36 +423,54 @@ mod tests {
         stack.mouse_button(host, MouseButton::Left, true, SIZE)
     }
 
+    /// A host `LONG_AGO` ticks after a screen opened on tick 0.
+    fn later() -> Dead {
+        Dead { ticks: LONG_AGO, ..Dead::default() }
+    }
+
     #[test]
-    fn buttons_wait_a_second_then_respawn_on_every_input_path() {
+    fn buttons_wait_twenty_ticks_then_respawn_on_every_input_path() {
         let [respawn, title] = button_rects(SIZE);
         // Mouse: nothing happens before the delay; Respawn after it.
         let mut host = Dead::default();
-        let mut s = stack(DeathScreen::new(false));
+        let mut s = stack(DeathScreen::new(false, 0));
         assert_eq!(click(&mut s, &mut host, centre(respawn)), None);
         assert_eq!(click(&mut s, &mut host, centre(title)), None);
         assert_eq!((host.respawns, s.depth()), (0, 1), "disabled for 20 ticks");
-        let mut s = stack(DeathScreen::opened_at(false, Instant::now() - LONG_AGO));
+        // v1.0 R17: counted in client ticks, not time: 19 aren't enough,
+        // the 20th makes them live.
+        host.ticks = 19;
+        assert_eq!(click(&mut s, &mut host, centre(respawn)), None);
+        assert_eq!(host.respawns, 0, "19 ticks");
+        host.ticks = 20;
         click(&mut s, &mut host, centre(respawn));
-        assert_eq!((host.respawns, s.is_open()), (1, false));
+        assert_eq!((host.respawns, s.is_open()), (1, false), "the 20th tick");
+        // A screen opened later counts from its own tick.
+        let mut s = stack(DeathScreen::new(false, 15));
+        host.ticks = 34;
+        click(&mut s, &mut host, centre(respawn));
+        assert_eq!(host.respawns, 1);
+        host.ticks = 35;
+        click(&mut s, &mut host, centre(respawn));
+        assert_eq!(host.respawns, 2);
         // Keyboard: Escape does nothing; Tab then Enter respawns.
-        let mut host = Dead::default();
-        let mut s = stack(DeathScreen::opened_at(false, Instant::now() - LONG_AGO));
+        let mut host = later();
+        let mut s = stack(DeathScreen::new(false, 0));
         s.key(&mut host, &Key::new(KeyCode::Escape), SIZE);
         assert_eq!(s.depth(), 1, "shouldCloseOnEsc is false");
         s.key(&mut host, &Key::new(KeyCode::Tab), SIZE);
         s.key(&mut host, &Key::new(KeyCode::Enter), SIZE);
         assert_eq!((host.respawns, s.is_open()), (1, false));
         // A controller that hasn't joined: B does nothing, D-pad and A respawn.
-        let mut host = Dead::default();
-        let mut s = stack(DeathScreen::opened_at(false, Instant::now() - LONG_AGO));
+        let mut host = later();
+        let mut s = stack(DeathScreen::new(false, 0));
         s.nav(&mut host, Nav::Back, SIZE);
         assert_eq!(s.depth(), 1);
         s.nav(&mut host, Nav::Down, SIZE);
         s.nav(&mut host, Nav::Activate, SIZE);
         assert_eq!((host.respawns, s.is_open()), (1, false));
         // Before the delay the controller can't land on a button either.
-        let mut s = stack(DeathScreen::new(false));
+        let mut s = stack(DeathScreen::new(false, LONG_AGO));
         s.nav(&mut host, Nav::Down, SIZE);
         s.nav(&mut host, Nav::Activate, SIZE);
         assert_eq!((host.respawns, s.depth()), (1, 1));
@@ -439,29 +479,35 @@ mod tests {
     #[test]
     fn title_screen_asks_first_except_in_hardcore() {
         let [_, title] = button_rects(SIZE);
-        let mut host = Dead::default();
-        let mut s = stack(DeathScreen::opened_at(false, Instant::now() - LONG_AGO));
+        let mut host = later();
+        let mut s = stack(DeathScreen::new(false, 0));
         assert_eq!(click(&mut s, &mut host, centre(title)), None);
         assert_eq!(s.depth(), 2, "the quit confirmation");
-        // Its own 20-tick delay: neither button nor Escape works yet.
+        // Its own 20-tick delay from the tick it opened: neither button nor
+        // Escape works yet.
         let (_, [quit, again]) = confirm_layout(SIZE);
         assert_eq!(click(&mut s, &mut host, centre(quit)), None);
         s.key(&mut host, &Key::new(KeyCode::Escape), SIZE);
         assert_eq!((s.depth(), host.respawns), (2, 0));
-        // Live: Title Screen quits, Respawn (or Escape) respawns.
-        let mut s = stack(QuitConfirm::opened_at(Instant::now() - LONG_AGO));
+        host.ticks = LONG_AGO + 19;
+        assert_eq!(click(&mut s, &mut host, centre(quit)), None);
+        host.ticks = LONG_AGO + 20;
         assert_eq!(click(&mut s, &mut host, centre(quit)), Some(MenuAction::Quit));
-        let mut s = stack(QuitConfirm::opened_at(Instant::now() - LONG_AGO));
+        // Live: Title Screen quits, Respawn (or Escape) respawns.
+        let mut host = later();
+        let mut s = stack(QuitConfirm::new(0));
+        assert_eq!(click(&mut s, &mut host, centre(quit)), Some(MenuAction::Quit));
+        let mut s = stack(QuitConfirm::new(0));
         click(&mut s, &mut host, centre(again));
         assert_eq!((host.respawns, s.is_open()), (1, false));
-        let mut s = stack(QuitConfirm::opened_at(Instant::now() - LONG_AGO));
+        let mut s = stack(QuitConfirm::new(0));
         s.key(&mut host, &Key::new(KeyCode::Escape), SIZE);
         assert_eq!((host.respawns, s.is_open()), (2, false), "Escape answers Respawn");
         // Hardcore: Title Screen leaves at once; Spectate World respawns.
-        let mut host = Dead::default();
-        let mut s = stack(DeathScreen::opened_at(true, Instant::now() - LONG_AGO));
+        let mut host = later();
+        let mut s = stack(DeathScreen::new(true, 0));
         assert_eq!(click(&mut s, &mut host, centre(title)), Some(MenuAction::Quit));
-        let mut s = stack(DeathScreen::opened_at(true, Instant::now() - LONG_AGO));
+        let mut s = stack(DeathScreen::new(true, 0));
         let [spectate, _] = button_rects(SIZE);
         click(&mut s, &mut host, centre(spectate));
         assert_eq!(host.respawns, 1);
@@ -470,13 +516,13 @@ mod tests {
     #[test]
     fn hardcore_offers_spectate_world_and_neither_screen_blurs() {
         let host = Dead::default();
-        let label = |hardcore| match &Screen::<Dead>::widgets(&DeathScreen::new(hardcore), &host, SIZE)[0].kind {
+        let label = |hardcore| match &Screen::<Dead>::widgets(&DeathScreen::new(hardcore, 0), &host, SIZE)[0].kind {
             gui::Kind::Button(l) => l.clone(),
             _ => unreachable!(),
         };
         assert_eq!((label(false).as_str(), label(true).as_str()), ("Respawn", "Spectate World"));
-        assert!(!stack(DeathScreen::new(false)).blurs());
-        assert!(!stack(QuitConfirm::new()).blurs());
+        assert!(!stack(DeathScreen::new(false, 0)).blurs());
+        assert!(!stack(QuitConfirm::new(0)).blurs());
     }
 
     /// v0.18 Track 2: the shared UI's Java numbers against the fixture
@@ -493,7 +539,7 @@ mod tests {
         assert_eq!(d["title_hardcore"], DeathScreen::title_text(true));
         let host = Dead::default();
         let labels = |hardcore| -> Vec<String> {
-            Screen::<Dead>::widgets(&DeathScreen::new(hardcore), &host, SIZE)
+            Screen::<Dead>::widgets(&DeathScreen::new(hardcore, 0), &host, SIZE)
                 .into_iter()
                 .map(|w| match w.kind {
                     gui::Kind::Button(l) => l,
@@ -520,7 +566,7 @@ mod tests {
             [hex(&d["background"][0]), hex(&d["background"][1])]
         );
         let q = &f["quit_confirm"];
-        assert_eq!(Screen::<Dead>::title(&QuitConfirm::new(), &host), q["title"].as_str().unwrap());
+        assert_eq!(Screen::<Dead>::title(&QuitConfirm::new(0), &host), q["title"].as_str().unwrap());
         assert_eq!(q["delay_ticks"], 20);
         let (top, [yes, no]) = confirm_layout(SIZE);
         assert_eq!(yes[1] - top, 9.0 + 2.0 * n(&q["spacing"]) + n(&q["button_padding_top"]));
@@ -558,6 +604,6 @@ mod tests {
     fn labels_follow_the_mode() {
         assert_eq!(DeathScreen::title_text(false), "You Died!");
         assert_eq!(DeathScreen::title_text(true), "Game Over!");
-        assert_eq!(DELAY, Duration::from_secs(1));
+        assert_eq!(DELAY_TICKS, 20);
     }
 }

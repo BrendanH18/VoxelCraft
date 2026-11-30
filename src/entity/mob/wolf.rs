@@ -380,9 +380,11 @@ impl Mob {
 /// The wolf's own random draws for its target goals and anger (Java's
 /// `mob.getRandom()`), kept out of the shared stream the other mobs draw
 /// from.
-fn own_rng(uid: u32, tick: u32, salt: u64) -> Rng {
+/// `stream` picks one of the wolf's separate draw sequences, so two
+/// uses in one tick draw independently.
+fn own_rng(uid: u32, tick: u32, stream: u64) -> Rng {
     let base = (u64::from(uid) << 32) | u64::from(tick);
-    Rng::new(base ^ salt.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x5EED_F00D_A11E_0001)
+    Rng::new(base ^ stream.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x5EED_F00D_A11E_0001)
 }
 
 /// A mob the target goals may pick.
