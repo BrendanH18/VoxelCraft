@@ -1001,7 +1001,10 @@ mod tests {
     fn world() -> World {
         let mut w =
             World::new_headless(std::sync::Arc::new(crate::world::terrain::Generator::new(42)), Default::default(), 2);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        // A guard against a world that never loads, not a timing check: the
+        // Windows CI runner, with every test thread busy, can need far more
+        // than 10 seconds for the first chunks.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
         loop {
             w.update(DVec3::new(0.5, 150.0, 0.5));
             if w.loaded_chunks() > 0 && w.pending_jobs() == 0 {
