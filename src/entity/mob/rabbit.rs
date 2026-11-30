@@ -94,6 +94,10 @@ pub(crate) struct Hop {
     zza: f64,
     /// `startJumping` ran this tick (its `RABBIT_JUMP`).
     pub(crate) started: bool,
+    /// `jumpFromGround`'s entity event 1: the client's
+    /// `spawnSprintParticle` (position, motion, the block's cell and the
+    /// block), for the entity pass to draw.
+    pub(crate) dust: Option<(DVec3, DVec3, IVec3, Block)>,
 }
 
 impl Default for Hop {
@@ -113,6 +117,7 @@ impl Default for Hop {
             speed: 0.0,
             zza: 0.0,
             started: false,
+            dust: None,
         }
     }
 }
@@ -277,6 +282,7 @@ impl Mob {
                 dm.y += f64::from(0.04_f32);
             } else if (self.on_ground || wet && height <= threshold) && h.no_jump_delay == 0 {
                 self.rabbit_jump_from_ground(w, dm, &h, node);
+                h.dust = self.goals.hop.dust.take();
                 h.no_jump_delay = 10;
             }
         } else {
@@ -395,6 +401,24 @@ impl Mob {
         if h.modifier > 0.0 && dm.x * dm.x + dm.z * dm.z < 0.01 {
             let up = if self.baby { 0.5 } else { 1.5 };
             super::swim::move_relative(dm, f64::from(0.1_f32), DVec3::new(0.0, up, 1.0), self.yrot());
+        }
+        // Entity event 1: `spawnSprintParticle` from the block under the
+        // rabbit (`getOnPosLegacy`), unless it draws nothing (air, fluids).
+        let on = (self.pos - DVec3::Y * f64::from(0.2_f32)).floor().as_ivec3();
+        if let Some(block) = w.block(on).filter(|b| *b != Block::AIR && !b.is_fluid()) {
+            let width = self.shape().half_width * 2.0;
+            let here = self.pos.floor().as_ivec3();
+            let roll = |seed: u32| f64::from(crate::entity::mob_anim::roll(self.uid, self.tick_count, seed));
+            let mut x = self.pos.x + (roll(11) - 0.5) * width;
+            let mut z = self.pos.z + (roll(12) - 0.5) * width;
+            if here.x != on.x {
+                x = x.clamp(f64::from(on.x), f64::from(on.x) + 1.0);
+            }
+            if here.z != on.z {
+                z = z.clamp(f64::from(on.z), f64::from(on.z) + 1.0);
+            }
+            let vel = DVec3::new(dm.x * -4.0, 1.5, dm.z * -4.0);
+            self.goals.hop.dust = Some((DVec3::new(x, self.pos.y + 0.1, z), vel, on, block));
         }
     }
 

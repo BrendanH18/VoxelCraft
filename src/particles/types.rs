@@ -279,6 +279,12 @@ impl System {
                 }
             }
             Request::Hit { cell, block, face } => self.hit_block(cell, block, face, world),
+            Request::Terrain { pos, vel, cell, block } => {
+                if self.accept(setting, false, false) {
+                    let p = self.terrain(pos, cell.as_dvec3(), block, vel);
+                    self.pool.spawn(p);
+                }
+            }
             Request::Burst(b) => self.burst(b, setting),
             Request::Tracking(burst) => {
                 if self.tracking.len() == 256 {
