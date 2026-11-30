@@ -185,13 +185,6 @@ pub(super) struct RedstoneState {
 }
 
 impl World {
-    /// Re-evaluate a component once on the next tick (chunk loads, saved queues).
-    fn queue_refresh(&mut self, p: IVec3) {
-        if self.get_block(p).is_some_and(participates) && self.redstone.queued.insert(p) {
-            self.redstone.updates.push_back(p);
-        }
-    }
-
     pub(super) fn park_redstone_update(&mut self, p: IVec3) {
         self.redstone.sleeping_updates.entry(super::chunk::chunk_of(p)).or_default().push(p);
     }

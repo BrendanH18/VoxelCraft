@@ -286,19 +286,6 @@ impl World {
         self.redstone.order.count > 0
     }
 
-    /// Run `f` as one batch: updates it causes wait until it returns, as if
-    /// it ran inside an update. For VoxelCraft behaviour that edits several
-    /// cells and must not see its own half-done edits; ported Java behaviour
-    /// runs unbatched, as Java's does.
-    pub(super) fn batched(&mut self, f: impl FnOnce(&mut World)) {
-        if self.redstone.order.count > 0 {
-            return f(self);
-        }
-        self.redstone.order.count = 1;
-        f(self);
-        self.run_updates();
-    }
-
     /// `Level.updateNeighborsAt`: `neighborChanged` on all six neighbours.
     pub(super) fn update_neighbors_at(&mut self, p: IVec3) {
         self.add_and_run(Update::Multi { source: p, skip: None, idx: 0 });

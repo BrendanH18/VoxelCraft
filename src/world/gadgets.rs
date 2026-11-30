@@ -547,7 +547,8 @@ impl World {
             .map(|(&p, _)| p)
             .collect();
         for p in touched {
-            if self.get_block(p).and_then(wire_state).is_some_and(|(on, _, _)| !on) && !self.redstone_tick_scheduled(p) {
+            if self.get_block(p).and_then(wire_state).is_some_and(|(on, _, _)| !on) && !self.redstone_tick_scheduled(p)
+            {
                 self.tripwire_check_pressed(p, true);
             }
         }
@@ -662,7 +663,7 @@ mod tests {
         }
         // R15d: the string's `onPlace` runs `calculateState` at once, and
         // `emitState` sounds at the far hook, then this one.
-        let sounds: Vec<_> = w.trip_sounds.drain(..).collect();
+        let sounds = std::mem::take(&mut w.trip_sounds);
         assert_eq!(sounds, [(b, Attach), (a, Attach)], "each hook sounds once");
         w.redstone.contacts.insert(IVec3::new(3, 140, 4), Default::default());
         w.redstone.contacts.get_mut(&IVec3::new(3, 140, 4)).unwrap().all = 1;
