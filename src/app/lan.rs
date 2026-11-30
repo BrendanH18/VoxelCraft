@@ -3139,13 +3139,9 @@ impl Game {
         if let Some(item) = broke {
             match attacker {
                 PlayerRef::Host => self.tool_broke(item),
-                PlayerRef::Agent(_) => self.audio.play_in(
-                    crate::audio::SoundSource::Players,
-                    crate::audio::sounds::Sound::Break(crate::audio::sounds::Material::Wood),
-                    Some(attacker_pos + DVec3::Y),
-                    0.8,
-                    (1.3, 1.5),
-                ),
+                PlayerRef::Agent(_) => {
+                    self.audio.play_event(voxelcraft::event_cues::Cue::ItemBreak, Some(attacker_pos), None)
+                }
             }
         }
         true
@@ -3207,7 +3203,7 @@ fn peer_sounds(
             return None;
         }
         // v1.0 final Track F4: horns and discs reach their Java range.
-        let range = sound.java_range().unwrap_or(64.0).max(64.0) as f64;
+        let range = sound.java_range().max(64.0) as f64;
         (pos.distance_squared(me) < range * range)
             .then(|| json!([sound.key(), pos.x, pos.y, pos.z, gain, lo, hi, source.index()]))
     });

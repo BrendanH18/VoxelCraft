@@ -22,8 +22,11 @@ pub enum Effect {
     Consumed,
     PotPlanted,
     PotEmptied,
-    /// An item went into a decorated pot (`DECORATED_POT_INSERT`).
-    PotFilled,
+    /// An item went into a decorated pot (`DECORATED_POT_INSERT`), which now
+    /// holds this share of a full stack in hundredths (`pitchBend`).
+    PotFilled {
+        bend: u8,
+    },
     /// A bucket or bottle traded with a cauldron (`fill`: into the cauldron).
     Cauldron {
         fill: bool,
@@ -32,7 +35,11 @@ pub enum Effect {
         bottle: bool,
     },
     FoodPlaced,
-    Lit,
+    /// A campfire lit (v1.0 second gap round R16: by a fire charge when
+    /// `charge`, else flint and steel).
+    Lit {
+        charge: bool,
+    },
     Doused,
     AnchorCharged,
     /// An ender chest with room above it opens the player's ender inventory.
@@ -117,7 +124,10 @@ pub fn use_block(
             && world.decorated_pot_insert(pos, Stack { count: 1, ..stack })
         {
             take(inventory);
-            return Some(Effect::PotFilled);
+            let bend = world
+                .decorated_pot_item(pos)
+                .map_or(0, |s| (u32::from(s.count) * 100 / u32::from(s.item.max_stack().max(1))) as u8);
+            return Some(Effect::PotFilled { bend });
         }
         return Some(Effect::Consumed);
     }
@@ -183,7 +193,7 @@ pub fn use_block(
                     inventory.wear(slot, 1);
                 }
             }
-            return Some(Effect::Lit);
+            return Some(Effect::Lit { charge: item == Item::FIRE_CHARGE });
         }
         // `ShovelItem.useOn`: dowse a lit fire (never from below).
         if item.as_tool().is_some_and(|(kind, _)| kind == ToolKind::Shovel)

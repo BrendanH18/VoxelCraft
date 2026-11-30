@@ -21,6 +21,7 @@ mod combat;
 mod crafter;
 pub mod creatures;
 mod dsp;
+pub mod event_sounds;
 mod events;
 mod export;
 mod flight;
@@ -58,13 +59,45 @@ use dsp::Rng;
 pub use export::{export_music, export_sounds};
 use mixer::{Command, Mixer};
 pub use sounds::{Bank, BlockCue, Sound};
+
 pub use source::SoundSource;
 use voxelcraft::music::{Context, MusicReader, MusicStream};
 
 /// Horizontal distance between footsteps, in blocks (Minecraft's ~1.67).
-const STRIDE: f64 = 1.67;
-/// Distance swum between strokes.
-const SWIM_STROKE: f64 = 2.4;
+/// v1.0 second gap round R16: a player's `Entity.move` sound state
+/// (`moveDist`, `nextStep`, `crystalSoundIntensity` and when it last rang).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct StepState {
+    pub move_dist: f64,
+    pub next_step: f64,
+    pub crystal: f32,
+    pub crystal_at: f64,
+}
+
+/// `#combination_step_sound_blocks`: wool and moss carpets, the snow layer,
+/// nether sprouts, crimson and warped roots and resin clumps.
+fn combination_step(b: Block) -> bool {
+    let name = b.name();
+    name.ends_with(" carpet")
+        || matches!(name, "snow layer" | "nether sprouts" | "warped roots" | "crimson roots" | "resin clump")
+}
+
+/// `#inside_step_sound_blocks`: powder snow, sculk veins, glow lichen, lily
+/// pads, small amethyst buds, pink petals, wildflowers and leaf litter.
+fn inside_step(b: Block) -> bool {
+    matches!(
+        b.name(),
+        "powder snow"
+            | "sculk vein"
+            | "glow lichen"
+            | "lily pad"
+            | "small amethyst bud"
+            | "pink petals"
+            | "wildflowers"
+            | "leaf litter"
+    )
+}
+
 /// Interval between hit sounds while mining a block: Java's
 /// `MultiPlayerGameMode.continueDestroyBlock` plays one every fourth tick.
 const HIT_INTERVAL: f64 = 0.2;
@@ -100,16 +133,15 @@ pub struct Audio {
     volume: f32,
     rng: Rng,
     // Player-state tracking for footsteps, landings, jumps and water.
-    was_on_ground: bool,
     was_in_water: bool,
     /// Last muffle sent: the share of listeners with their head underwater.
     muffle: f32,
-    prev_vel_y: f64,
     /// The player's feet last frame: steps and strokes count the distance
     /// actually moved (velocity is kept after friction, as Java's is).
     prev_pos: Option<glam::DVec3>,
-    stride: f64,
-    swim: f64,
+    /// v1.0 second gap round R16: the listener's `moveDist`, `nextStep`
+    /// and amethyst chime.
+    steps: StepState,
     /// The block underfoot, whose step sound footsteps play.
     ground: Option<Block>,
     ambience_timer: f64,
@@ -120,6 +152,9 @@ pub struct Audio {
     /// v0.18 Track 9: Closed Captions, and the captions while it is on.
     show_subtitles: bool,
     subtitles: subtitles::Subtitles,
+    /// v1.0 second gap round R16: Notification Time, the captions' display
+    /// time multiplier.
+    notification_time: f64,
     /// The listener's eye, where sounds with no position play.
     listener: DVec3,
     /// When this `Audio` started: captions time their sounds from it.
@@ -145,6 +180,7 @@ impl Audio {
         let master = if muted { 0.0 } else { volume };
         // Read the block sound types now rather than at the first footstep.
         block_sounds::warm();
+        events::warm_ranges();
         let bank = Arc::new(Bank::empty());
         let thread_bank = Arc::clone(&bank);
         let mixer_tx = tx.clone();
@@ -187,13 +223,10 @@ impl Audio {
             suppressed: false,
             volume,
             rng: Rng::new(seed),
-            was_on_ground: true,
             was_in_water: false,
             muffle: 0.0,
-            prev_vel_y: 0.0,
             prev_pos: None,
-            stride: 0.0,
-            swim: 0.0,
+            steps: StepState::default(),
             ground: None,
             ambience_timer: 0.0,
             caves: Vec::new(),
@@ -201,6 +234,7 @@ impl Audio {
             hit_timer: 0.0,
             show_subtitles: false,
             subtitles: Default::default(),
+            notification_time: 1.0,
             listener: DVec3::ZERO,
             clock: Instant::now(),
         }
@@ -226,6 +260,19 @@ impl Audio {
     /// than the sound's own (see [`Sound::source`]), such as a footstep
     /// standing in for a hoe tilling soil (`BLOCKS`).
     pub fn play_in(&mut self, source: SoundSource, sound: Sound, pos: Option<DVec3>, gain: f32, pitch: (f32, f32)) {
+        self.play_ranged(source, sound, pos, gain, pitch, 0.0);
+    }
+
+    /// [`Audio::play_in`] heard to `range` blocks (0: the sound's own).
+    fn play_ranged(
+        &mut self,
+        source: SoundSource,
+        sound: Sound,
+        pos: Option<DVec3>,
+        gain: f32,
+        pitch: (f32, f32),
+        range: f32,
+    ) {
         if self.suppressed {
             return;
         }
@@ -244,7 +291,7 @@ impl Audio {
         let variant = self.rng.next_u32();
         let pitch = self.rng.range(pitch.0, pitch.1);
         let pos = pos.map(|p| p.as_vec3().to_array());
-        let play = Command::Play { sound, variant, gain, pitch, source, pos };
+        let play = Command::Play { sound, variant, gain, pitch, source, pos, range };
         if Bank::lazy(sound) && !self.bank.is_ready(sound) {
             // First use: the audio thread renders it, then plays it.
             self.request(Synth { sound, play: Some(play) });
@@ -293,6 +340,70 @@ impl Audio {
         }
     }
 
+    /// v1.0 second gap round R16: a mob's `Entity.playStepSound`, the
+    /// block's own step at Java's volume and pitch, in the mob's category.
+    pub fn block_step(&mut self, block: Block, pos: DVec3, source: SoundSource) {
+        self.block_sound(block, BlockCue::Step, Some(pos), 1.0, source);
+    }
+
+    /// v1.0 second gap round R16: Java's `1 + (nextFloat() - nextFloat()) *
+    /// width`, the triangular pitch spread many sounds use.
+    pub fn spread(&mut self, width: f32) -> f32 {
+        1.0 + (self.rng.f32() - self.rng.f32()) * width
+    }
+
+    /// v1.0 second gap round R16: one of the Java events that used to play
+    /// a stand-in, at Java's volume (gain at most 1; louder carries farther,
+    /// [`Sound::java_range`]) and pitch roll, in its category unless
+    /// `source` says otherwise (an entity's or the player's own).
+    pub fn play_event(&mut self, cue: voxelcraft::event_cues::Cue, pos: Option<DVec3>, source: Option<SoundSource>) {
+        let (a, b) = (self.rng.f32(), self.rng.f32());
+        let pitch = cue.pitch().roll(a, b);
+        self.play_event_at(cue, pos, source, pitch);
+    }
+
+    /// [`Audio::play_event`] at a pitch the caller worked out.
+    pub fn play_event_at(
+        &mut self,
+        cue: voxelcraft::event_cues::Cue,
+        pos: Option<DVec3>,
+        source: Option<SoundSource>,
+        pitch: f32,
+    ) {
+        let volume = cue.volume_roll(self.rng.f32()).min(1.0);
+        let sound = Sound::Event(cue);
+        self.play_in(source.unwrap_or(sound.source()), sound, pos, volume, (pitch, pitch));
+    }
+
+    /// v1.0 second gap round R16: one of the event cues at a volume and
+    /// pitch the caller rolled as Java does: gain at most 1, and a volume
+    /// above 1 carries it farther (`max(volume, 1)` times its distance).
+    pub fn play_event_with(
+        &mut self,
+        cue: voxelcraft::event_cues::Cue,
+        pos: Option<DVec3>,
+        source: Option<SoundSource>,
+        volume: f32,
+        pitch: f32,
+    ) {
+        let sound = Sound::Event(cue);
+        let distance = sound.java_range() / sound.java_loudness().max(1.0);
+        let source = source.unwrap_or(sound.source());
+        self.play_ranged(source, sound, pos, volume.min(1.0), (pitch, pitch), distance * volume.max(1.0));
+    }
+
+    /// v1.0 second gap round R16: a uniform roll in `0..1` (Java's
+    /// `nextFloat`) for a sound's pitch or volume.
+    pub fn uniform(&mut self) -> f32 {
+        self.rng.f32()
+    }
+
+    /// v1.0 second gap round R16: true one time in `1 / p` (Java's
+    /// `random.nextInt(n) == 0` for sounds the client rolls).
+    pub fn chance(&mut self, p: f32) -> bool {
+        self.rng.f32() < p
+    }
+
     pub fn block_break(&mut self, block: Block, pos: IVec3) {
         self.block_sound(block, BlockCue::Break, Self::at_block(pos), 1.0, SoundSource::Blocks);
     }
@@ -320,6 +431,11 @@ impl Audio {
         self.show_subtitles = on;
     }
 
+    /// v1.0 second gap round R16: Notification Time (0.5 to 10).
+    pub fn set_notification_time(&mut self, multiplier: f64) {
+        self.notification_time = multiplier.clamp(0.5, 10.0);
+    }
+
     /// The captions to draw now for a listener at `ear` looking along
     /// `forward` (`right` to its right), oldest first.
     pub fn subtitles(&mut self, ear: DVec3, forward: DVec3, right: DVec3) -> Vec<subtitles::Shown> {
@@ -327,7 +443,7 @@ impl Audio {
             return Vec::new();
         }
         let time = self.clock.elapsed().as_secs_f64();
-        self.subtitles.shown(ear, forward, right, time)
+        self.subtitles.shown(ear, forward, right, time, self.notification_time)
     }
 
     /// Fades out the world's ambience and lifts underwater muffling (back
@@ -399,29 +515,116 @@ impl Audio {
         self.muted
     }
 
-    /// The block underfoot's step (`cue` Step) or fall sound at the
-    /// listener, `gain` times Java's volume.
-    fn step(&mut self, cue: BlockCue, gain: f32) {
-        if let Some(block) = self.ground {
-            self.block_sound(block, cue, None, gain, SoundSource::Players);
+    /// Another player's footsteps and strokes as Java's `Entity.move`
+    /// plays them (`state` is theirs), at their feet.
+    pub fn other_steps(&mut self, player: &Player, world: &World, moved: DVec3, state: &mut StepState) {
+        self.player_steps(player, world, moved, state, Some(player.pos));
+    }
+
+    /// v1.0 second gap round R16: a player's `Entity.move` sounds for this
+    /// frame's move. `moveDist` grows by 0.6 of the horizontal move (all
+    /// of it on a climbable block); passing `nextStep` (`(int) moveDist +
+    /// 1`) over a block that isn't air plays `Player.playStepSound` on the
+    /// ground or a ladder (in water a stroke and the muffled step), or a
+    /// stroke while swimming (`waterSwimSound`). Flying and sneaking on the
+    /// ground emit nothing (`MovementEmission.NONE`). `at` is `None` for the
+    /// listener's own.
+    fn player_steps(&mut self, player: &Player, world: &World, moved: DVec3, state: &mut StepState, at: Option<DVec3>) {
+        if player.flying || (player.on_ground && player.sneaking) {
+            return;
+        }
+        let feet = player.pos.floor().as_ivec3();
+        let below = (player.pos - DVec3::Y * 0.2).floor().as_ivec3();
+        let supporting = world.get_block(below).unwrap_or(Block::AIR);
+        let climbing = world.get_block(feet).is_some_and(|b| b.is_climbable());
+        let distance = if climbing { moved.length() } else { moved.with_y(0.0).length() };
+        state.move_dist += distance * 0.6;
+        if state.move_dist <= state.next_step || (supporting == Block::AIR && !climbing) {
+            return;
+        }
+        let stroke = |audio: &mut Self| {
+            // `waterSwimSound`: `min(1, √(x²·0.2 + y² + z²·0.2) · 0.35)`.
+            let v = player.vel / 20.0;
+            let volume = ((v.x * v.x * 0.2 + v.y * v.y + v.z * v.z * 0.2).sqrt() * 0.35).min(1.0) as f32;
+            let pitch = audio.spread(0.4);
+            audio.play_in(SoundSource::Players, Sound::Swim, at, volume, (pitch, pitch));
+        };
+        if (player.on_ground || climbing) && !player.swimming {
+            state.next_step = state.move_dist.floor() + 1.0;
+            let ground = if climbing && supporting == Block::AIR { world.get_block(feet) } else { Some(supporting) };
+            let Some(ground) = ground else { return };
+            if player.in_water {
+                stroke(self);
+                self.muffled_step(ground, at);
+            } else {
+                // `getPrimaryStepSoundBlockPos`: a block above the one walked
+                // on in `#inside_step_sound_blocks` or
+                // `#combination_step_sound_blocks` steps instead.
+                let above = world.get_block(below + IVec3::Y).unwrap_or(Block::AIR);
+                if combination_step(above) {
+                    self.block_sound(above, BlockCue::Step, at, 1.0, SoundSource::Players);
+                    self.muffled_step(ground, at);
+                } else if inside_step(above) {
+                    self.block_sound(above, BlockCue::Step, at, 1.0, SoundSource::Players);
+                } else {
+                    self.block_sound(ground, BlockCue::Step, at, 1.0, SoundSource::Players);
+                }
+                // `shouldPlayAmethystStepSound`: at most once a second on
+                // `#crystal_sound_blocks`, louder the longer it goes on.
+                let now = self.clock.elapsed().as_secs_f64();
+                if matches!(ground.name(), "block of amethyst" | "budding amethyst") && now >= state.crystal_at + 1.0 {
+                    let ticks = ((now - state.crystal_at) * 20.0).min(1.0e6);
+                    state.crystal = (state.crystal * 0.997f32.powf(ticks as f32) + 0.07).min(1.0);
+                    let pitch = 0.5 + state.crystal * self.uniform() * 1.2;
+                    let volume = 0.1 + state.crystal * 1.2;
+                    let cue = voxelcraft::event_cues::Cue::AmethystChime;
+                    self.play_event_with(cue, at, Some(SoundSource::Players), volume, pitch);
+                    state.crystal_at = now;
+                }
+            }
+        } else if player.in_water {
+            state.next_step = state.move_dist.floor() + 1.0;
+            stroke(self);
         }
     }
 
-    /// Another player's footsteps: `stride` accumulates the distance they've
-    /// walked on the ground, and a step sounds at their feet every stride.
-    pub fn other_steps(&mut self, player: &Player, world: &World, walked: f64, stride: &mut f64) {
-        if !player.on_ground || player.in_water || player.flying {
-            *stride = STRIDE * 0.6;
-            return;
+    /// `Entity.playMuffledStepSound`: the block's step at a third of its
+    /// volume (`× 0.05` for `× 0.15`) and 0.8 of its pitch.
+    fn muffled_step(&mut self, block: Block, at: Option<DVec3>) {
+        if let Some((sound, gain, pitch)) = block_sounds::play(block, BlockCue::Step) {
+            self.play_in(SoundSource::Players, sound, at, gain / 3.0, (pitch * 0.8, pitch * 0.8));
         }
-        *stride += walked;
-        if *stride < STRIDE {
-            return;
+    }
+
+    /// v1.0 second gap round R16: the listener's landing that hurt
+    /// (`LivingEntity.causeFallDamage`): `entity.player.small_fall` (big
+    /// above 4 damage) at 1 and 1, then `playBlockFallSound`. A landing in
+    /// powder snow from 4 blocks or more (`PowderSnowBlock.fallOn`) plays
+    /// only the small (under 7 blocks) or big fall.
+    /// `at` is `None` for the listener's own landing.
+    pub fn fall_sounds(
+        &mut self,
+        damage: f32,
+        powder_snow_fall: Option<f64>,
+        landed_on: Option<Block>,
+        at: Option<DVec3>,
+    ) {
+        let big = match powder_snow_fall {
+            Some(d) if d >= 4.0 => d >= 7.0,
+            Some(_) => return,
+            None if damage > 0.0 => damage > 4.0,
+            None => return,
+        };
+        if big {
+            self.play_in(SoundSource::Players, Sound::Land, at, 1.0, (1.0, 1.0));
+        } else {
+            self.play_event(voxelcraft::event_cues::Cue::PlayerSmallFall, at, None);
         }
-        *stride -= STRIDE;
-        if let Some(b) = ground_block(player, world) {
-            let gain = if player.sneaking { 0.2 / 0.55 } else { 1.0 };
-            self.block_sound(b, BlockCue::Step, Some(player.pos), gain, SoundSource::Players);
+        // `playBlockFallSound`: the block 0.2 below the feet, unless air.
+        if powder_snow_fall.is_none()
+            && let Some(block) = landed_on.filter(|&b| b != Block::AIR)
+        {
+            self.block_sound(block, BlockCue::Fall, at, 1.0, SoundSource::Players);
         }
     }
 
@@ -458,70 +661,42 @@ impl Audio {
             self.send(Command::Muffle(muffle));
         }
 
-        let speed = player.vel.x.hypot(player.vel.z);
         // A jump of more than a few blocks in one frame is a teleport, not a walk.
         let moved = self.prev_pos.map_or(glam::DVec3::ZERO, |p| player.pos - p);
         let moved = if moved.length_squared() > 16.0 { glam::DVec3::ZERO } else { moved };
         self.prev_pos = Some(player.pos);
-        if player.on_ground && !player.in_water {
-            if let Some(b) = ground_block(player, world) {
-                if self.ground != Some(b) {
-                    self.prefetch_block(b);
-                }
-                self.ground = Some(b);
+        if player.on_ground
+            && !player.in_water
+            && let Some(b) = ground_block(player, world)
+        {
+            if self.ground != Some(b) {
+                self.prefetch_block(b);
             }
-            if !self.was_on_ground {
-                // Landed: the impact speed is last frame's fall velocity.
-                // A hard landing plays the block's fall sound
-                // (`playBlockFallSound`), a soft one a step.
-                let impact = -self.prev_vel_y;
-                if impact > 12.0 {
-                    let g = ((impact - 12.0) / 16.0).clamp(0.35, 1.0) as f32;
-                    self.play(Sound::Land, None, g, (0.9, 1.05));
-                    self.step(BlockCue::Fall, 1.0);
-                } else if impact > 4.0 {
-                    self.step(BlockCue::Step, 0.45 / 0.55);
-                }
-                self.stride = 0.0;
-            } else if speed > 0.5 {
-                self.stride += moved.with_y(0.0).length();
-                if self.stride >= STRIDE {
-                    self.stride -= STRIDE;
-                    // Sneaking is near silent.
-                    self.step(BlockCue::Step, if player.sneaking { 0.2 / 0.55 } else { 1.0 });
-                }
-            } else {
-                // Standing still: the first step comes soon after moving.
-                self.stride = STRIDE * 0.6;
-            }
+            self.ground = Some(b);
         }
-        if self.was_on_ground && !player.on_ground && player.vel.y > 4.0 && !player.in_water {
-            self.step(BlockCue::Step, 0.35 / 0.55); // jump push-off
-        }
-
+        // v1.0 second gap round R16: Java's steps and strokes
+        // (`Entity.move`); landings sound from the fall damage
+        // ([`Audio::fall_sounds`]), as Java's `causeFallDamage` plays them, and
+        // a jump makes none.
+        let mut state = std::mem::take(&mut self.steps);
+        self.player_steps(player, world, moved, &mut state, None);
+        self.steps = state;
+        // `Entity.doWaterSplashEffect`: entering water splashes at
+        // `min(1, √(x²·0.2 + y² + z²·0.2) · 0.2)` of the move a tick, the
+        // high-speed splash from 0.25, pitch `1 ± 0.4`.
         if player.in_water && !self.was_in_water && !player.flying {
-            let impact = (-self.prev_vel_y).max(0.0);
-            if impact > 2.5 {
-                let g = (0.35 + impact / 20.0).min(1.0) as f32;
-                self.play(Sound::Splash, None, g, (0.9, 1.1));
+            let v = player.vel / 20.0;
+            let speed = ((v.x * v.x * 0.2 + v.y * v.y + v.z * v.z * 0.2).sqrt() * 0.2).min(1.0) as f32;
+            let pitch = self.spread(0.4);
+            if speed < 0.25 {
+                self.play_in(SoundSource::Players, Sound::Splash, None, speed, (pitch, pitch));
             } else {
-                self.play(Sound::Swim, None, 0.35, (0.9, 1.1));
-            }
-            self.swim = 0.0;
-        } else if player.in_water && !player.flying {
-            let v = player.vel.length();
-            if v > 1.0 {
-                self.swim += moved.length();
-                if self.swim >= SWIM_STROKE {
-                    self.swim = 0.0;
-                    self.play(Sound::Swim, None, 0.3, (0.85, 1.15));
-                }
+                let cue = voxelcraft::event_cues::Cue::PlayerSplashHighSpeed;
+                self.play_in(SoundSource::Players, Sound::Event(cue), None, speed, (pitch, pitch));
             }
         }
 
-        self.was_on_ground = player.on_ground;
         self.was_in_water = player.in_water;
-        self.prev_vel_y = player.vel.y;
 
         // Ambience: re-evaluated twice a second, faded by the mixer. Each
         // loop plays at the loudest level any listener would hear.

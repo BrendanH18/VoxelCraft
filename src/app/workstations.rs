@@ -6,7 +6,6 @@
 
 use glam::IVec3;
 
-use crate::audio::sounds::{Material, Sound};
 use crate::inventory::{HOTBAR_SLOTS, SLOTS, Stack, move_into};
 use crate::item::Item;
 use crate::render::ui::Ui;
@@ -264,9 +263,13 @@ impl Screen<'_> {
         }
         sync_work_menu(*self.container, self.session);
         let at = pos.as_dvec3() + glam::DVec3::splat(0.5);
-        let material =
-            if matches!(*self.container, Container::Stonecutter(_)) { Material::Stone } else { Material::Wood };
-        self.audio.play(Sound::Place(material), Some(at), 0.8, (1.2, 1.4));
+        // R16: each menu's own take sound, `BLOCKS`, 1, 1.
+        let cue = match *self.container {
+            Container::Stonecutter(_) => voxelcraft::event_cues::Cue::StonecutterTakeResult,
+            Container::Loom(_) => voxelcraft::event_cues::Cue::LoomTakeResult,
+            _ => voxelcraft::event_cues::Cue::CartographyTableTakeResult,
+        };
+        self.audio.play_event(cue, Some(at), None);
         Some(result)
     }
 

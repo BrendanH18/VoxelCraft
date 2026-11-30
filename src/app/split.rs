@@ -314,18 +314,23 @@ impl Game {
                 match event {
                     Event::Broke(pos, block) => self.audio.block_break(block, pos),
                     Event::Placed(pos, block) => self.audio.block_place(block, pos),
-                    Event::Bucket(effect) => super::bucket::feedback(&mut self.audio, effect),
+                    Event::Bucket(effect) => {
+                        super::bucket::feedback(&mut self.audio, effect, bot.agent.session.player.pos)
+                    }
                     Event::HoneyDrink => {
-                        self.audio.play(
-                            crate::audio::Sound::HoneyDrink,
-                            Some(bot.agent.session.player.eye()),
-                            0.7,
-                            (0.9, 1.1),
-                        );
+                        let at = bot.agent.session.player.pos;
+                        self.audio.play(crate::audio::Sound::HoneyDrink, Some(at), 0.5, (0.9, 1.0));
+                    }
+                    // R16: `entity.generic.eat` (an agent's drinks chew too).
+                    // R16: their landing's sounds, at their feet.
+                    Event::Landed { damage, landed, on } => {
+                        let powder = on == Some(crate::world::scaffolding::POWDER_SNOW) && landed > 0.0;
+                        let at = Some(bot.agent.session.player.pos);
+                        self.audio.fall_sounds(damage, powder.then_some(landed), on, at);
                     }
                     Event::Chew => {
-                        let sound = crate::audio::sounds::Sound::Step(crate::audio::sounds::Material::Snow);
-                        self.audio.play(sound, Some(bot.agent.session.player.eye()), 0.7, (1.4, 1.7));
+                        let at = bot.agent.session.player.pos;
+                        self.audio.play_event(voxelcraft::event_cues::Cue::GenericEat, Some(at), None);
                     }
                     // v1.0 gap Track 2h: the eating particles of a CLI
                     // player (`spawnItemParticles`).
@@ -361,10 +366,10 @@ impl Game {
         for bot in self.agents.players.values_mut().filter(|b| b.active) {
             let a = &bot.agent;
             let feet = a.previous_pos.lerp(a.player.pos, alpha);
-            let distance = (feet - bot.drawn_feet).with_y(0.0).length();
+            let moved = feet - bot.drawn_feet;
             bot.drawn_feet = feet;
-            let walked = if paused || a.player.flying || distance > 4.0 { 0.0 } else { distance as f32 };
-            self.audio.other_steps(&a.player, &self.world, walked as f64, &mut bot.stride);
+            let moved = if paused || moved.length() > 4.0 { DVec3::ZERO } else { moved };
+            self.audio.other_steps(&a.player, &self.world, moved, &mut bot.stride);
             if a.swings != bot.seen_swings {
                 bot.seen_swings = a.swings;
                 bot.hand.swing();

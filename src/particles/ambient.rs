@@ -54,9 +54,8 @@ impl BiomeWindow {
 
 impl System {
     pub fn animate_blocks(&mut self, world: &World, center: DVec3, setting: Setting) {
-        if setting == Setting::Minimal {
-            return;
-        }
+        // R16: Java runs `animateTick` whatever the particle setting (its
+        // sounds play on Minimal too); `animate_block` skips the particles.
         let center = center.floor().as_ivec3();
         let nether = world.generator.dimension == crate::world::terrain::Dimension::Nether;
         if nether {
@@ -114,8 +113,145 @@ impl System {
         }
     }
 
+    /// v1.0 second gap round R16: queues one of a block's `animateTick`
+    /// sounds (at most 32 a tick, as the other sound queues are capped).
+    fn block_sound(&mut self, pos: DVec3, cue: crate::event_cues::Cue, volume: f32, pitch: f32) {
+        if self.block_sounds.len() < 32 {
+            self.block_sounds.push(super::BlockSound { pos, cue, volume, pitch, at_listener: false });
+        }
+    }
+
+    /// v1.0 second gap round R16: the `animateTick` sounds of blocks whose
+    /// particles (if any) are drawn elsewhere: the desert's sand and dry
+    /// plants (`AmbientDesertBlockSoundsPlayer`), firefly bushes, poplar
+    /// leaves (`AmbientLeavesBlockSoundPlayer`), lit furnaces, smokers,
+    /// blast furnaces and campfires, fire, flowing water and charged
+    /// respawn anchors. Java plays them whatever the particle setting.
+    fn animate_sounds(&mut self, world: &World, cell: IVec3, block: Block) {
+        use crate::event_cues::Cue as C;
+        let base = cell.as_dvec3();
+        let centre = base + DVec3::splat(0.5);
+        let air_above = || world.get_block(cell + IVec3::Y) == Some(Block::AIR);
+        // `TRIGGERS_AMBIENT_DESERT_DRY_VEGETATION_BLOCK_SOUNDS`: sand, red sand
+        // and `#terracotta` (plain and the sixteen colours, not glazed).
+        let desert = |p: IVec3| {
+            world.get_block(p).is_some_and(|b| {
+                matches!(b, Block::SAND | Block::RED_SAND)
+                    || b.terracotta_colour().is_some()
+                    || b.stained_terracotta_color().is_some()
+            })
+        };
+        let dry_vegetation = |p: IVec3| desert(p) && desert(p - IVec3::Y);
+        match block {
+            Block::SAND | Block::RED_SAND => {
+                if air_above() && self.rng.next_int(2100) == 0 && sand_sound_spot(world, cell) {
+                    self.block_sound(base, C::SandIdle, 1.0, 1.0);
+                }
+            }
+            Block::DEAD_BUSH => {
+                if self.rng.next_int(130) == 0 {
+                    let below = world.get_block(cell - IVec3::Y).unwrap_or(Block::AIR);
+                    let badlands = below == Block::RED_SAND
+                        || below.terracotta_colour().is_some()
+                        || below.stained_terracotta_color().is_some();
+                    if badlands && self.rng.next_int(3) != 0 {
+                        return;
+                    }
+                    if dry_vegetation(cell - IVec3::Y) {
+                        self.block_sound(base, C::DeadBushIdle, 1.0, 1.0);
+                    }
+                }
+            }
+            crate::world::biome_plants::SHORT_DRY_GRASS | crate::world::biome_plants::TALL_DRY_GRASS => {
+                // `playPlayerSound`: at the player, not the plant.
+                if self.rng.next_int(200) == 0 && dry_vegetation(cell - IVec3::Y) && self.block_sounds.len() < 32 {
+                    let cue = C::DryGrassAmbient;
+                    self.block_sounds.push(super::BlockSound {
+                        pos: base,
+                        cue,
+                        volume: 1.0,
+                        pitch: 1.0,
+                        at_listener: true,
+                    });
+                }
+            }
+            crate::world::biome_plants::FIREFLY_BUSH => {
+                // `FIREFLY_BUSH_SOUNDS`: the overworld's night (ticks 12600
+                // to 23401), open to the sky.
+                if self.rng.next_int(30) == 0
+                    && world.creaking_night == Some(true)
+                    && world.surface_height(cell.x, cell.z).is_none_or(|h| h <= cell.y)
+                {
+                    self.block_sound(centre, C::FireflyBushIdle, 1.0, 1.0);
+                }
+            }
+            Block::LIT_FURNACE | Block::LIT_BLAST_FURNACE | Block::LIT_SMOKER => {
+                if self.rng.next_f32() < 0.1 {
+                    let cue = match block {
+                        Block::LIT_FURNACE => C::FurnaceFireCrackle,
+                        Block::LIT_BLAST_FURNACE => C::BlastFurnaceFireCrackle,
+                        _ => C::SmokerSmoke,
+                    };
+                    self.block_sound(base + DVec3::new(0.5, 0.0, 0.5), cue, 1.0, 1.0);
+                }
+            }
+            _ if crate::world::wood::poplar::is_leaves(block) => {
+                // `AmbientLeavesBlockSoundPlayer`: one time in 300, with a
+                // natural log beside it and three of the same leaves.
+                if self.rng.next_int(300) == 0 {
+                    let (mut logs, mut leaves) = (0, 0);
+                    for side in [IVec3::NEG_Z, IVec3::X, IVec3::Z, IVec3::NEG_X] {
+                        let b = world.get_block(cell + side).unwrap_or(Block::AIR);
+                        if crate::world::block::Wood::ALL.iter().any(|w| w.log().base() == b.base())
+                            || crate::world::wood::poplar::is_log(b)
+                        {
+                            logs += 1;
+                        }
+                        if b == block {
+                            leaves += 1;
+                        }
+                        if logs == 1 && leaves == 3 {
+                            self.block_sound(base, C::PoplarLeavesAmbient, 1.0, 1.0);
+                            return;
+                        }
+                    }
+                }
+            }
+            _ => {
+                if let Some(c) = crate::world::utilities::campfire_of(block) {
+                    if c.lit && self.rng.next_int(10) == 0 {
+                        let volume = 0.5 + self.rng.next_f32();
+                        let pitch = self.rng.next_f32() * 0.7 + 0.6;
+                        self.block_sound(centre, C::CampfireCrackle, volume, pitch);
+                    }
+                } else if block.is_fire() {
+                    if self.rng.next_int(24) == 0 {
+                        let volume = 1.0 + self.rng.next_f32();
+                        let pitch = self.rng.next_f32() * 0.7 + 0.3;
+                        self.block_sound(centre, C::FireAmbient, volume, pitch);
+                    }
+                } else if block.is_water() && block.fluid_level().is_some_and(|l| l > 0) {
+                    // Flowing, not falling water (`WaterFluid.animateTick`).
+                    if self.rng.next_int(64) == 0 {
+                        let volume = self.rng.next_f32() * 0.25 + 0.75;
+                        let pitch = self.rng.next_f32() + 0.5;
+                        self.block_sound(centre, C::WaterAmbient, volume, pitch);
+                    }
+                } else if crate::world::utilities::anchor_charges(block).is_some_and(|c| c > 0)
+                    && self.rng.next_int(100) == 0
+                {
+                    self.block_sound(base, C::RespawnAnchorAmbient, 1.0, 1.0);
+                }
+            }
+        }
+    }
+
     pub fn animate_block(&mut self, world: &World, cell: IVec3, setting: Setting) {
         let Some(block) = world.get_block(cell) else { return };
+        self.animate_sounds(world, cell, block);
+        if setting == Setting::Minimal {
+            return;
+        }
         let base = cell.as_dvec3();
         if let Some(fluid) = dripstone_drip(world, cell, block) {
             // `PointedDripstoneBlock.animateTick`: 12% of a free-hanging tip's
@@ -138,6 +274,9 @@ impl System {
                 }
             }
             return;
+        }
+        if block.is_leaves() {
+            self.falling_leaves(world, cell, block, setting);
         }
         if block == Block::TORCH || block == SOUL_TORCH {
             let pos = base + DVec3::new(0.5, 0.7, 0.5);
@@ -165,6 +304,16 @@ impl System {
                 let mut pos = base + random_vec(&mut self.rng);
                 pos.y = base.y + 1.0;
                 self.burst(Burst::new(Kind::Lava, pos, 1), setting);
+                // R16: `LAVA_POP` where the drop leaves, `AMBIENT`.
+                let volume = 0.2 + self.rng.next_f32() * 0.2;
+                let pitch = 0.9 + self.rng.next_f32() * 0.15;
+                self.block_sound(pos, crate::event_cues::Cue::LavaPop, volume, pitch);
+            }
+            // R16: `LAVA_AMBIENT` one time in 200 under open air.
+            if world.get_block(cell + IVec3::Y) == Some(Block::AIR) && self.rng.next_int(200) == 0 {
+                let volume = 0.2 + self.rng.next_f32() * 0.2;
+                let pitch = 0.9 + self.rng.next_f32() * 0.15;
+                self.block_sound(base, crate::event_cues::Cue::LavaAmbient, volume, pitch);
             }
             if self.rng.chance(0.1)
                 && world.get_block(cell - IVec3::Y).is_some_and(|b| b.is_opaque() && b.height() == 1.0)
@@ -247,6 +396,67 @@ impl System {
                 }
             }
         }
+    }
+
+    /// v1.0 second gap round R16: `FallingParticlesLeavesBlock`'s falling
+    /// leaves: each leaves block's `leafParticleChance` (0.01; cherry 0.1,
+    /// pale oak 0.02; spruce none), over a block whose top isn't full,
+    /// from `spawnParticleBelow` with its provider's `FallingParticle`
+    /// numbers (cherry: 0.25 fall, 2 side, flowing away; the rest: 0.07
+    /// fall, 10 side, swirling, twice the size, starting at 0.021 down).
+    fn falling_leaves(&mut self, world: &World, cell: IVec3, block: Block, setting: Setting) {
+        use crate::world::block::Wood;
+        let base = block.base();
+        let azalea = base == crate::world::overworld_blocks::AZALEA_LEAVES
+            || base == crate::world::overworld_blocks::FLOWERING_AZALEA_LEAVES;
+        let wood = block.wood();
+        let chance = match wood {
+            Some(Wood::Spruce) => return,
+            Some(Wood::Cherry) => 0.1,
+            Some(Wood::PaleOak) => 0.02,
+            Some(_) => 0.01,
+            None if azalea => 0.01,
+            None => return,
+        };
+        if self.rng.next_f32() >= chance {
+            return;
+        }
+        if world.get_block(cell - IVec3::Y).is_some_and(|b| b.is_opaque() && b.height() == 1.0) {
+            return;
+        }
+        if !self.accept(setting, false, false) {
+            return;
+        }
+        let cherry = wood == Some(Wood::Cherry);
+        let (fall, side, swirl, flow, scale, start): (f32, f32, bool, bool, f32, f64) =
+            if cherry { (0.25, 2.0, false, true, 1.0, 0.0) } else { (0.07, 10.0, true, false, 2.0, 0.021) };
+        let pos = DVec3::new(
+            f64::from(cell.x) + f64::from(self.rng.next_f32()),
+            f64::from(cell.y) - 0.05,
+            f64::from(cell.z) + f64::from(self.rng.next_f32()),
+        );
+        let mut p = super::Particle::new(pos, super::Texture::Block(block));
+        p.gravity = f64::from(fall * 1.2 * 0.0025);
+        p.size = scale * if self.rng.chance(0.5) { 0.05 } else { 0.075 };
+        p.collision_size = f64::from(p.size);
+        p.friction = 1.0;
+        p.lifetime = 300;
+        p.physics = true;
+        p.velocity = DVec3::new(0.0, -start, 0.0);
+        let r = self.rng.next_f32();
+        let wind = side;
+        p.motion = super::Motion::FallingLeaves {
+            xa: (r * 60.0).to_radians().cos() * wind,
+            za: (r * 60.0).to_radians().sin() * wind,
+            period: (1000.0 + r * 3000.0).to_radians(),
+            wind,
+            swirl,
+            flow,
+        };
+        let u = self.rng.range(0.0, 0.75);
+        let v = self.rng.range(0.0, 0.75);
+        p.uv = [u + 0.25, v, u, v + 0.25];
+        self.pool.spawn(p);
     }
 
     /// Large smoke: three rising puffs when the block below can burn or has
@@ -542,6 +752,43 @@ fn dripstone_drip(world: &World, cell: IVec3, block: Block) -> Option<Option<(bo
     } else {
         None
     })
+}
+
+/// `AmbientDesertBlockSoundsPlayer.shouldPlayAmbientSandSound`: at least
+/// three of the four columns eight blocks away carry open sand within five
+/// blocks of this one's height (searching ten down from six up when their
+/// surface is farther).
+fn sand_sound_spot(world: &World, cell: IVec3) -> bool {
+    let sand = |b: Option<Block>| matches!(b, Some(Block::SAND | Block::RED_SAND));
+    let mut found = 0;
+    for (checked, side) in [IVec3::NEG_Z, IVec3::X, IVec3::Z, IVec3::NEG_X].into_iter().enumerate() {
+        let p = cell + side * 8;
+        let column = match world.surface_height(p.x, p.z) {
+            Some(surface) if (surface - p.y).abs() <= 5 => {
+                world.get_block(IVec3::new(p.x, surface + 1, p.z)) == Some(Block::AIR)
+                    && sand(world.get_block(IVec3::new(p.x, surface, p.z)))
+            }
+            _ => {
+                let mut above = world.get_block(p + IVec3::Y * 6);
+                (0..10).any(|i| {
+                    let here = world.get_block(p + IVec3::Y * (5 - i));
+                    let hit = above == Some(Block::AIR) && sand(here);
+                    above = here;
+                    hit
+                })
+            }
+        };
+        if column {
+            found += 1;
+            if found > 3 {
+                return true;
+            }
+        }
+        if 4 - (checked + 1) + found < 3 {
+            return false;
+        }
+    }
+    false
 }
 
 #[cfg(test)]

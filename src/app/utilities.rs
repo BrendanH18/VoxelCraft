@@ -4,60 +4,90 @@
 use glam::{DVec3, IVec3};
 
 use super::Game;
-use crate::audio::{
-    Audio, SoundSource,
-    sounds::{Material, Sound},
-};
+use crate::audio::{Audio, SoundSource, sounds::Sound};
 use voxelcraft::entity::decor;
 use voxelcraft::world::utilities::interact::Effect;
 
-/// The sound of a utility block use, in Java's `BLOCKS` source.
+/// The sound of a utility block use, in Java's `BLOCKS` source
+/// (v1.0 second gap round R16: each Java event's own sound).
 pub(super) fn feedback(audio: &mut Audio, cell: IVec3, effect: Effect) {
+    use voxelcraft::event_cues::Cue as C;
     let at = Some(cell.as_dvec3() + DVec3::splat(0.5));
-    let (sound, gain, pitch) = match effect {
-        // `dyedItemIteration` plays no sound.
-        Effect::Consumed | Effect::AnchorExploded | Effect::Washed => return,
-        Effect::PotPlanted | Effect::PotEmptied => (Sound::Place(Material::Grass), 0.8, (0.9, 1.1)),
-        Effect::PotFilled => (Sound::Place(Material::Stone), 0.8, (1.2, 1.4)),
-        Effect::Cauldron { fill, lava, snow, bottle } => {
-            let sound = if bottle {
-                Sound::Swim
-            } else if lava {
-                Sound::Place(Material::Stone)
-            } else if snow {
-                Sound::Place(Material::Snow)
-            } else if fill {
-                Sound::Splash
-            } else {
-                Sound::Swim
-            };
-            (sound, 0.7, if bottle { (1.3, 1.5) } else { (0.85, 1.0) })
+    let blocks = Some(SoundSource::Blocks);
+    let cue = match effect {
+        // `dyedItemIteration` plays no sound; `FlowerPotBlock` and
+        // `CampfireBlockEntity.placeFood` none either; an ender chest's
+        // lid plays its own open sound (`world::lids`).
+        Effect::Consumed
+        | Effect::AnchorExploded
+        | Effect::Washed
+        | Effect::PotPlanted
+        | Effect::PotEmptied
+        | Effect::FoodPlaced
+        | Effect::EnderChest => return,
+        // `0.7 + 0.5 × pitchBend`.
+        Effect::PotFilled { bend } => {
+            let pitch = 0.7 + 0.5 * f32::from(bend) / 100.0;
+            audio.play_event_at(C::DecoratedPotInsert, at, blocks, pitch);
+            return;
         }
-        Effect::FoodPlaced => (Sound::Place(Material::Wood), 0.6, (0.9, 1.1)),
-        Effect::Lit => (Sound::Place(Material::Stone), 0.7, (1.6, 1.9)),
-        Effect::Doused => (Sound::Fuse, 0.5, (2.0, 2.4)),
-        Effect::AnchorCharged => (Sound::Place(Material::Stone), 1.0, (0.55, 0.7)),
-        Effect::AnchorSpawn => (Sound::Teleport, 0.6, (0.6, 0.7)),
-        Effect::EnderChest => (Sound::Place(Material::Stone), 0.5, (0.9, 1.0)),
+        // `CauldronInteraction`: the bucket's or bottle's own event, in
+        // `BLOCKS`, at 1 and 1.
+        Effect::Cauldron { fill, lava, snow, bottle } => match (bottle, fill) {
+            (true, true) => C::BottleEmpty,
+            (true, false) => C::BottleFill,
+            (false, true) if lava => C::BucketEmptyLava,
+            (false, true) if snow => C::BucketEmptyPowderSnow,
+            (false, true) => C::BucketEmpty,
+            (false, false) if lava => C::BucketFillLava,
+            (false, false) if snow => C::BucketFillPowderSnow,
+            (false, false) => C::BucketFill,
+        },
+        Effect::Lit { charge: true } => C::FireChargeUse,
+        Effect::Lit { charge: false } => C::FlintAndSteelUse,
+        // `ShovelItem.useOn`: level event 1009 with 0, `FIRE_EXTINGUISH`
+        // at 0.5 and `2.6 + (r - r) × 0.8`.
+        Effect::Doused => {
+            let pitch = 2.6 + (audio.spread(0.8) - 1.0);
+            let sound = Sound::Building(crate::audio::building::Cue::FireExtinguish);
+            audio.play_in(SoundSource::Blocks, sound, at, 0.5, (pitch, pitch));
+            return;
+        }
+        Effect::AnchorCharged => C::RespawnAnchorCharge,
+        Effect::AnchorSpawn => C::RespawnAnchorSetSpawn,
     };
-    audio.play_in(SoundSource::Blocks, sound, at, gain, pitch);
+    audio.play_event(cue, at, blocks);
 }
 
-/// Sounds of placing, using and breaking decorations (Java plays these
-/// in `BLOCKS` for hanging entities and `NEUTRAL` for armor stands).
+/// Sounds of placing, using and breaking decorations: each Java event's
+/// own (v1.0 second gap round R16), the hanging entities' in `BLOCKS` and
+/// the armor stand's in its own `NEUTRAL`.
 pub(super) fn decor_feedback(audio: &mut Audio, at: DVec3, effect: decor::Effect) {
-    use decor::Effect as E;
-    let (sound, gain, pitch) = match effect {
+    use decor::{Effect as E, Kind};
+    use voxelcraft::event_cues::Cue as C;
+    let frame = |glow: bool, cue: C| C::frame(glow, cue);
+    let cue = match effect {
         E::Refused => return,
-        E::Placed(_) => (Sound::Place(Material::Wood), 0.8, (0.9, 1.0)),
-        E::ItemAdded => (Sound::Place(Material::Wood), 0.6, (1.3, 1.5)),
-        E::ItemRotated => (Sound::Click, 0.7, (1.1, 1.3)),
-        E::ItemRemoved => (Sound::Pop, 0.7, (0.9, 1.1)),
-        E::Broken(_) => (Sound::Break(Material::Wood), 0.9, (0.8, 1.0)),
-        E::Wobbled => (Sound::Hit, 0.7, (1.1, 1.3)),
-        E::Equipped => (Sound::Place(Material::Stone), 0.6, (1.2, 1.4)),
+        E::Placed(Kind::Frame { glow }) => frame(glow, C::ItemFramePlace),
+        E::Placed(Kind::Painting(_)) => C::PaintingPlace,
+        E::Placed(Kind::Stand) => C::ArmorStandPlace,
+        E::ItemAdded { glow } => frame(glow, C::ItemFrameAddItem),
+        E::ItemRotated { glow } => frame(glow, C::ItemFrameRotateItem),
+        E::ItemRemoved { glow } => frame(glow, C::ItemFrameRemoveItem),
+        E::Broken(Kind::Frame { glow }) => frame(glow, C::ItemFrameBreak),
+        E::Broken(Kind::Painting(_)) => C::PaintingBreak,
+        E::Broken(Kind::Stand) => C::ArmorStandBreak,
+        E::Wobbled => C::ArmorStandHit,
+        // `LivingEntity.onEquipItem`: the new piece's equip sound, in the
+        // stand's `NEUTRAL`; taking one off plays nothing.
+        E::Equipped(item) => {
+            if let Some(cue) = item.and_then(voxelcraft::combat_cues::Cue::equip) {
+                audio.play_in(SoundSource::Neutral, Sound::Combat(cue), Some(at), cue.volume(), cue.pitch());
+            }
+            return;
+        }
     };
-    audio.play_in(SoundSource::Blocks, sound, Some(at), gain, pitch);
+    audio.play_event(cue, Some(at), None);
 }
 
 impl Game {

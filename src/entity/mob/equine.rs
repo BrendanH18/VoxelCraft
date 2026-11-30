@@ -95,6 +95,11 @@ impl Mob {
         // Water's push, and lava's (v1.0 gap Track 3b: 0.0023 a tick, the
         // Nether's `FAST_LAVA` 0.007).
         dm += contact.entity_current_impulse(dm, self.fast_lava);
+        // `tickRidden`: no forward input stops the gallop count (v1.0 second
+        // gap round R16).
+        if self.mount.as_ref().is_some_and(|s| s.forward <= 0.0) {
+            self.gallop_steps = 0;
+        }
         let Some(s) = self.mount.as_mut() else { return };
         // `LivingEntity.aiStep`: tiny motion is dropped. The mount's own
         // float jump (`FloatGoal`, the camel brain's `Swim`) sets `jumping`
@@ -259,6 +264,10 @@ impl Mob {
             return;
         }
         let fall = std::mem::take(&mut s.fall_distance);
+        // R16: `AbstractHorse.causeFallDamage`'s landing sound.
+        if fall > 1.0 {
+            self.horse_landed = true;
+        }
         // `Block.fallOn`'s damage modifier: none on slime, a fifth on hay.
         let modifier = match below {
             Some(crate::world::stone_blocks::SLIME_BLOCK) => 0.0,

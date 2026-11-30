@@ -13,7 +13,7 @@ mod ambient;
 mod firework;
 mod types;
 pub use firework::Spark;
-pub use types::{Burst, Kind, System};
+pub use types::{BlockSound, Burst, Kind, System};
 
 pub const CAPACITY: usize = 16_384;
 /// v0.16 Track B: the most firework trail copies spawned in one tick.
@@ -58,7 +58,7 @@ pub enum Texture {
     Item(u16),
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Motion {
     #[default]
     Normal,
@@ -68,6 +68,17 @@ pub enum Motion {
     Glyph,
     Stationary,
     DripHang,
+    /// v1.0 second gap round R16: Java's `FallingParticle` (falling
+    /// leaves): its flow-away and swirl scales (`xaFlowScale`,
+    /// `zaFlowScale`), swirl period (radians), side acceleration and flags.
+    FallingLeaves {
+        xa: f32,
+        za: f32,
+        period: f32,
+        wind: f32,
+        swirl: bool,
+        flow: bool,
+    },
 }
 
 /// A single particle request. Sizes are billboard half-widths, not collision sizes.
@@ -176,6 +187,23 @@ impl Particle {
                 self.pos = self.origin + self.velocity * (1.0 - t) - DVec3::Y * (1.2 * t.powi(4));
                 return true;
             }
+            // `FallingParticle.tick`: the flow away and the swirl build with
+            // the leaf's age (300 ticks), against its own gravity.
+            Motion::FallingLeaves { xa, za, period, wind, swirl, flow } => {
+                let age = (f64::from(self.age) / 300.0).min(1.0);
+                let (mut ax, mut az) = (0.0, 0.0);
+                if flow {
+                    ax += f64::from(xa) * age.powf(1.25);
+                    az += f64::from(za) * age.powf(1.25);
+                }
+                if swirl {
+                    ax += age * (age * f64::from(period)).cos() * f64::from(wind);
+                    az += age * (age * f64::from(period)).sin() * f64::from(wind);
+                }
+                self.velocity.x += ax * 0.0025;
+                self.velocity.z += az * 0.0025;
+                self.velocity.y -= self.gravity;
+            }
             Motion::Bubble => self.velocity.y += 0.002,
             Motion::Splash => self.velocity.y -= self.gravity,
             Motion::Normal => self.velocity.y -= 0.04 * self.gravity,
@@ -260,6 +288,12 @@ impl Particle {
             self.velocity *= self.friction;
         }
         if self.style == Kind::LavaDrip && world.block(self.pos.floor().as_ivec3()).is_some_and(Block::is_lava) {
+            return false;
+        }
+        // `FallingParticle`: gone on the ground, or once a wall stops it.
+        if matches!(self.motion, Motion::FallingLeaves { .. })
+            && (self.on_ground || (self.age > 1 && (self.velocity.x == 0.0 || self.velocity.z == 0.0)))
+        {
             return false;
         }
         // `DripParticle.preMoveUpdate`: a water drop meeting water is gone.
@@ -705,6 +739,32 @@ mod tests {
         assert!(p.tick(&Wall));
         assert!(p.pos.x <= 0.9 && p.pos.x > 0.89);
         assert_eq!(p.velocity.x, 0.0);
+    }
+
+    /// v1.0 second gap round R16: `FallingParticle`'s leaf drifts down,
+    /// swirling out with its age, and is gone on the ground.
+    #[test]
+    fn falling_leaves_swirl_down_and_vanish_on_the_ground() {
+        let mut p = Particle::new(DVec3::new(0.5, 3.0, 0.5), Texture::Block(Block::LEAVES));
+        p.physics = true;
+        p.collision_size = 0.1;
+        p.friction = 1.0;
+        p.lifetime = 300;
+        p.gravity = f64::from(0.07f32 * 1.2 * 0.0025);
+        p.velocity.y = -0.021;
+        p.motion = Motion::FallingLeaves { xa: 10.0, za: 0.0, period: 1.0, wind: 10.0, swirl: true, flow: false };
+        for _ in 0..20 {
+            assert!(p.tick(&Floor));
+        }
+        assert!(p.pos.y < 3.0 && p.pos.x != 0.5, "{:?}", p.pos);
+        let mut gone = false;
+        for _ in 0..300 {
+            if !p.tick(&Floor) {
+                gone = true;
+                break;
+            }
+        }
+        assert!(gone && p.pos.y < 0.2, "{:?}", p.pos);
     }
 
     #[test]

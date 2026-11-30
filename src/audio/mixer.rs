@@ -21,10 +21,6 @@ use super::source::SoundSource;
 pub const MAX_VOICES: usize = 32;
 /// Frames mixed per inner block; gains ramp linearly across a block.
 const BLOCK: usize = 256;
-/// Distance (blocks) within which positional sounds play at full volume.
-pub const NEAR: f32 = 2.0;
-/// Distance at which positional sounds become inaudible.
-pub const FAR: f32 = 24.0;
 /// Extra split-screen listeners besides the host.
 pub const MAX_OTHERS: usize = 3;
 /// Largest left/right pan, so nothing is ever fully in one ear.
@@ -44,6 +40,10 @@ pub enum Command {
         /// World position, or `None` for sounds at the listener (UI, own
         /// footsteps).
         pos: Option<[f32; 3]>,
+        /// v1.0 second gap round R16: Java's range for this play in blocks,
+        /// or 0 for the sound's own ([`Sound::java_range`]); a play louder
+        /// than 1 carries farther.
+        range: f32,
     },
     Listener {
         pos: [f32; 3],
@@ -76,8 +76,8 @@ struct Voice {
     step: f64,
     gain: f32,
     spatial: Option<[f32; 3]>,
-    /// v1.0 final Track F4: Java's linear range in blocks ([`Sound::java_range`]),
-    /// or 0 for the usual falloff.
+    /// Java's linear range in blocks ([`Sound::java_range`]; v1.0 final
+    /// Track F4 for horns and discs, v1.0 second gap round R16 for all).
     range: f32,
     source: u8,
     /// Gains applied at the end of the last block (ramp start).
@@ -91,12 +91,6 @@ struct Loop {
     pos: f64,
     gain: f32,
     target: f32,
-}
-
-/// Distance attenuation: 1 within [`NEAR`], smoothly to 0 at [`FAR`].
-pub fn attenuation(dist: f32) -> f32 {
-    let x = ((dist - NEAR) / (FAR - NEAR)).clamp(0.0, 1.0);
-    (1.0 - x) * (1.0 - x)
 }
 
 /// v1.0 final Track F4: Java's `Attenuation.LINEAR` (OpenAL's linear
@@ -127,7 +121,7 @@ fn voice_gains(v: &Voice, listener: [f32; 3], yaw: f32) -> (f32, f32) {
     let Some(p) = v.spatial else { return (v.gain, v.gain) };
     let rel = [p[0] - listener[0], p[1] - listener[1], p[2] - listener[2]];
     let dist = (rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2]).sqrt();
-    let fall = if v.range > 0.0 { linear_attenuation(dist, v.range) } else { attenuation(dist) };
+    let fall = linear_attenuation(dist, v.range);
     let a = fall * v.gain;
     let (l, r) = pan_gains(rel, yaw);
     (l * a, r * a)
@@ -238,8 +232,8 @@ impl Mixer {
 
     pub fn apply(&mut self, cmd: Command) {
         match cmd {
-            Command::Play { sound, variant, gain, pitch, source, pos } => {
-                self.play(sound, variant, gain, pitch, source, pos)
+            Command::Play { sound, variant, gain, pitch, source, pos, range } => {
+                self.play(sound, variant, gain, pitch, source, pos, range)
             }
             Command::Listener { pos, yaw } => {
                 self.listener = pos;
@@ -264,7 +258,17 @@ impl Mixer {
         }
     }
 
-    fn play(&mut self, sound: Sound, variant: u32, gain: f32, pitch: f32, source: SoundSource, pos: Option<[f32; 3]>) {
+    #[allow(clippy::too_many_arguments)]
+    fn play(
+        &mut self,
+        sound: Sound,
+        variant: u32,
+        gain: f32,
+        pitch: f32,
+        source: SoundSource,
+        pos: Option<[f32; 3]>,
+        range: f32,
+    ) {
         let (start, count) = self.bank.variants(sound);
         if count == 0 || gain.is_nan() || pitch.is_nan() || gain <= 0.0 || pitch <= 0.0 {
             return;
@@ -287,7 +291,7 @@ impl Mixer {
             step: pitch as f64 * RATE as f64 / self.out_rate as f64,
             gain,
             spatial: pos,
-            range: sound.java_range().unwrap_or(0.0),
+            range: if range > 0.0 { range } else { sound.java_range() },
             source: source.index() as u8,
             cur: (0.0, 0.0),
         };

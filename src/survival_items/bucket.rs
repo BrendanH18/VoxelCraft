@@ -24,9 +24,11 @@ pub enum Effect {
         at: IVec3,
         fluid: Block,
     },
-    /// A fish bucket's water and creature were released (`BUCKET_EMPTY_FISH`).
+    /// A fish bucket's water and creature were released (`BUCKET_EMPTY_FISH`;
+    /// v1.0 second gap round R16: the bucket, for its own empty sound).
     Released {
         at: IVec3,
+        bucket: Item,
     },
     Evaporated {
         at: IVec3,
@@ -160,7 +162,7 @@ pub fn use_bucket(
             if !creative {
                 super::exchange(inventory, slot, Item::BUCKET, false, entities, player);
             }
-            Some(Effect::Released { at })
+            Some(Effect::Released { at, bucket: held })
         }
         _ if creature => {
             let effect = pour(world, eye, dir, reach, Block::WATER, player.sneaking)?;
@@ -175,7 +177,7 @@ pub fn use_bucket(
                 super::exchange(inventory, slot, Item::BUCKET, false, entities, player);
             }
             // `BucketItem.emptyContents` plays the empty sound only when the water stays.
-            Some(if evaporated { effect } else { Effect::Released { at } })
+            Some(if evaporated { effect } else { Effect::Released { at, bucket: held } })
         }
         _ => None,
     }

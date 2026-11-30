@@ -87,6 +87,10 @@ pub struct Settings {
     /// v0.18 Track 7: Panorama Scroll Speed (`panoramaScrollSpeed`, 0..1,
     /// 1): how fast the title panorama turns.
     pub panorama_speed: f64,
+    /// v1.0 second gap round R16: Notification Time
+    /// (`notificationDisplayTime`, 0.5 to 10 in tenths, default 1): how long
+    /// captions (and Java's toasts) stay up.
+    pub notification_time: f64,
     /// v0.18 Track 8: Java's Clouds (`renderClouds`: Fancy).
     pub clouds: voxelcraft::atmosphere::Clouds,
     /// Cloud Distance (`cloudRange`) in Java chunks, 2..128 (64, Java's
@@ -337,6 +341,7 @@ impl Default for Settings {
             mipmap_levels: MIPMAP_LEVELS.1,
             menu_blur: MENU_BLUR_DEFAULT,
             panorama_speed: voxelcraft::title::options::PANORAMA_SPEED_DEFAULT,
+            notification_time: 1.0,
             clouds: voxelcraft::atmosphere::Clouds::Fancy,
             cloud_range: voxelcraft::atmosphere::DEFAULT_CLOUD_RANGE,
             hide_lightning_flashes: false,
@@ -483,6 +488,7 @@ impl Settings {
             "mipmapLevels" => self.mipmap_levels = value.parse().unwrap_or(self.mipmap_levels),
             "menuBackgroundBlurriness" => self.menu_blur = value.parse().unwrap_or(self.menu_blur),
             "panoramaScrollSpeed" => self.panorama_speed = num().unwrap_or(self.panorama_speed),
+            "notificationDisplayTime" => self.notification_time = num().unwrap_or(self.notification_time),
             // Java also reads a boolean here (true: Fancy, false: OFF).
             "renderClouds" => {
                 self.clouds = voxelcraft::atmosphere::Clouds::parse(value).unwrap_or(self.clouds);
@@ -572,6 +578,8 @@ impl Settings {
             self.view_bobbing,
         ));
         out.push_str(&format!("sprintWindow={}\n", self.sprint_window));
+        // Java's `Codec.doubleRange` writes the double ("1.0").
+        out.push_str(&format!("notificationDisplayTime={:?}\n", self.notification_time));
         out.push_str(&format!("advancedItemTooltips={}\n", self.advanced_tooltips));
         let c = &self.chat;
         out.push_str(&format!(
@@ -645,6 +653,8 @@ impl Settings {
             *v = v.clamp(0.0, 1.0);
         }
         self.panorama_speed = self.panorama_speed.clamp(0.0, 1.0);
+        // `IntRange(5, 100)` over ten: tenths from 0.5 to 10.
+        self.notification_time = (self.notification_time.clamp(0.5, 10.0) * 10.0).round() / 10.0;
         let (lo, hi) = SCROLL_STEPS;
         self.scroll_sensitivity = self.scroll_sensitivity.clamp(scroll_sensitivity(lo), scroll_sensitivity(hi));
         let (lo, hi) = voxelcraft::atmosphere::CLOUD_RANGE;
@@ -939,6 +949,18 @@ mod tests {
     /// v0.18 Track 7: Panorama Scroll Speed keeps Java's key, default and
     /// 0..1 range, survives a save, and old files get the default.
     #[test]
+    fn notification_time_round_trips_with_javas_key_and_range() {
+        assert_eq!(Settings::default().notification_time, 1.0);
+        let s = Settings { notification_time: 2.5, ..Settings::default() };
+        let text = s.serialize();
+        assert!(text.contains("notificationDisplayTime=2.5\n"), "{text}");
+        assert_eq!(Settings::parse(&text).notification_time, 2.5);
+        assert_eq!(Settings::parse("fov=80\n").notification_time, 1.0, "old files keep the default");
+        assert_eq!(Settings::parse("notificationDisplayTime=40\n").notification_time, 10.0);
+        assert_eq!(Settings::parse("notificationDisplayTime=0.1\n").notification_time, 0.5);
+    }
+
+    #[test]
     fn panorama_speed_round_trips_with_javas_key_and_default() {
         use voxelcraft::title::options::{PANORAMA_SPEED_DEFAULT, PANORAMA_SPEED_KEY};
         assert_eq!(Settings::default().panorama_speed, PANORAMA_SPEED_DEFAULT);
@@ -1019,6 +1041,7 @@ mod tests {
             mipmap_levels: 2,
             menu_blur: 9,
             panorama_speed: 0.5,
+            notification_time: 2.5,
             clouds: voxelcraft::atmosphere::Clouds::Fast,
             cloud_range: 32,
             hide_lightning_flashes: true,

@@ -1432,6 +1432,18 @@ pub struct Mob {
     /// doesn't save them either).
     pub(crate) move_dist: f32,
     pub(crate) next_step: f32,
+    /// v1.0 second gap round R16: `AbstractHorse.gallopSoundCounter`,
+    /// counting a ridden horse's steps (back to 0 when its rider stops
+    /// pushing forward). Not saved (Java doesn't save it).
+    pub(crate) gallop_steps: u32,
+    /// v1.0 second gap round R16: flopped on land this update (a fish's,
+    /// tadpole's or guardian's `getFlopSound`), for the update's events.
+    pub(crate) flopped: bool,
+    /// v1.0 second gap round R16: a horse landed from more than a block
+    /// (`AbstractHorse.causeFallDamage`'s `entity.horse.land`).
+    pub(crate) horse_landed: bool,
+    /// v1.0 second gap round R16: a slime or magma cube jumped this update.
+    pub(crate) cube_jumped: bool,
     /// Seconds left of the arm swing after an attack.
     pub attack_anim: f32,
     /// v1.0 gap Track 7: Java's `SwingState`, started when an attack sets
@@ -1482,7 +1494,14 @@ pub struct Mob {
     detour: f32,
     detour_side: f64,
     /// Seconds until the next idle call.
-    ambient_timer: f32,
+    /// v1.0 second gap round R16: Java's `Mob.ambientSoundTime`, counting
+    /// up a tick at a time from `-getAmbientSoundInterval()` after each call
+    /// or hurt cry. Not saved (Java doesn't save it).
+    ambient_time: i32,
+    /// The mob's own random stream for that roll (Java's mob `random`),
+    /// kept apart from the shared one so the roll each tick doesn't move
+    /// every other random choice. Not saved.
+    pub(crate) sound_rng: u64,
     /// A hurt or death cry waiting to be reported by the next update.
     cry: Option<MobSound>,
     /// Endermen: teleport away at the next update (an arrow, water, fire).
@@ -1728,6 +1747,10 @@ impl Mob {
             limb_amp: 0.0,
             move_dist: 0.0,
             next_step: 0.0,
+            gallop_steps: 0,
+            flopped: false,
+            horse_landed: false,
+            cube_jumped: false,
             attack_anim: 0.0,
             swing: Default::default(),
             swing_seen: 0.0,
@@ -1752,7 +1775,8 @@ impl Mob {
             blocked: false,
             detour: 0.0,
             detour_side: 1.0,
-            ambient_timer: 2.0 + (yaw * 1000.0).rem_euclid(10.0),
+            ambient_time: 0,
+            sound_rng: 0,
             cry: None,
             teleport_pending: false,
             stare: 0.0,
@@ -2576,6 +2600,7 @@ impl Mob {
     ) {
         let event_start = events.len();
         let tick_start = self.pos;
+        let ground_start = self.on_ground;
         self.fast_lava = ctx.dimension == crate::world::terrain::Dimension::Nether;
         self.advance_swing();
         let before = self.kind;
@@ -2624,45 +2649,69 @@ impl Mob {
             // sound time to `-getAmbientSoundInterval()` (80 ticks), so no
             // idle call follows a hurt cry within four seconds.
             if matches!(sound, MobSound::Hurt(_)) {
-                self.ambient_timer = self.ambient_timer.max(4.0);
+                self.ambient_time = -super::mob_steps::ambient_interval(self.kind, self.ridden());
             }
             // v1.0 final Track F4: a hatchling turtle's own cries.
             let sound = match sound {
                 MobSound::Hurt(MobKind::Turtle) if self.is_baby() => MobSound::BabyTurtle(false),
                 MobSound::Death(MobKind::Turtle) if self.is_baby() => MobSound::BabyTurtle(true),
+                // R16: a tiny slime's or magma cube's own cries.
+                MobSound::Hurt(kind @ (MobKind::Slime | MobKind::MagmaCube)) if self.size <= 1 => {
+                    MobSound::SmallCube(kind, super::Cry::Hurt)
+                }
+                MobSound::Death(kind @ (MobKind::Slime | MobKind::MagmaCube)) if self.size <= 1 => {
+                    MobSound::SmallCube(kind, super::Cry::Death)
+                }
+                // R16: babies cry at their own pitch, in their own sound set.
+                MobSound::Hurt(kind) if self.is_baby() => MobSound::Baby(kind, super::Cry::Hurt),
+                MobSound::Death(kind) if self.is_baby() => MobSound::Baby(kind, super::Cry::Death),
                 // R11b: the sound variant's calls.
                 sound => self.voiced(sound),
             };
             events.push(EntityEvent::Sound { sound, pos: self.pos + DVec3::Y * (self.shape().height * 0.8) });
         }
-        self.ambient_timer -= dtf;
-        if self.ambient_timer <= 0.0 {
-            // `Turtle.getAmbientSoundInterval` is 200 ticks.
-            self.ambient_timer = match self.kind {
-                MobKind::Ocelot => rng.range(45.0, 56.0),
-                MobKind::Turtle => rng.range(10.0, 30.0),
-                _ => rng.range(7.0, 18.0),
-            };
-            if self.alive()
-                && self.armadillo.as_ref().is_none_or(|s| !s.scared())
-                && self.kind != MobKind::CopperGolem
-                // v1.0 final Track F4: Java's iron golem has no ambient call,
-                // and a turtle calls only as an adult on land
-                // (`Turtle.getAmbientSound`).
-                && self.kind != MobKind::IronGolem
-                && (self.kind != MobKind::Turtle || (!self.is_baby() && self.on_ground && !self.in_water))
-                && self
-                    .sniffer
-                    .as_ref()
-                    .is_none_or(|s| !matches!(s.pose, super::sniffer::SEARCHING | super::sniffer::DIGGING))
-                && self.kind != MobKind::Tadpole
-                && self.kind != MobKind::Creeper
-                && self.kind != MobKind::Warden
-                && (self.bat.as_ref().is_none_or(|s| !s.resting) || rng.next_int(4) == 0)
-            {
-                let sound = self.fox_ambient(ctx, rng).unwrap_or_else(|| self.voiced(MobSound::Ambient(self.kind)));
-                events.push(EntityEvent::Sound { sound, pos: self.pos + DVec3::Y * (self.shape().height * 0.8) });
+        // v1.0 second gap round R16: `Mob.baseTick`'s roll each tick,
+        // `nextInt(1000) < ambientSoundTime++`, then back to
+        // `-getAmbientSoundInterval()` (`mob_steps::ambient_interval`).
+        let ticks = ((dtf / super::motion::TICK).round() as u32).max(1);
+        let mut call = false;
+        for _ in 0..ticks {
+            let time = self.ambient_time;
+            self.ambient_time = time.saturating_add(1);
+            if self.alive() && (self.sound_roll(1000) as i32) < time {
+                self.ambient_time = -super::mob_steps::ambient_interval(self.kind, self.ridden());
+                call = true;
             }
+        }
+        if call
+            && self.alive()
+            && self.armadillo.as_ref().is_none_or(|s| !s.scared())
+            && self.kind != MobKind::CopperGolem
+            // v1.0 final Track F4: Java's iron golem has no ambient call,
+            // and a turtle calls only as an adult on land
+            // (`Turtle.getAmbientSound`).
+            && self.kind != MobKind::IronGolem
+            && (self.kind != MobKind::Turtle || (!self.is_baby() && self.on_ground && !self.in_water))
+            && self
+                .sniffer
+                .as_ref()
+                .is_none_or(|s| !matches!(s.pose, super::sniffer::SEARCHING | super::sniffer::DIGGING))
+            && self.kind != MobKind::Tadpole
+            // R16: `Pufferfish` has no `getAmbientSound`, and the slimes'
+            // squish is their landing's, not a call.
+            && self.kind != MobKind::Pufferfish
+            && self.kind != MobKind::Slime
+            && self.kind != MobKind::MagmaCube
+            && self.kind != MobKind::Creeper
+            && self.kind != MobKind::Warden
+            && (self.bat.as_ref().is_none_or(|s| !s.resting) || rng.next_int(4) == 0)
+        {
+            let sound = self.fox_ambient(ctx, rng).unwrap_or_else(|| self.voiced(MobSound::Ambient(self.kind)));
+            let sound = match sound {
+                MobSound::Ambient(kind) if self.is_baby() => MobSound::Baby(kind, super::Cry::Ambient),
+                sound => sound,
+            };
+            events.push(EntityEvent::Sound { sound, pos: self.pos + DVec3::Y * (self.shape().height * 0.8) });
         }
         if self.alive()
             && let Some(vanished) = self.update_trader(dtf, self.trader_night)
@@ -2950,23 +2999,29 @@ impl Mob {
             self.advance_walk(DVec3::ZERO);
         }
         self.advance_walk(self.pos - tick_start);
-        // v1.0 final Track F4: `Entity.move`'s step sound, for the mobs
-        // whose `playStepSound` is their own (on a block, not in water).
-        if self.alive() && self.on_ground && !self.in_water && self.riding.is_none() {
+        // R16: `AbstractCubeMob.tick`'s squish on landing (any size above 0).
+        if self.alive() && self.on_ground && !ground_start && matches!(self.kind, MobKind::Slime | MobKind::MagmaCube) {
+            events.push(EntityEvent::Sound { sound: MobSound::CubeHop(self.kind, self.size, true), pos: self.pos });
+        }
+        // R16: a land flop's sound (`makeSound(getFlopSound())`).
+        if std::mem::take(&mut self.cube_jumped) && matches!(self.kind, MobKind::Slime | MobKind::MagmaCube) {
+            events.push(EntityEvent::Sound { sound: MobSound::CubeHop(self.kind, self.size, false), pos: self.pos });
+        }
+        if std::mem::take(&mut self.horse_landed) {
+            use super::mob_steps::StepCue;
+            let cue = if self.is_baby() { StepCue::BabyHorseLand } else { StepCue::HorseLand };
+            events.push(EntityEvent::Sound { sound: MobSound::Step(self.kind, cue), pos: self.pos });
+        }
+        if std::mem::take(&mut self.flopped)
+            && let Some(cue) = super::mob_steps::flop(self.kind)
+        {
+            events.push(EntityEvent::Sound { sound: MobSound::Step(self.kind, cue), pos: self.pos });
+        }
+        // `Entity.move`'s step and swim sounds (v1.0 final Track F4 for five
+        // mobs; v1.0 second gap round R16 for every mob, `mob_steps`).
+        if self.alive() && self.riding.is_none() {
             let moved = self.pos - tick_start;
-            let below = (self.pos - DVec3::Y * 0.2).floor().as_ivec3();
-            let block = world.block(below).unwrap_or(crate::world::block::Block::AIR);
-            let sand = super::mob_steps::camel_sand(block);
-            if let Some(cue) = super::mob_steps::StepCue::of(self.kind, self.is_baby(), sand)
-                && block != crate::world::block::Block::AIR
-                && super::mob_steps::advance(
-                    &mut self.move_dist,
-                    &mut self.next_step,
-                    moved.with_y(0.0).length() as f32,
-                )
-            {
-                events.push(EntityEvent::Sound { sound: MobSound::Step(cue), pos: self.pos });
-            }
+            self.step_sounds(world, moved, events);
         }
 
         // v1.0 gap Track 3b: a camel's body follows its head within 30
@@ -3518,6 +3573,12 @@ impl Mob {
                                 cause,
                             });
                             events.push(EntityEvent::OwnerHurt { player: target.id, attacker: self.uid });
+                            // R16: `AbstractCubeMob.dealDamage`'s `SLIME_ATTACK`.
+                            if matches!(self.kind, MobKind::Slime | MobKind::MagmaCube) {
+                                let cue = super::mob_steps::StepCue::SlimeAttack;
+                                events
+                                    .push(EntityEvent::Sound { sound: MobSound::Step(self.kind, cue), pos: self.pos });
+                            }
                             // MOB-02d: the held weapon's Fire Aspect.
                             let fire = self.weapon_fire_seconds();
                             if fire > 0.0 {
@@ -4255,6 +4316,8 @@ impl Mob {
         let wish = if hopping && self.on_ground && self.hop_left > 0.0 { None } else { wish };
         if hopping && self.on_ground && self.alive() && self.hop_left <= 0.0 {
             self.vel.y = 8.4 + if self.kind == MobKind::MagmaCube { 2.0 * self.size as f64 } else { 0.0 };
+            // R16: the move control's jump sound (`doPlayJumpSound`).
+            self.cube_jumped = true;
             self.hop_left = self.hop_delay;
             if self.kind == MobKind::MagmaCube {
                 self.hop_left *= 4.0;
@@ -4488,6 +4551,10 @@ impl Mob {
             }
             if hit.on_ground {
                 let fallen = s.fall_distance;
+                // R16: `AbstractHorse.causeFallDamage`'s landing sound.
+                if super::mounts::equine(self.kind) && fallen > 1.0 {
+                    self.horse_landed = true;
+                }
                 self.trample = (fallen > 0.0 && below.is_some_and(Block::is_farmland))
                     .then(|| (super::item::below_pos(self.pos), fallen));
                 let Some(s) = &mut self.mount else { unreachable!() };

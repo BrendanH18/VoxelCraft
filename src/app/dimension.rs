@@ -12,7 +12,6 @@ use std::sync::Arc;
 
 use glam::{DVec3, IVec3};
 
-use crate::audio::SoundSource;
 use crate::audio::sounds::{PortalCue, Sound};
 use crate::world::World;
 use crate::world::block::Block;
@@ -994,7 +993,7 @@ impl Game {
                 }
             },
             Arrival::Gateway { exit, exact: true, .. } => {
-                self.audio.play_in(SoundSource::Ambient, Sound::Teleport, None, 0.8, (0.9, 1.0));
+                // An end gateway teleports silently in Java (R16).
                 self.portal_cooldown = PORTAL_COOLDOWN;
                 exit.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)
             }
@@ -1009,7 +1008,7 @@ impl Game {
                     fight.link_gateways(from, exit);
                     fight.link_gateways(exit, from);
                 }
-                self.audio.play_in(SoundSource::Ambient, Sound::Teleport, None, 0.8, (0.9, 1.0));
+                // An end gateway teleports silently in Java (R16).
                 // `handlePortal` sets the cooldown as it teleports.
                 self.portal_cooldown = PORTAL_COOLDOWN;
                 self.world.gateway_arrival(exit)
@@ -1059,8 +1058,8 @@ impl Game {
         if let Arrival::Pearl { pos } = arrival {
             // `ThrownEnderpearl.onHit`: the teleport's sound where the pearl
             // landed, then 5 `enderPearl` damage.
-            let source = SoundSource::Players;
-            self.audio.play_in(source, Sound::Teleport, Some(pos + DVec3::Y), 0.8, (0.9, 1.1));
+            // R16: `PLAYER_TELEPORT`, `PLAYERS`, 1, 1.
+            self.audio.play_event(voxelcraft::event_cues::Cue::PlayerTeleport, Some(pos), None);
             self.previous_eye = self.session.player.eye();
             self.damage_player(crate::entity::pearl::DAMAGE, voxelcraft::simulation::damage::Cause::ENDER_PEARL);
         }
@@ -1105,7 +1104,7 @@ impl Game {
                 Arrival::Gateway { exit: found.exit, from: cell, island: found.island, link: true, vel, exact: false }
             }
         };
-        self.audio.play_in(SoundSource::Ambient, Sound::Teleport, None, 0.8, (0.7, 0.8));
+        // Entering an end gateway plays nothing in Java (R16).
         self.arrival = Some(arrival);
         self.session.player.vel = DVec3::ZERO;
         self.session.vitals.reset_fall();

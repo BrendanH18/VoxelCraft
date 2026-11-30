@@ -100,12 +100,16 @@ pub enum Used {
     },
     PotionThrown {
         from: DVec3,
+        /// v1.0 second gap round R16: a lingering potion (its own throw sound).
+        lingering: bool,
     },
     EyeReleased {
         from: DVec3,
     },
     ProjectileThrown {
         from: DVec3,
+        /// v1.0 second gap round R16: what was thrown (its own throw sound).
+        item: Item,
     },
     /// A wind charge left the hand (`WIND_CHARGE_THROW`).
     WindChargeThrown {
@@ -487,7 +491,7 @@ impl PlayerSession {
                     // `HangingEntityItem` / `ArmorStandItem.useOn`.
                     D::Placed(_) => E::EntityPlace,
                     // `ItemFrame.interact`.
-                    D::ItemAdded | D::ItemRotated | D::ItemRemoved => E::BlockChange,
+                    D::ItemAdded { .. } | D::ItemRotated { .. } | D::ItemRemoved { .. } => E::BlockChange,
                     _ => return,
                 };
                 world.emit_game_event(at, event, source, None);
@@ -509,12 +513,12 @@ impl PlayerSession {
             Used::Bucket(B::Filled { at, .. } | B::BottleFilled { at }) => {
                 (at.as_dvec3() + DVec3::splat(0.5), E::FluidPickup)
             }
-            Used::Bucket(B::Poured { at, .. } | B::Released { at }) => {
+            Used::Bucket(B::Poured { at, .. } | B::Released { at, .. }) => {
                 (at.as_dvec3() + DVec3::splat(0.5), E::FluidPlace)
             }
-            Used::ProjectileThrown { from }
+            Used::ProjectileThrown { from, .. }
             | Used::PearlThrown { from }
-            | Used::PotionThrown { from }
+            | Used::PotionThrown { from, .. }
             | Used::EyeReleased { from }
             | Used::RocketLaunched { from }
             | Used::WindChargeThrown { from } => (from, E::ProjectileShoot),
@@ -813,14 +817,14 @@ impl PlayerSession {
             if survival {
                 self.inventory.take_one(slot);
             }
-            return Ok(Some(Used::PotionThrown { from: eye }));
+            return Ok(Some(Used::PotionThrown { from: eye, lingering: true }));
         }
         if let Some(potion) = held.as_splash_potion() {
             entities.throw_potion(self.id, potion, eye, dir, carry);
             if survival {
                 self.inventory.take_one(slot);
             }
-            return Ok(Some(Used::PotionThrown { from: eye }));
+            return Ok(Some(Used::PotionThrown { from: eye, lingering: false }));
         }
         if held == Item::EYE_OF_ENDER
             && !target.and_then(|(pos, _)| world.get_block(pos)).is_some_and(|b| b.base() == Block::END_PORTAL_FRAME)
@@ -865,7 +869,7 @@ impl PlayerSession {
             return Ok(Some(Used::HornPlayed { instrument, from: self.player.pos }));
         }
         if survival_items::throw_held(&self.player, &mut self.inventory, slot, creative, self.id, entities) {
-            return Ok(Some(Used::ProjectileThrown { from: eye }));
+            return Ok(Some(Used::ProjectileThrown { from: eye, item: held }));
         }
         let luck = self.vitals.effects.luck();
         if let Some(broke) =
@@ -1089,9 +1093,9 @@ impl PlayerSession {
                 // `RespawnAnchorBlock.charge`.
                 U::PotPlanted
                 | U::PotEmptied
-                | U::PotFilled
+                | U::PotFilled { .. }
                 | U::FoodPlaced
-                | U::Lit
+                | U::Lit { .. }
                 | U::Doused
                 | U::AnchorCharged => (cell, E::BlockChange, source, state(world, cell)),
                 // `CauldronInteractions`: none of them names the player.
