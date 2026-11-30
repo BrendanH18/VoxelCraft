@@ -2997,9 +2997,7 @@ impl Entities {
     /// Nearest living mob hit by a ray within `max_dist` (in units of
     /// `dir`), with the hit distance.
     pub fn raycast(&self, origin: DVec3, dir: DVec3, max_dist: f64) -> Option<(usize, f64)> {
-        let own = |m: &Mob| {
-            self.rider_pick.is_some_and(|v| v == mounts::MOB_VEHICLE | m.uid || m.riding == Some(v))
-        };
+        let own = |m: &Mob| self.rider_pick.is_some_and(|v| v == mounts::MOB_VEHICLE | m.uid || m.riding == Some(v));
         self.mobs
             .iter()
             .enumerate()

@@ -352,7 +352,9 @@ fn build(
                 // R15c (AUT-04c): a banner's marker, upright: a dark frame
                 // round a cloth in the banner's dye (original glyph).
                 let cloth = crate::world::maps::dye_map_color(colour) * 4 + 2;
-                for (x0, y0, x1, y1, c, depth) in [(-3.5, -4.5, 3.5, 4.5, 29 * 4 + 2, 0.005), (-2.5, -2.5, 2.5, 3.5, cloth, 0.006)] {
+                for (x0, y0, x1, y1, c, depth) in
+                    [(-3.5, -4.5, 3.5, 4.5, 29 * 4 + 2, 0.005), (-2.5, -2.5, 2.5, 3.5, cloth, 0.006)]
+                {
                     b.quad(
                         [
                             point(x + x0, y + y1, depth),
