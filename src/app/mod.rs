@@ -1623,8 +1623,7 @@ impl Game {
         }
         if !self.inventory_open
             && self.body.container == Container::Inventory
-            && let Some(id) = self.session.player.vehicle
-            && self.mobs.entities.vehicle_slots(id).is_some_and(|slots| !slots.is_empty())
+            && let Some(id) = self.mobs.entities.ridden_store(self.session.player.vehicle)
         {
             self.body.container = Container::Minecart(id);
         }
@@ -1942,8 +1941,14 @@ impl Game {
                 self.show_popup(&format!("Now Playing: {}", crate::world::jukebox::song_title(song)));
             }
         }
+        // v1.0 second gap round R15: the world's own sounds (anvils landing
+        // and breaking).
+        for (pos, cue) in self.world.take_env_cues() {
+            self.audio.env(cue, Some(pos.as_dvec3() + glam::DVec3::splat(0.5)));
+        }
         // Level event 1043, `BOOK_PAGE_TURN`: a lectern's page turned.
         for voxelcraft::world::workstations::PageTurn(pos) in std::mem::take(&mut self.world.page_turns) {
+            // v1.0 second gap round R15: its own sound.
             let at = pos.as_dvec3() + glam::DVec3::splat(0.5);
             self.audio.play_event(voxelcraft::event_cues::Cue::BookPageTurn, Some(at), None);
         }

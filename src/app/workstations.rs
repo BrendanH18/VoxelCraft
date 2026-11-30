@@ -13,6 +13,7 @@ use crate::world::World;
 use crate::world::block::Block;
 use voxelcraft::content::banner_patterns as bp;
 use voxelcraft::crafting::stonecutting;
+use voxelcraft::env_cues::Cue;
 use voxelcraft::inventory::components::BannerPattern;
 use voxelcraft::session::PlayerSession;
 
@@ -262,6 +263,8 @@ impl Screen<'_> {
             }
         }
         sync_work_menu(*self.container, self.session);
+        // v1.0 second gap round R15: each menu's own take sound at the
+        // block (`StonecutterMenu`, `LoomMenu`, `CartographyTableMenu`).
         let at = pos.as_dvec3() + glam::DVec3::splat(0.5);
         // R16: each menu's own take sound, `BLOCKS`, 1, 1.
         let cue = match *self.container {
@@ -287,14 +290,16 @@ impl Screen<'_> {
                 if i < cut_list(self.session).len() && cut_selected(self.session) != Some(i) {
                     self.session.work_choice = Some(i as u16);
                     self.session.work_input = self.session.work[0].map(|s| s.item);
-                    self.audio.ui_click();
+                    // `StonecutterScreen.mouseClicked`: the UI select sound.
+                    self.audio.env(Cue::StonecutterSelectRecipe, None);
                 }
             }
             SlotRef::LoomChoice(i) => {
                 let (list, _, _) = loom_view(self.session);
                 if let Some(&p) = list.get(i) {
                     self.session.work_choice = Some(pattern_index(p));
-                    self.audio.ui_click();
+                    // `LoomScreen.mouseClicked`: the UI select sound.
+                    self.audio.env(Cue::LoomSelectPattern, None);
                 }
             }
             SlotRef::CutResult | SlotRef::LoomResult | SlotRef::MapResult => {

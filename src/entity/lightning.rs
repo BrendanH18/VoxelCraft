@@ -321,7 +321,19 @@ impl super::Entities {
     pub(crate) fn thunder_hit_objects(&mut self, bolt: DVec3) {
         let (low, high) = (bolt - DVec3::splat(3.), bolt + DVec3::new(3., 9., 3.));
         let hit = |(lo, hi): (DVec3, DVec3)| hi.cmpgt(low).all() && lo.cmplt(high).all();
-        self.items.retain_mut(|item| !hit(item.aabb()) || item.hurt(LIGHTNING_DAMAGE));
+        // v1.0 second gap round R15: a destroyed bundle or shulker box
+        // spills what it holds (`ItemEntity.hurtServer`'s `onDestroyed`).
+        let mut destroyed = Vec::new();
+        self.items.retain_mut(|item| {
+            let alive = !hit(item.aabb()) || item.hurt(LIGHTNING_DAMAGE);
+            if !alive {
+                destroyed.push(*item);
+            }
+            alive
+        });
+        for item in destroyed {
+            self.spill_destroyed(&item);
+        }
         self.orbs.retain_mut(|orb| !hit(orb.aabb()) || orb.hurt(LIGHTNING_DAMAGE));
         let carts: Vec<u32> = self.minecarts.iter().filter(|c| hit(c.aabb())).map(|c| c.id).collect();
         for id in carts {

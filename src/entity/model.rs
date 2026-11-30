@@ -2334,6 +2334,26 @@ pub(super) fn build_minecarts(
             continue;
         }
         if let Some((wood, chest)) = cart.kind.boat() {
+            // v1.0 second gap round R15 (ENV-01a): `AbstractBoatRenderer`'s
+            // bubble-column wobble, about Java's unnormalised (1, 0, 1) axis
+            // through 0.375 up (the yaw turned by 180 degrees from the game's
+            // model frame, so the axis reads (-1, 0, -1) here). JOML's
+            // `setAngleAxis` doesn't normalise, so the pose also scales by the
+            // quaternion's squared length.
+            let angle = cart.bubble_angle(alpha as f32);
+            let wobble = (angle != 0.0 && !cart.boat.eye_under).then(|| {
+                let (s, c) = (angle.to_radians() * 0.5).sin_cos();
+                let raw = glam::Vec4::new(-s, 0.0, -s, c);
+                let len2 = raw.length_squared();
+                (Quat::from_vec4(raw / len2.sqrt()), len2)
+            });
+            let centre = Vec3::new(0.0, 0.375, 0.0);
+            let xf_boat = move |p: Vec3| match wobble {
+                Some((q, scale)) => rel + rot * (centre + q * (p / 16.0 - centre) * scale),
+                None => rel + rot * (p / 16.0),
+            };
+            let rot = wobble.map_or(rot, |(q, _)| rot * q);
+            let xf = &xf_boat;
             let colors = [
                 [162, 130, 79],
                 [104, 78, 46],

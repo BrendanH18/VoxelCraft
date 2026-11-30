@@ -66,6 +66,7 @@ impl World {
                 shape: FALLING_SHAPE,
                 on_ground: Some(false),
                 noclip: false,
+                step: 0.0,
             };
             if super::piston::push_body(self, body) {
                 f.pos = feet - half;
@@ -395,12 +396,27 @@ impl World {
             let mut block = fell.block;
             // `FallingBlockEntity.causeFallDamage`: an anvil that fell more
             // than a block may land one step more worn, or break.
+            // v1.0 second gap round R15: it hurts the living entities in
+            // its box (2 a block past the first, at most 40, as the
+            // `falling_anvil` damage type), and plays level event 1031 as it
+            // lands (`AnvilBlock.onLand`) or 1029 as it breaks
+            // (`onBrokenAfterFall`).
             if block.is_anvil() {
                 let roll = (self.roll() >> 40) as f32 / (1u64 << 24) as f32;
-                match crate::enchant::falling_anvil_landing(block, fell.from_y - p.y as f64, roll).1 {
-                    Some(None) => continue,
+                let (damage, wear) = crate::enchant::falling_anvil_landing(block, fell.from_y - p.y as f64, roll);
+                if damage > 0.0 {
+                    self.anvil_hit(p, damage);
+                }
+                match wear {
+                    Some(None) => {
+                        self.env_cue(p, crate::env_cues::Cue::AnvilDestroy);
+                        continue;
+                    }
                     Some(Some(worn)) => block = worn,
                     None => {}
+                }
+                if self.get_block(p).is_some_and(can_fall_into) {
+                    self.env_cue(p, crate::env_cues::Cue::AnvilLand);
                 }
             }
             // BrushableBlock disables placement and drops after falling.

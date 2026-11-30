@@ -35,7 +35,12 @@ impl Entities {
         }
         let cart = &self.minecarts[i];
         if cart.leash == Some(Leash::Player(player)) {
+            // v1.0 second gap round R15 (AUT-01b): `Entity.interact`'s
+            // `entity_interact` at the boat, from the player.
+            let at = cart.pos;
             self.drop_boat_leash(i, !infinite);
+            let source = crate::world::vibration::EventSource::player(player, false);
+            self.sculk.post(at, crate::world::vibration::GameEvent::EntityInteract, source, None);
             return Some(false);
         }
         if held != Some(Item::LEAD) {

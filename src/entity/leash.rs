@@ -1,5 +1,6 @@
 //! Java 1.21 player leads and fence knots. Anchors use stable profile ids.
 use super::{Ctx, Entities, Mob, MobKind, MobWorld, PlayerId, Rng};
+use crate::world::vibration::{EventSource, GameEvent};
 use crate::{
     inventory::{Stack, StackName},
     item::Item,
@@ -454,15 +455,22 @@ impl Entities {
         if tied {
             let pos = self.mobs[index].pos;
             self.lead_sound(Cue::Tied, pos);
+            // v1.0 second gap round R15 (AUT-01b): `entity_action` at the
+            // target's block, from the player.
+            let at = self.mobs[index].pos.floor() + DVec3::splat(0.5);
+            self.sculk.post(at, GameEvent::EntityAction, EventSource::player(player, true), None);
         }
         tied
     }
 
     /// Shears on a mob (`shearOffAllLeashConnections`): its own lead and
     /// every lead tied to it come off and drop.
-    pub fn shear_leashes(&mut self, index: usize) -> bool {
+    /// v1.0 second gap round R15 (AUT-01b): `dropAllLeashConnections`
+    /// posts `shear` at the mob, from the player (`by`; none for a
+    /// dispenser).
+    pub fn shear_leashes(&mut self, index: usize, by: Option<PlayerId>) -> bool {
         let Some(m) = self.mobs.get(index) else { return false };
-        let (uid, center, leashed) = (m.uid, m.box_center(), m.leash.is_some());
+        let (uid, center, leashed, pos) = (m.uid, m.box_center(), m.leash.is_some(), m.pos);
         let tied = if uid == 0 { Vec::new() } else { self.led_by(Leash::Mob(uid), center) };
         if leashed {
             self.drop_leash(index, true);
@@ -475,6 +483,9 @@ impl Entities {
             // R11: `SHEARS_SNIP` at the mob's block.
             let cell = self.mobs[index].pos.floor();
             self.lead_sound(Cue::ShearsSnip, cell + DVec3::splat(0.5));
+            // v1.0 second gap round R15 (AUT-01b): `shear` at the mob.
+            let source = by.map_or(EventSource::NONE, |id| EventSource::player(id, false));
+            self.sculk.post(pos, GameEvent::Shear, source, None);
         }
         dropped
     }
@@ -486,6 +497,7 @@ impl Entities {
     /// (`LeashFenceKnotEntity.interact`). Nothing is dropped.
     pub fn use_fence_knot_by(&mut self, player: PlayerId, at: DVec3, sneaking: bool, p: IVec3) -> bool {
         let knot = Holder::knot(p).center();
+        let had_knot = self.has_fence_knot(p);
         let mut tied = self.tie_boats_to_knot(player, p);
         for i in self.led_by(Leash::Player(player), knot) {
             if self.mobs[i].box_center().distance(knot) <= self.mobs[i].leash_distances().0 {
@@ -494,10 +506,17 @@ impl Entities {
             }
         }
         // R11: `bindPlayerMobs`' `playPlacementSound` (`LEAD_TIED`) at the knot.
+        // v1.0 second gap round R15 (AUT-01b): `block_attach` from the
+        // player: tying to the fence at the fence block
+        // (`LeadItem.bindPlayerMobs`, which `FenceBlock.useWithoutItem`
+        // runs), taking mobs back from the knot at the knot
+        // (`LeashFenceKnotEntity.interact`).
+        let source = EventSource::player(player, sneaking);
         if tied {
             self.lead_sound(Cue::Tied, knot);
+            self.sculk.post(p.as_dvec3() + DVec3::splat(0.5), GameEvent::BlockAttach, source, None);
         }
-        if tied || sneaking || !self.has_fence_knot(p) {
+        if tied || sneaking || !had_knot {
             return tied;
         }
         let mut taken = false;
@@ -516,6 +535,7 @@ impl Entities {
         // R11: `LeashFenceKnotEntity.interact`'s `LEAD_TIED`.
         if taken {
             self.lead_sound(Cue::Tied, knot);
+            self.sculk.post(knot, GameEvent::BlockAttach, source, None);
         }
         taken
     }
@@ -874,7 +894,7 @@ mod tests {
         assert_eq!(cues(&mut e), [Cue::Untied]);
         e.use_animal(0, Some(Stack::new(Item::LEAD, 1)), PlayerId(3));
         cues(&mut e);
-        assert!(e.shear_leashes(0));
+        assert!(e.shear_leashes(0, Some(PlayerId(3))));
         assert_eq!(cues(&mut e), [Cue::ShearsSnip]);
         // Past twelve blocks the lead snaps.
         e.use_animal(0, Some(Stack::new(Item::LEAD, 1)), PlayerId(3));
@@ -1053,7 +1073,7 @@ mod tests {
         let w = Flat(Grid::flat(0));
         e.tick_leashes(0.05, &w, &ctx(DVec3::new(30.0, 1.0, 0.0)));
         assert!(e.mobs[..2].iter().all(|m| m.leash == Some(Leash::Mob(horse))), "held by the horse");
-        assert!(e.shear_leashes(2));
+        assert!(e.shear_leashes(2, Some(PlayerId(3))));
         assert!(e.mobs.iter().all(|m| m.leash.is_none()));
         assert_eq!(leads(&e), 2);
         // A dead holder drops the lead at once.

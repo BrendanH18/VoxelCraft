@@ -827,6 +827,9 @@ impl Game {
                     let (sound, gain) = match sound {
                         MobSound::Thunder => {
                             self.audio.play_in(SoundSource::Weather, Sound::Thunder, None, 1., (0.8, 1.));
+                            // v1.0 second gap round R15 (ENV-03): `LightningBolt.tick`'s
+                            // separate impact at the bolt (volume 2, pitch 0.5–0.7).
+                            self.audio.env(voxelcraft::env_cues::Cue::LightningImpact, Some(pos));
                             continue;
                         }
                         // R16: the frog's own events (`ShootTongue`,
@@ -989,6 +992,7 @@ impl Game {
                             }),
                             0.6,
                         ),
+                        MobSound::BoatSplash => (Sound::Break(crate::audio::sounds::Material::Water), 1.0),
                         MobSound::Fuse => (Sound::Fuse, 1.0),
                         // R16: `AbstractSkeleton.performRangedAttack` and the
                         // illusioner's: `SKELETON_SHOOT`, 1, `1 / (r × 0.4 + 0.8)`.
@@ -1339,7 +1343,7 @@ fn mob_sound_source(sound: MobSound) -> Option<SoundSource> {
         }
         MobSound::FrogAction(_) => Some(SoundSource::Neutral),
         // `AbstractVillager` and boats: `NEUTRAL`.
-        MobSound::TraderDrink(_) | MobSound::BoatPaddle(_) => Some(SoundSource::Neutral),
+        MobSound::TraderDrink(_) | MobSound::BoatPaddle(_) | MobSound::BoatSplash => Some(SoundSource::Neutral),
         // v1.0 gap Track 2h: the panda's `playSound`, `NEUTRAL`.
         MobSound::PandaEat => Some(SoundSource::Neutral),
         MobSound::Thunder => Some(SoundSource::Weather),

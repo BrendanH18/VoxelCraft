@@ -5,9 +5,49 @@ use super::Game;
 use crate::particles::Request;
 
 impl Game {
+    /// v1.0 second gap round R15 (ENV-01a): `BubbleColumnAmbientSoundHandler`:
+    /// the tick the local player's box (shrunk 0.4 top and bottom) first
+    /// meets a bubble column, not on its first tick or as a spectator, the
+    /// column's inside sound plays at the player.
+    fn bubble_column_entry_sound(&mut self) {
+        use voxelcraft::env_cues::Cue;
+        let player = &self.session.player;
+        let (min, max) = player.collision_shape().aabb(player.pos);
+        let (min, max) = (
+            min + glam::DVec3::new(1.0e-6, 0.4 + 1.0e-6, 1.0e-6),
+            max - glam::DVec3::new(1.0e-6, 0.4 + 1.0e-6, 1.0e-6),
+        );
+        let mut column = None;
+        if min.y <= max.y {
+            let (lo, hi) = (min.floor().as_ivec3(), max.floor().as_ivec3());
+            'search: for y in lo.y..=hi.y {
+                for z in lo.z..=hi.z {
+                    for x in lo.x..=hi.x {
+                        if let Some(b) = self
+                            .world
+                            .get_block(glam::IVec3::new(x, y, z))
+                            .filter(|&b| crate::world::bubble::is_column(b))
+                        {
+                            column = Some(crate::world::bubble::drags(b));
+                            break 'search;
+                        }
+                    }
+                }
+            }
+        }
+        let was = self.particles.in_bubble_column.replace(column.is_some());
+        if let (Some(false), Some(down)) = (was, column)
+            && self.session.mode != voxelcraft::rules::GameMode::Spectator
+        {
+            let cue = if down { Cue::WhirlpoolInside } else { Cue::BubbleUpwardsInside };
+            self.audio.env(cue, Some(self.session.player.pos));
+        }
+    }
+
     pub(super) fn tick_particles(&mut self) {
         let setting = self.settings.particles;
         self.particles.tick(&self.world, setting);
+        self.bubble_column_entry_sound();
         let mut centers = [self.session.player.pos; super::split::MAX_VIEWS];
         let mut count = 1;
         for (_, bot) in self.followed() {
@@ -88,6 +128,12 @@ impl Game {
             } else {
                 self.audio.play_event_with(s.cue, pos, None, s.volume, s.pitch);
             }
+        }
+        // v1.0 second gap round R15: bubble columns' upward and whirlpool
+        // ambience.
+        for (pos, down) in std::mem::take(&mut self.particles.bubble_sounds) {
+            use voxelcraft::env_cues::Cue;
+            self.audio.env(if down { Cue::WhirlpoolAmbient } else { Cue::BubbleUpwardsAmbient }, Some(pos));
         }
         for pos in std::mem::take(&mut self.particles.gas_sounds) {
             let cue = voxelcraft::world::potent_sulfur::Cue::NoxiousGas;

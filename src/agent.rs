@@ -210,10 +210,13 @@ impl Agent {
         if take && slot == 2 {
             let furnace = world.furnace_mut(pos).unwrap();
             let (kind, used): (_, Vec<Item>) = (furnace.kind, furnace.recipes_used.iter().map(|r| r.recipe).collect());
-            if let Some(xp) = furnace.take_output_xp(before_output, || entities.roll()) {
+            if let Some(awards) = furnace.take_output_awards(before_output, || entities.roll()) {
                 // v0.18 Track 5: the take teaches the recipes the tally holds.
                 self.session.recipe_book.cooked(kind, &used);
-                entities.spawn_xp(self.session.player.pos, xp);
+                // v1.0 second gap round R15: one `ExperienceOrb.award` per recipe.
+                for xp in awards {
+                    entities.spawn_xp(self.session.player.pos, xp);
+                }
             }
         }
         Ok(())
@@ -2572,7 +2575,20 @@ mod tests {
         assert!(Command::parse("xp add 1").unwrap().cheat());
         assert!(matches!(Command::parse("gamerule keepInventory").unwrap(), Command::GameRule { .. }));
         assert!(matches!(Command::parse("time query daytime").unwrap(), Command::TimeQuery(TimeQuery::Daytime)));
-        assert!(matches!(Command::parse("weather thunder").unwrap(), Command::Weather(WeatherKind::Thunder)));
+        assert!(matches!(Command::parse("weather thunder").unwrap(), Command::Weather(WeatherKind::Thunder, None)));
+        // v1.0 second gap round R15: `TimeArgument.time(1)`.
+        for (text, ticks) in [("100", 100), ("5s", 100), ("1d", 24_000), ("0.5d", 12_000), ("1t", 1), ("0.03s", 1)] {
+            assert!(
+                matches!(
+                    Command::parse(&format!("weather rain {text}")).unwrap(),
+                    Command::Weather(WeatherKind::Rain, Some(t)) if t == ticks
+                ),
+                "{text}"
+            );
+        }
+        for bad in ["0", "0.01s", "5m", "x"] {
+            assert!(Command::parse(&format!("weather clear {bad}")).is_err(), "{bad}");
+        }
         assert!(matches!(Command::parse("locate biome plains").unwrap(), Command::LocateBiome(Biome::Plains)));
         assert!(matches!(
             Command::parse("locate biome minecraft:crimson_forest").unwrap(),

@@ -409,7 +409,7 @@ impl Game {
                         Command::Sleep => {}
                         Command::Time(t) => self.day_time = t.rem_euclid(1.0),
                         Command::TimeAdd(ticks) => self.add_time_ticks(ticks),
-                        Command::Weather(kind) => self.apply_weather(kind),
+                        Command::Weather(kind, duration) => self.apply_weather(kind, duration),
                         Command::Respawn => {
                             bot.agent.execute(Command::Respawn, &mut self.world, &mut self.mobs.entities, &[])?;
                         }

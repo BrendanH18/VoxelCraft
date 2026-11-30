@@ -76,7 +76,9 @@ pub enum Command {
     Time(f64),
     TimeAdd(i64),
     TimeQuery(TimeQuery),
-    Weather(WeatherKind),
+    /// v1.0 second gap round R15: with Java's optional duration in ticks
+    /// (`TimeArgument.time(1)`).
+    Weather(WeatherKind, Option<i32>),
     Difficulty(Difficulty),
     GameRule {
         name: String,
@@ -545,6 +547,27 @@ fn ticks(text: &str) -> Result<u32, String> {
     text.parse::<u32>().ok().filter(|n| (1..=200).contains(n)).ok_or_else(|| "ticks must be 1..200".into())
 }
 
+/// v1.0 second gap round R15: Java's `TimeArgument.parse` with a minimum
+/// of 1: a number (`readFloat`) and a unit, `d` (24000 ticks), `s` (20),
+/// `t` or none (1), rounded with `Math.round`.
+pub fn parse_duration(token: &str) -> Result<i32, String> {
+    let split = token.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-')).unwrap_or(token.len());
+    let (number, unit) = token.split_at(split);
+    let value: f32 = number.parse().map_err(|_| format!("Expected a number, got '{token}'"))?;
+    let factor = match unit {
+        "d" => 24_000.0,
+        "s" => 20.0,
+        "t" | "" => 1.0,
+        _ => return Err("Invalid unit".into()),
+    };
+    // `Math.round(float)`: `floor(x + 0.5)`, saturating.
+    let ticks = (value * factor + 0.5).floor().clamp(i32::MIN as f32, i32::MAX as f32) as i32;
+    if ticks < 1 {
+        return Err(format!("The tick count must not be less than 1, found {ticks}"));
+    }
+    Ok(ticks)
+}
+
 fn parse_time_fraction(token: &str) -> Result<f64, String> {
     match token {
         "day" => Ok(1_000.0 / 24_000.0),
@@ -973,9 +996,12 @@ impl Command {
             ["time", "night"] => Self::Time(parse_time_fraction("night")?),
             ["time", "midnight"] => Self::Time(parse_time_fraction("midnight")?),
             ["time", n] => Self::Time(parse_time_fraction(n)?),
-            ["weather", "clear"] => Self::Weather(WeatherKind::Clear),
-            ["weather", "rain"] => Self::Weather(WeatherKind::Rain),
-            ["weather", "thunder"] => Self::Weather(WeatherKind::Thunder),
+            ["weather", "clear"] => Self::Weather(WeatherKind::Clear, None),
+            ["weather", "rain"] => Self::Weather(WeatherKind::Rain, None),
+            ["weather", "thunder"] => Self::Weather(WeatherKind::Thunder, None),
+            ["weather", "clear", t] => Self::Weather(WeatherKind::Clear, Some(parse_duration(t)?)),
+            ["weather", "rain", t] => Self::Weather(WeatherKind::Rain, Some(parse_duration(t)?)),
+            ["weather", "thunder", t] => Self::Weather(WeatherKind::Thunder, Some(parse_duration(t)?)),
             ["difficulty", name] => Self::Difficulty(Difficulty::from_name(name).ok_or_else(bad)?),
             ["gamerule", name] => Self::GameRule { name: name.to_string(), value: None },
             ["gamerule", name, value] => Self::GameRule { name: name.to_string(), value: Some(value.to_string()) },

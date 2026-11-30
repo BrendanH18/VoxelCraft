@@ -22,6 +22,7 @@ mod crafter;
 pub mod creatures;
 mod dsp;
 pub mod event_sounds;
+mod environment;
 mod events;
 mod export;
 mod flight;
@@ -458,6 +459,13 @@ impl Audio {
 
     pub fn ui_click(&mut self) {
         self.play(Sound::Click, None, 0.8, (0.97, 1.03));
+    }
+
+    /// v1.0 second gap round R15: one of [`voxelcraft::env_cues::Cue`] at
+    /// Java's volume and pitch, at `pos` (a screen's own sounds pass `None`).
+    pub fn env(&mut self, cue: voxelcraft::env_cues::Cue, pos: Option<DVec3>) {
+        let (volume, pitch) = voxelcraft::env_cues::volume_pitch(cue);
+        self.play(Sound::Environment(cue), pos, volume, pitch);
     }
 
     /// Sets a category's volume (0..1). Master takes effect when not muted;

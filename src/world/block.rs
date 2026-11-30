@@ -1279,6 +1279,9 @@ impl Block {
     fn alias(self) -> Option<Block> {
         let c = self.canonical();
         let c = super::wall_states::original(c.0).unwrap_or(c);
+        // A locked repeater answers as the unlocked one (v1.0 second gap
+        // round R15).
+        let c = super::redstone_blocks::locked_twin(c.0).map_or(c, Block);
         // A log or wood block on its side answers as its Y-axis state.
         let c = super::wood::alias(c.0).map_or(c, Block);
         // A chest's double half answers as the single chest.
@@ -1579,6 +1582,11 @@ impl Block {
         // turn through `slab_stair_states` below.
         if super::colour_blocks::owns(self.0) && !super::colour_blocks::owns_shape(self.0) {
             return self;
+        }
+        // v1.0 second gap round R15: a locked repeater keeps its lock.
+        if super::redstone_blocks::is_locked(self) {
+            let unlocked = Block(super::redstone_blocks::locked_twin(self.0).expect("locked"));
+            return super::redstone_blocks::with_lock(unlocked.with_facing(facing), true);
         }
         if let Some(c) = self.alias() {
             return c.with_facing(facing).with_water(self.is_waterlogged());
@@ -3341,6 +3349,11 @@ const fn holds_water(id: u16) -> bool {
 
 pub(super) const fn make(id: u16) -> BlockInfo {
     use RenderKind::*;
+    // v1.0 second gap round R15: a locked repeater is drawn and registered
+    // as its unlocked twin (the model reads the lock).
+    if let Some(unlocked) = super::redstone_blocks::locked_twin(id) {
+        return make(unlocked);
+    }
     // A BLD-04f waterlog partner looks and collides like its original.
     let canonical = super::waterlog::canonical(id);
     if canonical != id {

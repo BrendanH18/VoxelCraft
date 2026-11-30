@@ -758,6 +758,7 @@ impl Soak {
             self.entities.apply_piston_pushes(w);
         }
         self.entities.stalactite_hits(w.stalactite_hits());
+        self.entities.stalactite_hits(w.anvil_hits());
         w.tick_automation_entities(&mut self.entities);
         let time = w.maps.game_ticks;
         w.tick_beacons(time);

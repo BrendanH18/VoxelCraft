@@ -98,6 +98,7 @@ impl World {
 
     pub(in crate::world) fn clear_stalactite_hits(&mut self) {
         self.utilities.stalactite_hits.clear();
+        self.utilities.anvil_hits.clear();
     }
 
     /// The damage of a stalactite that landed this tick in a cell the box
