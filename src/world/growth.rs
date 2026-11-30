@@ -7,7 +7,7 @@
 use glam::{DVec3, IVec3};
 
 use super::World;
-use super::block::{Block, Wood};
+use super::block::Block;
 use super::chunk::{CHUNK_BITS, CHUNK_SIZE_I, chunk_of};
 use super::noise::splitmix64;
 use crate::inventory::Stack;
@@ -156,13 +156,6 @@ fn random_rule(b: Block) -> RandomRule {
     let rules = RULES
         .get_or_init(|| (0..super::block::STATE_CAPACITY as u16).map(|id| classify_random_rule(Block(id))).collect());
     rules.get(b.0 as usize).copied().unwrap_or_else(|| classify_random_rule(b))
-}
-
-/// Java 26.3 `TreeGrower.DARK_OAK` and `PALE_OAK` have only a 2x2 (mega)
-/// feature, so a lone sapling of either can never grow.
-fn needs_two_by_two(sapling: Block) -> bool {
-    let sapling = sapling.base();
-    sapling == super::overworld_blocks::DARK_OAK_SAPLING || sapling == super::overworld_blocks::PALE_OAK_SAPLING
 }
 
 impl World {
@@ -685,101 +678,11 @@ impl World {
         self.grow_tree(p)
     }
 
-    /// Grows the sapling at `p` into a tree if there's room for its trunk.
-    /// Leaves only fill air, like world generation. Returns whether it grew.
-    pub fn grow_tree(&mut self, mut p: IVec3) -> bool {
-        let Some(sapling) = self.get_block(p) else { return false };
-        if needs_two_by_two(sapling) {
-            let Some(corner) = self.two_by_two_corner(p, sapling) else { return false };
-            p = corner;
-        }
-        // Four spruce or jungle saplings in a 2x2 grow the giant tree.
-        let mut giant = false;
-        if matches!(sapling.base(), Block::SPRUCE_SAPLING | Block::JUNGLE_SAPLING)
-            && let Some(corner) = self.two_by_two_corner(p, sapling)
-        {
-            (p, giant) = (corner, true);
-        }
-        let v = self.roll() as u32;
-        let mut blocks = Vec::new();
-        let ground = p - IVec3::Y;
-        let Some(wood) = sapling.wood().filter(|_| sapling.is_sapling()) else { return false };
-        let sapling = sapling.base();
-        let spruce = giant && wood == Wood::Spruce;
-        match wood {
-            Wood::Spruce if giant => {
-                super::trees::mega_spruce_v2(ground, v, v & 0x100 != 0, &mut |q, b| blocks.push((q, b)))
-            }
-            Wood::Jungle if giant => super::trees::mega_jungle_v2(ground, v, &mut |q, b| blocks.push((q, b))),
-            // v1.0 Track 4: `TreeGrower.PALE_OAK` grows `pale_oak_bonemeal`.
-            Wood::PaleOak => {
-                super::pale_garden::pale_oak_bonemeal(ground, u64::from(v), &mut |q, b| blocks.push((q, b)))
-            }
-            _ => super::trees::tree(wood, ground, v, &mut |q, b| blocks.push((q, b))),
-        }
-        let room = blocks.iter().filter(|(_, b)| b.is_log()).all(|&(q, _)| {
-            q == p
-                || self
-                    .get_block(q)
-                    .is_some_and(|b| b.base() == sapling || b == Block::AIR || b.is_replaceable() || b.is_leaves())
-        });
-        if !room {
-            return false;
-        }
-        // TreeGrower chooses the 5% bee feature only with a flower in its
-        // 5 x 3 x 5 search, for oak, birch and cherry saplings.
-        let bee_nest = if matches!(wood, Wood::Oak | Wood::Birch | Wood::Cherry)
-            && (-1..=1).any(|dy| {
-                (-2..=2).any(|dx| {
-                    (-2..=2)
-                        .any(|dz| self.get_block(p + IVec3::new(dx, dy, dz)).is_some_and(super::bees::sapling_flower))
-                })
-            }) {
-            super::bees::decorate_tree_with_chance(&blocks, self.roll(), 0.05)
-        } else {
-            None
-        };
-        for (q, b) in blocks {
-            let free = self.get_block(q).is_some_and(|cur| cur == Block::AIR || (b.is_log() && !cur.is_log()));
-            if free {
-                self.edit(q, b, false);
-            }
-        }
-        if let Some((q, b)) = bee_nest
-            && self.get_block(q) == Some(Block::AIR)
-            && self.get_block(q + IVec3::Z) == Some(Block::AIR)
-        {
-            self.edit(q, b, false);
-            self.populate_bee_nest(q);
-        }
-        let trunk: &[(i32, i32)] =
-            if giant || needs_two_by_two(sapling) { &[(0, 0), (1, 0), (0, 1), (1, 1)] } else { &[(0, 0)] };
-        for &(dx, dz) in trunk {
-            let soil = ground + IVec3::new(dx, 0, dz);
-            if self.get_block(soil) == Some(Block::GRASS) || self.get_block(soil).is_some_and(Block::is_farmland) {
-                self.edit(soil, Block::DIRT, false);
-            }
-        }
-        if spruce {
-            // A giant spruce leaves podzol and a little coarse dirt around it.
-            for (soil, b) in super::trees::podzol_disc(ground, v) {
-                if matches!(self.get_block(soil), Some(Block::GRASS | Block::DIRT | Block::SNOWY_GRASS)) {
-                    self.edit(soil, b, false);
-                }
-            }
-        }
-        true
-    }
-
-    /// Java's `TreeGrower.findTwoByTwoSaplingPos`: the north-west corner of
-    /// the first complete 2x2 of `sapling` containing `p`, trying x and then
-    /// z offsets from 0 down to -1.
-    fn two_by_two_corner(&self, p: IVec3, sapling: Block) -> Option<IVec3> {
-        [0, -1].into_iter().flat_map(|x| [0, -1].map(move |z| p + IVec3::new(x, 0, z))).find(|&q| {
-            [IVec3::ZERO, IVec3::X, IVec3::Z, IVec3::X + IVec3::Z]
-                .into_iter()
-                .all(|d| self.get_block(q + d).is_some_and(|b| b.base() == sapling.base()))
-        })
+    /// Grows the sapling at `p` into a tree: Java's `TreeGrower.growTree`
+    /// with its configured features (v1.0 second gap round R7c,
+    /// [`super::java_growth`]). Returns whether it grew.
+    pub fn grow_tree(&mut self, p: IVec3) -> bool {
+        self.grow_java_tree(p)
     }
 
     /// Bone meal on the block at `p`: crops grow 2-5 stages, saplings have a
@@ -808,6 +711,10 @@ impl World {
 
     pub fn apply_bone_meal(&mut self, p: IVec3) -> bool {
         let Some(b) = self.get_block(p) else { return false };
+        // R7c: `MushroomBlock` grows its huge mushroom (Java's feature).
+        if b == Block::RED_MUSHROOM || b == Block::BROWN_MUSHROOM {
+            return self.mushroom_bone_meal(p, b);
+        }
         if let Some(used) = self.sniffer_bone_meal(p, b) {
             return used;
         }
@@ -847,7 +754,7 @@ impl World {
             // Java's `SaplingBlock.isValidBonemealTarget` is `TreeGrower.canGrow`:
             // a dark or pale oak sapling outside a 2x2 keeps the bone meal.
             b if b.is_sapling() => {
-                if needs_two_by_two(b) && self.two_by_two_corner(p, b).is_none() {
+                if !self.sapling_bone_meal_target(p, b) {
                     return false;
                 }
                 if self.roll() % 100 < 45 {

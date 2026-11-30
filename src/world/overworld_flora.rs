@@ -343,22 +343,9 @@ impl World {
                 true
             }
             2164 => false,
-            // Azaleas grow into azalea trees 45% of the time.
-            1940 | 1941 => {
-                if self.roll() % 100 < 45 {
-                    let v = self.roll() as u32;
-                    let mut blocks = Vec::new();
-                    super::trees::azalea_tree(p - IVec3::Y, v, &mut |q, b| blocks.push((q, b)));
-                    for (q, b) in blocks {
-                        let free = q == p || self.get_block(q).is_some_and(|c| c == Block::AIR || c.is_replaceable());
-                        if free {
-                            self.edit(q, b, false);
-                        }
-                    }
-                    self.edit(p - IVec3::Y, ob::ROOTED_DIRT, false);
-                }
-                true
-            }
+            // Azaleas grow `TreeGrower.AZALEA`'s tree 45% of the time
+            // (v1.0 second gap round R7c: Java's `azalea_tree` feature).
+            1940 | 1941 => self.azalea_bone_meal(p),
             // Moss spreads over nearby stone and dirt, with plants on top.
             1907 => {
                 for _ in 0..24 {
