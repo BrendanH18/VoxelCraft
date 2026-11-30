@@ -248,7 +248,6 @@ impl Game {
             // R11c: `isSleeping` and `getSleepTimer()` (cats relax on it).
             sleeping: self.session.sleeping.is_some(),
             sleep_ticks: self.session.sleeping.map_or(0, |t| (t * 20.0) as u32),
-            flying: self.session.player.flying,
             in_powder_snow: self.session.player.in_powder_snow,
             sprinting: self.session.player.sprinting,
             blocking: self.session.blocking(),

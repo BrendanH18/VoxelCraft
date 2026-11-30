@@ -1260,7 +1260,8 @@ pub struct Target {
     pub sprinting: bool,
     pub passenger: bool,
     /// R15c (ENV-01a): `abilities.flying` (a creative player in flight):
-    /// `Player.onAboveBubbleColumn` sends no splashes.
+    /// `Player.onAboveBubbleColumn` sends no splashes, and (R11c) a parrot
+    /// won't land on the player's shoulder.
     pub flying: bool,
     /// Current health in half hearts (witches choose potions from it).
     pub health: f32,
@@ -1274,9 +1275,8 @@ pub struct Target {
     /// cats relax on a sleeping owner.
     pub sleeping: bool,
     pub sleep_ticks: u32,
-    /// R11c: `abilities.flying` and `isInPowderSnow` (a parrot won't land
-    /// on the shoulder of a player flying or in powder snow).
-    pub flying: bool,
+    /// R11c: `isInPowderSnow` (a parrot won't land on the shoulder of a
+    /// player in powder snow, or one [`Self::flying`]).
     pub in_powder_snow: bool,
     /// Ticks of Darkness left (0 without it): wardens and shriekers only
     /// renew it once under 200.
@@ -1391,7 +1391,6 @@ impl Target {
             time_since_rest: 0,
             sleeping: false,
             sleep_ticks: 0,
-            flying: false,
             in_powder_snow: false,
             darkness_ticks: 0,
             head: None,
