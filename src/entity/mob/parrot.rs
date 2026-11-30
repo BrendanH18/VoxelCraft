@@ -65,6 +65,9 @@ pub(crate) struct Goals {
     pub(crate) ride_cooldown: u32,
     /// `LandOnOwnersShoulderGoal` asks the perch pass to sit it.
     pub(crate) wants_shoulder: bool,
+    /// R11e: ticks since it landed on the shoulder
+    /// (`ServerPlayer.timeEntitySatOnShoulder`, not saved: `None`, long ago).
+    pub(crate) sat_ticks: Option<u32>,
 }
 
 /// The flying speed (blocks a second) this game's parrot flight uses for a

@@ -398,3 +398,38 @@ fn foxes_pick_up_items_spit_them_out_for_food_and_eat_it() {
     }
     assert_eq!(mouth(&e), None, "eaten");
 }
+
+/// R11e: a fox saved asleep (`Sleeping`) loads asleep, and on the shared
+/// selector its `SleepGoal` (7) takes `MOVE`, `LOOK` and `JUMP` again
+/// (`canUse`: still, and `canSleep() || isSleeping()`), holding it still;
+/// a player walking up alerts it, ending the goal (`clearStates` wakes it).
+#[test]
+fn a_fox_saved_asleep_sleeps_on_after_a_reload() {
+    use crate::entity::mob::selector::{JUMP, LOOK, MOVE};
+    let covered = Field { grid: Grid::flat(64), open: false };
+    let mut e = Entities::new(3);
+    let f = fox(&mut e, DVec3::new(0.5, 64.0, 0.5));
+    e.mobs[f].animal.as_mut().unwrap().sleeping = true;
+    let saved = nether::save_mob(&e.mobs[f]);
+    let mut loaded = Entities::new(4);
+    loaded.mobs.push(nether::load_mob(&saved).unwrap());
+    loaded.ensure_mob_ids();
+    loaded.mobs[0].on_ground = true;
+    assert!(loaded.mobs[0].animal.as_ref().unwrap().sleeping, "loads asleep");
+    let sleep = crate::entity::mob::registered::index_of(MobKind::Fox, crate::entity::mob::registered::Slot::Own(7));
+    for _ in 0..40 {
+        loaded.update(0.05, &covered, &ctx(1.0));
+    }
+    let m = &loaded.mobs[0];
+    assert!(m.animal.as_ref().unwrap().sleeping, "still asleep by day under cover");
+    for flag in [MOVE, LOOK, JUMP] {
+        assert_eq!(m.goals.sel.holder(flag), sleep, "the sleep goal holds {flag}");
+    }
+    let mut c = ctx(1.0);
+    c.players.push(crate::entity::Target::new(crate::entity::PlayerId(1), DVec3::new(4.5, 64.0, 0.5), true));
+    for _ in 0..4 {
+        loaded.update(0.05, &covered, &c);
+    }
+    assert!(!loaded.mobs[0].animal.as_ref().unwrap().sleeping, "an alert fox wakes");
+    assert_ne!(loaded.mobs[0].goals.sel.holder(MOVE), sleep);
+}

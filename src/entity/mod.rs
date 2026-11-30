@@ -1280,6 +1280,8 @@ pub struct Target {
     pub darkness_ticks: u32,
     /// v0.16 Track B: gliding on elytra (`isFallFlying`): a held rocket pushes.
     pub fall_flying: bool,
+    /// R11e: `fallDistance` (a shoulder parrot leaves past 0.5).
+    pub fall_distance: f64,
     /// Velocity in blocks a second (a lead's spring reads its movement).
     pub vel: DVec3,
     /// v0.16 Track C: the mob head worn in the helmet slot, which halves
@@ -1396,6 +1398,7 @@ impl Target {
             difficulty: crate::simulation::difficulty::Difficulty::Normal,
             blocking: false,
             fall_flying: false,
+            fall_distance: 0.0,
             vel: DVec3::ZERO,
         }
     }

@@ -132,6 +132,10 @@ fn polar_bear_anger_and_age_survive_save_but_the_standing_pose_is_transient() {
     let mut c = ctx();
     bear(&mut e, DVec3::new(0.5, 1.0, 0.5));
     e.polar_hurt(0, Foe::Player(PlayerId::HOST));
+    // R11e: no anger at the hurt itself; it starts with the hurt goal's
+    // target on the bear's next full update (`updatePersistentAnger`).
+    assert!(e.mobs[0].polar_bear.as_ref().unwrap().angry_at.is_none());
+    assert_eq!(e.mobs[0].polar_bear.as_ref().unwrap().anger_end, -1);
     sense(&mut e, &w, &c, 1);
     let end = e.mobs[0].polar_bear.as_ref().unwrap().anger_end;
     assert!((401..=781).contains(&end));

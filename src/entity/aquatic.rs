@@ -1260,6 +1260,76 @@ mod tests {
         assert!(events.iter().any(|e| matches!(e, EntityEvent::MobHit { damage: 2.0, .. })));
     }
 
+    /// R11e: on the shared selector a school's followers run
+    /// `FollowFlockLeaderGoal` (5, no flags) and never `FishSwimGoal`
+    /// (`canRandomSwim` is false for a follower), while the leader swims;
+    /// a follower whose leader swims past 11 blocks stops following.
+    #[test]
+    fn school_followers_follow_their_leader_on_the_selector() {
+        use crate::entity::mob::registered::{Slot, index_of};
+        let w = pool();
+        let mut e = Entities::new(4);
+        for x in [0.5, 3.5, 5.5] {
+            e.spawn(MobKind::Cod, DVec3::new(x, 2.0, 0.5));
+        }
+        e.ensure_mob_ids();
+        // A player far off keeps the fish acting (`noActionTime`).
+        let c = ctx(DVec3::new(0.5, 30.0, 0.5));
+        let flock = index_of(MobKind::Cod, Slot::Own(2));
+        let swim = index_of(MobKind::Cod, Slot::Own(1));
+        let mut followed = false;
+        for _ in 0..200 {
+            e.update(0.05, &w, &c);
+            for m in &e.mobs[1..] {
+                if m.aquatic.as_ref().unwrap().leader.is_some() {
+                    assert!(!swim.is_some_and(|g| m.goals.sel.running(g)), "followers don't swim at random");
+                    followed |= flock.is_some_and(|g| m.goals.sel.running(g));
+                }
+            }
+        }
+        assert!(followed, "a follower runs the flock goal");
+    }
+
+    /// R11e: `SquidFleeGoal` flees `getLastHurtByMob` within 10 blocks, a
+    /// mob too (an axolotl's or guardian's hit), at up to 3 blocks a second
+    /// (`movementVector`, 0.15 a tick at 5 blocks), and puffs a bubble every
+    /// tenth tick; the random movement goal runs beside it.
+    #[test]
+    fn squid_flee_the_mob_that_hurt_them() {
+        let w = pool();
+        let mut e = Entities::new(8);
+        e.spawn(MobKind::Squid, DVec3::new(10.5, 3.0, 0.5));
+        e.spawn(MobKind::Guardian, DVec3::new(5.5, 3.0, 0.5));
+        e.ensure_mob_ids();
+        let guardian = e.mobs[1].uid;
+        e.mobs[0].set_last_hurt_by(crate::entity::mob::goals::Foe::Mob(guardian));
+        let c = ctx(DVec3::new(0.5, 30.0, 0.5));
+        for _ in 0..4 {
+            e.update(0.05, &w, &c);
+        }
+        let v = e.mobs[0].aquatic.as_ref().unwrap().vector;
+        assert!(v.x > 0.05, "flees east, away from the guardian: {v}");
+        e.particles.drain().for_each(drop);
+        let bubbles = (0..20)
+            .filter(|_| {
+                e.update(0.05, &w, &c);
+                e.particles.drain().any(|r| {
+                    matches!(r, crate::particles::Request::Burst(b) if b.kind == crate::particles::Kind::Bubble)
+                })
+            })
+            .count();
+        assert!(bubbles >= 1, "a bubble every tenth flee tick");
+        // Past 100 ticks the hurt is forgotten and the flee ends.
+        for _ in 0..120 {
+            e.update(0.05, &w, &c);
+        }
+        let flee = crate::entity::mob::registered::index_of(
+            MobKind::Squid,
+            crate::entity::mob::registered::Slot::Own(1),
+        );
+        assert!(!flee.is_some_and(|g| e.mobs[0].goals.sel.running(g)));
+    }
+
     /// `AvoidEntityGoal(Player, 8, 1.6, 1.4)`: fish swim away from a
     /// survival player within 8 blocks; creative players don't count.
     #[test]

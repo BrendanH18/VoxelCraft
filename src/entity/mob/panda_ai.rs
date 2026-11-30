@@ -200,9 +200,10 @@ impl Mob {
                     s.back_cooldown = 0;
                 }
             }
-            // `sneeze(true)`: `Panda.tick` counts it on.
+            // `sneeze(true)`: `Panda.tick` counts it on (a sneeze under way
+            // keeps its count).
             SNEEZE => {
-                if let Some(s) = self.panda.as_mut() {
+                if let Some(s) = self.panda.as_mut().filter(|s| s.sneezing == 0) {
                     s.sneezing = 1;
                 }
             }

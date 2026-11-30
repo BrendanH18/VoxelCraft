@@ -605,6 +605,33 @@ mod tests {
         assert!(wet, "still at {}", e.mobs[0].pos);
     }
 
+    /// R11e: Java saves a turtle's `home_pos` and `has_egg` and nothing of
+    /// its goals; after a reload a turtle with an egg starts
+    /// `TurtleGoHomeGoal` (4, no flags) again on its next full update, beside
+    /// whatever holds `MOVE`, and leaves `TurtleTravelGoal` (7) idle.
+    #[test]
+    fn a_turtle_with_an_egg_heads_home_again_after_a_reload() {
+        use crate::entity::mob::registered::Slot;
+        let w = beach();
+        let mut e = turtle(DVec3::new(20.5, -1.0, 0.5));
+        let a = e.mobs[0].animal.as_mut().unwrap();
+        a.home = IVec3::new(-3, 1, 0);
+        a.pregnant = true;
+        let saved = crate::entity::nether::save_mob(&e.mobs[0]);
+        let mut loaded = Entities::new(6);
+        loaded.mobs.push(crate::entity::nether::load_mob(&saved).unwrap());
+        loaded.ensure_mob_ids();
+        let a = loaded.mobs[0].animal.as_ref().unwrap();
+        assert_eq!((a.home, a.pregnant), (IVec3::new(-3, 1, 0), true));
+        assert!(!loaded.mobs[0].turtle_going_home(), "goal state isn't saved");
+        for _ in 0..2 {
+            loaded.update(0.05, &w, &ctx());
+        }
+        let m = &loaded.mobs[0];
+        assert!(m.turtle_going_home() && m.slot_running(Slot::Own(super::GO_HOME)));
+        assert!(!m.slot_running(Slot::Own(super::TRAVEL)), "no travel with an egg");
+    }
+
     /// `TurtleGoHomeGoal`: a turtle with eggs swims back to its home beach,
     /// on every seed (60 sampled took at most 1,283 ticks).
     #[test]
