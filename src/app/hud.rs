@@ -52,7 +52,13 @@ pub(super) enum SlotRef {
     SmithBase,
     SmithAddition,
     SmithResult,
+    /// An offer button of the merchant screen, by its index in the offer
+    /// array (pressing it selects the offer).
     Trade(usize),
+    /// v1.0 R17c: the merchant's two payment slots and its result
+    /// (`MerchantMenu`'s slots 0, 1 and 2).
+    TradePay(usize),
+    TradeResult,
     /// v0.15 Track B: the stonecutter's input, result and recipe buttons.
     CutInput,
     CutResult,
@@ -108,6 +114,9 @@ pub(super) struct HudPlayer<'a> {
     pub hearts: &'a super::hearts::Hearts,
     /// v1.0 R2: hardcore hearts (`LevelData.isHardcore`).
     pub hardcore: bool,
+    /// v1.0 R17c: Main Hand is Left: the off-hand slot sits right of the
+    /// hotbar (`Gui.extractItemHotbar`'s `getMainArm().getOpposite()`).
+    pub left_handed: bool,
 }
 
 impl Game {
@@ -327,6 +336,7 @@ impl Game {
             shield_cooldown: self.session.shield_cooldown_fraction(),
             hearts: &self.hearts,
             hardcore: self.hardcore,
+            left_handed: self.settings.left_handed,
         };
         let y0 = self.bar_ui(ui, &hud, now);
         let survival = hud.survival;
@@ -338,7 +348,10 @@ impl Game {
         {
             let scale = self.session.attack_strength(self.body.actions.selected, 0.0);
             if scale < 1.0 {
-                let x = ((sw - HOTBAR_WIDTH) / 2.0).floor() + HOTBAR_WIDTH + 6.0;
+                // v1.0 R17c: on the left for a left-handed player (the
+                // off-hand's slot takes the right).
+                let left = ((sw - HOTBAR_WIDTH) / 2.0).floor();
+                let x = if self.settings.left_handed { left - 22.0 } else { left + HOTBAR_WIDTH + 6.0 };
                 hotbar_attack_indicator(ui, x, y0 + 2.0, scale);
             }
         }
@@ -396,9 +409,10 @@ impl Game {
         // The selected slot's 24 x 24 frame, over its neighbours' frames.
         let sel = x0 + 1.0 + hud.selected as f32 * slot;
         hotbar_selection(ui, sel - 2.0, y0 - 1.0);
-        // The off-hand slot sits left of the hotbar, as Java's does on the left.
+        // The off-hand slot sits left of the hotbar, as Java's does on the
+        // left; v1.0 R17c: right of it for a left-handed player.
         if let Some(stack) = hud.inventory.offhand {
-            let sx = x0 - slot - 4.0;
+            let sx = if hud.left_handed { x0 + total + 2.0 } else { x0 - slot - 4.0 };
             hotbar_strip(ui, sx, y0, slot + 2.0, slot + 2.0);
             style::outline(ui, [sx + 1.0, y0 + 1.0, slot, slot], style::veil(token::SLOT, 0.6));
             draw_stack(ui, sx + 2.0, y0 + 2.0, stack, hud.survival, hud.dial);
@@ -544,6 +558,35 @@ impl Game {
         turns
     }
 
+    /// A filled map `session`'s player carries, with their own marker
+    /// added while it tracks them in this dimension (`tickCarriedBy`; in
+    /// the Nether the marker spins).
+    pub(super) fn carried_map(
+        &self,
+        session: &voxelcraft::session::PlayerSession,
+        stack: Option<Stack>,
+    ) -> Option<crate::world::maps::MapData> {
+        let stack = stack.filter(|s| s.item.is_map() && s.item != Item::MAP)?;
+        let mut map = self.world.maps.maps.get(&stack.map_id?)?.clone();
+        if map.tracking && map.dimension == self.dimension {
+            let rotation = if self.dimension == crate::world::terrain::Dimension::Nether {
+                let tick = (self.world.maps.game_ticks / 10) as i32;
+                ((tick.wrapping_mul(tick).wrapping_mul(34187121).wrapping_add(tick.wrapping_mul(121)) >> 15) & 15)
+                    as f32
+                    * 22.5
+            } else {
+                session.player.yaw.to_degrees() - 90.0
+            };
+            map.decorations.push(crate::world::maps::Decoration {
+                kind: "player".into(),
+                x: session.player.pos.x,
+                z: session.player.pos.z,
+                rotation,
+            });
+        }
+        Some(map)
+    }
+
     pub(super) fn map_hand(
         &self,
         session: &voxelcraft::session::PlayerSession,
@@ -561,27 +604,7 @@ impl Game {
                 || voxelcraft::content::item_models::has_in_hand_mesh(s.item)
         });
         hand.stack = held;
-        let image = |stack: Option<Stack>| {
-            let stack = stack.filter(|s| s.item.is_map() && s.item != Item::MAP)?;
-            let mut map = self.world.maps.maps.get(&stack.map_id?)?.clone();
-            if map.tracking && map.dimension == self.dimension {
-                let rotation = if self.dimension == crate::world::terrain::Dimension::Nether {
-                    let tick = (self.world.maps.game_ticks / 10) as i32;
-                    ((tick.wrapping_mul(tick).wrapping_mul(34187121).wrapping_add(tick.wrapping_mul(121)) >> 15) & 15)
-                        as f32
-                        * 22.5
-                } else {
-                    session.player.yaw.to_degrees() - 90.0
-                };
-                map.decorations.push(crate::world::maps::Decoration {
-                    kind: "player".into(),
-                    x: session.player.pos.x,
-                    z: session.player.pos.z,
-                    rotation,
-                });
-            }
-            Some(Box::new(map))
-        };
+        let image = |stack: Option<Stack>| self.carried_map(session, stack).map(Box::new);
         hand.map = image(main);
         hand.off_map = image(session.inventory.offhand);
         hand.map_small = session.inventory.offhand.is_some();
@@ -932,13 +955,9 @@ impl Game {
     /// Height of the top section: room for the four armor slots in the
     /// survival inventory, three rows of slots otherwise.
     fn top_h(&self) -> f32 {
-        if let Container::Trading(id) = self.body.container {
-            return self
-                .mobs
-                .entities
-                .merchant(id)
-                .and_then(|m| m.villager.as_ref())
-                .map_or(46.0, |v| 26.0 + if v.wandering { 60.0 } else { v.level as f32 * 20.0 });
+        // v1.0 R17c: `MerchantMenu`'s inventory at y 84.
+        if let Container::Trading(_) = self.body.container {
+            return super::trading::TOP_H;
         }
         // v1.0 gap Track 3b: a mount's screen has the survival
         // inventory's height (`imageHeight` 166, the inventory at y 84).
@@ -997,14 +1016,22 @@ impl Game {
     fn panel_span(&self, px: f32) -> (f32, f32) {
         if let Container::Beacon(_) = self.body.container {
             (px - super::beacon::JAVA_X, super::beacon::WIDTH)
+        } else if let Container::Trading(_) = self.body.container {
+            (px - super::trading::JAVA_X, super::trading::WIDTH)
         } else {
             (px, PANEL_W)
         }
     }
 
     /// Top-left corner and height of the inventory panel.
-    fn panel(&self, screen: (f32, f32)) -> (f32, f32, f32) {
+    pub(super) fn panel(&self, screen: (f32, f32)) -> (f32, f32, f32) {
         let h = PANEL_H + self.top_h() + self.search_h();
+        // v1.0 R17c: the merchant's 276-wide image is centred
+        // (`leftPos = (width - imageWidth) / 2`).
+        if let Container::Trading(_) = self.body.container {
+            let x = ((screen.0 - super::trading::WIDTH) / 2.0).floor() + super::trading::JAVA_X;
+            return (x, ((screen.1 - h) / 2.0).floor(), h);
+        }
         // v0.18 Track 5: beside an open recipe book, as Java moves the menu.
         (self.panel_left(screen.0), ((screen.1 - h) / 2.0).floor(), h)
     }
@@ -1025,18 +1052,13 @@ impl Game {
         let (px, py, _) = self.panel(screen);
         let py = py + self.search_h();
         let mut out = Vec::with_capacity(46);
-        let top = if let Container::Trading(id) = self.body.container {
-            if let Some(v) = self.mobs.entities.merchant(id).and_then(|m| m.villager.as_ref()) {
-                for (i, o) in v.offers.iter().enumerate() {
-                    if o.is_some() {
-                        out.push((
-                            SlotRef::Trade(i),
-                            px + 62.0 + (i % 2) as f32 * 80.0,
-                            py + 22.0 + (i / 2) as f32 * 20.0,
-                        ));
-                    }
-                }
-            }
+        let top = if let Container::Trading(_) = self.body.container {
+            // v1.0 R17c: `MerchantMenu`'s payment slots and result; the
+            // offer buttons aren't slots (`trade_button_at`).
+            use super::trading::{PAY, RESULT};
+            out.push((SlotRef::TradePay(0), px + PAY[0].0, py + PAY[0].1));
+            out.push((SlotRef::TradePay(1), px + PAY[1].0, py + PAY[1].1));
+            out.push((SlotRef::TradeResult, px + RESULT.0, py + RESULT.1));
             self.top_h()
         } else if let Container::Chest(p) = self.body.container
             && super::crafter::is_crafter(&self.world, p)
@@ -1194,6 +1216,12 @@ impl Game {
                 return Some(button);
             }
         }
+        if let Container::Trading(_) = self.body.container {
+            let (px, py, _) = self.panel((w as f32 / scale, h as f32 / scale));
+            if let Some(button) = self.trade_button_at(px, py, mx, my) {
+                return Some(button);
+            }
+        }
         if let Container::Enchanting(_) = self.body.container {
             let (px, py, _) = self.panel((w as f32 / scale, h as f32 / scale));
             for i in 0..3 {
@@ -1218,8 +1246,10 @@ impl Game {
             return;
         }
         let (px, py, panel_h) = self.panel((sw, sh));
-        effect_list_ui(ui, &self.session.vitals.effects, px, py);
+        // v1.0 R17c: left of the drawn image (the merchant's and beacon's
+        // are wider than the standard panel).
         let (bg_x, bg_w) = self.panel_span(px);
+        effect_list_ui(ui, &self.session.vitals.effects, bg_x, py);
         style::panel(ui, bg_x, py, bg_w, panel_h);
         if self.shows_search() {
             self.search_ui(ui);
@@ -1269,8 +1299,8 @@ impl Game {
         } else {
             style::title(ui, px + 8.0, py + 6.0, title);
         }
-        if let Container::Trading(id) = self.body.container {
-            self.trading_ui(ui, id, px, py);
+        if let Container::Trading(_) = self.body.container {
+            self.trading_ui(ui, px, py);
         } else if let Container::Brewing(p) = self.body.container
             && let Some(b) = self.world.brewing_stand(p)
         {
@@ -1440,6 +1470,9 @@ impl Game {
             self.tooltip(ui, "Click to disable slot");
         } else if let Some(SlotRef::EnchantOffer(i)) = hovered {
             self.offer_tooltip(ui, i);
+        } else if hovered.is_none() && self.trade_restock_tooltip() {
+            // v1.0 R17c: `merchant.deprecated` over the out-of-stock cross.
+            self.tooltip(ui, "Villagers restock up to two times per day.");
         } else if let (Container::Beacon(_), Some(text)) =
             (self.body.container, hovered.and_then(|h| super::beacon::tooltip(&self.session, h)))
         {
@@ -1535,8 +1568,15 @@ impl Game {
 
     /// Contents of a furnace or chest slot on the open screen.
     fn container_slot(&self, slot: SlotRef) -> Option<Stack> {
-        if let (Container::Trading(id), SlotRef::Trade(i)) = (self.body.container, slot) {
-            return self.mobs.entities.merchant(id)?.villager.as_ref()?.offers.get(i)?.map(|o| o.output);
+        // v1.0 R17c: an offer button shows the stack under the pointer
+        // (its tooltip's), the payment slots the player's work slots.
+        if let Container::Trading(_) = self.body.container {
+            match slot {
+                SlotRef::Trade(i) => return self.trade_tooltip_stack(i),
+                SlotRef::TradePay(i) => return self.session.work[i],
+                SlotRef::TradeResult => return self.trade_result(),
+                _ => {}
+            }
         }
         if let (Container::Minecart(id), SlotRef::Chest(i)) = (self.body.container, slot) {
             return self.mobs.entities.vehicle_slots(id)?.get(i).copied().flatten();

@@ -177,6 +177,8 @@ impl World {
                 if !upper {
                     self.spill_block(q, b);
                 }
+                // v1.0 R15b (AUT-01b): `updateOrDestroy`'s `block_destroy`.
+                self.post_destroyed(q, b);
             }
         }
     }

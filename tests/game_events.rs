@@ -198,7 +198,7 @@ const COVERAGE: &[(&str, &str)] = &[
     ("world.entity.animal.wolf.Wolf.tick", "absent: wolves don't shake off water"),
     ("world.entity.boss.enderdragon.EnderDragon.kill", "absent: /kill targets only the player"),
     ("world.entity.boss.enderdragon.EnderDragon.tickDeath", "posted: dragon tick_death"),
-    ("world.entity.decoration.ArmorStand.causeDamage", "gap: armor stands burning (fire damage)"),
+    ("world.entity.decoration.ArmorStand.causeDamage", "posted: entity::decor tick_decor (burning armor stands)"),
     (
         "world.entity.decoration.ArmorStand.hurtServer",
         "posted: combat attack (first hit, break), decor apply_entity_shots",
@@ -237,7 +237,7 @@ const COVERAGE: &[(&str, &str)] = &[
     ("world.entity.projectile.Projectile.tick", "posted: every projectile spawn (shoot)"),
     ("world.entity.projectile.ShulkerBullet.destroy", "posted: shulker bullets (hits)"),
     ("world.entity.vehicle.VehicleEntity.hurtServer", "posted: combat attack, decor apply_entity_shots"),
-    ("world.entity.vehicle.boat.AbstractBoat.onAboveBubbleColumn", "gap: boats over bubble columns"),
+    ("world.entity.vehicle.boat.AbstractBoat.onAboveBubbleColumn", "posted: minecart tick_minecarts (boats)"),
     ("world.entity.vehicle.boat.AbstractChestBoat.interact", "posted: interact entity_use_event"),
     ("world.entity.vehicle.boat.AbstractChestBoat.openCustomInventoryScreen", "posted: interact entity_use_event"),
     ("world.entity.vehicle.boat.AbstractChestBoat.stopOpen", "posted: Entities::set_vehicle_viewers"),
@@ -275,7 +275,11 @@ const COVERAGE: &[(&str, &str)] = &[
     ("world.item.enchantment.Enchantments.bootstrap", "posted: World::frost_walk_by"),
     ("world.item.enchantment.effects.SetBlockProperties.<init>", "absent: no enchantment sets block properties"),
     ("world.level.BaseSpawner.serverTick", "posted: spawning run_spawners"),
-    ("world.level.Level.destroyBlock", "gap: blocks mobs, falling and fluids break (mining posts its own)"),
+    (
+        "world.level.Level.destroyBlock",
+        "posted: world post_destroyed (support loss, scheduled breaks, buckets, eye frames), mob griefing, \
+         silverfish, farmers, sheep, projectiles, boats on lily pads, splash water, the End platform",
+    ),
     ("world.level.ServerExplosion.explode", "posted: app mobs and wither explosions"),
     ("world.level.block.AbstractCandleBlock.extinguish", "posted: interact block_use_event"),
     ("world.level.block.BasePressurePlateBlock.checkPressed", "posted: redstone_contacts, redstone tick"),
@@ -288,7 +292,7 @@ const COVERAGE: &[(&str, &str)] = &[
     ("world.level.block.ButtonBlock.press", "posted: World::use_redstone_by"),
     ("world.level.block.CakeBlock.eat", "posted: interact block_use_event"),
     ("world.level.block.CakeBlock.useItemOn", "posted: interact block_use_event"),
-    ("world.level.block.CampfireBlock.douse", "posted: interact block_use_event (shovels); gap for splashes"),
+    ("world.level.block.CampfireBlock.douse", "posted: interact block_use_event (shovels), fire dowse_fire (splashes)"),
     ("world.level.block.CauldronBlock.handlePrecipitation", "posted: cauldron_precipitation"),
     ("world.level.block.CauldronBlock.receiveStalactiteDrip", "posted: cauldron tick_drips"),
     ("world.level.block.CaveVines.use", "posted: interact block_use_event (harvested)"),
@@ -708,6 +712,31 @@ fn mob_block_changes_post_place_and_destroy() {
     w.take_entity_game_events();
     assert!(w.animal_block(grass, Block::GRASS, Block::DIRT));
     assert!(at(&mut w, grass).is_empty());
+}
+
+/// v1.0 R15b (AUT-01b): `Level.destroyBlock`'s `block_destroy`: a torch
+/// losing its floor (`updateOrDestroy`, from no entity, naming the torch)
+/// and a mob's break (a silverfish's, from the mob).
+#[test]
+fn destroyed_blocks_post_block_destroy() {
+    let mut w = world();
+    let base = P + IVec3::new(2, 0, 2);
+    let torch = base + IVec3::Y;
+    w.set_block(base, Block::STONE);
+    w.set_block(torch, Block::TORCH);
+    w.take_entity_game_events();
+    w.set_block(base, Block::AIR);
+    let popped = at(&mut w, torch);
+    assert_eq!(kinds(&popped), [GameEvent::BlockDestroy], "{popped:?}");
+    assert_eq!((popped[0].affected, popped[0].source.entity), (Some(Block::TORCH), None));
+    // A mob's break names the mob.
+    let cell = P + IVec3::new(6, 0, 0);
+    w.set_block(cell, Block::STONE);
+    w.take_entity_game_events();
+    assert!(w.animal_block_by(cell, Block::STONE, Block::AIR, Some(42)));
+    let broke = at(&mut w, cell);
+    assert_eq!(kinds(&broke), [GameEvent::BlockDestroy]);
+    assert_eq!(broke[0].source.entity, Some(vibration::EntityRef::Mob(42)));
 }
 
 #[test]

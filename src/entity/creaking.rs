@@ -102,6 +102,8 @@ impl Entities {
         let keys: Vec<_> =
             w.creaking_active.iter().copied().filter(|p| w.is_entity_ticking(IVec3::from_array(*p))).collect();
         let night = w.creaking_night.unwrap_or(ctx.daylight < 0.35);
+        // R16b: the hearts' sounds, queued once the mobs are free.
+        let mut sounds = Vec::new();
         for key in keys {
             let p = IVec3::from_array(key);
             let Some(b) = w.get_block(p) else { continue };
@@ -145,6 +147,20 @@ impl Entities {
                         }
                     }
                     h.emitter = 5.;
+                }
+                // R16b: `CreakingHeartBlockEntity.serverTick`: every 10 ticks
+                // of the resin trail, `CREAKING_HEART_HURT` from a point moving
+                // from the creaking to the heart, louder the fresher the hit.
+                let emitter_ticks = (h.emitter / 0.05).round() as i32;
+                if emitter_ticks > 0 && emitter_ticks % 10 == 0 {
+                    let target = m.pos + DVec3::Y * (m.shape().height * 0.5);
+                    let heart_at = p.as_dvec3() + DVec3::splat(0.5);
+                    let progress = 0.2 + 0.8 * f64::from(100 - emitter_ticks) / 100.0;
+                    let at = (target + (heart_at - target) * progress).floor() + DVec3::splat(0.5);
+                    let volume = (emitter_ticks as f32 / 200.0 + 0.5).min(1.0);
+                    let cue = crate::event_cues::Cue::CreakingHeartHurt;
+                    let sound = super::MobSound::EventWith(cue, (volume * 1000.0) as u16, 1000);
+                    sounds.push(super::EntityEvent::Sound { sound, pos: at });
                 }
                 if h.emitter > 2.5 {
                     let from = m.pos + DVec3::Y * 1.35;
@@ -195,6 +211,14 @@ impl Entities {
                             let m = self.mobs.last_mut().unwrap();
                             m.creaking.as_mut().unwrap().home = Some(p);
                             h.protector = Some(m.uid);
+                            // R16b: `CREAKING_SPAWN` from the creaking and
+                            // `CREAKING_HEART_SPAWN` from the heart.
+                            let at = m.pos + DVec3::Y * (m.shape().height * 0.8);
+                            let spawned = super::MobSound::Event(crate::event_cues::Cue::CreakingSpawn);
+                            sounds.push(super::EntityEvent::Sound { sound: spawned, pos: at });
+                            let heart_sound = super::MobSound::Event(crate::event_cues::Cue::CreakingHeartSpawn);
+                            let heart_at = p.as_dvec3() + DVec3::splat(0.5);
+                            sounds.push(super::EntityEvent::Sound { sound: heart_sound, pos: heart_at });
                             // v1.0 Track 9: `spawnProtector` posts `entity_place`
                             // where the creaking stands, from it.
                             let source = super::warden::mob_source(m);
@@ -210,6 +234,7 @@ impl Entities {
                 w.redstone_changed(p);
             }
         }
+        self.pending_sounds.extend(sounds);
         for m in &mut self.mobs {
             let Some(s) = m.creaking.as_mut() else { continue };
             let Some(p) = s.home else { continue };

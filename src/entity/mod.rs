@@ -21,6 +21,7 @@ pub mod bee;
 mod bell;
 mod bobber;
 pub mod breeze;
+mod bubble_splash;
 pub(crate) mod cat_spawner;
 pub mod category;
 mod chunk_storage;
@@ -76,6 +77,7 @@ pub mod ocelot;
 pub mod orb;
 pub mod panda;
 pub mod pearl;
+pub mod pets;
 pub mod phantom;
 pub mod piglin_ride;
 mod piston_push;
@@ -85,6 +87,7 @@ pub mod polar_bear;
 pub mod portal_travel;
 pub mod potion;
 mod projectile;
+pub mod pufferfish;
 pub mod raid;
 mod replica;
 pub mod saved_projectiles;
@@ -301,6 +304,13 @@ pub enum MobSound {
     /// R11b: a cow's, pig's or chicken's call in its sound variant: the
     /// variant and the call (0 ambient, 1 hurt, 2 death).
     Farm(animals::FarmVoice, u8),
+    /// R16b: a Java event with its own sound ([`crate::event_cues`]) at
+    /// its Java volume and pitch roll: wolves' and cats' sound sets, the
+    /// pufferfish's puffing and stings, block entities' ambience.
+    Event(crate::event_cues::Cue),
+    /// R16b: an event cue at a volume and pitch the entity rolled, in
+    /// thousandths (a lying cat's purr: `0.6 + 0.4 × (r - r)`, pitch 1).
+    EventWith(crate::event_cues::Cue, u16, u16),
 }
 
 /// Something an entity did that the game needs to react to.
@@ -429,6 +439,8 @@ pub enum EntityEvent {
     SplashWater {
         cell: IVec3,
         face: IVec3,
+        /// v1.0 R15b: the thrower, the campfire's `block_change` source.
+        owner: Option<PlayerId>,
     },
     /// R14: a splash or lingering water bottle broke within reach of this
     /// burning player (`AbstractThrownPotion.affectEntitiesAround`'s
@@ -503,6 +515,9 @@ pub enum EntityEvent {
         cell: IVec3,
         block: Block,
         drops: bool,
+        /// v1.0 R15b: the mob (`Mob::uid`); a break with drops is
+        /// `destroyBlock(pos, true, mob)` and posts `block_destroy` from it.
+        by: u32,
     },
     /// v1.0 gap Track 2: `BreakDoorGoal` finished on the door at `cell`
     /// (a zombie's or a vindicator's): `removeBlock(cell)`, whose shape
@@ -639,6 +654,10 @@ pub enum EntityEvent {
         cell: IVec3,
         from: Block,
         to: Block,
+        /// v1.0 R15b: the mob that broke it (`Mob::uid`) where Java's
+        /// `destroyBlock` names one (a silverfish waking its friends);
+        /// `None` posts from no one.
+        by: Option<u32>,
     },
     VillagerDoor {
         cell: IVec3,
@@ -823,6 +842,9 @@ pub enum EntityEvent {
         min: IVec3,
         max: IVec3,
         pos: DVec3,
+        /// v1.0 R15b: the Wither (`Mob::uid`), each break's
+        /// `block_destroy` source (`destroyBlock(pos, true, this)`).
+        uid: u32,
     },
     /// v0.16 Track C: a charged creeper is about to explode at `center`;
     /// the first mob its blast kills that has a head drops it
@@ -1628,6 +1650,8 @@ pub struct Entities {
     merge_timer: f32,
     /// Next [`Mob::uid`] to hand out.
     next_uid: u32,
+    /// v1.0 R15b: the last [`XpOrb::id`] handed out (not saved).
+    last_orb_id: u32,
     /// v1.0 final F8: mobs gone from the level in the last
     /// [`DEPARTED_MEMORY`] seconds, as a death message names them: Java's
     /// `DamageSource` holds its entity, so a creeper's own blast (or a
@@ -1780,6 +1804,7 @@ impl Entities {
             generation_populated: Default::default(),
             merge_timer: 0.0,
             next_uid: 1,
+            last_orb_id: 0,
             departed: Vec::new(),
             nether_view: Vec::new(),
             player_spots: Vec::new(),
@@ -2554,19 +2579,33 @@ impl Entities {
     }
 
     /// Experience orbs worth `points` in all, split into Java's orb sizes,
-    /// popping out at `pos`.
+    /// popping out at `pos` (`ExperienceOrb.award`).
     pub fn spawn_xp(&mut self, pos: DVec3, points: u32) {
+        self.spawn_xp_toward(pos, DVec3::ZERO, points);
+    }
+
+    /// `ExperienceOrb.awardWithDirection`: orbs worth `points` in all, each
+    /// popping out on the side of `toward`. v1.0 R15b (AUT-04a): each
+    /// share first tries `tryMergeToExisting`, joining an orb in the block
+    /// around `pos` whose id matches the random's `nextInt(40)`.
+    pub fn spawn_xp_toward(&mut self, pos: DVec3, toward: DVec3, points: u32) {
         for value in crate::simulation::experience::orb_values(points) {
-            self.orbs.push(XpOrb::new(value, pos, &mut self.rng));
+            let id = self.rng.next_int(orb::MERGE_ID_MODULUS);
+            if orb::try_merge_to_existing(&mut self.orbs, pos, value, id) {
+                continue;
+            }
+            let mut orb = XpOrb::toward(value, pos, toward, &mut self.rng);
+            orb.id = self.fresh_orb_id();
+            self.orbs.push(orb);
         }
     }
 
-    /// `ExperienceOrb.awardWithDirection`: orbs worth `points` in all,
-    /// each popping out on the side of `toward`.
-    pub fn spawn_xp_toward(&mut self, pos: DVec3, toward: DVec3, points: u32) {
-        for value in crate::simulation::experience::orb_values(points) {
-            self.orbs.push(XpOrb::toward(value, pos, toward, &mut self.rng));
-        }
+    /// v1.0 R15b: a new orb's entity id. Java's ids count every entity the
+    /// session creates; orbs count among themselves here, which keeps the
+    /// one-in-40 chance `canMerge` gives two orbs.
+    pub(crate) fn fresh_orb_id(&mut self) -> u32 {
+        self.last_orb_id = self.last_orb_id.wrapping_add(1).max(1);
+        self.last_orb_id
     }
 
     /// `ProjectileDispenseBehavior` for a thrown item the dispenser at
@@ -2883,6 +2922,14 @@ impl Entities {
         model::build_orbs(&self.orbs, camera, &view, time, alpha, &mut self.mesh);
         model::build_minecarts(&self.minecarts, camera, &view, alpha, &mut self.mesh);
         decor::build(&self.decor, maps, camera, &view, alpha, &mut self.mesh);
+        // v1.0 R15b: a burning armor stand's flame (`displayFireAnimation`)
+        // over its 0.5 by 1.975 box.
+        for d in self.decor.iter().filter(|d| d.burning()) {
+            let rel = (d.previous_pos.lerp(d.pos, alpha) - camera).as_vec3();
+            let size = (decor::STAND_SHAPE.half_width as f32 * 2.0, decor::STAND_SHAPE.height as f32);
+            let sky = (d.sky_light.clamp(0.0, 1.0) * 255.0) as u8;
+            model::flame(&mut self.mesh, rel, size, forward, sky, time);
+        }
         dragon_model::build_crystals(&self.crystals, camera, time, alpha, &mut self.mesh);
         if let Some(fight) = &self.fight {
             dragon_model::build_fight(fight, &self.crystals, camera, time, alpha, &mut self.mesh);
@@ -3145,6 +3192,8 @@ impl Entities {
     ) -> Option<u16> {
         let index = self.bobbers.iter().position(|b| b.owner == owner)?;
         let bobber = self.bobbers.swap_remove(index);
+        // R16b: `FishingRodItem.use`'s `FISHING_BOBBER_RETRIEVE` at the player.
+        self.play_cue_at(crate::event_cues::Cue::FishingBobberRetrieve, player_pos + DVec3::Y);
         let jungle = world.cave_biome(bobber.pos.floor().as_ivec3()).is_jungle();
         let got = bobber.retrieve(&mut self.rng, loot, owner_luck, jungle);
         // Java's `pullEntity`: a snagged mob gains a tenth of the way to the

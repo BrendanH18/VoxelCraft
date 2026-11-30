@@ -60,6 +60,20 @@ pub(super) trait OptionsHost: Host {
     fn set_difficulty(&mut self, _: Difficulty) {}
     /// Locks the world's difficulty for good.
     fn lock_difficulty(&mut self) {}
+    /// v1.0 R17c: the host's own game mode (World Options' Personal Game
+    /// Mode); `None` on the title screen and for a LAN guest.
+    fn personal_game_mode(&self) -> Option<crate::app::GameMode> {
+        None
+    }
+    /// Sets the host's own game mode.
+    fn set_personal_game_mode(&mut self, _: crate::app::GameMode) {}
+    /// v1.0 R17c: the world's game rules (World Options' Edit Game
+    /// Rules...); `None` on the title screen and for a LAN guest.
+    fn game_rules(&self) -> Option<voxelcraft::rules::GameRules> {
+        None
+    }
+    /// Replaces the world's game rules.
+    fn set_game_rules(&mut self, _: voxelcraft::rules::GameRules) {}
 }
 
 /// Changes the settings, applying them if anything changed.

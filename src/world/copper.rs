@@ -1102,6 +1102,7 @@ impl World {
         {
             self.edit(below, if lantern.is_waterlogged() { Block::WATER } else { Block::AIR }, true);
             self.spill_block(below, lantern);
+            self.post_destroyed(below, lantern);
         }
         for f in Facing::ALL {
             let at = p + f.offset();
@@ -1111,6 +1112,7 @@ impl World {
             {
                 self.edit(at, Block::AIR, true);
                 self.spill_block(at, torch);
+                self.post_destroyed(at, torch);
             }
         }
     }

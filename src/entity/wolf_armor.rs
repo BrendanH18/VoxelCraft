@@ -15,6 +15,10 @@ pub struct State {
     pub armor: Option<Stack>,
     fall_distance: f64,
     pub(super) pending_fall: f32,
+    /// R16b: the last hit was absorbed (`getHurtSound`'s
+    /// `item.wolf_armor.damage`), and the crack or break it made.
+    pub(super) absorbed: bool,
+    pub(super) cue: Option<crate::event_cues::Cue>,
 }
 impl State {
     /// Blocks fallen since the wolf last landed.
@@ -82,6 +86,7 @@ impl Mob {
             return amount;
         }
         let uses = amount.ceil().min(u16::MAX as f32) as u16;
+        let before = cracks(a.damage);
         if !a.enchants.has(Enchantment::Unbreaking) {
             a.damage = a.damage.saturating_add(uses);
         } else {
@@ -94,8 +99,14 @@ impl Mob {
                 }
             }
         }
+        // R16b: `actuallyHurt`'s crack when the armor looks more worn, and
+        // the break sound when it goes.
+        s.absorbed = true;
         if a.damage >= DURABILITY {
             s.armor = None;
+            s.cue = Some(crate::event_cues::Cue::WolfArmorBreak);
+        } else if cracks(a.damage) != before {
+            s.cue = Some(crate::event_cues::Cue::WolfArmorCrack);
         }
         // The hit that breaks the armor is absorbed in full.
         0.0
@@ -170,9 +181,11 @@ impl Entities {
         let pos = self.mobs[index].pos;
         // v1.0 second gap round R3: putting it on plays `onEquipItem`'s
         // `item.armor.equip_wolf` in the wolf's category.
+        // R16b: the repair's and the shears' own sounds.
         let sound = match result {
             Use::Equip => MobSound::MobEquip(crate::combat_cues::Cue::EquipWolf, false),
-            _ => MobSound::Ambient(MobKind::Wolf),
+            Use::Repair => MobSound::Event(crate::event_cues::Cue::WolfArmorRepair),
+            Use::Remove => MobSound::Event(crate::event_cues::Cue::ArmorUnequipWolf),
         };
         self.pending_sounds.push(EntityEvent::Sound { sound, pos });
         Some(result)

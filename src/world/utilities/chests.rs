@@ -35,6 +35,9 @@ impl World {
         self.spill_block(p, cracked);
         self.particles.push(crate::particles::Request::Break { cell: p, block: cracked });
         self.set_block(p, if b.is_waterlogged() { Block::WATER } else { Block::AIR });
+        // v1.0 R15b (AUT-01b): `block_destroy` from the projectile.
+        let projectile = crate::world::vibration::EventSource::projectile(None);
+        self.emit_block_event(p, crate::world::vibration::GameEvent::BlockDestroy, projectile, Some(cracked));
         true
     }
 

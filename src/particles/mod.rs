@@ -56,6 +56,13 @@ pub enum Texture {
     /// v1.0 gap Track 2g: a layer of the item icon array (Java's item
     /// atlas sprite for `ItemParticleOption`).
     Item(u16),
+    /// R16b: a falling leaf's own sprite (`layer` in the sprite array), in
+    /// the colour of `tint`'s leaves where it grows (`TintedLeavesProvider`'s
+    /// `getClientLeafTintColor`), or its own colour without one.
+    Leaf {
+        tint: Option<Block>,
+        layer: u16,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -68,6 +75,10 @@ pub enum Motion {
     Glyph,
     Stationary,
     DripHang,
+    /// v1.0 R15b: `WaterCurrentDownParticle.tick`'s spiral angle.
+    CurrentDown {
+        angle: f32,
+    },
     /// v1.0 second gap round R16: Java's `FallingParticle` (falling
     /// leaves): its flow-away and swirl scales (`xaFlowScale`,
     /// `zaFlowScale`), swirl period (radians), side acceleration and flags.
@@ -109,6 +120,14 @@ pub struct Particle {
     /// v1.0 gap track 6e: a pointed dripstone's drop
     /// (`DripstoneFallAndLandParticle`), which sounds as it lands.
     pub dripstone: bool,
+    /// R16b: a beehive's honey drop, which lands with its own sound.
+    pub honey: bool,
+    /// R16b: `SingleQuadParticle.roll` (radians), last tick's, and
+    /// `FallingParticle`'s `rotSpeed` and `spinAcceleration`.
+    pub roll: f32,
+    pub roll_o: f32,
+    pub spin: f32,
+    pub spin_accel: f32,
     /// Set by the tick a dripstone drop lands in, for [`Pool::tick`].
     landed: bool,
     stopped: bool,
@@ -140,6 +159,11 @@ impl Particle {
             landing_lifetime: 20,
             spark: None,
             dripstone: false,
+            honey: false,
+            roll: 0.0,
+            roll_o: 0.0,
+            spin: 0.0,
+            spin_accel: 0.0,
             landed: false,
             stopped: false,
             on_ground: false,
@@ -154,9 +178,13 @@ impl Particle {
                 self.motion = Motion::Normal;
                 self.age = 0;
                 self.lifetime = self.successor_lifetime;
-                self.gravity = 1.5;
+                // R16b: honey falls slowly (`HoneyFallProvider`: gravity
+                // 0.01) in its falling colour.
+                self.gravity = if self.honey { 0.25 } else { 1.5 };
                 self.friction = 0.98;
-                if self.style == Kind::LavaDrip {
+                if self.honey {
+                    self.color = [0.582, 0.448, 0.082, 1.0];
+                } else if self.style == Kind::LavaDrip {
                     self.color = [1.0, 0.2857143, 0.083333336, 1.0];
                 }
             } else {
@@ -174,7 +202,7 @@ impl Particle {
             Motion::Stationary => return true,
             Motion::DripHang => {
                 // `CoolingDripHangParticle`: lava cools from yellow to red.
-                if self.style == Kind::LavaDrip {
+                if self.style == Kind::LavaDrip && !self.honey {
                     self.color = [1.0, 16.0 / (self.age as f32 + 16.0), 4.0 / (self.age as f32 + 8.0), 1.0];
                 }
                 self.velocity.y -= 0.0012;
@@ -182,6 +210,14 @@ impl Particle {
             Motion::Portal => {
                 self.pos = self.origin + self.velocity * (1.0 + t - 2.0 * t * t) + DVec3::Y * (1.0 - t);
                 return true;
+            }
+            // v1.0 R15b: `WaterCurrentDownParticle.tick`: the sideways speed
+            // swings toward the angle and keeps 0.07 of itself; the angle
+            // turns 0.08 a tick; it sinks at 0.05.
+            Motion::CurrentDown { ref mut angle } => {
+                self.velocity.x = (self.velocity.x + f64::from(0.6f32 * angle.cos())) * 0.07;
+                self.velocity.z = (self.velocity.z + f64::from(0.6f32 * angle.sin())) * 0.07;
+                *angle += 0.08;
             }
             Motion::Glyph => {
                 self.pos = self.origin + self.velocity * (1.0 - t) - DVec3::Y * (1.2 * t.powi(4));
@@ -203,8 +239,13 @@ impl Particle {
                 self.velocity.x += ax * 0.0025;
                 self.velocity.z += az * 0.0025;
                 self.velocity.y -= self.gravity;
+                // R16b: the spin, quickening (`rotSpeed`, `roll`).
+                self.spin += self.spin_accel / 20.0;
+                self.roll_o = self.roll;
+                self.roll += self.spin / 20.0;
             }
-            Motion::Bubble => self.velocity.y += 0.002,
+            // `SingleQuadParticle.tick`'s `yd -= 0.04 * gravity`.
+            Motion::Bubble => self.velocity.y -= 0.04 * self.gravity,
             Motion::Splash => self.velocity.y -= self.gravity,
             Motion::Normal => self.velocity.y -= 0.04 * self.gravity,
         }
@@ -240,7 +281,13 @@ impl Particle {
                             self.motion = Motion::Stationary;
                             self.age = 0;
                             self.lifetime = self.landing_lifetime;
-                            self.landed = self.dripstone;
+                            self.landed = self.dripstone || self.honey;
+                            // R16b: `HoneyLandProvider`: 128 / (r × 0.8 + 0.2)
+                            // ticks, in the landed colour.
+                            if self.honey {
+                                self.lifetime = self.landing_lifetime * 8;
+                                self.color = [0.522, 0.408, 0.082, 1.0];
+                            }
                         }
                         // v1.0 gap track 6e: a falling dripstone water drop is
                         // gone where it lands; `Pool::tick` reports it, and the
@@ -300,7 +347,9 @@ impl Particle {
         if self.style == Kind::WaterDrip && world.block(self.pos.floor().as_ivec3()).is_some_and(Block::holds_water) {
             return false;
         }
-        if self.motion == Motion::Bubble && !world.block(self.pos.floor().as_ivec3()).is_some_and(Block::holds_water) {
+        if matches!(self.motion, Motion::Bubble | Motion::CurrentDown { .. })
+            && !world.block(self.pos.floor().as_ivec3()).is_some_and(Block::holds_water)
+        {
             return false;
         }
         if self.motion == Motion::Splash
@@ -557,7 +606,8 @@ pub struct Pool {
     trails: Vec<Particle>,
     /// v1.0 gap track 6e: where dripstone drops landed this tick, and
     /// whether each was lava.
-    pub(super) landed: Vec<(DVec3, bool)>,
+    /// R16b: and whether it was a dripstone's (which sounds).
+    pub(super) landed: Vec<(DVec3, bool, bool, bool)>,
 }
 
 impl Default for Pool {
@@ -594,7 +644,7 @@ impl Pool {
             if p.landed {
                 p.landed = false;
                 if landed.len() < LANDED_CAPACITY {
-                    landed.push((p.pos, p.style == Kind::LavaDrip));
+                    landed.push((p.pos, p.style == Kind::LavaDrip, p.dripstone, p.honey));
                 }
             }
             if keep
