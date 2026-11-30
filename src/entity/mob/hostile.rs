@@ -533,8 +533,11 @@ impl Mob {
 
     /// `MeleeAttackGoal.canContinueToUse`; the spider's `SpiderAttackGoal`
     /// first lets go one time in 100 in bright light, dropping its target.
-    fn hostile_melee_can_continue(&mut self, ctx: &Ctx, rng: &mut Rng) -> bool {
-        if matches!(self.kind, MobKind::Spider | MobKind::CaveSpider) && spider_bright(ctx) && rng.next_int(100) == 0 {
+    fn hostile_melee_can_continue<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx, rng: &mut Rng) -> bool {
+        if matches!(self.kind, MobKind::Spider | MobKind::CaveSpider)
+            && spider_bright(self, world, ctx)
+            && rng.next_int(100) == 0
+        {
             self.set_hostile_target(None);
             return false;
         }
@@ -686,7 +689,7 @@ impl Mob {
             Some(_) if !sees && b.see_time < -60 => b.drawn = None,
             Some(pull) if sees && pull >= 20 => {
                 b.drawn = None;
-                self.loose_arrow(foe, &v, events);
+                self.loose_arrow(foe, &v, rng, events);
                 b.attack_time = interval;
             }
             Some(_) => {}
@@ -701,30 +704,43 @@ impl Mob {
         wish
     }
 
-    /// `AbstractSkeleton.performRangedAttack`: an arrow at a third of the
-    /// target's height (the shared arrow aims and spreads it), the bow
-    /// sound.
-    fn loose_arrow(&mut self, foe: Foe, v: &View, events: &mut Vec<EntityEvent>) {
+    /// `AbstractSkeleton.performRangedAttack`, the bow sound. At a player
+    /// the shared arrow aims and spreads it (at the aim point the game's
+    /// arrows were tuned to). At a mob (R12d) the arrow is Java's whole:
+    /// `ProjectileUtil.getMobArrow` puts it at the skeleton's x and z and
+    /// its eyes less 0.1; it flies toward the target's x and z and
+    /// `getY(1/3)`, lifted by a fifth of the horizontal distance, at 1.6
+    /// blocks a tick with `Projectile.shoot`'s spread of the difficulty's
+    /// `14 - 4 * id` uncertainty.
+    fn loose_arrow(&mut self, foe: Foe, v: &View, rng: &mut Rng, events: &mut Vec<EntityEvent>) {
         let eye = self.look_eye();
-        let dir = (v.pos - self.pos).with_y(0.0).normalize_or(DVec3::X);
-        // Players keep the shared aim point the game's arrows were tuned
-        // to; a mob's is its third of the height, the same offset above.
-        let target = match foe {
-            Foe::Player(_) => v.pos + DVec3::Y * 1.2,
-            Foe::Mob(_) => v.pos + DVec3::Y * (v.shape.height / 3.0 + 0.6),
+        let cause = match self.kind {
+            MobKind::Stray => Cause::STRAY_ARROW,
+            MobKind::Bogged => Cause::BOGGED_ARROW,
+            MobKind::Parched => Cause::PARCHED_ARROW,
+            _ => Cause::SKELETON_ARROW,
         };
         self.attack_anim = 0.35;
-        events.push(EntityEvent::Shoot {
-            from: eye + dir * 0.5,
-            target,
-            cause: match self.kind {
-                MobKind::Stray => Cause::STRAY_ARROW,
-                MobKind::Bogged => Cause::BOGGED_ARROW,
-                MobKind::Parched => Cause::PARCHED_ARROW,
-                _ => Cause::SKELETON_ARROW,
-            },
-            shooter: self.uid,
-        });
+        match foe {
+            Foe::Player(_) => {
+                let dir = (v.pos - self.pos).with_y(0.0).normalize_or(DVec3::X);
+                events.push(EntityEvent::Shoot {
+                    from: eye + dir * 0.5,
+                    target: v.pos + DVec3::Y * 1.2,
+                    cause,
+                    shooter: self.uid,
+                });
+            }
+            Foe::Mob(_) => {
+                let (from, vel) = java_mob_arrow(self.pos, eye.y, v, self.difficulty, rng);
+                let enchants = self
+                    .equipment
+                    .main_hand()
+                    .filter(|s| s.item == crate::item::Item::BOW)
+                    .map_or(Default::default(), |s| s.active_enchants());
+                events.push(EntityEvent::MobArrow { from, vel, cause, shooter: self.uid, enchants });
+            }
+        }
         events.push(EntityEvent::Sound { sound: MobSound::Bow, pos: eye });
     }
 
@@ -806,10 +822,28 @@ impl Mob {
 }
 
 /// `SpiderTargetGoal` and `SpiderAttackGoal`: the spider's
-/// `getLightLevelDependentMagicValue() >= 0.5`, the shared chase's
-/// daylight threshold for it.
-fn spider_bright(ctx: &Ctx) -> bool {
-    ctx.daylight >= super::SPIDER_CALM_DAYLIGHT
+/// `getLightLevelDependentMagicValue() >= 0.5` (R12d: the light at its
+/// eyes' block, not the daylight).
+fn spider_bright<W: MobWorld + ?Sized>(m: &Mob, world: &W, ctx: &Ctx) -> bool {
+    m.light_magic_value(world, ctx) >= 0.5
+}
+
+impl Mob {
+    /// v1.0 second gap round R12d: `Entity.getLightLevelDependentMagicValue`:
+    /// `LevelReader.getLightLevelDependentMagicValue` at the block holding
+    /// `(x, eyeY, z)`, 0 where its chunk isn't loaded: the raw brightness
+    /// (sky light less `skyDarken`, or block light, whichever is higher)
+    /// over 15, curved by `v / (4 - 3v)` and lifted by the dimension's
+    /// `ambient_light`.
+    pub(crate) fn light_magic_value<W: MobWorld + ?Sized>(&self, world: &W, ctx: &Ctx) -> f32 {
+        let at = DVec3::new(self.pos.x, self.look_eye().y, self.pos.z).floor().as_ivec3();
+        if !world.loaded(at) {
+            return 0.0;
+        }
+        let sky = world.sky_light_level(at).unwrap_or(0).saturating_sub(ctx.spawn_light.sky_darken);
+        let raw = sky.max(world.block_light(at));
+        crate::entity::shadow::brightness(raw, ctx.dimension.ambient_light())
+    }
 }
 
 /// The goal table as the selector's host.
@@ -883,7 +917,7 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
                 if skeleton(self.m.kind) && self.m.holds_bow() {
                     return false;
                 }
-                self.m.hostile_melee_can_continue(ctx, self.rng)
+                self.m.hostile_melee_can_continue(world, ctx, self.rng)
             }
             // `RandomStrollGoal.canContinueToUse`: the path runs.
             G::Stroll => self.m.ai == Ai::Wander && self.m.path_move,
@@ -1079,7 +1113,7 @@ impl<W: MobWorld + ?Sized> Host for Targets<'_, W> {
             }
             _ => {
                 // `SpiderTargetGoal.canUse`: not in bright light.
-                if self.spider() && spider_bright(self.ctx) {
+                if self.spider() && spider_bright(self.m, self.world, self.ctx) {
                     return false;
                 }
                 if self.rng.next_int(reduced(10) as u32) != 0 {
@@ -1153,6 +1187,28 @@ impl<W: MobWorld + ?Sized> Host for Targets<'_, W> {
 }
 
 impl Entities {
+    /// v1.0 second gap round R12d: what a wither skeleton's or cave spider's
+    /// melee hit that landed (`super.doHurtTarget` true) adds to mob `i`, as
+    /// to a player: `WitherSkeleton.doHurtTarget`'s Wither for 200 ticks,
+    /// `CaveSpider.doHurtTarget`'s Poison for 7 seconds on Normal and 15 on
+    /// Hard (none on Easy). `canBeAffected` decides (spiders shrug off
+    /// Poison, wither skeletons Wither, the undead Poison).
+    pub(in crate::entity) fn hostile_melee_effects(&mut self, i: usize, attacker: u32) {
+        use crate::simulation::difficulty::Difficulty;
+        use crate::simulation::effects::Effect;
+        let Some(a) = self.mobs.iter().find(|m| m.uid == attacker) else { return };
+        let (effect, ticks) = match (a.kind, a.difficulty) {
+            (MobKind::WitherSkeleton, _) => (Effect::Wither, 200),
+            (MobKind::CaveSpider, Difficulty::Normal) => (Effect::Poison, 7 * 20),
+            (MobKind::CaveSpider, Difficulty::Hard) => (Effect::Poison, 15 * 20),
+            _ => return,
+        };
+        let m = &mut self.mobs[i];
+        if m.alive() && m.kind.accepts_potion_effect(effect) {
+            m.effects.add(effect, 0, ticks);
+        }
+    }
+
     /// v1.0 second gap round R12c: the target selector of each mob on the
     /// hostile tables, before the mobs think (`Mob.serverAiStep` runs it
     /// before the goal selector), with the mobs it may target sensed within
@@ -1257,6 +1313,31 @@ impl Entities {
     }
 }
 
+/// R12d: `AbstractSkeleton.performRangedAttack`'s arrow at a mob: from
+/// `(x, eyeY - 0.1, z)` (`ProjectileUtil.getMobArrow`) along
+/// `(xd, yd + 0.2 * horizontal distance, zd)`, where `xd` and `zd` run from
+/// the shooter's position and `yd` from the arrow to the target's
+/// `getY(1/3)`, at 1.6 blocks a tick with `Projectile.getMovementToShoot`'s
+/// triangle spread of `0.0172275 * (14 - 4 * difficulty)`. Returns the
+/// start and the velocity in blocks a second.
+pub(crate) fn java_mob_arrow(
+    pos: DVec3,
+    eye_y: f64,
+    v: &View,
+    difficulty: crate::simulation::difficulty::Difficulty,
+    rng: &mut Rng,
+) -> (DVec3, DVec3) {
+    let from = DVec3::new(pos.x, eye_y - 0.1, pos.z);
+    let xd = v.pos.x - pos.x;
+    let yd = v.pos.y + v.shape.height / 3.0 - from.y;
+    let zd = v.pos.z - pos.z;
+    let horizontal = (xd * xd + zd * zd).sqrt();
+    let aim = DVec3::new(xd, yd + horizontal * f64::from(0.2_f32), zd).normalize_or(DVec3::X);
+    let spread = 0.0172275 * crate::entity::illager::uncertainty(difficulty);
+    let noisy = aim + DVec3::new(rng.triangle(0.0, spread), rng.triangle(0.0, spread), rng.triangle(0.0, spread));
+    (from, noisy * f64::from(1.6_f32) * crate::knockback::TICK_RATE)
+}
+
 /// The mob's own random draws for its target goals (Java's
 /// `mob.getRandom()`), kept out of the shared stream.
 fn own_rng(uid: u32, tick: u32) -> Rng {
@@ -1266,3 +1347,5 @@ fn own_rng(uid: u32, tick: u32) -> Rng {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod r12d_tests;

@@ -819,6 +819,11 @@ impl Entities {
                 self.hurt_by_mob(i, attacker, true);
                 // R16b: a pufferfish's sting poisons and sounds once it hurts.
                 self.pufferfish_stung(i, attacker, events);
+                // R12d: the wither skeleton's and cave spider's
+                // `doHurtTarget` effects on a mob, as on players.
+                if melee {
+                    self.hostile_melee_effects(i, attacker);
+                }
                 let wolf_kill = self.mobs.iter().any(|m| {
                     m.uid == attacker && m.kind == MobKind::Wolf && m.animal.as_ref().is_some_and(|a| a.owner.is_some())
                 });
