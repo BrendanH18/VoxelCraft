@@ -29,9 +29,9 @@
 //! goals) has no natural spawn in 26.3 and isn't in this game.
 use glam::{DVec3, IVec3};
 
+use super::Mob;
 use super::registered::{Reg, Slot as S, r};
 use super::selector::{JUMP, LOOK, MOVE, every_tick, reduced, spec};
-use super::Mob;
 use crate::entity::{EntityEvent, MobWorld, Rng};
 use crate::world::block::{Block, Crop};
 
