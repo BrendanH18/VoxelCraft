@@ -64,12 +64,15 @@ fn night(at: DVec3) -> Ctx {
 fn drowned_swim_up_to_a_player_instead_of_walking_the_bottom() {
     let scene = Scene { water: true, ..Scene::default() };
     let target = DVec3::new(5.5, 6.0, 0.5);
+    // R12e: `Drowned.wantsToSwim` reads the target's `isInWater`.
+    let mut ctx = night(target);
+    ctx.players[0].in_water = true;
     let mut entities = Entities::new(73);
     entities.spawn(MobKind::Drowned, DVec3::new(0.5, 2.0, 0.5));
     let mut hit = false;
     for _ in 0..300 {
         hit |= entities
-            .update(0.05, &scene, &night(target))
+            .update(0.05, &scene, &ctx)
             .iter()
             .any(|e| matches!(e, voxelcraft::entity::EntityEvent::PlayerHit { .. }));
     }
@@ -182,9 +185,13 @@ fn a_new_wall_on_an_active_path_is_recomputed_before_the_stuck_timeout() {
 #[test]
 fn idle_drowned_sink_to_the_bottom_instead_of_hovering() {
     let scene = Scene { water: true, ..Scene::default() };
-    // A distant creative player: nothing to chase.
+    // A distant creative player: nothing to chase. R12e: by day, as at
+    // night a drowned this far below sea level looks for land
+    // (`DrownedSwimUpGoal`) and swims up.
     let mut ctx = night(DVec3::new(500.5, 6.0, 0.5));
     ctx.players[0].targetable = false;
+    ctx.spawn_light = SpawnLight::DAY;
+    ctx.daylight = 1.0;
     let mut entities = Entities::new(5);
     entities.spawn(MobKind::Drowned, DVec3::new(0.5, 6.0, 0.5));
     entities.mobs[0].persistent = true;

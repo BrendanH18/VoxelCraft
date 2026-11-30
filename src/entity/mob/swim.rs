@@ -344,7 +344,8 @@ impl Mob {
     /// R15: piston pushes step by it too.
     pub(crate) fn step_height(&self) -> f64 {
         match self.kind {
-            MobKind::Turtle | MobKind::Axolotl | MobKind::Frog => 1.0,
+            // R12e: `Drowned.createAttributes`' 1.0 too.
+            MobKind::Turtle | MobKind::Axolotl | MobKind::Frog | MobKind::Drowned => 1.0,
             // `AbstractHorse.createBaseHorseAttributes` (v1.0 Track 7);
             // camels set 1.5.
             k if super::super::mounts::camel_like(k) => 1.5,

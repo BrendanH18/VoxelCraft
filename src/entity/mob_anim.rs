@@ -491,12 +491,13 @@ mod tests {
         assert_eq!((m.anim.axolotl, m.anim.axolotl_start), (AxolotlAnim::IdleFloor, Some(7)));
     }
 
-    /// `LivingEntity.updateSwimAmount`: 0.09 a tick toward swimming.
+    /// `LivingEntity.updateSwimAmount`: 0.09 a tick toward swimming
+    /// (R12e: `isSwimming`, under water while it wants to swim).
     #[test]
-    fn a_hunting_drowned_eases_into_its_swim() {
+    fn a_swimming_drowned_eases_into_its_swim() {
         let mut m = Mob::new(MobKind::Drowned, DVec3::ZERO, 0.0);
         m.in_water = true;
-        m.ai = crate::entity::mob::Ai::Chase;
+        m.hostile_goals_mut().drowned.swimming = true;
         m.tick_anim(DVec3::ZERO);
         m.tick_anim(DVec3::ZERO);
         assert!(close(m.anim.swim, 0.18) && close(m.anim.o_swim, 0.09));

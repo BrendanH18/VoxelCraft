@@ -4992,6 +4992,10 @@ mod equipment_effect_tests {
         }
     }
 
+    /// R12e: a drowned in water moves by `travelInFluid`, whose
+    /// `jumpOutOfFluid` lifts it 0.3 against a wall only where its box,
+    /// 0.6 higher, is clear of blocks and liquid: onto a dry bank at the
+    /// surface, never up a tall wall under water.
     #[test]
     fn swimming_drowned_climb_low_banks_but_not_tall_underwater_walls() {
         // Water from y = 11 to 20 over a stone floor, a stone wall at x = 1.
@@ -5003,22 +5007,27 @@ mod equipment_effect_tests {
             }
         }
         let mut m = Mob::new(MobKind::Drowned, DVec3::new(0.5, 13., 0.5), 0.);
-        m.ai = Ai::Chase;
+        // Facing +x (Java's `yRot` -90).
+        m.set_yrot(-90.0);
+        let mut dm = DVec3::ZERO;
         for _ in 0..20 {
-            m.physics_step(0.05, &world, Some(DVec3::X), 3.);
+            m.travel_in_fluid(&world, &mut dm, DVec3::Z);
         }
         assert!(m.pos.y < 13.5, "a tall wall launched the drowned to {:?}", m.pos);
-        // Lower the wall to a bank whose top is within 0.6 of its feet: now it climbs.
+        // The surface at 13: a bank whose top is within 0.6 of its feet, dry above.
         for y in 13..=20 {
             for z in -2..=2 {
-                world.set(IVec3::new(1, y, z), Block::WATER);
+                world.set(IVec3::new(0, y, z), Block::AIR);
+                world.set(IVec3::new(1, y, z), Block::AIR);
             }
         }
         m.pos.y = 12.6;
+        let (mut dm, mut top) = (DVec3::ZERO, 0.0f64);
         for _ in 0..20 {
-            m.physics_step(0.05, &world, Some(DVec3::X), 3.);
+            m.travel_in_fluid(&world, &mut dm, DVec3::Z);
+            top = top.max(m.pos.y);
         }
-        assert!(m.pos.x > 1.0, "the drowned never climbed the bank: {:?}", m.pos);
+        assert!(top > 13.0, "the drowned never climbed the bank: {:?}", m.pos);
     }
 
     #[test]

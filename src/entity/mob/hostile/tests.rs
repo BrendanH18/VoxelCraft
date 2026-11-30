@@ -123,9 +123,7 @@ fn the_tables_are_javas() {
     assert_eq!(melee_traits(MobKind::Spider), (1.0, true));
     // R12d moved the enderman onto these tables (`r12d_tests`), R12e the
     // witch and the drowned (`r12e_tests`).
-    for k in [MobKind::Zombie] {
-        assert!(!registered(k), "{k:?}");
-    }
+    assert!(!registered(MobKind::Zombie));
 }
 
 /// `RangedBowAttackGoal`: a skeleton that has seen its target for 20
