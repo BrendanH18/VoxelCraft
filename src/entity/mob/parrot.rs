@@ -219,6 +219,10 @@ impl Mob {
 
     /// `RandomStrollGoal.canUse` for the wander goal (interval 120).
     fn parrot_wander_can_use<W: MobWorld + ?Sized>(&mut self, w: &W, ctx: &Ctx, rng: &mut Rng) -> bool {
+        #[cfg(test)]
+        if std::env::var("R11C_DEBUG").is_ok() {
+            eprintln!("wander check carrying {} idle {}", self.head.carrying_mob, self.idle);
+        }
         if self.head.carrying_mob || self.idle >= 5.0 || rng.next_int(reduced(120) as u32) != 0 {
             return false;
         }

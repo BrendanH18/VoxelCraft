@@ -140,7 +140,8 @@ fn tame_cats_lie_on_beds_and_sit_on_lit_furnaces() {
         if e.mobs[i].cat_lying() {
             lay = true;
             assert_eq!(holder(&e, i, MOVE), Some(Slot::Own(feline::LIE)));
-            assert!(e.mobs[i].pos.distance(DVec3::new(3.5, -2.4375, 0.5)) < 0.6, "on the bed: {}", e.mobs[i].pos);
+            // `isReachedTarget`: within 1 of the centre of the cell above.
+            assert!(e.mobs[i].pos.distance(DVec3::new(3.5, -1.5, 0.5)) < 1.0, "at the bed: {}", e.mobs[i].pos);
             break;
         }
     }
