@@ -157,10 +157,15 @@ impl Audio {
     /// nearest ear play (those already playing count half again). `wanted`
     /// is reordered.
     pub fn tick_instances(&mut self, wanted: &mut [Instance]) {
+        // A level nobody is in ticking (v1.0 final F11) plays nothing and
+        // leaves the attended level's instances as they are.
+        if self.suppressed {
+            return;
+        }
         self.instances.ticks = self.instances.ticks.wrapping_add(1);
         let tick = self.instances.ticks;
-        if self.suppressed || self.tx.is_none() {
-            self.stop_instances();
+        if self.tx.is_none() {
+            self.instances.playing = [None; MAX_INSTANCES];
             return;
         }
         let mut ears = [self.listener; MAX_OTHERS + 1];
