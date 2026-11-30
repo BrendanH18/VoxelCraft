@@ -272,7 +272,10 @@ fn universal_anger_needs_a_valid_visible_player_in_follow_range() {
     for kind in DRIVEN {
         let mut e = provoked(kind, true, true, &[]);
         let mut c = ctx(dimension(kind));
-        let range = follow_range(kind).unwrap();
+        // R12d: an enderman's table reads its own follow range, the
+        // attribute with `Mob.finalizeSpawn`'s random spawn bonus.
+        let range =
+            if kind == MobKind::Enderman { e.mobs[0].follow_range() } else { follow_range(kind).unwrap() };
         c.players[0].pos = DVec3::new(range + 2.0, 1.0, 0.5);
         c.players[1].targetable = false;
         for _ in 0..200 {
