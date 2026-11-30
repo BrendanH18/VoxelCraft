@@ -282,6 +282,11 @@ pub fn java_item(name: &str) -> Option<Item> {
     })
 }
 
+/// v1.0 second gap round R6b: the vault's top layer (ominous or not).
+pub const fn vault_top_layer(ominous: bool) -> u16 {
+    VAULT_TEX + if ominous { 7 } else { 0 } + 5
+}
+
 /// Original procedural textures: dark tuff-and-copper cages for the
 /// spawner, copper-banded strongboxes for the vault; ominous variants
 /// are teal-tinted.

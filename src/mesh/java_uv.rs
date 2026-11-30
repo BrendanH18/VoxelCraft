@@ -709,7 +709,14 @@ impl JModel {
                 let t = b.info().tex;
                 let front = crate::world::trial::vault(b).map_or(t[5], |(facing, _, _)| t[facing.face()]);
                 let side = crate::world::trial::vault(b).map_or(t[0], |(facing, _, _)| t[facing.clockwise().face()]);
-                [front, side, t[2], t[3]][usize::from(tex.min(3))]
+                // `vault_top_ejecting` (and its ominous form) while it ejects.
+                let top = match crate::world::trial::vault(b) {
+                    Some((_, crate::world::trial::VaultState::Ejecting, ominous)) => {
+                        a::VAULT_TOP_EJECTING + u16::from(ominous)
+                    }
+                    _ => t[2],
+                };
+                [front, side, top, t[3]][usize::from(tex.min(3))]
             }
             // `#base` (cobblestone), `#lever`.
             JKind::Lever => [t::COBBLESTONE, a::LEVER][usize::from(tex.min(1))],
@@ -809,7 +816,9 @@ pub(super) fn sign_row(row: super::SignRow) -> &'static [u16] {
     match row {
         SignRow::Standing(r) => J_SIGNS[usize::from(r & 15)],
         SignRow::Wall(f) => J_WALL_SIGNS[facing_index(f)],
-        SignRow::Hanging { rotation, attached } => J_HANGING_SIGNS[usize::from(attached) * 16 + usize::from(rotation & 15)],
+        SignRow::Hanging { rotation, attached } => {
+            J_HANGING_SIGNS[usize::from(attached) * 16 + usize::from(rotation & 15)]
+        }
         SignRow::WallHanging(f) => J_WALL_HANGING_SIGNS[facing_index(f)],
     }
 }

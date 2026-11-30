@@ -423,8 +423,8 @@ mod tests {
     use super::*;
     use crate::world::block::Facing;
     use crate::world::chunk::ChunkData;
-    use crate::world::wood::Kind;
     use crate::world::terrain::Generator;
+    use crate::world::wood::Kind;
 
     const AT: IVec3 = IVec3::new(8, 145, 8);
 

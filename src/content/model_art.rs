@@ -91,7 +91,10 @@ pub const PROPAGULE_HANGING: u16 = SCAFFOLD_SIDE + 16;
 /// out as the sign models sample them (Java's are 32 × 32; these are the
 /// game's 16).
 pub const SIGNS: u16 = SCAFFOLD_SIDE + 17;
-pub const TEX_END: u16 = SIGNS + 26;
+/// v1.0 second gap round R6b: the vault's top while it ejects
+/// (`vault_top_ejecting`, `_ominous`): the game's top with its slot lit.
+pub const VAULT_TOP_EJECTING: u16 = SIGNS + 26;
+pub const TEX_END: u16 = VAULT_TOP_EJECTING + 2;
 
 /// The layer of a wood's sign (`hanging` for the hanging sign's).
 pub const fn sign_layer(wood: u8, hanging: bool) -> u16 {
@@ -173,7 +176,20 @@ pub fn pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
     if (BED..=BED_HEAD_NORTH).contains(&layer) {
         return bed_pixel(layer, x, y, g);
     }
-    if (SIGNS..TEX_END).contains(&layer) {
+    if (VAULT_TOP_EJECTING..TEX_END).contains(&layer) {
+        // The game's top (`world::trial`'s layer 5 of each set of seven),
+        // the middle lit in the vault's accent.
+        let ominous = layer > VAULT_TOP_EJECTING;
+        let top = crate::world::trial::vault_top_layer(ominous);
+        let lit = (5..=10).contains(&x) && (5..=10).contains(&y);
+        return if lit {
+            let c = if ominous { [120, 230, 236] } else { [255, 214, 120] };
+            shade(c, g * if x == 5 || x == 10 || y == 5 || y == 10 { 0.85 } else { 1.05 })
+        } else {
+            crate::world::trial::pixel(top, x, y)
+        };
+    }
+    if (SIGNS..VAULT_TOP_EJECTING).contains(&layer) {
         return sign_pixel(layer, x, y, g);
     }
     if (SCAFFOLD_SIDE..SIGNS).contains(&layer) {
@@ -931,7 +947,11 @@ fn sign_pixel(layer: u16, x: usize, y: usize, g: f32) -> [u8; 4] {
             }
             (0, 8..=12) | (8, 8..=12) | (1..=7, 7) | (1..=7, 13) => shade(stripped, g * 0.8),
             (10..=15, 0..=6) => {
-                if (x + y).is_multiple_of(2) { shade(chain, g * 1.1) } else { shade(chain, g * 0.8) }
+                if (x + y).is_multiple_of(2) {
+                    shade(chain, g * 1.1)
+                } else {
+                    shade(chain, g * 0.8)
+                }
             }
             (0..=9, 0..=6) => shade(stripped, g * if y < 2 { 1.05 } else { 0.86 }),
             _ => CLEAR,
