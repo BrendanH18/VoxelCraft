@@ -129,6 +129,15 @@ pub(super) enum Menu {
     Pause {
         choice: usize,
     },
+    /// v1.0 R17: Java's death screen in a controller player's view
+    /// (`DeathScreen`, then `TitleConfirmScreen` when `confirm`): `choice`
+    /// is the focused button, `opened` the client tick the screen opened,
+    /// whose 20-tick delay the game checks before a press counts.
+    Death {
+        choice: usize,
+        opened: u64,
+        confirm: bool,
+    },
     Items {
         tab: Tab,
         col: usize,
@@ -197,6 +206,17 @@ pub(super) enum Action {
     Page(bool),
     Take,
     Sign,
+    /// v1.0 R17: a death screen button (the game checks its delay).
+    Death(DeathButton),
+}
+
+/// v1.0 R17: the death screen's two answers.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum DeathButton {
+    /// Respawn (Spectate World in Hardcore).
+    Respawn,
+    /// Title Screen: for a controller player, leaving the game.
+    TitleScreen,
 }
 
 /// Lengths of the list tabs: craftable results, and palette items (zero
@@ -271,6 +291,25 @@ impl Menu {
                 }
                 Nav::A if *choice == 1 => Action::Leave,
                 Nav::A | Nav::B | Nav::Start => Action::Close,
+                _ => Action::None,
+            },
+            // `DeathScreen`: its buttons stacked, Escape does nothing. The
+            // confirmation (`ConfirmScreen`): Title Screen then Respawn side
+            // by side, Escape answers Respawn.
+            Menu::Death { choice, confirm, .. } => match nav {
+                Nav::Up | Nav::Down if !*confirm => {
+                    *choice = 1 - *choice;
+                    Action::None
+                }
+                Nav::Left | Nav::Right if *confirm => {
+                    *choice = 1 - *choice;
+                    Action::None
+                }
+                Nav::A => Action::Death(match (*confirm, *choice) {
+                    (false, 0) | (true, 1) => DeathButton::Respawn,
+                    _ => DeathButton::TitleScreen,
+                }),
+                Nav::B | Nav::Start if *confirm => Action::Death(DeathButton::Respawn),
                 _ => Action::None,
             },
             Menu::Sign { line, key, shift, .. } => {
@@ -607,7 +646,9 @@ impl Game {
             Action::Close | Action::Leave => return false,
             Action::Click(slot, right) => (slot, false, right),
             Action::QuickMove(slot) => (slot, true, false),
-            Action::Type(_) | Action::Erase | Action::Page(_) | Action::Take | Action::Sign => return true,
+            Action::Type(_) | Action::Erase | Action::Page(_) | Action::Take | Action::Sign | Action::Death(_) => {
+                return true;
+            }
         };
         let slot = match slot {
             Slot::Ref(s) => s,
@@ -835,10 +876,49 @@ pub(super) fn pad_keyboard_ui(ui: &mut Ui, mut y: f32, key: (usize, usize), shif
 }
 
 impl Game {
+    /// v1.0 R17: Java's death screen (or its quit confirmation) in a
+    /// controller player's view, as the host's own draws it: the red
+    /// gradient, the title at twice its size, the death message and score,
+    /// and the buttons, greyed for the first 20 client ticks.
+    fn pad_death_ui(&self, ui: &mut Ui, name: &str, choice: usize, opened: u64, confirm: bool) {
+        use super::death::{self, DeathScreen};
+        let size = ui.size();
+        let (sw, _) = size;
+        style::backdrop(ui, style::DEATH_VEIL_TOP, style::DEATH_VEIL_BOTTOM);
+        let live = death::live_since(opened, self.client_ticks);
+        let state = |i: usize| match (live, i == choice) {
+            (false, _) => style::State::Disabled,
+            (true, true) => style::State::Hot,
+            (true, false) => style::State::Normal,
+        };
+        let button = |ui: &mut Ui, rect: [f32; 4], label: &str, s: style::State| {
+            style::button(ui, rect, s);
+            let x = rect[0] + ((rect[2] - Ui::text_width(label)) / 2.0).floor();
+            ui.text(x, rect[1] + ((rect[3] - 8.0) / 2.0).floor(), label, style::text_colour(s));
+        };
+        if confirm {
+            let (top, [quit, again]) = death::confirm_layout(size);
+            let title = "Are you sure you want to quit?";
+            ui.text(((sw - Ui::text_width(title)) / 2.0).floor(), top, title, WHITE);
+            button(ui, quit, "Title Screen", state(0));
+            button(ui, again, "Respawn", state(1));
+            return;
+        }
+        let Some(bot) = self.agents.players.get(name) else { return };
+        let vitals = &bot.agent.session.vitals;
+        let cause = vitals.death.as_deref().map(|cause| crate::simulation::death_message::line(name, Some(cause)));
+        death::draw_text(ui, DeathScreen::title_text(self.hardcore), cause.as_deref(), vitals.xp.total, sw);
+        let [respawn, title] = death::button_rects(size);
+        button(ui, respawn, if self.hardcore { "Spectate World" } else { "Respawn" }, state(0));
+        button(ui, title, "Title Screen", state(1));
+    }
+
     /// Draws `menu` over a controller player's view.
     pub(super) fn pad_menu_ui(&self, ui: &mut Ui, name: &str, menu: Menu) {
         let (sw, sh) = ui.size();
-        ui.rect(0.0, 0.0, sw, sh, [0.0, 0.0, 0.0, 0.45]);
+        if !matches!(menu, Menu::Death { .. }) {
+            ui.rect(0.0, 0.0, sw, sh, [0.0, 0.0, 0.0, 0.45]);
+        }
         let Some(bot) = self.agents.players.get(name) else { return };
         let inv = &bot.agent.session.inventory;
         let dial = crate::item::Dial {
@@ -865,6 +945,10 @@ impl Game {
                     style::button(ui, [x, y, w, 18.0], if lit { style::State::Hot } else { style::State::Normal });
                     ui.text(((sw - Ui::text_width(label)) / 2.0).floor(), y + 5.0, label, WHITE);
                 }
+                return;
+            }
+            Menu::Death { choice, opened, confirm } => {
+                self.pad_death_ui(ui, name, choice, opened, confirm);
                 return;
             }
             Menu::Items { tab, col, row } => (tab, col, row),
@@ -1328,6 +1412,16 @@ mod tests {
 
     #[test]
     fn pause_offers_resume_and_leave() {
+        let mut d = Menu::Death { choice: 0, opened: 0, confirm: false };
+        assert_eq!(d.press(Nav::B, NONE), Action::None, "Escape does nothing on the death screen");
+        assert_eq!(d.press(Nav::A, NONE), Action::Death(DeathButton::Respawn));
+        assert_eq!(d.press(Nav::Down, NONE), Action::None);
+        assert_eq!(d.press(Nav::A, NONE), Action::Death(DeathButton::TitleScreen));
+        let mut c = Menu::Death { choice: 0, opened: 0, confirm: true };
+        assert_eq!(c.press(Nav::A, NONE), Action::Death(DeathButton::TitleScreen));
+        assert_eq!(c.press(Nav::Right, NONE), Action::None);
+        assert_eq!(c.press(Nav::A, NONE), Action::Death(DeathButton::Respawn));
+        assert_eq!(c.press(Nav::B, NONE), Action::Death(DeathButton::Respawn), "Escape answers Respawn");
         let mut m = Menu::Pause { choice: 0 };
         assert_eq!(m.press(Nav::A, NONE), Action::Close);
         m.press(Nav::Down, NONE);
