@@ -421,6 +421,16 @@ impl Game {
                 self.session.spawn_angle = voxelcraft::agent::command::spawn_angle(rotation, &self.session.player);
                 return Ok(format!("Set spawn point to {} {} {}", p.x, p.y, p.z));
             }
+            // R15c (ENV-05): in the End, `/time` sets the End's own clock
+            // (`TimeCommand`'s default clock is the dimension's).
+            Command::Time(time) if self.dimension == crate::world::terrain::Dimension::End => {
+                self.end_clock = (time * 24_000.0).round().max(0.0) as i64;
+                return Ok(format!("Set time to {}", self.end_clock));
+            }
+            Command::TimeAdd(ticks) if self.dimension == crate::world::terrain::Dimension::End => {
+                self.end_clock = self.end_clock.saturating_add(ticks).max(0);
+                return Ok(format!("Added {ticks} ticks"));
+            }
             Command::Time(time) => {
                 self.day_time = time.rem_euclid(1.0);
                 return Ok(format!("Set time to {}", (self.day_time * 24_000.0).round() as i64));

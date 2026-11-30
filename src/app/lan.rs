@@ -1898,7 +1898,7 @@ impl Game {
                 peer.sign_edit.map(|(p, front, n)| json!({"pos": p.to_array(), "front": front, "serial": n}));
             // Everyone but this client itself (it has its own full state).
             let others: Vec<&Value> = players.iter().filter(|p| p["id"] != bot.id.0).collect();
-            let snapshot = json!({"sequence":peer.applied,"self":state(&bot.agent,name),"players":others,"time":self.day_time,"rain":self.weather.raining,"rain_strength":self.weather.strength,"thunder":self.weather.thundering,"dimension":self.dimension.name(),"seed":self.world.generator.seed,"view":view,"open":peer.open,"container":container,"grid_size":peer.grid.size,"mobs":mobs,"carts":carts,"items":items,"decor":decor,"arrows":arrows,"extras":extras,"falling":falling,"sounds":sounds,"effects":effects,"cracks":cracks,"wood":wood,"sign_edit":sign_edit});
+            let snapshot = json!({"sequence":peer.applied,"self":state(&bot.agent,name),"players":others,"time":self.day_time,"end_clock":self.end_clock,"rain":self.weather.raining,"rain_strength":self.weather.strength,"thunder":self.weather.thundering,"dimension":self.dimension.name(),"seed":self.world.generator.seed,"view":view,"open":peer.open,"container":container,"grid_size":peer.grid.size,"mobs":mobs,"carts":carts,"items":items,"decor":decor,"arrows":arrows,"extras":extras,"falling":falling,"sounds":sounds,"effects":effects,"cracks":cracks,"wood":wood,"sign_edit":sign_edit});
             let mut snapshot = snapshot;
             snapshot["copper_golem_statues"] = json!(self.world.copper_golem_statues_near(here));
             // v0.15 Track B: banner patterns and lectern books near the player.
@@ -2206,6 +2206,8 @@ impl Game {
             }
         }
         self.day_time = snapshot["time"].as_f64().unwrap_or(self.day_time);
+        // R15c: the End's own clock, for its flashes.
+        self.end_clock = snapshot["end_clock"].as_i64().unwrap_or(self.end_clock);
         self.weather.raining = snapshot["rain"] == true;
         self.weather.strength = snapshot["rain_strength"].as_f64().unwrap_or(0.0) as f32;
         self.weather.thundering = snapshot["thunder"] == true;

@@ -117,6 +117,7 @@ impl Agents {
             sprinting: b.agent.session.player.sprinting,
             blocking: b.agent.session.blocking(),
             passenger: b.agent.session.player.vehicle.is_some(),
+            flying: b.agent.session.player.flying,
             fall_flying: b.agent.session.player.fall_flying,
             vel: b.agent.session.player.vel,
             ..Target::new(b.id, b.agent.session.player.pos, b.agent.targetable())
@@ -417,6 +418,13 @@ impl Game {
                             return Err("player is dead; respawn first".into());
                         }
                         Command::Sleep => {}
+                        // R15c (ENV-05): the End's own clock there.
+                        Command::Time(t) if self.dimension == crate::world::terrain::Dimension::End => {
+                            self.end_clock = (t * 24_000.0).round().max(0.0) as i64;
+                        }
+                        Command::TimeAdd(ticks) if self.dimension == crate::world::terrain::Dimension::End => {
+                            self.end_clock = self.end_clock.saturating_add(ticks).max(0);
+                        }
                         Command::Time(t) => self.day_time = t.rem_euclid(1.0),
                         Command::TimeAdd(ticks) => self.add_time_ticks(ticks),
                         Command::Weather(kind, duration) => self.apply_weather(kind, duration),

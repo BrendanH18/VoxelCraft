@@ -387,7 +387,8 @@ impl World {
             let int = |i: usize| a.get(i).and_then(serde_json::Value::as_i64);
             let float = |i: usize| a.get(i).and_then(serde_json::Value::as_f64).map(|f| f.clamp(0.0, 1.0) as f32);
             let flag = |i: usize| a.get(i).and_then(serde_json::Value::as_bool);
-            let (Some(x), Some(y), Some(z), Some(moved), Some(facing)) = (int(0), int(1), int(2), int(3), int(4)) else {
+            let (Some(x), Some(y), Some(z), Some(moved), Some(facing)) = (int(0), int(1), int(2), int(3), int(4))
+            else {
                 continue;
             };
             let (Some(extending), Some(source), Some(progress_o), Some(progress)) =

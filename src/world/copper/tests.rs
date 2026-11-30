@@ -297,6 +297,11 @@ fn aging_and_scraping_keep_every_property() {
         let mut w = world();
         w.set_block(P - IVec3::Y, Block::STONE);
         w.set_block(P + IVec3::Y, Block::STONE);
+        // R15c: a powered bulb keeps `POWERED` through `onPlace`'s
+        // `checkAndFlip` only with a signal, as in Java.
+        if bulb(b).is_some_and(|(_, _, powered)| powered) {
+            w.set_block(P + IVec3::X, crate::world::redstone_blocks::REDSTONE_BLOCK);
+        }
         w.edit(P, b, true);
         match c.stage.next() {
             Some(next) => {
@@ -590,8 +595,13 @@ fn every_state_saves_and_reloads() {
     let states: Vec<Block> = registered().map(|(b, _)| b).collect();
     // Apart, so no stairs reshape against another on load.
     let at = |i: usize| IVec3::new((i % 15) as i32 * 2, 140 + (i / 225) as i32 * 2, (i / 15 % 15) as i32 * 2);
+    // `/setblock … strict` (no `onPlace`): a powered bulb with no signal
+    // would otherwise flip as Java's `checkAndFlip` does (R15c).
+    let strict = crate::world::redstone_order::flags::UPDATE_CLIENTS
+        | crate::world::redstone_order::flags::UPDATE_KNOWN_SHAPE
+        | crate::world::redstone_order::flags::UPDATE_SKIP_ON_PLACE;
     for (i, &b) in states.iter().enumerate() {
-        w.edit_exact(at(i), b, false);
+        w.edit_exact_flags(at(i), b, strict);
     }
     let dir = std::env::temp_dir().join(format!("voxelcraft-copper-{}", std::process::id()));
     let storage = Storage::new(&dir);

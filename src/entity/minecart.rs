@@ -1173,6 +1173,8 @@ impl super::Entities {
         self.minecarts
             .iter()
             .enumerate()
+            // R15c: a rider's pick skips its own vehicle.
+            .filter(|(_, c)| self.rider_pick != Some(c.id))
             .filter_map(|(i, c)| {
                 let (min, max) = c.aabb();
                 physics::ray_aabb(eye, dir, min, max).filter(|t| *t <= reach).map(|t| (i, t))
@@ -2618,6 +2620,9 @@ mod tests {
         c.vel.z = -0.2;
         c.step(&w, DVec3::ZERO, false);
         assert!(c.vel.x > 0.0 && c.vel.z < 0.0);
+        // R15c: a powered rail keeps its power only with a signal
+        // (`BaseRailBlock.onPlace` runs `updateState`).
+        w.set_block(p - IVec3::Y, crate::world::redstone_blocks::REDSTONE_BLOCK);
         w.set_block(p, rails::special(RailKind::Activator, RailShape::NorthSouth, true));
         for kind in [CartKind::Rideable, CartKind::Hopper, CartKind::Tnt] {
             let mut c = Minecart::new(1, kind, p.as_dvec3() + DVec3::new(0.5, 0.1, 0.5));
@@ -2731,7 +2736,8 @@ mod tests {
     fn hopper_activation_latches_until_an_unpowered_activator_and_unloaded_fuses_pause() {
         let mut w = world();
         let p = IVec3::new(8, 140, 8);
-        w.set_block(p - IVec3::Y, Block::STONE);
+        // R15c: powered by the block under it (`BaseRailBlock.onPlace`).
+        w.set_block(p - IVec3::Y, crate::world::redstone_blocks::REDSTONE_BLOCK);
         let mut c = Minecart::new(1, CartKind::Hopper, p.as_dvec3() + DVec3::new(0.5, 0.1, 0.5));
         w.set_block(p, rails::special(RailKind::Activator, RailShape::NorthSouth, true));
         c.step(&w, DVec3::ZERO, false);

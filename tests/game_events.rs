@@ -717,6 +717,36 @@ fn mob_block_changes_post_place_and_destroy() {
 /// v1.0 R15b (AUT-01b): `Level.destroyBlock`'s `block_destroy`: a torch
 /// losing its floor (`updateOrDestroy`, from no entity, naming the torch)
 /// and a mob's break (a silverfish's, from the mob).
+/// R15c (AUT-01b): a bone-mealed fungus breaks the plants its stem grows
+/// over (`HugeFungusFeature.placeStem`'s `destroyBlock(pos, true)`), which
+/// drop their loot and post `block_destroy` from no entity.
+#[test]
+fn a_planted_huge_fungus_destroys_the_plants_it_grows_over() {
+    use voxelcraft::world::nether_biome_blocks::{CRIMSON_FUNGUS, CRIMSON_NYLIUM, CRIMSON_ROOTS};
+    let mut w = world();
+    let roots = P + IVec3::Y;
+    w.set_block(P - IVec3::Y, CRIMSON_NYLIUM);
+    w.set_block(P, CRIMSON_FUNGUS);
+    w.set_block(roots, CRIMSON_ROOTS);
+    w.take_entity_game_events();
+    w.drops.clear();
+    // 40% of uses grow it.
+    for _ in 0..64 {
+        assert!(w.apply_bone_meal(P));
+        if w.get_block(roots) != Some(CRIMSON_ROOTS) {
+            break;
+        }
+    }
+    assert_ne!(w.get_block(roots), Some(CRIMSON_ROOTS), "the fungus grew");
+    let posted = at(&mut w, roots);
+    assert!(
+        posted.iter().any(|e| e.event == GameEvent::BlockDestroy && e.affected == Some(CRIMSON_ROOTS)),
+        "{posted:?}"
+    );
+    assert!(posted.iter().filter(|e| e.event == GameEvent::BlockDestroy).all(|e| e.source == EventSource::NONE));
+    assert!(w.drops.iter().any(|(_, s)| s.item == Item::from(CRIMSON_ROOTS)), "{:?}", w.drops);
+}
+
 #[test]
 fn destroyed_blocks_post_block_destroy() {
     let mut w = world();

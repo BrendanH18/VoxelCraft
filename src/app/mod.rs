@@ -260,6 +260,10 @@ struct Game {
     day_time: f64,
     /// Completed daylight cycles for `/time query day`.
     day_count: i64,
+    /// R15c (ENV-05): Java 26.3's `WorldClocks.THE_END` total ticks: its own
+    /// clock, ticked with the Overworld's (`ServerClockManager.tick`) and
+    /// set by `/time` in the End; the End's flashes read it.
+    end_clock: i64,
     /// Whether this player has already seen the end credits.
     credits_seen: bool,
     /// Seconds into the credits while they play.

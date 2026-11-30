@@ -90,6 +90,7 @@ impl Game {
         props.insert("dimension".to_string(), self.dimension.name().to_string());
         props.insert("time".to_string(), format!("{:.5}", self.day_time));
         props.insert("day_count".to_string(), self.day_count.to_string());
+        props.insert("end_clock".to_string(), self.end_clock.to_string());
         props.insert("weather".to_string(), self.weather.serialize());
         if self.credits_seen {
             props.insert("credits_seen".to_string(), "1".to_string());

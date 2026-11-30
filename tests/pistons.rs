@@ -492,3 +492,97 @@ fn breaking_a_moving_cell_drops_its_moved_block() {
     ticks(&mut w, 3);
     assert_eq!(w.get_block(to), Some(Block::AIR), "nothing lands later");
 }
+
+/// R15c (AUT-02): `Entity.move(PISTON)` sets `onGround` as any move does
+/// (`verticalCollisionBelow`): a sideways push, a step up included, leaves
+/// the body off the ground.
+#[test]
+fn a_sideways_push_leaves_the_body_off_the_ground() {
+    for step in [0.6, 0.0] {
+        let mut w = world();
+        put(&mut w, O, r::piston(EAST, false, false));
+        put(&mut w, O + IVec3::X, Block::STONE);
+        put(&mut w, O - IVec3::Z, r::REDSTONE_BLOCK);
+        let mut pos = O.as_dvec3() + DVec3::new(2.5, 0.0, 0.5);
+        let mut vel = DVec3::ZERO;
+        let mut grounds = Vec::new();
+        for _ in 0..3 {
+            w.tick_redstone();
+            let body = PushBody {
+                pos: &mut pos,
+                vel: &mut vel,
+                vel_per_tick: 20.0,
+                shape: Shape::new(0.3, 1.8),
+                on_ground: Some(true),
+                noclip: false,
+                step,
+            };
+            grounds.push(piston::push_body_grounded(&w, body).1);
+        }
+        assert!(grounds.contains(&Some(false)) && !grounds.contains(&Some(true)), "{grounds:?}");
+    }
+}
+
+/// R15c (AUT-02): `PistonMovingBlockEntity.getCollisionShape`: a moving
+/// head is `SHORT` (a 12-pixel arm) while `extending != (1 - progress <
+/// 0.25)`, otherwise its 16-pixel arm reaches 4 pixels into the cell
+/// behind; a retracting base pushes with a head that turns `SHORT` past
+/// progress 0.25 (`getCollisionRelatedBlockState`).
+#[test]
+fn moving_heads_take_javas_short_and_long_arms() {
+    let moving = |moved: Block, extending: bool, progress: f32| piston::Moving {
+        moved,
+        facing: EAST,
+        extending,
+        source: true,
+        progress,
+        progress_o: progress,
+        last_ticked: 0,
+        order: 0,
+    };
+    // The back of the 4 × 4 arm, from the head's own (shifted) cell.
+    let arm = |m: piston::Moving, push: bool| {
+        let mut back = f64::INFINITY;
+        let mut f = |a: DVec3, b: DVec3| {
+            if b.y - a.y < 0.5 {
+                back = back.min(a.x);
+            }
+        };
+        if push {
+            m.push_boxes(&mut f);
+            back
+        } else {
+            m.collision(IVec3::ZERO, None, &mut f);
+            back - f64::from(m.extended_progress(m.progress))
+        }
+    };
+    let head = r::piston_head(EAST, false);
+    for (extending, progress, back) in [(true, 0.0, 0.0), (true, 0.5, 0.0), (true, 1.0, -0.25), (false, 0.0, -0.25)] {
+        assert!(close(arm(moving(head, extending, progress), false), back), "{extending} {progress}");
+    }
+    let base = r::piston(EAST, false, false);
+    assert!(close(arm(moving(base, false, 0.0), true), -0.25), "a long arm at first");
+    assert!(close(arm(moving(base, false, 0.5), true), 0.0), "short past 0.25");
+}
+
+/// R15c (AUT-02): a LAN guest receives the host's moving blocks
+/// (`World::moving_pistons_near`) and holds the same block entities to
+/// draw and collide with; an older host's snapshot leaves them.
+#[test]
+fn lan_guests_receive_the_hosts_moving_blocks() {
+    let mut w = world();
+    put(&mut w, O, r::piston(EAST, false, false));
+    put(&mut w, O + IVec3::X, Block::STONE);
+    put(&mut w, O - IVec3::Z, r::REDSTONE_BLOCK);
+    w.tick_redstone();
+    let sent: Value = serde_json::from_str(&w.moving_pistons_near(O.as_dvec3(), 160.0).to_string()).unwrap();
+    let mut guest = world();
+    guest.apply_moving_pistons(&sent);
+    for p in [O + IVec3::X, O + IVec3::X * 2] {
+        let (host, copy) = (w.moving_piston(p).unwrap(), guest.moving_piston(p).unwrap());
+        let key = |m: piston::Moving| (m.moved, m.facing, m.extending, m.source, m.progress, m.progress_o);
+        assert_eq!(key(copy), key(host));
+    }
+    guest.apply_moving_pistons(&Value::Null);
+    assert!(guest.moving_piston(O + IVec3::X * 2).is_some());
+}

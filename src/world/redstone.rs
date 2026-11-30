@@ -2167,6 +2167,44 @@ mod tests {
         assert!(w.redstone.pending.contains_key(&observer));
     }
 
+    /// R15c (difference 3 of the update-order record): blocks without a
+    /// ported placement check run Java's own `onPlace` at once, with nothing
+    /// at the next tick: a hopper beside a signal is disabled as it is set,
+    /// TNT primes; a lamp set without `getStateForPlacement` (`/setblock`)
+    /// waits for an update while a player's is lit; a daylight detector
+    /// ticks on game times divisible by 20; a powered lectern's removal
+    /// updates around the block below it (`updateBelow`).
+    #[test]
+    fn placement_runs_javas_on_place_and_sources_update_their_own_neighbours() {
+        let mut w = world();
+        put(&mut w, AT - IVec3::X, r::REDSTONE_BLOCK);
+        put(&mut w, AT, r::hopper(0, false));
+        assert_eq!(w.get_block(AT), Some(r::hopper(0, true)));
+        let tnt = AT + IVec3::Z * 3;
+        put(&mut w, tnt - IVec3::X, r::REDSTONE_BLOCK);
+        put(&mut w, tnt, Block::TNT);
+        assert_eq!(w.get_block(tnt), Some(Block::AIR));
+        assert!(w.primed_tnt.contains(&(tnt, false)));
+        let lamp = AT + IVec3::Z * 6;
+        put(&mut w, lamp - IVec3::X, r::REDSTONE_BLOCK);
+        put(&mut w, lamp, r::LAMP);
+        ticks(&mut w, 2);
+        assert_eq!(w.get_block(lamp), Some(r::LAMP), "no placement check for a plain edit");
+        assert_eq!(w.placed_redstone_state(lamp, r::LAMP), Block(1211), "a player's is lit");
+        let detector = AT + IVec3::X * 4;
+        put(&mut w, detector, r::daylight(0, false));
+        assert_eq!(w.redstone.pending[&detector].0 % 20, 0);
+        let lectern = AT + IVec3::Z * 9;
+        put(&mut w, lectern, crate::world::workstations::lectern_state(Facing::North, true, true));
+        w.trace_redstone(true);
+        put(&mut w, lectern, Block::AIR);
+        let beside_below = lectern - IVec3::Y + IVec3::X;
+        assert!(
+            w.take_redstone_trace().iter().any(|t| matches!(t, order::Traced::Neighbor(q, _) if *q == beside_below)),
+            "the block below hears its neighbours change"
+        );
+    }
+
     #[test]
     fn wire_decays_fifteen_steps_and_clears_loops_without_recursion() {
         let mut w = world();
@@ -2515,7 +2553,10 @@ mod tests {
         assert!(!on(&restored, AT));
         ticks(&mut restored, 1);
         assert!(on(&restored, AT));
-        put(&mut w, AT, r::LAMP);
+        // R15c: a player's lamp is lit by `getStateForPlacement` (a plain
+        // edit, `/setblock`, waits for a neighbour update, as in Java).
+        let lamp = w.placed_redstone_state(AT, r::LAMP);
+        put(&mut w, AT, lamp);
         ticks(&mut w, 10);
         assert_eq!(w.get_block(AT), Some(Block(1211)));
         assert!(!w.redstone.pending.contains_key(&AT));

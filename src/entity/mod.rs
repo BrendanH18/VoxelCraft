@@ -1237,6 +1237,9 @@ pub struct Target {
     pub swimming: bool,
     pub sprinting: bool,
     pub passenger: bool,
+    /// R15c (ENV-01a): `abilities.flying` (a creative player in flight):
+    /// `Player.onAboveBubbleColumn` sends no splashes.
+    pub flying: bool,
     /// Current health in half hearts (witches choose potions from it).
     pub health: f32,
     /// Bit set of the target's active [`crate::simulation::effects::Effect`]s.
@@ -1350,6 +1353,7 @@ impl Target {
             swimming: false,
             sprinting: false,
             passenger: false,
+            flying: false,
             health: crate::simulation::survival::MAX_HEALTH,
             effects: 0,
             armor_pieces: 0,
@@ -1663,6 +1667,11 @@ pub struct Entities {
     /// Sculk bookkeeping: loaded catalysts, deaths whose experience a
     /// catalyst takes, and what each mob last did (see `sculk_events`).
     pub(crate) sculk: sculk_events::Sculk,
+    /// R15c (ENV-01b): while a rider's use runs, the vehicle it rides:
+    /// `ProjectileUtil.getEntityHitResult` skips entities in the rider's
+    /// own root vehicle (the vehicle, and mobs riding it), so the crosshair
+    /// picks past them.
+    pub rider_pick: Option<u32>,
     /// Bastion remnants (by their bounds' low corner) whose residents have
     /// spawned; saved with the nether mobs.
     bastions_populated: rustc_hash::FxHashSet<IVec3>,
@@ -1804,6 +1813,7 @@ impl Entities {
             player_spots: Vec::new(),
             hurt_by: Vec::new(),
             sculk: Default::default(),
+            rider_pick: None,
             bastions_populated: Default::default(),
             bastion_timer: 0.0,
             structures_populated: Default::default(),
@@ -2987,10 +2997,13 @@ impl Entities {
     /// Nearest living mob hit by a ray within `max_dist` (in units of
     /// `dir`), with the hit distance.
     pub fn raycast(&self, origin: DVec3, dir: DVec3, max_dist: f64) -> Option<(usize, f64)> {
+        let own = |m: &Mob| {
+            self.rider_pick.is_some_and(|v| v == mounts::MOB_VEHICLE | m.uid || m.riding == Some(v))
+        };
         self.mobs
             .iter()
             .enumerate()
-            .filter(|(_, m)| m.alive())
+            .filter(|(_, m)| m.alive() && !own(m))
             .filter_map(|(i, m)| {
                 let (min, max) = m.selection_shape().aabb(m.pos);
                 physics::ray_aabb(origin, dir, min, max).map(|t| (i, t))

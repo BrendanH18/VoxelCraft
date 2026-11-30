@@ -201,11 +201,10 @@ impl Game {
     pub(super) fn tick_lightmap_clock(&mut self) {
         let darken = !self.mobs.entities.wither_bars(self.session.player.pos).is_empty();
         self.lightmap_clock.tick(voxelcraft::enchant::roll, darken);
-        // `ClientLevel.tick`: the End's flashes run on its clock (here the
-        // day clock: `day_count` days and the time of day, in ticks).
+        // `ClientLevel.tick`: the End's flashes run on its clock
+        // (`WorldClocks.THE_END`, R15c).
         if self.dimension == crate::world::terrain::Dimension::End {
-            let clock = self.day_count.saturating_mul(24_000) + (self.day_time * 24_000.0).round() as i64;
-            self.end_flash.tick(clock);
+            self.end_flash.tick(self.end_clock);
         }
     }
 

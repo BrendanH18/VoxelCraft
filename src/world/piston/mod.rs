@@ -12,7 +12,8 @@ use glam::{DVec3, IVec3};
 use rustc_hash::FxHashMap;
 
 pub use entities::{
-    PUSH_OFFSET, PistonPush, PushBody, STICKY_TOP, TICK_MOVEMENT, push_body, push_body_grounded, push_player, pushes_box,
+    PUSH_OFFSET, PistonPush, PushBody, STICKY_TOP, TICK_MOVEMENT, push_body, push_body_grounded, push_player,
+    pushes_box,
 };
 pub use moving::{Moving, SHORT_HEAD, SPIT_PROGRESS, STEP};
 pub use reaction::{

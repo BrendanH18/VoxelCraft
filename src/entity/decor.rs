@@ -1299,14 +1299,21 @@ fn build_framed_map(
             let (s, c) = angle.sin_cos();
             point(x + dx * c - dy * s, y + dx * s + dy * c, DEPTH + 0.02)
         };
+        // R15c (AUT-04c): a banner's marker in its dye's colour.
+        let banner = crate::world::maps::banner_decoration_colour(&d.kind);
         let colour = match d.kind.as_str() {
+            _ if banner.is_some() => crate::color::DyeColor::ALL[banner.unwrap_or(0) as usize].rgb(),
             "frame" => [60, 180, 60],
             k if k.contains("treasure") || k == "target_x" || k == "red_x" => [190, 40, 40],
             k if k.contains("monument") => [60, 170, 170],
             k if k.contains("mansion") => [110, 80, 50],
             _ => [230, 210, 120],
         };
-        let quad = if d.kind == "frame" {
+        let quad = if banner.is_some() {
+            // Upright (every banner marker is turned 180°): a cloth.
+            let at = |dx: f32, dy: f32| point(x + dx, y + dy, DEPTH + 0.02);
+            [at(-2.5, -4.0), at(2.5, -4.0), at(2.5, 4.0), at(-2.5, 4.0)]
+        } else if d.kind == "frame" {
             // An arrow pointing the way the frame faces (south at zero).
             [glyph(-3.0, -3.0), glyph(0.0, -1.5), glyph(3.0, -3.0), glyph(0.0, 4.0)]
         } else {

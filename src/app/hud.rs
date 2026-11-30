@@ -1470,6 +1470,12 @@ impl Game {
             self.tooltip(ui, "Click to disable slot");
         } else if let Some(SlotRef::EnchantOffer(i)) = hovered {
             self.offer_tooltip(ui, i);
+        } else if let (Some(SlotRef::LoomChoice(i)), Container::Loom(_)) = (hovered, self.body.container)
+            && let Some(text) = super::workstations::loom_choice_tooltip(&self.session, i)
+        {
+            // R15c (AUT-04c): `LoomScreen`: the hovered pattern in the dye's
+            // colour (`<pattern>.<colour>`, white without a dye).
+            self.tooltip(ui, &text);
         } else if hovered.is_none() && self.trade_restock_tooltip() {
             // v1.0 R17c: `merchant.deprecated` over the out-of-stock cross.
             self.tooltip(ui, "Villagers restock up to two times per day.");
@@ -1657,7 +1663,12 @@ impl Game {
     /// A stack's name in `colour` (its rarity's), with the advanced lines
     /// under it when they are on.
     fn item_tooltip(&self, ui: &mut Ui, stack: Stack, colour: Color) {
-        let lines = self.advanced_lines(&stack);
+        // R15c (AUT-04c): a banner's or shield's layers, grey
+        // (`BannerPatternLayers.addToTooltip`), before the advanced lines.
+        let grey = [0.67, 0.67, 0.67, 1.0];
+        let mut lines: Vec<(String, Color)> =
+            voxelcraft::content::banner_patterns::layer_lines(&stack).into_iter().map(|l| (l, grey)).collect();
+        lines.extend(self.advanced_lines(&stack));
         if lines.is_empty() {
             return self.tooltip_coloured(ui, stack.display_name(), colour);
         }
