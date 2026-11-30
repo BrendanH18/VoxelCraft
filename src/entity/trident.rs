@@ -322,9 +322,18 @@ impl Trident {
             self.rot = Some(rot);
             self.dir = super::projectile::pointing(rot);
         }
+        let from = self.pos;
         if physics {
             if !self.step_move_and_hit(world, mobs, players, pvp, thundering, boss, rng, events, effects) {
                 return false;
+            }
+            // v1.0 R15b (ENV-01a): `stepMoveAndHit`'s `applyEffectsFromBlocks`
+            // meets bubble columns (`AbstractArrow`: not once in the ground).
+            if !self.in_ground
+                && let Some(dy) =
+                    super::projectile::bubble_columns(world, from, self.pos, HALF, HEIGHT, self.vel.y, false)
+            {
+                self.vel.y = dy;
             }
         } else {
             self.pos += self.vel;

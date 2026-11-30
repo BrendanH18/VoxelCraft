@@ -116,6 +116,7 @@ impl Game {
         let nausea = self.session.vitals.effects.get(voxelcraft::simulation::effects::Effect::Nausea).map(|e| e.ticks);
         let in_portal = self.portal_effect();
         self.distortion.tick(nausea, in_portal);
+        self.tick_lightmap_clock();
         // Damage, death and armor changes as game events.
         self.world.player_vitals(
             self.session.id,
@@ -415,7 +416,7 @@ impl Game {
         // players (not creative or spectating) in its cell as it lands.
         if !self.world.anvil_hits().is_empty() {
             let hits = self.world.anvil_hits().to_vec();
-            self.mobs.entities.stalactite_hits(&hits);
+            self.mobs.entities.falling_block_hits(&hits, voxelcraft::simulation::damage::Cause::FALLING_ANVIL);
             let under = |s: &voxelcraft::session::PlayerSession| {
                 let (min, max) = s.player.collision_shape().aabb(s.player.pos);
                 let exposed = !matches!(s.mode, GameMode::Creative | GameMode::Spectator);

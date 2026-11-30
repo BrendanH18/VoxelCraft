@@ -170,6 +170,8 @@ pub struct Settings {
     pub model_parts: voxelcraft::entity::player_model::ModelParts,
     /// v1.0 R17b: the sound Device (`soundDevice`, the system default).
     pub sound_device: SoundDevice,
+    /// v1.0 R17c: Main Hand (`mainHand`, Right): `true` for Left.
+    pub left_handed: bool,
     pub keys: super::keys::Bindings,
 }
 
@@ -402,6 +404,7 @@ impl Default for Settings {
             chat: ChatOptions::default(),
             model_parts: Default::default(),
             sound_device: SoundDevice::default(),
+            left_handed: false,
             keys: Default::default(),
         }
     }
@@ -589,6 +592,13 @@ impl Settings {
             }
             // v1.0 R17b: the device's name as it is (empty: the default).
             "soundDevice" => self.sound_device = SoundDevice::new(value),
+            // v1.0 R17c: `HumanoidArm`'s serialized name (Java's file
+            // writes it quoted); anything else keeps the default.
+            "mainHand" => match value.trim_matches('"') {
+                "left" => self.left_handed = true,
+                "right" => self.left_handed = false,
+                _ => {}
+            },
             // v1.0 R17b: Java's `modelPart_<id>` lines.
             key if let Some((bit, _, _)) = key.strip_prefix("modelPart_").and_then(|id| {
                 voxelcraft::entity::player_model::ModelParts::JAVA.into_iter().find(|(_, name, _)| *name == id)
@@ -661,6 +671,7 @@ impl Settings {
             out.push_str(&format!("modelPart_{id}={}\n", self.model_parts.shows(bit)));
         }
         out.push_str(&format!("soundDevice={}\n", self.sound_device.name()));
+        out.push_str(&format!("mainHand={}\n", if self.left_handed { "left" } else { "right" }));
         self.keys.serialize(out);
     }
 
@@ -864,6 +875,22 @@ mod tests {
         let saved = s.serialize();
         assert!(saved.contains("modelPart_hat=false\n") && saved.contains("modelPart_cape=true\n"));
         assert_eq!(Settings::parse(&saved).model_parts, s.model_parts);
+    }
+
+    /// v1.0 R17c: Main Hand under Java's `mainHand`, Right by default and
+    /// in older files without it; Java's quoted value reads too.
+    #[test]
+    fn main_hand_uses_javas_key() {
+        assert!(!Settings::default().left_handed);
+        assert!(!Settings::parse("fov=70").left_handed);
+        assert!(Settings::parse("mainHand=left").left_handed);
+        assert!(Settings::parse("mainHand=\"left\"").left_handed);
+        assert!(!Settings::parse("mainHand=middle").left_handed);
+        let s = Settings { left_handed: true, ..Settings::default() };
+        let saved = s.serialize();
+        assert!(saved.contains("mainHand=left\n"));
+        assert!(Settings::parse(&saved).left_handed);
+        assert!(Settings::default().serialize().contains("mainHand=right\n"));
     }
 
     #[test]
@@ -1161,6 +1188,7 @@ mod tests {
             },
             model_parts: voxelcraft::entity::player_model::ModelParts(0b010_1010),
             sound_device: SoundDevice::new("USB Audio Device = Speakers"),
+            left_handed: true,
             keys,
         };
         let dir = std::env::temp_dir().join(format!("voxelcraft-options-reload-{}", std::process::id()));

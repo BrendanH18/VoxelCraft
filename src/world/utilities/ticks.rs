@@ -48,6 +48,8 @@ impl World {
             if q + wall.offset() == p && !self.get_block(p).is_some_and(|w| wall_ok(b, w)) {
                 // Wall fans drop nothing without silk touch.
                 self.edit(q, if b.is_waterlogged() { Block::WATER } else { Block::AIR }, true);
+                // v1.0 R15b (AUT-01b): `updateOrDestroy`'s `block_destroy`.
+                self.post_destroyed(q, b);
             }
         }
     }

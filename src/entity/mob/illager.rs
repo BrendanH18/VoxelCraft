@@ -378,7 +378,7 @@ impl Mob {
                     for x in lo.x..=hi.x {
                         let c = IVec3::new(x, y, z);
                         if let Some(block) = world.block(c).filter(|b| b.is_leaves()) {
-                            events.push(EntityEvent::MobGrief { cell: c, block, drops: true });
+                            events.push(EntityEvent::MobGrief { cell: c, block, drops: true, by: self.uid });
                             broke = true;
                         }
                     }
@@ -398,7 +398,7 @@ impl Mob {
                     for x in lo.x..=hi.x {
                         let c = IVec3::new(x, y, z);
                         if let Some(block) = world.block(c).filter(|b| b.as_crop().is_some()) {
-                            events.push(EntityEvent::MobGrief { cell: c, block, drops: true });
+                            events.push(EntityEvent::MobGrief { cell: c, block, drops: true, by: self.uid });
                         }
                     }
                 }

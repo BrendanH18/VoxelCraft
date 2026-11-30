@@ -286,6 +286,7 @@ impl World {
                     // kelp and seagrass leave their water behind.
                     self.edit(above, if a.is_waterlogged() { Block::WATER } else { Block::AIR }, true);
                     self.spill_block(above, a);
+                    self.post_destroyed(above, a);
                     p = above;
                 }
                 Some(a) if super::archaeology::owns(a.0) && can_fall_into(b) => {
@@ -335,6 +336,7 @@ impl World {
             {
                 self.edit(at, Block::AIR, true);
                 self.spill_block(at, ladder);
+                self.post_destroyed(at, ladder);
             }
         }
     }
@@ -352,6 +354,7 @@ impl World {
         }
         self.edit(below, if lantern.is_waterlogged() { Block::WATER } else { Block::AIR }, true);
         self.spill_block(below, lantern);
+        self.post_destroyed(below, lantern);
     }
 
     /// Snap render interpolation when the offline game pauses.

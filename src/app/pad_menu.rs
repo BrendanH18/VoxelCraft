@@ -73,6 +73,8 @@ pub(super) enum Tab {
 const STONECUTTER: [SlotRef; 2] = [SlotRef::CutInput, SlotRef::CutResult];
 const LOOM: [SlotRef; 4] = [SlotRef::LoomBanner, SlotRef::LoomDye, SlotRef::LoomPattern, SlotRef::LoomResult];
 const CARTOGRAPHY: [SlotRef; 3] = [SlotRef::MapInput, SlotRef::MapExtra, SlotRef::MapResult];
+/// v1.0 R17c: the merchant's payment slots and result, under the offers.
+const TRADE: [SlotRef; 3] = [SlotRef::TradePay(0), SlotRef::TradePay(1), SlotRef::TradeResult];
 
 /// Rows of choices a tab shows under its first row.
 fn choice_rows(tab: Tab, lists: Lists) -> usize {
@@ -436,7 +438,9 @@ fn rows(tab: Tab, lists: Lists) -> usize {
         | Tab::Smithing(_)
         | Tab::Beacon(_) => 5,
         Tab::Stonecutter(_) | Tab::Loom(_) | Tab::Cartography(_) => 5 + choice_rows(tab, lists),
-        Tab::Trading(_) => 6,
+        // v1.0 R17c: two rows of offers, the payments and result, then the
+        // inventory.
+        Tab::Trading(_) => 7,
         Tab::Chest(_) | Tab::EnderChest(_) | Tab::Vehicle(_) => container_rows(lists) + 4,
         Tab::Crafting => lists.crafts.div_ceil(COLS),
         Tab::Palette(_) => lists.palette.div_ceil(COLS),
@@ -446,6 +450,7 @@ fn rows(tab: Tab, lists: Lists) -> usize {
 fn row_len(tab: Tab, row: usize, lists: Lists) -> usize {
     let list = match tab {
         Tab::Trading(_) if row < 2 => return 5,
+        Tab::Trading(_) if row == 2 => return TRADE.len(),
         Tab::Chest(_) | Tab::EnderChest(_) | Tab::Vehicle(_) if row < container_rows(lists) => {
             return (lists.container - row * container_cols(lists)).min(container_cols(lists));
         }
@@ -476,8 +481,9 @@ fn slot(tab: Tab, col: usize, row: usize, lists: Lists) -> Slot {
     let inv = |i: usize| Slot::Ref(SlotRef::Inventory(i));
     match tab {
         Tab::Trading(_) if row < 2 => Slot::Ref(SlotRef::Trade(row * 5 + col)),
-        Tab::Trading(_) if row == 5 => inv(col),
-        Tab::Trading(_) => inv(COLS * (row - 1) + col),
+        Tab::Trading(_) if row == 2 => Slot::Ref(TRADE[col]),
+        Tab::Trading(_) if row == 6 => inv(col),
+        Tab::Trading(_) => inv(COLS * (row - 2) + col),
         Tab::Inventory if row == 0 && col == ArmorPiece::ALL.len() => Slot::Ref(SlotRef::Offhand),
         Tab::Inventory if row == 0 => Slot::Ref(SlotRef::Armor(ArmorPiece::ALL[col])),
         Tab::Furnace(_) if row == 0 => Slot::Ref(FURNACE[col]),
@@ -998,7 +1004,7 @@ impl Game {
                 let k = choice_rows(tab, lists);
                 4.0 * ((r >= 1) as u8 + (r > k) as u8 + (r >= 4 + k) as u8) as f32
             }
-            Tab::Trading(_) => 4.0 * ((r >= 2) as u8 + (r >= 5) as u8) as f32,
+            Tab::Trading(_) => 4.0 * ((r >= 2) as u8 + (r >= 3) as u8 + (r >= 6) as u8) as f32,
             Tab::Chest(_) | Tab::EnderChest(_) | Tab::Vehicle(_) => {
                 4.0 * ((r >= container_rows(lists)) as u8 + (r >= container_rows(lists) + 3) as u8) as f32
             }
@@ -1041,7 +1047,7 @@ impl Game {
             Tab::Enchanting(_) => "Enchant  (item, lapis, offers)",
             Tab::Anvil(_) => "Anvil  (item, material or book, result)",
             Tab::Grindstone(_) => "Repair & Disenchant  (item, item, result)",
-            Tab::Trading(_) => "Trading  (select an offer)",
+            Tab::Trading(_) => "Trading  (offers; payments and result)",
             Tab::Smithing(_) => "Smithing  (template, diamond gear, ingot, result)",
             Tab::Stonecutter(_) => "Stonecutter  (input, result; then recipes)",
             Tab::Loom(_) => "Loom  (banner, dye, pattern, result; then patterns)",
@@ -1159,6 +1165,16 @@ impl Game {
                     Slot::Ref(SlotRef::SmithBase) => work[1],
                     Slot::Ref(SlotRef::SmithAddition) => work[2],
                     Slot::Ref(SlotRef::SmithResult) => smithing,
+                    Slot::Ref(SlotRef::TradePay(i)) => work[i],
+                    Slot::Ref(SlotRef::TradeResult) => match tab {
+                        Tab::Trading(id) => self
+                            .mobs
+                            .entities
+                            .merchant(id)
+                            .and_then(|m| m.villager.as_ref())
+                            .and_then(|v| super::trading::sell_item(v, &bot.agent.session).1),
+                        _ => None,
+                    },
                     Slot::Ref(s) if super::workstations::is_workstation_slot(s) => self.pad_workstation_slot(name, s),
                     Slot::Ref(_) => None,
                     Slot::Recipe(i) => crafts.get(i).map(|&(_, result, _)| result),
@@ -1250,7 +1266,7 @@ impl Game {
             && row < 2
         {
             let i = row * 5 + col;
-            self.pad_trade_details(ui, id, i, px, py + ph + 18.0);
+            self.pad_trade_details(ui, (id, bot.agent.session.id), i, px, py + ph + 18.0);
         }
         if let Some((stack, x, y)) = hovered {
             // v1.0 gap track 6b: a bundle's contents tooltip, with this
@@ -1486,12 +1502,18 @@ mod trading_navigation_tests {
         assert_eq!(menu.press(Nav::A, lists), Action::Click(Slot::Ref(SlotRef::Trade(1)), false));
         menu.press(Nav::Down, lists);
         assert_eq!(menu.slot(lists), Some(Slot::Ref(SlotRef::Trade(6))));
+        // v1.0 R17c: the payment slots and result come next.
         menu.press(Nav::Down, lists);
-        assert_eq!(menu.slot(lists), Some(Slot::Ref(SlotRef::Inventory(10))));
+        assert_eq!(menu.slot(lists), Some(Slot::Ref(SlotRef::TradePay(1))));
+        menu.press(Nav::Right, lists);
+        assert_eq!(menu.slot(lists), Some(Slot::Ref(SlotRef::TradeResult)));
+        assert_eq!(menu.press(Nav::Y, lists), Action::QuickMove(Slot::Ref(SlotRef::TradeResult)));
+        menu.press(Nav::Down, lists);
+        assert_eq!(menu.slot(lists), Some(Slot::Ref(SlotRef::Inventory(11))));
         for _ in 0..3 {
             menu.press(Nav::Down, lists);
         }
-        assert_eq!(menu.slot(lists), Some(Slot::Ref(SlotRef::Inventory(1))));
+        assert_eq!(menu.slot(lists), Some(Slot::Ref(SlotRef::Inventory(2))));
         assert_eq!(Tab::Trading(7).container(), Container::Trading(7));
     }
 }

@@ -782,7 +782,14 @@ impl Entities {
             }
         }
         if hit.is_none() {
+            // v1.0 R15b (ENV-01a): `ShulkerBullet.tick`'s
+            // `applyEffectsFromBlocks` after the move: `Projectile`'s
+            // bubble column pushes.
+            let from = b.pos;
             b.pos += b.vel;
+            if let Some(dy) = super::projectile::bubble_columns(world, from, b.pos, 0.15625, 0.3125, b.vel.y, false) {
+                b.vel.y = dy;
+            }
         }
         self.particles.push(crate::particles::Request::Burst(crate::particles::Burst::new(
             crate::particles::Kind::EndRod,

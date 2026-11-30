@@ -39,7 +39,7 @@ pub fn result(left: Option<Stack>, right: Option<Stack>) -> Option<AnvilResult> 
     }
     let curses = out.enchants.iter().filter(|(e, _)| e.def().curse).fold(Enchants::NONE, |a, (e, l)| a.with(e, l));
     out.enchants = curses;
-    out.repair_cost = (1u16 << curses.iter().count()) - 1;
+    out.repair_cost = (1u32 << curses.iter().count()) - 1;
     if out.item == Item::ENCHANTED_BOOK && curses.is_empty() {
         out.item = Item::BOOK;
     }

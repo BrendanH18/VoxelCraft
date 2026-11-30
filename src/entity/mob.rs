@@ -2282,6 +2282,16 @@ impl Mob {
         if self.armadillo.is_some() && amount <= 0.0 {
             return false;
         }
+        // v1.0 R15b (AUT-04b): `LivingEntity.hurtServer` takes a quarter off a
+        // `#damages_helmet` hit (falling anvils, blocks and stalactites) on
+        // anything with a head item; a mob's `hurtHelmet` wears nothing down.
+        let amount = if self.hit_cause.is_some_and(|c| c.is(crate::simulation::damage::DamageTag::DamagesHelmet))
+            && self.equipment.get(super::equipment::Slot::Head).is_some()
+        {
+            amount * 0.75
+        } else {
+            amount
+        };
         // v1.0 gap Track 8d: `LivingEntity.hurtServer`'s hurt cooldown, on
         // the amount `Armadillo.hurtServer` passes on, before armor
         // (`actuallyHurt` reduces only what lands).

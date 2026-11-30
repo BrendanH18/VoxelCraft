@@ -27,6 +27,10 @@ pub(super) struct Bot {
     /// v1.0 gap Track 8f: this death's message has gone out (a death from
     /// a blast or another player's hit lands outside the agent's own tick).
     pub announced: bool,
+    /// v1.0 R17c: the player's Skin Customization parts and Main Hand
+    /// (Java's `ClientInformation.modelCustomisation` and `mainHand`): a LAN
+    /// guest's own, sent with `client_info`; Java's defaults otherwise.
+    pub look: (voxelcraft::entity::player_model::ModelParts, bool),
 }
 
 impl Bot {
@@ -47,7 +51,13 @@ impl Bot {
             drawn_feet,
             stride: Default::default(),
             announced,
+            look: Default::default(),
         }
+    }
+
+    /// v1.0 R17c: `appearance` with this player's outer layers and main arm.
+    pub fn dress(&self, appearance: crate::entity::model::PlayerAppearance) -> crate::entity::model::PlayerAppearance {
+        crate::entity::model::PlayerAppearance { model_parts: self.look.0, left_handed: self.look.1, ..appearance }
     }
 }
 #[derive(Default)]
@@ -483,7 +493,11 @@ impl Game {
             // `ServerPlayer.die` stores `lastDeathLocation` before an
             // immediate or hardcore respawn can clear the dead state.
             bot.agent.session.record_death(&self.world);
-            if self.hardcore {
+            // v1.0 R17c: a LAN guest's own Game Over screen chooses
+            // Spectate World (the `respawn` command); CLI agents, with no
+            // screen, become spectators at once.
+            let guest = self.lan.bodies().any(|b| b.0 == name.as_str());
+            if self.hardcore && !guest {
                 bot.agent.hardcore_spectate();
             } else if self.gamerules.respawns_immediately(false) && bot.agent.session.vitals.is_dead() {
                 let _ = bot.agent.execute(Command::Respawn, &mut self.world, &mut self.mobs.entities, &[]);
