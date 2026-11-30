@@ -376,41 +376,45 @@ impl World {
                 self.update_neighbour_for_output_signal(p);
             }
         }
-        self.redstone.order.removed_tick = None;
-        if self.get_block(p) != Some(new) {
-            return;
-        }
-        if flags & UPDATE_SKIP_ON_PLACE == 0 {
-            self.redstone_on_place(p, old, new);
-        }
-        // `Level.setBlock` continues only if `onPlace` left the state alone.
-        if self.get_block(p) != Some(new) {
-            return;
-        }
-        if flags & UPDATE_NEIGHBORS != 0 {
-            self.update_neighbors_at(p);
-            if super::redstone::has_analog_output(new) {
-                self.update_neighbour_for_output_signal(p);
+        'set: {
+            self.redstone.order.removed_tick = None;
+            if self.get_block(p) != Some(new) {
+                break 'set;
+            }
+            if flags & UPDATE_SKIP_ON_PLACE == 0 {
+                self.redstone_on_place(p, old, new);
+            }
+            // `Level.setBlock` continues only if `onPlace` left the state alone.
+            if self.get_block(p) != Some(new) {
+                break 'set;
+            }
+            if flags & UPDATE_NEIGHBORS != 0 {
+                self.update_neighbors_at(p);
+                if super::redstone::has_analog_output(new) {
+                    self.update_neighbour_for_output_signal(p);
+                }
+            }
+            // `updateFlags & -34`, `updateLimit - 1`: only while the limit lasts.
+            if flags & UPDATE_KNOWN_SHAPE == 0 && limit > 0 {
+                let shape_flags = flags & !(UPDATE_NEIGHBORS | UPDATE_SUPPRESS_DROPS | COMMAND);
+                self.wire_indirect_shapes_with(p, old, shape_flags, limit - 1);
+                for d in UPDATE_SHAPE_ORDER {
+                    self.neighbor_shape_changed_with(p + d, -d, shape_flags, limit - 1);
+                }
+                self.wire_indirect_shapes_with(p, new, shape_flags, limit - 1);
             }
         }
-        // `updateFlags & -34`, `updateLimit - 1`: only while the limit lasts.
-        if flags & UPDATE_KNOWN_SHAPE == 0 && limit > 0 {
-            let shape_flags = flags & !(UPDATE_NEIGHBORS | UPDATE_SUPPRESS_DROPS | COMMAND);
-            self.wire_indirect_shapes_with(p, old, shape_flags, limit - 1);
-            for d in UPDATE_SHAPE_ORDER {
-                self.neighbor_shape_changed_with(p + d, -d, shape_flags, limit - 1);
-            }
-            self.wire_indirect_shapes_with(p, new, shape_flags, limit - 1);
-        }
-        // `updateNeighboursOnBlockSet` after `/setblock`'s set: the old
-        // block's removal updates if the block changed, then around it.
+        // `updateNeighboursOnBlockSet` after `/setblock`'s set, whatever its
+        // `onPlace` did: the old block's removal updates if the block
+        // changed, then around it, and comparators for what is there now.
         if flags & COMMAND != 0 {
             if changed_block {
                 self.redstone.order.removed_tick = removed_tick;
                 self.affect_neighbors_after_removal(p, old, false);
+                self.redstone.order.removed_tick = None;
             }
             self.update_neighbors_at(p);
-            if super::redstone::has_analog_output(new) {
+            if self.get_block(p).is_some_and(super::redstone::has_analog_output) {
                 self.update_neighbour_for_output_signal(p);
             }
         }
