@@ -737,6 +737,9 @@ impl Generator {
             }
             MushroomFields => ob::MYCELIUM,
             MangroveSwamp => ob::MUD,
+            // R7b: Java's ice spikes surface rule lays snow blocks, which
+            // Java's `ice_spike` and `ice_patch` stand on (generation 7).
+            IceSpikes if self.generation >= Generation::V7 => Block::SNOW,
             JaggedPeaks | SnowySlopes => Block::SNOW,
             FrozenPeaks => {
                 if patch > 0.1 {

@@ -569,6 +569,12 @@ mod tests {
         let stalks = count(&bamboo, |b| ob::bamboo_stalk(b).is_some());
         eprintln!("bamboo jungle: stalks {stalks}");
         assert!(stalks > 0, "bamboo");
+        let spikes = find(Biome::IceSpikes);
+        let h = g.terrain_column(spikes.x, spikes.z).height;
+        let spikes = around(&g, IVec3::new(spikes.x, h + 8, spikes.z));
+        let ice = count(&spikes, |b| b == crate::world::gadgets::PACKED_ICE);
+        eprintln!("ice spikes: packed ice {ice}");
+        assert!(ice > 0, "ice spikes");
         let fresh = Generator::with_generation(42, Dimension::Overworld, Generation::V7);
         for (cpos, data) in lush.iter().chain(&drip).chain(&deep).chain(&warm) {
             let again = fresh.generate(*cpos);
