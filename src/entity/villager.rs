@@ -1340,7 +1340,9 @@ impl Entities {
     /// else a random bed within the radius (`PoiManager.getRandom`, any
     /// occupancy), else its own home, and walks there unless already close.
     pub(super) fn villager_hiding<W: MobWorld + ?Sized>(&mut self, world: &W) {
-        let hiding = |m: &Mob| m.alive() && m.kind == MobKind::Villager && m.villager.as_ref().is_some_and(|v| v.bell_hide > 0.0);
+        let hiding = |m: &Mob| {
+            m.alive() && m.kind == MobKind::Villager && m.villager.as_ref().is_some_and(|v| v.bell_hide > 0.0)
+        };
         if !self.mobs.iter().any(hiding) {
             for m in &mut self.mobs {
                 if let Some(v) = &mut m.villager
@@ -1406,14 +1408,20 @@ impl Entities {
                 .iter()
                 .copied()
                 .min_by_key(|&b| {
-                    let n = near.iter().filter(|q| q.div_euclid(IVec3::splat(16)) == b.div_euclid(IVec3::splat(16))).count();
+                    let n = near
+                        .iter()
+                        .filter(|q| q.div_euclid(IVec3::splat(16)) == b.div_euclid(IVec3::splat(16)))
+                        .count();
                     poi_stream_order(cell, close + 1, b, n)
                 })
                 .filter(|b| (b.as_dvec3() + 0.5).distance_squared(pos) < f64::from(close * close));
             let place = first
                 .or_else(|| {
-                    let around: Vec<IVec3> =
-                        beds.iter().copied().filter(|&b| block_dist_sqr(b, cell) <= i64::from(radius * radius)).collect();
+                    let around: Vec<IVec3> = beds
+                        .iter()
+                        .copied()
+                        .filter(|&b| block_dist_sqr(b, cell) <= i64::from(radius * radius))
+                        .collect();
                     (!around.is_empty()).then(|| around[self.rng.next_int(around.len() as u32) as usize])
                 })
                 .or(home);
@@ -1554,8 +1562,8 @@ impl Entities {
             v.sleeping = false;
             // R13b: the hide packages walk at `speedModifier` (0.5) × 1.25,
             // the raid package's at × 1.4.
-            v.goal_modifier = (threat.is_none() && v.bell_hide > 0.0 && v.hide_walk)
-                .then_some(if v.raid_hide { 0.7 } else { 0.625 });
+            v.goal_modifier =
+                (threat.is_none() && v.bell_hide > 0.0 && v.hide_walk).then_some(if v.raid_hide { 0.7 } else { 0.625 });
             v.hostile = hostile;
             // R13b: the panic package walks `WALK_TARGET` itself (each tick,
             // `Mob::panic_walk`).

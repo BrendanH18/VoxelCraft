@@ -441,6 +441,8 @@ fn farmers_use_bone_meal_on_growing_crops() {
                 if let FarmAct::Bonemeal(cell) = act {
                     assert_eq!(cell, crop);
                     assert!(v.using_bone_meal());
+                    // R13b: `UseBonemeal.start`'s `setItemSlot(MAINHAND, BONE_MEAL)`.
+                    assert_eq!(v.main_hand().map(|s| s.item), Some(Item::BONE_MEAL));
                     if let Some(l) = last {
                         assert!(t - l >= 40, "{t} {l}");
                     }
@@ -460,6 +462,7 @@ fn farmers_use_bone_meal_on_growing_crops() {
     for _ in 0..400 {
         v.head_goals(&w, &c, &mut rng, false);
         assert!(!v.using_bone_meal());
+        assert_eq!(v.main_hand(), None);
         v.walking.walk = None;
     }
 }

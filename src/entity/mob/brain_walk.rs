@@ -448,13 +448,10 @@ impl Mob {
         const RUNAWAY: f32 = 0.75;
         if self.walking.walk.is_none() {
             let hostile = self.villager.as_ref().and_then(|v| v.hostile).map(|h| h.1);
-            let attacker = self
-                .hurt_by
-                .filter(|_| self.hurt_by_mob_ticks <= 100)
-                .and_then(|(foe, _)| match foe {
-                    goals::Foe::Player(id) => ctx.players.iter().find(|t| t.id == id && t.alive).map(|t| t.pos),
-                    _ => None,
-                });
+            let attacker = self.hurt_by.filter(|_| self.hurt_by_mob_ticks <= 100).and_then(|(foe, _)| match foe {
+                goals::Foe::Player(id) => ctx.players.iter().find(|t| t.id == id && t.alive).map(|t| t.pos),
+                _ => None,
+            });
             let away = [hostile, attacker].into_iter().flatten().find(|z| self.pos.distance_squared(*z) < 36.0);
             if let Some(z) = away {
                 for _ in 0..10 {

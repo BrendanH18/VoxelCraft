@@ -1280,8 +1280,12 @@ impl Entities {
         if self.raids.raids.iter().all(|r| r.departed.is_empty()) {
             return;
         }
-        let back: Vec<u32> =
-            self.mobs.iter().filter(|m| m.illager.as_ref().is_some_and(|s| s.raider.raid.is_some())).map(|m| m.uid).collect();
+        let back: Vec<u32> = self
+            .mobs
+            .iter()
+            .filter(|m| m.illager.as_ref().is_some_and(|s| s.raider.raid.is_some()))
+            .map(|m| m.uid)
+            .collect();
         for r in &mut self.raids.raids {
             r.departed.retain(|d| !back.contains(&d.uid));
         }

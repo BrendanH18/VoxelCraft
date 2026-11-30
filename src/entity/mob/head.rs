@@ -2003,11 +2003,8 @@ impl crate::entity::Entities {
         let Some(b) = self.mobs.iter_mut().find(|b| b.uid == uid) else { return };
         if b.alive() && b.kind == MobKind::Villager {
             b.head.target = Some(Tracked::Mob(me, eye));
-            b.walking.walk = Some(super::brain_walk::Walk {
-                to: super::brain_walk::WalkTo::Mob(me, pos),
-                speed: 0.5,
-                close: 2,
-            });
+            b.walking.walk =
+                Some(super::brain_walk::Walk { to: super::brain_walk::WalkTo::Mob(me, pos), speed: 0.5, close: 2 });
         }
     }
 }
