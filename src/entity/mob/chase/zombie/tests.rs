@@ -154,3 +154,20 @@ fn the_attack_goal_takes_move_and_look_from_the_idle_goals() {
     assert_eq!(sel.holder(LOOK), Some(idx(Z::Attack)));
     assert!(!sel.running(idx(Z::Stroll)) && !sel.running(idx(Z::RandomLook)) && !sel.running(idx(Z::Look)));
 }
+
+/// R12c: `MoveThroughVillageGoal` takes the first POI `PoiManager.find`'s
+/// stream reaches (chunks from the square's low corner, x fastest), not the
+/// nearest; visited ones are skipped.
+#[test]
+fn the_village_walk_takes_the_first_poi_in_javas_stream_order() {
+    let world = Grid::flat(0);
+    let p = IVec3::new(16, 0, 16);
+    // The nearer POI sits in a later chunk (higher z) than the farther one.
+    let near = IVec3::new(17, 0, 17);
+    let far = IVec3::new(20, 0, 9);
+    let sense = VillageSense { near: true, pois: vec![near, far], sections: vec![IVec3::new(1, 0, 1)] };
+    assert_eq!(first_poi(&world, &sense, &[], p), Some(far));
+    assert_eq!(first_poi(&world, &sense, &[far], p), Some(near));
+    // Out of the 10-block reach: none.
+    assert_eq!(first_poi(&world, &sense, &[], IVec3::new(40, 0, 40)), None);
+}

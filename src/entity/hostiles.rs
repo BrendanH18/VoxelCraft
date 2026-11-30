@@ -81,16 +81,6 @@ impl MobKind {
             _ => None,
         }
     }
-    pub(super) fn bow_interval(self, hard: bool) -> f32 {
-        let ticks = match (self, hard) {
-            (Self::Bogged | Self::Parched, true) => 50,
-            (Self::Bogged | Self::Parched, false) => 70,
-            (_, true) => 20,
-            (_, false) => 40,
-        };
-        // RangedBowAttackGoal's interval elapses before its 20-tick draw.
-        (ticks + 20) as f32 / 20.0
-    }
 }
 impl Mob {
     pub(super) fn freeze_in_powder_snow<W: MobWorld + ?Sized>(&mut self, dt: f32, world: &W) {

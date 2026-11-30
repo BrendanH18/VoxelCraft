@@ -26,6 +26,8 @@ mod r12_tests;
 #[cfg(test)]
 mod r12b_tests;
 #[cfg(test)]
+mod r12c_tests;
+#[cfg(test)]
 mod track4c_tests;
 #[cfg(test)]
 mod track8_tests;
@@ -1421,6 +1423,7 @@ impl super::Entities {
                     let dead = m.damage_pushed(damage, &[push], rng);
                     if landed {
                         m.hurt_by_mob_ticks = 0;
+                        m.hurt_by = None;
                     }
                     m.hit_cause = None;
                     dead
@@ -2596,8 +2599,16 @@ impl Dragon {
             // round R12b: `recent` lists the players a living attacker hurt
             // in those ticks, this one's earlier hits included, and the
             // first wing's hit counts for the second).
+            // R12c: only a hit its hurt cooldown accepted stamps the
+            // timestamp (`hurtServer` returns before `setLastHurtByMob`
+            // otherwise), so an earlier hit this tick counts only if the
+            // player's cooldown takes it.
             let mut hurt = recent.contains(&t.id)
-                || events.iter().any(|e| matches!(e, EntityEvent::OwnerHurt { player, .. } if *player == t.id));
+                || events.iter().any(|e| matches!(e, EntityEvent::OwnerHurt { player, .. } if *player == t.id))
+                    && events.iter().any(|e| {
+                        matches!(e, EntityEvent::PlayerHit { player, damage, .. }
+                            if *player == t.id && !t.refuses_hit(*damage, true))
+                    });
             let mut landed = false;
             for reach in strike.wings {
                 if boxes_meet(body, reach) {
@@ -2847,14 +2858,23 @@ impl BreathCloud {
 }
 
 impl super::Entities {
+    /// v1.0 second gap round R12c: a living attacker's hit on `player` was
+    /// accepted by its hurt cooldown this tick (`hurtServer` went on to
+    /// `setLastHurtByMob`): the dragon's wings spare it for two ticks.
+    pub fn note_player_mob_hurt_accepted(&mut self, player: PlayerId) {
+        self.player_mob_hurt_age.insert(player, 0);
+    }
+
     /// v1.0 second gap round R12b: the players a living attacker (a mob, a
     /// player, the dragon) hurt in the last two ticks: their
-    /// `lastHurtByMob` (`player_hurt_by`, aged once a tick before the
-    /// dragons move) is at most 2 ticks old, so the wings'
-    /// `getLastHurtByMobTimestamp() < tickCount - 2` spares them.
+    /// `lastHurtByMobTimestamp` is at most 2 ticks old, so the wings'
+    /// `getLastHurtByMobTimestamp() < tickCount - 2` spares them. R12c: the
+    /// age counts only hits the player's hurt cooldown accepted
+    /// (`player_mob_hurt_age`, which the game stamps when a living attacker's
+    /// hit lands, aged once a tick before the dragons move).
     pub(super) fn recent_mob_hurt(&self) -> Vec<PlayerId> {
         let mut out: Vec<PlayerId> =
-            self.player_hurt_by.iter().filter(|(_, (_, _, age))| *age <= 2).map(|(p, _)| *p).collect();
+            self.player_mob_hurt_age.iter().filter(|(_, age)| **age <= 2).map(|(p, _)| *p).collect();
         out.sort_unstable_by_key(|p| p.0);
         out
     }
@@ -2890,6 +2910,9 @@ impl super::Entities {
                 m.hit_cause = None;
                 if landed {
                     m.hurt_by_mob_ticks = 0;
+                    // R12c: the dragon isn't a mob the hostile tables'
+                    // `HurtByTargetGoal` can target.
+                    m.hurt_by = None;
                 }
                 if m.shulker.is_some() {
                     m.vel = DVec3::ZERO;

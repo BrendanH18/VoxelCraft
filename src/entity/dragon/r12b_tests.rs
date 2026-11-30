@@ -49,10 +49,25 @@ fn the_wings_spare_a_player_a_mob_hurt_in_the_last_two_ticks() {
     let mut events = Vec::new();
     d.hit_players(&here(), FAR, &[PlayerId::HOST], &mut events);
     assert!(matches!(events[..], [EntityEvent::PlayerPushed { .. }]), "{events:?}");
-    // A mob's hit earlier this tick counts too.
-    let mut events = vec![EntityEvent::OwnerHurt { player: PlayerId::HOST, attacker: 7 }];
+    // A mob's hit earlier this tick counts too, if the player's hurt
+    // cooldown takes it (R12c).
+    let zombie_hit = |damage: f32| EntityEvent::PlayerHit {
+        java: None,
+        player: PlayerId::HOST,
+        damage,
+        knockback: glam::Vec3::ZERO,
+        cause: crate::simulation::damage::Cause::mob("was slain by a zombie"),
+    };
+    let owner = EntityEvent::OwnerHurt { player: PlayerId::HOST, attacker: 7 };
+    let mut events = vec![zombie_hit(3.0), owner];
     d.hit_players(&here(), FAR, &[], &mut events);
-    assert!(hits(&events).is_empty(), "{events:?}");
+    assert_eq!(hits(&events), [3.0], "{events:?}");
+    // R12c: a hit the cooldown refused (no harder than the last) doesn't.
+    let mut cooling = Target::new(PlayerId::HOST, at, true);
+    cooling.last_hurt = Some(4.0);
+    let mut events = vec![zombie_hit(3.0), owner];
+    d.hit_players(&ctx(vec![cooling]), FAR, &[], &mut events);
+    assert_eq!(hits(&events), [3.0, 5.0], "{events:?}");
     // Otherwise the wing hurts, and the dragon is stamped as the attacker.
     let mut events = Vec::new();
     d.hit_players(&here(), FAR, &[], &mut events);
@@ -65,15 +80,23 @@ fn the_wings_spare_a_player_a_mob_hurt_in_the_last_two_ticks() {
     d.hit_players(&ctx(vec![cooling]), FAR, &[], &mut events);
     assert!(!events.iter().any(|e| matches!(e, EntityEvent::OwnerHurt { .. })), "{events:?}");
 
-    // The list the entities hand the dragons: a `lastHurtByMob` two ticks
-    // old still spares the player, three ticks old doesn't.
+    // The list the entities hand the dragons: a `lastHurtByMobTimestamp`
+    // two ticks old still spares the player, three ticks old doesn't. R12c:
+    // only an accepted hit stamps it (the game calls
+    // `note_player_mob_hurt_accepted`); a mob's aimed hit alone doesn't.
     let mut e = Entities::new(1);
     e.mob_hurt_player(PlayerId::HOST, 7);
+    assert!(e.recent_mob_hurt().is_empty(), "refused hits don't stamp the timestamp");
+    e.note_player_mob_hurt_accepted(PlayerId::HOST);
     assert_eq!(e.recent_mob_hurt(), [PlayerId::HOST]);
     for age in 1..=3 {
-        e.player_hurt_by.get_mut(&PlayerId::HOST).unwrap().2 = age;
+        *e.player_mob_hurt_age.get_mut(&PlayerId::HOST).unwrap() = age;
         assert_eq!(e.recent_mob_hurt().is_empty(), age > 2, "{age}");
     }
+    // A PvP hit that landed stamps it too.
+    let mut e = Entities::new(1);
+    e.note_player_hurt_by_player(PlayerId::HOST, PlayerId(2));
+    assert_eq!(e.recent_mob_hurt(), [PlayerId::HOST]);
 }
 
 #[test]
