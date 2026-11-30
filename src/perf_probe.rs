@@ -234,6 +234,11 @@ fn probe_light_and_meshes() {
 fn tick_digests(scene: &str, ticks: u32) -> Vec<(String, u64)> {
     use crate::tick_bench::{Harness, Options};
     let options = Options { scene: scene.into(), seed: 12345, render_distance: 4, ..Options::default() };
+    // With several workers, chunks (and the villagers and other mobs they
+    // load) install in whatever order the workers finish, which changes
+    // the mob list's order and so the random draws; one worker keeps the
+    // order fixed.
+    crate::workers::ONE_WORKER.with(|one| one.set(true));
     let mut h = Harness::new(&options);
     assert!(h.load(Duration::from_secs(900)), "{scene} did not load");
     // Loading lights within a per-frame budget; start from settled light.

@@ -54,6 +54,16 @@ pub struct Workers {
     pub threads: usize,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Set by a test that needs finished work in a reproducible order (the
+    /// output digest probe's tick scenes, `perf_probe`): worlds it then
+    /// starts on this thread get one worker, whose results arrive in the
+    /// order their jobs were submitted, so chunks install, and the mobs
+    /// they hold load, in the same order every run.
+    pub(crate) static ONE_WORKER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 impl Workers {
     /// Start terrain/mesh workers, leaving one available core for the main thread when possible.
     /// Each worker allocates meshing scratch space only when it receives a mesh job.
@@ -62,6 +72,8 @@ impl Workers {
         let (res_tx, res_rx) = unbounded::<JobResult>();
         // Leave one core for the render/main thread.
         let threads = thread::available_parallelism().map(|n| n.get()).unwrap_or(4).saturating_sub(1).max(1);
+        #[cfg(test)]
+        let threads = if ONE_WORKER.with(std::cell::Cell::get) { 1 } else { threads };
         for i in 0..threads {
             let job_rx = job_rx.clone();
             let res_tx = res_tx.clone();
