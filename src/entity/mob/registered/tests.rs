@@ -517,3 +517,31 @@ fn a_snapped_lead_disables_move_until_the_flags_update() {
     }
     assert_eq!(e.mobs[i].goals.sel.disabled() & MOVE, 0, "enabled again within five ticks");
 }
+
+/// R11b: the llama's and trader llama's tables: `RunAroundLikeCrazyGoal`
+/// (1), `LlamaFollowCaravanGoal` (2, `MOVE`), `RangedAttackGoal` (3, `MOVE`
+/// and `LOOK`, every tick) registered before the llama's `PanicGoal` (3), no
+/// `RandomStandGoal`; the trader llama's own `PanicGoal(2.0)` at 1, last.
+#[test]
+fn llama_tables_follow_javas_registration() {
+    for kind in [MobKind::Llama, MobKind::TraderLlama] {
+        let t = table(kind).unwrap();
+        let find = |s| t.iter().find(|r| r.slot == s).map(|r| (r.spec.priority, r.spec.flags, r.spec.every_tick));
+        assert_eq!(find(Slot::Float), Some((0, JUMP, true)));
+        assert_eq!(find(Slot::RunAround), Some((1, MOVE, false)));
+        assert_eq!(find(Slot::Caravan), Some((2, MOVE, false)));
+        assert_eq!(find(Slot::Spit), Some((3, MOVE | LOOK, true)));
+        assert_eq!(find(Slot::Stand), None, "llamas don't rear");
+        for (i, e) in goals::table(kind).iter().enumerate() {
+            let r = t.iter().find(|r| r.slot == Slot::Table(i as u8)).unwrap();
+            assert_eq!(r.spec.priority, e.priority, "{kind:?} {:?}", e.goal);
+        }
+        let panic = index_of(kind, Slot::Table(0)).unwrap();
+        if kind == MobKind::Llama {
+            assert!(index_of(kind, Slot::Spit).unwrap() < panic, "the spit goal is registered first");
+        } else {
+            assert_eq!((t[panic].spec.priority, panic), (1, t.len() - 1), "TraderLlama's own PanicGoal(2.0)");
+        }
+        assert_eq!(goals::table(kind)[0].speed, if kind == MobKind::Llama { 1.2 } else { 2.0 });
+    }
+}
