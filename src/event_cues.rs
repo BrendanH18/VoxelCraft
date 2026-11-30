@@ -501,6 +501,19 @@ cues! {
     // pitch), landing rolled, starting to unroll, peeking, and the hurt it
     // takes rolled up.
     ArmadilloBrush => "entity.armadillo.brush", 1.0, Fixed(1.0), Neutral;
+    // R16b: `AbstractHorse.handleEating`'s `getEatingSound` and
+    // `AbstractChestedHorse.playChestEquipsSound` (1, `1 ± 0.2`).
+    HorseEat => "entity.horse.eat", 1.0, Triangle(1.0, 0.2), Neutral;
+    BabyHorseEat => "entity.baby_horse.eat", 1.0, Triangle(1.0, 0.2), Neutral;
+    DonkeyEat => "entity.donkey.eat", 1.0, Triangle(1.0, 0.2), Neutral;
+    MuleEat => "entity.mule.eat", 1.0, Triangle(1.0, 0.2), Neutral;
+    ZombieHorseEat => "entity.zombie_horse.eat", 1.0, Triangle(1.0, 0.2), Neutral;
+    LlamaEat => "entity.llama.eat", 1.0, Triangle(1.0, 0.2), Neutral;
+    CamelEat => "entity.camel.eat", 1.0, Triangle(1.0, 0.2), Neutral;
+    CamelHuskEat => "entity.camel_husk.eat", 1.0, Triangle(1.0, 0.2), Neutral;
+    DonkeyChest => "entity.donkey.chest", 1.0, Triangle(1.0, 0.2), Neutral;
+    MuleChest => "entity.mule.chest", 1.0, Triangle(1.0, 0.2), Neutral;
+    LlamaChest => "entity.llama.chest", 1.0, Triangle(1.0, 0.2), Neutral;
     // R16b: `Rabbit.startJumping`: `((r - r) × 0.2 + 1) × 0.8`.
     RabbitJump => "entity.rabbit.jump", 1.0, Triangle(0.8, 0.16), Neutral;
     ArmadilloScuteDrop => "entity.armadillo.scute_drop", 1.0, Triangle(1.0, 0.2), Neutral;

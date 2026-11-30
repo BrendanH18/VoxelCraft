@@ -259,8 +259,8 @@ fn leaf_tint(layer: u16) -> [f32; 3] {
         for x in 0..16 {
             let p = super::textures::texel(layer, x, y);
             if p[3] > 0 {
-                for k in 0..3 {
-                    sum[k] += f32::from(p[k]) / 255.0;
+                for (total, c) in sum.iter_mut().zip(p) {
+                    *total += f32::from(c) / 255.0;
                 }
                 n += 1.0;
             }

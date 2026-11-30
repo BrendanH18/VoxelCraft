@@ -1762,6 +1762,10 @@ pub fn build(
             ([255.0; 3], ((m.fuse * (8.0 + 16.0 * fuse)).sin() * 0.5 + 0.5) * 0.7)
         } else if m.kind == MobKind::CaveSpider {
             ([40.0, 80.0, 95.0], 0.65)
+        } else if m.kind == MobKind::Wolf && m.wolf_wet_shade() < 1.0 {
+            // R16b: `WolfRenderer.getModelTint`: a wet wolf's fur is drawn at
+            // `getWetShade` (0.75, lightening as it shakes).
+            ([0.0; 3], 1.0 - m.wolf_wet_shade())
         } else if m.kind == MobKind::Ghast && m.charged {
             ([210.0, 48.0, 36.0], 0.55)
         } else if let Some(invul) = m.wither.as_ref().map(|s| s.invul).filter(|&t| t > 0) {

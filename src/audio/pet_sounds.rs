@@ -861,6 +861,36 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
         | Cue::ArmadilloLand
         | Cue::ArmadilloPeek
         | Cue::ArmadilloHurtReduced => (armadillo(rng, cue), 0.5),
+        Cue::HorseEat
+        | Cue::BabyHorseEat
+        | Cue::DonkeyEat
+        | Cue::MuleEat
+        | Cue::ZombieHorseEat
+        | Cue::LlamaEat
+        | Cue::CamelEat
+        | Cue::CamelHuskEat => {
+            let mut o = eating(rng, Cue::SnifferEat);
+            let snort = match cue {
+                Cue::BabyHorseEat => 1.4,
+                Cue::DonkeyEat | Cue::MuleEat => 0.9,
+                Cue::ZombieHorseEat => 0.7,
+                Cue::LlamaEat => 1.2,
+                _ => 1.0,
+            };
+            let mut s = noise(rng, samples(0.15), |t| dsp::ad(t, 0.01, 0.05));
+            Biquad::bandpass(600.0 * snort, 1.5).run(&mut s);
+            mix_into(&mut o, &s, 0.6, 0);
+            (o, 0.5)
+        }
+        Cue::DonkeyChest | Cue::MuleChest | Cue::LlamaChest => {
+            let mut o = noise(rng, samples(0.35), |t| dsp::ad(t, 0.004, 0.06));
+            Biquad::bandpass(500.0, 1.0).run(&mut o);
+            add_mode(&mut o, 0, Mode { freq: 180.0, amp: 0.7, tau: 0.08, glide: 0.95, glide_tau: 0.05 });
+            let mut strap = noise(rng, samples(0.2), |t| dsp::ad(t, 0.02, 0.05) * 0.5);
+            Biquad::bandpass(2400.0, 1.0).run(&mut strap);
+            mix_into(&mut o, &strap, 0.7, samples(0.12));
+            (o, 0.5)
+        }
         Cue::RabbitJump => {
             let mut o = noise(rng, samples(0.18), |t| dsp::ad(t, 0.005, 0.04) * 0.6);
             Biquad::bandpass(1600.0, 1.0).run(&mut o);
