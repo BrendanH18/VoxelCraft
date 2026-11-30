@@ -11,10 +11,10 @@ Animals persist across saves, including per-animal state and age (see
 clouds and skeleton conversion clocks. Other natural hostile saves retain
 their existing limits.
 
-Recipes are transcribed from the vanilla 1.21 JSON fixtures in
-`docs/vanilla-recipes/`, fetched from
-https://github.com/InventivetalentDev/minecraft-assets/tree/1.21/data/minecraft/recipe.
-Java references:
+Recipes are checked against the recipe facts extracted from the Java 26.3
+jar (`tests/fixtures/java/26.3/recipes.json`, compared by
+`tests/java_recipes.rs`). The repository holds no copies of Minecraft's own
+recipe files. Java references:
 - https://raw.githubusercontent.com/mahtomedi/minecraft/main/src/main/java/net/minecraft/world/item/ShearsItem.java
 - https://raw.githubusercontent.com/mahtomedi/minecraft/main/src/main/java/net/minecraft/world/entity/animal/Sheep.java
 

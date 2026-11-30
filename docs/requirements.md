@@ -113,6 +113,15 @@ owning record, several of them owner decisions listed in the
 the integrated build verifies rows by the rule below. The counts are
 recounted from the rows.
 
+**1.0 scope, owner, 2026-11-30.** The gap rounds stop here. The 62 rows
+that still name items ship in `1.0` as **known gaps**: each row's text and
+its records say exactly what differs from Java and why, and closing them
+is post-1.0 work. They are PLY-01b, PLY-01c, PLY-02a, PLY-02c, PLY-03a, PLY-03b, PLY-03c, PLY-03d, PLY-05a, PLY-05c, PLY-05d, BLD-01a, BLD-01c, BLD-01d, BLD-02a, BLD-03a, BLD-05a, BLD-05b, BLD-05c, UX-01, MOB-06, UX-03c, AUT-03, GEN-02c, GEN-03, GEN-04a, GEN-04c, GEN-05a to GEN-05j, GEN-06, MOB-01c, MOB-02a, MOB-02b, MOB-02c, MOB-02d, MOB-03a, MOB-03e, MOB-05a, FOO-01b, FOO-02, FOO-04a, FOO-04b, FOO-04c, PRO-02, PRO-06, PRO-07, ENV-01b, ENV-05, AUT-01a, AUT-01b, AUT-02, AUT-04c, UX-02, UX-03b. The open decisions the round raised
+([roadmap](roadmap.md#v10-round-2-2026-11-29)) move after 1.0 with them.
+The owner approved the round's looks (the captures) the same day. A row
+still reaches Verified only by the owner's play, so the 42 rows with
+nothing open stay Implemented, unverified until then.
+
 | State | Rows |
 |---|---|
 | Verified | 21 |
