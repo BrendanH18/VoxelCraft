@@ -24,7 +24,7 @@
 //! `push` deal (`AbstractCubeMob.dealDamage`), not a goal.
 use glam::DVec3;
 
-use super::{Foe, Mob, MobWorld, Rng};
+use super::{Mob, MobWorld, Rng};
 use crate::entity::{Ctx, EntityEvent, MobKind, MobSound};
 
 /// The cube's move control and goal state (never saved; Java saves
@@ -45,6 +45,8 @@ pub(crate) struct CubeGoals {
     chosen: f32,
     /// The move control's facing was read from the mob once.
     ready: bool,
+    /// R12e: `LivingEntity.noJumpDelay` (not saved in Java either).
+    no_jump_delay: i32,
 }
 
 /// `MoveControl.rotlerp`.
@@ -243,8 +245,10 @@ impl Mob {
             events.push(EntityEvent::Sound { sound: MobSound::Step(self.kind, cue), pos: self.pos });
             self.thorns_response(t, knockback, rng, events);
         }
-        // `push(entity)` on a touching iron golem.
-        if let Some((Foe::Mob(target), v)) = self.hostile_view(ctx) {
+        // `push(entity)` on every touching iron golem (R12e: any golem it
+        // bumps, not only its target).
+        let golems = self.hostile_goals().map(|h| h.nearby_golems.clone()).unwrap_or_default();
+        for (target, v) in golems {
             let (tlo, thi) = (v.pos - DVec3::new(v.shape.half_width, 0.0, v.shape.half_width), {
                 v.pos + DVec3::new(v.shape.half_width, v.shape.height, v.shape.half_width)
             });
@@ -268,12 +272,21 @@ impl Mob {
 
     // ------------------------------------------------------------ movement
 
-    /// One Java tick of a cube on land: `CubeMobMoveControl.tick`, the jump
-    /// (`jumpFromGround`: the jump power, a magma cube's plus a tenth of its
-    /// size) and `travelInAir` with the speed it set. Returns false in a
-    /// liquid, which the shared fluid motion keeps.
+    /// One Java tick of a cube: `CubeMobMoveControl.tick`, then
+    /// `LivingEntity.aiStep`'s jump and `travel` with the speed it set. On
+    /// land the jump is `jumpFromGround` (the jump power, a magma cube's
+    /// plus a tenth of its size) and the travel `travelInAir`. R12e: in
+    /// water or lava (`CubeMobFloatGoal` asks a jump four ticks in five),
+    /// the jump is `jumpInLiquid` (0.04 up; a magma cube in lava leaps at
+    /// `0.22 + 0.05 * size`) unless it stands in fluid no deeper than
+    /// `getFluidJumpThreshold`, and the travel `travelInFluid`.
     pub(crate) fn cube_tick<W: MobWorld + ?Sized>(&mut self, world: &W, dm: &mut DVec3, rng: &mut Rng) {
         let alive = self.alive();
+        // `aiStep`: `noJumpDelay` counts down first.
+        {
+            let c = self.cube_mut();
+            c.no_jump_delay = (c.no_jump_delay - 1).max(0);
+        }
         let attr = self.cube_movement_speed();
         let c = *self.cube_mut();
         // The turn toward the wanted direction, 90 degrees a tick at most;
@@ -314,16 +327,42 @@ impl Mob {
             }
         }
         // `LivingEntity.aiStep`'s jump, then `travel`.
-        if std::mem::take(&mut self.jump) && self.on_ground && alive {
-            let boost = self
-                .effects
-                .get(crate::simulation::effects::Effect::JumpBoost)
-                .map_or(0.0, |e| 0.1 * (f64::from(e.amplifier) + 1.0));
-            let extra = if self.kind == MobKind::MagmaCube { f64::from(f32::from(self.size) * 0.1) } else { 0.0 };
-            dm.y = f64::from(0.42_f32) * self.jump_factor(world) + boost + extra;
-            self.on_ground = false;
+        let (in_water, in_lava) = (self.touching_water(world), self.touching_lava(world));
+        let jumping = std::mem::take(&mut self.jump) && alive;
+        if jumping {
+            let contact = self.fluid_contact(world, false);
+            let height = if in_lava { contact.lava_height } else { contact.water_height };
+            let wet = in_water && height > 0.0;
+            let threshold = self.fluid_jump_threshold();
+            if wet && !(self.on_ground && height <= threshold) {
+                // `jumpInLiquid(WATER)`.
+                dm.y += f64::from(0.04_f32);
+            } else if in_lava && !(self.on_ground && contact.lava_height <= threshold) {
+                // `MagmaCube.jumpInLiquid(LAVA)`, else `LivingEntity`'s.
+                if self.kind == MobKind::MagmaCube {
+                    dm.y = f64::from(0.22_f32 + f32::from(self.size) * 0.05_f32);
+                } else {
+                    dm.y += f64::from(0.04_f32);
+                }
+            } else if (self.on_ground || wet && height <= threshold) && self.cube().no_jump_delay == 0 {
+                let boost = self
+                    .effects
+                    .get(crate::simulation::effects::Effect::JumpBoost)
+                    .map_or(0.0, |e| 0.1 * (f64::from(e.amplifier) + 1.0));
+                let extra = if self.kind == MobKind::MagmaCube { f64::from(f32::from(self.size) * 0.1) } else { 0.0 };
+                dm.y = f64::from(0.42_f32) * self.jump_factor(world) + boost + extra;
+                self.on_ground = false;
+                self.cube_mut().no_jump_delay = 10;
+            }
+        } else {
+            self.cube_mut().no_jump_delay = 0;
         }
-        self.travel_in_air(world, dm, DVec3::new(0.0, 0.0, zza));
+        let input = DVec3::new(0.0, 0.0, zza);
+        if in_water || in_lava {
+            self.travel_in_fluid(world, dm, input);
+        } else {
+            self.travel_in_air(world, dm, input);
+        }
     }
 
     /// `getBlockJumpFactor`: honey halves a jump.
