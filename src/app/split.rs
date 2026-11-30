@@ -555,7 +555,7 @@ impl Game {
                 verts,
             );
             crate::entity::model::build_beacon_beams(&self.world, camera, scene.time, draw, verts);
-            crate::entity::model::build_conduits(&self.world, camera, draw, verts);
+            crate::entity::model::build_conduits(&self.world, camera, forward, draw, verts);
             crate::entity::model::build_spawner_displays(&self.world, camera, scene.alpha, draw, verts);
             if !bot.camera.first_person() {
                 crate::entity::model::build_player(

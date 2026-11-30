@@ -10255,6 +10255,126 @@
     "--offhand",
     "shield"
    ]
+  },
+  {
+   "name": "conduit-active",
+   "group": "structures",
+   "description": "v1.0 second gap round R8c: an active conduit (a square ring of sixteen prismarine round it, facing the camera) in a glass tank of water, seen from 3.5 blocks under water at noon after four seconds: Java's ConduitRenderer parts in Java's texture layouts with original art (the turning cage, the two winds, the eye facing the camera, closed as nothing is hunted); before R8c, original boxes",
+   "pose": [
+    0.5,
+    151.4,
+    8.5,
+    90,
+    0
+   ],
+   "wait": 4,
+   "hud": false,
+   "size": [
+    1280,
+    720
+   ],
+   "fill": [
+    [
+     -5,
+     146,
+     5,
+     5,
+     156,
+     19,
+     "glass"
+    ],
+    [
+     -4,
+     147,
+     6,
+     4,
+     155,
+     18,
+     "water"
+    ]
+   ],
+   "place": [
+    "-2,149,12,prismarine",
+    "-2,150,12,prismarine",
+    "-2,151,12,prismarine",
+    "-2,152,12,prismarine",
+    "-2,153,12,prismarine",
+    "-1,149,12,prismarine",
+    "-1,153,12,prismarine",
+    "0,149,12,prismarine",
+    "0,153,12,prismarine",
+    "1,149,12,prismarine",
+    "1,153,12,prismarine",
+    "2,149,12,prismarine",
+    "2,150,12,prismarine",
+    "2,151,12,prismarine",
+    "2,152,12,prismarine",
+    "2,153,12,prismarine",
+    "0,151,12,30849"
+   ]
+  },
+  {
+   "name": "gateway-beam",
+   "group": "structures",
+   "description": "v1.0 second gap round R8c: seed 12345's generation 7 return gateway at (1592, 67, 365) in the End, seen from 7.5 blocks west and below, its age held at 100 ticks (--gateway-age) until the capture: Java's spawn beam (magenta) from TheEndGatewayRenderer; R8b's capture showed none, as the 200-tick beam ended while the software renderer drew",
+   "seed": 12345,
+   "dimension": "end",
+   "pose": [
+    1584.5,
+    66,
+    365.5,
+    0,
+    20
+   ],
+   "hud": false,
+   "size": [
+    1280,
+    720
+   ],
+   "args": [
+    "--gateway-age",
+    "100"
+   ]
+  },
+  {
+   "name": "village-flower-patch",
+   "group": "structures",
+   "description": "v1.0 second gap round R8c: seed 12345's generation 7 plains village, its flower_plain feature element at (335, 68, -165) seen from 8.5 blocks north and 5 up at noon: Java's placed feature (64 tries over ±6 blocks of the plains flower provider); before R8c, one dandelion in the element's cell",
+   "seed": 12345,
+   "pose": [
+    335.5,
+    73.5,
+    -173.5,
+    90,
+    -30
+   ],
+   "hud": false,
+   "size": [
+    1280,
+    720
+   ]
+  },
+  {
+   "name": "ancient-city-envelope",
+   "group": "structures",
+   "description": "v1.0 second gap round R8c: seed 12345's generation 7 ancient city, looking south along the west side of the piece at x 938 to 951 from two blocks out (y -45), with night vision: the rock beside it opened by Java's beard_box (generation 7's terrain); before R8c, the painter's box carved three blocks out",
+   "seed": 12345,
+   "pose": [
+    936.5,
+    -45.0,
+    180.5,
+    90,
+    0
+   ],
+   "hud": false,
+   "size": [
+    1280,
+    720
+   ],
+   "args": [
+    "--effect",
+    "night_vision,infinite"
+   ]
   }
  ]
 }

@@ -26,7 +26,13 @@ impl MobKind {
 
     /// `RandomStrollGoal.interval`: the mean ticks between stroll starts.
     pub(crate) fn stroll_interval(self) -> f32 {
-        if self == MobKind::Strider { 60.0 } else { 120.0 }
+        match self {
+            MobKind::Strider => 60.0,
+            // v1.0 second gap round R8c: `SilverfishMergeWithStoneGoal`
+            // is a `RandomStrollGoal(1.0, 10)`.
+            MobKind::Silverfish => 10.0,
+            _ => 120.0,
+        }
     }
 
     /// Swims at the surface: Java's `FloatGoal` or brain `Swim` mobs, and the
@@ -396,9 +402,19 @@ impl Mob {
         }
         // `WallClimberNavigation`: past the path's end, keep pushing toward
         // the destination so the horizontal collision starts a climb.
+        // R12c: Java's `tick` stops only within the mob's width of the
+        // target block's centre (3D), or once above that block and within
+        // its width of the centre of the block at the target's level under
+        // it, so a target straight up a wall is climbed to.
         if matches!(self.kind, MobKind::Spider | MobKind::CaveSpider) {
+            let width = self.shape().half_width * 2.0;
+            let cell = goal.floor();
+            let centre = |c: DVec3| c + DVec3::splat(0.5);
+            let level = DVec3::new(self.pos.x.floor(), cell.y, self.pos.z.floor());
+            let arrived = centre(cell).distance_squared(self.pos) < width * width
+                || self.pos.y > cell.y && centre(level).distance_squared(self.pos) < width * width;
             let flat = (goal - self.pos) * DVec3::new(1.0, 0.0, 1.0);
-            if flat.length_squared() > (self.shape().half_width * 2.0).powi(2) {
+            if !arrived {
                 return Some(flat.normalize_or(DVec3::X));
             }
         }
@@ -436,6 +452,13 @@ impl Mob {
                 return f32::NEG_INFINITY;
             }
             return 0.0;
+        }
+        // R8c: `Silverfish.getWalkTargetValue`: 10 over a block it can
+        // hide in (`InfestedBlock.isCompatibleHostBlock`), else a monster's.
+        if self.kind == MobKind::Silverfish
+            && world.block(p - IVec3::Y).is_some_and(|b| crate::world::infested::infested(b).is_some())
+        {
+            return 10.0;
         }
         // R10: `Bee.getWalkTargetValue`: air 10, anything else 0.
         if self.kind == MobKind::Bee {

@@ -1165,8 +1165,11 @@ impl Entities {
     ) {
         use crate::world::village::Resident as R;
         let mut due = Vec::new();
+        // R8c: generation 7's with their chunk (Java's `postProcess`).
+        let with_chunk = world.structure_entities_with_chunk();
+        let ready = |p: IVec3| if with_chunk { world.loaded(p) } else { world.entity_ticking(p) };
         world.village_residents(&mut |p, r| {
-            if !self.villager_births.contains(&p) && world.entity_ticking(p) {
+            if !self.villager_births.contains(&p) && ready(p) {
                 due.push((p, r));
             }
         });
@@ -2523,6 +2526,47 @@ mod resident_tests {
         reloaded.mobs.clear();
         reloaded.populate_village_residents(&w, Difficulty::Normal);
         assert!(reloaded.mobs.is_empty(), "a reloaded world respawned {:?}", reloaded.mobs.len());
+    }
+
+    /// R8c: loaded but not ticking (beyond the simulation distance), a
+    /// generation 7 village's residents arrive with their chunk, as Java's
+    /// `postProcess` adds them; earlier generations wait for the tick.
+    #[test]
+    fn generation_7_residents_arrive_with_their_chunk() {
+        struct Far(Vec<(IVec3, Resident)>, bool);
+        impl crate::physics::BlockSource for Far {
+            fn block(&self, _: IVec3) -> Option<Block> {
+                Some(Block::AIR)
+            }
+        }
+        impl MobWorld for Far {
+            fn loaded(&self, _: IVec3) -> bool {
+                true
+            }
+            fn entity_ticking(&self, _: IVec3) -> bool {
+                false
+            }
+            fn surface(&self, _: i32, _: i32) -> Option<i32> {
+                Some(-1)
+            }
+            fn exposed(&self, _: IVec3) -> bool {
+                true
+            }
+            fn village_residents(&self, visit: &mut dyn FnMut(IVec3, Resident)) {
+                for &(p, r) in &self.0 {
+                    visit(p, r)
+                }
+            }
+            fn structure_entities_with_chunk(&self) -> bool {
+                self.1
+            }
+        }
+        let residents = vec![(IVec3::new(0, 0, 0), Resident::parse("villager:none:plains").unwrap())];
+        let mut e = Entities::new(7);
+        e.populate_village_residents(&Far(residents.clone(), false), Difficulty::Normal);
+        assert!(e.mobs.is_empty(), "generations 4 to 6 wait for the cell to tick");
+        e.populate_village_residents(&Far(residents, true), Difficulty::Normal);
+        assert_eq!(e.mobs.len(), 1);
     }
 
     #[test]

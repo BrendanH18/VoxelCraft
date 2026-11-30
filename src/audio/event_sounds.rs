@@ -512,6 +512,16 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Vec<f32> {
             mix_into(&mut o, &hum, 1.0, 0);
             (o, 0.5)
         }
+        // R8c: the elder's curse: a slow, falling wail over a low swell.
+        ElderGuardianCurse => {
+            let mut o = warp(rng, 1.6, 900.0, 260.0, 0.0);
+            let mut moan = vec![0.0; o.len()];
+            add_mode(&mut moan, 0, Mode { freq: 330.0, amp: 0.5, tau: 0.9, glide: 0.6, glide_tau: 0.8 });
+            add_mode(&mut moan, samples(0.1), Mode { freq: 165.0, amp: 0.35, tau: 1.1, glide: 0.7, glide_tau: 0.9 });
+            mix_into(&mut o, &moan, 1.0, 0);
+            Biquad::lowpass(2200.0, 0.7).run(&mut o);
+            (o, 0.55)
+        }
         PandaEat => {
             let mut o = crackle(rng, samples(0.3), (0.6, 1.6), |t| 2000.0 * dsp::ad(t, 0.01, 0.1));
             Biquad::bandpass(1000.0, 0.8).run(&mut o);

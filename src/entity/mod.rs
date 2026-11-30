@@ -988,6 +988,13 @@ pub trait MobWorld: BlockSource {
     /// Generation 4 village residents (v0.15 Track G): spawn cells of
     /// Java's villager, cat, golem and animal pieces.
     fn village_residents(&self, _visit: &mut dyn FnMut(IVec3, crate::world::village::Resident)) {}
+    /// v1.0 second gap round R8c: generation 7's structure entities (village
+    /// residents, mineshaft chest carts) arrive with their chunk, as Java
+    /// adds them in the structure's `postProcess`; earlier generations wait
+    /// for the cell to tick.
+    fn structure_entities_with_chunk(&self) -> bool {
+        false
+    }
     /// v1.0 final F5: generation 7 mineshafts' chest minecarts (rail cell,
     /// `abandoned_mineshaft` loot seed) still to spawn.
     fn mineshaft_carts(&self, _visit: &mut dyn FnMut(IVec3, u64)) {}
@@ -1100,6 +1107,9 @@ impl MobWorld for World {
     }
     fn village_residents(&self, visit: &mut dyn FnMut(IVec3, crate::world::village::Resident)) {
         self.visit_village_residents(visit);
+    }
+    fn structure_entities_with_chunk(&self) -> bool {
+        self.generator.generation >= crate::world::terrain::Generation::V7
     }
     fn mineshaft_carts(&self, visit: &mut dyn FnMut(IVec3, u64)) {
         self.visit_mineshaft_carts(visit);
@@ -1624,6 +1634,11 @@ pub struct Entities {
     /// hurt's number and its age in ticks, for the foxes'
     /// `DefendTrustedTargetGoal`.
     pub(crate) player_hurt_by: rustc_hash::FxHashMap<PlayerId, (fox::Attacker, u32, u32)>,
+    /// v1.0 second gap round R12c: ticks since a living attacker's hit on
+    /// each player was accepted by its hurt cooldown (Java's
+    /// `lastHurtByMobTimestamp`, which `hurtServer` sets only then), for the
+    /// dragon's wings.
+    pub(crate) player_mob_hurt_age: rustc_hash::FxHashMap<PlayerId, u32>,
     /// R11: each player's `lastHurtMob` (a mob uid) and its timestamp (the
     /// hurt counter), which their wolves' `OwnerHurtTargetGoal` takes.
     pub(crate) player_hurt_mob: rustc_hash::FxHashMap<PlayerId, (u32, u32)>,
@@ -1789,6 +1804,7 @@ impl Entities {
             world_spawn: None,
             villager_griefing: true,
             player_hurt_by: rustc_hash::FxHashMap::default(),
+            player_mob_hurt_age: rustc_hash::FxHashMap::default(),
             player_hurt_mob: rustc_hash::FxHashMap::default(),
             player_hurts: 0,
             max_entity_cramming: 24,
@@ -2682,6 +2698,12 @@ impl Entities {
         if !self.wild_dragons.dragons.is_empty() {
             props.insert("ender_dragons".to_string(), self.wild_dragons.serialize());
         }
+        // v1.0 second gap round R8c: dragon fireballs no fight owns (one
+        // that went through a portal, or a wild dragon's).
+        if !self.wild_dragons.fireballs.is_empty() {
+            let list = self.wild_dragons.fireballs.iter().map(dragon::DragonFireball::save).collect();
+            props.insert(portal_travel::DRAGON_FIREBALLS_KEY.to_string(), serde_json::Value::Array(list).to_string());
+        }
         // v1.0 gap Track 8e: projectiles with their fire, and primed TNT.
         self.save_projectiles(props);
         // v1.0 round 2 R1.
@@ -2724,6 +2746,12 @@ impl Entities {
             self.crystals.load(c);
         }
         self.wild_dragons = props.get("ender_dragons").map(|d| dragon::Wild::load(d)).unwrap_or_default();
+        // v1.0 second gap round R8c.
+        if let Some(Ok(serde_json::Value::Array(list))) =
+            props.get(portal_travel::DRAGON_FIREBALLS_KEY).map(|t| serde_json::from_str::<serde_json::Value>(t))
+        {
+            self.wild_dragons.fireballs.extend(list.iter().filter_map(dragon::DragonFireball::load));
+        }
         self.load_projectiles(props);
     }
 
@@ -3918,7 +3946,15 @@ mod tests {
             let mut c = ctx(DVec3::new(100.0, 10.0, 0.5));
             c.daylight = 0.0;
             c.players.push(Target::new(PlayerId(2), DVec3::new(1.0, 10.0, 0.5), true));
-            let events = e.update_difficulty(0.05, &Grid::flat(10), &c, difficulty);
+            // R12c: the spider's target goal rolls one full update in five
+            // (`reducedTickDelay(10)`) before it bites, so give it a few.
+            let mut events = Vec::new();
+            for _ in 0..60 {
+                events = e.update_difficulty(0.05, &Grid::flat(10), &c, difficulty);
+                if events.iter().any(|e| matches!(e, EntityEvent::PlayerHit { .. })) {
+                    break;
+                }
+            }
             let poison = events.iter().find(|e| matches!(e, EntityEvent::PlayerEffect { .. }));
             assert_eq!(
                 poison.copied(),
@@ -5378,7 +5414,12 @@ mod tests {
         e.spawn(MobKind::Spider, DVec3::new(0.5, 10.0, 0.5));
         run(&mut e, &world, &day, 1.0);
         assert_ne!(e.mobs[0].ai, Ai::Chase, "calm in daylight");
+        // R12c: `HurtByTargetGoal` takes the hit's attacker
+        // (`getLastHurtByMob`): a hit with none provokes nothing.
         e.mobs[0].damage(1.0, None, &mut Rng::new(2));
+        run(&mut e, &world, &day, 0.2);
+        assert_ne!(e.mobs[0].ai, Ai::Chase, "no attacker, no target");
+        e.mobs[0].set_last_hurt_by(mob::goals::Foe::Player(PlayerId::HOST));
         run(&mut e, &world, &day, 0.2);
         assert_eq!(e.mobs[0].ai, Ai::Chase, "provoked");
         let mut e = Entities::new(6);
@@ -5395,8 +5436,16 @@ mod tests {
                 world.set(IVec3::new(3, y, z), Block::STONE);
             }
         }
-        let spider = walk_east(&world, Mob::new(MobKind::Spider, DVec3::new(0.5, 10.0, 0.5), 0.0), 4.0);
-        assert!(spider.pos.y > 13.9 && spider.pos.x > 2.5, "spider at {:?}", spider.pos);
+        // R12c: the spider's own goal table drives it now (a forced wander
+        // no longer moves it), so its climbing is pushed directly: a spider
+        // pressing against the wall climbs onto it.
+        let mut spider = Mob::new(MobKind::Spider, DVec3::new(0.5, 10.0, 0.5), 0.0);
+        let mut climbed = false;
+        for _ in 0..240 {
+            spider.physics_step(1.0 / 60.0, &world, Some(DVec3::X), 2.0);
+            climbed |= spider.pos.y > 13.9 && spider.pos.x > 2.5;
+        }
+        assert!(climbed, "spider at {:?}", spider.pos);
         let pig = walk_east(&world, Mob::new(MobKind::Pig, DVec3::new(0.5, 10.0, 0.5), 0.0), 4.0);
         assert!(pig.pos.x < 3.0);
     }

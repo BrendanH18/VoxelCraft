@@ -436,13 +436,6 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
             bubbles(&mut o, rng, 0.1, 3, 900.0, 0.4);
             (o, 0.5)
         }
-        ElderGuardianCurse => {
-            // A long eerie wail: the elder's voice slowed under a sweep.
-            let mut o = voice(rng, "elder_guardian", Call::Ambient, 0.55);
-            let w = warp(rng, 1.8, 400.0, 1400.0, 700.0);
-            mix_at(&mut o, &w, 0.5, 0.0);
-            (o, 0.6)
-        }
         HoglinAttack | ZoglinAttack => {
             let name = if cue == HoglinAttack { "hoglin" } else { "zoglin" };
             let mut o = voice(rng, name, Call::Hurt, 0.8);

@@ -25,6 +25,9 @@ pub(in crate::app) struct Host {
     /// v1.0 R17c: the host's game mode and the world's rules, in a world.
     pub mode: Option<crate::app::GameMode>,
     pub rules: Option<voxelcraft::rules::GameRules>,
+    /// v1.0 R17d: the world's Allow Cheats and default game mode.
+    pub allow: Option<bool>,
+    pub default_mode: Option<crate::app::GameMode>,
 }
 
 impl super::super::gui::Host for Host {
@@ -79,6 +82,22 @@ impl OptionsHost for Host {
     }
     fn set_game_rules(&mut self, rules: voxelcraft::rules::GameRules) {
         self.rules = Some(rules);
+    }
+    fn allow_commands(&self) -> Option<bool> {
+        self.allow
+    }
+    fn set_allow_commands(&mut self, allow: bool) {
+        self.allow = Some(allow);
+        // Force Game Mode: losing commands puts the player in the world's mode.
+        if !allow && let Some(default) = self.default_mode {
+            self.mode = Some(default);
+        }
+    }
+    fn default_game_mode(&self) -> Option<crate::app::GameMode> {
+        self.default_mode
+    }
+    fn set_default_game_mode(&mut self, mode: crate::app::GameMode) {
+        self.default_mode = Some(mode);
     }
 }
 
@@ -692,8 +711,7 @@ fn world_options_change_the_game_mode_and_the_game_rules() {
     let mut screen = WorldOptions::new(&host);
     assert_eq!(label(&screen, &host, world::Id::PersonalGameMode), "Personal Game Mode: Survival");
     let rules = find(&screen, &host, world::Id::GameRules).unwrap();
-    let difficulty = find(&screen, &host, world::Id::Difficulty).unwrap();
-    assert!(rules.enabled && rules.rect[1] == difficulty.rect[1], "beside the difficulty, as in Java's grid");
+    assert!(rules.enabled);
     for want in ["Creative", "Adventure", "Spectator", "Survival", "Creative"] {
         screen.activate(&mut host, world::Id::PersonalGameMode);
         assert_eq!(label(&screen, &host, world::Id::PersonalGameMode), format!("Personal Game Mode: {want}"));
@@ -721,6 +739,107 @@ fn world_options_change_the_game_mode_and_the_game_rules() {
     let guest = Host::default();
     assert!(find(&WorldOptions::new(&guest), &guest, world::Id::PersonalGameMode).is_none());
     assert!(find(&WorldOptions::new(&guest), &guest, world::Id::GameRules).is_none());
+}
+
+/// v1.0 R17d: World Options' Default Game Mode and Allow Cheats, laid out
+/// and gated as Java 26.3's `WorldOptionsScreen` does.
+#[test]
+fn world_options_default_game_mode_and_allow_cheats_follow_java() {
+    use crate::app::GameMode;
+    let size = (640.0, 360.0);
+    let find =
+        |screen: &WorldOptions, host: &Host, id: world::Id| screen.widgets(host, size).into_iter().find(|w| w.id == id);
+    let mut host = Host {
+        world: world(Difficulty::Easy, false, false),
+        mode: Some(GameMode::Survival),
+        rules: Some(voxelcraft::rules::GameRules::default()),
+        allow: Some(true),
+        default_mode: Some(GameMode::Survival),
+        ..Host::default()
+    };
+    let mut screen = WorldOptions::new(&host);
+    let ids: Vec<_> = screen.widgets(&host, size).into_iter().map(|w| w.id).collect();
+    let at = |id| ids.iter().position(|i| *i == id).unwrap();
+    assert!(at(world::Id::DefaultGameMode) < at(world::Id::PersonalGameMode), "Default Game Mode comes first");
+    let default = find(&screen, &host, world::Id::DefaultGameMode).unwrap();
+    assert_eq!(default.rect[2], 310.0, "as wide as the list, like Java's 308-wide button");
+    assert_eq!(default.tooltip.as_deref(), Some("Changes the default game mode of the world."));
+    let allow = find(&screen, &host, world::Id::AllowCommands).unwrap();
+    let difficulty = find(&screen, &host, world::Id::Difficulty).unwrap();
+    assert_eq!(allow.rect[1], difficulty.rect[1], "Allow Cheats beside the difficulty, as in Java's grid");
+    assert!(allow.rect[0] < difficulty.rect[0]);
+    assert_eq!(label(&screen, &host, world::Id::AllowCommands), "Allow Cheats: ON");
+    assert_eq!(allow.tooltip.as_deref(), Some("Allows the use of commands in this world."));
+    let rules = find(&screen, &host, world::Id::GameRules).unwrap();
+    assert!(rules.rect[1] > difficulty.rect[1], "Edit Game Rules... on the next row");
+
+    // The default game mode cycles Java's game types and waits for Apply.
+    for want in ["Creative", "Adventure", "Spectator", "Survival", "Creative"] {
+        screen.activate(&mut host, world::Id::DefaultGameMode);
+        assert_eq!(label(&screen, &host, world::Id::DefaultGameMode), format!("Default Game Mode: {want}"));
+    }
+    assert_eq!(host.default_mode, Some(GameMode::Survival));
+    assert!(matches!(screen.activate(&mut host, world::Id::Apply), Step::Pop));
+    assert_eq!(host.default_mode, Some(GameMode::Creative));
+    assert_eq!(host.mode, Some(GameMode::Survival), "the player's own mode is apart");
+
+    // Turning Allow Cheats off greys both game modes at once and puts them
+    // back to the world's (`updatePermissionDependentButtons`); the rule
+    // editor follows the world's flag only once it's applied.
+    let mut screen = WorldOptions::new(&host);
+    screen.activate(&mut host, world::Id::PersonalGameMode);
+    screen.activate(&mut host, world::Id::AllowCommands);
+    assert_eq!(label(&screen, &host, world::Id::AllowCommands), "Allow Cheats: OFF");
+    for id in [world::Id::DefaultGameMode, world::Id::PersonalGameMode] {
+        let w = find(&screen, &host, id).unwrap();
+        assert!(!w.enabled, "{id:?}");
+        assert_eq!(w.tooltip.as_deref(), Some("Changing the game mode requires operator permissions."));
+    }
+    assert_eq!(label(&screen, &host, world::Id::PersonalGameMode), "Personal Game Mode: Creative");
+    screen.activate(&mut host, world::Id::DefaultGameMode);
+    assert_eq!(label(&screen, &host, world::Id::DefaultGameMode), "Default Game Mode: Creative", "greyed");
+    assert!(find(&screen, &host, world::Id::GameRules).unwrap().enabled);
+    assert!(find(&screen, &host, world::Id::Difficulty).unwrap().enabled, "the owner keeps the difficulty");
+    assert!(matches!(screen.activate(&mut host, world::Id::Apply), Step::Pop));
+    assert_eq!(host.allow, Some(false));
+    assert_eq!(host.mode, Some(GameMode::Creative), "in the world's game mode");
+
+    let mut screen = WorldOptions::new(&host);
+    let rules = find(&screen, &host, world::Id::GameRules).unwrap();
+    assert!(!rules.enabled);
+    assert_eq!(rules.tooltip.as_deref(), Some("Updating game rules requires operator permissions."));
+    assert!(matches!(screen.activate(&mut host, world::Id::GameRules), Step::Stay));
+    // Turning it back on enables the game modes before Apply.
+    screen.activate(&mut host, world::Id::AllowCommands);
+    assert!(find(&screen, &host, world::Id::DefaultGameMode).unwrap().enabled);
+    assert!(matches!(screen.activate(&mut host, world::Id::Apply), Step::Pop));
+    assert_eq!(host.allow, Some(true));
+
+    // Hardcore: the game modes and rules are greyed; Allow Cheats can only
+    // be changed by an operator, so a world without commands can't get them.
+    let hardcore = Host {
+        world: world(Difficulty::Hard, true, false),
+        allow: Some(false),
+        default_mode: Some(GameMode::Survival),
+        ..Host::default()
+    };
+    let screen = WorldOptions::new(&hardcore);
+    let allow = find(&screen, &hardcore, world::Id::AllowCommands).unwrap();
+    assert!(!allow.enabled);
+    assert_eq!(allow.tooltip.as_deref(), Some("Cannot allow commands in a hardcore world."));
+    let default = find(&screen, &hardcore, world::Id::DefaultGameMode).unwrap();
+    assert!(!default.enabled && default.tooltip.as_deref() == Some("Cannot change the game mode in a hardcore world."));
+    let mut hardcore = Host { allow: Some(true), ..hardcore };
+    let mut screen = WorldOptions::new(&hardcore);
+    assert!(find(&screen, &hardcore, world::Id::AllowCommands).unwrap().enabled, "an operator may turn them off");
+    screen.activate(&mut hardcore, world::Id::AllowCommands);
+    assert!(matches!(screen.activate(&mut hardcore, world::Id::Apply), Step::Pop));
+    assert_eq!(hardcore.allow, Some(false));
+
+    // A LAN guest has neither.
+    let guest = Host::default();
+    assert!(find(&WorldOptions::new(&guest), &guest, world::Id::DefaultGameMode).is_none());
+    assert!(find(&WorldOptions::new(&guest), &guest, world::Id::AllowCommands).is_none());
 }
 
 /// v1.0 final F6: Java 26.3's chat, video, sound and accessibility options

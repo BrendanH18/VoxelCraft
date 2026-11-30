@@ -206,6 +206,10 @@ cues! {
     WanderingTraderDisappeared => "entity.wandering_trader.disappeared", 1.0, Uniform(0.9, 1.1), Neutral;
     WanderingTraderReappeared => "entity.wandering_trader.reappeared", 1.0, Uniform(0.9, 1.1), Neutral;
     PandaEat => "entity.panda.eat", 1.0, Triangle(1.0, 0.2), Neutral;
+    // v1.0 second gap round R8c: `ClientPacketListener`'s
+    // `GUARDIAN_ELDER_EFFECT` with a sound (a non-silent elder): 1, 1, at
+    // the cursed player, in `HOSTILE`.
+    ElderGuardianCurse => "entity.elder_guardian.curse", 1.0, Fixed(1.0), Hostile;
     SkeletonShoot => "entity.skeleton.shoot", 1.0, Shot, Hostile;
     // `AbstractArrow.onHitEntity`/`onHitBlock`: `ARROW_HIT`, 1,
     // `1.2 / (r × 0.2 + 0.9)`, the arrow's `NEUTRAL`.
@@ -674,9 +678,6 @@ cues! {
     DolphinJump => "entity.dolphin.jump", 1.0, Fixed(1.0), Neutral;
     DolphinPlay => "entity.dolphin.play", 1.0, Fixed(1.0), Neutral;
     AxolotlAttack => "entity.axolotl.attack", 1.0, Fixed(1.0), Neutral;
-    // The elder guardian's curse (`GUARDIAN_ELDER_EFFECT`: at the player,
-    // `HOSTILE`, 1, 1).
-    ElderGuardianCurse => "entity.elder_guardian.curse", 1.0, Fixed(1.0), Hostile;
     // Hoglins' and zoglins' attacks, the polar bear's warning, the
     // ravager's and witch's celebrations (`makeSound`: 1, the voice
     // pitch); the illusioner's spell (1, 1); the witch drinking and
