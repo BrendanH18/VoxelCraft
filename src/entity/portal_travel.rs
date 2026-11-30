@@ -368,6 +368,11 @@ impl Entities {
             for m in &mut scratch.mobs {
                 m.leash = None;
                 m.leash_pos = None;
+                // v1.0 second gap round R13: a villager's POI memories are
+                // `GlobalPos`es; those of this level keep its dimension.
+                if let Some(v) = &mut m.villager {
+                    v.tag_memories(self.dimension);
+                }
             }
             let mut props = std::collections::BTreeMap::new();
             scratch.save_props(&mut props);
@@ -389,8 +394,8 @@ impl Entities {
     /// batch's root entity stands at `pos` with its passengers around it as
     /// they were, its motion `vel` (kept when `None`), turned by `turn`
     /// radians, on its portal cooldown. Mobs and carts take this level's
-    /// next ids, and villagers forget their bed and job site, which were
-    /// in the other dimension. A player riding the root stays aboard only
+    /// next ids; villagers keep their POI memories with the dimension they
+    /// belong to (R13). A player riding the root stays aboard only
     /// with `keep_riders`. Returns the root's vehicle id, if it is a cart,
     /// boat or mount.
     pub fn arrive(
@@ -448,8 +453,9 @@ impl Entities {
             m.pos += delta;
             m.yaw = (m.yaw + turn).rem_euclid(std::f32::consts::TAU);
             if let Some(v) = &mut m.villager {
-                v.home = None;
-                v.job = None;
+                // v1.0 second gap round R13: Java keeps the memories (of the
+                // other dimension); those of this one are local again.
+                v.untag_memories(self.dimension);
                 v.id = self.next_villager_id;
                 self.next_villager_id = self.next_villager_id.saturating_add(1);
             }

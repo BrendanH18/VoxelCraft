@@ -108,6 +108,7 @@ pub mod undead_mounts;
 pub mod villager;
 mod villager_breeding;
 mod villager_gossip;
+mod villager_poi;
 pub mod wandering_trader;
 pub mod warden;
 pub mod weapon_hits;
@@ -1431,6 +1432,15 @@ pub struct Entities {
     /// R13: the boxes of the living, non-spectating players as of the
     /// latest update, which a summoned golem's `isUnobstructed` reads.
     pub(super) player_boxes: Vec<(DVec3, DVec3)>,
+    /// R13: this level's dimension (set by the host), which tags villagers'
+    /// POI memories through portals.
+    pub dimension: Dimension,
+    /// R13: beds players sleep in (`BedBlock.OCCUPIED`), set by the host.
+    pub player_beds: Vec<IVec3>,
+    /// R13: the villagers' brain clock for `AcquirePoi` and the job-site
+    /// walk (ticks counted by the village pass; Java reads the game time,
+    /// and only intervals matter).
+    pub(super) poi_clock: i64,
     next_villager_id: u64,
     /// v0.15 Track E: this dimension's raids, the patrol spawner, bell
     /// resonances and hero gifts (saved as the `raids` property).
@@ -1607,6 +1617,9 @@ impl Entities {
             village_day: 0,
             game_time: 0,
             player_boxes: Vec::new(),
+            dimension: Dimension::Overworld,
+            player_beds: Vec::new(),
+            poi_clock: 0,
             next_villager_id: 1,
             raids: Default::default(),
             raids_event_spawn: false,

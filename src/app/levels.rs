@@ -95,6 +95,9 @@ impl Game {
         std::mem::swap(&mut self.empty_time, &mut level.empty);
         self.world.maps = std::mem::take(&mut level.world.maps);
         self.world.loot_sequences = std::mem::take(&mut level.world.loot_sequences);
+        // R13: each level's entities know their dimension (portal tags).
+        self.mobs.entities.dimension = self.dimension;
+        level.entities.dimension = level.dimension;
     }
 
     /// Runs `f` with background level `i` swapped in as the current one,

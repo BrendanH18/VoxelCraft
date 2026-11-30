@@ -283,6 +283,20 @@ pub struct Villager {
     /// village pass moves them onto the game time once, keeping each
     /// interval (saved as `day_clock` until then).
     pub(crate) day_clock: bool,
+    /// v1.0 second gap round R13: `POTENTIAL_JOB_SITE` (saved, as Java's
+    /// brain memory is): the job site `AcquirePoi` claimed, which becomes
+    /// the job site once the villager walks to it.
+    pub potential_job: Option<IVec3>,
+    /// R13: `GoToPotentialJobSite`'s ticks left while it runs.
+    pub(crate) job_walk: Option<i32>,
+    /// R13: each `AcquirePoi` instance (potential job site, home, meeting
+    /// point; not saved).
+    pub(crate) acquire: [super::villager_poi::Acquire; 3],
+    /// R13: the dimension of the potential job site, home, meeting point
+    /// and job site memories (`GlobalPos`), `None` for this one. A villager
+    /// keeps them through a portal; the walk that needs one forgets it
+    /// (`SetWalkTargetFromBlockMemory`). Saved as `memory_dims`.
+    pub(crate) dims: [Option<crate::world::terrain::Dimension>; 4],
     /// v0.15 Track E: players with Hero of the Village and its amplifier,
     /// copied in by the raid tick (not saved); [`Villager::priced_for`]
     /// passes the owner's to [`Villager::priced_with_hero`].
@@ -357,6 +371,10 @@ impl Villager {
             last_restock: 0,
             trades_due: 0,
             day_clock: false,
+            potential_job: None,
+            job_walk: None,
+            acquire: Default::default(),
+            dims: [None; 4],
             heroes: Vec::new(),
         }
     }
@@ -406,6 +424,38 @@ impl Villager {
             self.trades_due = 0;
             self.unlock();
         }
+    }
+    /// R13: leaving `here` through a portal: its present POI memories
+    /// belong to `here`.
+    pub(crate) fn tag_memories(&mut self, here: crate::world::terrain::Dimension) {
+        use super::villager_poi::{JOB, Memory};
+        let present = [
+            (Memory::PotentialJob as usize, self.potential_job.is_some()),
+            (Memory::Home as usize, self.home.is_some()),
+            (Memory::Meeting as usize, self.meeting.is_some()),
+            (JOB, self.job.is_some()),
+        ];
+        for (k, some) in present {
+            if some && self.dims[k].is_none() {
+                self.dims[k] = Some(here);
+            }
+        }
+    }
+    /// R13: arriving in `here`: memories of `here` are local again.
+    pub(crate) fn untag_memories(&mut self, here: crate::world::terrain::Dimension) {
+        for d in &mut self.dims {
+            if *d == Some(here) {
+                *d = None;
+            }
+        }
+    }
+    /// R13: whether `memory` is of this dimension.
+    pub(crate) fn local(&self, memory: super::villager_poi::Memory) -> bool {
+        self.dims[memory as usize].is_none()
+    }
+    /// R13: whether the job site is of this dimension.
+    pub(crate) fn job_local(&self) -> bool {
+        self.dims[super::villager_poi::JOB].is_none()
     }
     /// The villager type (`VillagerType`), from its biome: `plains` until known.
     pub fn variant(&self) -> &str {
@@ -601,6 +651,38 @@ pub fn special_price_diff(offer: Offer, reputation: i32, hero: Option<u8>) -> i3
     }
     diff -= super::raid::hero_price_cut(offer.cost.count, hero);
     diff
+}
+
+/// v1.0 second gap round R13: where a POI record comes in Java's
+/// `PoiManager.getInSquare` stream around `center` (`radius` blocks):
+/// chunks from the square's lowest corner with x fastest
+/// (`ChunkPos.rangeClosed`), each chunk's sections bottom to top, and in a
+/// section the type's `HashSet<PoiRecord>` in bucket order (`PoiRecord`
+/// hashes by `BlockPos.hashCode`; `same_type_in_section` records of the
+/// type in that section size the table, 16 buckets doubling past three
+/// quarters full). Records in one bucket keep insertion order in Java;
+/// here they fall back to their position. Smaller sorts first.
+pub(crate) fn poi_stream_order(
+    center: IVec3,
+    radius: i32,
+    p: IVec3,
+    same_type_in_section: usize,
+) -> (i32, i32, i32, u32, [i32; 3]) {
+    let chunk_radius = radius.div_euclid(16) + 1;
+    let (cx, cz) = (center.x.div_euclid(16), center.z.div_euclid(16));
+    let (px, pz) = (p.x.div_euclid(16), p.z.div_euclid(16));
+    let h = (p.y.wrapping_add(p.z.wrapping_mul(31))).wrapping_mul(31).wrapping_add(p.x);
+    let spread = (h ^ ((h as u32) >> 16) as i32) as u32;
+    let mut cap = 16usize;
+    while same_type_in_section > cap * 3 / 4 {
+        cap *= 2;
+    }
+    (pz - (cz - chunk_radius), px - (cx - chunk_radius), p.y.div_euclid(16), spread & (cap as u32 - 1), [p.y, p.z, p.x])
+}
+
+/// `BlockPos.distSqr` between block positions.
+pub(crate) fn block_dist_sqr(a: IVec3, b: IVec3) -> i64 {
+    (a - b).as_i64vec3().length_squared()
 }
 
 /// `PoiTypes.MEETING`'s tickets: villagers that can share one bell.
@@ -887,6 +969,9 @@ impl Entities {
     }
 
     pub(super) fn village_upkeep<W: MobWorld + ?Sized>(&mut self, dt: f32, world: &W) {
+        // v1.0 second gap round R13: the core package's POI behaviours run
+        // every tick (`villager_poi`).
+        self.villager_poi_tick(world, (dt * 20.0).round() as i64);
         self.village_timer -= dt;
         if self.village_timer > 0.0 {
             return;
@@ -909,25 +994,6 @@ impl Entities {
             }
         });
         self.mob_index.rebuild(&self.mobs);
-        self.claimed_beds.clear();
-        self.claimed_jobs.clear();
-        self.claimed_meetings.clear();
-        for m in &self.mobs {
-            if m.alive()
-                && m.kind == MobKind::Villager
-                && let Some(v) = &m.villager
-            {
-                if let Some(p) = v.home {
-                    self.claimed_beds.insert(p);
-                }
-                if let Some(p) = v.job {
-                    self.claimed_jobs.insert(p);
-                }
-                if let Some(p) = v.meeting {
-                    *self.claimed_meetings.entry(p).or_default() += 1;
-                }
-            }
-        }
         let tick = (self.village_time.rem_euclid(1.0) * 24000.0) as u32;
         // v1.0 second gap round R13: Java times gossip decay, sleep and
         // restocks by the game time, which a frozen daylight cycle doesn't stop.
@@ -966,86 +1032,9 @@ impl Entities {
                 continue;
             }
 
-            // Java `ValidateNearbyPoi` then `ResetProfession`: losing the job
-            // site fires only a villager that has never traded (no XP, level 1).
-            if let Some(p) = v.job
-                && world.loaded(p)
-                && world.block(p).and_then(Profession::of) != Some(v.profession)
-            {
-                self.claimed_jobs.remove(&p);
-                v.job = None;
-                if v.xp == 0 && v.level <= 1 {
-                    v.set_profession(Profession::None)
-                }
-            }
-            if let Some(p) = v.home
-                && world.loaded(p)
-                && world.block(p).is_none_or(|b| !b.is_bed_head())
-            {
-                self.claimed_beds.remove(&p);
-                v.home = None;
-            }
-            if let Some(p) = v.meeting
-                && world.loaded(p)
-                && world.block(p).is_none_or(|b| b.base() != Block::BELL)
-            {
-                v.meeting = None;
-            }
-            // Java `AcquirePoi` (`SCAN_RANGE` 48, closest first): beds at any
-            // age, job sites and meeting bells (32 tickets each) for adults.
+            // R13: `ValidateNearbyPoi`, `ResetProfession` and `AcquirePoi`
+            // run every tick in `villager_poi_tick`.
             let adult = m.age >= 0;
-            let wants_job = v.job.is_none() && adult && v.profession != Profession::Nitwit;
-            let wants_meeting = v.meeting.is_none() && adult;
-            if v.home.is_none() || wants_job || wants_meeting {
-                let mut home = None;
-                let mut job = None;
-                let mut meeting = None;
-                let mut hd = 48.0f64.powi(2);
-                let mut jd = hd;
-                let mut md = hd;
-                world.village_pois(&mut |p, b| {
-                    let dist = m.pos.distance_squared(p.as_dvec3());
-                    let prof = Profession::of(b);
-                    if b.is_bed_head()
-                        && (dist < hd || dist == hd && home.is_some_and(|h: IVec3| p.to_array() < h.to_array()))
-                        && !self.claimed_beds.contains(&p)
-                        && !self.storage.claims_bed(p)
-                    {
-                        hd = dist;
-                        home = Some(p);
-                    } else if b.base() == Block::BELL
-                        && (dist < md || dist == md && meeting.is_some_and(|h: IVec3| p.to_array() < h.to_array()))
-                        && self.claimed_meetings.get(&p).copied().unwrap_or(0) < MEETING_TICKETS
-                    {
-                        md = dist;
-                        meeting = Some(p);
-                    } else if let Some(prof) = prof
-                        && (v.xp == 0 || prof == v.profession)
-                        && (dist < jd
-                            || dist == jd && job.is_some_and(|j: (IVec3, Profession)| p.to_array() < j.0.to_array()))
-                        && !self.claimed_jobs.contains(&p)
-                        && !self.storage.claims_job(p)
-                    {
-                        jd = dist;
-                        job = Some((p, prof));
-                    }
-                });
-                if v.home.is_none() {
-                    v.home = home;
-                    if let Some(p) = home {
-                        self.claimed_beds.insert(p);
-                    }
-                }
-                if wants_meeting && let Some(p) = meeting {
-                    v.meeting = Some(p);
-                    *self.claimed_meetings.entry(p).or_default() += 1;
-                }
-                if wants_job && let Some((p, prof)) = job {
-                    v.job = Some(p);
-                    self.claimed_jobs.insert(p);
-                    v.set_profession(prof);
-                }
-            }
             // v1.0 gap Track 2e: `NearestBedSensor` (babies' `NEAREST_BED`
             // for `JumpOnBed`): the closest bed within 48 blocks.
             if m.age < 0 {
@@ -1060,6 +1049,26 @@ impl Entities {
             }
             let activity = schedule_activity(tick, m.age < 0);
             v.activity = activity;
+            // R13: `SetWalkTargetFromBlockMemory` forgets a memory of another
+            // dimension when its activity's walk needs it (rest: home; work:
+            // job site; meet: meeting point); the other level's ticket went
+            // with the villager.
+            use super::villager_poi::{JOB, Memory};
+            match activity {
+                Activity::Rest if !v.local(Memory::Home) => {
+                    v.home = None;
+                    v.dims[Memory::Home as usize] = None;
+                }
+                Activity::Work if !v.job_local() => {
+                    v.job = None;
+                    v.dims[JOB] = None;
+                }
+                Activity::Meet if !v.local(Memory::Meeting) => {
+                    v.meeting = None;
+                    v.dims[Memory::Meeting as usize] = None;
+                }
+                _ => {}
+            }
             v.fleeing = threat.is_some();
             v.sleeping = false;
             v.goal = if let Some(z) = threat {
@@ -1069,6 +1078,12 @@ impl Entities {
                 v.home.map(|p| p.as_dvec3() + DVec3::new(0.5, 0.6, 0.5))
             } else if v.trading {
                 None
+            } else if v.job_walk.is_some()
+                && let Some(p) = v.potential_job
+            {
+                // R13: `GoToPotentialJobSite` (core, after the activity's own
+                // walks) sets the walk target to the potential job site.
+                Some(p.as_dvec3() + DVec3::new(0.5, 0.0, 0.5))
             } else {
                 // v1.0 gap Track 2f: the work package's own walks
                 // (`SetWalkTargetFromBlockMemory(JOB_SITE, 0.5, 9, ..)` and
@@ -1164,6 +1179,13 @@ impl Entities {
                     // R13: times still on an older save's day clock.
                     if v.day_clock {
                         saved["day_clock"] = json!(true);
+                    }
+                    // R13: `POTENTIAL_JOB_SITE` and memories of another dimension.
+                    if let Some(p) = v.potential_job {
+                        saved["potential_job"] = json!(p.to_array());
+                    }
+                    if v.dims.iter().any(Option::is_some) {
+                        saved["memory_dims"] = json!(v.dims.map(|d| d.map(|d| d.name())));
                     }
                     // v0.14: `equipment` and `drop_chances` replace `armor` and `glint`.
                     m.equipment.save_into(&mut saved, false);
@@ -1299,6 +1321,12 @@ impl Entities {
                 v.golem_seen = a["golem_seen"].as_f64().unwrap_or(0.0).clamp(0.0, 30.0) as f32;
                 v.gossip = super::villager_gossip::Gossip::load(&a["gossip"]);
                 v.day_clock = game_clock.is_none() || a["day_clock"] == true;
+                v.potential_job = pos(&a["potential_job"]);
+                if let Some(dims) = a["memory_dims"].as_array() {
+                    for (slot, d) in v.dims.iter_mut().zip(dims) {
+                        *slot = d.as_str().and_then(crate::world::terrain::Dimension::from_name);
+                    }
+                }
                 v.reputation = i16::try_from(a["reputation"].as_i64().unwrap_or(0)).unwrap_or(0);
                 // v1.0 second gap round R13: sets still to draw. A save from
                 // before kept no such state: a merchant with a job but no
@@ -1337,6 +1365,12 @@ impl Entities {
                 m.equipment = super::equipment::load_mob_equipment(a, fresh, &super::equipment::Legacy::villager(a));
                 if kind == MobKind::WanderingTrader {
                     m.trader = Some(Box::new(super::wandering_trader::Trader::load(&a["trader"], p)?));
+                    // R13: `home_pos`/`home_radius` from `setHomeTo`.
+                    m.restrict = m
+                        .trader
+                        .as_ref()
+                        .and_then(|t| t.home)
+                        .map(|h| (h, super::wandering_trader::HOME_RADIUS));
                 }
                 m.villager = Some(Box::new(v));
                 Some(m)
@@ -1467,8 +1501,10 @@ mod tests {
             assert!((3..=6).contains(&xp) || i == 4 && (8..=11).contains(&xp));
         }
         // Java 26.3 `rewardTradeXp` promotes at once; the level-2 offers
-        // follow the first.
+        // follow the first, drawn from their trade set's world sequence (R13).
         assert_eq!((v.level, v.xp), (2, 10));
+        assert_eq!(v.trades_due, 0b10);
+        drawn(&mut v);
         assert_eq!(v.offers[0].unwrap().uses, 5);
         assert!(v.offers[1].is_some() && v.offers[2].is_some() && v.offers[3].is_none());
         assert_eq!(

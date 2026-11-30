@@ -909,6 +909,9 @@ mod tests {
         let v = e.mobs[0].villager.as_ref().unwrap();
         assert_eq!(v.gossip.reputation(PlayerId::HOST), 125);
         assert_eq!(v.profession, Profession::Cleric);
+        // R13: the cured villager's trades draw on the world pass.
+        let v = e.mobs[0].villager.as_mut().unwrap();
+        v.fill_trades(&mut crate::world::loot::RandomSequences::default(), 0);
         let offer = v.offers.iter().copied().flatten().next().unwrap();
         assert!(v.priced(offer).count <= offer.price().count);
         assert!(v.priced(offer).count >= 1);
