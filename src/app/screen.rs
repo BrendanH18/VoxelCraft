@@ -21,7 +21,6 @@ use super::hud::SlotRef;
 /// Something the clicking player's adapter must do.
 #[derive(Debug, PartialEq)]
 pub(super) enum Request {
-    Popup(String),
     /// v0.16 Track C: the screen asked to close (the beacon's Done and
     /// Cancel buttons).
     Close,
@@ -206,7 +205,7 @@ impl Screen<'_> {
                 let Some(stack) = self.session.inventory.armor[piece as usize].take() else { return };
                 self.session.inventory.armor[piece as usize] = self.move_to_player(stack);
             }
-            SlotRef::Trade(i) => self.buy_trade(i),
+            s @ (SlotRef::Trade(_) | SlotRef::TradePay(_) | SlotRef::TradeResult) => self.merchant_quick_move(s),
             SlotRef::CutInput
             | SlotRef::CutResult
             | SlotRef::CutRecipe(_)
@@ -443,7 +442,9 @@ impl Screen<'_> {
                 crate::inventory::click_slot(&mut self.craft.cells[i], &mut self.session.inventory.cursor, right)
             }
             Some(SlotRef::CraftResult) => self.take_craft_result(),
-            Some(SlotRef::Trade(i)) => self.buy_trade(i),
+            Some(s @ (SlotRef::Trade(_) | SlotRef::TradePay(_) | SlotRef::TradeResult)) => {
+                self.merchant_click(s, right)
+            }
             Some(SlotRef::Offhand) => self.session.inventory.click_offhand(right),
             Some(SlotRef::Armor(piece)) => {
                 self.session.inventory.click_armor(piece, right, self.session.mode.is_creative())
@@ -737,23 +738,5 @@ impl Screen<'_> {
         .find_map(|(i, accepts)| (accepts && self.session.work[i].is_none()).then_some(i));
         let Some(i) = slot else { return Some(stack) };
         move_into(stack, std::slice::from_mut(&mut self.session.work[i]), &[0])
-    }
-
-    pub(super) fn buy_trade(&mut self, index: usize) {
-        let Container::Trading(id) = *self.container else { return };
-        if !self.entities.merchant_in_reach(id, self.session.player.eye(), self.session.entity_screen_range()) {
-            return;
-        }
-        // A level-up while the screen is open can unlock an explorer map.
-        self.entities.prepare_merchant_maps(self.world, id);
-        match self.entities.trade_for(id, index, &mut self.session.inventory, self.session.id) {
-            Ok(xp) => {
-                // R13: a promotion's new trade set is drawn at once.
-                self.entities.fill_trades(self.world);
-                self.entities.spawn_xp(self.session.player.pos, xp);
-                self.audio.ui_click();
-            }
-            Err(message) => self.requests.push(Request::Popup(message.to_string())),
-        }
     }
 }

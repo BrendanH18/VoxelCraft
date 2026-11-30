@@ -278,6 +278,72 @@ fn draw_map(ui: &mut Ui, data: Option<&voxelcraft::world::maps::MapData>, x: f32
     }
 }
 
+/// v1.0 R17c: the map's markers over [`draw_map`]'s pixels, as
+/// `MapRenderer.render` places them: each 8 map pixels across at its
+/// half-pixel spot (`MapData::decoration_view`), turned by its sixteenths.
+/// The glyphs are original, in Java's colours: a white arrow for a player
+/// (a dot when off the map), a green one for an item frame, a red cross
+/// for a treasure or target, and the structure icons the held map uses.
+fn draw_markers(ui: &mut Ui, data: Option<&voxelcraft::world::maps::MapData>, x: f32, y: f32, k: f32) {
+    let Some(data) = data else { return };
+    for d in &data.decorations {
+        let Some((mx, my, rotation, outside)) = data.decoration_view(d) else { continue };
+        let (cx, cy) = (x + mx * k, y + my * k);
+        let angle = (rotation as f32 * 22.5).to_radians();
+        // A point `(dx, dy)` map pixels from the marker's centre, turned.
+        let p = |dx: f32, dy: f32| {
+            let (s, c) = angle.sin_cos();
+            [cx + (dx * c - dy * s) * k, cy + (dx * s + dy * c) * k]
+        };
+        let solid = |ui: &mut Ui, pts: [[f32; 2]; 4], colour: u32| {
+            ui.quad(pts, [[0.0; 2]; 4], crate::render::ui::SOLID, style::srgb(colour));
+        };
+        if outside {
+            solid(ui, [p(-1.5, -1.5), p(1.5, -1.5), p(1.5, 1.5), p(-1.5, 1.5)], 0xFFFFFF);
+            continue;
+        }
+        match d.kind.as_str() {
+            // Java's player marker points along its rotation (south at 0).
+            "player" => {
+                solid(ui, [p(0.0, 4.5), p(3.5, -3.5), p(0.0, -1.5), p(-3.5, -3.5)], 0x202020);
+                solid(ui, [p(0.0, 3.0), p(2.5, -2.5), p(0.0, -1.0), p(-2.5, -2.5)], 0xFFFFFF);
+            }
+            "frame" => {
+                solid(ui, [p(0.0, 4.5), p(3.5, -3.5), p(0.0, -1.5), p(-3.5, -3.5)], 0x0F3A0F);
+                solid(ui, [p(0.0, 3.0), p(2.5, -2.5), p(0.0, -1.0), p(-2.5, -2.5)], 0x3FBF3F);
+            }
+            kind if kind.contains("treasure") || kind == "target_x" || kind == "red_x" => {
+                for (a, b) in [((-3.0, -3.0), (3.0, 3.0)), ((3.0, -3.0), (-3.0, 3.0))] {
+                    let n = 0.9;
+                    let pts = |(ax, ay): (f32, f32), (bx, by): (f32, f32)| {
+                        let (ux, uy) = ((by - ay) * n / 8.5, -(bx - ax) * n / 8.5);
+                        [p(ax + ux, ay + uy), p(bx + ux, by + uy), p(bx - ux, by - uy), p(ax - ux, ay - uy)]
+                    };
+                    solid(ui, pts(a, b), 0xBF1F1F);
+                }
+            }
+            kind => {
+                let layer =
+                    voxelcraft::world::explorer_maps::decoration_layer(kind).unwrap_or(if kind.contains("monument") {
+                        2956
+                    } else if kind.contains("jungle") {
+                        2957
+                    } else if kind.contains("swamp") {
+                        2958
+                    } else {
+                        2959
+                    });
+                ui.quad(
+                    [p(-4.0, -4.0), p(4.0, -4.0), p(4.0, 4.0), p(-4.0, 4.0)],
+                    [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+                    f32::from(layer),
+                    [1.0; 4],
+                );
+            }
+        }
+    }
+}
+
 /// Where a stack goes when shift-clicked into the open workstation:
 /// `quickMoveStack`'s routing.
 fn input_for(container: Container, item: Item) -> Option<usize> {
@@ -693,7 +759,10 @@ impl Game {
         let extra = extra.map(|e| e.item);
         let (copying, scaling) = (extra == Some(Item::MAP), extra == Some(Item::PAPER));
         let locking = extra == Some(Item::from_block(Block::GLASS_PANE));
-        let data = map.and_then(|m| m.map_id).and_then(|id| self.world.maps.maps.get(&id));
+        // v1.0 R17c: with its markers, the player's own among them
+        // (`MapRenderer.extractRenderState` takes every decoration).
+        let marked = self.carried_map(&self.session, map);
+        let data = marked.as_ref();
         let mut blocked = false;
         if let (Some(map), Some(data)) = (map, data) {
             if data.locked {
@@ -712,14 +781,18 @@ impl Game {
         if scaling && !blocked {
             map_sheet(ui, px + 67.0, py + 13.0, 66.0, true);
             draw_map(ui, data, px + 85.0, py + 31.0, 0.226);
+            draw_markers(ui, data, px + 85.0, py + 31.0, 0.226);
         } else if copying {
             map_sheet(ui, px + 83.0, py + 13.0, 50.0, false);
             draw_map(ui, data, px + 86.0, py + 16.0, 0.34);
+            draw_markers(ui, data, px + 86.0, py + 16.0, 0.34);
             map_sheet(ui, px + 67.0, py + 29.0, 50.0, false);
             draw_map(ui, data, px + 70.0, py + 32.0, 0.34);
+            draw_markers(ui, data, px + 70.0, py + 32.0, 0.34);
         } else {
             map_sheet(ui, px + 67.0, py + 13.0, 66.0, false);
             draw_map(ui, data, px + 71.0, py + 17.0, 0.45);
+            draw_markers(ui, data, px + 71.0, py + 17.0, 0.45);
             if locking {
                 map_padlock(ui, px + 118.0, py + 60.0);
             }
