@@ -154,7 +154,14 @@ impl Screen<Game> for SignEdit {
     /// texels long below a standing sign's board; a hanging sign
     /// (`HangingSignEditScreen`) is 16 x 16 texels scaled 4.5 times around
     /// y 112.
-    fn background(&self, _: &Game, ui: &mut Ui, (sw, sh): Size) {
+    fn background(&self, _: &Game, ui: &mut Ui, size: Size) {
+        self.background_parts(ui, size);
+    }
+}
+
+impl SignEdit {
+    /// [`Screen::background`] without the game: the veil and the sign.
+    fn background_parts(&self, ui: &mut Ui, (sw, sh): Size) {
         ui.rect(0.0, 0.0, sw, sh, [0.0, 0.0, 0.0, 0.45]);
         let cx = sw / 2.0;
         let tiled = |ui: &mut Ui, x: f32, y: f32, texels: (f32, f32), k: f32| {
@@ -225,5 +232,36 @@ impl Game {
         if let Err(e) = self.session.edit_sign(&mut self.world, cell, front, lines) {
             log::info!("sign edit at {cell} not applied: {e}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn editor(hanging: bool, wall: bool) -> SignEdit {
+        let lines = std::array::from_fn(|_| TextField::with_text("Hi", MAX_LINE_CHARS).on_sign(WHITE));
+        SignEdit { cell: IVec3::ZERO, front: true, hanging, wall, board: 0, lines }
+    }
+
+    /// v1.0 R17b: the lines sit where `extractSignText` puts them: around
+    /// y 90 at 10 pixels scaled by 0.9765628 on standing and wall signs,
+    /// around y 125 at 9 on hanging signs.
+    #[test]
+    fn sign_lines_sit_where_java_draws_them() {
+        let standing = editor(false, false);
+        assert_eq!((0..4).map(|i| standing.line_y(i)).collect::<Vec<_>>(), [70.0, 80.0, 90.0, 100.0]);
+        let hanging = editor(true, false);
+        assert_eq!((0..4).map(|i| hanging.line_y(i)).collect::<Vec<_>>(), [107.0, 116.0, 125.0, 134.0]);
+        // The board: a standing sign's post adds a quad a wall sign hasn't.
+        let quads = |e: &SignEdit| {
+            let mut ui = Ui::with_scale(400.0, 300.0, 1.0);
+            let before = ui.verts.len();
+            let size = (400.0, 300.0);
+            // The veil, then the board.
+            e.background_parts(&mut ui, size);
+            (ui.verts.len() - before) / 6
+        };
+        assert_eq!(quads(&standing), quads(&editor(false, true)) + 1);
     }
 }
