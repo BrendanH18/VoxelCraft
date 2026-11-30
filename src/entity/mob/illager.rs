@@ -145,16 +145,21 @@ impl Mob {
             }
             return Some((None, 0.0));
         }
+        // R13b: a target stops the village walk (`canContinueToUse`).
+        if aim.is_some() {
+            self.stop_village_walk();
+        }
         if aim.is_none()
             && !self.illager.as_ref().is_some_and(|s| s.casting_spell())
             && let Some(wish) = self.raider_goals(world, ctx, rng)
         {
             return Some(wish);
         }
-        // `Raider.aiStep`: a raid member after a player or golem is busy.
+        // `Raider.aiStep`: a raid member (`canJoinRaid`) after a player or
+        // (R13b) an iron golem is busy.
         if let Some(a) = aim
-            && self.illager.as_ref().is_some_and(|s| s.raider.raid.is_some())
-            && matches!(a, Aim::Player(_))
+            && self.illager.as_ref().is_some_and(|s| s.raider.raid.is_some() && s.raider.can_join_raid)
+            && (matches!(a, Aim::Player(_)) || self.illager.as_ref().is_some_and(|s| s.foe_golem))
         {
             self.idle = 0.0;
         }

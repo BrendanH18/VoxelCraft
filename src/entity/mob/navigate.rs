@@ -689,7 +689,9 @@ impl Mob {
     /// Mobs idle for 100 ticks (`noActionTime`: no player within 32 blocks
     /// and unhurt) stop strolling.
     pub(crate) fn try_stroll<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx, rng: &mut Rng) -> bool {
-        if self.idle >= 5.0
+        // R13b: `checkNoActionTime`'s 100 on Java's count (a raider's
+        // three a tick).
+        if crate::entity::raid::no_action_time(self) >= 100
             || !self.caps(false).evaluator.can_update(&self.mover(self.stroll_speed()), self.caps(false).can_float)
         {
             return false;

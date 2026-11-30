@@ -531,8 +531,12 @@ pub struct Raider {
     pub patrol_target: Option<IVec3>,
     /// `Raider.ticksOutsideRaid` (not saved, as in Java).
     pub ticks_outside: i32,
-    /// The last player to hit it, credited as a hero if it dies in a raid.
+    /// The last player to hit it.
     pub last_player: Option<super::PlayerId>,
+    /// v1.0 second gap round R13b: the player whose damage killed it
+    /// (`Raider.die`'s `source.getEntity()`), credited as a hero if it
+    /// dies in a raid. Not saved.
+    pub killer: Option<super::PlayerId>,
     /// Its death has been handled by the raid tick.
     pub dead_seen: bool,
     /// Goal inputs from the raid tick: the active raid's centre while it is
@@ -541,7 +545,13 @@ pub struct Raider {
     /// ominous banner to fetch (`ObtainRaidLeaderBannerGoal`).
     pub raid_center: Option<IVec3>,
     pub in_village: bool,
+    /// R13b: the running `RaiderMoveThroughVillageGoal`'s home (`poiPos`),
+    /// the home the raid tick drew for its `canUse` this update, the spot
+    /// its navigation walks to and its `stuck` flag.
     pub village_target: Option<IVec3>,
+    pub village_pick: Option<IVec3>,
+    pub village_walk: Option<glam::DVec3>,
+    pub village_stuck: bool,
     pub visited: Vec<IVec3>,
     pub banner_target: Option<glam::DVec3>,
     /// `LongDistancePatrolGoal`: other patrollers within 16, the step a
@@ -644,6 +654,9 @@ pub struct State {
     pub(crate) hunted: Option<u32>,
     /// The mob target and where it stands this tick (`illager_upkeep`).
     pub(crate) foe_at: Option<(u32, DVec3, Shape, f64)>,
+    /// R13b: the mob target is an iron golem (`Raider.aiStep` resets a
+    /// raid member's `noActionTime` while it targets a player or golem).
+    pub(crate) foe_golem: bool,
     /// `spellCastingTickCount` (saved as `spell_ticks`).
     pub spell_ticks: i32,
     /// The spell being cast (`DATA_SPELL_CASTING_ID`).
@@ -703,6 +716,7 @@ impl Default for State {
             hurt_by: None,
             hunted: None,
             foe_at: None,
+            foe_golem: false,
             spell_ticks: 0,
             spell: Spell::None,
             casting: None,
@@ -1045,8 +1059,24 @@ impl Entities {
             if at_hurt.is_none() {
                 s.hurt_by = None;
             }
+            let was_hunted = s.hunted;
             s.hunted = at_hunt.map(|f| f.0);
             s.foe_at = at_hurt.or(at_hunt);
+            let foe_kind = s.foe_at.and_then(|f| view.iter().find(|v| v.0 == f.0)).map(|v| v.1);
+            s.foe_golem = foe_kind == Some(MobKind::IronGolem);
+            // R13b: `VindicatorJohnnyAttackGoal.start` (a target no other
+            // target goal takes) resets `noActionTime`.
+            let johnny_start = johnny
+                && s.hunted.is_some()
+                && s.hunted != was_hunted
+                && at_hurt.is_none()
+                && !matches!(
+                    s.hunted.and_then(|u| view.iter().find(|v| v.0 == u)).map(|v| v.1),
+                    Some(MobKind::Villager | MobKind::WanderingTrader | MobKind::IronGolem)
+                );
+            if johnny_start {
+                self.mobs[i].idle = 0.0;
+            }
             if kind == MobKind::Evoker && full {
                 self.evoker_senses(i);
             }

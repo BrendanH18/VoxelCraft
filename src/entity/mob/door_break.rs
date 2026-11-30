@@ -141,6 +141,10 @@ impl Mob {
             // The vindicator's own roll comes before `super.canUse`.
             let roll = self.kind != MobKind::Vindicator || rng.next_int(super::selector::reduced(10) as u32) == 0;
             if roll && let Some(cell) = self.door_can_use(world) {
+                // R13b: `VindicatorBreakDoorGoal.start` resets `noActionTime`.
+                if self.kind == MobKind::Vindicator {
+                    self.idle = 0.0;
+                }
                 let dir = cell.as_dvec3() + DVec3::new(0.5, 0.0, 0.5) - self.pos;
                 self.door_break = Some(DoorBreak {
                     cell,

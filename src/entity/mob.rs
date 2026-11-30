@@ -1485,6 +1485,11 @@ pub struct Mob {
     fire_left: f32,
     /// Java credits environmental deaths for five seconds after a player hit.
     pub(super) player_hit_left: f32,
+    /// v1.0 second gap round R13b: the player behind the hit being dealt
+    /// (`DamageSource.getEntity` when it is a player), set by
+    /// [`Mob::player_hit_by`] and taken by the hit's `take_damage`; a
+    /// killing hit hands it to the raid (`Raider.die`). Never saved.
+    pub(super) hit_player: Option<super::PlayerId>,
     /// v1.0 second gap round R12b: ticks since a living attacker (a mob,
     /// a player, the dragon) last hurt this mob (`tickCount −
     /// lastHurtByMobTimestamp`), which the dragon's wings read. Not saved
@@ -1788,6 +1793,7 @@ impl Mob {
             burn_timer: 0.0,
             fire_left: 0.0,
             player_hit_left: 0.0,
+            hit_player: None,
             hurt_by_mob_ticks: u32::MAX,
             hurt_by: None,
             face: None,
@@ -1909,7 +1915,8 @@ impl Mob {
         for level in target.thorns.into_iter().filter(|&l| l > 0) {
             if rng.chance(0.15 * level as f32) {
                 let back = rng.range(1.0, 5.0);
-                self.player_hit();
+                // R13b: `thorns(player)`: the wearer is the source entity.
+                self.player_hit_by(target.id);
                 if self.damage_bypassing_wolf_armor(back, Some(-knockback * 0.5 + DVec3::Y * 3.0), rng) {
                     events.push(EntityEvent::MobKilled {
                         kind: self.kind,
@@ -2266,6 +2273,8 @@ impl Mob {
     }
 
     fn take_damage(&mut self, amount: f32, attacked: bool, bypass_wolf_armor: bool, rng: &mut Rng) -> bool {
+        // R13b: this hit's player source, if a player is behind it.
+        let source = self.hit_player.take();
         // A trap's `setInvulnerableTime(60)` sets `Entity.invulnerableTime`
         // (not the hurt cooldown): `isInvulnerableToBase` refuses ordinary
         // damage until it runs out.
@@ -2468,6 +2477,11 @@ impl Mob {
             self.provoked.max(if self.kind == MobKind::Enderman { ENDERMAN_ANGER_TIME } else { PROVOKED_TIME });
         if self.health <= 0.0 {
             self.dying = Some(0.0);
+            // R13b: `Raider.die` credits the killing damage's source entity
+            // when it is a player.
+            if let Some(s) = &mut self.illager {
+                s.raider.killer = source;
+            }
             // A killing hit inside the hurt cooldown dies silently.
             if full {
                 self.cry = Some(if let Some(s) = &self.copper_golem {
@@ -2525,6 +2539,8 @@ impl Mob {
         if let Some(s) = &mut self.illager {
             s.raider.last_player = Some(owner);
         }
+        // R13b: the player is this hit's source entity.
+        self.hit_player = Some(owner);
     }
 
     /// v0.18 Track 6: what the model's pose is drawn from: body yaw, head
@@ -2655,6 +2671,8 @@ impl Mob {
         }
         let dtf = dt as f32;
         self.idle += dtf;
+        // R13b: a hit's player source never outlives its hit.
+        self.hit_player = None;
         if let Some(s) = &mut self.creaking {
             s.hit_cooldown = (s.hit_cooldown - dtf).max(0.0);
         }

@@ -2150,6 +2150,10 @@ impl Entities {
                 }
                 None => push,
             };
+            // R13b: the player behind the blast (`DamageSource.getEntity`).
+            if let Some(trident::Owner::Player(p)) = by {
+                m.hit_player = Some(p);
+            }
             let before = m.health;
             let dead = m.blast(damage, push, &mut self.rng);
             if dead {

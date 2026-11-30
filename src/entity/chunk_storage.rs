@@ -480,6 +480,7 @@ impl Entities {
                 self.storage.disk_creakings.remove(&m.uid);
             }
             self.mobs.append(&mut scratch.mobs);
+            self.raiders_returned();
             self.items.append(&mut scratch.items);
             self.orbs.append(&mut scratch.orbs);
             self.minecarts.append(&mut scratch.minecarts);
@@ -574,6 +575,7 @@ impl Entities {
             self.storage.release_claims(m);
         }
         self.mobs.extend(c.mobs);
+        self.raiders_returned();
         self.items.extend(c.items);
         self.orbs.extend(c.orbs);
         self.minecarts.extend(c.minecarts);
@@ -615,6 +617,9 @@ impl Entities {
                 )
             })
             .collect();
+        // R13b: raid members leaving with their chunk, which the raid keeps
+        // counting until its next `updateRaiders`.
+        let mut departed: Vec<(u32, super::raid::Departed)> = Vec::new();
         unload(
             &mut self.mobs,
             |m| {
@@ -636,7 +641,20 @@ impl Entities {
                 let perched = m.animal.as_ref().is_some_and(|a| a.perched.is_some());
                 if ridden || perched { None } else { away(m.pos) }
             },
-            |chunk, m| storage.store_mob(chunk, m),
+            |chunk, m| {
+                if let Some(s) = m.illager.as_ref().filter(|_| m.alive())
+                    && let Some(id) = s.raider.raid
+                {
+                    let d = super::raid::Departed {
+                        uid: m.uid,
+                        health: m.health,
+                        wave: s.raider.wave,
+                        leader: s.raider.patrol_leader,
+                    };
+                    departed.push((id, d));
+                }
+                storage.store_mob(chunk, m)
+            },
         );
         unload(&mut self.items, |e| away(e.pos), |chunk, e| storage.entry(chunk).items.push(e));
         unload(&mut self.orbs, |e| away(e.pos), |chunk, e| storage.entry(chunk).orbs.push(e));
@@ -654,6 +672,9 @@ impl Entities {
             |d| away(if d.is_hanging() { d.cell.as_dvec3() + DVec3::splat(0.5) } else { d.pos }),
             |chunk, d| storage.entry(chunk).decor.push(d),
         );
+        if !departed.is_empty() {
+            self.raiders_departed(departed);
+        }
     }
 }
 

@@ -44,52 +44,119 @@ impl Mob {
             if !self.idle_look_allows(1, false) {
                 return Some((None, 1));
             }
+            self.stop_village_walk();
             let speed = self.goal_speed(raid::BANNER_WALK_SPEED);
             return Some((Some((self.pursue(world, banner, speed, true, false, rng), speed)), 1));
         }
         // `PathfindToRaidGoal`: outside the village, a random spot up to 15
-        // blocks toward the centre, at 1.0.
-        if let Some(center) = r.raid_center {
-            if !r.in_village {
-                if !self.idle_look_allows(3, false) {
-                    return Some((None, 3));
-                }
-                let speed = self.goal_speed(1.0);
-                // R13: with no spot found this tick the goal holds, unmoving.
-                let Some(goal) = self.raid_step_toward(world, ctx, center, rng) else {
-                    return Some((Some((None, 0.0)), 3));
-                };
-                return Some((Some((self.pursue(world, goal, speed, true, false, rng), speed)), 3));
+        // blocks toward the centre, at 1.0. It replaces a running village
+        // walk (priority 3 over 4).
+        if let Some(center) = r.raid_center
+            && !r.in_village
+        {
+            if !self.idle_look_allows(3, false) {
+                return Some((None, 3));
             }
-            // `RaiderMoveThroughVillageGoal(1.05, 1)`: walk to a home, then
-            // remember it among the last three.
-            if let Some(home) = r.village_target {
-                if !self.idle_look_allows(4, false) {
-                    return Some((None, 4));
-                }
-                let at = home.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
-                let reach = self.shape().half_width * 2.0 + 1.0;
-                if (at - self.pos).with_y(0.0).length() < reach {
-                    let s = self.illager.as_mut().unwrap();
-                    if s.raider.visited.len() > 2 {
-                        s.raider.visited.remove(0);
-                    }
-                    s.raider.visited.push(home);
-                    s.raider.village_target = None;
-                    self.stop_navigation();
-                    return None;
-                }
-                // `start`: `setNoActionTime(0)`.
-                self.idle = 0.0;
-                let speed = self.goal_speed(raid::VILLAGE_WALK_SPEED);
-                return Some((Some((self.pursue(world, at, speed, true, false, rng), speed)), 4));
-            }
+            self.stop_village_walk();
+            let speed = self.goal_speed(1.0);
+            // R13: with no spot found this tick the goal holds, unmoving.
+            let Some(goal) = self.raid_step_toward(world, ctx, center, rng) else {
+                return Some((Some((None, 0.0)), 3));
+            };
+            return Some((Some((self.pursue(world, goal, speed, true, false, rng), speed)), 3));
+        }
+        // `RaiderMoveThroughVillageGoal(1.05, 1)` (R13b: Java's lifecycle).
+        let walking = self.illager.as_ref().is_some_and(|s| s.raider.village_target.is_some() || s.raider.village_pick.is_some());
+        if walking && !self.idle_look_allows(4, false) {
+            return Some((None, 4));
+        }
+        if let Some(wish) = self.village_walk(world, ctx, rng) {
+            return Some((Some(wish), 4));
+        }
+        if self.illager.as_ref().is_some_and(|s| s.raider.raid_center.is_some()) {
             return None;
         }
         if !self.idle_look_allows(4, false) {
             return Some((None, 4));
         }
         self.patrol_goal(world, rng).map(|w| (Some(w), 4))
+    }
+
+    /// R13b: `RaiderMoveThroughVillageGoal(1.05, 1)`. On the selector's
+    /// full update a running walk continues while its navigation isn't
+    /// done, it has no target and it is farther than its width plus 1 from
+    /// the home's centre and isn't `stuck`; `stop` remembers the home among
+    /// the last three visited when within 1 of its centre. A stopped walk
+    /// can start again with the home the raid tick drew (`canUse`):
+    /// `start` resets `noActionTime` and walks to the home; when the walk
+    /// is done (`tick`) it walks to `DefaultRandomPos.getPosTowards(16, 7,
+    /// home, PI/10)`, else `(8, 7, home, PI/2)`, else it is stuck.
+    fn village_walk<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx, rng: &mut Rng) -> Option<Wish> {
+        let full = self.goals.full(self.uid);
+        let width = self.shape().half_width * 2.0;
+        let s = self.illager.as_ref()?;
+        if let Some(home) = s.raider.village_target
+            && full
+        {
+            let centre = home.as_dvec3() + DVec3::splat(0.5);
+            let near = centre.distance_squared(self.pos) < (width + 1.0) * (width + 1.0);
+            if self.nav.is_done() || near || s.raider.village_stuck {
+                self.stop_village_walk();
+            }
+        }
+        let started = {
+            let r = &mut self.illager.as_mut()?.raider;
+            match (r.village_target, r.village_pick.take()) {
+                (None, Some(home)) => {
+                    r.village_target = Some(home);
+                    r.village_stuck = false;
+                    r.village_walk = Some(home.as_dvec3());
+                    true
+                }
+                _ => false,
+            }
+        };
+        let home = self.illager.as_ref()?.raider.village_target?;
+        if started {
+            // `start`: `setNoActionTime(0)` and `moveTo(poiPos)`.
+            self.idle = 0.0;
+            self.stop_navigation();
+        }
+        let speed = self.goal_speed(raid::VILLAGE_WALK_SPEED);
+        let goal = self.illager.as_ref()?.raider.village_walk.unwrap_or(home.as_dvec3());
+        let mut dir = self.pursue(world, goal, speed, true, false, rng);
+        // `tick` (on full updates): a done walk heads on toward the home.
+        if (full || started) && self.nav.is_done() {
+            let towards = home.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
+            let next = self
+                .pos_towards(world, ctx, rng, 16, 7, towards, std::f64::consts::PI / 10.0)
+                .or_else(|| self.pos_towards(world, ctx, rng, 8, 7, towards, std::f64::consts::FRAC_PI_2));
+            let r = &mut self.illager.as_mut()?.raider;
+            match next {
+                Some(p) => {
+                    let at = p.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
+                    r.village_walk = Some(at);
+                    dir = self.pursue(world, at, speed, true, false, rng);
+                }
+                None => r.village_stuck = true,
+            }
+        }
+        Some((dir, speed))
+    }
+
+    /// R13b: `RaiderMoveThroughVillageGoal.stop`: within 1 of the home's
+    /// centre it joins the homes visited.
+    pub(super) fn stop_village_walk(&mut self) {
+        let pos = self.pos;
+        let Some(s) = self.illager.as_mut() else { return };
+        let r = &mut s.raider;
+        if let Some(home) = r.village_target.take() {
+            if (home.as_dvec3() + DVec3::splat(0.5)).distance_squared(pos) < 1.0 {
+                r.visited.push(home);
+            }
+            r.village_walk = None;
+            r.village_stuck = false;
+        }
     }
 
     /// `PathfindToRaidGoal.tick`: when the last walk is done,

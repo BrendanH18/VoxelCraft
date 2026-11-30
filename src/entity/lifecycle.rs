@@ -161,7 +161,9 @@ impl Entities {
             let near = ctx.nearest_player_dist2(m.pos);
             let far = m.kind.category().despawn_distance();
             let calm = category::MobCategory::NO_DESPAWN_DISTANCE;
-            let idle_out = m.idle > 30.0
+            // R13b: `noActionTime > 600` on Java's count (a raider's three a
+            // tick).
+            let idle_out = super::raid::no_action_time(m) > 600
                 && near.is_some_and(|d| d > calm * calm)
                 && (!patrolling || near.is_some_and(|d| d > super::raid::PATROL_DESPAWN_SQR));
             let gone = m.trader.as_ref().is_some_and(|t| t.despawn <= 0.0)
