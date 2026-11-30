@@ -322,6 +322,12 @@ impl Game {
                         self.audio.play(crate::audio::Sound::HoneyDrink, Some(at), 0.5, (0.9, 1.0));
                     }
                     // R16: `entity.generic.eat` (an agent's drinks chew too).
+                    // R16: their landing's sounds, at their feet.
+                    Event::Landed { damage, landed, on } => {
+                        let powder = on == Some(crate::world::scaffolding::POWDER_SNOW) && landed > 0.0;
+                        let at = Some(bot.agent.session.player.pos);
+                        self.audio.fall_sounds(damage, powder.then_some(landed), on, at);
+                    }
                     Event::Chew => {
                         let at = bot.agent.session.player.pos;
                         self.audio.play_event(voxelcraft::event_cues::Cue::GenericEat, Some(at), None);

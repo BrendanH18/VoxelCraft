@@ -20,6 +20,9 @@ pub const HELP: &str = "observe [0..2] | catalog [query] (catalog tabs lists the
 /// Something an agent did that players nearby should hear.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Event {
+    /// v1.0 second gap round R16: a landing that hurt (the fall damage), or
+    /// fell `landed` blocks onto `on` (for powder snow's `fallOn`).
+    Landed { damage: f32, landed: f64, on: Option<Block> },
     Broke(IVec3, Block),
     Placed(IVec3, Block),
     Bucket(crate::survival_items::bucket::Effect),
@@ -1230,6 +1233,10 @@ impl Agent {
         // v1.0 Track 4: `FarmlandBlock.fallOn`, as the host's `Game::trample`.
         let source = self.session.event_source();
         world.player_landed(self.session.player.pos, self.session.player.collision_shape(), hurts.landed, source);
+        if hurts.fall > 0.0 || hurts.landed > 0.0 {
+            let on = world.get_block((self.session.player.pos - DVec3::Y * 0.2).floor().as_ivec3());
+            self.emit(Event::Landed { damage: hurts.fall, landed: hurts.landed, on });
+        }
         // Wither damage lands inside the rule tick, not through `damage`.
         if was_alive && self.session.vitals.is_dead() {
             self.session.totem_saves(self.selected);

@@ -601,7 +601,8 @@ impl Audio {
     /// above 4 damage) at 1 and 1, then `playBlockFallSound`. A landing in
     /// powder snow from 4 blocks or more (`PowderSnowBlock.fallOn`) plays
     /// only the small (under 7 blocks) or big fall.
-    pub fn fall_sounds(&mut self, damage: f32, powder_snow_fall: Option<f64>, landed_on: Option<Block>) {
+    /// `at` is `None` for the listener's own landing.
+    pub fn fall_sounds(&mut self, damage: f32, powder_snow_fall: Option<f64>, landed_on: Option<Block>, at: Option<DVec3>) {
         let big = match powder_snow_fall {
             Some(d) if d >= 4.0 => d >= 7.0,
             Some(_) => return,
@@ -609,15 +610,15 @@ impl Audio {
             None => return,
         };
         if big {
-            self.play_in(SoundSource::Players, Sound::Land, None, 1.0, (1.0, 1.0));
+            self.play_in(SoundSource::Players, Sound::Land, at, 1.0, (1.0, 1.0));
         } else {
-            self.play_event(voxelcraft::event_cues::Cue::PlayerSmallFall, None, None);
+            self.play_event(voxelcraft::event_cues::Cue::PlayerSmallFall, at, None);
         }
         // `playBlockFallSound`: the block 0.2 below the feet, unless air.
         if powder_snow_fall.is_none()
             && let Some(block) = landed_on.filter(|&b| b != Block::AIR)
         {
-            self.block_sound(block, BlockCue::Fall, None, 1.0, SoundSource::Players);
+            self.block_sound(block, BlockCue::Fall, at, 1.0, SoundSource::Players);
         }
     }
 
