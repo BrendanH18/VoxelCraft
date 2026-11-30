@@ -16,16 +16,15 @@ concurrency:
   group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Jobs run on Namespace runners (https://namespace.so): Linux on the owner's
-# `gitrunner` profile (amd64, with a cache volume) and macOS on an inline
-# label with a cache volume, which `nscloud-cache-action` fills. Windows
-# stays on GitHub's runner because the Namespace plan has no Windows.
-# Actions are pinned to full commit SHAs; Dependabot updates them.
+# Jobs run on GitHub-hosted standard runners (owner, 2026-11-30; free for
+# this public repository): Ubuntu 24.04, macOS 26 on Apple silicon and
+# Windows. `Swatinem/rust-cache` keeps cargo's registry and target directory
+# between runs. Actions are pinned to full commit SHAs; Dependabot updates them.
 
 jobs:
   fmt:
     name: rustfmt
-    runs-on: namespace-profile-gitrunner
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -44,7 +43,7 @@ jobs:
 
   ruff:
     name: ruff
-    runs-on: namespace-profile-gitrunner
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -67,13 +66,12 @@ jobs:
       matrix:
         include:
           - os: linux
-            # 16 GB: the release test build outgrew the 4x8 gitrunner profile's
-            # 8 GB (rustc was killed on 2026-11-13), so this row names its shape.
-            runner: [nscloud-ubuntu-24.04-amd64-8x16-with-cache, nscloud-cache-tag-voxelcraft-ci-linux]
+            # The release test build needs about 16 GB (rustc was killed on an
+            # 8 GB runner on 2026-11-13); the public-repository runner has 16.
+            runner: ubuntu-24.04
           - os: macos
-            runner: [nscloud-macos-tahoe-arm64-6x14-with-cache, nscloud-cache-tag-voxelcraft-ci-macos]
+            runner: macos-26
           - os: windows
-            # The Namespace plan doesn't allow Windows instances (checked 2026-11-06).
             runner: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -91,12 +89,9 @@ jobs:
         with:
           toolchain: ${{ steps.rust.outputs.toolchain }}
           components: clippy
-      - if: runner.os != 'Windows'
-        uses: namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9 # v1.7.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          cache: rust
-      - if: runner.os == 'Windows'
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+          key: ci-${{ matrix.os }}
       # The `ci` profile is release without cross-crate LTO and with 16 codegen units (Cargo.toml):
       # the same optimisations and assertions, much faster to build and link.
       - run: cargo clippy --profile ci --all-targets --locked -- -D warnings
@@ -127,10 +122,10 @@ jobs:
 
   headless:
     name: simulation without client dependencies
-    # 16 GB, as the Linux test row: the library's test build outgrew the
-    # gitrunner profile's 8 GB (rustc was killed on 2026-11-28, twice).
-    runs-on: [nscloud-ubuntu-24.04-amd64-8x16-with-cache, nscloud-cache-tag-voxelcraft-ci-headless]
-    timeout-minutes: 40
+    # 16 GB, as the Linux test row: the library's test build outgrew 8 GB
+    # (rustc was killed on 2026-11-28, twice).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The toolchain rust-toolchain.toml pins, the one CI, releases and Boat checks share.
@@ -144,9 +139,9 @@ jobs:
         with:
           toolchain: ${{ steps.rust.outputs.toolchain }}
           components: clippy
-      - uses: namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9 # v1.7.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          cache: rust
+          key: ci-headless
       - run: cargo clippy --profile ci --no-default-features --all-targets --locked -- -D warnings
       - run: cargo test --profile ci --no-default-features --locked
       - run: cargo run --profile ci --no-default-features --locked --example headless

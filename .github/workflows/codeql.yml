@@ -1,9 +1,9 @@
 name: CodeQL
 
-# Advanced CodeQL setup, replacing GitHub's default setup so the analysis runs
-# on Namespace runners like the rest of CI (default setup's labeled-runner
-# option doesn't accept Namespace's ephemeral runners). Default setup must be
-# off for this workflow's results to upload.
+# Advanced CodeQL setup, replacing GitHub's default setup, on the same
+# GitHub-hosted runners as the rest of CI (it was set up for Namespace's
+# runners, which default setup couldn't use). Default setup must be off for
+# this workflow's results to upload.
 on:
   push:
     branches: [main]
@@ -33,16 +33,16 @@ jobs:
       matrix:
         include:
           - language: actions
-            runner: namespace-profile-gitrunner
+            runner: ubuntu-24.04
           # One tracked source: tools/JavaLootVectors.java, the loot test-vector oracle.
           - language: java-kotlin
-            runner: namespace-profile-gitrunner
+            runner: ubuntu-24.04
           - language: python
-            runner: namespace-profile-gitrunner
-          # 16 GB, as in ci.yml's Linux test row: rustc ran out of memory on the
-          # 4x8 gitrunner profile, and Rust extraction loads the whole crate graph.
+            runner: ubuntu-24.04
+          # 16 GB, as in ci.yml's Linux test row: Rust extraction loads the
+          # whole crate graph, and rustc ran out of memory with 8 GB.
           - language: rust
-            runner: nscloud-ubuntu-24.04-amd64-8x16
+            runner: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
