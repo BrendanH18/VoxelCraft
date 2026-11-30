@@ -1058,6 +1058,19 @@ impl Game {
                     }
                 }
                 EntityEvent::BreakBlock { cell } => smashed.push(cell),
+                // v1.0 second gap round R12b: `ZombieAttackTurtleEggGoal`'s
+                // `removeBlock` (no drops; its goal checked `mobGriefing`).
+                EntityEvent::ZombieBrokeEgg { cell } => {
+                    if let Some(block) = self
+                        .world
+                        .get_block(cell)
+                        .filter(|&b| crate::world::overworld_blocks::egg_stage(b).is_some())
+                    {
+                        self.world.set_block(cell, crate::world::block::Block::AIR);
+                        self.world.particles.push(crate::particles::Request::Break { cell, block });
+                        self.audio.block_break(block, cell);
+                    }
+                }
                 // Level event 2008 (`LevelEventHandler`): one explosion particle.
                 // v1.0 gap Track 2f: level event 2001 at a block that stays.
                 EntityEvent::DestroyEffect { cell } => {
