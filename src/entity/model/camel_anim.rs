@@ -353,6 +353,10 @@ pub const DASH: Anim = Anim {
                 c(0.5, [-45.0, 0.0, 0.0]),
             ],
         ),
+        // R11d: the ears fold back through the dash (`left_ear`,
+        // `right_ear`), now that they are parts of their own (R6).
+        rot(LeftEar, &[l(0.0, [0.0, -67.5, 0.0]), l(0.5, [0.0, -67.5, 0.0])]),
+        rot(RightEar, &[l(0.0, [0.0, 67.5, 0.0]), l(0.5, [0.0, 67.5, 0.0])]),
     ],
 };
 
@@ -597,5 +601,11 @@ mod tests {
         // + (202.5 − 67.5 − 337.5 + 67.5) × 0.064).
         let want = 0.5 * (135.0 + 45.0 * 0.4 + 180.0 * 0.16 - 135.0 * 0.064);
         assert!((a.rot(Tail)[0] - want).abs() < 1e-3, "{} vs {want}", a.rot(Tail)[0]);
+        // R11d: `CAMEL_DASH` folds the ears back the whole dash.
+        for t in [0.0, 3.5, 9.75] {
+            let mut o = Offsets::default();
+            DASH.apply(t, &mut o);
+            assert_eq!((o.rot(LeftEar), o.rot(RightEar)), ([0.0, -67.5, 0.0], [0.0, 67.5, 0.0]), "{t}");
+        }
     }
 }

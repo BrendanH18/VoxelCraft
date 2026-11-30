@@ -21,7 +21,7 @@ each blockstate variant (the model turned by its `x` and `y` without
 - `tests/fixtures/java/26.3/block_model_uvs.json`: every face's world
   rectangle and each vertex's position and Java UV, for the mesh test.
 
-- v1.0 second gap round R6: in the same file, `JAVA_FACES`, every face of
+- v1.0 second gap round R6 (and R6b, appended): in the same file, `JAVA_FACES`, every face of
   the models the detail quad can't hold baked as `FaceBakery` bakes them
   (element rotations, rescale, uvlock, Java's facing and winding), and
   the families' rows of face indices (`J_*`); and
@@ -339,7 +339,33 @@ def uv_lock(state, face):
     return inverse(matmul(inverse(L2G[side]), action))
 
 
-def bake(jar, model, xr, yr, uvlock, keep):
+def resolved_textures(jar, model):
+    """The model's texture variables with its parents', each followed to
+    the texture it names (without namespace and folder)."""
+    tex = {}
+    m = jar.model(model)
+    while True:
+        for k, v in m.get("textures", {}).items():
+            tex.setdefault(k, v)
+        if "parent" not in m:
+            break
+        m = jar.model(m["parent"])
+
+    def name(var):
+        v = var
+        for _ in range(8):
+            if not v.startswith("#") and v in tex and not tex[v].startswith("minecraft:") and "/" not in tex[v]:
+                v = "#" + tex[v]
+            if v.startswith("#"):
+                v = tex.get(v[1:], v)
+            else:
+                break
+        return v.split("/")[-1]
+
+    return name
+
+
+def bake(jar, model, xr, yr, uvlock, keep, by_name=False):
     """Every face of `model` turned by the blockstate's `x` and `y`
     (`uvlock` as the variant says), as `FaceBakery.bakeQuad` bakes it:
     vertices in `FaceInfo` order, then each turned about its element's
@@ -351,6 +377,7 @@ def bake(jar, model, xr, yr, uvlock, keep):
     uvs) with vertices in blocks and uvs in texture units."""
     out = []
     state = state_matrix(xr, yr)
+    texture_name = resolved_textures(jar, model) if by_name else None
     m = jar.model(model)
     ao = m.get("ambientocclusion")
     name = model
@@ -409,7 +436,7 @@ def bake(jar, model, xr, yr, uvlock, keep):
                     GAME_FACE[DIRS[facing]],
                     GAME_FACE[DIRS[shade or facing]],
                     cull,
-                    fd["texture"].lstrip("#"),
+                    texture_name(fd["texture"]) if by_name else fd["texture"].lstrip("#"),
                     bool(er)
                     and any(
                         abs(x) > 1e-9 for x in (rot.get("angle", 0), rot.get("x", 0), rot.get("y", 0), rot.get("z", 0))
@@ -431,14 +458,17 @@ class Baked:
         self.index = {}
         self.tables = []
 
-    def family(self, jar, name, rows, textures, fixture, family):
-        """`rows`: (label, [(model, x, y, uvlock)], keep)."""
+    def family(self, jar, name, rows, textures, fixture, family, by_name=False):
+        """`rows`: (label, [(model, x, y, uvlock)], keep). With `by_name`,
+        `textures` names the textures themselves rather than the models'
+        variables (for families whose models share a variable name for
+        different textures)."""
         table = []
         for label, applied, keep in rows:
             ids = []
             fix = []
             for model, xr, yr, lock in applied:
-                for gf, shade, cull, tex, rotated, verts, uvs, no_ao in bake(jar, model, xr, yr, lock, keep):
+                for gf, shade, cull, tex, rotated, verts, uvs, no_ao in bake(jar, model, xr, yr, lock, keep, by_name):
                     pos = [[int(round(c * UNIT)) for c in v] for v in verts]
                     uv = [[int(round(c * UNIT)) for c in t] for t in uvs]
                     if any(not 0 <= c <= UNIT for t in uv for c in t):
@@ -506,10 +536,10 @@ def baked_families(jar, baked, fixture):
                 return v
         raise KeyError(key)
 
-    def simple(name, state, keys, textures, family, keep=every):
+    def simple(name, state, keys, textures, family, by_name=False, keep=every):
         vs = variants(state)
         rows = [(k, variant_apps(pick(vs, k)), keep) for k in keys]
-        baked.family(jar, name, rows, textures, fixture, family)
+        baked.family(jar, name, rows, textures, fixture, family, by_name)
 
     # Row orders (the Rust side reads them): facing rows south, north,
     # east, west; six-way rows down, up, north, south, west, east.
@@ -579,7 +609,9 @@ def baked_families(jar, baked, fixture):
         rows.append((f"bottles={bits:03b}", applied, every))
     baked.family(jar, "J_BREWING_STANDS", rows, ["base", "stand"], fixture, "j_brewing_stands")
     # Lanterns: only the handle's turned planes (the rest is LANTERNS).
-    simple("J_LANTERN_HANDLES", "lantern", ["hanging=false", "hanging=true"], ["lantern"], "j_lantern_handles", turned)
+    simple(
+        "J_LANTERN_HANDLES", "lantern", ["hanging=false", "hanging=true"], ["lantern"], "j_lantern_handles", keep=turned
+    )
     simple("J_STEMS", "pumpkin_stem", [f"age={a}" for a in range(8)], ["stem"], "j_stems")
     simple(
         "J_ATTACHED_STEMS",
@@ -656,6 +688,221 @@ def baked_families(jar, baked, fixture):
         ["slab", "top", "unlit", "lit"],
         fixture,
         "j_comparator_subtract_glows",
+    )
+    # v1.0 second gap round R6b (appended, so the faces above keep their
+    # indices). Beds: row = head * 4 + facing; red's models (every colour
+    # is the same template with its own textures).
+    simple(
+        "J_BEDS",
+        "red_bed",
+        [f"facing={f},part={p}" for p in ("foot", "head") for f in facings],
+        ["down", "up", "north", "south", "west", "east"],
+        "j_beds",
+    )
+
+    def random(name, state, keys, textures, family, by_name=False):
+        """One row per weighted alternative of each key, in the
+        blockstate's order (`variants::pick` chooses among them)."""
+        vs = variants(state)
+        rows = []
+        for k in keys:
+            v = pick(vs, k)
+            for i, alt in enumerate(v if isinstance(v, list) else [v]):
+                rows.append((f"{k} #{i}", variant_apps(alt), every))
+        baked.family(jar, name, rows, textures, fixture, family, by_name)
+
+    def multipart(name, state, props, textures, family, by_name=False):
+        """A row per property set in `props` (dicts of strings), every part
+        whose `when` matches applied (an `OR` of alternatives, or plain
+        values with `|`)."""
+        parts = jar.blockstate(state)["multipart"]
+
+        def matches(when, have):
+            if "OR" in when:
+                return any(matches(w, have) for w in when["OR"])
+            return all(have.get(k) in str(v).split("|") for k, v in when.items())
+
+        rows = []
+        for have in props:
+            applied = []
+            for part in parts:
+                when = part.get("when")
+                if when and not matches(when, have):
+                    continue
+                applied.extend(variant_apps(part["apply"]))
+            label = ",".join(f"{k}={v}" for k, v in have.items())
+            rows.append((label, applied, every))
+        baked.family(jar, name, rows, textures, fixture, family, by_name)
+
+    # UX-01's explicit-UV families (R6b). Row orders as each comment says.
+    # Scaffolding: stable, then the unstable (`bottom=true`) model.
+    simple("J_SCAFFOLDING", "scaffolding", ["bottom=false", "bottom=true"], ["top", "side", "bottom"], "j_scaffolding")
+    # End portal frames: row = eye * 4 + facing.
+    simple(
+        "J_END_PORTAL_FRAMES",
+        "end_portal_frame",
+        [f"eye={e},facing={f}" for e in ("false", "true") for f in facings],
+        ["bottom", "top", "side", "eye"],
+        "j_end_portal_frames",
+    )
+    # Daylight detectors: row = inverted.
+    simple(
+        "J_DAYLIGHT_DETECTORS",
+        "daylight_detector",
+        ["inverted=false", "inverted=true"],
+        ["top", "side"],
+        "j_daylight_detectors",
+    )
+    simple("J_DRAGON_EGGS", "dragon_egg", [""], ["all"], "j_dragon_eggs")
+    simple("J_HEAVY_CORES", "heavy_core", [""], ["all"], "j_heavy_cores")
+    # Composters: row = level (0-8).
+    multipart(
+        "J_COMPOSTERS",
+        "composter",
+        [{"level": str(n)} for n in range(9)],
+        ["composter_bottom", "composter_top", "composter_side", "composter_compost", "composter_ready"],
+        "j_composters",
+        True,
+    )
+    # Sea pickles: row = ((pickles - 1) * 2 + waterlogged) * 4 + the
+    # random turn.
+    random(
+        "J_SEA_PICKLES",
+        "sea_pickle",
+        [f"pickles={n},waterlogged={w}" for n in range(1, 5) for w in ("false", "true")],
+        ["all"],
+        "j_sea_pickles",
+    )
+    # Turtle eggs: row = ((eggs - 1) * 3 + hatch) * 4 + the random turn.
+    random(
+        "J_TURTLE_EGGS",
+        "turtle_egg",
+        [f"eggs={n},hatch={h}" for n in range(1, 5) for h in range(3)],
+        ["turtle_egg", "turtle_egg_slightly_cracked", "turtle_egg_very_cracked"],
+        "j_turtle_eggs",
+        True,
+    )
+    # Tripwire hooks: row = facing * 4 + attached * 2 + powered.
+    simple(
+        "J_TRIPWIRE_HOOKS",
+        "tripwire_hook",
+        [f"attached={a},facing={f},powered={p}" for f in facings for a in ("false", "true") for p in ("false", "true")],
+        ["hook", "wood", "tripwire"],
+        "j_tripwire_hooks",
+    )
+    # Tripwire: row = attached * 16 + north | east << 1 | south << 2 |
+    # west << 3.
+    keys = []
+    for a in ("false", "true"):
+        for bits in range(16):
+            on = {d: str(bool(bits >> i & 1)).lower() for i, d in enumerate(("north", "east", "south", "west"))}
+            keys.append(f"attached={a},east={on['east']},north={on['north']},south={on['south']},west={on['west']}")
+    simple("J_TRIPWIRES", "tripwire", keys, ["texture"], "j_tripwires")
+    # Big dripleaves: row = facing * 4 + tilt (none, unstable, partial,
+    # full); stems: row = facing; small dripleaves: row = facing * 2 +
+    # upper.
+    simple(
+        "J_BIG_DRIPLEAVES",
+        "big_dripleaf",
+        [f"facing={f},tilt={t}" for f in facings for t in ("none", "unstable", "partial", "full")],
+        ["top", "side", "tip", "stem"],
+        "j_big_dripleaves",
+    )
+    simple("J_DRIPLEAF_STEMS", "big_dripleaf_stem", [f"facing={f}" for f in facings], ["stem"], "j_dripleaf_stems")
+    simple(
+        "J_SMALL_DRIPLEAVES",
+        "small_dripleaf",
+        [f"facing={f},half={h}" for f in facings for h in ("lower", "upper")],
+        ["small_dripleaf_stem_bottom", "small_dripleaf_stem_top", "small_dripleaf_side", "small_dripleaf_top"],
+        "j_small_dripleaves",
+        True,
+    )
+    # Mangrove propagules: row 0 standing (every age), then hanging by age.
+    simple(
+        "J_PROPAGULES",
+        "mangrove_propagule",
+        ["age=0,hanging=false"] + [f"age={a},hanging=true" for a in range(5)],
+        ["mangrove_propagule", "mangrove_propagule_hanging"],
+        "j_propagules",
+        True,
+    )
+    # Vines: row = the wall (south, north, east, west), a vine on that wall
+    # alone.
+    multipart(
+        "J_VINES",
+        "vine",
+        [{d: str(d == f).lower() for d in ("north", "east", "south", "west", "up")} for f in facings],
+        ["vine"],
+        "j_vines",
+    )
+    # Crafters: row = orientation (`crafter::ORIENTATIONS`) * 4 + triggered
+    # * 2 + crafting.
+    orientations = [
+        "down_east",
+        "down_north",
+        "down_south",
+        "down_west",
+        "up_east",
+        "up_north",
+        "up_south",
+        "up_west",
+        "west_up",
+        "east_up",
+        "north_up",
+        "south_up",
+    ]
+    simple(
+        "J_CRAFTERS",
+        "crafter",
+        [
+            f"crafting={c},orientation={o},triggered={t}"
+            for o in orientations
+            for t in ("false", "true")
+            for c in ("false", "true")
+        ],
+        ["bottom", "top", "north", "south", "west", "east"],
+        "j_crafters",
+    )
+    # Vaults: row = ominous * 16 + state * 4 + facing.
+    simple(
+        "J_VAULTS",
+        "vault",
+        [
+            f"facing={f},ominous={o},vault_state={v}"
+            for o in ("false", "true")
+            for v in ("inactive", "active", "unlocking", "ejecting")
+            for f in facings
+        ],
+        ["front", "side", "top", "bottom"],
+        "j_vaults",
+    )
+    # Signs (drawn outside the terrain, `render::signs`): standing rows =
+    # rotation; wall rows = facing; hanging rows = attached * 16 +
+    # rotation; wall hanging rows = facing. Every wood's are oak's models
+    # with its own texture.
+    simple("J_SIGNS", "oak_sign", [f"rotation={r}" for r in range(16)], ["all"], "j_signs")
+    simple("J_WALL_SIGNS", "oak_wall_sign", [f"facing={f}" for f in facings], ["all"], "j_wall_signs")
+    simple(
+        "J_HANGING_SIGNS",
+        "oak_hanging_sign",
+        [f"attached={a},rotation={r}" for a in ("false", "true") for r in range(16)],
+        ["all"],
+        "j_hanging_signs",
+    )
+    simple(
+        "J_WALL_HANGING_SIGNS",
+        "oak_wall_hanging_sign",
+        [f"facing={f}" for f in facings],
+        ["all"],
+        "j_wall_hanging_signs",
+    )
+    # Sniffer eggs: row = hatch.
+    simple(
+        "J_SNIFFER_EGGS",
+        "sniffer_egg",
+        [f"hatch={h}" for h in range(3)],
+        ["north", "east", "south", "west", "top", "bottom"],
+        "j_sniffer_eggs",
     )
 
 

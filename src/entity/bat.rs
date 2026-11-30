@@ -72,10 +72,12 @@ impl Mob {
             return;
         };
         let mut dm = self.vel * 0.05;
+        let mut took_off = false;
         if alive {
             if s.resting {
                 if !ceiling || s.wake {
                     s.resting = false;
+                    took_off = true;
                 } else if rng.next_int(200) == 0 {
                     // `yHeadRot = nextInt(360)`; the plain look and body
                     // controls turn them toward each other after (Track 2d).
@@ -136,6 +138,11 @@ impl Mob {
             dm.y *= 0.6;
         }
         self.vel = dm * 20.0;
+        // R16c: level event 1025 as it wakes, `BAT_TAKEOFF` (0.05,
+        // `(r - r) × 0.2 + 1`) at its block.
+        if took_off {
+            self.cry_after = Some(super::MobSound::Event(crate::event_cues::Cue::BatTakeoff));
+        }
     }
 }
 fn sign(n: f64) -> f64 {

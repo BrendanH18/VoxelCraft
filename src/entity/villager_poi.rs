@@ -54,6 +54,30 @@ pub(crate) enum Memory {
     Meeting = 2,
 }
 
+/// R13b: a POI ticket a villager in another dimension holds here (Java's
+/// tickets stay with the `PoiManager` of the memory's dimension until the
+/// memory is forgotten): the kind (0 home, 1 job site or potential job site,
+/// 2 meeting point) and the POI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct AwayClaim {
+    pub kind: u8,
+    pub pos: IVec3,
+}
+
+/// R13b: the memories of villager `v` that belong to another dimension, as
+/// the tickets they hold there.
+pub(crate) fn away_claims(
+    v: &super::villager::Villager,
+) -> impl Iterator<Item = (crate::world::terrain::Dimension, AwayClaim)> + '_ {
+    let memories = [
+        (Memory::PotentialJob as usize, v.potential_job, 1),
+        (Memory::Home as usize, v.home, 0),
+        (Memory::Meeting as usize, v.meeting, 2),
+        (JOB, v.job, 1),
+    ];
+    memories.into_iter().filter_map(move |(k, pos, kind)| Some((v.dims[k]?, AwayClaim { kind, pos: pos? })))
+}
+
 /// `AcquirePoi.JitteredLinearRetry`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Retry {
@@ -139,7 +163,12 @@ impl Entities {
                 && !v.fleeing
                 && !v.sleeping
             {
-                v.restock(game_time, day);
+                // R13b: `shouldRestock` is the first `getOffers` of a new
+                // profession's villager.
+                if v.restock_reads_offers(game_time, day) {
+                    self.read_offers(i);
+                }
+                self.mobs[i].villager.as_mut().unwrap().restock(game_time, day);
             }
             // The brain starts its behaviours in priority order, then ticks
             // the running ones: `ValidateNearbyPoi` (0), `PoiCompetitorScan`
@@ -147,6 +176,8 @@ impl Entities {
             // start (7), `YieldJobSite` (8), `AcquirePoi` for the home and
             // meeting point, `AssignProfessionFromJobSite` and
             // `ResetProfession` (10); then the walk's tick and timeout.
+            // R13b: the brain's sensors tick before its behaviours.
+            self.sense_nearest_living(i, ticks);
             self.validate_pois(world, i, &occupied);
             self.compete_for_job_site(world, i);
             self.acquire_poi(world, i, Memory::PotentialJob, now, &occupied);
@@ -159,12 +190,45 @@ impl Entities {
         }
     }
 
+    /// R13b: the tickets this level's villagers (loaded and stored) hold in
+    /// other dimensions, for the game to hand to those levels.
+    pub fn away_claims(&self) -> Vec<(crate::world::terrain::Dimension, AwayClaim)> {
+        let mut out: Vec<_> = self
+            .mobs
+            .iter()
+            .filter(|m| m.alive() && m.kind == MobKind::Villager)
+            .filter_map(|m| m.villager.as_deref())
+            .flat_map(away_claims)
+            .collect();
+        out.extend(self.storage.away_claims());
+        out
+    }
+
+    /// R13b: the tickets villagers in other dimensions hold on this level's
+    /// POIs (`away_claims` of the other levels); they count as claims here.
+    pub fn set_foreign_claims(&mut self, claims: impl IntoIterator<Item = AwayClaim>) {
+        self.foreign_claims.clear();
+        self.foreign_claims.extend(claims);
+    }
+
     /// Every remembered POI of this dimension holds a ticket (stored
-    /// villagers' through the storage index).
-    fn rebuild_poi_claims(&mut self) {
+    /// villagers' through the storage index; R13b: villagers' in other
+    /// dimensions through [`Entities::set_foreign_claims`]).
+    pub(super) fn rebuild_poi_claims(&mut self) {
         self.claimed_beds.clear();
         self.claimed_jobs.clear();
         self.claimed_meetings.clear();
+        for c in &self.foreign_claims {
+            match c.kind {
+                0 => {
+                    self.claimed_beds.insert(c.pos);
+                }
+                1 => {
+                    self.claimed_jobs.insert(c.pos);
+                }
+                _ => *self.claimed_meetings.entry(c.pos).or_default() += 1,
+            }
+        }
         for m in &self.mobs {
             if !m.alive() || m.kind != MobKind::Villager {
                 continue;
@@ -307,29 +371,50 @@ impl Entities {
         }
     }
 
-    /// Villagers in the 16-block box around villager `i`, nearest first
-    /// (`NEAREST_LIVING_ENTITIES`).
-    fn nearby_villagers(&self, i: usize) -> Vec<usize> {
-        let pos = self.mobs[i].pos;
-        let mut near = Vec::new();
-        self.mob_index.visit(pos, NEARBY, |j| {
+    /// R13b: `NearestLivingEntitySensor`'s tick for villager `i`: its first
+    /// scan comes `nextInt(20)` ticks after the sensor starts, then one
+    /// every 20 ticks: the living entities whose boxes meet its box grown by
+    /// 16 each way, nearest first (the villagers among them, which is all
+    /// its readers here use).
+    pub(super) fn sense_nearest_living(&mut self, i: usize, ticks: i64) {
+        let first = self.rng.next_int(20) as i32;
+        let v = self.mobs[i].villager.as_mut().unwrap();
+        let left = v.sense_in.get_or_insert(first);
+        *left -= ticks as i32;
+        if *left > 0 {
+            return;
+        }
+        *left = 20;
+        let m = &self.mobs[i];
+        let (pos, (lo, hi)) = (m.pos, m.aabb());
+        let (lo, hi) = (lo - DVec3::splat(NEARBY), hi + DVec3::splat(NEARBY));
+        let mut near: Vec<(f64, u32)> = Vec::new();
+        self.mob_index.visit(pos, NEARBY + 4.0, |j| {
             let o = &self.mobs[j];
-            let d = (o.pos - pos).abs();
+            let (a, b) = o.aabb();
             if j != i
                 && o.alive()
                 && o.kind == MobKind::Villager
                 && o.villager.is_some()
-                && d.x <= NEARBY
-                && d.y <= NEARBY
-                && d.z <= NEARBY
+                && a.cmplt(hi).all()
+                && b.cmpgt(lo).all()
             {
-                near.push(j);
+                near.push((o.pos.distance_squared(pos), o.uid));
             }
         });
-        near.sort_by(|&a, &b| {
-            self.mobs[a].pos.distance_squared(pos).total_cmp(&self.mobs[b].pos.distance_squared(pos)).then(a.cmp(&b))
-        });
-        near
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        self.mobs[i].villager.as_mut().unwrap().nearest_living = near.into_iter().map(|(_, u)| u).collect();
+    }
+
+    /// Villagers of villager `i`'s `NEAREST_LIVING_ENTITIES` (R13b: the
+    /// sensor's last scan) still alive, nearest first.
+    fn nearby_villagers(&self, i: usize) -> Vec<usize> {
+        let v = self.mobs[i].villager.as_ref().unwrap();
+        v.nearest_living
+            .iter()
+            .filter_map(|&u| self.mobs.iter().position(|o| o.uid == u))
+            .filter(|&j| j != i && self.mobs[j].alive() && self.mobs[j].villager.is_some())
+            .collect()
     }
 
     /// `YieldJobSite`: an unemployed adult with a potential job site gives
@@ -447,7 +532,11 @@ impl Entities {
             }
             let free = match memory {
                 Memory::Home => !self.claimed_beds.contains(&p) && !self.storage.claims_bed(p),
-                Memory::Meeting => self.claimed_meetings.get(&p).copied().unwrap_or(0) < MEETING_TICKETS,
+                // R13b: stored villagers' tickets count too.
+                Memory::Meeting => {
+                    u32::from(self.claimed_meetings.get(&p).copied().unwrap_or(0)) + self.storage.meeting_claims(p)
+                        < u32::from(MEETING_TICKETS)
+                }
                 Memory::PotentialJob => !self.claimed_jobs.contains(&p) && !self.storage.claims_job(p),
             };
             if !free {

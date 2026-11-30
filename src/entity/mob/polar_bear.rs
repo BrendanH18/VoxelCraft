@@ -104,7 +104,10 @@ impl Mob {
                 s.standing = true;
                 if s.warning == 0 {
                     s.warning = 40;
-                    events.push(EntityEvent::Sound { sound: MobSound::Ambient(MobKind::PolarBear), pos: self.pos });
+                    // R16c: `playWarningSound`'s `makeSound(POLAR_BEAR_WARNING)`
+                    // (its call stood in).
+                    let sound = self.voice_cue(crate::event_cues::Cue::PolarBearWarning);
+                    events.push(EntityEvent::Sound { sound, pos: self.pos });
                 }
             }
         } else {

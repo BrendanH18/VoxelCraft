@@ -150,7 +150,12 @@ impl World {
 
     pub(super) fn automation_tick(&mut self, p: IVec3, b: Block) {
         match r::component(b) {
-            Some(Component::Dispenser { facing, dropper }) => self.dispense(p, facing, dropper),
+            Some(Component::Dispenser { facing, dropper }) => {
+                // R16c: the dispense's level event, from what it did.
+                let before = self.dispense_watch(p);
+                self.dispense(p, facing, dropper);
+                self.dispense_sound(p, dropper, before);
+            }
             // Hoppers tick as block entities (`tick_hoppers`); a scheduled
             // tick from an older save only enrols the hopper.
             Some(Component::Hopper { .. }) => self.register_hopper(p),
@@ -441,7 +446,7 @@ impl World {
                         // `setChanged` updates comparators at once
                         // (`updateNeighbourForOutputSignal`), not at the
                         // start of the next tick.
-                        self.drain_redstone_changes();
+                        self.flush_redstone_changes();
                     }
                 }
                 Some(_) => {
@@ -896,6 +901,57 @@ impl World {
         self.queue_dispensed(p, facing, Output::Item, one);
     }
 
+    /// R16c: what a dispense can change, to tell afterwards which sound
+    /// it made: the nine slots and the queues it hands work to.
+    fn dispense_watch(&self, p: IVec3) -> ([Option<Stack>; 9], usize, usize, usize) {
+        let mut slots = [None; 9];
+        if let Some(c) = self.chest(p) {
+            slots.copy_from_slice(&c.slots[..9]);
+        }
+        (slots, self.automation.output.len(), self.automation.deferred.len(), self.primed_tnt.len())
+    }
+
+    /// R16c: the level event a dispense plays (`DispenserBlock.dispenseFrom`,
+    /// `DropperBlock.dispenseFrom` and the behaviours' `playSound`): 1001
+    /// (`block.dispenser.fail`) with nothing to dispense or when an optional
+    /// behaviour did nothing; a projectile's 1002 (`launch`); otherwise
+    /// 1000 (`dispense`). A dropper feeding a container plays nothing, and
+    /// a dispense that waits for the entity pass plays its sound there. A
+    /// spawn egg that can't spawn still plays 1000 (its behaviour is a
+    /// default one); with nothing changed the slot isn't known, so that is
+    /// told by every filled slot holding a spawn egg.
+    fn dispense_sound(&mut self, p: IVec3, dropper: bool, before: ([Option<Stack>; 9], usize, usize, usize)) {
+        use crate::event_cues::Cue;
+        let (slots, output, deferred, primed) = before;
+        if self.automation.deferred.len() > deferred {
+            return;
+        }
+        let out = self.automation.output.get(output..).unwrap_or_default().iter().find(|o| o.0 == p);
+        let cue = if slots.iter().all(Option::is_none) {
+            Cue::DispenserFail
+        } else if let Some(&(_, _, kind, stack)) = out {
+            match kind {
+                Output::Shot => match dispensing::projectile(stack.item).map(|c| c.event) {
+                    Some(1002) => Cue::DispenserLaunch,
+                    // Rockets, fire charges and wind charges play their
+                    // own launch events (1004, 1018, 1051).
+                    _ => return,
+                },
+                _ => Cue::DispenserDispense,
+            }
+        } else if dropper {
+            return;
+        } else if self.chest(p).is_some_and(|c| c.slots[..9] != slots)
+            || self.primed_tnt.len() > primed
+            || slots.iter().flatten().all(|s| dispensing::behaviour(s.item) == Behaviour::SpawnEgg)
+        {
+            Cue::DispenserDispense
+        } else {
+            Cue::DispenserFail
+        };
+        self.block_cue_sound(p, cue);
+    }
+
     /// `DispenserBlockEntity.insertItem`: the first empty or matching slot.
     pub(super) fn insert_dispenser(&mut self, p: IVec3, stack: Stack) -> Option<Stack> {
         self.insert_container(p, stack, IVec3::Y)
@@ -1040,6 +1096,9 @@ impl World {
         } else {
             self.hopper_phase(Some(entities));
         }
+        // R15c: the entity pass's container and cart changes tell
+        // comparators before the tick ends.
+        self.flush_redstone_changes();
     }
 
     /// `ejectItems` into minecart `i`: the first hopper slot whose one item

@@ -220,6 +220,69 @@ fn fill_payment(session: &mut PlayerSession, slot: usize, cost: &Stack) {
 }
 
 impl Game {
+    /// R16c: `LivingEntity.onEquipItem` for gear put on through the host's
+    /// mount screen: a saddle's `getEquipSound(SADDLE)`, and horse or
+    /// nautilus armor's or a llama carpet's equip sound (the right-click
+    /// path plays its own in `Entities::use_mount`).
+    pub(super) fn mount_gear_notify(&mut self) {
+        let Container::Minecart(id) = self.body.container else {
+            self.mount_seen = None;
+            return;
+        };
+        let Some(slots) = self.mobs.entities.vehicle_slots(id) else { return };
+        let Some(m) = self.mobs.entities.mount(id) else { return };
+        let gear = [slots.first().copied().flatten().map(|s| s.item), slots.get(1).copied().flatten().map(|s| s.item)];
+        let seen = self.mount_seen.replace((id, gear));
+        let Some((was_id, was)) = seen.filter(|(was_id, _)| *was_id == id) else { return };
+        let _ = was_id;
+        let (kind, pos, in_water) = (m.kind, m.pos, m.in_water);
+        use voxelcraft::entity::MobSound;
+        let mut sounds = Vec::new();
+        if gear[0] != was[0]
+            && gear[0] == Some(crate::item::Item::SADDLE)
+            && let Some(cue) = voxelcraft::entity::mounts::saddle_cue(kind, in_water)
+        {
+            sounds.push(MobSound::Event(cue));
+        }
+        if gear[1] != was[1]
+            && let Some(item) = gear[1]
+        {
+            if let Some(cue) = voxelcraft::combat_cues::Cue::equip(item) {
+                sounds.push(MobSound::MobEquip(cue, false));
+            } else if kind == voxelcraft::entity::MobKind::Llama {
+                sounds.push(MobSound::Event(voxelcraft::event_cues::Cue::LlamaSwag));
+            }
+        }
+        for sound in sounds {
+            self.mobs.entities.play_sound_at(sound, pos);
+        }
+    }
+
+    /// R16c: `MerchantContainer.updateSellItem`'s `notifyTradeUpdated` for
+    /// the host's merchant screen: whenever its payment slots change (a
+    /// click, a drag, an offer button, a quick move, a controller or the
+    /// result taken), the merchant hears whether the result slot holds a
+    /// trade ([`voxelcraft::entity::Entities::notify_trade_updated`]).
+    pub(super) fn trade_notify(&mut self) {
+        let Container::Trading(id) = self.body.container else {
+            self.trade_seen = None;
+            return;
+        };
+        let payment = [self.session.work[0], self.session.work[1]];
+        let seen = self.trade_seen.replace((id, payment));
+        // The screen opens with empty slots, which updates nothing.
+        if seen == Some((id, payment)) || seen.is_none_or(|(was, _)| was != id) && payment == [None, None] {
+            return;
+        }
+        let valid = self
+            .mobs
+            .entities
+            .merchant(id)
+            .and_then(|m| m.villager.as_deref())
+            .is_some_and(|v| sell_item(v, &self.session).1.is_some());
+        self.mobs.entities.notify_trade_updated(id, valid);
+    }
+
     /// Opens trading with a targeted merchant that has offers: Java's new
     /// screen starts on the first offer, scrolled to the top.
     pub(super) fn open_merchant(&mut self, id: u64) {

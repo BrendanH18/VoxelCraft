@@ -495,13 +495,19 @@ impl Entities {
         if !m.baby && crate::content::harness::colour(item).is_some() && s.slots[1].is_none() {
             s.slots[1] = Some(Stack { count: 1, ..held? });
             m.persistent = true;
+            // R16c: `onEquipItem`'s `HARNESS_EQUIP` (1, 1).
+            let at = m.pos;
+            self.play_cue_at(crate::event_cues::Cue::HappyGhastEquip, at);
             return Some(Use::Harnessed);
         }
         // `canShearEquipment`: not while anyone rides.
         if item == Item::SHEARS && passengers(s).next().is_none() {
             let stack = s.slots[1].take()?;
             let pos = m.pos + DVec3::Y * m.shape().height;
+            // R16c: the harness's `shearingSound`, `HARNESS_UNEQUIP` (1, 1).
+            let at = m.pos;
             self.scatter(stack, pos);
+            self.play_cue_at(crate::event_cues::Cue::HappyGhastUnequip, at);
             return Some(Use::Sheared);
         }
         None
@@ -556,6 +562,7 @@ impl Entities {
             })
             .map(|p| p.pos)
             .collect();
+        let mut goggles = Vec::new();
         for m in &mut self.mobs {
             if m.kind != MobKind::HappyGhast || !m.alive() || !m.simulation_active {
                 continue;
@@ -570,6 +577,17 @@ impl Entities {
             let pos = m.pos;
             let height = m.shape().height;
             let aboard = m.mount.as_ref().is_some_and(|s| passengers(s).next().is_some());
+            // R16c: `addPassenger`'s `HARNESS_GOGGLES_DOWN` as the first
+            // passenger boards, `removePassenger`'s `HARNESS_GOGGLES_UP` as
+            // the last leaves (1, 1).
+            if aboard != m.happy_ghast.as_ref().unwrap().goggles_down {
+                let cue = if aboard {
+                    crate::event_cues::Cue::HappyGhastHarnessGogglesDown
+                } else {
+                    crate::event_cues::Cue::HappyGhastHarnessGogglesUp
+                };
+                goggles.push((cue, pos));
+            }
             m.happy_ghast.as_mut().unwrap().goggles_down = aboard;
             for _ in 0..ticks {
                 let h = m.happy_ghast.as_mut().unwrap();
@@ -621,6 +639,9 @@ impl Entities {
                     .filter(|a| a.distance(m.pos) <= FOLLOW_RANGE)
                     .min_by(|a, b| a.distance_squared(m.pos).total_cmp(&b.distance_squared(m.pos)));
             }
+        }
+        for (cue, pos) in goggles {
+            self.play_cue_at(cue, pos);
         }
     }
 

@@ -587,7 +587,7 @@ impl World {
         if let Some(chest) = self.chests.get_mut(&p) {
             chest.slots = slots;
         }
-        self.redstone_changed(p);
+        self.container_changed(p);
     }
 
     /// Whether the container at `p` takes `stack`: a shulker box takes no

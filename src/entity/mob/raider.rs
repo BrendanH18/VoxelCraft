@@ -44,46 +44,39 @@ impl Mob {
             if !self.idle_look_allows(1, false) {
                 return Some((None, 1));
             }
+            self.stop_village_walk();
             let speed = self.goal_speed(raid::BANNER_WALK_SPEED);
             return Some((Some((self.pursue(world, banner, speed, true, false, rng), speed)), 1));
         }
         // `PathfindToRaidGoal`: outside the village, a random spot up to 15
-        // blocks toward the centre, at 1.0.
-        if let Some(center) = r.raid_center {
-            if !r.in_village {
-                if !self.idle_look_allows(3, false) {
-                    return Some((None, 3));
-                }
-                let speed = self.goal_speed(1.0);
-                // R13: with no spot found this tick the goal holds, unmoving.
-                let Some(goal) = self.raid_step_toward(world, ctx, center, rng) else {
-                    return Some((Some((None, 0.0)), 3));
-                };
-                return Some((Some((self.pursue(world, goal, speed, true, false, rng), speed)), 3));
+        // blocks toward the centre, at 1.0. It replaces a running village
+        // walk (priority 3 over 4).
+        if let Some(center) = r.raid_center
+            && !r.in_village
+        {
+            if !self.idle_look_allows(3, false) {
+                return Some((None, 3));
             }
-            // `RaiderMoveThroughVillageGoal(1.05, 1)`: walk to a home, then
-            // remember it among the last three.
-            if let Some(home) = r.village_target {
-                if !self.idle_look_allows(4, false) {
-                    return Some((None, 4));
-                }
-                let at = home.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
-                let reach = self.shape().half_width * 2.0 + 1.0;
-                if (at - self.pos).with_y(0.0).length() < reach {
-                    let s = self.illager.as_mut().unwrap();
-                    if s.raider.visited.len() > 2 {
-                        s.raider.visited.remove(0);
-                    }
-                    s.raider.visited.push(home);
-                    s.raider.village_target = None;
-                    self.stop_navigation();
-                    return None;
-                }
-                // `start`: `setNoActionTime(0)`.
-                self.idle = 0.0;
-                let speed = self.goal_speed(raid::VILLAGE_WALK_SPEED);
-                return Some((Some((self.pursue(world, at, speed, true, false, rng), speed)), 4));
-            }
+            self.stop_village_walk();
+            let speed = self.goal_speed(1.0);
+            // R13: with no spot found this tick the goal holds, unmoving.
+            let Some(goal) = self.raid_step_toward(world, ctx, center, rng) else {
+                return Some((Some((None, 0.0)), 3));
+            };
+            return Some((Some((self.pursue(world, goal, speed, true, false, rng), speed)), 3));
+        }
+        // `RaiderMoveThroughVillageGoal(1.05, 1)` (R13b: Java's lifecycle).
+        let walking = self
+            .illager
+            .as_ref()
+            .is_some_and(|s| s.raider.village_target.is_some() || !s.raider.village_near.is_empty());
+        if walking && !self.idle_look_allows(4, false) {
+            return Some((None, 4));
+        }
+        if let Some(wish) = self.village_walk(world, ctx, rng) {
+            return Some((Some(wish), 4));
+        }
+        if self.illager.as_ref().is_some_and(|s| s.raider.raid_center.is_some()) {
             return None;
         }
         if !self.idle_look_allows(4, false) {
@@ -92,11 +85,95 @@ impl Mob {
         self.patrol_goal(world, rng).map(|w| (Some(w), 4))
     }
 
+    /// R13b: `RaiderMoveThroughVillageGoal(1.05, 1)`. On the selector's
+    /// full update a running walk continues while its navigation isn't
+    /// done, it has no target and it is farther than its width plus 1 from
+    /// the home's centre and isn't `stuck`; `stop` remembers the home among
+    /// the last three visited when within 1 of its centre. A stopped walk
+    /// can start again with the home the raid tick drew (`canUse`):
+    /// `start` resets `noActionTime` and walks to the home; when the walk
+    /// is done (`tick`) it walks to `DefaultRandomPos.getPosTowards(16, 7,
+    /// home, PI/10)`, else `(8, 7, home, PI/2)`, else it is stuck.
+    pub(super) fn village_walk<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx, rng: &mut Rng) -> Option<Wish> {
+        let full = self.goals.full(self.uid);
+        let width = self.shape().half_width * 2.0;
+        let s = self.illager.as_ref()?;
+        if let Some(home) = s.raider.village_target
+            && full
+        {
+            let centre = home.as_dvec3() + DVec3::splat(0.5);
+            let near = centre.distance_squared(self.pos) < (width + 1.0) * (width + 1.0);
+            if self.nav.is_done() || near || s.raider.village_stuck {
+                self.stop_village_walk();
+            }
+        }
+        // `canUse` on the full update, after any `stop`.
+        let started = {
+            let r = &mut self.illager.as_mut()?.raider;
+            let near = std::mem::take(&mut r.village_near);
+            let pick = if r.village_target.is_none() && full && !near.is_empty() {
+                raid::draw_village_home(&near, &mut r.visited, rng)
+            } else {
+                None
+            };
+            match pick {
+                Some(home) => {
+                    r.village_target = Some(home);
+                    r.village_stuck = false;
+                    r.village_walk = Some(home.as_dvec3());
+                    true
+                }
+                None => false,
+            }
+        };
+        let home = self.illager.as_ref()?.raider.village_target?;
+        if started {
+            // `start`: `setNoActionTime(0)` and `moveTo(poiPos)`.
+            self.idle = 0.0;
+            self.stop_navigation();
+        }
+        let speed = self.goal_speed(raid::VILLAGE_WALK_SPEED);
+        let goal = self.illager.as_ref()?.raider.village_walk.unwrap_or(home.as_dvec3());
+        let mut dir = self.pursue(world, goal, speed, true, false, rng);
+        // `tick` (on full updates): a done walk heads on toward the home.
+        if (full || started) && self.nav.is_done() {
+            let towards = home.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
+            let next = self
+                .pos_towards(world, ctx, rng, 16, 7, towards, std::f64::consts::PI / 10.0)
+                .or_else(|| self.pos_towards(world, ctx, rng, 8, 7, towards, std::f64::consts::FRAC_PI_2));
+            let r = &mut self.illager.as_mut()?.raider;
+            match next {
+                Some(p) => {
+                    let at = p.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
+                    r.village_walk = Some(at);
+                    dir = self.pursue(world, at, speed, true, false, rng);
+                }
+                None => r.village_stuck = true,
+            }
+        }
+        Some((dir, speed))
+    }
+
+    /// R13b: `RaiderMoveThroughVillageGoal.stop`: within 1 of the home's
+    /// centre it joins the homes visited.
+    pub(super) fn stop_village_walk(&mut self) {
+        let pos = self.pos;
+        let Some(s) = self.illager.as_mut() else { return };
+        let r = &mut s.raider;
+        if let Some(home) = r.village_target.take() {
+            if (home.as_dvec3() + DVec3::splat(0.5)).distance_squared(pos) < 1.0 {
+                r.visited.push(home);
+            }
+            r.village_walk = None;
+            r.village_stuck = false;
+        }
+    }
+
     /// `PathfindToRaidGoal.tick`: when the last walk is done,
     /// `DefaultRandomPos.getPosTowards(mob, 15, 4, centre's bottom centre,
     /// PI / 2)` (R13: R10's port of it, with Java's ten tries, stable
     /// ground and walk values, in place of a point on the column surface).
-    fn raid_step_toward<W: MobWorld + ?Sized>(
+    pub(super) fn raid_step_toward<W: MobWorld + ?Sized>(
         &mut self,
         world: &W,
         ctx: &Ctx,
@@ -118,7 +195,11 @@ impl Mob {
     /// toward the patrol target, curving around it; the leader picks a new
     /// target within 10 blocks of the old and hands each step to its
     /// companions; a member with no companions stops patrolling.
-    fn patrol_goal<W: MobWorld + ?Sized>(&mut self, world: &W, rng: &mut Rng) -> Option<(Option<DVec3>, f64)> {
+    pub(super) fn patrol_goal<W: MobWorld + ?Sized>(
+        &mut self,
+        world: &W,
+        rng: &mut Rng,
+    ) -> Option<(Option<DVec3>, f64)> {
         let s = self.illager.as_mut()?;
         let r = &mut s.raider;
         if r.patrol_cooldown > 0 {
@@ -183,23 +264,63 @@ impl Mob {
     }
 
     /// `Raider.HoldGroundAttackGoal(10)` for pillagers and vindicators on
-    /// patrol outside a raid: with a target not yet within 10 blocks and
-    /// not hit by a player, stand still and watch it; within 10 blocks it
-    /// turns aggressive and the attack goal takes over.
-    pub(super) fn hold_ground(&mut self, target: Option<DVec3>) -> bool {
+    /// patrol outside a raid: with a target, not aggressive and not last
+    /// hurt by a player (R13b: `getLastHurtByMob`), it starts on the
+    /// selector's full update, stops its navigation and shouts the target
+    /// to every raider within 8 blocks; while the target is beyond 10 blocks
+    /// it watches it (30, 30) and grumbles one tick in 50, and within 10 it
+    /// turns aggressive. It stops on a full update once it no longer
+    /// applies, shouting the target again with `setAggressive(true)` to
+    /// those raiders and itself. Returns whether it holds `MOVE`.
+    pub(super) fn hold_ground(
+        &mut self,
+        target: Option<(DVec3, crate::entity::nether::Foe)>,
+        full: bool,
+        rng: &mut Rng,
+        events: &mut Vec<EntityEvent>,
+    ) -> bool {
         if !matches!(self.kind, MobKind::Pillager | MobKind::Vindicator) {
             return false;
         }
-        let hit_by_player = self.player_hit_left > 0.0;
+        let hurt_by_player = self
+            .hurt_by
+            .filter(|_| self.hurt_by_mob_ticks <= HURT_BY_MEMORY)
+            .is_some_and(|(foe, _)| matches!(foe, super::goals::Foe::Player(_)));
         let Some(s) = self.illager.as_mut() else { return false };
-        let Some(at) = target else { return false };
-        if s.raider.raid.is_some() || !s.raider.patrolling || s.aggressive || hit_by_player {
+        let applies =
+            target.is_some() && s.raider.raid.is_none() && s.raider.patrolling && !s.aggressive && !hurt_by_player;
+        if s.holding && full && !applies {
+            // `stop`.
+            s.holding = false;
+            if let Some((_, foe)) = target {
+                s.shout = Some((foe, true));
+                s.aggressive = true;
+            }
+        }
+        if !s.holding && full && applies {
+            // `start`.
+            s.holding = true;
+            s.shout = target.map(|(_, foe)| (foe, false));
+            self.stop_navigation();
+        }
+        let Some(s) = self.illager.as_mut() else { return false };
+        if !s.holding {
             return false;
         }
-        if (at - self.pos).length_squared() > raid::HOLD_GROUND_RADIUS * raid::HOLD_GROUND_RADIUS {
-            self.stop_navigation();
-            return true;
+        // `tick`, every tick (`requiresUpdateEveryTick`).
+        if let Some((at, _)) = target {
+            if (at - self.pos).length_squared() > raid::HOLD_GROUND_RADIUS * raid::HOLD_GROUND_RADIUS {
+                if rng.next_int(50) == 0 {
+                    let sound = self.voiced(MobSound::Ambient(self.kind));
+                    events.push(EntityEvent::Sound { sound, pos: self.pos + DVec3::Y * (self.shape().height * 0.8) });
+                }
+            } else {
+                s.aggressive = true;
+            }
         }
-        false
+        true
     }
 }
+
+/// `LivingEntity`'s 100 ticks of `lastHurtByMob`.
+const HURT_BY_MEMORY: u32 = 100;

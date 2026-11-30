@@ -689,6 +689,13 @@ impl Arrow {
                         self.cause.by(self.shooter.map(crate::entity::trident::Owner::Mob))
                     },
                 });
+                // R16c: `onHitEntity` sends the shooting player
+                // `PLAY_ARROW_HIT_SOUND`, `ARROW_HIT_PLAYER` at their own ears
+                // (`PLAYERS`, 0.18, 0.45); only the host hears sounds here.
+                if self.from_player && self.owner == Some(PlayerId::HOST) && hit.id != PlayerId::HOST {
+                    let sound = super::MobSound::Event(crate::event_cues::Cue::ArrowHitPlayer);
+                    events.push(EntityEvent::Sound { sound, pos: self.pos });
+                }
                 if self.potion.is_some() || self.custom_effect.is_some() || self.spectral {
                     events.push(EntityEvent::ArrowEffectsStart { player: hit.id });
                     self.effects_on_player(hit.id, events);

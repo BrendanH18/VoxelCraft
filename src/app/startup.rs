@@ -323,6 +323,7 @@ impl Game {
             distortion: Default::default(),
             lightmap_clock: Default::default(),
             end_flash: Default::default(),
+            end_flash_sound: None,
             modifiers: Default::default(),
             mouse_grabbed: false,
             jump_pressed: false,
@@ -346,6 +347,9 @@ impl Game {
             hotbars_path,
             work_scroll: 0,
             trade_drag: false,
+            trade_seen: None,
+            mount_seen: None,
+            bubble_popped: 0,
             cursor_px: (0.0, 0.0),
             body: Default::default(),
             show_hud: !args.no_hud,
@@ -363,6 +367,9 @@ impl Game {
                 .or_else(|| existing.as_ref().and_then(|l| l.props.get("time")).and_then(|t| t.parse().ok()))
                 .unwrap_or(0.08),
             day_count: root_props.get("day_count").and_then(|value| value.parse().ok()).unwrap_or(0),
+            // R15c: older saves start the End's clock at 0, as a world new to
+            // Java's clocks does.
+            end_clock: super::save::saved_end_clock(&root_props),
             credits_seen: root_props.get("credits_seen").is_some_and(|v| v == "1"),
             credits: None,
             owned_pearls: Default::default(),
@@ -425,6 +432,7 @@ impl Game {
             mobs: mobs::Mobs::new(seed, args.spawn.clone(), args.wait)
                 .holding(args.spawn_held.clone())
                 .babies(args.spawn_baby.clone())
+                .captains(args.spawn_captain.clone())
                 .villagers(args.spawn_villager.clone())
                 .still(args.still_mobs)
                 .burning(args.burning),

@@ -324,6 +324,10 @@ impl Stack {
             if crate::content::banner_patterns::is_ominous(self) {
                 return crate::content::banner_patterns::OMINOUS_NAME;
             }
+            // R15c (AUT-04c): Java's names for the pattern items.
+            if let Some(title) = crate::content::banner_patterns::pattern_item_title(self.item) {
+                return title;
+            }
         }
         // `CompassItem.getName`.
         self.name

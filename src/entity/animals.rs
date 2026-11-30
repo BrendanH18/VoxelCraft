@@ -64,6 +64,10 @@ pub struct State {
     /// R11b: a cow's, pig's or chicken's sound variant other than `classic`
     /// (saved as `sound_variant`, its registry name, only when set).
     pub sound_variant: Option<FarmVoice>,
+    /// R11c: `Rabbit.moreCarrotTicks` (saved as `more_carrot_ticks`, Java's
+    /// `MoreCarrotTicks`, only when set): a rabbit that ate a carrot waits
+    /// before it raids again.
+    pub more_carrot_ticks: i32,
     /// R16b: `Wolf.isWet`, `isShaking` and `shakeAnim` (never saved, as
     /// Java's aren't), and `Cat.tickCount` for its begging.
     pub wet: bool,
@@ -192,6 +196,7 @@ impl State {
             partner: None,
             breed_now: None,
             sound_variant: None,
+            more_carrot_ticks: 0,
             wet: false,
             shaking: false,
             shake: 0.0,
@@ -416,6 +421,16 @@ impl Entities {
         if m.age_locked {
             m.persistent = true;
         }
+        // R16c: `AgeableMob`'s `GOLDEN_DANDELION_USE` as it locks the age,
+        // `GOLDEN_DANDELION_UNUSE` as it frees it (`PLAYERS`, 1, 1, at the
+        // mob's block).
+        let cue = if m.age_locked {
+            crate::event_cues::Cue::GoldenDandelionUse
+        } else {
+            crate::event_cues::Cue::GoldenDandelionUnuse
+        };
+        let at = m.pos.floor() + DVec3::splat(0.5);
+        self.pending_sounds.push(super::EntityEvent::Sound { sound: super::MobSound::Event(cue), pos: at });
         Some(true)
     }
 
@@ -837,10 +852,15 @@ pub(super) fn save(a: &State) -> Value {
     if let Some(s) = a.sound_variant {
         v["sound_variant"] = json!(s.name());
     }
+    // R11c: written only when set.
+    if a.more_carrot_ticks > 0 {
+        v["more_carrot_ticks"] = json!(a.more_carrot_ticks);
+    }
     v
 }
 pub(super) fn load(a: &mut State, v: &Value) {
     a.sound_variant = v["sound_variant"].as_str().and_then(FarmVoice::from_name);
+    a.more_carrot_ticks = v["more_carrot_ticks"].as_i64().unwrap_or(0).clamp(0, 1 << 20) as i32;
     let timer =
         |key: &str, max: f32| v[key].as_f64().filter(|f| f.is_finite()).unwrap_or(0.0).clamp(0.0, max as f64) as f32;
     a.variant = v["variant"].as_u64().unwrap_or(0).min(8) as u8;
@@ -887,6 +907,21 @@ pub fn seeds(food: Item) -> bool {
     )
 }
 /// `#cat_food`: what tames, heals and breeds cats.
+/// R11c: one roll of `gameplay/cat_morning_gift` (rabbit hide, rabbit
+/// foot, raw chicken, feather, rotten flesh and string at weight 10 each,
+/// phantom membrane at 2).
+pub(crate) fn cat_gift_roll(rng: &mut Rng) -> Item {
+    let roll = rng.next_int(62);
+    match roll / 10 {
+        0 => Item::RABBIT_HIDE,
+        1 => Item::RABBIT_FOOT,
+        2 => Item::RAW_CHICKEN,
+        3 => Item::FEATHER,
+        4 => Item::ROTTEN_FLESH,
+        5 => Item::STRING,
+        _ => Item::PHANTOM_MEMBRANE,
+    }
+}
 pub fn cat_food(food: Item) -> bool {
     matches!(food, Item::COD | Item::SALMON)
 }
@@ -1066,33 +1101,12 @@ impl Entities {
         self.player_hurts = self.player_hurts.wrapping_add(1);
         self.player_hurt_mob.insert(owner, (uid, self.player_hurts));
     }
-    pub fn cat_morning_gifts(&mut self, owner: PlayerId, pos: DVec3) {
-        let eligible: Vec<_> = self
-            .mobs
-            .iter()
-            .filter(|m| {
-                m.kind == MobKind::Cat
-                    && m.alive()
-                    && m.pos.distance_squared(pos) < 100.0
-                    && m.animal.as_ref().is_some_and(|a| a.owner == Some(owner) && !a.sitting)
-            })
-            .map(|m| m.pos)
-            .collect();
-        for at in eligible {
-            if self.rng.chance(0.7) {
-                let roll = self.rng.next_int(62);
-                let item = match roll / 10 {
-                    0 => Item::RABBIT_FOOT,
-                    1 => Item::RABBIT_HIDE,
-                    2 => Item::STRING,
-                    3 => Item::ROTTEN_FLESH,
-                    4 => Item::FEATHER,
-                    5 => Item::RAW_CHICKEN,
-                    _ => Item::PHANTOM_MEMBRANE,
-                };
-                self.scatter(Stack::new(item, 1), at);
-            }
-        }
+    /// The bed code's morning wake of `owner` (`stopSleepInBed(false,
+    /// true)`, which leaves `getSleepTimer()` at 100 for ten ticks). R11c:
+    /// Java's gift comes from each cat whose `CatRelaxOnOwnerGoal` stops
+    /// then (`mob::feline`); `_pos` is no longer needed.
+    pub fn cat_morning_gifts(&mut self, owner: PlayerId, _pos: DVec3) {
+        self.cat_wake.insert(owner, 10);
     }
     pub(super) fn tick_companions<W: MobWorld + ?Sized>(
         &mut self,
@@ -1214,14 +1228,21 @@ impl Entities {
                     events.push(EntityEvent::Sound { sound: super::MobSound::Event(cue), pos: m.pos });
                 }
                 let m = &mut self.mobs[i];
+                let (lo, hi) = m.aabb();
+                let wants = m.goals.parrot.wants_shoulder;
                 let a = m.animal.as_mut().unwrap();
                 if let Some(t) = ctx.players.iter().find(|t| Some(t.id) == a.owner && t.alive) {
-                    if a.perched.is_none()
-                        && !a.sitting
-                        && !t.in_water
-                        && t.on_ground
-                        && m.pos.distance_squared(t.pos) < 1.0
-                    {
+                    // R11c: `LandOnOwnersShoulderGoal.tick` (`mob::parrot`)
+                    // wants the shoulder; `setEntityOnShoulder` when its box
+                    // touches the owner's.
+                    let w = DVec3::new(t.shape.half_width, 0.0, t.shape.half_width);
+                    let (tlo, thi) = (t.pos - w, t.pos + w + DVec3::Y * t.shape.height);
+                    let touching = lo.cmplt(thi).all() && hi.cmpgt(tlo).all();
+                    // R11e: `ServerPlayer.setEntityOnShoulder` refuses an
+                    // owner riding, off the ground, in water or in powder snow.
+                    let seat = t.on_ground && !t.passenger && !t.in_water && !t.in_powder_snow;
+                    let landed = a.perched.is_none() && wants && touching && seat;
+                    if landed {
                         // Two shoulders per player: check every parrot already sitting on one.
                         let taken = |side: u8| {
                             self.mobs.iter().enumerate().any(|(j, b)| {
@@ -1235,15 +1256,40 @@ impl Entities {
                         };
                         if let Some(side) = [0, 1].into_iter().find(|&side| !taken(side)) {
                             self.mobs[i].animal.as_mut().unwrap().perched = Some(side);
+                            self.mobs[i].goals.parrot.sat_ticks = Some(0);
                         }
                     }
                     let m = &mut self.mobs[i];
                     let a = m.animal.as_mut().unwrap();
                     if let Some(side) = a.perched {
-                        if t.in_water || !t.on_ground || !t.alive {
+                        // R11e: `ServerPlayer.handleShoulderEntities`' and
+                        // `hurtServer`'s, `die`'s and `setGameMode`'s
+                        // `removeEntitiesOnShoulder`: past half a block of
+                        // fall, in water, flying, asleep, in powder snow, hurt,
+                        // dead or spectating, once it has sat for more than
+                        // 20 ticks; it comes back 0.7 above the player's feet
+                        // and waits its 100-tick `rideCooldownCounter` again.
+                        // Ticks since it landed (0 on the landing tick).
+                        let sat = match m.goals.parrot.sat_ticks {
+                            Some(n) if !landed => n.saturating_add(1),
+                            Some(n) => n,
+                            None => u32::MAX,
+                        };
+                        m.goals.parrot.sat_ticks = Some(sat);
+                        let leave = t.fall_distance > 0.5
+                            || t.in_water
+                            || t.flying
+                            || t.sleeping
+                            || t.in_powder_snow
+                            || t.last_hurt.is_some()
+                            || t.spectator;
+                        if !t.alive || leave && sat > 20 {
+                            m.goals.parrot.ride_cooldown = 0;
+                            m.goals.parrot.sat_ticks = None;
+                            let a = m.animal.as_mut().unwrap();
                             a.perched = None;
-                            m.pos = t.pos + DVec3::Y * 1.5;
-                            m.vel = DVec3::Y * 2.0;
+                            m.pos = t.pos + DVec3::Y * 0.7;
+                            m.vel = DVec3::ZERO;
                         } else {
                             let right = DVec3::new(-t.look.z, 0.0, t.look.x).normalize_or(DVec3::Z);
                             m.pos = t.pos + DVec3::Y * 1.45 + right * if side == 0 { -0.35 } else { 0.35 };
@@ -1305,6 +1351,10 @@ impl Entities {
             let baby = match m.kind {
                 // FoxGroupData never rolls babies; the third fox on is one.
                 MobKind::Fox => pack_size >= 2,
+                // R11d: `Strider.finalizeSpawn` hands every adult a fresh
+                // `AgeableMobGroupData(0.5F)` (or a jockey's `(0.0F)`) of
+                // size 0, so no pack member is rolled a baby.
+                MobKind::Strider => false,
                 // The first member of a pack is always an adult.
                 _ if pack_size == 0 => false,
                 // RabbitGroupData's baby chance is 1.
@@ -1582,11 +1632,33 @@ mod tests {
         e.mobs[0].animal.as_mut().unwrap().owner = Some(PlayerId::HOST);
         let mut c = ctx();
         let w = Flat(Grid::flat(0));
+        // R11c: `LandOnOwnersShoulderGoal` (`mob::parrot`) wants the
+        // shoulder; it lands when its box touches the owner's.
+        e.tick_companions(0.05, &w, &c, &mut Vec::new());
+        assert!(e.mobs[0].animal.as_ref().unwrap().perched.is_none(), "not without the goal");
+        e.mobs[0].goals.parrot.wants_shoulder = true;
+        e.mobs[0].pos = c.players[0].pos + DVec3::Y;
         e.tick_companions(0.05, &w, &c, &mut Vec::new());
         assert!(e.mobs[0].animal.as_ref().unwrap().perched.is_some());
+        // R11e: a jump doesn't shake it off; past half a block of fall it
+        // leaves, but only once it has sat for more than 20 ticks
+        // (`removeEntitiesOnShoulder`), 0.7 above the player's feet.
         c.players[0].on_ground = false;
         e.tick_companions(0.05, &w, &c, &mut Vec::new());
+        assert!(e.mobs[0].animal.as_ref().unwrap().perched.is_some(), "a jump keeps it");
+        c.players[0].fall_distance = 1.0;
+        for _ in 0..19 {
+            e.tick_companions(0.05, &w, &c, &mut Vec::new());
+            assert!(e.mobs[0].animal.as_ref().unwrap().perched.is_some(), "held for 20 ticks");
+        }
+        e.tick_companions(0.05, &w, &c, &mut Vec::new());
         assert!(e.mobs[0].animal.as_ref().unwrap().perched.is_none());
+        assert_eq!(e.mobs[0].pos, c.players[0].pos + DVec3::Y * 0.7);
+        // An owner off the ground can't take it.
+        e.mobs[0].goals.parrot.wants_shoulder = true;
+        e.mobs[0].pos = c.players[0].pos + DVec3::Y;
+        e.tick_companions(0.05, &w, &c, &mut Vec::new());
+        assert!(e.mobs[0].animal.as_ref().unwrap().perched.is_none(), "not on a falling owner");
         assert_eq!(e.use_animal(0, Some(Stack::new(Item::COOKIE, 1)), PlayerId::HOST), Some(true));
         assert!(!e.mobs[0].alive());
         assert!(e.items.iter().any(|i| i.stack.item == Item::FEATHER));
@@ -1810,11 +1882,19 @@ mod tests {
             let owner = DVec3::new(30.5, 1.0, 0.5);
             let mut c = ctx();
             c.players[0].pos = owner;
+            // R11c: where the teleport lands (a cat's `FollowOwnerGoal` stops
+            // within 5, so it may stroll off afterwards).
+            let mut landed = None;
             for _ in 0..40 {
+                let before = e.mobs[i].pos;
                 e.update(0.05, &w, &c);
+                if landed.is_none() && (e.mobs[i].pos - before).length() > 8.0 {
+                    landed = Some((e.mobs[i].pos - owner).with_y(0.0).length());
+                }
             }
             let d = (e.mobs[i].pos - owner).with_y(0.0).length();
             if follows {
+                let d = landed.unwrap_or(d);
                 assert!(d <= 4.5, "{kind:?} is {d} from its owner");
                 assert!(d >= 1.5, "{kind:?} landed {d} from its owner");
             } else {

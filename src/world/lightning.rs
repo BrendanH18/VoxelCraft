@@ -21,7 +21,10 @@ impl World {
         let key = IVec2::new(p.x >> 5, p.z >> 5);
         if rod(new).is_some() {
             self.lightning.rods.entry(key).or_default().insert(p);
-            if rod(new).is_some_and(|c| c.local >= 12) {
+            // `LightningRodBlock.onPlace`: a powered rod placed where another
+            // block was (not the same rod changing state) ticks in 8.
+            let same = |c: Copper| rod(old).is_some_and(|o| o.stage == c.stage && o.waxed == c.waxed);
+            if rod(new).is_some_and(|c| c.local >= 12 && !same(c)) {
                 self.schedule_redstone(p, 8, 0);
             }
         } else if rod(old).is_some()
@@ -65,14 +68,24 @@ impl World {
     pub fn lightning_strike_blocks(&mut self, pos: glam::DVec3) {
         let p = (pos - glam::DVec3::Y * 1e-6).floor().as_ivec3();
         if let Some(c) = self.get_block(p).and_then(rod) {
-            // Waxed rods power too and stay waxed.
-            self.set_block(p, copper::encode(Copper { local: c.local % 12 + 12, ..c }));
+            // Waxed rods power too and stay waxed. `onLightningStrike`:
+            // `setBlockAndUpdate`, then the block it points into.
+            self.set_block_flags(
+                p,
+                copper::encode(Copper { local: c.local % 12 + 12, ..c }),
+                super::redstone_order::flags::UPDATE_ALL,
+            );
+            self.update_neighbors_at(p - copper::rod_direction(c.local));
+            self.schedule_redstone(p, 8, 0);
         }
         self.clean_lightning_copper(p);
     }
     pub(super) fn reset_lightning_rod(&mut self, p: IVec3, b: Block) {
+        // `LightningRodBlock.tick`: unpowered, then `updateNeighbours`.
         if let Some(c) = rod(b).filter(|c| c.local >= 12) {
-            self.set_block(p, copper::encode(Copper { local: c.local % 12, ..c }));
+            let unpowered = copper::encode(Copper { local: c.local % 12, ..c });
+            self.set_block_flags(p, unpowered, super::redstone_order::flags::UPDATE_ALL);
+            self.update_neighbors_at(p - copper::rod_direction(c.local));
         }
     }
     /// `LightningBolt.clearCopperOnLightningStrike`: struck waxed copper keeps

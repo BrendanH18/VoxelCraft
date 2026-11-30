@@ -49,6 +49,11 @@ pub enum Used {
         at: DVec3,
     },
     MapCreated,
+    /// R15c (AUT-04c): a filled map toggled a banner's marker
+    /// (`MapItem.useOn`).
+    MapBanner {
+        cell: IVec3,
+    },
     /// A cushion was set down at this position (`CushionItem.useOn`).
     CushionPlaced {
         at: DVec3,
@@ -324,6 +329,21 @@ impl PlayerSession {
         if self.player.hands_busy {
             return Err("hands are busy steering");
         }
+        // R15c (ENV-01b): a rider's pick skips its own vehicle
+        // ([`Entities::rider_pick`]) for the whole use.
+        entities.rider_pick = self.player.vehicle;
+        let result = self.use_held_picked(slot, world, entities, ctx);
+        entities.rider_pick = None;
+        result
+    }
+
+    fn use_held_picked(
+        &mut self,
+        slot: usize,
+        world: &mut World,
+        entities: &mut Entities,
+        ctx: &UseContext,
+    ) -> Result<Option<Use>, &'static str> {
         let mut tool_broken = None;
         let mut off_hand = false;
         // Try the main hand first, including its empty-hand entity uses.
@@ -343,7 +363,6 @@ impl PlayerSession {
         if used.is_none()
             && !main_holds_use
             && self.inventory.offhand.is_none()
-            && self.player.vehicle.is_none()
             && let Some(index) = self.mob_target(world, entities)
             && entities.return_copper_golem_cargo(index, self.player.pos)
         {
@@ -571,12 +590,40 @@ impl PlayerSession {
         // passes to the held item (buckets included); the vehicle's store
         // opens from the inventory key ([`Entities::ridden_store`]), as in
         // Java, where a ridden horse's `mobInteract` passes.
-        if self.player.vehicle.is_some() {
-            if entities.boost_mount(self.id, &mut self.inventory, slot, creative) {
-                return Ok(Some(Used::Boosted));
-            }
-            return Ok(None);
+        let riding = self.player.vehicle.is_some();
+        if riding && entities.boost_mount(self.id, &mut self.inventory, slot, creative) {
+            return Ok(Some(Used::Boosted));
         }
+        // R15c (ENV-01b): otherwise a rider uses whatever else the crosshair
+        // picks (feeding, trading, leashing, shearing): `startUseItem` has
+        // no vehicle check, and the pick skips the rider's own vehicle.
+        self.use_other_entity(slot, world, entities, ctx, tool_broken, creative, clicks, riding)
+    }
+
+    /// R15d (ENV-01b): the old vehicle's `stopRiding` when a rider boards
+    /// another: it lets go and posts `entity_dismount` from the rider, before
+    /// the new vehicle's `entity_mount` (`Used::Mounted`).
+    fn leave_old_vehicle(&mut self, world: &mut World, entities: &mut Entities, old: Option<u32>) {
+        if let Some(at) = old.and_then(|old| entities.leave_vehicle(self.id, old)) {
+            let source = crate::world::vibration::EventSource::player(self.id, self.player.sneaking);
+            world.emit_game_event(at, crate::world::vibration::GameEvent::EntityDismount, source, None);
+        }
+    }
+
+    /// The rest of [`Self::use_entity`], with the rider's own vehicle out of
+    /// the pick. A rider boards another vehicle from its seat (R15d).
+    #[allow(clippy::too_many_arguments)]
+    fn use_other_entity(
+        &mut self,
+        slot: usize,
+        world: &mut World,
+        entities: &mut Entities,
+        ctx: &UseContext,
+        tool_broken: &mut Option<Item>,
+        creative: bool,
+        clicks: survival_items::Reach,
+        riding: bool,
+    ) -> Result<Option<Used>, &'static str> {
         let (eye, dir) = (self.player.eye(), self.player.forward().as_dvec3());
         let reach = crate::entity::minecart::interaction_reach(world, eye, dir, self.entity_reach());
         if let Some(id) = entities.vehicle_container(eye, dir, reach)
@@ -622,8 +669,12 @@ impl PlayerSession {
         ) {
             return Ok(Some(Used::Animal));
         }
+        // R15d (ENV-01b): a rider boards another vehicle from its seat,
+        // leaving the old one first (`Entity.startRiding`'s `stopRiding`).
+        let old = self.player.vehicle.filter(|_| riding);
         if entities.use_mount(eye, dir, reach, self.id, &mut self.inventory, slot, creative) {
-            if let Some(id) = entities.mount_for_player(self.id) {
+            if let Some(id) = entities.mount_for_player_except(self.id, old) {
+                self.leave_old_vehicle(world, entities, old);
                 self.player.vehicle = Some(id);
                 return Ok(Some(Used::Mounted(id)));
             }
@@ -647,6 +698,7 @@ impl PlayerSession {
         let sneaking_at_cushion = ctx.sneaking
             && entities.cart_ray(eye, dir, reach).is_some_and(|i| entities.minecarts[i].kind.cushion().is_some());
         if !sneaking_at_cushion && let Some(id) = entities.mount_cart(eye, dir, reach, self.id) {
+            self.leave_old_vehicle(world, entities, old);
             self.player.vehicle = Some(id);
             return Ok(Some(Used::Mounted(id)));
         }
@@ -1297,7 +1349,7 @@ impl PlayerSession {
                     if b == Block::CRAFTING_TABLE
                         || crate::world::furnace::is_furnace(b)
                         || crate::world::chest::is_chest(b)
-                        || b == Block::BREWING_STAND
+                        || b.is_brewing_stand()
                         || b == Block::ENCHANTING_TABLE
                         || b.is_anvil()
                         || b.base() == Block::GRINDSTONE
@@ -1534,6 +1586,19 @@ impl PlayerSession {
         }
         if self.lock_compass(world, entities, slot, pos) {
             return Some(Used::CompassLocked { cell: pos });
+        }
+        // R15c (AUT-04c): `MapItem.useOn`: a filled map used on a banner
+        // toggles its marker (`toggleBanner`); a refusal fails the use.
+        if item == Item::FILLED_MAP
+            && let Some(banner) = crate::world::colour_blocks::banner::decode(block.0)
+        {
+            let id = self.inventory.get(slot)?.map_id;
+            if let Some(data) = id.and_then(|id| world.maps.maps.get_mut(&id))
+                && !data.toggle_banner(pos, banner.colour)
+            {
+                return None;
+            }
+            return Some(Used::MapBanner { cell: pos });
         }
         if item == Item::HONEYCOMB && world.wax_copper(pos) {
             if survival {

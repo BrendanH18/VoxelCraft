@@ -279,6 +279,10 @@ impl Mob {
         if super::door_break::zombie_family(self.kind) && self.attrs.can_break_doors {
             caps.can_open_doors = true;
         }
+        // R13b: `Vindicator.customServerAiStep`: `setCanOpenDoors(isRaided)`.
+        if self.kind == MobKind::Vindicator && self.illager.as_ref().is_some_and(|s| s.raider.raided) {
+            caps.can_open_doors = true;
+        }
         // R12b: `MoveThroughVillageGoal.canUse` leaves the navigation able to
         // open doors.
         if self.zombie_goals().is_some_and(|z| z.opens_doors) {
@@ -324,7 +328,8 @@ impl Mob {
         let wanted = self.nav.tick(world, &caps, &mover);
         // `followThePath` sets the move control's wanted position; swimmers
         // steer by it in `swim`.
-        if self.kind.java_swimmer() {
+        // R12e: so does a drowned's (`DrownedMoveControl`, in water).
+        if self.kind.java_swimmer() || self.kind == MobKind::Drowned {
             self.set_wanted(wanted, speed);
         }
         let wanted = wanted?;
@@ -474,8 +479,9 @@ impl Mob {
             }
         }
         let animal = self.kind.is_animal();
-        // `Warden.getWalkTargetValue` is 0 everywhere.
-        if !animal && !self.kind.is_hostile() || self.kind == MobKind::Warden {
+        // `Warden.getWalkTargetValue` and (R12d) `Enderman.getWalkTargetValue`
+        // are 0 everywhere.
+        if !animal && !self.kind.is_hostile() || matches!(self.kind, MobKind::Warden | MobKind::Enderman) {
             return 0.0;
         }
         // `Guardian.getWalkTargetValue`: water scores 10 plus the light cost.
@@ -689,7 +695,9 @@ impl Mob {
     /// Mobs idle for 100 ticks (`noActionTime`: no player within 32 blocks
     /// and unhurt) stop strolling.
     pub(crate) fn try_stroll<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx, rng: &mut Rng) -> bool {
-        if self.idle >= 5.0
+        // R13b: `checkNoActionTime`'s 100 on Java's count (a raider's
+        // three a tick).
+        if crate::entity::raid::no_action_time(self) >= 100
             || !self.caps(false).evaluator.can_update(&self.mover(self.stroll_speed()), self.caps(false).can_float)
         {
             return false;
@@ -762,7 +770,10 @@ impl Mob {
         match self.kind {
             // `TurtlePathNavigation`: water while travelling.
             MobKind::Turtle if self.turtle_travelling() => world.block(p).is_some_and(Block::is_water),
-            MobKind::Axolotl | MobKind::Turtle => world.block(p - IVec3::Y).is_some_and(|b| b != Block::AIR),
+            // `AmphibiousPathNavigation` (R12e: the drowned's too).
+            MobKind::Axolotl | MobKind::Turtle | MobKind::Drowned => {
+                world.block(p - IVec3::Y).is_some_and(|b| b != Block::AIR)
+            }
             _ if matches!(self.caps(false).evaluator, Evaluator::Swim { .. }) => {
                 world.block(p).is_some_and(|b| !(b.is_solid() && b.is_opaque()))
             }

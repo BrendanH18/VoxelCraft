@@ -46,6 +46,8 @@ pub(crate) enum Avoided {
     Vindicator,
     Vex,
     Illusioner,
+    /// R11e: the fox's `AvoidEntityGoal<PolarBear>`.
+    PolarBear,
 }
 
 /// `AvoidEntityGoal(mob, class, maxDist, walkSpeedModifier, sprintSpeedModifier)`.
@@ -78,7 +80,8 @@ pub(crate) enum Goal {
     /// `TurtleGoToWaterGoal` (`MoveToBlockGoal`, every tick).
     GoToWater,
     /// `TurtleGoHomeGoal` and `TurtleTravelGoal`: flagless goals that run
-    /// beside the move goals (`turtle::Mob::turtle_side_goals`).
+    /// beside the move goals (R11e: the turtle's own goals on the shared
+    /// selector, `mob::turtle`; these entries keep the table's indices).
     GoHome,
     Travel,
     Stroll,
@@ -109,6 +112,7 @@ const fn owner(priority: u8, start: f64, stop: f64) -> Entry {
 
 use Goal as G;
 // `AbstractCow.registerGoals`.
+const SNIFFER: &[Entry] = &[e(1, G::Panic, 2.0), e(2, G::Breed, 1.0), e(3, G::Tempt, 1.25)];
 const COW: &[Entry] = &[
     e(1, G::Panic, 2.0),
     e(2, G::Breed, 1.0),
@@ -142,12 +146,13 @@ const CAT: &[Entry] = &[
     e(10, G::Breed, 0.8),
     e(11, G::Stroll, 0.8),
 ];
-// Foxes have no tempt goal either.
+// Foxes have no tempt goal either. R11e: the polar bear's avoid goal.
 const FOX: &[Entry] = &[
     e(2, G::Panic, 2.2),
     e(3, G::Breed, 1.0),
     avoid(4, Avoided::Player, 16.0, 1.6, 1.4),
     avoid(4, Avoided::Wolf, 8.0, 1.6, 1.4),
+    avoid(4, Avoided::PolarBear, 8.0, 1.6, 1.4),
     e(8, G::FollowParent, 1.25),
     e(11, G::Stroll, 1.0),
 ];
@@ -259,7 +264,10 @@ const SKELETON: &[Entry] = &[e(3, G::FleeSun, 1.0), avoid(3, Avoided::Wolf, 6.0,
 pub(crate) fn table(kind: MobKind) -> &'static [Entry] {
     use MobKind as K;
     match kind {
-        K::Sniffer => COW,
+        // R11d: `SnifferAi`: `AnimalPanic(2.0)` (core), `AnimalMakeLove`
+        // and `FollowTemptation(1.25)`; no `BabyFollowAdult` and no stroll
+        // (the idle `RunOne` walks, `mob::brain_walk`).
+        K::Sniffer => SNIFFER,
         K::Cow | K::Mooshroom => COW,
         K::Frog => FROG,
         K::PolarBear => POLAR_BEAR,
@@ -324,6 +332,8 @@ pub(crate) fn movement_speed(kind: MobKind) -> f64 {
         K::Vindicator | K::Pillager => f64::from(0.35_f32),
         K::Evoker | K::Illusioner => 0.5,
         K::Ravager => 0.3,
+        // R12d: `Enderman.createAttributes`' 0.3F.
+        K::Enderman => f64::from(0.3_f32),
         // `Mob.createMobAttributes` leaves the vex the 0.7 default.
         K::Vex => 0.7,
         K::Sheep | K::Zombie => 0.23,
@@ -390,6 +400,7 @@ pub(crate) fn avoided_kind(what: Avoided, kind: MobKind) -> bool {
         Avoided::Vindicator => kind == MobKind::Vindicator,
         Avoided::Vex => kind == MobKind::Vex,
         Avoided::Illusioner => kind == MobKind::Illusioner,
+        Avoided::PolarBear => kind == MobKind::PolarBear,
     }
 }
 
@@ -440,6 +451,18 @@ pub(crate) struct Goals {
     /// R11b: this tick's registered-table result, when the mount pass ran
     /// the selector before the rest of the mob's AI (so it runs once a tick).
     pub pre: Option<Option<(Option<DVec3>, f64)>>,
+    /// R11c: `RaidGardenGoal` ([`super::rabbit`]) and the block changes its
+    /// tick made, for the mob's tick to send.
+    pub raid: super::rabbit::Raid,
+    pub raid_events: Vec<crate::entity::EntityEvent>,
+    /// R11c: `ClimbOnTopOfPowderSnowGoal` jumped this tick.
+    pub climb_snow: bool,
+    /// R11c: the parrot's own goals ([`super::parrot`]).
+    pub parrot: super::parrot::Goals,
+    /// R11c: the llama's target selector ([`super::llama`]).
+    pub llama: Option<Box<super::llama::LlamaAi>>,
+    /// R11e: the fish's panic and swim spots ([`super::fish`]).
+    pub fish: super::fish::Goals,
 }
 
 impl Goals {
@@ -462,6 +485,11 @@ impl Mob {
         }
         if let Some(s) = self.illager.as_ref().filter(|_| self.kind == MobKind::Ravager) {
             return s.ravager_speed;
+        }
+        // R12d: `Enderman.setTarget` adds `SPEED_MODIFIER_ATTACKING`
+        // (+0.15) while it has a target.
+        if self.kind == MobKind::Enderman && self.hostile_target().is_some() {
+            return movement_speed(self.kind) + f64::from(0.15_f32);
         }
         match &self.mount {
             Some(s) if super::super::mounts::equine(self.kind) && s.speed > 0.0 => s.speed,
@@ -497,11 +525,6 @@ impl Mob {
     }
 
     fn priority_of_running(&self, t: &[Entry]) -> Option<u8> {
-        // v1.0 gap Track 2e: a running fox goal holds `MOVE` at its priority.
-        if let Some(p) = self.fox_move_priority() {
-            let table = self.goals.running.map(|i| t[i as usize].priority);
-            return Some(table.map_or(p, |q| q.min(p)));
-        }
         if let Some(i) = self.goals.running {
             return Some(t[i as usize].priority);
         }
@@ -596,12 +619,6 @@ impl Mob {
                 self.stop_stroll();
                 self.nav.stop();
                 return Some((None, 0.0));
-            }
-        }
-        if self.kind == MobKind::Turtle {
-            self.turtle_panic_plan(world, ctx, rng);
-            if full {
-                self.turtle_side_goals(world, ctx, rng);
             }
         }
         let i = self.goals.running?;
@@ -738,6 +755,10 @@ impl Mob {
             .min_by(|a, b| a.pos.distance_squared(self.pos).total_cmp(&b.pos.distance_squared(self.pos)))
             .map(|t| t.id);
         if let Some(t) = self.goals.tempt_player.and_then(|id| ctx.players.iter().find(|t| t.id == id)) {
+            // R11c: `CatTemptGoal.canScare` (`mob::feline`).
+            if self.kind == MobKind::Cat {
+                return self.cat_tempt_allowed(t);
+            }
             return self.ocelot_tempt_allowed(t);
         }
         false
@@ -848,7 +869,13 @@ impl Mob {
                     && !self.unable_to_move_to_owner()
                     && self.owner_target(ctx).is_some_and(|t| t.pos.distance_squared(self.pos) > stop * stop)
             }
-            G::Avoid(_) => !self.nav.is_done() && self.goals.avoiding.is_some(),
+            // R11c: `CatAvoidEntityGoal` and `OcelotAvoidEntityGoal` test
+            // tameness and trust in `canContinueToUse` too.
+            G::Avoid(a) => {
+                !self.nav.is_done()
+                    && self.goals.avoiding.is_some()
+                    && (!matches!(self.kind, MobKind::Cat | MobKind::Ocelot) || self.avoid_allowed(a))
+            }
             // `FleeSunGoal.canContinueToUse`: the path runs.
             G::FleeSun => !self.nav.is_done(),
             G::LayEgg => self.move_to_block_can_continue(world, true),
@@ -909,6 +936,10 @@ impl Mob {
                 // `AnimalMakeLove` locks both gazes through `LOOK_TARGET`.
                 if super::head::brain(self.kind) {
                     self.set_look_target(super::head::Tracked::Mob(uid, at + DVec3::Y * self.eye_height()));
+                } else if crate::entity::mounts::camel_like(self.kind) {
+                    // R11d: the camel brain's `AnimalMakeLove`.
+                    let eye = at + DVec3::Y * self.eye_height();
+                    self.camel_look_at(crate::entity::mounts::LookAt::Mob(uid), eye, rng);
                 } else {
                     let x = self.max_head_x_rot();
                     self.goal_look_at(at + DVec3::Y * self.eye_height(), 10.0, x);
@@ -931,6 +962,10 @@ impl Mob {
                 // a brain's `FollowTemptation` sets `LOOK_TARGET` every tick.
                 if super::head::brain(self.kind) {
                     self.set_look_target(super::head::Tracked::Player(t.id));
+                } else if crate::entity::mounts::camel_like(self.kind) {
+                    // R11d: the camel brain's `FollowTemptation`.
+                    let eye = at + DVec3::Y * super::head::player_eye(t);
+                    self.camel_look_at(crate::entity::mounts::LookAt::Player(t.id), eye, rng);
                 } else {
                     let (y, x) = (self.max_head_y_rot() + 20.0, self.max_head_x_rot());
                     self.goal_look_at(at + DVec3::Y * super::head::player_eye(t), y, x);
@@ -956,7 +991,11 @@ impl Mob {
                 let Some((uid, at)) = self.goals.parent else { return };
                 // Track 2d: `BabyFollowAdult` sets `LOOK_TARGET` on the adult's
                 // eyes with the walk target.
-                if self.head.target.is_none() {
+                if crate::entity::mounts::camel_like(self.kind) {
+                    // R11d: the camel's `BabyFollowAdult`.
+                    let eye = at + DVec3::Y * self.adult_eye_height();
+                    self.camel_look_at(crate::entity::mounts::LookAt::Mob(uid), eye, rng);
+                } else if self.head.target.is_none() {
                     let eye = at + DVec3::Y * self.adult_eye_height();
                     self.set_look_target(super::head::Tracked::Mob(uid, eye));
                 }
@@ -1050,6 +1089,9 @@ impl Mob {
                         t.targetable
                             && t.alive
                             && !trusted.contains(&Some(t.id))
+                            // R11e: the fox's `AVOID_PLAYERS` skips discreet
+                            // (sneaking) players.
+                            && !(self.kind == MobKind::Fox && t.sneaking)
                             && d.x.abs() <= a.dist + self.shape().half_width
                             && d.z.abs() <= a.dist + self.shape().half_width
                             && d.y.abs() <= 3.0 + self.shape().height
@@ -1093,10 +1135,10 @@ impl Mob {
             // `CatAvoidEntityGoal` and `WolfAvoidEntityGoal`: untamed only.
             (MobKind::Cat | MobKind::Wolf, _) => !tame,
             (MobKind::Ocelot, _) => !self.ocelot.as_ref().is_some_and(|s| s.trusting),
-            // Foxes asleep don't flee; nor (v1.0 gap Track 2f) defending ones.
-            (MobKind::Fox, _) => {
-                !self.animal.as_ref().is_some_and(|s| s.sleeping) && !self.fox.as_ref().is_some_and(|s| s.defending)
-            }
+            // v1.0 gap Track 2f: defending foxes don't flee (each avoid
+            // goal's predicate; R11e: sleeping ones do, as in Java: the
+            // goal outranks `SleepGoal`, whose `stop` wakes them).
+            (MobKind::Fox, _) => !self.fox.as_ref().is_some_and(|s| s.defending),
             // `TradeWithPlayerGoal` shares priority 1 and was registered first.
             (MobKind::WanderingTrader, _) => !self.villager.as_ref().is_some_and(|v| v.trading || v.sleeping),
             _ => true,

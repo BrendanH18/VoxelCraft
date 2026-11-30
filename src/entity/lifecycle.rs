@@ -95,10 +95,15 @@ impl Entities {
         self.panda_upkeep(dt, world, ctx, &mut events);
         self.armadillo_upkeep(dt, world, ctx, &mut events);
         self.ocelot_upkeep(dt, ctx);
+        // R11c: the cats' and ocelots' target selectors.
+        self.feline_upkeep(world, ctx, &mut events);
+        self.parrot_upkeep();
         self.fox_upkeep(ctx);
         self.wolf_upkeep(world, ctx);
         // v1.0 second gap round R12c: the hostile tables' target selectors.
         self.hostile_upkeep(world, ctx);
+        // v1.0 second gap round R11d: the bees' target selectors.
+        self.bee_upkeep(world, ctx);
         // R16b: wolves shaking dry, cats begging and hissing.
         self.pets_upkeep(dt, world, &mut events);
         self.cats_hiss(&mut events);
@@ -108,7 +113,7 @@ impl Entities {
         self.tick_animals(dt as f32, world, ctx, &mut events);
         self.tick_leashes(dt as f32, world, ctx);
         self.tick_boat_leashes(dt as f32, world, ctx);
-        self.tick_llamas(ctx);
+        self.tick_llamas(world, ctx);
         self.tick_undead_mounts(dt, world, ctx);
         self.piglin_rides(world, ctx);
         self.sense_goals(world);
@@ -145,6 +150,8 @@ impl Entities {
                 || m.kind == MobKind::Wither
                 || m.ocelot.as_ref().is_some_and(|s| s.trusting || s.ticks <= 2400)
                 || m.persistent
+                // R12d: `Enderman.requiresCustomPersistence` while it carries a block.
+                || m.carried_block.is_some()
                 || m.creaking.as_ref().is_some_and(|s| s.home.is_some())
                 || m.built
                 || m.riding.is_some()
@@ -161,7 +168,9 @@ impl Entities {
             let near = ctx.nearest_player_dist2(m.pos);
             let far = m.kind.category().despawn_distance();
             let calm = category::MobCategory::NO_DESPAWN_DISTANCE;
-            let idle_out = m.idle > 30.0
+            // R13b: `noActionTime > 600` on Java's count (a raider's three a
+            // tick).
+            let idle_out = super::raid::no_action_time(m) > 600
                 && near.is_some_and(|d| d > calm * calm)
                 && (!patrolling || near.is_some_and(|d| d > super::raid::PATROL_DESPAWN_SQR));
             let gone = m.trader.as_ref().is_some_and(|t| t.despawn <= 0.0)
@@ -277,6 +286,18 @@ impl Entities {
             self.mobs[i].local_difficulty = local_difficulty;
             self.mobs[i].trader_night = (0.5..0.96).contains(&self.village_time);
             self.mobs[i].update(dt, world, ctx, &mut self.rng, &mut events);
+            // R13b: `TradeWithVillager`'s gaze lock reaches its partner now.
+            self.apply_gaze_lock(i);
+            // R13b: `HoldGroundAttackGoal`'s shout reaches the raiders now.
+            self.raider_shout(i);
+            // R13b: `ShowTradesToPlayer` read due offers: draw them and let it
+            // finish its tick with them.
+            if self.trade_sequences.is_some()
+                && self.mobs[i].villager.as_ref().is_some_and(|v| v.offers_wanted && v.trades_due != 0)
+            {
+                self.read_offers(i);
+                self.mobs[i].show_trades_tick(ctx);
+            }
             let m = &self.mobs[i];
             if let Some((tame, rider)) = before_tame
                 && let Some(s) = &m.mount
@@ -419,6 +440,11 @@ impl Entities {
                 EntityEvent::MobArrow { from, vel, cause, shooter, enchants } => {
                     let mut arrow = Arrow::mob_shot(from, vel, cause, shooter);
                     arrow.enchants = enchants;
+                    // R12d: a stray's, bogged's or parched's arrow at a mob
+                    // carries its kind's effect, as at a player.
+                    arrow.custom_effect =
+                        self.mobs.iter().find(|m| m.uid == shooter).and_then(|m| m.kind.arrow_effect());
+                    arrow.tipped = arrow.custom_effect.is_some();
                     let source = crate::world::vibration::EventSource::mob(shooter);
                     self.sculk.post(from, crate::world::vibration::GameEvent::ProjectileShoot, source, None);
                     self.arrows.push(arrow);
@@ -440,8 +466,8 @@ impl Entities {
                     self.tridents.push(t);
                 }
                 EntityEvent::ThrowPotion { from, vel, potion, thrower } => {
-                    // The witch isn't named, so the shot has no source.
-                    self.sculk.shot(from, crate::world::vibration::EventSource::NONE);
+                    // R15d (AUT-01b): `projectile_shoot` from its owner, the witch.
+                    self.sculk.shot(from, crate::world::vibration::EventSource::mob(thrower));
                     let mut thrown = potion::ThrownPotion::new(potion, None, from, vel);
                     thrown.thrower = Some(thrower);
                     self.potions.push(thrown);
@@ -460,7 +486,8 @@ impl Entities {
                         burst.spread = DVec3::splat(0.4);
                         self.particles.push(crate::particles::Request::Burst(burst));
                     }
-                    self.sculk.shot(from, crate::world::vibration::EventSource::NONE);
+                    // R15d (AUT-01b): from its owner, the ghast or blaze.
+                    self.sculk.shot(from, crate::world::vibration::EventSource::mob(shooter));
                     self.fireballs.push(ball);
                 }
                 _ => {}
@@ -497,8 +524,17 @@ impl Entities {
                 let before = f.pos;
                 let keep = f.update(dt, world, ctx, mobs, &carts, &boss, &mut events);
                 if !keep {
-                    let none = crate::world::vibration::EventSource::NONE;
-                    sculk.land(world, f.pos, f.pos - before, none);
+                    // R15d (AUT-01b): `Context.of(this)`, a projectile of its owner.
+                    let source = match f.owner {
+                        Some(super::trident::Owner::Player(id)) => {
+                            sculk_events::Sculk::projectile_source(Some(id), None)
+                        }
+                        Some(super::trident::Owner::Mob(uid)) => {
+                            sculk_events::Sculk::projectile_source(None, Some(uid))
+                        }
+                        None => sculk_events::Sculk::projectile_source(None, None),
+                    };
+                    sculk.land(world, f.pos, f.pos - before, source);
                 }
                 keep
             });
@@ -555,7 +591,8 @@ impl Entities {
                 }
                 let keep = p.update(dt, world, ctx, mobs, &boss, rng, &mut events);
                 if !keep {
-                    sculk.land(world, p.pos, p.vel, sculk_events::Sculk::projectile_source(p.owner, None));
+                    // R15d (AUT-01b): a witch's potion is its projectile.
+                    sculk.land(world, p.pos, p.vel, sculk_events::Sculk::projectile_source(p.owner, p.thrower));
                 }
                 keep
             });
@@ -681,10 +718,10 @@ impl Entities {
                 EntityEvent::MobKilled { kind, pos, burning, player_kill, looting } => {
                     self.drop_loot_with_fire(kind, pos, looting, burning, player_kill);
                 }
-                EntityEvent::LaidEgg { pos, variant } => {
-                    // `Chicken.aiStep`: `entity_place` at the hen (not named).
-                    let none = crate::world::vibration::EventSource::NONE;
-                    self.sculk.post(pos, crate::world::vibration::GameEvent::EntityPlace, none, None);
+                EntityEvent::LaidEgg { pos, variant, hen } => {
+                    // `Chicken.aiStep`: `entity_place` at the hen, from it (R15d).
+                    let source = crate::world::vibration::EventSource::mob(hen);
+                    self.sculk.post(pos, crate::world::vibration::GameEvent::EntityPlace, source, None);
                     // `gameplay/chicken_lay`: the variant's egg.
                     self.drop_from_block(crate::inventory::Stack::new(variant.egg(), 1), pos.floor().as_ivec3());
                 }

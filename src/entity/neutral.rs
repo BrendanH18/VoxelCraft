@@ -91,18 +91,17 @@ impl Mob {
     pub(super) fn stop_being_angry(&mut self) {
         self.neutral_universal = false;
         match self.kind {
-            MobKind::Bee => {
-                if let Some(s) = &mut self.bee {
-                    s.anger = 0;
-                    s.target = None;
-                }
-            }
+            // R11d: and its target, mob target and last attacker.
+            MobKind::Bee => self.bee_stop_being_angry(),
             MobKind::PolarBear => {
                 if let Some(s) = &mut self.polar_bear {
                     s.calm();
                 }
             }
-            MobKind::Wolf | MobKind::Enderman | MobKind::ZombifiedPiglin => {
+            // R12d: the enderman's own (`hostile::enderman`): no last
+            // attacker, no target, no mob anger target either.
+            MobKind::Enderman => self.enderman_stop_being_angry(),
+            MobKind::Wolf | MobKind::ZombifiedPiglin => {
                 self.angry_player = None;
                 self.provoked = 0.0;
                 // R11: `setLastHurtByMob(null)`, `setTarget(null)` and a mob
@@ -128,7 +127,8 @@ impl Mob {
             }
             // R11: `Wolf.PERSISTENT_ANGER_TIME`, 20 to 39 seconds.
             MobKind::Wolf => self.wolf_anger_timer(rng),
-            MobKind::Enderman => self.provoked = self.provoked.max(super::mob::ENDERMAN_ANGER_TIME),
+            // R12d: `Enderman.PERSISTENT_ANGER_TIME`, 20 to 39 seconds.
+            MobKind::Enderman => self.enderman_anger_timer(rng),
             MobKind::ZombifiedPiglin => self.provoked = self.provoked.max(super::mob::PIGLIN_ANGER_TIME),
             MobKind::IronGolem => self.player_hit_left = self.player_hit_left.max(5.0),
             _ => {}
@@ -220,11 +220,6 @@ impl Entities {
                 m.angry_player = Some(player);
                 m.neutral_universal = false;
             }
-            MobKind::Enderman if m.alive() => {
-                m.angry_player = Some(player);
-                m.neutral_universal = false;
-                m.provoked = m.provoked.max(super::mob::ENDERMAN_ANGER_TIME);
-            }
             MobKind::ZombifiedPiglin => {
                 let at = m.pos;
                 self.anger_piglins(at, player);
@@ -246,7 +241,11 @@ impl Entities {
         self.ensure_mob_ids();
         for i in 0..self.mobs.len() {
             let m = &self.mobs[i];
-            if !m.neutral_universal || !m.simulation_active {
+            // R12d: an enderman's `EndermanLookForPlayerGoal` picks its
+            // player on its own target table (`hostile::enderman`); R11d:
+            // bees pick theirs in their own target selector
+            // (`BeeBecomeAngryTargetGoal`, `mob::bee_goals`).
+            if !m.neutral_universal || !m.simulation_active || m.kind == MobKind::Enderman || m.kind == MobKind::Bee {
                 continue;
             }
             if !m.alive() || !m.angry_at_all_players() || m.anger_target().is_some() {

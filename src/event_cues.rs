@@ -43,6 +43,8 @@ pub enum Category {
     Neutral,
     Hostile,
     Players,
+    /// R16c: the End flash's.
+    Weather,
 }
 
 /// R16b: a wolf's or cat's sound set (`WolfSoundVariants.SoundSet`,
@@ -556,6 +558,264 @@ cues! {
     WolfArmorBreak => "item.wolf_armor.break", 0.8, Uniform(0.8, 1.2), Neutral;
     WolfArmorRepair => "item.wolf_armor.repair", 1.0, Fixed(1.0), Neutral;
     ArmorUnequipWolf => "item.armor.unequip_wolf", 1.0, Fixed(1.0), Neutral;
+    // R16c: redstone parts. Buttons and pressure plates play their block
+    // set's `BlockSetType` sounds (`ButtonBlock.playSound`,
+    // `BasePressurePlateBlock.checkPressed`: `BLOCKS`, 1, 1); the lever
+    // (`LeverBlock.playSound`: 0.3, 0.6 on, 0.5 off) and comparator
+    // (`ComparatorBlock.useWithoutItem`: 0.3, 0.55 subtract, 0.5 compare)
+    // pass their pitch with the sound.
+    StoneButtonClickOn => "block.stone_button.click_on", 1.0, Fixed(1.0), Blocks;
+    StoneButtonClickOff => "block.stone_button.click_off", 1.0, Fixed(1.0), Blocks;
+    WoodenButtonClickOn => "block.wooden_button.click_on", 1.0, Fixed(1.0), Blocks;
+    WoodenButtonClickOff => "block.wooden_button.click_off", 1.0, Fixed(1.0), Blocks;
+    CherryWoodButtonClickOn => "block.cherry_wood_button.click_on", 1.0, Fixed(1.0), Blocks;
+    CherryWoodButtonClickOff => "block.cherry_wood_button.click_off", 1.0, Fixed(1.0), Blocks;
+    BambooWoodButtonClickOn => "block.bamboo_wood_button.click_on", 1.0, Fixed(1.0), Blocks;
+    BambooWoodButtonClickOff => "block.bamboo_wood_button.click_off", 1.0, Fixed(1.0), Blocks;
+    NetherWoodButtonClickOn => "block.nether_wood_button.click_on", 1.0, Fixed(1.0), Blocks;
+    NetherWoodButtonClickOff => "block.nether_wood_button.click_off", 1.0, Fixed(1.0), Blocks;
+    StonePressurePlateClickOn => "block.stone_pressure_plate.click_on", 1.0, Fixed(1.0), Blocks;
+    StonePressurePlateClickOff => "block.stone_pressure_plate.click_off", 1.0, Fixed(1.0), Blocks;
+    WoodenPressurePlateClickOn => "block.wooden_pressure_plate.click_on", 1.0, Fixed(1.0), Blocks;
+    WoodenPressurePlateClickOff => "block.wooden_pressure_plate.click_off", 1.0, Fixed(1.0), Blocks;
+    MetalPressurePlateClickOn => "block.metal_pressure_plate.click_on", 1.0, Fixed(1.0), Blocks;
+    MetalPressurePlateClickOff => "block.metal_pressure_plate.click_off", 1.0, Fixed(1.0), Blocks;
+    CherryWoodPressurePlateClickOn => "block.cherry_wood_pressure_plate.click_on", 1.0, Fixed(1.0), Blocks;
+    CherryWoodPressurePlateClickOff => "block.cherry_wood_pressure_plate.click_off", 1.0, Fixed(1.0), Blocks;
+    BambooWoodPressurePlateClickOn => "block.bamboo_wood_pressure_plate.click_on", 1.0, Fixed(1.0), Blocks;
+    BambooWoodPressurePlateClickOff => "block.bamboo_wood_pressure_plate.click_off", 1.0, Fixed(1.0), Blocks;
+    NetherWoodPressurePlateClickOn => "block.nether_wood_pressure_plate.click_on", 1.0, Fixed(1.0), Blocks;
+    NetherWoodPressurePlateClickOff => "block.nether_wood_pressure_plate.click_off", 1.0, Fixed(1.0), Blocks;
+    LeverClick => "block.lever.click", 0.3, Fixed(0.6), Blocks;
+    ComparatorClick => "block.comparator.click", 0.3, Fixed(0.5), Blocks;
+    // `PistonBaseBlock.triggerEvent`: 0.5, `0.6 + r × 0.25` out, `× 0.15` in.
+    PistonExtend => "block.piston.extend", 0.5, Uniform(0.6, 0.85), Blocks;
+    PistonContract => "block.piston.contract", 0.5, Uniform(0.6, 0.75), Blocks;
+    // `TripWireHookBlock.emitState`'s `playSound`: 0.4 and fixed pitches;
+    // the detach's `1.2 / (r × 0.2 + 0.9)`.
+    TripwireClickOn => "block.tripwire.click_on", 0.4, Fixed(0.6), Blocks;
+    TripwireClickOff => "block.tripwire.click_off", 0.4, Fixed(0.5), Blocks;
+    TripwireAttach => "block.tripwire.attach", 0.4, Fixed(0.7), Blocks;
+    TripwireDetach => "block.tripwire.detach", 0.4, Ratio(1.2, 0.2, 0.9), Blocks;
+    // Level events 1000, 1001 and 1002 (`LevelEventHandler`).
+    DispenserDispense => "block.dispenser.dispense", 1.0, Fixed(1.0), Blocks;
+    DispenserFail => "block.dispenser.fail", 1.0, Fixed(1.2), Blocks;
+    DispenserLaunch => "block.dispenser.launch", 1.0, Fixed(1.2), Blocks;
+    // Level event 1502: 0.5, `2.6 + (r - r) × 0.8`.
+    RedstoneTorchBurnout => "block.redstone_torch.burnout", 0.5, Triangle(2.6, 0.8), Blocks;
+    // R16c: the dragon's `getAmbientSound` and `getHurtSound` at its
+    // `getSoundVolume` of 5 and the voice pitch; its killing blow's
+    // `getDeathSound`, which it leaves `LivingEntity`'s; its shot (level
+    // event 1017) and the ghast's warning and shot (1015, 1016): 10,
+    // `(r - r) × 0.2 + 1`.
+    EnderDragonAmbient => "entity.ender_dragon.ambient", 5.0, Triangle(1.0, 0.2), Hostile;
+    EnderDragonHurt => "entity.ender_dragon.hurt", 5.0, Triangle(1.0, 0.2), Hostile;
+    GenericDeath => "entity.generic.death", 5.0, Triangle(1.0, 0.2), Hostile;
+    EnderDragonShoot => "entity.ender_dragon.shoot", 10.0, Triangle(1.0, 0.2), Hostile;
+    GhastWarn => "entity.ghast.warn", 10.0, Triangle(1.0, 0.2), Hostile;
+    GhastShoot => "entity.ghast.shoot", 10.0, Triangle(1.0, 0.2), Hostile;
+    // `IronGolem.doHurtTarget` and `hurtServer` (1, 1, `NEUTRAL`).
+    IronGolemAttack => "entity.iron_golem.attack", 1.0, Fixed(1.0), Neutral;
+    IronGolemDamage => "entity.iron_golem.damage", 1.0, Fixed(1.0), Neutral;
+    // Conversions: level events 1026, 1027, 1040, 1041 and 1048 (2,
+    // `(r - r) × 0.2 + 1`, `HOSTILE`); the cure's entity event 16 (`1 + r`,
+    // `0.3 + r × 0.7`); the piglins' and hoglin's `makeSound`; a struck
+    // mooshroom's `MOOSHROOM_CONVERT` (2, 1).
+    ZombieInfect => "entity.zombie.infect", 2.0, Triangle(1.0, 0.2), Hostile;
+    ZombieVillagerConverted => "entity.zombie_villager.converted", 2.0, Triangle(1.0, 0.2), Hostile;
+    ZombieVillagerCure => "entity.zombie_villager.cure", 2.0, Uniform(0.3, 1.0), Hostile;
+    ZombieConvertedToDrowned => "entity.zombie.converted_to_drowned", 2.0, Triangle(1.0, 0.2), Hostile;
+    HuskConvertedToZombie => "entity.husk.converted_to_zombie", 2.0, Triangle(1.0, 0.2), Hostile;
+    SkeletonConvertedToStray => "entity.skeleton.converted_to_stray", 2.0, Triangle(1.0, 0.2), Hostile;
+    PiglinConvertedToZombified => "entity.piglin.converted_to_zombified", 1.0, Triangle(1.0, 0.2), Hostile;
+    PiglinBruteConvertedToZombified => "entity.piglin_brute.converted_to_zombified", 1.0, Triangle(1.0, 0.2), Hostile;
+    HoglinConvertedToZombified => "entity.hoglin.converted_to_zombified", 1.0, Triangle(1.0, 0.2), Hostile;
+    MooshroomConvert => "entity.mooshroom.convert", 2.0, Fixed(1.0), Neutral;
+    // `playSecondaryHurtSound`: thorns damage, at the mob (`HOSTILE`).
+    ThornsHit => "enchant.thorns.hit", 1.0, Fixed(1.0), Hostile;
+    // Turtle eggs (`TurtleEggBlock.decreaseEggs` and `randomTick`: 0.7,
+    // `0.9 + r × 0.2`), the turtle laying (0.3) and a zombie at an egg
+    // (`Zombie.playDestroyProgressSound`: 0.5, `HOSTILE`).
+    TurtleEggBreak => "entity.turtle.egg_break", 0.7, Uniform(0.9, 1.1), Blocks;
+    TurtleEggCrack => "entity.turtle.egg_crack", 0.7, Uniform(0.9, 1.1), Blocks;
+    TurtleEggHatch => "entity.turtle.egg_hatch", 0.7, Uniform(0.9, 1.1), Blocks;
+    TurtleLayEgg => "entity.turtle.lay_egg", 0.3, Uniform(0.9, 1.1), Blocks;
+    ZombieDestroyEgg => "entity.zombie.destroy_egg", 0.5, Uniform(0.9, 1.1), Hostile;
+    // Trading: `getTradeUpdatedSound` and the ambient call while trading
+    // (`makeSound`: 1, the voice pitch); the wandering trader's drinks
+    // (`getConsumeSound`: 0.5, `0.9 + r × 0.1`).
+    VillagerYes => "entity.villager.yes", 1.0, Triangle(1.0, 0.2), Neutral;
+    VillagerTrade => "entity.villager.trade", 1.0, Triangle(1.0, 0.2), Neutral;
+    WanderingTraderYes => "entity.wandering_trader.yes", 1.0, Triangle(1.0, 0.2), Neutral;
+    WanderingTraderNo => "entity.wandering_trader.no", 1.0, Triangle(1.0, 0.2), Neutral;
+    WanderingTraderTrade => "entity.wandering_trader.trade", 1.0, Triangle(1.0, 0.2), Neutral;
+    WanderingTraderDrinkPotion => "entity.wandering_trader.drink_potion", 0.5, Uniform(0.9, 1.0), Neutral;
+    WanderingTraderDrinkMilk => "entity.wandering_trader.drink_milk", 0.5, Uniform(0.9, 1.0), Neutral;
+    // The creaking's `makeSound` (1, the voice pitch): `activate`,
+    // `deactivate`, freezing and unfreezing as `canMove` changes, its
+    // attack, and the hurt it sways with while bound to its heart.
+    CreakingActivate => "entity.creaking.activate", 1.0, Triangle(1.0, 0.2), Hostile;
+    CreakingDeactivate => "entity.creaking.deactivate", 1.0, Triangle(1.0, 0.2), Hostile;
+    CreakingFreeze => "entity.creaking.freeze", 1.0, Triangle(1.0, 0.2), Hostile;
+    CreakingUnfreeze => "entity.creaking.unfreeze", 1.0, Triangle(1.0, 0.2), Hostile;
+    CreakingAttack => "entity.creaking.attack", 1.0, Triangle(1.0, 0.2), Hostile;
+    CreakingSway => "entity.creaking.sway", 1.0, Triangle(1.0, 0.2), Hostile;
+    // Pandas (`Panda`: 1, 1, the calls at the voice pitch), bees (`Bee`:
+    // the sting and pollinating at 1, 1; the angry loop as its call) and
+    // the `playAttackSound`s of dolphins and axolotls; the dolphin's
+    // eating, breaching and play (1, 1).
+    PandaAggressiveAmbient => "entity.panda.aggressive_ambient", 1.0, Triangle(1.0, 0.2), Neutral;
+    PandaWorriedAmbient => "entity.panda.worried_ambient", 1.0, Triangle(1.0, 0.2), Neutral;
+    PandaCantBreed => "entity.panda.cant_breed", 1.0, Fixed(1.0), Neutral;
+    PandaPreSneeze => "entity.panda.pre_sneeze", 1.0, Fixed(1.0), Neutral;
+    PandaSneeze => "entity.panda.sneeze", 1.0, Fixed(1.0), Neutral;
+    PandaBite => "entity.panda.bite", 1.0, Fixed(1.0), Neutral;
+    BeeLoopAggressive => "entity.bee.loop_aggressive", 1.0, Triangle(1.0, 0.2), Neutral;
+    BeePollinate => "entity.bee.pollinate", 1.0, Fixed(1.0), Neutral;
+    BeeSting => "entity.bee.sting", 1.0, Fixed(1.0), Neutral;
+    DolphinAttack => "entity.dolphin.attack", 1.0, Fixed(1.0), Neutral;
+    DolphinEat => "entity.dolphin.eat", 1.0, Fixed(1.0), Neutral;
+    DolphinJump => "entity.dolphin.jump", 1.0, Fixed(1.0), Neutral;
+    DolphinPlay => "entity.dolphin.play", 1.0, Fixed(1.0), Neutral;
+    AxolotlAttack => "entity.axolotl.attack", 1.0, Fixed(1.0), Neutral;
+    // Hoglins' and zoglins' attacks, the polar bear's warning, the
+    // ravager's and witch's celebrations (`makeSound`: 1, the voice
+    // pitch); the illusioner's spell (1, 1); the witch drinking and
+    // throwing (1, `0.8 + r × 0.4`).
+    HoglinAttack => "entity.hoglin.attack", 1.0, Triangle(1.0, 0.2), Hostile;
+    ZoglinAttack => "entity.zoglin.attack", 1.0, Triangle(1.0, 0.2), Hostile;
+    PolarBearWarning => "entity.polar_bear.warning", 1.0, Triangle(1.0, 0.2), Neutral;
+    RavagerCelebrate => "entity.ravager.celebrate", 1.0, Triangle(1.0, 0.2), Hostile;
+    WitchCelebrate => "entity.witch.celebrate", 1.0, Triangle(1.0, 0.2), Hostile;
+    IllusionerCastSpell => "entity.illusioner.cast_spell", 1.0, Fixed(1.0), Hostile;
+    WitchDrink => "entity.witch.drink", 1.0, Uniform(0.8, 1.2), Hostile;
+    WitchThrow => "entity.witch.throw", 1.0, Uniform(0.8, 1.2), Hostile;
+    // The llama's spit (1, `1 ± 0.2`), the squids' ink (`makeSound`), the
+    // strider fed (1, `1 ± 0.2`), tempted and panicking (`makeSound`).
+    LlamaSpit => "entity.llama.spit", 1.0, Triangle(1.0, 0.2), Neutral;
+    SquidSquirt => "entity.squid.squirt", 1.0, Triangle(1.0, 0.2), Neutral;
+    GlowSquidSquirt => "entity.glow_squid.squirt", 1.0, Triangle(1.0, 0.2), Neutral;
+    StriderEat => "entity.strider.eat", 1.0, Triangle(1.0, 0.2), Neutral;
+    StriderHappy => "entity.strider.happy", 1.0, Triangle(1.0, 0.2), Neutral;
+    StriderRetreat => "entity.strider.retreat", 1.0, Triangle(1.0, 0.2), Neutral;
+    // Goats ramming (`RamTarget`: impact and horn 1, 1;
+    // `PrepareRamNearestTarget`: 1, the voice pitch).
+    GoatPrepareRam => "entity.goat.prepare_ram", 1.0, Triangle(1.0, 0.2), Neutral;
+    GoatScreamingPrepareRam => "entity.goat.screaming.prepare_ram", 1.0, Triangle(1.0, 0.2), Neutral;
+    GoatRamImpact => "entity.goat.ram_impact", 1.0, Fixed(1.0), Neutral;
+    GoatScreamingRamImpact => "entity.goat.screaming.ram_impact", 1.0, Fixed(1.0), Neutral;
+    GoatHornBreak => "entity.goat.horn_break", 1.0, Fixed(1.0), Neutral;
+    // Phantoms (`Phantom`: the wing beat, `0.95 + r × 0.05` both; the
+    // swoop at 10; the bite's level event 1039, 0.3, `0.9 + r × 0.1`).
+    PhantomFlap => "entity.phantom.flap", 1.0, Uniform(0.95, 1.0), Hostile;
+    PhantomSwoop => "entity.phantom.swoop", 10.0, Uniform(0.95, 1.05), Hostile;
+    PhantomBite => "entity.phantom.bite", 0.3, Uniform(0.9, 1.0), Hostile;
+    // Saddles and mount gear (`onEquipItem`'s `getEquipSound`, a llama
+    // carpet's `Equippable` sound; shearing's `shearingSound`; the happy
+    // ghast's harness and goggles; all 1, 1, in the animal's category).
+    HorseSaddle => "entity.horse.saddle", 1.0, Fixed(1.0), Neutral;
+    CamelSaddle => "entity.camel.saddle", 1.0, Fixed(1.0), Neutral;
+    CamelHuskSaddle => "entity.camel_husk.saddle", 1.0, Fixed(1.0), Neutral;
+    PigSaddle => "entity.pig.saddle", 1.0, Fixed(1.0), Neutral;
+    NautilusSaddleEquip => "item.nautilus_saddle_equip", 1.0, Fixed(1.0), Neutral;
+    NautilusSaddleUnderwaterEquip => "item.nautilus_saddle_underwater_equip", 1.0, Fixed(1.0), Neutral;
+    LlamaSwag => "entity.llama.swag", 1.0, Fixed(1.0), Neutral;
+    SaddleUnequip => "item.saddle.unequip", 1.0, Fixed(1.0), Neutral;
+    HappyGhastEquip => "entity.happy_ghast.equip", 1.0, Fixed(1.0), Neutral;
+    HappyGhastUnequip => "entity.happy_ghast.unequip", 1.0, Fixed(1.0), Neutral;
+    HappyGhastHarnessGogglesDown => "entity.happy_ghast.harness_goggles_down", 1.0, Fixed(1.0), Neutral;
+    HappyGhastHarnessGogglesUp => "entity.happy_ghast.harness_goggles_up", 1.0, Fixed(1.0), Neutral;
+    // Nautiluses dashing (`handleStartJump`, `makeSound`; `ChargeAttack`'s
+    // charge sound, 1, 1) and ready to dash again (`makeSound`), in water
+    // and on land; riding a happy ghast or a nautilus
+    // (`RidingEntitySoundInstance`, up to 5 by speed).
+    NautilusDash => "entity.nautilus.dash", 1.0, Fixed(1.0), Neutral;
+    NautilusDashLand => "entity.nautilus.dash_land", 1.0, Fixed(1.0), Neutral;
+    NautilusDashReady => "entity.nautilus.dash_ready", 1.0, Fixed(1.0), Neutral;
+    NautilusDashReadyLand => "entity.nautilus.dash_ready_land", 1.0, Fixed(1.0), Neutral;
+    ZombieNautilusDash => "entity.zombie_nautilus.dash", 1.0, Fixed(1.0), Hostile;
+    ZombieNautilusDashLand => "entity.zombie_nautilus.dash_land", 1.0, Fixed(1.0), Hostile;
+    ZombieNautilusDashReady => "entity.zombie_nautilus.dash_ready", 1.0, Fixed(1.0), Hostile;
+    ZombieNautilusDashReadyLand => "entity.zombie_nautilus.dash_ready_land", 1.0, Fixed(1.0), Hostile;
+    HappyGhastRiding => "entity.happy_ghast.riding", 5.0, Fixed(1.0), Neutral;
+    NautilusRiding => "entity.nautilus.riding", 5.0, Fixed(1.0), Neutral;
+    // Blocks: sponges (`SpongeBlock.tryAbsorbWater`, 1, 1;
+    // `WetSpongeBlock.onPlace`, 1, `(1 + r × 0.2) × 0.7`), big dripleaves
+    // tilting (1, 0.8–1.2), candles (`addParticlesAndSound`: `1 + r`,
+    // `0.3 + r × 0.7`), drips landing in cauldrons (level events 1046 and
+    // 1047: 2, `0.9 + r × 0.1`) and lava hardening (1501: 0.5,
+    // `2.6 + (r - r) × 0.8`).
+    SpongeAbsorb => "block.sponge.absorb", 1.0, Fixed(1.0), Blocks;
+    WetSpongeDries => "block.wet_sponge.dries", 1.0, Uniform(0.7, 0.84), Blocks;
+    BigDripleafTiltDown => "block.big_dripleaf.tilt_down", 1.0, Uniform(0.8, 1.2), Blocks;
+    BigDripleafTiltUp => "block.big_dripleaf.tilt_up", 1.0, Uniform(0.8, 1.2), Blocks;
+    CandleAmbient => "block.candle.ambient", 2.0, Uniform(0.3, 1.0), Blocks;
+    PointedDripstoneDripLavaIntoCauldron => "block.pointed_dripstone.drip_lava_into_cauldron", 2.0, Uniform(0.9, 1.0), Blocks;
+    PointedDripstoneDripWaterIntoCauldron => "block.pointed_dripstone.drip_water_into_cauldron", 2.0, Uniform(0.9, 1.0), Blocks;
+    LavaExtinguish => "block.lava.extinguish", 0.5, Triangle(2.6, 0.8), Blocks;
+    // A bat waking (level event 1025: 0.05, `(r - r) × 0.2 + 1`) and a
+    // blaze's burning (`1 + r`, `0.3 + r × 0.7`).
+    BatTakeoff => "entity.bat.takeoff", 0.05, Triangle(1.0, 0.2), Neutral;
+    BlazeBurn => "entity.blaze.burn", 2.0, Uniform(0.3, 1.0), Hostile;
+    // Any entity burning in lava (`lavaHurt`: 0.4, `2 + r × 0.4`) or its
+    // fire put out (0.7, `1.6 + (r - r) × 0.4`), in its own category; the
+    // shooter's arrow hitting a player (`PLAYERS`, 0.18, 0.45); a boat's
+    // paddles (1, `0.8 + r × 0.4`).
+    GenericBurn => "entity.generic.burn", 0.4, Uniform(2.0, 2.4), Neutral;
+    GenericExtinguishFire => "entity.generic.extinguish_fire", 0.7, Triangle(1.6, 0.4), Neutral;
+    ArrowHitPlayer => "entity.arrow.hit_player", 0.18, Fixed(0.45), Players;
+    BoatPaddleWater => "entity.boat.paddle_water", 1.0, Uniform(0.8, 1.2), Neutral;
+    BoatPaddleLand => "entity.boat.paddle_land", 1.0, Uniform(0.8, 1.2), Neutral;
+    // Dolphins and axolotls splashing into water (`doWaterSplashEffect`:
+    // the move's volume, `1 ± 0.4`); the breeze's slide (1, 1) and its
+    // charge's burst (the wind charge's volume and pitch).
+    DolphinSplash => "entity.dolphin.splash", 1.0, Triangle(1.0, 0.4), Neutral;
+    AxolotlSplash => "entity.axolotl.splash", 1.0, Triangle(1.0, 0.4), Neutral;
+    BreezeSlide => "entity.breeze.slide", 1.0, Fixed(1.0), Hostile;
+    BreezeWindBurst => "entity.breeze.wind_burst", 1.0, Uniform(0.9, 1.1), Neutral;
+    // A parrot's wing beat (`onFlap`: 0.15, 1), an armor stand's hard
+    // landing (`getFallDamageSound`: 1, 1), a crossbow charging
+    // (`onUseTick`: `PLAYERS`, 0.5, 1), a golden dandelion locking or
+    // freeing a baby's age (`PLAYERS`, 1, 1) and Bad Omen or Raid Omen
+    // given (`onEffectAdded`: 1, 1).
+    ParrotFly => "entity.parrot.fly", 0.15, Fixed(1.0), Neutral;
+    ArmorStandFall => "entity.armor_stand.fall", 1.0, Fixed(1.0), Neutral;
+    CrossbowLoadingStart => "item.crossbow.loading_start", 0.5, Fixed(1.0), Players;
+    CrossbowLoadingMiddle => "item.crossbow.loading_middle", 0.5, Fixed(1.0), Players;
+    CrossbowQuickCharge1 => "item.crossbow.quick_charge_1", 0.5, Fixed(1.0), Players;
+    CrossbowQuickCharge2 => "item.crossbow.quick_charge_2", 0.5, Fixed(1.0), Players;
+    CrossbowQuickCharge3 => "item.crossbow.quick_charge_3", 0.5, Fixed(1.0), Players;
+    GoldenDandelionUse => "item.golden_dandelion.use", 1.0, Fixed(1.0), Players;
+    GoldenDandelionUnuse => "item.golden_dandelion.unuse", 1.0, Fixed(1.0), Players;
+    BadOmenAdded => "event.mob_effect.bad_omen", 1.0, Fixed(1.0), Players;
+    RaidOmenAdded => "event.mob_effect.raid_omen", 1.0, Fixed(1.0), Players;
+    // The air bar's pop (`Hud.playAirBubblePoppedSound`, its own volume
+    // and pitch, `PLAYERS`).
+    HudBubblePop => "ui.hud.bubble_pop", 1.0, Fixed(1.0), Players;
+    // A tiny sulfur cube's hurt, death (`makeSound`: `getSoundVolume`'s
+    // 0.4, the voice pitch) and hop.
+    SmallSulfurCubeHurt => "entity.small_sulfur_cube.hurt", 0.4, Triangle(1.5, 0.2), Neutral;
+    SmallSulfurCubeDeath => "entity.small_sulfur_cube.death", 0.4, Triangle(1.5, 0.2), Neutral;
+    SmallSulfurCubeJump => "entity.small_sulfur_cube.jump", 0.4, Triangle(1.4, 0.28), Neutral;
+    // A piglin's jealous call (`makeSound`), a foal's breath at a gallop
+    // (`playGallopSound`: the step's volume × 0.6, its pitch).
+    PiglinJealous => "entity.piglin.jealous", 1.0, Triangle(1.0, 0.2), Hostile;
+    BabyHorseBreathe => "entity.baby_horse.breathe", 0.6, Fixed(1.0), Neutral;
+    // A decorated pot refusing an item (`useWithoutItem`: 1, 1) and a shelf
+    // mushroom bouncing someone (`bounceOn`: 1, 1).
+    DecoratedPotInsertFail => "block.decorated_pot.insert_fail", 1.0, Fixed(1.0), Blocks;
+    ShelfMushroomBounce => "block.shelf_mushroom.bounce", 1.0, Fixed(1.0), Blocks;
+    // The ominous item spawner's warning (`NEUTRAL`, 1, 1) and nautilus
+    // armor sheared off (`shearingSound`, 1, 1).
+    TrialSpawnerAboutToSpawnItem => "block.trial_spawner.about_to_spawn_item", 1.0, Fixed(1.0), Neutral;
+    ArmorUnequipNautilus => "item.armor.unequip_nautilus", 1.0, Fixed(1.0), Neutral;
+    // A guardian's beam charging (`GuardianAttackSoundInstance`, `HOSTILE`:
+    // `scale²`, `0.7 + 0.5 × scale`).
+    GuardianAttack => "entity.guardian.attack", 1.0, Fixed(1.0), Hostile;
+    // An invisible illusioner's images moving (`aiStep`: 1, 1).
+    IllusionerMirrorMove => "entity.illusioner.mirror_move", 1.0, Fixed(1.0), Hostile;
+    // The End's flash (`DirectionalSoundInstance`, `WEATHER`, 1, 1).
+    WeatherEndFlash => "weather.end_flash", 1.0, Fixed(1.0), Weather;
 }
 
 impl Cue {
@@ -657,9 +917,65 @@ impl Cue {
         Cue::ALL.iter().copied().find(|c| c.pet() == Some((set, call)))
     }
 
+    /// R16c: a button's click (`BlockSetType.buttonClickOn`/`Off`) by the
+    /// block's name: stone and polished blackstone (and the metal sets)
+    /// click as stone, cherry, bamboo and the nether woods as their own
+    /// woods, every other wood as wood.
+    pub fn button(name: &str, on: bool) -> Cue {
+        let pair = match set_of(name) {
+            Set::Stone | Set::Metal => (Cue::StoneButtonClickOn, Cue::StoneButtonClickOff),
+            Set::Cherry => (Cue::CherryWoodButtonClickOn, Cue::CherryWoodButtonClickOff),
+            Set::Bamboo => (Cue::BambooWoodButtonClickOn, Cue::BambooWoodButtonClickOff),
+            Set::Nether => (Cue::NetherWoodButtonClickOn, Cue::NetherWoodButtonClickOff),
+            Set::Wood => (Cue::WoodenButtonClickOn, Cue::WoodenButtonClickOff),
+        };
+        if on { pair.0 } else { pair.1 }
+    }
+
+    /// R16c: a pressure plate's click (`BlockSetType.pressurePlateClickOn`/
+    /// `Off`) by the block's name; the weighted plates are iron and gold,
+    /// whose sets click as metal.
+    pub fn pressure_plate(name: &str, on: bool) -> Cue {
+        let pair = match set_of(name) {
+            Set::Stone => (Cue::StonePressurePlateClickOn, Cue::StonePressurePlateClickOff),
+            Set::Metal => (Cue::MetalPressurePlateClickOn, Cue::MetalPressurePlateClickOff),
+            Set::Cherry => (Cue::CherryWoodPressurePlateClickOn, Cue::CherryWoodPressurePlateClickOff),
+            Set::Bamboo => (Cue::BambooWoodPressurePlateClickOn, Cue::BambooWoodPressurePlateClickOff),
+            Set::Nether => (Cue::NetherWoodPressurePlateClickOn, Cue::NetherWoodPressurePlateClickOff),
+            Set::Wood => (Cue::WoodenPressurePlateClickOn, Cue::WoodenPressurePlateClickOff),
+        };
+        if on { pair.0 } else { pair.1 }
+    }
+
     /// Dense index in [`Cue::ALL`].
     pub fn index(self) -> usize {
         Cue::ALL.iter().position(|&c| c == self).unwrap_or(0)
+    }
+}
+
+/// R16c: the sound family of a button's or plate's `BlockSetType`.
+enum Set {
+    Stone,
+    Metal,
+    Wood,
+    Cherry,
+    Bamboo,
+    Nether,
+}
+
+fn set_of(name: &str) -> Set {
+    if name.contains("weighted") || name.contains("iron") || name.contains("gold") || name.contains("copper") {
+        Set::Metal
+    } else if name.contains("stone") {
+        Set::Stone
+    } else if name.contains("cherry") {
+        Set::Cherry
+    } else if name.contains("bamboo") {
+        Set::Bamboo
+    } else if name.contains("crimson") || name.contains("warped") {
+        Set::Nether
+    } else {
+        Set::Wood
     }
 }
 
@@ -680,5 +996,14 @@ mod tests {
         assert_eq!(Cue::frame(true, Cue::ItemFrameBreak), Cue::GlowItemFrameBreak);
         assert_eq!(Cue::GenericEat.volume_roll(0.2), 0.5);
         assert_eq!(Cue::GenericEat.volume_roll(0.7), 1.0);
+        // R16c: each block set's button and plate.
+        assert_eq!(Cue::button("polished blackstone button", true), Cue::StoneButtonClickOn);
+        assert_eq!(Cue::button("cherry button", false), Cue::CherryWoodButtonClickOff);
+        assert_eq!(Cue::button("warped button", true), Cue::NetherWoodButtonClickOn);
+        assert_eq!(Cue::button("spruce button", true), Cue::WoodenButtonClickOn);
+        assert_eq!(Cue::pressure_plate("heavy weighted pressure plate", true), Cue::MetalPressurePlateClickOn);
+        assert_eq!(Cue::pressure_plate("stone pressure plate", false), Cue::StonePressurePlateClickOff);
+        assert_eq!(Cue::pressure_plate("bamboo pressure plate", true), Cue::BambooWoodPressurePlateClickOn);
+        assert_eq!(Cue::pressure_plate("oak pressure plate", false), Cue::WoodenPressurePlateClickOff);
     }
 }

@@ -1187,7 +1187,7 @@ impl Game {
             Container::Chest(p) => near(p, crate::world::chest::is_chest),
             Container::EnderChest(p) => near(p, |b| crate::world::utilities::ender_chest_of(b).is_some()),
             Container::Furnace(p) => near(p, crate::world::furnace::is_furnace),
-            Container::Brewing(p) => near(p, |b| b == Block::BREWING_STAND),
+            Container::Brewing(p) => near(p, Block::is_brewing_stand),
             Container::Enchanting(p) => near(p, |b| b == Block::ENCHANTING_TABLE),
             Container::Anvil(p) => near(p, Block::is_anvil),
             Container::Grindstone(p) => near(p, |b| b.base() == Block::GRINDSTONE),
@@ -1530,7 +1530,7 @@ impl Game {
                         Some(b) if crate::world::furnace::is_furnace(b) => {
                             self.peer_open(peer, Container::Furnace(p));
                         }
-                        Some(Block::BREWING_STAND) => {
+                        Some(b) if b.is_brewing_stand() => {
                             self.peer_open(peer, Container::Brewing(p));
                         }
                         Some(Block::ENCHANTING_TABLE) => {
@@ -1863,6 +1863,11 @@ impl Game {
                     if let Some(t) = m.crossbow_draw() {
                         v["draw"] = json!(r3(t as f64));
                     }
+                    // v1.0 second gap round R6b: a piglin's fight
+                    // (`isAggressive`) drives its arms every tick.
+                    if m.piglin_fighting() == Some(true) {
+                        v["fight"] = json!(true);
+                    }
                     // v1.0 gap Track 7f: the villager's `unhappyCounter`
                     // (synched data in Java) drives its head shake.
                     if let Some(c) = m.villager.as_ref().map(|v| v.unhappy).filter(|&c| c > 0) {
@@ -1908,7 +1913,9 @@ impl Game {
                 .map(|c| {
                     // v1.0 second gap round R15: a boat's bubble-column wobble.
                     let b = &c.boat;
-                    json!({"cart": c.serialize(), "paddle": c.paddle, "bubble": [b.bubble_angle_o, b.bubble_angle, b.eye_under]})
+                    // R11c: a led boat's rope end (`leash_pos`), which the
+                    // client draws (its lead tick runs only here).
+                    json!({"cart": c.serialize(), "paddle": c.paddle, "bubble": [b.bubble_angle_o, b.bubble_angle, b.eye_under], "rope": c.leash_pos.map(|p| p.to_array())})
                 })
                 .collect();
             let items = self
@@ -1935,7 +1942,7 @@ impl Game {
                 peer.sign_edit.map(|(p, front, n)| json!({"pos": p.to_array(), "front": front, "serial": n}));
             // Everyone but this client itself (it has its own full state).
             let others: Vec<&Value> = players.iter().filter(|p| p["id"] != bot.id.0).collect();
-            let snapshot = json!({"sequence":peer.applied,"self":state(&bot.agent,name),"players":others,"time":self.day_time,"rain":self.weather.raining,"rain_strength":self.weather.strength,"thunder":self.weather.thundering,"dimension":self.dimension.name(),"seed":self.world.generator.seed,"view":view,"open":peer.open,"container":container,"grid_size":peer.grid.size,"mobs":mobs,"carts":carts,"items":items,"decor":decor,"arrows":arrows,"extras":extras,"falling":falling,"sounds":sounds,"effects":effects,"cracks":cracks,"wood":wood,"sign_edit":sign_edit});
+            let snapshot = json!({"sequence":peer.applied,"self":state(&bot.agent,name),"players":others,"time":self.day_time,"end_clock":self.end_clock,"rain":self.weather.raining,"rain_strength":self.weather.strength,"thunder":self.weather.thundering,"dimension":self.dimension.name(),"seed":self.world.generator.seed,"view":view,"open":peer.open,"container":container,"grid_size":peer.grid.size,"mobs":mobs,"carts":carts,"items":items,"decor":decor,"arrows":arrows,"extras":extras,"falling":falling,"sounds":sounds,"effects":effects,"cracks":cracks,"wood":wood,"sign_edit":sign_edit});
             let mut snapshot = snapshot;
             snapshot["copper_golem_statues"] = json!(self.world.copper_golem_statues_near(here));
             // v0.15 Track B: banner patterns and lectern books near the player.
@@ -1944,6 +1951,9 @@ impl Game {
             snapshot["shulker_lids"] = json!(self.world.shulker_lids_near(here, 160.0));
             // v0.18 Track 9: chest lids and barrel tops in use or moving.
             snapshot["lids"] = json!(self.world.lids_near(here, 160.0));
+            // R15c (AUT-02): blocks pistons are moving, for the guest to
+            // draw and collide with.
+            snapshot["moving_pistons"] = self.world.moving_pistons_near(here, 160.0);
             // v1.0 final F6: the raid bar this guest's player is on, as
             // `ServerBossEvent.addPlayer` shows it to each raid player.
             snapshot["raid_bar"] = raid_bar_json(self.mobs.entities.raids.bar_for(bot.agent.session.id));
@@ -2240,6 +2250,8 @@ impl Game {
             }
         }
         self.day_time = snapshot["time"].as_f64().unwrap_or(self.day_time);
+        // R15c: the End's own clock, for its flashes.
+        self.end_clock = snapshot["end_clock"].as_i64().unwrap_or(self.end_clock);
         self.weather.raining = snapshot["rain"] == true;
         self.weather.strength = snapshot["rain_strength"].as_f64().unwrap_or(0.0) as f32;
         self.weather.thundering = snapshot["thunder"] == true;
@@ -2262,6 +2274,7 @@ impl Game {
         }
         self.world.apply_shulker_lids(&snapshot["shulker_lids"]);
         self.world.apply_lids(&snapshot["lids"]);
+        self.world.apply_moving_pistons(&snapshot["moving_pistons"]);
         self.lan.raid_bar = raid_bar_from(&snapshot["raid_bar"]);
         // v1.0 R17c: older hosts don't say; their guests keep Survival's.
         if let Some(hardcore) = snapshot["hardcore"].as_bool() {
@@ -2446,6 +2459,7 @@ impl Game {
                 }
                 mob.burning = m["fire"] == true;
                 mob.set_crossbow_draw(m["draw"].as_f64().map(|t| t as f32));
+                mob.set_piglin_fighting(m["fight"] == true);
                 if let Some(v) = mob.villager.as_mut() {
                     let c = m["sad"].as_u64().unwrap_or(0);
                     v.unhappy = c.min(u64::from(voxelcraft::entity::villager::UNHAPPY_TICKS)) as u8;
@@ -2465,6 +2479,10 @@ impl Game {
                     let mut cart = crate::entity::minecart::Minecart::deserialize(c["cart"].as_str()?)?;
                     cart.previous_pos = previous.get(&cart.id).copied().unwrap_or(cart.pos);
                     cart.paddle = c["paddle"].as_f64().unwrap_or(0.0) as f32;
+                    cart.leash_pos = c["rope"].as_array().and_then(|a| {
+                        let v: Vec<f64> = a.iter().filter_map(|x| x.as_f64()).collect();
+                        (v.len() == 3).then(|| DVec3::new(v[0], v[1], v[2]))
+                    });
                     cart.boat.bubble_angle_o = c["bubble"][0].as_f64().unwrap_or(0.0) as f32;
                     cart.boat.bubble_angle = c["bubble"][1].as_f64().unwrap_or(0.0) as f32;
                     cart.boat.eye_under = c["bubble"][2].as_bool().unwrap_or(false);

@@ -889,6 +889,16 @@ impl EndFlash {
         self.intensity > 0.0 && self.old <= 0.0
     }
 
+    /// R16c: `Vec3.directionFromRotation(xAngle, yAngle)`, the way
+    /// `DirectionalSoundInstance` places the flash's sound from the camera.
+    pub fn sound_direction(&self) -> [f32; 3] {
+        let yaw = (-self.y_angle).to_radians() - std::f32::consts::PI;
+        let pitch = (-self.x_angle).to_radians();
+        let (f, g) = (yaw.cos(), yaw.sin());
+        let (h, i) = (-pitch.cos(), pitch.sin());
+        [g * h, i, f * h]
+    }
+
     /// The way to the flash's sprite: `SkyRenderer.renderEndFlash` turns
     /// a quad 100 blocks up by `-90 - xAngle` about x, then
     /// `180 - yAngle` about y.

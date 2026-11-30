@@ -734,7 +734,11 @@ pub(super) mod feline {
     pub fn pose(m: &Mob) -> Parts {
         let cat = m.kind == MobKind::Cat;
         let mut r = Rig::new(if cat { CAT } else { OCELOT });
-        let (crouching, sprinting) = m.ocelot.as_ref().map_or((false, false), |s| (s.crouching, s.sprinting));
+        // R11c: cats crouch and sprint too (`mob::feline`).
+        let (crouching, sprinting) = match m.ocelot.as_ref() {
+            Some(s) => (s.crouching, s.sprinting),
+            None => m.feline_pose(),
+        };
         let sitting = cat && m.animal.as_ref().is_some_and(|a| a.sit_pose);
         r.shown[COLLAR] = cat && m.animal.as_ref().is_some_and(|a| a.owner.is_some());
         if crouching {
@@ -1089,11 +1093,51 @@ pub(super) mod equine {
         // markings too (Java's `*_baby` marking textures), here on its body
         // as on the adult's.
         if let Some(k) = s.filter(|s| m.kind == MobKind::Horse && s.marking > 0).map(|s| s.marking as usize - 1) {
+            let k = k.min(MARKINGS.len() - 1);
             let body = p[0];
-            p.push(Part { boxes: &MARKINGS[k.min(MARKINGS.len() - 1)], ..body });
+            p.push(Part { boxes: &MARKINGS[k], ..body });
+            // v1.0 second gap round R6b: Java's baby marking textures also
+            // mark the legs and the face (stockings and a blaze, a white
+            // field, dots), here on the foal's legs and head.
+            for leg in [e.left_hind_leg, e.right_hind_leg, e.left_front_leg, e.right_front_leg] {
+                let at = p[leg];
+                p.push(Part { boxes: LEG_MARKINGS[k], ..at });
+            }
+            let head = p[HEAD];
+            p.push(Part { boxes: &FACE_MARKINGS[k], ..head });
         }
         p
     }
+
+    /// The horse foal's head bone (`BabyHorseModel`'s `head`).
+    const HEAD: usize = 7;
+    /// A marking's patch on a leg ([-1.5, -1] to [1.5, 8], hoof from 6.5),
+    /// just proud of the coat: white stockings above the hoof, the white
+    /// field up the leg, white or black dots.
+    static LEG_MARKINGS: [&[Cuboid]; 4] = [
+        &[cube([-1.55, 3.5, -1.55], [1.55, 6.5, 1.55], WHITE, 6)],
+        &[cube([-1.55, 0.5, -1.55], [1.55, 6.5, 1.55], WHITE, 12)],
+        &[cube([-1.55, 1.0, -1.0], [-1.5, 2.0, 0.0], WHITE, 30), cube([1.5, 4.0, 0.0], [1.55, 5.0, 1.0], WHITE, 30)],
+        &[cube([-1.55, 1.0, -1.0], [-1.5, 2.0, 0.0], DARK, 30), cube([1.5, 4.0, 0.0], [1.55, 5.0, 1.0], DARK, 30)],
+    ];
+    /// A marking's patch on the head ([-3, -3.95, -6.7] to [3, 0.05, 2.3]):
+    /// a blaze down the muzzle's front and top, a white face, dots on the
+    /// cheeks.
+    static FACE_MARKINGS: [[Cuboid; 2]; 4] = [
+        [
+            cube([-0.6, -3.6, -6.76], [0.6, -0.3, -6.7], WHITE, 6),
+            cube([-0.6, -4.0, -6.7], [0.6, -3.95, -1.5], WHITE, 6),
+        ],
+        [
+            cube([-2.0, -3.6, -6.76], [2.0, 0.0, -6.7], WHITE, 12),
+            cube([-2.0, -4.0, -6.7], [2.0, -3.95, -0.5], WHITE, 12),
+        ],
+        [
+            cube([-3.05, -2.0, -2.0], [-3.0, -1.0, -1.0], WHITE, 30),
+            cube([3.0, -2.5, -1.0], [3.05, -1.5, 0.0], WHITE, 30),
+        ],
+        [cube([-3.05, -2.0, -2.0], [-3.0, -1.0, -1.0], DARK, 30), cube([3.0, -2.5, -1.0], [3.05, -1.5, 0.0], DARK, 30)],
+    ];
 
     const WHITE: Rgb = [240, 236, 224];
     const DARK: Rgb = [36, 30, 24];
@@ -1831,7 +1875,6 @@ pub(super) mod strider {
 
 pub(super) mod zombie_villager {
     use super::*;
-    use crate::entity::player_model::Limb;
 
     const BODY: usize = 0;
     const LEFT_LEG: usize = 1;
@@ -1901,42 +1944,6 @@ pub(super) mod zombie_villager {
             p.transform(Vec3::new((time * 18.0).sin() * 1.5, 0.0, 0.0), Quat::IDENTITY);
         }
         p
-    }
-
-    /// v1.0 gap Track 7d: the scale the cub's head armor and the rest of
-    /// its armor are drawn at.
-    pub const HEAD_ARMOR: f32 = 0.9;
-    pub const BODY_ARMOR: f32 = 0.5;
-
-    /// v1.0 gap Track 7d: `HumanoidArmorLayer` on the cub
-    /// (`ZOMBIE_VILLAGER_BABY_ARMOR`, `HumanoidModel.createBabyArmorMeshSet`
-    /// with the baby deformations): this game's armor pieces, in their
-    /// texture layout, on the cub's own pivots and sized to Java's baby
-    /// armor: a helmet about 9 pixels across standing half a pixel proud of
-    /// the head, a chestplate a little wider than the body, arms and legs
-    /// as long as the cub's. The parts are [`pose`]'s, in the humanoid
-    /// order (body, left and right leg, left and right arm, head).
-    pub fn armor(parts: &[Part]) -> ([Limb; 6], [Limb; 6]) {
-        let at = |p: &Part, k: f32, min: [f32; 3], max: [f32; 3], uv: [f32; 2]| Limb {
-            pivot: p.pivot / k,
-            rot: p.rot,
-            min,
-            max,
-            uv,
-        };
-        let arm = |p: &Part, uv| at(p, BODY_ARMOR, [-2.0, -10.0, -2.0], [2.0, 0.0, 2.0], uv);
-        let leg = |p: &Part, uv| at(p, BODY_ARMOR, [-2.0, -4.5, -2.0], [2.0, 1.0, 2.0], uv);
-        let body = [
-            at(&parts[HEAD], BODY_ARMOR, [-4.0, 0.0, -4.0], [4.0, 8.0, 4.0], [0.0, 0.0]),
-            at(&parts[BODY], BODY_ARMOR, [-4.0, -4.0, -2.4], [4.0, 5.0, 2.4], [16.0, 16.0]),
-            arm(&parts[RIGHT_ARM], [40.0, 16.0]),
-            arm(&parts[LEFT_ARM], [32.0, 48.0]),
-            leg(&parts[RIGHT_LEG], [0.0, 16.0]),
-            leg(&parts[LEFT_LEG], [16.0, 48.0]),
-        ];
-        let mut head = body;
-        head[0] = at(&parts[HEAD], HEAD_ARMOR, [-4.0, 0.5, -4.0], [4.0, 8.5, 4.0], [0.0, 0.0]);
-        (head, body)
     }
 }
 

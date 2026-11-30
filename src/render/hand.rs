@@ -445,6 +445,24 @@ fn build(
                         ))
                 };
                 b.quad([p(-3.0, -3.0), p(0.0, -1.5), p(3.0, -3.0), p(0.0, 4.0)], palette(7 * 4 + 2), 2955);
+            } else if let Some(colour) = crate::world::maps::banner_decoration_colour(&d.kind) {
+                // R15c (AUT-04c): a banner's marker, upright: a dark frame
+                // round a cloth in the banner's dye (original glyph).
+                let cloth = crate::world::maps::dye_map_color(colour) * 4 + 2;
+                for (x0, y0, x1, y1, c, depth) in
+                    [(-3.5, -4.5, 3.5, 4.5, 29 * 4 + 2, 0.005), (-2.5, -2.5, 2.5, 3.5, cloth, 0.006)]
+                {
+                    b.quad(
+                        [
+                            point(x + x0, y + y1, depth),
+                            point(x + x1, y + y1, depth),
+                            point(x + x1, y + y0, depth),
+                            point(x + x0, y + y0, depth),
+                        ],
+                        palette(c),
+                        2955,
+                    );
+                }
             } else if d.kind.contains("treasure") || d.kind == "target_x" {
                 for offset in -3..=3 {
                     let offset = offset as f32;

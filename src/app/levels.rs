@@ -206,6 +206,23 @@ impl Game {
         self.open_waiting_levels();
     }
 
+    /// R13b: a villager keeps the POI tickets of memories from the
+    /// dimension it left (Java's tickets stay with that dimension's
+    /// `PoiManager` until the memory is forgotten): each tick every level
+    /// learns the tickets the other levels' villagers hold on its POIs.
+    pub(super) fn share_foreign_claims(&mut self) {
+        let mut away = self.mobs.entities.away_claims();
+        for l in &self.levels {
+            away.extend(l.entities.away_claims());
+        }
+        let here = self.dimension;
+        self.mobs.entities.set_foreign_claims(away.iter().filter(|(d, _)| *d == here).map(|(_, c)| *c));
+        for l in &mut self.levels {
+            let d = l.dimension;
+            l.entities.set_foreign_claims(away.iter().filter(|(e, _)| *e == d).map(|(_, c)| *c));
+        }
+    }
+
     /// Ticks the background levels that come before (`before`) or after the
     /// host's level in Java's level order.
     pub(super) fn tick_levels(&mut self, before: bool) {
@@ -311,7 +328,7 @@ impl Game {
         self.world.set_container_viewers(&[]);
         self.world.set_chest_viewers(Vec::new());
         self.mobs.entities.set_vehicle_viewers(Vec::new());
-        crate::simulation::tick_unattended_world_rules(
+        crate::simulation::tick_unattended_world_rules_before_entities(
             &mut self.world,
             self.gamerules.int("fire_spread_radius_around_player") != 0,
             self.gamerules.int("random_tick_speed") as u32,
@@ -319,9 +336,6 @@ impl Game {
         );
         let block_pushes = self.world.take_block_pushes();
         self.mobs.entities.apply_block_pushes(&block_pushes);
-        if !self.world.piston_pushes().is_empty() {
-            self.mobs.entities.apply_piston_pushes(&self.world);
-        }
         self.mobs.entities.stalactite_hits(self.world.stalactite_hits());
         // v1.0 second gap round R15: falling anvils hurt mobs as stalactites do.
         self.mobs.entities.stalactite_hits(self.world.anvil_hits());
@@ -333,6 +347,16 @@ impl Game {
             self.tick_potent_sulfur();
             self.explode_anchors();
             self.update_mobs(dt);
+            // R15c (AUT-02): the moving pistons after the entities (no
+            // player is in this level); R15d (AUT-01b): the vibration
+            // listeners first, with the entities' game events delivered.
+            self.mobs.entities.flush_sculk_events(&mut self.world);
+            self.world.tick_sculk();
+            self.world.tick_daylight_detectors();
+            self.world.tick_moving_pistons();
+            if !self.world.piston_pushes().is_empty() {
+                self.mobs.entities.apply_piston_pushes(&self.world);
+            }
         } else {
             // `entityManager.tick` runs whatever `emptyTime` says: entities
             // leave with their chunks and come back with them.
@@ -363,6 +387,7 @@ impl Game {
         drop(w.take_crafter_events());
         drop(w.take_composter_cues());
         drop(w.take_cue_sounds());
+        drop(w.take_pitched_cue_sounds());
         drop(w.take_bone_meal_sounds());
         w.mesh_uploads.clear();
         w.mesh_removals.clear();

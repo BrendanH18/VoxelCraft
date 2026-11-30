@@ -805,6 +805,8 @@ pub fn drop(b: Block) -> Option<Option<Item>> {
 
 /// Blocks shears (and silk touch) keep.
 pub fn sheared_drop(b: Block) -> Option<Item> {
+    // A turned small dripleaf as the north one (R6c).
+    let b = super::model_states::dripleaf_original(b).unwrap_or(b);
     match b.0 {
         1949 | 1952 | 1953 | 1962 | 2030 | 2031 | 2054..=2057 => Some(b.base().into()),
         1963 | 1964 => Some(SEAGRASS.into()),

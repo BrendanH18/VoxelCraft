@@ -131,7 +131,7 @@ impl Profession {
 pub fn is_poi(b: Block) -> bool {
     b.is_bed_head()
         || b.base() == Block::BELL
-        || (b == Block::BREWING_STAND
+        || (b.is_brewing_stand()
             || b == Block::SMITHING_TABLE
             || ((904..=948).contains(&b.0) || crate::world::composter::level(b).is_some()))
             && Profession::of(b).is_some()
@@ -230,7 +230,14 @@ pub struct Villager {
     /// not saved), set with `trading`.
     pub customer: Option<crate::entity::PlayerId>,
     pub goal: Option<DVec3>,
+    /// R13b: the Java speed modifier of a walk the brain packages set
+    /// (`LocateHidingPlace`'s, the pre-raid walk's); `None` keeps the
+    /// game's own walking speeds. Not saved.
+    pub(crate) goal_modifier: Option<f32>,
     pub fleeing: bool,
+    /// R13b: `NEAREST_HOSTILE`: the hostile's uid and where it stands (the
+    /// sense pass keeps the position live). Not saved.
+    pub(crate) hostile: Option<(u32, DVec3)>,
     pub(crate) growth: f32,
     pub(crate) active: bool,
     /// Host-only discount retained for compatibility with old saves.
@@ -244,6 +251,14 @@ pub struct Villager {
     pub(super) food_level: u8,
     pub(super) courtship: u16,
     pub(crate) bell_hide: f32,
+    /// R13b: `HIDING_PLACE` (`LocateHidingPlace`), whether its walk target
+    /// is still set, the ticks spent within 3 blocks of it
+    /// (`SetHiddenState`) and whether the raid package (not a bell) hides
+    /// it. None is saved, as Java's hiding memories aren't.
+    pub(crate) hide_at: Option<IVec3>,
+    pub(crate) hide_walk: bool,
+    pub(crate) hidden_ticks: u16,
+    pub(crate) raid_hide: bool,
     /// v1.0 Track 6: the raid activity `SetRaidStatus` chose (never saved;
     /// Java's brain activities aren't).
     pub raid_activity: RaidActivity,
@@ -278,6 +293,10 @@ pub struct Villager {
     /// world's random sequences, so [`Entities::fill_trades`] draws them
     /// on the world pass (at once after a trade); saved as `trades_due`.
     pub(crate) trades_due: u8,
+    /// R13b: Java's `getOffers` read the due offers while the world's
+    /// random sequences weren't at hand, so the world pass draws them
+    /// next (and a promotion's `updateTrades`). Not saved.
+    pub(crate) offers_wanted: bool,
     /// v1.0 second gap round R13: loaded from a save whose times
     /// (`last_restock`, `slept`, gossip decay) count the day clock; the
     /// village pass moves them onto the game time once, keeping each
@@ -292,6 +311,15 @@ pub struct Villager {
     /// R13: each `AcquirePoi` instance (potential job site, home, meeting
     /// point; not saved).
     pub(crate) acquire: [super::villager_poi::Acquire; 3],
+    /// R13b: `NearestLivingEntitySensor` (`scanRate` 20): ticks to its next
+    /// scan (`None` before its first, which comes `nextInt(20)` ticks in)
+    /// and the villagers of `NEAREST_LIVING_ENTITIES` from the last, nearest
+    /// first. Not saved, as Java's sensors and this memory aren't.
+    pub(crate) sense_in: Option<i32>,
+    pub(crate) nearest_living: Vec<u32>,
+    /// R13b: `NearestBedSensor`'s `batchCache` (positions and when they
+    /// expire, in game ticks). Not saved.
+    pub(crate) bed_cache: Vec<(IVec3, i64)>,
     /// R13: the dimension of the potential job site, home, meeting point
     /// and job site memories (`GlobalPos`), `None` for this one. A villager
     /// keeps them through a portal; the walk that needs one forgets it
@@ -372,6 +400,8 @@ impl Villager {
             trading: false,
             customer: None,
             goal: None,
+            goal_modifier: None,
+            hostile: None,
             fleeing: false,
             seed,
             growth: 0.0,
@@ -383,6 +413,10 @@ impl Villager {
             food_level: 0,
             courtship: 0,
             bell_hide: 0.0,
+            hide_at: None,
+            hide_walk: false,
+            hidden_ticks: 0,
+            raid_hide: false,
             raid_activity: RaidActivity::None,
             activity: Activity::Idle,
             celebrate: 0,
@@ -396,10 +430,14 @@ impl Villager {
             restocks: 0,
             last_restock: 0,
             trades_due: 0,
+            offers_wanted: false,
             day_clock: false,
             potential_job: None,
             job_walk: None,
             acquire: Default::default(),
+            sense_in: None,
+            nearest_living: Vec::new(),
+            bed_cache: Vec::new(),
             dims: [None; 4],
             special: None,
             heroes: Vec::new(),
@@ -601,6 +639,14 @@ impl Villager {
     /// catches up the demand updates missed that day (`catchUpDemand`).
     /// Then a restock needs a used offer and either no restock yet today or
     /// fewer than two and 2400 ticks since the last.
+    /// R13b: whether [`Villager::restock`] reads the offers (`getOffers`):
+    /// on a new day (`catchUpDemand`), or when a restock is allowed
+    /// (`needsToRestock` after `allowedToRestock`).
+    pub fn restock_reads_offers(&self, now: i64, day: i64) -> bool {
+        let new_day = now > self.last_restock + 12000 || self.restock_day > 0 && day > self.restock_day;
+        new_day || self.restocks == 0 || self.restocks < 2 && now > self.last_restock + 2400
+    }
+
     pub fn restock(&mut self, now: i64, day: i64) -> bool {
         let mut new_day = now > self.last_restock + 12000;
         new_day |= self.restock_day > 0 && day > self.restock_day;
@@ -811,6 +857,8 @@ impl Villager {
         if promoted {
             self.level += 1;
             self.unlock();
+            // R13b: `increaseMerchantCareer` draws the new level's set at once.
+            self.offers_wanted = true;
         }
         3 + (hash(self.seed ^ self.xp as u64 ^ self.offers[index].unwrap().uses as u64) % 4) as u32
             + if promoted { 5 } else { 0 }
@@ -866,6 +914,50 @@ pub(crate) fn poi_stream_order(
         cap *= 2;
     }
     (pz - (cz - chunk_radius), px - (cx - chunk_radius), p.y.div_euclid(16), spread & (cap as u32 - 1), [p.y, p.z, p.x])
+}
+
+/// R13b: the HOME POIs (bed heads) within `radius` blocks of `center`
+/// (`distSqr`) in Java's `PoiManager.getInRange` stream order.
+pub(crate) fn homes_in_range<W: MobWorld + ?Sized>(world: &W, center: IVec3, radius: i32) -> Vec<IVec3> {
+    let mut all: Vec<IVec3> = Vec::new();
+    world.village_pois(&mut |p, b| {
+        if b.is_bed_head() {
+            all.push(p);
+        }
+    });
+    let section = |p: IVec3| p.div_euclid(IVec3::splat(16));
+    let mut found: Vec<_> = all
+        .iter()
+        .copied()
+        .filter(|&p| block_dist_sqr(p, center) <= i64::from(radius) * i64::from(radius))
+        .map(|p| {
+            let n = all.iter().filter(|&&q| section(q) == section(p)).count();
+            (poi_stream_order(center, radius, p, n), p)
+        })
+        .collect();
+    found.sort_by_key(|&(order, _)| order);
+    found.into_iter().map(|(_, p)| p).collect()
+}
+
+/// R13b: the batch `NearestBedSensor` and `SetClosestHomeAsWalkTarget`
+/// path to: the homes of `stream` its cache doesn't hold, each counted
+/// (`triedCount`) and, while the count is under five, taken and cached
+/// until `last_update + 40`. Returns the batch and the count.
+pub(crate) fn home_batch(stream: &[IVec3], cache: &mut Vec<(IVec3, i64)>, last_update: i64) -> (Vec<IVec3>, u32) {
+    let mut tried = 0;
+    let mut batch = Vec::new();
+    for &p in stream {
+        if cache.iter().any(|&(q, _)| q == p) {
+            continue;
+        }
+        tried += 1;
+        if tried >= 5 {
+            continue;
+        }
+        cache.push((p, last_update + 40));
+        batch.push(p);
+    }
+    (batch, tried)
 }
 
 /// `BlockPos.distSqr` between block positions.
@@ -939,8 +1031,14 @@ fn bed_pose<W: MobWorld + ?Sized>(world: &W, head: IVec3) -> Option<(DVec3, f32)
 impl Entities {
     /// Resolve deferred exploration modifiers before the merchant screen opens.
     pub fn prepare_merchant_maps(&mut self, world: &mut crate::world::World, id: u64) {
-        // R13: offers still due are drawn before the screen reads them.
+        // R13: offers still due are drawn before the screen reads them
+        // (R13b: `mobInteract`'s `getOffers`, after any asked for before).
         self.fill_trades(world);
+        if let Some(i) = self.mobs.iter().position(|m| m.alive() && m.villager.as_ref().is_some_and(|v| v.id == id)) {
+            self.lend_sequences(world);
+            self.read_offers(i);
+            self.return_sequences(world);
+        }
         let Some(m) = self.mobs.iter_mut().find(|m| m.villager.as_ref().is_some_and(|v| v.id == id)) else { return };
         let v = m.villager.as_mut().unwrap();
         if v.map_variant.is_none() {
@@ -974,12 +1072,43 @@ impl Entities {
         let seed = world.generator.seed;
         for m in &mut self.mobs {
             // A zombie villager keeps its profession but has no offers.
+            // R13b: only offers a `getOffers` already asked for.
             if matches!(m.kind, MobKind::Villager | MobKind::WanderingTrader)
                 && m.alive()
-                && let Some(v) = m.villager.as_mut().filter(|v| v.trades_due != 0)
+                && let Some(v) = m.villager.as_mut().filter(|v| v.offers_wanted)
             {
+                v.offers_wanted = false;
                 v.fill_trades(&mut world.loot_sequences, seed);
             }
+        }
+    }
+
+    /// R13b: Java's `getOffers` on mob `i`: due offers are drawn now from
+    /// the sequences `update_world` lent the entity pass, or marked for the
+    /// world pass when they aren't at hand.
+    pub(super) fn read_offers(&mut self, i: usize) {
+        let Some(v) = self.mobs.get_mut(i).and_then(|m| m.villager.as_mut()) else { return };
+        if v.trades_due == 0 {
+            return;
+        }
+        match &mut self.trade_sequences {
+            Some((sequences, seed)) => {
+                v.offers_wanted = false;
+                v.fill_trades(sequences, *seed);
+            }
+            None => v.offers_wanted = true,
+        }
+    }
+
+    /// R13b: lends the world's random sequences to the entity pass.
+    pub(super) fn lend_sequences(&mut self, world: &mut crate::world::World) {
+        self.trade_sequences = Some((std::mem::take(&mut world.loot_sequences), world.generator.seed));
+    }
+
+    /// R13b: returns what [`Entities::lend_sequences`] lent.
+    pub(super) fn return_sequences(&mut self, world: &mut crate::world::World) {
+        if let Some((sequences, _)) = self.trade_sequences.take() {
+            world.loot_sequences = sequences;
         }
     }
     pub fn merchant(&self, id: u64) -> Option<&Mob> {
@@ -1019,7 +1148,17 @@ impl Entities {
         }
         let v = m.villager.as_mut().unwrap();
         let level = v.level;
-        let xp = v.trade_for(index, inv, owner)?;
+        let traded = v.trade_for(index, inv, owner);
+        // R16c: this path puts the offer's payment in and takes the result
+        // in one go: `notifyTradeUpdated` for the payment (yes, or no when
+        // it can't be paid), then `notifyTrade` for a trade made.
+        self.notify_trade_updated(id, traded.is_ok());
+        if traded.is_ok() {
+            self.notify_trade(id);
+        }
+        let m =
+            self.mobs.iter_mut().find(|m| m.villager.as_ref().is_some_and(|v| v.id == id)).ok_or("villager gone")?;
+        let xp = traded?;
         // `rewardTradeXp`: a promotion comes with Regeneration for 200 ticks.
         if m.kind == MobKind::Villager && m.villager.as_ref().unwrap().level > level {
             m.effects.add(crate::simulation::effects::Effect::Regeneration, 0, 200);
@@ -1047,11 +1186,46 @@ impl Entities {
         let v = m.villager.as_mut().unwrap();
         let level = v.level;
         let taken = v.take_from_payment(payment, hint, owner)?;
+        // R16c: `notifyTrade` holds the next call (and trade sound) off.
+        let interval = super::mob_steps::ambient_interval(m.kind, false);
+        m.ambient_time = -interval;
         if m.kind == MobKind::Villager && m.villager.as_ref().unwrap().level > level {
             m.effects.add(crate::simulation::effects::Effect::Regeneration, 0, 200);
         }
         Some(taken)
     }
+    /// R16c: `AbstractVillager.notifyTradeUpdated`, as the merchant
+    /// screen's payment slots change: once its ambient time is 20 ticks
+    /// past the last call, `makeSound(getTradeUpdatedSound)` (a villager's
+    /// or wandering trader's yes when the result slot holds a trade, else
+    /// its no) and the ambient time starts over.
+    pub fn notify_trade_updated(&mut self, id: u64, valid: bool) {
+        let Some(m) = self.mobs.iter_mut().find(|m| m.alive() && m.villager.as_ref().is_some_and(|v| v.id == id))
+        else {
+            return;
+        };
+        let interval = super::mob_steps::ambient_interval(m.kind, false);
+        if m.ambient_time <= -interval + 20 {
+            return;
+        }
+        m.ambient_time = -interval;
+        let sound = match (m.kind == MobKind::WanderingTrader, valid) {
+            (false, false) => super::MobSound::VillagerNo(m.age < 0),
+            (false, true) => m.voice_cue(crate::event_cues::Cue::VillagerYes),
+            (true, true) => m.voice_cue(crate::event_cues::Cue::WanderingTraderYes),
+            (true, false) => m.voice_cue(crate::event_cues::Cue::WanderingTraderNo),
+        };
+        let pos = m.pos;
+        self.pending_sounds.push(super::EntityEvent::Sound { sound, pos });
+    }
+
+    /// R16c: `AbstractVillager.notifyTrade`'s reset of the ambient time.
+    pub fn notify_trade(&mut self, id: u64) {
+        if let Some(m) = self.mobs.iter_mut().find(|m| m.villager.as_ref().is_some_and(|v| v.id == id)) {
+            m.ambient_time = -super::mob_steps::ambient_interval(m.kind, false);
+        }
+    }
+
     pub fn target_merchant(&self, world: &crate::world::World, eye: DVec3, dir: DVec3, reach: f64) -> Option<u64> {
         let m = &self.mobs[self.target_villager(world, eye, dir, reach)?];
         let v = m.villager.as_ref()?;
@@ -1200,10 +1374,119 @@ impl Entities {
         }
     }
 
+    /// R13b: hiding villagers, every tick. A villager that heard a bell
+    /// (the hide package) runs `SetHiddenState(15, 3)` (sixteen ticks within
+    /// 3 blocks of its hiding place end it, as do 300 ticks after the bell,
+    /// `bell_hide`'s 15 seconds) and then `LocateHidingPlace(32, .., 2)`; one
+    /// in a raid (the raid package) `LocateHidingPlace(24, .., 1)`. With no
+    /// walk target (reached: Manhattan block distance within its close
+    /// distance), `LocateHidingPlace` takes the first bed Java's POI stream
+    /// finds within close + 1 if its centre is within the close distance,
+    /// else a random bed within the radius (`PoiManager.getRandom`, any
+    /// occupancy), else its own home, and walks there unless already close.
+    pub(super) fn villager_hiding<W: MobWorld + ?Sized>(&mut self, world: &W) {
+        let hiding = |m: &Mob| {
+            m.alive() && m.kind == MobKind::Villager && m.villager.as_ref().is_some_and(|v| v.bell_hide > 0.0)
+        };
+        if !self.mobs.iter().any(hiding) {
+            for m in &mut self.mobs {
+                if let Some(v) = &mut m.villager
+                    && v.hide_at.is_some()
+                {
+                    (v.hide_at, v.hide_walk, v.hidden_ticks) = (None, false, 0);
+                }
+            }
+            return;
+        }
+        let mut beds: Vec<IVec3> = Vec::new();
+        world.village_pois(&mut |p, b| {
+            if b.is_bed_head() {
+                beds.push(p);
+            }
+        });
+        beds.sort_unstable_by_key(|p| p.to_array());
+        for i in 0..self.mobs.len() {
+            let m = &self.mobs[i];
+            if !m.alive() || m.kind != MobKind::Villager {
+                continue;
+            }
+            let Some(v) = m.villager.as_ref() else { continue };
+            if v.bell_hide <= 0.0 {
+                if v.hide_at.is_some() {
+                    let v = self.mobs[i].villager.as_mut().unwrap();
+                    (v.hide_at, v.hide_walk, v.hidden_ticks) = (None, false, 0);
+                }
+                continue;
+            }
+            let (pos, cell) = (m.pos, m.pos.floor().as_ivec3());
+            let (radius, close) = if v.raid_hide { (24, 1) } else { (32, 2) };
+            // `SetHiddenState(15, 3)`, the bell's hide package only.
+            if !v.raid_hide
+                && let Some(p) = v.hide_at
+            {
+                let v = self.mobs[i].villager.as_mut().unwrap();
+                if block_dist_sqr(p, cell) < 9 {
+                    v.hidden_ticks += 1;
+                }
+                if v.hidden_ticks > 15 {
+                    (v.bell_hide, v.hide_at, v.hide_walk, v.hidden_ticks) = (0.0, None, false, 0);
+                    continue;
+                }
+            }
+            let v = self.mobs[i].villager.as_ref().unwrap();
+            let reached = v.hide_at.is_some_and(|p| {
+                let d = (p - cell).abs();
+                d.x + d.y + d.z <= close
+            });
+            if v.hide_walk && !reached {
+                continue;
+            }
+            let home = v.home;
+            // `PoiManager.find(HOME, .., close + 1, ANY)`: the first in the
+            // stream, kept only within `close` of its centre.
+            let near: Vec<IVec3> = beds
+                .iter()
+                .copied()
+                .filter(|&b| block_dist_sqr(b, cell) <= i64::from((close + 1) * (close + 1)))
+                .collect();
+            let first = near
+                .iter()
+                .copied()
+                .min_by_key(|&b| {
+                    let n = near
+                        .iter()
+                        .filter(|q| q.div_euclid(IVec3::splat(16)) == b.div_euclid(IVec3::splat(16)))
+                        .count();
+                    poi_stream_order(cell, close + 1, b, n)
+                })
+                .filter(|b| (b.as_dvec3() + 0.5).distance_squared(pos) < f64::from(close * close));
+            let place = first
+                .or_else(|| {
+                    let around: Vec<IVec3> = beds
+                        .iter()
+                        .copied()
+                        .filter(|&b| block_dist_sqr(b, cell) <= i64::from(radius * radius))
+                        .collect();
+                    (!around.is_empty()).then(|| around[self.rng.next_int(around.len() as u32) as usize])
+                })
+                .or(home);
+            let v = self.mobs[i].villager.as_mut().unwrap();
+            if let Some(p) = place {
+                v.hide_at = Some(p);
+                v.hide_walk = (p.as_dvec3() + 0.5).distance_squared(pos) >= f64::from(close * close);
+                v.goal = v.hide_walk.then(|| p.as_dvec3() + DVec3::new(0.5, 0.6, 0.5));
+                v.goal_modifier = v.hide_walk.then_some(if v.raid_hide { 0.7 } else { 0.625 });
+            } else {
+                v.hide_walk = false;
+            }
+        }
+    }
+
     pub(super) fn village_upkeep<W: MobWorld + ?Sized>(&mut self, dt: f32, world: &W) {
         // v1.0 second gap round R13: the core package's POI behaviours run
         // every tick (`villager_poi`).
         self.villager_poi_tick(world, (dt * 20.0).round() as i64);
+        self.villager_hiding(world);
         self.village_timer -= dt;
         if self.village_timer > 0.0 {
             return;
@@ -1245,11 +1528,17 @@ impl Entities {
                         && (!o.effects.has(crate::simulation::effects::Effect::Invisibility) || d2 <= 4.0)
                         && super::mob::line_of_sight(world, eye, o.look_eye())
                 })
-                .map(|j| self.mobs[j].pos);
+                .map(|j| (self.mobs[j].uid, self.mobs[j].pos));
+            // R13b: `NEAREST_HOSTILE` (the entity, whose position the panic
+            // package reads live).
+            let hostile = threat;
+            let threat = threat.map(|t| t.1);
             let m = &mut self.mobs[i];
             if !m.alive() || !world.entity_ticking(m.pos.floor().as_ivec3()) {
                 continue;
             }
+            // R13b: the bed sensor's path capabilities.
+            let bed_caps = (m.age < 0).then(|| m.caps(false));
             let Some(v) = &mut m.villager else { continue };
             if std::mem::take(&mut v.day_clock) {
                 // R13: an older save's day-clock times, shifted to game time.
@@ -1276,16 +1565,21 @@ impl Entities {
             // run every tick in `villager_poi_tick`.
             let adult = m.age >= 0;
             // v1.0 gap Track 2e: `NearestBedSensor` (babies' `NEAREST_BED`
-            // for `JumpOnBed`): the closest bed within 48 blocks.
+            // for `JumpOnBed`). R13b: Java's sensor: at most four homes
+            // within 48 in the POI stream that its 40-tick cache doesn't
+            // hold, and the one a path reaches; the memory stays otherwise.
             if m.age < 0 {
-                let mut best: Option<(f64, IVec3)> = None;
-                world.village_pois(&mut |p, b| {
-                    let d = m.pos.distance_squared(p.as_dvec3() + 0.5);
-                    if b.is_bed() && d <= 48.0 * 48.0 && best.is_none_or(|(e, _)| d < e) {
-                        best = Some((d, p));
-                    }
-                });
-                m.walking.nearest_bed = best.map(|(_, p)| p);
+                let cell = m.pos.floor().as_ivec3();
+                let last = now + i64::from(self.rng.next_int(20));
+                let stream = homes_in_range(world, cell, 48);
+                let (batch, tried) = home_batch(&stream, &mut v.bed_cache, last);
+                let start = super::path::Start { pos: m.pos, on_ground: m.on_ground, in_water: m.in_water };
+                let path = bed_caps.and_then(|caps| super::path::find_path(world, &caps, start, &batch, 1));
+                match path.filter(|p| p.reached).map(|p| p.target).filter(|t| batch.contains(t)) {
+                    Some(bed) => m.walking.nearest_bed = Some(bed),
+                    None if tried < 5 => v.bed_cache.retain(|&(_, t)| t >= last),
+                    None => {}
+                }
             }
             let activity = schedule_activity(tick, m.age < 0);
             v.activity = activity;
@@ -1311,11 +1605,19 @@ impl Entities {
             }
             v.fleeing = threat.is_some();
             v.sleeping = false;
-            v.goal = if let Some(z) = threat {
-                let d = (m.pos - z) * DVec3::new(1.0, 0.0, 1.0);
-                Some(m.pos + d.normalize_or_zero() * 10.0)
+            // R13b: the hide packages walk at `speedModifier` (0.5) × 1.25,
+            // the raid package's at × 1.4.
+            v.goal_modifier =
+                (threat.is_none() && v.bell_hide > 0.0 && v.hide_walk).then_some(if v.raid_hide { 0.7 } else { 0.625 });
+            v.hostile = hostile;
+            // R13b: the panic package walks `WALK_TARGET` itself (each tick,
+            // `Mob::panic_walk`).
+            v.goal = if threat.is_some() {
+                None
             } else if v.bell_hide > 0.0 {
-                v.home.map(|p| p.as_dvec3() + DVec3::new(0.5, 0.6, 0.5))
+                // R13b: the hiding place `LocateHidingPlace` chose, while its
+                // walk target stands.
+                v.hide_at.filter(|_| v.hide_walk).map(|p| p.as_dvec3() + DVec3::new(0.5, 0.6, 0.5))
             } else if v.trading {
                 None
             } else if v.job_walk.is_some()
@@ -1884,7 +2186,10 @@ mod tests {
         let v = e.mobs[0].villager.as_ref().unwrap();
         assert!(v.fleeing);
         assert!(!v.sleeping);
-        assert!(v.goal.unwrap().x < 0.5);
+        // R13b: the panic package walks away from the hostile it knows
+        // (`Mob::panic_walk`), not the village pass.
+        assert!(v.goal.is_none());
+        assert_eq!(v.hostile.map(|h| h.1), Some(DVec3::new(2.0, 0.0, 0.0)));
         e.mobs.pop();
         e.village_time = 0.25;
         step(&mut e, &w);
@@ -2255,6 +2560,9 @@ mod fixture_tests;
 #[cfg(test)]
 #[path = "villager_r13_tests.rs"]
 mod r13_tests;
+#[cfg(test)]
+#[path = "villager_r13b_tests.rs"]
+mod r13b_tests;
 
 #[cfg(test)]
 mod map_tests {

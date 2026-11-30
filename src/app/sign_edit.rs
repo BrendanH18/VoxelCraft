@@ -25,7 +25,8 @@ pub(super) struct SignEdit {
     /// v1.0 R17b: a wall sign shows only the board (`displayedHeight` 12),
     /// a standing one its post too (26).
     wall: bool,
-    /// The board's texture: the sign's planks.
+    /// The board's texture: the wood's sign texture (v1.0 second gap
+    /// round R6b, `content::model_art::sign_layer`).
     board: u16,
     lines: [TextField; 4],
 }
@@ -148,7 +149,7 @@ impl Screen<Game> for SignEdit {
     }
 
     /// v1.0 R17b: `extractSignBackground`: the sign at Java's size and
-    /// place, drawn with its planks' texture at the sign texture's density.
+    /// place, drawn with its wood's sign texture at the sign texture's density.
     /// A standing or wall sign (`SignEditScreen`) is 24 x 12 texels scaled
     /// 3.9 times, its top 50.7 pixels above y 117, with the 2-texel post 14
     /// texels long below a standing sign's board; a hanging sign
@@ -164,24 +165,30 @@ impl SignEdit {
     fn background_parts(&self, ui: &mut Ui, (sw, sh): Size) {
         ui.rect(0.0, 0.0, sw, sh, [0.0, 0.0, 0.0, 0.45]);
         let cx = sw / 2.0;
-        let tiled = |ui: &mut Ui, x: f32, y: f32, texels: (f32, f32), k: f32| {
-            let (u, v) = (texels.0 / 16.0, texels.1 / 16.0);
+        // v1.0 second gap round R6b: Java's `gui/signs/<wood>` and
+        // `gui/hanging_signs/<wood>` show the wood's own sign: here its
+        // block texture's regions (the board's front, the post, the chains)
+        // at the GUI texture's size.
+        let quad = |ui: &mut Ui, x: f32, y: f32, texels: (f32, f32), k: f32, uv: [f32; 4]| {
             let (w, h) = (texels.0 * k, texels.1 * k);
+            let [u0, v0, u1, v1] = uv.map(|c| c / 16.0);
             ui.quad(
                 [[x, y], [x + w, y], [x + w, y + h], [x, y + h]],
-                [[0.0, 0.0], [u, 0.0], [u, v], [0.0, v]],
+                [[u0, v0], [u1, v0], [u1, v1], [u0, v1]],
                 f32::from(self.board),
                 WHITE,
             );
         };
         if self.hanging {
-            tiled(ui, cx - 36.0, 125.0 - 13.0 - 36.0, (16.0, 16.0), 4.5);
+            let (x, y, k) = (cx - 36.0, 125.0 - 13.0 - 36.0, 4.5);
+            quad(ui, x, y, (16.0, 6.0), k, [10.0, 0.0, 16.0, 3.0]);
+            quad(ui, x, y + 6.0 * k, (16.0, 10.0), k, [1.0, 8.0, 8.0, 13.0]);
             return;
         }
         let top = 90.0 + 27.0 - 13.0 * 3.9;
-        tiled(ui, cx - 12.0 * 3.9, top, (24.0, 12.0), 3.9);
+        quad(ui, cx - 12.0 * 3.9, top, (24.0, 12.0), 3.9, [0.0, 1.0, 12.0, 7.0]);
         if !self.wall {
-            tiled(ui, cx - 3.9, top + 12.0 * 3.9, (2.0, 14.0), 3.9);
+            quad(ui, cx - 3.9, top + 12.0 * 3.9, (2.0, 14.0), 3.9, [14.0, 0.0, 15.0, 7.0]);
         }
     }
 }
@@ -193,9 +200,9 @@ impl Game {
     pub(super) fn open_sign_editor(&mut self, cell: IVec3, front: bool) -> bool {
         let Some((sign, entity)) = self.world.sign_at(cell) else { return false };
         let side = entity.side(front);
-        // v1.0 R17b: the board in its planks' texture, the text in the
-        // side's dye colour (`DyeColor.getTextColor`).
-        let board = sign.kind.planks().info().tex[2];
+        // v1.0 R17b: the board in the wood's sign texture (R6b), the text
+        // in the side's dye colour (`DyeColor.getTextColor`).
+        let board = voxelcraft::content::model_art::sign_layer(sign.kind as u8, sign.hanging());
         let colour = crate::world::wood::entities::text_color(side.color).map(|c| f32::from(c) / 255.0);
         let colour = [colour[0], colour[1], colour[2], 1.0];
         let width = sign.max_line_width() as i32;

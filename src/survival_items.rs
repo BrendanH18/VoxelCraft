@@ -254,6 +254,10 @@ pub fn use_mob(
         if !creative {
             inventory.take_one(slot);
         }
+        // R16c: `startConverting`'s entity event 16, `ZOMBIE_VILLAGER_CURE`
+        // at the eyes (`1 + r`, `0.3 + r × 0.7`).
+        let eye = entities.mobs[index].pos + glam::DVec3::Y * 1.74;
+        entities.play_cue_at(crate::event_cues::Cue::ZombieVillagerCure, eye);
         return true;
     }
     if held.item == Item::BUCKET && entities.mobs[index].kind == crate::entity::MobKind::Cow {

@@ -429,12 +429,16 @@ impl PlayerSession {
         block = world.placed_vine_age(cell, block)?;
         // v1.0 second gap round R15: `RepeaterBlock.getStateForPlacement`'s lock.
         block = world.placed_repeater(cell, block);
+        // R15c: the other redstone `getStateForPlacement` states.
+        block = world.placed_redstone_state(cell, block);
         world.touch_redstone_ore(hit);
         if kind == Kind::Block {
             world.before_overworld_place(cell, block);
         }
         let placed = world.set_block(cell, block);
         debug_assert!(placed, "validated loaded placement must succeed");
+        // R15c: `setPlacedBy` (a diode's first tick).
+        world.redstone_placed_by(cell);
         world.restore_hive_item(cell, held.hive);
         world.restore_shulker_box_item(cell, &held);
         world.restore_pot_item(cell, &held);

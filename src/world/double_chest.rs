@@ -505,9 +505,9 @@ impl World {
 
     /// `CompoundContainer.setChanged`: comparators by either half see it.
     fn chest_contents_changed(&mut self, p: IVec3) {
-        self.redstone_changed(p);
+        self.container_changed(p);
         if let Some(q) = self.chest_partner(p) {
-            self.redstone_changed(q);
+            self.container_changed(q);
         }
     }
 

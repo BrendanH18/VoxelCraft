@@ -208,6 +208,8 @@ struct Game {
     lightmap_clock: voxelcraft::atmosphere::LightmapClock,
     /// v1.0 R15b: the End's flashes (`EndFlashState`).
     end_flash: voxelcraft::atmosphere::EndFlash,
+    /// R16c: ticks until the last End flash's sound (`playDelayed(…, 30)`).
+    end_flash_sound: Option<u8>,
     /// Shift / Ctrl state (shift-click, Ctrl+Q, sneak-placing).
     modifiers: winit::keyboard::ModifiersState,
     mouse_grabbed: bool,
@@ -248,6 +250,15 @@ struct Game {
     work_scroll: usize,
     /// v1.0 R17c: the merchant screen's scroller is held (`isDragging`).
     trade_drag: bool,
+    /// R16c: the merchant and payment slots last seen, so a change sounds
+    /// `notifyTradeUpdated` whichever input made it.
+    trade_seen: Option<(u64, [Option<crate::inventory::Stack>; 2])>,
+    /// R16c: the mount and its saddle and body slots last seen on its
+    /// screen, so gear put on there sounds as `onEquipItem` plays it.
+    mount_seen: Option<(u32, [Option<crate::item::Item>; 2])>,
+    /// R16c: `Hud.lastBubblePopSoundPlayed`, the air bubble whose pop last
+    /// sounded (0 out of water).
+    bubble_popped: i32,
     /// Mouse position in physical pixels (for the inventory screen).
     cursor_px: (f32, f32),
     /// The host player's hands and open screen.
@@ -267,6 +278,10 @@ struct Game {
     day_time: f64,
     /// Completed daylight cycles for `/time query day`.
     day_count: i64,
+    /// R15c (ENV-05): Java 26.3's `WorldClocks.THE_END` total ticks: its own
+    /// clock, ticked with the Overworld's (`ServerClockManager.tick`) and
+    /// set by `/time` in the End; the End's flashes read it.
+    end_clock: i64,
     /// Whether this player has already seen the end credits.
     credits_seen: bool,
     /// Seconds into the credits while they play.
@@ -2010,6 +2025,17 @@ impl Game {
         // and breaking).
         for (pos, cue) in self.world.take_env_cues() {
             self.audio.env(cue, Some(pos.as_dvec3() + glam::DVec3::splat(0.5)));
+            // R15c: level event 1502's five `SMOKE` at `pos + 0.2 + 0.6 *
+            // nextDouble` on each axis.
+            if cue == voxelcraft::env_cues::Cue::RedstoneTorchBurnout {
+                let mut burst = crate::particles::Burst::new(
+                    crate::particles::Kind::Smoke,
+                    pos.as_dvec3() + glam::DVec3::splat(0.5),
+                    5,
+                );
+                burst.spread = glam::DVec3::splat(0.3);
+                self.mobs.entities.particles.push(crate::particles::Request::Burst(burst));
+            }
         }
         // Level event 1043, `BOOK_PAGE_TURN`: a lectern's page turned.
         for voxelcraft::world::workstations::PageTurn(pos) in std::mem::take(&mut self.world.page_turns) {
@@ -2050,14 +2076,17 @@ impl Game {
             }
         }
         for (pos, sound) in std::mem::take(&mut self.world.trip_sounds) {
-            // The existing click, at Java's volume 0.4 and the hook's pitch.
-            self.audio.play_in(
-                crate::audio::SoundSource::Blocks,
-                crate::audio::sounds::Sound::Click,
-                Some(pos.as_dvec3() + glam::DVec3::splat(0.5)),
-                0.4,
-                sound.pitch(),
-            );
+            // R16c: the hook's own events (`TripWireHookBlock.emitState`),
+            // at Java's volume 0.4 and pitch (the shared click before).
+            use crate::world::gadgets::TripSound as T;
+            use voxelcraft::event_cues::Cue as C;
+            let cue = match sound {
+                T::ClickOn => C::TripwireClickOn,
+                T::ClickOff => C::TripwireClickOff,
+                T::Attach => C::TripwireAttach,
+                T::Detach => C::TripwireDetach,
+            };
+            self.audio.play_event(cue, Some(pos.as_dvec3() + glam::DVec3::splat(0.5)), None);
         }
     }
 
@@ -2099,7 +2128,7 @@ impl Game {
             Block::CRAFTING_TABLE => self.open_crafting_table(),
             b if crate::world::furnace::is_furnace(b) => self.open_furnace(cell),
             b if crate::world::chest::is_chest(b) => self.open_chest(cell),
-            Block::BREWING_STAND => self.open_brewing(cell),
+            b if b.is_brewing_stand() => self.open_brewing(cell),
             Block::ENCHANTING_TABLE => self.open_enchanting(cell),
             b if b.is_anvil() => self.open_anvil(cell),
             b if b.base() == Block::GRINDSTONE => self.open_grindstone(cell),
@@ -2146,11 +2175,21 @@ impl Game {
             if block == Block::FIRE && self.world.light_portal(pos) {
                 continue;
             }
+            // R15d: a lectern placed `has_book` gets a book and quill, put
+            // there as a player does (`LecternBlock.tryPlaceBook`).
+            let lectern_book = voxelcraft::world::workstations::lectern(block.0).filter(|l| l.1);
+            let block = match lectern_book {
+                Some((facing, _, powered)) => voxelcraft::world::workstations::lectern_state(facing, false, powered),
+                None => block,
+            };
             // A double plant's lower half brings its upper half, as item placement does.
             self.world.before_overworld_place(pos, block);
             if !self.world.set_block(pos, block) {
                 failed_placements += 1;
                 log::warn!("--place {pos} {}: chunk not loaded", block.name());
+            } else if lectern_book.is_some() {
+                let book = crate::inventory::Stack::new(crate::item::Item::WRITABLE_BOOK, 1);
+                self.world.place_lectern_book(pos, book);
             }
         }
         self.world.tick_redstone();
@@ -2222,7 +2261,7 @@ impl Game {
                 Some(Block::CRAFTING_TABLE) => self.open_crafting_table(),
                 Some(b) if crate::world::furnace::is_furnace(b) => self.open_furnace(p),
                 Some(b) if crate::world::chest::is_chest(b) => self.open_chest(p),
-                Some(Block::BREWING_STAND) => self.open_brewing(p),
+                Some(b) if b.is_brewing_stand() => self.open_brewing(p),
                 Some(Block::ENCHANTING_TABLE) => self.open_enchanting(p),
                 Some(b) if b.is_anvil() => self.open_anvil(p),
                 Some(b) if b.base() == Block::GRINDSTONE => self.open_grindstone(p),
@@ -2821,6 +2860,8 @@ impl Game {
         );
         crate::entity::model::build_beacon_beams(&self.world, camera, scene.time, draw, verts);
         crate::entity::model::build_conduits(&self.world, camera, forward, draw, verts);
+        // R15d (AUT-04c): `LecternRenderer`'s book.
+        crate::entity::model::build_lectern_books(&self.world, camera, draw, verts);
         crate::entity::model::build_spawner_displays(&self.world, camera, alpha, draw, verts);
         if let Some(age) = self.elder_curse {
             crate::entity::model::build_elder_curse(age as f32 + alpha as f32, forward, verts);

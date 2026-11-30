@@ -108,8 +108,17 @@ impl System {
     fn candle_flames(&mut self, block: Block, base: DVec3, setting: Setting) {
         for offset in crate::world::colour_blocks::candle::flame_offsets(block) {
             let pos = base + DVec3::from_array(*offset) / 16.0;
-            if self.rng.next_f32() < 0.3 {
+            let chance = self.rng.next_f32();
+            if chance < 0.3 {
                 self.burst(Burst::new(Kind::Smoke, pos, 1), setting);
+                // R16c: `addParticlesAndSound`: under 0.17 of the same roll,
+                // `CANDLE_AMBIENT` half a block past the flame (`1 + r`,
+                // `0.3 + r × 0.7`).
+                if chance < 0.17 {
+                    let volume = 1.0 + self.rng.next_f32();
+                    let pitch = self.rng.next_f32() * 0.7 + 0.3;
+                    self.block_sound(pos + DVec3::splat(0.5), crate::event_cues::Cue::CandleAmbient, volume, pitch);
+                }
             }
             if self.accept(setting, false, false) {
                 let mut flame = self.make(Kind::Flame, pos, DVec3::ZERO);
@@ -992,7 +1001,10 @@ mod tests {
     fn world() -> World {
         let mut w =
             World::new_headless(std::sync::Arc::new(crate::world::terrain::Generator::new(42)), Default::default(), 2);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        // A guard against a world that never loads, not a timing check: the
+        // Windows CI runner, with every test thread busy, can need far more
+        // than 10 seconds for the first chunks.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
         loop {
             w.update(DVec3::new(0.5, 150.0, 0.5));
             if w.loaded_chunks() > 0 && w.pending_jobs() == 0 {

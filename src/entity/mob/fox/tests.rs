@@ -56,21 +56,37 @@ fn a_pounce_landing_in_snow_faceplants_the_fox_for_forty_ticks() {
     s.pouncing = true;
     let mut events = Vec::new();
     m.pounce_tick(&w, &mut events);
-    let s = m.fox.as_ref().unwrap();
+    let s = m.fox.as_mut().unwrap();
     assert!(s.faceplanted && s.target.is_none());
     assert_eq!(m.look.pitch, 60.0);
-    // The pounce ends and `FaceplantGoal` holds it for `adjustedTickDelay(40)`.
+    // R11e: on the shared selector, `FaceplantGoal` (1) holds it for
+    // `adjustedTickDelay(40)` full updates, then its `stop` ends the
+    // faceplant.
+    s.running = None;
+    s.pouncing = false;
+    let ctx = Ctx {
+        players: Vec::new(),
+        daylight: 1.0,
+        spawn_light: crate::simulation::lighting::SpawnLight::DAY,
+        spawning: false,
+        raining: false,
+        dimension: crate::world::terrain::Dimension::Overworld,
+    };
+    let mut rng = Rng::new(9);
     let mut planted = 0;
-    for tick in 0..60 {
-        let full = tick % 2 == 0;
-        m.fox_pre_think(&w, &mut Rng::new(tick), full, &mut events);
+    for _ in 0..60 {
+        m.run_goals(&w, &ctx, &mut rng);
         if m.fox.as_ref().unwrap().faceplanted {
             planted += 1;
+            assert_eq!(
+                m.goals.sel.holder(selector::MOVE),
+                super::registered::index_of(MobKind::Fox, S::Own(FACEPLANT))
+            );
         }
     }
     assert!((38..=42).contains(&planted), "{planted}");
     let s = m.fox.as_ref().unwrap();
-    assert!(!s.pouncing && !s.crouching && s.running.is_none());
+    assert!(!s.faceplanted && s.running.is_none());
 }
 
 #[test]

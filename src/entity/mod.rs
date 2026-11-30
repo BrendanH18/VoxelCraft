@@ -311,6 +311,10 @@ pub enum MobSound {
     /// R16b: an event cue at a volume and pitch the entity rolled, in
     /// thousandths (a lying cat's purr: `0.6 + 0.4 × (r - r)`, pitch 1).
     EventWith(crate::event_cues::Cue, u16, u16),
+    /// R16c: an event cue in this mob's own sound category
+    /// (`getSoundSource`), for events any entity plays: burning in lava,
+    /// its fire put out.
+    EventFrom(crate::event_cues::Cue, MobKind),
 }
 
 /// Something an entity did that the game needs to react to.
@@ -666,12 +670,16 @@ pub enum EntityEvent {
     /// `HarvestFarmland`'s `destroyBlock`, which drops its items).
     VillagerHarvest {
         cell: IVec3,
+        /// R15d (AUT-01b): the farmer, by [`Mob::uid`], `block_destroy`'s source.
+        villager: u32,
     },
     /// v1.0 gap Track 2g: a farmer plants `block` from its inventory on the
     /// farmland under `cell` (`HarvestFarmland`, `item.crop.plant`).
     VillagerPlant {
         cell: IVec3,
         block: crate::world::block::Block,
+        /// R15d (AUT-01b): the farmer, `block_place`'s source.
+        villager: u32,
     },
     /// v1.0 gap Track 2g: a villager uses bone meal on the crop at `cell`
     /// (`UseBonemeal`: `BoneMealItem.growCrop`, level event 1505).
@@ -716,6 +724,8 @@ pub enum EntityEvent {
     LaidEgg {
         pos: DVec3,
         variant: crate::content::farm_variant::FarmVariant,
+        /// R15d (AUT-01b): the hen, by [`Mob::uid`], the event's source.
+        hen: u32,
     },
     /// A thrown egg hatched `count` chicks (one or four) of the egg's
     /// variant at `pos`.
@@ -976,6 +986,11 @@ pub trait MobWorld: BlockSource {
         false
     }
     fn bee_hives(&self, _center: IVec3, _visit: &mut dyn FnMut(IVec3, bool)) {}
+    /// R11c: `ChestBlockEntity.getOpenCount` at `p` (players and copper
+    /// golems looking in); cats sit only on closed chests.
+    fn chest_open_count(&self, _p: IVec3) -> u8 {
+        0
+    }
     fn spawners(&self) -> Vec<(IVec3, MobKind)> {
         Vec::new()
     }
@@ -1069,6 +1084,9 @@ pub trait MobWorld: BlockSource {
 impl MobWorld for World {
     fn redstone_signal(&self, p: IVec3) -> u8 {
         self.redstone_power(p)
+    }
+    fn chest_open_count(&self, p: IVec3) -> u8 {
+        self.chest_viewers(self.chest_halves(p).0)
     }
     fn bee_night(&self, daylight: f32) -> bool {
         self.beehives.night.unwrap_or(daylight < 0.35)
@@ -1247,6 +1265,10 @@ pub struct Target {
     pub swimming: bool,
     pub sprinting: bool,
     pub passenger: bool,
+    /// R15c (ENV-01a): `abilities.flying` (a creative player in flight):
+    /// `Player.onAboveBubbleColumn` sends no splashes, and (R11c) a parrot
+    /// won't land on the player's shoulder.
+    pub flying: bool,
     /// Current health in half hearts (witches choose potions from it).
     pub health: f32,
     /// Bit set of the target's active [`crate::simulation::effects::Effect`]s.
@@ -1255,11 +1277,20 @@ pub struct Target {
     pub armor_pieces: u8,
     pub sneaking: bool,
     pub time_since_rest: u32,
+    /// R11c: `isSleeping`, and `getSleepTimer()` while asleep (ticks in bed);
+    /// cats relax on a sleeping owner.
+    pub sleeping: bool,
+    pub sleep_ticks: u32,
+    /// R11c: `isInPowderSnow` (a parrot won't land on the shoulder of a
+    /// player in powder snow, or one [`Self::flying`]).
+    pub in_powder_snow: bool,
     /// Ticks of Darkness left (0 without it): wardens and shriekers only
     /// renew it once under 200.
     pub darkness_ticks: u32,
     /// v0.16 Track B: gliding on elytra (`isFallFlying`): a held rocket pushes.
     pub fall_flying: bool,
+    /// R11e: `fallDistance` (a shoulder parrot leaves past 0.5).
+    pub fall_distance: f64,
     /// Velocity in blocks a second (a lead's spring reads its movement).
     pub vel: DVec3,
     /// v0.16 Track C: the mob head worn in the helmet slot, which halves
@@ -1274,9 +1305,19 @@ pub struct Target {
     /// The world's difficulty, which scales a mob's hit on a player
     /// (`Player.hurtServer`'s `scalesWithDifficulty`).
     pub difficulty: crate::simulation::difficulty::Difficulty,
+    /// v1.0 second gap round R12d: a helmet in `#gaze_disguise_equipment`
+    /// (a carved pumpkin), which endermen don't see a stare through
+    /// (`LivingEntity.PLAYER_NOT_WEARING_DISGUISE_ITEM`).
+    pub gaze_disguise: bool,
 }
 
 impl Target {
+    /// v1.0 second gap round R12d: whether `helmet` is in
+    /// `#gaze_disguise_equipment` (26.3: the carved pumpkin).
+    pub fn gaze_disguise_of(helmet: Option<crate::inventory::Stack>) -> bool {
+        helmet.and_then(|s| s.item.block()).is_some_and(|b| b.base() == crate::world::block::Block::CARVED_PUMPKIN)
+    }
+
     /// v1.0 gap Track 8d: whether this player's `hurtServer` refuses a hit of
     /// `damage` outright (creative, or a hit no harder than the last within
     /// the hurt cooldown), after the difficulty scales a mob's hit (`scaled`).
@@ -1365,13 +1406,19 @@ impl Target {
             armor_pieces: 0,
             sneaking: false,
             time_since_rest: 0,
+            sleeping: false,
+            sleep_ticks: 0,
+            flying: false,
+            in_powder_snow: false,
             darkness_ticks: 0,
             head: None,
             invulnerable: false,
             last_hurt: None,
             difficulty: crate::simulation::difficulty::Difficulty::Normal,
+            gaze_disguise: false,
             blocking: false,
             fall_flying: false,
+            fall_distance: 0.0,
             vel: DVec3::ZERO,
         }
     }
@@ -1432,7 +1479,9 @@ impl Ctx {
     }
 }
 
-/// Small deterministic RNG (splitmix64).
+/// Small deterministic RNG (splitmix64). R11d: `Clone` and `Debug`, so a
+/// mob's goal state can keep its own (`mob::bee_goals`).
+#[derive(Clone, Debug)]
 pub struct Rng(u64);
 
 impl Rng {
@@ -1584,6 +1633,12 @@ pub struct Entities {
     /// walk (ticks counted by the village pass; Java reads the game time,
     /// and only intervals matter).
     pub(super) poi_clock: i64,
+    /// R13b: the world's random sequences and seed, lent to the entity
+    /// pass by `update_world` so a villager draws its offers when Java's
+    /// `getOffers` first reads them (`None` outside that pass).
+    pub(super) trade_sequences: Option<(crate::world::loot::RandomSequences, u64)>,
+    /// R13b: the POI tickets villagers in other dimensions hold here.
+    pub(super) foreign_claims: Vec<villager_poi::AwayClaim>,
     next_villager_id: u64,
     /// v0.15 Track E: this dimension's raids, the patrol spawner, bell
     /// resonances and hero gifts (saved as the `raids` property).
@@ -1607,6 +1662,9 @@ pub struct Entities {
     door_watch: Vec<(IVec3, f32)>,
     trader_spawner: wandering_trader::Spawner,
     trader_leaders: rustc_hash::FxHashMap<u64, (DVec3, f32, bool)>,
+    /// R11c: each wandering trader's (by villager id) last attacker and its
+    /// hurt stamp, for its trader llamas' defend goal (`mob::llama`).
+    pub(crate) trader_hurt_by: rustc_hash::FxHashMap<u64, (mob::goals::Foe, u32)>,
     pub trader_spawning: bool,
     /// The spawn_monsters gamerule: hostile categories join natural spawning.
     pub monster_spawning: bool,
@@ -1639,6 +1697,10 @@ pub struct Entities {
     /// hurt counter), which their wolves' `OwnerHurtTargetGoal` takes.
     pub(crate) player_hurt_mob: rustc_hash::FxHashMap<PlayerId, (u32, u32)>,
     pub(crate) player_hurts: u32,
+    /// R11c: owners the bed code woke in the morning, with the ticks left of
+    /// the ten their `getSleepTimer()` stays at 100 or more (cats' morning
+    /// gifts, [`mob::feline`]).
+    pub(crate) cat_wake: rustc_hash::FxHashMap<PlayerId, u8>,
     /// v0.15 Track D: the `max_entity_cramming` gamerule, which caps
     /// Oozing's slimes.
     pub max_entity_cramming: i32,
@@ -1678,6 +1740,11 @@ pub struct Entities {
     /// Sculk bookkeeping: loaded catalysts, deaths whose experience a
     /// catalyst takes, and what each mob last did (see `sculk_events`).
     pub(crate) sculk: sculk_events::Sculk,
+    /// R15c (ENV-01b): while a rider's use runs, the vehicle it rides:
+    /// `ProjectileUtil.getEntityHitResult` skips entities in the rider's
+    /// own root vehicle (the vehicle, and mobs riding it), so the crosshair
+    /// picks past them.
+    pub rider_pick: Option<u32>,
     /// Bastion remnants (by their bounds' low corner) whose residents have
     /// spawned; saved with the nether mobs.
     bastions_populated: rustc_hash::FxHashSet<IVec3>,
@@ -1775,6 +1842,8 @@ impl Entities {
             dimension: Dimension::Overworld,
             player_beds: Vec::new(),
             poi_clock: 0,
+            trade_sequences: None,
+            foreign_claims: Vec::new(),
             next_villager_id: 1,
             raids: Default::default(),
             raids_event_spawn: false,
@@ -1791,6 +1860,7 @@ impl Entities {
             door_watch: Vec::new(),
             trader_spawner: Default::default(),
             trader_leaders: Default::default(),
+            trader_hurt_by: Default::default(),
             trader_spawning: true,
             monster_spawning: true,
             tnt_explodes: true,
@@ -1802,6 +1872,7 @@ impl Entities {
             player_hurt_by: rustc_hash::FxHashMap::default(),
             player_mob_hurt_age: rustc_hash::FxHashMap::default(),
             player_hurt_mob: rustc_hash::FxHashMap::default(),
+            cat_wake: rustc_hash::FxHashMap::default(),
             player_hurts: 0,
             max_entity_cramming: 24,
             effect_deaths: Vec::new(),
@@ -1820,6 +1891,7 @@ impl Entities {
             player_spots: Vec::new(),
             hurt_by: Vec::new(),
             sculk: Default::default(),
+            rider_pick: None,
             bastions_populated: Default::default(),
             bastion_timer: 0.0,
             structures_populated: Default::default(),
@@ -2150,6 +2222,10 @@ impl Entities {
                 }
                 None => push,
             };
+            // R13b: the player behind the blast (`DamageSource.getEntity`).
+            if let Some(trident::Owner::Player(p)) = by {
+                m.hit_player = Some(p);
+            }
             let before = m.health;
             let dead = m.blast(damage, push, &mut self.rng);
             if dead {
@@ -2316,6 +2392,19 @@ impl Entities {
         // `LivingEntity.dropAllDeathLoot`: equipment drops before the experience.
         self.equipment_drops(kind, pos, looting, player_kill);
         self.mob_equipment_drops(kind, pos, looting, player_kill);
+        // v1.0 second gap round R12d: `Enderman.dropCustomDeathLoot`: the
+        // carried block's drops as a Silk Touch diamond axe breaks it
+        // (`enderman_loot_drop`): the block itself.
+        if kind == MobKind::Enderman
+            && let Some(block) = self
+                .mobs
+                .iter_mut()
+                .find(|m| m.kind == kind && !m.alive() && m.pos.distance_squared(pos) < 0.01)
+                .and_then(|m| m.carried_block.take())
+        {
+            let item = crate::mining::silk_drop(block).unwrap_or_else(|| crate::item::Item::from_block(block));
+            self.scatter(crate::inventory::Stack::new(item, 1), pos);
+        }
         if player_kill {
             let xp = if kind == MobKind::SulfurCube {
                 // `SulfurCube.getBaseExperienceReward`: babies give none.
@@ -3015,10 +3104,11 @@ impl Entities {
     /// Nearest living mob hit by a ray within `max_dist` (in units of
     /// `dir`), with the hit distance.
     pub fn raycast(&self, origin: DVec3, dir: DVec3, max_dist: f64) -> Option<(usize, f64)> {
+        let own = |m: &Mob| self.rider_pick.is_some_and(|v| v == mounts::MOB_VEHICLE | m.uid || m.riding == Some(v));
         self.mobs
             .iter()
             .enumerate()
-            .filter(|(_, m)| m.alive())
+            .filter(|(_, m)| m.alive() && !own(m))
             .filter_map(|(i, m)| {
                 let (min, max) = m.selection_shape().aabb(m.pos);
                 physics::ray_aabb(origin, dir, min, max).map(|t| (i, t))
@@ -3666,12 +3756,24 @@ impl Entities {
             // R11: a wolf answers through its `HurtByTargetGoal` (`mob::wolf`).
             MobKind::Wolf => false,
             MobKind::IronGolem => !m.built && !self.neutral_universal_anger,
-            MobKind::Llama => true,
             _ => false,
         };
         if retaliates {
             m.angry_player = Some(owner);
         }
+        // R11c: llamas and trader llamas answer through their
+        // `LlamaHurtByTargetGoal` (`mob::llama`); a wandering trader's trader
+        // llamas through `TraderLlamaDefendWanderingTraderGoal`.
+        self.player_hurts = self.player_hurts.wrapping_add(1);
+        let stamp = self.player_hurts;
+        let m = &mut self.mobs[index];
+        m.llama_hurt_by(mob::goals::Foe::Player(owner), stamp);
+        if m.kind == MobKind::WanderingTrader
+            && let Some(id) = m.villager.as_ref().map(|v| v.id)
+        {
+            self.trader_hurt_by.insert(id, (mob::goals::Foe::Player(owner), stamp));
+        }
+        let m = &mut self.mobs[index];
         // `AbstractNautilus.hurtServer` → `NautilusAi.setAngerTarget` for 400 ticks.
         if let Some(s) = m.nautilus.as_mut() {
             s.anger = Some((owner, nautilus::ANGER_DURATION));
@@ -3941,6 +4043,8 @@ mod tests {
             e.spawn(MobKind::CaveSpider, DVec3::new(0.5, 10.0, 0.5));
             let mut c = ctx(DVec3::new(100.0, 10.0, 0.5));
             c.daylight = 0.0;
+            // R12d: the spider reads the light at its eyes (the night's sky).
+            c.spawn_light = crate::simulation::lighting::SpawnLight::NIGHT;
             c.players.push(Target::new(PlayerId(2), DVec3::new(1.0, 10.0, 0.5), true));
             // R12c: the spider's target goal rolls one full update in five
             // (`reducedTickDelay(10)`) before it bites, so give it a few.
@@ -4029,6 +4133,7 @@ mod tests {
         e.spawn(MobKind::Witch, DVec3::new(0.5, 10.0, 0.5));
         assert_eq!(MobKind::Witch.max_health(), 26.0);
         let mut hits = Vec::new();
+        let mut nearest = f64::INFINITY;
         for _ in 0..400 {
             for ev in e.update(0.05, &world, &c) {
                 if let EntityEvent::PlayerMagic { amount, .. } | EntityEvent::PlayerHit { damage: amount, .. } = ev {
@@ -4038,8 +4143,11 @@ mod tests {
                     hits.push(ticks as f32);
                 }
             }
+            nearest = nearest.min(e.mobs[0].pos.distance(DVec3::new(7.5, 10.0, 0.5)));
         }
-        assert!(e.mobs[0].aabb().0.x < 2.0, "witches stand off at range");
+        // R12d: `RangedAttackGoal` walks until it has seen its target for 5
+        // ticks within 10 blocks, then holds; it never closes in to melee.
+        assert!(nearest > 3.0, "witches stand off at range: {nearest}");
         assert!(!e.potions.is_empty() || !hits.is_empty(), "a potion was thrown");
         // Hurt witches drink healing.
         let mut e = Entities::new(2);
@@ -4111,7 +4219,9 @@ mod tests {
             let mut e = Entities::new(seed);
             e.spawn(MobKind::Witch, DVec3::new(0.5, 10.0, 0.5));
             e.mobs[0].effects.add(Effect::Speed, 0, 6000);
-            for _ in 0..80 {
+            // R12d: `RangedAttackGoal` throws when its `attackTime` (60 on
+            // its first tick) runs out.
+            for _ in 0..240 {
                 e.update(0.05, &world, &c);
                 if let Some(thrown) = e.potions.first() {
                     return thrown.potion.info().id;
@@ -4130,12 +4240,13 @@ mod tests {
     }
 
     /// A witch with a far target drinks Swiftness (Java: 50% a tick beyond 11
-    /// blocks); a burning one drinks Fire Resistance.
+    /// blocks); a burning one drinks Fire Resistance. R12e: the target
+    /// within her 16-block follow range, which her target goal searches.
     #[test]
     fn witches_drink_swiftness_and_fire_resistance() {
         use crate::simulation::effects::Effect;
         let world = Grid::flat(10);
-        let mut c = ctx(DVec3::new(20.5, 10.0, 0.5));
+        let mut c = ctx(DVec3::new(14.5, 10.0, 0.5));
         c.daylight = 0.0;
         c.players[0].targetable = true;
         let mut e = Entities::new(5);
@@ -5776,25 +5887,18 @@ mod tests {
         // It floats about meanwhile, so watch while it is still within 64.
         for tick in 0..200 {
             let events = e.update(0.05, &world, &c);
-            if events.iter().any(|ev| matches!(ev, EntityEvent::Sound { sound: MobSound::Fireball, .. })) {
+            if events.iter().any(|ev| {
+                matches!(ev, EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::GhastShoot), .. })
+            }) {
                 shots.push(tick);
             }
         }
         assert!(shots.len() >= 3, "{shots:?}");
         assert!(shots.windows(2).all(|w| w[1] - w[0] == 60), "{shots:?}");
 
-        // The same cadence when updated at 60 Hz: 60 ticks are 180 updates.
-        let mut e = Entities::new(21);
-        e.spawn(MobKind::Ghast, DVec3::new(0.5, 6.0, 0.5));
-        let mut shots = Vec::new();
-        for update in 0..600 {
-            let events = e.update(1.0 / 60.0, &world, &c);
-            if events.iter().any(|ev| matches!(ev, EntityEvent::Sound { sound: MobSound::Fireball, .. })) {
-                shots.push(update);
-            }
-        }
-        assert!(shots.len() >= 2, "{shots:?}");
-        assert!(shots.windows(2).all(|w| w[1] - w[0] == 180), "{shots:?}");
+        // R12d: the ghast's goals run on the shared selector, one Java tick
+        // per entity update (the game's fixed 20 Hz step), as every goal
+        // table does; the 60 Hz case no longer applies.
     }
 
     /// `Blaze`'s `HurtByTargetGoal(this).setAlertOthers()`: the attacker
@@ -5802,31 +5906,44 @@ mod tests {
     /// target within the 48-block follow range, 10 up or down.
     #[test]
     fn hurt_blazes_alert_blazes_within_their_follow_range() {
-        let mut e = Entities::new(8);
-        for p in [DVec3::ZERO, DVec3::new(40.0, 5.0, 0.0), DVec3::new(0.0, 20.0, 0.0), DVec3::new(60.0, 0.0, 0.0)] {
-            e.spawn(MobKind::Blaze, p);
-        }
-        e.ensure_mob_ids();
-        e.hurt_by_player_target(0, PlayerId(3));
+        // R12d: the blaze's target table (`mob::hostile`): its
+        // `HurtByTargetGoal` reads `getLastHurtByMob` on a full update and
+        // alerts the others in the same pass. The player stands beyond every
+        // blaze's 48-block follow range, so only the hurt-by goal (which has
+        // no range) and its alert target them.
+        use super::mob::goals::Foe;
+        let spots = [DVec3::ZERO, DVec3::new(40.0, 5.0, 0.0), DVec3::new(0.0, 20.0, 0.0), DVec3::new(60.0, 0.0, 0.0)];
+        let fresh = || {
+            let mut e = Entities::new(8);
+            for p in spots {
+                e.spawn(MobKind::Blaze, p);
+            }
+            e.ensure_mob_ids();
+            e
+        };
+        let world = Grid::flat(-100);
         let ctx = |targetable| Ctx {
-            players: vec![Target::new(PlayerId(3), DVec3::new(0.0, 1.0, 30.0), targetable)],
+            players: vec![Target::new(PlayerId(3), DVec3::new(0.0, 1.0, 60.0), targetable)],
             ..ctx(DVec3::ZERO)
         };
+        let targets = |e: &Entities| e.mobs.iter().map(|m| m.hostile_target()).collect::<Vec<_>>();
         // A creative attacker changes nothing.
-        e.resolve_hurt_by(&ctx(false));
-        assert!(e.mobs.iter().all(|m| m.move_ctl.target.is_none()));
-        // Only the latest attacker counts: a survival hit followed by one from
-        // an untargetable player changes nothing either.
-        e.hurt_by_player_target(0, PlayerId(3));
-        e.hurt_by_player_target(0, PlayerId(9));
-        e.resolve_hurt_by(&ctx(true));
-        assert!(e.mobs.iter().all(|m| m.move_ctl.target.is_none()));
-        e.hurt_by_player_target(0, PlayerId(9));
-        e.hurt_by_player_target(0, PlayerId(3));
-        e.resolve_hurt_by(&ctx(true));
-        let targets: Vec<_> = e.mobs.iter().map(|m| m.move_ctl.target).collect();
-        assert_eq!(targets, vec![Some(PlayerId(3)), Some(PlayerId(3)), None, None]);
-        assert_eq!(e.mobs[1].move_ctl.unseen_limit, 150);
+        let mut e = fresh();
+        e.mobs[0].set_last_hurt_by(Foe::Player(PlayerId(3)));
+        e.update(0.05, &world, &ctx(false));
+        assert!(targets(&e).iter().all(Option::is_none));
+        // Only the latest attacker counts.
+        let mut e = fresh();
+        e.mobs[0].set_last_hurt_by(Foe::Player(PlayerId(3)));
+        e.mobs[0].set_last_hurt_by(Foe::Player(PlayerId(9)));
+        e.update(0.05, &world, &ctx(true));
+        assert!(targets(&e).iter().all(Option::is_none));
+        let mut e = fresh();
+        e.mobs[0].set_last_hurt_by(Foe::Player(PlayerId(9)));
+        e.mobs[0].set_last_hurt_by(Foe::Player(PlayerId(3)));
+        e.update(0.05, &world, &ctx(true));
+        let p = Some(Foe::Player(PlayerId(3)));
+        assert_eq!(targets(&e), vec![p, p, None, None]);
     }
 
     #[test]
@@ -5840,14 +5957,24 @@ mod tests {
         let mut e = Entities::new(18);
         e.spawn(MobKind::Blaze, DVec3::new(0.5, 14.0, 0.5));
         let c = night(DVec3::new(12.5, 10.0, 0.5));
-        let events = run(&mut e, &world, &c, 0.5);
+        // R12d: its goals run on the shared selector, one Java tick per
+        // entity update, so this runs the game's 20 Hz step.
+        let run = |e: &mut Entities, secs: f64| -> Vec<EntityEvent> {
+            (0..(secs * 20.0) as usize).flat_map(|_| e.update(0.05, &world, &c)).collect()
+        };
+        let events = run(&mut e, 0.5);
         assert!(e.mobs[0].pos.y > 12.5, "sinks slowly: {}", e.mobs[0].pos);
-        let events: Vec<_> = events.into_iter().chain(run(&mut e, &world, &c, 6.0)).collect();
+        let events: Vec<_> = events.into_iter().chain(run(&mut e, 6.0)).collect();
         let shots =
             events.iter().filter(|ev| matches!(ev, EntityEvent::Sound { sound: MobSound::Fireball, .. })).count();
         assert_eq!(shots, 3, "one burst of three after charging");
-        let burnt = |ev: &&EntityEvent| matches!(ev, EntityEvent::Ignite { player: PlayerId::HOST, .. });
-        assert!(events.iter().filter(burnt).count() >= 1, "{events:?}");
+        // R12d: `BlazeAttackGoal`'s spread (`2.297 * sqrt(sqrt(d)) * 0.5`
+        // across) scatters the burst about the player; it flew their way.
+        let toward = |ev: &&EntityEvent| {
+            matches!(ev, EntityEvent::ProjectileBlockHit { pos, burning: true, mob_owned: true, .. } if pos.x > 5.0)
+                || matches!(ev, EntityEvent::Ignite { player: PlayerId::HOST, .. })
+        };
+        assert!(events.iter().filter(toward).count() >= 1, "{events:?}");
         assert_eq!(e.mobs[0].health, MobKind::Blaze.max_health(), "lava below never hurt it");
         assert_eq!(MobKind::Blaze.loot(), [(crate::item::Item::BLAZE_ROD, 0, 1)]);
         assert_eq!(MobKind::Blaze.xp(&mut Rng::new(1)), 10);

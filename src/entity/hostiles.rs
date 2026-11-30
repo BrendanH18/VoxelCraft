@@ -92,6 +92,8 @@ impl Mob {
         if self.freezing.get_or_insert_with(Default::default).tick(dt, snow) {
             self.kind = MobKind::Stray;
             self.freezing = None;
+            // R16c: `Skeleton.doFreezeConversion`'s level event 1048.
+            self.cry_after = Some(super::MobSound::Event(crate::event_cues::Cue::SkeletonConvertedToStray));
             // `Mob.convertTo` makes a new entity: full health. SINGLE keeps
             // identity, equipment, effects and persistence.
             self.health = self.kind.max_health();

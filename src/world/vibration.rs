@@ -639,6 +639,21 @@ impl World {
         self.emit_block_event(p, GameEvent::BlockDestroy, EventSource::NONE, Some(old));
     }
 
+    /// R15c (AUT-01b): `Level.destroyBlock(pos, drop)` from no entity (the
+    /// `/setblock … destroy` mode): break particles, the block's drops when
+    /// `drop`, air (its water kept), and `block_destroy`. False for air.
+    pub fn destroy_block(&mut self, p: IVec3, drop: bool) -> bool {
+        let Some(old) = self.get_block(p).filter(|&b| b != Block::AIR && !b.is_fluid()) else { return false };
+        if drop {
+            self.spill_block(p, old);
+        }
+        if !self.set_block(p, Block::AIR) {
+            return false;
+        }
+        self.post_destroyed(p, old);
+        true
+    }
+
     /// A mob changed the block at `cell` from `from` to `to`
     /// ([`crate::entity::EntityEvent::AnimalBlock`]), posting Java's event:
     /// `block_place` for a laid turtle egg or frogspawn
@@ -657,6 +672,13 @@ impl World {
             return false;
         }
         let eggs = super::overworld_blocks::egg_count(from).is_some();
+        // R16c: `TurtleEggBlock.decreaseEggs`' `TURTLE_EGG_BREAK` as a mob
+        // tramples one, and the turtle's `TURTLE_LAY_EGG` as it lays.
+        if eggs {
+            self.block_cue_sound(cell, crate::event_cues::Cue::TurtleEggBreak);
+        } else if from == Block::AIR && super::overworld_blocks::egg_count(to).is_some() {
+            self.block_cue_sound(cell, crate::event_cues::Cue::TurtleLayEgg);
+        }
         let (event, affected) = if from == Block::AIR {
             (GameEvent::BlockPlace, to)
         } else if to == Block::AIR || eggs {

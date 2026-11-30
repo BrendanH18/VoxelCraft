@@ -198,6 +198,13 @@ pub(crate) struct Walking {
     stroll_ok: u32,
     /// `SetClosestHomeAsWalkTarget`'s `lastUpdate` (in the mob's ticks).
     home_next: u32,
+    /// R13b: its `batchCache` (positions and when they expire, in the
+    /// mob's ticks).
+    home_cache: Vec<(IVec3, i64)>,
+    /// R13b: `sectionsToVillage` for the sections within two of the mob's
+    /// (x fastest, then y, then z), sensed with `toward_village` for
+    /// `GoToClosestVillage`'s scorer.
+    pub(crate) village_grid: Option<(IVec3, Vec<u8>)>,
     ticks: u32,
     /// Sensed by the entity pass for `VillageBoundRandomStroll`: whether the
     /// mob is in a village, and the section centre it heads for otherwise.
@@ -426,6 +433,48 @@ impl Mob {
         Some(at.floor().as_ivec3())
     }
 
+    /// R13b: the villager's panic package (`getPanicPackage(0.5)`): with no
+    /// walk target, `SetWalkTargetAwayFrom` (the nearest hostile, then the
+    /// player that hurt it within 100 ticks, at 0.75) within 6 blocks of it
+    /// sets one of ten tries of `LandRandomPos.getPosAway(16, 7)`;
+    /// otherwise `VillageBoundRandomStroll(0.75, 2, 2)` strolls nearby (or
+    /// toward the village). The core package's `MoveToTargetSink` walks it.
+    pub(crate) fn panic_walk<W: MobWorld + ?Sized>(
+        &mut self,
+        world: &W,
+        ctx: &Ctx,
+        rng: &mut Rng,
+    ) -> Option<(Option<DVec3>, f64)> {
+        const RUNAWAY: f32 = 0.75;
+        if self.walking.walk.is_none() {
+            let hostile = self.villager.as_ref().and_then(|v| v.hostile).map(|h| h.1);
+            let attacker = self.hurt_by.filter(|_| self.hurt_by_mob_ticks <= 100).and_then(|(foe, _)| match foe {
+                goals::Foe::Player(id) => ctx.players.iter().find(|t| t.id == id && t.alive).map(|t| t.pos),
+                _ => None,
+            });
+            let away = [hostile, attacker].into_iter().flatten().find(|z| self.pos.distance_squared(*z) < 36.0);
+            if let Some(z) = away {
+                for _ in 0..10 {
+                    if let Some(p) = self.land_pos_away(world, ctx, rng, 0.0, 16.0, 7, z) {
+                        self.set_walk(Some(Walk { to: WalkTo::Point(p), speed: RUNAWAY, close: 0 }));
+                        break;
+                    }
+                }
+            } else {
+                let at = match self.walking.toward_village.filter(|_| !self.walking.in_village) {
+                    Some(c) => self.pos_towards(world, ctx, rng, 2, 2, c, std::f64::consts::FRAC_PI_2),
+                    None => self.random_pos(world, ctx, rng, 2, 2, true),
+                };
+                self.set_walk(at.map(|p| Walk {
+                    to: WalkTo::Point(p.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)),
+                    speed: RUNAWAY,
+                    close: 0,
+                }));
+            }
+        }
+        self.walk_sink(world, ctx, rng, (150, 250))
+    }
+
     /// The ground speed of a walk's speed modifier (a baby piglin's
     /// `SPEED_MODIFIER_BABY` raises its base by 0.2).
     fn walk_speed(&self, modifier: f32) -> f64 {
@@ -577,6 +626,8 @@ impl Mob {
         }
         if let Some(Hold::Bonemeal(_)) = self.walking.hold {
             self.walking.bonemeal_last = self.walking.now;
+            // R13b: `UseBonemeal.stop`: `setItemSlot(MAINHAND, EMPTY)`.
+            self.equipment.set(crate::entity::equipment::Slot::MainHand, None);
         }
         if let Some(Hold::Harvest(_)) = self.walking.hold {
             self.stop_harvest();
@@ -637,8 +688,9 @@ impl Mob {
                 self.stop_harvest();
             }
             if let Hold::Bonemeal(_) = hold {
-                // `UseBonemeal.stop`.
+                // `UseBonemeal.stop`: the main hand empties (R13b).
                 self.walking.bonemeal_last = self.walking.now;
+                self.equipment.set(crate::entity::equipment::Slot::MainHand, None);
             }
             self.walking.hold = None;
             // The gate stops; it starts again on the next tick.
@@ -983,6 +1035,10 @@ impl Mob {
                 // bone meal.
                 self.harvest_walk(cell);
                 self.walking.hold = Some(Hold::Bonemeal(Bonemeal { cell: Some(cell), next: now, worked: 0, left: 60 }));
+                // R13b: `setItemSlot(MAINHAND, BONE_MEAL)`, the item the model
+                // and LAN guests see in its hand.
+                let meal = crate::inventory::Stack::new(crate::item::Item::BONE_MEAL, 1);
+                self.equipment.set(crate::entity::equipment::Slot::MainHand, Some(meal));
                 true
             }
             Opt::VillageStroll(speed) => {
@@ -1059,26 +1115,32 @@ impl Mob {
                 if walking || self.walking.ticks < self.walking.home_next {
                     return false;
                 }
+                // `findClosest(HOME, .., 48, ANY)`: the closest in the stream
+                // (the first on a tie), more than two blocks off.
                 let here = self.pos.floor().as_ivec3();
-                let mut best: Option<(i32, IVec3)> = None;
-                world.village_pois(&mut |p, b| {
-                    let d = (p - here).length_squared();
-                    if b.is_bed_head() && d <= 48 * 48 && best.is_none_or(|(e, _)| d < e) {
-                        best = Some((d, p));
-                    }
-                });
-                let Some((d, bed)) = best.filter(|&(d, _)| d > 4) else { return false };
-                let _ = d;
-                self.walking.home_next = self.walking.ticks + 20 + rng.next_int(20);
-                let speed_now = self.walk_speed(speed);
-                if self.walk_to(world, bed, 1, speed_now, false) {
-                    self.set_walk(Some(Walk {
+                let stream = crate::entity::villager::homes_in_range(world, here, 48);
+                let closest = stream.iter().copied().min_by_key(|&p| crate::entity::villager::block_dist_sqr(p, here));
+                if closest.is_none_or(|p| crate::entity::villager::block_dist_sqr(p, here) <= 4) {
+                    return false;
+                }
+                // R13b: Java's batch: at most four homes in the stream its
+                // 40-tick cache doesn't hold, and the one a path reaches.
+                let last = i64::from(self.walking.ticks) + i64::from(rng.next_int(20));
+                self.walking.home_next = last as u32 + 20;
+                let mut cache = std::mem::take(&mut self.walking.home_cache);
+                let (batch, tried) = crate::entity::villager::home_batch(&stream, &mut cache, last);
+                let start = path::Start { pos: self.pos, on_ground: self.on_ground, in_water: self.in_water };
+                let found = path::find_path(world, &self.caps(false), start, &batch, 1);
+                match found.filter(|p| p.reached).map(|p| p.target).filter(|t| batch.contains(t)) {
+                    Some(bed) => self.set_walk(Some(Walk {
                         to: WalkTo::Point(bed.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)),
                         speed,
                         close: 1,
-                    }));
+                    })),
+                    None if tried < 5 => cache.retain(|&(_, t)| t >= last),
+                    None => {}
                 }
-                self.stop_navigation();
+                self.walking.home_cache = cache;
                 true
             }
             Opt::InsideBrownian(speed) => {
@@ -1108,11 +1170,35 @@ impl Mob {
                 if walking || self.walking.in_village {
                     return false;
                 }
-                if let Some(at) = self
-                    .walking
-                    .toward_village
-                    .and_then(|c| self.pos_towards(world, ctx, rng, 15, 7, c, std::f64::consts::FRAC_PI_2))
-                {
+                // R13b: Java's five `LandRandomPos.getPos(15, 7)` spots scored
+                // by `-sectionsToVillage`: the first nearer the village than
+                // the villager's own section, else the last as near.
+                let Some((base, grid)) = self.walking.village_grid.clone() else { return true };
+                let sections = |p: IVec3| {
+                    let d = p.div_euclid(IVec3::splat(16)) - base;
+                    if d.abs().max_element() > 2 {
+                        7
+                    } else {
+                        i32::from(grid[((d.z + 2) * 25 + (d.y + 2) * 5 + d.x + 2) as usize])
+                    }
+                };
+                let here = sections(self.pos.floor().as_ivec3());
+                let mut target = None;
+                for _ in 0..5 {
+                    let Some(p) = self.random_pos_by(world, rng, 15, 7, true, |q| -f64::from(sections(q))) else {
+                        continue;
+                    };
+                    let d = sections(p);
+                    if d < here {
+                        target = Some(p);
+                        break;
+                    }
+                    if d == here {
+                        target = Some(p);
+                    }
+                }
+                let _ = ctx;
+                if let Some(at) = target {
                     self.set_walk(Some(Walk {
                         to: WalkTo::Point(at.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)),
                         speed,
@@ -1124,7 +1210,10 @@ impl Mob {
             Opt::Scenting => {
                 let tempted = self.goals.tempt_player.is_some();
                 let Some(s) = self.sniffer.as_mut() else { return false };
-                if s.pose != crate::entity::sniffer::IDLE || s.target.is_some() || tempted || self.ai == Ai::Panic {
+                // R11d: `Scenting`'s memories: no digging, sniffing target
+                // or happiness (a search that found nothing may leave its
+                // pose behind, as in Java).
+                if s.digging || s.happy || s.target.is_some() || tempted || self.ai == Ai::Panic {
                     return false;
                 }
                 if self.animal.as_ref().is_some_and(|a| a.partner.is_some()) {
@@ -1140,7 +1229,9 @@ impl Mob {
                     return false;
                 }
                 let Some(s) = self.sniffer.as_mut() else { return false };
-                if s.pose != crate::entity::sniffer::IDLE || s.target.is_some() || s.cooldown > 0 {
+                // R11d: `Sniffing`'s memories: no sniffing target and no
+                // `SNIFF_COOLDOWN` (the idle activity has no digging).
+                if s.digging || s.target.is_some() || s.cooldown > 0 {
                     return false;
                 }
                 let d = 40 + rng.next_int(41) as u16;
@@ -1501,6 +1592,11 @@ impl Mob {
     /// `PiglinAi.doesntSeeAnyPlayerHoldingLovedItem`'s negation.
     fn find_closest_loved<W: MobWorld + ?Sized>(&self, world: &W, ctx: &Ctx) -> bool {
         self.brain_find(world, ctx, Sel::LovedItemPlayer, 16.0).is_some()
+    }
+
+    /// R16c: [`Mob::find_closest_loved`] for the piglin's jealous call.
+    pub(crate) fn sees_loved_item_holder<W: MobWorld + ?Sized>(&self, world: &W, ctx: &Ctx) -> bool {
+        self.find_closest_loved(world, ctx)
     }
 
     /// `Sniffer.canSniff`'s conditions the game tracks: not tempted,

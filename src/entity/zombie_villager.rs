@@ -15,6 +15,15 @@ impl Entities {
         };
         let killing = self.mobs[victim].health <= damage && self.mobs[victim].kind == MobKind::Villager;
         if killing && self.rng.chance(chance) {
+            // R16c: `convertVillagerToZombieVillager`'s level event 1026,
+            // `ZOMBIE_INFECT`, at the zombie.
+            let at = self.mobs[attacker].pos.floor() + glam::DVec3::splat(0.5);
+            events.push(EntityEvent::Sound {
+                sound: super::MobSound::Event(crate::event_cues::Cue::ZombieInfect),
+                pos: at,
+            });
+            // R13b: `setTradeOffers(villager.getOffers().copy())` reads them.
+            self.read_offers(victim);
             let mob = &mut self.mobs[victim];
             mob.kind = MobKind::ZombieVillager;
             mob.health = MobKind::ZombieVillager.max_health();
@@ -119,6 +128,12 @@ impl Mob {
                 (self.convert_left - conversion_progress(self.pos.as_ivec3(), world, rng) as f32 / 20.0).max(0.0);
         }
         if self.convert_left == 0.0 {
+            // R16c: level event 1027, `ZOMBIE_VILLAGER_CONVERTED`.
+            let at = self.pos.floor() + glam::DVec3::splat(0.5);
+            events.push(EntityEvent::Sound {
+                sound: super::MobSound::Event(crate::event_cues::Cue::ZombieVillagerConverted),
+                pos: at,
+            });
             for stack in self.finish_cure() {
                 events.push(EntityEvent::DropEquipment { stack, pos: self.pos });
             }

@@ -94,6 +94,7 @@ pub mod loot;
 pub mod mansion;
 pub mod maps;
 pub mod mineshaft;
+pub mod model_states;
 pub mod monument;
 pub mod mount_states;
 mod navigation;
@@ -568,6 +569,9 @@ pub struct World {
     /// R16b: Java events blocks and block entities play
     /// (`world::event_sounds`): beehives, eyeblossoms, dried ghasts.
     cue_sounds: Vec<(glam::DVec3, crate::event_cues::Cue)>,
+    /// R16c: block events whose pitch the block chose (a lever's, a
+    /// comparator's), played at the event's own volume.
+    pitched_cue_sounds: Vec<(glam::DVec3, crate::event_cues::Cue, f32)>,
     /// v1.0 final track F3: bells shaking after a ring (`world::bell`).
     bell_shakes: rustc_hash::FxHashMap<IVec3, bell::Shake>,
     /// Whether it's raining (set by the game each frame).
@@ -675,6 +679,24 @@ impl World {
     /// R16b: the queued block events since the last call.
     pub fn take_cue_sounds(&mut self) -> Vec<(glam::DVec3, crate::event_cues::Cue)> {
         std::mem::take(&mut self.cue_sounds)
+    }
+
+    /// R16c: [`World::cue_sound`] at the centre of block `p`.
+    pub fn block_cue_sound(&mut self, p: IVec3, cue: crate::event_cues::Cue) {
+        self.cue_sound(p.as_dvec3() + glam::DVec3::splat(0.5), cue);
+    }
+
+    /// R16c: a block's Java event at a pitch the block chose, at the centre
+    /// of block `p` (at most 64 a tick).
+    pub fn block_cue_sound_at(&mut self, p: IVec3, cue: crate::event_cues::Cue, pitch: f32) {
+        if self.pitched_cue_sounds.len() < 64 {
+            self.pitched_cue_sounds.push((p.as_dvec3() + glam::DVec3::splat(0.5), cue, pitch));
+        }
+    }
+
+    /// R16c: the queued pitched block events since the last call.
+    pub fn take_pitched_cue_sounds(&mut self) -> Vec<(glam::DVec3, crate::event_cues::Cue, f32)> {
+        std::mem::take(&mut self.pitched_cue_sounds)
     }
 
     /// Create a world that generates terrain and submits render meshes as `update` polls streaming.
@@ -995,6 +1017,7 @@ impl World {
             bone_meal_sounds: Vec::new(),
             bell_rings: Vec::new(),
             cue_sounds: Vec::new(),
+            pitched_cue_sounds: Vec::new(),
             bell_shakes: Default::default(),
             raining: false,
             mesh_uploads: Vec::new(),
@@ -1396,6 +1419,34 @@ impl World {
         changed
     }
 
+    /// R15d: Java's `/setblock` (`SetBlockCommand.setBlock`, not `strict`):
+    /// the block is placed with `UPDATE_CLIENTS` (its `onPlace` and shape
+    /// updates run, no neighbour updates), then
+    /// `ServerLevel.updateNeighboursOnBlockSet` updates around it. A switch
+    /// written in a powered state so updates only its six neighbours, as
+    /// Java's does, not the block it hangs on like a toggle.
+    pub fn set_block_by_command(&mut self, p: IVec3, block: Block) -> bool {
+        let old = self.get_block(p);
+        let flags = redstone_order::flags::UPDATE_CLIENTS | redstone_order::flags::COMMAND;
+        let block = match old {
+            Some(old) => waterlog::carried(old, block),
+            None => block,
+        };
+        let changed = self.edit_exact_inner(p, block, true, true, flags);
+        if changed
+            && block == Block::AIR
+            && let Some(old) = old.filter(|b| *b != Block::AIR && !b.is_fluid())
+        {
+            self.particles.push(crate::particles::Request::Break { cell: p, block: old });
+        }
+        if changed {
+            self.settle(p);
+            self.break_unsupported_portals(p);
+        }
+        self.update_block_light();
+        changed
+    }
+
     /// Changes a block and schedules remeshing of every chunk whose geometry
     /// or lighting depends on it (synchronously for geometry if `sync`).
     /// The cell's water follows Java's fluid states ([`waterlog::carried`]):
@@ -1413,7 +1464,7 @@ impl World {
     /// drop a cell's water: bucket pickup and sponges drying a waterlogged
     /// block, sponges clearing kelp and seagrass, pistons moving blocks.
     pub(crate) fn edit_exact(&mut self, p: IVec3, block: Block, sync: bool) -> bool {
-        self.edit_exact_inner(p, block, sync, true, redstone_order::flags::UPDATE_ALL | redstone_order::flags::COMPAT)
+        self.edit_exact_inner(p, block, sync, true, redstone_order::flags::UPDATE_ALL)
     }
 
     /// [`World::edit`] with Java's `Level.setBlock` flags, for ported block
@@ -2293,10 +2344,20 @@ impl World {
         let neighbour = |f: block::Facing| self.get_block(p + f.offset()).unwrap_or(Block::AIR);
         let below = self.get_block(p - IVec3::Y).unwrap_or(Block::AIR);
         let above = shape::Above::read(b, |d| self.get_block(p + d).unwrap_or(Block::AIR));
-        shape::outline_with(b, neighbour, below, above).bounds().map_or(([0.0; 3], [1.0; 3]), |bx| {
+        let (min, max) = shape::outline_with(b, neighbour, below, above).bounds().map_or(([0.0; 3], [1.0; 3]), |bx| {
             let at = |c: [u8; 3], i: usize| f32::from(c[i]) / 16.0 + o[i];
             (std::array::from_fn(|i| at(bx.min, i)), std::array::from_fn(|i| at(bx.max, i)))
-        })
+        });
+        // R15d (AUT-02): a static head's outline takes in its long arm, 4
+        // pixels into the base's cell (`PistonHeadBlock.SHAPES`).
+        if let Some(redstone_blocks::Component::PistonHead { facing, .. }) = redstone_blocks::component(b) {
+            let (a, c) = piston::head_arm_outside(facing);
+            return (
+                std::array::from_fn(|i| min[i].min(a[i] as f32)),
+                std::array::from_fn(|i| max[i].max(c[i] as f32)),
+            );
+        }
+        (min, max)
     }
 
     /// Like [`World::raycast`], but also stops at water and lava sources,

@@ -78,8 +78,24 @@ pub const CAPTAIN_BANNER_DROP_CHANCE: f32 = 2.0;
 /// `Raids.createOrExtendRaid`: the occupied village POIs averaged for the
 /// raid centre.
 pub const POI_RADIUS: i32 = 64;
-/// `Raider.updateNoActionTime`.
+/// R13b: `RaiderMoveThroughVillageGoal.canUse`'s draw: `updateVisited`
+/// (past three, the oldest visited home is forgotten), then
+/// `PoiManager.getRandom` over the homes `near` not among those visited: a
+/// uniformly random one.
+pub fn draw_village_home(near: &[IVec3], visited: &mut Vec<IVec3>, rng: &mut super::Rng) -> Option<IVec3> {
+    if visited.len() > 2 {
+        visited.remove(0);
+    }
+    let left: Vec<IVec3> = near.iter().copied().filter(|h| !visited.contains(h)).collect();
+    (!left.is_empty()).then(|| left[rng.next_int(left.len() as u32) as usize])
+}
+
+/// `Raider.updateNoActionTime`'s step (in place of `Monster`'s two in
+/// bright light).
 pub const RAIDER_NO_ACTION_STEP: i32 = 2;
+/// R13b: `Mob.serverAiStep`'s `noActionTime++`, which comes on top: a
+/// raider's count grows by three on every tick its AI runs.
+pub const SERVER_AI_NO_ACTION_STEP: i32 = 1;
 /// `RaiderMoveThroughVillageGoal(1.05, 1)` and its 48-block home search.
 pub const VILLAGE_WALK_SPEED: f64 = 1.05;
 pub const VILLAGE_HOME_RADIUS: i32 = 48;
@@ -271,6 +287,20 @@ pub struct Raid {
     pub bar_visible: bool,
     /// The players the bar is shown to (`raidEvent.getPlayers`).
     pub bar_players: Vec<PlayerId>,
+    /// R13b: members stored with their unloaded chunk since the last
+    /// `updateRaiders` (`groupRaiderMap` still holds them, removed entities,
+    /// until that check takes them out with their health).
+    pub departed: Vec<Departed>,
+}
+
+/// R13b: a raid member whose chunk unloaded (Java's removed `Raider` still
+/// in `groupRaiderMap`): its uid, health, wave and whether it leads it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Departed {
+    pub uid: u32,
+    pub health: f32,
+    pub wave: i32,
+    pub leader: bool,
 }
 
 impl Raid {
@@ -295,6 +325,7 @@ impl Raid {
             bar: Bar::default(),
             bar_visible: true,
             bar_players: Vec::new(),
+            departed: Vec::new(),
         }
     }
 
@@ -399,6 +430,7 @@ impl Raid {
             bar: Bar::default(),
             bar_visible: true,
             bar_players: Vec::new(),
+            departed: Vec::new(),
         })
     }
 }
@@ -676,6 +708,27 @@ impl VillageSections {
             }
         }
         7
+    }
+
+    /// R13b: [`VillageSections::sections_to_village`] for the sections
+    /// within two of section `s` (x fastest, then y, then z): the Chebyshev
+    /// distance to the nearest village section, at most 7.
+    pub fn distance_grid(&self, s: IVec3) -> Vec<u8> {
+        let mut out = vec![7u8; 125];
+        for v in &self.sections {
+            let d = *v - s;
+            if d.abs().max_element() > 8 {
+                continue;
+            }
+            for (i, cell) in out.iter_mut().enumerate() {
+                let c = IVec3::new(i as i32 % 5 - 2, i as i32 / 5 % 5 - 2, i as i32 / 25 - 2);
+                let r = (d - c).abs().max_element();
+                if r <= 6 {
+                    *cell = (*cell).min(r as u8);
+                }
+            }
+        }
+        out
     }
 
     /// Track 2f: whether section `s` (section coordinates) holds an
@@ -973,10 +1026,8 @@ impl Entities {
     /// villagers' claims: Java counts a POI section while any of its
     /// village POIs is occupied. Beds and job sites count when a villager
     /// claims them (stored villagers too, as Java's POI tickets outlive the
-    /// entity's chunk); a bell counts when a loaded villager has it as its
-    /// meeting point (R13), or, for villagers stored with their chunks
-    /// (whose meeting points the storage index doesn't keep), when it is
-    /// within 48 blocks of one of their beds or job sites.
+    /// entity's chunk); a bell counts when a villager has it as its meeting
+    /// point (R13; R13b: stored villagers' too, from the storage index).
     pub(super) fn refresh_villages<W: MobWorld + ?Sized>(&mut self, world: &W, force: bool) {
         let now = self.raids.tick;
         if !force && self.raids.villages.built.is_some_and(|t| now - t < 20 && t <= now) {
@@ -999,6 +1050,14 @@ impl Entities {
                 meetings.extend(v.meeting.filter(|_| v.local(Memory::Meeting)));
             }
         }
+        // R13b: tickets villagers in other dimensions hold here.
+        for c in &self.foreign_claims {
+            if c.kind == 2 {
+                meetings.insert(c.pos);
+            } else {
+                claimed.insert(c.pos);
+            }
+        }
         let mut v = VillageSections { built: Some(now), ..Default::default() };
         let mut bells = Vec::new();
         let storage = &self.storage;
@@ -1014,7 +1073,7 @@ impl Entities {
             }
         });
         for p in bells {
-            if meetings.contains(&p) || self.storage.claimed_near(p, 48.0) {
+            if meetings.contains(&p) || self.storage.meeting_claims(p) > 0 {
                 v.insert(p);
             }
         }
@@ -1134,7 +1193,6 @@ impl Entities {
         raids.append(&mut self.raids.raids);
         self.raids.raids = raids;
         self.raider_upkeep(world);
-        self.witch_heal_tick(world, events);
         self.patrol_tick(world, ctx);
         self.bell_tick(events);
         self.gift_tick(world, ctx);
@@ -1179,18 +1237,62 @@ impl Entities {
         })
     }
 
-    /// `getTotalRaidersAlive`.
+    /// The members stored with their chunks that the raid still counts
+    /// (R13b).
+    fn departed(&self, id: u32) -> &[Departed] {
+        self.raids.raids.iter().find(|r| r.id == id).map_or(&[], |r| r.departed.as_slice())
+    }
+
+    /// `getTotalRaidersAlive`: loaded members and (R13b) those stored since
+    /// the last `updateRaiders`. A raid stepping is out of `self.raids`, so
+    /// [`Raid::departed`] is added by the step itself.
     pub fn raiders_alive(&self, id: u32) -> i32 {
-        self.members(id).count() as i32
+        self.members(id).count() as i32 + self.departed(id).len() as i32
     }
 
     /// `getHealthOfLivingRaiders`.
     pub fn raider_health(&self, id: u32) -> f32 {
-        self.members(id).map(|(_, h)| h).sum()
+        self.members(id).map(|(_, h)| h).sum::<f32>() + self.departed(id).iter().map(|d| d.health).sum::<f32>()
+    }
+
+    /// [`Entities::raiders_alive`] for a raid out of `self.raids` while it
+    /// steps (R13b: its stored members are its own).
+    fn alive_in(&self, raid: &Raid) -> i32 {
+        self.members(raid.id).count() as i32 + raid.departed.len() as i32
+    }
+
+    /// R13b: raid members that just moved into storage with their chunk
+    /// stay in the raid's count until its next `updateRaiders`.
+    pub(super) fn raiders_departed(&mut self, gone: Vec<(u32, Departed)>) {
+        for (id, d) in gone {
+            if let Some(r) = self.raids.raids.iter_mut().find(|r| r.id == id)
+                && !r.departed.iter().any(|x| x.uid == d.uid)
+            {
+                r.departed.push(d);
+            }
+        }
+    }
+
+    /// R13b: `Raider.readAdditionalSaveData`'s `addWaveMob(.., false)` for
+    /// members back from storage: a copy still counted is replaced.
+    pub(super) fn raiders_returned(&mut self) {
+        if self.raids.raids.iter().all(|r| r.departed.is_empty()) {
+            return;
+        }
+        let back: Vec<u32> = self
+            .mobs
+            .iter()
+            .filter(|m| m.illager.as_ref().is_some_and(|s| s.raider.raid.is_some()))
+            .map(|m| m.uid)
+            .collect();
+        for r in &mut self.raids.raids {
+            r.departed.retain(|d| !back.contains(&d.uid));
+        }
     }
 
     /// `Raider.die` for raiders that died since the last tick: the wave's
-    /// leader goes, a player killer becomes a hero, and it leaves the raid
+    /// leader goes, a player whose damage killed it (R13b: the killing
+    /// damage's source entity) becomes a hero, and it leaves the raid
     /// without taking its health off the total. (The captain's bottle drops
     /// with its loot, in `drop_loot`.)
     fn raider_deaths(&mut self) {
@@ -1206,7 +1308,8 @@ impl Entities {
             s.raider.dead_seen = true;
             let Some(id) = s.raider.raid.take() else { continue };
             s.raider.raid_active = false;
-            if let Some(p) = s.raider.last_player.filter(|_| m.player_hit_left > 0.0) {
+            // R13b: the killing damage's source entity, when a player.
+            if let Some(p) = s.raider.killer {
                 heroes.push((id, p));
             }
         }
@@ -1255,7 +1358,7 @@ impl Entities {
                 self.stop_raid(raid);
                 return;
             }
-            let alive = self.raiders_alive(raid.id);
+            let alive = self.alive_in(raid);
             if alive == 0 && raid.has_more_waves() {
                 if raid.cooldown <= 0 {
                     if raid.cooldown == 0 && raid.groups_spawned > 0 {
@@ -1288,7 +1391,7 @@ impl Entities {
             }
             let mut horn = false;
             let mut attempts = 0;
-            while raid.group_due(self.raiders_alive(raid.id)) {
+            while raid.group_due(self.alive_in(raid)) {
                 let pos = raid.wave_spawn_pos.or_else(|| self.find_spawn_pos(raid, world, DUE_SPAWN_TRIES));
                 if let Some(pos) = pos {
                     raid.started = true;
@@ -1345,7 +1448,7 @@ impl Entities {
 
     /// `updateBossbar`.
     fn update_bar_health(&self, raid: &mut Raid) {
-        let health = self.raider_health(raid.id);
+        let health = self.raider_health(raid.id) + raid.departed.iter().map(|d| d.health).sum::<f32>();
         raid.bar.progress = if raid.total_health > 0.0 { (health / raid.total_health).clamp(0.0, 1.0) } else { 0.0 };
     }
 
@@ -1401,7 +1504,12 @@ impl Entities {
     /// village for 30 checks, leave.
     fn update_raiders<W: MobWorld + ?Sized>(&mut self, raid: &mut Raid, world: &W) {
         let _ = world;
-        let mut removed = false;
+        // R13b: members stored with their chunks are removed entities
+        // (`isRemoved`): out with their health (`removeFromRaid(.., true)`).
+        let mut removed = !raid.departed.is_empty();
+        for d in std::mem::take(&mut raid.departed) {
+            raid.total_health -= d.health;
+        }
         for i in 0..self.mobs.len() {
             let pos = self.mobs[i].pos.floor().as_ivec3();
             let idle = no_action_ticks(&self.mobs[i]);
@@ -1473,7 +1581,7 @@ impl Entities {
         let _ = world;
         let wave = raid.groups_spawned + 1;
         raid.total_health = 0.0;
-        let bonus_wave = raid.bonus_due(self.raiders_alive(raid.id));
+        let bonus_wave = raid.bonus_due(self.alive_in(raid));
         let difficulty = self.difficulty;
         let mut leader_set = false;
         for kind in RaiderType::ALL {
@@ -1556,6 +1664,7 @@ impl Entities {
     /// recruiting), and the patrols' companions.
     fn raider_upkeep<W: MobWorld + ?Sized>(&mut self, world: &W) {
         let _ = world;
+        self.raider_shouts();
         let tick = self.raids.tick;
         let joins: Vec<(usize, u32, i32)> = if tick % 20 == 0 && !self.raids.raids.is_empty() {
             let mut out = Vec::new();
@@ -1609,6 +1718,11 @@ impl Entities {
                 leaders.push((id, s.raider.wave));
             }
         }
+        // R13b: a stored leader stays its wave's leader until `updateRaiders`
+        // removes it (`removeLeader`).
+        for r in &self.raids.raids {
+            leaders.extend(r.departed.iter().filter(|d| d.leader).map(|d| (r.id, d.wave)));
+        }
         let banners: Vec<DVec3> = self
             .items
             .iter()
@@ -1620,6 +1734,8 @@ impl Entities {
             let pos = m.pos.floor().as_ivec3();
             let in_village = self.raids.villages.is_village(pos);
             let kind = m.kind;
+            let full = m.goals.full(m.uid);
+            let untargeted = m.move_ctl.target.is_none() && m.illager.as_ref().is_some_and(|s| s.foe_at.is_none());
             let Some(s) = &mut m.illager else { continue };
             let raid = s.raider.raid.and_then(|id| self.raids.raids.iter().find(|r| r.id == id));
             let r = &mut s.raider;
@@ -1627,21 +1743,19 @@ impl Entities {
             r.celebrating = raid.is_some_and(|r| r.is_loss());
             r.raid_center = raid.filter(|r| r.active && !r.is_over()).map(|r| r.center);
             r.in_village = in_village;
-            // `RaiderMoveThroughVillageGoal`: a random home within 48 not
-            // among the last three visited.
-            if r.raid_center.is_some() {
-                if r.village_target.is_none_or(|t| !homes.contains(&t)) && tick % 20 == 0 {
-                    let near: Vec<IVec3> = homes
+            r.raided = self.raids.raid_at(pos).is_some();
+            // R13b: `RaiderMoveThroughVillageGoal.canUse`'s homes on the
+            // selector's full update, with a valid raid and no target: every
+            // bed within 48 blocks (`distSqr`, any occupancy), for
+            // `PoiManager.getRandom` ([`draw_village_home`]).
+            r.village_near.clear();
+            if full && r.raid_center.is_some() && untargeted {
+                r.village_near.extend(
+                    homes
                         .iter()
                         .copied()
-                        .filter(|h| (*h - pos).abs().max_element() <= VILLAGE_HOME_RADIUS)
-                        .filter(|h| !r.visited.contains(h))
-                        .collect();
-                    r.village_target =
-                        (!near.is_empty()).then(|| near[(r.wave as usize + pos.x as usize) % near.len()]);
-                }
-            } else {
-                r.village_target = None;
+                        .filter(|h| dist_sqr(*h, pos) <= i64::from(VILLAGE_HOME_RADIUS * VILLAGE_HOME_RADIUS)),
+                );
             }
             // `ObtainRaidLeaderBannerGoal`: no leader alive for its wave.
             r.banner_target = None;
@@ -1661,6 +1775,52 @@ impl Entities {
         }
         self.patrol_companions();
         self.pick_up_banners();
+    }
+
+    /// R13b: `HoldGroundAttackGoal`'s shouts: every raider but the shouter
+    /// whose box meets the shouter's grown by 8 and within 8 blocks of it
+    /// (`TargetingConditions.forNonCombat().range(8)`, through walls and
+    /// invisibility) takes its target (`setTarget`), and on `stop`
+    /// `setAggressive(true)`.
+    fn raider_shouts(&mut self) {
+        for i in 0..self.mobs.len() {
+            self.raider_shout(i);
+        }
+    }
+
+    /// R13b: mob `i`'s shout, if it made one (the entity pass hands it out
+    /// as the shouter's tick ends, so raiders later in the tick hear it at
+    /// once, as `setTarget` reaches them in Java).
+    pub(super) fn raider_shout(&mut self, i: usize) {
+        use super::nether::Foe;
+        let Some((foe, aggressive)) = self.mobs[i].illager.as_mut().and_then(|s| s.shout.take()) else { return };
+        let (pos, (lo, hi), uid) = (self.mobs[i].pos, self.mobs[i].aabb(), self.mobs[i].uid);
+        let (lo, hi) = (lo - DVec3::splat(8.0), hi + DVec3::splat(8.0));
+        for m in &mut self.mobs {
+            if m.uid == uid || !m.alive() || !super::illager::is_raider(m.kind) || foe == Foe::Mob(m.uid) {
+                continue;
+            }
+            let (a, b) = m.aabb();
+            if !(a.cmplt(hi).all() && b.cmpgt(lo).all()) || m.pos.distance_squared(pos) > 64.0 {
+                continue;
+            }
+            match foe {
+                Foe::Player(p) => {
+                    m.move_ctl.target = Some(p);
+                    m.move_ctl.unseen = 0;
+                }
+                Foe::Mob(target) => {
+                    if m.kind != MobKind::Witch
+                        && let Some(s) = m.illager.as_mut()
+                    {
+                        s.hunted = Some(target);
+                    }
+                }
+            }
+            if aggressive && let Some(s) = m.illager.as_mut() {
+                s.aggressive = true;
+            }
+        }
     }
 
     /// `ObtainRaidLeaderBannerGoal.tick` and `Raider.pickUpItem`: a raider
@@ -2012,6 +2172,7 @@ impl Entities {
             for m in &mut self.mobs {
                 if let Some(v) = &mut m.villager {
                     v.raid_activity = super::villager::RaidActivity::None;
+                    v.raid_hide = false;
                     v.celebrate = 0;
                 }
             }
@@ -2025,6 +2186,9 @@ impl Entities {
                 continue;
             }
             let cell = m.pos.floor().as_ivec3();
+            if let Some(v) = &mut self.mobs[i].villager {
+                v.raid_hide = false;
+            }
             let Some(raid) = self.raids.raid_at(cell) else {
                 // `ResetRaidStatus`.
                 if let Some(v) = &mut self.mobs[i].villager {
@@ -2059,14 +2223,14 @@ impl Entities {
             }
             let m = &mut self.mobs[i];
             let Some(v) = &mut m.villager else { continue };
+            // R13b: the raid package's `LocateHidingPlace(24, .., 1)` picks
+            // the hiding place (`Entities::villager_hiding`).
+            v.raid_hide = true;
             if v.bell_hide < 1.0 {
                 v.bell_hide = 1.0;
                 v.sleeping = false;
                 v.trading = false;
                 v.customer = None;
-                if v.goal.is_none() {
-                    v.goal = v.home.map(|p| p.as_dvec3() + DVec3::new(0.5, 0.6, 0.5));
-                }
             }
         }
     }
@@ -2095,6 +2259,8 @@ impl Entities {
             v.trading = false;
             v.customer = None;
             v.goal = Some(meeting.as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
+            // R13b: `SetWalkTargetFromBlockMemory(MEETING_POINT, 0.5 × 1.5, ..)`.
+            v.goal_modifier = Some(0.75);
         }
     }
 
@@ -2156,93 +2322,6 @@ impl Entities {
         let v = self.mobs[i].villager.as_mut().unwrap();
         v.celebrate = v.celebrate.saturating_sub(1).max(1);
     }
-
-    /// v1.0 Track 6: a raid witch's `NearestHealableRaiderTargetGoal`
-    /// (target priority 2) and its `RangedAttackGoal` throw. On a target
-    /// selector update (every other tick), with the cooldown over and a
-    /// coin flip, a witch in an active raid picks the nearest raider other
-    /// than a witch within its 16-block follow range that it can see, and
-    /// waits 200 ticks (`reducedTickDelay`, 100 updates) before picking
-    /// again; it can't target players meanwhile (`setCanAttack(false)`).
-    /// Within 10 blocks of a raider it sees, it throws Healing at one with
-    /// 4 health or less and Regeneration otherwise, then drops the target.
-    fn witch_heal_tick<W: MobWorld + ?Sized>(&mut self, world: &W, events: &mut Vec<EntityEvent>) {
-        for i in 0..self.mobs.len() {
-            let m = &self.mobs[i];
-            if m.kind != MobKind::Witch || !m.alive() {
-                continue;
-            }
-            let Some(s) = &m.illager else { continue };
-            let (uid, active, target) = (m.uid, s.raider.raid_active, s.raider.heal_target);
-            let cooldown = s.raider.heal_cooldown - 1;
-            let eye = m.pos + DVec3::Y * WITCH_EYE;
-            let reach = WITCH_FOLLOW_RANGE * WITCH_FOLLOW_RANGE;
-            let raider = |b: &super::Mob| {
-                b.alive() && b.uid != uid && b.kind != MobKind::Witch && super::illager::is_raider(b.kind)
-            };
-            let mut target = target.and_then(|(t, ..)| {
-                self.mobs.iter().find(|b| b.uid == t && raider(b) && b.pos.distance_squared(m.pos) <= reach)
-            });
-            let mut cooldown_next = cooldown;
-            if target.is_none()
-                && active
-                && cooldown <= 0
-                && (self.raids.tick + i64::from(uid)) % 2 == 0
-                && self.rng.next_int(2) == 0
-            {
-                target = self
-                    .mobs
-                    .iter()
-                    .filter(|b| {
-                        raider(b)
-                            && b.pos.distance_squared(m.pos) <= reach
-                            && super::mob::line_of_sight(world, eye, b.look_eye())
-                    })
-                    .min_by(|a, b| a.pos.distance_squared(m.pos).total_cmp(&b.pos.distance_squared(m.pos)));
-                if target.is_some() {
-                    cooldown_next = WITCH_HEAL_COOLDOWN;
-                }
-            }
-            let target = target.map(|b| (b.uid, b.pos, b.vel, b.health, b.eye_height()));
-            let mut keep = target.map(|(t, p, _, _, h)| (t, p, h));
-            if let Some((_, at, vel, health, height)) = target
-                && m.attack_cooldown <= 0.0
-                && !m.drinking_potion()
-            {
-                let flat = (at - m.pos).with_y(0.0);
-                let sees = super::mob::line_of_sight(world, eye, at + DVec3::Y * height);
-                if flat.length() <= WITCH_HEAL_RANGE && sees {
-                    // `performRangedAttack`: the target's next position, its
-                    // eye less 1.1, lobbed by a fifth of the distance.
-                    let lead = at + vel / 20.0;
-                    let (xd, zd) = (lead.x - m.pos.x, lead.z - m.pos.z);
-                    let dist = (xd * xd + zd * zd).sqrt();
-                    let yd = at.y + height - 1.1 - m.pos.y;
-                    let aim = DVec3::new(xd, yd + dist * 0.2, zd).normalize_or(DVec3::X);
-                    let speed = if dist <= 2.0 { WITCH_SPEED_CLOSE } else { super::potion::WITCH_SPEED };
-                    let id = if health <= 4.0 { "healing" } else { "regeneration" };
-                    if let Some(potion) = crate::potion::Potion::from_id(id) {
-                        // Out of its own box, as the witch's attack throws (an
-                        // ownerless potion would break on the witch).
-                        events.push(EntityEvent::ThrowPotion {
-                            from: eye + aim * 0.4,
-                            vel: aim * speed,
-                            potion,
-                            thrower: m.uid,
-                        });
-                    }
-                    keep = None;
-                    let m = &mut self.mobs[i];
-                    m.attack_cooldown = 3.0;
-                    m.attack_anim = 0.35;
-                }
-            }
-            if let Some(s) = &mut self.mobs[i].illager {
-                s.raider.heal_cooldown = cooldown_next.max(-1);
-                s.raider.heal_target = keep;
-            }
-        }
-    }
 }
 
 /// `RingBell.BELL_RING_CHANCE`: a ring needs `nextFloat()` above it.
@@ -2251,22 +2330,27 @@ pub const BELL_RING_PASS: f32 = 0.95;
 pub const CELEBRATION_TICKS: u16 = 600;
 /// A villager's eye height, where its fireworks start.
 const VILLAGER_EYE: f64 = 1.62;
-/// A witch's eye height.
-const WITCH_EYE: f64 = 1.62;
-/// The witch's `FOLLOW_RANGE` (16), the heal goal's search range.
-pub const WITCH_FOLLOW_RANGE: f64 = 16.0;
-/// `NearestHealableRaiderTargetGoal.start`: `reducedTickDelay(200)`
-/// selector updates, counted down a tick at a time by `Witch.aiStep`.
-pub const WITCH_HEAL_COOLDOWN: i32 = 100;
-/// `RangedAttackGoal(witch, 1.0, 60, 10)`'s attack radius.
-pub const WITCH_HEAL_RANGE: f64 = 10.0;
-/// `performRangedAttack`'s power within 2 blocks (0.45 a tick).
-const WITCH_SPEED_CLOSE: f64 = 9.0;
 
-/// Java's `noActionTime` for a raider: `idle` counts seconds, and
-/// `Raider.updateNoActionTime` adds 2 a tick.
+/// Java's `noActionTime` for a raider (R13b): `idle` counts the seconds
+/// since it was last reset (hurt, a player within 32 blocks, a player or
+/// golem target in a raid, a crossbow shot, the door and village goals'
+/// starts), the same resets Java's has, and each tick adds
+/// [`SERVER_AI_NO_ACTION_STEP`] and [`RAIDER_NO_ACTION_STEP`].
 pub fn no_action_ticks(m: &super::Mob) -> i32 {
-    (m.idle * 20.0 * RAIDER_NO_ACTION_STEP as f32).min(i32::MAX as f32) as i32
+    let ticks = (f64::from(m.idle) * 20.0).round() as i64;
+    let step = i64::from(SERVER_AI_NO_ACTION_STEP + RAIDER_NO_ACTION_STEP);
+    (ticks * step).min(i64::from(i32::MAX)) as i32
+}
+
+/// R13b: `Mob.noActionTime` for any mob: a raider's as
+/// [`no_action_ticks`], every other mob one a tick (`Monster`'s extra two
+/// in bright light aren't counted here).
+pub fn no_action_time(m: &super::Mob) -> i32 {
+    if super::illager::is_raider(m.kind) {
+        no_action_ticks(m)
+    } else {
+        (f64::from(m.idle) * 20.0).round().min(f64::from(i32::MAX)) as i32
+    }
 }
 
 /// `RAVAGER_SPAWN_PLACEMENT_TYPE.isSpawnPositionOk` (`ON_GROUND`), or snow

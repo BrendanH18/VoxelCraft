@@ -831,9 +831,17 @@ impl Entities {
                 d.fire -= 1;
             }
             let hit = physics::move_box_context(world, &mut d.pos, &mut vel, delta, STAND_SHAPE, context);
+            let fell = d.fall_distance + (start_y - d.pos.y).max(0.0);
             d.fall_distance = super::item::fallen(d.fall_distance, hit.on_ground, start_y, d.pos.y);
             if hit.on_ground {
                 d.vel_y = 0.0;
+                // R16c: `LivingEntity.causeFallDamage`: a landing that would
+                // hurt (`calculateFallDamage` over the safe 3 blocks) plays
+                // `getFallDamageSound`, the stand's `ARMOR_STAND_FALL` (1, 1).
+                if fell > 3.0 + 1e-6 {
+                    let sound = super::MobSound::Event(crate::event_cues::Cue::ArmorStandFall);
+                    self.pending_sounds.push(super::EntityEvent::Sound { sound, pos: d.pos });
+                }
             }
             // `applyEffectsFromBlocks` after it: fire ignites it (8 s, a
             // fresh stand's -1 first counting up) and its `in_fire` hit,
@@ -1299,14 +1307,21 @@ fn build_framed_map(
             let (s, c) = angle.sin_cos();
             point(x + dx * c - dy * s, y + dx * s + dy * c, DEPTH + 0.02)
         };
+        // R15c (AUT-04c): a banner's marker in its dye's colour.
+        let banner = crate::world::maps::banner_decoration_colour(&d.kind);
         let colour = match d.kind.as_str() {
+            _ if banner.is_some() => crate::color::DyeColor::ALL[banner.unwrap_or(0) as usize].rgb(),
             "frame" => [60, 180, 60],
             k if k.contains("treasure") || k == "target_x" || k == "red_x" => [190, 40, 40],
             k if k.contains("monument") => [60, 170, 170],
             k if k.contains("mansion") => [110, 80, 50],
             _ => [230, 210, 120],
         };
-        let quad = if d.kind == "frame" {
+        let quad = if banner.is_some() {
+            // Upright (every banner marker is turned 180°): a cloth.
+            let at = |dx: f32, dy: f32| point(x + dx, y + dy, DEPTH + 0.02);
+            [at(-2.5, -4.0), at(2.5, -4.0), at(2.5, 4.0), at(-2.5, 4.0)]
+        } else if d.kind == "frame" {
             // An arrow pointing the way the frame faces (south at zero).
             [glyph(-3.0, -3.0), glyph(0.0, -1.5), glyph(3.0, -3.0), glyph(0.0, 4.0)]
         } else {

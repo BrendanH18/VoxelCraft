@@ -82,6 +82,10 @@ impl Game {
         for (at, cue) in self.world.take_cue_sounds() {
             self.audio.play_event(cue, Some(at), None);
         }
+        // R16c: a lever's and comparator's clicks at their own pitch.
+        for (at, cue, pitch) in self.world.take_pitched_cue_sounds() {
+            self.audio.play_event_at(cue, Some(at), None, pitch);
+        }
     }
 
     /// The crafter screen's own parts, over the shared chest slots: disabled

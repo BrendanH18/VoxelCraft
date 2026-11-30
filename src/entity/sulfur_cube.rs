@@ -779,7 +779,16 @@ impl Entities {
                 pos,
             });
         } else if left && !block {
-            events.push(EntityEvent::Sound { sound: MobSound::SulfurCube(Cue::Jump), pos });
+            // R16c: a tiny one's own `SULFUR_CUBE_SMALL_JUMP` (`getSoundVolume`
+            // 0.4, `getSoundPitch`: `1 ± 0.2` times 1.4).
+            let sound = if m.baby {
+                let spread = m.sound_roll(1000) as i32 - m.sound_roll(1000) as i32;
+                let pitch = ((1000 + spread / 5) as f32 * 1.4) as u16;
+                MobSound::EventWith(crate::event_cues::Cue::SmallSulfurCubeJump, 400, pitch)
+            } else {
+                MobSound::SulfurCube(Cue::Jump)
+            };
+            events.push(EntityEvent::Sound { sound, pos });
         }
     }
 

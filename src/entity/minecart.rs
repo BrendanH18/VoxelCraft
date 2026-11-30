@@ -1177,6 +1177,8 @@ impl super::Entities {
         self.minecarts
             .iter()
             .enumerate()
+            // R15c: a rider's pick skips its own vehicle.
+            .filter(|(_, c)| self.rider_pick != Some(c.id))
             .filter_map(|(i, c)| {
                 let (min, max) = c.aabb();
                 physics::ray_aabb(eye, dir, min, max).filter(|t| *t <= reach).map(|t| (i, t))
@@ -1353,10 +1355,29 @@ impl super::Entities {
         true
     }
 
+    #[cfg(test)]
+    pub(crate) fn clear_cart_for_test(&mut self, id: u32) {
+        self.clear_cart(id);
+    }
+
     fn clear_cart(&mut self, id: u32) {
         for mob in &mut self.mobs {
             if mob.riding == Some(id) {
                 mob.riding = None;
+            }
+        }
+        // R11c: `Leashable.tickLeash` drops a lead whose holder died
+        // (`!isAlive()`) at once, with its item: a destroyed boat's tied mobs
+        // and boats lose theirs now, not after the missing holder's wait.
+        let tied = super::leash::Leash::Boat(id);
+        for i in 0..self.mobs.len() {
+            if self.mobs[i].leash == Some(tied) {
+                self.drop_leash(i, true);
+            }
+        }
+        for j in 0..self.minecarts.len() {
+            if self.minecarts[j].leash == Some(tied) {
+                self.drop_boat_leash(j, true);
             }
         }
     }
@@ -2622,6 +2643,9 @@ mod tests {
         c.vel.z = -0.2;
         c.step(&w, DVec3::ZERO, false);
         assert!(c.vel.x > 0.0 && c.vel.z < 0.0);
+        // R15c: a powered rail keeps its power only with a signal
+        // (`BaseRailBlock.onPlace` runs `updateState`).
+        w.set_block(p - IVec3::Y, crate::world::redstone_blocks::REDSTONE_BLOCK);
         w.set_block(p, rails::special(RailKind::Activator, RailShape::NorthSouth, true));
         for kind in [CartKind::Rideable, CartKind::Hopper, CartKind::Tnt] {
             let mut c = Minecart::new(1, kind, p.as_dvec3() + DVec3::new(0.5, 0.1, 0.5));
@@ -2735,7 +2759,8 @@ mod tests {
     fn hopper_activation_latches_until_an_unpowered_activator_and_unloaded_fuses_pause() {
         let mut w = world();
         let p = IVec3::new(8, 140, 8);
-        w.set_block(p - IVec3::Y, Block::STONE);
+        // R15c: powered by the block under it (`BaseRailBlock.onPlace`).
+        w.set_block(p - IVec3::Y, crate::world::redstone_blocks::REDSTONE_BLOCK);
         let mut c = Minecart::new(1, CartKind::Hopper, p.as_dvec3() + DVec3::new(0.5, 0.1, 0.5));
         w.set_block(p, rails::special(RailKind::Activator, RailShape::NorthSouth, true));
         c.step(&w, DVec3::ZERO, false);
@@ -2743,6 +2768,7 @@ mod tests {
         w.set_block(p, Block::RAIL);
         c.step(&w, DVec3::ZERO, false);
         assert!(c.disabled);
+        w.set_block(p - IVec3::Y, Block::STONE);
         w.set_block(p, rails::ACTIVATOR_RAIL);
         c.step(&w, DVec3::ZERO, false);
         assert!(!c.disabled);

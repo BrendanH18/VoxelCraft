@@ -1,16 +1,44 @@
 //! Fixed gameplay tick coordination, separate from frame rendering.
 use super::*;
 impl Game {
+    /// R15c (AUT-02): the moving-piston block entities, after the entities
+    /// moved, then the pushes they made. R15d (AUT-01b): the vibration
+    /// listeners' block-entity tick first, with every game event the
+    /// entities posted this tick delivered.
+    pub(super) fn tick_moving_pistons_and_push(&mut self) {
+        self.mobs.entities.flush_sculk_events(&mut self.world);
+        self.world.tick_sculk();
+        self.world.tick_daylight_detectors();
+        self.world.tick_moving_pistons();
+        if !self.world.piston_pushes().is_empty() {
+            crate::world::piston::push_player(&self.world, &mut self.session.player);
+            for bot in self.agents.players.values_mut().filter(|b| b.active) {
+                crate::world::piston::push_player(&self.world, &mut bot.agent.session.player);
+            }
+            self.mobs.entities.apply_piston_pushes(&self.world);
+        }
+    }
+
     /// One fixed gameplay step. Rendering and worker polling never
     /// change the amount of simulation time advanced here.
     pub(super) fn tick(&mut self) {
         // v1.0 final F11: every level ticks each game tick, in Java's order
         // (the Overworld, the Nether, the End): first those before the
         // host's, then the host's, then those after it ([`super::levels`]).
+        // R15c (ENV-05): `ServerClockManager.tick`: every clock advances once a
+        // server tick while `advance_time` holds; the End's has its own count.
+        if self.gamerules.bool("advance_time") {
+            self.end_clock = self.end_clock.saturating_add(1);
+        }
+        // R13b: villagers' POI tickets in the dimensions they left.
+        self.share_foreign_claims();
         self.tick_levels(true);
         // v1.0 second gap round R8b: the curse's particle ages and goes.
         self.elder_curse = self.elder_curse.map(|a| a + 1).filter(|&a| a < crate::entity::model::CURSE_TICKS);
         self.tick_attended();
+        // R16c: the merchant's yes or no as its payment slots change.
+        self.trade_notify();
+        self.mount_gear_notify();
         self.tick_levels(false);
         self.take_pearl_trip();
         self.open_waiting_levels();
@@ -195,6 +223,23 @@ impl Game {
             let top = self.session.player.collision_shape().aabb(self.session.player.pos).1.y;
             self.world.douse_in_cauldron(self.session.player.pos, top);
         }
+        self.air_bubble_pops();
+        // R16c: `MobEffect.onEffectAdded`'s sound as Bad Omen or Raid Omen
+        // is newly given (`PLAYERS`, 1, 1, at the player).
+        for effect in self.session.vitals.effects.take_added_sounds() {
+            use voxelcraft::simulation::effects::Effect;
+            let cue = match effect {
+                Effect::RaidOmen => voxelcraft::event_cues::Cue::RaidOmenAdded,
+                _ => voxelcraft::event_cues::Cue::BadOmenAdded,
+            };
+            self.audio.play_event(cue, None, Some(crate::audio::SoundSource::Players));
+        }
+        // R16c: `playEntityOnFireExtinguishedSound` as water, rain or powder
+        // snow puts the player's fire out (`PLAYERS`, 0.7, `1.6 + (r - r) × 0.4`).
+        if burning && !self.session.vitals.burning() && (env.in_water || env.wet || env.in_powder_snow) {
+            let cue = voxelcraft::event_cues::Cue::GenericExtinguishFire;
+            self.audio.play_event(cue, None, Some(crate::audio::SoundSource::Players));
+        }
         use voxelcraft::simulation::damage::Cause;
         // v1.0 R2: Poison (magic) and Wither through the full hurt path,
         // first, as the rule tick's effects came first before.
@@ -202,7 +247,14 @@ impl Game {
             [(hurts.poison, Cause::MAGIC), (hurts.wither, Cause::WITHER), (hurts.magic, Cause::MAGIC)]
         {
             if damage > 0.0 {
+                let before = self.session.vitals.health;
                 self.damage_player_armored(damage, cause);
+                // R16c: `lavaHurt`'s `GENERIC_BURN` on a hit that hurt
+                // (`PLAYERS`, 0.4, `2 + r × 0.4`).
+                if cause == Cause::LAVA && self.session.vitals.health < before {
+                    let cue = voxelcraft::event_cues::Cue::GenericBurn;
+                    self.audio.play_event(cue, None, Some(crate::audio::SoundSource::Players));
+                }
             }
         }
         if hurts.freeze > 0.0 {
@@ -287,6 +339,7 @@ impl Game {
         self.explode_anchors();
         self.ride_minecarts(input);
         self.minecart_sounds();
+        self.riding_mob_sounds();
         // Detectors share Java's skyDarken with spawning, then apply the sun
         // angle themselves (DaylightDetectorBlock.updateSignalStrength).
         let ticks = (self.day_time.rem_euclid(1.) * 24000.).floor() as u32;
@@ -348,7 +401,7 @@ impl Game {
         let vehicles: Vec<u32> =
             host_vehicle.into_iter().chain(self.pads.open_vehicles()).chain(self.open_vehicles()).collect();
         self.mobs.entities.set_vehicle_viewers(vehicles);
-        crate::simulation::tick_world_rules(
+        crate::simulation::tick_world_rules_before_entities(
             &mut self.world,
             self.session.player.pos,
             self.gamerules.int("fire_spread_radius_around_player") != 0,
@@ -391,15 +444,6 @@ impl Game {
             }
         }
         self.mobs.entities.apply_block_pushes(&block_pushes);
-        // v0.17 Track B: blocks pistons moved this tick push and launch
-        // players and entities (`PistonMovingBlockEntity.moveCollidedEntities`).
-        if !self.world.piston_pushes().is_empty() {
-            crate::world::piston::push_player(&self.world, &mut self.session.player);
-            for bot in self.agents.players.values_mut().filter(|b| b.active) {
-                crate::world::piston::push_player(&self.world, &mut bot.agent.session.player);
-            }
-            self.mobs.entities.apply_piston_pushes(&self.world);
-        }
         self.play_notes();
         self.mobs.entities.stalactite_hits(self.world.stalactite_hits());
         // Players in a stalactite's cell as it lands are hit too, wherever
@@ -475,8 +519,41 @@ impl Game {
         self.take_pearl_tickets();
         self.apply_raid_outcomes();
         self.update_items();
+        // v0.17 Track B, R15c (AUT-02): `tickBlockEntities` after the
+        // entities moved: each moving block advances and pushes and launches
+        // the players and entities it meets
+        // (`PistonMovingBlockEntity.moveCollidedEntities`).
+        self.tick_moving_pistons_and_push();
         self.tick_particles();
         (self.day_time, self.day_count) =
             crate::simulation::advance_day(self.day_time, self.day_count, dt, &self.gamerules);
+    }
+}
+
+impl Game {
+    /// R16c: `Hud.extractAirBubbles`' pop sound: under water, as the air
+    /// supply crosses into another bubble that is popping (the bubble two
+    /// ticks of air ahead is gone), `BUBBLE_POP` once per bubble at the
+    /// player (`PLAYERS`), louder and higher as the bar empties:
+    /// `0.5 + 0.1 × max(0, empty - 2)` and `1 + 0.1 × max(0, empty - 4)`.
+    pub(super) fn air_bubble_pops(&mut self) {
+        let under = self.session.player.head_in_water(&self.world);
+        let max = voxelcraft::simulation::survival::MAX_AIR * 20.0;
+        let air = (self.session.vitals.air * 20.0).round().clamp(0.0, max);
+        if !under {
+            self.bubble_popped = 0;
+            return;
+        }
+        let bubble = |offset: f32| ((air + offset) * 10.0 / max).ceil() as i32;
+        let (full, popping) = (bubble(-2.0), bubble(0.0));
+        let delay = if air != 0.0 { 1.0 } else { 0.0 };
+        let empty = 10 - bubble(delay);
+        if full != popping && (1..=10).contains(&popping) && self.bubble_popped != popping {
+            self.bubble_popped = popping;
+            let volume = 0.5 + 0.1 * (empty - 2).max(0) as f32;
+            let pitch = 1.0 + 0.1 * (empty - 4).max(0) as f32;
+            let cue = voxelcraft::event_cues::Cue::HudBubblePop;
+            self.audio.play_event_with(cue, None, Some(crate::audio::SoundSource::Players), volume, pitch);
+        }
     }
 }

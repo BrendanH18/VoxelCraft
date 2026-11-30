@@ -129,6 +129,8 @@ pub fn use_block(
                 .map_or(0, |s| (u32::from(s.count) * 100 / u32::from(s.item.max_stack().max(1))) as u8);
             return Some(Effect::PotFilled { bend });
         }
+        // R16c: `useWithoutItem`'s `DECORATED_POT_INSERT_FAIL` (1, 1).
+        world.block_cue_sound(pos, crate::event_cues::Cue::DecoratedPotInsertFail);
         return Some(Effect::Consumed);
     }
     if let Some(contents) = cauldron_of(b) {

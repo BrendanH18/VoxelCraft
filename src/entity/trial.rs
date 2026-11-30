@@ -553,14 +553,23 @@ impl Entities {
     /// projectiles straight down and drops anything else.
     fn tick_item_spawners(&mut self, world: &World) {
         let mut done = Vec::new();
+        let mut soon = Vec::new();
         for (i, s) in self.item_spawners.iter_mut().enumerate() {
             if !world.is_block_ticking(s.pos.floor().as_ivec3()) {
                 continue;
             }
             s.age += 1;
+            // R16c: `tickServer`'s `TRIAL_SPAWNER_ABOUT_TO_SPAWN_ITEM` 36
+            // ticks before the item (`NEUTRAL`, 1, 1, at its block).
+            if s.lifetime >= 36 && s.age == s.lifetime - 36 {
+                soon.push(s.pos.floor() + DVec3::splat(0.5));
+            }
             if s.age >= s.lifetime {
                 done.push(i);
             }
+        }
+        for at in soon {
+            self.play_cue_at(crate::event_cues::Cue::TrialSpawnerAboutToSpawnItem, at);
         }
         for i in done.into_iter().rev() {
             let s = self.item_spawners.swap_remove(i);

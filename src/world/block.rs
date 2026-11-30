@@ -1084,7 +1084,14 @@ impl Block {
     /// The next worse anvil (`None` once a damaged one breaks), keeping
     /// its direction.
     pub fn anvil_damaged(self) -> Option<Block> {
-        (self.is_anvil() && self.0 < 219).then(|| Block(self.0 + 2))
+        let (wear, facing) = super::model_states::anvil(self)?;
+        (wear < 2).then(|| super::model_states::anvil_block(wear + 1, facing))
+    }
+
+    /// A brewing stand, whatever bottles it shows (v1.0 second gap round
+    /// R6b's `has_bottle_*` states).
+    pub fn is_brewing_stand(self) -> bool {
+        super::model_states::bottles(self).is_some()
     }
 
     pub fn is_ladder(self) -> bool {
@@ -1324,6 +1331,10 @@ impl Block {
         let c = if super::portal::owns(c.0) { Block::NETHER_PORTAL } else { c };
         // A thin bamboo stalk answers as the thick one (v1.0 gap track 6c).
         let c = super::overworld_blocks::thick_bamboo(c);
+        // An anvil facing north or west answers as the south or east one, a
+        // brewing stand with bottles as the empty stand (R6b), a turned
+        // dripleaf as the north one (R6c).
+        let c = super::model_states::alias(c.0).map_or(c, Block);
         // A ceiling vine answers as the vine (v1.0 second gap round R7c).
         let c = if c == super::overworld_blocks::CEILING_VINE { super::overworld_blocks::VINE } else { c };
         (c != self).then_some(c)
@@ -1619,6 +1630,11 @@ impl Block {
             let unlocked = Block(super::redstone_blocks::locked_twin(self.0).expect("locked"));
             return super::redstone_blocks::with_lock(unlocked.with_facing(facing), true);
         }
+        // v1.0 second gap round R6c: stems and small dripleaves keep their
+        // half and water.
+        if let Some(b) = super::model_states::dripleaf_facing(self, facing) {
+            return b;
+        }
         if let Some(c) = self.alias() {
             return c.with_facing(facing).with_water(self.is_waterlogged());
         }
@@ -1638,9 +1654,12 @@ impl Block {
             }
             // Frames keep their eye.
             Block::END_PORTAL_FRAME => Block(200 + i + if self.0 >= 204 { 4 } else { 0 }),
-            // Anvils turn broadside to whoever places them (Java's facing
-            // is the placer's clockwise), so the top runs across their view.
-            b @ (Block::ANVIL | Block::CHIPPED_ANVIL | Block::DAMAGED_ANVIL) => Block(b.0 + !facing.along_x() as u16),
+            // Anvils turn broadside to whoever places them: Java's facing
+            // is the placer's direction clockwise (`facing` is the side
+            // toward the placer), so the top runs across their view.
+            b @ (Block::ANVIL | Block::CHIPPED_ANVIL | Block::DAMAGED_ANVIL) => {
+                super::model_states::anvil_block(((b.0 - 215) / 2) as u8, facing.opposite().clockwise())
+            }
             b if i == 0 => b,
             Block::FURNACE => Block(46 + i),
             Block::LIT_FURNACE => Block(49 + i),
@@ -3401,6 +3420,12 @@ pub(super) const fn make(id: u16) -> BlockInfo {
         let mut info = make(original.0);
         info.waterlogged = holds_water(id);
         return info;
+    }
+    // v1.0 second gap round R6b: anvils facing north and west and brewing
+    // stands with bottles look up as their originals; R6c: turned
+    // dripleaves as the north ones.
+    if let Some(original) = super::model_states::alias(id) {
+        return make(original);
     }
     let (name, kind, tex) = match id {
         id if super::trial::owns(id) => super::trial::registry(id),

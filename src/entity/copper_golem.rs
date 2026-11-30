@@ -649,8 +649,12 @@ impl Entities {
             }
             self.mobs[i].copper_golem = Some(s);
         }
-        let open: Vec<_> =
-            self.mobs.iter().filter(|m| m.alive()).filter_map(|m| m.copper_golem.as_ref()?.opened_chest).collect();
+        let open: Vec<_> = self
+            .mobs
+            .iter()
+            .filter(|m| m.alive())
+            .filter_map(|m| Some((m.copper_golem.as_ref()?.opened_chest?, m.uid)))
+            .collect();
         world.set_golem_chest_viewers(open);
     }
 }

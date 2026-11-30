@@ -463,37 +463,103 @@ fn quadruped(
     ]
 }
 
-/// v1.0 gap Track 7b: armor on a baby zombie, as Java's baby armor (the
-/// adult's pieces scaled by `HumanoidModel.BABY_TRANSFORMER`: the body and
-/// limbs halved, the head three quarters) on the baby's own pivots: the
-/// head piece, drawn at `HEAD_ARMOR` of the mob's scale, and the rest at
-/// `BODY_ARMOR`, each limb as long as the baby's own.
-pub(super) const HEAD_ARMOR: f32 = 0.75;
+/// v1.0 gap Track 7b: the scale a baby humanoid's held item is drawn at.
 pub(super) const BODY_ARMOR: f32 = 0.5;
 
-pub(super) fn armor(
-    parts: &[Part],
-) -> ([crate::entity::player_model::Limb; 6], [crate::entity::player_model::Limb; 6]) {
-    let at = |p: &Part, k: f32, min: [f32; 3], max: [f32; 3], uv: [f32; 2]| crate::entity::player_model::Limb {
-        pivot: p.pivot / k,
-        rot: p.rot,
-        min,
-        max,
-        uv,
+/// v1.0 second gap round R6c: Java's baby armor mesh
+/// (`HumanoidModel.createBabyArmorMesh`) for each worn slot
+/// (`BABY_ARMOR_PARTS_PER_SLOT`): the head; the body and arms; the waist
+/// and legs; the feet.
+pub(super) struct BabyArmor {
+    head: [BabyPiece; 1],
+    chest: [BabyPiece; 3],
+    legs: [BabyPiece; 3],
+    feet: [BabyPiece; 2],
+}
+
+impl BabyArmor {
+    pub(super) fn slots(&self) -> [&[BabyPiece]; 4] {
+        [&self.head, &self.chest, &self.legs, &self.feet]
+    }
+}
+
+use crate::entity::player_model::{BabyPiece, Limb};
+
+/// The Java pivots of a baby's posed parts (body, left and right leg, left
+/// and right arm, head), as their models place them.
+const BABY_ZOMBIE_PIVOTS: [[f32; 3]; 6] =
+    [[0.0, 24.0, 0.0], [1.0, 20.0, 0.0], [-1.0, 20.0, 0.0], [3.0, 15.5, 0.0], [-3.0, 15.5, 0.0], [0.0, 15.25, 0.0]];
+const BABY_ZOMBIE_VILLAGER_PIVOTS: [[f32; 3]; 6] =
+    [[0.0, 18.75, 0.0], [1.0, 21.5, 0.0], [-1.0, 21.5, 0.0], [3.0, 15.5, 0.0], [-3.0, 15.5, 0.0], [0.0, 16.0, 0.0]];
+const BABY_PIGLIN_PIVOTS: [[f32; 3]; 6] =
+    [[0.0, 18.0, -0.5], [1.5, 20.0, 0.0], [-1.5, 20.0, 0.0], [4.0, 15.0, 0.0], [-4.0, 15.0, 0.0], [0.0, 15.0, 0.0]];
+
+/// R6c: the baby armor on a baby's posed parts, for the babies Java gives
+/// it (`ZOMBIE_BABY_ARMOR`, `HUSK_BABY_ARMOR`, `DROWNED_BABY_ARMOR` and
+/// `ZOMBIE_VILLAGER_BABY_ARMOR` with `BABY_OUTER_ARMOR_DEFORMATION`
+/// (-0.1, 0.5, 0.3) and the inner (-0.1, 0.3, 0.3); `PIGLIN_BABY_ARMOR` and
+/// `ZOMBIFIED_PIGLIN_BABY_ARMOR` with 0.7 and the arms moved by
+/// `BABY_PIGLIN_ARMOR_ARM_OFFSET`). Each cuboid turns with the part it
+/// belongs to (the feet with their legs; the waist hangs from the model
+/// root, as Java's) about the armor mesh's own pivot.
+pub(super) fn baby_armor(kind: MobKind, parts: &Parts) -> Option<BabyArmor> {
+    let (pivots, outer, inner, arm_offset) = match kind {
+        MobKind::Zombie | MobKind::Husk | MobKind::Drowned => {
+            (&BABY_ZOMBIE_PIVOTS, [-0.1, 0.5, 0.3], [-0.1, 0.3, 0.3], [0.0, 0.0])
+        }
+        MobKind::ZombieVillager => (&BABY_ZOMBIE_VILLAGER_PIVOTS, [-0.1, 0.5, 0.3], [-0.1, 0.3, 0.3], [0.0, 0.0]),
+        MobKind::Piglin | MobKind::ZombifiedPiglin => (&BABY_PIGLIN_PIVOTS, [0.7; 3], [0.7; 3], [0.5, -0.5]),
+        _ => return None,
     };
-    let arm = |p: &Part, uv| at(p, BODY_ARMOR, [-2.0, -10.0, -2.0], [2.0, 2.0, 2.0], uv);
-    let leg = |p: &Part, uv| at(p, BODY_ARMOR, [-2.0, -8.0, -2.0], [2.0, 0.0, 2.0], uv);
-    let body = [
-        at(&parts[5], BODY_ARMOR, [-4.0, 0.0, -4.0], [4.0, 8.0, 4.0], [0.0, 0.0]),
-        at(&parts[0], BODY_ARMOR, [-4.0, 8.0, -2.0], [4.0, 18.0, 2.0], [16.0, 16.0]),
-        arm(&parts[4], [40.0, 16.0]),
-        arm(&parts[3], [32.0, 48.0]),
-        leg(&parts[2], [0.0, 16.0]),
-        leg(&parts[1], [16.0, 48.0]),
-    ];
-    let mut head = body;
-    head[0] = at(&parts[5], HEAD_ARMOR, [-4.0, 0.0, -4.0], [4.0, 8.0, 4.0], [0.0, 0.0]);
-    (head, body)
+    if parts.len() < 6 {
+        return None;
+    }
+    let ext = |g: [f32; 3]| g.map(|v| v - 0.1);
+    let root = parts.root;
+    // A cuboid at Java's `origin`/`size` on the armor part at Java pivot
+    // `at`, turning with posed part `driver`.
+    let piece =
+        |driver: usize, at: [f32; 3], origin: [f32; 3], size: [f32; 3], uv: [f32; 2], grow: [f32; 3], turns: bool| {
+            let p = &parts[driver];
+            let d = pivots[driver];
+            let offset = Vec3::new(at[0] - d[0], -(at[1] - d[1]), -(at[2] - d[2]));
+            BabyPiece {
+                limb: Limb {
+                    pivot: p.pivot + root * offset,
+                    rot: if turns { p.rot } else { root },
+                    min: [origin[0], -(origin[1] + size[1]), -(origin[2] + size[2])],
+                    max: [origin[0] + size[0], -origin[1], -origin[2]],
+                    uv,
+                },
+                grow,
+                mirror: false,
+            }
+        };
+    let [ax, ay] = arm_offset;
+    let leg = [3.0, 4.0, 3.0];
+    let foot = [3.0, 1.0, 3.0];
+    Some(BabyArmor {
+        head: [piece(5, [0.0, 15.0, 0.0], [-4.5, -7.0, -4.5], [9.0, 8.0, 8.0], [0.0, 0.0], outer, true)],
+        chest: [
+            piece(0, [0.0, 18.0, 0.0], [-3.0, -3.0, -1.5], [6.0, 5.0, 3.0], [0.0, 17.0], outer, true),
+            piece(4, [-3.5 - ax, 15.5 + ay, 0.0], [-1.0, 0.0, -1.53], [2.0, 5.0, 3.0], [30.0, 25.0], outer, true),
+            piece(3, [3.5 + ax, 15.5 + ay, 0.0], [-1.0, 0.0, -1.53], [2.0, 5.0, 3.0], [30.0, 17.0], outer, true),
+        ],
+        legs: [
+            piece(0, [0.0, 19.0, 0.0], [-3.0, -1.2, -1.49], [5.9, 2.0, 2.9], [0.0, 36.0], ext(inner), false),
+            piece(1, [1.5, 20.0, 0.5], [-2.0, -0.2, -2.0], leg, [18.0, 24.0], ext(inner), true),
+            piece(2, [-1.5, 20.0, 0.5], [-1.0, -0.2, -2.0], leg, [18.0, 17.0], ext(inner), true),
+        ],
+        // Java names the foot under the left leg `right_foot` (and the
+        // other `left_foot`, mirrored).
+        feet: [
+            piece(1, [1.5, 20.0, 0.5], [-2.0, 2.9, -2.0], foot, [0.0, 25.0], outer, true),
+            BabyPiece {
+                mirror: true,
+                ..piece(2, [-1.5, 20.0, 0.5], [-1.0, 2.9, -2.0], foot, [0.0, 29.0], outer, true)
+            },
+        ],
+    })
 }
 
 #[cfg(test)]
@@ -616,8 +682,11 @@ mod tests {
         let mut foal = baby(MobKind::Horse);
         foal.mount.as_mut().unwrap().marking = 0;
         let plain = pose(&foal, 0.0, 0.0, Quat::IDENTITY).unwrap().len();
-        foal.mount.as_mut().unwrap().marking = 3;
-        assert_eq!(pose(&foal, 0.0, 0.0, Quat::IDENTITY).unwrap().len(), plain + 1);
+        // R6b: the body's flanks, the four legs and the face.
+        for marking in 1..=4 {
+            foal.mount.as_mut().unwrap().marking = marking;
+            assert_eq!(pose(&foal, 0.0, 0.0, Quat::IDENTITY).unwrap().len(), plain + 6, "marking {marking}");
+        }
         let wild = pose(&baby(MobKind::Llama), 0.0, 0.0, Quat::IDENTITY).unwrap().len();
         assert_eq!(pose(&baby(MobKind::TraderLlama), 0.0, 0.0, Quat::IDENTITY).unwrap().len(), wild + 1);
         let mut cub = baby(MobKind::ZombieVillager);
@@ -628,6 +697,83 @@ mod tests {
         // The armor stays on the cub: about as tall as it, its boots at its
         // feet.
         assert!(lo.y > -0.03 && hi.y < 1.2, "{lo} {hi}");
+    }
+
+    /// v1.0 second gap round R6c: the babies that wear armor wear Java's
+    /// baby armor mesh (`HumanoidModel.createBabyArmorMesh`): nine cuboids
+    /// for a full set, each of Java's size and texture offset with its
+    /// slot's deformation, on the armor mesh's pivots (a baby zombie's
+    /// helmet a quarter pixel above its head's pivot, a baby piglin's arms
+    /// on its own), drawn from the material's `humanoid_baby` sheet (and
+    /// leather's overlay), never the adult sheets or a trim.
+    #[test]
+    fn babies_wear_javas_baby_armor_mesh() {
+        use crate::entity::armor::{ArmorKind, baby_layer, baby_leather_overlay};
+        for kind in [
+            MobKind::Zombie,
+            MobKind::Husk,
+            MobKind::Drowned,
+            MobKind::ZombieVillager,
+            MobKind::Piglin,
+            MobKind::ZombifiedPiglin,
+        ] {
+            let mut m = baby(kind);
+            let parts = pose(&m, 0.0, 0.0, Quat::IDENTITY).unwrap();
+            let armor = baby_armor(kind, &parts).unwrap_or_else(|| panic!("{kind:?}"));
+            let [head, chest, legs, feet] = armor.slots();
+            assert_eq!([head.len(), chest.len(), legs.len(), feet.len()], [1, 3, 3, 2]);
+            let piglin = matches!(kind, MobKind::Piglin | MobKind::ZombifiedPiglin);
+            let (outer, inner) = if piglin { ([0.7; 3], [0.6; 3]) } else { ([-0.1, 0.5, 0.3], [-0.2, 0.2, 0.2]) };
+            let size = |b: &crate::entity::player_model::BabyPiece| {
+                let l = b.limb;
+                [l.max[0] - l.min[0], l.max[1] - l.min[1], l.max[2] - l.min[2]]
+            };
+            assert_eq!(size(&head[0]), [9.0, 8.0, 8.0]);
+            assert_eq!(head[0].limb.uv, [0.0, 0.0]);
+            assert_eq!(head[0].grow, outer, "{kind:?}");
+            assert_eq!(size(&chest[0]), [6.0, 5.0, 3.0]);
+            assert!(chest.iter().all(|b| b.grow == outer));
+            let waist = size(&legs[0]);
+            assert!((waist[0] - 5.9).abs() < 1e-5 && (waist[2] - 2.9).abs() < 1e-5, "{waist:?}");
+            for b in legs {
+                assert!(b.grow.iter().zip(inner).all(|(a, e)| (a - e).abs() < 1e-5), "{kind:?} {:?}", b.grow);
+            }
+            assert_eq!(feet.iter().map(|b| b.limb.uv).collect::<Vec<_>>(), [[0.0, 25.0], [0.0, 29.0]]);
+            assert!(feet.iter().all(|b| b.grow == outer && size(b) == [3.0, 1.0, 3.0]));
+            assert_eq!(feet.iter().map(|b| b.mirror).collect::<Vec<_>>(), [false, true], "Java mirrors the left foot");
+            // Java's pivots: a baby zombie's helmet a quarter pixel above
+            // its head's; a baby piglin's arms on its own.
+            if kind == MobKind::Zombie {
+                assert!((head[0].limb.pivot - (parts[5].pivot + Vec3::new(0.0, 0.25, 0.0))).length() < 1e-4);
+            }
+            if piglin {
+                assert!((chest[1].limb.pivot - parts[4].pivot).length() < 1e-4, "{kind:?} right arm");
+                assert!((chest[2].limb.pivot - parts[3].pivot).length() < 1e-4, "{kind:?} left arm");
+            }
+
+            // Drawn from the baby sheets: 36 vertices a cuboid.
+            let layer = |v: &crate::entity::model::EntityVertex| u16::from(v.torch[2]) | u16::from(v.torch[3]) << 8;
+            let drawn = |m: &Mob| {
+                let mut out = EntityMesh::flat();
+                build(std::slice::from_ref(m), DVec3::new(0.0, 64.0, 0.0), Vec3::X, 100.0, 1.0, &mut out);
+                let armor_layers = 1..crate::entity::armor::ARRAY_LAYERS as u16;
+                out.iter()
+                    .filter(|v| v.torch[1] == 3)
+                    .map(layer)
+                    .filter(|l| armor_layers.contains(l))
+                    .collect::<Vec<u16>>()
+            };
+            m.equipment.wear_set(ArmorKind::Iron, false);
+            let iron = drawn(&m);
+            assert_eq!(iron.len(), 9 * 36, "{kind:?}");
+            assert!(iron.iter().all(|&l| l == baby_layer(ArmorKind::Iron)), "{kind:?}");
+            m.equipment.wear_set(ArmorKind::Leather, false);
+            let leather = drawn(&m);
+            assert_eq!(leather.iter().filter(|&&l| l == baby_layer(ArmorKind::Leather)).count(), 9 * 36);
+            assert_eq!(leather.iter().filter(|&&l| l == baby_leather_overlay()).count(), 9 * 36);
+            let ((lo, hi), _) = bounds_and_count(&m);
+            assert!(lo.y > -0.05 && hi.y < 1.2, "{kind:?}: {lo} {hi}");
+        }
     }
 
     fn bounds_and_count(m: &Mob) -> ((Vec3, Vec3), usize) {

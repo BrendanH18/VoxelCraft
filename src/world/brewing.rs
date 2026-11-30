@@ -145,6 +145,11 @@ impl BrewingStand {
         self.bottles.iter().flatten().any(|b| brew_stack(*b, ingredient.item).is_some())
     }
 
+    /// `getPotionBits`: bit `i` set while bottle slot `i` holds something.
+    pub fn bottle_bits(&self) -> u8 {
+        self.bottles.iter().enumerate().filter(|(_, b)| b.is_some()).fold(0, |bits, (i, _)| bits | 1 << i)
+    }
+
     pub fn is_brewing(&self) -> bool {
         self.brew_ticks > 0
     }
@@ -270,18 +275,18 @@ impl World {
     }
 
     pub fn brewing_stand_mut(&mut self, p: IVec3) -> Option<&mut BrewingStand> {
-        self.redstone_changed(p);
+        self.container_changed(p);
         self.brewing_stands.get_mut(&p)
     }
 
     /// Keeps the brewing stand table in step with a block change at `p`.
     pub(super) fn track_brewing_stand(&mut self, p: IVec3, old: Block, new: Block) {
-        if old == Block::BREWING_STAND && new != Block::BREWING_STAND {
+        if old.is_brewing_stand() && !new.is_brewing_stand() {
             // Contents don't depend on `block_drops` (`Containers.dropContents`).
             if let Some(mut stand) = self.brewing_stands.remove(&p) {
                 self.drops.extend(stand.take_all().into_iter().map(|s| (p, s)));
             }
-        } else if new == Block::BREWING_STAND {
+        } else if new.is_brewing_stand() {
             self.brewing_stands.entry(p).or_default();
         }
     }
@@ -290,6 +295,7 @@ impl World {
     /// in [`World::brews_done`] for the sound.
     pub fn tick_brewing(&mut self, dt: f64) {
         let mut changed = Vec::new();
+        let mut shown = Vec::new();
         for (&p, stand) in self.brewing_stands.iter_mut() {
             if !self.activity.contains(p, true) || !self.chunks.contains_key(&super::chunk::chunk_of(p)) {
                 continue;
@@ -308,9 +314,26 @@ impl World {
             if (stand.bottles, stand.ingredient, stand.fuel) != before {
                 changed.push(p);
             }
+            // v1.0 second gap round R6b: `serverTick` sets `has_bottle_*`
+            // from the bottle slots whenever they differ from what the
+            // block shows (`level.setBlock(pos, state, 2)`), each tick it
+            // runs in an active chunk.
+            shown.push((p, stand.bottle_bits()));
         }
         for p in changed {
-            self.redstone_changed(p);
+            self.container_changed(p);
+        }
+        for (p, bits) in shown {
+            if let Some(b) = self.get_block(p)
+                && let Some(had) = super::model_states::bottles(b)
+                && had != bits
+            {
+                self.set_block_flags(
+                    p,
+                    super::model_states::brewing_stand(bits),
+                    super::redstone_order::flags::UPDATE_CLIENTS,
+                );
+            }
         }
     }
 

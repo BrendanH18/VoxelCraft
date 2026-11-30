@@ -12,7 +12,7 @@
 //! Java's `ItemTransform.apply` followed by that `translate(-0.5)`, so a
 //! slot, a dropped item, a framed one and the first-person hand place the
 //! quads exactly as `ItemRenderer` does. Textures are the game's own (the
-//! bed halves' faces, the banner's cloth and pole, planks and iron for the
+//! beds' Java models and textures, v1.0 second gap round R6b; the banner's cloth and pole, planks and iron for the
 //! shield) and four original layers for the two plants ([`TEX`]).
 
 use glam::{Quat, Vec3};
@@ -20,7 +20,7 @@ use glam::{Quat, Vec3};
 use crate::color::DyeColor;
 use crate::inventory::Stack;
 use crate::item::Item;
-use crate::world::block::{Block, tex};
+use crate::world::block::tex;
 use crate::world::colour_blocks::banner::{self, Banner, BannerMount, Quad};
 
 pub use super::item_display::{BANNER, BED, BLOCK, Context, Display, SHIELD, SMALL_DRIPLEAF, Transform};
@@ -217,18 +217,20 @@ fn cuboid(out: &mut Vec<Quad>, lo: Vec3, hi: Vec3, origin: Vec3, layers: [u16; 6
     }
 }
 
-/// A bed: the head half (the game's head block, 9/16 high as it stands)
-/// with the foot one block behind it (+Z), as the item model composes
-/// `<colour>_bed_head` and `<colour>_bed_foot` translated by (0, 0, 1).
+/// A bed: Java's `<colour>_bed_head` with `<colour>_bed_foot` one block
+/// behind it (+Z), as the item model composes them, from the baked faces
+/// the placed bed draws (v1.0 second gap round R6b).
 fn bed(colour: DyeColor) -> Vec<Quad> {
-    let mut out = Vec::with_capacity(12);
-    for (head, z) in [(true, 0.0), (false, 1.0)] {
-        let block = Block::colored_bed(colour, head);
-        let h = (16 - block.top_drop()) as f32 / 16.0;
-        let origin = Vec3::new(0.0, 0.0, z);
-        cuboid(&mut out, origin, Vec3::new(1.0, h, z + 1.0), origin, block.info().tex);
-    }
-    out
+    crate::mesh::java_bed_item_faces(colour)
+        .into_iter()
+        .map(|f| Quad {
+            corners: f.corners.map(Vec3::from_array),
+            uv: f.uv,
+            layer: f.layer,
+            normal: Vec3::from_array(f.normal),
+            tint: None,
+        })
+        .collect()
 }
 
 /// The shield (`ShieldModel` with the item's `(1, -1, -1)` scale): a

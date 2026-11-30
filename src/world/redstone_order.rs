@@ -30,6 +30,10 @@ pub const VERTICAL: [IVec3; 2] = [UP, DOWN];
 /// `MinecraftServer.getMaxChainedNeighborUpdates` (the single-player value
 /// and the dedicated server's `max-chained-neighbor-updates` default).
 pub const MAX_CHAINED_NEIGHBOR_UPDATES: usize = 1_000_000;
+/// `Block.updateOrDestroy` and `BlockStateBase.updateNeighbourShapes`'
+/// default `updateLimit`: a chain of shape updates that change states stops
+/// this many `setBlock`s deep.
+pub const SHAPE_UPDATE_LIMIT: u16 = 512;
 /// `ServerLevel.tick`: `blockTicks.tick(time, 65536, ...)`.
 pub const MAX_SCHEDULED_TICKS: usize = 65_536;
 
@@ -44,11 +48,11 @@ pub mod flags {
     pub const UPDATE_SKIP_ON_PLACE: u16 = 512;
     /// `Block.UPDATE_ALL` (`setBlockAndUpdate`).
     pub const UPDATE_ALL: u16 = UPDATE_NEIGHBORS | UPDATE_CLIENTS;
-    /// Set by plain `World::edit`, the path every caller that is not a
-    /// ported Java block behaviour uses. It adds the compatibility
-    /// notifications for strong signal sources whose own Java update calls
-    /// are not ported (`World::compat_strong_updates`).
-    pub const COMPAT: u16 = 1 << 15;
+    /// VoxelCraft-only: `SetBlockCommand`'s set (`UPDATE_CLIENTS`), then
+    /// `ServerLevel.updateNeighboursOnBlockSet` (R15d,
+    /// [`World::set_block_by_command`]). Until R15d a `COMPAT` bit here
+    /// gave plain edits a switch's toggle updates; Java has none.
+    pub const COMMAND: u16 = 1 << 15;
 }
 
 /// `ScheduledTick` priorities (`TickPriority.getValue`).
@@ -67,8 +71,9 @@ enum Update {
     /// `MultiNeighborUpdate`: `neighborChanged` around `source` in
     /// `UPDATE_ORDER`, skipping one direction.
     Multi { source: IVec3, skip: Option<IVec3>, idx: u8 },
-    /// `ShapeUpdate`: `updateShape` at `pos` for its neighbour at `pos + toward`.
-    Shape { pos: IVec3, toward: IVec3 },
+    /// `ShapeUpdate`: `updateShape` at `pos` for its neighbour at `pos +
+    /// toward`, with the flags and `updateLimit` its `updateOrDestroy` gets.
+    Shape { pos: IVec3, toward: IVec3, flags: u16, limit: u16 },
 }
 
 /// A queued `BlockEventData`: position, block family, and the two
@@ -112,6 +117,9 @@ pub(super) struct UpdateOrder {
     /// A tick that `track_redstone` removed with its block (the observer's
     /// `affectNeighborsAfterRemoval` reads `hasScheduledTick`).
     pub(super) removed_tick: Option<IVec3>,
+    /// The `updateLimit` the next `setBlock` at a cell takes, set by a
+    /// shape update's `updateOrDestroy` (`World::set_block_limited`).
+    next_limit: Option<(IVec3, u16)>,
 }
 
 /// A collected scheduled tick: trigger tick, priority, sub-tick order,
@@ -209,7 +217,9 @@ impl World {
             while let Some(top) = self.redstone.order.stack.last_mut() {
                 let (step, more) = match top {
                     Update::Neighbor { pos } => (Some((*pos, None)), false),
-                    Update::Shape { pos, toward } => (Some((*pos, Some(*toward))), false),
+                    Update::Shape { pos, toward, flags, limit } => {
+                        (Some((*pos, Some((*toward, *flags, *limit)))), false)
+                    }
                     Update::Multi { source, skip, idx } => {
                         let d = UPDATE_ORDER[*idx as usize];
                         *idx += 1;
@@ -223,7 +233,7 @@ impl World {
                     self.redstone.order.executed += 1;
                     match toward {
                         None => self.run_neighbor_changed(pos),
-                        Some(toward) => self.run_shape_update(pos, toward),
+                        Some((toward, flags, limit)) => self.run_shape_update(pos, toward, flags, limit),
                     }
                 }
                 if !more {
@@ -247,31 +257,33 @@ impl World {
         if !super::redstone::participates(b) {
             return;
         }
-        // Unloaded or non-ticking cells keep their update until they tick.
-        if !self.is_block_ticking(p) {
-            self.park_redstone_update(p);
-            return;
-        }
+        // `NeighborUpdater.executeUpdate` runs in any loaded chunk, ticking
+        // or not (R15c, difference 6); the ticks it schedules there wait in
+        // `LevelTicks` until the chunk ticks, and an unloaded cell has no
+        // block to update.
         self.redstone_update(p);
     }
 
-    fn run_shape_update(&mut self, p: IVec3, toward: IVec3) {
+    fn run_shape_update(&mut self, p: IVec3, toward: IVec3, flags: u16, limit: u16) {
         let Some(b) = self.get_block(p) else { return };
         self.record(|_| Traced::Shape(p, b));
-        self.redstone_shape_update(p, b, toward);
+        self.redstone_shape_update(p, b, toward, flags, limit);
     }
 
-    /// Run `f` as one batch: updates it causes wait until it returns, as if
-    /// it ran inside an update. For VoxelCraft behaviour that edits several
-    /// cells and must not see its own half-done edits; ported Java behaviour
-    /// runs unbatched, as Java's does.
-    pub(super) fn batched(&mut self, f: impl FnOnce(&mut World)) {
-        if self.redstone.order.count > 0 {
-            return f(self);
+    /// `Level.setBlock(pos, state, flags, updateLimit)` from a shape update's
+    /// `Block.updateOrDestroy`: its own shape updates get `limit - 1`.
+    pub(super) fn set_block_limited(&mut self, p: IVec3, block: Block, flags: u16, limit: u16) -> bool {
+        self.redstone.order.next_limit = Some((p, limit));
+        let changed = self.set_block_flags(p, block, flags);
+        if self.redstone.order.next_limit.is_some_and(|(q, _)| q == p) {
+            self.redstone.order.next_limit = None;
         }
-        self.redstone.order.count = 1;
-        f(self);
-        self.run_updates();
+        changed
+    }
+
+    /// Whether a neighbour-update run is in progress (`addAndRun`'s count).
+    pub(super) fn redstone_updates_running(&self) -> bool {
+        self.redstone.order.count > 0
     }
 
     /// `Level.updateNeighborsAt`: `neighborChanged` on all six neighbours.
@@ -291,9 +303,16 @@ impl World {
     }
 
     /// `Level.neighborShapeChanged`: `updateShape` at `p` because its
-    /// neighbour at `p + toward` changed.
+    /// neighbour at `p + toward` changed (`updateNeighbourShapes(level,
+    /// pos, UPDATE_CLIENTS)`, the full limit).
     pub(super) fn neighbor_shape_changed(&mut self, p: IVec3, toward: IVec3) {
-        self.add_and_run(Update::Shape { pos: p, toward });
+        self.neighbor_shape_changed_with(p, toward, flags::UPDATE_CLIENTS, SHAPE_UPDATE_LIMIT);
+    }
+
+    /// [`World::neighbor_shape_changed`] with the flags and `updateLimit`
+    /// of the `setBlock` that sent it.
+    pub(super) fn neighbor_shape_changed_with(&mut self, p: IVec3, toward: IVec3, flags: u16, limit: u16) {
+        self.add_and_run(Update::Shape { pos: p, toward, flags, limit });
     }
 
     /// `Level.updateNeighbourForOutputSignal`: comparators beside `p`, or
@@ -314,7 +333,7 @@ impl World {
 
     /// `Block.updateOrDestroy` flags: `Level.setBlock` for redstone
     /// behaviour that Java ports exactly. `World::edit` is this with
-    /// `UPDATE_ALL | COMPAT`.
+    /// `UPDATE_ALL`.
     pub(crate) fn set_block_flags(&mut self, p: IVec3, block: Block, flags: u16) -> bool {
         let old = self.get_block(p);
         let changed = self.edit_flags(p, block, flags);
@@ -338,8 +357,16 @@ impl World {
     /// comparator output notification and shape updates, in Java's order.
     pub(super) fn redstone_block_changed(&mut self, p: IVec3, old: Block, new: Block, flags: u16) {
         use flags::*;
+        let limit = match self.redstone.order.next_limit {
+            Some((q, limit)) if q == p => {
+                self.redstone.order.next_limit = None;
+                limit
+            }
+            _ => SHAPE_UPDATE_LIMIT,
+        };
         let moved = flags & UPDATE_MOVE_BY_PISTON != 0;
         let changed_block = super::redstone::family(old) != super::redstone::family(new);
+        let removed_tick = self.redstone.order.removed_tick;
         if (changed_block || new.is_rail()) && (flags & UPDATE_NEIGHBORS != 0 || moved) {
             self.affect_neighbors_after_removal(p, old, moved);
             // `Containers.updateNeighboursAfterDestroy`: a removed block with
@@ -349,37 +376,56 @@ impl World {
                 self.update_neighbour_for_output_signal(p);
             }
         }
-        self.redstone.order.removed_tick = None;
-        if self.get_block(p) != Some(new) {
-            return;
+        'set: {
+            self.redstone.order.removed_tick = None;
+            if self.get_block(p) != Some(new) {
+                break 'set;
+            }
+            if flags & UPDATE_SKIP_ON_PLACE == 0 {
+                self.redstone_on_place(p, old, new);
+            }
+            // `Level.setBlock` continues only if `onPlace` left the state alone.
+            if self.get_block(p) != Some(new) {
+                break 'set;
+            }
+            if flags & UPDATE_NEIGHBORS != 0 {
+                self.update_neighbors_at(p);
+                if super::redstone::has_analog_output(new) {
+                    self.update_neighbour_for_output_signal(p);
+                }
+            }
+            // `updateFlags & -34`, `updateLimit - 1`: only while the limit lasts.
+            if flags & UPDATE_KNOWN_SHAPE == 0 && limit > 0 {
+                let shape_flags = flags & !(UPDATE_NEIGHBORS | UPDATE_SUPPRESS_DROPS | COMMAND);
+                self.wire_indirect_shapes_with(p, old, shape_flags, limit - 1);
+                for d in UPDATE_SHAPE_ORDER {
+                    self.neighbor_shape_changed_with(p + d, -d, shape_flags, limit - 1);
+                }
+                self.wire_indirect_shapes_with(p, new, shape_flags, limit - 1);
+            }
         }
-        if flags & UPDATE_SKIP_ON_PLACE == 0 {
-            self.redstone_on_place(p, old, new);
-        }
-        // `Level.setBlock` continues only if `onPlace` left the state alone.
-        if self.get_block(p) != Some(new) {
-            return;
-        }
-        if flags & UPDATE_NEIGHBORS != 0 {
+        // `updateNeighboursOnBlockSet` after `/setblock`'s set, whatever its
+        // `onPlace` did: the old block's removal updates if the block
+        // changed, then around it, and comparators for what is there now.
+        if flags & COMMAND != 0 {
+            if changed_block {
+                self.redstone.order.removed_tick = removed_tick;
+                self.affect_neighbors_after_removal(p, old, false);
+                self.redstone.order.removed_tick = None;
+            }
             self.update_neighbors_at(p);
-            if super::redstone::has_analog_output(self, p, new) {
+            if self.get_block(p).is_some_and(super::redstone::has_analog_output) {
                 self.update_neighbour_for_output_signal(p);
             }
-        }
-        if flags & UPDATE_KNOWN_SHAPE == 0 {
-            self.wire_indirect_shapes(p, old);
-            for d in UPDATE_SHAPE_ORDER {
-                self.neighbor_shape_changed(p + d, -d);
-            }
-            self.wire_indirect_shapes(p, new);
-        }
-        if flags & COMPAT != 0 {
-            self.compat_strong_updates(p, old, new);
         }
     }
 
     /// `RedStoneWireBlock.updateIndirectNeighbourShapes` for `state` at `p`.
     pub(super) fn wire_indirect_shapes(&mut self, p: IVec3, state: Block) {
+        self.wire_indirect_shapes_with(p, state, flags::UPDATE_CLIENTS, SHAPE_UPDATE_LIMIT);
+    }
+
+    fn wire_indirect_shapes_with(&mut self, p: IVec3, state: Block, flags: u16, limit: u16) {
         if !super::redstone::is_wire(state) {
             return;
         }
@@ -393,7 +439,7 @@ impl World {
             }
             for q in [p + d + DOWN, p + d + UP] {
                 if self.get_block(q).is_some_and(super::redstone::is_wire) {
-                    self.neighbor_shape_changed(q, -d);
+                    self.neighbor_shape_changed_with(q, -d, flags, limit);
                 }
             }
         }
@@ -435,6 +481,7 @@ impl World {
                 // Pistons are the only answer, and `world::piston` ports
                 // `triggerEvent` with Java's flags and updates: no batch.
                 self.trigger_block_event(event);
+                self.flush_redstone_changes();
             }
         }
         for event in waiting {
@@ -488,6 +535,8 @@ impl World {
             {
                 self.record(|_| Traced::Tick(p, b));
                 self.redstone_scheduled_tick(p);
+                // R15c: what the tick changed tells comparators now.
+                self.flush_redstone_changes();
             }
         }
         self.redstone.order.collected.clear();
@@ -496,13 +545,16 @@ impl World {
 
     /// `LevelTicks.drainContainers`: ticks grouped by chunk column (Java's
     /// `LevelChunkTicks`), each column in `DRAIN_ORDER`, merged by the
-    /// `INTRA_TICK_DRAIN_ORDER` (priority, then sub-tick order) of their heads.
-    pub(super) fn order_collected(ticks: &mut Vec<DueTick>, out: &mut Vec<(IVec3, u16)>) {
-        // Global drain order already orders each column's ticks.
+    /// `INTRA_TICK_DRAIN_ORDER` (priority, then sub-tick order) of their
+    /// heads, until `cap` ticks are collected (`canScheduleMoreTicks`).
+    /// `ticks` comes in the global drain order and is left holding the
+    /// ticks the cap left scheduled.
+    pub(super) fn order_collected(ticks: &mut Vec<DueTick>, out: &mut Vec<(IVec3, u16)>, cap: usize) {
+        let start = out.len();
+        // Equal trigger ticks: the merge is the intra-tick order itself.
         if ticks.iter().all(|t| t.0 == ticks[0].0) {
-            // Equal trigger ticks: the merge is the intra-tick order itself.
-            out.extend(ticks.iter().map(|t| (t.3, t.4)));
-            ticks.clear();
+            let n = ticks.len().min(cap);
+            out.extend(ticks.drain(..n).map(|t| (t.3, t.4)));
             return;
         }
         let column = |p: IVec3| (p.x >> 4, p.z >> 4);
@@ -517,9 +569,10 @@ impl World {
         }
         ticks.clear();
         let intra = |t: &DueTick| (t.1, t.2);
+        let room = |out: &Vec<(IVec3, u16)>| out.len() - start < cap;
         // Containers whose head is next, by intra-tick order of the head.
         let mut queue: Vec<usize> = (0..columns.len()).collect();
-        loop {
+        while room(out) {
             queue.retain(|&i| !columns[i].is_empty());
             let Some((at, _)) = queue.iter().enumerate().min_by_key(|&(_, &i)| intra(&columns[i][0])) else {
                 break;
@@ -528,7 +581,9 @@ impl World {
             let first = columns[top].pop_front().expect("non-empty");
             out.push((first.3, first.4));
             let next_best = queue.iter().map(|&i| intra(&columns[i][0])).min();
-            while let Some(head) = columns[top].front() {
+            while room(out)
+                && let Some(head) = columns[top].front()
+            {
                 if next_best.is_some_and(|n| intra(head) > n) {
                     break;
                 }
@@ -538,6 +593,10 @@ impl World {
             if !columns[top].is_empty() {
                 queue.push(top);
             }
+        }
+        // What the cap left stays scheduled (`rescheduleLeftoverContainers`).
+        for column in columns {
+            ticks.extend(column);
         }
     }
 }
@@ -570,4 +629,37 @@ fn support_changed(old: Block, new: Block) -> bool {
         || [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z]
             .into_iter()
             .any(|d| face_sturdy(old, d) != face_sturdy(new, d) || supports_center(old, d) != supports_center(new, d))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// R15c (difference 7): `LevelTicks.drainContainers` stops at the cap in
+    /// its merged order, so a later column's high-priority tick runs before
+    /// an earlier column's second tick, and what is left stays scheduled.
+    #[test]
+    fn the_tick_cap_applies_in_the_merged_drain_order() {
+        let at = |x| IVec3::new(x, 0, 0);
+        // The global drain order (trigger tick, priority, sub-tick order).
+        let mut ticks: Vec<DueTick> =
+            vec![(5, 0, 1, at(0), 1), (5, 0, 2, at(1), 1), (6, -3, 3, at(16), 1), (6, 0, 4, at(2), 1)];
+        let mut out = Vec::new();
+        World::order_collected(&mut ticks, &mut out, 2);
+        assert_eq!(out, vec![(at(16), 1), (at(0), 1)]);
+        assert_eq!(ticks, vec![(5, 0, 2, at(1), 1), (6, 0, 4, at(2), 1)]);
+        // Without the cap every tick runs in the same merge.
+        let mut ticks: Vec<DueTick> =
+            vec![(5, 0, 1, at(0), 1), (5, 0, 2, at(1), 1), (6, -3, 3, at(16), 1), (6, 0, 4, at(2), 1)];
+        let mut out = Vec::new();
+        World::order_collected(&mut ticks, &mut out, MAX_SCHEDULED_TICKS);
+        assert_eq!(out.iter().map(|t| t.0.x).collect::<Vec<_>>(), vec![16, 0, 1, 2]);
+        assert!(ticks.is_empty());
+        // One trigger tick: the cap cuts the intra-tick order.
+        let mut ticks: Vec<DueTick> = vec![(5, -1, 1, at(0), 1), (5, 0, 2, at(16), 1), (5, 0, 3, at(1), 1)];
+        let mut out = Vec::new();
+        World::order_collected(&mut ticks, &mut out, 2);
+        assert_eq!(out.len(), 2);
+        assert_eq!(ticks, vec![(5, 0, 3, at(1), 1)]);
+    }
 }

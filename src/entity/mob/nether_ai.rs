@@ -344,6 +344,17 @@ impl Mob {
                 }
                 Foe::Mob(target) => EntityEvent::MobHit { target, attacker: self.uid, damage, knockback, melee: true },
             });
+            // R16c: `Hoglin.doHurtTarget`'s and `Zoglin.doHurtTarget`'s
+            // `makeSound(…_ATTACK)` (the voice pitch).
+            if tusks {
+                let cue = if self.kind == MobKind::Zoglin {
+                    crate::event_cues::Cue::ZoglinAttack
+                } else {
+                    crate::event_cues::Cue::HoglinAttack
+                };
+                let sound = self.voice_cue(cue);
+                events.push(EntityEvent::Sound { sound, pos: self.pos });
+            }
             if let Foe::Player(id) = foe
                 && let Some(target) = ctx.players.iter().find(|t| t.id == id)
             {
@@ -438,6 +449,21 @@ impl Mob {
                 self.ai = Ai::Idle;
             }
             None => {}
+        }
+    }
+
+    /// v1.0 second gap round R6b (MOB-06): whether a piglin or brute is
+    /// fighting (`Mob.isAggressive`, synched data in Java), which its arm
+    /// poses draw from: a LAN host sends it with every tick's pose.
+    pub fn piglin_fighting(&self) -> Option<bool> {
+        matches!(self.kind, MobKind::Piglin | MobKind::PiglinBrute).then_some(self.ai == Ai::Chase)
+    }
+
+    /// The fight a LAN host sent for a piglin or brute (after
+    /// [`Mob::set_crossbow_draw`]); other mobs are unchanged.
+    pub fn set_piglin_fighting(&mut self, fighting: bool) {
+        if matches!(self.kind, MobKind::Piglin | MobKind::PiglinBrute) {
+            self.ai = if fighting { Ai::Chase } else { Ai::Idle };
         }
     }
 

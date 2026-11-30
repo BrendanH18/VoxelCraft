@@ -318,11 +318,26 @@ impl Mob {
         // Java: drink Invisibility when dark and visible, milk when bright and invisible.
         let wants = if night { !t.invisible } else { t.invisible };
         let mut drank = None;
+        let mut drink_sound = None;
         if wants && !trading {
             if t.drink == 0.0 {
                 t.drink = 1.6;
             }
+            let before = (t.drink * 20.0).round() as i32;
             t.drink = (t.drink - dt).max(0.0);
+            // R16c: `Consumable.emitParticlesAndSounds` while it drinks
+            // (`getConsumeSound`: milk by day, the potion by night; 0.5,
+            // 0.9–1.0): every fourth tick once 7 of its 32 have passed
+            // (`shouldEmitParticlesAndSounds`), and as it finishes.
+            let after = (t.drink * 20.0).round() as i32;
+            if (after..before).any(|r| (r + 1) % 4 == 0 && 32 - (r + 1) > 7) || t.drink == 0.0 {
+                let cue = if night {
+                    crate::event_cues::Cue::WanderingTraderDrinkPotion
+                } else {
+                    crate::event_cues::Cue::WanderingTraderDrinkMilk
+                };
+                drink_sound = Some(cue);
+            }
             if t.drink == 0.0 {
                 t.invisible = night;
                 t.hide_left = if night { HIDE_TIME } else { 0.0 };
@@ -343,6 +358,9 @@ impl Mob {
                 }
                 self.hunt.or(t.destination)
             };
+        }
+        if let Some(cue) = drink_sound {
+            self.cry_after = Some(super::MobSound::Event(cue));
         }
         drank
     }

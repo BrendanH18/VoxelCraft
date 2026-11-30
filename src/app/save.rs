@@ -4,6 +4,14 @@ use crate::world::region::REGION_DIR;
 /// v1.0 gap Track 8f: a player's ender pearls in their player data (Java's
 /// `ender_pearls`).
 pub(super) const PEARLS_KEY: &str = "ender_pearls";
+/// R15c (ENV-05): the End's clock (`WorldClocks.THE_END`'s total ticks).
+pub(super) const END_CLOCK_KEY: &str = "end_clock";
+
+/// The End's clock a load starts from: the saved `end_clock`, or 0 for a
+/// save from before R15c, as a world new to Java's clocks starts.
+pub(super) fn saved_end_clock(props: &std::collections::BTreeMap<String, String>) -> i64 {
+    props.get(END_CLOCK_KEY).and_then(|value| value.parse().ok()).unwrap_or(0)
+}
 
 impl Game {
     /// Saves the world and waits until it is on disk: quitting, changing
@@ -91,6 +99,7 @@ impl Game {
         props.insert("dimension".to_string(), self.dimension.name().to_string());
         props.insert("time".to_string(), format!("{:.5}", self.day_time));
         props.insert("day_count".to_string(), self.day_count.to_string());
+        props.insert(END_CLOCK_KEY.to_string(), self.end_clock.to_string());
         props.insert("weather".to_string(), self.weather.serialize());
         if self.credits_seen {
             props.insert("credits_seen".to_string(), "1".to_string());
@@ -335,6 +344,38 @@ impl Game {
 
 #[cfg(test)]
 mod tests {
+    /// R15d (ENV-05): the End's clock goes through the level file as the
+    /// save writes it and the load reads it, and the End's flashes after
+    /// the reload are those the clock would have shown without one; a
+    /// save from before R15c (the v0.18 fixture) starts it at 0.
+    #[test]
+    fn the_ends_clock_survives_save_and_reload() {
+        use voxelcraft::world::storage::{LevelInfo, Storage};
+        let dir = std::env::temp_dir().join(format!("voxelcraft-end-clock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let storage = Storage::new(&dir);
+        let clock: i64 = 9_876_543;
+        let mut props = std::collections::BTreeMap::new();
+        props.insert(super::END_CLOCK_KEY.to_string(), clock.to_string());
+        storage.save_level(&LevelInfo { seed: 1, player: None, props }).unwrap();
+        let loaded = super::saved_end_clock(&storage.load_level().unwrap().props);
+        assert_eq!(loaded, clock);
+        let (mut kept, mut reloaded) = (voxelcraft::atmosphere::EndFlash::default(), Default::default());
+        let mut lit = 0;
+        for t in 0..1_800 {
+            kept.tick(clock + t);
+            voxelcraft::atmosphere::EndFlash::tick(&mut reloaded, loaded + t);
+            assert_eq!(kept, reloaded, "tick {t}");
+            lit += usize::from(kept.intensity(1.0) > 0.0);
+        }
+        assert!(lit > 0, "three intervals hold flashes");
+        std::fs::remove_dir_all(&dir).unwrap();
+        let old = Storage::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/saves/v0.18/world"));
+        let old = old.load_level().unwrap();
+        assert!(!old.props.contains_key(super::END_CLOCK_KEY));
+        assert_eq!(super::saved_end_clock(&old.props), 0);
+    }
+
     /// Review fix S4, round 2: a region folder that can't be checked (here a
     /// symlink loop, which `Path::exists` reports as missing) counts as one
     /// that is there.

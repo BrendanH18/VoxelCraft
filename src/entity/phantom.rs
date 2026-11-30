@@ -27,6 +27,8 @@ pub struct State {
     speed: f64,
     clock: f64,
     collision: bool,
+    /// R16c: `tickCount`, for its wing beat's `PHANTOM_FLAP`. Not saved.
+    ticks: u32,
 }
 impl State {
     pub fn new(pos: DVec3) -> Self {
@@ -47,6 +49,7 @@ impl State {
             speed: 0.1,
             clock: 0.,
             collision: false,
+            ticks: 0,
         }
     }
     pub fn save(&self) -> Value {
@@ -146,6 +149,18 @@ impl Mob {
             if !self.alive() {
                 break;
             }
+            // R16c: `Phantom.tick`: a flap (`0.95 + r × 0.05` volume and
+            // pitch) as the wing beat's cosine, offset by `getId() * 3`,
+            // falls through 0.
+            s.ticks = s.ticks.wrapping_add(1);
+            let beat = |t: u32| {
+                ((self.uid.wrapping_mul(3).wrapping_add(t)) as f32 * 7.448451_f32.to_radians() + std::f32::consts::PI)
+                    .cos()
+            };
+            if beat(s.ticks) > 0.0 && beat(s.ticks + 1) <= 0.0 {
+                let sound = super::MobSound::Event(crate::event_cues::Cue::PhantomFlap);
+                events.push(EntityEvent::Sound { sound, pos: self.pos });
+            }
             let mut target = s.target.and_then(|id| c.players.iter().find(|t| t.id == id && t.alive && t.targetable));
             s.scan -= 1;
             if target.is_none() && s.scan <= 0 {
@@ -182,6 +197,9 @@ impl Mob {
                 if s.next_sweep <= 0 {
                     s.swooping = true;
                     s.next_sweep = (8 + rng.next_int(4) as i32) * 20;
+                    // R16c: `PHANTOM_SWOOP` (10, `0.95 + r × 0.1`).
+                    let sound = super::MobSound::Event(crate::event_cues::Cue::PhantomSwoop);
+                    events.push(EntityEvent::Sound { sound, pos: self.pos });
                 }
             }
             if s.swooping && (s.cat_near || s.collision || self.hurt > 0.) {
@@ -207,6 +225,9 @@ impl Mob {
                         cause: crate::simulation::damage::Cause::mob("was slain by a phantom"),
                     });
                     events.push(EntityEvent::OwnerHurt { player: t.id, attacker: self.uid });
+                    // R16c: level event 1039, `PHANTOM_BITE` (0.3, 0.9–1.0).
+                    let sound = super::MobSound::Event(crate::event_cues::Cue::PhantomBite);
+                    events.push(EntityEvent::Sound { sound, pos: self.pos.floor() + DVec3::splat(0.5) });
                     s.swooping = false;
                 }
             } else {

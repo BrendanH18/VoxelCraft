@@ -1211,6 +1211,24 @@ mod tests {
     /// 2 x 2 repeat at 4x, over a blue-grey that shows the see-through
     /// texels) to `$VC_FINAL_ART_SHEET`; run with `--ignored --nocapture`.
     /// The layer of each cell is printed in sheet order.
+    /// v1.0 second gap round R6b: every shader that samples block layers
+    /// animates the stonecutter's saw through the same layers
+    /// `content::model_art` draws its three frames in.
+    #[test]
+    fn shaders_animate_the_saw_through_its_frames() {
+        use voxelcraft::content::model_art::{SAW_FRAMES, STONECUTTER_SAW};
+        for shader in [
+            include_str!("shaders/chunk.wgsl"),
+            include_str!("shaders/overlay.wgsl"),
+            include_str!("shaders/block_model.wgsl"),
+            include_str!("shaders/entity.wgsl"),
+        ] {
+            assert!(shader.contains(&format!("const STONECUTTER_SAW: u32 = {STONECUTTER_SAW}u;")));
+            assert!(shader.contains(&format!("const SAW_FRAMES: u32 = {SAW_FRAMES}u;")));
+            assert!(shader.contains("let layer = saw_frame(layer_in);"));
+        }
+    }
+
     #[test]
     #[ignore]
     fn final_art_sheet() {

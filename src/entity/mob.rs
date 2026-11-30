@@ -12,6 +12,7 @@ use crate::world::terrain::Dimension;
 
 use super::{Ctx, EntityEvent, MobSound, MobWorld, Rng, path};
 
+pub(crate) mod bee_goals;
 pub(crate) mod brain_walk;
 mod breeze;
 pub(crate) mod chase;
@@ -23,6 +24,10 @@ mod drowned;
 mod endermite;
 pub(crate) mod equine;
 mod eyes;
+pub(crate) mod feline;
+pub(crate) mod llama;
+mod parrot;
+mod rabbit;
 pub(crate) use eyes::baby_shape;
 mod frog;
 pub(crate) mod goals;
@@ -32,9 +37,11 @@ pub(crate) mod hostile;
 mod illager;
 mod navigate;
 pub(crate) use navigate::is_sand;
+mod fish;
 mod fox;
 mod nether_ai;
 mod ocelot;
+pub(crate) mod panda_ai;
 mod polar_bear;
 mod raider;
 pub(crate) mod registered;
@@ -88,9 +95,6 @@ const SPIDER_CALM_DAYLIGHT: f32 = 0.45;
 pub(super) const PROVOKED_TIME: f32 = 12.0;
 /// Seconds zombified piglins stay angry after one of them is hit.
 pub const PIGLIN_ANGER_TIME: f32 = 30.0;
-/// Witches throw from up to this far (Java's attack radius).
-const WITCH_RANGE: f64 = 10.0;
-const WITCH_SPEED: f64 = crate::entity::potion::WITCH_SPEED;
 /// Seconds from lighting the fuse to the explosion (`maxSwell`, 30 ticks;
 /// R12c: the creeper's `SwellGoal` and `Creeper.tick` in
 /// [`hostile`]).
@@ -1485,6 +1489,11 @@ pub struct Mob {
     fire_left: f32,
     /// Java credits environmental deaths for five seconds after a player hit.
     pub(super) player_hit_left: f32,
+    /// v1.0 second gap round R13b: the player behind the hit being dealt
+    /// (`DamageSource.getEntity` when it is a player), set by
+    /// [`Mob::player_hit_by`] and taken by the hit's `take_damage`; a
+    /// killing hit hands it to the raid (`Raider.die`). Never saved.
+    pub(super) hit_player: Option<super::PlayerId>,
     /// v1.0 second gap round R12b: ticks since a living attacker (a mob,
     /// a player, the dragon) last hurt this mob (`tickCount −
     /// lastHurtByMobTimestamp`), which the dragon's wings read. Not saved
@@ -1508,15 +1517,22 @@ pub struct Mob {
     /// v1.0 second gap round R16: Java's `Mob.ambientSoundTime`, counting
     /// up a tick at a time from `-getAmbientSoundInterval()` after each call
     /// or hurt cry. Not saved (Java doesn't save it).
-    ambient_time: i32,
+    pub(super) ambient_time: i32,
     /// The mob's own random stream for that roll (Java's mob `random`),
     /// kept apart from the shared one so the roll each tick doesn't move
     /// every other random choice. Not saved.
     pub(crate) sound_rng: u64,
     /// A hurt or death cry waiting to be reported by the next update.
     cry: Option<MobSound>,
+    /// R16c: a sound waiting to be reported by the next update, after any
+    /// cry: an iron golem's `IRON_GOLEM_DAMAGE` as its cracks spread, or a
+    /// conversion's level event.
+    pub(super) cry_after: Option<MobSound>,
     /// Endermen: teleport away at the next update (an arrow, water, fire).
     pub teleport_pending: bool,
+    /// v1.0 second gap round R12d: the block an enderman carries
+    /// (`DATA_CARRY_STATE`, saved as `carried_block`).
+    pub carried_block: Option<Block>,
     /// Endermen: seconds a player has been looking it in the eye.
     stare: f32,
     /// Endermen: seconds spent far from the target, and since the last
@@ -1648,11 +1664,15 @@ pub struct Mob {
 pub(crate) enum JavaGoals {
     Dolphin(dolphin::Goals),
     Turtle(turtle::Goals),
+    /// R11c: cats and ocelots ([`feline`]).
+    Feline(feline::Goals),
     /// v1.0 second gap round R12b: the zombies' table goals.
     Zombie(chase::ZombieGoals),
     /// v1.0 second gap round R12c: the skeletons', creepers' and spiders'
     /// goal and target tables.
     Hostile(hostile::HostileGoals),
+    /// v1.0 second gap round R11d: the bee's goal and target tables.
+    Bee(bee_goals::Goals),
 }
 
 impl Mob {
@@ -1788,6 +1808,7 @@ impl Mob {
             burn_timer: 0.0,
             fire_left: 0.0,
             player_hit_left: 0.0,
+            hit_player: None,
             hurt_by_mob_ticks: u32::MAX,
             hurt_by: None,
             face: None,
@@ -1802,7 +1823,9 @@ impl Mob {
             ambient_time: 0,
             sound_rng: 0,
             cry: None,
+            cry_after: None,
             teleport_pending: false,
+            carried_block: None,
             stare: 0.0,
             teleport_timer: 0.0,
             since_anger: 1e3,
@@ -1842,6 +1865,7 @@ impl Mob {
             java_goals: match kind {
                 MobKind::Dolphin => Some(Box::new(JavaGoals::Dolphin(Default::default()))),
                 MobKind::Turtle => Some(Box::new(JavaGoals::Turtle(Default::default()))),
+                MobKind::Cat | MobKind::Ocelot => Some(Box::new(JavaGoals::Feline(Default::default()))),
                 _ => None,
             },
             attrs: Default::default(),
@@ -1909,7 +1933,14 @@ impl Mob {
         for level in target.thorns.into_iter().filter(|&l| l > 0) {
             if rng.chance(0.15 * level as f32) {
                 let back = rng.range(1.0, 5.0);
-                self.player_hit();
+                // R13b: `thorns(player)`: the wearer is the source entity.
+                self.player_hit_by(target.id);
+                // R16c: `playSecondaryHurtSound`: thorns damage plays
+                // `THORNS_HIT` (1, 1) at the mob, in `HOSTILE`.
+                events.push(EntityEvent::Sound {
+                    sound: MobSound::Event(crate::event_cues::Cue::ThornsHit),
+                    pos: self.pos,
+                });
                 if self.damage_bypassing_wolf_armor(back, Some(-knockback * 0.5 + DVec3::Y * 3.0), rng) {
                     events.push(EntityEvent::MobKilled {
                         kind: self.kind,
@@ -2266,6 +2297,8 @@ impl Mob {
     }
 
     fn take_damage(&mut self, amount: f32, attacked: bool, bypass_wolf_armor: bool, rng: &mut Rng) -> bool {
+        // R13b: this hit's player source, if a player is behind it.
+        let source = self.hit_player.take();
         // A trap's `setInvulnerableTime(60)` sets `Entity.invulnerableTime`
         // (not the hurt cooldown): `isInvulnerableToBase` refuses ordinary
         // damage until it runs out.
@@ -2286,6 +2319,10 @@ impl Mob {
             if self.armadillo.as_ref().is_some_and(|s| s.scared()) { ((amount - 1.0) / 2.0).max(0.0) } else { amount };
         if self.armadillo.is_some() && amount <= 0.0 {
             return false;
+        }
+        // R11d: `Bee.hurtServer` stops the pollinating.
+        if let Some(s) = &mut self.bee {
+            s.pollinating = false;
         }
         // v1.0 R15b (AUT-04b): `LivingEntity.hurtServer` takes a quarter off a
         // `#damages_helmet` hit (falling anvils, blocks and stalactites) on
@@ -2379,7 +2416,25 @@ impl Mob {
             Some(cause) if !bypass_wolf_armor => crate::enchant::protect(amount, &self.worn_stacks(), cause),
             _ => amount,
         };
+        // R16c: `IronGolem.hurtServer`: `IRON_GOLEM_DAMAGE` (1, 1) when a hit
+        // moves it to another `Crackiness.GOLEM` level (0.75, 0.5, 0.25).
+        let max = self.kind.max_health();
+        let cracks = |health: f32| [0.75, 0.5, 0.25].iter().filter(|&&f| health / max < f).count();
+        let cracked = cracks(self.health);
         self.health -= self.effects.absorb(amount);
+        if self.kind == MobKind::IronGolem && cracks(self.health) != cracked {
+            self.cry_after = Some(MobSound::Event(crate::event_cues::Cue::IronGolemDamage));
+        }
+        // R16c: `Squid.hurtServer`: a hit by a living attacker `spawnInk`s,
+        // which `makeSound(getSquirtSound())`.
+        if attacked && matches!(self.kind, MobKind::Squid | MobKind::GlowSquid) {
+            let cue = if self.kind == MobKind::Squid {
+                crate::event_cues::Cue::SquidSquirt
+            } else {
+                crate::event_cues::Cue::GlowSquidSquirt
+            };
+            self.cry_after = Some(self.voice_cue(cue));
+        }
         // v1.0 gap Track 3b: `AbstractHorse.hurtServer` rears one time in
         // three after a hit that hurt (`standIfPossible`).
         if super::mounts::rears(self.kind)
@@ -2464,10 +2519,18 @@ impl Mob {
         if self.kind == MobKind::IronGolem && !self.built && self.player_hit_left > 0.0 {
             self.player_hit_left = self.player_hit_left.max(15.0);
         }
-        self.provoked =
-            self.provoked.max(if self.kind == MobKind::Enderman { ENDERMAN_ANGER_TIME } else { PROVOKED_TIME });
+        // R12d: an enderman's anger is its `NeutralMob` timer, which its
+        // target goals and `updatePersistentAnger` keep (`hostile::enderman`).
+        if self.kind != MobKind::Enderman {
+            self.provoked = self.provoked.max(PROVOKED_TIME);
+        }
         if self.health <= 0.0 {
             self.dying = Some(0.0);
+            // R13b: `Raider.die` credits the killing damage's source entity
+            // when it is a player.
+            if let Some(s) = &mut self.illager {
+                s.raider.killer = source;
+            }
             // A killing hit inside the hurt cooldown dies silently.
             if full {
                 self.cry = Some(if let Some(s) = &self.copper_golem {
@@ -2525,6 +2588,8 @@ impl Mob {
         if let Some(s) = &mut self.illager {
             s.raider.last_player = Some(owner);
         }
+        // R13b: the player is this hit's source entity.
+        self.hit_player = Some(owner);
     }
 
     /// v0.18 Track 6: what the model's pose is drawn from: body yaw, head
@@ -2655,6 +2720,8 @@ impl Mob {
         }
         let dtf = dt as f32;
         self.idle += dtf;
+        // R13b: a hit's player source never outlives its hit.
+        self.hit_player = None;
         if let Some(s) = &mut self.creaking {
             s.hit_cooldown = (s.hit_cooldown - dtf).max(0.0);
         }
@@ -2719,6 +2786,13 @@ impl Mob {
                 MobSound::Death(kind @ (MobKind::Slime | MobKind::MagmaCube)) if self.size <= 1 => {
                     MobSound::SmallCube(kind, super::Cry::Death)
                 }
+                // R16c: a tiny sulfur cube's own cries (`isTiny`).
+                MobSound::Hurt(MobKind::SulfurCube) if self.is_baby() => {
+                    self.voice_cue(crate::event_cues::Cue::SmallSulfurCubeHurt)
+                }
+                MobSound::Death(MobKind::SulfurCube) if self.is_baby() => {
+                    self.voice_cue(crate::event_cues::Cue::SmallSulfurCubeDeath)
+                }
                 // R16: babies cry at their own pitch, in their own sound set.
                 MobSound::Hurt(kind) if self.is_baby() => MobSound::Baby(kind, super::Cry::Hurt),
                 MobSound::Death(kind) if self.is_baby() => MobSound::Baby(kind, super::Cry::Death),
@@ -2726,6 +2800,9 @@ impl Mob {
                 sound => self.voiced(sound),
             };
             events.push(EntityEvent::Sound { sound, pos: self.pos + DVec3::Y * (self.shape().height * 0.8) });
+        }
+        if let Some(sound) = self.cry_after.take() {
+            events.push(EntityEvent::Sound { sound, pos: self.pos });
         }
         // v1.0 second gap round R16: `Mob.baseTick`'s roll each tick,
         // `nextInt(1000) < ambientSoundTime++`, then back to
@@ -2767,6 +2844,15 @@ impl Mob {
             // purr or purreow (`getAmbientSound`).
             let sound = match self.fox_ambient(ctx, rng) {
                 Some(sound) => sound,
+                // R16c: `PiglinAi.getSoundForCurrentActivity` past the states
+                // `state_ambient` covers: jealous while it sees a player
+                // holding a loved item, then retreating near a repellent.
+                None if self.kind == MobKind::Piglin
+                    && self.state_ambient().is_none()
+                    && let Some(cue) = self.piglin_mood(world, ctx) =>
+                {
+                    self.voice_cue(cue)
+                }
                 None => self.pet_ambient().unwrap_or_else(|| self.voiced(MobSound::Ambient(self.kind))),
             };
             let sound = match sound {
@@ -2784,7 +2870,19 @@ impl Mob {
         {
             events.push(EntityEvent::Sound { sound: MobSound::TraderDrink(vanished), pos: self.pos + DVec3::Y });
         }
+        // R16c: `Illusioner.aiStep`: while invisible, its images shuffle with
+        // `ILLUSIONER_MIRROR_MOVE` (1, 1) on the last tick of a hurt
+        // (`hurtTime == 1`) and every 1200 ticks.
+        let hurt_left = self.hurt;
         self.hurt = (self.hurt - dtf).max(0.0);
+        if self.kind == MobKind::Illusioner
+            && self.alive()
+            && self.effects.has(crate::simulation::effects::Effect::Invisibility)
+            && (hurt_left > 0.05 + 1e-4 && self.hurt <= 0.05 + 1e-4 || self.tick_count.is_multiple_of(1200))
+        {
+            let sound = MobSound::Event(crate::event_cues::Cue::IllusionerMirrorMove);
+            events.push(EntityEvent::Sound { sound, pos: self.pos });
+        }
         self.hurt_age = self.hurt_age.saturating_add(1);
         // `LivingEntity.baseTick`: the hurt cooldown counts down a tick.
         self.damage_cooldown = self.damage_cooldown.saturating_sub(1);
@@ -2836,7 +2934,9 @@ impl Mob {
 
         if self.teleport_pending && self.alive() {
             self.teleport_pending = false;
-            self.teleport(world, rng, None, events);
+            // R12d: `Enderman.repeatedlyTryToTeleport` (a projectile, a
+            // thrown potion): Java's single tries, up to 64.
+            self.enderman_repeatedly_teleport(world, rng, events);
         }
 
         if self.alive() {
@@ -2904,11 +3004,12 @@ impl Mob {
             self.head_goals(world, ctx, rng, wish.is_some());
             // v1.0 gap Track 2f: `HarvestFarmland` breaking a ripe crop;
             // Track 2g: planting, bone meal, composting and items.
+            let villager = self.uid;
             for act in std::mem::take(&mut self.walking.farm_acts) {
                 use brain_walk::FarmAct;
                 events.push(match act {
-                    FarmAct::Harvest(cell) => EntityEvent::VillagerHarvest { cell },
-                    FarmAct::Plant(cell, block) => EntityEvent::VillagerPlant { cell, block },
+                    FarmAct::Harvest(cell) => EntityEvent::VillagerHarvest { cell, villager },
+                    FarmAct::Plant(cell, block) => EntityEvent::VillagerPlant { cell, block, villager },
                     FarmAct::Bonemeal(cell) => EntityEvent::VillagerBonemeal { cell },
                     FarmAct::Compost { cell, from, to } => EntityEvent::VillagerCompost { cell, from, to },
                     FarmAct::Item(stack, pos, vel) => EntityEvent::ThrowItem { stack, pos, vel },
@@ -2957,7 +3058,16 @@ impl Mob {
             self.look_tick();
         }
 
-        if std::mem::take(&mut self.jump) && self.on_ground && wish.is_some() && !controlled && self.alive() {
+        // R12e: cubes and the drowned in water jump in their Java tick
+        // (`LivingEntity.aiStep`'s jump, `jumpInLiquid`).
+        let java_jump = java && matches!(self.kind, MobKind::Slime | MobKind::MagmaCube | MobKind::Drowned);
+        if !java_jump
+            && std::mem::take(&mut self.jump)
+            && self.on_ground
+            && wish.is_some()
+            && !controlled
+            && self.alive()
+        {
             self.vel.y = JUMP_VELOCITY;
         }
         let steps = (dt / MAX_STEP).ceil().max(1.0) as u32;
@@ -3117,10 +3227,12 @@ impl Mob {
         }
         // Endermen hurt by anything but a mob or player usually teleport,
         // and only get angry at attackers.
+        // R12d: `Enderman.hurtServer`: a hurt from no living attacker sends
+        // it on one `teleport()` try, nine times in ten.
         if self.kind == MobKind::Enderman {
             self.provoked = provoked;
-            if self.health < health && rng.chance(0.9) {
-                self.teleport_pending = true;
+            if self.health < health && rng.next_int(10) != 0 {
+                self.enderman_teleport(world, rng, events);
             }
         }
         if self.alive() && self.kind == MobKind::Villager && self.age != 0 {
@@ -3136,7 +3248,7 @@ impl Mob {
             self.egg_timer -= dtf;
             if self.egg_timer <= 0.0 {
                 self.egg_timer = rng.range(300.0, 600.0);
-                events.push(EntityEvent::LaidEgg { pos: self.pos, variant: self.farm_variant() });
+                events.push(EntityEvent::LaidEgg { pos: self.pos, variant: self.farm_variant(), hen: self.uid });
                 // R16b: `Chicken.aiStep`'s `CHICKEN_EGG` (1, `1 ± 0.2`).
                 events.push(EntityEvent::Sound {
                     sound: MobSound::Event(crate::event_cues::Cue::ChickenEgg),
@@ -3209,22 +3321,6 @@ impl Mob {
         {
             return wish;
         }
-        // v1.0 Track 6: a raid witch with a raider to heal walks until it
-        // sees it within 10 blocks (`RangedAttackGoal`); the raid tick throws.
-        if self.kind == MobKind::Witch
-            && let Some((_, at, at_eye)) = self.illager.as_ref().and_then(|s| s.raider.heal_target)
-        {
-            let eye = self.look_eye();
-            let sees = line_of_sight(world, eye, at + DVec3::Y * at_eye);
-            // `RangedAttackGoal.tick`: `setLookAt(target, 30, 30)`.
-            self.set_look_at(at + DVec3::Y * at_eye, head::ATTACK_LOOK, head::ATTACK_LOOK);
-            if (at - self.pos).with_y(0.0).length() <= WITCH_RANGE && sees {
-                self.stop_navigation();
-                return (None, 0.0);
-            }
-            let speed = self.kind.chase_speed();
-            return (self.pursue(world, at, speed, sees, true, rng), speed);
-        }
         // Raid witches carry the raider state but keep the witch's own goals.
         if self.illager.is_some()
             && self.kind != MobKind::Witch
@@ -3277,6 +3373,10 @@ impl Mob {
             self.stop_goal(world);
             return (None, 0.0);
         }
+        // R11e: `Fox.tick`/`aiStep` before its goals.
+        if self.fox.is_some() {
+            self.fox_ai_step(rng, events);
+        }
         // R10: a registered table's selector runs before the behaviours it
         // holds the flags for (sitting, the wolf's and polar bear's attacks).
         // R11b: unless the mount pass already ran it this tick.
@@ -3284,25 +3384,28 @@ impl Mob {
             Some(pre) => Some(pre),
             None => registered::registered(self.kind).then(|| self.run_goals(world, ctx, rng)),
         };
-        if self.ocelot.is_some() {
-            let base = self.run_goals(world, ctx, rng);
-            if let Some(wish) = self.ocelot_think(world, rng, events) {
-                return wish;
-            }
-            if let Some(wish) = base {
-                let s = self.ocelot.as_mut().unwrap();
-                s.crouching = wish.0.is_some()
-                    && self
-                        .goals
-                        .running
-                        .is_some_and(|i| matches!(goals::table(self.kind)[i as usize].goal, goals::Goal::Tempt));
-                s.sprinting =
-                    wish.0.is_some() && self.goals.avoiding.is_some_and(|(_, at)| at.distance_squared(self.pos) < 49.0);
-                return wish;
-            }
+        // R11c: cats and ocelots run their whole tables on the shared
+        // selector (`mob::feline`); after it, `customServerAiStep`'s pose
+        // and the attack goal's bite.
+        if matches!(self.kind, MobKind::Cat | MobKind::Ocelot) {
+            self.feline_after_goals(registered_goals.flatten(), events);
+        }
+        if self.kind == MobKind::Rabbit {
+            self.rabbit_after_goals(world, rng, events);
+        }
+        if self.kind == MobKind::Turtle {
+            self.turtle_after_goals(dt);
+        }
+        if self.kind.is_fish() {
+            self.fish_after_goals(dt);
+        }
+        // R11e: the panda's whole table runs on the shared selector.
+        // R11d: the bee's `customServerAiStep` after its goals.
+        if self.kind == MobKind::Bee {
+            self.bee_after_goals(world, ctx, events);
         }
         if self.panda.is_some() {
-            let base = self.run_goals(world, ctx, rng);
+            let base = registered_goals.flatten();
             if let Some(wish) = self.panda_think(world, rng, events) {
                 return wish;
             }
@@ -3313,20 +3416,13 @@ impl Mob {
         if let Some(wish) = self.polar_think(world, rng, events) {
             return wish;
         }
-        // v1.0 gap Track 2e: the fox's goals around the shared table
-        // (`FoxMoveControl` holds it still while it can't move).
+        // v1.0 gap Track 2e: the fox's goals (R11e: its whole table on the
+        // shared selector, `mob::fox`); `FoxMoveControl` holds it still
+        // while it can't move.
         if self.fox.is_some() {
-            let full = self.goals.full(self.uid);
-            let wish = match self.fox_pre_think(world, rng, full, events) {
-                Some(wish) => {
-                    self.goals.ticks = self.goals.ticks.wrapping_add(1);
-                    Some(wish)
-                }
-                None => {
-                    let base = self.run_goals(world, ctx, rng);
-                    self.fox_think(world, ctx, rng, full, events).or(base)
-                }
-            };
+            self.fox_after_goals(world);
+            let base = registered_goals.flatten();
+            let wish = self.fox_goal_wish(world, ctx, rng, events).or(base);
             let s = self.fox.as_ref().unwrap();
             let can_move = s.can_move(self.animal.as_ref().is_some_and(|a| a.sleeping));
             let wish = wish.map(|w| if can_move { w } else { (None, 0.0) });
@@ -3343,6 +3439,21 @@ impl Mob {
             return wish;
         }
         if self.kind == MobKind::Strider {
+            // R16c: `Strider.tick`: one tick in 140 while tempted
+            // `STRIDER_HAPPY`, else one in 60 while panicking
+            // `STRIDER_RETREAT` (`makeSound`), from its own sound stream.
+            let tempted = self.goals.tempt_player.is_some();
+            let cue = if tempted && self.sound_roll(140) == 0 {
+                Some(crate::event_cues::Cue::StriderHappy)
+            } else if !tempted && self.ai == Ai::Panic && self.sound_roll(60) == 0 {
+                Some(crate::event_cues::Cue::StriderRetreat)
+            } else {
+                None
+            };
+            if let Some(cue) = cue {
+                let sound = self.voice_cue(cue);
+                events.push(EntityEvent::Sound { sound, pos: self.pos });
+            }
             self.update_strider_cold(world);
             if self.mob_steered {
                 return self.steered_strider(world, ctx, rng);
@@ -3354,14 +3465,10 @@ impl Mob {
             self.stop_goal(world);
             return (None, 0.0);
         }
-        if self.kind == MobKind::Bee && self.bee.is_some_and(|s| s.anger > 0) {
-            return super::bee::steer(self, dt, world, ctx, rng, events);
-        }
         if self.frog_priority() {
             return self.frog_steer(dt, world, ctx, rng);
         }
         if self.panda.is_none()
-            && self.ocelot.is_none()
             && self.fox.is_none()
             && let Some(wish) = registered_goals.unwrap_or_else(|| self.run_goals(world, ctx, rng))
         {
@@ -3375,11 +3482,9 @@ impl Mob {
         if self.sniffer.is_some() && self.ai != Ai::Panic {
             return self.walk_sink(world, ctx, rng, (500, 700)).unwrap_or((None, 0.0));
         }
-        if self.kind == MobKind::Bee {
-            return super::bee::steer(self, dt, world, ctx, rng, events);
-        }
+        // R11e: the turtle's goals all run in its registered table.
         if self.kind == MobKind::Turtle {
-            return self.turtle_steer(dt, world, ctx, rng);
+            return (None, 0.0);
         }
         if self.frog.is_some() {
             return self.frog_steer(dt, world, ctx, rng);
@@ -3394,9 +3499,15 @@ impl Mob {
                 self.walking.walk = None;
                 return (None, 0.0);
             }
+            if v.fleeing && self.kind == MobKind::Villager {
+                // R13b: `VillagerGoalPackages.getPanicPackage`.
+                let Some(wish) = self.panic_walk(world, ctx, rng) else { return (None, 0.0) };
+                self.open_path_doors(world, events);
+                return wish;
+            }
             if v.goal.is_some() {
                 // The game's own walks (home, job site, bell, crops, a
-                // partner, fleeing) take `WALK_TARGET`.
+                // partner) take `WALK_TARGET`.
                 self.walking.walk = None;
             } else if self.kind == MobKind::Villager {
                 // v1.0 gap Track 2e: the brain's idle movement replaces the
@@ -3410,7 +3521,12 @@ impl Mob {
             }
             let v = self.villager.as_ref().unwrap();
             if let Some(goal) = v.goal {
-                let speed = if v.fleeing { 4.0 } else { 2.0 };
+                // R13b: a brain package's walk at its Java speed.
+                let speed = match v.goal_modifier {
+                    Some(modifier) if !v.fleeing => self.goal_speed(f64::from(modifier)),
+                    _ if v.fleeing => 4.0,
+                    _ => 2.0,
+                };
                 let flat = (goal - self.pos) * DVec3::new(1.0, 0.0, 1.0);
                 if flat.length_squared() < 1.0 {
                     self.stop_navigation();
@@ -3447,17 +3563,6 @@ impl Mob {
         // R12b: the zombies' table runs its attack goal on the hunt.
         if !chase::zombie::registered(self.kind)
             && let Some(wish) = self.hunt_step(world, rng)
-        {
-            return wish;
-        }
-        if self.kind == MobKind::Witch && self.witch_upkeep(dt, world, rng) {
-            return (None, 0.0);
-        }
-        // v0.15 Track E: a raid witch not chasing anyone walks the raid.
-        if self.kind == MobKind::Witch
-            && self.ai != Ai::Chase
-            && self.illager.is_some()
-            && let Some(wish) = self.raider_goals(world, ctx, rng)
         {
             return wish;
         }
@@ -3520,9 +3625,6 @@ impl Mob {
             let aggressive = match self.kind {
                 MobKind::Spider | MobKind::CaveSpider => ctx.daylight < SPIDER_CALM_DAYLIGHT || self.provoked > 0.0,
                 MobKind::ZombifiedPiglin => self.provoked > 0.0,
-                // `NearestAttackableWitchTargetGoal.canAttack` is off while
-                // the heal goal cools down (v1.0 Track 6).
-                MobKind::Witch => self.illager.as_ref().is_none_or(|s| s.raider.heal_cooldown <= 0),
                 MobKind::Enderman => self.enderman_anger(dt, world, ctx, rng, events),
                 _ => true,
             };
@@ -3588,10 +3690,6 @@ impl Mob {
                     return (None, 0.0);
                 }
                 match self.kind {
-                    MobKind::Drowned if self.holds_trident() => {
-                        return self.drowned_trident_tactics(dt, world, &target, rng, events);
-                    }
-                    MobKind::Witch => return self.witch_tactics(world, &target, dir, hdist, rng, events),
                     // v1.0 gap Track 2: Java's `MeleeAttackGoal` (the
                     // zombies' table runs above since R12b).
                     k if chase::java_melee(k) => {
@@ -3917,6 +4015,15 @@ impl Mob {
     ) -> Option<(Option<DVec3>, f64)> {
         let full = self.selector_full();
         let ticks = self.goal_ticks(dt);
+        // R16c: `Blaze.aiStep`: one tick in 24 the client plays `BLAZE_BURN`
+        // half a block off its feet (`1 + r`, `0.3 + r × 0.7`), from its own
+        // sound stream.
+        for _ in 0..ticks {
+            if self.sound_roll(24) == 0 {
+                let sound = MobSound::Event(crate::event_cues::Cue::BlazeBurn);
+                events.push(EntityEvent::Sound { sound, pos: self.pos + DVec3::splat(0.5) });
+            }
+        }
         // `nextHeightOffsetChangeTick`: a new offset every 100 ticks.
         self.offset_timer -= dt;
         if self.offset_timer <= 0.0 {
@@ -4055,8 +4162,15 @@ impl Mob {
         for _ in 0..ticks {
             if sees {
                 c.charge += 1;
+                // R16c: level events 1015 (`GHAST_WARN`) and 1016
+                // (`GHAST_SHOOT`) at the ghast's block, volume 10 (its
+                // ambient call and the blaze's shot stood in).
+                let block = self.pos.floor() + DVec3::splat(0.5);
                 if c.charge == 10 {
-                    events.push(EntityEvent::Sound { sound: MobSound::Ambient(MobKind::Ghast), pos: mid });
+                    events.push(EntityEvent::Sound {
+                        sound: MobSound::Event(crate::event_cues::Cue::GhastWarn),
+                        pos: block,
+                    });
                 }
                 if c.charge == 20 {
                     let view = yaw_dir(self.yaw);
@@ -4068,7 +4182,10 @@ impl Mob {
                         large: true,
                         shooter: self.uid,
                     });
-                    events.push(EntityEvent::Sound { sound: MobSound::Fireball, pos: mid });
+                    events.push(EntityEvent::Sound {
+                        sound: MobSound::Event(crate::event_cues::Cue::GhastShoot),
+                        pos: block,
+                    });
                     c.charge = -40;
                 }
             } else if c.charge > 0 {
@@ -4212,98 +4329,9 @@ impl Mob {
         false
     }
 
-    /// Java's witch `aiStep`: each tick it may start drinking Water Breathing
-    /// (15%, eye in water), Fire Resistance (15%, burning) or Healing (5%,
-    /// hurt), and its drink (1.6 s, standing still) applies the potion's
-    /// effects to itself. Returns whether it is mid-drink.
-    /// A witch is drinking a potion (`isDrinkingPotion`).
+    /// A witch is drinking a potion (`isDrinkingPotion`; R12d: `hostile::witch`).
     pub fn drinking_potion(&self) -> bool {
         self.drink_left > 0.0
-    }
-
-    fn witch_upkeep<W: MobWorld + ?Sized>(&mut self, dt: f32, world: &W, rng: &mut Rng) -> bool {
-        use crate::simulation::effects::Effect;
-        if self.drink_left > 0.0 {
-            self.drink_left -= dt;
-            if self.drink_left <= 0.0
-                && let Some(potion) = crate::potion::Potion::from_id(self.drinking)
-            {
-                for (effect, amplifier, ticks) in potion.effects() {
-                    let outcome = self.effects.add(effect, amplifier, ticks);
-                    self.health = (self.health + outcome.heal).min(self.kind.max_health());
-                }
-            }
-            return self.drink_left > 0.0;
-        }
-        let eye = self.look_eye();
-        let eye_in_water = world.block(eye.floor().as_ivec3()).is_some_and(Block::holds_water);
-        let tick_chance = |rng: &mut Rng, p: f32| rng.chance(1.0 - (1.0 - p).powf(dt * 20.0));
-        let drink = if eye_in_water && !self.effects.has(Effect::WaterBreathing) && tick_chance(rng, 0.15) {
-            "water_breathing"
-        } else if self.burning && !self.effects.has(Effect::FireResistance) && tick_chance(rng, 0.15) {
-            "fire_resistance"
-        } else if self.health < self.kind.max_health() && tick_chance(rng, 0.05) {
-            "healing"
-        } else {
-            return false;
-        };
-        self.drink_left = 1.6;
-        self.drinking = drink;
-        true
-    }
-
-    /// Java's witch `performRangedAttack`: a splash potion every three
-    /// seconds from up to ten blocks away, chosen from the target's state
-    /// (Slowness from 8+ blocks, then Poison at 8+ health, Weakness 25% of
-    /// the time within 3 blocks, otherwise Harming). It drinks Swiftness to
-    /// close a gap of more than 11 blocks, and stands still while it has a
-    /// clear throw.
-    fn witch_tactics<W: MobWorld + ?Sized>(
-        &mut self,
-        world: &W,
-        target: &super::Target,
-        dir: DVec3,
-        hdist: f64,
-        rng: &mut Rng,
-        events: &mut Vec<EntityEvent>,
-    ) -> (Option<DVec3>, f64) {
-        use crate::simulation::effects::Effect;
-        let player = target.pos;
-        let eye = self.look_eye();
-        let aim_at = player + DVec3::Y * 1.2;
-        let sees = line_of_sight(world, eye, aim_at);
-        if !self.effects.has(Effect::Speed) && (player - self.pos).length_squared() > 121.0 && rng.chance(0.5) {
-            self.drink_left = 1.6;
-            self.drinking = "swiftness";
-            return (None, 0.0);
-        }
-        if hdist <= WITCH_RANGE && sees {
-            if self.attack_cooldown <= 0.0 {
-                let id = if hdist >= 8.0 && !target.has_effect(Effect::Slowness) {
-                    "slowness"
-                } else if target.health >= 8.0 && !target.has_effect(Effect::Poison) {
-                    "poison"
-                } else if hdist <= 3.0 && !target.has_effect(Effect::Weakness) && rng.chance(0.25) {
-                    "weakness"
-                } else {
-                    "harming"
-                };
-                let flat = DVec3::new(aim_at.x - eye.x, 0.0, aim_at.z - eye.z);
-                let aim = DVec3::new(flat.x, aim_at.y - 1.1 - eye.y + flat.length() * 0.2, flat.z).normalize_or(dir);
-                if let Some(potion) = crate::potion::Potion::from_id(id) {
-                    events.push(EntityEvent::ThrowPotion {
-                        from: eye + dir * 0.4,
-                        vel: aim * WITCH_SPEED,
-                        potion,
-                        thrower: self.uid,
-                    });
-                }
-                self.attack_cooldown = 3.0;
-                self.attack_anim = 0.35;
-            }
-            return (None, 0.0);
-        }
-        (Some(dir), self.kind.chase_speed())
     }
 
     pub(super) fn physics_step<W: BlockSource + ?Sized>(
@@ -4319,11 +4347,29 @@ impl Mob {
             return;
         }
         let shape = self.shape();
+        let was_in_water = self.in_water;
         self.in_water = if self.kind.is_aquatic() || self.kind == MobKind::Frog {
             world.block((self.pos + DVec3::Y * 0.2).floor().as_ivec3()).is_some_and(Block::holds_water)
         } else {
             physics::is_fluid_at(world, self.pos + DVec3::new(0.0, 0.3, 0.0))
         };
+        // R16c: `doWaterSplashEffect` as a dolphin or axolotl enters water:
+        // its own `getSwimSplashSound` under a speed of 0.25 (at that
+        // volume, `1 ± 0.4`), above it the generic high-speed splash.
+        if !was_in_water && self.in_water && matches!(self.kind, MobKind::Dolphin | MobKind::Axolotl) {
+            let m = self.vel / 20.0;
+            let volume = ((m.x * m.x * 0.2 + m.y * m.y + m.z * m.z * 0.2).sqrt() * 0.2).min(1.0) as f32;
+            let spread = self.sound_roll(1000) as i32 - self.sound_roll(1000) as i32;
+            let pitch = (1000 + spread * 2 / 5) as u16;
+            let sound = if volume >= 0.25 {
+                MobSound::BoatSplash
+            } else if self.kind == MobKind::Dolphin {
+                MobSound::EventWith(crate::event_cues::Cue::DolphinSplash, (volume * 1000.0) as u16, pitch)
+            } else {
+                MobSound::EventWith(crate::event_cues::Cue::AxolotlSplash, (volume * 1000.0) as u16, pitch)
+            };
+            self.cry_after = Some(sound);
+        }
         let hopping = self.kind.is_cube();
         let speed = if hopping { (0.2 + 0.1 * self.size as f64) * 10.0 * effect_speed } else { speed };
         let wish = if hopping && self.on_ground && self.hop_left > 0.0 { None } else { wish };
@@ -4355,31 +4401,6 @@ impl Mob {
         } else {
             target
         };
-        // Java's `Drowned.wantsToSwim` (a target): otherwise they sink like
-        // other mobs in water below. Swimmers with their own `travelInWater`
-        // move in `swim`.
-        let swims = self.kind == MobKind::Drowned && self.alive() && (self.ai == Ai::Chase || self.hunt.is_some());
-        if swims && self.in_water {
-            self.vel += (target - self.vel) * (dt * 3.0).min(1.0);
-            let delta = self.vel * dt;
-            let hit = {
-                let context = Some(self.collision_context());
-                physics::move_box_context(world, &mut self.pos, &mut self.vel, delta, shape, context)
-            };
-            self.on_ground = hit.on_ground;
-            self.blocked = hit.horizontal;
-            // `travelInWater`: lift onto a bank only when the way ahead is free
-            // 0.6 higher, so underwater walls don't launch them.
-            if self.blocked
-                && let Some(w) = wish
-            {
-                let ahead = self.pos + DVec3::new(w.x, 0.0, w.z).normalize_or_zero() * 0.3 + DVec3::Y * 0.6;
-                if !physics::overlaps_solid(world, ahead, shape) {
-                    self.vel.y = self.vel.y.max(4.5);
-                }
-            }
-            return;
-        }
         if self.alive() && self.kind == MobKind::Parrot && wish.is_some() {
             let k = (dt * 1.6).min(1.0);
             self.vel += (target - self.vel) * k;
@@ -4432,13 +4453,27 @@ impl Mob {
             } else if super::mounts::equine(self.kind) {
                 // Java: gravity 0.08 blocks/tick and vertical drag 0.98.
                 ((self.vel.y - 32.0 * dt) * 0.98f64.powf(dt * 20.)).max(-78.)
+            } else if self.kind == MobKind::Drowned && self.alive() && !self.on_ground {
+                // R12e: `DrownedMoveControl.tick` out of water adds 0.008 a
+                // tick of fall (3.2 blocks a second squared).
+                (self.vel.y - (GRAVITY + 3.2) * dt).max(-78.)
             } else {
                 (self.vel.y - GRAVITY * dt).max(-78.)
             };
             if matches!(self.kind, MobKind::Chicken | MobKind::Parrot) {
                 self.vel.y = self.vel.y.max(-2.5); // flaps its way down
             }
-            if matches!(self.kind, MobKind::Spider | MobKind::CaveSpider)
+            // R11c: `handleRelativeFrictionAndCalculateMovement`: a mob that
+            // walks on powder snow, jumping (`ClimbOnTopOfPowderSnowGoal`)
+            // while in it, rises 0.2 a tick.
+            let climb_snow = std::mem::take(&mut self.goals.climb_snow);
+            if climb_snow
+                && self.alive()
+                && self.walks_on_powder_snow()
+                && physics::touches_block(world, self.pos, shape, |b| b == crate::world::scaffolding::POWDER_SNOW)
+            {
+                self.vel.y = 4.0;
+            } else if matches!(self.kind, MobKind::Spider | MobKind::CaveSpider)
                 && self.blocked
                 && wish.is_some()
                 && self.alive()
@@ -4551,6 +4586,10 @@ impl Mob {
         if hit.on_ground && bounce > 0.0 && -falling > 0.08 * 20.0 {
             self.vel.y = -falling * bounce * BOUNCE_DRAG;
             self.bounces = self.bounces.wrapping_add(1);
+            // R16c: `ShelfMushroomBlock.bounceOn` for a living mob.
+            if below.is_some_and(|b| crate::world::gen5_blocks::shelf_of(b).is_some()) {
+                self.cry_after = Some(MobSound::Event(crate::event_cues::Cue::ShelfMushroomBounce));
+            }
         }
         if let Some(s) = &mut self.mount {
             if self.in_water {
@@ -4627,6 +4666,11 @@ impl Mob {
         } else if in_lava {
             self.fire_left = 15.0;
         } else if self.in_water || world.rains_on(head) {
+            // R16c: `playEntityOnFireExtinguishedSound` as water or rain puts
+            // its fire out (0.7, `1.6 + (r - r) × 0.4`).
+            if self.fire_left > 0.0 && self.alive() {
+                self.cry_after = Some(MobSound::EventFrom(crate::event_cues::Cue::GenericExtinguishFire, self.kind));
+            }
             self.fire_left = 0.0;
         } else if sunburn || in_fire {
             self.fire_left = 8.0;
@@ -4659,7 +4703,13 @@ impl Mob {
         // cooling down.
         if in_lava {
             self.burn_timer = 0.0;
+            let before = self.health;
             self.damage_from(4.0, Cause::LAVA, rng);
+            // R16c: `lavaHurt`'s `GENERIC_BURN` on a hit that hurt (0.4,
+            // `2 + r × 0.4`).
+            if self.health < before {
+                self.cry_after = Some(MobSound::EventFrom(crate::event_cues::Cue::GenericBurn, self.kind));
+            }
             return;
         }
         if in_fire {
@@ -4831,6 +4881,10 @@ impl Mob {
 }
 
 #[cfg(test)]
+mod r11c_tests;
+#[cfg(test)]
+mod r11e_tests;
+#[cfg(test)]
 mod r12_flee_sun_tests;
 #[cfg(test)]
 mod skylight_tests {
@@ -4953,6 +5007,10 @@ mod equipment_effect_tests {
         }
     }
 
+    /// R12e: a drowned in water moves by `travelInFluid`, whose
+    /// `jumpOutOfFluid` lifts it 0.3 against a wall only where its box,
+    /// 0.6 higher, is clear of blocks and liquid: onto a dry bank at the
+    /// surface, never up a tall wall under water.
     #[test]
     fn swimming_drowned_climb_low_banks_but_not_tall_underwater_walls() {
         // Water from y = 11 to 20 over a stone floor, a stone wall at x = 1.
@@ -4964,22 +5022,27 @@ mod equipment_effect_tests {
             }
         }
         let mut m = Mob::new(MobKind::Drowned, DVec3::new(0.5, 13., 0.5), 0.);
-        m.ai = Ai::Chase;
+        // Facing +x (Java's `yRot` -90).
+        m.set_yrot(-90.0);
+        let mut dm = DVec3::ZERO;
         for _ in 0..20 {
-            m.physics_step(0.05, &world, Some(DVec3::X), 3.);
+            m.travel_in_fluid(&world, &mut dm, DVec3::Z);
         }
         assert!(m.pos.y < 13.5, "a tall wall launched the drowned to {:?}", m.pos);
-        // Lower the wall to a bank whose top is within 0.6 of its feet: now it climbs.
+        // The surface at 13: a bank whose top is within 0.6 of its feet, dry above.
         for y in 13..=20 {
             for z in -2..=2 {
-                world.set(IVec3::new(1, y, z), Block::WATER);
+                world.set(IVec3::new(0, y, z), Block::AIR);
+                world.set(IVec3::new(1, y, z), Block::AIR);
             }
         }
         m.pos.y = 12.6;
+        let (mut dm, mut top) = (DVec3::ZERO, 0.0f64);
         for _ in 0..20 {
-            m.physics_step(0.05, &world, Some(DVec3::X), 3.);
+            m.travel_in_fluid(&world, &mut dm, DVec3::Z);
+            top = top.max(m.pos.y);
         }
-        assert!(m.pos.x > 1.0, "the drowned never climbed the bank: {:?}", m.pos);
+        assert!(top > 13.0, "the drowned never climbed the bank: {:?}", m.pos);
     }
 
     #[test]
@@ -5047,6 +5110,13 @@ impl super::Entities {
         for (uid, player) in std::mem::take(&mut self.hurt_by) {
             let Some(index) = self.mobs.iter().position(|m| m.uid == uid) else { continue };
             let kind = self.mobs[index].kind;
+            // R12d: the hostile tables' `HurtByTargetGoal` and
+            // `ResetUniversalAngerTargetGoal` read `getLastHurtByMob`
+            // themselves (`hostile`); R11d: so does a bee's target selector
+            // (`mob::bee_goals`), the universal anger reset included.
+            if hostile::registered(kind) || kind == MobKind::Bee {
+                continue;
+            }
             // `ResetUniversalAngerTargetGoal` takes a player's hit instead of
             // `HurtByTargetGoal` under `universal_anger`, with no attack check.
             if self.neutral_universal_anger && kind != MobKind::PolarBear && super::neutral::is_neutral(kind) {
@@ -5062,7 +5132,6 @@ impl super::Entities {
                 continue;
             }
             match self.mobs[index].kind {
-                MobKind::Bee => self.anger_bees(self.mobs[index].pos.floor().as_ivec3(), player),
                 MobKind::Dolphin => self.dolphin_hurt_by(index, player),
                 MobKind::Blaze => self.blaze_hurt_by(index, player),
                 MobKind::Wither => self.wither_hurt_by(index, player),

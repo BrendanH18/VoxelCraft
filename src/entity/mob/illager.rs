@@ -137,13 +137,26 @@ impl Mob {
         if self.illager.as_ref().is_some_and(|s| s.raider.celebrating) && aim.is_none() {
             self.celebrate(rng, events);
         }
+        // R13b: the vindicator's door goals run with or without a target:
+        // `RaiderOpenDoorGoal` (no flags) and `VindicatorBreakDoorGoal`
+        // (priority 2, `MOVE`) before the hold, attack and raid goals.
+        if self.kind == MobKind::Vindicator {
+            self.raider_open_door(world, full, events);
+            if let Some(wish) = self.break_door(full, ticks, world, rng, events) {
+                return Some(wish);
+            }
+        }
         // v0.15 Track E: `HoldGroundAttackGoal` before the attack goals,
         // and the raid and patrol goals when there is nothing to attack.
-        if self.hold_ground(aim.map(|a| a.pos())) {
+        if self.hold_ground(aim.map(|a| (a.pos(), a.foe())), full, rng, events) {
             if let Some(a) = aim {
                 self.face(a.eye());
             }
             return Some((None, 0.0));
+        }
+        // R13b: a target stops the village walk (`canContinueToUse`).
+        if aim.is_some() {
+            self.stop_village_walk();
         }
         if aim.is_none()
             && !self.illager.as_ref().is_some_and(|s| s.casting_spell())
@@ -151,10 +164,11 @@ impl Mob {
         {
             return Some(wish);
         }
-        // `Raider.aiStep`: a raid member after a player or golem is busy.
+        // `Raider.aiStep`: a raid member (`canJoinRaid`) after a player or
+        // (R13b) an iron golem is busy.
         if let Some(a) = aim
-            && self.illager.as_ref().is_some_and(|s| s.raider.raid.is_some())
-            && matches!(a, Aim::Player(_))
+            && self.illager.as_ref().is_some_and(|s| s.raider.raid.is_some() && s.raider.can_join_raid)
+            && (matches!(a, Aim::Player(_)) || self.illager.as_ref().is_some_and(|s| s.foe_golem))
         {
             self.idle = 0.0;
         }
@@ -165,14 +179,7 @@ impl Mob {
             }
             MobKind::Evoker | MobKind::Illusioner => self.spell_goals(full, ticks, aim, world, ctx, rng, events),
             MobKind::Pillager => self.crossbow_goal(ticks, aim, world, ctx, rng, events),
-            MobKind::Vindicator | MobKind::Ravager => {
-                if self.kind == MobKind::Vindicator
-                    && let Some(wish) = self.break_door(full, ticks, world, rng, events)
-                {
-                    return Some(wish);
-                }
-                self.melee_goal(ticks, aim, world, rng, events)
-            }
+            MobKind::Vindicator | MobKind::Ravager => self.melee_goal(ticks, aim, world, rng, events),
             _ => None,
         }
     }
@@ -180,6 +187,23 @@ impl Mob {
     /// `RaiderCelebration.tick`: an occasional cheer and hop.
     fn celebrate(&mut self, rng: &mut Rng, events: &mut Vec<EntityEvent>) {
         if rng.next_int(100) == 0 {
+            // R16c: the ravager's and witch's own `getCelebrateSound`
+            // (`makeSound`), which the pillager's and vindicator's stood in for.
+            let own = match self.kind {
+                MobKind::Ravager => Some(crate::event_cues::Cue::RavagerCelebrate),
+                MobKind::Witch => Some(crate::event_cues::Cue::WitchCelebrate),
+                _ => None,
+            };
+            if let Some(cue) = own {
+                let sound = self.voice_cue(cue);
+                events.push(EntityEvent::Sound { sound, pos: self.pos });
+                return;
+            }
+            // `Illusioner.getCelebrateSound` is its ambient call.
+            if self.kind == MobKind::Illusioner {
+                events.push(EntityEvent::Sound { sound: MobSound::Ambient(MobKind::Illusioner), pos: self.pos });
+                return;
+            }
             let kind = match self.kind {
                 MobKind::Evoker | MobKind::Illusioner => MobKind::Evoker,
                 MobKind::Pillager | MobKind::Ravager => MobKind::Pillager,
@@ -583,7 +607,14 @@ impl Mob {
         events: &mut Vec<EntityEvent>,
     ) {
         let _ = ctx;
-        events.push(EntityEvent::Sound { sound: MobSound::Illager(Cue::Cast), pos: self.pos });
+        // R16c: `getCastingSoundEvent`: the illusioner's own
+        // `ILLUSIONER_CAST_SPELL` (1, 1; the evoker's stood in).
+        let sound = if self.kind == MobKind::Illusioner {
+            MobSound::Event(crate::event_cues::Cue::IllusionerCastSpell)
+        } else {
+            MobSound::Illager(Cue::Cast)
+        };
+        events.push(EntityEvent::Sound { sound, pos: self.pos });
         let s = self.illager.as_mut().unwrap();
         match goal.spell {
             il::Spell::SummonVex => s.actions.push(Action::SummonVexes),

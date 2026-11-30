@@ -103,6 +103,7 @@ impl Agents {
             effects: b.agent.session.vitals.effects.mask(),
             armor_pieces: b.agent.session.inventory.armor.iter().flatten().count() as u8,
             head: b.agent.session.inventory.armor[0].and_then(|s| crate::world::skulls::kind_of_item(s.item)),
+            gaze_disguise: Target::gaze_disguise_of(b.agent.session.inventory.armor[0]),
             sneaking: b.agent.session.player.sneaking,
             darkness_ticks: b
                 .agent
@@ -114,10 +115,16 @@ impl Agents {
             in_water: b.agent.session.player.in_water,
             swimming: b.agent.session.player.swimming,
             time_since_rest: b.agent.session.vitals.time_since_rest,
+            // R11c: `isSleeping` and `getSleepTimer()` (cats relax on it).
+            sleeping: b.agent.session.sleeping.is_some(),
+            sleep_ticks: b.agent.session.sleeping.map_or(0, |t| (t * 20.0) as u32),
+            flying: b.agent.session.player.flying,
+            in_powder_snow: b.agent.session.player.in_powder_snow,
             sprinting: b.agent.session.player.sprinting,
             blocking: b.agent.session.blocking(),
             passenger: b.agent.session.player.vehicle.is_some(),
             fall_flying: b.agent.session.player.fall_flying,
+            fall_distance: b.agent.session.player.collision_context().fall_distance,
             vel: b.agent.session.player.vel,
             ..Target::new(b.id, b.agent.session.player.pos, b.agent.targetable())
         })
@@ -433,6 +440,13 @@ impl Game {
                             return Err("player is dead; respawn first".into());
                         }
                         Command::Sleep => {}
+                        // R15c (ENV-05): the End's own clock there.
+                        Command::Time(t) if self.dimension == crate::world::terrain::Dimension::End => {
+                            self.end_clock = (t * 24_000.0).round().max(0.0) as i64;
+                        }
+                        Command::TimeAdd(ticks) if self.dimension == crate::world::terrain::Dimension::End => {
+                            self.end_clock = self.end_clock.saturating_add(ticks).max(0);
+                        }
                         Command::Time(t) => self.day_time = t.rem_euclid(1.0),
                         Command::TimeAdd(ticks) => self.add_time_ticks(ticks),
                         Command::Weather(kind, duration) => self.apply_weather(kind, duration),

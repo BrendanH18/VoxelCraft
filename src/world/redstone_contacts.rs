@@ -121,10 +121,10 @@ impl World {
             }
         }
         self.redstone.contacts = contacts;
-        self.batched(|w| {
-            w.refresh_tripwires();
-            w.power_detectors();
-        });
+        // Strings' `entityInside` (R15d: Java's `checkPressed` and the
+        // hooks' `calculateState`); detector rails are Java's `checkPressed` (R15c).
+        self.refresh_tripwires();
+        self.power_detectors();
     }
 
     fn power_detectors(&mut self) {
@@ -135,10 +135,10 @@ impl World {
             if super::rails::kind(b) != Some(super::rails::RailKind::Detector) {
                 continue;
             }
+            // `DetectorRailBlock.entityInside`: an unpowered rail checks.
             if !super::rails::is_powered(b) {
-                self.edit(p, super::rails::with_power(b, true), false);
+                self.detector_check_pressed(p, b, true);
             }
-            self.schedule_redstone(p, 20, 0);
         }
     }
 
@@ -177,9 +177,14 @@ impl World {
                         _ if cart && super::rails::kind(b) == Some(super::rails::RailKind::Detector) => {
                             Some(super::rails::DETECTOR_BOX)
                         }
+                        // `TripWireBlock`'s `SHAPE_ATTACHED` (`column(16, 1, 2.5)`)
+                        // and `SHAPE_NOT_ATTACHED` (`column(16, 0, 8)`).
                         _ if super::gadgets::is_tripwire(b) => {
-                            let attached = super::gadgets::wire_state(b).is_some_and(|(_, attached, _)| attached);
-                            Some((DVec3::ZERO, DVec3::new(1.0, if attached { 0.09375 } else { 0.5 }, 1.0)))
+                            if super::gadgets::wire_state(b).is_some_and(|(_, attached, _)| attached) {
+                                Some((DVec3::new(0.0, 0.0625, 0.0), DVec3::new(1.0, 0.156_25, 1.0)))
+                            } else {
+                                Some((DVec3::ZERO, DVec3::new(1.0, 0.5, 1.0)))
+                            }
                         }
                         _ => None,
                     };

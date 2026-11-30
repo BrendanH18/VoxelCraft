@@ -654,6 +654,10 @@ impl Thrown {
                 let uid = mob.uid;
                 let lives = spit && self.shooter.is_some_and(|s| mobs.iter().any(|m| m.uid == s && m.alive()));
                 let mob = &mut mobs[i];
+                // R13b: `thrown(projectile, owner)`'s source entity.
+                if !spit {
+                    mob.hit_player = self.owner;
+                }
                 let killed = (!spit || lives) && mob.damage(damage, Some(push), rng);
                 if killed {
                     events.push(EntityEvent::MobKilled {

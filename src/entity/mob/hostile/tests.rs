@@ -121,9 +121,9 @@ fn the_tables_are_javas() {
     assert_eq!((stroll_modifier(MobKind::Creeper), stroll_modifier(MobKind::Stray)), (0.8, 1.0));
     assert_eq!(melee_traits(MobKind::WitherSkeleton), (1.2, false));
     assert_eq!(melee_traits(MobKind::Spider), (1.0, true));
-    for k in [MobKind::Zombie, MobKind::Witch, MobKind::Enderman, MobKind::Slime] {
-        assert!(!registered(k), "{k:?}");
-    }
+    // R12d moved the enderman onto these tables (`r12d_tests`), R12e the
+    // witch and the drowned (`r12e_tests`).
+    assert!(!registered(MobKind::Zombie));
 }
 
 /// `RangedBowAttackGoal`: a skeleton that has seen its target for 20

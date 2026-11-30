@@ -109,10 +109,10 @@ fn the_body_follows_a_still_head_and_holds_it_while_moving() {
 }
 
 /// `LookAtPlayerGoal(Player, 6)` at the default 0.02 chance per full
-/// update: a panda (a 6-block look goal like the cow's; cows run theirs in
-/// their registered selector since R10, `mob::registered`, and polar bears
-/// since R11b) looks at a player 5 blocks off for 20 to 39 full updates, and
-/// never at one 7 blocks off.
+/// update: an iron golem (a 6-block look goal like the cow's; cows run
+/// theirs in their registered selector since R10, `mob::registered`, polar
+/// bears since R11b and pandas since R11e) looks at a player 5 blocks off
+/// for 20 to 39 full updates, and never at one 7 blocks off.
 #[test]
 fn a_cow_looks_at_a_nearby_player_for_javas_time() {
     let w = Grid::flat(64);
@@ -121,7 +121,7 @@ fn a_cow_looks_at_a_nearby_player_for_javas_time() {
     let far = ctx(&[DVec3::new(0.5, 64.0, 7.5)]);
     for seed in 0..10 {
         let mut rng = Rng::new(seed);
-        let mut m = mob(MobKind::Panda);
+        let mut m = mob(MobKind::IronGolem);
         for _ in 0..400 {
             m.head_goals(&w, &far, &mut rng, true);
             assert!(!matches!(m.head.running, Some((_, Running::LookAt { .. }))), "too far");
@@ -321,28 +321,12 @@ fn mobs_look_from_their_own_eye_heights() {
     assert!((slime.look_eye().y - (64.0 + f64::from(0.325_f32 * 4.0))).abs() < 1e-6);
 }
 
-/// v1.0 gap Track 2d: `GoalSelector`'s strict priorities. The parrot's
-/// `LookAtPlayerGoal` (1) outranks `FollowOwnerGoal` (2, MOVE and LOOK),
-/// so while it runs the owner goal can't start; the witch's random look (3)
-/// holds MOVE against its patrol and village goals (4) but not the banner
-/// goal (1).
+/// v1.0 gap Track 2d: `GoalSelector`'s strict priorities. The witch's
+/// random look (3) holds MOVE against its patrol and village goals (4) but
+/// not the banner goal (1). (R11c: the parrot's looks run on its shared
+/// selector, `mob::r11c_tests`.)
 #[test]
 fn parrot_and_witch_looks_take_flags_by_priority() {
-    let w = Grid::flat(64);
-    let near = ctx(&[DVec3::new(3.5, 64.0, 0.5)]);
-    let mut rng = Rng::new(2);
-    let mut p = mob(MobKind::Parrot);
-    // The owner goal holding LOOK at 2 doesn't stop the look goal at 1.
-    p.goals.running = Some(1);
-    assert!(!p.look_held(1), "FollowOwnerGoal is worse than the look");
-    let mut ticks = 0;
-    while p.head.running.is_none() {
-        p.head_goals(&w, &near, &mut rng, false);
-        ticks += 1;
-        assert!(ticks < 5000);
-    }
-    assert!(p.goals.running.is_none(), "the look interrupted FollowOwnerGoal");
-    assert!(!p.idle_look_allows(2, true), "and it can't start while the look runs");
     let mut witch = mob(MobKind::Witch);
     witch.head.running = Some((1, Running::Random { rel: (1.0, 0.0), left: 30 }));
     assert_eq!(witch.idle_look_holds(), Some((3, true)));
@@ -499,7 +483,9 @@ fn bees_and_wardens_keep_their_own_look_rules() {
     b.look.pitch = 30.0;
     b.look_tick();
     assert_eq!(b.look.pitch, 0.0, "not pollinating: level each tick");
+    // R11d: the goal's own `pollinating` flag (`mob::bee_goals`).
     b.bee.as_mut().unwrap().flower = Some([0, 63, 0]);
+    b.bee.as_mut().unwrap().pollinating = true;
     b.look.pitch = 30.0;
     b.look_tick();
     assert_eq!(b.look.pitch, 30.0, "pollinating: held");

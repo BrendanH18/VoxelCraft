@@ -24,6 +24,8 @@ pub(super) struct Mobs {
     held: Vec<(usize, crate::item::Item)>,
     /// `--spawn kind,x,y,z,baby`: babies by index into `pending`.
     babies: Vec<usize>,
+    /// R13b: `--spawn kind,x,y,z,captain`: captains by index into `pending`.
+    captains: Vec<usize>,
     /// v1.0 gap Track 7e: `type[:profession[:level]]` of spawned villagers.
     villagers: Vec<(usize, String)>,
     /// `--wait`: seconds to keep simulating before a `--screenshot`.
@@ -44,6 +46,7 @@ impl Mobs {
             pending: spawn,
             held: Vec::new(),
             babies: Vec::new(),
+            captains: Vec::new(),
             villagers: Vec::new(),
             wait,
             wait_start: None,
@@ -59,6 +62,10 @@ impl Mobs {
 
     pub fn babies(self, babies: Vec<usize>) -> Self {
         Self { babies, ..self }
+    }
+
+    pub fn captains(self, captains: Vec<usize>) -> Self {
+        Self { captains, ..self }
     }
 
     pub fn villagers(self, villagers: Vec<(usize, String)>) -> Self {
@@ -147,6 +154,7 @@ impl Game {
         }
         let held = std::mem::take(&mut self.mobs.held);
         let babies = std::mem::take(&mut self.mobs.babies);
+        let captains = std::mem::take(&mut self.mobs.captains);
         let villagers = std::mem::take(&mut self.mobs.villagers);
         for (i, (kind, mut pos, armor)) in std::mem::take(&mut self.mobs.pending).into_iter().enumerate() {
             if pos.y == i32::MIN {
@@ -172,8 +180,19 @@ impl Game {
                 let stack = crate::inventory::Stack::new(item, 1);
                 match mob.allay.as_mut() {
                     Some(allay) => allay.liked = Some(stack),
+                    // v1.0 second gap round R12d: an enderman carries a
+                    // holdable block (`--spawn enderman,x,y,z,grass_block`).
+                    None if mob.kind == entity::MobKind::Enderman && item.block().is_some() => {
+                        mob.carried_block = item.block();
+                    }
                     None => mob.equipment.set(crate::entity::equipment::Slot::MainHand, Some(stack)),
                 }
+            }
+            // R13b: a captain wearing the ominous banner.
+            if captains.contains(&i)
+                && let Some(mob) = self.mobs.entities.mobs.last_mut()
+            {
+                crate::entity::raid::make_captain(mob);
             }
             // v1.0 gap Track 7e: a dressed villager for the outfit scenes.
             if let Some((_, spec)) = villagers.iter().find(|(at, _)| *at == i)
@@ -193,6 +212,13 @@ impl Game {
                 && let Some(mob) = self.mobs.entities.mobs.last_mut()
             {
                 mob.set_farm_variant(v);
+            }
+            // R11c: a tame cat sitting or lying, for the capture scenes.
+            if let Some((_, spec)) = villagers.iter().find(|(at, _)| *at == i)
+                && matches!(spec.as_str(), "sitting" | "lying")
+                && let Some(mob) = self.mobs.entities.mobs.last_mut()
+            {
+                mob.pose_cat_for_capture(spec == "lying");
             }
             // v1.0 gap Track 7b: a baby for the capture scenes' baby models.
             if babies.contains(&i)
@@ -228,6 +254,7 @@ impl Game {
             effects: self.session.vitals.effects.mask(),
             armor_pieces: self.session.inventory.armor.iter().flatten().count() as u8,
             head: self.session.inventory.armor[0].and_then(|s| crate::world::skulls::kind_of_item(s.item)),
+            gaze_disguise: Target::gaze_disguise_of(self.session.inventory.armor[0]),
             sneaking: self.session.player.sneaking,
             darkness_ticks: self
                 .session
@@ -238,9 +265,15 @@ impl Game {
             in_water: self.session.player.in_water,
             swimming: self.session.player.swimming,
             time_since_rest: self.session.vitals.time_since_rest,
+            // R11c: `isSleeping` and `getSleepTimer()` (cats relax on it).
+            sleeping: self.session.sleeping.is_some(),
+            sleep_ticks: self.session.sleeping.map_or(0, |t| (t * 20.0) as u32),
+            flying: self.session.player.flying,
+            in_powder_snow: self.session.player.in_powder_snow,
             sprinting: self.session.player.sprinting,
             blocking: self.session.blocking(),
             fall_flying: self.session.player.fall_flying,
+            fall_distance: self.session.player.collision_context().fall_distance,
             passenger: self.session.player.vehicle.is_some(),
             vel: self.session.player.vel,
             ..Target::new(
@@ -641,6 +674,8 @@ impl Game {
                     } else {
                         false
                     };
+                    // `Bee.doHurtTarget`'s `BEE_STING` on a sting that hurt
+                    // plays from the bee (R11d's `confirm_bee_sting`).
                     self.mobs.entities.confirm_bee_sting(uid, applied);
                 }
                 EntityEvent::PlayerSting { player, damage, cause, poison } => {
@@ -899,6 +934,18 @@ impl Game {
                             self.audio.env(voxelcraft::env_cues::Cue::LightningImpact, Some(pos));
                             continue;
                         }
+                        // R16c: the guardian's beam charging, heard without distance.
+                        MobSound::EventWith(voxelcraft::event_cues::Cue::GuardianAttack, volume, pitch) if volume > 0 => {
+                            let (volume, pitch) = (f32::from(volume) / 1000.0, f32::from(pitch) / 1000.0);
+                            let cue = voxelcraft::event_cues::Cue::GuardianAttack;
+                            self.audio.play_event_with(cue, None, None, volume, pitch);
+                            continue;
+                        }
+                        // R16c: the shooter's own arrow-hit ding, at their ears.
+                        MobSound::Event(voxelcraft::event_cues::Cue::ArrowHitPlayer) => {
+                            self.audio.play_event(voxelcraft::event_cues::Cue::ArrowHitPlayer, None, None);
+                            continue;
+                        }
                         // R16b: Java events at their own volume and pitch.
                         MobSound::Event(cue) => {
                             self.audio.play_event(cue, Some(pos), None);
@@ -906,6 +953,10 @@ impl Game {
                         }
                         // A volume of 0 is Java's empty event: nothing plays.
                         MobSound::EventWith(_, 0, _) => continue,
+                        MobSound::EventFrom(cue, kind) => {
+                            self.audio.play_event(cue, Some(pos), Some(voice(kind).source()));
+                            continue;
+                        }
                         MobSound::EventWith(cue, volume, pitch) => {
                             let (volume, pitch) = (f32::from(volume) / 1000.0, f32::from(pitch) / 1000.0);
                             self.audio.play_event_with(cue, Some(pos), None, volume, pitch);
@@ -1063,14 +1114,14 @@ impl Game {
                             self.audio.play_event(cue, Some(pos), None);
                             continue;
                         }
-                        MobSound::BoatPaddle(water) => (
-                            Sound::Step(if water {
-                                crate::audio::sounds::Material::Water
-                            } else {
-                                crate::audio::sounds::Material::Wood
-                            }),
-                            0.6,
-                        ),
+                        // R16c: `AbstractBoat.getPaddleSound`'s own events (1,
+                        // `0.8 + r × 0.4`; the water and wood steps stood in).
+                        MobSound::BoatPaddle(water) => {
+                            use voxelcraft::event_cues::Cue as C;
+                            let cue = if water { C::BoatPaddleWater } else { C::BoatPaddleLand };
+                            self.audio.play_event(cue, Some(pos), None);
+                            continue;
+                        }
                         MobSound::BoatSplash => (Sound::Break(crate::audio::sounds::Material::Water), 1.0),
                         MobSound::Fuse => (Sound::Fuse, 1.0),
                         // R16: `AbstractSkeleton.performRangedAttack` and the
@@ -1131,7 +1182,12 @@ impl Game {
                                 let sound = Sound::MobStep(cue);
                                 self.audio.play_in(SoundSource::Neutral, sound, Some(pos), volume * 0.15, (pitch, pitch));
                                 if cue == C::HorseGallop && horse && self.audio.chance(0.1) {
-                                    let breathe = Sound::MobStep(C::HorseBreathe);
+                                    // R16c: `playGallopSound`'s baby breath for a foal.
+                                    let breathe = if baby {
+                                        Sound::Event(voxelcraft::event_cues::Cue::BabyHorseBreathe)
+                                    } else {
+                                        Sound::MobStep(C::HorseBreathe)
+                                    };
                                     self.audio.play_in(SoundSource::Neutral, breathe, Some(pos), volume * 0.6, (pitch, pitch));
                                 }
                             }
@@ -1225,7 +1281,12 @@ impl Game {
                             self.audio.play_in(SoundSource::Hostile, Sound::DragonGrowl, Some(pos), 2.5, (0.8, 1.1));
                             continue;
                         }
-                        MobSound::DragonShoot => (Sound::Fireball, 1.0),
+                        // R16c: level event 1017, `ENDER_DRAGON_SHOOT` at 10 (the
+                        // blaze's shot stood in).
+                        MobSound::DragonShoot => {
+                            self.audio.play_event(voxelcraft::event_cues::Cue::EnderDragonShoot, Some(pos), None);
+                            continue;
+                        }
                         // Java plays the death to the whole dimension.
                         MobSound::DragonDeath => {
                             self.audio.play(Sound::DragonDeath, None, 1.0, (1.0, 1.0));
@@ -1267,7 +1328,14 @@ impl Game {
                     self.world.trample_farmland(cell, fall, width, height, griefing, none);
                 }
                 EntityEvent::AnimalBlock { cell, from, to, by } => {
-                    self.world.animal_block_by(cell, from, to, by);
+                    let applied = self.world.animal_block_by(cell, from, to, by);
+                    // R12e: an enderman's take or put the world refused (the
+                    // cell changed first in this tick) is undone, as Java's
+                    // synchronous `removeBlock` and `setBlockAndUpdate` never
+                    // leave it carrying a block that stayed, or lose one.
+                    if !applied && let Some(uid) = by {
+                        self.mobs.entities.enderman_block_refused(uid, from, to);
+                    }
                 }
                 EntityEvent::VillagerDoor { cell } => {
                     if self.world.get_block(cell).is_some_and(|b| {
@@ -1276,7 +1344,7 @@ impl Game {
                         self.toggle_door(cell, glam::Vec3::ZERO);
                     }
                 }
-                EntityEvent::VillagerHarvest { cell } => {
+                EntityEvent::VillagerHarvest { cell, villager } => {
                     if let Some(block) = self.world.get_block(cell)
                         && let Some((crop, age)) = block.as_crop()
                         && age == crop.max_age()
@@ -1288,20 +1356,22 @@ impl Game {
                         self.world.set_block(cell, crate::world::block::Block::AIR);
                         self.world.particles.push(crate::particles::Request::Break { cell, block });
                         self.audio.block_break(block, cell);
-                        let none = crate::world::vibration::EventSource::NONE;
+                        // R15d (AUT-01b): `destroyBlock(…, body)`: from the farmer.
+                        let source = crate::world::vibration::EventSource::mob(villager);
                         let destroy = crate::world::vibration::GameEvent::BlockDestroy;
-                        self.world.emit_block_event(cell, destroy, none, Some(block));
+                        self.world.emit_block_event(cell, destroy, source, Some(block));
                     }
                 }
-                EntityEvent::VillagerPlant { cell, block } => {
+                EntityEvent::VillagerPlant { cell, block, villager } => {
                     if self.world.get_block(cell) == Some(crate::world::block::Block::AIR)
                         && self.world.get_block(cell - glam::IVec3::Y).is_some_and(|b| b.is_farmland())
                         && self.world.set_block(cell, block)
                     {
-                        // `setBlockAndUpdate`, `block_place`, `item.crop.plant`.
-                        let none = crate::world::vibration::EventSource::NONE;
+                        // `setBlockAndUpdate`, `block_place` (`Context.of(body,
+                        // state)`, R15d: from the farmer), `item.crop.plant`.
+                        let source = crate::world::vibration::EventSource::mob(villager);
                         let place = crate::world::vibration::GameEvent::BlockPlace;
-                        self.world.emit_block_event(cell, place, none, Some(block));
+                        self.world.emit_block_event(cell, place, source, Some(block));
                         self.audio.block_place(block, cell);
                     }
                 }
@@ -1332,7 +1402,10 @@ impl Game {
                     {
                         self.world.set_block(cell, crate::world::block::Block::AIR);
                         self.world.particles.push(crate::particles::Request::Break { cell, block });
-                        self.audio.block_break(block, cell);
+                        // R16c: `Zombie.playBreakSound`: `TURTLE_EGG_BREAK`
+                        // (0.7, 0.9–1.1; the block's break stood in).
+                        let at = cell.as_dvec3() + glam::DVec3::splat(0.5);
+                        self.audio.play_event(voxelcraft::event_cues::Cue::TurtleEggBreak, Some(at), None);
                     }
                 }
                 // Level event 2008 (`LevelEventHandler`): one explosion particle.
@@ -1633,13 +1706,16 @@ impl Game {
             sessions.extend(self.agents.players.values_mut().filter(|b| b.active).map(|b| &mut b.agent.session));
         }
         voxelcraft::entity::wind::wind_burst(&mut self.world, &mut self.mobs.entities, &mut sessions, burst);
-        self.audio.play_in(
-            SoundSource::Neutral,
-            Sound::Breeze(voxelcraft::entity::breeze::Cue::Burst),
-            Some(burst.center),
-            1.0,
-            (0.9, 1.1),
-        );
+        // R16c: a breeze's charge (`BreezeWindCharge.explode`) and the Wind
+        // Charged effect's burst (`WindChargedMobEffect`) play
+        // `BREEZE_WIND_CHARGE_BURST`; a player's charge its own.
+        let breeze = burst.knockback == voxelcraft::entity::wind::BREEZE_KNOCKBACK && !burst.resets_fall;
+        let sound = if breeze {
+            Sound::Event(voxelcraft::event_cues::Cue::BreezeWindBurst)
+        } else {
+            Sound::Breeze(voxelcraft::entity::breeze::Cue::Burst)
+        };
+        self.audio.play_in(SoundSource::Neutral, sound, Some(burst.center), 1.0, (0.9, 1.1));
     }
 
     /// Before a save: End crystal hits still queued for the next tick are
