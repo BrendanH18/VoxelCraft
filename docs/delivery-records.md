@@ -476,10 +476,10 @@ release notes in `packaging/RELEASE-NOTES.md`. It is not tagged.
   decisions and the captures awaiting a look; then the merge, the `1.0`
   tag and the published release.
 - **Not run:** no frame-time runs (dropped by the owner, 2026-11-27);
-  nobody has played the build since the second gap round began. The integration
-  head `b138a314` (with R11f and R7c) is ahead of origin's
-  `t3/prep-release-1-0` (`097e58e1` on 2026-11-30), so CI hasn't run on
-  it yet.
+  nobody has played the build since the second gap round began. The
+  integration head with R11f, R7c and these documents passed the full
+  test set on Boat (formatting, both clippy runs, every test target)
+  before it was pushed to `t3/prep-release-1-0`; CI runs on the push.
 
 ## Assessment follow-ups, 2026-10-13 to 2026-10-16
 
