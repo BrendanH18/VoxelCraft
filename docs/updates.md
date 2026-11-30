@@ -71,12 +71,24 @@ background service.
    Edit World's single-world backups in `backups`. Only one window can update at a time: a second one is told
    another window is already updating.
 6. **Install and restart.**
-   - **Windows:** the game starts the installer with
-     `/SILENT /SUPPRESSMSGBOXES /NORESTART /UPDATE=1 /WAITPID=<game>` and exits,
-     adding `/DATADIR=` and `/UPDATESOURCE=` when the game was started with
-     `--data-dir` or `--update-source`. The installer waits for the game to
-     close, upgrades the installation in place (Inno Setup rolls back an
-     install that fails) and reopens the game with those options.
+   - **Windows:** the game copies the files in its installation folder to
+     `<data-root>/updates/<version>/rollback/`, copies itself to
+     `<data-root>/updates/update-watcher.exe`, starts that copy as a watcher
+     (`--finish-update-windows`) and exits. The watcher takes the update lock
+     once the game has let it go, runs the installer with
+     `/SILENT /SUPPRESSMSGBOXES /NORESTART /UPDATE=1 /WATCHED=1 /WAITPID=<game>`
+     and waits for it. The installer waits for the game to close and
+     upgrades the installation in place (Inno Setup rolls back an install
+     that fails; the watcher then reopens the installed version). The
+     watcher starts the new version with the same data folder (`--data-dir`
+     and `--update-source` only). Once the new version has opened its
+     window, it tells the watcher, which deletes the rollback copy. If the
+     new version doesn't start within two minutes, or exits first, the
+     watcher stops it, copies the old files back over it and reopens the
+     old version, which says the update didn't finish (v1.0 R17, as on a
+     Mac). Games before 1.0 start the installer directly, without
+     `/WATCHED=1`, and the installer reopens the game itself, adding
+     `/DATADIR=` and `/UPDATESOURCE=` to its options.
    - **Mac:** the game mounts the disk image read-only, copies the new app to
      `.VoxelCraft-update.app` beside the installed one, and checks its code
      signature and version. It then starts a watcher (the game's own program,
@@ -98,11 +110,15 @@ background service.
    installed version untouched and shows the reason on the update screen,
    with **Try Again** and **Release Page**.
 
-Known limits: on Windows, nothing rolls back a new version that installs but
-then fails to start. On a Mac, if the watcher is stopped between the swap and
-the new version starting, the old app stays hidden as `.VoxelCraft-update.app`
-until the next update replaces it. In both cases the player can reinstall from
-the release page, and the worlds are in the backup.
+Known limits: on a Mac, if the watcher is stopped between the swap and the
+new version starting, the old app stays hidden as `.VoxelCraft-update.app`
+until the next update replaces it. On Windows, a watcher stopped before it
+restores the old files leaves the new version installed and the old files
+in `updates/<version>/rollback/`; the rolled-back installation's entry in
+Windows' installed apps keeps the new version number until the next
+install. Updates from games before 1.0 have no Windows rollback. In each
+case the player can reinstall from the release page, and the worlds are in
+the backup.
 
 ## Security
 

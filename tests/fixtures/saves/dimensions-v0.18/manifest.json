@@ -1,0 +1,280 @@
+{
+ "tag": "v0.18",
+ "commit": "305a6aead3385653e55b2791563f3b58661e6bdf",
+ "seed": 20261129,
+ "runs": {
+  "nether": 0,
+  "end": 0,
+  "reopen": 0
+ },
+ "trimmed": {
+  "nether": [
+   "7",
+   "75"
+  ],
+  "end": [
+   "3",
+   "10"
+  ]
+ },
+ "nether": [
+  {
+   "name": "stone",
+   "pos": [
+    7,
+    99,
+    7
+   ]
+  },
+  {
+   "name": "stone",
+   "pos": [
+    7,
+    99,
+    8
+   ]
+  },
+  {
+   "name": "stone",
+   "pos": [
+    7,
+    99,
+    9
+   ]
+  },
+  {
+   "name": "stone",
+   "pos": [
+    8,
+    99,
+    7
+   ]
+  },
+  {
+   "name": "stone",
+   "pos": [
+    8,
+    99,
+    8
+   ]
+  },
+  {
+   "name": "stone",
+   "pos": [
+    8,
+    99,
+    9
+   ]
+  },
+  {
+   "name": "stone",
+   "pos": [
+    9,
+    99,
+    7
+   ]
+  },
+  {
+   "name": "stone",
+   "pos": [
+    9,
+    99,
+    8
+   ]
+  },
+  {
+   "name": "stone",
+   "pos": [
+    9,
+    99,
+    9
+   ]
+  },
+  {
+   "name": "glowstone",
+   "pos": [
+    4,
+    100,
+    4
+   ]
+  },
+  {
+   "name": "nether_bricks",
+   "pos": [
+    6,
+    100,
+    4
+   ]
+  },
+  {
+   "name": "shroomlight",
+   "pos": [
+    8,
+    100,
+    4
+   ]
+  },
+  {
+   "name": "crimson_planks",
+   "pos": [
+    10,
+    100,
+    4
+   ]
+  },
+  {
+   "name": "blackstone",
+   "pos": [
+    12,
+    100,
+    4
+   ]
+  },
+  {
+   "name": "furnace",
+   "pos": [
+    14,
+    100,
+    4
+   ]
+  },
+  {
+   "name": "chest",
+   "pos": [
+    12,
+    100,
+    8
+   ]
+  }
+ ],
+ "end": [
+  {
+   "name": "stone",
+   "pos": [
+    7,
+    99,
+    7
+   ]
+  },
+  {
+   "name": "stone",
+   "pos": [
+    7,
+    99,
+    8
+   ]
+  },
+  {
+   "name": "stone",
+   "pos": [
+    7,
+    99,
+    9
+   ]
+  },
+  {
+   "name": "stone",
+   "pos": [
+    8,
+    99,
+    7
+   ]
+  },
+  {
+   "name": "stone",
+   "pos": [
+    8,
+    99,
+    8
+   ]
+  },
+  {
+   "name": "stone",
+   "pos": [
+    8,
+    99,
+    9
+   ]
+  },
+  {
+   "name": "stone",
+   "pos": [
+    9,
+    99,
+    7
+   ]
+  },
+  {
+   "name": "stone",
+   "pos": [
+    9,
+    99,
+    8
+   ]
+  },
+  {
+   "name": "stone",
+   "pos": [
+    9,
+    99,
+    9
+   ]
+  },
+  {
+   "name": "purpur_block",
+   "pos": [
+    4,
+    100,
+    4
+   ]
+  },
+  {
+   "name": "end_rod",
+   "pos": [
+    6,
+    100,
+    4
+   ]
+  },
+  {
+   "name": "end_stone_bricks",
+   "pos": [
+    8,
+    100,
+    4
+   ]
+  },
+  {
+   "name": "obsidian",
+   "pos": [
+    10,
+    100,
+    4
+   ]
+  },
+  {
+   "name": "sea_lantern",
+   "pos": [
+    12,
+    100,
+    4
+   ]
+  },
+  {
+   "name": "furnace",
+   "pos": [
+    14,
+    100,
+    4
+   ]
+  },
+  {
+   "name": "chest",
+   "pos": [
+    12,
+    100,
+    8
+   ]
+  }
+ ]
+}
