@@ -40,9 +40,19 @@ pub const CONDUIT: Block = Block(FIRST);
 pub const WATERLOGGED: Block = Block(FIRST + 1);
 pub const LAST: u16 = FIRST + 1;
 
-/// The shell's texture layer (the active cage and eye are model boxes).
+/// The shell's texture layer.
 pub const SHELL_TEX: u16 = 989;
-pub const TEX_END: u16 = 990;
+/// v1.0 second gap round R8c: `ConduitRenderer`'s textures in Java's
+/// layouts, original art, each cut into 16 × 16 layers row by row: the
+/// cage (`entity/conduit/cage`, 32 × 16: two layers), the open and closed
+/// eye (16 × 16), and one frame of the wind and the vertical wind (64 × 32:
+/// eight layers each).
+pub const CAGE_TEX: u16 = 990;
+pub const OPEN_EYE_TEX: u16 = 992;
+pub const CLOSED_EYE_TEX: u16 = 993;
+pub const WIND_TEX: u16 = 994;
+pub const WIND_VERTICAL_TEX: u16 = 1002;
+pub const TEX_END: u16 = 1010;
 // Inside Track F's reservations: states 30848–30975, layers 989–1028.
 const _: () = assert!(FIRST >= 30848 && LAST <= 30975 && SHELL_TEX >= 989 && TEX_END <= 1029);
 
@@ -351,7 +361,10 @@ impl super::World {
 }
 
 /// Original art: a curled cream shell banded in tan.
-pub fn pixel(_layer: u16, x: usize, y: usize) -> [u8; 4] {
+pub fn pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
+    if layer >= CAGE_TEX {
+        return model_pixel(layer, x, y);
+    }
     let (cx, cy) = (x as f32 - 7.5, y as f32 - 7.5);
     let n = ((x * 7 + y * 13 + x * y) % 9) as u8;
     // A spiral of growth bands around the middle.
@@ -362,3 +375,67 @@ pub fn pixel(_layer: u16, x: usize, y: usize) -> [u8; 4] {
 
 #[cfg(test)]
 mod tests;
+
+/// v1.0 second gap round R8c: a texel of the model textures (original art in
+/// Java's layouts; transparent where Java's cutout textures are).
+fn model_pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
+    const CLEAR: [u8; 4] = [0, 0, 0, 0];
+    let shade = |c: [u8; 3], d: u8| [c[0].saturating_sub(d), c[1].saturating_sub(d), c[2].saturating_sub(d), 255];
+    let grain = ((x * 5 + y * 11 + (x ^ y) * 3) % 7) as u8 * 4;
+    if layer < OPEN_EYE_TEX {
+        // The cage: each 8 × 8 face (top at 8, bottom at 16, the sides
+        // along the second row) a prismarine frame with corner studs.
+        let u = x + 16 * usize::from(layer - CAGE_TEX);
+        let (fx, fy) = (u % 8, y % 8);
+        let used = y >= 8 || (8..24).contains(&u);
+        if !used {
+            return CLEAR;
+        }
+        let edge = fx == 0 || fx == 7 || fy == 0 || fy == 7;
+        let stud = (fx == 1 || fx == 6) && (fy == 1 || fy == 6);
+        return if edge {
+            shade([108, 176, 156], grain)
+        } else if stud {
+            shade([60, 116, 104], grain / 2)
+        } else {
+            CLEAR
+        };
+    }
+    if layer < WIND_TEX {
+        // The eye's two faces, at 0 and 8 across the top half.
+        if y >= 8 {
+            return CLEAR;
+        }
+        let (cx, cy) = ((x % 8) as f32 - 3.5, y as f32 - 3.5);
+        let lens = (cx / 3.6).powi(2) + (cy / 2.6).powi(2);
+        if lens > 1.0 {
+            return CLEAR;
+        }
+        if layer == CLOSED_EYE_TEX {
+            // A shut lid with a dark seam across it.
+            return if cy.abs() < 0.6 { [28, 52, 48, 255] } else { shade([74, 146, 128], grain) };
+        }
+        let r = (cx * cx + cy * cy).sqrt();
+        return if lens > 0.72 {
+            [30, 58, 54, 255]
+        } else if r < 0.9 {
+            [20, 14, 14, 255]
+        } else if r < 2.0 {
+            shade([212, 72, 44], grain / 2)
+        } else {
+            [226, 236, 230, 255]
+        };
+    }
+    // The wind: pale gusts across the six 16 × 16 faces (the top row's
+    // first and last tiles are unused, as in Java's layout); the vertical
+    // wind's run the other way.
+    let vertical = layer >= WIND_VERTICAL_TEX;
+    let tile = (layer - if vertical { WIND_VERTICAL_TEX } else { WIND_TEX }) as usize;
+    if tile == 0 || tile == 3 {
+        return CLEAR;
+    }
+    let (a, b) = if vertical { (y, x) } else { (x, y) };
+    let wave = (b + tile * 3 + (a / 4) % 3) % 6;
+    let gust = wave == 0 && (a * 7 + b * 3 + tile) % 5 != 0;
+    if gust { [220, 240, 238, (180 + grain) as u8 | 0x80] } else { CLEAR }
+}

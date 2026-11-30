@@ -1,89 +1,278 @@
-//! v0.16 Track F: an active conduit's model (`ConduitRenderer`'s parts, in
-//! original shapes and colours): a prismarine cage turning about the
-//! tilted axis Java turns it about and bobbing with the tick count, and an
-//! eye that faces the viewer, sea-blue, red-ringed while the conduit hunts.
-//! The shell itself is the block (it stays inside the cage).
+//! An active conduit's model: Java 26.3's `ConduitRenderer` (v1.0 second
+//! gap round R8c; v0.16 Track F drew original boxes). Its parts are Java's
+//! model layers (`createCageLayer`, `createWindLayer`, `createEyeLayer`) with
+//! Java's box texture layouts, textured with original art in those layouts
+//! (`world::conduit::CAGE_TEX` and the rest), in Java's poses:
+//!
+//! - the cage, an 8 × 8 × 8 box at `(0.5, 0.3 + bob × 0.2, 0.5)`, turned
+//!   `getActiveRotation` radians about the axis (0.5, 1, 0.5);
+//! - the wind, a 16 × 16 × 16 box at the cell's centre, turned a quarter
+//!   about x (with the vertical wind) or z by the phase `tickCount / 66 % 3`,
+//!   and again at 0.875 scale turned half about y;
+//! - the eye, an 8 × 8 plane at the cage's centre, half size, turned to the
+//!   camera's orientation then a half turn about x, at 4/3 scale: open while
+//!   the conduit hunts, closed otherwise.
+//!
+//! Cutout, as Java's `entityCutout`. The shell is the block, drawn whether
+//! or not the conduit is active (Java draws it only while inactive).
 
 use super::*;
 
-const CAGE: Rgb = [92, 170, 152];
-const EYE_WHITE: Rgb = [214, 236, 240];
-const IRIS: Rgb = [40, 150, 196];
-const HUNT: Rgb = [196, 40, 36];
-const PUPIL: Rgb = [16, 24, 32];
+/// One of Java's `ModelPart.Cube`s: `addBox(min, size)` at `texOffs`, grown
+/// by `inflate` on every side, on a texture of `tex` pixels whose 16 × 16
+/// tiles are the block layers from `layer`, row by row.
+struct TexturedBox {
+    min: Vec3,
+    size: Vec3,
+    tex_offs: (f32, f32),
+    inflate: f32,
+    tex: (u32, u32),
+    layer: u16,
+}
 
-/// The cage's twelve edges, 8 model pixels to a side, 1 thick.
-fn cage() -> [Cuboid; 12] {
-    let (a, b) = (-4.0f32, 4.0f32);
-    let bar = |min: [f32; 3], max: [f32; 3]| cube(min, max, CAGE, 30);
-    [
-        bar([a, a, a], [b, a + 1., a + 1.]),
-        bar([a, b - 1., a], [b, b, a + 1.]),
-        bar([a, a, b - 1.], [b, a + 1., b]),
-        bar([a, b - 1., b - 1.], [b, b, b]),
-        bar([a, a, a], [a + 1., b, a + 1.]),
-        bar([b - 1., a, a], [b, b, a + 1.]),
-        bar([a, a, b - 1.], [a + 1., b, b]),
-        bar([b - 1., a, b - 1.], [b, b, b]),
-        bar([a, a, a], [a + 1., a + 1., b]),
-        bar([b - 1., a, a], [b, a + 1., b]),
-        bar([a, b - 1., a], [a + 1., b, b]),
-        bar([b - 1., b - 1., a], [b, b, b]),
-    ]
+impl TexturedBox {
+    /// Java's `ModelPart.Cube` faces, each its four corners and its texture
+    /// rectangle `(u1, v1, u2, v2)`: corner 0 takes `(u2, v1)`, 1 `(u1, v1)`,
+    /// 2 `(u1, v2)` and 3 `(u2, v2)` (`ModelPart.Polygon`).
+    fn faces(&self) -> [([Vec3; 4], [f32; 4]); 6] {
+        let (lo, hi) = (self.min - Vec3::splat(self.inflate), self.min + self.size + Vec3::splat(self.inflate));
+        let v = |x: bool, y: bool, z: bool| {
+            Vec3::new(if x { hi.x } else { lo.x }, if y { hi.y } else { lo.y }, if z { hi.z } else { lo.z })
+        };
+        let (v0, v1, v2, v3) = (v(false, false, false), v(true, false, false), v(true, true, false), v(false, true, false));
+        let (v4, v5, v6, v7) = (v(false, false, true), v(true, false, true), v(true, true, true), v(false, true, true));
+        let (w, h, d) = (self.size.x, self.size.y, self.size.z);
+        let (u, t) = self.tex_offs;
+        let (f4, f5) = (u, u + d);
+        let (f6, f7) = (f5 + w, f5 + w + w);
+        let (f8, f9) = (f5 + w + d, f5 + w + d + w);
+        let (f10, f11, f12) = (t, t + d, t + d + h);
+        [
+            ([v5, v4, v0, v1], [f5, f10, f6, f11]),
+            ([v2, v3, v7, v6], [f6, f11, f7, f10]),
+            ([v0, v4, v7, v3], [f4, f11, f5, f12]),
+            ([v1, v0, v3, v2], [f5, f11, f6, f12]),
+            ([v5, v1, v2, v6], [f6, f11, f8, f12]),
+            ([v4, v5, v6, v7], [f8, f11, f9, f12]),
+        ]
+    }
+
+    /// Pushes every face with area, cut where it crosses a tile's edge, its
+    /// model-pixel corners placed by `place`.
+    fn push(&self, out: &mut EntityMesh, place: &dyn Fn(Vec3) -> Vec3) {
+        let tiles_across = self.tex.0 / 16;
+        for (c, [u1, v1, u2, v2]) in self.faces() {
+            if u1 == u2 || v1 == v2 {
+                continue;
+            }
+            // Bilinear in the texture rectangle: `s` 0 at u1, `t` 0 at v1.
+            let at = |u: f32, v: f32| {
+                let (s, t) = ((u - u1) / (u2 - u1), (v - v1) / (v2 - v1));
+                c[1].lerp(c[0], s).lerp(c[2].lerp(c[3], s), t)
+            };
+            let (ulo, uhi) = (u1.min(u2), u1.max(u2));
+            let (vlo, vhi) = (v1.min(v2), v1.max(v2));
+            let mut tv = (vlo / 16.0).floor() * 16.0;
+            while tv < vhi {
+                let mut tu = (ulo / 16.0).floor() * 16.0;
+                while tu < uhi {
+                    let (a, b) = (ulo.max(tu), uhi.min(tu + 16.0));
+                    let (e, f) = (vlo.max(tv), vhi.min(tv + 16.0));
+                    let layer = self.layer as u32 + (tv / 16.0) as u32 * tiles_across + (tu / 16.0) as u32;
+                    // The sub-rectangle's corners in the face's own order.
+                    let (su1, su2) = if u1 < u2 { (a, b) } else { (b, a) };
+                    let (sv1, sv2) = if v1 < v2 { (e, f) } else { (f, e) };
+                    let corners = [(su2, sv1), (su1, sv1), (su1, sv2), (su2, sv2)];
+                    for i in [0, 1, 2, 0, 2, 3] {
+                        let (u, v) = corners[i];
+                        out.push(EntityVertex {
+                            pos: place(at(u, v)).to_array(),
+                            uv: [(u - tu) / 16.0, (v - tv) / 16.0],
+                            color: [255, 255, 255, 0],
+                            // The conduit glows (light 15): full brightness.
+                            light: [255, 255, 0, 255],
+                            torch: [255, 2, layer as u8, (layer >> 8) as u8],
+                        });
+                    }
+                    tu += 16.0;
+                }
+                tv += 16.0;
+            }
+        }
+    }
+}
+
+/// `createCageLayer`: `addBox(-4, -4, -4, 8, 8, 8)` on 32 × 16.
+const CAGE: TexturedBox = TexturedBox {
+    min: Vec3::splat(-4.0),
+    size: Vec3::splat(8.0),
+    tex_offs: (0.0, 0.0),
+    inflate: 0.0,
+    tex: (32, 16),
+    layer: crate::world::conduit::CAGE_TEX,
+};
+
+/// `createWindLayer`: `addBox(-8, -8, -8, 16, 16, 16)` on 64 × 32.
+fn wind(vertical: bool) -> TexturedBox {
+    use crate::world::conduit::{WIND_TEX, WIND_VERTICAL_TEX};
+    TexturedBox {
+        min: Vec3::splat(-8.0),
+        size: Vec3::splat(16.0),
+        tex_offs: (0.0, 0.0),
+        inflate: 0.0,
+        tex: (64, 32),
+        layer: if vertical { WIND_VERTICAL_TEX } else { WIND_TEX },
+    }
+}
+
+/// `createEyeLayer`: `addBox(-4, -4, 0, 8, 8, 0)` grown by 0.01, on 16 × 16.
+fn eye(open: bool) -> TexturedBox {
+    use crate::world::conduit::{CLOSED_EYE_TEX, OPEN_EYE_TEX};
+    TexturedBox {
+        min: Vec3::new(-4.0, -4.0, 0.0),
+        size: Vec3::new(8.0, 8.0, 0.0),
+        tex_offs: (0.0, 0.0),
+        inflate: 0.01,
+        tex: (16, 16),
+        layer: if open { OPEN_EYE_TEX } else { CLOSED_EYE_TEX },
+    }
+}
+
+/// `Camera.rotation` for a camera looking along `forward`:
+/// `rotationYXZ(PI - yRot, -xRot, 0)` with Java's yaw and pitch.
+fn camera_orientation(forward: Vec3) -> Quat {
+    let f = forward.try_normalize().unwrap_or(Vec3::Z);
+    let yaw = (-f.x).atan2(f.z);
+    let pitch = (-f.y).clamp(-1.0, 1.0).asin();
+    Quat::from_euler(glam::EulerRot::YXZ, PI - yaw, -pitch, 0.0)
+}
+
+/// The parts of one active conduit at `cell`, `animation` its tick count
+/// with the partial tick, `rotation` its `getActiveRotation`, `rel` the
+/// camera-relative position of the cell's corner.
+fn build_active(
+    out: &mut EntityMesh,
+    rel: Vec3,
+    animation: f32,
+    rotation: f32,
+    phase: u32,
+    hunting: bool,
+    forward: Vec3,
+) {
+    let px = 1.0 / 16.0;
+    let bob = (animation * 0.1).sin() / 2.0 + 0.5;
+    let bob = bob * bob + bob;
+    let cage_at = rel + Vec3::new(0.5, 0.3 + bob * 0.2, 0.5);
+    // `rotationAxis(rotation * (180 / PI) * (PI / 180), axis)`: radians.
+    let spin = Quat::from_axis_angle(Vec3::new(0.5, 1.0, 0.5).normalize(), rotation);
+    CAGE.push(out, &|v| cage_at + spin * (v * px));
+    let centre = rel + Vec3::splat(0.5);
+    let turn = match phase {
+        1 => Quat::from_rotation_x(FRAC_PI_2),
+        2 => Quat::from_rotation_z(FRAC_PI_2),
+        _ => Quat::IDENTITY,
+    };
+    let wind = wind(phase == 1);
+    wind.push(out, &|v| centre + turn * (v * px));
+    // `rotationXYZ(PI, 0, PI)`: a half turn about y.
+    let back = Quat::from_rotation_x(PI) * Quat::from_rotation_z(PI);
+    wind.push(out, &|v| centre + back * (v * px * 0.875));
+    let face = camera_orientation(forward) * Quat::from_rotation_z(PI) * Quat::from_rotation_y(PI);
+    eye(hunting).push(out, &|v| cage_at + face * (v * px * 0.5 * (4.0 / 3.0)));
 }
 
 /// Every active conduit within Java's 64 blocks (v1.0 Track 2).
 pub fn build_conduits(
     world: &crate::world::World,
     camera: DVec3,
+    forward: Vec3,
     view: impl Into<crate::entity::draw_distance::DrawDistance>,
     out: &mut EntityMesh,
 ) {
     let view = view.into();
-    let light = ([255, 255, 0, 255], 255);
     for (pos, c) in world.loaded_conduits() {
         if !c.active {
             continue;
         }
-        let t = c.tick_count as f32;
-        // `ConduitRenderer`: the parts bob with the tick count.
-        let bob = (t * 0.1).sin() / 2.0 + 0.5;
-        let bob = bob * bob + bob;
-        let centre = pos.as_dvec3() + DVec3::new(0.5, 0.3 + f64::from(bob) * 0.2, 0.5);
         // `BlockEntityRenderer.shouldRender` measures from the cell's centre.
         if !view.conduit(pos.as_dvec3() + DVec3::splat(0.5), camera) {
             continue;
         }
-        let rel = (centre - camera).as_vec3();
-        let axis = Vec3::new(0.5, 1.0, 0.5).normalize();
-        let spin = Quat::from_axis_angle(axis, c.active_rotation(0.0).to_radians());
-        for (i, bar) in cage().iter().enumerate() {
-            push_cuboid(out, bar, &|v: Vec3| rel + spin * v / 16.0, spin, light, ([0.0; 3], 0.0), i as f32);
-        }
-        // The eye turns to the viewer.
-        let to_camera = -rel;
-        let yaw = to_camera.x.atan2(to_camera.z);
-        let pitch = -(to_camera.y).atan2(to_camera.x.hypot(to_camera.z));
-        let face = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(pitch);
-        let iris = if c.hunting { HUNT } else { IRIS };
-        for (j, (min, max, colour)) in [
-            ([-2.0, -2.0, 0.0], [2.0, 2.0, 0.5], EYE_WHITE),
-            ([-1.2, -1.2, 0.5], [1.2, 1.2, 0.8], iris),
-            ([-0.5, -0.5, 0.8], [0.5, 0.5, 1.0], PUPIL),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let part = cube(min, max, colour, 0);
-            push_cuboid(
-                out,
-                &part,
-                &|v: Vec3| rel + face * (v + Vec3::Z * 3.2) / 16.0,
-                face,
-                light,
-                ([0.0; 3], 0.0),
-                20.0 + j as f32,
-            );
-        }
+        let rel = (pos.as_dvec3() - camera).as_vec3();
+        let animation = c.tick_count as f32;
+        let phase = c.tick_count / 66 % 3;
+        build_active(out, rel, animation, c.active_rotation(0.0), phase, c.hunting, forward);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Java's box layout: the cage's faces take the 8 × 8 squares at
+    /// (8, 0), (16, 0) and along the second row; the wind's 16 × 16 faces
+    /// tile its 64 × 32 texture; a face crossing a tile's edge is cut there.
+    #[test]
+    fn faces_take_javas_box_layout() {
+        let rects: Vec<[f32; 4]> = CAGE.faces().iter().map(|f| f.1).collect();
+        assert_eq!(
+            rects,
+            vec![
+                [8.0, 0.0, 16.0, 8.0],
+                [16.0, 8.0, 24.0, 0.0],
+                [0.0, 8.0, 8.0, 16.0],
+                [8.0, 8.0, 16.0, 16.0],
+                [16.0, 8.0, 24.0, 16.0],
+                [24.0, 8.0, 32.0, 16.0],
+            ]
+        );
+        let mut out = EntityMesh::default();
+        CAGE.push(&mut out, &|v| v);
+        assert_eq!(out.len(), 6 * 6, "six faces, one quad each");
+        let mut out = EntityMesh::default();
+        wind(false).push(&mut out, &|v| v);
+        assert_eq!(out.len(), 6 * 6);
+        let layers: std::collections::BTreeSet<u16> =
+            out.iter().map(|v| u16::from(v.torch[2]) | u16::from(v.torch[3]) << 8).collect();
+        let w = crate::world::conduit::WIND_TEX;
+        assert_eq!(layers, [w + 1, w + 2, w + 4, w + 5, w + 6, w + 7].into_iter().collect());
+        // The shell's 6 × 6 × 6 layout on 32 × 16 crosses the tile edge at
+        // u 16 with its top (12..18): two quads there.
+        let shell = TexturedBox { min: Vec3::splat(-3.0), size: Vec3::splat(6.0), ..CAGE };
+        let mut out = EntityMesh::default();
+        shell.push(&mut out, &|v| v);
+        assert_eq!(out.len(), 8 * 6);
+        // The eye has its two faces only.
+        let mut out = EntityMesh::default();
+        eye(true).push(&mut out, &|v| v);
+        assert_eq!(out.len(), 2 * 6);
+    }
+
+    /// The parts: the cage turns `getActiveRotation` radians (Java's
+    /// degrees-to-radians round trip), the wind spans the cell, the eye
+    /// faces the camera.
+    #[test]
+    fn an_active_conduit_draws_javas_parts() {
+        let mut out = EntityMesh::default();
+        build_active(&mut out, Vec3::ZERO, 0.0, 0.0, 0, false, Vec3::Z);
+        // Cage 6 quads, two winds 6 each, eye 2.
+        assert_eq!(out.len(), (6 + 6 + 6 + 2) * 6);
+        let (lo, hi) = out.iter().fold((Vec3::splat(9.0), Vec3::splat(-9.0)), |(lo, hi), v| {
+            (lo.min(Vec3::from(v.pos)), hi.max(Vec3::from(v.pos)))
+        });
+        assert!((lo - Vec3::ZERO).abs().max_element() < 1e-4 && (hi - Vec3::ONE).abs().max_element() < 1e-4);
+        // A quarter turn of the cage in radians moves its corner a lot.
+        let corner = |rotation: f32| {
+            let mut out = EntityMesh::default();
+            build_active(&mut out, Vec3::ZERO, 0.0, rotation, 0, false, Vec3::Z);
+            Vec3::from(out[0].pos)
+        };
+        assert!(corner(0.0).distance(corner(-FRAC_PI_2)) > 0.2);
+        // The eye's plane faces along the camera's line of sight.
+        let mut out = EntityMesh::default();
+        build_active(&mut out, Vec3::ZERO, 0.0, 0.0, 0, true, Vec3::X);
+        let eye: Vec<Vec3> = out[out.len() - 12..].iter().map(|v| Vec3::from(v.pos)).collect();
+        let normal = (eye[1] - eye[0]).cross(eye[2] - eye[0]).normalize();
+        assert!(normal.x.abs() > 0.99, "{normal}");
     }
 }

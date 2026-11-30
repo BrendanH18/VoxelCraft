@@ -955,8 +955,9 @@ impl Entities {
         let mut due = Vec::new();
         // R8c: generation 7's with their chunk (Java's `postProcess`).
         let with_chunk = world.structure_entities_with_chunk();
+        let ready = |p: IVec3| if with_chunk { world.loaded(p) } else { world.entity_ticking(p) };
         world.village_residents(&mut |p, r| {
-            if !self.villager_births.contains(&p) && if with_chunk { world.loaded(p) } else { world.entity_ticking(p) } {
+            if !self.villager_births.contains(&p) && ready(p) {
                 due.push((p, r));
             }
         });

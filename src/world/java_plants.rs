@@ -335,12 +335,10 @@ fn test(pred: &Value, r: &mut Reader, p: IVec3) -> bool {
                 // R8c: `CactusBlock.canSurvive`: nothing solid (or lava)
                 // beside it, a cactus or `#supports_cactus` (sand) below and
                 // no liquid above.
-                let sides = [IVec3::X, -IVec3::X, IVec3::Z, -IVec3::Z]
-                    .into_iter()
-                    .all(|d| {
-                        let n = r.get(at + d);
-                        !n.is_solid() && n != Block::LAVA
-                    });
+                let sides = [IVec3::X, -IVec3::X, IVec3::Z, -IVec3::Z].into_iter().all(|d| {
+                    let n = r.get(at + d);
+                    !n.is_solid() && n != Block::LAVA
+                });
                 let below = r.get(at - IVec3::Y);
                 sides
                     && matches!(below, Block::CACTUS | Block::SAND | Block::RED_SAND)

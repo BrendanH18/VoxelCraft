@@ -2212,6 +2212,18 @@ impl Game {
     /// report completion on the frame after.
     fn screenshot_done(&mut self) -> bool {
         let Some(path) = self.screenshot.clone() else { return false };
+        // R8c: `--gateway-age` holds the gateways' age from the settled world
+        // until the capture: a spawn beam lasts 200 ticks, fewer than a
+        // software renderer's frames can take, so a one-off setting had
+        // passed before the frame was drawn (R8b's missing capture).
+        if self.screenshot_state >= 1
+            && let Some(age) = self.gateway_age
+            && let Some(fight) = &mut self.mobs.entities.fight
+        {
+            for g in &mut fight.gateway_entities.list {
+                (g.age, g.cooldown) = (age, 0);
+            }
+        }
         let settled = self.world.loaded_chunks() > 0 && self.world.pending_jobs() == 0;
         if self.open_trading
             && self.placed
@@ -2248,7 +2260,7 @@ impl Game {
                     || self.screenshot_settled.get_or_insert_with(Instant::now).elapsed() >= SCREENSHOT_FLUID_WAIT)
                 && self.mobs.waited() =>
             {
-                if let Some(age) = self.gateway_age.take()
+                if let Some(age) = self.gateway_age
                     && let Some(fight) = &mut self.mobs.entities.fight
                 {
                     // Gateways within 24 blocks join the fight's list if
@@ -2730,7 +2742,7 @@ impl Game {
             verts,
         );
         crate::entity::model::build_beacon_beams(&self.world, camera, scene.time, draw, verts);
-        crate::entity::model::build_conduits(&self.world, camera, draw, verts);
+        crate::entity::model::build_conduits(&self.world, camera, forward, draw, verts);
         crate::entity::model::build_spawner_displays(&self.world, camera, alpha, draw, verts);
         if let Some(age) = self.elder_curse {
             crate::entity::model::build_elder_curse(age as f32 + alpha as f32, forward, verts);
