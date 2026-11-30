@@ -272,6 +272,7 @@ impl Game {
             sprinting: self.session.player.sprinting,
             blocking: self.session.blocking(),
             fall_flying: self.session.player.fall_flying,
+            fall_distance: self.session.player.collision_context().fall_distance,
             passenger: self.session.player.vehicle.is_some(),
             flying: self.session.player.flying,
             vel: self.session.player.vel,

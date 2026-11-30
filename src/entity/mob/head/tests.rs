@@ -109,10 +109,10 @@ fn the_body_follows_a_still_head_and_holds_it_while_moving() {
 }
 
 /// `LookAtPlayerGoal(Player, 6)` at the default 0.02 chance per full
-/// update: a panda (a 6-block look goal like the cow's; cows run theirs in
-/// their registered selector since R10, `mob::registered`, and polar bears
-/// since R11b) looks at a player 5 blocks off for 20 to 39 full updates, and
-/// never at one 7 blocks off.
+/// update: an iron golem (a 6-block look goal like the cow's; cows run
+/// theirs in their registered selector since R10, `mob::registered`, polar
+/// bears since R11b and pandas since R11e) looks at a player 5 blocks off
+/// for 20 to 39 full updates, and never at one 7 blocks off.
 #[test]
 fn a_cow_looks_at_a_nearby_player_for_javas_time() {
     let w = Grid::flat(64);
@@ -121,7 +121,7 @@ fn a_cow_looks_at_a_nearby_player_for_javas_time() {
     let far = ctx(&[DVec3::new(0.5, 64.0, 7.5)]);
     for seed in 0..10 {
         let mut rng = Rng::new(seed);
-        let mut m = mob(MobKind::Panda);
+        let mut m = mob(MobKind::IronGolem);
         for _ in 0..400 {
             m.head_goals(&w, &far, &mut rng, true);
             assert!(!matches!(m.head.running, Some((_, Running::LookAt { .. }))), "too far");

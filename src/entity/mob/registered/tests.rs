@@ -86,7 +86,8 @@ fn registered_tables_hold_every_goal_with_javas_flags() {
     assert_eq!((find(Slot::Sit).priority, find(Slot::Sit).flags), (2, JUMP | MOVE));
     assert_eq!((find(Slot::Melee).priority, find(Slot::Melee).flags), (5, MOVE | LOOK));
     assert_eq!((find(Slot::Beg).priority, find(Slot::Beg).flags), (9, LOOK));
-    assert!(table(MobKind::Zombie).is_none() && table(MobKind::Fox).is_none());
+    // R11e: foxes run their whole table too (`mob::fox`); zombies their own.
+    assert!(table(MobKind::Zombie).is_none() && table(MobKind::Fox).is_some());
 }
 
 /// A tempted cow's `TemptGoal` (3) holds `MOVE` and `LOOK`, so neither look

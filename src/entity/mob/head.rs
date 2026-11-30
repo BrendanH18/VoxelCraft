@@ -856,12 +856,7 @@ impl Mob {
         if table.is_empty() {
             return;
         }
-        // `PandaBreedGoal.canUse`: `lookAtPlayerGoal.setTarget` with the
-        // nearest player by `BREED_TARGETING` (non-combat, 8 blocks).
-        if let Some(p) = self.panda.as_mut().filter(|p| p.look_at_nearest) {
-            p.look_at_nearest = false;
-            self.head.preset = self.nearest_player(world, ctx, 8.0, false, |_| true).map(|t| t.id);
-        }
+        self.panda_preset_look(world, ctx);
         let full = self.head.ticks.wrapping_add(self.uid).is_multiple_of(2) || self.head.ticks <= 1;
         // `updateControlFlags`: a mob passenger steering this mob disables
         // MOVE and LOOK.
@@ -961,6 +956,15 @@ impl Mob {
                 (e.priority, random || matches!(e.goal, Idle::LookAt { interact: true, .. }), random)
             })
             .collect()
+    }
+
+    /// `PandaBreedGoal.canUse`: `lookAtPlayerGoal.setTarget` with the
+    /// nearest player by `BREED_TARGETING` (non-combat, 8 blocks).
+    pub(super) fn panda_preset_look<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx) {
+        if let Some(p) = self.panda.as_mut().filter(|p| p.look_at_nearest) {
+            p.look_at_nearest = false;
+            self.head.preset = self.nearest_player(world, ctx, 8.0, false, |_| true).map(|t| t.id);
+        }
     }
 
     /// R10: look goal `i`'s `canUse` and `start` on the shared selector.

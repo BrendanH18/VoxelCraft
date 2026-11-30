@@ -332,8 +332,11 @@ impl Entities {
                             && t.is_multiple_of(5)
                             && let Some(cue) = m.pet_cue(PetCall::Purr)
                         {
-                            events
-                                .push(EntityEvent::Sound { sound: MobSound::Event(cue), pos: m.pos + DVec3::Y * 0.5 });
+                            // R11e: `handleLieDown`'s volume, `0.6 + 0.4 ×
+                            // (r - r)`, at pitch 1.
+                            let volume = 0.6 + 0.4 * (self.rng.next_f32() - self.rng.next_f32());
+                            let sound = MobSound::EventWith(cue, (volume * 1000.0).round() as u16, 1000);
+                            events.push(EntityEvent::Sound { sound, pos: m.pos + DVec3::Y * 0.5 });
                         }
                     }
                 }

@@ -32,6 +32,8 @@ pub struct State {
     found: Option<Foe>,
     goal_target: Option<Foe>,
     memory: u16,
+    /// R11e: `ResetUniversalAngerTargetGoal.lastHurtByPlayerTimestamp`.
+    reset_seen: u32,
 }
 impl Default for State {
     fn default() -> Self {
@@ -51,6 +53,7 @@ impl Default for State {
             found: None,
             goal_target: None,
             memory: 60,
+            reset_seen: 0,
         }
     }
 }
@@ -84,13 +87,13 @@ fn intersects(a: DVec3, ashape: Shape, b: DVec3, bshape: Shape, xz: f64, y: f64)
         && a.y + ashape.height + y > b.y
 }
 /// R11c: `PolarBear.registerGoals`' target selector (each holds `TARGET`;
-/// `ResetUniversalAngerTargetGoal`, 5, has no flags and runs in
-/// [`super::neutral`]).
-const POLAR_TARGET_SPECS: [super::mob::selector::Spec; 4] = [
+/// R11e: `ResetUniversalAngerTargetGoal`, 5, which has no flags, too).
+const POLAR_TARGET_SPECS: [super::mob::selector::Spec; 5] = [
     super::mob::selector::spec(1, super::mob::selector::TARGET),
     super::mob::selector::spec(2, super::mob::selector::TARGET),
     super::mob::selector::spec(3, super::mob::selector::TARGET),
     super::mob::selector::spec(4, super::mob::selector::TARGET),
+    super::mob::selector::spec(5, 0),
 ];
 
 /// The polar bear's target goals (all `mustSee`):
@@ -102,6 +105,10 @@ const POLAR_TARGET_SPECS: [super::mob::selector::Spec; 4] = [
 ///    reach.
 /// 2. `NearestAttackableTargetGoal<Player>(10, isAngryAt)`.
 /// 3. `NearestAttackableTargetGoal<Fox>(10, mustReach)`, adults only.
+/// 4. R11e: `ResetUniversalAngerTargetGoal(alertOthersOfSameType false)`:
+///    under `universal_anger`, a player's hurt it hasn't answered makes it
+///    forget its target and anger and start the timer again, angry at every
+///    player (`forgetCurrentTargetAndRefreshUniversalAnger`).
 ///
 /// `TargetGoal.canContinueToUse`: the target (or the hurt goal's
 /// `targetMob`) attackable within the follow range, seen within
@@ -183,6 +190,12 @@ impl<W: MobWorld + ?Sized> super::mob::selector::Host for PolarTargets<'_, W> {
                 let pick = |p: &super::Target| universal || angry_now && angry == Some(Foe::Player(p.id));
                 self.nearest_player(20.0, false, pick)
             }
+            // `ResetUniversalAngerTargetGoal.canUse`: `universal_anger` and
+            // `wasHurtByPlayer` (a player's hurt newer than the last answered).
+            4 => {
+                return self.e.neutral_universal_anger
+                    && matches!(self.s.hurt, Some((Foe::Player(_), stamp)) if stamp != self.s.reset_seen);
+            }
             _ => {
                 if baby || self.rng.next_int(super::mob::selector::reduced(10) as u32) != 0 {
                     return false;
@@ -204,6 +217,10 @@ impl<W: MobWorld + ?Sized> super::mob::selector::Host for PolarTargets<'_, W> {
     }
 
     fn can_continue(&mut self, goal: usize) -> bool {
+        // `Goal.canContinueToUse` is `canUse`, false once answered.
+        if goal == 4 {
+            return false;
+        }
         let held = if goal == 0 { self.s.goal_target } else { None };
         let Some(foe) = self.s.current.map(|a| a.foe).or(held) else { return false };
         let Some(a) = self.e.polar_aim(foe, self.ctx) else { return false };
@@ -227,6 +244,18 @@ impl<W: MobWorld + ?Sized> super::mob::selector::Host for PolarTargets<'_, W> {
     }
 
     fn start(&mut self, goal: usize) {
+        if goal == 4 {
+            // `forgetCurrentTargetAndRefreshUniversalAnger`: `stopBeingAngry`
+            // (no hurt, anger target or target) and `startPersistentAngerTimer`.
+            if let Some((_, stamp)) = self.s.hurt.take() {
+                self.s.reset_seen = stamp;
+            }
+            self.s.angry_at = None;
+            self.s.current = None;
+            self.s.pending = None;
+            self.s.anger_end = end(self.now, self.rng);
+            return;
+        }
         self.s.unseen = 0;
         self.s.memory = 60;
         let target = if goal == 0 {
@@ -241,7 +270,10 @@ impl<W: MobWorld + ?Sized> super::mob::selector::Host for PolarTargets<'_, W> {
         self.s.current = target.and_then(|f| self.e.polar_aim(f, self.ctx));
     }
 
-    fn stop(&mut self, _goal: usize) {
+    fn stop(&mut self, goal: usize) {
+        if goal == 4 {
+            return;
+        }
         self.s.current = None;
         self.s.goal_target = None;
     }
@@ -265,19 +297,21 @@ impl Entities {
             let s = m.polar_bear.as_mut().unwrap();
             if i == index {
                 // R11c: its own `HurtByTargetGoal` takes the hurt on the
-                // next full update (`getLastHurtByMobTimestamp`); the anger
-                // is held from the hurt, as before.
+                // next full update (`getLastHurtByMobTimestamp`). R11e: so
+                // does the anger: `updatePersistentAnger` starts it once that
+                // goal has set the target (or, under `universal_anger`,
+                // `ResetUniversalAngerTargetGoal` starts it for every player).
                 s.hurt = Some((foe, now as u32 ^ 0x8000_0000));
-                s.angry_at = (!universal).then_some(foe);
-                s.anger_end = end(now, &mut self.rng);
                 continue;
             }
-            // A cub's goal alerts the adults (`alertOther`: `setTarget`).
-            s.angry_at = (!universal).then_some(foe);
-            s.pending = (!universal).then_some(foe);
-            s.current = None;
-            s.anger_end = end(now, &mut self.rng);
-            s.unseen = 0;
+            // A cub's goal alerts the adults (`alertOther`: `setTarget`; not
+            // under `universal_anger`, where a player's hurt starts no hurt
+            // goal); their anger follows the target.
+            if !universal {
+                s.pending = Some(foe);
+                s.current = None;
+                s.unseen = 0;
+            }
         }
         // The cub's own goal starts, alerts and stops at once.
         if baby && let Some(s) = self.mobs[index].polar_bear.as_mut() {

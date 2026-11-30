@@ -82,8 +82,8 @@ pub(crate) enum Slot {
     /// spits in `Entities::tick_llamas`.
     Spit,
     /// R11c: goal `i` of the kind's own goals (cats' and ocelots' in
-    /// [`super::feline`]), dispatched by [`Mob::own_can_use`] and its
-    /// siblings.
+    /// [`super::feline`]; R11e: foxes' in [`super::fox`]), dispatched by
+    /// [`Mob::own_can_use`] and its siblings.
     Own(u8),
 }
 
@@ -270,6 +270,13 @@ const TABLES: &[&[Reg]] = &[
     super::feline::OCELOT,
     super::rabbit::RABBIT,
     super::parrot::PARROT,
+    // R11e.
+    super::fox::FOX,
+    super::turtle::TURTLE,
+    super::fish::SCHOOLING,
+    super::fish::PUFFERFISH,
+    super::fish::SQUID,
+    super::panda_ai::PANDA,
 ];
 
 /// The goals `kind` registers, if its whole table runs on the shared
@@ -293,6 +300,13 @@ pub(crate) fn table(kind: MobKind) -> Option<&'static [Reg]> {
         K::Ocelot => super::feline::OCELOT,
         K::Rabbit => super::rabbit::RABBIT,
         K::Parrot => super::parrot::PARROT,
+        // R11e.
+        K::Fox => super::fox::FOX,
+        K::Turtle => super::turtle::TURTLE,
+        K::Cod | K::Salmon | K::TropicalFish => super::fish::SCHOOLING,
+        K::Pufferfish => super::fish::PUFFERFISH,
+        K::Squid | K::GlowSquid => super::fish::SQUID,
+        K::Panda => super::panda_ai::PANDA,
         _ => return None,
     })
 }
@@ -368,7 +382,13 @@ impl<W: MobWorld + ?Sized> Host for Animal<'_, W> {
                     _ => self.m.goal_can_use(world, ctx, self.rng, e),
                 }
             }
-            S::Look(l) => self.m.look_slot_can_use(world, ctx, self.rng, l),
+            S::Look(l) => {
+                // R11e: `PandaBreedGoal` pointed the panda's look goal.
+                if self.m.panda.is_some() {
+                    self.m.panda_preset_look(world, ctx);
+                }
+                self.m.look_slot_can_use(world, ctx, self.rng, l)
+            }
             S::Beg => self.m.beg_can_use(world, ctx),
             S::EatGrass => {
                 // This game saves the meal's timer (Java keeps it in the
@@ -398,6 +418,12 @@ impl<W: MobWorld + ?Sized> Host for Animal<'_, W> {
             S::Table(t) => {
                 let e = self.entry(t);
                 match e.goal {
+                    // R11e: `PandaPanicGoal.canContinueToUse`: a sitting
+                    // panda stops (and its navigation with it).
+                    G::Panic if self.m.panda.as_ref().is_some_and(|s| s.sitting) => {
+                        self.m.nav.stop();
+                        false
+                    }
                     G::Panic => self.m.ai == Ai::Panic,
                     // `RandomStrollGoal.canContinueToUse`: the path runs.
                     G::Stroll => self.m.ai == Ai::Wander && self.m.path_move,
@@ -417,7 +443,7 @@ impl<W: MobWorld + ?Sized> Host for Animal<'_, W> {
             S::PolarMelee => self.m.polar_melee_target(),
             S::Caravan => self.m.caravan_can_continue(),
             S::Spit => self.m.spit_target(),
-            S::Own(i) => self.m.own_can_continue(world, ctx, i),
+            S::Own(i) => self.m.own_can_continue(world, ctx, self.rng, i),
         }
     }
 
@@ -425,7 +451,7 @@ impl<W: MobWorld + ?Sized> Host for Animal<'_, W> {
         match self.table[goal].slot {
             S::Float | S::Look(_) | S::PolarMelee | S::Caravan | S::Spit => {}
             S::RunAround => self.m.run_around_start(self.world),
-            S::Own(i) => self.m.own_start(self.world, self.rng, i),
+            S::Own(i) => self.m.own_start(self.world, self.ctx, self.rng, i),
             S::Stand => self.m.random_stand_start(),
             S::Melee => self.m.wolf_melee_start(),
             S::Leap => self.m.wolf_leap_start(self.ctx),
@@ -477,7 +503,7 @@ impl<W: MobWorld + ?Sized> Host for Animal<'_, W> {
     fn stop(&mut self, goal: usize) {
         match self.table[goal].slot {
             S::Float | S::Leap | S::RunAround | S::Stand => {}
-            S::Own(i) => self.m.own_stop(self.rng, i),
+            S::Own(i) => self.m.own_stop(self.world, self.rng, i),
             // `MeleeAttackGoal.stop`: the navigation stops.
             S::PolarMelee => self.m.stop_navigation(),
             S::Caravan => self.m.caravan_stop(),
@@ -650,7 +676,11 @@ impl Mob {
             .position(|e| e.goal == G::Panic)
             .and_then(|t| index_of(self.kind, S::Table(t as u8)))
             .is_some_and(|i| sel.running(i));
-        if full && self.ai == Ai::Panic && !panic {
+        // R11e: the turtle's own `TurtlePanicGoal` keeps trying while the
+        // hit is fresh (`turtle_after_goals`).
+        // R11e: so do the fish's (`mob::fish`).
+        if full && self.ai == Ai::Panic && !panic && self.kind != MobKind::Turtle && !super::fish::own_panic(self.kind)
+        {
             self.ai = Ai::Idle;
             self.path_move = false;
         }
@@ -719,12 +749,20 @@ impl Mob {
             MobKind::Cat | MobKind::Ocelot => self.feline_can_use(w, ctx, rng, i),
             MobKind::Rabbit => self.rabbit_can_use(w, rng, i),
             MobKind::Parrot => self.parrot_can_use(w, ctx, rng, i),
+            MobKind::Fox => self.fox_own_can_use(w, ctx, rng, i),
+            MobKind::Turtle => self.turtle_can_use(w, ctx, rng, i),
+            MobKind::Panda => self.panda_can_use(w, rng, i),
+            k if k.is_fish() || matches!(k, MobKind::Squid | MobKind::GlowSquid) => self.fish_can_use(w, ctx, rng, i),
             _ => false,
         }
     }
 
-    pub(super) fn own_can_continue<W: MobWorld + ?Sized>(&mut self, w: &W, ctx: &Ctx, i: u8) -> bool {
+    pub(super) fn own_can_continue<W: MobWorld + ?Sized>(&mut self, w: &W, ctx: &Ctx, rng: &mut Rng, i: u8) -> bool {
         match self.kind {
+            MobKind::Fox => self.fox_own_can_continue(w, ctx, rng, i),
+            MobKind::Turtle => self.turtle_can_continue(i),
+            MobKind::Panda => self.panda_can_continue(rng, i),
+            k if k.is_fish() || matches!(k, MobKind::Squid | MobKind::GlowSquid) => self.fish_can_continue(ctx, i),
             MobKind::Cat | MobKind::Ocelot => self.feline_can_continue(w, ctx, i),
             MobKind::Rabbit => self.rabbit_can_continue(w, i),
             MobKind::Parrot => self.parrot_can_continue(ctx, i),
@@ -732,19 +770,27 @@ impl Mob {
         }
     }
 
-    pub(super) fn own_start<W: MobWorld + ?Sized>(&mut self, w: &W, rng: &mut Rng, i: u8) {
+    pub(super) fn own_start<W: MobWorld + ?Sized>(&mut self, w: &W, ctx: &Ctx, rng: &mut Rng, i: u8) {
         match self.kind {
             MobKind::Cat | MobKind::Ocelot => self.feline_start(w, rng, i),
             MobKind::Rabbit => self.rabbit_start(w, rng, i),
             MobKind::Parrot => self.parrot_start(w, i),
+            MobKind::Fox => self.fox_own_start(w, ctx, rng, i),
+            MobKind::Turtle => self.turtle_start(w, rng, i),
+            MobKind::Panda => self.panda_start(w, i),
+            k if k.is_fish() || matches!(k, MobKind::Squid | MobKind::GlowSquid) => self.fish_start(w, i),
             _ => {}
         }
     }
 
-    pub(super) fn own_stop(&mut self, rng: &mut Rng, i: u8) {
+    pub(super) fn own_stop<W: MobWorld + ?Sized>(&mut self, w: &W, rng: &mut Rng, i: u8) {
         match self.kind {
             MobKind::Cat | MobKind::Ocelot => self.feline_stop(rng, i),
             MobKind::Parrot => self.parrot_stop(i),
+            MobKind::Fox => self.fox_own_stop(w, rng, i),
+            MobKind::Turtle => self.turtle_stop(i),
+            MobKind::Panda => self.panda_stop(rng, i),
+            k if k.is_fish() => self.fish_stop(i),
             _ => {}
         }
     }
@@ -755,6 +801,10 @@ impl Mob {
             MobKind::Cat | MobKind::Ocelot => self.feline_tick(w, ctx, i),
             MobKind::Rabbit => self.rabbit_tick(w, i),
             MobKind::Parrot => self.parrot_tick(w, i),
+            MobKind::Fox => self.fox_own_tick(i),
+            MobKind::Turtle => self.turtle_goal_tick(w, ctx, rng, i),
+            MobKind::Panda => self.panda_goal_tick(i),
+            k if k.is_fish() || matches!(k, MobKind::Squid | MobKind::GlowSquid) => self.fish_goal_tick(w, ctx, rng, i),
             _ => {}
         }
     }
@@ -765,6 +815,8 @@ impl Mob {
             MobKind::Cat | MobKind::Ocelot => self.feline_wish(w),
             MobKind::Rabbit => self.rabbit_wish(w),
             MobKind::Parrot => self.parrot_wish(w),
+            MobKind::Turtle => self.turtle_wish(w),
+            k if k.is_fish() => self.fish_wish(w),
             _ => None,
         }
     }

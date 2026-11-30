@@ -124,6 +124,7 @@ impl Agents {
             passenger: b.agent.session.player.vehicle.is_some(),
             flying: b.agent.session.player.flying,
             fall_flying: b.agent.session.player.fall_flying,
+            fall_distance: b.agent.session.player.collision_context().fall_distance,
             vel: b.agent.session.player.vel,
             ..Target::new(b.id, b.agent.session.player.pos, b.agent.targetable())
         })
