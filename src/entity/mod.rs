@@ -76,6 +76,7 @@ pub mod ocelot;
 pub mod orb;
 pub mod panda;
 pub mod pearl;
+pub mod pets;
 pub mod phantom;
 pub mod piglin_ride;
 mod piston_push;
@@ -85,6 +86,7 @@ pub mod polar_bear;
 pub mod portal_travel;
 pub mod potion;
 mod projectile;
+pub mod pufferfish;
 pub mod raid;
 mod replica;
 pub mod saved_projectiles;
@@ -301,6 +303,13 @@ pub enum MobSound {
     /// R11b: a cow's, pig's or chicken's call in its sound variant: the
     /// variant and the call (0 ambient, 1 hurt, 2 death).
     Farm(animals::FarmVoice, u8),
+    /// R16b: a Java event with its own sound ([`crate::event_cues`]) at
+    /// its Java volume and pitch roll: wolves' and cats' sound sets, the
+    /// pufferfish's puffing and stings, block entities' ambience.
+    Event(crate::event_cues::Cue),
+    /// R16b: an event cue at a volume and pitch the entity rolled, in
+    /// thousandths (a lying cat's purr: `0.6 + 0.4 × (r - r)`, pitch 1).
+    EventWith(crate::event_cues::Cue, u16, u16),
 }
 
 /// Something an entity did that the game needs to react to.
@@ -3139,6 +3148,8 @@ impl Entities {
     ) -> Option<u16> {
         let index = self.bobbers.iter().position(|b| b.owner == owner)?;
         let bobber = self.bobbers.swap_remove(index);
+        // R16b: `FishingRodItem.use`'s `FISHING_BOBBER_RETRIEVE` at the player.
+        self.play_cue_at(crate::event_cues::Cue::FishingBobberRetrieve, player_pos + DVec3::Y);
         let jungle = world.cave_biome(bobber.pos.floor().as_ivec3()).is_jungle();
         let got = bobber.retrieve(&mut self.rng, loot, owner_luck, jungle);
         // Java's `pullEntity`: a snagged mob gains a tenth of the way to the

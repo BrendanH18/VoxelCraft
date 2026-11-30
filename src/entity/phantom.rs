@@ -13,6 +13,9 @@ pub struct State {
     pub anchor: DVec3,
     pub swooping: bool,
     pub cat_near: bool,
+    /// R16b: the swoop just ended for a cat nearby; the cats hiss
+    /// (`PhantomSweepAttackGoal.canContinueToUse`'s `Cat.hiss`).
+    pub cat_scare: bool,
     target: Option<PlayerId>,
     next_sweep: i32,
     scan: i32,
@@ -32,6 +35,7 @@ impl State {
             anchor: pos.floor() + DVec3::Y * 5.,
             swooping: false,
             cat_near: false,
+            cat_scare: false,
             target: None,
             next_sweep: 10,
             scan: 20,
@@ -181,6 +185,7 @@ impl Mob {
                 }
             }
             if s.swooping && (s.cat_near || s.collision || self.hurt > 0.) {
+                s.cat_scare = s.cat_near;
                 s.swooping = false;
                 s.target = None;
                 target = None;

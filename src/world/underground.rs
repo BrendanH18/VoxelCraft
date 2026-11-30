@@ -113,7 +113,11 @@ pub(super) fn decorate(
         columns: FxHashMap::default(),
         nodes: FxHashMap::default(),
     };
-    super::deep_dark::decorate(&mut ctx, blocks);
+    // Generation 7 grows Java's sculk patches and veins instead
+    // (`world::terrain::java_placed`, R7b).
+    if generator.generation < Generation::V7 {
+        super::deep_dark::decorate(&mut ctx, blocks);
+    }
     if generator.generation >= Generation::V7 {
         // Java's fluid springs step comes before the vegetal decoration's
         // glow lichen.
