@@ -148,7 +148,7 @@ impl Entities {
     /// golems wearing a poppy). Returns whether one was.
     pub fn shear_dispensed(&mut self, cell: IVec3) -> bool {
         // A lead tied to a fence in the cell comes off too.
-        if self.break_fence_knot(cell) {
+        if self.shear_fence_knot(cell) {
             return true;
         }
         for i in self.mobs_in_cell(cell) {

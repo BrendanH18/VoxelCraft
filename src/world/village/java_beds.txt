@@ -1,0 +1,105 @@
+# R8 (GEN-05b): each Java 26.3 village template's bed colours, read from the
+# jar's data/minecraft/structure/village templates (tools/extract_java_structure_markers.py).
+# One line per template with beds: its location, then its colours.
+village/desert/houses/desert_medium_house_1 lime
+village/desert/houses/desert_medium_house_2 green lime
+village/desert/houses/desert_small_house_1 cyan
+village/desert/houses/desert_small_house_2 green
+village/desert/houses/desert_small_house_3 green
+village/desert/houses/desert_small_house_4 cyan
+village/desert/houses/desert_small_house_5 lime
+village/desert/houses/desert_small_house_6 green
+village/desert/houses/desert_small_house_7 lime
+village/desert/houses/desert_small_house_8 lime
+village/desert/zombie/houses/desert_medium_house_1 lime
+village/desert/zombie/houses/desert_medium_house_2 green lime
+village/desert/zombie/houses/desert_small_house_1 cyan
+village/desert/zombie/houses/desert_small_house_2 green
+village/desert/zombie/houses/desert_small_house_3 green
+village/desert/zombie/houses/desert_small_house_4 cyan
+village/desert/zombie/houses/desert_small_house_5 lime
+village/desert/zombie/houses/desert_small_house_6 green
+village/desert/zombie/houses/desert_small_house_7 lime
+village/desert/zombie/houses/desert_small_house_8 lime
+village/plains/houses/plains_big_house_1 white
+village/plains/houses/plains_medium_house_1 white
+village/plains/houses/plains_medium_house_2 yellow
+village/plains/houses/plains_small_house_1 white
+village/plains/houses/plains_small_house_2 yellow
+village/plains/houses/plains_small_house_3 yellow
+village/plains/houses/plains_small_house_4 white
+village/plains/houses/plains_small_house_5 white
+village/plains/houses/plains_small_house_6 white
+village/plains/houses/plains_small_house_7 yellow
+village/plains/houses/plains_small_house_8 white
+village/plains/zombie/houses/plains_big_house_1 white
+village/plains/zombie/houses/plains_medium_house_1 white
+village/plains/zombie/houses/plains_medium_house_2 yellow
+village/plains/zombie/houses/plains_small_house_1 white
+village/plains/zombie/houses/plains_small_house_2 yellow
+village/plains/zombie/houses/plains_small_house_3 yellow
+village/plains/zombie/houses/plains_small_house_4 white
+village/plains/zombie/houses/plains_small_house_5 white
+village/plains/zombie/houses/plains_small_house_6 white
+village/plains/zombie/houses/plains_small_house_7 yellow
+village/plains/zombie/houses/plains_small_house_8 white
+village/savanna/houses/savanna_medium_house_1 orange
+village/savanna/houses/savanna_medium_house_2 orange
+village/savanna/houses/savanna_small_house_1 orange
+village/savanna/houses/savanna_small_house_2 red
+village/savanna/houses/savanna_small_house_3 red
+village/savanna/houses/savanna_small_house_4 orange
+village/savanna/houses/savanna_small_house_5 orange
+village/savanna/houses/savanna_small_house_6 orange
+village/savanna/houses/savanna_small_house_7 orange
+village/savanna/houses/savanna_small_house_8 orange
+village/savanna/zombie/houses/savanna_medium_house_1 orange
+village/savanna/zombie/houses/savanna_medium_house_2 orange
+village/savanna/zombie/houses/savanna_small_house_1 orange
+village/savanna/zombie/houses/savanna_small_house_2 red
+village/savanna/zombie/houses/savanna_small_house_3 orange
+village/savanna/zombie/houses/savanna_small_house_4 orange
+village/savanna/zombie/houses/savanna_small_house_5 orange
+village/savanna/zombie/houses/savanna_small_house_6 orange
+village/savanna/zombie/houses/savanna_small_house_7 orange
+village/savanna/zombie/houses/savanna_small_house_8 orange
+village/snowy/houses/snowy_medium_house_1 white
+village/snowy/houses/snowy_medium_house_2 blue red
+village/snowy/houses/snowy_medium_house_3 blue
+village/snowy/houses/snowy_small_house_1 blue
+village/snowy/houses/snowy_small_house_2 blue
+village/snowy/houses/snowy_small_house_3 blue
+village/snowy/houses/snowy_small_house_4 white
+village/snowy/houses/snowy_small_house_5 red
+village/snowy/houses/snowy_small_house_6 blue
+village/snowy/houses/snowy_small_house_7 white
+village/snowy/houses/snowy_small_house_8 white
+village/snowy/zombie/houses/snowy_medium_house_1 white
+village/snowy/zombie/houses/snowy_medium_house_2 blue red
+village/snowy/zombie/houses/snowy_medium_house_3 blue
+village/snowy/zombie/houses/snowy_small_house_1 blue
+village/snowy/zombie/houses/snowy_small_house_2 blue
+village/snowy/zombie/houses/snowy_small_house_3 blue
+village/snowy/zombie/houses/snowy_small_house_4 white
+village/snowy/zombie/houses/snowy_small_house_5 red
+village/snowy/zombie/houses/snowy_small_house_6 blue
+village/snowy/zombie/houses/snowy_small_house_7 white
+village/snowy/zombie/houses/snowy_small_house_8 white
+village/taiga/houses/taiga_medium_house_1 blue purple
+village/taiga/houses/taiga_medium_house_2 blue purple
+village/taiga/houses/taiga_medium_house_3 blue
+village/taiga/houses/taiga_medium_house_4 purple
+village/taiga/houses/taiga_small_house_1 purple
+village/taiga/houses/taiga_small_house_2 purple
+village/taiga/houses/taiga_small_house_3 blue
+village/taiga/houses/taiga_small_house_4 blue
+village/taiga/houses/taiga_small_house_5 purple
+village/taiga/zombie/houses/taiga_medium_house_1 blue purple
+village/taiga/zombie/houses/taiga_medium_house_2 blue purple
+village/taiga/zombie/houses/taiga_medium_house_3 blue
+village/taiga/zombie/houses/taiga_medium_house_4 purple
+village/taiga/zombie/houses/taiga_small_house_1 purple
+village/taiga/zombie/houses/taiga_small_house_2 purple
+village/taiga/zombie/houses/taiga_small_house_3 blue
+village/taiga/zombie/houses/taiga_small_house_4 blue
+village/taiga/zombie/houses/taiga_small_house_5 purple

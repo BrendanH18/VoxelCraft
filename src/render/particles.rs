@@ -12,7 +12,7 @@ use crate::world::{
     block::{Block, tex},
 };
 
-const SPRITES: usize = 19;
+const SPRITES: usize = 20;
 const FRAMES: usize = 8;
 
 #[repr(C)]
@@ -278,6 +278,19 @@ fn sprites() -> Vec<u8> {
                                 && (5.0..7.6 - frame as f32 * 0.2).contains(&r)
                                 && (tail..=head.min(1.0)).contains(&along)
                         }
+                        // R14: an original soul wisp for `soul` (Java's own
+                        // is an animated sprite): a round head with two
+                        // hollow eyes over a wavering tail, which rises,
+                        // thins and frays as it ages.
+                        19 => {
+                            let f = frame as f32;
+                            let hy = dy + 2.5 + f * 0.4;
+                            let head = dx * dx + hy * hy < (4.2 - f * 0.25).powi(2);
+                            let eyes = (dx.abs() - 1.6).abs() < 0.8 && (hy + 0.6).abs() < 1.0;
+                            let sway = (dy * 0.9 + f).sin() * 1.2;
+                            let tail = dy > -1.0 && dy < 7.0 - f * 0.6 && (dx - sway).abs() < (6.0 - dy) * 0.35;
+                            (head && !eyes || tail) && noise > f * 0.55
+                        }
                         _ => dx.abs() < 2.5 && dy.abs() < 4.0,
                     };
                     if !on {
@@ -290,6 +303,10 @@ fn sprites() -> Vec<u8> {
                     } else if kind == 16 {
                         // Java's sprite is green; its particle is white.
                         [(70.0 + noise * 4.0) as u8, (200.0 + noise * 4.0) as u8, 60, 255]
+                    } else if kind == 19 {
+                        // Pale soul blue, whiter at the head.
+                        let w = (dy + 8.0) * 7.0;
+                        [(170.0 + noise * 4.0 - w * 0.6).clamp(90.0, 230.0) as u8, (235.0 - w * 0.25) as u8, 255, 255]
                     } else if kind == 17 {
                         [(110.0 + noise * 6.0) as u8, (92.0 + noise * 5.0) as u8, 40, 255]
                     } else {

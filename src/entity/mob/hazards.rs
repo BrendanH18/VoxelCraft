@@ -177,6 +177,7 @@ impl Mob {
         if landed {
             let distance = std::mem::take(&mut self.fall_distance);
             let below = world.block(super::super::item::below_pos(self.pos));
+            self.note_landing(below, distance);
             // `Entity.checkFallDamage` calls `fallOn` only after a fall.
             if distance > 0.0
                 && let Some(l) = landing(below)
@@ -191,6 +192,13 @@ impl Mob {
                     self.fuse = creeper_fall_fuse(self.fuse, fallen);
                 }
             }
+        }
+    }
+
+    /// R11: a landing after `distance` blocks on farmland (`fallOn`).
+    pub(crate) fn note_landing(&mut self, below: Option<Block>, distance: f64) {
+        if distance > 0.0 && below.is_some_and(Block::is_farmland) {
+            self.trample = Some((super::super::item::below_pos(self.pos), distance));
         }
     }
 
@@ -548,6 +556,47 @@ mod tests {
             m.sun_blocked(1.0, &mut rng);
         }
         assert!(!m.sun_blocked(1.0, &mut rng));
+    }
+
+    /// R11 (FOO-02): a mob landing on farmland after a fall reports it
+    /// (`FarmlandBlock.fallOn`, which the world applies under `mobGriefing`
+    /// with the 0.512 cubic-block size); a walk onto it doesn't.
+    #[test]
+    fn mobs_landing_on_farmland_report_the_fall() {
+        use crate::entity::{Ctx, Entities, EntityEvent, PlayerId, Target};
+        use crate::physics::test_util::Grid;
+        let mut w = Grid::flat(0);
+        for x in -3..=3 {
+            for z in -3..=3 {
+                w.set(glam::IVec3::new(x, -1, z), Block::FARMLAND);
+            }
+        }
+        let c = Ctx {
+            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
+            players: vec![Target::new(PlayerId(1), DVec3::new(30.5, 0.0, 0.5), true)],
+            daylight: 1.0,
+            spawning: false,
+            raining: false,
+            dimension: crate::world::terrain::Dimension::Overworld,
+        };
+        let mut e = Entities::new(4);
+        e.spawn(MobKind::Cow, DVec3::new(0.5, 3.0, 0.5));
+        let mut landed = None;
+        for _ in 0..40 {
+            for ev in e.update(0.05, &w, &c) {
+                if let EntityEvent::MobTrample { cell, fall, width, height } = ev {
+                    landed = Some((cell, fall, width, height));
+                }
+            }
+        }
+        let (cell, fall, width, height) = landed.expect("the cow's landing on farmland");
+        assert_eq!(cell, glam::IVec3::new(0, -1, 0));
+        assert!((2.5..=3.1).contains(&fall), "{fall}");
+        assert!((width - 0.9).abs() < 1e-5 && (height - 1.4).abs() < 1e-5);
+        // Standing on it afterwards reports nothing more.
+        for _ in 0..20 {
+            assert!(!e.update(0.05, &w, &c).iter().any(|ev| matches!(ev, EntityEvent::MobTrample { .. })));
+        }
     }
 
     #[test]

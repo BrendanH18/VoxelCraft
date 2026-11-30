@@ -73,7 +73,7 @@ pub fn fall_damage(fall: f64, safe: f64, multiplier: f64) -> f32 {
 
 /// `Entity.getBlockSpeedFactor` at a block position: the block's own
 /// factor, or the one below when the block has none.
-fn block_speed_factor<W: BlockSource + ?Sized>(world: &W, pos: DVec3) -> f32 {
+pub(super) fn block_speed_factor<W: BlockSource + ?Sized>(world: &W, pos: DVec3) -> f32 {
     let at = world.block(pos.floor().as_ivec3());
     let own = crate::player::travel::speed_factor(at);
     if own == 1.0 && at.is_none_or(|b| !b.holds_water()) {
@@ -169,7 +169,10 @@ impl Mob {
         // `setSpeed(getRiddenSpeed)`: a camel runs 0.1 faster while its
         // rider sprints and the dash is ready.
         let bonus = if camel && s.rider_sprinting() && s.dash_cooldown == 0 { camel::RUNNING_SPEED_BONUS } else { 0.0 };
-        let speed = f64::from(s.speed as f32 + bonus);
+        // R11: `getAttributeValue(MOVEMENT_SPEED)` carries the mount's own
+        // Speed and Slowness (`ADD_MULTIPLIED_TOTAL` modifiers).
+        let attribute = (s.speed * self.effects.speed_factor()) as f32;
+        let speed = f64::from(attribute + bonus);
         self.move_ctl.cur = speed;
         let from_y = self.pos.y;
         // `Camel.travel`: held in place on the ground while it refuses to move.

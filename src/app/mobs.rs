@@ -442,6 +442,18 @@ impl Game {
                             .record_hit(player, if bot.agent.session.vitals.is_dead() { 0. } else { accepted });
                     }
                 }
+                // v1.0 second gap round R12: `Entity.push` (the dragon's
+                // wings), untouched by knockback resistance.
+                EntityEvent::PlayerPushed { player, motion } => {
+                    let add = motion * crate::knockback::TICK_RATE;
+                    if player == PlayerId::HOST {
+                        if !self.session.vitals.is_dead() {
+                            self.session.player.vel += add;
+                        }
+                    } else if let Some(bot) = self.agents.by_id_mut(player) {
+                        bot.agent.session.player.vel += add;
+                    }
+                }
                 // v1.0 gap Track 2b: a mob's spear contact that knocks back
                 // or dismounts without (or besides) damage.
                 EntityEvent::PlayerShove { player, pushes } => {
@@ -529,10 +541,22 @@ impl Game {
                 // Its sounds and particles came from the entity pass.
                 EntityEvent::FireworkBurst { .. } => {}
                 EntityEvent::PlayerFall { player, damage } => {
+                    // R11: the rider's own `causeFallDamage` (through
+                    // `propagateFallToPassengers`): their Jump Boost raises
+                    // `SAFE_FALL_DISTANCE` by a block a level, and
+                    // `floor(d - 3 - n)` is `floor(d - 3) - n`.
                     if player == PlayerId::HOST {
-                        self.damage_player(damage, Cause::FALL);
+                        let boost = self.session.vitals.effects.jump_boost() as f32;
+                        let damage = (damage - boost).max(0.0);
+                        if damage > 0.0 {
+                            self.damage_player(damage, Cause::FALL);
+                        }
                     } else if let Some(bot) = self.agents.by_id_mut(player) {
-                        bot.agent.hurt_fall(damage, &mut self.mobs.entities);
+                        let boost = bot.agent.session.vitals.effects.jump_boost() as f32;
+                        let damage = (damage - boost).max(0.0);
+                        if damage > 0.0 {
+                            bot.agent.hurt_fall(damage, &mut self.mobs.entities);
+                        }
                     }
                 }
                 EntityEvent::PlayerBeam { player, physical, magic, guardian } => {
@@ -630,6 +654,37 @@ impl Game {
                     // `SPLASH_POTION_BREAK` plays in `NEUTRAL`.
                     let glass = Sound::Break(crate::audio::sounds::Material::Glass);
                     self.audio.play_in(SoundSource::Neutral, glass, Some(pos), 1.0, (0.9, 1.1));
+                }
+                // R14: a water bottle's `douseFire` on the cells in front of
+                // the face it hit, with each put-out's sound: fire's break
+                // (`SoundType.WOOL`, level event 2001), the candle's
+                // extinguish and level event 1009's fizz for a campfire.
+                EntityEvent::SplashWater { cell, face } => {
+                    use crate::audio::sounds::Material;
+                    for (p, what) in self.world.splash_water_on_block(cell, face) {
+                        let at = Some(p.as_dvec3() + DVec3::splat(0.5));
+                        let (sound, gain, pitch) = match what {
+                            crate::world::Dowsed::Fire => (Sound::Break(Material::Snow), 1.0, (0.8, 0.8)),
+                            crate::world::Dowsed::Candle => (Sound::Fuse, 0.3, (1.8, 2.0)),
+                            crate::world::Dowsed::Campfire => (Sound::Fuse, 0.5, (2.0, 2.4)),
+                        };
+                        self.audio.play_in(SoundSource::Blocks, sound, at, gain, pitch);
+                    }
+                }
+                // R14: `extinguishFire` for a burning player in a water
+                // bottle's splash, with `GENERIC_EXTINGUISH_FIRE`.
+                EntityEvent::PlayerDoused { player } => {
+                    let vitals = if player == PlayerId::HOST {
+                        Some((&mut self.session.vitals, self.session.player.pos))
+                    } else {
+                        self.agents.by_id_mut(player).map(|bot| (&mut bot.agent.session.vitals, bot.agent.session.player.pos))
+                    };
+                    if let Some((vitals, at)) = vitals
+                        && vitals.burning()
+                    {
+                        vitals.extinguish();
+                        self.audio.play_in(SoundSource::Players, Sound::Fuse, Some(at), 0.7, (1.2, 2.0));
+                    }
                 }
                 EntityEvent::PlayerMagic { player: PlayerId::HOST, amount, cause } => {
                     if arrow_effects.allows() && self.session.mode.is_survival() {
@@ -849,6 +904,7 @@ impl Game {
                         MobSound::SulfurCube(cue) => (Sound::SulfurCube(cue), 0.8),
                         // v1.0 gap Track 3b: `makeSound` at volume 1.
                         MobSound::Mount(cue) => (Sound::Mount(cue), 1.0),
+                        MobSound::Lead(cue) => (Sound::Lead(cue), 1.0),
                         // v1.0 gap Track 2f: the fox's own sounds; its night
                         // screech plays at volume 2.
                         MobSound::Fox(cue) => {
@@ -1094,6 +1150,11 @@ impl Game {
                 | EntityEvent::DragonStruck { .. }
                 | EntityEvent::DragonHealed { .. }
                 | EntityEvent::Vibration { .. } => {}
+                EntityEvent::MobTrample { cell, fall, width, height } => {
+                    let griefing = self.gamerules.bool("mob_griefing");
+                    let none = crate::world::vibration::EventSource::NONE;
+                    self.world.trample_farmland(cell, fall, width, height, griefing, none);
+                }
                 EntityEvent::AnimalBlock { cell, from, to } => {
                     self.world.animal_block(cell, from, to);
                 }

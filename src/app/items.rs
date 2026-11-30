@@ -226,11 +226,24 @@ impl Game {
             let pos = item.previous_pos.lerp(item.pos, alpha);
             // `ItemEntityRenderer`: `sin(ageInTicks / 10 + bobOffs) * 0.1 + 0.1`.
             let bob = 0.1 + 0.1 * (item.age * 2.0 + item.phase).sin() as f64;
-            self.dropped_models(item.stack, pos, item.age + item.phase, bob, camera, &mut out);
+            let light = pos + DVec3::Y * 0.25;
+            self.dropped_models(item.stack, pos, item.age + item.phase, bob, camera, light, &mut out);
+        }
+        // R14 (PRO-07): `VaultRenderer`: the display item at (0.5, 0.4, 0.5)
+        // of the vault, turning 10 degrees a tick (`VaultClientData`).
+        let spin = (self.started.elapsed().as_secs_f64() * 200.0).to_radians().rem_euclid(std::f64::consts::TAU) as f32;
+        for (p, stack) in self.world.vault_displays() {
+            let pos = p.as_dvec3() + DVec3::new(0.5, 0.4, 0.5);
+            if pos.distance_squared(self.session.player.pos) <= DRAW_DIST * DRAW_DIST {
+                // Lit as the vault's block is (`lightCoords`): from the open
+                // cell above, not the vault's own solid cell.
+                let light = p.as_dvec3() + DVec3::new(0.5, 1.5, 0.5);
+                self.dropped_models(stack, pos, spin, 0.0, camera, light, &mut out);
+            }
         }
         // v1.0 gap track 6: `--item-review`'s staged item, at rest.
         if let Some((stack, pos, spin)) = self.item_review_drop() {
-            self.dropped_models(stack, pos, spin, 0.0, camera, &mut out);
+            self.dropped_models(stack, pos, spin, 0.0, camera, pos + DVec3::Y * 0.25, &mut out);
         }
         out
     }
@@ -239,7 +252,17 @@ impl Game {
     /// raised `bob` (with copies for bigger stacks). As Java's
     /// `ItemEntityRenderer` places them, the model's lowest point (its
     /// bounding box's) hovers 1/16 above the item's feet before the bob.
-    fn dropped_models(&self, stack: Stack, pos: DVec3, spin: f32, bob: f64, camera: DVec3, out: &mut Vec<BlockModel>) {
+    #[allow(clippy::too_many_arguments)]
+    fn dropped_models(
+        &self,
+        stack: Stack,
+        pos: DVec3,
+        spin: f32,
+        bob: f64,
+        camera: DVec3,
+        light: DVec3,
+        out: &mut Vec<BlockModel>,
+    ) {
         // v1.0 gap track 6b: beds, banners, the shield and two plants
         // drawn with their 3D model's ground transform.
         let mesh = voxelcraft::content::item_models::mesh(&stack)
@@ -263,8 +286,8 @@ impl Game {
         });
         // `ITEM_MIN_HOVER_HEIGHT` (a flat icon's quad starts at its bottom edge).
         let lift = HOVER;
-        let sky_light = crate::entity::sky_light(&self.world, pos + DVec3::Y * 0.25);
-        let block_light = self.torch_light(pos + DVec3::Y * 0.25);
+        let sky_light = crate::entity::sky_light(&self.world, light);
+        let block_light = self.torch_light(light);
         let copies = match stack.count {
             1 => 1,
             2..=16 => 2,

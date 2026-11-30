@@ -41,6 +41,7 @@ pub(crate) mod spear;
 mod sulfur_cube;
 pub(crate) mod swim;
 pub(crate) mod turtle;
+pub(crate) mod wolf;
 #[cfg(test)]
 pub(crate) use nether_ai::STABLE_LAVA_HEIGHT;
 
@@ -1320,6 +1321,9 @@ pub struct Mob {
     pub(super) fall_distance: f64,
     pub(super) pending_fall: f32,
     pub(super) pending_fall_cause: Cause,
+    /// R11: the farmland cell this tick's landing came down on, and the
+    /// fall (`FarmlandBlock.fallOn`); emitted as [`EntityEvent::MobTrample`].
+    pub(super) trample: Option<(glam::IVec3, f64)>,
     pub phantom: Option<Box<super::phantom::State>>,
     pub freezing: Option<super::hostiles::Freezing>,
     pub mooshroom: Option<Box<super::mooshroom::State>>,
@@ -1451,6 +1455,14 @@ pub struct Mob {
     /// since it was spawned or loaded, which its model's idle animations
     /// read as `ageInTicks` ([`Self::age_in_ticks`]). Not saved, as in Java.
     pub tick_count: u32,
+    /// R14 (PRO-03): Soul Speed on the worn boots, as a player's
+    /// ([`crate::player::soul_speed`]): `location_changed` runs for any
+    /// living entity. Not saved (Java's modifiers are transient).
+    pub(crate) soul: crate::player::soul_speed::SoulSpeed,
+    /// R14 (PRO-03): Frost Walker's `location_changed` on mobs: the cell
+    /// it last ran at and the boots' level then (a change reruns it, as
+    /// Java runs the effects for newly equipped boots). Not saved.
+    pub(crate) frost_walk: (Option<glam::IVec3>, u8),
     /// v1.0 gap Track 7b: Java's client-side animation state
     /// ([`super::mob_anim`]). Not saved.
     pub anim: super::mob_anim::Anim,
@@ -1677,6 +1689,7 @@ impl Mob {
             fall_distance: 0.0,
             pending_fall: 0.0,
             pending_fall_cause: Cause::FALL,
+            trample: None,
             phantom: (kind == MobKind::Phantom).then(|| Box::new(super::phantom::State::new(pos))),
             mooshroom: (kind == MobKind::Mooshroom).then(Box::default),
             bat: (kind == MobKind::Bat).then(Box::default),
@@ -1742,6 +1755,8 @@ impl Mob {
             swing: Default::default(),
             swing_seen: 0.0,
             tick_count: 0,
+            soul: Default::default(),
+            frost_walk: (None, 0),
             anim: Default::default(),
             sky_light: 1.0,
             block_light: 0.0,
@@ -1941,6 +1956,22 @@ impl Mob {
     /// above one in leather boots or in `powder_snow_walkable_mobs`.
     pub fn collision_context(&self) -> crate::physics::CollisionContext {
         crate::physics::CollisionContext::entity(self.pos.y, self.fall_distance, self.walks_on_powder_snow())
+    }
+
+    /// R14 (PRO-03): how a walker's ground speed scales on the block under
+    /// it. Java multiplies the motion by the block speed factor `f` every
+    /// tick after friction, so a walker that keeps `a / (1 - 0.546)` a tick
+    /// on ordinary ground keeps `f a / (1 - 0.546 f)` there. Active Soul
+    /// Speed lifts `f` to 1 and adds its `movement_speed` bonus to the
+    /// kind's base speed.
+    pub(super) fn ground_speed<W: BlockSource + ?Sized>(&self, world: &W) -> f64 {
+        let f = f64::from(equine::block_speed_factor(world, self.pos));
+        let efficiency = if self.soul.active { 1.0 } else { 0.0 };
+        let f = f + (1.0 - f) * efficiency;
+        let slowed = if f < 1.0 { f * (1.0 - 0.546) / (1.0 - 0.546 * f) } else { 1.0 };
+        let base = goals::movement_speed(self.kind);
+        let bonus = f64::from(self.soul.speed_add());
+        if base > 0.0 { slowed * (base + bonus) / base } else { slowed }
     }
 
     /// `PowderSnowBlock.canEntityWalkOnPowderSnow` for a mob.
@@ -2427,6 +2458,17 @@ impl Mob {
         }
     }
 
+    /// R14: `Entity.extinguishFire` (a splash of water): puts its fire out.
+    /// Returns whether it was on fire (`isOnFire`; a blaze's charge isn't).
+    pub fn extinguish(&mut self) -> bool {
+        let was = self.fire_left > 0.0;
+        self.fire_left = 0.0;
+        if self.kind != MobKind::Blaze {
+            self.burning = false;
+        }
+        was
+    }
+
     pub(super) fn player_hit(&mut self) {
         self.player_hit_left = 5.0;
     }
@@ -2782,7 +2824,8 @@ impl Mob {
                 let below = self.pos.floor().as_ivec3() - IVec3::Y;
                 s.on_grass = world.block(below) == Some(crate::world::block::Block::GRASS);
             }
-            super::mounts::control(self, dt, rng).unwrap_or_else(|| self.think(dtf, world, ctx, rng, events))
+            super::mounts::control(self, dt, world, ctx, rng)
+                .unwrap_or_else(|| self.think(dtf, world, ctx, rng, events))
         };
         let (wish, speed) = self.camel_hold(world, wish, speed);
         // v1.0 gap Track 2c: the idle look goals and brain look behaviours,
@@ -2892,6 +2935,17 @@ impl Mob {
             self.damage_from(wolf_fall, cause, rng);
         }
         self.take_fall(rng);
+        // R11: `FarmlandBlock.fallOn` for a landing mob (the world applies
+        // the 0.512 cubic-block size, the chance and `mobGriefing`).
+        if let Some((cell, fall)) = self.trample.take() {
+            let s = self.shape();
+            events.push(EntityEvent::MobTrample {
+                cell,
+                fall,
+                width: (s.half_width * 2.0) as f32,
+                height: s.height as f32,
+            });
+        }
         if let Some(s) = &mut self.mount {
             let damage = std::mem::take(&mut s.rider_fall);
             if damage > 0.
@@ -4253,6 +4307,11 @@ impl Mob {
             self.hop_left = 0.5;
         }
         let target = wish.map_or(DVec3::ZERO, |d| d * speed);
+        // R14 (PRO-03): `Entity.move`'s block speed factor (soul sand and
+        // honey, 0.4), which `LivingEntity.getBlockSpeedFactor` lerps toward
+        // 1 by `movement_efficiency` (+1 from active Soul Speed), and Soul
+        // Speed's `movement_speed` bonus over the kind's base.
+        let target = if self.on_ground { target * self.ground_speed(world) } else { target };
         let below = world.block(super::item::below_pos(self.pos));
         let target = if self.on_ground && below == Some(crate::world::stone_blocks::SLIME_BLOCK) {
             target * SLIME_WALK
@@ -4467,10 +4526,14 @@ impl Mob {
                 s.fall_distance = 0.;
             }
             if hit.on_ground {
+                let fallen = s.fall_distance;
                 // R16: `AbstractHorse.causeFallDamage`'s landing sound.
-                if super::mounts::equine(self.kind) && s.fall_distance > 1.0 {
+                if super::mounts::equine(self.kind) && fallen > 1.0 {
                     self.horse_landed = true;
                 }
+                self.trample = (fallen > 0.0 && below.is_some_and(Block::is_farmland))
+                    .then(|| (super::item::below_pos(self.pos), fallen));
+                let Some(s) = &mut self.mount else { unreachable!() };
                 // v1.0 Track 7: `LivingEntity.calculateFallDamage` floors;
                 // a horse's safe fall is 6 and its multiplier 0.5.
                 let damage = if super::mounts::equine(self.kind) {
@@ -4730,6 +4793,8 @@ impl Mob {
     }
 }
 
+#[cfg(test)]
+mod r12_flee_sun_tests;
 #[cfg(test)]
 mod skylight_tests {
     use super::*;

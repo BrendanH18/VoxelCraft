@@ -94,6 +94,7 @@ pub mod shulker;
 pub mod silverfish;
 mod slime;
 pub mod sniffer;
+mod soul_speed;
 pub mod spawn_egg;
 mod spawn_lists;
 mod spawn_rules;
@@ -286,6 +287,8 @@ pub enum MobSound {
     /// R4: a cushion of this `DyeColor` index broke (`Cushion.dropItem`:
     /// `CUSHION_BREAK` and its wool's breaking particles).
     CushionBroken(u8),
+    /// R11: leads tied, untied, breaking and sheared off.
+    Lead(leash::Cue),
 }
 
 /// Something an entity did that the game needs to react to.
@@ -406,6 +409,20 @@ pub enum EntityEvent {
     PotionSplashed {
         pos: DVec3,
         colour: [u8; 3],
+    },
+    /// R14: a splash or lingering water bottle hit the solid `cell` on its
+    /// `face` (`AbstractThrownPotion.onHitBlock`): the world puts out fire,
+    /// lit candles and lit campfires in front of that face
+    /// ([`crate::world::World::splash_water_on_block`]).
+    SplashWater {
+        cell: IVec3,
+        face: IVec3,
+    },
+    /// R14: a splash or lingering water bottle broke within reach of this
+    /// burning player (`AbstractThrownPotion.affectEntitiesAround`'s
+    /// `extinguishFire`).
+    PlayerDoused {
+        player: PlayerId,
     },
     /// Magic damage (positive) or healing (negative) a splash potion dealt
     /// to this player, after distance falloff.
@@ -554,6 +571,16 @@ pub enum EntityEvent {
         burning: bool,
         player_kill: bool,
         looting: u8,
+    },
+    /// R11: a mob landed on the farmland at `cell` after falling `fall`
+    /// blocks (`FarmlandBlock.fallOn`): with chance `fall - 0.5`, a mob
+    /// bigger than 0.512 cubic blocks tramples it under `mobGriefing`
+    /// ([`crate::world::World::trample_farmland`]).
+    MobTrample {
+        cell: IVec3,
+        fall: f64,
+        width: f32,
+        height: f32,
     },
     /// The Ender Dragon flew through this block: remove it, without drops.
     BreakBlock {
@@ -708,6 +735,13 @@ pub enum EntityEvent {
     /// v1.0 gap Track 2b: a mob's lowered spear struck another mob
     /// (`LivingEntity.stabAttack`; handled internally with the mob hits).
     MobStab(weapon_hits::MobStab),
+    /// v1.0 second gap round R12: `Entity.push(x, y, z)` on `player`:
+    /// `motion` (blocks per tick) added to theirs, which knockback
+    /// resistance doesn't reduce (the dragon's wings).
+    PlayerPushed {
+        player: PlayerId,
+        motion: DVec3,
+    },
     /// v1.0 gap Track 2b: a push on `player` without damage, as
     /// `causeExtraKnockback` gives (a spear contact that knocks back);
     /// applied whether or not a hit landed just before it.
@@ -1414,7 +1448,7 @@ pub struct Entities {
     pub wither_skulls: Vec<wither::Skull>,
     /// v0.16 Track C: charged creeper blasts about to go off (never saved).
     pub(crate) charged_blasts: Vec<DVec3>,
-    /// v0.16 Track A: shulker bullets (not saved; see `shulker`).
+    /// v0.16 Track A: shulker bullets (saved since v1.0 second gap round R12).
     pub shulker_bullets: Vec<shulker::Bullet>,
     /// v1.0 Track 9: the vehicle stores each player has open, one entry per
     /// viewer ([`Entities::set_vehicle_viewers`]). Not saved.
@@ -1480,6 +1514,8 @@ pub struct Entities {
     /// Villagers meeting at each bell (Java `PoiTypes.MEETING`: 32 tickets).
     claimed_meetings: rustc_hash::FxHashMap<IVec3, u8>,
     pending_sounds: Vec<EntityEvent>,
+    /// R11: each fence knot's `checkInterval` (`leash::tick_knots`), not saved.
+    knot_checks: rustc_hash::FxHashMap<IVec3, u8>,
     /// Doors villagers opened, with seconds since a villager was last close by.
     door_watch: Vec<(IVec3, f32)>,
     trader_spawner: wandering_trader::Spawner,
@@ -1507,6 +1543,9 @@ pub struct Entities {
     /// hurt's number and its age in ticks, for the foxes'
     /// `DefendTrustedTargetGoal`.
     pub(crate) player_hurt_by: rustc_hash::FxHashMap<PlayerId, (fox::Attacker, u32, u32)>,
+    /// R11: each player's `lastHurtMob` (a mob uid) and its timestamp (the
+    /// hurt counter), which their wolves' `OwnerHurtTargetGoal` takes.
+    pub(crate) player_hurt_mob: rustc_hash::FxHashMap<PlayerId, (u32, u32)>,
     pub(crate) player_hurts: u32,
     /// v0.15 Track D: the `max_entity_cramming` gamerule, which caps
     /// Oozing's slimes.
@@ -1649,6 +1688,7 @@ impl Entities {
             claimed_jobs: Default::default(),
             claimed_meetings: Default::default(),
             pending_sounds: Vec::new(),
+            knot_checks: rustc_hash::FxHashMap::default(),
             door_watch: Vec::new(),
             trader_spawner: Default::default(),
             trader_leaders: Default::default(),
@@ -1661,6 +1701,7 @@ impl Entities {
             world_spawn: None,
             villager_griefing: true,
             player_hurt_by: rustc_hash::FxHashMap::default(),
+            player_hurt_mob: rustc_hash::FxHashMap::default(),
             player_hurts: 0,
             max_entity_cramming: 24,
             effect_deaths: Vec::new(),
@@ -2518,6 +2559,8 @@ impl Entities {
         props.insert("raids".to_string(), self.raids.save());
         // v0.16 Track H.
         props.insert("wither_skulls".to_string(), self.wither_skulls_json());
+        // v1.0 second gap round R12.
+        self.save_shulker_bullets(props);
         // v0.16 Track G: End crystals, saved even when there are none, so
         // a load knows the pillars' crystals are among them.
         props.insert("end_crystals".to_string(), self.crystals.serialize());
@@ -2558,6 +2601,8 @@ impl Entities {
         if let Some(r) = props.get("raids") {
             self.raids.load(r);
         }
+        // v1.0 second gap round R12.
+        self.load_shulker_bullets(props);
         if let Some(w) = props.get("wither_skulls") {
             self.load_wither_skulls_json(w);
         }
@@ -3467,8 +3512,8 @@ impl Entities {
         let m = &mut self.mobs[index];
         let retaliates = match m.kind {
             // Under `universal_anger` these two take the hit through `neutral`.
-            MobKind::Wolf if self.neutral_universal_anger => false,
-            MobKind::Wolf => m.animal.as_ref().is_some_and(|a| a.owner != Some(owner)),
+            // R11: a wolf answers through its `HurtByTargetGoal` (`mob::wolf`).
+            MobKind::Wolf => false,
             MobKind::IronGolem => !m.built && !self.neutral_universal_anger,
             MobKind::Llama => true,
             _ => false,
@@ -5911,12 +5956,13 @@ mod tests {
         assert_eq!(e.orbs[0].health, 1);
         // Their health saves.
         let saved = e.items[0].serialize();
-        assert!(saved.ends_with(",1"), "{saved}");
+        assert_eq!(saved.split(',').nth(5), Some("1"), "{saved}");
         assert_eq!(ItemEntity::deserialize(&saved, &mut rng).map(|i| i.health), Some(1));
         let saved = e.orbs[0].serialize();
         assert_eq!(orb::XpOrb::deserialize(&saved, &mut rng).map(|o| o.health), Some(1));
         let fresh = ItemEntity::new(stack, DVec3::ZERO, DVec3::ZERO, 0.0, &mut rng);
-        assert_eq!(fresh.serialize().split(',').count(), 5, "an unhurt item saves as before");
+        // v1.0 R9: every item saves its health and Java's `Rotation` yaw.
+        assert_eq!(fresh.serialize().split(',').count(), 7, "{}", fresh.serialize());
         // A blast that breaks no blocks (a mob's without mob griefing)
         // spares items but not orbs.
         let mut e = Entities::new(9);

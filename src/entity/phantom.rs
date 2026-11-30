@@ -192,7 +192,10 @@ impl Mob {
                 let (p, q) = t.shape.aabb(t.pos);
                 if (b + DVec3::splat(0.2)).cmpgt(p).all() && (a - DVec3::splat(0.2)).cmplt(q).all() {
                     events.push(EntityEvent::PlayerHit {
-                        java: None,
+                        // v1.0 second gap round R12: `Mob.doHurtTarget`:
+                        // `hurtServer`'s push away from the phantom, and no
+                        // extra (its `attack_knockback` is 0).
+                        java: Some(crate::knockback::Hit::melee(self.pos, t.pos, 0.0, 0.0)),
                         player: t.id,
                         damage: (6. + f32::from(s.size) + self.effects.attack_bonus()).max(0.),
                         knockback: (t.pos - self.pos).normalize_or_zero().as_vec3() * 4.,

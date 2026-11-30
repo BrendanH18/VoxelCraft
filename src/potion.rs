@@ -121,6 +121,19 @@ impl Potion {
         [self.info().effect, self.info().secondary_effect].into_iter().flatten()
     }
 
+    /// R14: `PotionContents.hasEffects` (a lingering potion without any
+    /// makes no cloud).
+    pub fn has_effects(self) -> bool {
+        self.effects().next().is_some()
+    }
+
+    /// R14: the 26.3 potion tags `douses_fire`, `extinguishes_entities`,
+    /// `hurts_water_sensitive_entities` and `rehydrates_axolotls`, each
+    /// holding only `minecraft:water`.
+    pub fn is_water(self) -> bool {
+        self == Self::WATER
+    }
+
     /// Java's amplifier-weighted colour mixture, or water for an effectless base.
     pub fn colour(self) -> [u8; 3] {
         let mut colour = [0u32; 3];
