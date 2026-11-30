@@ -1903,9 +1903,9 @@ fn held_stack(m: &Mob) -> Option<crate::inventory::Stack> {
         // the golden sword, axe and spear and the crossbow; any other weapon
         // a piglin picked up (and a zombified piglin kept) is drawn in that
         // hand as `PiglinRenderer`'s `ItemInHandLayer` draws it.
-        MobKind::Piglin | MobKind::ZombifiedPiglin => {
-            super::nether::Weapon::of(stack.item) == super::nether::Weapon::Other
-        }
+        MobKind::Piglin => super::nether::Weapon::of(stack.item) == super::nether::Weapon::Other,
+        // The zombified piglin's arm follows the weapon type it kept.
+        MobKind::ZombifiedPiglin => m.held == Some(super::nether::Weapon::Other),
         _ => false,
     };
     shown.then_some(stack)

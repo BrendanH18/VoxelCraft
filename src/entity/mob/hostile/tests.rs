@@ -394,3 +394,30 @@ fn a_hurt_silverfish_alerts_the_others() {
     assert_eq!(e.mobs[far].hostile_target(), None);
 }
 
+
+/// R12c (MOB-04c): a piglin's weapon its arm models don't carry (an iron
+/// sword, say) is drawn in its hand, as `ItemInHandLayer` draws it; its
+/// golden sword is the arm model's, with no held item. A zombified piglin
+/// draws the stack only when the weapon type it kept is such a weapon.
+#[test]
+fn piglins_draw_other_weapons_in_hand() {
+    use crate::entity::model::{EntityMesh, build};
+    use crate::entity::nether::Weapon;
+    let held = |m: &Mob| {
+        let mut out = EntityMesh::flat();
+        build(std::slice::from_ref(m), DVec3::new(0.0, 64.0, 0.0), glam::Vec3::X, 100.0, 1.0, &mut out);
+        out.held_items().len()
+    };
+    let mut piglin = Mob::new(MobKind::Piglin, DVec3::new(6.0, 64.0, 0.0), 0.0);
+    piglin.equipment.set(Slot::MainHand, Some(Stack::new(Item::tool(crate::item::ToolKind::Sword, crate::item::Tier::Iron), 1)));
+    assert_eq!(piglin.nether_weapon(), Weapon::Other);
+    assert_eq!(held(&piglin), 1);
+    piglin.set_nether_weapon(Weapon::GoldenSword);
+    assert_eq!(held(&piglin), 0, "the sword arm carries it");
+    let mut zombified = Mob::new(MobKind::ZombifiedPiglin, DVec3::new(6.0, 64.0, 0.0), 0.0);
+    zombified.equipment.set(Slot::MainHand, Some(Stack::new(Item::tool(crate::item::ToolKind::Sword, crate::item::Tier::Iron), 1)));
+    zombified.held = Some(Weapon::GoldenSword);
+    assert_eq!(held(&zombified), 0);
+    zombified.held = Some(Weapon::Other);
+    assert_eq!(held(&zombified), 1);
+}
