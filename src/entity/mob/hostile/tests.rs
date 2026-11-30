@@ -122,7 +122,7 @@ fn the_tables_are_javas() {
     assert_eq!(melee_traits(MobKind::WitherSkeleton), (1.2, false));
     assert_eq!(melee_traits(MobKind::Spider), (1.0, true));
     // R12d moved the enderman onto these tables (`r12d_tests`).
-    for k in [MobKind::Zombie, MobKind::Witch, MobKind::Slime] {
+    for k in [MobKind::Zombie, MobKind::Witch] {
         assert!(!registered(k), "{k:?}");
     }
 }

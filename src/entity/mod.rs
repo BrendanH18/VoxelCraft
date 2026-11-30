@@ -3965,6 +3965,8 @@ mod tests {
             e.spawn(MobKind::CaveSpider, DVec3::new(0.5, 10.0, 0.5));
             let mut c = ctx(DVec3::new(100.0, 10.0, 0.5));
             c.daylight = 0.0;
+            // R12d: the spider reads the light at its eyes (the night's sky).
+            c.spawn_light = crate::simulation::lighting::SpawnLight::NIGHT;
             c.players.push(Target::new(PlayerId(2), DVec3::new(1.0, 10.0, 0.5), true));
             // R12c: the spider's target goal rolls one full update in five
             // (`reducedTickDelay(10)`) before it bites, so give it a few.

@@ -57,10 +57,10 @@ fn provoked(kind: MobKind, forgive: bool, universal: bool, extra: &[DVec3]) -> E
     // R12d: an enderman takes the hit through its target table
     // (`HurtByTargetGoal` or `ResetUniversalAngerTargetGoal` on a full
     // update, then `updatePersistentAnger` on the next tick).
+    // One more: its first two updates are both full ones (`tickCount <=
+    // 1`), so the goal started in the first, and the anger follows.
     if kind == MobKind::Enderman {
-        for _ in 0..4 {
-            e.update(0.05, &grid(), &ctx(dimension(kind)));
-        }
+        e.update(0.05, &grid(), &ctx(dimension(kind)));
     }
     e
 }

@@ -244,9 +244,10 @@ fn a_stare_angers_an_enderman_unless_the_player_wears_a_carved_pumpkin() {
             assert_eq!(targeted_at, None, "a carved pumpkin hides the stare");
             assert!(!screamed);
         } else {
-            // `canUse` on a full update, then three more updates.
+            // `canUse` on a full update, then three more updates (the
+            // first two ticks are both full ones).
             let at = targeted_at.expect("the stare angers it");
-            assert!((4..=10).contains(&at), "{at}");
+            assert!((2..=10).contains(&at), "{at}");
             assert!(screamed);
             assert_eq!(e.mobs[m].anger_target(), Some(PlayerId(1)), "the persistent anger target");
             assert!(e.mobs[m].provoked >= 20.0 && e.mobs[m].provoked <= 39.0);
@@ -288,12 +289,13 @@ fn enderman_teleports_are_javas_random_teleport() {
 #[test]
 fn endermen_take_and_leave_blocks() {
     let mut world = Grid::flat(0);
-    // Poppies at its feet all round, on grass.
+    // Grass blocks at its feet all round (a full outline the clip meets;
+    // a flower's is offset in its cell, so the clip from the enderman's
+    // block may pass it by, as in Java).
     for x in -2..=2 {
         for z in -2..=2 {
-            world.set(IVec3::new(x, -1, z), Block::GRASS);
             if (x, z) != (0, 0) {
-                world.set(IVec3::new(x, 0, z), Block::POPPY);
+                world.set(IVec3::new(x, 0, z), Block::GRASS);
             }
         }
     }
@@ -306,9 +308,9 @@ fn endermen_take_and_leave_blocks() {
             break;
         }
     }
-    assert_eq!(m.carried_block, Some(Block::POPPY));
+    assert_eq!(m.carried_block, Some(Block::GRASS));
     let taken = events.iter().find_map(|ev| match ev {
-        EntityEvent::AnimalBlock { cell, from, to: Block::AIR, by } if *from == Block::POPPY => Some((*cell, *by)),
+        EntityEvent::AnimalBlock { cell, from, to: Block::AIR, by } if *from == Block::GRASS => Some((*cell, *by)),
         _ => None,
     });
     let (cell, by) = taken.expect("removeBlock");
@@ -317,7 +319,8 @@ fn endermen_take_and_leave_blocks() {
     // only past the nearer ones' outlines when they don't cross it).
     assert!((cell - IVec3::new(0, 0, 0)).abs().max_element() <= 2 && cell.y == 0, "{cell}");
 
-    // Leave it: flat stone, nothing in the way.
+    // Leave a poppy: flat stone, nothing in the way.
+    m.carried_block = Some(Block::POPPY);
     let world = Grid::flat(0);
     let mut events = Vec::new();
     for _ in 0..200 {
@@ -477,7 +480,8 @@ fn cubes_hurt_by_contact_and_target_within_four_blocks_up_or_down() {
         let mut e = Entities::new(9);
         let m = spawn(&mut e, kind, DVec3::new(0.5, 0.0, 0.5));
         e.mobs[m].size = size;
-        let player = Target::new(PlayerId(1), DVec3::new(0.5 + f64::from(size) * 0.51 + 0.4, 0.0, 0.5), true);
+        // Half a block between their boxes (the slime is 0.52 wide a size).
+        let player = Target::new(PlayerId(1), DVec3::new(0.5 + f64::from(size) * 0.26 + 0.3 + 0.5, 0.0, 0.5), true);
         let c = ctx(vec![player], SpawnLight::NIGHT, 0.0);
         let mut hit = None;
         for _ in 0..10 {

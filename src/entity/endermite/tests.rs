@@ -364,7 +364,10 @@ fn endermites_hunt_the_nearest_visible_player_and_bite_for_two() {
 
 #[test]
 fn a_hurt_endermite_alerts_the_endermites_around_it() {
-    let c = ctx(vec![Target::new(PlayerId::HOST, DVec3::new(40.5, 1.0, 0.5), true)]);
+    // R12d: the attacker within the hit mite's 16-block follow range, which
+    // `TargetGoal.canContinueToUse` holds it to (the alerted ones keep the
+    // target they were given), and beyond the others' sight.
+    let c = ctx(vec![Target::new(PlayerId::HOST, DVec3::new(15.5, 1.0, 0.5), true)]);
     let mut e = Entities::new(31);
     mite(&mut e, DVec3::new(0.5, 1.0, 0.5));
     mite(&mut e, DVec3::new(12.5, 1.0, 0.5));
