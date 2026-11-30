@@ -2788,6 +2788,110 @@ mod tests {
 }
 
 #[cfg(test)]
+mod lever_puzzle_tests {
+    //! v1.0 second gap round R8c (GEN-05d): `JungleTemplePiece`'s lever
+    //! and piston puzzle, solved in a running world in every orientation.
+    use super::super::{World, chunk::ChunkData, redstone_blocks as r, vibration::EventSource};
+    use super::*;
+    use std::sync::Arc;
+
+    /// Whether air (anything without collision) joins the corridor in front
+    /// of the levers to the hidden chest, within the temple's box.
+    fn reachable(w: &World, bounds: Bounds, from: IVec3, chest: IVec3) -> bool {
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut queue = vec![from];
+        while let Some(p) = queue.pop() {
+            if !bounds.contains(p) || !seen.insert(p) {
+                continue;
+            }
+            if (p - chest).abs().element_sum() == 1 {
+                return true;
+            }
+            if w.get_block(p).is_none_or(|b| b.is_solid()) {
+                continue;
+            }
+            for d in [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z] {
+                queue.push(p + d);
+            }
+        }
+        false
+    }
+
+    #[test]
+    fn the_jungle_temple_lever_puzzle_opens_the_hidden_chest() {
+        let g = Arc::new(Generator::new(1));
+        for rot in 0..4 {
+            let built = jungle_temple(&g, IVec2::new(-40, -56), 70, rot, 9, &mut Rng(3));
+            let fresh = || {
+                let mut w = World::new_headless(g.clone(), Default::default(), 2);
+                let (lo, hi) = (
+                    (built.bounds.min - IVec3::splat(2)).div_euclid(IVec3::splat(16)),
+                    (built.bounds.max + IVec3::splat(2)).div_euclid(IVec3::splat(16)),
+                );
+                for cy in lo.y..=hi.y {
+                    for cz in lo.z..=hi.z {
+                        for cx in lo.x..=hi.x {
+                            w.insert_chunk(IVec3::new(cx, cy, cz), Arc::new(ChunkData::Uniform(Block::AIR)), false);
+                        }
+                    }
+                }
+                for &(p, b) in &built.blocks {
+                    w.set_block(p, b);
+                }
+                w
+            };
+            let mut levers: Vec<(IVec3, u8)> = built
+                .blocks
+                .iter()
+                .filter_map(|&(p, b)| match r::component(b) {
+                    Some(r::Component::Lever { mount, .. }) => Some((p, mount)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(levers.len(), 3);
+            // Facing the wall the levers hang on: left, middle, right.
+            let wall = r::support(levers[0].1);
+            let right = IVec3::new(-wall.z, 0, wall.x);
+            levers.sort_by_key(|(p, _)| p.dot(right));
+            let corridor = levers[1].0 - wall;
+            let chest = built
+                .blocks
+                .iter()
+                .filter(|(_, b)| (53..57).contains(&b.0))
+                .map(|&(p, _)| p)
+                .min_by_key(|p| (*p - levers[1].0).length_squared())
+                .unwrap();
+            let bounds = Bounds { min: built.bounds.min - IVec3::ONE, max: built.bounds.max + IVec3::ONE };
+            let run = |sequence: &[usize]| {
+                let mut w = fresh();
+                for &i in sequence {
+                    assert!(w.use_redstone_by(levers[i].0, EventSource::NONE));
+                    for _ in 0..12 {
+                        w.tick_redstone();
+                    }
+                }
+                reachable(&w, bounds, corridor, chest)
+            };
+            assert!(!run(&[]), "rot {rot}: the hidden chest starts closed off");
+            let mut opening = Vec::new();
+            let mut sequences: Vec<Vec<usize>> = vec![vec![]];
+            for _ in 0..4 {
+                sequences = sequences
+                    .iter()
+                    .flat_map(|s| (0..3).map(move |i| [s.clone(), vec![i]].concat()))
+                    .collect();
+                opening.extend(sequences.iter().filter(|s| run(s)).cloned());
+                if !opening.is_empty() {
+                    break;
+                }
+            }
+            eprintln!("rot {rot}: opening sequences (0 left, 2 right): {opening:?}");
+            assert!(!opening.is_empty(), "rot {rot}: some lever sequence opens it");
+        }
+    }
+}
+
+#[cfg(test)]
 mod swamp_hut_box_tests {
     use super::*;
 

@@ -2639,6 +2639,12 @@ impl Entities {
         if !self.wild_dragons.dragons.is_empty() {
             props.insert("ender_dragons".to_string(), self.wild_dragons.serialize());
         }
+        // v1.0 second gap round R8c: dragon fireballs no fight owns (one
+        // that went through a portal, or a wild dragon's).
+        if !self.wild_dragons.fireballs.is_empty() {
+            let list = self.wild_dragons.fireballs.iter().map(dragon::DragonFireball::save).collect();
+            props.insert(portal_travel::DRAGON_FIREBALLS_KEY.to_string(), serde_json::Value::Array(list).to_string());
+        }
         // v1.0 gap Track 8e: projectiles with their fire, and primed TNT.
         self.save_projectiles(props);
         // v1.0 round 2 R1.
@@ -2681,6 +2687,12 @@ impl Entities {
             self.crystals.load(c);
         }
         self.wild_dragons = props.get("ender_dragons").map(|d| dragon::Wild::load(d)).unwrap_or_default();
+        // v1.0 second gap round R8c.
+        if let Some(Ok(serde_json::Value::Array(list))) =
+            props.get(portal_travel::DRAGON_FIREBALLS_KEY).map(|t| serde_json::from_str::<serde_json::Value>(t))
+        {
+            self.wild_dragons.fireballs.extend(list.iter().filter_map(dragon::DragonFireball::load));
+        }
         self.load_projectiles(props);
     }
 

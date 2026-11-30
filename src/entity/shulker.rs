@@ -217,7 +217,13 @@ pub struct Bullet {
     /// v1.0 second gap round R8b: ticks until it can use a portal again
     /// (`Entity.portalCooldown`), saved as Java's `PortalCooldown`.
     pub portal_cooldown: u16,
+    /// v1.0 second gap round R8c: its move ended inside a portal it may
+    /// use, so it waits for its portal step (not saved).
+    pub(super) portal_bound: bool,
 }
+
+/// `EntityTypes.SHULKER_BULLET`: 0.3125 square (v1.0 second gap round R8c).
+const BULLET_SIZE: f64 = 0.3125;
 
 /// Seconds a bullet may fly before it is dropped (it has no lifetime in
 /// Java, but a target-less bullet falls until it hits something).
@@ -238,6 +244,7 @@ impl Bullet {
             carry: 0.0,
             age: 0,
             portal_cooldown: 0,
+            portal_bound: false,
         }
     }
 
@@ -330,6 +337,7 @@ impl Bullet {
             carry: 0.0,
             age: 0,
             portal_cooldown: 0,
+            portal_bound: false,
         };
         b.select_next(w, Some(avoid), Some(target_pos), rng);
         b
@@ -373,6 +381,7 @@ impl Bullet {
             carry: 0.0,
             age: v["age"].as_u64().and_then(|a| u32::try_from(a).ok()).unwrap_or(0),
             portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
+            portal_bound: false,
         })
     }
 }
@@ -736,6 +745,12 @@ impl Entities {
         if self.difficulty == Difficulty::Peaceful {
             return false;
         }
+        // R8c: bound for a portal, it waits for its portal step (Java's
+        // goes in the tick it enters); one that stays (a gateway cooling
+        // down, a refused trip) flies on from the next tick.
+        if std::mem::take(&mut self.shulker_bullets[i].portal_bound) {
+            return true;
+        }
         let b = self.shulker_bullets[i].clone();
         let target = b.target.and_then(|id| ctx.players.iter().find(|t| t.id == id && t.alive && !t.spectator));
         let mut b = b;
@@ -783,6 +798,19 @@ impl Entities {
         }
         if hit.is_none() {
             b.pos += b.vel;
+        } else if b.portal_cooldown == 0 && {
+            // R8c: `ShulkerBullet.tick` moves, then `handlePortal` if it
+            // is inside a portal this tick: one that goes is gone before
+            // its hit (`hitTargetOrDeflectSelf` only while alive).
+            let moved = b.pos + b.vel;
+            let r = BULLET_SIZE / 2.0;
+            let (lo, hi) = (moved - DVec3::new(r, 0.0, r), moved + DVec3::new(r, BULLET_SIZE, r));
+            super::portal_travel::touched_portal(world, lo, hi).is_some()
+        } {
+            b.pos += b.vel;
+            b.portal_bound = true;
+            self.shulker_bullets[i] = b;
+            return true;
         }
         self.particles.push(crate::particles::Request::Burst(crate::particles::Burst::new(
             crate::particles::Kind::EndRod,
