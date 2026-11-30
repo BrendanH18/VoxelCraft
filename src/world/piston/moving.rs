@@ -47,6 +47,23 @@ pub fn head_boxes(facing: u8, short: bool, mut f: impl FnMut(DVec3, DVec3)) {
     boxed(span(if short { 0.0 } else { -0.25 }, 0.75), 6.0 / 16.0);
 }
 
+/// R15d (AUT-02): the part of a static head's long arm outside its own
+/// cell (`PistonHeadBlock.SHAPES`, not `SHORT`), relative to the head's
+/// cell: 4 pixels into the base's cell behind it.
+pub fn head_arm_outside(facing: u8) -> (DVec3, DVec3) {
+    let d = r::direction(facing);
+    let mut min = DVec3::splat(6.0 / 16.0);
+    let mut max = DVec3::splat(10.0 / 16.0);
+    for axis in 0..3 {
+        if d[axis] > 0 {
+            (min[axis], max[axis]) = (-0.25, 0.0);
+        } else if d[axis] < 0 {
+            (min[axis], max[axis]) = (1.0, 1.25);
+        }
+    }
+    (min, max)
+}
+
 /// One `PistonMovingBlockEntity`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Moving {

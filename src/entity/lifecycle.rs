@@ -503,8 +503,12 @@ impl Entities {
                 if !keep {
                     // R15d (AUT-01b): `Context.of(this)`, a projectile of its owner.
                     let source = match f.owner {
-                        Some(super::trident::Owner::Player(id)) => sculk_events::Sculk::projectile_source(Some(id), None),
-                        Some(super::trident::Owner::Mob(uid)) => sculk_events::Sculk::projectile_source(None, Some(uid)),
+                        Some(super::trident::Owner::Player(id)) => {
+                            sculk_events::Sculk::projectile_source(Some(id), None)
+                        }
+                        Some(super::trident::Owner::Mob(uid)) => {
+                            sculk_events::Sculk::projectile_source(None, Some(uid))
+                        }
                         None => sculk_events::Sculk::projectile_source(None, None),
                     };
                     sculk.land(world, f.pos, f.pos - before, source);

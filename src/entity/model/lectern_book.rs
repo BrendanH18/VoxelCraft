@@ -282,7 +282,9 @@ mod tests {
         let mut verts = Vec::new();
         push_book(&mut verts, Vec3::ZERO, Facing::North, 1.0, 0.0);
         assert_eq!(verts.len(), 7 * 6 * 6);
-        assert!(verts.iter().all(|v| v.torch[1] == 3 && u16::from_le_bytes([v.torch[2], v.torch[3]]) == BOOK_SHEET_LAYER));
+        assert!(
+            verts.iter().all(|v| v.torch[1] == 3 && u16::from_le_bytes([v.torch[2], v.torch[3]]) == BOOK_SHEET_LAYER)
+        );
         let centre = Vec3::new(0.5, 0.0, 0.5);
         for (a, b) in [(Facing::North, Facing::East), (Facing::East, Facing::South), (Facing::South, Facing::West)] {
             let (p, q) = (pose(a)(Vec3::new(3.0, 0.0, 0.0)) - centre, pose(b)(Vec3::new(3.0, 0.0, 0.0)) - centre);

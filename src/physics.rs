@@ -162,6 +162,21 @@ pub(crate) fn cell_boxes_context<W: BlockSource + ?Sized>(
     use crate::world::scaffolding as sc;
     let lo = p.as_dvec3();
     let b = world.block(p);
+    // R15d (AUT-02): `PistonHeadBlock`'s long arm reaches 4 pixels into the
+    // extended base's cell (`SHAPES`). Java's `BlockCollisions` meets it
+    // through the head's large collision shape; here the base's cell
+    // carries it, so the scan that finds the gap finds the arm.
+    {
+        use crate::world::redstone_blocks::{self as r, Component};
+        if let Some(Component::Piston { facing, extended: true, .. }) = b.and_then(r::component) {
+            let head = p + r::direction(facing);
+            if matches!(world.block(head).and_then(r::component), Some(Component::PistonHead { facing: h, .. }) if h == facing)
+            {
+                let (a, c) = crate::world::piston::head_arm_outside(facing);
+                f(head.as_dvec3() + a, head.as_dvec3() + c);
+            }
+        }
+    }
     if let Some(b) = b {
         if let Some((distance, bottom, _)) = sc::properties(b) {
             let stable = context.is_none_or(|c| c.above(p, 1.0) && !c.descending);
@@ -725,10 +740,20 @@ pub fn ray_shape<W: BlockSource + ?Sized>(world: &W, cell: IVec3, origin: DVec3,
     let v = |c: [u8; 3]| DVec3::new(c[0] as f64, c[1] as f64, c[2] as f64) / 16.0;
     let below = world.block(cell - IVec3::Y).unwrap_or(Block::AIR);
     let above = shape::Above::read(b, |d| world.block(cell + d).unwrap_or(Block::AIR));
+    // R15d (AUT-02): a static head's shape reaches into the base's cell,
+    // and Java's clip tests the whole of it from the head's cell.
+    let arm = match crate::world::redstone_blocks::component(b) {
+        Some(crate::world::redstone_blocks::Component::PistonHead { facing, .. }) => {
+            let (a, c) = crate::world::piston::head_arm_outside(facing);
+            ray_aabb_face(origin, dir, lo + a, lo + c)
+        }
+        _ => None,
+    };
     shape::outline_with(b, neighbour, below, above)
         .as_slice()
         .iter()
         .filter_map(|bx| ray_aabb_face(origin, dir, lo + v(bx.min), lo + v(bx.max)))
+        .chain(arm)
         .min_by(|a, b| a.0.total_cmp(&b.0))
 }
 

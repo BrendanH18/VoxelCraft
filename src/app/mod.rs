@@ -2175,11 +2175,21 @@ impl Game {
             if block == Block::FIRE && self.world.light_portal(pos) {
                 continue;
             }
+            // R15d: a lectern placed `has_book` gets a book and quill, put
+            // there as a player does (`LecternBlock.tryPlaceBook`).
+            let lectern_book = voxelcraft::world::workstations::lectern(block.0).filter(|l| l.1);
+            let block = match lectern_book {
+                Some((facing, _, powered)) => voxelcraft::world::workstations::lectern_state(facing, false, powered),
+                None => block,
+            };
             // A double plant's lower half brings its upper half, as item placement does.
             self.world.before_overworld_place(pos, block);
             if !self.world.set_block(pos, block) {
                 failed_placements += 1;
                 log::warn!("--place {pos} {}: chunk not loaded", block.name());
+            } else if lectern_book.is_some() {
+                let book = crate::inventory::Stack::new(crate::item::Item::WRITABLE_BOOK, 1);
+                self.world.place_lectern_book(pos, book);
             }
         }
         self.world.tick_redstone();

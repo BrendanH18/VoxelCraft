@@ -2343,10 +2343,20 @@ impl World {
         let neighbour = |f: block::Facing| self.get_block(p + f.offset()).unwrap_or(Block::AIR);
         let below = self.get_block(p - IVec3::Y).unwrap_or(Block::AIR);
         let above = shape::Above::read(b, |d| self.get_block(p + d).unwrap_or(Block::AIR));
-        shape::outline_with(b, neighbour, below, above).bounds().map_or(([0.0; 3], [1.0; 3]), |bx| {
+        let (min, max) = shape::outline_with(b, neighbour, below, above).bounds().map_or(([0.0; 3], [1.0; 3]), |bx| {
             let at = |c: [u8; 3], i: usize| f32::from(c[i]) / 16.0 + o[i];
             (std::array::from_fn(|i| at(bx.min, i)), std::array::from_fn(|i| at(bx.max, i)))
-        })
+        });
+        // R15d (AUT-02): a static head's outline takes in its long arm, 4
+        // pixels into the base's cell (`PistonHeadBlock.SHAPES`).
+        if let Some(redstone_blocks::Component::PistonHead { facing, .. }) = redstone_blocks::component(b) {
+            let (a, c) = piston::head_arm_outside(facing);
+            return (
+                std::array::from_fn(|i| min[i].min(a[i] as f32)),
+                std::array::from_fn(|i| max[i].max(c[i] as f32)),
+            );
+        }
+        (min, max)
     }
 
     /// Like [`World::raycast`], but also stops at water and lava sources,
