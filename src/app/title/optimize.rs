@@ -161,7 +161,7 @@ impl OptimizeWorld {
     }
 
     /// Back to the world list: this screen and Edit World go.
-    fn back<H: TitleHost>(&self) -> Step<H> {
+    fn to_list<H: TitleHost>(&self) -> Step<H> {
         self.stale.set(true);
         Step::Pop.then(Step::Pop)
     }
@@ -187,7 +187,7 @@ impl<H: TitleHost> Screen<H> for OptimizeWorld {
 
     fn activate(&mut self, _: &mut H, _: ()) -> Step<H> {
         self.progress.cancel();
-        self.back()
+        self.to_list()
     }
 
     /// `shouldCloseOnEsc` is false.
@@ -197,10 +197,10 @@ impl<H: TitleHost> Screen<H> for OptimizeWorld {
 
     fn tick(&mut self, _: &mut H) -> Step<H> {
         match self.progress.stage() {
-            Stage::Finished | Stage::Canceled => self.back(),
+            Stage::Finished | Stage::Canceled => self.to_list(),
             Stage::Failed => {
                 let e = self.progress.error().unwrap_or_default();
-                self.back().then(Step::push(Notice::new(
+                self.to_list().then(Step::push(Notice::new(
                     "Failed to optimize the world",
                     vec![e, "Changes made before the failure were kept; the rest of the world is unchanged.".into()],
                 )))

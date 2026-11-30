@@ -624,7 +624,7 @@ impl Game {
             Action::Close | Action::Leave => return false,
             Action::Click(slot, right) => (slot, false, right),
             Action::QuickMove(slot) => (slot, true, false),
-            Action::Type(_) | Action::Erase => return true,
+            Action::Type(_) | Action::Erase | Action::Death(_) => return true,
         };
         let slot = match slot {
             Slot::Ref(s) => s,
