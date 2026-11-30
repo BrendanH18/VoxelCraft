@@ -2,8 +2,8 @@
 //! `docs/verification/2026-11-30-performance-generation-meshing.md`).
 //!
 //! A speed-up must leave the game's output bit for bit as it was. These
-//! `#[ignore]`d tests digest it and compare with the digests pinned at
-//! `225392f` (the branch's base), before any of the changes:
+//! `#[ignore]`d tests digest it and compare with the digests [`PINNED`]
+//! from the branch's base, before any of the changes:
 //!
 //! - generated chunks (block IDs and structure features) of generations 1
 //!   to 7 in all three dimensions on seeds 0 and 12345, around spawn and
@@ -11,14 +11,15 @@
 //!   slow stretch of seed 12345), and generation 7 on the golden sets of
 //!   `golden_v5` (villages, cities, monuments and the rest);
 //! - gameplay light and the meshes of a lit Overworld and Nether area;
-//! - 400 ticks of the headless benchmark's `entities` and `village` scenes:
-//!   every mob's state, the saved entity properties and the blocks round
-//!   the scene.
+//! - 400 ticks of the headless benchmark's `entities` and `village` scenes,
+//!   loaded with one generation worker so chunks and their mobs install in
+//!   the same order every run: every mob's state, the saved entity
+//!   properties and the blocks and light round the scene.
 //!
 //! Run them on Boat (each prints a `PROBE name value` line per digest):
 //!
 //! ```sh
-//! scripts/boat-check.sh -- 'cargo test --profile ci --locked --lib perf_probe -- --ignored --nocapture --test-threads 8'
+//! scripts/boat-check.sh -- 'cargo test --profile ci --locked --lib perf_probe::probe_ -- --ignored --nocapture --test-threads 8'
 //! ```
 
 use std::collections::BTreeMap;
@@ -30,8 +31,120 @@ use glam::IVec3;
 use crate::world::World;
 use crate::world::terrain::{Dimension, Generation, Generator};
 
-/// Digests pinned at the base commit; an empty table only prints.
-const PINNED: &[(&str, u64)] = &[];
+/// Digests of the base, before any of the changes (`ae12ed6d` and
+/// `1e5c355f` with this probe give the same); every one is checked.
+const PINNED: &[(&str, u64)] = &[
+    ("gen1.end.0.blocks", 0x42d0_5ce1_8ae4_c9cc),
+    ("gen1.end.0.features", 0xdfd5_0d1c_f7e8_d9ed),
+    ("gen1.end.12345.blocks", 0xa61b_c090_094a_2a11),
+    ("gen1.end.12345.features", 0xdfd5_0d1c_f7e8_d9ed),
+    ("gen1.nether.0.blocks", 0x8388_9ab2_a0b8_6c54),
+    ("gen1.nether.0.features", 0x353e_eba1_1a47_5a7d),
+    ("gen1.nether.12345.blocks", 0x8b22_ada7_195c_2d4d),
+    ("gen1.nether.12345.features", 0x5b59_5e00_3e00_9906),
+    ("gen1.overworld.0.blocks", 0x8854_5e53_abe8_1a08),
+    ("gen1.overworld.0.features", 0xabfe_69f8_c2fc_e150),
+    ("gen1.overworld.12345.blocks", 0xe757_648d_0e67_fb40),
+    ("gen1.overworld.12345.features", 0xf6b6_f505_43be_6d85),
+    ("gen2.end.0.blocks", 0x42d0_5ce1_8ae4_c9cc),
+    ("gen2.end.0.features", 0xdfd5_0d1c_f7e8_d9ed),
+    ("gen2.end.12345.blocks", 0xa61b_c090_094a_2a11),
+    ("gen2.end.12345.features", 0xdfd5_0d1c_f7e8_d9ed),
+    ("gen2.nether.0.blocks", 0x8388_9ab2_a0b8_6c54),
+    ("gen2.nether.0.features", 0x353e_eba1_1a47_5a7d),
+    ("gen2.nether.12345.blocks", 0x8b22_ada7_195c_2d4d),
+    ("gen2.nether.12345.features", 0x5b59_5e00_3e00_9906),
+    ("gen2.overworld.0.blocks", 0x7114_2268_f4e8_5392),
+    ("gen2.overworld.0.features", 0xabfe_69f8_c2fc_e150),
+    ("gen2.overworld.12345.blocks", 0x60b6_d165_a8a7_1a3f),
+    ("gen2.overworld.12345.features", 0xf6b6_f505_43be_6d85),
+    ("gen3.end.0.blocks", 0x42d0_5ce1_8ae4_c9cc),
+    ("gen3.end.0.features", 0xdfd5_0d1c_f7e8_d9ed),
+    ("gen3.end.12345.blocks", 0xa61b_c090_094a_2a11),
+    ("gen3.end.12345.features", 0xdfd5_0d1c_f7e8_d9ed),
+    ("gen3.nether.0.blocks", 0x8388_9ab2_a0b8_6c54),
+    ("gen3.nether.0.features", 0x353e_eba1_1a47_5a7d),
+    ("gen3.nether.12345.blocks", 0x514b_9f56_2f99_a2bc),
+    ("gen3.nether.12345.features", 0x5b59_5e00_3e00_9906),
+    ("gen3.overworld.0.blocks", 0x312c_f04a_b888_ad0e),
+    ("gen3.overworld.0.features", 0xabfe_69f8_c2fc_e150),
+    ("gen3.overworld.12345.blocks", 0xf736_49df_aa81_0e82),
+    ("gen3.overworld.12345.features", 0xb72c_acae_72ee_1e4b),
+    ("gen4.end.0.blocks", 0x42d0_5ce1_8ae4_c9cc),
+    ("gen4.end.0.features", 0xdfd5_0d1c_f7e8_d9ed),
+    ("gen4.end.12345.blocks", 0xa61b_c090_094a_2a11),
+    ("gen4.end.12345.features", 0xdfd5_0d1c_f7e8_d9ed),
+    ("gen4.nether.0.blocks", 0x8388_9ab2_a0b8_6c54),
+    ("gen4.nether.0.features", 0x353e_eba1_1a47_5a7d),
+    ("gen4.nether.12345.blocks", 0x514b_9f56_2f99_a2bc),
+    ("gen4.nether.12345.features", 0x5b59_5e00_3e00_9906),
+    ("gen4.overworld.0.blocks", 0x312c_f04a_b888_ad0e),
+    ("gen4.overworld.0.features", 0xabfe_69f8_c2fc_e150),
+    ("gen4.overworld.12345.blocks", 0xf736_49df_aa81_0e82),
+    ("gen4.overworld.12345.features", 0xb72c_acae_72ee_1e4b),
+    ("gen5.end.0.blocks", 0x3ac6_b9c3_956c_a15b),
+    ("gen5.end.0.features", 0xdfd5_0d1c_f7e8_d9ed),
+    ("gen5.end.12345.blocks", 0x28f9_62e3_58b1_81f4),
+    ("gen5.end.12345.features", 0xdfd5_0d1c_f7e8_d9ed),
+    ("gen5.nether.0.blocks", 0xc7b4_8d7a_3c24_7497),
+    ("gen5.nether.0.features", 0x353e_eba1_1a47_5a7d),
+    ("gen5.nether.12345.blocks", 0x0392_6aeb_54d0_5dbb),
+    ("gen5.nether.12345.features", 0xcbcd_0561_a0bc_d4bf),
+    ("gen5.overworld.0.blocks", 0x1ed3_968b_7571_e1dc),
+    ("gen5.overworld.0.features", 0x636e_1d69_9625_efe1),
+    ("gen5.overworld.12345.blocks", 0xf5d0_75e0_ab07_3a2e),
+    ("gen5.overworld.12345.features", 0x8fa1_f3d8_b967_1554),
+    ("gen6.end.0.blocks", 0x3ac6_b9c3_956c_a15b),
+    ("gen6.end.0.features", 0xdfd5_0d1c_f7e8_d9ed),
+    ("gen6.end.12345.blocks", 0x28f9_62e3_58b1_81f4),
+    ("gen6.end.12345.features", 0xdfd5_0d1c_f7e8_d9ed),
+    ("gen6.nether.0.blocks", 0xb7df_7043_af1a_9f52),
+    ("gen6.nether.0.features", 0x353e_eba1_1a47_5a7d),
+    ("gen6.nether.12345.blocks", 0x437e_f17e_62d8_e3a0),
+    ("gen6.nether.12345.features", 0xcbcd_0561_a0bc_d4bf),
+    ("gen6.overworld.0.blocks", 0x1ed3_968b_7571_e1dc),
+    ("gen6.overworld.0.features", 0x636e_1d69_9625_efe1),
+    ("gen6.overworld.12345.blocks", 0xf5d0_75e0_ab07_3a2e),
+    ("gen6.overworld.12345.features", 0x8fa1_f3d8_b967_1554),
+    ("gen7.end.0.blocks", 0x116d_5de3_2a69_540b),
+    ("gen7.end.0.features", 0xdfd5_0d1c_f7e8_d9ed),
+    ("gen7.end.12345.blocks", 0x28c4_28a0_4e22_a5c1),
+    ("gen7.end.12345.features", 0xdfd5_0d1c_f7e8_d9ed),
+    ("gen7.golden.end.12345.blocks", 0x5d6f_8847_1517_27d2),
+    ("gen7.golden.end.12345.features", 0x22a4_b41c_4f48_7407),
+    ("gen7.golden.end.42.blocks", 0x3b07_ee1e_4e28_aea5),
+    ("gen7.golden.end.42.features", 0xcd61_374f_9d8e_ba09),
+    ("gen7.golden.nether.12345.blocks", 0xf009_3116_573e_f475),
+    ("gen7.golden.nether.12345.features", 0x64bd_9c43_5afa_d8ba),
+    ("gen7.golden.nether.42.blocks", 0x3f03_03ef_05d9_de29),
+    ("gen7.golden.nether.42.features", 0x77b2_fbea_3edb_0a6f),
+    ("gen7.golden.overworld.12345.blocks", 0xf361_4820_dcfb_cdb8),
+    ("gen7.golden.overworld.12345.features", 0xb8a0_bf37_1df2_d2a2),
+    ("gen7.golden.overworld.42.blocks", 0x1b7f_2c57_d589_b0ef),
+    ("gen7.golden.overworld.42.features", 0x2125_0295_af32_efe0),
+    ("gen7.nether.0.blocks", 0x4de6_1011_96b7_69e1),
+    ("gen7.nether.0.features", 0x353e_eba1_1a47_5a7d),
+    ("gen7.nether.12345.blocks", 0x0edf_a610_2322_2f7c),
+    ("gen7.nether.12345.features", 0xcbcd_0561_a0bc_d4bf),
+    ("gen7.overworld.0.blocks", 0x6f5d_637a_f163_fecc),
+    ("gen7.overworld.0.features", 0xfecf_57ef_2ec6_ece8),
+    ("gen7.overworld.12345.blocks", 0xbcde_18b2_d46c_86a0),
+    ("gen7.overworld.12345.features", 0xaaae_1551_b950_3376),
+    ("light.nether.12345", 0x7e7a_5ef7_aff9_34bb),
+    ("light.overworld.12345", 0xa9e5_a2d3_8d68_457b),
+    ("mesh.nether.12345", 0x56d3_adbd_b05a_5ebe),
+    ("mesh.overworld.12345", 0xeaf5_9f5d_d038_834f),
+    ("quads.nether.12345", 0x0000_0000_0000_c270),
+    ("quads.overworld.12345", 0x0000_0000_0006_bf4f),
+    ("ticks.entities.blocks", 0x46a3_465c_5cc3_cf49),
+    ("ticks.entities.entity_props", 0xbdff_a7ee_6df9_3b3d),
+    ("ticks.entities.mob_count", 0x0000_0000_0000_0092),
+    ("ticks.entities.mobs", 0x3ee2_02b3_d786_bd8c),
+    ("ticks.village.blocks", 0xa98c_4cfe_a1b5_69e3),
+    ("ticks.village.entity_props", 0x1da3_b649_9ea0_efa6),
+    ("ticks.village.mob_count", 0x0000_0000_0000_00b1),
+    ("ticks.village.mobs", 0x0bd6_655c_a2f0_f0ec),
+];
 
 const SEEDS: [u64; 2] = [0, 12345];
 struct Fnv(u64);
