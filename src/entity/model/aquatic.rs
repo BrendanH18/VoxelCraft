@@ -393,7 +393,9 @@ pub(super) fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
             }
             if lie > 0.0 {
                 p.turn_about(Vec3::ZERO, Quat::from_rotation_z(lie * PI / 2.0));
-                p.transform(Vec3::new(-0.4, 0.15, 0.1) * 16.0 * lie + Vec3::Y * 3.0 * lie, Quat::IDENTITY);
+                // `translate` before `rotateDegrees`: the roll carries the
+                // body's centre 0.4 to the side, which the shift brings back.
+                p.transform(Vec3::new(0.4, 0.15, 0.1) * 16.0 * lie, Quat::IDENTITY);
             }
             p
         }
