@@ -757,6 +757,11 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                         args.spawn_held.push((args.spawn.len(), held));
                     }
                     None
+                } else if parts.len() == 5 && kind == entity::MobKind::Cat && matches!(parts[4], "sitting" | "lying") {
+                    // R11c: `kind,x,y,z,sitting|lying`, a tame cat in its
+                    // sitting or lying pose, for the capture scenes.
+                    args.spawn_villager.push((args.spawn.len(), parts[4].to_owned()));
+                    None
                 } else if parts.len() == 5
                     && voxelcraft::content::farm_variant::FarmVariant::from_name(parts[4]).is_some()
                 {

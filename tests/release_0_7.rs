@@ -245,17 +245,22 @@ fn llamas_spit_at_wild_wolves_which_keep_away() {
         m.age = 0;
     }
     // v1.0 gap Track 2d: `RangedAttackGoal` aims for 40 ticks before the
-    // first spit; the wolf, fleeing the llama at 1.5 meanwhile, has left the
-    // spot the spit is aimed at (Java's `Llama.spit` doesn't lead), so the
+    // first spit. R11c: `LlamaAttackWolfGoal` looks only within a quarter of
+    // the 40-block follow range (10), one chance in `reducedTickDelay(16)`,
+    // and the wolf flees the llama (24 blocks) meanwhile, so the wolf is held
+    // 5 blocks off until the spit; Java's `Llama.spit` doesn't lead, so the
     // test checks the spit rather than a hit.
     let mut spat = None;
-    for t in 0..60 {
+    for t in 0..200 {
+        e.mobs[1].pos = DVec3::new(5., 1., 0.);
         run(&mut e, &ctx(), 1);
         if spat.is_none() && !e.thrown.is_empty() {
             spat = Some(t);
+            break;
         }
     }
     assert!(spat.is_some_and(|t| t >= 39), "it spits at the wolf after aiming: {spat:?}");
+    run(&mut e, &ctx(), 60);
     assert!(e.mobs[1].pos.x > 5.5, "the wolf runs from the llama");
 }
 #[test]

@@ -448,6 +448,8 @@ pub(crate) struct Goals {
     pub climb_snow: bool,
     /// R11c: the parrot's own goals ([`super::parrot`]).
     pub parrot: super::parrot::Goals,
+    /// R11c: the llama's target selector ([`super::llama`]).
+    pub llama: Option<Box<super::llama::LlamaAi>>,
 }
 
 impl Goals {

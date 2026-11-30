@@ -1538,6 +1538,9 @@ pub struct Entities {
     door_watch: Vec<(IVec3, f32)>,
     trader_spawner: wandering_trader::Spawner,
     trader_leaders: rustc_hash::FxHashMap<u64, (DVec3, f32, bool)>,
+    /// R11c: each wandering trader's (by villager id) last attacker and its
+    /// hurt stamp, for its trader llamas' defend goal (`mob::llama`).
+    pub(crate) trader_hurt_by: rustc_hash::FxHashMap<u64, (mob::goals::Foe, u32)>,
     pub trader_spawning: bool,
     /// The spawn_monsters gamerule: hostile categories join natural spawning.
     pub monster_spawning: bool,
@@ -1719,6 +1722,7 @@ impl Entities {
             door_watch: Vec::new(),
             trader_spawner: Default::default(),
             trader_leaders: Default::default(),
+            trader_hurt_by: Default::default(),
             trader_spawning: true,
             monster_spawning: true,
             tnt_explodes: true,
@@ -3557,12 +3561,24 @@ impl Entities {
             // R11: a wolf answers through its `HurtByTargetGoal` (`mob::wolf`).
             MobKind::Wolf => false,
             MobKind::IronGolem => !m.built && !self.neutral_universal_anger,
-            MobKind::Llama => true,
             _ => false,
         };
         if retaliates {
             m.angry_player = Some(owner);
         }
+        // R11c: llamas and trader llamas answer through their
+        // `LlamaHurtByTargetGoal` (`mob::llama`); a wandering trader's trader
+        // llamas through `TraderLlamaDefendWanderingTraderGoal`.
+        self.player_hurts = self.player_hurts.wrapping_add(1);
+        let stamp = self.player_hurts;
+        let m = &mut self.mobs[index];
+        m.llama_hurt_by(mob::goals::Foe::Player(owner), stamp);
+        if m.kind == MobKind::WanderingTrader
+            && let Some(id) = m.villager.as_ref().map(|v| v.id)
+        {
+            self.trader_hurt_by.insert(id, (mob::goals::Foe::Player(owner), stamp));
+        }
+        let m = &mut self.mobs[index];
         // `AbstractNautilus.hurtServer` → `NautilusAi.setAngerTarget` for 400 ticks.
         if let Some(s) = m.nautilus.as_mut() {
             s.anger = Some((owner, nautilus::ANGER_DURATION));

@@ -23,6 +23,7 @@ mod endermite;
 pub(crate) mod equine;
 mod eyes;
 pub(crate) mod feline;
+pub(crate) mod llama;
 mod parrot;
 mod rabbit;
 pub(crate) use eyes::baby_shape;

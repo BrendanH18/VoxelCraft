@@ -186,6 +186,13 @@ impl Game {
             {
                 mob.set_farm_variant(v);
             }
+            // R11c: a tame cat sitting or lying, for the capture scenes.
+            if let Some((_, spec)) = villagers.iter().find(|(at, _)| *at == i)
+                && matches!(spec.as_str(), "sitting" | "lying")
+                && let Some(mob) = self.mobs.entities.mobs.last_mut()
+            {
+                mob.pose_cat_for_capture(spec == "lying");
+            }
             // v1.0 gap Track 7b: a baby for the capture scenes' baby models.
             if babies.contains(&i)
                 && let Some(mob) = self.mobs.entities.mobs.last_mut()

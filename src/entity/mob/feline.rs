@@ -229,6 +229,22 @@ impl Mob {
         }
     }
 
+    /// A tame cat posed for a capture scene: sitting (ordered to), or lying
+    /// (`isLying`, fully lain down).
+    pub fn pose_cat_for_capture(&mut self, lying: bool) {
+        if self.kind != MobKind::Cat {
+            return;
+        }
+        if let Some(a) = &mut self.animal {
+            a.owner = Some(crate::entity::PlayerId::HOST);
+            a.sitting = !lying;
+            a.sit_pose = !lying;
+        }
+        self.feline_mut().lying = lying;
+        let v = if lying { 1.0 } else { 0.0 };
+        (self.anim.lie, self.anim.o_lie, self.anim.lie_tail, self.anim.o_lie_tail) = (v, v, v, v);
+    }
+
     /// `Cat.isLying`.
     pub(crate) fn cat_lying(&self) -> bool {
         self.feline().is_some_and(|f| f.lying)
