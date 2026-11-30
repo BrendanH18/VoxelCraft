@@ -163,18 +163,34 @@ impl Fnv {
     }
 }
 
-/// Prints each digest and checks it against [`PINNED`].
-fn report(digests: &[(String, u64)]) {
+/// Prints each digest and checks it against [`PINNED`]: every digest must be
+/// pinned and equal, and every pinned digest in `families` (name prefixes
+/// this probe covers) must be produced, so a renamed or dropped digest fails
+/// rather than going unchecked.
+fn report(families: &[String], digests: &[(String, u64)]) {
     let mut failures = Vec::new();
     for (name, value) in digests {
         println!("PROBE {name} {value:#018x}");
-        if let Some(&(_, pinned)) = PINNED.iter().find(|(n, _)| n == name)
-            && pinned != *value
-        {
-            failures.push(format!("{name}: {value:#018x}, pinned {pinned:#018x}"));
+        match PINNED.iter().find(|(n, _)| n == name) {
+            Some(&(_, pinned)) if pinned != *value => {
+                failures.push(format!("{name}: {value:#018x}, pinned {pinned:#018x}"));
+            }
+            Some(_) => {}
+            None => failures.push(format!("{name}: not pinned")),
+        }
+    }
+    for (name, _) in PINNED.iter().filter(|(n, _)| families.iter().any(|f| n.starts_with(f.as_str()))) {
+        if !digests.iter().any(|(n, _)| n == name) {
+            failures.push(format!("{name}: pinned but not produced"));
         }
     }
     assert!(failures.is_empty(), "output changed:\n{}", failures.join("\n"));
+}
+
+/// The digest families of one generation's chunks in every dimension.
+fn generation_families(generation: Generation) -> Vec<String> {
+    let n = generation.number();
+    ["end", "nether", "overworld"].iter().map(|d| format!("gen{n}.{d}.")).collect()
 }
 
 /// Chunk columns `r` out from block column (`x`, `z`), in every row of `dimension`.
@@ -234,43 +250,43 @@ fn generation_digests(generation: Generation) -> Vec<(String, u64)> {
 #[test]
 #[ignore = "output digest probe; run on Boat with --ignored"]
 fn probe_generation_1() {
-    report(&generation_digests(Generation::V1));
+    report(&generation_families(Generation::V1), &generation_digests(Generation::V1));
 }
 
 #[test]
 #[ignore = "output digest probe; run on Boat with --ignored"]
 fn probe_generation_2() {
-    report(&generation_digests(Generation::V2));
+    report(&generation_families(Generation::V2), &generation_digests(Generation::V2));
 }
 
 #[test]
 #[ignore = "output digest probe; run on Boat with --ignored"]
 fn probe_generation_3() {
-    report(&generation_digests(Generation::V3));
+    report(&generation_families(Generation::V3), &generation_digests(Generation::V3));
 }
 
 #[test]
 #[ignore = "output digest probe; run on Boat with --ignored"]
 fn probe_generation_4() {
-    report(&generation_digests(Generation::V4));
+    report(&generation_families(Generation::V4), &generation_digests(Generation::V4));
 }
 
 #[test]
 #[ignore = "output digest probe; run on Boat with --ignored"]
 fn probe_generation_5() {
-    report(&generation_digests(Generation::V5));
+    report(&generation_families(Generation::V5), &generation_digests(Generation::V5));
 }
 
 #[test]
 #[ignore = "output digest probe; run on Boat with --ignored"]
 fn probe_generation_6() {
-    report(&generation_digests(Generation::V6));
+    report(&generation_families(Generation::V6), &generation_digests(Generation::V6));
 }
 
 #[test]
 #[ignore = "output digest probe; run on Boat with --ignored"]
 fn probe_generation_7() {
-    report(&generation_digests(Generation::V7));
+    report(&generation_families(Generation::V7), &generation_digests(Generation::V7));
 }
 
 /// Generation 7 on `golden_v5`'s sets (seeds 12345 and 42): the nearest
@@ -288,7 +304,7 @@ fn probe_generation_7_golden_sets() {
             ]
         })
         .collect();
-    report(&digests);
+    report(&["gen7.golden.".to_owned()], &digests);
 }
 
 /// Gameplay light and the meshes of `r` chunk columns round spawn, lit
@@ -339,7 +355,7 @@ fn light_mesh_digests(dimension: Dimension, seed: u64, r: i32) -> Vec<(String, u
 fn probe_light_and_meshes() {
     let mut digests = light_mesh_digests(Dimension::Overworld, 12345, 3);
     digests.extend(light_mesh_digests(Dimension::Nether, 12345, 2));
-    report(&digests);
+    report(&["light.".to_owned(), "mesh.".to_owned(), "quads.".to_owned()], &digests);
 }
 
 /// `ticks` ticks of a headless benchmark scene on seed 12345: every mob,
@@ -399,13 +415,13 @@ fn tick_digests(scene: &str, ticks: u32) -> Vec<(String, u64)> {
 #[test]
 #[ignore = "output digest probe; run on Boat with --ignored"]
 fn probe_ticks_entities() {
-    report(&tick_digests("entities", 400));
+    report(&["ticks.entities.".to_owned()], &tick_digests("entities", 400));
 }
 
 #[test]
 #[ignore = "output digest probe; run on Boat with --ignored"]
 fn probe_ticks_village() {
-    report(&tick_digests("village", 400));
+    report(&["ticks.village.".to_owned()], &tick_digests("village", 400));
 }
 
 /// Timings for the A/B runs of the same work (one `TIME name value unit`
