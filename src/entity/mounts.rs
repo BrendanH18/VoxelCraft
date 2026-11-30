@@ -439,6 +439,18 @@ pub struct State {
     /// A llama's caravan: the uid of the llama it follows, and where that llama is.
     pub caravan: Option<u32>,
     pub caravan_pos: Option<DVec3>,
+    /// R11b, never saved: what `LlamaFollowCaravanGoal` reads of the other
+    /// llamas (`Entities::tick_llamas` gathers it each tick): the llama
+    /// `canUse` would join, whether the caravan's first llama is leashed
+    /// (`firstIsLeashed(this, 0)`), and the goal's `speedModifier` and
+    /// `distCheckCounter`.
+    pub(super) caravan_offer: Option<u32>,
+    pub(super) caravan_led: bool,
+    pub(super) caravan_speed: f64,
+    pub(super) caravan_check: i32,
+    /// R11b, never saved: where the llama's `RangedAttackGoal` target is
+    /// (`Entities::tick_llamas` finds it), and its eye.
+    pub(super) spit_at: Option<(DVec3, DVec3)>,
     /// Ticks until a camel can dash again (`Camel.dashCooldown`), and
     /// whether it is mid-dash (`Camel.DASH`, never saved).
     pub dash_cooldown: u16,
@@ -589,6 +601,11 @@ impl State {
             passenger: None,
             caravan: None,
             caravan_pos: None,
+            caravan_offer: None,
+            caravan_led: false,
+            caravan_speed: 2.1,
+            caravan_check: 0,
+            spit_at: None,
             dash_cooldown: 0,
             dashing: false,
             camel_sitting: false,
@@ -1194,6 +1211,185 @@ fn run_around_like_crazy<W: super::MobWorld + ?Sized>(
     (mob.follow_path(world, speed, false), speed)
 }
 
+impl MobKind {
+    /// R11b: a llama or trader llama (`Llama` and its subclass).
+    pub(crate) fn is_llama(self) -> bool {
+        matches!(self, MobKind::Llama | MobKind::TraderLlama)
+    }
+}
+
+impl Mob {
+    /// R11b: `RunAroundLikeCrazyGoal.canUse` on a registered table: not
+    /// steered by a mob, untamed, carrying a rider, and a
+    /// `DefaultRandomPos.getPos(5, 4)` spot.
+    pub(crate) fn run_around_can_use<W: super::MobWorld + ?Sized>(
+        &mut self,
+        world: &W,
+        ctx: &super::Ctx,
+        rng: &mut Rng,
+    ) -> bool {
+        if self.head.carrying_mob || !self.mount.as_ref().is_some_and(|s| !s.tame && s.rider.is_some()) {
+            return false;
+        }
+        self.goals.spot = self.random_pos(world, ctx, rng, 5, 4, false);
+        self.goals.spot.is_some()
+    }
+
+    /// `canContinueToUse`: untamed, the path not done, still ridden.
+    pub(crate) fn run_around_can_continue(&self) -> bool {
+        self.mount.as_ref().is_some_and(|s| !s.tame && s.rider.is_some()) && !self.nav.is_done()
+    }
+
+    /// `start`: `moveTo` the spot at 1.2.
+    pub(crate) fn run_around_start<W: super::MobWorld + ?Sized>(&mut self, world: &W) {
+        if let Some(p) = self.goals.spot.take() {
+            let speed = self.goal_speed(1.2);
+            self.walk_to(world, p, 0, speed, false);
+        }
+    }
+
+    /// `tick` (full updates): one chance in `adjustedTickDelay(50)`: with a
+    /// player aboard, `nextInt(maxTemper) < temper` tames the mount to them,
+    /// otherwise its temper rises by 5, the rider is thrown and it is made
+    /// mad.
+    pub(crate) fn run_around_tick(&mut self, rng: &mut Rng) {
+        let kind = self.kind;
+        let Some(s) = self.mount.as_mut() else { return };
+        let Some(rider) = s.rider.filter(|_| !s.tame) else { return };
+        if rng.next_int(super::mob::selector::reduced(50) as u32) != 0 {
+            return;
+        }
+        let max = max_temper(kind);
+        if max > 0 && rng.next_int(u32::from(max)) < u32::from(s.temper) {
+            s.tame = true;
+            s.owner = Some(rider);
+        } else {
+            s.temper = (s.temper + 5).min(max);
+            s.rider = None;
+            s.make_mad(kind);
+        }
+        self.stop_navigation();
+    }
+
+    /// R11b: `RandomStandGoal.canUse`, on the selector's full updates:
+    /// `nextStand` counts up from `-getAmbientStandInterval()`; once past 0 a
+    /// `nextStand`-in-1000 roll resets it and, one time in ten, the goal
+    /// starts unless the mount is immobile.
+    pub(crate) fn random_stand_can_use(&mut self, rng: &mut Rng) -> bool {
+        let Some(s) = self.mount.as_mut() else { return false };
+        s.next_stand += 1;
+        if s.next_stand > 0 && (rng.next_int(1000) as i32) < s.next_stand {
+            s.next_stand = -AMBIENT_STAND_INTERVAL;
+            return !s.immobile() && rng.next_int(10) == 0;
+        }
+        false
+    }
+
+    /// R11b: `LlamaFollowCaravanGoal.canUse`: not leashed nor in a
+    /// caravan, and a llama to follow (`tick_llamas` applied the search,
+    /// the 2-block minimum and `firstIsLeashed`): `joinCaravan`.
+    pub(crate) fn caravan_can_use(&mut self) -> bool {
+        let leashed = self.leash.is_some();
+        let Some(s) = self.mount.as_mut() else { return false };
+        if leashed || s.caravan.is_some() {
+            return false;
+        }
+        s.caravan = s.caravan_offer;
+        s.caravan.is_some()
+    }
+
+    /// `canContinueToUse`: in a caravan whose head lives and whose first
+    /// llama is leashed; past 26 blocks the speed rises by a fifth up to 3
+    /// (each time with `reducedTickDelay(40)` updates of grace), and then
+    /// the goal ends once the grace runs out.
+    pub(crate) fn caravan_can_continue(&mut self) -> bool {
+        let pos = self.pos;
+        let Some(s) = self.mount.as_mut() else { return false };
+        let Some(head) = s.caravan_pos.filter(|_| s.caravan.is_some() && s.caravan_led) else { return false };
+        if pos.distance_squared(head) > 676.0 {
+            if s.caravan_speed <= 3.0 {
+                s.caravan_speed *= 1.2;
+                s.caravan_check = super::mob::selector::reduced(40);
+                return true;
+            }
+            if s.caravan_check == 0 {
+                return false;
+            }
+        }
+        if s.caravan_check > 0 {
+            s.caravan_check -= 1;
+        }
+        true
+    }
+
+    /// `stop`: `leaveCaravan`, and the speed back to 2.1.
+    pub(crate) fn caravan_stop(&mut self) {
+        if let Some(s) = self.mount.as_mut() {
+            s.caravan = None;
+            s.caravan_pos = None;
+            s.caravan_speed = 2.1;
+        }
+    }
+
+    /// `tick` (full updates): unless tied to a fence, walk to two blocks
+    /// short of the llama ahead at the goal's speed.
+    pub(crate) fn caravan_tick<W: super::MobWorld + ?Sized>(&mut self, world: &W) {
+        if matches!(self.leash, Some(super::leash::Leash::Fence(_))) {
+            return;
+        }
+        let Some((head, speed)) = self.mount.as_ref().and_then(|s| Some((s.caravan_pos?, s.caravan_speed))) else {
+            return;
+        };
+        let delta = head - self.pos;
+        let goal = self.pos + delta.normalize_or_zero() * (delta.length() - 2.0).max(0.0);
+        let speed = self.goal_speed(speed);
+        self.walk_to(world, goal.floor().as_ivec3(), 0, speed, false);
+    }
+
+    /// The llama's movement while its caravan goal runs.
+    fn caravan_move<W: super::MobWorld + ?Sized>(&mut self, world: &W) -> (Option<DVec3>, f64) {
+        let speed = self.goal_speed(self.mount.as_ref().map_or(2.1, |s| s.caravan_speed));
+        (self.follow_path(world, speed, false), speed)
+    }
+
+    /// R11b: the llama's `RangedAttackGoal(1.25, 40, 20)` `canUse` and
+    /// `canContinueToUse`: a target its target goals chose
+    /// (`tick_llamas`).
+    pub(crate) fn spit_target(&self) -> bool {
+        self.mount.as_ref().is_some_and(|s| s.spit_at.is_some())
+    }
+
+    /// `RangedAttackGoal.stop`: `attackTime = -1`.
+    pub(crate) fn spit_stop(&mut self) {
+        if let Some(s) = self.mount.as_mut() {
+            s.spit_time = -1;
+        }
+    }
+
+    /// `RangedAttackGoal.tick`'s movement: within 20 blocks the llama stops
+    /// (it aims and spits in `tick_llamas`), farther it walks to the target
+    /// at 1.25.
+    fn spit_move<W: super::MobWorld + ?Sized>(&mut self, world: &W, rng: &mut Rng) -> (Option<DVec3>, f64) {
+        let Some((at, eye)) = self.mount.as_ref().and_then(|s| s.spit_at) else { return (None, 0.0) };
+        if at.distance_squared(self.pos) <= 400.0 {
+            self.stop_navigation();
+            return (None, 0.0);
+        }
+        let speed = self.goal_speed(1.25);
+        let sees = super::mob::line_of_sight(world, self.look_eye(), eye);
+        (self.pursue(world, at, speed, sees, true, rng), speed)
+    }
+
+    /// `RandomStandGoal.start`: `standIfPossible` and the stand sound.
+    pub(crate) fn random_stand_start(&mut self) {
+        let kind = self.kind;
+        if let Some(s) = self.mount.as_mut() {
+            s.stand_if_possible(kind);
+            s.events.push(Event::Ambient);
+        }
+    }
+}
+
 /// Run before ordinary AI movement. Untamed mounts run and occasionally buck/tame.
 /// Tamed unsaddled animals and pigs without a steering item keep their normal AI.
 pub(super) fn control<W: super::MobWorld + ?Sized>(
@@ -1224,9 +1420,12 @@ pub(super) fn control<W: super::MobWorld + ?Sized>(
         s.regen_ticks = 0.;
     }
     // v1.0 gap Track 3b: `AbstractHorse`'s rearing a tick at a time;
-    // `RandomStandGoal` runs while the AI does (not while it rears).
+    // `RandomStandGoal` runs while the AI does (not while it rears). R11b: a
+    // registered table runs it in its selector (the horse family's tables,
+    // which register `RunAroundLikeCrazyGoal`; pigs and striders don't).
+    let registered = super::mob::registered::index_of(mob.kind, super::mob::registered::Slot::RunAround).is_some();
     for _ in 0..ticks {
-        let ai = !s.immobile();
+        let ai = !s.immobile() && !registered;
         s.rear_tick(mob.kind, ai, rng);
         s.eat_tick(mob.kind, mob.health > 0.0, rng);
     }
@@ -1253,7 +1452,9 @@ pub(super) fn control<W: super::MobWorld + ?Sized>(
         return Some((None, 0.));
     }
     // A caravan llama walks after the one ahead, keeping about two blocks back.
-    if s.rider.is_none()
+    // R11b: a registered llama runs `LlamaFollowCaravanGoal` instead.
+    if !registered
+        && s.rider.is_none()
         && let Some(ahead) = s.caravan_pos
     {
         let flat = (ahead - mob.pos) * DVec3::new(1., 0., 1.);
@@ -1261,6 +1462,27 @@ pub(super) fn control<W: super::MobWorld + ?Sized>(
             // `LlamaFollowCaravanGoal` doesn't look (v1.0 gap Track 2c).
             return Some((Some(flat.normalize()), 2.6));
         }
+    }
+    // R11b: a registered table runs its whole selector here, unless a
+    // player steers (the ridden tick below); `RunAroundLikeCrazyGoal` moves
+    // the mount, and anything else is left to the mob's AI, which takes this
+    // tick's result instead of running the selector again.
+    if registered && !(s.tame && s.steering && s.rider.is_some()) {
+        let base = mob.run_goals(world, ctx, rng);
+        use super::mob::registered::Slot;
+        if mob.slot_running(Slot::RunAround) {
+            let speed = mob.goal_speed(1.2);
+            return Some((mob.follow_path(world, speed, false), speed));
+        }
+        // R11b: llamas' caravan and spit goals move them here.
+        if mob.slot_running(Slot::Caravan) {
+            return Some(mob.caravan_move(world));
+        }
+        if mob.slot_running(Slot::Spit) {
+            return Some(mob.spit_move(world, rng));
+        }
+        mob.goals.pre = Some(base);
+        return None;
     }
     let rider = s.rider?;
     if !s.tame {
@@ -1306,8 +1528,14 @@ pub(super) fn control<W: super::MobWorld + ?Sized>(
 impl Entities {
     /// Java llama behaviour beyond riding: spit at whoever hurt them (once per hit) and at
     /// wild wolves, scare wild wolves off, and follow a led llama in a caravan.
+    ///
+    /// R11b: llamas run their goals on the shared selector
+    /// ([`super::mob::registered`]). This pass gathers what those goals read
+    /// of other mobs: the spit target (`LlamaHurtByTargetGoal`,
+    /// `LlamaAttackWolfGoal`) for `RangedAttackGoal`, which aims and spits
+    /// here while it runs, and `LlamaFollowCaravanGoal.canUse`'s search.
     pub(super) fn tick_llamas(&mut self, ctx: &super::Ctx) {
-        if !self.mobs.iter().any(|m| m.kind == MobKind::Llama) {
+        if !self.mobs.iter().any(|m| matches!(m.kind, MobKind::Llama | MobKind::TraderLlama)) {
             return;
         }
         self.ensure_mob_ids();
@@ -1340,13 +1568,20 @@ impl Entities {
                         w.pos + DVec3::Y * (w.shape().height / 3.0)
                     })
             };
-            let Some((target, eye)) = target.zip(eye) else {
+            let target = target.zip(eye);
+            // R11b: the goal starts on the selector's next full update.
+            let running = self.mobs[i].slot_running(super::mob::registered::Slot::Spit);
+            if let Some(s) = self.mobs[i].mount.as_mut() {
+                s.spit_at = target;
+            }
+            let Some((target, eye)) = target.filter(|_| running) else {
                 // `RangedAttackGoal.stop`: `attackTime = -1`.
                 if let Some(s) = self.mobs[i].mount.as_mut() {
                     s.spit_time = -1;
                 }
                 continue;
             };
+            let m = &self.mobs[i];
             let head = m.look_eye();
             let mouth = head + (target - head).with_y(0.0).normalize_or_zero() * 0.5;
             let m = &mut self.mobs[i];
@@ -1367,65 +1602,80 @@ impl Entities {
             let m = &mut self.mobs[i];
             m.attack_cooldown = 2.0;
             m.attack_anim = 0.3;
-            // Java: one spit per provocation, then the llama calms down.
+            // Java: one spit per provocation, then the llama calms down
+            // (`LlamaAttackWolfGoal.canContinueToUse` ends on `didSpit`).
             m.angry_player = None;
+            if let Some(s) = m.mount.as_mut() {
+                s.spit_at = None;
+            }
             self.thrown.push(spit);
             let mut b = crate::particles::Burst::new(crate::particles::Kind::Poof, mouth, 4);
             b.velocity_spread = DVec3::splat(0.01);
             b.color = Some([0.95, 0.95, 0.9, 1.0]);
             self.particles.push(crate::particles::Request::Burst(b));
         }
-        // Caravans: an unled adult llama joins the tail of a led llama (or its caravan)
-        // within 9 blocks, up to ten llamas long, and follows the one ahead.
-        let ids: Vec<(u32, DVec3, bool, Option<u32>)> = self
+        // Caravans (`LlamaFollowCaravanGoal`, llamas and trader llamas): per
+        // llama its uid, position, whether it is leashed (a trader llama on
+        // its trader's lead counts), the llama it follows and whether it
+        // lives.
+        struct L {
+            uid: u32,
+            pos: DVec3,
+            leashed: bool,
+            caravan: Option<u32>,
+        }
+        let all: Vec<L> = self
             .mobs
             .iter()
-            .filter(|m| m.simulation_active && m.kind == MobKind::Llama && m.alive())
-            .map(|m| (m.uid, m.pos, m.leash.is_some(), m.mount.as_ref().and_then(|s| s.caravan)))
+            .filter(|m| m.kind.is_llama() && m.alive())
+            .map(|m| L {
+                uid: m.uid,
+                pos: m.pos,
+                leashed: m.leash.is_some() || m.kind == MobKind::TraderLlama && m.leash_pos.is_some(),
+                caravan: m.mount.as_ref().and_then(|s| s.caravan),
+            })
             .collect();
-        let pos_of = |uid: u32| ids.iter().find(|l| l.0 == uid).map(|l| l.1);
-        let depth = |mut uid: u32| {
-            let mut n = 1;
-            while let Some(next) = ids.iter().find(|l| l.0 == uid).and_then(|l| l.3) {
-                n += 1;
-                uid = next;
-                if n > 10 {
-                    break;
+        let find = |uid: u32| all.iter().find(|l| l.uid == uid);
+        let has_tail = |uid: u32| all.iter().any(|l| l.caravan == Some(uid));
+        // `firstIsLeashed(llama, counter)`.
+        let first_led = |mut uid: u32, mut counter: u32| loop {
+            if counter > 8 {
+                return false;
+            }
+            let Some(next) = find(uid).and_then(|l| l.caravan) else { return false };
+            match find(next) {
+                Some(head) if head.leashed => return true,
+                Some(_) => {
+                    uid = next;
+                    counter += 1;
                 }
+                None => return false,
             }
-            n
         };
-        let mut joins = Vec::new();
-        for m in self.mobs.iter().filter(|m| m.simulation_active && m.kind == MobKind::Llama && m.alive()) {
-            let Some(s) = m.mount.as_ref() else { continue };
-            if m.leash.is_some() || m.baby || s.rider.is_some() || s.caravan.is_some() {
-                continue;
-            }
-            let head = ids
-                .iter()
-                .filter(|l| {
-                    l.0 != m.uid
-                        && (l.2 || l.3.is_some())
-                        && !ids.iter().any(|f| f.3 == Some(l.0))
-                        && l.1.distance_squared(m.pos) < 81.0
-                        && depth(l.0) < 10
-                })
-                .min_by(|a, b| a.1.distance_squared(m.pos).total_cmp(&b.1.distance_squared(m.pos)));
-            if let Some(h) = head {
-                joins.push((m.uid, h.0));
-            }
-        }
-        for m in self.mobs.iter_mut().filter(|m| m.simulation_active && m.kind == MobKind::Llama) {
+        for m in self.mobs.iter_mut().filter(|m| m.simulation_active && m.kind.is_llama()) {
+            let (uid, pos) = (m.uid, m.pos);
             let Some(s) = m.mount.as_mut() else { continue };
-            if let Some((_, head)) = joins.iter().find(|j| j.0 == m.uid) {
-                s.caravan = Some(*head);
-            }
-            // Leave when led, ridden, or the llama ahead is gone or more than 16 blocks away.
-            let ahead = s.caravan.and_then(pos_of);
-            if m.leash.is_some() || s.rider.is_some() || ahead.is_none_or(|p| p.distance_squared(m.pos) > 256.0) {
-                s.caravan = None;
-            }
-            s.caravan_pos = s.caravan.and_then(pos_of);
+            // `canUse`'s search in the box grown 9, 4 and 9: the nearest
+            // llama in a caravan without a tail, else the nearest leashed one
+            // without a tail; not within 2 blocks; it, or its caravan's first
+            // llama, leashed.
+            let near = |l: &&L| {
+                l.uid != uid && (l.pos.x - pos.x).abs() <= 9.0 + 0.9 && (l.pos.z - pos.z).abs() <= 9.0 + 0.9 && {
+                    (l.pos.y - pos.y).abs() <= 4.0 + 1.87
+                }
+            };
+            let nearest = |pick: &dyn Fn(&L) -> bool| {
+                all.iter()
+                    .filter(near)
+                    .filter(|l| pick(l) && !has_tail(l.uid))
+                    .min_by(|a, b| a.pos.distance_squared(pos).total_cmp(&b.pos.distance_squared(pos)))
+            };
+            let closest = nearest(&|l| l.caravan.is_some()).or_else(|| nearest(&|l| l.leashed));
+            s.caravan_offer = closest
+                .filter(|c| c.pos.distance_squared(pos) >= 4.0 && (c.leashed || first_led(c.uid, 1)))
+                .map(|c| c.uid);
+            s.caravan_led = first_led(uid, 0);
+            s.caravan_pos = s.caravan.and_then(find).map(|l| l.pos);
         }
     }
 }
@@ -1965,6 +2215,13 @@ mod tests {
             raining: false,
             dimension: crate::world::terrain::Dimension::Overworld,
         };
+        // R11b: the target found, the llama's selector starts
+        // `RangedAttackGoal`, which aims and spits while it runs.
+        e.tick_llamas(&ctx);
+        assert!(e.thrown.is_empty() && !e.mobs[0].look.looking(), "no aim before the goal runs");
+        let w = crate::physics::test_util::Grid::flat(63);
+        e.mobs[0].run_goals(&w, &ctx, &mut Rng::new(1));
+        assert!(e.mobs[0].slot_running(crate::entity::mob::registered::Slot::Spit));
         let mut ticks = 0;
         while e.thrown.is_empty() {
             e.tick_llamas(&ctx);
@@ -2052,7 +2309,9 @@ mod tests {
         m.mount.as_mut().unwrap().rider = Some(PlayerId(7));
         let (mut ticks, mut walked) = (0, false);
         while m.mount.as_ref().unwrap().rider.is_some() {
-            let (wish, speed) = ctl(&mut m, 0.05, &mut rng).unwrap();
+            // R11b: the registered selector runs the goal; a tick it doesn't
+            // run leaves the horse to its other goals (`None`).
+            let (wish, speed) = ctl(&mut m, 0.05, &mut rng).unwrap_or((None, 0.0));
             walked |= wish.is_some() && (speed - m.goal_speed(1.2)).abs() < 1e-9;
             ticks += 1;
             assert!(ticks < 2000);

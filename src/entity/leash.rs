@@ -15,7 +15,14 @@ pub enum Leash {
     /// Another mob, by [`Mob::uid`] (Java 26.3 `Entity.interact`: a
     /// sneaking player ties the mobs they lead to a leashable mob).
     Mob(u32),
+    /// R11b: a boat, by its cart id (`Entity.interact` ties led mobs and
+    /// boats to any leashable entity, boats included). Saved as `boat`.
+    Boat(u32),
 }
+
+/// R11b: `Entity.getRopeHoldPosition`'s height on a boat holder
+/// (`eyeHeight * 0.7`, the boat's eye height 0.5625).
+pub const BOAT_ROPE_HOLD: f64 = 0.5625 * 0.7;
 
 /// `Leashable.LEASH_TOO_FAR_DIST`: a lead longer than this snaps.
 pub const SNAP_DISTANCE: f64 = 12.0;
@@ -304,6 +311,19 @@ impl Entities {
                     return Err(false);
                 }
                 Ok(Holder::knot(p))
+            }
+            Leash::Boat(id) => {
+                let c = self.minecarts.iter().find(|c| c.id == id && c.kind.boat().is_some()).ok_or(false)?;
+                let shape = c.shape();
+                Ok(Holder {
+                    pos: c.pos,
+                    width: shape.half_width * 2.0,
+                    height: shape.height,
+                    yaw: f64::from(c.yaw) - std::f64::consts::FRAC_PI_2,
+                    movement: c.vel,
+                    quad: false,
+                    rope: c.pos + DVec3::Y * BOAT_ROPE_HOLD,
+                })
             }
             Leash::Mob(uid) => {
                 let m = self.mobs.iter().find(|m| m.uid == uid).ok_or(false)?;
@@ -619,6 +639,10 @@ impl Entities {
             let distance = m.box_center().distance(holder.center());
             m.leash_close = false;
             if distance > snap {
+                // R11b: `Mob.leashTooFarBehaviour` drops the lead and
+                // disables `MOVE` until `updateControlFlags` (every fifth
+                // tick) or a close-range tick enables it again.
+                m.goals.sel.set_control_flags(super::mob::selector::MOVE, false);
                 self.drop_leash(i, true);
                 // R11: `tickLeash`'s `LEAD_BREAK` at the holder's feet.
                 self.lead_sound(Cue::Break, holder.pos);
@@ -646,6 +670,11 @@ impl Entities {
                 }
             } else {
                 m.leash_close = true;
+                // R11b: `PathfinderMob.closeRangeLeashBehaviour` enables `MOVE`
+                // for a mob that stays close to its holder and isn't panicking.
+                if !matches!(m.kind, MobKind::Allay | MobKind::HappyGhast) && m.ai != super::mob::Ai::Panic {
+                    m.goals.sel.set_control_flags(super::mob::selector::MOVE, true);
+                }
             }
             // `setYRot(getYRot() - angularMomentum)`, then friction.
             m.yaw -= m.leash_spin.to_radians() as f32;
@@ -707,6 +736,7 @@ pub(super) fn save_leash(leash: Option<Leash>) -> Value {
         Some(Leash::Player(id)) => json!({"player":id.0}),
         Some(Leash::Fence(p)) => json!({"fence":p.to_array()}),
         Some(Leash::Mob(uid)) => json!({"mob":uid}),
+        Some(Leash::Boat(id)) => json!({"boat":id}),
         None => Value::Null,
     }
 }
@@ -715,6 +745,7 @@ pub(super) fn load_leash(v: &Value) -> Option<Leash> {
     id(&v["player"])
         .map(|id| Leash::Player(PlayerId(id)))
         .or_else(|| id(&v["mob"]).filter(|&u| u != 0).map(Leash::Mob))
+        .or_else(|| id(&v["boat"]).map(Leash::Boat))
         .or_else(|| {
             let a = v["fence"].as_array()?;
             if a.len() != 3 {
@@ -727,12 +758,13 @@ pub(super) fn load_leash(v: &Value) -> Option<Leash> {
             )))
         })
 }
-/// A lead in a cart line's comma-free form: `p<player>`, `m<uid>` or
-/// `f<x>:<y>:<z>`.
+/// A lead in a cart line's comma-free form: `p<player>`, `m<uid>`,
+/// `b<cart id>` (R11b) or `f<x>:<y>:<z>`.
 pub(super) fn leash_code(leash: Leash) -> String {
     match leash {
         Leash::Player(id) => format!("p{}", id.0),
         Leash::Mob(uid) => format!("m{uid}"),
+        Leash::Boat(id) => format!("b{id}"),
         Leash::Fence(p) => format!("f{}:{}:{}", p.x, p.y, p.z),
     }
 }
@@ -741,6 +773,7 @@ pub(super) fn leash_from_code(code: &str) -> Option<Leash> {
     match tag {
         "p" => Some(Leash::Player(PlayerId(rest.parse().ok()?))),
         "m" => Some(Leash::Mob(rest.parse().ok().filter(|&u: &u32| u != 0)?)),
+        "b" => Some(Leash::Boat(rest.parse().ok()?)),
         "f" => {
             let mut c = rest.split(':').map(|n| n.parse::<i32>().ok());
             let p = IVec3::new(c.next()??, c.next()??, c.next()??);
@@ -1088,6 +1121,50 @@ mod tests {
         assert_eq!(e.use_lead_or_name(0, lead, PlayerId::HOST, false), Some(true), "its rider got off");
     }
 
+    /// R11b: a sneaking player's use on a boat ties the mobs and boats they
+    /// lead to it (`Entity.interact`); the mob's rope runs to the boat's
+    /// rope hold (`eyeHeight * 0.7` up), and the lead saves as `boat` (older
+    /// saves have none).
+    #[test]
+    fn sneaking_ties_led_mobs_and_boats_to_a_boat() {
+        use super::super::{EntityEvent, MobSound};
+        use crate::entity::minecart::{CartKind, Minecart};
+        let mut e = Entities::new(1);
+        e.minecarts.push(Minecart::new(5, CartKind::Boat { wood: 0, chest: false }, DVec3::new(0.5, 1.0, 0.5)));
+        e.minecarts.push(Minecart::new(6, CartKind::Boat { wood: 1, chest: false }, DVec3::new(0.5, 1.0, 4.5)));
+        e.minecarts[1].leash = Some(Leash::Player(PlayerId(3)));
+        e.spawn(MobKind::Cow, DVec3::new(3.5, 1.0, 0.5));
+        e.ensure_mob_ids();
+        e.mobs[0].leash = Some(Leash::Player(PlayerId(3)));
+        let eye = DVec3::new(0.5, 1.4, -2.5);
+        assert_eq!(e.use_boat_leash(eye, DVec3::Z, 5.0, PlayerId(3), None, false, true), Some(false));
+        assert_eq!(e.mobs[0].leash, Some(Leash::Boat(5)));
+        assert_eq!(e.minecarts[1].leash, Some(Leash::Boat(5)), "a led boat too");
+        assert_eq!(e.minecarts[0].leash, None);
+        assert!(
+            e.pending_sounds.iter().any(|s| matches!(s, EntityEvent::Sound { sound: MobSound::Lead(Cue::Tied), .. }))
+        );
+        // Nothing led: the use falls through to boarding.
+        assert_eq!(e.use_boat_leash(eye, DVec3::Z, 5.0, PlayerId(4), None, false, true), None);
+        let w = Flat(Grid::flat(0));
+        e.tick_leashes(0.05, &w, &ctx(DVec3::new(30.0, 1.0, 0.0)));
+        assert_eq!(e.mobs[0].leash, Some(Leash::Boat(5)), "held by the boat, not the far player");
+        let rope = e.mobs[0].leash_pos.unwrap();
+        assert!((rope - DVec3::new(0.5, 1.0 + BOAT_ROPE_HOLD, 0.5)).length() < 1e-9);
+        // Saves: the mob's lead and a boat's line.
+        assert_eq!(load_leash(&save_leash(Some(Leash::Boat(5)))), Some(Leash::Boat(5)));
+        assert_eq!(leash_from_code(&leash_code(Leash::Boat(5))), Some(Leash::Boat(5)));
+        let back = Minecart::deserialize(&e.minecarts[1].serialize()).unwrap();
+        assert_eq!(back.leash, Some(Leash::Boat(5)));
+        assert_eq!(load_leash(&json!({"mob": 7})), Some(Leash::Mob(7)), "older leads load as before");
+        // The boat gone: the lead drops after the missing holder's wait.
+        e.minecarts.remove(0);
+        for _ in 0..=MISSING_HOLDER_TICKS {
+            e.tick_leashes(0.05, &w, &ctx(DVec3::new(3.0, 1.0, 0.0)));
+        }
+        assert_eq!(e.mobs[0].leash, None);
+    }
+
     /// Boats take leads, are pulled by them, snap at 12 and save them.
     #[test]
     fn boats_take_leads_and_keep_them_in_saves() {
@@ -1096,8 +1173,8 @@ mod tests {
         e.minecarts.push(Minecart::new(1, CartKind::Boat { wood: 0, chest: false }, DVec3::new(0.5, 1.0, 0.5)));
         let eye = DVec3::new(0.5, 1.4, -2.5);
         let lead = Some(Item::LEAD);
-        assert_eq!(e.use_boat_leash(eye, DVec3::Z, 5.0, PlayerId(3), None, false), None, "boarding instead");
-        assert_eq!(e.use_boat_leash(eye, DVec3::Z, 5.0, PlayerId(3), lead, false), Some(true));
+        assert_eq!(e.use_boat_leash(eye, DVec3::Z, 5.0, PlayerId(3), None, false, false), None, "boarding instead");
+        assert_eq!(e.use_boat_leash(eye, DVec3::Z, 5.0, PlayerId(3), lead, false, false), Some(true));
         assert_eq!(e.minecarts[0].leash, Some(Leash::Player(PlayerId(3))));
         let line = e.minecarts[0].serialize();
         let back = Minecart::deserialize(&line).unwrap();

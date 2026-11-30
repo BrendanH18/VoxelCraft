@@ -111,6 +111,14 @@ pub enum Voice {
     Zoglin,
     GlowSquid,
     ElderGuardian,
+    /// R11b: 26.3's sound variants (`cow_sound_variant`, `pig_sound_variant`,
+    /// `chicken_sound_variant`): `entity.cow_moody.*`, `entity.pig_big.*`,
+    /// `entity.pig_mini.*` and `entity.chicken_picky.*`, original sounds
+    /// made from the classic voices.
+    CowMoody,
+    PigBig,
+    PigMini,
+    ChickenPicky,
 }
 
 /// What kind of sound a voice makes.
@@ -123,7 +131,7 @@ pub enum Call {
 }
 
 impl Voice {
-    pub const ALL: [Voice; 80] = [
+    pub const ALL: [Voice; 84] = [
         Voice::Pig,
         Voice::Cow,
         Voice::Sheep,
@@ -204,6 +212,10 @@ impl Voice {
         Voice::Zoglin,
         Voice::GlowSquid,
         Voice::ElderGuardian,
+        Voice::CowMoody,
+        Voice::PigBig,
+        Voice::PigMini,
+        Voice::ChickenPicky,
     ];
 
     /// The category the creature plays in: `Monster`, `Ghast`, `Hoglin` and
@@ -297,6 +309,10 @@ impl Voice {
             | Voice::Donkey
             | Voice::Mule
             | Voice::GlowSquid
+            | Voice::CowMoody
+            | Voice::PigBig
+            | Voice::PigMini
+            | Voice::ChickenPicky
             => SoundSource::Neutral,
         }
     }
@@ -383,6 +399,10 @@ impl Voice {
             Voice::Zoglin => "zoglin",
             Voice::GlowSquid => "glow_squid",
             Voice::ElderGuardian => "elder_guardian",
+            Voice::CowMoody => "cow_moody",
+            Voice::PigBig => "pig_big",
+            Voice::PigMini => "pig_mini",
+            Voice::ChickenPicky => "chicken_picky",
         }
     }
 }
@@ -696,6 +716,53 @@ pub fn render(voice: Voice, call: Call, rng: &mut Rng) -> Vec<f32> {
                 low: 2600.0,
                 high: 0.0,
                 layer: super::creatures::Layer::Hollow,
+            },
+            call,
+            rng,
+        ),
+        // R11b: the moody cow lows deeper and longer with a breathy hum; the
+        // big pig grunts lower and slower, the mini pig higher and quicker;
+        // the picky chicken clucks higher and thinner.
+        Voice::CowMoody => super::creatures::kin(
+            super::creatures::Kin {
+                base: Voice::Cow,
+                rate: 0.82,
+                low: 1800.0,
+                high: 0.0,
+                layer: super::creatures::Layer::Hum,
+            },
+            call,
+            rng,
+        ),
+        Voice::PigBig => super::creatures::kin(
+            super::creatures::Kin {
+                base: Voice::Pig,
+                rate: 0.78,
+                low: 2200.0,
+                high: 0.0,
+                layer: super::creatures::Layer::None,
+            },
+            call,
+            rng,
+        ),
+        Voice::PigMini => super::creatures::kin(
+            super::creatures::Kin {
+                base: Voice::Pig,
+                rate: 1.38,
+                low: 0.0,
+                high: 220.0,
+                layer: super::creatures::Layer::None,
+            },
+            call,
+            rng,
+        ),
+        Voice::ChickenPicky => super::creatures::kin(
+            super::creatures::Kin {
+                base: Voice::Chicken,
+                rate: 1.15,
+                low: 0.0,
+                high: 500.0,
+                layer: super::creatures::Layer::None,
             },
             call,
             rng,

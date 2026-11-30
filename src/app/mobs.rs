@@ -179,6 +179,13 @@ impl Game {
                 }
                 v.level = fields.next().and_then(|l| l.parse().ok()).unwrap_or(v.level).clamp(1, 5);
             }
+            // R11b: a farm animal's climate variant for the capture scenes.
+            if let Some((_, spec)) = villagers.iter().find(|(at, _)| *at == i)
+                && let Some(v) = voxelcraft::content::farm_variant::FarmVariant::from_name(spec)
+                && let Some(mob) = self.mobs.entities.mobs.last_mut()
+            {
+                mob.set_farm_variant(v);
+            }
             // v1.0 gap Track 7b: a baby for the capture scenes' baby models.
             if babies.contains(&i)
                 && let Some(mob) = self.mobs.entities.mobs.last_mut()
@@ -207,6 +214,7 @@ impl Game {
             shape: self.session.player.collision_shape(),
             gold_armor: crate::entity::nether::wears_gold(&self.session.inventory.armor),
             held_item: self.held_item(),
+            offhand_item: self.session.inventory.offhand.map(|s| s.item),
             on_ground: self.session.player.on_ground,
             health: self.session.vitals.health,
             effects: self.session.vitals.effects.mask(),
@@ -985,6 +993,18 @@ impl Game {
                             (Sound::Mob(Voice::BabyTurtle, call), 0.9)
                         }
                         MobSound::Ambient(kind) => (Sound::Mob(voice(kind), Call::Ambient), 0.7 * mob_volume(kind)),
+                        // R11b: the cow, pig and chicken sound variants.
+                        MobSound::Farm(v, call) => {
+                            use entity::animals::FarmVoice as F;
+                            let voice = match v {
+                                F::CowMoody => Voice::CowMoody,
+                                F::PigBig => Voice::PigBig,
+                                F::PigMini => Voice::PigMini,
+                                F::ChickenPicky => Voice::ChickenPicky,
+                            };
+                            let call = [Call::Ambient, Call::Hurt, Call::Death][usize::from(call.min(2))];
+                            (Sound::Mob(voice, call), if call == Call::Ambient { 0.7 } else { 0.9 })
+                        }
                         MobSound::Hurt(kind) => (Sound::Mob(voice(kind), Call::Hurt), 0.9 * mob_volume(kind)),
                         MobSound::Death(kind) => (Sound::Mob(voice(kind), Call::Death), 0.9 * mob_volume(kind)),
                         MobSound::Scream => (Sound::Scream, 1.0),

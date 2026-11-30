@@ -257,6 +257,9 @@ pub struct Minecart {
     pub(crate) leash_wait: u16,
     /// `LeashData.angularMomentum`; never saved.
     pub(crate) leash_spin: f64,
+    /// R11b: where this boat's rope runs to (its holder's rope hold), for
+    /// drawing; never saved.
+    pub leash_pos: Option<DVec3>,
     /// v1.0 final Track F2: ticks until it can use a portal again
     /// (`Entity.portalCooldown`; not saved).
     pub portal_cooldown: u16,
@@ -307,6 +310,7 @@ impl Minecart {
             leash: None,
             leash_wait: 0,
             leash_spin: 0.0,
+            leash_pos: None,
         }
     }
 
