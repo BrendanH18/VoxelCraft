@@ -547,9 +547,8 @@ fn the_endermite_blaze_and_ghast_tables_are_javas() {
 }
 
 /// `BlazeAttackGoal` in ticks: in sight within its follow range a blaze
-/// charges 60 ticks, then fires three small fireballs 6 ticks apart and
-/// rests 100: the first volley's shots land on ticks 61, 67 and 73 after
-/// it starts, the next burst 106 ticks later.
+/// charges 60 ticks, then fires three small fireballs 6 ticks apart, rests
+/// 100 and charges 60 again: shots 6, 6 and 166 ticks apart.
 #[test]
 fn blazes_fire_their_bursts_on_javas_ticks() {
     let world = Grid::flat(0);
@@ -558,7 +557,7 @@ fn blazes_fire_their_bursts_on_javas_ticks() {
     let c = ctx(vec![Target::new(PlayerId(1), DVec3::new(10.5, 0.0, 0.5), true)], SpawnLight::NIGHT, 0.0);
     let mut shots = Vec::new();
     let mut started = None;
-    for tick in 0..400 {
+    for tick in 0..600 {
         let events = e.update(0.05, &world, &c);
         if started.is_none() && e.mobs[b].hostile_target().is_some() {
             started = Some(tick);
@@ -569,5 +568,38 @@ fn blazes_fire_their_bursts_on_javas_ticks() {
     }
     assert!(shots.len() >= 6, "{shots:?}");
     let gaps: Vec<i32> = shots.windows(2).map(|w| w[1] - w[0]).take(4).collect();
-    assert_eq!(gaps, [6, 6, 106, 6], "{shots:?} (target at {started:?})");
+    assert_eq!(gaps, [6, 6, 166, 6], "{shots:?} (target at {started:?})");
+}
+
+// ------------------------------------------------------------ witches
+
+/// `RangedAttackGoal(1.0, 60, 10)` and `Witch.performRangedAttack`: a
+/// witch throws every 60 ticks while it sees its target, Poison at a
+/// healthy player within 8 blocks and Slowness at one farther off, from
+/// its eyes less 0.1 at 0.75 blocks a tick.
+#[test]
+fn witches_throw_on_javas_ranged_attack_timing() {
+    let world = Grid::flat(0);
+    for (x, expected) in [(6.5, "poison"), (9.5, "slowness")] {
+        let mut e = Entities::new(17);
+        let w = spawn(&mut e, MobKind::Witch, DVec3::new(0.5, 0.0, 0.5));
+        let c = ctx(vec![Target::new(PlayerId(1), DVec3::new(x, 0.0, 0.5), true)], SpawnLight::NIGHT, 0.0);
+        let mut throws = Vec::new();
+        for tick in 0..400 {
+            for ev in e.update(0.05, &world, &c) {
+                if let EntityEvent::ThrowPotion { from, vel, potion, .. } = ev {
+                    throws.push((tick, from, vel, potion));
+                }
+            }
+        }
+        assert!(throws.len() >= 3, "{x}: {} throws", throws.len());
+        let gaps: Vec<i32> = throws.windows(2).map(|p| p[1].0 - p[0].0).collect();
+        assert!(gaps.iter().all(|g| *g == 60), "{x}: {gaps:?}");
+        let (_, from, vel, potion) = throws[0];
+        assert_eq!(Some(potion), crate::potion::Potion::from_id(expected), "{x}");
+        let eye = e.mobs[w].look_eye().y;
+        assert!((from.y - (eye - 0.1)).abs() < 0.2, "{from}");
+        let speed = vel.length() / crate::knockback::TICK_RATE;
+        assert!((0.6..0.9).contains(&speed), "{speed}");
+    }
 }

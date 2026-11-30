@@ -65,8 +65,10 @@ use crate::simulation::damage::Cause;
 mod cube;
 mod enderman;
 mod fiery;
+mod witch;
 pub(crate) use cube::CubeGoals;
 pub(crate) use fiery::FieryGoals;
+pub(crate) use witch::WitchGoals;
 pub(crate) use enderman::{EndermanGoals, holdable_blocks};
 
 /// The goals these tables register.
@@ -416,6 +418,8 @@ pub(crate) struct HostileGoals {
     pub(crate) cube: CubeGoals,
     /// R12d: a blaze's or ghast's goal state.
     pub(crate) fiery: FieryGoals,
+    /// R12d: a witch's `RangedAttackGoal` state.
+    pub(crate) witch: WitchGoals,
     /// R12d: the boxes of the entities near a block-carrying enderman,
     /// which `EndermanLeaveBlockGoal` won't place a block into.
     nearby_boxes: Vec<(DVec3, DVec3)>,
