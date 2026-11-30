@@ -381,3 +381,59 @@ fn cats_are_scared_by_a_moving_tempter_unless_selected() {
     t.pos.x += 0.3;
     assert!(e.mobs[i].cat_tempt_allowed(&t), "not by its selected player");
 }
+
+/// The llama's and trader llama's target selectors (`mob::llama`): a trader
+/// llama led by its trader takes the trader's attacker
+/// (`TraderLlamaDefendWanderingTraderGoal`), and on its own finds a zombie
+/// in sight (not a zombified piglin); a llama's `LlamaHurtByTargetGoal`
+/// ends after it spits (`didSpit`).
+#[test]
+fn llama_target_selectors_follow_java() {
+    use crate::entity::mob::goals::Foe;
+    use crate::entity::mob::llama::Seen;
+    let w = Grid::flat(0);
+    let c = ctx(vec![Target::new(PlayerId(1), DVec3::new(6.5, 0.0, 0.5), true)]);
+    let mut rng = crate::entity::Rng::new(9);
+    let mut m = super::Mob::new(MobKind::TraderLlama, DVec3::new(0.5, 0.0, 0.5), 0.0);
+    m.uid = 1;
+    m.llama_ai_mut().trader_hurt = Some((Foe::Player(PlayerId(1)), 7));
+    m.llama_targets(&w, &c, &[], false, true, &mut rng);
+    assert_eq!(m.llama_target(), Some(Foe::Player(PlayerId(1))), "defends its trader");
+    // The defend goal isn't ended by a spit; a vanished attacker ends it.
+    m.llama_ai_mut().did_spit = true;
+    m.llama_targets(&w, &c, &[], false, true, &mut rng);
+    assert_eq!(m.llama_target(), Some(Foe::Player(PlayerId(1))));
+    let seen = |kind| Seen {
+        uid: 2,
+        kind,
+        pos: DVec3::new(4.5, 0.0, 0.5),
+        eye: 1.74,
+        height: 1.95,
+        alive: true,
+        tame: false,
+    };
+    for (kind, wanted) in [(MobKind::Zombie, true), (MobKind::ZombifiedPiglin, false), (MobKind::Pillager, true)] {
+        let mut m = super::Mob::new(MobKind::TraderLlama, DVec3::new(0.5, 0.0, 0.5), 0.0);
+        m.uid = 1;
+        let cands = [seen(kind)];
+        for _ in 0..60 {
+            m.llama_targets(&w, &ctx(vec![]), &cands, false, true, &mut rng);
+        }
+        assert_eq!(m.llama_target() == Some(Foe::Mob(2)), wanted, "{kind:?}");
+    }
+    // A llama's hurt goal: the attacker until it spits.
+    let mut m = super::Mob::new(MobKind::Llama, DVec3::new(0.5, 0.0, 0.5), 0.0);
+    m.uid = 1;
+    m.llama_hurt_by(Foe::Player(PlayerId(1)), 3);
+    m.llama_targets(&w, &c, &[], false, true, &mut rng);
+    assert_eq!(m.llama_target(), Some(Foe::Player(PlayerId(1))));
+    m.llama_ai_mut().did_spit = true;
+    m.llama_targets(&w, &c, &[], false, true, &mut rng);
+    assert_eq!(m.llama_target(), None, "one spit per provocation");
+    // A plain llama doesn't target zombies.
+    let cands = [seen(MobKind::Zombie)];
+    for _ in 0..60 {
+        m.llama_targets(&w, &ctx(vec![]), &cands, false, true, &mut rng);
+    }
+    assert_eq!(m.llama_target(), None);
+}
