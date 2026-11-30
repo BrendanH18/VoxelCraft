@@ -1095,13 +1095,11 @@ pub fn anvil_any_cost(left: Stack, right: Option<Stack>, creative: bool) -> Opti
 
 /// `AnvilMenu.validateName`: the name box's text with control characters
 /// and section signs filtered out (`StringUtil.filterText`), refused past
-/// 50 characters. VoxelCraft also refuses names its stacks can't hold
-/// (more than 64 UTF-8 bytes).
+/// 50 characters (UTF-16 units; every name that fits them fits a stack,
+/// v1.0 R15b).
 pub fn valid_anvil_name(name: &str) -> Option<String> {
     let filtered: String = name.chars().filter(|&c| c != '\u{a7}' && c >= ' ' && c != '\u{7f}').collect();
-    let fits =
-        filtered.encode_utf16().count() <= ANVIL_MAX_NAME_LENGTH && filtered.len() <= crate::inventory::STACK_NAME_MAX;
-    fits.then_some(filtered)
+    (filtered.encode_utf16().count() <= ANVIL_MAX_NAME_LENGTH).then_some(filtered)
 }
 
 /// Java's `AnvilMenu.createResult` with the name box holding `name`
@@ -1206,9 +1204,10 @@ pub fn anvil_menu(left: Stack, right: Option<Stack>, name: Option<&str>, creativ
         cost = cost.min(TOO_EXPENSIVE - 1);
         uses = Some(0);
     }
-    let prior = left.repair_cost.max(right.map_or(0, |r| r.repair_cost)) as u32;
-    let next = if only_renaming { prior } else { prior * 2 + 1 };
-    out.repair_cost = next.min(u16::MAX as u32) as u16;
+    let prior = left.repair_cost.max(right.map_or(0, |r| r.repair_cost));
+    // `calculateIncreasedRepairCost`: `min(cost * 2 + 1, Integer.MAX_VALUE)`.
+    let next = if only_renaming { prior } else { (u64::from(prior) * 2 + 1).min(i32::MAX as u64) as u32 };
+    out.repair_cost = next;
     Some(AnvilResult { output: out, cost, uses })
 }
 

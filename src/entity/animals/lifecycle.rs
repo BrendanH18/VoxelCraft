@@ -33,6 +33,7 @@ impl Entities {
                     } else {
                         Block::AIR
                     },
+                    by: None,
                 });
             }
             let Some(a) = m.animal.as_mut() else { continue };
@@ -60,6 +61,7 @@ impl Entities {
                                 cell: top,
                                 from: crate::world::biome_plants::TALL_DRY_GRASS_TOP,
                                 to: Block::AIR,
+                                by: None,
                             });
                         }
                         Some((cell, from, Block::AIR))
@@ -70,7 +72,7 @@ impl Entities {
                     };
                     if let Some((cell, from, to)) = target {
                         if self.villager_griefing {
-                            events.push(EntityEvent::AnimalBlock { cell, from, to });
+                            events.push(EntityEvent::AnimalBlock { cell, from, to, by: None });
                         }
                         // `Mob.ate` from `EatBlockGoal`, griefing or not.
                         events.push(EntityEvent::Vibration {

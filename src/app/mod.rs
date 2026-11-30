@@ -202,6 +202,11 @@ struct Game {
     frame_limit: frame_limit::FrameLimit,
     /// Nausea and portal warp (Distortion Effects).
     distortion: distortion::Distortion,
+    /// v1.0 R15b: the lightmap's block-light flicker and a Wither boss
+    /// bar's world darkening.
+    lightmap_clock: voxelcraft::atmosphere::LightmapClock,
+    /// v1.0 R15b: the End's flashes (`EndFlashState`).
+    end_flash: voxelcraft::atmosphere::EndFlash,
     /// Shift / Ctrl state (shift-click, Ctrl+Q, sneak-placing).
     modifiers: winit::keyboard::ModifiersState,
     mouse_grabbed: bool,
@@ -231,8 +236,11 @@ struct Game {
     /// `saves/hotbars.txt`; `None` in scripted runs, which save nothing.
     hotbars_path: Option<std::path::PathBuf>,
     /// Rows scrolled in the stonecutter's recipe list or the loom's
-    /// pattern list (v0.15 Track B).
+    /// pattern list (v0.15 Track B), or the merchant's offers (`scrollOff`,
+    /// v1.0 R17c).
     work_scroll: usize,
+    /// v1.0 R17c: the merchant screen's scroller is held (`isDragging`).
+    trade_drag: bool,
     /// Mouse position in physical pixels (for the inventory screen).
     cursor_px: (f32, f32),
     /// The host player's hands and open screen.
@@ -300,6 +308,8 @@ struct Game {
     /// When `--screenshot` first found streaming settled (see [`SCREENSHOT_FLUID_WAIT`]).
     screenshot_settled: Option<Instant>,
     open_trading: bool,
+    /// v1.0 R17c: `--open-book`, done once the world is loaded.
+    open_book: bool,
     place: Vec<(glam::IVec3, Block)>,
     /// `--sign` front texts, written after `--place`.
     signs: Vec<(glam::IVec3, [String; 4])>,
@@ -564,6 +574,10 @@ fn apply_session_overrides(settings: &mut settings::Settings, args: &Args) {
     if let Some(rd) = args.render_distance {
         settings.render_distance = rd;
     }
+    // v1.0 R17c: `--main-hand`.
+    if let Some(left) = args.left_handed {
+        settings.left_handed = left;
+    }
     if let Some(v) = args.volume {
         settings.volume = v;
     }
@@ -758,6 +772,7 @@ impl ApplicationHandler for App {
                     game.death_cursor_moved();
                 }
                 game.creative_drag();
+                game.trade_dragged();
                 game.screen_drag_moved();
             }
             WindowEvent::Focused(true) => game.had_focus = true,
@@ -862,12 +877,16 @@ impl ApplicationHandler for App {
                     {
                         game.creative_clone();
                     } else if pressed {
+                        // v1.0 R17c: the merchant's scroll bar (Java takes
+                        // any button there).
+                        game.trade_press();
                         game.note_screen_click(button);
                         game.inventory_click(button == MouseButton::Right);
                     } else if button == MouseButton::Left && game.creative_release() {
                         game.creative.dragging = false;
                     } else {
                         game.screen_release(button);
+                        game.trade_drag = false;
                         if button == MouseButton::Left {
                             game.creative.dragging = false;
                         }
@@ -1264,6 +1283,9 @@ impl Game {
             // v0.18 Track 4: `CreativeModeInventoryScreen.mouseScrolled`
             // takes the scaled wheel as it comes.
             self.creative_wheel(lines);
+        } else if self.inventory_open && matches!(self.body.container, Container::Trading(_)) {
+            // v1.0 R17c: `MerchantScreen.mouseScrolled`.
+            self.trade_wheel(lines);
         } else if self.inventory_open {
             // Small steps add up, as on the hotbar, so low sensitivities still scroll.
             if self.scroll != 0.0 && lines.signum() != self.scroll.signum() {
@@ -1374,7 +1396,10 @@ impl Game {
                 T::Freeze => Some(C::PlayerHurtFreeze),
                 _ => None,
             };
+            // R16b: `LivingEntity.hurtServer`: a lethal hit plays no hurt
+            // cry; the death sound (or the totem) follows below.
             match own {
+                _ if self.session.vitals.is_dead() => {}
                 Some(cue) => self.audio.play_event(cue, None, None),
                 None => self.audio.play(crate::audio::sounds::Sound::Hurt, None, 0.9, (0.92, 1.05)),
             }
@@ -1391,6 +1416,8 @@ impl Game {
             return (wear, taken);
         }
         if taken > 0.0 && self.session.vitals.is_dead() {
+            // R16b: `makeSound(getDeathSound())`: `entity.player.death`.
+            self.audio.play_event(voxelcraft::event_cues::Cue::PlayerDeath, None, None);
             self.on_death();
         }
         (wear, taken)
@@ -1801,7 +1828,6 @@ impl Game {
         let mut close = false;
         for request in std::mem::take(&mut s.requests) {
             match request {
-                screen::Request::Popup(text) => self.show_popup(&text),
                 screen::Request::Close => close = true,
             }
         }
@@ -1886,6 +1912,12 @@ impl Game {
             };
         if self.session.player.vehicle.is_some() {
             wish.push((crate::entity::PlayerId::HOST, rider(&self.session.player, input)));
+        }
+        // v1.0 R15b (ENV-01b): `rideTick`'s `handsBusy`, cleared off a boat.
+        self.session.player.hands_busy = self.mobs.entities.hands_busy(crate::entity::PlayerId::HOST, &input);
+        for bot in self.agents.players.values_mut().filter(|b| b.active) {
+            let input = bot.agent.movement_input();
+            bot.agent.session.player.hands_busy = self.mobs.entities.hands_busy(bot.agent.session.id, &input);
         }
         for bot in self.agents.players.values().filter(|b| b.active && b.agent.session.player.vehicle.is_some()) {
             wish.push((bot.agent.session.id, rider(&bot.agent.session.player, bot.agent.movement_input())));
@@ -2191,8 +2223,15 @@ impl Game {
                 Some(b) if voxelcraft::world::workstations::lectern(b.0).is_some_and(|(_, book, _)| book) => {
                     self.open_lectern(p);
                 }
+                // v1.0 R17c: a sign opens its front's editor.
+                Some(_) if self.world.sign_at(p).is_some() => {
+                    self.open_sign_editor(p, true);
+                }
                 _ => log::warn!("--open-block {p}: no container there"),
             }
+        }
+        if std::mem::take(&mut self.open_book) && !self.open_held_book(self.body.actions.selected) {
+            log::warn!("--open-book: no book in hand");
         }
         self.spawn_pending_mobs();
         if let Some(name) = self.scripted_ride.take() {
@@ -2661,6 +2700,7 @@ impl Game {
             self.held_item(),
             self.session.item_swap_scale(self.body.actions.selected, 1.0),
             self.session.draw_ticks(),
+            self.session.player.hands_busy,
         );
         self.animate_hands(dt as f32, alpha, paused);
         for (pos, mesh) in self.world.mesh_uploads.drain(..) {
@@ -2711,7 +2751,7 @@ impl Game {
                 (
                     &b.agent.session.player,
                     b.agent.previous_pos.lerp(b.agent.session.player.pos, alpha),
-                    Self::stamp_look(
+                    b.dress(Self::stamp_look(
                         pose,
                         b.hand.appearance(
                             &b.agent.session.vitals,
@@ -2721,7 +2761,7 @@ impl Game {
                             b.agent.session.inventory.get(b.agent.selected),
                             b.agent.session.inventory.offhand,
                         ),
-                    ),
+                    )),
                     name.as_str(),
                 )
             })
@@ -2765,10 +2805,11 @@ impl Game {
                     self.session.inventory.offhand,
                 ),
             );
-            // v1.0 R17b: Skin Customization's outer layers.
+            // v1.0 R17b: Skin Customization's outer layers; R17c: Main Hand.
             let look = crate::entity::model::PlayerAppearance {
                 view: forward,
                 model_parts: self.settings.model_parts,
+                left_handed: self.settings.left_handed,
                 ..look
             };
             crate::entity::model::build_player(
@@ -2842,7 +2883,11 @@ impl Game {
             sky_light_color: [1.0; 3],
             clouds: self.cloud_params(&scene, atmosphere.cloud_color),
             cloud_color: [0.0; 4],
-            daylight: if self.dimension.has_sky() { atmosphere.sky_light.0 } else { scene.sky.daylight },
+            daylight: if self.dimension.has_sky() {
+                atmosphere.sky_light.0
+            } else {
+                scene.sky.daylight + self.end_flash_light(alpha as f32)
+            },
             zenith_color: [0.0; 3],
             sun_dir: scene.sky.sun_dir,
             dimension: self.dimension,
@@ -2870,14 +2915,16 @@ impl Game {
                 let eye = self.session.player.eye();
                 let eating = (self.body.actions.eat_timer / EAT_TIME) as f32;
                 let held = self.session.inventory.get(self.body.actions.selected);
-                self.map_hand(
+                let hand = self.map_hand(
                     &self.session,
                     self.body.actions.selected,
                     Self::stamp_hand(
                         held.map_or(dial, |s| dial.for_stack(&s)),
                         self.hand.view(eating, crate::entity::sky_light(&self.world, eye), self.torch_light(eye)),
                     ),
-                )
+                );
+                // v1.0 R17c: Main Hand.
+                crate::render::hand::Hand { left_handed: self.settings.left_handed, ..hand }
             }),
             rain: scene.rain,
             night_vision: atmosphere.night_vision,
@@ -2886,6 +2933,7 @@ impl Game {
                 alpha as f32,
                 self.settings.darkness_effect_scale,
             ),
+            lightmap: self.lightmap_inputs(alpha as f32),
             ui,
             // v0.18 Track 2: a menu over the world blurs what is under it.
             blur: blur_from.map_or(0, |_| self.settings.menu_blur),

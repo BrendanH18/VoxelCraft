@@ -23,6 +23,12 @@ struct Globals {
     sky_light: vec4<f32>,
     // Linear sunrise/sunset colour and strength.
     sunrise: vec4<f32>,
+    cloud_color: vec4<f32>,
+    fog_srgb: vec4<f32>,
+    lightmap: vec4<f32>,
+    block_tint: vec4<f32>,
+    // v1.0 R15b: xyz: the way to the End's flash, w: its intensity.
+    end_flash: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -84,7 +90,16 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
             // tint; no sun, moon, stars or clouds.
             let cell = floor(dir * 180.0);
             let grain = hash3(cell);
-            let color = g.fog_color.rgb * (0.7 + grain * 0.6);
+            var color = g.fog_color.rgb * (0.7 + grain * 0.6);
+            // v1.0 R15b: an End flash (`SkyRenderer.renderEndFlash`): its
+            // sprite 100 blocks off toward the flash, 120 across, added in
+            // at its intensity. Original art: a soft violet glow.
+            let c = dot(dir, g.end_flash.xyz);
+            if g.end_flash.w > 0.0 && c > 0.0 {
+                let r = sqrt(max(1.0 - c * c, 0.0)) / c / 0.6;
+                let glow = clamp(1.0 - r, 0.0, 1.0);
+                color += vec3<f32>(0.62, 0.42, 0.78) * glow * glow * g.end_flash.w;
+            }
             return vec4<f32>(color, 1.0);
         }
         return vec4<f32>(g.fog_color.rgb, 1.0);

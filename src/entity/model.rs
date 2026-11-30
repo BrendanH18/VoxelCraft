@@ -1762,6 +1762,10 @@ pub fn build(
             ([255.0; 3], ((m.fuse * (8.0 + 16.0 * fuse)).sin() * 0.5 + 0.5) * 0.7)
         } else if m.kind == MobKind::CaveSpider {
             ([40.0, 80.0, 95.0], 0.65)
+        } else if m.kind == MobKind::Wolf && m.wolf_wet_shade() < 1.0 {
+            // R16b: `WolfRenderer.getModelTint`: a wet wolf's fur is drawn at
+            // `getWetShade` (0.75, lightening as it shakes).
+            ([0.0; 3], 1.0 - m.wolf_wet_shade())
         } else if m.kind == MobKind::Ghast && m.charged {
             ([210.0, 48.0, 36.0], 0.55)
         } else if let Some(invul) = m.wither.as_ref().map(|s| s.invul).filter(|&t| t > 0) {
@@ -2989,6 +2993,9 @@ mod tests {
                     // v1.0 gap Track 7e: `ZombieVillagerModel` isn't scaled
                     // like the villager's: its 10-pixel head tops 34 pixels.
                     MobKind::ZombieVillager => 0.175,
+                    // R16b: a flat pufferfish's box is half its type's 0.7
+                    // (`getScale`).
+                    MobKind::Pufferfish => -0.35,
                     // v1.0 second gap round R6: `GuardianModel`'s 16-pixel
                     // body stands above the 0.85 box; the elder's is scaled
                     // 2.35.

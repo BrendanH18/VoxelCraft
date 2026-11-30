@@ -283,10 +283,15 @@ pub fn empty_at(world: &mut World, at: IVec3, fluid: Block, retry: Option<(IVec3
         world.fill_waterlogged(at);
         return Some(Effect::Poured { at, fluid });
     }
-    if may_replace && old != Block::AIR && !old.is_fluid() {
+    let destroyed = may_replace && old != Block::AIR && !old.is_fluid();
+    if destroyed {
         // `Level.destroyBlock(pos, true)`: the replaced block drops its loot.
         world.spill_block(at, old);
     }
     world.set_block(at, fluid);
+    // v1.0 R15b (AUT-01b): and posts `block_destroy` (no entity).
+    if destroyed {
+        world.post_destroyed(at, old);
+    }
     Some(Effect::Poured { at, fluid })
 }

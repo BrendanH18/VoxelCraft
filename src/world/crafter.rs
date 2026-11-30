@@ -527,6 +527,12 @@ impl World {
     fn crafter_eject(&mut self, p: IVec3, front: IVec3, stack: Stack) {
         let at = p + front;
         let mut rest = Some(stack);
+        // v1.0 R15b (AUT-03): a container cart in front takes it in the
+        // entity pass (`getContainerAt`'s entity container).
+        if self.container_count(at) == 0 && self.automation_cart_at(at) {
+            self.automation_crafter_cart(p, front, stack);
+            return;
+        }
         if self.container_count(at) > 0 {
             if self.get_block(at).is_some_and(|b| owns(b.0)) {
                 while let Some(left) = rest {
@@ -540,6 +546,12 @@ impl World {
             }
         }
         let Some(rest) = rest else { return };
+        self.crafter_spit(p, front, rest);
+    }
+
+    /// What a crafter's front can't take leaves it like a dropper's item,
+    /// with the craft's sound and smoke.
+    pub(super) fn crafter_spit(&mut self, p: IVec3, front: IVec3, rest: Stack) {
         self.queue_dispensed_item(p, facing_code(front), rest);
         self.crafters.events.push(Event { pos: p, cue: Cue::Craft });
         // `shootParticles(..., WHITE_SMOKE)`: ten puffs out of the front.

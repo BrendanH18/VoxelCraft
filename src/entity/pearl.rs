@@ -153,6 +153,12 @@ impl Pearl {
         self.vel.y -= GRAVITY * dt;
         let delta = self.vel * dt;
         super::projectile::tick_fire(&mut self.fire, world, self.pos, self.pos + delta, 0.125, 0.25);
+        // v1.0 R15b (ENV-01a): bubble columns along the move, with
+        // `Entity`'s caps (`ThrownEnderpearl` overrides `Projectile`'s).
+        let to = self.pos + delta;
+        if let Some(dy) = super::projectile::bubble_columns(world, self.pos, to, 0.125, 0.25, self.vel.y / 20.0, true) {
+            self.vel.y = dy * 20.0;
+        }
         let steps = (delta.length() / STEP).ceil().max(1.0) as u32;
         for _ in 0..steps {
             let next = self.pos + delta / steps as f64;

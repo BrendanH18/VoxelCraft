@@ -429,6 +429,14 @@ impl Thrown {
         if self.kind != Kind::LlamaSpit {
             let size = self.kind.size();
             super::projectile::tick_fire(&mut self.fire, world, self.pos, self.pos + delta, size / 2.0, size);
+            // v1.0 R15b (ENV-01a): `Projectile`'s bubble column pushes
+            // (llama spit runs no `applyEffectsFromBlocks`).
+            let to = self.pos + delta;
+            if let Some(dy) =
+                super::projectile::bubble_columns(world, self.pos, to, size / 2.0, size, self.vel.y / 20.0, false)
+            {
+                self.vel.y = dy * 20.0;
+            }
         }
         let steps = (delta.length() / STEP).ceil().max(1.0) as u32;
         // v1.0 gap Track 8: the End crystal this spit broke this tick.

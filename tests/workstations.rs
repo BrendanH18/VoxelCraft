@@ -74,7 +74,7 @@ fn stack(v: &Value) -> Option<Stack> {
     let mut s = Stack::new(item(v["item"].as_str().unwrap()), v["count"].as_u64().unwrap() as u8);
     s.damage = v["damage"].as_u64().unwrap() as u16;
     s.enchants = enchantments(&v["enchantments"]);
-    s.repair_cost = v["repair_cost"].as_u64().unwrap() as u16;
+    s.repair_cost = v["repair_cost"].as_u64().unwrap() as u32;
     if let Some(name) = v["name"].as_str() {
         s = s.with_name(name).unwrap();
     }

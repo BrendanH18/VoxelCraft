@@ -116,6 +116,7 @@ impl Game {
         let nausea = self.session.vitals.effects.get(voxelcraft::simulation::effects::Effect::Nausea).map(|e| e.ticks);
         let in_portal = self.portal_effect();
         self.distortion.tick(nausea, in_portal);
+        self.tick_lightmap_clock();
         // Damage, death and armor changes as game events.
         self.world.player_vitals(
             self.session.id,
@@ -214,6 +215,27 @@ impl Game {
         let landed_on = self.world.get_block(below);
         let powder = landed_on == Some(crate::world::scaffolding::POWDER_SNOW) && hurts.landed > 0.0;
         self.audio.fall_sounds(hurts.fall, powder.then_some(hurts.landed), landed_on, None);
+        // R16b: `BubbleColumnAmbientSoundHandler`: the first bubble column in
+        // the box, 0.4 shorter at each end.
+        let (lo, hi) = self.session.player.collision_shape().aabb(self.session.player.pos);
+        let (lo, hi) = (lo + DVec3::new(1e-6, 0.4 + 1e-6, 1e-6), hi - DVec3::new(1e-6, 0.4 + 1e-6, 1e-6));
+        let mut column = None;
+        if lo.y <= hi.y {
+            'cells: for y in lo.y.floor() as i32..=hi.y.floor() as i32 {
+                for z in lo.z.floor() as i32..=hi.z.floor() as i32 {
+                    for x in lo.x.floor() as i32..=hi.x.floor() as i32 {
+                        if let Some(b) = self.world.get_block(glam::IVec3::new(x, y, z))
+                            && crate::world::bubble::is_column(b)
+                        {
+                            column = Some(crate::world::bubble::drags(b));
+                            break 'cells;
+                        }
+                    }
+                }
+            }
+        }
+        let spectator = self.session.mode == voxelcraft::rules::GameMode::Spectator;
+        self.audio.bubble_column(column, spectator);
         // Armor takes its share of each type outside `#bypasses_armor`.
         for (damage, cause) in [
             (hurts.fall, Cause::FALL),
@@ -394,7 +416,7 @@ impl Game {
         // players (not creative or spectating) in its cell as it lands.
         if !self.world.anvil_hits().is_empty() {
             let hits = self.world.anvil_hits().to_vec();
-            self.mobs.entities.stalactite_hits(&hits);
+            self.mobs.entities.falling_block_hits(&hits, voxelcraft::simulation::damage::Cause::FALLING_ANVIL);
             let under = |s: &voxelcraft::session::PlayerSession| {
                 let (min, max) = s.player.collision_shape().aabb(s.player.pos);
                 let exposed = !matches!(s.mode, GameMode::Creative | GameMode::Spectator);

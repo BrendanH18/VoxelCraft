@@ -14,8 +14,10 @@ pub const SLOTS: usize = 36;
 /// Java's `Inventory.SLOT_OFFHAND`: the off-hand as a hand slot
 /// ([`Inventory::get`], [`Inventory::wear`], [`Inventory::slot_mut`]).
 pub const OFFHAND: usize = 40;
-/// Plain UTF-8 bytes kept inline so [`Stack`] remains cheap to copy.
-pub const STACK_NAME_MAX: usize = 64;
+/// The most UTF-8 bytes a name may take. v1.0 R15b (AUT-04b): Java's anvil
+/// takes 50 UTF-16 units (`AnvilMenu.MAX_NAME_LENGTH`), at most three bytes
+/// each, so any name it allows fits (the old inline form kept 64).
+pub const STACK_NAME_MAX: usize = 150;
 
 /// v1.0 second gap round R7c (GEN-06): Java's `item_name` component
 /// (`DataComponents.ITEM_NAME`), a stack's own default name: shown in place
@@ -66,19 +68,17 @@ fn english(key: &str) -> String {
 }
 
 /// A stack's custom display name. Java stores a rich text component; this
-/// compact clone keeps up to 64 UTF-8 bytes and preserves them through saves
-/// and item transforms.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct StackName {
-    len: u8,
-    bytes: [u8; STACK_NAME_MAX],
-}
+/// keeps the plain text through saves and item transforms. v1.0 R15b: the
+/// text is interned (one copy of each distinct name for the session), so
+/// [`Stack`] stays cheap to copy whatever the name's length; equal names
+/// are equal handles.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct StackName(u32);
 
-impl Default for StackName {
-    fn default() -> Self {
-        Self { len: 0, bytes: [0; STACK_NAME_MAX] }
-    }
-}
+/// The interned names: the text of each handle (handle `n` is entry
+/// `n - 1`; 0 is no name) and the handle of each text.
+type NameTable = (Vec<&'static str>, rustc_hash::FxHashMap<&'static str, u32>);
+static NAMES: std::sync::LazyLock<std::sync::RwLock<NameTable>> = std::sync::LazyLock::new(Default::default);
 
 impl StackName {
     pub fn new(text: &str) -> Option<Self> {
@@ -88,19 +88,34 @@ impl StackName {
         if text.len() > STACK_NAME_MAX {
             return None;
         }
-        let mut name = Self { len: text.len() as u8, ..Self::default() };
-        name.bytes[..text.len()].copy_from_slice(text.as_bytes());
-        Some(name)
+        if let Some(&id) = NAMES.read().unwrap_or_else(|e| e.into_inner()).1.get(text) {
+            return Some(Self(id));
+        }
+        let mut names = NAMES.write().unwrap_or_else(|e| e.into_inner());
+        if let Some(&id) = names.1.get(text) {
+            return Some(Self(id));
+        }
+        // Names are few (typed at anvils, read from saves) and live for the
+        // session.
+        let text: &'static str = Box::leak(text.to_owned().into_boxed_str());
+        names.0.push(text);
+        let id = names.0.len() as u32;
+        names.1.insert(text, id);
+        Some(Self(id))
     }
 
-    pub fn as_str(&self) -> Option<&str> {
-        (self.len > 0).then(|| std::str::from_utf8(&self.bytes[..self.len as usize]).expect("StackName is valid UTF-8"))
+    pub fn as_str(&self) -> Option<&'static str> {
+        if self.0 == 0 {
+            return None;
+        }
+        NAMES.read().unwrap_or_else(|e| e.into_inner()).0.get(self.0 as usize - 1).copied()
     }
 
     fn to_hex(self) -> String {
         const HEX: &[u8; 16] = b"0123456789abcdef";
-        let mut out = String::with_capacity(self.len as usize * 2);
-        for &byte in &self.bytes[..self.len as usize] {
+        let text = self.as_str().unwrap_or("");
+        let mut out = String::with_capacity(text.len() * 2);
+        for &byte in text.as_bytes() {
             out.push(HEX[(byte >> 4) as usize] as char);
             out.push(HEX[(byte & 15) as usize] as char);
         }
@@ -117,12 +132,11 @@ impl StackName {
             b'A'..=b'F' => Some(b - b'A' + 10),
             _ => None,
         };
-        let mut name = Self { len: (text.len() / 2) as u8, ..Self::default() };
-        for i in 0..name.len as usize {
-            name.bytes[i] = nibble(text.as_bytes()[i * 2])? << 4 | nibble(text.as_bytes()[i * 2 + 1])?;
+        let mut bytes = Vec::with_capacity(text.len() / 2);
+        for pair in text.as_bytes().chunks(2) {
+            bytes.push(nibble(pair[0])? << 4 | nibble(pair[1])?);
         }
-        std::str::from_utf8(&name.bytes[..name.len as usize]).ok()?;
-        Some(name)
+        Self::new(std::str::from_utf8(&bytes).ok()?)
     }
 }
 
@@ -135,7 +149,8 @@ pub struct Stack {
     /// Enchantments (an enchanted book's are the ones it stores).
     pub enchants: Enchants,
     /// Java's anvil prior-work penalty: levels added to the next anvil use.
-    pub repair_cost: u16,
+    /// v1.0 R15b (AUT-04b): Java's int (it stops at `Integer.MAX_VALUE`).
+    pub repair_cost: u32,
     /// A plain custom display name (Java uses a styled text component).
     pub name: StackName,
     /// Item-specific component payload: captured creature data (bucket variant/
@@ -761,7 +776,7 @@ pub fn stack_from_str(text: &str) -> Option<Option<Stack>> {
     let count: u8 = fields.next()?.parse().ok()?;
     let damage: u16 = fields.next().map_or(Some(0), |d| d.parse().ok())?;
     let enchants = fields.next().map_or(Some(Enchants::NONE), Enchants::from_hex)?;
-    let repair_cost: u16 = fields.next().map_or(Some(0), |d| d.parse().ok())?;
+    let repair_cost: u32 = fields.next().map_or(Some(0), |d| d.parse().ok())?;
     let name = fields.next().map_or(Some(StackName::default()), StackName::from_hex)?;
     let entity_data = fields.next().map_or(Some(0), |d| d.parse().ok())?;
     let lodestone = match fields.next() {
@@ -970,6 +985,26 @@ mod tests {
         assert_eq!(inv.slots[24].unwrap().display_name(), "Miner's \u{2728}");
         assert_eq!(Inventory::deserialize(&inv.serialize()), Some(inv));
         assert!(Stack::new(Item::DIAMOND, 1).with_name(&"x".repeat(STACK_NAME_MAX + 1)).is_none());
+    }
+
+    /// v1.0 R15b (AUT-04b): every name Java's anvil takes (50 UTF-16 units,
+    /// here 150 bytes of three-byte characters) fits and saves, and the
+    /// prior-work penalty is an int that doubles up to `Integer.MAX_VALUE`.
+    #[test]
+    fn long_names_and_large_penalties_survive_saves_and_anvils() {
+        let name = "\u{6f22}".repeat(50);
+        assert_eq!(crate::enchant::valid_anvil_name(&name).as_deref(), Some(name.as_str()));
+        assert!(crate::enchant::valid_anvil_name(&"\u{6f22}".repeat(51)).is_none());
+        let mut inv = Inventory::default();
+        inv.slots[0] = Stack::new(Item::DIAMOND, 1).with_name(&name).map(|s| Stack { repair_cost: 1 << 30, ..s });
+        let back = Inventory::deserialize(&inv.serialize()).unwrap();
+        assert_eq!(back, inv);
+        assert_eq!(back.slots[0].unwrap().name.as_str(), Some(name.as_str()));
+        assert_eq!(StackName::new(&name), StackName::new(&name.clone()), "equal names are one handle");
+        let sword = Item::tool(ToolKind::Sword, Tier::Diamond);
+        let worn = Stack { damage: 500, repair_cost: 1 << 30, ..Stack::new(sword, 1) };
+        let repaired = crate::enchant::anvil_menu(worn, Some(Stack::new(Item::DIAMOND, 1)), None, true).unwrap();
+        assert_eq!(repaired.output.repair_cost, i32::MAX as u32);
     }
 
     #[test]

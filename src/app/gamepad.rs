@@ -535,6 +535,9 @@ impl Game {
     pub(super) fn open_pad_trading(&mut self, id: u64) -> bool {
         if let Some(seat) = self.pads.seats.first_mut() {
             seat.open(Menu::items(Tab::Trading(id)));
+            if let Some(bot) = self.agents.players.get_mut(&seat.name) {
+                bot.agent.session.work_choice = None;
+            }
             true
         } else {
             false
@@ -1114,7 +1117,13 @@ impl Game {
                 self.sweep_lan_players(&super::lan::PlayerRef::Agent(name), target_box, strength, held);
             }
             Request::Open(Used::OpenVehicle(id)) => self.pads.seats[i].open(Menu::items(Tab::Vehicle(id))),
-            Request::Open(Used::OpenMerchant(id)) => self.pads.seats[i].open(Menu::items(Tab::Trading(id))),
+            Request::Open(Used::OpenMerchant(id)) => {
+                // v1.0 R17c: a new merchant screen starts on the first offer.
+                if let Some(bot) = self.agents.players.get_mut(&name) {
+                    bot.agent.session.work_choice = None;
+                }
+                self.pads.seats[i].open(Menu::items(Tab::Trading(id)))
+            }
             Request::Open(Used::Screen { cell, .. } | Used::Bed { cell }) => self.pad_use_block(i, cell),
             Request::Open(Used::EditSign { cell, front }) => {
                 let Some((sign, entity)) = self.world.sign_at(cell) else { return };
@@ -1412,7 +1421,6 @@ impl Game {
         self.pads.seats[seat].body.container = container;
         for request in done.map(|(_, r)| r).unwrap_or_default() {
             match request {
-                super::screen::Request::Popup(text) => self.pads.seats[seat].message = Some((text, Instant::now())),
                 super::screen::Request::Close => {
                     self.pads.seats[seat].menu = None;
                     self.close_pad_menu(name);

@@ -161,7 +161,10 @@ impl World {
                 && !self.crop_has_light(q)
             {
                 self.spill_block(q, b);
-                self.set_block(q, Block::AIR);
+                if self.set_block(q, Block::AIR) {
+                    // v1.0 R15b (AUT-01b): `updateOrDestroy`'s `block_destroy`.
+                    self.post_destroyed(q, b);
+                }
             }
         }
     }
