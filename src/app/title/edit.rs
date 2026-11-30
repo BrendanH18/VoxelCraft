@@ -37,7 +37,8 @@ const HALF_W: f32 = 98.0;
 const LABEL_H: f32 = 9.0;
 /// Rows of buttons under the name field: Java's column, and the paired rows
 /// the smallest windows use.
-const ROWS: [&[Id]; 6] = [&[Id::ResetIcon], &[Id::OpenFolder], &[Id::Backup], &[Id::BackupsFolder], &[Id::Optimize], &[Id::Seed]];
+const ROWS: [&[Id]; 6] =
+    [&[Id::ResetIcon], &[Id::OpenFolder], &[Id::Backup], &[Id::BackupsFolder], &[Id::Optimize], &[Id::Seed]];
 const PAIRED: [&[Id]; 4] =
     [&[Id::ResetIcon, Id::Backup], &[Id::OpenFolder], &[Id::BackupsFolder], &[Id::Optimize, Id::Seed]];
 
@@ -146,7 +147,9 @@ impl<H: TitleHost> Screen<H> for EditWorld {
                     Id::Backup => Widget::button(id, rect, "Make Backup"),
                     Id::BackupsFolder => Widget::button(id, rect, "Open Backups Folder"),
                     Id::Optimize => Widget::button(id, rect, "Optimize World"),
-                    _ => Widget::button(id, rect, format!("Seed: {}", seed_text(self.seed))).tooltip("Copy to Clipboard"),
+                    _ => {
+                        Widget::button(id, rect, format!("Seed: {}", seed_text(self.seed))).tooltip("Copy to Clipboard")
+                    }
                 });
             }
         }

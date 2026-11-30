@@ -86,9 +86,20 @@ impl<H: TitleHost> Screen<H> for OptimizeConfirm {
         let cx = (size.0 / 2.0).floor();
         let label = "Erase Cached Data";
         vec![
-            Widget::custom(ConfirmId::EraseCache, [cx - 155.0 + 80.0, 76.0 + text, BOX + 4.0 + Ui::text_width(label), BOX]),
-            Widget::button(ConfirmId::Backup, [cx - 155.0, 100.0 + text, 150.0, BUTTON_H], "Create Backup and Optimize"),
-            Widget::button(ConfirmId::Skip, [cx - 155.0 + 160.0, 100.0 + text, 150.0, BUTTON_H], "I Know What I'm Doing!"),
+            Widget::custom(
+                ConfirmId::EraseCache,
+                [cx - 155.0 + 80.0, 76.0 + text, BOX + 4.0 + Ui::text_width(label), BOX],
+            ),
+            Widget::button(
+                ConfirmId::Backup,
+                [cx - 155.0, 100.0 + text, 150.0, BUTTON_H],
+                "Create Backup and Optimize",
+            ),
+            Widget::button(
+                ConfirmId::Skip,
+                [cx - 155.0 + 160.0, 100.0 + text, 150.0, BUTTON_H],
+                "I Know What I'm Doing!",
+            ),
             Widget::button(ConfirmId::Cancel, [cx - 155.0 + 80.0, 124.0 + text, 150.0, BUTTON_H], "Cancel"),
         ]
     }
@@ -228,6 +239,10 @@ impl<H: TitleHost> Screen<H> for OptimizeWorld {
         }
         let done = p.converted() + p.skipped();
         centred(ui, y0 + 2.0 * LINE + 2.0, &format!("{done} / {total}"));
-        centred(ui, y0 + ((y1 - y0) / 2.0).floor() - (LINE / 2.0).floor(), &format!("{}%", (p.total_progress() * 100.0).floor()));
+        centred(
+            ui,
+            y0 + ((y1 - y0) / 2.0).floor() - (LINE / 2.0).floor(),
+            &format!("{}%", (p.total_progress() * 100.0).floor()),
+        );
     }
 }

@@ -26,6 +26,7 @@ pub mod mesh;
 pub mod mining;
 #[path = "audio/music.rs"]
 pub mod music;
+pub mod optimize;
 pub mod particles;
 pub mod performance;
 pub mod physics;
@@ -35,7 +36,6 @@ pub mod rules;
 pub mod session;
 pub mod simulation;
 pub mod smithing;
-pub mod optimize;
 pub mod soak;
 pub mod survival_items;
 pub mod tick_bench;

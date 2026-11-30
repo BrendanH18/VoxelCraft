@@ -138,7 +138,8 @@ fn every_release_world_is_optimized_into_region_records_and_reopens() {
             let parts: Vec<&str> = s.as_str().unwrap().split(',').collect();
             let kind = MobKind::from_name(parts[0]).unwrap();
             let x: f64 = parts[1].parse().unwrap();
-            let near = entities.mobs.iter().any(|mob| mob.kind == kind && (mob.pos.x - x).hypot(mob.pos.z - 12.0) < 24.0);
+            let near =
+                entities.mobs.iter().any(|mob| mob.kind == kind && (mob.pos.x - x).hypot(mob.pos.z - 12.0) < 24.0);
             assert!(near, "{tag}: the {} came back", parts[0]);
         }
         assert!(!entities.items.is_empty() || m["drop"].as_array().unwrap().is_empty(), "{tag}: the dropped stack");

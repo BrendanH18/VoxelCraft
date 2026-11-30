@@ -17,9 +17,68 @@ use voxelcraft::crafting::stonecutting;
 use voxelcraft::inventory::components::BannerPattern;
 use voxelcraft::session::PlayerSession;
 
+use super::gui::style;
 use super::hud::SlotRef;
 use super::screen::Screen;
 use super::{Container, Game};
+
+/// v1.0 R17: the stonecutter's recipe and the loom's pattern buttons, in
+/// the colours of Java 26.3's sprites (`container/stonecutter/recipe*`,
+/// `container/loom/pattern*`): a light top and left edge, a fill and a dark
+/// bottom and right edge, the two odd corners in the fill; selected ones
+/// sunk (dark edge first).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum ListButton {
+    Normal,
+    Highlighted,
+    Selected,
+}
+
+impl ListButton {
+    pub fn of(selected: bool, hovered: bool) -> Self {
+        if selected {
+            Self::Selected
+        } else if hovered {
+            Self::Highlighted
+        } else {
+            Self::Normal
+        }
+    }
+
+    /// The top-left edge, the fill and the bottom-right edge.
+    pub fn colours(self) -> [u32; 3] {
+        match self {
+            Self::Normal => [0xE0CA9F, 0xA09172, 0x544C3B],
+            Self::Highlighted => [0xFAB9EF, 0xB688AE, 0x654C61],
+            Self::Selected => [0x211D17, 0x51493A, 0x6B614C],
+        }
+    }
+
+    pub fn draw(self, ui: &mut Ui, x: f32, y: f32, w: f32, h: f32) {
+        let [light, fill, dark] = self.colours().map(style::srgb);
+        ui.rect(x, y, w, h, fill);
+        ui.rect(x, y, w - 1.0, 1.0, light);
+        ui.rect(x, y + 1.0, 1.0, h - 2.0, light);
+        ui.rect(x + 1.0, y + h - 1.0, w - 1.0, 1.0, dark);
+        ui.rect(x + w - 1.0, y + 1.0, 1.0, h - 2.0, dark);
+    }
+}
+
+/// Java's 12 x 15 list scroller, grooved, or flat and darker when disabled.
+pub(super) fn scroller(ui: &mut Ui, x: f32, y: f32, active: bool) {
+    let (light, fill, groove, dark) =
+        if active { (0xFFFFFF, 0xC6C6C6, 0x8B8B8B, 0x555555) } else { (0xFFFFFF, 0x8B8B8B, 0x555555, 0x555555) };
+    ui.rect(x, y, 11.0, 1.0, style::srgb(light));
+    ui.rect(x + 11.0, y, 1.0, 1.0, style::srgb(0x8B8B8B));
+    ui.rect(x, y + 1.0, 1.0, 13.0, style::srgb(light));
+    ui.rect(x + 1.0, y + 1.0, 10.0, 13.0, style::srgb(fill));
+    for row in (2..13).step_by(2) {
+        ui.rect(x + 2.0, y + row as f32, 8.0, 1.0, style::srgb(groove));
+    }
+    ui.rect(x + 11.0, y + 1.0, 1.0, 14.0, style::srgb(dark));
+    ui.rect(x, y + 14.0, 1.0, 1.0, style::srgb(0x8B8B8B));
+    ui.rect(x + 1.0, y + 14.0, 10.0, 1.0, style::srgb(dark));
+}
 
 /// Visible recipe buttons: 4 × 3 on the stonecutter, 4 × 4 on the loom.
 pub(super) const COLS: usize = 4;
@@ -463,21 +522,16 @@ impl Game {
         let hovered = self.work_button_at(px, py, mouse.0, mouse.1);
         match self.body.container {
             Container::Stonecutter(_) => {
-                ui.rect(px + 51.0, py + 13.0, 66.0, 56.0, [0.55, 0.55, 0.55, 1.0]);
+                style::inset(ui, px + 51.0, py + 13.0, 66.0, 56.0, style::token::SLOT);
                 let selected = cut_selected(&self.session);
                 for (i, &(item, count)) in cut_list(&self.session).iter().enumerate() {
                     let Some((x, y, w, h)) = button_rect(self.body.container, i, self.work_scroll) else { continue };
-                    let fill = if selected == Some(i) {
-                        [0.35, 0.55, 0.35, 1.0]
-                    } else if hovered == Some(SlotRef::CutRecipe(i)) {
-                        [0.85, 0.85, 0.85, 1.0]
-                    } else {
-                        [0.7, 0.7, 0.7, 1.0]
-                    };
-                    ui.rect(px + x, py + y, w - 1.0, h - 1.0, fill);
-                    self.stack_ui(ui, px + x - 1.0, py + y, Stack::new(item, count));
+                    let look = ListButton::of(selected == Some(i), hovered == Some(SlotRef::CutRecipe(i)));
+                    // `StonecutterScreen`: the item one pixel down in its 16 x 18 button.
+                    look.draw(ui, px + x, py + y, w, h);
+                    self.stack_ui(ui, px + x - 1.0, py + y + 1.0, Stack::new(item, count));
                 }
-                self.list_scrollbar(ui, px + 119.0, py + 14.0, 54.0);
+                self.list_scrollbar(ui, px + 119.0, py + 15.0);
             }
             Container::Loom(_) => {
                 let (list, selected, result) = loom_view(&self.session);
@@ -488,20 +542,22 @@ impl Game {
                     self.session.work[1].and_then(|d| bp::loom_dye(d.item)).unwrap_or(crate::color::DyeColor::Black);
                 for (i, &p) in list.iter().enumerate() {
                     let Some((x, y, w, h)) = button_rect(self.body.container, i, self.work_scroll) else { continue };
-                    let frame = if selected == Some(i) {
-                        [0.35, 0.55, 0.35, 1.0]
-                    } else if hovered == Some(SlotRef::LoomChoice(i)) {
-                        [0.95, 0.95, 0.95, 1.0]
-                    } else {
-                        [0.3, 0.3, 0.3, 1.0]
-                    };
-                    ui.rect(px + x, py + y, w, h, frame);
+                    let look = ListButton::of(selected == Some(i), hovered == Some(SlotRef::LoomChoice(i)));
+                    look.draw(ui, px + x, py + y, w, h);
+                    // `loom/pattern`'s recess for the flag (not on the selected one).
+                    if look != ListButton::Selected {
+                        let [_, fill, light] = ListButton::Selected.colours();
+                        ui.rect(px + x + 4.0, py + y + 2.0, 6.0, 10.0, style::srgb(0x211D17));
+                        ui.rect(px + x + 5.0, py + y + 3.0, 5.0, 9.0, style::srgb(fill));
+                        ui.rect(px + x + 5.0, py + y + 11.0, 5.0, 1.0, style::srgb(light));
+                        ui.rect(px + x + 9.0, py + y + 3.0, 1.0, 9.0, style::srgb(light));
+                    }
                     // Each choice as `LoomScreen` draws it: the pattern in
                     // the dye's colour on a small flag of the banner's.
                     let layer = voxelcraft::inventory::components::BannerLayer { pattern: p, color: dye };
-                    super::patterns::draw_flag(ui, px + x + 4.0, py + y + 1.0, 6.0, 12.0, base, &[layer]);
+                    super::patterns::draw_flag(ui, px + x + 4.0, py + y + 2.0, 6.0, 10.0, base, &[layer]);
                 }
-                self.list_scrollbar(ui, px + 119.0, py + 13.0, 56.0);
+                self.list_scrollbar(ui, px + 119.0, py + 13.0);
                 // The result banner, large, right of the list.
                 if let Some(r) = result.or(banner) {
                     let p = bp::patterns(&r);
@@ -543,14 +599,15 @@ impl Game {
         }
     }
 
-    fn list_scrollbar(&self, ui: &mut Ui, x: f32, y: f32, h: f32) {
+    /// v1.0 R17: Java's 12 x 15 scroller (`stonecutter/scroller` and
+    /// `loom/scroller`, `_disabled` while everything fits), `41 * scrollOffs`
+    /// below its top.
+    fn list_scrollbar(&self, ui: &mut Ui, x: f32, y: f32) {
         let (len, shown) = self.work_list();
-        let rows = len.div_ceil(COLS).max(1) as f32;
-        let thumb = (h * (shown as f32 / rows).min(1.0)).max(6.0);
-        let max = (rows - shown as f32).max(1.0);
-        let top = y + (h - thumb) * self.work_scroll as f32 / max;
-        ui.rect(x, y, 6.0, h, [0.45, 0.45, 0.45, 1.0]);
-        ui.rect(x, top, 6.0, thumb, if len > shown * COLS { [0.9, 0.9, 0.9, 1.0] } else { [0.6, 0.6, 0.6, 1.0] });
+        let rows = len.div_ceil(COLS);
+        let active = rows > shown;
+        let offs = if active { self.work_scroll as f32 / (rows - shown) as f32 } else { 0.0 };
+        scroller(ui, x, y + (41.0 * offs).floor(), active);
     }
 
     /// The block the open workstation screen belongs to is still there and
