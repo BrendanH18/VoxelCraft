@@ -134,7 +134,7 @@ impl World {
         let off = p.as_dvec3() + m.direction().as_dvec3() * f64::from(m.extended_progress(m.progress));
         let start = self.pistons.push_boxes.len();
         let boxes = &mut self.pistons.push_boxes;
-        physics::block_collision_boxes(m.push_state(), |a, b| boxes.push((off + a, off + b)));
+        m.push_boxes(|a, b| boxes.push((off + a, off + b)));
         let end = boxes.len();
         if end > start {
             let (min, max) = boxes[start..end]
@@ -217,10 +217,56 @@ fn move_by_piston(world: &World, body: &mut PushBody, noclip: IVec3, v: DVec3, l
         let flat = |q: DVec3| (q.x - start.x).powi(2) + (q.z - start.z).powi(2);
         if stepped.y > start.y && flat(stepped) > flat(end) + 1.0e-9 {
             end = stepped;
-            body.on_ground = Some(true);
         }
     }
     *body.pos = end;
+    // R15c: `Entity.move`'s `setOnGroundWithMovement`: on the ground only
+    // when a downward move was stopped (`verticalCollisionBelow`), so a
+    // sideways or upward push, a step up included, leaves it in the air.
+    body.on_ground = Some(v.y < 0.0 && ((end.y - start.y) - v.y).abs() > 1.0e-7);
+}
+
+/// `Entity.mainSupportingBlockPos` (`CollisionGetter.findSupportingBlock`):
+/// of the cells whose collision meets the strip 1e-6 under the feet, the
+/// one whose centre is nearest the feet, the greater position on a tie
+/// (`Vec3i.compareTo`: y, then z, then x).
+fn main_support(world: &World, pos: DVec3, shape: Shape) -> Option<IVec3> {
+    let (min, max) = shape.aabb(pos);
+    let strip = (DVec3::new(min.x, min.y - 1.0e-6, min.z), DVec3::new(max.x, min.y, max.z));
+    let mut best: Option<(f64, IVec3)> = None;
+    let mut consider = |cell: IVec3| {
+        let d = (cell.as_dvec3() + DVec3::splat(0.5) - pos).length_squared();
+        let greater = |c: IVec3| (cell.y, cell.z, cell.x) > (c.y, c.z, c.x);
+        if best.is_none_or(|(bd, bc)| d < bd || (d == bd && greater(bc))) {
+            best = Some((d, cell));
+        }
+    };
+    let (lo, hi) = ((strip.0 - DVec3::ONE).floor().as_ivec3(), (strip.1 + DVec3::ONE).floor().as_ivec3());
+    for y in lo.y..=hi.y {
+        for z in lo.z..=hi.z {
+            for x in lo.x..=hi.x {
+                let cell = IVec3::new(x, y, z);
+                if world.get_block(cell) == Some(super::super::redstone_blocks::MOVING) {
+                    continue;
+                }
+                let mut hit = false;
+                physics::cell_boxes_context(world, cell, None, |a, b| hit |= intersects((a, b), strip));
+                if hit {
+                    consider(cell);
+                }
+            }
+        }
+    }
+    let mut moving = Vec::new();
+    world.piston_collision_boxes(strip.0, strip.1, None, &mut |cell, a, b| {
+        if intersects((a, b), strip) {
+            moving.push(cell);
+        }
+    });
+    for cell in moving {
+        consider(cell);
+    }
+    best.map(|(_, cell)| cell)
 }
 
 fn grounded(world: &World, pos: DVec3, shape: Shape) -> bool {
@@ -245,11 +291,18 @@ pub fn pushes_box(world: &World, aabb: (DVec3, DVec3)) -> bool {
 
 /// Applies every push the last moving-block tick recorded to one body.
 /// Returns whether anything moved or launched it.
-pub fn push_body(world: &World, mut body: PushBody) -> bool {
+pub fn push_body(world: &World, body: PushBody) -> bool {
+    push_body_grounded(world, body).0
+}
+
+/// [`push_body`], also returning the body's `onGround` after its last
+/// push moved it (`None` when nothing moved it).
+pub fn push_body_grounded(world: &World, mut body: PushBody) -> (bool, Option<bool>) {
     let pushes = world.piston_pushes();
     if pushes.is_empty() {
-        return false;
+        return (false, None);
     }
+    let mut ground = None;
     let mut limit = [0.0; 3];
     let mut acted = false;
     for push in pushes {
@@ -263,14 +316,18 @@ pub fn push_body(world: &World, mut body: PushBody) -> bool {
             if !body.on_ground.unwrap_or_else(|| grounded(world, *body.pos, body.shape)) {
                 continue;
             }
-            // `isSupportedBy(pos)`: standing on the moving cell's top.
-            let supported = (entity.0.y - push.min.y).abs() < 1.0e-3;
+            // `isSupportedBy(pos)`: the moving cell is the entity's main
+            // supporting block (R15c).
+            let supported = main_support(world, *body.pos, body.shape) == Some(push.cell);
             let centre =
                 (push.min.x..=push.max.x).contains(&body.pos.x) && (push.min.z..=push.max.z).contains(&body.pos.z);
             if supported || centre {
                 move_by_piston(world, &mut body, push.movement, mv * push.delta, &mut limit);
             }
-            acted |= *body.pos != before;
+            if *body.pos != before {
+                acted = true;
+                ground = body.on_ground;
+            }
             continue;
         }
         let swept = movement_area(push.min, push.max, push.movement, push.delta);
@@ -305,9 +362,12 @@ pub fn push_body(world: &World, mut body: PushBody) -> bool {
                 fix_within_base(world, &mut body, push, &mut limit);
             }
         }
-        acted |= *body.pos != before;
+        if *body.pos != before {
+            acted = true;
+            ground = body.on_ground;
+        }
     }
-    acted
+    (acted, ground)
 }
 
 /// `fixEntityWithinPistonBase`: an entity left inside a retracting base's
@@ -329,13 +389,13 @@ fn fix_within_base(world: &World, body: &mut PushBody, push: &PistonPush, limit:
 }
 
 /// [`push_body`] for a player (host, controller or CLI agent). Riders move
-/// with their vehicle instead.
+/// with their vehicle instead. A push leaves `onGround` as its move did.
 pub fn push_player(world: &World, player: &mut crate::player::Player) -> bool {
     if player.vehicle.is_some() {
         return false;
     }
     let shape = player.collision_shape();
-    push_body(
+    let (acted, ground) = push_body_grounded(
         world,
         PushBody {
             pos: &mut player.pos,
@@ -346,5 +406,9 @@ pub fn push_player(world: &World, player: &mut crate::player::Player) -> bool {
             noclip: player.noclip,
             step: crate::player::STEP_HEIGHT,
         },
-    )
+    );
+    if let Some(ground) = ground {
+        player.on_ground = ground;
+    }
+    acted
 }

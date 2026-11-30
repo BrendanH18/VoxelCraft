@@ -127,7 +127,8 @@ impl World {
             // count updates its neighbours (and below, `COMPAT`'s strong
             // side); a plain chest's tells nobody.
             if self.get_block(q).and_then(super::trapped_chest_of).is_some() {
-                self.redstone_changed(q);
+                self.update_neighbors_at(q);
+                self.update_neighbors_at(q - IVec3::Y);
             }
             // `ContainerOpenersCounter.decrementOpeners`: the last viewer left
             // (golems count too). Opening is posted by the player's use.
@@ -189,7 +190,8 @@ impl World {
             let changed: Vec<_> = old.keys().chain(self.utilities.golem_viewers.keys()).copied().collect();
             for p in changed {
                 if self.get_block(p).and_then(super::trapped_chest_of).is_some() {
-                    self.redstone_changed(p);
+                    self.update_neighbors_at(p);
+                    self.update_neighbors_at(p - IVec3::Y);
                 }
                 // A golem is a `ContainerUser`: the first opener posts
                 // `container_open`, the last to leave `container_close`.

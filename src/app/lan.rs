@@ -1907,6 +1907,9 @@ impl Game {
             snapshot["shulker_lids"] = json!(self.world.shulker_lids_near(here, 160.0));
             // v0.18 Track 9: chest lids and barrel tops in use or moving.
             snapshot["lids"] = json!(self.world.lids_near(here, 160.0));
+            // R15c (AUT-02): blocks pistons are moving, for the guest to
+            // draw and collide with.
+            snapshot["moving_pistons"] = self.world.moving_pistons_near(here, 160.0);
             // v1.0 final F6: the raid bar this guest's player is on, as
             // `ServerBossEvent.addPlayer` shows it to each raid player.
             snapshot["raid_bar"] = raid_bar_json(self.mobs.entities.raids.bar_for(bot.agent.session.id));
@@ -2225,6 +2228,7 @@ impl Game {
         }
         self.world.apply_shulker_lids(&snapshot["shulker_lids"]);
         self.world.apply_lids(&snapshot["lids"]);
+        self.world.apply_moving_pistons(&snapshot["moving_pistons"]);
         self.lan.raid_bar = raid_bar_from(&snapshot["raid_bar"]);
         // v1.0 R17c: older hosts don't say; their guests keep Survival's.
         if let Some(hardcore) = snapshot["hardcore"].as_bool() {

@@ -119,7 +119,27 @@ pub fn tick_world_rules_marked(
     player: DVec3,
     fire_tick: bool,
     random_tick_speed: u32,
+    mark: impl FnMut(usize),
+) {
+    world_rules(world, player, fire_tick, random_tick_speed, mark, true);
+}
+
+/// R15c (AUT-02): [`tick_world_rules`] without the moving-piston block
+/// entities, for a caller that moves its entities first and then calls
+/// [`World::tick_moving_pistons`] and applies the pushes, as
+/// `ServerLevel.tick` does (entities, then `tickBlockEntities`, where each
+/// `PistonMovingBlockEntity.tick` advances and pushes what it meets).
+pub fn tick_world_rules_before_entities(world: &mut World, player: DVec3, fire_tick: bool, random_tick_speed: u32) {
+    world_rules(world, player, fire_tick, random_tick_speed, |_| {}, false);
+}
+
+fn world_rules(
+    world: &mut World,
+    player: DVec3,
+    fire_tick: bool,
+    random_tick_speed: u32,
     mut mark: impl FnMut(usize),
+    pistons: bool,
 ) {
     world.maps.game_ticks = world.maps.game_ticks.wrapping_add(1);
     world.simulation_player(player);
@@ -164,8 +184,13 @@ pub fn tick_world_rules_marked(
     world.run_block_events();
     mark(5);
     // v0.17 Track B: `tickBlockEntities` for moving pistons (Java runs the
-    // entities between; the caller applies their pushes after this).
-    world.tick_moving_pistons();
+    // entities between; the caller applies their pushes after this, or,
+    // R15c, ticks them itself after its entities).
+    if pistons {
+        world.tick_moving_pistons();
+    } else {
+        world.end_block_event_phase();
+    }
     mark(6);
     // Entities and block entities (hoppers, in `tick_automation_entities`)
     // follow in the caller.
@@ -182,6 +207,21 @@ pub fn tick_world_rules_marked(
 /// 300) block entities, moving pistons and falling blocks wait. The game
 /// clock (`maps.game_ticks`) is the current level's to count.
 pub fn tick_unattended_world_rules(world: &mut World, fire_tick: bool, random_tick_speed: u32, entities: bool) {
+    unattended_world_rules(world, fire_tick, random_tick_speed, entities, true);
+}
+
+/// R15c (AUT-02): [`tick_unattended_world_rules`] leaving the moving pistons
+/// for the caller to tick after its entities.
+pub fn tick_unattended_world_rules_before_entities(
+    world: &mut World,
+    fire_tick: bool,
+    random_tick_speed: u32,
+    entities: bool,
+) {
+    unattended_world_rules(world, fire_tick, random_tick_speed, entities, false);
+}
+
+fn unattended_world_rules(world: &mut World, fire_tick: bool, random_tick_speed: u32, entities: bool, pistons: bool) {
     // Nobody is here: the host refreshes these calls make are ignored.
     let nowhere = DVec3::ZERO;
     world.clear_removed_banners();
@@ -214,8 +254,10 @@ pub fn tick_unattended_world_rules(world: &mut World, fire_tick: bool, random_ti
     world.tick_leaf_decay(TICK_SECONDS);
     world.flush_redstone_changes();
     world.run_block_events();
-    if entities {
+    if entities && pistons {
         world.tick_moving_pistons();
+    } else {
+        world.end_block_event_phase();
     }
     world.update_block_light_within(LIGHT_TICK_BUDGET);
 }

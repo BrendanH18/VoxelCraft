@@ -138,19 +138,11 @@ pub(super) fn has_analog_output(b: Block) -> bool {
 const SIDES: [IVec3; 6] = [IVec3::Y, IVec3::NEG_Y, IVec3::NEG_Z, IVec3::Z, IVec3::NEG_X, IVec3::X];
 
 /// The neighbour a strong source attached to a block powers through it, for
-/// sources whose own Java update calls are not ported (`flags::COMPAT`).
+/// sources whose own Java update calls are not ported (`flags::COMPAT`):
+/// tripwire hooks. R15c ported the others' own calls (lecterns, sculk
+/// sensors, lightning rods, detector rails, trapped chests).
 fn compat_strong_side(b: Block) -> Option<IVec3> {
-    if let Some((facing, _, _)) = super::gadgets::hook_state(b) {
-        return Some(-facing.offset());
-    }
-    if let Some(c) = super::lightning::rod(b) {
-        return Some(-super::copper::rod_direction(c.local));
-    }
-    (rails::kind(b) == Some(rails::RailKind::Detector)
-        || super::workstations::lectern(b.0).is_some()
-        || super::utilities::trapped_chest_of(b).is_some()
-        || super::cave_blocks::any_sensor(b).is_some())
-    .then_some(IVec3::NEG_Y)
+    super::gadgets::hook_state(b).map(|(facing, _, _)| -facing.offset())
 }
 
 type ScheduledTick = Reverse<(u64, i8, u64, [i32; 3], u16)>;
@@ -845,8 +837,12 @@ impl World {
                     }
                 }
             }
+            // Java's detector has no `neighborChanged`: its ticker always
+            // runs. One without a tick (an older save) starts it.
             Some(Component::Daylight { .. }) => {
-                self.schedule_redstone(p, 20, 0);
+                if !self.redstone.pending.contains_key(&p) {
+                    self.schedule_daylight(p);
+                }
             }
             Some(Component::Plate { kind, power }) if power > 0 => {
                 self.schedule_redstone(p, if kind < 2 { 20 } else { 10 }, 0);
@@ -910,25 +906,15 @@ impl World {
         }
     }
 
-    /// A scheduled tick. Ported Java ticks run as Java's do, each of their
-    /// updates a complete run; the other blocks' ticks run as one batch.
+    /// A scheduled tick. Each runs as Java's does, every update it causes a
+    /// complete run (R15c: every family but tripwire hooks and strings,
+    /// whose `calculateState` isn't ported and still runs as one batch).
     pub(super) fn redstone_scheduled_tick(&mut self, p: IVec3) {
         let Some(b) = self.get_block(p) else { return };
-        if matches!(
-            r::component(b),
-            Some(
-                Component::Torch { .. }
-                    | Component::Repeater { .. }
-                    | Component::Comparator { .. }
-                    | Component::Button { .. }
-                    | Component::Plate { .. }
-                    | Component::Lamp(_)
-                    | Component::Observer { .. }
-            )
-        ) {
-            self.scheduled_tick_dispatch(p, b);
-        } else {
+        if super::gadgets::is_hook(b) || super::gadgets::is_tripwire(b) {
             self.batched(|w| w.scheduled_tick_dispatch(p, b));
+        } else {
+            self.scheduled_tick_dispatch(p, b);
         }
     }
 
@@ -1087,7 +1073,7 @@ impl World {
                 {
                     self.edit(p, r::daylight(value, inverted), false);
                 }
-                self.schedule_redstone(p, 20, 0);
+                self.schedule_daylight(p);
             }
             Some(Component::Lamp(true)) if self.redstone_power(p) == 0 => {
                 self.set_block_flags(p, r::LAMP, flags::UPDATE_CLIENTS);
@@ -1537,7 +1523,8 @@ impl World {
         // Waiting notifications (a container changed since the last tick),
         // in order, so a save between ticks keeps them: `n` a signal
         // change, `o` (R15c) `setChanged`'s comparator update alone.
-        let waiting = self.redstone.changed.iter().map(|p| (*p, self.redstone.changed_set.get(p).copied().unwrap_or(true)));
+        let waiting =
+            self.redstone.changed.iter().map(|p| (*p, self.redstone.changed_set.get(p).copied().unwrap_or(true)));
         for (p, signal) in waiting.chain(self.redstone.sleeping_changes.values().flatten().copied()) {
             entries.push(format!("{},{},{},{}", if signal { "n" } else { "o" }, p.x, p.y, p.z));
         }
@@ -1833,6 +1820,32 @@ impl World {
     /// `BlockBehaviour.affectNeighborsAfterRemoval` for `old`.
     pub(super) fn affect_neighbors_after_removal(&mut self, p: IVec3, old: Block, moved: bool) {
         let removed_tick = self.redstone.order.removed_tick.take() == Some(p);
+        // R15c: the strong sources' own `affectNeighborsAfterRemoval`.
+        if let Some((_, _, true)) = super::workstations::lectern(old.0) {
+            // `LecternBlock`: a powered lectern's `updateBelow`.
+            self.update_neighbors_at(p - IVec3::Y);
+        }
+        if let Some((super::cave_blocks::Phase::Active, _, _)) = super::cave_blocks::any_sensor(old) {
+            // `SculkSensorBlock`: an active sensor's `updateNeighbours`.
+            self.update_neighbors_at(p);
+            self.update_neighbors_at(p - IVec3::Y);
+        }
+        if let Some(c) = super::lightning::rod(old).filter(|c| c.local >= 12) {
+            // `LightningRodBlock`: a powered rod's `updateNeighbours`.
+            self.update_neighbors_at(p - super::copper::rod_direction(c.local));
+        }
+        // `BaseRailBlock.affectNeighborsAfterRemoval` (also when a rail
+        // only changes state): above a slope, and around and below a
+        // straight-only rail (powered, detector, activator).
+        if let Some(shape) = old.rail_shape().filter(|_| !moved) {
+            if shape.is_ascending() {
+                self.update_neighbors_at(p + IVec3::Y);
+            }
+            if rails::is_special(old) {
+                self.update_neighbors_at(p);
+                self.update_neighbors_at(p - IVec3::Y);
+            }
+        }
         match r::component(old) {
             Some(Component::Wire(_)) if !moved => {
                 for d in DIRECTIONS {
@@ -1899,14 +1912,109 @@ impl World {
             }
             // `PistonBaseBlock.onPlace`: `checkIfExtend`.
             Some(Component::Piston { .. }) if changed_block => self.automation_update(p, new),
+            // R15c: `HopperBlock.onPlace`: `checkPoweredState`.
+            Some(Component::Hopper { .. }) if changed_block => self.automation_update(p, new),
+            // R15c: `DaylightDetectorBlockEntity`'s ticker runs at every game
+            // time divisible by 20, from the tick it is placed.
+            Some(Component::Daylight { .. }) if changed_block => self.schedule_daylight(p),
+            _ if !changed_block => {}
+            // R15c: `TntBlock.onPlace`: primed at once by a signal.
+            _ if new == Block::TNT => {
+                if self.rules.tnt_explodes && self.redstone_power(p) > 0 {
+                    self.redstone_update(p);
+                }
+            }
+            // R15c: `BaseRailBlock.onPlace`: `updateState` (shape, and a
+            // straight rail's own `neighborChanged`); a detector rail then
+            // `checkPressed`.
+            _ if new.is_rail() => {
+                self.rail_update(p, new);
+                if let Some(b) = self.get_block(p).filter(|&b| rails::kind(b) == Some(rails::RailKind::Detector)) {
+                    let occupied = self.redstone.contacts.get(&p).is_some_and(|c| c.carts > 0);
+                    self.detector_check_pressed(p, b, occupied);
+                }
+            }
             _ => {}
+        }
+        // R15c: `CopperBulbBlock.onPlace` (a different block, stage or wax
+        // included): `checkAndFlip`.
+        if super::copper::bulb(new).is_some() {
+            let same = |a: Block, b: Block| {
+                matches!((super::copper::state(a), super::copper::state(b)), (Some(x), Some(y))
+                    if x.family == y.family && x.stage == y.stage && x.waxed == y.waxed)
+            };
+            if !same(old, new) {
+                self.copper_bulb_update(p, new);
+            }
         }
     }
 
-    /// Notifications `World::edit` adds for strong sources changed outside
-    /// their ported Java behaviour: a switch or plate written directly in a
-    /// new powered state updates like its own toggle, and sensors whose
-    /// update calls are not ported update the block they strongly power.
+    /// The daylight detector's next tick, at the next game time divisible by
+    /// 20 (`DaylightDetectorBlock.tickEntity`'s `getGameTime() % 20 == 0`).
+    fn schedule_daylight(&mut self, p: IVec3) {
+        let delay = 20 - self.redstone.tick % 20;
+        self.schedule_redstone(p, delay, 0);
+    }
+
+    /// R15c: the redstone parts of `getStateForPlacement` for a player
+    /// placing `block` at `p`: a lamp lit, a trapdoor or fence gate open and
+    /// powered, a crafter triggered, a head or shelf powered by the signal
+    /// there (doors already are, in `session::placement`). Other placements
+    /// (`/setblock`, structures) keep the state given, as in Java.
+    pub fn placed_redstone_state(&mut self, p: IVec3, block: Block) -> Block {
+        let powered = self.redstone_power(p) > 0;
+        match r::component(block) {
+            Some(Component::Lamp(_)) => return if powered { Block(1211) } else { r::LAMP },
+            Some(Component::Trapdoor { facing, top, iron, .. }) => {
+                self.set_placed_power(p, powered);
+                return keep_wood(block, r::trapdoor(facing, powered, top, iron));
+            }
+            _ => {}
+        }
+        if block.is_gate()
+            && let Some(Shaped::Gate { facing, open }) = block.shaped()
+        {
+            self.set_placed_power(p, powered);
+            return if open != powered { block.toggled(facing) } else { block };
+        }
+        if let Some(s) = super::crafter::decode(block) {
+            return super::crafter::encode(super::crafter::State { triggered: powered, ..s });
+        }
+        if let Some(s) = super::skulls::decode(block).filter(|s| s.kind.animated()) {
+            return super::skulls::encode(super::skulls::Skull { powered, ..s });
+        }
+        if let Some(s) = super::wood::shelves::shelf(block) {
+            return super::wood::shelves::Shelf { powered, ..s }.block();
+        }
+        block
+    }
+
+    /// R15c: `Block.setPlacedBy` after a player places the block at `p`
+    /// (`BlockItem.place`; `/setblock` doesn't run it): a repeater or
+    /// comparator that should turn on ticks in 1 (`DiodeBlock`).
+    pub fn redstone_placed_by(&mut self, p: IVec3) {
+        let Some(b) = self.get_block(p) else { return };
+        let turn_on = match r::component(b) {
+            Some(Component::Repeater { facing, on: false, .. }) => self.diode_input(p, facing) > 0,
+            Some(Component::Comparator { facing, subtract, on: false }) => {
+                self.comparator_turns_on(p, facing, subtract)
+            }
+            _ => false,
+        };
+        if turn_on {
+            self.schedule_redstone(p, 1, priority::NORMAL);
+        }
+    }
+
+    /// The stored `POWERED` of a placed trapdoor or gate.
+    fn set_placed_power(&mut self, p: IVec3, powered: bool) {
+        if powered {
+            self.redstone.powered.insert(p);
+        } else {
+            self.redstone.powered.remove(&p);
+        }
+    }
+
     pub(super) fn compat_strong_updates(&mut self, p: IVec3, old: Block, new: Block) {
         let same = family(old) == family(new);
         // A newly placed block checks itself once at the start of the next
@@ -1917,15 +2025,8 @@ impl World {
         // and pistons have their own `onPlace`.
         if !same {
             match r::component(new) {
-                Some(Component::Repeater { facing, on, .. }) if !on && self.diode_input(p, facing) > 0 => {
-                    self.schedule_redstone(p, 1, priority::NORMAL);
-                }
-                Some(Component::Comparator { facing, subtract, on })
-                    if !on && self.comparator_turns_on(p, facing, subtract) =>
-                {
-                    self.schedule_redstone(p, 1, priority::NORMAL);
-                }
-                // Own `onPlace`, or no placement check in Java.
+                // Own `onPlace`, or no placement check in Java (diodes'
+                // `setPlacedBy` is the player's, `World::redstone_placed_by`).
                 Some(
                     Component::Wire(_)
                     | Component::Torch { .. }
@@ -1942,7 +2043,12 @@ impl World {
                     | Component::PistonHead { .. }
                     | Component::Moving,
                 ) => {}
-                _ if participates(new) => self.queue_refresh(p),
+                // R15c: every other family's placement is its own `onPlace`
+                // (`redstone_on_place`) or `getStateForPlacement`
+                // (`placed_redstone_state`), or nothing, as in Java
+                // (dispensers, droppers, note blocks, bells). Tripwire hooks
+                // keep the check (their `calculateState` isn't ported).
+                _ if super::gadgets::is_hook(new) => self.queue_refresh(p),
                 _ => {}
             }
         }
@@ -2324,7 +2430,11 @@ mod tests {
         // A signal change (a sensor's) still updates every neighbour.
         w.redstone_changed(chest);
         w.flush_redstone_changes();
-        assert!(w.take_redstone_trace().iter().any(|t| matches!(t, order::Traced::Neighbor(q, _) if *q == chest + IVec3::Z)));
+        assert!(
+            w.take_redstone_trace()
+                .iter()
+                .any(|t| matches!(t, order::Traced::Neighbor(q, _) if *q == chest + IVec3::Z))
+        );
         let mut restored = world();
         for (pos, slot) in &w.chunks {
             restored.insert_chunk(*pos, slot.data.clone(), true);

@@ -121,10 +121,10 @@ impl World {
             }
         }
         self.redstone.contacts = contacts;
-        self.batched(|w| {
-            w.refresh_tripwires();
-            w.power_detectors();
-        });
+        // Strings still run as one batch (their hooks' `calculateState`
+        // isn't ported); detector rails are Java's `checkPressed` (R15c).
+        self.batched(|w| w.refresh_tripwires());
+        self.power_detectors();
     }
 
     fn power_detectors(&mut self) {
@@ -135,10 +135,10 @@ impl World {
             if super::rails::kind(b) != Some(super::rails::RailKind::Detector) {
                 continue;
             }
+            // `DetectorRailBlock.entityInside`: an unpowered rail checks.
             if !super::rails::is_powered(b) {
-                self.edit(p, super::rails::with_power(b, true), false);
+                self.detector_check_pressed(p, b, true);
             }
-            self.schedule_redstone(p, 20, 0);
         }
     }
 
