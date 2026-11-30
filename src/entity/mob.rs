@@ -1505,13 +1505,17 @@ pub struct Mob {
     /// v1.0 second gap round R16: Java's `Mob.ambientSoundTime`, counting
     /// up a tick at a time from `-getAmbientSoundInterval()` after each call
     /// or hurt cry. Not saved (Java doesn't save it).
-    ambient_time: i32,
+    pub(super) ambient_time: i32,
     /// The mob's own random stream for that roll (Java's mob `random`),
     /// kept apart from the shared one so the roll each tick doesn't move
     /// every other random choice. Not saved.
     pub(crate) sound_rng: u64,
     /// A hurt or death cry waiting to be reported by the next update.
     cry: Option<MobSound>,
+    /// R16c: a sound waiting to be reported by the next update, after any
+    /// cry: an iron golem's `IRON_GOLEM_DAMAGE` as its cracks spread, or a
+    /// conversion's level event.
+    pub(super) cry_after: Option<MobSound>,
     /// Endermen: teleport away at the next update (an arrow, water, fire).
     pub teleport_pending: bool,
     /// Endermen: seconds a player has been looking it in the eye.
@@ -1794,6 +1798,7 @@ impl Mob {
             ambient_time: 0,
             sound_rng: 0,
             cry: None,
+            cry_after: None,
             teleport_pending: false,
             stare: 0.0,
             teleport_timer: 0.0,
@@ -1902,6 +1907,9 @@ impl Mob {
             if rng.chance(0.15 * level as f32) {
                 let back = rng.range(1.0, 5.0);
                 self.player_hit();
+                // R16c: `playSecondaryHurtSound`: thorns damage plays
+                // `THORNS_HIT` (1, 1) at the mob, in `HOSTILE`.
+                events.push(EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::ThornsHit), pos: self.pos });
                 if self.damage_bypassing_wolf_armor(back, Some(-knockback * 0.5 + DVec3::Y * 3.0), rng) {
                     events.push(EntityEvent::MobKilled {
                         kind: self.kind,
@@ -2357,7 +2365,15 @@ impl Mob {
             Some(cause) if !bypass_wolf_armor => crate::enchant::protect(amount, &self.worn_stacks(), cause),
             _ => amount,
         };
+        // R16c: `IronGolem.hurtServer`: `IRON_GOLEM_DAMAGE` (1, 1) when a hit
+        // moves it to another `Crackiness.GOLEM` level (0.75, 0.5, 0.25).
+        let max = self.kind.max_health();
+        let cracks = |health: f32| [0.75, 0.5, 0.25].iter().filter(|&&f| health / max < f).count();
+        let cracked = cracks(self.health);
         self.health -= self.effects.absorb(amount);
+        if self.kind == MobKind::IronGolem && cracks(self.health) != cracked {
+            self.cry_after = Some(MobSound::Event(crate::event_cues::Cue::IronGolemDamage));
+        }
         // v1.0 gap Track 3b: `AbstractHorse.hurtServer` rears one time in
         // three after a hit that hurt (`standIfPossible`).
         if super::mounts::rears(self.kind)
@@ -2702,6 +2718,9 @@ impl Mob {
                 sound => self.voiced(sound),
             };
             events.push(EntityEvent::Sound { sound, pos: self.pos + DVec3::Y * (self.shape().height * 0.8) });
+        }
+        if let Some(sound) = self.cry_after.take() {
+            events.push(EntityEvent::Sound { sound, pos: self.pos });
         }
         // v1.0 second gap round R16: `Mob.baseTick`'s roll each tick,
         // `nextInt(1000) < ambientSoundTime++`, then back to
@@ -4029,8 +4048,12 @@ impl Mob {
         for _ in 0..ticks {
             if sees {
                 c.charge += 1;
+                // R16c: level events 1015 (`GHAST_WARN`) and 1016
+                // (`GHAST_SHOOT`) at the ghast's block, volume 10 (its
+                // ambient call and the blaze's shot stood in).
+                let block = self.pos.floor() + DVec3::splat(0.5);
                 if c.charge == 10 {
-                    events.push(EntityEvent::Sound { sound: MobSound::Ambient(MobKind::Ghast), pos: mid });
+                    events.push(EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::GhastWarn), pos: block });
                 }
                 if c.charge == 20 {
                     let view = yaw_dir(self.yaw);
@@ -4042,7 +4065,7 @@ impl Mob {
                         large: true,
                         shooter: self.uid,
                     });
-                    events.push(EntityEvent::Sound { sound: MobSound::Fireball, pos: mid });
+                    events.push(EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::GhastShoot), pos: block });
                     c.charge = -40;
                 }
             } else if c.charge > 0 {

@@ -211,6 +211,10 @@ pub struct Dragon {
     random: crate::enchant::JavaRandom,
     /// `Mob.ambientSoundTime`, whose `baseTick` draw comes first each tick.
     ambient: i32,
+    /// R16c: the hurt (or killing blow's) cry a hit made, with its
+    /// `getVoicePitch`, played as the dragon's next update starts (hits
+    /// land between updates, where no event list is at hand).
+    cry: Option<(crate::event_cues::Cue, f32)>,
 }
 
 /// v1.0 second gap round R12: one tick of `EnderDragon.aiStep`'s
@@ -1761,6 +1765,7 @@ impl Dragon {
             strikes: Vec::new(),
             random: crate::enchant::JavaRandom::new(pos.x.to_bits() as i64 ^ pos.z.to_bits().rotate_left(17) as i64),
             ambient: 0,
+            cry: None,
         };
         d.place_parts();
         d
@@ -1773,9 +1778,8 @@ impl Dragon {
         d
     }
 
-    /// R12b: `LivingEntity.getVoicePitch`'s two draws (the sound's pitch;
-    /// the game plays none of these sounds yet, but the draws keep the
-    /// sequence).
+    /// R12b: `LivingEntity.getVoicePitch`'s two draws (the pitch of the
+    /// ambient and hurt sounds, R16c).
     fn voice_pitch(&mut self) -> f32 {
         (self.random.next_float() - self.random.next_float()) * 0.2 + 1.0
     }
@@ -1918,8 +1922,16 @@ impl Dragon {
         self.health = (self.health - dealt).max(0.0);
         // R12b: `hurtServer`'s hurt (or death) sound on a full hit takes
         // `getVoicePitch`'s two draws.
+        // R16c: `ENDER_DRAGON_HURT`, or on the killing blow `getDeathSound`,
+        // which `EnderDragon` leaves `LivingEntity`'s `GENERIC_DEATH`.
         if full {
-            self.voice_pitch();
+            let pitch = self.voice_pitch();
+            let cue = if self.health <= 0.0 {
+                crate::event_cues::Cue::GenericDeath
+            } else {
+                crate::event_cues::Cue::EnderDragonHurt
+            };
+            self.cry = Some((cue, pitch));
         }
         if self.health <= 0.0 {
             // `handleKillingBlow`: in flight the dragon is held at one
@@ -1951,6 +1963,11 @@ impl Dragon {
         crystals: &Crystals,
         events: &mut Vec<EntityEvent>,
     ) -> bool {
+        // R16c: a hit's cry since the last update, at `getSoundVolume`'s 5.
+        if let Some((cue, pitch)) = self.cry.take() {
+            let sound = MobSound::EventWith(cue, 5000, (pitch * 1000.0) as u16);
+            events.push(EntityEvent::Sound { sound, pos: self.pos });
+        }
         // `processFlappingMovement` first (`isFlapping`): a flap sounds as
         // the last tick's wing beat took its cosine up through -0.3,
         // perched or not.
@@ -1974,7 +1991,10 @@ impl Dragon {
             self.ambient += 1;
             if due {
                 self.ambient = -80;
-                self.voice_pitch();
+                // R16c: `ENDER_DRAGON_AMBIENT` at `getSoundVolume`'s 5.
+                let pitch = self.voice_pitch();
+                let sound = MobSound::EventWith(crate::event_cues::Cue::EnderDragonAmbient, 5000, (pitch * 1000.0) as u16);
+                events.push(EntityEvent::Sound { sound, pos: self.pos });
             }
         }
         // `isDeadOrDying`: `tickDeath` runs and `aiStep` does nothing else.

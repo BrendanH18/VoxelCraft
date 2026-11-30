@@ -263,6 +263,13 @@ impl World {
                     let stage = ob::egg_stage(b).unwrap();
                     // v1.0 Track 9: `TurtleEggBlock.randomTick` posts
                     // `block_destroy` on hatching, else `block_change`.
+                    // R16c: `TURTLE_EGG_HATCH` or `TURTLE_EGG_CRACK` (0.7, 0.9–1.1).
+                    let cue = if stage == 2 {
+                        crate::event_cues::Cue::TurtleEggHatch
+                    } else {
+                        crate::event_cues::Cue::TurtleEggCrack
+                    };
+                    self.block_cue_sound(p, cue);
                     if stage == 2 {
                         self.edit(p, Block::AIR, true);
                         self.hatched_turtles.push((p, count));

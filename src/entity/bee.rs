@@ -26,6 +26,9 @@ pub struct State {
     /// v1.0 gap Track 7b: `Bee.isRolling`, an angry bee within two blocks
     /// of its target (it tumbles as it stings). Not saved.
     pub rolling: bool,
+    /// R16c: `BeePollinateGoal.lastSoundPlayedTick`, the pollinating tick
+    /// of its last `BEE_POLLINATE`. Not saved.
+    pub pollinate_sound: u16,
 }
 impl State {
     /// v1.0 gap Track 2d: `BeePollinateGoal.isPollinating`, the goal running
@@ -121,6 +124,7 @@ impl State {
             enter: false,
             boost: false,
             rolling: false,
+            pollinate_sound: 0,
         }
     }
 }
@@ -419,6 +423,20 @@ pub(crate) fn steer<W: MobWorld + ?Sized>(
                     // (`getLookControl().setLookAt(flowerPos)`).
                     m.look_toward(at);
                     s.pollination = s.pollination.saturating_add(ticks);
+                    // R16c: `BeePollinateGoal.tick`: one tick in 20, at least
+                    // 60 pollinating ticks after the last, `BEE_POLLINATE`
+                    // (1, 1), from the bee's own sound stream.
+                    if s.pollinate_sound > s.pollination {
+                        s.pollinate_sound = 0;
+                    }
+                    if s.pollination > s.pollinate_sound.saturating_add(60) && m.sound_roll(20) == 0 {
+                        s.pollinate_sound = s.pollination;
+                        let sound = EntityEvent::Sound {
+                            sound: super::MobSound::Event(crate::event_cues::Cue::BeePollinate),
+                            pos: m.pos,
+                        };
+                        events.push(sound);
+                    }
                     if s.pollination > 400 && rng.chance(0.8) {
                         s.nectar = true;
                         s.pollination = 0;

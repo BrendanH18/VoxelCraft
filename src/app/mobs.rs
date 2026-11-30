@@ -624,6 +624,11 @@ impl Game {
                     } else {
                         false
                     };
+                    // R16c: `Bee.doHurtTarget`'s `BEE_STING` (1, 1) on a sting
+                    // that hurt.
+                    if applied && let Some(at) = source {
+                        self.audio.play_event(voxelcraft::event_cues::Cue::BeeSting, Some(at), None);
+                    }
                     self.mobs.entities.confirm_bee_sting(uid, applied);
                 }
                 EntityEvent::PlayerSting { player, damage, cause, poison } => {
@@ -1194,7 +1199,12 @@ impl Game {
                             self.audio.play_in(SoundSource::Hostile, Sound::DragonGrowl, Some(pos), 2.5, (0.8, 1.1));
                             continue;
                         }
-                        MobSound::DragonShoot => (Sound::Fireball, 1.0),
+                        // R16c: level event 1017, `ENDER_DRAGON_SHOOT` at 10 (the
+                        // blaze's shot stood in).
+                        MobSound::DragonShoot => {
+                            self.audio.play_event(voxelcraft::event_cues::Cue::EnderDragonShoot, Some(pos), None);
+                            continue;
+                        }
                         // Java plays the death to the whole dimension.
                         MobSound::DragonDeath => {
                             self.audio.play(Sound::DragonDeath, None, 1.0, (1.0, 1.0));
@@ -1301,7 +1311,10 @@ impl Game {
                     {
                         self.world.set_block(cell, crate::world::block::Block::AIR);
                         self.world.particles.push(crate::particles::Request::Break { cell, block });
-                        self.audio.block_break(block, cell);
+                        // R16c: `Zombie.playBreakSound`: `TURTLE_EGG_BREAK`
+                        // (0.7, 0.9–1.1; the block's break stood in).
+                        let at = cell.as_dvec3() + glam::DVec3::splat(0.5);
+                        self.audio.play_event(voxelcraft::event_cues::Cue::TurtleEggBreak, Some(at), None);
                     }
                 }
                 // Level event 2008 (`LevelEventHandler`): one explosion particle.

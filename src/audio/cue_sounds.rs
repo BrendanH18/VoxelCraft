@@ -6,6 +6,7 @@
 
 use super::dsp::{self, Biquad, Mode, Rng, add_mode, crackle, mix_into, noise, samples};
 use super::event_sounds::{blip, bubbles, glint, knock, pour, scrape, swish, warp};
+use super::voices::{Call, Voice};
 use voxelcraft::event_cues::Cue;
 
 /// Silence before a sound starts, so no buffer begins on a click.
@@ -28,6 +29,24 @@ fn resample(src: &[f32], rate: f32) -> Vec<f32> {
             a + (b - a) * f
         })
         .collect()
+}
+
+/// The game's voice `name` making `call`, played `rate` times as fast.
+fn voice(rng: &mut Rng, name: &str, call: Call, rate: f32) -> Vec<f32> {
+    let v = Voice::ALL.iter().copied().find(|v| v.name() == name).unwrap_or(Voice::Zombie);
+    resample(&super::voices::render(v, call, rng), rate)
+}
+
+/// A conversion: the old voice sliding into the new one under a shimmer.
+fn conversion(rng: &mut Rng, from: &str, to: &str) -> Vec<f32> {
+    let a = voice(rng, from, Call::Hurt, 1.0);
+    let b = voice(rng, to, Call::Ambient, 0.9);
+    let mut out = vec![0.0; a.len().max(samples(0.35) + b.len())];
+    mix_at(&mut out, &a, 0.8, 0.0);
+    mix_at(&mut out, &b, 0.9, 0.35);
+    let w = warp(rng, 1.0, 1800.0, 500.0, 0.0);
+    mix_at(&mut out, &w, 0.35, 0.1);
+    out
 }
 
 /// A ringing mode added only where it fits in `out`.
@@ -142,6 +161,158 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
             let mut o = hiss(rng, 0.45, 2500.0);
             let c = crackle(rng, o.len(), (0.2, 0.5), |t| 900.0 * dsp::ad(t, 0.005, 0.1));
             mix_into(&mut o, &c, 0.3, 0);
+            (o, 0.45)
+        }
+        // Mobs.
+        EnderDragonAmbient => {
+            let mut o = voice(rng, "ravager", Call::Ambient, 0.62);
+            let g = voice(rng, "ghast", Call::Ambient, 0.7);
+            mix_at(&mut o, &g, 0.4, 0.05);
+            Biquad::lowpass(1800.0, 0.7).run(&mut o);
+            (o, 0.6)
+        }
+        EnderDragonHurt => {
+            let mut o = voice(rng, "ravager", Call::Hurt, 0.7);
+            Biquad::lowpass(2200.0, 0.7).run(&mut o);
+            (o, 0.6)
+        }
+        GenericDeath => {
+            let mut o = voice(rng, "zombie", Call::Death, 0.8);
+            Biquad::lowpass(1500.0, 0.7).run(&mut o);
+            (o, 0.55)
+        }
+        EnderDragonShoot | GhastShoot => {
+            // A fiery cough: a burst of roaring noise with a low thump.
+            let dragon = cue == EnderDragonShoot;
+            let mut o = noise(rng, samples(0.7), |t| dsp::ad(t, 0.01, 0.18));
+            Biquad::lowpass(if dragon { 1200.0 } else { 1600.0 }, 0.7).run(&mut o);
+            ring(&mut o, 0.0, if dragon { 70.0 } else { 95.0 }, 0.8, 0.12, 0.6);
+            let c = crackle(rng, o.len(), (0.3, 0.9), |t| 1200.0 * dsp::ad(t, 0.02, 0.2));
+            mix_into(&mut o, &c, 0.25, 0);
+            (o, 0.6)
+        }
+        GhastWarn => {
+            let mut o = voice(rng, "ghast", Call::Ambient, 1.15);
+            Biquad::highpass(300.0, 0.7).run(&mut o);
+            (o, 0.55)
+        }
+        IronGolemAttack => {
+            let mut o = swish(rng, 0.2, 700.0, 1.0);
+            let k = knock(rng, 0.25, 140.0, 1200.0, 0.3);
+            mix_at(&mut o, &k, 0.9, 0.1);
+            ring(&mut o, 0.1, 380.0, 0.3, 0.2, 1.0);
+            (o, 0.6)
+        }
+        IronGolemDamage => {
+            let mut o = knock(rng, 0.3, 260.0, 3000.0, 0.25);
+            let c = crackle(rng, o.len(), (0.2, 0.6), |t| 2500.0 * dsp::ad(t, 0.002, 0.06));
+            mix_into(&mut o, &c, 0.5, 0);
+            ring(&mut o, 0.0, 620.0, 0.4, 0.3, 1.0);
+            ring(&mut o, 0.0, 1330.0, 0.2, 0.2, 1.0);
+            (o, 0.6)
+        }
+        ZombieInfect => {
+            let mut o = voice(rng, "zombie", Call::Ambient, 0.85);
+            let v = voice(rng, "villager", Call::Hurt, 0.9);
+            mix_at(&mut o, &v, 0.7, 0.05);
+            (o, 0.6)
+        }
+        ZombieVillagerConverted => (conversion(rng, "zombie_villager", "villager"), 0.6),
+        ZombieVillagerCure => {
+            let mut o = vec![0.0; samples(1.6)];
+            for (i, f) in [523.0, 659.0, 784.0, 1046.0].into_iter().enumerate() {
+                glint(&mut o, 0.12 * i as f32, f, 0.4);
+            }
+            let w = warp(rng, 1.5, 300.0, 1500.0, 0.0);
+            mix_at(&mut o, &w, 0.4, 0.0);
+            (o, 0.5)
+        }
+        ZombieConvertedToDrowned => {
+            let mut o = conversion(rng, "zombie", "drowned");
+            bubbles(&mut o, rng, 0.9, 12, 500.0, 0.4);
+            (o, 0.6)
+        }
+        HuskConvertedToZombie => {
+            let mut o = conversion(rng, "husk", "zombie");
+            bubbles(&mut o, rng, 0.9, 8, 450.0, 0.3);
+            (o, 0.6)
+        }
+        SkeletonConvertedToStray => {
+            let mut o = conversion(rng, "skeleton", "stray");
+            let frost = scrape(rng, 0.5, 3000.0, 4200.0, (0.2, 0.6));
+            mix_at(&mut o, &frost, 0.4, 0.05);
+            (o, 0.6)
+        }
+        PiglinConvertedToZombified => (conversion(rng, "piglin", "zombified_piglin"), 0.6),
+        PiglinBruteConvertedToZombified => (conversion(rng, "piglin_brute", "zombified_piglin"), 0.6),
+        HoglinConvertedToZombified => (conversion(rng, "hoglin", "zoglin"), 0.6),
+        MooshroomConvert => {
+            let mut o = warp(rng, 0.8, 600.0, 1800.0, 900.0);
+            let m = voice(rng, "cow", Call::Ambient, 1.1);
+            mix_at(&mut o, &m, 0.5, 0.1);
+            (o, 0.55)
+        }
+        ThornsHit => {
+            let mut o = scrape(rng, 0.18, 2600.0, 3800.0, (0.2, 0.5));
+            let k = knock(rng, 0.1, 500.0, 3000.0, 0.15);
+            mix_at(&mut o, &k, 0.7, 0.0);
+            (o, 0.5)
+        }
+        TurtleEggBreak | TurtleEggCrack | TurtleEggHatch => {
+            // Shell cracking: a sharp crack, more and bigger as it opens.
+            let n = match cue {
+                TurtleEggCrack => 2,
+                TurtleEggHatch => 5,
+                _ => 4,
+            };
+            let mut o = vec![0.0; samples(0.4)];
+            for i in 0..n {
+                let body = rng.range(1500.0, 2600.0);
+                let k = knock(rng, 0.05, body, 5200.0, 0.1);
+                let at = 0.035 * i as f32 + rng.range(0.0, 0.02);
+                mix_at(&mut o, &k, 0.7, at);
+            }
+            if cue != TurtleEggCrack {
+                let wet = pour(rng, 0.25, 900.0, 700.0, 3);
+                mix_at(&mut o, &wet, 0.3, 0.05);
+            }
+            (o, 0.5)
+        }
+        TurtleLayEgg => {
+            let mut o = scrape(rng, 0.5, 1400.0, 2200.0, (0.8, 2.0));
+            let plop = knock(rng, 0.12, 180.0, 900.0, 0.3);
+            mix_at(&mut o, &plop, 0.8, 0.35);
+            (o, 0.45)
+        }
+        ZombieDestroyEgg => {
+            let mut o = knock(rng, 0.12, 220.0, 1800.0, 0.25);
+            let c = knock(rng, 0.05, 2200.0, 5000.0, 0.1);
+            mix_at(&mut o, &c, 0.6, 0.02);
+            (o, 0.5)
+        }
+        VillagerYes | WanderingTraderYes => {
+            // A pleased two-note "hm-hm".
+            let name = if cue == VillagerYes { "villager" } else { "wandering_trader" };
+            let a = voice(rng, name, Call::Ambient, 1.12);
+            let mut o = vec![0.0; a.len() + samples(0.12)];
+            mix_at(&mut o, &a, 0.7, 0.0);
+            let b = voice(rng, name, Call::Ambient, 1.25);
+            mix_at(&mut o, &b, 0.6, 0.12);
+            (o, 0.55)
+        }
+        WanderingTraderNo => {
+            let mut o = voice(rng, "wandering_trader", Call::Hurt, 0.85);
+            Biquad::lowpass(2200.0, 0.7).run(&mut o);
+            (o, 0.55)
+        }
+        VillagerTrade | WanderingTraderTrade => {
+            let name = if cue == VillagerTrade { "villager" } else { "wandering_trader" };
+            (voice(rng, name, Call::Ambient, 0.95), 0.55)
+        }
+        WanderingTraderDrinkPotion | WanderingTraderDrinkMilk => {
+            let milk = cue == WanderingTraderDrinkMilk;
+            let mut o = pour(rng, 0.3, if milk { 800.0 } else { 1100.0 }, 500.0, 5);
+            ring(&mut o, 0.0, 260.0, 0.4, 0.06, 1.3);
             (o, 0.45)
         }
         _ => return None,

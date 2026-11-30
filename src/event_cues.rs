@@ -597,6 +597,81 @@ cues! {
     DispenserLaunch => "block.dispenser.launch", 1.0, Fixed(1.2), Blocks;
     // Level event 1502: 0.5, `2.6 + (r - r) × 0.8`.
     RedstoneTorchBurnout => "block.redstone_torch.burnout", 0.5, Triangle(2.6, 0.8), Blocks;
+    // R16c: the dragon's `getAmbientSound` and `getHurtSound` at its
+    // `getSoundVolume` of 5 and the voice pitch; its killing blow's
+    // `getDeathSound`, which it leaves `LivingEntity`'s; its shot (level
+    // event 1017) and the ghast's warning and shot (1015, 1016): 10,
+    // `(r - r) × 0.2 + 1`.
+    EnderDragonAmbient => "entity.ender_dragon.ambient", 5.0, Triangle(1.0, 0.2), Hostile;
+    EnderDragonHurt => "entity.ender_dragon.hurt", 5.0, Triangle(1.0, 0.2), Hostile;
+    GenericDeath => "entity.generic.death", 5.0, Triangle(1.0, 0.2), Hostile;
+    EnderDragonShoot => "entity.ender_dragon.shoot", 10.0, Triangle(1.0, 0.2), Hostile;
+    GhastWarn => "entity.ghast.warn", 10.0, Triangle(1.0, 0.2), Hostile;
+    GhastShoot => "entity.ghast.shoot", 10.0, Triangle(1.0, 0.2), Hostile;
+    // `IronGolem.doHurtTarget` and `hurtServer` (1, 1, `NEUTRAL`).
+    IronGolemAttack => "entity.iron_golem.attack", 1.0, Fixed(1.0), Neutral;
+    IronGolemDamage => "entity.iron_golem.damage", 1.0, Fixed(1.0), Neutral;
+    // Conversions: level events 1026, 1027, 1040, 1041 and 1048 (2,
+    // `(r - r) × 0.2 + 1`, `HOSTILE`); the cure's entity event 16 (`1 + r`,
+    // `0.3 + r × 0.7`); the piglins' and hoglin's `makeSound`; a struck
+    // mooshroom's `MOOSHROOM_CONVERT` (2, 1).
+    ZombieInfect => "entity.zombie.infect", 2.0, Triangle(1.0, 0.2), Hostile;
+    ZombieVillagerConverted => "entity.zombie_villager.converted", 2.0, Triangle(1.0, 0.2), Hostile;
+    ZombieVillagerCure => "entity.zombie_villager.cure", 2.0, Uniform(0.3, 1.0), Hostile;
+    ZombieConvertedToDrowned => "entity.zombie.converted_to_drowned", 2.0, Triangle(1.0, 0.2), Hostile;
+    HuskConvertedToZombie => "entity.husk.converted_to_zombie", 2.0, Triangle(1.0, 0.2), Hostile;
+    SkeletonConvertedToStray => "entity.skeleton.converted_to_stray", 2.0, Triangle(1.0, 0.2), Hostile;
+    PiglinConvertedToZombified => "entity.piglin.converted_to_zombified", 1.0, Triangle(1.0, 0.2), Hostile;
+    PiglinBruteConvertedToZombified => "entity.piglin_brute.converted_to_zombified", 1.0, Triangle(1.0, 0.2), Hostile;
+    HoglinConvertedToZombified => "entity.hoglin.converted_to_zombified", 1.0, Triangle(1.0, 0.2), Hostile;
+    MooshroomConvert => "entity.mooshroom.convert", 2.0, Fixed(1.0), Neutral;
+    // `playSecondaryHurtSound`: thorns damage, at the mob (`HOSTILE`).
+    ThornsHit => "enchant.thorns.hit", 1.0, Fixed(1.0), Hostile;
+    // Turtle eggs (`TurtleEggBlock.decreaseEggs` and `randomTick`: 0.7,
+    // `0.9 + r × 0.2`), the turtle laying (0.3) and a zombie at an egg
+    // (`Zombie.playDestroyProgressSound`: 0.5, `HOSTILE`).
+    TurtleEggBreak => "entity.turtle.egg_break", 0.7, Uniform(0.9, 1.1), Blocks;
+    TurtleEggCrack => "entity.turtle.egg_crack", 0.7, Uniform(0.9, 1.1), Blocks;
+    TurtleEggHatch => "entity.turtle.egg_hatch", 0.7, Uniform(0.9, 1.1), Blocks;
+    TurtleLayEgg => "entity.turtle.lay_egg", 0.3, Uniform(0.9, 1.1), Blocks;
+    ZombieDestroyEgg => "entity.zombie.destroy_egg", 0.5, Uniform(0.9, 1.1), Hostile;
+    // Trading: `getTradeUpdatedSound` and the ambient call while trading
+    // (`makeSound`: 1, the voice pitch); the wandering trader's drinks
+    // (`getConsumeSound`: 0.5, `0.9 + r × 0.1`).
+    VillagerYes => "entity.villager.yes", 1.0, Triangle(1.0, 0.2), Neutral;
+    VillagerTrade => "entity.villager.trade", 1.0, Triangle(1.0, 0.2), Neutral;
+    WanderingTraderYes => "entity.wandering_trader.yes", 1.0, Triangle(1.0, 0.2), Neutral;
+    WanderingTraderNo => "entity.wandering_trader.no", 1.0, Triangle(1.0, 0.2), Neutral;
+    WanderingTraderTrade => "entity.wandering_trader.trade", 1.0, Triangle(1.0, 0.2), Neutral;
+    WanderingTraderDrinkPotion => "entity.wandering_trader.drink_potion", 0.5, Uniform(0.9, 1.0), Neutral;
+    WanderingTraderDrinkMilk => "entity.wandering_trader.drink_milk", 0.5, Uniform(0.9, 1.0), Neutral;
+    // The creaking's `makeSound` (1, the voice pitch): `activate`,
+    // `deactivate`, freezing and unfreezing as `canMove` changes, its
+    // attack, and the hurt it sways with while bound to its heart.
+    CreakingActivate => "entity.creaking.activate", 1.0, Triangle(1.0, 0.2), Hostile;
+    CreakingDeactivate => "entity.creaking.deactivate", 1.0, Triangle(1.0, 0.2), Hostile;
+    CreakingFreeze => "entity.creaking.freeze", 1.0, Triangle(1.0, 0.2), Hostile;
+    CreakingUnfreeze => "entity.creaking.unfreeze", 1.0, Triangle(1.0, 0.2), Hostile;
+    CreakingAttack => "entity.creaking.attack", 1.0, Triangle(1.0, 0.2), Hostile;
+    CreakingSway => "entity.creaking.sway", 1.0, Triangle(1.0, 0.2), Hostile;
+    // Pandas (`Panda`: 1, 1, the calls at the voice pitch), bees (`Bee`:
+    // the sting and pollinating at 1, 1; the angry loop as its call) and
+    // the `playAttackSound`s of dolphins and axolotls; the dolphin's
+    // eating, breaching and play (1, 1).
+    PandaAggressiveAmbient => "entity.panda.aggressive_ambient", 1.0, Triangle(1.0, 0.2), Neutral;
+    PandaWorriedAmbient => "entity.panda.worried_ambient", 1.0, Triangle(1.0, 0.2), Neutral;
+    PandaCantBreed => "entity.panda.cant_breed", 1.0, Fixed(1.0), Neutral;
+    PandaPreSneeze => "entity.panda.pre_sneeze", 1.0, Fixed(1.0), Neutral;
+    PandaSneeze => "entity.panda.sneeze", 1.0, Fixed(1.0), Neutral;
+    PandaBite => "entity.panda.bite", 1.0, Fixed(1.0), Neutral;
+    BeeLoopAggressive => "entity.bee.loop_aggressive", 1.0, Triangle(1.0, 0.2), Neutral;
+    BeePollinate => "entity.bee.pollinate", 1.0, Fixed(1.0), Neutral;
+    BeeSting => "entity.bee.sting", 1.0, Fixed(1.0), Neutral;
+    DolphinAttack => "entity.dolphin.attack", 1.0, Fixed(1.0), Neutral;
+    DolphinEat => "entity.dolphin.eat", 1.0, Fixed(1.0), Neutral;
+    DolphinJump => "entity.dolphin.jump", 1.0, Fixed(1.0), Neutral;
+    DolphinPlay => "entity.dolphin.play", 1.0, Fixed(1.0), Neutral;
+    AxolotlAttack => "entity.axolotl.attack", 1.0, Fixed(1.0), Neutral;
 }
 
 impl Cue {

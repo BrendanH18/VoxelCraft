@@ -581,6 +581,9 @@ fn axolotl<W: MobWorld + ?Sized>(
                 knockback: delta.normalize_or_zero() * 0.3,
                 melee: true,
             });
+            // R16c: `playAttackSound`'s `AXOLOTL_ATTACK` (1, 1).
+            let sound = super::MobSound::Event(crate::event_cues::Cue::AxolotlAttack);
+            events.push(EntityEvent::Sound { sound, pos: m.pos });
         }
         let s = m.goal_speed(0.6);
         return (m.pursue(w, pos, s, true, true, rng), s);

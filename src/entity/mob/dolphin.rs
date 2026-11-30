@@ -392,6 +392,9 @@ impl<W: MobWorld + ?Sized> Host for Dolphin<'_, W> {
             }
             FETCH => {
                 if let Some(at) = self.g.seen_item {
+                    // R16c: `PlayWithItemsGoal.start`'s `DOLPHIN_PLAY` (1, 1).
+                    let sound = crate::entity::MobSound::Event(crate::event_cues::Cue::DolphinPlay);
+                    self.events.push(EntityEvent::Sound { sound, pos: self.m.pos });
                     self.move_to(at.floor().as_ivec3(), 1.2);
                 }
                 self.g.fetch_cooldown = 0;
@@ -513,6 +516,11 @@ impl<W: MobWorld + ?Sized> Dolphin<'_, W> {
     fn leap_tick(&mut self) {
         if !self.g.breached {
             self.g.breached = self.w.block(self.m.pos.floor().as_ivec3()).is_some_and(Block::holds_water);
+            // R16c: `DOLPHIN_JUMP` (1, 1) as it breaches.
+            if self.g.breached {
+                let sound = crate::entity::MobSound::Event(crate::event_cues::Cue::DolphinJump);
+                self.events.push(EntityEvent::Sound { sound, pos: self.m.pos });
+            }
         }
         let dm = self.m.vel * super::swim::TICK;
         let pitch = &mut self.m.move_ctl.pitch;
@@ -585,6 +593,9 @@ impl<W: MobWorld + ?Sized> Dolphin<'_, W> {
                 cause: crate::simulation::damage::Cause::mob("was slain by a dolphin")
                     .by(Some(crate::entity::trident::Owner::Mob(self.m.uid))),
             });
+            // R16c: `playAttackSound`'s `DOLPHIN_ATTACK` (1, 1).
+            let sound = crate::entity::MobSound::Event(crate::event_cues::Cue::DolphinAttack);
+            self.events.push(EntityEvent::Sound { sound, pos: self.m.pos });
         }
     }
 
@@ -699,13 +710,15 @@ pub(crate) fn is_fish(item: Item) -> bool {
 
 impl Entities {
     /// `Dolphin.mobInteract`: a fish makes the dolphin lead to treasure.
-    /// `Some(true)` consumes the fish. (VoxelCraft has no dolphin eating
-    /// sound yet.)
+    /// `Some(true)` consumes the fish. R16c: it plays `DOLPHIN_EAT` (1, 1).
     pub(crate) fn feed_dolphin(&mut self, index: usize, held: Option<Stack>) -> Option<bool> {
         let m = self.mobs.get_mut(index)?;
         if m.kind != MobKind::Dolphin || !m.alive() || !held.is_some_and(|s| is_fish(s.item)) {
             return None;
         }
+        let eat = crate::entity::MobSound::Event(crate::event_cues::Cue::DolphinEat);
+        self.pending_sounds.push(EntityEvent::Sound { sound: eat, pos: m.pos });
+        let m = self.mobs.get_mut(index)?;
         // v1.0 gap Track 3: `Dolphin.mobInteract` grows a baby that can
         // still age (`canAgeUp`) by a tenth of its remaining time
         // (`ageUp(getSpeedUpSecondsWhenFeeding(-age), true)`); otherwise the

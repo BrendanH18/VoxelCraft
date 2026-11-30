@@ -268,6 +268,13 @@ impl Mob {
             }
             if since % 2 == 0 {
                 self.vel.y = -0.3 * tick;
+                // R16c: `playDestroyProgressSound` every sixth tick:
+                // `ZOMBIE_DESTROY_EGG` (0.5, 0.9–1.1, `HOSTILE`).
+                if since % 6 == 0 {
+                    let at = eat.as_dvec3() + DVec3::splat(0.5);
+                    let sound = crate::entity::MobSound::Event(crate::event_cues::Cue::ZombieDestroyEgg);
+                    events.push(EntityEvent::Sound { sound, pos: at });
+                }
             }
             if since > 60 {
                 // `level.removeBlock(eatPos, false)` and the turtle egg's break.

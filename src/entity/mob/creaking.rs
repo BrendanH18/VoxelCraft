@@ -32,8 +32,22 @@ impl Mob {
             active = true;
         }
         let s = self.creaking.as_mut().unwrap();
+        let (was_active, could_move) = (s.active, s.can_move);
         s.active = active;
         s.can_move = !watched;
+        // R16c: `makeSound` for `activate` and `deactivate`, and `tick`'s
+        // `CREAKING_UNFREEZE` / `CREAKING_FREEZE` as `canMove` changes.
+        use crate::event_cues::Cue as C;
+        let pos = self.pos;
+        for (changed, cue) in [
+            (active != was_active, if active { C::CreakingActivate } else { C::CreakingDeactivate }),
+            (watched == could_move, if watched { C::CreakingFreeze } else { C::CreakingUnfreeze }),
+        ] {
+            if changed {
+                let sound = self.voice_cue(cue);
+                events.push(EntityEvent::Sound { sound, pos });
+            }
+        }
         if watched {
             self.stop_navigation();
             self.vel = DVec3::ZERO;
@@ -67,6 +81,9 @@ impl Mob {
                 java: Some(crate::knockback::Hit::melee(self.pos, target.pos, 0., 0.)),
             });
             events.push(EntityEvent::OwnerHurt { player: target.id, attacker: self.uid });
+            // R16c: `playAttackSound`'s `makeSound(CREAKING_ATTACK)`.
+            let sound = self.voice_cue(crate::event_cues::Cue::CreakingAttack);
+            events.push(EntityEvent::Sound { sound, pos: self.pos });
         }
         let speed = crate::entity::path::ground_speed(0.4);
         (self.pursue(w, goal, speed, sees, true, rng), speed)

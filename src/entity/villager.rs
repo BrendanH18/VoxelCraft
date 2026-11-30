@@ -878,7 +878,27 @@ impl Entities {
         }
         let v = m.villager.as_mut().unwrap();
         let level = v.level;
-        let xp = v.trade_for(index, inv, owner)?;
+        let traded = v.trade_for(index, inv, owner);
+        // R16c: `notifyTradeUpdated`'s `makeSound(getTradeUpdatedSound)` as
+        // the offer's payment goes in (yes, or no when it can't be paid),
+        // at most once per 20 ticks of ambient time; `notifyTrade` then
+        // holds the next ambient call off.
+        let interval = super::mob_steps::ambient_interval(m.kind, false);
+        if m.ambient_time > -interval + 20 {
+            m.ambient_time = -interval;
+            let trader = m.kind == MobKind::WanderingTrader;
+            let sound = match (trader, traded.is_ok()) {
+                (false, false) => super::MobSound::VillagerNo(false),
+                (false, true) => m.voice_cue(crate::event_cues::Cue::VillagerYes),
+                (true, true) => m.voice_cue(crate::event_cues::Cue::WanderingTraderYes),
+                (true, false) => m.voice_cue(crate::event_cues::Cue::WanderingTraderNo),
+            };
+            self.pending_sounds.push(super::EntityEvent::Sound { sound, pos: m.pos });
+        }
+        if traded.is_ok() {
+            m.ambient_time = -interval;
+        }
+        let xp = traded?;
         // `rewardTradeXp`: a promotion comes with Regeneration for 200 ticks.
         if m.kind == MobKind::Villager && m.villager.as_ref().unwrap().level > level {
             m.effects.add(crate::simulation::effects::Effect::Regeneration, 0, 200);

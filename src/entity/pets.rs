@@ -145,6 +145,19 @@ impl Mob {
             MobKind::Piglin if n.is_some_and(|n| n.dancing) => C::PiglinCelebrate,
             MobKind::Hoglin if fighting => C::HoglinAngry,
             MobKind::Hoglin if retreating => C::HoglinRetreat,
+            // R16c: `Villager.getAmbientSound` and the wandering trader's
+            // while a player trades with them.
+            MobKind::Villager if self.villager.as_ref().is_some_and(|v| v.trading) => C::VillagerTrade,
+            MobKind::WanderingTrader if self.villager.as_ref().is_some_and(|v| v.trading) => C::WanderingTraderTrade,
+            // `Panda.getAmbientSound` by its gene, and an angry bee's loop
+            // (`BeeAggressiveSoundInstance`; the bee's loop plays as its call).
+            MobKind::Panda if self.panda.as_ref().is_some_and(|s| s.variant() == super::panda::Gene::Aggressive) => {
+                C::PandaAggressiveAmbient
+            }
+            MobKind::Panda if self.panda.as_ref().is_some_and(|s| s.variant() == super::panda::Gene::Worried) => {
+                C::PandaWorriedAmbient
+            }
+            MobKind::Bee if self.bee.as_ref().is_some_and(|s| s.anger > 0) => C::BeeLoopAggressive,
             _ => return None,
         })
     }
@@ -157,6 +170,10 @@ impl Mob {
         let screaming = self.animal.as_ref().is_some_and(|a| a.screaming);
         let cue = match sound {
             MobSound::Hurt(MobKind::Goat) if screaming => C::GoatScreamingHurt,
+            // R16c: `Creaking.getHurtSound` while bound to its heart.
+            MobSound::Hurt(MobKind::Creaking) if self.creaking.as_ref().is_some_and(|s| s.home.is_some()) => {
+                C::CreakingSway
+            }
             // `Armadillo.getHurtSound` rolled up.
             MobSound::Hurt(MobKind::Armadillo) if self.armadillo.as_deref().is_some_and(|s| s.scared()) => {
                 C::ArmadilloHurtReduced

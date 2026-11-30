@@ -11,7 +11,7 @@ use glam::{DVec3, IVec3};
 use super::thrown::{self, Thrown};
 #[cfg(test)]
 use super::villager::Profession;
-use super::{Ctx, Entities, EntityEvent, MobKind, MobWorld, PlayerId};
+use super::{Ctx, Entities, EntityEvent, MobKind, MobSound, MobWorld, PlayerId};
 #[cfg(test)]
 use crate::simulation::difficulty::Difficulty;
 use crate::world::block::{Block, Facing};
@@ -308,6 +308,8 @@ impl Entities {
                     cause: crate::simulation::damage::Cause::mob("was slain by an iron golem")
                         .by(Some(super::trident::Owner::Mob(self.mobs[i].uid))),
                 });
+                // R16c: `doHurtTarget`'s `IRON_GOLEM_ATTACK` (1, 1).
+                events.push(EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::IronGolemAttack), pos });
                 continue;
             }
             if kind.is_zombie() {
@@ -325,6 +327,7 @@ impl Entities {
             let Some(j) = victim else { continue };
             let damage = iron_damage(&mut self.rng);
             self.hit_mob(i, j, damage, 8.0, events);
+            events.push(EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::IronGolemAttack), pos });
         }
     }
 

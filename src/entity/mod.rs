@@ -5689,7 +5689,9 @@ mod tests {
         // It floats about meanwhile, so watch while it is still within 64.
         for tick in 0..200 {
             let events = e.update(0.05, &world, &c);
-            if events.iter().any(|ev| matches!(ev, EntityEvent::Sound { sound: MobSound::Fireball, .. })) {
+            if events.iter().any(|ev| {
+                matches!(ev, EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::GhastShoot), .. })
+            }) {
                 shots.push(tick);
             }
         }
@@ -5702,7 +5704,9 @@ mod tests {
         let mut shots = Vec::new();
         for update in 0..600 {
             let events = e.update(1.0 / 60.0, &world, &c);
-            if events.iter().any(|ev| matches!(ev, EntityEvent::Sound { sound: MobSound::Fireball, .. })) {
+            if events.iter().any(|ev| {
+                matches!(ev, EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::GhastShoot), .. })
+            }) {
                 shots.push(update);
             }
         }
