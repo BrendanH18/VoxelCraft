@@ -147,6 +147,27 @@ fn egg_target<W: MobWorld + ?Sized>(world: &W, p: IVec3) -> bool {
         && world.block(p + IVec3::Y * 2) == Some(Block::AIR)
 }
 
+/// `PoiManager.find(VILLAGE, hasNotVisited, p, 10, IS_OCCUPIED)`: the first
+/// unvisited occupied village POI within 10 blocks (`distSqr`) that
+/// `getInRange`'s stream reaches (R12c: R13's
+/// [`poi_stream_order`](crate::entity::villager::poi_stream_order): chunks
+/// from the square's low corner, x fastest, sections bottom to top, and
+/// each type's records in `HashSet` bucket order, the type told by its
+/// block), not the nearest.
+fn first_poi<W: MobWorld + ?Sized>(world: &W, sense: &VillageSense, visited: &[IVec3], p: IVec3) -> Option<IVec3> {
+    let kind_of = |q: IVec3| world.block(q).map(|b| b.base());
+    let same_type = |q: IVec3| {
+        let section = q.div_euclid(IVec3::splat(16));
+        sense.pois.iter().filter(|r| r.div_euclid(IVec3::splat(16)) == section && kind_of(**r) == kind_of(q)).count()
+    };
+    sense
+        .pois
+        .iter()
+        .copied()
+        .filter(|q| !visited.contains(q) && (*q - p).as_i64vec3().length_squared() <= 100)
+        .min_by_key(|&q| crate::entity::villager::poi_stream_order(p, 10, q, same_type(q)))
+}
+
 /// `Vec3i.closerToCenterThan`.
 fn closer_to_center(cell: IVec3, pos: DVec3, dist: f64) -> bool {
     (cell.as_dvec3() + DVec3::splat(0.5)).distance_squared(pos) < dist * dist
@@ -311,16 +332,7 @@ impl Mob {
         let Some(sense) = z.sense.clone().filter(|s| s.near) else { return false };
         let visited = z.village.visited.clone();
         let here = self.pos.floor().as_ivec3();
-        // `PoiManager.find(VILLAGE, hasNotVisited, p, 10, IS_OCCUPIED)`: the
-        // nearest such POI here (Java takes the first its sections list).
-        let find = |p: IVec3| {
-            sense
-                .pois
-                .iter()
-                .copied()
-                .filter(|q| !visited.contains(q) && (*q - p).as_i64vec3().length_squared() <= 100)
-                .min_by_key(|q| ((*q - p).as_i64vec3().length_squared(), q.to_array()))
-        };
+        let find = |p: IVec3| first_poi(world, &sense, &visited, p);
         let scorer = |p: IVec3| {
             if !sense.is_village(p) {
                 return f64::NEG_INFINITY;

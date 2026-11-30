@@ -95,6 +95,19 @@ fn the_tables_are_javas() {
         ]
     );
     assert_eq!(t, [(T::HurtBy, 1, TARGET), (T::Players, 2, TARGET), (T::Golems, 3, TARGET)]);
+    let (g, t) = rows(MobKind::Silverfish);
+    assert_eq!(
+        g,
+        [
+            (G::Float, 1, JUMP, true),
+            (G::Climb, 1, JUMP, true),
+            (G::Wake, 3, 0, false),
+            (G::Melee, 4, MOVE | LOOK, true),
+            (G::Merge, 5, MOVE, false),
+        ]
+    );
+    assert_eq!(t, [(T::HurtBy, 1, TARGET), (T::Players, 2, TARGET)]);
+    assert!(alerts_others(MobKind::Silverfish) && !alerts_others(MobKind::Skeleton));
     assert_eq!((stroll_modifier(MobKind::Creeper), stroll_modifier(MobKind::Stray)), (0.8, 1.0));
     assert_eq!(melee_traits(MobKind::WitherSkeleton), (1.2, false));
     assert_eq!(melee_traits(MobKind::Spider), (1.0, true));
@@ -344,4 +357,24 @@ fn a_reloaded_skeleton_runs_its_tables_again() {
         shot |= events.iter().any(|ev| matches!(ev, EntityEvent::Shoot { shooter, .. } if *shooter == uid));
     }
     assert!(shot);
+}
+
+/// `Silverfish`'s `HurtByTargetGoal(this).setAlertOthers()`: a hit
+/// silverfish and every silverfish without a target in its follow range's
+/// box (10 up and down) turn on the attacker; one farther off doesn't.
+#[test]
+fn a_hurt_silverfish_alerts_the_others() {
+    let world = Grid::flat(0);
+    let mut e = Entities::new(17);
+    let hit = spawn(&mut e, MobKind::Silverfish, DVec3::new(0.5, 0.0, 0.5));
+    let near = spawn(&mut e, MobKind::Silverfish, DVec3::new(10.5, 0.0, 0.5));
+    let far = spawn(&mut e, MobKind::Silverfish, DVec3::new(30.5, 0.0, 0.5));
+    // The attacker stands beyond the others' follow range, so only the
+    // alert gives them their target (the hurt-by goal has no range).
+    let player = Target::new(PlayerId(1), DVec3::new(-15.5, 0.0, 0.5), true);
+    e.mobs[hit].set_last_hurt_by(Foe::Player(PlayerId(1)));
+    e.update(0.05, &world, &ctx(vec![player], 0.0));
+    assert_eq!(e.mobs[hit].hostile_target(), Some(Foe::Player(PlayerId(1))));
+    assert_eq!(e.mobs[near].hostile_target(), Some(Foe::Player(PlayerId(1))));
+    assert_eq!(e.mobs[far].hostile_target(), None);
 }

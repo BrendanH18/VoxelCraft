@@ -76,6 +76,15 @@ pub(crate) enum G {
     RandomLook,
     /// `RangedBowAttackGoal`.
     Bow,
+    /// `ClimbOnTopOfPowderSnowGoal` (R12b's, [`super::climb_snow`]).
+    Climb,
+    /// `SilverfishWakeUpFriendsGoal`: its countdown and scan run in the
+    /// entity pass ([`crate::entity::silverfish`]), which can break blocks.
+    Wake,
+    /// `SilverfishMergeWithStoneGoal`: the merge roll runs in the entity
+    /// pass (it discards the silverfish); failing it, the goal is a
+    /// `RandomStrollGoal(1.0, 10)`.
+    Merge,
 }
 
 /// The target goals these tables register.
@@ -126,6 +135,11 @@ const SPIDER_SPECS: [Spec; 7] = [
     every_tick(6, MOVE | LOOK),
 ];
 
+// `Silverfish.registerGoals`.
+const SILVERFISH: [G; 5] = [G::Float, G::Climb, G::Wake, G::Melee, G::Merge];
+const SILVERFISH_SPECS: [Spec; 5] =
+    [every_tick(1, JUMP), every_tick(1, JUMP), spec(3, 0), every_tick(4, MOVE | LOOK), spec(5, MOVE)];
+
 const SKELETON_T: [T; 4] = [T::HurtBy, T::Players, T::Golems, T::BabyTurtles];
 const SKELETON_T_SPECS: [Spec; 4] = [spec(1, TARGET), spec(2, TARGET), spec(3, TARGET), spec(3, TARGET)];
 const WITHER_T: [T; 5] = [T::Piglins, T::HurtBy, T::Players, T::Golems, T::BabyTurtles];
@@ -135,6 +149,9 @@ const CREEPER_T: [T; 2] = [T::Players, T::HurtBy];
 const CREEPER_T_SPECS: [Spec; 2] = [spec(1, TARGET), spec(2, TARGET)];
 const SPIDER_T: [T; 3] = [T::HurtBy, T::Players, T::Golems];
 const SPIDER_T_SPECS: [Spec; 3] = [spec(1, TARGET), spec(2, TARGET), spec(3, TARGET)];
+// `HurtByTargetGoal(this).setAlertOthers()`, then the players.
+const SILVERFISH_T: [T; 2] = [T::HurtBy, T::Players];
+const SILVERFISH_T_SPECS: [Spec; 2] = [spec(1, TARGET), spec(2, TARGET)];
 
 /// Kinds whose goals run on these tables.
 pub(crate) fn registered(kind: MobKind) -> bool {
@@ -147,6 +164,7 @@ fn table(kind: MobKind) -> Option<(&'static [G], &'static [Spec])> {
         K::Skeleton | K::Stray | K::Bogged | K::Parched | K::WitherSkeleton => (&SKELETON, &SKELETON_SPECS),
         K::Creeper => (&CREEPER, &CREEPER_SPECS),
         K::Spider | K::CaveSpider => (&SPIDER, &SPIDER_SPECS),
+        K::Silverfish => (&SILVERFISH, &SILVERFISH_SPECS),
         _ => return None,
     })
 }
@@ -157,6 +175,7 @@ fn targets(kind: MobKind) -> (&'static [T], &'static [Spec]) {
         K::WitherSkeleton => (&WITHER_T, &WITHER_T_SPECS),
         K::Creeper => (&CREEPER_T, &CREEPER_T_SPECS),
         K::Spider | K::CaveSpider => (&SPIDER_T, &SPIDER_T_SPECS),
+        K::Silverfish => (&SILVERFISH_T, &SILVERFISH_T_SPECS),
         _ => (&SKELETON_T, &SKELETON_T_SPECS),
     }
 }
@@ -190,6 +209,12 @@ fn melee_traits(kind: MobKind) -> (f64, bool) {
 
 /// `RangedBowAttackGoal`'s `attackRadius` (15 for every skeleton).
 const BOW_RADIUS_SQR: f64 = 15.0 * 15.0;
+/// Kinds whose `HurtByTargetGoal` alerts the others of their kind
+/// (`setAlertOthers()`).
+fn alerts_others(kind: MobKind) -> bool {
+    kind == MobKind::Silverfish
+}
+
 /// `TargetGoal.unseenMemoryTicks`' default.
 const UNSEEN_MEMORY: i32 = 60;
 /// `LivingEntity.baseTick` forgets `lastHurtByMob` 100 ticks after the hurt.
@@ -256,6 +281,9 @@ pub(crate) struct HostileGoals {
     bow: Bow,
     /// `SwellGoal.target`.
     swell_target: Option<Foe>,
+    /// `HurtByTargetGoal.start` asks the entity pass to alert the others
+    /// of the kind (`alertOthers`).
+    alert: Option<Foe>,
 }
 
 /// A target's view: where it is, its eyes and box, whether it lives.
@@ -426,6 +454,9 @@ impl Mob {
         sel.tick(specs, full, &mut host);
         let wish = host.wish;
         self.goals.sel = sel;
+        if super::climb_snow::climbs(self.kind) {
+            self.was_in_powder_snow = self.in_powder_snow(world);
+        }
         if let Some(wish) = wish {
             return wish;
         }
@@ -445,7 +476,7 @@ impl Mob {
             };
             return (self.follow_path(world, speed, false), speed);
         }
-        if running(G::Stroll) {
+        if running(G::Stroll) || running(G::Merge) {
             let speed = self.goal_speed(stroll_modifier(self.kind));
             return (self.follow_path(world, speed, false), speed);
         }
@@ -739,6 +770,20 @@ impl Mob {
     }
 }
 
+impl Mob {
+    /// `SilverfishMergeWithStoneGoal.canUse` once the entity pass's merge
+    /// roll didn't merge: no target, its path done, then
+    /// `RandomStrollGoal(1.0, 10).canUse` (one in `reducedTickDelay(10)`).
+    fn merge_stroll_can_use<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx, rng: &mut Rng) -> bool {
+        self.hostile_target().is_none()
+            && self.nav.is_done()
+            && self.ai == Ai::Idle
+            && self.idle < 5.0
+            && rng.next_int(reduced(10) as u32) == 0
+            && self.try_stroll(world, ctx, rng)
+    }
+}
+
 /// `SpiderTargetGoal` and `SpiderAttackGoal`: the spider's
 /// `getLightLevelDependentMagicValue() >= 0.5`, the shared chase's
 /// daylight threshold for it.
@@ -791,6 +836,9 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             G::RandomLook => self.m.look_slot_can_use(world, ctx, self.rng, 1),
             // `RangedBowAttackGoal.canUse`: a target, holding a bow.
             G::Bow => self.m.hostile_target().is_some() && self.m.holds_bow(),
+            G::Climb => self.m.climb_snow_can_use(world),
+            G::Wake => self.m.silverfish.as_ref().is_some_and(|s| s.look_for_friends > 0),
+            G::Merge => self.m.merge_stroll_can_use(world, ctx, self.rng),
         }
     }
 
@@ -818,6 +866,10 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             G::RandomLook => self.m.look_slot_can_continue(ctx, 1),
             // `(canUse() || !navigation.isDone()) && isHoldingBow()`.
             G::Bow => (self.m.hostile_target().is_some() || !self.m.nav.is_done()) && self.m.holds_bow(),
+            G::Climb => self.m.climb_snow_can_use(world),
+            G::Wake => self.m.silverfish.as_ref().is_some_and(|s| s.look_for_friends > 0),
+            // The stroll's `canContinueToUse`: the path runs.
+            G::Merge => self.m.ai == Ai::Wander && self.m.path_move,
         }
     }
 
@@ -838,14 +890,14 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             }
             G::Leap => self.m.leap_start(self.ctx),
             G::Melee => self.m.hostile_melee_start(),
-            G::Stroll => self.m.path_move = true,
-            G::Bow => {}
+            G::Stroll | G::Merge => self.m.path_move = true,
+            G::Bow | G::Climb | G::Wake => {}
         }
     }
 
     fn stop(&mut self, goal: usize) {
         match self.slots[goal] {
-            G::Float | G::Leap => {}
+            G::Float | G::Leap | G::Climb | G::Wake => {}
             G::RestrictSun => self.m.nav.avoid_sun = false,
             G::Table(t) => {
                 let e = self.entry(t);
@@ -856,7 +908,7 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             }
             G::Swell => self.m.hostile_goals_mut().swell_target = None,
             G::Melee => self.m.hostile_melee_stop(self.ctx),
-            G::Stroll => {
+            G::Stroll | G::Merge => {
                 self.m.path_move = false;
                 if self.m.ai == Ai::Wander {
                     self.m.ai = Ai::Idle;
@@ -880,7 +932,9 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
     fn tick(&mut self, goal: usize) {
         let (world, ctx) = (self.world, self.ctx);
         match self.slots[goal] {
-            G::Float | G::RestrictSun | G::Leap | G::Stroll => {}
+            G::Float | G::RestrictSun | G::Leap | G::Stroll | G::Wake | G::Merge => {}
+            // `ClimbOnTopOfPowderSnowGoal.tick`: jump.
+            G::Climb => self.m.jump = true,
             G::Table(t) => {
                 let e = self.entry(t);
                 self.m.goal_tick(world, ctx, self.rng, e);
@@ -1052,6 +1106,9 @@ impl<W: MobWorld + ?Sized> Host for Targets<'_, W> {
                 let (foe, stamp) = hurt.expect("canUse saw it");
                 h.hurt_by_stamp = stamp;
                 h.unseen_memory = 300;
+                if alerts_others(self.m.kind) {
+                    h.alert = Some(foe);
+                }
                 Some(foe)
             }
             _ => h.found,
@@ -1126,6 +1183,28 @@ impl Entities {
             let mut host = Targets { m, world, ctx, rng: &mut rng, cands: &cands, slots, universal_anger };
             sel.tick(specs, full, &mut host);
             self.mobs[i].hostile_goals_mut().tsel = sel;
+            // `HurtByTargetGoal.alertOthers` when it started this tick: every
+            // other one of the kind without a target in the box its follow
+            // range spans (10 up and down) from its block's corner takes the
+            // attacker.
+            if let Some(foe) = self.mobs[i].hostile_goals_mut().alert.take() {
+                let kind = self.mobs[i].kind;
+                let reach = DVec3::new(range, 10.0, range);
+                let (lo, hi) = (pos.floor() - reach, pos.floor() + DVec3::ONE + reach);
+                for (j, o) in self.mobs.iter_mut().enumerate() {
+                    let (a, b) = o.aabb();
+                    if j != i
+                        && o.kind == kind
+                        && o.alive()
+                        && a.cmplt(hi).all()
+                        && b.cmpgt(lo).all()
+                        && o.hostile_target().is_none()
+                        && foe != Foe::Mob(o.uid)
+                    {
+                        o.set_hostile_target(Some(foe));
+                    }
+                }
+            }
         }
         // The views of mob targets, read by the goals.
         for i in 0..self.mobs.len() {
