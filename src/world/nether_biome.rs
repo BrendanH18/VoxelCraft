@@ -326,9 +326,27 @@ impl NormalNoise {
     }
 }
 
+/// Entries in [`NetherBiomeSource::quart_memo`]'s per-thread memo: 64 × 64
+/// quarts, a 256-block square of labels.
+const QUART_MEMO: usize = 4096;
+
+/// One memoised quart label (`label` 0: empty, else the biome's index + 1).
+#[derive(Clone, Copy)]
+struct QuartLabel {
+    seed: u64,
+    qx: i32,
+    qz: i32,
+    label: u8,
+}
+
+impl QuartLabel {
+    const EMPTY: Self = Self { seed: 0, qx: 0, qz: 0, label: 0 };
+}
+
 /// The Nether's climate noises. Cheap to clone the seed into; construct one
 /// per generator (or per structure set that filters on biomes).
 pub struct NetherBiomeSource {
+    seed: u64,
     temperature: NormalNoise,
     vegetation: NormalNoise,
     shift: NormalNoise,
@@ -339,6 +357,7 @@ impl NetherBiomeSource {
     pub fn new(seed: u64) -> Self {
         let s = |salt: u64| seed ^ salt.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x4E42_494F_4D45;
         Self {
+            seed,
             // NoiseData: temperature (-10; 1.5, 0, 1, 0, 0, 0),
             // vegetation (-8; 1, 1, 0, 0, 0, 0), offset (-3; 1, 1, 1, 0).
             temperature: NormalNoise::new(s(1), -10, &[1.5, 0.0, 1.0, 0.0, 0.0, 0.0]),
@@ -374,9 +393,52 @@ impl NetherBiomeSource {
     /// The biome `BiomeManager.getBiome(x, y, z)` returns for a block: the
     /// quart chosen by Java's fuzzy zoom. Gameplay queries (spawning, the
     /// debug screen, music) use this; terrain and fog read the plain quarts.
+    ///
+    /// The zoom picks one of the four quart columns round the block (its
+    /// vertical choice never matters: Nether biomes have no height), so
+    /// where all four hold one biome that is the answer and the jitter is
+    /// skipped; at a border the original zoom picks among them. The four
+    /// labels come from a small per-thread memo of [`Self::quart`]
+    /// (2026-11-30 performance work: generation 7's surface rules ask this
+    /// of every block, and each label costs four noise samples).
     pub fn zoomed(&self, x: i32, y: i32, z: i32) -> NetherBiome {
-        let (qx, _, qz) = self.zoom.quart(x, y, z);
-        self.quart(qx, qz)
+        let (qx, qz) = ((x - 2) >> 2, (z - 2) >> 2);
+        let around = [
+            self.quart_memo(qx, qz),
+            self.quart_memo(qx + 1, qz),
+            self.quart_memo(qx, qz + 1),
+            self.quart_memo(qx + 1, qz + 1),
+        ];
+        if around[1..].iter().all(|&b| b == around[0]) {
+            return around[0];
+        }
+        let (zx, _, zz) = self.zoom.quart(x, y, z);
+        around[((zx - qx) + 2 * (zz - qz)) as usize]
+    }
+
+    /// [`Self::quart`] through a direct-mapped per-thread memo of
+    /// [`QUART_MEMO`] entries keyed by seed and quart, so it holds a few
+    /// chunks' worth of labels and never grows. The label is a pure
+    /// function of the seed and the quart, so a hit returns what
+    /// [`Self::quart`] would.
+    fn quart_memo(&self, qx: i32, qz: i32) -> NetherBiome {
+        thread_local! {
+            static MEMO: std::cell::RefCell<Box<[QuartLabel]>> =
+                std::cell::RefCell::new(vec![QuartLabel::EMPTY; QUART_MEMO].into_boxed_slice());
+        }
+        let mix =
+            ((qx as u32).wrapping_mul(0x9E37_79B9) ^ (qz as u32).wrapping_mul(0x85EB_CA6B)).wrapping_mul(0x2C1B_3C6D);
+        let slot = (mix >> (32 - QUART_MEMO.trailing_zeros())) as usize;
+        MEMO.with(|memo| {
+            let mut memo = memo.borrow_mut();
+            let entry = &mut memo[slot];
+            if entry.label != 0 && entry.seed == self.seed && entry.qx == qx && entry.qz == qz {
+                return NetherBiome::ALL[usize::from(entry.label - 1)];
+            }
+            let biome = self.quart(qx, qz);
+            *entry = QuartLabel { seed: self.seed, qx, qz, label: biome as u8 + 1 };
+            biome
+        })
     }
 
     /// Biomes of the quart grid covering `[x0, x0 + 4 * N)` × `[z0, z0 + 4 * N)`
@@ -420,6 +482,27 @@ impl NetherBiomeSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The memoised zoom returns what the plain zoom of every block does,
+    /// on two seeds read alternately (the memo is keyed by seed), across
+    /// borders and at every height step of the jitter.
+    #[test]
+    fn zoomed_matches_the_unmemoised_zoom() {
+        let sources = [NetherBiomeSource::new(12345), NetherBiomeSource::new(0)];
+        let mut borders = 0;
+        for x in -300i32..300 {
+            for z in (-300..300).step_by(3) {
+                for source in &sources {
+                    let y = (x * 7 + z * 3).rem_euclid(128);
+                    let (qx, _, qz) = source.zoom.quart(x, y, z);
+                    let plain = source.quart(qx, qz);
+                    assert_eq!(source.zoomed(x, y, z), plain, "{x} {y} {z}");
+                    borders += (plain != source.biome(x, z)) as u32;
+                }
+            }
+        }
+        assert!(borders > 100, "the area crosses biome borders ({borders})");
+    }
 
     /// `BiomeManager.getBiome` reads one of the eight quarts around the block, so
     /// the zoomed biome is always a neighbour's, differs from the plain quart
