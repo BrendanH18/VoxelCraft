@@ -215,6 +215,18 @@ fn melee_traits(kind: MobKind) -> (f64, bool) {
     }
 }
 
+/// `AbstractSkeleton.reassessWeaponGoal`'s `RangedBowAttackGoal` interval:
+/// `getHardAttackInterval` on Hard (20; the bogged's and parched's 50),
+/// else `getAttackInterval` (40; 70).
+pub(crate) fn bow_interval(kind: MobKind, hard: bool) -> i32 {
+    match (kind, hard) {
+        (MobKind::Bogged | MobKind::Parched, true) => 50,
+        (MobKind::Bogged | MobKind::Parched, false) => 70,
+        (_, true) => 20,
+        (_, false) => 40,
+    }
+}
+
 /// `RangedBowAttackGoal`'s `attackRadius` (15 for every skeleton).
 const BOW_RADIUS_SQR: f64 = 15.0 * 15.0;
 /// Kinds whose `HurtByTargetGoal` alerts the others of their kind
@@ -370,16 +382,10 @@ impl Mob {
         self.equipment.main_hand().is_some_and(|s| s.item == crate::item::Item::BOW)
     }
 
-    /// `AbstractSkeleton.reassessWeaponGoal`'s bow interval: the hard one on
-    /// Hard (20; the bogged's and parched's 50), else 40 (70).
+    /// `AbstractSkeleton.reassessWeaponGoal`'s bow interval for this mob's
+    /// difficulty.
     fn bow_interval_ticks(&self) -> i32 {
-        let hard = self.difficulty == crate::simulation::difficulty::Difficulty::Hard;
-        match (self.kind, hard) {
-            (MobKind::Bogged | MobKind::Parched, true) => 50,
-            (MobKind::Bogged | MobKind::Parched, false) => 70,
-            (_, true) => 20,
-            (_, false) => 40,
-        }
+        bow_interval(self.kind, self.difficulty == crate::simulation::difficulty::Difficulty::Hard)
     }
 
     /// `Mob.updateControlFlags`: a mob passenger steering disables `MOVE`,
