@@ -456,6 +456,16 @@ pub enum EntityEvent {
         cause: crate::simulation::damage::Cause,
         credit_player: bool,
     },
+    /// v1.0 second gap round R8b: an [`EntityEvent::Explosion`] of primed
+    /// TNT that came through a portal (`PrimedTnt.usedPortal`): its blast
+    /// neither breaks Nether portal blocks nor is slowed by them
+    /// (`USED_PORTAL_DAMAGE_CALCULATOR`).
+    PortalTntExplosion {
+        center: DVec3,
+        power: f32,
+        cause: crate::simulation::damage::Cause,
+        credit_player: bool,
+    },
     /// v0.17 Track D1: a TNT minecart's blast (`MinecartTNT.explode`, a TNT
     /// explosion). A cart that had been primed spares rails and the blocks
     /// under them (`getBlockExplosionResistance`, `shouldBlockExplode`).

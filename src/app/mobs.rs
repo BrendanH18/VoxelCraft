@@ -87,6 +87,14 @@ impl Mobs {
     }
 }
 
+/// What a blast spares ([`Game::explode_blocks`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Spared {
+    Nothing,
+    Rails,
+    NetherPortals,
+}
+
 impl Game {
     /// Index of the living mob under the crosshair, if it's within reach and
     /// in front of the targeted block.
@@ -642,6 +650,11 @@ impl Game {
                         if damage > 0.0 {
                             self.damage_player(damage, Cause::MAGIC);
                         }
+                        // R8b: the elder's pulse shows its curse
+                        // (`GUARDIAN_ELDER_EFFECT` to each player it fatigued).
+                        if is_elder_curse(effect, amplifier, ticks) {
+                            self.elder_curse = Some(0);
+                        }
                     }
                 }
                 EntityEvent::PlayerEffect { player, effect, amplifier, ticks } => {
@@ -731,7 +744,17 @@ impl Game {
                         crate::world::vibration::EventSource::NONE,
                         None,
                     );
-                    self.explode_blocks(center, power, Cause::TNT, false, true, spares_rails);
+                    let spared = if spares_rails { Spared::Rails } else { Spared::Nothing };
+                    self.explode_blocks(center, power, Cause::TNT, false, true, spared);
+                }
+                EntityEvent::PortalTntExplosion { center, power, cause, credit_player } => {
+                    self.world.emit_game_event(
+                        center,
+                        crate::world::vibration::GameEvent::Explode,
+                        crate::world::vibration::EventSource::NONE,
+                        None,
+                    );
+                    self.explode_blocks(center, power, cause, credit_player, true, Spared::NetherPortals);
                 }
                 EntityEvent::WindBurst(burst) => self.wind_burst(&burst),
                 // v0.16 Track C: the Wither's blasts, broken blocks and roses.
@@ -1632,12 +1655,13 @@ impl Game {
         credit_player: bool,
         breaks_blocks: bool,
     ) {
-        self.explode_blocks(center, power, cause, credit_player, breaks_blocks, false);
+        self.explode_blocks(center, power, cause, credit_player, breaks_blocks, Spared::Nothing);
     }
 
-    /// [`Game::explode_with`]; `spares_rails` is a primed TNT minecart's
-    /// blast, which leaves rails and the blocks under them
-    /// (`MinecartTNT.getBlockExplosionResistance`, `shouldBlockExplode`).
+    /// [`Game::explode_with`] with the blocks the blast spares: a primed TNT
+    /// minecart's leaves rails and the blocks under them
+    /// (`MinecartTNT.getBlockExplosionResistance`, `shouldBlockExplode`),
+    /// TNT that came through a portal its Nether portal blocks (R8b).
     fn explode_blocks(
         &mut self,
         center: DVec3,
@@ -1645,7 +1669,7 @@ impl Game {
         cause: Cause,
         credit_player: bool,
         breaks_blocks: bool,
-        spares_rails: bool,
+        spared: Spared,
     ) {
         // `ServerLevel.explode`: the interaction decides whether blocks break
         // and whether their drops decay.
@@ -1653,10 +1677,11 @@ impl Game {
         blast.destroys_blocks &= breaks_blocks;
         // `ServerExplosion.explode`: find the cells, hurt entities while the
         // walls about to go still shield them, then break the blocks.
-        let cells = match (blast.destroys_blocks, spares_rails) {
+        let cells = match (blast.destroys_blocks, spared) {
             (false, _) => Vec::new(),
-            (true, false) => self.world.exploded_cells(center, power),
-            (true, true) => self.world.rail_sparing_exploded_cells(center, power),
+            (true, Spared::Nothing) => self.world.exploded_cells(center, power),
+            (true, Spared::Rails) => self.world.rail_sparing_exploded_cells(center, power),
+            (true, Spared::NetherPortals) => self.world.portal_sparing_exploded_cells(center, power),
         };
         // v1.0 gap Track 8f: whoever was behind the blast (TNT's owner, a
         // ghast) is the attacker of every mob and player it hurts.
@@ -1764,6 +1789,12 @@ impl Game {
     }
 }
 
+/// R8b: the elder guardian's pulse (Mining Fatigue III for 6000 ticks), the
+/// only source of that exact effect.
+fn is_elder_curse(effect: voxelcraft::simulation::effects::Effect, amplifier: u8, ticks: u32) -> bool {
+    effect == voxelcraft::simulation::effects::Effect::MiningFatigue && amplifier == 2 && ticks == 6000
+}
+
 /// v0.16 Track F: `MobEffectUtil.addEffectToPlayersAround` as the elder
 /// guardian calls it (Mining Fatigue III for 6000 ticks, display limit
 /// 1200) skips a player whose Mining Fatigue is already at least III with
@@ -1776,8 +1807,6 @@ fn elder_curse_held(
     ticks: u32,
 ) -> bool {
     use voxelcraft::simulation::effects::Effect;
-    effect == Effect::MiningFatigue
-        && amplifier == 2
-        && ticks == 6000
+    is_elder_curse(effect, amplifier, ticks)
         && effects.get(Effect::MiningFatigue).is_some_and(|a| a.amplifier >= 2 && a.ticks > 1199)
 }

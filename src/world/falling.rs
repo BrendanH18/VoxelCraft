@@ -28,11 +28,91 @@ pub struct FallingBlock {
     pub(super) hurt: f32,
     /// Where it started falling, for the fall distance.
     pub(super) from_y: f64,
+    /// v1.0 second gap round R8b: ticks until it can use a portal again
+    /// (`Entity.portalCooldown`), saved as Java's `PortalCooldown` (the
+    /// fourth number of its `falling_motion` entry, while it runs).
+    pub portal_cooldown: u16,
 }
 
 impl FallingBlock {
     pub(super) fn new(block: Block, pos: DVec3, speed: f64) -> Self {
-        FallingBlock { block, pos, previous_pos: pos, speed, side: DVec3::ZERO, hurt: 0.0, from_y: pos.y }
+        FallingBlock {
+            block,
+            pos,
+            previous_pos: pos,
+            speed,
+            side: DVec3::ZERO,
+            hurt: 0.0,
+            from_y: pos.y,
+            portal_cooldown: 0,
+        }
+    }
+
+    /// v1.0 second gap round R8b: its box (`EntityType.FALLING_BLOCK`'s
+    /// 0.98 square, centred on its cell).
+    pub fn aabb(&self) -> (DVec3, DVec3) {
+        FALLING_SHAPE.aabb(self.pos + DVec3::new(0.5, 0.0, 0.5))
+    }
+
+    /// v1.0 second gap round R8b: its motion in blocks a second (sideways
+    /// speed, and the fall as negative y), for a portal trip.
+    pub fn motion(&self) -> DVec3 {
+        DVec3::new(self.side.x, -self.speed, self.side.z)
+    }
+
+    /// v1.0 second gap round R8b: its entry of the `falling` property and
+    /// of `falling_motion`, as [`World::falling_to_string`] and
+    /// [`World::falling_motion_to_string`] write them, for a portal batch.
+    pub fn entry(&self) -> (String, String) {
+        let entry = format!("{},{},{},{},{}", self.block.0, self.pos.x, self.pos.y, self.pos.z, self.speed);
+        // A stalactite's tip also keeps its damage and start height.
+        let entry = if self.hurt > 0.0 { format!("{entry},{},{}", self.hurt, self.from_y) } else { entry };
+        let motion = if self.side == DVec3::ZERO && self.from_y == self.pos.y && self.portal_cooldown == 0 {
+            String::new()
+        } else if self.portal_cooldown > 0 {
+            format!("{},{},{},{}", self.side.x, self.side.z, self.from_y, self.portal_cooldown)
+        } else {
+            format!("{},{},{}", self.side.x, self.side.z, self.from_y)
+        };
+        (entry, motion)
+    }
+
+    /// Reads one [`FallingBlock::entry`]; `None` for a malformed or
+    /// impossible block. A malformed motion is ignored.
+    pub fn parse(entry: &str, motion: &str) -> Option<FallingBlock> {
+        let fields: Vec<_> = entry.split(',').collect();
+        let (&[block, x, y, z, speed], tip) = fields.split_at_checked(5)? else {
+            return None;
+        };
+        let block = Block(block.parse().ok()?);
+        let pos = DVec3::new(x.parse().ok()?, y.parse().ok()?, z.parse().ok()?);
+        let speed: f64 = speed.parse().ok()?;
+        let mut f = FallingBlock::new(block, pos, speed);
+        if let &[hurt, from_y] = tip {
+            (f.hurt, f.from_y) = (hurt.parse().ok()?, from_y.parse().ok()?);
+        } else if !tip.is_empty() {
+            return None;
+        }
+        let valid = (block.has_gravity()
+            || super::scaffolding::is_scaffolding(block)
+            || super::overworld_blocks::dripstone_of(block.canonical()).is_some())
+            && pos.is_finite()
+            && speed.is_finite()
+            && f.hurt.is_finite()
+            && f.from_y.is_finite()
+            && (0.0..=TERMINAL_SPEED).contains(&speed);
+        if !valid {
+            return None;
+        }
+        let n: Vec<f64> = motion.split(',').filter_map(|v| v.parse().ok()).filter(|v: &f64| v.is_finite()).collect();
+        if let &[sx, sz, from_y, ..] = &n[..]
+            && n.len() <= 4
+        {
+            f.side = DVec3::new(sx, 0.0, sz);
+            f.from_y = from_y;
+            f.portal_cooldown = n.get(3).map_or(0, |&c| c.clamp(0.0, f64::from(u16::MAX)) as u16);
+        }
+        Some(f)
     }
 }
 
@@ -89,11 +169,8 @@ impl World {
         let mut entries = vec!["v1".to_string()];
         let mut stored: Vec<_> = self.stored_falling.iter().collect();
         stored.sort_unstable_by_key(|(p, _)| (p.x, p.y, p.z));
-        entries.extend(self.falling.iter().chain(stored.into_iter().flat_map(|(_, blocks)| blocks)).map(|f| {
-            let entry = format!("{},{},{},{},{}", f.block.0, f.pos.x, f.pos.y, f.pos.z, f.speed);
-            // A stalactite's tip also keeps its damage and start height.
-            if f.hurt > 0.0 { format!("{entry},{},{}", f.hurt, f.from_y) } else { entry }
-        }));
+        entries
+            .extend(self.falling.iter().chain(stored.into_iter().flat_map(|(_, blocks)| blocks)).map(|f| f.entry().0));
         entries.join("|")
     }
 
@@ -105,18 +182,8 @@ impl World {
     pub fn falling_motion_to_string(&self) -> String {
         let mut stored: Vec<_> = self.stored_falling.iter().collect();
         stored.sort_unstable_by_key(|(p, _)| (p.x, p.y, p.z));
-        let entries: Vec<String> = self
-            .falling
-            .iter()
-            .chain(stored.into_iter().flat_map(|(_, blocks)| blocks))
-            .map(|f| {
-                if f.side == DVec3::ZERO && f.from_y == f.pos.y {
-                    String::new()
-                } else {
-                    format!("{},{},{}", f.side.x, f.side.z, f.from_y)
-                }
-            })
-            .collect();
+        let entries: Vec<String> =
+            self.falling.iter().chain(stored.into_iter().flat_map(|(_, blocks)| blocks)).map(|f| f.entry().1).collect();
         if entries.iter().all(String::is_empty) { String::new() } else { entries.join(";") }
     }
 
@@ -159,37 +226,7 @@ impl World {
         let mut motions = motion.split(';');
         for entry in entries {
             let motion = motions.next().unwrap_or("");
-            let fields: Vec<_> = entry.split(',').collect();
-            let parsed = (|| {
-                let (&[block, x, y, z, speed], tip) = fields.split_at_checked(5)? else {
-                    return None;
-                };
-                let block = Block(block.parse().ok()?);
-                let pos = DVec3::new(x.parse().ok()?, y.parse().ok()?, z.parse().ok()?);
-                let speed: f64 = speed.parse().ok()?;
-                let mut f = FallingBlock::new(block, pos, speed);
-                if let &[hurt, from_y] = tip {
-                    (f.hurt, f.from_y) = (hurt.parse().ok()?, from_y.parse().ok()?);
-                } else if !tip.is_empty() {
-                    return None;
-                }
-                ((block.has_gravity()
-                    || super::scaffolding::is_scaffolding(block)
-                    || super::overworld_blocks::dripstone_of(block.canonical()).is_some())
-                    && pos.is_finite()
-                    && speed.is_finite()
-                    && f.hurt.is_finite()
-                    && f.from_y.is_finite()
-                    && (0.0..=TERMINAL_SPEED).contains(&speed))
-                .then_some(f)
-            })();
-            if let Some(mut block) = parsed {
-                let n: Vec<f64> =
-                    motion.split(',').filter_map(|v| v.parse().ok()).filter(|v: &f64| v.is_finite()).collect();
-                if let &[sx, sz, from_y] = &n[..] {
-                    block.side = DVec3::new(sx, 0.0, sz);
-                    block.from_y = from_y;
-                }
+            if let Some(block) = FallingBlock::parse(entry, motion) {
                 // Blocks of chunks that aren't loaded wait in storage.
                 let chunk = self.entity_chunk(block.pos);
                 if self.chunk_loaded(chunk) {
@@ -569,6 +606,48 @@ impl World {
     pub fn falling_blocks(&self) -> &[FallingBlock] {
         &self.falling
     }
+
+    /// v1.0 second gap round R8b: every falling block's portal step
+    /// (`FallingBlockEntity.tick` calls `handlePortal`): `step` marks it
+    /// or counts its cooldown down, and those that go leave the world.
+    pub fn falling_portal_departures(
+        &mut self,
+        mut step: impl FnMut(&World, (DVec3, DVec3), &mut u16) -> Option<(super::portal::PortalKind, IVec3)>,
+    ) -> Vec<(super::portal::PortalKind, IVec3, FallingBlock)> {
+        if self.falling.is_empty() {
+            return Vec::new();
+        }
+        let mut falling = std::mem::take(&mut self.falling);
+        let mut out = Vec::new();
+        falling.retain_mut(|f| match step(self, f.aabb(), &mut f.portal_cooldown) {
+            Some((kind, cell)) => {
+                out.push((kind, cell, *f));
+                false
+            }
+            None => true,
+        });
+        self.falling = falling;
+        out
+    }
+
+    /// v1.0 second gap round R8b: a falling block arrives through a portal
+    /// with its feet at `feet` and motion `vel` (blocks a second; see
+    /// [`FallingBlock::motion`]), on its cooldown. Its fall so far goes
+    /// with it.
+    pub fn arrive_falling(&mut self, mut f: FallingBlock, feet: DVec3, vel: DVec3, cooldown: u16) {
+        let pos = feet - DVec3::new(0.5, 0.0, 0.5);
+        f.from_y += pos.y - f.pos.y;
+        (f.pos, f.previous_pos) = (pos, pos);
+        f.speed = (-vel.y).clamp(0.0, TERMINAL_SPEED);
+        f.side = DVec3::new(vel.x, 0.0, vel.z);
+        f.portal_cooldown = cooldown;
+        let chunk = self.entity_chunk(f.pos);
+        if self.chunk_loaded(chunk) {
+            self.falling.push(f);
+        } else {
+            self.stored_falling.entry(chunk).or_default().push(f);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -664,5 +743,55 @@ mod piston_tests {
         }
         assert!(w.falling.is_empty(), "landed");
         assert_eq!(w.get_block(IVec3::new(O.x + 5, floor + 1, O.z)), Some(Block::SAND));
+    }
+}
+
+#[cfg(test)]
+mod portal_tests {
+    //! v1.0 second gap round R8b: falling blocks through portals
+    //! (`FallingBlockEntity.tick`'s `handlePortal`).
+    use super::*;
+    use crate::world::portal::PortalKind;
+    use crate::world::{chunk::ChunkData, terrain::Generator};
+    use std::sync::Arc;
+
+    #[test]
+    fn a_falling_block_leaves_through_a_portal_and_arrives_with_its_fall_and_cooldown() {
+        let mut w = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
+        w.insert_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)), false);
+        let cell = IVec3::new(8, 140, 8);
+        w.set_block(cell, Block::NETHER_PORTAL);
+        let mut f = FallingBlock::new(Block::SAND, cell.as_dvec3() + DVec3::Y * 0.3, 12.0);
+        f.from_y = cell.y as f64 + 10.0;
+        w.falling.push(f);
+        let gone = w.falling_portal_departures(|world, aabb, cooldown| {
+            crate::entity::portal_travel::step(world, aabb, true, cooldown, &mut |_| true)
+        });
+        assert_eq!(gone.len(), 1);
+        assert!(w.falling.is_empty());
+        let (kind, entry, f) = gone[0];
+        assert_eq!((kind, entry), (PortalKind::Nether, cell));
+        assert_eq!(f.motion(), DVec3::new(0.0, -12.0, 0.0));
+        // Its batch entries read back as the same block.
+        let (text, motion) = f.entry();
+        let back = FallingBlock::parse(&text, &motion).expect("its entry");
+        assert_eq!((back.block, back.pos, back.from_y), (f.block, f.pos, f.from_y));
+        let feet = DVec3::new(8.5, 150.0, 8.5);
+        w.arrive_falling(back, feet, f.motion(), 300);
+        let a = w.falling[0];
+        assert_eq!((a.pos, a.portal_cooldown), (DVec3::new(8.0, 150.0, 8.0), 300));
+        assert!((a.from_y - (150.0 + 9.7)).abs() < 1e-9, "its fall so far goes with it: {}", a.from_y);
+        assert_eq!(a.speed, 12.0);
+        // The cooldown is saved (`PortalCooldown`) and read back.
+        let (text, motion) = (w.falling_to_string(), w.falling_motion_to_string());
+        let mut again = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
+        again.insert_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)), false);
+        again.load_falling_with_motion(&text, &motion);
+        assert_eq!(again.falling[0].portal_cooldown, 300);
+        // On cooldown, it stays.
+        let gone = again.falling_portal_departures(|world, aabb, cooldown| {
+            crate::entity::portal_travel::step(world, aabb, true, cooldown, &mut |_| true)
+        });
+        assert!(gone.is_empty());
     }
 }

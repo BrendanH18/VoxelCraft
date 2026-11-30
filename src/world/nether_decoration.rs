@@ -244,6 +244,17 @@ impl<'a> Probe<'a> {
         self.column(g).map_or_else(|| self.nether.grid_column(g).biome, |c| c.biome)
     }
 
+    /// R8b (GEN-04a): the biome a placed feature's `BiomeFilter` reads at
+    /// `p`: `WorldGenLevel.getBiome`, through the fuzzy zoom, from
+    /// generation 7 on (the quart column's before).
+    pub(super) fn filter_biome(&self, p: IVec3) -> NetherBiome {
+        if self.nether.generation >= super::terrain::Generation::V7 {
+            self.nether.biomes.zoomed(p.x, p.y, p.z)
+        } else {
+            self.biome(p.x, p.z)
+        }
+    }
+
     pub(super) fn terrain(&self, p: IVec3) -> Block {
         if p.y < 0 {
             return Block::BEDROCK;
@@ -635,7 +646,7 @@ pub(super) mod v6 {
                 Mod::Height(h) => self.walk(k + 1, IVec3::new(p.x, h.sample(&mut rng), p.z), child(seed, 0)),
                 Mod::MotionBlocking => self.walk(k + 1, IVec3::new(p.x, probe.motion_blocking(p.x, p.z), p.z), seed),
                 Mod::Biome => {
-                    if placed::in_biome(self.entry, probe.biome(p.x, p.z)) {
+                    if placed::in_biome(self.entry, probe.filter_biome(p)) {
                         self.walk(k + 1, p, seed);
                     }
                 }

@@ -8,6 +8,8 @@ impl Game {
         // (the Overworld, the Nether, the End): first those before the
         // host's, then the host's, then those after it ([`super::levels`]).
         self.tick_levels(true);
+        // v1.0 second gap round R8b: the curse's particle ages and goes.
+        self.elder_curse = self.elder_curse.map(|a| a + 1).filter(|&a| a < crate::entity::model::CURSE_TICKS);
         self.tick_attended();
         self.tick_levels(false);
         self.take_pearl_trip();

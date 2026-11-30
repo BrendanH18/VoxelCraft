@@ -18,7 +18,15 @@ fn world() -> World {
 const RULES: TrialRules = TrialRules { spawner_blocks: true, spawn_mobs: true, peaceful: false };
 
 fn player(id: u32, pos: DVec3) -> TrialPlayer {
-    TrialPlayer { id: PlayerId(id), pos, eye: pos + DVec3::Y * 1.62, counts: true, bad_omen: None, trial_omen: false }
+    TrialPlayer {
+        id: PlayerId(id),
+        pos,
+        eye: pos + DVec3::Y * 1.62,
+        counts: true,
+        counts_for_vaults: true,
+        bad_omen: None,
+        trial_omen: false,
+    }
 }
 
 fn step(w: &mut World, e: &mut Entities, players: &[TrialPlayer]) -> Vec<TrialOutcome> {
@@ -244,4 +252,63 @@ fn trial_equipment_zeroes_only_the_slots_it_fills() {
         assert_eq!(s.equipment.drop_chance(Slot::MainHand), 0.0);
     }
     assert!((120..280).contains(&armored), "half of each: {armored}");
+}
+
+/// v1.0 second gap round R8b: a vault's player detector is Java's
+/// `INCLUDING_CREATIVE_PLAYERS` (`VaultConfig.DEFAULT`): a Creative player
+/// near it activates it and it shows a display item (which is why R14's
+/// Creative capture showed none); a Spectator doesn't. A trial spawner
+/// still ignores Creative players (`NO_CREATIVE_PLAYERS`).
+#[test]
+fn creative_players_activate_vaults_and_their_display_item() {
+    let mut w = world();
+    let mut e = Entities::new(8);
+    let p = IVec3::new(8, 64, 8);
+    w.set_block(p, tr::vault_block(Facing::North, VaultState::Inactive, false));
+    let creative = TrialPlayer { counts: false, ..player(0, DVec3::new(8.5, 64.0, 10.5)) };
+    for _ in 0..40 {
+        step(&mut w, &mut e, &[creative]);
+    }
+    assert_eq!(vault(w.get_block(p).unwrap()).unwrap().1, VaultState::Active);
+    assert!(w.vault_displays().any(|(at, _)| at == p), "the active vault shows an item");
+    let spectator = TrialPlayer { counts_for_vaults: false, ..creative };
+    for _ in 0..40 {
+        step(&mut w, &mut e, &[spectator]);
+    }
+    assert_eq!(vault(w.get_block(p).unwrap()).unwrap().1, VaultState::Inactive);
+    assert!(w.vault_displays().next().is_none(), "an inactive vault shows nothing");
+}
+
+/// v1.0 second gap round R8b: a trial spawner waiting for players or
+/// active shows its next mob (`getOrCreateDisplayEntity`), spinning as
+/// `TrialSpawner.tickClient` turns it: `speed / (spawnDelay + 200)` a
+/// tick, 200 while waiting and 1000 while active; an inactive or cooling
+/// spawner shows none.
+#[test]
+fn a_trial_spawner_shows_its_next_mob_spinning() {
+    let mut w = world();
+    let mut e = Entities::new(5);
+    let p = IVec3::new(8, 64, 8);
+    w.set_block(p, tr::TRIAL_SPAWNER);
+    assert!(w.trial_spawner_displays().next().is_none(), "unconfigured: nothing to show");
+    assert!(w.set_trial_spawner_config(p, "trial_chamber/melee/zombie"));
+    let far = [player(0, DVec3::new(8.5, 64.0, 40.5))];
+    for _ in 0..3 {
+        step(&mut w, &mut e, &far);
+    }
+    assert_eq!(state(&w, p).0, SpawnerState::WaitingForPlayers);
+    let (at, potential, o_spin, spin) = w.trial_spawner_displays().next().expect("a display mob");
+    assert_eq!((at, potential.kind), (p, crate::entity::MobKind::Zombie));
+    let now = w.maps.game_ticks as i64;
+    let delay = (w.trial_spawner(p).unwrap().next_mob_spawns_at - now).max(0) as f64;
+    assert!((spin - o_spin - 200.0 / (delay + 200.0)).abs() < 1e-9, "{o_spin} {spin}");
+    let near = [player(0, DVec3::new(8.5, 64.0, 13.5))];
+    for _ in 0..25 {
+        step(&mut w, &mut e, &near);
+    }
+    assert_eq!(state(&w, p).0, SpawnerState::Active);
+    let (_, _, o_spin, spin) = w.trial_spawner_displays().next().unwrap();
+    let now = w.maps.game_ticks as i64;
+    let delay = (w.trial_spawner(p).unwrap().next_mob_spawns_at - now).max(0) as f64;
+    assert!(((spin - o_spin).rem_euclid(360.0) - 1000.0 / (delay + 200.0)).abs() < 1e-9);
 }

@@ -36,7 +36,6 @@ pub struct State {
     pub(crate) air: f32,
     dry: f32,
     damage_tick: f32,
-    effect_timer: f32,
     contact_timer: f32,
     /// Squid: `movementVector` (blocks a tick) and the tentacle cycle.
     pub(super) vector: DVec3,
@@ -90,7 +89,6 @@ impl State {
             air: 240.0,
             dry: 0.0,
             damage_tick: 0.0,
-            effect_timer: 0.0,
             contact_timer: 0.0,
             vector: DVec3::ZERO,
             tentacle: 0.0,
@@ -186,11 +184,12 @@ pub(super) fn upkeep<W: MobWorld + ?Sized>(
             .is_none_or(|(home, r)| (p.floor().as_ivec3() - home).as_i64vec3().length_squared() < i64::from(r).pow(2))
     };
     let a = m.aquatic.as_mut().unwrap();
-    a.effect_timer -= dt;
     a.contact_timer -= dt;
     let guardian = matches!(m.kind, MobKind::Guardian | MobKind::ElderGuardian);
-    if m.kind == MobKind::ElderGuardian && a.effect_timer <= 0.0 {
-        a.effect_timer = 60.0;
+    // v1.0 second gap round R8b: the pulse comes when `(tickCount + id) %
+    // 1200 == 0` (`ElderGuardian.customServerAiStep`): once a minute, each
+    // elder at its own phase (its uid standing in for the entity id).
+    if m.kind == MobKind::ElderGuardian && m.tick_count.wrapping_add(m.uid).is_multiple_of(1200) {
         for t in ctx.players.iter().filter(|t| t.targetable && t.alive && t.pos.distance_squared(m.pos) < 2500.0) {
             events.push(EntityEvent::PlayerEffect {
                 player: t.id,
@@ -1236,6 +1235,12 @@ mod tests {
         c.players.push(Target::new(PlayerId(8), DVec3::Y, false));
         let mut e = vec![];
         let mut rng = Rng::new(1);
+        // R8b: only on the ticks where `(tickCount + id) % 1200 == 0`.
+        m.uid = 1000;
+        m.tick_count = 199;
+        upkeep(&mut m, 0.05, &w, &c, &mut rng, &mut e);
+        assert!(e.is_empty(), "not this tick");
+        m.tick_count = 200;
         upkeep(&mut m, 0.05, &w, &c, &mut rng, &mut e);
         assert_eq!(
             e.iter()
@@ -1247,8 +1252,12 @@ mod tests {
             1
         );
         e.clear();
-        upkeep(&mut m, 1.0, &w, &c, &mut rng, &mut e);
+        m.tick_count = 1399;
+        upkeep(&mut m, 0.05, &w, &c, &mut rng, &mut e);
         assert!(e.is_empty());
+        m.tick_count = 1400;
+        upkeep(&mut m, 0.05, &w, &c, &mut rng, &mut e);
+        assert_eq!(e.len(), 1, "a minute on");
     }
     #[test]
     fn pufferfish_stings_carry_their_poison() {

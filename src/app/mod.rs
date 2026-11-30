@@ -259,6 +259,9 @@ struct Game {
     /// owner or the pearl is out of this level, saved with each owner's
     /// player data.
     owned_pearls: voxelcraft::entity::saved_projectiles::OwnedPearls,
+    /// v1.0 second gap round R8b: ticks into the elder guardian's curse
+    /// before the host's eyes (`ElderGuardianParticle`), while it shows.
+    elder_curse: Option<u32>,
     /// Shared Overworld spawn changed by `/setworldspawn`.
     world_spawn: glam::IVec3,
     weather: weather::Weather,
@@ -307,6 +310,8 @@ struct Game {
     decor_scene: Vec<(IVec3, IVec3, Item, Option<Item>)>,
     /// `--brush`: strokes on suspicious blocks, after `--place`.
     brush_scene: Vec<(IVec3, IVec3, u8)>,
+    /// R8b: `--gateway-age`, applied once the screenshot's world settles.
+    gateway_age: Option<u64>,
     /// v1.0 gap Track 8c: `--projectile` arrows and tridents to stick in blocks.
     projectile_scene: Vec<(bool, IVec3, bool)>,
     /// `--open-block`: a container to open once placements are done.
@@ -2243,6 +2248,26 @@ impl Game {
                     || self.screenshot_settled.get_or_insert_with(Instant::now).elapsed() >= SCREENSHOT_FLUID_WAIT)
                 && self.mobs.waited() =>
             {
+                if let Some(age) = self.gateway_age.take()
+                    && let Some(fight) = &mut self.mobs.entities.fight
+                {
+                    // Gateways within 24 blocks join the fight's list if
+                    // they aren't in it, so a fresh capture world shows them.
+                    let at = self.session.player.pos.floor().as_ivec3();
+                    for dy in -24..=24 {
+                        for dz in -24..=24 {
+                            for dx in -24..=24 {
+                                let p = at + IVec3::new(dx, dy, dz);
+                                if self.world.get_block(p) == Some(Block::END_GATEWAY) {
+                                    fight.gateway_entities.placed(p);
+                                }
+                            }
+                        }
+                    }
+                    for g in &mut fight.gateway_entities.list {
+                        (g.age, g.cooldown) = (age, 0);
+                    }
+                }
                 self.screenshot_state = 1;
                 false
             }
@@ -2706,6 +2731,10 @@ impl Game {
         );
         crate::entity::model::build_beacon_beams(&self.world, camera, scene.time, draw, verts);
         crate::entity::model::build_conduits(&self.world, camera, draw, verts);
+        crate::entity::model::build_spawner_displays(&self.world, camera, alpha, draw, verts);
+        if let Some(age) = self.elder_curse {
+            crate::entity::model::build_elder_curse(age as f32 + alpha as f32, forward, verts);
+        }
         if !self.camera.first_person() {
             let glow = verts.glow_start();
             let look = Self::stamp_look(
