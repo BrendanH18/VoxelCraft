@@ -155,7 +155,10 @@ fn capture_spot() {
             let stand = p + d * 3;
             let open = |q: IVec3| painted.get(&q).is_some_and(|b| *b == Block::AIR);
             if open(stand) && open(stand + IVec3::Y) && open(p + d) && open(p + d * 2) {
-                println!("spot {p} config {config} stand {} yaw {yaw}", stand.as_vec3() + glam::Vec3::new(0.5, 0.0, 0.5));
+                println!(
+                    "spot {p} config {config} stand {} yaw {yaw}",
+                    stand.as_vec3() + glam::Vec3::new(0.5, 0.0, 0.5)
+                );
             }
         }
     }
