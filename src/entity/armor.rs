@@ -303,7 +303,7 @@ fn baby_texel(
     };
     if overlay && part == BabyPart::Foot {
         // The overlay's sole: one stitched row round the boot.
-        return (face >= 2 && at[0] % 2 == 0).then_some([214, 198, 176]);
+        return (face >= 2 && at[0].is_multiple_of(2)).then_some([214, 198, 176]);
     }
     texel(kind, adult, overlay, face, at, size)
 }

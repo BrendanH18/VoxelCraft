@@ -285,13 +285,11 @@ mod tests {
                 assert_eq!(stem.is_waterlogged(), wet, "{stem:?}");
                 assert_eq!(stem.with_water(!wet), dripleaf_stem(facing, !wet));
                 let north = dripleaf_stem(Facing::North, wet);
-                for (b, n) in [(stem, north)] {
-                    assert_eq!(b.info().name, n.info().name);
-                    assert_eq!(b.kind(), n.kind());
-                    assert_eq!(b.drop(), n.drop());
-                    assert_eq!(b.base(), n.base());
-                    assert_eq!(b.hardness(), n.hardness());
-                }
+                assert_eq!(stem.info().name, north.info().name);
+                assert_eq!(stem.kind(), north.kind());
+                assert_eq!(stem.drop(), north.drop());
+                assert_eq!(stem.base(), north.base());
+                assert_eq!(stem.hardness(), north.hardness());
                 ids.push(stem.0);
                 for upper in [false, true] {
                     let b = small_dripleaf(facing, upper, wet);
