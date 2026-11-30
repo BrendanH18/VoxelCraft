@@ -341,11 +341,11 @@ mod tests {
     fn lan_guests_see_a_piglin_fight() {
         for kind in [MobKind::Piglin, MobKind::PiglinBrute] {
             let mut host = Mob::new(kind, DVec3::ZERO, 0.0);
-            host.nether.as_mut().unwrap().weapon = crate::entity::nether::Weapon::GoldenAxe;
+            host.set_nether_weapon(crate::entity::nether::Weapon::GoldenAxe);
             host.ai = super::super::Ai::Chase;
             host.swing.anim = 0.5;
             let mut guest = Mob::new(kind, DVec3::ZERO, 0.0);
-            guest.nether.as_mut().unwrap().weapon = crate::entity::nether::Weapon::GoldenAxe;
+            guest.set_nether_weapon(crate::entity::nether::Weapon::GoldenAxe);
             guest.swing.anim = 0.5;
             let arm = |m: &Mob| pose(m, 0.0, 1.0)[3].rot;
             assert!(arm(&host).angle_between(arm(&guest)) > 0.1, "{kind:?}: the fight shows");

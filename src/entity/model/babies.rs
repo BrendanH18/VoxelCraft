@@ -616,8 +616,11 @@ mod tests {
         let mut foal = baby(MobKind::Horse);
         foal.mount.as_mut().unwrap().marking = 0;
         let plain = pose(&foal, 0.0, 0.0, Quat::IDENTITY).unwrap().len();
-        foal.mount.as_mut().unwrap().marking = 3;
-        assert_eq!(pose(&foal, 0.0, 0.0, Quat::IDENTITY).unwrap().len(), plain + 1);
+        // R6b: the body's flanks, the four legs and the face.
+        for marking in 1..=4 {
+            foal.mount.as_mut().unwrap().marking = marking;
+            assert_eq!(pose(&foal, 0.0, 0.0, Quat::IDENTITY).unwrap().len(), plain + 6, "marking {marking}");
+        }
         let wild = pose(&baby(MobKind::Llama), 0.0, 0.0, Quat::IDENTITY).unwrap().len();
         assert_eq!(pose(&baby(MobKind::TraderLlama), 0.0, 0.0, Quat::IDENTITY).unwrap().len(), wild + 1);
         let mut cub = baby(MobKind::ZombieVillager);
