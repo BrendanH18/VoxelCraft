@@ -46,6 +46,8 @@ impl World {
         if self.tile_drops {
             self.spill_block(cell, block);
         }
+        // v1.0 R15b (AUT-01b): `destroyBlock`'s `block_destroy` (no entity).
+        self.post_destroyed(cell, block);
         Some(block)
     }
 

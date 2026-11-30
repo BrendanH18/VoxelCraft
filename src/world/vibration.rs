@@ -632,6 +632,13 @@ impl World {
         self.emit_game_event(block_center(p), event, source, affected);
     }
 
+    /// v1.0 R15b (AUT-01b): `Level.destroyBlock`'s `block_destroy` from no
+    /// entity for `old`, gone from `p`: a block whose `updateShape` lost its
+    /// support (`Block.updateOrDestroy`) or whose scheduled tick broke it.
+    pub fn post_destroyed(&mut self, p: IVec3, old: Block) {
+        self.emit_block_event(p, GameEvent::BlockDestroy, EventSource::NONE, Some(old));
+    }
+
     /// A mob changed the block at `cell` from `from` to `to`
     /// ([`crate::entity::EntityEvent::AnimalBlock`]), posting Java's event:
     /// `block_place` for a laid turtle egg or frogspawn
@@ -640,6 +647,12 @@ impl World {
     /// a mob broke (`Level.destroyBlock`). A sheep's grass and a silverfish
     /// merging into stone post nothing. Returns whether it changed.
     pub fn animal_block(&mut self, cell: IVec3, from: Block, to: Block) -> bool {
+        self.animal_block_by(cell, from, to, None)
+    }
+
+    /// [`World::animal_block`] with the mob behind a break (v1.0 R15b:
+    /// `destroyBlock(pos, drop, mob)` posts from it).
+    pub fn animal_block_by(&mut self, cell: IVec3, from: Block, to: Block, by: Option<u32>) -> bool {
         if self.get_block(cell) != Some(from) || !self.set_block(cell, to) {
             return false;
         }
@@ -651,7 +664,8 @@ impl World {
         } else {
             return true;
         };
-        self.emit_block_event(cell, event, EventSource::NONE, Some(affected));
+        let source = by.map_or(EventSource::NONE, EventSource::mob);
+        self.emit_block_event(cell, event, source, Some(affected));
         true
     }
 

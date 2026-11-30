@@ -36,6 +36,8 @@ pub struct Bobber {
     ground_time: f32,
     /// Seconds of fractional ticks waiting to be applied to the bite clock.
     tick_acc: f32,
+    /// R16b: a fish bit since the last update (`FISHING_BOBBER_SPLASH`).
+    pub(super) splashed: bool,
     time_until_lured: i32,
     time_until_hooked: i32,
     nibble: i32,
@@ -87,6 +89,7 @@ impl Bobber {
             on_ground: false,
             ground_time: 0.0,
             tick_acc: 0.0,
+            splashed: false,
             time_until_lured: 0,
             time_until_hooked: 0,
             nibble: 0,
@@ -132,6 +135,14 @@ impl Bobber {
         // v1.0 gap Track 8d: `applyEffectsFromBlocks` after the move, then
         // `baseTick`'s burn.
         super::projectile::tick_fire(&mut self.fire, world, start, self.pos, 0.125, 0.25);
+        // v1.0 R15b (ENV-01a): `Projectile`'s bubble column pushes, unless
+        // it hangs from a mob.
+        if !matches!(self.state, State::Hooked)
+            && let Some(dy) =
+                super::projectile::bubble_columns(world, start, self.pos, 0.125, 0.25, self.vel.y / 20.0, false)
+        {
+            self.vel.y = dy * 20.0;
+        }
         true
     }
 
@@ -304,6 +315,7 @@ impl Bobber {
             if self.time_until_hooked <= 0 {
                 self.nibble = 20 + (rng.next_f32() * 21.0) as i32;
                 self.biting = true;
+                self.splashed = true;
             }
         } else if self.time_until_lured > 0 {
             self.time_until_lured -= step;

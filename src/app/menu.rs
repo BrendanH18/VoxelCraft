@@ -72,6 +72,29 @@ impl OptionsHost for Game {
         self.difficulty_locked = true;
     }
 
+    fn personal_game_mode(&self) -> Option<GameMode> {
+        self.lan.client.is_none().then_some(self.session.mode)
+    }
+
+    fn set_personal_game_mode(&mut self, mode: GameMode) {
+        if !self.hardcore && self.lan.client.is_none() && mode != self.session.mode {
+            self.set_mode(mode);
+        }
+    }
+
+    fn game_rules(&self) -> Option<voxelcraft::rules::GameRules> {
+        self.lan.client.is_none().then(|| self.gamerules.clone())
+    }
+
+    fn set_game_rules(&mut self, rules: voxelcraft::rules::GameRules) {
+        if self.hardcore || self.lan.client.is_some() {
+            return;
+        }
+        self.gamerules = rules;
+        // As `/gamerule` does for the rule the world keeps a copy of.
+        self.world.set_tile_drops(self.gamerules.bool("block_drops"));
+    }
+
     fn set_difficulty(&mut self, level: Difficulty) {
         if self.hardcore || self.difficulty_locked {
             return;

@@ -87,7 +87,9 @@ impl HandAnim {
     /// Advances equip/swing animation. Walking bob is shared with the camera.
     /// `swap_scale` is the session's `getItemSwapScale`: the hand dips on an
     /// item switch and after every attack or miss, rising as the charge returns.
-    pub(super) fn update(&mut self, dt: f32, held: Option<Item>, swap_scale: f32, draw: Option<u32>) {
+    /// v1.0 R15b: `busy` (`isHandsBusy`, steering a boat) takes both hands
+    /// down at 0.4 a tick.
+    pub(super) fn update(&mut self, dt: f32, held: Option<Item>, swap_scale: f32, draw: Option<u32>, busy: bool) {
         self.draw = draw;
         for swing in [&mut self.swing, &mut self.off_swing] {
             if let Some(t) = swing {
@@ -103,7 +105,7 @@ impl HandAnim {
         while self.tick_time >= TICK {
             self.tick_time -= TICK;
             self.previous_height = self.height;
-            let target = if held == self.shown { swap_scale * swap_scale * swap_scale } else { 0.0 };
+            let target = if busy || held != self.shown { 0.0 } else { swap_scale * swap_scale * swap_scale };
             self.height += (target - self.height).clamp(-0.4, 0.4);
             if self.height < 0.1 {
                 self.shown = held;
@@ -112,7 +114,7 @@ impl HandAnim {
             // while the item shown differs, with no attack charge.
             self.off_previous_height = self.off_height;
             let same = self.off_held.map(|s| s.item) == self.off_shown.map(|s| s.item);
-            self.off_height += (if same { 1.0 } else { 0.0 } - self.off_height).clamp(-0.4, 0.4);
+            self.off_height += (if same && !busy { 1.0 } else { 0.0 } - self.off_height).clamp(-0.4, 0.4);
             if self.off_height < 0.1 || same {
                 self.off_shown = self.off_held;
             }
@@ -178,6 +180,8 @@ impl HandAnim {
             view: glam::Vec3::ZERO,
             // The host's own come from its settings where its model is drawn.
             model_parts: Default::default(),
+            // v1.0 R17c: likewise Main Hand (`Bot::dress` for others).
+            left_handed: false,
         }
     }
 
@@ -236,6 +240,8 @@ impl HandAnim {
                 let (stack, swing, equip, draw_ticks) = self.off_view();
                 Hand { stack, swing, equip, draw_ticks, ..Default::default() }
             })),
+            // v1.0 R17c: set from Main Hand where the host's view is built.
+            left_handed: false,
         }
     }
 }
@@ -246,7 +252,7 @@ mod tests {
 
     fn run(h: &mut HandAnim, ticks: u32, held: Option<Item>, scale: f32) {
         for _ in 0..ticks {
-            h.update(TICK, held, scale, None);
+            h.update(TICK, held, scale, None, false);
         }
     }
 
@@ -265,9 +271,9 @@ mod tests {
         assert_eq!((h.height, h.equip()), (1.0, 0.0));
         h.swing();
         assert!(h.view(0.0, 1.0, 0.0).swing == 0.0);
-        h.update(0.15, stick, 1.0, None);
+        h.update(0.15, stick, 1.0, None, false);
         assert!((h.view(0.0, 1.0, 0.0).swing - 0.5).abs() < 1e-5);
-        h.update(0.2, stick, 1.0, None);
+        h.update(0.2, stick, 1.0, None, false);
         assert_eq!(h.view(0.0, 1.0, 0.0).swing, 0.0, "done");
     }
 
@@ -316,11 +322,11 @@ mod tests {
         h.swing();
         h.swing_off();
         assert_eq!(h.view(0.0, 1.0, 0.0).swing, 0.0);
-        h.update(0.15, None, 1.0, Some(5));
+        h.update(0.15, None, 1.0, Some(5), false);
         assert!((h.off_view().1 - 0.5).abs() < 1e-5);
         // Drawing from the off-hand: its view carries the draw, not the main's.
         h.set_off(Some(bow), true, 25);
-        h.update(TICK, None, 1.0, Some(6));
+        h.update(TICK, None, 1.0, Some(6), false);
         assert!(h.off_view().3.is_some());
         assert!(h.view(0.0, 1.0, 0.0).draw_ticks.is_none());
         assert!(h.view(0.0, 1.0, 0.0).off.unwrap().draw_ticks.is_some());

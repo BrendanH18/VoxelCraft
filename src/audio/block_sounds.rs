@@ -320,6 +320,11 @@ pub const GAIN: [f32; 5] = [1.0, 0.9, 0.55 / 0.15, 0.45 / 0.25, 0.8 / 0.5];
 /// What to play for `cue` of `block`: the sound, gain and pitch, by Java's
 /// formulas; the shared material sound for states with no Java block.
 pub fn play(block: Block, cue: BlockCue) -> Option<(Sound, f32, f32)> {
+    // R16b: `DriedGhastBlock.setPlacedBy`: placed in water it plays
+    // `place_in_water` at 1 and 1 (its own place event is silent).
+    if matches!(cue, BlockCue::Place) && voxelcraft::world::dried_ghast::decode(block).is_some_and(|s| s.waterlogged) {
+        return Some((Sound::Event(voxelcraft::event_cues::Cue::DriedGhastPlaceInWater), 1.0, 1.0));
+    }
     let Some((name, t)) = sound_type(block) else {
         let m = super::sounds::material(block);
         let sound = match cue {

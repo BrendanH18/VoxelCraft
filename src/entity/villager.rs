@@ -308,6 +308,10 @@ pub struct Villager {
     /// copied in by the raid tick (not saved); [`Villager::priced_for`]
     /// passes the owner's to [`Villager::priced_with_hero`].
     pub heroes: Vec<(super::PlayerId, u8)>,
+    /// v1.0 R17c: on a LAN guest's copy, the first cost's count its host
+    /// prices each offer at for that guest (`getCostA`; 0 for none), so the
+    /// guest's screen shows its own discounts. Never set on the host.
+    pub view_prices: Option<[u8; 10]>,
 }
 impl Mob {
     /// What a LAN client's trading screen shows: merchant id, profession, level, xp and offers.
@@ -321,6 +325,14 @@ impl Mob {
             "wandering": v.wandering,
             "offers": v.offers.map(|o| o.map(Offer::save)),
         }))
+    }
+    /// v1.0 R17c: [`Mob::trade_view`] with the first costs `owner` pays
+    /// (`prices`), for a LAN guest's screen.
+    pub fn trade_view_for(&self, owner: super::PlayerId) -> Option<Value> {
+        let mut view = self.trade_view()?;
+        let v = self.villager.as_ref()?;
+        view["prices"] = json!(v.offers.map(|o| o.map_or(0, |o| v.priced_for(o, owner).count)));
+        Some(view)
     }
     /// Applies [`Mob::trade_view`] to a client's copy of the merchant.
     pub fn apply_trade_view(&mut self, t: &Value) {
@@ -336,6 +348,13 @@ impl Mob {
                 *slot = Offer::load(o);
             }
         }
+        v.view_prices = t["prices"].as_array().map(|p| {
+            let mut out = [0; 10];
+            for (slot, n) in out.iter_mut().zip(p) {
+                *slot = n.as_u64().unwrap_or(0).min(u8::MAX as u64) as u8;
+            }
+            out
+        });
     }
 }
 
@@ -384,6 +403,7 @@ impl Villager {
             dims: [None; 4],
             special: None,
             heroes: Vec::new(),
+            view_prices: None,
         }
     }
     pub fn observation(&self) -> Value {
@@ -414,6 +434,12 @@ impl Villager {
     /// (a Hero of the Village effect ending, or the trade's own gossip,
     /// changes them only at the next `updateSpecialPrices`).
     pub fn priced_for(&self, offer: Offer, owner: super::PlayerId) -> Stack {
+        if let Some(prices) = &self.view_prices
+            && let Some(i) = self.offers.iter().position(|o| *o == Some(offer))
+            && prices[i] > 0
+        {
+            return Stack { count: prices[i], ..offer.cost };
+        }
         if let Some((p, reputation, hero)) = self.special
             && p == owner
             && self.customer == Some(owner)
@@ -636,9 +662,7 @@ impl Villager {
             let mut left = cost.count;
             for s in &mut slots {
                 if let Some(stack) = s
-                    && stack.item == cost.item
-                    && stack.enchants == cost.enchants
-                    && stack.damage == 0
+                    && pays(stack, &cost)
                 {
                     let n = left.min(stack.count);
                     left -= n;
@@ -668,9 +692,114 @@ impl Villager {
             return Err("inventory full");
         }
         inv.slots = slots;
+        Ok(self.notify_trade(index, owner))
+    }
+
+    /// v1.0 R17c: `MerchantOffer.satisfiedBy(buyA, buyB)` for offer
+    /// `index` at `owner`'s price: `a` is the first cost's item with at
+    /// least its price (`getModifiedCostCount`), and `b` the second cost
+    /// (or empty when the offer has none).
+    pub fn satisfied_by(&self, index: usize, a: Option<Stack>, b: Option<Stack>, owner: super::PlayerId) -> bool {
+        let Some(offer) = self.offers.get(index).copied().flatten() else { return false };
+        let price = self.priced_for(offer, owner);
+        if !a.is_some_and(|a| pays(&a, &price) && a.count >= price.count) {
+            return false;
+        }
+        match offer.second {
+            None => b.is_none(),
+            Some(cost) => b.is_some_and(|b| pays(&b, &cost) && b.count >= cost.count),
+        }
+    }
+
+    /// v1.0 R17c: `MerchantOffers.getRecipeFor(buyA, buyB, selectionHint)`
+    /// over the offers in list order (the array's filled entries): a hint
+    /// past the first offer checks only that offer; the first offer's (or
+    /// none) checks them all.
+    fn recipe_for(
+        &self,
+        a: Option<Stack>,
+        b: Option<Stack>,
+        hint: Option<usize>,
+        owner: super::PlayerId,
+    ) -> Option<usize> {
+        let list: Vec<usize> = (0..self.offers.len()).filter(|&i| self.offers[i].is_some()).collect();
+        match hint.and_then(|h| list.iter().position(|&i| i == h)) {
+            Some(pos) if pos > 0 => self.satisfied_by(list[pos], a, b, owner).then_some(list[pos]),
+            _ => list.into_iter().find(|&i| self.satisfied_by(i, a, b, owner)),
+        }
+    }
+
+    /// v1.0 R17c: `MerchantContainer.updateSellItem` for the payment slots
+    /// `payment` and selection hint `hint`: the active offer (with whether
+    /// it is paid by the slots swapped) and the result slot's stack. An
+    /// out-of-stock offer stays active with no result; an explorer map
+    /// still looking for its destination sells nothing yet.
+    pub fn sell_item(
+        &self,
+        payment: [Option<Stack>; 2],
+        hint: Option<usize>,
+        owner: super::PlayerId,
+    ) -> (Option<(usize, bool)>, Option<Stack>) {
+        let (a, b) = if payment[0].is_none() { (payment[1], None) } else { (payment[0], payment[1]) };
+        if a.is_none() {
+            return (None, None);
+        }
+        let sells = |i: usize| self.offers[i].is_some_and(|o| o.stocked() && map_ready(o.output));
+        let first = self.recipe_for(a, b, hint, owner);
+        if let Some(i) = first.filter(|&i| sells(i)) {
+            return (Some((i, false)), self.offers[i].map(|o| o.output));
+        }
+        match self.recipe_for(b, a, hint, owner) {
+            Some(i) if sells(i) => (Some((i, true)), self.offers[i].map(|o| o.output)),
+            _ => (first.map(|i| (i, false)), None),
+        }
+    }
+
+    /// v1.0 R17c: `MerchantResultSlot.onTake`: the payment slots pay for
+    /// the active offer (`offer.take(buyA, buyB) || offer.take(buyB,
+    /// buyA)`, each shrinking by the price), then `notifyTrade`. Returns
+    /// the result and the experience orb's size, or `None` when the slots
+    /// don't buy anything.
+    pub fn take_from_payment(
+        &mut self,
+        payment: &mut [Option<Stack>; 2],
+        hint: Option<usize>,
+        owner: super::PlayerId,
+    ) -> Option<(Stack, u32)> {
+        let (Some((index, _)), Some(result)) = self.sell_item(*payment, hint, owner) else { return None };
+        let offer = self.offers[index]?;
+        let price = self.priced_for(offer, owner);
+        let [x, y] = *payment;
+        let (pa, pb) = if self.satisfied_by(index, x, y, owner) {
+            (0, 1)
+        } else if self.satisfied_by(index, y, x, owner) {
+            (1, 0)
+        } else {
+            return None;
+        };
+        let shrink = |slot: &mut Option<Stack>, n: u8| {
+            if let Some(s) = slot {
+                s.count -= n.min(s.count);
+                if s.count == 0 {
+                    *slot = None;
+                }
+            }
+        };
+        shrink(&mut payment[pa], price.count);
+        if let Some(cost) = offer.second {
+            shrink(&mut payment[pb], cost.count);
+        }
+        Some((result, self.notify_trade(index, owner)))
+    }
+
+    /// `AbstractVillager.notifyTrade` and `rewardTradeXp` after offer
+    /// `index` was paid for: a use, the trading gossip, the villager's
+    /// experience and promotion. Returns the experience orb's size.
+    fn notify_trade(&mut self, index: usize, owner: super::PlayerId) -> u32 {
+        let offer = self.offers[index].expect("a paid offer");
         self.offers[index].as_mut().unwrap().uses += 1;
         if self.wandering {
-            return Ok(3 + (hash(self.seed ^ self.offers[index].unwrap().uses as u64) % 4) as u32);
+            return 3 + (hash(self.seed ^ self.offers[index].unwrap().uses as u64) % 4) as u32;
         }
         // Java's `TRADE` reputation event: two trading gossip.
         self.gossip.add(owner, super::villager_gossip::TRADING, 2);
@@ -683,9 +812,21 @@ impl Villager {
             self.level += 1;
             self.unlock();
         }
-        Ok(3 + (hash(self.seed ^ self.xp as u64 ^ self.offers[index].unwrap().uses as u64) % 4) as u32
-            + if promoted { 5 } else { 0 })
+        3 + (hash(self.seed ^ self.xp as u64 ^ self.offers[index].unwrap().uses as u64) % 4) as u32
+            + if promoted { 5 } else { 0 }
     }
+}
+
+/// Whether `stack` is the item a cost asks for (`ItemCost.test`): the same
+/// item and enchantments, undamaged.
+pub fn pays(stack: &Stack, cost: &Stack) -> bool {
+    stack.item == cost.item && stack.enchants == cost.enchants && stack.damage == 0
+}
+
+/// Whether an offer's result can be handed over: an explorer map needs its
+/// destination first ([`Entities::prepare_merchant_maps`]).
+pub fn map_ready(output: Stack) -> bool {
+    !(output.item.is_map() && output.item != Item::MAP && output.map_id.is_none())
 }
 
 /// Java `Villager.updateSpecialPrices` for one offer: `-floor(reputation *
@@ -884,6 +1025,32 @@ impl Entities {
             m.effects.add(crate::simulation::effects::Effect::Regeneration, 0, 200);
         }
         Ok(xp)
+    }
+    /// v1.0 R17c: taking merchant `id`'s result slot (`MerchantResultSlot.onTake`)
+    /// with `owner`'s payment slots ([`Villager::take_from_payment`]): the
+    /// result and the experience orb, with `rewardTradeXp`'s Regeneration
+    /// on a promotion.
+    pub fn take_trade(
+        &mut self,
+        id: u64,
+        payment: &mut [Option<Stack>; 2],
+        hint: Option<usize>,
+        owner: super::PlayerId,
+    ) -> Option<(Stack, u32)> {
+        let m = self.mobs.iter_mut().find(|m| m.alive() && m.villager.as_ref().is_some_and(|v| v.id == id))?;
+        if !matches!(m.kind, MobKind::Villager | MobKind::WanderingTrader)
+            || m.age < 0
+            || m.villager.as_ref().unwrap().sleeping
+        {
+            return None;
+        }
+        let v = m.villager.as_mut().unwrap();
+        let level = v.level;
+        let taken = v.take_from_payment(payment, hint, owner)?;
+        if m.kind == MobKind::Villager && m.villager.as_ref().unwrap().level > level {
+            m.effects.add(crate::simulation::effects::Effect::Regeneration, 0, 200);
+        }
+        Some(taken)
     }
     pub fn target_merchant(&self, world: &crate::world::World, eye: DVec3, dir: DVec3, reach: f64) -> Option<u64> {
         let m = &self.mobs[self.target_villager(world, eye, dir, reach)?];
@@ -2326,5 +2493,80 @@ mod resident_tests {
         assert_eq!(Resident::parse("pig:persistent"), Some(Resident::Pig));
         assert_eq!(Resident::parse("armor_stand"), Some(Resident::ArmorStand));
         assert_eq!(Resident::parse("parrot"), None);
+    }
+}
+
+#[cfg(test)]
+mod merchant_menu_tests {
+    use super::*;
+    use crate::entity::PlayerId;
+
+    fn offer(cost: Stack, second: Option<Stack>, output: Stack) -> Offer {
+        Offer { cost, second, output, uses: 0, max_uses: 12, xp: 5, demand: 0, multiplier: 0.05 }
+    }
+
+    fn farmer() -> Villager {
+        let mut v = Villager::new(3, 9);
+        v.profession = Profession::Farmer;
+        v.offers[0] = Some(offer(Stack::new(Item::EMERALD, 1), None, Stack::new(Item::BREAD, 6)));
+        v.offers[2] = Some(offer(Stack::new(Item::EMERALD, 1), None, Stack::new(Item::APPLE, 4)));
+        v.offers[3] =
+            Some(offer(Stack::new(Item::EMERALD, 3), Some(Stack::new(Item::BOOK, 1)), Stack::new(Item::PAPER, 9)));
+        v
+    }
+
+    #[test]
+    fn the_selection_hint_past_the_first_offer_checks_only_that_offer() {
+        let v = farmer();
+        let pay = [Some(Stack::new(Item::EMERALD, 4)), None];
+        let host = PlayerId::HOST;
+        // No hint, or the first offer's: the first offer the slots pay for.
+        assert_eq!(v.sell_item(pay, None, host), (Some((0, false)), Some(Stack::new(Item::BREAD, 6))));
+        assert_eq!(v.sell_item(pay, Some(0), host).1, Some(Stack::new(Item::BREAD, 6)));
+        // The apple offer (list position 1) is the hint: only it.
+        assert_eq!(v.sell_item(pay, Some(2), host), (Some((2, false)), Some(Stack::new(Item::APPLE, 4))));
+        // The paper offer needs its book: nothing, though bread is paid for.
+        assert_eq!(v.sell_item(pay, Some(3), host), (None, None));
+        let with_book = [Some(Stack::new(Item::BOOK, 1)), Some(Stack::new(Item::EMERALD, 3))];
+        // Swapped slots pay too (`getRecipeFor(buyB, buyA)`).
+        assert_eq!(v.sell_item(with_book, Some(3), host), (Some((3, true)), Some(Stack::new(Item::PAPER, 9))));
+        assert!(!v.satisfied_by(3, Some(Stack::new(Item::EMERALD, 2)), Some(Stack::new(Item::BOOK, 1)), host));
+    }
+
+    #[test]
+    fn taking_from_the_payment_slots_shrinks_them_by_the_price_and_counts_the_trade() {
+        let mut v = farmer();
+        // Alone, so no other one-emerald offer answers the payment.
+        v.offers[2] = None;
+        v.offers[0].as_mut().unwrap().demand = 40;
+        // Demand raises the price: 1 + floor(1 * 40 * 0.05) = 3.
+        assert_eq!(v.priced(v.offers[0].unwrap()).count, 3);
+        let mut pay = [Some(Stack::new(Item::EMERALD, 2)), None];
+        assert_eq!(v.take_from_payment(&mut pay, None, PlayerId::HOST), None);
+        pay[0] = Some(Stack::new(Item::EMERALD, 5));
+        let (result, xp) = v.take_from_payment(&mut pay, None, PlayerId::HOST).unwrap();
+        assert_eq!(result, Stack::new(Item::BREAD, 6));
+        assert!((3..=6).contains(&xp));
+        assert_eq!(pay, [Some(Stack::new(Item::EMERALD, 2)), None]);
+        assert_eq!(v.offers[0].unwrap().uses, 1);
+        assert_eq!(v.xp, 5);
+        // Out of stock: the offer stays active with no result.
+        v.offers[0].as_mut().unwrap().uses = 12;
+        assert_eq!(
+            v.sell_item([Some(Stack::new(Item::EMERALD, 9)), None], None, PlayerId::HOST),
+            (Some((0, false)), None)
+        );
+    }
+
+    #[test]
+    fn a_guest_copy_shows_the_prices_its_host_sent() {
+        let mut v = farmer();
+        let o = v.offers[3].unwrap();
+        assert_eq!(v.priced_for(o, PlayerId(4)).count, 3);
+        let mut prices = [0; 10];
+        prices[3] = 1;
+        v.view_prices = Some(prices);
+        assert_eq!(v.priced_for(o, PlayerId(4)).count, 1);
+        assert_eq!(v.priced_for(v.offers[0].unwrap(), PlayerId(4)).count, 1);
     }
 }

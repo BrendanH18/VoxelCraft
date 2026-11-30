@@ -206,8 +206,10 @@ impl Game {
         let colour = crate::world::wood::entities::text_color(side.color).map(|c| f32::from(c) / 255.0);
         let colour = [colour[0], colour[1], colour[2], 1.0];
         let width = sign.max_line_width() as i32;
+        // v1.0 R17c: `SignEditScreen.TEXT_SCALE` (a hanging sign's is 1).
+        let scale = if sign.hanging() { 1.0 } else { 0.976_562_8 };
         let lines = std::array::from_fn(|i| {
-            TextField::with_text(&side.lines[i], MAX_LINE_CHARS).max_width(width).on_sign(colour)
+            TextField::with_text(&side.lines[i], MAX_LINE_CHARS).max_width(width).on_sign(colour).sign_scale(scale)
         });
         let wall = matches!(sign.mount, crate::world::wood::signs::Mount::Wall { .. });
         let editor = SignEdit { cell, front, hanging: sign.hanging(), wall, board, lines };
