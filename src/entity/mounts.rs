@@ -2215,6 +2215,13 @@ mod tests {
             raining: false,
             dimension: crate::world::terrain::Dimension::Overworld,
         };
+        // R11b: the target found, the llama's selector starts
+        // `RangedAttackGoal`, which aims and spits while it runs.
+        e.tick_llamas(&ctx);
+        assert!(e.thrown.is_empty() && !e.mobs[0].look.looking(), "no aim before the goal runs");
+        let w = crate::physics::test_util::Grid::flat(63);
+        e.mobs[0].run_goals(&w, &ctx, &mut Rng::new(1));
+        assert!(e.mobs[0].slot_running(crate::entity::mob::registered::Slot::Spit));
         let mut ticks = 0;
         while e.thrown.is_empty() {
             e.tick_llamas(&ctx);
