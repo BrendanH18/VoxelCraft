@@ -142,7 +142,7 @@ fn skeletons_draw_for_20_ticks_and_shoot_on_javas_interval() {
         let mut shots = Vec::new();
         let (mut drew, mut flew) = (false, false);
         for tick in 0..400 {
-            e.update(0.05, &world, &c);
+            e.update_difficulty(0.05, &world, &c, difficulty);
             drew |= e.mobs[s].drawing_bow();
             flew |= e.arrows.iter().any(|a| a.shooter == Some(uid));
             // The tick it looses the arrow: the draw ends and `attackTime`
