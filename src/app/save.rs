@@ -52,6 +52,7 @@ impl Game {
         props.insert("difficulty".to_string(), self.difficulty.name().to_string());
         props.insert("hardcore".to_string(), self.hardcore.to_string());
         props.insert("difficulty_locked".to_string(), self.difficulty_locked.to_string());
+        commands::record(&mut props, self.allow_commands, self.default_mode);
         props.insert("gamerules".to_string(), self.gamerules.serialize());
         props.insert("lan_rules".to_string(), self.lan.rules_text());
         props.insert(

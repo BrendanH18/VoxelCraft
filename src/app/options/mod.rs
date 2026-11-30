@@ -74,6 +74,20 @@ pub(super) trait OptionsHost: Host {
     }
     /// Replaces the world's game rules.
     fn set_game_rules(&mut self, _: voxelcraft::rules::GameRules) {}
+    /// v1.0 R17d: the world's Allow Cheats (`allowCommands`); `None` on the
+    /// title screen and for a LAN guest.
+    fn allow_commands(&self) -> Option<bool> {
+        None
+    }
+    /// Sets the world's Allow Cheats.
+    fn set_allow_commands(&mut self, _: bool) {}
+    /// v1.0 R17d: the world's default game mode (Java's world `GameType`);
+    /// `None` on the title screen and for a LAN guest.
+    fn default_game_mode(&self) -> Option<crate::app::GameMode> {
+        None
+    }
+    /// Sets the world's default game mode.
+    fn set_default_game_mode(&mut self, _: crate::app::GameMode) {}
 }
 
 /// Changes the settings, applying them if anything changed.

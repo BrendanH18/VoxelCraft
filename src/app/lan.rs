@@ -167,8 +167,14 @@ pub(super) struct Lan {
     pub profile: String,
     pub offline_render_distance: Option<i32>,
     pub mode: GameMode,
+    /// Command Access (Java 26.3's `guestCommandAccess`): guests'
+    /// commands, while the world allows commands. Off each time the world
+    /// opens, as Java's is.
     pub cheats: bool,
     pub pvp: bool,
+    /// v1.0 R17d: the world's default game mode changed while guests'
+    /// packets were being handled; players are put into it afterwards.
+    pub enforce_mode: bool,
     id: u32,
     sequence: u32,
     /// Inputs the host hasn't acknowledged, each with what the use button
@@ -279,11 +285,14 @@ impl Lan {
         format!("{},{}", u8::from(self.cheats), u8::from(self.pvp))
     }
 
-    /// Restores [`Lan::rules_text`] as the next session's defaults; command
-    /// line flags can still switch rules on. Malformed text keeps both off.
+    /// Restores [`Lan::rules_text`]'s PvP as the next session's default;
+    /// command line flags can still switch it on. Malformed text keeps it
+    /// off. v1.0 R17d: Command Access isn't restored: Java's
+    /// `IntegratedServer.guestCommandAccess` starts off each time the world
+    /// opens (the save still records it, for older versions).
     pub(super) fn restore_rules(&mut self, text: Option<&str>) {
         let mut parts = text.unwrap_or("").split(',').map(|v| v == "1");
-        self.cheats |= parts.next().unwrap_or(false);
+        let _cheats = parts.next();
         self.pvp |= parts.next().unwrap_or(false);
     }
 
@@ -788,7 +797,18 @@ impl Game {
                             }
                             self.agents.insert(name.clone(), a);
                         }
+                        // v1.0 R17d: `calculateGameModeForNewPlayer` with Java's
+                        // Force Game Mode on: outside Hardcore, a returning guest
+                        // without commands joins in the world's game mode.
+                        let level = voxelcraft::agent::PermissionLevel::guest(self.allow_commands, self.lan.cheats);
+                        let forced = (!self.hardcore && level < voxelcraft::agent::PermissionLevel::Gamemasters)
+                            .then_some(self.lan.mode);
                         let bot = self.agents.players.get_mut(&name).unwrap();
+                        if let Some(mode) = forced
+                            && bot.agent.session.mode != mode
+                        {
+                            bot.agent.set_mode(mode);
+                        }
                         bot.active = true;
                         peer.connection
                             .send(Packet::Welcome {
@@ -865,6 +885,10 @@ impl Game {
         }
         peers.retain(|p| !p.dead);
         self.lan.peers = peers;
+        // v1.0 R17d: a guest's `/defaultgamemode` while the world is open.
+        if std::mem::take(&mut self.lan.enforce_mode) {
+            self.enforce_default_mode();
+        }
         while let Some(message) = self.lan.messages.pop_front() {
             for peer in &mut self.lan.peers {
                 if peer.profile.is_some() {
@@ -1072,10 +1096,6 @@ impl Game {
                     peer.open = false;
                 }
             }
-            "/save-all" if self.lan.cheats => {
-                self.save();
-                let _ = peer.connection.send(Packet::Chat("Saved the game".into()));
-            }
             // v0.15 Track B: the book editor and lectern buttons, through
             // the same CLI commands and session rules.
             c if c.starts_with("book ") || c.starts_with("lectern ") => {
@@ -1103,12 +1123,29 @@ impl Game {
                 if !command.starts_with('/') {
                     return Err("Unknown LAN action".into());
                 }
+                // v1.0 R17d: a guest's level (`getCustomPermissionLevel`):
+                // `GAMEMASTER` with Command Access while the world allows
+                // commands, else level 0. A command above it doesn't exist
+                // for them, as in Java (`/save-all` needs the owner).
+                if !voxelcraft::agent::PermissionLevel::guest(self.allow_commands, self.lan.cheats).allows(command) {
+                    for line in voxelcraft::agent::unknown_command(command) {
+                        let _ = peer.connection.send(Packet::Chat(line));
+                    }
+                    return Ok(());
+                }
                 let parsed = Command::parse(command)?;
+                if let Command::DefaultGameMode(mode) = parsed {
+                    // The other guests are out of `lan.peers` while this one's
+                    // packets run: the game mode is enforced once they're back.
+                    self.default_mode = mode;
+                    self.lan.mode = mode;
+                    self.lan.enforce_mode = !self.hardcore;
+                    let line = format!("The default game mode is now {}", super::commands::long_mode_name(mode));
+                    let _ = peer.connection.send(Packet::Chat(line));
+                    return Ok(());
+                }
                 if !parsed.cheat() {
                     return Err("Only cheat commands are accepted here".into());
-                }
-                if parsed.cheat() && !self.lan.cheats {
-                    return Err("LAN cheats are disabled".into());
                 }
                 if matches!(
                     parsed,
@@ -3549,13 +3586,14 @@ mod tests {
         lan.cheats = true;
         let saved = lan.rules_text();
         assert_eq!(saved, "1,0");
+        // v1.0 R17d: Command Access starts off each time, as Java's does.
         let mut next = Lan::default();
         next.restore_rules(Some(&saved));
-        assert!(next.cheats && !next.pvp);
+        assert!(!next.cheats && !next.pvp);
         lan.pvp = true;
         let mut again = Lan::default();
         again.restore_rules(Some(&lan.rules_text()));
-        assert!(again.cheats && again.pvp);
+        assert!(!again.cheats && again.pvp);
         // A world saved before this was remembered, or with damaged text, keeps both off.
         for text in [None, Some(""), Some("x"), Some("0,0")] {
             let mut fresh = Lan::default();
