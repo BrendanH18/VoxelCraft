@@ -87,6 +87,7 @@ impl Agents {
             shape: b.agent.session.player.collision_shape(),
             gold_armor: voxelcraft::entity::nether::wears_gold(&b.agent.session.inventory.armor),
             held_item: b.agent.session.inventory.get(b.agent.selected).map(|s| s.item),
+            offhand_item: b.agent.session.inventory.offhand.map(|s| s.item),
             on_ground: b.agent.session.player.on_ground,
             health: b.agent.session.vitals.health,
             effects: b.agent.session.vitals.effects.mask(),

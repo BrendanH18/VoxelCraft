@@ -1509,7 +1509,7 @@ impl Mob {
         let tempted = ctx.players.iter().any(|p| {
             p.alive
                 && !p.spectator
-                && p.held_item == Some(crate::item::Item::TORCHFLOWER_SEEDS)
+                && p.holds(|i| i == crate::item::Item::TORCHFLOWER_SEEDS)
                 && p.pos.distance_squared(self.pos) < 100.0
         });
         !tempted

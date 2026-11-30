@@ -1130,6 +1130,9 @@ pub struct Target {
     pub blocking: bool,
     /// Selected food for animal temptation, shared by every input device.
     pub held_item: Option<crate::item::Item>,
+    /// R11b: the off-hand item, which `TemptGoal.shouldFollow` and
+    /// `BegGoal.playerHoldingInteresting` read as well as the main hand.
+    pub offhand_item: Option<crate::item::Item>,
     pub on_ground: bool,
     pub in_water: bool,
     /// `Player.isSwimming`: sprint-swimming (dolphins swim along).
@@ -1185,6 +1188,12 @@ impl Target {
         }
     }
 
+    /// R11b: whether either hand holds an item `wanted` accepts (Java's
+    /// `getItemInHand` over both `InteractionHand`s).
+    pub fn holds(&self, wanted: impl Fn(crate::item::Item) -> bool) -> bool {
+        self.held_item.is_some_and(&wanted) || self.offhand_item.is_some_and(&wanted)
+    }
+
     /// The player's eye position.
     pub fn eye(&self) -> DVec3 {
         self.pos + DVec3::Y * self.eye_height()
@@ -1237,6 +1246,7 @@ impl Target {
             shape: crate::player::SHAPE,
             gold_armor: false,
             held_item: None,
+            offhand_item: None,
             on_ground: true,
             in_water: false,
             swimming: false,

@@ -220,7 +220,8 @@ fn a_steering_passenger_disables_the_flags() {
     let tempt = index_of(MobKind::Pig, Slot::Table(2)).unwrap();
     assert!(e.mobs[i].goals.sel.running(tempt));
     e.mobs[i].head.carrying_mob = true;
-    for _ in 0..4 {
+    // R11b: the flags update when `tickCount % 5 == 0`.
+    for _ in 0..8 {
         e.mobs[i].run_goals(&w, &c, &mut rng);
     }
     assert_eq!(e.mobs[i].goals.sel.disabled(), MOVE | LOOK | JUMP);
@@ -235,7 +236,9 @@ fn a_steering_passenger_disables_the_flags() {
     assert!(e.mobs[i].goals.sel.running(tempt));
     // In a boat only `JUMP` is disabled.
     e.mobs[i].head.in_boat = true;
-    e.mobs[i].run_goals(&w, &c, &mut rng);
+    for _ in 0..5 {
+        e.mobs[i].run_goals(&w, &c, &mut rng);
+    }
     assert_eq!(e.mobs[i].goals.sel.disabled(), JUMP);
 }
 
@@ -456,4 +459,55 @@ fn a_reloaded_horse_runs_its_selector_again() {
         ran |= back.mobs[h].slot_running(Slot::RunAround);
     }
     assert!(ran);
+}
+
+/// R11b: `BegGoal.playerHoldingInteresting` and `TemptGoal.shouldFollow`
+/// look at both hands: a wolf begs at a bone in the off hand, and a cow
+/// follows wheat held there.
+#[test]
+fn begging_and_temptation_see_the_off_hand() {
+    let w = Grid::flat(0);
+    let mut p = player(1, DVec3::new(3.5, 0.0, 0.5), Some(Item::STICK));
+    p.offhand_item = Some(Item::BONE);
+    let c = ctx(vec![p]);
+    let mut e = Entities::new(7);
+    let wolf = spawn(&mut e, MobKind::Wolf, DVec3::new(0.5, 0.0, 0.5));
+    for _ in 0..4 {
+        e.update(0.05, &w, &c);
+    }
+    assert!(e.mobs[wolf].slot_running(Slot::Beg), "a bone in the off hand");
+    let mut p = player(1, DVec3::new(5.5, 0.0, 0.5), None);
+    p.offhand_item = Some(Item::WHEAT);
+    let c = ctx(vec![p]);
+    let mut e = Entities::new(3);
+    let cow = spawn(&mut e, MobKind::Cow, DVec3::new(0.5, 0.0, 0.5));
+    for _ in 0..20 {
+        e.update(0.05, &w, &c);
+    }
+    assert_eq!(holder(&e, cow, MOVE), Some(Slot::Table(2)), "tempted by the off hand");
+}
+
+/// R11b: `Mob.leashTooFarBehaviour`: a lead that snaps disables `MOVE`, so
+/// no goal holding it starts, until `updateControlFlags` (every fifth tick)
+/// enables it again.
+#[test]
+fn a_snapped_lead_disables_move_until_the_flags_update() {
+    let w = Grid::flat(0);
+    let c = ctx(vec![player(1, DVec3::new(20.5, 0.0, 0.5), None)]);
+    let mut e = Entities::new(31);
+    let i = spawn(&mut e, MobKind::Cow, DVec3::new(0.5, 0.0, 0.5));
+    let mut rng = crate::entity::Rng::new(2);
+    // Past the first update (`tickCount` 0 updates the flags).
+    e.mobs[i].run_goals(&w, &c, &mut rng);
+    e.mobs[i].leash = Some(crate::entity::leash::Leash::Player(PlayerId(1)));
+    e.tick_leashes(0.05, &w, &c);
+    assert!(e.mobs[i].leash.is_none(), "snapped past 12 blocks");
+    assert_eq!(e.mobs[i].goals.sel.disabled() & MOVE, MOVE);
+    e.mobs[i].run_goals(&w, &c, &mut rng);
+    assert_eq!(e.mobs[i].goals.sel.disabled() & MOVE, MOVE, "until the next fifth tick");
+    assert_eq!(holder(&e, i, MOVE), None);
+    for _ in 0..4 {
+        e.mobs[i].run_goals(&w, &c, &mut rng);
+    }
+    assert_eq!(e.mobs[i].goals.sel.disabled() & MOVE, 0, "enabled again within five ticks");
 }

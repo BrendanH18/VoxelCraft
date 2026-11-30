@@ -619,6 +619,10 @@ impl Entities {
             let distance = m.box_center().distance(holder.center());
             m.leash_close = false;
             if distance > snap {
+                // R11b: `Mob.leashTooFarBehaviour` drops the lead and
+                // disables `MOVE` until `updateControlFlags` (every fifth
+                // tick) or a close-range tick enables it again.
+                m.goals.sel.set_control_flags(super::mob::selector::MOVE, false);
                 self.drop_leash(i, true);
                 // R11: `tickLeash`'s `LEAD_BREAK` at the holder's feet.
                 self.lead_sound(Cue::Break, holder.pos);
@@ -646,6 +650,11 @@ impl Entities {
                 }
             } else {
                 m.leash_close = true;
+                // R11b: `PathfinderMob.closeRangeLeashBehaviour` enables `MOVE`
+                // for a mob that stays close to its holder and isn't panicking.
+                if !matches!(m.kind, MobKind::Allay | MobKind::HappyGhast) && m.ai != super::mob::Ai::Panic {
+                    m.goals.sel.set_control_flags(super::mob::selector::MOVE, true);
+                }
             }
             // `setYRot(getYRot() - angularMomentum)`, then friction.
             m.yaw -= m.leash_spin.to_radians() as f32;

@@ -436,7 +436,7 @@ pub(crate) struct Goals {
     pub wolf: Option<Box<super::wolf::WolfAi>>,
     /// R11b: a goal's spot chosen by its `canUse` (`RunAroundLikeCrazyGoal`'s
     /// `posX/Y/Z`).
-    pub spot: Option<DVec3>,
+    pub spot: Option<IVec3>,
     /// R11b: this tick's registered-table result, when the mount pass ran
     /// the selector before the rest of the mob's AI (so it runs once a tick).
     pub pre: Option<Option<(Option<DVec3>, f64)>>,
@@ -736,7 +736,7 @@ impl Mob {
                 t.alive
                     && !t.spectator
                     && t.pos.distance_squared(self.pos) <= 100.0
-                    && t.held_item.is_some_and(|i| tempted_by(kind, i))
+                    && t.holds(|i| tempted_by(kind, i))
             })
             .min_by(|a, b| a.pos.distance_squared(self.pos).total_cmp(&b.pos.distance_squared(self.pos)))
             .map(|t| t.id);

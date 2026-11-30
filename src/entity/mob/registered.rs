@@ -247,9 +247,10 @@ pub(crate) fn index_of(kind: MobKind, slot: Slot) -> Option<usize> {
     table(kind)?.iter().position(|g| g.slot == slot)
 }
 
-/// `BegGoal.playerHoldingInteresting`: a bone or wolf food in hand.
-fn interesting(item: Option<Item>) -> bool {
-    item.is_some_and(|i| i == Item::BONE || crate::entity::animals::wolf_food(i))
+/// `BegGoal.playerHoldingInteresting`: a bone or wolf food in either hand
+/// (R11b: the off hand too, [`crate::entity::Target::holds`]).
+fn interesting(i: Item) -> bool {
+    i == Item::BONE || crate::entity::animals::wolf_food(i)
 }
 
 /// `EatBlockGoal.IS_EDIBLE` (`#edible_for_sheep`) at the feet, or a grass
@@ -489,7 +490,7 @@ impl Mob {
     /// see (`TargetingConditions.forNonCombat().range(8)`) holding a bone or
     /// wolf food.
     fn beg_can_use<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx) -> bool {
-        let found = self.look_nearest_player(world, ctx, 8.0).filter(|t| interesting(t.held_item)).map(|t| t.id);
+        let found = self.look_nearest_player(world, ctx, 8.0).filter(|t| t.holds(interesting)).map(|t| t.id);
         self.goals.beg = found.map(|id| (id, 0));
         found.is_some()
     }
@@ -504,7 +505,7 @@ impl Mob {
     fn beg_can_continue(&self, ctx: &Ctx) -> bool {
         let left = self.goals.beg.map_or(0, |(_, l)| l);
         self.beg_player(ctx).is_some_and(|t| {
-            t.alive && t.pos.distance_squared(self.pos) <= 64.0 && left > 0 && interesting(t.held_item)
+            t.alive && t.pos.distance_squared(self.pos) <= 64.0 && left > 0 && t.holds(interesting)
         })
     }
 
@@ -525,7 +526,9 @@ impl Mob {
     }
 
     /// `Mob.updateControlFlags`: a mob passenger steering disables `MOVE`,
-    /// `LOOK` and `JUMP`; riding a boat disables `JUMP`.
+    /// `LOOK` and `JUMP`; riding a boat disables `JUMP`. R11b: `Mob.tick`
+    /// runs it when `tickCount % 5 == 0`, so a flag a lead disabled
+    /// (`leashTooFarBehaviour`) stays off until then.
     fn update_control_flags(&mut self) {
         let controlled = self.head.carrying_mob;
         let sel = &mut self.goals.sel;
@@ -544,8 +547,11 @@ impl Mob {
     ) -> Option<(Option<DVec3>, f64)> {
         let table = table(self.kind)?;
         let full = selector::full_update(self.goals.ticks, self.uid);
+        let flags = self.goals.ticks.is_multiple_of(5);
         self.goals.ticks = self.goals.ticks.wrapping_add(1);
-        self.update_control_flags();
+        if flags {
+            self.update_control_flags();
+        }
         let mut sel = self.goals.sel;
         sel.tick(specs(self.kind), full, &mut Animal { m: self, world, ctx, rng, table });
         self.goals.sel = sel;

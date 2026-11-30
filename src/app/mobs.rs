@@ -207,6 +207,7 @@ impl Game {
             shape: self.session.player.collision_shape(),
             gold_armor: crate::entity::nether::wears_gold(&self.session.inventory.armor),
             held_item: self.held_item(),
+            offhand_item: self.session.inventory.offhand.map(|s| s.item),
             on_ground: self.session.player.on_ground,
             health: self.session.vitals.health,
             effects: self.session.vitals.effects.mask(),

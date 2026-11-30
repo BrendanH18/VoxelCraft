@@ -1304,8 +1304,7 @@ pub(super) fn control<W: super::MobWorld + ?Sized>(
     // `RandomStandGoal` runs while the AI does (not while it rears). R11b: a
     // registered table runs it in its selector (the horse family's tables,
     // which register `RunAroundLikeCrazyGoal`; pigs and striders don't).
-    let registered =
-        super::mob::registered::index_of(mob.kind, super::mob::registered::Slot::RunAround).is_some();
+    let registered = super::mob::registered::index_of(mob.kind, super::mob::registered::Slot::RunAround).is_some();
     for _ in 0..ticks {
         let ai = !s.immobile() && !registered;
         s.rear_tick(mob.kind, ai, rng);
