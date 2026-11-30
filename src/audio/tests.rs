@@ -395,6 +395,9 @@ fn synthesis_is_fast() {
     // and the blocks' own sounds on first use, so the whole bank is reported,
     // not bounded: on Windows CI it ran 3.1 s beside
     // `lazy_block_sounds_are_the_eager_banks_bits`, which builds it too.
+    // Round 2's sounds took the startup bank to 3.9 s there; the Java
+    // events, environment cues, mob voices, warden and horns then joined
+    // the lazy sounds ([`Bank::lazy`]).
     let start = std::time::Instant::now();
     let startup = Bank::startup();
     let startup_ms = start.elapsed().as_secs_f64() * 1000.0;
@@ -801,7 +804,7 @@ fn lazy_block_sounds_are_the_eager_banks_bits() {
     assert_eq!(lazy.buffers.len(), eager.buffers.len());
     for sound in Sound::all() {
         assert_eq!(lazy.variants(sound), eager.variants(sound), "{}", sound.name());
-        // Only the blocks' own sounds wait for their first use.
+        // Only the lazy sounds ([`Bank::lazy`]) wait for their first use.
         assert_eq!(lazy.is_ready(sound), !Bank::lazy(sound), "{}", sound.name());
     }
     let lazy_bytes = eager.total_samples().saturating_sub(lazy.total_samples()) * 4;

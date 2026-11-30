@@ -1142,9 +1142,22 @@ impl Bank {
     }
 
     /// Sounds synthesized on first use: the blocks' own (v0.18 Track 9),
-    /// 229 s of audio that most sessions mostly never play.
+    /// 229 s of audio that most sessions mostly never play, and (v1.0 second
+    /// gap round) the Java events and environment cues, mob voices, the
+    /// warden and the goat horns: about 60% of the startup bank's
+    /// synthesis once round 2 had added its sounds, most of it rarely heard.
+    /// A first use renders on the audio thread before it plays, as a
+    /// block's does.
     pub fn lazy(sound: Sound) -> bool {
-        matches!(sound, Sound::Block(..))
+        matches!(
+            sound,
+            Sound::Block(..)
+                | Sound::Event(..)
+                | Sound::Environment(..)
+                | Sound::Mob(..)
+                | Sound::Warden(..)
+                | Sound::Horn(..)
+        )
     }
 
     /// Every buffer's place, none rendered yet.
