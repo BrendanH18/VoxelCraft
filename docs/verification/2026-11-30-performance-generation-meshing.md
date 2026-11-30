@@ -143,7 +143,6 @@ the tick scenes are `voxelcraft --bench-tick SCENE --bench-seconds 30
 | `time_overworld_generation` | generation 7 Overworld chunks, 5 × 5 columns round spawn and 3 × 3 at the hotspot, one thread |
 | `time_light_and_meshing` | `--bench`'s gameplay light initialization of 7 × 7 columns, then single-thread meshing of the inner 5 × 5 |
 | `time_stream_*` | `--bench`'s streaming pipeline on the worker pool: everything within the render distance generated, lit and meshed (seconds) |
-| `time_structure_lookups` | spawning's structure lookup alone, once a tick on a flight, with the shared structure cache churned (item 6) |
 
 ```sh
 # per build: the game and the lib test binary, then for example
@@ -248,8 +247,9 @@ Natural spawning's per-chunk check, `world_surface(x, z).is_some()`, scanned
 the column down from the top every tick for every chunk round each player.
 `World::has_world_surface` answers from the column's sky heightmap when it
 holds a block (only a block stops sky light; the heightmap is kept with
-every edit in sky-lit dimensions) and scans only columns whose heightmap
-is empty, and in the Nether and End. New test:
+every edit in sky-lit dimensions, the End included). It falls back to the
+scan in a dimension without sky light (the Nether) and in a column with no
+heightmap entry, such as one holding only blocks sky light passes. New test:
 `has_world_surface_agrees_with_the_surface_scan` (loaded and unloaded
 columns, and a column dug to the void and refilled).
 
@@ -324,7 +324,7 @@ one-worker ticks in 3 of 3), but nothing measured moved:
 | … its slowest lookup, ms (the cold first one) | 90.1 [89.1–91.0] | 88.6 [88.5–89.9] | 3 |
 | Lookup alone after a 2,400-block flight, slowest, ms | ≤ 0.004 | ≤ 0.003 | 5 |
 
-The lookup timing (`time_structure_lookups`) runs spawning's lookup once a
+The lookup timing (`time_structure_lookups`, removed with item 6) ran spawning's lookup once a
 tick along a flight at 12 blocks a second while the structures round four
 chunk columns within 256 blocks are looked up each tick, as streaming's
 generation does; its final form flies 2,400 blocks untimed first so the
