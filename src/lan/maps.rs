@@ -1,4 +1,5 @@
-//! v1.0 second gap round R7 (GEN-06): map images for LAN clients.
+//! v1.0 second gap round R7 (GEN-06): map images for LAN clients, from
+//! the desktop host and (R7c) the headless one.
 //!
 //! Java's server sends `ClientboundMapItemDataPacket` for every map a
 //! player carries (`MapItem.inventoryTick` → `MapItemSavedData
@@ -10,13 +11,13 @@
 
 use std::collections::BTreeMap;
 
-use voxelcraft::lan::{MAX_MAP_DECORATIONS, MapPacket};
-use voxelcraft::world::maps::{Decoration, MapData};
-use voxelcraft::world::terrain::Dimension;
+use crate::lan::{MAX_MAP_DECORATIONS, MapPacket};
+use crate::world::maps::{Decoration, MapData};
+use crate::world::terrain::Dimension;
 
 /// Maps a client has, as last sent.
 #[derive(Default)]
-pub(super) struct Sent {
+pub struct Sent {
     maps: BTreeMap<u32, MapData>,
 }
 
@@ -93,7 +94,7 @@ fn packet(id: u32, map: &MapData, patch: Option<(u8, u8, u8, u8, Vec<u8>)>) -> M
 
 /// A client's copy of map `p.id` after the packet: a new map takes the
 /// header; the patch lands on the image; the markers are replaced.
-pub(super) fn apply(maps: &mut BTreeMap<u32, MapData>, p: &MapPacket) {
+pub fn apply(maps: &mut BTreeMap<u32, MapData>, p: &MapPacket) {
     let dimension = match p.dimension {
         1 => Dimension::Nether,
         2 => Dimension::End,
@@ -149,8 +150,8 @@ mod tests {
         let next = sent.update(9, &host).expect("a change");
         assert_eq!(next.patch.as_ref().map(|p| (p.0, p.1, p.2, p.3)), Some((40, 50, 3, 2)));
         // Through the wire format too.
-        let frame = voxelcraft::lan::Packet::Map(Box::new(next)).encode().unwrap();
-        let voxelcraft::lan::Packet::Map(decoded) = voxelcraft::lan::Packet::decode(&frame[4..]).unwrap() else {
+        let frame = crate::lan::Packet::Map(Box::new(next)).encode().unwrap();
+        let crate::lan::Packet::Map(decoded) = crate::lan::Packet::decode(&frame[4..]).unwrap() else {
             panic!("a map packet")
         };
         apply(&mut client, &decoded);

@@ -23,6 +23,8 @@ struct Session {
     dead: bool,
     connected: std::time::Instant,
     sent: BTreeMap<(i32, i32, i32), Arc<ChunkData>>,
+    /// R7c (GEN-06): the map images this client has, as last sent.
+    maps: super::maps::Sent,
 }
 pub struct HeadlessHost {
     listener: Listener,
@@ -66,6 +68,7 @@ impl HeadlessHost {
                 dead: false,
                 connected: std::time::Instant::now(),
                 sent: BTreeMap::new(),
+                maps: Default::default(),
             });
         }
         let mut sessions = std::mem::take(&mut self.sessions);
@@ -168,6 +171,28 @@ impl HeadlessHost {
                     break;
                 }
                 s.sent.insert(key, data);
+            }
+            // R7c (GEN-06): the images of the maps the agent carries, as
+            // the desktop host sends them (Java's map data packets).
+            if !s.dead && s.connection.queued_bytes() <= 512 * 1024 {
+                let inventory = &agent.session.inventory;
+                let mut ids: Vec<u32> = inventory
+                    .slots
+                    .iter()
+                    .chain([&inventory.offhand, &inventory.cursor])
+                    .flatten()
+                    .filter_map(|s| s.map_id)
+                    .collect();
+                ids.sort_unstable();
+                ids.dedup();
+                s.maps.retain(|id| ids.binary_search(&id).is_ok());
+                for id in ids {
+                    if let Some(map) = self.world.maps.maps.get(&id)
+                        && let Some(packet) = s.maps.update(id, map)
+                    {
+                        let _ = s.connection.send(Packet::Map(Box::new(packet)));
+                    }
+                }
             }
             if s.dead || s.connection.send(Packet::State(json!({"tick":self.tick,"sequence":s.input.sequence,"harness":true,"state":agent.observe(&self.world,0)}))).and_then(|()|s.connection.flush()).is_err() {s.dead=true;s.connection.close("Client is too slow or disconnected");}
         }
