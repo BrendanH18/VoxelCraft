@@ -254,6 +254,29 @@ pub fn extendable(item: Item) -> bool {
     item == Item::FILLED_MAP
 }
 
+/// `MapId.addToTooltip` (R7b, GEN-06): the grey lines under a filled
+/// map's name. `data` is the map's saved data, if the client has it.
+/// Unnamed maps that aren't waiting on a crafting result show their id;
+/// locked maps say so; advanced tooltips (F3 + H) add the scale and level.
+pub fn tooltip_lines(stack: &Stack, data: Option<&MapData>, advanced: bool) -> Vec<String> {
+    let Some(id) = stack.map_id.filter(|_| has_map_id(stack)) else { return Vec::new() };
+    let Some(data) = data else { return vec!["Unknown Map".to_owned()] };
+    let post = stack.entity_data;
+    let mut out = Vec::new();
+    if stack.name.as_str().is_none() && post != POST_SCALE && post != POST_LOCK {
+        out.push(format!("Id #{id}"));
+    }
+    if data.locked || post == POST_LOCK {
+        out.push("Locked".to_owned());
+    }
+    if advanced {
+        let scale = (data.scale + u8::from(post == POST_SCALE)).min(MAX_SCALE);
+        out.push(format!("Scaling at 1:{}", 1u32 << scale));
+        out.push(format!("(Level {scale}/{MAX_SCALE})"));
+    }
+    out
+}
+
 /// A stack with a `map_id` (`DataComponents.MAP_ID`).
 pub fn has_map_id(stack: &Stack) -> bool {
     stack.map_id.is_some() && stack.item.is_map() && stack.item != Item::MAP
@@ -794,6 +817,34 @@ mod tests {
     /// The fixture's null entries (R7): every weathering copper block takes
     /// its age's colour (`WeatheringCopper`: orange, light grey terracotta,
     /// warped stem, warped nylium) and wheat is `PLANT`.
+    /// R7b: Java's `MapId` tooltip lines: the id on an unnamed map, the
+    /// lock, and with advanced tooltips the scale and level (a scaling
+    /// result shows the scale it will have).
+    #[test]
+    fn map_tooltips_follow_javas_map_id_lines() {
+        let mut storage = MapStorage::default();
+        let stack = storage.create(MapData::fresh(0, 0, 1, Dimension::Overworld, true, false), Item::FILLED_MAP);
+        let id = stack.map_id.unwrap();
+        let data = storage.maps.get(&id).cloned();
+        assert_eq!(tooltip_lines(&stack, data.as_ref(), false), vec![format!("Id #{id}")]);
+        assert_eq!(
+            tooltip_lines(&stack, data.as_ref(), true),
+            vec![format!("Id #{id}"), "Scaling at 1:2".to_owned(), "(Level 1/4)".to_owned()]
+        );
+        assert_eq!(tooltip_lines(&stack, None, false), vec!["Unknown Map".to_owned()]);
+        let scaling = Stack { entity_data: POST_SCALE, ..stack };
+        assert_eq!(
+            tooltip_lines(&scaling, data.as_ref(), true),
+            vec!["Scaling at 1:4".to_owned(), "(Level 2/4)".to_owned()]
+        );
+        let mut locked = data.clone().unwrap();
+        locked.locked = true;
+        assert_eq!(tooltip_lines(&stack, Some(&locked), false), vec![format!("Id #{id}"), "Locked".to_owned()]);
+        let named = stack.with_name("Home").unwrap();
+        assert!(tooltip_lines(&named, data.as_ref(), false).is_empty());
+        assert!(tooltip_lines(&Stack::new(Item::MAP, 1), None, false).is_empty());
+    }
+
     #[test]
     fn null_fixture_entries_take_javas_colours() {
         assert_eq!(block_color(Block::wheat(0)), 7);
