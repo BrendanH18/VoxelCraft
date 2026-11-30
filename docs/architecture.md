@@ -1561,6 +1561,10 @@ grow the block texture array, appending layers 4096–4223; other tracks
 redraw within their existing layers or record what they need. The rules
 of the reservations above apply.
 
+R6 moved the item icons' base layer from 4096 to 8192, so block layers
+4224–8191 are free; R6b takes 4224–4351 for 26.3's per-colour bed
+textures.
+
 | Block states | Item IDs | Texture layers | Track |
 | --- | --- | --- | --- |
 | — | 2002–2003 | — | R1. Player movement and poses |
@@ -1568,7 +1572,7 @@ of the reservations above apply.
 | — | 2006 | — | R3. Combat |
 | 14166–14197 | 2007–2016 | — | R4. Building blocks |
 | — | 2017–2021 | — | R5. Crafting and container screens |
-| 14198–14213 | 2022–2026 | 4096–4223 | R6. Models and art |
+| 14198–14213 | 2022–2026 | 4096–4351 | R6. Models and art (R6b: 4224–4351 added on 2026-11-29 for beds) |
 | 14214–14229 | 2027–2031 | — | R7. Overworld terrain and features |
 | 14230–14245 | 2032–2036 | — | R8. Structures I |
 | 14246–14261 | 2037–2041 | — | R9. Structures II, Nether, End and portals |
