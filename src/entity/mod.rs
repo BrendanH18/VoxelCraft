@@ -598,6 +598,12 @@ pub enum EntityEvent {
     BreakBlock {
         cell: IVec3,
     },
+    /// v1.0 second gap round R12b: a zombie's `ZombieAttackTurtleEggGoal`
+    /// broke the turtle egg at `cell` (`removeBlock`, no drops; poof
+    /// particles and the egg's break sound).
+    ZombieBrokeEgg {
+        cell: IVec3,
+    },
     /// v1.0 gap Track 2f: level event 2001 (`addDestroyBlockEffect` and the
     /// block's break sound) for the block at `cell`, which stays: a
     /// faceplanted fox kicking up the snow it is in.

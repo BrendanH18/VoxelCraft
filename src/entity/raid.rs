@@ -643,6 +643,10 @@ pub struct VillageSections {
     /// Claimed and unclaimed beds (`PoiTypes.HOME`), for raiders walking
     /// through the village and villagers hiding.
     pub homes: Vec<IVec3>,
+    /// v1.0 second gap round R12b: the occupied village POIs themselves
+    /// (claimed beds and job sites, bells near a claim), which zombies'
+    /// `MoveThroughVillageGoal` walks to.
+    pub occupied: Vec<IVec3>,
     built: Option<i64>,
 }
 
@@ -719,6 +723,15 @@ impl VillageSections {
     /// the rebuild).
     pub fn insert(&mut self, p: IVec3) {
         self.sections.insert(Self::section(p));
+        self.occupied.push(p);
+    }
+
+    /// R12b: the village sections within `r` sections (Chebyshev) of `pos`'s.
+    pub fn sections_near(&self, pos: IVec3, r: i32) -> Vec<IVec3> {
+        let s = Self::section(pos);
+        let mut out: Vec<IVec3> = self.sections.iter().copied().filter(|&v| (v - s).abs().max_element() <= r).collect();
+        out.sort_unstable_by_key(|v| v.to_array());
+        out
     }
 }
 

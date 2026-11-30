@@ -1513,7 +1513,7 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
                 Weapon::GoldenAxe => nether::AXE_ARM,
                 Weapon::Crossbow => nether::CROSSBOW_ARM,
                 Weapon::GoldenSpear => PIGLIN_SPEAR_ARM,
-                Weapon::None => PIGLIN_ARM,
+                Weapon::None | Weapon::Other => PIGLIN_ARM,
             };
             let mut parts = parts![
                 part(PIGLIN_BODY, [0.0; 3], h.body()),
