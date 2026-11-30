@@ -255,6 +255,9 @@ pub enum MobSound {
     CushionBroken(u8),
     /// R11: leads tied, untied, breaking and sheared off.
     Lead(leash::Cue),
+    /// R11b: a cow's, pig's or chicken's call in its sound variant: the
+    /// variant and the call (0 ambient, 1 hurt, 2 death).
+    Farm(animals::FarmVoice, u8),
 }
 
 /// Something an entity did that the game needs to react to.
@@ -1878,6 +1881,16 @@ impl Entities {
         }
         aquatic::on_spawn(&mut mob, &mut self.rng);
         animals::on_spawn(&mut mob, &mut self.rng);
+        // R11b: `Cow`, `Pig` and `Chicken.finalizeSpawn`'s
+        // `pickRandomSoundVariant` (any of the kind's variants, classic
+        // included), from a roll of its own so the shared stream is unchanged.
+        let voices = animals::FarmVoice::of(kind);
+        if !voices.is_empty()
+            && let Some(a) = mob.animal.as_mut()
+        {
+            let mut roll = Rng::new(pos.x.to_bits().rotate_left(19) ^ pos.z.to_bits() ^ yaw.to_bits() as u64 ^ 0x50D);
+            a.sound_variant = voices[roll.next_int(voices.len() as u32) as usize];
+        }
         // `Mob.finalizeSpawn`'s follow-range bonus and the zombie family's
         // `handleAttributes`, drawn last so earlier rolls keep their order.
         zombie::finalize_spawn(&mut mob, special, true, &mut self.rng);
@@ -4361,6 +4374,8 @@ mod tests {
         let world = Grid::flat(10);
         let mut e = Entities::new(6);
         e.spawn(MobKind::Cow, DVec3::new(0.5, 10.0, 0.5));
+        // R11b: the classic sound variant (spawns pick one at random).
+        e.mobs[0].animal.as_mut().unwrap().sound_variant = None;
         let c = ctx(DVec3::new(30.0, 10.0, 0.0));
         let sounds = |events: Vec<EntityEvent>| -> Vec<MobSound> {
             events

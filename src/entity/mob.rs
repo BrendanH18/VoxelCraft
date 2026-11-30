@@ -2593,7 +2593,8 @@ impl Mob {
             let sound = match sound {
                 MobSound::Hurt(MobKind::Turtle) if self.is_baby() => MobSound::BabyTurtle(false),
                 MobSound::Death(MobKind::Turtle) if self.is_baby() => MobSound::BabyTurtle(true),
-                sound => sound,
+                // R11b: the sound variant's calls.
+                sound => self.voiced(sound),
             };
             events.push(EntityEvent::Sound { sound, pos: self.pos + DVec3::Y * (self.shape().height * 0.8) });
         }
@@ -2622,7 +2623,7 @@ impl Mob {
                 && self.kind != MobKind::Warden
                 && (self.bat.as_ref().is_none_or(|s| !s.resting) || rng.next_int(4) == 0)
             {
-                let sound = self.fox_ambient(ctx, rng).unwrap_or(MobSound::Ambient(self.kind));
+                let sound = self.fox_ambient(ctx, rng).unwrap_or_else(|| self.voiced(MobSound::Ambient(self.kind)));
                 events.push(EntityEvent::Sound { sound, pos: self.pos + DVec3::Y * (self.shape().height * 0.8) });
             }
         }

@@ -1141,7 +1141,9 @@ mod tests {
         assert_eq!(e.mobs[0].leash, Some(Leash::Boat(5)));
         assert_eq!(e.minecarts[1].leash, Some(Leash::Boat(5)), "a led boat too");
         assert_eq!(e.minecarts[0].leash, None);
-        assert!(e.pending_sounds.iter().any(|s| matches!(s, EntityEvent::Sound { sound: MobSound::Lead(Cue::Tied), .. })));
+        assert!(
+            e.pending_sounds.iter().any(|s| matches!(s, EntityEvent::Sound { sound: MobSound::Lead(Cue::Tied), .. }))
+        );
         // Nothing led: the use falls through to boarding.
         assert_eq!(e.use_boat_leash(eye, DVec3::Z, 5.0, PlayerId(4), None, false, true), None);
         let w = Flat(Grid::flat(0));

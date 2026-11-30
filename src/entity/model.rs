@@ -778,8 +778,7 @@ const CHICKEN_WING_R: &[Cuboid] = &[
 // the head, a pixel wider on each side.
 const COLD_CHICKEN_TAIL: &[Cuboid] =
     &[cube([-0.05, 5.0, -6.0], [0.05, 10.0, -3.0], FEATHERS, 18).with(Pattern::Feather)];
-const COLD_CHICKEN_CREST: &[Cuboid] =
-    &[cube([-3.0, 2.0, -1.0], [3.0, 5.0, 3.02], FEATHERS, 22).with(Pattern::Feather)];
+const COLD_CHICKEN_CREST: &[Cuboid] = &[cube([-3.0, 2.0, -1.0], [3.0, 5.0, 3.02], FEATHERS, 22).with(Pattern::Feather)];
 const CHICKEN_HEAD: &[Cuboid] = &[
     cube([-2.0, 0.0, 0.0], [2.0, 4.0, 3.0], FEATHERS, 18).with(Pattern::Feather),
     cube([-2.0, 1.0, 3.0], [2.0, 2.5, 6.0], BEAK, 8),
@@ -2420,13 +2419,7 @@ pub(super) fn build_minecarts(
 /// TNT cart's block swells over the last 10 ticks of its fuse
 /// (`TntRenderer.getSwellAmount`) and flashes white every other five ticks
 /// (`isLit`), drawn as a white box.
-fn cart_cargo(
-    cart: &super::minecart::Minecart,
-    rel: Vec3,
-    rot: Quat,
-    light: ([u8; 4], u8),
-    out: &mut EntityMesh,
-) {
+fn cart_cargo(cart: &super::minecart::Minecart, rel: Vec3, rot: Quat, light: ([u8; 4], u8), out: &mut EntityMesh) {
     use super::minecart::CartKind;
     use crate::world::block::{Block, Facing};
     let (block, offset) = match cart.kind {

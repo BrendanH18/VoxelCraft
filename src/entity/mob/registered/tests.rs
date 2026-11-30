@@ -389,8 +389,10 @@ fn an_untamed_ridden_horse_runs_around_from_its_selector() {
     assert!(ran, "the goal ran");
     let s = e.mobs[i].mount.as_ref().unwrap();
     assert!(s.rider.is_none() || s.tame, "thrown or tamed within 20 seconds");
-    // `canContinueToUse` fails on the next full update.
-    for _ in 0..2 {
+    // `canContinueToUse` fails on the next full update the AI runs: a
+    // thrown rider makes the horse rear (`makeMad`), and a rearing horse is
+    // immobile (no `serverAiStep`) for its 20 ticks.
+    for _ in 0..40 {
         e.update(0.05, &w, &c);
     }
     assert!(!e.mobs[i].slot_running(Slot::RunAround));
