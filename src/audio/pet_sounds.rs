@@ -512,8 +512,9 @@ fn eating(rng: &mut Rng, cue: Cue) -> Vec<f32> {
         mix_into(&mut out, &s, 0.7, samples(0.02));
     }
     if wet {
+        let secs = out.len() as f32 / dsp::RATE;
         for _ in 0..5 {
-            let at = samples(rng.range(0.0, 0.5));
+            let at = samples(rng.range(0.0, secs * 0.8));
             add_mode(&mut out, at, Mode { freq: rng.range(400.0, 900.0), amp: 0.3, tau: 0.02, glide: 1.6, glide_tau: 0.02 });
         }
     }
