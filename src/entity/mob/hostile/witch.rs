@@ -236,9 +236,9 @@ impl Mob {
     /// cooldown, outside a raid, nothing targeted.
     pub(super) fn patrol_can_use(&self) -> bool {
         self.hostile_target().is_none()
-            && self.raider_state().is_some_and(|r| {
-                r.patrolling && r.patrol_target.is_some() && r.patrol_cooldown == 0 && !r.raid_active
-            })
+            && self
+                .raider_state()
+                .is_some_and(|r| r.patrolling && r.patrol_target.is_some() && r.patrol_cooldown == 0 && !r.raid_active)
     }
 
     /// `RaiderCelebration.canUse`: alive, no target, its raid lost.

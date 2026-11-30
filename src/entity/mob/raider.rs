@@ -195,7 +195,11 @@ impl Mob {
     /// toward the patrol target, curving around it; the leader picks a new
     /// target within 10 blocks of the old and hands each step to its
     /// companions; a member with no companions stops patrolling.
-    pub(super) fn patrol_goal<W: MobWorld + ?Sized>(&mut self, world: &W, rng: &mut Rng) -> Option<(Option<DVec3>, f64)> {
+    pub(super) fn patrol_goal<W: MobWorld + ?Sized>(
+        &mut self,
+        world: &W,
+        rng: &mut Rng,
+    ) -> Option<(Option<DVec3>, f64)> {
         let s = self.illager.as_mut()?;
         let r = &mut s.raider;
         if r.patrol_cooldown > 0 {

@@ -71,7 +71,8 @@ fn player(at: DVec3, in_water: bool) -> Target {
 #[test]
 fn the_drowned_and_witch_tables_are_javas() {
     let (g, gs, t, ts) = tables(MobKind::Drowned).unwrap();
-    let goals: Vec<(G, u8, u8, bool)> = g.iter().zip(gs).map(|(&g, s)| (g, s.priority, s.flags, s.every_tick)).collect();
+    let goals: Vec<(G, u8, u8, bool)> =
+        g.iter().zip(gs).map(|(&g, s)| (g, s.priority, s.flags, s.every_tick)).collect();
     assert_eq!(
         goals,
         [
@@ -263,10 +264,7 @@ fn drowned_throw_tridents_every_forty_ticks() {
     let mut throws = Vec::new();
     for t in 0..200 {
         let events = e.update(0.05, &world, &c);
-        if events
-            .iter()
-            .any(|ev| matches!(ev, EntityEvent::Sound { sound: MobSound::Weapon(Cue::DrownedShoot), .. }))
-        {
+        if events.iter().any(|ev| matches!(ev, EntityEvent::Sound { sound: MobSound::Weapon(Cue::DrownedShoot), .. })) {
             throws.push(t);
         }
     }

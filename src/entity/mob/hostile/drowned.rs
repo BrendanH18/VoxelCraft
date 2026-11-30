@@ -364,12 +364,7 @@ impl Mob {
     /// `RandomStrollGoal(1.0).canUse`: not idle 100 ticks, one roll in
     /// `reducedTickDelay(120)`, then `DefaultRandomPos.getPos(10, 7)` (water
     /// is no obstacle: the drowned's stroll isn't water-avoiding).
-    pub(super) fn drowned_stroll_can_use<W: MobWorld + ?Sized>(
-        &mut self,
-        world: &W,
-        ctx: &Ctx,
-        rng: &mut Rng,
-    ) -> bool {
+    pub(super) fn drowned_stroll_can_use<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx, rng: &mut Rng) -> bool {
         if self.ai != super::super::Ai::Idle
             || self.head.carrying_mob
             || crate::entity::raid::no_action_time(self) >= 100

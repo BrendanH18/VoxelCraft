@@ -764,8 +764,7 @@ impl crate::entity::Entities {
     pub fn enderman_block_refused(&mut self, uid: u32, from: Block, to: Block) {
         use crate::world::java_feature::norm;
         let held = |b: Block| holdable_blocks().iter().copied().find(|h| norm(*h) == norm(b));
-        let Some(m) = self.mobs.iter_mut().find(|m| m.uid == uid && m.kind == crate::entity::MobKind::Enderman)
-        else {
+        let Some(m) = self.mobs.iter_mut().find(|m| m.uid == uid && m.kind == crate::entity::MobKind::Enderman) else {
             return;
         };
         if to == Block::AIR && held(from).is_some() && m.carried_block == held(from) {

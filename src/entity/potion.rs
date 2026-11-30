@@ -223,7 +223,8 @@ impl ThrownPotion {
             // R12e: `canHitEntity`: its thrower (player or witch) only once
             // the potion has left the thrower's box (`leftOwner`).
             let left = self.left_owner;
-            let hit_player = ctx.players.iter().any(|t| t.alive && t.contains(next) && (left || self.owner != Some(t.id)));
+            let hit_player =
+                ctx.players.iter().any(|t| t.alive && t.contains(next) && (left || self.owner != Some(t.id)));
             let hit_mob = mobs.iter().position(|m| {
                 let (min, max) = m.aabb();
                 m.alive() && (left || self.thrower != Some(m.uid)) && next.cmpge(min).all() && next.cmple(max).all()
