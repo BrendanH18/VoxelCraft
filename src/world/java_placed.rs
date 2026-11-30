@@ -592,38 +592,69 @@ mod capture_places {
         let g = Generator::with_generation(42, Dimension::Overworld, Generation::V7);
         for biome in [Biome::LushCaves, Biome::DripstoneCaves, Biome::DeepDark] {
             let at = g.nearest_biome(IVec2::ZERO, biome, 20_000).expect("cave biome");
-            let mut best = (0, at);
+            // The chunks round the spot, as one lookup.
+            let c0 = chunk_of(at);
+            let mut chunks = FxHashMap::default();
             for dy in -1..=1 {
-                let cpos = chunk_of(at) + IVec3::new(0, dy, 0);
-                let data = g.generate(cpos);
-                for i in (0..CHUNK_VOLUME).step_by(7) {
-                    let (x, y, z) = (i % 32, i / 1024, i / 32 % 32);
-                    if data.get(x, y, z) != Block::AIR {
-                        continue;
+                for dz in -1..=1 {
+                    for dx in -1..=1 {
+                        let c = c0 + IVec3::new(dx, dy, dz);
+                        chunks.insert(c, g.generate(c));
                     }
-                    let p = cpos * CHUNK_SIZE_I + IVec3::new(x as i32, y as i32, z as i32);
-                    let col = g.terrain_column(p.x, p.z);
-                    if super::super::super::deep_dark::cave_biome(g.generation, &col.climate, col.height, p.y)
-                        != Some(biome)
-                    {
-                        continue;
-                    }
-                    // Air along the view north and down.
-                    let open = (1..12)
-                        .filter(|&k| {
-                            let q = IVec3::new(x as i32, y as i32 - k / 3, z as i32 - k);
-                            q.cmpge(IVec3::ZERO).all()
-                                && q.cmplt(IVec3::splat(CHUNK_SIZE_I)).all()
-                                && data.get(q.x as usize, q.y as usize, q.z as usize) == Block::AIR
-                        })
-                        .count();
-                    if open > best.0 {
-                        best = (open, p);
+                }
+            }
+            let get = |p: IVec3| {
+                let c = chunk_of(p);
+                let l = p - c * CHUNK_SIZE_I;
+                chunks.get(&c).map_or(Block::STONE, |d| d.get(l.x as usize, l.y as usize, l.z as usize))
+            };
+            let feature = |b: Block| {
+                b == crate::world::overworld_blocks::MOSS_BLOCK
+                    || crate::world::overworld_blocks::dripstone_of(b).is_some()
+                    || b == crate::world::overworld_blocks::DRIPSTONE_BLOCK
+                    || crate::world::cave_blocks::multiface_of(b).is_some()
+                    || b.canonical() == crate::world::cave_blocks::SCULK
+            };
+            let mut best = (0, at);
+            let lo = c0 * CHUNK_SIZE_I;
+            for y in (0..CHUNK_SIZE_I).step_by(2) {
+                for z in (0..CHUNK_SIZE_I).step_by(3) {
+                    for x in (0..CHUNK_SIZE_I).step_by(3) {
+                        let p = lo + IVec3::new(x, y, z);
+                        if get(p) != Block::AIR || get(p + IVec3::Y) != Block::AIR {
+                            continue;
+                        }
+                        let col = g.terrain_column(p.x, p.z);
+                        if super::super::super::deep_dark::cave_biome(g.generation, &col.climate, col.height, p.y)
+                            != Some(biome)
+                        {
+                            continue;
+                        }
+                        // What the camera sees looking north and a little
+                        // down: open air and the cave's own blocks.
+                        let mut score = 0;
+                        for dz in 1..=14 {
+                            for dy in -4..=3 {
+                                for dx in -5..=5 {
+                                    let b = get(p + IVec3::new(dx, dy - dz / 4, -dz));
+                                    if b == Block::AIR {
+                                        score += 1;
+                                    } else if feature(b) {
+                                        score += 6;
+                                    } else if b.is_water() || b == Block::LAVA {
+                                        score -= 2;
+                                    }
+                                }
+                            }
+                        }
+                        if score > best.0 {
+                            best = (score, p);
+                        }
                     }
                 }
             }
             let p = best.1;
-            println!("{}: open {} pose {},{},{},180,-15", biome.name(), best.0, p.x, p.y, p.z);
+            println!("{}: score {} pose {},{},{},180,-10", biome.name(), best.0, p.x, p.y, p.z);
         }
         // A warm ocean reef: the first of a few warm ocean spots whose floor
         // chunk holds coral (`warm_ocean_vegetation` only counts where its
