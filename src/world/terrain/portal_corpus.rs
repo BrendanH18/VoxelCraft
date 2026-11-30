@@ -38,7 +38,7 @@ type Trip = (u64, [i32; 3], [i32; 3], [i32; 3]);
 /// Java vegetation raises the surface at its origin that the portal is
 /// built on.
 const PORTAL_CORPUS: &[Trip] =
-    &[(12345, [8, 64, 8], [4, 63, 5], [5550, 63000, 5800]), (42, [8, 94, 8], [-1, 80, 4], [550, 80000, 4800])];
+    &[(12345, [8, 64, 8], [4, 63, 5], [5550, 63000, 5800]), (42, [8, 69, 8], [-2, 74, 4], [-450, 74000, 4800])];
 
 /// A world of `dimension` loaded around `at`.
 fn loaded(seed: u64, dimension: Dimension, at: IVec3) -> World {

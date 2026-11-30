@@ -404,12 +404,22 @@ impl System {
         // v1.0 gap track 6e: a dripstone drop landed: water leaves Java's
         // `SPLASH` (no velocity given) where it fell, and both sound.
         let landed = std::mem::take(&mut self.pool.landed);
-        for &(pos, lava) in &landed {
+        for &(pos, lava, dripstone, honey) in &landed {
+            // R16b: a honey drop lands with `block.beehive.drip` (0.3 to 1).
+            if honey {
+                let volume = 0.3 + self.rng.next_f32() * 0.7;
+                if self.block_sounds.len() < 32 {
+                    let cue = crate::event_cues::Cue::BeehiveDrip;
+                    self.block_sounds.push(BlockSound { pos, cue, volume, pitch: 1.0, at_listener: false });
+                }
+                continue;
+            }
             if !lava && self.accept(setting, false, false) {
                 let splash = self.make(Kind::Splash, pos, DVec3::ZERO);
                 self.pool.spawn(splash);
             }
-            if self.drip_sounds.len() < 64 {
+            // R16b: a leaf's rain drip lands silently.
+            if dripstone && self.drip_sounds.len() < 64 {
                 let volume = 0.3 + self.rng.next_f32() * 0.7;
                 self.drip_sounds.push((pos, lava, volume));
             }

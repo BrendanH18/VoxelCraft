@@ -124,7 +124,14 @@ impl Entities {
         s.danger = 80;
         s.attacker = Some((foe, 100));
         if m.ai != super::mob::Ai::Panic && !m.in_water && m.leash.is_none() && m.riding.is_none() {
+            let was_scared = m.armadillo.as_deref().is_some_and(State::scared);
             m.roll_up();
+            // R16b: `rollUp`'s `ARMADILLO_ROLL`.
+            if !was_scared {
+                let pos = m.pos;
+                self.pending_sounds
+                    .push(EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::ArmadilloRoll), pos });
+            }
         }
     }
     /// Adult brushing has no cooldown, does not reset shedding and is not gated by mob drops.
@@ -136,7 +143,9 @@ impl Entities {
         };
         let pos = m.pos;
         self.scatter(Stack::new(Item::ARMADILLO_SCUTE, 1), pos + DVec3::Y * 0.2);
-        self.pending_sounds.push(EntityEvent::Sound { sound: MobSound::Ambient(MobKind::Armadillo), pos });
+        // R16b: `ARMADILLO_BRUSH`.
+        self.pending_sounds
+            .push(EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::ArmadilloBrush), pos });
         // `Armadillo.brushOffScute`: `entity_interact` from the armadillo.
         self.post_mob_event(index, crate::world::vibration::GameEvent::EntityInteract);
         true
@@ -173,7 +182,11 @@ impl Entities {
                     let pos = self.mobs[i].pos;
                     self.scatter(Stack::new(Item::ARMADILLO_SCUTE, 1), pos + DVec3::Y * 0.2);
                     s.scute_time = 6000 + self.rng.next_int(6000) as i32;
-                    events.push(EntityEvent::Sound { sound: MobSound::Ambient(MobKind::Armadillo), pos });
+                    // R16b: `ARMADILLO_SCUTE_DROP`.
+                    events.push(EntityEvent::Sound {
+                        sound: MobSound::Event(crate::event_cues::Cue::ArmadilloScuteDrop),
+                        pos,
+                    });
                     // `Armadillo.customServerAiStep`: the shed scute's `entity_place`.
                     self.post_mob_event(i, crate::world::vibration::GameEvent::EntityPlace);
                 }
@@ -181,8 +194,9 @@ impl Entities {
                     s.danger = 0;
                     if s.scared() {
                         s.switch(IDLE);
+                        // R16b: `rollOut`'s `ARMADILLO_UNROLL_FINISH`.
                         events.push(EntityEvent::Sound {
-                            sound: MobSound::Ambient(MobKind::Armadillo),
+                            sound: MobSound::Event(crate::event_cues::Cue::ArmadilloUnrollFinish),
                             pos: self.mobs[i].pos,
                         });
                     }
@@ -225,13 +239,18 @@ impl Entities {
                         a.partner = None;
                         a.breed_now = None;
                     }
-                    events.push(EntityEvent::Sound { sound: MobSound::Ambient(MobKind::Armadillo), pos: m.pos });
+                    // R16b: `rollUp`'s `ARMADILLO_ROLL`.
+                    events.push(EntityEvent::Sound {
+                        sound: MobSound::Event(crate::event_cues::Cue::ArmadilloRoll),
+                        pos: m.pos,
+                    });
                 }
                 if s.danger == 0 {
                     if s.scared() {
                         s.switch(IDLE);
+                        // R16b: `rollOut`'s `ARMADILLO_UNROLL_FINISH`.
                         events.push(EntityEvent::Sound {
-                            sound: MobSound::Ambient(MobKind::Armadillo),
+                            sound: MobSound::Event(crate::event_cues::Cue::ArmadilloUnrollFinish),
                             pos: self.mobs[i].pos,
                         });
                     }
@@ -239,6 +258,13 @@ impl Entities {
                 }
                 if s.pose == ROLLING && s.pose_ticks > 10 {
                     s.switch(SCARED);
+                    // R16b: `ArmadilloBallUp`: `ARMADILLO_LAND` on the ground.
+                    if self.mobs[i].on_ground {
+                        events.push(EntityEvent::Sound {
+                            sound: MobSound::Event(crate::event_cues::Cue::ArmadilloLand),
+                            pos: self.mobs[i].pos,
+                        });
+                    }
                     continue;
                 }
                 let around = s.danger > 75;
@@ -250,13 +276,19 @@ impl Entities {
                     if s.peek_in == 0 && self.mobs[i].on_ground && around {
                         s.peeking = 50;
                         s.peek_in = 150 + self.rng.next_int(301) as u16;
+                        // R16b: entity event 64's `ARMADILLO_PEEK`.
                         events.push(EntityEvent::Sound {
-                            sound: MobSound::Ambient(MobKind::Armadillo),
+                            sound: MobSound::Event(crate::event_cues::Cue::ArmadilloPeek),
                             pos: self.mobs[i].pos,
                         });
                     }
                     if s.danger < 30 {
                         s.switch(UNROLLING);
+                        // R16b: `ARMADILLO_UNROLL_START`.
+                        events.push(EntityEvent::Sound {
+                            sound: MobSound::Event(crate::event_cues::Cue::ArmadilloUnrollStart),
+                            pos: self.mobs[i].pos,
+                        });
                     }
                 } else if s.pose == UNROLLING && s.danger > 30 {
                     s.switch(SCARED);

@@ -1481,6 +1481,11 @@ impl Game {
                 {
                     self.flight_tooltip(ui, stack)
                 }
+                // v1.0 second gap round R7b: a filled map's id, lock and scale
+                // (`MapId.addToTooltip`).
+                None if voxelcraft::world::maps::has_map_id(&stack) && stack.enchants.is_empty() => {
+                    self.map_tooltip(ui, stack)
+                }
                 None if !stack.enchants.is_empty() => self.enchant_tooltip(ui, stack),
                 // Java's `Rarity.RARE` names are aqua.
                 None if stack.item.is_rare() => self.item_tooltip(ui, stack, [0.33, 1.0, 1.0, 1.0]),
@@ -1589,6 +1594,24 @@ impl Game {
                 (line, [r, g, b, 1.0])
             })
             .collect()
+    }
+
+    /// v1.0 second gap round R7b: a filled map's name with Java's grey
+    /// `MapId` lines under it, then the advanced lines.
+    fn map_tooltip(&self, ui: &mut Ui, stack: Stack) {
+        let data = stack.map_id.and_then(|id| self.world.maps.maps.get(&id));
+        let grey = [0.67, 0.67, 0.67, 1.0];
+        let mut lines: Vec<(String, Color)> =
+            voxelcraft::world::maps::tooltip_lines(&stack, data, self.settings.advanced_tooltips)
+                .into_iter()
+                .map(|l| (l, grey))
+                .collect();
+        lines.extend(self.advanced_lines(&stack));
+        let colour = if stack.item.is_uncommon() { [1.0, 1.0, 0.33, 1.0] } else { WHITE };
+        if lines.is_empty() {
+            return self.tooltip_coloured(ui, stack.display_name(), colour);
+        }
+        self.lines_tooltip(ui, &capitalize(stack.display_name()), colour, &lines);
     }
 
     /// A stack's name in `colour` (its rarity's), with the advanced lines

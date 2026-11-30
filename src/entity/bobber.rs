@@ -36,6 +36,8 @@ pub struct Bobber {
     ground_time: f32,
     /// Seconds of fractional ticks waiting to be applied to the bite clock.
     tick_acc: f32,
+    /// R16b: a fish bit since the last update (`FISHING_BOBBER_SPLASH`).
+    pub(super) splashed: bool,
     time_until_lured: i32,
     time_until_hooked: i32,
     nibble: i32,
@@ -87,6 +89,7 @@ impl Bobber {
             on_ground: false,
             ground_time: 0.0,
             tick_acc: 0.0,
+            splashed: false,
             time_until_lured: 0,
             time_until_hooked: 0,
             nibble: 0,
@@ -312,6 +315,7 @@ impl Bobber {
             if self.time_until_hooked <= 0 {
                 self.nibble = 20 + (rng.next_f32() * 21.0) as i32;
                 self.biting = true;
+                self.splashed = true;
             }
         } else if self.time_until_lured > 0 {
             self.time_until_lured -= step;

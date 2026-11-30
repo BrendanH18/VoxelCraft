@@ -486,6 +486,11 @@ pub(super) mod tests {
                     {
                         continue;
                     }
+                    // R7b: generation 7's Java trees turn the soil under
+                    // their trunks to dirt (`soil_beneath_tree`).
+                    if top == Block::DIRT && block(x, col.height + 1, z).is_log() {
+                        continue;
+                    }
                     // A top over open air takes the surface rule's ceiling
                     // form (`density.rs`: sand hangs as sandstone, soil as
                     // rock), as Java's desert ceilings do.

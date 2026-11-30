@@ -49,6 +49,12 @@ and ceiling drips (1/10, hanging then falling) follow `LavaFluid` and
 `DripParticle`. Nether portals, End portals (smoke) and End gateways
 (one portal particle per exposed face) follow their `animateTick` methods.
 Enchanting tables send glyphs toward bookshelves with air between.
+Leaves drop falling leaves (`FallingParticlesLeavesBlock`; 2026-11-29,
+R16 and [R16b](verification/2026-11-29-v1.0-r2-r16b-sound.md)): each
+kind's own original sprites (tinted leaves in their leaves' colour, cherry
+petals, pale oak and poplar leaves) that swirl or flow down and spin, and
+in the rain drip water from under them. Full beehives drip honey that lands
+with its sound; a wet wolf throws splashes as it shakes.
 
 Rain tries `100 * strength²` columns within ten blocks (half on Decreased,
 none on Minimal, half again without enhanced graphics) and uses smoke over

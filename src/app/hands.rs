@@ -592,6 +592,8 @@ impl Actor<'_> {
                 audio.play_event(EventCue::FlintAndSteelUse, Some(centre(cell)), None)
             }
             Used::Stripped { cell } => audio.play_event(EventCue::AxeStrip, Some(centre(cell)), None),
+            // R16b: `item.shovel.flatten`.
+            Used::Path { cell } => audio.play_event(EventCue::ShovelFlatten, Some(centre(cell)), None),
             Used::CompassLocked { cell } => audio.play_event(EventCue::LodestoneCompassLock, Some(centre(cell)), None),
             // R4: level event 3003 (`HONEYCOMB_WAX_ON`) and `AxeItem`'s
             // `AXE_WAX_OFF` or `AXE_SCRAPE` (`BLOCKS`, 1, 1).
