@@ -100,7 +100,9 @@ fn tame_cats_lie_on_beds_and_sit_on_lit_furnaces() {
     let mut w = Grid::flat(0);
     w.set(IVec3::new(3, 0, 0), Block::BED_FOOT);
     w.set(IVec3::new(4, 0, 0), Block::BED_HEAD);
-    let c = ctx(vec![]);
+    // The owner is in the world, 7 blocks off (a tame cat whose owner is
+    // away sits: `SitWhenOrderedToGoal`), awake.
+    let c = ctx(vec![Target::new(PlayerId(1), DVec3::new(0.5, 0.0, -6.5), true)]);
     let mut e = Entities::new(21);
     let i = spawn(&mut e, MobKind::Cat, DVec3::new(0.5, 0.0, 0.5));
     tame(&mut e, i, 1);
@@ -178,7 +180,8 @@ fn cats_relax_on_sleeping_owners_and_leave_morning_gifts() {
         for _ in 0..6 {
             e.update(0.05, &w, &c);
         }
-        assert!(!e.mobs[i].slot_running(Slot::Own(feline::RELAX)) && !e.mobs[i].cat_lying());
+        // (`CatLieOnBlockGoal` may keep it lying on the bed.)
+        assert!(!e.mobs[i].slot_running(Slot::Own(feline::RELAX)) && !e.mobs[i].cat_relax_one());
         gifts += usize::from(e.items.len() > items);
     }
     assert!((1..6).contains(&gifts), "about seven gifts in ten: {gifts} of 6");
@@ -271,7 +274,7 @@ fn rabbits_raid_ripe_carrots_and_save_their_wait() {
     // No griefing, no raid.
     let mut e = Entities::new(61);
     let i = spawn(&mut e, MobKind::Rabbit, DVec3::new(0.5, 0.0, 0.5));
-    e.mobs[i].griefing = false;
+    e.villager_griefing = false;
     for _ in 0..2000 {
         e.mobs[i].pos = DVec3::new(0.5, 0.0, 0.5);
         let events = e.update(0.05, &w, &c);
@@ -342,7 +345,9 @@ fn parrots_wander_to_trees() {
     let mut w = Grid::flat(0);
     w.set(IVec3::new(2, 0, 2), Block::LOG);
     w.set(IVec3::new(2, 1, 2), Block::LEAVES);
-    let c = ctx(vec![]);
+    // A player within 32 blocks keeps `noActionTime` at 0, which the
+    // stroll needs.
+    let c = ctx(vec![Target::new(PlayerId(1), DVec3::new(0.5, 0.0, -9.5), true)]);
     let mut e = Entities::new(90);
     let i = spawn(&mut e, MobKind::Parrot, DVec3::new(0.5, 0.0, 0.5));
     let mut wandered = false;

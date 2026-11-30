@@ -1509,6 +1509,12 @@ mod tests {
         e.mobs[0].animal.as_mut().unwrap().owner = Some(PlayerId::HOST);
         let mut c = ctx();
         let w = Flat(Grid::flat(0));
+        // R11c: `LandOnOwnersShoulderGoal` (`mob::parrot`) wants the
+        // shoulder; it lands when its box touches the owner's.
+        e.tick_companions(0.05, &w, &c, &mut Vec::new());
+        assert!(e.mobs[0].animal.as_ref().unwrap().perched.is_none(), "not without the goal");
+        e.mobs[0].goals.parrot.wants_shoulder = true;
+        e.mobs[0].pos = c.players[0].pos + DVec3::Y;
         e.tick_companions(0.05, &w, &c, &mut Vec::new());
         assert!(e.mobs[0].animal.as_ref().unwrap().perched.is_some());
         c.players[0].on_ground = false;
@@ -1737,11 +1743,19 @@ mod tests {
             let owner = DVec3::new(30.5, 1.0, 0.5);
             let mut c = ctx();
             c.players[0].pos = owner;
+            // R11c: where the teleport lands (a cat's `FollowOwnerGoal` stops
+            // within 5, so it may stroll off afterwards).
+            let mut landed = None;
             for _ in 0..40 {
+                let before = e.mobs[i].pos;
                 e.update(0.05, &w, &c);
+                if landed.is_none() && (e.mobs[i].pos - before).length() > 8.0 {
+                    landed = Some((e.mobs[i].pos - owner).with_y(0.0).length());
+                }
             }
             let d = (e.mobs[i].pos - owner).with_y(0.0).length();
             if follows {
+                let d = landed.unwrap_or(d);
                 assert!(d <= 4.5, "{kind:?} is {d} from its owner");
                 assert!(d >= 1.5, "{kind:?} landed {d} from its owner");
             } else {
