@@ -546,10 +546,11 @@ pub struct Raider {
     pub raid_center: Option<IVec3>,
     pub in_village: bool,
     /// R13b: the running `RaiderMoveThroughVillageGoal`'s home (`poiPos`),
-    /// the home the raid tick drew for its `canUse` this update, the spot
-    /// its navigation walks to and its `stuck` flag.
+    /// the homes within 48 blocks the raid tick found for its `canUse` on
+    /// this full update (empty when the raid isn't valid or it has a
+    /// target), the spot its navigation walks to and its `stuck` flag.
     pub village_target: Option<IVec3>,
-    pub village_pick: Option<IVec3>,
+    pub village_near: Vec<IVec3>,
     pub village_walk: Option<glam::DVec3>,
     pub village_stuck: bool,
     pub visited: Vec<IVec3>,

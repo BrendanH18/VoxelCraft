@@ -281,6 +281,8 @@ impl Entities {
             self.mobs[i].update(dt, world, ctx, &mut self.rng, &mut events);
             // R13b: `TradeWithVillager`'s gaze lock reaches its partner now.
             self.apply_gaze_lock(i);
+            // R13b: `HoldGroundAttackGoal`'s shout reaches the raiders now.
+            self.raider_shout(i);
             // R13b: `ShowTradesToPlayer` read due offers: draw them and let it
             // finish its tick with them.
             if self.trade_sequences.is_some()

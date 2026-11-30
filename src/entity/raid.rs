@@ -78,6 +78,18 @@ pub const CAPTAIN_BANNER_DROP_CHANCE: f32 = 2.0;
 /// `Raids.createOrExtendRaid`: the occupied village POIs averaged for the
 /// raid centre.
 pub const POI_RADIUS: i32 = 64;
+/// R13b: `RaiderMoveThroughVillageGoal.canUse`'s draw: `updateVisited`
+/// (past three, the oldest visited home is forgotten), then
+/// `PoiManager.getRandom` over the homes `near` not among those visited: a
+/// uniformly random one.
+pub fn draw_village_home(near: &[IVec3], visited: &mut Vec<IVec3>, rng: &mut super::Rng) -> Option<IVec3> {
+    if visited.len() > 2 {
+        visited.remove(0);
+    }
+    let left: Vec<IVec3> = near.iter().copied().filter(|h| !visited.contains(h)).collect();
+    (!left.is_empty()).then(|| left[rng.next_int(left.len() as u32) as usize])
+}
+
 /// `Raider.updateNoActionTime`'s step (in place of `Monster`'s two in
 /// bright light).
 pub const RAIDER_NO_ACTION_STEP: i32 = 2;
@@ -1729,27 +1741,18 @@ impl Entities {
             r.raid_center = raid.filter(|r| r.active && !r.is_over()).map(|r| r.center);
             r.in_village = in_village;
             r.raided = self.raids.raid_at(pos).is_some();
-            // R13b: `RaiderMoveThroughVillageGoal.canUse` on the selector's
-            // full update while it isn't running: `updateVisited`, a valid
-            // raid, no target and `PoiManager.getRandom(HOME, not visited,
-            // ANY, blockPosition, 48)`: a uniformly random bed within 48
-            // blocks (`distSqr`) not among those visited.
-            r.village_pick = None;
-            if r.village_target.is_none() && full {
-                if r.visited.len() > 2 {
-                    r.visited.remove(0);
-                }
-                if r.raid_center.is_some() && untargeted {
-                    let near: Vec<IVec3> = homes
+            // R13b: `RaiderMoveThroughVillageGoal.canUse`'s homes on the
+            // selector's full update, with a valid raid and no target: every
+            // bed within 48 blocks (`distSqr`, any occupancy), for
+            // `PoiManager.getRandom` ([`draw_village_home`]).
+            r.village_near.clear();
+            if full && r.raid_center.is_some() && untargeted {
+                r.village_near.extend(
+                    homes
                         .iter()
                         .copied()
-                        .filter(|h| dist_sqr(*h, pos) <= i64::from(VILLAGE_HOME_RADIUS * VILLAGE_HOME_RADIUS))
-                        .filter(|h| !r.visited.contains(h))
-                        .collect();
-                    if !near.is_empty() {
-                        r.village_pick = Some(near[self.rng.next_int(near.len() as u32) as usize]);
-                    }
-                }
+                        .filter(|h| dist_sqr(*h, pos) <= i64::from(VILLAGE_HOME_RADIUS * VILLAGE_HOME_RADIUS)),
+                );
             }
             // `ObtainRaidLeaderBannerGoal`: no leader alive for its wave.
             r.banner_target = None;
@@ -1777,41 +1780,42 @@ impl Entities {
     /// invisibility) takes its target (`setTarget`), and on `stop`
     /// `setAggressive(true)`.
     fn raider_shouts(&mut self) {
+        for i in 0..self.mobs.len() {
+            self.raider_shout(i);
+        }
+    }
+
+    /// R13b: mob `i`'s shout, if it made one (the entity pass hands it out
+    /// as the shouter's tick ends, so raiders later in the tick hear it at
+    /// once, as `setTarget` reaches them in Java).
+    pub(super) fn raider_shout(&mut self, i: usize) {
         use super::nether::Foe;
-        let shouts: Vec<(usize, Foe, bool)> = self
-            .mobs
-            .iter()
-            .enumerate()
-            .filter_map(|(i, m)| m.illager.as_ref().and_then(|s| s.shout).map(|(foe, aggressive)| (i, foe, aggressive)))
-            .collect();
-        for (i, foe, aggressive) in shouts {
-            self.mobs[i].illager.as_mut().unwrap().shout = None;
-            let (pos, (lo, hi), uid) = (self.mobs[i].pos, self.mobs[i].aabb(), self.mobs[i].uid);
-            let (lo, hi) = (lo - DVec3::splat(8.0), hi + DVec3::splat(8.0));
-            for m in &mut self.mobs {
-                if m.uid == uid || !m.alive() || !super::illager::is_raider(m.kind) || foe == Foe::Mob(m.uid) {
-                    continue;
+        let Some((foe, aggressive)) = self.mobs[i].illager.as_mut().and_then(|s| s.shout.take()) else { return };
+        let (pos, (lo, hi), uid) = (self.mobs[i].pos, self.mobs[i].aabb(), self.mobs[i].uid);
+        let (lo, hi) = (lo - DVec3::splat(8.0), hi + DVec3::splat(8.0));
+        for m in &mut self.mobs {
+            if m.uid == uid || !m.alive() || !super::illager::is_raider(m.kind) || foe == Foe::Mob(m.uid) {
+                continue;
+            }
+            let (a, b) = m.aabb();
+            if !(a.cmplt(hi).all() && b.cmpgt(lo).all()) || m.pos.distance_squared(pos) > 64.0 {
+                continue;
+            }
+            match foe {
+                Foe::Player(p) => {
+                    m.move_ctl.target = Some(p);
+                    m.move_ctl.unseen = 0;
                 }
-                let (a, b) = m.aabb();
-                if !(a.cmplt(hi).all() && b.cmpgt(lo).all()) || m.pos.distance_squared(pos) > 64.0 {
-                    continue;
-                }
-                match foe {
-                    Foe::Player(p) => {
-                        m.move_ctl.target = Some(p);
-                        m.move_ctl.unseen = 0;
-                    }
-                    Foe::Mob(target) => {
-                        if m.kind != MobKind::Witch
-                            && let Some(s) = m.illager.as_mut()
-                        {
-                            s.hunted = Some(target);
-                        }
+                Foe::Mob(target) => {
+                    if m.kind != MobKind::Witch
+                        && let Some(s) = m.illager.as_mut()
+                    {
+                        s.hunted = Some(target);
                     }
                 }
-                if aggressive && let Some(s) = m.illager.as_mut() {
-                    s.aggressive = true;
-                }
+            }
+            if aggressive && let Some(s) = m.illager.as_mut() {
+                s.aggressive = true;
             }
         }
     }

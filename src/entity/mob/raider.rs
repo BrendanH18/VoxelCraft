@@ -66,7 +66,10 @@ impl Mob {
             return Some((Some((self.pursue(world, goal, speed, true, false, rng), speed)), 3));
         }
         // `RaiderMoveThroughVillageGoal(1.05, 1)` (R13b: Java's lifecycle).
-        let walking = self.illager.as_ref().is_some_and(|s| s.raider.village_target.is_some() || s.raider.village_pick.is_some());
+        let walking = self
+            .illager
+            .as_ref()
+            .is_some_and(|s| s.raider.village_target.is_some() || !s.raider.village_near.is_empty());
         if walking && !self.idle_look_allows(4, false) {
             return Some((None, 4));
         }
@@ -104,16 +107,23 @@ impl Mob {
                 self.stop_village_walk();
             }
         }
+        // `canUse` on the full update, after any `stop`.
         let started = {
             let r = &mut self.illager.as_mut()?.raider;
-            match (r.village_target, r.village_pick.take()) {
-                (None, Some(home)) => {
+            let near = std::mem::take(&mut r.village_near);
+            let pick = if r.village_target.is_none() && full && !near.is_empty() {
+                raid::draw_village_home(&near, &mut r.visited, rng)
+            } else {
+                None
+            };
+            match pick {
+                Some(home) => {
                     r.village_target = Some(home);
                     r.village_stuck = false;
                     r.village_walk = Some(home.as_dvec3());
                     true
                 }
-                _ => false,
+                None => false,
             }
         };
         let home = self.illager.as_ref()?.raider.village_target?;

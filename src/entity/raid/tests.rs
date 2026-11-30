@@ -1229,9 +1229,10 @@ fn raiders_no_action_time_grows_three_a_tick() {
     assert_eq!(no_action_ticks(&p), MAX_NO_ACTION_TIME);
 }
 
-/// `RaiderMoveThroughVillageGoal.canUse`: a uniformly random home within
-/// 48 blocks that isn't among those it visited (the oldest of more than
-/// three forgotten).
+/// `RaiderMoveThroughVillageGoal.canUse`: the raid tick offers the homes
+/// within 48 blocks on the raider's full updates; the goal draws a
+/// uniformly random one that it didn't visit, forgetting the oldest of
+/// more than three visited.
 #[test]
 fn the_village_walk_draws_a_random_unvisited_home() {
     let mut e = Entities::new(133);
@@ -1243,26 +1244,25 @@ fn the_village_walk_draws_a_random_unvisited_home() {
     e.refresh_villages(&w, true);
     let homes = e.raids.villages.homes.clone();
     assert_eq!(homes.len(), 4);
-    e.mobs[i].illager.as_mut().unwrap().raider.visited = vec![homes[0]];
-    let mut drawn = Vec::new();
-    for _ in 0..400 {
-        e.raider_upkeep(&w);
-        let r = &mut e.mobs[i].illager.as_mut().unwrap().raider;
-        if let Some(h) = r.village_pick.take() {
-            drawn.push(h);
-        }
-        e.mobs[i].goals.ticks = e.mobs[i].goals.ticks.wrapping_add(1);
-    }
-    assert!(!drawn.is_empty());
-    assert!(!drawn.contains(&homes[0]), "a visited home isn't drawn");
-    for h in &homes[1..] {
-        assert!(drawn.contains(h), "{h} is drawn too: {drawn:?}");
-    }
-    // `updateVisited`: past three, the oldest goes.
-    e.mobs[i].illager.as_mut().unwrap().raider.visited = homes.clone();
     e.mobs[i].goals.ticks = 0;
     e.raider_upkeep(&w);
-    assert_eq!(e.mobs[i].illager.as_ref().unwrap().raider.visited, homes[1..].to_vec());
+    let mut near = e.mobs[i].illager.as_ref().unwrap().raider.village_near.clone();
+    near.sort_by_key(|h| h.to_array());
+    assert_eq!(near, homes, "every bed within 48 blocks");
+    let mut rng = Rng::new(9);
+    let mut drawn = Vec::new();
+    for _ in 0..200 {
+        let mut visited = vec![homes[0]];
+        drawn.push(draw_village_home(&homes, &mut visited, &mut rng).unwrap());
+    }
+    assert!(!drawn.contains(&homes[0]), "a visited home isn't drawn");
+    for h in &homes[1..] {
+        assert!(drawn.contains(h), "{h} is drawn too");
+    }
+    // `updateVisited`: past three, the oldest goes.
+    let mut visited = homes.clone();
+    assert_eq!(draw_village_home(&homes, &mut visited, &mut rng), Some(homes[0]));
+    assert_eq!(visited, homes[1..].to_vec());
 }
 
 /// `HoldGroundAttackGoal`: a patrolling pillager with a target beyond 10
