@@ -778,13 +778,18 @@ impl Generator {
                     if mask >> bit & 1 == 0 || blocks[i] == Block::BEDROCK {
                         continue;
                     }
-                    if relief.adaptation.as_ref().is_some_and(|a| a.support(x as i32, wy, z as i32)) {
-                        continue;
-                    }
-                    let Some(depth) = Self::cave_depth_v2(mask, bit, wy, ceiling) else { continue };
-                    let ravine = ravines.as_ref().is_some_and(|m| m[i]) && wy > super::super::caves::CARVE_FLOOR;
-                    if !ravine && !Caves::carved(&profile, y, wy, depth) {
-                        continue;
+                    // R8c (generation 7): rock a deep structure's beard
+                    // opens is carved whatever the caves say.
+                    let opened = relief.adaptation.as_ref().is_some_and(|a| a.open(x as i32, wy, z as i32));
+                    if !opened {
+                        if relief.adaptation.as_ref().is_some_and(|a| a.support(x as i32, wy, z as i32)) {
+                            continue;
+                        }
+                        let Some(depth) = Self::cave_depth_v2(mask, bit, wy, ceiling) else { continue };
+                        let ravine = ravines.as_ref().is_some_and(|m| m[i]) && wy > super::super::caves::CARVE_FLOOR;
+                        if !ravine && !Caves::carved(&profile, y, wy, depth) {
+                            continue;
+                        }
                     }
                     let p = IVec3::new(base.x + x as i32, wy, base.z + z as i32);
                     let Some(fill) = aquifer.fill(p) else { continue };
@@ -914,7 +919,15 @@ impl Generator {
         if p.y <= BOTTOM + 4 {
             return Block::BEDROCK;
         }
+        let opened = relief.adaptation.as_ref().is_some_and(|a| a.open(lx, p.y, lz));
         match Self::cave_depth_v2(mask, bit, p.y, relief.cave_ceiling(lx, lz)) {
+            _ if opened => {
+                if p.y < LAVA_LEVEL {
+                    Block::LAVA
+                } else {
+                    Block::AIR
+                }
+            }
             Some(depth)
                 if !relief.adaptation.as_ref().is_some_and(|a| a.support(lx, p.y, lz))
                     && self.caves.carved_at(p, depth, nodes) =>
@@ -978,20 +991,26 @@ impl<'a> Carved<'a> {
         }
         let b = g.solid_block(relief, col, (lx, lz), p, open_above(mask, bit), mask >> (bit - 1) & 1 == 0);
         // `carve_v2`'s tests, in its order.
-        if p.y > col.height || relief.adaptation.as_ref().is_some_and(|a| a.support(lx, p.y, lz)) {
+        if p.y > col.height {
             return b;
         }
-        let Some(depth) = Generator::cave_depth_v2(mask, bit, p.y, relief.cave_ceiling(lx, lz)) else {
-            return b;
-        };
-        let base = IVec3::new(pos.x, p.y.div_euclid(CHUNK_SIZE_I), pos.y) * CHUNK_SIZE_I;
-        let ravine = p.y > super::super::caves::CARVE_FLOOR
-            && self.ravines.entry(base).or_insert_with(|| g.caves.ravines(base)).as_ref().is_some_and(|m| {
-                let l = p - base;
-                m[index(l.x as usize, l.y as usize, l.z as usize)]
-            });
-        if !ravine && !g.caves.carved_at(p, depth, &mut self.nodes) {
-            return b;
+        // R8c: rock a deep structure's beard opens is carved.
+        if !relief.adaptation.as_ref().is_some_and(|a| a.open(lx, p.y, lz)) {
+            if relief.adaptation.as_ref().is_some_and(|a| a.support(lx, p.y, lz)) {
+                return b;
+            }
+            let Some(depth) = Generator::cave_depth_v2(mask, bit, p.y, relief.cave_ceiling(lx, lz)) else {
+                return b;
+            };
+            let base = IVec3::new(pos.x, p.y.div_euclid(CHUNK_SIZE_I), pos.y) * CHUNK_SIZE_I;
+            let ravine = p.y > super::super::caves::CARVE_FLOOR
+                && self.ravines.entry(base).or_insert_with(|| g.caves.ravines(base)).as_ref().is_some_and(|m| {
+                    let l = p - base;
+                    m[index(l.x as usize, l.y as usize, l.z as usize)]
+                });
+            if !ravine && !g.caves.carved_at(p, depth, &mut self.nodes) {
+                return b;
+            }
         }
         let exclusion = |centre: IVec3, top: i32| {
             super::super::deep_dark::aquifer_excluded(&g.climate.sample(centre.x, centre.z), top, centre.y)

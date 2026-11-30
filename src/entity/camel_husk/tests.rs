@@ -53,9 +53,10 @@ fn camel_husk_and_parched_registration_match_java() {
     let p = &f["parched"];
     assert_eq!(p["arrow_weakness_ticks"].as_u64(), Some(u64::from(crate::entity::hostiles::PARCHED_WEAKNESS_TICKS)));
     assert_eq!(MobKind::Parched.arrow_effect(), Some((Effect::Weakness, 0, 600)));
-    // Their intervals plus the 20-tick draw, as the other variants.
-    assert_eq!(MobKind::Parched.bow_interval(true), (num(&p["hard_attack_interval"]) as f32 + 20.0) / 20.0);
-    assert_eq!(MobKind::Parched.bow_interval(false), (num(&p["attack_interval"]) as f32 + 20.0) / 20.0);
+    // R12c: the skeleton table's `RangedBowAttackGoal` interval.
+    let interval = crate::entity::mob::hostile::bow_interval;
+    assert_eq!(f64::from(interval(MobKind::Parched, true)), num(&p["hard_attack_interval"]));
+    assert_eq!(f64::from(interval(MobKind::Parched, false)), num(&p["attack_interval"]));
     assert!(!MobKind::Parched.accepts_potion_effect(Effect::Weakness));
     assert!(MobKind::Parched.is_bow_skeleton() && MobKind::Parched.is_hostile());
     let e = &f["tags"]["entity_type"];

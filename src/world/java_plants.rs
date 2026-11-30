@@ -224,6 +224,30 @@ fn state(v: &Value) -> Option<(Block, Option<Block>)> {
     Some((block, upper))
 }
 
+/// v1.0 second gap round R8c: the placed features Java's village pools name
+/// as feature elements (`tests/fixtures/java/26.3/village_patches.json`).
+fn village_patches() -> &'static FxHashMap<String, Patch> {
+    static PATCHES: OnceLock<FxHashMap<String, Patch>> = OnceLock::new();
+    PATCHES.get_or_init(|| {
+        let v: Value = serde_json::from_str(include_str!("../../tests/fixtures/java/26.3/village_patches.json"))
+            .expect("village patches");
+        v["patches"]
+            .as_object()
+            .expect("patches")
+            .iter()
+            .map(|(name, p)| {
+                let patch = Patch {
+                    name: name.clone(),
+                    biomes: Vec::new(),
+                    placement: p["placement"].as_array().cloned().unwrap_or_default(),
+                    feature: p["feature"].clone(),
+                };
+                (name.clone(), patch)
+            })
+            .collect()
+    })
+}
+
 /// The reads a patch makes: the chunk's own blocks, and the carved terrain
 /// outside it.
 struct Reader<'a, 'g> {
@@ -233,6 +257,11 @@ struct Reader<'a, 'g> {
     /// Read only the carved terrain (filters on a patch's origin, so every
     /// chunk sees the same).
     carved_only: bool,
+    /// R8c: a structure's patch: cells outside the chunk inside one of the
+    /// structure's pieces, whose blocks only that chunk paints, read as
+    /// rock (nothing grows on them from here), and the ground blended
+    /// under the structure takes plants.
+    covered: Option<&'a dyn Fn(IVec3) -> bool>,
     /// R7b: the trees of each Java chunk, which its patches' heightmaps
     /// count (`java_trees::TreeTops`).
     tops: &'a super::java_trees::TreeTops,
@@ -248,6 +277,7 @@ impl Reader<'_, '_> {
     fn get(&mut self, p: IVec3) -> Block {
         match self.local(p).filter(|_| !self.carved_only) {
             Some(i) => self.blocks[i],
+            None if self.covered.is_some_and(|c| c(p)) => Block::STONE,
             None => self.carved.block(p),
         }
     }
@@ -303,7 +333,23 @@ fn test(pred: &Value, r: &mut Reader, p: IVec3) -> bool {
                 _ => false,
             })
         }
-        "would_survive" => state(&pred["state"]).is_some_and(|(b, _)| b.can_stay_on(r.get(at - IVec3::Y))),
+        "would_survive" => state(&pred["state"]).is_some_and(|(b, _)| {
+            if b == Block::CACTUS {
+                // R8c: `CactusBlock.canSurvive`: nothing solid (or lava)
+                // beside it, a cactus or `#supports_cactus` (sand) below and
+                // no liquid above.
+                let sides = [IVec3::X, -IVec3::X, IVec3::Z, -IVec3::Z].into_iter().all(|d| {
+                    let n = r.get(at + d);
+                    !n.is_solid() && n != Block::LAVA
+                });
+                let below = r.get(at - IVec3::Y);
+                sides
+                    && matches!(below, Block::CACTUS | Block::SAND | Block::RED_SAND)
+                    && !r.get(at + IVec3::Y).is_fluid()
+            } else {
+                b.can_stay_on(r.get(at - IVec3::Y))
+            }
+        }),
         "solid" => r.get(at).is_solid(),
         "replaceable" => {
             let b = r.get(at);
@@ -325,7 +371,7 @@ impl Generator {
         let table = patches();
         // Patches spread at most 8 across from their origin.
         let reach = 8;
-        let mut r = Reader { blocks, base, carved: Carved::new(self), carved_only: false, tops };
+        let mut r = Reader { blocks, base, carved: Carved::new(self), carved_only: false, covered: None, tops };
         let noise = Perlin::new(self.seed ^ SALT);
         let cells = |lo: i32, hi: i32| (lo - reach).div_euclid(JAVA_CELL)..=(hi + reach).div_euclid(JAVA_CELL);
         for cz in cells(base.z, base.z + CHUNK_SIZE_I - 1) {
@@ -349,6 +395,40 @@ impl Generator {
                 }
             }
         }
+    }
+
+    /// v1.0 second gap round R8c (generation 7): a village's feature
+    /// element `name` (`flower_plain`, `patch_berry_bush`,
+    /// `patch_taiga_grass` or `patch_cactus`) at `origin`, as
+    /// `FeaturePoolElement.place` places its placed feature there: every
+    /// try of the patch that lands in the chunk at `base`, after the
+    /// village's pieces are painted. Draws come from `seed` (the piece's
+    /// own stream; decoration randomness is the owner's question). `covered`
+    /// says whether a cell lies in one of the village's pieces. `false`
+    /// when `name` isn't one of them.
+    pub(in crate::world) fn place_village_patch(
+        &self,
+        name: &str,
+        origin: IVec3,
+        seed: u64,
+        blocks: &mut [Block; CHUNK_VOLUME],
+        base: IVec3,
+        covered: &dyn Fn(IVec3) -> bool,
+    ) -> bool {
+        let Some(patch) = village_patches().get(name) else { return false };
+        // The village patches use no heightmap, so no trees are counted.
+        let tops = super::java_trees::TreeTops::default();
+        let mut r =
+            Reader { blocks, base, carved: Carved::new(self), carved_only: false, covered: Some(covered), tops: &tops };
+        let noise = Perlin::new(self.seed ^ SALT);
+        let mut rng = Rng(seed);
+        self.run(patch, &patch.placement, &patch.feature, origin, &mut rng, &mut r, &noise);
+        true
+    }
+
+    /// Whether `name` is a village feature element placed as a patch.
+    pub(in crate::world) fn is_village_patch(name: &str) -> bool {
+        village_patches().contains_key(name)
     }
 
     /// Runs placement modifiers `steps` (of `patch`, or of a selector's
@@ -459,7 +539,7 @@ impl Generator {
         }
         // Structures are placed after features here (Java places them
         // first): keep plants off the ground blended under them, as trees.
-        if !self.terrain_vegetation(p.x, p.z) {
+        if r.covered.is_none() && !self.terrain_vegetation(p.x, p.z) {
             return;
         }
         match f["type"].as_str().unwrap_or("") {
@@ -599,6 +679,85 @@ mod tests {
     use super::*;
     use crate::world::terrain::{Dimension, Generation};
     use glam::IVec2;
+
+    /// R8c: the village feature elements' patches, placed as Java's placed
+    /// features on a flat lawn: 64 tries of `flower_plain` scatter Java's
+    /// plains flowers within six blocks across and on the grass only; 96 of
+    /// `patch_berry_bush` put ripe bushes on grass blocks; the cactus patch
+    /// grows only on sand. Every block they name resolves.
+    #[test]
+    fn village_patches_scatter_as_javas_placed_features() {
+        let g = Generator::with_generation(5, Dimension::Overworld, Generation::V7);
+        let base = IVec3::new(0, 64, 0);
+        let lawn = |ground: Block| {
+            let mut blocks = Box::new([Block::AIR; CHUNK_VOLUME]);
+            for z in 0..CHUNK_SIZE_I as usize {
+                for x in 0..CHUNK_SIZE_I as usize {
+                    for y in 0..=5 {
+                        blocks[index(x, y, z)] = if y == 5 { ground } else { Block::DIRT };
+                    }
+                }
+            }
+            blocks
+        };
+        let origin = IVec3::new(16, 70, 16);
+        let nowhere = |_: IVec3| false;
+        let placed = |blocks: &[Block; CHUNK_VOLUME], f: &dyn Fn(Block) -> bool| -> Vec<IVec3> {
+            let mut out = Vec::new();
+            for z in 0..CHUNK_SIZE_I {
+                for y in 0..CHUNK_SIZE_I {
+                    for x in 0..CHUNK_SIZE_I {
+                        if f(blocks[index(x as usize, y as usize, z as usize)]) {
+                            out.push(base + IVec3::new(x, y, z));
+                        }
+                    }
+                }
+            }
+            out
+        };
+        let flowers = [
+            Block::DANDELION,
+            Block::POPPY,
+            crate::java_registry::block("azure_bluet", "").unwrap(),
+            crate::java_registry::block("oxeye_daisy", "").unwrap(),
+            crate::java_registry::block("cornflower", "").unwrap(),
+            crate::java_registry::block("orange_tulip", "").unwrap(),
+            crate::java_registry::block("red_tulip", "").unwrap(),
+            crate::java_registry::block("pink_tulip", "").unwrap(),
+            crate::java_registry::block("white_tulip", "").unwrap(),
+        ];
+        let mut blocks = lawn(Block::GRASS);
+        assert!(g.place_village_patch("flower_plain", origin, 77, &mut blocks, base, &nowhere));
+        let found = placed(&blocks, &|b| flowers.contains(&b));
+        assert!(found.len() > 8, "{} flowers", found.len());
+        assert!(found.iter().all(|p| p.y == 70 && (p.x - 16).abs() <= 6 && (p.z - 16).abs() <= 6), "{found:?}");
+        // The same piece seed places the same patch.
+        let mut again = lawn(Block::GRASS);
+        g.place_village_patch("flower_plain", origin, 77, &mut again, base, &nowhere);
+        assert!(blocks.iter().zip(again.iter()).all(|(a, b)| a == b));
+        let mut blocks = lawn(Block::GRASS);
+        g.place_village_patch("patch_berry_bush", origin, 77, &mut blocks, base, &nowhere);
+        let bushes = placed(&blocks, &|b| b == ob::berry_bush(3));
+        assert!(bushes.len() > 8 && bushes.iter().all(|p| p.y == 70 && (p.x - 16).abs() <= 7), "{bushes:?}");
+        let mut blocks = lawn(Block::GRASS);
+        g.place_village_patch("patch_taiga_grass", origin, 77, &mut blocks, base, &nowhere);
+        assert!(placed(&blocks, &|b| b == Block::FERN || b == Block::TALL_GRASS).len() > 4);
+        // Cactus needs sand: none on grass, some on sand.
+        let mut blocks = lawn(Block::GRASS);
+        g.place_village_patch("patch_cactus", origin, 77, &mut blocks, base, &nowhere);
+        assert!(placed(&blocks, &|b| b == Block::CACTUS).is_empty());
+        let mut sand = lawn(Block::SAND);
+        for seed in 0..8 {
+            g.place_village_patch("patch_cactus", origin, seed, &mut sand, base, &nowhere);
+        }
+        assert!(!placed(&sand, &|b| b == Block::CACTUS).is_empty());
+        // Inside a piece of the village (another chunk's), nothing grows.
+        let mut blocks = Box::new([Block::AIR; CHUNK_VOLUME]);
+        let everywhere = |_: IVec3| true;
+        g.place_village_patch("flower_plain", IVec3::new(16, 65, 16), 77, &mut blocks, base, &everywhere);
+        assert!(placed(&blocks, &|b| flowers.contains(&b)).is_empty());
+        assert!(!g.place_village_patch("oak", origin, 1, &mut blocks, base, &nowhere));
+    }
 
     /// The fixture's patches load, in an order that agrees with every
     /// biome's list, and every block they name resolves.

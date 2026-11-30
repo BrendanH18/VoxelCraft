@@ -21,8 +21,17 @@ pub(super) struct Adaptation {
     support: Box<[[u64; WORDS]]>,
     vegetation: Box<[bool]>,
     heights: Box<[i32]>,
+    /// R8c (generation 7): rock of the base field that a deep structure's
+    /// `beard_box` turns to open space. It stays in `solid`, so heights and
+    /// surfaces don't move; the carver opens it as it opens a cave (the
+    /// aquifer decides what fills it), as Java's negative final density does.
+    open: Option<Box<[[u64; WORDS]]>>,
 }
 impl Adaptation {
+    /// R8c: whether the deep beard opens the base rock at this block.
+    pub fn open(&self, lx: i32, y: i32, lz: i32) -> bool {
+        (BOTTOM..BOTTOM + HEIGHT as i32).contains(&y) && self.open.as_ref().is_some_and(|o| Self::bit(o, lx, y, lz))
+    }
     pub fn solid(&self, lx: i32, y: i32, lz: i32) -> bool {
         if y < BOTTOM {
             return true;
@@ -53,6 +62,24 @@ enum Mode {
     Junction,
     /// R9: `TerrainAdjustment.BURY` (trail ruins, generation 7).
     Bury,
+    /// R8c: `TerrainAdjustment.BEARD_BOX` (ancient cities, generation 7).
+    Box,
+    /// R8c: `TerrainAdjustment.ENCAPSULATE` (trial chambers, generation 7).
+    Encapsulate,
+    /// R8c: a junction of a `beard_box` or `encapsulate` structure.
+    DeepJunction,
+}
+impl Mode {
+    /// The modes of structures deep underground (R8c), which act on the
+    /// whole density, caves included, rather than on the surface.
+    fn deep(self) -> bool {
+        matches!(self, Mode::Box | Mode::Encapsulate | Mode::DeepJunction)
+    }
+
+    /// Junctions measure signed offsets from their source column.
+    fn junction(self) -> bool {
+        matches!(self, Mode::Junction | Mode::DeepJunction)
+    }
 }
 #[derive(Clone, Copy)]
 struct Term {
@@ -64,12 +91,57 @@ struct Term {
 impl Term {
     fn vertical_range(&self) -> (i32, i32) {
         match self.mode {
-            Mode::Thin | Mode::Junction => (self.ground - 12, self.ground + 11),
+            Mode::Thin | Mode::Junction | Mode::DeepJunction => (self.ground - 12, self.ground + 11),
             // `getBuryContribution(dx, dy / 2, dz)` is zero from 6 out, so
             // from 12 blocks above or below the ground plane.
             Mode::Bury => (self.ground - 11, self.ground + 11),
+            // `BEARD_BOX`'s `dy` is zero from the ground plane to the box's
+            // top and the kernel reaches 11 past either.
+            Mode::Box => (self.ground - 11, self.bounds.max.y + 11),
+            // `ENCAPSULATE`: halved distances, zero from 12 blocks out.
+            Mode::Encapsulate => (self.bounds.min.y - 11, self.bounds.max.y + 11),
         }
     }
+
+    /// R8c: Java's `Beardifier.sampleValueUnchecked` term for the deep
+    /// modes at a block `dx`, `dz` from the box (or the junction), height `y`.
+    fn deep_contribution(&self, dx: i32, y: i32, dz: i32) -> f32 {
+        let to_ground = y - self.ground;
+        match self.mode {
+            Mode::Box => {
+                let dy = (self.ground - y).max(y - self.bounds.max.y).max(0);
+                java_beard(dx, dy, dz, to_ground) * 0.8
+            }
+            Mode::Encapsulate => {
+                let dy = (self.bounds.min.y - y).max(y - self.bounds.max.y).max(0);
+                bury(dx as f32 / 2.0, dy as f32 / 2.0, dz as f32 / 2.0) * 0.8
+            }
+            Mode::DeepJunction => java_beard(dx, to_ground, dz, to_ground) * 0.4,
+            Mode::Thin | Mode::Junction | Mode::Bury => 0.0,
+        }
+    }
+}
+
+/// R8c: Java's `Mth.fastInvSqrt`.
+fn fast_inv_sqrt(x: f64) -> f64 {
+    let half = 0.5 * x;
+    let i = 6_910_469_410_427_058_090_i64 - (x.to_bits() as i64 >> 1);
+    let x = f64::from_bits(i as u64);
+    x * (1.5 - half * x * x)
+}
+
+/// R8c: Java's `Beardifier.getBeardContribution(dx, dy, dz, yToGround)` in
+/// its float arithmetic: the kernel at `(dx, dy, dz)`, signed by the height
+/// to the ground plane.
+fn java_beard(dx: i32, dy: i32, dz: i32, to_ground: i32) -> f32 {
+    if !(-12..12).contains(&dx) || !(-12..12).contains(&dy) || !(-12..12).contains(&dz) {
+        return 0.0;
+    }
+    let dyo = to_ground as f32 + 0.5;
+    let d2 = dx as f32 * dx as f32 + dyo * dyo + dz as f32 * dz as f32;
+    let value = -dyo * fast_inv_sqrt((d2 / 2.0) as f64) as f32 / 2.0;
+    let k = (-((dx * dx + dz * dz) as f64 + (dy as f64 + 0.5).powi(2)) / 16.0).exp() as f32;
+    value * k
 }
 /// R9: Java's `Beardifier.getBuryContribution` (floats, as Java's): one at
 /// the point, falling to zero six blocks out.
@@ -142,6 +214,32 @@ fn add(terms: &mut Vec<Term>, lib: &jigsaw::Library, pieces: &[Placed], base: IV
         }
     }
 }
+/// R8c: the rigid pieces and junctions of a deep structure (generation 7)
+/// near the chunk at `base`. `lift` is what Java's ground level delta adds
+/// to the catalogue's: its pieces stand on their box's floor course
+/// (delta 0) where Java's ground plane is one block up (delta 1).
+fn add_deep(terms: &mut Vec<Term>, lib: &jigsaw::Library, pieces: &[Placed], base: IVec3, mode: Mode, lift: i32) {
+    let near = |b: Bounds| {
+        b.max.x + 12 >= base.x - 1
+            && b.min.x - 12 <= base.x + CHUNK_SIZE_I
+            && b.max.z + 12 >= base.z - 1
+            && b.min.z - 12 <= base.z + CHUNK_SIZE_I
+    };
+    for p in pieces {
+        if lib.templates[p.template as usize].projection == Projection::Rigid && near(p.bounds) {
+            terms.push(Term { bounds: p.bounds, ground: p.ground_y + lift, weight: 0.8, mode });
+        }
+        if let Some(js) = p.junctions {
+            for at in js {
+                let bounds = Bounds { min: at, max: at };
+                if near(bounds) {
+                    terms.push(Term { bounds, ground: at.y + lift, weight: 0.4, mode: Mode::DeepJunction });
+                }
+            }
+        }
+    }
+}
+
 impl Generator {
     /// Placement oracle on the *combined* finite density field. A candidate
     /// must preserve every affected rigid piece, not just fit its own raw
@@ -174,12 +272,10 @@ impl Generator {
                 let local: Vec<_> = terms
                     .iter()
                     .filter_map(|t| {
-                        let (dx, dz) = match t.mode {
-                            Mode::Thin | Mode::Bury => (
-                                distance(x, t.bounds.min.x, t.bounds.max.x),
-                                distance(z, t.bounds.min.z, t.bounds.max.z),
-                            ),
-                            Mode::Junction => (x - t.bounds.min.x, z - t.bounds.min.z),
+                        let (dx, dz) = if t.mode.junction() {
+                            (x - t.bounds.min.x, z - t.bounds.min.z)
+                        } else {
+                            (distance(x, t.bounds.min.x, t.bounds.max.x), distance(z, t.bounds.min.z, t.bounds.max.z))
                         };
                         ((-12..12).contains(&dx) && (-12..12).contains(&dz)).then_some((t, dx, dz))
                     })
@@ -310,6 +406,11 @@ impl Generator {
             .camp_terrain_pieces(self, base, |p| add(&mut terms, jigsaw::abandoned_camps(), p, base, Mode::Thin));
         // R9: trail ruins (`bury`), generation 7 only.
         self.trail_ruins.terrain_pieces(self, base, |p| add(&mut terms, jigsaw::trail_ruins(), p, base, Mode::Bury));
+        // R8c: ancient cities (`beard_box`) and trial chambers
+        // (`encapsulate`), generation 7 only.
+        self.ancient_cities.terrain_pieces(self, base, |lib, p| add_deep(&mut terms, lib, p, base, Mode::Box, 1));
+        self.trial_chambers
+            .terrain_pieces(self, base, |lib, p| add_deep(&mut terms, lib, p, base, Mode::Encapsulate, 1));
         let c = if terms.is_empty() {
             self.chunk_columns(pos)
         } else {
@@ -319,6 +420,7 @@ impl Generator {
             let r = c.relief.as_mut().unwrap();
             let mut solid = vec![[0u64; WORDS]; W * W].into_boxed_slice();
             let mut support = vec![[0u64; WORDS]; W * W].into_boxed_slice();
+            let mut open = terms.iter().any(|t| t.mode.deep()).then(|| vec![[0u64; WORDS]; W * W].into_boxed_slice());
             for (sz, row) in c.cols.iter_mut().enumerate() {
                 for (sx, col) in row.iter_mut().enumerate() {
                     let (lx, lz) = (sx as i32 - 1, sz as i32 - 1);
@@ -326,7 +428,7 @@ impl Generator {
                     let local: Vec<_> = terms
                         .iter()
                         .filter_map(|t| {
-                            let (dx, dz) = if matches!(t.mode, Mode::Junction) {
+                            let (dx, dz) = if t.mode.junction() {
                                 (wx - t.bounds.min.x, wz - t.bounds.min.z)
                             } else {
                                 (
@@ -341,6 +443,7 @@ impl Generator {
                     for (word, mask) in solid[slot].iter_mut().enumerate() {
                         *mask = r.mask(lx, lz, BOTTOM + word as i32 * 64);
                     }
+                    let deep = local.iter().any(|(t, _, _)| t.mode.deep());
                     if let (Some(lo), Some(hi)) = (
                         local.iter().map(|(t, _, _)| t.vertical_range().0).min(),
                         local.iter().map(|(t, _, _)| t.vertical_range().1).max(),
@@ -353,6 +456,9 @@ impl Generator {
                                     // `BURY`: `dy` is the height above the
                                     // ground plane, halved.
                                     Mode::Bury => bury(*dx as f32, (y - t.ground) as f32 / 2.0, *dz as f32),
+                                    Mode::Box | Mode::Encapsulate | Mode::DeepJunction => {
+                                        t.deep_contribution(*dx, y, *dz)
+                                    }
                                 })
                                 .sum();
                             if beard == 0.0 {
@@ -363,8 +469,27 @@ impl Generator {
                             let b = (r.density(lx, y, lz) / 32.0).clamp(-0.25, 0.25) + beard > 0.0;
                             let i = (y - BOTTOM) as usize;
                             let bit = 1 << (i % 64);
-                            solid[slot][i / 64] = (solid[slot][i / 64] & !bit) | ((b as u64) << (i % 64));
-                            support[slot][i / 64] |= ((beard > 0.0) as u64) << (i % 64);
+                            if deep {
+                                // R8c: Java adds the beard to the final
+                                // density, caves included. Rock it opens
+                                // is carved like a cave; open field it
+                                // fills becomes rock; a cave (the native
+                                // floor, -0.25) stays filled where the
+                                // beard lifts it above zero.
+                                let was = solid[slot][i / 64] & bit != 0;
+                                if b && !was {
+                                    solid[slot][i / 64] |= bit;
+                                } else if !b
+                                    && was
+                                    && let Some(open) = open.as_mut()
+                                {
+                                    open[slot][i / 64] |= bit;
+                                }
+                                support[slot][i / 64] |= ((beard > 0.25) as u64) << (i % 64);
+                            } else {
+                                solid[slot][i / 64] = (solid[slot][i / 64] & !bit) | ((b as u64) << (i % 64));
+                                support[slot][i / 64] |= ((beard > 0.0) as u64) << (i % 64);
+                            }
                         }
                     }
                     let height = (0..WORDS)
@@ -391,7 +516,7 @@ impl Generator {
                 .into_boxed_slice();
             let heights =
                 c.cols.iter().flat_map(|row| row.iter().map(|c| c.height)).collect::<Vec<_>>().into_boxed_slice();
-            r.adaptation = Some(Adaptation { solid, support, vegetation, heights });
+            r.adaptation = Some(Adaptation { solid, support, vegetation, heights, open });
             c.max_h = c.cols[1..W - 1].iter().flat_map(|row| row[1..W - 1].iter()).map(|c| c.height).max().unwrap();
             c.min_h = c.cols[1..W - 1].iter().flat_map(|row| row[1..W - 1].iter()).map(|c| c.height).min().unwrap();
             Arc::new(c)
@@ -584,6 +709,138 @@ pub(super) mod tests {
         }
         let c6 = g6.terrain_columns(pos);
         assert!(c6.relief.as_ref().and_then(|r| r.adaptation.as_ref()).is_none_or(|a| !a.support(lx, p.ground_y, lz)));
+    }
+
+    /// R8c: Java's `getBeardContribution` and `fastInvSqrt`, worked by hand
+    /// from the 26.3 source: at `(1, 0, 0)` with the ground 5 below,
+    /// `-5.5 * fastInvSqrt(31.25 / 2) / 2` times `exp(-1.25 / 16)`.
+    #[test]
+    fn deep_contributions_follow_javas_beardifier() {
+        let exact = -5.5 / (31.25f64 / 2.0).sqrt() / 2.0 * (-1.25f64 / 16.0).exp();
+        assert!((java_beard(1, 0, 0, 5) as f64 - exact).abs() < 0.003, "{}", java_beard(1, 0, 0, 5));
+        assert!((fast_inv_sqrt(4.0) - 0.5).abs() < 0.002);
+        assert_eq!(java_beard(12, 0, 0, 0), 0.0);
+        assert_eq!(java_beard(0, 12, 0, -20), 0.0);
+        let b = Bounds { min: IVec3::new(0, 0, 0), max: IVec3::new(9, 20, 9) };
+        let boxed = Term { bounds: b, ground: 1, weight: 0.8, mode: Mode::Box };
+        // Beside the box above its ground: negative, the same from the
+        // ground plane to the top (the kernel's `dy` is zero there).
+        assert!(boxed.deep_contribution(1, 12, 0) < -0.5);
+        assert!(boxed.deep_contribution(1, 20, 0) < -0.5);
+        // Below the ground plane: positive, and gone 12 below it.
+        assert!(boxed.deep_contribution(1, -1, 0) > 0.25);
+        assert_eq!(boxed.deep_contribution(1, 1 - 12, 0), 0.0);
+        assert_eq!(boxed.vertical_range(), (-10, 31));
+        let wrapped = Term { mode: Mode::Encapsulate, ..boxed };
+        // `getBuryContribution(dx / 2, dy / 2, dz / 2) * 0.8`.
+        assert!((wrapped.deep_contribution(8, 10, 0) - 0.8 * (1.0 - 4.0 / 6.0)).abs() < 1e-6);
+        assert!((wrapped.deep_contribution(0, -6, 0) - 0.8 * (1.0 - 3.0 / 6.0)).abs() < 1e-6);
+        assert_eq!(wrapped.deep_contribution(12, 10, 0), 0.0);
+        assert_eq!(wrapped.vertical_range(), (-11, 31));
+    }
+
+    /// R8c: where to look at a generation 7 city and chamber (for captures;
+    /// run with `--ignored --nocapture`).
+    #[test]
+    #[ignore]
+    fn capture_spots() {
+        let g7 = Generator::with_generation(12345, Dimension::Overworld, Generation::V7);
+        let at = g7.ancient_cities.nearest(&g7, IVec2::ZERO, 8000).expect("a city");
+        let region = IVec2::new(at.x, at.z).div_euclid(IVec2::splat(16 * crate::world::ancient_city::SPACING));
+        let city = g7.ancient_cities.get(&g7, region).unwrap();
+        for p in city.pieces.iter().take(6) {
+            eprintln!("city piece {:?} ground {}", p.bounds, p.ground_y);
+        }
+        let chamber = (0..4)
+            .flat_map(|x| (0..4).map(move |z| IVec2::new(x, z)))
+            .find_map(|r| g7.trial_chambers.get(&g7, r))
+            .expect("a trial chamber");
+        for p in chamber.pieces.iter().take(4) {
+            eprintln!("chamber piece {:?}", p.bounds);
+        }
+    }
+
+    /// R8c (generation 7): an ancient city's `beard_box` opens the rock
+    /// beside its pieces from their ground to their top and holds the rock
+    /// below; a trial chamber's `encapsulate` keeps caves out of the eight
+    /// blocks round its pieces. Generation 6 keeps its painters.
+    #[test]
+    fn generation_7_deep_structures_adapt_the_whole_density() {
+        let g7 = Generator::with_generation(12345, Dimension::Overworld, Generation::V7);
+        let g6 = Generator::with_generation(12345, Dimension::Overworld, Generation::V6);
+        let adaptation = |g: &Generator, x: i32, z: i32| {
+            let c = g.terrain_columns(IVec2::new(x.div_euclid(CHUNK_SIZE_I), z.div_euclid(CHUNK_SIZE_I)));
+            c.relief.as_ref().and_then(|r| r.adaptation.clone())
+        };
+        let at = g7.ancient_cities.nearest(&g7, IVec2::ZERO, 8000).expect("a city");
+        let region = IVec2::new(at.x, at.z).div_euclid(IVec2::splat(16 * crate::world::ancient_city::SPACING));
+        let city = g7.ancient_cities.get(&g7, region).unwrap();
+        let start = city.pieces[0];
+        assert_eq!(start.ground_y, crate::world::ancient_city::FLOOR_Y, "Java's ground is one above");
+        let inside = |q: IVec3| city.pieces.iter().any(|p| p.bounds.contains(q));
+        let mut checked = 0;
+        for p in &city.pieces {
+            let ground = p.ground_y + 1;
+            let x = p.bounds.max.x + 1;
+            for z in p.bounds.min.z..=p.bounds.max.z {
+                let a = adaptation(&g7, x, z).expect("an adapted column");
+                let (lx, lz) = (x.rem_euclid(CHUNK_SIZE_I), z.rem_euclid(CHUNK_SIZE_I));
+                let y = (ground + 5).min(p.bounds.max.y);
+                if inside(IVec3::new(x, y, z)) || inside(IVec3::new(x, ground - 2, z)) {
+                    continue;
+                }
+                assert!(a.open(lx, y, lz) || !a.solid(lx, y, lz), "opened at ({x}, {y}, {z})");
+                assert!(a.solid(lx, ground - 2, lz) && a.support(lx, ground - 2, lz), "held at ({x}, {z})");
+                checked += 1;
+            }
+        }
+        assert!(checked > 20, "{checked} columns beside the city");
+        // In the generated chunk the opened rock is the aquifer's (deep
+        // dark: excluded, so air), never the sea.
+        let (x, z) = (start.bounds.max.x + 1, (start.bounds.min.z + start.bounds.max.z) / 2);
+        let y = start.ground_y + 6;
+        if !inside(IVec3::new(x, y, z)) {
+            let p = IVec3::new(x, y, z);
+            let c = crate::world::chunk::chunk_of(p);
+            let l = p - c * CHUNK_SIZE_I;
+            let b = g7.generate(c).get(l.x as usize, l.y as usize, l.z as usize);
+            assert!(b != Block::WATER && b != Block::DEEPSLATE && b != Block::STONE, "{b:?} at {p}");
+        }
+        assert!(adaptation(&g6, x, z).is_none_or(|a| !a.open(x.rem_euclid(16), y, z.rem_euclid(16))));
+
+        let region = IVec2::ZERO;
+        let chamber = (0..4)
+            .flat_map(|x| (0..4).map(move |z| IVec2::new(x, z)))
+            .find_map(|r| g7.trial_chambers.get(&g7, region + r))
+            .expect("a trial chamber");
+        let lib = chamber.library();
+        let p = chamber
+            .pieces
+            .iter()
+            .find(|p| lib.templates[p.template as usize].projection == Projection::Rigid)
+            .expect("a rigid piece");
+        let z = (p.bounds.min.z + p.bounds.max.z) / 2;
+        let y = (p.bounds.min.y + p.bounds.max.y) / 2;
+        // Away from junctions (whose kernel is negative above their ground).
+        let junction_near = |x: i32| {
+            chamber
+                .pieces
+                .iter()
+                .filter_map(|q| q.junctions)
+                .flatten()
+                .any(|j| (j.x - x).abs() < 8 && (j.z - z).abs() < 8)
+        };
+        for dx in 1..=8 {
+            let x = p.bounds.max.x + dx;
+            if junction_near(x) || chamber.pieces.iter().any(|q| q.bounds.contains(IVec3::new(x, y, z))) {
+                continue;
+            }
+            let a = adaptation(&g7, x, z).expect("an adapted column");
+            assert!(a.support(x.rem_euclid(CHUNK_SIZE_I), y, z.rem_euclid(CHUNK_SIZE_I)), "encapsulated at {x}");
+            assert!(!a.open(x.rem_euclid(CHUNK_SIZE_I), y, z.rem_euclid(CHUNK_SIZE_I)));
+        }
+        let x = p.bounds.max.x + 1;
+        assert!(adaptation(&g6, x, z).is_none_or(|a| !a.support(x.rem_euclid(16), y, z.rem_euclid(16))));
     }
 
     #[test]

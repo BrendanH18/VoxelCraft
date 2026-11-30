@@ -392,7 +392,18 @@ impl Game {
         self.mobs.entities.tick_lightning(dt, &mut self.world, &ctx, self.weather.is_thundering());
         let mut smashed = Vec::new();
         let mut arrow_effects = crate::entity::ArrowEffectGate::default();
-        for event in self.mobs.entities.update_world(dt, &mut self.world, &ctx, self.difficulty) {
+        let events = self.mobs.entities.update_world(dt, &mut self.world, &ctx, self.difficulty);
+        // v1.0 second gap round R12c: the players a living attacker hit this
+        // tick (`OwnerHurt` goes with the hit); a hit the hurt cooldown
+        // accepts stamps their `lastHurtByMobTimestamp`.
+        let mob_hurt: Vec<PlayerId> = events
+            .iter()
+            .filter_map(|e| match e {
+                EntityEvent::OwnerHurt { player, .. } => Some(*player),
+                _ => None,
+            })
+            .collect();
+        for event in events {
             match event {
                 EntityEvent::ArrowEffectsStart { player } => arrow_effects.begin(player),
                 EntityEvent::ArrowEffectsEnd => arrow_effects.end(),
@@ -429,6 +440,9 @@ impl Game {
                     let (accepted, blocked) =
                         self.damage_player_shielded(self.difficulty.mob_damage(damage), cause, toward, disables);
                     arrow_effects.record_hit(PlayerId::HOST, if self.session.vitals.is_dead() { 0. } else { accepted });
+                    if accepted > 0. && mob_hurt.contains(&PlayerId::HOST) {
+                        self.mobs.entities.note_player_mob_hurt_accepted(PlayerId::HOST);
+                    }
                     // A hoglin's or zoglin's `blockedByItem` tosses the
                     // player all the same (`HoglinBase.throwTarget`).
                     if blocked
@@ -461,6 +475,9 @@ impl Game {
                         };
                         arrow_effects
                             .record_hit(player, if bot.agent.session.vitals.is_dead() { 0. } else { accepted });
+                        if accepted > 0. && mob_hurt.contains(&player) {
+                            self.mobs.entities.note_player_mob_hurt_accepted(player);
+                        }
                     }
                 }
                 // v1.0 second gap round R12: `Entity.push` (the dragon's
@@ -668,6 +685,9 @@ impl Game {
                         // (`GUARDIAN_ELDER_EFFECT` to each player it fatigued).
                         if is_elder_curse(effect, amplifier, ticks) {
                             self.elder_curse = Some(0);
+                            // R8c: with its sound at the player.
+                            let at = self.session.player.pos;
+                            self.audio.play_event(voxelcraft::event_cues::Cue::ElderGuardianCurse, Some(at), None);
                         }
                     }
                 }
@@ -1743,6 +1763,7 @@ impl Game {
                 self.session.player.hurt_from(push);
                 if let Some(uid) = blamed {
                     self.mobs.entities.mob_hurt_player(crate::entity::PlayerId::HOST, uid);
+                    self.mobs.entities.note_player_mob_hurt_accepted(crate::entity::PlayerId::HOST);
                 }
             }
             self.session.player.vel += push;
@@ -1756,6 +1777,7 @@ impl Game {
                         && let Some(uid) = blamed
                     {
                         self.mobs.entities.mob_hurt_player(bot.id, uid);
+                        self.mobs.entities.note_player_mob_hurt_accepted(bot.id);
                     }
                     bot.agent.session.player.vel += push;
                 }

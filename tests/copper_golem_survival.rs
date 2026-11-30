@@ -293,7 +293,11 @@ fn empty_offhand_returns_cargo_only_after_the_main_hand_passes() {
 }
 
 #[test]
-fn mounted_item_uses_bypass_statue_priority_in_either_hand() {
+fn riders_use_statues_before_thrown_items_as_on_foot() {
+    // v1.0 R15b (ENV-01b): a rider's click reaches the block as on foot.
+    // Java's pick skips the rider's own vehicle (`ProjectileUtil.getEntityHitResult`,
+    // `getRootVehicle`), and `ServerPlayerGameMode.useItemOn` has no vehicle
+    // check, so the statue takes the click before the thrown item.
     use voxelcraft::{entity::minecart::CartKind, potion::Potion};
     for mount in [None, Some(CartKind::Rideable), Some(CartKind::Boat { wood: 0, chest: false })] {
         for item in [Item::SNOWBALL, Item::EGG, Item::ENDER_PEARL, Item::splash_potion(Potion(0))] {
@@ -313,22 +317,9 @@ fn mounted_item_uses_bypass_statue_priority_in_either_hand() {
                 }
                 let used =
                     s.use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[] }).unwrap().unwrap();
-                if mount.is_some() {
-                    assert!(
-                        matches!(
-                            used.used,
-                            Used::ProjectileThrown { .. } | Used::PearlThrown { .. } | Used::PotionThrown { .. }
-                        ),
-                        "{mount:?}, {item:?}, offhand={offhand}: {used:?}"
-                    );
-                    assert_eq!(used.off_hand, offhand);
-                    assert_eq!(w.get_block(P), Some(block));
-                    assert!(s.inventory.get(0).is_none() && s.inventory.offhand.is_none());
-                } else {
-                    assert!(matches!(used.used, Used::Statue { .. }));
-                    assert_ne!(w.get_block(P), Some(block));
-                    assert_eq!(if offhand { s.inventory.offhand } else { s.inventory.get(0) }, Some(stack));
-                }
+                assert!(matches!(used.used, Used::Statue { .. }), "{mount:?}, {item:?}, offhand={offhand}: {used:?}");
+                assert_ne!(w.get_block(P), Some(block));
+                assert_eq!(if offhand { s.inventory.offhand } else { s.inventory.get(0) }, Some(stack));
             }
         }
     }

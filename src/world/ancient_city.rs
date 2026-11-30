@@ -238,6 +238,11 @@ pub struct City {
     pub bounds: Bounds,
     /// Chests: position, loot seed, whether it's the ice box's.
     pub chests: Vec<(IVec3, u64, bool)>,
+    /// Generation 4: placed from the [`catalogue`] library.
+    pub v4: bool,
+    /// R8c (generation 7): the terrain's density takes Java's `beard_box`
+    /// ([`Generator::terrain_columns`]), so painting carves and fills nothing.
+    adapted: bool,
     cells: FxHashMap<IVec3, Vec<(u16, Block)>>,
     ops: FxHashMap<IVec3, Vec<(u16, PatchOp)>>,
 }
@@ -254,7 +259,7 @@ fn carved(b: &Bounds) -> Bounds {
 }
 
 impl City {
-    fn build(pieces: Vec<Placed>, seed: u64, v4: bool) -> City {
+    fn build(pieces: Vec<Placed>, seed: u64, v4: bool, adapted: bool) -> City {
         let (lib, palette): (&jigsaw::Library, &dyn Palette) =
             if v4 { (catalogue::library(), &V4Palette) } else { (jigsaw::ancient_cities(), &CityPalette) };
         let roles: Vec<_> = lib.roles.iter().map(|r| palette.role(r)).collect();
@@ -388,7 +393,7 @@ impl City {
             .collect();
         let start = pieces[0].bounds;
         let at = IVec3::new((start.min.x + start.max.x) / 2, START_Y, (start.min.z + start.max.z) / 2);
-        City { at, pieces, bounds, chests, cells, ops: grouped }
+        City { at, pieces, bounds, chests, v4, adapted, cells, ops: grouped }
     }
 
     /// Paints the city's part of the chunk at `base`: carve every piece's
@@ -405,7 +410,7 @@ impl City {
             return;
         }
         let local = |p: IVec3| index((p.x - base.x) as usize, (p.y - base.y) as usize, (p.z - base.z) as usize);
-        for p in &self.pieces {
+        for p in self.pieces.iter().filter(|_| !self.adapted) {
             let b = carved(&p.bounds);
             let lo = b.min.max(base);
             let hi = b.max.min(top);
@@ -508,7 +513,7 @@ impl AncientCities {
             };
             let seed = hash3(at.x, 0, at.y, self.seed ^ SALT);
             let pieces = jigsaw::assemble_with(lib, &settings, &place, &|_, _| FLOOR_Y, seed);
-            Arc::new(City::build(pieces, seed, v4))
+            Arc::new(City::build(pieces, seed, v4, g.generation >= Generation::V7))
         });
         let mut cache = self.cache.lock().unwrap();
         if cache.len() >= CACHE_LIMIT {
@@ -522,6 +527,26 @@ impl AncientCities {
         let lo = (min - IVec2::splat(REACH)).div_euclid(size);
         let hi = (max + IVec2::splat(REACH)).div_euclid(size);
         (lo.y..=hi.y).flat_map(move |z| (lo.x..=hi.x).map(move |x| IVec2::new(x, z)))
+    }
+
+    /// R8c: the cities whose pieces Java's `beard_box` reaches from the chunk
+    /// column at `base` (generation 7), with their template library.
+    pub(in crate::world) fn terrain_pieces(
+        &self,
+        g: &Generator,
+        base: IVec3,
+        mut f: impl FnMut(&jigsaw::Library, &[Placed]),
+    ) {
+        if g.generation < Generation::V7 || g.dimension != Dimension::Overworld {
+            return;
+        }
+        let min = IVec2::new(base.x, base.z) - IVec2::splat(13);
+        for region in self.regions_near(min, min + IVec2::splat(CHUNK_SIZE_I + 25)) {
+            if let Some(city) = self.get(g, region) {
+                let lib = if city.v4 { catalogue::library() } else { jigsaw::ancient_cities() };
+                f(lib, &city.pieces);
+            }
+        }
     }
 
     pub fn paint(&self, g: &Generator, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3) {

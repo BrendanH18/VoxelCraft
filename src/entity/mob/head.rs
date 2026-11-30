@@ -837,7 +837,10 @@ impl Mob {
             self.brain_looks(world, ctx, rng);
         } else if crate::entity::mounts::camel_like(self.kind) {
             self.camel_random_look(rng);
-        } else if !super::registered::registered(self.kind) && !super::chase::zombie::registered(self.kind) {
+        } else if !super::registered::registered(self.kind)
+            && !super::chase::zombie::registered(self.kind)
+            && !super::hostile::registered(self.kind)
+        {
             // R10: kinds with a full table run their looks in its selector
             // (R12b: the zombies' too).
             self.look_goals(world, ctx, rng, wish);

@@ -745,7 +745,8 @@ impl Game {
         if !self.agents.players.contains_key(&name) {
             let mut agent = Agent::new(self.beside_host());
             agent.session.player.yaw = self.session.player.yaw;
-            agent.set_mode(self.session.mode);
+            // v1.0 R17d: a new player starts in the world's default game mode.
+            agent.set_mode(self.default_mode);
             self.agents.insert(name.clone(), agent);
         }
         self.agents.players.get_mut(&name).unwrap().active = true;

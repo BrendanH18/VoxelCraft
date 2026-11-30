@@ -290,6 +290,16 @@ impl Game {
                     self.console.history.push(input.clone());
                     self.console.push(input.clone());
                     let words: Vec<&str> = input.trim_start_matches('/').split_whitespace().collect();
+                    // v1.0 R17d: a command above the host's permission level
+                    // doesn't exist for them (Java's dispatcher skips nodes
+                    // whose `requires` fails). A LAN guest's host decides.
+                    let command = input.starts_with('/') || self.lan.host.is_none();
+                    if command && self.lan.client.is_none() && !self.host_level().allows(&input) {
+                        for line in voxelcraft::agent::unknown_command(&input) {
+                            self.console.push(line);
+                        }
+                        return true;
+                    }
                     let result = if let Some(result) = self.lan_console(&input) {
                         result
                     } else {
@@ -345,7 +355,10 @@ impl Game {
                 self.scroll_chat(-page + 1);
             }
             KeyCode::Tab => {
-                if let Some(completed) = voxelcraft::agent::tab_complete(&self.console.input) {
+                // v1.0 R17d: Java suggests only the commands the player has.
+                if let Some(completed) = voxelcraft::agent::tab_complete(&self.console.input)
+                    && (self.lan.client.is_some() || self.host_level().allows(&completed))
+                {
                     self.console.input = completed;
                 }
             }
@@ -402,6 +415,7 @@ impl Game {
                 return Ok(format!("Summoned {} at {:.1} {:.1} {:.1}", kind.name(), at.x, at.y, at.z));
             }
             Command::Mode(mode) => self.set_mode(mode),
+            Command::DefaultGameMode(mode) => return Ok(self.default_game_mode_command(mode)),
             Command::Teleport(pos, turn) => {
                 voxelcraft::agent::command::teleport(&mut self.session.player, pos, turn)?;
                 self.session.player.vel = glam::DVec3::ZERO;

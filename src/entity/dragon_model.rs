@@ -178,8 +178,9 @@ impl TexturedBeam {
                 }
             }
         };
-        // The solid beam: the block atlas (material 2), opaque.
-        emit(out, solid, spin, vv1, 2, 255);
+        // The solid beam: the block atlas (material 10: material 2 fogged
+        // by each fragment's depth, as the glow is), opaque.
+        emit(out, solid, spin, vv1, 10, 255);
         // The glow: material 8, blended at `ARGB.color(32, color)`.
         let g = self.glow_radius;
         let glow = [(-g, -g), (g, -g), (-g, g), (g, g)];
@@ -428,6 +429,30 @@ fn wrap(a: f32) -> f32 {
 mod tests {
     use super::*;
 
+    /// v1.0 second gap round R8c: the whole path from the fight's gateway
+    /// list to the entity mesh: a gateway at age 100 (spawning) puts the
+    /// beam's quads in the level's mesh, at the beam's layer; one past its
+    /// spawn beam and not cooling down puts none.
+    #[test]
+    fn a_spawning_gateway_puts_its_beam_in_the_level_mesh() {
+        let end = crate::world::end::EndGen::new(5);
+        let mut e = crate::entity::Entities::new(1);
+        let mut fight = Fight::new(&end);
+        fight.dragon = None;
+        fight.gateway_entities.placed(glam::IVec3::new(80, 70, 8));
+        fight.gateway_entities.list[0].age = 100;
+        e.fight = Some(fight);
+        let layer = crate::world::end_blocks::GATEWAY_BEAM_TEX;
+        let beams = |e: &mut crate::entity::Entities| {
+            let mesh = e.mesh(&Default::default(), DVec3::new(72.5, 66.0, 8.5), Vec3::X, 64.0, 0.0, 0.5);
+            let layer_of = |v: &EntityVertex| u16::from(v.torch[2]) | u16::from(v.torch[3]) << 8;
+            mesh.iter().chain(mesh.translucent()).filter(|v| layer_of(v) == layer && v.torch[1] != 0).count()
+        };
+        assert_eq!(beams(&mut e), 48, "the solid and glow quads");
+        e.fight.as_mut().unwrap().gateway_entities.list[0].age = 400;
+        assert_eq!(beams(&mut e), 0);
+    }
+
     /// v1.0 second gap round R8b: the gateway beam is
     /// `BeaconRenderer.submitBeaconBeam`'s: four solid quads round a square
     /// of half-diagonal 0.15 turned `animationTime * 2.25 - 45` degrees, in
@@ -454,7 +479,7 @@ mod tests {
         let (solid, glow) = (&out[..], out.translucent());
         assert_eq!((solid.len(), glow.len()), (24, 24));
         let layer_of = |v: &EntityVertex| u16::from(v.torch[2]) | u16::from(v.torch[3]) << 8;
-        assert!(solid.iter().all(|v| v.torch[1] == 2 && layer_of(v) == layer && v.color == [10, 20, 30, 255]));
+        assert!(solid.iter().all(|v| v.torch[1] == 10 && layer_of(v) == layer && v.color == [10, 20, 30, 255]));
         assert!(glow.iter().all(|v| v.torch[1] == 8 && layer_of(v) == layer && v.color == [10, 20, 30, 32]));
         assert!(solid.iter().chain(glow).all(|v| v.light[3] == 255), "full brightness");
         assert!(solid.iter().chain(glow).all(|v| v.pos[1] == -10.0 || v.pos[1] == 10.0));

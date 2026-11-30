@@ -65,6 +65,9 @@ pub enum Command {
     Summon(crate::entity::MobKind, PositionSpec),
     SummonLightning(PositionSpec),
     Mode(GameMode),
+    /// v1.0 R17d: Java's `/defaultgamemode` (`DefaultGameModeCommands`):
+    /// the world's game type, which new players start in.
+    DefaultGameMode(GameMode),
     /// Java's `/tp`: a position, then optionally a rotation or a `facing`
     /// target.
     Teleport(PositionSpec, Option<Turn>),
@@ -172,6 +175,7 @@ const COMMAND_NAMES: &[&str] = &[
     "kill",
     "summon",
     "gamemode",
+    "defaultgamemode",
     "tp",
     "teleport",
     "rotate",
@@ -626,7 +630,7 @@ pub fn tab_complete(input: &str) -> Option<String> {
     };
     let completed = match stem.first().copied().unwrap_or("") {
         "" => complete_options(COMMAND_NAMES, partial)?,
-        "gamemode" if stem.len() <= 1 => {
+        "gamemode" | "defaultgamemode" if stem.len() <= 1 => {
             complete_options(&["survival", "creative", "adventure", "spectator"], partial)?
         }
         "difficulty" if stem.len() <= 1 => complete_options(&["peaceful", "easy", "normal", "hard"], partial)?,
@@ -958,6 +962,7 @@ impl Command {
             ["gamemode", name] => Self::Mode(GameMode::from_name(name).ok_or_else(bad)?),
             ["gamemode", name, "@s" | "@p"] => Self::Mode(GameMode::from_name(name).ok_or_else(bad)?),
             ["gamemode", "@s" | "@p", name] => Self::Mode(GameMode::from_name(name).ok_or_else(bad)?),
+            ["defaultgamemode", name] => Self::DefaultGameMode(GameMode::from_name(name).ok_or_else(bad)?),
             // Java's target-less `/tp <location>` takes no rotation.
             ["tp" | "teleport", x, y, z] => Self::Teleport(PositionSpec::parse_centered(x, y, z)?, None),
             ["tp" | "teleport", "@s" | "@p", x, y, z, turn @ ..] => {
@@ -1122,6 +1127,7 @@ impl Command {
                 | Self::Summon(..)
                 | Self::SummonLightning(..)
                 | Self::Mode(..)
+                | Self::DefaultGameMode(..)
                 | Self::Teleport(..)
                 | Self::Rotate(..)
                 | Self::SpawnPoint(..)
@@ -1136,6 +1142,70 @@ impl Command {
                 | Self::Enchant(..)
         )
     }
+}
+
+/// v1.0 R17d: Java's command permission levels (`PermissionLevel`): a
+/// player's level decides which commands exist for them at all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PermissionLevel {
+    /// `LEVEL_ALL`: every player.
+    All,
+    /// `LEVEL_MODERATORS`.
+    Moderators,
+    /// `LEVEL_GAMEMASTERS`: the commands Allow Cheats unlocks.
+    Gamemasters,
+    /// `LEVEL_ADMINS`.
+    Admins,
+    /// `LEVEL_OWNERS`: the single-player owner with commands allowed.
+    Owners,
+}
+
+impl PermissionLevel {
+    /// `IntegratedServer.getProfilePermissions`: the world's owner is an
+    /// operator (`OWNER`) while the world allows commands, else level 0.
+    pub fn owner(allow_commands: bool) -> Self {
+        if allow_commands { Self::Owners } else { Self::All }
+    }
+
+    /// `IntegratedServer.getCustomPermissionLevel`: another player (a LAN
+    /// guest or CLI agent) gets `GAMEMASTER` only while the world allows
+    /// commands and the host gave guests command access.
+    pub fn guest(allow_commands: bool, command_access: bool) -> Self {
+        if allow_commands && command_access { Self::Gamemasters } else { Self::All }
+    }
+
+    /// The level a command line needs, by its root literal as Java's
+    /// `requires(Commands.hasPermission(..))` sets it. VoxelCraft's own
+    /// player actions (`observe`, `move`, `trade`, ...) and client commands
+    /// (`splitscreen`) need none; `dimension` needs what Java's
+    /// `/execute in` does and `pvp` what the `pvp` game rule does.
+    pub fn required(input: &str) -> Self {
+        let name = input.trim().trim_start_matches('/').split_whitespace().next().unwrap_or("");
+        match name {
+            "give" | "clear" | "kill" | "summon" | "gamemode" | "defaultgamemode" | "tp" | "teleport" | "rotate"
+            | "spawnpoint" | "setworldspawn" | "setblock" | "time" | "weather" | "difficulty" | "gamerule"
+            | "locate" | "xp" | "experience" | "effect" | "enchant" | "say" | "dimension" | "pvp" => Self::Gamemasters,
+            "kick" => Self::Admins,
+            "save-all" | "stop" => Self::Owners,
+            // `help`, `list` (`players`), `seed` (level 0 on an integrated
+            // server) and everything that isn't a Java command.
+            _ => Self::All,
+        }
+    }
+
+    /// Whether a player at this level can run `input`.
+    pub fn allows(self, input: &str) -> bool {
+        Self::required(input) <= self
+    }
+}
+
+/// v1.0 R17d: what Java prints when a command doesn't exist for the player
+/// (`Commands.finishParsing` with `dispatcherUnknownCommand`): the
+/// message, then the context up to the cursor, which is 0 because the root
+/// literal never matched, so the whole input is marked.
+pub fn unknown_command(input: &str) -> [String; 2] {
+    let command = input.trim().trim_start_matches('/');
+    ["Unknown or incomplete command. See below for error".into(), format!("{command}<--[HERE]")]
 }
 
 #[cfg(test)]

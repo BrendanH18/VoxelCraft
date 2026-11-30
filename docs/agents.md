@@ -97,16 +97,27 @@ target/release/voxelcraft-agent --player builder give stone 64
 target/release/voxelcraft-agent --player builder fly on
 ```
 
-Cheats additionally allow `tp x y z`, `rotate @s yaw pitch`, `setblock x y z block`, `time noon` and
-`weather clear`. Cheats are disabled for agents unless explicitly enabled.
-The local in-game console keeps the game's existing unrestricted debug controls.
+Cheats additionally allow `tp x y z`, `rotate @s yaw pitch`, `setblock x y z block`, `time noon`,
+`weather clear` and `defaultgamemode mode`. Cheats are disabled for agents unless explicitly enabled.
+Agents are other players on the host's world, so, as Java's permission
+levels have it (v1.0 R17d), `--agent-cheats` gives them Java's
+gamemaster commands only while the world's **Allow Cheats** is on: a world
+the command line creates turns it on for `--agent-cheats`, and
+`--allow-commands` turns it on for any world. Without permission a
+command answers as Java's does, `Unknown or incomplete command. See below
+for error` followed by the command and `<--[HERE]`. A new agent starts in
+the world's default game mode.
 
 ## In-game console
 
 Press **/**, **T**, or **`** to open the console. Enter executes a command,
 Escape closes it, Up/Down browse history, and Tab completes command names.
 Text entry consumes gameplay keys. Offline play pauses while the console is
-open; hosted play continues. Try `/help`, `/give diamond_pickaxe`,
+open; hosted play continues. The commands that need permission work only
+while the world's **Allow Cheats** is on (set on Create New World, changed
+in World Options); with it off, Java's level-0 commands (`/help`, `/seed`,
+`/players`) still work and the rest answer `Unknown or incomplete command`,
+as Java's do (v1.0 R17d). Try `/help`, `/give diamond_pickaxe`,
 `/gamemode creative`, `/tp 0 150 0`, `/time night`, `/weather rain`,
 `/setblock 4 150 0 glowstone` or `/dimension nether`.
 
