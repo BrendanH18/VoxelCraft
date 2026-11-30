@@ -33,12 +33,7 @@ impl Mob {
         Some(wish)
     }
 
-    fn raider_goal<W: MobWorld + ?Sized>(
-        &mut self,
-        world: &W,
-        ctx: &Ctx,
-        rng: &mut Rng,
-    ) -> Option<(Option<Wish>, u8)> {
+    fn raider_goal<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx, rng: &mut Rng) -> Option<(Option<Wish>, u8)> {
         if !crate::entity::illager::is_raider(self.kind) || self.riding.is_some() {
             return None;
         }

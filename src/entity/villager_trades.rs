@@ -11,10 +11,10 @@
 use super::{Offer, Profession};
 use crate::color::DyeColor;
 use crate::enchant::Enchantment;
-use crate::world::loot::Random;
 use crate::inventory::Stack;
 use crate::item::Item;
 use crate::potion::Potion;
+use crate::world::loot::Random;
 
 /// The `given_item_modifier` a trade applies to its result.
 #[derive(Clone, Copy, Debug, PartialEq)]

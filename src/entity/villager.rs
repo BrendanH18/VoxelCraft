@@ -545,7 +545,13 @@ impl Villager {
             self.draw_set(sequences.get(world_seed, &key), defs, trades::amount(profession, level), &variant);
         }
     }
-    fn draw_set(&mut self, rng: &mut crate::world::loot::Xoroshiro, mut left: Vec<&TradeDef>, want: usize, variant: &str) {
+    fn draw_set(
+        &mut self,
+        rng: &mut crate::world::loot::Xoroshiro,
+        mut left: Vec<&TradeDef>,
+        want: usize,
+        variant: &str,
+    ) {
         use crate::world::loot::Random;
         let mut found = 0;
         while found < want && !left.is_empty() {
@@ -1428,11 +1434,8 @@ impl Entities {
                 if kind == MobKind::WanderingTrader {
                     m.trader = Some(Box::new(super::wandering_trader::Trader::load(&a["trader"], p)?));
                     // R13: `home_pos`/`home_radius` from `setHomeTo`.
-                    m.restrict = m
-                        .trader
-                        .as_ref()
-                        .and_then(|t| t.home)
-                        .map(|h| (h, super::wandering_trader::HOME_RADIUS));
+                    m.restrict =
+                        m.trader.as_ref().and_then(|t| t.home).map(|h| (h, super::wandering_trader::HOME_RADIUS));
                 }
                 m.villager = Some(Box::new(v));
                 Some(m)
@@ -1666,11 +1669,13 @@ mod tests {
         e.mobs[1].age = -24000;
         steps(&mut e, &w, 3);
         let claims = |e: &Entities| {
-            e.mobs.iter().filter(|m| {
-                let v = m.villager.as_ref().unwrap();
-                v.job == Some(p) || v.potential_job == Some(p)
-            })
-            .count()
+            e.mobs
+                .iter()
+                .filter(|m| {
+                    let v = m.villager.as_ref().unwrap();
+                    v.job == Some(p) || v.potential_job == Some(p)
+                })
+                .count()
         };
         assert_eq!(claims(&e), 1);
         assert_eq!(e.mobs[0].villager.as_ref().unwrap().job, Some(p));

@@ -63,7 +63,15 @@ impl Trader {
         t.destination.is_none_or(|d| d.is_finite()).then_some(t)
     }
     pub fn new(pos: DVec3) -> Self {
-        Self { despawn: 2400.0, invisible: false, hide_left: 0.0, drink: 0.0, leader: 0, destination: Some(pos), home: None }
+        Self {
+            despawn: 2400.0,
+            invisible: false,
+            hide_left: 0.0,
+            drink: 0.0,
+            leader: 0,
+            destination: Some(pos),
+            home: None,
+        }
     }
 }
 /// `WanderingTraderSpawner`: every `DEFAULT_TICK_DELAY` (1200) ticks it
@@ -93,7 +101,9 @@ pub(super) fn first_meeting_point<W: MobWorld + ?Sized>(world: &W, center: IVec3
             bells.push(p);
         }
     });
-    let per_section = |p: IVec3| bells.iter().filter(|q| (**q).div_euclid(IVec3::splat(16)) == p.div_euclid(IVec3::splat(16))).count();
+    let per_section = |p: IVec3| {
+        bells.iter().filter(|q| (**q).div_euclid(IVec3::splat(16)) == p.div_euclid(IVec3::splat(16))).count()
+    };
     bells
         .iter()
         .copied()

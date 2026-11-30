@@ -948,7 +948,12 @@ fn weighted_pick<R: crate::world::loot::Random>(rng: &mut R, list: &[(Enchantmen
 
 /// Java's `selectEnchantment`: rolls the enchantments for an offer of
 /// `cost` levels.
-fn select<R: crate::world::loot::Random>(rng: &mut R, item: Item, cost: u32, options: Options) -> Vec<(Enchantment, u8)> {
+fn select<R: crate::world::loot::Random>(
+    rng: &mut R,
+    item: Item,
+    cost: u32,
+    options: Options,
+) -> Vec<(Enchantment, u8)> {
     let ench = enchantability(item) as i32;
     let mut picked = Vec::new();
     if ench == 0 {

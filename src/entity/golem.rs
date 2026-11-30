@@ -94,10 +94,7 @@ fn legacy_iron_golem_floor(b: Block, above: Block) -> bool {
         || name == "cactus"
         || name.ends_with("glass pane")
         || name.ends_with("stained glass")
-        || matches!(
-            name,
-            "conduit" | "tnt" | "glowstone" | "beacon" | "sea lantern" | "frosted ice" | "tinted glass"
-        );
+        || matches!(name, "conduit" | "tnt" | "glowstone" | "beacon" | "sea lantern" | "frosted ice" | "tinted glass");
     if excluded {
         return false;
     }

@@ -3631,8 +3631,7 @@ impl Mob {
                     // trader walks to `DefaultRandomPos.getPosTowards(16, 7,
                     // home's bottom centre, PI/2)`.
                     let toward = home.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
-                    if let Some(goal) =
-                        self.pos_towards(world, ctx, rng, 16, 7, toward, std::f64::consts::FRAC_PI_2)
+                    if let Some(goal) = self.pos_towards(world, ctx, rng, 16, 7, toward, std::f64::consts::FRAC_PI_2)
                         && self.walk_to(world, goal, 1, self.stroll_speed(), false)
                     {
                         self.ai = Ai::Wander;

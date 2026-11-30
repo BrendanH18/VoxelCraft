@@ -397,7 +397,10 @@ pub(super) fn valid_empty_cell_dry(b: Block, kind: MobKind) -> bool {
 pub(super) fn entity_can_stand_on(b: Block) -> bool {
     use crate::world::shape;
     let boxes = shape::collision_or_cube(b, |_| Block::AIR, Block::AIR, shape::Above::NONE);
-    boxes.as_slice().iter().any(|x| x.max[1] == 16 && x.min[0] == 0 && x.min[2] == 0 && x.max[0] == 16 && x.max[2] == 16)
+    boxes
+        .as_slice()
+        .iter()
+        .any(|x| x.max[1] == 16 && x.min[0] == 0 && x.min[2] == 0 && x.max[0] == 16 && x.max[2] == 16)
 }
 
 /// v1.0 second gap round R13: `BlockState.isSolid` (`calculateSolid`): a

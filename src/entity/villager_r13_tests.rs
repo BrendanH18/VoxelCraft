@@ -31,17 +31,29 @@ type Draws = (u64, [[&'static str; 2]; 3], [[&'static str; 2]; 2]);
 const JAVA: [Draws; 3] = [
     (
         0,
-        [["carrot_emerald", "beetroot_emerald"], ["emerald_bread", "beetroot_emerald"], ["emerald_bread", "potato_emerald"]],
+        [
+            ["carrot_emerald", "beetroot_emerald"],
+            ["emerald_bread", "beetroot_emerald"],
+            ["emerald_bread", "potato_emerald"],
+        ],
         [["baked_potato_emerald", "milk_bucket_emerald"], ["fermented_spider_eye_emerald", "milk_bucket_emerald"]],
     ),
     (
         12345,
-        [["emerald_bread", "beetroot_emerald"], ["carrot_emerald", "beetroot_emerald"], ["wheat_emerald", "beetroot_emerald"]],
+        [
+            ["emerald_bread", "beetroot_emerald"],
+            ["carrot_emerald", "beetroot_emerald"],
+            ["wheat_emerald", "beetroot_emerald"],
+        ],
         [["fermented_spider_eye_emerald", "hay_block_emerald"], ["milk_bucket_emerald", "baked_potato_emerald"]],
     ),
     (
         -4172144997902289642i64 as u64,
-        [["carrot_emerald", "beetroot_emerald"], ["potato_emerald", "carrot_emerald"], ["potato_emerald", "beetroot_emerald"]],
+        [
+            ["carrot_emerald", "beetroot_emerald"],
+            ["potato_emerald", "carrot_emerald"],
+            ["potato_emerald", "beetroot_emerald"],
+        ],
         [["water_bucket_emerald", "milk_bucket_emerald"], ["water_bucket_emerald", "baked_potato_emerald"]],
     ),
 ];
@@ -85,7 +97,10 @@ fn trade_sets_have_their_own_sequences_and_the_world_seed_matters() {
     assert!(a.sequences.contains_key("minecraft:trade_set/librarian/level_1"));
     assert_eq!(a.sequences.len(), 1);
     // The sequence advanced from its fresh state.
-    assert_ne!(a.sequences["minecraft:trade_set/librarian/level_1"], Xoroshiro::sequence(99, "minecraft:trade_set/librarian/level_1"));
+    assert_ne!(
+        a.sequences["minecraft:trade_set/librarian/level_1"],
+        Xoroshiro::sequence(99, "minecraft:trade_set/librarian/level_1")
+    );
     // A promotion's set is its own sequence.
     v.level = 2;
     v.unlock();

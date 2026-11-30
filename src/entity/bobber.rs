@@ -398,7 +398,12 @@ pub fn roll_catch<R: Random>(rng: &mut R, luck: i32, ctx: CatchContext) -> Optio
 
 /// Java's `LootPool.addRandomItem`: eligible entries with a positive
 /// weight; a lone one is taken without a roll, otherwise `nextInt(total)`.
-fn choose<'a, T, R: Random>(rng: &mut R, entries: &'a [Entry<T>], luck: i32, ctx: CatchContext) -> Option<&'a Entry<T>> {
+fn choose<'a, T, R: Random>(
+    rng: &mut R,
+    entries: &'a [Entry<T>],
+    luck: i32,
+    ctx: CatchContext,
+) -> Option<&'a Entry<T>> {
     let eligible = |e: &&Entry<T>| ctx.allows(e.condition) && e.weight(luck) > 0;
     let (count, total) = entries.iter().filter(eligible).fold((0, 0), |(n, t), e| (n + 1, t + e.weight(luck)));
     if count == 0 {

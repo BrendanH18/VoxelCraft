@@ -385,7 +385,8 @@ impl Entities {
             .collect();
         let mut winner = i;
         for j in rivals {
-            let (wx, jx) = (self.mobs[winner].villager.as_ref().unwrap().xp, self.mobs[j].villager.as_ref().unwrap().xp);
+            let (wx, jx) =
+                (self.mobs[winner].villager.as_ref().unwrap().xp, self.mobs[j].villager.as_ref().unwrap().xp);
             let loser = if wx > jx { j } else { std::mem::replace(&mut winner, j) };
             self.mobs[loser].villager.as_mut().unwrap().job = None;
         }
