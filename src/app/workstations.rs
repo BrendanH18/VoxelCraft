@@ -323,15 +323,16 @@ fn draw_markers(ui: &mut Ui, data: Option<&voxelcraft::world::maps::MapData>, x:
                 }
             }
             kind => {
-                let layer = voxelcraft::world::explorer_maps::decoration_layer(kind).unwrap_or(if kind.contains("monument") {
-                    2956
-                } else if kind.contains("jungle") {
-                    2957
-                } else if kind.contains("swamp") {
-                    2958
-                } else {
-                    2959
-                });
+                let layer =
+                    voxelcraft::world::explorer_maps::decoration_layer(kind).unwrap_or(if kind.contains("monument") {
+                        2956
+                    } else if kind.contains("jungle") {
+                        2957
+                    } else if kind.contains("swamp") {
+                        2958
+                    } else {
+                        2959
+                    });
                 ui.quad(
                     [p(-4.0, -4.0), p(4.0, -4.0), p(4.0, 4.0), p(-4.0, 4.0)],
                     [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],

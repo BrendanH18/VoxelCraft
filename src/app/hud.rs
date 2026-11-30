@@ -563,7 +563,8 @@ impl Game {
         if map.tracking && map.dimension == self.dimension {
             let rotation = if self.dimension == crate::world::terrain::Dimension::Nether {
                 let tick = (self.world.maps.game_ticks / 10) as i32;
-                ((tick.wrapping_mul(tick).wrapping_mul(34187121).wrapping_add(tick.wrapping_mul(121)) >> 15) & 15) as f32
+                ((tick.wrapping_mul(tick).wrapping_mul(34187121).wrapping_add(tick.wrapping_mul(121)) >> 15) & 15)
+                    as f32
                     * 22.5
             } else {
                 session.player.yaw.to_degrees() - 90.0

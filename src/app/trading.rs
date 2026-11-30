@@ -498,8 +498,8 @@ const STRIKE_DARK: u32 = 0x962300;
 /// a 3-row shaft into a head 15 high.
 fn big_arrow(ui: &mut Ui, x: f32, y: f32) {
     let c = style::srgb(token::SLOT);
-    for r in 0..15 {
-        let half = 7 - (r as i32 - 7).abs();
+    for r in 0i32..15 {
+        let half = 7 - (r - 7).abs();
         ui.rect(x + 14.0, y + r as f32, half as f32 + 1.0, 1.0, c);
     }
     ui.rect(x, y + 6.0, 14.0, 3.0, c);
@@ -511,8 +511,8 @@ fn big_arrow(ui: &mut Ui, x: f32, y: f32) {
 fn trade_arrow(ui: &mut Ui, x: f32, y: f32, stocked: bool) {
     let grey = style::srgb(token::PANEL);
     if stocked {
-        for r in 0..9 {
-            let half = 4 - (r as i32 - 4).abs();
+        for r in 0i32..9 {
+            let half = 4 - (r - 4).abs();
             ui.rect(x + 5.0, y + r as f32, half as f32 + 1.0, 1.0, grey);
         }
         ui.rect(x, y + 3.0, 5.0, 3.0, grey);
@@ -553,8 +553,8 @@ fn out_of_stock(ui: &mut Ui, x: f32, y: f32) {
 /// The big arrow's head alone, 7 rows each side of its middle, 9 high.
 fn big_arrow_head(ui: &mut Ui, x: f32, y: f32) {
     let c = style::srgb(token::SLOT);
-    for r in 0..9 {
-        let half = 4 - (r as i32 - 4).abs();
+    for r in 0i32..9 {
+        let half = 4 - (r - 4).abs();
         ui.rect(x, y + r as f32, 2.0 * half as f32 + 1.0, 1.0, c);
     }
 }
