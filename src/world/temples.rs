@@ -2903,7 +2903,17 @@ mod lever_puzzle_tests {
                 }
             }
             eprintln!("rot {rot}: opening sequences (0 left, 2 right): {opening:?}");
+            // Nothing shorter than four pulls opens it; every shortest
+            // solution pulls each outer lever twice (the middle one is a
+            // decoy), as in Java's (right, left, left, right, mirrored with
+            // the piece).
             assert!(!opening.is_empty(), "rot {rot}: some lever sequence opens it");
+            for s in &opening {
+                assert_eq!(s.len(), 4, "rot {rot}: {s:?}");
+                assert_eq!((s.iter().filter(|&&i| i == 0).count(), s.iter().filter(|&&i| i == 2).count()), (2, 2));
+            }
+            let java = if rot < 2 { [0, 2, 2, 0] } else { [2, 0, 0, 2] };
+            assert!(opening.iter().any(|s| s[..] == java), "rot {rot}: {opening:?}");
         }
     }
 }
