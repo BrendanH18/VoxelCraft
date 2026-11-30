@@ -73,6 +73,9 @@ fn village(e: &mut Entities) -> Village {
         let v = e.mobs.last_mut().unwrap().villager.as_mut().unwrap();
         v.home = Some(bed);
         v.set_profession([Profession::Armorer, Profession::Farmer, Profession::Librarian, Profession::Fletcher][i]);
+        // R13: they have traded, so `ResetProfession` keeps their
+        // professions without a job site.
+        v.xp = 1;
     }
     let mut grid = Grid::flat(FLOOR);
     for &(p, b) in &pois {
@@ -334,6 +337,7 @@ fn hero_of_the_village_cuts_villager_prices() {
     e.spawn(MobKind::Villager, DVec3::ZERO);
     let v = e.mobs[0].villager.as_mut().unwrap();
     v.set_profession(Profession::Farmer);
+    v.fill_trades(&mut crate::world::loot::RandomSequences::default(), 0);
     let offer = v.offers.iter().flatten().next().copied().unwrap();
     let plain = v.priced_for(offer, PlayerId::HOST).count;
     v.heroes = vec![(PlayerId::HOST, 0)];
@@ -947,7 +951,11 @@ fn bar_titles_round_trip_and_read_like_java() {
 fn the_wave_horn_reaches_each_player_in_range_once() {
     let guest = PlayerId(2);
     let guest_pos = DVec3::new(0.5, f64::from(FLOOR), 0.5);
-    for host_pos in [DVec3::new(150.5, f64::from(FLOOR), 0.5), DVec3::new(4.5, f64::from(FLOOR), 0.5)] {
+    // R13: the far host stands beyond any wave spawn: an early search's
+    // ring reaches about 104 blocks from the centre (`0.22 * 15 - 0.24`
+    // rings of 32 plus jitter), and a host within 64 of the wave hears the
+    // horn, so 150 blocks held only for one random stream.
+    for host_pos in [DVec3::new(250.5, f64::from(FLOOR), 0.5), DVec3::new(4.5, f64::from(FLOOR), 0.5)] {
         let mut e = Entities::new(21);
         let w = village(&mut e);
         e.difficulty = Difficulty::Easy;
