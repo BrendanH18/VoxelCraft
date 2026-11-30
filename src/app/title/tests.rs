@@ -472,7 +472,7 @@ fn edit_world_backs_up_opens_folders_and_copies_the_seed() {
     let world = worlds::summary(&host.saves, "base").unwrap();
     let mut stack = over_title(EditWorld::new(&world, Default::default()));
     let ids: Vec<usize> = buttons(&stack, &host).into_iter().map(|(i, _)| i).collect();
-    let [_reset_icon, folder, backup, backups, seed, ..] = ids[..] else { panic!("{ids:?}") };
+    let [_reset_icon, folder, backup, backups, _optimize, seed, ..] = ids[..] else { panic!("{ids:?}") };
     click(&mut stack, &mut host, folder);
     click(&mut stack, &mut host, backups);
     assert_eq!(host.opened, [host.saves.join("base"), host.root.join("backups")]);
@@ -802,4 +802,44 @@ fn quit_game_asks_when_options_cannot_be_saved() {
     let mut stack = Stack::with_clipboard(Box::new(Memory::default()));
     stack.open(Home);
     assert!(matches!(click(&mut stack, &mut host, QUIT), Some(Action::Quit)));
+}
+
+/// v1.0 R17 (UX-03a): Edit World's Optimize World, Java's fifth button:
+/// the backup prompt with Erase Cached Data, then the progress screen,
+/// which moves a world saved by v0.18 (`chunks.bin`) into region records
+/// and goes back to the world list when it finishes. Cancel on the prompt
+/// changes nothing.
+#[test]
+fn optimize_world_upgrades_a_release_world_and_returns_to_the_list() {
+    let mut host = Host::new("optimize");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/saves/v0.18/world");
+    let world_dir = host.saves.join("old");
+    std::fs::create_dir_all(&world_dir).unwrap();
+    for f in ["level.txt", "chunks.bin"] {
+        std::fs::copy(fixture.join(f), world_dir.join(f)).unwrap();
+    }
+    let world = worlds::summary(&host.saves, "old").unwrap();
+    let stale: std::rc::Rc<Cell<bool>> = Default::default();
+    let mut stack = over_title(EditWorld::new(&world, stale.clone()));
+    let ids: Vec<usize> = buttons(&stack, &host).into_iter().map(|(i, _)| i).collect();
+    let optimize = ids[4];
+    // The prompt: Erase Cached Data, the three answers; Cancel goes back.
+    click(&mut stack, &mut host, optimize);
+    assert_eq!(stack.depth(), 3);
+    assert_eq!(stack.peek(&host, SIZE).0.slots.len(), 4);
+    click(&mut stack, &mut host, 3);
+    assert_eq!(stack.depth(), 2);
+    assert!(world_dir.join("chunks.bin").exists(), "Cancel changes nothing");
+    // Erase Cached Data ticks; I Know What I'm Doing! optimizes without a backup.
+    click(&mut stack, &mut host, optimize);
+    click(&mut stack, &mut host, 0);
+    click(&mut stack, &mut host, 2);
+    assert_eq!(stack.depth(), 3, "the progress screen");
+    assert!(key(&mut stack, &mut host, KeyCode::Escape).is_none());
+    tick_until(&mut stack, &mut host, |s, _| s.depth() == 1);
+    assert!(stale.get(), "the world list reloads");
+    assert!(!world_dir.join("chunks.bin").exists() && world_dir.join("chunks.bin_old").exists());
+    assert!(Storage::new(&world_dir).has_regions());
+    assert!(host.level("old").props.contains_key(voxelcraft::world::REGION_KEY));
+    assert!(!host.root.join("backups").exists(), "no backup was asked for");
 }

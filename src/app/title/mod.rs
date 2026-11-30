@@ -34,6 +34,7 @@ use super::{GameMode, Shell};
 mod art;
 mod create;
 mod edit;
+mod optimize;
 mod home;
 mod multiplayer;
 mod prompts;

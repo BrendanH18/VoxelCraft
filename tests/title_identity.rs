@@ -247,3 +247,29 @@ fn icons_written_by_the_game_read_back_and_bad_ones_fall_back() {
     assert!(why.contains("65 x 64"), "{why}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// v1.0 R17 (UX-03e): the view at every spin is the one Java 26.3's cube
+/// map shows, tilt and turning direction included. `Panorama` hands
+/// `-spin` to `GuiRenderer`, which calls `CubeMap.render(10, -spin)`:
+/// the model view is `rotationX(PI).rotateX(10°).rotateY(-spin)` and the
+/// camera looks down -Z. `CubeMapTexture.SUFFIXES` puts `_1` on +X, `_3`
+/// on -X, `_5` on +Y, `_4` on -Y, `_0` on +Z and `_2` on -Z; in
+/// VoxelCraft's frame (`panorama::FACES`) those are east, west, down, up,
+/// north and south, so a cube direction (x, y, z) is (x, -y, -z) here.
+#[test]
+fn the_panorama_turns_and_tilts_like_javas_cube_map() {
+    use glam::{Mat4, Vec3};
+    for spin in [-179.0f32, -90.0, -45.0, 0.0, 30.0, 90.0, 135.0, 179.0] {
+        let model_view = Mat4::from_rotation_x(std::f32::consts::PI)
+            * Mat4::from_rotation_x(panorama::PITCH_DEGREES.to_radians())
+            * Mat4::from_rotation_y((-spin).to_radians());
+        let cube = model_view.inverse().transform_vector3(Vec3::NEG_Z);
+        let java = Vec3::new(cube.x, -cube.y, -cube.z).normalize();
+        let (forward, _) = panorama::view(spin);
+        assert!(forward.abs_diff_eq(java, 1e-5), "spin {spin}: {forward} against Java's {java}");
+    }
+    // A growing spin turns from north (panorama_0) toward east (panorama_1).
+    let (a, _) = panorama::view(0.0);
+    let (b, _) = panorama::view(10.0);
+    assert!(a.z < 0.0 && b.x > a.x);
+}

@@ -1,8 +1,7 @@
 //! Java's Edit World screen (`EditWorldScreen`): rename the world, reset its
-//! icon, open its folder, make a backup and open the backups folder.
-//! Optimize World and Export World Generation Settings are left out:
-//! VoxelCraft has no world upgrader and no data-driven generation settings.
-//! In Optimize World's place is the world's seed, which copies to the
+//! icon, open its folder, make a backup, open the backups folder and (v1.0
+//! R17) Optimize World ([`super::optimize`]), Java 26.3's buttons in its
+//! order. VoxelCraft adds the world's seed under them, which copies to the
 //! clipboard (Java's `/seed` line, "Seed: [n]", copies the same way).
 //!
 //! v0.18 Track 7: Reset Icon, as in Java, deletes the world's `icon.png`
@@ -26,6 +25,7 @@ pub(in crate::app) enum Id {
     OpenFolder,
     Backup,
     BackupsFolder,
+    Optimize,
     Seed,
     Save,
     Cancel,
@@ -35,12 +35,17 @@ const NAME_MAX: usize = 32;
 /// Java's half-width buttons (Save and Cancel).
 const HALF_W: f32 = 98.0;
 const LABEL_H: f32 = 9.0;
-/// Rows of full-width buttons under the name field.
-const BUTTONS: [Id; 5] = [Id::ResetIcon, Id::OpenFolder, Id::Backup, Id::BackupsFolder, Id::Seed];
+/// Rows of buttons under the name field: Java's column, and the paired rows
+/// the smallest windows use.
+const ROWS: [&[Id]; 6] = [&[Id::ResetIcon], &[Id::OpenFolder], &[Id::Backup], &[Id::BackupsFolder], &[Id::Optimize], &[Id::Seed]];
+const PAIRED: [&[Id]; 4] =
+    [&[Id::ResetIcon, Id::Backup], &[Id::OpenFolder], &[Id::BackupsFolder], &[Id::Optimize, Id::Seed]];
 
 pub(in crate::app) struct EditWorld {
     dir: String,
     seed: u64,
+    /// The saved name, for Optimize World's title (`levelName`).
+    saved_name: String,
     name: TextField,
     /// Tells Select World to reload its list.
     stale: Rc<Cell<bool>>,
@@ -54,6 +59,7 @@ impl EditWorld {
         Self {
             dir: world.dir.clone(),
             seed: world.seed,
+            saved_name: world.name.clone(),
             name: TextField::with_text(&world.name, NAME_MAX),
             stale,
             has_icon: Cell::new(None),
@@ -74,18 +80,18 @@ impl EditWorld {
     /// Java's column, 5 pixels apart with a 20-pixel spacer above and
     /// before Save, centred; spacers and gaps shrink in short windows.
     /// Returns the label's top, the gap, the spacer and the button rows.
-    fn column((_, sh): Size) -> (f32, f32, f32, usize) {
+    fn column((_, sh): Size) -> (f32, f32, f32, &'static [&'static [Id]]) {
         let fits = |rows: usize, gap: f32, spacer: f32| {
             LABEL_H + BUTTON_H * (rows as f32 + 2.0) + (rows as f32 + 4.0) * gap + 2.0 * spacer <= sh - 26.0
         };
-        let rows = BUTTONS.len();
-        // The smallest windows pair Reset Icon with Make Backup on one row.
-        let rows = if fits(rows, 1.0, 2.0) { rows } else { rows - 1 };
+        // The smallest windows pair buttons on half-width rows.
+        let layout: &'static [&'static [Id]] = if fits(ROWS.len(), 1.0, 2.0) { &ROWS } else { &PAIRED };
+        let rows = layout.len();
         let (gap, spacer) =
             [(5.0, 20.0), (3.0, 8.0), (1.0, 2.0)].into_iter().find(|&(g, s)| fits(rows, g, s)).unwrap_or((1.0, 2.0));
         let total = LABEL_H + BUTTON_H * (rows as f32 + 2.0) + (rows as f32 + 4.0) * gap + 2.0 * spacer;
         let top = ((sh - total) / 2.0).floor();
-        ((top + spacer + gap).max(26.0), gap, spacer, rows)
+        ((top + spacer + gap).max(26.0), gap, spacer, layout)
     }
 
     fn rename<H: TitleHost>(&mut self, host: &mut H) -> Step<H> {
@@ -127,28 +133,22 @@ impl<H: TitleHost> Screen<H> for EditWorld {
     fn widgets(&self, host: &H, size: Size) -> Vec<Widget<Id>> {
         let x = (size.0 / 2.0 - BUTTON_W / 2.0).floor();
         let (label, gap, spacer, rows) = Self::column(size);
-        let paired = rows < BUTTONS.len();
         let mut y = label + LABEL_H + gap;
         let mut out = vec![Widget::field(Id::Name, [x, y, BUTTON_W, BUTTON_H])];
-        for id in BUTTONS {
-            let rect = match id {
-                Id::ResetIcon if paired => {
-                    y += BUTTON_H + gap;
-                    [x, y, HALF_W, BUTTON_H]
-                }
-                Id::Backup if paired => [x + HALF_W + 4.0, label + LABEL_H + gap + BUTTON_H + gap, HALF_W, BUTTON_H],
-                _ => {
-                    y += BUTTON_H + gap;
-                    [x, y, BUTTON_W, BUTTON_H]
-                }
-            };
-            out.push(match id {
-                Id::ResetIcon => Widget::button(id, rect, "Reset Icon").enabled(self.has_icon(host)),
-                Id::OpenFolder => Widget::button(id, rect, "Open World Folder"),
-                Id::Backup => Widget::button(id, rect, "Make Backup"),
-                Id::BackupsFolder => Widget::button(id, rect, "Open Backups Folder"),
-                _ => Widget::button(id, rect, format!("Seed: {}", seed_text(self.seed))).tooltip("Copy to Clipboard"),
-            });
+        for row in rows {
+            y += BUTTON_H + gap;
+            let w = if row.len() > 1 { HALF_W } else { BUTTON_W };
+            for (i, &id) in row.iter().enumerate() {
+                let rect = [x + i as f32 * (HALF_W + 4.0), y, w, BUTTON_H];
+                out.push(match id {
+                    Id::ResetIcon => Widget::button(id, rect, "Reset Icon").enabled(self.has_icon(host)),
+                    Id::OpenFolder => Widget::button(id, rect, "Open World Folder"),
+                    Id::Backup => Widget::button(id, rect, "Make Backup"),
+                    Id::BackupsFolder => Widget::button(id, rect, "Open Backups Folder"),
+                    Id::Optimize => Widget::button(id, rect, "Optimize World"),
+                    _ => Widget::button(id, rect, format!("Seed: {}", seed_text(self.seed))).tooltip("Copy to Clipboard"),
+                });
+            }
         }
         y += BUTTON_H + gap + spacer + gap;
         let named = !self.name.text().trim().is_empty();
@@ -170,6 +170,11 @@ impl<H: TitleHost> Screen<H> for EditWorld {
                 host.forget_icons();
                 Step::Stay
             }
+            Id::Optimize => Step::push(super::optimize::OptimizeConfirm::new(
+                self.dir.clone(),
+                self.saved_name.clone(),
+                self.stale.clone(),
+            )),
             Id::OpenFolder => {
                 let path = host.saves_dir().join(&self.dir);
                 host.open_path(&path);

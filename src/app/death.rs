@@ -97,7 +97,29 @@ impl DeathScreen {
 
 /// Whether 20 client ticks have run since tick `opened`.
 fn live(opened: u64, host: &impl DeathHost) -> bool {
-    host.client_ticks().saturating_sub(opened) >= u64::from(DELAY_TICKS)
+    live_since(opened, host.client_ticks())
+}
+
+/// Whether 20 client ticks have run from tick `opened` to tick `now`
+/// (also a controller seat's death screen, v1.0 R17).
+pub(super) fn live_since(opened: u64, now: u64) -> bool {
+    now.saturating_sub(opened) >= u64::from(DELAY_TICKS)
+}
+
+/// The death screen's title at twice its size, the death message and the
+/// score with its number in yellow (`DeathScreen.extractRenderState`).
+pub(super) fn draw_text(ui: &mut Ui, title: &str, cause: Option<&str>, score: u32, sw: f32) {
+    let tw = Ui::text_width(title) * TITLE_SCALE;
+    ui.text_scaled(((sw - tw) / 2.0).floor(), TITLE_Y, title, WHITE, TITLE_SCALE);
+    if let Some(msg) = cause {
+        ui.text(((sw - Ui::text_width(msg)) / 2.0).floor(), CAUSE_Y, msg, WHITE);
+    }
+    // `deathScreen.score.value`, the number in yellow.
+    let score = score.to_string();
+    let x = ((sw - Ui::text_width(&format!("Score: {score}"))) / 2.0).floor();
+    let n = x + Ui::text_width("Score: ") + 1.0;
+    ui.text(x, SCORE_Y, "Score: ", WHITE);
+    ui.text(n, SCORE_Y, &score, style::srgb(style::token::YELLOW_TEXT));
 }
 
 /// The two button rects: 200 x 20, centred, at a quarter of the height
@@ -155,19 +177,8 @@ impl<H: DeathHost> Screen<H> for DeathScreen {
     }
 
     fn draw(&self, host: &H, ui: &mut Ui, (sw, _): Size, _: f32) {
-        let title = Self::title_text(self.hardcore);
-        let tw = Ui::text_width(title) * TITLE_SCALE;
-        ui.text_scaled(((sw - tw) / 2.0).floor(), TITLE_Y, title, WHITE, TITLE_SCALE);
         let (cause, score) = host.death_text();
-        if let Some(msg) = cause {
-            ui.text(((sw - Ui::text_width(&msg)) / 2.0).floor(), CAUSE_Y, &msg, WHITE);
-        }
-        // `deathScreen.score.value`, the number in yellow.
-        let score = score.to_string();
-        let x = ((sw - Ui::text_width(&format!("Score: {score}"))) / 2.0).floor();
-        let n = x + Ui::text_width("Score: ") + 1.0;
-        ui.text(x, SCORE_Y, "Score: ", WHITE);
-        ui.text(n, SCORE_Y, &score, style::srgb(style::token::YELLOW_TEXT));
+        draw_text(ui, Self::title_text(self.hardcore), cause.as_deref(), score, sw);
     }
 }
 

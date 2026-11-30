@@ -629,11 +629,16 @@ impl Game {
             ui.rect(0.0, 0.0, sw, sh, [0.8, 0.0, 0.0, 0.35 * (1.0 - hurt / super::hud::HURT_FLASH)]);
         }
         if a.vitals.is_dead() {
-            ui.rect(0.0, 0.0, sw, sh, [0.5, 0.0, 0.0, 0.45]);
-            let msg = format!("{name} {}", a.vitals.death.as_deref().unwrap_or("died"));
-            ui.text(((sw - Ui::text_width(&msg)) / 2.0).floor(), (sh / 2.0 - 10.0).floor(), &msg, WHITE);
-            let hint = if self.pads.seated(name) { "Press A to respawn" } else { "Waiting to respawn" };
-            ui.text(((sw - Ui::text_width(hint)) / 2.0).floor(), (sh / 2.0 + 4.0).floor(), hint, WHITE);
+            // v1.0 R17: a controller player's death screen is Java's, drawn
+            // as its screen below (`pad_menu_ui`); a followed agent's own
+            // adapter respawns it.
+            if !self.pads.seated(name) {
+                ui.rect(0.0, 0.0, sw, sh, [0.5, 0.0, 0.0, 0.45]);
+                let msg = format!("{name} {}", a.vitals.death.as_deref().unwrap_or("died"));
+                ui.text(((sw - Ui::text_width(&msg)) / 2.0).floor(), (sh / 2.0 - 10.0).floor(), &msg, WHITE);
+                let hint = "Waiting to respawn";
+                ui.text(((sw - Ui::text_width(hint)) / 2.0).floor(), (sh / 2.0 + 4.0).floor(), hint, WHITE);
+            }
         } else {
             let (cx, cy) = ((sw / 2.0).floor(), (sh / 2.0).floor());
             ui.rect(cx - 5.0, cy - 0.5, 10.0, 1.0, [1.0, 1.0, 1.0, 0.85]);

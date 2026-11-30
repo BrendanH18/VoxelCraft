@@ -22,9 +22,10 @@ bin=${VC_FIXTURE_TARGET:-$HOME/tgt/$tag}/ci
 out=${VC_FIXTURE_OUT:-$HOME/out}/dimensions-$tag
 rm -rf "$out"; mkdir -p "$out"
 seed=20261129
-# Each dimension's build: a 3 x 3 floor the player stands on, five marker blocks and a chest.
-nether_blocks="gold_block diamond_block glowstone quartz_block crimson_planks"
-end_blocks="emerald_block purpur_block end_rod end_stone_bricks lapis_block"
+# Each dimension's build: a 3 x 3 floor the player stands on, six marker blocks (a furnace
+# among them) and a chest; names this tag knows (its own fixture placed them).
+nether_blocks="glowstone nether_bricks shroomlight crimson_planks blackstone furnace"
+end_blocks="purpur_block end_rod end_stone_bricks obsidian sea_lantern furnace"
 
 Xvfb :$dnum -screen 0 1280x720x24 -nolisten tcp >/dev/null 2>&1 &
 xvfb=$!

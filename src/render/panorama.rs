@@ -260,15 +260,7 @@ impl PanoramaPass {
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
-        Self {
-            pipeline,
-            blur_pipeline,
-            layout,
-            uniform,
-            sampler,
-            bound: None,
-            bytes: 0,
-        }
+        Self { pipeline, blur_pipeline, layout, uniform, sampler, bound: None, bytes: 0 }
     }
 
     pub(super) fn loaded(&self) -> bool {
@@ -333,7 +325,8 @@ impl PanoramaPass {
         // A fixed level: texels per screen pixel at the centre.
         let focal = height as f32 * 0.5 / (panorama::FOV_DEGREES.to_radians() * 0.5).tan();
         let lod = (*size as f32 * 0.5 / focal).max(1.0).log2();
-        let uniform = Uniform { inv_view_proj: (proj * look).inverse().to_cols_array_2d(), params: [lod, 1.0, 0.0, 0.0] };
+        let uniform =
+            Uniform { inv_view_proj: (proj * look).inverse().to_cols_array_2d(), params: [lod, 1.0, 0.0, 0.0] };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
         true
     }
@@ -354,7 +347,6 @@ impl PanoramaPass {
         pass.set_bind_group(0, bind, &[]);
         pass.draw(0..3, 0..1);
     }
-
 }
 
 #[cfg(test)]
