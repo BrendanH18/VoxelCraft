@@ -2536,6 +2536,8 @@ mod merchant_menu_tests {
     #[test]
     fn taking_from_the_payment_slots_shrinks_them_by_the_price_and_counts_the_trade() {
         let mut v = farmer();
+        // Alone, so no other one-emerald offer answers the payment.
+        v.offers[2] = None;
         v.offers[0].as_mut().unwrap().demand = 40;
         // Demand raises the price: 1 + floor(1 * 40 * 0.05) = 3.
         assert_eq!(v.priced(v.offers[0].unwrap()).count, 3);
