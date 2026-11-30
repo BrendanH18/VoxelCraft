@@ -26,7 +26,13 @@ impl MobKind {
 
     /// `RandomStrollGoal.interval`: the mean ticks between stroll starts.
     pub(crate) fn stroll_interval(self) -> f32 {
-        if self == MobKind::Strider { 60.0 } else { 120.0 }
+        match self {
+            MobKind::Strider => 60.0,
+            // v1.0 second gap round R8c: `SilverfishMergeWithStoneGoal`
+            // is a `RandomStrollGoal(1.0, 10)`.
+            MobKind::Silverfish => 10.0,
+            _ => 120.0,
+        }
     }
 
     /// Swims at the surface: Java's `FloatGoal` or brain `Swim` mobs, and the
@@ -436,6 +442,13 @@ impl Mob {
                 return f32::NEG_INFINITY;
             }
             return 0.0;
+        }
+        // R8c: `Silverfish.getWalkTargetValue`: 10 over a block it can
+        // hide in (`InfestedBlock.isCompatibleHostBlock`), else a monster's.
+        if self.kind == MobKind::Silverfish
+            && world.block(p - IVec3::Y).is_some_and(|b| crate::world::infested::infested(b).is_some())
+        {
+            return 10.0;
         }
         // R10: `Bee.getWalkTargetValue`: air 10, anything else 0.
         if self.kind == MobKind::Bee {

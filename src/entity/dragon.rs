@@ -2691,16 +2691,12 @@ impl DragonFireball {
     /// a tick), on `cooldown`, as it arrives through a portal; it keeps its
     /// acceleration's heading turned as its motion is.
     pub fn arrive(&mut self, pos: DVec3, vel: DVec3, cooldown: u16) {
-        let turn = |v: DVec3| {
-            let (a, b) = (self.vel.with_y(0.0), vel.with_y(0.0));
-            if a.length_squared() < 1e-12 || b.length_squared() < 1e-12 {
-                return v;
-            }
-            let angle = b.z.atan2(b.x) - a.z.atan2(a.x);
-            let (s, c) = angle.sin_cos();
-            DVec3::new(v.x * c - v.z * s, v.y, v.x * s + v.z * c)
-        };
-        self.dir = turn(self.dir);
+        let (a, b) = (self.vel.with_y(0.0), vel.with_y(0.0));
+        if a.length_squared() >= 1e-12 && b.length_squared() >= 1e-12 {
+            let (s, c) = (b.z.atan2(b.x) - a.z.atan2(a.x)).sin_cos();
+            let v = self.dir;
+            self.dir = DVec3::new(v.x * c - v.z * s, v.y, v.x * s + v.z * c);
+        }
         (self.pos, self.previous_pos, self.vel, self.portal_cooldown) = (pos, pos, vel, cooldown);
     }
 

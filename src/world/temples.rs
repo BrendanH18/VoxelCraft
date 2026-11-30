@@ -2824,9 +2824,10 @@ mod lever_puzzle_tests {
             let built = jungle_temple(&g, IVec2::new(-40, -56), 70, rot, 9, &mut Rng(3));
             let fresh = || {
                 let mut w = World::new_headless(g.clone(), Default::default(), 2);
+                let size = IVec3::splat(super::super::chunk::CHUNK_SIZE_I);
                 let (lo, hi) = (
-                    (built.bounds.min - IVec3::splat(2)).div_euclid(IVec3::splat(16)),
-                    (built.bounds.max + IVec3::splat(2)).div_euclid(IVec3::splat(16)),
+                    (built.bounds.min - IVec3::splat(2)).div_euclid(size),
+                    (built.bounds.max + IVec3::splat(2)).div_euclid(size),
                 );
                 for cy in lo.y..=hi.y {
                     for cz in lo.z..=hi.z {
@@ -2836,7 +2837,7 @@ mod lever_puzzle_tests {
                     }
                 }
                 for &(p, b) in &built.blocks {
-                    w.set_block(p, b);
+                    assert!(w.set_block(p, b), "{p}");
                 }
                 w
             };

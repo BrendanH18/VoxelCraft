@@ -1036,6 +1036,23 @@ fn exposed(blocks: &[Block; CHUNK_VOLUME], base: IVec3, p: IVec3) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v1.0 second gap round R8c (GEN-05c): generation 7's `ore_infested`
+    /// takes 26.3's targets (`worldgen/feature/ore_infested.json`):
+    /// infested stone in stone, granite, diorite and andesite, and in tuff
+    /// from y 0 up; infested deepslate in deepslate and in tuff up to y 8.
+    #[test]
+    fn generation_7_infested_ore_takes_javas_targets() {
+        use super::super::infested::{INFESTED_DEEPSLATE, INFESTED_STONE};
+        for host in [Block::STONE, Block::GRANITE, Block::DIORITE, Block::ANDESITE] {
+            assert_eq!(java_target(INFESTED_STONE, host, 40), Some(INFESTED_STONE), "{host:?}");
+        }
+        assert_eq!(java_target(INFESTED_STONE, Block::TUFF, 0), Some(INFESTED_STONE));
+        assert_eq!(java_target(INFESTED_STONE, Block::TUFF, -1), Some(INFESTED_DEEPSLATE));
+        assert_eq!(java_target(INFESTED_STONE, Block::DEEPSLATE, -30), Some(INFESTED_DEEPSLATE));
+        assert_eq!(java_target(INFESTED_STONE, Block::DIRT, 40), None);
+        assert!(JAVA_ORDER.contains(&INFESTED), "generation 7 places it in Java's order");
+    }
     use crate::world::chunk::CHUNK_SIZE;
     use crate::world::terrain::Generator;
 
