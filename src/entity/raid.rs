@@ -993,10 +993,8 @@ impl Entities {
     /// villagers' claims: Java counts a POI section while any of its
     /// village POIs is occupied. Beds and job sites count when a villager
     /// claims them (stored villagers too, as Java's POI tickets outlive the
-    /// entity's chunk); a bell counts when a loaded villager has it as its
-    /// meeting point (R13), or, for villagers stored with their chunks
-    /// (whose meeting points the storage index doesn't keep), when it is
-    /// within 48 blocks of one of their beds or job sites.
+    /// entity's chunk); a bell counts when a villager has it as its meeting
+    /// point (R13; R13b: stored villagers' too, from the storage index).
     pub(super) fn refresh_villages<W: MobWorld + ?Sized>(&mut self, world: &W, force: bool) {
         let now = self.raids.tick;
         if !force && self.raids.villages.built.is_some_and(|t| now - t < 20 && t <= now) {
@@ -1034,7 +1032,7 @@ impl Entities {
             }
         });
         for p in bells {
-            if meetings.contains(&p) || self.storage.claimed_near(p, 48.0) {
+            if meetings.contains(&p) || self.storage.meeting_claims(p) > 0 {
                 v.insert(p);
             }
         }
@@ -1622,6 +1620,7 @@ impl Entities {
     /// recruiting), and the patrols' companions.
     fn raider_upkeep<W: MobWorld + ?Sized>(&mut self, world: &W) {
         let _ = world;
+        self.raider_shouts();
         let tick = self.raids.tick;
         let joins: Vec<(usize, u32, i32)> = if tick % 20 == 0 && !self.raids.raids.is_empty() {
             let mut out = Vec::new();
@@ -1700,6 +1699,7 @@ impl Entities {
             r.celebrating = raid.is_some_and(|r| r.is_loss());
             r.raid_center = raid.filter(|r| r.active && !r.is_over()).map(|r| r.center);
             r.in_village = in_village;
+            r.raided = self.raids.raid_at(pos).is_some();
             // R13b: `RaiderMoveThroughVillageGoal.canUse` on the selector's
             // full update while it isn't running: `updateVisited`, a valid
             // raid, no target and `PoiManager.getRandom(HOME, not visited,
@@ -1740,6 +1740,51 @@ impl Entities {
         }
         self.patrol_companions();
         self.pick_up_banners();
+    }
+
+    /// R13b: `HoldGroundAttackGoal`'s shouts: every raider but the shouter
+    /// whose box meets the shouter's grown by 8 and within 8 blocks of it
+    /// (`TargetingConditions.forNonCombat().range(8)`, through walls and
+    /// invisibility) takes its target (`setTarget`), and on `stop`
+    /// `setAggressive(true)`.
+    fn raider_shouts(&mut self) {
+        use super::nether::Foe;
+        let shouts: Vec<(usize, Foe, bool)> = self
+            .mobs
+            .iter()
+            .enumerate()
+            .filter_map(|(i, m)| m.illager.as_ref().and_then(|s| s.shout).map(|(foe, aggressive)| (i, foe, aggressive)))
+            .collect();
+        for (i, foe, aggressive) in shouts {
+            self.mobs[i].illager.as_mut().unwrap().shout = None;
+            let (pos, (lo, hi), uid) = (self.mobs[i].pos, self.mobs[i].aabb(), self.mobs[i].uid);
+            let (lo, hi) = (lo - DVec3::splat(8.0), hi + DVec3::splat(8.0));
+            for m in &mut self.mobs {
+                if m.uid == uid || !m.alive() || !super::illager::is_raider(m.kind) || foe == Foe::Mob(m.uid) {
+                    continue;
+                }
+                let (a, b) = m.aabb();
+                if !(a.cmplt(hi).all() && b.cmpgt(lo).all()) || m.pos.distance_squared(pos) > 64.0 {
+                    continue;
+                }
+                match foe {
+                    Foe::Player(p) => {
+                        m.move_ctl.target = Some(p);
+                        m.move_ctl.unseen = 0;
+                    }
+                    Foe::Mob(target) => {
+                        if m.kind != MobKind::Witch
+                            && let Some(s) = m.illager.as_mut()
+                        {
+                            s.hunted = Some(target);
+                        }
+                    }
+                }
+                if aggressive && let Some(s) = m.illager.as_mut() {
+                    s.aggressive = true;
+                }
+            }
+        }
     }
 
     /// `ObtainRaidLeaderBannerGoal.tick` and `Raider.pickUpItem`: a raider
@@ -2091,6 +2136,7 @@ impl Entities {
             for m in &mut self.mobs {
                 if let Some(v) = &mut m.villager {
                     v.raid_activity = super::villager::RaidActivity::None;
+                    v.raid_hide = false;
                     v.celebrate = 0;
                 }
             }
@@ -2104,6 +2150,9 @@ impl Entities {
                 continue;
             }
             let cell = m.pos.floor().as_ivec3();
+            if let Some(v) = &mut self.mobs[i].villager {
+                v.raid_hide = false;
+            }
             let Some(raid) = self.raids.raid_at(cell) else {
                 // `ResetRaidStatus`.
                 if let Some(v) = &mut self.mobs[i].villager {
@@ -2138,14 +2187,14 @@ impl Entities {
             }
             let m = &mut self.mobs[i];
             let Some(v) = &mut m.villager else { continue };
+            // R13b: the raid package's `LocateHidingPlace(24, .., 1)` picks
+            // the hiding place (`Entities::villager_hiding`).
+            v.raid_hide = true;
             if v.bell_hide < 1.0 {
                 v.bell_hide = 1.0;
                 v.sleeping = false;
                 v.trading = false;
                 v.customer = None;
-                if v.goal.is_none() {
-                    v.goal = v.home.map(|p| p.as_dvec3() + DVec3::new(0.5, 0.6, 0.5));
-                }
             }
         }
     }
@@ -2174,6 +2223,8 @@ impl Entities {
             v.trading = false;
             v.customer = None;
             v.goal = Some(meeting.as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
+            // R13b: `SetWalkTargetFromBlockMemory(MEETING_POINT, 0.5 × 1.5, ..)`.
+            v.goal_modifier = Some(0.75);
         }
     }
 

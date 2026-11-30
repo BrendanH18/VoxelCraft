@@ -279,6 +279,10 @@ impl Mob {
         if super::door_break::zombie_family(self.kind) && self.attrs.can_break_doors {
             caps.can_open_doors = true;
         }
+        // R13b: `Vindicator.customServerAiStep`: `setCanOpenDoors(isRaided)`.
+        if self.kind == MobKind::Vindicator && self.illager.as_ref().is_some_and(|s| s.raider.raided) {
+            caps.can_open_doors = true;
+        }
         // R12b: `MoveThroughVillageGoal.canUse` leaves the navigation able to
         // open doors.
         if self.zombie_goals().is_some_and(|z| z.opens_doors) {

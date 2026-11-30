@@ -139,7 +139,12 @@ impl Entities {
                 && !v.fleeing
                 && !v.sleeping
             {
-                v.restock(game_time, day);
+                // R13b: `shouldRestock` is the first `getOffers` of a new
+                // profession's villager.
+                if v.restock_reads_offers(game_time, day) {
+                    self.read_offers(i);
+                }
+                self.mobs[i].villager.as_mut().unwrap().restock(game_time, day);
             }
             // The brain starts its behaviours in priority order, then ticks
             // the running ones: `ValidateNearbyPoi` (0), `PoiCompetitorScan`
@@ -447,7 +452,11 @@ impl Entities {
             }
             let free = match memory {
                 Memory::Home => !self.claimed_beds.contains(&p) && !self.storage.claims_bed(p),
-                Memory::Meeting => self.claimed_meetings.get(&p).copied().unwrap_or(0) < MEETING_TICKETS,
+                // R13b: stored villagers' tickets count too.
+                Memory::Meeting => {
+                    u32::from(self.claimed_meetings.get(&p).copied().unwrap_or(0)) + self.storage.meeting_claims(p)
+                        < u32::from(MEETING_TICKETS)
+                }
                 Memory::PotentialJob => !self.claimed_jobs.contains(&p) && !self.storage.claims_job(p),
             };
             if !free {

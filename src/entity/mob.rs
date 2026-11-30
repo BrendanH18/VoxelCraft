@@ -3428,7 +3428,12 @@ impl Mob {
             }
             let v = self.villager.as_ref().unwrap();
             if let Some(goal) = v.goal {
-                let speed = if v.fleeing { 4.0 } else { 2.0 };
+                // R13b: a brain package's walk at its Java speed.
+                let speed = match v.goal_modifier {
+                    Some(modifier) if !v.fleeing => self.goal_speed(f64::from(modifier)),
+                    _ if v.fleeing => 4.0,
+                    _ => 2.0,
+                };
                 let flat = (goal - self.pos) * DVec3::new(1.0, 0.0, 1.0);
                 if flat.length_squared() < 1.0 {
                     self.stop_navigation();

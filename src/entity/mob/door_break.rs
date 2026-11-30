@@ -91,7 +91,17 @@ impl Mob {
     /// `DoorInteractGoal.canUse` and `BreakDoorGoal.canUse`; returns the
     /// door cell.
     fn door_can_use<W: MobWorld + ?Sized>(&self, world: &W) -> Option<IVec3> {
-        if !self.blocked || !self.griefing || !self.door_difficulty_ok() {
+        if !self.griefing || !self.door_difficulty_ok() {
+            return None;
+        }
+        let cell = self.door_interact_cell(world)?;
+        // `BreakDoorGoal.canUse`: `!isOpen()`.
+        world.block(cell).filter(|&b| wooden_door(b) && !door_open(b)).map(|_| cell)
+    }
+
+    /// `DoorInteractGoal.canUse`: the door cell (`doorPos`), open or shut.
+    fn door_interact_cell<W: MobWorld + ?Sized>(&self, world: &W) -> Option<IVec3> {
+        if !self.blocked {
             return None;
         }
         let path = self.nav.path.as_ref().filter(|p| !p.is_done())?;
@@ -101,12 +111,41 @@ impl Mob {
             let d = DVec3::new(f64::from(cell.x), self.pos.y, f64::from(cell.z)) - self.pos;
             (d.length_squared() <= 2.25).then_some(cell).filter(|&c| door(c).is_some())
         });
-        let cell = found.or_else(|| {
+        found.or_else(|| {
             let cell = self.pos.floor().as_ivec3() + IVec3::Y;
             door(cell).map(|_| cell)
-        })?;
-        // `BreakDoorGoal.canUse`: `!isOpen()`.
-        door(cell).filter(|&b| !door_open(b)).map(|_| cell)
+        })
+    }
+
+    /// R13b: the vindicator's `AbstractIllager.RaiderOpenDoorGoal`
+    /// (`OpenDoorGoal(raider, false)` at priority 3, no flags): in an
+    /// active raid, pressed against a wooden door its path crosses
+    /// (`DoorInteractGoal.canUse`), `start` opens it (`DoorBlock.setOpen`).
+    /// With `closeDoor` false it can't continue, so the next full update's
+    /// `stop` shuts it again, before the goal may start once more.
+    pub(crate) fn raider_open_door<W: MobWorld + ?Sized>(
+        &mut self,
+        world: &W,
+        full: bool,
+        events: &mut Vec<EntityEvent>,
+    ) {
+        if self.kind != MobKind::Vindicator || !full {
+            return;
+        }
+        let raid_active = self.illager.as_ref().is_some_and(|s| s.raider.raid_active);
+        let lower = |c: IVec3| match world.block(c).and_then(|b| b.shaped()) {
+            Some(Shaped::Door { upper: true, .. }) => c - IVec3::Y,
+            _ => c,
+        };
+        if let Some(cell) = self.illager.as_mut().and_then(|s| s.door_opened.take()) {
+            events.push(EntityEvent::VillagerDoorClose { cell: lower(cell) });
+        }
+        if raid_active && let Some(cell) = self.door_interact_cell(world) {
+            events.push(EntityEvent::VillagerDoor { cell: lower(cell) });
+            if let Some(s) = self.illager.as_mut() {
+                s.door_opened = Some(cell);
+            }
+        }
     }
 
     /// One tick of the door goal: start it on a full selector update when it

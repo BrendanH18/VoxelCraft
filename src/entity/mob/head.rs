@@ -1323,7 +1323,7 @@ impl Mob {
     /// the others every 40 ticks; otherwise its hand is cleared and it
     /// looks for at most 40 more. Stopping erases `INTERACTION_TARGET` and
     /// clears the hand.
-    fn show_trades_tick(&mut self, ctx: &Ctx) {
+    pub(crate) fn show_trades_tick(&mut self, ctx: &Ctx) {
         let Some(mut st) = self.head.show_trades.take() else { return };
         let held = self.show_trades_valid(ctx).map(|t| t.held_item);
         let Some(held) = held.filter(|_| st.left > 0 && st.look > 0) else {
@@ -1332,6 +1332,16 @@ impl Mob {
             return;
         };
         self.head.target = self.head.interaction.map(Tracked::Player);
+        // R13b: `updateDisplayItems` is a `getOffers`: due offers are drawn
+        // by the entity pass first, which then runs this tick again.
+        if st.seen != Some(held)
+            && held.is_some()
+            && let Some(v) = self.villager.as_mut().filter(|v| v.trades_due != 0)
+        {
+            v.offers_wanted = true;
+            self.head.show_trades = Some(st);
+            return;
+        }
         // `findItemsToDisplay`.
         if st.seen != Some(held) {
             st.seen = Some(held);

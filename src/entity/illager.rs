@@ -553,6 +553,9 @@ pub struct Raider {
     pub village_walk: Option<glam::DVec3>,
     pub village_stuck: bool,
     pub visited: Vec<IVec3>,
+    /// R13b: an active raid is within 96 blocks (`ServerLevel.isRaided`),
+    /// which lets a vindicator's paths open doors.
+    pub raided: bool,
     pub banner_target: Option<glam::DVec3>,
     /// `LongDistancePatrolGoal`: other patrollers within 16, the step a
     /// leader just chose for its companions, and the cooldown after a
@@ -704,6 +707,13 @@ pub struct State {
     pub(crate) actions: Vec<Action>,
     /// v0.15 Track E: where a raid or patrol goal is walking.
     pub(crate) raider_walk: Option<DVec3>,
+    /// R13b: `HoldGroundAttackGoal` is running, and the target it shouts to
+    /// the raiders within 8 blocks this tick (with `setAggressive` when
+    /// it stops), which the raid tick hands out. Neither is saved.
+    pub(crate) holding: bool,
+    pub(crate) shout: Option<(super::nether::Foe, bool)>,
+    /// R13b: the door a running `RaiderOpenDoorGoal` opened (not saved).
+    pub(crate) door_opened: Option<IVec3>,
 }
 
 impl Default for State {
@@ -745,6 +755,9 @@ impl Default for State {
             aggressive: false,
             actions: Vec::new(),
             raider_walk: None,
+            holding: false,
+            shout: None,
+            door_opened: None,
         }
     }
 }

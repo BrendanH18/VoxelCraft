@@ -1584,6 +1584,10 @@ pub struct Entities {
     /// walk (ticks counted by the village pass; Java reads the game time,
     /// and only intervals matter).
     pub(super) poi_clock: i64,
+    /// R13b: the world's random sequences and seed, lent to the entity
+    /// pass by `update_world` so a villager draws its offers when Java's
+    /// `getOffers` first reads them (`None` outside that pass).
+    pub(super) trade_sequences: Option<(crate::world::loot::RandomSequences, u64)>,
     next_villager_id: u64,
     /// v0.15 Track E: this dimension's raids, the patrol spawner, bell
     /// resonances and hero gifts (saved as the `raids` property).
@@ -1775,6 +1779,7 @@ impl Entities {
             dimension: Dimension::Overworld,
             player_beds: Vec::new(),
             poi_clock: 0,
+            trade_sequences: None,
             next_villager_id: 1,
             raids: Default::default(),
             raids_event_spawn: false,

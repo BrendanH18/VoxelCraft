@@ -198,7 +198,11 @@ impl Entities {
         self.tick_copper_golems(dt, world);
         self.finish_copper_statues(world);
         world.tick_beehives(self, dt, ctx);
+        // R13b: villagers draw their offers when Java's `getOffers` reads
+        // them, from the world's sequences.
+        self.lend_sequences(world);
         let mut events = self.update_difficulty(dt, world, ctx, difficulty);
+        self.return_sequences(world);
         // R14 (PRO-03): Soul Speed boots on mobs.
         self.tick_mob_soul_speed(world);
         // v0.15 Track D: Wind Charged, Weaving, Oozing and Infested.

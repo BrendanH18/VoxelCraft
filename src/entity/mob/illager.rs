@@ -137,9 +137,18 @@ impl Mob {
         if self.illager.as_ref().is_some_and(|s| s.raider.celebrating) && aim.is_none() {
             self.celebrate(rng, events);
         }
+        // R13b: the vindicator's door goals run with or without a target:
+        // `RaiderOpenDoorGoal` (no flags) and `VindicatorBreakDoorGoal`
+        // (priority 2, `MOVE`) before the hold, attack and raid goals.
+        if self.kind == MobKind::Vindicator {
+            self.raider_open_door(world, full, events);
+            if let Some(wish) = self.break_door(full, ticks, world, rng, events) {
+                return Some(wish);
+            }
+        }
         // v0.15 Track E: `HoldGroundAttackGoal` before the attack goals,
         // and the raid and patrol goals when there is nothing to attack.
-        if self.hold_ground(aim.map(|a| a.pos())) {
+        if self.hold_ground(aim.map(|a| (a.pos(), a.foe())), full, rng, events) {
             if let Some(a) = aim {
                 self.face(a.eye());
             }
@@ -170,14 +179,7 @@ impl Mob {
             }
             MobKind::Evoker | MobKind::Illusioner => self.spell_goals(full, ticks, aim, world, ctx, rng, events),
             MobKind::Pillager => self.crossbow_goal(ticks, aim, world, ctx, rng, events),
-            MobKind::Vindicator | MobKind::Ravager => {
-                if self.kind == MobKind::Vindicator
-                    && let Some(wish) = self.break_door(full, ticks, world, rng, events)
-                {
-                    return Some(wish);
-                }
-                self.melee_goal(ticks, aim, world, rng, events)
-            }
+            MobKind::Vindicator | MobKind::Ravager => self.melee_goal(ticks, aim, world, rng, events),
             _ => None,
         }
     }

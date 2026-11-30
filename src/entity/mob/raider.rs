@@ -250,23 +250,63 @@ impl Mob {
     }
 
     /// `Raider.HoldGroundAttackGoal(10)` for pillagers and vindicators on
-    /// patrol outside a raid: with a target not yet within 10 blocks and
-    /// not hit by a player, stand still and watch it; within 10 blocks it
-    /// turns aggressive and the attack goal takes over.
-    pub(super) fn hold_ground(&mut self, target: Option<DVec3>) -> bool {
+    /// patrol outside a raid: with a target, not aggressive and not last
+    /// hurt by a player (R13b: `getLastHurtByMob`), it starts on the
+    /// selector's full update, stops its navigation and shouts the target
+    /// to every raider within 8 blocks; while the target is beyond 10 blocks
+    /// it watches it (30, 30) and grumbles one tick in 50, and within 10 it
+    /// turns aggressive. It stops on a full update once it no longer
+    /// applies, shouting the target again with `setAggressive(true)` to
+    /// those raiders and itself. Returns whether it holds `MOVE`.
+    pub(super) fn hold_ground(
+        &mut self,
+        target: Option<(DVec3, crate::entity::nether::Foe)>,
+        full: bool,
+        rng: &mut Rng,
+        events: &mut Vec<EntityEvent>,
+    ) -> bool {
         if !matches!(self.kind, MobKind::Pillager | MobKind::Vindicator) {
             return false;
         }
-        let hit_by_player = self.player_hit_left > 0.0;
+        let hurt_by_player = self
+            .hurt_by
+            .filter(|_| self.hurt_by_mob_ticks <= HURT_BY_MEMORY)
+            .is_some_and(|(foe, _)| matches!(foe, super::goals::Foe::Player(_)));
         let Some(s) = self.illager.as_mut() else { return false };
-        let Some(at) = target else { return false };
-        if s.raider.raid.is_some() || !s.raider.patrolling || s.aggressive || hit_by_player {
+        let applies =
+            target.is_some() && s.raider.raid.is_none() && s.raider.patrolling && !s.aggressive && !hurt_by_player;
+        if s.holding && full && !applies {
+            // `stop`.
+            s.holding = false;
+            if let Some((_, foe)) = target {
+                s.shout = Some((foe, true));
+                s.aggressive = true;
+            }
+        }
+        if !s.holding && full && applies {
+            // `start`.
+            s.holding = true;
+            s.shout = target.map(|(_, foe)| (foe, false));
+            self.stop_navigation();
+        }
+        let Some(s) = self.illager.as_mut() else { return false };
+        if !s.holding {
             return false;
         }
-        if (at - self.pos).length_squared() > raid::HOLD_GROUND_RADIUS * raid::HOLD_GROUND_RADIUS {
-            self.stop_navigation();
-            return true;
+        // `tick`, every tick (`requiresUpdateEveryTick`).
+        if let Some((at, _)) = target {
+            if (at - self.pos).length_squared() > raid::HOLD_GROUND_RADIUS * raid::HOLD_GROUND_RADIUS {
+                if rng.next_int(50) == 0 {
+                    let sound = self.voiced(MobSound::Ambient(self.kind));
+                    events.push(EntityEvent::Sound { sound, pos: self.pos + DVec3::Y * (self.shape().height * 0.8) });
+                }
+            } else {
+                s.aggressive = true;
+            }
         }
-        false
+        true
     }
 }
+
+/// `LivingEntity`'s 100 ticks of `lastHurtByMob`.
+const HURT_BY_MEMORY: u32 = 100;

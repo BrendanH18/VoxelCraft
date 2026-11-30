@@ -72,6 +72,9 @@ pub(super) struct EntityStorage {
     /// Beds and job sites claimed by stored villagers, with claim counts.
     beds: FxHashMap<IVec3, u32>,
     jobs: FxHashMap<IVec3, u32>,
+    /// R13b: the meeting bells stored villagers hold one of the bell's 32
+    /// tickets on, with ticket counts.
+    meetings: FxHashMap<IVec3, u32>,
     /// The same claims by 16-block cell, one entry per claim, so a raid's
     /// bell can find stored claims near it without walking them all.
     claim_cells: FxHashMap<IVec3, Vec<IVec3>>,
@@ -93,6 +96,27 @@ struct Claims {
     beds: FxHashMap<IVec3, u32>,
     jobs: FxHashMap<IVec3, u32>,
     cells: FxHashMap<IVec3, Vec<IVec3>>,
+    /// R13b: meeting bell tickets (not in `cells`).
+    meetings: FxHashMap<IVec3, u32>,
+}
+
+/// R13b: one more ticket on `p` in `map`.
+fn add_count(map: &mut FxHashMap<IVec3, u32>, p: Option<IVec3>) {
+    if let Some(p) = p {
+        *map.entry(p).or_default() += 1;
+    }
+}
+
+/// R13b: one ticket on `p` fewer in `map`.
+fn release_count(map: &mut FxHashMap<IVec3, u32>, p: Option<IVec3>) {
+    if let Some(p) = p
+        && let Some(n) = map.get_mut(&p)
+    {
+        *n -= 1;
+        if *n == 0 {
+            map.remove(&p);
+        }
+    }
 }
 
 impl Claims {
@@ -125,6 +149,7 @@ impl Claims {
         }
     }
 
+    #[cfg(test)]
     fn near(&self, p: IVec3, radius: f64) -> bool {
         let r = radius.ceil() as i32;
         let (lo, hi) =
@@ -173,6 +198,11 @@ impl EntityStorage {
         self.jobs.keys().chain(self.disk.jobs.keys()).copied()
     }
 
+    /// R13b: the tickets stored villagers hold on meeting bell `p`.
+    pub(super) fn meeting_claims(&self, p: IVec3) -> u32 {
+        self.meetings.get(&p).copied().unwrap_or(0) + self.disk.meetings.get(&p).copied().unwrap_or(0)
+    }
+
     /// Whether a mob with uid `id` waits in storage, in memory or in a record.
     pub(super) fn holds_mob(&self, id: u32) -> bool {
         self.disk_creakings.contains(&id) || self.mobs().any(|m| m.uid == id)
@@ -180,6 +210,9 @@ impl EntityStorage {
 
     /// Whether a stored villager has claimed a bed or job site within
     /// `radius` blocks of `p`.
+    /// (R13b: the raid's bells read the stored meeting tickets instead;
+    /// kept for the storage tests.)
+    #[cfg(test)]
     pub(super) fn claimed_near(&self, p: IVec3, radius: f64) -> bool {
         if self.disk.near(p, radius) {
             return true;
@@ -204,6 +237,7 @@ impl EntityStorage {
     }
 
     pub(super) fn store_mob(&mut self, chunk: IVec3, m: Mob) {
+        add_count(&mut self.meetings, villager_meeting(&m));
         if let Some((home, job)) = villager_claims(&m) {
             for (map, p) in [(&mut self.beds, home), (&mut self.jobs, job)] {
                 if let Some(p) = p {
@@ -216,6 +250,7 @@ impl EntityStorage {
     }
 
     fn release_claims(&mut self, m: &Mob) {
+        release_count(&mut self.meetings, villager_meeting(m));
         let Some((home, job)) = villager_claims(m) else { return };
         for (map, p) in [(&mut self.beds, home), (&mut self.jobs, job)] {
             if let Some(p) = p
@@ -273,6 +308,13 @@ fn villager_claims(m: &Mob) -> Option<(Option<IVec3>, Option<IVec3>)> {
     use super::villager_poi::Memory;
     let job = v.job.filter(|_| v.job_local()).or(v.potential_job.filter(|_| v.local(Memory::PotentialJob)));
     Some((v.home.filter(|_| v.local(Memory::Home)), job))
+}
+
+/// R13b: the meeting bell a villager holds a ticket on (Java's `MEETING`
+/// POI ticket lasts while the villager is stored with its chunk).
+fn villager_meeting(m: &Mob) -> Option<IVec3> {
+    let v = m.villager.as_ref().filter(|_| m.kind == MobKind::Villager && m.alive())?;
+    v.meeting.filter(|_| v.local(super::villager_poi::Memory::Meeting))
 }
 
 /// Moves the entries of `list` that `away` places in an unloaded chunk into
@@ -418,6 +460,7 @@ impl Entities {
                 if let Some((home, job)) = villager_claims(m) {
                     self.storage.disk.add(home, job);
                 }
+                add_count(&mut self.storage.disk.meetings, villager_meeting(m));
                 if m.alive() && m.creaking.as_ref().is_some_and(|s| s.home.is_some()) {
                     self.storage.disk_creakings.insert(m.uid);
                 }
@@ -477,6 +520,7 @@ impl Entities {
                 if let Some((home, job)) = villager_claims(m) {
                     self.storage.disk.release(home, job);
                 }
+                release_count(&mut self.storage.disk.meetings, villager_meeting(m));
                 self.storage.disk_creakings.remove(&m.uid);
             }
             self.mobs.append(&mut scratch.mobs);
@@ -502,7 +546,10 @@ impl Entities {
     pub fn stored_index_to_string(&self) -> String {
         let mut claims: Vec<String> = Vec::new();
         let pos = |p: &IVec3| format!("{},{},{}", p.x, p.y, p.z);
-        for (kind, map) in [("b", &self.storage.disk.beds), ("j", &self.storage.disk.jobs)] {
+        // R13b: "m" entries are meeting bell tickets (older games skip them).
+        for (kind, map) in
+            [("b", &self.storage.disk.beds), ("j", &self.storage.disk.jobs), ("m", &self.storage.disk.meetings)]
+        {
             for (p, n) in map {
                 claims.push(format!("{kind}{}x{n}", pos(p)));
             }
@@ -532,6 +579,7 @@ impl Entities {
                 match kind {
                     "b" => self.storage.disk.add(p, None),
                     "j" => self.storage.disk.add(None, p),
+                    "m" => add_count(&mut self.storage.disk.meetings, p),
                     _ => {}
                 }
             }

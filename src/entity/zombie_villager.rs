@@ -15,6 +15,8 @@ impl Entities {
         };
         let killing = self.mobs[victim].health <= damage && self.mobs[victim].kind == MobKind::Villager;
         if killing && self.rng.chance(chance) {
+            // R13b: `setTradeOffers(villager.getOffers().copy())` reads them.
+            self.read_offers(victim);
             let mob = &mut self.mobs[victim];
             mob.kind = MobKind::ZombieVillager;
             mob.health = MobKind::ZombieVillager.max_health();
