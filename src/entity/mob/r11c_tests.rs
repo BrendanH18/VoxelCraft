@@ -68,7 +68,10 @@ fn r11c_tables_follow_javas_registration() {
     let own = |kind, g| table(kind).unwrap().iter().find(|r| r.slot == Slot::Own(g)).unwrap().spec;
     let cat = |g| own(MobKind::Cat, g);
     assert_eq!((cat(feline::RELAX).priority, cat(feline::RELAX).flags), (3, 0));
-    assert_eq!((cat(feline::LIE).priority, cat(feline::LIE).flags, cat(feline::LIE).every_tick), (5, JUMP | MOVE, true));
+    assert_eq!(
+        (cat(feline::LIE).priority, cat(feline::LIE).flags, cat(feline::LIE).every_tick),
+        (5, JUMP | MOVE, true)
+    );
     assert_eq!((cat(feline::SIT_ON).priority, cat(feline::SIT_ON).flags), (7, MOVE | JUMP));
     assert_eq!((cat(feline::LEAP).priority, cat(feline::LEAP).flags), (8, JUMP | MOVE));
     assert_eq!((cat(feline::ATTACK).priority, cat(feline::ATTACK).every_tick), (9, true));

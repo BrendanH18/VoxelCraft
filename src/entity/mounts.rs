@@ -1586,7 +1586,8 @@ impl Entities {
                 .filter(|_| m.kind == MobKind::TraderLlama && m.leash.is_none() && m.leash_pos.is_some())
                 .and_then(|t| self.trader_hurt_by.get(&t.leader).copied());
             let full = super::mob::selector::full_update(m.goals.ticks, uid);
-            let mut rng = crate::entity::Rng::new(u64::from(uid) << 32 ^ u64::from(m.goals.ticks) ^ 0x11A3_A5B1_7000_0001);
+            let mut rng =
+                crate::entity::Rng::new(u64::from(uid) << 32 ^ u64::from(m.goals.ticks) ^ 0x11A3_A5B1_7000_0001);
             let m = &mut self.mobs[i];
             m.llama_ai_mut().trader_hurt = trader_hurt;
             m.llama_targets(world, ctx, &seen, peaceful, full, &mut rng);

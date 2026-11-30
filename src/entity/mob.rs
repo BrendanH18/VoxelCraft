@@ -4755,9 +4755,9 @@ impl Mob {
 }
 
 #[cfg(test)]
-mod r12_flee_sun_tests;
-#[cfg(test)]
 mod r11c_tests;
+#[cfg(test)]
+mod r12_flee_sun_tests;
 #[cfg(test)]
 mod skylight_tests {
     use super::*;
