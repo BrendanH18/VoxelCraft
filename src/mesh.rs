@@ -2402,11 +2402,54 @@ mod tests {
             let b = crate::world::model_states::brewing_stand(bits);
             cases.push((b, glass, "j_brewing_stands", format!("bottles={bits:03b}")));
         }
-        {
-            use crate::world::overworld_blocks as ob;
-            use crate::world::utilities::{Tilt, big_dripleaf};
-            let air = Block::AIR;
-            let more: [(Block, &str, &str); 24] = [
+        let name = |f: Facing| ["south", "north", "east", "west"][java_uv::facing_index(f)];
+        for id in [141, 146] {
+            let b = Block(id);
+            let Some(crate::world::block::Shaped::Gate { facing, open }) = b.shaped() else { panic!("{id} a gate") };
+            let label = format!("facing={},in_wall=false,open={open}", name(facing.opposite()));
+            cases.push((b, Block::AIR, "j_fence_gates", label));
+        }
+        for (mount, on) in [(0u8, false), (2, true), (5, false), (7, false), (10, true)] {
+            use crate::world::mount_states::{AttachFace, mount_attach};
+            let (face, facing) = mount_attach(mount);
+            let face = match face {
+                AttachFace::Floor => "floor",
+                AttachFace::Wall => "wall",
+                AttachFace::Ceiling => "ceiling",
+            };
+            let label = format!("face={face},facing={},powered={on}", name(facing));
+            cases.push((
+                crate::world::redstone_blocks::button(mount, on, true),
+                Block::AIR,
+                "j_buttons",
+                label.clone(),
+            ));
+            cases.push((crate::world::redstone_blocks::lever(mount, on), Block::AIR, "j_levers", label));
+        }
+        for (b, below, family, label) in cases {
+            let mut blocks = vec![([5, 5, 5], b)];
+            if below != Block::AIR {
+                blocks.insert(0, ([5, 4, 5], below));
+            }
+            let what = format!("{} {label}", b.name());
+            let (mesh, placed) = mesh_placed(&blocks);
+            assert_eq!(placed.last(), Some(&b), "{what}: placed as asked");
+            let drawn = check_java_faces(&mesh, &fixture[family][&label], &what);
+            assert!(!drawn.is_empty(), "{what}");
+            assert!(drawn.iter().all(|&(_, l)| l != 0 || family == "j_bells"), "{what}: a layer for every face");
+        }
+    }
+
+    /// v1.0 second gap round R6b: UX-01's explicit-UV families mesh their
+    /// jar models' faces, each standing where it survives (a hook or vine
+    /// on glass, dripleaves on dirt, a hanging propagule under leaves: none
+    /// of them opaque where a face would be culled).
+    #[test]
+    fn ux01_families_mesh_their_baked_faces() {
+        use crate::world::overworld_blocks as ob;
+        use crate::world::utilities::{Tilt, big_dripleaf};
+        let fixture = baked_fixture();
+        let more: [(Block, &str, &str); 24] = [
                 (crate::world::scaffolding::state(0, false, false), "j_scaffolding", "bottom=false"),
                 (crate::world::scaffolding::state(3, true, false), "j_scaffolding", "bottom=true"),
                 (Block(202), "j_end_portal_frames", "eye=false,facing=east"),
@@ -2451,46 +2494,32 @@ mod tests {
                     "j_vaults",
                     "facing=east,ominous=true,vault_state=ejecting",
                 ),
-            ];
-            for (b, family, label) in more {
-                cases.push((b, air, family, label.into()));
-            }
-        }
-        let name = |f: Facing| ["south", "north", "east", "west"][java_uv::facing_index(f)];
-        for id in [141, 146] {
-            let b = Block(id);
-            let Some(crate::world::block::Shaped::Gate { facing, open }) = b.shaped() else { panic!("{id} a gate") };
-            let label = format!("facing={},in_wall=false,open={open}", name(facing.opposite()));
-            cases.push((b, Block::AIR, "j_fence_gates", label));
-        }
-        for (mount, on) in [(0u8, false), (2, true), (5, false), (7, false), (10, true)] {
-            use crate::world::mount_states::{AttachFace, mount_attach};
-            let (face, facing) = mount_attach(mount);
-            let face = match face {
-                AttachFace::Floor => "floor",
-                AttachFace::Wall => "wall",
-                AttachFace::Ceiling => "ceiling",
+        ];
+        for (b, family, label) in more {
+            let support: Option<([usize; 3], Block)> = if crate::world::gadgets::hook_state(b).is_some() {
+                Some(([6, 5, 5], Block::GLASS))
+            } else if b == ob::vine(Facing::East) {
+                Some(([6, 5, 5], Block::GLASS))
+            } else if b == ob::vine(Facing::North) {
+                Some(([5, 5, 4], Block::GLASS))
+            } else if b == ob::SMALL_DRIPLEAF_TOP {
+                Some(([5, 4, 5], ob::SMALL_DRIPLEAF))
+            } else if ob::propagule_age(b).is_some() {
+                Some(([5, 6, 5], ob::MANGROVE_LEAVES))
+            } else if crate::world::utilities::dripleaf_of(b).is_some()
+                || [ob::BIG_DRIPLEAF_STEM, ob::SMALL_DRIPLEAF, ob::MANGROVE_PROPAGULE].contains(&b)
+            {
+                Some(([5, 4, 5], Block::DIRT))
+            } else {
+                None
             };
-            let label = format!("face={face},facing={},powered={on}", name(facing));
-            cases.push((
-                crate::world::redstone_blocks::button(mount, on, true),
-                Block::AIR,
-                "j_buttons",
-                label.clone(),
-            ));
-            cases.push((crate::world::redstone_blocks::lever(mount, on), Block::AIR, "j_levers", label));
-        }
-        for (b, below, family, label) in cases {
             let mut blocks = vec![([5, 5, 5], b)];
-            if below != Block::AIR {
-                blocks.insert(0, ([5, 4, 5], below));
-            }
+            blocks.extend(support);
             let what = format!("{} {label}", b.name());
             let (mesh, placed) = mesh_placed(&blocks);
-            assert_eq!(placed.last(), Some(&b), "{what}: placed as asked");
-            let drawn = check_java_faces(&mesh, &fixture[family][&label], &what);
-            assert!(!drawn.is_empty(), "{what}");
-            assert!(drawn.iter().all(|&(_, l)| l != 0 || family == "j_bells"), "{what}: a layer for every face");
+            assert_eq!(placed[0], b, "{what}: placed as asked");
+            let drawn = check_java_faces(&mesh, &fixture[family][label], &what);
+            assert!(!drawn.is_empty() && drawn.iter().all(|&(_, l)| l != 0), "{what}");
         }
     }
 
@@ -2539,9 +2568,12 @@ mod tests {
         // A string between a hook to its north and more string to its east.
         let wire = crate::world::gadgets::tripwire(false, true, false);
         let hook = crate::world::gadgets::hook(Facing::South, true, false);
-        let mesh = mesh_blocks(&[([5, 5, 4], hook), ([5, 5, 5], wire), ([6, 5, 5], wire)]);
-        let label = "attached=true,east=true,north=true,south=false,west=false";
-        check_java_faces(&mesh, &fixture["j_tripwires"][label], label);
+        let (mesh, placed) =
+            mesh_placed(&[([5, 5, 3], Block::GLASS), ([5, 5, 4], hook), ([5, 5, 5], wire), ([6, 5, 5], wire)]);
+        // Placing may change the string's `attached` (the hook's own update).
+        let (_, attached, _) = crate::world::gadgets::wire_state(placed[2]).unwrap();
+        let label = format!("attached={attached},east=true,north=true,south=false,west=false");
+        check_java_faces(&mesh, &fixture["j_tripwires"][&label], &label);
     }
 
     /// v1.0 second gap round R6: the item models that are Java's unturned
