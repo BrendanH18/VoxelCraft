@@ -1,0 +1,446 @@
+//! Generation 7 (v1.0 second gap round R7b, GEN-02c and GEN-03): Java
+//! 26.3's placed features run from Java's own data
+//! (`world::java_feature`), a child module of `terrain` so it shares the
+//! generator's helpers. Covered here: the lush caves' moss patches, cave
+//! vines, clay pools, rooted azalea trees, spore blossoms and vines; the
+//! dripstone caves' large dripstone, dripstone clusters and pointed
+//! dripstone; the deep dark's sculk veins and sculk patches; the oceans'
+//! coral reefs, seagrass, kelp and sea pickles; the jungles' bamboo and
+//! vines; the pale gardens' pale moss patches; the ice spikes and ice
+//! patches; and the sulfur caves' pools.
+//!
+//! Each placed feature runs per Java 16 × 16 chunk with its placement
+//! modifiers (`count`, `rarity_filter`, `noise_based_count`, `in_square`,
+//! `height_range`, `heightmap`, `environment_scan`, `offset`,
+//! `block_predicate_filter`, `surface_relative_threshold_filter`,
+//! `random_chance`, `biome`), then its configured feature. Every count
+//! forks the stream for each of its positions (FE-01: the draws are the
+//! engine's), so a chunk can skip the positions that can't reach it and
+//! still see the same features as its neighbours. A feature reads the
+//! carved terrain (`density::Carved`) and its own blocks, never another
+//! feature's, so it is the same whichever chunk places it; it writes only
+//! the blocks of this chunk that no earlier feature changed.
+
+use glam::IVec3;
+use rustc_hash::{FxHashMap, FxHashSet};
+use serde_json::Value;
+
+use super::{Biome, Block, CHUNK_SIZE_I, CHUNK_VOLUME, Column, Generator, SEA_LEVEL};
+use crate::world::chunk::{WORLD_MAX_Y, WORLD_MIN_Y, index};
+use crate::world::java_feature::{self as jf, JavaRandom, Level};
+use crate::world::noise::{Perlin, hash3};
+use crate::world::structure::Rng;
+use crate::world::terrain::Carved;
+
+const JAVA_CELL: i32 = 16;
+const SALT: u64 = 0x7B7E_0007;
+
+/// Which pass of the chunk's generation a feature belongs to.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Pass {
+    /// Java's `lakes`, `local_modifications` and `surface_structures`
+    /// steps: sulfur pools, large dripstone, ice spikes and ice patches.
+    Early,
+    /// `underground_decoration`: dripstone clusters, pointed dripstone,
+    /// sculk veins and patches.
+    Underground,
+    /// The cave biomes' `vegetal_decoration`: the lush caves' features.
+    CaveVegetal,
+    /// The surface `vegetal_decoration` before trees: bamboo.
+    BeforeTrees,
+    /// The surface `vegetal_decoration` after the plants: vines, pale moss
+    /// patches and the ocean vegetation.
+    Vegetal,
+}
+
+/// A placed feature, its pass and how far its blocks reach from the
+/// origin its placement gives: across, up and down.
+struct Entry {
+    name: &'static str,
+    pass: Pass,
+    across: i32,
+    up: i32,
+    down: i32,
+}
+
+const fn e(name: &'static str, pass: Pass, across: i32, up: i32, down: i32) -> Entry {
+    Entry { name, pass, across, up, down }
+}
+
+/// In Java's order within each pass (the biomes' lists).
+const ENTRIES: &[Entry] = &[
+    e("sulfur_pool", Pass::Early, 9, 5, 9),
+    e("large_dripstone", Pass::Early, 33, 64, 64),
+    e("ice_spike", Pass::Early, 4, 56, 260),
+    e("ice_patch", Pass::Early, 4, 2, 2),
+    e("dripstone_cluster", Pass::Underground, 9, 16, 16),
+    e("pointed_dripstone", Pass::Underground, 3, 3, 3),
+    e("sculk_vein", Pass::Underground, 22, 22, 22),
+    e("sculk_patch_deep_dark", Pass::Underground, 14, 48, 48),
+    e("lush_caves_ceiling_vegetation", Pass::CaveVegetal, 9, 8, 32),
+    e("cave_vines", Pass::CaveVegetal, 1, 1, 24),
+    e("lush_caves_clay", Pass::CaveVegetal, 9, 8, 8),
+    e("lush_caves_vegetation", Pass::CaveVegetal, 9, 8, 8),
+    e("rooted_azalea_tree", Pass::CaveVegetal, 8, 112, 4),
+    e("spore_blossom", Pass::CaveVegetal, 1, 1, 1),
+    e("classic_vines_cave_feature", Pass::CaveVegetal, 1, 1, 1),
+    e("bamboo_light", Pass::BeforeTrees, 5, 18, 2),
+    e("bamboo", Pass::BeforeTrees, 5, 18, 2),
+    e("pale_moss_patch", Pass::Vegetal, 6, 7, 7),
+    e("vines", Pass::Vegetal, 1, 1, 1),
+    e("warm_ocean_vegetation", Pass::Vegetal, 9, 12, 2),
+    e("seagrass_warm", Pass::Vegetal, 1, 2, 1),
+    e("seagrass_normal", Pass::Vegetal, 1, 2, 1),
+    e("seagrass_cold", Pass::Vegetal, 1, 2, 1),
+    e("seagrass_river", Pass::Vegetal, 1, 2, 1),
+    e("seagrass_swamp", Pass::Vegetal, 1, 2, 1),
+    e("seagrass_deep_warm", Pass::Vegetal, 1, 2, 1),
+    e("seagrass_deep", Pass::Vegetal, 1, 2, 1),
+    e("seagrass_deep_cold", Pass::Vegetal, 1, 2, 1),
+    e("kelp_cold", Pass::Vegetal, 1, 12, 1),
+    e("kelp_warm", Pass::Vegetal, 1, 12, 1),
+    e("sea_pickle", Pass::Vegetal, 1, 1, 1),
+];
+
+/// The biomes listing each entry (Java's `BiomeFilter`).
+fn biomes_of(name: &str) -> &'static FxHashSet<Biome> {
+    static TABLE: std::sync::OnceLock<FxHashMap<&'static str, FxHashSet<Biome>>> = std::sync::OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        let data = jf::data();
+        ENTRIES
+            .iter()
+            .map(|entry| {
+                let set = data
+                    .steps
+                    .iter()
+                    .filter(|(_, steps)| steps.iter().any(|s| s.iter().any(|n| n == entry.name)))
+                    .filter_map(|(b, _)| Biome::from_name(b))
+                    .collect();
+                (entry.name, set)
+            })
+            .collect()
+    });
+    static EMPTY: std::sync::OnceLock<FxHashSet<Biome>> = std::sync::OnceLock::new();
+    table.get(name).unwrap_or_else(|| EMPTY.get_or_init(FxHashSet::default))
+}
+
+/// The carved terrain, read through a cache of terrain columns: what every
+/// feature sees outside its own blocks.
+pub(super) struct Base<'g> {
+    g: &'g Generator,
+    carved: Carved<'g>,
+    columns: FxHashMap<(i32, i32), Column>,
+}
+
+impl<'g> Base<'g> {
+    pub(super) fn new(g: &'g Generator) -> Self {
+        Self { g, carved: Carved::new(g), columns: FxHashMap::default() }
+    }
+
+    pub(super) fn column(&mut self, x: i32, z: i32) -> Column {
+        let g = self.g;
+        *self.columns.entry((x, z)).or_insert_with(|| g.terrain_column(x, z))
+    }
+
+    pub(super) fn block(&mut self, p: IVec3) -> Block {
+        if !(WORLD_MIN_Y..WORLD_MAX_Y).contains(&p.y) {
+            return Block::AIR;
+        }
+        let col = self.column(p.x, p.z);
+        if p.y > col.height && p.y >= SEA_LEVEL {
+            return Block::AIR;
+        }
+        self.carved.block(p)
+    }
+
+    /// The first free height of a Java heightmap over the terrain (the sea
+    /// counts for all but the ocean floor ones).
+    pub(super) fn heightmap(&mut self, kind: &str, x: i32, z: i32) -> i32 {
+        let col = self.column(x, z);
+        if kind.starts_with("OCEAN_FLOOR") { col.height + 1 } else { col.height.max(SEA_LEVEL - 1) + 1 }
+    }
+}
+
+/// One feature's view: the carved terrain under the blocks it placed
+/// (each with the block it replaced).
+pub(super) struct Scratch<'b, 'g> {
+    pub(super) base: &'b mut Base<'g>,
+    pub(super) placed: FxHashMap<IVec3, (Block, Block)>,
+}
+
+impl<'b, 'g> Scratch<'b, 'g> {
+    pub(super) fn new(base: &'b mut Base<'g>) -> Self {
+        Self { base, placed: FxHashMap::default() }
+    }
+
+    /// Writes this chunk's share: blocks no earlier feature changed.
+    pub(super) fn merge(&self, blocks: &mut [Block; CHUNK_VOLUME], origin: IVec3) {
+        for (&p, &(was, now)) in &self.placed {
+            let l = p - origin;
+            if l.cmplt(IVec3::ZERO).any() || l.cmpge(IVec3::splat(CHUNK_SIZE_I)).any() || was == now {
+                continue;
+            }
+            let i = index(l.x as usize, l.y as usize, l.z as usize);
+            if blocks[i] == was {
+                blocks[i] = now;
+            }
+        }
+    }
+}
+
+impl Level for Scratch<'_, '_> {
+    fn get(&mut self, p: IVec3) -> Block {
+        match self.placed.get(&p) {
+            Some(&(_, now)) => now,
+            None => self.base.block(p),
+        }
+    }
+
+    fn set(&mut self, p: IVec3, b: Block) {
+        if !(WORLD_MIN_Y..WORLD_MAX_Y).contains(&p.y) {
+            return;
+        }
+        match self.placed.get_mut(&p) {
+            Some(slot) => slot.1 = b,
+            None => {
+                let was = self.base.block(p);
+                self.placed.insert(p, (was, b));
+            }
+        }
+    }
+
+    fn ground_top(&mut self, x: i32, z: i32) -> i32 {
+        self.base.heightmap("MOTION_BLOCKING_NO_LEAVES", x, z)
+    }
+
+    fn heightmap(&mut self, kind: &str, x: i32, z: i32) -> i32 {
+        self.base.heightmap(kind, x, z)
+    }
+}
+
+/// Java's `HeightProvider`s over the Overworld's -64..=319.
+fn height(v: &Value, rng: &mut Rng) -> i32 {
+    let anchor = |a: &Value| {
+        if let Some(y) = a["absolute"].as_i64() {
+            y as i32
+        } else if let Some(y) = a["above_bottom"].as_i64() {
+            WORLD_MIN_Y + y as i32
+        } else if let Some(y) = a["below_top"].as_i64() {
+            WORLD_MAX_Y - 1 - y as i32
+        } else {
+            0
+        }
+    };
+    let (lo, hi) = (anchor(&v["min_inclusive"]), anchor(&v["max_inclusive"]));
+    match v["type"].as_str().unwrap_or("").trim_start_matches("minecraft:") {
+        "trapezoid" => {
+            let plateau = v["plateau"].as_i64().unwrap_or(0) as i32;
+            let range = hi - lo;
+            if plateau >= range {
+                return rng.between(lo, hi);
+            }
+            let side = (range - plateau) / 2;
+            lo + rng.between(0, range - side) + rng.between(0, side)
+        }
+        "biased_to_bottom" => {
+            let top = rng.next_int(hi - lo + 1);
+            lo + rng.next_int(top + 1)
+        }
+        "very_biased_to_bottom" => {
+            let a = rng.between(lo + 1, hi);
+            let b = rng.between(lo, a - 1);
+            rng.between(lo, b - 1 + 1)
+        }
+        "constant" => anchor(&v["value"]),
+        _ => rng.between(lo, hi),
+    }
+}
+
+impl Generator {
+    /// Generation 7's data-driven placed features of `pass` whose blocks can
+    /// reach the chunk at `base`.
+    pub(super) fn java_placed_v7(&self, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3, pass: Pass) {
+        let mut b = Base::new(self);
+        let noise = Perlin::new(self.seed ^ SALT);
+        let mut present: FxHashMap<(i32, i32), FxHashSet<Biome>> = FxHashMap::default();
+        for (i, entry) in ENTRIES.iter().enumerate().filter(|(_, e)| e.pass == pass) {
+            let Some((steps, cfg)) = jf::placed_named(entry.name) else { continue };
+            let biomes = biomes_of(entry.name);
+            if biomes.is_empty() {
+                continue;
+            }
+            let lo = IVec3::new(base.x - entry.across, base.y - entry.up, base.z - entry.across);
+            let hi = IVec3::new(
+                base.x + CHUNK_SIZE_I - 1 + entry.across,
+                base.y + CHUNK_SIZE_I - 1 + entry.down,
+                base.z + CHUNK_SIZE_I - 1 + entry.across,
+            );
+            // Placement can move an origin 16 blocks (the chunk) plus an
+            // offset of up to 10 before the reach above applies.
+            let cells = |a: i32, c: i32| (a - 26).div_euclid(JAVA_CELL)..=(c + 26).div_euclid(JAVA_CELL);
+            for cz in cells(lo.z, hi.z) {
+                for cx in cells(lo.x, hi.x) {
+                    let here = present.entry((cx, cz)).or_insert_with(|| self.java_cell_biomes(&mut b, cx, cz));
+                    if !here.iter().any(|x| biomes.contains(x)) {
+                        continue;
+                    }
+                    let mut rng = Rng(hash3(cx, cz, i as i32, self.seed ^ SALT));
+                    let origin = IVec3::new(cx * JAVA_CELL, 0, cz * JAVA_CELL);
+                    let mut run = Run { g: self, base: &mut b, blocks: &mut *blocks, lo, hi, biomes, noise: &noise, chunk: base };
+                    run.step(steps, cfg, origin, &mut rng);
+                }
+            }
+        }
+    }
+
+    /// The biomes of a Java chunk: its 4 × 4 surface biome grid and the
+    /// cave biomes under those columns, every 8 blocks.
+    fn java_cell_biomes(&self, base: &mut Base, cx: i32, cz: i32) -> FxHashSet<Biome> {
+        let mut out = FxHashSet::default();
+        for qz in 0..4 {
+            for qx in 0..4 {
+                let col = base.column(cx * JAVA_CELL + qx * 4 + 2, cz * JAVA_CELL + qz * 4 + 2);
+                out.insert(col.biome);
+                let mut y = WORLD_MIN_Y + 4;
+                while y < col.height {
+                    if let Some(b) = super::super::deep_dark::cave_biome(self.generation, &col.climate, col.height, y) {
+                        out.insert(b);
+                    }
+                    y += 8;
+                }
+            }
+        }
+        out
+    }
+
+    /// The biome Java's `BiomeFilter` reads at `p`: the cave biome there,
+    /// else the surface biome.
+    fn biome_3d(&self, base: &mut Base, p: IVec3) -> Biome {
+        let col = base.column(p.x, p.z);
+        super::super::deep_dark::cave_biome(self.generation, &col.climate, col.height, p.y).unwrap_or(col.biome)
+    }
+}
+
+/// One placed feature's run in one Java chunk.
+struct Run<'r, 'g> {
+    g: &'g Generator,
+    base: &'r mut Base<'g>,
+    blocks: &'r mut [Block; CHUNK_VOLUME],
+    /// The box an origin must be in for the feature to reach this chunk.
+    lo: IVec3,
+    hi: IVec3,
+    biomes: &'r FxHashSet<Biome>,
+    noise: &'r Perlin,
+    /// The chunk being generated.
+    chunk: IVec3,
+}
+
+impl Run<'_, '_> {
+    /// Whether the origins this step can still give can reach the chunk:
+    /// across always (offsets are applied later), and in height once the
+    /// height is set.
+    fn near(&self, p: IVec3, slack: i32) -> bool {
+        p.x >= self.lo.x - slack && p.x <= self.hi.x + slack && p.z >= self.lo.z - slack && p.z <= self.hi.z + slack
+    }
+
+    fn step(&mut self, steps: &[Value], cfg: &Value, p: IVec3, rng: &mut Rng) {
+        let Some(m) = steps.first() else {
+            // Every modifier passed: the feature, with its own stream.
+            let mut own = Rng(rng.next_u64());
+            if p.cmplt(self.lo).any() || p.cmpgt(self.hi).any() {
+                return;
+            }
+            let mut scratch = Scratch::new(self.base);
+            jf::place(cfg, &mut scratch, &mut own, p);
+            scratch.merge(self.blocks, self.chunk);
+            return;
+        };
+        let rest = &steps[1..];
+        let ty = m["type"].as_str().unwrap_or("").trim_start_matches("minecraft:");
+        let has_height = |s: &[Value]| {
+            s.iter().any(|m| {
+                matches!(m["type"].as_str().unwrap_or("").trim_start_matches("minecraft:"), "height_range" | "heightmap")
+            })
+        };
+        // Positions a step can still move by (in_square: 15, offsets: 10).
+        let slack = 26;
+        match ty {
+            "count" | "noise_based_count" | "noise_threshold_count" => {
+                let n = match ty {
+                    "count" => jf::int(&m["count"], rng),
+                    "noise_based_count" => {
+                        let factor = m["noise_factor"].as_f64().unwrap_or(1.0);
+                        let n = f64::from(self.noise.noise2((f64::from(p.x) / factor) as f32, (f64::from(p.z) / factor) as f32));
+                        let offset = m["noise_offset"].as_f64().unwrap_or(0.0);
+                        ((n + offset) * m["noise_to_count_ratio"].as_f64().unwrap_or(1.0)).ceil() as i32
+                    }
+                    _ => {
+                        let n = self.noise.noise2(p.x as f32 / 200.0, p.z as f32 / 200.0);
+                        let level = m["noise_level"].as_f64().unwrap_or(0.0) as f32;
+                        let k = if n < level { "below_noise" } else { "above_noise" };
+                        m[k].as_i64().unwrap_or(0) as i32
+                    }
+                };
+                for _ in 0..n.max(0) {
+                    // Each position gets a stream of its own.
+                    let mut child = Rng(rng.next_u64());
+                    if self.near(p, slack) {
+                        self.step(rest, cfg, p, &mut child);
+                    }
+                }
+            }
+            "height_range" => {
+                let y = height(&m["height"], rng);
+                let q = IVec3::new(p.x, y, p.z);
+                if q.y >= self.lo.y - 12 && q.y <= self.hi.y + 12 {
+                    self.step(rest, cfg, q, rng);
+                }
+            }
+            "heightmap" => {
+                let kind = m["heightmap"].as_str().unwrap_or("MOTION_BLOCKING");
+                if !self.near(p, slack) {
+                    return;
+                }
+                let q = IVec3::new(p.x, self.base.heightmap(kind, p.x, p.z), p.z);
+                let rest_moves = rest.iter().any(|m| m["type"].as_str().is_some_and(|t| t.ends_with("offset")));
+                let reach = if rest_moves { 12 } else { 0 };
+                if has_height(rest) || (q.y >= self.lo.y - reach && q.y <= self.hi.y + reach) {
+                    self.step(rest, cfg, q, rng);
+                }
+            }
+            "biome" => {
+                let b = self.g.biome_3d(self.base, p);
+                if self.biomes.contains(&b) {
+                    self.step(rest, cfg, p, rng);
+                }
+            }
+            "surface_relative_threshold_filter" => {
+                let kind = m["heightmap"].as_str().unwrap_or("WORLD_SURFACE_WG");
+                let surface = self.base.heightmap(kind, p.x, p.z);
+                let lo = surface + m["min_inclusive"].as_i64().unwrap_or(i64::from(i32::MIN / 2)) as i32;
+                let hi = surface + m["max_inclusive"].as_i64().unwrap_or(i64::from(i32::MAX / 2)) as i32;
+                if (lo..=hi).contains(&p.y) {
+                    self.step(rest, cfg, p, rng);
+                }
+            }
+            "surface_water_depth_filter" => {
+                let col = self.base.column(p.x, p.z);
+                let depth = (SEA_LEVEL - 1 - col.height).max(0);
+                if depth <= m["max_water_depth"].as_i64().unwrap_or(0) as i32 {
+                    self.step(rest, cfg, p, rng);
+                }
+            }
+            _ => {
+                // The level-free modifiers, read against the carved terrain.
+                let mut out = Vec::new();
+                {
+                    let mut probe = Scratch::new(self.base);
+                    jf::modify(m, &mut probe, rng, p, &mut out);
+                }
+                for q in out {
+                    self.step(rest, cfg, q, rng);
+                }
+            }
+        }
+    }
+}

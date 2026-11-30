@@ -80,6 +80,7 @@ mod honey;
 mod icebergs;
 pub mod infested;
 mod java_fire;
+pub mod java_feature;
 mod java_fire_table;
 pub mod java_pieces;
 pub mod jigsaw;

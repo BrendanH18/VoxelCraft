@@ -23,8 +23,11 @@ use super::{Biome, Block, CHUNK_SIZE_I, CHUNK_VOLUME, Generator, SEA_LEVEL, TREE
 use crate::world::block::{Facing, Wood};
 use crate::world::chunk::index;
 use crate::world::noise::hash3;
+use crate::world::java_feature::{self as jf, JavaRandom};
 use crate::world::structure::Rng;
-use crate::world::trees::*;
+use serde_json::Value;
+
+use super::java_placed::{Base, Scratch};
 
 const JAVA_CELL: i32 = 16;
 const TREE_SALT: u64 = 0x7EE7_0007;
@@ -176,105 +179,101 @@ fn count(f: Feature, rng: &mut Rng) -> u32 {
     }
 }
 
-/// What a selector placed.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Kind {
-    Oak,
-    FancyOak,
-    Birch,
-    SuperBirch,
-    Spruce,
-    Pine,
-    MegaSpruce,
-    MegaPine,
-    Jungle,
-    JungleBush,
-    MegaJungle,
-    Acacia,
-    DarkOak,
-    HugeRed,
-    HugeBrown,
-    SwampOak,
-    Cherry,
-    Mangrove,
-    PaleOak,
-    PaleOakCreaking,
-    Fallen(Wood),
-    FallenSuperBirch,
+/// The configured selector a tree feature runs (the `feature` of Java's
+/// `trees_*` placed features).
+fn selector(f: Feature) -> &'static str {
+    match f {
+        Feature::Plains => "trees_plains",
+        Feature::Forest => "trees_birch_and_oak_leaf_litter",
+        Feature::Birch => "trees_birch",
+        Feature::BirchTall => "birch_tall",
+        Feature::FlowerForest => "trees_flower_forest",
+        Feature::Taiga => "trees_taiga",
+        Feature::Grove => "trees_grove",
+        Feature::Jungle => "trees_jungle",
+        Feature::SparseJungle => "trees_sparse_jungle",
+        Feature::Bamboo => "bamboo_vegetation",
+        Feature::Savanna | Feature::WindsweptSavanna => "trees_savanna",
+        Feature::Snowy => "trees_snowy",
+        Feature::WindsweptHills | Feature::WindsweptForest => "trees_windswept_hills",
+        Feature::Water => "trees_water",
+        Feature::Badlands => "trees_badlands",
+        Feature::OldGrowthPine => "trees_old_growth_pine_taiga",
+        Feature::OldGrowthSpruce => "trees_old_growth_spruce_taiga",
+        Feature::DarkForest => "dark_forest_vegetation",
+        Feature::PaleGarden => "pale_garden_vegetation",
+        Feature::Meadow => "meadow_trees",
+        Feature::MushroomIsland => "mushroom_island_vegetation",
+        Feature::Mangrove => "mangrove_vegetation",
+        Feature::Cherry => "cherry_bees_005",
+        Feature::Swamp => "swamp_oak",
+        Feature::Dappled => "trees_dappled_forest",
+        _ => "",
+    }
 }
 
-/// Java's `random_selector`: each entry in order with its chance
-/// (`nextFloat() < chance`), else the default (`None`: the bamboo
-/// jungle's default is a grass patch, placed with the other plants).
-fn select(f: Feature, rng: &mut Rng) -> Option<Kind> {
-    use Kind::*;
-    let entries: &[(Kind, f32)] = match f {
-        Feature::Plains => &[(FancyOak, 0.333_333_34), (Fallen(Wood::Oak), 0.0125)],
-        Feature::Forest => &[(Fallen(Wood::Birch), 0.0025), (Birch, 0.2), (FancyOak, 0.1), (Fallen(Wood::Oak), 0.0125)],
-        Feature::Birch => &[(Fallen(Wood::Birch), 0.0125)],
-        Feature::BirchTall => &[(FallenSuperBirch, 0.00625), (SuperBirch, 0.5), (Fallen(Wood::Birch), 0.0125)],
-        Feature::FlowerForest => &[(Fallen(Wood::Birch), 0.0025), (Birch, 0.2), (FancyOak, 0.1)],
-        Feature::Taiga => &[(Pine, 0.333_333_34), (Fallen(Wood::Spruce), 0.0125)],
-        Feature::Grove => &[(Pine, 0.333_333_34)],
-        Feature::Jungle => {
-            &[(FancyOak, 0.1), (JungleBush, 0.5), (MegaJungle, 0.333_333_34), (Fallen(Wood::Jungle), 0.0125)]
-        }
-        Feature::SparseJungle => &[(FancyOak, 0.1), (JungleBush, 0.5), (Fallen(Wood::Jungle), 0.0125)],
-        Feature::Bamboo => &[(FancyOak, 0.05), (JungleBush, 0.15), (MegaJungle, 0.7)],
-        Feature::Savanna | Feature::WindsweptSavanna => &[(Acacia, 0.8), (Fallen(Wood::Oak), 0.0125)],
-        Feature::Snowy => &[(Fallen(Wood::Spruce), 0.0125)],
-        Feature::WindsweptHills | Feature::WindsweptForest => {
-            &[(Fallen(Wood::Spruce), 0.008325), (Spruce, 0.666), (FancyOak, 0.1), (Fallen(Wood::Oak), 0.0125)]
-        }
-        Feature::Water => &[(FancyOak, 0.1)],
-        Feature::Badlands => &[(Fallen(Wood::Oak), 0.0125)],
-        Feature::OldGrowthPine => &[
-            (MegaSpruce, 0.025_641_026),
-            (MegaPine, 0.307_692_32),
-            (Pine, 0.333_333_34),
-            (Fallen(Wood::Spruce), 0.0125),
-        ],
-        Feature::OldGrowthSpruce => &[(MegaSpruce, 0.333_333_34), (Pine, 0.333_333_34), (Fallen(Wood::Spruce), 0.0125)],
-        Feature::DarkForest => &[
-            (HugeBrown, 0.025),
-            (HugeRed, 0.05),
-            (DarkOak, 0.666_666_7),
-            (Fallen(Wood::Birch), 0.0025),
-            (Birch, 0.2),
-            (Fallen(Wood::Oak), 0.0125),
-            (FancyOak, 0.1),
-        ],
-        Feature::PaleGarden => &[(PaleOakCreaking, 0.1), (PaleOak, 0.9)],
-        Feature::Meadow => &[(FancyOak, 0.5)],
-        Feature::Mangrove | Feature::Cherry | Feature::Swamp => &[],
-        // `mushroom_island_vegetation` is a `random_boolean_selector`.
-        Feature::MushroomIsland => return Some(if rng.below(2) == 1 { HugeRed } else { HugeBrown }),
-        Feature::Dappled
-        | Feature::CactusDesert
-        | Feature::CactusDecorated
-        | Feature::ForestRock
-        | Feature::Waterlily => return None,
-    };
-    for &(kind, chance) in entries {
-        if (rng.unit() as f32) < chance {
-            return Some(kind);
-        }
-    }
+/// The sapling a placed `trees_*` feature's own `would_survive` filter
+/// tests (the selectors' entries carry their own).
+fn top_sapling(f: Feature) -> Option<&'static str> {
     match f {
-        Feature::Plains | Feature::Forest | Feature::FlowerForest | Feature::Savanna => Some(Oak),
-        Feature::WindsweptSavanna | Feature::WindsweptHills | Feature::WindsweptForest => Some(Oak),
-        Feature::Water | Feature::Badlands | Feature::DarkForest => Some(Oak),
-        Feature::Birch | Feature::BirchTall => Some(Birch),
-        Feature::Taiga | Feature::Grove | Feature::Snowy => Some(Spruce),
-        Feature::OldGrowthPine | Feature::OldGrowthSpruce => Some(Spruce),
-        Feature::Jungle | Feature::SparseJungle => Some(Jungle),
-        Feature::PaleGarden => Some(PaleOak),
-        Feature::Meadow => Some(SuperBirch),
-        Feature::Mangrove => Some(Mangrove),
-        Feature::Cherry => Some(Cherry),
-        Feature::Swamp => Some(SwampOak),
+        Feature::Plains | Feature::Badlands | Feature::Swamp => Some("oak_sapling"),
+        Feature::Birch => Some("birch_sapling"),
+        Feature::Cherry => Some("cherry_sapling"),
+        Feature::Snowy => Some("spruce_sapling"),
         _ => None,
     }
+}
+
+/// The placed feature a configured selector picks, drawing as Java's
+/// `random_selector`, `random_boolean_selector` and
+/// `weighted_random_selector` do; any other feature is its own choice.
+fn choose(cfg: &Value, rng: &mut Rng) -> Value {
+    let list = |k: &str| cfg[k].as_array().cloned().unwrap_or_default();
+    match cfg["type"].as_str().unwrap_or("").trim_start_matches("minecraft:") {
+        "random_selector" => {
+            for e in list("features") {
+                if rng.next_float() < e["chance"].as_f64().unwrap_or(0.0) as f32 {
+                    return e["feature"].clone();
+                }
+            }
+            cfg["default"].clone()
+        }
+        "random_boolean_selector" => {
+            if rng.next_bool() { cfg["feature_true"].clone() } else { cfg["feature_false"].clone() }
+        }
+        "weighted_random_selector" => {
+            let f = list("features");
+            let total: i32 = f.iter().map(|e| e["weight"].as_i64().unwrap_or(1) as i32).sum();
+            let mut roll = rng.next_int(total.max(1));
+            for e in &f {
+                let w = e["weight"].as_i64().unwrap_or(1) as i32;
+                if roll < w {
+                    return e["data"].clone();
+                }
+                roll -= w;
+            }
+            Value::Null
+        }
+        _ => serde_json::json!({ "feature": cfg.clone(), "placement": [] }),
+    }
+}
+
+/// A fallen tree's wood and whether it is the super birch's, from the
+/// placed or configured feature's name.
+fn fallen(choice: &Value) -> Option<(Wood, bool)> {
+    let name = match choice {
+        Value::String(s) => s.trim_start_matches("minecraft:").to_owned(),
+        Value::Object(o) => o.get("feature").and_then(Value::as_str).unwrap_or("").trim_start_matches("minecraft:").to_owned(),
+        _ => return None,
+    };
+    Some(match name.as_str() {
+        "fallen_oak_tree" => (Wood::Oak, false),
+        "fallen_birch_tree" => (Wood::Birch, false),
+        "fallen_super_birch_tree" => (Wood::Birch, true),
+        "fallen_spruce_tree" => (Wood::Spruce, false),
+        "fallen_jungle_tree" => (Wood::Jungle, false),
+        _ => return None,
+    })
 }
 
 /// The deepest water the feature's `surface_water_depth_filter` allows.
@@ -289,18 +288,6 @@ fn max_water_depth(f: Feature) -> Option<i32> {
     }
 }
 
-/// The soil a kind grows on: a sapling's (`would_survive`, `_checked`)
-/// or a tree's root rule; the grove's trees stand `on_snow`.
-fn soil_ok(f: Feature, kind: Kind, soil: Block) -> bool {
-    let dirt = ob::dirt_like(soil) || soil == ob::PODZOL || soil == ob::COARSE_DIRT;
-    match kind {
-        Kind::HugeRed | Kind::HugeBrown => dirt || soil == ob::MYCELIUM,
-        Kind::Mangrove => dirt || soil == ob::MUD || soil == Block::WATER,
-        _ if f == Feature::Grove => dirt || soil == Block::SNOW,
-        _ => dirt,
-    }
-}
-
 impl Generator {
     /// Generation 7's trees, huge mushrooms, fallen trees and cacti whose
     /// origin can reach the chunk at `base`.
@@ -308,6 +295,7 @@ impl Generator {
         let reach = TREE_REACH + 8;
         let lo = IVec2::new(base.x - reach, base.z - reach);
         let hi = IVec2::new(base.x + CHUNK_SIZE_I + reach, base.z + CHUNK_SIZE_I + reach);
+        let mut terrain = Base::new(self);
         for cz in lo.y.div_euclid(JAVA_CELL)..=hi.y.div_euclid(JAVA_CELL) {
             for cx in lo.x.div_euclid(JAVA_CELL)..=hi.x.div_euclid(JAVA_CELL) {
                 // The features of the biomes in the Java chunk, sampled on
@@ -334,14 +322,23 @@ impl Generator {
                         if x < lo.x || x >= hi.x || z < lo.y || z >= hi.y {
                             continue;
                         }
-                        self.place_tree_v7(blocks, base, f, IVec2::new(x, z), &mut tree);
+                        self.place_tree_v7(blocks, base, &mut terrain, f, IVec2::new(x, z), &mut tree);
                     }
                 }
             }
         }
     }
 
-    fn place_tree_v7(&self, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3, f: Feature, at: IVec2, rng: &mut Rng) {
+    #[allow(clippy::too_many_arguments)]
+    fn place_tree_v7(
+        &self,
+        blocks: &mut [Block; CHUNK_VOLUME],
+        base: IVec3,
+        terrain: &mut Base,
+        f: Feature,
+        at: IVec2,
+        rng: &mut Rng,
+    ) {
         let col = self.terrain_column(at.x, at.y);
         if !features_of(col.biome).contains(&f) || !self.terrain_vegetation(at.x, at.y) {
             return;
@@ -368,154 +365,102 @@ impl Generator {
         {
             return;
         }
-        let h = rng.next_u64();
         let ground = IVec3::new(at.x, col.height, at.y);
-        let surface = self.ground_block(col, at.x, at.y);
-        let mut tree_blocks: Vec<(IVec3, Block)> = Vec::new();
-        let collect = &mut |p, b| tree_blocks.push((p, b));
+        let origin = ground + IVec3::Y;
+        let Some(sel) = jf::configured_named(selector(f)) else { return };
+        // Generation 5's poplars stay the engine's port (`poplar_trees`);
+        // the dappled forest's spruces are Java's `spruce_checked` (R7b).
         if f == Feature::Dappled {
+            let h = rng.next_u64();
+            let total: u64 = super::super::poplar_trees::DAPPLED_SELECTOR.iter().map(|e| e.1).sum();
+            let mut pick = (h >> 40) % total;
+            let mut choice = 0;
+            for (i, &(_, weight)) in super::super::poplar_trees::DAPPLED_SELECTOR.iter().enumerate() {
+                if pick < weight {
+                    choice = i;
+                    break;
+                }
+                pick -= weight;
+            }
+            if choice == 3 {
+                let spruce = Value::String("spruce_checked".into());
+                self.grow_v7(blocks, base, terrain, ground, &spruce, None, rng);
+                return;
+            }
+            let surface = self.ground_block(col, at.x, at.y);
             if !ob::dirt_like(surface) {
                 return;
             }
+            let mut tree_blocks: Vec<(IVec3, Block)> = Vec::new();
             let ground_at = |x: i32, z: i32| Some(self.terrain_column(x, z).height);
-            super::super::poplar_trees::dappled_forest_tree(ground, h, &ground_at, collect);
-            self.finish_tree_v7(blocks, base, col.biome, ground, None, &tree_blocks, h, false);
+            super::super::poplar_trees::dappled_forest_tree(ground, h, &ground_at, &mut |p, b| {
+                tree_blocks.push((p, b))
+            });
+            if !tree_blocks.is_empty() && self.tree_terrain_clear(ground, &tree_blocks) {
+                for (p, b) in tree_blocks {
+                    Self::put(blocks, base, p, b);
+                }
+            }
             return;
         }
-        let Some(kind) = select(f, rng) else { return };
-        if !soil_ok(f, kind, surface) {
-            return;
+        // Java's selectors draw first: a fallen tree is R7's port of
+        // `FallenTreeFeature`, everything else runs from Java's data.
+        let mut probe = Rng(rng.0);
+        let choice = choose(sel, &mut probe);
+        if let Some((wood, super_birch)) = fallen(&choice) {
+            return self.fallen_tree(blocks, base, ground, wood, super_birch, &mut probe);
         }
-        let v = (h >> 32) as u32;
-        match kind {
-            Kind::Fallen(wood) => return self.fallen_tree(blocks, base, ground, wood, false, rng),
-            Kind::FallenSuperBirch => return self.fallen_tree(blocks, base, ground, Wood::Birch, true, rng),
-            Kind::Oak => oak(ground, v, collect),
-            Kind::FancyOak => fancy_oak(ground, v, collect),
-            Kind::Birch => birch(ground, v, collect),
-            Kind::SuperBirch => tall_birch(ground, v, collect),
-            Kind::Spruce => spruce(ground, v, collect),
-            Kind::Pine => pine(ground, v, collect),
-            Kind::MegaSpruce => mega_spruce_v2(ground, v, false, collect),
-            Kind::MegaPine => mega_spruce_v2(ground, v, true, collect),
-            Kind::Jungle => jungle(ground, v, collect),
-            Kind::JungleBush => jungle_bush(ground, v, collect),
-            Kind::MegaJungle => mega_jungle_v2(ground, v, collect),
-            Kind::Acacia => acacia(ground, v, collect),
-            Kind::DarkOak => dark_oak(ground, v, collect),
-            Kind::HugeRed => huge_mushroom(ground, v, true, collect),
-            Kind::HugeBrown => huge_mushroom(ground, v, false, collect),
-            Kind::SwampOak => swamp_oak(ground, v, collect),
-            Kind::Cherry => cherry(ground, v, collect),
-            Kind::Mangrove => mangrove(ground, v, collect),
-            Kind::PaleOak => super::super::pale_garden::pale_oak(ground, h, false, collect),
-            Kind::PaleOakCreaking => super::super::pale_garden::pale_oak(ground, h, true, collect),
-        }
-        // The forests' and wooded badlands' `_leaf_litter` trees.
-        let litter = matches!(f, Feature::Forest | Feature::DarkForest | Feature::Badlands)
-            && matches!(kind, Kind::Oak | Kind::FancyOak | Kind::Birch | Kind::DarkOak);
-        self.finish_tree_v7(blocks, base, col.biome, ground, Some(kind), &tree_blocks, h, litter);
+        let filter = top_sapling(f).map(|s| serde_json::json!({"type": "would_survive", "state": s}));
+        let selector = serde_json::json!({ "feature": sel.clone(), "placement": [] });
+        self.grow_v7(blocks, base, terrain, ground, &selector, filter.as_ref(), rng);
+        let _ = origin;
     }
 
-    /// Writes a grown tree and its decorators: vines and cocoa (jungle
-    /// trees, swamp oaks, mangroves), the giant spruces' podzol, bee nests,
-    /// and the azalea roots generation 2 sends into lush caves.
+    /// Runs the placed feature `placed` (a tree selector or a tree) from the
+    /// trunk's foot over `ground`, against the carved terrain, and writes
+    /// this chunk's share: blocks no other tree took, logs over leaves and
+    /// plants. Trees read only the terrain and themselves, so every chunk
+    /// grows the same tree.
     #[allow(clippy::too_many_arguments)]
-    fn finish_tree_v7(
+    fn grow_v7(
         &self,
         blocks: &mut [Block; CHUNK_VOLUME],
         base: IVec3,
-        biome: Biome,
+        terrain: &mut Base,
         ground: IVec3,
-        kind: Option<Kind>,
-        tree_blocks: &[(IVec3, Block)],
-        h: u64,
-        litter: bool,
+        placed: &Value,
+        filter: Option<&Value>,
+        rng: &mut Rng,
     ) {
-        if tree_blocks.is_empty() || !self.tree_terrain_clear(ground, tree_blocks) {
+        let origin = ground + IVec3::Y;
+        let mut own = Rng(rng.next_u64());
+        let mut scratch = Scratch::new(terrain);
+        if let Some(filter) = filter
+            && !jf::test(filter, &mut scratch, origin)
+        {
             return;
         }
-        let variant = (h >> 32) as u32;
-        let put = &mut |p, b| Self::put(blocks, base, p, b);
-        for &(p, b) in tree_blocks {
-            put(p, b);
+        if !jf::place_placed(placed, &mut scratch, &mut own, origin) {
+            return;
         }
-        if let Some((p, b)) = crate::world::bees::decorate_tree(biome, tree_blocks, h) {
-            put(p, b);
+        let grown: Vec<(IVec3, Block)> =
+            scratch.placed.iter().filter(|(_, (was, now))| was != now).map(|(&p, &(_, now))| (p, now)).collect();
+        if grown.is_empty() || !self.tree_terrain_clear(ground, &grown) {
+            return;
         }
-        match kind {
-            Some(Kind::SwampOak | Kind::Mangrove | Kind::MegaJungle) => hang_vines(tree_blocks, variant, put),
-            Some(Kind::Jungle) => {
-                hang_vines(tree_blocks, variant, put);
-                let trunk =
-                    tree_blocks.iter().filter(|&&(p, b)| b == Block::JUNGLE_LOG && p.x == ground.x && p.z == ground.z);
-                cocoa_pods(ground, trunk.count() as i32, variant, put);
+        for (&p, &(was, now)) in &scratch.placed {
+            let l = p - base;
+            if was == now || l.cmplt(IVec3::ZERO).any() || l.cmpge(IVec3::splat(CHUNK_SIZE_I)).any() {
+                continue;
             }
-            _ => {}
-        }
-        if matches!(kind, Some(Kind::MegaSpruce | Kind::MegaPine)) {
-            for (g, b) in podzol_disc(ground, variant) {
-                let l = g - base;
-                if l.cmpge(IVec3::ZERO).all() && l.cmplt(IVec3::splat(CHUNK_SIZE_I)).all() {
-                    let i = index(l.x as usize, l.y as usize, l.z as usize);
-                    if matches!(blocks[i], Block::GRASS | Block::SNOWY_GRASS | Block::DIRT) || blocks[i] == ob::PODZOL {
-                        blocks[i] = b;
-                    }
-                }
-            }
-        }
-        if litter {
-            self.leaf_litter_round(blocks, base, ground, h);
-        }
-        let col = self.terrain_column(ground.x, ground.z);
-        if self.lush_below(&col) && (h >> 24) % 100 < 50 {
-            for dy in 0..12 {
-                let g = ground - IVec3::Y * dy;
-                let l = g - base;
-                if l.cmpge(IVec3::ZERO).all() && l.cmplt(IVec3::splat(CHUNK_SIZE_I)).all() {
-                    let i = index(l.x as usize, l.y as usize, l.z as usize);
-                    if super::is_rock(blocks[i]) || blocks[i] == Block::GRASS {
-                        blocks[i] = ob::ROOTED_DIRT;
-                    } else if blocks[i] == Block::AIR {
-                        blocks[i] = ob::HANGING_ROOTS;
-                        break;
-                    }
-                }
-            }
-        }
-    }
-
-    /// The `_leaf_litter` trees' two `place_on_ground` decorators: 96 tries
-    /// within 4 across and 2 up or down of the trunk's foot (litter of one
-    /// to three leaves) and 150 within 2 (one to four), each on a solid
-    /// top block under air at the surface.
-    fn leaf_litter_round(&self, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3, ground: IVec3, h: u64) {
-        let foot = ground + IVec3::Y;
-        let mut rng = Rng(h ^ 0x1EAF_7007);
-        for (tries, radius, most) in [(96, 4, 3u8), (150, 2, 4u8)] {
-            for _ in 0..tries {
-                let between = |rng: &mut Rng, lo: i32, hi: i32| lo + rng.below((hi - lo + 1) as u32) as i32;
-                let pos = IVec3::new(
-                    between(&mut rng, foot.x - radius, foot.x + radius),
-                    between(&mut rng, foot.y - 2, foot.y + 2),
-                    between(&mut rng, foot.z - radius, foot.z + radius),
-                );
-                let segments = 1 + rng.below(u32::from(most)) as u8;
-                // A solid top block (the terrain's) with air over it.
-                let col = self.terrain_column(pos.x, pos.z);
-                if pos.y != col.height || col.height < SEA_LEVEL - 1 {
-                    continue;
-                }
-                let soil = self.ground_block(col, pos.x, pos.z);
-                if !soil.is_opaque() {
-                    continue;
-                }
-                Self::put(
-                    blocks,
-                    base,
-                    pos + IVec3::Y,
-                    crate::world::biome_plants::with_segments(crate::world::biome_plants::LEAF_LITTER, segments),
-                );
+            let i = index(l.x as usize, l.y as usize, l.z as usize);
+            let cur = blocks[i];
+            if cur == was
+                || (now.is_log()
+                    && (cur.is_leaves() || cur.kind() == crate::world::block::RenderKind::Cross)
+                    && !cur.is_log())
+            {
+                blocks[i] = now;
             }
         }
     }
@@ -701,18 +646,24 @@ mod tests {
     use crate::world::terrain::{Dimension, Generation};
 
     /// Java's selectors keep their shares: a plains tree is a fancy oak one
-    /// time in three, a jungle tree a bush half the time.
+    /// time in three, a jungle tree a bush half the time, a few taiga trees
+    /// fall.
     #[test]
     fn selectors_follow_javas_chances() {
+        let name = |v: &Value| match v {
+            Value::String(s) => s.trim_start_matches("minecraft:").to_owned(),
+            other => other["feature"].as_str().unwrap_or("").trim_start_matches("minecraft:").to_owned(),
+        };
+        let sel = |f: Feature| jf::configured_named(selector(f)).expect("selector");
         let mut rng = Rng(7);
         let n = 30_000;
-        let fancy = (0..n).filter(|_| select(Feature::Plains, &mut rng) == Some(Kind::FancyOak)).count();
+        let fancy = (0..n).filter(|_| name(&choose(sel(Feature::Plains), &mut rng)).starts_with("fancy_oak")).count();
         assert!((fancy as f32 / n as f32 - 0.3333).abs() < 0.02, "plains fancy oaks {fancy}");
-        let bush = (0..n).filter(|_| select(Feature::Jungle, &mut rng) == Some(Kind::JungleBush)).count();
+        let bush = (0..n).filter(|_| name(&choose(sel(Feature::Jungle), &mut rng)) == "jungle_bush").count();
         // Fancy oak (0.1) is tried first: 0.9 × 0.5.
         assert!((bush as f32 / n as f32 - 0.45).abs() < 0.02, "jungle bushes {bush}");
-        let fallen = (0..n).filter(|_| matches!(select(Feature::Taiga, &mut rng), Some(Kind::Fallen(_)))).count();
-        assert!(fallen > 0 && fallen < n / 50, "a few fallen spruces {fallen}");
+        let fell = (0..n).filter(|_| fallen(&choose(sel(Feature::Taiga), &mut rng)).is_some()).count();
+        assert!(fell > 0 && fell < n / 50, "a few fallen spruces {fell}");
     }
 
     /// Counts per Java chunk: ten trees in a forest, one in twenty plains
