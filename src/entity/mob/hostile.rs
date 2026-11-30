@@ -539,6 +539,9 @@ pub(crate) struct HostileGoals {
     /// R12d: the boxes of the entities near a block-carrying enderman,
     /// which `EndermanLeaveBlockGoal` won't place a block into.
     nearby_boxes: Vec<(DVec3, DVec3)>,
+    /// R12e: the iron golems near a slime or magma cube, which its `push`
+    /// hurts when they touch.
+    pub(crate) nearby_golems: Vec<(u32, View)>,
 }
 
 /// A target's view: where it is, its eyes and box, whether it lives.
@@ -1693,6 +1696,55 @@ impl<W: MobWorld + ?Sized> Host for Targets<'_, W> {
 }
 
 impl Entities {
+    /// v1.0 second gap round R12e: the boxes of the entities other than
+    /// mobs and players within 4 blocks of `pos`, each Java's size
+    /// (`EntityType.sized`), so `EndermanLeaveBlockGoal`'s
+    /// `getEntities(enderman, AABB(pos))` sees every entity: dropped items,
+    /// arrows, tridents, thrown potions, snowballs and eggs, pearls, eyes,
+    /// bobbers, fireworks, fireballs, wither skulls, shulker bullets,
+    /// fangs, primed TNT, ominous item spawners, lightning, experience
+    /// orbs, minecarts, area effect clouds, hanging and standing decor.
+    fn other_entity_boxes(&self, pos: DVec3) -> Vec<(DVec3, DVec3)> {
+        let near = |p: DVec3| p.distance_squared(pos) < 16.0;
+        let sized = |p: DVec3, w: f64, h: f64| {
+            let half = DVec3::new(w / 2.0, 0.0, w / 2.0);
+            (p - half, p + half + DVec3::Y * h)
+        };
+        let mut b: Vec<(DVec3, DVec3)> = Vec::new();
+        let mut add = |p: DVec3, w: f64, h: f64| {
+            if near(p) {
+                b.push(sized(p, w, h));
+            }
+        };
+        self.items.iter().for_each(|x| add(x.pos, 0.25, 0.25));
+        self.arrows.iter().for_each(|x| add(x.pos, 0.5, 0.5));
+        self.tridents.iter().for_each(|x| add(x.pos, 0.5, 0.5));
+        self.potions.iter().for_each(|x| add(x.pos, 0.25, 0.25));
+        self.thrown.iter().for_each(|x| add(x.pos, 0.25, 0.25));
+        self.pearls.iter().for_each(|x| add(x.pos, 0.25, 0.25));
+        self.eyes.iter().for_each(|x| add(x.pos, 0.25, 0.25));
+        self.bobbers.iter().for_each(|x| add(x.pos, 0.25, 0.25));
+        self.fireworks.iter().for_each(|x| add(x.pos, 0.25, 0.25));
+        self.fireballs.iter().for_each(|x| {
+            let w = if x.is_large() { 1.0 } else { 0.3125 };
+            add(x.pos, w, w)
+        });
+        self.wither_skulls.iter().for_each(|x| add(x.pos, 0.3125, 0.3125));
+        self.shulker_bullets.iter().for_each(|x| add(x.pos, 0.3125, 0.3125));
+        self.fangs.iter().for_each(|x| add(x.pos, 0.5, 0.8));
+        self.tnt.iter().for_each(|x| add(x.pos, 0.98, 0.98));
+        self.item_spawners.iter().for_each(|x| add(x.pos, 0.25, 0.25));
+        self.lightning.iter().for_each(|x| add(x.pos, 0.0, 0.0));
+        let reach = |&(lo, hi): &(DVec3, DVec3)| {
+            lo.cmplt(pos + DVec3::splat(4.0)).all() && hi.cmpgt(pos - DVec3::splat(4.0)).all()
+        };
+        b.extend(self.orbs.iter().map(|x| x.aabb()).filter(reach));
+        b.extend(self.minecarts.iter().map(|x| x.aabb()).filter(reach));
+        b.extend(self.clouds.iter().map(|x| x.aabb()).filter(reach));
+        b.extend(self.decor.iter().map(|x| x.aabb()).filter(reach));
+        b
+    }
+
     /// v1.0 second gap round R12d: what a wither skeleton's or cave spider's
     /// melee hit that landed (`super.doHurtTarget` true) adds to mob `i`, as
     /// to a player: `WitherSkeleton.doHurtTarget`'s Wither for 200 ticks,
@@ -1794,10 +1846,7 @@ impl Entities {
                         .filter(|c| c.uid != uid && c.alive() && near(c.pos))
                         .map(|c| c.aabb())
                         .collect();
-                    b.extend(self.items.iter().filter(|it| near(it.pos)).map(|it| {
-                        let half = DVec3::new(0.125, 0.0, 0.125);
-                        (it.pos - half, it.pos + half + DVec3::Y * 0.25)
-                    }));
+                    b.extend(self.other_entity_boxes(pos));
                     b
                 } else {
                     Vec::new()
@@ -1805,6 +1854,16 @@ impl Entities {
                 let m = &mut self.mobs[i];
                 m.hostile_goals_mut().nearby_boxes = boxes;
                 m.enderman_update_anger(ctx, &mut rng, |_| target_alive);
+            }
+            // R12e: `AbstractCubeMob.push` hurts any iron golem it touches.
+            if self.mobs[i].kind.is_cube() {
+                let golems: Vec<(u32, View)> = self
+                    .mobs
+                    .iter()
+                    .filter(|c| c.kind == MobKind::IronGolem && c.alive() && c.pos.distance_squared(pos) < 64.0)
+                    .map(|c| (c.uid, View { pos: c.pos, eye: c.eye_height(), shape: c.shape(), alive: c.alive() }))
+                    .collect();
+                self.mobs[i].hostile_goals_mut().nearby_golems = golems;
             }
             let m = &mut self.mobs[i];
             let (slots, specs) = targets(m.kind);

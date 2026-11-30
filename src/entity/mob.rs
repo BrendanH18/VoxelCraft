@@ -3048,7 +3048,16 @@ impl Mob {
             self.look_tick();
         }
 
-        if std::mem::take(&mut self.jump) && self.on_ground && wish.is_some() && !controlled && self.alive() {
+        // R12e: cubes and the drowned in water jump in their Java tick
+        // (`LivingEntity.aiStep`'s jump, `jumpInLiquid`).
+        let java_jump = java && matches!(self.kind, MobKind::Slime | MobKind::MagmaCube | MobKind::Drowned);
+        if !java_jump
+            && std::mem::take(&mut self.jump)
+            && self.on_ground
+            && wish.is_some()
+            && !controlled
+            && self.alive()
+        {
             self.vel.y = JUMP_VELOCITY;
         }
         let steps = (dt / MAX_STEP).ceil().max(1.0) as u32;

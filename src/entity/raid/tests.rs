@@ -1025,6 +1025,19 @@ fn raid_witches_heal_raiders_they_can_see() {
             break;
         }
         e.mobs[hurt].health = e.mobs[hurt].health.min(3.0);
+        if t % 25 == 0 {
+            let m = &e.mobs[witch];
+            let r = &m.illager.as_ref().unwrap().raider;
+            eprintln!(
+                "R12E-DEBUG t {t} target {:?} goals {:?} active {} center {:?} sim {} pos {:?}",
+                m.hostile_target(),
+                m.hostile_goals().map(|h| (h.witch, h.extra)),
+                r.raid_active,
+                r.raid_center,
+                m.simulation_active,
+                m.pos
+            );
+        }
     }
     let (_, potion) = thrown.expect("the witch threw a potion at the hurt vindicator");
     assert_eq!(potion, healing, "Healing at 4 health or less");

@@ -47,6 +47,12 @@ pub struct Fireball {
 }
 
 impl Fireball {
+    /// R12e: a ghast's `LargeFireball` (1 wide), not a blaze's small one
+    /// (0.3125), for boxes other code reads.
+    pub(crate) fn is_large(&self) -> bool {
+        self.large
+    }
+
     /// v1.0 gap Track 8e: the level file's copy. A fireball is always on
     /// fire (`shouldBurn`), so its `Fire` is not kept.
     pub(super) fn save(&self) -> serde_json::Value {

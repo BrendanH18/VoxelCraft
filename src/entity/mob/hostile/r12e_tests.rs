@@ -240,8 +240,9 @@ fn the_drowned_take_villagers_unseen_and_axolotls_and_alert_each_other() {
     }
     assert_ne!(e.mobs[d].hostile_target(), Some(Foe::Mob(by)), "drowned ignore each other's hits");
     // A player's hit: the hit drowned takes the player and alerts the other.
-    let far = DVec3::new(30.5, 0.0, 30.5);
-    let c = ctx(vec![player(far, false)], false);
+    // Within its follow range, which keeps the target (`TargetGoal`).
+    let near = DVec3::new(0.5, 0.0, 12.5);
+    let c = ctx(vec![player(near, false)], false);
     e.mobs[d].set_last_hurt_by(Foe::Player(PlayerId(1)));
     for _ in 0..4 {
         e.update(0.05, &world, &c);

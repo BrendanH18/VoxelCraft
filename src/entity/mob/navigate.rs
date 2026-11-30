@@ -770,7 +770,10 @@ impl Mob {
         match self.kind {
             // `TurtlePathNavigation`: water while travelling.
             MobKind::Turtle if self.turtle_travelling() => world.block(p).is_some_and(Block::is_water),
-            MobKind::Axolotl | MobKind::Turtle => world.block(p - IVec3::Y).is_some_and(|b| b != Block::AIR),
+            // `AmphibiousPathNavigation` (R12e: the drowned's too).
+            MobKind::Axolotl | MobKind::Turtle | MobKind::Drowned => {
+                world.block(p - IVec3::Y).is_some_and(|b| b != Block::AIR)
+            }
             _ if matches!(self.caps(false).evaluator, Evaluator::Swim { .. }) => {
                 world.block(p).is_some_and(|b| !(b.is_solid() && b.is_opaque()))
             }

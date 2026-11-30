@@ -24,7 +24,7 @@
 //! `push` deal (`AbstractCubeMob.dealDamage`), not a goal.
 use glam::DVec3;
 
-use super::{Foe, Mob, MobWorld, Rng};
+use super::{Mob, MobWorld, Rng};
 use crate::entity::{Ctx, EntityEvent, MobKind, MobSound};
 
 /// The cube's move control and goal state (never saved; Java saves
@@ -245,8 +245,10 @@ impl Mob {
             events.push(EntityEvent::Sound { sound: MobSound::Step(self.kind, cue), pos: self.pos });
             self.thorns_response(t, knockback, rng, events);
         }
-        // `push(entity)` on a touching iron golem.
-        if let Some((Foe::Mob(target), v)) = self.hostile_view(ctx) {
+        // `push(entity)` on every touching iron golem (R12e: any golem it
+        // bumps, not only its target).
+        let golems = self.hostile_goals().map(|h| h.nearby_golems.clone()).unwrap_or_default();
+        for (target, v) in golems {
             let (tlo, thi) = (v.pos - DVec3::new(v.shape.half_width, 0.0, v.shape.half_width), {
                 v.pos + DVec3::new(v.shape.half_width, v.shape.height, v.shape.half_width)
             });
