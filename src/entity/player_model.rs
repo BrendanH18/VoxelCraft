@@ -537,7 +537,29 @@ pub(crate) fn textured_box(
     scale: f32,
     tint: [u8; 4],
 ) {
-    let c = cube(p.min.map(|v| v - inflation), p.max.map(|v| v + inflation), [255; 3], 0);
+    textured_box_grown(out, p, [inflation; 3], false, origin, body, light, material, layer, scale, tint);
+}
+
+/// [`textured_box`] grown by its own amount along each axis (Java's
+/// `CubeDeformation(growX, growY, growZ)`), the UV net still the box's
+/// own size, and with `mirror` the texture mirrored as Java's
+/// `CubeListBuilder.mirror()` mirrors it (the side faces' rectangles
+/// swapped and every face's u turned round) (v1.0 second gap round R6c).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn textured_box_grown(
+    out: &mut Vec<EntityVertex>,
+    p: &Limb,
+    grow: [f32; 3],
+    mirror: bool,
+    origin: Vec3,
+    body: Quat,
+    light: ([u8; 4], u8),
+    material: u8,
+    layer: u16,
+    scale: f32,
+    tint: [u8; 4],
+) {
+    let c = cube(std::array::from_fn(|i| p.min[i] - grow[i]), std::array::from_fn(|i| p.max[i] + grow[i]), [255; 3], 0);
     let start = out.len();
     push_cuboid_flat(
         out,
@@ -551,9 +573,11 @@ pub(crate) fn textured_box(
     let [w, h, d] = std::array::from_fn(|i| p.max[i] - p.min[i]);
     let [u, v] = p.uv;
     // Java's cuboid UV net: right/front/left/back around a top/bottom strip.
+    let (west, east) = if mirror { (1, 0) } else { (0, 1) };
+    let sides = [[u + d + w, v + d, d, h], [u, v + d, d, h]];
     let rects = [
-        [u + d + w, v + d, d, h],
-        [u, v + d, d, h],
+        sides[west],
+        sides[east],
         [u + d, v, w, d],
         [u + d + w, v, w, d],
         [u + d + w + d, v + d, w, h],
@@ -591,6 +615,7 @@ pub(crate) fn textured_box(
                 1 => (a, b),
                 _ => (if positive { a } else { 1.0 - a }, 1.0 - b),
             };
+            let x = if mirror { 1.0 - x } else { x };
             vertex.uv = if material == 2 { [x, y] } else { [rect[0] + x * rect[2], rect[1] + y * rect[3]] };
             vertex.color = tint;
             vertex.torch[1] = material;
@@ -805,6 +830,49 @@ pub(crate) fn draw_armor(
         // v0.15 Track D: the armor trim, just outside the armor.
         if let Some((pattern, colour)) = piece.trim {
             paint(out, 0.04, super::armor::trim_layer(pattern, inner), super::armor::trim_tint(colour));
+        }
+    }
+}
+
+/// v1.0 second gap round R6c: one cuboid of Java's baby armor mesh
+/// (`HumanoidModel.createBabyArmorMesh`), posed, with its deformation:
+/// the slot's (`BABY_OUTER_ARMOR_DEFORMATION` or the inner one, the legs'
+/// and waist's `extend(-0.1)`).
+#[derive(Clone, Copy)]
+pub(crate) struct BabyPiece {
+    pub limb: Limb,
+    pub grow: [f32; 3],
+    /// Java's `mirror()` (the left foot).
+    pub mirror: bool,
+}
+
+/// R6c: `HumanoidArmorLayer` on a baby (`LayerType.HUMANOID_BABY`): each
+/// worn slot's cuboids of the baby armor mesh (`BABY_ARMOR_PARTS_PER_SLOT`:
+/// the head; the body and arms; the waist and legs; the feet), all from
+/// the material's one `humanoid_baby` sheet, leather's dyed with its
+/// overlay over it. Trims are not drawn on babies (`EquipmentLayerRenderer`:
+/// `hasTrim` is false for `HUMANOID_BABY`), so an enchanted piece always
+/// glints.
+pub(crate) fn draw_baby_armor(
+    out: &mut Vec<EntityVertex>,
+    slots: &[&[BabyPiece]; 4],
+    worn: &[Option<super::armor::Worn>; 4],
+    origin: Vec3,
+    body: Quat,
+    scale: f32,
+    light: ([u8; 4], u8),
+) {
+    for (pieces, piece) in slots.iter().zip(worn) {
+        let Some(piece) = *piece else { continue };
+        let paint = |out: &mut Vec<EntityVertex>, extra: f32, layer: u16, tint: [u8; 4]| {
+            for b in *pieces {
+                let grow = b.grow.map(|g| g + extra);
+                textured_box_grown(out, &b.limb, grow, b.mirror, origin, body, light, 3, layer, scale, tint);
+            }
+        };
+        paint(out, 0.0, super::armor::baby_layer(piece.kind), super::armor::tint(&piece, false));
+        if piece.kind == super::armor::ArmorKind::Leather {
+            paint(out, 0.04, super::armor::baby_leather_overlay(), super::armor::tint(&piece, true));
         }
     }
 }

@@ -120,6 +120,15 @@ inhabited time is not tracked, so a fresh Normal world spawns plain mobs). Each
 worn piece is enchanted with probability `0.5 * special multiplier`. Mobs have
 no held-item slot, so spawn weapons and weapon enchantments are not modelled.
 
+Babies wear Java's baby armor (v1.0 second gap round R6c,
+[record](verification/2026-11-30-v1.0-r2-r6c-models-art.md)): baby
+zombies, husks, drowned, zombie villagers, piglins and zombified piglins
+draw `HumanoidModel.createBabyArmorMeshSet`'s cuboids (a 9-wide helmet,
+body, arms, waist, legs and feet at the mesh's pivots, with Java's
+per-axis deformations; the piglins' 0.7 and arm offset) from one original
+`humanoid_baby` sheet per material and the leather overlay, laid out as
+Java's 64 × 64 baby texture. Babies wear no trims, as in Java.
+
 - https://raw.githubusercontent.com/mahtomedi/minecraft/main/src/main/java/net/minecraft/client/renderer/entity/layers/HumanoidArmorLayer.java
 
 The formulas were also checked against the decompiled **1.21.1** client:

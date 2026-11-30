@@ -756,7 +756,8 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                 let v = value("--spawn")?;
                 let parts: Vec<&str> = v.split(',').map(str::trim).collect();
                 let bad = || format!("--spawn needs kind,x,y,z (got {v})");
-                if !(4..=6).contains(&parts.len()) {
+                // `kind,x,y,z,baby,material,glint` is the one seven-part form.
+                if !(4..=6).contains(&parts.len()) && !(parts.len() == 7 && parts[4] == "baby") {
                     return Err(bad());
                 }
                 let kind = entity::MobKind::from_name(parts[0]).ok_or_else(bad)?;
@@ -786,13 +787,24 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                     armor
                 } else if parts.len() >= 5 && parts[4] == "baby" {
                     // v1.0 gap Track 7f: `kind,x,y,z,baby,item`, a baby
-                    // holding an item (a fox kit's mouth item).
+                    // holding an item (a fox kit's mouth item); v1.0 second
+                    // gap round R6c: `kind,x,y,z,baby,material[,glint]`, a
+                    // baby zombie or piglin in armor.
                     args.spawn_baby.push(args.spawn.len());
-                    if let Some(p) = parts.get(5) {
-                        let held = item::Item::from_name(p).ok_or_else(|| format!("--spawn: unknown item {p}"))?;
-                        args.spawn_held.push((args.spawn.len(), held));
+                    let wears =
+                        kind.is_zombie() || matches!(kind, entity::MobKind::Piglin | entity::MobKind::ZombifiedPiglin);
+                    match parts.get(5) {
+                        Some(p) if wears && entity::armor::ArmorKind::from_name(p).is_some() => {
+                            let material = entity::armor::ArmorKind::from_name(p).expect("checked");
+                            Some(entity::armor::Equipped { kind: material, glint: parts.get(6) == Some(&"glint") })
+                        }
+                        Some(p) => {
+                            let held = item::Item::from_name(p).ok_or_else(|| format!("--spawn: unknown item {p}"))?;
+                            args.spawn_held.push((args.spawn.len(), held));
+                            None
+                        }
+                        None => None,
                     }
-                    None
                 } else if parts.len() == 5
                     && voxelcraft::content::farm_variant::FarmVariant::from_name(parts[4]).is_some()
                 {

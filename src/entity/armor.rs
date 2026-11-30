@@ -98,10 +98,26 @@ pub struct Equipped {
 pub const LEATHER_DYE: [u8; 3] = crate::inventory::components::LEATHER_COLOR;
 
 /// Skin occupies array layer 0. Two sheets per material, then leather
-/// overlays, then (v0.15 Track D) an outer and inner sheet per trim pattern.
-pub const ARRAY_LAYERS: u32 = TRIM_LAYERS + 2 * 18;
+/// overlays, then (v0.15 Track D) an outer and inner sheet per trim
+/// pattern, then (v1.0 second gap round R6c) one `humanoid_baby` sheet per
+/// material and the baby leather overlay.
+pub const ARRAY_LAYERS: u32 = BABY_LAYERS + ArmorKind::ALL.len() as u32 + 1;
 /// The first trim sheet.
 const TRIM_LAYERS: u32 = 19;
+/// R6c: the first baby sheet, after the trims.
+const BABY_LAYERS: u32 = TRIM_LAYERS + 2 * 18;
+
+/// v1.0 second gap round R6c: a material's `humanoid_baby` sheet (Java's
+/// `equipment/<material>.json` layer of that type: one 64 x 64 texture for
+/// every slot of the baby armor mesh).
+pub fn baby_layer(kind: ArmorKind) -> u16 {
+    BABY_LAYERS as u16 + kind as u16
+}
+
+/// R6c: the baby leather overlay (`humanoid_baby/leather_overlay`).
+pub fn baby_leather_overlay() -> u16 {
+    BABY_LAYERS as u16 + ArmorKind::ALL.len() as u16
+}
 
 /// The armor-sheet layer of a trim pattern's mask: the outer sheet (helmet,
 /// chestplate, boots) or the inner one (leggings).
@@ -196,7 +212,100 @@ pub fn layer_pixels() -> Vec<u8> {
             paint_trim(&mut pixels, pattern, inner);
         }
     }
+    for kind in ArmorKind::ALL {
+        paint_baby(&mut pixels, baby_layer(kind), kind, false);
+    }
+    paint_baby(&mut pixels, baby_leather_overlay(), ArmorKind::Leather, true);
     pixels
+}
+
+/// v1.0 second gap round R6c: the cuboids of `HumanoidModel.createBabyArmorMesh`
+/// on its 64 x 64 `humanoid_baby` texture: each part's texture offset,
+/// size (Java's floats; the waist is 5.9 x 2 x 2.9) and which of this
+/// sheet's materials draws it (the head as a helmet, the body and arms as
+/// a chestplate, the waist and legs as leggings, the feet as boots).
+pub const BABY_NETS: [([f32; 2], [f32; 3], BabyPart); 9] = [
+    ([0.0, 0.0], [9.0, 8.0, 8.0], BabyPart::Head),
+    ([0.0, 17.0], [6.0, 5.0, 3.0], BabyPart::Body),
+    ([30.0, 25.0], [2.0, 5.0, 3.0], BabyPart::Arm),
+    ([30.0, 17.0], [2.0, 5.0, 3.0], BabyPart::Arm),
+    ([0.0, 36.0], [5.9, 2.0, 2.9], BabyPart::Waist),
+    ([18.0, 24.0], [3.0, 4.0, 3.0], BabyPart::Leg),
+    ([18.0, 17.0], [3.0, 4.0, 3.0], BabyPart::Leg),
+    ([0.0, 25.0], [3.0, 1.0, 3.0], BabyPart::Foot),
+    ([0.0, 29.0], [3.0, 1.0, 3.0], BabyPart::Foot),
+];
+
+/// R6c: the parts of the baby armor mesh, by the slot whose piece draws them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BabyPart {
+    Head,
+    Body,
+    Arm,
+    Waist,
+    Leg,
+    Foot,
+}
+
+/// R6c: a baby sheet in Java's `humanoid_baby` layout, the material's own
+/// original look (the adult sheets' colours, edges and helmet visor) over
+/// every texel a face of the nets samples (the waist's fractional faces
+/// rounded out to whole texels). The leather overlay is its stitched
+/// seams. Every face's art is symmetric left to right, so Java's mirrored
+/// left foot looks the same.
+fn paint_baby(pixels: &mut [u8], layer: u16, kind: ArmorKind, overlay: bool) {
+    let base = (layer as usize - 1) * 64 * 64 * 4;
+    for (uv, size, part) in BABY_NETS {
+        let [w, h, d] = size.map(|v| v.ceil() as usize);
+        let [u, v] = uv.map(|c| c as usize);
+        let faces = [
+            [u + d, v, w, d],
+            [u + d + w, v, w, d],
+            [u, v + d, d, h],
+            [u + d, v + d, w, h],
+            [u + d + w, v + d, d, h],
+            [u + 2 * d + w, v + d, w, h],
+        ];
+        for (face, [fu, fv, width, height]) in faces.into_iter().enumerate() {
+            for y in 0..height {
+                for x in 0..width {
+                    let Some(mut color) = baby_texel(kind, part, overlay, face, [x, y], [width, height]) else {
+                        continue;
+                    };
+                    if !overlay && part == BabyPart::Waist && face >= 2 && y == 0 {
+                        // The leggings' belt.
+                        color = color.map(|c| (u16::from(c) * 3 / 4) as u8);
+                    }
+                    let i = base + ((fv + y) * 64 + fu + x) * 4;
+                    pixels[i..i + 3].copy_from_slice(&color);
+                    pixels[i + 3] = 255;
+                }
+            }
+        }
+    }
+}
+
+/// R6c: one texel of a baby sheet: the adult sheet's [`texel`] for the
+/// matching piece; boots are capped with the sole's edge colour.
+fn baby_texel(
+    kind: ArmorKind,
+    part: BabyPart,
+    overlay: bool,
+    face: usize,
+    at: [usize; 2],
+    size: [usize; 2],
+) -> Option<[u8; 3]> {
+    let adult = match part {
+        BabyPart::Head => Part::Head,
+        BabyPart::Body => Part::Body,
+        BabyPart::Arm => Part::Arm,
+        BabyPart::Waist | BabyPart::Leg | BabyPart::Foot => Part::Leg,
+    };
+    if overlay && part == BabyPart::Foot {
+        // The overlay's sole: one stitched row round the boot.
+        return (face >= 2 && at[0] % 2 == 0).then_some([214, 198, 176]);
+    }
+    texel(kind, adult, overlay, face, at, size)
 }
 
 /// A trim pattern's grey mask over the parts its sheet covers; the
@@ -400,10 +509,53 @@ mod tests {
                 seen[i] = true;
             }
         }
+        // R6c: the baby sheets.
+        for i in ArmorKind::ALL.map(baby_layer).into_iter().chain([baby_leather_overlay()]) {
+            assert!(!seen[i as usize], "{i}");
+            seen[i as usize] = true;
+        }
         assert!(seen.iter().all(|s| *s));
         assert_eq!(layer_pixels().len(), (ARRAY_LAYERS as usize - 1) * 64 * 64 * 4);
         assert_eq!((leather_overlay(false), leather_overlay(true)), (13, 14));
         assert_eq!((layer(ArmorKind::Turtle, false), layer(ArmorKind::Turtle, true)), (15, 16));
+    }
+
+    /// R6c: the baby sheets follow the trims, one per material and the
+    /// overlay, and paint every texel a face of the baby nets samples
+    /// (helmets keep their visor; the overlay only its seams).
+    #[test]
+    fn baby_sheets_cover_javas_baby_nets() {
+        let mut seen = vec![false; ARRAY_LAYERS as usize];
+        for kind in ArmorKind::ALL {
+            let i = baby_layer(kind) as usize;
+            assert!(!seen[i] && i >= BABY_LAYERS as usize, "{kind:?}");
+            seen[i] = true;
+        }
+        assert_eq!(baby_leather_overlay() as u32, ARRAY_LAYERS - 1);
+        assert_eq!(ARRAY_LAYERS, 64);
+        let pixels = layer_pixels();
+        let at = |layer: u16, x: usize, y: usize| {
+            let i = ((layer as usize - 1) * 64 * 64 + y * 64 + x) * 4;
+            [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
+        };
+        for kind in ArmorKind::ALL {
+            let l = baby_layer(kind);
+            // Every net's top face and a side texel of each part.
+            for (uv, size, part) in BABY_NETS {
+                let [u, v] = uv.map(|c| c as usize);
+                let d = size[2].ceil() as usize;
+                assert_eq!(at(l, u + d, v)[3], 255, "{kind:?} {part:?} top");
+                assert_eq!(at(l, u, v + d)[3], 255, "{kind:?} {part:?} side");
+            }
+            // The helmet's visor is open; nothing outside the nets.
+            assert_eq!(at(l, 8 + 4, 8 + 5)[3], 0, "{kind:?} visor");
+            assert_eq!(at(l, 50, 50)[3], 0);
+            assert_eq!(at(l, 40, 0)[3], 0);
+        }
+        assert_ne!(at(baby_layer(ArmorKind::Iron), 20, 21), at(baby_layer(ArmorKind::Gold), 20, 21));
+        let overlay = baby_leather_overlay();
+        assert_eq!(at(overlay, 8 + 4, 3)[3], 0, "the overlay leaves the helmet's top to the dye");
+        assert!((0..64).any(|x| at(overlay, x, 20)[3] == 255), "seams");
     }
 
     #[test]

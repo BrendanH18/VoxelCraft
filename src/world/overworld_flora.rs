@@ -717,7 +717,8 @@ impl World {
         }
         // `DoublePlantBlock.getStateForPlacement` (the small dripleaf's
         // too): room for the upper half.
-        if matches!(ob::double_of(block), Some((_, false))) || block == ob::TALL_SEAGRASS || block == ob::SMALL_DRIPLEAF {
+        if matches!(ob::double_of(block), Some((_, false))) || block == ob::TALL_SEAGRASS || block == ob::SMALL_DRIPLEAF
+        {
             let room = self.get_block(at + IVec3::Y).is_some_and(|b| b.is_replaceable() && b != Block::LAVA);
             if !room {
                 return Some(false);
@@ -855,18 +856,26 @@ mod tests {
         for dy in 0..=height {
             assert_eq!(cell(&w, dy), Block::AIR, "{dy}");
         }
-        let leaves: u32 =
-            w.drops.iter().filter(|(_, s)| s.item == Item::from_block(ob::BIG_DRIPLEAF)).map(|(_, s)| s.count as u32).sum();
+        let leaves: u32 = w
+            .drops
+            .iter()
+            .filter(|(_, s)| s.item == Item::from_block(ob::BIG_DRIPLEAF))
+            .map(|(_, s)| s.count as u32)
+            .sum();
         assert_eq!(leaves, height as u32 + 1);
 
         // Generation keeps Java's facings (`CaveFeatures.makeDripleaf`).
         let state = |v: serde_json::Value| crate::world::java_feature::state(&v);
         assert_eq!(
-            state(serde_json::json!({"id": "small_dripleaf", "properties": {"facing": "south", "half": "upper", "waterlogged": "true"}})),
+            state(
+                serde_json::json!({"id": "small_dripleaf", "properties": {"facing": "south", "half": "upper", "waterlogged": "true"}})
+            ),
             Some(small_dripleaf(Facing::South, true, true))
         );
         assert_eq!(
-            state(serde_json::json!({"id": "big_dripleaf_stem", "properties": {"facing": "west", "waterlogged": "false"}})),
+            state(
+                serde_json::json!({"id": "big_dripleaf_stem", "properties": {"facing": "west", "waterlogged": "false"}})
+            ),
             Some(dripleaf_stem(Facing::West, false))
         );
         assert_eq!(

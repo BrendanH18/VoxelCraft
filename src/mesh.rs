@@ -2536,7 +2536,12 @@ mod tests {
                 for (b, support, family, label) in [
                     (dripleaf_stem(facing, wet), Block::DIRT, "j_dripleaf_stems", format!("facing={name}")),
                     (lower, Block::DIRT, "j_small_dripleaves", format!("facing={name},half=lower")),
-                    (small_dripleaf(facing, true, wet), lower, "j_small_dripleaves", format!("facing={name},half=upper")),
+                    (
+                        small_dripleaf(facing, true, wet),
+                        lower,
+                        "j_small_dripleaves",
+                        format!("facing={name},half=upper"),
+                    ),
                 ] {
                     let what = format!("{} {label} wet={wet}", b.name());
                     let (mesh, placed) = mesh_placed(&[([5, 4, 5], support), ([5, 5, 5], b)]);

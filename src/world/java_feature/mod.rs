@@ -321,7 +321,9 @@ pub fn state(v: &Value) -> Option<Block> {
             super::model_states::small_dripleaf(named_facing(prop("facing")), prop("half") == Some("upper"), false)
         }
         "big_dripleaf_stem" => super::model_states::dripleaf_stem(named_facing(prop("facing")), false),
-        "big_dripleaf" => super::utilities::big_dripleaf(named_facing(prop("facing")), super::utilities::Tilt::None, false),
+        "big_dripleaf" => {
+            super::utilities::big_dripleaf(named_facing(prop("facing")), super::utilities::Tilt::None, false)
+        }
         "tall_seagrass" if prop("half") == Some("upper") => ob::TALL_SEAGRASS_TOP,
         "sea_pickle" => ob::sea_pickles(num("pickles").unwrap_or(1)),
         "mangrove_propagule" if flag("hanging") => ob::hanging_propagule(num("age").unwrap_or(0)),

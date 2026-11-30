@@ -300,7 +300,10 @@ mod tests {
                     assert_eq!(b.is_waterlogged(), wet, "{b:?}");
                     assert_eq!(b.with_water(!wet), small_dripleaf(facing, upper, !wet));
                     let n = small_dripleaf(Facing::North, upper, wet);
-                    assert_eq!(dripleaf_original(b), Some(if upper { ob::SMALL_DRIPLEAF_TOP } else { ob::SMALL_DRIPLEAF }));
+                    assert_eq!(
+                        dripleaf_original(b),
+                        Some(if upper { ob::SMALL_DRIPLEAF_TOP } else { ob::SMALL_DRIPLEAF })
+                    );
                     assert_eq!(b.info().name, n.info().name);
                     assert_eq!(b.kind(), n.kind());
                     assert_eq!(b.drop(), n.drop());
