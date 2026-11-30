@@ -2907,6 +2907,14 @@ impl Entities {
         model::build_orbs(&self.orbs, camera, &view, time, alpha, &mut self.mesh);
         model::build_minecarts(&self.minecarts, camera, &view, alpha, &mut self.mesh);
         decor::build(&self.decor, maps, camera, &view, alpha, &mut self.mesh);
+        // v1.0 R15b: a burning armor stand's flame (`displayFireAnimation`)
+        // over its 0.5 by 1.975 box.
+        for d in self.decor.iter().filter(|d| d.burning()) {
+            let rel = (d.previous_pos.lerp(d.pos, alpha) - camera).as_vec3();
+            let size = (decor::STAND_SHAPE.half_width as f32 * 2.0, decor::STAND_SHAPE.height as f32);
+            let sky = (d.sky_light.clamp(0.0, 1.0) * 255.0) as u8;
+            model::flame(&mut self.mesh, rel, size, forward, sky, time);
+        }
         dragon_model::build_crystals(&self.crystals, camera, time, alpha, &mut self.mesh);
         if let Some(fight) = &self.fight {
             dragon_model::build_fight(fight, &self.crystals, camera, time, alpha, &mut self.mesh);
