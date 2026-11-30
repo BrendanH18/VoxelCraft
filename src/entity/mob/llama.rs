@@ -72,7 +72,6 @@ pub(crate) struct Seen {
     pub kind: MobKind,
     pub pos: DVec3,
     pub eye: f64,
-    pub height: f64,
     pub alive: bool,
     pub tame: bool,
 }

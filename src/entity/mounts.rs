@@ -1558,7 +1558,6 @@ impl Entities {
                         kind: o.kind,
                         pos: o.pos,
                         eye: o.eye_height(),
-                        height: o.shape().height,
                         alive: o.alive(),
                         tame: o.animal.as_ref().is_some_and(|a| a.owner.is_some()),
                     });

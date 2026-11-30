@@ -408,7 +408,6 @@ fn llama_target_selectors_follow_java() {
         kind,
         pos: DVec3::new(4.5, 0.0, 0.5),
         eye: 1.74,
-        height: 1.95,
         alive: true,
         tame: false,
     };
