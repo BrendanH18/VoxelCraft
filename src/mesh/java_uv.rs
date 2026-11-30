@@ -644,9 +644,7 @@ impl JModel {
             }
             // R6b's UX-01 families, slots in the extractor's order.
             JKind::Scaffolding => [t::SCAFFOLD_TOP, a::SCAFFOLD_SIDE, a::SCAFFOLD_BOTTOM][usize::from(tex.min(2))],
-            JKind::EndPortalFrame => {
-                [t::END_STONE, t::FRAME_TOP, t::FRAME_SIDE, a::FRAME_EYE][usize::from(tex.min(3))]
-            }
+            JKind::EndPortalFrame => [t::END_STONE, t::FRAME_TOP, t::FRAME_SIDE, a::FRAME_EYE][usize::from(tex.min(3))],
             JKind::Daylight => [b.info().tex[2], b.info().tex[0]][usize::from(tex.min(1))],
             JKind::DragonEgg => t::DRAGON_EGG,
             JKind::HeavyCore => a::HEAVY_CORE,

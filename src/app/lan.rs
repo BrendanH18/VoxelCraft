@@ -1770,6 +1770,11 @@ impl Game {
                     if let Some(t) = m.crossbow_draw() {
                         v["draw"] = json!(r3(t as f64));
                     }
+                    // v1.0 second gap round R6b: a piglin's fight
+                    // (`isAggressive`) drives its arms every tick.
+                    if m.piglin_fighting() == Some(true) {
+                        v["fight"] = json!(true);
+                    }
                     // v1.0 gap Track 7f: the villager's `unhappyCounter`
                     // (synched data in Java) drives its head shake.
                     if let Some(c) = m.villager.as_ref().map(|v| v.unhappy).filter(|&c| c > 0) {
@@ -2325,6 +2330,7 @@ impl Game {
                 }
                 mob.burning = m["fire"] == true;
                 mob.set_crossbow_draw(m["draw"].as_f64().map(|t| t as f32));
+                mob.set_piglin_fighting(m["fight"] == true);
                 if let Some(v) = mob.villager.as_mut() {
                     let c = m["sad"].as_u64().unwrap_or(0);
                     v.unhappy = c.min(u64::from(voxelcraft::entity::villager::UNHAPPY_TICKS)) as u8;

@@ -442,6 +442,21 @@ impl Mob {
         }
     }
 
+    /// v1.0 second gap round R6b (MOB-06): whether a piglin or brute is
+    /// fighting (`Mob.isAggressive`, synched data in Java), which its arm
+    /// poses draw from: a LAN host sends it with every tick's pose.
+    pub fn piglin_fighting(&self) -> Option<bool> {
+        matches!(self.kind, MobKind::Piglin | MobKind::PiglinBrute).then_some(self.ai == Ai::Chase)
+    }
+
+    /// The fight a LAN host sent for a piglin or brute (after
+    /// [`Mob::set_crossbow_draw`]); other mobs are unchanged.
+    pub fn set_piglin_fighting(&mut self, fighting: bool) {
+        if matches!(self.kind, MobKind::Piglin | MobKind::PiglinBrute) {
+            self.ai = if fighting { Ai::Chase } else { Ai::Idle };
+        }
+    }
+
     pub(crate) fn attack_knockback(&self) -> f64 {
         let base = match self.kind {
             MobKind::Hoglin | MobKind::Zoglin => 1.0,

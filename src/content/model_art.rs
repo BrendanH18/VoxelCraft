@@ -662,7 +662,16 @@ fn family_pixel(layer: u16, x: usize, y: usize, g: f32) -> [u8; 4] {
             // The poles down columns 0-1 and 14-15 (a node every five
             // rows), and the beams' faces in rows 0-3 between them.
             if x < 2 || x >= 14 {
-                shade(bamboo, g * if y % 5 == 4 { 0.78 } else if x == 0 || x == 15 { 0.9 } else { 1.0 })
+                shade(
+                    bamboo,
+                    g * if y % 5 == 4 {
+                        0.78
+                    } else if x == 0 || x == 15 {
+                        0.9
+                    } else {
+                        1.0
+                    },
+                )
             } else if y < 4 {
                 shade(bamboo, g * if y == 0 || y == 2 { 1.0 } else { 0.84 })
             } else {
@@ -729,7 +738,16 @@ fn family_pixel(layer: u16, x: usize, y: usize, g: f32) -> [u8; 4] {
             // by 0-4).
             let body = [92, 132, 48];
             if y >= 5 && y < 12 {
-                shade(body, g * if x % 4 == 0 { 0.78 } else if x % 4 == 2 { 1.08 } else { 1.0 })
+                shade(
+                    body,
+                    g * if x % 4 == 0 {
+                        0.78
+                    } else if x % 4 == 2 {
+                        1.08
+                    } else {
+                        1.0
+                    },
+                )
             } else if inside(4, 1, 8, 5) {
                 shade(body, g * if inside(5, 2, 7, 4) { 1.12 } else { 0.9 })
             } else if inside(8, 1, 12, 5) {
@@ -796,7 +814,11 @@ fn family_pixel(layer: u16, x: usize, y: usize, g: f32) -> [u8; 4] {
             shade(leaf, g * if y == 0 { 1.12 } else { 0.86 })
         }
         SMALL_DRIPLEAF_SIDE => {
-            if y == 0 && x < 8 { shade(leaf, g * 0.9) } else { CLEAR }
+            if y == 0 && x < 8 {
+                shade(leaf, g * 0.9)
+            } else {
+                CLEAR
+            }
         }
         SMALL_DRIPLEAF_LEAF => {
             // A leaf filling the 8-texel square from its stalk corner,
@@ -804,7 +826,16 @@ fn family_pixel(layer: u16, x: usize, y: usize, g: f32) -> [u8; 4] {
             if x >= 8 || y >= 8 || x + y > 12 {
                 return CLEAR;
             }
-            shade(leaf, g * if x == y { 0.8 } else if x + y >= 11 { 0.9 } else { 1.06 })
+            shade(
+                leaf,
+                g * if x == y {
+                    0.8
+                } else if x + y >= 11 {
+                    0.9
+                } else {
+                    1.06
+                },
+            )
         }
         SMALL_DRIPLEAF_STEM_TOP | SMALL_DRIPLEAF_STEM_BOTTOM => {
             // The stalk down the middle (the top's ends under the leaves).

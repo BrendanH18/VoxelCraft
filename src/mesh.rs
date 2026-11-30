@@ -2459,7 +2459,8 @@ mod tests {
             for stage in 0..3u8 {
                 let b = ob::turtle_eggs_stage(n, stage);
                 let label = format!("eggs={n},hatch={stage} #{turn}");
-                let drawn = check_java_faces(&mesh_blocks(&[([5, 5, 5], b)]), &fixture["j_turtle_eggs"][&label], &label);
+                let drawn =
+                    check_java_faces(&mesh_blocks(&[([5, 5, 5], b)]), &fixture["j_turtle_eggs"][&label], &label);
                 let layer = u32::from(crate::content::model_art::TURTLE_EGG) + u32::from(stage);
                 assert!(drawn.iter().all(|&(_, l)| l == layer), "{label}");
             }
