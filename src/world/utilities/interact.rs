@@ -24,7 +24,9 @@ pub enum Effect {
     PotEmptied,
     /// An item went into a decorated pot (`DECORATED_POT_INSERT`), which now
     /// holds this share of a full stack in hundredths (`pitchBend`).
-    PotFilled { bend: u8 },
+    PotFilled {
+        bend: u8,
+    },
     /// A bucket or bottle traded with a cauldron (`fill`: into the cauldron).
     Cauldron {
         fill: bool,
@@ -35,7 +37,9 @@ pub enum Effect {
     FoodPlaced,
     /// A campfire lit (v1.0 second gap round R16: by a fire charge when
     /// `charge`, else flint and steel).
-    Lit { charge: bool },
+    Lit {
+        charge: bool,
+    },
     Doused,
     AnchorCharged,
     /// An ender chest with room above it opens the player's ender inventory.

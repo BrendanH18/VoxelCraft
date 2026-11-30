@@ -496,7 +496,13 @@ pub fn cube_hop(kind: MobKind, size: u8, landing: bool) -> Option<(StepCue, f32,
         (MobKind::MagmaCube, false, _) => StepCue::MagmaCubeJump,
         _ => return None,
     };
-    let pitch = if landing { 1.0 / 0.8 } else if tiny { 1.4 } else { 0.8 };
+    let pitch = if landing {
+        1.0 / 0.8
+    } else if tiny {
+        1.4
+    } else {
+        0.8
+    };
     Some((cue, 0.4 * f32::from(size), pitch))
 }
 
@@ -706,8 +712,8 @@ impl super::mob::Mob {
         moved: glam::DVec3,
         events: &mut Vec<super::EntityEvent>,
     ) {
-        use crate::world::block::Block;
         use super::{EntityEvent, MobSound};
+        use crate::world::block::Block;
         // `getOnPos`: the block 0.2 below the feet.
         let below = (self.pos - glam::DVec3::Y * 0.2).floor().as_ivec3();
         let supporting = world.block(below).unwrap_or(Block::AIR);
@@ -761,7 +767,8 @@ impl super::mob::Mob {
                 let volume = swim_volume(self.kind, delta, ridden, self.on_ground);
                 let hundredths = (volume * 100.0).round().clamp(0.0, 255.0) as u8;
                 if hundredths > 0 {
-                    events.push(EntityEvent::Sound { sound: MobSound::Swim(self.kind, cue, hundredths), pos: self.pos });
+                    events
+                        .push(EntityEvent::Sound { sound: MobSound::Swim(self.kind, cue, hundredths), pos: self.pos });
                 }
             }
         }
@@ -793,8 +800,7 @@ mod tests {
         assert_eq!(footstep(MobKind::Endermite, false, false, false), Silent);
         assert_eq!(swim(MobKind::Squid, false, false, None), None);
         // The block's own step for mobs without an override.
-        for k in [MobKind::Creeper, MobKind::Villager, MobKind::Fox, MobKind::Cat, MobKind::Witch, MobKind::SnowGolem]
-        {
+        for k in [MobKind::Creeper, MobKind::Villager, MobKind::Fox, MobKind::Cat, MobKind::Witch, MobKind::SnowGolem] {
             assert_eq!(footstep(k, false, false, false), Block, "{k:?}");
         }
         assert_eq!(footstep(MobKind::Bee, false, false, false), Silent);

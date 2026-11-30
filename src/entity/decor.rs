@@ -392,9 +392,15 @@ pub fn clicked_slot(armor: &[Option<Stack>; 4], y: f64) -> Option<ArmorPiece> {
 pub enum Effect {
     Placed(Kind),
     /// An item went into a frame (`ITEM_FRAME_ADD_ITEM`; a glow frame's own).
-    ItemAdded { glow: bool },
-    ItemRotated { glow: bool },
-    ItemRemoved { glow: bool },
+    ItemAdded {
+        glow: bool,
+    },
+    ItemRotated {
+        glow: bool,
+    },
+    ItemRemoved {
+        glow: bool,
+    },
     Broken(Kind),
     /// A first hit on an armor stand.
     Wobbled,

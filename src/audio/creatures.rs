@@ -84,10 +84,7 @@ pub fn render_step(cue: StepCue, rng: &mut Rng) -> Vec<f32> {
             mix_into(&mut out, &second, 0.7, samples(0.05));
             dsp::finish(out, 0.6)
         }
-        StepCue::SlimeSquish
-        | StepCue::SlimeSquishSmall
-        | StepCue::MagmaCubeSquish
-        | StepCue::MagmaCubeSquishSmall => {
+        StepCue::SlimeSquish | StepCue::SlimeSquishSmall | StepCue::MagmaCubeSquish | StepCue::MagmaCubeSquishSmall => {
             // A wet, elastic splat; magma's with a hiss.
             let small = matches!(cue, StepCue::SlimeSquishSmall | StepCue::MagmaCubeSquishSmall);
             let magma = matches!(cue, StepCue::MagmaCubeSquish | StepCue::MagmaCubeSquishSmall);
@@ -124,7 +121,11 @@ pub fn render_step(cue: StepCue, rng: &mut Rng) -> Vec<f32> {
             // A heavy, wet smack.
             let mut out = noise(rng, samples(0.25), |t| dsp::ad(t, 0.002, 0.05));
             Biquad::lowpass(1400.0, 1.0).run(&mut out);
-            add_mode(&mut out, 0, Mode { freq: rng.range(95.0, 115.0), amp: 1.0, tau: 0.06, glide: 0.8, glide_tau: 0.03 });
+            add_mode(
+                &mut out,
+                0,
+                Mode { freq: rng.range(95.0, 115.0), amp: 1.0, tau: 0.06, glide: 0.8, glide_tau: 0.03 },
+            );
             dsp::finish(out, 0.6)
         }
         cue => {
@@ -140,7 +141,17 @@ pub fn render_step(cue: StepCue, rng: &mut Rng) -> Vec<f32> {
                 Texture::Bone => {
                     for (i, freq) in [1250.0, 1900.0].into_iter().enumerate() {
                         let at = samples(0.004 + i as f32 * rng.range(0.012, 0.025));
-                        add_mode(&mut out, at, Mode { freq: freq * rng.range(0.95, 1.05), amp: 0.35, tau: 0.018, glide: 1.0, glide_tau: 1.0 });
+                        add_mode(
+                            &mut out,
+                            at,
+                            Mode {
+                                freq: freq * rng.range(0.95, 1.05),
+                                amp: 0.35,
+                                tau: 0.018,
+                                glide: 1.0,
+                                glide_tau: 1.0,
+                            },
+                        );
                     }
                 }
                 Texture::Squelch => {
@@ -149,8 +160,16 @@ pub fn render_step(cue: StepCue, rng: &mut Rng) -> Vec<f32> {
                     mix_into(&mut out, &t, 0.6, 0);
                 }
                 Texture::Wood => {
-                    add_mode(&mut out, 0, Mode { freq: rng.range(330.0, 380.0), amp: 0.5, tau: 0.035, glide: 1.0, glide_tau: 1.0 });
-                    add_mode(&mut out, 0, Mode { freq: rng.range(820.0, 900.0), amp: 0.2, tau: 0.02, glide: 1.0, glide_tau: 1.0 });
+                    add_mode(
+                        &mut out,
+                        0,
+                        Mode { freq: rng.range(330.0, 380.0), amp: 0.5, tau: 0.035, glide: 1.0, glide_tau: 1.0 },
+                    );
+                    add_mode(
+                        &mut out,
+                        0,
+                        Mode { freq: rng.range(820.0, 900.0), amp: 0.2, tau: 0.02, glide: 1.0, glide_tau: 1.0 },
+                    );
                 }
                 Texture::Gallop => {
                     // Three hooves in quick succession.
@@ -269,7 +288,11 @@ fn flop(cue: StepCue, rng: &mut Rng) -> Vec<f32> {
         let mut slap = noise(rng, samples(0.06), |t| dsp::ad(t, 0.001, 0.012));
         Biquad::bandpass(bright * rng.range(0.85, 1.15), 1.1).run(&mut slap);
         mix_into(&mut out, &slap, 0.8, at);
-        add_mode(&mut out, at, Mode { freq: body * rng.range(0.9, 1.1), amp: 0.5, tau: 0.03, glide: 0.9, glide_tau: 0.02 });
+        add_mode(
+            &mut out,
+            at,
+            Mode { freq: body * rng.range(0.9, 1.1), amp: 0.5, tau: 0.03, glide: 0.9, glide_tau: 0.02 },
+        );
     }
     dsp::finish(out, 0.45)
 }
@@ -301,7 +324,11 @@ fn swim(cue: StepCue, rng: &mut Rng) -> Vec<f32> {
         add_mode(&mut out, at, Mode { freq: f, amp: rng.range(0.2, 0.45), tau: 0.025, glide: 1.7, glide_tau: 0.02 });
     }
     if body > 0.0 {
-        add_mode(&mut out, samples(secs * 0.15), Mode { freq: body, amp: 0.35, tau: secs * 0.3, glide: 0.8, glide_tau: 0.1 });
+        add_mode(
+            &mut out,
+            samples(secs * 0.15),
+            Mode { freq: body, amp: 0.35, tau: secs * 0.3, glide: 0.8, glide_tau: 0.1 },
+        );
     }
     dsp::finish(out, 0.45)
 }

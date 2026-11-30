@@ -66,7 +66,10 @@ fn frames_hang_on_solid_faces_hold_and_turn_items_and_pop_them() {
     assert_eq!(e.decor[0].item.map(|s| (s.item, s.count)), Some((Item::DIAMOND, 1)));
     // A full frame turns its item an eighth each click, eight to a turn.
     for turn in 1..=9 {
-        assert_eq!(e.use_decor(eye, dir, 3.0, &mut inv, 0, false).map(|u| u.1), Some(Effect::ItemRotated { glow: false }));
+        assert_eq!(
+            e.use_decor(eye, dir, 3.0, &mut inv, 0, false).map(|u| u.1),
+            Some(Effect::ItemRotated { glow: false })
+        );
         assert_eq!(e.decor[0].rotation, turn % ROTATIONS);
     }
     // A hit pops the item out and leaves the frame; the next breaks it.

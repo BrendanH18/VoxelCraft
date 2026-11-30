@@ -58,7 +58,7 @@ pub enum Texture {
     Item(u16),
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Motion {
     #[default]
     Normal,
@@ -71,7 +71,14 @@ pub enum Motion {
     /// v1.0 second gap round R16: Java's `FallingParticle` (falling
     /// leaves): its flow-away and swirl scales (`xaFlowScale`,
     /// `zaFlowScale`), swirl period (radians), side acceleration and flags.
-    FallingLeaves { xa: f32, za: f32, period: f32, wind: f32, swirl: bool, flow: bool },
+    FallingLeaves {
+        xa: f32,
+        za: f32,
+        period: f32,
+        wind: f32,
+        swirl: bool,
+        flow: bool,
+    },
 }
 
 /// A single particle request. Sizes are billboard half-widths, not collision sizes.

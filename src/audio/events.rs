@@ -245,10 +245,8 @@ fn ranges() -> &'static [f32] {
         let fixture = super::block_sounds::fixture();
         let mut out = vec![16.0; Sound::COUNT];
         for sound in Sound::all() {
-            let distance = sound
-                .java_event()
-                .and_then(|e| fixture["attenuation_distances"][&e].as_f64())
-                .unwrap_or(16.0) as f32;
+            let distance =
+                sound.java_event().and_then(|e| fixture["attenuation_distances"][&e].as_f64()).unwrap_or(16.0) as f32;
             out[sound.key()] = distance * sound.java_loudness().max(1.0);
         }
         out

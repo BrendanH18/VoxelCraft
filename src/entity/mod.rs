@@ -241,7 +241,12 @@ pub enum MobSound {
     /// block (a snow layer above counts), with the ridden horse's gallop
     /// counter after this step; `horse` for a horse proper, which breathes
     /// on one gallop in ten (`Horse.playGallopSound`).
-    HorseStep { baby: bool, horse: bool, gallop: Option<u32>, block: crate::world::block::Block },
+    HorseStep {
+        baby: bool,
+        horse: bool,
+        gallop: Option<u32>,
+        block: crate::world::block::Block,
+    },
     /// v1.0 second gap round R16: a slime or magma cube of this size
     /// landing (true: its squish) or jumping ([`mob_steps::cube_hop`]).
     CubeHop(MobKind, u8, bool),

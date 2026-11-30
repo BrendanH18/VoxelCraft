@@ -3569,7 +3569,8 @@ impl Mob {
                             // R16: `AbstractCubeMob.dealDamage`'s `SLIME_ATTACK`.
                             if matches!(self.kind, MobKind::Slime | MobKind::MagmaCube) {
                                 let cue = super::mob_steps::StepCue::SlimeAttack;
-                                events.push(EntityEvent::Sound { sound: MobSound::Step(self.kind, cue), pos: self.pos });
+                                events
+                                    .push(EntityEvent::Sound { sound: MobSound::Step(self.kind, cue), pos: self.pos });
                             }
                             // MOB-02d: the held weapon's Fire Aspect.
                             let fire = self.weapon_fire_seconds();

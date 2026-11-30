@@ -8,11 +8,7 @@
 use glam::DVec3;
 use voxelcraft::world::vibration::GameEvent as ItemUse;
 
-use crate::audio::{
-    Audio, SoundSource,
-    building::Cue as BuildingCue,
-    sounds::Sound,
-};
+use crate::audio::{Audio, SoundSource, building::Cue as BuildingCue, sounds::Sound};
 use crate::entity::Entities;
 use crate::item::Item;
 use crate::world::World;
@@ -512,9 +508,9 @@ impl Actor<'_> {
             Used::Rod { broke: false, .. } => audio.play_event(EventCue::FishingBobberThrow, Some(feet), None),
             Used::ProjectileThrown { item, .. } => {
                 let cue = match item {
-                    Item::EGG | voxelcraft::content::farm_variant::BLUE_EGG | voxelcraft::content::farm_variant::BROWN_EGG => {
-                        EventCue::EggThrow
-                    }
+                    Item::EGG
+                    | voxelcraft::content::farm_variant::BLUE_EGG
+                    | voxelcraft::content::farm_variant::BROWN_EGG => EventCue::EggThrow,
                     Item::EXPERIENCE_BOTTLE => EventCue::ExperienceBottleThrow,
                     _ => EventCue::SnowballThrow,
                 };
@@ -554,7 +550,8 @@ impl Actor<'_> {
             Used::Harvested { cell } => {
                 let block = self.world.get_block(cell).unwrap_or(Block::AIR);
                 if crate::world::bees::hive(block).is_some() {
-                    let shears = self.session.inventory.get(self.body.actions.selected).map(|s| s.item) == Some(Item::SHEARS);
+                    let shears =
+                        self.session.inventory.get(self.body.actions.selected).map(|s| s.item) == Some(Item::SHEARS);
                     if shears {
                         audio.play_event(EventCue::BeehiveShear, Some(centre(cell)), None);
                     } else {

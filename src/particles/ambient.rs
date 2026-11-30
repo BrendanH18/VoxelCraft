@@ -166,7 +166,13 @@ impl System {
                 // `playPlayerSound`: at the player, not the plant.
                 if self.rng.next_int(200) == 0 && dry_vegetation(cell - IVec3::Y) && self.block_sounds.len() < 32 {
                     let cue = C::DryGrassAmbient;
-                    self.block_sounds.push(super::BlockSound { pos: base, cue, volume: 1.0, pitch: 1.0, at_listener: true });
+                    self.block_sounds.push(super::BlockSound {
+                        pos: base,
+                        cue,
+                        volume: 1.0,
+                        pitch: 1.0,
+                        at_listener: true,
+                    });
                 }
             }
             crate::world::biome_plants::FIREFLY_BUSH => {

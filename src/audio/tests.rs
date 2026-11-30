@@ -214,8 +214,16 @@ fn horns_and_discs_reach_java_s_linear_range() {
         let (mut mixer, tx) = test_mixer(vec![0.5; 48_000]);
         tx.send(Command::Listener { pos: [0.0; 3], yaw: 0.0 }).unwrap();
         let pos = Some([dist, 0.0, 0.0]);
-        tx.send(Command::Play { sound, variant: 0, gain: 1.0, pitch: 1.0, source: SoundSource::Records, pos, range: 0.0 })
-            .unwrap();
+        tx.send(Command::Play {
+            sound,
+            variant: 0,
+            gain: 1.0,
+            pitch: 1.0,
+            source: SoundSource::Records,
+            pos,
+            range: 0.0,
+        })
+        .unwrap();
         let mut out = vec![0.0; 2 * 512];
         mixer.render(&mut out, 2);
         assert_eq!(mixer.active_voices(), 1, "{} heard at {dist} blocks", sound.name());
@@ -807,8 +815,15 @@ fn the_audio_thread_renders_a_first_use_then_plays_it() {
     assert!(Bank::lazy(step) && !bank.is_ready(step) && !bank.is_ready(brk));
     // A prefetch renders without playing.
     synth_tx.send(Synth { sound: brk, play: None }).unwrap();
-    let play =
-        Command::Play { sound: step, variant: 0, gain: 1.0, pitch: 1.0, source: SoundSource::Players, pos: None, range: 0.0 };
+    let play = Command::Play {
+        sound: step,
+        variant: 0,
+        gain: 1.0,
+        pitch: 1.0,
+        source: SoundSource::Players,
+        pos: None,
+        range: 0.0,
+    };
     synth_tx.send(Synth { sound: step, play: Some(play) }).unwrap();
     let forwarded = mixer_rx.recv_timeout(std::time::Duration::from_secs(10)).expect("the play was passed on");
     assert!(matches!(forwarded, Command::Play { sound, .. } if sound == step));
@@ -830,8 +845,16 @@ fn the_mixer_skips_a_lazy_sound_that_isnt_ready() {
     let (step, ..) = block_sounds::play(Block::STONE, BlockCue::Step).unwrap();
     let (tx, rx) = crossbeam_channel::bounded(4);
     let mut mixer = Mixer::new(bank, rx, RATE, 1.0);
-    tx.send(Command::Play { sound: step, variant: 0, gain: 1.0, pitch: 1.0, source: SoundSource::Players, pos: None, range: 0.0 })
-        .unwrap();
+    tx.send(Command::Play {
+        sound: step,
+        variant: 0,
+        gain: 1.0,
+        pitch: 1.0,
+        source: SoundSource::Players,
+        pos: None,
+        range: 0.0,
+    })
+    .unwrap();
     mixer.render(&mut [0.0; 512], 2);
     assert_eq!(mixer.active_voices(), 0);
 }

@@ -10,7 +10,11 @@ use voxelcraft::event_cues::Cue;
 fn knock(rng: &mut Rng, secs: f32, body: f32, bright: f32, ring: f32) -> Vec<f32> {
     let mut out = noise(rng, samples(secs), |t| dsp::ad(t, 0.002, secs * 0.15) * 0.7);
     Biquad::bandpass(bright, 1.0).run(&mut out);
-    add_mode(&mut out, 0, Mode { freq: body * rng.range(0.96, 1.04), amp: 1.0, tau: secs * ring, glide: 0.95, glide_tau: 0.03 });
+    add_mode(
+        &mut out,
+        0,
+        Mode { freq: body * rng.range(0.96, 1.04), amp: 1.0, tau: secs * ring, glide: 0.95, glide_tau: 0.03 },
+    );
     out
 }
 
@@ -431,7 +435,8 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Vec<f32> {
         // Mobs.
         ShulkerOpen | ShulkerClose => {
             let open = cue == ShulkerOpen;
-            let mut o = scrape(rng, 0.35, if open { 500.0 } else { 800.0 }, if open { 900.0 } else { 450.0 }, (0.8, 2.0));
+            let mut o =
+                scrape(rng, 0.35, if open { 500.0 } else { 800.0 }, if open { 900.0 } else { 450.0 }, (0.8, 2.0));
             let k = knock(rng, 0.15, if open { 260.0 } else { 200.0 }, 1300.0, 0.3);
             mix_into(&mut o, &k, 0.7, if open { 0 } else { samples(0.2) });
             (o, 0.5)
@@ -491,7 +496,11 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Vec<f32> {
             let (a, b) = if out { (1400.0, 500.0) } else { (500.0, 1400.0) };
             let mut o = warp(rng, 0.7, a, b, if out { 0.0 } else { 1500.0 });
             let mut hum = vec![0.0; o.len()];
-            add_mode(&mut hum, 0, Mode { freq: 220.0, amp: 0.4, tau: 0.25, glide: if out { 0.7 } else { 1.4 }, glide_tau: 0.3 });
+            add_mode(
+                &mut hum,
+                0,
+                Mode { freq: 220.0, amp: 0.4, tau: 0.25, glide: if out { 0.7 } else { 1.4 }, glide_tau: 0.3 },
+            );
             mix_into(&mut o, &hum, 1.0, 0);
             (o, 0.5)
         }
@@ -616,7 +625,11 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Vec<f32> {
         }
         SkeletonShoot => {
             let mut o = vec![0.0; samples(0.3)];
-            add_mode(&mut o, 0, Mode { freq: rng.range(190.0, 210.0), amp: 1.0, tau: 0.08, glide: 0.92, glide_tau: 0.05 });
+            add_mode(
+                &mut o,
+                0,
+                Mode { freq: rng.range(190.0, 210.0), amp: 1.0, tau: 0.08, glide: 0.92, glide_tau: 0.05 },
+            );
             let mut rattle = crackle(rng, o.len(), (0.2, 0.5), |t| 1600.0 * dsp::ad(t, 0.002, 0.04));
             Biquad::bandpass(2400.0, 1.2).run(&mut rattle);
             mix_into(&mut o, &rattle, 0.6, 0);
@@ -626,7 +639,8 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Vec<f32> {
         }
         // Blocks' ambient sounds.
         SandIdle => {
-            let mut o = crackle(rng, samples(1.2), (0.3, 1.0), |t| 900.0 * (t * 2.6).sin().abs() * dsp::ad(t, 0.2, 0.5));
+            let mut o =
+                crackle(rng, samples(1.2), (0.3, 1.0), |t| 900.0 * (t * 2.6).sin().abs() * dsp::ad(t, 0.2, 0.5));
             Biquad::bandpass(3400.0, 0.7).run(&mut o);
             (o, 0.35)
         }
@@ -646,14 +660,19 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Vec<f32> {
             let mut o = vec![0.0; samples(1.0)];
             for i in 0..5 {
                 let at = 0.1 + 0.15 * i as f32 + rng.range(0.0, 0.05);
-                add_mode(&mut o, samples(at), Mode { freq: rng.range(3800.0, 4600.0), amp: 0.5, tau: 0.03, glide: 1.0, glide_tau: 1.0 });
+                add_mode(
+                    &mut o,
+                    samples(at),
+                    Mode { freq: rng.range(3800.0, 4600.0), amp: 0.5, tau: 0.03, glide: 1.0, glide_tau: 1.0 },
+                );
             }
             (o, 0.3)
         }
         PoplarLeavesAmbient => (swish(rng, 1.2, 1800.0, 0.6), 0.3),
         FurnaceFireCrackle | BlastFurnaceFireCrackle => {
             let blast = cue == BlastFurnaceFireCrackle;
-            let mut o = crackle(rng, samples(0.8), (0.3, 1.0), |t| if blast { 1500.0 } else { 900.0 } * dsp::ad(t, 0.02, 0.35));
+            let mut o =
+                crackle(rng, samples(0.8), (0.3, 1.0), |t| if blast { 1500.0 } else { 900.0 } * dsp::ad(t, 0.02, 0.35));
             Biquad::bandpass(if blast { 2600.0 } else { 1800.0 }, 0.8).run(&mut o);
             let mut roar = noise(rng, o.len(), |t| dsp::ad(t, 0.1, 0.3) * 0.3);
             Biquad::lowpass(500.0, 0.7).run(&mut roar);
