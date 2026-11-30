@@ -602,7 +602,13 @@ impl Audio {
     /// powder snow from 4 blocks or more (`PowderSnowBlock.fallOn`) plays
     /// only the small (under 7 blocks) or big fall.
     /// `at` is `None` for the listener's own landing.
-    pub fn fall_sounds(&mut self, damage: f32, powder_snow_fall: Option<f64>, landed_on: Option<Block>, at: Option<DVec3>) {
+    pub fn fall_sounds(
+        &mut self,
+        damage: f32,
+        powder_snow_fall: Option<f64>,
+        landed_on: Option<Block>,
+        at: Option<DVec3>,
+    ) {
         let big = match powder_snow_fall {
             Some(d) if d >= 4.0 => d >= 7.0,
             Some(_) => return,

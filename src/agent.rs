@@ -22,7 +22,11 @@ pub const HELP: &str = "observe [0..2] | catalog [query] (catalog tabs lists the
 pub enum Event {
     /// v1.0 second gap round R16: a landing that hurt (the fall damage), or
     /// fell `landed` blocks onto `on` (for powder snow's `fallOn`).
-    Landed { damage: f32, landed: f64, on: Option<Block> },
+    Landed {
+        damage: f32,
+        landed: f64,
+        on: Option<Block>,
+    },
     Broke(IVec3, Block),
     Placed(IVec3, Block),
     Bucket(crate::survival_items::bucket::Effect),
