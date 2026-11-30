@@ -181,11 +181,13 @@ const DECORATION_CACHE: usize = 1024;
 /// The kept decorations, oldest first, and the heights each Java chunk's
 /// can reach.
 #[derive(Default)]
-pub(super) struct DecorationCache(
-    #[allow(clippy::type_complexity)]
-    Mutex<(FxHashMap<(i32, i32, Group), Arc<OnceLock<Arc<Decoration>>>>, VecDeque<(i32, i32, Group)>)>,
-    Mutex<FxHashMap<(i32, i32, Group), (i32, i32)>>,
-);
+pub(super) struct DecorationCache(Mutex<Kept>, Mutex<FxHashMap<DecorationKey, (i32, i32)>>);
+
+/// A Java chunk and group.
+type DecorationKey = (i32, i32, Group);
+/// The kept decorations (each computed once, by whichever chunk asks
+/// first) and their keys, oldest first.
+type Kept = (FxHashMap<DecorationKey, Arc<OnceLock<Arc<Decoration>>>>, VecDeque<DecorationKey>);
 
 /// R7c: a Java chunk's features' view while it is decorated: the carved
 /// terrain under every block this chunk's features placed so far.
@@ -563,7 +565,7 @@ impl Generator {
         for cz in cells(base.z) {
             for cx in cells(base.x) {
                 let (lo, hi) = self.java_cell_span_cached(cx, cz, group);
-                if base.y + CHUNK_SIZE_I - 1 >= lo && base.y <= hi {
+                if base.y + CHUNK_SIZE_I > lo && base.y <= hi {
                     out.push((cx, cz));
                 }
             }
@@ -606,7 +608,9 @@ impl Generator {
                     Group::Cave => {
                         let mut y = WORLD_MIN_Y + 4;
                         while y < col.height {
-                            if super::super::deep_dark::cave_biome(self.generation, &col.climate, col.height, y).is_some() {
+                            if super::super::deep_dark::cave_biome(self.generation, &col.climate, col.height, y)
+                                .is_some()
+                            {
                                 lo = WORLD_MIN_Y;
                                 hi = hi.max(y + 8 + 64);
                             }
@@ -670,10 +674,10 @@ impl Generator {
                 trees_done = true;
             }
             let st = Stage::Placed(entry.pass);
-            if stage != Some(st) {
-                if let Some(s) = stage.replace(st) {
-                    level.end_stage(s, &mut out);
-                }
+            if stage != Some(st)
+                && let Some(s) = stage.replace(st)
+            {
+                level.end_stage(s, &mut out);
             }
             let Some((steps, cfg)) = jf::placed_named(entry.name) else { continue };
             let biomes = biomes_of(entry.name);

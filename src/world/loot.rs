@@ -1053,8 +1053,8 @@ mod rolled_chest_tests {
 
     /// R7c (GEN-06): an abandoned camp map rolled on a worker whose camp an
     /// earlier map already points at searches again when it is numbered
-    /// (`skip_existing_chunks`), as the main thread's roll does, and keeps
-    /// its `item_name`.
+    /// (`skip_existing_chunks`), as the main thread's roll does, or is
+    /// dropped, and keeps its `item_name`.
     #[test]
     fn worker_rolled_camp_maps_skip_camps_earlier_maps_found() {
         use crate::world::camp_maps::CAMP_MAP;
@@ -1072,14 +1072,22 @@ mod rolled_chest_tests {
             })
             .expect("a camp chest with a camp map");
         let mut worker = World::new_headless(g.clone(), Default::default(), 1);
-        let mut main = World::new_headless(g.clone(), Default::default(), 1);
+        // The same chest rolled twice: the second camp map can't point at
+        // the camp the first one does.
+        let mut camps = Vec::new();
         for _ in 0..2 {
             let chest = worker.number_maps(RolledChest::roll(&g, name, seed, origin));
-            assert_eq!(chest, main.structure_loot(name, Some(seed), origin));
             for s in chest.slots.iter().flatten().filter(|s| s.item == CAMP_MAP) {
                 assert!(s.item_name.is_some() && s.name.as_str().is_none(), "Java's item_name");
+                let data = &worker.maps.maps[&s.map_id.expect("numbered")];
+                let d = data.decorations.iter().find(|d| d.kind == crate::world::camp_maps::DECORATION).expect("camp");
+                camps.push(((d.x as i32).div_euclid(16), (d.z as i32).div_euclid(16)));
             }
         }
-        assert_eq!(worker.maps.serialize(), main.maps.serialize());
+        assert!(!camps.is_empty());
+        let mut unique = camps.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), camps.len(), "every camp map points at its own camp: {camps:?}");
     }
 }

@@ -472,14 +472,7 @@ impl Generator {
     /// more than five lower, with at most two blocks of gap under it, and
     /// `attached_to_logs` mushrooms on top (one log in ten; red twice as
     /// often as brown).
-    fn fallen_tree(
-        &self,
-        level: &mut Overlay,
-        ground: IVec3,
-        wood: Wood,
-        super_birch: bool,
-        rng: &mut Rng,
-    ) {
+    fn fallen_tree(&self, level: &mut Overlay, ground: IVec3, wood: Wood, super_birch: bool, rng: &mut Rng) {
         let mut out: Vec<(IVec3, Block)> = Vec::new();
         let stump = ground + IVec3::Y;
         out.push((stump, wood.log()));

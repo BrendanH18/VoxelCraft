@@ -474,7 +474,8 @@ impl Game {
         let dimension = game.world.generator.dimension;
         let inventory = &mut game.session.inventory;
         for slot in inventory.slots.iter_mut().chain(std::iter::once(&mut inventory.offhand)) {
-            if let Some(stack) = slot.as_mut().filter(|s| s.item == crate::item::Item::FILLED_MAP && s.map_id.is_none()) {
+            if let Some(stack) = slot.as_mut().filter(|s| s.item == crate::item::Item::FILLED_MAP && s.map_id.is_none())
+            {
                 let data = crate::world::maps::MapData::fresh(at.x, at.z, 0, dimension, true, false);
                 stack.map_id = game.world.maps.create(data, crate::item::Item::FILLED_MAP).map_id;
             }

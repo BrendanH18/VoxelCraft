@@ -358,7 +358,10 @@ fn stack_strings_round_trip_every_component() {
     }
     assert_eq!(stack_from_str(&format!("{id}:1:0::0::0:~:~:~:~:not*base64")), None);
     // R7c: Java's `item_name` is the field after the payload.
-    let named = Stack { item_name: voxelcraft::inventory::ItemName::new("filled_map.bamboo_camp_map"), ..Stack::new(Item::FILLED_MAP, 1) };
+    let named = Stack {
+        item_name: voxelcraft::inventory::ItemName::new("filled_map.bamboo_camp_map"),
+        ..Stack::new(Item::FILLED_MAP, 1)
+    };
     let text = stack_to_string(Some(named));
     assert_eq!(text, format!("{}:1:0::0::0:~:~:~:~:~:filled_map.bamboo_camp_map", Item::FILLED_MAP.0));
     let back = stack_from_str(&text).unwrap().unwrap();

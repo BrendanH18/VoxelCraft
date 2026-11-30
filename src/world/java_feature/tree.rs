@@ -1306,9 +1306,8 @@ impl<'a> Tree<'a, '_> {
         if self.rng.next_float() >= probability || logs.is_empty() {
             return;
         }
-        let shelf = |level: &mut dyn Level, p: IVec3| {
-            crate::world::gen5_blocks::shelf_of(level.get(p).canonical()).is_some()
-        };
+        let shelf =
+            |level: &mut dyn Level, p: IVec3| crate::world::gen5_blocks::shelf_of(level.get(p).canonical()).is_some();
         let (first, last) = (logs[0], logs[logs.len() - 1]);
         if first.y == last.y {
             let sides = if first.x != last.x { [IVec3::NEG_Z, IVec3::Z] } else { [IVec3::X, IVec3::NEG_X] };
@@ -1350,11 +1349,13 @@ impl<'a> Tree<'a, '_> {
     }
 
     /// `isBlockReplaceableWithShelfMushroom`: a replaceable cell with no
-    /// water in it or beside it.
+    /// water in it or on its four sides (`isWaterOrWaterNearby`).
     fn shelf_room(&mut self, p: IVec3) -> bool {
         let b = self.level.get(p);
         (air(b) || b.is_replaceable())
-            && !super::DIRECTIONS.iter().chain([IVec3::ZERO].iter()).any(|&d| self.level.get(p + d).holds_water())
+            && ![IVec3::ZERO, IVec3::X, IVec3::NEG_X, IVec3::NEG_Z, IVec3::Z]
+                .iter()
+                .any(|&d| self.level.get(p + d).is_water())
     }
 
     /// `PaleMossDecorator.addMossHanger`.

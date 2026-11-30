@@ -68,12 +68,8 @@ fn cfg(name: &str) -> &'static Value {
 /// trunk of its log under leaves, inside Java's height limits.
 #[test]
 fn every_java_tree_grows_from_its_placers() {
-    let names: Vec<String> = data()
-        .configured
-        .iter()
-        .filter(|(_, v)| v["type"] == "tree")
-        .map(|(n, _)| n.clone())
-        .collect();
+    let names: Vec<String> =
+        data().configured.iter().filter(|(_, v)| v["type"] == "tree").map(|(n, _)| n.clone()).collect();
     assert!(names.len() > 30, "{} trees", names.len());
     for name in names {
         let mut grew = 0;

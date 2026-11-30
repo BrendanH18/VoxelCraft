@@ -356,9 +356,7 @@ fn saplings_grow_javas_trees_and_the_tree_stays_after_reload() {
     let storage = Storage::new(dir.clone());
     {
         let _lock = storage.lock().unwrap();
-        storage
-            .save(&LevelInfo { seed: 7, player: None, props: Default::default() }, &w.modified_chunks())
-            .unwrap();
+        storage.save(&LevelInfo { seed: 7, player: None, props: Default::default() }, &w.modified_chunks()).unwrap();
     }
     let mut again = World::new_remote(Arc::new(Generator::for_dimension(7, Dimension::Overworld)), 2);
     for (pos, data) in storage.load_chunks().unwrap() {

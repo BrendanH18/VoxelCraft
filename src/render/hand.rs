@@ -130,7 +130,7 @@ fn player_arm(attack: f32, equip: f32, invert: f32) -> Mat4 {
     ) * rot_y(invert * 45.0)
         * rot_y(invert * (root * PI).sin() * 70.0)
         * rot_z(invert * (attack * attack * PI).sin() * -20.0)
-        * translate(invert * -1.0, 3.6, 3.5)
+        * translate(-invert, 3.6, 3.5)
         * rot_z(invert * 120.0)
         * rot_x(200.0)
         * rot_y(invert * -135.0)
@@ -322,11 +322,20 @@ fn build(
             let base = translate(-inv * inward, 0.0, 0.0) * translate(inv * 0.125, -0.125, 0.0);
             if !hand.invisible {
                 let (pivot, lo, hi) = arm_box(left);
-                b.cuboid(base * rot_z(inv * 10.0) * player_arm(attack, hand.equip, inv) * pivot, lo, hi, [tex::SKIN; 6]);
+                b.cuboid(
+                    base * rot_z(inv * 10.0) * player_arm(attack, hand.equip, inv) * pivot,
+                    lo,
+                    hi,
+                    [tex::SKIN; 6],
+                );
             }
             let x_swing = (root * PI).sin();
             base * translate(inv * 0.51, -0.08 + hand.equip * -1.2, -0.75)
-                * translate(inv * -0.5 * x_swing, 0.4 * (root * 2.0 * PI).sin() - 0.3 * x_swing, -0.3 * (attack * PI).sin())
+                * translate(
+                    inv * -0.5 * x_swing,
+                    0.4 * (root * 2.0 * PI).sin() - 0.3 * x_swing,
+                    -0.3 * (attack * PI).sin(),
+                )
                 * rot_x(x_swing * -45.0)
                 * rot_y(inv * x_swing * -30.0)
         } else {
@@ -782,7 +791,11 @@ mod map_tests {
             vertices(&hand, Vec3::NEG_Z, 70.0f32.to_radians(), 16.0 / 9.0, Mat4::IDENTITY, &mut SpriteMasks::default());
         assert!(geometry.len() < 1000, "uniform colours coalesce into one run per row");
         // The map's palette quads and, since R7c, Java's two arms holding it.
-        assert!(geometry.iter().all(|v| (v.layer == 2955 || v.layer == u32::from(tex::SKIN)) && v.pos.iter().all(|p| p.is_finite())));
+        assert!(
+            geometry
+                .iter()
+                .all(|v| (v.layer == 2955 || v.layer == u32::from(tex::SKIN)) && v.pos.iter().all(|p| p.is_finite()))
+        );
         assert!(geometry.iter().any(|v| v.layer == u32::from(tex::SKIN)), "both arms hold a two-handed map");
         let narrow =
             vertices(&hand, Vec3::NEG_Z, 70.0f32.to_radians(), 0.8, Mat4::IDENTITY, &mut SpriteMasks::default());
@@ -810,9 +823,14 @@ mod map_tests {
     /// hides the arms and leaves the map.
     #[test]
     fn held_maps_follow_javas_one_and_two_handed_poses() {
-        let data = crate::world::maps::MapData::fresh(0, 0, 0, crate::world::terrain::Dimension::Overworld, true, false);
-        let hand =
-            Hand { item: Some(Item::FILLED_MAP), map: Some(Box::new(data.clone())), sky_light: 1.0, ..Default::default() };
+        let data =
+            crate::world::maps::MapData::fresh(0, 0, 0, crate::world::terrain::Dimension::Overworld, true, false);
+        let hand = Hand {
+            item: Some(Item::FILLED_MAP),
+            map: Some(Box::new(data.clone())),
+            sky_light: 1.0,
+            ..Default::default()
+        };
         let fov = 70.0f32.to_radians();
         let draw = |hand: &Hand, forward: Vec3| {
             vertices(hand, forward, fov, WIDE_ASPECT, Mat4::IDENTITY, &mut SpriteMasks::default())

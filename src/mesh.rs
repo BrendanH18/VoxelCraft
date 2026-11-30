@@ -1443,7 +1443,7 @@ mod tests {
         world.edit(glam::IVec3::new(8, 70, 8), Block::LEAVES, false);
         world.edit(glam::IVec3::new(12, 70, 12), Block::TALL_GRASS, false);
         let mut input = world.mesh_input(glam::IVec3::new(0, 2, 0));
-        input.foliage = Box::new([tex::DAPPLED; CHUNK_SIZE * CHUNK_SIZE]);
+        *input.foliage = [tex::DAPPLED; CHUNK_SIZE * CHUNK_SIZE];
         let m = build(&input, &mut Region::default());
         let layers: Vec<u32> = m
             .quads

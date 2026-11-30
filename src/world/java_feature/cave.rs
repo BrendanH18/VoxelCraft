@@ -1012,11 +1012,29 @@ pub fn speleothem_cluster(cfg: &Value, level: &mut dyn Level, rng: &mut Rng, ori
                 && column_height == Some(actual_tite + actual_mite);
             if let Some(c) = ceiling {
                 let point = pointed_of(cfg);
-                grow_speleothem(level, IVec3::new(pos.x, c - 1, pos.z), true, actual_tite, merge, base, replaceable, point);
+                grow_speleothem(
+                    level,
+                    IVec3::new(pos.x, c - 1, pos.z),
+                    true,
+                    actual_tite,
+                    merge,
+                    base,
+                    replaceable,
+                    point,
+                );
             }
             if let Some(f) = floor {
                 let point = pointed_of(cfg);
-                grow_speleothem(level, IVec3::new(pos.x, f + 1, pos.z), false, actual_mite, merge, base, replaceable, point);
+                grow_speleothem(
+                    level,
+                    IVec3::new(pos.x, f + 1, pos.z),
+                    false,
+                    actual_mite,
+                    merge,
+                    base,
+                    replaceable,
+                    point,
+                );
             }
         }
     }
