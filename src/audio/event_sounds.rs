@@ -637,6 +637,19 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Vec<f32> {
             mix_into(&mut o, &s, 0.5, samples(0.02));
             (o, 0.55)
         }
+        CropPlant | NetherWartPlant => {
+            let wart = cue == NetherWartPlant;
+            let mut o = crackle(rng, samples(0.25), (0.5, 1.5), |t| 1600.0 * dsp::ad(t, 0.005, 0.06));
+            Biquad::lowpass(if wart { 1400.0 } else { 2400.0 }, 0.8).run(&mut o);
+            let k = knock(rng, 0.12, if wart { 140.0 } else { 190.0 }, 900.0, 0.3);
+            mix_into(&mut o, &k, 0.6, 0);
+            if wart {
+                let mut wet = noise(rng, o.len(), |t| dsp::ad(t, 0.01, 0.05) * 0.5);
+                Biquad::bandpass(500.0, 2.0).run(&mut wet);
+                mix_into(&mut o, &wet, 0.6, 0);
+            }
+            (o, 0.45)
+        }
         // Blocks' ambient sounds.
         SandIdle => {
             let mut o =

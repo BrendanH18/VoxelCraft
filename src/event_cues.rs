@@ -243,6 +243,10 @@ cues! {
     LavaPop => "block.lava.pop", 0.4, Uniform(0.9, 1.05), Ambient;
     LavaAmbient => "block.lava.ambient", 0.4, Uniform(0.9, 1.05), Ambient;
     WaterAmbient => "block.water.ambient", 1.0, Uniform(0.5, 1.5), Ambient;
+    // The `CROP`, `HARD_CROP` and `NETHER_WART` sound types' place event
+    // (outside `block.*`), played with the block's place volume and pitch.
+    CropPlant => "item.crop.plant", 1.0, Fixed(0.8), Blocks;
+    NetherWartPlant => "item.nether_wart.plant", 1.0, Fixed(0.8), Blocks;
 }
 
 impl Cue {

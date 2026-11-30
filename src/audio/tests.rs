@@ -746,6 +746,21 @@ fn blocks_play_their_own_java_sound_types() {
             }
         }
     }
+    // v1.0 second gap round R16: crops and nether wart plant with their own
+    // `item.*` events; an empty event plays nothing.
+    let find = |java: &str| {
+        (0..STATE_CAPACITY as u16)
+            .map(Block)
+            .find(|&b| !b.name().is_empty() && sound_type(b).is_some_and(|t| t.0 == java))
+    };
+    use voxelcraft::event_cues::Cue as C;
+    for (java, cue) in [("CROP", C::CropPlant), ("NETHER_WART", C::NetherWartPlant)] {
+        let block = find(java).unwrap_or_else(|| panic!("a {java} block"));
+        assert_eq!(play(block, BlockCue::Place).map(|p| p.0), Some(Sound::Event(cue)), "{java}");
+    }
+    if let Some(ghast) = find("DRIED_GHAST") {
+        assert_eq!(play(ghast, BlockCue::Place), None, "intentionally_empty plays nothing");
+    }
     println!("{resolved} states play their Java sound type; {} names have no Java block:", unresolved.len());
     for name in &unresolved {
         println!("  {name}");
