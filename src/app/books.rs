@@ -216,7 +216,7 @@ impl BookEdit {
             }
         }
         let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
-        if millis / 300 % 2 != 0 {
+        if !(millis / 300).is_multiple_of(2) {
             return;
         }
         let (row, (s, e)) = line_of(&spans, self.caret);
