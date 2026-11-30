@@ -1,9 +1,10 @@
 //! v1.0 second gap round R13: the villager brain's point-of-interest
 //! behaviours from `VillagerGoalPackages.getCorePackage`, run every tick:
 //!
-//! - `ValidateNearbyPoi` for the job site, potential job site, home and
-//!   meeting point (only within 16 blocks of the villager, and only for a
-//!   memory of this dimension), including the occupied-bed check;
+//! - `ValidateNearbyPoi` for the job site and potential job site (core),
+//!   the home (rest activity) and the meeting point (meet activity), only
+//!   within 16 blocks of the villager and for a memory of this dimension,
+//!   including the occupied-bed check;
 //! - `ResetProfession`, `AssignProfessionFromJobSite` (within 2 blocks of
 //!   the potential job site), `GoToPotentialJobSite` (1200 ticks at most in
 //!   the idle, work and play activities, then the site is released),
@@ -140,14 +141,21 @@ impl Entities {
             {
                 v.restock(game_time, day);
             }
+            // The brain starts its behaviours in priority order, then ticks
+            // the running ones: `ValidateNearbyPoi` (0), `PoiCompetitorScan`
+            // (2), `AcquirePoi` for the job site (6), `GoToPotentialJobSite`'s
+            // start (7), `YieldJobSite` (8), `AcquirePoi` for the home and
+            // meeting point, `AssignProfessionFromJobSite` and
+            // `ResetProfession` (10); then the walk's tick and timeout.
             self.validate_pois(world, i, &occupied);
+            self.compete_for_job_site(world, i);
+            self.acquire_poi(world, i, Memory::PotentialJob, now, &occupied);
+            self.start_job_walk(i);
+            self.yield_job_site(world, i);
+            self.acquire_poi(world, i, Memory::Home, now, &occupied);
+            self.acquire_poi(world, i, Memory::Meeting, now, &occupied);
             self.reset_and_assign(world, i);
             self.walk_to_potential_job(i, ticks);
-            self.yield_job_site(world, i);
-            self.compete_for_job_site(world, i);
-            for memory in [Memory::PotentialJob, Memory::Home, Memory::Meeting] {
-                self.acquire_poi(world, i, memory, now, &occupied);
-            }
         }
     }
 
@@ -201,7 +209,11 @@ impl Entities {
             v.potential_job = None;
             self.claimed_jobs.remove(&p);
         }
+        use super::villager::Activity;
+        // The rest package validates the home (3), the meet package the
+        // meeting point (3).
         if let Some(p) = v.home
+            && v.activity == Activity::Rest
             && v.local(Memory::Home)
             && near(p)
         {
@@ -213,6 +225,7 @@ impl Entities {
             }
         }
         if let Some(p) = v.meeting
+            && v.activity == Activity::Meet
             && v.local(Memory::Meeting)
             && near(p)
             && world.block(p).is_none_or(|b| b.base() != Block::BELL)
@@ -233,17 +246,19 @@ impl Entities {
         let pos = m.pos;
         let height = m.shape().height;
         let v = m.villager.as_mut().unwrap();
-        if v.job.is_none()
-            && !matches!(v.profession, Profession::None | Profession::Nitwit)
-            && v.xp == 0
-            && v.level <= 1
-        {
-            v.set_profession(Profession::None);
-        }
-        let Some(p) = v.potential_job else { return };
-        if !closer_to_centre(p, pos, 2.0) {
+        let reset = |v: &mut super::villager::Villager| {
+            if v.job.is_none()
+                && !matches!(v.profession, Profession::None | Profession::Nitwit)
+                && v.xp == 0
+                && v.level <= 1
+            {
+                v.set_profession(Profession::None);
+            }
+        };
+        let Some(p) = v.potential_job.filter(|&p| closer_to_centre(p, pos, 2.0)) else {
+            reset(v);
             return;
-        }
+        };
         v.potential_job = None;
         v.job_walk = None;
         v.job = Some(p);
@@ -253,6 +268,7 @@ impl Entities {
         {
             v.set_profession(site);
         }
+        reset(v);
         self.happy_villager(pos, height);
     }
 
@@ -265,14 +281,6 @@ impl Entities {
             v.job_walk = None;
             return;
         }
-        use super::villager::{Activity, RaidActivity};
-        if v.job_walk.is_none()
-            && matches!(v.activity, Activity::Idle | Activity::Work | Activity::Play)
-            && !v.fleeing
-            && v.raid_activity == RaidActivity::None
-        {
-            v.job_walk = Some(JOB_WALK_TICKS);
-        }
         if let Some(left) = &mut v.job_walk {
             *left -= ticks as i32;
             if *left <= 0 {
@@ -281,6 +289,21 @@ impl Entities {
                     self.claimed_jobs.remove(&p);
                 }
             }
+        }
+    }
+
+    /// `GoToPotentialJobSite`'s start: with a potential job site, in the
+    /// idle, work or play activity.
+    fn start_job_walk(&mut self, i: usize) {
+        use super::villager::{Activity, RaidActivity};
+        let v = self.mobs[i].villager.as_mut().unwrap();
+        if v.potential_job.is_some()
+            && v.job_walk.is_none()
+            && matches!(v.activity, Activity::Idle | Activity::Work | Activity::Play)
+            && !v.fleeing
+            && v.raid_activity == RaidActivity::None
+        {
+            v.job_walk = Some(JOB_WALK_TICKS);
         }
     }
 

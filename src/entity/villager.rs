@@ -297,6 +297,13 @@ pub struct Villager {
     /// keeps them through a portal; the walk that needs one forgets it
     /// (`SetWalkTargetFromBlockMemory`). Saved as `memory_dims`.
     pub(crate) dims: [Option<crate::world::terrain::Dimension>; 4],
+    /// R13: `updateSpecialPrices(tradingPlayer)`: the customer, reputation
+    /// and Hero of the Village level the open trade's prices were set
+    /// from. Java writes them into each offer's `specialPriceDiff` at
+    /// `startTrading` and on `updateTrades`, `catchUpDemand` or new gossip
+    /// while trading, and resets them at `stopTrading`; never saved here
+    /// (a reload ends the trade).
+    pub(crate) special: Option<(super::PlayerId, i16, Option<u8>)>,
     /// v0.15 Track E: players with Hero of the Village and its amplifier,
     /// copied in by the raid tick (not saved); [`Villager::priced_for`]
     /// passes the owner's to [`Villager::priced_with_hero`].
@@ -375,6 +382,7 @@ impl Villager {
             job_walk: None,
             acquire: Default::default(),
             dims: [None; 4],
+            special: None,
             heroes: Vec::new(),
         }
     }
@@ -401,9 +409,38 @@ impl Villager {
     }
     /// What `owner` pays: [`Self::priced_with_hero`] with the owner's Hero of
     /// the Village level, which the raid tick copies into [`Self::heroes`].
+    ///
+    /// R13: while `owner` trades, the prices stay those `startTrading` set
+    /// (a Hero of the Village effect ending, or the trade's own gossip,
+    /// changes them only at the next `updateSpecialPrices`).
     pub fn priced_for(&self, offer: Offer, owner: super::PlayerId) -> Stack {
+        if let Some((p, reputation, hero)) = self.special
+            && p == owner
+            && self.customer == Some(owner)
+        {
+            if self.wandering {
+                return offer.price();
+            }
+            return offer.price_with(special_price_diff(offer, reputation as i32, hero));
+        }
         let hero = self.heroes.iter().find(|h| h.0 == owner).map(|h| h.1);
         self.priced_with_hero(offer, owner, hero)
+    }
+    /// R13: the trading player (`setTradingPlayer`): a new customer's prices
+    /// are set now (`startTrading`'s `updateSpecialPrices`).
+    pub fn set_customer(&mut self, customer: Option<super::PlayerId>) {
+        if customer != self.customer {
+            self.customer = customer;
+            self.special = None;
+            self.update_special_prices();
+        }
+    }
+    /// R13: `updateSpecialPrices(tradingPlayer)` while someone trades.
+    pub(crate) fn update_special_prices(&mut self) {
+        if let Some(p) = self.customer {
+            let hero = self.heroes.iter().find(|h| h.0 == p).map(|h| h.1);
+            self.special = Some((p, self.reputation_of(p), hero));
+        }
     }
     /// Java `updateSpecialPrices` then `getCostA`: the reputation and Hero
     /// of the Village (`hero` is its amplifier) discounts become the offer's
@@ -484,6 +521,8 @@ impl Villager {
         if due == 0 {
             return;
         }
+        // `updateTrades` ends with `updateSpecialPrices(tradingPlayer)`.
+        self.update_special_prices();
         let variant = self.variant().to_owned();
         if self.wandering {
             for (set, amount, defs) in trades::WANDERING {
@@ -538,6 +577,8 @@ impl Villager {
             self.last_restock = now;
             self.catch_up_demand();
             self.restocks = 0;
+            // `catchUpDemand` ends with `updateSpecialPrices(tradingPlayer)`.
+            self.update_special_prices();
         }
         let allowed = self.restocks == 0 || self.restocks < 2 && now > self.last_restock + 2400;
         if !allowed || !self.offers.iter().flatten().any(|o| o.uses > 0) {
@@ -1481,6 +1522,13 @@ mod tests {
         e.village_timer = 0.0;
         e.village_upkeep(1.0, w);
     }
+    /// R13: `n` village passes of a second each (`AcquirePoi` waits for its
+    /// schedule, 20 to 39 ticks between runs).
+    fn steps(e: &mut Entities, w: &VillageGrid, n: usize) {
+        for _ in 0..n {
+            step(e, w);
+        }
+    }
     /// The table entry with Java id `id`.
     fn def(id: &str) -> &'static TradeDef {
         trades::TRADES.iter().find(|(_, _, d)| d.id == id).map(|(_, _, d)| d).unwrap()
@@ -1595,16 +1643,29 @@ mod tests {
         let p = IVec3::new(2, 0, 0);
         w.blocks.insert(p, Block::COMPOSTER);
         let mut e = Entities::new(4);
-        e.spawn(MobKind::Villager, DVec3::ZERO);
+        // R13: villager 0 stands within 2 blocks of the site's centre, so
+        // `AssignProfessionFromJobSite` follows its claim at once; villager
+        // 1, a baby, never claims a job site (`AcquirePoi`'s `onlyIfAdult`).
+        e.spawn(MobKind::Villager, DVec3::new(2.5, 0.0, 1.5));
         e.spawn(MobKind::Villager, DVec3::new(1.0, 0.0, 0.0));
-        step(&mut e, &w);
-        assert_eq!(e.mobs.iter().filter(|m| m.villager.as_ref().unwrap().job == Some(p)).count(), 1);
+        e.mobs[1].age = -24000;
+        steps(&mut e, &w, 3);
+        let claims = |e: &Entities| {
+            e.mobs.iter().filter(|m| {
+                let v = m.villager.as_ref().unwrap();
+                v.job == Some(p) || v.potential_job == Some(p)
+            })
+            .count()
+        };
+        assert_eq!(claims(&e), 1);
+        assert_eq!(e.mobs[0].villager.as_ref().unwrap().job, Some(p));
         assert_eq!(e.mobs[0].villager.as_ref().unwrap().profession, Profession::Farmer);
         w.blocks.remove(&p);
         step(&mut e, &w);
         assert_eq!(e.mobs[0].villager.as_ref().unwrap().profession, Profession::None);
         w.blocks.insert(p, Block::COMPOSTER);
-        step(&mut e, &w);
+        steps(&mut e, &w, 3);
+        assert_eq!(e.mobs[0].villager.as_ref().unwrap().profession, Profession::Farmer);
         e.mobs[0].villager.as_mut().unwrap().xp = 2;
         w.blocks.insert(p, Block::LECTERN);
         step(&mut e, &w);
@@ -1624,7 +1685,8 @@ mod tests {
         let mut e = Entities::new(1);
         e.spawn(MobKind::Villager, DVec3::new(0.5, 0.6, 0.5));
         e.village_time = 0.6;
-        step(&mut e, &w);
+        // R13: `AcquirePoi` runs on its schedule (the first pass sets it).
+        steps(&mut e, &w, 2);
         assert_eq!(e.mobs[0].villager.as_ref().unwrap().home, Some(bed));
         assert!(e.mobs[0].villager.as_ref().unwrap().sleeping);
         e.spawn(MobKind::Zombie, DVec3::new(2.0, 0.0, 0.0));
@@ -1665,7 +1727,7 @@ mod tests {
             let mut e = Entities::new(1);
             e.spawn(MobKind::Villager, DVec3::new(0.7, 0.6, 0.4));
             e.village_time = 0.6;
-            step(&mut e, &w);
+            steps(&mut e, &w, 2);
             let m = &e.mobs[0];
             assert!(m.villager.as_ref().unwrap().sleeping);
             assert_eq!(m.pos, DVec3::new(0.5, Block::BED_FOOT.height(), 0.5));
@@ -2000,6 +2062,9 @@ mod tests {
 #[cfg(test)]
 #[path = "villager_fixture_tests.rs"]
 mod fixture_tests;
+#[cfg(test)]
+#[path = "villager_r13_tests.rs"]
+mod r13_tests;
 
 #[cfg(test)]
 mod map_tests {

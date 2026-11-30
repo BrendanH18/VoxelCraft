@@ -73,6 +73,9 @@ fn village(e: &mut Entities) -> Village {
         let v = e.mobs.last_mut().unwrap().villager.as_mut().unwrap();
         v.home = Some(bed);
         v.set_profession([Profession::Armorer, Profession::Farmer, Profession::Librarian, Profession::Fletcher][i]);
+        // R13: they have traded, so `ResetProfession` keeps their
+        // professions without a job site.
+        v.xp = 1;
     }
     let mut grid = Grid::flat(FLOOR);
     for &(p, b) in &pois {

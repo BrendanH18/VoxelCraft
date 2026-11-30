@@ -246,7 +246,11 @@ pub const RECORD_KEYS: [&str; 8] =
 /// The claims `village_upkeep` counts for a villager.
 fn villager_claims(m: &Mob) -> Option<(Option<IVec3>, Option<IVec3>)> {
     let v = m.villager.as_ref().filter(|_| m.kind == MobKind::Villager && m.alive())?;
-    Some((v.home, v.job))
+    // R13: a potential job site holds its ticket like a job site; memories
+    // of another dimension hold none here.
+    use super::villager_poi::Memory;
+    let job = v.job.filter(|_| v.job_local()).or(v.potential_job.filter(|_| v.local(Memory::PotentialJob)));
+    Some((v.home.filter(|_| v.local(Memory::Home)), job))
 }
 
 /// Moves the entries of `list` that `away` places in an unloaded chunk into
@@ -1218,9 +1222,11 @@ mod tests {
         e.sync_chunk_entities(&mut w);
         e.village_upkeep(1.0, &w);
         assert_eq!(e.mobs[0].villager.as_ref().unwrap().home, Some(home), "the owner kept it");
-        // Once the owner gives the bed up, another villager may claim it.
+        // Once the owner gives the bed up, another villager may claim it
+        // (R13: `AcquirePoi`'s first pass only schedules it).
         e.mobs.clear();
         e.spawn(MobKind::Villager, at(6.5, 4.5));
+        e.village_upkeep(1.0, &w);
         e.village_upkeep(1.0, &w);
         assert_eq!(e.mobs[0].villager.as_ref().unwrap().home, Some(home));
     }

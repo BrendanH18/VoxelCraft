@@ -89,7 +89,9 @@ fn an_occupied_bed_is_not_claimed_and_a_claimed_one_is_given_up_when_another_sle
     e.player_beds.clear();
     run(&mut e, &w, 60);
     assert_eq!(v(&e, i).home, Some(bed));
-    // `ValidateNearbyPoi`: someone else sleeping in it within 16 blocks.
+    // `ValidateNearbyPoi` (the rest package's): someone else sleeping in
+    // it within 16 blocks.
+    e.mobs[i].villager.as_mut().unwrap().activity = super::super::villager::Activity::Rest;
     e.player_beds = vec![bed];
     run(&mut e, &w, 1);
     assert_eq!(v(&e, i).home, None);
@@ -248,6 +250,8 @@ fn validation_reaches_only_16_blocks_and_this_dimension() {
     // is in another dimension.
     assert_eq!((v(&e, i).home, v(&e, i).meeting), (Some(far), Some(near)));
     e.mobs[i].pos = DVec3::new(15.5, 0.0, 0.5);
+    // The rest package validates the home.
+    e.mobs[i].villager.as_mut().unwrap().activity = super::super::villager::Activity::Rest;
     run(&mut e, &w, 1);
     assert_eq!(v(&e, i).home, None);
     assert_eq!(v(&e, i).meeting, Some(near));
@@ -259,15 +263,28 @@ fn validation_reaches_only_16_blocks_and_this_dimension() {
 #[test]
 fn meeting_points_take_the_first_bell_in_javas_stream_order() {
     // Two bells the same distance away: the stream reaches the lower chunk
-    // row (z) first.
-    let low = IVec3::new(5, 0, -20);
-    let high = IVec3::new(-5, 0, 20);
+    // row (z) first. (A villager's 16-block follow range bounds the path
+    // `AcquirePoi` needs, as in Java.)
+    let low = IVec3::new(5, 0, -12);
+    let high = IVec3::new(-5, 0, 12);
     let w = village(&[(low, Block::BELL), (high, Block::BELL)]);
     let mut e = Entities::new(11);
     let i = villager(&mut e, DVec3::new(0.5, 0.0, 0.5));
     run(&mut e, &w, 40);
     assert_eq!(v(&e, i).meeting, Some(low));
     assert_eq!(e.claimed_meetings.get(&low), Some(&1));
+}
+
+#[test]
+fn pois_past_the_follow_range_are_retried_not_claimed() {
+    // 20 blocks away: no path within the villager's 16-block follow range.
+    let bed = IVec3::new(20, 0, 0);
+    let w = village(&[(bed, Block::BED_HEAD)]);
+    let mut e = Entities::new(14);
+    let i = villager(&mut e, DVec3::new(0.5, 0.0, 0.5));
+    run(&mut e, &w, 40);
+    assert_eq!(v(&e, i).home, None);
+    assert_eq!(v(&e, i).acquire[Memory::Home as usize].cache.len(), 1);
 }
 
 #[test]

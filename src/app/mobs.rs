@@ -326,7 +326,7 @@ impl Game {
         }
         for m in &mut self.mobs.entities.mobs {
             if let Some(v) = &mut m.villager {
-                v.customer = customers.iter().find(|c| c.0 == v.id).map(|c| c.1);
+                v.set_customer(customers.iter().find(|c| c.0 == v.id).map(|c| c.1));
                 v.trading = v.customer.is_some() || (attended && self.pads.trading(v.id));
             }
         }
