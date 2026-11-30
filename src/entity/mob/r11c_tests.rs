@@ -112,6 +112,16 @@ fn tame_cats_lie_on_beds_and_sit_on_lit_furnaces() {
     let mut lay = false;
     for _ in 0..400 {
         e.update(0.05, &w, &c);
+        if std::env::var("R11C_DEBUG").is_ok() {
+            let m = &e.mobs[i];
+            eprintln!(
+                "lie t pos {:?} move {:?} lie_run {} sit {:?}",
+                m.pos,
+                holder(&e, i, MOVE),
+                m.slot_running(Slot::Own(feline::LIE)),
+                m.animal.as_ref().map(|a| (a.sitting, a.sit_pose))
+            );
+        }
         if e.mobs[i].cat_lying() {
             lay = true;
             assert_eq!(holder(&e, i, MOVE), Some(Slot::Own(feline::LIE)));
@@ -358,6 +368,17 @@ fn parrots_wander_to_trees() {
         e.update(0.05, &w, &c);
         if e.mobs[i].slot_running(Slot::Own(parrot::WANDER)) {
             wandered = true;
+        }
+        if std::env::var("R11C_DEBUG").is_ok() {
+            let m = &e.mobs[i];
+            eprintln!(
+                "parrot pos {:?} move {:?} idle {} ticks {} any {}",
+                m.pos,
+                holder(&e, i, MOVE),
+                m.idle,
+                m.goals.ticks,
+                m.goals.sel.any_running()
+            );
         }
         if e.mobs[i].pos.distance(DVec3::new(2.5, 2.0, 2.5)) < 1.2 {
             break;

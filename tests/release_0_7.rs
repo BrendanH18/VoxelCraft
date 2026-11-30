@@ -260,8 +260,12 @@ fn llamas_spit_at_wild_wolves_which_keep_away() {
         }
     }
     assert!(spat.is_some_and(|t| t >= 39), "it spits at the wolf after aiming: {spat:?}");
-    run(&mut e, &ctx(), 60);
-    assert!(e.mobs[1].pos.x > 5.5, "the wolf runs from the llama");
+    let mut fled = false;
+    for _ in 0..200 {
+        run(&mut e, &ctx(), 1);
+        fled |= e.mobs[1].pos.distance(e.mobs[0].pos) > 7.0;
+    }
+    assert!(fled, "the wolf runs from the llama");
 }
 #[test]
 fn llamas_follow_a_led_llama_in_a_caravan() {

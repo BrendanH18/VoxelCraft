@@ -157,7 +157,12 @@ impl<W: MobWorld + ?Sized> super::mob::selector::Host for PolarTargets<'_, W> {
             0 => {
                 let Some((foe, stamp)) = self.s.hurt else { return false };
                 let universal = self.e.neutral_universal_anger && matches!(foe, Foe::Player(_));
-                return stamp != self.s.hurt_seen && !universal && self.e.polar_aim(foe, self.ctx).is_some();
+                // `canAttack`: no player on Peaceful.
+                let peaceful = self.e.difficulty == Difficulty::Peaceful && matches!(foe, Foe::Player(_));
+                return stamp != self.s.hurt_seen
+                    && !universal
+                    && !peaceful
+                    && self.e.polar_aim(foe, self.ctx).is_some();
             }
             1 => {
                 if baby || self.rng.next_int(super::mob::selector::reduced(20) as u32) != 0 || !self.cub {
@@ -260,8 +265,11 @@ impl Entities {
             let s = m.polar_bear.as_mut().unwrap();
             if i == index {
                 // R11c: its own `HurtByTargetGoal` takes the hurt on the
-                // next full update (`getLastHurtByMobTimestamp`).
+                // next full update (`getLastHurtByMobTimestamp`); the anger
+                // is held from the hurt, as before.
                 s.hurt = Some((foe, now as u32 ^ 0x8000_0000));
+                s.angry_at = (!universal).then_some(foe);
+                s.anger_end = end(now, &mut self.rng);
                 continue;
             }
             // A cub's goal alerts the adults (`alertOther`: `setTarget`).
