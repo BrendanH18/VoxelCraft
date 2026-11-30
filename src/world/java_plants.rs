@@ -330,7 +330,25 @@ fn test(pred: &Value, r: &mut Reader, p: IVec3) -> bool {
                 _ => false,
             })
         }
-        "would_survive" => state(&pred["state"]).is_some_and(|(b, _)| b.can_stay_on(r.get(at - IVec3::Y))),
+        "would_survive" => state(&pred["state"]).is_some_and(|(b, _)| {
+            if b == Block::CACTUS {
+                // R8c: `CactusBlock.canSurvive`: nothing solid (or lava)
+                // beside it, a cactus or `#supports_cactus` (sand) below and
+                // no liquid above.
+                let sides = [IVec3::X, -IVec3::X, IVec3::Z, -IVec3::Z]
+                    .into_iter()
+                    .all(|d| {
+                        let n = r.get(at + d);
+                        !n.is_solid() && n != Block::LAVA
+                    });
+                let below = r.get(at - IVec3::Y);
+                sides
+                    && matches!(below, Block::CACTUS | Block::SAND | Block::RED_SAND)
+                    && !r.get(at + IVec3::Y).is_fluid()
+            } else {
+                b.can_stay_on(r.get(at - IVec3::Y))
+            }
+        }),
         "solid" => r.get(at).is_solid(),
         "replaceable" => {
             let b = r.get(at);

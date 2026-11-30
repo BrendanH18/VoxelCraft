@@ -2798,23 +2798,36 @@ mod lever_puzzle_tests {
     /// Whether air (anything without collision) joins the corridor in front
     /// of the levers to the hidden chest, within the temple's box.
     fn reachable(w: &World, bounds: Bounds, from: IVec3, chest: IVec3) -> bool {
-        let mut seen = rustc_hash::FxHashSet::default();
-        let mut queue = vec![from];
-        while let Some(p) = queue.pop() {
-            if !bounds.contains(p) || !seen.insert(p) {
-                continue;
-            }
+        path(w, bounds, from, chest).is_some()
+    }
+
+    /// The air path from `from` to a cell beside `chest`, if any.
+    fn path(w: &World, bounds: Bounds, from: IVec3, chest: IVec3) -> Option<Vec<(IVec3, Block)>> {
+        let mut parent: FxHashMap<IVec3, IVec3> = FxHashMap::default();
+        let mut queue = std::collections::VecDeque::from([from]);
+        parent.insert(from, from);
+        while let Some(p) = queue.pop_front() {
             if (p - chest).abs().element_sum() == 1 {
-                return true;
+                let mut out = vec![(p, w.get_block(p).unwrap_or(Block::AIR))];
+                let mut at = p;
+                while at != from {
+                    at = parent[&at];
+                    out.push((at, w.get_block(at).unwrap_or(Block::AIR)));
+                }
+                return Some(out);
             }
             if w.get_block(p).is_none_or(|b| b.is_solid()) {
                 continue;
             }
             for d in [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z] {
-                queue.push(p + d);
+                let q = p + d;
+                if bounds.contains(q) && !parent.contains_key(&q) {
+                    parent.insert(q, p);
+                    queue.push_back(q);
+                }
             }
         }
-        false
+        None
     }
 
     #[test]
@@ -2873,7 +2886,13 @@ mod lever_puzzle_tests {
                 }
                 reachable(&w, bounds, corridor, chest)
             };
-            assert!(!run(&[]), "rot {rot}: the hidden chest starts closed off");
+            let start = fresh();
+            let open = path(&start, bounds, corridor, chest);
+            assert!(
+                open.is_none(),
+                "rot {rot}: the hidden chest starts closed off; chest {chest}, corridor {corridor}, path {:?}",
+                open.map(|p| p.into_iter().map(|(q, b)| (q - chest, b.name())).collect::<Vec<_>>())
+            );
             let mut opening = Vec::new();
             let mut sequences: Vec<Vec<usize>> = vec![vec![]];
             for _ in 0..4 {
