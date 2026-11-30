@@ -2246,6 +2246,19 @@ impl Game {
                 if let Some(age) = self.gateway_age.take()
                     && let Some(fight) = &mut self.mobs.entities.fight
                 {
+                    // Gateways within 24 blocks join the fight's list if
+                    // they aren't in it, so a fresh capture world shows them.
+                    let at = self.session.player.pos.floor().as_ivec3();
+                    for dy in -24..=24 {
+                        for dz in -24..=24 {
+                            for dx in -24..=24 {
+                                let p = at + IVec3::new(dx, dy, dz);
+                                if self.world.get_block(p) == Some(Block::END_GATEWAY) {
+                                    fight.gateway_entities.placed(p);
+                                }
+                            }
+                        }
+                    }
                     for g in &mut fight.gateway_entities.list {
                         (g.age, g.cooldown) = (age, 0);
                     }
