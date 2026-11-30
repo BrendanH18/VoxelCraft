@@ -193,6 +193,26 @@ pub fn placed(raw: Block, look: Vec3, horizontal: Facing, powered: bool) -> Opti
 /// bottom and two sides follow the orientation; `crafting` lights the front,
 /// sides and top, `triggered` the back, sides and top. The layers are not
 /// rotated within a face.
+/// v1.0 second gap round R6b: the layer of the baked crafter model's
+/// texture slot `slot` (`#bottom`, `#top`, `#north` the front, `#south` the
+/// back, `#west`, `#east`), as `crafter`, `crafter_triggered`,
+/// `crafter_crafting` and `crafter_crafting_triggered` name them.
+pub const fn java_layer(slot: u8, triggered: bool, crafting: bool) -> u16 {
+    match slot {
+        0 => BOTTOM,
+        1 if crafting => TOP_CRAFTING,
+        1 if triggered => TOP_TRIGGERED,
+        1 => TOP,
+        2 if crafting => FRONT_CRAFTING,
+        2 => FRONT,
+        3 if triggered || crafting => BACK_TRIGGERED,
+        3 => BACK,
+        _ if crafting => SIDE_CRAFTING,
+        _ if triggered => SIDE_TRIGGERED,
+        _ => SIDE,
+    }
+}
+
 pub const fn registry(id: u16) -> (&'static str, RenderKind, [u16; 6]) {
     const fn same(a: IVec3, b: IVec3) -> bool {
         a.x == b.x && a.y == b.y && a.z == b.z

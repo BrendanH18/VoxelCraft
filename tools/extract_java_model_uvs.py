@@ -826,6 +826,56 @@ def baked_families(jar, baked, fixture):
         "j_propagules",
         True,
     )
+    # Vines: row = the wall (south, north, east, west), a vine on that wall
+    # alone.
+    multipart(
+        "J_VINES",
+        "vine",
+        [{d: str(d == f).lower() for d in ("north", "east", "south", "west", "up")} for f in facings],
+        ["vine"],
+        "j_vines",
+    )
+    # Crafters: row = orientation (`crafter::ORIENTATIONS`) * 4 + triggered
+    # * 2 + crafting.
+    orientations = [
+        "down_east",
+        "down_north",
+        "down_south",
+        "down_west",
+        "up_east",
+        "up_north",
+        "up_south",
+        "up_west",
+        "west_up",
+        "east_up",
+        "north_up",
+        "south_up",
+    ]
+    simple(
+        "J_CRAFTERS",
+        "crafter",
+        [
+            f"crafting={c},orientation={o},triggered={t}"
+            for o in orientations
+            for t in ("false", "true")
+            for c in ("false", "true")
+        ],
+        ["bottom", "top", "north", "south", "west", "east"],
+        "j_crafters",
+    )
+    # Vaults: row = ominous * 16 + state * 4 + facing.
+    simple(
+        "J_VAULTS",
+        "vault",
+        [
+            f"facing={f},ominous={o},vault_state={v}"
+            for o in ("false", "true")
+            for v in ("inactive", "active", "unlocking", "ejecting")
+            for f in facings
+        ],
+        ["front", "side", "top", "bottom"],
+        "j_vaults",
+    )
     # Sniffer eggs: row = hatch.
     simple(
         "J_SNIFFER_EGGS",

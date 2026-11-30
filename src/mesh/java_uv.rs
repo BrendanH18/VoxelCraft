@@ -231,6 +231,13 @@ pub(super) enum JKind {
     SmallDripleaf,
     Propagule,
     SnifferEgg,
+    /// The vine's plane, in the cell's (foliage-tinted) layer.
+    Vine,
+    Crafter {
+        triggered: bool,
+        crafting: bool,
+    },
+    Vault,
 }
 
 /// v1.0 second gap round R6: the cross-shaped blocks drawn from baked
@@ -276,7 +283,14 @@ pub(super) fn cube_model(b: Block) -> bool {
     // Id ranges only (`redstone_blocks::component`'s retracted pistons and
     // sticky pistons, and observers): the mesher asks this of every
     // opaque cell it draws.
-    matches!(b.0, 1329..=1334 | 1341..=1346 | 1365..=1376)
+    matches!(b.0, 1329..=1334 | 1341..=1346 | 1365..=1376) || crate::world::crafter::owns(b.0)
+}
+
+/// v1.0 second gap round R6b: the cutout blocks drawn from baked faces
+/// (beds and vaults), meshed with the shaped blocks (by id range: the
+/// mesher asks this of every cutout cell).
+pub(super) fn cutout_model(b: Block) -> bool {
+    bed_model(b) || (crate::world::trial::VAULT_FIRST..=crate::world::trial::VAULT_LAST).contains(&b.0)
 }
 
 /// v1.0 second gap round R6b: beds, drawn from Java's baked models instead
@@ -544,6 +558,19 @@ fn ux01_family(b: Block, neighbour: &impl Fn(Facing) -> Block) -> Option<JModel>
         let stage = usize::from(b.0 - crate::world::sniffer_egg::EGG.0).min(2);
         return m(J_SNIFFER_EGGS[stage], JKind::SnifferEgg);
     }
+    // A vine on one wall (the game keeps no more): Java's multipart with
+    // that side alone.
+    if let Some(wall) = ob::vine_wall(b) {
+        return m(J_VINES[facing_index(wall)], JKind::Vine);
+    }
+    if let Some(c) = crate::world::crafter::decode(b) {
+        let row = usize::from(c.orientation) * 4 + usize::from(c.triggered) * 2 + usize::from(c.crafting);
+        return m(J_CRAFTERS[row], JKind::Crafter { triggered: c.triggered, crafting: c.crafting });
+    }
+    // Vaults: the game's index is Java's row (facing, state, ominous).
+    if let Some(i) = b.0.checked_sub(crate::world::trial::VAULT_FIRST).filter(|&i| i < 32) {
+        return m(J_VAULTS[usize::from(i)], JKind::Vault);
+    }
     None
 }
 
@@ -671,6 +698,19 @@ impl JModel {
                 [crate::world::overworld_blocks::t::MANGROVE_PROPAGULE, a::PROPAGULE_HANGING][usize::from(tex.min(1))]
             }
             JKind::SnifferEgg => b.info().tex[0],
+            JKind::Vine => return layer,
+            // `#bottom`, `#top`, `#north` (the front), `#south` (the back),
+            // `#west`, `#east`: the model's own textures by state, as
+            // `crafter.json` names them (the game's one side texture for
+            // both sides).
+            JKind::Crafter { triggered, crafting } => crate::world::crafter::java_layer(tex, triggered, crafting),
+            // `#front`, `#side`, `#top`, `#bottom`: the state's own layers.
+            JKind::Vault => {
+                let t = b.info().tex;
+                let front = crate::world::trial::vault(b).map_or(t[5], |(facing, _, _)| t[facing.face()]);
+                let side = crate::world::trial::vault(b).map_or(t[0], |(facing, _, _)| t[facing.clockwise().face()]);
+                [front, side, t[2], t[3]][usize::from(tex.min(3))]
+            }
             // `#base` (cobblestone), `#lever`.
             JKind::Lever => [t::COBBLESTONE, a::LEVER][usize::from(tex.min(1))],
             // `#side`, `#top`, `#bottom`, `#inside` (Java's `cauldron_inner`).

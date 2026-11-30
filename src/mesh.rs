@@ -803,9 +803,9 @@ fn mesh_region(r: &Region, foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE], origin: glam
                                 }
                                 false
                             }
-                            // v1.0 second gap round R6b: beds are Java's baked
-                            // models, drawn with the shaped blocks.
-                            RenderKind::Cutout if java_uv::bed_model(b) => {
+                            // v1.0 second gap round R6b: beds and vaults are
+                            // Java's baked models, drawn with the shaped blocks.
+                            RenderKind::Cutout if java_uv::cutout_model(b) => {
                                 if face == 0 {
                                     shaped_cells.push((i as usize, Boxes::new()));
                                 }
@@ -1037,7 +1037,12 @@ fn mesh_region(r: &Region, foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE], origin: glam
                             | (layer >> 10 & 1) << 17
                             | (face as u32) << 18
                             | (layer >> 11 & 1) << 30,
-                        (layer & 255) | 255 << 8 | plane << 26 | DETAIL,
+                        // v1.0 second gap round R6b: Java's rail models
+                        // (`rail_flat`, `rail_curved`, the raised templates)
+                        // give the down face `uv [0, 16, 16, 0]`, the
+                        // planar UVs mirrored in v (symmetry 2, the second
+                        // spare bit).
+                        (layer & 255) | 255 << 8 | u32::from(face == 3) << 20 | plane << 26 | DETAIL,
                         light,
                     ]);
                 }
@@ -2369,7 +2374,7 @@ mod tests {
             use crate::world::overworld_blocks as ob;
             use crate::world::utilities::{Tilt, big_dripleaf};
             let air = Block::AIR;
-            let more: [(Block, &str, &str); 19] = [
+            let more: [(Block, &str, &str); 24] = [
                 (crate::world::scaffolding::state(0, false, false), "j_scaffolding", "bottom=false"),
                 (crate::world::scaffolding::state(3, true, false), "j_scaffolding", "bottom=true"),
                 (Block(202), "j_end_portal_frames", "eye=false,facing=east"),
@@ -2397,6 +2402,23 @@ mod tests {
                 (ob::MANGROVE_PROPAGULE, "j_propagules", "age=0,hanging=false"),
                 (ob::hanging_propagule(3), "j_propagules", "age=3,hanging=true"),
                 (crate::world::sniffer_egg::EGG, "j_sniffer_eggs", "hatch=0"),
+                (ob::vine(Facing::East), "j_vines", "north=false,east=true,south=false,west=false,up=false"),
+                (ob::vine(Facing::North), "j_vines", "north=true,east=false,south=false,west=false,up=false"),
+                (
+                    crate::world::crafter::encode(crate::world::crafter::State {
+                        orientation: 2,
+                        triggered: true,
+                        crafting: false,
+                    }),
+                    "j_crafters",
+                    "crafting=false,orientation=down_south,triggered=true",
+                ),
+                (crate::world::trial::VAULT, "j_vaults", "facing=south,ominous=false,vault_state=inactive"),
+                (
+                    Block(crate::world::trial::VAULT_FIRST + 16 + 3 * 4 + 2),
+                    "j_vaults",
+                    "facing=east,ominous=true,vault_state=ejecting",
+                ),
             ];
             for (b, family, label) in more {
                 cases.push((b, air, family, label.into()));
@@ -2437,6 +2459,23 @@ mod tests {
             let drawn = check_java_faces(&mesh, &fixture[family][&label], &what);
             assert!(!drawn.is_empty(), "{what}");
             assert!(drawn.iter().all(|&(_, l)| l != 0 || family == "j_bells"), "{what}: a layer for every face");
+        }
+    }
+
+    /// v1.0 second gap round R6b: a rail's underside takes Java's UVs (the
+    /// models' `down` face `uv [0, 16, 16, 0]`: the planar UVs mirrored in
+    /// v), its top the planar default, flat, sloped and curved alike.
+    #[test]
+    fn rail_undersides_mirror_v_as_javas_models() {
+        for b in [Block::rail(crate::world::block::RailShape::ALL[0]), Block(506), Block(503)] {
+            let m = mesh_blocks(&[([5, 5, 5], b)]);
+            let rails: Vec<_> = m.quads.iter().filter(|q| q[1] & DETAIL != 0 && (q[0] >> 18 & 7) >= 2).collect();
+            assert!(rails.iter().any(|q| q[0] >> 18 & 7 == 3) && rails.iter().any(|q| q[0] >> 18 & 7 == 2));
+            for q in rails {
+                let down = q[0] >> 18 & 7 == 3;
+                assert_eq!(q[1] >> 20 & 1 == 1, down, "{b:?} face {}", q[0] >> 18 & 7);
+                assert_eq!(q[1] >> 16 & 15, 0, "{b:?}: the bounds stay the cell's");
+            }
         }
     }
 

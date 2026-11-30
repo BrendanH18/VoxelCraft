@@ -467,8 +467,15 @@ fn vs_main(@builtin(vertex_index) vi: u32, @location(1) offset: vec3<f32>, @loca
         } else if axis == 2u {
             corner = base + vec3<u32>(across, t, along);
         }
+        // v1.0 second gap round R6b: Java's `cross` and `tinted_cross`
+        // planes run from 0.8 to 15.2 turned 45 degrees and rescaled, so an
+        // upright cross spans 0.05 to 0.95 of the cell.
+        var spread = vec3<f32>(corner);
+        if axis == 0u {
+            spread = vec3<f32>(base) + vec3<f32>(0.05 + 0.9 * f32(across), f32(up), 0.05 + 0.9 * f32(t));
+        }
         // v1.0 gap track 6c: word 0 bits 24-26 name the plant's offset kind.
-        local = vec3<f32>(corner) + block_offset((w0 >> 24u) & 7u, column.x, column.y);
+        local = spread + block_offset((w0 >> 24u) & 7u, column.x, column.y);
         uv = vec2<f32>(f32(t), f32(1u - up));
     } else {
         let d = face >> 1u;
@@ -738,16 +745,21 @@ fn fs_opaque(in: VsOut) -> @location(0) vec4<f32> {
 }
 
 @fragment
-fn fs_cutout(in: VsOut) -> @location(0) vec4<f32> {
+fn fs_cutout(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     // Fire occupies layers 89..95 (soul fire 1300..1306) and animates entirely on the GPU.
     // v1.0 final track F3: or Java's second texture, packed in FIRE_1.
     let soul = in.layer == 1300u;
     let fire = in.layer == 89u || soul;
+    // v1.0 second gap round R6b: Java draws a cross plane's two sides as
+    // faces of their own, neither mirrored; the game's one double-sided
+    // quad turns u round on its back.
+    let cross_back = !front && !fire && ((in.variant.w >> 4) & 7) >= 6;
+    let uv = select(in.uv, vec2<f32>(1.0 - in.uv.x, in.uv.y), cross_back);
     let frame = u32(g.sun.w * 10.0) % 7u;
     let second = fire && ((u32(in.variant.w) >> 8u) & 1u) == 1u;
     let fire_layer = select(select(89u, 1300u, soul) + frame, FIRE_1 + frame / 3u, second);
     let layer = select(in.layer, fire_layer, fire);
-    var tex = sample_block(in.uv, layer);
+    var tex = sample_block(uv, layer);
     if second {
         tex = fire_1_color(tex, frame % 3u, soul);
     }
