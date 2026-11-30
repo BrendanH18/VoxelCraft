@@ -33,10 +33,10 @@ impl Game {
     pub(super) fn update_items(&mut self) {
         self.spawn_world_drops();
         for cell in std::mem::take(&mut self.world.brews_done) {
-            // Java's brewing stand bubbling as a brew finishes.
+            // Level event 1035: `BREWING_STAND_BREW`, `BLOCKS`, 1, 1 (R16:
+            // its own event).
             let at = cell.as_dvec3() + DVec3::splat(0.5);
-            // The brewing stand's bubbling is `BLOCKS` in Java.
-            self.audio.play_in(SoundSource::Blocks, crate::audio::sounds::Sound::Swim, Some(at), 0.5, (1.6, 1.9));
+            self.audio.play_event(voxelcraft::event_cues::Cue::BrewingStandBrew, Some(at), None);
         }
         for stack in self.session.inventory.take_spill() {
             self.mobs.entities.throw(stack, self.session.player.eye(), self.session.player.forward().as_dvec3());
@@ -125,14 +125,6 @@ impl Game {
             if self.session.vitals.is_dead() || self.session.sleeping.is_some() {
                 return;
             }
-            // `ThrownEnderpearl` plays the landing sound as `PLAYERS`.
-            self.audio.play_in(
-                SoundSource::Players,
-                Sound::Teleport,
-                Some(self.session.player.pos + DVec3::Y),
-                0.8,
-                (0.9, 1.1),
-            );
             self.session.player.pos = pos;
             self.session.player.vel = DVec3::ZERO;
             self.session.vitals.reset_fall();
@@ -141,12 +133,11 @@ impl Game {
         } else if let Some(bot) = self.agents.by_id_mut(owner)
             && bot.active
         {
-            let from = bot.agent.session.player.pos;
-            if bot.agent.pearl_teleport(pos, &mut self.mobs.entities) {
-                self.audio.play_in(SoundSource::Players, Sound::Teleport, Some(from + DVec3::Y), 0.8, (0.9, 1.1));
-            }
+            bot.agent.pearl_teleport(pos, &mut self.mobs.entities);
         }
-        self.audio.play_in(SoundSource::Players, Sound::Teleport, Some(pos + DVec3::Y), 0.8, (0.9, 1.1));
+        // `ThrownEnderpearl.playSound`: `PLAYER_TELEPORT` where it landed,
+        // `PLAYERS`, 1, 1 (R16: its own event, once).
+        self.audio.play_event(voxelcraft::event_cues::Cue::PlayerTeleport, Some(pos), None);
     }
 
     /// Q: drops one of the selected item, or the whole stack with Ctrl.
@@ -355,8 +346,19 @@ pub(super) fn shot_sound(audio: &mut Audio, ranged: voxelcraft::session::ranged:
     use voxelcraft::session::ranged::Ranged;
     match ranged {
         Ranged::Drawing => {}
-        Ranged::CrossbowLoaded { from } => audio.play(Sound::Bow, Some(from), 0.5, (0.55, 0.65)),
-        Ranged::CrossbowFired { from } => audio.play(Sound::Bow, Some(from), 0.9, (1.25, 1.35)),
+        // R16: `CrossbowItem`'s own events: the loading end at 1 and
+        // `1 / (r × 0.5 + 1) + 0.2`, the shot at 1 and `getShotPitch`
+        // (`1 / (r × 0.5 + 1.8) + 0.53` for the middle arrow).
+        Ranged::CrossbowLoaded { from } => {
+            let pitch = voxelcraft::event_cues::Pitch::Ratio(1.0, 0.5, 1.0).roll(audio.uniform(), 0.0) + 0.2;
+            let sound = Sound::Illager(crate::entity::illager::Cue::CrossbowLoaded);
+            audio.play_in(SoundSource::Players, sound, Some(from), 1.0, (pitch, pitch));
+        }
+        Ranged::CrossbowFired { from } => {
+            let pitch = voxelcraft::event_cues::Pitch::Ratio(1.0, 0.5, 1.8).roll(audio.uniform(), 0.0) + 0.53;
+            let sound = Sound::Illager(crate::entity::illager::Cue::CrossbowShoot);
+            audio.play_in(SoundSource::Players, sound, Some(from), 1.0, (pitch, pitch));
+        }
         Ranged::ArrowShot { from, power } => {
             let pitch = (1.0 + 0.2 * (1.0 - power), 1.1 + 0.2 * (1.0 - power));
             audio.play(Sound::Bow, Some(from), 0.8, pitch);
@@ -388,8 +390,10 @@ pub(super) fn horn_sound(audio: &mut Audio, instrument: u8, from: DVec3) {
     audio.play_in(SoundSource::Records, Sound::Horn(instrument), Some(from), 1.0, (1.0, 1.0));
 }
 
+/// R16: `EnderEyeItem.use`'s `ENDER_EYE_LAUNCH`, `NEUTRAL`, 1,
+/// `lerp(r, 0.33, 0.5)`.
 pub(super) fn eye_thrown_sound(audio: &mut Audio, from: DVec3) {
-    audio.play_in(SoundSource::Neutral, Sound::Bow, Some(from), 0.5, (0.42, 0.62));
+    audio.play_event(voxelcraft::event_cues::Cue::EnderEyeLaunch, Some(from), None);
 }
 
 /// An eye settling into the frame at `pos`, and the portal opening.

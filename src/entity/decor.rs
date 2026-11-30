@@ -152,6 +152,10 @@ pub struct Decor {
     pub wobble: u8,
     pub sky_light: f32,
     pub block_light: f32,
+    /// v1.0 second gap round R8b: an armor stand's ticks until it can use a
+    /// portal again (`Entity.portalCooldown`), saved as Java's
+    /// `PortalCooldown` (the record's `pc=` tail, written while it runs).
+    pub portal_cooldown: u16,
 }
 
 impl Decor {
@@ -182,6 +186,7 @@ impl Decor {
             wobble: 0,
             sky_light: 1.0,
             block_light: 0.0,
+            portal_cooldown: 0,
         }
     }
 
@@ -287,12 +292,15 @@ impl Decor {
                 let p = self.pos;
                 let a = self.armor.map(stack_to_string);
                 format!("S,{:.3},{:.3},{:.3},{},{},{},{},{}", p.x, p.y, p.z, self.yaw, a[0], a[1], a[2], a[3])
+                    + &super::portal_travel::cooldown_field(self.portal_cooldown)
             }
         }
     }
 
     pub(super) fn deserialize(text: &str) -> Option<Decor> {
-        let f: Vec<&str> = text.split(',').collect();
+        let mut f: Vec<&str> = text.split(',').collect();
+        // R8b: an armor stand's running portal cooldown.
+        let cooldown = if f.first() == Some(&"S") { super::portal_travel::take_cooldown_field(&mut f) } else { None };
         let int = |i: usize| f.get(i).and_then(|s| s.parse::<i32>().ok());
         let ivec = |i: usize| Some(IVec3::new(int(i)?, int(i + 1)?, int(i + 2)?));
         match *f.first()? {
@@ -321,6 +329,7 @@ impl Decor {
                     // An unreadable slot is lost on its own, not the whole stand.
                     d.armor[i] = stack_from_str(f[5 + i]).flatten();
                 }
+                d.portal_cooldown = cooldown.unwrap_or(0);
                 Some(d)
             }
             _ => None,
@@ -391,15 +400,22 @@ pub fn clicked_slot(armor: &[Option<Stack>; 4], y: f64) -> Option<ArmorPiece> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
     Placed(Kind),
-    /// An item went into a frame (`ITEM_FRAME_ADD_ITEM`).
-    ItemAdded,
-    ItemRotated,
-    ItemRemoved,
+    /// An item went into a frame (`ITEM_FRAME_ADD_ITEM`; a glow frame's own).
+    ItemAdded {
+        glow: bool,
+    },
+    ItemRotated {
+        glow: bool,
+    },
+    ItemRemoved {
+        glow: bool,
+    },
     Broken(Kind),
     /// A first hit on an armor stand.
     Wobbled,
-    /// An armor stand took or gave a piece.
-    Equipped,
+    /// An armor stand took or gave a piece; the item it now wears there
+    /// (v1.0 second gap round R16: its equip sound).
+    Equipped(Option<Item>),
     /// The decoration took the click but nothing happened (Java's `FAIL`).
     Refused,
 }
@@ -508,17 +524,17 @@ impl Entities {
         let held = inventory.get(slot);
         let d = &mut self.decor[i];
         match d.kind {
-            Kind::Frame { .. } => {
+            Kind::Frame { glow } => {
                 if d.item.is_some() {
                     d.rotation = (d.rotation + 1) % ROTATIONS;
-                    return Some((at, Effect::ItemRotated));
+                    return Some((at, Effect::ItemRotated { glow }));
                 }
                 let stack = held?;
                 d.item = Some(Stack { count: 1, ..stack });
                 if !creative {
                     inventory.take_one(slot);
                 }
-                Some((at, Effect::ItemAdded))
+                Some((at, Effect::ItemAdded { glow }))
             }
             Kind::Painting(_) => None,
             Kind::Stand => {
@@ -547,7 +563,7 @@ impl Entities {
                         inventory.slots[slot] = worn;
                     }
                 }
-                Some((at, Effect::Equipped))
+                Some((at, Effect::Equipped(d.armor[piece as usize].map(|s| s.item))))
             }
         }
     }
@@ -603,14 +619,14 @@ impl Entities {
         let drops = !creative && rule;
         let d = &mut self.decor[i];
         match d.kind {
-            Kind::Frame { .. } if d.item.is_some() => {
+            Kind::Frame { glow } if d.item.is_some() => {
                 // The framed item pops out; the frame stays.
                 let stack = d.item.take();
                 let spot = drop_spot(d);
                 if let Some(s) = stack.filter(|_| drops) {
                     self.items.push(ItemEntity::new(s, spot, DVec3::ZERO, 0.5, &mut self.rng));
                 }
-                (at, Effect::ItemRemoved)
+                (at, Effect::ItemRemoved { glow })
             }
             Kind::Stand if !creative && d.last_hit.is_none_or(|last| now.saturating_sub(last) > BREAK_WINDOW) => {
                 d.last_hit = Some(now);

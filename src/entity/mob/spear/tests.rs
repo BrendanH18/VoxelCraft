@@ -47,11 +47,11 @@ fn piglins_and_zombified_piglins_roll_golden_spears_at_javas_odds() {
         e.spawn(MobKind::Piglin, DVec3::new(f64::from(i % 64) + 0.5, 0.0, f64::from(i / 64) + 0.5));
         let m = e.mobs.pop().unwrap();
         if m.baby {
-            assert_eq!(m.nether.as_ref().unwrap().weapon, Weapon::None, "babies carry nothing");
+            assert_eq!(m.nether_weapon(), Weapon::None, "babies carry nothing");
             continue;
         }
         adults += 1;
-        match m.nether.as_ref().unwrap().weapon {
+        match m.nether_weapon() {
             Weapon::Crossbow => crossbows += 1,
             Weapon::GoldenSpear => spears += 1,
             w => assert_eq!(w, Weapon::GoldenSword),
@@ -79,7 +79,7 @@ fn piglins_and_zombified_piglins_roll_golden_spears_at_javas_odds() {
 fn golden_spears_save_and_reload() {
     let mut e = Entities::new(4);
     e.mobs.push(Mob::new(MobKind::Piglin, DVec3::new(0.5, 10.0, 0.5), 0.0));
-    e.mobs[0].nether.as_mut().unwrap().weapon = Weapon::GoldenSpear;
+    e.mobs[0].set_nether_weapon(Weapon::GoldenSpear);
     e.mobs[0].persistent = true;
     e.mobs.push(Mob::new(MobKind::ZombifiedPiglin, DVec3::new(3.5, 10.0, 0.5), 0.0));
     e.mobs[1].held = Some(Weapon::GoldenSpear);
@@ -89,7 +89,7 @@ fn golden_spears_save_and_reload() {
     let mut back = Entities::new(4);
     back.load_nether_mobs(&text);
     let piglin = back.mobs.iter().find(|m| m.kind == MobKind::Piglin).unwrap();
-    assert_eq!(piglin.nether.as_ref().unwrap().weapon, Weapon::GoldenSpear);
+    assert_eq!(piglin.nether_weapon(), Weapon::GoldenSpear);
     assert_eq!(piglin.holds_spear(), Some(Tier::Gold));
     let zombified = back.mobs.iter().find(|m| m.kind == MobKind::ZombifiedPiglin).unwrap();
     assert_eq!(zombified.held, Some(Weapon::GoldenSpear));
@@ -141,7 +141,7 @@ fn piglins_fight_with_golden_spears() {
     let mut e = Entities::new(4);
     e.mobs.push(Mob::new(MobKind::Piglin, DVec3::new(0.5, 0.0, 0.5), 0.0));
     e.mobs[0].persistent = true;
-    e.mobs[0].nether.as_mut().unwrap().weapon = Weapon::GoldenSpear;
+    e.mobs[0].set_nether_weapon(Weapon::GoldenSpear);
     let player = DVec3::new(14.5, 0.0, 0.5);
     let c = ctx(vec![Target::new(PlayerId(1), player, true)], Dimension::Nether);
     let mut seen = Vec::new();

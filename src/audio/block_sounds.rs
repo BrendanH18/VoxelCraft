@@ -300,6 +300,13 @@ pub fn warm() {
 /// Java block's.
 pub fn sound_type(block: Block) -> Option<(&'static str, SoundType)> {
     let t = table();
+    // v1.0 second gap round R16: `DecoratedPotBlock.getSoundType`, the
+    // cracked pot's own type (it breaks with `decorated_pot.shatter`).
+    if crate::world::utilities::decorated_pot_of(block).is_some_and(|(_, cracked, _)| cracked)
+        && let Some(cracked) = t.types.iter().find(|(n, _)| n == "DECORATED_POT_CRACKED")
+    {
+        return Some((cracked.0.as_str(), cracked.1));
+    }
     let i = *t.by_state.get(block.0 as usize)?;
     t.types.get(i as usize).map(|(n, s)| (n.as_str(), *s))
 }
@@ -313,7 +320,7 @@ pub const GAIN: [f32; 5] = [1.0, 0.9, 0.55 / 0.15, 0.45 / 0.25, 0.8 / 0.5];
 /// What to play for `cue` of `block`: the sound, gain and pitch, by Java's
 /// formulas; the shared material sound for states with no Java block.
 pub fn play(block: Block, cue: BlockCue) -> Option<(Sound, f32, f32)> {
-    let Some((_, t)) = sound_type(block) else {
+    let Some((name, t)) = sound_type(block) else {
         let m = super::sounds::material(block);
         let sound = match cue {
             BlockCue::Break => Sound::Break(m),
@@ -329,19 +336,32 @@ pub fn play(block: Block, cue: BlockCue) -> Option<(Sound, f32, f32)> {
         };
         return Some((sound, gain, pitch));
     };
-    // Crops have no `block.crop.place`: Java plants them with
-    // `item.crop.plant`. Their family's place cue borrows a buffer it has.
-    let family = t.families[cue as usize].or(match cue {
-        BlockCue::Place => t.families[BlockCue::Break as usize],
+    // v1.0 second gap round R16: crops and nether wart plant with
+    // `item.crop.plant` and `item.nether_wart.plant` (their own sounds, no
+    // longer their break family's); an `intentionally_empty` event (the
+    // dried ghast's place, a cactus flower's steps) plays nothing.
+    let plant = match (cue, name) {
+        (BlockCue::Break, "DECORATED_POT_CRACKED") => Some(voxelcraft::event_cues::Cue::DecoratedPotShatter),
+        (BlockCue::Place, "CROP" | "HARD_CROP") => Some(voxelcraft::event_cues::Cue::CropPlant),
+        (BlockCue::Place, "NETHER_WART") => Some(voxelcraft::event_cues::Cue::NetherWartPlant),
         _ => None,
-    })?;
+    };
+    let family = match plant {
+        Some(_) => None,
+        None => Some(t.families[cue as usize]?),
+    };
     let (volume, pitch) = match cue {
         BlockCue::Break | BlockCue::Place => ((t.volume + 1.0) / 2.0, t.pitch * 0.8),
         BlockCue::Step => (t.volume * 0.15, t.pitch),
         BlockCue::Hit => ((t.volume + 1.0) / 8.0, t.pitch * 0.5),
         BlockCue::Fall => (t.volume * 0.5, t.pitch * 0.75),
     };
-    Some((Sound::Block(family, cue), volume * GAIN[cue as usize], pitch))
+    let sound = match (family, plant) {
+        (Some(family), _) => Sound::Block(family, cue),
+        (None, Some(plant)) => Sound::Event(plant),
+        (None, None) => return None,
+    };
+    Some((sound, volume * GAIN[cue as usize], pitch))
 }
 
 // --- Recipes ------------------------------------------------------------------

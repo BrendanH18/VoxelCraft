@@ -201,7 +201,7 @@ impl Mob {
             || c.players.iter().any(|p| {
                 p.alive
                     && !p.spectator
-                    && p.held_item == Some(Item::TORCHFLOWER_SEEDS)
+                    && p.holds(|i| i == Item::TORCHFLOWER_SEEDS)
                     && p.pos.distance_squared(self.pos) < 100.0
             });
         if interrupted {
@@ -276,7 +276,7 @@ impl Entities {
                     || ctx.players.iter().any(|p| {
                         p.alive
                             && !p.spectator
-                            && p.held_item == Some(Item::TORCHFLOWER_SEEDS)
+                            && p.holds(|i| i == Item::TORCHFLOWER_SEEDS)
                             && p.pos.distance_squared(m.pos) < 100.0
                     })
                 {

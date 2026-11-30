@@ -106,6 +106,10 @@ use crate::world::shape::{self, Boxes};
 mod java_uv;
 pub mod variants;
 
+/// v1.0 second gap round R6: the terrain shader's table of baked Java
+/// model faces (plane code 30).
+pub use java_uv::gpu_words as java_face_words;
+
 /// A cross drawn on its side: Java's amethyst buds and clusters on walls
 /// (`facing` north, south, east, west: the cross model turned x 90 and y
 /// 0/180/90/270). Bits: axis (1 x, 2 z) and, in bit 2, pointing the
@@ -159,6 +163,54 @@ pub fn item_face_uvs(block: Block, face: usize, min: [u8; 3], max: [u8; 3], uv: 
         out.iter_mut().for_each(|t| t[a] -= shift);
     }
     out
+}
+
+/// v1.0 second gap round R6: one face of a block item's model baked from
+/// Java's: corners (block units, counter-clockwise seen from the front),
+/// UVs (texture units), texture layer and outward normal.
+pub struct JavaItemFace {
+    pub corners: [[f32; 3]; 4],
+    pub uv: [[f32; 2]; 4],
+    pub layer: u16,
+    pub normal: [f32; 3],
+    /// The face (0 +X .. 5 -Z) its brightness comes from.
+    pub shade: usize,
+}
+
+fn java_faces_of(b: Block, jm: java_uv::JModel) -> Vec<JavaItemFace> {
+    jm.faces
+        .iter()
+        .map(|&id| {
+            let f = java_uv::jface(id);
+            let corners: [[f32; 3]; 4] = std::array::from_fn(|k| f.vertex(k));
+            let uv = std::array::from_fn(|k| f.tex_uv(k));
+            let base = b.info().tex[usize::from(f.dir)] as u32;
+            let layer = jm.layer(b, f, base) as u16;
+            let (a, c) = (glam::Vec3::from(corners[0]), glam::Vec3::from(corners[1]));
+            let normal = (c - a).cross(glam::Vec3::from(corners[2]) - a).normalize_or_zero().to_array();
+            JavaItemFace { corners, uv, layer, normal, shade: usize::from(f.shade) }
+        })
+        .collect()
+}
+
+/// v1.0 second gap round R6: the baked Java faces of the placed state
+/// `block`, for blocks drawn outside the terrain (falling and moving
+/// blocks), where the game draws its whole model from them; `None`
+/// otherwise.
+pub fn java_block_faces(block: Block) -> Option<Vec<JavaItemFace>> {
+    let b = block.canonical();
+    let jm = java_uv::java_model(b, |_| Block::AIR).filter(|jm| jm.replaces())?;
+    Some(java_faces_of(b, jm))
+}
+
+/// v1.0 second gap round R6: the faces of `block`'s item model where it is
+/// Java's unturned block model drawn from baked faces (anvils, grindstones,
+/// lecterns, stonecutters, lightning rods, pistons, observers); `None` for
+/// any other block.
+pub fn java_item_faces(block: Block) -> Option<Vec<JavaItemFace>> {
+    let b = block.canonical();
+    let jm = java_uv::java_item_model(b)?;
+    Some(java_faces_of(b, jm))
 }
 
 /// Margin for adjacent face/corner light, AO and connected shape samples.
@@ -471,9 +523,6 @@ const FACE_OFFSET: [[isize; 3]; 6] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 
 /// bits its UV symmetry, and the light word its one light (bits 0-7) and
 /// texel offset (bits 8-11 u, 12-15 v).
 const PLANE_MODEL: u32 = 29;
-/// v1.0 final F10: the cauldron's body boxes (`utilities::boxes`), drawn
-/// as Java's model; the box after them is its contents.
-const CAULDRON_BODY: usize = 9;
 
 // v1.0 gap track 6c: fine-quad coordinate codes (`chunk.wgsl`'s
 // `fine_coord`): sixteenths 0, 0.8, 6.5, 7, 9, 9.5, 15.2 and 16 for bounds,
@@ -518,6 +567,105 @@ fn fine_quad(
     ]
 }
 
+/// v1.0 second gap round R6: detail plane code 30, a face of a Java model
+/// baked whole ([`java_uv::JFace`]), named by its index in the shader's
+/// face table.
+const PLANE_JAVA_FACE: u32 = 30;
+
+/// v1.0 second gap round R6: the region index beside `i` across face `f`.
+fn beside(i: usize, f: usize) -> usize {
+    let o = FACE_OFFSET[f];
+    (i as isize + o[0] + o[1] * (D * D) as isize + o[2] * D as isize) as usize
+}
+
+/// v1.0 second gap round R6: the baked Java faces of the shaped cell `i`
+/// (block `b`) that the face pass `face` draws: its faces pointing that way
+/// in the block's pass `pass`, and on the first pass its turned faces in
+/// the double-sided cross pass (the shader culls their backs). A face is
+/// culled by its cullface, or when it lies on the cell's edge against an
+/// opaque neighbour. Lit as Java lights it: with ambient occlusion from
+/// the front cell (the neighbour for a face on the edge, else the cell
+/// itself), each vertex taking the corner it is nearest, or flat when the
+/// model has `ambientocclusion: false` or the block emits light
+/// (`ModelBlockRenderer`).
+#[allow(clippy::too_many_arguments)]
+fn push_java_faces(
+    out: &mut [Vec<[u32; 3]>; PASSES],
+    blocks: &[Block],
+    sky: &[u8],
+    blk: &[u8],
+    foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE],
+    i: usize,
+    b: Block,
+    jm: java_uv::JModel,
+    face: usize,
+    pass: usize,
+) {
+    let (x, y, z) = (i % D - MARGIN, i / (D * D) - MARGIN, i / D % D - MARGIN);
+    let strides = [1isize, (D * D) as isize, D as isize];
+    let emits = b.emission() > 0;
+    for &id in jm.faces {
+        let f = java_uv::jface(id);
+        let dir = usize::from(f.dir);
+        if if f.turned() { face != 0 } else { dir != face } {
+            continue;
+        }
+        if f.cull < 6 && blocks[beside(i, usize::from(f.cull))].is_opaque() {
+            continue;
+        }
+        let edge = f.on_edge();
+        let front = if edge { beside(i, dir) } else { i };
+        if edge && blocks[front].is_opaque() {
+            continue;
+        }
+        let base = tex::tinted(b.info().tex[dir], foliage[x + z * CHUNK_SIZE]) as u32;
+        let layer = jm.layer(b, f, base);
+        let (ao, light) = if f.no_ao() || emits || jm.flat() {
+            (0xFF, u32::from(sky[front] | blk[front] << 4) * 0x0101_0101)
+        } else {
+            let d = dir / 2;
+            let (u, v) = ((d + 1) % 3, (d + 2) % 3);
+            let (ao, light) = shade_corners(blocks, sky, blk, front as isize, strides[u], strides[v], true);
+            // Each vertex takes the corner of the face it lies toward.
+            let centre = [0, 1, 2].map(|a| f.pos.iter().map(|p| i32::from(p[a])).sum::<i32>());
+            let (mut vao, mut vlight) = (0u32, 0u32);
+            for (k, p) in f.pos.iter().enumerate() {
+                let hi_u = i32::from(p[u]) * 4 > centre[u];
+                let hi_v = i32::from(p[v]) * 4 > centre[v];
+                let c = match (hi_u, hi_v) {
+                    (false, false) => 0,
+                    (true, false) => 1,
+                    (true, true) => 2,
+                    (false, true) => 3,
+                };
+                vao |= ((ao >> (c * 2)) as u32 & 3) << (k * 2);
+                vlight |= ((light >> (c * 8)) as u32 & 255) << (k * 8);
+            }
+            (vao, vlight)
+        };
+        let pass = if f.turned() {
+            CROSS
+        } else if jm.cutout() && pass == OPAQUE {
+            CUTOUT
+        } else {
+            pass
+        };
+        let id = u32::from(id);
+        out[pass].push([
+            (x | y << 6 | z << 12) as u32
+                | (layer >> 8 & 1) << 5
+                | (layer >> 9 & 1) << 11
+                | (layer >> 10 & 1) << 17
+                | (dir as u32) << 18
+                | (id & 511) << 21
+                | (layer >> 11 & 1) << 30
+                | flip_diagonal(ao, light) << 31,
+            (layer & 255) | ao << 8 | (id >> 9 & 511) << 16 | (layer >> 12 & 1) << 25 | PLANE_JAVA_FACE << 26 | DETAIL,
+            light,
+        ]);
+    }
+}
+
 /// Lights and meshes one chunk.
 pub fn build(input: &MeshInput, region: &mut Region) -> MeshData {
     debug_assert!(input.light_sources.is_none(), "mesh input light not resolved");
@@ -554,6 +702,8 @@ fn mesh_region(r: &Region, foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE], origin: glam
     // draws its whole model from the jar, found once (on the +X pass, when
     // the cells are all collected) for the six passes.
     let mut model_cells: Vec<Option<&'static [java_uv::ModelFace]>> = Vec::new();
+    // v1.0 second gap round R6: each shaped cell's baked Java faces, if any.
+    let mut java_cells: Vec<Option<java_uv::JModel>> = Vec::new();
 
     for face in 0..6 {
         for (starts, quads) in face_start.iter_mut().zip(&out) {
@@ -630,12 +780,27 @@ fn mesh_region(r: &Region, foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE], origin: glam
                             }
                             // Low blocks (beds) show their lowered top under anything.
                             RenderKind::Cutout if face == 2 && b.top_drop() > 0 => true,
+                            // v1.0 second gap round R6: pistons and observers,
+                            // whose sides turn with them in Java's models.
+                            RenderKind::Opaque if java_uv::cube_model(b) => {
+                                if face == 0 {
+                                    shaped_cells.push((i as usize, Boxes::new()));
+                                }
+                                false
+                            }
                             // Ice: the only translucent block that isn't a fluid.
                             RenderKind::Opaque | RenderKind::Cutout | RenderKind::Translucent => face_visible(b, n),
+                            // v1.0 second gap round R6: stems and crops are
+                            // Java's baked planes, drawn with the shaped blocks.
+                            RenderKind::Cross if face == 0 && java_uv::cross_model(b.canonical()) => {
+                                shaped_cells.push((i as usize, Boxes::new()));
+                                false
+                            }
                             RenderKind::Cross if face == 0 => {
                                 cross_cells.push(i as usize);
                                 false
                             }
+
                             RenderKind::Shaped if face == 0 && side_cross(b).is_some() => {
                                 cross_cells.push(i as usize);
                                 false
@@ -761,6 +926,19 @@ fn mesh_region(r: &Region, foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE], origin: glam
                     java_uv::model_faces(blocks[i].canonical(), neighbour)
                 })
                 .collect();
+            java_cells = shaped_cells
+                .iter()
+                .map(|&(i, _)| {
+                    let neighbour = |f: Facing| {
+                        let o = f.offset();
+                        let n =
+                            (i as isize + o.x as isize + o.y as isize * (D * D) as isize + o.z as isize * D as isize)
+                                as usize;
+                        blocks[n].canonical()
+                    };
+                    java_uv::java_model(blocks[i].canonical(), neighbour)
+                })
+                .collect();
         }
         for (k, (i, boxes)) in shaped_cells.iter().enumerate() {
             // A waterlogged block draws as its dry original.
@@ -869,11 +1047,17 @@ fn mesh_region(r: &Region, foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE], origin: glam
                 }
                 continue;
             }
+            // v1.0 second gap round R6: Java's baked faces (plane code 30).
+            if let Some(jm) = java_cells[k] {
+                push_java_faces(&mut out, blocks, sky, blk, foliage, i, b, jm, face, pass);
+                if jm.replaces() {
+                    continue;
+                }
+            }
             // v1.0 gap track 6f: Java's whole element layout (bars, hoppers,
             // end rods): each face as the jar's model has it, lit flat (Java
             // draws them without ambient occlusion: the cell's own light, or
             // the neighbour's for a face on the cell's edge), in plane code 29.
-            let cauldron = crate::world::utilities::cauldron_of(b);
             if let Some(faces) = model_cells[k] {
                 for mf in faces.iter().filter(|m| usize::from(m.face) == face) {
                     let depth = if positive { mf.hi[d] } else { mf.lo[d] };
@@ -922,17 +1106,14 @@ fn mesh_region(r: &Region, foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE], origin: glam
                         light,
                     ]);
                 }
-                // v1.0 final F10: a cauldron's contents (its last box) are
-                // still drawn as a box below.
-                if cauldron.is_none() {
-                    continue;
-                }
+                continue;
             }
             // v1.0 gap track 6e: Java's explicit face UVs (`java_uv`).
             let java_uvs = java_uv::has_ops(b);
             let frogspawn = b == crate::world::frog_blocks::FROGSPAWN;
+            let replaced = java_cells[k].map_or(0, |jm| jm.boxes_replaced());
             for (j, bx) in boxes.as_slice().iter().enumerate() {
-                if cauldron.is_some() && model_cells[k].is_some() && j < CAULDRON_BODY {
+                if j < replaced {
                     continue;
                 }
                 // v1.0 gap track 6e: Java's frogspawn is a plane at 1.5/16
@@ -1928,6 +2109,247 @@ mod tests {
     type FixtureFace = (usize, [f32; 3], [f32; 3], Vec<([f32; 3], [f32; 2])>);
     type ModelFixture = std::collections::HashMap<String, std::collections::HashMap<String, Vec<FixtureFace>>>;
 
+    /// v1.0 second gap round R6: a baked fixture face: its game direction,
+    /// texture variable, whether its element turns it, and each vertex
+    /// (blocks) with its UV (texture units), in Java's order.
+    type BakedFace = (usize, String, bool, Vec<([f32; 3], [f32; 2])>);
+    type BakedFixture = std::collections::HashMap<String, std::collections::HashMap<String, Vec<BakedFace>>>;
+
+    fn baked_fixture() -> BakedFixture {
+        serde_json::from_str(include_str!("../tests/fixtures/java/26.3/block_model_faces.json")).unwrap()
+    }
+
+    /// v1.0 second gap round R6: checks that the code-30 quads of the cell
+    /// `[5, 5, 5]` in `m` are exactly Java's baked `faces` (none culled:
+    /// no opaque neighbours), vertex by vertex in Java's order with Java's
+    /// UVs, each turned face in the cross pass and every other in a pass of
+    /// its own direction. Returns each quad's face table entry and layer.
+    fn check_java_faces(m: &MeshData, faces: &[BakedFace], what: &str) -> Vec<(java_uv::JFace, u32)> {
+        let near = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 2.0 / java_uv::J_UNIT);
+        let mut seen = vec![false; faces.len()];
+        let mut out = Vec::new();
+        let cross = m.quads.len() - m.pass_quads(CROSS) as usize;
+        for (n, &q) in m.quads.iter().enumerate() {
+            if q[1] & DETAIL == 0 || q[1] >> 26 & 31 != PLANE_JAVA_FACE || (q[0] >> 18 & 7) >= 6 {
+                continue;
+            }
+            if [q[0] & 31, q[0] >> 6 & 31, q[0] >> 12 & 31] != [5, 5, 5] {
+                continue;
+            }
+            let id = (q[0] >> 21 & 511) | (q[1] >> 16 & 511) << 9;
+            let f = *java_uv::jface(id as u16);
+            assert_eq!(f.turned(), n >= cross, "{what}: face {id} in the cross pass iff turned");
+            assert_eq!((q[0] >> 18 & 7) as u8, f.dir, "{what}: face {id}'s direction");
+            let k = faces
+                .iter()
+                .enumerate()
+                .position(|(k, (dir, _, turned, verts))| {
+                    !seen[k]
+                        && *dir == usize::from(f.dir)
+                        && *turned == f.turned()
+                        && verts.iter().enumerate().all(|(v, (p, t))| near(p, &f.vertex(v)) && near(t, &f.tex_uv(v)))
+                })
+                .unwrap_or_else(|| panic!("{what}: face {id} {:?} isn't one of Java's", f.pos));
+            seen[k] = true;
+            let layer = (q[1] & 255)
+                | (q[0] >> 5 & 1) << 8
+                | (q[0] >> 11 & 1) << 9
+                | (q[0] >> 17 & 1) << 10
+                | (q[0] >> 30 & 1) << 11
+                | (q[1] >> 25 & 1) << 12;
+            out.push((f, layer));
+        }
+        assert!(seen.iter().all(|&s| s), "{what}: Java faces not drawn {seen:?}");
+        out
+    }
+
+    /// v1.0 second gap round R6: a lit repeater's and comparator's glow
+    /// planes (the half-sixteenth elements round the lit torches) and a
+    /// subtracting comparator's front glow, as Java's lit models draw them,
+    /// in the lit torch's layer; a lantern's turned handle planes, standing
+    /// and hanging.
+    #[test]
+    fn diode_glows_and_lantern_handles_are_javas_baked_faces() {
+        use crate::world::redstone_blocks::{comparator as comparator_state, repeater as repeater_state};
+        let fixture = baked_fixture();
+        let facings = [Facing::South, Facing::North, Facing::East, Facing::West];
+        for (fi, java) in facings.into_iter().enumerate() {
+            // The game's facing is the output side, Java's the input.
+            let ours = java.clockwise().clockwise();
+            for delay in 1..=4u8 {
+                let label = format!(
+                    "delay={delay},facing={},locked=false,powered=true",
+                    ["south", "north", "east", "west"][fi]
+                );
+                let b = repeater_state(ours, delay, true);
+                let mesh = mesh_blocks(&[([5, 4, 5], Block::STONE), ([5, 5, 5], b)]);
+                let drawn = check_java_faces(&mesh, &fixture["j_repeater_glows"][&label], &label);
+                assert!(!drawn.is_empty() && drawn.iter().all(|&(_, l)| l == 1116), "{label}");
+                let off = mesh_blocks(&[([5, 4, 5], Block::STONE), ([5, 5, 5], repeater_state(ours, delay, false))]);
+                assert!(check_java_faces(&off, &[], &format!("{label} off")).is_empty());
+            }
+            for subtract in [false, true] {
+                let mode = if subtract { "subtract" } else { "compare" };
+                let label = format!("facing={},mode={mode},powered=true", ["south", "north", "east", "west"][fi]);
+                let b = comparator_state(ours, subtract, true);
+                let mesh = mesh_blocks(&[([5, 4, 5], Block::STONE), ([5, 5, 5], b)]);
+                check_java_faces(&mesh, &fixture["j_comparator_glows"][&label], &label);
+            }
+            let label = format!("facing={},mode=subtract,powered=false", ["south", "north", "east", "west"][fi]);
+            let mesh = mesh_blocks(&[([5, 4, 5], Block::STONE), ([5, 5, 5], comparator_state(ours, true, false))]);
+            check_java_faces(&mesh, &fixture["j_comparator_subtract_glows"][&label], &label);
+        }
+        for hanging in [false, true] {
+            let label = format!("hanging={hanging}");
+            let b = crate::world::mount_states::lantern_block(false, hanging, false);
+            let mut blocks = vec![([5, 5, 5], b)];
+            blocks.push(if hanging { ([5, 6, 5], Block::STONE) } else { ([5, 4, 5], Block::STONE) });
+            let drawn = check_java_faces(&mesh_blocks(&blocks), &fixture["j_lantern_handles"][&label], &label);
+            assert!(drawn.iter().all(|(f, _)| f.turned()), "{label}");
+        }
+    }
+
+    /// v1.0 second gap round R6: each family drawn from Java's baked
+    /// faces meshes exactly its jar model's faces for a state of each kind
+    /// (on glass, or farmland for plants, so no face is culled), every
+    /// face's layer one of the family's, and its item model (where Java's is
+    /// the block model) is the unturned row.
+    #[test]
+    fn java_model_families_mesh_their_baked_faces() {
+        use crate::world::block::Crop;
+        use crate::world::crops::{Fruit, attached, stem_block};
+        use crate::world::redstone_blocks::{observer, piston, piston_head};
+        use crate::world::utilities::{Campfire, campfire};
+        let fixture = baked_fixture();
+        let glass = Block::GLASS;
+        let farmland = Block::FARMLAND;
+        let cases: Vec<(Block, Block, &str, String)> = vec![
+            (Block::ANVIL, glass, "j_anvils", "facing=south".into()),
+            (Block(Block::DAMAGED_ANVIL.0 + 1), glass, "j_anvils", "facing=east".into()),
+            (
+                crate::world::mount_states::grindstone_block(
+                    crate::world::mount_states::AttachFace::Floor,
+                    Facing::North,
+                ),
+                glass,
+                "j_grindstones",
+                "face=floor,facing=north".into(),
+            ),
+            (
+                crate::world::mount_states::grindstone_block(
+                    crate::world::mount_states::AttachFace::Wall,
+                    Facing::East,
+                ),
+                Block::AIR,
+                "j_grindstones",
+                "face=wall,facing=east".into(),
+            ),
+            (
+                crate::world::workstations::lectern_state(Facing::West, false, false),
+                glass,
+                "j_lecterns",
+                "facing=west,has_book=false,powered=false".into(),
+            ),
+            (Block::STONECUTTER.with_facing(Facing::North), glass, "j_stonecutters", "facing=north".into()),
+            (Block::BELL.with_facing(Facing::East), glass, "j_bells", "attachment=floor,facing=east".into()),
+            (Block::CHAIN, Block::AIR, "j_chains", "axis=y,waterlogged=false".into()),
+            (
+                campfire(Campfire { soul: false, lit: true, signal: false, wet: false, facing: Facing::South }),
+                glass,
+                "j_campfires",
+                "facing=south,lit=true,signal_fire=false".into(),
+            ),
+            (
+                campfire(Campfire { soul: true, lit: false, signal: false, wet: false, facing: Facing::West }),
+                glass,
+                "j_campfires",
+                "facing=west,lit=false,signal_fire=false".into(),
+            ),
+            (Block::BREWING_STAND, glass, "j_brewing_stands", "bottles=000".into()),
+            (stem_block(Fruit::Pumpkin, 3), farmland, "j_stems", "age=3".into()),
+            (attached(Fruit::Melon, Facing::North), farmland, "j_attached_stems", "facing=north".into()),
+            (Block::crop(Crop::Carrot, 2), farmland, "j_crops", "age=0".into()),
+            (crate::world::utilities::FLOWER_POT, glass, "j_flower_pots", "".into()),
+            (crate::world::utilities::potted(Block::POPPY).unwrap(), glass, "j_potted_crosses", "".into()),
+            (piston(1, false, false), Block::AIR, "j_pistons", "extended=false,facing=north".into()),
+            (piston(4, true, true), Block::AIR, "j_pistons", "extended=true,facing=up".into()),
+            (piston_head(2, false), Block::AIR, "j_piston_heads", "facing=east,short=false,type=normal".into()),
+            (observer(5, false), Block::AIR, "j_observers", "facing=down,powered=false".into()),
+        ];
+        let mut cases = cases;
+        for n in 1..=4u8 {
+            cases.push((
+                crate::world::colour_blocks::candle::candle(3, n, n == 2, false),
+                glass,
+                "j_candles",
+                format!("candles={n},lit=false,waterlogged=false"),
+            ));
+        }
+        cases.push((crate::world::colour_blocks::candle::cake(0, true), glass, "j_candle_cakes", "lit=false".into()));
+        let name = |f: Facing| ["south", "north", "east", "west"][java_uv::facing_index(f)];
+        for id in [141, 146] {
+            let b = Block(id);
+            let Some(crate::world::block::Shaped::Gate { facing, open }) = b.shaped() else { panic!("{id} a gate") };
+            let label = format!("facing={},in_wall=false,open={open}", name(facing.opposite()));
+            cases.push((b, Block::AIR, "j_fence_gates", label));
+        }
+        for (mount, on) in [(0u8, false), (2, true), (5, false), (7, false), (10, true)] {
+            use crate::world::mount_states::{AttachFace, mount_attach};
+            let (face, facing) = mount_attach(mount);
+            let face = match face {
+                AttachFace::Floor => "floor",
+                AttachFace::Wall => "wall",
+                AttachFace::Ceiling => "ceiling",
+            };
+            let label = format!("face={face},facing={},powered={on}", name(facing));
+            cases.push((
+                crate::world::redstone_blocks::button(mount, on, true),
+                Block::AIR,
+                "j_buttons",
+                label.clone(),
+            ));
+            cases.push((crate::world::redstone_blocks::lever(mount, on), Block::AIR, "j_levers", label));
+        }
+        for (b, below, family, label) in cases {
+            let mut blocks = vec![([5, 5, 5], b)];
+            if below != Block::AIR {
+                blocks.insert(0, ([5, 4, 5], below));
+            }
+            let what = format!("{} {label}", b.name());
+            let (mesh, placed) = mesh_placed(&blocks);
+            assert_eq!(placed.last(), Some(&b), "{what}: placed as asked");
+            let drawn = check_java_faces(&mesh, &fixture[family][&label], &what);
+            assert!(!drawn.is_empty(), "{what}");
+            assert!(drawn.iter().all(|&(_, l)| l != 0 || family == "j_bells"), "{what}: a layer for every face");
+        }
+    }
+
+    /// v1.0 second gap round R6: the item models that are Java's unturned
+    /// block models take the baked faces: the anvil's, grindstone's,
+    /// lectern's, stonecutter's, lightning rod's, piston's and observer's.
+    #[test]
+    fn java_item_models_are_the_unturned_rows() {
+        let fixture = baked_fixture();
+        for (b, family, label) in [
+            (Block::ANVIL, "j_anvils", "facing=south"),
+            (Block::GRINDSTONE, "j_grindstones", "face=floor,facing=north"),
+            (Block::LECTERN, "j_lecterns", "facing=north,has_book=false,powered=false"),
+            (Block::STONECUTTER, "j_stonecutters", "facing=north"),
+            (crate::world::redstone_blocks::observer(0, false), "j_observers", "facing=north,powered=false"),
+        ] {
+            let faces = java_item_faces(b).unwrap_or_else(|| panic!("{} has a baked item model", b.name()));
+            let java = &fixture[family][label];
+            assert_eq!(faces.len(), java.len(), "{}", b.name());
+            for (f, (_, _, _, verts)) in faces.iter().zip(java) {
+                for (c, (p, t)) in f.corners.iter().zip(verts) {
+                    assert!((0..3).all(|a| (c[a] - p[a]).abs() < 1e-3), "{}: {c:?} vs {p:?}", b.name());
+                    let _ = t;
+                }
+            }
+        }
+        assert!(java_item_faces(Block::STONE).is_none());
+    }
+
     fn model_fixture() -> ModelFixture {
         serde_json::from_str(include_str!("../tests/fixtures/java/26.3/block_model_uvs.json")).unwrap()
     }
@@ -1947,7 +2369,9 @@ mod tests {
         let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 0.01);
         let mut seen = vec![false; faces.len()];
         let mut out = Vec::new();
-        for &q in m.quads.iter().filter(|q| q[1] & DETAIL != 0) {
+        // v1.0 second gap round R6: baked faces (code 30) have their own
+        // check ([`check_java_faces`]).
+        for &q in m.quads.iter().filter(|q| q[1] & DETAIL != 0 && q[1] >> 26 & 31 != PLANE_JAVA_FACE) {
             if [q[0] & 31, q[0] >> 6 & 31, q[0] >> 12 & 31] != [5, 5, 5] {
                 continue;
             }
@@ -2112,16 +2536,27 @@ mod tests {
 
     /// v1.0 final F10: a cauldron's body is Java's `cauldron` model (its
     /// L-shaped legs and inside faces), lit flat as its `ambientocclusion:
-    /// false`; a filled cauldron adds only its contents' top.
+    /// false`; a filled cauldron adds only its contents' top. v1.0 second
+    /// gap round R6: drawn from the baked faces, the inside faces on Java's
+    /// `cauldron_inner` (original art).
     #[test]
     fn cauldrons_are_javas_model_layout() {
         use crate::world::utilities::{Contents, cauldron, t as u};
-        let fixture = model_fixture();
-        let faces = &fixture["cauldrons"]["cauldron"];
-        let drawn = check_model_faces(&mesh_blocks(&[([5, 5, 5], cauldron(Contents::Empty))]), faces, "cauldron");
+        let fixture = baked_fixture();
+        let faces = &fixture["j_cauldrons"][""];
+        let drawn = check_java_faces(&mesh_blocks(&[([5, 5, 5], cauldron(Contents::Empty))]), faces, "cauldron");
         assert_eq!(drawn.len(), faces.len());
-        let layers = [u::CAULDRON_SIDE, u::CAULDRON_TOP, u::CAULDRON_BOTTOM];
-        assert!(drawn.iter().all(|d| layers.contains(&d.2)), "{drawn:?}");
+        let layers = [u::CAULDRON_SIDE, u::CAULDRON_TOP, u::CAULDRON_BOTTOM, crate::content::model_art::CAULDRON_INNER]
+            .map(u32::from);
+        assert!(drawn.iter().all(|d| layers.contains(&d.1)), "{drawn:?}");
+        for (f, l) in &drawn {
+            let inside = faces.iter().any(|(dir, tex, _, verts)| {
+                tex == "inside"
+                    && *dir == usize::from(f.dir)
+                    && verts.iter().enumerate().all(|(k, (p, _))| (0..3).all(|a| (p[a] - f.vertex(k)[a]).abs() < 1e-3))
+            });
+            assert_eq!(inside, *l == u32::from(crate::content::model_art::CAULDRON_INNER), "{f:?}");
+        }
         for contents in [Contents::Water(1), Contents::Water(3), Contents::Lava, Contents::PowderSnow(2)] {
             let m = mesh_blocks(&[([5, 5, 5], cauldron(contents))]);
             let at_cell = |q: &&[u32; 3]| [q[0] & 31, q[0] >> 6 & 31, q[0] >> 12 & 31] == [5, 5, 5];
@@ -2129,11 +2564,12 @@ mod tests {
                 .quads
                 .iter()
                 .filter(at_cell)
-                .filter(|q| q[1] & DETAIL == 0 || q[1] >> 26 & 31 != PLANE_MODEL)
+                .filter(|q| q[1] & DETAIL == 0 || q[1] >> 26 & 31 != PLANE_JAVA_FACE)
                 .collect();
             assert_eq!(others.len(), 1, "{contents:?}: the contents' top only");
             assert_eq!(others[0][0] >> 18 & 7, 2, "{contents:?}: a top face");
-            let model = m.quads.iter().filter(at_cell).filter(|q| q[1] & DETAIL != 0 && q[1] >> 26 & 31 == PLANE_MODEL);
+            let model =
+                m.quads.iter().filter(at_cell).filter(|q| q[1] & DETAIL != 0 && q[1] >> 26 & 31 == PLANE_JAVA_FACE);
             assert_eq!(model.count(), faces.len(), "{contents:?}");
         }
     }

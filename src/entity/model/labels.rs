@@ -21,23 +21,29 @@ pub(super) fn attachments(m: &Mob, camera: DVec3, forward: Vec3, rel: Vec3, out:
         let height = if m.kind == MobKind::CopperGolem { 0.75 * 0.8125 } else { m.shape().height as f32 * 0.6 };
         let a = rel + Vec3::Y * height;
         let b = (anchor - camera).as_vec3();
-        let delta = b - a;
-        let sag = (delta.length() * 0.08).min(0.7);
-        let at = |t: f32| a + delta * t - Vec3::Y * (4.0 * t * (1.0 - t) * sag);
-        for i in 0..24 {
-            let p = at(i as f32 / 24.0);
-            let q = at((i + 1) as f32 / 24.0);
-            let color = if i % 2 == 0 { [117, 87, 50] } else { [91, 66, 38] };
-            for width in [Vec3::Y * 0.012, Vec3::new(delta.z, 0.0, -delta.x).normalize_or(Vec3::X) * 0.012] {
-                quad(out, [p - width, q - width, q + width, p + width], color, light, torch);
-            }
-        }
-        if let Some(Leash::Fence(_)) = m.leash {
-            let knot = cube([-2.0, -2.0, -2.0], [2.0, 2.0, 2.0], [117, 87, 50], 10);
-            push_cuboid(out, &knot, &|v| b + v / 16.0, Quat::IDENTITY, (light, torch), ([0.0; 3], 0.0), 0.0);
-        }
+        rope(out, a, b, matches!(m.leash, Some(Leash::Fence(_))), light, torch);
     }
     nameplate(m, forward, rel, out);
+}
+
+/// An untextured lead from `a` to `b` (camera-relative), sagging, with the
+/// fence knot at `b` when `knot`. R11b: shared by mobs and boats.
+pub(super) fn rope(out: &mut EntityMesh, a: Vec3, b: Vec3, knot: bool, light: [u8; 4], torch: u8) {
+    let delta = b - a;
+    let sag = (delta.length() * 0.08).min(0.7);
+    let at = |t: f32| a + delta * t - Vec3::Y * (4.0 * t * (1.0 - t) * sag);
+    for i in 0..24 {
+        let p = at(i as f32 / 24.0);
+        let q = at((i + 1) as f32 / 24.0);
+        let color = if i % 2 == 0 { [117, 87, 50] } else { [91, 66, 38] };
+        for width in [Vec3::Y * 0.012, Vec3::new(delta.z, 0.0, -delta.x).normalize_or(Vec3::X) * 0.012] {
+            quad(out, [p - width, q - width, q + width, p + width], color, light, torch);
+        }
+    }
+    if knot {
+        let knot = cube([-2.0, -2.0, -2.0], [2.0, 2.0, 2.0], [117, 87, 50], 10);
+        push_cuboid(out, &knot, &|v| b + v / 16.0, Quat::IDENTITY, (light, torch), ([0.0; 3], 0.0), 0.0);
+    }
 }
 fn nameplate(m: &Mob, forward: Vec3, rel: Vec3, out: &mut EntityMesh) {
     let Some(text) = m.name.as_str() else { return };

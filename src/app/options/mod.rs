@@ -8,6 +8,7 @@ mod chat;
 mod controls;
 mod credits;
 mod keybinds;
+mod skin;
 mod sound;
 mod video;
 mod world;
@@ -46,6 +47,10 @@ pub(super) trait OptionsHost: Host {
     /// The window's size in physical pixels, which bounds GUI Scale.
     fn window_size(&self) -> Option<(u32, u32)> {
         None
+    }
+    /// v1.0 R17b: the output devices the sound Device option offers.
+    fn sound_devices(&self) -> Vec<String> {
+        Vec::new()
     }
     /// The open world's difficulty; `None` on the title screen.
     fn difficulty(&self) -> Option<WorldDifficulty> {
@@ -118,6 +123,7 @@ pub(super) fn percent_label(name: &str, v: f32) -> String {
 pub(super) fn open_screens<H: OptionsHost>(stack: &mut Stack<H>, name: &str) {
     stack.open(Options);
     match name {
+        "skin" => stack.open(skin::SkinCustomization),
         "video" => stack.open(VideoSettings),
         "sound" => stack.open(MusicAndSounds),
         "controls" => stack.open(Controls),
@@ -184,6 +190,7 @@ pub(in crate::app) fn save_failed_line(reason: &str) -> String {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Id {
     Fov,
+    Skin,
     Sound,
     Video,
     Controls,
@@ -195,8 +202,8 @@ pub(super) enum Id {
 }
 
 /// The Options screen: Java 26.3's, without the screens VoxelCraft has no
-/// use for (Online, Skin Customization, Language, Resource Packs,
-/// Telemetry). Difficulty and its lock moved to the pause menu's World
+/// use for (Online, Language, Resource Packs, Telemetry; v1.0 R17b added
+/// Skin Customization). Difficulty and its lock moved to the pause menu's World
 /// Options in Java 26.3, and in VoxelCraft with v1.0 final F6.
 pub(super) struct Options;
 
@@ -219,6 +226,7 @@ impl<H: OptionsHost> Screen<H> for Options {
         list.pair(fov, None);
         // Java's grid order, without the screens VoxelCraft leaves out.
         list.pairs(vec![
+            Widget::button(Id::Skin, z, "Skin Customization..."),
             Widget::button(Id::Sound, z, "Music & Sounds..."),
             Widget::button(Id::Video, z, "Video Settings..."),
             Widget::button(Id::Controls, z, "Controls..."),
@@ -234,6 +242,7 @@ impl<H: OptionsHost> Screen<H> for Options {
     fn activate(&mut self, host: &mut H, id: Id) -> Step<H> {
         match id {
             Id::Fov => {}
+            Id::Skin => return Step::push(skin::SkinCustomization),
             Id::Sound => return Step::push(MusicAndSounds),
             Id::Video => return Step::push(VideoSettings),
             Id::Controls => return Step::push(Controls),

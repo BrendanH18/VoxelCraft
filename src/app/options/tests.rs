@@ -163,6 +163,7 @@ fn check<S: Screen<Host>>(make: impl Fn() -> S, name: &str) {
 fn every_options_screen_fits_and_every_widget_is_reachable() {
     check(|| Options, "Options");
     check(|| VideoSettings, "Video Settings");
+    check(|| skin::SkinCustomization, "Skin Customization");
     check(|| MusicAndSounds, "Music & Sounds");
     check(|| Controls, "Controls");
     check(|| MouseSettings, "Mouse Settings");
@@ -349,10 +350,57 @@ fn accessibility_sliders_use_javas_labels_and_curves() {
     assert_eq!(label(&screen, &host, accessibility::Id::PanoramaSpeed), "Panorama Scroll Speed: 0%");
     screen.slide(&mut host, accessibility::Id::PanoramaSpeed, 0.25);
     assert_eq!(host.settings.panorama_speed, 0.25);
+    // v1.0 second gap round R16: Notification Time, Java's "1.0x" in tenths.
+    assert_eq!(label(&screen, &host, accessibility::Id::NotificationTime), "Notification Time: 1.0x");
+    screen.slide(&mut host, accessibility::Id::NotificationTime, 1.0);
+    assert_eq!(host.settings.notification_time, 10.0);
+    assert_eq!(label(&screen, &host, accessibility::Id::NotificationTime), "Notification Time: 10.0x");
+    screen.slide(&mut host, accessibility::Id::NotificationTime, 0.0);
+    assert_eq!(label(&screen, &host, accessibility::Id::NotificationTime), "Notification Time: 0.5x");
+    screen.slide(&mut host, accessibility::Id::NotificationTime, 15.0 / 95.0);
+    assert_eq!(host.settings.notification_time, 2.0);
     screen.activate(&mut host, accessibility::Id::ViewBobbing);
     assert!(!host.settings.view_bobbing);
     assert_eq!(crate::app::fov_effects(1.2, 0.0), 1.0, "FOV Effects OFF keeps the FOV");
     assert!((crate::app::fov_effects(1.2, 0.5) - 1.1).abs() < 1e-6);
+}
+
+/// v1.0 R17b: Skin Customization lists Java's parts in Java's order,
+/// without the cape the skin doesn't have, and each button flips its part.
+#[test]
+fn skin_customization_toggles_each_outer_layer() {
+    use voxelcraft::entity::player_model::ModelParts;
+    let mut host = Host::default();
+    let mut screen = skin::SkinCustomization;
+    let labels: Vec<String> = skin::parts().map(|(bit, _)| label(&screen, &host, skin::Id::Part(bit))).collect();
+    assert_eq!(
+        labels,
+        ["Jacket: ON", "Left Sleeve: ON", "Right Sleeve: ON", "Left Pants Leg: ON", "Right Pants Leg: ON", "Hat: ON"]
+    );
+    screen.activate(&mut host, skin::Id::Part(ModelParts::HAT));
+    assert!(!host.settings.model_parts.shows(ModelParts::HAT));
+    assert_eq!(label(&screen, &host, skin::Id::Part(ModelParts::HAT)), "Hat: OFF");
+    screen.activate(&mut host, skin::Id::Part(ModelParts::HAT));
+    assert_eq!(host.settings.model_parts, ModelParts::ALL);
+    assert_eq!(label(&Options, &host, Id::Skin), "Skin Customization...");
+}
+
+/// v1.0 R17b: the sound Device cycles as Java's `CycleButton` over
+/// System Default and each device, and a device that's gone goes back to
+/// System Default.
+#[test]
+fn the_sound_device_cycles_through_the_devices() {
+    use sound::{device_label, next_device};
+    let devices = ["Speakers".to_string(), "Headphones".to_string()];
+    assert_eq!(next_device("", &devices), "Speakers");
+    assert_eq!(next_device("Speakers", &devices), "Headphones");
+    assert_eq!(next_device("Headphones", &devices), "");
+    assert_eq!(next_device("Unplugged", &devices), "");
+    assert_eq!(next_device("", &[]), "");
+    assert_eq!(device_label(""), "Device: System Default");
+    assert_eq!(device_label("Headphones"), "Device: Headphones");
+    let host = Host::default();
+    assert_eq!(label(&MusicAndSounds, &host, sound::Id::Device), "Device: System Default");
 }
 
 /// Every sound category has a slider, laid out as Java's Music & Sound Options.
@@ -436,9 +484,9 @@ fn every_sound_slider_is_reachable_by_keyboard_and_controller() {
         stack.open(MusicAndSounds);
         let (shape, _) = stack.peek(&host, size);
         let sliders: Vec<usize> = (0..shape.slots.len()).filter(|&i| shape.slots[i].focusable).collect();
-        // Ten sliders, Narrator/Voice (v1.0 final F6), Closed Captions
-        // (v0.18 Track 9) and Done.
-        assert_eq!(sliders.len(), SoundSource::ALL.len() + 3, "{size:?}");
+        // Ten sliders, Narrator/Voice (v1.0 final F6), Device (v1.0
+        // R17b), Closed Captions (v0.18 Track 9) and Done.
+        assert_eq!(sliders.len(), SoundSource::ALL.len() + 4, "{size:?}");
         for (n, source) in SoundSource::ALL.into_iter().enumerate() {
             // Narrator/Voice sits before UI, the last category.
             let n = if source == SoundSource::Ui { n + 1 } else { n };

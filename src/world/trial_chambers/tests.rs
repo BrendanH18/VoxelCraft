@@ -107,3 +107,59 @@ fn bulbs_weather_by_java_rule_order() {
     }
     assert_eq!(stages.len(), 4, "{stages:?}");
 }
+
+/// R8b: where to stand for the trial spawner display capture (seed 12345,
+/// generation 7): each spawner of the nearest chamber with an open cell
+/// three blocks off and its look back at the spawner. Run by hand:
+/// `cargo test --lib capture_spot -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn capture_spot() {
+    use super::super::chunk::index;
+    let g = Generator::with_generation(12345, Dimension::Overworld, Generation::V7);
+    let at = g.trial_chambers.nearest(&g, IVec2::ZERO, 6400).expect("a chamber");
+    let region = IVec2::new(at.x, at.z).div_euclid(IVec2::splat(16 * SPACING));
+    let c = g.trial_chambers.get(&g, region).unwrap();
+    let b = c.bounds();
+    let min = b.min.div_euclid(IVec3::splat(CHUNK_SIZE_I));
+    let max = b.max.div_euclid(IVec3::splat(CHUNK_SIZE_I));
+    let mut painted = rustc_hash::FxHashMap::default();
+    let mut spawners = Vec::new();
+    for cz in min.z..=max.z {
+        for cy in min.y..=max.y {
+            for cx in min.x..=max.x {
+                let cpos = IVec3::new(cx, cy, cz);
+                let base = cpos * CHUNK_SIZE_I;
+                let mut blocks = Box::new([Block::STONE; CHUNK_VOLUME]);
+                g.trial_chambers.paint(&g, &mut blocks, base);
+                for i in 0..CHUNK_SIZE_I {
+                    for j in 0..CHUNK_SIZE_I {
+                        for k in 0..CHUNK_SIZE_I {
+                            let block = blocks[index(i as usize, j as usize, k as usize)];
+                            painted.insert(base + IVec3::new(i, j, k), block);
+                        }
+                    }
+                }
+                for (p, f) in g.trial_chambers.features(&g, cpos) {
+                    if let Feature::TrialSpawner(config) = f {
+                        spawners.push((p, config));
+                    }
+                }
+            }
+        }
+    }
+    for (p, config) in spawners {
+        // The capture pose's yaw (degrees, 0 along +x, 90 along +z) back
+        // toward the spawner.
+        for (d, yaw) in [(IVec3::X, 180.0), (IVec3::NEG_X, 0.0), (IVec3::Z, 270.0), (IVec3::NEG_Z, 90.0)] {
+            let stand = p + d * 3;
+            let open = |q: IVec3| painted.get(&q).is_some_and(|b| *b == Block::AIR);
+            if open(stand) && open(stand + IVec3::Y) && open(p + d) && open(p + d * 2) {
+                println!(
+                    "spot {p} config {config} stand {} yaw {yaw}",
+                    stand.as_vec3() + glam::Vec3::new(0.5, 0.0, 0.5)
+                );
+            }
+        }
+    }
+}

@@ -622,9 +622,17 @@ impl NetherGen {
         if wy >= ROOF - 5 {
             return Block::NETHERRACK;
         }
-        let biome = corners.c[0].biome;
+        // R8b (GEN-04a): the surface rules read the biome through
+        // `BiomeManager.getBiome` (the fuzzy zoom) at each block, so a
+        // border runs ragged; the quart's own biome keeps its cached column.
+        let quart = corners.c[0].biome;
+        let biome = self.biomes.zoomed(wx, wy, wz);
         let [lx, lz] = corners.t.map(|t| (t * STEP as f32) as usize);
-        let column = *corners.c[0].surface[lz * STEP + lx].get_or_init(|| surface.column(biome, wx, wz));
+        let column = if biome == quart {
+            *corners.c[0].surface[lz * STEP + lx].get_or_init(|| surface.column(quart, wx, wz))
+        } else {
+            surface.column(biome, wx, wz)
+        };
         ns::rule(biome, wy, ns::stone_depth_above(bits, wy), ns::stone_depth_below(bits, wy), column)
     }
 

@@ -220,7 +220,7 @@ impl Mob {
         let tempter = ctx
             .players
             .iter()
-            .filter(|p| p.alive && !p.spectator && p.held_item.is_some_and(|i| tempted_by(self, i)))
+            .filter(|p| p.alive && !p.spectator && p.holds(|i| tempted_by(self, i)))
             .filter(|p| p.pos.distance_squared(self.pos) < TEMPT_RANGE * TEMPT_RANGE)
             .min_by(|a, b| a.pos.distance_squared(self.pos).total_cmp(&b.pos.distance_squared(self.pos)));
         if !self.baby {

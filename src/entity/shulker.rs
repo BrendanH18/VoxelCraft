@@ -214,6 +214,9 @@ pub struct Bullet {
     delta: DVec3,
     carry: f64,
     age: u32,
+    /// v1.0 second gap round R8b: ticks until it can use a portal again
+    /// (`Entity.portalCooldown`), saved as Java's `PortalCooldown`.
+    pub portal_cooldown: u16,
 }
 
 /// Seconds a bullet may fly before it is dropped (it has no lifetime in
@@ -234,6 +237,7 @@ impl Bullet {
             delta: DVec3::ZERO,
             carry: 0.0,
             age: 0,
+            portal_cooldown: 0,
         }
     }
 
@@ -325,6 +329,7 @@ impl Bullet {
             delta: DVec3::ZERO,
             carry: 0.0,
             age: 0,
+            portal_cooldown: 0,
         };
         b.select_next(w, Some(avoid), Some(target_pos), rng);
         b
@@ -348,6 +353,7 @@ impl Bullet {
             "steps": self.steps,
             "delta": v3(self.delta),
             "age": self.age,
+            "portal_cooldown": self.portal_cooldown,
         })
     }
 
@@ -366,6 +372,7 @@ impl Bullet {
             delta: read_v3(&v["delta"]).unwrap_or(DVec3::ZERO),
             carry: 0.0,
             age: v["age"].as_u64().and_then(|a| u32::try_from(a).ok()).unwrap_or(0),
+            portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
         })
     }
 }

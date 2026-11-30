@@ -56,6 +56,12 @@ pub struct PushBody<'a> {
     pub on_ground: Option<bool>,
     /// `noPhysics` (spectators): moved without collision.
     pub noclip: bool,
+    /// v1.0 second gap round R15 (AUT-02): `maxUpStep` (the
+    /// `step_height` attribute: 0.6 for players and most mobs, 0 for
+    /// items, orbs, vehicles and projectiles). `Entity.move(PISTON)` runs
+    /// `collide`, which steps a grounded body up onto what it is pushed
+    /// into.
+    pub step: f64,
 }
 
 /// The world's blocks as Java's `NOCLIP` sees them while a piston pushes:
@@ -189,10 +195,32 @@ fn move_by_piston(world: &World, body: &mut PushBody, noclip: IVec3, v: DVec3, l
         *body.pos += v;
         return;
     }
-    let (min, max) = body.shape.aabb(*body.pos);
-    let mut colliders = Vec::new();
-    physics::colliders(&NoClip { world, dir: noclip }, min.min(min + v), max.max(max + v), &mut colliders);
-    *body.pos += physics::collide_with(&colliders, min, max, v);
+    let shape = body.shape;
+    let collide = |pos: DVec3, d: DVec3| {
+        let (min, max) = shape.aabb(pos);
+        let mut colliders = Vec::new();
+        physics::colliders(&NoClip { world, dir: noclip }, min.min(min + d), max.max(max + d), &mut colliders);
+        physics::collide_with(&colliders, min, max, d)
+    };
+    let start = *body.pos;
+    let moved = collide(start, v);
+    let mut end = start + moved;
+    // `Entity.collide`'s step: on the ground, a horizontal push stopped by
+    // something at most `maxUpStep` tall rises, moves across and settles
+    // onto it, when that gets further.
+    let blocked = (moved.x - v.x).abs() > 1.0e-7 || (moved.z - v.z).abs() > 1.0e-7;
+    if body.step > 0.0 && v.y == 0.0 && blocked && body.on_ground.unwrap_or_else(|| grounded(world, start, shape)) {
+        let up = collide(start, DVec3::Y * body.step);
+        let raised = start + up;
+        let across = raised + collide(raised, DVec3::new(v.x, 0.0, v.z));
+        let stepped = across + collide(across, DVec3::new(0.0, -up.y, 0.0));
+        let flat = |q: DVec3| (q.x - start.x).powi(2) + (q.z - start.z).powi(2);
+        if stepped.y > start.y && flat(stepped) > flat(end) + 1.0e-9 {
+            end = stepped;
+            body.on_ground = Some(true);
+        }
+    }
+    *body.pos = end;
 }
 
 fn grounded(world: &World, pos: DVec3, shape: Shape) -> bool {
@@ -316,6 +344,7 @@ pub fn push_player(world: &World, player: &mut crate::player::Player) -> bool {
             shape,
             on_ground: Some(player.on_ground),
             noclip: player.noclip,
+            step: crate::player::STEP_HEIGHT,
         },
     )
 }

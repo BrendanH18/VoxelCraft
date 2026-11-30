@@ -113,7 +113,7 @@ impl Mob {
     /// `MoveToBlockGoal.findNearestBlock` with Java's search order: layers
     /// from `start` (alternating up and down to `vertical`), then square
     /// rings out to `range`, each ring from its middle outward.
-    fn find_nearest_block<W: MobWorld + ?Sized>(
+    pub(super) fn find_nearest_block<W: MobWorld + ?Sized>(
         &self,
         w: &W,
         range: i32,
