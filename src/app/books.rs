@@ -375,15 +375,15 @@ impl Screen<Game> for BookEdit {
         match key.code {
             KeyCode::Backspace => {
                 if !self.delete_selection() && self.caret > 0 {
-                    let at = prev_char(&self.pages[self.page], self.caret);
-                    self.current().replace_range(at..self.caret, "");
+                    let (at, caret) = (prev_char(&self.pages[self.page], self.caret), self.caret);
+                    self.current().replace_range(at..caret, "");
                     self.seek(at, false);
                 }
             }
             KeyCode::Delete => {
                 if !self.delete_selection() && self.caret < len {
-                    let at = next_char(&self.pages[self.page], self.caret);
-                    self.current().replace_range(self.caret..at, "");
+                    let (at, caret) = (next_char(&self.pages[self.page], self.caret), self.caret);
+                    self.current().replace_range(caret..at, "");
                 }
             }
             KeyCode::ArrowLeft => {
