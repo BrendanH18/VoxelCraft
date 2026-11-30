@@ -475,9 +475,9 @@ fn every_sound_slider_is_reachable_by_keyboard_and_controller() {
         stack.open(MusicAndSounds);
         let (shape, _) = stack.peek(&host, size);
         let sliders: Vec<usize> = (0..shape.slots.len()).filter(|&i| shape.slots[i].focusable).collect();
-        // Ten sliders, Narrator/Voice (v1.0 final F6), Closed Captions
-        // (v0.18 Track 9) and Done.
-        assert_eq!(sliders.len(), SoundSource::ALL.len() + 3, "{size:?}");
+        // Ten sliders, Narrator/Voice (v1.0 final F6), Device (v1.0
+        // R17b), Closed Captions (v0.18 Track 9) and Done.
+        assert_eq!(sliders.len(), SoundSource::ALL.len() + 4, "{size:?}");
         for (n, source) in SoundSource::ALL.into_iter().enumerate() {
             // Narrator/Voice sits before UI, the last category.
             let n = if source == SoundSource::Ui { n + 1 } else { n };
