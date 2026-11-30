@@ -142,3 +142,69 @@ fn the_breath_harms_mobs_and_heals_the_undead_on_javas_cadence() {
     }
     assert_eq!(alive, 119, "ticks 1 to 119 of 20 + 100");
 }
+
+struct Air;
+impl crate::physics::BlockSource for Air {
+    fn block(&self, _p: glam::IVec3) -> Option<crate::world::block::Block> {
+        Some(crate::world::block::Block::AIR)
+    }
+}
+
+/// The dragon's server-side draws come from its own `LegacyRandomSource` in
+/// `EnderDragon`'s order: `Mob.baseTick`'s `nextInt(1000)` (ambient sound),
+/// `checkCrystals`' `nextInt(10)`, then the holding pattern's
+/// `findNewTarget` (`nextInt(8)` for the turn, `nextFloat() * 20` for the
+/// node's height).
+#[test]
+fn the_dragons_draws_follow_javas_order_from_its_own_random() {
+    use crate::enchant::JavaRandom;
+    let mut d = Dragon::seeded(DVec3::new(0.0, 100.0, 0.0), 42);
+    let (mut fireballs, mut clouds) = (Vec::new(), Vec::new());
+    let mut arena = super::Arena {
+        fight: false,
+        alive_crystals: 0,
+        previously_killed: true,
+        podium: glam::IVec3::ZERO,
+        fireballs: &mut fireballs,
+        clouds: &mut clouds,
+        top: 256,
+        floor: 0,
+        griefing: true,
+        recent_mob_hurt: &[],
+    };
+    let mut shared = Rng::new(7);
+    d.tick(&mut arena, &Air, &ctx(Vec::new()), &mut shared, &crate::entity::crystal::Crystals::default(), &mut Vec::new());
+    assert!(d.path.is_some(), "a path round the ring");
+    let mut java = JavaRandom::new(42);
+    java.next_bounded(1000);
+    java.next_bounded(10);
+    let turned = java.next_bounded(8) == 0;
+    java.next_float();
+    assert_eq!(d.random.next_float(), java.next_float(), "four draws, in Java's order (turned: {turned})");
+}
+
+/// A fight's dragon flies the same way whatever the shared random stream
+/// does (only its client-side growl draws from that): its choices are
+/// seeded per fight, by the End's seed.
+#[test]
+fn a_fights_dragon_is_seeded_by_the_fight() {
+    use crate::world::end::EndGen;
+    let fly = |end_seed: u64, shared: u64| {
+        let end = EndGen::new(end_seed);
+        let mut fight = super::Fight::new(&end);
+        fight.watchers = true;
+        let mut crystals = crate::entity::crystal::Crystals::default();
+        let mut rng = Rng::new(shared);
+        let mut events = Vec::new();
+        let here = ctx(vec![Target::new(PlayerId::HOST, DVec3::new(0.5, 70.0, 0.5), true)]);
+        let mut track = Vec::new();
+        for _ in 0..600 {
+            fight.update(super::TICK, &Air, &here, &mut rng, &mut crystals, &mut events);
+            events.clear();
+            track.push(fight.dragon.as_ref().unwrap().pos);
+        }
+        track
+    };
+    assert_eq!(fly(5, 1), fly(5, 2), "the shared stream doesn't steer it");
+    assert_ne!(fly(5, 1), fly(6, 1), "another End's seed does");
+}

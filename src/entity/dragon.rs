@@ -204,6 +204,13 @@ pub struct Dragon {
     /// neck for the mobs about it, applied by the entities after the
     /// dragon's update (never saved).
     pub(super) strikes: Vec<Strike>,
+    /// v1.0 second gap round R12b: the entity's own `random`, a
+    /// `LegacyRandomSource`, which every server-side draw of
+    /// `EnderDragon` and its phases takes in Java's order (seeded per
+    /// fight; never saved, as Java makes a new one for a loaded dragon).
+    random: crate::enchant::JavaRandom,
+    /// `Mob.ambientSoundTime`, whose `baseTick` draw comes first each tick.
+    ambient: i32,
 }
 
 /// v1.0 second gap round R12: one tick of `EnderDragon.aiStep`'s
@@ -368,9 +375,22 @@ pub struct Fight {
     /// after one arrives. Neither is saved, as in Java.
     player_scan: u32,
     watchers: bool,
+    /// v1.0 second gap round R12b: the End's seed and the dragons this
+    /// fight has made since it was loaded, which seed each dragon's
+    /// `random` (not saved: Java gives a loaded dragon a new one).
+    seed: u64,
+    dragons_made: u32,
 }
 
 impl Fight {
+    /// R12b: a new dragon of this fight at `pos`, its `random` seeded from
+    /// the End's seed and how many dragons the fight has made.
+    fn new_dragon(&mut self, pos: DVec3) -> Dragon {
+        self.dragons_made += 1;
+        let seed = self.seed ^ u64::from(self.dragons_made).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        Dragon::seeded(pos, seed as i64)
+    }
+
     /// What a LAN client needs to draw the fight and its boss bar.
     pub fn replica_json(&self) -> serde_json::Value {
         use serde_json::json;
@@ -416,6 +436,8 @@ impl Fight {
             dragon_ticking: true,
             player_scan: 0,
             watchers: false,
+            seed: 0,
+            dragons_made: 0,
         };
         fight.apply_replica(v);
         Some(fight)
@@ -437,7 +459,7 @@ impl Fight {
     /// crystal for every pillar, which the caller spawns.
     pub fn new(end: &EndGen) -> Self {
         let mut fight = Self::empty(end);
-        fight.dragon = Some(Dragon::new(SPAWN));
+        fight.dragon = Some(fight.new_dragon(SPAWN));
         fight.legacy_crystals = Some((1 << 10) - 1);
         fight
     }
@@ -497,6 +519,8 @@ impl Fight {
             dragon_ticking: true,
             player_scan: 0,
             watchers: false,
+            seed: end.seed(),
+            dragons_made: 0,
         }
     }
 
@@ -554,7 +578,7 @@ impl Fight {
         fight.unopened = alive == "3";
         match alive {
             "1" => {
-                let mut dragon = Dragon::new(SPAWN);
+                let mut dragon = fight.new_dragon(SPAWN);
                 dragon.health = health.parse::<f32>().unwrap_or(MAX_HEALTH).clamp(1.0, MAX_HEALTH);
                 // Saved in the death flight: `DragonDeathPhase` begins again.
                 if sections.contains(&"death_flight") {
@@ -566,7 +590,8 @@ impl Fight {
             // Saved mid-death: finish dying (and paying out) over the portal.
             "2" => {
                 let ticks = health.parse::<u32>().unwrap_or(0).min(DEATH_TICKS - 1);
-                let mut dragon = Dragon::new(fight.podium.as_dvec3() + DVec3::new(0.5, 20.0 + ticks as f64 * 0.1, 0.5));
+                let at = fight.podium.as_dvec3() + DVec3::new(0.5, 20.0 + ticks as f64 * 0.1, 0.5);
+                let mut dragon = fight.new_dragon(at);
                 dragon.health = 0.0;
                 dragon.phase = Phase::Dying;
                 dragon.death_ticks = ticks;
@@ -997,7 +1022,7 @@ impl Fight {
                 if time >= SUMMON_TICKS {
                     // `setRespawnStage(END)`: the new dragon, at a random heading.
                     self.respawn = None;
-                    let mut dragon = Dragon::new(SPAWN);
+                    let mut dragon = self.new_dragon(SPAWN);
                     dragon.yaw = rng.next_f32() * 360.0;
                     dragon.previous_yaw = dragon.yaw;
                     self.dragon = Some(dragon);
@@ -1734,9 +1759,25 @@ impl Dragon {
             in_wall: false,
             ticks: 0,
             strikes: Vec::new(),
+            random: crate::enchant::JavaRandom::new(pos.x.to_bits() as i64 ^ pos.z.to_bits().rotate_left(17) as i64),
+            ambient: 0,
         };
         d.place_parts();
         d
+    }
+
+    /// R12b: a dragon whose `random` starts from `seed`.
+    pub(super) fn seeded(pos: DVec3, seed: i64) -> Self {
+        let mut d = Self::new(pos);
+        d.random = crate::enchant::JavaRandom::new(seed);
+        d
+    }
+
+    /// R12b: `LivingEntity.getVoicePitch`'s two draws (the sound's pitch;
+    /// the game plays none of these sounds yet, but the draws keep the
+    /// sequence).
+    fn voice_pitch(&mut self) -> f32 {
+        (self.random.next_float() - self.random.next_float()) * 0.2 + 1.0
     }
 
     /// Yaw and height `ticks` ago.
@@ -1863,18 +1904,23 @@ impl Dragon {
             return false;
         }
         // Java's ten-tick window: a second hit only does what it adds.
-        let dealt = if self.immune.0 > 0 {
+        let (dealt, full) = if self.immune.0 > 0 {
             if damage <= self.immune.1 {
                 return false;
             }
-            damage - self.immune.1
+            (damage - self.immune.1, false)
         } else {
             self.hurt = 0.5;
-            damage
+            (damage, true)
         };
         self.immune = (10, damage);
         let before = self.health;
         self.health = (self.health - dealt).max(0.0);
+        // R12b: `hurtServer`'s hurt (or death) sound on a full hit takes
+        // `getVoicePitch`'s two draws.
+        if full {
+            self.voice_pitch();
+        }
         if self.health <= 0.0 {
             // `handleKillingBlow`: in flight the dragon is held at one
             // health and enters `DYING` to fly to the portal first; perched
@@ -1919,6 +1965,18 @@ impl Dragon {
             self.immune.0 -= 1;
         }
         self.ticks += 1;
+        // R12b: `Mob.baseTick` before `aiStep`, while alive:
+        // `random.nextInt(1000) < ambientSoundTime++` plays the ambient
+        // sound (`getVoicePitch`) and resets the time to −80
+        // (`getAmbientSoundInterval`).
+        if self.health > 0.0 {
+            let due = self.random.next_bounded(1000) < self.ambient;
+            self.ambient += 1;
+            if due {
+                self.ambient = -80;
+                self.voice_pitch();
+            }
+        }
         // `isDeadOrDying`: `tickDeath` runs and `aiStep` does nothing else.
         if self.health <= 0.0 {
             return self.tick_death(arena, events);
@@ -1927,7 +1985,7 @@ impl Dragon {
         // `EnderDragon.aiStep` from here, in its order: `checkCrystals`,
         // the wing beat, the yaw wrapped and recorded with the height, the
         // phase, the flight, the parts, then `checkWalls`.
-        self.heal(crystals, rng);
+        self.heal(crystals);
 
         // Wing beats: slower the faster it flies, quicker while climbing,
         // half as quick in a wall (`inWall`), a steady 0.1 perched.
@@ -1954,7 +2012,7 @@ impl Dragon {
         self.yaw = wrap_degrees(self.yaw);
         self.history_at = (self.history_at + 1) % 64;
         self.history[self.history_at] = (self.yaw, self.pos.y);
-        self.think(arena, world, ctx, rng, events);
+        self.think(arena, world, ctx, events);
         // `DragonSittingAttackingPhase.doClientTick`: the roar is a growl
         // every tick of the phase.
         if self.phase == Phase::SittingAttacking {
@@ -1965,7 +2023,7 @@ impl Dragon {
         // the head and neck where they stood before it moves them.
         let bites = [self.parts[3], self.parts[4]].map(|(_, min, max)| (min, max));
         self.place_parts();
-        self.check_walls(world, arena.griefing, rng, events);
+        self.check_walls(world, arena.griefing, events);
         self.hit_players(ctx, bites, arena.recent_mob_hurt, events);
         true
     }
@@ -1978,14 +2036,13 @@ impl Dragon {
         arena: &mut Arena<'_>,
         world: &W,
         ctx: &Ctx,
-        rng: &mut Rng,
         events: &mut Vec<EntityEvent>,
     ) {
         let before = self.phase;
-        self.think_phase(arena, world, ctx, rng, events);
+        self.think_phase(arena, world, ctx, events);
         if self.phase != before {
             self.phase_ticks += 1;
-            self.think_phase(arena, world, ctx, rng, events);
+            self.think_phase(arena, world, ctx, events);
         }
     }
 
@@ -1994,7 +2051,6 @@ impl Dragon {
         arena: &mut Arena<'_>,
         world: &W,
         ctx: &Ctx,
-        rng: &mut Rng,
         events: &mut Vec<EntityEvent>,
     ) {
         let near = |r: f64, from: DVec3| {
@@ -2013,7 +2069,7 @@ impl Dragon {
             }
             Phase::HoldingPattern => {
                 if self.target_reached() {
-                    self.holding_target(arena, world, ctx, rng);
+                    self.holding_target(arena, world, ctx);
                 }
             }
             Phase::Strafe(id) => {
@@ -2028,7 +2084,7 @@ impl Dragon {
                     return;
                 };
                 if self.phase_ticks == 1 {
-                    self.strafe_route(arena, world, at, rng);
+                    self.strafe_route(arena, world, at);
                 }
                 // `DragonStrafePlayerPhase.doServerTick`: once its path is
                 // done it heads for the player, a little above them.
@@ -2038,7 +2094,7 @@ impl Dragon {
                     self.target = Some(at + DVec3::Y * lift);
                 }
                 if self.target_reached() {
-                    self.circle(arena, world, rng, true);
+                    self.circle(arena, world, true);
                 }
                 let aim = (at - self.pos).with_y(0.0).normalize_or_zero();
                 let facing = heading(self.yaw);
@@ -2079,7 +2135,7 @@ impl Dragon {
                         };
                         self.path = self.find_path(arena, current, goal, Some(egg.as_dvec3()));
                     }
-                    self.navigate(rng);
+                    self.navigate();
                     if self.path.as_ref().is_some_and(Vec::is_empty) {
                         self.set_phase(Phase::Landing);
                     }
@@ -2184,7 +2240,7 @@ impl Dragon {
                     let goal =
                         if arena.alive_crystals > 0 { goal.rem_euclid(12) as usize } else { path::inner_ring(goal) };
                     self.path = self.find_path(arena, current, goal, None);
-                    self.navigate(rng);
+                    self.navigate();
                 }
             }
             Phase::Charging => {
@@ -2240,9 +2296,9 @@ impl Dragon {
     /// `navigateToNextPathNode`: on to the path's next node, up to 20
     /// blocks above it (Java adds the float to the whole-block height in
     /// floats).
-    fn navigate(&mut self, rng: &mut Rng) {
+    fn navigate(&mut self) {
         if let Some(node) = self.path.as_mut().and_then(Vec::pop) {
-            let y = node.y as f32 + rng.next_f32() * 20.0;
+            let y = node.y as f32 + self.random.next_float() * 20.0;
             self.target = Some(DVec3::new(node.x, f64::from(y), node.z));
         }
     }
@@ -2250,10 +2306,10 @@ impl Dragon {
     /// `DragonHoldingPatternPhase.findNewTarget`: at the end of a path,
     /// maybe land, or strafe the player nearest the egg; otherwise on
     /// round the ring.
-    fn holding_target<W: BlockSource + ?Sized>(&mut self, arena: &Arena<'_>, world: &W, ctx: &Ctx, rng: &mut Rng) {
+    fn holding_target<W: BlockSource + ?Sized>(&mut self, arena: &Arena<'_>, world: &W, ctx: &Ctx) {
         if self.path.as_ref().is_some_and(Vec::is_empty) {
             let crystals = arena.alive_crystals;
-            if rng.next_int(crystals + 3) == 0 {
+            if self.random.next_bounded(crystals as i32 + 3) == 0 {
                 self.set_phase(Phase::LandingApproach);
                 return;
             }
@@ -2261,25 +2317,25 @@ impl Dragon {
             // `NEW_TARGET_TARGETING` has no range.
             if let Some(t) = nearest_player(ctx, egg.as_dvec3()) {
                 let odds = (egg_center(egg).distance_squared(t.pos) / 512.0 + 2.0).min(f64::from(i32::MAX)) as u32;
-                if rng.next_int(odds) == 0 || rng.next_int(crystals + 2) == 0 {
+                if self.random.next_bounded(odds as i32) == 0 || self.random.next_bounded(crystals as i32 + 2) == 0 {
                     self.strafe(&t);
                     return;
                 }
             }
         }
-        self.circle(arena, world, rng, false);
+        self.circle(arena, world, false);
     }
 
     /// The path part of `findNewTarget` in the holding pattern and the
     /// strafe (each keeps its own direction): with no path, or at its end,
     /// a path from the nearest node to the next one round (or, one time in
     /// eight, turning back from six further on); then on to its next node.
-    fn circle<W: BlockSource + ?Sized>(&mut self, arena: &Arena<'_>, world: &W, rng: &mut Rng, strafing: bool) {
+    fn circle<W: BlockSource + ?Sized>(&mut self, arena: &Arena<'_>, world: &W, strafing: bool) {
         if self.path.as_ref().is_none_or(Vec::is_empty) {
             let current = self.closest_node(arena, world);
             let clockwise = if strafing { &mut self.strafe_clockwise } else { &mut self.clockwise };
             let mut to = current as i32;
-            if rng.next_int(8) == 0 {
+            if self.random.next_bounded(8) == 0 {
                 *clockwise = !*clockwise;
                 to += 6;
             }
@@ -2291,13 +2347,13 @@ impl Dragon {
             let to = if outer { to.rem_euclid(12) as usize } else { path::inner_ring(to) };
             self.path = self.find_path(arena, current, to, None);
         }
-        self.navigate(rng);
+        self.navigate();
     }
 
     /// `DragonStrafePlayerPhase.setTarget`: a path from the nearest node to
     /// the one nearest the player, ending at the player's block a little
     /// above them.
-    fn strafe_route<W: BlockSource + ?Sized>(&mut self, arena: &Arena<'_>, world: &W, at: DVec3, rng: &mut Rng) {
+    fn strafe_route<W: BlockSource + ?Sized>(&mut self, arena: &Arena<'_>, world: &W, at: DVec3) {
         let current = self.closest_node(arena, world);
         let goal = self.closest_node_to(arena, at);
         let (x, z) = (at.x.floor(), at.z.floor());
@@ -2306,7 +2362,7 @@ impl Dragon {
         let last = DVec3::new(x, (at.y + lift).floor(), z);
         self.path = self.find_path(arena, current, goal, Some(last));
         if self.path.is_some() {
-            self.navigate(rng);
+            self.navigate();
         }
     }
 
@@ -2390,7 +2446,6 @@ impl Dragon {
         &mut self,
         world: &W,
         griefing: bool,
-        rng: &mut Rng,
         events: &mut Vec<EntityEvent>,
     ) {
         let mut wall = false;
@@ -2420,7 +2475,7 @@ impl Dragon {
                 }
             }
             if broke {
-                let mut pick = |lo: i32, hi: i32| lo + rng.next_int((hi - lo + 1) as u32) as i32;
+                let mut pick = |lo: i32, hi: i32| lo + self.random.next_bounded(hi - lo + 1);
                 let cell = IVec3::new(pick(lo.x, hi.x), pick(lo.y, hi.y), pick(lo.z, hi.z));
                 events.push(EntityEvent::DragonSmashed { cell });
             }
@@ -2474,7 +2529,7 @@ impl Dragon {
     /// `checkCrystals`: heals a point every ten ticks while a crystal is
     /// healing it, and one tick in ten picks the nearest crystal within its
     /// box grown by 32.
-    fn heal(&mut self, crystals: &Crystals, rng: &mut Rng) {
+    fn heal(&mut self, crystals: &Crystals) {
         // Java heals before the phase runs, so in the death flight
         // `DragonDeathPhase` puts the health straight back to one.
         let dying = self.phase == Phase::Dying;
@@ -2483,7 +2538,8 @@ impl Dragon {
         } else if self.healer.is_some() && self.ticks.is_multiple_of(10) && self.health < MAX_HEALTH && !dying {
             self.health = (self.health + 1.0).min(MAX_HEALTH);
         }
-        if rng.next_f32() < 0.1 {
+        // `checkCrystals`: `random.nextInt(10) == 0`.
+        if self.random.next_bounded(10) == 0 {
             // `EnderDragon` is 16 wide and 8 tall.
             let grow = DVec3::splat(HEAL_RANGE);
             let (min, max) = (self.pos - DVec3::new(8.0, 0.0, 8.0) - grow, self.pos + DVec3::new(8.0, 8.0, 8.0) + grow);
