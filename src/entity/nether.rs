@@ -1492,6 +1492,7 @@ fn replaces_equal(new: &Stack, current: &Stack) -> bool {
 /// v1.0 second gap round R12: `Piglin.canReplaceCurrentItem` for an armor
 /// `stack` against what the piglin wears in its slot (`None` for anything
 /// that isn't armor); [`piglin_can_replace`] for every slot.
+#[cfg(test)]
 pub(super) fn piglin_replaces_armor(m: &Mob, stack: &Stack) -> Option<bool> {
     let (piece, _) = stack.item.as_armor()?;
     Some(piglin_can_replace(m, stack, super::equipment::Slot::of_piece(piece)))
