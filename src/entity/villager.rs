@@ -922,7 +922,7 @@ pub(crate) fn homes_in_range<W: MobWorld + ?Sized>(world: &W, center: IVec3, rad
         }
     });
     let section = |p: IVec3| p.div_euclid(IVec3::splat(16));
-    let mut found: Vec<((i32, i32, i32, u32, [i32; 3]), IVec3)> = all
+    let mut found: Vec<_> = all
         .iter()
         .copied()
         .filter(|&p| block_dist_sqr(p, center) <= i64::from(radius) * i64::from(radius))

@@ -1073,6 +1073,7 @@ mod baby_rigs;
 mod bee;
 mod breeze;
 mod camel_anim;
+mod captain_banner;
 mod conduit;
 mod copper_golem;
 mod creaking;
@@ -1938,6 +1939,13 @@ pub fn build(
             } else {
                 draw_held(out, &posed[4], stack, origin, body, scale, (light, torch), false);
             }
+        }
+        // R13b: `IllagerRenderer`'s `CustomHeadLayer`: a banner on the head
+        // (a captain's ominous banner).
+        if matches!(m.kind, MobKind::Pillager | MobKind::Vindicator | MobKind::Evoker | MobKind::Illusioner)
+            && let Some(stack) = captain_banner::worn_banner(m)
+        {
+            captain_banner::draw(out, &posed[5], stack, origin, body, scale, (light, torch));
         }
         // v1.0 gap Track 7e: `CrossedArmsItemLayer`, the shown trade held up
         // in front of the folded arms (a child's `arms` part sits at Java's

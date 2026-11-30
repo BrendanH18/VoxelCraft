@@ -584,6 +584,8 @@ impl Mob {
         }
         if let Some(Hold::Bonemeal(_)) = self.walking.hold {
             self.walking.bonemeal_last = self.walking.now;
+            // R13b: `UseBonemeal.stop`: `setItemSlot(MAINHAND, EMPTY)`.
+            self.equipment.set(crate::entity::equipment::Slot::MainHand, None);
         }
         if let Some(Hold::Harvest(_)) = self.walking.hold {
             self.stop_harvest();
@@ -644,8 +646,9 @@ impl Mob {
                 self.stop_harvest();
             }
             if let Hold::Bonemeal(_) = hold {
-                // `UseBonemeal.stop`.
+                // `UseBonemeal.stop`: the main hand empties (R13b).
                 self.walking.bonemeal_last = self.walking.now;
+                self.equipment.set(crate::entity::equipment::Slot::MainHand, None);
             }
             self.walking.hold = None;
             // The gate stops; it starts again on the next tick.
@@ -990,6 +993,10 @@ impl Mob {
                 // bone meal.
                 self.harvest_walk(cell);
                 self.walking.hold = Some(Hold::Bonemeal(Bonemeal { cell: Some(cell), next: now, worked: 0, left: 60 }));
+                // R13b: `setItemSlot(MAINHAND, BONE_MEAL)`, the item the model
+                // and LAN guests see in its hand.
+                let meal = crate::inventory::Stack::new(crate::item::Item::BONE_MEAL, 1);
+                self.equipment.set(crate::entity::equipment::Slot::MainHand, Some(meal));
                 true
             }
             Opt::VillageStroll(speed) => {
