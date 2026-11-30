@@ -95,6 +95,27 @@ impl OptionsHost for Game {
         self.world.set_tile_drops(self.gamerules.bool("block_drops"));
     }
 
+    fn allow_commands(&self) -> Option<bool> {
+        self.lan.client.is_none().then_some(self.allow_commands)
+    }
+
+    fn set_allow_commands(&mut self, allow: bool) {
+        // In Hardcore only an operator may change it, so it can only go off.
+        if self.lan.client.is_none() && (!self.hardcore || !allow) {
+            Game::set_allow_commands(self, allow);
+        }
+    }
+
+    fn default_game_mode(&self) -> Option<GameMode> {
+        self.lan.client.is_none().then_some(self.default_mode)
+    }
+
+    fn set_default_game_mode(&mut self, mode: GameMode) {
+        if !self.hardcore && self.lan.client.is_none() {
+            self.set_default_mode(mode, false);
+        }
+    }
+
     fn set_difficulty(&mut self, level: Difficulty) {
         if self.hardcore || self.difficulty_locked {
             return;
@@ -190,11 +211,25 @@ impl Screen<Game> for OpenLan {
     fn widgets(&self, game: &Game, size: Size) -> Vec<Widget<LanId>> {
         let z = [0.0; 4];
         let lan = &game.lan;
+        // v1.0 R17d: Java 26.3's Command Access (`updateGuestCommandAccessButton`):
+        // the guests' commands, greyed off while the world disallows commands.
+        let access = Widget::button(
+            LanId::Cheats,
+            z,
+            format!("Command Access: {}", gui::on_off(lan.cheats && game.allow_commands)),
+        );
+        let access = if game.allow_commands {
+            access.tooltip("Controls whether players that join your world can use commands or not.")
+        } else {
+            access.enabled(false).tooltip(
+                "Cannot change the command access of players joining your world when commands are not allowed.",
+            )
+        };
         gui::centred_rows(
             vec![
                 vec![
                     Widget::button(LanId::Mode, z, format!("Game Mode: {}", super::capitalize(lan.mode.name()))),
-                    Widget::button(LanId::Cheats, z, format!("Allow Cheats: {}", gui::on_off(lan.cheats))),
+                    access,
                 ],
                 vec![Widget::button(LanId::Pvp, z, format!("PvP: {}", gui::on_off(lan.pvp)))],
                 vec![Widget::button(LanId::Start, z, "Start LAN World"), Widget::button(LanId::Cancel, z, "Cancel")],
@@ -212,7 +247,8 @@ impl Screen<Game> for OpenLan {
                     _ => GameMode::Survival,
                 }
             }
-            LanId::Cheats => game.lan.cheats = !game.lan.cheats,
+            LanId::Cheats if game.allow_commands => game.lan.cheats = !game.lan.cheats,
+            LanId::Cheats => {}
             LanId::Pvp => game.lan.pvp = !game.lan.pvp,
             LanId::Start => match game.open_lan("0.0.0.0:0".parse().unwrap()) {
                 Ok(()) => return Step::Close,

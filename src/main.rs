@@ -22,8 +22,11 @@ pub struct Args {
     pub agent_listen: Option<std::net::SocketAddr>,
     pub agent_token: Option<String>,
     pub agent_cheats: bool,
-    /// `--lan-cheats`: LAN players may use cheat commands (Open to LAN's Allow Cheats).
+    /// `--lan-cheats`: LAN players may use cheat commands (Open to LAN's
+    /// Command Access, while the world allows commands).
     pub lan_cheats: bool,
+    /// `--allow-commands`: turn the world's Allow Cheats on (v1.0 R17d).
+    pub allow_commands: bool,
     /// `--lan-pvp`: LAN players can hurt each other (Open to LAN's PvP).
     pub lan_pvp: bool,
     pub open_console: bool,
@@ -200,11 +203,17 @@ voxelcraft [options]
   --host-lan <IP:PORT>     open a desktop world to LAN (0.0.0.0:0 chooses a port)
   --join <HOST:PORT>       join a LAN world; never writes its save
   --lan-cheats             with --host-lan: allow LAN players cheat commands
+                           (needs the world's Allow Cheats; turns it on in a
+                           world the command line creates)
+  --allow-commands         turn the world's Allow Cheats on (new worlds take
+                           Java's default: on for Creative, off otherwise)
   --lan-pvp                with --host-lan: players can hurt each other
   --profile <name>         local LAN identity (restored on reconnect)
   --agent-listen <IP:PORT>  host CLI players (default recommended: 127.0.0.1:4242)
   --agent-token <token>    shared token (required for LAN, at least 16 characters)
   --agent-cheats           permit agents to use give, gamemode, tp and world commands
+                           (needs the world's Allow Cheats; turns it on in a
+                           world the command line creates)
   --open-console          start with the slash command console open
   --split-screen <names>  follow these agent players (comma-separated, up to 3)
                           in split-screen views; /splitscreen changes it in game
@@ -356,6 +365,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         agent_token: None,
         agent_cheats: false,
         lan_cheats: false,
+        allow_commands: false,
         lan_pvp: false,
         open_console: false,
         split_screen: Vec::new(),
@@ -464,6 +474,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             "--agent-token" => args.agent_token = Some(value("--agent-token")?),
             "--agent-cheats" => args.agent_cheats = true,
             "--lan-cheats" => args.lan_cheats = true,
+            "--allow-commands" => args.allow_commands = true,
             "--lan-pvp" => args.lan_pvp = true,
             "--split-screen" => {
                 let v = value("--split-screen")?;

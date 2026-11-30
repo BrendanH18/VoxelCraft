@@ -249,6 +249,8 @@ impl Game {
         let nether_allowed = self.gamerules.portal_allows_trip_from(self.dimension);
         let in_end = self.dimension == Dimension::End;
         let mut fight = self.mobs.entities.fight.take();
+        // R8c: the fight's dragon fireballs step below, beside the gateways.
+        let mut fireballs = fight.as_mut().map(|f| std::mem::take(&mut f.fireballs)).unwrap_or_default();
         // `EndGatewayBlock.entityInside`: a gateway not cooling down starts
         // its cooldown and lets the entity in.
         let mut open = |cell: IVec3| {
@@ -263,6 +265,17 @@ impl Game {
         };
         let (mut departures, mut refused) =
             self.mobs.entities.portal_departures(&self.world, nether_allowed, &mut open);
+        // v1.0 second gap round R8c: the fight's dragon fireballs.
+        if !fireballs.is_empty() {
+            let (gone, kept) = crate::entity::portal_travel::fight_fireball_departures(
+                &self.world,
+                &mut fireballs,
+                nether_allowed,
+                &mut open,
+            );
+            departures.extend(gone);
+            refused.extend(kept);
+        }
         // v1.0 second gap round R8b: falling blocks, which the world keeps.
         let falling = self.world.falling_portal_departures(|world, aabb, cooldown| {
             crate::entity::portal_travel::step(world, aabb, true, cooldown, &mut open)
@@ -273,6 +286,11 @@ impl Game {
                 refused.push(crate::entity::portal_travel::Refused { entry, pos: feet });
                 self.world.arrive_falling(f, feet, f.motion(), crate::entity::portal_travel::ENTITY_PORTAL_COOLDOWN);
                 continue;
+            }
+            // R8c: crossing to or from the End, the old block finishes its
+            // tick where it was (Java's End duplicate).
+            if kind == PortalKind::End {
+                self.world.finish_departed_falling(&f);
             }
             let (text, motion) = f.entry();
             let mut batch = vec![(FALLING_KEY.to_string(), text)];
@@ -289,6 +307,9 @@ impl Game {
                 height: f64::from(0.98f32),
                 batch,
             });
+        }
+        if let Some(f) = fight.as_mut() {
+            f.fireballs.append(&mut fireballs);
         }
         self.mobs.entities.fight = fight;
         // A refused trip still owes the Nether its exit portal, as the

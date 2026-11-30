@@ -5,7 +5,7 @@ use glam::{DVec3, IVec3};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use voxelcraft::{
-    agent::{Agent, Command},
+    agent::{Agent, Command, PermissionLevel},
     control::{Host, VERSION},
     entity::{PlayerId, Target},
 };
@@ -342,9 +342,23 @@ impl Game {
             };
             let parsed = Command::parse(&req.command);
             let result = (|| -> Result<Option<Value>, String> {
+                // v1.0 R17d: an agent is another player on the host's world:
+                // `GAMEMASTER` with `--agent-cheats` while the world allows
+                // commands, else level 0, where Java's commands don't exist.
+                let level = PermissionLevel::guest(self.allow_commands, self.agents.cheats);
+                if !level.allows(&req.command) {
+                    let hint = if self.allow_commands {
+                        "agent cheats disabled; host needs --agent-cheats"
+                    } else {
+                        "the world's Allow Cheats is off"
+                    };
+                    let [message, context] = voxelcraft::agent::unknown_command(&req.command);
+                    return Err(format!("{message}\n{context}\n({hint})"));
+                }
                 let command = parsed?;
-                if command.cheat() && !self.agents.cheats {
-                    return Err("agent cheats disabled; host needs --agent-cheats".into());
+                if let Command::DefaultGameMode(mode) = command {
+                    let text = self.default_game_mode_command(mode);
+                    return Ok(Some(json!({"ok":true,"version":VERSION,"message":text})));
                 }
                 if matches!(command, Command::Dimension(_)) {
                     return Err("dimension travel is controlled by the host in this prototype".into());
@@ -356,8 +370,10 @@ impl Game {
                     if self.agents.players.len() >= 32 {
                         return Err("profile limit reached".into());
                     }
-                    self.agents
-                        .insert(req.player.clone(), Agent::new(self.session.player.pos + DVec3::new(2.0, 0.0, 0.0)));
+                    // v1.0 R17d: a new player starts in the world's default game mode.
+                    let mut agent = Agent::new(self.session.player.pos + DVec3::new(2.0, 0.0, 0.0));
+                    agent.set_mode(self.default_mode);
+                    self.agents.insert(req.player.clone(), agent);
                 }
                 let sleep = matches!(command, Command::Sleep);
                 let active = self.agents.players.values().filter(|b| b.active).count();

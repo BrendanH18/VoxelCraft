@@ -1245,7 +1245,7 @@ impl crate::entity::Entities {
 mod tests {
     use glam::DVec3;
 
-    use super::{G, table};
+    use super::{Foe, G, table};
     use crate::entity::mob::Ai;
     use crate::entity::{Ctx, Entities, MobKind, PlayerId, Target};
     use crate::item::Item;
@@ -1624,6 +1624,10 @@ mod tests {
         let cat = spawn(&mut e, MobKind::Cat, DVec3::new(3.5, 0.0, 0.5));
         e.mobs[cat].animal.as_mut().unwrap().sitting = true;
         let close = ctx(vec![player(1, DVec3::new(1.5, 0.0, 2.0), None)]);
+        // R12c: Java's creeper flees a cat until it has a target its
+        // `SwellGoal` can swell at; with the player already its target,
+        // the swell (2) takes `MOVE` before the avoid goal (3) can.
+        e.mobs[cr].set_hostile_target(Some(Foe::Player(PlayerId(1))));
         for _ in 0..20 {
             e.update(0.05, &w, &close);
             assert!(!matches!(running(&e, cr), Some(G::Avoid(_))));

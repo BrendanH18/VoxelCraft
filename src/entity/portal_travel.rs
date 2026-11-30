@@ -86,13 +86,17 @@ pub struct Refused {
 /// The portal block a box from `min` to `max` is inside (`entityInside`):
 /// an End gateway or a Nether portal anywhere in its cell, an End portal
 /// only in its slab from 6 to 12 sixteenths up (Java's shape).
-pub fn touched_portal(world: &World, min: DVec3, max: DVec3) -> Option<(PortalKind, IVec3)> {
+pub fn touched_portal<W: crate::physics::BlockSource + ?Sized>(
+    world: &W,
+    min: DVec3,
+    max: DVec3,
+) -> Option<(PortalKind, IVec3)> {
     let (lo, hi) = (min.floor().as_ivec3(), (max - DVec3::splat(1e-6)).floor().as_ivec3());
     for y in lo.y..=hi.y {
         for z in lo.z..=hi.z {
             for x in lo.x..=hi.x {
                 let p = IVec3::new(x, y, z);
-                let Some(b) = world.get_block(p) else { continue };
+                let Some(b) = world.block(p) else { continue };
                 if b == Block::END_GATEWAY {
                     return Some((PortalKind::Gateway, p));
                 }
@@ -146,6 +150,37 @@ pub fn step(
     go
 }
 
+/// v1.0 second gap round R8c: the End fight's dragon fireballs' portal steps
+/// (`AbstractHurtingProjectile.tick` calls `handlePortal`; a 1 × 1 box).
+/// The app holds the fight while gateways are checked, so they step here.
+/// One that goes leaves as a `dragon_fireballs` batch and arrives as a
+/// fireball no fight owns; a refused Nether trip stays, on cooldown.
+pub fn fight_fireball_departures(
+    world: &World,
+    fireballs: &mut Vec<super::dragon::DragonFireball>,
+    nether_allowed: bool,
+    open: &mut impl FnMut(IVec3) -> bool,
+) -> (Vec<Departure>, Vec<Refused>) {
+    let (mut out, mut refused) = (Vec::new(), Vec::new());
+    fireballs.retain_mut(|f| {
+        let Some((kind, entry)) = step(world, square(f.pos, 1.0), true, &mut f.portal_cooldown, open) else {
+            return true;
+        };
+        if kind == PortalKind::Nether && !nether_allowed {
+            refused.push(Refused { entry, pos: f.pos });
+            return true;
+        }
+        let batch = vec![(DRAGON_FIREBALLS_KEY.to_string(), serde_json::Value::Array(vec![f.save()]).to_string())];
+        let vel = f.motion();
+        out.push(Departure { kind, entry, pos: f.pos, vel, yaw: along(vel), width: 1.0, height: 1.0, batch });
+        false
+    });
+    (out, refused)
+}
+
+/// R8c: the level-file and batch key of dragon fireballs no fight owns.
+pub const DRAGON_FIREBALLS_KEY: &str = "dragon_fireballs";
+
 /// Java's `EntityDimensions` (floats) of a box.
 fn size((min, max): (DVec3, DVec3)) -> (f64, f64) {
     (f64::from((max.x - min.x) as f32), f64::from((max.y - min.y) as f32))
@@ -173,6 +208,9 @@ enum Root {
     Fireball(usize),
     Skull(usize),
     Bullet(usize),
+    // v1.0 second gap round R8c.
+    Crystal(usize),
+    DragonFireball(usize),
     Rocket(usize),
     Eye(usize),
     Tnt(usize),
@@ -292,6 +330,20 @@ impl Entities {
                 roots.push((Root::Bullet(i), kind, cell));
             }
         }
+        // R8c: End crystals (`EndCrystal.tick` calls `handlePortal`; their
+        // 2 × 2 box) and dragon fireballs no fight owns (1 × 1). The
+        // fight's fireballs take their step with the fight
+        // ([`Entities::fight_fireball_departures`]).
+        for (i, e) in self.crystals.list.iter_mut().enumerate() {
+            if let Some((kind, cell)) = step(world, e.aabb(), true, &mut e.portal_cooldown, &mut open) {
+                roots.push((Root::Crystal(i), kind, cell));
+            }
+        }
+        for (i, e) in self.wild_dragons.fireballs.iter_mut().enumerate() {
+            if let Some((kind, cell)) = step(world, square(e.pos, 1.0), true, &mut e.portal_cooldown, &mut open) {
+                roots.push((Root::DragonFireball(i), kind, cell));
+            }
+        }
         for (i, e) in self.fireworks.iter_mut().enumerate() {
             if let Some((kind, cell)) = step(world, square(e.pos, 0.25), true, &mut e.portal_cooldown, &mut open) {
                 roots.push((Root::Rocket(i), kind, cell));
@@ -349,6 +401,8 @@ impl Entities {
             Root::Fireball(i) => self.fireballs[i].pos,
             Root::Skull(i) => self.wither_skulls[i].pos,
             Root::Bullet(i) => self.shulker_bullets[i].pos,
+            Root::Crystal(i) => self.crystals.list[i].pos,
+            Root::DragonFireball(i) => self.wild_dragons.fireballs[i].pos,
             Root::Rocket(i) => self.fireworks[i].pos,
             Root::Eye(i) => self.eyes[i].pos,
             Root::Tnt(i) => self.tnt[i].pos,
@@ -434,6 +488,14 @@ impl Entities {
                     let e = &self.shulker_bullets[i];
                     (e.pos, e.vel, along(e.vel), square(e.pos, 0.3125), None)
                 }
+                Root::Crystal(i) => {
+                    let e = &self.crystals.list[i];
+                    (e.pos, DVec3::ZERO, 0.0, e.aabb(), None)
+                }
+                Root::DragonFireball(i) => {
+                    let e = &self.wild_dragons.fireballs[i];
+                    (e.pos, e.motion(), along(e.motion()), square(e.pos, 1.0), None)
+                }
                 Root::Rocket(i) => {
                     let e = &self.fireworks[i];
                     (e.pos, e.vel, along(e.vel), square(e.pos, 0.25), None)
@@ -476,6 +538,8 @@ impl Entities {
         let mut fireballs: Vec<Option<_>> = self.fireballs.drain(..).map(Some).collect();
         let mut skulls: Vec<Option<_>> = self.wither_skulls.drain(..).map(Some).collect();
         let mut bullets: Vec<Option<_>> = self.shulker_bullets.drain(..).map(Some).collect();
+        let mut crystals: Vec<Option<_>> = self.crystals.list.drain(..).map(Some).collect();
+        let mut dragon_fireballs: Vec<Option<_>> = self.wild_dragons.fireballs.drain(..).map(Some).collect();
         let mut rockets: Vec<Option<_>> = self.fireworks.drain(..).map(Some).collect();
         let mut eyes: Vec<Option<_>> = self.eyes.drain(..).map(Some).collect();
         let mut tnt: Vec<Option<_>> = self.tnt.drain(..).map(Some).collect();
@@ -497,6 +561,8 @@ impl Entities {
                 Root::Fireball(i) => scratch.fireballs.extend(fireballs[i].take()),
                 Root::Skull(i) => scratch.wither_skulls.extend(skulls[i].take()),
                 Root::Bullet(i) => scratch.shulker_bullets.extend(bullets[i].take()),
+                Root::Crystal(i) => scratch.crystals.list.extend(crystals[i].take()),
+                Root::DragonFireball(i) => scratch.wild_dragons.fireballs.extend(dragon_fireballs[i].take()),
                 Root::Rocket(i) => scratch.fireworks.extend(rockets[i].take()),
                 Root::Eye(i) => scratch.eyes.extend(eyes[i].take()),
                 Root::Tnt(i) => scratch.tnt.extend(tnt[i].take()),
@@ -543,6 +609,8 @@ impl Entities {
         self.fireballs = fireballs.into_iter().flatten().collect();
         self.wither_skulls = skulls.into_iter().flatten().collect();
         self.shulker_bullets = bullets.into_iter().flatten().collect();
+        self.crystals.list = crystals.into_iter().flatten().collect();
+        self.wild_dragons.fireballs = dragon_fireballs.into_iter().flatten().collect();
         self.fireworks = rockets.into_iter().flatten().collect();
         self.eyes = eyes.into_iter().flatten().collect();
         self.tnt = tnt.into_iter().flatten().collect();
@@ -584,6 +652,8 @@ impl Entities {
             .or_else(|| scratch.fireballs.first().map(|e| e.pos))
             .or_else(|| scratch.wither_skulls.first().map(|e| e.pos))
             .or_else(|| scratch.shulker_bullets.first().map(|e| e.pos))
+            .or_else(|| scratch.crystals.list.first().map(|e| e.pos))
+            .or_else(|| scratch.wild_dragons.fireballs.first().map(|e| e.pos))
             .or_else(|| scratch.fireworks.first().map(|e| e.pos))
             .or_else(|| scratch.eyes.first().map(|e| e.pos))
             .or_else(|| scratch.tnt.first().map(|e| e.pos))
@@ -711,6 +781,19 @@ impl Entities {
             e.vel = vel.unwrap_or_else(|| turned(e.vel));
             e.portal_cooldown = ENTITY_PORTAL_COOLDOWN;
         }
+        // R8c: a crystal is a new one here (this level's next id), with
+        // its beam and plate (`restoreFrom` copies its data).
+        for c in std::mem::take(&mut scratch.crystals.list) {
+            let id = self.crystals.spawn(c.pos + delta, c.beam, c.show_bottom, c.invulnerable);
+            if let Some(n) = self.crystals.get_mut(id) {
+                n.portal_cooldown = ENTITY_PORTAL_COOLDOWN;
+            }
+        }
+        for e in &mut scratch.wild_dragons.fireballs {
+            let v = vel.unwrap_or_else(|| turned(e.motion()));
+            e.arrive(e.pos + delta, v, ENTITY_PORTAL_COOLDOWN);
+        }
+        self.wild_dragons.fireballs.append(&mut scratch.wild_dragons.fireballs);
         for e in &mut scratch.fireworks {
             e.pos += delta;
             e.previous_pos = e.pos;
@@ -933,6 +1016,82 @@ mod tests {
         // Without a running cooldown an armor stand's record keeps its form.
         back.decor[0].portal_cooldown = 0;
         assert!(!back.decor_to_string().contains("pc="));
+    }
+
+    /// R8c: End crystals (`EndCrystal.tick` calls `handlePortal`) and
+    /// dragon fireballs (`AbstractHurtingProjectile.tick`), the fight's and
+    /// those no fight owns, go through portals; each arrives on its
+    /// cooldown, which a save keeps (save/reload), and the fireball keeps
+    /// its motion and age.
+    #[test]
+    fn end_crystals_and_dragon_fireballs_go_through_portals() {
+        let mut w = world();
+        let portal = IVec3::new(4, 65, 4);
+        w.set_block(portal, Block::NETHER_PORTAL);
+        let at = DVec3::new(4.5, 65.2, 4.5);
+        let mut e = Entities::new(1);
+        let id = e.crystals.place(at);
+        e.crystals.get_mut(id).unwrap().beam = Some(IVec3::new(0, 80, 0));
+        let mut ball = super::super::dragon::DragonFireball::new(at, DVec3::X);
+        ball.vel = DVec3::new(0.3, 0.0, 0.0);
+        e.wild_dragons.fireballs.push(ball);
+        // Elsewhere, a crystal stays.
+        e.crystals.place(DVec3::new(10.5, 66.0, 10.5));
+        let (gone, refused) = e.portal_departures(&w, true, |_| true);
+        assert!(refused.is_empty());
+        assert_eq!(gone.len(), 2, "{gone:?}");
+        assert!(gone.iter().all(|d| d.kind == PortalKind::Nether && d.entry == portal));
+        assert_eq!(e.crystals.len(), 1);
+        assert!(e.wild_dragons.fireballs.is_empty());
+        // The fight's fireballs step beside the gateways.
+        let mut fight_balls = vec![super::super::dragon::DragonFireball::new(at, DVec3::Z)];
+        let (more, kept) = fight_fireball_departures(&w, &mut fight_balls, true, &mut |_| true);
+        assert!(fight_balls.is_empty() && kept.is_empty());
+        assert_eq!(more.len(), 1);
+        // A refused Nether trip keeps it, on its cooldown.
+        let mut refused_balls = vec![super::super::dragon::DragonFireball::new(at, DVec3::Z)];
+        let (none, kept) = fight_fireball_departures(&w, &mut refused_balls, false, &mut |_| true);
+        assert!(none.is_empty() && kept.len() == 1 && refused_balls.len() == 1);
+        assert_eq!(refused_balls[0].portal_cooldown, ENTITY_PORTAL_COOLDOWN);
+        let mut to = Entities::new(2);
+        let there = DVec3::new(-30.5, 40.0, 12.5);
+        for d in gone.iter().chain(&more) {
+            to.arrive(&d.batch, there, None, 0.0, false);
+        }
+        assert_eq!(to.crystals.len(), 1);
+        let c = &to.crystals.list[0];
+        assert!((c.pos - there).length() < 1e-9);
+        assert_eq!((c.beam, c.show_bottom, c.portal_cooldown), (Some(IVec3::new(0, 80, 0)), false, 300));
+        assert_eq!(to.wild_dragons.fireballs.len(), 2);
+        assert!(to.wild_dragons.fireballs.iter().all(|f| f.portal_cooldown == ENTITY_PORTAL_COOLDOWN));
+        assert!((to.wild_dragons.fireballs[0].motion() - DVec3::new(0.3, 0.0, 0.0)).length() < 1e-9);
+        // A save keeps them and their cooldowns; older saves' crystals (five
+        // fields) load at 0.
+        let mut props = std::collections::BTreeMap::new();
+        to.save_props(&mut props);
+        let mut back = Entities::new(3);
+        back.load_props(&props);
+        assert_eq!(back.crystals.list[0].portal_cooldown, 300);
+        assert_eq!(back.wild_dragons.fireballs.len(), 2);
+        assert!(back.wild_dragons.fireballs.iter().all(|f| f.portal_cooldown == ENTITY_PORTAL_COOLDOWN));
+        assert!((back.wild_dragons.fireballs[0].pos - there).length() < 1e-9);
+        let mut old = Entities::new(4);
+        old.crystals.load("1.5 70 2.5 - 1");
+        assert_eq!((old.crystals.len(), old.crystals.list[0].portal_cooldown), (1, 0));
+        back.crystals.list[0].portal_cooldown = 0;
+        assert_eq!(back.crystals.serialize().split(' ').count(), 5, "no cooldown, the older form");
+    }
+
+    /// R8c: `ShulkerBullet.tick` checks the portal again after its move: a
+    /// bullet whose move ends in a portal goes (at its next portal step)
+    /// without its hit.
+    #[test]
+    fn a_shulker_bullet_entering_a_portal_skips_its_hit() {
+        let mut w = world();
+        let portal = IVec3::new(4, 65, 4);
+        w.set_block(portal, Block::NETHER_PORTAL);
+        assert!(touched_portal(&w, DVec3::new(4.3, 65.1, 4.3), DVec3::new(4.6, 65.4, 4.6)).is_some());
+        assert!(touched_portal(&w, DVec3::new(6.3, 65.1, 4.3), DVec3::new(6.6, 65.4, 4.6)).is_none());
     }
 
     #[test]

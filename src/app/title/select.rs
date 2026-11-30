@@ -321,6 +321,10 @@ fn info(world: &Summary) -> Vec<(String, Color)> {
     }
     let mode = if world.hardcore { HARDCORE_RED } else { LINE_GREY };
     let mut out = vec![(world.mode_name().to_string(), mode)];
+    // v1.0 R17d: `LevelSummary.createInfo`'s `selectWorld.commands`.
+    if world.commands {
+        out.push((", Commands".into(), LINE_GREY));
+    }
     if world.nether {
         out.push((", in the Nether".into(), LINE_GREY));
     }
