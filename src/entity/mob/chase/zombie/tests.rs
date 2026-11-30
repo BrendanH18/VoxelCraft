@@ -9,7 +9,14 @@ use crate::simulation::lighting::SpawnLight;
 use crate::world::terrain::Dimension;
 
 fn ctx(players: Vec<Target>, daylight: f32) -> Ctx {
-    Ctx { players, daylight, spawn_light: SpawnLight::NIGHT, spawning: false, raining: false, dimension: Dimension::Overworld }
+    Ctx {
+        players,
+        daylight,
+        spawn_light: SpawnLight::NIGHT,
+        spawning: false,
+        raining: false,
+        dimension: Dimension::Overworld,
+    }
 }
 
 /// The tables are Java's `registerGoals` and `addBehaviourGoals`, in
@@ -17,7 +24,8 @@ fn ctx(players: Vec<Target>, daylight: f32) -> Ctx {
 #[test]
 fn the_tables_are_javas() {
     let (slots, specs) = table(MobKind::Zombie);
-    let rows: Vec<(Z, u8, u8, bool)> = slots.iter().zip(specs).map(|(&z, s)| (z, s.priority, s.flags, s.every_tick)).collect();
+    let rows: Vec<(Z, u8, u8, bool)> =
+        slots.iter().zip(specs).map(|(&z, s)| (z, s.priority, s.flags, s.every_tick)).collect();
     assert_eq!(
         rows,
         [

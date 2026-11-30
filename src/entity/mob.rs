@@ -3667,11 +3667,7 @@ impl Mob {
     /// The pursuit of a mob target the entity pass assigned (`hunt`: an iron
     /// golem's monster, a zombie's villager, an enderman's endermite): look
     /// at it, swing when in reach, walk at it. `None` once on top of it.
-    pub(super) fn hunt_step<W: MobWorld + ?Sized>(
-        &mut self,
-        world: &W,
-        rng: &mut Rng,
-    ) -> Option<(Option<DVec3>, f64)> {
+    pub(super) fn hunt_step<W: MobWorld + ?Sized>(&mut self, world: &W, rng: &mut Rng) -> Option<(Option<DVec3>, f64)> {
         let goal = self.hunt?;
         let flat = (goal - self.pos) * DVec3::new(1.0, 0.0, 1.0);
         let dist = flat.length();

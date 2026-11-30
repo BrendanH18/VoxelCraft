@@ -34,7 +34,10 @@ fn under_wing(d: &Dragon) -> DVec3 {
 }
 
 fn hits(events: &[EntityEvent]) -> Vec<f32> {
-    events.iter().filter_map(|e| if let EntityEvent::PlayerHit { damage, .. } = e { Some(*damage) } else { None }).collect()
+    events
+        .iter()
+        .filter_map(|e| if let EntityEvent::PlayerHit { damage, .. } = e { Some(*damage) } else { None })
+        .collect()
 }
 
 #[test]
@@ -110,8 +113,9 @@ fn the_breath_harms_mobs_and_heals_the_undead_on_javas_cadence() {
     let mut e = Entities::new(2);
     let centre = DVec3::new(0.5, 10.0, 0.5);
     e.wild_dragons.clouds.push(BreathCloud::new(centre, 3.0, 0.0, 100, 6.0));
-    for (uid, (kind, dx)) in
-        [(MobKind::Cow, 1.0), (MobKind::Witch, -1.0), (MobKind::Zombie, 0.0), (MobKind::Cow, 8.0)].into_iter().enumerate()
+    for (uid, (kind, dx)) in [(MobKind::Cow, 1.0), (MobKind::Witch, -1.0), (MobKind::Zombie, 0.0), (MobKind::Cow, 8.0)]
+        .into_iter()
+        .enumerate()
     {
         let mut m = Mob::new(kind, centre + DVec3::X * dx, 0.0);
         m.on_ground = false;
@@ -176,7 +180,14 @@ fn the_dragons_draws_follow_javas_order_from_its_own_random() {
         recent_mob_hurt: &[],
     };
     let mut shared = Rng::new(7);
-    d.tick(&mut arena, &Air, &ctx(Vec::new()), &mut shared, &crate::entity::crystal::Crystals::default(), &mut Vec::new());
+    d.tick(
+        &mut arena,
+        &Air,
+        &ctx(Vec::new()),
+        &mut shared,
+        &crate::entity::crystal::Crystals::default(),
+        &mut Vec::new(),
+    );
     assert!(d.path.is_some(), "a path round the ring");
     let mut java = JavaRandom::new(42);
     java.next_bounded(1000);

@@ -1041,7 +1041,13 @@ impl Entities {
             let m = &self.mobs[index];
             if let Some(slot) = piglin_equip_slot(m, &stack) {
                 if let Some(old) = self.piglin_equip(index, slot, stack) {
-                    self.items.push(ItemEntity::new(old, pos + DVec3::Y * 0.5, DVec3::ZERO, PICKUP_DELAY, &mut self.rng));
+                    self.items.push(ItemEntity::new(
+                        old,
+                        pos + DVec3::Y * 0.5,
+                        DVec3::ZERO,
+                        PICKUP_DELAY,
+                        &mut self.rng,
+                    ));
                 }
                 return;
             }
@@ -1119,7 +1125,8 @@ impl Entities {
         // `PiglinAi.pickUpItem`: a loved item is admired, food eaten, and
         // anything else equipped if `equipItemIfPossible` takes it (R12:
         // armor; R12b: weapons and the rest), else pocketed.
-        let equip = (!is_food(item) && !is_loved(item)).then(|| piglin_equip_slot(&self.mobs[index], &carried)).flatten();
+        let equip =
+            (!is_food(item) && !is_loved(item)).then(|| piglin_equip_slot(&self.mobs[index], &carried)).flatten();
         let mut overflow = None;
         if let Some(slot) = equip {
             overflow = self.piglin_equip(index, slot, carried);
@@ -1560,7 +1567,11 @@ pub(super) fn piglin_equip_slot(m: &Mob, stack: &Stack) -> Option<super::equipme
 fn is_piglin_repellent(item: Item) -> bool {
     use std::sync::OnceLock;
     static NAMED: OnceLock<Vec<Item>> = OnceLock::new();
-    NAMED.get_or_init(|| ["soul torch", "soul lantern", "soul campfire"].into_iter().filter_map(Item::from_name).collect()).contains(&item)
+    NAMED
+        .get_or_init(|| {
+            ["soul torch", "soul lantern", "soul campfire"].into_iter().filter_map(Item::from_name).collect()
+        })
+        .contains(&item)
 }
 
 /// R12b: `PiglinAi.wantsToPickup` for piglin `m`: [`wants`], then its
@@ -2910,7 +2921,11 @@ mod tests {
         for (j, m) in e.mobs.iter().enumerate() {
             let loaded = &back.mobs[find(&back, m.pos)];
             assert_eq!(loaded.main_hand(), m.main_hand(), "mob {j}");
-            assert_eq!(loaded.equipment.drop_chance(Slot::MainHand), m.equipment.drop_chance(Slot::MainHand), "mob {j}");
+            assert_eq!(
+                loaded.equipment.drop_chance(Slot::MainHand),
+                m.equipment.drop_chance(Slot::MainHand),
+                "mob {j}"
+            );
             assert_eq!(loaded.nether_weapon(), m.nether_weapon());
             assert_eq!(loaded.can_pick_up_loot, m.can_pick_up_loot);
         }
@@ -3288,11 +3303,7 @@ mod tests {
             assert!(bounds.contains(m.pos.floor().as_ivec3()), "{:?} outside at {:?}", m.kind, m.pos);
             assert!(!m.baby);
         }
-        assert!(
-            e.mobs
-                .iter()
-                .all(|m| m.kind != MobKind::PiglinBrute || m.nether_weapon() == Weapon::GoldenAxe)
-        );
+        assert!(e.mobs.iter().all(|m| m.kind != MobKind::PiglinBrute || m.nether_weapon() == Weapon::GoldenAxe));
         run(&mut e, &world, &ctx, 3.0);
         assert_eq!(e.mobs.len(), residents, "no second batch");
         // The same bastion rolls the same residents in another world copy.

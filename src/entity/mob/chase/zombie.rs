@@ -142,7 +142,8 @@ fn turtle_egg(b: Option<Block>) -> bool {
 
 /// `RemoveBlockGoal.isValidTarget`: a turtle egg with air above it, two high.
 fn egg_target<W: MobWorld + ?Sized>(world: &W, p: IVec3) -> bool {
-    turtle_egg(world.block(p)) && world.block(p + IVec3::Y) == Some(Block::AIR)
+    turtle_egg(world.block(p))
+        && world.block(p + IVec3::Y) == Some(Block::AIR)
         && world.block(p + IVec3::Y * 2) == Some(Block::AIR)
 }
 
@@ -200,8 +201,9 @@ impl Mob {
 
     /// `MoveToBlockGoal.canContinueToUse`.
     fn egg_can_continue<W: MobWorld + ?Sized>(&self, world: &W) -> bool {
-        self.zombie_goals()
-            .is_some_and(|z| z.egg.try_ticks >= -z.egg.max_stay && z.egg.try_ticks <= 1200 && egg_target(world, z.egg.block))
+        self.zombie_goals().is_some_and(|z| {
+            z.egg.try_ticks >= -z.egg.max_stay && z.egg.try_ticks <= 1200 && egg_target(world, z.egg.block)
+        })
     }
 
     /// `MoveToBlockGoal.start` and `RemoveBlockGoal.start`: walk to the cell

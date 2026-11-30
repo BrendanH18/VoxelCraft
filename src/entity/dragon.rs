@@ -2442,12 +2442,7 @@ impl Dragon {
     /// (`inWall`). Without `mobGriefing` every such block is a wall. Each
     /// part that broke something posts level event 2008 at a random cell of
     /// its box (v1.0 gap Track 8): an explosion particle, and no sound.
-    fn check_walls<W: BlockSource + ?Sized>(
-        &mut self,
-        world: &W,
-        griefing: bool,
-        events: &mut Vec<EntityEvent>,
-    ) {
+    fn check_walls<W: BlockSource + ?Sized>(&mut self, world: &W, griefing: bool, events: &mut Vec<EntityEvent>) {
         let mut wall = false;
         for i in [3, 4, 0] {
             let (_, min, max) = self.parts[i];
