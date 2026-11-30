@@ -357,3 +357,42 @@ fn long_jumping_goats_take_seven_tenths_of_their_box() {
     assert!((jumping.half_width - standing.half_width * 0.7).abs() < 1e-9);
     assert!((jumping.height - standing.height * 0.7).abs() < 1e-9);
 }
+
+/// v1.0 second gap round R6b: the fox's item (MOB-06; `Fox.pickUpItem`,
+/// `canHoldItem`, `spitOutItem`, `canEat`): a fox takes one of a dropped
+/// stack into its mouth, spits out what it held for food, and eats food it
+/// has held 30 seconds; the model draws the held item (`FoxHeldItemLayer`,
+/// `fox_model`'s test).
+#[test]
+fn foxes_pick_up_items_spit_them_out_for_food_and_eat_it() {
+    use crate::{entity::item::ItemEntity, inventory::Stack, item::Item};
+    let w = Field { grid: Grid::flat(64), open: true };
+    let mut e = Entities::new(23);
+    let at = DVec3::new(0.5, 64.0, 0.5);
+    fox(&mut e, at);
+    let drop = |e: &mut Entities, stack: Stack| {
+        let item = ItemEntity::new(stack, at, DVec3::ZERO, 0.0, &mut e.rng);
+        e.items.push(item);
+    };
+    drop(&mut e, Stack::new(Item::STICK, 3));
+    e.update(0.05, &w, &ctx(1.0));
+    let mouth = |e: &Entities| e.mobs[0].animal.as_ref().unwrap().mouth;
+    assert_eq!(mouth(&e), Some(Stack::new(Item::STICK, 1)), "one of the stack, in the mouth");
+    assert_eq!(e.items.iter().map(|i| i.stack.count).sum::<u8>(), 2);
+    assert!(e.mobs[0].persistent);
+    // Food over a stick: the stick is spat out ahead of it.
+    drop(&mut e, Stack::new(Item::SWEET_BERRIES, 1));
+    let before = e.items.len();
+    for _ in 0..4 {
+        e.update(0.05, &w, &ctx(1.0));
+    }
+    assert_eq!(mouth(&e).map(|s| s.item), Some(Item::SWEET_BERRIES));
+    assert!(e.items.iter().any(|i| i.stack.item == Item::STICK && i.stack.count == 1), "the stick spat out");
+    let _ = before;
+    // Held 30 seconds on the ground with no target, it is eaten.
+    for _ in 0..(31 * 20) {
+        e.mobs[0].on_ground = true;
+        e.update(0.05, &w, &ctx(1.0));
+    }
+    assert_eq!(mouth(&e), None, "eaten");
+}

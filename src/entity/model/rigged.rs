@@ -333,4 +333,30 @@ mod tests {
         m.set_crossbow_draw(None);
         assert_eq!(m.crossbow_draw(), None);
     }
+
+    /// v1.0 second gap round R6b (MOB-06): a LAN guest's piglin and brute
+    /// take the host's fight, so they hold their weapons high and swing
+    /// them down as the host's do; other mobs ignore it.
+    #[test]
+    fn lan_guests_see_a_piglin_fight() {
+        for kind in [MobKind::Piglin, MobKind::PiglinBrute] {
+            let mut host = Mob::new(kind, DVec3::ZERO, 0.0);
+            host.set_nether_weapon(crate::entity::nether::Weapon::GoldenAxe);
+            host.ai = super::super::Ai::Chase;
+            host.swing.anim = 0.5;
+            let mut guest = Mob::new(kind, DVec3::ZERO, 0.0);
+            guest.set_nether_weapon(crate::entity::nether::Weapon::GoldenAxe);
+            guest.swing.anim = 0.5;
+            let arm = |m: &Mob| pose(m, 0.0, 1.0)[3].rot;
+            assert!(arm(&host).angle_between(arm(&guest)) > 0.1, "{kind:?}: the fight shows");
+            guest.set_piglin_fighting(host.piglin_fighting().unwrap());
+            assert!(arm(&host).angle_between(arm(&guest)) < 1e-4, "{kind:?}");
+            guest.set_piglin_fighting(false);
+            assert_eq!(guest.piglin_fighting(), Some(false));
+        }
+        let mut zombie = Mob::new(MobKind::Zombie, DVec3::ZERO, 0.0);
+        assert_eq!(zombie.piglin_fighting(), None);
+        zombie.set_piglin_fighting(true);
+        assert_ne!(zombie.ai, super::super::Ai::Chase);
+    }
 }

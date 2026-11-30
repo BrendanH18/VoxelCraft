@@ -1187,7 +1187,7 @@ impl Game {
             Container::Chest(p) => near(p, crate::world::chest::is_chest),
             Container::EnderChest(p) => near(p, |b| crate::world::utilities::ender_chest_of(b).is_some()),
             Container::Furnace(p) => near(p, crate::world::furnace::is_furnace),
-            Container::Brewing(p) => near(p, |b| b == Block::BREWING_STAND),
+            Container::Brewing(p) => near(p, Block::is_brewing_stand),
             Container::Enchanting(p) => near(p, |b| b == Block::ENCHANTING_TABLE),
             Container::Anvil(p) => near(p, Block::is_anvil),
             Container::Grindstone(p) => near(p, |b| b.base() == Block::GRINDSTONE),
@@ -1530,7 +1530,7 @@ impl Game {
                         Some(b) if crate::world::furnace::is_furnace(b) => {
                             self.peer_open(peer, Container::Furnace(p));
                         }
-                        Some(Block::BREWING_STAND) => {
+                        Some(b) if b.is_brewing_stand() => {
                             self.peer_open(peer, Container::Brewing(p));
                         }
                         Some(Block::ENCHANTING_TABLE) => {
@@ -1862,6 +1862,11 @@ impl Game {
                     }
                     if let Some(t) = m.crossbow_draw() {
                         v["draw"] = json!(r3(t as f64));
+                    }
+                    // v1.0 second gap round R6b: a piglin's fight
+                    // (`isAggressive`) drives its arms every tick.
+                    if m.piglin_fighting() == Some(true) {
+                        v["fight"] = json!(true);
                     }
                     // v1.0 gap Track 7f: the villager's `unhappyCounter`
                     // (synched data in Java) drives its head shake.
@@ -2446,6 +2451,7 @@ impl Game {
                 }
                 mob.burning = m["fire"] == true;
                 mob.set_crossbow_draw(m["draw"].as_f64().map(|t| t as f32));
+                mob.set_piglin_fighting(m["fight"] == true);
                 if let Some(v) = mob.villager.as_mut() {
                     let c = m["sad"].as_u64().unwrap_or(0);
                     v.unhappy = c.min(u64::from(voxelcraft::entity::villager::UNHAPPY_TICKS)) as u8;

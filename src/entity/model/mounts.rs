@@ -1,5 +1,5 @@
 //! Procedural Java-like equine proportions, coats, markings and equipment.
-use super::{Cuboid, Mob, MobKind, Parts, age_ticks, cube, motion, part, walk_cos};
+use super::{Cuboid, Mob, MobKind, Part, Parts, age_ticks, cube, motion, part, walk_cos};
 use glam::{Quat, Vec3};
 use std::f32::consts::{FRAC_PI_4, PI};
 pub(super) const COLORS: [[u8; 3]; 9] = [
@@ -224,8 +224,42 @@ pub(super) fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
     let hind = leg * 0.5 * speed * walk;
     p.push(part(&LEGS[color], [-3.5, 12., -8.], Quat::from_rotation_x(stand_angle + hind)));
     p.push(part(&LEGS[color], [3.5, 12., -8.], Quat::from_rotation_x(stand_angle - hind)));
+    // v1.0 second gap round R6b: Java's marking textures also mark the legs
+    // and the face (stockings and a blaze, a white field, dots), here on
+    // each leg and the head as they move.
+    if s.marking > 0 && m.kind == MobKind::Horse {
+        let k = usize::from(s.marking - 1).min(LEG_MARKINGS.len() - 1);
+        // The front legs are parts 1 and 2, the head 3, the hind legs last.
+        let n = p.len();
+        for i in [1, 2, n - 2, n - 1] {
+            let leg = p[i];
+            p.push(Part { boxes: LEG_MARKINGS[k], ..leg });
+        }
+        let face = p[3];
+        p.push(Part { boxes: FACE_MARKINGS[k], ..face });
+    }
     p
 }
+
+const MARK_WHITE: [u8; 3] = [240, 236, 224];
+const MARK_DARK: [u8; 3] = [36, 30, 24];
+/// A marking's patch on a leg (`legs`: -1.6 to 1.6 across, the hoof from
+/// -12 to -9), just proud of the coat.
+static LEG_MARKINGS: [&[Cuboid]; 4] = [
+    &[cube([-1.65, -9., -1.65], [1.65, -6., 1.65], MARK_WHITE, 6)],
+    &[cube([-1.65, -9., -1.65], [1.65, -2., 1.65], MARK_WHITE, 12)],
+    &[cube([-1.65, -7., -1.], [-1.6, -6., 0.], MARK_WHITE, 30), cube([1.6, -4., 0.], [1.65, -3., 1.], MARK_WHITE, 30)],
+    &[cube([-1.65, -7., -1.], [-1.6, -6., 0.], MARK_DARK, 30), cube([1.6, -4., 0.], [1.65, -3., 1.], MARK_DARK, 30)],
+];
+/// A marking's patch on the head (`heads`: the muzzle from z 2 to 9, its
+/// top at y 9): a blaze down the muzzle's front and top, a white face,
+/// dots on the cheeks.
+static FACE_MARKINGS: [&[Cuboid]; 4] = [
+    &[cube([-0.6, 5.5, 9.], [0.6, 8.5, 9.06], MARK_WHITE, 6), cube([-0.6, 9., 3.], [0.6, 9.05, 9.], MARK_WHITE, 6)],
+    &[cube([-2.0, 4.5, 9.], [2.0, 9., 9.06], MARK_WHITE, 12), cube([-2.0, 9., 2.5], [2.0, 9.05, 9.], MARK_WHITE, 12)],
+    &[cube([-2.55, 5., 4.], [-2.5, 6., 5.], MARK_WHITE, 30), cube([2.5, 6., 5.], [2.55, 7., 6.], MARK_WHITE, 30)],
+    &[cube([-2.55, 5., 4.], [-2.5, 6., 5.], MARK_DARK, 30), cube([2.5, 6., 5.], [2.55, 7., 6.], MARK_DARK, 30)],
+];
 pub(super) fn equipment(m: &Mob, p: &mut Parts) {
     let Some(s) = m.mount.as_ref() else { return };
     if s.saddled() {
@@ -467,6 +501,26 @@ const SKELETON_BODY: &[Cuboid] = &[
 mod tests {
     use super::*;
     use crate::{color::DyeColor, entity::Rng, inventory::Stack, item::Item, world::block::Block};
+
+    /// v1.0 second gap round R6b: a marked horse's markings reach its four
+    /// legs and its face as well as its flanks, each following its part.
+    #[test]
+    fn horse_markings_mark_the_legs_and_face() {
+        let mut m = Mob::new(MobKind::Horse, glam::DVec3::ZERO, 0.0);
+        m.mount.as_mut().unwrap().marking = 0;
+        let plain = pose(&m, 0.0, 1.0);
+        for marking in 1..=4u8 {
+            m.mount.as_mut().unwrap().marking = marking;
+            let marked = pose(&m, 0.0, 1.0);
+            assert_eq!(marked.len(), plain.len() + 6, "marking {marking}");
+            // Each leg's patch follows its leg, the face's the head.
+            let n = marked.len() - 5;
+            for (patch, leg) in (n..n + 4).zip([1, 2, n - 2, n - 1]) {
+                assert_eq!((marked[patch].pivot, marked[patch].rot), (marked[leg].pivot, marked[leg].rot));
+            }
+            assert_eq!((marked[n + 4].pivot, marked[n + 4].rot), (marked[3].pivot, marked[3].rot));
+        }
+    }
 
     /// The leather horse armor layer is drawn in the stack's `dyed_color`,
     /// `#A06540` undyed, and survives a save of the horse's slots.

@@ -1089,11 +1089,51 @@ pub(super) mod equine {
         // markings too (Java's `*_baby` marking textures), here on its body
         // as on the adult's.
         if let Some(k) = s.filter(|s| m.kind == MobKind::Horse && s.marking > 0).map(|s| s.marking as usize - 1) {
+            let k = k.min(MARKINGS.len() - 1);
             let body = p[0];
-            p.push(Part { boxes: &MARKINGS[k.min(MARKINGS.len() - 1)], ..body });
+            p.push(Part { boxes: &MARKINGS[k], ..body });
+            // v1.0 second gap round R6b: Java's baby marking textures also
+            // mark the legs and the face (stockings and a blaze, a white
+            // field, dots), here on the foal's legs and head.
+            for leg in [e.left_hind_leg, e.right_hind_leg, e.left_front_leg, e.right_front_leg] {
+                let at = p[leg];
+                p.push(Part { boxes: LEG_MARKINGS[k], ..at });
+            }
+            let head = p[HEAD];
+            p.push(Part { boxes: &FACE_MARKINGS[k], ..head });
         }
         p
     }
+
+    /// The horse foal's head bone (`BabyHorseModel`'s `head`).
+    const HEAD: usize = 7;
+    /// A marking's patch on a leg ([-1.5, -1] to [1.5, 8], hoof from 6.5),
+    /// just proud of the coat: white stockings above the hoof, the white
+    /// field up the leg, white or black dots.
+    static LEG_MARKINGS: [&[Cuboid]; 4] = [
+        &[cube([-1.55, 3.5, -1.55], [1.55, 6.5, 1.55], WHITE, 6)],
+        &[cube([-1.55, 0.5, -1.55], [1.55, 6.5, 1.55], WHITE, 12)],
+        &[cube([-1.55, 1.0, -1.0], [-1.5, 2.0, 0.0], WHITE, 30), cube([1.5, 4.0, 0.0], [1.55, 5.0, 1.0], WHITE, 30)],
+        &[cube([-1.55, 1.0, -1.0], [-1.5, 2.0, 0.0], DARK, 30), cube([1.5, 4.0, 0.0], [1.55, 5.0, 1.0], DARK, 30)],
+    ];
+    /// A marking's patch on the head ([-3, -3.95, -6.7] to [3, 0.05, 2.3]):
+    /// a blaze down the muzzle's front and top, a white face, dots on the
+    /// cheeks.
+    static FACE_MARKINGS: [[Cuboid; 2]; 4] = [
+        [
+            cube([-0.6, -3.6, -6.76], [0.6, -0.3, -6.7], WHITE, 6),
+            cube([-0.6, -4.0, -6.7], [0.6, -3.95, -1.5], WHITE, 6),
+        ],
+        [
+            cube([-2.0, -3.6, -6.76], [2.0, 0.0, -6.7], WHITE, 12),
+            cube([-2.0, -4.0, -6.7], [2.0, -3.95, -0.5], WHITE, 12),
+        ],
+        [
+            cube([-3.05, -2.0, -2.0], [-3.0, -1.0, -1.0], WHITE, 30),
+            cube([3.0, -2.5, -1.0], [3.05, -1.5, 0.0], WHITE, 30),
+        ],
+        [cube([-3.05, -2.0, -2.0], [-3.0, -1.0, -1.0], DARK, 30), cube([3.0, -2.5, -1.0], [3.05, -1.5, 0.0], DARK, 30)],
+    ];
 
     const WHITE: Rgb = [240, 236, 224];
     const DARK: Rgb = [36, 30, 24];

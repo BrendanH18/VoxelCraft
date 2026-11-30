@@ -1,7 +1,8 @@
 //! Signs and shelf items, drawn outside the chunk meshes like Java's block
-//! entity renderers: sign boards and posts from Java 26.3's sign block
+//! entity renderers: sign boards and posts as Java 26.3's sign block
 //! models (`template_sign_rot_*`, `template_wall_sign`,
-//! `template_hanging_sign_*`), their text placed as `StandingSignRenderer`
+//! `template_hanging_sign_*`, baked from the jar with their UVs, v1.0
+//! second gap round R6b), their text placed as `StandingSignRenderer`
 //! and `HangingSignRenderer` place it, and the items on shelves as
 //! `ShelfRenderer` places them. Bodies and shelf items are rebuilt each
 //! frame for the signs and shelves within [`RANGE`] blocks; sign text is
@@ -15,10 +16,10 @@ use super::BlockModel;
 use super::block_model::BlockVertex;
 use crate::entity::model::EntityVertex;
 use crate::world::World;
-use crate::world::block::{Block, tex as block_tex};
+use crate::world::block::Block;
 use crate::world::wood::entities::{SignText, text_color};
 use crate::world::wood::signs::{Mount, Sign};
-use crate::world::wood::{self, Kind, shelves};
+use crate::world::wood::{self, shelves};
 use voxelcraft::font;
 
 /// Java's default block entity view distance.
@@ -26,69 +27,28 @@ pub const RANGE: f64 = 64.0;
 /// Java draws the glow outline within 16 blocks (`OUTLINE_RENDER_DISTANCE`).
 const OUTLINE_RANGE: f64 = 16.0;
 
-/// A box in 1/16 block in the sign's own frame (front toward +z), with the
-/// texture layer of its faces.
-#[derive(Clone, Copy, Debug)]
-struct Part {
-    min: [f32; 3],
-    max: [f32; 3],
-    layer: u16,
-}
-
-/// A sign body to draw: its parts, turned `yaw` radians about the cell's
-/// vertical centre line (front toward +z at 0, as Java's yaw).
+/// A sign body to draw: 26.3's sign block model for its mount, turned as
+/// its blockstate turns it (v1.0 second gap round R6b: the baked faces, in
+/// the wood's sign texture).
 #[derive(Clone, Debug)]
 pub struct SignModel {
     pub cell: IVec3,
-    pub yaw: f32,
-    parts: Vec<Part>,
+    faces: Vec<voxelcraft::mesh::JavaItemFace>,
     pub sky_light: f32,
     pub block_light: f32,
 }
 
-fn planks_layer(kind: Kind) -> u16 {
-    kind.planks().info().tex[0]
-}
-
-fn stripped_layer(kind: Kind) -> u16 {
-    kind.stripped_log().info().tex[0]
-}
-
-/// The body of `sign`, from the Java block models (chains of hanging signs
-/// are thin boxes here rather than crossed planes).
-fn parts(sign: Sign) -> Vec<Part> {
-    let p = |min: [f32; 3], max: [f32; 3], layer: u16| Part { min, max, layer };
-    let planks = planks_layer(sign.kind);
-    let third = 1.0 / 3.0;
-    match sign.mount {
-        Mount::Standing { .. } => vec![
-            p([7.0 + third, 0.0, 7.0 + third], [8.0 + 2.0 * third, 9.0 + third, 8.0 + 2.0 * third], planks),
-            p([0.0, 9.0 + third, 7.0 + third], [16.0, 17.0 + third, 8.0 + 2.0 * third], planks),
-        ],
-        Mount::Wall { .. } => vec![p([0.0, 4.0 + third, third], [16.0, 12.0 + third, 1.0 + 2.0 * third], planks)],
-        Mount::Hanging { attached, .. } => {
-            let board = stripped_layer(sign.kind);
-            let chain = block_tex::CHAIN;
-            let mut out = vec![p([1.0, 0.0, 7.0], [15.0, 10.0, 9.0], board)];
-            if attached {
-                out.push(p([3.5, 10.0, 7.75], [4.5, 16.0, 8.25], chain));
-                out.push(p([11.5, 10.0, 7.75], [12.5, 16.0, 8.25], chain));
-            } else {
-                out.push(p([3.0, 10.0, 7.5], [5.0, 16.0, 8.5], chain));
-                out.push(p([11.0, 10.0, 7.5], [13.0, 16.0, 8.5], chain));
-            }
-            out
-        }
-        Mount::WallHanging { .. } => {
-            let board = stripped_layer(sign.kind);
-            vec![
-                p([1.0, 0.0, 7.0], [15.0, 10.0, 9.0], board),
-                p([0.0, 14.0, 6.0], [16.0, 16.0, 10.0], board),
-                p([2.5, 10.0, 7.5], [3.5, 14.0, 8.5], block_tex::CHAIN),
-                p([12.5, 10.0, 7.5], [13.5, 14.0, 8.5], block_tex::CHAIN),
-            ]
-        }
-    }
+/// The body of `sign`: its block model's baked faces.
+fn faces(sign: Sign) -> Vec<voxelcraft::mesh::JavaItemFace> {
+    use voxelcraft::mesh::SignRow;
+    let row = match sign.mount {
+        Mount::Standing { rotation } => SignRow::Standing(rotation),
+        Mount::Wall { facing } => SignRow::Wall(facing),
+        Mount::Hanging { rotation, attached } => SignRow::Hanging { rotation, attached },
+        Mount::WallHanging { facing } => SignRow::WallHanging(facing),
+    };
+    let hanging = matches!(sign.mount, Mount::Hanging { .. } | Mount::WallHanging { .. });
+    voxelcraft::mesh::java_sign_faces(row, voxelcraft::content::model_art::sign_layer(sign.kind as u8, hanging))
 }
 
 fn light(world: &World, cell: IVec3) -> (f32, f32) {
@@ -105,49 +65,28 @@ pub fn models(world: &World, camera: DVec3) -> Vec<SignModel> {
         }
         let Some(sign) = world.get_block(cell).and_then(wood::signs::sign) else { continue };
         let (sky_light, block_light) = light(world, cell);
-        out.push(SignModel { cell, yaw: sign.yaw_degrees().to_radians(), parts: parts(sign), sky_light, block_light });
+        out.push(SignModel { cell, faces: faces(sign), sky_light, block_light });
     }
     out
 }
 
-/// Face shading, ordered +X, -X, +Y, -Y, +Z, -Z (as in `chunk.wgsl`).
+/// Face shading by the face a baked face is shaded as, ordered +X, -X, +Y,
+/// -Y, +Z, -Z (as in `chunk.wgsl`).
 const FACE_SHADE: [f32; 6] = [0.8, 0.8, 1.0, 0.55, 0.68, 0.68];
 
 /// Triangles of `models`, camera-relative, for the block model pass.
 pub fn vertices(models: &[SignModel], camera: DVec3, out: &mut Vec<BlockVertex>) {
     for m in models {
         let origin = (m.cell.as_dvec3() - camera).as_vec3();
-        let (sin, cos) = m.yaw.sin_cos();
-        let place = |c: Vec3| {
-            let (x, z) = (c.x - 0.5, c.z - 0.5);
-            origin + Vec3::new(x * cos - z * sin + 0.5, c.y, x * sin + z * cos + 0.5)
-        };
-        for part in &m.parts {
-            let lo = Vec3::from(part.min) / 16.0;
-            let hi = Vec3::from(part.max) / 16.0;
-            for (face, &shade) in FACE_SHADE.iter().enumerate() {
-                let (d, positive) = (face / 2, face % 2 == 0);
-                let (u, v) = ((d + 1) % 3, (d + 2) % 3);
-                let corner = |a: bool, b: bool| {
-                    let mut p = [0.0f32; 3];
-                    p[d] = if positive { hi[d] } else { lo[d] };
-                    p[u] = if a { hi[u] } else { lo[u] };
-                    p[v] = if b { hi[v] } else { lo[v] };
-                    Vec3::from_array(p)
-                };
-                let c = [corner(false, false), corner(true, false), corner(true, true), corner(false, true)];
-                for i in [0, 1, 2, 2, 3, 0] {
-                    let p = c[i];
-                    // UVs as the chunk shader's planar mapping, in the sign's frame.
-                    let uv = crate::mesh::face_uv(face, p.to_array());
-                    out.push(BlockVertex {
-                        pos: place(p).to_array(),
-                        uv,
-                        layer: part.layer as u32,
-                        light: [m.sky_light, shade, m.block_light],
-                        tint: [255; 4],
-                    });
-                }
+        for f in &m.faces {
+            for i in [0, 1, 2, 2, 3, 0] {
+                out.push(BlockVertex {
+                    pos: (origin + Vec3::from_array(f.corners[i])).to_array(),
+                    uv: f.uv[i],
+                    layer: u32::from(f.layer),
+                    light: [m.sky_light, FACE_SHADE[f.shade.min(5)], m.block_light],
+                    tint: [255; 4],
+                });
             }
         }
     }
@@ -480,6 +419,7 @@ mod tests {
     use crate::world::block::Facing;
     use crate::world::chunk::ChunkData;
     use crate::world::terrain::Generator;
+    use crate::world::wood::Kind;
 
     const AT: IVec3 = IVec3::new(8, 145, 8);
 
@@ -524,12 +464,16 @@ mod tests {
         ];
         for mount in mounts {
             let sign = Sign { kind: Kind::Cherry, mount, wet: false };
-            let parts = parts(sign);
-            let model =
-                SignModel { cell: AT, yaw: sign.yaw_degrees().to_radians(), parts, sky_light: 1.0, block_light: 0.0 };
+            let faces = faces(sign);
+            let model = SignModel { cell: AT, faces, sky_light: 1.0, block_light: 0.0 };
             let mut v = Vec::new();
             vertices(std::slice::from_ref(&model), AT.as_dvec3(), &mut v);
-            assert_eq!(v.len(), model.parts.len() * 36, "{mount:?}");
+            // v1.0 second gap round R6b: 26.3's sign models, in the wood's
+            // sign texture.
+            assert_eq!(v.len(), model.faces.len() * 6, "{mount:?}");
+            let hanging = matches!(mount, Mount::Hanging { .. } | Mount::WallHanging { .. });
+            let layer = u32::from(voxelcraft::content::model_art::sign_layer(Kind::Cherry as u8, hanging));
+            assert!(!v.is_empty() && v.iter().all(|p| p.layer == layer), "{mount:?}");
             // A turned body may reach past its cell only by the standing
             // board's diagonal overhang.
             for p in &v {
