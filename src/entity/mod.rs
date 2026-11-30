@@ -94,6 +94,7 @@ pub mod shulker;
 pub mod silverfish;
 mod slime;
 pub mod sniffer;
+mod soul_speed;
 pub mod spawn_egg;
 mod spawn_lists;
 mod spawn_rules;
@@ -256,6 +257,8 @@ pub enum MobSound {
     /// R4: a cushion of this `DyeColor` index broke (`Cushion.dropItem`:
     /// `CUSHION_BREAK` and its wool's breaking particles).
     CushionBroken(u8),
+    /// R11: leads tied, untied, breaking and sheared off.
+    Lead(leash::Cue),
 }
 
 /// Something an entity did that the game needs to react to.
@@ -376,6 +379,20 @@ pub enum EntityEvent {
     PotionSplashed {
         pos: DVec3,
         colour: [u8; 3],
+    },
+    /// R14: a splash or lingering water bottle hit the solid `cell` on its
+    /// `face` (`AbstractThrownPotion.onHitBlock`): the world puts out fire,
+    /// lit candles and lit campfires in front of that face
+    /// ([`crate::world::World::splash_water_on_block`]).
+    SplashWater {
+        cell: IVec3,
+        face: IVec3,
+    },
+    /// R14: a splash or lingering water bottle broke within reach of this
+    /// burning player (`AbstractThrownPotion.affectEntitiesAround`'s
+    /// `extinguishFire`).
+    PlayerDoused {
+        player: PlayerId,
     },
     /// Magic damage (positive) or healing (negative) a splash potion dealt
     /// to this player, after distance falloff.
@@ -524,6 +541,16 @@ pub enum EntityEvent {
         burning: bool,
         player_kill: bool,
         looting: u8,
+    },
+    /// R11: a mob landed on the farmland at `cell` after falling `fall`
+    /// blocks (`FarmlandBlock.fallOn`): with chance `fall - 0.5`, a mob
+    /// bigger than 0.512 cubic blocks tramples it under `mobGriefing`
+    /// ([`crate::world::World::trample_farmland`]).
+    MobTrample {
+        cell: IVec3,
+        fall: f64,
+        width: f32,
+        height: f32,
     },
     /// The Ender Dragon flew through this block: remove it, without drops.
     BreakBlock {
@@ -1457,6 +1484,8 @@ pub struct Entities {
     /// Villagers meeting at each bell (Java `PoiTypes.MEETING`: 32 tickets).
     claimed_meetings: rustc_hash::FxHashMap<IVec3, u8>,
     pending_sounds: Vec<EntityEvent>,
+    /// R11: each fence knot's `checkInterval` (`leash::tick_knots`), not saved.
+    knot_checks: rustc_hash::FxHashMap<IVec3, u8>,
     /// Doors villagers opened, with seconds since a villager was last close by.
     door_watch: Vec<(IVec3, f32)>,
     trader_spawner: wandering_trader::Spawner,
@@ -1484,6 +1513,9 @@ pub struct Entities {
     /// hurt's number and its age in ticks, for the foxes'
     /// `DefendTrustedTargetGoal`.
     pub(crate) player_hurt_by: rustc_hash::FxHashMap<PlayerId, (fox::Attacker, u32, u32)>,
+    /// R11: each player's `lastHurtMob` (a mob uid) and its timestamp (the
+    /// hurt counter), which their wolves' `OwnerHurtTargetGoal` takes.
+    pub(crate) player_hurt_mob: rustc_hash::FxHashMap<PlayerId, (u32, u32)>,
     pub(crate) player_hurts: u32,
     /// v0.15 Track D: the `max_entity_cramming` gamerule, which caps
     /// Oozing's slimes.
@@ -1626,6 +1658,7 @@ impl Entities {
             claimed_jobs: Default::default(),
             claimed_meetings: Default::default(),
             pending_sounds: Vec::new(),
+            knot_checks: rustc_hash::FxHashMap::default(),
             door_watch: Vec::new(),
             trader_spawner: Default::default(),
             trader_leaders: Default::default(),
@@ -1638,6 +1671,7 @@ impl Entities {
             world_spawn: None,
             villager_griefing: true,
             player_hurt_by: rustc_hash::FxHashMap::default(),
+            player_hurt_mob: rustc_hash::FxHashMap::default(),
             player_hurts: 0,
             max_entity_cramming: 24,
             effect_deaths: Vec::new(),
@@ -3448,8 +3482,8 @@ impl Entities {
         let m = &mut self.mobs[index];
         let retaliates = match m.kind {
             // Under `universal_anger` these two take the hit through `neutral`.
-            MobKind::Wolf if self.neutral_universal_anger => false,
-            MobKind::Wolf => m.animal.as_ref().is_some_and(|a| a.owner != Some(owner)),
+            // R11: a wolf answers through its `HurtByTargetGoal` (`mob::wolf`).
+            MobKind::Wolf => false,
             MobKind::IronGolem => !m.built && !self.neutral_universal_anger,
             MobKind::Llama => true,
             _ => false,

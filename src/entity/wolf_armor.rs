@@ -109,6 +109,8 @@ impl Mob {
         }
         if landed {
             let distance = std::mem::take(&mut s.fall_distance);
+            self.note_landing(below, distance);
+            let Some(s) = &mut self.wolf_armor else { return };
             // v1.0 gap Track 1: `Block.fallOn` and `calculateFallDamage` as
             // for every other mob (hay, slime, a dripstone tip).
             if distance > 0.0

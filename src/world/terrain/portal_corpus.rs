@@ -34,8 +34,11 @@ type Trip = (u64, [i32; 3], [i32; 3], [i32; 3]);
 
 /// By seed: the Overworld portal's bottom corner, the Nether portal built
 /// for it, and where the player arrives there (thousandths of a block).
+/// Seed 42's moved on 2026-11-29 (v1.0 second gap round R7): generation 7's
+/// Java vegetation raises the surface at its origin that the portal is
+/// built on.
 const PORTAL_CORPUS: &[Trip] =
-    &[(12345, [8, 64, 8], [4, 63, 5], [5550, 63000, 5800]), (42, [8, 69, 8], [-2, 74, 4], [-450, 74000, 4800])];
+    &[(12345, [8, 64, 8], [4, 63, 5], [5550, 63000, 5800]), (42, [8, 94, 8], [-1, 80, 4], [550, 80000, 4800])];
 
 /// A world of `dimension` loaded around `at`.
 fn loaded(seed: u64, dimension: Dimension, at: IVec3) -> World {

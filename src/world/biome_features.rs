@@ -122,7 +122,7 @@ impl Generator {
                 // The ground may be the top cell of the chunk below (y = -1):
                 // then only the cell above is ours, and the soil is taken to
                 // be the column's untouched surface.
-                if !(-1..CHUNK_SIZE_I - 1).contains(&y) || col.height < SEA_LEVEL {
+                if !(-1..CHUNK_SIZE_I - 1).contains(&y) || col.height < self.lowest_dry_ground() {
                     continue;
                 }
                 let (wx, wz) = (base.x + x as i32, base.z + z as i32);

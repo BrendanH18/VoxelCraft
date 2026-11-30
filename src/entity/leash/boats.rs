@@ -100,6 +100,8 @@ impl Entities {
             c.leash_wait = 0;
             if center.distance(holder.center()) > super::SNAP_DISTANCE {
                 self.drop_boat_leash(i, true);
+                // R11: `tickLeash`'s `LEAD_BREAK` at the holder.
+                self.lead_sound(super::Cue::Break, holder.pos);
                 continue;
             }
             let shape = c.shape();

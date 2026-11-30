@@ -894,6 +894,9 @@ impl ApplicationHandler for App {
                 delta.0 as f32 * k * sign(game.settings.invert_mouse_x),
                 delta.1 as f32 * k * sign(game.settings.invert_mouse_y),
             );
+            // R11: `Entity.turn` → `AbstractBoat.onPassengerTurned`: every
+            // mouse move is held within 105° of the boat (`clampRotation`).
+            game.mobs.entities.clamp_boat_rider(&mut game.session.player, crate::entity::PlayerId::HOST);
         }
     }
 

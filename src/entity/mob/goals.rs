@@ -422,6 +422,8 @@ pub(crate) struct Goals {
     pub sel: super::selector::Selector,
     /// R10: `BegGoal.player` and `lookTime` (in full updates).
     pub beg: Option<(PlayerId, i32)>,
+    /// R11: the wolf's target selector, leap and melee state.
+    pub wolf: Option<Box<super::wolf::WolfAi>>,
 }
 
 impl Goals {

@@ -401,34 +401,33 @@ impl Minecart {
         self.vel.z *= factor;
     }
 
-    /// `applyEffectsFromBlocks`' bubble columns for the cells the boat is in.
-    fn bubble_effects<W: BlockSource + ?Sized>(&mut self, world: &W) {
+    /// `applyEffectsFromBlocks`' bubble columns for the cells the boat's box
+    /// (deflated by 1.0E-5) passes through on its way from `from` to where
+    /// it is now (`checkInsideBlocks` over the tick's movement; R11, it used
+    /// to read only the final box).
+    fn bubble_effects<W: BlockSource + ?Sized>(&mut self, world: &W, from: DVec3) {
         let (min, max) = self.aabb();
         let eps = DVec3::splat(1.0e-5);
-        let (lo, hi) = ((min + eps).floor().as_ivec3(), (max - eps).floor().as_ivec3());
-        for y in lo.y..=hi.y {
-            for z in lo.z..=hi.z {
-                for x in lo.x..=hi.x {
-                    let p = IVec3::new(x, y, z);
-                    let Some(b) = world.block(p).filter(|&b| crate::world::bubble::is_column(b)) else { continue };
-                    let down = crate::world::bubble::drags(b);
-                    if world.block(p + IVec3::Y) == Some(Block::AIR) {
-                        // `AbstractBoat.onAboveBubbleColumn`: its splash
-                        // while not under water (`isUnderWater`).
-                        if !self.boat.eye_under {
-                            self.boat.splash_rolls = self.boat.splash_rolls.saturating_add(1);
-                        }
-                        self.boat.above_bubble = true;
-                        self.boat.bubble_down = down;
-                        if self.boat.bubble_time == 0 {
-                            self.boat.bubble_time = BUBBLE_TIME;
-                        }
-                    } else {
-                        // `Entity.handleOnInsideBubbleColumn`.
-                        self.vel.y = if down { (self.vel.y - 0.03).max(-0.3) } else { (self.vel.y + 0.06).min(0.7) };
-                        self.fall_distance = 0.0;
-                    }
+        let (min, max) = (min + eps, max - eps);
+        let back = from - self.pos;
+        for p in swept_cells(min + back, max + back, self.pos - from) {
+            let Some(b) = world.block(p).filter(|&b| crate::world::bubble::is_column(b)) else { continue };
+            let down = crate::world::bubble::drags(b);
+            if world.block(p + IVec3::Y) == Some(Block::AIR) {
+                // `AbstractBoat.onAboveBubbleColumn`: its splash while not
+                // under water (`isUnderWater`, v1.0 second gap round R15).
+                if !self.boat.eye_under {
+                    self.boat.splash_rolls = self.boat.splash_rolls.saturating_add(1);
                 }
+                self.boat.above_bubble = true;
+                self.boat.bubble_down = down;
+                if self.boat.bubble_time == 0 {
+                    self.boat.bubble_time = BUBBLE_TIME;
+                }
+            } else {
+                // `Entity.handleOnInsideBubbleColumn`.
+                self.vel.y = if down { (self.vel.y - 0.03).max(-0.3) } else { (self.vel.y + 0.06).min(0.7) };
+                self.fall_distance = 0.0;
             }
         }
     }
@@ -514,10 +513,12 @@ impl Minecart {
         if let Some(keys) = keys {
             self.control_boat(keys);
         }
+        let from = self.pos;
         self.move_boat(world);
-        // `applyEffectsFromBlocks`, twice.
-        self.bubble_effects(world);
-        self.bubble_effects(world);
+        // `applyEffectsFromBlocks`, twice, over the path from the tick's
+        // start (`oldPosition`) to here.
+        self.bubble_effects(world, from);
+        self.bubble_effects(world, from);
         self.tick_bubble_column();
         self.tick_bubble_wobble();
         // The paddles, and a stroke sound as one passes π/4.
@@ -553,6 +554,52 @@ impl Minecart {
         let clamped = delta.clamp(-105.0, 105.0);
         (java + clamped - delta + 90.0).to_radians()
     }
+
+    /// R11: `onPassengerTurned` → `clampRotation` alone, for the rider's own
+    /// turn between ticks (each mouse move).
+    pub fn clamp_boat_rider(&self, yaw: f32) -> f32 {
+        let java = yaw.to_degrees() - 90.0;
+        let delta = wrap_degrees(java - self.java_yaw());
+        let clamped = delta.clamp(-105.0, 105.0);
+        if clamped == delta { yaw } else { (java + clamped - delta + 90.0).to_radians() }
+    }
+}
+
+/// The cells a box from `min` to `max` meets as it moves by `delta`
+/// (`BlockGetter.forEachBlockIntersectedBetween`): each cell of the start
+/// and end boxes' bounds whose unit cube the moving box overlaps at some
+/// point of the move (per axis, the times it overlaps, intersected).
+fn swept_cells(min: DVec3, max: DVec3, delta: DVec3) -> Vec<IVec3> {
+    let (lo, hi) = (min.min(min + delta).floor().as_ivec3(), max.max(max + delta).floor().as_ivec3());
+    let mut out = Vec::new();
+    // The times in [0, 1] at which [a + t d, b + t d] overlaps [c, c + 1].
+    let span = |a: f64, b: f64, d: f64, c: f64| -> Option<(f64, f64)> {
+        if d == 0.0 {
+            return (b > c && a < c + 1.0).then_some((0.0, 1.0));
+        }
+        let (t1, t2) = ((c - b) / d, (c + 1.0 - a) / d);
+        let (lo, hi) = (t1.min(t2), t1.max(t2));
+        (hi > 0.0 && lo < 1.0).then_some((lo.max(0.0), hi.min(1.0)))
+    };
+    for y in lo.y..=hi.y {
+        for z in lo.z..=hi.z {
+            for x in lo.x..=hi.x {
+                let p = IVec3::new(x, y, z);
+                let c = p.as_dvec3();
+                let t = [
+                    span(min.x, max.x, delta.x, c.x),
+                    span(min.y, max.y, delta.y, c.y),
+                    span(min.z, max.z, delta.z, c.z),
+                ];
+                if let [Some(a), Some(b), Some(d)] = t
+                    && a.0.max(b.0).max(d.0) <= a.1.min(b.1).min(d.1)
+                {
+                    out.push(p);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// `Mth.wrapDegrees`.
@@ -823,6 +870,13 @@ mod tests {
         let side = (150.0f32 + 90.0).to_radians();
         let held = b.turn_boat_rider(side).to_degrees() - 90.0;
         assert!((held - 105.0).abs() < 1e-3, "{held}");
+        // R11: a mouse move between ticks is clamped alone, without the
+        // boat's turn; one within reach is left untouched.
+        b.boat.delta_rotation = 5.0;
+        let held = b.clamp_boat_rider(side).to_degrees() - 90.0;
+        assert!((held - 105.0).abs() < 1e-3, "{held}");
+        let near = (40.0f32 + 90.0).to_radians();
+        assert_eq!(b.clamp_boat_rider(near), near);
     }
 
     #[test]
@@ -835,5 +889,29 @@ mod tests {
         // A diamond sword (7): at once.
         let mut b = boat(DVec3::ZERO);
         assert_eq!(b.hurt_by(false, 7.0), Some(CartKind::Boat { wood: 0, chest: false }.item()));
+    }
+
+    /// R11: `applyEffectsFromBlocks` sees every cell the box passes through
+    /// in the tick (`forEachBlockIntersectedBetween`), not only the final
+    /// box, and no cell the moving box never meets.
+    #[test]
+    fn block_effects_follow_the_swept_box() {
+        let cells = |min: DVec3, max: DVec3, d: DVec3| swept_cells(min, max, d);
+        // Three cells along a fast straight move; the final box alone meets one.
+        let c = cells(DVec3::new(0.1, 0.1, 0.1), DVec3::new(0.9, 0.5, 0.9), DVec3::new(2.0, 0.0, 0.0));
+        assert_eq!(c, vec![IVec3::new(0, 0, 0), IVec3::new(1, 0, 0), IVec3::new(2, 0, 0)]);
+        // A shallow diagonal move skips the corner cell its bounds include.
+        let c = cells(DVec3::new(0.1, 0.1, 0.1), DVec3::new(0.2, 0.2, 0.2), DVec3::new(3.0, 0.0, 1.0));
+        assert!(!c.contains(&IVec3::new(0, 0, 1)), "{c:?}");
+        assert!(c.contains(&IVec3::new(3, 0, 1)) && c.contains(&IVec3::new(0, 0, 0)), "{c:?}");
+        // A boat sliding across a bubble column's top in one tick is marked
+        // above it, though it ends the tick past it.
+        let mut world = Layers::new(&[(0, 59, Block::STONE)]);
+        world.cells.insert(IVec3::new(1, 60, 0), crate::world::bubble::UP);
+        let mut b = boat(DVec3::new(-0.5, 60.5, 0.5));
+        b.vel = DVec3::new(3.5, 0.0, 0.0);
+        b.step_boat(&world, None);
+        assert!(b.pos.x > 2.3, "{}", b.pos.x);
+        assert!(b.boat.bubble_time > 0, "the column under the path was seen");
     }
 }

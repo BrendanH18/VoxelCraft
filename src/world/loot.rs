@@ -175,6 +175,12 @@ impl RandomSequences {
         Some(Self { sequences })
     }
 }
+/// `RandomSupport.seedFromHashOf(name)`: the name's MD5 as two big-endian longs.
+pub(crate) fn md5_longs(name: &str) -> (u64, u64) {
+    let digest = md5(name.as_bytes());
+    (u64::from_be_bytes(digest[..8].try_into().unwrap()), u64::from_be_bytes(digest[8..].try_into().unwrap()))
+}
+
 // RFC 1321 digest; Java RandomSupport uses MD5 bytes in big-endian longs.
 fn md5(bytes: &[u8]) -> [u8; 16] {
     const SHIFTS: [u32; 64] = [

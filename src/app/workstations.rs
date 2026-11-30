@@ -458,7 +458,6 @@ impl Game {
             SlotRef::LoomPattern => bp::item(0).icon_layer(),
             SlotRef::MapInput => Item::FILLED_MAP.icon_layer(),
             SlotRef::MapExtra => Item::PAPER.icon_layer(),
-            SlotRef::BeaconPayment => Item::IRON_INGOT.icon_layer(),
             _ => None,
         }
     }
@@ -544,7 +543,8 @@ impl Game {
             }
             Container::Beacon(pos) => {
                 let levels = self.world.beacon(pos).map_or(0, |b| b.levels);
-                super::beacon::draw(ui, &self.session, levels, px, py, hovered);
+                let dial = self.dial_of(&self.session.player);
+                super::beacon::draw(ui, &self.session, levels, px, py, hovered, dial);
             }
             _ => {}
         }
