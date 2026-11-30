@@ -72,6 +72,7 @@ lto = "thin"
 codegen-units = 1
 panic = "abort"
 debug = false
+strip = true
 
 # Checks and tests (owner, 2026-11-21): the release profile's optimisations
 # and assertions, without its cross-crate (thin) LTO and single codegen unit,
@@ -82,3 +83,4 @@ debug = false
 inherits = "release"
 lto = false
 codegen-units = 16
+strip = "none"
