@@ -335,6 +335,11 @@ impl Entities {
         self.pending_sounds.push(EntityEvent::Sound { sound: MobSound::Event(cue), pos });
     }
 
+    /// R16c: any entity sound at `pos`, reported with the next update's.
+    pub fn play_sound_at(&mut self, sound: MobSound, pos: DVec3) {
+        self.pending_sounds.push(EntityEvent::Sound { sound, pos });
+    }
+
     /// R16b: `playEatingSound` for an animal fed by hand (`Animal.mobInteract`
     /// and `TamableAnimal.feed`): the cat's set's `eat`, the pig's, goat's,
     /// sniffer's, armadillo's, nautiluses' and the sulfur cube's own; the
@@ -386,6 +391,8 @@ pub fn eating_cue(m: &Mob) -> Option<Cue> {
         MobKind::Nautilus if baby => C::BabyNautilusEat,
         MobKind::Nautilus => C::NautilusEat,
         MobKind::ZombieNautilus => C::ZombieNautilusEat,
+        // R16c: `Strider.mobInteract`'s `STRIDER_EAT` (1, `1 ± 0.2`).
+        MobKind::Strider => C::StriderEat,
         _ => return None,
     })
 }

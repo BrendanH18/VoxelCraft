@@ -1020,25 +1020,14 @@ impl Entities {
         let v = m.villager.as_mut().unwrap();
         let level = v.level;
         let traded = v.trade_for(index, inv, owner);
-        // R16c: `notifyTradeUpdated`'s `makeSound(getTradeUpdatedSound)` as
-        // the offer's payment goes in (yes, or no when it can't be paid),
-        // at most once per 20 ticks of ambient time; `notifyTrade` then
-        // holds the next ambient call off.
-        let interval = super::mob_steps::ambient_interval(m.kind, false);
-        if m.ambient_time > -interval + 20 {
-            m.ambient_time = -interval;
-            let trader = m.kind == MobKind::WanderingTrader;
-            let sound = match (trader, traded.is_ok()) {
-                (false, false) => super::MobSound::VillagerNo(false),
-                (false, true) => m.voice_cue(crate::event_cues::Cue::VillagerYes),
-                (true, true) => m.voice_cue(crate::event_cues::Cue::WanderingTraderYes),
-                (true, false) => m.voice_cue(crate::event_cues::Cue::WanderingTraderNo),
-            };
-            self.pending_sounds.push(super::EntityEvent::Sound { sound, pos: m.pos });
-        }
+        // R16c: this path puts the offer's payment in and takes the result
+        // in one go: `notifyTradeUpdated` for the payment (yes, or no when
+        // it can't be paid), then `notifyTrade` for a trade made.
+        self.notify_trade_updated(id, traded.is_ok());
         if traded.is_ok() {
-            m.ambient_time = -interval;
+            self.notify_trade(id);
         }
+        let m = self.mobs.iter_mut().find(|m| m.villager.as_ref().is_some_and(|v| v.id == id)).ok_or("villager gone")?;
         let xp = traded?;
         // `rewardTradeXp`: a promotion comes with Regeneration for 200 ticks.
         if m.kind == MobKind::Villager && m.villager.as_ref().unwrap().level > level {
@@ -1067,11 +1056,46 @@ impl Entities {
         let v = m.villager.as_mut().unwrap();
         let level = v.level;
         let taken = v.take_from_payment(payment, hint, owner)?;
+        // R16c: `notifyTrade` holds the next call (and trade sound) off.
+        let interval = super::mob_steps::ambient_interval(m.kind, false);
+        m.ambient_time = -interval;
         if m.kind == MobKind::Villager && m.villager.as_ref().unwrap().level > level {
             m.effects.add(crate::simulation::effects::Effect::Regeneration, 0, 200);
         }
         Some(taken)
     }
+    /// R16c: `AbstractVillager.notifyTradeUpdated`, as the merchant
+    /// screen's payment slots change: once its ambient time is 20 ticks
+    /// past the last call, `makeSound(getTradeUpdatedSound)` (a villager's
+    /// or wandering trader's yes when the result slot holds a trade, else
+    /// its no) and the ambient time starts over.
+    pub fn notify_trade_updated(&mut self, id: u64, valid: bool) {
+        let Some(m) = self.mobs.iter_mut().find(|m| m.alive() && m.villager.as_ref().is_some_and(|v| v.id == id))
+        else {
+            return;
+        };
+        let interval = super::mob_steps::ambient_interval(m.kind, false);
+        if m.ambient_time <= -interval + 20 {
+            return;
+        }
+        m.ambient_time = -interval;
+        let sound = match (m.kind == MobKind::WanderingTrader, valid) {
+            (false, false) => super::MobSound::VillagerNo(m.age < 0),
+            (false, true) => m.voice_cue(crate::event_cues::Cue::VillagerYes),
+            (true, true) => m.voice_cue(crate::event_cues::Cue::WanderingTraderYes),
+            (true, false) => m.voice_cue(crate::event_cues::Cue::WanderingTraderNo),
+        };
+        let pos = m.pos;
+        self.pending_sounds.push(super::EntityEvent::Sound { sound, pos });
+    }
+
+    /// R16c: `AbstractVillager.notifyTrade`'s reset of the ambient time.
+    pub fn notify_trade(&mut self, id: u64) {
+        if let Some(m) = self.mobs.iter_mut().find(|m| m.villager.as_ref().is_some_and(|v| v.id == id)) {
+            m.ambient_time = -super::mob_steps::ambient_interval(m.kind, false);
+        }
+    }
+
     pub fn target_merchant(&self, world: &crate::world::World, eye: DVec3, dir: DVec3, reach: f64) -> Option<u64> {
         let m = &self.mobs[self.target_villager(world, eye, dir, reach)?];
         let v = m.villager.as_ref()?;

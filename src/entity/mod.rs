@@ -310,6 +310,10 @@ pub enum MobSound {
     /// R16b: an event cue at a volume and pitch the entity rolled, in
     /// thousandths (a lying cat's purr: `0.6 + 0.4 × (r - r)`, pitch 1).
     EventWith(crate::event_cues::Cue, u16, u16),
+    /// R16c: an event cue in this mob's own sound category
+    /// (`getSoundSource`), for events any entity plays: burning in lava,
+    /// its fire put out.
+    EventFrom(crate::event_cues::Cue, MobKind),
 }
 
 /// Something an entity did that the game needs to react to.

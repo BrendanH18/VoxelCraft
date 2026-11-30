@@ -180,6 +180,23 @@ impl Mob {
     /// `RaiderCelebration.tick`: an occasional cheer and hop.
     fn celebrate(&mut self, rng: &mut Rng, events: &mut Vec<EntityEvent>) {
         if rng.next_int(100) == 0 {
+            // R16c: the ravager's and witch's own `getCelebrateSound`
+            // (`makeSound`), which the pillager's and vindicator's stood in for.
+            let own = match self.kind {
+                MobKind::Ravager => Some(crate::event_cues::Cue::RavagerCelebrate),
+                MobKind::Witch => Some(crate::event_cues::Cue::WitchCelebrate),
+                _ => None,
+            };
+            if let Some(cue) = own {
+                let sound = self.voice_cue(cue);
+                events.push(EntityEvent::Sound { sound, pos: self.pos });
+                return;
+            }
+            // `Illusioner.getCelebrateSound` is its ambient call.
+            if self.kind == MobKind::Illusioner {
+                events.push(EntityEvent::Sound { sound: MobSound::Ambient(MobKind::Illusioner), pos: self.pos });
+                return;
+            }
             let kind = match self.kind {
                 MobKind::Evoker | MobKind::Illusioner => MobKind::Evoker,
                 MobKind::Pillager | MobKind::Ravager => MobKind::Pillager,
@@ -583,7 +600,14 @@ impl Mob {
         events: &mut Vec<EntityEvent>,
     ) {
         let _ = ctx;
-        events.push(EntityEvent::Sound { sound: MobSound::Illager(Cue::Cast), pos: self.pos });
+        // R16c: `getCastingSoundEvent`: the illusioner's own
+        // `ILLUSIONER_CAST_SPELL` (1, 1; the evoker's stood in).
+        let sound = if self.kind == MobKind::Illusioner {
+            MobSound::Event(crate::event_cues::Cue::IllusionerCastSpell)
+        } else {
+            MobSound::Illager(Cue::Cast)
+        };
+        events.push(EntityEvent::Sound { sound, pos: self.pos });
         let s = self.illager.as_mut().unwrap();
         match goal.spell {
             il::Spell::SummonVex => s.actions.push(Action::SummonVexes),

@@ -315,6 +315,397 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
             ring(&mut o, 0.0, 260.0, 0.4, 0.06, 1.3);
             (o, 0.45)
         }
+        CreakingActivate | CreakingDeactivate | CreakingFreeze | CreakingUnfreeze | CreakingSway => {
+            // Wood under strain: a creak bent up or down by the change.
+            let (rate, crack) = match cue {
+                CreakingActivate => (0.85, true),
+                CreakingDeactivate => (1.2, false),
+                CreakingFreeze => (1.0, true),
+                CreakingUnfreeze => (0.9, false),
+                _ => (1.1, false),
+            };
+            let mut o = voice(rng, "creaking", Call::Ambient, rate);
+            if crack {
+                let k = knock(rng, 0.08, 320.0, 2600.0, 0.15);
+                mix_at(&mut o, &k, 0.6, 0.0);
+            }
+            if cue == CreakingSway {
+                let sw = swish(rng, 0.4, 500.0, 0.8);
+                mix_at(&mut o, &sw, 0.5, 0.0);
+            }
+            (o, 0.55)
+        }
+        CreakingAttack => {
+            let mut o = swish(rng, 0.25, 600.0, 1.0);
+            let c = voice(rng, "creaking", Call::Hurt, 0.8);
+            mix_at(&mut o, &c, 0.8, 0.05);
+            (o, 0.6)
+        }
+        PandaAggressiveAmbient => {
+            let mut o = voice(rng, "panda", Call::Ambient, 0.85);
+            let g = voice(rng, "polar_bear", Call::Ambient, 1.2);
+            mix_at(&mut o, &g, 0.3, 0.0);
+            (o, 0.55)
+        }
+        PandaWorriedAmbient => (voice(rng, "panda", Call::Ambient, 1.25), 0.55),
+        PandaCantBreed => {
+            let mut o = voice(rng, "panda", Call::Hurt, 1.15);
+            Biquad::lowpass(2600.0, 0.7).run(&mut o);
+            (o, 0.5)
+        }
+        PandaPreSneeze => {
+            // A sharp in-breath.
+            let mut o = noise(rng, samples(0.45), |t| (t / 0.4).min(1.0) * dsp::ad(t, 0.35, 0.05));
+            Biquad::bandpass(1800.0, 1.2).run(&mut o);
+            (o, 0.4)
+        }
+        PandaSneeze => {
+            let mut o = noise(rng, samples(0.35), |t| dsp::ad(t, 0.005, 0.08));
+            Biquad::bandpass(2400.0, 0.8).run(&mut o);
+            let v = voice(rng, "panda", Call::Hurt, 1.4);
+            mix_at(&mut o, &v, 0.4, 0.0);
+            (o, 0.6)
+        }
+        PandaBite => {
+            let mut o = knock(rng, 0.12, 240.0, 2000.0, 0.2);
+            let c = knock(rng, 0.05, 900.0, 3800.0, 0.1);
+            mix_at(&mut o, &c, 0.8, 0.03);
+            (o, 0.55)
+        }
+        BeeLoopAggressive => {
+            // The bee's buzz made harsher and faster.
+            let mut o = voice(rng, "bee", Call::Ambient, 1.18);
+            let mut rasp = noise(rng, o.len(), |t| 0.3 * (t * 90.0).sin().abs());
+            Biquad::bandpass(1400.0, 3.0).run(&mut rasp);
+            mix_into(&mut o, &rasp, 0.5, 0);
+            (o, 0.5)
+        }
+        BeePollinate => {
+            let mut o = voice(rng, "bee", Call::Ambient, 1.3);
+            glint(&mut o, 0.05, 2200.0, 0.2);
+            (o, 0.45)
+        }
+        BeeSting => {
+            let mut o = swish(rng, 0.12, 3000.0, 2.0);
+            let k = knock(rng, 0.06, 1400.0, 5000.0, 0.1);
+            mix_at(&mut o, &k, 0.8, 0.04);
+            (o, 0.5)
+        }
+        DolphinAttack => {
+            let mut o = voice(rng, "dolphin", Call::Hurt, 1.1);
+            let k = knock(rng, 0.1, 300.0, 2000.0, 0.2);
+            mix_at(&mut o, &k, 0.6, 0.0);
+            (o, 0.55)
+        }
+        DolphinEat => {
+            let mut o = knock(rng, 0.1, 280.0, 1800.0, 0.2);
+            let k = knock(rng, 0.1, 300.0, 1800.0, 0.2);
+            mix_at(&mut o, &k, 0.8, 0.12);
+            bubbles(&mut o, rng, 0.2, 4, 700.0, 0.3);
+            (o, 0.5)
+        }
+        DolphinJump => {
+            let mut o = pour(rng, 0.6, 1200.0, 700.0, 10);
+            let w = swish(rng, 0.3, 1600.0, 1.0);
+            mix_at(&mut o, &w, 0.6, 0.0);
+            (o, 0.55)
+        }
+        DolphinPlay => {
+            let a = voice(rng, "dolphin", Call::Ambient, 1.25);
+            let mut o = vec![0.0; a.len() + samples(0.1)];
+            mix_at(&mut o, &a, 0.8, 0.0);
+            let b = voice(rng, "dolphin", Call::Ambient, 1.45);
+            mix_at(&mut o, &b, 0.6, 0.1);
+            (o, 0.55)
+        }
+        AxolotlAttack => {
+            let mut o = knock(rng, 0.08, 500.0, 2600.0, 0.15);
+            bubbles(&mut o, rng, 0.1, 3, 900.0, 0.4);
+            (o, 0.5)
+        }
+        ElderGuardianCurse => {
+            // A long eerie wail: the elder's voice slowed under a sweep.
+            let mut o = voice(rng, "elder_guardian", Call::Ambient, 0.55);
+            let w = warp(rng, 1.8, 400.0, 1400.0, 700.0);
+            mix_at(&mut o, &w, 0.5, 0.0);
+            (o, 0.6)
+        }
+        HoglinAttack | ZoglinAttack => {
+            let name = if cue == HoglinAttack { "hoglin" } else { "zoglin" };
+            let mut o = voice(rng, name, Call::Hurt, 0.8);
+            let k = knock(rng, 0.15, 160.0, 1400.0, 0.25);
+            mix_at(&mut o, &k, 0.7, 0.0);
+            (o, 0.6)
+        }
+        PolarBearWarning => {
+            let mut o = voice(rng, "polar_bear", Call::Hurt, 0.75);
+            Biquad::lowpass(1600.0, 0.7).run(&mut o);
+            (o, 0.6)
+        }
+        RavagerCelebrate => (voice(rng, "ravager", Call::Ambient, 1.2), 0.55),
+        WitchCelebrate => {
+            let a = voice(rng, "witch", Call::Ambient, 1.15);
+            let mut o = vec![0.0; a.len() + samples(0.15)];
+            mix_at(&mut o, &a, 0.8, 0.0);
+            let b = voice(rng, "witch", Call::Ambient, 1.35);
+            mix_at(&mut o, &b, 0.6, 0.15);
+            (o, 0.55)
+        }
+        IllusionerCastSpell => {
+            let mut o = warp(rng, 0.9, 2200.0, 700.0, 1300.0);
+            let v = voice(rng, "illusioner", Call::Ambient, 1.1);
+            mix_at(&mut o, &v, 0.4, 0.05);
+            (o, 0.55)
+        }
+        WitchDrink => {
+            let mut o = pour(rng, 0.5, 900.0, 450.0, 8);
+            ring(&mut o, 0.0, 240.0, 0.4, 0.08, 1.4);
+            (o, 0.5)
+        }
+        WitchThrow => {
+            let mut o = swish(rng, 0.28, 1500.0, 1.1);
+            let v = voice(rng, "witch", Call::Ambient, 1.4);
+            mix_at(&mut o, &v, 0.25, 0.0);
+            (o, 0.5)
+        }
+        LlamaSpit => {
+            let mut o = noise(rng, samples(0.25), |t| dsp::ad(t, 0.005, 0.05));
+            Biquad::bandpass(2600.0, 1.5).run(&mut o);
+            let p = blip(rng, 0.08, 500.0, 260.0, 0.3);
+            mix_at(&mut o, &p, 0.6, 0.0);
+            (o, 0.5)
+        }
+        SquidSquirt | GlowSquidSquirt => {
+            let mut o = pour(rng, 0.45, 600.0, 400.0, 6);
+            let w = swish(rng, 0.3, 900.0, 1.4);
+            mix_at(&mut o, &w, 0.6, 0.0);
+            if cue == GlowSquidSquirt {
+                glint(&mut o, 0.05, 1800.0, 0.2);
+            }
+            (o, 0.5)
+        }
+        StriderEat => {
+            let mut o = crackle(rng, samples(0.5), (0.4, 1.2), |t| 900.0 * dsp::ad(t, 0.01, 0.15));
+            Biquad::bandpass(1500.0, 0.8).run(&mut o);
+            let v = voice(rng, "strider", Call::Ambient, 1.2);
+            mix_at(&mut o, &v, 0.4, 0.1);
+            (o, 0.5)
+        }
+        StriderHappy => (voice(rng, "strider", Call::Ambient, 1.3), 0.55),
+        StriderRetreat => {
+            let mut o = voice(rng, "strider", Call::Hurt, 1.15);
+            Biquad::highpass(250.0, 0.7).run(&mut o);
+            (o, 0.55)
+        }
+        GoatPrepareRam | GoatScreamingPrepareRam => {
+            let screaming = cue == GoatScreamingPrepareRam;
+            let mut o = voice(rng, "goat", Call::Ambient, if screaming { 1.25 } else { 0.9 });
+            let st = scrape(rng, 0.3, 700.0, 1100.0, (0.6, 1.5));
+            mix_at(&mut o, &st, 0.4, 0.0);
+            (o, 0.55)
+        }
+        GoatRamImpact | GoatScreamingRamImpact => {
+            let mut o = knock(rng, 0.3, 130.0, 1400.0, 0.3);
+            let k = knock(rng, 0.12, 420.0, 2600.0, 0.2);
+            mix_at(&mut o, &k, 0.7, 0.0);
+            if cue == GoatScreamingRamImpact {
+                let v = voice(rng, "goat", Call::Hurt, 1.3);
+                mix_at(&mut o, &v, 0.3, 0.02);
+            }
+            (o, 0.6)
+        }
+        GoatHornBreak => {
+            let mut o = knock(rng, 0.2, 700.0, 3800.0, 0.2);
+            let c = crackle(rng, o.len(), (0.2, 0.5), |t| 3000.0 * dsp::ad(t, 0.002, 0.04));
+            mix_into(&mut o, &c, 0.6, 0);
+            ring(&mut o, 0.0, 1650.0, 0.3, 0.15, 1.0);
+            (o, 0.55)
+        }
+        PhantomFlap => {
+            let mut o = swish(rng, 0.35, 450.0, 0.9);
+            let s2 = swish(rng, 0.2, 900.0, 1.2);
+            mix_at(&mut o, &s2, 0.4, 0.08);
+            (o, 0.45)
+        }
+        PhantomSwoop => {
+            let mut o = swish(rng, 0.9, 1100.0, 0.7);
+            let v = voice(rng, "phantom", Call::Ambient, 0.9);
+            mix_at(&mut o, &v, 0.5, 0.1);
+            (o, 0.6)
+        }
+        PhantomBite => {
+            let mut o = knock(rng, 0.1, 380.0, 3200.0, 0.15);
+            let c = knock(rng, 0.05, 1200.0, 4500.0, 0.1);
+            mix_at(&mut o, &c, 0.7, 0.03);
+            (o, 0.5)
+        }
+        HorseSaddle | CamelSaddle | CamelHuskSaddle | PigSaddle | NautilusSaddleEquip | NautilusSaddleUnderwaterEquip => {
+            // Leather settling and a buckle.
+            let mut o = scrape(rng, 0.3, 900.0, 1500.0, (1.0, 3.0));
+            let thump = knock(rng, 0.15, 170.0, 900.0, 0.3);
+            mix_at(&mut o, &thump, 0.7, 0.05);
+            let buckle = knock(rng, 0.05, 2400.0, 5200.0, 0.1);
+            mix_at(&mut o, &buckle, 0.4, 0.18);
+            match cue {
+                NautilusSaddleUnderwaterEquip => {
+                    Biquad::lowpass(1400.0, 0.7).run(&mut o);
+                    bubbles(&mut o, rng, 0.3, 6, 600.0, 0.4);
+                }
+                CamelHuskSaddle => Biquad::lowpass(2200.0, 0.7).run(&mut o),
+                _ => {}
+            }
+            (o, 0.5)
+        }
+        LlamaSwag => {
+            let mut o = swish(rng, 0.3, 1200.0, 0.8);
+            let s2 = scrape(rng, 0.25, 1500.0, 2200.0, (1.5, 3.5));
+            mix_at(&mut o, &s2, 0.5, 0.03);
+            (o, 0.45)
+        }
+        SaddleUnequip | HappyGhastUnequip => {
+            // Shears snipping a strap.
+            let mut o = knock(rng, 0.06, 2800.0, 6000.0, 0.1);
+            let k = knock(rng, 0.06, 3200.0, 6000.0, 0.1);
+            mix_at(&mut o, &k, 0.8, 0.07);
+            let fall = scrape(rng, 0.2, 900.0, 1400.0, (1.0, 2.5));
+            mix_at(&mut o, &fall, 0.5, 0.12);
+            (o, 0.5)
+        }
+        HappyGhastEquip => {
+            let mut o = scrape(rng, 0.35, 800.0, 1300.0, (1.0, 3.0));
+            let v = voice(rng, "happy_ghast", Call::Ambient, 1.2);
+            mix_at(&mut o, &v, 0.3, 0.1);
+            (o, 0.5)
+        }
+        HappyGhastHarnessGogglesDown | HappyGhastHarnessGogglesUp => {
+            let down = cue == HappyGhastHarnessGogglesDown;
+            let mut o = blip(rng, 0.18, if down { 900.0 } else { 600.0 }, if down { 600.0 } else { 900.0 }, 0.2);
+            let k = knock(rng, 0.06, 1800.0, 4500.0, 0.1);
+            mix_at(&mut o, &k, 0.6, if down { 0.12 } else { 0.0 });
+            (o, 0.45)
+        }
+        NautilusDash | NautilusDashLand | ZombieNautilusDash | ZombieNautilusDashLand => {
+            let zombie = matches!(cue, ZombieNautilusDash | ZombieNautilusDashLand);
+            let land = matches!(cue, NautilusDashLand | ZombieNautilusDashLand);
+            let mut o = if land { swish(rng, 0.4, 1300.0, 0.9) } else { pour(rng, 0.45, 800.0, 500.0, 10) };
+            let w = swish(rng, 0.35, 600.0, 1.2);
+            mix_at(&mut o, &w, 0.7, 0.0);
+            if zombie {
+                let v = voice(rng, "zombie_nautilus", Call::Ambient, 1.1);
+                mix_at(&mut o, &v, 0.3, 0.05);
+                Biquad::lowpass(2400.0, 0.7).run(&mut o);
+            }
+            (o, 0.55)
+        }
+        NautilusDashReady | NautilusDashReadyLand | ZombieNautilusDashReady | ZombieNautilusDashReadyLand => {
+            let zombie = matches!(cue, ZombieNautilusDashReady | ZombieNautilusDashReadyLand);
+            let mut o = vec![0.0; samples(0.5)];
+            glint(&mut o, 0.0, if zombie { 700.0 } else { 900.0 }, 0.4);
+            glint(&mut o, 0.08, if zombie { 1050.0 } else { 1350.0 }, 0.3);
+            if matches!(cue, NautilusDashReady | ZombieNautilusDashReady) {
+                bubbles(&mut o, rng, 0.3, 4, 700.0, 0.3);
+            }
+            (o, 0.45)
+        }
+        HappyGhastRiding | NautilusRiding => {
+            // A stretch of wind (or water) rushing past, long enough to
+            // overlap the next one five ticks later.
+            let ghast = cue == HappyGhastRiding;
+            let mut o = noise(rng, samples(0.55), |t| {
+                let x = t / 0.55;
+                (x * std::f32::consts::PI).sin().powf(0.7)
+            });
+            Biquad::bandpass(if ghast { 700.0 } else { 450.0 }, 0.6).run(&mut o);
+            if !ghast {
+                bubbles(&mut o, rng, 0.5, 5, 500.0, 0.3);
+            }
+            (o, 0.35)
+        }
+        SpongeAbsorb => {
+            let mut o = pour(rng, 0.5, 700.0, 450.0, 9);
+            let sq = scrape(rng, 0.3, 500.0, 900.0, (1.0, 2.5));
+            mix_at(&mut o, &sq, 0.5, 0.1);
+            (o, 0.5)
+        }
+        WetSpongeDries => {
+            let mut o = hiss(rng, 0.7, 2000.0);
+            let c = crackle(rng, o.len(), (0.2, 0.6), |t| 600.0 * dsp::ad(t, 0.05, 0.3));
+            mix_into(&mut o, &c, 0.3, 0);
+            (o, 0.45)
+        }
+        BigDripleafTiltDown | BigDripleafTiltUp => {
+            let down = cue == BigDripleafTiltDown;
+            let mut o = swish(rng, 0.25, if down { 800.0 } else { 1200.0 }, 1.0);
+            let k = knock(rng, 0.1, if down { 180.0 } else { 260.0 }, 1200.0, 0.25);
+            mix_at(&mut o, &k, 0.6, if down { 0.12 } else { 0.0 });
+            let creak = blip(rng, 0.15, if down { 420.0 } else { 300.0 }, if down { 300.0 } else { 420.0 }, 0.5);
+            mix_at(&mut o, &creak, 0.3, 0.02);
+            (o, 0.45)
+        }
+        CandleAmbient => {
+            let mut o = crackle(rng, samples(0.4), (0.2, 0.6), |t| 300.0 * dsp::ad(t, 0.01, 0.15));
+            Biquad::bandpass(2800.0, 0.8).run(&mut o);
+            (o, 0.3)
+        }
+        PointedDripstoneDripLavaIntoCauldron | PointedDripstoneDripWaterIntoCauldron => {
+            let lava = cue == PointedDripstoneDripLavaIntoCauldron;
+            let mut o = blip(rng, 0.12, if lava { 260.0 } else { 900.0 }, if lava { 520.0 } else { 1500.0 }, 0.1);
+            ring(&mut o, 0.0, if lava { 180.0 } else { 420.0 }, 0.5, 0.15, 1.0);
+            if lava {
+                let s2 = hiss(rng, 0.12, 3000.0);
+                mix_at(&mut o, &s2, 0.3, 0.0);
+            }
+            (o, 0.45)
+        }
+        LavaExtinguish => {
+            let mut o = hiss(rng, 0.6, 1500.0);
+            let c = crackle(rng, o.len(), (0.2, 0.5), |t| 1500.0 * dsp::ad(t, 0.005, 0.1));
+            mix_into(&mut o, &c, 0.4, 0);
+            (o, 0.5)
+        }
+        BatTakeoff => {
+            let mut o = swish(rng, 0.2, 2000.0, 1.5);
+            let s2 = swish(rng, 0.15, 2600.0, 1.8);
+            mix_at(&mut o, &s2, 0.7, 0.07);
+            (o, 0.45)
+        }
+        BlazeBurn => {
+            let mut o = noise(rng, samples(0.9), |t| dsp::ad(t, 0.15, 0.35) * 0.7);
+            Biquad::lowpass(900.0, 0.7).run(&mut o);
+            let c = crackle(rng, o.len(), (0.3, 1.0), |t| 900.0 * dsp::ad(t, 0.05, 0.4));
+            mix_into(&mut o, &c, 0.4, 0);
+            (o, 0.45)
+        }
+        GenericBurn => {
+            let mut o = hiss(rng, 0.35, 2500.0);
+            let c = crackle(rng, o.len(), (0.2, 0.5), |t| 2000.0 * dsp::ad(t, 0.005, 0.08));
+            mix_into(&mut o, &c, 0.5, 0);
+            (o, 0.5)
+        }
+        GenericExtinguishFire => {
+            let mut o = hiss(rng, 0.6, 1800.0);
+            bubbles(&mut o, rng, 0.3, 4, 900.0, 0.2);
+            (o, 0.5)
+        }
+        ArrowHitPlayer => {
+            let mut o = vec![0.0; samples(0.5)];
+            for (f, a) in [(1046.0, 0.8), (2093.0, 0.3), (3136.0, 0.15)] {
+                ring(&mut o, 0.0, f, a, 0.18, 1.0);
+            }
+            (o, 0.45)
+        }
+        BoatPaddleWater => {
+            let mut o = pour(rng, 0.35, 900.0, 500.0, 6);
+            let w = swish(rng, 0.25, 700.0, 1.0);
+            mix_at(&mut o, &w, 0.6, 0.0);
+            (o, 0.45)
+        }
+        BoatPaddleLand => {
+            let mut o = scrape(rng, 0.3, 600.0, 1000.0, (1.0, 2.5));
+            let k = knock(rng, 0.1, 200.0, 1200.0, 0.25);
+            mix_at(&mut o, &k, 0.6, 0.0);
+            (o, 0.45)
+        }
         _ => return None,
     };
     Some(dsp::finish(pad(out), peak))
@@ -324,14 +715,4 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
 /// farther ([`super::sounds::Sound::java_loudness`]), for these events.
 pub fn loudness(cue: Cue) -> Option<f32> {
     (cue.index() >= Cue::StoneButtonClickOn.index() && cue.volume() > 1.0).then(|| cue.volume())
-}
-
-#[allow(dead_code)]
-fn unused(rng: &mut Rng) {
-    // Keeps the shared generators in reach for the events below.
-    let mut v = pour(rng, 0.1, 500.0, 400.0, 1);
-    bubbles(&mut v, rng, 0.05, 1, 400.0, 0.1);
-    glint(&mut v, 0.0, 1000.0, 0.1);
-    let _ = (warp(rng, 0.1, 400.0, 300.0, 0.0), resample(&v, 1.0));
-    ring(&mut v, 0.0, 100.0, 0.1, 0.01, 1.0);
 }

@@ -108,8 +108,17 @@ impl System {
     fn candle_flames(&mut self, block: Block, base: DVec3, setting: Setting) {
         for offset in crate::world::colour_blocks::candle::flame_offsets(block) {
             let pos = base + DVec3::from_array(*offset) / 16.0;
-            if self.rng.next_f32() < 0.3 {
+            let chance = self.rng.next_f32();
+            if chance < 0.3 {
                 self.burst(Burst::new(Kind::Smoke, pos, 1), setting);
+                // R16c: `addParticlesAndSound`: under 0.17 of the same roll,
+                // `CANDLE_AMBIENT` half a block past the flame (`1 + r`,
+                // `0.3 + r × 0.7`).
+                if chance < 0.17 {
+                    let volume = 1.0 + self.rng.next_f32();
+                    let pitch = self.rng.next_f32() * 0.7 + 0.3;
+                    self.block_sound(pos + DVec3::splat(0.5), crate::event_cues::Cue::CandleAmbient, volume, pitch);
+                }
             }
             if self.accept(setting, false, false) {
                 let mut flame = self.make(Kind::Flame, pos, DVec3::ZERO);

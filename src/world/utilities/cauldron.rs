@@ -270,6 +270,14 @@ impl World {
             let Some(lava) = self.drip_fluid_above(p) else { continue };
             if let Some(next) = drip_fill(contents, lava) {
                 self.set_block(p, cauldron(next));
+                // R16c: level events 1046 and 1047, the drip landing (2,
+                // `0.9 + r × 0.1`).
+                let cue = if lava {
+                    crate::event_cues::Cue::PointedDripstoneDripLavaIntoCauldron
+                } else {
+                    crate::event_cues::Cue::PointedDripstoneDripWaterIntoCauldron
+                };
+                self.block_cue_sound(p, cue);
                 // v1.0 Track 9: `receiveStalactiteDrip` posts `block_change`.
                 self.emit_block_event(
                     p,

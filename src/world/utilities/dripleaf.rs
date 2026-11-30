@@ -71,6 +71,8 @@ impl World {
         let Some((facing, tilt, wet)) = self.get_block(p).and_then(dripleaf_of) else { return };
         if tilt != Tilt::None && self.redstone_power(p) > 0 {
             self.set_dripleaf_tilt(p, big_dripleaf(facing, Tilt::None, wet));
+            // R16c: `resetTilt`'s `BIG_DRIPLEAF_TILT_UP` (1, 0.8–1.2).
+            self.block_cue_sound(p, crate::event_cues::Cue::BigDripleafTiltUp);
         }
     }
 
@@ -105,6 +107,17 @@ impl World {
             // `resetTilt` while powered, else the next stage.
             let next = if self.redstone_power(p) > 0 { Tilt::None } else { next(tilt) };
             self.set_dripleaf_tilt(p, big_dripleaf(facing, next, wet));
+            // R16c: `setTiltAndScheduleTick`'s `BIG_DRIPLEAF_TILT_DOWN` as it
+            // tips further, `resetTilt`'s `BIG_DRIPLEAF_TILT_UP` as it springs
+            // back (1, 0.8–1.2).
+            let cue = match next {
+                Tilt::Partial | Tilt::Full => Some(crate::event_cues::Cue::BigDripleafTiltDown),
+                Tilt::None if tilt != Tilt::None => Some(crate::event_cues::Cue::BigDripleafTiltUp),
+                _ => None,
+            };
+            if let Some(cue) = cue {
+                self.block_cue_sound(p, cue);
+            }
         }
     }
 }

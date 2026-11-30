@@ -87,6 +87,8 @@ impl Entities {
                 }
             }
             let Some(a) = m.animal.as_mut() else { continue };
+            use crate::event_cues::Cue as C;
+            use super::super::MobSound;
             if m.kind == MobKind::Goat {
                 a.ram_cooldown = (a.ram_cooldown - dt).max(0.0);
                 // v1.0 gap Track 2g: `CountDownCooldownTicks` on
@@ -125,7 +127,12 @@ impl Entities {
                             // a tick.
                             let snaps = w.block(ahead).is_some_and(horn_breaks_on)
                                 || w.block(ahead + glam::IVec3::Y).is_some_and(horn_breaks_on);
+                            // R16c: `RamTarget.tick`'s impact (1, 1), and the horn
+                            // breaking off when one drops.
+                            let impact = if a.screaming { C::GoatScreamingRamImpact } else { C::GoatRamImpact };
+                            events.push(EntityEvent::Sound { sound: MobSound::Event(impact), pos: m.pos });
                             if a.horns > 0 && snaps && !baby {
+                                events.push(EntityEvent::Sound { sound: MobSound::Event(C::GoatHornBreak), pos: m.pos });
                                 a.horns -= 1;
                                 let item = Item(Item::GOAT_HORN.0 + a.horn_kind as u16);
                                 let r =
@@ -156,6 +163,8 @@ impl Entities {
                                 cause: crate::simulation::damage::Cause::GOAT_RAM
                                     .by(Some(crate::entity::trident::Owner::Mob(m.uid))),
                             });
+                            let impact = if a.screaming { C::GoatScreamingRamImpact } else { C::GoatRamImpact };
+                            events.push(EntityEvent::Sound { sound: MobSound::Event(impact), pos: m.pos });
                             a.ramming = 0.0;
                         }
                     }
@@ -183,6 +192,11 @@ impl Entities {
                         a.ramming = 5.0;
                         a.ram_prepare = 1.0;
                         a.stationary = 0.0;
+                        // R16c: `PrepareRamNearestTarget`'s prepare sound as the
+                        // ram target is set (1, the voice pitch).
+                        let cue = if a.screaming { C::GoatScreamingPrepareRam } else { C::GoatPrepareRam };
+                        let sound = m.voice_cue(cue);
+                        events.push(EntityEvent::Sound { sound, pos: m.pos });
                     }
                 }
             }

@@ -2374,6 +2374,16 @@ impl Mob {
         if self.kind == MobKind::IronGolem && cracks(self.health) != cracked {
             self.cry_after = Some(MobSound::Event(crate::event_cues::Cue::IronGolemDamage));
         }
+        // R16c: `Squid.hurtServer`: a hit by a living attacker `spawnInk`s,
+        // which `makeSound(getSquirtSound())`.
+        if attacked && matches!(self.kind, MobKind::Squid | MobKind::GlowSquid) {
+            let cue = if self.kind == MobKind::Squid {
+                crate::event_cues::Cue::SquidSquirt
+            } else {
+                crate::event_cues::Cue::GlowSquidSquirt
+            };
+            self.cry_after = Some(self.voice_cue(cue));
+        }
         // v1.0 gap Track 3b: `AbstractHorse.hurtServer` rears one time in
         // three after a hit that hurt (`standIfPossible`).
         if super::mounts::rears(self.kind)
@@ -3328,6 +3338,21 @@ impl Mob {
             return wish;
         }
         if self.kind == MobKind::Strider {
+            // R16c: `Strider.tick`: one tick in 140 while tempted
+            // `STRIDER_HAPPY`, else one in 60 while panicking
+            // `STRIDER_RETREAT` (`makeSound`), from its own sound stream.
+            let tempted = self.goals.tempt_player.is_some();
+            let cue = if tempted && self.sound_roll(140) == 0 {
+                Some(crate::event_cues::Cue::StriderHappy)
+            } else if !tempted && self.ai == Ai::Panic && self.sound_roll(60) == 0 {
+                Some(crate::event_cues::Cue::StriderRetreat)
+            } else {
+                None
+            };
+            if let Some(cue) = cue {
+                let sound = self.voice_cue(cue);
+                events.push(EntityEvent::Sound { sound, pos: self.pos });
+            }
             self.update_strider_cold(world);
             if self.mob_steered {
                 return self.steered_strider(world, ctx, rng);
@@ -3910,6 +3935,15 @@ impl Mob {
     ) -> Option<(Option<DVec3>, f64)> {
         let full = self.selector_full();
         let ticks = self.goal_ticks(dt);
+        // R16c: `Blaze.aiStep`: one tick in 24 the client plays `BLAZE_BURN`
+        // half a block off its feet (`1 + r`, `0.3 + r × 0.7`), from its own
+        // sound stream.
+        for _ in 0..ticks {
+            if self.sound_roll(24) == 0 {
+                let sound = MobSound::Event(crate::event_cues::Cue::BlazeBurn);
+                events.push(EntityEvent::Sound { sound, pos: self.pos + DVec3::splat(0.5) });
+            }
+        }
         // `nextHeightOffsetChangeTick`: a new offset every 100 ticks.
         self.offset_timer -= dt;
         if self.offset_timer <= 0.0 {
@@ -4296,6 +4330,8 @@ impl Mob {
         };
         self.drink_left = 1.6;
         self.drinking = drink;
+        // R16c: `Witch.aiStep`'s `WITCH_DRINK` (1, `0.8 + r × 0.4`) as it starts.
+        self.cry_after = Some(MobSound::Event(crate::event_cues::Cue::WitchDrink));
         true
     }
 
@@ -4322,6 +4358,7 @@ impl Mob {
         if !self.effects.has(Effect::Speed) && (player - self.pos).length_squared() > 121.0 && rng.chance(0.5) {
             self.drink_left = 1.6;
             self.drinking = "swiftness";
+            self.cry_after = Some(MobSound::Event(crate::event_cues::Cue::WitchDrink));
             return (None, 0.0);
         }
         if hdist <= WITCH_RANGE && sees {
@@ -4344,6 +4381,9 @@ impl Mob {
                         potion,
                         thrower: self.uid,
                     });
+                    // R16c: `performRangedAttack`'s `WITCH_THROW` (1, `0.8 + r × 0.4`).
+                    let sound = MobSound::Event(crate::event_cues::Cue::WitchThrow);
+                    events.push(EntityEvent::Sound { sound, pos: self.pos });
                 }
                 self.attack_cooldown = 3.0;
                 self.attack_anim = 0.35;
@@ -4709,6 +4749,11 @@ impl Mob {
         } else if in_lava {
             self.fire_left = 15.0;
         } else if self.in_water || world.rains_on(head) {
+            // R16c: `playEntityOnFireExtinguishedSound` as water or rain puts
+            // its fire out (0.7, `1.6 + (r - r) × 0.4`).
+            if self.fire_left > 0.0 && self.alive() {
+                self.cry_after = Some(MobSound::EventFrom(crate::event_cues::Cue::GenericExtinguishFire, self.kind));
+            }
             self.fire_left = 0.0;
         } else if sunburn || in_fire {
             self.fire_left = 8.0;
@@ -4741,7 +4786,13 @@ impl Mob {
         // cooling down.
         if in_lava {
             self.burn_timer = 0.0;
+            let before = self.health;
             self.damage_from(4.0, Cause::LAVA, rng);
+            // R16c: `lavaHurt`'s `GENERIC_BURN` on a hit that hurt (0.4,
+            // `2 + r × 0.4`).
+            if self.health < before {
+                self.cry_after = Some(MobSound::EventFrom(crate::event_cues::Cue::GenericBurn, self.kind));
+            }
             return;
         }
         if in_fire {

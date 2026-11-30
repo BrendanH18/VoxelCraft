@@ -672,6 +672,9 @@ impl Game {
                         // (`GUARDIAN_ELDER_EFFECT` to each player it fatigued).
                         if is_elder_curse(effect, amplifier, ticks) {
                             self.elder_curse = Some(0);
+                            // R16c: with `ELDER_GUARDIAN_CURSE` at the player
+                            // (`HOSTILE`, 1, 1).
+                            self.audio.play_event(voxelcraft::event_cues::Cue::ElderGuardianCurse, None, None);
                         }
                     }
                 }
@@ -873,6 +876,11 @@ impl Game {
                             self.audio.env(voxelcraft::env_cues::Cue::LightningImpact, Some(pos));
                             continue;
                         }
+                        // R16c: the shooter's own arrow-hit ding, at their ears.
+                        MobSound::Event(voxelcraft::event_cues::Cue::ArrowHitPlayer) => {
+                            self.audio.play_event(voxelcraft::event_cues::Cue::ArrowHitPlayer, None, None);
+                            continue;
+                        }
                         // R16b: Java events at their own volume and pitch.
                         MobSound::Event(cue) => {
                             self.audio.play_event(cue, Some(pos), None);
@@ -880,6 +888,10 @@ impl Game {
                         }
                         // A volume of 0 is Java's empty event: nothing plays.
                         MobSound::EventWith(_, 0, _) => continue,
+                        MobSound::EventFrom(cue, kind) => {
+                            self.audio.play_event(cue, Some(pos), Some(voice(kind).source()));
+                            continue;
+                        }
                         MobSound::EventWith(cue, volume, pitch) => {
                             let (volume, pitch) = (f32::from(volume) / 1000.0, f32::from(pitch) / 1000.0);
                             self.audio.play_event_with(cue, Some(pos), None, volume, pitch);
@@ -1037,14 +1049,14 @@ impl Game {
                             self.audio.play_event(cue, Some(pos), None);
                             continue;
                         }
-                        MobSound::BoatPaddle(water) => (
-                            Sound::Step(if water {
-                                crate::audio::sounds::Material::Water
-                            } else {
-                                crate::audio::sounds::Material::Wood
-                            }),
-                            0.6,
-                        ),
+                        // R16c: `AbstractBoat.getPaddleSound`'s own events (1,
+                        // `0.8 + r × 0.4`; the water and wood steps stood in).
+                        MobSound::BoatPaddle(water) => {
+                            use voxelcraft::event_cues::Cue as C;
+                            let cue = if water { C::BoatPaddleWater } else { C::BoatPaddleLand };
+                            self.audio.play_event(cue, Some(pos), None);
+                            continue;
+                        }
                         MobSound::BoatSplash => (Sound::Break(crate::audio::sounds::Material::Water), 1.0),
                         MobSound::Fuse => (Sound::Fuse, 1.0),
                         // R16: `AbstractSkeleton.performRangedAttack` and the

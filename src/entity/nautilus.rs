@@ -322,6 +322,9 @@ impl Mob {
                 *dm += look * (momentum * amount * speed_attr);
                 n.dash_cooldown = DASH_COOLDOWN;
                 n.dashing = true;
+                // R16c: `handleStartJump`'s `makeSound(getDashSound())`.
+                let cue = dash_cue(self.kind, in_water, false);
+                self.cry_after = Some(self.voice_cue(cue));
             }
             let ridden =
                 if in_water { RIDDEN_SPEED_IN_WATER } else { RIDDEN_SPEED_ON_LAND } * movement_speed(self.kind);
@@ -461,7 +464,10 @@ impl Entities {
             }
             let saddle = s.slots[0].take()?;
             let pos = m.pos + DVec3::Y * 0.5;
+            let at = m.pos;
             self.scatter(saddle, pos);
+            // R16c: the saddle's `shearingSound`, `SADDLE_UNEQUIP` (1, 1).
+            self.play_cue_at(crate::event_cues::Cue::SaddleUnequip, at);
             return Some(Use::Sheared);
         }
         if !food(item) {
@@ -545,7 +551,15 @@ impl Entities {
         if n.dashing && n.dash_cooldown < 35 {
             n.dashing = false;
         }
+        // R16c: `makeSound(getDashReadySound())` as the cooldown runs out.
+        let ready = n.dash_cooldown == 1;
         n.dash_cooldown = (n.dash_cooldown - 1).max(0);
+        if ready {
+            let cue = dash_cue(kind, in_water, true);
+            let sound = m.voice_cue(cue);
+            events.push(EntityEvent::Sound { sound, pos: m.pos });
+        }
+        let n = m.nautilus.as_mut().unwrap();
         n.charge_cooldown = (n.charge_cooldown - 1).max(0);
         n.hunt_cooldown = n.hunt_cooldown.saturating_sub(1).max(0);
         if let Some((p, t)) = n.anger {
@@ -660,6 +674,13 @@ impl Entities {
             let m = &mut self.mobs[i];
             m.nautilus.as_mut().unwrap().charge = Some(Charge { velocity, start: pos, target });
             m.vel = velocity / TICK;
+            // R16c: `ChargeAttack.start`'s `playSound(chargeSound)` (1, 1).
+            let cue = if m.kind == MobKind::ZombieNautilus {
+                crate::event_cues::Cue::ZombieNautilusDash
+            } else {
+                crate::event_cues::Cue::NautilusDash
+            };
+            self.play_cue_at(cue, pos);
         }
     }
 
@@ -719,6 +740,22 @@ pub fn spawn_ok(
     use crate::world::terrain::SEA_LEVEL;
     let _ = at;
     y >= SEA_LEVEL - SPAWN_DEPTH.0 && y <= SEA_LEVEL - SPAWN_DEPTH.1 && below.holds_water() && above.is_water()
+}
+
+/// R16c: `getDashSound` / `getDashReadySound` of a nautilus or zombie
+/// nautilus, in water or out of it (`isUnderWater`).
+fn dash_cue(kind: MobKind, in_water: bool, ready: bool) -> crate::event_cues::Cue {
+    use crate::event_cues::Cue as C;
+    match (kind == MobKind::ZombieNautilus, in_water, ready) {
+        (false, true, false) => C::NautilusDash,
+        (false, false, false) => C::NautilusDashLand,
+        (false, true, true) => C::NautilusDashReady,
+        (false, false, true) => C::NautilusDashReadyLand,
+        (true, true, false) => C::ZombieNautilusDash,
+        (true, false, false) => C::ZombieNautilusDashLand,
+        (true, true, true) => C::ZombieNautilusDashReady,
+        (true, false, true) => C::ZombieNautilusDashReadyLand,
+    }
 }
 
 #[cfg(test)]

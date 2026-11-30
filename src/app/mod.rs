@@ -236,6 +236,12 @@ struct Game {
     work_scroll: usize,
     /// v1.0 R17c: the merchant screen's scroller is held (`isDragging`).
     trade_drag: bool,
+    /// R16c: the merchant and payment slots last seen, so a change sounds
+    /// `notifyTradeUpdated` whichever input made it.
+    trade_seen: Option<(u64, [Option<crate::inventory::Stack>; 2])>,
+    /// R16c: the mount and its saddle and body slots last seen on its
+    /// screen, so gear put on there sounds as `onEquipItem` plays it.
+    mount_seen: Option<(u32, [Option<crate::item::Item>; 2])>,
     /// Mouse position in physical pixels (for the inventory screen).
     cursor_px: (f32, f32),
     /// The host player's hands and open screen.

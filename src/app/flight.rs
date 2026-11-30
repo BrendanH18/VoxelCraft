@@ -117,6 +117,35 @@ impl Game {
         }
     }
 
+    /// R16c: `RidingEntitySoundInstance` for the host riding a happy ghast
+    /// (`HAPPY_GHAST_RIDING`, out of water) or a nautilus
+    /// (`NAUTILUS_RIDING`, under water): a loop heard without distance at
+    /// `5 × clampedLerp(speed, 0, 1)` of the mount's speed in blocks a tick
+    /// (silent under 0.01). Played as the minecart's is, a stretch every
+    /// five ticks at the current volume.
+    pub(super) fn riding_mob_sounds(&mut self) {
+        if !self.cart_sound_tick.is_multiple_of(5) {
+            return;
+        }
+        let Some(id) = self.session.player.vehicle else { return };
+        let Some(m) = self.mobs.entities.mount(id) else { return };
+        use voxelcraft::entity::MobKind;
+        use voxelcraft::event_cues::Cue as C;
+        let (cue, underwater) = match m.kind {
+            MobKind::HappyGhast => (C::HappyGhastRiding, false),
+            MobKind::Nautilus | MobKind::ZombieNautilus => (C::NautilusRiding, true),
+            _ => return,
+        };
+        let eye = m.pos + DVec3::Y * f64::from(m.shape().height) * 0.85;
+        let eye_in_water = self.world.get_block(eye.floor().as_ivec3()).is_some_and(|b| b.holds_water());
+        let speed = (m.vel / 20.0).length() as f32;
+        if eye_in_water != underwater || speed < 0.01 {
+            return;
+        }
+        let volume = 5.0 * speed.clamp(0.0, 1.0);
+        self.audio.play_event_with(cue, None, None, volume, 1.0);
+    }
+
     /// Plays the shulker boxes' lid sounds since the last tick
     /// (`SHULKER_BOX_OPEN`/`CLOSE`: volume 0.5, pitch 0.9 to 1.0).
     pub(super) fn play_shulker_sounds(&mut self) {

@@ -672,6 +672,97 @@ cues! {
     DolphinJump => "entity.dolphin.jump", 1.0, Fixed(1.0), Neutral;
     DolphinPlay => "entity.dolphin.play", 1.0, Fixed(1.0), Neutral;
     AxolotlAttack => "entity.axolotl.attack", 1.0, Fixed(1.0), Neutral;
+    // The elder guardian's curse (`GUARDIAN_ELDER_EFFECT`: at the player,
+    // `HOSTILE`, 1, 1).
+    ElderGuardianCurse => "entity.elder_guardian.curse", 1.0, Fixed(1.0), Hostile;
+    // Hoglins' and zoglins' attacks, the polar bear's warning, the
+    // ravager's and witch's celebrations (`makeSound`: 1, the voice
+    // pitch); the illusioner's spell (1, 1); the witch drinking and
+    // throwing (1, `0.8 + r × 0.4`).
+    HoglinAttack => "entity.hoglin.attack", 1.0, Triangle(1.0, 0.2), Hostile;
+    ZoglinAttack => "entity.zoglin.attack", 1.0, Triangle(1.0, 0.2), Hostile;
+    PolarBearWarning => "entity.polar_bear.warning", 1.0, Triangle(1.0, 0.2), Neutral;
+    RavagerCelebrate => "entity.ravager.celebrate", 1.0, Triangle(1.0, 0.2), Hostile;
+    WitchCelebrate => "entity.witch.celebrate", 1.0, Triangle(1.0, 0.2), Hostile;
+    IllusionerCastSpell => "entity.illusioner.cast_spell", 1.0, Fixed(1.0), Hostile;
+    WitchDrink => "entity.witch.drink", 1.0, Uniform(0.8, 1.2), Hostile;
+    WitchThrow => "entity.witch.throw", 1.0, Uniform(0.8, 1.2), Hostile;
+    // The llama's spit (1, `1 ± 0.2`), the squids' ink (`makeSound`), the
+    // strider fed (1, `1 ± 0.2`), tempted and panicking (`makeSound`).
+    LlamaSpit => "entity.llama.spit", 1.0, Triangle(1.0, 0.2), Neutral;
+    SquidSquirt => "entity.squid.squirt", 1.0, Triangle(1.0, 0.2), Neutral;
+    GlowSquidSquirt => "entity.glow_squid.squirt", 1.0, Triangle(1.0, 0.2), Neutral;
+    StriderEat => "entity.strider.eat", 1.0, Triangle(1.0, 0.2), Neutral;
+    StriderHappy => "entity.strider.happy", 1.0, Triangle(1.0, 0.2), Neutral;
+    StriderRetreat => "entity.strider.retreat", 1.0, Triangle(1.0, 0.2), Neutral;
+    // Goats ramming (`RamTarget`: impact and horn 1, 1;
+    // `PrepareRamNearestTarget`: 1, the voice pitch).
+    GoatPrepareRam => "entity.goat.prepare_ram", 1.0, Triangle(1.0, 0.2), Neutral;
+    GoatScreamingPrepareRam => "entity.goat.screaming.prepare_ram", 1.0, Triangle(1.0, 0.2), Neutral;
+    GoatRamImpact => "entity.goat.ram_impact", 1.0, Fixed(1.0), Neutral;
+    GoatScreamingRamImpact => "entity.goat.screaming.ram_impact", 1.0, Fixed(1.0), Neutral;
+    GoatHornBreak => "entity.goat.horn_break", 1.0, Fixed(1.0), Neutral;
+    // Phantoms (`Phantom`: the wing beat, `0.95 + r × 0.05` both; the
+    // swoop at 10; the bite's level event 1039, 0.3, `0.9 + r × 0.1`).
+    PhantomFlap => "entity.phantom.flap", 1.0, Uniform(0.95, 1.0), Hostile;
+    PhantomSwoop => "entity.phantom.swoop", 10.0, Uniform(0.95, 1.05), Hostile;
+    PhantomBite => "entity.phantom.bite", 0.3, Uniform(0.9, 1.0), Hostile;
+    // Saddles and mount gear (`onEquipItem`'s `getEquipSound`, a llama
+    // carpet's `Equippable` sound; shearing's `shearingSound`; the happy
+    // ghast's harness and goggles; all 1, 1, in the animal's category).
+    HorseSaddle => "entity.horse.saddle", 1.0, Fixed(1.0), Neutral;
+    CamelSaddle => "entity.camel.saddle", 1.0, Fixed(1.0), Neutral;
+    CamelHuskSaddle => "entity.camel_husk.saddle", 1.0, Fixed(1.0), Neutral;
+    PigSaddle => "entity.pig.saddle", 1.0, Fixed(1.0), Neutral;
+    NautilusSaddleEquip => "item.nautilus_saddle_equip", 1.0, Fixed(1.0), Neutral;
+    NautilusSaddleUnderwaterEquip => "item.nautilus_saddle_underwater_equip", 1.0, Fixed(1.0), Neutral;
+    LlamaSwag => "entity.llama.swag", 1.0, Fixed(1.0), Neutral;
+    SaddleUnequip => "item.saddle.unequip", 1.0, Fixed(1.0), Neutral;
+    HappyGhastEquip => "entity.happy_ghast.equip", 1.0, Fixed(1.0), Neutral;
+    HappyGhastUnequip => "entity.happy_ghast.unequip", 1.0, Fixed(1.0), Neutral;
+    HappyGhastHarnessGogglesDown => "entity.happy_ghast.harness_goggles_down", 1.0, Fixed(1.0), Neutral;
+    HappyGhastHarnessGogglesUp => "entity.happy_ghast.harness_goggles_up", 1.0, Fixed(1.0), Neutral;
+    // Nautiluses dashing (`handleStartJump`, `makeSound`; `ChargeAttack`'s
+    // charge sound, 1, 1) and ready to dash again (`makeSound`), in water
+    // and on land; riding a happy ghast or a nautilus
+    // (`RidingEntitySoundInstance`, up to 5 by speed).
+    NautilusDash => "entity.nautilus.dash", 1.0, Fixed(1.0), Neutral;
+    NautilusDashLand => "entity.nautilus.dash_land", 1.0, Fixed(1.0), Neutral;
+    NautilusDashReady => "entity.nautilus.dash_ready", 1.0, Fixed(1.0), Neutral;
+    NautilusDashReadyLand => "entity.nautilus.dash_ready_land", 1.0, Fixed(1.0), Neutral;
+    ZombieNautilusDash => "entity.zombie_nautilus.dash", 1.0, Fixed(1.0), Hostile;
+    ZombieNautilusDashLand => "entity.zombie_nautilus.dash_land", 1.0, Fixed(1.0), Hostile;
+    ZombieNautilusDashReady => "entity.zombie_nautilus.dash_ready", 1.0, Fixed(1.0), Hostile;
+    ZombieNautilusDashReadyLand => "entity.zombie_nautilus.dash_ready_land", 1.0, Fixed(1.0), Hostile;
+    HappyGhastRiding => "entity.happy_ghast.riding", 5.0, Fixed(1.0), Neutral;
+    NautilusRiding => "entity.nautilus.riding", 5.0, Fixed(1.0), Neutral;
+    // Blocks: sponges (`SpongeBlock.tryAbsorbWater`, 1, 1;
+    // `WetSpongeBlock.onPlace`, 1, `(1 + r × 0.2) × 0.7`), big dripleaves
+    // tilting (1, 0.8–1.2), candles (`addParticlesAndSound`: `1 + r`,
+    // `0.3 + r × 0.7`), drips landing in cauldrons (level events 1046 and
+    // 1047: 2, `0.9 + r × 0.1`) and lava hardening (1501: 0.5,
+    // `2.6 + (r - r) × 0.8`).
+    SpongeAbsorb => "block.sponge.absorb", 1.0, Fixed(1.0), Blocks;
+    WetSpongeDries => "block.wet_sponge.dries", 1.0, Uniform(0.7, 0.84), Blocks;
+    BigDripleafTiltDown => "block.big_dripleaf.tilt_down", 1.0, Uniform(0.8, 1.2), Blocks;
+    BigDripleafTiltUp => "block.big_dripleaf.tilt_up", 1.0, Uniform(0.8, 1.2), Blocks;
+    CandleAmbient => "block.candle.ambient", 2.0, Uniform(0.3, 1.0), Blocks;
+    PointedDripstoneDripLavaIntoCauldron => "block.pointed_dripstone.drip_lava_into_cauldron", 2.0, Uniform(0.9, 1.0), Blocks;
+    PointedDripstoneDripWaterIntoCauldron => "block.pointed_dripstone.drip_water_into_cauldron", 2.0, Uniform(0.9, 1.0), Blocks;
+    LavaExtinguish => "block.lava.extinguish", 0.5, Triangle(2.6, 0.8), Blocks;
+    // A bat waking (level event 1025: 0.05, `(r - r) × 0.2 + 1`) and a
+    // blaze's burning (`1 + r`, `0.3 + r × 0.7`).
+    BatTakeoff => "entity.bat.takeoff", 0.05, Triangle(1.0, 0.2), Neutral;
+    BlazeBurn => "entity.blaze.burn", 2.0, Uniform(0.3, 1.0), Hostile;
+    // Any entity burning in lava (`lavaHurt`: 0.4, `2 + r × 0.4`) or its
+    // fire put out (0.7, `1.6 + (r - r) × 0.4`), in its own category; the
+    // shooter's arrow hitting a player (`PLAYERS`, 0.18, 0.45); a boat's
+    // paddles (1, `0.8 + r × 0.4`).
+    GenericBurn => "entity.generic.burn", 0.4, Uniform(2.0, 2.4), Neutral;
+    GenericExtinguishFire => "entity.generic.extinguish_fire", 0.7, Triangle(1.6, 0.4), Neutral;
+    ArrowHitPlayer => "entity.arrow.hit_player", 0.18, Fixed(0.45), Players;
+    BoatPaddleWater => "entity.boat.paddle_water", 1.0, Uniform(0.8, 1.2), Neutral;
+    BoatPaddleLand => "entity.boat.paddle_land", 1.0, Uniform(0.8, 1.2), Neutral;
 }
 
 impl Cue {
