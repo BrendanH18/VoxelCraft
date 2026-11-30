@@ -216,7 +216,12 @@ impl Mob {
     /// warns at 10 ticks (level event 1015) and fires at 20 from 4 blocks in
     /// front of it (1016), then waits 40 ticks; out of sight the charge
     /// drains.
-    pub(super) fn ghast_shoot_tick<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx, events: &mut Vec<EntityEvent>) {
+    pub(super) fn ghast_shoot_tick<W: MobWorld + ?Sized>(
+        &mut self,
+        world: &W,
+        ctx: &Ctx,
+        events: &mut Vec<EntityEvent>,
+    ) {
         let Some((_, v)) = self.hostile_view(ctx) else { return };
         let mid = self.pos + DVec3::Y * (self.shape().height * 0.5);
         let target_mid = v.pos + DVec3::Y * (v.shape.height * 0.5);
@@ -233,7 +238,12 @@ impl Mob {
                 let from = DVec3::new(self.pos.x + view.x * 4.0, mid.y + 0.5, self.pos.z + view.z * 4.0);
                 let aim = DVec3::new(v.pos.x - from.x, target_mid.y - (0.5 + mid.y), v.pos.z - from.z);
                 events.push(EntityEvent::Sound { sound: MobSound::Fireball, pos: mid });
-                events.push(EntityEvent::Fireball { from, dir: aim.normalize_or(view), large: true, shooter: self.uid });
+                events.push(EntityEvent::Fireball {
+                    from,
+                    dir: aim.normalize_or(view),
+                    large: true,
+                    shooter: self.uid,
+                });
                 self.fiery().charge_time = -40;
             }
         } else if self.fiery().charge_time > 0 {

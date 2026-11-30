@@ -190,7 +190,8 @@ fn skeleton_arrows_at_mobs_are_javas() {
 #[test]
 fn the_enderman_tables_are_javas() {
     let (g, gs, t, ts) = tables(MobKind::Enderman).unwrap();
-    let goals: Vec<(G, u8, u8, bool)> = g.iter().zip(gs).map(|(&g, s)| (g, s.priority, s.flags, s.every_tick)).collect();
+    let goals: Vec<(G, u8, u8, bool)> =
+        g.iter().zip(gs).map(|(&g, s)| (g, s.priority, s.flags, s.every_tick)).collect();
     assert_eq!(
         goals,
         [
@@ -405,7 +406,8 @@ fn endermen_teleport_out_of_daylight_after_600_ticks() {
     let mut first = None;
     for tick in 0..900 {
         let events = e.update(0.05, &world, &c);
-        if first.is_none() && events.iter().any(|ev| matches!(ev, EntityEvent::Sound { sound: MobSound::Teleport, .. })) {
+        if first.is_none() && events.iter().any(|ev| matches!(ev, EntityEvent::Sound { sound: MobSound::Teleport, .. }))
+        {
             first = Some(tick);
         }
     }
@@ -476,7 +478,9 @@ fn cubes_jump_on_javas_delays() {
 #[test]
 fn cubes_hurt_by_contact_and_target_within_four_blocks_up_or_down() {
     let world = Grid::flat(0);
-    for (kind, size, damage) in [(MobKind::Slime, 4u8, Some(4.0)), (MobKind::Slime, 1, None), (MobKind::MagmaCube, 1, Some(3.0))] {
+    for (kind, size, damage) in
+        [(MobKind::Slime, 4u8, Some(4.0)), (MobKind::Slime, 1, None), (MobKind::MagmaCube, 1, Some(3.0))]
+    {
         let mut e = Entities::new(9);
         let m = spawn(&mut e, kind, DVec3::new(0.5, 0.0, 0.5));
         e.mobs[m].size = size;

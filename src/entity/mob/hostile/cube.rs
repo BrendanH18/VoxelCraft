@@ -315,9 +315,10 @@ impl Mob {
         }
         // `LivingEntity.aiStep`'s jump, then `travel`.
         if std::mem::take(&mut self.jump) && self.on_ground && alive {
-            let boost = self.effects.get(crate::simulation::effects::Effect::JumpBoost).map_or(0.0, |e| {
-                0.1 * (f64::from(e.amplifier) + 1.0)
-            });
+            let boost = self
+                .effects
+                .get(crate::simulation::effects::Effect::JumpBoost)
+                .map_or(0.0, |e| 0.1 * (f64::from(e.amplifier) + 1.0));
             let extra = if self.kind == MobKind::MagmaCube { f64::from(f32::from(self.size) * 0.1) } else { 0.0 };
             dm.y = f64::from(0.42_f32) * self.jump_factor(world) + boost + extra;
             self.on_ground = false;

@@ -225,7 +225,10 @@ impl Mob {
         if !(t.alive && t.targetable) || self.difficulty == crate::simulation::difficulty::Difficulty::Peaceful {
             return false;
         }
-        let all = universal_anger && self.provoked > 0.0 && self.angry_player.is_none() && self.enderman_angry_mob().is_none();
+        let all = universal_anger
+            && self.provoked > 0.0
+            && self.angry_player.is_none()
+            && self.enderman_angry_mob().is_none();
         all || self.angry_player == Some(t.id)
     }
 
@@ -393,7 +396,8 @@ impl Mob {
         events: &mut Vec<EntityEvent>,
     ) -> bool {
         let mid = self.pos.y + self.shape().height * 0.5;
-        let dir = DVec3::new(self.pos.x - target.x, mid - (target.y + target_eye), self.pos.z - target.z).normalize_or_zero();
+        let dir =
+            DVec3::new(self.pos.x - target.x, mid - (target.y + target_eye), self.pos.z - target.z).normalize_or_zero();
         let x = self.pos.x + (rng.next_f64() - 0.5) * 8.0 - dir.x * 16.0;
         let y = self.pos.y + f64::from(rng.next_int(16) as i32 - 8) - dir.y * 16.0;
         let z = self.pos.z + (rng.next_f64() - 0.5) * 8.0 - dir.z * 16.0;

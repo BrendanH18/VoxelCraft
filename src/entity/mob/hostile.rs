@@ -67,9 +67,9 @@ mod enderman;
 mod fiery;
 mod witch;
 pub(crate) use cube::CubeGoals;
+pub(crate) use enderman::{EndermanGoals, holdable_blocks};
 pub(crate) use fiery::FieryGoals;
 pub(crate) use witch::WitchGoals;
-pub(crate) use enderman::{EndermanGoals, holdable_blocks};
 
 /// The goals these tables register.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
