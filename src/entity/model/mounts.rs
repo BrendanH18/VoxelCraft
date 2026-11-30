@@ -255,18 +255,9 @@ static LEG_MARKINGS: [&[Cuboid]; 4] = [
 /// top at y 9): a blaze down the muzzle's front and top, a white face,
 /// dots on the cheeks.
 static FACE_MARKINGS: [&[Cuboid]; 4] = [
-    &[
-        cube([-0.6, 5.5, 9.], [0.6, 8.5, 9.06], MARK_WHITE, 6),
-        cube([-0.6, 9., 3.], [0.6, 9.05, 9.], MARK_WHITE, 6),
-    ],
-    &[
-        cube([-2.0, 4.5, 9.], [2.0, 9., 9.06], MARK_WHITE, 12),
-        cube([-2.0, 9., 2.5], [2.0, 9.05, 9.], MARK_WHITE, 12),
-    ],
-    &[
-        cube([-2.55, 5., 4.], [-2.5, 6., 5.], MARK_WHITE, 30),
-        cube([2.5, 6., 5.], [2.55, 7., 6.], MARK_WHITE, 30),
-    ],
+    &[cube([-0.6, 5.5, 9.], [0.6, 8.5, 9.06], MARK_WHITE, 6), cube([-0.6, 9., 3.], [0.6, 9.05, 9.], MARK_WHITE, 6)],
+    &[cube([-2.0, 4.5, 9.], [2.0, 9., 9.06], MARK_WHITE, 12), cube([-2.0, 9., 2.5], [2.0, 9.05, 9.], MARK_WHITE, 12)],
+    &[cube([-2.55, 5., 4.], [-2.5, 6., 5.], MARK_WHITE, 30), cube([2.5, 6., 5.], [2.55, 7., 6.], MARK_WHITE, 30)],
     &[cube([-2.55, 5., 4.], [-2.5, 6., 5.], MARK_DARK, 30), cube([2.5, 6., 5.], [2.55, 7., 6.], MARK_DARK, 30)],
 ];
 pub(super) fn equipment(m: &Mob, p: &mut Parts) {

@@ -29,12 +29,10 @@ const OUTLINE_RANGE: f64 = 16.0;
 
 /// A sign body to draw: 26.3's sign block model for its mount, turned as
 /// its blockstate turns it (v1.0 second gap round R6b: the baked faces, in
-/// the wood's sign texture). `yaw` is the sign's facing (radians, front
-/// toward +z at 0, as Java's yaw), which its text follows.
+/// the wood's sign texture).
 #[derive(Clone, Debug)]
 pub struct SignModel {
     pub cell: IVec3,
-    pub yaw: f32,
     faces: Vec<voxelcraft::mesh::JavaItemFace>,
     pub sky_light: f32,
     pub block_light: f32,
@@ -67,7 +65,7 @@ pub fn models(world: &World, camera: DVec3) -> Vec<SignModel> {
         }
         let Some(sign) = world.get_block(cell).and_then(wood::signs::sign) else { continue };
         let (sky_light, block_light) = light(world, cell);
-        out.push(SignModel { cell, yaw: sign.yaw_degrees().to_radians(), faces: faces(sign), sky_light, block_light });
+        out.push(SignModel { cell, faces: faces(sign), sky_light, block_light });
     }
     out
 }
@@ -467,8 +465,7 @@ mod tests {
         for mount in mounts {
             let sign = Sign { kind: Kind::Cherry, mount, wet: false };
             let faces = faces(sign);
-            let model =
-                SignModel { cell: AT, yaw: sign.yaw_degrees().to_radians(), faces, sky_light: 1.0, block_light: 0.0 };
+            let model = SignModel { cell: AT, faces, sky_light: 1.0, block_light: 0.0 };
             let mut v = Vec::new();
             vertices(std::slice::from_ref(&model), AT.as_dvec3(), &mut v);
             // v1.0 second gap round R6b: 26.3's sign models, in the wood's
