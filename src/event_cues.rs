@@ -368,6 +368,10 @@ cues! {
     PufferFishBlowUp => "entity.puffer_fish.blow_up", 1.0, Triangle(1.0, 0.2), Neutral;
     PufferFishBlowOut => "entity.puffer_fish.blow_out", 1.0, Triangle(1.0, 0.2), Neutral;
     PufferFishSting => "entity.puffer_fish.sting", 1.0, Fixed(1.0), Neutral;
+    // R11d: `Bee.doHurtTarget`'s sting (volume 1, pitch 1) and
+    // `BeePollinateGoal.tick`'s buzz at the flower.
+    BeeSting => "entity.bee.sting", 1.0, Fixed(1.0), Neutral;
+    BeePollinate => "entity.bee.pollinate", 1.0, Fixed(1.0), Neutral;
     // R16b: animated blocks and block entities. `BeehiveBlockEntity`
     // (`addOccupant`, `releaseOccupant`, `serverTick`'s work one tick in
     // 200) and the honey drop's landing (`HoneyFallAndLandParticle`, 0.3 to

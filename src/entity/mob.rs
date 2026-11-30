@@ -12,6 +12,7 @@ use crate::world::terrain::Dimension;
 
 use super::{Ctx, EntityEvent, MobSound, MobWorld, Rng, path};
 
+pub(crate) mod bee_goals;
 pub(crate) mod brain_walk;
 mod breeze;
 pub(crate) mod chase;
@@ -1659,6 +1660,8 @@ pub(crate) enum JavaGoals {
     /// v1.0 second gap round R12c: the skeletons', creepers' and spiders'
     /// goal and target tables.
     Hostile(hostile::HostileGoals),
+    /// v1.0 second gap round R11d: the bee's goal and target tables.
+    Bee(bee_goals::Goals),
 }
 
 impl Mob {
@@ -2293,6 +2296,10 @@ impl Mob {
             if self.armadillo.as_ref().is_some_and(|s| s.scared()) { ((amount - 1.0) / 2.0).max(0.0) } else { amount };
         if self.armadillo.is_some() && amount <= 0.0 {
             return false;
+        }
+        // R11d: `Bee.hurtServer` stops the pollinating.
+        if let Some(s) = &mut self.bee {
+            s.pollinating = false;
         }
         // v1.0 R15b (AUT-04b): `LivingEntity.hurtServer` takes a quarter off a
         // `#damages_helmet` hit (falling anvils, blocks and stalactites) on
@@ -3300,6 +3307,10 @@ impl Mob {
         if self.kind == MobKind::Rabbit {
             self.rabbit_after_goals(world, rng, events);
         }
+        // R11d: the bee's `customServerAiStep` after its goals.
+        if self.kind == MobKind::Bee {
+            self.bee_after_goals(world, ctx, events);
+        }
         if self.panda.is_some() {
             let base = self.run_goals(world, ctx, rng);
             if let Some(wish) = self.panda_think(world, rng, events) {
@@ -3353,9 +3364,6 @@ impl Mob {
             self.stop_goal(world);
             return (None, 0.0);
         }
-        if self.kind == MobKind::Bee && self.bee.is_some_and(|s| s.anger > 0) {
-            return super::bee::steer(self, dt, world, ctx, rng, events);
-        }
         if self.frog_priority() {
             return self.frog_steer(dt, world, ctx, rng);
         }
@@ -3372,9 +3380,6 @@ impl Mob {
         // targets (`MoveToTargetSink(500, 700)`) instead of wandering.
         if self.sniffer.is_some() && self.ai != Ai::Panic {
             return self.walk_sink(world, ctx, rng, (500, 700)).unwrap_or((None, 0.0));
-        }
-        if self.kind == MobKind::Bee {
-            return super::bee::steer(self, dt, world, ctx, rng, events);
         }
         if self.kind == MobKind::Turtle {
             return self.turtle_steer(dt, world, ctx, rng);
@@ -5057,6 +5062,11 @@ impl super::Entities {
         for (uid, player) in std::mem::take(&mut self.hurt_by) {
             let Some(index) = self.mobs.iter().position(|m| m.uid == uid) else { continue };
             let kind = self.mobs[index].kind;
+            // R11d: a bee's target selector reads `getLastHurtByMob` itself
+            // (`mob::bee_goals`), the universal anger reset included.
+            if kind == MobKind::Bee {
+                continue;
+            }
             // `ResetUniversalAngerTargetGoal` takes a player's hit instead of
             // `HurtByTargetGoal` under `universal_anger`, with no attack check.
             if self.neutral_universal_anger && kind != MobKind::PolarBear && super::neutral::is_neutral(kind) {
@@ -5072,7 +5082,6 @@ impl super::Entities {
                 continue;
             }
             match self.mobs[index].kind {
-                MobKind::Bee => self.anger_bees(self.mobs[index].pos.floor().as_ivec3(), player),
                 MobKind::Dolphin => self.dolphin_hurt_by(index, player),
                 MobKind::Blaze => self.blaze_hurt_by(index, player),
                 MobKind::Wither => self.wither_hurt_by(index, player),

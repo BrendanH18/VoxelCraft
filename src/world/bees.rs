@@ -112,6 +112,10 @@ impl HiveItem {
 pub(crate) struct State {
     pub active: std::collections::BTreeSet<[i32; 3]>,
     pub hives: std::collections::BTreeMap<[i32; 3], HiveItem>,
+    /// R11d: `BeehiveBlockEntity.savedFlowerPos` by hive: a flower an
+    /// entering bee knew, which a released bee without one takes nine times
+    /// in ten. Saved with the hives (not in the hive item, as in Java).
+    pub flowers: std::collections::BTreeMap<[i32; 3], [i32; 3]>,
     pub released: Vec<(IVec3, Occupant)>,
     pub time: f64,
     pub night: Option<bool>,
@@ -132,7 +136,8 @@ impl World {
     pub fn beehives_to_string(&self) -> String {
         let values: Vec<_> = self.beehives.hives.iter().map(|(p, h)| json!([p, h.save()])).collect();
         let released: Vec<_> = self.beehives.released.iter().map(|(p, o)| json!([p.to_array(), o.save()])).collect();
-        json!({"hives":values,"released":released}).to_string()
+        let flowers: Vec<_> = self.beehives.flowers.iter().map(|(p, f)| json!([p, f])).collect();
+        json!({"hives":values,"released":released,"flowers":flowers}).to_string()
     }
     pub fn load_beehives(&mut self, text: &str) {
         let Ok(value) = serde_json::from_str::<Value>(text) else {
@@ -144,6 +149,15 @@ impl World {
             for v in values {
                 if let (Ok(p), Some(h)) = (serde_json::from_value::<[i32; 3]>(v[0].clone()), HiveItem::load(&v[1])) {
                     self.beehives.hives.insert(p, h);
+                }
+            }
+        }
+        if let Some(values) = value["flowers"].as_array() {
+            for v in values {
+                if let (Ok(p), Ok(f)) =
+                    (serde_json::from_value::<[i32; 3]>(v[0].clone()), serde_json::from_value::<[i32; 3]>(v[1].clone()))
+                {
+                    self.beehives.flowers.insert(p, f);
                 }
             }
         }
@@ -198,6 +212,7 @@ impl World {
     pub(in crate::world) fn track_beehives(&mut self, p: IVec3, old: Block, new: Block) {
         if hive(old).is_some() && hive(new).is_none() {
             self.beehives.active.remove(&p.to_array());
+            self.beehives.flowers.remove(&p.to_array());
             if let Some(h) = self.beehives.hives.remove(&p.to_array()) {
                 self.beehives.released.extend(h.bees.into_iter().flatten().map(|b| (p, b)));
             }
@@ -226,6 +241,16 @@ impl World {
         if self.get_block(p).and_then(hive).is_none() {
             return false;
         }
+        // R11d: `addOccupant` keeps the bee's flower when the hive has none,
+        // or one time in two.
+        let flower = bee.mob().and_then(|m| m.bee.and_then(|s| s.flower));
+        let full = self.beehives.hives.get(&p.to_array()).is_some_and(|h| h.bees.iter().all(Option::is_some));
+        if let Some(f) = flower
+            && !full
+            && (!self.beehives.flowers.contains_key(&p.to_array()) || self.roll() % 2 == 0)
+        {
+            self.beehives.flowers.insert(p.to_array(), f);
+        }
         let h = self.beehives.hives.entry(p.to_array()).or_default();
         if let Some(slot) = h.bees.iter_mut().find(|o| o.is_none()) {
             *slot = Some(bee);
@@ -236,10 +261,11 @@ impl World {
             false
         }
     }
-    fn release_bee(&mut self, entities: &mut Entities, p: IVec3, o: Occupant, emergency: bool) {
+    /// `BeehiveBlockEntity.releaseOccupant`; the released bee's index.
+    fn release_bee(&mut self, entities: &mut Entities, p: IVec3, o: Occupant, emergency: bool) -> Option<usize> {
         let f = self.get_block(p).and_then(hive).map_or(Facing::South, |(_, f, _)| f);
         let Some(mut restored) = o.mob() else {
-            return;
+            return None;
         };
         let age = if restored.age < 0 {
             restored.age.saturating_add(o.ticks.min(i32::MAX as u32) as i32).min(0)
@@ -283,7 +309,39 @@ impl World {
         s.pollination = 0;
         s.anger = 0;
         s.target = None;
-        s.cannot_enter = if emergency { 400 } else { 0 };
+        s.angry_mob = None;
+        // R11d: `CannotEnterHiveTicks` isn't kept (`IGNORED_BEE_TAGS`);
+        // `emptyAllLivingFromHive` sets 400 only for a smoked hive's bees
+        // near the player.
+        s.cannot_enter = 0;
+        // `savedFlowerPos`: nine times in ten to a bee without a flower.
+        if s.flower.is_none()
+            && let Some(f) = self.beehives.flowers.get(&p.to_array()).copied()
+            && (self.roll() % 1000) < 900
+        {
+            entities.mobs.last_mut().unwrap().bee.as_mut().unwrap().flower = Some(f);
+        }
+        Some(entities.mobs.len() - 1)
+    }
+
+    /// R11d: `emptyAllLivingFromHive(player, ..)`'s bees within 4 blocks of
+    /// the player: a smoked (`isSedated`) hive's stay out for 400 ticks,
+    /// others take the player as their target.
+    fn bees_near_player(&self, entities: &mut Entities, released: &[usize], player: PlayerId, sedated: bool) {
+        let Some(at) = entities.player_spot(player) else { return };
+        for &i in released {
+            let m = &mut entities.mobs[i];
+            if m.pos.distance_squared(at) > 16.0 {
+                continue;
+            }
+            if sedated {
+                if let Some(s) = &mut m.bee {
+                    s.cannot_enter = 400;
+                }
+            } else {
+                m.set_bee_target(Some(crate::entity::mob::goals::Foe::Player(player)));
+            }
+        }
     }
     pub fn tick_beehives(&mut self, entities: &mut Entities, dt: f64, ctx: &Ctx) {
         for (p, o) in std::mem::take(&mut self.beehives.released) {
@@ -303,24 +361,38 @@ impl World {
                 continue;
             };
             let blocked = self.bee_exit_blocked(p + f.offset());
-            let emergency = crate::entity::bee::near_fire(self, p);
+            // R11d: fire beside a face empties the hive at once
+            // (`BeehiveBlock.updateShape`); fire elsewhere in the 3x3x3
+            // cube only when the hive changes (`BeehiveBlockEntity
+            // .setChanged`'s `isFireNearby`).
+            let face_fire = super::block::Facing::ALL
+                .iter()
+                .map(|d| d.offset())
+                .chain([IVec3::Y, -IVec3::Y])
+                .any(|d| self.get_block(p + d).is_some_and(|b| b.fire_age().is_some()));
+            let near_fire = crate::entity::bee::near_fire(self, p);
+            let rest = ctx.raining || self.bee_night(ctx.daylight);
             let mut h = self.beehives.hives.remove(&key).unwrap();
+            let mut changed = false;
             for slot in &mut h.bees {
                 let Some(o) = slot.as_mut() else {
                     continue;
                 };
+                // `BeeData.tick`: `ticksInHive++ > minTicksInHive`.
                 o.ticks = o.ticks.saturating_add(ticks);
-                if emergency
-                    || (!ctx.raining
-                        && !self.bee_night(ctx.daylight)
-                        && !blocked
-                        && o.ticks > if o.nectar { 2400 } else { 600 })
-                {
+                let min = if o.nectar { 2400 } else { 600 };
+                if face_fire || (!rest && !blocked && o.ticks > min + 1) {
                     let o = slot.take().unwrap();
-                    if o.nectar && !emergency && honey < 5 {
+                    if o.nectar && !face_fire && honey < 5 {
                         honey = (honey + if self.one_in(100) { 2 } else { 1 }).min(5);
                     }
-                    self.release_bee(entities, p, o, emergency);
+                    self.release_bee(entities, p, o, face_fire);
+                    changed = true;
+                }
+            }
+            if changed && near_fire && !face_fire {
+                for o in h.bees.iter_mut().filter_map(Option::take) {
+                    self.release_bee(entities, p, o, true);
                 }
             }
             h.honey = honey;
@@ -377,15 +449,18 @@ impl World {
         };
         let smoked = self.hive_smoked(p);
         if !smoked {
+            // R11d: `useItemOn` angers the bees around first, then empties the
+            // hive for the player (`EMERGENCY`).
             let mut h = self.beehives.hives.remove(&p.to_array()).unwrap_or_default();
-            let occupied = h.bees.iter().any(Option::is_some);
-            for o in h.bees.iter_mut().filter_map(Option::take) {
-                self.release_bee(entities, p, o, true);
-            }
-            self.beehives.hives.insert(p.to_array(), h);
-            if occupied {
+            if h.bees.iter().any(Option::is_some) {
                 entities.anger_bees(p, player);
             }
+            let mut released = Vec::new();
+            for o in h.bees.iter_mut().filter_map(Option::take) {
+                released.extend(self.release_bee(entities, p, o, true));
+            }
+            self.bees_near_player(entities, &released, player, false);
+            self.beehives.hives.insert(p.to_array(), h);
         }
         self.set_block(p, block(nest, f, 0));
         true
@@ -423,11 +498,15 @@ impl World {
                 self.drops.push((p, s));
             }
         } else {
+            // R11d: `playerDestroy` empties the hive for the player (a smoked
+            // one's bees near it stay out for 400 ticks), then angers the
+            // bees around, the released ones included.
+            let sedated = self.hive_smoked(p);
+            let mut released = Vec::new();
             for o in h.bees.into_iter().flatten() {
-                self.release_bee(entities, p, o, true);
+                released.extend(self.release_bee(entities, p, o, true));
             }
-            // playerDestroy always alerts nearby bees without Silk Touch;
-            // smoke only protects honey harvesting, not mining.
+            self.bees_near_player(entities, &released, player, sedated);
             entities.anger_bees(p, player);
             if drops && !nest {
                 self.drops.push((p, Stack::new(HIVE, 1)));

@@ -270,6 +270,8 @@ const TABLES: &[&[Reg]] = &[
     super::feline::OCELOT,
     super::rabbit::RABBIT,
     super::parrot::PARROT,
+    // R11d.
+    super::bee_goals::BEE,
 ];
 
 /// The goals `kind` registers, if its whole table runs on the shared
@@ -293,6 +295,8 @@ pub(crate) fn table(kind: MobKind) -> Option<&'static [Reg]> {
         K::Ocelot => super::feline::OCELOT,
         K::Rabbit => super::rabbit::RABBIT,
         K::Parrot => super::parrot::PARROT,
+        // R11d.
+        K::Bee => super::bee_goals::BEE,
         _ => return None,
     })
 }
@@ -719,6 +723,7 @@ impl Mob {
             MobKind::Cat | MobKind::Ocelot => self.feline_can_use(w, ctx, rng, i),
             MobKind::Rabbit => self.rabbit_can_use(w, rng, i),
             MobKind::Parrot => self.parrot_can_use(w, ctx, rng, i),
+            MobKind::Bee => self.bee_can_use(w, ctx, i),
             _ => false,
         }
     }
@@ -728,6 +733,7 @@ impl Mob {
             MobKind::Cat | MobKind::Ocelot => self.feline_can_continue(w, ctx, i),
             MobKind::Rabbit => self.rabbit_can_continue(w, i),
             MobKind::Parrot => self.parrot_can_continue(ctx, i),
+            MobKind::Bee => self.bee_can_continue(w, ctx, i),
             _ => false,
         }
     }
@@ -737,6 +743,7 @@ impl Mob {
             MobKind::Cat | MobKind::Ocelot => self.feline_start(w, rng, i),
             MobKind::Rabbit => self.rabbit_start(w, rng, i),
             MobKind::Parrot => self.parrot_start(w, i),
+            MobKind::Bee => self.bee_start(w, i),
             _ => {}
         }
     }
@@ -745,6 +752,7 @@ impl Mob {
         match self.kind {
             MobKind::Cat | MobKind::Ocelot => self.feline_stop(rng, i),
             MobKind::Parrot => self.parrot_stop(i),
+            MobKind::Bee => self.bee_stop(i),
             _ => {}
         }
     }
@@ -755,6 +763,7 @@ impl Mob {
             MobKind::Cat | MobKind::Ocelot => self.feline_tick(w, ctx, i),
             MobKind::Rabbit => self.rabbit_tick(w, i),
             MobKind::Parrot => self.parrot_tick(w, i),
+            MobKind::Bee => self.bee_tick(w, ctx, i),
             _ => {}
         }
     }
@@ -765,6 +774,7 @@ impl Mob {
             MobKind::Cat | MobKind::Ocelot => self.feline_wish(w),
             MobKind::Rabbit => self.rabbit_wish(w),
             MobKind::Parrot => self.parrot_wish(w),
+            MobKind::Bee => self.bee_wish(w),
             _ => None,
         }
     }

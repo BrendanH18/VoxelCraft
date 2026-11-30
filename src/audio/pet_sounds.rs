@@ -307,6 +307,20 @@ fn sting(rng: &mut Rng) -> Vec<f32> {
     out
 }
 
+/// R11d: a bee's sting: the prick of [`sting`] over a quick, rising buzz.
+fn bee_sting(rng: &mut Rng) -> Vec<f32> {
+    let mut out = sting(rng);
+    let mut phase = 0.0f32;
+    let n = out.len();
+    for (i, o) in out.iter_mut().enumerate() {
+        let t = i as f32 / n as f32;
+        phase += (280.0 + 160.0 * t) / dsp::RATE;
+        let saw = 2.0 * (phase - phase.floor()) - 1.0;
+        *o += saw * 0.25 * (1.0 - t) * dsp::ad(t * 0.35, 0.005, 0.2);
+    }
+    out
+}
+
 /// Bees humming in a hive, `count` buzzes long, and a wooden knock where
 /// one comes or goes.
 fn hive(rng: &mut Rng, knock_at: Option<f32>, secs: f32) -> Vec<f32> {
@@ -771,6 +785,10 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
         Cue::PufferFishBlowUp => (puff(rng, true), 0.55),
         Cue::PufferFishBlowOut => (puff(rng, false), 0.5),
         Cue::PufferFishSting => (sting(rng), 0.55),
+        // R11d: the bee's sting (a prick over a short angry buzz) and its
+        // pollinating hum.
+        Cue::BeeSting => (bee_sting(rng), 0.55),
+        Cue::BeePollinate => (hive(rng, None, 0.9), 0.45),
         Cue::BeehiveEnter => (hive(rng, Some(0.05), 0.7), 0.5),
         Cue::BeehiveExit => (hive(rng, Some(0.4), 0.7), 0.5),
         Cue::BeehiveWork => (hive(rng, None, 1.4), 0.45),

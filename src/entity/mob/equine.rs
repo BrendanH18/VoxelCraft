@@ -38,7 +38,7 @@
 use glam::DVec3;
 
 use super::{Mob, MobKind, MobWorld, swim};
-use crate::entity::mounts::{self, camel, camel_like};
+use crate::entity::mounts::{self, LookAt, camel, camel_like};
 use crate::entity::{Ctx, Rng};
 use crate::physics::{self, BlockSource};
 use crate::world::block::Block;
@@ -351,11 +351,17 @@ impl Mob {
         let mut target = s.look_target;
         let mut left = s.look_left;
         let mut ticker = s.look_ticker;
-        if let Some((id, _)) = target {
-            let seen = ctx.players.iter().find(|p| p.id == id && visible(p));
+        if let Some((who, at)) = target {
+            // R11d: a mob target's eyes are where its writer last put them.
+            let seen = match who {
+                LookAt::Player(id) => ctx.players.iter().find(|p| p.id == id && visible(p)).map(|p| p.eye()),
+                LookAt::Mob(_) => {
+                    (at.distance_squared(self.pos) <= 16.0 * 16.0 && super::line_of_sight(world, eye, at)).then_some(at)
+                }
+            };
             match seen {
-                Some(p) if left > 1 => {
-                    target = Some((id, p.eye()));
+                Some(at) if left > 1 => {
+                    target = Some((who, at));
                     left -= 1;
                 }
                 _ => {
@@ -378,7 +384,7 @@ impl Mob {
                     ticker == 0
                 };
                 if fire {
-                    target = Some((p.id, p.eye()));
+                    target = Some((LookAt::Player(p.id), p.eye()));
                     // `Behavior.tryStart`: `minDuration + nextInt(max + 1 - min)`.
                     left = 45 + rng.next_int(46) as u16;
                 }
@@ -395,6 +401,19 @@ impl Mob {
             let _ = eye;
             self.look_toward(at);
         }
+    }
+
+    /// R11d: the camel brain's other `LOOK_TARGET` writers:
+    /// `FollowTemptation` (its player, every tick), `AnimalMakeLove`
+    /// (`lockGazeAndWalkToEachOther`) and `BabyFollowAdult`
+    /// (`setWalkAndLookTargetMemories`). `LookAtTargetSink` starts on it
+    /// for 45 to 90 ticks if it isn't running.
+    pub(crate) fn camel_look_at(&mut self, who: LookAt, at: DVec3, rng: &mut Rng) {
+        let Some(s) = self.mount.as_mut().filter(|_| camel_like(self.kind)) else { return };
+        if s.look_left == 0 {
+            s.look_left = 45 + rng.next_int(46) as u16;
+        }
+        s.look_target = Some((who, at));
     }
 
     /// v1.0 gap Track 3b: `CamelBodyRotationControl` (Java's

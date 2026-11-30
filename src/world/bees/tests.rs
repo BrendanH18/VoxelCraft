@@ -155,9 +155,21 @@ fn smoke_prevents_harvest_anger_but_unsmoked_harvest_releases_bees() {
     assert!(w.beehive(P).unwrap().bees[0].is_some());
     w.set_block(P - IVec3::Y * 3, Block::AIR);
     w.set_block(P, block(false, Facing::South, 5));
+    // R11d: `emptyAllLivingFromHive(player)`: a released bee within 4
+    // blocks of the player takes it as its target; the anger follows on
+    // its next update (`updatePersistentAnger`).
+    let near = P.as_dvec3() + glam::DVec3::new(0.5, 0.0, 3.0);
+    e.set_player_spot(PlayerId::HOST, near);
     assert!(w.harvest_beehive(&mut e, P, PlayerId::HOST));
     assert_eq!(e.mobs.len(), 1);
-    assert!(e.mobs[0].bee.unwrap().anger >= 400);
+    use crate::entity::mob::goals::Foe;
+    assert_eq!(e.mobs[0].bee_target(), Some(Foe::Player(PlayerId::HOST)));
+    assert_eq!(e.mobs[0].bee.unwrap().cannot_enter, 0, "only a smoked hive's bees stay out");
+    let mut c = ctx();
+    c.players[0].pos = near;
+    e.update_world(0.05, &mut w, &c, crate::simulation::difficulty::Difficulty::Normal);
+    let anger = e.mobs[0].bee.unwrap().anger;
+    assert!((399..=780).contains(&anger), "{anger}");
     assert_eq!(hive(w.get_block(P).unwrap()).unwrap().2, 0);
 }
 #[test]
@@ -169,15 +181,18 @@ fn bees_pollinate_and_apply_bounded_crop_boosts() {
     e.spawn(MobKind::Bee, p.as_dvec3() + glam::DVec3::new(0.5, 0.6, 0.5));
     let m = &mut e.mobs[0];
     m.bee.as_mut().unwrap().flower = Some(p.to_array());
-    let mut events = Vec::new();
-    let mut rng = crate::entity::Rng::new(4);
-    for _ in 0..430 {
-        bee::steer(&mut e.mobs[0], 0.05, &w, &ctx(), &mut rng, &mut events);
+    // R11d: `BeePollinateGoal` on the shared selector: more than 400
+    // successful ticks, then one chance in five a full update to stop.
+    let mut ticks = 0;
+    for _ in 0..800 {
+        e.update_world(0.05, &mut w, &ctx(), crate::simulation::difficulty::Difficulty::Normal);
+        ticks += 1;
         if e.mobs[0].bee.unwrap().nectar {
             break;
         }
     }
-    assert!(e.mobs[0].bee.unwrap().nectar);
+    assert!(e.mobs[0].bee.unwrap().nectar, "no nectar after {ticks} ticks");
+    assert!(ticks > 400, "pollinating takes more than 400 ticks: {ticks}");
     let b = Block::crop(super::super::block::Crop::Beetroot, 2);
     w.set_block(P - IVec3::Y, Block::WET_FARMLAND);
     w.set_block(P, b);
@@ -194,12 +209,10 @@ fn sting_requires_success_and_stung_bees_eventually_die() {
     assert!(!e.mobs[0].bee.unwrap().stung);
     e.confirm_bee_sting(id, true);
     assert!(e.mobs[0].bee.unwrap().stung);
-    let w = world();
     let mut rng = crate::entity::Rng::new(2);
     let mut ev = vec![];
     for _ in 0..1200 {
         bee::upkeep(&mut e.mobs[0], 0.05, &mut rng, &mut ev);
-        bee::steer(&mut e.mobs[0], 0.05, &w, &ctx(), &mut rng, &mut ev);
         if e.mobs[0].health <= 0. {
             break;
         }
@@ -389,7 +402,10 @@ fn empty_harvest_is_safe_but_smoke_does_not_protect_mining() {
     w.set_block(P - IVec3::Y * 3, super::super::utilities::campfire(fire));
     assert!(w.hive_smoked(P));
     assert!(w.mine_beehive(&mut e, P, HIVE, None, PlayerId::HOST, true));
-    assert!(e.mobs[0].bee.unwrap().anger > 0, "pinned playerDestroy always alerts nearby bees");
+    // R11d: `angerNearbyBees` sets the target; the anger follows.
+    use crate::entity::mob::goals::Foe;
+    let target = e.mobs[0].bee_target();
+    assert_eq!(target, Some(Foe::Player(PlayerId::HOST)), "pinned playerDestroy always alerts nearby bees");
 }
 
 #[test]

@@ -353,6 +353,10 @@ pub const DASH: Anim = Anim {
                 c(0.5, [-45.0, 0.0, 0.0]),
             ],
         ),
+        // R11d: the ears fold back through the dash (`left_ear`,
+        // `right_ear`), now that they are parts of their own (R6).
+        rot(LeftEar, &[l(0.0, [0.0, -67.5, 0.0]), l(0.5, [0.0, -67.5, 0.0])]),
+        rot(RightEar, &[l(0.0, [0.0, 67.5, 0.0]), l(0.5, [0.0, 67.5, 0.0])]),
     ],
 };
 

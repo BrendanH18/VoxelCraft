@@ -102,6 +102,8 @@ impl Entities {
         self.wolf_upkeep(world, ctx);
         // v1.0 second gap round R12c: the hostile tables' target selectors.
         self.hostile_upkeep(world, ctx);
+        // v1.0 second gap round R11d: the bees' target selectors.
+        self.bee_upkeep(world, ctx);
         // R16b: wolves shaking dry, cats begging and hissing.
         self.pets_upkeep(dt, world, &mut events);
         self.cats_hiss(&mut events);

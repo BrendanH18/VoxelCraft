@@ -279,6 +279,16 @@ impl System {
                 }
             }
             Request::Hit { cell, block, face } => self.hit_block(cell, block, face, world),
+            Request::Terrain { pos, block, count } => {
+                if block != Block::AIR && !block.is_fluid() {
+                    for _ in 0..count {
+                        if self.accept(setting, false, false) {
+                            let p = self.terrain(pos, pos.floor(), block, DVec3::ZERO);
+                            self.pool.spawn(p);
+                        }
+                    }
+                }
+            }
             Request::Burst(b) => self.burst(b, setting),
             Request::Tracking(burst) => {
                 if self.tracking.len() == 256 {

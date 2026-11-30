@@ -1444,10 +1444,13 @@ impl Mob {
             K::Goat | K::Frog | K::Axolotl | K::Tadpole => &[PLAYER_SOMETIMES],
             // Track 2e: the idle `RunOne`, with its look, walks, scent and
             // sniff (not while it searches, digs or rises: `SNIFF`, `DIG`).
+            // R11d: the `IDLE` activity is the active one when neither `DIG`
+            // (digging, no walk target) nor `SNIFF` (a sniffing target and
+            // a walk target) is.
             K::Sniffer => {
-                use crate::entity::sniffer::{DIGGING, RISING, SEARCHING};
                 const IDLE: &[Setter] = &[Setter::Move(super::brain_walk::Movement::SnifferIdle)];
-                if self.sniffer.as_ref().is_some_and(|s| matches!(s.pose, SEARCHING | DIGGING | RISING)) {
+                let walk = self.walking.walk.is_some();
+                if self.sniffer.as_ref().is_some_and(|s| s.digging || s.target.is_some() && walk) {
                     &[]
                 } else {
                     IDLE
