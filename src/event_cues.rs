@@ -16,6 +16,8 @@ pub enum Pitch {
     Throw,
     /// `1 / (nextFloat() * 0.4 + 0.8)`: a skeleton's shot.
     Shot,
+    /// `n / (nextFloat() * w + c)`.
+    Ratio(f32, f32, f32),
 }
 
 impl Pitch {
@@ -27,6 +29,7 @@ impl Pitch {
             Pitch::Triangle(centre, width) => centre + (a - b) * width,
             Pitch::Throw => 0.4 / (a * 0.4 + 0.8),
             Pitch::Shot => 1.0 / (a * 0.4 + 0.8),
+            Pitch::Ratio(n, w, c) => n / (a * w + c),
         }
     }
 }
@@ -75,7 +78,7 @@ macro_rules! cues {
     };
 }
 
-use Pitch::{Fixed, Shot, Throw, Triangle, Uniform};
+use Pitch::{Fixed, Ratio, Shot, Throw, Triangle, Uniform};
 
 cues! {
     // Decorations (`ItemFrame`, `GlowItemFrame`, `Painting`: the hanging
@@ -166,6 +169,96 @@ cues! {
     WanderingTraderReappeared => "entity.wandering_trader.reappeared", 1.0, Uniform(0.9, 1.1), Neutral;
     PandaEat => "entity.panda.eat", 1.0, Triangle(1.0, 0.2), Neutral;
     SkeletonShoot => "entity.skeleton.shoot", 1.0, Shot, Hostile;
+    // `AbstractArrow.onHitEntity`/`onHitBlock`: `ARROW_HIT`, 1,
+    // `1.2 / (r × 0.2 + 0.9)`, the arrow's `NEUTRAL`.
+    ArrowHit => "entity.arrow.hit", 1.0, Ratio(1.2, 0.2, 0.9), Neutral;
+    // `ClientPacketListener` (entity event 35).
+    TotemUse => "item.totem.use", 1.0, Fixed(1.0), Players;
+    // Workstations (`StonecutterMenu`, `LoomMenu`, `CartographyTableMenu`
+    // and level events 1029, 1030, 1044).
+    StonecutterTakeResult => "ui.stonecutter.take_result", 1.0, Fixed(1.0), Blocks;
+    LoomTakeResult => "ui.loom.take_result", 1.0, Fixed(1.0), Blocks;
+    CartographyTableTakeResult => "ui.cartography_table.take_result", 1.0, Fixed(1.0), Blocks;
+    SmithingTableUse => "block.smithing_table.use", 1.0, Uniform(0.9, 1.0), Blocks;
+    AnvilUse => "block.anvil.use", 1.0, Uniform(0.9, 1.0), Blocks;
+    AnvilDestroy => "block.anvil.destroy", 1.0, Uniform(0.9, 1.0), Blocks;
+    // `LecternBlock.placeBook`; level events 1043, 1033, 1034, 1035, 1505.
+    BookPut => "item.book.put", 1.0, Fixed(1.0), Blocks;
+    BookPageTurn => "item.book.page_turn", 1.0, Uniform(0.9, 1.0), Blocks;
+    ChorusFlowerGrow => "block.chorus_flower.grow", 1.0, Fixed(1.0), Blocks;
+    ChorusFlowerDeath => "block.chorus_flower.death", 1.0, Fixed(1.0), Blocks;
+    BrewingStandBrew => "block.brewing_stand.brew", 1.0, Fixed(1.0), Blocks;
+    BoneMealUse => "item.bone_meal.use", 1.0, Fixed(1.0), Blocks;
+    // `EnchantmentMenu.clickMenuButton`: 1, `0.9 + r × 0.1`.
+    EnchantmentTableUse => "block.enchantment_table.use", 1.0, Uniform(0.9, 1.0), Blocks;
+    // `BlockSetType` doors, trapdoors and gates (`DoorBlock`, `TrapDoorBlock`,
+    // `FenceGateBlock`: 1, `0.9 + r × 0.1`); the oak set's door is the
+    // game's own door sound, copper's are R4's.
+    WoodenTrapdoorOpen => "block.wooden_trapdoor.open", 1.0, Uniform(0.9, 1.0), Blocks;
+    WoodenTrapdoorClose => "block.wooden_trapdoor.close", 1.0, Uniform(0.9, 1.0), Blocks;
+    FenceGateOpen => "block.fence_gate.open", 1.0, Uniform(0.9, 1.0), Blocks;
+    FenceGateClose => "block.fence_gate.close", 1.0, Uniform(0.9, 1.0), Blocks;
+    IronDoorOpen => "block.iron_door.open", 1.0, Uniform(0.9, 1.0), Blocks;
+    IronDoorClose => "block.iron_door.close", 1.0, Uniform(0.9, 1.0), Blocks;
+    IronTrapdoorOpen => "block.iron_trapdoor.open", 1.0, Uniform(0.9, 1.0), Blocks;
+    IronTrapdoorClose => "block.iron_trapdoor.close", 1.0, Uniform(0.9, 1.0), Blocks;
+    CherryDoorOpen => "block.cherry_wood_door.open", 1.0, Uniform(0.9, 1.0), Blocks;
+    CherryDoorClose => "block.cherry_wood_door.close", 1.0, Uniform(0.9, 1.0), Blocks;
+    CherryTrapdoorOpen => "block.cherry_wood_trapdoor.open", 1.0, Uniform(0.9, 1.0), Blocks;
+    CherryTrapdoorClose => "block.cherry_wood_trapdoor.close", 1.0, Uniform(0.9, 1.0), Blocks;
+    CherryFenceGateOpen => "block.cherry_wood_fence_gate.open", 1.0, Uniform(0.9, 1.0), Blocks;
+    CherryFenceGateClose => "block.cherry_wood_fence_gate.close", 1.0, Uniform(0.9, 1.0), Blocks;
+    BambooDoorOpen => "block.bamboo_wood_door.open", 1.0, Uniform(0.9, 1.0), Blocks;
+    BambooDoorClose => "block.bamboo_wood_door.close", 1.0, Uniform(0.9, 1.0), Blocks;
+    BambooTrapdoorOpen => "block.bamboo_wood_trapdoor.open", 1.0, Uniform(0.9, 1.0), Blocks;
+    BambooTrapdoorClose => "block.bamboo_wood_trapdoor.close", 1.0, Uniform(0.9, 1.0), Blocks;
+    BambooFenceGateOpen => "block.bamboo_wood_fence_gate.open", 1.0, Uniform(0.9, 1.0), Blocks;
+    BambooFenceGateClose => "block.bamboo_wood_fence_gate.close", 1.0, Uniform(0.9, 1.0), Blocks;
+    NetherDoorOpen => "block.nether_wood_door.open", 1.0, Uniform(0.9, 1.0), Blocks;
+    NetherDoorClose => "block.nether_wood_door.close", 1.0, Uniform(0.9, 1.0), Blocks;
+    NetherTrapdoorOpen => "block.nether_wood_trapdoor.open", 1.0, Uniform(0.9, 1.0), Blocks;
+    NetherTrapdoorClose => "block.nether_wood_trapdoor.close", 1.0, Uniform(0.9, 1.0), Blocks;
+    NetherFenceGateOpen => "block.nether_wood_fence_gate.open", 1.0, Uniform(0.9, 1.0), Blocks;
+    NetherFenceGateClose => "block.nether_wood_fence_gate.close", 1.0, Uniform(0.9, 1.0), Blocks;
+    // `Player.getHurtSound` by damage type.
+    PlayerHurtDrown => "entity.player.hurt_drown", 1.0, Fixed(1.0), Players;
+    PlayerHurtOnFire => "entity.player.hurt_on_fire", 1.0, Fixed(1.0), Players;
+    PlayerHurtFreeze => "entity.player.hurt_freeze", 1.0, Fixed(1.0), Players;
+    PlayerHurtSweetBerryBush => "entity.player.hurt_sweet_berry_bush", 1.0, Fixed(1.0), Players;
+}
+
+impl Cue {
+    /// The cue whose event is `event`, if it is one of these.
+    pub fn from_event(event: &str) -> Option<Cue> {
+        Cue::ALL.iter().copied().find(|c| c.event() == event)
+    }
+
+    /// For a door, trapdoor or gate cue: (kind 0 door, 1 trapdoor, 2 gate;
+    /// set 0 oak, 1 iron, 2 cherry, 3 bamboo, 4 nether; open).
+    pub fn door(self) -> Option<(u8, u8, bool)> {
+        let e = self.event();
+        let kind = if e.contains("trapdoor") {
+            1
+        } else if e.contains("door") {
+            0
+        } else if e.contains("fence_gate") {
+            2
+        } else {
+            return None;
+        };
+        let set = if e.contains("iron") {
+            1
+        } else if e.contains("cherry") {
+            2
+        } else if e.contains("bamboo") {
+            3
+        } else if e.contains("nether") {
+            4
+        } else {
+            0
+        };
+        Some((kind, set, e.ends_with(".open")))
+    }
 }
 
 impl Cue {

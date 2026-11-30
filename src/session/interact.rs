@@ -491,7 +491,7 @@ impl PlayerSession {
                     // `HangingEntityItem` / `ArmorStandItem.useOn`.
                     D::Placed(_) => E::EntityPlace,
                     // `ItemFrame.interact`.
-                    D::ItemAdded | D::ItemRotated | D::ItemRemoved => E::BlockChange,
+                    D::ItemAdded { .. } | D::ItemRotated { .. } | D::ItemRemoved { .. } => E::BlockChange,
                     _ => return,
                 };
                 world.emit_game_event(at, event, source, None);

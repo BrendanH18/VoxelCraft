@@ -1543,7 +1543,7 @@ fn bow(rng: &mut Rng) -> Vec<f32> {
     dsp::finish(out, 0.4)
 }
 
-fn door(rng: &mut Rng, open: bool) -> Vec<f32> {
+pub(super) fn door(rng: &mut Rng, open: bool) -> Vec<f32> {
     let len = samples(if open { 0.5 } else { 0.3 });
     let mut out = vec![0.0; len];
     // The latch: a short, bright click.

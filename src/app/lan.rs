@@ -3104,13 +3104,9 @@ impl Game {
         if let Some(item) = broke {
             match attacker {
                 PlayerRef::Host => self.tool_broke(item),
-                PlayerRef::Agent(_) => self.audio.play_in(
-                    crate::audio::SoundSource::Players,
-                    crate::audio::sounds::Sound::Break(crate::audio::sounds::Material::Wood),
-                    Some(attacker_pos + DVec3::Y),
-                    0.8,
-                    (1.3, 1.5),
-                ),
+                PlayerRef::Agent(_) => {
+                    self.audio.play_event(voxelcraft::event_cues::Cue::ItemBreak, Some(attacker_pos), None)
+                }
             }
         }
         true

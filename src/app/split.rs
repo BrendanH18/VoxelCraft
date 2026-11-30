@@ -318,16 +318,13 @@ impl Game {
                         super::bucket::feedback(&mut self.audio, effect, bot.agent.session.player.pos)
                     }
                     Event::HoneyDrink => {
-                        self.audio.play(
-                            crate::audio::Sound::HoneyDrink,
-                            Some(bot.agent.session.player.eye()),
-                            0.7,
-                            (0.9, 1.1),
-                        );
+                        let at = bot.agent.session.player.pos;
+                        self.audio.play(crate::audio::Sound::HoneyDrink, Some(at), 0.5, (0.9, 1.0));
                     }
+                    // R16: `entity.generic.eat` (an agent's drinks chew too).
                     Event::Chew => {
-                        let sound = crate::audio::sounds::Sound::Step(crate::audio::sounds::Material::Snow);
-                        self.audio.play(sound, Some(bot.agent.session.player.eye()), 0.7, (1.4, 1.7));
+                        let at = bot.agent.session.player.pos;
+                        self.audio.play_event(voxelcraft::event_cues::Cue::GenericEat, Some(at), None);
                     }
                     // v1.0 gap Track 2h: the eating particles of a CLI
                     // player (`spawnItemParticles`).

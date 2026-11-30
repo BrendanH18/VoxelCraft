@@ -762,17 +762,24 @@ impl Game {
                             self.audio.play_in(SoundSource::Weather, Sound::Thunder, None, 1., (0.8, 1.));
                             continue;
                         }
+                        // R16: the frog's own events (`ShootTongue`,
+                        // `LongJumpToRandomPos`, `TryLaySpawnOnFluidNearLand`,
+                        // `FrogspawnBlock`, `Tadpole.ageUp`); Java has no
+                        // landing sound of its own (its steps play).
                         MobSound::FrogAction(action) => {
                             use voxelcraft::entity::frog::FrogSound as F;
-                            match action {
-                                F::Tongue => (Sound::Bow, 2.0),
-                                F::Eat => (Sound::Pop, 2.0),
-                                F::Jump => (Sound::Swim, 1.0),
-                                F::Land => (Sound::Swim, 2.0),
-                                F::Lay => (Sound::Swim, 1.0),
-                                F::Hatch => (Sound::Pop, 1.0),
-                                F::Grow => (Sound::Pop, 0.15),
-                            }
+                            use voxelcraft::event_cues::Cue as C;
+                            let cue = match action {
+                                F::Tongue => C::FrogTongue,
+                                F::Eat => C::FrogEat,
+                                F::Jump => C::FrogLongJump,
+                                F::Land => continue,
+                                F::Lay => C::FrogLaySpawn,
+                                F::Hatch => C::FrogspawnHatch,
+                                F::Grow => C::TadpoleGrowUp,
+                            };
+                            self.audio.play_event(cue, Some(pos), None);
+                            continue;
                         }
                         MobSound::DecorBroken(kind) => {
                             let effect = voxelcraft::entity::decor::Effect::Broken(kind);
@@ -823,16 +830,21 @@ impl Game {
                             continue;
                         }
                         MobSound::Wither(cue) => (Sound::Wither(cue), 1.0),
-                        // v0.16 Track A: the nearest shared sounds for the shulker's cues.
+                        // R16: the shulker's own events (v0.16 Track A had
+                        // the nearest shared sounds).
                         MobSound::Shulker(cue) => {
                             use voxelcraft::entity::shulker::Cue;
-                            match cue {
-                                Cue::Open => (Sound::Door(true), 0.6),
-                                Cue::Close => (Sound::Door(false), 0.6),
-                                Cue::Shoot => (Sound::Bow, 1.0),
-                                Cue::Teleport => (Sound::Teleport, 1.0),
-                                Cue::BulletHit | Cue::BulletHurt => (Sound::Hit, 1.0),
-                            }
+                            use voxelcraft::event_cues::Cue as C;
+                            let cue = match cue {
+                                Cue::Open => C::ShulkerOpen,
+                                Cue::Close => C::ShulkerClose,
+                                Cue::Shoot => C::ShulkerShoot,
+                                Cue::Teleport => C::ShulkerTeleport,
+                                Cue::BulletHit => C::ShulkerBulletHit,
+                                Cue::BulletHurt => C::ShulkerBulletHurt,
+                            };
+                            self.audio.play_event(cue, Some(pos), None);
+                            continue;
                         }
                         MobSound::SulfurCube(cue) => (Sound::SulfurCube(cue), 0.8),
                         // v1.0 gap Track 3b: `makeSound` at volume 1.
@@ -866,7 +878,11 @@ impl Game {
                         MobSound::VillagerWork(job) => (Sound::VillagerWork(job), 1.0),
                         // v1.0 gap Track 2h: the game's chewing stand-in for
                         // `PANDA_EAT` (Java's volume is 0.5 or 1).
-                        MobSound::PandaEat => (Sound::Step(crate::audio::sounds::Material::Snow), 0.75),
+                        // R16: `PANDA_EAT` at `0.5 + 0.5 × nextInt(2)`, `(r - r) × 0.2 + 1`.
+                        MobSound::PandaEat => {
+                            self.audio.play_event(voxelcraft::event_cues::Cue::PandaEat, Some(pos), None);
+                            continue;
+                        }
                         MobSound::CopperGolem(action, stage) => (Sound::CopperGolem(action, stage), 0.7),
                         MobSound::Hurt(MobKind::CopperGolem) => {
                             (Sound::CopperGolem(voxelcraft::entity::copper_golem::Sound::Hurt, 0), 0.9)
@@ -889,8 +905,14 @@ impl Game {
                         }
                         MobSound::Bell => (Sound::Bell, 1.0),
                         // Procedural stand-ins for Java's `wandering_trader.disappeared`/`reappeared`.
-                        MobSound::TraderDrink(true) => (Sound::Teleport, 0.5),
-                        MobSound::TraderDrink(false) => (Sound::Pop, 0.8),
+                        // R16: `UseItemGoal.stop`'s finishing sound, 1,
+                        // `0.9 + r × 0.2` (its drinking is the item's).
+                        MobSound::TraderDrink(vanished) => {
+                            use voxelcraft::event_cues::Cue as C;
+                            let cue = if vanished { C::WanderingTraderDisappeared } else { C::WanderingTraderReappeared };
+                            self.audio.play_event(cue, Some(pos), None);
+                            continue;
+                        }
                         MobSound::BoatPaddle(water) => (
                             Sound::Step(if water {
                                 crate::audio::sounds::Material::Water
@@ -900,7 +922,12 @@ impl Game {
                             0.6,
                         ),
                         MobSound::Fuse => (Sound::Fuse, 1.0),
-                        MobSound::Bow => (Sound::Bow, 1.0),
+                        // R16: `AbstractSkeleton.performRangedAttack` and the
+                        // illusioner's: `SKELETON_SHOOT`, 1, `1 / (r × 0.4 + 0.8)`.
+                        MobSound::Bow => {
+                            self.audio.play_event(voxelcraft::event_cues::Cue::SkeletonShoot, Some(pos), None);
+                            continue;
+                        }
                         // v1.0 gap Track 8f: `makeSound(VILLAGER_NO)` at volume 1
                         // and the voice pitch, `(r - r) * 0.2 + 1` (1.5 for a child).
                         MobSound::VillagerNo(baby) => {
@@ -1046,8 +1073,9 @@ impl Game {
                     self.audio.play_in(source.unwrap_or(sound.source()), sound, Some(pos), gain, pitch);
                 }
                 EntityEvent::MobShot { pos, .. } | EntityEvent::EntityShot { pos, .. } => {
-                    // An arrow landing is the arrow entity's sound, `NEUTRAL`.
-                    self.audio.play_in(SoundSource::Neutral, Sound::Hit, Some(pos + DVec3::Y * 0.5), 0.8, (0.9, 1.1))
+                    // An arrow landing is the arrow entity's `ARROW_HIT`, `NEUTRAL`
+                    // (R16: its own event).
+                    self.audio.play_event(voxelcraft::event_cues::Cue::ArrowHit, Some(pos + DVec3::Y * 0.5), None)
                 }
                 EntityEvent::Shoot { .. }
                 | EntityEvent::LingeringCloud { .. }

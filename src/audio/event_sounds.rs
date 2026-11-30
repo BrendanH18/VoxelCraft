@@ -84,8 +84,61 @@ fn warp(rng: &mut Rng, secs: f32, from: f32, to: f32, tail: f32) -> Vec<f32> {
     out
 }
 
+/// A door, trapdoor or fence gate of a wood set: the game's door hinge
+/// and latch, resized and recoloured by kind and set (iron rings, cherry
+/// is brighter, bamboo hollow, the nether woods dense and dull).
+fn door_set(rng: &mut Rng, kind: u8, set: u8, open: bool) -> Vec<f32> {
+    let src = super::sounds::door(rng, open);
+    // Playback rate: trapdoors and gates are lighter and quicker.
+    let rate = match (kind, set) {
+        (1, 1) => 1.1,
+        (1, _) => 1.25,
+        (2, _) => 1.12,
+        (_, 1) => 0.85,
+        (_, 2) => 1.08,
+        (_, 3) => 1.15,
+        (_, 4) => 0.92,
+        _ => 1.0,
+    };
+    let len = (src.len() as f32 / rate) as usize;
+    let mut out: Vec<f32> = (0..len)
+        .map(|i| {
+            let x = i as f32 * rate;
+            let j = x as usize;
+            let f = x - j as f32;
+            let a = src.get(j).copied().unwrap_or(0.0);
+            let b = src.get(j + 1).copied().unwrap_or(0.0);
+            a + (b - a) * f
+        })
+        .collect();
+    match set {
+        1 => {
+            // Iron: a heavy ring over the knock.
+            let at = if open { 0.02 } else { 0.0 };
+            add_mode(&mut out, samples(at), Mode { freq: 310.0, amp: 0.5, tau: 0.25, glide: 1.0, glide_tau: 1.0 });
+            add_mode(&mut out, samples(at), Mode { freq: 845.0, amp: 0.25, tau: 0.15, glide: 1.0, glide_tau: 1.0 });
+        }
+        2 => Biquad::highpass(220.0, 0.7).run(&mut out),
+        3 => {
+            let at = if open { 0.03 } else { 0.0 };
+            add_mode(&mut out, samples(at), Mode { freq: 520.0, amp: 0.4, tau: 0.06, glide: 1.0, glide_tau: 1.0 });
+        }
+        4 => Biquad::lowpass(2400.0, 0.7).run(&mut out),
+        _ => {}
+    }
+    if kind == 2 {
+        // A gate's latch clacks.
+        let clack = knock(rng, 0.06, 900.0, 3000.0, 0.15);
+        mix_into(&mut out, &clack, 0.4, if open { 0 } else { out.len().saturating_sub(clack.len() + 1) });
+    }
+    out
+}
+
 pub fn render(cue: Cue, rng: &mut Rng) -> Vec<f32> {
     use Cue::*;
+    if let Some((kind, set, open)) = cue.door() {
+        return dsp::finish(door_set(rng, kind, set, open), 0.55);
+    }
     let (out, peak) = match cue {
         // Wooden frames and stands: knocks; glow frames add a glint.
         ItemFramePlace | GlowItemFramePlace => {
@@ -447,6 +500,119 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Vec<f32> {
             add_mode(&mut o, 0, Mode { freq: 110.0, amp: 0.6, tau: 0.05, glide: 0.9, glide_tau: 0.02 });
             (o, 0.5)
         }
+        ArrowHit => {
+            let mut o = knock(rng, 0.15, 260.0, 2200.0, 0.2);
+            let mut thunk = vec![0.0; o.len()];
+            add_mode(&mut thunk, 0, Mode { freq: 140.0, amp: 0.6, tau: 0.04, glide: 0.9, glide_tau: 0.02 });
+            mix_into(&mut o, &thunk, 1.0, 0);
+            (o, 0.5)
+        }
+        TotemUse => {
+            let mut o = vec![0.0; samples(1.4)];
+            for (i, f) in [523.0, 659.0, 784.0, 1046.0].into_iter().enumerate() {
+                glint(&mut o, 0.08 * i as f32, f, 0.5);
+            }
+            let w = warp(rng, 1.0, 400.0, 1500.0, 0.0);
+            mix_into(&mut o, &w, 0.5, 0);
+            (o, 0.6)
+        }
+        StonecutterTakeResult => {
+            let mut o = scrape(rng, 0.3, 2400.0, 3600.0, (0.2, 0.5));
+            let k = knock(rng, 0.1, 380.0, 2600.0, 0.2);
+            mix_into(&mut o, &k, 0.6, samples(0.2));
+            (o, 0.5)
+        }
+        LoomTakeResult => {
+            let mut o = swish(rng, 0.25, 1600.0, 1.0);
+            let k = knock(rng, 0.12, 240.0, 1500.0, 0.3);
+            mix_into(&mut o, &k, 0.5, samples(0.12));
+            (o, 0.5)
+        }
+        CartographyTableTakeResult => {
+            let mut o = swish(rng, 0.3, 2400.0, 1.4);
+            let s2 = scrape(rng, 0.2, 2000.0, 3000.0, (0.3, 0.8));
+            mix_into(&mut o, &s2, 0.6, samples(0.08));
+            (o, 0.5)
+        }
+        SmithingTableUse => {
+            let mut o = knock(rng, 0.3, 300.0, 2800.0, 0.2);
+            add_mode(&mut o, 0, Mode { freq: 1250.0, amp: 0.4, tau: 0.12, glide: 1.0, glide_tau: 1.0 });
+            (o, 0.55)
+        }
+        AnvilUse => {
+            let mut o = vec![0.0; samples(0.8)];
+            for (f, a, tau) in [(820.0, 1.0, 0.3), (1960.0, 0.5, 0.2), (3150.0, 0.3, 0.12)] {
+                add_mode(&mut o, 0, Mode { freq: f * rng.range(0.98, 1.02), amp: a, tau, glide: 1.0, glide_tau: 1.0 });
+            }
+            let k = knock(rng, 0.1, 200.0, 2500.0, 0.2);
+            mix_into(&mut o, &k, 0.5, 0);
+            (o, 0.6)
+        }
+        AnvilDestroy => {
+            let mut o = knock(rng, 0.6, 160.0, 1800.0, 0.3);
+            for i in 0..4 {
+                let k = knock(rng, 0.15, 600.0 + 250.0 * i as f32, 3000.0, 0.2);
+                mix_into(&mut o, &k, 0.5, samples(0.07 * i as f32));
+            }
+            (o, 0.65)
+        }
+        BookPut => {
+            let mut o = knock(rng, 0.15, 210.0, 1400.0, 0.3);
+            let s2 = swish(rng, 0.12, 2200.0, 1.0);
+            mix_into(&mut o, &s2, 0.5, 0);
+            (o, 0.5)
+        }
+        BookPageTurn => (swish(rng, 0.22, 2800.0, 0.9), 0.45),
+        ChorusFlowerGrow => {
+            let mut o = scrape(rng, 0.35, 600.0, 1100.0, (0.6, 1.5));
+            glint(&mut o, 0.1, 880.0, 0.25);
+            (o, 0.5)
+        }
+        ChorusFlowerDeath => {
+            let mut o = knock(rng, 0.3, 190.0, 1300.0, 0.3);
+            let w = warp(rng, 0.3, 900.0, 300.0, 0.0);
+            mix_into(&mut o, &w, 0.5, 0);
+            (o, 0.5)
+        }
+        BrewingStandBrew => {
+            let mut o = vec![0.0; samples(0.8)];
+            bubbles(&mut o, rng, 0.75, 12, 700.0, 0.6);
+            (o, 0.5)
+        }
+        EnchantmentTableUse => {
+            let mut o = vec![0.0; samples(1.0)];
+            for (i, f) in [392.0, 523.0, 659.0, 880.0, 1175.0].into_iter().enumerate() {
+                glint(&mut o, 0.05 * i as f32, f * rng.range(0.99, 1.01), 0.35);
+            }
+            let s2 = swish(rng, 0.8, 2600.0, 0.8);
+            mix_into(&mut o, &s2, 0.3, 0);
+            (o, 0.5)
+        }
+        BoneMealUse => {
+            let mut o = crackle(rng, samples(0.3), (0.3, 0.9), |t| 2600.0 * dsp::ad(t, 0.01, 0.1));
+            Biquad::bandpass(2200.0, 1.0).run(&mut o);
+            glint(&mut o, 0.05, 1500.0, 0.15);
+            (o, 0.45)
+        }
+        PlayerHurtDrown | PlayerHurtOnFire | PlayerHurtFreeze | PlayerHurtSweetBerryBush => {
+            // The player's "oof" with the cause's colour: bubbles, a hiss,
+            // frost or a prickle.
+            let mut o = blip(rng, 0.25, 210.0, 150.0, 0.7);
+            match cue {
+                PlayerHurtDrown => bubbles(&mut o, rng, 0.22, 6, 600.0, 0.5),
+                PlayerHurtOnFire => {
+                    let mut h = crackle(rng, o.len(), (0.2, 0.6), |t| 3000.0 * dsp::ad(t, 0.01, 0.1));
+                    Biquad::highpass(3000.0, 0.7).run(&mut h);
+                    mix_into(&mut o, &h, 0.5, 0);
+                }
+                PlayerHurtFreeze => glint(&mut o, 0.0, 2400.0, 0.3),
+                _ => {
+                    let s2 = scrape(rng, 0.15, 2600.0, 3600.0, (0.2, 0.5));
+                    mix_into(&mut o, &s2, 0.5, 0);
+                }
+            }
+            (o, 0.55)
+        }
         SkeletonShoot => {
             let mut o = vec![0.0; samples(0.3)];
             add_mode(&mut o, 0, Mode { freq: rng.range(190.0, 210.0), amp: 1.0, tau: 0.08, glide: 0.92, glide_tau: 0.05 });
@@ -457,6 +623,8 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Vec<f32> {
             mix_into(&mut o, &s, 0.5, samples(0.02));
             (o, 0.55)
         }
+        // Doors, trapdoors and gates are rendered above.
+        _ => (door_set(rng, 0, 0, true), 0.55),
     };
     dsp::finish(out, peak)
 }

@@ -575,7 +575,11 @@ impl Actor<'_> {
                     Some(cue) => {
                         audio.play_in(SoundSource::Blocks, Sound::Building(cue), Some(centre(cell)), 1.0, (0.9, 1.0))
                     }
-                    None => audio.play(Sound::Door(open), Some(centre(cell)), 0.8, (0.9, 1.1)),
+                    // R16: every other set's own door, trapdoor and gate events.
+                    None => match event.and_then(EventCue::from_event) {
+                        Some(cue) => audio.play_event(cue, Some(centre(cell)), None),
+                        None => audio.play(Sound::Door(open), Some(centre(cell)), 1.0, (0.9, 1.0)),
+                    },
                 }
             }
             // `TntBlock.prime`: `TNT_PRIMED` at the new entity, `BLOCKS`, 1, 1.

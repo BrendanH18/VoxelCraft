@@ -1308,7 +1308,21 @@ impl Game {
                 self.session.player.animation.hurt_direction = 0.0;
             }
             self.session.sleeping = None;
-            self.audio.play(crate::audio::sounds::Sound::Hurt, None, 0.9, (0.92, 1.05));
+            // `Player.getHurtSound` by damage type (R16: the drowning, fire,
+            // freezing and berry bush cries have their own events).
+            use voxelcraft::event_cues::Cue as C;
+            use voxelcraft::simulation::damage::DamageType as T;
+            let own = match cause.kind {
+                T::OnFire => Some(C::PlayerHurtOnFire),
+                T::Drown => Some(C::PlayerHurtDrown),
+                T::SweetBerryBush => Some(C::PlayerHurtSweetBerryBush),
+                T::Freeze => Some(C::PlayerHurtFreeze),
+                _ => None,
+            };
+            match own {
+                Some(cue) => self.audio.play_event(cue, None, None),
+                None => self.audio.play(crate::audio::sounds::Sound::Hurt, None, 0.9, (0.92, 1.05)),
+            }
         }
         let saved =
             taken > 0.0 && self.session.vitals.is_dead() && self.session.totem_saves(self.body.actions.selected);
@@ -1317,7 +1331,8 @@ impl Game {
         self.session.settle_effect_hooks(&mut self.mobs.entities);
         if saved {
             self.show_popup("Totem of Undying");
-            self.audio.play(crate::audio::sounds::Sound::Hurt, None, 0.6, (1.4, 1.6));
+            // Entity event 35: `TOTEM_USE` at the player (R16).
+            self.audio.play_event(voxelcraft::event_cues::Cue::TotemUse, None, None);
             return (wear, taken);
         }
         if taken > 0.0 && self.session.vitals.is_dead() {
@@ -1380,8 +1395,7 @@ impl Game {
         if taken > 0.0 && wear > 0.0 && self.session.mode.is_survival() {
             for item in self.session.inventory.wear_armor_by(wear, fire) {
                 self.show_popup(&format!("{} broke", capitalize(item.name())));
-                let sound = crate::audio::sounds::Sound::Break(crate::audio::sounds::Material::Wood);
-                self.audio.play_in(crate::audio::SoundSource::Players, sound, None, 0.8, (1.3, 1.5));
+                self.audio.play_event(voxelcraft::event_cues::Cue::ItemBreak, None, None);
             }
         }
         taken
@@ -1898,33 +1912,18 @@ impl Game {
         // Level event 1043, `BOOK_PAGE_TURN`: a lectern's page turned.
         for voxelcraft::world::workstations::PageTurn(pos) in std::mem::take(&mut self.world.page_turns) {
             let at = pos.as_dvec3() + glam::DVec3::splat(0.5);
-            self.audio.play_in(
-                crate::audio::SoundSource::Blocks,
-                crate::audio::sounds::Sound::Click,
-                Some(at),
-                0.5,
-                (1.8, 2.0),
-            );
+            self.audio.play_event(voxelcraft::event_cues::Cue::BookPageTurn, Some(at), None);
         }
         // v0.16 Track A: level events 1033 and 1034 (`CHORUS_FLOWER_GROW`
-        // and `CHORUS_FLOWER_DEATH`, `BLOCKS`), with the nearest shared sounds.
+        // and `CHORUS_FLOWER_DEATH`, `BLOCKS`, 1, 1; R16: their own events).
         for event in std::mem::take(&mut self.world.chorus_events) {
             use crate::world::end_blocks::ChorusEvent;
-            let (cell, sound) = match event {
-                ChorusEvent::Grew(cell) => {
-                    (cell, crate::audio::sounds::Sound::Place(crate::audio::sounds::Material::Wood))
-                }
-                ChorusEvent::Died(cell) => {
-                    (cell, crate::audio::sounds::Sound::Break(crate::audio::sounds::Material::Wood))
-                }
+            use voxelcraft::event_cues::Cue as C;
+            let (cell, cue) = match event {
+                ChorusEvent::Grew(cell) => (cell, C::ChorusFlowerGrow),
+                ChorusEvent::Died(cell) => (cell, C::ChorusFlowerDeath),
             };
-            self.audio.play_in(
-                crate::audio::SoundSource::Blocks,
-                sound,
-                Some(cell.as_dvec3() + glam::DVec3::splat(0.5)),
-                1.0,
-                (0.8, 1.0),
-            );
+            self.audio.play_event(cue, Some(cell.as_dvec3() + glam::DVec3::splat(0.5)), None);
         }
         // v1.0 Track 5: Soul Speed's escaping souls, at volume 0.6.
         for (pos, pitch) in std::mem::take(&mut self.world.soul_sounds) {
@@ -1939,6 +1938,9 @@ impl Game {
             if let Some(cue) = crate::audio::building::Cue::ALL.into_iter().find(|c| c.event() == event) {
                 let pitch = if event.contains("door") { (0.9, 1.0) } else { (1.0, 1.0) };
                 self.audio.play_in(source, crate::audio::sounds::Sound::Building(cue), at, 1.0, pitch);
+            } else if let Some(cue) = voxelcraft::event_cues::Cue::from_event(event) {
+                // R16: each block set's own door, trapdoor and gate events.
+                self.audio.play_event(cue, at, Some(source));
             } else if event.ends_with(".open") || event.ends_with(".close") {
                 let sound = crate::audio::sounds::Sound::Door(event.ends_with(".open"));
                 self.audio.play_in(source, sound, at, 1.0, (0.9, 1.0));
@@ -1978,14 +1980,10 @@ impl Game {
             Used::OpenBook { slot } => {
                 self.open_held_book(slot);
             }
+            // `LecternBlock.placeBook`: `BOOK_PUT`, `BLOCKS`, 1, 1 (R16).
             Used::LecternBook { cell } => {
                 let at = cell.as_dvec3() + DVec3::splat(0.5);
-                self.audio.play(
-                    crate::audio::sounds::Sound::Place(crate::audio::sounds::Material::Wood),
-                    Some(at),
-                    1.0,
-                    (1.4, 1.6),
-                );
+                self.audio.play_event(voxelcraft::event_cues::Cue::BookPut, Some(at), None);
             }
             Used::Utility { cell, effect } => self.present_utility(cell, effect),
             _ => {}

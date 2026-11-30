@@ -276,7 +276,9 @@ impl Mob {
                         cause: crate::simulation::damage::Cause::PIGLIN_ARROW,
                         shooter: self.uid,
                     });
-                    events.push(EntityEvent::Sound { sound: MobSound::Bow, pos: eye });
+                    // R16: `CrossbowItem.performShooting`'s `CROSSBOW_SHOOT`.
+                    let cue = crate::entity::illager::Cue::CrossbowShoot;
+                    events.push(EntityEvent::Sound { sound: MobSound::Illager(cue), pos: eye });
                 }
             } else {
                 n.charge = n.charge.min(CROSSBOW_CHARGE);
