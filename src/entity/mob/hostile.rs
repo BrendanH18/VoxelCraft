@@ -1914,4 +1914,6 @@ fn own_rng(uid: u32, tick: u32) -> Rng {
 #[cfg(test)]
 mod r12d_tests;
 #[cfg(test)]
+mod r12e_tests;
+#[cfg(test)]
 mod tests;
