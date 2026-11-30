@@ -160,7 +160,12 @@ impl Screen<Game> for SignEdit {
         let tiled = |ui: &mut Ui, x: f32, y: f32, texels: (f32, f32), k: f32| {
             let (u, v) = (texels.0 / 16.0, texels.1 / 16.0);
             let (w, h) = (texels.0 * k, texels.1 * k);
-            ui.quad([[x, y], [x + w, y], [x + w, y + h], [x, y + h]], [[0.0, 0.0], [u, 0.0], [u, v], [0.0, v]], f32::from(self.board), WHITE);
+            ui.quad(
+                [[x, y], [x + w, y], [x + w, y + h], [x, y + h]],
+                [[0.0, 0.0], [u, 0.0], [u, v], [0.0, v]],
+                f32::from(self.board),
+                WHITE,
+            );
         };
         if self.hanging {
             tiled(ui, cx - 36.0, 125.0 - 13.0 - 36.0, (16.0, 16.0), 4.5);

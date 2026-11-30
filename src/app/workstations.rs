@@ -694,7 +694,8 @@ impl Game {
                     map_error(ui, px + 35.0, py + 31.0);
                 }
             }
-            if scaling && (!voxelcraft::world::maps::extendable(map.item) || data.scale >= voxelcraft::world::maps::MAX_SCALE)
+            if scaling
+                && (!voxelcraft::world::maps::extendable(map.item) || data.scale >= voxelcraft::world::maps::MAX_SCALE)
             {
                 blocked = true;
                 map_error(ui, px + 35.0, py + 31.0);

@@ -808,7 +808,9 @@ pub(crate) mod device {
             let device = if self.wanted.is_empty() {
                 None
             } else {
-                host.output_devices().ok().and_then(|mut all| all.find(|d| name(d).as_deref() == Some(self.wanted.as_str())))
+                host.output_devices()
+                    .ok()
+                    .and_then(|mut all| all.find(|d| name(d).as_deref() == Some(self.wanted.as_str())))
             };
             let device = match device {
                 Some(device) => device,

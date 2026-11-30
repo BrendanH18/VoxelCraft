@@ -89,7 +89,8 @@ fn draw_page_arrow(ui: &mut Ui, [x, y, w, _]: Rect, forward: bool, look: Look) {
         (style::srgb(0xC5B091), style::srgb(0xFDF6E5))
     };
     // Rows of (start, length) from the left, for the forward arrow.
-    const HEAD: [(f32, f32); 8] = [(14.0, 7.0), (13.0, 8.0), (14.0, 7.0), (15.0, 6.0), (14.0, 7.0), (13.0, 8.0), (13.0, 4.0), (16.0, 3.0)];
+    const HEAD: [(f32, f32); 8] =
+        [(14.0, 7.0), (13.0, 8.0), (14.0, 7.0), (15.0, 6.0), (14.0, 7.0), (13.0, 8.0), (13.0, 4.0), (16.0, 3.0)];
     const SHAFT: [(f32, f32); 5] = [(6.0, 1.0), (5.0, 3.0), (4.0, 5.0), (3.0, 11.0), (4.0, 10.0)];
     let at = |sx: f32, len: f32| if forward { x + sx } else { x + w - sx - len };
     for (row, &(sx, len)) in HEAD.iter().enumerate() {
