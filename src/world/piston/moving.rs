@@ -476,25 +476,13 @@ impl World {
                         since,
                     ))
                 })();
-                if let Some((p, moved, facing, extending, source, _, progress_o, _)) = parsed {
+                if let Some((p, moved, facing, extending, source, progress, progress_o, since)) = parsed {
                     let order = self.pistons.sequence;
                     self.pistons.sequence += 1;
-                    // R15c: Java saves `progressO` as `progress` and loads it
-                    // into both (`loadAdditional`), so a reload repeats the
-                    // last step; `lastTicked` isn't saved (0). The record
-                    // keeps both values and the tick for older builds.
+                    let last_ticked = self.redstone.tick.saturating_sub(since as u64);
                     self.pistons.moving.insert(
                         p,
-                        Moving {
-                            moved,
-                            facing,
-                            extending,
-                            source,
-                            progress: progress_o,
-                            progress_o,
-                            last_ticked: 0,
-                            order,
-                        },
+                        Moving { moved, facing, extending, source, progress, progress_o, last_ticked, order },
                     );
                 }
             }

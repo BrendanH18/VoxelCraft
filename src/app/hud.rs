@@ -2185,7 +2185,7 @@ pub(super) fn frozen_overlay(ui: &mut Ui, w: f32, h: f32, ticks: u16) {
 /// from 0.5 toward 1.125 by half the distance a tick, approximated here
 /// from the ticks the spyglass has been up. The scope art is original: a
 /// dark ring and a faint crosshair.
-fn spyglass_overlay(ui: &mut Ui, sw: f32, sh: f32, ticks: u32) {
+pub(super) fn spyglass_overlay(ui: &mut Ui, sw: f32, sh: f32, ticks: u32) {
     use voxelcraft::content::spyglass::{SCOPE_EASE_PER_TICK, SCOPE_START, SCOPE_TARGET};
     let scale = SCOPE_TARGET - (SCOPE_TARGET - SCOPE_START) * (-SCOPE_EASE_PER_TICK * ticks as f32).exp();
     let side = (sw.min(sh) * scale).floor();

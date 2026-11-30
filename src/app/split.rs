@@ -675,6 +675,12 @@ impl Game {
         let a = &bot.agent;
         let mut ui = Ui::with_scale(w as f32, h as f32, self.view_scale((w, h)));
         let (sw, sh) = ui.size();
+        // R15c (AUT-04c): `Hud.extractSpyglassOverlay` in this player's own
+        // view, as the host's (first person, scoping).
+        let first_person = self.followed().any(|(n, b)| n == name && b.camera.first_person());
+        if self.show_hud && first_person && a.session.scoping() {
+            super::hud::spyglass_overlay(&mut ui, sw, sh, a.session.scoping_ticks());
+        }
         super::hud::frozen_overlay(&mut ui, sw, sh, a.vitals.ticks_frozen);
         let underwater = a.player.head_in_water(&self.world);
         if underwater {

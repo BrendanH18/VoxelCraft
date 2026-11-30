@@ -410,7 +410,7 @@ fn observers_see_cells_turn_into_moving_pistons_and_land_unpowered() {
 }
 
 #[test]
-fn saves_taken_mid_motion_resume_like_java_and_v1_records_migrate() {
+fn saves_taken_mid_motion_resume_exactly_and_v1_records_migrate() {
     let mut w = world();
     put(&mut w, O, r::piston(EAST, true, false));
     put(&mut w, O + IVec3::X, Block::GOLD_BLOCK);
@@ -426,31 +426,20 @@ fn saves_taken_mid_motion_resume_like_java_and_v1_records_migrate() {
         }
     }
     copy.load_automation(&saved);
-    // R15c: Java saves `progressO` and loads it as both progress values
-    // (`PistonMovingBlockEntity.loadAdditional`), so the copy repeats the
-    // last step and lands one tick after the original.
     for p in [O + IVec3::X, O + IVec3::X * 2] {
-        assert_eq!(copy.moving_piston(p).map(|m| (m.moved, m.progress, m.progress_o, m.last_ticked)), {
-            w.moving_piston(p).map(|m| (m.moved, m.progress_o, m.progress_o, 0))
+        assert_eq!(copy.moving_piston(p).map(|m| (m.moved, m.progress, m.progress_o)), {
+            w.moving_piston(p).map(|m| (m.moved, m.progress, m.progress_o))
         });
     }
-    let landed = |w: &World| w.get_block(O + IVec3::X * 2) == Some(Block::GOLD_BLOCK);
-    let (mut original, mut reloaded) = (None, None);
-    for tick in 1..=4 {
+    for _ in 0..3 {
         w.tick_redstone();
         copy.tick_redstone();
-        if landed(&w) && original.is_none() {
-            original = Some(tick);
-        }
-        if landed(&copy) && reloaded.is_none() {
-            reloaded = Some(tick);
+        for x in 0..=3 {
+            let p = O + IVec3::X * x;
+            assert_eq!(copy.get_block(p), w.get_block(p), "x + {x}");
         }
     }
-    assert_eq!(reloaded, original.map(|t| t + 1));
-    for x in 0..=3 {
-        let p = O + IVec3::X * x;
-        assert_eq!(copy.get_block(p), w.get_block(p), "x + {x}");
-    }
+    assert_eq!(copy.get_block(O + IVec3::X * 2), Some(Block::GOLD_BLOCK));
     // A v1 record (`to, block, from, base, age, install`) becomes a block entity.
     let mut old = world();
     put(&mut old, O, r::piston(EAST, true, true));
