@@ -15,9 +15,10 @@ fn step(m: &mut Mob, w: &Grid, speed: f64, rng: &mut Rng) {
 
 /// `FlyingMoveControl(10, false)` with `travelInAir`: in the air the
 /// parrot accelerates `0.02 × (0, 0.4, 0.4)` a tick without gravity
-/// against 0.91 drag, so it flies level at `0.4 × 0.02 / 0.09` (about 0.089
-/// blocks a tick, 1.78 a second) at speed modifier 1.0; with no wanted
-/// position its gravity is back, slowed to 0.6 by `calculateFlapping`.
+/// against 0.91 drag, so at speed modifier 1.0 it moves `0.4 × 0.02 /
+/// 0.09` (about 0.089 blocks a tick, 1.78 a second) and keeps 0.91 of that
+/// as its motion; with no wanted position its gravity is back, slowed to
+/// 0.6 by `calculateFlapping`.
 #[test]
 fn parrots_fly_at_javas_flying_speed_and_glide_down_when_waiting() {
     let w = Grid::flat(0);
@@ -29,7 +30,8 @@ fn parrots_fly_at_javas_flying_speed_and_glide_down_when_waiting() {
     for _ in 0..80 {
         step(&mut m, &w, speed, &mut rng);
     }
-    let steady = 0.4 * f64::from(0.02_f32) / (1.0 - f64::from(0.91_f32));
+    let drag = f64::from(0.91_f32);
+    let steady = 0.4 * f64::from(0.02_f32) * drag / (1.0 - drag);
     let per_tick = m.vel / 20.0;
     assert!((per_tick.x - steady).abs() < 0.004, "level flight {per_tick}");
     assert!(per_tick.y.abs() < 0.01 && (m.pos.y - 8.0).abs() < 1.5, "no gravity while it moves: {}", m.pos.y);
@@ -64,9 +66,9 @@ fn rabbits_hop_on_javas_timing() {
         let mut run = 0;
         let mut first_lift = None;
         for _ in 0..240 {
-            let was = m.on_ground;
             step(&mut m, &w, speed, &mut rng);
-            if was && !m.on_ground && first_lift.is_none() {
+            // The hop leaves the ground on the tick it starts.
+            if m.rabbit_started_jumping() && first_lift.is_none() {
                 first_lift = Some(m.vel.y / 20.0);
             }
             // Ticks on the ground before each hop: the landing's (the
