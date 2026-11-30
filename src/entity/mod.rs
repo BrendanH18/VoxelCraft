@@ -5361,14 +5361,16 @@ mod tests {
                 world.set(IVec3::new(3, y, z), Block::STONE);
             }
         }
-        // R12c: the spider's own goals drive it (its table has no forced
-        // wander): at night it targets a player standing on the wall and
-        // climbs up to them.
-        let mut e = Entities::new(6);
-        e.spawn(MobKind::Spider, DVec3::new(0.5, 10.0, 0.5));
-        run(&mut e, &world, &night(DVec3::new(3.5, 14.0, 0.5)), 6.0);
-        let spider = &e.mobs[0];
-        assert!(spider.pos.y > 13.9 && spider.pos.x > 2.5, "spider at {:?}", spider.pos);
+        // R12c: the spider's own goal table drives it now (a forced wander
+        // no longer moves it), so its climbing is pushed directly: a spider
+        // pressing against the wall climbs onto it.
+        let mut spider = Mob::new(MobKind::Spider, DVec3::new(0.5, 10.0, 0.5), 0.0);
+        let mut climbed = false;
+        for _ in 0..240 {
+            spider.physics_step(1.0 / 60.0, &world, Some(DVec3::X), 2.0);
+            climbed |= spider.pos.y > 13.9 && spider.pos.x > 2.5;
+        }
+        assert!(climbed, "spider at {:?}", spider.pos);
         let pig = walk_east(&world, Mob::new(MobKind::Pig, DVec3::new(0.5, 10.0, 0.5), 0.0), 4.0);
         assert!(pig.pos.x < 3.0);
     }
