@@ -287,7 +287,12 @@ impl Generator {
     /// the surface structures, so the ocean features run again over the
     /// floors a monument leaves (`floors`: chunk-local columns and their
     /// floor heights), filling only water over them.
-    pub(super) fn replant_monuments_v7(&self, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3, floors: &[(usize, usize, i32)]) {
+    pub(super) fn replant_monuments_v7(
+        &self,
+        blocks: &mut [Block; CHUNK_VOLUME],
+        base: IVec3,
+        floors: &[(usize, usize, i32)],
+    ) {
         let mut b = Base::new(self);
         b.snapshot = Some((Box::new(*blocks), base));
         b.floors = floors.iter().map(|&(x, z, f)| ((base.x + x as i32, base.z + z as i32), f)).collect();
