@@ -14,7 +14,7 @@
 
 use glam::IVec3;
 
-use super::{Biome, Block, CHUNK_SIZE, CHUNK_SIZE_I, CHUNK_VOLUME, ChunkColumns, Generator, index};
+use super::{Biome, Block, CHUNK_SIZE, CHUNK_SIZE_I, CHUNK_VOLUME, ChunkColumns, Generation, Generator, index};
 use crate::world::gen5_blocks::{self as g, Potent};
 use crate::world::noise::{Perlin, splitmix64};
 use crate::world::overworld_blocks::Thickness;
@@ -90,7 +90,9 @@ impl Generator {
         for _ in 0..3 {
             let (x, z) = (1 + int(14) as usize, 1 + int(14) as usize);
             let y = 1 + int(14) as usize;
-            if !self.sulfur_cell(columns, x, base.y + y as i32, z) {
+            // Generation 7 places Java's lake-shaped `sulfur_pool` instead
+            // (`java_placed`, R7b); the draws stay so the spikes don't move.
+            if !self.sulfur_cell(columns, x, base.y + y as i32, z) || self.generation >= Generation::V7 {
                 continue;
             }
             self.sulfur_pool(blocks, x, y, z);
