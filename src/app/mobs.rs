@@ -274,7 +274,6 @@ impl Game {
             fall_flying: self.session.player.fall_flying,
             fall_distance: self.session.player.collision_context().fall_distance,
             passenger: self.session.player.vehicle.is_some(),
-            flying: self.session.player.flying,
             vel: self.session.player.vel,
             ..Target::new(
                 PlayerId::HOST,
@@ -1340,7 +1339,7 @@ impl Game {
                         self.toggle_door(cell, glam::Vec3::ZERO);
                     }
                 }
-                EntityEvent::VillagerHarvest { cell } => {
+                EntityEvent::VillagerHarvest { cell, villager } => {
                     if let Some(block) = self.world.get_block(cell)
                         && let Some((crop, age)) = block.as_crop()
                         && age == crop.max_age()
@@ -1352,20 +1351,22 @@ impl Game {
                         self.world.set_block(cell, crate::world::block::Block::AIR);
                         self.world.particles.push(crate::particles::Request::Break { cell, block });
                         self.audio.block_break(block, cell);
-                        let none = crate::world::vibration::EventSource::NONE;
+                        // R15d (AUT-01b): `destroyBlock(…, body)`: from the farmer.
+                        let source = crate::world::vibration::EventSource::mob(villager);
                         let destroy = crate::world::vibration::GameEvent::BlockDestroy;
-                        self.world.emit_block_event(cell, destroy, none, Some(block));
+                        self.world.emit_block_event(cell, destroy, source, Some(block));
                     }
                 }
-                EntityEvent::VillagerPlant { cell, block } => {
+                EntityEvent::VillagerPlant { cell, block, villager } => {
                     if self.world.get_block(cell) == Some(crate::world::block::Block::AIR)
                         && self.world.get_block(cell - glam::IVec3::Y).is_some_and(|b| b.is_farmland())
                         && self.world.set_block(cell, block)
                     {
-                        // `setBlockAndUpdate`, `block_place`, `item.crop.plant`.
-                        let none = crate::world::vibration::EventSource::NONE;
+                        // `setBlockAndUpdate`, `block_place` (`Context.of(body,
+                        // state)`, R15d: from the farmer), `item.crop.plant`.
+                        let source = crate::world::vibration::EventSource::mob(villager);
                         let place = crate::world::vibration::GameEvent::BlockPlace;
-                        self.world.emit_block_event(cell, place, none, Some(block));
+                        self.world.emit_block_event(cell, place, source, Some(block));
                         self.audio.block_place(block, cell);
                     }
                 }

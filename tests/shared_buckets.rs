@@ -570,3 +570,26 @@ fn riders_use_entities_from_their_seat() {
         used.map(|u| u.map(|u| u.used))
     );
 }
+
+/// R15d (ENV-01b): a rider boards another vehicle from its seat, as Java's
+/// `startRiding` stops riding the old one first: the cart lets go (its
+/// `entity_dismount`) and the player rides the horse under the crosshair.
+#[test]
+fn riders_switch_vehicles_from_their_seat() {
+    use voxelcraft::{
+        entity::{MobKind, minecart::CartKind},
+        session::interact::{UseContext, Used},
+    };
+    let (mut world, mut agent, mut entities) = scene(Dimension::Overworld);
+    let id = agent.session.id;
+    let cart = entities.spawn_cart(CartKind::Rideable, DVec3::new(5.5, 101.0, 2.5));
+    entities.cart_mut(cart).unwrap().rider = Some(id);
+    agent.player.vehicle = Some(cart);
+    entities.spawn(MobKind::Horse, DVec3::new(5.5, 101.6, 3.9));
+    let used = agent.use_held(0, &mut world, &mut entities, &UseContext { sneaking: false, others: &[] });
+    let Ok(Some(used)) = used else { panic!("{:?}", used.map(|u| u.map(|u| u.used))) };
+    let Used::Mounted(horse) = used.used else { panic!("{:?}", used.used) };
+    assert_eq!(agent.player.vehicle, Some(horse));
+    assert_eq!(entities.mount_for_player(id), Some(horse));
+    assert_eq!(entities.cart(cart).unwrap().rider, None, "the cart let go");
+}

@@ -441,19 +441,19 @@ impl Agent {
                 self.session.spawn_angle = command::spawn_angle(rotation, &self.session.player);
             }
             Command::SetBlock(pos, block) => {
-                if !world.set_block(pos, block) {
+                if !world.set_block_by_command(pos, block) {
                     return Err("block is unchanged or unloaded".into());
                 }
             }
             // R15c (AUT-01b): `SetBlockCommand`'s `destroy` and `keep` modes.
             Command::SetBlockDestroy(pos, block) => {
                 let broke = world.destroy_block(pos, true);
-                if !world.set_block(pos, block) && !broke {
+                if !world.set_block_by_command(pos, block) && !broke {
                     return Err("block is unchanged or unloaded".into());
                 }
             }
             Command::SetBlockKeep(pos, block) => {
-                if world.get_block(pos) != Some(Block::AIR) || !world.set_block(pos, block) {
+                if world.get_block(pos) != Some(Block::AIR) || !world.set_block_by_command(pos, block) {
                     return Err("Could not set the block".into());
                 }
             }

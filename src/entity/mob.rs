@@ -2999,11 +2999,12 @@ impl Mob {
             self.head_goals(world, ctx, rng, wish.is_some());
             // v1.0 gap Track 2f: `HarvestFarmland` breaking a ripe crop;
             // Track 2g: planting, bone meal, composting and items.
+            let villager = self.uid;
             for act in std::mem::take(&mut self.walking.farm_acts) {
                 use brain_walk::FarmAct;
                 events.push(match act {
-                    FarmAct::Harvest(cell) => EntityEvent::VillagerHarvest { cell },
-                    FarmAct::Plant(cell, block) => EntityEvent::VillagerPlant { cell, block },
+                    FarmAct::Harvest(cell) => EntityEvent::VillagerHarvest { cell, villager },
+                    FarmAct::Plant(cell, block) => EntityEvent::VillagerPlant { cell, block, villager },
                     FarmAct::Bonemeal(cell) => EntityEvent::VillagerBonemeal { cell },
                     FarmAct::Compost { cell, from, to } => EntityEvent::VillagerCompost { cell, from, to },
                     FarmAct::Item(stack, pos, vel) => EntityEvent::ThrowItem { stack, pos, vel },
@@ -3233,7 +3234,7 @@ impl Mob {
             self.egg_timer -= dtf;
             if self.egg_timer <= 0.0 {
                 self.egg_timer = rng.range(300.0, 600.0);
-                events.push(EntityEvent::LaidEgg { pos: self.pos, variant: self.farm_variant() });
+                events.push(EntityEvent::LaidEgg { pos: self.pos, variant: self.farm_variant(), hen: self.uid });
                 // R16b: `Chicken.aiStep`'s `CHICKEN_EGG` (1, `1 ± 0.2`).
                 events.push(EntityEvent::Sound {
                     sound: MobSound::Event(crate::event_cues::Cue::ChickenEgg),

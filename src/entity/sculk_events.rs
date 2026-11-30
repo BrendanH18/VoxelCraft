@@ -107,10 +107,28 @@ impl Sculk {
         heading: DVec3,
         source: EventSource,
     ) {
-        let ahead = (pos + heading.normalize_or_zero() * 0.05).floor().as_ivec3();
+        let point = pos + heading.normalize_or_zero() * 0.05;
+        let ahead = point.floor().as_ivec3();
+        // R15d (AUT-01b): Java's `BlockHitResult` is the block whose
+        // collision shape the projectile met (`ClipContext.Block.COLLIDER`):
+        // a fence, pane or slab as well as a cube. The cell whose boxes
+        // hold the point just ahead, else the earlier solid-block guess.
+        let collides = |c: IVec3| {
+            let mut inside = false;
+            crate::physics::cell_boxes_context(world, c, None, |a, b| {
+                inside |= point.cmpge(a - DVec3::splat(1e-7)).all() && point.cmple(b + DVec3::splat(1e-7)).all();
+            });
+            inside
+        };
         let struck = [ahead, pos.floor().as_ivec3()]
             .into_iter()
-            .find_map(|c| world.block(c).filter(|b| b.is_solid()).map(|b| (c, b)));
+            .find(|&c| collides(c))
+            .and_then(|c| world.block(c).map(|b| (c, b)))
+            .or_else(|| {
+                [ahead, pos.floor().as_ivec3()]
+                    .into_iter()
+                    .find_map(|c| world.block(c).filter(|b| b.is_solid()).map(|b| (c, b)))
+            });
         match struck {
             Some((cell, block)) => {
                 let center = cell.as_dvec3() + DVec3::splat(0.5);

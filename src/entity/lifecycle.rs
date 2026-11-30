@@ -464,8 +464,8 @@ impl Entities {
                     self.tridents.push(t);
                 }
                 EntityEvent::ThrowPotion { from, vel, potion, thrower } => {
-                    // The witch isn't named, so the shot has no source.
-                    self.sculk.shot(from, crate::world::vibration::EventSource::NONE);
+                    // R15d (AUT-01b): `projectile_shoot` from its owner, the witch.
+                    self.sculk.shot(from, crate::world::vibration::EventSource::mob(thrower));
                     let mut thrown = potion::ThrownPotion::new(potion, None, from, vel);
                     thrown.thrower = Some(thrower);
                     self.potions.push(thrown);
@@ -484,7 +484,8 @@ impl Entities {
                         burst.spread = DVec3::splat(0.4);
                         self.particles.push(crate::particles::Request::Burst(burst));
                     }
-                    self.sculk.shot(from, crate::world::vibration::EventSource::NONE);
+                    // R15d (AUT-01b): from its owner, the ghast or blaze.
+                    self.sculk.shot(from, crate::world::vibration::EventSource::mob(shooter));
                     self.fireballs.push(ball);
                 }
                 _ => {}
@@ -521,8 +522,17 @@ impl Entities {
                 let before = f.pos;
                 let keep = f.update(dt, world, ctx, mobs, &carts, &boss, &mut events);
                 if !keep {
-                    let none = crate::world::vibration::EventSource::NONE;
-                    sculk.land(world, f.pos, f.pos - before, none);
+                    // R15d (AUT-01b): `Context.of(this)`, a projectile of its owner.
+                    let source = match f.owner {
+                        Some(super::trident::Owner::Player(id)) => {
+                            sculk_events::Sculk::projectile_source(Some(id), None)
+                        }
+                        Some(super::trident::Owner::Mob(uid)) => {
+                            sculk_events::Sculk::projectile_source(None, Some(uid))
+                        }
+                        None => sculk_events::Sculk::projectile_source(None, None),
+                    };
+                    sculk.land(world, f.pos, f.pos - before, source);
                 }
                 keep
             });
@@ -579,7 +589,8 @@ impl Entities {
                 }
                 let keep = p.update(dt, world, ctx, mobs, &boss, rng, &mut events);
                 if !keep {
-                    sculk.land(world, p.pos, p.vel, sculk_events::Sculk::projectile_source(p.owner, None));
+                    // R15d (AUT-01b): a witch's potion is its projectile.
+                    sculk.land(world, p.pos, p.vel, sculk_events::Sculk::projectile_source(p.owner, p.thrower));
                 }
                 keep
             });
@@ -705,10 +716,10 @@ impl Entities {
                 EntityEvent::MobKilled { kind, pos, burning, player_kill, looting } => {
                     self.drop_loot_with_fire(kind, pos, looting, burning, player_kill);
                 }
-                EntityEvent::LaidEgg { pos, variant } => {
-                    // `Chicken.aiStep`: `entity_place` at the hen (not named).
-                    let none = crate::world::vibration::EventSource::NONE;
-                    self.sculk.post(pos, crate::world::vibration::GameEvent::EntityPlace, none, None);
+                EntityEvent::LaidEgg { pos, variant, hen } => {
+                    // `Chicken.aiStep`: `entity_place` at the hen, from it (R15d).
+                    let source = crate::world::vibration::EventSource::mob(hen);
+                    self.sculk.post(pos, crate::world::vibration::GameEvent::EntityPlace, source, None);
                     // `gameplay/chicken_lay`: the variant's egg.
                     self.drop_from_block(crate::inventory::Stack::new(variant.egg(), 1), pos.floor().as_ivec3());
                 }

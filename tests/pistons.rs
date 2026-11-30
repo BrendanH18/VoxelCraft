@@ -554,6 +554,26 @@ fn moving_heads_take_javas_short_and_long_arms() {
     assert!(close(arm(moving(base, false, 0.5), true), 0.0), "short past 0.25");
 }
 
+/// R15d (AUT-02): a static head's long arm (`PistonHeadBlock.SHAPES`)
+/// reaches 4 pixels into its base's cell: a small box in the base's gap
+/// collides with it there and not beside it, the head's outline takes it
+/// in, and a ray tested against the head's shape meets it in the base's cell.
+#[test]
+fn the_static_heads_long_arm_reaches_into_the_base() {
+    let mut w = world();
+    put(&mut w, O, r::piston(UP, false, true));
+    put(&mut w, O + IVec3::Y, r::piston_head(UP, false));
+    let shape = Shape::new(0.05, 0.1);
+    let in_gap = O.as_dvec3() + DVec3::new(0.5, 0.8, 0.5);
+    assert!(physics::overlaps_solid(&w, in_gap, shape), "the arm, in the base's cell");
+    assert!(!physics::overlaps_solid(&w, in_gap + DVec3::new(0.3, 0.0, 0.0), shape), "beside it the gap is open");
+    let (min, max) = w.outline(O + IVec3::Y);
+    assert!(close(f64::from(min[1]), -0.25) && close(f64::from(max[1]), 1.0), "{min:?} {max:?}");
+    let origin = O.as_dvec3() + DVec3::new(-1.0, 0.875, 0.5);
+    let hit = physics::ray_shape(&w, O + IVec3::Y, origin, DVec3::X).map(|(t, _)| t);
+    assert!(hit.is_some_and(|t| close(t, 1.375)), "{hit:?}");
+}
+
 /// R15c (AUT-02): a LAN guest receives the host's moving blocks
 /// (`World::moving_pistons_near`) and holds the same block entities to
 /// draw and collide with; an older host's snapshot leaves them.

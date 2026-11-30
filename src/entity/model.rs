@@ -1087,6 +1087,7 @@ mod fox_model;
 mod hostiles;
 mod illager;
 mod keyframes;
+mod lectern_book;
 mod mounts;
 mod new_mobs;
 mod passive;
@@ -1100,6 +1101,7 @@ mod warden;
 mod wither;
 pub use conduit::build_conduits;
 pub use elder_curse::{CURSE_TICKS, build_elder_curse};
+pub use lectern_book::{BOOK_SHEET_LAYER, build_lectern_books, sheet_pixels as lectern_book_sheet};
 pub use spawner_display::build_spawner_displays;
 pub use wither::{build_beacon_beams, build_wither_skulls};
 

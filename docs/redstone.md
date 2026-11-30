@@ -48,11 +48,12 @@ A container's change is `BlockEntity.setChanged`: comparators beside it
 inside the tick (`World::container_changed`); sensors, lecterns, lightning
 rods, detector rails and trapped chests make their own Java update calls,
 and placement runs each block's own `onPlace` (a player's placement also
-`getStateForPlacement` and `setPlacedBy`). Edits from outside a ported
-behaviour keep two compatibility notifications (`flags::COMPAT`): a switch
-or plate written directly in a powered state updates as its toggle would,
-and a tripwire hook's strong output updates around the block it powers
-([R15c record](verification/2026-11-30-v1.0-r2-r15c-redstone.md); the
+`getStateForPlacement` and `setPlacedBy`). Tripwire hooks and strings are
+Java's `calculateState` and `updateSource`, and a switch or plate written
+directly in a powered state updates only as Java's `setBlock` (or
+`/setblock`'s `updateNeighboursOnBlockSet`) does: its own six neighbours,
+not the block it hangs on
+([R15d record](verification/2026-11-30-v1.0-r2-r15d-redstone.md); the
 [update-order record](verification/2026-11-23-v0.17-update-order.md#differences-from-java)
 lists the original differences). Wire connections are derived. Timing uses Java
 game ticks: torch inversion 2, repeater delay 2/4/6/8, comparator 2, lamp
@@ -151,7 +152,9 @@ used, stepped on or hit by arrows, and goes dark on a random tick like Java's
 `RedStoneOreBlock.randomTick` (no fixed expiry; lighting a lit ore schedules
 nothing); stone/deepslate ore harvest and fortune rules remain.
 
-Daylight detectors update every 20 ticks and invert on use. They follow
+Daylight detectors update every 20 ticks (on game times divisible by 20,
+in the block-entity phase after the entities, as Java's ticker runs; R15d)
+and invert on use. They follow
 `DaylightDetectorBlock.updateSignalStrength`: propagated sky light at the
 detector minus the shared `skyDarken`, then, unless inverted, scaled by the
 cosine of the sun angle eased 20% toward noon or midnight and rounded
@@ -689,10 +692,13 @@ Hooks (1557–1572) mount on solid horizontal faces and string items place
 tripwire (1573–1580). Opposing hooks connect across 1–40 string blocks, including
 chunk boundaries. Entities crossing the wire power both hooks with strength
 15; a hook strongly powers its supporting block. Occupancy rechecks every ten
-game ticks. Cutting an armed, attached string holds a ten-tick alarm pulse;
-shears disarm before removal and suppress that pulse. String always drops as
-string. Hook facing, wire attachment/disarmed state, note pitch and powered
-state are block states; pending alarm deadlines survive redstone saves.
+game ticks. Cutting an armed string powers its hooks until their ten-tick
+recheck (`TripWireBlock.affectNeighborsAfterRemoval` updates them as a
+powered string); shears disarm before removal, so the line detaches at once.
+String always drops as string. Hook facing, wire attachment/disarmed state,
+note pitch and powered state are block states; the hooks' pending rechecks
+survive redstone saves as scheduled ticks (R15d: Java's `calculateState`,
+which replaced the saved alarm deadlines).
 
 A played note releases Java's `NoteParticle` 1.2 blocks above the block, tinted by
 `note / 24` (three sines 120 degrees apart); a hook line plays Java's
@@ -802,7 +808,9 @@ Redstone posts what Java posts, at the block's centre:
 | Dispensed projectile | `projectile_shoot`, no owner | `Projectile.tick` |
 
 The dispenser posts live in Track C2's `dispense` and the piston posts in
-`piston_trigger_event` and `move_piston_blocks` (`world::piston::events`). Sensor timing is unchanged and matches Java: a candidate
+`piston_trigger_event` and `move_piston_blocks` (`world::piston::events`). Sensor timing matches Java: the listeners tick as block
+entities, after the entities (R15d: every game event the entities posted
+that tick is delivered first, so none waits a tick), and a candidate
 is chosen a tick after it is heard (nearest, then highest frequency),
 travels `floor(distance)` ticks, activates the sensor for 30 ticks (the
 calibrated sensor 10) with power `max(1, 15 - floor(15 / radius * distance))`,
