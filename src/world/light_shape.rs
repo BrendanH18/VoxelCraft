@@ -12,15 +12,12 @@ type Faces = [Face; 6];
 const FULL: Face = [u64::MAX; 4];
 
 struct Table {
-    states: Box<[u8; STATE_CAPACITY]>,
+    states: [u8; STATE_CAPACITY],
     faces: Vec<Faces>,
 }
 
 static TABLE: LazyLock<Table> = LazyLock::new(|| {
-    let mut table = Table {
-        states: vec![0; STATE_CAPACITY].into_boxed_slice().try_into().unwrap(),
-        faces: vec![[[0; 4]; 6]],
-    };
+    let mut table = Table { states: [0; STATE_CAPACITY], faces: vec![[[0; 4]; 6]] };
     // Thousands of stairs and slab states share a few dozen shapes; build
     // each shape's face masks once.
     let mut shapes: Vec<(Boxes, u8)> = Vec::new();
