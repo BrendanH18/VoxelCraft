@@ -5827,8 +5827,9 @@ mod tests {
     fn hurt_blazes_alert_blazes_within_their_follow_range() {
         // R12d: the blaze's target table (`mob::hostile`): its
         // `HurtByTargetGoal` reads `getLastHurtByMob` on a full update and
-        // alerts the others in the same pass. The players stand where no
-        // blaze sees them through the stone around each.
+        // alerts the others in the same pass. The player stands beyond every
+        // blaze's 48-block follow range, so only the hurt-by goal (which has
+        // no range) and its alert target them.
         use super::mob::goals::Foe;
         let spots = [DVec3::ZERO, DVec3::new(40.0, 5.0, 0.0), DVec3::new(0.0, 20.0, 0.0), DVec3::new(60.0, 0.0, 0.0)];
         let fresh = || {
@@ -5841,7 +5842,7 @@ mod tests {
         };
         let world = Grid::flat(-100);
         let ctx = |targetable| Ctx {
-            players: vec![Target::new(PlayerId(3), DVec3::new(0.0, 1.0, 30.0), targetable)],
+            players: vec![Target::new(PlayerId(3), DVec3::new(0.0, 1.0, 60.0), targetable)],
             ..ctx(DVec3::ZERO)
         };
         let targets = |e: &Entities| e.mobs.iter().map(|m| m.hostile_target()).collect::<Vec<_>>();
@@ -5886,8 +5887,13 @@ mod tests {
         let shots =
             events.iter().filter(|ev| matches!(ev, EntityEvent::Sound { sound: MobSound::Fireball, .. })).count();
         assert_eq!(shots, 3, "one burst of three after charging");
-        let burnt = |ev: &&EntityEvent| matches!(ev, EntityEvent::Ignite { player: PlayerId::HOST, .. });
-        assert!(events.iter().filter(burnt).count() >= 1, "{events:?}");
+        // R12d: `BlazeAttackGoal`'s spread (`2.297 * sqrt(sqrt(d)) * 0.5`
+        // across) scatters the burst about the player; it flew their way.
+        let toward = |ev: &&EntityEvent| {
+            matches!(ev, EntityEvent::ProjectileBlockHit { pos, burning: true, mob_owned: true, .. } if pos.x > 5.0)
+                || matches!(ev, EntityEvent::Ignite { player: PlayerId::HOST, .. })
+        };
+        assert!(events.iter().filter(toward).count() >= 1, "{events:?}");
         assert_eq!(e.mobs[0].health, MobKind::Blaze.max_health(), "lava below never hurt it");
         assert_eq!(MobKind::Blaze.loot(), [(crate::item::Item::BLAZE_ROD, 0, 1)]);
         assert_eq!(MobKind::Blaze.xp(&mut Rng::new(1)), 10);

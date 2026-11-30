@@ -578,7 +578,9 @@ pub(super) fn first_outline_hit<W: MobWorld + ?Sized>(world: &W, from: DVec3, to
     }));
     let bound = d.abs().ceil().element_sum() as usize + 4;
     for _ in 0..bound {
-        if physics::ray_shape(world, cell, from, d).is_some_and(|(t, _)| t <= 1.0) {
+        // Air and fluids have no outline (`Fluid.NONE`).
+        let shaped = world.block(cell).is_some_and(|b| b != Block::AIR && !b.is_water() && !b.is_lava());
+        if shaped && physics::ray_shape(world, cell, from, d).is_some_and(|(t, _)| t <= 1.0) {
             return Some(cell);
         }
         if cell == end {
