@@ -360,10 +360,10 @@ impl Game {
         for bot in self.agents.players.values_mut().filter(|b| b.active) {
             let a = &bot.agent;
             let feet = a.previous_pos.lerp(a.player.pos, alpha);
-            let distance = (feet - bot.drawn_feet).with_y(0.0).length();
+            let moved = feet - bot.drawn_feet;
             bot.drawn_feet = feet;
-            let walked = if paused || a.player.flying || distance > 4.0 { 0.0 } else { distance as f32 };
-            self.audio.other_steps(&a.player, &self.world, walked as f64, &mut bot.stride);
+            let moved = if paused || moved.length() > 4.0 { DVec3::ZERO } else { moved };
+            self.audio.other_steps(&a.player, &self.world, moved, &mut bot.stride);
             if a.swings != bot.seen_swings {
                 bot.seen_swings = a.swings;
                 bot.hand.swing();

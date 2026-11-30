@@ -206,6 +206,12 @@ impl Game {
             self.damage_player_armored(hurts.freeze, Cause::FREEZE);
         }
         self.trample(hurts.landed);
+        // R16: the landing's sounds, as `causeFallDamage` (or powder snow's
+        // `fallOn`) plays them.
+        let below = (self.session.player.pos - DVec3::Y * 0.2).floor().as_ivec3();
+        let landed_on = self.world.get_block(below);
+        let powder = landed_on == Some(crate::world::scaffolding::POWDER_SNOW) && hurts.landed > 0.0;
+        self.audio.fall_sounds(hurts.fall, powder.then_some(hurts.landed), landed_on);
         // Armor takes its share of each type outside `#bypasses_armor`.
         for (damage, cause) in [
             (hurts.fall, Cause::FALL),

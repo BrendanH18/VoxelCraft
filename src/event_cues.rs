@@ -246,6 +246,12 @@ cues! {
     // The `CROP`, `HARD_CROP` and `NETHER_WART` sound types' place event
     // (outside `block.*`), played with the block's place volume and pitch.
     CropPlant => "item.crop.plant", 1.0, Fixed(0.8), Blocks;
+    // The player's own movement: `causeFallDamage`'s small fall (the big one
+    // is the game's landing sound), `doWaterSplashEffect`'s fast splash and
+    // the amethyst chime of `playAmethystStepSound` (rolled by the caller).
+    PlayerSmallFall => "entity.player.small_fall", 1.0, Fixed(1.0), Players;
+    PlayerSplashHighSpeed => "entity.player.splash.high_speed", 1.0, Triangle(1.0, 0.4), Players;
+    AmethystChime => "block.amethyst_block.chime", 1.3, Uniform(0.5, 1.7), Players;
     NetherWartPlant => "item.nether_wart.plant", 1.0, Fixed(0.8), Blocks;
 }
 

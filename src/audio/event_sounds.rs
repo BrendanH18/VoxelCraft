@@ -637,6 +637,20 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Vec<f32> {
             mix_into(&mut o, &s, 0.5, samples(0.02));
             (o, 0.55)
         }
+        PlayerSmallFall => (knock(rng, 0.2, 140.0, 900.0, 0.3), 0.5),
+        PlayerSplashHighSpeed => {
+            let mut o = noise(rng, samples(0.8), |t| dsp::ad(t, 0.01, 0.25));
+            Biquad::bandpass(1300.0, 0.6).run(&mut o);
+            bubbles(&mut o, rng, 0.7, 14, 700.0, 0.5);
+            (o, 0.6)
+        }
+        AmethystChime => {
+            let mut o = vec![0.0; samples(1.2)];
+            for f in [1318.0, 1976.0, 2637.0] {
+                glint(&mut o, rng.range(0.0, 0.05), f * rng.range(0.99, 1.01), 0.4);
+            }
+            (o, 0.45)
+        }
         CropPlant | NetherWartPlant => {
             let wart = cue == NetherWartPlant;
             let mut o = crackle(rng, samples(0.25), (0.5, 1.5), |t| 1600.0 * dsp::ad(t, 0.005, 0.06));
