@@ -433,6 +433,8 @@ fn state(agent: &Agent, name: &str) -> Value {
         "glide":agent.session.player.fall_flying,"glide_ticks":agent.session.player.fall_fly_ticks,
         // v1.0 round 2 R1: the bed a sleeper lies in and Riptide's spin, for their poses.
         "bed":bed_json(&agent.session.player),"spin":agent.session.player.spin_attack,
+        // R18: arrows and stingers stuck in the player.
+        "in_body":[agent.session.player.stuck.arrows, agent.session.player.stuck.stingers],
         "fire":agent.session.vitals.burning()})
 }
 /// What clients need of *other* players: pose, held item, armor and health, not their inventory.
@@ -466,6 +468,8 @@ fn state_lite(agent: &Agent, name: &str, swing: Option<f32>, eating: f32) -> Val
         "glide":agent.session.player.fall_flying,"glide_ticks":agent.session.player.fall_fly_ticks,
         "bed":bed_json(&agent.session.player),"spin":agent.session.player.spin_attack,
         // v1.0 gap Track 8d: on fire, for Java's flame on other players.
+        // R18: and what is stuck in them, for `ArrowLayer` and `BeeStingerLayer`.
+        "in_body":[agent.session.player.stuck.arrows, agent.session.player.stuck.stingers],
         "fire":agent.session.vitals.burning()})
 }
 /// v1.0 round 2 R1: a sleeper's bed facing (`getBedOrientation`) as its x and z steps.
@@ -549,6 +553,13 @@ fn apply(agent: &mut Agent, v: &Value) {
         }
     }
     agent.session.player.vehicle = v["vehicle"].as_u64().and_then(|id| u32::try_from(id).ok());
+    // R18: the host's counts of what is stuck in the player (Java syncs them
+    // as entity data), placed by the player's id.
+    if let Some(n) = v["in_body"].as_array().filter(|n| n.len() == 2) {
+        let count = |i: usize| n[i].as_i64().unwrap_or(0).clamp(0, 64) as i32;
+        let stuck = &mut agent.session.player.stuck;
+        (stuck.arrows, stuck.stingers, stuck.seed) = (count(0), count(1), i64::from(agent.session.id.0));
+    }
     // v1.0 gap Track 8d: the host's word on whether this player burns (the
     // flame on them, the screen's fire); the next snapshot renews it.
     if v["fire"] == true {

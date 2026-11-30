@@ -406,7 +406,9 @@ impl Mixer {
             // the loudest (it never asks for more than fit).
             None => {
                 let quietest = |i: &Option<Instance>| i.as_ref().map_or(0.0, |i| i.cur.0.max(i.cur.1));
-                (0..MAX_INSTANCES).min_by(|&a, &b| quietest(&self.instances[a]).total_cmp(&quietest(&self.instances[b]))).unwrap_or(0)
+                (0..MAX_INSTANCES)
+                    .min_by(|&a, &b| quietest(&self.instances[a]).total_cmp(&quietest(&self.instances[b])))
+                    .unwrap_or(0)
             }
         };
         self.instances[slot] = Some(instance);

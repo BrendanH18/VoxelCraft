@@ -136,7 +136,11 @@ mod tests {
         for x in -6..=6 {
             for z in -6..=6 {
                 for y in 0..2 {
-                    w.insert_chunk(IVec3::new(x, y, z), Arc::new(ChunkData::Uniform(crate::world::block::Block::AIR)), false);
+                    w.insert_chunk(
+                        IVec3::new(x, y, z),
+                        Arc::new(ChunkData::Uniform(crate::world::block::Block::AIR)),
+                        false,
+                    );
                 }
             }
         }

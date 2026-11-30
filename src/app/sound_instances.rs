@@ -230,7 +230,17 @@ impl Game {
         self.sound_instances.clear();
         for l in loops.iter().take(64) {
             let f = |i: usize| l.get(i).and_then(serde_json::Value::as_f64);
-            let (Some(kind), Some(owner), Some(sound), Some(x), Some(y), Some(z), Some(volume), Some(pitch), Some(flags)) = (
+            let (
+                Some(kind),
+                Some(owner),
+                Some(sound),
+                Some(x),
+                Some(y),
+                Some(z),
+                Some(volume),
+                Some(pitch),
+                Some(flags),
+            ) = (
                 l.get(0).and_then(serde_json::Value::as_u64),
                 l.get(1).and_then(serde_json::Value::as_u64),
                 l.get(2).and_then(serde_json::Value::as_u64).and_then(|k| Sound::from_key(k as usize)),
@@ -240,7 +250,8 @@ impl Game {
                 f(6),
                 f(7),
                 l.get(8).and_then(serde_json::Value::as_u64),
-            ) else {
+            )
+            else {
                 continue;
             };
             let pos = DVec3::new(x, y, z);

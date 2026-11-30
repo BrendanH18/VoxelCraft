@@ -167,6 +167,9 @@ pub struct Player {
 pub struct StuckInBody {
     pub arrows: i32,
     pub stingers: i32,
+    /// What places them (`StuckInBodyLayer` seeds its random with the
+    /// entity id): the player's id here.
+    pub seed: i64,
     remove_arrow_time: i32,
     remove_stinger_time: i32,
 }

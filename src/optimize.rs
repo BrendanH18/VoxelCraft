@@ -383,7 +383,7 @@ type SaveState = fn(&World) -> String;
 /// (`Game::restore_dimension`'s loads, every system).
 fn restore(world: &mut World, entities: &mut Entities, props: &BTreeMap<String, String>) {
     let get = |k: &str| props.get(k).map(String::as_str);
-    let loads: [(&str, LoadState); 22] = [
+    let loads: [(&str, LoadState); 23] = [
         ("redstone", World::load_redstone),
         ("automation", World::load_automation),
         ("falling", World::load_falling),
@@ -429,7 +429,7 @@ fn restore(world: &mut World, entities: &mut Entities, props: &BTreeMap<String, 
 /// What `Game::dimension_props` writes for the state [`restore`] loaded.
 fn state_props(world: &World, entities: &Entities) -> BTreeMap<String, String> {
     let mut props = BTreeMap::new();
-    let saves: [(&str, SaveState); 21] = [
+    let saves: [(&str, SaveState); 22] = [
         ("redstone", World::redstone_to_string),
         ("automation", World::automation_to_string),
         ("falling", World::falling_to_string),
