@@ -33,11 +33,12 @@ const REACH: i32 = 96;
 const CACHE_LIMIT: usize = 256;
 
 /// Java random-spread linear placement, including signed region coordinates.
-pub(super) fn spread(seed: u64, region: IVec2, spacing: i32, separation: i32, salt: u64) -> IVec2 {
+/// `structure` is the structure set's placement number (Java's `salt`).
+pub(super) fn spread(seed: u64, region: IVec2, spacing: i32, separation: i32, structure: u64) -> IVec2 {
     let seed = seed
         .wrapping_add((region.x as i64).wrapping_mul(341_873_128_712) as u64)
         .wrapping_add((region.y as i64).wrapping_mul(132_897_987_541) as u64)
-        .wrapping_add(salt);
+        .wrapping_add(structure);
     let mut rng = JavaRandom::new(seed as i64);
     region * spacing + IVec2::new(rng.next_bounded(spacing - separation), rng.next_bounded(spacing - separation))
 }
