@@ -980,6 +980,13 @@ fn main() {
         let rest: Vec<String> = std::env::args().skip(2).collect();
         std::process::exit(update::install::finish_mac(&rest));
     }
+    // v1.0 R17: the Windows updater's watcher: installs, starts the new
+    // version and restores the old one if it doesn't start.
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).is_some_and(|a| a == update::install::FINISH_WINDOWS) {
+        let rest: Vec<std::ffi::OsString> = std::env::args_os().skip(2).collect();
+        std::process::exit(update::install::finish_windows(&rest));
+    }
     if std::env::args().len() == 2 {
         match std::env::args().nth(1).as_deref() {
             Some("--version") => {
