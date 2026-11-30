@@ -163,8 +163,8 @@ fn nether_and_end_move_into_region_records_and_reopen() {
         // Reopened from the records as the game opens a dimension.
         let root_level = Storage::new(&dir).load_level().unwrap();
         let generation = Generation::from_prop(root_level.props.get(Generation::KEY).map(String::as_str));
-        let gen = Generator::with_generation(level.seed, d, generation);
-        let mut world = World::new_headless(Arc::new(gen), Default::default(), 1);
+        let generator = Generator::with_generation(level.seed, d, generation);
+        let mut world = World::new_headless(Arc::new(generator), Default::default(), 1);
         let (store, damage) = RegionStore::open(ddir.join(REGION_DIR), false).unwrap();
         assert!(damage.is_empty());
         let owned = migrated.props.get(REGION_KEY).map(|t| World::parse_region_chunks(t));
