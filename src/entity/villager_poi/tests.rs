@@ -220,9 +220,10 @@ fn a_lost_job_site_resets_only_a_villager_that_never_traded() {
     let a = villager(&mut e, DVec3::new(0.5, 0.0, 0.5));
     let b = villager(&mut e, DVec3::new(30.5, 0.0, 0.5));
     for i in [a, b] {
+        let job = e.mobs[i].pos.floor().as_ivec3() + IVec3::X;
         let s = e.mobs[i].villager.as_mut().unwrap();
         s.set_profession(Profession::Mason);
-        s.job = Some(e.mobs[i].pos.floor().as_ivec3() + IVec3::X);
+        s.job = Some(job);
     }
     e.mobs[b].villager.as_mut().unwrap().xp = 1;
     run(&mut e, &w, 1);

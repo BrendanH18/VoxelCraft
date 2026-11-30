@@ -27,6 +27,9 @@ use super::villager::{MEETING_TICKETS, Profession, block_dist_sqr, poi_stream_or
 use super::{Entities, MobKind, MobWorld, Rng};
 use crate::world::block::Block;
 
+/// A POI's place in Java's stream ([`poi_stream_order`]).
+type StreamOrder = (i32, i32, i32, u32, [i32; 3]);
+
 /// `AcquirePoi.SCAN_RANGE`.
 const SCAN_RANGE: i32 = 48;
 /// `AcquirePoi`'s batch.
@@ -123,6 +126,19 @@ impl Entities {
             }
             if !world.entity_ticking(m.pos.floor().as_ivec3()) {
                 continue;
+            }
+            // `WorkAtPoi.start` (the work package's `RunOne` started it, v1.0
+            // gap Track 2f): the villager restocks when `shouldRestock`
+            // allows, on the tick the behaviour starts.
+            let (game_time, day) = (self.game_time, self.village_day);
+            let m = &mut self.mobs[i];
+            let v = m.villager.as_mut().unwrap();
+            if std::mem::take(&mut m.walking.work_due)
+                && v.activity == super::villager::Activity::Work
+                && !v.fleeing
+                && !v.sleeping
+            {
+                v.restock(game_time, day);
             }
             self.validate_pois(world, i, &occupied);
             self.reset_and_assign(world, i);
@@ -397,7 +413,7 @@ impl Entities {
             _ => true,
         };
         let section = |p: IVec3| p.div_euclid(IVec3::splat(16));
-        let mut found: Vec<(i64, (i32, i32, i32, u32, [i32; 3]), IVec3)> = Vec::new();
+        let mut found: Vec<(i64, StreamOrder, IVec3)> = Vec::new();
         for &(p, b) in &all {
             if (p.x - from.x).abs() > SCAN_RANGE
                 || (p.z - from.z).abs() > SCAN_RANGE

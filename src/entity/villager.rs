@@ -1000,10 +1000,18 @@ impl Entities {
         let now = self.game_time;
         for i in 0..self.mobs.len() {
             let pos = self.mobs[i].pos;
+            let eye = self.mobs[i].look_eye();
+            // `VillagerHostilesSensor` reads `NEAREST_VISIBLE_LIVING_ENTITIES`
+            // (R13): the hostile must be in sight (`hasLineOfSight`, eye to
+            // eye), and an invisible one within 2 blocks (`TargetingConditions`'
+            // `max(16 * visibility, 2)`).
             let threat = self
                 .mob_index
                 .nearest(&self.mobs, pos, 15.0, |o| {
-                    super::illager::villager_fear(o.kind).is_some_and(|d| o.pos.distance_squared(pos) <= d * d)
+                    let d2 = o.pos.distance_squared(pos);
+                    super::illager::villager_fear(o.kind).is_some_and(|d| d2 <= d * d)
+                        && (!o.effects.has(crate::simulation::effects::Effect::Invisibility) || d2 <= 4.0)
+                        && super::mob::line_of_sight(world, eye, o.look_eye())
                 })
                 .map(|j| self.mobs[j].pos);
             let m = &mut self.mobs[i];
@@ -1121,9 +1129,7 @@ impl Entities {
             // Java `WorkAtPoi.start` (the work package's `RunOne` started it,
             // v1.0 gap Track 2f): the villager restocks when `shouldRestock`
             // allows.
-            if std::mem::take(&mut m.walking.work_due) && activity == Activity::Work && !v.fleeing && !v.sleeping {
-                v.restock(now, self.village_day);
-            }
+            // R13: `WorkAtPoi`'s restock runs on its tick in `villager_poi_tick`.
         }
         self.breed_villagers(world);
         self.life_tick(world);
