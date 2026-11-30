@@ -3339,7 +3339,7 @@ impl Mob {
         if self.kind == MobKind::Witch
             && self.ai != Ai::Chase
             && self.illager.is_some()
-            && let Some(wish) = self.raider_goals(world, rng)
+            && let Some(wish) = self.raider_goals(world, ctx, rng)
         {
             return wish;
         }
@@ -3622,6 +3622,22 @@ impl Mob {
                     self.camel_idle(world, ctx, rng);
                 } else if registered::registered(self.kind) {
                     // R10: the registered table's selector starts strolls.
+                } else if self.kind == MobKind::WanderingTrader
+                    && let Some((home, _)) = self.restrict
+                    && !self.within_home(self.pos.floor().as_ivec3())
+                {
+                    // v1.0 second gap round R13: `MoveTowardsRestrictionGoal`
+                    // (priority 4, 0.35; the stroll is 8): outside its home a
+                    // trader walks to `DefaultRandomPos.getPosTowards(16, 7,
+                    // home's bottom centre, PI/2)`.
+                    let toward = home.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
+                    if let Some(goal) = self.pos_towards(world, ctx, rng, 16, 7, toward, std::f64::consts::FRAC_PI_2)
+                        && self.walk_to(world, goal, 1, self.stroll_speed(), false)
+                    {
+                        self.ai = Ai::Wander;
+                        self.ai_timer = 30.0;
+                        self.path_move = true;
+                    }
                 } else if self.kind.walks_paths() {
                     // `RandomStrollGoal`: a 1-in-`interval` chance a tick (1 in
                     // half the interval per goal update, every other tick).

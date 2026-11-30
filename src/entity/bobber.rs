@@ -8,12 +8,12 @@
 //! the first mob it touches, which reeling drags toward the player.
 //! Luck and the jungle biome are read when the line is reeled, as in Java.
 
+use crate::world::loot::Random;
 use glam::{DVec3, IVec3};
 
 use super::mob_index::MobIndex;
 use super::{Ctx, Mob, MobWorld, PlayerId, Rng};
 use crate::content::fishing::{self, Condition, Entry, Loot};
-use crate::enchant::JavaRandom;
 use crate::inventory::Stack;
 use crate::world::block::Block;
 
@@ -324,7 +324,12 @@ impl Bobber {
     /// `owner_luck` is the player's Luck attribute (Java adds it to the rod's
     /// Luck of the Sea) and `jungle` whether the hook's biome is a jungle now,
     /// as the loot table's `location_check` reads it at the reel.
-    pub fn retrieve(&self, rng: &mut Rng, owner_luck: i32, jungle: bool) -> Retrieve {
+    ///
+    /// v1.0 second gap round R13: `loot` is the loot context's random, the
+    /// world random sequence `minecraft:gameplay/fishing` (the table's
+    /// `random_sequence`, which its nested tables share); the experience
+    /// is the hook's own random (`random.nextInt(6) + 1`).
+    pub fn retrieve<R: Random>(&self, rng: &mut Rng, loot: &mut R, owner_luck: i32, jungle: bool) -> Retrieve {
         let mut wear = 0;
         let mut catch = None;
         let mut xp = 0;
@@ -334,7 +339,7 @@ impl Bobber {
             wear = 5;
         } else if self.biting {
             wear = 1;
-            catch = roll_catch(rng, self.luck + owner_luck, CatchContext { open_water: self.open_water, jungle });
+            catch = roll_catch(loot, self.luck + owner_luck, CatchContext { open_water: self.open_water, jungle });
             xp = 1 + (rng.next_f32() * 6.0) as u32;
         }
         if self.on_ground {
@@ -385,7 +390,7 @@ impl CatchContext {
 /// Java 26.3 `gameplay/fishing` with `luck` (Luck of the Sea): junk, fish or
 /// (in open water) treasure. Closed water keeps junk and fish; only the
 /// treasure entry is conditioned. `None` when every weight is zero.
-pub fn roll_catch(rng: &mut Rng, luck: i32, ctx: CatchContext) -> Option<Stack> {
+pub fn roll_catch<R: Random>(rng: &mut R, luck: i32, ctx: CatchContext) -> Option<Stack> {
     let category = choose(rng, &fishing::CATEGORIES, luck, ctx)?.value;
     let loot = choose(rng, category.table(), luck, ctx)?.value;
     Some(loot_stack(rng, &loot))
@@ -393,7 +398,12 @@ pub fn roll_catch(rng: &mut Rng, luck: i32, ctx: CatchContext) -> Option<Stack> 
 
 /// Java's `LootPool.addRandomItem`: eligible entries with a positive
 /// weight; a lone one is taken without a roll, otherwise `nextInt(total)`.
-fn choose<'a, T>(rng: &mut Rng, entries: &'a [Entry<T>], luck: i32, ctx: CatchContext) -> Option<&'a Entry<T>> {
+fn choose<'a, T, R: Random>(
+    rng: &mut R,
+    entries: &'a [Entry<T>],
+    luck: i32,
+    ctx: CatchContext,
+) -> Option<&'a Entry<T>> {
     let eligible = |e: &&Entry<T>| ctx.allows(e.condition) && e.weight(luck) > 0;
     let (count, total) = entries.iter().filter(eligible).fold((0, 0), |(n, t), e| (n + 1, t + e.weight(luck)));
     if count == 0 {
@@ -402,7 +412,7 @@ fn choose<'a, T>(rng: &mut Rng, entries: &'a [Entry<T>], luck: i32, ctx: CatchCo
     if count == 1 {
         return entries.iter().find(eligible);
     }
-    let mut roll = rng.next_int(total as u32) as i32;
+    let mut roll = rng.bounded(total as u32) as i32;
     for entry in entries.iter().filter(eligible) {
         roll -= entry.weight(luck);
         if roll < 0 {
@@ -413,17 +423,33 @@ fn choose<'a, T>(rng: &mut Rng, entries: &'a [Entry<T>], luck: i32, ctx: CatchCo
 }
 
 /// An item entry's stack after `set_count`, `set_damage` and
-/// `enchant_with_levels`.
-fn loot_stack(rng: &mut Rng, loot: &Loot) -> Stack {
+/// `enchant_with_levels`, drawing as Java's functions do: `set_damage`'s
+/// uniform is `Mth.nextFloat(min, max)` (one `nextFloat`), and
+/// `enchant_with_levels` runs `selectEnchantment` on the same random.
+fn loot_stack<R: Random>(rng: &mut R, loot: &Loot) -> Stack {
     let mut stack = Stack::new(loot.item, loot.count);
     if let (Some((min, max)), Some(durability)) = (loot.damage, loot.item.durability()) {
-        stack.damage = set_damage(rng.range(min, max), durability);
+        let fraction = if min >= max { min } else { rng.float() * (max - min) + min };
+        stack.damage = set_damage(fraction, durability);
     }
     if let Some(levels) = loot.enchant_levels {
-        let mut source = JavaRandom::new(rng.next_u64() as i64);
-        (stack.item, stack.enchants) = crate::enchant::enchant_with_levels(&mut source, stack.item, levels);
+        (stack.item, stack.enchants) = crate::enchant::enchant_with_levels(rng, stack.item, levels);
     }
     stack
+}
+
+/// The entities' generator as a loot random (tests and callers without a
+/// world sequence).
+impl Random for Rng {
+    fn bounded(&mut self, n: u32) -> u32 {
+        self.next_int(n)
+    }
+    fn boolean(&mut self) -> bool {
+        self.next_int(2) == 1
+    }
+    fn float(&mut self) -> f32 {
+        self.next_f32()
+    }
 }
 
 /// Java's `SetItemDamageFunction` (not additive): `fraction` is the
@@ -628,6 +654,32 @@ mod tests {
         assert!(heights.iter().all(|y| (1.4..2.2).contains(y)), "bounded bob");
     }
 
+    /// R13: the catch is rolled from the world's `minecraft:gameplay/fishing`
+    /// random sequence (the table's `random_sequence`), which the reel
+    /// advances; the hook's own random only gives the experience.
+    #[test]
+    fn a_reel_rolls_the_world_fishing_sequence() {
+        use crate::world::loot::{RandomSequences, Xoroshiro};
+        let key = "minecraft:gameplay/fishing";
+        let mut rng = Rng::new(5);
+        let mut bobber = Bobber::cast(PlayerId::HOST, DVec3::new(0.5, 1.2, 0.5), DVec3::Y, 0, 0, &mut rng);
+        bobber.biting = true;
+        bobber.open_water = true;
+        let ctx = CatchContext { open_water: true, jungle: false };
+        let mut expected = Xoroshiro::sequence(42, key);
+        let mut sequences = RandomSequences::default();
+        for _ in 0..30 {
+            let want = roll_catch(&mut expected, 0, ctx);
+            let mut world = *sequences.get(42, key);
+            let got = bobber.retrieve(&mut rng, &mut world, 0, false).catch;
+            *sequences.get(42, key) = world;
+            assert_eq!(got, want);
+            // A save and load between reels resumes the sequence.
+            sequences = RandomSequences::load(&sequences.serialize()).unwrap();
+        }
+        assert_eq!(sequences.sequences[key], expected);
+    }
+
     #[test]
     fn luck_and_the_jungle_biome_are_read_when_the_line_is_reeled() {
         let mut rng = Rng::new(5);
@@ -639,7 +691,7 @@ mod tests {
             (0..6000)
                 .filter(|_| {
                     bobber
-                        .retrieve(&mut rng, luck, jungle)
+                        .retrieve(&mut Rng::new(1), &mut rng, luck, jungle)
                         .catch
                         .is_some_and(|s| s.item == Item::from_block(crate::world::overworld_blocks::BAMBOO))
                 })
@@ -652,7 +704,7 @@ mod tests {
             let mut rng = Rng::new(22);
             (0..6000)
                 .filter(|_| {
-                    let catch = bobber.retrieve(&mut rng, luck, false).catch.unwrap();
+                    let catch = bobber.retrieve(&mut Rng::new(1), &mut rng, luck, false).catch.unwrap();
                     fishing::TREASURE.iter().any(|e| e.value.item == catch.item)
                 })
                 .count()

@@ -196,8 +196,14 @@ impl Entities {
             }
             let source = self.mobs[j].villager.as_ref().unwrap().gossip.clone();
             let v = self.mobs[i].villager.as_mut().unwrap();
+            let before = v.gossip.entries.clone();
             v.gossip.transfer_from(&source, &mut self.rng, MAX_TOPICS);
             v.last_gossip = Some(now);
+            // R13: `gossip` updates a trading villager's prices when it heard
+            // something new.
+            if v.gossip.entries != before {
+                v.update_special_prices();
+            }
             self.mobs[j].villager.as_mut().unwrap().last_gossip = Some(now);
             gossiped.push(i);
         }
