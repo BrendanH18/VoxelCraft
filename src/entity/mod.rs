@@ -1212,7 +1212,7 @@ impl MobWorld for World {
         World::spawners(self)
     }
     fn structures_near(&self, p: IVec3, r: i32) -> Vec<std::sync::Arc<crate::world::temples::Built>> {
-        self.generator.temples.near(&self.generator, p, r)
+        self.generator.temples.near_cached(&self.generator, p, r)
     }
     fn end_city_sentries(&self, p: IVec3, r: i32) -> Vec<IVec3> {
         let Some(end) = self.generator.end() else { return Vec::new() };

@@ -500,13 +500,32 @@ type StructureCache = FxHashMap<(Kind, IVec2), Option<Arc<Built>>>;
 pub struct Temples {
     seed: u64,
     cache: Mutex<StructureCache>,
+    /// [`Temples::near_cached`]'s cells, most recent first.
+    near: Mutex<std::collections::VecDeque<Arc<NearCell>>>,
 }
 
 const CACHE_LIMIT: usize = 256;
 
+/// [`Temples::near_cached`]'s cell size in blocks, and how many cells it keeps.
+const NEAR_CELL: i32 = 32;
+const NEAR_CELLS: usize = 4;
+
+/// One cell of [`Temples::near_cached`]: what [`Temples::around`] finds
+/// for any `radius` square centred in the cell.
+struct NearCell {
+    cell: IVec2,
+    radius: i32,
+    /// Every placement region the cell's square reaches, with what
+    /// [`Temples::get`] found there.
+    regions: FxHashMap<(Kind, IVec2), Option<Arc<Built>>>,
+    /// The structures found, in `around`'s order, each with its region,
+    /// start centre and reach.
+    found: Vec<(Kind, IVec2, IVec2, i32, Arc<Built>)>,
+}
+
 impl Temples {
     pub fn new(seed: u64) -> Self {
-        Self { seed, cache: Mutex::new(FxHashMap::default()) }
+        Self { seed, cache: Mutex::new(FxHashMap::default()), near: Mutex::default() }
     }
 
     /// The start chunk (16×16) of `kind` in `region` (Java's
@@ -787,26 +806,13 @@ impl Temples {
     fn around_kinds(&self, g: &Generator, lo: IVec2, hi: IVec2, kinds: &[Kind]) -> Vec<Arc<Built>> {
         let mut out = Vec::new();
         for &kind in kinds {
-            let (spacing, _, _) = kind.placement();
-            if kind == Kind::AbandonedCamp && g.generation < super::terrain::Generation::V5 {
-                continue;
-            }
-            let r = if g.generation >= super::terrain::Generation::V3 && matches!(kind, Kind::Outpost | Kind::OceanRuin)
-            {
-                96
-            } else {
-                kind.reach()
-            };
-            let span = spacing * 16;
-            let (rlo, rhi) = (
-                (lo - IVec2::splat(r + 16)).div_euclid(IVec2::splat(span)),
-                (hi + IVec2::splat(r)).div_euclid(IVec2::splat(span)),
-            );
+            let Some((r, span)) = Self::reach_and_span(g, kind) else { continue };
+            let (rlo, rhi) = Self::regions_reaching(lo, hi, r, span);
             for rz in rlo.y..=rhi.y {
                 for rx in rlo.x..=rhi.x {
                     let region = IVec2::new(rx, rz);
                     let c = self.start(kind, region) * 16 + IVec2::splat(8);
-                    if c.x + r < lo.x || c.x - r > hi.x || c.y + r < lo.y || c.y - r > hi.y {
+                    if !Self::reaches(c, r, lo, hi) {
                         continue;
                     }
                     if let Some(b) = self.get(g, kind, region) {
@@ -816,6 +822,104 @@ impl Temples {
             }
         }
         out
+    }
+
+    /// How far a `kind` structure reaches from its start centre and its
+    /// placement regions' span in blocks; `None` for a kind `g` lacks.
+    fn reach_and_span(g: &Generator, kind: Kind) -> Option<(i32, i32)> {
+        let (spacing, _, _) = kind.placement();
+        if kind == Kind::AbandonedCamp && g.generation < super::terrain::Generation::V5 {
+            return None;
+        }
+        let r = if g.generation >= super::terrain::Generation::V3 && matches!(kind, Kind::Outpost | Kind::OceanRuin) {
+            96
+        } else {
+            kind.reach()
+        };
+        Some((r, spacing * 16))
+    }
+
+    /// The placement regions [`Temples::around`] visits for the square `lo..=hi`.
+    fn regions_reaching(lo: IVec2, hi: IVec2, r: i32, span: i32) -> (IVec2, IVec2) {
+        (
+            (lo - IVec2::splat(r + 16)).div_euclid(IVec2::splat(span)),
+            (hi + IVec2::splat(r)).div_euclid(IVec2::splat(span)),
+        )
+    }
+
+    /// Whether a start centred at `c` reaching `r` blocks meets the square `lo..=hi`.
+    fn reaches(c: IVec2, r: i32, lo: IVec2, hi: IVec2) -> bool {
+        !(c.x + r < lo.x || c.x - r > hi.x || c.y + r < lo.y || c.y - r > hi.y)
+    }
+
+    /// [`Temples::near`] for natural spawning, which asks it round each
+    /// player every tick (2026-11-30 performance work: a lookup whose
+    /// structures had left the shared cache rebuilt them on the main
+    /// thread, 10 to 15 ms each). The structures `around` finds for any
+    /// square of `radius` centred in one 32-block cell are found once and
+    /// kept for the last [`NEAR_CELLS`] cells, and a new cell takes what
+    /// the kept ones already found in the regions it shares with them.
+    /// Each query then keeps exactly what `around` would visit and find for
+    /// its own square, in the same order, so it returns what
+    /// [`Temples::near`] does.
+    pub fn near_cached(&self, g: &Generator, p: IVec3, radius: i32) -> Vec<Arc<Built>> {
+        let xz = IVec2::new(p.x, p.z);
+        let cell = self.near_cell(g, xz.div_euclid(IVec2::splat(NEAR_CELL)), radius);
+        let (lo, hi) = (xz - IVec2::splat(radius), xz + IVec2::splat(radius));
+        cell.found
+            .iter()
+            .filter(|&&(kind, region, c, r, _)| {
+                let Some((_, span)) = Self::reach_and_span(g, kind) else { return false };
+                let (rlo, rhi) = Self::regions_reaching(lo, hi, r, span);
+                region.cmpge(rlo).all() && region.cmple(rhi).all() && Self::reaches(c, r, lo, hi)
+            })
+            .map(|(_, _, _, _, b)| b)
+            .filter(|b| {
+                b.bounds.min.x <= p.x + radius
+                    && b.bounds.max.x >= p.x - radius
+                    && b.bounds.min.z <= p.z + radius
+                    && b.bounds.max.z >= p.z - radius
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn near_cell(&self, g: &Generator, cell: IVec2, radius: i32) -> Arc<NearCell> {
+        let mut cells = self.near.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = cells.iter().position(|c| c.cell == cell && c.radius == radius) {
+            let found = cells.remove(i).unwrap();
+            cells.push_front(Arc::clone(&found));
+            return found;
+        }
+        // Every square of `radius` centred in the cell lies within this one.
+        let lo = cell * NEAR_CELL - IVec2::splat(radius);
+        let hi = cell * NEAR_CELL + IVec2::splat(NEAR_CELL - 1 + radius);
+        let mut next = NearCell { cell, radius, regions: FxHashMap::default(), found: Vec::new() };
+        for kind in Kind::ALL {
+            let Some((r, span)) = Self::reach_and_span(g, kind) else { continue };
+            let (rlo, rhi) = Self::regions_reaching(lo, hi, r, span);
+            for rz in rlo.y..=rhi.y {
+                for rx in rlo.x..=rhi.x {
+                    let region = IVec2::new(rx, rz);
+                    let c = self.start(kind, region) * 16 + IVec2::splat(8);
+                    if !Self::reaches(c, r, lo, hi) {
+                        continue;
+                    }
+                    let built = cells
+                        .iter()
+                        .find_map(|other| other.regions.get(&(kind, region)).cloned())
+                        .unwrap_or_else(|| self.get(g, kind, region));
+                    if let Some(b) = &built {
+                        next.found.push((kind, region, c, r, Arc::clone(b)));
+                    }
+                    next.regions.insert((kind, region), built);
+                }
+            }
+        }
+        let next = Arc::new(next);
+        cells.push_front(Arc::clone(&next));
+        cells.truncate(NEAR_CELLS);
+        next
     }
 
     /// Paints the structures crossing the chunk at `base`.
@@ -2199,6 +2303,24 @@ pub(crate) fn test_swamp_hut(rot: u8) -> Built {
 
 #[cfg(test)]
 mod tests {
+    /// Spawning's cached lookup finds what `near` does, in the same order,
+    /// on a walk that crosses cells and comes back to earlier ones.
+    #[test]
+    fn near_cached_matches_near() {
+        let g = Generator::new(12345);
+        let at = g.temples.nearest(&g, Kind::Shipwreck, IVec2::ZERO, 4000).unwrap_or(IVec3::ZERO);
+        let mut seen = 0;
+        for step in 0..120 {
+            let t = f64::from(step) * 0.11;
+            let p = at + IVec3::new((t.sin() * 300.0) as i32, 70, (t.cos() * 260.0) as i32 - 100);
+            let key = |v: Vec<Arc<Built>>| v.iter().map(|b| (b.kind, b.bounds.min, b.bounds.max)).collect::<Vec<_>>();
+            let near = key(g.temples.near(&g, p, 160));
+            assert_eq!(key(g.temples.near_cached(&g, p, 160)), near, "at {p}");
+            seen += near.len();
+        }
+        assert!(seen > 0, "the walk passes structures");
+    }
+
     #[test]
     #[ignore]
     fn terrain_envelope_outpost_availability() {
