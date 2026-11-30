@@ -15,7 +15,7 @@ use voxelcraft::env_cues::Cue;
 use voxelcraft::inventory::components::{WRITABLE_MAX_PAGES, WRITABLE_PAGE_LENGTH};
 
 /// A seat's book menu at `lectern`, or held in `slot`.
-pub(super) fn book_menu(lectern: Option<IVec3>, slot: usize, page: usize, write: bool) -> Menu {
+pub(in super::super) fn book_menu(lectern: Option<IVec3>, slot: usize, page: usize, write: bool) -> Menu {
     Menu::Book { lectern, slot, page, key: (0, 0), shift: false, write, signing: false }
 }
 

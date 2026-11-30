@@ -1203,6 +1203,30 @@ mod tests {
     use super::*;
 
     const NONE: Lists = Lists { crafts: 0, palette: 0, container: 27, choices: 0 };
+
+    /// v1.0 second gap round R15 (AUT-04c): the controller's book menu.
+    #[test]
+    fn book_menus_turn_pages_take_books_write_and_sign() {
+        let mut lectern = super::super::gamepad::pad_books::book_menu(Some(IVec3::ONE), 0, 0, false);
+        assert_eq!(lectern.press(Nav::Left, NONE), Action::Page(false));
+        assert_eq!(lectern.press(Nav::Rb, NONE), Action::Page(true));
+        assert_eq!(lectern.press(Nav::A, NONE), Action::Take);
+        assert_eq!(lectern.press(Nav::B, NONE), Action::Close);
+        let mut held = super::super::gamepad::pad_books::book_menu(None, 2, 0, false);
+        assert_eq!(held.press(Nav::A, NONE), Action::None, "a held book has nothing to take");
+        let mut quill = super::super::gamepad::pad_books::book_menu(None, 2, 0, true);
+        assert_eq!(quill.press(Nav::A, NONE), Action::Type('1'));
+        assert_eq!(quill.press(Nav::X, NONE), Action::Erase);
+        assert_eq!(quill.press(Nav::Rb, NONE), Action::Page(true));
+        assert_eq!(quill.press(Nav::Start, NONE), Action::Sign);
+        if let Menu::Book { signing, .. } = &mut quill {
+            *signing = true;
+        }
+        assert_eq!(quill.press(Nav::Rb, NONE), Action::None, "no page turns on the title page");
+        assert_eq!(quill.press(Nav::B, NONE), Action::None);
+        assert!(matches!(quill, Menu::Book { signing: false, .. }), "B leaves the title page");
+        assert_eq!(quill.press(Nav::B, NONE), Action::Close, "B is Done");
+    }
     fn inv(i: usize) -> Option<Slot> {
         Some(Slot::Ref(SlotRef::Inventory(i)))
     }
