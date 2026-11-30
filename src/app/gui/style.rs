@@ -423,7 +423,9 @@ mod tests {
         use crate::render::ui::blend_srgb;
         // v1.0 R17b: Java's sRGB blend, `src * a + dst * (1 - a)`, for
         // black and tinted veils over dark, mid and bright scenes alike.
-        for (packed, under) in [(0x4000_0000u32, 200u32), (0x8000_0000, 255), (0xC010_1010, 120), (DEATH_VEIL_BOTTOM, 128)] {
+        for (packed, under) in
+            [(0x4000_0000u32, 200u32), (0x8000_0000, 255), (0xC010_1010, 120), (DEATH_VEIL_BOTTOM, 128)]
+        {
             let veil = argb(packed);
             let a = (packed >> 24) as f32 / 255.0;
             let shown = blend_srgb(veil, [under as f32 / 255.0; 3]);

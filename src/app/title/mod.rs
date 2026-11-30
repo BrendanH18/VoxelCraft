@@ -98,6 +98,8 @@ pub(in crate::app) trait TitleHost: OptionsHost<Out = Action> + Sized {
     }
     /// Forgets loaded icons, so files changed since are read again.
     fn forget_icons(&self) {}
+    /// v1.0 R17b: shows Java's `SystemToast` (a backup made or failed).
+    fn toast(&mut self, title: &str, message: &str);
 }
 
 /// World icons read from disk per frame at most, so a long list never
@@ -194,6 +196,8 @@ pub(super) struct Title {
     panorama: Option<mpsc::Receiver<Result<panorama::Faces, String>>>,
     last_frame: Instant,
     icons: RefCell<Icons>,
+    /// v1.0 R17b: the toast over the title screens.
+    toast: Option<gui::SystemToast>,
 }
 
 impl gui::Host for Title {
@@ -259,6 +263,10 @@ impl TitleHost for Title {
         Step::push(update::UpdateScreen)
     }
 
+    fn toast(&mut self, title: &str, message: &str) {
+        self.toast = Some(gui::SystemToast::new(title, message, Instant::now()));
+    }
+
     fn world_icon(&self, dir: &str) -> Option<[f32; 4]> {
         self.icons.borrow_mut().get(&self.saves_dir, dir)
     }
@@ -309,6 +317,7 @@ impl Title {
             clipboard: SystemClipboard,
             panorama,
             last_frame: Instant::now(),
+            toast: None,
             icons: RefCell::default(),
         }
     }
@@ -570,6 +579,9 @@ impl Title {
         let (w, h) = self.shell.renderer.size();
         let mut ui = Ui::with_scale(w as f32, h as f32, self.ui_scale());
         self.menus.draw(self, &mut ui);
+        if let Some(toast) = &self.toast {
+            toast.draw(&mut ui, Instant::now());
+        }
         ui.verts
     }
 

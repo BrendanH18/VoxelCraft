@@ -176,6 +176,8 @@ impl HandAnim {
             elytra: worn[1].is_some_and(|s| s.item == voxelcraft::content::elytra::ELYTRA),
             burning: vitals.burning(),
             view: glam::Vec3::ZERO,
+            // The host's own come from its settings where its model is drawn.
+            model_parts: Default::default(),
         }
     }
 

@@ -162,7 +162,8 @@ fn the_ui_blends_srgb_values_like_java_on_the_gpu() {
         }],
     });
     let entries = super::blocks_layout_entries();
-    let blocks_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &entries });
+    let blocks_layout =
+        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &entries });
     let plain = |binding| wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::FRAGMENT,
@@ -173,8 +174,8 @@ fn the_ui_blends_srgb_values_like_java_on_the_gpu() {
         },
         count: None,
     };
-    let font_layout =
-        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[plain(0), plain(1)] });
+    let font_layout = device
+        .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[plain(0), plain(1)] });
     let globals = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
         size: std::mem::size_of::<super::Globals>() as u64,

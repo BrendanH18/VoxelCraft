@@ -366,14 +366,7 @@ fn skin_customization_toggles_each_outer_layer() {
     let labels: Vec<String> = skin::parts().map(|(bit, _)| label(&screen, &host, skin::Id::Part(bit))).collect();
     assert_eq!(
         labels,
-        [
-            "Jacket: ON",
-            "Left Sleeve: ON",
-            "Right Sleeve: ON",
-            "Left Pants Leg: ON",
-            "Right Pants Leg: ON",
-            "Hat: ON"
-        ]
+        ["Jacket: ON", "Left Sleeve: ON", "Right Sleeve: ON", "Left Pants Leg: ON", "Right Pants Leg: ON", "Hat: ON"]
     );
     screen.activate(&mut host, skin::Id::Part(ModelParts::HAT));
     assert!(!host.settings.model_parts.shows(ModelParts::HAT));

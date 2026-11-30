@@ -1309,7 +1309,10 @@ impl Renderer {
                     view: &frame.view,
                     depth_slice: None,
                     resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &self.depth,
@@ -1333,7 +1336,8 @@ impl Renderer {
         self.ui_pass(&mut encoder, &frame.ui_view, "title ui", Viewport::full(self.size()), 0..ui.len() as u32, timed);
         self.last_submission = Some(self.queue.submit([encoder.finish()]));
         frame.drawn = true;
-        self.stats.draw_calls = usize::from(!blurred) + if blurred { blur::PASSES } else { 0 } + usize::from(!ui.is_empty());
+        self.stats.draw_calls =
+            usize::from(!blurred) + if blurred { blur::PASSES } else { 0 } + usize::from(!ui.is_empty());
         self.end_frame(frame);
         true
     }

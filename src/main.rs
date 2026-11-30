@@ -537,7 +537,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             }
             "--open-menu" => {
                 let m = value("--open-menu")?;
-                const MENUS: [&str; 19] = [
+                const MENUS: [&str; 20] = [
                     "pause",
                     "options",
                     "skin",

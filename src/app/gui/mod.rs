@@ -19,6 +19,7 @@ mod dialog;
 mod layout;
 pub(in crate::app) mod style;
 mod text_field;
+mod toast;
 
 use std::time::Instant;
 
@@ -31,6 +32,7 @@ pub(super) use clipboard::{Clipboard, SystemClipboard};
 pub(super) use dialog::{Confirm, Notice};
 pub(super) use layout::{FOOTER, HEADER, LIST_W, OptionList, centred_rows};
 pub(super) use text_field::TextField;
+pub(super) use toast::SystemToast;
 
 /// x, y, width, height in UI pixels.
 pub(super) type Rect = [f32; 4];
