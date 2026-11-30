@@ -1328,7 +1328,8 @@ impl Game {
         for (r, x, y) in self.inventory_slots((sw, sh)) {
             // v0.18 Track 2: Java's slot frame, and the bigger frame of a
             // crafting or furnace result.
-            if matches!(r, SlotRef::CraftResult | SlotRef::FurnaceOutput) && !self.shows_armor() {
+            // v1.0 R17b: the cartography table's result too.
+            if matches!(r, SlotRef::CraftResult | SlotRef::FurnaceOutput | SlotRef::MapResult) && !self.shows_armor() {
                 style::big_slot(ui, x, y);
             }
             style::slot(ui, x, y);
