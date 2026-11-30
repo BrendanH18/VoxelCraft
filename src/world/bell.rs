@@ -230,7 +230,11 @@ mod tests {
         w.tick_automation_entities(&mut e);
         assert_eq!(e.mobs[0].villager.as_ref().unwrap().bell_hide, 15.0);
         assert_eq!(e.mobs[1].villager.as_ref().unwrap().bell_hide, 0.0);
-        assert_eq!(e.mobs[0].villager.as_ref().unwrap().goal, Some(home.as_dvec3() + glam::DVec3::new(0.5, 0.6, 0.5)));
+        // R13b: `LocateHidingPlace` picks where to hide on the villager's
+        // next tick (`Entities::villager_hiding`), so the ring only clears
+        // the walk and the hiding place.
+        let v = e.mobs[0].villager.as_ref().unwrap();
+        assert_eq!((v.goal, v.hide_at), (None, None));
         w.set_block(p + IVec3::X, r::REDSTONE_BLOCK);
         w.tick_redstone();
         assert_eq!(w.bell_rings.len(), 1);

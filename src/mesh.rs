@@ -2529,9 +2529,15 @@ mod tests {
     #[test]
     fn rail_undersides_mirror_v_as_javas_models() {
         for b in [Block::rail(crate::world::block::RailShape::ALL[0]), Block(506), Block(503)] {
-            let m = mesh_blocks(&[([5, 5, 5], b)]);
+            // R15c: placement runs Java's `onPlace`, so the rail needs a
+            // block to stand on and, sloped, one to climb onto
+            // (`BaseRailBlock.shouldBeRemoved`).
+            let stone = |p: [usize; 3]| (p, Block::STONE);
+            let support = [stone([5, 4, 5]), stone([4, 5, 5]), stone([6, 5, 5]), stone([5, 5, 4]), stone([5, 5, 6])];
+            let (m, placed) = mesh_placed(&[&support[..], &[([5, 5, 5], b)]].concat());
+            assert_eq!(placed.last(), Some(&b), "{b:?} stays as placed");
             let rails: Vec<_> = m.quads.iter().filter(|q| q[1] & DETAIL != 0 && (q[0] >> 18 & 7) >= 2).collect();
-            assert!(rails.iter().any(|q| q[0] >> 18 & 7 == 3) && rails.iter().any(|q| q[0] >> 18 & 7 == 2));
+            assert!(rails.iter().any(|q| q[0] >> 18 & 7 == 3) && rails.iter().any(|q| q[0] >> 18 & 7 == 2), "{b:?}");
             for q in rails {
                 let down = q[0] >> 18 & 7 == 3;
                 assert_eq!(q[1] >> 20 & 1 == 1, down, "{b:?} face {}", q[0] >> 18 & 7);

@@ -20,7 +20,7 @@
 use glam::DVec3;
 
 use super::{Foe, Mob, MobWorld, Rng};
-use crate::entity::{Ctx, EntityEvent, MobKind, MobSound};
+use crate::entity::{Ctx, EntityEvent, MobSound};
 
 /// The blaze's and ghast's goal state (never saved).
 #[derive(Clone, Copy, Debug, Default)]
