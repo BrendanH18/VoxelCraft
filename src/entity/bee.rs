@@ -363,6 +363,8 @@ pub(crate) fn upkeep(m: &mut Mob, dt: f32, rng: &mut Rng, events: &mut Vec<Entit
         // 20 under water, which the hurt cooldown spaces (v1.0 gap Track 8d).
         if s.underwater > 20 {
             m.damage_from(1., crate::simulation::damage::Cause::DROWN, rng);
+            // `hurtServer` stopped the pollinating on the live state.
+            s.pollinating = m.bee.is_some_and(|b| b.pollinating);
         }
     } else {
         s.underwater = 0;

@@ -132,24 +132,34 @@ fn bees_fight_back_against_mobs() {
     let z = e.mobs.len() - 1;
     let zuid = e.mobs[z].uid;
     e.mobs[z].persistent = true;
-    // A player 20 blocks off keeps the mobs simulated; the bee isn't angry
-    // at it.
-    let c = ctx(vec![Target::new(PlayerId::HOST, DVec3::new(20.5, 0.0, 0.5), true)]);
+    // A player 60 blocks off keeps the mobs simulated, out of the zombie's
+    // reach; at night the zombie doesn't burn.
+    let mut c = ctx(vec![Target::new(PlayerId::HOST, DVec3::new(60.5, 0.0, 0.5), true)]);
+    c.daylight = 0.0;
+    c.spawn_light = SpawnLight::NIGHT;
     e.mobs[a].set_last_hurt_by(Foe::Mob(zuid));
     let mut hit = false;
     let mut trace = Vec::new();
     // The zombie strolls off; the bee (1.4) catches it.
     for tick in 0..400 {
-        e.update(0.05, &world, &c);
+        let buzz = e.mobs[a].uid;
+        let hits = e
+            .update(0.05, &world, &c)
+            .iter()
+            .filter(|ev| matches!(ev, EntityEvent::MobHit { attacker, .. } if *attacker == buzz))
+            .count();
         let m = &e.mobs[a];
-        let zpos = e.mobs.iter().find(|m| m.uid == zuid).map(|z| z.pos);
+        let zpos = e.mobs.iter().find(|m| m.uid == zuid).map(|z| (z.pos, z.health, z.damage_cooldown, z.last_hurt));
+        let g = m.bee_goals().map(|g| (g.next_attack, g.view.map(|v| v.pos)));
         trace.push(format!(
-            "{tick}: target {:?} anger {} attack {} pos {:.2?} zombie {:.2?}",
+            "{tick}: target {:?} stung {} anger {} attack {} pos {:.2?} zombie {:.2?} hits {hits} goals {:.2?}",
             m.bee_target(),
+            m.bee.unwrap().stung,
             m.bee.unwrap().anger,
             m.goals.sel.running(0),
             m.pos,
-            zpos
+            zpos,
+            g
         ));
         if m.bee.unwrap().stung {
             hit = true;
@@ -288,4 +298,25 @@ fn flowers_attract_as_java_says() {
     }
     assert_eq!(sunflower, 2);
     assert!(bee::attracts(crate::world::block::Block::DANDELION));
+}
+
+/// `Bee.doHurtTarget` on a mob through the entity pass's hits: the bee has
+/// stung, isn't angry, and the victim is poisoned.
+#[test]
+fn a_sting_on_a_mob_leaves_the_bee_stung() {
+    let mut e = Entities::new(8);
+    let a = bee(&mut e, DVec3::new(0.5, 1.0, 0.5));
+    e.spawn(MobKind::Pig, DVec3::new(1.2, 0.0, 0.5));
+    e.ensure_mob_ids();
+    let pig = e.mobs.last().unwrap().uid;
+    e.mobs[a].bee.as_mut().unwrap().anger = 300;
+    e.mobs[a].bee.as_mut().unwrap().angry_mob = Some(pig);
+    let attacker = e.mobs[a].uid;
+    let mut events =
+        vec![EntityEvent::MobHit { target: pig, attacker, damage: 2.0, knockback: DVec3::X, melee: true }];
+    e.resolve_mob_hits(&mut events);
+    let s = e.mobs[a].bee.unwrap();
+    assert!(s.stung && s.anger == 0 && s.angry_mob.is_none(), "{s:?}");
+    let p = e.mobs.iter().find(|m| m.uid == pig).unwrap();
+    assert!(p.effects.has(crate::simulation::effects::Effect::Poison));
 }
