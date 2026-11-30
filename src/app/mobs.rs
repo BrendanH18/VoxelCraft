@@ -313,6 +313,10 @@ impl Game {
         self.mobs.entities.neutral_universal_anger = self.gamerules.bool("universal_anger");
         self.mobs.entities.village_time = self.day_time;
         self.mobs.entities.village_day = self.day_count;
+        self.mobs.entities.game_time = self.world.maps.game_ticks.min(i64::MAX as u64) as i64;
+        self.mobs.entities.dimension = self.dimension;
+        self.mobs.entities.player_beds.clear();
+        self.mobs.entities.player_beds.extend(self.session.sleeping_bed());
         // v1.0 gap Track 2d: each merchant's customer (`tradingPlayer`): the
         // host, a controller player or a LAN player with its screen open.
         let mut customers: Vec<(u64, crate::entity::PlayerId)> = Vec::new();
@@ -330,7 +334,7 @@ impl Game {
         }
         for m in &mut self.mobs.entities.mobs {
             if let Some(v) = &mut m.villager {
-                v.customer = customers.iter().find(|c| c.0 == v.id).map(|c| c.1);
+                v.set_customer(customers.iter().find(|c| c.0 == v.id).map(|c| c.1));
                 v.trading = v.customer.is_some() || (attended && self.pads.trading(v.id));
             }
         }
