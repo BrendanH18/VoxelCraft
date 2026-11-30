@@ -53,7 +53,7 @@ pub fn dimension_colour(d: Dimension) -> u32 {
 /// they are; and the projectiles `Entities::save_props` writes). They are
 /// dropped before [`state_props`] writes them, so a key a save leaves out
 /// when it has nothing to say doesn't keep its old value.
-pub const STATE_KEYS: [&str; 47] = [
+pub const STATE_KEYS: [&str; 48] = [
     "furnaces",
     "chests",
     "items",
@@ -101,6 +101,8 @@ pub const STATE_KEYS: [&str; 47] = [
     "fireballs",
     "primed_tnt",
     "ender_eyes",
+    // R18: chunk inhabited time.
+    "inhabited",
 ];
 
 /// `UpgradeProgress`'s stages, as `UpgradeStatusTranslator` names them.
@@ -404,6 +406,7 @@ fn restore(world: &mut World, entities: &mut Entities, props: &BTreeMap<String, 
         ("crafters", World::load_crafters),
         ("potent_sulfur", World::load_potent_sulfur),
         ("legacy_walls", World::load_legacy_walls),
+        ("inhabited", World::load_inhabited),
     ];
     for (key, load) in loads {
         if let Some(v) = get(key) {
@@ -448,6 +451,7 @@ fn state_props(world: &World, entities: &Entities) -> BTreeMap<String, String> {
         ("conduits", World::conduits_to_string),
         ("potent_sulfur", World::potent_sulfur_to_string),
         ("crafters", World::crafters_to_string),
+        ("inhabited", World::inhabited_to_string),
     ];
     for (key, save) in saves {
         props.insert(key.to_string(), save(world));

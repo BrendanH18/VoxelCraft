@@ -1952,7 +1952,7 @@ impl Entities {
         {
             return;
         }
-        let effective = self.difficulty.effective(self.clock_time, 0, self.moon_brightness);
+        let effective = self.local_difficulty_at(spawn.as_dvec3());
         let size = effective.ceil() as i32 + 1;
         for i in 0..size {
             let Some(top) = world.surface(spawn.x, spawn.z) else { break };

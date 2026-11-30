@@ -83,7 +83,7 @@ pub(super) fn parse_owed_portals(text: &str) -> Vec<OwedPortal> {
 }
 
 /// Level properties that belong to one dimension rather than the player.
-pub(super) const DIMENSION_KEYS: [&str; 46] = [
+pub(super) const DIMENSION_KEYS: [&str; 47] = [
     // v1.0 round 2 R1: the motion and fall of items, orbs, armor stands and
     // falling blocks.
     "falling_motion",
@@ -142,6 +142,8 @@ pub(super) const DIMENSION_KEYS: [&str; 46] = [
     "legacy_walls",
     // v1.0 final F11: the level's portal tickets (`chunk_tickets`).
     "chunk_tickets",
+    // R18: chunk inhabited time.
+    "inhabited",
 ];
 /// How far around the arrival point to look for an existing portal.
 const SEARCH_RADIUS: i32 = 16;
@@ -392,6 +394,8 @@ impl Game {
         if self.world.has_legacy_walls() {
             props.insert("legacy_walls".to_string(), self.world.legacy_walls_to_string());
         }
+        // R18: chunk inhabited time, the loaded chunks' (records hold the rest).
+        props.insert(crate::world::INHABITED_KEY.to_string(), self.world.inhabited_to_string());
         self.mobs.entities.save_props(&mut props);
         // v1.0 Track 3b: what region storage needs from the level file.
         if self.world.writes_records() {
@@ -490,6 +494,10 @@ impl Game {
         }
         if let Some(w) = props.get("legacy_walls") {
             self.world.load_legacy_walls(w);
+        }
+        // R18: older saves have none: every chunk starts at 0.
+        if let Some(t) = props.get(crate::world::INHABITED_KEY) {
+            self.world.load_inhabited(t);
         }
         if let Some(f) = props.get(crate::world::FLUID_TICKS_KEY) {
             self.world.load_fluid_ticks(f);

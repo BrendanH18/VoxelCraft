@@ -21,7 +21,12 @@ impl Entities {
             }
         }
         self.difficulty = difficulty;
-        let local_difficulty = difficulty.effective(self.clock_time, 0, self.moon_brightness);
+        // R18: the loaded columns' inhabited time, for local difficulty.
+        let inhabited = &mut self.inhabited;
+        inhabited.clear();
+        world.inhabited_columns(&mut |c, t| {
+            inhabited.insert(c, t);
+        });
         let mut events = Vec::new();
         events.append(&mut self.pending_sounds);
         if difficulty == crate::simulation::difficulty::Difficulty::Peaceful {
@@ -283,7 +288,7 @@ impl Entities {
             let grounded = self.mobs[i].on_ground;
             self.mobs[i].difficulty = difficulty;
             self.mobs[i].griefing = self.villager_griefing;
-            self.mobs[i].local_difficulty = local_difficulty;
+            self.mobs[i].local_difficulty = self.local_difficulty_at(self.mobs[i].pos);
             self.mobs[i].trader_night = (0.5..0.96).contains(&self.village_time);
             self.mobs[i].update(dt, world, ctx, &mut self.rng, &mut events);
             // R13b: `TradeWithVillager`'s gaze lock reaches its partner now.

@@ -98,11 +98,7 @@ impl Entities {
             // in a hundred skeleton jockey isn't made: spiders aren't mob
             // mounts here.
             MobKind::Spider => {
-                let special = crate::simulation::difficulty::special_multiplier(self.difficulty.effective(
-                    self.clock_time,
-                    0,
-                    self.moon_brightness,
-                ));
+                let special = crate::simulation::difficulty::special_multiplier(self.local_difficulty_at(pos));
                 if self.difficulty == crate::simulation::difficulty::Difficulty::Hard
                     && self.rng.next_f32() < 0.1 * special
                 {

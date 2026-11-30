@@ -185,6 +185,8 @@ impl Game {
         self.update_sleep(dt);
         // Java's isRaining compares the faded rain level, not the target state.
         self.world.raining = self.weather.is_raining() && self.dimension.has_sky();
+        // R18: the faded level, for `BEES_STAY_IN_HIVE`.
+        self.world.rain_level = if self.dimension.has_sky() { self.weather.rain_level() } else { 0.0 };
         let env = crate::simulation::survival::Env {
             respiration: crate::enchant::armor_level(
                 &self.session.inventory.armor,

@@ -30,6 +30,12 @@ fn java_chunk(p: IVec3) -> IVec2 {
 }
 
 impl Activity {
+    /// R18: whether players are registered (fixtures without them tick
+    /// every loaded cell).
+    pub(super) fn has_players(&self) -> bool {
+        self.centers.is_some()
+    }
+
     pub(super) fn contains(&self, p: IVec3, block: bool) -> bool {
         let c = java_chunk(p);
         let radius = self.distance + i32::from(block);

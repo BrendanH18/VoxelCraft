@@ -76,10 +76,11 @@ fn occupants_wait_for_day_dry_weather_open_exit_and_minimum_stay() {
     let mut c = ctx();
     w.tick_beehives(&mut e, 0.05, &c);
     assert!(e.mobs.is_empty(), "strictly more than 600 ticks");
-    c.raining = true;
+    // R18: the rain level, not the raining flag, keeps them in.
+    w.rain_level = 0.05;
     w.tick_beehives(&mut e, 2., &c);
-    assert!(e.mobs.is_empty());
-    c.raining = false;
+    assert!(e.mobs.is_empty(), "rain fading in");
+    w.rain_level = 0.0;
     c.daylight = 0.;
     w.tick_beehives(&mut e, 2., &c);
     assert!(e.mobs.is_empty());
@@ -493,10 +494,10 @@ fn a_dispenser_leaves_bees_in_at_night_and_in_rain() {
     w.set_block(P, HIVE);
     w.bee_enter(P, occupant(true, 0));
     let mut e = Entities::new(2);
-    w.raining = true;
+    w.rain_level = 0.1;
     w.release_hive_bees(&mut e, P);
-    assert!(e.mobs.is_empty(), "rain");
-    w.raining = false;
+    assert!(e.mobs.is_empty(), "rain, below `isRaining`'s 0.2");
+    w.rain_level = 0.0;
     w.set_bee_clock(Dimension::Overworld, 18000);
     w.release_hive_bees(&mut e, P);
     assert!(e.mobs.is_empty(), "night");

@@ -736,6 +736,8 @@ impl Soak {
         w.set_tile_drops(true);
         w.rules = WorldRules { difficulty: Difficulty::Normal.id(), ..self.rules.world_rules() };
         w.raining = raining;
+        // R18: the soak's weather switches at once, at full level.
+        w.rain_level = f32::from(u8::from(raining));
         self.agent.hold(MoveInput::default(), false, false);
         self.agent.tick_rules(w, &mut self.entities, Difficulty::Normal, &self.rules);
         self.agent.events.clear();

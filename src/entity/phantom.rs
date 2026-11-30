@@ -99,7 +99,7 @@ impl Entities {
                 if cell.y < SEA_LEVEL || !w.world_surface(cell.x, cell.z).is_some_and(|top| cell.y > top) {
                     continue;
                 }
-                let local = self.difficulty.effective(self.clock_time, 0, self.moon_brightness);
+                let local = self.local_difficulty_at(t.pos);
                 if local <= self.rng.next_f32() * 3.
                     || self.rng.next_int(t.time_since_rest.clamp(1, i32::MAX as u32)) < 72000
                 {
