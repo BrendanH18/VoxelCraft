@@ -359,10 +359,12 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let tex = fire_1_color(held_block, (in.layer >> 12u) & 3u);
         if tex.a < 0.5 { discard; }
         base = tex.rgb;
-    } else if in.material == 2u || in.material == 8u {
+    } else if in.material == 2u || in.material == 8u || in.material == 10u {
         // Block layers are below tex::ITEM_BASE (8192); icons are at and above it.
         // v1.0 second gap round R8b: material 8 is a beam's glow, the block
         // atlas blended at the vertex alpha (`BeaconRenderer`'s glow quads).
+        // v1.0 second gap round R8c: material 10 is a beam's solid part, the
+        // block atlas as material 2.
         let tex = select(held_block, held_icon, in.layer >= 8192u);
         if tex.a < 0.5 { discard; }
         // Vertex colour is the item's `minecraft:dye` tint (white for the
@@ -411,7 +413,14 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     if in.material == 9u {
         alpha = f32(in.layer & 255u) / 255.0;
     }
-    return vec4<f32>(apply_fog(c, in.dist), alpha);
+    // v1.0 second gap round R8c: a beam (materials 8 and 10) is fogged by
+    // each fragment's own view depth, as `rendertype_beacon_beam.fsh` does
+    // (`1.0 / gl_FragCoord.w` for both distances): its quads run hundreds of
+    // blocks up and down, so distances interpolated from their far corners
+    // would fog all of it.
+    let beam = in.material == 8u || in.material == 10u;
+    let depth = (g.view_proj * vec4<f32>(in.rel, 1.0)).w;
+    return vec4<f32>(apply_fog(c, select(in.dist, vec2<f32>(depth), beam)), alpha);
 }
 
 // v0.15 Track D: Glowing. Glowing entities are drawn again, without depth,

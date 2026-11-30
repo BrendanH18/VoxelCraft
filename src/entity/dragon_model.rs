@@ -178,8 +178,9 @@ impl TexturedBeam {
                 }
             }
         };
-        // The solid beam: the block atlas (material 2), opaque.
-        emit(out, solid, spin, vv1, 2, 255);
+        // The solid beam: the block atlas (material 10: material 2 fogged
+        // by each fragment's depth, as the glow is), opaque.
+        emit(out, solid, spin, vv1, 10, 255);
         // The glow: material 8, blended at `ARGB.color(32, color)`.
         let g = self.glow_radius;
         let glow = [(-g, -g), (g, -g), (-g, g), (g, g)];
@@ -478,7 +479,7 @@ mod tests {
         let (solid, glow) = (&out[..], out.translucent());
         assert_eq!((solid.len(), glow.len()), (24, 24));
         let layer_of = |v: &EntityVertex| u16::from(v.torch[2]) | u16::from(v.torch[3]) << 8;
-        assert!(solid.iter().all(|v| v.torch[1] == 2 && layer_of(v) == layer && v.color == [10, 20, 30, 255]));
+        assert!(solid.iter().all(|v| v.torch[1] == 10 && layer_of(v) == layer && v.color == [10, 20, 30, 255]));
         assert!(glow.iter().all(|v| v.torch[1] == 8 && layer_of(v) == layer && v.color == [10, 20, 30, 32]));
         assert!(solid.iter().chain(glow).all(|v| v.light[3] == 255), "full brightness");
         assert!(solid.iter().chain(glow).all(|v| v.pos[1] == -10.0 || v.pos[1] == 10.0));
