@@ -202,8 +202,20 @@ impl Screen<Game> for OpenLan {
 }
 
 /// The in-world menus `--open-menu` can start with.
-pub(super) const STARTUP_MENUS: [&str; 11] =
-    ["pause", "lan", "options", "video", "sound", "controls", "mouse", "keybinds", "accessibility", "chat", "world"];
+pub(super) const STARTUP_MENUS: [&str; 12] = [
+    "pause",
+    "lan",
+    "options",
+    "skin",
+    "video",
+    "sound",
+    "controls",
+    "mouse",
+    "keybinds",
+    "accessibility",
+    "chat",
+    "world",
+];
 
 /// The stack `--open-menu` starts a world with: the pause menu, then
 /// Options and the screens above it, as a player reaches them.

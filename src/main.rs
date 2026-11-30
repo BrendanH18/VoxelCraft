@@ -235,8 +235,9 @@ voxelcraft [options]
                     inventory, with play, pause, inventory, crafting or
                     palette (creative) open
                     (screenshots)
-  --open-menu <m>   start with a menu open (screenshots): pause, options, video, sound,
-                    controls, mouse, keybinds, accessibility, chat, world or lan in a world; title,
+  --open-menu <m>   start with a menu open (screenshots): pause, options, skin, video,
+                    sound, controls, mouse, keybinds, accessibility, chat, world or lan in a
+                    world; title,
                     select, create, edit, recreate, backup, multiplayer or direct on the
                     title screens (edit, recreate and backup use --world's save, else
                     the last played)
@@ -539,6 +540,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                 const MENUS: [&str; 19] = [
                     "pause",
                     "options",
+                    "skin",
                     "video",
                     "sound",
                     "controls",

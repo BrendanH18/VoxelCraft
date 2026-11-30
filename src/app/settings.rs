@@ -122,6 +122,8 @@ pub struct Settings {
     pub voice_volume: f32,
     /// Chat Settings (`ChatOptionsScreen`), each under Java's key and default.
     pub chat: ChatOptions,
+    /// v1.0 R17b: Skin Customization's toggles (`modelPart_<part>`, all on).
+    pub model_parts: voxelcraft::entity::player_model::ModelParts,
     pub keys: super::keys::Bindings,
 }
 
@@ -351,6 +353,7 @@ impl Default for Settings {
             darkness_effect_scale: 1.0,
             voice_volume: 1.0,
             chat: ChatOptions::default(),
+            model_parts: Default::default(),
             keys: Default::default(),
         }
     }
@@ -535,6 +538,17 @@ impl Settings {
             "chatHeightUnfocused" => {
                 self.chat.height_unfocused = num().map_or(self.chat.height_unfocused, |v| v as f32)
             }
+            // v1.0 R17b: Java's `modelPart_<id>` lines.
+            key if let Some((bit, _, _)) = key.strip_prefix("modelPart_").and_then(|id| {
+                voxelcraft::entity::player_model::ModelParts::JAVA.into_iter().find(|(_, name, _)| *name == id)
+            }) =>
+            {
+                match value {
+                    "true" => self.model_parts.set(bit, true),
+                    "false" => self.model_parts.set(bit, false),
+                    _ => {}
+                }
+            }
             _ => return self.keys.parse_line(key, value),
         }
         true
@@ -590,6 +604,9 @@ impl Settings {
             c.height_focused,
             c.height_unfocused,
         ));
+        for (bit, id, _) in voxelcraft::entity::player_model::ModelParts::JAVA {
+            out.push_str(&format!("modelPart_{id}={}\n", self.model_parts.shows(bit)));
+        }
         self.keys.serialize(out);
     }
 
@@ -763,6 +780,21 @@ mod tests {
     /// v1.0 Track 9: Java 26.3's control options under its `options.txt`
     /// keys and defaults (Hold, Hold, Auto-Jump off, Crosshair), kept across a
     /// save; an attack indicator id out of range wraps like Java's codec.
+    /// v1.0 R17b: Skin Customization's parts under Java's `modelPart_<id>`
+    /// keys, all shown by default and in older files without them.
+    #[test]
+    fn skin_customization_uses_javas_model_part_keys() {
+        use voxelcraft::entity::player_model::ModelParts;
+        assert_eq!(Settings::default().model_parts, ModelParts::ALL);
+        assert_eq!(Settings::parse("fov=70").model_parts, ModelParts::ALL);
+        let s = Settings::parse("modelPart_hat=false\nmodelPart_left_sleeve=false\nmodelPart_jacket=maybe");
+        assert!(!s.model_parts.shows(ModelParts::HAT) && !s.model_parts.shows(ModelParts::LEFT_SLEEVE));
+        assert!(s.model_parts.shows(ModelParts::JACKET) && s.model_parts.shows(ModelParts::RIGHT_SLEEVE));
+        let saved = s.serialize();
+        assert!(saved.contains("modelPart_hat=false\n") && saved.contains("modelPart_cape=true\n"));
+        assert_eq!(Settings::parse(&saved).model_parts, s.model_parts);
+    }
+
     #[test]
     fn control_toggles_auto_jump_and_attack_indicator_use_javas_keys() {
         let d = Settings::default();
@@ -1043,6 +1075,7 @@ mod tests {
                 height_focused: 0.25,
                 height_unfocused: 0.75,
             },
+            model_parts: voxelcraft::entity::player_model::ModelParts(0b010_1010),
             keys,
         };
         let dir = std::env::temp_dir().join(format!("voxelcraft-options-reload-{}", std::process::id()));

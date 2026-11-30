@@ -163,6 +163,7 @@ fn check<S: Screen<Host>>(make: impl Fn() -> S, name: &str) {
 fn every_options_screen_fits_and_every_widget_is_reachable() {
     check(|| Options, "Options");
     check(|| VideoSettings, "Video Settings");
+    check(|| skin::SkinCustomization, "Skin Customization");
     check(|| MusicAndSounds, "Music & Sounds");
     check(|| Controls, "Controls");
     check(|| MouseSettings, "Mouse Settings");
@@ -353,6 +354,33 @@ fn accessibility_sliders_use_javas_labels_and_curves() {
     assert!(!host.settings.view_bobbing);
     assert_eq!(crate::app::fov_effects(1.2, 0.0), 1.0, "FOV Effects OFF keeps the FOV");
     assert!((crate::app::fov_effects(1.2, 0.5) - 1.1).abs() < 1e-6);
+}
+
+/// v1.0 R17b: Skin Customization lists Java's parts in Java's order,
+/// without the cape the skin doesn't have, and each button flips its part.
+#[test]
+fn skin_customization_toggles_each_outer_layer() {
+    use voxelcraft::entity::player_model::ModelParts;
+    let mut host = Host::default();
+    let mut screen = skin::SkinCustomization;
+    let labels: Vec<String> = skin::parts().map(|(bit, _)| label(&screen, &host, skin::Id::Part(bit))).collect();
+    assert_eq!(
+        labels,
+        [
+            "Jacket: ON",
+            "Left Sleeve: ON",
+            "Right Sleeve: ON",
+            "Left Pants Leg: ON",
+            "Right Pants Leg: ON",
+            "Hat: ON"
+        ]
+    );
+    screen.activate(&mut host, skin::Id::Part(ModelParts::HAT));
+    assert!(!host.settings.model_parts.shows(ModelParts::HAT));
+    assert_eq!(label(&screen, &host, skin::Id::Part(ModelParts::HAT)), "Hat: OFF");
+    screen.activate(&mut host, skin::Id::Part(ModelParts::HAT));
+    assert_eq!(host.settings.model_parts, ModelParts::ALL);
+    assert_eq!(label(&Options, &host, Id::Skin), "Skin Customization...");
 }
 
 /// Every sound category has a slider, laid out as Java's Music & Sound Options.

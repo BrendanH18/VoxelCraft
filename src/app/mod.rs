@@ -2729,7 +2729,12 @@ impl Game {
                     self.session.inventory.offhand,
                 ),
             );
-            let look = crate::entity::model::PlayerAppearance { view: forward, ..look };
+            // v1.0 R17b: Skin Customization's outer layers.
+            let look = crate::entity::model::PlayerAppearance {
+                view: forward,
+                model_parts: self.settings.model_parts,
+                ..look
+            };
             crate::entity::model::build_player(
                 &self.session.player,
                 eye - (self.session.player.eye() - self.session.player.pos),
