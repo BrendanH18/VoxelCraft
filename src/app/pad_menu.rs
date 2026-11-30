@@ -163,6 +163,18 @@ pub(super) enum Menu {
         key: (usize, usize),
         shift: bool,
     },
+    /// v1.0 second gap round R15: a book on the lectern at `lectern`, or
+    /// held in `slot`; `write` for a book and quill, on the sign editor's
+    /// keyboard (`gamepad::pad_books`).
+    Book {
+        lectern: Option<IVec3>,
+        slot: usize,
+        page: usize,
+        key: (usize, usize),
+        shift: bool,
+        write: bool,
+        signing: bool,
+    },
 }
 
 /// A slot under the menu cursor.
@@ -189,6 +201,11 @@ pub(super) enum Action {
     /// Sign editor: type a character, or erase the last one.
     Type(char),
     Erase,
+    /// v1.0 second gap round R15: a book's page forward (true) or back,
+    /// taking a lectern's book, and signing a book and quill.
+    Page(bool),
+    Take,
+    Sign,
     /// v1.0 R17: a death screen button (the game checks its delay).
     Death(DeathButton),
 }
@@ -304,6 +321,7 @@ impl Menu {
                 }
                 Action::None
             }
+            Menu::Book { .. } => super::gamepad::pad_books::press(self, nav),
             Menu::Rename { pos, key, shift } => {
                 let pos = *pos;
                 match keyboard(nav, key, shift) {
@@ -370,7 +388,7 @@ impl Menu {
 /// The on-screen keyboard shared by the sign editor and the anvil's name
 /// box: the cursor moves over the keys, A types the key under it (or
 /// Shift, Space, Delete, Done), X erases, Y shifts, B or Start is Done.
-fn keyboard(nav: Nav, (col, row): &mut (usize, usize), shift: &mut bool) -> Action {
+pub(super) fn keyboard(nav: Nav, (col, row): &mut (usize, usize), shift: &mut bool) -> Action {
     let rows = KEYS.len() + 1;
     match nav {
         Nav::Up | Nav::Down => {
@@ -595,7 +613,11 @@ impl Game {
 
     /// Do what a menu press asked for seat `seat`, playing `name`. Returns
     /// false to close the menu.
-    pub(super) fn apply_menu(&mut self, seat: usize, name: &str, menu: Menu, action: Action) -> bool {
+    pub(super) fn apply_menu(&mut self, seat: usize, name: &str, menu: &mut Menu, action: Action) -> bool {
+        if let Menu::Book { .. } = menu {
+            return self.pad_book(seat, name, menu, action);
+        }
+        let menu = *menu;
         if let Menu::Rename { .. } = menu {
             match action {
                 Action::Type(c) => self.pad_rename_type(name, Some(c)),
@@ -624,7 +646,9 @@ impl Game {
             Action::Close | Action::Leave => return false,
             Action::Click(slot, right) => (slot, false, right),
             Action::QuickMove(slot) => (slot, true, false),
-            Action::Type(_) | Action::Erase | Action::Death(_) => return true,
+            Action::Type(_) | Action::Erase | Action::Page(_) | Action::Take | Action::Sign | Action::Death(_) => {
+                return true;
+            }
         };
         let slot = match slot {
             Slot::Ref(s) => s,
@@ -826,7 +850,7 @@ impl Game {
 
 /// The on-screen keyboard from `y`, centred, with key `key` lit; returns
 /// the y under it.
-fn pad_keyboard_ui(ui: &mut Ui, mut y: f32, key: (usize, usize), shift: bool) -> f32 {
+pub(super) fn pad_keyboard_ui(ui: &mut Ui, mut y: f32, key: (usize, usize), shift: bool) -> f32 {
     let sw = ui.size().0;
     {
         for row in 0..=KEYS.len() {
@@ -934,6 +958,10 @@ impl Game {
             }
             Menu::Rename { key, shift, .. } => {
                 self.pad_rename_ui(ui, name, key, shift);
+                return;
+            }
+            Menu::Book { .. } => {
+                self.pad_book_ui(ui, name, menu);
                 return;
             }
         };
@@ -1259,6 +1287,30 @@ mod tests {
     use super::*;
 
     const NONE: Lists = Lists { crafts: 0, palette: 0, container: 27, choices: 0 };
+
+    /// v1.0 second gap round R15 (AUT-04c): the controller's book menu.
+    #[test]
+    fn book_menus_turn_pages_take_books_write_and_sign() {
+        let mut lectern = super::super::gamepad::pad_books::book_menu(Some(IVec3::ONE), 0, 0, false);
+        assert_eq!(lectern.press(Nav::Left, NONE), Action::Page(false));
+        assert_eq!(lectern.press(Nav::Rb, NONE), Action::Page(true));
+        assert_eq!(lectern.press(Nav::A, NONE), Action::Take);
+        assert_eq!(lectern.press(Nav::B, NONE), Action::Close);
+        let mut held = super::super::gamepad::pad_books::book_menu(None, 2, 0, false);
+        assert_eq!(held.press(Nav::A, NONE), Action::None, "a held book has nothing to take");
+        let mut quill = super::super::gamepad::pad_books::book_menu(None, 2, 0, true);
+        assert_eq!(quill.press(Nav::A, NONE), Action::Type('1'));
+        assert_eq!(quill.press(Nav::X, NONE), Action::Erase);
+        assert_eq!(quill.press(Nav::Rb, NONE), Action::Page(true));
+        assert_eq!(quill.press(Nav::Start, NONE), Action::Sign);
+        if let Menu::Book { signing, .. } = &mut quill {
+            *signing = true;
+        }
+        assert_eq!(quill.press(Nav::Rb, NONE), Action::None, "no page turns on the title page");
+        assert_eq!(quill.press(Nav::B, NONE), Action::None);
+        assert!(matches!(quill, Menu::Book { signing: false, .. }), "B leaves the title page");
+        assert_eq!(quill.press(Nav::B, NONE), Action::Close, "B is Done");
+    }
     fn inv(i: usize) -> Option<Slot> {
         Some(Slot::Ref(SlotRef::Inventory(i)))
     }

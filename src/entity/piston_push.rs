@@ -18,11 +18,24 @@ impl super::Entities {
             return;
         }
         let body = |pos: &mut DVec3, vel: &mut DVec3, per_tick: f64, shape, on_ground: Option<bool>| {
-            push_body(world, PushBody { pos, vel, vel_per_tick: per_tick, shape, on_ground, noclip: false });
+            push_body(world, PushBody { pos, vel, vel_per_tick: per_tick, shape, on_ground, noclip: false, step: 0.0 });
         };
         for m in &mut self.mobs {
             let shape = m.shape();
-            body(&mut m.pos, &mut m.vel, 20.0, shape, Some(m.on_ground));
+            // v1.0 second gap round R15: mobs step up as they're pushed.
+            let step = m.step_height();
+            push_body(
+                world,
+                PushBody {
+                    pos: &mut m.pos,
+                    vel: &mut m.vel,
+                    vel_per_tick: 20.0,
+                    shape,
+                    on_ground: Some(m.on_ground),
+                    noclip: false,
+                    step,
+                },
+            );
         }
         for i in &mut self.items {
             body(&mut i.pos, &mut i.vel, 20.0, super::item::SHAPE, None);
@@ -45,7 +58,15 @@ impl super::Entities {
             let shape = super::projectile::ARROW_SHAPE;
             push_body(
                 world,
-                PushBody { pos: &mut t.pos, vel: &mut t.vel, vel_per_tick: 1.0, shape, on_ground: None, noclip },
+                PushBody {
+                    pos: &mut t.pos,
+                    vel: &mut t.vel,
+                    vel_per_tick: 1.0,
+                    shape,
+                    on_ground: None,
+                    noclip,
+                    step: 0.0,
+                },
             );
         }
         // `EndCrystal.tick` never moves it, so a slime block's launch does
@@ -83,7 +104,7 @@ impl super::Entities {
         use crate::physics::Shape;
         let push = |pos: &mut DVec3, vel: &mut DVec3, per_tick: f64, size: (f64, f64), noclip: bool| {
             let shape = Shape::new(size.0 / 2.0, size.1);
-            push_body(world, PushBody { pos, vel, vel_per_tick: per_tick, shape, on_ground: None, noclip });
+            push_body(world, PushBody { pos, vel, vel_per_tick: per_tick, shape, on_ground: None, noclip, step: 0.0 });
         };
         // `EntityType` sizes: snowball, eggs, pearls, potions, bottles, eyes,
         // rockets and bobbers 0.25; wind charges, small fireballs, wither

@@ -386,10 +386,10 @@ pub mod tex {
         ];
         // v0.15 Track D's frosted ice (layers 4000..4004) and Track F's
         // explorer maps (4056..4066) set the count.
-        const ENDS2: [u32; 7] = [
+        const ENDS2: [u32; 8] = [
             super::super::frosted_ice::TEX_END as u32,
             super::super::explorer_maps::TEX_END as u32,
-            // v0.16 Track A (layers 529..541).
+            // v0.16 Track A (layers 529..541), and R8b's gateway beam (541).
             super::super::end_blocks::TEX_END as u32,
             // v1.0 gap Track 7: the potted bamboo's leaf (4066).
             super::super::utilities::GAP_TEX_END as u32,
@@ -399,6 +399,8 @@ pub mod tex {
             FIRE_1_END as u32,
             // v1.0 final F10: the repeater's and comparator's tops (4092..4096).
             crate::content::item_models::DIODE_TEX_END as u32,
+            // v1.0 second gap round R6: the Java models' art (4096..).
+            crate::content::model_art::TEX_END as u32,
         ];
         let mut max = 0;
         let mut i = 0;
@@ -427,11 +429,16 @@ pub mod tex {
     const _: () = assert!(super::super::overworld_blocks::TEX_END <= 1750);
     const _: () = assert!(super::super::overworld_blocks::TEX == 1450);
     const _: () = assert!((CRYING_OBSIDIAN as u32) < COUNT);
-    /// Twelve bits in the 12-byte quad record. Adapters whose array limit is
-    /// below [`COUNT`] bind up to eight pages of the largest power-of-two
-    /// size they support (two of 2048 on Apple GPUs; 256-layer pages hold
-    /// the first 2048 layers).
-    pub const CAPACITY: u32 = 4096;
+    /// Thirteen bits: the 12-byte quad record carries twelve, and v1.0
+    /// second gap round R6's baked Java faces (detail plane code 30) a
+    /// thirteenth, so layers from 4096 ([`crate::content::model_art`]'s)
+    /// are drawn by those faces only ([`QUAD_LAYERS`]). Adapters whose
+    /// array limit is below [`COUNT`] bind up to eight pages of the largest
+    /// power-of-two size they support (three of 2048 on Apple GPUs;
+    /// 256-layer pages hold the first 2048 layers).
+    pub const CAPACITY: u32 = 8192;
+    /// The layers every quad can address (twelve bits).
+    pub const QUAD_LAYERS: u32 = 4096;
     pub const PAGES: usize = 8;
     const _: () = assert!(COUNT <= CAPACITY);
 
@@ -1279,6 +1286,9 @@ impl Block {
     fn alias(self) -> Option<Block> {
         let c = self.canonical();
         let c = super::wall_states::original(c.0).unwrap_or(c);
+        // A locked repeater answers as the unlocked one (v1.0 second gap
+        // round R15).
+        let c = super::redstone_blocks::locked_twin(c.0).map_or(c, Block);
         // A log or wood block on its side answers as its Y-axis state.
         let c = super::wood::alias(c.0).map_or(c, Block);
         // A chest's double half answers as the single chest.
@@ -1579,6 +1589,11 @@ impl Block {
         // turn through `slab_stair_states` below.
         if super::colour_blocks::owns(self.0) && !super::colour_blocks::owns_shape(self.0) {
             return self;
+        }
+        // v1.0 second gap round R15: a locked repeater keeps its lock.
+        if super::redstone_blocks::is_locked(self) {
+            let unlocked = Block(super::redstone_blocks::locked_twin(self.0).expect("locked"));
+            return super::redstone_blocks::with_lock(unlocked.with_facing(facing), true);
         }
         if let Some(c) = self.alias() {
             return c.with_facing(facing).with_water(self.is_waterlogged());
@@ -3341,6 +3356,11 @@ const fn holds_water(id: u16) -> bool {
 
 pub(super) const fn make(id: u16) -> BlockInfo {
     use RenderKind::*;
+    // v1.0 second gap round R15: a locked repeater is drawn and registered
+    // as its unlocked twin (the model reads the lock).
+    if let Some(unlocked) = super::redstone_blocks::locked_twin(id) {
+        return make(unlocked);
+    }
     // A BLD-04f waterlog partner looks and collides like its original.
     let canonical = super::waterlog::canonical(id);
     if canonical != id {

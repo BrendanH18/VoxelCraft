@@ -257,6 +257,9 @@ pub struct Minecart {
     pub(crate) leash_wait: u16,
     /// `LeashData.angularMomentum`; never saved.
     pub(crate) leash_spin: f64,
+    /// R11b: where this boat's rope runs to (its holder's rope hold), for
+    /// drawing; never saved.
+    pub leash_pos: Option<DVec3>,
     /// v1.0 final Track F2: ticks until it can use a portal again
     /// (`Entity.portalCooldown`; not saved).
     pub portal_cooldown: u16,
@@ -307,6 +310,7 @@ impl Minecart {
             leash: None,
             leash_wait: 0,
             leash_spin: 0.0,
+            leash_pos: None,
         }
     }
 
@@ -1573,6 +1577,21 @@ impl super::Entities {
             if let Some(water) = cart.boat.stroke {
                 self.pending_sounds
                     .push(super::EntityEvent::Sound { sound: super::MobSound::BoatPaddle(water), pos: cart.pos });
+            }
+            // v1.0 second gap round R15 (ENV-01a, AUT-01b): over a bubble
+            // column, one time in 100 per `onAboveBubbleColumn` call, the
+            // splash sound and Java's `splash` game event from the
+            // controlling passenger.
+            for _ in 0..cart.boat.splash_rolls {
+                if self.rng.next_int(100) == 0 {
+                    let cart = &self.minecarts[i];
+                    let (pos, rider) = (cart.pos, cart.rider);
+                    self.pending_sounds.push(super::EntityEvent::Sound { sound: super::MobSound::BoatSplash, pos });
+                    let source = rider.map_or(crate::world::vibration::EventSource::NONE, |id| {
+                        crate::world::vibration::EventSource::player(id, false)
+                    });
+                    self.sculk.post(pos, crate::world::vibration::GameEvent::Splash, source, None);
+                }
             }
 
             if self.minecarts[i].eject {

@@ -331,61 +331,6 @@ pub(super) fn panda(m: &Mob, time: f32) -> Parts {
     p
 }
 
-const ARMADILLO_SHELL: &[Cuboid] = &[
-    cube([-4.7, 3.0, -5.3], [4.7, 8.3, 3.5], [181, 132, 117], 20),
-    cube([-3.8, 8.3, -4.6], [3.8, 10.1, 2.8], [195, 145, 126], 18),
-    cube([-5.0, 3.2, -3.2], [5.0, 8.4, -2.5], [136, 94, 84], 15),
-    cube([-5.0, 3.2, -0.8], [5.0, 8.4, -0.1], [136, 94, 84], 15),
-    cube([-4.8, 3.2, 1.6], [4.8, 8.4, 2.3], [136, 94, 84], 15),
-];
-const ARMADILLO_HEAD: &[Cuboid] = &[
-    cube([-2.6, 0.0, -1.0], [2.6, 4.6, 3.4], [190, 140, 119], 18),
-    cube([-1.8, 0.5, 3.4], [1.8, 2.8, 6.0], [169, 116, 99], 15),
-    cube([-1.8, 4.6, -0.3], [-0.5, 7.0, 0.6], [176, 126, 108], 16),
-    cube([0.5, 4.6, -0.3], [1.8, 7.0, 0.6], [176, 126, 108], 16),
-    cube([-2.7, 2.6, 2.0], [-2.5, 3.5, 3.0], [27, 24, 21], 0),
-    cube([2.5, 2.6, 2.0], [2.7, 3.5, 3.0], [27, 24, 21], 0),
-    // v0.18 Track 6: a dark nose tip and pink inner ears.
-    cube([-0.7, 1.2, 6.0], [0.7, 2.0, 6.05], [92, 60, 52], 0),
-    cube([-1.6, 5.0, 0.6], [-0.7, 6.6, 0.65], [214, 150, 140], 0),
-    cube([0.7, 5.0, 0.6], [1.6, 6.6, 0.65], [214, 150, 140], 0),
-];
-const ARMADILLO_LEG: &[Cuboid] = &[
-    cube([-1.1, -3.0, -1.1], [1.1, 0.0, 1.1], [152, 102, 89], 16),
-    cube([-1.2, -3.0, 0.5], [1.2, -2.4, 1.7], [210, 186, 153], 10),
-];
-const ARMADILLO_TAIL: &[Cuboid] = &[cube([-0.7, 0.0, -6.5], [0.7, 1.0, 0.0], [167, 113, 97], 18)];
-const ARMADILLO_BALL: &[Cuboid] = &[
-    cube([-4.8, 1.0, -4.8], [4.8, 9.0, 4.8], [174, 122, 108], 18),
-    cube([-3.4, 0.0, -3.4], [3.4, 10.3, 3.4], [190, 139, 120], 18),
-    cube([-4.9, 1.3, -2.4], [4.9, 9.2, -1.8], [135, 91, 81], 12),
-    cube([-4.9, 1.3, 0.4], [4.9, 9.2, 1.0], [135, 91, 81], 12),
-    cube([-4.9, 1.3, 3.2], [4.9, 9.2, 3.8], [135, 91, 81], 12),
-];
-pub(super) fn armadillo(m: &Mob) -> Parts {
-    let s = m.armadillo.as_ref().unwrap();
-    if s.hide() {
-        return parts![part(ARMADILLO_BALL, [0.0; 3], Quat::IDENTITY)];
-    }
-    // `ArmadilloModel` plays a keyframe walk; these legs keep its loop
-    // and strength.
-    let (phase, scale) = motion::keyframe_phase(m.limb_phase, m.limb_amp, motion::ARMADILLO_WALK);
-    let swing = phase.sin() * 0.7 * scale;
-    let mut p = parts![
-        part(ARMADILLO_SHELL, [0.0; 3], Quat::IDENTITY),
-        part(
-            ARMADILLO_HEAD,
-            [0.0, 1.0, 3.4],
-            Quat::from_rotation_y(-m.head_yaw) * Quat::from_rotation_x(-m.head_pitch)
-        ),
-        part(ARMADILLO_TAIL, [0.0, 3.0, -5.0], Quat::from_rotation_x(-0.15))
-    ];
-    for (x, z, phase) in [(-3.2, -3.0, swing), (3.2, -3.0, -swing), (-3.2, 2.2, -swing), (3.2, 2.2, swing)] {
-        p.push(part(ARMADILLO_LEG, [x, 3.0, z], Quat::from_rotation_x(phase)));
-    }
-    p
-}
-
 const WOLF_PLATE: Rgb = [210, 170, 153];
 const WOLF_BODY_ARMOR: &[Cuboid] = &[
     cube([-3.5, 7.0, -5.8], [3.5, 12.6, 4.0], WOLF_PLATE, 16),

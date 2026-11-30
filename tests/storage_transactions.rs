@@ -71,7 +71,7 @@ enum Form {
     /// Two chests forming one 54-slot container, the second half east.
     DoubleChest,
     /// A cart on a detector rail (read by the comparator), or on a plain
-    /// rail under a feeding hopper.
+    /// rail under a feeding hopper and over a draining one.
     Cart(CartKind, bool),
     /// The player's own ender inventory (no block, no comparator).
     Ender,
@@ -537,7 +537,11 @@ impl Harness {
                 let above = at + IVec3::Y;
                 self.put(above, r::hopper(4, false));
                 self.put(above + IVec3::Y, Block::CHEST);
-                if !matches!(kind.form, Form::Cart(..)) {
+                // v1.0 second gap round R15 (AUT-05): a cart's rail sits on
+                // the draining hopper (`BaseRailBlock.canSurvive`'s
+                // `canSupportRigidBlock`: the hopper's rim), which unloads it
+                // (`HopperBlockEntity.suckInItems` from a container entity).
+                {
                     let below = at - IVec3::Y;
                     if self.world.get_block(below) != Some(r::hopper(4, false)) {
                         self.world.set_block(below, r::hopper(4, false));

@@ -413,11 +413,14 @@ impl StorageScreen<'_> {
         let Some(furnace) = self.world.furnace_mut(pos) else { return };
         // v0.18 Track 5: the same take teaches the recipes the tally holds.
         let (kind, used): (_, Vec<Item>) = (furnace.kind, furnace.recipes_used.iter().map(|r| r.recipe).collect());
-        let Some(xp) = furnace.take_output_xp(before, || entities.roll()) else {
+        let Some(awards) = furnace.take_output_awards(before, || entities.roll()) else {
             return;
         };
         self.session.recipe_book.cooked(kind, &used);
-        self.entities.spawn_xp(self.session.player.pos, xp);
+        // v1.0 second gap round R15: one `ExperienceOrb.award` per recipe.
+        for xp in awards {
+            self.entities.spawn_xp(self.session.player.pos, xp);
+        }
     }
 
     /// Shift-click (`QUICK_MOVE`): the whole stack in `slot` moves to the

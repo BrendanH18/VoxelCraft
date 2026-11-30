@@ -3,7 +3,7 @@
 
 use glam::{DVec3, IVec3};
 
-use crate::audio::sounds::{Material, Sound};
+use crate::audio::sounds::Sound;
 use crate::world::block::{Block, Facing};
 use crate::world::colour_blocks::straw_bed;
 
@@ -45,7 +45,7 @@ impl Game {
         self.body.actions.reset();
         self.session.cancel_mining();
         self.session.cancel_consumption();
-        self.audio.play(Sound::Step(Material::Snow), None, 0.6, (0.8, 0.9));
+        // Java plays no sound for lying down (R16 removed the stand-in).
     }
 
     /// The checks every sleeper goes through: beds explode outside the
@@ -151,7 +151,6 @@ impl Game {
         agent.previous_pos = at;
         agent.remaining = 0;
         self.occupy_straw_bed(head, at);
-        self.audio.play(Sound::Step(Material::Snow), Some(at), 0.6, (0.8, 0.9));
         (changed, Ok(()))
     }
 

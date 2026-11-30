@@ -9,7 +9,7 @@ use glam::{DVec3, Quat, Vec3};
 
 use super::crystal::Crystals;
 use super::dragon::{Dragon, DragonFireball, Fight, Phase, Wild};
-use super::model::{Cuboid, EntityMesh, Rgb, cube, glass, push_cuboid};
+use super::model::{Cuboid, EntityMesh, EntityVertex, Rgb, cube, push_cuboid};
 
 const SCALE: Rgb = [30, 26, 36];
 const BELLY: Rgb = [44, 38, 52];
@@ -83,40 +83,108 @@ pub fn build_fight(fight: &Fight, crystals: &Crystals, camera: DVec3, time: f32,
     build_gateway_beams(fight, camera, time, out);
 }
 
-/// v1.0 gap Track 4: End gateway beams (`TheEndGatewayRenderer`, through
-/// `BeaconRenderer.submitBeaconBeam`): a spinning column of radius 0.15 and
-/// a translucent glow of 0.175, magenta while the gateway spawns and
-/// purple while it cools down, from `height` below the block to `height`
-/// above it. Drawn within the renderer's view distance of 256 blocks.
+/// v1.0 gap Track 4: End gateway beams (`TheEndGatewayRenderer`), drawn
+/// within the renderer's view distance of 256 blocks. v1.0 second gap
+/// round R8b: Java's textured beam (`BeaconRenderer.submitBeaconBeam`
+/// with `end_gateway_beam`, solid radius 0.15 and glow 0.175), magenta
+/// while the gateway spawns and purple while it cools down, from `height`
+/// below the block to `height` above it.
 fn build_gateway_beams(fight: &Fight, camera: DVec3, time: f32, out: &mut EntityMesh) {
     use crate::color::DyeColor;
     const VIEW: f64 = 256.0;
     let top = crate::world::terrain::Dimension::End.max_y();
     let partial = fight.partial_tick();
+    // `Math.floorMod(gameTime, 40) + partialTicks`, from the frame clock.
+    let animation = (time * 20.0).rem_euclid(40.0);
     for g in &fight.gateway_entities.list {
-        let Some((_, height, spawning)) = g.beam(partial, top) else { continue };
+        let Some((scale, height, spawning)) = g.beam(partial, top) else { continue };
         let base = g.pos.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
         if (base - camera).length_squared() > VIEW * VIEW {
             continue;
         }
         let color = if spawning { DyeColor::Magenta.rgb() } else { DyeColor::Purple.rgb() };
-        let rel = (base - camera).as_vec3();
-        let spin = Quat::from_rotation_y(time * 2.25 * 0.1);
-        // Model pixels: 16 to a block.
-        let (lo, hi) = (-height as f32 * 16.0, height as f32 * 16.0);
-        let inner = glass([-2.4, lo, -2.4], [2.4, hi, 2.4], color, 10);
-        let glow = glass([-2.8, lo, -2.8], [2.8, hi, 2.8], color, 0);
-        for (j, c) in [inner, glow].iter().enumerate() {
-            push_cuboid(
-                out,
-                c,
-                &|v: Vec3| rel + spin * v / 16.0,
-                spin,
-                ([255, 255, 0, 255], 255),
-                ([0.0; 3], 0.0),
-                j as f32,
-            );
-        }
+        let beam = TexturedBeam {
+            layer: crate::world::end_blocks::GATEWAY_BEAM_TEX,
+            scale,
+            animation,
+            start: -height,
+            height: height * 2,
+            color,
+            solid_radius: 0.15,
+            glow_radius: 0.175,
+        };
+        beam.push((base - camera).as_vec3(), out);
+    }
+}
+
+/// v1.0 second gap round R8b: `BeaconRenderer.submitBeaconBeam`: a solid
+/// beam (four quads round a square of half-diagonal `solid_radius`, turned
+/// `animation * 2.25 - 45` degrees) and a glow (a square of half-side
+/// `glow_radius` that doesn't turn, at alpha 32), both textured with the
+/// beam texture scrolling along the beam, tinted `color` and at full
+/// brightness, from `start` to `start + height` blocks above the base.
+pub(crate) struct TexturedBeam {
+    pub layer: u16,
+    pub scale: f32,
+    /// `animationTime`: game ticks modulo 40 with the partial tick.
+    pub animation: f32,
+    pub start: i32,
+    pub height: i32,
+    pub color: [u8; 3],
+    pub solid_radius: f32,
+    pub glow_radius: f32,
+}
+
+impl TexturedBeam {
+    /// Pushes the beam whose base centre is `rel` (camera-relative): the
+    /// solid quads with the opaque triangles, the glow with the blended ones.
+    pub(crate) fn push(&self, rel: Vec3, out: &mut EntityMesh) {
+        let frac = |x: f32| x - x.floor();
+        let end = self.start + self.height;
+        let scroll = if self.height < 0 { self.animation } else { -self.animation };
+        let v_off = frac(scroll * 0.2 - (scroll * 0.1).floor());
+        let spin = Quat::from_rotation_y((self.animation * 2.25 - 45.0).to_radians());
+        let r = self.solid_radius;
+        let vv2 = -1.0 + v_off;
+        let vv1 = self.height as f32 * self.scale * (0.5 / r) + vv2;
+        let solid = [(0.0, r), (r, 0.0), (-r, 0.0), (0.0, -r)];
+        let [r0, g0, b0] = self.color;
+        let place = |x: f32, y: i32, z: f32, rot: Quat| rel + rot * Vec3::new(x, y as f32, z);
+        let quads = |c: [(f32, f32); 4]| {
+            // `renderPart`: wn to en, es to ws, en to es, ws to wn.
+            let [wn, en, ws, es] = c;
+            [(wn, en), (es, ws), (en, es), (ws, wn)]
+        };
+        let emit = |list: &mut Vec<EntityVertex>, c: [(f32, f32); 4], rot: Quat, vv1: f32, material: u8, alpha: u8| {
+            for (a, b) in quads(c) {
+                // `renderQuad`: a at the top and bottom, then b at the
+                // bottom and top, as one quad (two triangles).
+                let corners = [
+                    (place(a.0, end, a.1, rot), [1.0, vv1]),
+                    (place(a.0, self.start, a.1, rot), [1.0, vv2]),
+                    (place(b.0, self.start, b.1, rot), [0.0, vv2]),
+                    (place(b.0, end, b.1, rot), [0.0, vv1]),
+                ];
+                for i in [0, 1, 2, 0, 2, 3] {
+                    let (pos, uv) = corners[i];
+                    list.push(EntityVertex {
+                        pos: pos.to_array(),
+                        uv,
+                        color: [r0, g0, b0, alpha],
+                        // Full brightness (light 15728880): emissive.
+                        light: [255, 255, 0, 255],
+                        torch: [255, material, self.layer as u8, (self.layer >> 8) as u8],
+                    });
+                }
+            }
+        };
+        // The solid beam: the block atlas (material 2), opaque.
+        emit(out, solid, spin, vv1, 2, 255);
+        // The glow: material 8, blended at `ARGB.color(32, color)`.
+        let g = self.glow_radius;
+        let glow = [(-g, -g), (g, -g), (-g, g), (g, g)];
+        let vv1 = self.height as f32 * self.scale + vv2;
+        emit(out.translucent_mut(), glow, Quat::IDENTITY, vv1, 8, 32);
     }
 }
 
@@ -354,4 +422,69 @@ fn rays(out: &mut EntityMesh, center: Vec3, t: f32) {
 
 fn wrap(a: f32) -> f32 {
     (a + 180.0).rem_euclid(360.0) - 180.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// v1.0 second gap round R8b: the gateway beam is
+    /// `BeaconRenderer.submitBeaconBeam`'s: four solid quads round a square
+    /// of half-diagonal 0.15 turned `animationTime * 2.25 - 45` degrees, in
+    /// the block atlas at the gateway beam's layer and opaque; four glow
+    /// quads round a 0.35 square that doesn't turn, blended at alpha 32;
+    /// both from `start` to `start + height`, the texture scrolled by
+    /// `frac(scroll * 0.2 - floor(scroll * 0.1))` and stretched by
+    /// `height * scale * (0.5 / radius)` (the glow by `height * scale`).
+    #[test]
+    fn the_gateway_beam_is_javas_textured_beam() {
+        let layer = crate::world::end_blocks::GATEWAY_BEAM_TEX;
+        let beam = TexturedBeam {
+            layer,
+            scale: 0.5,
+            animation: 20.0,
+            start: -10,
+            height: 20,
+            color: [10, 20, 30],
+            solid_radius: 0.15,
+            glow_radius: 0.175,
+        };
+        let mut out = EntityMesh::default();
+        beam.push(Vec3::ZERO, &mut out);
+        let (solid, glow) = (&out[..], out.translucent());
+        assert_eq!((solid.len(), glow.len()), (24, 24));
+        let layer_of = |v: &EntityVertex| u16::from(v.torch[2]) | u16::from(v.torch[3]) << 8;
+        assert!(solid.iter().all(|v| v.torch[1] == 2 && layer_of(v) == layer && v.color == [10, 20, 30, 255]));
+        assert!(glow.iter().all(|v| v.torch[1] == 8 && layer_of(v) == layer && v.color == [10, 20, 30, 32]));
+        assert!(solid.iter().chain(glow).all(|v| v.light[3] == 255), "full brightness");
+        assert!(solid.iter().chain(glow).all(|v| v.pos[1] == -10.0 || v.pos[1] == 10.0));
+        // Turned 20 * 2.25 - 45 = 0 degrees: the solid corners sit on the axes.
+        for v in solid {
+            let r = Vec3::new(v.pos[0], 0.0, v.pos[2]).length();
+            assert!((r - 0.15).abs() < 1e-6 && (v.pos[0].abs() < 1e-6 || v.pos[2].abs() < 1e-6), "{:?}", v.pos);
+        }
+        for v in glow {
+            assert!((v.pos[0].abs() - 0.175).abs() < 1e-6 && (v.pos[2].abs() - 0.175).abs() < 1e-6);
+        }
+        // scroll -20: frac(-4 - floor(-2)) = 0, so v runs from -1 at the
+        // bottom to -1 + 20 * 0.5 * (0.5 / 0.15) at the top.
+        let (bottom, top) = (-1.0, -1.0 + 20.0 * 0.5 * (0.5 / 0.15));
+        for v in solid {
+            let want = if v.pos[1] > 0.0 { top } else { bottom };
+            assert!((v.uv[1] - want).abs() < 1e-4, "{:?}", v.uv);
+        }
+        assert!(glow.iter().all(|v| (v.uv[1] - if v.pos[1] > 0.0 { 9.0 } else { -1.0 }).abs() < 1e-4));
+        // Each quad faces as Java's does: the solid quads outward.
+        for q in solid.chunks(6) {
+            let p = |i: usize| Vec3::from_array(q[i].pos);
+            let normal = (p(1) - p(0)).cross(p(2) - p(0));
+            let centre = (p(0) + p(2)) / 2.0;
+            assert!(normal.dot(Vec3::new(centre.x, 0.0, centre.z)) > 0.0);
+        }
+        // Another tick turns it 2.25 degrees.
+        let mut turned = EntityMesh::default();
+        TexturedBeam { animation: 21.0, ..beam }.push(Vec3::ZERO, &mut turned);
+        let a = Vec3::from_array(turned[0].pos).with_y(0.0);
+        assert!((a.z.atan2(a.x) - Vec3::from_array(out[0].pos).with_y(0.0).z.atan2(out[0].pos[0])).abs() > 0.03);
+    }
 }

@@ -160,6 +160,15 @@ const MERGE_INTERVAL: f32 = 0.5;
 /// Player melee: cooldown between hits.
 pub const ATTACK_COOLDOWN: f64 = 0.5;
 
+/// v1.0 second gap round R16: which of a mob's voice sounds
+/// (`getAmbientSound`, `getHurtSound`, `getDeathSound`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cry {
+    Ambient,
+    Hurt,
+    Death,
+}
+
 /// Sounds entities make (the game maps them to audio).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MobSound {
@@ -169,6 +178,9 @@ pub enum MobSound {
     /// A wandering trader finished its Invisibility potion (true) or milk (false).
     TraderDrink(bool),
     BoatPaddle(bool),
+    /// v1.0 second gap round R15: a boat's splash over a bubble column
+    /// (`getSwimSplashSound`, `entity.generic.splash`).
+    BoatSplash,
     /// A creeper lit its fuse.
     Fuse,
     /// A skeleton loosed an arrow.
@@ -220,8 +232,37 @@ pub enum MobSound {
     /// v1.0 gap Track 3b: camels sitting, standing and dashing, and
     /// horses, donkeys, mules, zombie horses and llamas made mad.
     Mount(mounts::Cue),
-    /// v1.0 final Track F4: a mob's own footstep (`playStepSound`).
-    Step(mob_steps::StepCue),
+    /// v1.0 final Track F4: a mob's own footstep (`playStepSound`), in
+    /// the mob's sound category (v1.0 second gap round R16: every mob).
+    Step(MobKind, mob_steps::StepCue),
+    /// v1.0 second gap round R16: a mob swimming (`waterSwimSound`), at
+    /// this volume in hundredths, in the mob's sound category.
+    Swim(MobKind, mob_steps::StepCue, u8),
+    /// v1.0 second gap round R16: `Entity.playStepSound`, the block's own
+    /// step sound, for a mob without its own.
+    BlockStep(MobKind, crate::world::block::Block),
+    /// v1.0 second gap round R16: `AbstractHorse.playStepSound` on this
+    /// block (a snow layer above counts), with the ridden horse's gallop
+    /// counter after this step; `horse` for a horse proper, which breathes
+    /// on one gallop in ten (`Horse.playGallopSound`).
+    HorseStep {
+        baby: bool,
+        horse: bool,
+        gallop: Option<u32>,
+        block: crate::world::block::Block,
+    },
+    /// v1.0 second gap round R16: a slime or magma cube of this size
+    /// landing (true: its squish) or jumping ([`mob_steps::cube_hop`]).
+    CubeHop(MobKind, u8, bool),
+    /// v1.0 second gap round R16: a tiny slime's or magma cube's
+    /// `hurt_small` or `death_small`.
+    SmallCube(MobKind, Cry),
+    /// v1.0 second gap round R16: a baby's call or cry: its own sound set
+    /// where Java gives it one, at `getVoicePitch`'s baby pitch.
+    Baby(MobKind, Cry),
+    /// v1.0 second gap round R16: `Goat.playStepSound` (`entity.goat.step`
+    /// at volume 0.15; the long jump's landing is [`MobSound::Goat`]).
+    GoatStep,
     /// v1.0 final Track F4: a baby turtle's hurt (false) or death (true)
     /// cry (`entity.turtle.hurt_baby`, `death_baby`).
     BabyTurtle(bool),
@@ -257,6 +298,9 @@ pub enum MobSound {
     CushionBroken(u8),
     /// R11: leads tied, untied, breaking and sheared off.
     Lead(leash::Cue),
+    /// R11b: a cow's, pig's or chicken's call in its sound variant: the
+    /// variant and the call (0 ambient, 1 hurt, 2 death).
+    Farm(animals::FarmVoice, u8),
 }
 
 /// Something an entity did that the game needs to react to.
@@ -407,6 +451,16 @@ pub enum EntityEvent {
     /// handles the mobs; `cause` is the death message. `credit_player` marks
     /// a deflected ghast fireball so the mobs it kills drop loot.
     Explosion {
+        center: DVec3,
+        power: f32,
+        cause: crate::simulation::damage::Cause,
+        credit_player: bool,
+    },
+    /// v1.0 second gap round R8b: an [`EntityEvent::Explosion`] of primed
+    /// TNT that came through a portal (`PrimedTnt.usedPortal`): its blast
+    /// neither breaks Nether portal blocks nor is slowed by them
+    /// (`USED_PORTAL_DAMAGE_CALCULATOR`).
+    PortalTntExplosion {
         center: DVec3,
         power: f32,
         cause: crate::simulation::damage::Cause,
@@ -1152,6 +1206,9 @@ pub struct Target {
     pub blocking: bool,
     /// Selected food for animal temptation, shared by every input device.
     pub held_item: Option<crate::item::Item>,
+    /// R11b: the off-hand item, which `TemptGoal.shouldFollow` and
+    /// `BegGoal.playerHoldingInteresting` read as well as the main hand.
+    pub offhand_item: Option<crate::item::Item>,
     pub on_ground: bool,
     pub in_water: bool,
     /// `Player.isSwimming`: sprint-swimming (dolphins swim along).
@@ -1207,6 +1264,12 @@ impl Target {
         }
     }
 
+    /// R11b: whether either hand holds an item `wanted` accepts (Java's
+    /// `getItemInHand` over both `InteractionHand`s).
+    pub fn holds(&self, wanted: impl Fn(crate::item::Item) -> bool) -> bool {
+        self.held_item.is_some_and(&wanted) || self.offhand_item.is_some_and(&wanted)
+    }
+
     /// The player's eye position.
     pub fn eye(&self) -> DVec3 {
         self.pos + DVec3::Y * self.eye_height()
@@ -1259,6 +1322,7 @@ impl Target {
             shape: crate::player::SHAPE,
             gold_armor: false,
             held_item: None,
+            offhand_item: None,
             on_ground: true,
             in_water: false,
             swimming: false,
@@ -1919,6 +1983,16 @@ impl Entities {
         }
         aquatic::on_spawn(&mut mob, &mut self.rng);
         animals::on_spawn(&mut mob, &mut self.rng);
+        // R11b: `Cow`, `Pig` and `Chicken.finalizeSpawn`'s
+        // `pickRandomSoundVariant` (any of the kind's variants, classic
+        // included), from a roll of its own so the shared stream is unchanged.
+        let voices = animals::FarmVoice::of(kind);
+        if !voices.is_empty()
+            && let Some(a) = mob.animal.as_mut()
+        {
+            let mut roll = Rng::new(pos.x.to_bits().rotate_left(19) ^ pos.z.to_bits() ^ yaw.to_bits() as u64 ^ 0x50D);
+            a.sound_variant = voices[roll.next_int(voices.len() as u32) as usize];
+        }
         // `Mob.finalizeSpawn`'s follow-range bonus and the zombie family's
         // `handleAttributes`, drawn last so earlier rolls keep their order.
         zombie::finalize_spawn(&mut mob, special, true, &mut self.rng);
@@ -4413,6 +4487,8 @@ mod tests {
         let world = Grid::flat(10);
         let mut e = Entities::new(6);
         e.spawn(MobKind::Cow, DVec3::new(0.5, 10.0, 0.5));
+        // R11b: the classic sound variant (spawns pick one at random).
+        e.mobs[0].animal.as_mut().unwrap().sound_variant = None;
         let c = ctx(DVec3::new(30.0, 10.0, 0.0));
         let sounds = |events: Vec<EntityEvent>| -> Vec<MobSound> {
             events
@@ -5989,6 +6065,28 @@ mod tests {
         e.orbs.push(orb::XpOrb::new(3, DVec3::new(1.0, 10.0, 0.5), &mut rng));
         e.explode_with(&world, center, 4.0, false, false);
         assert_eq!((e.items.len(), e.items[0].health, e.orbs.len()), (1, 5, 0));
+    }
+
+    /// v1.0 second gap round R15 (ENV-03): a bolt destroys a dropped
+    /// bundle or shulker box and it spills what it holds, as an explosion's
+    /// does (`ItemEntity.hurtServer`'s `onDestroyed`).
+    #[test]
+    fn a_container_item_struck_by_lightning_spills_its_contents() {
+        use crate::content::bundle;
+        use crate::inventory::{Stack, components::Payload};
+        let mut e = Entities::new(9);
+        let mut rng = Rng::new(2);
+        let held = [Stack::new(crate::item::Item::DIAMOND, 3), Stack::new(crate::item::Item::STICK, 5)];
+        let at = DVec3::new(1.0, 10.0, 0.5);
+        let filled = Stack::new(bundle::BUNDLE, 1).with_payload(Payload::Bundle(held.to_vec()));
+        e.items.push(ItemEntity::new(filled, at, DVec3::ZERO, 0.0, &mut rng));
+        let shulker = crate::content::shulker_box::item(None);
+        let boxed = Stack::new(shulker, 1).with_payload(Payload::Container(vec![None, Some(held[1])]));
+        e.items.push(ItemEntity::new(boxed, at, DVec3::ZERO, 0.0, &mut rng));
+        e.thunder_hit_objects(at);
+        let stacks: Vec<Stack> = e.items.iter().map(|i| i.stack).collect();
+        assert_eq!(stacks, [held[0], held[1], held[1]], "the containers are gone, their stacks left");
+        assert!(e.items.iter().all(|i| i.pos == at && i.vel.y == 4.0));
     }
 
     #[test]

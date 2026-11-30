@@ -39,6 +39,9 @@ pub(in crate::app) struct TextField {
     start: Cell<usize>,
     /// Grey text shown while the field is empty.
     hint: String,
+    /// v1.0 R17b: drawn as a sign's line in this colour
+    /// (`AbstractSignEditScreen`): centred, no box, no shadow.
+    sign: Option<Color>,
 }
 
 impl TextField {
@@ -51,6 +54,7 @@ impl TextField {
             max_width: None,
             start: Cell::new(0),
             hint: String::new(),
+            sign: None,
         }
     }
 
@@ -58,6 +62,12 @@ impl TextField {
         let mut field = Self::new(max);
         field.set(text);
         field
+    }
+
+    /// v1.0 R17b: draws the field as a line of sign text in `colour`.
+    pub fn on_sign(mut self, colour: Color) -> Self {
+        self.sign = Some(colour);
+        self
     }
 
     /// Limits typing to `width` font pixels (see `max_width`).
@@ -306,7 +316,32 @@ impl TextField {
         }
     }
 
+    /// v1.0 R17b: `extractSignText` for one line: the whole line centred
+    /// on the rect, the caret an underscore after the text or a bar of the
+    /// line's height before a character, the selection behind it.
+    fn draw_sign_line(&self, ui: &mut Ui, [x, y, w, _]: Rect, colour: Color, focused: bool, caret: bool) {
+        let left = (x + w / 2.0 - (Ui::text_width(&self.text) / 2.0).floor()).floor();
+        ui.text_flat(left, y, &self.text, colour);
+        let at = |i: usize| if i == 0 { 0.0 } else { Ui::text_width(&self.text[..i]) + 1.0 };
+        let (a, b) = self.selection();
+        if focused && a != b {
+            ui.rect(left + at(a) - 1.0, y - 1.0, at(b) - at(a), 10.0, SELECTION);
+        }
+        if caret {
+            let cx = left + at(self.cursor);
+            if self.cursor == self.text.len() {
+                ui.text_flat(cx, y, "_", colour);
+            } else {
+                ui.rect(cx - 1.0, y - 1.0, 1.0, 10.0, [colour[0], colour[1], colour[2], 1.0]);
+            }
+        }
+    }
+
     pub fn draw(&self, ui: &mut Ui, [x, y, w, h]: Rect, focused: bool, caret: bool, enabled: bool) {
+        if let Some(colour) = self.sign {
+            self.draw_sign_line(ui, [x, y, w, h], colour, focused, caret);
+            return;
+        }
         ui.rect(x, y, w, h, if focused { WHITE } else { BORDER });
         ui.rect(x + 1.0, y + 1.0, w - 2.0, h - 2.0, [0.0, 0.0, 0.0, 1.0]);
         let width = Self::inner(w);

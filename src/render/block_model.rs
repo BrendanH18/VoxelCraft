@@ -291,6 +291,27 @@ fn model_vertices(
             quad([v(1., 0., 0.), v(0., 0., 1.), v(0., 1., 1.), v(1., 1., 0.)], tex[0], 0.9, 1, None, false);
             return;
         }
+        // v1.0 second gap round R6: a falling or moving block drawn from
+        // Java's baked faces (an anvil, a piston) shows its placed model.
+        if m.lid.is_none()
+            && m.swing.is_none()
+            && let Some(faces) = crate::mesh::java_block_faces(m.block)
+        {
+            drop(quad);
+            for f in faces {
+                let corners = f.corners.map(Vec3::from_array);
+                for i in [0, 1, 2, 2, 3, 0] {
+                    out.push(BlockVertex {
+                        pos: place(corners[i]).to_array(),
+                        uv: f.uv[i],
+                        layer: u32::from(f.layer),
+                        light: [m.sky_light, FACE_SHADE[f.shade.min(5)], m.block_light],
+                        tint: m.tint,
+                    });
+                }
+            }
+            return;
+        }
         // Falling blocks and every item model share the item's boxes.
         let boxes = shape::item_boxes(m.block);
         for (i, bx) in boxes.as_slice().iter().enumerate() {

@@ -114,6 +114,16 @@ pub(in crate::app) struct Waiting<H: TitleHost> {
 
 /// Backs up the world in `dir` on another thread behind a waiting screen,
 /// then pops it and runs `done` with the result.
+/// v1.0 R17b: `makeBackupAndShowToast`'s toast for a backup of `dir`:
+/// "Backed up: dir" with its size in whole megabytes (rounded up), or
+/// "Backup failed" with the reason.
+pub(super) fn backup_toast<H: TitleHost>(host: &mut H, dir: &str, made: Made) {
+    match made {
+        Ok((_, size)) => host.toast(&format!("Backed up: {dir}"), &format!("Size: {} MB", size.div_ceil(1_048_576))),
+        Err(e) => host.toast("Backup failed", &e),
+    }
+}
+
 pub(super) fn backup<H: TitleHost>(
     host: &H,
     dir: &str,

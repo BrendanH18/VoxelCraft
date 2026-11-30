@@ -427,6 +427,8 @@ impl PlayerSession {
         block = crate::world::wall_states::reshaped(block, |d| world.get_block(cell + d).unwrap_or(Block::AIR));
         // Complete validation before rolling vine age or changing neighbor/drop rules.
         block = world.placed_vine_age(cell, block)?;
+        // v1.0 second gap round R15: `RepeaterBlock.getStateForPlacement`'s lock.
+        block = world.placed_repeater(cell, block);
         world.touch_redstone_ore(hit);
         if kind == Kind::Block {
             world.before_overworld_place(cell, block);

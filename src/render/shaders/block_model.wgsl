@@ -113,7 +113,8 @@ fn sample_block(uv: vec2<f32>, layer: u32) -> vec4<f32> {
 }
 
 
-// Item icons, addressed as layers from 4096 on (see `tex::ITEM_BASE`).
+// Item icons, addressed as layers from 8192 on (see `tex::ITEM_BASE`; v1.0
+// second gap round R6 moved it from 4096 for block layers 4096 and up).
 @group(1) @binding(2) var items: texture_2d_array<f32>;
 
 struct VsOut {
@@ -255,9 +256,9 @@ fn shade_fragment(in: VsOut) -> Shaded {
     let normal = select(face_normal, -face_normal, dot(face_normal, -in.rel) < 0.0);
     let layer = in.layer & ~GLINT_FLAG;
     // Both arrays are sampled so derivatives stay in uniform control flow.
-    let block = sample_block(in.uv, min(layer, 4095u));
-    let icon = textureSample(items, blocks_sampler, in.uv, max(layer, 4096u) - 4096u);
-    let tex = select(block, icon, layer >= 4096u);
+    let block = sample_block(in.uv, min(layer, 8191u));
+    let icon = textureSample(items, blocks_sampler, in.uv, max(layer, 8192u) - 8192u);
+    let tex = select(block, icon, layer >= 8192u);
     let l = in.light.xz / (4.0 - 3.0 * in.light.xz);
     let torch = l.y * vec3<f32>(1.0, 0.86, 0.66);
     let sky = l.x * g.params.z * daylight_tint(normal);

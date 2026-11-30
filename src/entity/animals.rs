@@ -62,6 +62,59 @@ pub struct State {
     pub partner: Option<(u32, DVec3)>,
     /// `BreedGoal.tick` reached `breed()` with this partner this tick.
     pub breed_now: Option<u32>,
+    /// R11b: a cow's, pig's or chicken's sound variant other than `classic`
+    /// (saved as `sound_variant`, its registry name, only when set).
+    pub sound_variant: Option<FarmVoice>,
+}
+
+/// R11b: Java 26.3's non-classic sound variants (`cow_sound_variant`,
+/// `pig_sound_variant`, `chicken_sound_variant`): `CowSoundVariants`'
+/// `moody`, `PigSoundVariants`' `big` and `mini`, `ChickenSoundVariants`'
+/// `picky`. `finalizeSpawn` picks one of a kind's variants at random
+/// (`pickRandomSoundVariant`, classic included); a bred baby keeps the
+/// classic default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FarmVoice {
+    CowMoody,
+    PigBig,
+    PigMini,
+    ChickenPicky,
+}
+
+impl FarmVoice {
+    /// The registry name, without `minecraft:`.
+    pub fn name(self) -> &'static str {
+        match self {
+            FarmVoice::CowMoody => "moody",
+            FarmVoice::PigBig => "big",
+            FarmVoice::PigMini => "mini",
+            FarmVoice::ChickenPicky => "picky",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        let name = name.strip_prefix("minecraft:").unwrap_or(name);
+        [FarmVoice::CowMoody, FarmVoice::PigBig, FarmVoice::PigMini, FarmVoice::ChickenPicky]
+            .into_iter()
+            .find(|v| v.name() == name)
+    }
+
+    /// A kind's sound variants in registry order, `None` for `classic`.
+    pub fn of(kind: MobKind) -> &'static [Option<FarmVoice>] {
+        match kind {
+            MobKind::Cow => &[None, Some(FarmVoice::CowMoody)],
+            MobKind::Pig => &[None, Some(FarmVoice::PigBig), Some(FarmVoice::PigMini)],
+            MobKind::Chicken => &[None, Some(FarmVoice::ChickenPicky)],
+            _ => &[],
+        }
+    }
+
+    /// Whether this variant's sounds belong to `kind` and age: pigs' and
+    /// chickens' variants have their classic baby sounds (`baby_sounds`), a
+    /// cow's have none.
+    fn speaks(self, kind: MobKind, baby: bool) -> bool {
+        FarmVoice::of(kind).contains(&Some(self)) && (kind == MobKind::Cow || !baby)
+    }
 }
 impl State {
     pub fn new(pos: DVec3) -> Self {
@@ -101,6 +154,7 @@ impl State {
             screaming: false,
             partner: None,
             breed_now: None,
+            sound_variant: None,
         }
     }
 }
@@ -720,9 +774,15 @@ pub fn inherit_color(a: DyeColor, b: DyeColor, rng: &mut Rng) -> DyeColor {
     }
 }
 pub(super) fn save(a: &State) -> Value {
-    json!({"love":a.love,"love_by":a.love_by.map(|p|p.0),"courtship":a.courtship,"home":a.home.to_array(),"pregnant":a.pregnant,"owner":a.owner.map(|p|p.0),"sitting":a.sitting,"collar":a.collar as u8,"growth":a.growth,"grazing":a.grazing,"variant":a.variant, "trusted":a.trusted.map(|p|p.map(|p|p.0)), "mouth":a.mouth.map(|s|crate::inventory::stack_to_string(Some(s))), "mouth_time":a.mouth_time, "perched":a.perched, "horns":a.horns, "horn_kind":a.horn_kind, "screaming":a.screaming, "ram_cooldown":a.ram_cooldown, "jump_cooldown":a.jump_cooldown})
+    let mut v = json!({"love":a.love,"love_by":a.love_by.map(|p|p.0),"courtship":a.courtship,"home":a.home.to_array(),"pregnant":a.pregnant,"owner":a.owner.map(|p|p.0),"sitting":a.sitting,"collar":a.collar as u8,"growth":a.growth,"grazing":a.grazing,"variant":a.variant, "trusted":a.trusted.map(|p|p.map(|p|p.0)), "mouth":a.mouth.map(|s|crate::inventory::stack_to_string(Some(s))), "mouth_time":a.mouth_time, "perched":a.perched, "horns":a.horns, "horn_kind":a.horn_kind, "screaming":a.screaming, "ram_cooldown":a.ram_cooldown, "jump_cooldown":a.jump_cooldown});
+    // R11b: written only when set.
+    if let Some(s) = a.sound_variant {
+        v["sound_variant"] = json!(s.name());
+    }
+    v
 }
 pub(super) fn load(a: &mut State, v: &Value) {
+    a.sound_variant = v["sound_variant"].as_str().and_then(FarmVoice::from_name);
     let timer =
         |key: &str, max: f32| v[key].as_f64().filter(|f| f.is_finite()).unwrap_or(0.0).clamp(0.0, max as f64) as f32;
     a.variant = v["variant"].as_u64().unwrap_or(0).min(8) as u8;
@@ -806,6 +866,23 @@ impl Mob {
         match &self.animal {
             Some(a) if has_farm_variant(self.kind) => crate::content::farm_variant::FarmVariant::from_index(a.variant),
             _ => Default::default(),
+        }
+    }
+
+    /// R11b: `sound` in this mob's sound variant: a moody cow's, big or mini
+    /// pig's or picky chicken's ambient, hurt and death calls (`getSoundSet`;
+    /// babies of pigs and chickens keep the classic baby sounds).
+    pub(crate) fn voiced(&self, sound: super::MobSound) -> super::MobSound {
+        use super::MobSound as S;
+        let Some(v) = self.animal.as_ref().and_then(|a| a.sound_variant) else { return sound };
+        if !v.speaks(self.kind, self.is_baby()) {
+            return sound;
+        }
+        match sound {
+            S::Ambient(k) if k == self.kind => S::Farm(v, 0),
+            S::Hurt(k) if k == self.kind => S::Farm(v, 1),
+            S::Death(k) if k == self.kind => S::Farm(v, 2),
+            other => other,
         }
     }
 
@@ -1820,5 +1897,61 @@ mod tests {
         for k in [MobKind::Dolphin, MobKind::Villager, MobKind::IronGolem, MobKind::Tadpole, MobKind::Allay] {
             assert!(!k.is_java_animal(), "{k:?}");
         }
+    }
+}
+
+/// R11b: the cow, pig and chicken sound variants.
+#[cfg(test)]
+mod sound_variants {
+    use super::*;
+    use crate::entity::{Entities, MobSound as S};
+
+    #[test]
+    fn spawns_pick_a_sound_variant_and_bred_babies_keep_the_classic() {
+        for kind in [MobKind::Cow, MobKind::Pig, MobKind::Chicken] {
+            let mut e = Entities::new(3);
+            for i in 0..120 {
+                e.spawn(kind, DVec3::new(i as f64 * 1.37, 64.0, i as f64 * 0.91));
+            }
+            for v in FarmVoice::of(kind) {
+                let n = e.mobs.iter().filter(|m| m.animal.as_ref().unwrap().sound_variant == *v).count();
+                // `getRandom`: each of the kind's variants about equally often.
+                let share = 120 / FarmVoice::of(kind).len();
+                assert!(n > share / 3, "{kind:?} {v:?}: {n} of 120");
+            }
+            e.spawn_baby(kind, DVec3::ZERO);
+            assert_eq!(e.mobs.last().unwrap().animal.as_ref().unwrap().sound_variant, None, "bred: classic");
+        }
+        assert!(FarmVoice::of(MobKind::Sheep).is_empty() && FarmVoice::of(MobKind::Mooshroom).is_empty());
+    }
+
+    #[test]
+    fn sound_variants_save_only_when_set_and_voice_their_calls() {
+        let mut a = State::new(DVec3::ZERO);
+        assert!(save(&a).get("sound_variant").is_none(), "written only when set");
+        a.sound_variant = Some(FarmVoice::PigMini);
+        let v = save(&a);
+        assert_eq!(v["sound_variant"], "mini");
+        let mut back = State::new(DVec3::ZERO);
+        load(&mut back, &v);
+        assert_eq!(back.sound_variant, Some(FarmVoice::PigMini));
+        let mut old = State::new(DVec3::ZERO);
+        load(&mut old, &serde_json::json!({"variant": 1}));
+        assert_eq!(old.sound_variant, None, "an older save is classic");
+        // Calls.
+        let mut pig = Mob::new(MobKind::Pig, DVec3::ZERO, 0.0);
+        pig.animal.as_mut().unwrap().sound_variant = Some(FarmVoice::PigBig);
+        assert_eq!(pig.voiced(S::Ambient(MobKind::Pig)), S::Farm(FarmVoice::PigBig, 0));
+        assert_eq!(pig.voiced(S::Hurt(MobKind::Pig)), S::Farm(FarmVoice::PigBig, 1));
+        assert_eq!(pig.voiced(S::Death(MobKind::Pig)), S::Farm(FarmVoice::PigBig, 2));
+        pig.baby = true;
+        pig.age = -24000;
+        assert_eq!(pig.voiced(S::Ambient(MobKind::Pig)), S::Ambient(MobKind::Pig), "a piglet's baby sounds");
+        let mut calf = Mob::new(MobKind::Cow, DVec3::ZERO, 0.0);
+        calf.baby = true;
+        calf.age = -24000;
+        calf.animal.as_mut().unwrap().sound_variant = Some(FarmVoice::CowMoody);
+        assert_eq!(calf.voiced(S::Ambient(MobKind::Cow)), S::Farm(FarmVoice::CowMoody, 0), "cows have no baby set");
+        assert_eq!(FarmVoice::from_name("minecraft:picky"), Some(FarmVoice::ChickenPicky));
     }
 }

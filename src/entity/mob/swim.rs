@@ -322,8 +322,9 @@ impl Mob {
         self.blocked = hit.horizontal;
     }
 
-    /// `maxUpStep` (the `STEP_HEIGHT` attribute).
-    pub(super) fn step_height(&self) -> f64 {
+    /// `maxUpStep` (the `STEP_HEIGHT` attribute); v1.0 second gap round
+    /// R15: piston pushes step by it too.
+    pub(crate) fn step_height(&self) -> f64 {
         match self.kind {
             MobKind::Turtle | MobKind::Axolotl | MobKind::Frog => 1.0,
             // `AbstractHorse.createBaseHorseAttributes` (v1.0 Track 7);
@@ -407,6 +408,7 @@ impl Mob {
                     self.set_yrot(rng.next_f32() * 360.0);
                 }
                 self.on_ground = false;
+                self.flopped = true;
             }
         }
         if self.kind == MobKind::Blaze && !self.on_ground && dm.y < 0.0 {
