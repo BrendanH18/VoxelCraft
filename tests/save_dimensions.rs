@@ -17,7 +17,7 @@ use serde_json::Value;
 use voxelcraft::optimize::{self, Progress};
 use voxelcraft::world::block::Block;
 use voxelcraft::world::region::{REGION_DIR, RegionStore};
-use voxelcraft::world::storage::{LevelInfo, SavedChunks, Storage};
+use voxelcraft::world::storage::{LevelInfo, SavedChunks, Storage, VERSION_KEY};
 use voxelcraft::world::terrain::{Dimension, Generation, Generator};
 use voxelcraft::world::{REGION_KEY, World};
 
@@ -120,7 +120,12 @@ fn nether_and_end_save_and_reload_without_loss() {
         let list: Vec<_> = chunks.iter().map(|(p, c)| (*p, c.clone())).collect();
         storage.save(&level, &list).unwrap();
         let (again, reread) = (storage.load_level().unwrap(), storage.load_chunks().unwrap());
-        assert_eq!(again.props, level.props, "{d:?}");
+        // Every key comes back; the save names this version as its writer.
+        assert_eq!(again.props[VERSION_KEY], env!("CARGO_PKG_VERSION"), "{d:?}");
+        let keys: std::collections::BTreeSet<_> = again.props.keys().chain(level.props.keys()).collect();
+        for k in keys.into_iter().filter(|k| k.as_str() != VERSION_KEY) {
+            assert_eq!(again.props.get(k), level.props.get(k), "{d:?}: {k}");
+        }
         assert_eq!(reread.len(), chunks.len());
         for (p, c) in &chunks {
             let r = &reread[p];
