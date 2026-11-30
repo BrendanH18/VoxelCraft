@@ -295,12 +295,12 @@ impl Generator {
         self.java_placed_in(blocks, base, Pass::Vegetal, b, sea);
     }
 
-    fn java_placed_in(
-        &self,
+    fn java_placed_in<'g>(
+        &'g self,
         blocks: &mut [Block; CHUNK_VOLUME],
         base: IVec3,
         pass: Pass,
-        mut b: Base,
+        mut b: Base<'g>,
         wanted: impl Fn(&str) -> bool,
     ) {
         let noise = Perlin::new(self.seed ^ SALT);
