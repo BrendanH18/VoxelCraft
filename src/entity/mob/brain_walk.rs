@@ -433,6 +433,51 @@ impl Mob {
         Some(at.floor().as_ivec3())
     }
 
+    /// R13b: the villager's panic package (`getPanicPackage(0.5)`): with no
+    /// walk target, `SetWalkTargetAwayFrom` (the nearest hostile, then the
+    /// player that hurt it within 100 ticks, at 0.75) within 6 blocks of it
+    /// sets one of ten tries of `LandRandomPos.getPosAway(16, 7)`;
+    /// otherwise `VillageBoundRandomStroll(0.75, 2, 2)` strolls nearby (or
+    /// toward the village). The core package's `MoveToTargetSink` walks it.
+    pub(crate) fn panic_walk<W: MobWorld + ?Sized>(
+        &mut self,
+        world: &W,
+        ctx: &Ctx,
+        rng: &mut Rng,
+    ) -> Option<(Option<DVec3>, f64)> {
+        const RUNAWAY: f32 = 0.75;
+        if self.walking.walk.is_none() {
+            let hostile = self.villager.as_ref().and_then(|v| v.hostile).map(|h| h.1);
+            let attacker = self
+                .hurt_by
+                .filter(|_| self.hurt_by_mob_ticks <= 100)
+                .and_then(|(foe, _)| match foe {
+                    goals::Foe::Player(id) => ctx.players.iter().find(|t| t.id == id && t.alive).map(|t| t.pos),
+                    _ => None,
+                });
+            let away = [hostile, attacker].into_iter().flatten().find(|z| self.pos.distance_squared(*z) < 36.0);
+            if let Some(z) = away {
+                for _ in 0..10 {
+                    if let Some(p) = self.land_pos_away(world, ctx, rng, 0.0, 16.0, 7, z) {
+                        self.set_walk(Some(Walk { to: WalkTo::Point(p), speed: RUNAWAY, close: 0 }));
+                        break;
+                    }
+                }
+            } else {
+                let at = match self.walking.toward_village.filter(|_| !self.walking.in_village) {
+                    Some(c) => self.pos_towards(world, ctx, rng, 2, 2, c, std::f64::consts::FRAC_PI_2),
+                    None => self.random_pos(world, ctx, rng, 2, 2, true),
+                };
+                self.set_walk(at.map(|p| Walk {
+                    to: WalkTo::Point(p.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)),
+                    speed: RUNAWAY,
+                    close: 0,
+                }));
+            }
+        }
+        self.walk_sink(world, ctx, rng, (150, 250))
+    }
+
     /// The ground speed of a walk's speed modifier (a baby piglin's
     /// `SPEED_MODIFIER_BABY` raises its base by 0.2).
     fn walk_speed(&self, modifier: f32) -> f64 {

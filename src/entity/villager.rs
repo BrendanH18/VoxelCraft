@@ -235,6 +235,9 @@ pub struct Villager {
     /// game's own walking speeds. Not saved.
     pub(crate) goal_modifier: Option<f32>,
     pub fleeing: bool,
+    /// R13b: `NEAREST_HOSTILE`: the hostile's uid and where it stands (the
+    /// sense pass keeps the position live). Not saved.
+    pub(crate) hostile: Option<(u32, DVec3)>,
     pub(crate) growth: f32,
     pub(crate) active: bool,
     /// Host-only discount retained for compatibility with old saves.
@@ -398,6 +401,7 @@ impl Villager {
             customer: None,
             goal: None,
             goal_modifier: None,
+            hostile: None,
             fleeing: false,
             seed,
             growth: 0.0,
@@ -1471,7 +1475,11 @@ impl Entities {
                         && (!o.effects.has(crate::simulation::effects::Effect::Invisibility) || d2 <= 4.0)
                         && super::mob::line_of_sight(world, eye, o.look_eye())
                 })
-                .map(|j| self.mobs[j].pos);
+                .map(|j| (self.mobs[j].uid, self.mobs[j].pos));
+            // R13b: `NEAREST_HOSTILE` (the entity, whose position the panic
+            // package reads live).
+            let hostile = threat;
+            let threat = threat.map(|t| t.1);
             let m = &mut self.mobs[i];
             if !m.alive() || !world.entity_ticking(m.pos.floor().as_ivec3()) {
                 continue;
@@ -1548,9 +1556,11 @@ impl Entities {
             // the raid package's at × 1.4.
             v.goal_modifier = (threat.is_none() && v.bell_hide > 0.0 && v.hide_walk)
                 .then_some(if v.raid_hide { 0.7 } else { 0.625 });
-            v.goal = if let Some(z) = threat {
-                let d = (m.pos - z) * DVec3::new(1.0, 0.0, 1.0);
-                Some(m.pos + d.normalize_or_zero() * 10.0)
+            v.hostile = hostile;
+            // R13b: the panic package walks `WALK_TARGET` itself (each tick,
+            // `Mob::panic_walk`).
+            v.goal = if threat.is_some() {
+                None
             } else if v.bell_hide > 0.0 {
                 // R13b: the hiding place `LocateHidingPlace` chose, while its
                 // walk target stands.

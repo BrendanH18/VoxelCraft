@@ -3412,9 +3412,15 @@ impl Mob {
                 self.walking.walk = None;
                 return (None, 0.0);
             }
+            if v.fleeing && self.kind == MobKind::Villager {
+                // R13b: `VillagerGoalPackages.getPanicPackage`.
+                let Some(wish) = self.panic_walk(world, ctx, rng) else { return (None, 0.0) };
+                self.open_path_doors(world, events);
+                return wish;
+            }
             if v.goal.is_some() {
                 // The game's own walks (home, job site, bell, crops, a
-                // partner, fleeing) take `WALK_TARGET`.
+                // partner) take `WALK_TARGET`.
                 self.walking.walk = None;
             } else if self.kind == MobKind::Villager {
                 // v1.0 gap Track 2e: the brain's idle movement replaces the

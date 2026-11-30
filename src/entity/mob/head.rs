@@ -1937,6 +1937,13 @@ impl crate::entity::Entities {
                     _ => None,
                 };
             }
+            // R13b: `NEAREST_HOSTILE` holds the entity: its position is live.
+            if let Some((uid, _)) = self.mobs[i].villager.as_ref().and_then(|v| v.hostile) {
+                let at = by_uid.get(&uid).map(|&j| &self.mobs[j]).filter(|o| o.alive()).map(|o| o.pos);
+                if let Some(v) = self.mobs[i].villager.as_mut() {
+                    v.hostile = at.map(|p| (uid, p));
+                }
+            }
             // `VillageBoundRandomStroll`'s village test, every sensor scan.
             let m = &self.mobs[i];
             if m.kind == MobKind::Villager
