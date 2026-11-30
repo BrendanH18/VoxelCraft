@@ -8,13 +8,15 @@
 //! Values stay in Java's units as `CamelAnimation` writes them: rotations
 //! in degrees (`degreeVec`) and positions in pixels (`posVec`, y up). The
 //! camel model ([`super::mounts::camel`]) turns them into its own axes.
-//! The idle animation (ears and tail) and the walk stay with the model's
-//! own motion; `CamelBabyAnimation`'s calf keyframes aren't separate (a
-//! calf draws the adult model scaled down).
+//! v1.0 second gap round R6: also `CAMEL_WALK` and `CAMEL_IDLE` (the
+//! model root's sway and the ears' flicks with them).
 
 /// The camel model's animated parts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bone {
+    Root,
+    LeftEar,
+    RightEar,
     Body,
     Head,
     Tail,
@@ -24,7 +26,7 @@ pub enum Bone {
     RightHindLeg,
 }
 
-const BONES: usize = 7;
+const BONES: usize = 10;
 
 #[derive(Clone, Copy)]
 enum Lerp {
@@ -354,6 +356,127 @@ pub const DASH: Anim = Anim {
     ],
 };
 
+/// v1.0 second gap round R6: `CAMEL_WALK`, played by `applyWalk(pos, speed, 2,
+/// 2.5)`: the whole camel sways, the head nods, the legs step and lift, the
+/// ears flick and the tail swings.
+pub const WALK: Anim = Anim {
+    length: 1.5,
+    looping: true,
+    channels: &[
+        rot(Root, &[c(0.0, [0.0, 0.0, 2.5]), c(1.0, [0.0, 0.0, -2.5]), c(1.5, [0.0, 0.0, 2.5])]),
+        rot(
+            Head,
+            &[
+                c(0.0, [2.5, 0.0, 0.0]),
+                c(0.375, [-2.5, 0.0, 0.0]),
+                c(0.75, [2.5, 0.0, 0.0]),
+                c(1.125, [-2.5, 0.0, 0.0]),
+                c(1.5, [2.5, 0.0, 0.0]),
+            ],
+        ),
+        rot(RightFrontLeg, &[c(0.0, [22.5, 0.0, 0.0]), c(0.75, [-22.5, 0.0, 0.0]), c(1.5, [22.5, 0.0, 0.0])]),
+        pos(
+            RightFrontLeg,
+            &[c(0.0, [0.0, 0.0, 0.0]), c(0.4583, [0.0, 4.0, 0.0]), c(0.75, [0.0, 0.0, 0.0]), c(1.5, [0.0, 0.0, 0.0])],
+        ),
+        rot(LeftFrontLeg, &[c(0.0, [-22.5, 0.0, 0.0]), c(0.75, [22.5, 0.0, 0.0]), c(1.5, [-22.5, 0.0, 0.0])]),
+        pos(
+            LeftFrontLeg,
+            &[c(0.0, [0.0, 0.0, 0.0]), c(0.75, [0.0, 0.0, 0.0]), c(1.2083, [0.0, 4.0, 0.0]), c(1.5, [0.0, 0.0, 0.0])],
+        ),
+        rot(
+            LeftHindLeg,
+            &[
+                c(0.0, [-20.4, 0.0, 0.0]),
+                c(0.75, [22.5, 0.0, 0.0]),
+                l(1.375, [-22.5, 0.0, 0.0]),
+                l(1.5, [-20.4, 0.0, 0.0]),
+            ],
+        ),
+        pos(
+            LeftHindLeg,
+            &[
+                c(0.0, [0.0, -0.21, 0.0]),
+                c(0.75, [0.0, 0.0, 0.0]),
+                c(1.0833, [0.0, 4.0, 0.0]),
+                l(1.375, [0.0, 0.0, 0.0]),
+                l(1.5, [0.0, -0.21, 0.0]),
+            ],
+        ),
+        rot(RightHindLeg, &[c(0.0, [22.5, 0.0, 0.0]), c(0.625, [-22.5, 0.0, 0.0]), c(1.5, [22.5, 0.0, 0.0])]),
+        pos(
+            RightHindLeg,
+            &[c(0.0, [0.0, 0.0, 0.0]), c(0.375, [0.0, 4.0, 0.0]), c(0.625, [0.0, 0.0, 0.0]), c(1.5, [0.0, 0.0, 0.0])],
+        ),
+        rot(
+            LeftEar,
+            &[
+                c(0.0, [0.0, 0.0, 0.0]),
+                c(0.375, [0.0, 0.0, -22.5]),
+                c(0.75, [0.0, 0.0, 0.0]),
+                c(1.125, [0.0, 0.0, -22.5]),
+                c(1.5, [0.0, 0.0, 0.0]),
+            ],
+        ),
+        rot(
+            RightEar,
+            &[
+                c(0.0, [0.0, 0.0, 0.0]),
+                c(0.375, [0.0, 0.0, 22.5]),
+                c(0.75, [0.0, 0.0, 0.0]),
+                c(1.125, [0.0, 0.0, 22.5]),
+                c(1.5, [0.0, 0.0, 0.0]),
+            ],
+        ),
+        rot(
+            Tail,
+            &[
+                c(0.0, [15.94102, -8.42106, 20.94102]),
+                c(0.75, [15.94102, 8.42106, -20.94102]),
+                c(1.5, [15.94102, -8.42106, 20.94102]),
+            ],
+        ),
+    ],
+};
+/// v1.0 second gap round R6: `CAMEL_IDLE`: the tail swings, the head dips
+/// and the ears flick.
+pub const IDLE: Anim = Anim {
+    length: 4.0,
+    looping: false,
+    channels: &[
+        rot(
+            Tail,
+            &[
+                c(0.0, [5.0, 0.0, 0.0]),
+                c(1.0, [4.98107, 0.43523, -4.98107]),
+                c(3.0, [4.9872, -0.29424, 3.36745]),
+                c(4.0, [5.0, 0.0, 0.0]),
+            ],
+        ),
+        rot(Head, &[c(0.0, [0.0, 0.0, 0.0]), c(2.0, [-2.5, 0.0, 0.0]), c(4.0, [0.0, 0.0, 0.0])]),
+        rot(
+            LeftEar,
+            &[
+                c(2.5, [0.0, 0.0, -45.0]),
+                c(2.625, [0.0, 0.0, 22.5]),
+                c(2.75, [0.0, 0.0, -45.0]),
+                c(2.875, [0.0, 0.0, 22.5]),
+                c(3.0, [0.0, 0.0, -45.0]),
+            ],
+        ),
+        rot(
+            RightEar,
+            &[
+                c(2.5, [0.0, 0.0, 45.0]),
+                c(2.625, [0.0, 0.0, -22.5]),
+                c(2.75, [0.0, 0.0, 45.0]),
+                c(2.875, [0.0, 0.0, -22.5]),
+                c(3.0, [0.0, 0.0, 45.0]),
+            ],
+        ),
+    ],
+};
+
 /// The animations' summed offsets per bone (`offsetRotation`, degrees, and
 /// `offsetPos`, pixels), as Java adds each applied animation to the part.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -401,13 +524,24 @@ impl Anim {
     /// Adds this animation at `ticks` since it started (`getTimeInMillis`,
     /// whole milliseconds) to `out`.
     pub fn apply(&self, ticks: f32, out: &mut Offsets) {
+        self.apply_scaled(ticks, 1.0, out);
+    }
+
+    /// v1.0 second gap round R6: `KeyframeAnimation.applyWalk`: the walk
+    /// position times `speed_factor` as the time (in ticks), the strength
+    /// `min(speed * scale_factor, 1)`.
+    pub fn apply_walk(&self, pos: f32, speed: f32, k: crate::entity::motion::KeyframeWalk, out: &mut Offsets) {
+        self.apply_scaled(pos * k.speed_factor, (speed * k.scale_factor).min(1.0), out);
+    }
+
+    fn apply_scaled(&self, ticks: f32, scale: f32, out: &mut Offsets) {
         let secs = (ticks * 50.0) as i64 as f32 / 1000.0;
         let secs = if self.looping { secs % self.length } else { secs };
         for ch in self.channels {
             let v = sample(ch.keys, secs);
             let slot = if ch.position { &mut out.pos[ch.bone as usize] } else { &mut out.rot[ch.bone as usize] };
             for i in 0..3 {
-                slot[i] += v[i];
+                slot[i] += v[i] * scale;
             }
         }
     }

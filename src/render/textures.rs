@@ -122,6 +122,10 @@ pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
     if (tex::FIRE_1..tex::FIRE_1_END).contains(&layer) {
         return fire_1::packed(layer - tex::FIRE_1, x, y);
     }
+    // v1.0 second gap round R6: the Java models' art.
+    if (voxelcraft::content::model_art::TEX..voxelcraft::content::model_art::TEX_END).contains(&layer) {
+        return voxelcraft::content::model_art::pixel(layer, x, y);
+    }
     // v1.0 gap track 6b: the item models' plant layers.
     if (voxelcraft::content::item_models::DIODE_TEX..voxelcraft::content::item_models::DIODE_TEX_END).contains(&layer) {
         return voxelcraft::content::item_models::diode_pixel(layer, x, y);

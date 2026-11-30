@@ -410,8 +410,12 @@ impl System {
             }
         } else if crate::world::bubble::is_column(block) {
             // `BubbleColumnBlock.animateTick`: a bubble rises (or, over magma,
-            // sinks) through every cell. VoxelCraft has no whirlpool ambience.
+            // sinks) through every cell, and one time in 200 the column's
+            // ambience (v1.0 second gap round R15) plays at the block.
             let down = crate::world::bubble::drags(block);
+            if self.rng.next_int(200) == 0 && self.bubble_sounds.len() < 16 {
+                self.bubble_sounds.push((base, down));
+            }
             let mut pos = base + random_vec(&mut self.rng);
             pos.y = base.y + if down { 0.8 } else { 0.0 };
             let mut b = Burst::new(Kind::Bubble, pos, 1);

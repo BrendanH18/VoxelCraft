@@ -8,6 +8,8 @@ impl Game {
         // (the Overworld, the Nether, the End): first those before the
         // host's, then the host's, then those after it ([`super::levels`]).
         self.tick_levels(true);
+        // v1.0 second gap round R8b: the curse's particle ages and goes.
+        self.elder_curse = self.elder_curse.map(|a| a + 1).filter(|&a| a < crate::entity::model::CURSE_TICKS);
         self.tick_attended();
         self.tick_levels(false);
         self.take_pearl_trip();
@@ -408,6 +410,36 @@ impl Game {
         landed(&self.world, &mut self.session);
         for bot in self.agents.players.values_mut().filter(|b| b.active) {
             landed(&self.world, &mut bot.agent.session);
+        }
+        // v1.0 second gap round R15: a falling anvil hurts the mobs and the
+        // players (not creative or spectating) in its cell as it lands.
+        if !self.world.anvil_hits().is_empty() {
+            let hits = self.world.anvil_hits().to_vec();
+            self.mobs.entities.stalactite_hits(&hits);
+            let under = |s: &voxelcraft::session::PlayerSession| {
+                let (min, max) = s.player.collision_shape().aabb(s.player.pos);
+                let exposed = !matches!(s.mode, GameMode::Creative | GameMode::Spectator);
+                hits.iter()
+                    .filter(|(p, _)| p.as_dvec3().cmplt(max).all() && (p.as_dvec3() + DVec3::ONE).cmpgt(min).all())
+                    .map(|&(_, d)| d)
+                    .fold(0.0, f32::max)
+                    * f32::from(u8::from(exposed))
+            };
+            let host = under(&self.session);
+            if host > 0.0 {
+                self.damage_player_armored(host, voxelcraft::simulation::damage::Cause::FALLING_ANVIL);
+            }
+            for bot in self.agents.players.values_mut().filter(|b| b.active) {
+                let damage = under(&bot.agent.session);
+                if damage > 0.0 {
+                    bot.agent.hurt(
+                        damage,
+                        voxelcraft::simulation::damage::Cause::FALLING_ANVIL,
+                        DVec3::ZERO,
+                        &mut self.mobs.entities,
+                    );
+                }
+            }
         }
         if self.world.has_deferred_dispenses() {
             // v0.17 Track C2: dispensers dress players in front of them too.

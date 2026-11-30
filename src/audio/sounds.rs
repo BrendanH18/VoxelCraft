@@ -309,6 +309,9 @@ pub enum Sound {
     /// (`voxelcraft::event_cues`): frames, paintings, armor stands, anchors,
     /// buckets, throws, eating, shulkers, frogs and more.
     Event(voxelcraft::event_cues::Cue),
+    /// v1.0 second gap round R15: bubble columns, anvils, workstations,
+    /// lecterns and the bolt's impact (`voxelcraft::env_cues`).
+    Environment(voxelcraft::env_cues::Cue),
 }
 
 /// v1.0 gap Track 5c: Java's `PORTAL_AMBIENT`, `PORTAL_TRIGGER` and
@@ -431,7 +434,8 @@ impl Sound {
     const COMBAT_END: usize = Self::STEP_END + voxelcraft::combat_cues::Cue::ALL.len();
     const BUILDING_END: usize = Self::COMBAT_END + super::building::Cue::ALL.len();
     const LEAD_END: usize = Self::BUILDING_END + crate::entity::leash::Cue::ALL.len();
-    pub const COUNT: usize = Self::LEAD_END + voxelcraft::event_cues::Cue::ALL.len();
+    const EVENT_END: usize = Self::LEAD_END + voxelcraft::event_cues::Cue::ALL.len();
+    pub const COUNT: usize = Self::EVENT_END + voxelcraft::env_cues::Cue::ALL.len();
 
     /// Dense index in `0..COUNT`.
     pub fn key(self) -> usize {
@@ -478,6 +482,7 @@ impl Sound {
             Sound::Building(c) => Self::COMBAT_END + c as usize,
             Sound::Lead(c) => Self::BUILDING_END + c as usize,
             Sound::Event(c) => Self::LEAD_END + c.index(),
+            Sound::Environment(c) => Self::EVENT_END + c as usize,
             Sound::Note(i) => 3 * M + 27 + Voice::ALL.len() * CALLS + i as usize,
             Sound::Thunder => Self::BASE_COUNT - 1,
             Sound::Bell => Self::BASE_COUNT - 4,
@@ -627,6 +632,7 @@ impl Sound {
             .chain(super::building::Cue::ALL.map(Sound::Building))
             .chain(crate::entity::leash::Cue::ALL.map(Sound::Lead))
             .chain(voxelcraft::event_cues::Cue::ALL.iter().map(|&c| Sound::Event(c)))
+            .chain(voxelcraft::env_cues::Cue::ALL.map(Sound::Environment))
     }
 
     /// Stable sound name used when exporting or identifying samples.
@@ -669,6 +675,7 @@ impl Sound {
             Sound::Building(c) => c.event().replace('.', "_"),
             Sound::Lead(c) => c.key().replace('.', "_"),
             Sound::Event(c) => c.event().replace('.', "_"),
+            Sound::Environment(c) => c.event().replace('.', "_"),
             Sound::Thunder => "lightning_thunder".into(),
             Sound::HoneySlide => "honey_block_slide".into(),
             Sound::HoneyDrink => "honey_drink".into(),
@@ -893,6 +900,9 @@ impl Sound {
                     Category::Players => SoundSource::Players,
                 }
             }
+            Sound::Environment(voxelcraft::env_cues::Cue::LightningImpact) => SoundSource::Weather,
+            Sound::Environment(c) if c.ui() => SoundSource::Ui,
+            Sound::Environment(_) => SoundSource::Blocks,
             Sound::Mob(voice, _) => voice.source(),
         }
     }
@@ -932,6 +942,7 @@ impl Sound {
             Sound::Building(_) => 2,
             Sound::Lead(_) => 2,
             Sound::Event(_) => 2,
+            Sound::Environment(_) => 2,
             Sound::Warden(_) | Sound::Sculk(_) => 2,
             Sound::Sniffer(_) | Sound::Weapon(_) => 2,
             Sound::Step(_) => 4,
@@ -1009,6 +1020,7 @@ impl Sound {
             Sound::Building(c) => super::building::render(c, &mut rng),
             Sound::Lead(c) => super::leads::render(c, &mut rng),
             Sound::Event(c) => super::event_sounds::render(c, &mut rng),
+            Sound::Environment(c) => super::environment::render(c, &mut rng),
             Sound::Thunder => thunder(&mut rng),
             Sound::HoneySlide => honey_sound(&mut rng, 0.35),
             Sound::HoneyDrink => honey_sound(&mut rng, 0.22),

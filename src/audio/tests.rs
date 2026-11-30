@@ -824,7 +824,7 @@ fn the_audio_thread_renders_a_first_use_then_plays_it() {
     let (mixer_tx, mixer_rx) = crossbeam_channel::bounded(16);
     let (stop_tx, stop_rx) = crossbeam_channel::bounded::<()>(0);
     let served = Arc::clone(&bank);
-    let thread = std::thread::spawn(move || serve(&served, &synth_rx, &mixer_tx, &stop_rx));
+    let thread = std::thread::spawn(move || serve(&served, &synth_rx, &mixer_tx, &stop_rx, None));
     let (step, ..) = block_sounds::play(Block::STONE, BlockCue::Step).unwrap();
     let (brk, ..) = block_sounds::play(Block::STONE, BlockCue::Break).unwrap();
     assert!(Bank::lazy(step) && !bank.is_ready(step) && !bank.is_ready(brk));

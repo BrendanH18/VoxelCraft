@@ -91,6 +91,9 @@ fn block_entities_save_and_reload() {
         ejecting_loot: Some(0),
         // v0.18 Track 4: a spawn egg's mob is saved too.
         entity: Some(crate::entity::MobKind::Slime),
+        // R8b: the display mob's spin isn't saved.
+        spin: 0.0,
+        o_spin: 0.0,
     };
     let v = vault::Vault {
         rewarded: vec![0, 9],

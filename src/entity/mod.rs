@@ -180,6 +180,9 @@ pub enum MobSound {
     /// A wandering trader finished its Invisibility potion (true) or milk (false).
     TraderDrink(bool),
     BoatPaddle(bool),
+    /// v1.0 second gap round R15: a boat's splash over a bubble column
+    /// (`getSwimSplashSound`, `entity.generic.splash`).
+    BoatSplash,
     /// A creeper lit its fuse.
     Fuse,
     /// A skeleton loosed an arrow.
@@ -462,6 +465,16 @@ pub enum EntityEvent {
         cause: crate::simulation::damage::Cause,
         credit_player: bool,
     },
+    /// v1.0 second gap round R8b: an [`EntityEvent::Explosion`] of primed
+    /// TNT that came through a portal (`PrimedTnt.usedPortal`): its blast
+    /// neither breaks Nether portal blocks nor is slowed by them
+    /// (`USED_PORTAL_DAMAGE_CALCULATOR`).
+    PortalTntExplosion {
+        center: DVec3,
+        power: f32,
+        cause: crate::simulation::damage::Cause,
+        credit_player: bool,
+    },
     /// v0.17 Track D1: a TNT minecart's blast (`MinecartTNT.explode`, a TNT
     /// explosion). A cart that had been primed spares rails and the blocks
     /// under them (`getBlockExplosionResistance`, `shouldBlockExplode`).
@@ -602,6 +615,12 @@ pub enum EntityEvent {
     },
     /// The Ender Dragon flew through this block: remove it, without drops.
     BreakBlock {
+        cell: IVec3,
+    },
+    /// v1.0 second gap round R12b: a zombie's `ZombieAttackTurtleEggGoal`
+    /// broke the turtle egg at `cell` (`removeBlock`, no drops; poof
+    /// particles and the egg's break sound).
+    ZombieBrokeEgg {
         cell: IVec3,
     },
     /// v1.0 gap Track 2f: level event 2001 (`addDestroyBlockEffect` and the
@@ -6038,6 +6057,28 @@ mod tests {
         e.orbs.push(orb::XpOrb::new(3, DVec3::new(1.0, 10.0, 0.5), &mut rng));
         e.explode_with(&world, center, 4.0, false, false);
         assert_eq!((e.items.len(), e.items[0].health, e.orbs.len()), (1, 5, 0));
+    }
+
+    /// v1.0 second gap round R15 (ENV-03): a bolt destroys a dropped
+    /// bundle or shulker box and it spills what it holds, as an explosion's
+    /// does (`ItemEntity.hurtServer`'s `onDestroyed`).
+    #[test]
+    fn a_container_item_struck_by_lightning_spills_its_contents() {
+        use crate::content::bundle;
+        use crate::inventory::{Stack, components::Payload};
+        let mut e = Entities::new(9);
+        let mut rng = Rng::new(2);
+        let held = [Stack::new(crate::item::Item::DIAMOND, 3), Stack::new(crate::item::Item::STICK, 5)];
+        let at = DVec3::new(1.0, 10.0, 0.5);
+        let filled = Stack::new(bundle::BUNDLE, 1).with_payload(Payload::Bundle(held.to_vec()));
+        e.items.push(ItemEntity::new(filled, at, DVec3::ZERO, 0.0, &mut rng));
+        let shulker = crate::content::shulker_box::item(None);
+        let boxed = Stack::new(shulker, 1).with_payload(Payload::Container(vec![None, Some(held[1])]));
+        e.items.push(ItemEntity::new(boxed, at, DVec3::ZERO, 0.0, &mut rng));
+        e.thunder_hit_objects(at);
+        let stacks: Vec<Stack> = e.items.iter().map(|i| i.stack).collect();
+        assert_eq!(stacks, [held[0], held[1], held[1]], "the containers are gone, their stacks left");
+        assert!(e.items.iter().all(|i| i.pos == at && i.vel.y == 4.0));
     }
 
     #[test]

@@ -36,10 +36,19 @@ pub struct Cloud {
     pub age: u32,
     clock: f64,
     victims: Vec<(u64, u32)>,
+    /// v1.0 second gap round R8b: ticks until it can use a portal again
+    /// (`Entity.portalCooldown`), saved as Java's `PortalCooldown`.
+    pub portal_cooldown: u16,
 }
 impl Cloud {
     pub fn new(pos: DVec3, potion: Potion, owner: Option<PlayerId>) -> Self {
-        Self { pos, potion, owner, radius: 3., age: 0, clock: 0., victims: Vec::new() }
+        Self { pos, potion, owner, radius: 3., age: 0, clock: 0., victims: Vec::new(), portal_cooldown: 0 }
+    }
+    /// v1.0 second gap round R8b: its box (`AreaEffectCloud.getDimensions`:
+    /// `scalable(radius * 2, 0.5)`), for the portal step.
+    pub fn aabb(&self) -> (DVec3, DVec3) {
+        let r = f64::from(self.radius);
+        (self.pos - DVec3::new(r, 0.0, r), self.pos + DVec3::new(r, 0.5, r))
     }
     fn contains(&self, pos: DVec3, min: DVec3, max: DVec3) -> bool {
         min.y < self.pos.y + 0.5
@@ -198,7 +207,7 @@ impl Cloud {
         true
     }
     pub fn save(&self) -> Value {
-        json!({"pos":self.pos.to_array(),"potion":self.potion.0,"owner":self.owner.map(|p|p.0),"radius":self.radius,"age":self.age,"clock":self.clock,"victims":self.victims})
+        json!({"pos":self.pos.to_array(),"potion":self.potion.0,"owner":self.owner.map(|p|p.0),"radius":self.radius,"age":self.age,"clock":self.clock,"victims":self.victims,"portal_cooldown":self.portal_cooldown})
     }
     pub fn load(v: &Value) -> Option<Self> {
         let pos = v["pos"].as_array().filter(|a| a.len() == 3)?;
@@ -211,6 +220,7 @@ impl Cloud {
             Self::new(pos, Potion(p as u8), v["owner"].as_u64().and_then(|i| u32::try_from(i).ok()).map(PlayerId));
         s.radius = v["radius"].as_f64().filter(|x| x.is_finite() && (0.5..=3.).contains(x))? as f32;
         s.age = v["age"].as_u64()?.min(610) as u32;
+        s.portal_cooldown = super::portal_travel::saved_cooldown(&v["portal_cooldown"]);
         s.clock = v["clock"].as_f64().filter(|x| x.is_finite() && (0.0..0.05).contains(x)).unwrap_or(0.);
         if let Some(a) = v["victims"].as_array() {
             s.victims = a

@@ -521,7 +521,7 @@ impl<W: MobWorld + ?Sized> Host for Animal<'_, W> {
 impl Mob {
     /// `FloatGoal.canUse`: deeper in water than `getFluidJumpThreshold`
     /// (0.4, or 0 for an eye below 0.4), or in lava.
-    fn float_can_use<W: MobWorld + ?Sized>(&self, world: &W) -> bool {
+    pub(super) fn float_can_use<W: MobWorld + ?Sized>(&self, world: &W) -> bool {
         let c = self.fluid_contact(world, false);
         let threshold = if self.eye_height() < 0.4 { 0.0 } else { 0.4 };
         c.water_height > threshold || c.in_lava()

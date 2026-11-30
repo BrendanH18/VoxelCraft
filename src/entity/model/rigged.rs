@@ -243,9 +243,9 @@ mod tests {
         }
     }
 
-    /// `AbstractEquineModel`: grazing lowers the head 7 pixels and turns it
-    /// down toward 125 degrees; rearing lifts the front legs 12 pixels and
-    /// carries them 4 back, the head 8 up and 8 back.
+    /// `AbstractEquineModel`: grazing lowers the head's pivot 7 pixels and
+    /// turns it down toward 125 degrees; rearing lifts the front legs 12
+    /// pixels and carries them 4 back, the head's pivot 8 up and 8 back.
     #[test]
     fn a_horse_grazes_and_rears_as_java_places_its_parts() {
         let mut m = Mob::new(MobKind::Horse, DVec3::ZERO, 0.0);
@@ -254,14 +254,24 @@ mod tests {
         let s = m.mount.as_mut().unwrap();
         (s.eat_anim, s.eat_anim_o) = (1.0, 1.0);
         let grazing = head(&m);
-        assert!((rest.pivot.y - grazing.pivot.y - 7.0).abs() < 1e-4);
         let down = (grazing.rot * Vec3::Z).y - (rest.rot * Vec3::Z).y;
         assert!(down < -0.5, "the muzzle points down: {down}");
+        // v1.0 second gap round R6: the head swings about Java's neck pivot
+        // (0, 20, 12), which grazing lowers 7 pixels: the head stays as far
+        // from it as at rest, and drops well below its rest place.
+        let neck = Vec3::new(0.0, 20.0, 12.0);
+        let reach = (rest.pivot - neck).length();
+        assert!(((grazing.pivot - (neck - Vec3::Y * 7.0)).length() - reach).abs() < 1e-3);
+        // The muzzle, ten pixels out along the head, drops well below its
+        // rest place.
+        let muzzle = |p: &Part| p.pivot + p.rot * Vec3::new(0.0, 0.0, 10.0);
+        assert!(muzzle(&grazing).y < muzzle(&rest).y - 7.0, "{} {}", muzzle(&grazing), muzzle(&rest));
         let s = m.mount.as_mut().unwrap();
         (s.eat_anim, s.eat_anim_o, s.stand_anim, s.stand_anim_o) = (0.0, 0.0, 1.0, 1.0);
         let p = pose(&m, 0.0, 1.0);
         assert!((p[1].pivot - Vec3::new(-3.5, 24.0, 3.0)).length() < 1e-4, "{}", p[1].pivot);
-        assert!((p[3].pivot - rest.pivot - Vec3::new(0.0, 8.0, -8.0)).length() < 1e-4);
+        // Rearing carries the neck 8 up and 8 back.
+        assert!(((p[3].pivot - (neck + Vec3::new(0.0, 8.0, -8.0))).length() - reach).abs() < 1e-3);
     }
 
     /// `GuardianModel`'s eye slides toward the side its target is on, and a
@@ -269,10 +279,15 @@ mod tests {
     #[test]
     fn a_guardian_s_eye_follows_its_target() {
         let m = Mob::new(MobKind::Guardian, DVec3::new(0.0, 64.0, 0.0), 0.0);
+        // v1.0 second gap round R6: the eye's pivot is Java's (0, 0, -8.25)
+        // in the head; the slide is added to it.
+        let at = |p: &Parts| p.iter().find(|p| std::ptr::eq(p.boxes, super::super::aquatic::GUARD_EYE)).unwrap().pivot;
+        let rest = at(&pose(&m, 0.0, 1.0));
+        assert!((rest - Vec3::new(0.0, 24.0, 8.25)).length() < 1e-4, "{rest}");
         let eye = |camera: DVec3| {
             let mut p = pose(&m, 0.0, 1.0);
             super::super::aquatic::track_eye(&m, camera, &mut p);
-            p.iter().find(|p| std::ptr::eq(p.boxes, super::super::aquatic::GUARD_EYE)).unwrap().pivot
+            at(&p) - rest
         };
         // Facing +X (yaw 0), its left is -Z in the world and +X in the model.
         let left = eye(DVec3::new(0.0, 70.0, -5.0));
@@ -306,7 +321,7 @@ mod tests {
     #[test]
     fn a_piglin_draws_its_crossbow_over_its_charge() {
         let mut m = Mob::new(MobKind::Piglin, DVec3::ZERO, 0.0);
-        m.nether.as_mut().unwrap().weapon = crate::entity::nether::Weapon::Crossbow;
+        m.set_nether_weapon(crate::entity::nether::Weapon::Crossbow);
         m.ai = super::super::Ai::Chase;
         let arm = |m: &Mob| pose(m, 0.0, 1.0)[3].rot;
         m.set_crossbow_draw(Some(0.0));

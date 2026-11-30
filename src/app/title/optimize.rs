@@ -60,15 +60,12 @@ impl OptimizeConfirm {
         if !backup {
             return Step::replace(OptimizeWorld::start(host, &dir, &name, erase, stale));
         }
-        // The upgrade starts once the backup is made.
-        Step::replace(prompts::backup(host, &self.dir, move |host: &mut H, made| match made {
-            Ok(_) => Step::push(OptimizeWorld::start(host, &dir, &name, erase, stale)),
-            // Java shows a toast and optimizes anyway; here, with no toast
-            // on the title screen, the player is told and nothing changes.
-            Err(e) => Step::push(Notice::new(
-                "Backup failed",
-                vec![e, "The world wasn't optimized. Check for free disk space, then try again.".into()],
-            )),
+        // The upgrade starts once the backup is made, or has failed: v1.0
+        // R17b, Java's toast says which, and the world is optimized either
+        // way (`conditionallyMakeBackupAndShowToast`).
+        Step::replace(prompts::backup(host, &self.dir, move |host: &mut H, made| {
+            prompts::backup_toast(host, &dir, made);
+            Step::push(OptimizeWorld::start(host, &dir, &name, erase, stale))
         }))
     }
 }

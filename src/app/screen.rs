@@ -621,6 +621,8 @@ impl Screen<'_> {
             if xp > 0 {
                 self.world.xp_drops.push((pos, xp));
             }
+            // v1.0 second gap round R15: level event 1042.
+            self.audio.env(voxelcraft::env_cues::Cue::GrindstoneUse, Some(pos.as_dvec3() + DVec3::splat(0.5)));
             return Some(result.output);
         }
         let Container::Anvil(pos) = *self.container else { return None };

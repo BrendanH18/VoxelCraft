@@ -1260,6 +1260,9 @@ impl Game {
         } else if let Container::Anvil(_) = self.body.container {
             // `AnvilScreen`'s title sits right of the hammer, at x 60.
             style::title(ui, px + 60.0, py + 6.0, title);
+        } else if let Container::Cartography(_) = self.body.container {
+            // v1.0 R17b: `CartographyTableScreen` raises its title 2 pixels.
+            style::title(ui, px + 8.0, py + 4.0, title);
         } else if let Container::Beacon(_) = self.body.container {
             // R14: `BeaconScreen.extractLabels` draws only its two power
             // labels, no title.
@@ -1336,7 +1339,8 @@ impl Game {
         for (r, x, y) in self.inventory_slots((sw, sh)) {
             // v0.18 Track 2: Java's slot frame, and the bigger frame of a
             // crafting or furnace result.
-            if matches!(r, SlotRef::CraftResult | SlotRef::FurnaceOutput) && !self.shows_armor() {
+            // v1.0 R17b: the cartography table's result too.
+            if matches!(r, SlotRef::CraftResult | SlotRef::FurnaceOutput | SlotRef::MapResult) && !self.shows_armor() {
                 style::big_slot(ui, x, y);
             }
             style::slot(ui, x, y);

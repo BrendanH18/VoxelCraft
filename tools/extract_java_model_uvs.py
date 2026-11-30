@@ -21,7 +21,14 @@ each blockstate variant (the model turned by its `x` and `y` without
 - `tests/fixtures/java/26.3/block_model_uvs.json`: every face's world
   rectangle and each vertex's position and Java UV, for the mesh test.
 
-Usage: extract_java_model_uvs.py JAR_DIR TABLES_RS FIXTURE_JSON
+- v1.0 second gap round R6: in the same file, `JAVA_FACES`, every face of
+  the models the detail quad can't hold baked as `FaceBakery` bakes them
+  (element rotations, rescale, uvlock, Java's facing and winding), and
+  the families' rows of face indices (`J_*`); and
+  `tests/fixtures/java/26.3/block_model_faces.json`, each row's baked faces
+  (direction, texture, turned, vertices and UVs) unrounded.
+
+Usage: extract_java_model_uvs.py JAR_DIR TABLES_RS FIXTURE_JSON BAKED_FIXTURE_JSON
 Numbers only are read from the jar; no texture is opened.
 """
 
@@ -223,6 +230,435 @@ def op_of(gf, lo, hi, verts, uvs):
     return SYMMETRIES.index(m) | OFFSETS.index(off) << 3 | (64 if edge else 0)
 
 
+# v1.0 second gap round R6: whole Java models baked as `FaceBakery` bakes
+# them, for the faces the 12-byte detail quad can't hold (texel offsets on
+# ambient-occluded faces, coordinates off the sixteenth grid, elements
+# turned by their own `rotation`). Directions in Java's order.
+DIRS = {
+    "down": (0, -1, 0),
+    "up": (0, 1, 0),
+    "north": (0, 0, -1),
+    "south": (0, 0, 1),
+    "west": (-1, 0, 0),
+    "east": (1, 0, 0),
+}
+# Positions in 1/4096 block, UVs in 1/4096 of the texture.
+UNIT = 4096
+
+
+def matmul(a, b):
+    return [[sum(a[i][k] * b[k][j] for k in range(3)) for j in range(3)] for i in range(3)]
+
+
+def apply(m, p):
+    return [sum(m[i][k] * p[k] for k in range(3)) for i in range(3)]
+
+
+def axis_rotation(axis, degrees):
+    """`Matrix4f.rotation(angle, unit axis)`: right-handed about +axis."""
+    import math
+
+    t = math.radians(degrees)
+    c, s = math.cos(t), math.sin(t)
+    if axis == "x":
+        return [[1, 0, 0], [0, c, -s], [0, s, c]]
+    if axis == "y":
+        return [[c, 0, s], [0, 1, 0], [-s, 0, c]]
+    return [[c, -s, 0], [s, c, 0], [0, 0, 1]]
+
+
+def element_transform(rot):
+    """`CuboidRotation.computeTransform`: the rotation, times the rescale
+    (1 / the largest component of each turned unit axis) when asked."""
+    if "axis" in rot:
+        m = axis_rotation(rot["axis"], rot["angle"]) if rot["angle"] else [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+    else:
+        # `EulerXYZRotation`: rotationZYX(z, y, x) = Rz * Ry * Rx.
+        m = matmul(
+            axis_rotation("z", rot.get("z", 0)),
+            matmul(axis_rotation("y", rot.get("y", 0)), axis_rotation("x", rot.get("x", 0))),
+        )
+    identity = all(abs(m[i][j] - (i == j)) < 1e-9 for i in range(3) for j in range(3))
+    if rot.get("rescale") and not identity:
+        scale = []
+        for a in range(3):
+            col = [m[i][a] for i in range(3)]
+            scale.append(1 / max(abs(c) for c in col))
+        m = [[m[i][j] * scale[j] for j in range(3)] for i in range(3)]
+    return m
+
+
+def state_matrix(xr, yr):
+    """The blockstate's turn (`Quadrant.fromXYAngles`: y's `BLOCK_ROT_Y`
+    after x's `BLOCK_ROT_X`, each -90 degrees a step)."""
+    m = matmul(axis_rotation("y", -yr), axis_rotation("x", -xr))
+    return [[round(v) for v in row] for row in m]
+
+
+def nearest(n):
+    """`Direction.getApproximateNearest`."""
+    best, product = None, -1e9
+    for name, d in DIRS.items():
+        p = n[0] * d[0] + n[1] * d[1] + n[2] * d[2]
+        if p > product:
+            best, product = name, p
+    return best
+
+
+def closest_facing(n):
+    """`FaceBakery.findClosestDirection`: the first direction (Java's
+    order) with the largest positive product, None for none."""
+    best, product = None, 0.0
+    for name, d in DIRS.items():
+        p = n[0] * d[0] + n[1] * d[1] + n[2] * d[2]
+        if p >= 0 and p > product:
+            best, product = name, p
+    return best
+
+
+L2G = {
+    "south": [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+    "east": axis_rotation("y", 90),
+    "west": axis_rotation("y", -90),
+    "north": axis_rotation("y", 180),
+    "up": axis_rotation("x", -90),
+    "down": axis_rotation("x", 90),
+}
+
+
+def inverse(m):
+    # Every matrix here is orthogonal.
+    return [[m[j][i] for j in range(3)] for i in range(3)]
+
+
+def uv_lock(state, face):
+    """`BlockModelRotation.WithUvLock.inverseFaceTransformation`: the
+    inverse of `BlockMath.getFaceTransformation(state, face)`."""
+    action = matmul(state, L2G[face])
+    side = nearest(apply(action, [0, 0, 1]))
+    return inverse(matmul(inverse(L2G[side]), action))
+
+
+def bake(jar, model, xr, yr, uvlock, keep):
+    """Every face of `model` turned by the blockstate's `x` and `y`
+    (`uvlock` as the variant says), as `FaceBakery.bakeQuad` bakes it:
+    vertices in `FaceInfo` order, then each turned about its element's
+    origin (with the rescale) and about the block's middle, UVs by the
+    face's `Quadrant`, uvlocked if asked; the quad's direction from its
+    normal and, for an element without rotation, its vertices rewound to
+    that direction's `FaceInfo` order. `keep(element)` picks elements.
+    Returns (game dir, shade dir, cullface, texture, rotated, vertices,
+    uvs) with vertices in blocks and uvs in texture units."""
+    out = []
+    state = state_matrix(xr, yr)
+    m = jar.model(model)
+    ao = m.get("ambientocclusion")
+    name = model
+    while ao is None and "parent" in m:
+        m = jar.model(m["parent"])
+        ao = m.get("ambientocclusion")
+    for e in jar.elements(name):
+        if not keep(e):
+            continue
+        lo, hi = e["from"], e["to"]
+        rot = e.get("rotation")
+        er = None
+        if rot:
+            er = ([c / 16 for c in rot["origin"]], element_transform(rot))
+        for face, fd in e["faces"].items():
+            uv = fd.get("uv") or default_uv(face, lo, hi)
+            shift = fd.get("rotation", 0) // 90
+            lock = uv_lock(state, face) if uvlock else None
+            verts, uvs = [], []
+            for i, ext in enumerate(FACE[face]):
+                p = [(hi[a] if ext[a] else lo[a]) / 16 for a in range(3)]
+                if er:
+                    o, t = er
+                    p = [c + oc for c, oc in zip(apply(t, [c - oc for c, oc in zip(p, o)]), o)]
+                p = [c + 0.5 for c in apply(state, [c - 0.5 for c in p])]
+                j = (i + shift) % 4
+                u = (uv[0] if j in (0, 1) else uv[2]) / 16
+                v = (uv[1] if j in (0, 3) else uv[3]) / 16
+                if lock is not None:
+                    t = apply(lock, [u - 0.5, v - 0.5, 0])
+                    u, v = t[0] + 0.5, t[1] + 0.5
+                verts.append([round(c * UNIT) / UNIT for c in p])
+                uvs.append([round(u * UNIT) / UNIT, round(v * UNIT) / UNIT])
+            a = [verts[1][k] - verts[0][k] for k in range(3)]
+            b = [verts[2][k] - verts[0][k] for k in range(3)]
+            n = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+            length = sum(c * c for c in n) ** 0.5
+            facing = closest_facing([c / length for c in n]) if length else None
+            if er is None and facing:
+                # `recalculateWinding`.
+                mins = [min(v[k] for v in verts) for k in range(3)]
+                maxs = [max(v[k] for v in verts) for k in range(3)]
+                for k, ext in enumerate(FACE[facing]):
+                    want = [maxs[a] if ext[a] else mins[a] for a in range(3)]
+                    s = next(i for i in range(k, 4) if verts[i] == want)
+                    verts[k], verts[s] = verts[s], verts[k]
+                    uvs[k], uvs[s] = uvs[s], uvs[k]
+            facing = facing or "up"
+            # 26.3 has no `shade` flag; `shade_direction_override` names the
+            # direction shaded by, unturned (`MaterialInfo` keeps it as read).
+            shade = e.get("shade_direction_override")
+            cull = fd.get("cullface")
+            cull = GAME_FACE[tuple(apply(state, list(DIRS[cull])))] if cull else 6
+            out.append(
+                (
+                    GAME_FACE[DIRS[facing]],
+                    GAME_FACE[DIRS[shade or facing]],
+                    cull,
+                    fd["texture"].lstrip("#"),
+                    bool(er)
+                    and any(
+                        abs(x) > 1e-9 for x in (rot.get("angle", 0), rot.get("x", 0), rot.get("y", 0), rot.get("z", 0))
+                    ),
+                    verts,
+                    uvs,
+                    ao is False,
+                )
+            )
+    return out
+
+
+class Baked:
+    """The flat table of baked faces (`JAVA_FACES`) and the families' rows
+    of face indices."""
+
+    def __init__(self):
+        self.faces = []
+        self.index = {}
+        self.tables = []
+
+    def family(self, jar, name, rows, textures, fixture, family):
+        """`rows`: (label, [(model, x, y, uvlock)], keep)."""
+        table = []
+        for label, applied, keep in rows:
+            ids = []
+            fix = []
+            for model, xr, yr, lock in applied:
+                for gf, shade, cull, tex, rotated, verts, uvs, no_ao in bake(jar, model, xr, yr, lock, keep):
+                    pos = [[int(round(c * UNIT)) for c in v] for v in verts]
+                    uv = [[int(round(c * UNIT)) for c in t] for t in uvs]
+                    if any(not 0 <= c <= UNIT for t in uv for c in t):
+                        raise ValueError(f"{family} {label}: uv {uv} outside the texture")
+                    flags = int(rotated) | int(no_ao) << 1
+                    key = (tuple(map(tuple, pos)), tuple(map(tuple, uv)), gf, shade, cull, textures.index(tex), flags)
+                    if key not in self.index:
+                        self.index[key] = len(self.faces)
+                        self.faces.append(key)
+                    ids.append(self.index[key])
+                    fix.append([gf, tex, rotated, [[v, t] for v, t in zip(verts, uvs)]])
+            fixture.setdefault(family, {})[label] = fix
+            table.append((label, ids))
+        self.tables.append((name, table))
+
+    def emit(self, lines):
+        lines.append(f"pub(super) static JAVA_FACES: [JFace; {len(self.faces)}] = [")
+        for pos, uv, gf, shade, cull, tex, flags in self.faces:
+            p = ", ".join(f"[{x}, {y}, {z}]" for x, y, z in pos)
+            t = ", ".join(f"[{u}, {v}]" for u, v in uv)
+            lines.append(f"    jf([{p}], [{t}], {gf}, {shade}, {cull}, {tex}, {flags}),")
+        lines.append("];")
+        for name, table in self.tables:
+            lines.append(f"pub(super) const {name}: [&[u16]; {len(table)}] = [")
+            for label, ids in table:
+                lines.append(f"    // {label}\n    &{ids},")
+            lines.append("];")
+
+
+def variant_apps(v):
+    return [
+        (a["model"], a.get("x", 0), a.get("y", 0), a.get("uvlock", False)) for a in (v if isinstance(v, list) else [v])
+    ]
+
+
+def every(_e):
+    return True
+
+
+def turned(e):
+    """Elements turned by their own rotation (the lantern's handle)."""
+    r = e.get("rotation") or {}
+    return any(r.get(k, 0) for k in ("angle", "x", "y", "z"))
+
+
+def half_grid(e):
+    """Elements on the half-sixteenth grid (a lit diode's glow planes)."""
+    return any(abs(c * 2 - round(c * 2)) < 1e-6 and c != round(c) for c in e["from"] + e["to"])
+
+
+def baked_families(jar, baked, fixture):
+    facings = ["south", "north", "east", "west"]
+    dirs6 = ["down", "up", "north", "south", "west", "east"]
+
+    def variants(state):
+        return jar.blockstate(state)["variants"]
+
+    def pick(vs, key):
+        """The variant whose properties all agree with `key`'s (Java's
+        keys may name fewer properties than the state has)."""
+        want = dict(kv.split("=") for kv in key.split(",") if kv)
+        for k, v in vs.items():
+            have = dict(kv.split("=") for kv in k.split(",") if kv)
+            if all(want.get(p) == x for p, x in have.items()):
+                return v
+        raise KeyError(key)
+
+    def simple(name, state, keys, textures, family, keep=every):
+        vs = variants(state)
+        rows = [(k, variant_apps(pick(vs, k)), keep) for k in keys]
+        baked.family(jar, name, rows, textures, fixture, family)
+
+    # Row orders (the Rust side reads them): facing rows south, north,
+    # east, west; six-way rows down, up, north, south, west, east.
+    simple("J_ANVILS", "anvil", [f"facing={f}" for f in facings], ["body", "top"], "j_anvils")
+    simple(
+        "J_GRINDSTONES",
+        "grindstone",
+        [f"face={a},facing={f}" for a in ("floor", "wall", "ceiling") for f in facings],
+        ["pivot", "round", "side", "leg"],
+        "j_grindstones",
+    )
+    simple(
+        "J_LECTERNS",
+        "lectern",
+        [f"facing={f},has_book=false,powered=false" for f in facings],
+        ["bottom", "base", "front", "sides", "top"],
+        "j_lecterns",
+    )
+    simple(
+        "J_STONECUTTERS",
+        "stonecutter",
+        [f"facing={f}" for f in facings],
+        ["bottom", "top", "side", "saw"],
+        "j_stonecutters",
+    )
+    simple(
+        "J_BELLS",
+        "bell",
+        [f"attachment={a},facing={f}" for a in ("floor", "ceiling", "single_wall", "double_wall") for f in facings],
+        ["bar", "post"],
+        "j_bells",
+    )
+    simple(
+        "J_LIGHTNING_RODS",
+        "lightning_rod",
+        [f"facing={d},powered=false,waterlogged=false" for d in dirs6],
+        ["texture"],
+        "j_lightning_rods",
+    )
+    simple("J_CHAINS", "iron_chain", [f"axis={a},waterlogged=false" for a in ("x", "y", "z")], ["all"], "j_chains")
+    simple(
+        "J_CAMPFIRES",
+        "campfire",
+        [f"facing={f},lit={lit},signal_fire=false" for f in facings for lit in ("false", "true")],
+        ["log", "lit_log", "fire"],
+        "j_campfires",
+    )
+    simple(
+        "J_CANDLES",
+        "candle",
+        [f"candles={n},lit=false,waterlogged=false" for n in range(1, 5)],
+        ["all"],
+        "j_candles",
+    )
+    simple("J_CANDLE_CAKES", "candle_cake", ["lit=false"], ["bottom", "side", "top", "candle"], "j_candle_cakes")
+    # Brewing stands: row = bottle 0 | bottle 1 << 1 | bottle 2 << 2.
+    parts = jar.blockstate("brewing_stand")["multipart"]
+    rows = []
+    for bits in range(8):
+        have = {f"has_bottle_{i}": str(bool(bits >> i & 1)).lower() for i in range(3)}
+        applied = []
+        for part in parts:
+            when = part.get("when")
+            if when and not all(have[k] == v for k, v in when.items()):
+                continue
+            applied.extend(variant_apps(part["apply"]))
+        rows.append((f"bottles={bits:03b}", applied, every))
+    baked.family(jar, "J_BREWING_STANDS", rows, ["base", "stand"], fixture, "j_brewing_stands")
+    # Lanterns: only the handle's turned planes (the rest is LANTERNS).
+    simple("J_LANTERN_HANDLES", "lantern", ["hanging=false", "hanging=true"], ["lantern"], "j_lantern_handles", turned)
+    simple("J_STEMS", "pumpkin_stem", [f"age={a}" for a in range(8)], ["stem"], "j_stems")
+    simple(
+        "J_ATTACHED_STEMS",
+        "attached_pumpkin_stem",
+        [f"facing={f}" for f in facings],
+        ["stem", "upperstem"],
+        "j_attached_stems",
+    )
+    simple("J_CROPS", "wheat", ["age=0"], ["crop"], "j_crops")
+    simple("J_FLOWER_POTS", "flower_pot", [""], ["flowerpot", "dirt"], "j_flower_pots")
+    simple("J_POTTED_CROSSES", "potted_poppy", [""], ["flowerpot", "dirt", "plant"], "j_potted_crosses")
+    simple(
+        "J_PISTONS",
+        "piston",
+        [f"extended={x},facing={d}" for x in ("false", "true") for d in dirs6],
+        ["bottom", "platform", "side", "inside"],
+        "j_pistons",
+    )
+    simple(
+        "J_PISTON_HEADS",
+        "piston_head",
+        [f"facing={d},short={s},type=normal" for d in dirs6 for s in ("false", "true")],
+        ["platform", "side", "unsticky"],
+        "j_piston_heads",
+    )
+    simple(
+        "J_OBSERVERS",
+        "observer",
+        [f"facing={d},powered=false" for d in dirs6],
+        ["bottom", "side", "top", "front"],
+        "j_observers",
+    )
+    # Fence gates (uvlock), row = facing * 4 + in_wall * 2 + open; buttons
+    # and levers, row = face (floor, wall, ceiling) * 8 + facing * 2 +
+    # powered.
+    simple(
+        "J_FENCE_GATES",
+        "oak_fence_gate",
+        [f"facing={f},in_wall={w},open={o}" for f in facings for w in ("false", "true") for o in ("false", "true")],
+        ["texture"],
+        "j_fence_gates",
+    )
+    faces3 = ("floor", "wall", "ceiling")
+    keys = [f"face={a},facing={f},powered={p}" for a in faces3 for f in facings for p in ("false", "true")]
+    simple("J_BUTTONS", "oak_button", keys, ["texture"], "j_buttons")
+    simple("J_LEVERS", "lever", keys, ["base", "lever"], "j_levers")
+    # Cauldrons' bodies, baked for the inside's own texture (the contents
+    # stay the game's box).
+    simple("J_CAULDRONS", "cauldron", [""], ["side", "top", "bottom", "inside"], "j_cauldrons")
+    # A lit repeater's and comparator's glow planes (the half-sixteenth
+    # elements the code-29 tables leave out): repeater rows facing * 4 +
+    # delay - 1 (powered, unlocked), comparator rows facing * 2 + subtract
+    # (powered).
+    vs = variants("repeater")
+    rows = [
+        (k, variant_apps(pick(vs, k)), half_grid)
+        for k in (f"delay={d},facing={f},locked=false,powered=true" for f in facings for d in range(1, 5))
+    ]
+    baked.family(jar, "J_REPEATER_GLOWS", rows, ["slab", "top", "unlit", "lit", "lock"], fixture, "j_repeater_glows")
+    vs = variants("comparator")
+    rows = [
+        (k, variant_apps(pick(vs, k)), half_grid)
+        for k in (f"facing={f},mode={m},powered=true" for f in facings for m in ("compare", "subtract"))
+    ]
+    baked.family(jar, "J_COMPARATOR_GLOWS", rows, ["slab", "top", "unlit", "lit"], fixture, "j_comparator_glows")
+    vs = variants("comparator")
+    rows = [
+        (k, variant_apps(pick(vs, k)), half_grid) for k in (f"facing={f},mode=subtract,powered=false" for f in facings)
+    ]
+    baked.family(
+        jar,
+        "J_COMPARATOR_SUBTRACT_GLOWS",
+        rows,
+        ["slab", "top", "unlit", "lit"],
+        fixture,
+        "j_comparator_subtract_glows",
+    )
+
+
 def main():
     jar = Jar(sys.argv[1])
     lines = []
@@ -368,14 +804,15 @@ def main():
             v = variants[label]
             rows.append((label, [(v["model"], v.get("x", 0), v.get("y", 0))]))
     model_rows(jar, "cocoa", rows, ["cocoa"], lines, fixture, "COCOA")
-    # Cauldrons: the body (`cauldron`, the same 13 elements as every
-    # filled template's); the game draws the contents' plane itself.
-    v = jar.blockstate("cauldron")["variants"][""]
-    rows = [("cauldron", [(v["model"], v.get("x", 0), v.get("y", 0))])]
-    model_rows(jar, "cauldrons", rows, ["side", "top", "bottom", "inside"], lines, fixture, "CAULDRONS")
+    # Cauldrons: baked (`J_CAULDRONS`, v1.0 second gap round R6).
     # Glazed terracotta: the fixture only (the game turns its layers).
     for label, v in jar.blockstate("white_glazed_terracotta")["variants"].items():
         state_ops("glazed", label, v)
+
+    baked = Baked()
+    baked_fixture = {}
+    baked_families(jar, baked, baked_fixture)
+    baked.emit(lines)
 
     header = [
         "// Generated by tools/extract_java_model_uvs.py from the Java 26.3 client jar's",
@@ -390,6 +827,8 @@ def main():
         f.write("\n".join(header + lines) + "\n")
     with open(sys.argv[3], "w") as f:
         json.dump(fixture, f, separators=(",", ":"))
+    with open(sys.argv[4], "w") as f:
+        json.dump(baked_fixture, f, separators=(",", ":"))
 
 
 if __name__ == "__main__":

@@ -21,6 +21,7 @@ mod combat;
 mod crafter;
 pub mod creatures;
 mod dsp;
+mod environment;
 pub mod event_sounds;
 mod events;
 mod export;
@@ -62,7 +63,7 @@ use mixer::{Command, Mixer};
 pub use sounds::{Bank, BlockCue, Sound};
 
 pub use source::SoundSource;
-use voxelcraft::music::{Context, MusicReader, MusicStream};
+use voxelcraft::music::{Context, MusicStream};
 
 /// Horizontal distance between footsteps, in blocks (Minecraft's ~1.67).
 /// v1.0 second gap round R16: a player's `Entity.move` sound state
@@ -127,6 +128,10 @@ pub struct Audio {
     music: MusicStream,
     /// Dropping this ends the audio thread (and closes the device).
     _stop: Option<Sender<()>>,
+    /// v1.0 R17b: the sound Device option's requests to the audio thread,
+    /// and the output devices it last found.
+    device: Option<Sender<DeviceRequest>>,
+    devices: Arc<std::sync::Mutex<device::Found>>,
     muted: bool,
     /// v1.0 final F11: a level nobody is in is ticking; nothing it plays
     /// reaches the player (or a LAN guest's tap, or the captions).
@@ -190,12 +195,16 @@ impl Audio {
         std::mem::replace(&mut self.suppressed, on)
     }
 
-    /// Starts the audio thread. `volume` is the master volume (0..1).
-    pub fn new(muted: bool, volume: f32) -> Self {
+    /// Starts the audio thread. `volume` is the master volume (0..1);
+    /// `device` the output device's name, empty for the system default.
+    pub fn new(muted: bool, volume: f32, device: &str) -> Self {
         let volume = volume.clamp(0.0, 1.0);
         let (tx, rx) = crossbeam_channel::bounded::<Command>(256);
         let (synth_tx, synth_rx) = crossbeam_channel::bounded::<Synth>(256);
         let (stop_tx, stop_rx) = crossbeam_channel::bounded::<()>(0);
+        let (device_tx, device_rx) = crossbeam_channel::bounded::<DeviceRequest>(8);
+        let devices = Arc::new(std::sync::Mutex::new(device::Found::default()));
+        let (thread_devices, wanted) = (Arc::clone(&devices), device.to_string());
         let seed =
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
         let (music, reader) = MusicStream::new(seed);
@@ -216,20 +225,20 @@ impl Audio {
                 thread_bank.total_samples() as f32 / dsp::RATE,
                 start.elapsed().as_secs_f64() * 1000.0
             );
-            match device::open(Arc::clone(&thread_bank), rx, master, reader) {
-                Ok(stream) => {
+            let mixer = Mixer::new(Arc::clone(&thread_bank), rx, 48_000.0, master).with_music(reader);
+            match device::Output::open(mixer, wanted, thread_devices) {
+                Ok(mut output) => {
                     // Serve first uses until the game drops its `Audio`.
-                    serve(&thread_bank, &synth_rx, &mixer_tx, &stop_rx);
-                    drop(stream);
+                    serve(&thread_bank, &synth_rx, &mixer_tx, &stop_rx, Some((&device_rx, &mut output)));
                 }
                 Err(e) => log::warn!("audio disabled, running silently: {e}"),
             }
         });
-        let (tx, synth, stop) = match spawned {
-            Ok(_) => (Some(tx), Some(synth_tx), Some(stop_tx)),
+        let (tx, synth, stop, device) = match spawned {
+            Ok(_) => (Some(tx), Some(synth_tx), Some(stop_tx), Some(device_tx)),
             Err(e) => {
                 log::warn!("audio disabled, could not start audio thread: {e}");
-                (None, None, None)
+                (None, None, None, None)
             }
         };
 
@@ -241,6 +250,8 @@ impl Audio {
             prefetched: vec![false; Sound::COUNT],
             music,
             _stop: stop,
+            device,
+            devices,
             muted,
             suppressed: false,
             volume,
@@ -261,6 +272,29 @@ impl Audio {
             clock: Instant::now(),
             bubble_column: None,
         }
+    }
+
+    /// v1.0 R17b: plays on the output device named `name` (empty: the
+    /// system default) from now on, as Java's sound Device option reloads
+    /// the sound engine on it.
+    pub fn set_device(&self, name: &str) {
+        if let Some(tx) = &self.device {
+            let _ = tx.try_send(DeviceRequest::Use(name.to_string()));
+        }
+    }
+
+    /// v1.0 R17b: the output devices' names the audio thread last found,
+    /// for the sound Device option. Asks it to look again when the list is
+    /// a few seconds old (as Java's `DeviceTracker` does), so the list
+    /// follows devices plugged in while the screen is open.
+    pub fn devices(&self) -> Vec<String> {
+        let found = self.devices.lock().unwrap_or_else(|e| e.into_inner());
+        if found.at.is_none_or(|at| at.elapsed() > std::time::Duration::from_secs(3))
+            && let Some(tx) = &self.device
+        {
+            let _ = tx.try_send(DeviceRequest::List);
+        }
+        found.names.clone()
     }
 
     fn send(&mut self, cmd: Command) {
@@ -481,6 +515,13 @@ impl Audio {
 
     pub fn ui_click(&mut self) {
         self.play(Sound::Click, None, 0.8, (0.97, 1.03));
+    }
+
+    /// v1.0 second gap round R15: one of [`voxelcraft::env_cues::Cue`] at
+    /// Java's volume and pitch, at `pos` (a screen's own sounds pass `None`).
+    pub fn env(&mut self, cue: voxelcraft::env_cues::Cue, pos: Option<DVec3>) {
+        let (volume, pitch) = voxelcraft::env_cues::volume_pitch(cue);
+        self.play(Sound::Environment(cue), pos, volume, pitch);
     }
 
     /// Sets a category's volume (0..1). Master takes effect when not muted;
@@ -805,15 +846,35 @@ fn ambience(eye: DVec3, world: &World) -> (f32, f32, bool) {
     (wind, cave, covered)
 }
 
+/// v1.0 R17b: the sound Device option's requests to the audio thread.
+pub(crate) enum DeviceRequest {
+    /// Play on this device (empty: the system default).
+    Use(String),
+    /// Look for output devices again.
+    List,
+}
+
 /// v1.0 Track 3: the audio thread's work once the device is open: render
 /// each lazy sound on its first use and pass its play on to the mixer,
 /// until the game drops its `Audio` (`stop` closes) or stops asking.
+/// v1.0 R17b: it also changes the output device when asked, and every
+/// second checks for one lost, a new system default (when following it)
+/// or the chosen device coming back (`SoundEngine.shouldChangeDevice`).
 pub(crate) fn serve(
     bank: &Bank,
     synth: &crossbeam_channel::Receiver<Synth>,
     mixer: &Sender<Command>,
     stop: &crossbeam_channel::Receiver<()>,
+    mut device: Option<(&crossbeam_channel::Receiver<DeviceRequest>, &mut device::Output)>,
 ) {
+    // Without an output (tests), the device's channels never fire.
+    let never = crossbeam_channel::never();
+    let requests = device.as_ref().map_or(&never, |(requests, _)| *requests);
+    let check = if device.is_some() {
+        crossbeam_channel::tick(std::time::Duration::from_secs(1))
+    } else {
+        crossbeam_channel::never()
+    };
     loop {
         crossbeam_channel::select! {
             recv(stop) -> _ => return,
@@ -825,46 +886,173 @@ pub(crate) fn serve(
                     let _ = mixer.try_send(play);
                 }
             }
+            recv(requests) -> msg => match (msg, device.as_mut()) {
+                (Ok(DeviceRequest::Use(name)), Some((_, output))) => output.choose(name),
+                (Ok(DeviceRequest::List), Some((_, output))) => output.list(),
+                _ => return,
+            },
+            recv(check) -> _ => {
+                if let Some((_, output)) = device.as_mut() {
+                    output.check();
+                }
+            }
         }
     }
 }
 
-/// Output device setup (cpal).
-mod device {
+/// Output device setup (cpal). v1.0 R17b: the mixer is shared with the
+/// stream's callback, so the stream can be closed and opened again on
+/// another device (Java's sound Device option) without losing it.
+pub(crate) mod device {
+    use std::sync::Mutex;
+
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     use cpal::{FromSample, SampleFormat, SizedSample, Stream, StreamConfig};
 
     use super::*;
 
-    pub fn open(
-        bank: Arc<Bank>,
-        rx: crossbeam_channel::Receiver<Command>,
-        master: f32,
-        music: MusicReader,
-    ) -> Result<Stream, String> {
-        let host = cpal::default_host();
-        let device = host.default_output_device().ok_or("no audio output device")?;
-        let supported = device.default_output_config().map_err(|e| e.to_string())?;
-        let format = supported.sample_format();
-        let config: StreamConfig = supported.into();
-        let mixer = Mixer::new(bank, rx, config.sample_rate as f32, master).with_music(music);
-        let stream = match format {
-            SampleFormat::F32 => build::<f32>(&device, &config, mixer),
-            SampleFormat::I16 => build::<i16>(&device, &config, mixer),
-            SampleFormat::U16 => build::<u16>(&device, &config, mixer),
-            SampleFormat::I32 => build::<i32>(&device, &config, mixer),
-            SampleFormat::F64 => build::<f64>(&device, &config, mixer),
-            other => return Err(format!("unsupported sample format {other}")),
-        }?;
-        stream.play().map_err(|e| e.to_string())?;
-        log::info!("audio output: {} Hz, {} channels, {format}", config.sample_rate, config.channels);
-        Ok(stream)
+    /// The output devices last found, by name.
+    #[derive(Default)]
+    pub struct Found {
+        pub names: Vec<String>,
+        pub at: Option<Instant>,
+    }
+
+    /// A device's name, as the option saves it.
+    fn name(device: &cpal::Device) -> Option<String> {
+        device.description().ok().map(|d| d.name().to_string())
+    }
+
+    pub struct Output {
+        mixer: Arc<Mutex<Mixer>>,
+        stream: Option<Stream>,
+        /// The device chosen (empty: the system default) and the one playing.
+        wanted: String,
+        playing: Option<String>,
+        /// Whether the stream reported an error (a device unplugged).
+        lost: Arc<std::sync::atomic::AtomicBool>,
+        found: Arc<Mutex<Found>>,
+        /// The system default's name when last checked.
+        default: Option<String>,
+        /// A failure to open was logged; quiet retries until one works.
+        failed: bool,
+    }
+
+    impl Output {
+        /// Opens the stream on `wanted` (or the default). An error means no
+        /// device could be opened at all.
+        pub fn open(mixer: Mixer, wanted: String, found: Arc<Mutex<Found>>) -> Result<Self, String> {
+            let mut output = Self {
+                mixer: Arc::new(Mutex::new(mixer)),
+                stream: None,
+                wanted,
+                playing: None,
+                lost: Arc::default(),
+                found,
+                default: None,
+                failed: false,
+            };
+            output.list();
+            output.reopen()?;
+            Ok(output)
+        }
+
+        /// Looks for the output devices again.
+        pub fn list(&mut self) {
+            let host = cpal::default_host();
+            let names: Vec<String> =
+                host.output_devices().map(|devices| devices.filter_map(|d| name(&d)).collect()).unwrap_or_default();
+            self.default = host.default_output_device().and_then(|d| name(&d));
+            let mut found = self.found.lock().unwrap_or_else(|e| e.into_inner());
+            *found = Found { names, at: Some(Instant::now()) };
+        }
+
+        pub fn choose(&mut self, wanted: String) {
+            if wanted == self.wanted {
+                return;
+            }
+            self.wanted = wanted;
+            if let Err(e) = self.reopen() {
+                log::warn!("audio: {e}");
+            }
+        }
+
+        /// `shouldChangeDevice`, once a second: the device was lost, the
+        /// system default changed while following it, or the chosen device
+        /// came back.
+        pub fn check(&mut self) {
+            let lost = self.lost.swap(false, std::sync::atomic::Ordering::AcqRel);
+            let host = cpal::default_host();
+            let default = host.default_output_device().and_then(|d| name(&d));
+            let moved = self.wanted.is_empty() && default != self.default;
+            let back = !self.wanted.is_empty() && self.playing.as_deref() != Some(self.wanted.as_str()) && {
+                self.list();
+                self.found.lock().unwrap_or_else(|e| e.into_inner()).names.contains(&self.wanted)
+            };
+            self.default = default;
+            if lost || moved || back || self.stream.is_none() {
+                if lost {
+                    log::info!("audio device was lost");
+                }
+                match self.reopen() {
+                    Ok(()) => self.failed = false,
+                    Err(e) if !self.failed => {
+                        log::warn!("audio: {e}");
+                        self.failed = true;
+                    }
+                    Err(_) => {}
+                }
+            }
+        }
+
+        /// Closes the stream and opens one on the wanted device, or the
+        /// default when it isn't there.
+        fn reopen(&mut self) -> Result<(), String> {
+            self.stream = None;
+            self.playing = None;
+            let host = cpal::default_host();
+            let device = if self.wanted.is_empty() {
+                None
+            } else {
+                host.output_devices()
+                    .ok()
+                    .and_then(|mut all| all.find(|d| name(d).as_deref() == Some(self.wanted.as_str())))
+            };
+            let device = match device {
+                Some(device) => device,
+                None => host.default_output_device().ok_or("no audio output device")?,
+            };
+            let supported = device.default_output_config().map_err(|e| e.to_string())?;
+            let format = supported.sample_format();
+            let config: StreamConfig = supported.into();
+            self.mixer.lock().unwrap_or_else(|e| e.into_inner()).set_out_rate(config.sample_rate as f32);
+            let (mixer, lost) = (Arc::clone(&self.mixer), Arc::clone(&self.lost));
+            let stream = match format {
+                SampleFormat::F32 => build::<f32>(&device, &config, mixer, lost),
+                SampleFormat::I16 => build::<i16>(&device, &config, mixer, lost),
+                SampleFormat::U16 => build::<u16>(&device, &config, mixer, lost),
+                SampleFormat::I32 => build::<i32>(&device, &config, mixer, lost),
+                SampleFormat::F64 => build::<f64>(&device, &config, mixer, lost),
+                other => return Err(format!("unsupported sample format {other}")),
+            }?;
+            stream.play().map_err(|e| e.to_string())?;
+            self.playing = name(&device);
+            log::info!(
+                "audio output: {} ({} Hz, {} channels, {format})",
+                self.playing.as_deref().unwrap_or("unnamed device"),
+                config.sample_rate,
+                config.channels
+            );
+            self.stream = Some(stream);
+            Ok(())
+        }
     }
 
     fn build<T: SizedSample + FromSample<f32>>(
         device: &cpal::Device,
         config: &StreamConfig,
-        mut mixer: Mixer,
+        mixer: Arc<Mutex<Mixer>>,
+        lost: Arc<std::sync::atomic::AtomicBool>,
     ) -> Result<Stream, String> {
         let channels = (config.channels as usize).clamp(1, 64);
         let mut scratch = [0.0f32; 2048];
@@ -873,6 +1061,8 @@ mod device {
             .build_output_stream(
                 *config,
                 move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
+                    // Only a device change takes the lock elsewhere.
+                    let mut mixer = mixer.lock().unwrap_or_else(|e| e.into_inner());
                     for out in data.chunks_mut(chunk) {
                         let tmp = &mut scratch[..out.len()];
                         mixer.render(tmp, channels);
@@ -881,7 +1071,10 @@ mod device {
                         }
                     }
                 },
-                |e| log::warn!("audio stream error: {e}"),
+                move |e| {
+                    log::warn!("audio stream error: {e}");
+                    lost.store(true, std::sync::atomic::Ordering::Release);
+                },
                 None,
             )
             .map_err(|e| e.to_string())

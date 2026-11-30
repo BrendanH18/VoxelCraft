@@ -75,8 +75,12 @@ const FOLLOW_ADULT: f64 = 5.0;
 /// Most stacks a piglin's pocket holds (Java's inventory has 8 slots).
 const POCKET_SLOTS: usize = 8;
 
-/// What a nether mob holds in its main hand. Saved by [`Weapon::name`];
-/// new weapons are appended (v1.0 gap Track 2b: the golden spear).
+/// The kind of weapon a nether mob holds in its main hand. A zombified
+/// piglin's is saved by [`Weapon::name`] (`held`); new weapons are appended
+/// (v1.0 gap Track 2b: the golden spear). v1.0 second gap round R12b: a
+/// piglin's or brute's weapon is an item stack in its equipment's main
+/// hand, of which this is the type ([`Mob::nether_weapon`]); the level file
+/// still writes the type as `weapon`, which older saves hold alone.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Weapon {
     None,
@@ -87,12 +91,14 @@ pub enum Weapon {
     /// weapons (`Piglin.createSpawnWeapon`), zombified piglins in one of
     /// twenty (`ZombifiedPiglin.populateDefaultEquipmentSlots`).
     GoldenSpear,
+    /// R12b: any other item a piglin picked up into an empty main hand.
+    Other,
 }
 
 impl Weapon {
     pub(super) fn item(self) -> Option<Item> {
         match self {
-            Weapon::None => None,
+            Weapon::None | Weapon::Other => None,
             Weapon::GoldenSword => Some(Item::tool(crate::item::ToolKind::Sword, Tier::Gold)),
             Weapon::Crossbow => Some(Item::CROSSBOW),
             Weapon::GoldenAxe => Some(Item::tool(crate::item::ToolKind::Axe, Tier::Gold)),
@@ -107,8 +113,16 @@ impl Weapon {
         match self {
             Weapon::GoldenSword => 3.0,
             Weapon::GoldenAxe => 6.0,
-            Weapon::None | Weapon::Crossbow | Weapon::GoldenSpear => 0.0,
+            Weapon::None | Weapon::Crossbow | Weapon::GoldenSpear | Weapon::Other => 0.0,
         }
+    }
+
+    /// R12b: the type of `item` held in a main hand.
+    pub(crate) fn of(item: Item) -> Self {
+        [Weapon::GoldenSword, Weapon::Crossbow, Weapon::GoldenAxe, Weapon::GoldenSpear]
+            .into_iter()
+            .find(|w| w.item() == Some(item))
+            .unwrap_or(Weapon::Other)
     }
 
     pub(super) fn name(self) -> &'static str {
@@ -118,6 +132,7 @@ impl Weapon {
             Weapon::Crossbow => "crossbow",
             Weapon::GoldenAxe => "golden_axe",
             Weapon::GoldenSpear => "golden_spear",
+            Weapon::Other => "other",
         }
     }
 
@@ -167,7 +182,6 @@ pub(super) struct LavaGoal {
 /// Per-mob state for piglins and brutes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NetherMob {
-    pub weapon: Weapon,
     /// Gold held in the off hand while admiring it.
     pub offhand: Option<Stack>,
     pub admire_left: f32,
@@ -239,7 +253,6 @@ impl NetherMob {
         matches!(kind, MobKind::Piglin | MobKind::PiglinBrute | MobKind::Hoglin | MobKind::Zoglin | MobKind::Strider)
             .then(|| {
                 Box::new(Self {
-                    weapon: Weapon::None,
                     offhand: None,
                     admire_left: 0.0,
                     pocket: Vec::new(),
@@ -294,6 +307,24 @@ impl NetherMob {
     /// not admiring, fighting or running away.
     fn idle(&self) -> bool {
         self.offhand.is_none() && self.foe.is_none() && self.flee_left <= 0.0
+    }
+}
+
+impl Mob {
+    /// v1.0 second gap round R12b: the type of what a piglin or brute holds
+    /// in its main hand (an item stack in its equipment, as Java's
+    /// `getMainHandItem`).
+    pub fn nether_weapon(&self) -> Weapon {
+        self.equipment.main_hand().map_or(Weapon::None, |s| Weapon::of(s.item))
+    }
+
+    /// Puts a fresh `weapon` (one item, no wear) in the main hand at the
+    /// slot's default drop chance, as `setItemSlot` from
+    /// `populateDefaultEquipmentSlots` does.
+    pub fn set_nether_weapon(&mut self, weapon: Weapon) {
+        let slot = super::equipment::Slot::MainHand;
+        self.equipment.set(slot, weapon.item().map(|i| Stack::new(i, 1)));
+        self.equipment.set_drop_chance(slot, super::equipment::DEFAULT_DROP_CHANCE);
     }
 }
 
@@ -546,14 +577,16 @@ pub(super) fn on_spawn(mob: &mut Mob, rng: &mut Rng) {
         return;
     }
     let spear = spear_roll(mob, PIGLIN_SPEAR_ONE_IN);
-    let Some(n) = mob.nether.as_mut() else { return };
+    if mob.nether.is_none() {
+        return;
+    }
     if mob.kind == MobKind::Hoglin {
         // Java: a fifth of spawned hoglins are babies.
         mob.baby = rng.chance(BABY_CHANCE);
         return;
     }
     if mob.kind == MobKind::PiglinBrute {
-        n.weapon = Weapon::GoldenAxe;
+        mob.set_nether_weapon(Weapon::GoldenAxe);
         return;
     }
     if mob.kind != MobKind::Piglin {
@@ -565,13 +598,14 @@ pub(super) fn on_spawn(mob: &mut Mob, rng: &mut Rng) {
     }
     // `createSpawnWeapon`: a crossbow half the time, else a golden spear
     // one time in 10 and a golden sword otherwise.
-    n.weapon = if rng.next_f32() < CROSSBOW_CHANCE {
+    let weapon = if rng.next_f32() < CROSSBOW_CHANCE {
         Weapon::Crossbow
     } else if spear {
         Weapon::GoldenSpear
     } else {
         Weapon::GoldenSword
     };
+    mob.set_nether_weapon(weapon);
     for piece in ArmorPiece::ALL {
         if rng.chance(ARMOR_CHANCE) {
             mob.equipment.wear(piece, super::armor::ArmorKind::Gold, crate::enchant::Enchants::NONE);
@@ -805,6 +839,8 @@ impl Entities {
     /// armadillos', endermites' and raiders' anger, and a tamed animal's
     /// owner's wolves. `direct` as for [`Entities::warden_hurt`].
     pub(super) fn hurt_by_mob(&mut self, i: usize, attacker: u32, direct: bool) {
+        // R12b: `setLastHurtByMob`'s timestamp.
+        self.mobs[i].hurt_by_mob_ticks = 0;
         self.warden_hurt(i, crate::world::vibration::EntityRef::Mob(attacker), direct);
         self.nether_hurt(i, Foe::Mob(attacker));
         self.polar_hurt(i, Foe::Mob(attacker));
@@ -995,30 +1031,45 @@ impl Entities {
         let Some(n) = m.nether.as_mut() else { return };
         n.barter = false;
         let Some(stack) = n.offhand.take() else { return };
-        // Java `stopHoldingOffHandItem`: an adult equips an admired item that
-        // fits an empty slot (`equipItemIfPossible`) before pocketing it.
-        // `setItemSlotAndDropWhenKilled`: the slot's drop is guaranteed.
-        // v1.0 second gap round R12: `equipItemIfPossible` replaces a worn
-        // piece `canReplaceCurrentItem` prefers, dropping the old one when
-        // `max(nextFloat − 0.1, 0)` falls under its slot's drop chance.
-        if !baby
-            && let Some((piece, ArmorMaterial::Gold)) = stack.item.as_armor()
-            && piglin_replaces_armor(m, &stack) == Some(true)
-        {
-            let slot = super::equipment::Slot::of_piece(piece);
-            let chance = m.equipment.drop_chance(slot);
-            let old = m.equipment.get(slot).copied();
-            m.equipment.set(slot, Some(stack));
-            m.equipment.set_guaranteed_drop(slot);
-            if let Some(old) = old
-                && (self.rng.next_f32() - 0.1).max(0.0) < chance
-            {
-                self.items.push(ItemEntity::new(old, pos + DVec3::Y * 0.5, DVec3::ZERO, PICKUP_DELAY, &mut self.rng));
-            }
-            return;
-        }
-        let n = m.nether.as_mut().unwrap();
+        // Java `stopHoldingOffHandItem`: an adult equips an admired item
+        // that isn't the barter currency if it may (`equipItemIfPossible`:
+        // `canReplaceCurrentItem`, the replaced piece dropping when
+        // `max(nextFloat − 0.1, 0)` falls under its slot's drop chance, the
+        // new one's drop guaranteed), else pockets it. v1.0 second gap round
+        // R12b: weapons too (a golden axe over a golden sword, a crossbow
+        // kept), and a baby equips what it can, else holds it in its main
+        // hand (pocketing a loved item it held there, throwing anything else).
         if baby || !is_barter_currency(stack.item) {
+            let m = &self.mobs[index];
+            if let Some(slot) = piglin_equip_slot(m, &stack) {
+                if let Some(old) = self.piglin_equip(index, slot, stack) {
+                    self.items.push(ItemEntity::new(
+                        old,
+                        pos + DVec3::Y * 0.5,
+                        DVec3::ZERO,
+                        PICKUP_DELAY,
+                        &mut self.rng,
+                    ));
+                }
+                return;
+            }
+            if baby {
+                let m = &mut self.mobs[index];
+                let main = m.equipment.take(super::equipment::Slot::MainHand);
+                let thrown = match main {
+                    Some(held) if is_loved(held.item) => pocket(m.nether.as_mut().unwrap(), held),
+                    other => other,
+                };
+                // `holdInMainHand`: `setItemSlotAndDropWhenKilled`, persistent.
+                m.equipment.set(super::equipment::Slot::MainHand, Some(stack));
+                m.equipment.set_guaranteed_drop(super::equipment::Slot::MainHand);
+                m.persistent = true;
+                if let Some(thrown) = thrown {
+                    self.throw_from_mob(thrown, pos, None);
+                }
+                return;
+            }
+            let n = self.mobs[index].nether.as_mut().unwrap();
             if let Some(overflow) = pocket(n, stack) {
                 self.throw_from_mob(overflow, pos, None);
             }
@@ -1066,47 +1117,31 @@ impl Entities {
                 && d.x.abs() <= reach
                 && d.z.abs() <= reach
                 && (-0.5..m.shape().height + 0.5).contains(&d.y)
-                && m.nether.as_ref().is_some_and(|n| {
-                    wants(n, m.baby, it.stack.item)
-                        // v1.0 second gap round R12: `wantsToPickup`'s last
-                        // branch: anything else a piglin takes if it
-                        // `canReplaceCurrentItem` (armor here).
-                        || m.kind == MobKind::Piglin
-                            && !is_loved(it.stack.item)
-                            && !(n.admire_disabled > 0.0 && n.foe.is_some())
-                            && piglin_replaces_armor(m, &it.stack) == Some(true)
-                })
+                && piglin_wants(m, &it.stack)
         }) else {
             return;
         };
-        let m = &mut self.mobs[index];
         let item = self.items[j].stack.item;
         let take = if item == Item::GOLD_NUGGET { self.items[j].stack.count } else { 1 };
         let carried = Stack { count: take, ..self.items[j].stack };
-        let wear = carried.item.as_armor().filter(|_| piglin_replaces_armor(m, &carried) == Some(true)).map(|(p, _)| p);
-        let Some(n) = m.nether.as_mut() else { return };
+        // `PiglinAi.pickUpItem`: a loved item is admired, food eaten, and
+        // anything else equipped if `equipItemIfPossible` takes it (R12:
+        // armor; R12b: weapons and the rest), else pocketed.
+        let equip =
+            (!is_food(item) && !is_loved(item)).then(|| piglin_equip_slot(&self.mobs[index], &carried)).flatten();
         let mut overflow = None;
+        if let Some(slot) = equip {
+            overflow = self.piglin_equip(index, slot, carried);
+        }
+        let m = &mut self.mobs[index];
+        let Some(n) = m.nether.as_mut() else { return };
         if is_food(item) {
             n.ate = EAT_COOLDOWN;
         } else if is_loved(item) {
             n.offhand = Some(carried);
             n.admire_left = ADMIRE_TIME;
             events.push(EntityEvent::Sound { sound: MobSound::Ambient(m.kind), pos: m.pos + DVec3::Y * 1.6 });
-        } else if let Some(piece) = wear {
-            // v1.0 second gap round R12: `pickUpItem`'s
-            // `equipItemIfPossible`, the replaced piece dropped by its
-            // slot's chance.
-            let slot = super::equipment::Slot::of_piece(piece);
-            let chance = m.equipment.drop_chance(slot);
-            let old = m.equipment.get(slot).copied();
-            m.equipment.set(slot, Some(carried));
-            m.equipment.set_guaranteed_drop(slot);
-            if let Some(old) = old
-                && (self.rng.next_f32() - 0.1).max(0.0) < chance
-            {
-                overflow = Some(old);
-            }
-        } else {
+        } else if equip.is_none() {
             overflow = pocket(n, carried);
         }
         let n = m.nether.as_mut().unwrap();
@@ -1150,8 +1185,10 @@ impl Entities {
         let mut old_equipment = old.equipment.clone();
         mob.equipment.carry_from(&mut old_equipment);
         // `convertTo` copies every equipment slot: a crossbow or axe stays.
+        // R12b: the weapon is the main-hand stack, which the zombified
+        // piglin keeps (and drops); its type is what it fights with.
         if into == MobKind::ZombifiedPiglin {
-            mob.held = old.nether.as_ref().map(|n| n.weapon);
+            mob.held = old.nether.is_some().then(|| old.nether_weapon());
         }
         events.push(EntityEvent::Sound { sound: MobSound::Ambient(into), pos: old.pos + DVec3::Y * 1.6 });
         self.mobs[index] = mob;
@@ -1160,11 +1197,11 @@ impl Entities {
         }
     }
 
-    /// Pocket, admired-item and weapon drops for a nether mob that died at
-    /// `pos`: carried items always; the weapon (a main-hand item at the
-    /// default drop chance) by `Mob.dropCustomDeathLoot`'s rule. Worn armor
-    /// is in [`Mob::equipment`] and drops with every other mob's.
-    pub(super) fn equipment_drops(&mut self, kind: MobKind, pos: DVec3, looting: u8, player_kill: bool) {
+    /// Pocket and admired-item drops for a nether mob that died at `pos`:
+    /// carried items always. Worn armor and (R12b) the weapon are in
+    /// [`Mob::equipment`] and drop with every other mob's
+    /// (`Mob.dropCustomDeathLoot`).
+    pub(super) fn equipment_drops(&mut self, kind: MobKind, pos: DVec3, _looting: u8, _player_kill: bool) {
         let Some(m) = self.mobs.iter_mut().find(|m| {
             m.kind == kind
                 && !m.alive()
@@ -1177,16 +1214,6 @@ impl Entities {
         n.loot_dropped = true;
         let mut out: Vec<Stack> = n.pocket.clone();
         out.extend(n.offhand);
-        if let Some(item) = n.weapon.item()
-            && player_kill
-            && self.rng.next_f32() < super::equipment::looting_chance(super::equipment::DEFAULT_DROP_CHANCE, looting)
-        {
-            let mut stack = Stack::new(item, 1);
-            if let Some(max) = item.durability() {
-                stack.damage = super::equipment::reroll_wear(max, &mut self.rng);
-            }
-            out.push(stack);
-        }
         for stack in out {
             let vel = DVec3::new(self.rng.range(-1.5, 1.5) as f64, 4.0, self.rng.range(-1.5, 1.5) as f64);
             self.items.push(ItemEntity::new(stack, pos + DVec3::Y * 0.5, vel, PICKUP_DELAY, &mut self.rng));
@@ -1343,9 +1370,11 @@ impl Entities {
                         mob.persistent = true;
                         if let Some(n) = mob.nether.as_mut() {
                             n.home = Some(pos);
-                            n.weapon = resident.weapon;
                             n.hunt_cooldown = rng.range(30.0, 120.0);
                             n.cannot_hunt = resident.kind == MobKind::Hoglin;
+                        }
+                        if is_piglin(resident.kind) {
+                            mob.set_nether_weapon(resident.weapon);
                         }
                         self.mobs.push(mob);
                     }
@@ -1378,7 +1407,7 @@ impl Entities {
             if let Some(n) = mob.nether.as_mut() {
                 n.home = Some(pos);
                 // Java's bastion mob pools: melee 1, sword 4, crossbow 4.
-                n.weapon = match kind {
+                let weapon = match kind {
                     MobKind::PiglinBrute => Weapon::GoldenAxe,
                     _ => match rng.next_int(9) {
                         0 => Weapon::None,
@@ -1390,6 +1419,9 @@ impl Entities {
                 n.hunt_cooldown = rng.range(30.0, 120.0);
                 // Stable hoglins can't be hunted.
                 n.cannot_hunt = kind == MobKind::Hoglin;
+                if is_piglin(kind) {
+                    mob.set_nether_weapon(weapon);
+                }
             }
             self.mobs.push(mob);
             return;
@@ -1468,32 +1500,116 @@ fn replaces_equal(new: &Stack, current: &Stack) -> bool {
 
 /// v1.0 second gap round R12: `Piglin.canReplaceCurrentItem` for an armor
 /// `stack` against what the piglin wears in its slot (`None` for anything
-/// that isn't armor). Nothing replaces a piece with Curse of Binding
-/// (`PREVENT_ARMOR_CHANGE`); a loved (golden) piece replaces one that isn't
-/// and never the reverse; otherwise `Mob.compareArmor`: the higher
-/// `armor`, then the higher `armor_toughness`, then
-/// [`replaces_equal`]. An empty slot takes anything.
+/// that isn't armor); [`piglin_can_replace`] for every slot.
+#[cfg(test)]
 pub(super) fn piglin_replaces_armor(m: &Mob, stack: &Stack) -> Option<bool> {
-    let (piece, material) = stack.item.as_armor()?;
-    let slot = super::equipment::Slot::of_piece(piece);
-    let Some(current) = m.equipment.get(slot) else { return Some(true) };
-    if current.enchants.has(crate::enchant::Enchantment::BindingCurse) {
-        return Some(false);
+    let (piece, _) = stack.item.as_armor()?;
+    Some(piglin_can_replace(m, stack, super::equipment::Slot::of_piece(piece)))
+}
+
+/// `#piglin_preferred_weapons` (a crossbow, a golden spear), which
+/// `Piglin.getPreferredWeaponType` names for adults only.
+fn piglin_preferred(m: &Mob, item: Item) -> bool {
+    m.kind == MobKind::Piglin && !m.baby && (item == Item::CROSSBOW || item == crate::weapons::spear(Tier::Gold))
+}
+
+/// v1.0 second gap round R12b: `Piglin.canReplaceCurrentItem(new, current,
+/// slot)`. Nothing replaces a piece with Curse of Binding
+/// (`PREVENT_ARMOR_CHANGE`); a wanted item (loved, or an adult's preferred
+/// weapon) replaces one that isn't and is never replaced by one; otherwise
+/// `Mob.canReplaceCurrentItem`: an empty slot takes anything, armor by
+/// `compareArmor` (`armor`, then `armor_toughness`), the main hand by
+/// `compareWeapons` (the preferred weapon, then attack damage), ties by
+/// [`replaces_equal`]. A brute (an `AbstractPiglin`, not a `Piglin`) keeps
+/// `Mob`'s rule, with no preferred weapon.
+pub(super) fn piglin_can_replace(m: &Mob, new: &Stack, slot: super::equipment::Slot) -> bool {
+    let current = m.equipment.get(slot);
+    if m.kind == MobKind::Piglin {
+        if current.is_some_and(|c| c.enchants.has(crate::enchant::Enchantment::BindingCurse)) {
+            return false;
+        }
+        let wanted = |s: &Stack| is_loved(s.item) || piglin_preferred(m, s.item);
+        let (nw, cw) = (wanted(new), current.is_some_and(wanted));
+        if nw != cw {
+            return nw;
+        }
     }
-    let (new_wanted, current_wanted) = (is_loved(stack.item), is_loved(current.item));
-    if new_wanted != current_wanted {
-        return Some(new_wanted);
+    let Some(current) = current else { return true };
+    if slot.is_armor() {
+        return super::mob_combat::can_replace(m.kind, new, Some(current), slot);
     }
-    let Some((_, old)) = current.item.as_armor() else { return Some(false) };
-    let (dn, dc) = (material.defense(piece), old.defense(piece));
-    if dn != dc {
-        return Some(dn > dc);
+    if slot != super::equipment::Slot::MainHand {
+        return false;
     }
-    let (tn, tc) = (material.toughness(), old.toughness());
-    if tn != tc {
-        return Some(tn > tc);
+    // `compareWeapons`.
+    if m.kind == MobKind::Piglin && !m.baby {
+        let (np, cp) = (piglin_preferred(m, new.item), piglin_preferred(m, current.item));
+        if np != cp {
+            return np;
+        }
     }
-    Some(replaces_equal(stack, current))
+    let (na, ca) = (super::mob_combat::attack_modifier(new.item), super::mob_combat::attack_modifier(current.item));
+    if na != ca { na > ca } else { replaces_equal(new, current) }
+}
+
+/// `Mob.equipItemIfPossible` for a piglin: the slot `stack` goes in, or
+/// `None`. An armor piece its slot won't take goes in an empty main hand.
+pub(super) fn piglin_equip_slot(m: &Mob, stack: &Stack) -> Option<super::equipment::Slot> {
+    use super::equipment::Slot;
+    let mut slot = super::mob_combat::slot_for(stack.item);
+    let mut replace = piglin_can_replace(m, stack, slot);
+    if slot.is_armor() && !replace {
+        slot = Slot::MainHand;
+        replace = m.equipment.get(slot).is_none();
+    }
+    replace.then_some(slot)
+}
+
+/// `#piglin_repellents`: soul torches, soul lanterns and soul campfires.
+fn is_piglin_repellent(item: Item) -> bool {
+    use std::sync::OnceLock;
+    static NAMED: OnceLock<Vec<Item>> = OnceLock::new();
+    NAMED
+        .get_or_init(|| {
+            ["soul torch", "soul lantern", "soul campfire"].into_iter().filter_map(Item::from_name).collect()
+        })
+        .contains(&item)
+}
+
+/// R12b: `PiglinAi.wantsToPickup` for piglin `m`: [`wants`], then its
+/// last branch: an item that isn't loved, food, a nugget or the currency
+/// is wanted if `canReplaceCurrentItem` takes it.
+pub(super) fn piglin_wants(m: &Mob, stack: &Stack) -> bool {
+    let Some(n) = m.nether.as_deref() else { return false };
+    let item = stack.item;
+    if wants(n, m.baby, item) {
+        return true;
+    }
+    m.kind == MobKind::Piglin
+        && !(m.baby && item == Item::LEATHER)
+        && !is_piglin_repellent(item)
+        && !(n.admire_disabled > 0.0 && n.foe.is_some())
+        && !is_barter_currency(item)
+        && !is_loved(item)
+        && item != Item::GOLD_NUGGET
+        && !is_food(item)
+        && piglin_can_replace(m, stack, super::mob_combat::slot_for(item))
+}
+
+impl Entities {
+    /// `equipItemIfPossible`'s equip for piglin `index`: `stack` goes in
+    /// `slot` (`setItemSlotAndDropWhenKilled`: its drop guaranteed) and the
+    /// piglin turns persistent. Returns the replaced item when it drops
+    /// (`max(nextFloat − 0.1, 0)` under the slot's old drop chance).
+    fn piglin_equip(&mut self, index: usize, slot: super::equipment::Slot, stack: Stack) -> Option<Stack> {
+        let m = &mut self.mobs[index];
+        let chance = m.equipment.drop_chance(slot);
+        let old = m.equipment.get(slot).copied();
+        m.equipment.set(slot, Some(stack));
+        m.equipment.set_guaranteed_drop(slot);
+        m.persistent = true;
+        old.filter(|_| (self.rng.next_f32() - super::mob_combat::REPLACE_DROP_OFFSET).max(0.0) < chance)
+    }
 }
 
 /// Java's `wantsToPickup` for a piglin.
@@ -1580,16 +1696,19 @@ fn sense<W: MobWorld + ?Sized>(
     }
     // Gold first: a piglin sees gold even mid-fight unless a player's hit
     // put it off gold for a while. Brutes don't care for gold.
+    // R12b: `wantsToPickup` with its last branch (`canReplaceCurrentItem`).
+    let foe_free = n.foe.is_none();
     let fetch = items
         .iter()
         .filter(|_| !brute && allow_pickup)
         .filter(|it| {
             let d = it.pos - pos;
-            d.x * d.x + d.z * d.z <= ITEM_RANGE * ITEM_RANGE && d.y.abs() <= 4.0 && wants(n, baby, it.stack.item)
+            d.x * d.x + d.z * d.z <= ITEM_RANGE * ITEM_RANGE && d.y.abs() <= 4.0 && piglin_wants(m, &it.stack)
         })
-        .filter(|it| n.foe.is_none() || is_barter_currency(it.stack.item) || is_loved(it.stack.item))
+        .filter(|it| foe_free || is_barter_currency(it.stack.item) || is_loved(it.stack.item))
         .min_by(|a, b| a.pos.distance_squared(pos).total_cmp(&b.pos.distance_squared(pos)))
         .map(|it| it.pos);
+    let n = m.nether.as_mut()?;
     if let Some(at) = fetch {
         n.goal = Goal::Fetch(at);
         return None;
@@ -1836,7 +1955,10 @@ pub(crate) fn save_mob(m: &Mob) -> Value {
         "sheared": m.sheared,
         "animal": m.animal.as_deref().map(super::animals::save),
         "identity": super::leash::save(m),
-        "weapon": n.map_or("none", |n| n.weapon.name()),
+        // R12b: the weapon itself is the equipment's main hand (saved with
+        // the equipment below, only when held); its type stays here for
+        // the records older games read.
+        "weapon": if n.is_some() { m.nether_weapon().name() } else { "none" },
         "held": m.held.map(Weapon::name),
         "offhand": n.and_then(|n| n.offhand).map(|s| crate::inventory::stack_to_string(Some(s))),
         "admire": n.map_or(0.0, |n| n.admire_left),
@@ -2134,7 +2256,10 @@ pub(crate) fn load_mob(v: &Value) -> Option<Mob> {
         s.load(&v["illager"]);
     }
     // `Pillager.readAdditionalSaveData` turns `CanPickUpLoot` on.
-    m.can_pick_up_loot = v["can_pick_up_loot"] == true || kind == MobKind::Pillager;
+    // R12b: `AbstractPiglin` reads `CanPickUpLoot` with a default of true.
+    m.can_pick_up_loot = v["can_pick_up_loot"] == true
+        || kind == MobKind::Pillager
+        || kind == MobKind::PiglinBrute && v["can_pick_up_loot"] != false;
     if let Some(s) = &mut m.happy_ghast {
         **s = super::happy_ghast::State::load(&v["happy_ghast"]);
     }
@@ -2215,8 +2340,13 @@ pub(crate) fn load_mob(v: &Value) -> Option<Mob> {
         d.got_fish = v["got_fish"].as_bool().unwrap_or(false);
         d.hand = v["hand"].as_str().and_then(|s| crate::inventory::stack_from_str(s).flatten());
     }
+    // R12b: a record from before the weapon moved into the main hand has
+    // only its type: a fresh one at the default drop chance (append-only;
+    // a main hand saved with the equipment wins).
+    if is_piglin(kind) && m.equipment.main_hand().is_none() {
+        m.set_nether_weapon(Weapon::from_name(v["weapon"].as_str().unwrap_or("none")));
+    }
     if let Some(n) = m.nether.as_mut() {
-        n.weapon = Weapon::from_name(v["weapon"].as_str().unwrap_or("none"));
         n.offhand = v["offhand"].as_str().and_then(|s| crate::inventory::stack_from_str(s).flatten()).or_else(|| {
             // Earlier v0.5 saves kept only the numeric item id.
             let id = u16::try_from(v["offhand"].as_u64()?).ok()?;
@@ -2339,7 +2469,7 @@ mod tests {
         let world = Grid::flat(10);
         let mut e = Entities::new(9);
         let i = swordsman(&mut e);
-        e.mobs[i].nether.as_mut().unwrap().weapon = Weapon::Crossbow;
+        e.mobs[i].set_nether_weapon(Weapon::Crossbow);
         let ctx = nether(vec![player(DVec3::new(6.5, 10.0, 0.5))]);
         let events = run(&mut e, &world, &ctx, 10.0);
         let causes: Vec<_> = events
@@ -2359,7 +2489,7 @@ mod tests {
     fn swordsman(e: &mut Entities) -> usize {
         e.mobs.push(Mob::new(MobKind::Piglin, DVec3::new(0.5, 10.0, 0.5), 0.0));
         let i = e.mobs.len() - 1;
-        e.mobs[i].nether.as_mut().unwrap().weapon = Weapon::GoldenSword;
+        e.mobs[i].set_nether_weapon(Weapon::GoldenSword);
         i
     }
 
@@ -2561,8 +2691,9 @@ mod tests {
             &mut rng,
         ));
         run(&mut e, &world, &ctx, 10.0);
-        let n = e.mobs[0].nether.as_ref().unwrap();
-        assert_eq!(n.pocket.first().map(|s| s.item), Some(Item::GOLD_INGOT), "babies don't barter");
+        // R12b: a baby holds the admired ingot in its main hand
+        // (`stopHoldingOffHandItem`'s `holdInMainHand`).
+        assert_eq!(e.mobs[0].main_hand().map(|s| s.item), Some(Item::GOLD_INGOT), "babies don't barter");
     }
 
     #[test]
@@ -2607,7 +2738,11 @@ mod tests {
         loaded.load_nether_mobs(&saved);
         assert_eq!(loaded.mobs[0].nether.as_ref().unwrap().offhand, Some(gift));
         loaded.finish_admiring(0, &nether(vec![]));
-        assert_eq!(loaded.mobs[0].nether.as_ref().unwrap().pocket, vec![gift]);
+        // R12b: `equipItemIfPossible`: the enchanted sword replaces the
+        // spawn one (equal attack damage, more enchantments), its drop
+        // guaranteed, so it keeps its wear when the piglin dies.
+        assert_eq!(loaded.mobs[0].main_hand(), Some(gift));
+        assert!(loaded.mobs[0].nether.as_ref().unwrap().pocket.is_empty());
         loaded.attack(0, DVec3::X, 100.0);
         loaded.drop_loot(MobKind::Piglin, loaded.mobs[0].pos);
         assert!(loaded.items.iter().any(|i| i.stack == gift));
@@ -2625,6 +2760,9 @@ mod tests {
         let mut e = Entities::new(23);
         let i = swordsman(&mut e);
         e.mobs[i].equipment = Default::default();
+        // R12b: the weapon is in the equipment; it keeps the main hand, which
+        // would otherwise take armor its slot refuses (`equipItemIfPossible`).
+        e.mobs[i].set_nether_weapon(Weapon::GoldenSword);
         let mut boots = Stack::new(Item::armor(ArmorPiece::Boots, ArmorMaterial::Gold), 1);
         boots.damage = 5;
         e.mobs[i].nether.as_mut().unwrap().offhand = Some(boots);
@@ -2638,13 +2776,14 @@ mod tests {
         e.mobs[i].nether.as_mut().unwrap().offhand = Some(boots);
         e.finish_admiring(i, &nether(vec![]));
         assert_eq!(e.mobs[i].nether.as_ref().unwrap().pocket, vec![boots]);
-        // Babies never equip.
+        // R12b: babies equip too (`stopHoldingOffHandItem`'s baby branch:
+        // `equipItemIfPossible`, else the main hand).
         let b = swordsman(&mut e);
         e.mobs[b].baby = true;
         e.mobs[b].equipment = Default::default();
         e.mobs[b].nether.as_mut().unwrap().offhand = Some(boots);
         e.finish_admiring(b, &nether(vec![]));
-        assert!(e.mobs[b].equipment.is_empty());
+        assert_eq!(e.mobs[b].equipment.get(feet), Some(&boots));
     }
 
     /// v1.0 second gap round R12: `Piglin.canReplaceCurrentItem` and
@@ -2703,6 +2842,119 @@ mod tests {
         e.items.push(ItemEntity::new(iron, at, DVec3::ZERO, 0.0, &mut e.rng));
         e.pick_up(i, &mut events);
         assert_eq!(e.items.len(), 1);
+    }
+
+    /// v1.0 second gap round R12b: a piglin's weapon is its main-hand item
+    /// stack, compared as `Piglin.canReplaceCurrentItem` does (a wanted
+    /// item first: loved, or the preferred crossbow or golden spear; then
+    /// `compareWeapons`: the preferred type, attack damage, then
+    /// enchantments and wear); a brute picks up only a better golden axe
+    /// (`PiglinBrute.wantsToPickUp`, `Mob.compareWeapons`). Save and reload:
+    /// the stacks and their drop chances come back, and a record from
+    /// before the move, with only the `weapon` type, loads that weapon.
+    #[test]
+    fn piglin_weapons_are_stacks_compared_as_java_does_and_saved() {
+        use super::super::equipment::{DEFAULT_DROP_CHANCE, GUARANTEED_DROP_CHANCE, Slot};
+        use crate::enchant::Enchantment;
+        use crate::item::ToolKind;
+        let mut e = Entities::new(31);
+        e.villager_griefing = true;
+        let i = swordsman(&mut e);
+        let sword = Stack::new(Item::tool(ToolKind::Sword, Tier::Gold), 1);
+        let axe = Stack::new(Item::tool(ToolKind::Axe, Tier::Gold), 1);
+        let crossbow = Stack::new(Item::CROSSBOW, 1);
+        let iron_sword = Stack::new(Item::tool(ToolKind::Sword, Tier::Iron), 1);
+        let m = &e.mobs[i];
+        assert_eq!(m.main_hand(), Some(sword), "the spawn weapon is a stack");
+        assert!(!piglin_can_replace(m, &iron_sword, Slot::MainHand), "never a loved sword for an unloved one");
+        assert!(!piglin_wants(m, &iron_sword));
+        assert!(piglin_can_replace(m, &crossbow, Slot::MainHand), "the preferred crossbow");
+        assert!(piglin_can_replace(m, &axe, Slot::MainHand), "both loved: more attack damage");
+        let mut sharp = sword;
+        sharp.enchants.set(Enchantment::Sharpness, 1);
+        assert!(piglin_can_replace(m, &sharp, Slot::MainHand), "equal damage: more enchantments");
+        assert!(!piglin_can_replace(m, &sword, Slot::MainHand), "an equal one stays");
+
+        // The crossbow lying in reach is picked up and held, its drop
+        // guaranteed; the sword it replaced drops by the slot's 8.5%.
+        let at = m.pos;
+        e.items.push(ItemEntity::new(crossbow, at, DVec3::ZERO, 0.0, &mut e.rng));
+        let mut events = Vec::new();
+        e.pick_up(i, &mut events);
+        let m = &e.mobs[i];
+        assert_eq!((m.nether_weapon(), m.main_hand()), (Weapon::Crossbow, Some(crossbow)));
+        assert_eq!(m.equipment.drop_chance(Slot::MainHand), GUARANTEED_DROP_CHANCE);
+        assert!(!e.items.iter().any(|it| it.stack == crossbow));
+        // Holding the preferred crossbow, an admired golden axe is pocketed.
+        assert!(!piglin_can_replace(m, &axe, Slot::MainHand));
+        e.mobs[i].nether.as_mut().unwrap().offhand = Some(axe);
+        e.finish_admiring(i, &nether(vec![]));
+        assert_eq!(e.mobs[i].nether_weapon(), Weapon::Crossbow);
+        assert!(e.mobs[i].nether.as_ref().unwrap().pocket.contains(&axe));
+        // A baby prefers no weapon: it holds an admired golden sword.
+        let mut baby = Mob::new(MobKind::Piglin, DVec3::new(-5.5, 10.0, 0.5), 0.0);
+        baby.baby = true;
+        assert!(!piglin_preferred(&baby, Item::CROSSBOW) && piglin_preferred(&e.mobs[i], Item::CROSSBOW));
+        e.mobs.push(baby);
+        let k = e.mobs.len() - 1;
+        e.mobs[k].nether.as_mut().unwrap().offhand = Some(sword);
+        e.finish_admiring(k, &nether(vec![]));
+        assert_eq!(e.mobs[k].main_hand(), Some(sword));
+
+        // A brute picks up a golden axe with Sharpness, not a worn one or a sword.
+        e.items.clear();
+        e.mobs.push(Mob::new(MobKind::PiglinBrute, DVec3::new(5.5, 10.0, 0.5), 0.0));
+        let b = e.mobs.len() - 1;
+        e.mobs[b].set_nether_weapon(Weapon::GoldenAxe);
+        assert!(e.mobs[b].can_pick_up_loot, "`AbstractPiglin` picks up loot");
+        let bpos = e.mobs[b].pos;
+        let mut worn = axe;
+        worn.damage = 20;
+        let mut sharp_axe = axe;
+        sharp_axe.enchants.set(Enchantment::Sharpness, 2);
+        e.items.push(ItemEntity::new(worn, bpos, DVec3::ZERO, 0.0, &mut e.rng));
+        e.items.push(ItemEntity::new(sword, bpos, DVec3::ZERO, 0.0, &mut e.rng));
+        e.mobs_pick_up_loot(&mut events);
+        assert_eq!(e.mobs[b].main_hand(), Some(axe));
+        assert_eq!(e.items.len(), 2);
+        e.items.push(ItemEntity::new(sharp_axe, bpos, DVec3::ZERO, 0.0, &mut e.rng));
+        e.mobs_pick_up_loot(&mut events);
+        assert_eq!(e.mobs[b].main_hand(), Some(sharp_axe));
+        assert_eq!(e.mobs[b].equipment.drop_chance(Slot::MainHand), GUARANTEED_DROP_CHANCE);
+        let brute_attack = e.mobs[b].weapon_attack_bonus();
+        assert!(brute_attack > 6.0, "Sharpness adds to the axe's 6: {brute_attack}");
+
+        // Save and reload.
+        for m in &mut e.mobs {
+            m.persistent = true;
+        }
+        let text = e.nether_mobs_to_string();
+        let mut back = Entities::new(32);
+        back.load_nether_mobs(&text);
+        let find = |e: &Entities, pos: DVec3| e.mobs.iter().position(|m| m.pos == pos).unwrap();
+        for (j, m) in e.mobs.iter().enumerate() {
+            let loaded = &back.mobs[find(&back, m.pos)];
+            assert_eq!(loaded.main_hand(), m.main_hand(), "mob {j}");
+            assert_eq!(
+                loaded.equipment.drop_chance(Slot::MainHand),
+                m.equipment.drop_chance(Slot::MainHand),
+                "mob {j}"
+            );
+            assert_eq!(loaded.nether_weapon(), m.nether_weapon());
+            assert_eq!(loaded.can_pick_up_loot, m.can_pick_up_loot);
+        }
+        // A record from before R12b: `weapon` alone, no main hand.
+        let mut old = save_mob(&e.mobs[i]);
+        assert_eq!(old["weapon"], "crossbow", "the type is still written");
+        old["equipment"].as_object_mut().unwrap().remove("mainhand");
+        old.as_object_mut().unwrap().remove("drop_chances");
+        let loaded = load_mob(&old).unwrap();
+        assert_eq!(loaded.main_hand(), Some(Stack::new(Item::CROSSBOW, 1)));
+        assert_eq!(loaded.equipment.drop_chance(Slot::MainHand), DEFAULT_DROP_CHANCE);
+        // A brute saved before R12b picks up loot too.
+        let mut old_brute = save_mob(&e.mobs[b]);
+        old_brute.as_object_mut().unwrap().remove("can_pick_up_loot");
+        assert!(load_mob(&old_brute).unwrap().can_pick_up_loot);
     }
 
     #[test]
@@ -2858,8 +3110,8 @@ mod tests {
         for (weapon, attack) in [(Weapon::Crossbow, 5.0), (Weapon::GoldenAxe, 11.0), (Weapon::GoldenSword, 8.0)] {
             let mut e = Entities::new(2);
             swordsman(&mut e);
+            e.mobs[0].set_nether_weapon(weapon);
             let n = e.mobs[0].nether.as_mut().unwrap();
-            n.weapon = weapon;
             n.zombify = ZOMBIFY_TIME - 0.01;
             run(&mut e, &world, &overworld, 1.0);
             assert_eq!(e.mobs[0].kind, MobKind::ZombifiedPiglin);
@@ -2886,8 +3138,8 @@ mod tests {
         m.persistent = true;
         m.health = 11.0;
         m.equipment.wear(ArmorPiece::Helmet, super::super::armor::ArmorKind::Gold, crate::enchant::Enchants::NONE);
+        m.set_nether_weapon(Weapon::Crossbow);
         let n = m.nether.as_mut().unwrap();
-        n.weapon = Weapon::Crossbow;
         n.offhand = Some(Stack::new(Item::GOLD_INGOT, 1));
         n.admire_left = 2.5;
         n.pocket = vec![Stack::new(Item::GOLD_NUGGET, 12), Stack::new(Item::CLOCK, 1)];
@@ -2906,8 +3158,8 @@ mod tests {
         assert_eq!((a.kind, a.pos, a.health, a.baby, &a.equipment), (b.kind, b.pos, b.health, b.baby, &b.equipment));
         let (na, nb) = (a.nether.as_ref().unwrap(), b.nether.as_ref().unwrap());
         assert_eq!(
-            (na.weapon, na.offhand, na.admire_left, &na.pocket, na.zombify, na.cannot_hunt),
-            (nb.weapon, nb.offhand, nb.admire_left, &nb.pocket, nb.zombify, nb.cannot_hunt)
+            (a.nether_weapon(), na.offhand, na.admire_left, &na.pocket, na.zombify, na.cannot_hunt),
+            (b.nether_weapon(), nb.offhand, nb.admire_left, &nb.pocket, nb.zombify, nb.cannot_hunt)
         );
         assert!(b.persistent);
         assert_eq!(
@@ -2932,8 +3184,8 @@ mod tests {
         }
         let babies = e.mobs.iter().filter(|m| m.baby).count();
         assert!((340..460).contains(&babies), "20% babies: {babies}");
-        assert!(e.mobs.iter().filter(|m| m.baby).all(|m| m.nether.as_ref().unwrap().weapon == Weapon::None));
-        let crossbows = e.mobs.iter().filter(|m| m.nether.as_ref().unwrap().weapon == Weapon::Crossbow).count();
+        assert!(e.mobs.iter().filter(|m| m.baby).all(|m| m.nether_weapon() == Weapon::None));
+        let crossbows = e.mobs.iter().filter(|m| m.nether_weapon() == Weapon::Crossbow).count();
         assert!((700..900).contains(&crossbows), "half the adults: {crossbows}");
         let helmets = e.mobs.iter().filter(|m| m.equipment.armor_kind(ArmorPiece::Helmet).is_some()).count();
         assert!((120..200).contains(&helmets), "10% of adults: {helmets}");
@@ -3019,7 +3271,7 @@ mod tests {
         let mut e = Entities::new(3);
         e.spawn(MobKind::PiglinBrute, DVec3::new(0.5, 10.0, 0.5));
         assert_eq!(e.mobs[0].health, 50.0);
-        assert_eq!(e.mobs[0].nether.as_ref().unwrap().weapon, Weapon::GoldenAxe);
+        assert_eq!(e.mobs[0].nether_weapon(), Weapon::GoldenAxe);
         let mut gold = player(DVec3::new(3.5, 10.0, 0.5));
         gold.gold_armor = true;
         let events = run(&mut e, &world, &nether(vec![gold]), 4.0);
@@ -3065,11 +3317,7 @@ mod tests {
             assert!(bounds.contains(m.pos.floor().as_ivec3()), "{:?} outside at {:?}", m.kind, m.pos);
             assert!(!m.baby);
         }
-        assert!(
-            e.mobs
-                .iter()
-                .all(|m| m.kind != MobKind::PiglinBrute || m.nether.as_ref().unwrap().weapon == Weapon::GoldenAxe)
-        );
+        assert!(e.mobs.iter().all(|m| m.kind != MobKind::PiglinBrute || m.nether_weapon() == Weapon::GoldenAxe));
         run(&mut e, &world, &ctx, 3.0);
         assert_eq!(e.mobs.len(), residents, "no second batch");
         // The same bastion rolls the same residents in another world copy.
@@ -3130,7 +3378,7 @@ mod tests {
         for r in residents {
             let m = e.mobs.iter().find(|m| m.pos.floor().as_ivec3() == r.at).unwrap();
             assert_eq!(m.kind, r.kind);
-            assert_eq!(m.nether.as_ref().unwrap().weapon, r.weapon);
+            assert_eq!(m.nether_weapon(), r.weapon);
             assert!(m.persistent);
         }
         let saved = e.nether_mobs_to_string();

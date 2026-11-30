@@ -172,6 +172,7 @@ impl Sound {
             Sound::Building(c) => s(c.event()),
             Sound::Lead(c) => s(c.key()),
             Sound::Event(c) => s(c.event()),
+            Sound::Environment(c) => s(c.event()),
         }
     }
 }

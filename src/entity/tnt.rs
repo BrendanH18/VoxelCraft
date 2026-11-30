@@ -32,17 +32,44 @@ pub struct PrimedTnt {
     /// v1.0 final F9: `Entity.fallDistance`, for powder snow; v1.0 round 2
     /// R1: saved (`fall_distance`).
     fall_distance: f64,
+    /// v1.0 second gap round R8b: ticks until it can use a portal again
+    /// (`Entity.portalCooldown`), saved as Java's `PortalCooldown`.
+    pub portal_cooldown: u16,
+    /// v1.0 second gap round R8b: `PrimedTnt.usedPortal`, set when it
+    /// arrives through a portal (not saved, as Java's isn't): its blast
+    /// spares Nether portal blocks (`USED_PORTAL_DAMAGE_CALCULATOR`).
+    pub used_portal: bool,
 }
 
 impl PrimedTnt {
     /// A LAN client's copy: drawn only, never simulated.
     pub(super) fn replica(pos: DVec3, previous_pos: DVec3, fuse: f32) -> Self {
-        Self { pos, previous_pos, vel: DVec3::ZERO, fuse, power: POWER, owner: None, fall_distance: 0.0 }
+        Self {
+            pos,
+            previous_pos,
+            vel: DVec3::ZERO,
+            fuse,
+            power: POWER,
+            owner: None,
+            fall_distance: 0.0,
+            portal_cooldown: 0,
+            used_portal: false,
+        }
     }
 
     /// Create a moving charge with a fuse in seconds and coincident interpolation positions.
     pub fn new(pos: DVec3, vel: DVec3, fuse: f32) -> Self {
-        Self { pos, previous_pos: pos, vel, fuse, power: POWER, owner: None, fall_distance: 0.0 }
+        Self {
+            pos,
+            previous_pos: pos,
+            vel,
+            fuse,
+            power: POWER,
+            owner: None,
+            fall_distance: 0.0,
+            portal_cooldown: 0,
+            used_portal: false,
+        }
     }
 
     /// v1.0 gap Track 8e: the level file's copy (`PrimedTnt`'s `fuse`,
@@ -56,6 +83,7 @@ impl PrimedTnt {
             "power": self.power,
             "owner": owner_json(self.owner),
             "fall_distance": self.fall_distance,
+            "portal_cooldown": self.portal_cooldown,
         })
     }
 
@@ -71,6 +99,8 @@ impl PrimedTnt {
             power: s::read_f32(v, "power", POWER).clamp(0.0, 128.0),
             owner: s::read_owner(&v["owner"]),
             fall_distance: v["fall_distance"].as_f64().filter(|f| f.is_finite()).unwrap_or(0.0).max(0.0),
+            portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
+            used_portal: false,
         })
     }
 
@@ -96,11 +126,11 @@ impl PrimedTnt {
             // and the entity is simply discarded.
             if explodes {
                 let (cause, credit_player) = blast_cause(self.owner, alive);
-                events.push(EntityEvent::Explosion {
-                    center: self.pos + DVec3::Y * SHAPE.height / 2.0,
-                    power: self.power,
-                    cause,
-                    credit_player,
+                let center = self.pos + DVec3::Y * SHAPE.height / 2.0;
+                events.push(if self.used_portal {
+                    EntityEvent::PortalTntExplosion { center, power: self.power, cause, credit_player }
+                } else {
+                    EntityEvent::Explosion { center, power: self.power, cause, credit_player }
                 });
             }
             return false;

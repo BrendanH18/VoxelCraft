@@ -15,6 +15,7 @@ use super::{Ctx, EntityEvent, MobSound, MobWorld, Rng, path};
 pub(crate) mod brain_walk;
 mod breeze;
 pub(crate) mod chase;
+mod climb_snow;
 mod creaking;
 pub(crate) mod dolphin;
 pub(crate) mod door_break;
@@ -1488,6 +1489,11 @@ pub struct Mob {
     fire_left: f32,
     /// Java credits environmental deaths for five seconds after a player hit.
     pub(super) player_hit_left: f32,
+    /// v1.0 second gap round R12b: ticks since a living attacker (a mob,
+    /// a player, the dragon) last hurt this mob (`tickCount −
+    /// lastHurtByMobTimestamp`), which the dragon's wings read. Not saved
+    /// (Java's timestamp isn't either).
+    pub(super) hurt_by_mob_ticks: u32,
     light_timer: f32,
     /// Blocked horizontally on the last physics step.
     pub(super) blocked: bool,
@@ -1556,6 +1562,9 @@ pub struct Mob {
     pub(super) pathed: Option<DVec3>,
     /// `MoveControl` asked for a jump this tick.
     pub(super) jump: bool,
+    /// v1.0 second gap round R12b: `wasInPowderSnow`, for the silverfish's
+    /// and endermite's `ClimbOnTopOfPowderSnowGoal` (not saved).
+    pub(super) was_in_powder_snow: bool,
     /// This tick's movement follows a path, which already judged its drops.
     pub(super) pathing: bool,
     /// The current stroll or panic walks a planned path (Java's
@@ -1636,6 +1645,8 @@ pub struct Mob {
 pub(crate) enum JavaGoals {
     Dolphin(dolphin::Goals),
     Turtle(turtle::Goals),
+    /// v1.0 second gap round R12b: the zombies' table goals.
+    Zombie(chase::ZombieGoals),
 }
 
 impl Mob {
@@ -1713,7 +1724,9 @@ impl Mob {
             sulfur_cube: (kind == MobKind::SulfurCube).then(Box::default),
             silverfish: (kind == MobKind::Silverfish).then(Box::default),
             illager: super::illager::State::for_kind(kind),
-            can_pick_up_loot: false,
+            // R12b: `AbstractPiglin` sets `CanPickUpLoot`; a brute picks up only
+            // golden axes (`PiglinBrute.wantsToPickUp`, `mob_combat::wants`).
+            can_pick_up_loot: kind == MobKind::PiglinBrute,
             happy_ghast: (kind == MobKind::HappyGhast).then(Box::default),
             nautilus: super::nautilus::is_nautilus(kind).then(Box::default),
             wolf_armor: (kind == MobKind::Wolf).then(Box::default),
@@ -1769,6 +1782,7 @@ impl Mob {
             burn_timer: 0.0,
             fire_left: 0.0,
             player_hit_left: 0.0,
+            hurt_by_mob_ticks: u32::MAX,
             light_timer: 0.0,
             fuse: 0.0,
             swelling: false,
@@ -1810,6 +1824,7 @@ impl Mob {
             repath_in: 0,
             pathed: None,
             jump: false,
+            was_in_powder_snow: false,
             pathing: false,
             path_move: false,
             idle: 0.0,
@@ -2476,6 +2491,7 @@ impl Mob {
 
     pub(super) fn player_hit(&mut self) {
         self.player_hit_left = 5.0;
+        self.hurt_by_mob_ticks = 0;
     }
 
     /// [`Self::player_hit`] by `owner`, melee or projectile: a raider
@@ -2777,6 +2793,7 @@ impl Mob {
             self.effects.add(crate::simulation::effects::Effect::Wither, 0, ticks);
         }
         self.weakness_left = (self.weakness_left - dtf).max(0.0);
+        self.hurt_by_mob_ticks = self.hurt_by_mob_ticks.saturating_add(1);
         self.advance_cure(dtf, world, rng, events);
         self.freeze_in_powder_snow(dtf, world);
         if let Some(v) = &mut self.villager {
@@ -3149,6 +3166,10 @@ impl Mob {
         if self.shulker.is_some() {
             return (None, 0.0);
         }
+        // R12b: their `FloatGoal` and `ClimbOnTopOfPowderSnowGoal` (1, `JUMP`).
+        if climb_snow::climbs(self.kind) {
+            self.climb_snow_tick(world);
+        }
         if self.endermite.is_some()
             && let Some(wish) = self.endermite_think(dt, world, ctx, rng, events)
         {
@@ -3389,41 +3410,11 @@ impl Mob {
         if self.kind == MobKind::Enderman && self.hunt.is_some() && self.enderman_anger(dt, world, ctx, rng, events) {
             self.hunt = None;
         }
-        if let Some(goal) = self.hunt {
-            let flat = (goal - self.pos) * DVec3::new(1.0, 0.0, 1.0);
-            let dist = flat.length();
-            if dist > 1e-4 {
-                let reach = match self.kind {
-                    MobKind::IronGolem => 2.4,
-                    MobKind::Enderman => super::endermite::ENDERMAN_REACH,
-                    _ => 1.5,
-                };
-                // `MeleeAttackGoal.tick`: `setLookAt(target, 30, 30)`.
-                self.set_look_at(goal + DVec3::Y * self.hunt_eye, head::ATTACK_LOOK, head::ATTACK_LOOK);
-                let golem = self.kind == MobKind::IronGolem;
-                if dist <= reach
-                    && self.attack_cooldown <= 0.0
-                    && (golem || self.kind.is_zombie() || self.kind == MobKind::Enderman)
-                {
-                    self.attack_cooldown = if golem { 1.2 } else { ATTACK_COOLDOWN };
-                    // `IronGolem.doHurtTarget`: `attackAnimationTick = 10`.
-                    self.attack_anim = if golem { 10.0 * super::motion::TICK } else { 0.4 };
-                    self.strike = true;
-                }
-                if dist <= 0.9 {
-                    return (None, 0.0);
-                }
-                let speed = if super::undead_mounts::undead(self.kind) {
-                    let charge = if self.hunt_charge && self.kind == MobKind::ZombieHorse { 1.4 } else { 1.0 };
-                    self.mount.as_ref().map_or(2.2, |s| s.speed * 43.17) * charge
-                } else if self.kind == MobKind::IronGolem {
-                    1.5
-                } else {
-                    self.kind.chase_speed()
-                };
-                let sees = line_of_sight(world, self.look_eye(), goal + DVec3::Y * self.hunt_eye);
-                return (self.pursue(world, goal, speed, sees, true, rng), speed);
-            }
+        // R12b: the zombies' table runs its attack goal on the hunt.
+        if !chase::zombie::registered(self.kind)
+            && let Some(wish) = self.hunt_step(world, rng)
+        {
+            return wish;
         }
         if self.kind == MobKind::Witch && self.witch_upkeep(dt, world, rng) {
             return (None, 0.0);
@@ -3536,6 +3527,18 @@ impl Mob {
             self.attack_step = 0;
         }
 
+        // v1.0 second gap round R12b: the zombies' whole goal table on the
+        // shared selector; a stroll's path falls through to `Ai::Wander`.
+        if chase::zombie::registered(self.kind) {
+            let speed = self.kind.chase_speed() * if self.baby { 1.5 } else { 1.0 };
+            if let Some(wish) = self.zombie_table_tick(world, ctx, target, speed, full, rng, events) {
+                return wish;
+            }
+            if self.ai == Ai::Chase {
+                return (None, 0.0);
+            }
+        }
+
         match self.ai {
             Ai::Chase => {
                 let Some(&target) = target else { return (None, 0.0) };
@@ -3563,15 +3566,11 @@ impl Mob {
                             return stop;
                         }
                     }
-                    // v1.0 gap Track 2: Java's `MeleeAttackGoal`, and the
-                    // zombies' goal table with `SpearUseGoal`.
+                    // v1.0 gap Track 2: Java's `MeleeAttackGoal` (the
+                    // zombies' table runs above since R12b).
                     k if chase::java_melee(k) => {
                         let speed = self.kind.chase_speed() * if self.baby { 1.5 } else { 1.0 };
-                        return if chase::zombie_table(k) {
-                            self.zombie_chase(world, ctx, &target, speed, full, rng, events)
-                        } else {
-                            self.chase_melee(world, &target, speed, full, rng, events)
-                        };
+                        return self.chase_melee(world, &target, speed, full, rng, events);
                     }
                     _ => {
                         let reach = if self.kind.is_cube() { 0.6 * self.size as f64 } else { ATTACK_RANGE };
@@ -3719,7 +3718,7 @@ impl Mob {
             Ai::Idle => {
                 if super::mounts::camel_like(self.kind) {
                     self.camel_idle(world, ctx, rng);
-                } else if registered::registered(self.kind) {
+                } else if registered::registered(self.kind) || chase::zombie::registered(self.kind) {
                     // R10: the registered table's selector starts strolls.
                 } else if self.kind == MobKind::WanderingTrader
                     && let Some((home, _)) = self.restrict
@@ -3762,6 +3761,48 @@ impl Mob {
                 (None, 0.0)
             }
         }
+    }
+
+    /// The pursuit of a mob target the entity pass assigned (`hunt`: an iron
+    /// golem's monster, a zombie's villager, an enderman's endermite): look
+    /// at it, swing when in reach, walk at it. `None` once on top of it.
+    pub(super) fn hunt_step<W: MobWorld + ?Sized>(&mut self, world: &W, rng: &mut Rng) -> Option<(Option<DVec3>, f64)> {
+        let goal = self.hunt?;
+        let flat = (goal - self.pos) * DVec3::new(1.0, 0.0, 1.0);
+        let dist = flat.length();
+        if dist > 1e-4 {
+            let reach = match self.kind {
+                MobKind::IronGolem => 2.4,
+                MobKind::Enderman => super::endermite::ENDERMAN_REACH,
+                _ => 1.5,
+            };
+            // `MeleeAttackGoal.tick`: `setLookAt(target, 30, 30)`.
+            self.set_look_at(goal + DVec3::Y * self.hunt_eye, head::ATTACK_LOOK, head::ATTACK_LOOK);
+            let golem = self.kind == MobKind::IronGolem;
+            if dist <= reach
+                && self.attack_cooldown <= 0.0
+                && (golem || self.kind.is_zombie() || self.kind == MobKind::Enderman)
+            {
+                self.attack_cooldown = if golem { 1.2 } else { ATTACK_COOLDOWN };
+                // `IronGolem.doHurtTarget`: `attackAnimationTick = 10`.
+                self.attack_anim = if golem { 10.0 * super::motion::TICK } else { 0.4 };
+                self.strike = true;
+            }
+            if dist <= 0.9 {
+                return Some((None, 0.0));
+            }
+            let speed = if super::undead_mounts::undead(self.kind) {
+                let charge = if self.hunt_charge && self.kind == MobKind::ZombieHorse { 1.4 } else { 1.0 };
+                self.mount.as_ref().map_or(2.2, |s| s.speed * 43.17) * charge
+            } else if self.kind == MobKind::IronGolem {
+                1.5
+            } else {
+                self.kind.chase_speed()
+            };
+            let sees = line_of_sight(world, self.look_eye(), goal + DVec3::Y * self.hunt_eye);
+            return Some((self.pursue(world, goal, speed, sees, true, rng), speed));
+        }
+        None
     }
 
     /// Java's `TargetGoal` for a player: `NearestAttackableTargetGoal`

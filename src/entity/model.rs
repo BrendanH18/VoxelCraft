@@ -1064,6 +1064,7 @@ impl std::ops::Deref for Parts {
 }
 macro_rules! parts {($($p:expr),* $(,)?) => {{let mut out=Parts::new();$(out.push($p);)*out}}}
 
+mod adult_rigs;
 mod allay;
 mod animals;
 mod aquatic;
@@ -1075,6 +1076,7 @@ mod camel_anim;
 mod conduit;
 mod copper_golem;
 mod creaking;
+mod elder_curse;
 mod fox_model;
 mod hostiles;
 mod illager;
@@ -1086,11 +1088,13 @@ mod phantom;
 mod rig;
 mod rigged;
 mod shulker;
-mod sniffer;
+mod spawner_display;
 mod villager_outfit;
 mod warden;
 mod wither;
 pub use conduit::build_conduits;
+pub use elder_curse::{CURSE_TICKS, build_elder_curse};
+pub use spawner_display::build_spawner_displays;
 pub use wither::{build_beacon_beams, build_wither_skulls};
 
 /// v1.0 gap Track 7: a limb's rotation as Java's model sets it, `xRot`,
@@ -1258,7 +1262,7 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
             mounts::pose(m, time, alpha)
         }
         MobKind::Llama => mounts::llama(m),
-        MobKind::Camel | MobKind::CamelHusk => mounts::camel(m),
+        MobKind::Camel | MobKind::CamelHusk => mounts::camel(m, alpha),
         MobKind::HappyGhast => new_mobs::happy_ghast(m, time),
         MobKind::Wither => wither::pose(m, time),
         MobKind::Nautilus | MobKind::ZombieNautilus => new_mobs::nautilus(m, time),
@@ -1302,10 +1306,10 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
         MobKind::Frog => passive::frog(m),
         MobKind::PolarBear => passive::polar_bear(m),
         MobKind::Panda => passive::panda(m, time),
-        MobKind::Armadillo => passive::armadillo(m),
+        MobKind::Armadillo => adult_rigs::armadillo::pose(m, alpha),
         MobKind::Ocelot => passive::ocelot(m),
         MobKind::CopperGolem => copper_golem::pose(m, time),
-        MobKind::Sniffer => sniffer::pose(m, time),
+        MobKind::Sniffer => adult_rigs::sniffer::pose(m, alpha),
         MobKind::Warden => warden::pose(m, time),
         MobKind::Creaking => creaking::pose(m, time),
         MobKind::Allay => allay::pose(m, time, alpha),
@@ -1513,7 +1517,7 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
                 Weapon::GoldenAxe => nether::AXE_ARM,
                 Weapon::Crossbow => nether::CROSSBOW_ARM,
                 Weapon::GoldenSpear => PIGLIN_SPEAR_ARM,
-                Weapon::None => PIGLIN_ARM,
+                Weapon::None | Weapon::Other => PIGLIN_ARM,
             };
             let mut parts = parts![
                 part(PIGLIN_BODY, [0.0; 3], h.body()),
@@ -2334,6 +2338,26 @@ pub(super) fn build_minecarts(
             continue;
         }
         if let Some((wood, chest)) = cart.kind.boat() {
+            // v1.0 second gap round R15 (ENV-01a): `AbstractBoatRenderer`'s
+            // bubble-column wobble, about Java's unnormalised (1, 0, 1) axis
+            // through 0.375 up (the yaw turned by 180 degrees from the game's
+            // model frame, so the axis reads (-1, 0, -1) here). JOML's
+            // `setAngleAxis` doesn't normalise, so the pose also scales by the
+            // quaternion's squared length.
+            let angle = cart.bubble_angle(alpha as f32);
+            let wobble = (angle != 0.0 && !cart.boat.eye_under).then(|| {
+                let (s, c) = (angle.to_radians() * 0.5).sin_cos();
+                let raw = glam::Vec4::new(-s, 0.0, -s, c);
+                let len2 = raw.length_squared();
+                (Quat::from_vec4(raw / len2.sqrt()), len2)
+            });
+            let centre = Vec3::new(0.0, 0.375, 0.0);
+            let xf_boat = move |p: Vec3| match wobble {
+                Some((q, scale)) => rel + rot * (centre + q * (p / 16.0 - centre) * scale),
+                None => rel + rot * (p / 16.0),
+            };
+            let rot = wobble.map_or(rot, |(q, _)| rot * q);
+            let xf = &xf_boat;
             let colors = [
                 [162, 130, 79],
                 [104, 78, 46],
@@ -2968,6 +2992,13 @@ mod tests {
                     // R16b: a flat pufferfish's box is half its type's 0.7
                     // (`getScale`).
                     MobKind::Pufferfish => -0.35,
+                    // v1.0 second gap round R6: `GuardianModel`'s 16-pixel
+                    // body stands above the 0.85 box; the elder's is scaled
+                    // 2.35.
+                    MobKind::Guardian => 1.0 - 0.85,
+                    MobKind::ElderGuardian => 2.35 - kind.shape().height as f32,
+                    // `SnifferModel`'s body (and its moss) tops 34 pixels.
+                    MobKind::Sniffer => 34.1 / 16.0 - 1.75,
                     _ => 0.0,
                 };
             assert!((hi.y - h).abs() < 0.15, "{kind:?} top {} vs box {h}", hi.y);

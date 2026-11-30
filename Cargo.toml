@@ -21,7 +21,7 @@ path = "src/bin/voxelcraft-agent.rs"
 
 [features]
 default = ["client"]
-client = ["dep:cpal", "dep:dirs", "dep:ed25519-compact", "dep:env_logger", "dep:gilrs", "dep:objc2-metal", "dep:png", "dep:pollster", "dep:sha2", "dep:wgpu", "dep:winit"]
+client = ["dep:cpal", "dep:dirs", "dep:ed25519-compact", "dep:env_logger", "dep:gilrs", "dep:objc2", "dep:objc2-metal", "dep:png", "dep:pollster", "dep:sha2", "dep:wgpu", "dep:winit"]
 
 [dependencies]
 bytemuck = { version = "1.25.2", features = ["derive"] }
@@ -48,6 +48,9 @@ winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "
 # Metal reports no allocator report through wgpu; read the device total directly.
 [target.'cfg(target_vendor = "apple")'.dependencies]
 objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLDevice"], optional = true }
+# v1.0 R17b: Command-Q as a close request (`app::mac_quit`); already in the
+# tree through winit.
+objc2 = { version = "0.6.5", optional = true }
 
 [dev-dependencies]
 # Validates the WGSL shaders in tests (the same version wgpu uses).

@@ -291,3 +291,44 @@ fn surface_depth_holes_and_noise_spread_look_like_javas() {
     assert!((0.005..0.2).contains(&share(holes)), "holes {}", share(holes));
     assert!((0.005..0.3).contains(&share(deep)), "deep {}", share(deep));
 }
+
+/// R8b (GEN-04a): generation 7's surface rules read the biome through
+/// `BiomeManager.getBiome`'s fuzzy zoom at each block: every nylium floor
+/// lies where the zoomed biome is its forest, and along borders some lie
+/// in a quart whose own biome is another.
+#[test]
+fn generation_7_surfaces_read_the_zoomed_biome() {
+    use crate::world::chunk::{CHUNK_SIZE_I, index};
+    use crate::world::nether::NetherGen;
+    let g = NetherGen::with_generation(12345, crate::world::terrain::Generation::V7);
+    let (mut nylium, mut across) = (0, 0);
+    'chunks: for cz in -12..12 {
+        for cx in -12..12 {
+            let cpos = glam::IVec3::new(cx, 1, cz);
+            let blocks = g.undecorated(cpos);
+            let base = cpos * CHUNK_SIZE_I;
+            for z in 0..CHUNK_SIZE_I {
+                for x in 0..CHUNK_SIZE_I {
+                    for y in 0..CHUNK_SIZE_I - 1 {
+                        let b = blocks[index(x as usize, y as usize, z as usize)];
+                        let forest = match b {
+                            b if b == nb::CRIMSON_NYLIUM => NetherBiome::CrimsonForest,
+                            b if b == nb::WARPED_NYLIUM => NetherBiome::WarpedForest,
+                            _ => continue,
+                        };
+                        let (wx, wy, wz) = (base.x + x, base.y + y, base.z + z);
+                        assert_eq!(g.biomes.zoomed(wx, wy, wz), forest, "{b:?} at {wx} {wy} {wz}");
+                        nylium += 1;
+                        if g.biomes.biome(wx, wz) != forest {
+                            across += 1;
+                        }
+                    }
+                }
+            }
+            if across >= 20 {
+                break 'chunks;
+            }
+        }
+    }
+    assert!(nylium > 100 && across > 0, "{nylium} nylium floors, {across} across a quart border");
+}
