@@ -1335,7 +1335,7 @@ impl Entities {
     /// finds within close + 1 if its centre is within the close distance,
     /// else a random bed within the radius (`PoiManager.getRandom`, any
     /// occupancy), else its own home, and walks there unless already close.
-    fn villager_hiding<W: MobWorld + ?Sized>(&mut self, world: &W) {
+    pub(super) fn villager_hiding<W: MobWorld + ?Sized>(&mut self, world: &W) {
         let hiding = |m: &Mob| m.alive() && m.kind == MobKind::Villager && m.villager.as_ref().is_some_and(|v| v.bell_hide > 0.0);
         if !self.mobs.iter().any(hiding) {
             for m in &mut self.mobs {
@@ -2494,6 +2494,9 @@ mod fixture_tests;
 #[cfg(test)]
 #[path = "villager_r13_tests.rs"]
 mod r13_tests;
+#[cfg(test)]
+#[path = "villager_r13b_tests.rs"]
+mod r13b_tests;
 
 #[cfg(test)]
 mod map_tests {

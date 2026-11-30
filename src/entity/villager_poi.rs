@@ -214,7 +214,7 @@ impl Entities {
     /// Every remembered POI of this dimension holds a ticket (stored
     /// villagers' through the storage index; R13b: villagers' in other
     /// dimensions through [`Entities::set_foreign_claims`]).
-    fn rebuild_poi_claims(&mut self) {
+    pub(super) fn rebuild_poi_claims(&mut self) {
         self.claimed_beds.clear();
         self.claimed_jobs.clear();
         self.claimed_meetings.clear();
@@ -376,7 +376,7 @@ impl Entities {
     /// every 20 ticks: the living entities whose boxes meet its box grown by
     /// 16 each way, nearest first (the villagers among them, which is all
     /// its readers here use).
-    fn sense_nearest_living(&mut self, i: usize, ticks: i64) {
+    pub(super) fn sense_nearest_living(&mut self, i: usize, ticks: i64) {
         let first = self.rng.next_int(20) as i32;
         let v = self.mobs[i].villager.as_mut().unwrap();
         let left = v.sense_in.get_or_insert(first);

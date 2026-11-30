@@ -1400,6 +1400,48 @@ mod tests {
         assert_eq!(e.mobs[0].villager.as_ref().unwrap().home, Some(home));
     }
 
+    /// R13b: a stored villager keeps a ticket on its meeting bell (its 32
+    /// tickets count it) and its tickets in the dimension it came from,
+    /// in memory, in region records and through the level file's index.
+    #[test]
+    fn stored_villagers_hold_their_bell_and_other_dimension_tickets() {
+        let mut w = world([IVec2::new(0, 0), IVec2::new(2, 0)]);
+        let bell = IVec3::new(66, GROUND + 1, 6);
+        let nether_bed = IVec3::new(12, 70, -3);
+        let mut e = Entities::new(5);
+        e.spawn(MobKind::Villager, at(70.5, 4.5));
+        {
+            let v = e.mobs[0].villager.as_mut().unwrap();
+            v.meeting = Some(bell);
+            v.home = Some(nether_bed);
+            v.dims[crate::entity::villager_poi::Memory::Home as usize] = Some(Dimension::Nether);
+        }
+        let away = (Dimension::Nether, crate::entity::villager_poi::AwayClaim { kind: 0, pos: nether_bed });
+        w.unload_test_column(IVec2::new(2, 0));
+        e.sync_chunk_entities(&mut w);
+        assert!(e.mobs.is_empty());
+        assert_eq!(e.storage.meeting_claims(bell), 1);
+        assert_eq!(e.away_claims(), vec![away]);
+        assert!(!e.storage.claims_bed(nether_bed), "the Nether bed isn't this level's");
+        // Into a region record: the index keeps them.
+        let batches = e.take_stored_batches(&mut w);
+        assert_eq!(batches.len(), 1);
+        assert_eq!(e.storage.meeting_claims(bell), 1);
+        assert_eq!(e.away_claims(), vec![away]);
+        // And through the level file.
+        let index = e.stored_index_to_string();
+        let mut back = Entities::new(5);
+        back.load_stored_index(&index);
+        assert_eq!(back.storage.meeting_claims(bell), 1);
+        assert_eq!(back.away_claims(), vec![away]);
+        assert_eq!(back.stored_index_to_string(), index);
+        // An older game's index (no "m" or "A" entries) still loads.
+        let mut old = Entities::new(5);
+        old.load_stored_index("b67,65,28x1|j65,65,24x2");
+        assert!(old.storage.claims_bed(IVec3::new(67, 65, 28)));
+        assert_eq!(old.storage.meeting_claims(bell), 0);
+    }
+
     #[test]
     fn saved_entities_of_unloaded_chunks_wait_for_their_chunk_after_loading() {
         let mut w = world([IVec2::new(0, 0), IVec2::new(2, 0)]);

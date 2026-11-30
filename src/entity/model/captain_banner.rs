@@ -22,7 +22,7 @@ const HEAD_SCALE: f32 = 1.5;
 
 /// The banner `m` wears on its head, if any.
 pub(super) fn worn_banner(m: &Mob) -> Option<crate::inventory::Stack> {
-    let stack = m.equipment.get(crate::entity::equipment::Slot::Head)?;
+    let stack = *m.equipment.get(crate::entity::equipment::Slot::Head)?;
     crate::content::banner_patterns::banner_color(stack.item).map(|_| stack)
 }
 
