@@ -204,8 +204,9 @@ impl Mob {
             // `travelInFluid`.
             MobKind::Slime | MobKind::MagmaCube => self.alive(),
             // R12e: a drowned in water: `DrownedMoveControl` and its
-            // `travelInWater` (`hostile::drowned`).
-            MobKind::Drowned => self.alive() && self.touching_water(world),
+            // `travelInWater` (`hostile::drowned`); a dying one still
+            // travels (`LivingEntity.aiStep` only stops its AI).
+            MobKind::Drowned => self.touching_water(world),
             _ => false,
         }
     }

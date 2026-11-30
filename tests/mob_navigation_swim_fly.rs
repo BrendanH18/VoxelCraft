@@ -78,13 +78,16 @@ fn drowned_swim_up_to_a_player_instead_of_walking_the_bottom() {
     }
     assert!(hit, "drowned did not reach elevated underwater target: {:?}", entities.mobs[0].pos);
     assert!(entities.mobs[0].pos.y > 4.0);
-    // Killed mid-chase, the body sinks instead of hanging in the water.
-    let y = entities.mobs[0].pos.y;
+    // R12e: killed mid-chase, the body still travels (Java's `aiStep` stops
+    // only the AI): wanting to swim under water, `Drowned.travelInWater`
+    // keeps nine tenths of its motion a tick, unsteered and without gravity.
+    let speed = entities.mobs[0].vel.length();
     entities.mobs[0].dying = Some(0.0);
     for _ in 0..10 {
-        entities.update(0.05, &scene, &night(target));
+        entities.update(0.05, &scene, &ctx);
     }
-    assert!(entities.mobs[0].pos.y < y - 0.1, "corpse hung at {:?}", entities.mobs[0].pos);
+    let after = entities.mobs[0].vel.length();
+    assert!(after <= speed * 0.5 + 1e-6, "the body coasted on from {speed} to {after}");
 }
 
 #[test]
