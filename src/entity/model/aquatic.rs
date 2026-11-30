@@ -179,7 +179,12 @@ static GUARDIAN_BONES: &[rig::Bone] = &{
     const fn spike(i: usize) -> rig::Bone {
         let r = SPIKE_ROT[i];
         let pi = std::f32::consts::PI;
-        rig::bone(GUARD_SPIKE, 0, [SPIKE_AT[i][0], 16.0 + SPIKE_AT[i][1], SPIKE_AT[i][2]], [r[0] * pi, r[1] * pi, r[2] * pi])
+        rig::bone(
+            GUARD_SPIKE,
+            0,
+            [SPIKE_AT[i][0], 16.0 + SPIKE_AT[i][1], SPIKE_AT[i][2]],
+            [r[0] * pi, r[1] * pi, r[2] * pi],
+        )
     }
     [
         rig::bone(GUARD_HEAD, rig::ROOT, [0.0; 3], [0.0; 3]),

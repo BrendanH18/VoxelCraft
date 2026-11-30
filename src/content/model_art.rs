@@ -404,7 +404,16 @@ pub fn pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
             // The handle down columns 7-8 from row 6, its end (rows 6-7)
             // the top's lighter wood.
             if (7..=8).contains(&x) && y >= 6 {
-                shade(oak, g * if y <= 7 { 1.1 } else if x == 7 { 0.95 } else { 0.8 })
+                shade(
+                    oak,
+                    g * if y <= 7 {
+                        1.1
+                    } else if x == 7 {
+                        0.95
+                    } else {
+                        0.8
+                    },
+                )
             } else {
                 CLEAR
             }

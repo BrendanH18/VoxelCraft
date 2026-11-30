@@ -47,7 +47,8 @@ mod tests {
                 let layer = t::layer(stage, kind);
                 assert!(opaque(layer) > 0, "{stage:?} {kind}");
                 // v1.0 second gap round R6: the lantern's handle arch is open.
-                let see_through = matches!(kind, t::GRATE | t::DOOR_TOP | t::TRAPDOOR | t::BARS | t::CHAIN | t::LANTERN);
+                let see_through =
+                    matches!(kind, t::GRATE | t::DOOR_TOP | t::TRAPDOOR | t::BARS | t::CHAIN | t::LANTERN);
                 assert_eq!(opaque(layer) < 256, see_through, "{stage:?} {kind}");
                 // The same kind looks different at each stage.
                 if let Some(next) = stage.next() {

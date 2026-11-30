@@ -409,9 +409,12 @@ pub(super) fn camel(m: &Mob, alpha: f32) -> Parts {
         let at = head_at + head * Vec3::new(x, 13.5, 2.0);
         p.push(part(boxes, at.to_array(), head * java_rot(off.rot(bone))));
     }
-    for (bone, x, z) in
-        [(Bone::RightFrontLeg, -4.5, 9.), (Bone::LeftFrontLeg, 4.5, 9.), (Bone::RightHindLeg, -4.5, -9.), (Bone::LeftHindLeg, 4.5, -9.)]
-    {
+    for (bone, x, z) in [
+        (Bone::RightFrontLeg, -4.5, 9.),
+        (Bone::LeftFrontLeg, 4.5, 9.),
+        (Bone::RightHindLeg, -4.5, -9.),
+        (Bone::LeftHindLeg, 4.5, -9.),
+    ] {
         let pivot = Vec3::new(x, 23., z) + java_pos(off.pos(bone));
         p.push(part(CAMEL_LEG, pivot.to_array(), java_rot(off.rot(bone))));
     }

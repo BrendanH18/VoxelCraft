@@ -2302,7 +2302,12 @@ mod tests {
                 AttachFace::Ceiling => "ceiling",
             };
             let label = format!("face={face},facing={},powered={on}", name(facing));
-            cases.push((crate::world::redstone_blocks::button(mount, on, true), Block::AIR, "j_buttons", label.clone()));
+            cases.push((
+                crate::world::redstone_blocks::button(mount, on, true),
+                Block::AIR,
+                "j_buttons",
+                label.clone(),
+            ));
             cases.push((crate::world::redstone_blocks::lever(mount, on), Block::AIR, "j_levers", label));
         }
         for (b, below, family, label) in cases {

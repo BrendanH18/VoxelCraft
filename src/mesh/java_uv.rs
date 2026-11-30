@@ -293,7 +293,9 @@ pub(super) fn java_model(b: Block, neighbour: impl Fn(Facing) -> Block) -> Optio
         f * 8 + facing_index(facing) * 2
     };
     match component(b) {
-        Some(Component::Button { mount, on, .. }) => return m(J_BUTTONS[attach(mount) + usize::from(on)], JKind::Plain),
+        Some(Component::Button { mount, on, .. }) => {
+            return m(J_BUTTONS[attach(mount) + usize::from(on)], JKind::Plain);
+        }
         Some(Component::Lever { mount, on }) => return m(J_LEVERS[attach(mount) + usize::from(on)], JKind::Lever),
         _ => {}
     }

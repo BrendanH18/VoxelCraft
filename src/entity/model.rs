@@ -1006,11 +1006,11 @@ impl std::ops::Deref for Parts {
 }
 macro_rules! parts {($($p:expr),* $(,)?) => {{let mut out=Parts::new();$(out.push($p);)*out}}}
 
+mod adult_rigs;
 mod allay;
 mod animals;
 mod aquatic;
 mod babies;
-mod adult_rigs;
 mod baby_rigs;
 mod bee;
 mod breeze;
