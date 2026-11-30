@@ -361,6 +361,45 @@ impl jigsaw::Palette for V4Palette {
 /// don't stand.
 struct V7Palette(Style);
 
+/// R8c: whether the glass pane at cell `q` of catalogue template `template`
+/// stands straight: joined north and south only, or east and west only, to
+/// what `IronBarsBlock.attachsTo` joins in the template (panes, glass and
+/// full blocks, the palette's materials among them), as Java's template
+/// saves its panes' connections.
+fn straight_pane(template: u16, q: IVec3) -> bool {
+    type Joins = std::sync::Arc<rustc_hash::FxHashSet<IVec3>>;
+    static JOINS: std::sync::OnceLock<std::sync::Mutex<FxHashMap<u16, Joins>>> = std::sync::OnceLock::new();
+    let joins = {
+        let mut cache = JOINS.get_or_init(Default::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        std::sync::Arc::clone(cache.entry(template).or_insert_with(|| {
+            let t = &catalogue::library().templates[template as usize];
+            let joins = |spec: &jigsaw::Spec| match spec.base {
+                jigsaw::Base::Block(b) => {
+                    b.is_glass_pane() || b == Block::GLASS || b.stained_glass_color().is_some() || b.is_opaque()
+                }
+                jigsaw::Base::Role(_) => true,
+                _ => false,
+            };
+            let mut cells: FxHashMap<IVec3, bool> = FxHashMap::default();
+            for (a, b, spec) in &t.fills {
+                for x in a.x..=b.x {
+                    for y in a.y..=b.y {
+                        for z in a.z..=b.z {
+                            cells.insert(IVec3::new(x, y, z), joins(spec));
+                        }
+                    }
+                }
+            }
+            for c in &t.cells {
+                cells.insert(c.pos, joins(&c.spec));
+            }
+            std::sync::Arc::new(cells.into_iter().filter(|&(_, j)| j).map(|(p, _)| p).collect())
+        }))
+    };
+    let [n, s, e, w] = [-IVec3::Z, IVec3::Z, IVec3::X, -IVec3::X].map(|d| joins.contains(&(q + d)));
+    (n && s && !e && !w) || (e && w && !n && !s)
+}
+
 /// R8c: the placed feature a generation 4+ piece places as a patch, if it
 /// is one of the village feature elements Java places that way.
 fn patch_name(piece: &Placed) -> Option<&'static str> {
@@ -405,6 +444,18 @@ impl jigsaw::Palette for V7Palette {
         // pieces ([`Village::paint`]), not as its catalogue cell.
         if patch_name(piece).is_some() {
             return None;
+        }
+        // R8c: the abandoned villages' `blockstate_match` turns only straight
+        // panes brown, as Java's template saves each pane's connections.
+        let t = &catalogue::library().templates[piece.template as usize];
+        if block.is_glass_pane()
+            && let Some(list) = t.processors.and_then(|i| v4_processors()[i as usize])
+        {
+            if t.overhang > 0 && existing != Block::AIR && !existing.is_replaceable() {
+                return None;
+            }
+            let local = jigsaw::rotate(at - piece.origin, (4 - piece.rotation % 4) % 4);
+            return list.apply_pane(block, at, existing, straight_pane(piece.template, local));
         }
         V4Palette(self.0).process_at(block, at, piece, existing)
     }
@@ -1136,6 +1187,60 @@ fn legacy_loot(seed: u64, style: Style) -> super::chest::Chest {
         }
     }
     chest.finish(&mut rng, 27)
+}
+
+#[cfg(test)]
+mod pane_tests {
+    //! v1.0 second gap round R8c (GEN-05b): the abandoned villages' brown
+    //! panes, generation 7.
+    use super::*;
+
+    /// `zombie_plains`' rules: a pane that escapes the cobweb (half of
+    /// them, by `Mth.getSeed`) turns brown only when it stands straight; a
+    /// corner or lone pane stays clear. Generation 4 to 6's `apply` keeps
+    /// turning every one brown.
+    #[test]
+    fn only_straight_panes_turn_brown() {
+        let list = jigsaw::rules::list("zombie_plains").expect("the list");
+        let pane = Block::from_name("glass pane").expect("glass pane");
+        let brown = list
+            .apply(pane, IVec3::ZERO, Block::AIR)
+            .into_iter()
+            .chain((1..64).filter_map(|x| list.apply(pane, IVec3::new(x, 70, 0), Block::AIR)))
+            .find(|&b| b != pane && b.stained_pane_color().is_some())
+            .expect("a brown pane");
+        let (mut straight, mut bent, mut cobwebs) = (0, 0, 0);
+        for x in 0..64 {
+            let at = IVec3::new(x, 70, 3);
+            let s = list.apply_pane(pane, at, Block::AIR, true).unwrap();
+            let b = list.apply_pane(pane, at, Block::AIR, false).unwrap();
+            if s == Block::COBWEB {
+                assert_eq!(b, Block::COBWEB, "the cobweb draws first");
+                cobwebs += 1;
+                continue;
+            }
+            assert_eq!(s, brown);
+            assert_eq!(b, pane);
+            straight += 1;
+            bent += 1;
+        }
+        assert!(cobwebs > 10 && straight > 10 && bent > 10);
+        // In the catalogue, some of an abandoned house's panes stand
+        // straight between two joins and some don't.
+        let lib = catalogue::library();
+        let (mut yes, mut no) = (0, 0);
+        for (i, t) in lib.templates.iter().enumerate() {
+            if !t.name.contains("zombie") {
+                continue;
+            }
+            for c in &t.cells {
+                if matches!(c.spec.base, jigsaw::Base::Block(b) if b.is_glass_pane()) {
+                    if straight_pane(i as u16, c.pos) { yes += 1 } else { no += 1 }
+                }
+            }
+        }
+        assert!(yes > 0, "{yes} straight, {no} not");
+    }
 }
 
 #[cfg(test)]

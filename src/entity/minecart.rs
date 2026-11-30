@@ -1103,8 +1103,11 @@ impl super::Entities {
     /// rolled at spawn rather than when the cart is first opened.
     pub(super) fn populate_mineshaft_carts<W: super::MobWorld + ?Sized>(&mut self, world: &W) {
         let mut due = Vec::new();
+        // R8c: with their chunk (`MineShaftCorridor.createChest` runs in
+        // `postProcess`).
+        let with_chunk = world.structure_entities_with_chunk();
         world.mineshaft_carts(&mut |p, seed| {
-            if !self.villager_births.contains(&p) && world.entity_ticking(p) {
+            if !self.villager_births.contains(&p) && if with_chunk { world.loaded(p) } else { world.entity_ticking(p) } {
                 due.push((p, seed));
             }
         });

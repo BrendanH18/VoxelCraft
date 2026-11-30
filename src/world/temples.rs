@@ -2877,10 +2877,7 @@ mod lever_puzzle_tests {
             let mut opening = Vec::new();
             let mut sequences: Vec<Vec<usize>> = vec![vec![]];
             for _ in 0..4 {
-                sequences = sequences
-                    .iter()
-                    .flat_map(|s| (0..3).map(move |i| [s.clone(), vec![i]].concat()))
-                    .collect();
+                sequences = sequences.iter().flat_map(|s| (0..3).map(move |i| [s.clone(), vec![i]].concat())).collect();
                 opening.extend(sequences.iter().filter(|s| run(s)).cloned());
                 if !opening.is_empty() {
                     break;

@@ -962,6 +962,13 @@ pub trait MobWorld: BlockSource {
     /// Generation 4 village residents (v0.15 Track G): spawn cells of
     /// Java's villager, cat, golem and animal pieces.
     fn village_residents(&self, _visit: &mut dyn FnMut(IVec3, crate::world::village::Resident)) {}
+    /// v1.0 second gap round R8c: generation 7's structure entities (village
+    /// residents, mineshaft chest carts) arrive with their chunk, as Java
+    /// adds them in the structure's `postProcess`; earlier generations wait
+    /// for the cell to tick.
+    fn structure_entities_with_chunk(&self) -> bool {
+        false
+    }
     /// v1.0 final F5: generation 7 mineshafts' chest minecarts (rail cell,
     /// `abandoned_mineshaft` loot seed) still to spawn.
     fn mineshaft_carts(&self, _visit: &mut dyn FnMut(IVec3, u64)) {}
@@ -1074,6 +1081,9 @@ impl MobWorld for World {
     }
     fn village_residents(&self, visit: &mut dyn FnMut(IVec3, crate::world::village::Resident)) {
         self.visit_village_residents(visit);
+    }
+    fn structure_entities_with_chunk(&self) -> bool {
+        self.generator.generation >= crate::world::terrain::Generation::V7
     }
     fn mineshaft_carts(&self, visit: &mut dyn FnMut(IVec3, u64)) {
         self.visit_mineshaft_carts(visit);
