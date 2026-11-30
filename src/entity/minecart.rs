@@ -1551,6 +1551,35 @@ impl super::Entities {
         }
     }
 
+    /// v1.0 R15b: `LilyPadBlock.entityInside`: a boat breaks every lily pad
+    /// its box (less 1.0E-5) meets, with drops (`destroyBlock(pos, true,
+    /// boat)`), posting `block_destroy` from the boat (its controlling
+    /// player, for shriekers).
+    fn boat_breaks_lily_pads(&mut self, world: &mut World, i: usize) {
+        use crate::world::overworld_blocks::LILY_PAD;
+        let (min, max) = self.minecarts[i].aabb();
+        let eps = DVec3::splat(1.0e-5);
+        let (min, max) = (min + eps, max - eps);
+        // The pad's shape: the cell's bottom 1.5 sixteenths.
+        let pad_top = 1.5 / 16.0;
+        let source = crate::world::vibration::EventSource { player: self.minecarts[i].rider, ..Default::default() };
+        for y in min.y.floor() as i32..=max.y.floor() as i32 {
+            for z in min.z.floor() as i32..=max.z.floor() as i32 {
+                for x in min.x.floor() as i32..=max.x.floor() as i32 {
+                    let cell = IVec3::new(x, y, z);
+                    if world.get_block(cell) != Some(LILY_PAD) || min.y >= f64::from(y) + pad_top {
+                        continue;
+                    }
+                    world.spill_block(cell, LILY_PAD);
+                    if world.set_block(cell, Block::AIR) {
+                        let destroy = crate::world::vibration::GameEvent::BlockDestroy;
+                        world.emit_block_event(cell, destroy, source, Some(LILY_PAD));
+                    }
+                }
+            }
+        }
+    }
+
     /// v1.0 R15b: `LocalPlayer.rideTick`'s `handsBusy`: `player` controls
     /// a boat (its first passenger) and holds a movement key.
     pub fn hands_busy(&self, player: super::PlayerId, input: &crate::player::MoveInput) -> bool {
@@ -1584,6 +1613,9 @@ impl super::Entities {
             // v1.0 Track 7: a boat steers by its controlling player's keys.
             self.minecarts[i].boat_keys = passenger.map(|p| p.keys);
             self.minecarts[i].step(world, passenger.map_or(DVec3::ZERO, |p| p.push), mob_passenger);
+            if self.minecarts[i].kind.boat().is_some() {
+                self.boat_breaks_lily_pads(world, i);
+            }
             if std::mem::take(&mut self.minecarts[i].ignited_by_fire) {
                 let fuse = self.rng.next_int(20) + self.rng.next_int(20);
                 self.minecarts[i].fuse = Some(fuse as u16);

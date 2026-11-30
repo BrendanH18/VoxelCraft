@@ -54,6 +54,7 @@ impl World {
                 if !signs::survives(s, at, &|q| self.get_block(q)) {
                     self.edit(at, if s.wet { Block::WATER } else { Block::AIR }, true);
                     self.spill_block(at, b);
+                    self.post_destroyed(at, b);
                     work.push(at);
                 }
             }

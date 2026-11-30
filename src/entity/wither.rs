@@ -596,6 +596,7 @@ impl Entities {
                     min: IVec3::new(b.x - width, b.y, b.z - width),
                     max: IVec3::new(b.x + width, b.y + height, b.z + width),
                     pos: m.pos,
+                    uid: m.uid,
                 });
             }
         }

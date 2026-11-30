@@ -20,8 +20,8 @@ pub mod bat;
 pub mod bee;
 mod bell;
 mod bobber;
-mod bubble_splash;
 pub mod breeze;
+mod bubble_splash;
 pub(crate) mod cat_spawner;
 pub mod category;
 mod chunk_storage;
@@ -496,6 +496,9 @@ pub enum EntityEvent {
         cell: IVec3,
         block: Block,
         drops: bool,
+        /// v1.0 R15b: the mob (`Mob::uid`); a break with drops is
+        /// `destroyBlock(pos, true, mob)` and posts `block_destroy` from it.
+        by: u32,
     },
     /// v1.0 gap Track 2: `BreakDoorGoal` finished on the door at `cell`
     /// (a zombie's or a vindicator's): `removeBlock(cell)`, whose shape
@@ -626,6 +629,10 @@ pub enum EntityEvent {
         cell: IVec3,
         from: Block,
         to: Block,
+        /// v1.0 R15b: the mob that broke it (`Mob::uid`) where Java's
+        /// `destroyBlock` names one (a silverfish waking its friends);
+        /// `None` posts from no one.
+        by: Option<u32>,
     },
     VillagerDoor {
         cell: IVec3,
@@ -810,6 +817,9 @@ pub enum EntityEvent {
         min: IVec3,
         max: IVec3,
         pos: DVec3,
+        /// v1.0 R15b: the Wither (`Mob::uid`), each break's
+        /// `block_destroy` source (`destroyBlock(pos, true, this)`).
+        uid: u32,
     },
     /// v0.16 Track C: a charged creeper is about to explode at `center`;
     /// the first mob its blast kills that has a head drops it

@@ -171,7 +171,8 @@ impl ThrownPotion {
         super::projectile::tick_fire(&mut self.fire, world, self.pos, self.pos + delta, 0.125, 0.25);
         // v1.0 R15b (ENV-01a): `Projectile`'s bubble column pushes.
         let to = self.pos + delta;
-        if let Some(dy) = super::projectile::bubble_columns(world, self.pos, to, 0.125, 0.25, self.vel.y / 20.0, false) {
+        if let Some(dy) = super::projectile::bubble_columns(world, self.pos, to, 0.125, 0.25, self.vel.y / 20.0, false)
+        {
             self.vel.y = dy * 20.0;
         }
         let steps = (delta.length() / STEP).ceil().max(1.0) as u32;

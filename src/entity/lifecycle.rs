@@ -317,6 +317,7 @@ impl Entities {
                 cell,
                 from: Block::AIR,
                 to: crate::world::overworld_blocks::turtle_eggs(eggs),
+                by: None,
             });
         }
         let mut frog_clutches = std::collections::HashSet::new();
@@ -330,6 +331,7 @@ impl Entities {
                     cell,
                     from: Block::AIR,
                     to: crate::world::frog_blocks::FROGSPAWN,
+                    by: None,
                 });
             }
         }

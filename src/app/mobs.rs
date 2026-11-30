@@ -738,7 +738,7 @@ impl Game {
                 EntityEvent::WitherBlast { center, power, dangerous, owner } => {
                     self.wither_explode(center, power, dangerous, owner)
                 }
-                EntityEvent::WitherBreak { min, max, pos } => self.wither_break(min, max, pos),
+                EntityEvent::WitherBreak { min, max, pos, uid } => self.wither_break(min, max, pos, uid),
                 EntityEvent::WitherRose { pos } => self.wither_rose(pos),
                 // v1.0 final F11: its owner is in another level, and goes
                 // there (`ThrownEnderpearl.onHit`).
@@ -775,15 +775,23 @@ impl Game {
                 | EntityEvent::ThrowPotion { .. }
                 | EntityEvent::ThrowTrident { .. }
                 | EntityEvent::ShootWindCharge { .. } => {}
-                EntityEvent::MobGrief { cell, block, drops } => {
+                EntityEvent::MobGrief { cell, block, drops, by } => {
                     // `destroyBlock(pos, true, ravager)` or the door goal's
                     // `removeBlock`, both under `mobGriefing`.
                     if self.gamerules.bool("mob_griefing") && self.world.get_block(cell) == Some(block) {
                         if drops {
                             self.world.spill_block(cell, block);
                         }
-                        self.world.set_block(cell, crate::world::block::Block::AIR);
+                        let removed = self.world.set_block(cell, crate::world::block::Block::AIR);
                         self.audio.block_break(block, cell);
+                        // v1.0 R15b (AUT-01b): `destroyBlock`'s `block_destroy`
+                        // from the ravager (`removeBlock` posts none).
+                        if drops && removed {
+                            self.world.particles.push(crate::particles::Request::Break { cell, block });
+                            let source = crate::world::vibration::EventSource::mob(by);
+                            let destroy = crate::world::vibration::GameEvent::BlockDestroy;
+                            self.world.emit_block_event(cell, destroy, source, Some(block));
+                        }
                     }
                 }
                 EntityEvent::DoorBroken { cell } => {
@@ -1186,8 +1194,8 @@ impl Game {
                     let none = crate::world::vibration::EventSource::NONE;
                     self.world.trample_farmland(cell, fall, width, height, griefing, none);
                 }
-                EntityEvent::AnimalBlock { cell, from, to } => {
-                    self.world.animal_block(cell, from, to);
+                EntityEvent::AnimalBlock { cell, from, to, by } => {
+                    self.world.animal_block_by(cell, from, to, by);
                 }
                 EntityEvent::VillagerDoor { cell } => {
                     if self.world.get_block(cell).is_some_and(|b| {

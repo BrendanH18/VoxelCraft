@@ -107,9 +107,19 @@ impl Experience {
 
     /// Adds or removes whole levels (commands, and later enchanting),
     /// keeping the bar's fill like Java.
+    /// v1.0 R15b (AUT-04b): below level 0 (a creative player taking an
+    /// enchanting offer dearer than their levels) the level, the bar and the
+    /// total all go to 0, as `onEnchantmentPerformed` and
+    /// `giveExperienceLevels` do.
     pub fn add_levels(&mut self, n: i64) -> Option<f32> {
         let fill = self.progress();
         let before = self.level;
+        if self.level as i64 + n < 0 {
+            self.level = 0;
+            self.points = 0;
+            self.total = 0;
+            return None;
+        }
         self.level = (self.level as i64 + n).clamp(0, MAX_LEVEL as i64) as u32;
         self.points = ((fill * points_to_next(self.level) as f32) as u32).min(points_to_next(self.level) - 1);
         self.chime(self.level > before && self.level.is_multiple_of(5))
@@ -194,6 +204,15 @@ mod tests {
         assert!((xp.progress() - 0.5).abs() < 0.1);
         xp.add_levels(-50);
         assert_eq!(xp.level, 0);
+        // v1.0 R15b: below 0 the bar and the total empty too
+        // (`onEnchantmentPerformed`), where taking exactly the levels keeps them.
+        let mut xp = Experience::restore(3, points_to_next(3) / 2, 40);
+        xp.add_levels(-3);
+        assert_eq!(xp.level, 0);
+        assert!(xp.points > 0 && xp.total == 40);
+        let mut xp = Experience::restore(3, points_to_next(3) / 2, 40);
+        xp.add_levels(-5);
+        assert_eq!((xp.level, xp.points, xp.total), (0, 0, 0));
     }
 
     #[test]
