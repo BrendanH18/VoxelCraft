@@ -450,7 +450,8 @@ fn buckets_and_bottles_refuse_blocks_outside_the_world_border() {
         let hit = IVec3::new(x, 102, 5);
         let pour = hit - IVec3::Z;
         let eye_at = DVec3::new(f64::from(x) + 0.5, 101., 2.5);
-        let saved = [(IVec3::new(x.div_euclid(16), 3, 0), Arc::new(ChunkData::Uniform(Block::AIR)))].into_iter().collect();
+        let saved =
+            [(IVec3::new(x.div_euclid(16), 3, 0), Arc::new(ChunkData::Uniform(Block::AIR)))].into_iter().collect();
         let mut world = World::new_headless(Arc::new(Generator::for_dimension(1, Dimension::Overworld)), saved, 1);
         let deadline = Instant::now() + Duration::from_secs(20);
         while !world.is_loaded(hit) {
