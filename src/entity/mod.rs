@@ -20,6 +20,7 @@ pub mod bat;
 pub mod bee;
 mod bell;
 mod bobber;
+mod bubble_splash;
 pub mod breeze;
 pub(crate) mod cat_spawner;
 pub mod category;
@@ -429,6 +430,8 @@ pub enum EntityEvent {
     SplashWater {
         cell: IVec3,
         face: IVec3,
+        /// v1.0 R15b: the thrower, the campfire's `block_change` source.
+        owner: Option<PlayerId>,
     },
     /// R14: a splash or lingering water bottle broke within reach of this
     /// burning player (`AbstractThrownPotion.affectEntitiesAround`'s
@@ -1607,6 +1610,8 @@ pub struct Entities {
     merge_timer: f32,
     /// Next [`Mob::uid`] to hand out.
     next_uid: u32,
+    /// v1.0 R15b: the last [`XpOrb::id`] handed out (not saved).
+    last_orb_id: u32,
     /// v1.0 final F8: mobs gone from the level in the last
     /// [`DEPARTED_MEMORY`] seconds, as a death message names them: Java's
     /// `DamageSource` holds its entity, so a creeper's own blast (or a
@@ -1758,6 +1763,7 @@ impl Entities {
             generation_populated: Default::default(),
             merge_timer: 0.0,
             next_uid: 1,
+            last_orb_id: 0,
             departed: Vec::new(),
             nether_view: Vec::new(),
             player_spots: Vec::new(),
@@ -2532,19 +2538,33 @@ impl Entities {
     }
 
     /// Experience orbs worth `points` in all, split into Java's orb sizes,
-    /// popping out at `pos`.
+    /// popping out at `pos` (`ExperienceOrb.award`).
     pub fn spawn_xp(&mut self, pos: DVec3, points: u32) {
+        self.spawn_xp_toward(pos, DVec3::ZERO, points);
+    }
+
+    /// `ExperienceOrb.awardWithDirection`: orbs worth `points` in all, each
+    /// popping out on the side of `toward`. v1.0 R15b (AUT-04a): each
+    /// share first tries `tryMergeToExisting`, joining an orb in the block
+    /// around `pos` whose id matches the random's `nextInt(40)`.
+    pub fn spawn_xp_toward(&mut self, pos: DVec3, toward: DVec3, points: u32) {
         for value in crate::simulation::experience::orb_values(points) {
-            self.orbs.push(XpOrb::new(value, pos, &mut self.rng));
+            let id = self.rng.next_int(orb::MERGE_ID_MODULUS);
+            if orb::try_merge_to_existing(&mut self.orbs, pos, value, id) {
+                continue;
+            }
+            let mut orb = XpOrb::toward(value, pos, toward, &mut self.rng);
+            orb.id = self.fresh_orb_id();
+            self.orbs.push(orb);
         }
     }
 
-    /// `ExperienceOrb.awardWithDirection`: orbs worth `points` in all,
-    /// each popping out on the side of `toward`.
-    pub fn spawn_xp_toward(&mut self, pos: DVec3, toward: DVec3, points: u32) {
-        for value in crate::simulation::experience::orb_values(points) {
-            self.orbs.push(XpOrb::toward(value, pos, toward, &mut self.rng));
-        }
+    /// v1.0 R15b: a new orb's entity id. Java's ids count every entity the
+    /// session creates; orbs count among themselves here, which keeps the
+    /// one-in-40 chance `canMerge` gives two orbs.
+    pub(crate) fn fresh_orb_id(&mut self) -> u32 {
+        self.last_orb_id = self.last_orb_id.wrapping_add(1).max(1);
+        self.last_orb_id
     }
 
     /// `ProjectileDispenseBehavior` for a thrown item the dispenser at

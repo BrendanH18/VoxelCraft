@@ -2027,6 +2027,7 @@ impl Game {
             let nausea =
                 self.session.vitals.effects.get(voxelcraft::simulation::effects::Effect::Nausea).map(|e| e.ticks);
             self.distortion.tick(nausea, false);
+            self.tick_lightmap_clock();
             if self.lan.predictions.len() > 128 {
                 self.lan.lost = Some("Server stopped acknowledging input".into());
             }

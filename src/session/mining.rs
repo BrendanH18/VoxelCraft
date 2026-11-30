@@ -123,6 +123,11 @@ impl PlayerSession {
         if !self.mode.can_build() || self.vitals.is_dead() || self.sleeping.is_some() {
             return Err("player cannot mine now");
         }
+        // v1.0 R15b: `startAttack` (which starts breaking) refuses while
+        // steering a boat; a break already under way continues.
+        if self.player.hands_busy && !self.mining.held {
+            return Err("hands are busy steering");
+        }
         if slot >= HOTBAR_SLOTS {
             return Err("selected slot out of range");
         }

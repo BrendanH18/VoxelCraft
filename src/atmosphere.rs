@@ -574,6 +574,9 @@ pub struct Eye {
     pub night_vision: f32,
     /// `LocalPlayer.getWaterVision`, 0..1.
     pub water_vision: f32,
+    /// v1.0 R15b: `GameRenderer.bossOverlayWorldDarkening` (a Wither's
+    /// boss bar), 0..1 ([`LightmapClock::boss_darkening`]).
+    pub boss_darkening: f32,
 }
 
 /// The fog for one eye, as `FogData` plus the sky colours the sky shader
@@ -716,6 +719,12 @@ pub fn fog(eye: &Eye, rain_fog: RainFog) -> Fog {
         let b = (1.0 - darkness) * (1.0 - darkness);
         color = color.map(|c| c * b);
     }
+    // v1.0 R15b: `darkenWorldAmount`, a Wither's boss bar.
+    if eye.boss_darkening > 0.0 {
+        let a = eye.boss_darkening;
+        color =
+            [lerp(a, color[0], color[0] * 0.7), lerp(a, color[1], color[1] * 0.6), lerp(a, color[2], color[2] * 0.6)];
+    }
     let brighten = match eye.medium {
         Medium::Water => eye.water_vision,
         _ => eye.night_vision,
@@ -784,6 +793,46 @@ pub fn fog(eye: &Eye, rain_fog: RainFog) -> Fog {
 fn day_sun_angle_sin(ticks: f64) -> f32 {
     let t = ticks.rem_euclid(DAY_TICKS);
     if (6000.0..18000.0).contains(&t) { 1.0 } else { -1.0 }
+}
+
+/// v1.0 R15b: the client state behind Java 26.3's lightmap that isn't an
+/// environment attribute: `LightmapRenderStateExtractor.blockLightFlicker`
+/// and `GameRenderer.bossOverlayWorldDarkening`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LightmapClock {
+    flicker: f32,
+    boss: f32,
+    boss_before: f32,
+}
+
+impl LightmapClock {
+    /// One client tick. `LightmapRenderStateExtractor.tick` adds
+    /// `(nextFloat - nextFloat) * nextFloat * nextFloat * 0.1` from its own
+    /// unseeded random to the flicker and keeps 0.9 of it; `GameRenderer.tick`
+    /// eases the darkening up by 0.05 while a darkening boss bar shows
+    /// (`BossHealthOverlay.shouldDarkenScreen`: the Wither's), down by
+    /// 0.0125 after.
+    pub fn tick(&mut self, mut next_float: impl FnMut() -> f32, darken: bool) {
+        let (a, b, c, d) = (next_float(), next_float(), next_float(), next_float());
+        self.flicker += (a - b) * c * d * 0.1;
+        self.flicker *= 0.9;
+        self.boss_before = self.boss;
+        if darken {
+            self.boss = (self.boss + 0.05).min(1.0);
+        } else if self.boss > 0.0 {
+            self.boss -= 0.0125;
+        }
+    }
+
+    /// `LightmapRenderState.blockFactor`: 1.4 plus the flicker.
+    pub fn block_factor(&self) -> f32 {
+        self.flicker + 1.4
+    }
+
+    /// `bossOverlayWorldDarkening(partial)`, the lightmap's and the fog's.
+    pub fn boss_darkening(&self, partial: f32) -> f32 {
+        lerp(partial, self.boss_before, self.boss)
+    }
 }
 
 /// `LocalPlayer.getWaterVision` from the ticks spent under water.
@@ -879,7 +928,40 @@ mod tests {
             darkness: None,
             night_vision: 0.0,
             water_vision: 0.0,
+            boss_darkening: 0.0,
         }
+    }
+
+    /// v1.0 R15b: `LightmapRenderStateExtractor.tick`'s flicker and
+    /// `GameRenderer.tick`'s boss-bar darkening, and `FogRenderer`'s
+    /// `darkenWorldAmount` on the fog colour.
+    #[test]
+    fn the_lightmap_clock_flickers_and_a_wither_darkens_the_world() {
+        let mut c = LightmapClock::default();
+        assert_eq!(c.block_factor(), 1.4);
+        // (0.75 - 0.25) * 0.5 * 0.5 * 0.1 = 0.0125, kept at 0.9.
+        let mut draws = [0.75f32, 0.25, 0.5, 0.5].into_iter().cycle();
+        c.tick(|| draws.next().unwrap(), true);
+        assert!((c.block_factor() - (1.4 + 0.0125 * 0.9)).abs() < 1e-6);
+        assert!((c.boss_darkening(1.0) - 0.05).abs() < 1e-6);
+        assert!((c.boss_darkening(0.5) - 0.025).abs() < 1e-6);
+        for _ in 0..30 {
+            c.tick(|| 0.5, true);
+        }
+        assert_eq!(c.boss_darkening(1.0), 1.0);
+        c.tick(|| 0.5, false);
+        assert!((c.boss_darkening(1.0) - 0.9875).abs() < 1e-6);
+        // The flicker decays toward nothing while the draws cancel.
+        for _ in 0..200 {
+            c.tick(|| 0.5, false);
+        }
+        assert!((c.block_factor() - 1.4).abs() < 1e-6);
+        assert!(c.boss_darkening(1.0) <= 0.0);
+
+        let clear = fog(&eye(), RainFog(0.0)).color;
+        let dark = fog(&Eye { boss_darkening: 1.0, ..eye() }, RainFog(0.0)).color;
+        let want = [clear[0] * 0.7, clear[1] * 0.6, clear[2] * 0.6];
+        assert!((0..3).all(|i| (dark[i] - want[i]).abs() < 1e-6), "{dark:?} {clear:?}");
     }
 
     #[test]

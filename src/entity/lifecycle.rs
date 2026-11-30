@@ -712,6 +712,23 @@ impl Entities {
             self.spill_destroyed(&item);
         }
         self.orbs.retain_mut(|orb| !world.entity_ticking(orb.pos.floor().as_ivec3()) || orb.update(dt, world, ctx));
+        // v1.0 R15b (AUT-04a): `ExperienceOrb.tick`'s `scanForMerges` on
+        // each ticking orb's own schedule (`tickCount % 20 == 1`), with
+        // `canMerge`'s ids; orbs without one (loaded, made outside
+        // `spawn_xp`) get theirs first.
+        for i in 0..self.orbs.len() {
+            if self.orbs[i].id == 0 {
+                self.orbs[i].id = self.fresh_orb_id();
+            }
+        }
+        let mut i = 0;
+        while i < self.orbs.len() {
+            let ticking = |p: DVec3| world.entity_ticking(p.floor().as_ivec3());
+            if ticking(self.orbs[i].pos) && self.orbs[i].ticks % 20 == 1 {
+                i = orb::scan_for_merges(&mut self.orbs, i, ticking);
+            }
+            i += 1;
+        }
         let tnt_explodes = self.tnt_explodes;
         let mobs = &self.mobs;
         let alive = |uid| mobs.iter().find(|m| m.uid == uid && m.alive()).map(|m| m.kind);
@@ -722,7 +739,6 @@ impl Entities {
         if self.merge_timer <= 0.0 {
             self.merge_timer = MERGE_INTERVAL;
             item::merge_active(&mut self.items, |p| world.entity_ticking(p.floor().as_ivec3()));
-            orb::merge_active(&mut self.orbs, |p| world.entity_ticking(p.floor().as_ivec3()));
         }
 
         let dtf = dt as f32;
@@ -739,6 +755,8 @@ impl Entities {
             }
         }
         events.retain(|e| !matches!(e, EntityEvent::Vibration { .. }));
+        // v1.0 R15b (ENV-01a): the splashes over bubble columns.
+        self.bubble_column_splashes(world, ctx);
         events
     }
 }

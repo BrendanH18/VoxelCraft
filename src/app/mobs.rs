@@ -671,9 +671,9 @@ impl Game {
                 // the face it hit, with each put-out's sound: fire's break
                 // (`SoundType.WOOL`, level event 2001), the candle's
                 // extinguish and level event 1009's fizz for a campfire.
-                EntityEvent::SplashWater { cell, face } => {
+                EntityEvent::SplashWater { cell, face, owner } => {
                     use crate::audio::sounds::Material;
-                    for (p, what) in self.world.splash_water_on_block(cell, face) {
+                    for (p, what) in self.world.splash_water_on_block(cell, face, owner) {
                         let at = Some(p.as_dvec3() + DVec3::splat(0.5));
                         let (sound, gain, pitch) = match what {
                             crate::world::Dowsed::Fire => (Sound::Break(Material::Snow), 1.0, (0.8, 0.8)),
@@ -826,7 +826,10 @@ impl Game {
                     let source = mob_sound_source(sound);
                     let (sound, gain) = match sound {
                         MobSound::Thunder => {
-                            self.audio.play_in(SoundSource::Weather, Sound::Thunder, None, 1., (0.8, 1.));
+                            // R15b (ENV-03): `playLocalSound` at the bolt, at
+                            // volume 10000 (`java_loudness`): heard everywhere,
+                            // panned toward it.
+                            self.audio.play_in(SoundSource::Weather, Sound::Thunder, Some(pos), 1., (0.8, 1.));
                             // v1.0 second gap round R15 (ENV-03): `LightningBolt.tick`'s
                             // separate impact at the bolt (volume 2, pitch 0.5–0.7).
                             self.audio.env(voxelcraft::env_cues::Cue::LightningImpact, Some(pos));

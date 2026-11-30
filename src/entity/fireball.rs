@@ -138,6 +138,7 @@ impl Fireball {
         let top = if self.large { LARGE_TOP_SPEED } else { TOP_SPEED };
         self.vel = self.vel * keep + self.dir * top * (1.0 - keep);
         let delta = self.vel * dt;
+        let start = self.pos;
         let steps = (delta.length() / STEP).ceil().max(1.0) as u32;
         for _ in 0..steps {
             let next = self.pos + delta / steps as f64;
@@ -211,6 +212,14 @@ impl Fireball {
                 self.impact(None, events);
                 return false;
             }
+        }
+        // v1.0 R15b (ENV-01a): `AbstractHurtingProjectile.tick`'s
+        // `applyEffectsFromBlocks`: `Projectile`'s bubble column pushes.
+        let size = self.size();
+        if let Some(dy) =
+            super::projectile::bubble_columns(world, start, self.pos, size / 2.0, size, self.vel.y / 20.0, false)
+        {
+            self.vel.y = dy * 20.0;
         }
         self.age < LIFETIME && self.pos.y > -64.0
     }

@@ -317,6 +317,7 @@ impl Game {
             screen_mouse: Default::default(),
             frame_limit: Default::default(),
             distortion: Default::default(),
+            lightmap_clock: Default::default(),
             modifiers: Default::default(),
             mouse_grabbed: false,
             jump_pressed: false,

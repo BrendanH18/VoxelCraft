@@ -132,6 +132,14 @@ impl Bobber {
         // v1.0 gap Track 8d: `applyEffectsFromBlocks` after the move, then
         // `baseTick`'s burn.
         super::projectile::tick_fire(&mut self.fire, world, start, self.pos, 0.125, 0.25);
+        // v1.0 R15b (ENV-01a): `Projectile`'s bubble column pushes, unless
+        // it hangs from a mob.
+        if !matches!(self.state, State::Hooked)
+            && let Some(dy) =
+                super::projectile::bubble_columns(world, start, self.pos, 0.125, 0.25, self.vel.y / 20.0, false)
+        {
+            self.vel.y = dy * 20.0;
+        }
         true
     }
 

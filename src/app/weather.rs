@@ -4,7 +4,7 @@ use crate::render::weather::WeatherVertex;
 pub(super) use crate::simulation::weather::{Precipitation, Weather, precipitation, rain_at};
 use crate::world::World;
 use crate::world::noise::hash3;
-use glam::DVec3;
+use glam::{DVec3, IVec3};
 
 const HALF_HEIGHT: f64 = 14.0;
 
@@ -50,12 +50,21 @@ pub(super) fn sheets(world: &World, camera: DVec3, strength: f32, radius: i32, o
             let alpha = ((max + (0.5 - max) * near) * strength * 255.0) as u8;
             let snow = if kind == Precipitation::Snow { 255 } else { 0 };
             let seed = (hash3(x, 0, z, 0x5EED) % 1000) as f32 / 10.0;
+            // v1.0 R15b: Java's light for the column
+            // (`WeatherEffectRenderer`): `getLightCoords` at the camera's
+            // height or the column's top, whichever is higher; snow
+            // brightens both levels to (3l + 15) / 4.
+            let sample = IVec3::new(x, c.y.max(ground + 1), z);
+            let (mut sky, mut block) = (world.sky_light(sample).unwrap_or(15), world.block_light(sample));
+            if kind == Precipitation::Snow {
+                (sky, block) = ((sky * 3 + 15) / 4, (block * 3 + 15) / 4);
+            }
             let rel = |p: DVec3| (p - camera).as_vec3().to_array();
             let corner = |s: f64, y: f64, u: f32| WeatherVertex {
                 pos: rel(centre + side * s + DVec3::Y * y),
                 uv: [u, y as f32],
                 seed,
-                params: [snow, 255, alpha, 0],
+                params: [snow, sky * 17, alpha, block * 17],
             };
             let (a, b) = (corner(-1.0, bottom, 0.0), corner(1.0, bottom, 1.0));
             let (cc, d) = (corner(1.0, top, 1.0), corner(-1.0, top, 0.0));

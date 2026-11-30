@@ -111,6 +111,10 @@ pub struct Player {
     pub soul: soul_speed::SoulSpeed,
     /// Minecart this player is riding.
     pub vehicle: Option<u32>,
+    /// v1.0 R15b (ENV-01b): `LocalPlayer.handsBusy`, set each ride tick
+    /// while steering a boat with any movement key down: no attacks, block
+    /// breaking or uses start, and the first-person hands go down. Not saved.
+    pub hands_busy: bool,
     /// v0.16 Track B: gliding on elytra (`isFallFlying`, shared flag 7).
     pub fall_flying: bool,
     /// v1.0 round 2 R1: in a bed (`isSleeping`), set by the session; the
@@ -232,6 +236,7 @@ impl Player {
             modifiers: Modifiers::default(),
             soul: Default::default(),
             vehicle: None,
+            hands_busy: false,
             fall_flying: false,
             fall_fly_ticks: 0,
             kinetic_damage: 0.0,

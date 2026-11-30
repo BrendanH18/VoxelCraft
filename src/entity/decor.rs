@@ -900,11 +900,21 @@ impl Entities {
 
     /// Falling stalactites that landed this tick hurt the mobs in their cells.
     pub fn stalactite_hits(&mut self, hits: &[(IVec3, f32)]) {
+        self.falling_block_hits(hits, crate::simulation::damage::Cause::FALLING_STALACTITE);
+    }
+
+    /// v1.0 R15b: falling blocks that landed this tick hurt the mobs in
+    /// their cells with `cause` (`FallingBlockEntity.causeFallDamage`'s
+    /// `falling_anvil` or `falling_stalactite`): worn armor, protection and
+    /// a head item's quarter (`#damages_helmet`) see it.
+    pub fn falling_block_hits(&mut self, hits: &[(IVec3, f32)], cause: crate::simulation::damage::Cause) {
         for &(cell, damage) in hits {
             let cell_box = (cell.as_dvec3(), cell.as_dvec3() + DVec3::ONE);
             for m in &mut self.mobs {
                 if overlaps(m.aabb(), cell_box) {
+                    m.hit_cause = Some(cause);
                     m.damage(damage, None, &mut self.rng);
+                    m.hit_cause = None;
                 }
             }
         }

@@ -29,6 +29,11 @@ struct Globals {
     cloud_color: vec4<f32>,
     // rgb: the fog colour, sRGB-encoded on the CPU (to_srgb(fog_color)).
     fog_srgb: vec4<f32>,
+    // v1.0 R15b: x: the lightmap's `BlockFactor` (1.4 plus the flicker),
+    // y: a Wither boss bar's world darkening.
+    lightmap: vec4<f32>,
+    // rgb: `visual/block_light_tint` (#FFD88C).
+    block_tint: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -92,6 +97,48 @@ fn brightness(lit: vec3<f32>) -> vec3<f32> {
     let curved = c * ((1.0 - inverted * inverted * inverted * inverted) / peak);
     return mix(c, curved, g.effects.y);
 }
+// v1.0 R15b: Java 26.3's lightmap (`Lightmap`, `lightmap.fsh`), a 16 x 16
+// RGBA8 texture of every block and sky light level rebuilt each frame from
+// `LightmapRenderState`: the ambient colour (or night vision's), plus sky
+// light (the curve times `SkyFactor` and `visual/sky_light_color`), plus
+// block light (`visual/block_light_tint` mixed toward white by
+// 0.9 (2l - 1)^2, times the curve and `BlockFactor`, 1.4 plus the flicker),
+// darkened by a Wither's boss bar, less Darkness's pulse, clamped and
+// curved by Brightness. `lightmap_texel` is one texel in Java's gamma
+// space, rounded to the texture's 8 bits.
+fn light_brightness(level: f32) -> f32 {
+    return level / (4.0 - 3.0 * level);
+}
+fn lightmap_texel(block: f32, sky: f32) -> vec3<f32> {
+    let block_level = block / 15.0;
+    let sky_level = sky / 15.0;
+    let block_brightness = light_brightness(block_level) * g.lightmap.x;
+    let sky_brightness = light_brightness(sky_level) * g.params.z;
+    var color = ambient_light();
+    color += g.sky_light.rgb * sky_brightness;
+    let p = (2.0 * block_level - 1.0) * (2.0 * block_level - 1.0);
+    color += mix(g.block_tint.rgb, vec3<f32>(1.0), 0.9 * p) * block_brightness;
+    color = mix(color, color * vec3<f32>(0.7, 0.6, 0.6), g.lightmap.y);
+    return round(lightmap(color) * 255.0) / 255.0;
+}
+// `sample_lightmap.glsl` for block and sky levels 0..15 (Java's UV2 / 16):
+// the texture's linear filter blends the four nearest texels, clamped to
+// its edge texels. Whole levels read one texel.
+fn sample_lightmap(block: f32, sky: f32) -> vec3<f32> {
+    let b = clamp(block, 0.0, 15.0);
+    let s = clamp(sky, 0.0, 15.0);
+    let b0 = floor(b);
+    let s0 = floor(s);
+    let fb = b - b0;
+    let fs = s - s0;
+    var c = lightmap_texel(b0, s0);
+    if fb > 0.0 || fs > 0.0 {
+        let b1 = min(b0 + 1.0, 15.0);
+        let s1 = min(s0 + 1.0, 15.0);
+        c = mix(mix(c, lightmap_texel(b1, s0), fb), mix(lightmap_texel(b0, s1), lightmap_texel(b1, s1), fb), fs);
+    }
+    return c;
+}
 @group(1) @binding(0) var blocks: texture_2d_array<f32>;
 @group(1) @binding(1) var blocks_sampler: sampler;
 @group(1) @binding(3) var blocks_1: texture_2d_array<f32>;
@@ -149,13 +196,11 @@ struct VsOut {
     @location(4) light: vec2<f32>,
     @location(5) rel: vec3<f32>,
     @location(6) @interpolate(flat) normal: vec3<f32>,
-    // v1.0 Track 2: rgb is the Overworld's converted lightmap and `sun_tint`
-    // its sun-facing tint (`overworld_parts`) when all four corners of the
-    // quad carry the same light, so both are the same at every fragment; w
-    // is 1 then, else 0 and the fragment works them out from the
-    // interpolated light.
-    @location(7) @interpolate(flat) lightmap: vec4<f32>,
-    @location(8) @interpolate(flat) sun_tint: vec3<f32>,
+    // v1.0 R15b: the corner's lightmap colour in Java's gamma space
+    // (terrain.vsh's `sample_lightmap`), interpolated across the face as
+    // Java's vertex colour is, and Enhanced graphics' sun-facing tint.
+    @location(7) lightmap: vec3<f32>,
+    @location(8) sun_tint: vec3<f32>,
     // v1.0 final track F3: a normal quad's chunk origin in world blocks and,
     // in w, its random variant group (bits 0-3) and face (bits 4-6); `local`
     // is the chunk-local position, so the fragment finds its cell.
@@ -541,15 +586,10 @@ fn vs_main(@builtin(vertex_index) vi: u32, @location(1) offset: vec3<f32>, @loca
     out.variant = vec4<i32>(origin, i32(group | (face << 4u) | second));
     out.local = local;
     out.light = vec2<f32>(f32(light & 15u), f32(light >> 4u)) / 15.0;
-    // Four equal corner bytes: the light is constant across the quad.
-    let uniform_light = model_face || w2 == (w2 & 255u) * 0x01010101u;
-    out.lightmap = vec4<f32>(0.0);
-    out.sun_tint = vec3<f32>(1.0);
-    if uniform_light && g.ambient.w <= 0.0 {
-        let o = overworld_parts(out.light.x, out.light.y, out.normal);
-        out.lightmap = vec4<f32>(o.lit, 1.0);
-        out.sun_tint = o.sun;
-    }
+    let sky_level = f32(light & 15u);
+    let block_level = f32(light >> 4u);
+    out.lightmap = sample_lightmap(block_level, sky_level);
+    out.sun_tint = sun_tint(block_level, sky_level, out.normal);
     return out;
 }
 
@@ -558,17 +598,10 @@ fn curve(l: vec2<f32>) -> vec2<f32> {
     return l / (4.0 - 3.0 * l);
 }
 
+// The corner colours, converted once for the sRGB target, times face and
+// corner shade and the sun-facing tint.
 fn lighting(in: VsOut) -> vec3<f32> {
-    if in.lightmap.w > 0.5 {
-        return in.lightmap.rgb * in.shade * in.sun_tint;
-    }
-    let l = curve(in.light);
-    let sky = l.x * g.params.z * daylight_tint(in.normal);
-    if g.ambient.w > 0.0 {
-        let torch = l.y * vec3<f32>(1.0, 0.86, 0.66);
-        return lightmap(dimension_light(sky, torch)) * in.shade;
-    }
-    return overworld_light(in.light.x, in.light.y, in.normal, in.shade);
+    return from_srgb(in.lightmap) * in.shade * in.sun_tint;
 }
 
 
@@ -586,54 +619,27 @@ fn daylight_tint(normal: vec3<f32>) -> vec3<f32> {
     let elevation = abs(dir.y);
     let dusk = 1.0 - smoothstep(0.05, 0.45, elevation);
     let warm = mix(vec3<f32>(1.0), vec3<f32>(1.12, 0.80, 0.58), dusk);
-    // Moonlight takes its blue from `visual/sky_light_color` (overworld_light).
+    // Moonlight takes its blue from `visual/sky_light_color` (the lightmap).
     let tint = select(warm, vec3<f32>(1.0), moon);
     let diffuse = max(dot(normal, dir), 0.0);
     return mix(tint * (0.62 + 0.38 * diffuse), vec3<f32>(0.85), g.params.w);
 }
 
-// v0.18 Track 8: Java 26.3's lightmap (`lightmap.fsh`) for the Overworld,
-// in Java's gamma space: the dimension's ambient colour, plus sky light
-// (the brightness curve times `visual/sky_light_factor` and
-// `visual/sky_light_color`, blue at night), plus block light
-// (`visual/block_light_tint` #FFD88C mixed toward white by
-// 0.9 * (2l - 1)^2, times the curve and Java's block factor 1.4), clamped,
-// with night vision and the Brightness option; then converted once for the
-// sRGB target. Face and corner shading and VoxelCraft's sun-facing tint stay
-// outside the conversion (the tint weighted by the sky's share), so fully
-// sunlit faces look as before while shade, night and torch-lit interiors
-// take Java's darkness and warmth.
-struct OverworldLight {
-    // The converted lightmap, and the sun-facing tint weighted by the sky's share.
-    lit: vec3<f32>,
-    sun: vec3<f32>,
-};
-fn overworld_light(sky_level: f32, block_level: f32, normal: vec3<f32>, shade: f32) -> vec3<f32> {
-    let o = overworld_parts(sky_level, block_level, normal);
-    return o.lit * shade * o.sun;
-}
-fn overworld_parts(sky_level: f32, block_level: f32, normal: vec3<f32>) -> OverworldLight {
-    let sky = (sky_level / (4.0 - 3.0 * sky_level)) * g.params.z * g.sky_light.rgb;
-    let p = (2.0 * block_level - 1.0) * (2.0 * block_level - 1.0);
-    let hue = mix(vec3<f32>(1.0, 0.847, 0.549), vec3<f32>(1.0), 0.9 * p);
-    let block = hue * (block_level / (4.0 - 3.0 * block_level)) * 1.4;
-    let raw = ambient_light() + sky + block;
-    let s = max(max(sky.r, sky.g), sky.b);
-    let b = max(max(block.r, block.g), block.b);
-    let share = clamp(s / max(s + b, 1e-4), 0.0, 1.0);
-    let sun = mix(vec3<f32>(1.0), daylight_tint(normal), share);
-    return OverworldLight(from_srgb(lightmap(raw)), sun);
-}
-
-// Java 26.3 adds the environment ambient colour to sky and block light.
-// The Overworld retains its existing daylight presentation in this scoped fix.
-fn dimension_light(sky: vec3<f32>, torch: vec3<f32>) -> vec3<f32> {
-    if g.ambient.w > 0.0 {
-        // Unclamped: `lightmap` clamps it after Darkness, as Java does.
-        return ambient_light() + sky + torch;
+// VoxelCraft's Enhanced graphics: the sun-facing tint, weighted by the
+// sky's share of the light; none in Classic, the Nether and the End.
+// Outside the lightmap (a VoxelCraft addition Java doesn't have).
+fn sun_tint(block: f32, sky: f32, normal: vec3<f32>) -> vec3<f32> {
+    if g.environment.x > 0.5 || g.environment.y < 0.5 {
+        return vec3<f32>(1.0);
     }
-    // The Overworld's ambient #0a0a0a (about 0.04), or night vision's.
-    return max(sky, torch) * 0.96 + max(ambient_light(), vec3<f32>(0.04));
+    let sky_c = light_brightness(sky / 15.0) * g.params.z * g.sky_light.rgb;
+    let bl = block / 15.0;
+    let p = (2.0 * bl - 1.0) * (2.0 * bl - 1.0);
+    let block_c = mix(g.block_tint.rgb, vec3<f32>(1.0), 0.9 * p) * light_brightness(bl) * g.lightmap.x;
+    let s = max(max(sky_c.r, sky_c.g), sky_c.b);
+    let b = max(max(block_c.r, block_c.g), block_c.b);
+    let share = clamp(s / max(s + b, 1e-4), 0.0, 1.0);
+    return mix(vec3<f32>(1.0), daylight_tint(normal), share);
 }
 
 // The sky's colour in direction `dir`, as sky.wgsl draws it: Java's sky

@@ -495,6 +495,14 @@ impl Minecart {
             self.come_off(world, in_water);
             self.activator = false;
         }
+        // v1.0 R15b (ENV-01a): `OldMinecartBehavior.tick`'s
+        // `applyEffectsFromBlocks` after the move: a bubble column lifts or
+        // drags the cart with `Entity`'s caps and clears its fall.
+        let (min, max) = SHAPE.aabb(self.pos);
+        if let Some(dy) = crate::world::bubble::apply(|p| world.get_block(p), min, max, self.vel.y) {
+            self.vel.y = dy;
+            self.fall_distance = 0.0;
+        }
         let dx = self.previous_pos.x - self.pos.x;
         let dz = self.previous_pos.z - self.pos.z;
         if dx * dx + dz * dz > 0.001 {
@@ -1543,6 +1551,13 @@ impl super::Entities {
         }
     }
 
+    /// v1.0 R15b: `LocalPlayer.rideTick`'s `handsBusy`: `player` controls
+    /// a boat (its first passenger) and holds a movement key.
+    pub fn hands_busy(&self, player: super::PlayerId, input: &crate::player::MoveInput) -> bool {
+        (input.forward != 0.0 || input.right != 0.0)
+            && self.minecarts.iter().any(|c| c.rider == Some(player) && c.kind.boat().is_some())
+    }
+
     /// Advance every cart one game tick. `wish` is each rider's blocks-per-tick
     /// push and movement keys.
     pub fn tick_minecarts(&mut self, world: &mut World, wish: &[(super::PlayerId, RiderInput)]) {
@@ -1587,6 +1602,14 @@ impl super::Entities {
                     let cart = &self.minecarts[i];
                     let (pos, rider) = (cart.pos, cart.rider);
                     self.pending_sounds.push(super::EntityEvent::Sound { sound: super::MobSound::BoatSplash, pos });
+                    // v1.0 R15b: with it, one `SPLASH` at (x + r, y + 0.7, z + r).
+                    let at = pos
+                        + DVec3::new(f64::from(self.rng.next_f32()), 0.7, f64::from(self.rng.next_f32()));
+                    self.particles.push(crate::particles::Request::Burst(crate::particles::Burst::new(
+                        crate::particles::Kind::Splash,
+                        at,
+                        1,
+                    )));
                     let source = rider.map_or(crate::world::vibration::EventSource::NONE, |id| {
                         crate::world::vibration::EventSource::player(id, false)
                     });
@@ -2199,6 +2222,42 @@ mod tests {
                 c.step(&w, DVec3::ZERO, false);
             }
             assert_eq!(c.pos.y > 145.5, rises, "{column:?}: {}", c.pos.y);
+        }
+    }
+
+    /// v1.0 R15b (ENV-01a): a minecart off its rails in a bubble column is
+    /// lifted (up to 0.7 a tick inside, 1.8 at the top) or dragged under
+    /// (down to 0.3) by `Entity`'s capped handlers after its move, and its
+    /// fall resets; a cart in still water sinks.
+    #[test]
+    fn minecarts_ride_bubble_columns_like_any_entity() {
+        use crate::world::bubble::{DOWN, UP};
+        for (column, rises) in [(Some(UP), true), (Some(DOWN), false), (None, false)] {
+            let mut w = world();
+            for x in 0..16 {
+                for z in 0..16 {
+                    for y in 130..160 {
+                        w.set_block(IVec3::new(x, y, z), Block::WATER);
+                    }
+                }
+            }
+            if let Some(column) = column {
+                for y in 130..160 {
+                    w.edit(IVec3::new(3, y, 3), column, false);
+                }
+            }
+            let mut c = Minecart::new(1, CartKind::Rideable, DVec3::new(3.5, 145.0, 3.5));
+            let mut fastest: f64 = 0.0;
+            for _ in 0..20 {
+                c.step(&w, DVec3::ZERO, false);
+                fastest = fastest.max(c.vel.y.abs());
+            }
+            assert_eq!(c.pos.y > 145.5, rises, "{column:?}: {}", c.pos.y);
+            if let Some(column) = column {
+                let cap = if column == UP { 0.7 } else { 0.3 };
+                assert!(fastest <= cap + 0.05, "{column:?}: {fastest}");
+                assert_eq!(c.fall_distance, 0.0);
+            }
         }
     }
 

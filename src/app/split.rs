@@ -195,6 +195,22 @@ impl Game {
         }
     }
 
+    /// v1.0 R15b: one client tick of the lightmap's flicker and a Wither
+    /// boss bar's darkening (`BossHealthOverlay.shouldDarkenScreen`: any
+    /// Wither whose bar the host sees).
+    pub(super) fn tick_lightmap_clock(&mut self) {
+        let darken = !self.mobs.entities.wither_bars(self.session.player.pos).is_empty();
+        self.lightmap_clock.tick(voxelcraft::enchant::roll, darken);
+    }
+
+    /// v1.0 R15b: the lightmap inputs for a frame `partial` ticks on.
+    pub(super) fn lightmap_inputs(&self, partial: f32) -> crate::render::LightmapInputs {
+        crate::render::LightmapInputs {
+            block_factor: self.lightmap_clock.block_factor(),
+            boss_darkening: self.lightmap_clock.boss_darkening(partial),
+        }
+    }
+
     /// Java 26.3's fog, sky and clouds seen from `camera` in view `view`
     /// (0 is the host's) by a player with `vitals`, looking along `forward`.
     /// Each view keeps its own biome blend, rain fog and water vision, as
@@ -282,6 +298,7 @@ impl Game {
             darkness,
             night_vision: if darkness.is_some() { 0.0 } else { effects.night_vision(scene.alpha as f32) },
             water_vision: if medium == Medium::Water { atm::water_vision(state.water_ticks as u32) } else { 0.0 },
+            boss_darkening: self.lightmap_clock.boss_darkening(scene.alpha as f32),
         };
         state.rain.update(&eye, scene.ticks);
         Atmosphere {
@@ -389,6 +406,7 @@ impl Game {
                 a.inventory.get(a.selected).map(|s| s.item),
                 a.session.item_swap_scale(a.selected, 1.0),
                 a.session.draw_ticks(),
+                a.session.player.hands_busy,
             );
         }
     }
@@ -607,6 +625,7 @@ impl Game {
                     scene.alpha as f32,
                     self.settings.darkness_effect_scale,
                 ),
+                lightmap: self.lightmap_inputs(scene.alpha as f32),
                 ui,
                 // Controller players' screens are in-game panels: no blur.
                 blur: 0,

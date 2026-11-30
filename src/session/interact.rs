@@ -319,6 +319,11 @@ impl PlayerSession {
         if !self.player.pos.is_finite() || !self.player.yaw.is_finite() || !self.player.pitch.is_finite() {
             return Err("player view is unavailable");
         }
+        // v1.0 R15b (ENV-01b): `Minecraft.startUseItem` does nothing while
+        // the hands steer a boat.
+        if self.player.hands_busy {
+            return Err("hands are busy steering");
+        }
         let mut tool_broken = None;
         let mut off_hand = false;
         // Try the main hand first, including its empty-hand entity uses.
@@ -426,8 +431,10 @@ impl PlayerSession {
         if let Some(u) = used {
             self.item_use_event(world, entities, u);
         }
-        // Riders use items (Java `Item.use` has no vehicle check) but not blocks.
-        if used.is_none() && self.player.vehicle.is_none() {
+        // v1.0 R15b (ENV-01b): riders use blocks too (doors, chests, levers):
+        // `startUseItem`'s `useItemOn` has no vehicle check, only
+        // `isHandsBusy` (above).
+        if used.is_none() {
             used = self.use_block(slot, world, entities, ctx, tool_broken)?;
         }
         Ok(used)

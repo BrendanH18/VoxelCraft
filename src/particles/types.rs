@@ -63,10 +63,16 @@ pub enum Kind {
     /// v1.0 second gap round R3: `AttackSweepParticle` (`sweep_attack`),
     /// the arc a sword's sweep leaves in front of the attacker.
     SweepAttack,
+    /// v1.0 R15b: `BubbleColumnUpParticle` (`bubble_column_up`), rising
+    /// through an upward bubble column (gravity -0.125, 40-tick lifetimes).
+    BubbleColumnUp,
+    /// v1.0 R15b: `WaterCurrentDownParticle` (`current_down`), spiralling
+    /// down a column over magma.
+    CurrentDown,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 33] = [
+    pub const ALL: [Kind; 35] = [
         Kind::Smoke,
         Kind::LargeSmoke,
         Kind::Rain,
@@ -100,6 +106,8 @@ impl Kind {
         Kind::HappyVillager,
         Kind::Composter,
         Kind::SweepAttack,
+        Kind::BubbleColumnUp,
+        Kind::CurrentDown,
     ];
 
     pub fn sprite(self) -> u16 {
@@ -107,7 +115,8 @@ impl Kind {
             Self::Smoke | Self::LargeSmoke | Self::Poof => 0,
             Self::Flame | Self::Lava => 1,
             Self::Crit | Self::MagicCrit => 2,
-            Self::Bubble => 3,
+            // Java's `bubble_column_up` and `current_down` draw `bubble`.
+            Self::Bubble | Self::BubbleColumnUp | Self::CurrentDown => 3,
             Self::Splash | Self::Rain => 4,
             Self::Portal => 5,
             Self::Glyph => 6,
@@ -582,13 +591,28 @@ impl System {
                 p.color = [0.45, 0.65, 1.0, 1.0];
                 p.lifetime = (8.0 / rng.range(0.2, 1.0)) as u16;
             }
-            Kind::Bubble => {
+            Kind::Bubble | Kind::BubbleColumnUp => {
+                // `BubbleParticle` rises 0.002 a tick (`gravity` -0.05 here);
+                // `BubbleColumnUpParticle`'s gravity -0.125 lifts it 0.005.
                 p.motion = Motion::Bubble;
+                p.gravity = if kind == Kind::Bubble { -0.05 } else { -0.125 };
                 p.collision_size = 0.02;
                 p.friction = 0.85;
                 p.size *= rng.range(0.2, 0.8);
                 p.velocity = velocity * 0.2 + (random_vec(rng) * 2.0 - DVec3::ONE) * 0.02;
-                p.lifetime = (8.0 / rng.range(0.2, 1.0)) as u16;
+                let span = if kind == Kind::Bubble { 8.0 } else { 40.0 };
+                p.lifetime = (span / rng.range(0.2, 1.0)) as u16;
+            }
+            Kind::CurrentDown => {
+                // `WaterCurrentDownParticle`: no physics, 30 to 89 ticks,
+                // sinking 0.05 a tick while it spirals.
+                p.motion = Motion::CurrentDown { angle: 0.0 };
+                p.physics = false;
+                p.friction = 1.0;
+                p.collision_size = 0.02;
+                p.size *= rng.range(0.2, 0.8);
+                p.velocity = DVec3::new(0.0, -0.05, 0.0);
+                p.lifetime = (rng.next_f32() * 60.0) as u16 + 30;
             }
             Kind::Explosion => {
                 p.motion = Motion::Stationary;

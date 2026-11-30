@@ -190,6 +190,8 @@ impl Entities {
                     health: super::orb::HEALTH,
                     fall_distance: 0.0,
                     yaw: 0.0,
+                    id: 0,
+                    ticks: 0,
                 })
             })
             .collect();
