@@ -1031,6 +1031,7 @@ mod tests {
             weather_radius: 5,
             darkness_effect_scale: 0.5,
             voice_volume: 0.25,
+            sprint_window: 3,
             chat: ChatOptions {
                 visibility: ChatVisibility::System,
                 colors: false,
