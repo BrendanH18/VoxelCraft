@@ -316,7 +316,12 @@ pub fn state(v: &Value) -> Option<Block> {
         "cave_vines" => ob::CAVE_VINES,
         "cave_vines_plant" if flag("berries") => ob::CAVE_VINES_PLANT_LIT,
         "cave_vines_plant" => ob::CAVE_VINES_PLANT,
-        "small_dripleaf" if prop("half") == Some("upper") => ob::SMALL_DRIPLEAF_TOP,
+        // v1.0 second gap round R6c: dripleaves keep their facing.
+        "small_dripleaf" => {
+            super::model_states::small_dripleaf(named_facing(prop("facing")), prop("half") == Some("upper"), false)
+        }
+        "big_dripleaf_stem" => super::model_states::dripleaf_stem(named_facing(prop("facing")), false),
+        "big_dripleaf" => super::utilities::big_dripleaf(named_facing(prop("facing")), super::utilities::Tilt::None, false),
         "tall_seagrass" if prop("half") == Some("upper") => ob::TALL_SEAGRASS_TOP,
         "sea_pickle" => ob::sea_pickles(num("pickles").unwrap_or(1)),
         "mangrove_propagule" if flag("hanging") => ob::hanging_propagule(num("age").unwrap_or(0)),
@@ -346,15 +351,27 @@ pub fn state(v: &Value) -> Option<Block> {
     Some(if flag("waterlogged") { block.with_water(true) } else { block })
 }
 
+/// A Java `facing` value (north when missing, as Java's default state).
+fn named_facing(name: Option<&str>) -> Facing {
+    match name {
+        Some("east") => Facing::East,
+        Some("south") => Facing::South,
+        Some("west") => Facing::West,
+        _ => Facing::North,
+    }
+}
+
 /// The upper half a double plant puts over `lower`, if it is one.
 pub fn upper_half(lower: Block) -> Option<Block> {
+    // A small dripleaf's upper half faces as its lower one (R6c).
+    if let Some((facing, false, _)) = super::model_states::small_dripleaf_of(lower) {
+        return Some(super::model_states::small_dripleaf(facing, true, false));
+    }
     let c = lower.canonical();
     if ob::DOUBLE_PLANTS.contains(&c) || c == bp::TALL_DRY_GRASS {
         Some(Block(c.0 + 1))
     } else if c == ob::TALL_SEAGRASS {
         Some(ob::TALL_SEAGRASS_TOP)
-    } else if c == ob::SMALL_DRIPLEAF {
-        Some(ob::SMALL_DRIPLEAF_TOP)
     } else {
         None
     }
@@ -541,6 +558,9 @@ fn fluid_is(name: &str, b: Block) -> bool {
 /// Java's `canSurvive` for the blocks features place.
 pub fn survives(b: Block, level: &mut dyn Level, p: IVec3) -> bool {
     let c = b.canonical();
+    // Turned dripleaves as the north ones (R6c).
+    let c = super::model_states::dripleaf_original(c).unwrap_or(c);
+    let c = if super::utilities::dripleaf_of(c).is_some() { ob::BIG_DRIPLEAF } else { c };
     let below = level.get(p - IVec3::Y);
     let above = level.get(p + IVec3::Y);
     if c == ob::CAVE_VINES || c == ob::CAVE_VINES_LIT || c == ob::CAVE_VINES_PLANT || c == ob::CAVE_VINES_PLANT_LIT {
