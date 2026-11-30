@@ -2201,6 +2201,8 @@ impl Game {
         // v1.0 gap Track 1: the client's own Darkness blend and tick count.
         self.session.vitals.effects.keep_client_view(&previous, !self.lan.ready);
         self.session.sleeping = own.session.sleeping;
+        // R11f: the parrots the host keeps on this player's shoulders.
+        self.session.shoulders.variants = own.session.shoulders.variants;
         if !self.lan.ready {
             self.body.actions.selected = own.selected;
             self.previous_eye = self.session.player.eye();

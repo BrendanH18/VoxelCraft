@@ -231,17 +231,23 @@ pub(super) fn pose(m: &Mob, alpha: f32) -> Parts {
         }
     }
     let mut p = r.parts();
-    if lie > 0.0 {
-        // `CatRenderer.setupRotations`: shifted 0.4, 0.15 and 0.1 blocks by
-        // the amount and rolled onto its side; on a sleeping player, 0.15
-        // further along the roll's own x (`isLyingOnTopOfSleepingPlayer`).
-        if m.feline().is_some_and(|f| f.on_sleeper) {
-            p.transform(Vec3::X * 0.15 * 16.0 * lie, Quat::IDENTITY);
-        }
-        p.turn_about(Vec3::ZERO, Quat::from_rotation_z(lie * FRAC_PI_2));
-        p.transform(Vec3::new(0.4, 0.15, 0.1) * 16.0 * lie, Quat::IDENTITY);
-    }
+    lie_roll(m, lie, &mut p);
     p
+}
+
+/// `CatRenderer.setupRotations` (adults and kittens): shifted 0.4, 0.15
+/// and 0.1 blocks by the lie amount and rolled onto its side; on a
+/// sleeping player, 0.15 further along the roll's own x
+/// (`isLyingOnTopOfSleepingPlayer`).
+pub(super) fn lie_roll(m: &Mob, lie: f32, p: &mut Parts) {
+    if lie <= 0.0 {
+        return;
+    }
+    if m.feline().is_some_and(|f| f.on_sleeper) {
+        p.transform(Vec3::X * 0.15 * 16.0 * lie, Quat::IDENTITY);
+    }
+    p.turn_about(Vec3::ZERO, Quat::from_rotation_z(lie * FRAC_PI_2));
+    p.transform(Vec3::new(0.4, 0.15, 0.1) * 16.0 * lie, Quat::IDENTITY);
 }
 
 /// `Mth.rotLerp` of these radians: a plain lerp for turns this small.

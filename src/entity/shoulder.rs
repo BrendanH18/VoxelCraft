@@ -93,6 +93,25 @@ impl Shoulders {
         }
     }
 
+    /// R11f: the parrot at `index` in `entities` straight onto the first
+    /// free shoulder, owned by `owner` (the capture scenes' `shoulder`
+    /// spec). False, and the parrot left where it is, when it isn't a
+    /// parrot or both shoulders are taken.
+    pub fn seat_parrot(&mut self, entities: &mut Entities, index: usize, owner: super::PlayerId) -> bool {
+        let Some(side) = (0..2).find(|&side| self.records[side].is_none()) else { return false };
+        if entities.mobs.get(index).is_none_or(|m| m.kind != MobKind::Parrot) {
+            return false;
+        }
+        let mut m = entities.mobs.remove(index);
+        if let Some(a) = m.animal.as_mut() {
+            a.owner = Some(owner);
+            a.perched = None;
+        }
+        self.set(side, Some(super::nether::save_mob(&m)));
+        self.sat = 0;
+        true
+    }
+
     /// `ServerPlayer.setEntityOnShoulder`: refused while riding, off the
     /// ground, in water or in powder snow, and with both shoulders taken.
     fn seat(&self, t: &Target) -> Option<usize> {
@@ -160,17 +179,22 @@ impl Entities {
             shoulders.seen = Some((t.alive, t.spectator, t.spin_attack, t.last_hurt));
             return;
         }
-        // `handleShoulderEntities`: each parrot's ambient, one tick in 200
-        // (an imitation first, as `imitateNearbyMobs` allows).
+        // `handleShoulderEntities`: each parrot's call, one tick in 200: an
+        // imitation of a nearby mob first (`imitateNearbyMobs`, 0.7), else
+        // `Parrot.getAmbient` (off Peaceful one call in 1000 imitates any
+        // mob it knows) at volume 1, at the player in their category.
         if t.alive {
             for record in shoulders.records.iter().flatten() {
                 if record["silent"] == true || self.rng.next_int(200) != 0 {
                     continue;
                 }
+                let sound = match self.shoulder_imitation(t) {
+                    Some(imitated) => imitated,
+                    None => Some(self.shoulder_ambient()),
+                };
                 // An imitated mob may have nothing to say (the happy ghast).
-                let sound = self.shoulder_imitation(t).unwrap_or(Some(MobSound::Ambient(MobKind::Parrot)));
                 if let Some(sound) = sound {
-                    events.push(EntityEvent::Sound { sound, pos: t.pos });
+                    events.push(EntityEvent::ShoulderSound { sound, pos: t.pos });
                 }
             }
         }
@@ -234,7 +258,26 @@ impl Entities {
             return None;
         }
         let pick = near[self.rng.next_int(near.len() as u32) as usize];
-        Some(pick.map(MobSound::Event))
+        let pitch = self.shoulder_pitch();
+        Some(pick.map(|cue| MobSound::EventWith(cue, 700, pitch)))
+    }
+
+    /// `Parrot.getAmbient(level, random)`.
+    fn shoulder_ambient(&mut self) -> MobSound {
+        if self.difficulty != crate::simulation::difficulty::Difficulty::Peaceful && self.rng.next_int(1000) == 0 {
+            let all: Vec<_> = super::pets::imitations().collect();
+            let pick = all[self.rng.next_int(all.len() as u32) as usize];
+            let pitch = self.shoulder_pitch();
+            // The happy ghast's is empty: a call of silence.
+            return MobSound::EventWith(pick.unwrap_or(crate::event_cues::Cue::ParrotImitateZombie), if pick.is_some() { 1000 } else { 0 }, pitch);
+        }
+        MobSound::Ambient(MobKind::Parrot)
+    }
+
+    /// `Parrot.getPitch`: `(r - r) × 0.2 + 1`, in thousandths.
+    fn shoulder_pitch(&mut self) -> u16 {
+        let spread = self.rng.next_f32() - self.rng.next_f32();
+        (1000.0 + spread * 200.0).round() as u16
     }
 }
 

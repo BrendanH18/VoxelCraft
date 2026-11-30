@@ -495,6 +495,13 @@ pub enum EntityEvent {
         sound: MobSound,
         pos: DVec3,
     },
+    /// R11f: a shoulder parrot's call at its player, in the player's sound
+    /// category (`playShoulderEntityAmbientSound`, `imitateNearbyMobs`):
+    /// `Ambient(Parrot)`, or an imitation as `EventWith`.
+    ShoulderSound {
+        sound: MobSound,
+        pos: DVec3,
+    },
     /// A mob shot at `target` (turned into an arrow internally).
     Shoot {
         from: DVec3,

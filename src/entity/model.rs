@@ -2989,6 +2989,9 @@ mod tests {
                 // and Java's rabbit's front paws dip a fraction of a pixel
                 // below its feet.
                 || kind == MobKind::Rabbit && (-0.01..0.0).contains(&lo.y)
+                // R11f: and `AdultFelineModel`'s front legs a tenth of a
+                // pixel (the cat's at its 0.8).
+                || matches!(kind, MobKind::Cat | MobKind::Ocelot) && (-0.01..0.0).contains(&lo.y)
                 // and (Track 7d) Java's adult nautilus's lower mouth, a
                 // hundredth of a pixel.
                 || matches!(kind, MobKind::Nautilus | MobKind::ZombieNautilus) && (-0.01..0.0).contains(&lo.y);

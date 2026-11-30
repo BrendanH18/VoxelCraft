@@ -304,7 +304,7 @@ pub(super) fn pose(m: &Mob, time: f32, alpha: f32, head: Quat) -> Option<Parts> 
         MobKind::Llama | MobKind::TraderLlama => b::llama::pose(m),
         MobKind::Camel => b::camel::pose(m, alpha),
         MobKind::Fox => b::fox::pose(m, time, alpha),
-        MobKind::Cat | MobKind::Ocelot => b::feline::pose(m),
+        MobKind::Cat | MobKind::Ocelot => b::feline::pose(m, alpha),
         MobKind::Rabbit => b::rabbit::pose(m, alpha),
         MobKind::Horse | MobKind::SkeletonHorse | MobKind::ZombieHorse | MobKind::Donkey | MobKind::Mule => {
             b::equine::pose(m, time, alpha)

@@ -68,9 +68,10 @@ pub(crate) struct Raid {
 }
 
 /// R11f: `Rabbit`'s movement state, `RabbitMoveControl`'s and
-/// `RabbitJumpControl`'s (never saved, as in Java: a reloaded rabbit's move
-/// control starts over, wanting the world origin at speed 0).
-#[derive(Clone, Copy, Debug, Default)]
+/// `RabbitJumpControl`'s (never saved, as in Java: a new or reloaded
+/// rabbit's constructor `setSpeedModifier(0)` wants the world origin, as
+/// `MOVE_TO`, at speed 0, so it hops in place until a goal moves it).
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Hop {
     /// `MoveControl.wantedX/Y/Z`, `speedModifier` and `operation`.
     wanted: DVec3,
@@ -95,10 +96,30 @@ pub(crate) struct Hop {
     pub(crate) started: bool,
 }
 
+impl Default for Hop {
+    fn default() -> Self {
+        Self {
+            wanted: DVec3::ZERO,
+            modifier: 0.0,
+            op: Op::MoveTo,
+            next: 0.0,
+            delay: 0,
+            was_on_ground: false,
+            jumping: false,
+            no_jump_delay: 0,
+            want_jump: false,
+            jump_ticks: 0,
+            jump_duration: 0,
+            speed: 0.0,
+            zza: 0.0,
+            started: false,
+        }
+    }
+}
+
 /// `MoveControl.Operation` (`STRAFE` isn't used by rabbits).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Op {
-    #[default]
     Wait,
     MoveTo,
     Jumping,

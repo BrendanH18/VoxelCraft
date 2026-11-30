@@ -793,6 +793,12 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                         args.spawn_held.push((args.spawn.len(), held));
                     }
                     None
+                } else if parts.len() == 5 && kind == entity::MobKind::Parrot && parts[4] == "shoulder" {
+                    // R11f: `parrot,x,y,z,shoulder`, a parrot on the host's
+                    // shoulder (in their shoulder data), for the capture
+                    // scenes.
+                    args.spawn_villager.push((args.spawn.len(), parts[4].to_owned()));
+                    None
                 } else if parts.len() == 5 && kind == entity::MobKind::Cat && matches!(parts[4], "sitting" | "lying") {
                     // R11c: `kind,x,y,z,sitting|lying`, a tame cat in its
                     // sitting or lying pose, for the capture scenes.

@@ -118,7 +118,9 @@ fn polar_bear_hurt_goal_alerts_adults_only_when_the_victim_is_a_cub() {
     e.spawn_baby(MobKind::PolarBear, DVec3::new(2.5, 1.0, 0.5));
     e.ensure_mob_ids();
     e.polar_hurt(2, Foe::Player(PlayerId::HOST));
-    sense(&mut e, &w, &c, 1);
+    // R11f: the cub's goal alerts on the cub's next full update (one of the
+    // next two ticks), and the adult takes the target on its next.
+    sense(&mut e, &w, &c, 3);
     assert!(e.mobs[..2].iter().all(|m| m.polar_bear.as_ref().unwrap().current.is_some()));
     assert!(e.mobs[2].polar_bear.as_ref().unwrap().current.is_none());
 }

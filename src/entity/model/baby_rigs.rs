@@ -731,7 +731,7 @@ pub(super) mod feline {
     /// `BabyFelineModel.setupAnim`: the head looks; standing, the legs walk
     /// `cos(pos * 0.6662) * speed` (sprinting, each pair 0.3 apart);
     /// crouching lowers the body, head and tail; sitting tips the body up.
-    pub fn pose(m: &Mob) -> Parts {
+    pub fn pose(m: &Mob, alpha: f32) -> Parts {
         let cat = m.kind == MobKind::Cat;
         let mut r = Rig::new(if cat { CAT } else { OCELOT });
         // R11c: cats crouch and sprint too (`mob::feline`).
@@ -772,7 +772,49 @@ pub(super) mod feline {
             r.at[LEFT_HIND_LEG][2] -= 0.9;
             r.at[RIGHT_HIND_LEG][2] -= 0.9;
         }
-        r.parts()
+        // R11f: `BabyFelineModel`'s lying and relaxed poses, then
+        // `CatRenderer`'s roll (`adult_feline::lie_roll`).
+        let an = &m.anim;
+        let lie = if cat { crate::entity::mob_anim::lerp(alpha, an.o_lie, an.lie) } else { 0.0 };
+        if lie > 0.0 {
+            let lie_tail = crate::entity::mob_anim::lerp(alpha, an.o_lie_tail, an.lie_tail);
+            let rot_lerp = |from: f32, to: f32, t: f32| from + (to - from) * t;
+            r.at[BODY][0] += 1.0;
+            r.rot[HEAD][0] = rot_lerp(r.rot[HEAD][0], PI / 18.0, lie);
+            r.rot[HEAD][2] = rot_lerp(r.rot[HEAD][2], -PI * 5.0 / 12.0, lie);
+            r.at[HEAD][0] += 1.0;
+            r.at[HEAD][1] += 0.75;
+            r.at[HEAD][2] -= 0.5;
+            r.x_rot(RIGHT_FRONT_LEG, -PI / 4.0);
+            r.at[RIGHT_FRONT_LEG][0] += 3.5;
+            r.at[RIGHT_FRONT_LEG][1] -= 0.5;
+            r.x_rot(LEFT_FRONT_LEG, -FRAC_PI_2);
+            r.at[LEFT_FRONT_LEG][0] += 1.0;
+            r.at[LEFT_FRONT_LEG][1] -= 1.0;
+            r.at[LEFT_FRONT_LEG][2] -= 2.0;
+            r.rot[RIGHT_HIND_LEG] = [PI * 2.0 / 9.0, PI / 9.0, -PI / 9.0];
+            r.at[RIGHT_HIND_LEG][0] += 2.5;
+            r.at[RIGHT_HIND_LEG][1] -= 0.25;
+            r.at[RIGHT_HIND_LEG][2] += 0.5;
+            r.at[LEFT_HIND_LEG][0] += 1.0;
+            r.at[LEFT_HIND_LEG][2] -= 1.0;
+            // `tail1.xRot += rotLerp(t, tail1.xRot, -pi/6)`, and so on: Java
+            // adds the lerp to the angle.
+            let [x, y, z] = r.rot[TAIL];
+            r.rot[TAIL] = [x + rot_lerp(x, -PI / 6.0, lie_tail), y + rot_lerp(y, 0.0, lie_tail), z + rot_lerp(z, -PI / 18.0, lie_tail)];
+            r.at[TAIL][0] += 1.0;
+            r.at[TAIL][1] += 0.5;
+            r.at[TAIL][2] -= 0.25;
+        }
+        if cat {
+            let relax = crate::entity::mob_anim::lerp(alpha, an.o_relax, an.relax);
+            if relax > 0.0 {
+                r.rot[HEAD][0] += (-0.581_776_44 - r.rot[HEAD][0]) * relax;
+            }
+        }
+        let mut p = r.parts();
+        super::super::adult_feline::lie_roll(m, lie, &mut p);
+        p
     }
 }
 
