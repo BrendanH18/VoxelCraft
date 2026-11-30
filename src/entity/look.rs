@@ -179,7 +179,7 @@ impl Mob {
             });
         }
         if let Some(n) = &self.nether {
-            v["weapon"] = json!(n.weapon.name());
+            v["weapon"] = json!(self.nether_weapon().name());
             v["dancing"] = json!(n.dancing);
         }
         v
@@ -412,8 +412,12 @@ impl Mob {
             }
         }
         if let (Some(n), Some(w)) = (self.nether.as_mut(), v["weapon"].as_str()) {
-            n.weapon = Weapon::from_name(w);
             n.dancing = v["dancing"] == true;
+            // R12b: a guest draws the weapon from its type.
+            let weapon = Weapon::from_name(w);
+            if self.nether_weapon() != weapon {
+                self.set_nether_weapon(weapon);
+            }
         }
     }
 

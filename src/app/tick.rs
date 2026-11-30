@@ -8,6 +8,8 @@ impl Game {
         // (the Overworld, the Nether, the End): first those before the
         // host's, then the host's, then those after it ([`super::levels`]).
         self.tick_levels(true);
+        // v1.0 second gap round R8b: the curse's particle ages and goes.
+        self.elder_curse = self.elder_curse.map(|a| a + 1).filter(|&a| a < crate::entity::model::CURSE_TICKS);
         self.tick_attended();
         self.tick_levels(false);
         self.take_pearl_trip();
@@ -186,7 +188,7 @@ impl Game {
         // Wither damage lands inside the rule tick, not through `damage_player`.
         if was_alive && self.session.vitals.is_dead() && self.session.totem_saves(self.body.actions.selected) {
             self.show_popup("Totem of Undying");
-            self.audio.play(crate::audio::sounds::Sound::Hurt, None, 0.6, (1.4, 1.6));
+            self.audio.play_event(voxelcraft::event_cues::Cue::TotemUse, None, None);
         }
         if burning {
             let top = self.session.player.collision_shape().aabb(self.session.player.pos).1.y;
@@ -206,6 +208,33 @@ impl Game {
             self.damage_player_armored(hurts.freeze, Cause::FREEZE);
         }
         self.trample(hurts.landed);
+        // R16: the landing's sounds, as `causeFallDamage` (or powder snow's
+        // `fallOn`) plays them.
+        let below = (self.session.player.pos - DVec3::Y * 0.2).floor().as_ivec3();
+        let landed_on = self.world.get_block(below);
+        let powder = landed_on == Some(crate::world::scaffolding::POWDER_SNOW) && hurts.landed > 0.0;
+        self.audio.fall_sounds(hurts.fall, powder.then_some(hurts.landed), landed_on, None);
+        // R16b: `BubbleColumnAmbientSoundHandler`: the first bubble column in
+        // the box, 0.4 shorter at each end.
+        let (lo, hi) = self.session.player.collision_shape().aabb(self.session.player.pos);
+        let (lo, hi) = (lo + DVec3::new(1e-6, 0.4 + 1e-6, 1e-6), hi - DVec3::new(1e-6, 0.4 + 1e-6, 1e-6));
+        let mut column = None;
+        if lo.y <= hi.y {
+            'cells: for y in lo.y.floor() as i32..=hi.y.floor() as i32 {
+                for z in lo.z.floor() as i32..=hi.z.floor() as i32 {
+                    for x in lo.x.floor() as i32..=hi.x.floor() as i32 {
+                        if let Some(b) = self.world.get_block(glam::IVec3::new(x, y, z))
+                            && crate::world::bubble::is_column(b)
+                        {
+                            column = Some(crate::world::bubble::drags(b));
+                            break 'cells;
+                        }
+                    }
+                }
+            }
+        }
+        let spectator = self.session.mode == voxelcraft::rules::GameMode::Spectator;
+        self.audio.bubble_column(column, spectator);
         // Armor takes its share of each type outside `#bypasses_armor`.
         for (damage, cause) in [
             (hurts.fall, Cause::FALL),
@@ -235,8 +264,7 @@ impl Game {
         {
             // As a hit's armor wear does when a piece breaks.
             self.show_popup(&format!("{} broke", super::capitalize(boots.name())));
-            let sound = crate::audio::sounds::Sound::Break(crate::audio::sounds::Material::Wood);
-            self.audio.play_in(crate::audio::SoundSource::Players, sound, None, 0.8, (1.3, 1.5));
+            self.audio.play_event(voxelcraft::event_cues::Cue::ItemBreak, None, None);
         }
         self.session.tick_elytra();
         self.elytra_wind();
@@ -382,6 +410,36 @@ impl Game {
         landed(&self.world, &mut self.session);
         for bot in self.agents.players.values_mut().filter(|b| b.active) {
             landed(&self.world, &mut bot.agent.session);
+        }
+        // v1.0 second gap round R15: a falling anvil hurts the mobs and the
+        // players (not creative or spectating) in its cell as it lands.
+        if !self.world.anvil_hits().is_empty() {
+            let hits = self.world.anvil_hits().to_vec();
+            self.mobs.entities.stalactite_hits(&hits);
+            let under = |s: &voxelcraft::session::PlayerSession| {
+                let (min, max) = s.player.collision_shape().aabb(s.player.pos);
+                let exposed = !matches!(s.mode, GameMode::Creative | GameMode::Spectator);
+                hits.iter()
+                    .filter(|(p, _)| p.as_dvec3().cmplt(max).all() && (p.as_dvec3() + DVec3::ONE).cmpgt(min).all())
+                    .map(|&(_, d)| d)
+                    .fold(0.0, f32::max)
+                    * f32::from(u8::from(exposed))
+            };
+            let host = under(&self.session);
+            if host > 0.0 {
+                self.damage_player_armored(host, voxelcraft::simulation::damage::Cause::FALLING_ANVIL);
+            }
+            for bot in self.agents.players.values_mut().filter(|b| b.active) {
+                let damage = under(&bot.agent.session);
+                if damage > 0.0 {
+                    bot.agent.hurt(
+                        damage,
+                        voxelcraft::simulation::damage::Cause::FALLING_ANVIL,
+                        DVec3::ZERO,
+                        &mut self.mobs.entities,
+                    );
+                }
+            }
         }
         if self.world.has_deferred_dispenses() {
             // v0.17 Track C2: dispensers dress players in front of them too.

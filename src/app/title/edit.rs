@@ -185,16 +185,11 @@ impl<H: TitleHost> Screen<H> for EditWorld {
             }
             Id::Backup => {
                 let dir = self.dir.clone();
-                Step::push(prompts::backup(host, &self.dir, move |_, made| match made {
-                    // Java goes back to the world list and says where it went.
-                    Ok((_, size)) => Step::Pop.then(Step::push(Notice::new(
-                        format!("Backed up: {dir}"),
-                        vec![format!("Size: {} MB", size.div_ceil(1_048_576))],
-                    ))),
-                    Err(e) => Step::push(Notice::new(
-                        "Backup failed",
-                        vec![e, "The world wasn't changed. Check for free disk space, then try again.".into()],
-                    )),
+                // v1.0 R17b: Java's toast, made or failed, and back to the
+                // world list (`makeBackupAndShowToast`).
+                Step::push(prompts::backup(host, &self.dir, move |host: &mut H, made| {
+                    prompts::backup_toast(host, &dir, made);
+                    Step::Pop
                 }))
             }
             Id::BackupsFolder => {

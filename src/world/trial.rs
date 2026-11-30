@@ -82,6 +82,16 @@ impl SpawnerState {
         SpawnerState::Cooldown,
     ];
 
+    /// v1.0 second gap round R8b: `TrialSpawnerState.spinningMobSpeed`
+    /// where `hasSpinningMob` (waiting for players 200, active 1000).
+    pub const fn spinning_mob_speed(self) -> Option<f64> {
+        match self {
+            SpawnerState::WaitingForPlayers => Some(200.0),
+            SpawnerState::Active => Some(1000.0),
+            _ => None,
+        }
+    }
+
     /// `TrialSpawnerState.lightLevel`.
     pub const fn light(self) -> u8 {
         match self {
@@ -438,12 +448,31 @@ impl super::World {
         self.trial.spawners.get_mut(&p.to_array())
     }
 
+    /// R16b: where the trial spawners are, for their client tick's hum.
+    pub fn trial_spawner_cells(&self) -> impl Iterator<Item = IVec3> + '_ {
+        self.trial.spawners.keys().map(|p| IVec3::from_array(*p))
+    }
+
     pub fn trial_vault(&self, p: IVec3) -> Option<&vault::Vault> {
         self.trial.vaults.get(&p.to_array())
     }
 
     /// R14 (PRO-07): the vaults showing an item (`VaultRenderer`: a vault
     /// whose shared data has a display item, `shouldDisplayActiveEffects`).
+    /// v1.0 second gap round R8b: every trial spawner showing a display mob
+    /// (`TrialSpawnerStateData.getOrCreateDisplayEntity`: a state with a
+    /// spinning mob and a next spawn): its cell, the potential and its
+    /// `oSpin` and `spin`.
+    pub fn trial_spawner_displays(&self) -> impl Iterator<Item = (IVec3, spawner::Potential, f64, f64)> + '_ {
+        self.trial.spawners.iter().filter_map(|(p, s)| {
+            let p = IVec3::from_array(*p);
+            let (state, ominous) = self.get_block(p).and_then(spawner)?;
+            state.spinning_mob_speed()?;
+            let potential = s.next_spawn.and_then(|i| s.potentials(ominous).get(i as usize)).copied()?;
+            Some((p, potential, s.o_spin, s.spin))
+        })
+    }
+
     pub fn vault_displays(&self) -> impl Iterator<Item = (IVec3, crate::inventory::Stack)> + '_ {
         self.trial.vaults.iter().filter_map(|(p, v)| v.display.map(|s| (IVec3::from_array(*p), s)))
     }

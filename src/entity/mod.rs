@@ -76,6 +76,7 @@ pub mod ocelot;
 pub mod orb;
 pub mod panda;
 pub mod pearl;
+pub mod pets;
 pub mod phantom;
 pub mod piglin_ride;
 mod piston_push;
@@ -85,6 +86,7 @@ pub mod polar_bear;
 pub mod portal_travel;
 pub mod potion;
 mod projectile;
+pub mod pufferfish;
 pub mod raid;
 mod replica;
 pub mod saved_projectiles;
@@ -160,6 +162,15 @@ const MERGE_INTERVAL: f32 = 0.5;
 /// Player melee: cooldown between hits.
 pub const ATTACK_COOLDOWN: f64 = 0.5;
 
+/// v1.0 second gap round R16: which of a mob's voice sounds
+/// (`getAmbientSound`, `getHurtSound`, `getDeathSound`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cry {
+    Ambient,
+    Hurt,
+    Death,
+}
+
 /// Sounds entities make (the game maps them to audio).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MobSound {
@@ -169,6 +180,9 @@ pub enum MobSound {
     /// A wandering trader finished its Invisibility potion (true) or milk (false).
     TraderDrink(bool),
     BoatPaddle(bool),
+    /// v1.0 second gap round R15: a boat's splash over a bubble column
+    /// (`getSwimSplashSound`, `entity.generic.splash`).
+    BoatSplash,
     /// A creeper lit its fuse.
     Fuse,
     /// A skeleton loosed an arrow.
@@ -220,8 +234,37 @@ pub enum MobSound {
     /// v1.0 gap Track 3b: camels sitting, standing and dashing, and
     /// horses, donkeys, mules, zombie horses and llamas made mad.
     Mount(mounts::Cue),
-    /// v1.0 final Track F4: a mob's own footstep (`playStepSound`).
-    Step(mob_steps::StepCue),
+    /// v1.0 final Track F4: a mob's own footstep (`playStepSound`), in
+    /// the mob's sound category (v1.0 second gap round R16: every mob).
+    Step(MobKind, mob_steps::StepCue),
+    /// v1.0 second gap round R16: a mob swimming (`waterSwimSound`), at
+    /// this volume in hundredths, in the mob's sound category.
+    Swim(MobKind, mob_steps::StepCue, u8),
+    /// v1.0 second gap round R16: `Entity.playStepSound`, the block's own
+    /// step sound, for a mob without its own.
+    BlockStep(MobKind, crate::world::block::Block),
+    /// v1.0 second gap round R16: `AbstractHorse.playStepSound` on this
+    /// block (a snow layer above counts), with the ridden horse's gallop
+    /// counter after this step; `horse` for a horse proper, which breathes
+    /// on one gallop in ten (`Horse.playGallopSound`).
+    HorseStep {
+        baby: bool,
+        horse: bool,
+        gallop: Option<u32>,
+        block: crate::world::block::Block,
+    },
+    /// v1.0 second gap round R16: a slime or magma cube of this size
+    /// landing (true: its squish) or jumping ([`mob_steps::cube_hop`]).
+    CubeHop(MobKind, u8, bool),
+    /// v1.0 second gap round R16: a tiny slime's or magma cube's
+    /// `hurt_small` or `death_small`.
+    SmallCube(MobKind, Cry),
+    /// v1.0 second gap round R16: a baby's call or cry: its own sound set
+    /// where Java gives it one, at `getVoicePitch`'s baby pitch.
+    Baby(MobKind, Cry),
+    /// v1.0 second gap round R16: `Goat.playStepSound` (`entity.goat.step`
+    /// at volume 0.15; the long jump's landing is [`MobSound::Goat`]).
+    GoatStep,
     /// v1.0 final Track F4: a baby turtle's hurt (false) or death (true)
     /// cry (`entity.turtle.hurt_baby`, `death_baby`).
     BabyTurtle(bool),
@@ -260,6 +303,13 @@ pub enum MobSound {
     /// R11b: a cow's, pig's or chicken's call in its sound variant: the
     /// variant and the call (0 ambient, 1 hurt, 2 death).
     Farm(animals::FarmVoice, u8),
+    /// R16b: a Java event with its own sound ([`crate::event_cues`]) at
+    /// its Java volume and pitch roll: wolves' and cats' sound sets, the
+    /// pufferfish's puffing and stings, block entities' ambience.
+    Event(crate::event_cues::Cue),
+    /// R16b: an event cue at a volume and pitch the entity rolled, in
+    /// thousandths (a lying cat's purr: `0.6 + 0.4 × (r - r)`, pitch 1).
+    EventWith(crate::event_cues::Cue, u16, u16),
 }
 
 /// Something an entity did that the game needs to react to.
@@ -415,6 +465,16 @@ pub enum EntityEvent {
         cause: crate::simulation::damage::Cause,
         credit_player: bool,
     },
+    /// v1.0 second gap round R8b: an [`EntityEvent::Explosion`] of primed
+    /// TNT that came through a portal (`PrimedTnt.usedPortal`): its blast
+    /// neither breaks Nether portal blocks nor is slowed by them
+    /// (`USED_PORTAL_DAMAGE_CALCULATOR`).
+    PortalTntExplosion {
+        center: DVec3,
+        power: f32,
+        cause: crate::simulation::damage::Cause,
+        credit_player: bool,
+    },
     /// v0.17 Track D1: a TNT minecart's blast (`MinecartTNT.explode`, a TNT
     /// explosion). A cart that had been primed spares rails and the blocks
     /// under them (`getBlockExplosionResistance`, `shouldBlockExplode`).
@@ -555,6 +615,12 @@ pub enum EntityEvent {
     },
     /// The Ender Dragon flew through this block: remove it, without drops.
     BreakBlock {
+        cell: IVec3,
+    },
+    /// v1.0 second gap round R12b: a zombie's `ZombieAttackTurtleEggGoal`
+    /// broke the turtle egg at `cell` (`removeBlock`, no drops; poof
+    /// particles and the egg's break sound).
+    ZombieBrokeEgg {
         cell: IVec3,
     },
     /// v1.0 gap Track 2f: level event 2001 (`addDestroyBlockEffect` and the
@@ -3111,6 +3177,8 @@ impl Entities {
     ) -> Option<u16> {
         let index = self.bobbers.iter().position(|b| b.owner == owner)?;
         let bobber = self.bobbers.swap_remove(index);
+        // R16b: `FishingRodItem.use`'s `FISHING_BOBBER_RETRIEVE` at the player.
+        self.play_cue_at(crate::event_cues::Cue::FishingBobberRetrieve, player_pos + DVec3::Y);
         let jungle = world.cave_biome(bobber.pos.floor().as_ivec3()).is_jungle();
         let got = bobber.retrieve(&mut self.rng, loot, owner_luck, jungle);
         // Java's `pullEntity`: a snagged mob gains a tenth of the way to the
@@ -6030,6 +6098,28 @@ mod tests {
         e.orbs.push(orb::XpOrb::new(3, DVec3::new(1.0, 10.0, 0.5), &mut rng));
         e.explode_with(&world, center, 4.0, false, false);
         assert_eq!((e.items.len(), e.items[0].health, e.orbs.len()), (1, 5, 0));
+    }
+
+    /// v1.0 second gap round R15 (ENV-03): a bolt destroys a dropped
+    /// bundle or shulker box and it spills what it holds, as an explosion's
+    /// does (`ItemEntity.hurtServer`'s `onDestroyed`).
+    #[test]
+    fn a_container_item_struck_by_lightning_spills_its_contents() {
+        use crate::content::bundle;
+        use crate::inventory::{Stack, components::Payload};
+        let mut e = Entities::new(9);
+        let mut rng = Rng::new(2);
+        let held = [Stack::new(crate::item::Item::DIAMOND, 3), Stack::new(crate::item::Item::STICK, 5)];
+        let at = DVec3::new(1.0, 10.0, 0.5);
+        let filled = Stack::new(bundle::BUNDLE, 1).with_payload(Payload::Bundle(held.to_vec()));
+        e.items.push(ItemEntity::new(filled, at, DVec3::ZERO, 0.0, &mut rng));
+        let shulker = crate::content::shulker_box::item(None);
+        let boxed = Stack::new(shulker, 1).with_payload(Payload::Container(vec![None, Some(held[1])]));
+        e.items.push(ItemEntity::new(boxed, at, DVec3::ZERO, 0.0, &mut rng));
+        e.thunder_hit_objects(at);
+        let stacks: Vec<Stack> = e.items.iter().map(|i| i.stack).collect();
+        assert_eq!(stacks, [held[0], held[1], held[1]], "the containers are gone, their stacks left");
+        assert!(e.items.iter().all(|i| i.pos == at && i.vel.y == 4.0));
     }
 
     #[test]

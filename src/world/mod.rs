@@ -79,6 +79,7 @@ pub mod heavy_core;
 mod honey;
 mod icebergs;
 pub mod infested;
+pub mod java_feature;
 mod java_fire;
 mod java_fire_table;
 pub mod java_pieces;
@@ -563,6 +564,9 @@ pub struct World {
     /// v1.0 gap Track 2h: bone meal sounds (level event 1505) to play.
     bone_meal_sounds: Vec<IVec3>,
     bell_rings: Vec<IVec3>,
+    /// R16b: Java events blocks and block entities play
+    /// (`world::event_sounds`): beehives, eyeblossoms, dried ghasts.
+    cue_sounds: Vec<(glam::DVec3, crate::event_cues::Cue)>,
     /// v1.0 final track F3: bells shaking after a ring (`world::bell`).
     bell_shakes: rustc_hash::FxHashMap<IVec3, bell::Shake>,
     /// Whether it's raining (set by the game each frame).
@@ -659,6 +663,19 @@ fn mesh_light(
 }
 
 impl World {
+    /// R16b: queues a block's Java event (at most 64 a tick) for the game
+    /// to play at `pos` at the event's own volume and pitch.
+    pub fn cue_sound(&mut self, pos: glam::DVec3, cue: crate::event_cues::Cue) {
+        if self.cue_sounds.len() < 64 {
+            self.cue_sounds.push((pos, cue));
+        }
+    }
+
+    /// R16b: the queued block events since the last call.
+    pub fn take_cue_sounds(&mut self) -> Vec<(glam::DVec3, crate::event_cues::Cue)> {
+        std::mem::take(&mut self.cue_sounds)
+    }
+
     /// Create a world that generates terrain and submits render meshes as `update` polls streaming.
     /// `saved` contains edited chunks; `render_distance` is measured in 32-block chunks.
     pub fn new(generator: Arc<Generator>, saved: FxHashMap<IVec3, Arc<ChunkData>>, render_distance: i32) -> Self {
@@ -976,6 +993,7 @@ impl World {
             composter_cues: Vec::new(),
             bone_meal_sounds: Vec::new(),
             bell_rings: Vec::new(),
+            cue_sounds: Vec::new(),
             bell_shakes: Default::default(),
             raining: false,
             mesh_uploads: Vec::new(),

@@ -53,8 +53,9 @@ fn texts() -> &'static Texts {
                 texts.push(text);
                 texts.len() as u16 - 1
             });
-            let range = fixture["attenuation_distances"][&event].as_f64().unwrap_or(16.0) as f32;
-            by_sound[sound.key()] = Some((i, range));
+            // `SoundEngine`'s range: the event's distance times Java's
+            // volume above 1 (v1.0 second gap round R16: `java_range`).
+            by_sound[sound.key()] = Some((i, sound.java_range()));
         }
         Texts { by_sound, texts }
     })
@@ -145,7 +146,10 @@ impl Subtitles {
         if self.lines.len() >= MOST {
             return;
         }
-        let range = if relative { f32::INFINITY } else { range * gain.max(1.0) };
+        // VoxelCraft's gain is its own loudness calibration; Java's volume
+        // above 1 is already in the range.
+        let _ = gain;
+        let range = if relative { f32::INFINITY } else { range };
         self.lines.push(Line { text, range, looping: sound.is_loop(), played: vec![Played { at, time }] });
     }
 
@@ -161,11 +165,13 @@ impl Subtitles {
     /// `extractRenderState`'s bookkeeping and choices: forgets sounds older
     /// than the display time and returns the captions heard at `ear`,
     /// facing `forward` (with `right` to its right), oldest first.
-    pub fn shown(&mut self, ear: DVec3, forward: DVec3, right: DVec3, time: f64) -> Vec<Shown> {
+    /// `multiplier` is Notification Time (`notificationDisplayTime`,
+    /// v1.0 second gap round R16), which stretches the display time.
+    pub fn shown(&mut self, ear: DVec3, forward: DVec3, right: DVec3, time: f64, multiplier: f64) -> Vec<Shown> {
         let texts = &texts().texts;
         let mut out = Vec::new();
         for line in &mut self.lines {
-            line.played.retain(|p| time - p.time <= DISPLAY_TIME);
+            line.played.retain(|p| time - p.time <= DISPLAY_TIME * multiplier);
         }
         self.lines.retain(|l| !l.played.is_empty());
         for line in &self.lines {
@@ -188,18 +194,19 @@ impl Subtitles {
             out.push(Shown {
                 text: texts[line.text as usize],
                 arrow,
-                brightness: brightness(line.looping, time - best.time),
+                brightness: brightness(line.looping, time - best.time, multiplier),
             });
         }
         out
     }
 }
 
-/// `Subtitle.getBrightness`: 255 down to 75 over the display time, after a
-/// looping sound's half second at full brightness.
-pub fn brightness(looping: bool, age: f64) -> u8 {
+/// `Subtitle.getBrightness`: 255 down to 75 over the display time (times
+/// Notification Time), after a looping sound's half second at full
+/// brightness.
+pub fn brightness(looping: bool, age: f64, multiplier: f64) -> u8 {
     let hold = if looping { LOOPING_FULL_BRIGHTNESS } else { 0.0 };
-    let t = ((age - hold).max(0.0) / (DISPLAY_TIME - hold)).clamp(0.0, 1.0);
+    let t = ((age - hold).max(0.0) / ((DISPLAY_TIME - hold) * multiplier)).clamp(0.0, 1.0);
     (255.0 + (75.0 - 255.0) * t).floor() as u8
 }
 
@@ -218,16 +225,16 @@ mod tests {
         // Two different sounds with the same subtitle share a line.
         s.play(Sound::Break(Material::Stone), DVec3::new(0.0, 0.0, -4.0), false, 1.0, 0.0);
         s.play(Sound::Break(Material::Wood), DVec3::new(0.0, 0.0, -5.0), false, 1.0, 1.0);
-        let shown = s.shown(ear, FORWARD, RIGHT, 1.0);
+        let shown = s.shown(ear, FORWARD, RIGHT, 1.0, 1.0);
         assert_eq!(shown.len(), 1);
         assert_eq!(shown[0].text, "Block broken");
         assert_eq!(shown[0].arrow, Arrow::None, "in view");
         assert_eq!(shown[0].brightness, 255, "the newest sound is just played");
         // 1.5 s after the newest: halfway through the fade.
-        assert_eq!(s.shown(ear, FORWARD, RIGHT, 2.5)[0].brightness, 165);
+        assert_eq!(s.shown(ear, FORWARD, RIGHT, 2.5, 1.0)[0].brightness, 165);
         // The first sound expires at 3 s, the line at 4 s.
-        assert_eq!(s.shown(ear, FORWARD, RIGHT, 3.9).len(), 1);
-        assert!(s.shown(ear, FORWARD, RIGHT, 4.01).is_empty());
+        assert_eq!(s.shown(ear, FORWARD, RIGHT, 3.9, 1.0).len(), 1);
+        assert!(s.shown(ear, FORWARD, RIGHT, 4.01, 1.0).is_empty());
         assert!(s.is_empty());
     }
 
@@ -237,21 +244,30 @@ mod tests {
         s.play(Sound::Explosion, DVec3::new(8.0, 0.0, 0.0), false, 1.0, 0.0);
         s.play(Sound::Bell, DVec3::new(-8.0, 0.0, 0.0), false, 1.0, 0.0);
         s.play(Sound::Click, DVec3::ZERO, true, 1.0, 0.0);
-        let shown = s.shown(DVec3::ZERO, FORWARD, RIGHT, 0.1);
+        let shown = s.shown(DVec3::ZERO, FORWARD, RIGHT, 0.1, 1.0);
         let arrow = |t: &str| shown.iter().find(|x| x.text == t).map(|x| x.arrow);
         assert_eq!(arrow("Explosion"), Some(Arrow::Right));
         assert_eq!(arrow("Bell rings"), Some(Arrow::Left));
         // `ui.button.click` has no subtitle in Java.
         assert_eq!(shown.len(), 2);
-        // Walking 20 blocks away leaves the bell out of range (16 blocks).
-        let far = s.shown(DVec3::new(30.0, 0.0, 0.0), FORWARD, RIGHT, 0.2);
+        // Walking 40 blocks away leaves the bell out of range (Java plays
+        // it at volume 2: 32 blocks); the explosion (4: 64 blocks) stays.
+        let far = s.shown(DVec3::new(32.0, 0.0, 0.0), FORWARD, RIGHT, 0.2, 1.0);
+        assert!(far.iter().any(|x| x.text == "Explosion"));
         assert!(far.iter().all(|x| x.text != "Bell rings"));
     }
 
     #[test]
     fn looping_sounds_stay_bright_for_half_a_second() {
-        assert_eq!(brightness(true, 0.4), 255);
-        assert_eq!(brightness(false, 0.4), 231);
-        assert_eq!(brightness(false, 3.0), 75);
+        assert_eq!(brightness(true, 0.4, 1.0), 255);
+        assert_eq!(brightness(false, 0.4, 1.0), 231);
+        assert_eq!(brightness(false, 3.0, 1.0), 75);
+        // v1.0 second gap round R16: Notification Time stretches the fade
+        // and the time a caption stays (`3000 × displayTimeMultiplier`).
+        assert_eq!(brightness(false, 3.0, 2.0), 165);
+        let mut s = Subtitles::default();
+        s.play(Sound::Bell, DVec3::new(0.0, 0.0, -2.0), false, 1.0, 0.0);
+        assert_eq!(s.shown(DVec3::ZERO, FORWARD, RIGHT, 5.0, 2.0).len(), 1);
+        assert!(s.shown(DVec3::ZERO, FORWARD, RIGHT, 6.5, 2.0).is_empty());
     }
 }

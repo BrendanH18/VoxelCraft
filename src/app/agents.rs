@@ -22,8 +22,8 @@ pub(super) struct Bot {
     pub hand: super::hand::HandAnim,
     pub seen_swings: u32,
     pub drawn_feet: DVec3,
-    /// Distance walked toward the next footstep.
-    pub stride: f64,
+    /// v1.0 second gap round R16: their `Entity.move` sound state.
+    pub stride: crate::audio::StepState,
     /// v1.0 gap Track 8f: this death's message has gone out (a death from
     /// a blast or another player's hit lands outside the agent's own tick).
     pub announced: bool,
@@ -45,7 +45,7 @@ impl Bot {
             hand: Default::default(),
             seen_swings,
             drawn_feet,
-            stride: 0.0,
+            stride: Default::default(),
             announced,
         }
     }
@@ -414,7 +414,7 @@ impl Game {
                         Command::Sleep => {}
                         Command::Time(t) => self.day_time = t.rem_euclid(1.0),
                         Command::TimeAdd(ticks) => self.add_time_ticks(ticks),
-                        Command::Weather(kind) => self.apply_weather(kind),
+                        Command::Weather(kind, duration) => self.apply_weather(kind, duration),
                         Command::Respawn => {
                             bot.agent.execute(Command::Respawn, &mut self.world, &mut self.mobs.entities, &[])?;
                         }

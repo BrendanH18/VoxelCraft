@@ -42,7 +42,9 @@ fn snap(rng: &mut Rng) -> Vec<f32> {
     let mut out = vec![0.0; samples(0.5)];
     let mut crack = noise(rng, samples(0.05), |t| (-(t / 0.008)).exp());
     Biquad::highpass(1800.0, 0.7).run(&mut crack);
-    mix_into(&mut out, &crack, 1.0, 0);
+    // v1.0 second gap round R16: 3 ms in, so the crack never clicks at the
+    // buffer's start whatever the seed (the sound keys moved).
+    mix_into(&mut out, &crack, 1.0, samples(0.003));
     let mut whip = noise(rng, samples(0.3), |t| dsp::ad(t, 0.02, 0.07) * 0.6);
     Biquad::bandpass(2400.0, 2.0).run(&mut whip);
     mix_into(&mut out, &whip, 1.0, samples(0.03));

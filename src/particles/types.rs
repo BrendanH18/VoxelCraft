@@ -197,6 +197,29 @@ pub struct System {
     /// game last asked, whether it was lava, and its volume (Java's random
     /// 0.3 to 1 at pitch 1, `POINTED_DRIPSTONE_DRIP_WATER` or `_LAVA`).
     pub drip_sounds: Vec<(DVec3, bool, f32)>,
+    /// v1.0 second gap round R16: blocks' other `animateTick` sounds since
+    /// the game last asked: where, which, and Java's rolled volume and
+    /// pitch (`None` to roll the cue's own; `at_listener` for
+    /// `playPlayerSound`, which plays at the player).
+    pub block_sounds: Vec<BlockSound>,
+    /// v1.0 second gap round R15 (ENV-01a): where a bubble column's
+    /// `animateTick` played its ambience (one time in 200, at the block's
+    /// corner), and whether it drags down (the whirlpool).
+    pub bubble_sounds: Vec<(DVec3, bool)>,
+    /// v1.0 second gap round R15: `BubbleColumnAmbientSoundHandler`'s
+    /// `wasInBubbleColumn` for the local player (`None` before its first
+    /// tick).
+    pub in_bubble_column: Option<bool>,
+}
+
+/// v1.0 second gap round R16: one of a block's `animateTick` sounds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BlockSound {
+    pub pos: DVec3,
+    pub cue: crate::event_cues::Cue,
+    pub volume: f32,
+    pub pitch: f32,
+    pub at_listener: bool,
 }
 
 impl System {
@@ -211,6 +234,9 @@ impl System {
             gas_sounds: Vec::new(),
             portal_sounds: Vec::new(),
             drip_sounds: Vec::new(),
+            block_sounds: Vec::new(),
+            bubble_sounds: Vec::new(),
+            in_bubble_column: None,
         }
     }
 
@@ -369,12 +395,22 @@ impl System {
         // v1.0 gap track 6e: a dripstone drop landed: water leaves Java's
         // `SPLASH` (no velocity given) where it fell, and both sound.
         let landed = std::mem::take(&mut self.pool.landed);
-        for &(pos, lava) in &landed {
+        for &(pos, lava, dripstone, honey) in &landed {
+            // R16b: a honey drop lands with `block.beehive.drip` (0.3 to 1).
+            if honey {
+                let volume = 0.3 + self.rng.next_f32() * 0.7;
+                if self.block_sounds.len() < 32 {
+                    let cue = crate::event_cues::Cue::BeehiveDrip;
+                    self.block_sounds.push(BlockSound { pos, cue, volume, pitch: 1.0, at_listener: false });
+                }
+                continue;
+            }
             if !lava && self.accept(setting, false, false) {
                 let splash = self.make(Kind::Splash, pos, DVec3::ZERO);
                 self.pool.spawn(splash);
             }
-            if self.drip_sounds.len() < 64 {
+            // R16b: a leaf's rain drip lands silently.
+            if dripstone && self.drip_sounds.len() < 64 {
                 let volume = 0.3 + self.rng.next_f32() * 0.7;
                 self.drip_sounds.push((pos, lava, volume));
             }

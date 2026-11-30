@@ -477,6 +477,17 @@ fn surface(g: &Generator, x: i32, z: i32) -> i32 {
 }
 
 impl Village {
+    /// R8b (GEN-05b): the village style whose biomes hold the start piece's
+    /// centre (`JigsawPlacement.addPieces`' stub: the start box's middle
+    /// column, `(min + max) / 2`, at its `WORLD_SURFACE_WG` first free
+    /// height; `isValidBiome` reads that quart's noise biome).
+    fn start_style(&self, g: &Generator) -> Option<Style> {
+        let b = self.placed.first()?.bounds;
+        let (x, z) = ((b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2);
+        let y = surface(g, x, z) + 1;
+        Style::of(g.biome_at(IVec3::new(x, y.div_euclid(4) * 4, z)))
+    }
+
     fn generate(g: &Generator, center: IVec3, style: Style, seed: u64) -> Self {
         if g.generation >= Generation::V4 {
             let lib = catalogue::library();
@@ -790,9 +801,24 @@ impl Villages {
         }
         let v = self
             .start(g, region)
-            .map(|(at, style)| {
-                Arc::new(Village::generate(g, at, style, super::noise::hash3(region.x, 0, region.y, self.seed ^ SALT)))
+            .and_then(|(at, style)| {
+                let seed = super::noise::hash3(region.x, 0, region.y, self.seed ^ SALT);
+                let v = Village::generate(g, at, style, seed);
+                if g.generation < Generation::V7 {
+                    return Some(v);
+                }
+                // R8b (GEN-05b): `Structure.isValidBiome` at the start
+                // piece's centre. Java tries each village structure of the
+                // set (`tryGenerateStructure`); the one whose biomes hold
+                // its start piece's centre is built, so a village whose
+                // centre lies in another village biome takes that style.
+                match v.start_style(g) {
+                    Some(s) if s == style => Some(v),
+                    Some(s) => Some(Village::generate(g, at, s, seed)).filter(|w| w.start_style(g) == Some(s)),
+                    None => None,
+                }
             })
+            .map(Arc::new)
             .filter(|v| g.generation < Generation::V3 || !v.placed.is_empty());
         let mut cache = self.cache.lock().unwrap();
         if cache.len() >= CACHE_LIMIT
@@ -1495,5 +1521,28 @@ mod registration_tests {
         println!("{checked} generation 4 chests from {tables:?}");
         assert!(checked > 0);
         assert!(tables.iter().all(|t| t.starts_with("village/village_")));
+    }
+
+    /// R8b (GEN-05b): every generation 7 village's start piece centre lies
+    /// in a biome of its own style (`isValidBiome` at the jigsaw stub).
+    #[test]
+    fn generation_7_villages_stand_in_their_biome_at_the_start_piece() {
+        let g7 = Generator::with_generation(42, Dimension::Overworld, Generation::V7);
+        let (mut found, mut refused) = (0, 0);
+        for z in -8..=8 {
+            for x in -8..=8 {
+                let region = IVec2::new(x, z);
+                match (g7.villages.start(&g7, region), g7.villages.get(&g7, region)) {
+                    (_, Some(v)) => {
+                        assert_eq!(v.start_style(&g7), Some(v.style), "village in region {region}");
+                        found += 1;
+                    }
+                    (Some(_), None) => refused += 1,
+                    (None, None) => {}
+                }
+            }
+        }
+        println!("{found} generation 7 villages; {refused} candidates refused at their start piece");
+        assert!(found > 5);
     }
 }

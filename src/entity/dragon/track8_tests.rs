@@ -117,7 +117,7 @@ fn smashed_blocks_leave_their_water_and_post_level_event_2008() {
     grid.set(cell, wet);
     let mut d = d;
     let mut events = Vec::new();
-    d.check_walls(&grid, true, &mut Rng::new(4), &mut events);
+    d.check_walls(&grid, true, &mut events);
     assert!(events.iter().any(|e| matches!(e, EntityEvent::BreakBlock { cell: c } if *c == cell)));
     let posted: Vec<IVec3> = events
         .iter()

@@ -24,12 +24,24 @@ pub struct EnderEye {
     pub survives: bool,
     /// Fraction of a tick carried over between updates.
     pending: f64,
+    /// v1.0 second gap round R8b: ticks until it can use a portal again
+    /// (`Entity.portalCooldown`), saved as Java's `PortalCooldown`.
+    pub portal_cooldown: u16,
 }
 
 impl EnderEye {
     /// A LAN client's copy: drawn only, never simulated.
     pub(super) fn replica(pos: DVec3, previous_pos: DVec3) -> Self {
-        Self { pos, previous_pos, vel: DVec3::ZERO, target: Some(pos), life: 0, survives: true, pending: 0.0 }
+        Self {
+            pos,
+            previous_pos,
+            vel: DVec3::ZERO,
+            target: Some(pos),
+            life: 0,
+            survives: true,
+            pending: 0.0,
+            portal_cooldown: 0,
+        }
     }
 
     /// v1.0 gap Track 8f: the level file's copy. Java saves an eye as an
@@ -39,14 +51,24 @@ impl EnderEye {
     /// 80 ticks and shatters.
     pub(super) fn save(&self) -> serde_json::Value {
         use super::saved_projectiles::v3;
-        serde_json::json!({"pos": v3(self.pos), "motion": v3(self.vel)})
+        serde_json::json!({"pos": v3(self.pos), "motion": v3(self.vel), "portal_cooldown": self.portal_cooldown})
     }
 
     pub(super) fn load(v: &serde_json::Value) -> Option<Self> {
         use super::saved_projectiles as s;
         let pos = s::read_v3(&v["pos"])?;
         let vel = s::read_v3(&v["motion"]).unwrap_or(DVec3::ZERO);
-        Some(Self { pos, previous_pos: pos, vel, target: None, life: 0, survives: false, pending: 0.0 })
+        let portal_cooldown = super::portal_travel::saved_cooldown(&v["portal_cooldown"]);
+        Some(Self {
+            pos,
+            previous_pos: pos,
+            vel,
+            target: None,
+            life: 0,
+            survives: false,
+            pending: 0.0,
+            portal_cooldown,
+        })
     }
 
     /// Released at `pos`, heading for `stronghold`: if that is more than 12
@@ -56,7 +78,16 @@ impl EnderEye {
         let flat = delta.with_y(0.0).length();
         let target =
             if flat > LEAD { pos + DVec3::new(delta.x / flat * LEAD, 8.0, delta.z / flat * LEAD) } else { stronghold };
-        Self { pos, previous_pos: pos, vel: DVec3::ZERO, target: Some(target), life: 0, survives, pending: 0.0 }
+        Self {
+            pos,
+            previous_pos: pos,
+            vel: DVec3::ZERO,
+            target: Some(target),
+            life: 0,
+            survives,
+            pending: 0.0,
+            portal_cooldown: 0,
+        }
     }
 
     /// Moves the eye; returns `false` once its flight is over.

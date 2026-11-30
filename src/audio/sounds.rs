@@ -305,6 +305,13 @@ pub enum Sound {
     Building(super::building::Cue),
     /// R11: leads tied, untied and breaking, and shears snipping them off.
     Lead(crate::entity::leash::Cue),
+    /// v1.0 second gap round R16: Java events that played a stand-in
+    /// (`voxelcraft::event_cues`): frames, paintings, armor stands, anchors,
+    /// buckets, throws, eating, shulkers, frogs and more.
+    Event(voxelcraft::event_cues::Cue),
+    /// v1.0 second gap round R15: bubble columns, anvils, workstations,
+    /// lecterns and the bolt's impact (`voxelcraft::env_cues`).
+    Environment(voxelcraft::env_cues::Cue),
 }
 
 /// v1.0 gap Track 5c: Java's `PORTAL_AMBIENT`, `PORTAL_TRIGGER` and
@@ -426,7 +433,9 @@ impl Sound {
     const STEP_END: usize = Self::BRUSH_END + super::creatures::StepCue::ALL.len();
     const COMBAT_END: usize = Self::STEP_END + voxelcraft::combat_cues::Cue::ALL.len();
     const BUILDING_END: usize = Self::COMBAT_END + super::building::Cue::ALL.len();
-    pub const COUNT: usize = Self::BUILDING_END + crate::entity::leash::Cue::ALL.len();
+    const LEAD_END: usize = Self::BUILDING_END + crate::entity::leash::Cue::ALL.len();
+    const EVENT_END: usize = Self::LEAD_END + voxelcraft::event_cues::Cue::ALL.len();
+    pub const COUNT: usize = Self::EVENT_END + voxelcraft::env_cues::Cue::ALL.len();
 
     /// Dense index in `0..COUNT`.
     pub fn key(self) -> usize {
@@ -472,6 +481,8 @@ impl Sound {
             Sound::Combat(c) => Self::STEP_END + c as usize,
             Sound::Building(c) => Self::COMBAT_END + c as usize,
             Sound::Lead(c) => Self::BUILDING_END + c as usize,
+            Sound::Event(c) => Self::LEAD_END + c.index(),
+            Sound::Environment(c) => Self::EVENT_END + c as usize,
             Sound::Note(i) => 3 * M + 27 + Voice::ALL.len() * CALLS + i as usize,
             Sound::Thunder => Self::BASE_COUNT - 1,
             Sound::Bell => Self::BASE_COUNT - 4,
@@ -620,19 +631,8 @@ impl Sound {
             .chain(voxelcraft::combat_cues::Cue::ALL.map(Sound::Combat))
             .chain(super::building::Cue::ALL.map(Sound::Building))
             .chain(crate::entity::leash::Cue::ALL.map(Sound::Lead))
-    }
-
-    /// v1.0 final Track F4: how far Java hears this sound, where it isn't
-    /// the mixer's usual falloff ([`super::mixer::attenuation`]): Java's
-    /// linear attenuation to `16 * max(volume, 1)` blocks
-    /// (`SoundEvent.getRange`). A goat horn plays at `range / 16` = 16
-    /// (256 blocks), a jukebox's song at 4 (64 blocks).
-    pub fn java_range(self) -> Option<f32> {
-        match self {
-            Sound::Horn(_) => Some(256.0),
-            Sound::Disc(_) => Some(64.0),
-            _ => None,
-        }
+            .chain(voxelcraft::event_cues::Cue::ALL.iter().map(|&c| Sound::Event(c)))
+            .chain(voxelcraft::env_cues::Cue::ALL.map(Sound::Environment))
     }
 
     /// Stable sound name used when exporting or identifying samples.
@@ -674,6 +674,8 @@ impl Sound {
             Sound::Combat(c) => c.event().replace('.', "_"),
             Sound::Building(c) => c.event().replace('.', "_"),
             Sound::Lead(c) => c.key().replace('.', "_"),
+            Sound::Event(c) => c.event().replace('.', "_"),
+            Sound::Environment(c) => c.event().replace('.', "_"),
             Sound::Thunder => "lightning_thunder".into(),
             Sound::HoneySlide => "honey_block_slide".into(),
             Sound::HoneyDrink => "honey_drink".into(),
@@ -848,8 +850,31 @@ impl Sound {
                 SoundSource::Players
             }
             Sound::Brush(_) => SoundSource::Blocks,
-            Sound::MobStep(super::creatures::StepCue::Silverfish) => SoundSource::Hostile,
-            Sound::MobStep(_) => SoundSource::Neutral,
+            // The mob's own category (played with `play_in` from the mob).
+            Sound::MobStep(c) => {
+                use super::creatures::StepCue as C;
+                match c {
+                    C::Skeleton
+                    | C::Stray
+                    | C::WitherSkeleton
+                    | C::Bogged
+                    | C::Parched
+                    | C::Spider
+                    | C::Zombie
+                    | C::Husk
+                    | C::Drowned
+                    | C::ZombieVillager
+                    | C::Creaking
+                    | C::Hoglin
+                    | C::Piglin
+                    | C::PiglinBrute
+                    | C::Ravager
+                    | C::Zoglin
+                    | C::HostileSwim
+                    | C::DrownedSwim => SoundSource::Hostile,
+                    _ => SoundSource::Neutral,
+                }
+            }
             // `Player.getSoundSource`: `PLAYERS`; a mob equipping plays in
             // its own category, which the caller passes.
             Sound::Combat(_) => SoundSource::Players,
@@ -865,6 +890,19 @@ impl Sound {
             // `shearOffAllLeashConnections`: the player's source.
             Sound::Lead(crate::entity::leash::Cue::ShearsSnip) => SoundSource::Players,
             Sound::Lead(_) => SoundSource::Neutral,
+            Sound::Event(c) => {
+                use voxelcraft::event_cues::Category;
+                match c.category() {
+                    Category::Ambient => SoundSource::Ambient,
+                    Category::Blocks => SoundSource::Blocks,
+                    Category::Neutral => SoundSource::Neutral,
+                    Category::Hostile => SoundSource::Hostile,
+                    Category::Players => SoundSource::Players,
+                }
+            }
+            Sound::Environment(voxelcraft::env_cues::Cue::LightningImpact) => SoundSource::Weather,
+            Sound::Environment(c) if c.ui() => SoundSource::Ui,
+            Sound::Environment(_) => SoundSource::Blocks,
             Sound::Mob(voice, _) => voice.source(),
         }
     }
@@ -903,6 +941,8 @@ impl Sound {
             Sound::Combat(_) => 3,
             Sound::Building(_) => 2,
             Sound::Lead(_) => 2,
+            Sound::Event(_) => 2,
+            Sound::Environment(_) => 2,
             Sound::Warden(_) | Sound::Sculk(_) => 2,
             Sound::Sniffer(_) | Sound::Weapon(_) => 2,
             Sound::Step(_) => 4,
@@ -979,6 +1019,8 @@ impl Sound {
             Sound::Combat(c) => super::combat::render(c, &mut rng),
             Sound::Building(c) => super::building::render(c, &mut rng),
             Sound::Lead(c) => super::leads::render(c, &mut rng),
+            Sound::Event(c) => super::event_sounds::render(c, &mut rng),
+            Sound::Environment(c) => super::environment::render(c, &mut rng),
             Sound::Thunder => thunder(&mut rng),
             Sound::HoneySlide => honey_sound(&mut rng, 0.35),
             Sound::HoneyDrink => honey_sound(&mut rng, 0.22),
@@ -1525,7 +1567,7 @@ fn bow(rng: &mut Rng) -> Vec<f32> {
     dsp::finish(out, 0.4)
 }
 
-fn door(rng: &mut Rng, open: bool) -> Vec<f32> {
+pub(super) fn door(rng: &mut Rng, open: bool) -> Vec<f32> {
     let len = samples(if open { 0.5 } else { 0.3 });
     let mut out = vec![0.0; len];
     // The latch: a short, bright click.

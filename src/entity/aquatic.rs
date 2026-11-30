@@ -36,7 +36,6 @@ pub struct State {
     pub(crate) air: f32,
     dry: f32,
     damage_tick: f32,
-    effect_timer: f32,
     contact_timer: f32,
     /// Squid: `movementVector` (blocks a tick) and the tentacle cycle.
     pub(super) vector: DVec3,
@@ -50,6 +49,11 @@ pub struct State {
     /// selector updates.
     pub(super) flock_start: i32,
     pub(super) flock_recalc: i32,
+    /// R16b: the pufferfish's `inflateCounter` and `deflateTimer`, and
+    /// which tick its puff goal's selector update falls on.
+    pub(super) inflate: i32,
+    pub(super) deflate: i32,
+    pub(super) puff_parity: bool,
 }
 impl Default for State {
     fn default() -> Self {
@@ -90,7 +94,6 @@ impl State {
             air: 240.0,
             dry: 0.0,
             damage_tick: 0.0,
-            effect_timer: 0.0,
             contact_timer: 0.0,
             vector: DVec3::ZERO,
             tentacle: 0.0,
@@ -99,6 +102,9 @@ impl State {
             school: 1,
             flock_start: 0,
             flock_recalc: 0,
+            inflate: 0,
+            deflate: 0,
+            puff_parity: false,
         }
     }
 }
@@ -162,8 +168,8 @@ enum Aim {
 }
 
 /// Effects and attacks that run whatever the mob is doing: the elder
-/// guardian's Mining Fatigue, the guardian beam, the pufferfish's puffing
-/// and stings. Returns `true` while the mob must
+/// guardian's Mining Fatigue and the guardian beam (R16b: the pufferfish's
+/// puffing and stings are `entity::pufferfish`'s). Returns `true` while the mob must
 /// hold still: a guardian aiming its beam (`GuardianAttackGoal` stops its
 /// navigation) or an axolotl playing dead.
 pub(super) fn upkeep<W: MobWorld + ?Sized>(
@@ -186,11 +192,12 @@ pub(super) fn upkeep<W: MobWorld + ?Sized>(
             .is_none_or(|(home, r)| (p.floor().as_ivec3() - home).as_i64vec3().length_squared() < i64::from(r).pow(2))
     };
     let a = m.aquatic.as_mut().unwrap();
-    a.effect_timer -= dt;
     a.contact_timer -= dt;
     let guardian = matches!(m.kind, MobKind::Guardian | MobKind::ElderGuardian);
-    if m.kind == MobKind::ElderGuardian && a.effect_timer <= 0.0 {
-        a.effect_timer = 60.0;
+    // v1.0 second gap round R8b: the pulse comes when `(tickCount + id) %
+    // 1200 == 0` (`ElderGuardian.customServerAiStep`): once a minute, each
+    // elder at its own phase (its uid standing in for the entity id).
+    if m.kind == MobKind::ElderGuardian && m.tick_count.wrapping_add(m.uid).is_multiple_of(1200) {
         for t in ctx.players.iter().filter(|t| t.targetable && t.alive && t.pos.distance_squared(m.pos) < 2500.0) {
             events.push(EntityEvent::PlayerEffect {
                 player: t.id,
@@ -319,22 +326,7 @@ pub(super) fn upkeep<W: MobWorld + ?Sized>(
         a.beam = None;
         a.charge = 0.0;
     }
-    if m.kind == MobKind::Pufferfish {
-        let near = ctx.players.iter().any(|t| t.targetable && t.alive && t.pos.distance_squared(m.pos) < 4.0);
-        a.charge = if near { (a.charge + dt).min(2.0) } else { (a.charge - dt * 0.3).max(0.0) };
-        a.puff = if a.charge > 0.5 { 2 } else { u8::from(a.charge > 0.0) };
-        if a.puff > 0 && a.contact_timer <= 0.0 {
-            for t in ctx.players.iter().filter(|t| t.targetable && t.alive && t.pos.distance_squared(m.pos) < 1.0) {
-                events.push(EntityEvent::PlayerSting {
-                    player: t.id,
-                    damage: 1.0 + a.puff as f32,
-                    cause: crate::simulation::damage::Cause::PUFFERFISH,
-                    poison: 60 * a.puff as u32,
-                });
-                a.contact_timer = 1.0;
-            }
-        }
-    }
+    // R16b: the pufferfish puffs in `Entities::pufferfish_upkeep`.
     if m.kind == MobKind::Axolotl && a.play_dead > 0.0 {
         a.play_dead -= dt;
         m.health = (m.health + dt * 0.4).min(m.kind.max_health());
@@ -768,7 +760,15 @@ impl Entities {
             filled.entity_data = s.bucket(m.health);
             filled.name = m.name;
         }
+        // R16b: `Bucketable.bucketMobPickup`'s `getPickupSound`, at the creature.
+        let cue = match m.kind {
+            MobKind::Axolotl => crate::event_cues::Cue::BucketFillAxolotl,
+            MobKind::Tadpole => crate::event_cues::Cue::BucketFillTadpole,
+            _ => crate::event_cues::Cue::BucketFillFish,
+        };
+        let at = m.pos;
         self.mobs.swap_remove(i);
+        self.play_cue_at(cue, at);
         if !creative {
             inventory.slots[slot] = Some(filled);
         } else if inventory.add_stack(filled) > 0 {
@@ -1236,6 +1236,12 @@ mod tests {
         c.players.push(Target::new(PlayerId(8), DVec3::Y, false));
         let mut e = vec![];
         let mut rng = Rng::new(1);
+        // R8b: only on the ticks where `(tickCount + id) % 1200 == 0`.
+        m.uid = 1000;
+        m.tick_count = 199;
+        upkeep(&mut m, 0.05, &w, &c, &mut rng, &mut e);
+        assert!(e.is_empty(), "not this tick");
+        m.tick_count = 200;
         upkeep(&mut m, 0.05, &w, &c, &mut rng, &mut e);
         assert_eq!(
             e.iter()
@@ -1247,21 +1253,14 @@ mod tests {
             1
         );
         e.clear();
-        upkeep(&mut m, 1.0, &w, &c, &mut rng, &mut e);
+        m.tick_count = 1399;
+        upkeep(&mut m, 0.05, &w, &c, &mut rng, &mut e);
         assert!(e.is_empty());
+        m.tick_count = 1400;
+        upkeep(&mut m, 0.05, &w, &c, &mut rng, &mut e);
+        assert_eq!(e.len(), 1, "a minute on");
     }
-    #[test]
-    fn pufferfish_stings_carry_their_poison() {
-        let w = water();
-        let c = ctx(DVec3::new(0.3, 0.0, 0.0));
-        let mut e = vec![];
-        let mut rng = Rng::new(1);
-        let mut p = Mob::new(MobKind::Pufferfish, DVec3::ZERO, 0.0);
-        upkeep(&mut p, 0.6, &w, &c, &mut rng, &mut e);
-        // The Poison rides on the sting: `Pufferfish.playerTouch` applies it only when the sting hurts.
-        assert!(e.iter().any(|e| matches!(e, EntityEvent::PlayerSting { poison: 120, .. })));
-        assert!(!e.iter().any(|e| matches!(e, EntityEvent::PlayerEffect { effect: Effect::Poison, .. })));
-    }
+    // R16b: the pufferfish's puff and stings are `entity::pufferfish`'s.
     /// `ElderGuardian.customServerAiStep` homes it within 16 blocks of where
     /// it first acts. `TargetGoal.canAttack` then ignores players outside
     /// the home, and `MoveTowardsRestrictionGoal` brings it back.

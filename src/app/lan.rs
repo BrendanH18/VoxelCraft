@@ -944,7 +944,18 @@ impl Game {
                 let view = c[5..].trim().parse::<i32>().map_err(|_| "Bad view distance".to_string())?;
                 peer.view = view.clamp(2, LAN_VIEW_MAX);
             }
-            "inventory" => self.peer_open(peer, Container::Inventory),
+            // v1.0 second gap round R15: riding, the guest's inventory key
+            // opens the vehicle's store (Java's `OPEN_INVENTORY`).
+            "inventory" => {
+                let vehicle = peer
+                    .profile
+                    .as_ref()
+                    .and_then(|n| self.agents.players.get(n))
+                    .and_then(|b| b.agent.session.player.vehicle);
+                let container =
+                    self.mobs.entities.ridden_store(vehicle).map_or(Container::Inventory, Container::Minecart);
+                self.peer_open(peer, container)
+            }
             "close" => self.peer_close(peer),
             c if c.starts_with("recipe_") => self.remote_recipe_book(peer, c)?,
             // v0.18 Track 2: the guest typed in an anvil's name box
@@ -1812,9 +1823,13 @@ impl Game {
                 .iter()
                 .filter(|c| c.pos.distance_squared(bot.agent.session.player.pos) < 160.0 * 160.0)
                 .take(64)
-                // R11c: a led boat's rope end (`leash_pos`), which the
-                // client draws (its lead tick runs only here).
-                .map(|c| json!({"cart": c.serialize(), "paddle": c.paddle, "rope": c.leash_pos.map(|p| p.to_array())}))
+                .map(|c| {
+                    // v1.0 second gap round R15: a boat's bubble-column wobble.
+                    let b = &c.boat;
+                    // R11c: a led boat's rope end (`leash_pos`), which the
+                    // client draws (its lead tick runs only here).
+                    json!({"cart": c.serialize(), "paddle": c.paddle, "bubble": [b.bubble_angle_o, b.bubble_angle, b.eye_under], "rope": c.leash_pos.map(|p| p.to_array())})
+                })
                 .collect();
             let items = self
                 .mobs
@@ -2350,6 +2365,9 @@ impl Game {
                         let v: Vec<f64> = a.iter().filter_map(|x| x.as_f64()).collect();
                         (v.len() == 3).then(|| DVec3::new(v[0], v[1], v[2]))
                     });
+                    cart.boat.bubble_angle_o = c["bubble"][0].as_f64().unwrap_or(0.0) as f32;
+                    cart.boat.bubble_angle = c["bubble"][1].as_f64().unwrap_or(0.0) as f32;
+                    cart.boat.eye_under = c["bubble"][2].as_bool().unwrap_or(false);
                     Some(cart)
                 })
                 .collect();
@@ -3145,13 +3163,9 @@ impl Game {
         if let Some(item) = broke {
             match attacker {
                 PlayerRef::Host => self.tool_broke(item),
-                PlayerRef::Agent(_) => self.audio.play_in(
-                    crate::audio::SoundSource::Players,
-                    crate::audio::sounds::Sound::Break(crate::audio::sounds::Material::Wood),
-                    Some(attacker_pos + DVec3::Y),
-                    0.8,
-                    (1.3, 1.5),
-                ),
+                PlayerRef::Agent(_) => {
+                    self.audio.play_event(voxelcraft::event_cues::Cue::ItemBreak, Some(attacker_pos), None)
+                }
             }
         }
         true
@@ -3213,7 +3227,7 @@ fn peer_sounds(
             return None;
         }
         // v1.0 final Track F4: horns and discs reach their Java range.
-        let range = sound.java_range().unwrap_or(64.0).max(64.0) as f64;
+        let range = sound.java_range().max(64.0) as f64;
         (pos.distance_squared(me) < range * range)
             .then(|| json!([sound.key(), pos.x, pos.y, pos.z, gain, lo, hi, source.index()]))
     });

@@ -9,6 +9,46 @@ use crate::audio::SoundSource;
 pub const SPRINT_WINDOW_DEFAULT: u8 = 7;
 pub const SPRINT_WINDOW_MAX: u8 = 10;
 
+/// v1.0 R17b: Java's `soundDevice`: the output device's name, empty for
+/// the system default. Kept in a buffer of its own so `Settings` stays
+/// `Copy`; a longer name is cut at a character boundary (it then matches no
+/// device, so the system default plays, as for a device that's gone).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct SoundDevice {
+    len: u8,
+    bytes: [u8; SoundDevice::MAX],
+}
+
+impl SoundDevice {
+    pub const MAX: usize = 120;
+
+    pub fn new(name: &str) -> Self {
+        let mut end = name.len().min(Self::MAX);
+        while !name.is_char_boundary(end) {
+            end -= 1;
+        }
+        let mut bytes = [0; Self::MAX];
+        bytes[..end].copy_from_slice(&name.as_bytes()[..end]);
+        Self { len: end as u8, bytes }
+    }
+
+    pub fn name(&self) -> &str {
+        std::str::from_utf8(&self.bytes[..self.len as usize]).unwrap_or("")
+    }
+}
+
+impl Default for SoundDevice {
+    fn default() -> Self {
+        Self::new("")
+    }
+}
+
+impl std::fmt::Debug for SoundDevice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}", self.name())
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Settings {
     /// In 32-block chunks.
@@ -87,6 +127,10 @@ pub struct Settings {
     /// v0.18 Track 7: Panorama Scroll Speed (`panoramaScrollSpeed`, 0..1,
     /// 1): how fast the title panorama turns.
     pub panorama_speed: f64,
+    /// v1.0 second gap round R16: Notification Time
+    /// (`notificationDisplayTime`, 0.5 to 10 in tenths, default 1): how long
+    /// captions (and Java's toasts) stay up.
+    pub notification_time: f64,
     /// v0.18 Track 8: Java's Clouds (`renderClouds`: Fancy).
     pub clouds: voxelcraft::atmosphere::Clouds,
     /// Cloud Distance (`cloudRange`) in Java chunks, 2..128 (64, Java's
@@ -122,6 +166,10 @@ pub struct Settings {
     pub voice_volume: f32,
     /// Chat Settings (`ChatOptionsScreen`), each under Java's key and default.
     pub chat: ChatOptions,
+    /// v1.0 R17b: Skin Customization's toggles (`modelPart_<part>`, all on).
+    pub model_parts: voxelcraft::entity::player_model::ModelParts,
+    /// v1.0 R17b: the sound Device (`soundDevice`, the system default).
+    pub sound_device: SoundDevice,
     pub keys: super::keys::Bindings,
 }
 
@@ -337,6 +385,7 @@ impl Default for Settings {
             mipmap_levels: MIPMAP_LEVELS.1,
             menu_blur: MENU_BLUR_DEFAULT,
             panorama_speed: voxelcraft::title::options::PANORAMA_SPEED_DEFAULT,
+            notification_time: 1.0,
             clouds: voxelcraft::atmosphere::Clouds::Fancy,
             cloud_range: voxelcraft::atmosphere::DEFAULT_CLOUD_RANGE,
             hide_lightning_flashes: false,
@@ -351,6 +400,8 @@ impl Default for Settings {
             darkness_effect_scale: 1.0,
             voice_volume: 1.0,
             chat: ChatOptions::default(),
+            model_parts: Default::default(),
+            sound_device: SoundDevice::default(),
             keys: Default::default(),
         }
     }
@@ -483,6 +534,7 @@ impl Settings {
             "mipmapLevels" => self.mipmap_levels = value.parse().unwrap_or(self.mipmap_levels),
             "menuBackgroundBlurriness" => self.menu_blur = value.parse().unwrap_or(self.menu_blur),
             "panoramaScrollSpeed" => self.panorama_speed = num().unwrap_or(self.panorama_speed),
+            "notificationDisplayTime" => self.notification_time = num().unwrap_or(self.notification_time),
             // Java also reads a boolean here (true: Fancy, false: OFF).
             "renderClouds" => {
                 self.clouds = voxelcraft::atmosphere::Clouds::parse(value).unwrap_or(self.clouds);
@@ -535,6 +587,19 @@ impl Settings {
             "chatHeightUnfocused" => {
                 self.chat.height_unfocused = num().map_or(self.chat.height_unfocused, |v| v as f32)
             }
+            // v1.0 R17b: the device's name as it is (empty: the default).
+            "soundDevice" => self.sound_device = SoundDevice::new(value),
+            // v1.0 R17b: Java's `modelPart_<id>` lines.
+            key if let Some((bit, _, _)) = key.strip_prefix("modelPart_").and_then(|id| {
+                voxelcraft::entity::player_model::ModelParts::JAVA.into_iter().find(|(_, name, _)| *name == id)
+            }) =>
+            {
+                match value {
+                    "true" => self.model_parts.set(bit, true),
+                    "false" => self.model_parts.set(bit, false),
+                    _ => {}
+                }
+            }
             _ => return self.keys.parse_line(key, value),
         }
         true
@@ -572,6 +637,8 @@ impl Settings {
             self.view_bobbing,
         ));
         out.push_str(&format!("sprintWindow={}\n", self.sprint_window));
+        // Java's `Codec.doubleRange` writes the double ("1.0").
+        out.push_str(&format!("notificationDisplayTime={:?}\n", self.notification_time));
         out.push_str(&format!("advancedItemTooltips={}\n", self.advanced_tooltips));
         let c = &self.chat;
         out.push_str(&format!(
@@ -590,6 +657,10 @@ impl Settings {
             c.height_focused,
             c.height_unfocused,
         ));
+        for (bit, id, _) in voxelcraft::entity::player_model::ModelParts::JAVA {
+            out.push_str(&format!("modelPart_{id}={}\n", self.model_parts.shows(bit)));
+        }
+        out.push_str(&format!("soundDevice={}\n", self.sound_device.name()));
         self.keys.serialize(out);
     }
 
@@ -645,6 +716,8 @@ impl Settings {
             *v = v.clamp(0.0, 1.0);
         }
         self.panorama_speed = self.panorama_speed.clamp(0.0, 1.0);
+        // `IntRange(5, 100)` over ten: tenths from 0.5 to 10.
+        self.notification_time = (self.notification_time.clamp(0.5, 10.0) * 10.0).round() / 10.0;
         let (lo, hi) = SCROLL_STEPS;
         self.scroll_sensitivity = self.scroll_sensitivity.clamp(scroll_sensitivity(lo), scroll_sensitivity(hi));
         let (lo, hi) = voxelcraft::atmosphere::CLOUD_RANGE;
@@ -763,6 +836,36 @@ mod tests {
     /// v1.0 Track 9: Java 26.3's control options under its `options.txt`
     /// keys and defaults (Hold, Hold, Auto-Jump off, Crosshair), kept across a
     /// save; an attack indicator id out of range wraps like Java's codec.
+    /// v1.0 R17b: the sound Device under Java's `soundDevice`, empty for
+    /// the system default; a name with `=` in it reads back whole.
+    #[test]
+    fn the_sound_device_uses_javas_key() {
+        assert_eq!(Settings::default().sound_device.name(), "");
+        assert_eq!(Settings::parse("fov=70").sound_device.name(), "");
+        let s = Settings::parse("soundDevice=Speakers (Realtek(R) Audio)");
+        assert_eq!(s.sound_device.name(), "Speakers (Realtek(R) Audio)");
+        assert!(s.serialize().contains("soundDevice=Speakers (Realtek(R) Audio)\n"));
+        assert_eq!(Settings::parse("soundDevice=a=b").sound_device.name(), "a=b");
+        let long = "é".repeat(100);
+        let cut = SoundDevice::new(&long);
+        assert!(cut.name().len() <= SoundDevice::MAX && long.starts_with(cut.name()));
+    }
+
+    /// v1.0 R17b: Skin Customization's parts under Java's `modelPart_<id>`
+    /// keys, all shown by default and in older files without them.
+    #[test]
+    fn skin_customization_uses_javas_model_part_keys() {
+        use voxelcraft::entity::player_model::ModelParts;
+        assert_eq!(Settings::default().model_parts, ModelParts::ALL);
+        assert_eq!(Settings::parse("fov=70").model_parts, ModelParts::ALL);
+        let s = Settings::parse("modelPart_hat=false\nmodelPart_left_sleeve=false\nmodelPart_jacket=maybe");
+        assert!(!s.model_parts.shows(ModelParts::HAT) && !s.model_parts.shows(ModelParts::LEFT_SLEEVE));
+        assert!(s.model_parts.shows(ModelParts::JACKET) && s.model_parts.shows(ModelParts::RIGHT_SLEEVE));
+        let saved = s.serialize();
+        assert!(saved.contains("modelPart_hat=false\n") && saved.contains("modelPart_cape=true\n"));
+        assert_eq!(Settings::parse(&saved).model_parts, s.model_parts);
+    }
+
     #[test]
     fn control_toggles_auto_jump_and_attack_indicator_use_javas_keys() {
         let d = Settings::default();
@@ -939,6 +1042,18 @@ mod tests {
     /// v0.18 Track 7: Panorama Scroll Speed keeps Java's key, default and
     /// 0..1 range, survives a save, and old files get the default.
     #[test]
+    fn notification_time_round_trips_with_javas_key_and_range() {
+        assert_eq!(Settings::default().notification_time, 1.0);
+        let s = Settings { notification_time: 2.5, ..Settings::default() };
+        let text = s.serialize();
+        assert!(text.contains("notificationDisplayTime=2.5\n"), "{text}");
+        assert_eq!(Settings::parse(&text).notification_time, 2.5);
+        assert_eq!(Settings::parse("fov=80\n").notification_time, 1.0, "old files keep the default");
+        assert_eq!(Settings::parse("notificationDisplayTime=40\n").notification_time, 10.0);
+        assert_eq!(Settings::parse("notificationDisplayTime=0.1\n").notification_time, 0.5);
+    }
+
+    #[test]
     fn panorama_speed_round_trips_with_javas_key_and_default() {
         use voxelcraft::title::options::{PANORAMA_SPEED_DEFAULT, PANORAMA_SPEED_KEY};
         assert_eq!(Settings::default().panorama_speed, PANORAMA_SPEED_DEFAULT);
@@ -1019,6 +1134,7 @@ mod tests {
             mipmap_levels: 2,
             menu_blur: 9,
             panorama_speed: 0.5,
+            notification_time: 2.5,
             clouds: voxelcraft::atmosphere::Clouds::Fast,
             cloud_range: 32,
             hide_lightning_flashes: true,
@@ -1043,6 +1159,8 @@ mod tests {
                 height_focused: 0.25,
                 height_unfocused: 0.75,
             },
+            model_parts: voxelcraft::entity::player_model::ModelParts(0b010_1010),
+            sound_device: SoundDevice::new("USB Audio Device = Speakers"),
             keys,
         };
         let dir = std::env::temp_dir().join(format!("voxelcraft-options-reload-{}", std::process::id()));

@@ -83,6 +83,9 @@ pub struct Rocket {
     /// v1.0 gap Track 8d: `remainingFireTicks` (it applies block effects,
     /// `FireworkRocketEntity.tick`). Saved (v1.0 gap Track 8e), as Java's `Fire`.
     pub(crate) fire: u16,
+    /// v1.0 second gap round R8b: ticks until it can use a portal again
+    /// (`Entity.portalCooldown`), saved as Java's `PortalCooldown`.
+    pub portal_cooldown: u16,
 }
 
 impl Rocket {
@@ -102,6 +105,7 @@ impl Rocket {
             "owner": owner_json(super::projectile::owner_of(self.owner, self.shooter)),
             "shot_at_angle": self.shot_at_angle,
             "fire": self.fire,
+            "portal_cooldown": self.portal_cooldown,
         }))
     }
 
@@ -124,6 +128,7 @@ impl Rocket {
             horizontal_collision: false,
             shooter: s::mob_of(owner),
             fire: s::read_fire(v),
+            portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
         })
     }
 
@@ -151,6 +156,7 @@ impl Rocket {
             horizontal_collision: false,
             shooter: None,
             fire: 0,
+            portal_cooldown: 0,
         }
     }
 
@@ -194,6 +200,7 @@ impl Rocket {
             horizontal_collision: false,
             shooter: None,
             fire: 0,
+            portal_cooldown: 0,
         }
     }
 

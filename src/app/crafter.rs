@@ -75,8 +75,12 @@ impl Game {
         }
         for cell in self.world.take_bone_meal_sounds() {
             let at = cell.as_dvec3() + DVec3::splat(0.5);
-            let grass = Sound::Place(crate::audio::sounds::Material::Grass);
-            self.audio.play(grass, Some(at), 0.8, (1.2, 1.4));
+            // Level event 1505: `BONE_MEAL_USE`, `BLOCKS`, 1, 1 (R16).
+            self.audio.play_event(voxelcraft::event_cues::Cue::BoneMealUse, Some(at), None);
+        }
+        // R16b: the other block events (beehives, eyeblossoms, dried ghasts).
+        for (at, cue) in self.world.take_cue_sounds() {
+            self.audio.play_event(cue, Some(at), None);
         }
     }
 

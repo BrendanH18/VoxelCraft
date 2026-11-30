@@ -13,7 +13,7 @@ mod ambient;
 mod firework;
 mod types;
 pub use firework::Spark;
-pub use types::{Burst, Kind, System};
+pub use types::{BlockSound, Burst, Kind, System};
 
 pub const CAPACITY: usize = 16_384;
 /// v0.16 Track B: the most firework trail copies spawned in one tick.
@@ -56,9 +56,16 @@ pub enum Texture {
     /// v1.0 gap Track 2g: a layer of the item icon array (Java's item
     /// atlas sprite for `ItemParticleOption`).
     Item(u16),
+    /// R16b: a falling leaf's own sprite (`layer` in the sprite array), in
+    /// the colour of `tint`'s leaves where it grows (`TintedLeavesProvider`'s
+    /// `getClientLeafTintColor`), or its own colour without one.
+    Leaf {
+        tint: Option<Block>,
+        layer: u16,
+    },
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Motion {
     #[default]
     Normal,
@@ -68,6 +75,17 @@ pub enum Motion {
     Glyph,
     Stationary,
     DripHang,
+    /// v1.0 second gap round R16: Java's `FallingParticle` (falling
+    /// leaves): its flow-away and swirl scales (`xaFlowScale`,
+    /// `zaFlowScale`), swirl period (radians), side acceleration and flags.
+    FallingLeaves {
+        xa: f32,
+        za: f32,
+        period: f32,
+        wind: f32,
+        swirl: bool,
+        flow: bool,
+    },
 }
 
 /// A single particle request. Sizes are billboard half-widths, not collision sizes.
@@ -98,6 +116,14 @@ pub struct Particle {
     /// v1.0 gap track 6e: a pointed dripstone's drop
     /// (`DripstoneFallAndLandParticle`), which sounds as it lands.
     pub dripstone: bool,
+    /// R16b: a beehive's honey drop, which lands with its own sound.
+    pub honey: bool,
+    /// R16b: `SingleQuadParticle.roll` (radians), last tick's, and
+    /// `FallingParticle`'s `rotSpeed` and `spinAcceleration`.
+    pub roll: f32,
+    pub roll_o: f32,
+    pub spin: f32,
+    pub spin_accel: f32,
     /// Set by the tick a dripstone drop lands in, for [`Pool::tick`].
     landed: bool,
     stopped: bool,
@@ -129,6 +155,11 @@ impl Particle {
             landing_lifetime: 20,
             spark: None,
             dripstone: false,
+            honey: false,
+            roll: 0.0,
+            roll_o: 0.0,
+            spin: 0.0,
+            spin_accel: 0.0,
             landed: false,
             stopped: false,
             on_ground: false,
@@ -143,9 +174,13 @@ impl Particle {
                 self.motion = Motion::Normal;
                 self.age = 0;
                 self.lifetime = self.successor_lifetime;
-                self.gravity = 1.5;
+                // R16b: honey falls slowly (`HoneyFallProvider`: gravity
+                // 0.01) in its falling colour.
+                self.gravity = if self.honey { 0.25 } else { 1.5 };
                 self.friction = 0.98;
-                if self.style == Kind::LavaDrip {
+                if self.honey {
+                    self.color = [0.582, 0.448, 0.082, 1.0];
+                } else if self.style == Kind::LavaDrip {
                     self.color = [1.0, 0.2857143, 0.083333336, 1.0];
                 }
             } else {
@@ -163,7 +198,7 @@ impl Particle {
             Motion::Stationary => return true,
             Motion::DripHang => {
                 // `CoolingDripHangParticle`: lava cools from yellow to red.
-                if self.style == Kind::LavaDrip {
+                if self.style == Kind::LavaDrip && !self.honey {
                     self.color = [1.0, 16.0 / (self.age as f32 + 16.0), 4.0 / (self.age as f32 + 8.0), 1.0];
                 }
                 self.velocity.y -= 0.0012;
@@ -175,6 +210,27 @@ impl Particle {
             Motion::Glyph => {
                 self.pos = self.origin + self.velocity * (1.0 - t) - DVec3::Y * (1.2 * t.powi(4));
                 return true;
+            }
+            // `FallingParticle.tick`: the flow away and the swirl build with
+            // the leaf's age (300 ticks), against its own gravity.
+            Motion::FallingLeaves { xa, za, period, wind, swirl, flow } => {
+                let age = (f64::from(self.age) / 300.0).min(1.0);
+                let (mut ax, mut az) = (0.0, 0.0);
+                if flow {
+                    ax += f64::from(xa) * age.powf(1.25);
+                    az += f64::from(za) * age.powf(1.25);
+                }
+                if swirl {
+                    ax += age * (age * f64::from(period)).cos() * f64::from(wind);
+                    az += age * (age * f64::from(period)).sin() * f64::from(wind);
+                }
+                self.velocity.x += ax * 0.0025;
+                self.velocity.z += az * 0.0025;
+                self.velocity.y -= self.gravity;
+                // R16b: the spin, quickening (`rotSpeed`, `roll`).
+                self.spin += self.spin_accel / 20.0;
+                self.roll_o = self.roll;
+                self.roll += self.spin / 20.0;
             }
             Motion::Bubble => self.velocity.y += 0.002,
             Motion::Splash => self.velocity.y -= self.gravity,
@@ -212,7 +268,13 @@ impl Particle {
                             self.motion = Motion::Stationary;
                             self.age = 0;
                             self.lifetime = self.landing_lifetime;
-                            self.landed = self.dripstone;
+                            self.landed = self.dripstone || self.honey;
+                            // R16b: `HoneyLandProvider`: 128 / (r × 0.8 + 0.2)
+                            // ticks, in the landed colour.
+                            if self.honey {
+                                self.lifetime = self.landing_lifetime * 8;
+                                self.color = [0.522, 0.408, 0.082, 1.0];
+                            }
                         }
                         // v1.0 gap track 6e: a falling dripstone water drop is
                         // gone where it lands; `Pool::tick` reports it, and the
@@ -260,6 +322,12 @@ impl Particle {
             self.velocity *= self.friction;
         }
         if self.style == Kind::LavaDrip && world.block(self.pos.floor().as_ivec3()).is_some_and(Block::is_lava) {
+            return false;
+        }
+        // `FallingParticle`: gone on the ground, or once a wall stops it.
+        if matches!(self.motion, Motion::FallingLeaves { .. })
+            && (self.on_ground || (self.age > 1 && (self.velocity.x == 0.0 || self.velocity.z == 0.0)))
+        {
             return false;
         }
         // `DripParticle.preMoveUpdate`: a water drop meeting water is gone.
@@ -523,7 +591,8 @@ pub struct Pool {
     trails: Vec<Particle>,
     /// v1.0 gap track 6e: where dripstone drops landed this tick, and
     /// whether each was lava.
-    pub(super) landed: Vec<(DVec3, bool)>,
+    /// R16b: and whether it was a dripstone's (which sounds).
+    pub(super) landed: Vec<(DVec3, bool, bool, bool)>,
 }
 
 impl Default for Pool {
@@ -560,7 +629,7 @@ impl Pool {
             if p.landed {
                 p.landed = false;
                 if landed.len() < LANDED_CAPACITY {
-                    landed.push((p.pos, p.style == Kind::LavaDrip));
+                    landed.push((p.pos, p.style == Kind::LavaDrip, p.dripstone, p.honey));
                 }
             }
             if keep
@@ -705,6 +774,32 @@ mod tests {
         assert!(p.tick(&Wall));
         assert!(p.pos.x <= 0.9 && p.pos.x > 0.89);
         assert_eq!(p.velocity.x, 0.0);
+    }
+
+    /// v1.0 second gap round R16: `FallingParticle`'s leaf drifts down,
+    /// swirling out with its age, and is gone on the ground.
+    #[test]
+    fn falling_leaves_swirl_down_and_vanish_on_the_ground() {
+        let mut p = Particle::new(DVec3::new(0.5, 3.0, 0.5), Texture::Block(Block::LEAVES));
+        p.physics = true;
+        p.collision_size = 0.1;
+        p.friction = 1.0;
+        p.lifetime = 300;
+        p.gravity = f64::from(0.07f32 * 1.2 * 0.0025);
+        p.velocity.y = -0.021;
+        p.motion = Motion::FallingLeaves { xa: 10.0, za: 0.0, period: 1.0, wind: 10.0, swirl: true, flow: false };
+        for _ in 0..20 {
+            assert!(p.tick(&Floor));
+        }
+        assert!(p.pos.y < 3.0 && p.pos.x != 0.5, "{:?}", p.pos);
+        let mut gone = false;
+        for _ in 0..300 {
+            if !p.tick(&Floor) {
+                gone = true;
+                break;
+            }
+        }
+        assert!(gone && p.pos.y < 0.2, "{:?}", p.pos);
     }
 
     #[test]

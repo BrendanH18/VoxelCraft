@@ -85,7 +85,7 @@ pub fn use_animal_target(
     if player.sneaking && entities.tie_led_mobs_to(index, owner) {
         return true;
     }
-    if held.is_some_and(|s| s.item == Item::SHEARS) && entities.shear_leashes(index) {
+    if held.is_some_and(|s| s.item == Item::SHEARS) && entities.shear_leashes(index, Some(owner)) {
         if !creative {
             inventory.wear(slot, 1);
         }
@@ -98,6 +98,10 @@ pub fn use_animal_target(
         return true;
     }
     if let Some(action) = held.and_then(|s| entities.use_mooshroom(index, s.item)) {
+        // R16b: a bucket on a mooshroom is a cow's milking (`COW_MILK`).
+        if held.is_some_and(|s| s.item == Item::BUCKET) {
+            entities.play_cue_at(crate::event_cues::Cue::CowMilk, player.pos + glam::DVec3::Y);
+        }
         match action {
             crate::entity::mooshroom::Use::Exchange(stack) => {
                 // Java's bowl overload disables Creative duplicate suppression,
@@ -254,6 +258,8 @@ pub fn use_mob(
     }
     if held.item == Item::BUCKET && entities.mobs[index].kind == crate::entity::MobKind::Cow {
         exchange(inventory, slot, Item::MILK_BUCKET, creative, entities, player);
+        // R16b: `AbstractCow.mobInteract`'s `COW_MILK`, at the player.
+        entities.play_cue_at(crate::event_cues::Cue::CowMilk, player.pos + glam::DVec3::Y);
         return true;
     }
     false

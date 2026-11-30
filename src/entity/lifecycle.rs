@@ -62,6 +62,7 @@ impl Entities {
         self.populate_mineshaft_carts(world);
         self.cat_spawner_tick(dt, world, ctx);
         self.assign_hunts(ctx);
+        self.zombie_village_sense(world, ctx);
         self.endermite_upkeep(dt, world);
         self.silverfish_upkeep(dt, world, &mut events);
         self.sulfur_cube_upkeep(dt, world, ctx, &mut events);
@@ -99,6 +100,10 @@ impl Entities {
         self.parrot_upkeep();
         self.fox_upkeep(ctx);
         self.wolf_upkeep(world, ctx);
+        // R16b: wolves shaking dry, cats begging and hissing.
+        self.pets_upkeep(dt, world, &mut events);
+        self.cats_hiss(&mut events);
+        self.pufferfish_upkeep(dt, ctx, &mut events);
         self.fox_village_stroll(world, ctx);
         self.tick_allays(dt, world, ctx, &mut events);
         self.tick_animals(dt as f32, world, ctx, &mut events);
@@ -353,7 +358,12 @@ impl Entities {
         }
         // v1.0 Track 7: dragons no fight owns (spawn eggs).
         self.wild_dragons.griefing_off = !self.villager_griefing;
+        // R12b: the players hurt by a living attacker in the last two ticks
+        // (`lastHurtByMob`, aged by `fox_upkeep`), for the wings.
+        let recent = self.recent_mob_hurt();
+        self.wild_dragons.recent_mob_hurt.clone_from(&recent);
         if let Some(fight) = &mut self.fight {
+            fight.recent_mob_hurt = recent;
             fight.griefing_off = !self.villager_griefing;
         }
         let dragons_from = events.len();
@@ -373,6 +383,8 @@ impl Entities {
         }
         // v1.0 second gap round R12: the dragons' wings and bites on mobs.
         self.dragon_strikes(&mut events);
+        // R12b: their breath on mobs.
+        self.breath_on_mobs(&mut events);
         // v1.0 gap Track 8: `EnderDragon.aiStep`'s `processFlappingMovement`
         // posts `flap` at the dragon with each wing beat it sounds.
         for e in &events[dragons_from..] {
@@ -571,6 +583,12 @@ impl Entities {
                 {
                     // v1.0 gap Track 8d: the block its flight hit.
                     let b = &mut self.bobbers[i];
+                    // R16b: `FishingHook.catchingFish`: a bite splashes (0.25,
+                    // `1 ± 0.4`).
+                    if std::mem::take(&mut b.splashed) {
+                        let cue = crate::event_cues::Cue::FishingBobberSplash;
+                        events.push(EntityEvent::Sound { sound: MobSound::Event(cue), pos: b.pos });
+                    }
                     if let Some(cell) = b.struck.take() {
                         events.push(super::projectile::block_hit(
                             cell,

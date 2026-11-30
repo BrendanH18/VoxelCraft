@@ -58,6 +58,12 @@ pub struct State {
     pub(in crate::world) tilts: Vec<(IVec3, u16)>,
     /// Cells where a falling stalactite landed this tick, with its damage.
     stalactite_hits: Vec<(IVec3, f32)>,
+    /// v1.0 second gap round R15: cells where a falling anvil landed this
+    /// tick, with its damage (`FallingBlockEntity.causeFallDamage`).
+    anvil_hits: Vec<(IVec3, f32)>,
+    /// v1.0 second gap round R15: sounds the world played this tick
+    /// (anvils landing and breaking), for the client.
+    env_cues: Vec<(IVec3, crate::env_cues::Cue)>,
     /// Respawn anchors used outside the Nether this tick, for the host to
     /// blow up whichever player used them.
     anchor_blasts: Vec<IVec3>,
@@ -73,6 +79,28 @@ impl crate::world::World {
     /// (`RespawnAnchorBlock.explode`, power 5, fiery).
     pub fn take_anchor_blasts(&mut self) -> Vec<IVec3> {
         std::mem::take(&mut self.utilities.anchor_blasts)
+    }
+
+    /// v1.0 second gap round R15: the sounds the world played since the
+    /// last call, at their blocks.
+    pub fn take_env_cues(&mut self) -> Vec<(IVec3, crate::env_cues::Cue)> {
+        std::mem::take(&mut self.utilities.env_cues)
+    }
+
+    pub(in crate::world) fn env_cue(&mut self, p: IVec3, cue: crate::env_cues::Cue) {
+        if self.utilities.env_cues.len() < 256 {
+            self.utilities.env_cues.push((p, cue));
+        }
+    }
+
+    /// v1.0 second gap round R15: where falling anvils landed this tick,
+    /// with their damage, for the entities in those cells.
+    pub fn anvil_hits(&self) -> &[(IVec3, f32)] {
+        &self.utilities.anvil_hits
+    }
+
+    pub(in crate::world) fn anvil_hit(&mut self, p: IVec3, damage: f32) {
+        self.utilities.anvil_hits.push((p, damage));
     }
 }
 

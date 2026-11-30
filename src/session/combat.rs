@@ -479,7 +479,7 @@ impl PlayerSession {
                     use crate::entity::decor::Effect;
                     use crate::world::vibration::GameEvent as E;
                     let event = match effect {
-                        Effect::ItemRemoved => Some(E::BlockChange),
+                        Effect::ItemRemoved { .. } => Some(E::BlockChange),
                         Effect::Wobbled => Some(E::EntityDamage),
                         Effect::Broken(_) => Some(E::EntityDie),
                         _ => None,

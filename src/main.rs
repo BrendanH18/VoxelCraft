@@ -139,6 +139,10 @@ pub struct Args {
     pub animation_time: Option<f32>,
     /// `--still-mobs`: landed mobs hold still facing the camera, for comparable captures.
     pub still_mobs: bool,
+    /// v1.0 second gap round R8b: `--gateway-age`: with `--screenshot`, every
+    /// End gateway of the fight takes this age when the world has settled,
+    /// so a capture shows its beam (a new gateway's lasts 200 ticks).
+    pub gateway_age: Option<u64>,
     /// v1.0 gap Track 8d: `--burning`, for captures of Java's flame: the
     /// player starts alight for ten minutes and still mobs hold still
     /// burning.
@@ -236,8 +240,9 @@ voxelcraft [options]
                     inventory, with play, pause, inventory, crafting or
                     palette (creative) open
                     (screenshots)
-  --open-menu <m>   start with a menu open (screenshots): pause, options, video, sound,
-                    controls, mouse, keybinds, accessibility, chat, world or lan in a world; title,
+  --open-menu <m>   start with a menu open (screenshots): pause, options, skin, video,
+                    sound, controls, mouse, keybinds, accessibility, chat, world or lan in a
+                    world; title,
                     select, create, edit, recreate, backup, multiplayer or direct on the
                     title screens (edit, recreate and backup use --world's save, else
                     the last played)
@@ -292,6 +297,7 @@ voxelcraft [options]
   --wait <secs>     with --screenshot: keep simulating this long first
   --animation-time <secs>  hold the animation clock (idle animations, clouds, water) at this time, for comparable captures
   --still-mobs      landed mobs stop moving and face the starting camera, for comparable captures
+  --gateway-age <ticks>  with --screenshot: End gateways take this age once the world settles, to show their beams
   --panorama <dir>  with --screenshot and a square --size: render the title
                     panorama's six faces (panorama_0..5.png) from the --pose
                     position into dir first
@@ -405,6 +411,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         wait: 0.0,
         animation_time: None,
         still_mobs: false,
+        gateway_age: None,
         burning: false,
         panorama: None,
         item_review: None,
@@ -538,9 +545,10 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             }
             "--open-menu" => {
                 let m = value("--open-menu")?;
-                const MENUS: [&str; 19] = [
+                const MENUS: [&str; 20] = [
                     "pause",
                     "options",
+                    "skin",
                     "video",
                     "sound",
                     "controls",
@@ -798,6 +806,9 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             }
             "--wait" => args.wait = value("--wait")?.parse().map_err(|_| "bad --wait")?,
             "--still-mobs" => args.still_mobs = true,
+            "--gateway-age" => {
+                args.gateway_age = Some(value("--gateway-age")?.parse().map_err(|_| "bad --gateway-age")?)
+            }
             "--burning" => args.burning = true,
             "--animation-time" => {
                 args.animation_time = Some(value("--animation-time")?.parse().map_err(|_| "bad --animation-time")?);
@@ -962,6 +973,7 @@ impl Args {
         self.spawn_baby.clear();
         self.spawn_villager.clear();
         self.still_mobs = false;
+        self.gateway_age = None;
         self.burning = false;
         self.pose = None;
         self.health = None;
@@ -1103,6 +1115,8 @@ fn main() {
     log::info!("VoxelCraft {} ({}/{})", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH);
     log::info!("data folder: {}", data_dir.display());
     let event_loop = EventLoop::new().expect("create event loop");
+    // v1.0 R17b: macOS Command-Q becomes a close request the game answers.
+    app::mac_quit::install();
     event_loop.set_control_flow(ControlFlow::Poll);
     event_loop.run_app(&mut app::App::new(args, data_dir.join("saves"))).expect("event loop");
 }

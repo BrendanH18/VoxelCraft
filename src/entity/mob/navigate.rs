@@ -273,6 +273,11 @@ impl Mob {
         if super::door_break::zombie_family(self.kind) && self.attrs.can_break_doors {
             caps.can_open_doors = true;
         }
+        // R12b: `MoveThroughVillageGoal.canUse` leaves the navigation able to
+        // open doors.
+        if self.zombie_goals().is_some_and(|z| z.opens_doors) {
+            caps.can_open_doors = true;
+        }
         if self.goals.water_free {
             caps.malus = caps.malus.with(PathType::Water, 0.0);
         }
@@ -489,9 +494,25 @@ impl Mob {
         v: i32,
         land: bool,
     ) -> Option<IVec3> {
+        self.random_pos_by(world, rng, h, v, land, |p| f64::from(self.walk_value(world, ctx, p)))
+    }
+
+    /// [`Mob::random_pos`] with its own `scorer` (`RandomPos.generateRandomPos`
+    /// keeps the best of ten spots, from negative infinity with a strict
+    /// comparison, so a spot every score refuses gives nothing; v1.0 second
+    /// gap round R12b: `MoveThroughVillageGoal`'s village scorer).
+    pub(crate) fn random_pos_by<W: MobWorld + ?Sized>(
+        &self,
+        world: &W,
+        rng: &mut Rng,
+        h: i32,
+        v: i32,
+        land: bool,
+        scorer: impl Fn(IVec3) -> f64,
+    ) -> Option<IVec3> {
         let caps = self.caps(false);
         let restrict = self.restricted(h);
-        let mut best: Option<(f32, IVec3)> = None;
+        let mut best: Option<(f64, IVec3)> = None;
         for _ in 0..10 {
             let dx = rng.next_int((2 * h + 1) as u32) as i32 - h;
             let dy = rng.next_int((2 * v + 1) as u32) as i32 - v;
@@ -518,8 +539,8 @@ impl Mob {
             }
             // Java starts from negative infinity with a strict comparison, so
             // a strider in lava never picks dry land.
-            let value = self.walk_value(world, ctx, p);
-            if value > best.map_or(f32::NEG_INFINITY, |(b, _)| b) {
+            let value = scorer(p);
+            if value > best.map_or(f64::NEG_INFINITY, |(b, _)| b) {
                 best = Some((value, p));
             }
         }

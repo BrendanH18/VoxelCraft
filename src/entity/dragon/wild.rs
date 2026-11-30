@@ -48,6 +48,9 @@ pub struct Wild {
     next_id: u32,
     /// The `mobGriefing` game rule is off; set each tick by the entities.
     pub griefing_off: bool,
+    /// v1.0 second gap round R12b: the players a living attacker hurt in the
+    /// last two ticks; set each tick by the entities.
+    pub recent_mob_hurt: Vec<crate::entity::PlayerId>,
 }
 
 impl Wild {
@@ -103,7 +106,7 @@ impl Wild {
     ) {
         let (floor, top) = (ctx.dimension.min_y(), ctx.dimension.max_y());
         let griefing = !self.griefing_off;
-        let (fireballs, clouds) = (&mut self.fireballs, &mut self.clouds);
+        let (fireballs, clouds, recent_mob_hurt) = (&mut self.fireballs, &mut self.clouds, &self.recent_mob_hurt);
         self.dragons.retain_mut(|w| {
             // Entities in unloaded chunks don't tick.
             if world.block(w.dragon.pos.floor().as_ivec3()).is_none() {
@@ -119,6 +122,7 @@ impl Wild {
                 top,
                 floor,
                 griefing,
+                recent_mob_hurt,
             };
             w.dragon.tick(&mut arena, world, ctx, rng, crystals, events)
         });

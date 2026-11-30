@@ -374,7 +374,10 @@ fn water_fills_water_holding_plants_in_place_but_lava_and_sneaking_use_the_face(
 
     let (mut world, mut agent, mut entities) = setup();
     agent.inventory.slots[0] = Some(Stack::new(Item::COD_BUCKET, 1));
-    assert_eq!(direct(&mut world, &mut agent, &mut entities), Some(Effect::Released { at: HIT }));
+    assert_eq!(
+        direct(&mut world, &mut agent, &mut entities),
+        Some(Effect::Released { at: HIT, bucket: Item::COD_BUCKET })
+    );
     assert_eq!(world.get_block(HIT), Some(seagrass));
     assert_eq!(entities.mobs.len(), 1);
     assert_eq!(entities.mobs[0].pos.floor().as_ivec3(), HIT);
@@ -433,9 +436,72 @@ fn poured_fluids_waterlog_rails_and_destroy_fragile_redstone_with_their_loot() {
 fn releasing_a_fish_reports_the_fish_sound_but_evaporation_does_not() {
     let (mut world, mut agent, mut entities) = scene(Dimension::Overworld);
     agent.inventory.slots[0] = Some(Stack::new(Item::COD_BUCKET, 1));
-    assert_eq!(direct(&mut world, &mut agent, &mut entities), Some(Effect::Released { at: POUR }));
+    assert_eq!(
+        direct(&mut world, &mut agent, &mut entities),
+        Some(Effect::Released { at: POUR, bucket: Item::COD_BUCKET })
+    );
     assert_eq!(agent.inventory.get(0).unwrap().item, Item::BUCKET);
     let (mut world, mut agent, mut entities) = scene(Dimension::Nether);
     agent.inventory.slots[0] = Some(Stack::new(Item::COD_BUCKET, 1));
     assert_eq!(direct(&mut world, &mut agent, &mut entities), Some(Effect::Evaporated { at: POUR }));
+}
+
+/// v1.0 second gap round R15: `Level.mayInteract` (`BucketItem.use`,
+/// `BottleItem.use`): a block past the world border refuses buckets and
+/// bottles; the block just inside takes them.
+#[test]
+fn buckets_and_bottles_refuse_blocks_outside_the_world_border() {
+    // The border's east edge is x = 29,999,984 (`WorldBorder.Settings.DEFAULT`).
+    for (x, inside) in [(29_999_983, true), (29_999_984, false)] {
+        let hit = IVec3::new(x, 102, 5);
+        let pour = hit - IVec3::Z;
+        let eye_at = DVec3::new(f64::from(x) + 0.5, 101., 2.5);
+        let saved =
+            [(IVec3::new(x.div_euclid(16), 3, 0), Arc::new(ChunkData::Uniform(Block::AIR)))].into_iter().collect();
+        let mut world = World::new_headless(Arc::new(Generator::for_dimension(1, Dimension::Overworld)), saved, 1);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !world.is_loaded(hit) {
+            world.update(eye_at);
+            assert!(Instant::now() < deadline, "border chunk didn't load");
+            std::thread::yield_now();
+        }
+        world.set_block(hit, Block::STONE);
+        let mut agent = Agent::new(eye_at);
+        agent.player.yaw = std::f32::consts::FRAC_PI_2;
+        let mut entities = Entities::new(1);
+        agent.inventory.slots[0] = Some(Stack::new(Item::WATER_BUCKET, 1));
+        let poured = direct(&mut world, &mut agent, &mut entities);
+        assert_eq!(poured.is_some(), inside, "pour at x = {x}");
+        assert_eq!(world.get_block(pour) == Some(Block::WATER), inside, "x = {x}");
+        // A source to pick up and to fill a bottle from.
+        world.set_block(pour, Block::WATER);
+        for held in [Item::BUCKET, Item::GLASS_BOTTLE] {
+            agent.inventory.slots[0] = Some(Stack::new(held, 1));
+            assert_eq!(direct(&mut world, &mut agent, &mut entities).is_some(), inside, "{held:?} at x = {x}");
+            world.set_block(pour, Block::WATER);
+        }
+    }
+}
+
+/// v1.0 second gap round R15: a rider's use click reaches the held bucket
+/// even on a vehicle with a store (Java's ridden `mobInteract` passes); the
+/// store opens from the inventory key (`Entities::ridden_store`).
+#[test]
+fn riders_of_a_chest_vehicle_use_buckets() {
+    use voxelcraft::{
+        entity::minecart::CartKind,
+        session::interact::{UseContext, Used},
+    };
+    let (mut world, mut agent, mut entities) = scene(Dimension::Overworld);
+    let id = entities.spawn_cart(CartKind::Chest, DVec3::new(5.5, 100.0, 2.5));
+    agent.player.vehicle = Some(id);
+    assert_eq!(entities.ridden_store(agent.player.vehicle), Some(id));
+    agent.inventory.slots[0] = Some(Stack::new(Item::WATER_BUCKET, 1));
+    let used = agent.use_held(0, &mut world, &mut entities, &UseContext { sneaking: false, others: &[] });
+    assert!(
+        matches!(used, Ok(Some(ref u)) if matches!(u.used, Used::Bucket(Effect::Poured { .. }))),
+        "{:?}",
+        used.map(|u| u.map(|u| u.used))
+    );
+    assert_eq!(world.get_block(POUR), Some(Block::WATER));
 }
