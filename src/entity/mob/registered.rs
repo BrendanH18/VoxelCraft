@@ -718,13 +718,7 @@ impl Mob {
         match self.kind {
             MobKind::Cat | MobKind::Ocelot => self.feline_can_use(w, ctx, rng, i),
             MobKind::Rabbit => self.rabbit_can_use(w, rng, i),
-            MobKind::Parrot => {
-                #[cfg(test)]
-                if std::env::var("R11C_DEBUG").is_ok() {
-                    eprintln!("own_can_use parrot {i}");
-                }
-                self.parrot_can_use(w, ctx, rng, i)
-            }
+            MobKind::Parrot => self.parrot_can_use(w, ctx, rng, i),
             _ => false,
         }
     }

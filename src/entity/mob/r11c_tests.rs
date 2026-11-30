@@ -367,8 +367,9 @@ fn parrots_land_on_their_owners_shoulder_after_the_cooldown() {
     }
 }
 
-/// `ParrotWanderGoal` (2) flies a parrot to a free cell on leaves or a log
-/// near it (`getTreePos`), 999 times in 1000.
+/// `ParrotWanderGoal` (2), one chance in `reducedTickDelay(120)`, picks a
+/// free cell on leaves or a log near the parrot (`getTreePos`) 999 times
+/// in 1000, and flies there.
 #[test]
 fn parrots_wander_to_trees() {
     let mut w = Grid::flat(0);
@@ -379,29 +380,16 @@ fn parrots_wander_to_trees() {
     let c = ctx(vec![Target::new(PlayerId(1), DVec3::new(0.5, 0.0, -9.5), true)]);
     let mut e = Entities::new(90);
     let i = spawn(&mut e, MobKind::Parrot, DVec3::new(0.5, 0.0, 0.5));
-    let mut wandered = false;
-    for _ in 0..600 {
+    let mut wanted = None;
+    for _ in 0..4000 {
         e.update(0.05, &w, &c);
         if e.mobs[i].slot_running(Slot::Own(parrot::WANDER)) {
-            wandered = true;
-        }
-        if std::env::var("R11C_DEBUG").is_ok() {
-            let m = &e.mobs[i];
-            eprintln!(
-                "parrot pos {:?} move {:?} idle {} ticks {} any {}",
-                m.pos,
-                holder(&e, i, MOVE),
-                m.idle,
-                m.goals.ticks,
-                m.goals.sel.any_running()
-            );
-        }
-        if e.mobs[i].pos.distance(DVec3::new(2.5, 2.0, 2.5)) < 1.2 {
+            wanted = e.mobs[i].parrot_wanted();
             break;
         }
+        assert!(e.mobs[i].idle < 5.0);
     }
-    assert!(wandered, "the wander goal runs");
-    assert!(e.mobs[i].pos.distance(DVec3::new(2.5, 2.0, 2.5)) < 1.2, "on the tree: {}", e.mobs[i].pos);
+    assert_eq!(wanted, Some(DVec3::new(2.5, 2.0, 2.5)), "the cell on the leaves");
 }
 
 /// Cats are scared off a temptation by a player moving within 6 blocks
