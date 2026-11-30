@@ -3264,7 +3264,7 @@ impl Mob {
             self.feline_after_goals(registered_goals.flatten(), events);
         }
         if self.kind == MobKind::Rabbit {
-            self.rabbit_after_goals(rng, events);
+            self.rabbit_after_goals(world, rng, events);
         }
         if self.panda.is_some() {
             let base = self.run_goals(world, ctx, rng);
@@ -4499,7 +4499,11 @@ impl Mob {
             // walks on powder snow, jumping (`ClimbOnTopOfPowderSnowGoal`)
             // while in it, rises 0.2 a tick.
             let climb_snow = std::mem::take(&mut self.goals.climb_snow);
-            if climb_snow && self.alive() && self.walks_on_powder_snow() && self.in_powder_snow(world) {
+            if climb_snow
+                && self.alive()
+                && self.walks_on_powder_snow()
+                && physics::touches_block(world, self.pos, shape, |b| b == crate::world::scaffolding::POWDER_SNOW)
+            {
                 self.vel.y = 4.0;
             } else if matches!(self.kind, MobKind::Spider | MobKind::CaveSpider)
                 && self.blocked

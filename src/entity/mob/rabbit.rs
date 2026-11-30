@@ -67,32 +67,16 @@ pub(crate) struct Raid {
     can_raid: bool,
 }
 
-/// `Blocks.POWDER_SNOW`.
-fn powder_snow(b: Block) -> bool {
-    b == crate::world::scaffolding::POWDER_SNOW
-}
-
 impl Mob {
     fn raid(&self) -> Raid {
         self.goals.raid
     }
 
-    /// `Entity.isInPowderSnow`/`wasInPowderSnow`: the box touches powder
-    /// snow.
-    pub(crate) fn in_powder_snow<W: crate::physics::BlockSource + ?Sized>(&self, w: &W) -> bool {
-        crate::physics::touches_block(w, self.pos, self.shape(), powder_snow)
-    }
-
-    /// `ClimbOnTopOfPowderSnowGoal.canUse`: in powder snow, a kind that
-    /// walks on it, and powder snow or nothing solid above.
+    /// `ClimbOnTopOfPowderSnowGoal.canUse` (R12b's,
+    /// [`super::climb_snow`]): was or is in powder snow, walks on it, and
+    /// powder snow or nothing solid above.
     fn climb_can_use<W: MobWorld + ?Sized>(&self, w: &W) -> bool {
-        if !self.in_powder_snow(w)
-            || !matches!(self.kind, MobKind::Rabbit | MobKind::Endermite | MobKind::Silverfish | MobKind::Fox)
-        {
-            return false;
-        }
-        let above = self.pos.floor().as_ivec3() + IVec3::Y;
-        w.block(above).is_some_and(|b| powder_snow(b) || !b.is_solid())
+        self.climb_snow_can_use(w)
     }
 
     /// `RaidGardenGoal.isValidTarget`: farmland (`#supports_crops`) under a
@@ -278,8 +262,15 @@ impl Mob {
 
     /// After the goals: the raid's block changes, and
     /// `customServerAiStep`.
-    pub(super) fn rabbit_after_goals(&mut self, rng: &mut Rng, events: &mut Vec<EntityEvent>) {
+    pub(super) fn rabbit_after_goals<W: MobWorld + ?Sized>(
+        &mut self,
+        w: &W,
+        rng: &mut Rng,
+        events: &mut Vec<EntityEvent>,
+    ) {
         events.append(&mut self.goals.raid_events);
         self.rabbit_server_step(rng);
+        // `wasInPowderSnow` for the next tick's climb goal.
+        self.was_in_powder_snow = self.in_powder_snow(w);
     }
 }
