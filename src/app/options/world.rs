@@ -3,16 +3,15 @@
 //! Changes, which asks first when the lock changed (`difficulty.lock.title`);
 //! Cancel drops them.
 //!
-//! VoxelCraft's World Options has Java's General section's Difficulty and
-//! lock; v1.0 R17c adds Personal Game Mode (the host's own game mode, as
-//! `/gamemode` sets it, on Apply Changes) and Edit Game Rules..., which
-//! opens the rule editor on the world's rules (`InWorldGameRulesScreen`:
-//! Done changes them at once), both greyed in Hardcore as Java's are.
-//! Left out: Default Game Mode and Allow Commands (the world keeps neither:
-//! commands always run), Restrictions (no chat restrictions) and the
-//! Multiplayer section, whose LAN controls stay on the pause menu's Open
-//! to LAN screen. A LAN guest, who can't change the host's world, sees none
-//! of these.
+//! VoxelCraft's World Options has Java's General section: v1.0 R17d adds
+//! Default Game Mode (the world's game type, which new players start in)
+//! and Allow Cheats (the world's `allowCommands`) to R17c's Personal Game
+//! Mode and Edit Game Rules..., with Java's rules: the game mode buttons
+//! follow the wanted Allow Cheats, the rule editor the world's current one,
+//! all three greyed in Hardcore, where Allow Cheats can only be turned off.
+//! Left out: Restrictions (no chat restrictions) and the Multiplayer
+//! section, whose LAN controls stay on the pause menu's Open to LAN screen.
+//! A LAN guest, who can't change the host's world, sees none of these.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -27,8 +26,12 @@ use crate::render::ui::Ui;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::app) enum Id {
     General,
+    /// v1.0 R17d.
+    DefaultGameMode,
     /// v1.0 R17c.
     PersonalGameMode,
+    /// v1.0 R17d: Java's Allow Cheats (`selectWorld.allowCommands`).
+    AllowCommands,
     Difficulty,
     Lock,
     /// v1.0 R17c.
@@ -56,6 +59,12 @@ pub(in crate::app) struct WorldOptions {
     /// v1.0 R17c: the rules the open rule editor works on, and what they
     /// were, until it closes.
     rules: Option<(Rc<RefCell<GameRules>>, GameRules)>,
+    /// v1.0 R17d: the world's default game mode and Allow Cheats when the
+    /// screen opened, and what Apply Changes would make them.
+    initial_default: Option<GameMode>,
+    wanted_default: Option<GameMode>,
+    initial_allow: Option<bool>,
+    wanted_allow: Option<bool>,
 }
 
 /// `GameType.values()`, the order Personal Game Mode cycles in.
@@ -75,15 +84,32 @@ impl WorldOptions {
     pub fn new<H: OptionsHost>(host: &H) -> Self {
         let d = host.difficulty();
         let mode = host.personal_game_mode();
-        Self { initial: d, wanted: d, loaded: true, initial_mode: mode, wanted_mode: mode, rules: None }
+        let default = host.default_game_mode();
+        let allow = host.allow_commands();
+        Self {
+            initial: d,
+            wanted: d,
+            loaded: true,
+            initial_mode: mode,
+            wanted_mode: mode,
+            rules: None,
+            initial_default: default,
+            wanted_default: default,
+            initial_allow: allow,
+            wanted_allow: allow,
+        }
     }
 
-    /// The host's game mode when the screen opened, and the wanted one.
-    fn modes<H: OptionsHost>(&self, host: &H) -> (Option<GameMode>, Option<GameMode>) {
-        if self.loaded {
-            (self.initial_mode, self.wanted_mode)
-        } else {
-            (host.personal_game_mode(), host.personal_game_mode())
+    /// `updatePermissionDependentButtons`: turning Allow Cheats off puts
+    /// both game modes back to the world's, as the server will.
+    fn allow_changed(&mut self) {
+        if self.wanted_allow == Some(false)
+            && let Some(default) = self.initial_default
+        {
+            self.wanted_default = Some(default);
+            if self.wanted_mode.is_some() {
+                self.wanted_mode = Some(default);
+            }
         }
     }
 
@@ -105,7 +131,51 @@ impl WorldOptions {
     }
 
     fn changed(&self) -> bool {
-        self.wanted != self.initial || self.wanted_mode != self.initial_mode
+        self.wanted != self.initial
+            || self.wanted_mode != self.initial_mode
+            || self.wanted_default != self.initial_default
+            || self.wanted_allow != self.initial_allow
+    }
+}
+
+/// `updateButton`: a game mode button or the rule editor, greyed in
+/// Hardcore and without operator permission.
+fn gated<Id>(w: Widget<Id>, hardcore: bool, permitted: bool, tip: Option<&str>, denied: &str, hc: &str) -> Widget<Id> {
+    if hardcore {
+        w.enabled(false).tooltip(hc)
+    } else if !permitted {
+        w.enabled(false).tooltip(denied)
+    } else if let Some(tip) = tip {
+        w.tooltip(tip)
+    } else {
+        w
+    }
+}
+
+const MODE_DENIED: &str = "Changing the game mode requires operator permissions.";
+const MODE_HARDCORE: &str = "Cannot change the game mode in a hardcore world.";
+
+/// The world's own changes Apply Changes makes after the difficulty, in
+/// Java's order (`applyChanges`): Allow Cheats, the default game mode,
+/// then the player's.
+#[derive(Clone, Copy)]
+struct WorldChanges {
+    allow: Option<bool>,
+    default: Option<GameMode>,
+    mode: Option<GameMode>,
+}
+
+impl WorldChanges {
+    fn apply<H: OptionsHost>(self, host: &mut H) {
+        if let Some(allow) = self.allow {
+            host.set_allow_commands(allow);
+        }
+        if let Some(mode) = self.default {
+            host.set_default_game_mode(mode);
+        }
+        if let Some(mode) = self.mode {
+            host.set_personal_game_mode(mode);
+        }
     }
 }
 
@@ -131,40 +201,63 @@ impl<H: OptionsHost> Screen<H> for WorldOptions {
     }
 
     fn widgets(&self, host: &H, size: Size) -> Vec<Widget<Id>> {
-        let (initial, wanted) = self.state(host);
+        // A screen opened by `--open-menu` before the world was at hand
+        // reads it on first use.
+        let fresh = (!self.loaded).then(|| Self::new(host));
+        let me = fresh.as_ref().unwrap_or(self);
+        let (initial, wanted) = (me.initial, me.wanted);
         let z = [0.0; 4];
         let mut list = OptionList::new(size);
         list.wide(Widget::label(Id::General, z, "General"));
         let hardcore = initial.is_some_and(|d| d.hardcore);
-        let (initial_mode, wanted_mode) = self.modes(host);
-        if let Some(mode) = wanted_mode {
-            // `createGameModeButton`, 308 wide, greyed in Hardcore.
-            let w = Widget::button(Id::PersonalGameMode, z, format!("Personal Game Mode: {}", mode_name(mode)));
-            list.wide(if hardcore {
-                w.enabled(false).tooltip("Cannot change the game mode in a hardcore world.")
-            } else {
-                w.tooltip("Changes your game mode in this world.")
-            });
+        // `updateButton`: the game mode buttons follow the wanted Allow
+        // Cheats, the rule editor the world's own when the screen opened.
+        let permitted = me.wanted_allow.unwrap_or(true);
+        if let Some(mode) = me.wanted_default {
+            // `createGameModeButton`, 308 wide.
+            let w = Widget::button(Id::DefaultGameMode, z, format!("Default Game Mode: {}", mode_name(mode)));
+            let tip = "Changes the default game mode of the world.";
+            list.wide(gated(w, hardcore, permitted, Some(tip), MODE_DENIED, MODE_HARDCORE));
         }
+        if let Some(mode) = me.wanted_mode {
+            let w = Widget::button(Id::PersonalGameMode, z, format!("Personal Game Mode: {}", mode_name(mode)));
+            let tip = "Changes your game mode in this world.";
+            list.wide(gated(w, hardcore, permitted, Some(tip), MODE_DENIED, MODE_HARDCORE));
+        }
+        // `createAllowCommandsButton`: in Hardcore only an operator (commands
+        // already on) may change it, which can only turn them off.
+        let allow = me.wanted_allow.map(|on| {
+            let w = Widget::button(Id::AllowCommands, z, format!("Allow Cheats: {}", crate::app::gui::on_off(on)));
+            if hardcore && me.initial_allow != Some(true) {
+                w.enabled(false).tooltip("Cannot allow commands in a hardcore world.")
+            } else {
+                w.tooltip("Allows the use of commands in this world.")
+            }
+        });
         let rules = host.game_rules().map(|_| {
             let w = Widget::button(Id::GameRules, z, "Edit Game Rules...");
-            if hardcore { w.enabled(false).tooltip("Cannot change game rules in a hardcore world.") } else { w }
+            let denied = "Updating game rules requires operator permissions.";
+            let hc = "Cannot change game rules in a hardcore world.";
+            gated(w, hardcore, me.initial_allow.unwrap_or(true), None, denied, hc)
         });
-        if let (Some(initial), Some(wanted)) = (initial, wanted) {
-            // `updateDifficultyButtonsState`: both follow the world's own lock.
+        let difficulty = if let (Some(initial), Some(wanted)) = (initial, wanted) {
+            // `updateDifficultyButtonsState`: both follow the world's own lock;
+            // the world's owner may change it with or without commands.
             let w = Widget::button(Id::Difficulty, z, format!("Difficulty: {}", wanted.level));
-            let w = if initial.hardcore {
+            Some(if initial.hardcore {
                 w.enabled(false).tooltip("Cannot change the difficulty in a hardcore world.")
             } else if initial.locked {
                 w.enabled(false).tooltip("Difficulty is locked.")
             } else {
                 w
-            };
-            list.pair(w, rules);
-        } else if let Some(rules) = rules {
-            list.pair(rules, None);
-        }
-        let changed = wanted != initial || wanted_mode != initial_mode;
+            })
+        } else {
+            None
+        };
+        // Java's two-column grid: Allow Cheats, Difficulty, then Edit Game
+        // Rules... (Restrictions, beside it in Java, isn't here).
+        list.pairs(allow.into_iter().chain(difficulty).chain(rules).collect());
+        let changed = me.changed();
         let apply = Widget::button(Id::Apply, z, "Apply Changes").enabled(changed);
         let mut widgets = list.footer_pair(apply, Widget::button(Id::Cancel, z, "Cancel"), size);
         // The lock takes the right end of the difficulty button.
@@ -184,18 +277,39 @@ impl<H: OptionsHost> Screen<H> for WorldOptions {
 
     fn activate(&mut self, host: &mut H, id: Id) -> Step<H> {
         self.load(host);
+        let hardcore = self.initial.is_some_and(|d| d.hardcore);
+        let permitted = self.wanted_allow.unwrap_or(true);
+        let next = |m: GameMode| MODES[(MODES.iter().position(|x| *x == m).unwrap_or(0) + 1) % MODES.len()];
         match id {
             Id::General => {}
+            Id::DefaultGameMode => {
+                if let Some(m) = &mut self.wanted_default
+                    && !hardcore
+                    && permitted
+                {
+                    *m = next(*m);
+                }
+            }
             Id::PersonalGameMode => {
                 if let Some(m) = &mut self.wanted_mode
-                    && !self.initial.is_some_and(|d| d.hardcore)
+                    && !hardcore
+                    && permitted
                 {
-                    *m = MODES[(MODES.iter().position(|x| x == m).unwrap_or(0) + 1) % MODES.len()];
+                    *m = next(*m);
+                }
+            }
+            Id::AllowCommands => {
+                if let Some(on) = &mut self.wanted_allow
+                    && (!hardcore || self.initial_allow == Some(true))
+                {
+                    *on = !*on;
+                    self.allow_changed();
                 }
             }
             Id::GameRules => {
                 if let Some(rules) = host.game_rules()
-                    && !self.initial.is_some_and(|d| d.hardcore)
+                    && !hardcore
+                    && self.initial_allow.unwrap_or(true)
                 {
                     let shared = Rc::new(RefCell::new(rules.clone()));
                     self.rules = Some((Rc::clone(&shared), rules));
@@ -222,11 +336,13 @@ impl<H: OptionsHost> Screen<H> for WorldOptions {
                 if !self.changed() {
                     return Step::Stay;
                 }
-                let mode = self.wanted_mode.filter(|m| Some(*m) != self.initial_mode);
+                let world = WorldChanges {
+                    allow: self.wanted_allow.filter(|a| Some(*a) != self.initial_allow),
+                    default: self.wanted_default.filter(|m| Some(*m) != self.initial_default),
+                    mode: self.wanted_mode.filter(|m| Some(*m) != self.initial_mode),
+                };
                 let (Some(initial), Some(wanted)) = (self.initial, self.wanted) else {
-                    if let Some(mode) = mode {
-                        host.set_personal_game_mode(mode);
-                    }
+                    world.apply(host);
                     return Step::Pop;
                 };
                 if wanted.locked != initial.locked {
@@ -237,18 +353,14 @@ impl<H: OptionsHost> Screen<H> for WorldOptions {
                     return Step::push(
                         Confirm::new("Lock World Difficulty", vec![question], "Yes", move |host: &mut H| {
                             apply(host, initial, wanted);
-                            if let Some(mode) = mode {
-                                host.set_personal_game_mode(mode);
-                            }
+                            world.apply(host);
                             Step::Pop
                         })
                         .no("No"),
                     );
                 }
                 apply(host, initial, wanted);
-                if let Some(mode) = mode {
-                    host.set_personal_game_mode(mode);
-                }
+                world.apply(host);
                 return Step::Pop;
             }
             Id::Cancel => return Step::Pop,

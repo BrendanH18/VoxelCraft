@@ -676,6 +676,9 @@ fn recreate_fills_create_new_world_from_the_world() {
     let (_, new) = played(key(&mut stack, &mut host, KeyCode::Enter)).unwrap();
     let new = new.unwrap();
     assert_eq!((new.mode, new.hardcore, new.difficulty), (GameMode::Survival, false, Difficulty::Easy));
+    // v1.0 R17d: a world saved before Allow Cheats ran every command, so
+    // Re-Create keeps it on (Java's `createFromExisting` copies the flag).
+    assert!(world.commands && new.allow_commands);
 }
 
 #[test]
@@ -683,9 +686,9 @@ fn create_new_world_cycles_modes_and_switches_tabs() {
     let mut host = Host::new("create");
     let mut stack = over_title(CreateWorld::new());
     // Game tab: Tab bar (3, with v1.0 final F6's More), name, mode,
-    // difficulty, then the footer.
-    assert_eq!(stack.peek(&host, SIZE).0.slots.len(), 8);
-    let (mode, difficulty, create) = (4, 5, 6);
+    // difficulty, Allow Cheats (v1.0 R17d), then the footer.
+    assert_eq!(stack.peek(&host, SIZE).0.slots.len(), 9);
+    let (mode, difficulty, allow, create) = (4, 5, 6, 7);
     // Survival, Hardcore (difficulty locked to Hard), Creative, Survival.
     click(&mut stack, &mut host, mode);
     assert!(!stack.peek(&host, SIZE).0.slots[difficulty].focusable, "Hardcore locks the difficulty");
@@ -694,6 +697,32 @@ fn create_new_world_cycles_modes_and_switches_tabs() {
     let (_, new) = played(click(&mut stack, &mut host, create)).unwrap();
     let new = new.unwrap();
     assert_eq!((new.mode, new.hardcore, new.difficulty), (GameMode::Creative, false, Difficulty::Hard));
+    assert!(new.allow_commands, "Creative's Allow Cheats starts on, as Java's does");
+    // v1.0 R17d: Allow Cheats starts off in Survival, is greyed and off in
+    // Hardcore, and the player's choice holds across modes after that.
+    let mut stack = over_title(CreateWorld::new());
+    let allow_label = |host: &Host, screen: &CreateWorld| {
+        let w = screen.widgets(host, SIZE).into_iter().find(|w| w.id == super::create::Id::AllowCommands).unwrap();
+        let crate::app::gui::Kind::Button(label) = w.kind else { panic!() };
+        (label, w.enabled)
+    };
+    let mut screen = CreateWorld::new();
+    assert_eq!(allow_label(&host, &screen), ("Allow Cheats: OFF".to_string(), true));
+    screen.activate(&mut host, super::create::Id::Mode);
+    assert_eq!(allow_label(&host, &screen), ("Allow Cheats: OFF".to_string(), false), "Hardcore greys it");
+    screen.activate(&mut host, super::create::Id::AllowCommands);
+    assert_eq!(allow_label(&host, &screen).0, "Allow Cheats: OFF");
+    screen.activate(&mut host, super::create::Id::Mode);
+    assert_eq!(allow_label(&host, &screen).0, "Allow Cheats: ON", "Creative");
+    screen.activate(&mut host, super::create::Id::AllowCommands);
+    screen.activate(&mut host, super::create::Id::Mode);
+    assert_eq!(allow_label(&host, &screen).0, "Allow Cheats: OFF", "turned off by hand, still off in Survival");
+    // The same through the stack: a click on the toggle, then Create.
+    assert!(stack.peek(&host, SIZE).0.slots[allow].focusable);
+    click(&mut stack, &mut host, allow);
+    let (_, new) = played(click(&mut stack, &mut host, create)).unwrap();
+    let new = new.unwrap();
+    assert!(new.allow_commands && !new.hardcore && new.mode == GameMode::Survival);
     // The controller: up to the tab bar, onto World (the middle of three,
     // above the name); focusing a tab shows it.
     let mut stack = over_title(CreateWorld::new());

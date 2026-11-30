@@ -179,3 +179,62 @@ fn book_commands_round_trip_with_their_hand() {
     assert_eq!(p, ["p"]);
     assert!(Command::parse("book write offhandx [\"p\"]").is_err());
 }
+
+/// v1.0 R17d: Java's permission levels by root literal (`Commands`'
+/// `requires(hasPermission(..))` in the 26.3 server commands).
+#[test]
+fn commands_need_javas_permission_levels() {
+    use PermissionLevel::*;
+    for cheat in [
+        "/give @s diamond",
+        "/gamemode creative",
+        "/defaultgamemode creative",
+        "/tp 0 64 0",
+        "/time set day",
+        "/time query daytime",
+        "/weather clear",
+        "/difficulty hard",
+        "/gamerule keep_inventory true",
+        "/locate structure village",
+        "/xp query",
+        "/effect give @s speed",
+        "/enchant sharpness",
+        "/say hi",
+        "/setworldspawn",
+        "/spawnpoint",
+        "/kill",
+        "/summon pig",
+        "/setblock 0 64 0 stone",
+        "/rotate @s 0 0",
+        "/clear",
+    ] {
+        assert_eq!(PermissionLevel::required(cheat), Gamemasters, "{cheat}");
+        assert!(!All.allows(cheat) && Gamemasters.allows(cheat) && Owners.allows(cheat), "{cheat}");
+    }
+    // Level 0: `help`, `list`, and `seed` on an integrated server, and
+    // VoxelCraft's own player actions.
+    for free in ["/help", "/players", "/seed", "observe", "move 1 0 20", "/trade", "/splitscreen off"] {
+        assert_eq!(PermissionLevel::required(free), All, "{free}");
+    }
+    assert_eq!(PermissionLevel::required("/save-all"), Owners);
+    assert!(!Gamemasters.allows("/save-all"), "a guest with Command Access can't save");
+    assert_eq!(PermissionLevel::required("/kick Steve"), Admins);
+    assert_eq!(PermissionLevel::guest(true, true), Gamemasters);
+}
+
+/// v1.0 R17d: `Commands.finishParsing`'s unknown-command lines, and
+/// `/defaultgamemode`'s arguments (`GameModeArgument`).
+#[test]
+fn unknown_commands_and_defaultgamemode_read_as_javas() {
+    assert_eq!(
+        unknown_command("/give @s diamond"),
+        ["Unknown or incomplete command. See below for error".to_string(), "give @s diamond<--[HERE]".to_string()]
+    );
+    assert!(matches!(parse("/defaultgamemode adventure"), Command::DefaultGameMode(GameMode::Adventure)));
+    assert!(matches!(parse("defaultgamemode creative"), Command::DefaultGameMode(GameMode::Creative)));
+    assert!(Command::parse("/defaultgamemode").is_err());
+    assert!(Command::parse("/defaultgamemode hardcore").is_err());
+    assert!(parse("/defaultgamemode survival").cheat());
+    assert_eq!(tab_complete("/defaultg").as_deref(), Some("/defaultgamemode"));
+    assert_eq!(tab_complete("/defaultgamemode spe").as_deref(), Some("/defaultgamemode spectator"));
+}

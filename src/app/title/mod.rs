@@ -60,6 +60,8 @@ pub(crate) struct NewWorld {
     pub mode: GameMode,
     pub difficulty: Difficulty,
     pub hardcore: bool,
+    /// v1.0 R17d: the Game tab's Allow Cheats (Java's `allowCommands`).
+    pub allow_commands: bool,
     /// v1.0 final F6: the More tab's game rules (boxed: they are large).
     pub rules: Box<voxelcraft::rules::GameRules>,
 }
