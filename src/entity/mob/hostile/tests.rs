@@ -32,6 +32,13 @@ fn spawn(e: &mut Entities, kind: MobKind, pos: DVec3) -> usize {
     i
 }
 
+/// Whether skeleton `i` loosed its arrow this tick (`RangedBowAttackGoal`
+/// set `attackTime` to the interval as it let go of the draw; the arrow
+/// itself is spawned inside the entity pass).
+fn shot(e: &Entities, i: usize, interval: i32) -> bool {
+    e.mobs[i].hostile_goals().is_some_and(|h| h.bow.drawn.is_none() && h.bow.attack_time == interval)
+}
+
 fn bow(e: &mut Entities, i: usize) {
     e.mobs[i].equipment.set(Slot::MainHand, Some(Stack::new(Item::BOW, 1)));
 }
@@ -131,15 +138,19 @@ fn skeletons_draw_for_20_ticks_and_shoot_on_javas_interval() {
         let uid = e.mobs[s].uid;
         let player = Target::new(PlayerId(1), DVec3::new(10.5, 0.0, 0.5), true);
         let c = ctx(vec![player], 0.0);
+        let interval = bow_interval(MobKind::Skeleton, difficulty == Difficulty::Hard);
         let mut shots = Vec::new();
         let mut drew = false;
         for tick in 0..400 {
-            let events = e.update(0.05, &world, &c);
+            e.update(0.05, &world, &c);
             drew |= e.mobs[s].drawing_bow();
-            if events.iter().any(|ev| matches!(ev, EntityEvent::Shoot { shooter, .. } if *shooter == uid)) {
+            // The tick it looses the arrow: the draw ends and `attackTime`
+            // is set to the interval.
+            if shot(&e, s, interval) {
                 shots.push(tick);
             }
         }
+        assert!(e.arrows.iter().any(|a| a.shooter == Some(uid)), "its arrows fly");
         assert_eq!(e.mobs[s].hostile_target(), Some(Foe::Player(PlayerId(1))));
         assert!(drew && shots.len() >= 4, "{difficulty:?}: {shots:?}");
         for w in shots.windows(2) {
@@ -222,12 +233,14 @@ fn spiders_take_targets_only_in_the_dark_and_leap_at_them() {
     for daylight in [1.0, 0.0] {
         let mut e = Entities::new(9);
         let s = spawn(&mut e, MobKind::Spider, DVec3::new(0.5, 0.0, 0.5));
-        let c = ctx(vec![Target::new(PlayerId(1), DVec3::new(6.5, 0.0, 0.5), true)], daylight);
         let (slots, _) = table(MobKind::Spider).unwrap();
         let leap = slots.iter().position(|&g| g == G::Leap).unwrap();
         let mut leapt = false;
         for _ in 0..300 {
-            e.update(0.05, &world, &c);
+            // The player keeps 3 blocks ahead of the spider: within the
+            // leap's 2 to 4.
+            let at = DVec3::new(e.mobs[s].pos.x + 3.0, 0.0, 0.5);
+            e.update(0.05, &world, &ctx(vec![Target::new(PlayerId(1), at, true)], daylight));
             leapt |= e.mobs[s].goals.sel.running(leap);
         }
         if daylight > 0.5 {
@@ -351,12 +364,12 @@ fn a_reloaded_skeleton_runs_its_tables_again() {
     assert_eq!(back.mobs[i].hostile_target(), None, "targets aren't saved");
     back.ensure_mob_ids();
     let uid = back.mobs[i].uid;
-    let mut shot = false;
+    let mut fired = false;
     for _ in 0..200 {
-        let events = back.update(0.05, &world, &c);
-        shot |= events.iter().any(|ev| matches!(ev, EntityEvent::Shoot { shooter, .. } if *shooter == uid));
+        back.update(0.05, &world, &c);
+        fired |= shot(&back, i, bow_interval(MobKind::Skeleton, false));
     }
-    assert!(shot);
+    assert!(fired && back.arrows.iter().any(|a| a.shooter == Some(uid)));
 }
 
 /// `Silverfish`'s `HurtByTargetGoal(this).setAlertOthers()`: a hit
@@ -379,39 +392,3 @@ fn a_hurt_silverfish_alerts_the_others() {
     assert_eq!(e.mobs[far].hostile_target(), None);
 }
 
-#[test]
-fn zz_debug_skeleton() {
-    let world = Grid::flat(0);
-    let mut e = Entities::new(5);
-    let s = spawn(&mut e, MobKind::Skeleton, DVec3::new(0.5, 0.0, 0.5));
-    bow(&mut e, s);
-    let player = Target::new(PlayerId(1), DVec3::new(10.5, 0.0, 0.5), true);
-    let c = ctx(vec![player], 0.0);
-    for tick in 0..60 {
-        let events = e.update(0.05, &world, &c);
-        let m = &e.mobs[s];
-        let (slots, _) = table(m.kind).unwrap();
-        let running: Vec<G> = (0..slots.len()).filter(|&i| m.goals.sel.running(i)).map(|i| slots[i]).collect();
-        eprintln!(
-            "t{tick} pos {:.2?} ai {:?} target {:?} bow {:?} holds {} running {:?} jg {} ev {}",
-            m.pos,
-            m.ai,
-            m.hostile_target(),
-            m.hostile_goals().map(|h| h.bow),
-            m.holds_bow(),
-            running,
-            m.java_goals.is_some(),
-            events.len()
-        );
-    }
-    let mut e = Entities::new(9);
-    let s = spawn(&mut e, MobKind::Spider, DVec3::new(0.5, 0.0, 0.5));
-    let c = ctx(vec![Target::new(PlayerId(1), DVec3::new(6.5, 0.0, 0.5), true)], 0.0);
-    for tick in 0..80 {
-        e.update(0.05, &world, &c);
-        let m = &e.mobs[s];
-        let (slots, _) = table(m.kind).unwrap();
-        let running: Vec<G> = (0..slots.len()).filter(|&i| m.goals.sel.running(i)).map(|i| slots[i]).collect();
-        eprintln!("s{tick} pos {:.2?} ground {} target {:?} running {:?}", m.pos, m.on_ground, m.hostile_target(), running);
-    }
-}
