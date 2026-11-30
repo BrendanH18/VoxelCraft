@@ -29,7 +29,8 @@ pub struct PrimedTnt {
     /// whoever was behind the blast that set it off; nobody for fire,
     /// redstone and dispensers. Saved as Java's `owner`.
     pub owner: Option<Owner>,
-    /// v1.0 final F9: `Entity.fallDistance` (not saved), for powder snow.
+    /// v1.0 final F9: `Entity.fallDistance`, for powder snow; v1.0 round 2
+    /// R1: saved (`fall_distance`).
     fall_distance: f64,
 }
 
@@ -54,6 +55,7 @@ impl PrimedTnt {
             "fuse": self.fuse,
             "power": self.power,
             "owner": owner_json(self.owner),
+            "fall_distance": self.fall_distance,
         })
     }
 
@@ -68,7 +70,7 @@ impl PrimedTnt {
             // `Mth.clamp(explosion_power, 0, 128)`.
             power: s::read_f32(v, "power", POWER).clamp(0.0, 128.0),
             owner: s::read_owner(&v["owner"]),
-            fall_distance: 0.0,
+            fall_distance: v["fall_distance"].as_f64().filter(|f| f.is_finite()).unwrap_or(0.0).max(0.0),
         })
     }
 
@@ -104,7 +106,13 @@ impl PrimedTnt {
             return false;
         }
         self.vel.y -= GRAVITY * dt;
-        let delta = self.vel * dt;
+        let mut delta = self.vel * dt;
+        // v1.0 round 2 R1: cobwebs and powder snow (`makeStuckInBlock`).
+        let (min, max) = SHAPE.aabb(self.pos);
+        if let Some(stuck) = physics::stuck_multiplier(world, min, max, None) {
+            delta *= stuck;
+            self.vel = DVec3::ZERO;
+        }
         let context = Some(physics::CollisionContext::entity(self.pos.y, self.fall_distance, false));
         let start_y = self.pos.y;
         let on_ground = physics::move_box_context(world, &mut self.pos, &mut self.vel, delta, SHAPE, context).on_ground;
@@ -210,5 +218,18 @@ mod tests {
             crate::entity::crystal::blown_up_by(MobKind::Zombie),
             crate::entity::crystal::blown_up_by(MobKind::Zombie)
         ));
+    }
+
+    /// v1.0 round 2 R1: a save mid-fall keeps the TNT's motion and fall
+    /// distance (Java's `Motion` and `fall_distance`).
+    #[test]
+    fn primed_tnt_keeps_its_fall_across_a_save() {
+        let mut t = PrimedTnt::new(DVec3::new(0.5, 80.0, 0.5), DVec3::new(0.1, -0.6, 0.0), 2.0);
+        t.fall_distance = 4.75;
+        let loaded = PrimedTnt::load(&t.save()).unwrap();
+        assert_eq!((loaded.vel, loaded.fall_distance), (t.vel, 4.75));
+        let mut older = t.save();
+        older.as_object_mut().unwrap().remove("fall_distance");
+        assert_eq!(PrimedTnt::load(&older).unwrap().fall_distance, 0.0);
     }
 }

@@ -347,10 +347,11 @@ impl super::World {
 
     fn tick_beacon(&mut self, p: IVec3, b: &mut Beacon, time: u64) {
         let min_y = self.min_y();
-        // `lastSetBlock`: Java climbs to the WORLD_SURFACE heightmap; this
-        // climbs to the top of the world (the cells above the highest
-        // block are air, which only lengthens the last section).
-        let top = self.max_y() - 1;
+        // `lastSetBlock`: `getHeight(WORLD_SURFACE)`, the cell above the
+        // column's highest non-air block (R14). A column not yet fully
+        // streamed in (Java's is always loaded with the beacon) climbs to
+        // the top of the world instead, reading unloaded cubes as air.
+        let top = self.world_surface_height(p.x, p.z).map_or(self.max_y() - 1, |h| h + 1);
         let mut check = match b.last_check_y {
             Some(y) if y >= p.y => IVec3::new(p.x, y + 1, p.z),
             _ => {

@@ -316,7 +316,21 @@ impl World {
     /// behaviour that Java ports exactly. `World::edit` is this with
     /// `UPDATE_ALL | COMPAT`.
     pub(crate) fn set_block_flags(&mut self, p: IVec3, block: Block, flags: u16) -> bool {
-        self.edit_flags(p, block, flags)
+        let old = self.get_block(p);
+        let changed = self.edit_flags(p, block, flags);
+        // R4 (BLD-01a): Java's `updateNeighbourShapes` runs every
+        // neighbour's `updateShape`, so what a redstone edit leaves
+        // unsupported (a hanging sign under a trapdoor that opens, a torch
+        // or ladder on it) breaks then, as it does after a player's edit.
+        // Only edits that change a face the support rules read get the walk.
+        if changed
+            && flags & flags::UPDATE_KNOWN_SHAPE == 0
+            && let (Some(old), Some(new)) = (old, self.get_block(p))
+            && support_changed(old, new)
+        {
+            self.settle(p);
+        }
+        changed
     }
 
     /// The `Level.setBlock` side effects after the cell holds `new`:
@@ -541,4 +555,19 @@ impl UpdateOrder {
             ("redstone.order.trace", self.trace.as_ref().map_or(0, Vec::len)),
         ]);
     }
+}
+
+/// Whether a change from `old` to `new` can change what the cell holds up:
+/// a face's sturdiness or centre support, opacity or solidity. A wire's
+/// power or a lamp's light don't; a trapdoor or door opening does.
+fn support_changed(old: Block, new: Block) -> bool {
+    use super::mount_states::{face_sturdy, supports_center};
+    if old == new {
+        return false;
+    }
+    old.is_opaque() != new.is_opaque()
+        || old.is_solid() != new.is_solid()
+        || [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z]
+            .into_iter()
+            .any(|d| face_sturdy(old, d) != face_sturdy(new, d) || supports_center(old, d) != supports_center(new, d))
 }

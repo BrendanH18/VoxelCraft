@@ -5,6 +5,8 @@
 use glam::DVec3;
 
 use crate::audio::sounds::Sound;
+use crate::inventory::Stack;
+use crate::item::Item;
 use voxelcraft::rules::GameMode;
 use voxelcraft::session::PlayerSession;
 use voxelcraft::simulation::effects::{Active, Effect};
@@ -209,27 +211,43 @@ pub(super) fn init_choice(session: &mut PlayerSession, world: &crate::world::Wor
     set_choice(session, primary, secondary);
 }
 
-/// The payment slot, from the panel's corner.
-pub(super) const PAYMENT: (f32, f32) = (71.0, 46.0);
+/// R14 (PRO-06): `BeaconScreen`'s 230 × 219 image is drawn this far left
+/// of the standard 176-wide panel, so its inventory (Java's x 36) sits
+/// where every other screen's does (x 8). A Java x is `x - JAVA_X` here;
+/// y is the same.
+pub(super) const JAVA_X: f32 = 28.0;
+/// The beacon's image width (`BeaconScreen`'s `imageWidth`).
+pub(super) const WIDTH: f32 = 230.0;
+/// The top section's height: Java's inventory row at y 137 (a slot's
+/// frame is a pixel up-left of its item).
+pub(super) const TOP_H: f32 = 137.0 - 1.0 - 18.0;
 
-/// The buttons' rectangles from the panel's corner: the primaries in their
-/// three tiers, the two secondaries, then Done and Cancel.
+/// The payment slot's frame, from the panel's corner (`BeaconMenu`'s slot
+/// at (136, 110)).
+pub(super) const PAYMENT: (f32, f32) = (136.0 - JAVA_X - 1.0, 110.0 - 1.0);
+
+/// The 22 × 22 buttons from the panel's corner, at `BeaconScreen.init`'s
+/// places: each tier's primaries centred on x 76 (`76 + c × 24 −
+/// totalWidth / 2`) at y 22, 47 and 72, the secondaries (Regeneration and
+/// the upgrade) centred on x 167 at y 47, Done at (164, 107) and Cancel at
+/// (190, 107).
 fn rect(slot: SlotRef) -> Option<(f32, f32, f32, f32)> {
-    Some(match slot {
+    let (x, y) = match slot {
         SlotRef::BeaconPower(i) => match i {
-            0 => (8.0, 14.0, 18.0, 18.0),
-            1 => (27.0, 14.0, 18.0, 18.0),
-            2 => (8.0, 33.0, 18.0, 18.0),
-            3 => (27.0, 33.0, 18.0, 18.0),
-            4 => (17.5, 51.0, 18.0, 18.0),
-            5 => (70.0, 14.0, 18.0, 18.0),
-            6 => (89.0, 14.0, 18.0, 18.0),
+            0 => (53.0, 22.0),
+            1 => (77.0, 22.0),
+            2 => (53.0, 47.0),
+            3 => (77.0, 47.0),
+            4 => (65.0, 72.0),
+            5 => (144.0, 47.0),
+            6 => (168.0, 47.0),
             _ => return None,
         },
-        SlotRef::BeaconDone => (100.0, 46.0, 34.0, 18.0),
-        SlotRef::BeaconCancel => (137.0, 46.0, 34.0, 18.0),
+        SlotRef::BeaconDone => (164.0, 107.0),
+        SlotRef::BeaconCancel => (190.0, 107.0),
         _ => return None,
-    })
+    };
+    Some((x - JAVA_X, y, 22.0, 22.0))
 }
 
 const CONTROLS: [SlotRef; 9] = [
@@ -244,68 +262,134 @@ const CONTROLS: [SlotRef; 9] = [
     SlotRef::BeaconCancel,
 ];
 
-/// The control under (`x`, `y`) from the panel's corner.
+/// The control under (`x`, `y`) from the panel's corner. The upgrade
+/// button is hidden (and not under the pointer) without a primary.
 pub(super) fn control_at(x: f32, y: f32) -> Option<SlotRef> {
     CONTROLS.into_iter().find(|&c| rect(c).is_some_and(|(cx, cy, w, h)| x >= cx && x < cx + w && y >= cy && y < cy + h))
 }
 
-/// The beacon panel: the power buttons with their effect icons (dark when
-/// the pyramid is too small, green when chosen), the pyramid's level and
-/// the hovered power's name, and Done and Cancel.
-pub(super) fn draw(ui: &mut Ui, session: &PlayerSession, levels: u8, px: f32, py: f32, hovered: Option<SlotRef>) {
+/// R14: the hovered control's tooltip: the power's name (the upgrade's
+/// with " II", `BeaconUpgradePowerButton.createEffectDescription`), or
+/// "Done" and "Cancel" (`BeaconSpriteScreenButton`).
+pub(super) fn tooltip(session: &PlayerSession, slot: SlotRef) -> Option<String> {
     let (primary, _) = choice(session);
+    match slot {
+        SlotRef::BeaconPower(6) => primary.map(|p| format!("{} II", p.name())),
+        SlotRef::BeaconPower(i) => button(i, primary).map(|(e, _, _)| e.name().to_string()),
+        SlotRef::BeaconDone => Some("Done".into()),
+        SlotRef::BeaconCancel => Some("Cancel".into()),
+        _ => None,
+    }
+}
+
+/// A 22 × 22 beacon button's frame (`container/beacon/button*`): raised
+/// grey, lighter when hovered, bright edged when selected, dark when
+/// disabled. Original shading, not Java's sprites.
+fn button_frame(ui: &mut Ui, x: f32, y: f32, active: bool, selected: bool, hovered: bool) {
+    let (light, face, dark) = if !active {
+        ([0.25, 0.25, 0.25, 1.0], [0.18, 0.18, 0.18, 1.0], [0.1, 0.1, 0.1, 1.0])
+    } else if selected {
+        ([0.95, 0.95, 0.6, 1.0], [0.5, 0.48, 0.3, 1.0], [0.3, 0.28, 0.15, 1.0])
+    } else if hovered {
+        ([1.0, 1.0, 1.0, 1.0], [0.62, 0.68, 0.85, 1.0], [0.3, 0.33, 0.45, 1.0])
+    } else {
+        ([0.85, 0.85, 0.85, 1.0], [0.55, 0.55, 0.55, 1.0], [0.25, 0.25, 0.25, 1.0])
+    };
+    ui.rect(x, y, 22.0, 22.0, [0.0, 0.0, 0.0, 1.0]);
+    ui.rect(x + 1.0, y + 1.0, 20.0, 20.0, dark);
+    ui.rect(x + 1.0, y + 1.0, 19.0, 19.0, light);
+    ui.rect(x + 2.0, y + 2.0, 18.0, 18.0, face);
+}
+
+/// An original stepped pyramid of `layers` (1–4) with its top at
+/// (`x`, `y`): the tier a row of powers needs.
+fn pyramid(ui: &mut Ui, x: f32, y: f32, layers: u8) {
+    let stone = [0.78, 0.74, 0.55, 1.0];
+    let shade = [0.5, 0.46, 0.3, 1.0];
+    for l in 0..=layers {
+        let w = 2.0 + 4.0 * f32::from(l);
+        let (lx, ly) = (x - w / 2.0, y + 3.0 * f32::from(l));
+        if l == 0 {
+            // The beacon on top.
+            ui.rect(lx, ly, w, 3.0, [0.55, 0.9, 0.95, 1.0]);
+        } else {
+            ui.rect(lx, ly, w, 3.0, stone);
+            ui.rect(lx, ly + 2.0, w, 1.0, shade);
+        }
+    }
+}
+
+/// The beacon screen as `BeaconScreen` lays it out (R14): the
+/// "Primary Power" and "Secondary Power" labels (centred on x 62 and 169,
+/// colour 0xE0E0E0), the power buttons with their effect icons, the
+/// confirm and cancel buttons with a tick and a cross, the five payment
+/// items left of the payment slot (`extractBackground`) and a pyramid by
+/// each tier. Names show as tooltips ([`tooltip`]).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw(
+    ui: &mut Ui,
+    session: &PlayerSession,
+    levels: u8,
+    px: f32,
+    py: f32,
+    hovered: Option<SlotRef>,
+    dial: crate::item::Dial,
+) {
+    let (primary, _) = choice(session);
+    let jx = px - JAVA_X;
+    let label = [0xE0 as f32 / 255.0, 0xE0 as f32 / 255.0, 0xE0 as f32 / 255.0, 1.0];
+    for (text, centre) in [("Primary Power", 62.0), ("Secondary Power", 169.0)] {
+        ui.text(jx + centre - (Ui::text_width(text) / 2.0).floor(), py + 10.0, text, label);
+    }
+    for (tier, y) in [(1, 22.0), (2, 47.0), (3, 72.0)] {
+        pyramid(ui, jx + 25.0, py + y + 4.0, tier);
+    }
+    pyramid(ui, jx + 128.0, py + 47.0 + 2.0, 4);
     for c in CONTROLS {
-        let Some((x, y, w, h)) = rect(c) else { continue };
+        let Some((x, y, _, _)) = rect(c) else { continue };
         let (x, y) = (px + x, py + y);
         match c {
             SlotRef::BeaconPower(i) => {
+                // `BeaconUpgradePowerButton` is hidden without a primary.
                 let Some((effect, _, _)) = button(i, primary) else { continue };
                 let active = button_active(i, levels, primary);
-                let fill = if !active {
-                    [0.3, 0.3, 0.3, 1.0]
-                } else if button_selected(i, session) {
-                    [0.35, 0.6, 0.35, 1.0]
-                } else if hovered == Some(c) {
-                    [0.85, 0.85, 0.85, 1.0]
-                } else {
-                    [0.62, 0.62, 0.62, 1.0]
-                };
-                ui.rect(x, y, w, h, fill);
-                let alpha = if active { 1.0 } else { 0.4 };
-                ui.icon(x + 1.0, y + 1.0, 16.0, crate::item::effect_icon_layer(effect), [1.0, 1.0, 1.0, alpha]);
-                if i == 6 {
-                    ui.text_flat(x + 9.0, y + 10.0, "II", [1.0, 1.0, 1.0, 1.0]);
-                }
+                button_frame(ui, x, y, active, button_selected(i, session), hovered == Some(c));
+                let alpha = if active { 1.0 } else { 0.5 };
+                ui.icon(x + 3.0, y + 3.0, 16.0, crate::item::effect_icon_layer(effect), [1.0, 1.0, 1.0, alpha]);
             }
             _ => {
                 let active = c == SlotRef::BeaconCancel || confirm_active(session);
-                let fill = if !active {
-                    [0.3, 0.3, 0.3, 1.0]
-                } else if hovered == Some(c) {
-                    [0.85, 0.85, 0.85, 1.0]
+                button_frame(ui, x, y, active, false, hovered == Some(c));
+                let alpha = if active { 1.0 } else { 0.4 };
+                if c == SlotRef::BeaconDone {
+                    // A green tick.
+                    let green = [0.3, 0.9, 0.3, alpha];
+                    for k in 0..4 {
+                        ui.rect(x + 5.0 + k as f32, y + 10.0 + k as f32, 2.0, 2.0, green);
+                    }
+                    for k in 0..8 {
+                        ui.rect(x + 9.0 + k as f32, y + 12.0 - k as f32, 2.0, 2.0, green);
+                    }
                 } else {
-                    [0.62, 0.62, 0.62, 1.0]
-                };
-                ui.rect(x, y, w, h, fill);
-                let label = if c == SlotRef::BeaconDone { "Done" } else { "Cancel" };
-                let colour = if active { [0.1, 0.1, 0.1, 1.0] } else { [0.5, 0.5, 0.5, 1.0] };
-                ui.text_flat(x + ((w - Ui::text_width(label)) / 2.0).floor(), y + 5.0, label, colour);
+                    // A red cross.
+                    let red = [0.9, 0.25, 0.25, alpha];
+                    for k in 0..10 {
+                        ui.rect(x + 6.0 + k as f32, y + 6.0 + k as f32, 2.0, 2.0, red);
+                        ui.rect(x + 15.0 - k as f32, y + 6.0 + k as f32, 2.0, 2.0, red);
+                    }
+                }
             }
         }
     }
-    let text = [0.25, 0.25, 0.25, 1.0];
-    ui.text_flat(px + 49.0, py + 18.0, "I", text);
-    ui.text_flat(px + 49.0, py + 37.0, "II", text);
-    ui.text_flat(px + 39.0, py + 55.0, "III", text);
-    ui.text_flat(px + 110.0, py + 15.0, &format!("Pyramid {levels}"), text);
-    let name = match hovered {
-        Some(SlotRef::BeaconPower(i)) => {
-            button(i, primary).map(|(e, _, _)| if i == 6 { format!("{} II", e.name()) } else { e.name().to_string() })
-        }
-        _ => None,
-    };
-    if let Some(name) = name {
-        ui.text_flat(px + 110.0, py + 27.0, &name, text);
+    // `extractBackground`'s five payment items at y 109.
+    for (item, x) in [
+        (Item::NETHERITE_INGOT, 20.0),
+        (Item::EMERALD, 41.0),
+        (Item::DIAMOND, 63.0),
+        (Item::GOLD_INGOT, 86.0),
+        (Item::IRON_INGOT, 108.0),
+    ] {
+        super::hud::draw_model(ui, jx + x, py + 109.0, Stack::new(item, 1), dial);
     }
 }
 

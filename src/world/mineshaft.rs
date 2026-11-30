@@ -1136,7 +1136,11 @@ impl Paint<'_, Piece> {
                 let at = self.piece.world(lx, 0, lz);
                 if hash3(at.x, at.y, at.z, self.piece.variant ^ 0x4348).is_multiple_of(100) {
                     let below = self.get(lx, -1, lz).or_else(|| self.get(lx, 0, lz));
-                    if self.get(lx, 0, lz) == Some(AIR) && below.is_none_or(|b| b.is_solid()) {
+                    // `createChest` needs only a non-air block under the
+                    // cell; generation 7's carts follow it (R8), earlier
+                    // chests keep needing a solid one.
+                    let floored = |b: Block| if self.piece.carts { b != AIR } else { b.is_solid() };
+                    if self.get(lx, 0, lz) == Some(AIR) && below.is_none_or(floored) {
                         if self.piece.carts {
                             // Java's `createChest` lays a rail of a random axis
                             // (`nextBoolean`: north-south or east-west) under

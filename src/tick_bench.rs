@@ -45,7 +45,10 @@ use crate::world::terrain::{Dimension, Generator, SEA_LEVEL};
 use crate::world::{World, WorldRules};
 
 /// The scenes this harness can run.
-pub const SCENES: [&str; 7] = ["streaming", "survival", "entities", "automation", "hoppers", "village", "background"];
+/// v1.0 round 2 R1: `hotspot` flies the v1.0 soak's slow stretch of seed
+/// 12345 (x 10,400 to 11,600 at z -2,575) at the streaming route's speed.
+pub const SCENES: [&str; 8] =
+    ["streaming", "survival", "entities", "automation", "hoppers", "village", "background", "hotspot"];
 
 /// Each tick's time by phase, in milliseconds.
 pub const TICK_PHASES: [&str; 6] = ["setup", "world_rules", "automation", "mobs", "drops", "background"];
@@ -239,6 +242,11 @@ impl Harness {
             steps: Default::default(),
             background: (options.scene == "background").then(|| Background::new(Arc::clone(&generator), options.seed)),
         };
+        if h.scene == "hotspot" {
+            let ground = h.world.generator.column(10_400, -2_575).height;
+            h.camera = DVec3::new(10_400.5, f64::from(ground.max(SEA_LEVEL)) + ROUTE_CLEARANCE, -2_574.5);
+            h.origin = h.camera;
+        }
         if h.scene == "village" {
             let g = Arc::clone(&h.world.generator);
             if let Some(at) = g.villages.locate_style(&g, IVec3::ZERO, crate::world::village::Style::Plains, 16) {
@@ -359,6 +367,7 @@ impl Harness {
                 DVec3::new(t * 12., 0., (t * 0.08).sin() * 32.),
                 DVec3::new(12., 0., (t * 0.08).cos() * 0.08 * 32.).normalize(),
             ),
+            "hotspot" => (DVec3::new(t * 12., 0., 0.), DVec3::X),
             "survival" => (
                 DVec3::new((t * 0.1).sin() * 12., 0., (t * 0.1).cos() * 12.),
                 DVec3::new((t * 0.1).cos(), 0., -(t * 0.1).sin()),
@@ -691,7 +700,9 @@ mod tests {
     fn every_scene_name_is_accepted_and_others_are_not() {
         let bad = Options { scene: "nowhere".into(), ..Default::default() };
         assert!(run(&bad).is_err());
-        assert_eq!(SCENES.len(), 7);
+        // v1.0 round 2 R1: `hotspot`, the soak's slow stretch of seed 12345.
+        assert_eq!(SCENES.len(), 8);
+        assert_eq!(SCENES[7], "hotspot");
     }
 
     #[test]

@@ -171,6 +171,18 @@ impl Biome {
         self.is_ocean() || self.is_river()
     }
 
+    /// Java 26.3's `minecraft:gameplay/increased_fire_burnout` biome
+    /// attribute (`EnvironmentAttributes.INCREASED_FIRE_BURNOUT`): fire burns
+    /// blocks away sooner and spreads half as readily here
+    /// (`building_blocks.json`).
+    pub fn increased_fire_burnout(self) -> bool {
+        use Biome::*;
+        matches!(
+            self,
+            BambooJungle | FrozenPeaks | JaggedPeaks | Jungle | MangroveSwamp | MushroomFields | SnowySlopes | Swamp
+        )
+    }
+
     pub fn is_swamp(self) -> bool {
         matches!(self, Biome::Swamp | Biome::MangroveSwamp)
     }

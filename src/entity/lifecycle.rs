@@ -95,6 +95,7 @@ impl Entities {
         self.armadillo_upkeep(dt, world, ctx, &mut events);
         self.ocelot_upkeep(dt, ctx);
         self.fox_upkeep(ctx);
+        self.wolf_upkeep(world, ctx);
         self.fox_village_stroll(world, ctx);
         self.tick_allays(dt, world, ctx, &mut events);
         self.tick_animals(dt as f32, world, ctx, &mut events);
@@ -367,6 +368,8 @@ impl Entities {
         } else {
             self.crystal_time = 0.0;
         }
+        // v1.0 second gap round R12: the dragons' wings and bites on mobs.
+        self.dragon_strikes(&mut events);
         // v1.0 gap Track 8: `EnderDragon.aiStep`'s `processFlappingMovement`
         // posts `flap` at the dragon with each wing beat it sounds.
         for e in &events[dragons_from..] {
@@ -750,7 +753,8 @@ impl Entities {
     /// ghast's fireball, a creeper), as `hurtServer` records any living
     /// source entity.
     pub fn mob_hurt_player(&mut self, player: PlayerId, attacker: u32) {
-        self.animals_defend_owner(attacker, player);
+        // R11: their wolves' `OwnerHurtByTargetGoal` reads the entry below
+        // (`mob::wolf`).
         self.player_hurts = self.player_hurts.wrapping_add(1);
         // v1.0 gap Track 2f: the player's `lastHurtByMob`, which foxes that
         // trust it defend against.

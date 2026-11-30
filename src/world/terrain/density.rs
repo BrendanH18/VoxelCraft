@@ -44,6 +44,49 @@ const UPWARD: f32 = 0.65;
 const SQUASH: f32 = 2.0;
 /// The least relief of badlands above the sea, for their overhanging mesas.
 const BADLANDS_RELIEF: f32 = 10.0;
+/// Generation 7: 64-height words of a column's floating-rock window, which
+/// covers [`FLOOR`] to [`CEILING`].
+const FLOAT_WORDS: usize = 6;
+/// Generation 7: how far around a chunk column the floating test follows
+/// rock towards the ground.
+const FLOAT_REACH: i32 = 16;
+/// Generation 7: relief below which the noise can't lift rock clear of
+/// the ground, so the test is skipped.
+const FLOAT_RELIEF: f32 = 4.0;
+
+/// Generation 7 (v1.0 second gap round R7, GEN-02a): rock of the density
+/// field that no path of solid blocks joins to the ground, per column of
+/// the chunk and its ring, as bits from height `lo`.
+#[derive(Clone)]
+pub(super) struct Floating {
+    lo: i32,
+    bits: Box<[[u64; FLOAT_WORDS]]>,
+}
+
+impl Floating {
+    /// The floating bits of ring column slot `s` for the 64 heights from `y0`.
+    #[inline]
+    fn window(&self, (sx, sz): (usize, usize), y0: i32) -> u64 {
+        let words = &self.bits[sz * W + sx];
+        let word = |k: i32| if (0..FLOAT_WORDS as i32).contains(&k) { words[k as usize] } else { 0 };
+        let i = y0 - self.lo;
+        let (k, r) = (i.div_euclid(64), i.rem_euclid(64) as u32);
+        if r == 0 { word(k) } else { word(k) >> r | word(k + 1) << (64 - r) }
+    }
+}
+
+/// Bit sets of a column's floating-rock window.
+type Bits = [u64; FLOAT_WORDS];
+
+#[inline]
+fn bits_shl1(b: &Bits) -> Bits {
+    std::array::from_fn(|i| b[i] << 1 | if i > 0 { b[i - 1] >> 63 } else { 0 })
+}
+
+#[inline]
+fn bits_shr1(b: &Bits) -> Bits {
+    std::array::from_fn(|i| b[i] >> 1 | if i + 1 < FLOAT_WORDS { b[i + 1] << 63 } else { 0 })
+}
 
 pub(super) type Masks = Box<[u64; CHUNK_SIZE * CHUNK_SIZE]>;
 
@@ -91,6 +134,8 @@ pub(super) struct Relief {
     nodes: Box<[f32]>,
     layer0: i32,
     layers: i32,
+    /// Generation 7: rock taken out because nothing holds it up.
+    floating: Option<Box<Floating>>,
 }
 
 impl Relief {
@@ -177,6 +222,20 @@ impl Relief {
             return false;
         }
         y as f32 <= self.surface_at(s, self.noise(lx, y, lz), y as f32)
+            && !self.floating.as_ref().is_some_and(|f| f.window(s, y) & 1 == 1)
+    }
+
+    /// [`Relief::solid`] before generation 7 takes floating rock out.
+    fn solid_raw(&self, lx: i32, y: i32, lz: i32) -> bool {
+        if y <= FLOOR {
+            return true;
+        }
+        if y > CEILING {
+            return false;
+        }
+        let s = Self::slot(lx, lz);
+        let (bot, top) = self.bounds[s.1][s.0];
+        y <= bot || (y <= top && y as f32 <= self.surface_at(s, self.noise(lx, y, lz), y as f32))
     }
 
     /// [`Relief::solid`] for the 64 heights from `y0` up, as bits. The
@@ -205,7 +264,10 @@ impl Relief {
             };
             mask |= (solid as u64) << i;
         }
-        mask
+        match &self.floating {
+            Some(f) => mask & !f.window(s, y0),
+            None => mask,
+        }
     }
 
     /// The highest block caves may open in a column: where the relief is
@@ -245,9 +307,9 @@ impl Generator {
         if biome.is_badlands() && h > SEA_LEVEL as f32 + 6.0 { r.max(BADLANDS_RELIEF) } else { r }
     }
 
-    /// The columns of chunk column `pos` for generation 2, with heights
-    /// read off the density field.
-    pub(super) fn chunk_columns_v2(&self, pos: IVec2) -> ChunkColumns {
+    /// The density field and biomes of chunk column `pos` for generation
+    /// 2, before heights (see [`Generator::chunk_columns_v2`]).
+    fn relief_columns_v2(&self, pos: IVec2) -> ChunkColumns {
         let origin = IVec2::new(pos.x * CHUNK_SIZE_I, pos.y * CHUNK_SIZE_I);
         let node = |i: usize| (i as i32 - 1) * NODE_XZ;
         // Relief at the nodes, interpolated to columns so it changes
@@ -273,6 +335,7 @@ impl Generator {
             nodes: Box::new([]),
             layer0: 0,
             layers: 0,
+            floating: None,
         });
         let (mut lo, mut hi) = (i32::MAX, i32::MIN);
         for (sz, row) in cols.iter_mut().enumerate() {
@@ -320,7 +383,195 @@ impl Generator {
         relief.nodes = nodes.into_boxed_slice();
         relief.layer0 = layer0;
         relief.layers = layers;
-        // Heights: the topmost solid block of each column.
+        ChunkColumns { cols, max_h: 0, min_h: 0, relief: Some(relief) }
+    }
+
+    /// The columns of chunk column `pos` for generation 2, with heights
+    /// read off the density field. Generation 7 first takes out the rock
+    /// that floats (see [`Generator::floating_rock`]).
+    pub(super) fn chunk_columns_v2(&self, pos: IVec2) -> ChunkColumns {
+        let mut columns = if self.generation >= Generation::V7 {
+            let mut c = self.raw_columns_v2(pos).as_ref().clone();
+            let floating = self.floating_rock(pos, &c);
+            c.relief.as_mut().expect("generation 2 columns").floating = floating;
+            c
+        } else {
+            self.relief_columns_v2(pos)
+        };
+        Self::column_heights_v2(&mut columns);
+        columns
+    }
+
+    /// Generation 7: the density field of chunk column `pos` before
+    /// floating rock is taken out, cached for the neighbours' tests.
+    fn raw_columns_v2(&self, pos: IVec2) -> Arc<ChunkColumns> {
+        if let Some(found) = self.raw_columns.lock().unwrap().get(&pos) {
+            return Arc::clone(found);
+        }
+        let found = Arc::new(self.relief_columns_v2(pos));
+        let mut cache = self.raw_columns.lock().unwrap();
+        if cache.len() >= COLUMN_CACHE_LIMIT
+            && let Some(key) = cache.keys().next().copied()
+        {
+            cache.remove(&key);
+        }
+        Arc::clone(cache.entry(pos).or_insert(found))
+    }
+
+    /// Generation 7 (v1.0 second gap round R7, GEN-02a): the rock of
+    /// chunk column `pos` and its ring that floats. Where the relief noise
+    /// peaks above a column's base before the squash cuts it off, it can
+    /// leave rock that touches nothing: Java's density functions don't do
+    /// that on its peaks. Solid blocks are followed from each column's
+    /// always-solid floor ([`Relief`] `bounds`) through their six
+    /// neighbours, out to [`FLOAT_REACH`] blocks around the chunk column
+    /// (rock reaching that far counts as held up); what isn't reached
+    /// floats. Every chunk column sees the same pieces near it, so the
+    /// result doesn't depend on which one asks.
+    fn floating_rock(&self, pos: IVec2, own: &ChunkColumns) -> Option<Box<Floating>> {
+        let own_relief = own.relief.as_deref().expect("generation 2 columns");
+        // The ring only lifts rock where its relief can.
+        if own_relief.amp.iter().flatten().all(|&a| a < FLOAT_RELIEF) {
+            return None;
+        }
+        const S: usize = CHUNK_SIZE + 2 * FLOAT_REACH as usize;
+        let mut neighbours: [[Option<Arc<ChunkColumns>>; 3]; 3] = Default::default();
+        for (dz, row) in neighbours.iter_mut().enumerate() {
+            for (dx, n) in row.iter_mut().enumerate() {
+                if (dx, dz) != (1, 1) {
+                    *n = Some(self.raw_columns_v2(pos + IVec2::new(dx as i32 - 1, dz as i32 - 1)));
+                }
+            }
+        }
+        let relief_of = |bx: usize, bz: usize| {
+            let (x, z) = (bx as i32 - FLOAT_REACH, bz as i32 - FLOAT_REACH);
+            let (cx, cz) = (x.div_euclid(CHUNK_SIZE_I), z.div_euclid(CHUNK_SIZE_I));
+            let (lx, lz) = (x.rem_euclid(CHUNK_SIZE_I), z.rem_euclid(CHUNK_SIZE_I));
+            let relief = match &neighbours[(cz + 1) as usize][(cx + 1) as usize] {
+                Some(n) => n.relief.as_deref().expect("generation 2 columns"),
+                None => own_relief,
+            };
+            (relief, lx, lz)
+        };
+        let mut lo = CEILING;
+        for bz in 0..S {
+            for bx in 0..S {
+                let (r, lx, lz) = relief_of(bx, bz);
+                let (sx, sz) = Relief::slot(lx, lz);
+                lo = lo.min(r.bounds[sz][sx].0.max(FLOOR));
+            }
+        }
+        let range = (FLOAT_WORDS * 64) as i32;
+        let mut solid = vec![[0u64; FLOAT_WORDS]; S * S];
+        let mut grounded = vec![[0u64; FLOAT_WORDS]; S * S];
+        let mut any_free = false;
+        for bz in 0..S {
+            for bx in 0..S {
+                let (r, lx, lz) = relief_of(bx, bz);
+                let (sx, sz) = Relief::slot(lx, lz);
+                let (bot, top) = r.bounds[sz][sx];
+                let (bits, ground) = (&mut solid[bz * S + bx], &mut grounded[bz * S + bx]);
+                for y in lo..(lo + range).min(CEILING + 1) {
+                    let i = (y - lo) as usize;
+                    let (held, s) = if y <= bot.max(FLOOR) {
+                        (true, true)
+                    } else if y > top {
+                        break;
+                    } else {
+                        (false, r.solid_raw(lx, y, lz))
+                    };
+                    if s {
+                        bits[i / 64] |= 1 << (i % 64);
+                        if held {
+                            ground[i / 64] |= 1 << (i % 64);
+                        } else {
+                            any_free = true;
+                        }
+                    }
+                }
+                // Rock at the edge of the search may be held up beyond it.
+                if bx == 0 || bz == 0 || bx == S - 1 || bz == S - 1 {
+                    *ground = *bits;
+                }
+            }
+        }
+        if !any_free {
+            return None;
+        }
+        let mut queue: Vec<usize> = (0..S * S).collect();
+        let mut queued = vec![true; S * S];
+        while let Some(c) = queue.pop() {
+            queued[c] = false;
+            let (bx, bz) = (c % S, c / S);
+            let s = solid[c];
+            let mut reach = grounded[c];
+            let mut side = |n: usize| {
+                for (r, g) in reach.iter_mut().zip(&grounded[n]) {
+                    *r |= g;
+                }
+            };
+            if bx > 0 {
+                side(c - 1);
+            }
+            if bx + 1 < S {
+                side(c + 1);
+            }
+            if bz > 0 {
+                side(c - S);
+            }
+            if bz + 1 < S {
+                side(c + S);
+            }
+            let mut held: Bits = std::array::from_fn(|i| reach[i] & s[i]);
+            // Up and down through the column's own rock.
+            loop {
+                let (up, down) = (bits_shl1(&held), bits_shr1(&held));
+                let next: Bits = std::array::from_fn(|i| (held[i] | up[i] | down[i]) & s[i]);
+                if next == held {
+                    break;
+                }
+                held = next;
+            }
+            if held != grounded[c] {
+                grounded[c] = held;
+                let mut push = |n: usize| {
+                    if !queued[n] {
+                        queued[n] = true;
+                        queue.push(n);
+                    }
+                };
+                if bx > 0 {
+                    push(c - 1);
+                }
+                if bx + 1 < S {
+                    push(c + 1);
+                }
+                if bz > 0 {
+                    push(c - S);
+                }
+                if bz + 1 < S {
+                    push(c + S);
+                }
+            }
+        }
+        let mut bits = vec![[0u64; FLOAT_WORDS]; W * W].into_boxed_slice();
+        let mut any = false;
+        for sz in 0..W {
+            for sx in 0..W {
+                let (bx, bz) = (sx + FLOAT_REACH as usize - M, sz + FLOAT_REACH as usize - M);
+                let c = bz * S + bx;
+                let free: Bits = std::array::from_fn(|i| solid[c][i] & !grounded[c][i]);
+                any |= free.iter().any(|&f| f != 0);
+                bits[sz * W + sx] = free;
+            }
+        }
+        any.then(|| Box::new(Floating { lo, bits }))
+    }
+
+    /// Heights of generation 2's columns: the topmost solid block of each.
+    fn column_heights_v2(columns: &mut ChunkColumns) {
+        let ChunkColumns { cols, max_h: out_max, min_h: out_min, relief } = columns;
+        let relief = relief.as_deref().expect("generation 2 columns");
         let (mut max_h, mut min_h) = (i32::MIN, i32::MAX);
         for (sz, row) in cols.iter_mut().enumerate() {
             for (sx, col) in row.iter_mut().enumerate() {
@@ -335,7 +586,8 @@ impl Generator {
                 }
             }
         }
-        ChunkColumns { cols, max_h, min_h, relief: Some(relief) }
+        *out_max = max_h;
+        *out_min = min_h;
     }
 
     /// Generation 2's column: the topmost solid block of the density field.
@@ -678,6 +930,93 @@ impl Generator {
     }
 }
 
+/// Generation 7 (v1.0 second gap round R7): the Overworld's carved
+/// terrain, what [`Generator::fill_v2`] and [`Generator::carve_v2`] put at
+/// a block before any feature, read one block at a time anywhere. Java's
+/// features read the blocks round them across chunk borders; reading this
+/// instead of a neighbouring chunk keeps a chunk the same whichever
+/// chunks were generated first.
+pub(in crate::world) struct Carved<'a> {
+    g: &'a Generator,
+    nodes: FxHashMap<IVec3, [f32; 7]>,
+    ravines: FxHashMap<IVec3, Option<Box<[bool]>>>,
+    cells: Option<crate::world::caves::AquiferCells>,
+}
+
+impl<'a> Carved<'a> {
+    pub fn new(g: &'a Generator) -> Self {
+        Self { g, nodes: FxHashMap::default(), ravines: FxHashMap::default(), cells: None }
+    }
+
+    /// The carved terrain's block at `p`.
+    pub fn block(&mut self, p: IVec3) -> Block {
+        let g = self.g;
+        if !g.dimension.contains_y(p.y) {
+            return Block::AIR;
+        }
+        if !g.density_terrain() {
+            return g.natural_block(p, &mut FxHashMap::default(), &mut self.nodes);
+        }
+        let pos = IVec2::new(p.x.div_euclid(CHUNK_SIZE_I), p.z.div_euclid(CHUNK_SIZE_I));
+        let columns = g.terrain_columns(pos);
+        let relief = columns.relief.as_deref().expect("generation 2 columns");
+        let (lx, lz) = (p.x.rem_euclid(CHUNK_SIZE_I), p.z.rem_euclid(CHUNK_SIZE_I));
+        let col = *columns.at(lx as usize, lz as usize);
+        let mask = relief.mask(lx, lz, p.y - MASK_BELOW);
+        let bit = MASK_BELOW as u32;
+        if mask >> bit & 1 == 0 {
+            return if p.y >= SEA_LEVEL {
+                Block::AIR
+            } else if p.y == SEA_LEVEL - 1 && col.frozen && g.ice_sheet(p.x, p.z, col.biome) {
+                Block::ICE
+            } else {
+                Block::WATER
+            };
+        }
+        if g.bedrock_at(p) {
+            return Block::BEDROCK;
+        }
+        let b = g.solid_block(relief, col, (lx, lz), p, open_above(mask, bit), mask >> (bit - 1) & 1 == 0);
+        // `carve_v2`'s tests, in its order.
+        if p.y > col.height || relief.adaptation.as_ref().is_some_and(|a| a.support(lx, p.y, lz)) {
+            return b;
+        }
+        let Some(depth) = Generator::cave_depth_v2(mask, bit, p.y, relief.cave_ceiling(lx, lz)) else {
+            return b;
+        };
+        let base = IVec3::new(pos.x, p.y.div_euclid(CHUNK_SIZE_I), pos.y) * CHUNK_SIZE_I;
+        let ravine = p.y > super::super::caves::CARVE_FLOOR
+            && self.ravines.entry(base).or_insert_with(|| g.caves.ravines(base)).as_ref().is_some_and(|m| {
+                let l = p - base;
+                m[index(l.x as usize, l.y as usize, l.z as usize)]
+            });
+        if !ravine && !g.caves.carved_at(p, depth, &mut self.nodes) {
+            return b;
+        }
+        let exclusion = |centre: IVec3, top: i32| {
+            super::super::deep_dark::aquifer_excluded(&g.climate.sample(centre.x, centre.z), top, centre.y)
+        };
+        let exclusion: Option<&dyn Fn(IVec3, i32) -> bool> = (g.generation >= Generation::V7).then_some(&exclusion);
+        let cells = self.cells.take().unwrap_or_default();
+        let mut aquifer = Aquifer::with_cells(&g.caves, |x, z| g.aquifer_surface_v2(x, z), exclusion, cells);
+        let found = match aquifer.fill(p) {
+            None => b,
+            Some(fill) => {
+                // Fluid that would spill into dry air stays rock.
+                let spills = fill != Block::AIR
+                    && (aquifer.fill(p - IVec3::Y) == Some(Block::AIR)
+                        || (p.y >= SEA_LEVEL
+                            && [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                                .into_iter()
+                                .any(|(dx, dz)| !relief.solid(lx + dx, p.y, lz + dz))));
+                if spills { b } else { fill }
+            }
+        };
+        self.cells = Some(aquifer.into_cells());
+        found
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -884,6 +1223,32 @@ mod tests {
                 let (floating, total) = floating_rock(&v2(seed), carved);
                 println!("seed {seed}, caves {carved}: {floating} of {total} solid blocks above the sea float");
                 assert!(floating * 1000 < total, "seed {seed}, caves {carved}: {floating} of {total} float");
+            }
+        }
+    }
+
+    /// Generation 7 (R7, GEN-02a) takes out the rock that generation 2's
+    /// density field leaves floating above the peaks; the ground, overhangs
+    /// and caves' rock stay as they were.
+    #[test]
+    fn generation_7_leaves_no_rock_floating_over_the_peaks() {
+        for seed in [12345, 42] {
+            let g = Generator::with_generation(seed, Dimension::Overworld, Generation::V7);
+            let (floating, total) = floating_rock(&g, false);
+            let (before, _) = floating_rock(&v2(seed), false);
+            println!("seed {seed}: generation 7 {floating} of {total} float, generation 2 {before}");
+            assert_eq!(floating, 0, "seed {seed}: {floating} of {total} solid blocks float");
+            // The same field with the floating rock left in.
+            let pos = mountains(&g);
+            let raw = g.raw_columns_v2(pos);
+            let (raw, cut) = (raw.relief.as_deref().unwrap(), g.chunk_columns(pos));
+            let cut = cut.relief.as_deref().unwrap();
+            for z in 0..CHUNK_SIZE_I {
+                for x in 0..CHUNK_SIZE_I {
+                    for y in SEA_LEVEL..CEILING {
+                        assert!(!cut.solid(x, y, z) || raw.solid(x, y, z), "only takes rock out");
+                    }
+                }
             }
         }
     }

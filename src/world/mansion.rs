@@ -579,7 +579,7 @@ impl Floor {
         }
     }
 
-    fn secret_1x1(self, rng: &mut JavaRandom) -> String {
+    fn hidden_room_1x1(self, rng: &mut JavaRandom) -> String {
         format!("1x1_as{}", rng.next_bounded(4) + 1)
     }
 
@@ -599,7 +599,7 @@ impl Floor {
         }
     }
 
-    fn secret_1x2(self, rng: &mut JavaRandom) -> String {
+    fn hidden_room_1x2(self, rng: &mut JavaRandom) -> String {
         match self {
             Floor::First => format!("1x2_s{}", rng.next_bounded(2) + 1),
             Floor::Upper => format!("1x2_se{}", rng.next_bounded(1) + 1),
@@ -960,7 +960,7 @@ impl Placer<'_> {
             Some(Door::Side(Facing::North)) => turn = turn.then(Rotation::Counterclockwise90),
             Some(Door::Side(Facing::West)) => turn = turn.then(Rotation::Clockwise180),
             Some(Door::Side(Facing::South)) => turn = turn.then(Rotation::Clockwise90),
-            _ => name = floor.secret_1x1(self.rng),
+            _ => name = floor.hidden_room_1x1(self.rng),
         }
         let zero = zero_position(IVec3::new(1, 0, 0), Mirror::None, turn, 7, 7);
         let turn = turn.then(rotation);
@@ -1004,7 +1004,7 @@ impl Placer<'_> {
         let name = match kind {
             0 => floor.side_entrance(self.rng, stairs),
             1 => floor.front_entrance(self.rng, stairs),
-            _ => floor.secret_1x2(self.rng),
+            _ => floor.hidden_room_1x2(self.rng),
         };
         self.add(&name, pos, rot, mirror);
     }

@@ -810,9 +810,11 @@ impl Entities {
         self.armadillo_hurt(i, Foe::Mob(attacker));
         self.endermite_hurt(i, Foe::Mob(attacker));
         self.illager_hurt(i, Foe::Mob(attacker));
-        if let Some(owner) = self.mobs[i].animal.as_ref().and_then(|a| a.owner) {
-            self.animals_defend_owner(attacker, owner);
-        }
+        // R11: a wolf's own `lastHurtByMob`, for its `HurtByTargetGoal`
+        // (`mob::wolf`); Java's other wolves answer only their owner's hurt.
+        self.player_hurts = self.player_hurts.wrapping_add(1);
+        let stamp = self.player_hurts;
+        self.mobs[i].wolf_hurt_by(super::mob::goals::Foe::Mob(attacker), stamp);
     }
 
     /// A player opened a container or broke a block piglins guard at `at`:
@@ -994,13 +996,23 @@ impl Entities {
         // Java `stopHoldingOffHandItem`: an adult equips an admired item that
         // fits an empty slot (`equipItemIfPossible`) before pocketing it.
         // `setItemSlotAndDropWhenKilled`: the slot's drop is guaranteed.
+        // v1.0 second gap round R12: `equipItemIfPossible` replaces a worn
+        // piece `canReplaceCurrentItem` prefers, dropping the old one when
+        // `max(nextFloat − 0.1, 0)` falls under its slot's drop chance.
         if !baby
             && let Some((piece, ArmorMaterial::Gold)) = stack.item.as_armor()
-            && m.equipment.armor_kind(piece).is_none()
+            && piglin_replaces_armor(m, &stack) == Some(true)
         {
             let slot = super::equipment::Slot::of_piece(piece);
+            let chance = m.equipment.drop_chance(slot);
+            let old = m.equipment.get(slot).copied();
             m.equipment.set(slot, Some(stack));
             m.equipment.set_guaranteed_drop(slot);
+            if let Some(old) = old
+                && (self.rng.next_f32() - 0.1).max(0.0) < chance
+            {
+                self.items.push(ItemEntity::new(old, pos + DVec3::Y * 0.5, DVec3::ZERO, PICKUP_DELAY, &mut self.rng));
+            }
             return;
         }
         let n = m.nether.as_mut().unwrap();
@@ -1052,15 +1064,25 @@ impl Entities {
                 && d.x.abs() <= reach
                 && d.z.abs() <= reach
                 && (-0.5..m.shape().height + 0.5).contains(&d.y)
-                && m.nether.as_ref().is_some_and(|n| wants(n, m.baby, it.stack.item))
+                && m.nether.as_ref().is_some_and(|n| {
+                    wants(n, m.baby, it.stack.item)
+                        // v1.0 second gap round R12: `wantsToPickup`'s last
+                        // branch: anything else a piglin takes if it
+                        // `canReplaceCurrentItem` (armor here).
+                        || m.kind == MobKind::Piglin
+                            && !is_loved(it.stack.item)
+                            && !(n.admire_disabled > 0.0 && n.foe.is_some())
+                            && piglin_replaces_armor(m, &it.stack) == Some(true)
+                })
         }) else {
             return;
         };
         let m = &mut self.mobs[index];
-        let Some(n) = m.nether.as_mut() else { return };
         let item = self.items[j].stack.item;
         let take = if item == Item::GOLD_NUGGET { self.items[j].stack.count } else { 1 };
         let carried = Stack { count: take, ..self.items[j].stack };
+        let wear = carried.item.as_armor().filter(|_| piglin_replaces_armor(m, &carried) == Some(true)).map(|(p, _)| p);
+        let Some(n) = m.nether.as_mut() else { return };
         let mut overflow = None;
         if is_food(item) {
             n.ate = EAT_COOLDOWN;
@@ -1068,9 +1090,24 @@ impl Entities {
             n.offhand = Some(carried);
             n.admire_left = ADMIRE_TIME;
             events.push(EntityEvent::Sound { sound: MobSound::Ambient(m.kind), pos: m.pos + DVec3::Y * 1.6 });
+        } else if let Some(piece) = wear {
+            // v1.0 second gap round R12: `pickUpItem`'s
+            // `equipItemIfPossible`, the replaced piece dropped by its
+            // slot's chance.
+            let slot = super::equipment::Slot::of_piece(piece);
+            let chance = m.equipment.drop_chance(slot);
+            let old = m.equipment.get(slot).copied();
+            m.equipment.set(slot, Some(carried));
+            m.equipment.set_guaranteed_drop(slot);
+            if let Some(old) = old
+                && (self.rng.next_f32() - 0.1).max(0.0) < chance
+            {
+                overflow = Some(old);
+            }
         } else {
             overflow = pocket(n, carried);
         }
+        let n = m.nether.as_mut().unwrap();
         n.goal = Goal::None;
         n.sense_timer = 0.0;
         // Java marks mobs that pick items up persistent.
@@ -1412,6 +1449,49 @@ fn pocket(n: &mut NetherMob, mut stack: Stack) -> Option<Stack> {
     } else {
         Some(stack)
     }
+}
+
+/// v1.0 second gap round R12: `Mob.canReplaceEqualItem`: more
+/// enchantments, then less wear, then a custom name over none.
+fn replaces_equal(new: &Stack, current: &Stack) -> bool {
+    let (a, b) = (new.enchants.iter().count(), current.enchants.iter().count());
+    if a != b {
+        return a > b;
+    }
+    if new.damage != current.damage {
+        return new.damage < current.damage;
+    }
+    new.name.as_str().is_some() && current.name.as_str().is_none()
+}
+
+/// v1.0 second gap round R12: `Piglin.canReplaceCurrentItem` for an armor
+/// `stack` against what the piglin wears in its slot (`None` for anything
+/// that isn't armor). Nothing replaces a piece with Curse of Binding
+/// (`PREVENT_ARMOR_CHANGE`); a loved (golden) piece replaces one that isn't
+/// and never the reverse; otherwise `Mob.compareArmor`: the higher
+/// `armor`, then the higher `armor_toughness`, then
+/// [`replaces_equal`]. An empty slot takes anything.
+pub(super) fn piglin_replaces_armor(m: &Mob, stack: &Stack) -> Option<bool> {
+    let (piece, material) = stack.item.as_armor()?;
+    let slot = super::equipment::Slot::of_piece(piece);
+    let Some(current) = m.equipment.get(slot) else { return Some(true) };
+    if current.enchants.has(crate::enchant::Enchantment::BindingCurse) {
+        return Some(false);
+    }
+    let (new_wanted, current_wanted) = (is_loved(stack.item), is_loved(current.item));
+    if new_wanted != current_wanted {
+        return Some(new_wanted);
+    }
+    let Some((_, old)) = current.item.as_armor() else { return Some(false) };
+    let (dn, dc) = (material.defense(piece), old.defense(piece));
+    if dn != dc {
+        return Some(dn > dc);
+    }
+    let (tn, tc) = (material.toughness(), old.toughness());
+    if tn != tc {
+        return Some(tn > tc);
+    }
+    Some(replaces_equal(stack, current))
 }
 
 /// Java's `wantsToPickup` for a piglin.
@@ -1814,6 +1894,10 @@ pub(crate) fn save_mob(m: &Mob) -> Value {
             "player": if timer { m.angry_player.map(|p| p.0) } else { None },
             "all_players": m.neutral_universal,
         });
+        // R11: a wolf's `angry_at` may be a mob (its uid), written only then.
+        if let Some(uid) = m.wolf_angry_mob() {
+            v["neutral_anger"]["mob"] = json!(uid);
+        }
     }
     if let Some(p) = &m.phantom {
         v["phantom"] = p.save();
@@ -1980,6 +2064,16 @@ pub(crate) fn load_mob(v: &Value) -> Option<Mob> {
         if matches!(kind, MobKind::Wolf | MobKind::Enderman | MobKind::ZombifiedPiglin) {
             m.provoked = anger["left"].as_f64().filter(|t| t.is_finite()).unwrap_or(0.0).clamp(0.0, 60.0) as f32;
             m.angry_player = anger["player"].as_u64().and_then(|p| u32::try_from(p).ok()).map(PlayerId);
+        }
+        // R11: `readPersistentAngerSaveData` also makes the anger target the
+        // wolf's target.
+        if kind == MobKind::Wolf {
+            let mob = anger["mob"].as_u64().and_then(|u| u32::try_from(u).ok());
+            m.set_wolf_angry_mob(mob);
+            let target = m.angry_player.map(super::mob::goals::Foe::Player).or(mob.map(super::mob::goals::Foe::Mob));
+            if target.is_some() {
+                m.set_wolf_target(target);
+            }
         }
         m.neutral_universal = anger["all_players"] == true;
     }
@@ -2537,6 +2631,64 @@ mod tests {
         e.mobs[b].nether.as_mut().unwrap().offhand = Some(boots);
         e.finish_admiring(b, &nether(vec![]));
         assert!(e.mobs[b].equipment.is_empty());
+    }
+
+    /// v1.0 second gap round R12: `Piglin.canReplaceCurrentItem` and
+    /// `Mob.compareArmor`: gold beats any other material and never loses to
+    /// one; between equals, enchantments, then less wear, then a name; a
+    /// cursed piece stays. A piglin picks up armor it would wear (a
+    /// diamond helmet on a bare head) and puts it on, but not a piece it
+    /// wouldn't (iron over its gold).
+    #[test]
+    fn piglins_replace_worn_armor_as_java_compares_it() {
+        use super::super::equipment::Slot;
+        let mut e = Entities::new(24);
+        let i = swordsman(&mut e);
+        e.mobs[i].equipment = Default::default();
+        let gold = |piece| Stack::new(Item::armor(piece, ArmorMaterial::Gold), 1);
+        let iron = Stack::new(Item::armor(ArmorPiece::Helmet, ArmorMaterial::Iron), 1);
+        let diamond = Stack::new(Item::armor(ArmorPiece::Helmet, ArmorMaterial::Diamond), 1);
+        let m = &mut e.mobs[i];
+        assert_eq!(piglin_replaces_armor(m, &Stack::new(Item::GOLD_INGOT, 1)), None);
+        assert_eq!(piglin_replaces_armor(m, &iron), Some(true), "an empty slot takes anything");
+        m.equipment.set(Slot::Head, Some(iron));
+        assert_eq!(piglin_replaces_armor(m, &diamond), Some(true), "more armor");
+        assert_eq!(piglin_replaces_armor(m, &gold(ArmorPiece::Helmet)), Some(true), "gold is loved");
+        m.equipment.set(Slot::Head, Some(gold(ArmorPiece::Helmet)));
+        assert_eq!(piglin_replaces_armor(m, &diamond), Some(false), "never over gold");
+        let mut worn = gold(ArmorPiece::Helmet);
+        worn.damage = 9;
+        m.equipment.set(Slot::Head, Some(worn));
+        assert_eq!(piglin_replaces_armor(m, &gold(ArmorPiece::Helmet)), Some(true), "less wear");
+        let mut enchanted = gold(ArmorPiece::Helmet);
+        enchanted.enchants.set(crate::enchant::Enchantment::Protection, 1);
+        m.equipment.set(Slot::Head, Some(gold(ArmorPiece::Helmet)));
+        assert_eq!(piglin_replaces_armor(m, &enchanted), Some(true), "more enchantments");
+        let mut cursed = iron;
+        cursed.enchants.set(crate::enchant::Enchantment::BindingCurse, 1);
+        m.equipment.set(Slot::Head, Some(cursed));
+        assert_eq!(piglin_replaces_armor(m, &gold(ArmorPiece::Helmet)), Some(false), "Curse of Binding");
+
+        // An admired gold helmet goes on over the iron one.
+        m.equipment.set(Slot::Head, Some(iron));
+        m.nether.as_mut().unwrap().offhand = Some(gold(ArmorPiece::Helmet));
+        e.finish_admiring(i, &nether(vec![]));
+        assert_eq!(e.mobs[i].equipment.get(Slot::Head), Some(&gold(ArmorPiece::Helmet)));
+
+        // Picking up: a bare head takes a diamond helmet lying in reach.
+        e.villager_griefing = true;
+        e.mobs[i].equipment = Default::default();
+        let at = e.mobs[i].pos;
+        e.items.push(ItemEntity::new(diamond, at, DVec3::ZERO, 0.0, &mut e.rng));
+        let mut events = Vec::new();
+        e.pick_up(i, &mut events);
+        assert_eq!(e.mobs[i].equipment.get(Slot::Head), Some(&diamond));
+        assert!(e.items.is_empty());
+        // Over its gold it leaves an iron one where it lies.
+        e.mobs[i].equipment.set(Slot::Head, Some(gold(ArmorPiece::Helmet)));
+        e.items.push(ItemEntity::new(iron, at, DVec3::ZERO, 0.0, &mut e.rng));
+        e.pick_up(i, &mut events);
+        assert_eq!(e.items.len(), 1);
     }
 
     #[test]

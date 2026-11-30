@@ -894,7 +894,9 @@ impl Entities {
                     player: t.id,
                     damage: amount,
                     knockback: glam::Vec3::ZERO,
-                    java: None,
+                    // v1.0 second gap round R12: `sulfur_cube_hot` is
+                    // `#no_knockback`: the contact pushes nothing.
+                    java: Some(crate::knockback::Hit::default()),
                     cause: HOT_CAUSE,
                 });
             }

@@ -1,12 +1,12 @@
 //! Controls and Mouse Settings: Java 26.3's screens with the options
-//! VoxelCraft has. Controls leaves out Sprint Window, quit shortcuts and the
-//! operator items tab (v1.0 Track 9 added Attack/Destroy and Use Item/Place
-//! Block, Hold or Toggle, and Auto-Jump); Mouse Settings leaves out Allow
-//! Cursor Changes.
+//! VoxelCraft has. Controls leaves out quit shortcuts and the operator items
+//! tab (v1.0 Track 9 added Attack/Destroy and Use Item/Place Block, Hold or
+//! Toggle, and Auto-Jump; v1.0 round 2 R1 Sprint Window); Mouse Settings
+//! leaves out Allow Cursor Changes.
 
 use super::{KeyBinds, OptionsHost, change, close, frac, lerp};
 use crate::app::gui::{OptionList, Rect, Screen, Size, Step, Widget, on_off};
-use crate::app::settings::{SCROLL_STEPS, SENSITIVITY, scroll_sensitivity, scroll_step};
+use crate::app::settings::{SCROLL_STEPS, SENSITIVITY, SPRINT_WINDOW_MAX, scroll_sensitivity, scroll_step};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::app) enum ControlsId {
@@ -17,6 +17,7 @@ pub(in crate::app) enum ControlsId {
     Attack,
     Use,
     AutoJump,
+    SprintWindow,
     Done,
 }
 
@@ -46,10 +47,18 @@ impl<H: OptionsHost> Screen<H> for Controls {
             Widget::button(ControlsId::KeyBinds, z, "Key Binds..."),
             Widget::button(ControlsId::Sneak, z, hold_toggle("Sneak", s.toggle_sneak)),
             Widget::button(ControlsId::Sprint, z, hold_toggle("Sprint", s.toggle_sprint)),
-            // `ControlsScreen.options`: Sneak, Sprint, Attack, Use, Auto-Jump.
+            // `ControlsScreen.options`: Sneak, Sprint, Attack, Use, Auto-Jump,
+            // Sprint Window.
             Widget::button(ControlsId::Attack, z, hold_toggle("Attack/Destroy", s.toggle_attack)),
             Widget::button(ControlsId::Use, z, hold_toggle("Use Item/Place Block", s.toggle_use)),
             Widget::button(ControlsId::AutoJump, z, format!("Auto-Jump: {}", on_off(s.auto_jump))),
+            Widget::slider(
+                ControlsId::SprintWindow,
+                z,
+                sprint_window_label(s.sprint_window),
+                f32::from(s.sprint_window) / f32::from(SPRINT_WINDOW_MAX),
+                u32::from(SPRINT_WINDOW_MAX),
+            ),
         ]);
         list.done(Widget::button(ControlsId::Done, z, "Done"), size)
     }
@@ -64,13 +73,26 @@ impl<H: OptionsHost> Screen<H> for Controls {
             ControlsId::Use => change(host, |s| s.toggle_use = !s.toggle_use),
             ControlsId::AutoJump => change(host, |s| s.auto_jump = !s.auto_jump),
             ControlsId::Done => return close(host),
+            ControlsId::SprintWindow => {}
         }
         Step::Stay
+    }
+
+    fn slide(&mut self, host: &mut H, id: ControlsId, t: f32) {
+        if id == ControlsId::SprintWindow {
+            let ticks = (t.clamp(0.0, 1.0) * f32::from(SPRINT_WINDOW_MAX)).round() as u8;
+            change(host, |s| s.sprint_window = ticks);
+        }
     }
 
     fn back(&mut self, host: &mut H) -> Step<H> {
         close(host)
     }
+}
+
+/// `Options.sprintWindow`'s caption: OFF at 0, else the ticks.
+fn sprint_window_label(ticks: u8) -> String {
+    if ticks == 0 { "Sprint Window: OFF".into() } else { format!("Sprint Window: {ticks}") }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
