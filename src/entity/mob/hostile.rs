@@ -188,6 +188,11 @@ pub(crate) fn tables(kind: MobKind) -> Option<(&'static [G], &'static [Spec], &'
     Some((g, gs, t, ts))
 }
 
+/// `AbstractSkeleton`'s kinds.
+fn skeleton(kind: MobKind) -> bool {
+    kind.is_bow_skeleton() || kind == MobKind::WitherSkeleton
+}
+
 /// `WaterAvoidingRandomStrollGoal`'s speed modifier.
 fn stroll_modifier(kind: MobKind) -> f64 {
     match kind {
@@ -200,7 +205,7 @@ fn stroll_modifier(kind: MobKind) -> f64 {
 fn melee_traits(kind: MobKind) -> (f64, bool) {
     match kind {
         // `AbstractSkeleton.meleeGoal`: `MeleeAttackGoal(this, 1.2, false)`.
-        k if k.is_bow_skeleton() || k == MobKind::WitherSkeleton => (1.2, false),
+        k if skeleton(k) => (1.2, false),
         // `SpiderAttackGoal`: `super(mob, 1.0, true)`.
         MobKind::Spider | MobKind::CaveSpider => (1.0, true),
         _ => (1.0, false),
@@ -825,8 +830,9 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             }
             G::Leap => self.m.leap_can_use(ctx, self.rng),
             G::Melee => {
-                // The skeleton's melee goal is registered only without a bow.
-                if self.m.kind.is_bow_skeleton() && self.m.holds_bow() {
+                // `reassessWeaponGoal` registers the skeleton's melee goal
+                // only without a bow (the wither skeleton's too).
+                if skeleton(self.m.kind) && self.m.holds_bow() {
                     return false;
                 }
                 self.m.hostile_melee_can_use(world, ctx)
@@ -855,7 +861,7 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             // `LeapAtTargetGoal.canContinueToUse`: until it lands.
             G::Leap => !self.m.on_ground,
             G::Melee => {
-                if self.m.kind.is_bow_skeleton() && self.m.holds_bow() {
+                if skeleton(self.m.kind) && self.m.holds_bow() {
                     return false;
                 }
                 self.m.hostile_melee_can_continue(ctx, self.rng)
@@ -1098,6 +1104,7 @@ impl<W: MobWorld + ?Sized> Host for Targets<'_, W> {
 
     fn start(&mut self, goal: usize) {
         let hurt = self.m.last_hurt_by();
+        let alerts = alerts_others(self.m.kind);
         let h = self.m.hostile_goals_mut();
         h.unseen = 0;
         h.unseen_memory = UNSEEN_MEMORY;
@@ -1106,7 +1113,7 @@ impl<W: MobWorld + ?Sized> Host for Targets<'_, W> {
                 let (foe, stamp) = hurt.expect("canUse saw it");
                 h.hurt_by_stamp = stamp;
                 h.unseen_memory = 300;
-                if alerts_others(self.m.kind) {
+                if alerts {
                     h.alert = Some(foe);
                 }
                 Some(foe)

@@ -322,7 +322,7 @@ fn skeletons_avoid_the_sun_by_day_without_a_helmet() {
         let mut e = Entities::new(15);
         let s = spawn(&mut e, MobKind::Skeleton, DVec3::new(0.5, 0.0, 0.5));
         if helmet {
-            e.mobs[s].equipment.set(Slot::Head, Some(Stack::new(Item::LEATHER_HELMET, 1)));
+            e.mobs[s].equipment.set(Slot::Head, Some(Stack::new(Item::TURTLE_HELMET, 1)));
         }
         e.update(0.05, &world, &ctx(Vec::new(), daylight));
         assert_eq!(e.mobs[s].nav.avoid_sun, avoid, "{daylight} {helmet}");
