@@ -43,6 +43,8 @@ fn village(blocks: &[(IVec3, Block)]) -> Village {
 
 fn villager(e: &mut Entities, at: DVec3) -> usize {
     e.spawn(MobKind::Villager, at);
+    // R13b: the sensor's list holds uids, as the entity pass gives them.
+    e.ensure_mob_ids();
     e.mobs.len() - 1
 }
 

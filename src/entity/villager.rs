@@ -2141,7 +2141,10 @@ mod tests {
         let v = e.mobs[0].villager.as_ref().unwrap();
         assert!(v.fleeing);
         assert!(!v.sleeping);
-        assert!(v.goal.unwrap().x < 0.5);
+        // R13b: the panic package walks away from the hostile it knows
+        // (`Mob::panic_walk`), not the village pass.
+        assert!(v.goal.is_none());
+        assert_eq!(v.hostile.map(|h| h.1), Some(DVec3::new(2.0, 0.0, 0.0)));
         e.mobs.pop();
         e.village_time = 0.25;
         step(&mut e, &w);

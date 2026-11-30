@@ -1277,10 +1277,19 @@ fn holding_ground_shouts_the_target_to_raiders_within_eight_blocks() {
     let d = Difficulty::Normal;
     e.difficulty = d;
     e.raids_event_spawn = true;
-    for x in [0.5, 4.5, 14.5] {
+    // The third is beyond 8 blocks and beyond its follow range of the
+    // player; a wall keeps the player out of the others' sight, so only a
+    // shout gives them the target.
+    for x in [0.5, 4.5, 40.5] {
         e.spawn(MobKind::Pillager, DVec3::new(x, f64::from(FLOOR), 60.5));
     }
     e.raids_event_spawn = false;
+    let mut w = w;
+    for x in -12..=48 {
+        for y in FLOOR..FLOOR + 5 {
+            w.grid.set(IVec3::new(x, y, 70), Block::STONE);
+        }
+    }
     e.mobs[0].illager.as_mut().unwrap().raider.patrolling = true;
     e.mobs[0].move_ctl.target = Some(PlayerId::HOST);
     let far = Target::new(PlayerId::HOST, DVec3::new(0.5, f64::from(FLOOR), 80.5), true);
@@ -1290,7 +1299,7 @@ fn holding_ground_shouts_the_target_to_raiders_within_eight_blocks() {
     }
     assert!(e.mobs[0].illager.as_ref().unwrap().holding, "it holds its ground");
     assert_eq!(e.mobs[1].move_ctl.target, Some(PlayerId::HOST), "the raider within 8 heard");
-    assert_ne!(e.mobs[2].move_ctl.target, Some(PlayerId::HOST), "the one 14 away didn't");
+    assert_ne!(e.mobs[2].move_ctl.target, Some(PlayerId::HOST), "the one 40 away didn't");
     // The target comes within 10.
     let near = Target::new(PlayerId::HOST, DVec3::new(0.5, f64::from(FLOOR), 66.5), true);
     let c = ctx(vec![near]);
