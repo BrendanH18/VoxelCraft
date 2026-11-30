@@ -673,6 +673,8 @@ impl Game {
             shield_cooldown: a.session.shield_cooldown_fraction(),
             hearts: self.seat_hearts.get(name).unwrap_or(&NO_HEARTS),
             hardcore: self.hardcore,
+            // Controller players have no options of their own.
+            left_handed: false,
         };
         // Screens cover the hotbar, as Minecraft's do.
         let pad = self.pad_view(name).unwrap_or_default();

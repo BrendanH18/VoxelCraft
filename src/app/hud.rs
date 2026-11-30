@@ -114,6 +114,9 @@ pub(super) struct HudPlayer<'a> {
     pub hearts: &'a super::hearts::Hearts,
     /// v1.0 R2: hardcore hearts (`LevelData.isHardcore`).
     pub hardcore: bool,
+    /// v1.0 R17c: Main Hand is Left: the off-hand slot sits right of the
+    /// hotbar (`Gui.extractItemHotbar`'s `getMainArm().getOpposite()`).
+    pub left_handed: bool,
 }
 
 impl Game {
@@ -333,6 +336,7 @@ impl Game {
             shield_cooldown: self.session.shield_cooldown_fraction(),
             hearts: &self.hearts,
             hardcore: self.hardcore,
+            left_handed: self.settings.left_handed,
         };
         let y0 = self.bar_ui(ui, &hud, now);
         let survival = hud.survival;
@@ -344,7 +348,10 @@ impl Game {
         {
             let scale = self.session.attack_strength(self.body.actions.selected, 0.0);
             if scale < 1.0 {
-                let x = ((sw - HOTBAR_WIDTH) / 2.0).floor() + HOTBAR_WIDTH + 6.0;
+                // v1.0 R17c: on the left for a left-handed player (the
+                // off-hand's slot takes the right).
+                let left = ((sw - HOTBAR_WIDTH) / 2.0).floor();
+                let x = if self.settings.left_handed { left - 22.0 } else { left + HOTBAR_WIDTH + 6.0 };
                 hotbar_attack_indicator(ui, x, y0 + 2.0, scale);
             }
         }
@@ -402,9 +409,10 @@ impl Game {
         // The selected slot's 24 x 24 frame, over its neighbours' frames.
         let sel = x0 + 1.0 + hud.selected as f32 * slot;
         hotbar_selection(ui, sel - 2.0, y0 - 1.0);
-        // The off-hand slot sits left of the hotbar, as Java's does on the left.
+        // The off-hand slot sits left of the hotbar, as Java's does on the
+        // left; v1.0 R17c: right of it for a left-handed player.
         if let Some(stack) = hud.inventory.offhand {
-            let sx = x0 - slot - 4.0;
+            let sx = if hud.left_handed { x0 + total + 2.0 } else { x0 - slot - 4.0 };
             hotbar_strip(ui, sx, y0, slot + 2.0, slot + 2.0);
             style::outline(ui, [sx + 1.0, y0 + 1.0, slot, slot], style::veil(token::SLOT, 0.6));
             draw_stack(ui, sx + 2.0, y0 + 2.0, stack, hud.survival, hud.dial);
