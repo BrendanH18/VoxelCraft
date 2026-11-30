@@ -71,6 +71,7 @@ fn the_nearest_living_list_is_rescanned_every_twenty_ticks() {
     let mut e = Entities::new(5);
     e.spawn(MobKind::Villager, DVec3::ZERO);
     e.spawn(MobKind::Villager, DVec3::new(3.0, 0.0, 0.0));
+    e.ensure_mob_ids();
     e.mob_index.rebuild(&e.mobs);
     let mut first = None;
     for t in 1..=20 {
@@ -84,6 +85,7 @@ fn the_nearest_living_list_is_rescanned_every_twenty_ticks() {
     let uid = e.mobs[1].uid;
     assert_eq!(e.mobs[0].villager.as_ref().unwrap().nearest_living, vec![uid]);
     e.spawn(MobKind::Villager, DVec3::new(0.0, 0.0, 2.0));
+    e.ensure_mob_ids();
     e.mob_index.rebuild(&e.mobs);
     let near = e.mobs[2].uid;
     for _ in 0..19 {
@@ -185,6 +187,7 @@ fn a_trading_partner_takes_the_gaze_lock_at_once() {
     let mut e = Entities::new(8);
     e.spawn(MobKind::Villager, DVec3::ZERO);
     e.spawn(MobKind::Villager, DVec3::new(3.0, 0.0, 0.0));
+    e.ensure_mob_ids();
     let b = e.mobs[1].uid;
     e.mobs[0].walking.lock_with = Some(b);
     e.apply_gaze_lock(0);

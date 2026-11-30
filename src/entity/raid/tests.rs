@@ -1283,7 +1283,7 @@ fn holding_ground_shouts_the_target_to_raiders_within_eight_blocks() {
     e.raids_event_spawn = false;
     e.mobs[0].illager.as_mut().unwrap().raider.patrolling = true;
     e.mobs[0].move_ctl.target = Some(PlayerId::HOST);
-    let far = player_at(DVec3::new(0.5, f64::from(FLOOR), 80.5));
+    let far = Target::new(PlayerId::HOST, DVec3::new(0.5, f64::from(FLOOR), 80.5), true);
     let c = ctx(vec![far]);
     for _ in 0..4 {
         tick(&mut e, &w, &c, d);
@@ -1292,7 +1292,7 @@ fn holding_ground_shouts_the_target_to_raiders_within_eight_blocks() {
     assert_eq!(e.mobs[1].move_ctl.target, Some(PlayerId::HOST), "the raider within 8 heard");
     assert_ne!(e.mobs[2].move_ctl.target, Some(PlayerId::HOST), "the one 14 away didn't");
     // The target comes within 10.
-    let near = player_at(DVec3::new(0.5, f64::from(FLOOR), 66.5));
+    let near = Target::new(PlayerId::HOST, DVec3::new(0.5, f64::from(FLOOR), 66.5), true);
     let c = ctx(vec![near]);
     for _ in 0..4 {
         tick(&mut e, &w, &c, d);
