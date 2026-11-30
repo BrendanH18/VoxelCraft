@@ -39,7 +39,8 @@ impl TexturedBox {
         let v = |x: bool, y: bool, z: bool| {
             Vec3::new(if x { hi.x } else { lo.x }, if y { hi.y } else { lo.y }, if z { hi.z } else { lo.z })
         };
-        let (v0, v1, v2, v3) = (v(false, false, false), v(true, false, false), v(true, true, false), v(false, true, false));
+        let (v0, v1, v2, v3) =
+            (v(false, false, false), v(true, false, false), v(true, true, false), v(false, true, false));
         let (v4, v5, v6, v7) = (v(false, false, true), v(true, false, true), v(true, true, true), v(false, true, true));
         let (w, h, d) = (self.size.x, self.size.y, self.size.z);
         let (u, t) = self.tex_offs;
