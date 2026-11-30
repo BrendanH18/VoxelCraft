@@ -1397,6 +1397,19 @@ impl Entities {
     }
 }
 
+impl Entities {
+    /// Tests: the bees' target selectors and `updatePersistentAnger`
+    /// without their movement (the goal selector's tick count advances).
+    #[cfg(test)]
+    pub(crate) fn bee_targets_only<W: MobWorld + ?Sized>(&mut self, w: &W, ctx: &Ctx) {
+        self.bee_upkeep(w, ctx);
+        for m in self.mobs.iter_mut().filter(|m| m.kind == MobKind::Bee) {
+            m.goals.ticks = m.goals.ticks.wrapping_add(1);
+            m.bee_after_goals(w, ctx, &mut Vec::new());
+        }
+    }
+}
+
 impl Mob {
     /// A sting that hurt: `setHasStung(true)` and `stopBeingAngry`.
     pub(crate) fn bee_stung(&mut self) {

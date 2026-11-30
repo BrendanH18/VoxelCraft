@@ -326,8 +326,7 @@ impl Entities {
         for i in 0..self.mobs.len() {
             let m = &self.mobs[i];
             let (lo, hi) = m.aabb();
-            if m.alive() && m.bee.is_some() && lo.cmplt(max).all() && hi.cmpgt(min).all() && m.bee_target().is_none()
-            {
+            if m.alive() && m.bee.is_some() && lo.cmplt(max).all() && hi.cmpgt(min).all() && m.bee_target().is_none() {
                 // `Util.getRandom(players, level.getRandom())`.
                 let pick = players[self.rng.next_int(players.len() as u32) as usize];
                 self.mobs[i].set_bee_target_player(pick);

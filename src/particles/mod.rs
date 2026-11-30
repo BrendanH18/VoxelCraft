@@ -567,11 +567,9 @@ impl Request {
                 sound: j["sound"] == true,
             },
             "nc" => Request::Nectar { pos: v("p")? },
-            "td" => Request::Terrain {
-                pos: v("p")?,
-                block: block()?,
-                count: u8::try_from(j["n"].as_u64()?).ok()?.min(64),
-            },
+            "td" => {
+                Request::Terrain { pos: v("p")?, block: block()?, count: u8::try_from(j["n"].as_u64()?).ok()?.min(64) }
+            }
             "cf" => Request::Composter { cell: c("p")? },
             "gr" => Request::Growth {
                 cell: c("p")?,

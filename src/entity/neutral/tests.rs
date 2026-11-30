@@ -191,7 +191,7 @@ fn angry_endermen_and_zombified_piglins_go_for_their_attacker_not_the_nearest_pl
 /// update runs.
 fn sense(e: &mut Entities, kind: MobKind, c: &Ctx) {
     if kind == MobKind::Bee {
-        e.update(0.05, &grid(), c);
+        e.bee_targets_only(&grid(), c);
     } else {
         e.neutral_sense(&grid(), c);
     }

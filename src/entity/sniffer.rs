@@ -371,7 +371,98 @@ impl Entities {
                 {
                     s.reset();
                 }
-                // The running scent or sniff (`RunOne` holds it).
+                let walk = m.walking.walk;
+                // `updateActivity`: `DIG`, `SNIFF`, else `IDLE`.
+                let dig = !panicking && walk.is_none() && s.digging;
+                let sniff = !panicking && s.target.is_some() && walk.is_some();
+                // Start what the active activity may start (`updateActivity`
+                // ran at the end of the last tick).
+                if s.behaviour == Behaviour::None {
+                    if dig && s.cooldown == 0 && can_sniff(m, ctx) {
+                        // `Digging(160, 180)`.
+                        s.behaviour = Behaviour::Digging;
+                        s.left = 160 + self.rng.next_int(21) as u16;
+                        s.switch(DIGGING, s.left);
+                    } else if dig && s.cooldown > 0 {
+                        // `FinishedDigging(40)`.
+                        s.behaviour = Behaviour::Finished;
+                        s.left = 40;
+                        s.switch(RISING, 40);
+                    } else if sniff && !dig && can_sniff(m, ctx) {
+                        // `Searching` (600).
+                        s.behaviour = Behaviour::Searching;
+                        s.left = 600;
+                        s.switch(SEARCHING, 600);
+                    } else if !dig && !sniff && !s.digging && s.happy && !matches!(s.pose, SCENTING | SNIFFING) {
+                        // `FeelingHappy(40, 100)`.
+                        s.behaviour = Behaviour::Happy;
+                        s.left = 40 + self.rng.next_int(61) as u16;
+                        s.switch(HAPPY, s.left);
+                    }
+                } else {
+                    // `tickOrStop`: time out, or `canStillUse`.
+                    s.left = s.left.saturating_sub(1);
+                    let timed_out = s.left == 0;
+                    match s.behaviour {
+                        Behaviour::Searching => {
+                            let ok = can_sniff(m, ctx);
+                            if !ok {
+                                s.switch(IDLE, 100);
+                            }
+                            let on = walk
+                                .and_then(|w| match w.to {
+                                    super::mob::brain_walk::WalkTo::Point(p) => Some(p.floor().as_ivec3()),
+                                    _ => None,
+                                })
+                                .is_some_and(|c| Some(c) == s.target);
+                            if !ok || !on || timed_out {
+                                // `Searching.stop`: dig if it can here.
+                                if can_dig(w, m, &s, ctx, d) && can_sniff(m, ctx) {
+                                    s.digging = true;
+                                }
+                                m.set_walk(None);
+                                m.stop_navigation();
+                                s.target = None;
+                                s.behaviour = Behaviour::None;
+                            }
+                        }
+                        Behaviour::Digging => {
+                            let love = m.animal.as_ref().is_some_and(|a| a.love > 0.0);
+                            if timed_out {
+                                s.cooldown = 9600;
+                                s.behaviour = Behaviour::None;
+                            } else if !s.digging || !can_dig(w, m, &s, ctx, d) || love {
+                                s.reset();
+                                s.behaviour = Behaviour::None;
+                            }
+                        }
+                        Behaviour::Finished => {
+                            if timed_out || !s.digging {
+                                // `onDiggingComplete`: the block under its feet
+                                // (`getOnPos`) joins the explored, newest first.
+                                s.switch(IDLE, 100);
+                                if timed_out {
+                                    let on = (m.pos - DVec3::Y * 0.2).floor().as_ivec3();
+                                    s.explored.truncate(20);
+                                    s.explored.insert(0, (d, on));
+                                }
+                                s.digging = false;
+                                s.happy = true;
+                                s.behaviour = Behaviour::None;
+                            }
+                        }
+                        Behaviour::Happy => {
+                            if timed_out {
+                                s.switch(IDLE, 100);
+                                s.happy = false;
+                                s.behaviour = Behaviour::None;
+                            }
+                        }
+                        Behaviour::None => {}
+                    }
+                }
+                // Then the idle `RunOne`'s running scent or sniff ticks (Java's
+                // brain starts behaviours before it ticks the running ones).
                 if matches!(s.pose, SCENTING | SNIFFING) && s.behaviour == Behaviour::None {
                     let sniffing = s.pose == SNIFFING;
                     if sniffing && !can_sniff(m, ctx) {
@@ -400,95 +491,6 @@ impl Entities {
                             }
                         }
                     }
-                }
-                let walk = m.walking.walk;
-                // `updateActivity`: `DIG`, `SNIFF`, else `IDLE`.
-                let dig = !panicking && walk.is_none() && s.digging;
-                let sniff = !panicking && s.target.is_some() && walk.is_some();
-                // Start what the active activity may start.
-                if s.behaviour == Behaviour::None {
-                    if dig && s.cooldown == 0 && can_sniff(m, ctx) {
-                        // `Digging(160, 180)`.
-                        s.behaviour = Behaviour::Digging;
-                        s.left = 160 + self.rng.next_int(21) as u16;
-                        s.switch(DIGGING, s.left);
-                    } else if dig && s.cooldown > 0 {
-                        // `FinishedDigging(40)`.
-                        s.behaviour = Behaviour::Finished;
-                        s.left = 40;
-                        s.switch(RISING, 40);
-                    } else if sniff && !dig && can_sniff(m, ctx) {
-                        // `Searching` (600).
-                        s.behaviour = Behaviour::Searching;
-                        s.left = 600;
-                        s.switch(SEARCHING, 600);
-                    } else if !dig && !sniff && !s.digging && s.happy && !matches!(s.pose, SCENTING | SNIFFING) {
-                        // `FeelingHappy(40, 100)`.
-                        s.behaviour = Behaviour::Happy;
-                        s.left = 40 + self.rng.next_int(61) as u16;
-                        s.switch(HAPPY, s.left);
-                    }
-                    continue;
-                }
-                // `tickOrStop`: time out, or `canStillUse`.
-                s.left = s.left.saturating_sub(1);
-                let timed_out = s.left == 0;
-                match s.behaviour {
-                    Behaviour::Searching => {
-                        let ok = can_sniff(m, ctx);
-                        if !ok {
-                            s.switch(IDLE, 100);
-                        }
-                        let on = walk
-                            .and_then(|w| match w.to {
-                                super::mob::brain_walk::WalkTo::Point(p) => Some(p.floor().as_ivec3()),
-                                _ => None,
-                            })
-                            .is_some_and(|c| Some(c) == s.target);
-                        if !ok || !on || timed_out {
-                            // `Searching.stop`: dig if it can here.
-                            if can_dig(w, m, &s, ctx, d) && can_sniff(m, ctx) {
-                                s.digging = true;
-                            }
-                            m.set_walk(None);
-                            m.stop_navigation();
-                            s.target = None;
-                            s.behaviour = Behaviour::None;
-                        }
-                    }
-                    Behaviour::Digging => {
-                        let love = m.animal.as_ref().is_some_and(|a| a.love > 0.0);
-                        if timed_out {
-                            s.cooldown = 9600;
-                            s.behaviour = Behaviour::None;
-                        } else if !s.digging || !can_dig(w, m, &s, ctx, d) || love {
-                            s.reset();
-                            s.behaviour = Behaviour::None;
-                        }
-                    }
-                    Behaviour::Finished => {
-                        if timed_out || !s.digging {
-                            // `onDiggingComplete`: the block under its feet
-                            // (`getOnPos`) joins the explored, newest first.
-                            s.switch(IDLE, 100);
-                            if timed_out {
-                                let on = (m.pos - DVec3::Y * 0.2).floor().as_ivec3();
-                                s.explored.truncate(20);
-                                s.explored.insert(0, (d, on));
-                            }
-                            s.digging = false;
-                            s.happy = true;
-                            s.behaviour = Behaviour::None;
-                        }
-                    }
-                    Behaviour::Happy => {
-                        if timed_out {
-                            s.switch(IDLE, 100);
-                            s.happy = false;
-                            s.behaviour = Behaviour::None;
-                        }
-                    }
-                    Behaviour::None => {}
                 }
             }
             let m = &mut self.mobs[i];

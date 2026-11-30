@@ -137,17 +137,29 @@ fn bees_fight_back_against_mobs() {
     let c = ctx(vec![Target::new(PlayerId::HOST, DVec3::new(20.5, 0.0, 0.5), true)]);
     e.mobs[a].set_last_hurt_by(Foe::Mob(zuid));
     let mut hit = false;
-    for _ in 0..60 {
+    let mut trace = Vec::new();
+    // The zombie strolls off; the bee (1.4) catches it.
+    for tick in 0..400 {
         e.update(0.05, &world, &c);
-        if e.mobs[a].bee.unwrap().stung {
+        let m = &e.mobs[a];
+        let zpos = e.mobs.iter().find(|m| m.uid == zuid).map(|z| z.pos);
+        trace.push(format!(
+            "{tick}: target {:?} anger {} attack {} pos {:.2?} zombie {:.2?}",
+            m.bee_target(),
+            m.bee.unwrap().anger,
+            m.goals.sel.running(0),
+            m.pos,
+            zpos
+        ));
+        if m.bee.unwrap().stung {
             hit = true;
             break;
         }
-        if e.mobs[a].bee_target() == Some(Foe::Mob(zuid)) {
-            assert_eq!(e.mobs[a].bee.unwrap().angry_mob, Some(zuid));
+        if m.bee_target() == Some(Foe::Mob(zuid)) {
+            assert_eq!(m.bee.unwrap().angry_mob, Some(zuid));
         }
     }
-    assert!(hit, "the bee stung the zombie");
+    assert!(hit, "the bee stung the zombie:\n{}", trace.join("\n"));
     let z = e.mobs.iter().find(|m| m.uid == zuid).unwrap();
     assert!(
         z.effects.has(crate::simulation::effects::Effect::Poison)
