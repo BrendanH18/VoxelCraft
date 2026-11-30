@@ -30,6 +30,8 @@ pub mod mining;
 pub mod music;
 pub mod optimize;
 pub mod particles;
+#[cfg(test)]
+mod perf_probe;
 pub mod performance;
 pub mod physics;
 pub mod player;

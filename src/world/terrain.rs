@@ -46,7 +46,7 @@ pub(in crate::world) use density::Carved;
 #[cfg(test)]
 mod gen5_tests;
 #[cfg(test)]
-mod golden_v5;
+pub(crate) mod golden_v5;
 #[cfg(test)]
 mod m3_corpus;
 #[cfg(test)]
