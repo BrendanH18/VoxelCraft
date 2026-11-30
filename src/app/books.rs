@@ -682,7 +682,14 @@ mod cursor_tests {
     use super::*;
 
     fn editor(text: &str) -> BookEdit {
-        BookEdit { slot: 0, pages: vec![text.to_string()], page: 0, signing: None, caret: text.len(), anchor: text.len() }
+        BookEdit {
+            slot: 0,
+            pages: vec![text.to_string()],
+            page: 0,
+            signing: None,
+            caret: text.len(),
+            anchor: text.len(),
+        }
     }
 
     /// R15c (AUT-04c): `MultiLineEditBox` types at its cursor, over a
