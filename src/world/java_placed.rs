@@ -389,11 +389,20 @@ pub(super) struct Base<'g> {
     /// the floor each monument column leaves, which the replant reads.
     snapshot: Option<(Box<[Block; CHUNK_VOLUME]>, IVec3)>,
     floors: FxHashMap<(i32, i32), i32>,
+    /// R7c: the sulfur caves' strata noise, once a stone block needs it.
+    sulfur: Option<Perlin>,
 }
 
 impl<'g> Base<'g> {
     pub(super) fn new(g: &'g Generator) -> Self {
-        Self { g, carved: Carved::new(g), columns: FxHashMap::default(), snapshot: None, floors: FxHashMap::default() }
+        Self {
+            g,
+            carved: Carved::new(g),
+            columns: FxHashMap::default(),
+            snapshot: None,
+            floors: FxHashMap::default(),
+            sulfur: None,
+        }
     }
 
     pub(super) fn column(&mut self, x: i32, z: i32) -> Column {
@@ -415,7 +424,17 @@ impl<'g> Base<'g> {
         if p.y > col.height && p.y >= SEA_LEVEL {
             return Block::AIR;
         }
-        self.carved.block(p)
+        let b = self.carved.block(p);
+        // R7c: the sulfur caves' cinnabar and sulfur strata (surface
+        // rules, painted before features), which their spikes grow from.
+        if matches!(b, Block::STONE | Block::DEEPSLATE) && self.g.generation >= super::Generation::V5 {
+            let g = self.g;
+            let noise = self.sulfur.get_or_insert_with(|| g.sulfur_noise());
+            if let Some(band) = g.sulfur_band(noise, &col, p) {
+                return band;
+            }
+        }
+        b
     }
 
     /// The first free height of a Java heightmap over the terrain (the sea
@@ -1023,6 +1042,34 @@ mod order_tests {
         assert!(alone.heightmap("WORLD_SURFACE_WG", p.x, p.z) < p.y);
     }
 
+    /// Generation 7's sulfur caves hold Java's speleothem spikes, and
+    /// ceiling vines hang in its lush caves.
+    #[test]
+    fn generation_7_places_sulfur_spikes_and_ceiling_vines() {
+        let g = Generator::with_generation(42, Dimension::Overworld, Generation::V7);
+        let count = |biome: Biome, pred: &dyn Fn(Block) -> bool| {
+            let at = g.nearest_biome(IVec2::ZERO, biome, 20_000).expect("biome");
+            // The 2 × 2 × 2 chunks round the spot, as R7b's test takes them.
+            let c = crate::world::chunk::chunk_of(at - IVec3::splat(CHUNK_SIZE_I / 2));
+            let mut n = 0;
+            for i in 0..8 {
+                let data = g.generate(c + IVec3::new(i & 1, (i >> 1) & 1, (i >> 2) & 1));
+                for j in 0..CHUNK_VOLUME {
+                    if pred(data.get(j % 32, j / 1024, j / 32 % 32)) {
+                        n += 1;
+                    }
+                }
+            }
+            n
+        };
+        let spikes = count(Biome::SulfurCaves, &|b| crate::world::gen5_blocks::spike_of(b.canonical()).is_some());
+        let vines = count(Biome::LushCaves, &|b| b == crate::world::overworld_blocks::CEILING_VINE);
+        let walls = count(Biome::LushCaves, &|b| crate::world::overworld_blocks::vine_wall(b).is_some());
+        eprintln!("sulfur caves: {spikes} spikes; lush caves: {vines} ceiling vines, {walls} wall vines");
+        assert!(spikes > 0, "sulfur spikes");
+        assert!(vines > 0, "ceiling vines");
+    }
+
     /// A forest's and a lush cave's chunks are the same whichever order
     /// they generate in, and whichever generator (cache) makes them.
     #[test]
@@ -1118,6 +1165,27 @@ mod r7c_capture_places {
                 let h = g.terrain_column(p.x, p.z).height.max(SEA_LEVEL);
                 println!("{}: {} {} {}  pose {},{},{},180,-35", biome.name(), p.x, h, p.z, p.x, h + 22, p.z + 30);
             }
+            // The spot of the most of it in sight: of a few nearest spots
+            // from origins round spawn, the one whose 64-block square north
+            // of the camera is most of this biome.
+            let mut best = (0, IVec3::ZERO);
+            for i in 0..16 {
+                let from = IVec2::new((i % 4) * 1536 - 2304, (i / 4) * 1536 - 2304);
+                let Some(p) = g.nearest_biome(from, biome, 3_000) else { continue };
+                for (ox, oz) in [(0, 0), (24, 0), (-24, 0), (0, 24), (0, -24), (24, 24), (-24, -24)] {
+                    let c = IVec3::new(p.x + ox, 0, p.z + oz);
+                    let n = (0..8)
+                        .flat_map(|a| (0..8).map(move |b| (a, b)))
+                        .filter(|&(a, b)| g.terrain_column(c.x - 28 + a * 8, c.z - 56 + b * 8).biome == biome)
+                        .count();
+                    if n > best.0 {
+                        best = (n, c);
+                    }
+                }
+            }
+            let c = best.1;
+            let h = g.terrain_column(c.x, c.z).height.max(SEA_LEVEL);
+            println!("{} (most in sight, {}/64): pose {},{},{},180,-30", biome.name(), best.0, c.x, h + 18, c.z);
         }
     }
 }
