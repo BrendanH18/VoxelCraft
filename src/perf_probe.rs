@@ -417,3 +417,44 @@ fn time_stream_hotspot_rd8() {
 fn time_stream_nether_rd8() {
     time_stream(Dimension::Nether, 0.0, 0.0, 8);
 }
+
+/// Natural spawning's structure lookup (`MobWorld::structures_near`, 160
+/// blocks round the player, once a tick) along the `streaming` scene's
+/// route of seed 12345, 12 blocks a second for 60 seconds, while the
+/// shared structure cache is churned the way generation churns it: each
+/// tick, the structures round four chunk columns of the area streaming
+/// would be generating (up to 256 blocks out). Only the lookups are timed.
+#[test]
+#[ignore = "timing for A/B runs"]
+fn time_structure_lookups() {
+    use crate::entity::MobWorld;
+    let g = Arc::new(Generator::new(12345));
+    let world = World::new_headless(Arc::clone(&g), Default::default(), 2);
+    let mut rng = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = move || {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        rng
+    };
+    let (mut total, mut worst, mut over_5ms) = (0.0f64, 0.0f64, 0);
+    let ticks = 1200;
+    for tick in 0..ticks {
+        let t = f64::from(tick) * 0.05;
+        let p = IVec3::new((t * 12.0) as i32, 80, ((t * 0.08).sin() * 32.0) as i32);
+        for _ in 0..4 {
+            let dx = (next() % 513) as i32 - 256;
+            let dz = (next() % 513) as i32 - 256;
+            std::hint::black_box(g.temples.near(&g, p + IVec3::new(dx, 0, dz), 32));
+        }
+        let start = std::time::Instant::now();
+        std::hint::black_box(world.structures_near(p, 160));
+        let ms = start.elapsed().as_secs_f64() * 1e3;
+        total += ms;
+        worst = worst.max(ms);
+        over_5ms += u32::from(ms > 5.0);
+    }
+    time("structure_lookup_mean", total / f64::from(ticks), "ms/tick");
+    time("structure_lookup_max", worst, "ms");
+    time("structure_lookup_ticks_over_5ms", f64::from(over_5ms), "ticks");
+}
