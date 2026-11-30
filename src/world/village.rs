@@ -361,6 +361,13 @@ impl jigsaw::Palette for V4Palette {
 /// don't stand.
 struct V7Palette(Style);
 
+/// R8c: the placed feature a generation 4+ piece places as a patch, if it
+/// is one of the village feature elements Java places that way.
+fn patch_name(piece: &Placed) -> Option<&'static str> {
+    let name = catalogue::library().templates[piece.template as usize].name.strip_prefix("feature:")?;
+    Generator::is_village_patch(name).then_some(name)
+}
+
 /// Each Java village template's bed colours.
 fn java_beds() -> &'static FxHashMap<&'static str, Vec<crate::color::DyeColor>> {
     static BEDS: std::sync::OnceLock<FxHashMap<&'static str, Vec<crate::color::DyeColor>>> = std::sync::OnceLock::new();
@@ -394,6 +401,11 @@ impl jigsaw::Palette for V7Palette {
         V4Palette(self.0).role(role)
     }
     fn process_at(&self, block: Block, at: IVec3, piece: &Placed, existing: Block) -> Option<Block> {
+        // R8c: a plant patch element is placed as Java's feature after the
+        // pieces ([`Village::paint`]), not as its catalogue cell.
+        if patch_name(piece).is_some() {
+            return None;
+        }
         V4Palette(self.0).process_at(block, at, piece, existing)
     }
     fn door(&self, facing: Facing, upper: bool) -> Block {
@@ -624,6 +636,25 @@ impl Village {
         }))
     }
 
+    /// R8c (generation 7): the plant patches of the village's feature
+    /// elements (`FeaturePoolElement.place` with Java's placed features:
+    /// `flower_plain`, `patch_berry_bush`, `patch_taiga_grass`,
+    /// `patch_cactus`) that reach the chunk at `base`, in piece order, on
+    /// the pieces painted before them.
+    fn place_patches(&self, g: &Generator, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3) {
+        let covered = |q: IVec3| self.placed.iter().any(|p| patch_name(p).is_none() && p.bounds.contains(q));
+        for p in &self.placed {
+            let Some(name) = patch_name(p) else { continue };
+            let o = p.bounds.min;
+            // Seven blocks across, three up or down, and a cactus' four.
+            let reach = |v: i32, lo: i32, below: i32, above: i32| v + above >= lo && v - below < lo + CHUNK_SIZE_I;
+            if !reach(o.x, base.x, 7, 7) || !reach(o.z, base.z, 7, 7) || !reach(o.y, base.y, 3, 7) {
+                continue;
+            }
+            g.place_village_patch(name, o, p.seed ^ 0x9A7C_F10E, blocks, base, &covered);
+        }
+    }
+
     fn paint(&self, g: &Generator, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3) {
         if self.v4 {
             let surface = |x: i32, z: i32| g.terrain_column(x, z).height.max(SEA_LEVEL - 1);
@@ -633,6 +664,9 @@ impl Village {
             let palette: &dyn jigsaw::Palette =
                 if g.generation >= Generation::V7 { &jigsaw::NoFoundation(&v7) } else { &v4 };
             jigsaw::paint(catalogue::library(), &self.placed, palette, &ground, blocks, base);
+            if g.generation >= Generation::V7 {
+                self.place_patches(g, blocks, base);
+            }
             return;
         }
         if !self.placed.is_empty() {
