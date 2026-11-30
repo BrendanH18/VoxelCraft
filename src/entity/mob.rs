@@ -23,6 +23,10 @@ mod drowned;
 mod endermite;
 pub(crate) mod equine;
 mod eyes;
+pub(crate) mod feline;
+pub(crate) mod llama;
+mod parrot;
+mod rabbit;
 pub(crate) use eyes::baby_shape;
 mod frog;
 pub(crate) mod goals;
@@ -1652,6 +1656,8 @@ pub struct Mob {
 pub(crate) enum JavaGoals {
     Dolphin(dolphin::Goals),
     Turtle(turtle::Goals),
+    /// R11c: cats and ocelots ([`feline`]).
+    Feline(feline::Goals),
     /// v1.0 second gap round R12b: the zombies' table goals.
     Zombie(chase::ZombieGoals),
     /// v1.0 second gap round R12c: the skeletons', creepers' and spiders'
@@ -1847,6 +1853,7 @@ impl Mob {
             java_goals: match kind {
                 MobKind::Dolphin => Some(Box::new(JavaGoals::Dolphin(Default::default()))),
                 MobKind::Turtle => Some(Box::new(JavaGoals::Turtle(Default::default()))),
+                MobKind::Cat | MobKind::Ocelot => Some(Box::new(JavaGoals::Feline(Default::default()))),
                 _ => None,
             },
             attrs: Default::default(),
@@ -3344,22 +3351,14 @@ impl Mob {
             Some(pre) => Some(pre),
             None => registered::registered(self.kind).then(|| self.run_goals(world, ctx, rng)),
         };
-        if self.ocelot.is_some() {
-            let base = self.run_goals(world, ctx, rng);
-            if let Some(wish) = self.ocelot_think(world, rng, events) {
-                return wish;
-            }
-            if let Some(wish) = base {
-                let s = self.ocelot.as_mut().unwrap();
-                s.crouching = wish.0.is_some()
-                    && self
-                        .goals
-                        .running
-                        .is_some_and(|i| matches!(goals::table(self.kind)[i as usize].goal, goals::Goal::Tempt));
-                s.sprinting =
-                    wish.0.is_some() && self.goals.avoiding.is_some_and(|(_, at)| at.distance_squared(self.pos) < 49.0);
-                return wish;
-            }
+        // R11c: cats and ocelots run their whole tables on the shared
+        // selector (`mob::feline`); after it, `customServerAiStep`'s pose
+        // and the attack goal's bite.
+        if matches!(self.kind, MobKind::Cat | MobKind::Ocelot) {
+            self.feline_after_goals(registered_goals.flatten(), events);
+        }
+        if self.kind == MobKind::Rabbit {
+            self.rabbit_after_goals(world, rng, events);
         }
         if self.panda.is_some() {
             let base = self.run_goals(world, ctx, rng);
@@ -3436,7 +3435,6 @@ impl Mob {
             return self.frog_steer(dt, world, ctx, rng);
         }
         if self.panda.is_none()
-            && self.ocelot.is_none()
             && self.fox.is_none()
             && let Some(wish) = registered_goals.unwrap_or_else(|| self.run_goals(world, ctx, rng))
         {
@@ -4556,7 +4554,17 @@ impl Mob {
             if matches!(self.kind, MobKind::Chicken | MobKind::Parrot) {
                 self.vel.y = self.vel.y.max(-2.5); // flaps its way down
             }
-            if matches!(self.kind, MobKind::Spider | MobKind::CaveSpider)
+            // R11c: `handleRelativeFrictionAndCalculateMovement`: a mob that
+            // walks on powder snow, jumping (`ClimbOnTopOfPowderSnowGoal`)
+            // while in it, rises 0.2 a tick.
+            let climb_snow = std::mem::take(&mut self.goals.climb_snow);
+            if climb_snow
+                && self.alive()
+                && self.walks_on_powder_snow()
+                && physics::touches_block(world, self.pos, shape, |b| b == crate::world::scaffolding::POWDER_SNOW)
+            {
+                self.vel.y = 4.0;
+            } else if matches!(self.kind, MobKind::Spider | MobKind::CaveSpider)
                 && self.blocked
                 && wish.is_some()
                 && self.alive()
@@ -4963,6 +4971,8 @@ impl Mob {
     }
 }
 
+#[cfg(test)]
+mod r11c_tests;
 #[cfg(test)]
 mod r12_flee_sun_tests;
 #[cfg(test)]

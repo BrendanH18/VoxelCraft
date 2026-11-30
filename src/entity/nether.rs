@@ -853,6 +853,14 @@ impl Entities {
         self.player_hurts = self.player_hurts.wrapping_add(1);
         let stamp = self.player_hurts;
         self.mobs[i].wolf_hurt_by(super::mob::goals::Foe::Mob(attacker), stamp);
+        // R11c: a llama's own `getLastHurtByMob` (`mob::llama`), and a
+        // wandering trader's, which its trader llamas defend it from.
+        self.mobs[i].llama_hurt_by(super::mob::goals::Foe::Mob(attacker), stamp);
+        if self.mobs[i].kind == MobKind::WanderingTrader
+            && let Some(id) = self.mobs[i].villager.as_ref().map(|v| v.id)
+        {
+            self.trader_hurt_by.insert(id, (super::mob::goals::Foe::Mob(attacker), stamp));
+        }
     }
 
     /// A player opened a container or broke a block piglins guard at `at`:

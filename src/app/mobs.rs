@@ -194,6 +194,13 @@ impl Game {
             {
                 mob.set_farm_variant(v);
             }
+            // R11c: a tame cat sitting or lying, for the capture scenes.
+            if let Some((_, spec)) = villagers.iter().find(|(at, _)| *at == i)
+                && matches!(spec.as_str(), "sitting" | "lying")
+                && let Some(mob) = self.mobs.entities.mobs.last_mut()
+            {
+                mob.pose_cat_for_capture(spec == "lying");
+            }
             // v1.0 gap Track 7b: a baby for the capture scenes' baby models.
             if babies.contains(&i)
                 && let Some(mob) = self.mobs.entities.mobs.last_mut()
@@ -238,6 +245,11 @@ impl Game {
             in_water: self.session.player.in_water,
             swimming: self.session.player.swimming,
             time_since_rest: self.session.vitals.time_since_rest,
+            // R11c: `isSleeping` and `getSleepTimer()` (cats relax on it).
+            sleeping: self.session.sleeping.is_some(),
+            sleep_ticks: self.session.sleeping.map_or(0, |t| (t * 20.0) as u32),
+            flying: self.session.player.flying,
+            in_powder_snow: self.session.player.in_powder_snow,
             sprinting: self.session.player.sprinting,
             blocking: self.session.blocking(),
             fall_flying: self.session.player.fall_flying,

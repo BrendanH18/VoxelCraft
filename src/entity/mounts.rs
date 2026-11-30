@@ -1534,41 +1534,86 @@ impl Entities {
     /// of other mobs: the spit target (`LlamaHurtByTargetGoal`,
     /// `LlamaAttackWolfGoal`) for `RangedAttackGoal`, which aims and spits
     /// here while it runs, and `LlamaFollowCaravanGoal.canUse`'s search.
-    pub(super) fn tick_llamas(&mut self, ctx: &super::Ctx) {
+    pub(super) fn tick_llamas<W: super::MobWorld + ?Sized>(&mut self, world: &W, ctx: &super::Ctx) {
         if !self.mobs.iter().any(|m| matches!(m.kind, MobKind::Llama | MobKind::TraderLlama)) {
             return;
         }
         self.ensure_mob_ids();
-        // Spitting: Java's LlamaSpit, 1.5 blocks a tick with a little spread.
+        // R11c: each llama's target selector (`mob::llama`), before the
+        // mobs think, with what it can see around it.
+        self.mob_index.rebuild(&self.mobs);
+        let peaceful = self.difficulty == crate::simulation::difficulty::Difficulty::Peaceful;
         for i in 0..self.mobs.len() {
             let m = &self.mobs[i];
-            if !m.simulation_active || m.kind != MobKind::Llama || !m.alive() || m.baby {
+            if !m.simulation_active || !m.kind.is_llama() || !m.alive() {
                 continue;
             }
-            let player = m.angry_player.and_then(|id| ctx.players.iter().find(|t| t.id == id && t.targetable));
+            let (pos, uid) = (m.pos, m.uid);
+            let target = m.llama_target();
+            let mut seen = Vec::new();
+            let push = |o: &Mob, seen: &mut Vec<super::mob::llama::Seen>| {
+                if o.uid != uid && !seen.iter().any(|s: &super::mob::llama::Seen| s.uid == o.uid) {
+                    seen.push(super::mob::llama::Seen {
+                        uid: o.uid,
+                        kind: o.kind,
+                        pos: o.pos,
+                        eye: o.eye_height(),
+                        alive: o.alive(),
+                        tame: o.animal.as_ref().is_some_and(|a| a.owner.is_some()),
+                    });
+                }
+            };
+            self.mob_index.visit(pos, 42.0, |j| {
+                let o = &self.mobs[j];
+                if matches!(o.kind, MobKind::Wolf) || o.kind.is_zombie() || o.illager.is_some() {
+                    push(o, &mut seen);
+                }
+            });
+            let ai = m.llama_ai();
+            let wanted = [target, ai.and_then(|a| a.hurt.map(|h| h.0)), ai.and_then(|a| a.trader_hurt.map(|h| h.0))];
+            for foe in wanted.into_iter().flatten() {
+                if let super::mob::goals::Foe::Mob(u) = foe
+                    && let Some(o) = self.mobs.iter().find(|o| o.uid == u)
+                {
+                    push(o, &mut seen);
+                }
+            }
+            // The trader that leads a trader llama (`getLeashHolder() instanceof
+            // WanderingTrader`), and its last attacker.
+            let trader_hurt = m
+                .trader
+                .as_ref()
+                .filter(|_| m.kind == MobKind::TraderLlama && m.leash.is_none() && m.leash_pos.is_some())
+                .and_then(|t| self.trader_hurt_by.get(&t.leader).copied());
+            let full = super::mob::selector::full_update(m.goals.ticks, uid);
+            let mut rng =
+                crate::entity::Rng::new(u64::from(uid) << 32 ^ u64::from(m.goals.ticks) ^ 0x11A3_A5B1_7000_0001);
+            let m = &mut self.mobs[i];
+            m.llama_ai_mut().trader_hurt = trader_hurt;
+            m.llama_targets(world, ctx, &seen, peaceful, full, &mut rng);
+        }
+        // Spitting: Java's LlamaSpit, 1.5 blocks a tick with a little spread,
+        // at `getTarget()` (`Llama.spit` aims a third of the way up it).
+        for i in 0..self.mobs.len() {
+            let m = &self.mobs[i];
+            if !m.simulation_active || !m.kind.is_llama() || !m.alive() || m.baby {
+                continue;
+            }
             // v1.0 gap Track 2d: `RangedAttackGoal.tick` looks at the target's
             // eyes every tick it runs (`setLookAt(target, 30, 30)`).
-            let mut eye = player.map(|t| t.eye());
-            let target = if let Some(t) = player {
-                // Java aims at a third of the target's height.
-                Some(t.pos + DVec3::Y * 0.6)
-            } else {
-                // Java's LlamaAttackWolfGoal: wild wolves in range get spat at.
-                self.mobs
+            let target = match m.llama_target() {
+                Some(super::mob::goals::Foe::Player(id)) => ctx
+                    .players
                     .iter()
-                    .filter(|w| {
-                        w.kind == MobKind::Wolf
-                            && w.alive()
-                            && w.animal.as_ref().is_some_and(|a| a.owner.is_none())
-                            && w.pos.distance_squared(m.pos) < 16.0 * 16.0
-                    })
-                    .min_by(|a, b| a.pos.distance_squared(m.pos).total_cmp(&b.pos.distance_squared(m.pos)))
-                    .map(|w| {
-                        eye = Some(w.look_eye());
-                        w.pos + DVec3::Y * (w.shape().height / 3.0)
-                    })
+                    .find(|t| t.id == id && t.targetable)
+                    .map(|t| (t.pos + DVec3::Y * (t.shape.height / 3.0), t.eye())),
+                Some(super::mob::goals::Foe::Mob(u)) => self
+                    .mobs
+                    .iter()
+                    .find(|o| o.uid == u && o.alive())
+                    .map(|o| (o.pos + DVec3::Y * (o.shape().height / 3.0), o.look_eye())),
+                None => None,
             };
-            let target = target.zip(eye);
             // R11b: the goal starts on the selector's next full update.
             let running = self.mobs[i].slot_running(super::mob::registered::Slot::Spit);
             if let Some(s) = self.mobs[i].mount.as_mut() {
@@ -1608,9 +1653,10 @@ impl Entities {
             let m = &mut self.mobs[i];
             m.attack_cooldown = 2.0;
             m.attack_anim = 0.3;
-            // Java: one spit per provocation, then the llama calms down
-            // (`LlamaAttackWolfGoal.canContinueToUse` ends on `didSpit`).
-            m.angry_player = None;
+            // `Llama.performRangedAttack` sets `didSpit`, which ends the hurt
+            // goal (`LlamaHurtByTargetGoal.canContinueToUse`): one spit per
+            // provocation. The wolf goal keeps spitting every 40 ticks.
+            m.llama_ai_mut().did_spit = true;
             if let Some(s) = m.mount.as_mut() {
                 s.spit_at = None;
             }
@@ -2271,7 +2317,8 @@ mod tests {
         let mut e = Entities::new(5);
         e.mobs.push(Mob::new(MobKind::Llama, DVec3::new(0.5, 64.0, 0.5), 0.0));
         e.ensure_mob_ids();
-        e.mobs[0].angry_player = Some(PlayerId::HOST);
+        // R11c: the hurt reaches `LlamaHurtByTargetGoal` (`mob::llama`).
+        e.mobs[0].llama_hurt_by(crate::entity::mob::goals::Foe::Player(PlayerId::HOST), 1);
         let ctx = crate::entity::Ctx {
             spawn_light: crate::simulation::lighting::SpawnLight::DAY,
             players: vec![crate::entity::Target::new(PlayerId::HOST, DVec3::new(6.5, 64.0, 0.5), true)],
@@ -2282,14 +2329,14 @@ mod tests {
         };
         // R11b: the target found, the llama's selector starts
         // `RangedAttackGoal`, which aims and spits while it runs.
-        e.tick_llamas(&ctx);
+        e.tick_llamas(&crate::physics::test_util::Grid::flat(63), &ctx);
         assert!(e.thrown.is_empty() && !e.mobs[0].look.looking(), "no aim before the goal runs");
         let w = crate::physics::test_util::Grid::flat(63);
         e.mobs[0].run_goals(&w, &ctx, &mut Rng::new(1));
         assert!(e.mobs[0].slot_running(crate::entity::mob::registered::Slot::Spit));
         let mut ticks = 0;
         while e.thrown.is_empty() {
-            e.tick_llamas(&ctx);
+            e.tick_llamas(&crate::physics::test_util::Grid::flat(63), &ctx);
             assert!(e.mobs[0].look.looking(), "it looks at the player every tick");
             ticks += 1;
             assert!(ticks < 100);

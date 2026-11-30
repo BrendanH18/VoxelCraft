@@ -82,7 +82,7 @@ impl Entities {
         tied
     }
 
-    pub(super) fn drop_boat_leash(&mut self, index: usize, drop: bool) {
+    pub(in crate::entity) fn drop_boat_leash(&mut self, index: usize, drop: bool) {
         let cart = &mut self.minecarts[index];
         if cart.leash.take().is_none() {
             return;

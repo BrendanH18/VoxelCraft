@@ -95,6 +95,9 @@ impl Entities {
         self.panda_upkeep(dt, world, ctx, &mut events);
         self.armadillo_upkeep(dt, world, ctx, &mut events);
         self.ocelot_upkeep(dt, ctx);
+        // R11c: the cats' and ocelots' target selectors.
+        self.feline_upkeep(world, ctx, &mut events);
+        self.parrot_upkeep();
         self.fox_upkeep(ctx);
         self.wolf_upkeep(world, ctx);
         // v1.0 second gap round R12c: the hostile tables' target selectors.
@@ -108,7 +111,7 @@ impl Entities {
         self.tick_animals(dt as f32, world, ctx, &mut events);
         self.tick_leashes(dt as f32, world, ctx);
         self.tick_boat_leashes(dt as f32, world, ctx);
-        self.tick_llamas(ctx);
+        self.tick_llamas(world, ctx);
         self.tick_undead_mounts(dt, world, ctx);
         self.piglin_rides(world, ctx);
         self.sense_goals(world);

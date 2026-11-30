@@ -198,7 +198,11 @@ impl Mob {
         }
         match a.owner.and_then(|o| ctx.players.iter().find(|t| t.id == o)) {
             None => true,
-            Some(t) if t.pos.distance_squared(self.pos) < 144.0 && self.wolf_ai().is_some_and(|w| w.owner_attacked) => {
+            // R11c: cats too (`mob::feline` gathers it).
+            Some(t)
+                if t.pos.distance_squared(self.pos) < 144.0
+                    && (self.wolf_ai().is_some_and(|w| w.owner_attacked) || self.feline_owner_attacked()) =>
+            {
                 false
             }
             Some(_) => a.sitting,

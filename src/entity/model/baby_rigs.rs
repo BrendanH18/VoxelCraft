@@ -734,7 +734,11 @@ pub(super) mod feline {
     pub fn pose(m: &Mob) -> Parts {
         let cat = m.kind == MobKind::Cat;
         let mut r = Rig::new(if cat { CAT } else { OCELOT });
-        let (crouching, sprinting) = m.ocelot.as_ref().map_or((false, false), |s| (s.crouching, s.sprinting));
+        // R11c: cats crouch and sprint too (`mob::feline`).
+        let (crouching, sprinting) = match m.ocelot.as_ref() {
+            Some(s) => (s.crouching, s.sprinting),
+            None => m.feline_pose(),
+        };
         let sitting = cat && m.animal.as_ref().is_some_and(|a| a.sit_pose);
         r.shown[COLLAR] = cat && m.animal.as_ref().is_some_and(|a| a.owner.is_some());
         if crouching {

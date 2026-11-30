@@ -79,6 +79,14 @@ pub struct Anim {
     /// tick.
     pub axolotl: AxolotlAnim,
     pub axolotl_start: Option<u32>,
+    /// R11c: `Cat.lieDownAmount`, `lieDownAmountTail` and
+    /// `relaxStateOneAmount`, with last tick's values.
+    pub lie: f32,
+    pub o_lie: f32,
+    pub lie_tail: f32,
+    pub o_lie_tail: f32,
+    pub relax: f32,
+    pub o_relax: f32,
 }
 
 /// v1.0 gap Track 7c: which of the axolotl's `AnimationState`s runs.
@@ -136,6 +144,12 @@ impl Default for Anim {
             was_on_ground: true,
             axolotl: AxolotlAnim::IdleFloor,
             axolotl_start: None,
+            lie: 0.0,
+            o_lie: 0.0,
+            lie_tail: 0.0,
+            o_lie_tail: 0.0,
+            relax: 0.0,
+            o_relax: 0.0,
         }
     }
 }
@@ -176,7 +190,21 @@ impl Mob {
         let tick = self.tick_count;
         let (uid, on_ground, in_water, alive) = (self.uid, self.on_ground, self.in_water, self.alive());
         let hunts = self.drowned_swims();
+        let (lying, relax) = (self.cat_lying(), self.cat_relax_one());
         let a = &mut self.anim;
+        if self.kind == MobKind::Cat {
+            // R11c: `Cat.handleLieDown`'s `updateLieDownAmount` and
+            // `updateRelaxStateOneAmount`.
+            (a.o_lie, a.o_lie_tail, a.o_relax) = (a.lie, a.lie_tail, a.relax);
+            if lying {
+                a.lie = (a.lie + 0.15).min(1.0);
+                a.lie_tail = (a.lie_tail + 0.08).min(1.0);
+            } else {
+                a.lie = (a.lie - 0.22).max(0.0);
+                a.lie_tail = (a.lie_tail - 0.13).max(0.0);
+            }
+            a.relax = if relax { (a.relax + 0.1).min(1.0) } else { (a.relax - 0.13).max(0.0) };
+        }
         match self.kind {
             MobKind::Chicken | MobKind::Parrot => {
                 // `Chicken.aiStep` and `Parrot.calculateFlapping` (a parrot

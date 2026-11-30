@@ -346,7 +346,7 @@ impl Entities {
 
     /// `Leashable.dropLeash`: the lead comes off and, with entity drops on
     /// and `drop` set, falls as an item where the mob is.
-    pub(super) fn drop_leash(&mut self, index: usize, drop: bool) {
+    pub(in crate::entity) fn drop_leash(&mut self, index: usize, drop: bool) {
         let m = &mut self.mobs[index];
         if m.leash.take().is_none() {
             return;
@@ -1177,12 +1177,22 @@ mod tests {
         let back = Minecart::deserialize(&e.minecarts[1].serialize()).unwrap();
         assert_eq!(back.leash, Some(Leash::Boat(5)));
         assert_eq!(load_leash(&json!({"mob": 7})), Some(Leash::Mob(7)), "older leads load as before");
-        // The boat gone: the lead drops after the missing holder's wait.
-        e.minecarts.remove(0);
+        // The boat unloaded (missing): the lead drops after the missing
+        // holder's wait.
+        let boat = e.minecarts.remove(0);
         for _ in 0..=MISSING_HOLDER_TICKS {
             e.tick_leashes(0.05, &w, &ctx(DVec3::new(3.0, 1.0, 0.0)));
         }
         assert_eq!(e.mobs[0].leash, None);
+        // R11c: destroyed, it drops its tied mobs' and boats' leads at once,
+        // each with its lead item.
+        e.minecarts.insert(0, boat);
+        e.mobs[0].leash = Some(Leash::Boat(5));
+        e.minecarts[1].leash = Some(Leash::Boat(5));
+        let items = e.items.len();
+        e.clear_cart_for_test(5);
+        assert_eq!((e.mobs[0].leash, e.minecarts[1].leash), (None, None));
+        assert_eq!(e.items.len(), items + 2, "two leads dropped");
     }
 
     /// Boats take leads, are pulled by them, snap at 12 and save them.

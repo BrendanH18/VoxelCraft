@@ -980,6 +980,11 @@ pub trait MobWorld: BlockSource {
         false
     }
     fn bee_hives(&self, _center: IVec3, _visit: &mut dyn FnMut(IVec3, bool)) {}
+    /// R11c: `ChestBlockEntity.getOpenCount` at `p` (players and copper
+    /// golems looking in); cats sit only on closed chests.
+    fn chest_open_count(&self, _p: IVec3) -> u8 {
+        0
+    }
     fn spawners(&self) -> Vec<(IVec3, MobKind)> {
         Vec::new()
     }
@@ -1073,6 +1078,9 @@ pub trait MobWorld: BlockSource {
 impl MobWorld for World {
     fn redstone_signal(&self, p: IVec3) -> u8 {
         self.redstone_power(p)
+    }
+    fn chest_open_count(&self, p: IVec3) -> u8 {
+        self.chest_viewers(self.chest_halves(p).0)
     }
     fn bee_night(&self, daylight: f32) -> bool {
         self.beehives.night.unwrap_or(daylight < 0.35)
@@ -1259,6 +1267,14 @@ pub struct Target {
     pub armor_pieces: u8,
     pub sneaking: bool,
     pub time_since_rest: u32,
+    /// R11c: `isSleeping`, and `getSleepTimer()` while asleep (ticks in bed);
+    /// cats relax on a sleeping owner.
+    pub sleeping: bool,
+    pub sleep_ticks: u32,
+    /// R11c: `abilities.flying` and `isInPowderSnow` (a parrot won't land
+    /// on the shoulder of a player flying or in powder snow).
+    pub flying: bool,
+    pub in_powder_snow: bool,
     /// Ticks of Darkness left (0 without it): wardens and shriekers only
     /// renew it once under 200.
     pub darkness_ticks: u32,
@@ -1369,6 +1385,10 @@ impl Target {
             armor_pieces: 0,
             sneaking: false,
             time_since_rest: 0,
+            sleeping: false,
+            sleep_ticks: 0,
+            flying: false,
+            in_powder_snow: false,
             darkness_ticks: 0,
             head: None,
             invulnerable: false,
@@ -1611,6 +1631,9 @@ pub struct Entities {
     door_watch: Vec<(IVec3, f32)>,
     trader_spawner: wandering_trader::Spawner,
     trader_leaders: rustc_hash::FxHashMap<u64, (DVec3, f32, bool)>,
+    /// R11c: each wandering trader's (by villager id) last attacker and its
+    /// hurt stamp, for its trader llamas' defend goal (`mob::llama`).
+    pub(crate) trader_hurt_by: rustc_hash::FxHashMap<u64, (mob::goals::Foe, u32)>,
     pub trader_spawning: bool,
     /// The spawn_monsters gamerule: hostile categories join natural spawning.
     pub monster_spawning: bool,
@@ -1643,6 +1666,10 @@ pub struct Entities {
     /// hurt counter), which their wolves' `OwnerHurtTargetGoal` takes.
     pub(crate) player_hurt_mob: rustc_hash::FxHashMap<PlayerId, (u32, u32)>,
     pub(crate) player_hurts: u32,
+    /// R11c: owners the bed code woke in the morning, with the ticks left of
+    /// the ten their `getSleepTimer()` stays at 100 or more (cats' morning
+    /// gifts, [`mob::feline`]).
+    pub(crate) cat_wake: rustc_hash::FxHashMap<PlayerId, u8>,
     /// v0.15 Track D: the `max_entity_cramming` gamerule, which caps
     /// Oozing's slimes.
     pub max_entity_cramming: i32,
@@ -1795,6 +1822,7 @@ impl Entities {
             door_watch: Vec::new(),
             trader_spawner: Default::default(),
             trader_leaders: Default::default(),
+            trader_hurt_by: Default::default(),
             trader_spawning: true,
             monster_spawning: true,
             tnt_explodes: true,
@@ -1806,6 +1834,7 @@ impl Entities {
             player_hurt_by: rustc_hash::FxHashMap::default(),
             player_mob_hurt_age: rustc_hash::FxHashMap::default(),
             player_hurt_mob: rustc_hash::FxHashMap::default(),
+            cat_wake: rustc_hash::FxHashMap::default(),
             player_hurts: 0,
             max_entity_cramming: 24,
             effect_deaths: Vec::new(),
@@ -3670,12 +3699,24 @@ impl Entities {
             // R11: a wolf answers through its `HurtByTargetGoal` (`mob::wolf`).
             MobKind::Wolf => false,
             MobKind::IronGolem => !m.built && !self.neutral_universal_anger,
-            MobKind::Llama => true,
             _ => false,
         };
         if retaliates {
             m.angry_player = Some(owner);
         }
+        // R11c: llamas and trader llamas answer through their
+        // `LlamaHurtByTargetGoal` (`mob::llama`); a wandering trader's trader
+        // llamas through `TraderLlamaDefendWanderingTraderGoal`.
+        self.player_hurts = self.player_hurts.wrapping_add(1);
+        let stamp = self.player_hurts;
+        let m = &mut self.mobs[index];
+        m.llama_hurt_by(mob::goals::Foe::Player(owner), stamp);
+        if m.kind == MobKind::WanderingTrader
+            && let Some(id) = m.villager.as_ref().map(|v| v.id)
+        {
+            self.trader_hurt_by.insert(id, (mob::goals::Foe::Player(owner), stamp));
+        }
+        let m = &mut self.mobs[index];
         // `AbstractNautilus.hurtServer` → `NautilusAi.setAngerTarget` for 400 ticks.
         if let Some(s) = m.nautilus.as_mut() {
             s.anger = Some((owner, nautilus::ANGER_DURATION));

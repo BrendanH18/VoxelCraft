@@ -1353,10 +1353,29 @@ impl super::Entities {
         true
     }
 
+    #[cfg(test)]
+    pub(crate) fn clear_cart_for_test(&mut self, id: u32) {
+        self.clear_cart(id);
+    }
+
     fn clear_cart(&mut self, id: u32) {
         for mob in &mut self.mobs {
             if mob.riding == Some(id) {
                 mob.riding = None;
+            }
+        }
+        // R11c: `Leashable.tickLeash` drops a lead whose holder died
+        // (`!isAlive()`) at once, with its item: a destroyed boat's tied mobs
+        // and boats lose theirs now, not after the missing holder's wait.
+        let tied = super::leash::Leash::Boat(id);
+        for i in 0..self.mobs.len() {
+            if self.mobs[i].leash == Some(tied) {
+                self.drop_leash(i, true);
+            }
+        }
+        for j in 0..self.minecarts.len() {
+            if self.minecarts[j].leash == Some(tied) {
+                self.drop_boat_leash(j, true);
             }
         }
     }

@@ -114,6 +114,11 @@ impl Agents {
             in_water: b.agent.session.player.in_water,
             swimming: b.agent.session.player.swimming,
             time_since_rest: b.agent.session.vitals.time_since_rest,
+            // R11c: `isSleeping` and `getSleepTimer()` (cats relax on it).
+            sleeping: b.agent.session.sleeping.is_some(),
+            sleep_ticks: b.agent.session.sleeping.map_or(0, |t| (t * 20.0) as u32),
+            flying: b.agent.session.player.flying,
+            in_powder_snow: b.agent.session.player.in_powder_snow,
             sprinting: b.agent.session.player.sprinting,
             blocking: b.agent.session.blocking(),
             passenger: b.agent.session.player.vehicle.is_some(),

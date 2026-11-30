@@ -316,11 +316,22 @@ impl Entities {
                 }
                 MobKind::Cat => {
                     let tempted = m.animal.as_ref().is_some_and(|a| a.owner.is_none()) && cat_tempted(m);
+                    // R11c: `Cat.handleLieDown` purrs every fifth tick while
+                    // the cat lies or relaxes (`mob::feline`).
+                    let purring = m.cat_lying() || m.cat_relax_one();
                     for _ in 0..ticks {
                         let Some(a) = m.animal.as_mut() else { break };
                         a.pet_ticks = a.pet_ticks.wrapping_add(1);
-                        let beg = tempted && a.pet_ticks.is_multiple_of(100);
+                        let t = a.pet_ticks;
+                        let beg = tempted && t.is_multiple_of(100);
                         if beg && let Some(cue) = m.pet_cue(PetCall::Beg) {
+                            events
+                                .push(EntityEvent::Sound { sound: MobSound::Event(cue), pos: m.pos + DVec3::Y * 0.5 });
+                        }
+                        if purring
+                            && t.is_multiple_of(5)
+                            && let Some(cue) = m.pet_cue(PetCall::Purr)
+                        {
                             events
                                 .push(EntityEvent::Sound { sound: MobSound::Event(cue), pos: m.pos + DVec3::Y * 0.5 });
                         }

@@ -440,6 +440,16 @@ pub(crate) struct Goals {
     /// R11b: this tick's registered-table result, when the mount pass ran
     /// the selector before the rest of the mob's AI (so it runs once a tick).
     pub pre: Option<Option<(Option<DVec3>, f64)>>,
+    /// R11c: `RaidGardenGoal` ([`super::rabbit`]) and the block changes its
+    /// tick made, for the mob's tick to send.
+    pub raid: super::rabbit::Raid,
+    pub raid_events: Vec<crate::entity::EntityEvent>,
+    /// R11c: `ClimbOnTopOfPowderSnowGoal` jumped this tick.
+    pub climb_snow: bool,
+    /// R11c: the parrot's own goals ([`super::parrot`]).
+    pub parrot: super::parrot::Goals,
+    /// R11c: the llama's target selector ([`super::llama`]).
+    pub llama: Option<Box<super::llama::LlamaAi>>,
 }
 
 impl Goals {
@@ -738,6 +748,10 @@ impl Mob {
             .min_by(|a, b| a.pos.distance_squared(self.pos).total_cmp(&b.pos.distance_squared(self.pos)))
             .map(|t| t.id);
         if let Some(t) = self.goals.tempt_player.and_then(|id| ctx.players.iter().find(|t| t.id == id)) {
+            // R11c: `CatTemptGoal.canScare` (`mob::feline`).
+            if self.kind == MobKind::Cat {
+                return self.cat_tempt_allowed(t);
+            }
             return self.ocelot_tempt_allowed(t);
         }
         false
@@ -848,7 +862,13 @@ impl Mob {
                     && !self.unable_to_move_to_owner()
                     && self.owner_target(ctx).is_some_and(|t| t.pos.distance_squared(self.pos) > stop * stop)
             }
-            G::Avoid(_) => !self.nav.is_done() && self.goals.avoiding.is_some(),
+            // R11c: `CatAvoidEntityGoal` and `OcelotAvoidEntityGoal` test
+            // tameness and trust in `canContinueToUse` too.
+            G::Avoid(a) => {
+                !self.nav.is_done()
+                    && self.goals.avoiding.is_some()
+                    && (!matches!(self.kind, MobKind::Cat | MobKind::Ocelot) || self.avoid_allowed(a))
+            }
             // `FleeSunGoal.canContinueToUse`: the path runs.
             G::FleeSun => !self.nav.is_done(),
             G::LayEgg => self.move_to_block_can_continue(world, true),
