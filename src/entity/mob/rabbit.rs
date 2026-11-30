@@ -291,11 +291,8 @@ impl Mob {
         // `travel`.
         let input = DVec3::new(0.0, 0.0, h.zza);
         let falling = dm.y <= 0.0;
-        let gravity = if falling && self.effects.has(crate::simulation::effects::Effect::SlowFalling) {
-            0.01
-        } else {
-            GRAVITY
-        };
+        let gravity =
+            if falling && self.effects.has(crate::simulation::effects::Effect::SlowFalling) { 0.01 } else { GRAVITY };
         if liquid {
             let from_y = self.pos.y;
             move_relative(dm, f64::from(0.02_f32), input, self.yrot());

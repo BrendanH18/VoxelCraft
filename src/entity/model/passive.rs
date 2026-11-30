@@ -354,4 +354,3 @@ pub(super) fn wolf_armor(m: &Mob, at: [f32; 3], rot: Quat) -> Parts {
     }
     p
 }
-

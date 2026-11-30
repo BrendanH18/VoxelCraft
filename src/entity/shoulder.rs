@@ -269,7 +269,11 @@ impl Entities {
             let pick = all[self.rng.next_int(all.len() as u32) as usize];
             let pitch = self.shoulder_pitch();
             // The happy ghast's is empty: a call of silence.
-            return MobSound::EventWith(pick.unwrap_or(crate::event_cues::Cue::ParrotImitateZombie), if pick.is_some() { 1000 } else { 0 }, pitch);
+            return MobSound::EventWith(
+                pick.unwrap_or(crate::event_cues::Cue::ParrotImitateZombie),
+                if pick.is_some() { 1000 } else { 0 },
+                pitch,
+            );
         }
         MobSound::Ambient(MobKind::Parrot)
     }

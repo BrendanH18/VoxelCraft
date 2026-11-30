@@ -801,7 +801,11 @@ pub(super) mod feline {
             // `tail1.xRot += rotLerp(t, tail1.xRot, -pi/6)`, and so on: Java
             // adds the lerp to the angle.
             let [x, y, z] = r.rot[TAIL];
-            r.rot[TAIL] = [x + rot_lerp(x, -PI / 6.0, lie_tail), y + rot_lerp(y, 0.0, lie_tail), z + rot_lerp(z, -PI / 18.0, lie_tail)];
+            r.rot[TAIL] = [
+                x + rot_lerp(x, -PI / 6.0, lie_tail),
+                y + rot_lerp(y, 0.0, lie_tail),
+                z + rot_lerp(z, -PI / 18.0, lie_tail),
+            ];
             r.at[TAIL][0] += 1.0;
             r.at[TAIL][1] += 0.5;
             r.at[TAIL][2] -= 0.25;
