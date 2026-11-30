@@ -1443,6 +1443,14 @@ pub struct Mob {
     /// since it was spawned or loaded, which its model's idle animations
     /// read as `ageInTicks` ([`Self::age_in_ticks`]). Not saved, as in Java.
     pub tick_count: u32,
+    /// R14 (PRO-03): Soul Speed on the worn boots, as a player's
+    /// ([`crate::player::soul_speed`]): `location_changed` runs for any
+    /// living entity. Not saved (Java's modifiers are transient).
+    pub(crate) soul: crate::player::soul_speed::SoulSpeed,
+    /// R14 (PRO-03): Frost Walker's `location_changed` on mobs: the cell
+    /// it last ran at and the boots' level then (a change reruns it, as
+    /// Java runs the effects for newly equipped boots). Not saved.
+    pub(crate) frost_walk: (Option<glam::IVec3>, u8),
     /// v1.0 gap Track 7b: Java's client-side animation state
     /// ([`super::mob_anim`]). Not saved.
     pub anim: super::mob_anim::Anim,
@@ -1724,6 +1732,8 @@ impl Mob {
             swing: Default::default(),
             swing_seen: 0.0,
             tick_count: 0,
+            soul: Default::default(),
+            frost_walk: (None, 0),
             anim: Default::default(),
             sky_light: 1.0,
             block_light: 0.0,
@@ -1922,6 +1932,22 @@ impl Mob {
     /// above one in leather boots or in `powder_snow_walkable_mobs`.
     pub fn collision_context(&self) -> crate::physics::CollisionContext {
         crate::physics::CollisionContext::entity(self.pos.y, self.fall_distance, self.walks_on_powder_snow())
+    }
+
+    /// R14 (PRO-03): how a walker's ground speed scales on the block under
+    /// it. Java multiplies the motion by the block speed factor `f` every
+    /// tick after friction, so a walker that keeps `a / (1 - 0.546)` a tick
+    /// on ordinary ground keeps `f a / (1 - 0.546 f)` there. Active Soul
+    /// Speed lifts `f` to 1 and adds its `movement_speed` bonus to the
+    /// kind's base speed.
+    pub(super) fn ground_speed<W: BlockSource + ?Sized>(&self, world: &W) -> f64 {
+        let f = f64::from(equine::block_speed_factor(world, self.pos));
+        let efficiency = if self.soul.active { 1.0 } else { 0.0 };
+        let f = f + (1.0 - f) * efficiency;
+        let slowed = if f < 1.0 { f * (1.0 - 0.546) / (1.0 - 0.546 * f) } else { 1.0 };
+        let base = goals::movement_speed(self.kind);
+        let bonus = f64::from(self.soul.speed_add());
+        if base > 0.0 { slowed * (base + bonus) / base } else { slowed }
     }
 
     /// `PowderSnowBlock.canEntityWalkOnPowderSnow` for a mob.
@@ -2406,6 +2432,17 @@ impl Mob {
             self.fire_left = self.fire_left.max(secs);
             self.burning = self.alive() && self.fire_left > 0.0;
         }
+    }
+
+    /// R14: `Entity.extinguishFire` (a splash of water): puts its fire out.
+    /// Returns whether it was on fire (`isOnFire`; a blaze's charge isn't).
+    pub fn extinguish(&mut self) -> bool {
+        let was = self.fire_left > 0.0;
+        self.fire_left = 0.0;
+        if self.kind != MobKind::Blaze {
+            self.burning = false;
+        }
+        was
     }
 
     pub(super) fn player_hit(&mut self) {
@@ -4215,6 +4252,11 @@ impl Mob {
             self.hop_left = 0.5;
         }
         let target = wish.map_or(DVec3::ZERO, |d| d * speed);
+        // R14 (PRO-03): `Entity.move`'s block speed factor (soul sand and
+        // honey, 0.4), which `LivingEntity.getBlockSpeedFactor` lerps toward
+        // 1 by `movement_efficiency` (+1 from active Soul Speed), and Soul
+        // Speed's `movement_speed` bonus over the kind's base.
+        let target = if self.on_ground { target * self.ground_speed(world) } else { target };
         let below = world.block(super::item::below_pos(self.pos));
         let target = if self.on_ground && below == Some(crate::world::stone_blocks::SLIME_BLOCK) {
             target * SLIME_WALK

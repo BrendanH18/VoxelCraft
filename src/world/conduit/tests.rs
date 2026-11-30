@@ -120,3 +120,27 @@ fn conduits_save_and_reload() {
     w.set_block(p, Block::WATER);
     assert!(w.conduit(p).is_none());
 }
+
+/// R8 (GEN-05e): the target a hunting conduit hurts is saved with it, as
+/// Java's `Target`; saves from before it carry none and still load.
+#[test]
+fn a_conduits_target_survives_a_reload() {
+    let mut w = world();
+    let p = IVec3::new(8, 100, 8);
+    pool(&mut w, p, 42);
+    let untargeted = w.conduits_to_string();
+    assert!(!untargeted.contains("targets"), "{untargeted}");
+    w.set_conduit_target(p, Some(77));
+    let saved = w.conduits_to_string();
+    let mut v = world();
+    v.load_conduits(&saved);
+    assert_eq!(v.conduit(p).unwrap().target, Some(77));
+    let old = r#"{"version":1,"conduits":[[8,100,8]]}"#;
+    let mut u = world();
+    u.load_conduits(old);
+    assert_eq!(u.conduit(p).map(|c| c.target), Some(None));
+    // A target for a conduit the save doesn't list is ignored.
+    let mut t = world();
+    t.load_conduits(r#"{"version":1,"conduits":[],"targets":[[8,100,8,77]]}"#);
+    assert!(t.conduit(p).is_none());
+}

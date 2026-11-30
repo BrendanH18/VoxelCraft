@@ -663,6 +663,37 @@ impl Game {
                     let glass = Sound::Break(crate::audio::sounds::Material::Glass);
                     self.audio.play_in(SoundSource::Neutral, glass, Some(pos), 1.0, (0.9, 1.1));
                 }
+                // R14: a water bottle's `douseFire` on the cells in front of
+                // the face it hit, with each put-out's sound: fire's break
+                // (`SoundType.WOOL`, level event 2001), the candle's
+                // extinguish and level event 1009's fizz for a campfire.
+                EntityEvent::SplashWater { cell, face } => {
+                    use crate::audio::sounds::Material;
+                    for (p, what) in self.world.splash_water_on_block(cell, face) {
+                        let at = Some(p.as_dvec3() + DVec3::splat(0.5));
+                        let (sound, gain, pitch) = match what {
+                            crate::world::Dowsed::Fire => (Sound::Break(Material::Snow), 1.0, (0.8, 0.8)),
+                            crate::world::Dowsed::Candle => (Sound::Fuse, 0.3, (1.8, 2.0)),
+                            crate::world::Dowsed::Campfire => (Sound::Fuse, 0.5, (2.0, 2.4)),
+                        };
+                        self.audio.play_in(SoundSource::Blocks, sound, at, gain, pitch);
+                    }
+                }
+                // R14: `extinguishFire` for a burning player in a water
+                // bottle's splash, with `GENERIC_EXTINGUISH_FIRE`.
+                EntityEvent::PlayerDoused { player } => {
+                    let vitals = if player == PlayerId::HOST {
+                        Some((&mut self.session.vitals, self.session.player.pos))
+                    } else {
+                        self.agents.by_id_mut(player).map(|bot| (&mut bot.agent.session.vitals, bot.agent.session.player.pos))
+                    };
+                    if let Some((vitals, at)) = vitals
+                        && vitals.burning()
+                    {
+                        vitals.extinguish();
+                        self.audio.play_in(SoundSource::Players, Sound::Fuse, Some(at), 0.7, (1.2, 2.0));
+                    }
+                }
                 EntityEvent::PlayerMagic { player: PlayerId::HOST, amount, cause } => {
                     if arrow_effects.allows() && self.session.mode.is_survival() {
                         if amount > 0.0 {
