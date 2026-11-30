@@ -12,8 +12,8 @@
 pub mod arena;
 mod block_item_sprites;
 pub mod block_model;
-pub mod book_art;
 mod blur;
+pub mod book_art;
 pub mod brushable;
 pub mod clouds;
 pub mod entity;

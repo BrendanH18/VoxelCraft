@@ -14,7 +14,8 @@ pub const BOOK_ORIGIN: (f32, f32) = (20.0, 1.0);
 
 /// A stable hash of a pixel and a channel, 0..1.
 fn noise(x: i32, y: i32, salt: u32) -> f32 {
-    let mut h = (x as u32).wrapping_mul(0x9E37_79B9) ^ (y as u32).wrapping_mul(0x85EB_CA6B) ^ salt.wrapping_mul(0xC2B2_AE35);
+    let mut h =
+        (x as u32).wrapping_mul(0x9E37_79B9) ^ (y as u32).wrapping_mul(0x85EB_CA6B) ^ salt.wrapping_mul(0xC2B2_AE35);
     h ^= h >> 15;
     h = h.wrapping_mul(0x2C1B_3C6D);
     h ^= h >> 12;
@@ -64,7 +65,13 @@ pub fn book() -> Vec<u8> {
 }
 
 /// One pixel of the book, or `None` outside its rounded corners.
-fn pixel(x: i32, y: i32, (w, h): (i32, i32), (px0, py0, px1, py1): (i32, i32, i32, i32), curl: i32) -> Option<[f32; 3]> {
+fn pixel(
+    x: i32,
+    y: i32,
+    (w, h): (i32, i32),
+    (px0, py0, px1, py1): (i32, i32, i32, i32),
+    curl: i32,
+) -> Option<[f32; 3]> {
     // The cover's corners are cut two pixels round, a pixel each side.
     let corner = |cx: i32, cy: i32| cx + cy < 2;
     if corner(x, y) || corner(w - 1 - x, y) || corner(x, h - 1 - y) || corner(w - 1 - x, h - 1 - y) {
