@@ -236,7 +236,7 @@ struct Table {
     fixture: serde_json::Value,
 }
 
-const FIXTURE: &str = include_str!("../../tests/fixtures/java/26.3/sounds.json");
+const FIXTURE: &str = include_str!(concat!(env!("OUT_DIR"), "/sounds.min.json"));
 
 fn table() -> &'static Table {
     static TABLE: OnceLock<Table> = OnceLock::new();

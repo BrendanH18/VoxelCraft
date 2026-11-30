@@ -123,11 +123,12 @@ static KINDS: LazyLock<Box<[u8]>> = LazyLock::new(|| {
         .map(|id| {
             // Every offset block is a cross or shaped (bamboo): only those
             // states compare names.
-            let info = Block(id).canonical().info();
-            if !matches!(info.kind, super::block::RenderKind::Cross | super::block::RenderKind::Shaped) {
+            let block = Block(id).canonical();
+            if !matches!(block.info().kind, super::block::RenderKind::Cross | super::block::RenderKind::Shaped) {
                 return 0;
             }
-            OFFSET_BLOCKS.iter().find(|(n, _)| *n == info.name).map_or(0, |&(_, k)| k as u8)
+            let name = block.name();
+            OFFSET_BLOCKS.iter().find(|(n, _)| *n == name).map_or(0, |&(_, k)| k as u8)
         })
         .collect()
 });
@@ -245,14 +246,14 @@ pub fn moves_outline(b: Block) -> bool {
         "open eyeblossom",
         "closed eyeblossom",
     ];
-    kind(b).is_some() && MOVED.contains(&b.canonical().info().name)
+    kind(b).is_some() && MOVED.contains(&b.canonical().name())
 }
 
 /// Whether Java moves `b`'s collision by its offset: bamboo
 /// (`SHAPE_COLLISION.move`) and the speleothems (their collision is their
 /// moved outline).
 pub fn moves_collision(b: Block) -> bool {
-    matches!(b.canonical().info().name, "bamboo" | "pointed dripstone" | "sulfur spike")
+    matches!(b.canonical().name(), "bamboo" | "pointed dripstone" | "sulfur spike")
 }
 
 /// The offset `b`'s outline at `cell` moves by ([`moves_outline`]), else

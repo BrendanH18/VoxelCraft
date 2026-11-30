@@ -1,6 +1,16 @@
 //! Cold-path Java registry-name resolution shared by inventory audits and tests.
 //! Aliases establish identity, never behavior or block-state parity.
 use crate::{item::Item, world::block::Block};
+use std::sync::OnceLock;
+
+/// Shared parsed `registry_names.json` fixture, minified at build time and
+/// parsed once across creative tabs, advanced tooltips and item review.
+pub fn registry_names() -> &'static serde_json::Value {
+    static NAMES: OnceLock<serde_json::Value> = OnceLock::new();
+    NAMES.get_or_init(|| {
+        serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/registry_names.min.json"))).unwrap_or_default()
+    })
+}
 
 /// Explicit Java block identities whose registered VoxelCraft names differ.
 pub fn block_alias(id: &str) -> Option<&'static str> {

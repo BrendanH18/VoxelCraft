@@ -18,7 +18,7 @@ use std::sync::OnceLock;
 
 use serde_json::{Map, Value, json};
 
-use super::{BookType, Grid, RecipeId, data, grid_recipe, recipes};
+use super::{BookType, Grid, RecipeId, grid_recipe, recipes};
 use crate::inventory::{Inventory, SLOTS, Stack};
 use crate::item::Item;
 
@@ -92,7 +92,7 @@ fn criteria() -> &'static Criteria {
     CRITERIA.get_or_init(|| {
         let mut c = Criteria { by_item: HashMap::new(), tick: Vec::new(), water: Vec::new(), slots: Vec::new() };
         for id in RecipeId::all() {
-            let unlock = &id.raw().unlock;
+            let unlock = id.raw().unlock;
             for &name in unlock.items {
                 if let Some(item) = super::name_item(name) {
                     let list = c.by_item.entry(item).or_default();
@@ -319,7 +319,7 @@ impl RecipeId {
             .slots
             .iter()
             .filter(|&&s| s != u16::MAX)
-            .all(|&s| data::ALTS[s as usize].iter().any(|&n| super::name_item(n).is_some()));
+            .all(|&s| super::alt_slice(s).iter().any(|&n| super::name_item(n).is_some()));
         complete.then(|| (raw.kind.station(), Stack::new(result, raw.count)))
     }
 }

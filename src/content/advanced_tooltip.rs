@@ -46,17 +46,14 @@ struct Tables {
 fn tables() -> &'static Tables {
     static TABLES: OnceLock<Tables> = OnceLock::new();
     TABLES.get_or_init(|| {
-        static NAMES: OnceLock<Value> = OnceLock::new();
-        let names = NAMES.get_or_init(|| {
-            serde_json::from_str(include_str!("../../tests/fixtures/java/26.3/registry_names.json")).unwrap_or_default()
-        });
+        let names = crate::java_registry::registry_names();
         let mut ids = HashMap::new();
         for (id, english) in names["items"].as_object().into_iter().flatten() {
             if let Some(item) = crate::java_registry::item(id, english.as_str().unwrap_or_default()) {
                 ids.entry(item).or_insert(id.as_str());
             }
         }
-        let fixture: Value = serde_json::from_str(include_str!("../../tests/fixtures/java/26.3/item_components.json"))
+        let fixture: Value = serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/item_components.min.json")))
             .unwrap_or_default();
         let defaults = fixture["items"]
             .as_object()

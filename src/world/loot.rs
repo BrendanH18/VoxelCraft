@@ -37,7 +37,7 @@ impl Random for LootRandom {
         self.0.next_float()
     }
 }
-pub fn shuffle<T>(items: &mut [T], rng: &mut impl Random) {
+pub fn shuffle<T>(items: &mut [T], rng: &mut (impl Random + ?Sized)) {
     for n in (2..=items.len()).rev() {
         let i = rng.bounded(n as u32) as usize;
         items.swap(n - 1, i);
@@ -53,13 +53,17 @@ impl LootItems {
     }
     pub fn finish(self, rng: &mut impl Random, size: usize) -> Chest {
         let mut chest = Chest::default();
-        fill(&mut chest, self.slots.into_iter().flatten().collect(), rng, size);
+        fill_dyn(&mut chest, self.slots.into_iter().flatten().collect(), rng, size);
         chest
     }
 }
 /// Java shuffles available slots first, then splits stacks, then shuffles
 /// the result; placement pops slots from the end. Existing slots survive.
-pub fn fill(chest: &mut Chest, mut items: Vec<Stack>, rng: &mut impl Random, size: usize) {
+pub fn fill(chest: &mut Chest, items: Vec<Stack>, rng: &mut impl Random, size: usize) {
+    fill_dyn(chest, items, rng, size);
+}
+
+fn fill_dyn(chest: &mut Chest, mut items: Vec<Stack>, rng: &mut dyn Random, size: usize) {
     let mut slots: Vec<_> = (0..size.min(chest.slots.len())).filter(|&i| chest.slots[i].is_none()).collect();
     shuffle(&mut slots, rng);
     items.retain(|s| s.count > 0);
@@ -400,7 +404,7 @@ fn facts() -> &'static serde_json::Value {
     static DATA: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
     DATA.get_or_init(|| serde_json::from_str(include_str!("loot_tables.json")).expect("structure loot facts"))
 }
-fn uniform(v: &serde_json::Value, rng: &mut impl Random) -> u32 {
+fn uniform(v: &serde_json::Value, rng: &mut dyn Random) -> u32 {
     if let Some(n) = v.as_u64() {
         n as u32
     } else {
@@ -409,7 +413,7 @@ fn uniform(v: &serde_json::Value, rng: &mut impl Random) -> u32 {
         if lo >= hi { lo } else { lo + rng.bounded(hi - lo + 1) }
     }
 }
-fn uniform_float(v: &serde_json::Value, rng: &mut impl Random) -> f32 {
+fn uniform_float(v: &serde_json::Value, rng: &mut dyn Random) -> f32 {
     if let Some(n) = v.as_f64() {
         n as f32
     } else {
@@ -441,7 +445,7 @@ fn apply_enchantment(stack: &mut Stack, name: &str, level: u8) {
         stack.enchants.set(e, level);
     }
 }
-fn enchant_random(stack: &mut Stack, name: &str, modifier: &serde_json::Value, rng: &mut impl Random) {
+fn enchant_random(stack: &mut Stack, name: &str, modifier: &serde_json::Value, rng: &mut dyn Random) {
     let options: Vec<_> = enchant_options(&modifier["options"])
         .into_iter()
         .filter(|e| {
@@ -458,7 +462,7 @@ fn enchant_random(stack: &mut Stack, name: &str, modifier: &serde_json::Value, r
     let level = if max <= 1 { 1 } else { 1 + rng.bounded(max) };
     apply_enchantment(stack, e, level as u8);
 }
-fn enchant_levels(stack: &mut Stack, name: &str, modifier: &serde_json::Value, rng: &mut impl Random) {
+fn enchant_levels(stack: &mut Stack, name: &str, modifier: &serde_json::Value, rng: &mut dyn Random) {
     let mut enchantability = crate::enchant::enchantability(stack.item);
     if enchantability == 0 && (name.ends_with("_spear") || name.ends_with("_sword")) {
         enchantability = match name.split('_').next().unwrap_or("") {
@@ -537,12 +541,12 @@ pub fn table_with_random_at(
     name: &str,
     rng: &mut impl Random,
     biome: Option<&str>,
-    resolve: impl FnMut(Stack) -> Option<Stack>,
+    mut resolve: impl FnMut(Stack) -> Option<Stack>,
 ) -> Chest {
-    let items = roll_items_at(name, rng, biome, resolve);
+    let items = roll_items_dyn(name, rng, biome, &mut resolve);
     let mut chest = Chest::default();
     let size = if name == "jungle_temple_dispenser" || name.starts_with("dispensers/") { 9 } else { 27 };
-    fill(&mut chest, items, rng, size);
+    fill_dyn(&mut chest, items, rng, size);
     chest
 }
 
@@ -560,10 +564,19 @@ pub fn roll_items_at(
     biome: Option<&str>,
     mut resolve: impl FnMut(Stack) -> Option<Stack>,
 ) -> Vec<Stack> {
+    roll_items_dyn(name, rng, biome, &mut resolve)
+}
+
+fn roll_items_dyn(
+    name: &str,
+    rng: &mut dyn Random,
+    biome: Option<&str>,
+    resolve: &mut dyn FnMut(Stack) -> Option<Stack>,
+) -> Vec<Stack> {
     let mut items = Vec::new();
     let table = &facts()["tables"][name];
     if table.is_object() {
-        roll_table(table, rng, &mut resolve, &mut items, 0, biome);
+        roll_table(table, rng, resolve, &mut items, 0, biome);
     }
     items
 }
@@ -589,8 +602,8 @@ fn condition_holds(c: &serde_json::Value, biome: &str) -> bool {
 /// as a nested `NestedLootTable` shares its parent's context.
 fn roll_table(
     table: &serde_json::Value,
-    rng: &mut impl Random,
-    resolve: &mut impl FnMut(Stack) -> Option<Stack>,
+    rng: &mut dyn Random,
+    resolve: &mut dyn FnMut(Stack) -> Option<Stack>,
     items: &mut Vec<Stack>,
     depth: u32,
     biome: Option<&str>,

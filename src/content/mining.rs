@@ -41,9 +41,15 @@ pub(crate) fn reference_name(base: Block) -> &'static str {
 /// Java's ice support tag or an actual liquid block. Waterlogged plants are
 /// not liquids for this rule. Resolve names once; actions only read a bounded table.
 pub fn ice_support(block: Block) -> bool {
-    static SUPPORT: OnceLock<[bool; STATE_CAPACITY]> = OnceLock::new();
+    static SUPPORT: OnceLock<Box<[bool; STATE_CAPACITY]>> = OnceLock::new();
     let support = SUPPORT.get_or_init(|| {
-        std::array::from_fn(|id| ICE_SUPPORT_NAMES.binary_search(&reference_name(Block(id as u16).base())).is_ok())
+        let names: rustc_hash::FxHashSet<&str> = ICE_SUPPORT_NAMES.split('\0').collect();
+        (0..STATE_CAPACITY)
+            .map(|id| names.contains(reference_name(Block(id as u16).base())))
+            .collect::<Vec<_>>()
+            .into_boxed_slice()
+            .try_into()
+            .unwrap()
     });
     block.is_fluid() || support.get(usize::from(block.0)).copied().unwrap_or(false)
 }
@@ -61,28 +67,37 @@ const SHEARS_MINOR_BIT: u16 = 1 << 9;
 
 /// Per-state Tool component inputs, resolved once from the reference tags.
 fn tool_flags(block: Block) -> u16 {
-    static FLAGS: OnceLock<[u16; STATE_CAPACITY]> = OnceLock::new();
+    static FLAGS: OnceLock<Box<[u16; STATE_CAPACITY]>> = OnceLock::new();
     let flags = FLAGS.get_or_init(|| {
-        std::array::from_fn(|id| {
-            let name = reference_name(Block(id as u16).base());
-            let has = |names: &[&str]| names.binary_search(&name).is_ok();
-            let tagged = [
-                (PICKAXE, MINEABLE_PICKAXE),
-                (AXE, MINEABLE_AXE),
-                (SHOVEL, MINEABLE_SHOVEL),
-                (HOE, MINEABLE_HOE),
-                (SWORD_EFFICIENT_BIT, SWORD_EFFICIENT),
-                (SWORD_INSTANT_BIT, SWORD_INSTANTLY_MINES),
-                (SHEARS_EXTREME_BIT, SHEARS_EXTREME),
-                (SHEARS_MAJOR_BIT, SHEARS_MAJOR),
-                (SHEARS_MINOR_BIT, SHEARS_MINOR),
-            ];
-            let mut flags = tagged.iter().filter(|(_, names)| has(names)).fold(0, |all, (bit, _)| all | bit);
-            if flags != 0 || has(TOOL_RULE_BLOCKS) {
-                flags |= KNOWN;
-            }
-            flags
-        })
+        let tagged: Vec<(u16, rustc_hash::FxHashSet<&str>)> = [
+            (PICKAXE, MINEABLE_PICKAXE),
+            (AXE, MINEABLE_AXE),
+            (SHOVEL, MINEABLE_SHOVEL),
+            (HOE, MINEABLE_HOE),
+            (SWORD_EFFICIENT_BIT, SWORD_EFFICIENT),
+            (SWORD_INSTANT_BIT, SWORD_INSTANTLY_MINES),
+            (SHEARS_EXTREME_BIT, SHEARS_EXTREME),
+            (SHEARS_MAJOR_BIT, SHEARS_MAJOR),
+            (SHEARS_MINOR_BIT, SHEARS_MINOR),
+        ]
+        .into_iter()
+        .map(|(bit, names)| (bit, names.split('\0').filter(|s| !s.is_empty()).collect()))
+        .collect();
+        let all_blocks: rustc_hash::FxHashSet<&str> = TOOL_RULE_BLOCKS.split('\0').filter(|s| !s.is_empty()).collect();
+        (0..STATE_CAPACITY)
+            .map(|id| {
+                let name = reference_name(Block(id as u16).base());
+                let mut flags =
+                    tagged.iter().filter(|(_, names)| names.contains(name)).fold(0, |all, (bit, _)| all | bit);
+                if flags != 0 || all_blocks.contains(name) {
+                    flags |= KNOWN;
+                }
+                flags
+            })
+            .collect::<Vec<_>>()
+            .into_boxed_slice()
+            .try_into()
+            .unwrap()
     });
     flags.get(usize::from(block.0)).copied().unwrap_or(0)
 }

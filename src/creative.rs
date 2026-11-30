@@ -118,7 +118,7 @@ impl Catalogue {
 /// The catalogue, built on first use.
 pub fn catalogue() -> &'static Catalogue {
     static CATALOGUE: OnceLock<Catalogue> = OnceLock::new();
-    CATALOGUE.get_or_init(|| build(include_str!("../tests/fixtures/java/26.3/creative_tabs.json")))
+    CATALOGUE.get_or_init(|| build(include_str!(concat!(env!("OUT_DIR"), "/creative_tabs.min.json"))))
 }
 
 /// The stack a fixture entry stands for, or `None` when VoxelCraft has no
@@ -169,10 +169,7 @@ pub fn resolve(entry: &Value) -> Option<Stack> {
 /// A Java item id as the game's item, by id or (as `tests/java_registry.rs`
 /// resolves them) by its English name from `registry_names.json`.
 fn java_item(id: &str) -> Option<Item> {
-    static NAMES: OnceLock<Value> = OnceLock::new();
-    let names = NAMES.get_or_init(|| {
-        serde_json::from_str(include_str!("../tests/fixtures/java/26.3/registry_names.json")).unwrap_or_default()
-    });
+    let names = crate::java_registry::registry_names();
     let english = names["items"][id].as_str().or_else(|| names["blocks"][id].as_str()).unwrap_or_default();
     crate::java_registry::item(id, english)
 }

@@ -32,7 +32,6 @@ pub enum RenderKind {
 
 #[derive(Clone, Copy, Debug)]
 pub struct BlockInfo {
-    pub name: &'static str,
     pub kind: RenderKind,
     /// Participates in collision and can be targeted by the crosshair.
     pub solid: bool,
@@ -43,6 +42,13 @@ pub struct BlockInfo {
     /// Holds water ([`Block::is_waterlogged`]); kept here because meshing
     /// asks for every face and already has this entry in cache.
     pub waterlogged: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct RawBlockInfo {
+    pub name: &'static str,
+    pub tex: [u16; 6],
+    info: BlockInfo,
 }
 
 /// Texture array layers. Must match the generators in `render::textures`.
@@ -2937,7 +2943,8 @@ impl Block {
     }
 
     pub fn name(self) -> &'static str {
-        self.info().name
+        // SAFETY: `slot` is < STATE_CAPACITY for every id the game constructs.
+        unsafe { NAMES.get_unchecked(self.slot()) }
     }
 
     /// Looks a block up by name (spaces or underscores).
@@ -3397,7 +3404,7 @@ const fn holds_water(id: u16) -> bool {
     super::overworld_blocks::waterlogged(id) || matches!(super::waterlog::pair(id), Some((_, true)))
 }
 
-pub(super) const fn make(id: u16) -> BlockInfo {
+pub(super) const fn make(id: u16) -> RawBlockInfo {
     use RenderKind::*;
     // v1.0 second gap round R15: a locked repeater is drawn and registered
     // as its unlocked twin (the model reads the lock).
@@ -3413,12 +3420,12 @@ pub(super) const fn make(id: u16) -> BlockInfo {
     let canonical = super::waterlog::canonical(id);
     if canonical != id {
         let mut info = make(canonical);
-        info.waterlogged = holds_water(id);
+        info.info.waterlogged = holds_water(id);
         return info;
     }
     if let Some(original) = super::wall_states::original(id) {
         let mut info = make(original.0);
-        info.waterlogged = holds_water(id);
+        info.info.waterlogged = holds_water(id);
         return info;
     }
     // v1.0 second gap round R6b: anvils facing north and west and brewing
@@ -3521,7 +3528,7 @@ pub(super) const fn make(id: u16) -> BlockInfo {
         7680..=8191 => match super::mount_states::twin(id) {
             Some(t) => {
                 let twin = make(t.0);
-                (twin.name, twin.kind, twin.tex)
+                (twin.name, twin.info.kind, twin.tex)
             }
             None => match super::mount_states::lantern_registry(id) {
                 Some(info) => info,
@@ -3567,7 +3574,7 @@ pub(super) const fn make(id: u16) -> BlockInfo {
                 Some(b) => b.0,
                 None => 0,
             });
-            (stage_zero.name, stage_zero.kind, stage_zero.tex)
+            (stage_zero.name, stage_zero.info.kind, stage_zero.tex)
         }
         super::slab_stair_states::STAIRS_ORIGIN..=super::slab_stair_states::RESERVED_LAST => {
             match super::slab_stair_states::registry(id) {
@@ -3843,8 +3850,7 @@ pub(super) const fn make(id: u16) -> BlockInfo {
         && id != 208
         && id != 210
         && !super::cave_blocks::passable(id);
-    BlockInfo {
-        name,
+    let info = BlockInfo {
         kind,
         solid: solid && !(id >= 7936 && id <= 7968) && id != super::frog_blocks::FROGSPAWN.0,
         self_cull: matches!(id, 5 | 10 | 97 | 104 | 7968 | 8128)
@@ -3854,17 +3860,18 @@ pub(super) const fn make(id: u16) -> BlockInfo {
             || super::copper::self_culls(id),
         tex,
         waterlogged: holds_water(id),
-    }
+    };
+    RawBlockInfo { name, tex, info }
 }
 
 /// States per part of [`INFO`]'s evaluation.
 const INFO_PART: usize = STATE_CAPACITY / 4;
 
 const fn info_part(start: usize) -> [BlockInfo; INFO_PART] {
-    let mut arr = [make(0); INFO_PART];
+    let mut arr = [make(0).info; INFO_PART];
     let mut i = 0;
     while i < INFO_PART {
-        arr[i] = make((start + i) as u16);
+        arr[i] = make((start + i) as u16).info;
         i += 1;
     }
     arr
@@ -3885,9 +3892,11 @@ const INFO_2: [BlockInfo; INFO_PART] = info_part(2 * INFO_PART);
 #[allow(long_running_const_eval, clippy::large_const_arrays)]
 const INFO_3: [BlockInfo; INFO_PART] = info_part(3 * INFO_PART);
 
+/// Hot per-state block metadata (16 bytes, no pointers -> lives in `.rodata`
+/// with zero dynamic relocations and twice the cache density).
 pub static INFO: [BlockInfo; STATE_CAPACITY] = {
     let parts = [INFO_0, INFO_1, INFO_2, INFO_3];
-    let mut arr = [make(0); STATE_CAPACITY];
+    let mut arr = [make(0).info; STATE_CAPACITY];
     let mut i = 0;
     while i < STATE_CAPACITY {
         arr[i] = parts[i / INFO_PART][i % INFO_PART];
@@ -3895,6 +3904,17 @@ pub static INFO: [BlockInfo; STATE_CAPACITY] = {
     }
     arr
 };
+
+/// Cold per-state display names, built once on first use instead of emitting
+/// 32,768 string pointers and dynamic relocations in `.data.rel.ro`/`.rela.dyn`.
+static NAMES: std::sync::LazyLock<Box<[&'static str; STATE_CAPACITY]>> = std::sync::LazyLock::new(|| {
+    let mut names: Box<[&'static str; STATE_CAPACITY]> =
+        vec![""; STATE_CAPACITY].into_boxed_slice().try_into().unwrap();
+    for (i, slot) in names.iter_mut().enumerate() {
+        *slot = make(i as u16).name;
+    }
+    names
+});
 
 /// States whose occlusion geometry participates in Java light propagation.
 const fn shape_blocks_light(id: u16) -> bool {

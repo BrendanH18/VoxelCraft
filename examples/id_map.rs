@@ -282,17 +282,21 @@ fn query(arg: &str, spaces: &[(&str, &dyn Fn(u32) -> bool)]) -> Option<Value> {
 fn main() {
     // A state the registry defines: anything drawn, plus the named
     // invisible ones (air and the moving piston).
-    let defined: Vec<bool> = INFO.iter().map(|i| i.kind != RenderKind::Invisible || i.name != "unknown").collect();
+    let defined: Vec<bool> = INFO
+        .iter()
+        .enumerate()
+        .map(|(id, i)| i.kind != RenderKind::Invisible || Block(id as u16).name() != "unknown")
+        .collect();
     let state = |id: u32| defined.get(id as usize).copied().unwrap_or(false);
     let capacity = STATE_CAPACITY as u32;
     let (used, free) = (runs(0, capacity, state), runs(0, capacity, |id| !state(id)));
     let long: Vec<Run> = free.iter().copied().filter(|run| len(run) >= 8).collect();
     // Named but invisible (`true`), or drawn under the name "unknown".
     let odd = |named: bool| -> Vec<usize> {
-        let fits = |info: &voxelcraft::world::block::BlockInfo| {
-            (info.kind == RenderKind::Invisible) == named && (info.name != "unknown") == named
+        let fits = |id: usize, info: &voxelcraft::world::block::BlockInfo| {
+            (info.kind == RenderKind::Invisible) == named && (Block(id as u16).name() != "unknown") == named
         };
-        (0..STATE_CAPACITY).filter(|&id| fits(&INFO[id])).collect()
+        (0..STATE_CAPACITY).filter(|&id| fits(id, &INFO[id])).collect()
     };
 
     // Texture layers the faces of registered states name.
