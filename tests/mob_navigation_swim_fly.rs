@@ -131,8 +131,12 @@ fn spider_climbs_a_three_high_wall_to_its_unreachable_target() {
         }
     }
     // The target stands near the edge, so the spider sees it over the top
-    // (Java's spiders only take a target they can see, v1.0 Track 7).
-    let ctx = night(DVec3::new(3.5, 4.0, 0.5));
+    // (Java's spiders only take a target they can see, v1.0 Track 7). R12c:
+    // three blocks along the edge, so that at the wall's foot it is more
+    // than 4 blocks off: closer, Java's `LeapAtTargetGoal` (2 to 4 blocks,
+    // on the ground) keeps leaping the spider at the wall instead of letting
+    // it climb.
+    let ctx = night(DVec3::new(3.5, 4.0, 3.5));
     let mut e = Entities::new(19);
     e.spawn(MobKind::Spider, DVec3::new(0.5, 1.0, 0.5));
     let mut climbed = false;
