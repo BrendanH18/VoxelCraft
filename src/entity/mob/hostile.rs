@@ -103,7 +103,8 @@ pub(crate) enum T {
     Piglins,
 }
 
-const SKELETON: [G; 8] = [G::RestrictSun, G::Table(0), G::Table(1), G::Stroll, G::Look, G::RandomLook, G::Bow, G::Melee];
+const SKELETON: [G; 8] =
+    [G::RestrictSun, G::Table(0), G::Table(1), G::Stroll, G::Look, G::RandomLook, G::Bow, G::Melee];
 const SKELETON_SPECS: [Spec; 8] = [
     spec(2, 0),
     spec(3, MOVE),
@@ -143,8 +144,7 @@ const SILVERFISH_SPECS: [Spec; 5] =
 const SKELETON_T: [T; 4] = [T::HurtBy, T::Players, T::Golems, T::BabyTurtles];
 const SKELETON_T_SPECS: [Spec; 4] = [spec(1, TARGET), spec(2, TARGET), spec(3, TARGET), spec(3, TARGET)];
 const WITHER_T: [T; 5] = [T::Piglins, T::HurtBy, T::Players, T::Golems, T::BabyTurtles];
-const WITHER_T_SPECS: [Spec; 5] =
-    [spec(3, TARGET), spec(1, TARGET), spec(2, TARGET), spec(3, TARGET), spec(3, TARGET)];
+const WITHER_T_SPECS: [Spec; 5] = [spec(3, TARGET), spec(1, TARGET), spec(2, TARGET), spec(3, TARGET), spec(3, TARGET)];
 const CREEPER_T: [T; 2] = [T::Players, T::HurtBy];
 const CREEPER_T_SPECS: [Spec; 2] = [spec(1, TARGET), spec(2, TARGET)];
 const SPIDER_T: [T; 3] = [T::HurtBy, T::Players, T::Golems];
@@ -524,10 +524,7 @@ impl Mob {
     /// `MeleeAttackGoal.canContinueToUse`; the spider's `SpiderAttackGoal`
     /// first lets go one time in 100 in bright light, dropping its target.
     fn hostile_melee_can_continue(&mut self, ctx: &Ctx, rng: &mut Rng) -> bool {
-        if matches!(self.kind, MobKind::Spider | MobKind::CaveSpider)
-            && spider_bright(ctx)
-            && rng.next_int(100) == 0
-        {
+        if matches!(self.kind, MobKind::Spider | MobKind::CaveSpider) && spider_bright(ctx) && rng.next_int(100) == 0 {
             self.set_hostile_target(None);
             return false;
         }
@@ -835,7 +832,10 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             // `SwellGoal.canUse`: swelling, or a living target within 3 blocks.
             G::Swell => {
                 self.m.swelling
-                    || self.m.hostile_view(ctx).is_some_and(|(_, v)| v.alive && self.m.pos.distance_squared(v.pos) < 9.0)
+                    || self
+                        .m
+                        .hostile_view(ctx)
+                        .is_some_and(|(_, v)| v.alive && self.m.pos.distance_squared(v.pos) < 9.0)
             }
             G::Leap => self.m.leap_can_use(ctx, self.rng),
             G::Melee => {
@@ -1160,9 +1160,8 @@ impl Entities {
                 continue;
             }
             let (pos, uid, range) = (m.pos, m.uid, m.follow_range());
-            let wanted = |k: MobKind| {
-                matches!(k, MobKind::IronGolem | MobKind::Turtle | MobKind::Piglin | MobKind::PiglinBrute)
-            };
+            let wanted =
+                |k: MobKind| matches!(k, MobKind::IronGolem | MobKind::Turtle | MobKind::Piglin | MobKind::PiglinBrute);
             let target_uid = match m.hostile_target() {
                 Some(Foe::Mob(u)) => Some(u),
                 _ => None,

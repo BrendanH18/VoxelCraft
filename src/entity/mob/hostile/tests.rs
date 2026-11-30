@@ -68,7 +68,10 @@ fn the_tables_are_javas() {
             (G::Melee, 4, MOVE | LOOK, true),
         ]
     );
-    assert_eq!(t, [(T::HurtBy, 1, TARGET), (T::Players, 2, TARGET), (T::Golems, 3, TARGET), (T::BabyTurtles, 3, TARGET)]);
+    assert_eq!(
+        t,
+        [(T::HurtBy, 1, TARGET), (T::Players, 2, TARGET), (T::Golems, 3, TARGET), (T::BabyTurtles, 3, TARGET)]
+    );
     // `FleeSunGoal` then the wolves' `AvoidEntityGoal`.
     assert_eq!(goals::table(MobKind::Skeleton)[0].goal, GoalKind::FleeSun);
     assert!(matches!(goals::table(MobKind::Skeleton)[1].goal, GoalKind::Avoid(_)));
@@ -394,7 +397,6 @@ fn a_hurt_silverfish_alerts_the_others() {
     assert_eq!(e.mobs[far].hostile_target(), None);
 }
 
-
 /// R12c (MOB-04c): a piglin's weapon its arm models don't carry (an iron
 /// sword, say) is drawn in its hand, as `ItemInHandLayer` draws it; its
 /// golden sword is the arm model's, with no held item. A zombified piglin
@@ -409,16 +411,19 @@ fn piglins_draw_other_weapons_in_hand() {
         out.held_items().len()
     };
     let mut piglin = Mob::new(MobKind::Piglin, DVec3::new(6.0, 64.0, 0.0), 0.0);
-    piglin.equipment.set(Slot::MainHand, Some(Stack::new(Item::tool(crate::item::ToolKind::Sword, crate::item::Tier::Iron), 1)));
+    piglin
+        .equipment
+        .set(Slot::MainHand, Some(Stack::new(Item::tool(crate::item::ToolKind::Sword, crate::item::Tier::Iron), 1)));
     assert_eq!(piglin.nether_weapon(), Weapon::Other);
     assert_eq!(held(&piglin), 1);
     piglin.set_nether_weapon(Weapon::GoldenSword);
     assert_eq!(held(&piglin), 0, "the sword arm carries it");
     let mut zombified = Mob::new(MobKind::ZombifiedPiglin, DVec3::new(6.0, 64.0, 0.0), 0.0);
-    zombified.equipment.set(Slot::MainHand, Some(Stack::new(Item::tool(crate::item::ToolKind::Sword, crate::item::Tier::Iron), 1)));
+    zombified
+        .equipment
+        .set(Slot::MainHand, Some(Stack::new(Item::tool(crate::item::ToolKind::Sword, crate::item::Tier::Iron), 1)));
     zombified.held = Some(Weapon::GoldenSword);
     assert_eq!(held(&zombified), 0);
     zombified.held = Some(Weapon::Other);
     assert_eq!(held(&zombified), 1);
 }
-
