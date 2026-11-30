@@ -94,7 +94,13 @@ fn following_parrot_flies_round_a_wall_and_across_a_gap() {
             }
         }
     }
-    for y in 1..=7 {
+    // R11f: the wall goes down through the pit, so the way is round or
+    // over it. With Java's flight (`FlyingMoveControl`, a falling parrot's
+    // 0.6) the parrot descends slowly, and on a node path under the wall
+    // `shouldTargetNextNodeInDirection`'s clear line from its feet slips
+    // under the wall's edge and aims it at the nodes beyond, against the
+    // wall.
+    for y in -8..=7 {
         for z in -2..=2 {
             scene.set(IVec3::new(4, y, z), Block::STONE);
         }
