@@ -1871,7 +1871,27 @@ fn horse(call: Call, rng: &mut Rng) -> Vec<f32> {
 }
 
 /// Original harmonic wing buzz with a slow amplitude beat and noisy edges.
+/// R18: the bee's buzz as a one-second loop (`entity.bee.loop`, played by
+/// `BeeFlyingSoundInstance`): whole cycles of its tone and its 13 Hz
+/// flutter, `factor` times higher; not yet normalised.
+pub(super) fn bee_loop(rng: &mut Rng, factor: f32) -> Vec<f32> {
+    let hz = (rng.range(180., 210.) * factor).round();
+    (0..samples(1.0))
+        .map(|i| {
+            let t = i as f32 / RATE;
+            let phase = t * hz * std::f32::consts::TAU;
+            (phase.sin() * 0.55 + (phase * 2.).sin() * 0.25 + (phase * 3.).sin() * 0.1)
+                * (0.65 + 0.2 * (t * std::f32::consts::TAU * 13.).sin())
+        })
+        .collect()
+}
+
 fn bee(call: Call, rng: &mut Rng) -> Vec<f32> {
+    if call == Call::Ambient {
+        // R18: a seamless loop.
+        let n = samples(1.0);
+        return dsp::finish_loop(bee_loop(rng, 1.0), 0, n, 0, 0.35);
+    }
     let duration = match call {
         Call::Ambient => 0.9,
         Call::Hurt => 0.3,

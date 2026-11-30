@@ -908,8 +908,21 @@ impl Sound {
         }
     }
 
+    /// A seamless loop: the ambient loops, and (R18) the sounds Java plays
+    /// as looping sound instances (`super::instances`).
     pub fn is_loop(self) -> bool {
-        matches!(self, Sound::Wind | Sound::Cave | Sound::Rain)
+        use crate::entity::minecart::Cue as Cart;
+        use voxelcraft::event_cues::Cue as C;
+        matches!(
+            self,
+            Sound::Wind
+                | Sound::Cave
+                | Sound::Rain
+                | Sound::Mob(super::voices::Voice::Bee, super::voices::Call::Ambient)
+                | Sound::Event(C::BeeLoopAggressive | C::GuardianAttack | C::HappyGhastRiding | C::NautilusRiding)
+                | Sound::Minecart(Cart::Rolling | Cart::Inside | Cart::InsideUnderwater)
+                | Sound::Flight(voxelcraft::content::fireworks::Cue::ElytraFlying)
+        )
     }
 
     /// Number of synthesized variations playback can choose from.

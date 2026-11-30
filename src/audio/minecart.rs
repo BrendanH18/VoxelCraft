@@ -1,24 +1,21 @@
 //! Original procedural stand-ins for v0.17 Track D1's minecart sounds: the
 //! rolling rumble heard from a moving cart (`entity.minecart.riding`) and
 //! the rider's inside sound (`entity.minecart.inside`, also underwater).
-//! Nothing is sampled. Each buffer is a short stretch under a Hann window,
-//! so stretches started every half of their length sum to a steady loop
-//! (`Game::minecart_sounds`).
+//! Nothing is sampled. R18: each is a seamless loop, played as Java's
+//! `MinecartSoundInstance` and `RidingMinecartSoundInstance` play theirs
+//! (`super::instances`).
 
 use super::dsp::{self, Biquad, Rng, crackle, noise, samples};
 use crate::entity::minecart::Cue;
 
-/// Length of one stretch in seconds; the game starts one every half of it.
-pub const STRETCH: f32 = 0.5;
-
-/// `sin²` over the stretch: overlapping halves add up to one.
-fn hann(t: f32) -> f32 {
-    let x = (std::f32::consts::PI * t / STRETCH).sin();
-    x * x
-}
+/// Length of the loop in seconds.
+pub const LOOP: f32 = 1.0;
+/// Filter settling before the loop, and its crossfade.
+const PRE: f32 = 0.1;
+const XFADE: f32 = 0.25;
 
 pub(super) fn render(cue: Cue, rng: &mut Rng) -> Vec<f32> {
-    let len = samples(STRETCH);
+    let len = samples(PRE + LOOP + XFADE);
     // Wheels on steel: a low rumble with a faint grinding band and sparse
     // clicks of rail joints.
     let mut rumble = noise(rng, len, |_| 1.0);
@@ -33,9 +30,6 @@ pub(super) fn render(cue: Cue, rng: &mut Rng) -> Vec<f32> {
         Biquad::bandpass(2200.0, 1.5).run(&mut clicks);
         dsp::mix_into(&mut out, &clicks, if cue == Cue::Rolling { 0.4 } else { 0.2 }, 0);
     }
-    // The window goes on last, after the filters, so the ends are silent.
-    for (i, s) in out.iter_mut().enumerate() {
-        *s *= hann(i as f32 / dsp::RATE);
-    }
-    dsp::finish(out, if cue == Cue::Rolling { 0.6 } else { 0.5 })
+    let peak = if cue == Cue::Rolling { 0.6 } else { 0.5 };
+    dsp::finish_loop(out, samples(PRE), samples(LOOP), samples(XFADE), peak)
 }

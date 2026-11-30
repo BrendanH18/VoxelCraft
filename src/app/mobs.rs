@@ -934,13 +934,6 @@ impl Game {
                             self.audio.env(voxelcraft::env_cues::Cue::LightningImpact, Some(pos));
                             continue;
                         }
-                        // R16c: the guardian's beam charging, heard without distance.
-                        MobSound::EventWith(voxelcraft::event_cues::Cue::GuardianAttack, volume, pitch) if volume > 0 => {
-                            let (volume, pitch) = (f32::from(volume) / 1000.0, f32::from(pitch) / 1000.0);
-                            let cue = voxelcraft::event_cues::Cue::GuardianAttack;
-                            self.audio.play_event_with(cue, None, None, volume, pitch);
-                            continue;
-                        }
                         // R16c: the shooter's own arrow-hit ding, at their ears.
                         MobSound::Event(voxelcraft::event_cues::Cue::ArrowHitPlayer) => {
                             self.audio.play_event(voxelcraft::event_cues::Cue::ArrowHitPlayer, None, None);

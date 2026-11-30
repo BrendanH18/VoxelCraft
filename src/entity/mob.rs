@@ -2833,6 +2833,9 @@ impl Mob {
                 .as_ref()
                 .is_none_or(|s| !matches!(s.pose, super::sniffer::SEARCHING | super::sniffer::DIGGING))
             && self.kind != MobKind::Tadpole
+            // R18: `Bee.getAmbientSound` is null; its loops are sound
+            // instances.
+            && self.kind != MobKind::Bee
             // R16: `Pufferfish` has no `getAmbientSound`, and the slimes'
             // squish is their landing's, not a call.
             && self.kind != MobKind::Pufferfish

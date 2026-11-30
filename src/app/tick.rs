@@ -320,7 +320,6 @@ impl Game {
             self.audio.play_event(voxelcraft::event_cues::Cue::ItemBreak, None, None);
         }
         self.session.tick_elytra();
-        self.elytra_wind();
         let acting = !self.menu.is_open() && !self.console.open && self.mouse_grabbed && !self.inventory_open;
         self.act(acting, dt);
         self.tick_server_destroy();
@@ -338,8 +337,8 @@ impl Game {
         self.tick_agents();
         self.explode_anchors();
         self.ride_minecarts(input);
-        self.minecart_sounds();
-        self.riding_mob_sounds();
+        // R18: the sound instances (loops that follow their entity).
+        self.tick_sound_instances();
         // Detectors share Java's skyDarken with spawning, then apply the sun
         // angle themselves (DaylightDetectorBlock.updateSignalStrength).
         let ticks = (self.day_time.rem_euclid(1.) * 24000.).floor() as u32;

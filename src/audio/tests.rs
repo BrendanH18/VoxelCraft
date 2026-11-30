@@ -925,3 +925,96 @@ fn startup_bank_memory_and_time() {
         );
     }
 }
+
+/// R18: a sound instance's tick for the test mixer's sound.
+fn instance(id: u64, gain: f32, looping: bool, start: bool) -> Command {
+    Command::Instance {
+        id,
+        sound: Sound::Click,
+        variant: 0,
+        gain,
+        pitch: 1.0,
+        source: SoundSource::Ui,
+        pos: None,
+        range: 0.0,
+        looping,
+        start,
+    }
+}
+
+/// R18: a looping sound instance plays past its buffer's end, follows each
+/// tick's volume, pauses and resumes in place, and fades out when stopped.
+#[test]
+fn sound_instances_loop_follow_their_ticks_and_stop() {
+    let (mut mixer, tx) = test_mixer(vec![0.25; 1000]);
+    tx.send(instance(7, 1.0, true, true)).unwrap();
+    let mut out = vec![0.0; 2 * 4800];
+    mixer.render(&mut out, 2);
+    assert!(out[1] < 0.25, "ramps in over its first block: {}", out[1]);
+    assert!((out[2 * 4000] - 0.25).abs() < 1e-5, "loops past the buffer: {}", out[2 * 4000]);
+    assert_eq!(mixer.active_instances(), 1);
+    // A quieter tick: the next block ramps down to it.
+    tx.send(instance(7, 0.5, true, false)).unwrap();
+    mixer.render(&mut out, 2);
+    assert!((out[out.len() - 1] - 0.125).abs() < 1e-5, "{}", out[out.len() - 1]);
+    // An update for an instance never started begins a loop (its start was
+    // dropped), but never a one-shot (it may have finished).
+    tx.send(instance(8, 0.0, false, false)).unwrap();
+    mixer.render(&mut out, 2);
+    assert_eq!(mixer.active_instances(), 1);
+    tx.send(instance(9, 0.0, true, false)).unwrap();
+    mixer.render(&mut out, 2);
+    assert_eq!(mixer.active_instances(), 2);
+    tx.send(Command::StopInstance(9)).unwrap();
+    // Paused: silent but kept; resumed: heard again.
+    tx.send(Command::PauseInstances(true)).unwrap();
+    mixer.render(&mut out, 2);
+    mixer.render(&mut out, 2);
+    assert_eq!(out[out.len() - 1], 0.0);
+    assert_eq!(mixer.active_instances(), 1);
+    tx.send(Command::PauseInstances(false)).unwrap();
+    mixer.render(&mut out, 2);
+    assert!((out[out.len() - 1] - 0.125).abs() < 1e-5, "{}", out[out.len() - 1]);
+    // Stopped: fades out over a block and frees its slot.
+    tx.send(Command::StopInstance(7)).unwrap();
+    mixer.render(&mut out, 2);
+    assert_eq!(mixer.active_instances(), 0);
+    assert_eq!(out[out.len() - 1], 0.0);
+    tx.send(Command::StopInstances).unwrap();
+}
+
+/// R18: a one-shot instance (the sniffer's dig) ends with its buffer.
+#[test]
+fn a_one_shot_sound_instance_ends_with_its_buffer() {
+    let (mut mixer, tx) = test_mixer(vec![0.25; 1000]);
+    tx.send(instance(1, 1.0, false, true)).unwrap();
+    let mut out = vec![0.0; 2 * 4800];
+    mixer.render(&mut out, 2);
+    assert_eq!(mixer.active_instances(), 0);
+    assert!(out[2 * 500] > 0.2 && out[2 * 1200] == 0.0);
+}
+
+/// R18: the sounds Java plays as looping sound instances are seamless
+/// loops (`every_sound_renders_clean_buffers` checks their seams).
+#[test]
+fn sound_instance_sounds_are_loops() {
+    use crate::entity::minecart::Cue as Cart;
+    use voxelcraft::event_cues::Cue as C;
+    for sound in [
+        Sound::Mob(Voice::Bee, Call::Ambient),
+        Sound::Event(C::BeeLoopAggressive),
+        Sound::Event(C::GuardianAttack),
+        Sound::Event(C::HappyGhastRiding),
+        Sound::Event(C::NautilusRiding),
+        Sound::Minecart(Cart::Rolling),
+        Sound::Minecart(Cart::Inside),
+        Sound::Minecart(Cart::InsideUnderwater),
+        Sound::Flight(voxelcraft::content::fireworks::Cue::ElytraFlying),
+    ] {
+        assert!(sound.is_loop(), "{}", sound.name());
+    }
+    // The sniffer's dig plays once (`looping = false`), long enough for a dig.
+    let dig = Sound::Sniffer(crate::entity::sniffer::Cue::Digging);
+    assert!(!dig.is_loop());
+    assert!(bank().buffers[bank().variants(dig).0].len() as f32 > 8.0 * RATE);
+}

@@ -1880,6 +1880,9 @@ impl Game {
             peer.looked = looked;
             let me = bot.agent.session.player.pos;
             let sounds = peer_sounds(&sounds, &horns, bot.agent.session.id, me, host_pos);
+            // R18: the entities' sound instances near this player (bees,
+            // guardians, sniffers, minecarts), which the client keeps playing.
+            let loops = self.lan_sound_instances(me);
             let effects: Vec<_> = effects
                 .iter()
                 .filter(|(p, _)| p.distance_squared(me) < 96.0 * 96.0)
@@ -1942,7 +1945,7 @@ impl Game {
                 peer.sign_edit.map(|(p, front, n)| json!({"pos": p.to_array(), "front": front, "serial": n}));
             // Everyone but this client itself (it has its own full state).
             let others: Vec<&Value> = players.iter().filter(|p| p["id"] != bot.id.0).collect();
-            let snapshot = json!({"sequence":peer.applied,"self":state(&bot.agent,name),"players":others,"time":self.day_time,"end_clock":self.end_clock,"rain":self.weather.raining,"rain_strength":self.weather.strength,"thunder":self.weather.thundering,"dimension":self.dimension.name(),"seed":self.world.generator.seed,"view":view,"open":peer.open,"container":container,"grid_size":peer.grid.size,"mobs":mobs,"carts":carts,"items":items,"decor":decor,"arrows":arrows,"extras":extras,"falling":falling,"sounds":sounds,"effects":effects,"cracks":cracks,"wood":wood,"sign_edit":sign_edit});
+            let snapshot = json!({"sequence":peer.applied,"self":state(&bot.agent,name),"players":others,"time":self.day_time,"end_clock":self.end_clock,"rain":self.weather.raining,"rain_strength":self.weather.strength,"thunder":self.weather.thundering,"dimension":self.dimension.name(),"seed":self.world.generator.seed,"view":view,"open":peer.open,"container":container,"grid_size":peer.grid.size,"mobs":mobs,"carts":carts,"items":items,"decor":decor,"arrows":arrows,"extras":extras,"falling":falling,"sounds":sounds,"loops":loops,"effects":effects,"cracks":cracks,"wood":wood,"sign_edit":sign_edit});
             let mut snapshot = snapshot;
             snapshot["copper_golem_statues"] = json!(self.world.copper_golem_statues_near(here));
             // v0.15 Track B: banner patterns and lectern books near the player.
@@ -2061,6 +2064,10 @@ impl Game {
     }
 
     pub(super) fn tick_lan_client(&mut self) {
+        // R18: the host's sound instances from its last snapshot.
+        let mut loops = std::mem::take(&mut self.sound_instances);
+        self.audio.tick_instances(&mut loops);
+        self.sound_instances = loops;
         let mut input = self.sample_lan_input();
         // v1.0 Track 9: the host simulates this player, so an auto-jump the
         // client's own move found goes to it as a jump press.
@@ -2548,6 +2555,9 @@ impl Game {
                     self.audio.play_in(source, sound, Some(pos), gain.clamp(0.0, 4.0) as f32, pitch);
                 }
             }
+        }
+        if let Some(loops) = snapshot["loops"].as_array() {
+            self.apply_lan_sound_instances(loops);
         }
         if let Some(effects) = snapshot["effects"].as_array() {
             let setting = self.settings.particles;

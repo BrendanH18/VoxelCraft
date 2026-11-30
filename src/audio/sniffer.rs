@@ -55,12 +55,18 @@ pub(super) fn render(cue: Cue, rng: &mut Rng) -> Vec<f32> {
             grunt(&mut out, samples(0.08), rng.range(55.0, 66.0), 0.18, 0.95);
             dsp::finish(out, 0.35)
         }
-        // Nose pushing through earth.
+        // Nose pushing through earth. R18: one long sound for the whole
+        // dig (`SnifferSoundInstance` plays it once from the dig's start
+        // and stops it if the dig ends early): a scrape a second, with a
+        // sniff in each.
         Cue::Digging => {
-            let mut out = vec![0.; samples(1.0)];
-            scrape(&mut out, rng, 0.0, 0.95, 160.0);
-            let fc = rng.range(380.0, 460.0);
-            sniff(&mut out, rng, 0.45, 0.25, fc, 0.5);
+            let mut out = vec![0.; samples(9.0)];
+            for k in 0..9 {
+                let at = k as f32;
+                scrape(&mut out, rng, at, 0.95, 160.0);
+                let fc = rng.range(380.0, 460.0);
+                sniff(&mut out, rng, at + 0.45, 0.25, fc, 0.5);
+            }
             dsp::finish(out, 0.45)
         }
         // Lifting out of the hole: a grunt and a shake of loose soil.
