@@ -85,7 +85,8 @@ impl Generator {
     /// R7c: [`Generator::sulfur_bands`] at one block of stone or deepslate
     /// in column `col`: what generation 7's features see of the strata.
     pub(super) fn sulfur_band(&self, noise: &Perlin, col: &super::Column, p: IVec3) -> Option<Block> {
-        if crate::world::deep_dark::cave_biome(self.generation, &col.climate, col.height, p.y) != Some(Biome::SulfurCaves)
+        if crate::world::deep_dark::cave_biome(self.generation, &col.climate, col.height, p.y)
+            != Some(Biome::SulfurCaves)
         {
             return None;
         }
