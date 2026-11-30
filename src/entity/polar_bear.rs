@@ -283,7 +283,9 @@ impl<W: MobWorld + ?Sized> super::mob::selector::Host for PolarTargets<'_, W> {
 
 impl Entities {
     pub(super) fn polar_hurt(&mut self, index: usize, foe: Foe) {
-        let Some(m) = self.mobs.get(index).filter(|m| m.kind == MobKind::PolarBear && m.alive()) else { return };
+        if !self.mobs.get(index).is_some_and(|m| m.kind == MobKind::PolarBear && m.alive()) {
+            return;
+        }
         let now = self.spawn_ticks.min(i64::MAX as u64) as i64;
         // R11c: its own `HurtByTargetGoal` takes the hurt on the next full
         // update (`getLastHurtByMobTimestamp`). R11e: so does the anger:

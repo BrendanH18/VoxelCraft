@@ -161,7 +161,10 @@ impl Mob {
         // (`RabbitMoveControl`'s override: 1.5 in water).
         let node = self.move_ctl.wanted.filter(|_| alive && !self.nav.is_done());
         if let Some(at) = node {
-            h.set_wanted(at, self.move_ctl.speed / MOVEMENT_SPEED, in_water);
+            // The goal's modifier back from the ground speed, to Java's
+            // exact value (its `< 2.2` decides the landing delay).
+            let modifier = (self.move_ctl.speed / MOVEMENT_SPEED * 1e6).round() / 1e6;
+            h.set_wanted(at, modifier, in_water);
         }
         // `FloatGoal` and `ClimbOnTopOfPowderSnowGoal` call
         // `jumpControl.jump()` in their ticks.

@@ -248,3 +248,60 @@ pub(super) fn pose(m: &Mob, alpha: f32) -> Parts {
 fn rot_lerp(from: f32, to: f32, t: f32) -> f32 {
     from + (to - from) * t
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The lowest and highest points of the posed model, in pixels.
+    fn extent(p: &Parts) -> (f32, f32) {
+        let mut lo = f32::MAX;
+        let mut hi = f32::MIN;
+        for part in p.iter() {
+            for c in part.boxes {
+                for corner in 0..8 {
+                    let v = Vec3::new(
+                        if corner & 1 == 0 { c.min[0] } else { c.max[0] },
+                        if corner & 2 == 0 { c.min[1] } else { c.max[1] },
+                        if corner & 4 == 0 { c.min[2] } else { c.max[2] },
+                    );
+                    let y = (part.pivot + part.rot * (part.stretch * v)).y;
+                    lo = lo.min(y);
+                    hi = hi.max(y);
+                }
+            }
+        }
+        (lo, hi)
+    }
+
+    /// Standing, both stand on their feet (Java's front legs reach 0.1
+    /// pixel below); the cat is `CAT_TRANSFORMER`'s 0.8 of the ocelot,
+    /// which keeps its feet on the ground. A tame cat wears the collar.
+    #[test]
+    fn adult_felines_stand_on_javas_part_tree_and_the_cat_is_four_fifths() {
+        let ocelot = Mob::new(MobKind::Ocelot, DVec3::ZERO, 0.0);
+        let mut cat = Mob::new(MobKind::Cat, DVec3::ZERO, 0.0);
+        let (o_lo, o_hi) = extent(&pose(&ocelot, 0.0));
+        let (c_lo, c_hi) = extent(&pose(&cat, 0.0));
+        assert!((-0.2..=0.01).contains(&o_lo) && (-0.2..=0.01).contains(&c_lo), "{o_lo} {c_lo}");
+        assert!(((c_hi - c_lo) / (o_hi - o_lo) - 0.8).abs() < 0.01, "{c_hi} {o_hi}");
+        assert_eq!(pose(&cat, 0.0).len(), 8);
+        cat.animal.as_mut().unwrap().owner = Some(crate::entity::PlayerId::HOST);
+        assert_eq!(pose(&cat, 0.0).len(), 9, "the collar");
+    }
+
+    /// `CatRenderer.setupRotations`: lying on a sleeping player moves the
+    /// rolled cat 0.15 blocks along its own x, which the roll turns up.
+    #[test]
+    fn a_cat_lying_on_a_sleeping_player_lies_higher() {
+        let mut cat = Mob::new(MobKind::Cat, DVec3::ZERO, 0.0);
+        cat.pose_cat_for_capture(true);
+        let beside = pose(&cat, 1.0);
+        cat.feline_mut().on_sleeper = true;
+        let on_top = pose(&cat, 1.0);
+        for (a, b) in beside.iter().zip(on_top.iter()) {
+            let d = b.pivot - a.pivot;
+            assert!((d - Vec3::new(0.0, 2.4, 0.0)).length() < 1e-3, "{d}");
+        }
+    }
+}

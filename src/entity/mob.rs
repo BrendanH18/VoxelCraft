@@ -4976,6 +4976,8 @@ mod r11c_tests;
 #[cfg(test)]
 mod r11e_tests;
 #[cfg(test)]
+mod r11f_tests;
+#[cfg(test)]
 mod r12_flee_sun_tests;
 #[cfg(test)]
 mod skylight_tests {
