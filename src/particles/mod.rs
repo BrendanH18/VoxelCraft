@@ -744,6 +744,9 @@ mod tests {
             Request::Break { cell: IVec3::new(4, 5, 6), block: Block::STONE },
             Request::Hit { cell: IVec3::ONE, block: Block::DIRT, face: IVec3::Y },
             Request::EyeBreak { pos: DVec3::Z },
+            // R11d: the sniffer's dig spray and a bee's falling nectar.
+            Request::Terrain { pos: DVec3::new(1.5, 2.0, 3.5), block: Block::DIRT, count: 30 },
+            Request::Nectar { pos: DVec3::new(0.25, 1.0, 0.5) },
         ] {
             let back = Request::from_json(&r.to_json().unwrap()).unwrap();
             assert_eq!(format!("{back:?}"), format!("{r:?}"));
