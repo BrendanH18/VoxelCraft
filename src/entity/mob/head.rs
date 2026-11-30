@@ -1450,11 +1450,7 @@ impl Mob {
             K::Sniffer => {
                 const IDLE: &[Setter] = &[Setter::Move(super::brain_walk::Movement::SnifferIdle)];
                 let walk = self.walking.walk.is_some();
-                if self.sniffer.as_ref().is_some_and(|s| s.digging || s.target.is_some() && walk) {
-                    &[]
-                } else {
-                    IDLE
-                }
+                if self.sniffer.as_ref().is_some_and(|s| s.digging || s.target.is_some() && walk) { &[] } else { IDLE }
             }
             _ => &[],
         }

@@ -1452,7 +1452,9 @@ impl Ctx {
     }
 }
 
-/// Small deterministic RNG (splitmix64).
+/// Small deterministic RNG (splitmix64). R11d: `Clone` and `Debug`, so a
+/// mob's goal state can keep its own (`mob::bee_goals`).
+#[derive(Clone, Debug)]
 pub struct Rng(u64);
 
 impl Rng {

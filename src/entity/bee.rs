@@ -1,7 +1,7 @@
 //! Bee lifecycle and goal rules from pinned Java 26.3. No natural spawn list:
 //! bees originate in the tree decorator's nests, or shared animal breeding.
 use super::{Ctx, Entities, EntityEvent, Mob, MobKind, MobWorld, PlayerId, Rng};
-use crate::world::{World, bees, block::Block};
+use crate::world::{World, block::Block};
 use glam::{DVec3, IVec3};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -227,6 +227,23 @@ impl Entities {
                 i += 1;
                 continue;
             }
+            // R11d: `Bee.tick`: a bee with nectar that hasn't grown ten
+            // crops drips one or two `FALLING_NECTAR` one tick in twenty,
+            // within 0.3 across of it at half its height.
+            if m.alive() && m.bee.is_some_and(|s| s.nectar && s.crops < 10) {
+                let (pos, half) = (m.pos, m.shape().height * 0.5);
+                for _ in 0..((dt * 20.0).round() as u32).max(1) {
+                    if self.rng.next_f32() < 0.05 {
+                        for _ in 0..self.rng.next_int(2) + 1 {
+                            let x = pos.x - 0.3 + self.rng.next_f64() * 0.6;
+                            let z = pos.z - 0.3 + self.rng.next_f64() * 0.6;
+                            let at = DVec3::new(x, pos.y + half, z);
+                            self.particles.push(crate::particles::Request::Nectar { pos: at });
+                        }
+                    }
+                }
+            }
+            let m = &mut self.mobs[i];
             // R11d: `BeeGrowCropGoal.tick`'s roll (`mob::bee_goals`) grows
             // what bees grow one and two blocks below.
             let grow = std::mem::take(&mut m.bee_goals_mut().grow);
@@ -270,10 +287,8 @@ impl Entities {
         if hurt && let Some(m) = self.mobs.iter_mut().find(|m| m.uid == uid && m.alive() && m.bee.is_some()) {
             m.bee_stung();
             let pos = m.pos;
-            self.pending_sounds.push(EntityEvent::Sound {
-                sound: super::MobSound::Event(crate::event_cues::Cue::BeeSting),
-                pos,
-            });
+            self.pending_sounds
+                .push(EntityEvent::Sound { sound: super::MobSound::Event(crate::event_cues::Cue::BeeSting), pos });
         }
     }
     /// R11d: where `player` was at the last update (for the hive's
@@ -301,7 +316,7 @@ impl Entities {
                 && hi.cmpgt(min).all()
                 && m.bee_target().is_none()
             {
-                m.set_bee_target(Some(super::mob::goals::Foe::Player(player)));
+                m.set_bee_target_player(player);
             }
         }
     }

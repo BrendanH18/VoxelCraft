@@ -260,7 +260,8 @@ fn digging_cycle_plays_java_cues_and_sprays_the_dug_block() {
     // Hit sounds every 10 ticks inside the 1.7 s – 6 s particle window.
     assert_eq!(count(MobSound::SnifferDigHit(Block::DIRT)), 8);
     // R11d: 30 particles a tick at the head, as Java sprays them.
-    let sprays = w.particles.drain().filter(|r| matches!(r, Request::Terrain { block: Block::DIRT, count: 30, .. })).count();
+    let sprays =
+        w.particles.drain().filter(|r| matches!(r, Request::Terrain { block: Block::DIRT, count: 30, .. })).count();
     assert_eq!(sprays, 85);
     for _ in 0..45 {
         e.tick_sniffers(0.05, &mut w, &c);

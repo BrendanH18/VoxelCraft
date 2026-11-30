@@ -238,8 +238,7 @@ fn can_sniff(m: &Mob, ctx: &Ctx) -> bool {
 /// ground and not riding, with the block below its head diggable,
 /// unexplored and reachable (`createPath(pos, 1).canReach()`).
 fn can_dig(w: &World, m: &Mob, s: &State, ctx: &Ctx, d: u8) -> bool {
-    if m.ai == super::mob::Ai::Panic || tempted(m, ctx) || m.baby || m.in_water || !m.on_ground || m.riding.is_some()
-    {
+    if m.ai == super::mob::Ai::Panic || tempted(m, ctx) || m.baby || m.in_water || !m.on_ground || m.riding.is_some() {
         return false;
     }
     let p = head_block(m) - IVec3::Y;
@@ -367,7 +366,8 @@ impl Entities {
                 // `resetSniffing` as `AnimalPanic`, `AnimalMakeLove` or
                 // `FollowTemptation` starts (they run as long as their cause).
                 let love = m.animal.as_ref().is_some_and(|a| a.partner.is_some());
-                if (panicking || love || tempted(m, ctx) && m.goals.tempt_player.is_some()) && (s.digging || s.target.is_some())
+                if (panicking || love || tempted(m, ctx) && m.goals.tempt_player.is_some())
+                    && (s.digging || s.target.is_some())
                 {
                     s.reset();
                 }
@@ -384,8 +384,7 @@ impl Entities {
                         // reachable block under one; it walks there at 1.25.
                         if sniffing {
                             for attempt in 0..5 {
-                                let Some(feet) = m.random_pos(w, ctx, &mut self.rng, 10 + 2 * attempt, 3, true)
-                                else {
+                                let Some(feet) = m.random_pos(w, ctx, &mut self.rng, 10 + 2 * attempt, 3, true) else {
                                     continue;
                                 };
                                 let p = feet - IVec3::Y;

@@ -822,6 +822,45 @@ mod tests {
         }
     }
 
+    /// R11d: the camel brain's other `LOOK_TARGET` writers (`AnimalMakeLove`'s
+    /// partner, `BabyFollowAdult`'s adult, `FollowTemptation`'s player) start
+    /// `LookAtTargetSink` for 45 to 90 ticks; it follows the mob while it is
+    /// in sight and lets go when it isn't.
+    #[test]
+    fn camels_look_at_their_partner_adult_and_tempter() {
+        let w = Grid::flat(64);
+        let ctx = Ctx {
+            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
+            players: Vec::new(),
+            daylight: 1.0,
+            spawning: false,
+            raining: false,
+            dimension: crate::world::terrain::Dimension::Overworld,
+        };
+        let mut rng = Rng::new(3);
+        let mut m = Mob::new(MobKind::Camel, DVec3::new(0.5, 64.0, 0.5), 0.0);
+        let partner = DVec3::new(3.5, 66.0, 0.5);
+        m.camel_look_at(LookAt::Mob(9), partner, &mut rng);
+        let s = m.mount.as_ref().unwrap();
+        assert_eq!(s.look_target, Some((LookAt::Mob(9), partner)));
+        let left = s.look_left;
+        assert!((45..=90).contains(&left), "{left}");
+        // A writer while the sink runs keeps its time.
+        m.camel_look_at(LookAt::Mob(9), partner + DVec3::X, &mut rng);
+        assert_eq!(m.mount.as_ref().unwrap().look_left, left);
+        m.camel_look(&w, &ctx, &mut rng);
+        assert!(m.mount.as_ref().unwrap().look_target.is_some());
+        assert!(m.look.looking());
+        // Out of the 16-block range: the sink lets go.
+        m.camel_look_at(LookAt::Mob(9), DVec3::new(40.5, 66.0, 0.5), &mut rng);
+        m.camel_look(&w, &ctx, &mut rng);
+        assert!(m.mount.as_ref().unwrap().look_target.is_none());
+        // Other mobs don't take the camel's memory.
+        let mut cow = Mob::new(MobKind::Cow, DVec3::ZERO, 0.0);
+        cow.camel_look_at(LookAt::Mob(9), partner, &mut rng);
+        assert!(cow.mount.as_ref().is_none_or(|s| s.look_target.is_none()));
+    }
+
     /// v1.0 gap Track 3b: flowing lava pushes a ridden mount (0.0023 a
     /// tick, the Nether's 0.007).
     #[test]

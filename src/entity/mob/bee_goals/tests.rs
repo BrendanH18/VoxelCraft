@@ -112,10 +112,12 @@ fn an_angry_bee_stings_once_and_calms_down() {
     let s = e.mobs[a].bee.unwrap();
     assert!(s.stung && s.anger == 0 && s.target.is_none());
     assert_eq!(e.mobs[a].bee_target(), None);
-    assert!(e.pending_sounds.iter().any(|ev| matches!(
-        ev,
-        EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::BeeSting), .. }
-    )));
+    assert!(
+        e.pending_sounds.iter().any(|ev| matches!(
+            ev,
+            EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::BeeSting), .. }
+        ))
+    );
 }
 
 /// A bee stung by... a zombie: a mob attacker is a target too; the sting
@@ -145,7 +147,10 @@ fn bees_fight_back_against_mobs() {
     }
     assert!(hit, "the bee stung the zombie");
     let z = e.mobs.iter().find(|m| m.uid == zuid).unwrap();
-    assert!(z.effects.has(crate::simulation::effects::Effect::Poison) || !z.kind.accepts_potion_effect(crate::simulation::effects::Effect::Poison));
+    assert!(
+        z.effects.has(crate::simulation::effects::Effect::Poison)
+            || !z.kind.accepts_potion_effect(crate::simulation::effects::Effect::Poison)
+    );
     assert_eq!(e.mobs[a].bee.unwrap().anger, 0);
 }
 

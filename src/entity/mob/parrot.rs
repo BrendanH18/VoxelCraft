@@ -153,7 +153,13 @@ impl Mob {
     }
 
     /// `HoverRandomPos.getPos(mob, 8, 7, view.x, view.z, pi/2, 3, 1)`.
-    pub(super) fn hover_random_pos<W: MobWorld + ?Sized>(&self, w: &W, ctx: &Ctx, rng: &mut Rng, view: DVec3) -> Option<DVec3> {
+    pub(super) fn hover_random_pos<W: MobWorld + ?Sized>(
+        &self,
+        w: &W,
+        ctx: &Ctx,
+        rng: &mut Rng,
+        view: DVec3,
+    ) -> Option<DVec3> {
         self.best_of_ten(w, ctx, rng, |m, rng| {
             let d = Self::direction_within(rng, 8, 7, 0, view, std::f64::consts::FRAC_PI_2)?;
             // `LandRandomPos.generateRandomPosTowardDirection`: inside the
@@ -183,7 +189,13 @@ impl Mob {
     }
 
     /// `AirAndWaterRandomPos.getPos(mob, 8, 4, -2, view.x, view.z, pi/2)`.
-    pub(super) fn air_random_pos<W: MobWorld + ?Sized>(&self, w: &W, ctx: &Ctx, rng: &mut Rng, view: DVec3) -> Option<DVec3> {
+    pub(super) fn air_random_pos<W: MobWorld + ?Sized>(
+        &self,
+        w: &W,
+        ctx: &Ctx,
+        rng: &mut Rng,
+        view: DVec3,
+    ) -> Option<DVec3> {
         self.best_of_ten(w, ctx, rng, |m, rng| {
             let d = Self::direction_within(rng, 8, 4, -2, view, std::f64::consts::FRAC_PI_2)?;
             let p = (m.pos + d.as_dvec3()).floor().as_ivec3();

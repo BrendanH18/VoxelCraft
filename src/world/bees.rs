@@ -247,7 +247,7 @@ impl World {
         let full = self.beehives.hives.get(&p.to_array()).is_some_and(|h| h.bees.iter().all(Option::is_some));
         if let Some(f) = flower
             && !full
-            && (!self.beehives.flowers.contains_key(&p.to_array()) || self.roll() % 2 == 0)
+            && (!self.beehives.flowers.contains_key(&p.to_array()) || self.roll().is_multiple_of(2))
         {
             self.beehives.flowers.insert(p.to_array(), f);
         }
@@ -264,9 +264,7 @@ impl World {
     /// `BeehiveBlockEntity.releaseOccupant`; the released bee's index.
     fn release_bee(&mut self, entities: &mut Entities, p: IVec3, o: Occupant, emergency: bool) -> Option<usize> {
         let f = self.get_block(p).and_then(hive).map_or(Facing::South, |(_, f, _)| f);
-        let Some(mut restored) = o.mob() else {
-            return None;
-        };
+        let mut restored = o.mob()?;
         let age = if restored.age < 0 {
             restored.age.saturating_add(o.ticks.min(i32::MAX as u32) as i32).min(0)
         } else {
@@ -339,7 +337,7 @@ impl World {
                     s.cannot_enter = 400;
                 }
             } else {
-                m.set_bee_target(Some(crate::entity::mob::goals::Foe::Player(player)));
+                m.set_bee_target_player(player);
             }
         }
     }

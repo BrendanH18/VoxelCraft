@@ -246,6 +246,20 @@ impl Mob {
         self.bee_goals().and_then(|g| g.target)
     }
 
+    /// `Mob.setTarget(player)` (the hive's anger and release).
+    pub(crate) fn set_bee_target_player(&mut self, player: PlayerId) {
+        self.set_bee_target(Some(Foe::Player(player)));
+    }
+
+    /// The target when it is a player.
+    #[cfg(test)]
+    pub(crate) fn bee_target_player(&self) -> Option<PlayerId> {
+        match self.bee_target() {
+            Some(Foe::Player(p)) => Some(p),
+            _ => None,
+        }
+    }
+
     /// `Mob.setTarget`.
     pub(crate) fn set_bee_target(&mut self, target: Option<Foe>) {
         let g = self.bee_goals_mut();
@@ -465,17 +479,6 @@ impl Mob {
         g.next_attack = 0;
     }
 
-    /// `MeleeAttackGoal.stop`: a creative or spectating player is dropped;
-    /// the navigation stops.
-    fn bee_attack_stop(&mut self, ctx: &Ctx) {
-        if let Some(Foe::Player(id)) = self.bee_target()
-            && !ctx.players.iter().any(|t| t.id == id && t.targetable)
-        {
-            self.set_bee_target(None);
-        }
-        self.nav.stop();
-    }
-
     /// `MeleeAttackGoal.tick`: look at it (the bee's look control doesn't
     /// turn the head while angry), path to it on Java's cadence, sting when
     /// the 20-tick wait is over, within reach and in sight.
@@ -668,9 +671,9 @@ impl Mob {
     /// more away.
     fn bee_go_flower_can_use(&self) -> bool {
         let s = self.bee();
-        s.flower.map(IVec3::from_array).is_some_and(|p| {
-            self.restrict.is_none() && s.since_pollination > 600 && !self.bee_closer(p, 2)
-        })
+        s.flower
+            .map(IVec3::from_array)
+            .is_some_and(|p| self.restrict.is_none() && s.since_pollination > 600 && !self.bee_closer(p, 2))
     }
 
     /// `BeeGoToKnownFlowerGoal.tick`.
@@ -699,7 +702,7 @@ impl Mob {
         let mut cache = Vec::new();
         let mut found = None;
         let here = self.bee_block();
-        'search: for d in 0..=15 {
+        'search: for d in 0..=15i32 {
             let mx = d.min(5);
             for x in -mx..=mx {
                 let my = (d - x.abs()).min(5);
@@ -1006,11 +1009,7 @@ impl Mob {
             }
             GO_TO_HIVE => self.bee_go_home_tick(w, ctx),
             GO_TO_FLOWER => self.bee_go_flower_tick(w, ctx),
-            GROW => {
-                if self.bee_rng().next_int(reduced(30) as u32) == 0 {
-                    self.bee_goals_mut().grow = true;
-                }
-            }
+            GROW if self.bee_rng().next_int(reduced(30) as u32) == 0 => self.bee_goals_mut().grow = true,
             _ => {}
         }
     }
@@ -1225,9 +1224,7 @@ impl<W: MobWorld + ?Sized> Host for Targets<'_, W> {
             }
             RESET => {
                 let Some((foe, stamp)) = self.last_hurt_by() else { return false };
-                self.universal_anger
-                    && matches!(foe, Foe::Player(_))
-                    && stamp > self.m.bee_goals_mut().universal_stamp
+                self.universal_anger && matches!(foe, Foe::Player(_)) && stamp > self.m.bee_goals_mut().universal_stamp
             }
             _ => false,
         }

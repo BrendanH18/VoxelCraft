@@ -162,8 +162,7 @@ fn smoke_prevents_harvest_anger_but_unsmoked_harvest_releases_bees() {
     e.set_player_spot(PlayerId::HOST, near);
     assert!(w.harvest_beehive(&mut e, P, PlayerId::HOST));
     assert_eq!(e.mobs.len(), 1);
-    use crate::entity::mob::goals::Foe;
-    assert_eq!(e.mobs[0].bee_target(), Some(Foe::Player(PlayerId::HOST)));
+    assert_eq!(e.mobs[0].bee_target_player(), Some(PlayerId::HOST));
     assert_eq!(e.mobs[0].bee.unwrap().cannot_enter, 0, "only a smoked hive's bees stay out");
     let mut c = ctx();
     c.players[0].pos = near;
@@ -403,9 +402,8 @@ fn empty_harvest_is_safe_but_smoke_does_not_protect_mining() {
     assert!(w.hive_smoked(P));
     assert!(w.mine_beehive(&mut e, P, HIVE, None, PlayerId::HOST, true));
     // R11d: `angerNearbyBees` sets the target; the anger follows.
-    use crate::entity::mob::goals::Foe;
-    let target = e.mobs[0].bee_target();
-    assert_eq!(target, Some(Foe::Player(PlayerId::HOST)), "pinned playerDestroy always alerts nearby bees");
+    let target = e.mobs[0].bee_target_player();
+    assert_eq!(target, Some(PlayerId::HOST), "pinned playerDestroy always alerts nearby bees");
 }
 
 #[test]
