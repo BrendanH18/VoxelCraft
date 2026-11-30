@@ -391,7 +391,17 @@ pub(super) struct Base<'g> {
     floors: FxHashMap<(i32, i32), i32>,
     /// R7c: the sulfur caves' strata noise, once a stone block needs it.
     sulfur: Option<Perlin>,
+    /// The terrain's blocks already read (2026-11-30 performance work):
+    /// features read the same cells again and again (a sculk patch's
+    /// veins, ore blobs), and each read of carved terrain runs the cave,
+    /// ravine and aquifer tests. This is the terrain under the features'
+    /// writes, which never changes, so a remembered block is the block.
+    /// Cleared when it reaches [`BASE_READS`] entries.
+    reads: FxHashMap<IVec3, Block>,
 }
+
+/// Bound on [`Base`]'s memo of terrain reads.
+const BASE_READS: usize = 1 << 20;
 
 impl<'g> Base<'g> {
     pub(super) fn new(g: &'g Generator) -> Self {
@@ -402,6 +412,7 @@ impl<'g> Base<'g> {
             snapshot: None,
             floors: FxHashMap::default(),
             sulfur: None,
+            reads: FxHashMap::default(),
         }
     }
 
@@ -420,6 +431,19 @@ impl<'g> Base<'g> {
                 return blocks[index(l.x as usize, l.y as usize, l.z as usize)];
             }
         }
+        if let Some(&b) = self.reads.get(&p) {
+            return b;
+        }
+        let b = self.terrain_block(p);
+        if self.reads.len() >= BASE_READS {
+            self.reads.clear();
+        }
+        self.reads.insert(p, b);
+        b
+    }
+
+    /// The carved terrain and its painted strata at `p`, outside the snapshot.
+    fn terrain_block(&mut self, p: IVec3) -> Block {
         let col = self.column(p.x, p.z);
         if p.y > col.height && p.y >= SEA_LEVEL {
             return Block::AIR;

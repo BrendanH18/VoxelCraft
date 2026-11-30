@@ -396,14 +396,14 @@ pub fn provide(v: &Value, level: &mut dyn Level, rng: &mut Rng, p: IVec3) -> Opt
     if v.is_string() || v.get("id").is_some() || v.get("Name").is_some() {
         return state(v);
     }
-    let list = |k: &str| v[k].as_array().cloned().unwrap_or_default();
+    let list = |k: &str| v[k].as_array().map_or(&[][..], Vec::as_slice);
     match v["type"].as_str().unwrap_or("").trim_start_matches("minecraft:") {
         "simple_state_provider" => state(&v["state"]),
         "weighted" => {
             let entries = list("entries");
             let total: i32 = entries.iter().map(|e| e["weight"].as_i64().unwrap_or(1) as i32).sum();
             let mut roll = rng.next_int(total.max(1));
-            for e in &entries {
+            for e in entries {
                 let w = e["weight"].as_i64().unwrap_or(1) as i32;
                 if roll < w {
                     return provide(&e["data"], level, rng, p);
