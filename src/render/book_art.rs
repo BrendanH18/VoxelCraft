@@ -128,14 +128,13 @@ fn paper(x: i32, y: i32, from_edge: i32, from_left: i32) -> [f32; 3] {
         let dark = from_left == 3 || y % 8 == 3;
         return if dark { rgb(0xA11F18) } else { mix(rgb(0xC3251D), rgb(0xC83129), noise(x, y, 5)) };
     }
-    let base = rgb(0xFDF8EC);
     let fibre = noise(x, y, 6);
-    let patch = smooth(x, y, 6, 7);
-    let mut c = mix(base, rgb(0xFFFAEE), patch);
+    let patch = smooth(x, y, 6, 7) * 0.7 + smooth(x, y, 2, 11) * 0.3;
+    let mut c = mix(rgb(0xFAF2E0), rgb(0xFFFBF1), patch);
     if fibre > 0.86 {
-        c = mix(c, rgb(0xFDF5E2), 0.9);
+        c = mix(c, rgb(0xF1E6CC), 0.7);
     } else if fibre < 0.08 {
-        c = mix(c, rgb(0xFFFAF0), 0.9);
+        c = mix(c, rgb(0xFFFDF6), 0.9);
     }
     // The binding's fold and the yellowing near the edges.
     if (4..7).contains(&from_left) {
@@ -160,7 +159,7 @@ mod tests {
         assert_eq!(at(0, 50), [0x1C, 0x0F, 0x00, 255]);
         assert!(at(3, 50)[0] > at(3, 50)[2] && at(3, 50)[0] < 0xA0, "leather");
         let page = at(70, 90);
-        assert!(page.iter().take(3).all(|&v| v > 0xE0), "paper: {page:?}");
+        assert!(page.iter().take(3).all(|&v| v > 0xC8), "paper: {page:?}");
         // The paper isn't one flat colour.
         let distinct: std::collections::BTreeSet<_> = (40..120).map(|x| at(x, 90)[..3].to_vec()).collect();
         assert!(distinct.len() > 8, "{}", distinct.len());

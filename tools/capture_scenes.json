@@ -10085,9 +10085,9 @@
    "description": "v1.0 R17c: Java's merchant screen (MerchantScreen) for a master farmer: the offer list with its scroller, the level bar and the payment and result slots, opened with --open-trading",
    "mode": "survival",
    "pose": [
-    0.0,
+    0.5,
     151,
-    0.0,
+    0.5,
     90,
     0
    ],
