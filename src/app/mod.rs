@@ -38,6 +38,7 @@ mod items;
 mod keys;
 mod lan;
 mod levels;
+pub(crate) mod mac_quit;
 mod menu;
 mod mobs;
 mod options;
@@ -569,6 +570,30 @@ fn apply_session_overrides(settings: &mut settings::Settings, args: &Args) {
     }
 }
 
+impl App {
+    /// The window's close request (and macOS Command-Q, `mac_quit`). v1.0
+    /// R17: as Quit Game, an `options.txt` that can't be written asks
+    /// before the game closes (Quit Anyway or Cancel).
+    fn close_requested(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(title) = self.title.as_mut() {
+            match title.save_settings() {
+                Ok(()) => event_loop.exit(),
+                Err(reason) => title.confirm_quit_unsaved(reason),
+            }
+            return;
+        }
+        let Some(game) = self.game.as_mut() else { return };
+        if game.benchmark.is_none()
+            && let Err(reason) = game.save_settings()
+        {
+            game.confirm_quit_unsaved(reason);
+            return;
+        }
+        self.save_on_exit = game.benchmark.is_none();
+        event_loop.exit();
+    }
+}
+
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.game.is_some() || self.title.is_some() {
@@ -683,15 +708,11 @@ impl ApplicationHandler for App {
 
     /// Route window events to the active title/game screen and handle exit requests.
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        if matches!(event, WindowEvent::CloseRequested) {
+            self.close_requested(event_loop);
+            return;
+        }
         if let Some(title) = self.title.as_mut() {
-            if matches!(event, WindowEvent::CloseRequested) {
-                // v1.0 R17: as Quit Game, an unwritable `options.txt` asks first.
-                match title.save_settings() {
-                    Ok(()) => event_loop.exit(),
-                    Err(reason) => title.confirm_quit_unsaved(reason),
-                }
-                return;
-            }
             match title.event(event) {
                 Some(title::Action::Play(dir, new)) => {
                     let shell = self.title.take().expect("title screen").into_shell();
@@ -720,18 +741,6 @@ impl ApplicationHandler for App {
             return;
         }
         match event {
-            WindowEvent::CloseRequested => {
-                // v1.0 R17: an `options.txt` that can't be written asks
-                // before the game closes (Quit Anyway or Cancel).
-                if game.benchmark.is_none()
-                    && let Err(reason) = game.save_settings()
-                {
-                    game.confirm_quit_unsaved(reason);
-                    return;
-                }
-                self.save_on_exit = game.benchmark.is_none();
-                event_loop.exit();
-            }
             WindowEvent::Resized(size) => game.renderer.resize(size.width, size.height),
             WindowEvent::CursorMoved { position, .. } => {
                 game.cursor_px = (position.x as f32, position.y as f32);
@@ -930,8 +939,10 @@ impl ApplicationHandler for App {
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
-        // macOS Command-Q emits LoopExiting without a CloseRequested event.
-        // Scripted captures/benchmarks only save if the user explicitly quits.
+        // v1.0 R17b: macOS Command-Q arrives as a close request
+        // (`mac_quit`); an exit without one (the system ending the app)
+        // still saves here. Scripted captures/benchmarks only save if the
+        // user explicitly quits.
         if self.save_on_exit
             && let Some(game) = &mut self.game
         {
@@ -945,7 +956,11 @@ impl ApplicationHandler for App {
         }
     }
 
-    fn about_to_wait(&mut self, _el: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        // v1.0 R17b: macOS Command-Q, held back as a close request.
+        if mac_quit::take() {
+            self.close_requested(el);
+        }
         if let Some(game) = &self.game {
             game.renderer.window.request_redraw();
         }

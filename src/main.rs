@@ -1089,6 +1089,8 @@ fn main() {
     log::info!("VoxelCraft {} ({}/{})", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH);
     log::info!("data folder: {}", data_dir.display());
     let event_loop = EventLoop::new().expect("create event loop");
+    // v1.0 R17b: macOS Command-Q becomes a close request the game answers.
+    app::mac_quit::install();
     event_loop.set_control_flow(ControlFlow::Poll);
     event_loop.run_app(&mut app::App::new(args, data_dir.join("saves"))).expect("event loop");
 }
