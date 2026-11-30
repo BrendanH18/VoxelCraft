@@ -3285,7 +3285,7 @@ impl Mob {
         if self.kind == MobKind::Witch
             && self.ai != Ai::Chase
             && self.illager.is_some()
-            && let Some(wish) = self.raider_goals(world, rng)
+            && let Some(wish) = self.raider_goals(world, ctx, rng)
         {
             return wish;
         }

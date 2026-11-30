@@ -24,8 +24,11 @@ fn plain(id: &str) -> Offer {
     def(id).offer(&mut crate::enchant::JavaRandom::new(0), "plains").unwrap()
 }
 
-/// Java's picks, per world seed: three farmers in turn, then two traders.
-const JAVA: [(u64, [[&str; 2]; 3], [[&str; 2]; 2]); 3] = [
+/// A world seed, three farmers' picks in turn, then two traders'.
+type Draws = (u64, [[&'static str; 2]; 3], [[&'static str; 2]; 2]);
+
+/// Java's picks, per world seed.
+const JAVA: [Draws; 3] = [
     (
         0,
         [["carrot_emerald", "beetroot_emerald"], ["emerald_bread", "beetroot_emerald"], ["emerald_bread", "potato_emerald"]],
@@ -191,4 +194,31 @@ fn restocks_follow_the_game_time_not_the_day_clock() {
     v.offers[0].as_mut().unwrap().uses = 3;
     assert!(!v.restock(5100, 1), "at most two a day");
     assert!(v.restock(14_700, 1), "12000 game ticks later is a new day");
+}
+
+/// `Mob.aiStep`'s pickup: items whose box touches the villager's box grown
+/// by `ITEM_PICKUP_REACH` (1, 0, 1).
+#[test]
+fn villagers_pick_up_from_their_box_grown_a_block_sideways() {
+    let w = crate::physics::test_util::Grid::flat(-1);
+    // The villager's box is 0.6 wide and 1.95 high; an item's 0.25 square.
+    for (at, taken) in [
+        (DVec3::new(1.4, 0.0, 0.0), true),
+        (DVec3::new(1.45, 0.0, 0.0), false),
+        (DVec3::new(1.4, 0.0, 1.4), true),
+        (DVec3::new(0.0, 1.9, 0.0), true),
+        (DVec3::new(0.0, 2.0, 0.0), false),
+    ] {
+        let mut e = Entities::new(1);
+        e.spawn(MobKind::Villager, DVec3::ZERO);
+        e.items.push(super::super::ItemEntity::new(
+            crate::inventory::Stack::new(Item::BREAD, 1),
+            at,
+            DVec3::ZERO,
+            0.0,
+            &mut super::super::Rng::new(1),
+        ));
+        e.villager_pickup(&w);
+        assert_eq!(e.items.is_empty(), taken, "{at:?}");
+    }
 }

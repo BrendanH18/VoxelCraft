@@ -649,6 +649,32 @@ mod tests {
         assert!(heights.iter().all(|y| (1.4..2.2).contains(y)), "bounded bob");
     }
 
+    /// R13: the catch is rolled from the world's `minecraft:gameplay/fishing`
+    /// random sequence (the table's `random_sequence`), which the reel
+    /// advances; the hook's own random only gives the experience.
+    #[test]
+    fn a_reel_rolls_the_world_fishing_sequence() {
+        use crate::world::loot::{RandomSequences, Xoroshiro};
+        let key = "minecraft:gameplay/fishing";
+        let mut rng = Rng::new(5);
+        let mut bobber = Bobber::cast(PlayerId::HOST, DVec3::new(0.5, 1.2, 0.5), DVec3::Y, 0, 0, &mut rng);
+        bobber.biting = true;
+        bobber.open_water = true;
+        let ctx = CatchContext { open_water: true, jungle: false };
+        let mut expected = Xoroshiro::sequence(42, key);
+        let mut sequences = RandomSequences::default();
+        for _ in 0..30 {
+            let want = roll_catch(&mut expected, 0, ctx);
+            let mut world = *sequences.get(42, key);
+            let got = bobber.retrieve(&mut rng, &mut world, 0, false).catch;
+            *sequences.get(42, key) = world;
+            assert_eq!(got, want);
+            // A save and load between reels resumes the sequence.
+            sequences = RandomSequences::load(&sequences.serialize()).unwrap();
+        }
+        assert_eq!(sequences.sequences[key], expected);
+    }
+
     #[test]
     fn luck_and_the_jungle_biome_are_read_when_the_line_is_reeled() {
         let mut rng = Rng::new(5);

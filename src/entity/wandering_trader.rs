@@ -350,6 +350,78 @@ mod tests {
     use super::*;
     use crate::item::Item;
     use crate::physics::test_util::Grid;
+
+    /// Bells on stone at y < 0.
+    struct Bells(Vec<IVec3>);
+    impl crate::physics::BlockSource for Bells {
+        fn block(&self, p: IVec3) -> Option<Block> {
+            Some(if self.0.contains(&p) {
+                Block::BELL
+            } else if p.y < 0 {
+                Block::STONE
+            } else {
+                Block::AIR
+            })
+        }
+    }
+    impl MobWorld for Bells {
+        fn loaded(&self, _: IVec3) -> bool {
+            true
+        }
+        fn surface(&self, _: i32, _: i32) -> Option<i32> {
+            Some(-1)
+        }
+        fn exposed(&self, _: IVec3) -> bool {
+            true
+        }
+        fn village_pois(&self, visit: &mut dyn FnMut(IVec3, Block)) {
+            for &b in &self.0 {
+                visit(b, Block::BELL);
+            }
+        }
+    }
+
+    /// R13: `PoiManager.find` returns the first bell of `getInRange`'s
+    /// stream, not the nearest: chunks from the low corner, x fastest.
+    #[test]
+    fn the_spawner_meets_at_the_first_bell_javas_poi_stream_reaches() {
+        let near = IVec3::new(3, 0, 3);
+        let far = IVec3::new(5, 0, -20);
+        assert_eq!(first_meeting_point(&Bells(vec![near, far]), IVec3::ZERO, 48), Some(far));
+        let west = IVec3::new(-20, 0, 5);
+        assert_eq!(first_meeting_point(&Bells(vec![near, west]), IVec3::ZERO, 48), Some(west), "x before x");
+        // Outside the 48-block sphere (`distSqr`) there is none.
+        assert_eq!(first_meeting_point(&Bells(vec![IVec3::new(40, 0, 40)]), IVec3::ZERO, 48), None);
+        // One chunk column: the lower section first.
+        let (high, low) = (IVec3::new(1, 20, 1), IVec3::new(2, 3, 2));
+        assert_eq!(first_meeting_point(&Bells(vec![high, low]), IVec3::ZERO, 48), Some(low));
+    }
+
+    /// R13: `setHomeTo(referencePos, 16)` and `WanderToPositionGoal`
+    /// clearing a reached wander target, both kept by a save.
+    #[test]
+    fn the_trader_keeps_its_home_and_forgets_a_reached_wander_target_through_a_save() {
+        let mut e = Entities::new(6);
+        let w = Grid::flat(0);
+        let home = IVec3::new(2, 0, 3);
+        assert!(e.spawn_trader(&w, home));
+        assert_eq!(e.mobs[0].restrict, Some((home, HOME_RADIUS)));
+        assert_eq!(e.mobs[0].trader.as_ref().unwrap().destination, Some(DVec3::new(2.5, 0.0, 3.5)));
+        let saved = e.villagers_to_string();
+        let mut copy = Entities::new(9);
+        copy.load_villagers(&saved);
+        assert_eq!(copy.mobs[0].restrict, Some((home, HOME_RADIUS)));
+        assert_eq!(copy.mobs[0].trader.as_ref().unwrap().destination, Some(DVec3::new(2.5, 0.0, 3.5)));
+        // Within 2 blocks of the target block's centre the goal stops and
+        // clears it; the home stays.
+        e.mobs[0].pos = DVec3::new(2.5, 0.0, 3.0);
+        e.mobs[0].update_trader(0.05, false);
+        assert_eq!(e.mobs[0].trader.as_ref().unwrap().destination, None);
+        let mut copy = Entities::new(9);
+        copy.load_villagers(&e.villagers_to_string());
+        assert_eq!(copy.mobs[0].restrict, Some((home, HOME_RADIUS)));
+        assert_eq!(copy.mobs[0].trader.as_ref().unwrap().destination, None);
+    }
     #[test]
     fn merchant_leads_render_after_reload_and_clear_when_the_merchant_is_gone() {
         let mut e = Entities::new(6);
