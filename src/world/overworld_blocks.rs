@@ -809,6 +809,8 @@ pub fn sheared_drop(b: Block) -> Option<Item> {
     let b = super::model_states::dripleaf_original(b).unwrap_or(b);
     match b.0 {
         1949 | 1952 | 1953 | 1962 | 2030 | 2031 | 2054..=2057 => Some(b.base().into()),
+        // R7c's ceiling vine is Java's vine: shears keep it.
+        14214 => Some(VINE.into()),
         1963 | 1964 => Some(SEAGRASS.into()),
         2049 | 2050 => Some(Block::FERN.into()),
         2051 | 2052 => Some(Block::TALL_GRASS.into()),
