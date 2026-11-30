@@ -237,10 +237,11 @@ impl World {
         Some((b, level))
     }
 
-    /// Neighbours of `p` that `level` would brighten, with their new levels.
-    /// Neighbours in the same chunk reuse its storage and column heightmap
-    /// instead of looking them up again.
-    fn flood_from(&self, layer: Layer, p: IVec3, level: u8, out: &mut [(IVec3, u8); 6]) -> usize {
+    /// Neighbours of `p` that `level` would brighten, with their new levels
+    /// and whether each lies in `p`'s chunk. Neighbours in the same chunk
+    /// reuse its storage and column heightmap instead of looking them up
+    /// again, and an opaque one is passed over before either is read.
+    fn flood_from(&self, layer: Layer, p: IVec3, level: u8, out: &mut [(IVec3, u8, bool); 6]) -> usize {
         let home = chunk_of(p);
         let (Some(slot), col) = (self.chunks.get(&home), self.columns.get(&IVec2::new(home.x, home.z))) else {
             return 0;
@@ -250,9 +251,13 @@ impl World {
         let mut found = 0;
         for (face, d) in SIDES.into_iter().enumerate() {
             let n = p + d;
-            let (b, old) = if chunk_of(n) == home {
+            let same = chunk_of(n) == home;
+            let (b, old) = if same {
                 let l = local_of(n);
                 let b = slot.data.get(l.x as usize, l.y as usize, l.z as usize);
+                if b.light_opacity() >= 15 {
+                    continue;
+                }
                 let source = layer == Layer::Sky
                     && col.is_some_and(|c| n.y > c.heights[(l.x + l.z * CHUNK_SIZE_I) as usize] as i32);
                 let stored = || {
@@ -269,7 +274,7 @@ impl World {
             }
             let next = level.saturating_sub(b.light_opacity().max(1));
             if next > old {
-                out[found] = (n, next);
+                out[found] = (n, next, same);
                 found += 1;
             }
         }
@@ -297,6 +302,11 @@ impl World {
     /// [`World::store`] for a cell known not to be an implied sky source.
     fn store_raw(&mut self, layer: Layer, p: IVec3, level: u8) {
         let Some(slot) = self.chunks.get_mut(&chunk_of(p)) else { return };
+        Self::store_in(slot, &mut self.light_mesh_changed, layer, p, level);
+    }
+
+    /// [`World::store_raw`] into `slot`, the chunk holding `p`.
+    fn store_in(slot: &mut ChunkSlot, changed: &mut Vec<IVec3>, layer: Layer, p: IVec3, level: u8) {
         let light = match layer {
             Layer::Block => &mut slot.block_light,
             Layer::Sky => &mut slot.sky_light,
@@ -312,7 +322,7 @@ impl World {
         }
         if !slot.light_mesh_dirty {
             slot.light_mesh_dirty = true;
-            self.light_mesh_changed.push(chunk_of(p));
+            changed.push(chunk_of(p));
         }
         packed.set(i, level);
         if packed.lit == 0 {
@@ -706,7 +716,8 @@ impl World {
                 if layer == Layer::Block {
                     level = level.max(b.emission());
                 }
-                if b.light_opacity() < 15 {
+                // A seed already at full light can't gain from its neighbours.
+                if level < MAX_LIGHT && b.light_opacity() < 15 {
                     for (face, d) in SIDES.into_iter().enumerate() {
                         let n = p + d;
                         let from = self.get_block(n).unwrap_or(Block::BEDROCK);
@@ -720,11 +731,24 @@ impl World {
             if level <= 1 {
                 continue;
             }
-            let mut brighter = [(IVec3::ZERO, 0); 6];
+            let mut brighter = [(IVec3::ZERO, 0, false); 6];
             let found = self.flood_from(layer, p, level, &mut brighter);
-            for &(n, next) in &brighter[..found] {
-                // Below 15, so never an implied sky source.
-                self.store_raw(layer, n, next);
+            // Below 15, so never an implied sky source. Neighbours in the
+            // seed's chunk store through one lookup of it, in order with
+            // the rest.
+            let mut home: Option<&mut ChunkSlot> = None;
+            for &(n, next, same) in &brighter[..found] {
+                if same {
+                    if home.is_none() {
+                        home = self.chunks.get_mut(&chunk_of(p));
+                    }
+                    if let Some(slot) = home.as_deref_mut() {
+                        Self::store_in(slot, &mut self.light_mesh_changed, layer, n, next);
+                    }
+                } else {
+                    home = None;
+                    self.store_raw(layer, n, next);
+                }
                 queue.flood.push(n);
             }
             queue.peak =
