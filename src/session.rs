@@ -153,6 +153,11 @@ pub struct PersonalSpawn {
 }
 
 impl PlayerSession {
+    /// v1.0 second gap round R13: the bed head this player sleeps in
+    /// (its `OCCUPIED` state, which villagers' bed claims read).
+    pub fn sleeping_bed(&self) -> Option<IVec3> {
+        self.sleeping.and(self.sleep_spot.as_ref().map(|s| s.head))
+    }
     /// v0.18 Track 2: what the anvil's name box holds for the item now in
     /// the left input, `None` while it still shows the item's own name
     /// (`AnvilScreen.slotChanged` resets the box when that item changes).

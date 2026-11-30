@@ -149,13 +149,29 @@ impl Entities {
             {
                 continue;
             }
-            if let Some(i) = self.mob_index.nearest(&self.mobs, item.pos, 1.75, |m| {
-                m.kind == MobKind::Villager
+            // R13: `getEntitiesOfClass(ItemEntity, getBoundingBox().inflate(1, 0,
+            // 1))`: each villager, in tick order, takes what fits of an item
+            // whose 0.25-block box touches its own grown by a block sideways.
+            let (ilo, ihi) = (item.pos - DVec3::new(0.125, 0.0, 0.125), item.pos + DVec3::new(0.125, 0.25, 0.125));
+            let mut near = Vec::new();
+            self.mob_index.visit(item.pos, 3.0, |j| near.push(j));
+            near.sort_unstable();
+            for i in near {
+                let m = &self.mobs[i];
+                let (lo, hi) = m.aabb();
+                let (lo, hi) = (lo - DVec3::new(1.0, 0.0, 1.0), hi + DVec3::new(1.0, 0.0, 1.0));
+                let touches = lo.cmple(ihi).all() && ilo.cmple(hi).all();
+                if touches
+                    && m.kind == MobKind::Villager
                     && m.alive()
                     && m.villager.as_ref().is_some_and(|v| v.active && v.wants_to_pick_up(item.stack))
-            }) {
-                let left = self.mobs[i].villager.as_mut().unwrap().accept_food(item.stack);
-                item.stack.count = left.map_or(0, |s| s.count);
+                {
+                    let left = self.mobs[i].villager.as_mut().unwrap().accept_food(item.stack);
+                    item.stack.count = left.map_or(0, |s| s.count);
+                    if item.stack.count == 0 {
+                        break;
+                    }
+                }
             }
         }
         self.items.retain(|i| i.stack.count > 0);
