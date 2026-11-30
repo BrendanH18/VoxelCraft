@@ -517,6 +517,16 @@ impl World {
             .unwrap_or(0)
     }
 
+    /// v1.0 second gap round R15: `RepeaterBlock.getStateForPlacement`: a
+    /// repeater placed at `p` takes `LOCKED` from its sides; any other
+    /// block is unchanged.
+    pub fn placed_repeater(&self, p: IVec3, b: Block) -> Block {
+        match r::component(b) {
+            Some(Component::Repeater { facing, .. }) => r::with_lock(b, self.diode_side(p, facing, true) > 0),
+            _ => b,
+        }
+    }
+
     pub fn repeater_locked(&self, p: IVec3) -> bool {
         matches!(self.get_block(p).and_then(r::component), Some(Component::Repeater { facing, .. }) if self.diode_side(p, facing, true) > 0)
     }
@@ -962,10 +972,20 @@ impl World {
             Some(Component::Repeater { facing, delay, on }) if !self.repeater_locked(p) => {
                 // `DiodeBlock.tick`.
                 let input = self.diode_input(p, facing) > 0;
+                // `setValue(POWERED, ..)` keeps the stored `LOCKED`.
+                let locked = r::is_locked(b);
                 if on && !input {
-                    self.set_block_flags(p, r::repeater(facing, delay, false), flags::UPDATE_CLIENTS);
+                    self.set_block_flags(
+                        p,
+                        r::with_lock(r::repeater(facing, delay, false), locked),
+                        flags::UPDATE_CLIENTS,
+                    );
                 } else if !on {
-                    self.set_block_flags(p, r::repeater(facing, delay, true), flags::UPDATE_CLIENTS);
+                    self.set_block_flags(
+                        p,
+                        r::with_lock(r::repeater(facing, delay, true), locked),
+                        flags::UPDATE_CLIENTS,
+                    );
                     if !input {
                         self.schedule_redstone(p, delay as u64 * 2, priority::VERY_HIGH);
                     }
@@ -1398,7 +1418,8 @@ impl World {
             Some(Component::Button { on: true, .. }) => return true,
             // `RepeaterBlock.useWithoutItem`: `setBlock(..., UPDATE_ALL)`.
             Some(Component::Repeater { facing, delay, on }) => {
-                return self.set_block_flags(p, r::repeater(facing, delay % 4 + 1, on), flags::UPDATE_ALL);
+                let next = r::with_lock(r::repeater(facing, delay % 4 + 1, on), r::is_locked(b));
+                return self.set_block_flags(p, next, flags::UPDATE_ALL);
             }
             // `ComparatorBlock.useWithoutItem`: `UPDATE_CLIENTS`, then `refreshOutputState`.
             Some(Component::Comparator { facing, subtract, on }) => {
@@ -1682,6 +1703,22 @@ impl World {
     /// the change came from their support and it no longer holds them.
     pub(super) fn redstone_shape_update(&mut self, p: IVec3, b: Block, toward: IVec3) {
         match r::component(b) {
+            // v1.0 second gap round R15: `RepeaterBlock.updateShape`: from
+            // any side off its own axis (up and down too) it stores
+            // `LOCKED` from `isLocked`, a `setBlock` (`updateOrDestroy`,
+            // `UPDATE_CLIENTS`) whose `onPlace` updates in front and whose
+            // shape updates observers see.
+            Some(Component::Repeater { facing, .. })
+                if toward != facing.offset()
+                    && toward != -facing.offset()
+                    && (toward != IVec3::NEG_Y
+                        || self.get_block(p - IVec3::Y).is_some_and(|below| b.can_stay_on(below))) =>
+            {
+                let next = r::with_lock(b, self.diode_side(p, facing, true) > 0);
+                if next != b {
+                    self.set_block_flags(p, next, flags::UPDATE_CLIENTS);
+                }
+            }
             Some(Component::Observer { facing, on: false }) if r::direction(facing) == toward => {
                 // `ObserverBlock.startSignal`.
                 if !self.redstone.pending.contains_key(&p) {
@@ -2047,6 +2084,52 @@ mod tests {
         assert!(on(&w, AT), "scheduled rising edges survive short input pulses");
         ticks(&mut w, 6);
         assert!(!on(&w, AT));
+    }
+
+    /// v1.0 second gap round R15 (AUT-01a): `LOCKED` is a stored state
+    /// (14270–14301): side shape updates store it, observers see it change,
+    /// placement takes it, rotation and power changes keep it, and it saves.
+    #[test]
+    fn repeater_locks_are_stored_seen_by_observers_and_saved() {
+        let mut w = world();
+        supported(&mut w, AT, r::repeater(Facing::East, 2, false));
+        assert!(!r::is_locked(w.get_block(AT).unwrap()));
+        // An observer above watches the repeater (`facing` down).
+        put(&mut w, AT + IVec3::Y, r::observer(5, false));
+        ticks(&mut w, 6);
+        let observer_on = |w: &World| {
+            matches!(w.get_block(AT + IVec3::Y).and_then(r::component), Some(Component::Observer { on: true, .. }))
+        };
+        assert!(!observer_on(&w));
+        // A powered repeater pointing into its side locks it.
+        supported(&mut w, AT + IVec3::Z, r::repeater(Facing::North, 1, true));
+        let locked = w.get_block(AT).unwrap();
+        assert!(r::is_locked(locked) && w.repeater_locked(AT));
+        assert_eq!(r::component(locked), Some(Component::Repeater { facing: Facing::East, delay: 2, on: false }));
+        assert_eq!(locked.base(), r::REPEATER);
+        ticks(&mut w, 2);
+        assert!(observer_on(&w), "the lock change is a block change the observer sees");
+        // Placing beside a powered side diode takes the lock
+        // (`getStateForPlacement`).
+        assert!(r::is_locked(w.placed_repeater(AT, r::repeater(Facing::East, 1, false))));
+        assert!(!r::is_locked(w.placed_repeater(AT + IVec3::X * 3, r::repeater(Facing::East, 1, false))));
+        // Rotation and the delay keep it.
+        assert!(r::is_locked(locked.with_facing(Facing::West)));
+        assert!(w.use_redstone(AT));
+        assert!(r::is_locked(w.get_block(AT).unwrap()));
+        // It survives a save and reload.
+        let mut restored = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
+        for (c, data) in w.modified_chunks() {
+            restored.insert_chunk(c, data, false);
+        }
+        assert_eq!(restored.get_block(AT), w.get_block(AT));
+        // Removing the side diode unlocks it.
+        put(&mut w, AT + IVec3::Z, Block::AIR);
+        assert!(!r::is_locked(w.get_block(AT).unwrap()));
+        assert_eq!(r::with_lock(Block::STONE, true), Block::STONE);
+        assert_eq!((r::LOCKED_FIRST, r::LOCKED_LAST), (14270, 14301), "R15's reserved states");
+        assert_eq!(r::with_lock(Block(1193), true).0, 14301);
+        assert_eq!(r::with_lock(Block(14301), false).0, 1193);
     }
 
     #[test]

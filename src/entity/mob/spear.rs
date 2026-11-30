@@ -115,9 +115,10 @@ impl Mob {
         if let Some(stack) = self.equipment.main_hand() {
             return crate::weapons::spear_tier(stack.item);
         }
+        // R12b: a piglin's weapon is its main-hand stack (above).
         let weapon = match self.kind {
             MobKind::ZombifiedPiglin => self.held,
-            _ => self.nether.as_ref().map(|n| n.weapon),
+            _ => None,
         };
         (weapon == Some(Weapon::GoldenSpear)).then_some(crate::item::Tier::Gold)
     }

@@ -13,6 +13,9 @@ fn trial_player(s: &PlayerSession) -> TrialPlayer {
         pos: s.player.pos,
         eye: s.player.eye(),
         counts: !s.vitals.is_dead() && !matches!(s.mode, GameMode::Creative | GameMode::Spectator),
+        // R8b: a vault counts Creative players too (and, as Java's level
+        // player list, the dead).
+        counts_for_vaults: s.mode != GameMode::Spectator,
         bad_omen: s.vitals.effects.get(Effect::BadOmen).map(|e| e.amplifier),
         trial_omen: s.vitals.effects.has(Effect::TrialOmen),
     }

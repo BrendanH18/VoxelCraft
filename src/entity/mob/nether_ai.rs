@@ -18,10 +18,6 @@ const CROSSBOW_CHARGE: f32 = 1.25;
 const CROSSBOW_AIM: (f32, f32) = (1.0, 2.0);
 /// Java's 20-tick melee cooldown.
 const MELEE_COOLDOWN: f32 = 1.0;
-/// Attack bonus of a golden sword (on top of a piglin's 5) and a golden axe
-/// (on top of a brute's 7).
-const GOLDEN_SWORD_BONUS: f32 = 3.0;
-const GOLDEN_AXE_BONUS: f32 = 6.0;
 /// Hoglin and zoglin attack cooldowns (Java's 40 ticks, 15 for babies).
 const TUSK_COOLDOWN: f32 = 2.0;
 const BABY_TUSK_COOLDOWN: f32 = 0.75;
@@ -256,7 +252,7 @@ impl Mob {
             // Goal mobs (a zombified piglin or strider rider) ask the look control.
             self.look_toward(at + DVec3::Y * foe_eye);
         }
-        let weapon = self.nether.as_ref().map_or(Weapon::None, |n| n.weapon);
+        let weapon = self.nether_weapon();
         let eye = self.look_eye();
         let aim = at + DVec3::Y * 1.2;
         if weapon == Weapon::Crossbow {
@@ -276,7 +272,9 @@ impl Mob {
                         cause: crate::simulation::damage::Cause::PIGLIN_ARROW,
                         shooter: self.uid,
                     });
-                    events.push(EntityEvent::Sound { sound: MobSound::Bow, pos: eye });
+                    // R16: `CrossbowItem.performShooting`'s `CROSSBOW_SHOOT`.
+                    let cue = crate::entity::illager::Cue::CrossbowShoot;
+                    events.push(EntityEvent::Sound { sound: MobSound::Illager(cue), pos: eye });
                 }
             } else {
                 n.charge = n.charge.min(CROSSBOW_CHARGE);
@@ -330,11 +328,9 @@ impl Mob {
                 }
             } else {
                 self.attack_cooldown = MELEE_COOLDOWN;
-                base + match weapon {
-                    Weapon::GoldenSword => GOLDEN_SWORD_BONUS,
-                    Weapon::GoldenAxe => GOLDEN_AXE_BONUS,
-                    _ => 0.0,
-                }
+                // R12b: the main-hand stack's attack damage modifier and
+                // Sharpness (`ATTACK_DAMAGE` with its modifiers).
+                base + self.weapon_attack_bonus()
             };
             events.push(match foe {
                 Foe::Player(player) => {
@@ -420,7 +416,7 @@ impl Mob {
     /// been drawing (`getTicksUsingItem`), which `PiglinModel`'s
     /// `CROSSBOW_CHARGE` pose draws from.
     pub fn crossbow_draw(&self) -> Option<f32> {
-        let n = self.nether.as_ref().filter(|n| n.weapon == Weapon::Crossbow && self.ai == Ai::Chase)?;
+        let n = self.nether.as_ref().filter(|_| self.nether_weapon() == Weapon::Crossbow && self.ai == Ai::Chase)?;
         (n.charge < CROSSBOW_CHARGE).then_some(n.charge / crate::entity::motion::TICK)
     }
 
@@ -428,7 +424,10 @@ impl Mob {
     /// doesn't run the piglin's fight, so a draw marks it fighting while it
     /// lasts.
     pub fn set_crossbow_draw(&mut self, ticks: Option<f32>) {
-        let Some(n) = self.nether.as_mut().filter(|n| n.weapon == Weapon::Crossbow) else { return };
+        if self.nether_weapon() != Weapon::Crossbow {
+            return;
+        }
+        let Some(n) = self.nether.as_mut() else { return };
         match ticks.filter(|t| t.is_finite()) {
             Some(t) => {
                 n.charge = (t * crate::entity::motion::TICK).clamp(0.0, CROSSBOW_CHARGE - 1e-3);
@@ -636,7 +635,7 @@ mod tests {
         };
         let mut piglin = Mob::new(MobKind::Piglin, DVec3::new(0.5, 1., 0.5), 0.);
         piglin.uid = 1;
-        piglin.nether.as_mut().unwrap().weapon = Weapon::Crossbow;
+        piglin.set_nether_weapon(Weapon::Crossbow);
         let mut rng = Rng::new(7);
         let mut events = Vec::new();
         for _ in 0..80 {
@@ -659,7 +658,7 @@ mod tests {
             dimension: Dimension::Nether,
         };
         let mut mob = Mob::new(MobKind::Piglin, DVec3::new(0.5, 10.0, 0.5), 0.0);
-        mob.nether.as_mut().unwrap().weapon = Weapon::Crossbow;
+        mob.set_nether_weapon(Weapon::Crossbow);
         let mut rng = Rng::new(42);
         let mut expected = Rng::new(42);
         let mut events = Vec::new();

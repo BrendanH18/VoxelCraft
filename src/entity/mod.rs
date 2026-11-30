@@ -109,6 +109,7 @@ pub mod undead_mounts;
 pub mod villager;
 mod villager_breeding;
 mod villager_gossip;
+mod villager_poi;
 pub mod wandering_trader;
 pub mod warden;
 pub mod weapon_hits;
@@ -159,6 +160,15 @@ const MERGE_INTERVAL: f32 = 0.5;
 /// Player melee: cooldown between hits.
 pub const ATTACK_COOLDOWN: f64 = 0.5;
 
+/// v1.0 second gap round R16: which of a mob's voice sounds
+/// (`getAmbientSound`, `getHurtSound`, `getDeathSound`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cry {
+    Ambient,
+    Hurt,
+    Death,
+}
+
 /// Sounds entities make (the game maps them to audio).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MobSound {
@@ -168,6 +178,9 @@ pub enum MobSound {
     /// A wandering trader finished its Invisibility potion (true) or milk (false).
     TraderDrink(bool),
     BoatPaddle(bool),
+    /// v1.0 second gap round R15: a boat's splash over a bubble column
+    /// (`getSwimSplashSound`, `entity.generic.splash`).
+    BoatSplash,
     /// A creeper lit its fuse.
     Fuse,
     /// A skeleton loosed an arrow.
@@ -219,8 +232,37 @@ pub enum MobSound {
     /// v1.0 gap Track 3b: camels sitting, standing and dashing, and
     /// horses, donkeys, mules, zombie horses and llamas made mad.
     Mount(mounts::Cue),
-    /// v1.0 final Track F4: a mob's own footstep (`playStepSound`).
-    Step(mob_steps::StepCue),
+    /// v1.0 final Track F4: a mob's own footstep (`playStepSound`), in
+    /// the mob's sound category (v1.0 second gap round R16: every mob).
+    Step(MobKind, mob_steps::StepCue),
+    /// v1.0 second gap round R16: a mob swimming (`waterSwimSound`), at
+    /// this volume in hundredths, in the mob's sound category.
+    Swim(MobKind, mob_steps::StepCue, u8),
+    /// v1.0 second gap round R16: `Entity.playStepSound`, the block's own
+    /// step sound, for a mob without its own.
+    BlockStep(MobKind, crate::world::block::Block),
+    /// v1.0 second gap round R16: `AbstractHorse.playStepSound` on this
+    /// block (a snow layer above counts), with the ridden horse's gallop
+    /// counter after this step; `horse` for a horse proper, which breathes
+    /// on one gallop in ten (`Horse.playGallopSound`).
+    HorseStep {
+        baby: bool,
+        horse: bool,
+        gallop: Option<u32>,
+        block: crate::world::block::Block,
+    },
+    /// v1.0 second gap round R16: a slime or magma cube of this size
+    /// landing (true: its squish) or jumping ([`mob_steps::cube_hop`]).
+    CubeHop(MobKind, u8, bool),
+    /// v1.0 second gap round R16: a tiny slime's or magma cube's
+    /// `hurt_small` or `death_small`.
+    SmallCube(MobKind, Cry),
+    /// v1.0 second gap round R16: a baby's call or cry: its own sound set
+    /// where Java gives it one, at `getVoicePitch`'s baby pitch.
+    Baby(MobKind, Cry),
+    /// v1.0 second gap round R16: `Goat.playStepSound` (`entity.goat.step`
+    /// at volume 0.15; the long jump's landing is [`MobSound::Goat`]).
+    GoatStep,
     /// v1.0 final Track F4: a baby turtle's hurt (false) or death (true)
     /// cry (`entity.turtle.hurt_baby`, `death_baby`).
     BabyTurtle(bool),
@@ -256,6 +298,9 @@ pub enum MobSound {
     CushionBroken(u8),
     /// R11: leads tied, untied, breaking and sheared off.
     Lead(leash::Cue),
+    /// R11b: a cow's, pig's or chicken's call in its sound variant: the
+    /// variant and the call (0 ambient, 1 hurt, 2 death).
+    Farm(animals::FarmVoice, u8),
 }
 
 /// Something an entity did that the game needs to react to.
@@ -411,6 +456,16 @@ pub enum EntityEvent {
         cause: crate::simulation::damage::Cause,
         credit_player: bool,
     },
+    /// v1.0 second gap round R8b: an [`EntityEvent::Explosion`] of primed
+    /// TNT that came through a portal (`PrimedTnt.usedPortal`): its blast
+    /// neither breaks Nether portal blocks nor is slowed by them
+    /// (`USED_PORTAL_DAMAGE_CALCULATOR`).
+    PortalTntExplosion {
+        center: DVec3,
+        power: f32,
+        cause: crate::simulation::damage::Cause,
+        credit_player: bool,
+    },
     /// v0.17 Track D1: a TNT minecart's blast (`MinecartTNT.explode`, a TNT
     /// explosion). A cart that had been primed spares rails and the blocks
     /// under them (`getBlockExplosionResistance`, `shouldBlockExplode`).
@@ -551,6 +606,12 @@ pub enum EntityEvent {
     },
     /// The Ender Dragon flew through this block: remove it, without drops.
     BreakBlock {
+        cell: IVec3,
+    },
+    /// v1.0 second gap round R12b: a zombie's `ZombieAttackTurtleEggGoal`
+    /// broke the turtle egg at `cell` (`removeBlock`, no drops; poof
+    /// particles and the egg's break sound).
+    ZombieBrokeEgg {
         cell: IVec3,
     },
     /// v1.0 gap Track 2f: level event 2001 (`addDestroyBlockEffect` and the
@@ -1145,6 +1206,9 @@ pub struct Target {
     pub blocking: bool,
     /// Selected food for animal temptation, shared by every input device.
     pub held_item: Option<crate::item::Item>,
+    /// R11b: the off-hand item, which `TemptGoal.shouldFollow` and
+    /// `BegGoal.playerHoldingInteresting` read as well as the main hand.
+    pub offhand_item: Option<crate::item::Item>,
     pub on_ground: bool,
     pub in_water: bool,
     /// `Player.isSwimming`: sprint-swimming (dolphins swim along).
@@ -1200,6 +1264,12 @@ impl Target {
         }
     }
 
+    /// R11b: whether either hand holds an item `wanted` accepts (Java's
+    /// `getItemInHand` over both `InteractionHand`s).
+    pub fn holds(&self, wanted: impl Fn(crate::item::Item) -> bool) -> bool {
+        self.held_item.is_some_and(&wanted) || self.offhand_item.is_some_and(&wanted)
+    }
+
     /// The player's eye position.
     pub fn eye(&self) -> DVec3 {
         self.pos + DVec3::Y * self.eye_height()
@@ -1252,6 +1322,7 @@ impl Target {
             shape: crate::player::SHAPE,
             gold_armor: false,
             held_item: None,
+            offhand_item: None,
             on_ground: true,
             in_water: false,
             swimming: false,
@@ -1464,6 +1535,23 @@ pub struct Entities {
     pub difficulty: crate::simulation::difficulty::Difficulty,
     pub village_time: f64,
     pub village_day: i64,
+    /// v1.0 second gap round R13: the level's game time
+    /// (`Level.getGameTime()`, `maps.game_ticks`), which villagers' restocks,
+    /// gossip, sleep and golem checks read; the day clock is only the day
+    /// number `shouldRestock` compares.
+    pub game_time: i64,
+    /// R13: the boxes of the living, non-spectating players as of the
+    /// latest update, which a summoned golem's `isUnobstructed` reads.
+    pub(super) player_boxes: Vec<(DVec3, DVec3)>,
+    /// R13: this level's dimension (set by the host), which tags villagers'
+    /// POI memories through portals.
+    pub dimension: Dimension,
+    /// R13: beds players sleep in (`BedBlock.OCCUPIED`), set by the host.
+    pub player_beds: Vec<IVec3>,
+    /// R13: the villagers' brain clock for `AcquirePoi` and the job-site
+    /// walk (ticks counted by the village pass; Java reads the game time,
+    /// and only intervals matter).
+    pub(super) poi_clock: i64,
     next_villager_id: u64,
     /// v0.15 Track E: this dimension's raids, the patrol spawner, bell
     /// resonances and hero gifts (saved as the `raids` property).
@@ -1643,6 +1731,11 @@ impl Entities {
             difficulty: Default::default(),
             village_time: 0.25,
             village_day: 0,
+            game_time: 0,
+            player_boxes: Vec::new(),
+            dimension: Dimension::Overworld,
+            player_beds: Vec::new(),
+            poi_clock: 0,
             next_villager_id: 1,
             raids: Default::default(),
             raids_event_spawn: false,
@@ -1788,7 +1881,8 @@ impl Entities {
         if matches!(kind, MobKind::Villager | MobKind::ZombieVillager | MobKind::WanderingTrader) {
             **mob.villager.as_mut().unwrap() =
                 villager::Villager::new(self.next_villager_id, self.rng.next_int(u32::MAX) as u64);
-            mob.villager.as_mut().unwrap().gossip.last_decay = self.village_day * 24000;
+            // `lastGossipDecayTime` starts at 0: the first check sets it.
+            mob.villager.as_mut().unwrap().gossip.last_decay = 0;
             self.next_villager_id = self.next_villager_id.saturating_add(1);
         }
         if kind == MobKind::WanderingTrader {
@@ -1883,6 +1977,16 @@ impl Entities {
         }
         aquatic::on_spawn(&mut mob, &mut self.rng);
         animals::on_spawn(&mut mob, &mut self.rng);
+        // R11b: `Cow`, `Pig` and `Chicken.finalizeSpawn`'s
+        // `pickRandomSoundVariant` (any of the kind's variants, classic
+        // included), from a roll of its own so the shared stream is unchanged.
+        let voices = animals::FarmVoice::of(kind);
+        if !voices.is_empty()
+            && let Some(a) = mob.animal.as_mut()
+        {
+            let mut roll = Rng::new(pos.x.to_bits().rotate_left(19) ^ pos.z.to_bits() ^ yaw.to_bits() as u64 ^ 0x50D);
+            a.sound_variant = voices[roll.next_int(voices.len() as u32) as usize];
+        }
         // `Mob.finalizeSpawn`'s follow-range bonus and the zombie family's
         // `handleAttributes`, drawn last so earlier rolls keep their order.
         zombie::finalize_spawn(&mut mob, special, true, &mut self.rng);
@@ -3023,17 +3127,20 @@ impl Entities {
     /// The number is how many uses the rod spends.
     /// `owner_luck` is the player's Luck attribute (the Luck and Bad Luck
     /// effects); the biome at the hook is read now, as Java's loot context does.
-    pub fn reel<W: MobWorld + ?Sized>(
+    /// v1.0 second gap round R13: `loot` is the world's
+    /// `minecraft:gameplay/fishing` random sequence.
+    pub fn reel<W: MobWorld + ?Sized, R: crate::world::loot::Random>(
         &mut self,
         owner: PlayerId,
         player_pos: DVec3,
         owner_luck: i32,
         world: &W,
+        loot: &mut R,
     ) -> Option<u16> {
         let index = self.bobbers.iter().position(|b| b.owner == owner)?;
         let bobber = self.bobbers.swap_remove(index);
         let jungle = world.cave_biome(bobber.pos.floor().as_ivec3()).is_jungle();
-        let got = bobber.retrieve(&mut self.rng, owner_luck, jungle);
+        let got = bobber.retrieve(&mut self.rng, loot, owner_luck, jungle);
         // Java's `pullEntity`: a snagged mob gains a tenth of the way to the
         // owner a tick, in blocks a second here.
         if let Some(uid) = bobber.hooked_mob()
@@ -3896,7 +4003,7 @@ mod tests {
         let (min, max) = e.mobs[0].aabb();
         let hook = e.bobbers[0].pos;
         assert!((hook.y - (min.y + (max.y - min.y) * 0.8)).abs() < 1e-9 && (hook.z - e.mobs[0].pos.z).abs() < 1e-9);
-        let wear = e.reel(PlayerId::HOST, player, 0, &world);
+        let wear = e.reel(PlayerId::HOST, player, 0, &world, &mut Rng::new(1));
         assert_eq!(wear, Some(5));
         assert!(e.mobs[0].vel.z < -0.5, "pulled toward the owner: {:?}", e.mobs[0].vel);
         assert!(e.bobbers.is_empty());
@@ -4366,6 +4473,8 @@ mod tests {
         let world = Grid::flat(10);
         let mut e = Entities::new(6);
         e.spawn(MobKind::Cow, DVec3::new(0.5, 10.0, 0.5));
+        // R11b: the classic sound variant (spawns pick one at random).
+        e.mobs[0].animal.as_mut().unwrap().sound_variant = None;
         let c = ctx(DVec3::new(30.0, 10.0, 0.0));
         let sounds = |events: Vec<EntityEvent>| -> Vec<MobSound> {
             events
@@ -5937,6 +6046,28 @@ mod tests {
         e.orbs.push(orb::XpOrb::new(3, DVec3::new(1.0, 10.0, 0.5), &mut rng));
         e.explode_with(&world, center, 4.0, false, false);
         assert_eq!((e.items.len(), e.items[0].health, e.orbs.len()), (1, 5, 0));
+    }
+
+    /// v1.0 second gap round R15 (ENV-03): a bolt destroys a dropped
+    /// bundle or shulker box and it spills what it holds, as an explosion's
+    /// does (`ItemEntity.hurtServer`'s `onDestroyed`).
+    #[test]
+    fn a_container_item_struck_by_lightning_spills_its_contents() {
+        use crate::content::bundle;
+        use crate::inventory::{Stack, components::Payload};
+        let mut e = Entities::new(9);
+        let mut rng = Rng::new(2);
+        let held = [Stack::new(crate::item::Item::DIAMOND, 3), Stack::new(crate::item::Item::STICK, 5)];
+        let at = DVec3::new(1.0, 10.0, 0.5);
+        let filled = Stack::new(bundle::BUNDLE, 1).with_payload(Payload::Bundle(held.to_vec()));
+        e.items.push(ItemEntity::new(filled, at, DVec3::ZERO, 0.0, &mut rng));
+        let shulker = crate::content::shulker_box::item(None);
+        let boxed = Stack::new(shulker, 1).with_payload(Payload::Container(vec![None, Some(held[1])]));
+        e.items.push(ItemEntity::new(boxed, at, DVec3::ZERO, 0.0, &mut rng));
+        e.thunder_hit_objects(at);
+        let stacks: Vec<Stack> = e.items.iter().map(|i| i.stack).collect();
+        assert_eq!(stacks, [held[0], held[1], held[1]], "the containers are gone, their stacks left");
+        assert!(e.items.iter().all(|i| i.pos == at && i.vel.y == 4.0));
     }
 
     #[test]

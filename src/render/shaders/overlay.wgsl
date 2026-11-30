@@ -128,11 +128,55 @@ fn vs_ui(
     return out;
 }
 
+// v1.0 R17b: specialized at startup (`ui_shader`). True when the UI draws
+// into a non-sRGB view of the frame, so its colours and their blending are
+// sRGB values, as Java's GUI blends them; false on an adapter that can't
+// give the frame a second view format, where the UI draws on the sRGB view
+// and blends in linear light.
+const SRGB_UI: bool = false;
+
+// The sRGB transfer function and its inverse, per channel.
+fn encode_srgb(c: vec3<f32>) -> vec3<f32> {
+    let v = max(c, vec3<f32>(0.0));
+    return select(1.055 * pow(v, vec3<f32>(1.0 / 2.4)) - 0.055, v * 12.92, v <= vec3<f32>(0.0031308));
+}
+fn decode_srgb(c: vec3<f32>) -> vec3<f32> {
+    let v = max(c, vec3<f32>(0.0));
+    return select(pow((v + 0.055) / 1.055, vec3<f32>(2.4)), v / 12.92, v <= vec3<f32>(0.04045));
+}
+
+// A texel of an sRGB texture (sampled as linear light) as its sRGB value,
+// so tints multiply sRGB values as Java's do.
+fn texel(c: vec4<f32>) -> vec4<f32> {
+    return vec4<f32>(encode_srgb(c.rgb), c.a);
+}
+
+// A UI fragment worked out in sRGB values, as its target takes it. On the
+// sRGB fallback, which blends linear light, a translucent fragment imitates
+// Java's sRGB blend as `style::veil` did before v1.0 R17b: the alpha is
+// raised so black darkens as Java's does (it keeps `1 - a` of the sRGB
+// value behind, `(1 - a)^2.2` of its light), and the colour picked so the
+// result over mid grey is Java's.
+fn ui_target(c: vec4<f32>) -> vec4<f32> {
+    if SRGB_UI {
+        return c;
+    }
+    let a = clamp(c.a, 0.0, 1.0);
+    if a <= 0.0 || a >= 1.0 {
+        return vec4<f32>(decode_srgb(c.rgb), a);
+    }
+    let la = 1.0 - pow(1.0 - a, 2.2);
+    let mid = decode_srgb(vec3<f32>(0.5));
+    let java = decode_srgb(c.rgb * a + vec3<f32>(0.5 * (1.0 - a)));
+    return vec4<f32>(clamp((java - mid * (1.0 - la)) / la, vec3<f32>(0.0), vec3<f32>(1.0)), la);
+}
+
 @fragment
 fn fs_ui(in: UiOut) -> @location(0) vec4<f32> {
     // layer -3: UI image, -2: font glyph, -1: flat colour, >= 0: tinted block texture,
     // >= 8192: tinted item icon. A negative alpha fills the texture's shape
-    // with the colour instead (the enchantment glint).
+    // with the colour instead (the enchantment glint). Vertex colours are
+    // sRGB values with Java's alpha.
     if in.layer >= 0.0 && in.color.a < 0.0 {
         let layer = i32(in.layer + 0.5);
         var a = 0.0;
@@ -141,21 +185,21 @@ fn fs_ui(in: UiOut) -> @location(0) vec4<f32> {
         } else {
             a = sample_block_level(in.uv, u32(layer)).a;
         }
-        return vec4<f32>(in.color.rgb, -in.color.a * a);
+        return ui_target(vec4<f32>(in.color.rgb, -in.color.a * a));
     }
     if in.layer < -2.5 {
-        return textureSampleLevel(ui_images, blocks_sampler, in.uv, 0.0) * in.color;
+        return ui_target(texel(textureSampleLevel(ui_images, blocks_sampler, in.uv, 0.0)) * in.color);
     }
     if in.layer < -1.5 {
         let coverage = textureSampleLevel(font, blocks_sampler, in.uv, 0.0).r;
-        return vec4<f32>(in.color.rgb, in.color.a * coverage);
+        return ui_target(vec4<f32>(in.color.rgb, in.color.a * coverage));
     }
     if in.layer < 0.0 {
-        return in.color;
+        return ui_target(in.color);
     }
     let layer = i32(in.layer + 0.5);
     if layer >= 8192 {
-        return textureSampleLevel(items, blocks_sampler, in.uv, layer - 8192, 0.0) * in.color;
+        return ui_target(texel(textureSampleLevel(items, blocks_sampler, in.uv, layer - 8192, 0.0)) * in.color);
     }
-    return sample_block_level(in.uv, u32(layer)) * in.color;
+    return ui_target(texel(sample_block_level(in.uv, u32(layer))) * in.color);
 }

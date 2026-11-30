@@ -232,8 +232,8 @@ fn enchantment_potion_and_stew_tags_match_java() {
 fn offers_follow_get_offer_rules() {
     // Biome-only trades: a plains villager never offers the taiga boat.
     let boat = trades::TRADES.iter().map(|(_, _, d)| d).find(|d| d.types == ["taiga", "snow"]).unwrap();
-    assert!(boat.offer(1, "plains").is_none());
-    assert!(boat.offer(1, "taiga").is_some() || !boat.available());
+    assert!(boat.offer(&mut crate::enchant::JavaRandom::new(1), "plains").is_none());
+    assert!(boat.offer(&mut crate::enchant::JavaRandom::new(1), "taiga").is_some() || !boat.available());
     // Librarian books: price is 2 + nextInt(5 + 10L) + 3L, doubled for
     // treasure, plus the base 0, clamped to a stack.
     let book = trades::TRADES
@@ -242,7 +242,7 @@ fn offers_follow_get_offer_rules() {
         .find(|d| d.id == "librarian/1/emerald_and_book_enchanted_book")
         .unwrap();
     for seed in 0..200 {
-        let o = book.offer(seed, "plains").unwrap();
+        let o = book.offer(&mut crate::enchant::JavaRandom::new(seed as i64), "plains").unwrap();
         let (e, level) = o.output.enchants.iter().next().unwrap();
         let level = level as u32;
         let lo = 2 + 3 * level;
@@ -255,13 +255,13 @@ fn offers_follow_get_offer_rules() {
     // Dyed leather has one to three dyes mixed in.
     let leather = trades::TRADES.iter().map(|(_, _, d)| d).find(|d| d.modifier == Modifier::Dyes).unwrap();
     for seed in 0..50 {
-        let o = leather.offer(seed, "plains").unwrap();
+        let o = leather.offer(&mut crate::enchant::JavaRandom::new(seed as i64), "plains").unwrap();
         assert!(crate::inventory::components::dyed_color(&o.output).is_some());
     }
     // The fletcher's tipped arrows carry a tradeable potion.
     let arrows = trades::TRADES.iter().map(|(_, _, d)| d).find(|d| d.modifier == Modifier::RandomPotion).unwrap();
     for seed in 0..50 {
-        let o = arrows.offer(seed, "plains").unwrap();
+        let o = arrows.offer(&mut crate::enchant::JavaRandom::new(seed as i64), "plains").unwrap();
         assert_eq!((o.output.item, o.output.count), (Item::TIPPED_ARROW, 5));
         assert!(o.output.entity_data > 0);
         assert_eq!(o.second, Some(Stack::new(Item::ARROW, 5)));

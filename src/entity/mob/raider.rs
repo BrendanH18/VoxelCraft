@@ -17,13 +17,14 @@ impl Mob {
     pub(super) fn raider_goals<W: MobWorld + ?Sized>(
         &mut self,
         world: &W,
+        ctx: &Ctx,
         rng: &mut Rng,
     ) -> Option<(Option<DVec3>, f64)> {
         // v1.0 gap Track 2d: each goal holds `MOVE` at its priority; a
         // running idle look goal holding `MOVE` at that priority or better
         // (the witch's `RandomLookAroundGoal`, 3) keeps it from starting, so
         // it isn't run at all (`GoalSelector` checks flags before `canUse`).
-        let (wish, priority) = self.raider_goal(world, rng)?;
+        let (wish, priority) = self.raider_goal(world, ctx, rng)?;
         let Some(wish) = wish else {
             self.stop_navigation();
             return None;
@@ -32,7 +33,7 @@ impl Mob {
         Some(wish)
     }
 
-    fn raider_goal<W: MobWorld + ?Sized>(&mut self, world: &W, rng: &mut Rng) -> Option<(Option<Wish>, u8)> {
+    fn raider_goal<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx, rng: &mut Rng) -> Option<(Option<Wish>, u8)> {
         if !crate::entity::illager::is_raider(self.kind) || self.riding.is_some() {
             return None;
         }
@@ -53,8 +54,11 @@ impl Mob {
                 if !self.idle_look_allows(3, false) {
                     return Some((None, 3));
                 }
-                let goal = self.raid_step_toward(world, center, rng);
                 let speed = self.goal_speed(1.0);
+                // R13: with no spot found this tick the goal holds, unmoving.
+                let Some(goal) = self.raid_step_toward(world, ctx, center, rng) else {
+                    return Some((Some((None, 0.0)), 3));
+                };
                 return Some((Some((self.pursue(world, goal, speed, true, false, rng), speed)), 3));
             }
             // `RaiderMoveThroughVillageGoal(1.05, 1)`: walk to a home, then
@@ -88,25 +92,26 @@ impl Mob {
         self.patrol_goal(world, rng).map(|w| (Some(w), 4))
     }
 
-    /// `DefaultRandomPos.getPosTowards(mob, 15, 4, centre, PI / 2)`: a spot
-    /// up to 15 blocks away within a quarter turn either side of the
-    /// centre, kept until reached.
-    fn raid_step_toward<W: MobWorld + ?Sized>(&mut self, world: &W, center: IVec3, rng: &mut Rng) -> DVec3 {
+    /// `PathfindToRaidGoal.tick`: when the last walk is done,
+    /// `DefaultRandomPos.getPosTowards(mob, 15, 4, centre's bottom centre,
+    /// PI / 2)` (R13: R10's port of it, with Java's ten tries, stable
+    /// ground and walk values, in place of a point on the column surface).
+    fn raid_step_toward<W: MobWorld + ?Sized>(
+        &mut self,
+        world: &W,
+        ctx: &Ctx,
+        center: IVec3,
+        rng: &mut Rng,
+    ) -> Option<DVec3> {
         let s = self.illager.as_mut().unwrap();
         if let Some(goal) = s.raider_walk.filter(|g| (*g - self.pos).with_y(0.0).length() > 1.5) {
-            return goal;
+            return Some(goal);
         }
-        let to = (center.as_dvec3() - self.pos).with_y(0.0);
-        let dist = to.length();
-        let base = (to.z).atan2(to.x);
-        let angle = base + f64::from(rng.range(-std::f32::consts::FRAC_PI_4, std::f32::consts::FRAC_PI_4));
-        let reach = dist.min(15.0);
-        let x = self.pos.x + angle.cos() * reach;
-        let z = self.pos.z + angle.sin() * reach;
-        let y = world.surface(x.floor() as i32, z.floor() as i32).map_or(self.pos.y, |t| f64::from(t + 1));
-        let goal = DVec3::new(x, y, z);
+        let towards = center.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
+        let cell = self.pos_towards(world, ctx, rng, 15, 4, towards, std::f64::consts::FRAC_PI_2)?;
+        let goal = cell.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
         self.illager.as_mut().unwrap().raider_walk = Some(goal);
-        goal
+        Some(goal)
     }
 
     /// `PatrollingMonster.LongDistancePatrolGoal`: patrol members walk

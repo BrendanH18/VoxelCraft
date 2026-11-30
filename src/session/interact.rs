@@ -100,12 +100,16 @@ pub enum Used {
     },
     PotionThrown {
         from: DVec3,
+        /// v1.0 second gap round R16: a lingering potion (its own throw sound).
+        lingering: bool,
     },
     EyeReleased {
         from: DVec3,
     },
     ProjectileThrown {
         from: DVec3,
+        /// v1.0 second gap round R16: what was thrown (its own throw sound).
+        item: Item,
     },
     /// A wind charge left the hand (`WIND_CHARGE_THROW`).
     WindChargeThrown {
@@ -487,7 +491,7 @@ impl PlayerSession {
                     // `HangingEntityItem` / `ArmorStandItem.useOn`.
                     D::Placed(_) => E::EntityPlace,
                     // `ItemFrame.interact`.
-                    D::ItemAdded | D::ItemRotated | D::ItemRemoved => E::BlockChange,
+                    D::ItemAdded { .. } | D::ItemRotated { .. } | D::ItemRemoved { .. } => E::BlockChange,
                     _ => return,
                 };
                 world.emit_game_event(at, event, source, None);
@@ -509,12 +513,12 @@ impl PlayerSession {
             Used::Bucket(B::Filled { at, .. } | B::BottleFilled { at }) => {
                 (at.as_dvec3() + DVec3::splat(0.5), E::FluidPickup)
             }
-            Used::Bucket(B::Poured { at, .. } | B::Released { at }) => {
+            Used::Bucket(B::Poured { at, .. } | B::Released { at, .. }) => {
                 (at.as_dvec3() + DVec3::splat(0.5), E::FluidPlace)
             }
-            Used::ProjectileThrown { from }
+            Used::ProjectileThrown { from, .. }
             | Used::PearlThrown { from }
-            | Used::PotionThrown { from }
+            | Used::PotionThrown { from, .. }
             | Used::EyeReleased { from }
             | Used::RocketLaunched { from }
             | Used::WindChargeThrown { from } => (from, E::ProjectileShoot),
@@ -556,12 +560,13 @@ impl PlayerSession {
     ) -> Result<Option<Used>, &'static str> {
         let creative = self.mode.is_creative();
         let clicks = survival_items::Reach { block: self.block_reach(), entity: self.entity_reach() };
-        if let Some(id) = self.player.vehicle {
+        // v1.0 second gap round R15: a rider's click boosts a mount or
+        // passes to the held item (buckets included); the vehicle's store
+        // opens from the inventory key ([`Entities::ridden_store`]), as in
+        // Java, where a ridden horse's `mobInteract` passes.
+        if self.player.vehicle.is_some() {
             if entities.boost_mount(self.id, &mut self.inventory, slot, creative) {
                 return Ok(Some(Used::Boosted));
-            }
-            if entities.vehicle_slots(id).is_some_and(|slots| !slots.is_empty()) {
-                return Ok(Some(Used::OpenVehicle(id)));
             }
             return Ok(None);
         }
@@ -625,7 +630,7 @@ impl PlayerSession {
         }
         // v1.0 Track 6: a boat's lead (`Entity.interact`) before boarding it.
         let held = self.inventory.get(slot).map(|s| s.item);
-        if let Some(used) = entities.use_boat_leash(eye, dir, reach, self.id, held, creative) {
+        if let Some(used) = entities.use_boat_leash(eye, dir, reach, self.id, held, creative, ctx.sneaking) {
             if used && !creative {
                 self.inventory.take_one(slot);
             }
@@ -813,14 +818,14 @@ impl PlayerSession {
             if survival {
                 self.inventory.take_one(slot);
             }
-            return Ok(Some(Used::PotionThrown { from: eye }));
+            return Ok(Some(Used::PotionThrown { from: eye, lingering: true }));
         }
         if let Some(potion) = held.as_splash_potion() {
             entities.throw_potion(self.id, potion, eye, dir, carry);
             if survival {
                 self.inventory.take_one(slot);
             }
-            return Ok(Some(Used::PotionThrown { from: eye }));
+            return Ok(Some(Used::PotionThrown { from: eye, lingering: false }));
         }
         if held == Item::EYE_OF_ENDER
             && !target.and_then(|(pos, _)| world.get_block(pos)).is_some_and(|b| b.base() == Block::END_PORTAL_FRAME)
@@ -865,7 +870,7 @@ impl PlayerSession {
             return Ok(Some(Used::HornPlayed { instrument, from: self.player.pos }));
         }
         if survival_items::throw_held(&self.player, &mut self.inventory, slot, creative, self.id, entities) {
-            return Ok(Some(Used::ProjectileThrown { from: eye }));
+            return Ok(Some(Used::ProjectileThrown { from: eye, item: held }));
         }
         let luck = self.vitals.effects.luck();
         if let Some(broke) =
@@ -1089,9 +1094,9 @@ impl PlayerSession {
                 // `RespawnAnchorBlock.charge`.
                 U::PotPlanted
                 | U::PotEmptied
-                | U::PotFilled
+                | U::PotFilled { .. }
                 | U::FoodPlaced
-                | U::Lit
+                | U::Lit { .. }
                 | U::Doused
                 | U::AnchorCharged => (cell, E::BlockChange, source, state(world, cell)),
                 // `CauldronInteractions`: none of them names the player.

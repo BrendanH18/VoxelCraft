@@ -38,6 +38,7 @@ mod items;
 mod keys;
 mod lan;
 mod levels;
+pub(crate) mod mac_quit;
 mod menu;
 mod mobs;
 mod options;
@@ -259,6 +260,9 @@ struct Game {
     /// owner or the pearl is out of this level, saved with each owner's
     /// player data.
     owned_pearls: voxelcraft::entity::saved_projectiles::OwnedPearls,
+    /// v1.0 second gap round R8b: ticks into the elder guardian's curse
+    /// before the host's eyes (`ElderGuardianParticle`), while it shows.
+    elder_curse: Option<u32>,
     /// Shared Overworld spawn changed by `/setworldspawn`.
     world_spawn: glam::IVec3,
     weather: weather::Weather,
@@ -307,6 +311,8 @@ struct Game {
     decor_scene: Vec<(IVec3, IVec3, Item, Option<Item>)>,
     /// `--brush`: strokes on suspicious blocks, after `--place`.
     brush_scene: Vec<(IVec3, IVec3, u8)>,
+    /// R8b: `--gateway-age`, applied once the screenshot's world settles.
+    gateway_age: Option<u64>,
     /// v1.0 gap Track 8c: `--projectile` arrows and tridents to stick in blocks.
     projectile_scene: Vec<(bool, IVec3, bool)>,
     /// `--open-block`: a container to open once placements are done.
@@ -546,6 +552,9 @@ impl Shell {
         self.renderer.set_mipmap_levels(s.mipmap_levels);
         self.audio.set_volumes(|source| s.sound_volume(source));
         self.audio.set_subtitles(s.show_subtitles);
+        self.audio.set_notification_time(s.notification_time);
+        // v1.0 R17b: the sound Device option.
+        self.audio.set_device(s.sound_device.name());
     }
 }
 
@@ -566,6 +575,30 @@ fn apply_session_overrides(settings: &mut settings::Settings, args: &Args) {
     // they pick a scale; `Ui::gui_scale` still caps it to the window.
     if let Some(scale) = args.gui_scale {
         settings.gui_scale = scale;
+    }
+}
+
+impl App {
+    /// The window's close request (and macOS Command-Q, `mac_quit`). v1.0
+    /// R17: as Quit Game, an `options.txt` that can't be written asks
+    /// before the game closes (Quit Anyway or Cancel).
+    fn close_requested(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(title) = self.title.as_mut() {
+            match title.save_settings() {
+                Ok(()) => event_loop.exit(),
+                Err(reason) => title.confirm_quit_unsaved(reason),
+            }
+            return;
+        }
+        let Some(game) = self.game.as_mut() else { return };
+        if game.benchmark.is_none()
+            && let Err(reason) = game.save_settings()
+        {
+            game.confirm_quit_unsaved(reason);
+            return;
+        }
+        self.save_on_exit = game.benchmark.is_none();
+        event_loop.exit();
     }
 }
 
@@ -618,9 +651,10 @@ impl ApplicationHandler for App {
         };
         let mut renderer = pollster::block_on(Renderer::new(window, settings.vsync, options));
         renderer.force_offscreen = self.args.benchmark_scene.is_some() && self.args.benchmark_offscreen;
-        let mut audio = crate::audio::Audio::new(self.args.mute, settings.volume);
+        let mut audio = crate::audio::Audio::new(self.args.mute, settings.volume, settings.sound_device.name());
         audio.set_volumes(|source| settings.sound_volume(source));
         audio.set_subtitles(settings.show_subtitles);
+        audio.set_notification_time(settings.notification_time);
         let root = self.saves_dir.parent().unwrap_or(&self.saves_dir);
         let source = match &self.args.update_source {
             Some(dir) => crate::update::Source::Folder(dir.clone()),
@@ -683,15 +717,11 @@ impl ApplicationHandler for App {
 
     /// Route window events to the active title/game screen and handle exit requests.
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        if matches!(event, WindowEvent::CloseRequested) {
+            self.close_requested(event_loop);
+            return;
+        }
         if let Some(title) = self.title.as_mut() {
-            if matches!(event, WindowEvent::CloseRequested) {
-                // v1.0 R17: as Quit Game, an unwritable `options.txt` asks first.
-                match title.save_settings() {
-                    Ok(()) => event_loop.exit(),
-                    Err(reason) => title.confirm_quit_unsaved(reason),
-                }
-                return;
-            }
             match title.event(event) {
                 Some(title::Action::Play(dir, new)) => {
                     let shell = self.title.take().expect("title screen").into_shell();
@@ -720,18 +750,6 @@ impl ApplicationHandler for App {
             return;
         }
         match event {
-            WindowEvent::CloseRequested => {
-                // v1.0 R17: an `options.txt` that can't be written asks
-                // before the game closes (Quit Anyway or Cancel).
-                if game.benchmark.is_none()
-                    && let Err(reason) = game.save_settings()
-                {
-                    game.confirm_quit_unsaved(reason);
-                    return;
-                }
-                self.save_on_exit = game.benchmark.is_none();
-                event_loop.exit();
-            }
             WindowEvent::Resized(size) => game.renderer.resize(size.width, size.height),
             WindowEvent::CursorMoved { position, .. } => {
                 game.cursor_px = (position.x as f32, position.y as f32);
@@ -930,8 +948,10 @@ impl ApplicationHandler for App {
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
-        // macOS Command-Q emits LoopExiting without a CloseRequested event.
-        // Scripted captures/benchmarks only save if the user explicitly quits.
+        // v1.0 R17b: macOS Command-Q arrives as a close request
+        // (`mac_quit`); an exit without one (the system ending the app)
+        // still saves here. Scripted captures/benchmarks only save if the
+        // user explicitly quits.
         if self.save_on_exit
             && let Some(game) = &mut self.game
         {
@@ -945,7 +965,11 @@ impl ApplicationHandler for App {
         }
     }
 
-    fn about_to_wait(&mut self, _el: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        // v1.0 R17b: macOS Command-Q, held back as a close request.
+        if mac_quit::take() {
+            self.close_requested(el);
+        }
         if let Some(game) = &self.game {
             game.renderer.window.request_redraw();
         }
@@ -1339,7 +1363,21 @@ impl Game {
                 self.session.player.animation.hurt_direction = 0.0;
             }
             self.session.sleeping = None;
-            self.audio.play(crate::audio::sounds::Sound::Hurt, None, 0.9, (0.92, 1.05));
+            // `Player.getHurtSound` by damage type (R16: the drowning, fire,
+            // freezing and berry bush cries have their own events).
+            use voxelcraft::event_cues::Cue as C;
+            use voxelcraft::simulation::damage::DamageType as T;
+            let own = match cause.kind {
+                T::OnFire => Some(C::PlayerHurtOnFire),
+                T::Drown => Some(C::PlayerHurtDrown),
+                T::SweetBerryBush => Some(C::PlayerHurtSweetBerryBush),
+                T::Freeze => Some(C::PlayerHurtFreeze),
+                _ => None,
+            };
+            match own {
+                Some(cue) => self.audio.play_event(cue, None, None),
+                None => self.audio.play(crate::audio::sounds::Sound::Hurt, None, 0.9, (0.92, 1.05)),
+            }
         }
         let saved =
             taken > 0.0 && self.session.vitals.is_dead() && self.session.totem_saves(self.body.actions.selected);
@@ -1348,7 +1386,8 @@ impl Game {
         self.session.settle_effect_hooks(&mut self.mobs.entities);
         if saved {
             self.show_popup("Totem of Undying");
-            self.audio.play(crate::audio::sounds::Sound::Hurt, None, 0.6, (1.4, 1.6));
+            // Entity event 35: `TOTEM_USE` at the player (R16).
+            self.audio.play_event(voxelcraft::event_cues::Cue::TotemUse, None, None);
             return (wear, taken);
         }
         if taken > 0.0 && self.session.vitals.is_dead() {
@@ -1411,8 +1450,7 @@ impl Game {
         if taken > 0.0 && wear > 0.0 && self.session.mode.is_survival() {
             for item in self.session.inventory.wear_armor_by(wear, fire) {
                 self.show_popup(&format!("{} broke", capitalize(item.name())));
-                let sound = crate::audio::sounds::Sound::Break(crate::audio::sounds::Material::Wood);
-                self.audio.play_in(crate::audio::SoundSource::Players, sound, None, 0.8, (1.3, 1.5));
+                self.audio.play_event(voxelcraft::event_cues::Cue::ItemBreak, None, None);
             }
         }
         taken
@@ -1607,8 +1645,7 @@ impl Game {
         }
         if !self.inventory_open
             && self.body.container == Container::Inventory
-            && let Some(id) = self.session.player.vehicle
-            && self.mobs.entities.vehicle_slots(id).is_some_and(|slots| !slots.is_empty())
+            && let Some(id) = self.mobs.entities.ridden_store(self.session.player.vehicle)
         {
             self.body.container = Container::Minecart(id);
         }
@@ -1926,36 +1963,27 @@ impl Game {
                 self.show_popup(&format!("Now Playing: {}", crate::world::jukebox::song_title(song)));
             }
         }
+        // v1.0 second gap round R15: the world's own sounds (anvils landing
+        // and breaking).
+        for (pos, cue) in self.world.take_env_cues() {
+            self.audio.env(cue, Some(pos.as_dvec3() + glam::DVec3::splat(0.5)));
+        }
         // Level event 1043, `BOOK_PAGE_TURN`: a lectern's page turned.
         for voxelcraft::world::workstations::PageTurn(pos) in std::mem::take(&mut self.world.page_turns) {
+            // v1.0 second gap round R15: its own sound.
             let at = pos.as_dvec3() + glam::DVec3::splat(0.5);
-            self.audio.play_in(
-                crate::audio::SoundSource::Blocks,
-                crate::audio::sounds::Sound::Click,
-                Some(at),
-                0.5,
-                (1.8, 2.0),
-            );
+            self.audio.play_event(voxelcraft::event_cues::Cue::BookPageTurn, Some(at), None);
         }
         // v0.16 Track A: level events 1033 and 1034 (`CHORUS_FLOWER_GROW`
-        // and `CHORUS_FLOWER_DEATH`, `BLOCKS`), with the nearest shared sounds.
+        // and `CHORUS_FLOWER_DEATH`, `BLOCKS`, 1, 1; R16: their own events).
         for event in std::mem::take(&mut self.world.chorus_events) {
             use crate::world::end_blocks::ChorusEvent;
-            let (cell, sound) = match event {
-                ChorusEvent::Grew(cell) => {
-                    (cell, crate::audio::sounds::Sound::Place(crate::audio::sounds::Material::Wood))
-                }
-                ChorusEvent::Died(cell) => {
-                    (cell, crate::audio::sounds::Sound::Break(crate::audio::sounds::Material::Wood))
-                }
+            use voxelcraft::event_cues::Cue as C;
+            let (cell, cue) = match event {
+                ChorusEvent::Grew(cell) => (cell, C::ChorusFlowerGrow),
+                ChorusEvent::Died(cell) => (cell, C::ChorusFlowerDeath),
             };
-            self.audio.play_in(
-                crate::audio::SoundSource::Blocks,
-                sound,
-                Some(cell.as_dvec3() + glam::DVec3::splat(0.5)),
-                1.0,
-                (0.8, 1.0),
-            );
+            self.audio.play_event(cue, Some(cell.as_dvec3() + glam::DVec3::splat(0.5)), None);
         }
         // v1.0 Track 5: Soul Speed's escaping souls, at volume 0.6.
         for (pos, pitch) in std::mem::take(&mut self.world.soul_sounds) {
@@ -1970,6 +1998,9 @@ impl Game {
             if let Some(cue) = crate::audio::building::Cue::ALL.into_iter().find(|c| c.event() == event) {
                 let pitch = if event.contains("door") { (0.9, 1.0) } else { (1.0, 1.0) };
                 self.audio.play_in(source, crate::audio::sounds::Sound::Building(cue), at, 1.0, pitch);
+            } else if let Some(cue) = voxelcraft::event_cues::Cue::from_event(event) {
+                // R16: each block set's own door, trapdoor and gate events.
+                self.audio.play_event(cue, at, Some(source));
             } else if event.ends_with(".open") || event.ends_with(".close") {
                 let sound = crate::audio::sounds::Sound::Door(event.ends_with(".open"));
                 self.audio.play_in(source, sound, at, 1.0, (0.9, 1.0));
@@ -2009,14 +2040,10 @@ impl Game {
             Used::OpenBook { slot } => {
                 self.open_held_book(slot);
             }
+            // `LecternBlock.placeBook`: `BOOK_PUT`, `BLOCKS`, 1, 1 (R16).
             Used::LecternBook { cell } => {
                 let at = cell.as_dvec3() + DVec3::splat(0.5);
-                self.audio.play(
-                    crate::audio::sounds::Sound::Place(crate::audio::sounds::Material::Wood),
-                    Some(at),
-                    1.0,
-                    (1.4, 1.6),
-                );
+                self.audio.play_event(voxelcraft::event_cues::Cue::BookPut, Some(at), None);
             }
             Used::Utility { cell, effect } => self.present_utility(cell, effect),
             _ => {}
@@ -2238,6 +2265,26 @@ impl Game {
                     || self.screenshot_settled.get_or_insert_with(Instant::now).elapsed() >= SCREENSHOT_FLUID_WAIT)
                 && self.mobs.waited() =>
             {
+                if let Some(age) = self.gateway_age.take()
+                    && let Some(fight) = &mut self.mobs.entities.fight
+                {
+                    // Gateways within 24 blocks join the fight's list if
+                    // they aren't in it, so a fresh capture world shows them.
+                    let at = self.session.player.pos.floor().as_ivec3();
+                    for dy in -24..=24 {
+                        for dz in -24..=24 {
+                            for dx in -24..=24 {
+                                let p = at + IVec3::new(dx, dy, dz);
+                                if self.world.get_block(p) == Some(Block::END_GATEWAY) {
+                                    fight.gateway_entities.placed(p);
+                                }
+                            }
+                        }
+                    }
+                    for g in &mut fight.gateway_entities.list {
+                        (g.age, g.cooldown) = (age, 0);
+                    }
+                }
                 self.screenshot_state = 1;
                 false
             }
@@ -2701,6 +2748,10 @@ impl Game {
         );
         crate::entity::model::build_beacon_beams(&self.world, camera, scene.time, draw, verts);
         crate::entity::model::build_conduits(&self.world, camera, draw, verts);
+        crate::entity::model::build_spawner_displays(&self.world, camera, alpha, draw, verts);
+        if let Some(age) = self.elder_curse {
+            crate::entity::model::build_elder_curse(age as f32 + alpha as f32, forward, verts);
+        }
         if !self.camera.first_person() {
             let glow = verts.glow_start();
             let look = Self::stamp_look(
@@ -2714,7 +2765,12 @@ impl Game {
                     self.session.inventory.offhand,
                 ),
             );
-            let look = crate::entity::model::PlayerAppearance { view: forward, ..look };
+            // v1.0 R17b: Skin Customization's outer layers.
+            let look = crate::entity::model::PlayerAppearance {
+                view: forward,
+                model_parts: self.settings.model_parts,
+                ..look
+            };
             crate::entity::model::build_player(
                 &self.session.player,
                 eye - (self.session.player.eye() - self.session.player.pos),
@@ -2741,7 +2797,10 @@ impl Game {
             let right = forward.cross(glam::DVec3::Y).normalize_or_zero();
             self.captions = self.audio.subtitles(self.session.player.eye(), forward, right);
         }
+        // R16: with the HUD hidden (F1) Java still draws an open in-game
+        // screen such as the inventory, and the captions over it.
         let (ui, blur_from) = if self.show_hud
+            || self.inventory_open
             || self.session.vitals.is_dead()
             || self.menu.is_open()
             || self.console.open

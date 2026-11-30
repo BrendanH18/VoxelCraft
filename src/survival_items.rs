@@ -85,7 +85,7 @@ pub fn use_animal_target(
     if player.sneaking && entities.tie_led_mobs_to(index, owner) {
         return true;
     }
-    if held.is_some_and(|s| s.item == Item::SHEARS) && entities.shear_leashes(index) {
+    if held.is_some_and(|s| s.item == Item::SHEARS) && entities.shear_leashes(index, Some(owner)) {
         if !creative {
             inventory.wear(slot, 1);
         }
@@ -269,7 +269,7 @@ pub fn use_rod(
     creative: bool,
     owner: PlayerId,
     entities: &mut Entities,
-    world: &crate::world::World,
+    world: &mut crate::world::World,
     owner_luck: i32,
 ) -> Option<bool> {
     let held = inventory.get(slot)?;
@@ -277,7 +277,12 @@ pub fn use_rod(
         return None;
     }
     if entities.has_bobber(owner) {
-        let wear = entities.reel(owner, player.pos, owner_luck, world).unwrap_or(0);
+        // v1.0 second gap round R13: `gameplay/fishing`'s `random_sequence`.
+        const FISHING: &str = "minecraft:gameplay/fishing";
+        let seed = world.generator.seed;
+        let mut loot = *world.loot_sequences.get(seed, FISHING);
+        let wear = entities.reel(owner, player.pos, owner_luck, &*world, &mut loot).unwrap_or(0);
+        *world.loot_sequences.get(seed, FISHING) = loot;
         let broke = !creative && inventory.wear(slot, wear);
         return Some(broke);
     }

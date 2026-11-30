@@ -57,7 +57,8 @@ fn temp_dir(tag: &str) -> std::path::PathBuf {
 /// timer, replaced by Java's unsaved `TurtleLayEggGoal` counter), and a
 /// mob's `armor` and `glint` (v0.14 saves `equipment` slots instead, and
 /// only when a slot is filled; these records wore nothing). Villager
-/// records written before v0.15 Track H are converted to its keys.
+/// records written before v0.15 Track H are converted to its keys, and
+/// R13's `day_clock` marker is left out.
 fn normalized(props: &BTreeMap<String, String>) -> BTreeMap<String, Vec<String>> {
     let mut out = BTreeMap::new();
     for key in ["items", "orbs", "minecarts"] {
@@ -90,6 +91,17 @@ fn normalized(props: &BTreeMap<String, String>) -> BTreeMap<String, Vec<String>>
                 if let Some(record) = m.as_object_mut() {
                     record.remove("armor");
                     record.remove("glint");
+                    // v1.0 R12b: a piglin's weapon is also saved as its
+                    // main-hand stack (`equipment.mainhand`), which an old
+                    // record with only `weapon` gets on load.
+                    if record.get("kind").and_then(|k| k.as_str()) == Some("piglin") {
+                        record.remove("equipment");
+                    }
+                    // v1.0 R13: villager times of a save without the
+                    // `"clock":"game"` mark stay on the day clock, marked
+                    // `day_clock`, until a village pass moves them onto
+                    // the game time; the values themselves are unchanged.
+                    record.remove("day_clock");
                     // v0.15 Track H: a villager's restock time became an
                     // absolute tick (`last_restock` from `day` and `last`),
                     // the meeting bell is saved, the merchant timer is gone

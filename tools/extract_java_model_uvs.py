@@ -274,7 +274,10 @@ def element_transform(rot):
         m = axis_rotation(rot["axis"], rot["angle"]) if rot["angle"] else [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
     else:
         # `EulerXYZRotation`: rotationZYX(z, y, x) = Rz * Ry * Rx.
-        m = matmul(axis_rotation("z", rot.get("z", 0)), matmul(axis_rotation("y", rot.get("y", 0)), axis_rotation("x", rot.get("x", 0))))
+        m = matmul(
+            axis_rotation("z", rot.get("z", 0)),
+            matmul(axis_rotation("y", rot.get("y", 0)), axis_rotation("x", rot.get("x", 0))),
+        )
     identity = all(abs(m[i][j] - (i == j)) < 1e-9 for i in range(3) for j in range(3))
     if rot.get("rescale") and not identity:
         scale = []
@@ -434,7 +437,10 @@ def bake(jar, model, xr, yr, uvlock, keep, by_name=False):
                     GAME_FACE[DIRS[shade or facing]],
                     cull,
                     texture_name(fd["texture"]) if by_name else fd["texture"].lstrip("#"),
-                    bool(er) and any(abs(x) > 1e-9 for x in (rot.get("angle", 0), rot.get("x", 0), rot.get("y", 0), rot.get("z", 0))),
+                    bool(er)
+                    and any(
+                        abs(x) > 1e-9 for x in (rot.get("angle", 0), rot.get("x", 0), rot.get("y", 0), rot.get("z", 0))
+                    ),
                     verts,
                     uvs,
                     ao is False,
@@ -493,7 +499,9 @@ class Baked:
 
 
 def variant_apps(v):
-    return [(a["model"], a.get("x", 0), a.get("y", 0), a.get("uvlock", False)) for a in (v if isinstance(v, list) else [v])]
+    return [
+        (a["model"], a.get("x", 0), a.get("y", 0), a.get("uvlock", False)) for a in (v if isinstance(v, list) else [v])
+    ]
 
 
 def every(_e):
@@ -550,7 +558,13 @@ def baked_families(jar, baked, fixture):
         ["bottom", "base", "front", "sides", "top"],
         "j_lecterns",
     )
-    simple("J_STONECUTTERS", "stonecutter", [f"facing={f}" for f in facings], ["bottom", "top", "side", "saw"], "j_stonecutters")
+    simple(
+        "J_STONECUTTERS",
+        "stonecutter",
+        [f"facing={f}" for f in facings],
+        ["bottom", "top", "side", "saw"],
+        "j_stonecutters",
+    )
     simple(
         "J_BELLS",
         "bell",
@@ -569,7 +583,7 @@ def baked_families(jar, baked, fixture):
     simple(
         "J_CAMPFIRES",
         "campfire",
-        [f"facing={f},lit={l},signal_fire=false" for f in facings for l in ("false", "true")],
+        [f"facing={f},lit={lit},signal_fire=false" for f in facings for lit in ("false", "true")],
         ["log", "lit_log", "fire"],
         "j_campfires",
     )
@@ -595,9 +609,17 @@ def baked_families(jar, baked, fixture):
         rows.append((f"bottles={bits:03b}", applied, every))
     baked.family(jar, "J_BREWING_STANDS", rows, ["base", "stand"], fixture, "j_brewing_stands")
     # Lanterns: only the handle's turned planes (the rest is LANTERNS).
-    simple("J_LANTERN_HANDLES", "lantern", ["hanging=false", "hanging=true"], ["lantern"], "j_lantern_handles", keep=turned)
+    simple(
+        "J_LANTERN_HANDLES", "lantern", ["hanging=false", "hanging=true"], ["lantern"], "j_lantern_handles", keep=turned
+    )
     simple("J_STEMS", "pumpkin_stem", [f"age={a}" for a in range(8)], ["stem"], "j_stems")
-    simple("J_ATTACHED_STEMS", "attached_pumpkin_stem", [f"facing={f}" for f in facings], ["stem", "upperstem"], "j_attached_stems")
+    simple(
+        "J_ATTACHED_STEMS",
+        "attached_pumpkin_stem",
+        [f"facing={f}" for f in facings],
+        ["stem", "upperstem"],
+        "j_attached_stems",
+    )
     simple("J_CROPS", "wheat", ["age=0"], ["crop"], "j_crops")
     simple("J_FLOWER_POTS", "flower_pot", [""], ["flowerpot", "dirt"], "j_flower_pots")
     simple("J_POTTED_CROSSES", "potted_poppy", [""], ["flowerpot", "dirt", "plant"], "j_potted_crosses")
@@ -656,8 +678,17 @@ def baked_families(jar, baked, fixture):
     ]
     baked.family(jar, "J_COMPARATOR_GLOWS", rows, ["slab", "top", "unlit", "lit"], fixture, "j_comparator_glows")
     vs = variants("comparator")
-    rows = [(k, variant_apps(pick(vs, k)), half_grid) for k in (f"facing={f},mode=subtract,powered=false" for f in facings)]
-    baked.family(jar, "J_COMPARATOR_SUBTRACT_GLOWS", rows, ["slab", "top", "unlit", "lit"], fixture, "j_comparator_subtract_glows")
+    rows = [
+        (k, variant_apps(pick(vs, k)), half_grid) for k in (f"facing={f},mode=subtract,powered=false" for f in facings)
+    ]
+    baked.family(
+        jar,
+        "J_COMPARATOR_SUBTRACT_GLOWS",
+        rows,
+        ["slab", "top", "unlit", "lit"],
+        fixture,
+        "j_comparator_subtract_glows",
+    )
     # v1.0 second gap round R6b (appended, so the faces above keep their
     # indices). Beds: row = head * 4 + facing; red's models (every colour
     # is the same template with its own textures).

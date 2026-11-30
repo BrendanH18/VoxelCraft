@@ -22,6 +22,7 @@ pub(in crate::app) enum Id {
     ChatOpacity,
     ChatLineSpacing,
     ChatDelay,
+    NotificationTime,
     ViewBobbing,
     Distortion,
     FovEffects,
@@ -71,6 +72,17 @@ impl<H: OptionsHost> Screen<H> for Accessibility {
             super::chat::opacity_slider(Id::ChatOpacity, &s.chat),
             super::chat::line_spacing_slider(Id::ChatLineSpacing, &s.chat),
             super::chat::delay_slider(Id::ChatDelay, &s.chat),
+            // v1.0 second gap round R16: Java's Notification Time after the
+            // chat options: `options.multiplier` ("1.0x"), tenths from 0.5
+            // to 10 (`IntRange(5, 100)` over ten).
+            Widget::slider(
+                Id::NotificationTime,
+                z,
+                notification_time_label(s.notification_time),
+                ((s.notification_time - 0.5) / 9.5) as f32,
+                95,
+            )
+            .tooltip("Affects the length of time that all notifications stay visible on the screen."),
             Widget::button(Id::ViewBobbing, z, format!("View Bobbing: {}", on_off(s.view_bobbing))),
             Widget::slider(Id::Distortion, z, percent_label("Distortion Effects", s.distortion), s.distortion, 100)
                 .tooltip(
@@ -135,6 +147,10 @@ impl<H: OptionsHost> Screen<H> for Accessibility {
             change(host, |s| s.chat.delay = super::chat::delay_at(t));
             return;
         }
+        if id == Id::NotificationTime {
+            change(host, |s| s.notification_time = notification_time_at(t));
+            return;
+        }
         let t = (t * 100.0).round() / 100.0;
         match id {
             Id::Distortion => change(host, |s| s.distortion = t),
@@ -142,7 +158,7 @@ impl<H: OptionsHost> Screen<H> for Accessibility {
             Id::DarknessPulsing => change(host, |s| s.darkness_effect_scale = t * t),
             Id::ChatOpacity => change(host, |s| s.chat.opacity = t),
             Id::ChatLineSpacing => change(host, |s| s.chat.line_spacing = t),
-            Id::ChatDelay => {}
+            Id::ChatDelay | Id::NotificationTime => {}
             Id::DamageTilt => change(host, |s| s.damage_tilt = t),
             Id::TextBackgroundOpacity => change(host, |s| s.text_background_opacity = t),
             Id::MenuBlur => change(host, |s| s.menu_blur = super::menu_blur_at(t)),
@@ -154,4 +170,16 @@ impl<H: OptionsHost> Screen<H> for Accessibility {
     fn back(&mut self, host: &mut H) -> Step<H> {
         close(host)
     }
+}
+
+/// v1.0 second gap round R16: Java's Notification Time label,
+/// `options.multiplier` of the double ("Notification Time: 1.0x").
+pub(in crate::app) fn notification_time_label(value: f64) -> String {
+    format!("Notification Time: {value:?}x")
+}
+
+/// The slider position `t` (0..1) as Notification Time: one of 96 tenths
+/// from 0.5 to 10.
+pub(in crate::app) fn notification_time_at(t: f32) -> f64 {
+    f64::from((5.0 + (t.clamp(0.0, 1.0) * 95.0).round()) as u16) / 10.0
 }

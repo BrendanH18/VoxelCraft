@@ -109,9 +109,10 @@ fn the_body_follows_a_still_head_and_holds_it_while_moving() {
 }
 
 /// `LookAtPlayerGoal(Player, 6)` at the default 0.02 chance per full
-/// update: a polar bear (the cow's look table; cows run theirs in their
-/// registered selector since R10, `mob::registered`) looks at a player 5
-/// blocks off for 20 to 39 full updates, and never at one 7 blocks off.
+/// update: a panda (a 6-block look goal like the cow's; cows run theirs in
+/// their registered selector since R10, `mob::registered`, and polar bears
+/// since R11b) looks at a player 5 blocks off for 20 to 39 full updates, and
+/// never at one 7 blocks off.
 #[test]
 fn a_cow_looks_at_a_nearby_player_for_javas_time() {
     let w = Grid::flat(64);
@@ -120,7 +121,7 @@ fn a_cow_looks_at_a_nearby_player_for_javas_time() {
     let far = ctx(&[DVec3::new(0.5, 64.0, 7.5)]);
     for seed in 0..10 {
         let mut rng = Rng::new(seed);
-        let mut m = mob(MobKind::PolarBear);
+        let mut m = mob(MobKind::Panda);
         for _ in 0..400 {
             m.head_goals(&w, &far, &mut rng, true);
             assert!(!matches!(m.head.running, Some((_, Running::LookAt { .. }))), "too far");
@@ -175,7 +176,8 @@ fn random_looks_wait_for_a_still_mob_and_yield_to_attacks() {
 }
 
 /// `Mob.updateControlFlags`: a strider carrying a zombified piglin loses
-/// LOOK, so its look goals stop; the rider keeps its own.
+/// LOOK, so its look goals stop; the rider keeps its own (since R12b on its
+/// goal table's selector).
 #[test]
 fn a_mob_steered_strider_stops_its_look_goals_and_the_rider_keeps_its_own() {
     let w = Grid::flat(64);
@@ -186,10 +188,11 @@ fn a_mob_steered_strider_stops_its_look_goals_and_the_rider_keeps_its_own() {
     let mut rider = mob(MobKind::ZombifiedPiglin);
     rider.riding = Some(s.uid | crate::entity::mounts::MOB_VEHICLE);
     let mut looked = false;
-    for _ in 0..3000 {
+    let mut events = Vec::new();
+    for tick in 0..3000 {
         s.head_goals(&w, &near, &mut rng, false);
         assert!(s.head.running.is_none());
-        rider.head_goals(&w, &near, &mut rng, false);
+        rider.zombie_table_tick(&w, &near, None, 2.4, tick % 2 == 0, &mut rng, &mut events);
         looked |= rider.head.running.is_some();
     }
     assert!(looked, "the rider's LookAtPlayerGoal and RandomLookAroundGoal run");

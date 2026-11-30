@@ -59,6 +59,8 @@ struct Host {
     multiplayer: Cell<u32>,
     /// v1.0 R17: what writing `options.txt` fails with, if it does.
     options_error: Option<String>,
+    /// v1.0 R17b: the toasts shown, title and message.
+    toasts: Vec<(String, String)>,
 }
 
 impl Host {
@@ -76,6 +78,7 @@ impl Host {
             offer: None,
             multiplayer: Cell::new(0),
             options_error: None,
+            toasts: Vec::new(),
         }
     }
 
@@ -142,6 +145,9 @@ impl TitleHost for Host {
     }
     fn updates(&mut self) -> Step<Self> {
         Step::Stay
+    }
+    fn toast(&mut self, title: &str, message: &str) {
+        self.toasts.push((title.into(), message.into()));
     }
 }
 
@@ -479,23 +485,27 @@ fn edit_world_backs_up_opens_folders_and_copies_the_seed() {
     assert!(host.root.join("backups").is_dir(), "Open Backups Folder makes it first");
     click(&mut stack, &mut host, seed);
     assert_eq!(host.copied.as_deref(), Some("42"));
-    // Make Backup: a waiting screen, then back to the list with what was made.
+    // Make Backup: a waiting screen, then back to the list with Java's
+    // toast (v1.0 R17b, `makeBackupAndShowToast`).
     click(&mut stack, &mut host, backup);
     assert_eq!(stack.depth(), 3);
     stack.nav(&mut host, Nav::Back, SIZE);
     assert_eq!(stack.depth(), 3, "the backup can't be backed out of");
     tick_until(&mut stack, &mut host, |s, _| s.depth() != 3);
-    assert_eq!(stack.depth(), 2, "Edit World closed; the result shows over the list");
+    assert_eq!(stack.depth(), 1, "Edit World closed, back to the list");
     let made: Vec<_> = std::fs::read_dir(host.root.join("backups")).unwrap().flatten().collect();
     assert_eq!(made.len(), 1);
     assert!(made[0].path().join("level.txt").exists());
-    // A failed backup says why, over Edit World.
+    assert_eq!(host.toasts, [("Backed up: base".to_string(), "Size: 1 MB".to_string())]);
+    // A failed backup says why in the toast, back at the list.
     let held = Storage::new(host.saves.join("base")).lock().unwrap();
     let mut stack = over_title(EditWorld::new(&world, Default::default()));
     click(&mut stack, &mut host, backup);
-    // The waiting screen has no buttons; the error has one.
-    tick_until(&mut stack, &mut host, |s, h| !s.peek(h, SIZE).0.slots.is_empty());
-    assert_eq!(stack.depth(), 3, "the error is over Edit World");
+    tick_until(&mut stack, &mut host, |s, _| s.depth() != 3);
+    assert_eq!(stack.depth(), 1);
+    assert_eq!(host.toasts.len(), 2);
+    assert_eq!(host.toasts[1].0, "Backup failed");
+    assert!(!host.toasts[1].1.is_empty(), "the reason");
     drop(held);
 }
 
@@ -842,4 +852,40 @@ fn optimize_world_upgrades_a_release_world_and_returns_to_the_list() {
     assert!(Storage::new(&world_dir).has_regions());
     assert!(host.level("old").props.contains_key(voxelcraft::world::REGION_KEY));
     assert!(!host.root.join("backups").exists(), "no backup was asked for");
+    assert!(host.toasts.is_empty());
+}
+
+/// v1.0 R17b (UX-03a): Create Backup and Optimize shows Java's toast for
+/// the backup, made or failed, and optimizes either way
+/// (`EditWorldScreen.conditionallyMakeBackupAndShowToast`).
+#[test]
+fn optimize_world_optimizes_after_a_failed_backup_with_a_toast() {
+    let mut host = Host::new("optimize-backup");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/saves/v0.18/world");
+    let world_dir = host.saves.join("old");
+    std::fs::create_dir_all(&world_dir).unwrap();
+    for f in ["level.txt", "chunks.bin"] {
+        std::fs::copy(fixture.join(f), world_dir.join(f)).unwrap();
+    }
+    // A file where the backups folder goes: the backup fails.
+    std::fs::write(host.root.join("backups"), b"not a folder").unwrap();
+    let world = worlds::summary(&host.saves, "old").unwrap();
+    let mut stack = over_title(EditWorld::new(&world, Default::default()));
+    let optimize = buttons(&stack, &host)[4].0;
+    click(&mut stack, &mut host, optimize);
+    click(&mut stack, &mut host, 1);
+    tick_until(&mut stack, &mut host, |s, _| s.depth() == 1);
+    assert_eq!(host.toasts.len(), 1);
+    assert_eq!(host.toasts[0].0, "Backup failed");
+    assert!(Storage::new(&world_dir).has_regions(), "optimized anyway");
+    // With a backups folder, the toast says what was made.
+    std::fs::remove_file(host.root.join("backups")).unwrap();
+    let world = worlds::summary(&host.saves, "old").unwrap();
+    let mut stack = over_title(EditWorld::new(&world, Default::default()));
+    click(&mut stack, &mut host, optimize);
+    click(&mut stack, &mut host, 1);
+    tick_until(&mut stack, &mut host, |s, _| s.depth() == 1);
+    assert_eq!(host.toasts.len(), 2);
+    assert_eq!(host.toasts[1].0, "Backed up: old");
+    assert!(host.toasts[1].1.starts_with("Size: ") && host.toasts[1].1.ends_with(" MB"));
 }

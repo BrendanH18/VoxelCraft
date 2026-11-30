@@ -63,7 +63,10 @@ const T_FLOWER_TOP: u16 = TEX + 7;
 const T_FLOWER_DEAD: u16 = TEX + 8;
 /// The chorus fruit, popped chorus fruit and shulker shell icons.
 pub const ICON_TEX: u16 = TEX + 9;
-pub const TEX_END: u16 = TEX + 12;
+/// v1.0 second gap round R8b: the End gateway's beam, original art in
+/// Java's `end_gateway_beam` layout (see [`pixel`]).
+pub const GATEWAY_BEAM_TEX: u16 = TEX + 12;
+pub const TEX_END: u16 = TEX + 13;
 const _: () = assert!(LAST <= RESERVED_LAST && TEX >= 529 && TEX_END <= 609);
 
 /// `Blocks`: purpur `strength(1.5, 6)` (the slab `2.0, 6`), End rod and
@@ -456,6 +459,23 @@ pub fn pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
     let n = (hash(layer, x, y) % 13) as i32 - 6;
     let (xi, yi) = (x as i32, y as i32);
     match layer {
+        // v1.0 second gap round R8b: Java's `end_gateway_beam` layout, an
+        // opaque 16 x 16 grey the beam's colour tints: the two outer
+        // columns each side dark, the middle brighter in short vertical
+        // streaks, so the scrolling beam flickers lengthwise. Original
+        // shades and streaks.
+        GATEWAY_BEAM_TEX => {
+            let edge = [136, 160, 150, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 150, 160, 136][x];
+            if edge > 0 {
+                let k = edge + (hash(layer, x, y / 4) % 9) as i32 - 4;
+                return shade([k, k, k], 0);
+            }
+            // Streaks: each column runs in segments of two to five rows.
+            let run = (hash(layer, x, 0) % 4) as usize + 2;
+            let seg = (y + (hash(layer, x, 1) % 5) as usize) / run;
+            let k = 170 + (hash(layer, x, seg + 2) % 48) as i32 - (xi - 8).abs() * 2;
+            shade([k, k, k], 0)
+        }
         T_ROD => {
             // v1.0 gap track 6f: Java's `end_rod` layout. The rod's sides
             // down columns 0-1 (rows 0-14), its glowing cap at (2, 0), the

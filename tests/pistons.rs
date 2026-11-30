@@ -225,6 +225,8 @@ struct Body {
     pos: DVec3,
     vel: DVec3,
     on_ground: bool,
+    /// `maxUpStep`: a player's 0.6.
+    step: f64,
 }
 
 impl Body {
@@ -238,6 +240,7 @@ impl Body {
                 shape: Shape::new(0.3, 1.8),
                 on_ground: Some(self.on_ground),
                 noclip: false,
+                step: self.step,
             },
         );
     }
@@ -249,7 +252,7 @@ fn trace(facing: u8, front: Block, at: DVec3, n: usize) -> (World, Vec<DVec3>, V
     let mut w = world();
     put(&mut w, O, r::piston(facing, false, false));
     put(&mut w, O + r::direction(facing), front);
-    let mut body = Body { pos: at, vel: DVec3::ZERO, on_ground: true };
+    let mut body = Body { pos: at, vel: DVec3::ZERO, on_ground: true, step: 0.6 };
     put(&mut w, O - IVec3::new(0, 0, 1), r::REDSTONE_BLOCK);
     let (mut pos, mut vel) = (Vec::new(), Vec::new());
     for _ in 0..n {
@@ -304,7 +307,7 @@ fn entities_pushed_into_blocks_stop_against_them() {
     put(&mut w, O + IVec3::new(3, 1, 0), Block::STONE);
     put(&mut w, O, r::piston(EAST, false, false));
     put(&mut w, O + IVec3::X, Block::STONE);
-    let mut body = Body { pos: at, vel: DVec3::ZERO, on_ground: true };
+    let mut body = Body { pos: at, vel: DVec3::ZERO, on_ground: true, step: 0.6 };
     put(&mut w, O - IVec3::Z, r::REDSTONE_BLOCK);
     let mut xs = Vec::new();
     for _ in 0..3 {
@@ -316,6 +319,34 @@ fn entities_pushed_into_blocks_stop_against_them() {
     assert!(xs.iter().all(|&x| close(x, 0.2)), "{xs:?}");
     // The per-axis limit holds while two moving blocks push at once.
     assert!(xs[0] <= piston::TICK_MOVEMENT);
+}
+
+/// v1.0 second gap round R15 (AUT-02): `Entity.move(PISTON)` runs
+/// `collide`, so a grounded body pushed into something no taller than its
+/// step height (a daylight detector, 0.375) steps up onto it, where a body
+/// that can't step (an item's 0) stops against it.
+#[test]
+fn pushed_bodies_step_up_like_javas_collide() {
+    let at = O.as_dvec3() + DVec3::new(2.5, 0.0, 0.5);
+    for (step, climbs) in [(0.6, true), (0.0, false)] {
+        let mut w = world();
+        put(&mut w, O + IVec3::new(3, 0, 0), r::daylight(0, false));
+        put(&mut w, O, r::piston(EAST, false, false));
+        put(&mut w, O + IVec3::X, Block::STONE);
+        let mut body = Body { pos: at, vel: DVec3::ZERO, on_ground: true, step };
+        put(&mut w, O - IVec3::Z, r::REDSTONE_BLOCK);
+        for _ in 0..3 {
+            w.tick_redstone();
+            body.push(&w);
+        }
+        if climbs {
+            // On top, within the game's collision skin (1e-5).
+            assert!((body.pos.y - at.y - 0.375).abs() < 1e-4, "stepped onto the detector: {:?}", body.pos);
+            assert!(body.pos.x - at.x > 0.2 + 1e-6, "and on past its edge: {:?}", body.pos);
+        } else {
+            assert!(close(body.pos.y, at.y) && close(body.pos.x - at.x, 0.2), "{:?}", body.pos);
+        }
+    }
 }
 
 #[test]

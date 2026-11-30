@@ -206,7 +206,7 @@ pub(super) fn pose(m: &Mob, time: f32) -> Parts {
             // swung down to strike, a crossbow held or drawn, gold admired
             // in the off hand, and the celebration dance.
             let n = m.nether.as_deref();
-            let weapon = n.map_or(Weapon::None, |n| n.weapon);
+            let weapon = m.nether_weapon();
             let admiring = n.is_some_and(|n| n.is_admiring());
             let dancing = n.is_some_and(|n| n.dancing);
             let fighting = m.ai == Ai::Chase;
@@ -271,7 +271,7 @@ pub(super) fn pose(m: &Mob, time: f32) -> Parts {
                 Weapon::GoldenAxe => AXE_ARM,
                 Weapon::Crossbow => CROSSBOW_ARM,
                 Weapon::GoldenSpear => SPEAR_ARM,
-                Weapon::None => ARM,
+                Weapon::None | Weapon::Other => ARM,
             };
             let left = if admiring && !dancing { GOLD_ARM } else { ARM };
             let mut parts = Parts::new();

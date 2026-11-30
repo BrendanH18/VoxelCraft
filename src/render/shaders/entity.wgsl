@@ -372,8 +372,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let tex = fire_1_color(held_block, (in.layer >> 12u) & 3u);
         if tex.a < 0.5 { discard; }
         base = tex.rgb;
-    } else if in.material == 2u {
+    } else if in.material == 2u || in.material == 8u {
         // Block layers are below tex::ITEM_BASE (8192); icons are at and above it.
+        // v1.0 second gap round R8b: material 8 is a beam's glow, the block
+        // atlas blended at the vertex alpha (`BeaconRenderer`'s glow quads).
         let tex = select(held_block, held_icon, in.layer >= 8192u);
         if tex.a < 0.5 { discard; }
         // Vertex colour is the item's `minecraft:dye` tint (white for the
@@ -413,7 +415,15 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     }
     // Material 4 (slime shell) is drawn blended; everything else is opaque
     // (shadows, material 5, returned above).
-    let alpha = select(1.0, 0.62, in.material == 4u);
+    var alpha = select(1.0, 0.62, in.material == 4u);
+    if in.material == 8u {
+        alpha = in.color.a;
+    }
+    // v1.0 second gap round R8b: material 9, a model faded to the alpha in
+    // its layer byte (the elder guardian's curse).
+    if in.material == 9u {
+        alpha = f32(in.layer & 255u) / 255.0;
+    }
     return vec4<f32>(apply_fog(c, in.dist), alpha);
 }
 

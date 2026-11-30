@@ -11,8 +11,7 @@ use voxelcraft::content::banner_patterns as bp;
 use voxelcraft::inventory::components::BannerLayer;
 use voxelcraft::world::workstations::pattern_layer;
 
-/// A dye as a UI colour: its sRGB value, which `Ui` converts to linear
-/// like every UI colour (`render::ui::linear`).
+/// A dye as a UI colour: its sRGB value, as every UI colour is given.
 pub(super) fn dye_color(c: DyeColor) -> Color {
     let [r, g, b] = c.rgb().map(|v| f32::from(v) / 255.0);
     [r, g, b, 1.0]

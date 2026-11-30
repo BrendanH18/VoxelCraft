@@ -435,3 +435,42 @@ fn dark_enough<W: MobWorld + ?Sized>(world: &W, cell: IVec3, rules: monster_spaw
 
 #[cfg(test)]
 mod tests;
+
+impl Entities {
+    /// v1.0 second gap round R12b: what zombies, husks and zombie villagers
+    /// sense for `MoveThroughVillageGoal` before they think, at night: whether
+    /// they are within six sections of a village section
+    /// (`isCloseToVillage(pos, 6)`), and near one, the occupied village POIs
+    /// and village sections within the goal's reach (15 across and 7 up or
+    /// down for the spot, 10 more for its POI).
+    pub(super) fn zombie_village_sense<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx) {
+        use super::mob::chase::zombie::{VillageSense, walks_villages};
+        if ctx.daylight > 0.5 || !self.mobs.iter().any(|m| walks_villages(m.kind) && m.alive()) {
+            return;
+        }
+        self.refresh_villages(world, false);
+        let v = &self.raids.villages;
+        for m in &mut self.mobs {
+            if !walks_villages(m.kind) || !m.alive() || !m.simulation_active {
+                continue;
+            }
+            let at = m.pos.floor().as_ivec3();
+            let sense = v.close_to_village(at, 6).then(|| VillageSense {
+                near: true,
+                pois: v
+                    .occupied
+                    .iter()
+                    .copied()
+                    .filter(|p| {
+                        let d = (*p - at).abs();
+                        d.x <= 26 && d.z <= 26 && d.y <= 18
+                    })
+                    .collect(),
+                sections: v.sections_near(at, 3),
+            });
+            if sense.is_some() || m.zombie_goals().is_some_and(|z| z.sense.is_some()) {
+                m.zombie_goals_mut().sense = sense;
+            }
+        }
+    }
+}

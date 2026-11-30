@@ -422,6 +422,8 @@ const PIG_LEG_BOX: &[Cuboid] = &[
     cube([-2.0, -6.0, -2.0], [2.0, -5.0, 2.0], PIG_HOOF, 12),
     cube([-0.25, -6.0, 2.0], [0.25, -5.0, 2.05], DARK, 0),
 ];
+// R11b: `ColdPigModel`: a coat over the body (the body box grown 0.5).
+const COLD_PIG_COAT: &[Cuboid] = &[cube([-5.5, 5.5, -8.5], [5.5, 14.5, 8.5], PIG_SKIN, 30).with(Pattern::Fur)];
 const PIG_HEAD: &[Cuboid] = &[
     cube([-4.0, -4.0, 0.0], [4.0, 4.0, 8.0], PIG_SKIN, 22).with(Pattern::Hide),
     cube([-2.0, -3.0, 8.0], [2.0, 0.0, 9.0], PIG_SNOUT, 14).with(Pattern::Hide),
@@ -662,6 +664,56 @@ const COW_HEAD: &[Cuboid] = &[
     cube([3.0, 0.0, 6.0], [4.0, 1.0, 6.1], WHITE, 0),
 ];
 
+// R11b: the climate variants' own shapes (26.3 `ColdCowModel`,
+// `WarmCowModel`, `ColdPigModel`, `ColdChickenModel`), in this model's
+// frame (y up, the head facing +Z); their colouring stays the original
+// variant tints (`farm_variant::tint`).
+//
+// `ColdCowModel`: a shaggy coat over the body (the body box grown 0.5,
+// `CubeDeformation(0.5)`), and instead of the small horns two 2 x 2 x 6
+// horns along the head's sides, reaching two pixels past the face.
+const COLD_COW_COAT: &[Cuboid] = &[cube([-6.5, 11.5, -9.5], [6.5, 22.5, 9.5], COW_HIDE, 30).with(Pattern::Fur)];
+const COLD_COW_HEAD: &[Cuboid] = &[
+    cube([-4.0, -4.0, 0.0], [4.0, 4.0, 6.0], COW_HIDE, 24).with(Pattern::Fur),
+    cube([-3.0, -4.0, 6.0], [3.0, -1.0, 7.0], COW_NOSE, 12).with(Pattern::Hide),
+    cube([-2.0, -3.0, 7.0], [-1.0, -2.0, 7.05], [96, 60, 56], 0),
+    cube([1.0, -3.0, 7.0], [2.0, -2.0, 7.05], [96, 60, 56], 0),
+    cube([-1.0, -1.0, 6.0], [1.0, 4.0, 6.05], COW_PATCH, 8),
+    cube([4.0, 2.0, 2.0], [6.0, 4.0, 8.0], HORN, 8),
+    cube([-6.0, 2.0, 2.0], [-4.0, 4.0, 8.0], HORN, 8),
+    cube([-3.0, 0.0, 6.0], [-2.0, 1.0, 6.1], DARK, 0),
+    cube([2.0, 0.0, 6.0], [3.0, 1.0, 6.1], DARK, 0),
+    cube([-4.0, 0.0, 6.0], [-3.0, 1.0, 6.1], WHITE, 0),
+    cube([3.0, 0.0, 6.0], [4.0, 1.0, 6.1], WHITE, 0),
+];
+// `WarmCowModel`: long horns out to the sides (4 x 2 x 2), their tips
+// turned up (2 x 2 x 2), in place of the small horns.
+const WARM_COW_HEAD: &[Cuboid] = &[
+    cube([-4.0, -4.0, 0.0], [4.0, 4.0, 6.0], COW_HIDE, 24).with(Pattern::Fur),
+    cube([-3.0, -4.0, 6.0], [3.0, -1.0, 7.0], COW_NOSE, 12).with(Pattern::Hide),
+    cube([-2.0, -3.0, 7.0], [-1.0, -2.0, 7.05], [96, 60, 56], 0),
+    cube([1.0, -3.0, 7.0], [2.0, -2.0, 7.05], [96, 60, 56], 0),
+    cube([-1.0, -1.0, 6.0], [1.0, 4.0, 6.05], COW_PATCH, 8),
+    cube([4.0, 1.0, 3.0], [8.0, 3.0, 5.0], HORN, 8),
+    cube([6.0, 3.0, 3.0], [8.0, 5.0, 5.0], HORN, 8),
+    cube([-8.0, 1.0, 3.0], [-4.0, 3.0, 5.0], HORN, 8),
+    cube([-8.0, 3.0, 3.0], [-6.0, 5.0, 5.0], HORN, 8),
+    cube([-3.0, 0.0, 6.0], [-2.0, 1.0, 6.1], DARK, 0),
+    cube([2.0, 0.0, 6.0], [3.0, 1.0, 6.1], DARK, 0),
+    cube([-4.0, 0.0, 6.0], [-3.0, 1.0, 6.1], WHITE, 0),
+    cube([3.0, 0.0, 6.0], [4.0, 1.0, 6.1], WHITE, 0),
+];
+
+/// R11b: the cow's head for its climate variant.
+fn cow_head(v: crate::content::farm_variant::FarmVariant) -> &'static [Cuboid] {
+    use crate::content::farm_variant::FarmVariant as V;
+    match v {
+        V::Temperate => COW_HEAD,
+        V::Cold => COLD_COW_HEAD,
+        V::Warm => WARM_COW_HEAD,
+    }
+}
+
 // ---------------------------------------------------------------- sheep
 
 const WOOL: Rgb = [232, 232, 226];
@@ -721,6 +773,12 @@ const CHICKEN_WING_R: &[Cuboid] = &[
     cube([0.0, -3.0, -3.0], [1.0, 0.0, 3.0], FEATHERS, 18).with(Pattern::Feather),
     cube([0.0, -4.0, -3.0], [1.0, -3.0, 3.0], WING_EDGE, 10),
 ];
+// R11b: `ColdChickenModel`: a tail fin standing up behind the body (a 0 x 3
+// x 5 plane in Java, a thin slab here) and a fluffy crest over the top of
+// the head, a pixel wider on each side.
+const COLD_CHICKEN_TAIL: &[Cuboid] =
+    &[cube([-0.05, 5.0, -6.0], [0.05, 10.0, -3.0], FEATHERS, 18).with(Pattern::Feather)];
+const COLD_CHICKEN_CREST: &[Cuboid] = &[cube([-3.0, 2.0, -1.0], [3.0, 5.0, 3.02], FEATHERS, 22).with(Pattern::Feather)];
 const CHICKEN_HEAD: &[Cuboid] = &[
     cube([-2.0, 0.0, 0.0], [2.0, 4.0, 3.0], FEATHERS, 18).with(Pattern::Feather),
     cube([-2.0, 1.0, 3.0], [2.0, 2.5, 6.0], BEAK, 8),
@@ -1018,6 +1076,7 @@ mod camel_anim;
 mod conduit;
 mod copper_golem;
 mod creaking;
+mod elder_curse;
 mod fox_model;
 mod hostiles;
 mod illager;
@@ -1029,10 +1088,13 @@ mod phantom;
 mod rig;
 mod rigged;
 mod shulker;
+mod spawner_display;
 mod villager_outfit;
 mod warden;
 mod wither;
 pub use conduit::build_conduits;
+pub use elder_curse::{CURSE_TICKS, build_elder_curse};
+pub use spawner_display::build_spawner_displays;
 pub use wither::{build_beacon_beams, build_wither_skulls};
 
 /// v1.0 gap Track 7: a limb's rotation as Java's model sets it, `xRot`,
@@ -1225,14 +1287,20 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
         MobKind::Wolf | MobKind::Fox | MobKind::Parrot | MobKind::Rabbit | MobKind::Goat => {
             animals::pose(m, time, alpha)
         }
-        MobKind::Pig => parts![
-            part(PIG_BODY, [0.0; 3], Quat::IDENTITY),
-            part(PIG_LEG_BOX, [-3.0, 6.0, 5.0], rx(-swing)),
-            part(PIG_LEG_BOX, [3.0, 6.0, 5.0], rx(swing)),
-            part(PIG_LEG_BOX, [-3.0, 6.0, -5.0], rx(swing)),
-            part(PIG_LEG_BOX, [3.0, 6.0, -5.0], rx(-swing)),
-            part(PIG_HEAD, [0.0, 12.0, 8.0], head),
-        ],
+        MobKind::Pig => {
+            let mut p = parts![
+                part(PIG_BODY, [0.0; 3], Quat::IDENTITY),
+                part(PIG_LEG_BOX, [-3.0, 6.0, 5.0], rx(-swing)),
+                part(PIG_LEG_BOX, [3.0, 6.0, 5.0], rx(swing)),
+                part(PIG_LEG_BOX, [-3.0, 6.0, -5.0], rx(swing)),
+                part(PIG_LEG_BOX, [3.0, 6.0, -5.0], rx(-swing)),
+                part(PIG_HEAD, [0.0, 12.0, 8.0], head),
+            ];
+            if m.farm_variant() == crate::content::farm_variant::FarmVariant::Cold {
+                p.push(part(COLD_PIG_COAT, [0.0; 3], Quat::IDENTITY));
+            }
+            p
+        }
         MobKind::Mooshroom => passive::mooshroom(m),
         MobKind::Bat => rigged::bat::pose(m, alpha),
         MobKind::Frog => passive::frog(m),
@@ -1249,14 +1317,21 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
         MobKind::Endermite => hostiles::endermite(time),
         MobKind::Shulker => shulker::pose(m, time),
         MobKind::Tadpole => passive::tadpole(m, time),
-        MobKind::Cow => parts![
-            part(COW_BODY, [0.0; 3], Quat::IDENTITY),
-            part(COW_LEG, [-4.0, 12.0, 6.0], rx(-swing)),
-            part(COW_LEG, [4.0, 12.0, 6.0], rx(swing)),
-            part(COW_LEG, [-4.0, 12.0, -6.0], rx(swing)),
-            part(COW_LEG, [4.0, 12.0, -6.0], rx(-swing)),
-            part(COW_HEAD, [0.0, 18.0, 9.0], head),
-        ],
+        MobKind::Cow => {
+            let variant = m.farm_variant();
+            let mut p = parts![
+                part(COW_BODY, [0.0; 3], Quat::IDENTITY),
+                part(COW_LEG, [-4.0, 12.0, 6.0], rx(-swing)),
+                part(COW_LEG, [4.0, 12.0, 6.0], rx(swing)),
+                part(COW_LEG, [-4.0, 12.0, -6.0], rx(swing)),
+                part(COW_LEG, [4.0, 12.0, -6.0], rx(-swing)),
+                part(cow_head(variant), [0.0, 18.0, 9.0], head),
+            ];
+            if variant == crate::content::farm_variant::FarmVariant::Cold {
+                p.push(part(COLD_COW_COAT, [0.0; 3], Quat::IDENTITY));
+            }
+            p
+        }
         MobKind::Sheep => parts![
             part(if m.sheared { SHEARED_BODY } else { SHEEP_BODY }, [0.0; 3], Quat::IDENTITY),
             part(if m.sheared { SHEARED_LEG } else { SHEEP_LEG }, [-3.0, 12.0, 5.0], rx(-swing)),
@@ -1271,14 +1346,19 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
             // right leg (on -X) on the walk's cosine.
             let flap = flap_angle(m, alpha);
             let rz = Quat::from_rotation_z;
-            parts![
+            let mut p = parts![
                 part(CHICKEN_BODY, [0.0; 3], Quat::IDENTITY),
                 part(CHICKEN_LEG, [-1.5, 4.0, 0.0], rx(swing)),
                 part(CHICKEN_LEG, [1.5, 4.0, 0.0], rx(-swing)),
                 part(CHICKEN_WING_L, [-3.0, 8.5, 0.0], rz(-flap)),
                 part(CHICKEN_WING_R, [3.0, 8.5, 0.0], rz(flap)),
                 part(CHICKEN_HEAD, [0.0, 8.0, 2.0], head),
-            ]
+            ];
+            if m.farm_variant() == crate::content::farm_variant::FarmVariant::Cold {
+                p.push(part(COLD_CHICKEN_TAIL, [0.0; 3], Quat::IDENTITY));
+                p.push(part(COLD_CHICKEN_CREST, [0.0, 8.0, 2.0], head));
+            }
+            p
         }
         MobKind::Stray | MobKind::Bogged | MobKind::Parched => hostiles::pose(m, time, head),
         MobKind::Skeleton => {
@@ -1437,7 +1517,7 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
                 Weapon::GoldenAxe => nether::AXE_ARM,
                 Weapon::Crossbow => nether::CROSSBOW_ARM,
                 Weapon::GoldenSpear => PIGLIN_SPEAR_ARM,
-                Weapon::None => PIGLIN_ARM,
+                Weapon::None | Weapon::Other => PIGLIN_ARM,
             };
             let mut parts = parts![
                 part(PIGLIN_BODY, [0.0; 3], h.body()),
@@ -2258,6 +2338,26 @@ pub(super) fn build_minecarts(
             continue;
         }
         if let Some((wood, chest)) = cart.kind.boat() {
+            // v1.0 second gap round R15 (ENV-01a): `AbstractBoatRenderer`'s
+            // bubble-column wobble, about Java's unnormalised (1, 0, 1) axis
+            // through 0.375 up (the yaw turned by 180 degrees from the game's
+            // model frame, so the axis reads (-1, 0, -1) here). JOML's
+            // `setAngleAxis` doesn't normalise, so the pose also scales by the
+            // quaternion's squared length.
+            let angle = cart.bubble_angle(alpha as f32);
+            let wobble = (angle != 0.0 && !cart.boat.eye_under).then(|| {
+                let (s, c) = (angle.to_radians() * 0.5).sin_cos();
+                let raw = glam::Vec4::new(-s, 0.0, -s, c);
+                let len2 = raw.length_squared();
+                (Quat::from_vec4(raw / len2.sqrt()), len2)
+            });
+            let centre = Vec3::new(0.0, 0.375, 0.0);
+            let xf_boat = move |p: Vec3| match wobble {
+                Some((q, scale)) => rel + rot * (centre + q * (p / 16.0 - centre) * scale),
+                None => rel + rot * (p / 16.0),
+            };
+            let rot = wobble.map_or(rot, |(q, _)| rot * q);
+            let xf = &xf_boat;
             let colors = [
                 [162, 130, 79],
                 [104, 78, 46],
@@ -2310,6 +2410,13 @@ pub(super) fn build_minecarts(
                     cart.id as f32,
                 );
             }
+            // R11b: a led boat's rope, from `AbstractBoat.getLeashOffset`
+            // (0.88 of its height up, 0.64 of its width ahead) to its holder.
+            if let Some(anchor) = cart.leash_pos {
+                let a = xf(Vec3::new(0.0, 0.88 * 9.0, 0.64 * 22.0));
+                let knot = matches!(cart.leash, Some(super::leash::Leash::Fence(_)));
+                labels::rope(out, a, (anchor - camera).as_vec3(), knot, light.0, light.1);
+            }
             continue;
         }
         for (min, max) in [
@@ -2322,32 +2429,61 @@ pub(super) fn build_minecarts(
             let body = cube(min, max, [168, 168, 172], 24);
             push_cuboid(out, &body, &xf, rot, light, ([0.0; 3], 0.0), cart.id as f32);
         }
-        let cargo = match cart.kind {
-            super::minecart::CartKind::Chest => Some(([118, 78, 42], [-6.0, 7.0, -6.0], [6.0, 14.0, 6.0])),
-            super::minecart::CartKind::Hopper => Some(([90, 90, 94], [-4.0, 7.0, -4.0], [4.0, 12.0, 4.0])),
-            super::minecart::CartKind::Tnt => Some((
-                if cart.fuse.is_some_and(|f| f / 5 % 2 == 0) { [245, 245, 245] } else { [176, 48, 36] },
-                [-6.0, 7.0, -6.0],
-                [6.0, 16.0, 6.0],
-            )),
-            // v0.17 Track D1: a furnace (`getDefaultDisplayBlockState`,
-            // facing north) with its mouth glowing while it has fuel.
-            super::minecart::CartKind::Furnace => Some(([104, 104, 104], [-6.0, 7.0, -6.0], [6.0, 16.0, 6.0])),
-            super::minecart::CartKind::Rideable
-            | super::minecart::CartKind::Boat { .. }
-            | super::minecart::CartKind::Cushion { .. } => None,
-        };
-        if let Some((color, min, max)) = cargo {
-            let box_ = cube(min, max, color, 16);
-            push_cuboid(out, &box_, &xf, rot, light, ([0.0; 3], 0.0), cart.id as f32 + 1.0);
-        }
-        if cart.kind == super::minecart::CartKind::Furnace {
-            let mouth = if cart.has_fuel() { [255, 150, 40] } else { [40, 40, 40] };
-            let lit = if cart.has_fuel() { (light.0, 15) } else { light };
-            let box_ = cube([-4.0, 8.0, -6.5], [4.0, 12.0, -6.0], mouth, 8);
-            push_cuboid(out, &box_, &xf, rot, lit, ([0.0; 3], 0.0), cart.id as f32 + 2.0);
-        }
+        cart_cargo(cart, rel, rot, light, out);
     }
+}
+
+/// R11b: a cart's display block (`getDefaultDisplayBlockState`) drawn as its
+/// textured block model, as `AbstractMinecartRenderer.submit` places it:
+/// 0.375 up, scaled by 0.75, offset by `(getDisplayOffset() - 8) / 16`
+/// (chests 8, hoppers 1, the others 6) and centred. The cart's frame is
+/// Java's turned a quarter (its long axis is +Z here), which takes
+/// `rotateDegrees(YP, 90)` with it, so the block keeps its own axes: the
+/// chest and furnace face north (-Z), the furnace lit while it has fuel. A
+/// TNT cart's block swells over the last 10 ticks of its fuse
+/// (`TntRenderer.getSwellAmount`) and flashes white every other five ticks
+/// (`isLit`), drawn as a white box.
+fn cart_cargo(cart: &super::minecart::Minecart, rel: Vec3, rot: Quat, light: ([u8; 4], u8), out: &mut EntityMesh) {
+    use super::minecart::CartKind;
+    use crate::world::block::{Block, Facing};
+    let (block, offset) = match cart.kind {
+        CartKind::Chest => (Block::CHEST.with_facing(Facing::North), 8.0),
+        CartKind::Hopper => (crate::world::redstone_blocks::HOPPER, 1.0),
+        CartKind::Tnt => (Block::TNT, 6.0),
+        CartKind::Furnace => {
+            (if cart.has_fuel() { Block::LIT_FURNACE } else { Block::FURNACE }.with_facing(Facing::North), 6.0)
+        }
+        CartKind::Rideable | CartKind::Boat { .. } | CartKind::Cushion { .. } => return,
+    };
+    let (swell, white) = match (cart.kind, cart.fuse) {
+        (CartKind::Tnt, Some(fuse)) => {
+            let g = (1.0 - f32::from(fuse) / 10.0).clamp(0.0, 1.0).powi(4);
+            (g * 0.3, fuse / 5 % 2 == 0)
+        }
+        _ => (0.0, false),
+    };
+    let model = glam::Mat4::from_translation(rel)
+        * glam::Mat4::from_quat(rot)
+        * glam::Mat4::from_translation(Vec3::new(0.0, 0.375, 0.0))
+        * glam::Mat4::from_scale(Vec3::splat(0.75))
+        * glam::Mat4::from_translation(Vec3::new(-0.5 - swell * 0.5, (offset - 8.0) / 16.0, -0.5 - swell * 0.5))
+        * glam::Mat4::from_scale(Vec3::splat(1.0 + swell));
+    if white {
+        // `submitWhiteSolidBlock` with `white`: the block's shape in white.
+        let xf = |p: Vec3| model.transform_point3(p / 16.0);
+        let box_ = cube([0.0; 3], [16.0; 3], [245, 245, 245], 16);
+        push_cuboid(out, &box_, &xf, rot, light, ([0.0; 3], 0.0), cart.id as f32 + 1.0);
+        return;
+    }
+    out.push_held(HeldItemModel {
+        stack: crate::inventory::Stack::new(block, 1),
+        transform: model,
+        sky_light: f32::from(light.0[0]) / 255.0,
+        block_light: f32::from(light.1) / 255.0,
+        block: Some(block),
+        icon: None,
+        tint: None,
+    });
 }
 
 /// Appends one cuboid; `tint` blends its colour toward a colour by an amount.
@@ -2882,5 +3018,48 @@ mod tests {
                 0
             );
         }
+    }
+}
+
+/// R11b: the climate variants' own shapes.
+#[cfg(test)]
+mod farm_variant_shapes {
+    use super::*;
+    use crate::content::farm_variant::FarmVariant as V;
+
+    fn boxes(kind: MobKind, v: V) -> Vec<&'static [Cuboid]> {
+        let mut m = Mob::new(kind, DVec3::new(0.0, 64.0, 0.0), 0.0);
+        m.set_farm_variant(v);
+        let p = pose(&m, 0.0, 0.0);
+        p.data[..p.len].iter().map(|p| p.boxes).collect()
+    }
+
+    /// Whether a part draws exactly `wanted`'s boxes (a `const` slice has no
+    /// fixed address to compare).
+    fn has(parts: &[&'static [Cuboid]], wanted: &'static [Cuboid]) -> bool {
+        let same = |a: &Cuboid, b: &Cuboid| a.min == b.min && a.max == b.max && a.color == b.color;
+        parts.iter().any(|b| b.len() == wanted.len() && b.iter().zip(wanted).all(|(x, y)| same(x, y)))
+    }
+
+    #[test]
+    fn cold_and_warm_animals_take_their_java_shapes() {
+        let cow = |v| boxes(MobKind::Cow, v);
+        assert!(has(&cow(V::Temperate), COW_HEAD) && !has(&cow(V::Temperate), COLD_COW_COAT));
+        assert!(has(&cow(V::Cold), COLD_COW_HEAD) && has(&cow(V::Cold), COLD_COW_COAT));
+        assert!(has(&cow(V::Warm), WARM_COW_HEAD) && !has(&cow(V::Warm), COLD_COW_COAT));
+        assert!(has(&boxes(MobKind::Pig, V::Cold), COLD_PIG_COAT));
+        assert!(!has(&boxes(MobKind::Pig, V::Warm), COLD_PIG_COAT), "warm pigs use the normal model");
+        let chicken = boxes(MobKind::Chicken, V::Cold);
+        assert!(has(&chicken, COLD_CHICKEN_TAIL) && has(&chicken, COLD_CHICKEN_CREST));
+        assert!(!has(&boxes(MobKind::Chicken, V::Warm), COLD_CHICKEN_TAIL), "warm chickens use the normal model");
+        // `CubeDeformation(0.5)`: the coats are the body boxes grown half a pixel.
+        let grown = |coat: &Cuboid, body: &Cuboid| {
+            (0..3).all(|i| coat.min[i] == body.min[i] - 0.5 && coat.max[i] == body.max[i] + 0.5)
+        };
+        assert!(grown(&COLD_COW_COAT[0], &COW_BODY[0]));
+        assert!(grown(&COLD_PIG_COAT[0], &PIG_BODY[0]));
+        // The warm cow's horns reach 8 pixels out, the cold cow's 2 past the face.
+        assert_eq!(WARM_COW_HEAD.iter().map(|c| c.max[0]).fold(f32::MIN, f32::max), 8.0);
+        assert_eq!(COLD_COW_HEAD.iter().map(|c| c.max[2]).fold(f32::MIN, f32::max), 8.0);
     }
 }

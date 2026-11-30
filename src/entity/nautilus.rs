@@ -254,7 +254,7 @@ impl Mob {
         if let Some(p) = ctx
             .players
             .iter()
-            .filter(|p| p.alive && !p.spectator && p.held_item.is_some_and(food))
+            .filter(|p| p.alive && !p.spectator && p.holds(food))
             .filter(|p| p.pos.distance_squared(self.pos) < TEMPT_RANGE * TEMPT_RANGE)
             .min_by(|a, b| a.pos.distance_squared(self.pos).total_cmp(&b.pos.distance_squared(self.pos)))
         {
@@ -602,10 +602,8 @@ impl Entities {
         let tame = m.mount.as_ref().is_some_and(|s| s.tame);
         let breeding = m.animal.as_ref().is_some_and(|a| a.love > 0.0);
         let ridden = m.mount.as_ref().is_some_and(|s| s.rider.is_some());
-        let tempted = ctx
-            .players
-            .iter()
-            .any(|p| p.held_item.is_some_and(food) && p.pos.distance_squared(m.pos) < TEMPT_RANGE * TEMPT_RANGE);
+        let tempted =
+            ctx.players.iter().any(|p| p.holds(food) && p.pos.distance_squared(m.pos) < TEMPT_RANGE * TEMPT_RANGE);
         let pos = m.pos;
         let shape = m.shape();
         let speed = if m.kind == MobKind::ZombieNautilus { ZOMBIE_CHARGE_SPEED } else { CHARGE_SPEED };

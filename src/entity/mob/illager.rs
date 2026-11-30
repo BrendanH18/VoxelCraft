@@ -147,7 +147,7 @@ impl Mob {
         }
         if aim.is_none()
             && !self.illager.as_ref().is_some_and(|s| s.casting_spell())
-            && let Some(wish) = self.raider_goals(world, rng)
+            && let Some(wish) = self.raider_goals(world, ctx, rng)
         {
             return Some(wish);
         }

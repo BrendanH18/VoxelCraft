@@ -143,7 +143,11 @@ impl Game {
         if self.item_review_ui(&mut ui) {
             return (ui.verts, None);
         }
-        if self.camera.first_person() && self.session.scoping() {
+        // R16: `Hud.isHidden` (F1) leaves out the HUD itself; screens and
+        // (over an in-game screen) captions still draw.
+        let hud = self.show_hud;
+        let captions = hud || self.inventory_open;
+        if hud && self.camera.first_person() && self.session.scoping() {
             spyglass_overlay(&mut ui, sw, sh, self.session.scoping_ticks());
         }
         let portal = self.distortion.portal(1.0);
@@ -175,7 +179,7 @@ impl Game {
 
         // Crosshair: `Hud.extractCrosshair` draws it, and its attack
         // indicator, in first person only (v1.0 Track 9).
-        if !self.session.vitals.is_dead() && self.camera.first_person() {
+        if hud && !self.session.vitals.is_dead() && self.camera.first_person() {
             let (cx, cy) = ((sw / 2.0).floor(), (sh / 2.0).floor());
             ui.rect(cx - 5.0, cy - 0.5, 10.0, 1.0, [1.0, 1.0, 1.0, 0.85]);
             ui.rect(cx - 0.5, cy - 5.0, 1.0, 10.0, [1.0, 1.0, 1.0, 0.85]);
@@ -197,14 +201,18 @@ impl Game {
             }
         }
 
-        self.hotbar_ui(&mut ui, now);
+        if hud {
+            self.hotbar_ui(&mut ui, now);
+        }
         let mut bar_y = 12.0;
-        if let Some(health) = self.mobs.entities.fight.as_ref().and_then(|f| f.boss_bar(self.session.player.pos)) {
+        if let Some(health) =
+            self.mobs.entities.fight.as_ref().and_then(|f| f.boss_bar(self.session.player.pos)).filter(|_| hud)
+        {
             boss_bar_ui(&mut ui, "Ender Dragon", health, sw);
             bar_y += 19.0;
         }
         // v0.16 Track C: each Wither in range (`BossBarColor.PURPLE`, `PROGRESS`).
-        for progress in self.mobs.entities.wither_bars(self.session.player.pos) {
+        for progress in self.mobs.entities.wither_bars(self.session.player.pos).into_iter().filter(|_| hud) {
             super::wither::boss_bar_ui(&mut ui, progress, sw, bar_y);
             bar_y += 19.0;
         }
@@ -212,10 +220,10 @@ impl Game {
         // under any other boss bar as Java stacks them.
         // A LAN guest's comes from the host (v1.0 final F6).
         let raid_bar = self.mobs.entities.raids.bar_for(self.session.id);
-        if let Some(bar) = raid_bar.or(self.lan.client.as_ref().and(self.lan.raid_bar)) {
+        if let Some(bar) = raid_bar.or(self.lan.client.as_ref().and(self.lan.raid_bar)).filter(|_| hud) {
             raid_bar_ui(&mut ui, &bar.title.text(), bar.progress, sw, bar_y);
         }
-        if self.show_debug {
+        if hud && self.show_debug {
             self.debug_ui(&mut ui);
         }
         if let Some(t) = self.session.sleeping {
@@ -232,7 +240,7 @@ impl Game {
         }
         // v0.18 Track 9: Java draws captions under a menu screen and over
         // in-game screens such as the inventory.
-        if self.menu.is_open() {
+        if captions && self.menu.is_open() {
             self.captions_ui(&mut ui);
         }
         // v0.18 Track 2: Java's death screen (`death.rs`); an immediate
@@ -260,7 +268,7 @@ impl Game {
         if self.console.open {
             self.console_ui(&mut ui);
         }
-        if !self.menu.is_open() {
+        if captions && !self.menu.is_open() {
             self.captions_ui(&mut ui);
         }
         // F3 already includes the same FPS measurement. Draw last so the
@@ -1252,6 +1260,9 @@ impl Game {
         } else if let Container::Anvil(_) = self.body.container {
             // `AnvilScreen`'s title sits right of the hammer, at x 60.
             style::title(ui, px + 60.0, py + 6.0, title);
+        } else if let Container::Cartography(_) = self.body.container {
+            // v1.0 R17b: `CartographyTableScreen` raises its title 2 pixels.
+            style::title(ui, px + 8.0, py + 4.0, title);
         } else if let Container::Beacon(_) = self.body.container {
             // R14: `BeaconScreen.extractLabels` draws only its two power
             // labels, no title.
@@ -1328,7 +1339,8 @@ impl Game {
         for (r, x, y) in self.inventory_slots((sw, sh)) {
             // v0.18 Track 2: Java's slot frame, and the bigger frame of a
             // crafting or furnace result.
-            if matches!(r, SlotRef::CraftResult | SlotRef::FurnaceOutput) && !self.shows_armor() {
+            // v1.0 R17b: the cartography table's result too.
+            if matches!(r, SlotRef::CraftResult | SlotRef::FurnaceOutput | SlotRef::MapResult) && !self.shows_armor() {
                 style::big_slot(ui, x, y);
             }
             style::slot(ui, x, y);

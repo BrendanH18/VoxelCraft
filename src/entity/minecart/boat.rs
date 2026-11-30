@@ -107,6 +107,18 @@ pub struct State {
     pub stroke: Option<bool>,
     /// The bubble column threw the boat up or dragged it down this tick.
     pub bubble_burst: Option<bool>,
+    /// v1.0 second gap round R15 (ENV-01a): `onAboveBubbleColumn` calls
+    /// this tick while the boat's eye isn't under water (each rolls Java's
+    /// 1-in-100 splash), and the client's wobble: `bubbleMultiplier`,
+    /// `bubbleAngle` and `bubbleAngleO` (degrees), counted by `tickCount`.
+    pub splash_rolls: u8,
+    /// `Entity.isUnderWater` this tick: its eye (0.85 of its height) under
+    /// a water surface.
+    pub eye_under: bool,
+    pub bubble_multiplier: f32,
+    pub bubble_angle: f32,
+    pub bubble_angle_o: f32,
+    tick_count: u32,
 }
 
 /// Java's `FluidState.getHeight` for the water in `p`, if any.
@@ -402,7 +414,11 @@ impl Minecart {
             let Some(b) = world.block(p).filter(|&b| crate::world::bubble::is_column(b)) else { continue };
             let down = crate::world::bubble::drags(b);
             if world.block(p + IVec3::Y) == Some(Block::AIR) {
-                // `AbstractBoat.onAboveBubbleColumn`.
+                // `AbstractBoat.onAboveBubbleColumn`: its splash while not
+                // under water (`isUnderWater`, v1.0 second gap round R15).
+                if !self.boat.eye_under {
+                    self.boat.splash_rolls = self.boat.splash_rolls.saturating_add(1);
+                }
                 self.boat.above_bubble = true;
                 self.boat.bubble_down = down;
                 if self.boat.bubble_time == 0 {
@@ -414,6 +430,32 @@ impl Minecart {
                 self.fall_distance = 0.0;
             }
         }
+    }
+
+    /// `Entity.isUnderWater` for the boat: water above its eye height
+    /// (0.85 of its height).
+    fn eye_under_water<W: BlockSource + ?Sized>(&self, world: &W) -> bool {
+        let eye = self.pos + DVec3::Y * (HEIGHT * 0.85);
+        let cell = eye.floor().as_ivec3();
+        water_at(world, cell).is_some_and(|(_, h)| eye.y < f64::from(cell.y) + f64::from(h))
+    }
+
+    /// v1.0 second gap round R15 (ENV-01a): `tickBubbleColumn` on the
+    /// client: the wobble eases in at 0.05 a tick while the bubble timer
+    /// runs and out at 0.1, rocking 10 degrees on `sin(0.5 tickCount)`.
+    fn tick_bubble_wobble(&mut self) {
+        let b = &mut self.boat;
+        b.tick_count = b.tick_count.wrapping_add(1);
+        let step = if b.bubble_time > 0 { 0.05 } else { -0.1 };
+        b.bubble_multiplier = (b.bubble_multiplier + step).clamp(0.0, 1.0);
+        b.bubble_angle_o = b.bubble_angle;
+        b.bubble_angle = 10.0 * (0.5 * f64::from(b.tick_count)).sin() as f32 * b.bubble_multiplier;
+    }
+
+    /// The wobble's angle `alpha` of the way through the tick
+    /// (`getBubbleAngle`).
+    pub fn bubble_angle(&self, alpha: f32) -> f32 {
+        self.boat.bubble_angle_o + (self.boat.bubble_angle - self.boat.bubble_angle_o) * alpha
     }
 
     /// `tickBubbleColumn` on the server.
@@ -444,6 +486,8 @@ impl Minecart {
     pub(super) fn step_boat<W: BlockSource + ?Sized>(&mut self, world: &W, keys: Option<Keys>) {
         self.boat.stroke = None;
         self.boat.bubble_burst = None;
+        self.boat.splash_rolls = 0;
+        self.boat.eye_under = self.eye_under_water(world);
         self.boat.old_status = self.boat.status;
         self.boat.status = self.get_status(world);
         let under = matches!(self.boat.status, Status::UnderWater | Status::UnderFlowingWater);
@@ -476,6 +520,7 @@ impl Minecart {
         self.bubble_effects(world, from);
         self.bubble_effects(world, from);
         self.tick_bubble_column();
+        self.tick_bubble_wobble();
         // The paddles, and a stroke sound as one passes π/4.
         let stroke = match self.boat.status {
             Status::InWater | Status::UnderWater | Status::UnderFlowingWater => Some(true),

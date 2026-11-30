@@ -87,6 +87,14 @@ impl Mobs {
     }
 }
 
+/// What a blast spares ([`Game::explode_blocks`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Spared {
+    Nothing,
+    Rails,
+    NetherPortals,
+}
+
 impl Game {
     /// Index of the living mob under the crosshair, if it's within reach and
     /// in front of the targeted block.
@@ -179,6 +187,13 @@ impl Game {
                 }
                 v.level = fields.next().and_then(|l| l.parse().ok()).unwrap_or(v.level).clamp(1, 5);
             }
+            // R11b: a farm animal's climate variant for the capture scenes.
+            if let Some((_, spec)) = villagers.iter().find(|(at, _)| *at == i)
+                && let Some(v) = voxelcraft::content::farm_variant::FarmVariant::from_name(spec)
+                && let Some(mob) = self.mobs.entities.mobs.last_mut()
+            {
+                mob.set_farm_variant(v);
+            }
             // v1.0 gap Track 7b: a baby for the capture scenes' baby models.
             if babies.contains(&i)
                 && let Some(mob) = self.mobs.entities.mobs.last_mut()
@@ -207,6 +222,7 @@ impl Game {
             shape: self.session.player.collision_shape(),
             gold_armor: crate::entity::nether::wears_gold(&self.session.inventory.armor),
             held_item: self.held_item(),
+            offhand_item: self.session.inventory.offhand.map(|s| s.item),
             on_ground: self.session.player.on_ground,
             health: self.session.vitals.health,
             effects: self.session.vitals.effects.mask(),
@@ -305,6 +321,10 @@ impl Game {
         self.mobs.entities.neutral_universal_anger = self.gamerules.bool("universal_anger");
         self.mobs.entities.village_time = self.day_time;
         self.mobs.entities.village_day = self.day_count;
+        self.mobs.entities.game_time = self.world.maps.game_ticks.min(i64::MAX as u64) as i64;
+        self.mobs.entities.dimension = self.dimension;
+        self.mobs.entities.player_beds.clear();
+        self.mobs.entities.player_beds.extend(self.session.sleeping_bed());
         // v1.0 gap Track 2d: each merchant's customer (`tradingPlayer`): the
         // host, a controller player or a LAN player with its screen open.
         let mut customers: Vec<(u64, crate::entity::PlayerId)> = Vec::new();
@@ -322,7 +342,7 @@ impl Game {
         }
         for m in &mut self.mobs.entities.mobs {
             if let Some(v) = &mut m.villager {
-                v.customer = customers.iter().find(|c| c.0 == v.id).map(|c| c.1);
+                v.set_customer(customers.iter().find(|c| c.0 == v.id).map(|c| c.1));
                 v.trading = v.customer.is_some() || (attended && self.pads.trading(v.id));
             }
         }
@@ -630,6 +650,11 @@ impl Game {
                         if damage > 0.0 {
                             self.damage_player(damage, Cause::MAGIC);
                         }
+                        // R8b: the elder's pulse shows its curse
+                        // (`GUARDIAN_ELDER_EFFECT` to each player it fatigued).
+                        if is_elder_curse(effect, amplifier, ticks) {
+                            self.elder_curse = Some(0);
+                        }
                     }
                 }
                 EntityEvent::PlayerEffect { player, effect, amplifier, ticks } => {
@@ -719,7 +744,17 @@ impl Game {
                         crate::world::vibration::EventSource::NONE,
                         None,
                     );
-                    self.explode_blocks(center, power, Cause::TNT, false, true, spares_rails);
+                    let spared = if spares_rails { Spared::Rails } else { Spared::Nothing };
+                    self.explode_blocks(center, power, Cause::TNT, false, true, spared);
+                }
+                EntityEvent::PortalTntExplosion { center, power, cause, credit_player } => {
+                    self.world.emit_game_event(
+                        center,
+                        crate::world::vibration::GameEvent::Explode,
+                        crate::world::vibration::EventSource::NONE,
+                        None,
+                    );
+                    self.explode_blocks(center, power, cause, credit_player, true, Spared::NetherPortals);
                 }
                 EntityEvent::WindBurst(burst) => self.wind_burst(&burst),
                 // v0.16 Track C: the Wither's blasts, broken blocks and roses.
@@ -815,19 +850,29 @@ impl Game {
                     let (sound, gain) = match sound {
                         MobSound::Thunder => {
                             self.audio.play_in(SoundSource::Weather, Sound::Thunder, None, 1., (0.8, 1.));
+                            // v1.0 second gap round R15 (ENV-03): `LightningBolt.tick`'s
+                            // separate impact at the bolt (volume 2, pitch 0.5–0.7).
+                            self.audio.env(voxelcraft::env_cues::Cue::LightningImpact, Some(pos));
                             continue;
                         }
+                        // R16: the frog's own events (`ShootTongue`,
+                        // `LongJumpToRandomPos`, `TryLaySpawnOnFluidNearLand`,
+                        // `FrogspawnBlock`, `Tadpole.ageUp`); Java has no
+                        // landing sound of its own (its steps play).
                         MobSound::FrogAction(action) => {
                             use voxelcraft::entity::frog::FrogSound as F;
-                            match action {
-                                F::Tongue => (Sound::Bow, 2.0),
-                                F::Eat => (Sound::Pop, 2.0),
-                                F::Jump => (Sound::Swim, 1.0),
-                                F::Land => (Sound::Swim, 2.0),
-                                F::Lay => (Sound::Swim, 1.0),
-                                F::Hatch => (Sound::Pop, 1.0),
-                                F::Grow => (Sound::Pop, 0.15),
-                            }
+                            use voxelcraft::event_cues::Cue as C;
+                            let cue = match action {
+                                F::Tongue => C::FrogTongue,
+                                F::Eat => C::FrogEat,
+                                F::Jump => C::FrogLongJump,
+                                F::Land => continue,
+                                F::Lay => C::FrogLaySpawn,
+                                F::Hatch => C::FrogspawnHatch,
+                                F::Grow => C::TadpoleGrowUp,
+                            };
+                            self.audio.play_event(cue, Some(pos), None);
+                            continue;
                         }
                         MobSound::DecorBroken(kind) => {
                             let effect = voxelcraft::entity::decor::Effect::Broken(kind);
@@ -878,16 +923,21 @@ impl Game {
                             continue;
                         }
                         MobSound::Wither(cue) => (Sound::Wither(cue), 1.0),
-                        // v0.16 Track A: the nearest shared sounds for the shulker's cues.
+                        // R16: the shulker's own events (v0.16 Track A had
+                        // the nearest shared sounds).
                         MobSound::Shulker(cue) => {
                             use voxelcraft::entity::shulker::Cue;
-                            match cue {
-                                Cue::Open => (Sound::Door(true), 0.6),
-                                Cue::Close => (Sound::Door(false), 0.6),
-                                Cue::Shoot => (Sound::Bow, 1.0),
-                                Cue::Teleport => (Sound::Teleport, 1.0),
-                                Cue::BulletHit | Cue::BulletHurt => (Sound::Hit, 1.0),
-                            }
+                            use voxelcraft::event_cues::Cue as C;
+                            let cue = match cue {
+                                Cue::Open => C::ShulkerOpen,
+                                Cue::Close => C::ShulkerClose,
+                                Cue::Shoot => C::ShulkerShoot,
+                                Cue::Teleport => C::ShulkerTeleport,
+                                Cue::BulletHit => C::ShulkerBulletHit,
+                                Cue::BulletHurt => C::ShulkerBulletHurt,
+                            };
+                            self.audio.play_event(cue, Some(pos), None);
+                            continue;
                         }
                         MobSound::SulfurCube(cue) => (Sound::SulfurCube(cue), 0.8),
                         // v1.0 gap Track 3b: `makeSound` at volume 1.
@@ -897,7 +947,7 @@ impl Game {
                         // screech plays at volume 2.
                         MobSound::Fox(cue) => {
                             use voxelcraft::entity::fox::Cue;
-                            let ambient = 0.7 * mob_volume(MobKind::Fox);
+                            let ambient = 0.7 * mob_volume(MobKind::Fox, false);
                             let volume = match cue {
                                 Cue::Sleep => ambient,
                                 Cue::Screech => 2.0 * ambient,
@@ -907,6 +957,12 @@ impl Game {
                         }
                         // v1.0 gap Track 2g: the launch at volume 1, the
                         // landing's step at 2.
+                        // R16: `Goat.playStepSound`, volume 0.15, pitch 1.
+                        MobSound::GoatStep => {
+                            let sound = Sound::Goat(voxelcraft::entity::animals::long_jump::Cue::Step);
+                            self.audio.play_in(SoundSource::Neutral, sound, Some(pos), 0.15, (1.0, 1.0));
+                            continue;
+                        }
                         MobSound::Goat(cue) => {
                             let landing = cue == voxelcraft::entity::animals::long_jump::Cue::Step;
                             (Sound::Goat(cue), if landing { 2.0 } else { 1.0 })
@@ -916,7 +972,11 @@ impl Game {
                         MobSound::VillagerWork(job) => (Sound::VillagerWork(job), 1.0),
                         // v1.0 gap Track 2h: the game's chewing stand-in for
                         // `PANDA_EAT` (Java's volume is 0.5 or 1).
-                        MobSound::PandaEat => (Sound::Step(crate::audio::sounds::Material::Snow), 0.75),
+                        // R16: `PANDA_EAT` at `0.5 + 0.5 × nextInt(2)`, `(r - r) × 0.2 + 1`.
+                        MobSound::PandaEat => {
+                            self.audio.play_event(voxelcraft::event_cues::Cue::PandaEat, Some(pos), None);
+                            continue;
+                        }
                         MobSound::CopperGolem(action, stage) => (Sound::CopperGolem(action, stage), 0.7),
                         MobSound::Hurt(MobKind::CopperGolem) => {
                             (Sound::CopperGolem(voxelcraft::entity::copper_golem::Sound::Hurt, 0), 0.9)
@@ -939,8 +999,14 @@ impl Game {
                         }
                         MobSound::Bell => (Sound::Bell, 1.0),
                         // Procedural stand-ins for Java's `wandering_trader.disappeared`/`reappeared`.
-                        MobSound::TraderDrink(true) => (Sound::Teleport, 0.5),
-                        MobSound::TraderDrink(false) => (Sound::Pop, 0.8),
+                        // R16: `UseItemGoal.stop`'s finishing sound, 1,
+                        // `0.9 + r × 0.2` (its drinking is the item's).
+                        MobSound::TraderDrink(vanished) => {
+                            use voxelcraft::event_cues::Cue as C;
+                            let cue = if vanished { C::WanderingTraderDisappeared } else { C::WanderingTraderReappeared };
+                            self.audio.play_event(cue, Some(pos), None);
+                            continue;
+                        }
                         MobSound::BoatPaddle(water) => (
                             Sound::Step(if water {
                                 crate::audio::sounds::Material::Water
@@ -949,8 +1015,14 @@ impl Game {
                             }),
                             0.6,
                         ),
+                        MobSound::BoatSplash => (Sound::Break(crate::audio::sounds::Material::Water), 1.0),
                         MobSound::Fuse => (Sound::Fuse, 1.0),
-                        MobSound::Bow => (Sound::Bow, 1.0),
+                        // R16: `AbstractSkeleton.performRangedAttack` and the
+                        // illusioner's: `SKELETON_SHOOT`, 1, `1 / (r × 0.4 + 0.8)`.
+                        MobSound::Bow => {
+                            self.audio.play_event(voxelcraft::event_cues::Cue::SkeletonShoot, Some(pos), None);
+                            continue;
+                        }
                         // v1.0 gap Track 8f: `makeSound(VILLAGER_NO)` at volume 1
                         // and the voice pitch, `(r - r) * 0.2 + 1` (1.5 for a child).
                         MobSound::VillagerNo(baby) => {
@@ -960,9 +1032,53 @@ impl Game {
                         }
                         // v1.0 final Track F4: mobs' own footsteps at their
                         // `playStepSound` volume and pitch 1.
-                        MobSound::Step(cue) => {
-                            let sound = Sound::MobStep(cue);
-                            self.audio.play_in(sound.source(), sound, Some(pos), cue.volume(), (1.0, 1.0));
+                        // R16: every mob's, in the mob's own category.
+                        MobSound::Step(kind, cue) => {
+                            use voxelcraft::entity::mob_steps::StepCue as C;
+                            let source = voice(kind).source();
+                            // A fish's flop is `makeSound`: `getVoicePitch`.
+                            let fish = matches!(
+                                cue,
+                                C::CodFlop
+                                    | C::SalmonFlop
+                                    | C::TropicalFishFlop
+                                    | C::PufferfishFlop
+                                    | C::TadpoleFlop
+                                    | C::SlimeAttack
+                            );
+                            let pitch = if fish { self.audio.spread(0.2) } else { 1.0 };
+                            self.audio.play_in(source, Sound::MobStep(cue), Some(pos), cue.volume(), (pitch, pitch));
+                            continue;
+                        }
+                        // R16: `waterSwimSound`'s volume and `playSwimSound`'s
+                        // pitch, 1 ± 0.4 (triangular).
+                        MobSound::Swim(kind, cue, hundredths) => {
+                            let source = voice(kind).source();
+                            let pitch = self.audio.spread(0.4);
+                            let volume = f32::from(hundredths) / 100.0;
+                            self.audio.play_in(source, Sound::MobStep(cue), Some(pos), volume, (pitch, pitch));
+                            continue;
+                        }
+                        // R16: `Entity.playStepSound`, the block's own step.
+                        MobSound::BlockStep(kind, block) => {
+                            self.audio.block_step(block, pos, voice(kind).source());
+                            continue;
+                        }
+                        // R16: `AbstractHorse.playStepSound`: the horse's
+                        // event at the block's volume (× 0.15) and pitch.
+                        MobSound::HorseStep { baby, horse, gallop, block } => {
+                            use voxelcraft::entity::mob_steps::StepCue as C;
+                            let (name, volume, pitch) = crate::audio::block_sounds::sound_type(block)
+                                .map_or(("STONE", 1.0, 1.0), |(n, t)| (n, t.volume, t.pitch));
+                            let wood = matches!(name, "WOOD" | "NETHER_WOOD" | "STEM" | "CHERRY_WOOD" | "BAMBOO_WOOD");
+                            if let Some(cue) = voxelcraft::entity::mob_steps::horse_step(baby, wood, gallop) {
+                                let sound = Sound::MobStep(cue);
+                                self.audio.play_in(SoundSource::Neutral, sound, Some(pos), volume * 0.15, (pitch, pitch));
+                                if cue == C::HorseGallop && horse && self.audio.chance(0.1) {
+                                    let breathe = Sound::MobStep(C::HorseBreathe);
+                                    self.audio.play_in(SoundSource::Neutral, breathe, Some(pos), volume * 0.6, (pitch, pitch));
+                                }
+                            }
                             continue;
                         }
                         // v1.0 second gap round R3: attack, shield and equip sounds.
@@ -980,9 +1096,65 @@ impl Game {
                             let call = if death { Call::Death } else { Call::Hurt };
                             (Sound::Mob(Voice::BabyTurtle, call), 0.9)
                         }
-                        MobSound::Ambient(kind) => (Sound::Mob(voice(kind), Call::Ambient), 0.7 * mob_volume(kind)),
-                        MobSound::Hurt(kind) => (Sound::Mob(voice(kind), Call::Hurt), 0.9 * mob_volume(kind)),
-                        MobSound::Death(kind) => (Sound::Mob(voice(kind), Call::Death), 0.9 * mob_volume(kind)),
+                        // R11b: the cow, pig and chicken sound variants.
+                        MobSound::Farm(v, call) => {
+                            use entity::animals::FarmVoice as F;
+                            let voice = match v {
+                                F::CowMoody => Voice::CowMoody,
+                                F::PigBig => Voice::PigBig,
+                                F::PigMini => Voice::PigMini,
+                                F::ChickenPicky => Voice::ChickenPicky,
+                            };
+                            let call = [Call::Ambient, Call::Hurt, Call::Death][usize::from(call.min(2))];
+                            (Sound::Mob(voice, call), if call == Call::Ambient { 0.7 } else { 0.9 })
+                        }
+                        // R16: a slime's or magma cube's squish or jump.
+                        MobSound::CubeHop(kind, size, landing) => {
+                            if let Some((cue, volume, centre)) =
+                                voxelcraft::entity::mob_steps::cube_hop(kind, size, landing)
+                            {
+                                let pitch = if landing {
+                                    self.audio.spread(0.2) / 0.8
+                                } else {
+                                    self.audio.spread(0.2) * centre
+                                };
+                                let source = voice(kind).source();
+                                self.audio.play_in(source, Sound::MobStep(cue), Some(pos), volume.min(1.0), (pitch, pitch));
+                            }
+                            continue;
+                        }
+                        // R16: a tiny cube's `hurt_small` and `death_small`.
+                        MobSound::SmallCube(kind, cry) => {
+                            let v = if kind == MobKind::MagmaCube { Voice::MagmaCubeSmall } else { Voice::SlimeSmall };
+                            let call = if cry == voxelcraft::entity::Cry::Death { Call::Death } else { Call::Hurt };
+                            let pitch = self.audio.spread(0.2);
+                            self.audio.play_in(v.source(), Sound::Mob(v, call), Some(pos), 0.9 * 0.4, (pitch, pitch));
+                            continue;
+                        }
+                        // R16: `getSoundVolume` and `getVoicePitch`
+                        // (`(r - r) × 0.2 + 1`, a baby's + 0.5).
+                        MobSound::Ambient(kind) | MobSound::Hurt(kind) | MobSound::Death(kind) | MobSound::Baby(kind, _) => {
+                            use voxelcraft::entity::Cry;
+                            let (baby, cry) = match sound {
+                                MobSound::Ambient(_) => (false, Cry::Ambient),
+                                MobSound::Hurt(_) => (false, Cry::Hurt),
+                                MobSound::Death(_) => (false, Cry::Death),
+                                MobSound::Baby(_, cry) => (true, cry),
+                                _ => unreachable!(),
+                            };
+                            let call = match cry {
+                                Cry::Ambient => Call::Ambient,
+                                Cry::Hurt => Call::Hurt,
+                                Cry::Death => Call::Death,
+                            };
+                            let base = if call == Call::Ambient { 0.7 } else { 0.9 };
+                            let v = if baby { baby_voice(kind) } else { voice(kind) };
+                            let pitch = voice_pitch(kind, baby) + (self.audio.spread(0.2) - 1.0);
+                            let gain = base * mob_volume(kind, baby);
+                            let source = source.unwrap_or(voice(kind).source());
+                            self.audio.play_in(source, Sound::Mob(v, call), Some(pos), gain, (pitch, pitch));
+                            continue;
+                        }
                         MobSound::Scream => (Sound::Scream, 1.0),
                         MobSound::Teleport => (Sound::Teleport, 0.8),
                         MobSound::Fireball => (Sound::Fireball, 0.9),
@@ -1008,8 +1180,9 @@ impl Game {
                     self.audio.play_in(source.unwrap_or(sound.source()), sound, Some(pos), gain, pitch);
                 }
                 EntityEvent::MobShot { pos, .. } | EntityEvent::EntityShot { pos, .. } => {
-                    // An arrow landing is the arrow entity's sound, `NEUTRAL`.
-                    self.audio.play_in(SoundSource::Neutral, Sound::Hit, Some(pos + DVec3::Y * 0.5), 0.8, (0.9, 1.1))
+                    // An arrow landing is the arrow entity's `ARROW_HIT`, `NEUTRAL`
+                    // (R16: its own event).
+                    self.audio.play_event(voxelcraft::event_cues::Cue::ArrowHit, Some(pos + DVec3::Y * 0.5), None)
                 }
                 EntityEvent::Shoot { .. }
                 | EntityEvent::LingeringCloud { .. }
@@ -1089,6 +1262,19 @@ impl Game {
                     }
                 }
                 EntityEvent::BreakBlock { cell } => smashed.push(cell),
+                // v1.0 second gap round R12b: `ZombieAttackTurtleEggGoal`'s
+                // `removeBlock` (no drops; its goal checked `mobGriefing`).
+                EntityEvent::ZombieBrokeEgg { cell } => {
+                    if let Some(block) = self
+                        .world
+                        .get_block(cell)
+                        .filter(|&b| crate::world::overworld_blocks::egg_stage(b).is_some())
+                    {
+                        self.world.set_block(cell, crate::world::block::Block::AIR);
+                        self.world.particles.push(crate::particles::Request::Break { cell, block });
+                        self.audio.block_break(block, cell);
+                    }
+                }
                 // Level event 2008 (`LevelEventHandler`): one explosion particle.
                 // v1.0 gap Track 2f: level event 2001 at a block that stays.
                 EntityEvent::DestroyEffect { cell } => {
@@ -1193,7 +1379,7 @@ fn mob_sound_source(sound: MobSound) -> Option<SoundSource> {
         }
         MobSound::FrogAction(_) => Some(SoundSource::Neutral),
         // `AbstractVillager` and boats: `NEUTRAL`.
-        MobSound::TraderDrink(_) | MobSound::BoatPaddle(_) => Some(SoundSource::Neutral),
+        MobSound::TraderDrink(_) | MobSound::BoatPaddle(_) | MobSound::BoatSplash => Some(SoundSource::Neutral),
         // v1.0 gap Track 2h: the panda's `playSound`, `NEUTRAL`.
         MobSound::PandaEat => Some(SoundSource::Neutral),
         MobSound::Thunder => Some(SoundSource::Weather),
@@ -1211,14 +1397,60 @@ fn warden_volume(cue: voxelcraft::entity::warden::Cue) -> f32 {
     use voxelcraft::entity::warden::Cue;
     match cue {
         Cue::Heartbeat | Cue::TendrilClicks => 0.8,
-        Cue::Step => 0.7,
         _ => 1.0,
     }
 }
 
-// Java Bat.getSoundVolume; samples stay normalized like the other voices.
-fn mob_volume(kind: MobKind) -> f32 {
-    if kind == MobKind::Bat { 0.1 } else { 1.0 }
+/// `getSoundVolume` (v1.0 second gap round R16: every override): the
+/// voices' gain, at most 1 (Java's louder mobs carry farther instead,
+/// [`Sound::java_range`]); samples stay normalized like the other voices.
+fn mob_volume(kind: MobKind, baby: bool) -> f32 {
+    use MobKind as K;
+    match kind {
+        K::Bat => 0.1,
+        K::Allay | K::Squid | K::GlowSquid | K::Cow | K::Mooshroom | K::Bee | K::Wolf => 0.4,
+        // `AbstractCubeMob`: 0.4 × size (a small cube's).
+        K::Slime | K::MagmaCube => 0.4,
+        K::Horse
+        | K::Donkey
+        | K::Mule
+        | K::SkeletonHorse
+        | K::ZombieHorse
+        | K::Llama
+        | K::TraderLlama
+        | K::Camel
+        | K::CamelHusk => 0.8,
+        K::HappyGhast if baby => 1.0,
+        _ => 1.0,
+    }
+}
+
+/// `getVoicePitch`'s centre: 1, a baby's 1.5 (a baby zombie villager's 2);
+/// the happy ghast's is always 1, a bat's 0.95 of the usual.
+fn voice_pitch(kind: MobKind, baby: bool) -> f32 {
+    match kind {
+        MobKind::HappyGhast => 1.0,
+        MobKind::Bat => 0.95,
+        MobKind::ZombieVillager if baby => 2.0,
+        _ if baby => 1.5,
+        _ => 1.0,
+    }
+}
+
+/// R16: a baby's voice: its own sound set where Java has one
+/// (`PigSoundVariant.babySounds` and the like), else the adult's.
+fn baby_voice(kind: MobKind) -> Voice {
+    match kind {
+        MobKind::Pig => Voice::BabyPig,
+        MobKind::Chicken => Voice::BabyChicken,
+        MobKind::Wolf => Voice::BabyWolf,
+        MobKind::Cat => Voice::BabyCat,
+        MobKind::Horse => Voice::BabyHorse,
+        MobKind::Nautilus => Voice::BabyNautilus,
+        MobKind::PolarBear => Voice::BabyPolarBear,
+        MobKind::Turtle => Voice::BabyTurtle,
+        kind => voice(kind),
+    }
 }
 
 /// v0.16 Track C: `NOTE_BLOCK_IMITATE_*`, the sound a note block plays with
@@ -1268,7 +1500,7 @@ fn voice(kind: MobKind) -> Voice {
         MobKind::Allay => Voice::Allay,
         MobKind::CopperGolem => Voice::Skeleton,
         MobKind::Creaking => Voice::Creaking,
-        MobKind::Tadpole => Voice::Fish,
+        MobKind::Tadpole => Voice::Tadpole,
         MobKind::Sheep => Voice::Sheep,
         MobKind::Chicken => Voice::Chicken,
         MobKind::Zombie => Voice::Zombie,
@@ -1307,7 +1539,10 @@ fn voice(kind: MobKind) -> Voice {
         MobKind::Hoglin => Voice::Hoglin,
         MobKind::Zoglin => Voice::Zoglin,
         MobKind::Strider => Voice::Strider,
-        MobKind::Cod | MobKind::Salmon | MobKind::TropicalFish | MobKind::Pufferfish => Voice::Fish,
+        MobKind::Cod => Voice::Fish,
+        MobKind::Salmon => Voice::Salmon,
+        MobKind::TropicalFish => Voice::TropicalFish,
+        MobKind::Pufferfish => Voice::Pufferfish,
         MobKind::Turtle => Voice::Turtle,
         MobKind::Squid => Voice::Squid,
         MobKind::GlowSquid => Voice::GlowSquid,
@@ -1420,12 +1655,13 @@ impl Game {
         credit_player: bool,
         breaks_blocks: bool,
     ) {
-        self.explode_blocks(center, power, cause, credit_player, breaks_blocks, false);
+        self.explode_blocks(center, power, cause, credit_player, breaks_blocks, Spared::Nothing);
     }
 
-    /// [`Game::explode_with`]; `spares_rails` is a primed TNT minecart's
-    /// blast, which leaves rails and the blocks under them
-    /// (`MinecartTNT.getBlockExplosionResistance`, `shouldBlockExplode`).
+    /// [`Game::explode_with`] with the blocks the blast spares: a primed TNT
+    /// minecart's leaves rails and the blocks under them
+    /// (`MinecartTNT.getBlockExplosionResistance`, `shouldBlockExplode`),
+    /// TNT that came through a portal its Nether portal blocks (R8b).
     fn explode_blocks(
         &mut self,
         center: DVec3,
@@ -1433,7 +1669,7 @@ impl Game {
         cause: Cause,
         credit_player: bool,
         breaks_blocks: bool,
-        spares_rails: bool,
+        spared: Spared,
     ) {
         // `ServerLevel.explode`: the interaction decides whether blocks break
         // and whether their drops decay.
@@ -1441,10 +1677,11 @@ impl Game {
         blast.destroys_blocks &= breaks_blocks;
         // `ServerExplosion.explode`: find the cells, hurt entities while the
         // walls about to go still shield them, then break the blocks.
-        let cells = match (blast.destroys_blocks, spares_rails) {
+        let cells = match (blast.destroys_blocks, spared) {
             (false, _) => Vec::new(),
-            (true, false) => self.world.exploded_cells(center, power),
-            (true, true) => self.world.rail_sparing_exploded_cells(center, power),
+            (true, Spared::Nothing) => self.world.exploded_cells(center, power),
+            (true, Spared::Rails) => self.world.rail_sparing_exploded_cells(center, power),
+            (true, Spared::NetherPortals) => self.world.portal_sparing_exploded_cells(center, power),
         };
         // v1.0 gap Track 8f: whoever was behind the blast (TNT's owner, a
         // ghast) is the attacker of every mob and player it hurts.
@@ -1552,6 +1789,12 @@ impl Game {
     }
 }
 
+/// R8b: the elder guardian's pulse (Mining Fatigue III for 6000 ticks), the
+/// only source of that exact effect.
+fn is_elder_curse(effect: voxelcraft::simulation::effects::Effect, amplifier: u8, ticks: u32) -> bool {
+    effect == voxelcraft::simulation::effects::Effect::MiningFatigue && amplifier == 2 && ticks == 6000
+}
+
 /// v0.16 Track F: `MobEffectUtil.addEffectToPlayersAround` as the elder
 /// guardian calls it (Mining Fatigue III for 6000 ticks, display limit
 /// 1200) skips a player whose Mining Fatigue is already at least III with
@@ -1564,8 +1807,6 @@ fn elder_curse_held(
     ticks: u32,
 ) -> bool {
     use voxelcraft::simulation::effects::Effect;
-    effect == Effect::MiningFatigue
-        && amplifier == 2
-        && ticks == 6000
+    is_elder_curse(effect, amplifier, ticks)
         && effects.get(Effect::MiningFatigue).is_some_and(|a| a.amplifier >= 2 && a.ticks > 1199)
 }

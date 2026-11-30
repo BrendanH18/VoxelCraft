@@ -214,6 +214,11 @@ pub struct TrialSpawner {
     /// v0.18 Track 4: the mob a spawn egg set (`FullConfig.overrideEntity`:
     /// both configurations spawn only it). Saved as `entity`.
     pub entity: Option<MobKind>,
+    /// v1.0 second gap round R8b: the display mob's turn (`spin`, `oSpin`,
+    /// drawn at ten degrees a unit), advanced each tick as `TrialSpawner.tickClient`
+    /// does. Not saved (Java's isn't).
+    pub spin: f64,
+    pub o_spin: f64,
 }
 
 /// `TrialSpawnerConfig.withSpawning(type)`: one potential, the bare entity
@@ -304,6 +309,8 @@ impl TrialSpawner {
             next_spawn: small(&v["spawn_data"]),
             ejecting_loot: small(&v["ejecting_loot_table"]),
             entity: v["entity"].as_str().and_then(MobKind::from_name),
+            spin: 0.0,
+            o_spin: 0.0,
         })
     }
 }
