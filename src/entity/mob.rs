@@ -2187,7 +2187,11 @@ impl Mob {
             self.hit_cause = None;
             return false;
         }
-        self.take_damage(amount, true, false, rng)
+        // v1.0 second gap round R12c: `WolfArmor`'s absorption skips damage
+        // types in `#bypasses_wolf_armor` (the dragon's breath is
+        // `indirect_magic`).
+        let bypass = self.hit_cause.is_some_and(|c| c.kind.is(crate::simulation::damage::DamageTag::BypassesWolfArmor));
+        self.take_damage(amount, true, bypass, rng)
     }
 
     /// [`Mob::damage_pushed`] for a projectile's hit: armor and Projectile

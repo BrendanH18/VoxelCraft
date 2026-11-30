@@ -1534,6 +1534,11 @@ pub struct Entities {
     /// hurt's number and its age in ticks, for the foxes'
     /// `DefendTrustedTargetGoal`.
     pub(crate) player_hurt_by: rustc_hash::FxHashMap<PlayerId, (fox::Attacker, u32, u32)>,
+    /// v1.0 second gap round R12c: ticks since a living attacker's hit on
+    /// each player was accepted by its hurt cooldown (Java's
+    /// `lastHurtByMobTimestamp`, which `hurtServer` sets only then), for the
+    /// dragon's wings.
+    pub(crate) player_mob_hurt_age: rustc_hash::FxHashMap<PlayerId, u32>,
     /// R11: each player's `lastHurtMob` (a mob uid) and its timestamp (the
     /// hurt counter), which their wolves' `OwnerHurtTargetGoal` takes.
     pub(crate) player_hurt_mob: rustc_hash::FxHashMap<PlayerId, (u32, u32)>,
@@ -1697,6 +1702,7 @@ impl Entities {
             world_spawn: None,
             villager_griefing: true,
             player_hurt_by: rustc_hash::FxHashMap::default(),
+            player_mob_hurt_age: rustc_hash::FxHashMap::default(),
             player_hurt_mob: rustc_hash::FxHashMap::default(),
             player_hurts: 0,
             max_entity_cramming: 24,
