@@ -95,7 +95,20 @@ fn brightness(lit: vec3<f32>) -> vec3<f32> {
 // Specialized at startup: one array when supported, portable pages otherwise.
 const BLOCK_PAGING: bool = false;
 const PAGE_SHIFT: u32 = 8u;
-fn sample_block(uv: vec2<f32>, layer: u32) -> vec4<f32> {
+// v1.0 second gap round R6b: Java's `stonecutter_saw` runs three frames of
+// a tick each (`frametime` 1, no interpolation): the first is the saw's
+// layer, the others SAW_FRAMES and the layer after (`content::model_art`).
+const STONECUTTER_SAW: u32 = 4103u;
+const SAW_FRAMES: u32 = 4139u;
+fn saw_frame(layer: u32) -> u32 {
+    if layer != STONECUTTER_SAW {
+        return layer;
+    }
+    let frame = u32(g.sun.w * 20.0) % 3u;
+    return select(SAW_FRAMES + frame - 1u, STONECUTTER_SAW, frame == 0u);
+}
+fn sample_block(uv: vec2<f32>, layer_in: u32) -> vec4<f32> {
+    let layer = saw_frame(layer_in);
     if !BLOCK_PAGING { return textureSample(blocks, blocks_sampler, uv, layer); }
     let dx = dpdx(uv);
     let dy = dpdy(uv);

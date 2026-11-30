@@ -209,6 +209,28 @@ pub(super) enum JKind {
     /// One texture, the block's own (fence gates, buttons).
     Plain,
     Lever,
+    /// v1.0 second gap round R6b: a bed's half (`template_bed_head`,
+    /// `template_bed_foot`), with its colour's textures.
+    Bed {
+        colour: u8,
+        head: bool,
+    },
+    /// UX-01's explicit-UV families (R6b).
+    Scaffolding,
+    EndPortalFrame,
+    Daylight,
+    DragonEgg,
+    HeavyCore,
+    Composter,
+    SeaPickle,
+    TurtleEgg,
+    TripwireHook,
+    Tripwire,
+    BigDripleaf,
+    DripleafStem,
+    SmallDripleaf,
+    Propagule,
+    SnifferEgg,
 }
 
 /// v1.0 second gap round R6: the cross-shaped blocks drawn from baked
@@ -216,7 +238,35 @@ pub(super) enum JKind {
 pub(super) fn cross_model(b: Block) -> bool {
     // Id ranges only: the mesher asks this of every plant cell.
     // `Block::crop`'s wheat, carrots and potatoes; stems and beetroots.
-    matches!(b.0, 59..=66 | 522..=537) || crate::world::crops::owns(b.0)
+    matches!(b.0, 59..=66 | 522..=537) || crate::world::crops::owns(b.0) || cross_family(b)
+}
+
+/// v1.0 second gap round R6b: the cross-kind blocks of UX-01's families
+/// (dripleaf stems, small dripleaves, sea pickles, mangrove propagules),
+/// by id range.
+pub(super) fn cross_family(b: Block) -> bool {
+    matches!(b.0, 1951..=1953 | 1965..=1968 | 2015 | 2160..=2164)
+}
+
+/// v1.0 second gap round R6b: [`java_model`] for the cell's stored block
+/// `raw` at world position `pos`: the families whose model depends on the
+/// block's water (sea pickles: `dead_sea_pickle` out of water) or on Java's
+/// random variant for the position (sea pickles' and turtle eggs' turns,
+/// [`super::variants::pick`]) first.
+pub(super) fn java_model_at(raw: Block, pos: [i32; 3], neighbour: impl Fn(Facing) -> Block) -> Option<JModel> {
+    use crate::world::overworld_blocks as ob;
+    let b = raw.canonical();
+    let turn = || super::variants::pick(pos[0], pos[1], pos[2], 4) as usize;
+    if let Some(n) = ob::pickle_count(b) {
+        let alive = raw.is_waterlogged();
+        let row = (usize::from(n - 1) * 2 + usize::from(alive)) * 4 + turn();
+        return Some(JModel { faces: J_SEA_PICKLES[row], kind: JKind::SeaPickle });
+    }
+    if let (Some(n), Some(stage)) = (ob::egg_count(b), ob::egg_stage(b)) {
+        let row = (usize::from(n - 1) * 3 + usize::from(stage.min(2))) * 4 + turn();
+        return Some(JModel { faces: J_TURTLE_EGGS[row], kind: JKind::TurtleEgg });
+    }
+    java_model(b, neighbour)
 }
 
 /// v1.0 second gap round R6: the full cubes drawn from baked faces instead
@@ -227,6 +277,12 @@ pub(super) fn cube_model(b: Block) -> bool {
     // sticky pistons, and observers): the mesher asks this of every
     // opaque cell it draws.
     matches!(b.0, 1329..=1334 | 1341..=1346 | 1365..=1376)
+}
+
+/// v1.0 second gap round R6b: beds, drawn from Java's baked models instead
+/// of the low box (by id range: the mesher asks this of every cutout cell).
+pub(super) fn bed_model(b: Block) -> bool {
+    matches!(b.0, 98 | 99 | 592..=619 | 622..=623)
 }
 
 /// Java's six-way rows (down, up, north, south, west, east) of the game's
@@ -268,6 +324,26 @@ pub(super) fn java_model(b: Block, neighbour: impl Fn(Facing) -> Block) -> Optio
             return Some(JModel { faces, kind: JKind::Glow });
         }
         _ => {}
+    }
+    // v1.0 second gap round R6b: beds. The game keeps no facing in a bed's
+    // state; Java's facing points from the foot to the head, so it is the
+    // way to the other half (a lone half faces north).
+    if bed_model(b)
+        && let Some(colour) = b.bed_color()
+    {
+        let head = b.is_bed_head();
+        let partner = Block::colored_bed(colour, !head);
+        let facing = Facing::ALL
+            .into_iter()
+            .find(|&f| neighbour(if head { f.opposite() } else { f }) == partner)
+            .unwrap_or(Facing::North);
+        return Some(JModel {
+            faces: J_BEDS[usize::from(head) * 4 + facing_index(facing)],
+            kind: JKind::Bed { colour: colour as u8, head },
+        });
+    }
+    if let Some(jm) = ux01_family(b, &neighbour) {
+        return Some(jm);
     }
     if let Some(hanging) = lantern_hanging(b) {
         return Some(JModel { faces: J_LANTERN_HANDLES[usize::from(hanging)], kind: JKind::LanternHandle });
@@ -402,6 +478,75 @@ pub(super) fn java_model(b: Block, neighbour: impl Fn(Facing) -> Block) -> Optio
     None
 }
 
+/// v1.0 second gap round R6b: UX-01's explicit-UV families (whose models
+/// don't depend on the cell's position or water; see [`java_model_at`]).
+fn ux01_family(b: Block, neighbour: &impl Fn(Facing) -> Block) -> Option<JModel> {
+    use crate::world::{gadgets, overworld_blocks as ob, utilities};
+    let m = |faces: &'static [u16], kind| Some(JModel { faces, kind });
+    if let Some((_, bottom, _)) = crate::world::scaffolding::properties(b) {
+        return m(J_SCAFFOLDING[usize::from(bottom)], JKind::Scaffolding);
+    }
+    match b.shaped() {
+        // The game's facing is the side toward the placer, as Java's.
+        Some(Shaped::Frame { facing, eye }) => {
+            return m(J_END_PORTAL_FRAMES[usize::from(eye) * 4 + facing_index(facing)], JKind::EndPortalFrame);
+        }
+        Some(Shaped::DragonEgg) => return m(J_DRAGON_EGGS[0], JKind::DragonEgg),
+        _ => {}
+    }
+    if let Some(crate::world::redstone_blocks::Component::Daylight { inverted, .. }) =
+        crate::world::redstone_blocks::component(b)
+    {
+        return m(J_DAYLIGHT_DETECTORS[usize::from(inverted)], JKind::Daylight);
+    }
+    if crate::world::heavy_core::owns(b.0) {
+        return m(J_HEAVY_CORES[0], JKind::HeavyCore);
+    }
+    if let Some(level) = crate::world::composter::level(b) {
+        return m(J_COMPOSTERS[usize::from(level.min(8))], JKind::Composter);
+    }
+    // Hooks: the game's facing points away from the wall, as Java's.
+    if let Some((facing, attached, powered)) = gadgets::hook_state(b) {
+        let row = facing_index(facing) * 4 + usize::from(attached) * 2 + usize::from(powered);
+        return m(J_TRIPWIRE_HOOKS[row], JKind::TripwireHook);
+    }
+    // String: `TripWireBlock.shouldConnectTo` each way.
+    if let Some((_, attached, _)) = gadgets::wire_state(b) {
+        let connects = |f: Facing| {
+            let n = neighbour(f);
+            gadgets::is_tripwire(n) || gadgets::hook_state(n).is_some_and(|(facing, _, _)| facing == f.opposite())
+        };
+        let bits = usize::from(connects(Facing::North))
+            | usize::from(connects(Facing::East)) << 1
+            | usize::from(connects(Facing::South)) << 2
+            | usize::from(connects(Facing::West)) << 3;
+        return m(J_TRIPWIRES[usize::from(attached) * 16 + bits], JKind::Tripwire);
+    }
+    if let Some((facing, tilt, _)) = utilities::dripleaf_of(b) {
+        return m(J_BIG_DRIPLEAVES[facing_index(facing) * 4 + tilt as usize], JKind::BigDripleaf);
+    }
+    // The game keeps no facing for stems and small dripleaves: Java's
+    // north rows.
+    if b == ob::BIG_DRIPLEAF_STEM {
+        return m(J_DRIPLEAF_STEMS[facing_index(Facing::North)], JKind::DripleafStem);
+    }
+    if b == ob::SMALL_DRIPLEAF || b == ob::SMALL_DRIPLEAF_TOP {
+        let upper = b == ob::SMALL_DRIPLEAF_TOP;
+        return m(J_SMALL_DRIPLEAVES[facing_index(Facing::North) * 2 + usize::from(upper)], JKind::SmallDripleaf);
+    }
+    if b == ob::MANGROVE_PROPAGULE {
+        return m(J_PROPAGULES[0], JKind::Propagule);
+    }
+    if let Some(age) = ob::propagule_age(b) {
+        return m(J_PROPAGULES[1 + usize::from(age.min(4))], JKind::Propagule);
+    }
+    if crate::world::sniffer_egg::owns(b.0) {
+        let stage = usize::from(b.0 - crate::world::sniffer_egg::EGG.0).min(2);
+        return m(J_SNIFFER_EGGS[stage], JKind::SnifferEgg);
+    }
+    None
+}
+
 /// v1.0 second gap round R6: the baked faces of `b`'s item model, for the
 /// families whose item is the unturned block model (`items/*.json` naming
 /// `block/<name>`): anvils (facing south), grindstones (floor, north),
@@ -484,6 +629,50 @@ impl JModel {
             // The diode's glow planes: the lit torch's layer.
             JKind::Glow => return model_layer(b, tex, layer),
             JKind::LanternHandle | JKind::Crop | JKind::Plain => return layer,
+            // `#down`, `#up`, `#north` (the head's end), `#south` (the
+            // foot's end), `#west`, `#east`.
+            JKind::Bed { colour, head } => {
+                use crate::content::model_art::{BED_DOWN, BED_HEAD_NORTH, BedFace, bed_layer};
+                match tex {
+                    0 => BED_DOWN,
+                    2 => BED_HEAD_NORTH,
+                    1 => bed_layer(colour, head, BedFace::Up),
+                    3 => bed_layer(colour, head, BedFace::South),
+                    4 => bed_layer(colour, head, BedFace::West),
+                    _ => bed_layer(colour, head, BedFace::East),
+                }
+            }
+            // R6b's UX-01 families, slots in the extractor's order.
+            JKind::Scaffolding => [t::SCAFFOLD_TOP, a::SCAFFOLD_SIDE, a::SCAFFOLD_BOTTOM][usize::from(tex.min(2))],
+            JKind::EndPortalFrame => {
+                [t::END_STONE, t::FRAME_TOP, t::FRAME_SIDE, a::FRAME_EYE][usize::from(tex.min(3))]
+            }
+            JKind::Daylight => [b.info().tex[2], b.info().tex[0]][usize::from(tex.min(1))],
+            JKind::DragonEgg => t::DRAGON_EGG,
+            JKind::HeavyCore => a::HEAVY_CORE,
+            JKind::Composter => {
+                let c = Block::COMPOSTER.info().tex;
+                [c[3], c[2], c[0], t::COMPOST, t::COMPOST_READY][usize::from(tex.min(4))]
+            }
+            JKind::SeaPickle => a::SEA_PICKLE,
+            JKind::TurtleEgg => a::TURTLE_EGG + u16::from(tex.min(2)),
+            JKind::TripwireHook => [a::TRIPWIRE_HOOK, t::PLANKS, a::TRIPWIRE][usize::from(tex.min(2))],
+            JKind::Tripwire => a::TRIPWIRE,
+            JKind::BigDripleaf => {
+                use crate::world::overworld_blocks::t as o;
+                [o::BIG_DRIPLEAF_TOP, a::DRIPLEAF_SIDE, a::DRIPLEAF_TIP, o::BIG_DRIPLEAF_STEM][usize::from(tex.min(3))]
+            }
+            JKind::DripleafStem => crate::world::overworld_blocks::t::BIG_DRIPLEAF_STEM,
+            JKind::SmallDripleaf => [
+                a::SMALL_DRIPLEAF_STEM_BOTTOM,
+                a::SMALL_DRIPLEAF_STEM_TOP,
+                a::SMALL_DRIPLEAF_SIDE,
+                a::SMALL_DRIPLEAF_LEAF,
+            ][usize::from(tex.min(3))],
+            JKind::Propagule => {
+                [crate::world::overworld_blocks::t::MANGROVE_PROPAGULE, a::PROPAGULE_HANGING][usize::from(tex.min(1))]
+            }
+            JKind::SnifferEgg => b.info().tex[0],
             // `#base` (cobblestone), `#lever`.
             JKind::Lever => [t::COBBLESTONE, a::LEVER][usize::from(tex.min(1))],
             // `#side`, `#top`, `#bottom`, `#inside` (Java's `cauldron_inner`).

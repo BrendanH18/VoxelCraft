@@ -51,8 +51,69 @@ pub const PISTON_BOTTOM: u16 = TEX + 40;
 pub const PISTON_INNER: u16 = TEX + 41;
 /// The lever's handle (Java's `lever` texture's columns 7-8, rows 6-15).
 pub const LEVER: u16 = TEX + 42;
-pub const TEX_END: u16 = TEX + 43;
-const _: () = assert!(TEX_END <= 4224, "R6's reservation is 4096-4223");
+/// The end of R6's layers; R6b's follow (4139-4351, R6's unused layers and
+/// the 128 the integrator added).
+pub const R6_END: u16 = TEX + 43;
+/// v1.0 second gap round R6b: the stonecutter saw's second and third frames
+/// (Java's `stonecutter_saw` runs three frames of a tick each; the first is
+/// [`STONECUTTER_SAW`]).
+pub const SAW_FRAMES: u16 = R6_END;
+/// v1.0 second gap round R6b: each colour's seven bed textures in
+/// [`DyeColor`](crate::color::DyeColor) order ([`bed_layer`]), then the
+/// shared `bed_down` and `bed_head_north`.
+pub const BED: u16 = SAW_FRAMES + 2;
+pub const BED_DOWN: u16 = BED + 16 * 7;
+pub const BED_HEAD_NORTH: u16 = BED_DOWN + 1;
+/// v1.0 second gap round R6b: UX-01's explicit-UV families, original art
+/// where Java's models sample each texture: the scaffolding's side and
+/// bottom, the end portal frame's eye, the heavy core, the sea pickle, the
+/// turtle egg (plain, slightly and very cracked), the tripwire hook and the
+/// string, the big dripleaf's side and tip, the small dripleaf's side, leaf
+/// and stems (top, bottom), and the hanging mangrove propagule.
+pub const SCAFFOLD_SIDE: u16 = BED_HEAD_NORTH + 1;
+pub const SCAFFOLD_BOTTOM: u16 = SCAFFOLD_SIDE + 1;
+pub const FRAME_EYE: u16 = SCAFFOLD_SIDE + 2;
+pub const HEAVY_CORE: u16 = SCAFFOLD_SIDE + 3;
+pub const SEA_PICKLE: u16 = SCAFFOLD_SIDE + 4;
+pub const TURTLE_EGG: u16 = SCAFFOLD_SIDE + 5;
+pub const TRIPWIRE_HOOK: u16 = SCAFFOLD_SIDE + 8;
+pub const TRIPWIRE: u16 = SCAFFOLD_SIDE + 9;
+pub const DRIPLEAF_SIDE: u16 = SCAFFOLD_SIDE + 10;
+pub const DRIPLEAF_TIP: u16 = SCAFFOLD_SIDE + 11;
+pub const SMALL_DRIPLEAF_SIDE: u16 = SCAFFOLD_SIDE + 12;
+pub const SMALL_DRIPLEAF_LEAF: u16 = SCAFFOLD_SIDE + 13;
+pub const SMALL_DRIPLEAF_STEM_TOP: u16 = SCAFFOLD_SIDE + 14;
+pub const SMALL_DRIPLEAF_STEM_BOTTOM: u16 = SCAFFOLD_SIDE + 15;
+pub const PROPAGULE_HANGING: u16 = SCAFFOLD_SIDE + 16;
+pub const TEX_END: u16 = SCAFFOLD_SIDE + 17;
+const _: () = assert!(TEX_END <= 4352, "R6's and R6b's reservation is 4096-4351");
+
+/// A bed texture that differs by colour (Java's `<colour>_bed_head_up`,
+/// `_head_west`, `_head_east`, `_foot_up`, `_foot_south`, `_foot_west`,
+/// `_foot_east`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BedFace {
+    Up,
+    South,
+    West,
+    East,
+}
+
+/// The layer of a colour's bed texture (the head has no south texture; it
+/// answers with the shared head end).
+pub const fn bed_layer(colour: u8, head: bool, face: BedFace) -> u16 {
+    let k = match (head, face) {
+        (true, BedFace::Up) => 0,
+        (true, BedFace::West) => 1,
+        (true, BedFace::East) => 2,
+        (true, BedFace::South) => return BED_HEAD_NORTH,
+        (false, BedFace::Up) => 3,
+        (false, BedFace::South) => 4,
+        (false, BedFace::West) => 5,
+        (false, BedFace::East) => 6,
+    };
+    BED + colour as u16 * 7 + k
+}
 
 /// Java's stem tint by age (`StemBlock`'s colour: red `age * 32`, green
 /// `255 - age * 8`, blue `age * 4`) and the attached stem's (#E0C71C).
@@ -79,6 +140,15 @@ const CLEAR: [u8; 4] = [0; 4];
 /// A texel of one of [`TEX`]'s layers (x across, y down, 0..16).
 pub fn pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
     let g = grain(layer, x, y);
+    if (BED..=BED_HEAD_NORTH).contains(&layer) {
+        return bed_pixel(layer, x, y, g);
+    }
+    if (SCAFFOLD_SIDE..TEX_END).contains(&layer) {
+        return family_pixel(layer, x, y, g);
+    }
+    if (SAW_FRAMES..SAW_FRAMES + 2).contains(&layer) {
+        return saw_pixel(1 + usize::from(layer - SAW_FRAMES), x, y, g);
+    }
     let stone = [122, 122, 122];
     let oak = [168, 134, 82];
     let dark_oak = [74, 52, 30];
@@ -189,32 +259,7 @@ pub fn pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
                 },
             )
         }
-        STONECUTTER_SAW => {
-            // The blade (columns 1-14, rows 9-15): the top of a toothed disc
-            // standing out of the cutter.
-            if !(1..=14).contains(&x) || y < 9 {
-                return CLEAR;
-            }
-            let (dx, dy) = (x as f32 - 7.5, y as f32 - 16.0);
-            let r = (dx * dx + dy * dy).sqrt();
-            if r > 7.4 {
-                return CLEAR;
-            }
-            let tooth = r > 6.2 && (x + y).is_multiple_of(2);
-            if r > 6.2 && !tooth {
-                return CLEAR;
-            }
-            shade(
-                [186, 188, 192],
-                g * if tooth {
-                    0.8
-                } else if r < 2.0 {
-                    0.7
-                } else {
-                    1.0
-                },
-            )
-        }
+        STONECUTTER_SAW => saw_pixel(0, x, y, g),
         CAMPFIRE_LOG | CAMPFIRE_LOG_LIT | SOUL_CAMPFIRE_LOG_LIT => {
             let lit = layer != CAMPFIRE_LOG;
             let glow = if layer == SOUL_CAMPFIRE_LOG_LIT { [90, 210, 230] } else { [250, 150, 40] };
@@ -479,6 +524,313 @@ pub fn pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
     }
 }
 
+/// The stonecutter's saw, frame `frame` of three (Java's `stonecutter_saw`,
+/// a tick each): the top of a toothed disc standing out of the cutter
+/// (columns 1-14, rows 9-15), its teeth stepping one texel round the rim a
+/// frame and the hub's spokes turning with them.
+fn saw_pixel(frame: usize, x: usize, y: usize, g: f32) -> [u8; 4] {
+    if !(1..=14).contains(&x) || y < 9 {
+        return CLEAR;
+    }
+    let (dx, dy) = (x as f32 - 7.5, y as f32 - 16.0);
+    let r = (dx * dx + dy * dy).sqrt();
+    if r > 7.4 {
+        return CLEAR;
+    }
+    let tooth = r > 6.2 && (x + y + frame).is_multiple_of(3);
+    if r > 6.2 && !tooth {
+        return CLEAR;
+    }
+    let spoke = (2.0..5.0).contains(&r) && (x + 2 * y + frame * 2).is_multiple_of(6);
+    shade(
+        [186, 188, 192],
+        g * if tooth {
+            0.8
+        } else if r < 2.0 {
+            0.7
+        } else if spoke {
+            0.86
+        } else {
+            1.0
+        },
+    )
+}
+
+/// The bed textures, laid out as Java's `template_bed_head` and
+/// `template_bed_foot` sample them: the mattress's top on the whole up
+/// texture (the head's north rows its sheet and pillow, then the turned
+/// sheet and the blanket), its sides on rows 7-12 of the side and end
+/// textures (row 12 the frame) and the legs on rows 13-15; `bed_down` the
+/// frame's boards underneath. Original art in the colour's dye.
+fn bed_pixel(layer: u16, x: usize, y: usize, g: f32) -> [u8; 4] {
+    const SHEET: [u8; 3] = [236, 232, 222];
+    const PILLOW: [u8; 3] = [246, 244, 238];
+    const FRAME: [u8; 3] = [150, 110, 68];
+    const LEG: [u8; 3] = [112, 80, 48];
+    if layer == BED_DOWN {
+        // Boards across, a seam every four rows, the frame round them.
+        let edge = x == 0 || x == 15 || y == 0 || y == 15;
+        return shade(
+            FRAME,
+            g * if edge {
+                0.78
+            } else if y % 4 == 3 {
+                0.86
+            } else {
+                0.96
+            },
+        );
+    }
+    // Which texture: the head's up, west, east, the foot's up, south,
+    // west, east, or the shared head end.
+    let (colour, k) = if layer == BED_HEAD_NORTH { (0, 7) } else { (usize::from(layer - BED) / 7, (layer - BED) % 7) };
+    let rgb = crate::color::DyeColor::ALL[colour].rgb();
+    // The blanket: quilted on the diagonal, darker where it drapes.
+    let blanket = |x: usize, y: usize, f: f32| {
+        let quilt = (x + y).is_multiple_of(6) || (x + 16 - y % 16).is_multiple_of(6);
+        shade(rgb, g * f * if quilt { 0.9 } else { 1.0 })
+    };
+    match k {
+        // The tops.
+        0 => match y {
+            0 => shade(SHEET, g * 0.86),
+            1..=5 if (2..=13).contains(&x) => {
+                let rim = x == 2 || x == 13 || y == 1 || y == 5;
+                shade(PILLOW, g * if rim { 0.9 } else { 1.0 })
+            }
+            1..=6 => shade(SHEET, g * if x == 0 || x == 15 { 0.9 } else { 1.0 }),
+            7 => shade(PILLOW, g),
+            8 => blanket(x, y, 1.12),
+            _ => blanket(x, y, if x == 0 || x == 15 { 0.84 } else { 1.0 }),
+        },
+        3 => blanket(
+            x,
+            y + 16,
+            if y == 15 {
+                0.78
+            } else if x == 0 || x == 15 {
+                0.84
+            } else {
+                1.0
+            },
+        ),
+        // The sides and ends: nothing above the mattress.
+        _ => match y {
+            0..=6 => CLEAR,
+            12 => shade(FRAME, g * if x % 4 == 3 { 0.85 } else { 1.0 }),
+            13..=15 => shade(LEG, g * if x.is_multiple_of(3) { 0.85 } else { 1.0 }),
+            _ => {
+                // The head's sides show the sheet at the head end (west: u
+                // from the north, east: u to the north), the shared end
+                // the sheet and pillow across.
+                let sheet = match k {
+                    1 => x < 7,
+                    2 => x >= 9,
+                    7 => true,
+                    _ => false,
+                };
+                if sheet {
+                    let pillow = k == 7 && y <= 8 && (2..=13).contains(&x);
+                    shade(
+                        if pillow { PILLOW } else { SHEET },
+                        g * match y {
+                            7 => 1.0,
+                            11 => 0.8,
+                            _ => 0.92,
+                        },
+                    )
+                } else {
+                    match y {
+                        11 => shade(SHEET, g * 0.8),
+                        10 => blanket(x, y, 0.74),
+                        _ => blanket(x, y, if y == 7 { 1.0 } else { 0.88 }),
+                    }
+                }
+            }
+        },
+    }
+}
+
+/// UX-01's families (R6b), each drawn only where Java's models sample it
+/// (`tools/extract_java_model_uvs.py`'s rows; the rest stays clear).
+fn family_pixel(layer: u16, x: usize, y: usize, g: f32) -> [u8; 4] {
+    let inside = |x0: usize, y0: usize, x1: usize, y1: usize| (x0..x1).contains(&x) && (y0..y1).contains(&y);
+    let bamboo = [196, 172, 92];
+    let leaf = [78, 140, 46];
+    match layer {
+        SCAFFOLD_SIDE => {
+            // The poles down columns 0-1 and 14-15 (a node every five
+            // rows), and the beams' faces in rows 0-3 between them.
+            if x < 2 || x >= 14 {
+                shade(bamboo, g * if y % 5 == 4 { 0.78 } else if x == 0 || x == 15 { 0.9 } else { 1.0 })
+            } else if y < 4 {
+                shade(bamboo, g * if y == 0 || y == 2 { 1.0 } else { 0.84 })
+            } else {
+                CLEAR
+            }
+        }
+        SCAFFOLD_BOTTOM => {
+            // The poles' cut ends in the corners, the beams' undersides
+            // along the edges.
+            let edge = x < 2 || x >= 14 || y < 2 || y >= 14;
+            if !edge {
+                return CLEAR;
+            }
+            let corner = (x < 2 || x >= 14) && (y < 2 || y >= 14);
+            shade(bamboo, g * if corner { 1.12 } else { 0.86 })
+        }
+        FRAME_EYE => {
+            // The eye's top (4-11 square): a green iris round a dark pupil;
+            // its sides (rows 0-2 of columns 4-11).
+            if inside(4, 4, 12, 12) {
+                let (dx, dy) = (x as f32 - 7.5, y as f32 - 7.5);
+                let r = (dx * dx + dy * dy).sqrt();
+                if r < 1.6 {
+                    shade([16, 32, 28], 1.0)
+                } else if r < 3.2 {
+                    shade([40, 120, 96], g)
+                } else {
+                    shade([24, 76, 64], g)
+                }
+            } else if inside(4, 0, 12, 3) {
+                shade([30, 96, 80], g * if y == 0 { 1.15 } else { 0.9 })
+            } else {
+                CLEAR
+            }
+        }
+        HEAVY_CORE => {
+            // Top (0-7 square), bottom (8-15 by 0-7), sides (0-7 by 8-15):
+            // dark riveted iron with a cold blue seam.
+            if y >= 8 && x >= 8 {
+                return CLEAR;
+            }
+            let (lx, ly) = (x % 8, y % 8);
+            let rivet = (lx == 1 || lx == 6) && (ly == 1 || ly == 6);
+            let seam = y >= 8 && ly == 3;
+            let rim = lx == 0 || lx == 7 || ly == 0 || ly == 7;
+            if seam {
+                shade([70, 110, 150], g)
+            } else {
+                shade(
+                    [62, 64, 70],
+                    g * if rivet {
+                        1.4
+                    } else if rim {
+                        0.78
+                    } else {
+                        1.0
+                    },
+                )
+            }
+        }
+        SEA_PICKLE => {
+            // The body's four sides (rows 5-11), its top (4-7 by 1-4) and
+            // inner cap (8-11 by 1-4), and the tufts on top (1-2 and 13-14
+            // by 0-4).
+            let body = [92, 132, 48];
+            if y >= 5 && y < 12 {
+                shade(body, g * if x % 4 == 0 { 0.78 } else if x % 4 == 2 { 1.08 } else { 1.0 })
+            } else if inside(4, 1, 8, 5) {
+                shade(body, g * if inside(5, 2, 7, 4) { 1.12 } else { 0.9 })
+            } else if inside(8, 1, 12, 5) {
+                shade(body, g * 0.8)
+            } else if inside(1, 0, 3, 5) || inside(13, 0, 15, 5) {
+                shade([150, 190, 72], g * if y < 2 { 1.15 } else { 0.95 })
+            } else {
+                CLEAR
+            }
+        }
+        _ if (TURTLE_EGG..TURTLE_EGG + 3).contains(&layer) => {
+            // Each egg's top and sides (Java's four eggs' regions): cream
+            // speckled green, cracked by the stage.
+            let regions = [
+                (0, 0, 4, 4),
+                (1, 4, 5, 11),
+                (6, 7, 10, 11),
+                (10, 10, 14, 15),
+                (5, 0, 8, 3),
+                (8, 3, 11, 7),
+                (0, 11, 4, 15),
+                (4, 11, 8, 15),
+            ];
+            if !regions.iter().any(|&(x0, y0, x1, y1)| inside(x0, y0, x1, y1)) {
+                return CLEAR;
+            }
+            let stage = usize::from(layer - TURTLE_EGG);
+            let spot = crate::world::noise::hash_f(x as i32, y as i32, 61, 0x7D) > 0.78;
+            let crack = stage > 0 && (x * 3 + y * 5) % (9 - stage * 3) == 0;
+            if crack {
+                shade([92, 84, 64], g)
+            } else if spot {
+                shade([118, 168, 96], g)
+            } else {
+                shade([228, 224, 196], g)
+            }
+        }
+        TRIPWIRE_HOOK => {
+            // The ring (5-10 by 3-8): iron round an open middle.
+            if !inside(5, 3, 11, 9) {
+                return CLEAR;
+            }
+            let ring = x == 5 || x == 10 || y == 3 || y == 8;
+            if ring { shade([164, 164, 172], g * if y == 3 { 1.12 } else { 1.0 }) } else { CLEAR }
+        }
+        TRIPWIRE => {
+            // The string's two forms across the width: rows 4-5 loose,
+            // rows 6-7 hooked up (taut, a shade darker).
+            match y {
+                4 | 5 => shade([224, 224, 220], g * if y == 5 { 0.88 } else { 1.0 }),
+                6 | 7 => shade([196, 196, 204], g * if y == 7 { 0.88 } else { 1.0 }),
+                _ => CLEAR,
+            }
+        }
+        DRIPLEAF_SIDE | DRIPLEAF_TIP => {
+            // The leaf's rim (rows 0-3): its edge, the tip curling down.
+            if y >= 4 {
+                return CLEAR;
+            }
+            let curl = layer == DRIPLEAF_TIP && y == 3 && (x + 1) % 4 < 2;
+            if layer == DRIPLEAF_TIP && y == 3 && !curl {
+                return CLEAR;
+            }
+            shade(leaf, g * if y == 0 { 1.12 } else { 0.86 })
+        }
+        SMALL_DRIPLEAF_SIDE => {
+            if y == 0 && x < 8 { shade(leaf, g * 0.9) } else { CLEAR }
+        }
+        SMALL_DRIPLEAF_LEAF => {
+            // A leaf filling the 8-texel square from its stalk corner,
+            // a vein along the diagonal.
+            if x >= 8 || y >= 8 || x + y > 12 {
+                return CLEAR;
+            }
+            shade(leaf, g * if x == y { 0.8 } else if x + y >= 11 { 0.9 } else { 1.06 })
+        }
+        SMALL_DRIPLEAF_STEM_TOP | SMALL_DRIPLEAF_STEM_BOTTOM => {
+            // The stalk down the middle (the top's ends under the leaves).
+            let end = if layer == SMALL_DRIPLEAF_STEM_TOP { 14 } else { 16 };
+            if (7..=8).contains(&x) && y < end {
+                shade([90, 128, 52], g * if x == 7 { 1.0 } else { 0.84 })
+            } else {
+                CLEAR
+            }
+        }
+        PROPAGULE_HANGING => {
+            // Column 0-1: the stalk and its pod down the rows Java's ages
+            // sample; 6-9 by 3-4: the small leaves.
+            if x < 2 && y < 16 {
+                let c = if y < 3 { [96, 150, 60] } else { [120, 120, 56] };
+                shade(c, g * if x == 0 { 1.0 } else { 0.86 })
+            } else if inside(6, 3, 10, 5) {
+                shade([104, 156, 64], g)
+            } else {
+                CLEAR
+            }
+        }
+        _ => CLEAR,
+    }
+}
+
 /// Java's stems are a grey texture multiplied by their tint; here the tint
 /// is applied to a mid grey with the grain.
 fn tinted(tint: [u8; 3], f: f32) -> [u8; 4] {
@@ -496,6 +848,27 @@ mod tests {
         for layer in TEX..TEX_END {
             assert!((0..256).any(|i| pixel(layer, i % 16, i / 16)[3] == 255), "layer {layer} is empty");
         }
+        // The saw's frames differ.
+        let frame = |l: u16| (0..256).map(|i| pixel(l, i % 16, i / 16)).collect::<Vec<_>>();
+        assert!(frame(STONECUTTER_SAW) != frame(SAW_FRAMES) && frame(SAW_FRAMES) != frame(SAW_FRAMES + 1));
+        // Beds: every texel Java's bed models sample is opaque (the tops
+        // whole, the sides and ends from row 7), nothing above row 7 of a
+        // side, and each colour's blanket its own.
+        for colour in 0..16u8 {
+            for head in [false, true] {
+                for face in [BedFace::Up, BedFace::South, BedFace::West, BedFace::East] {
+                    let l = bed_layer(colour, head, face);
+                    let from = if face == BedFace::Up { 0 } else { 7 };
+                    for y in 0..16 {
+                        for x in 0..16 {
+                            assert_eq!(pixel(l, x, y)[3] == 255, y >= from, "bed layer {l} at ({x}, {y})");
+                        }
+                    }
+                }
+            }
+        }
+        assert_ne!(pixel(bed_layer(14, false, BedFace::Up), 5, 5), pixel(bed_layer(11, false, BedFace::Up), 5, 5));
+        assert!((0..256).all(|i| pixel(BED_DOWN, i % 16, i / 16)[3] == 255));
         // The grindstone's wheel side, the lectern's post front, the
         // lightning rod's tip and rod, the chain's first link.
         for (layer, x, y) in [

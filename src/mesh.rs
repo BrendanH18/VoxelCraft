@@ -213,6 +213,26 @@ pub fn java_item_faces(block: Block) -> Option<Vec<JavaItemFace>> {
     Some(java_faces_of(b, jm))
 }
 
+/// v1.0 second gap round R6b: the bed item's faces. Java's item model
+/// composes `<colour>_bed_head` and `<colour>_bed_foot` translated by
+/// (0, 0, 1), both unturned (facing north), from the same baked faces the
+/// placed bed draws.
+pub fn java_bed_item_faces(colour: crate::color::DyeColor) -> Vec<JavaItemFace> {
+    let mut out = Vec::new();
+    for (head, z) in [(true, 0.0), (false, 1.0)] {
+        let b = Block::colored_bed(colour, head);
+        // A half with no other half beside it faces north.
+        let Some(jm) = java_uv::java_model(b, |_| Block::AIR) else { continue };
+        out.extend(java_faces_of(b, jm).into_iter().map(|mut f| {
+            for c in &mut f.corners {
+                c[2] += z;
+            }
+            f
+        }));
+    }
+    out
+}
+
 /// Margin for adjacent face/corner light, AO and connected shape samples.
 pub const MARGIN: usize = 1;
 /// Region edge length.
@@ -730,6 +750,11 @@ fn mesh_region(r: &Region, foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE], origin: glam
                     // or root cube, or a bottom slab, as one box).
                     if face == 0 && raw.is_waterlogged() && !raw.is_opaque() {
                         match raw.kind() {
+                            // v1.0 second gap round R6b: wet sea pickles and
+                            // small dripleaves are Java's baked models.
+                            RenderKind::Cross if java_uv::cross_family(raw.canonical()) => {
+                                shaped_cells.push((i as usize, Boxes::new()))
+                            }
                             RenderKind::Shaped if side_cross(raw).is_some() => cross_cells.push(i as usize),
                             RenderKind::Shaped => {
                                 shaped_cells.push((i as usize, shaped_boxes(blocks, i as usize, raw)))
@@ -778,7 +803,15 @@ fn mesh_region(r: &Region, foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE], origin: glam
                                 }
                                 false
                             }
-                            // Low blocks (beds) show their lowered top under anything.
+                            // v1.0 second gap round R6b: beds are Java's baked
+                            // models, drawn with the shaped blocks.
+                            RenderKind::Cutout if java_uv::bed_model(b) => {
+                                if face == 0 {
+                                    shaped_cells.push((i as usize, Boxes::new()));
+                                }
+                                false
+                            }
+                            // Low blocks show their lowered top under anything.
                             RenderKind::Cutout if face == 2 && b.top_drop() > 0 => true,
                             // v1.0 second gap round R6: pistons and observers,
                             // whose sides turn with them in Java's models.
@@ -936,7 +969,12 @@ fn mesh_region(r: &Region, foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE], origin: glam
                                 as usize;
                         blocks[n].canonical()
                     };
-                    java_uv::java_model(blocks[i].canonical(), neighbour)
+                    let local = glam::IVec3::new(
+                        (i % D - MARGIN) as i32,
+                        (i / (D * D) - MARGIN) as i32,
+                        (i / D % D - MARGIN) as i32,
+                    );
+                    java_uv::java_model_at(blocks[i], (origin + local).to_array(), neighbour)
                 })
                 .collect();
         }
@@ -1744,14 +1782,41 @@ mod tests {
         assert_eq!(top.unwrap()[1] >> 16 & 31, Block::LAVA.fluid_drop() as u32);
     }
 
+    /// v1.0 second gap round R6b: each half of a bed of every facing draws
+    /// Java's `template_bed_head` or `template_bed_foot` faces, facing from
+    /// the foot to the head, in its colour's layers; a lone half faces
+    /// north.
     #[test]
-    fn beds_are_low_and_unmerged() {
-        let m = mesh_blocks(&[([1, 1, 1], Block::BED_FOOT), ([2, 1, 1], Block::BED_HEAD), ([1, 2, 1], Block::STONE)]);
-        let cutout = m.quads_of(CUTOUT);
-        // Six faces per half: the top shows under the stone, and the
-        // faces between the halves stay.
-        assert_eq!(cutout.quads.len(), 12);
-        assert!(cutout.quads.iter().all(|q| (q[1] >> 16) & 31 == 7));
+    fn beds_are_javas_baked_models() {
+        use crate::color::DyeColor;
+        use crate::content::model_art::{BED_DOWN, BED_HEAD_NORTH, BedFace, bed_layer};
+        let fixture = baked_fixture();
+        let names = ["south", "north", "east", "west"];
+        for colour in [DyeColor::Red, DyeColor::Cyan, DyeColor::White] {
+            for (fi, facing) in [Facing::South, Facing::North, Facing::East, Facing::West].into_iter().enumerate() {
+                for head in [false, true] {
+                    let o = facing.offset();
+                    let o = if head { -o } else { o };
+                    let partner = [5 + o.x, 5 + o.y, 5 + o.z].map(|c| c as usize);
+                    let me = Block::colored_bed(colour, head);
+                    let mesh = mesh_blocks(&[([5, 5, 5], me), (partner, Block::colored_bed(colour, !head))]);
+                    let label = format!("facing={},part={}", names[fi], if head { "head" } else { "foot" });
+                    let drawn = check_java_faces(&mesh, &fixture["j_beds"][&label], &format!("{colour:?} {label}"));
+                    let c = colour as u8;
+                    let own =
+                        [BedFace::Up, BedFace::South, BedFace::West, BedFace::East].map(|f| bed_layer(c, head, f));
+                    for (f, l) in drawn {
+                        let l = l as u16;
+                        assert!(l == BED_DOWN || l == BED_HEAD_NORTH || own.contains(&l), "{label}: layer {l}");
+                        if f.dir == 2 && f.pos[0][1] == 9 * 256 {
+                            assert_eq!(l, bed_layer(c, head, BedFace::Up), "{label}: the top");
+                        }
+                    }
+                }
+            }
+        }
+        let lone = mesh_blocks(&[([5, 5, 5], Block::BED_HEAD)]);
+        check_java_faces(&lone, &fixture["j_beds"]["facing=north,part=head"], "a lone head");
     }
 
     #[test]
@@ -2287,6 +2352,56 @@ mod tests {
             ));
         }
         cases.push((crate::world::colour_blocks::candle::cake(0, true), glass, "j_candle_cakes", "lit=false".into()));
+        // v1.0 second gap round R6b: anvils' four facings, brewing stands'
+        // bottles, and UX-01's explicit-UV families.
+        let names = ["south", "north", "east", "west"];
+        for wear in 0..3u8 {
+            for (fi, facing) in [Facing::South, Facing::North, Facing::East, Facing::West].into_iter().enumerate() {
+                let b = crate::world::model_states::anvil_block(wear, facing);
+                cases.push((b, glass, "j_anvils", format!("facing={}", names[fi])));
+            }
+        }
+        for bits in 0..8u8 {
+            let b = crate::world::model_states::brewing_stand(bits);
+            cases.push((b, glass, "j_brewing_stands", format!("bottles={bits:03b}")));
+        }
+        {
+            use crate::world::overworld_blocks as ob;
+            use crate::world::utilities::{Tilt, big_dripleaf};
+            let air = Block::AIR;
+            let more: [(Block, &str, &str); 19] = [
+                (crate::world::scaffolding::state(0, false, false), "j_scaffolding", "bottom=false"),
+                (crate::world::scaffolding::state(3, true, false), "j_scaffolding", "bottom=true"),
+                (Block(202), "j_end_portal_frames", "eye=false,facing=east"),
+                (Block(205), "j_end_portal_frames", "eye=true,facing=north"),
+                (crate::world::redstone_blocks::daylight(0, true), "j_daylight_detectors", "inverted=true"),
+                (crate::world::redstone_blocks::daylight(3, false), "j_daylight_detectors", "inverted=false"),
+                (Block::DRAGON_EGG, "j_dragon_eggs", ""),
+                (crate::world::heavy_core::HEAVY_CORE, "j_heavy_cores", ""),
+                (crate::world::composter::state(5), "j_composters", "level=5"),
+                (crate::world::composter::state(8), "j_composters", "level=8"),
+                (
+                    crate::world::gadgets::hook(Facing::West, true, false),
+                    "j_tripwire_hooks",
+                    "attached=true,facing=west,powered=false",
+                ),
+                (
+                    crate::world::gadgets::tripwire(false, true, false),
+                    "j_tripwires",
+                    "attached=true,east=false,north=false,south=false,west=false",
+                ),
+                (big_dripleaf(Facing::East, Tilt::Partial, false), "j_big_dripleaves", "facing=east,tilt=partial"),
+                (ob::BIG_DRIPLEAF_STEM, "j_dripleaf_stems", "facing=north"),
+                (ob::SMALL_DRIPLEAF, "j_small_dripleaves", "facing=north,half=lower"),
+                (ob::SMALL_DRIPLEAF_TOP, "j_small_dripleaves", "facing=north,half=upper"),
+                (ob::MANGROVE_PROPAGULE, "j_propagules", "age=0,hanging=false"),
+                (ob::hanging_propagule(3), "j_propagules", "age=3,hanging=true"),
+                (crate::world::sniffer_egg::EGG, "j_sniffer_eggs", "hatch=0"),
+            ];
+            for (b, family, label) in more {
+                cases.push((b, air, family, label.into()));
+            }
+        }
         let name = |f: Facing| ["south", "north", "east", "west"][java_uv::facing_index(f)];
         for id in [141, 146] {
             let b = Block(id);
@@ -2323,6 +2438,38 @@ mod tests {
             assert!(!drawn.is_empty(), "{what}");
             assert!(drawn.iter().all(|&(_, l)| l != 0 || family == "j_bells"), "{what}: a layer for every face");
         }
+    }
+
+    /// v1.0 second gap round R6b: sea pickles (dead out of water) and turtle
+    /// eggs draw the jar's model of their count, stage and water, turned
+    /// as Java's random variant for the cell; tripwire joins the string or
+    /// hook beside it.
+    #[test]
+    fn pickles_eggs_and_string_are_javas_baked_models() {
+        use crate::world::overworld_blocks as ob;
+        let fixture = baked_fixture();
+        // `mesh_placed` puts [5, 5, 5] at world (5, 69, 5).
+        let turn = super::variants::pick(5, 69, 5, 4);
+        for n in 1..=4u8 {
+            for wet in [false, true] {
+                let b = ob::sea_pickles(n).with_water(wet);
+                let label = format!("pickles={n},waterlogged={wet} #{turn}");
+                check_java_faces(&mesh_blocks(&[([5, 5, 5], b)]), &fixture["j_sea_pickles"][&label], &label);
+            }
+            for stage in 0..3u8 {
+                let b = ob::turtle_eggs_stage(n, stage);
+                let label = format!("eggs={n},hatch={stage} #{turn}");
+                let drawn = check_java_faces(&mesh_blocks(&[([5, 5, 5], b)]), &fixture["j_turtle_eggs"][&label], &label);
+                let layer = u32::from(crate::content::model_art::TURTLE_EGG) + u32::from(stage);
+                assert!(drawn.iter().all(|&(_, l)| l == layer), "{label}");
+            }
+        }
+        // A string between a hook to its north and more string to its east.
+        let wire = crate::world::gadgets::tripwire(false, true, false);
+        let hook = crate::world::gadgets::hook(Facing::South, true, false);
+        let mesh = mesh_blocks(&[([5, 5, 4], hook), ([5, 5, 5], wire), ([6, 5, 5], wire)]);
+        let label = "attached=true,east=true,north=true,south=false,west=false";
+        check_java_faces(&mesh, &fixture["j_tripwires"][label], label);
     }
 
     /// v1.0 second gap round R6: the item models that are Java's unturned

@@ -54,11 +54,11 @@ pub fn anvil(b: Block) -> Option<(u8, Facing)> {
     match b.0 {
         215..=220 => {
             let i = b.0 - 215;
-            Some(((i / 2) as u8, if i % 2 == 0 { Facing::South } else { Facing::East }))
+            Some(((i / 2) as u8, if i.is_multiple_of(2) { Facing::South } else { Facing::East }))
         }
         ANVIL_FIRST..=ANVIL_LAST => {
             let i = b.0 - ANVIL_FIRST;
-            Some(((i / 2) as u8, if i % 2 == 0 { Facing::North } else { Facing::West }))
+            Some(((i / 2) as u8, if i.is_multiple_of(2) { Facing::North } else { Facing::West }))
         }
         _ => None,
     }

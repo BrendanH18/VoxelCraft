@@ -27,7 +27,10 @@ fn anvils() -> Vec<(IVec3, Block)> {
     let mut out = Vec::new();
     for wear in 0..3u8 {
         for (i, facing) in Facing::ALL.into_iter().enumerate() {
-            out.push((IVec3::new(1 + i as i32 * 2, Y, 1 + i32::from(wear) * 2), model_states::anvil_block(wear, facing)));
+            out.push((
+                IVec3::new(1 + i as i32 * 2, Y, 1 + i32::from(wear) * 2),
+                model_states::anvil_block(wear, facing),
+            ));
         }
     }
     out
