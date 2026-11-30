@@ -223,6 +223,10 @@ impl Mob {
             return false;
         }
         let pos = self.parrot_wander_pos(w, ctx, rng);
+        #[cfg(test)]
+        if std::env::var("R11C_DEBUG").is_ok() {
+            eprintln!("wander can_use pos {pos:?} ai {:?}", self.ai);
+        }
         self.goals.parrot.wanted = pos;
         pos.is_some()
     }

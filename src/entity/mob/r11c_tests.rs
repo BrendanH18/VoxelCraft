@@ -95,41 +95,56 @@ fn r11c_tables_follow_javas_registration() {
     assert_eq!((parrot(parrot::FOLLOW_MOB).priority, parrot(parrot::FOLLOW_MOB).flags), (3, MOVE | LOOK));
 }
 
-/// `CatLieOnBlockGoal` (5): a tame cat walks to a bed within 8 blocks and
-/// lies on it (`isLying`); `CatSitOnBlockGoal` (7) sits it on a lit furnace
-/// but not an unlit one.
+/// `CatLieOnBlockGoal` (5): a tame cat walks to a bed and lies on it
+/// (`isLying`). Java's search (`MoveToBlockGoal.findNearestBlock` from
+/// `verticalSearchStart` -2) steps through the layers -3, +2, -4, +3, ... of
+/// the cat's feet and never looks at its own level or the ones beside it,
+/// so a bed beside the cat is found by `CatSitOnBlockGoal` (7), which sits
+/// it on the foot, and the lying goal finds one three below.
+/// `CatSitOnBlockGoal` sits it on a lit furnace but not an unlit one.
 #[test]
 fn tame_cats_lie_on_beds_and_sit_on_lit_furnaces() {
-    let mut w = Grid::flat(0);
-    w.set(IVec3::new(3, 0, 0), Block::BED_FOOT);
-    w.set(IVec3::new(4, 0, 0), Block::BED_HEAD);
     // The owner is in the world, 7 blocks off (a tame cat whose owner is
     // away sits: `SitWhenOrderedToGoal`), awake.
     let c = ctx(vec![Target::new(PlayerId(1), DVec3::new(0.5, 0.0, -6.5), true)]);
+    // A bed beside it: it sits on the foot.
+    let mut w = Grid::flat(0);
+    w.set(IVec3::new(3, 0, 0), Block::BED_FOOT);
+    w.set(IVec3::new(4, 0, 0), Block::BED_HEAD);
+    let mut e = Entities::new(21);
+    let i = spawn(&mut e, MobKind::Cat, DVec3::new(0.5, 0.0, 0.5));
+    tame(&mut e, i, 1);
+    let mut sat = false;
+    for _ in 0..400 {
+        e.update(0.05, &w, &c);
+        assert!(!e.mobs[i].slot_running(Slot::Own(feline::LIE)), "Java's lying search skips its own level");
+        if e.mobs[i].slot_running(Slot::Own(feline::SIT_ON)) && e.mobs[i].animal.as_ref().unwrap().sit_pose {
+            sat = true;
+            assert!(e.mobs[i].pos.distance(DVec3::new(3.5, 0.5625, 0.5)) < 0.6, "on the foot: {}", e.mobs[i].pos);
+            break;
+        }
+    }
+    assert!(sat, "sits on the bed's foot");
+    // A bed in a pit three below: it lies on it.
+    let mut w = Grid::flat(0);
+    w.set(IVec3::new(3, -1, 0), Block::AIR);
+    w.set(IVec3::new(3, -2, 0), Block::AIR);
+    w.set(IVec3::new(3, -3, 0), Block::BED_FOOT);
+    w.set(IVec3::new(4, -3, 0), Block::BED_HEAD);
     let mut e = Entities::new(21);
     let i = spawn(&mut e, MobKind::Cat, DVec3::new(0.5, 0.0, 0.5));
     tame(&mut e, i, 1);
     let mut lay = false;
     for _ in 0..400 {
         e.update(0.05, &w, &c);
-        if std::env::var("R11C_DEBUG").is_ok() {
-            let m = &e.mobs[i];
-            eprintln!(
-                "lie t pos {:?} move {:?} lie_run {} sit {:?}",
-                m.pos,
-                holder(&e, i, MOVE),
-                m.slot_running(Slot::Own(feline::LIE)),
-                m.animal.as_ref().map(|a| (a.sitting, a.sit_pose))
-            );
-        }
         if e.mobs[i].cat_lying() {
             lay = true;
             assert_eq!(holder(&e, i, MOVE), Some(Slot::Own(feline::LIE)));
-            assert!(e.mobs[i].pos.distance(DVec3::new(3.5, 1.0, 0.5)) < 1.6, "on the bed: {}", e.mobs[i].pos);
+            assert!(e.mobs[i].pos.distance(DVec3::new(3.5, -2.4375, 0.5)) < 0.6, "on the bed: {}", e.mobs[i].pos);
             break;
         }
     }
-    assert!(lay, "a tame cat lies on a bed within 20 seconds");
+    assert!(lay, "a tame cat lies on the bed within 20 seconds");
     // A wild cat doesn't.
     let mut e = Entities::new(21);
     let i = spawn(&mut e, MobKind::Cat, DVec3::new(0.5, 0.0, 0.5));
