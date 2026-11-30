@@ -532,3 +532,62 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod capture_places {
+    use super::*;
+    use crate::world::chunk::chunk_of;
+    use crate::world::terrain::{Dimension, Generation};
+    use glam::IVec2;
+
+    /// Prints capture poses for the R7b record (run with `--ignored
+    /// --nocapture`): for each cave biome on seed 42, an open spot in it
+    /// with the most air round it; for each surface biome, a camera 30
+    /// blocks south of it and above, looking north and down.
+    #[test]
+    #[ignore]
+    fn print_r7b_capture_places() {
+        let g = Generator::with_generation(42, Dimension::Overworld, Generation::V7);
+        for biome in [Biome::LushCaves, Biome::DripstoneCaves, Biome::DeepDark] {
+            let at = g.nearest_biome(IVec2::ZERO, biome, 20_000).expect("cave biome");
+            let mut best = (0, at);
+            for dy in -1..=1 {
+                let cpos = chunk_of(at) + IVec3::new(0, dy, 0);
+                let data = g.generate(cpos);
+                for i in (0..CHUNK_VOLUME).step_by(7) {
+                    let (x, y, z) = (i % 32, i / 1024, i / 32 % 32);
+                    if data.get(x, y, z) != Block::AIR {
+                        continue;
+                    }
+                    let p = cpos * CHUNK_SIZE_I + IVec3::new(x as i32, y as i32, z as i32);
+                    let col = g.terrain_column(p.x, p.z);
+                    if super::super::super::deep_dark::cave_biome(g.generation, &col.climate, col.height, p.y)
+                        != Some(biome)
+                    {
+                        continue;
+                    }
+                    // Air along the view north and down.
+                    let open = (1..12)
+                        .filter(|&k| {
+                            let q = IVec3::new(x as i32, y as i32 - k / 3, z as i32 - k);
+                            q.cmpge(IVec3::ZERO).all()
+                                && q.cmplt(IVec3::splat(CHUNK_SIZE_I)).all()
+                                && data.get(q.x as usize, q.y as usize, q.z as usize) == Block::AIR
+                        })
+                        .count();
+                    if open > best.0 {
+                        best = (open, p);
+                    }
+                }
+            }
+            let p = best.1;
+            println!("{}: open {} pose {},{},{},180,-15", biome.name(), best.0, p.x, p.y, p.z);
+        }
+        for biome in [Biome::Forest, Biome::WarmOcean, Biome::BambooJungle, Biome::IceSpikes] {
+            if let Some(p) = g.nearest_biome(IVec2::ZERO, biome, 20_000) {
+                let h = g.terrain_column(p.x, p.z).height.max(SEA_LEVEL);
+                println!("{}: {} {} {}  pose {},{},{},180,-35", biome.name(), p.x, h, p.z, p.x, h + 22, p.z + 30);
+            }
+        }
+    }
+}
