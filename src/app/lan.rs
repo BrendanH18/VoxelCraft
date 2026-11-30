@@ -1100,7 +1100,7 @@ impl Game {
             Container::Chest(p) => near(p, crate::world::chest::is_chest),
             Container::EnderChest(p) => near(p, |b| crate::world::utilities::ender_chest_of(b).is_some()),
             Container::Furnace(p) => near(p, crate::world::furnace::is_furnace),
-            Container::Brewing(p) => near(p, |b| b == Block::BREWING_STAND),
+            Container::Brewing(p) => near(p, Block::is_brewing_stand),
             Container::Enchanting(p) => near(p, |b| b == Block::ENCHANTING_TABLE),
             Container::Anvil(p) => near(p, Block::is_anvil),
             Container::Grindstone(p) => near(p, |b| b.base() == Block::GRINDSTONE),
@@ -1449,7 +1449,7 @@ impl Game {
                         Some(b) if crate::world::furnace::is_furnace(b) => {
                             self.peer_open(peer, Container::Furnace(p));
                         }
-                        Some(Block::BREWING_STAND) => {
+                        Some(b) if b.is_brewing_stand() => {
                             self.peer_open(peer, Container::Brewing(p));
                         }
                         Some(Block::ENCHANTING_TABLE) => {

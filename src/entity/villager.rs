@@ -131,7 +131,7 @@ impl Profession {
 pub fn is_poi(b: Block) -> bool {
     b.is_bed_head()
         || b.base() == Block::BELL
-        || (b == Block::BREWING_STAND
+        || (b.is_brewing_stand()
             || b == Block::SMITHING_TABLE
             || ((904..=948).contains(&b.0) || crate::world::composter::level(b).is_some()))
             && Profession::of(b).is_some()

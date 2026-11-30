@@ -1285,7 +1285,7 @@ impl PlayerSession {
                     if b == Block::CRAFTING_TABLE
                         || crate::world::furnace::is_furnace(b)
                         || crate::world::chest::is_chest(b)
-                        || b == Block::BREWING_STAND
+                        || b.is_brewing_stand()
                         || b == Block::ENCHANTING_TABLE
                         || b.is_anvil()
                         || b.base() == Block::GRINDSTONE

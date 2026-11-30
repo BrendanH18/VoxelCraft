@@ -311,10 +311,10 @@ pub(super) fn java_model(b: Block, neighbour: impl Fn(Facing) -> Block) -> Optio
         Some(Component::Observer { facing, on }) => return m(J_OBSERVERS[six_way(facing)], JKind::Observer { on }),
         _ => {}
     }
-    // Anvils: the game keeps only the top's axis; Java's south (top along
-    // z) and east (along x) rows.
-    if let Some(crate::world::block::Shaped::Anvil { along_x }) = b.shaped() {
-        return m(J_ANVILS[if along_x { 2 } else { 0 }], JKind::Anvil);
+    // Anvils: Java's four facings (v1.0 second gap round R6b's states;
+    // the older states are the south and east ones).
+    if let Some((_, facing)) = crate::world::model_states::anvil(b) {
+        return m(J_ANVILS[facing_index(facing)], JKind::Anvil);
     }
     if let Some((face, facing)) = crate::world::mount_states::grindstone_state(b.0) {
         use crate::world::mount_states::AttachFace;
@@ -376,10 +376,10 @@ pub(super) fn java_model(b: Block, neighbour: impl Fn(Facing) -> Block) -> Optio
     if crate::world::utilities::cauldron_of(b).is_some() {
         return m(J_CAULDRONS[0], JKind::Cauldron);
     }
-    if b == Block::BREWING_STAND {
-        // The game keeps no bottles in the block's state: Java's three
-        // empty arms (`has_bottle_*` false).
-        return m(J_BREWING_STANDS[0], JKind::BrewingStand);
+    // Row = `has_bottle_0` | `has_bottle_1` << 1 | `has_bottle_2` << 2
+    // (v1.0 second gap round R6b's states).
+    if let Some(bits) = crate::world::model_states::bottles(b) {
+        return m(J_BREWING_STANDS[usize::from(bits)], JKind::BrewingStand);
     }
     if let Some((_, age, attached)) = crate::world::crops::stem(b) {
         return match attached {

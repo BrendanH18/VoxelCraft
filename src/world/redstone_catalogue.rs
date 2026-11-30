@@ -109,7 +109,7 @@ fn analog(b: Block) -> bool {
         || super::copper::bulb(b).is_some()
         || (super::chest::is_chest(b) && super::utilities::ender_chest_of(b).is_none())
         || super::furnace::is_furnace(b)
-        || b == Block::BREWING_STAND
+        || b.is_brewing_stand()
         || super::utilities::decorated_pot_of(b).is_some()
         || super::wood::shelves::shelf(b).is_some()
         || super::wood::bookshelf::slots(b).is_some()

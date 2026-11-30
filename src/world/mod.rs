@@ -92,6 +92,7 @@ pub mod loot;
 pub mod mansion;
 pub mod maps;
 pub mod mineshaft;
+pub mod model_states;
 pub mod monument;
 pub mod mount_states;
 mod navigation;

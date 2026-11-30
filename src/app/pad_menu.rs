@@ -89,7 +89,7 @@ impl Tab {
             Tab::Chest(_) | Tab::Vehicle(_) => crate::world::chest::is_chest(block),
             Tab::EnderChest(_) => crate::world::utilities::ender_chest_of(block).is_some(),
             Tab::Furnace(_) => crate::world::furnace::is_furnace(block),
-            Tab::Brewing(_) => block == Block::BREWING_STAND,
+            Tab::Brewing(_) => block.is_brewing_stand(),
             Tab::Enchanting(_) => block == Block::ENCHANTING_TABLE,
             Tab::Anvil(_) => block.is_anvil(),
             Tab::Grindstone(_) => block.base() == Block::GRINDSTONE,

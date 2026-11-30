@@ -954,7 +954,8 @@ fn mesh_region(r: &Region, foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE], origin: glam
                 || b.is_door()
                 || b.is_rail()
                 || b == crate::world::frog_blocks::FROGSPAWN
-                || matches!(b, Block::IRON_BARS | Block::BREWING_STAND)
+                || b == Block::IRON_BARS
+                || b.is_brewing_stand()
                 || crate::world::copper::see_through(b)
                 || crate::world::overworld_blocks::bud_facing(b).is_some()
                 || crate::world::overworld_blocks::bamboo_leaf_planes(b).is_some()

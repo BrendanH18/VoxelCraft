@@ -1451,7 +1451,7 @@ impl Game {
             seat.open(Menu::items(Tab::Chest(pos)));
         } else if crate::world::furnace::is_furnace(block) {
             seat.open(Menu::items(Tab::Furnace(pos)));
-        } else if block == Block::BREWING_STAND {
+        } else if block.is_brewing_stand() {
             seat.open(Menu::items(Tab::Brewing(pos)));
         } else if block == Block::ENCHANTING_TABLE {
             seat.open(Menu::items(Tab::Enchanting(pos)));
