@@ -36,6 +36,7 @@ mod create;
 mod edit;
 mod home;
 mod multiplayer;
+mod optimize;
 mod prompts;
 mod recover;
 mod rules;
@@ -372,6 +373,12 @@ impl Title {
     /// Shows that `options.txt` couldn't be written, over whatever is open.
     pub fn options_error(&mut self, reason: String) {
         self.menus.open(super::options::save_failed(reason));
+    }
+
+    /// v1.0 R17: closing the window with an unwritable `options.txt` asks
+    /// first, as Quit Game does.
+    pub fn confirm_quit_unsaved(&mut self, reason: String) {
+        self.menus.open(super::options::quit_unsaved(reason, |_| Step::Out(Action::Quit)));
     }
 
     /// Opens a world from outside the list (`--world`) the way the list

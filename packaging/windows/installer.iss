@@ -60,7 +60,8 @@ Name: "{autodesktop}\VoxelCraft"; Filename: "{app}\voxelcraft.exe"; WorkingDir: 
 
 [Run]
 Filename: "{app}\voxelcraft.exe"; Description: "Launch VoxelCraft"; Flags: nowait postinstall skipifsilent
-; The in-game updater installs silently with /UPDATE=1; reopen the game afterwards.
+; The in-game updater installs silently with /UPDATE=1; reopen the game afterwards,
+; unless the updater's watcher (/WATCHED=1, from 1.0) reopens it itself.
 Filename: "{app}\voxelcraft.exe"; Parameters: "{code:RestartParams}"; WorkingDir: "{app}"; Flags: nowait; Check: IsUpdate
 
 ; Player saves/logs live in LocalAppData\VoxelCraft, outside {app}.
@@ -97,9 +98,12 @@ begin
   Result := True;
 end;
 
+// v1.0 R17: from 1.0 the game runs this installer through its update
+// watcher (/WATCHED=1), which starts the new version itself and restores the
+// old one if it doesn't start. Older games' updaters still expect a reopen.
 function IsUpdate(): Boolean;
 begin
-  Result := ExpandConstant('{param:UPDATE|0}') = '1';
+  Result := (ExpandConstant('{param:UPDATE|0}') = '1') and (ExpandConstant('{param:WATCHED|0}') <> '1');
 end;
 
 // The game's data folder and update source, passed as /DATADIR= and

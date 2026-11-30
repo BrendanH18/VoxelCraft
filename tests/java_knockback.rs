@@ -760,6 +760,15 @@ fn a_swept_wild_wolf_turns_on_the_attacker() {
     charge(&mut s, 20);
     s.attack(0, &w, &mut e, false).unwrap();
     assert!(lost_kind(&e, wolf) > 0.0, "the wolf was swept");
+    // R11: a wolf's `HurtByTargetGoal` acts on its target selector's next
+    // update, as Java's does.
+    let ctx = Ctx { players: vec![MobTarget::new(PlayerId(3), s.player.pos, true)], ..night(DVec3::ZERO) };
+    for _ in 0..4 {
+        if e.mobs[wolf].angry_at().is_some() {
+            break;
+        }
+        e.update(0.05, &w, &ctx);
+    }
     assert_eq!(e.mobs[wolf].angry_at(), Some(PlayerId(3)), "sweep damage carries the player's damage source");
 }
 
@@ -980,6 +989,13 @@ fn an_angry_wolf_bites_with_the_mob_melee_push() {
         pitch: 0.0,
     };
     e.player_melee(0, punch);
+    // R11: the wolf turns on the player on its target selector's next update.
+    for _ in 0..4 {
+        if e.mobs[0].angry_at().is_some() {
+            break;
+        }
+        e.update(0.05, &Flat, &night(target));
+    }
     assert_eq!(e.mobs[0].angry_at(), Some(PlayerId::HOST), "a hit wild wolf turns on the player");
     let (_, java, _) = first_hit(&mut e, &night(target));
     // `Wolf` has no `doHurtTarget` of its own, so it bites like any mob.

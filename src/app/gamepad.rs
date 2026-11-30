@@ -831,7 +831,7 @@ impl Game {
         let Some(mut menu) = self.pads.seats[i].menu else { return false };
         let tab = match menu {
             Menu::Items { tab, .. } => tab,
-            Menu::Pause { .. } | Menu::Sign { .. } | Menu::Rename { .. } => Tab::Inventory,
+            Menu::Pause { .. } | Menu::Sign { .. } | Menu::Rename { .. } | Menu::Death { .. } => Tab::Inventory,
         };
         // Moving off the bundle drops the pick (`onStopHovering`).
         if self.pad_bundle_pick(name).is_none() {
@@ -844,6 +844,34 @@ impl Game {
         if action == Action::Leave {
             self.leave_pad(name);
             return true;
+        }
+        // v1.0 R17: the death screen's buttons, once 20 client ticks have
+        // run since it (or its confirmation) opened.
+        if let (Action::Death(button), Menu::Death { opened, confirm, .. }) = (action, menu) {
+            if !super::death::live_since(opened, self.client_ticks) {
+                return false;
+            }
+            match button {
+                super::pad_menu::DeathButton::Respawn => {
+                    self.pads.seats[i].menu = None;
+                    self.respawn_pad(i);
+                    if self.hardcore
+                        && let Some(bot) = self.agents.players.get_mut(name)
+                    {
+                        // Spectate World, as for the host.
+                        bot.agent.set_mode(voxelcraft::rules::GameMode::Spectator);
+                    }
+                }
+                // Hardcore and the confirmation leave at once.
+                super::pad_menu::DeathButton::TitleScreen if confirm || self.hardcore => {
+                    self.leave_pad(name);
+                    return true;
+                }
+                super::pad_menu::DeathButton::TitleScreen => {
+                    self.pads.seats[i].menu = Some(Menu::Death { choice: 0, opened: self.client_ticks, confirm: true });
+                }
+            }
+            return false;
         }
         if self.apply_menu(i, name, menu, action) {
             self.pads.seats[i].menu = Some(menu);
@@ -975,6 +1003,8 @@ impl Game {
                             || agent.session.vitals.is_dead()
                     }
                     Menu::Pause { .. } => false,
+                    // v1.0 R17: the death screen goes once they're alive.
+                    Menu::Death { .. } => !agent.session.vitals.is_dead(),
                 };
                 if gone {
                     self.pads.seats[i].menu = None;
@@ -983,10 +1013,9 @@ impl Game {
                 continue;
             }
             if agent.session.vitals.is_dead() {
-                self.pads.seats[i].body.let_go();
-                if tick.jumped {
-                    self.respawn_pad(i);
-                }
+                // v1.0 R17: Java's death screen, which A answers once its
+                // 20-tick delay has run (`pad_nav`).
+                self.pads.seats[i].open(Menu::Death { choice: 0, opened: self.client_ticks, confirm: false });
                 continue;
             }
             if agent.session.sleeping.is_some() {
