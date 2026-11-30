@@ -436,6 +436,6 @@ fn model_pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
     }
     let (a, b) = if vertical { (y, x) } else { (x, y) };
     let wave = (b + tile * 3 + (a / 4) % 3) % 6;
-    let gust = wave == 0 && (a * 7 + b * 3 + tile) % 5 != 0;
-    if gust { [220, 240, 238, (180 + grain) as u8 | 0x80] } else { CLEAR }
+    let gust = wave == 0 && !(a * 7 + b * 3 + tile).is_multiple_of(5);
+    if gust { [220, 240, 238, (180 + grain) | 0x80] } else { CLEAR }
 }
