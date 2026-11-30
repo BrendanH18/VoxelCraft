@@ -27,6 +27,8 @@ mod shader_equivalence;
 pub mod signs;
 pub mod textures;
 pub mod ui;
+#[cfg(test)]
+mod ui_blend_tests;
 pub mod weather;
 
 use std::sync::Arc;
@@ -282,6 +284,10 @@ pub fn blur_passes() -> usize {
 pub struct Frame {
     surface: Option<wgpu::SurfaceTexture>,
     view: wgpu::TextureView,
+    /// v1.0 R17b: the view the UI and the menu blur draw into: the image
+    /// in the non-sRGB format where the adapter allows it, so they blend
+    /// sRGB values as Java does; otherwise the same view as `view`.
+    ui_view: wgpu::TextureView,
     /// A view has been drawn, so later ones must not clear the image.
     drawn: bool,
 }
@@ -366,6 +372,9 @@ pub struct Renderer {
     decal_buf: wgpu::Buffer,
     sky_pipeline: wgpu::RenderPipeline,
     ui_pipeline: wgpu::RenderPipeline,
+    /// v1.0 R17b: the non-sRGB format the UI draws in, when the adapter
+    /// allows a second view of the frame ([`srgb_ui_format`]).
+    ui_format: Option<wgpu::TextureFormat>,
     entities: entity::EntityPass,
     /// v0.15 Track D: the Glowing outline.
     outline: outline::Outline,
@@ -505,6 +514,102 @@ fn block_shader(source: &'static str, page_layers: Option<u32>) -> wgpu::ShaderS
     wgpu::ShaderSource::Wgsl(source)
 }
 
+/// v1.0 R17b: the overlay shader specialized for the UI pipeline: with
+/// `srgb_ui`, its fragments are sRGB values for a non-sRGB view of the
+/// frame (`SRGB_UI` in `overlay.wgsl`).
+fn ui_shader(page_layers: Option<u32>, srgb_ui: bool) -> wgpu::ShaderSource<'static> {
+    let wgpu::ShaderSource::Wgsl(source) = block_shader(include_str!("shaders/overlay.wgsl"), page_layers) else {
+        unreachable!("block_shader gives WGSL")
+    };
+    if !srgb_ui {
+        return wgpu::ShaderSource::Wgsl(source);
+    }
+    wgpu::ShaderSource::Wgsl(std::borrow::Cow::Owned(
+        source.replace("const SRGB_UI: bool = false;", "const SRGB_UI: bool = true;"),
+    ))
+}
+
+/// v1.0 R17b: the format the UI and the menu blur draw in. Java's GUI
+/// blends sRGB values; on an sRGB frame that takes a view of it in the
+/// matching non-sRGB format, which the adapter must allow for surfaces and
+/// textures. `None` when it can't (the UI then blends in linear light).
+fn srgb_ui_format(format: wgpu::TextureFormat, flags: wgpu::DownlevelFlags) -> Option<wgpu::TextureFormat> {
+    let views = wgpu::DownlevelFlags::SURFACE_VIEW_FORMATS | wgpu::DownlevelFlags::VIEW_FORMATS;
+    (format.is_srgb() && flags.contains(views)).then(|| format.remove_srgb_suffix())
+}
+
+/// v1.0 R17b: the UI pipeline, drawing in `format` without depth. With
+/// `srgb_ui`, `format` is a non-sRGB view of the frame and the shader's
+/// fragments are sRGB values ([`ui_shader`]).
+fn create_ui_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    page_layers: Option<u32>,
+    srgb_ui: bool,
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("ui shader"),
+        source: ui_shader(page_layers, srgb_ui),
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("hud"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: &module,
+            entry_point: Some("vs_ui"),
+            compilation_options: Default::default(),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<UiVertex>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32, 3 => Float32x4],
+            })],
+        },
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &module,
+            entry_point: Some("fs_ui"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+/// The layout of `blocks_bg`: the first texture page, its sampler, the
+/// item icons, then the other pages.
+fn blocks_layout_entries() -> Vec<wgpu::BindGroupLayoutEntry> {
+    let texture_entry = |binding| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2Array,
+            multisampled: false,
+        },
+        count: None,
+    };
+    let mut layout_entries = vec![
+        texture_entry(0),
+        wgpu::BindGroupLayoutEntry {
+            binding: 1,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            count: None,
+        },
+        texture_entry(2),
+    ];
+    layout_entries.extend((1..tex::PAGES).map(|page| texture_entry(page as u32 + 2)));
+    layout_entries
+}
+
 /// The block texture pages and item icons that `blocks_bg` binds.
 struct BlockTextures {
     layout: wgpu::BindGroupLayout,
@@ -586,6 +691,11 @@ impl Renderer {
         let size = window.inner_size();
         let caps = surface.get_capabilities(&adapter);
         let format = caps.formats.iter().copied().find(|f| f.is_srgb()).unwrap_or(caps.formats[0]);
+        let ui_format = srgb_ui_format(format, adapter.get_downlevel_capabilities().flags);
+        match ui_format {
+            Some(ui) => log::info!("UI blends sRGB values ({format:?} frame, {ui:?} UI view)"),
+            None => log::info!("UI blends in linear light: no non-sRGB view of the {format:?} frame"),
+        }
         // COPY_SRC lets `--screenshot` read the frame back.
         let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | (caps.usages & wgpu::TextureUsages::COPY_SRC);
         let config = wgpu::SurfaceConfiguration {
@@ -598,7 +708,7 @@ impl Renderer {
             // `voxelcraft::performance::metal_drawable_count`.
             desired_maximum_frame_latency: options.frame_latency,
             alpha_mode: caps.alpha_modes[0],
-            view_formats: vec![],
+            view_formats: ui_format.into_iter().collect(),
             color_space: Default::default(),
         };
         surface.configure(&device, &config);
@@ -656,27 +766,7 @@ impl Renderer {
             textures::item_layers(),
             textures::generate_item_mips(),
         );
-        let texture_entry = |binding| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                view_dimension: wgpu::TextureViewDimension::D2Array,
-                multisampled: false,
-            },
-            count: None,
-        };
-        let mut layout_entries = vec![
-            texture_entry(0),
-            wgpu::BindGroupLayoutEntry {
-                binding: 1,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                count: None,
-            },
-            texture_entry(2),
-        ];
-        layout_entries.extend((1..tex::PAGES).map(|page| texture_entry(page as u32 + 2)));
+        let layout_entries = blocks_layout_entries();
         let blocks_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("blocks layout"),
             entries: &layout_entries,
@@ -923,47 +1013,16 @@ impl Renderer {
         // The sky only fills pixels still at the cleared far depth.
         let sky_pipeline = make_sky_pipeline("sky", "vs_sky", "fs_sky", wgpu::CompareFunction::GreaterEqual, None);
 
-        let ui_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("hud"),
-            layout: Some(&ui_layout),
-            vertex: wgpu::VertexState {
-                module: &overlay_shader,
-                entry_point: Some("vs_ui"),
-                compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<UiVertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32, 3 => Float32x4],
-                })],
-            },
-            primitive: Default::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::Always),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &overlay_shader,
-                entry_point: Some("fs_ui"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        // v1.0 R17b: the UI draws in passes of its own, without depth, on
+        // the frame's UI view (`Frame::ui_view`).
+        let ui_pipeline =
+            create_ui_pipeline(&device, &ui_layout, paged_blocks, ui_format.is_some(), ui_format.unwrap_or(format));
 
         let particles =
             particles::ParticlePass::new(&device, &queue, &globals_layout, &blocks_layout, format, paged_blocks);
         let entities = entity::EntityPass::new(&device, &queue, &globals_layout, &blocks_layout, format, paged_blocks);
         let outline = outline::Outline::new(&device, format);
-        let blur = blur::Blur::new(&device, format);
+        let blur = blur::Blur::new(&device, format, ui_format);
         let block_models = block_model::BlockModelPass::new(&device, &layout, format, paged_blocks);
         let weather = weather::WeatherPass::new(&device, &layout, format);
         let clouds = clouds::CloudPass::new(&device, &layout, format);
@@ -1014,6 +1073,7 @@ impl Renderer {
             decal_buf,
             sky_pipeline,
             ui_pipeline,
+            ui_format,
             entities,
             outline,
             blur,
@@ -1151,6 +1211,49 @@ impl Renderer {
         self.panorama.bytes
     }
 
+    /// v1.0 R17b: draws `range` of the UI buffer into `target` (a UI view:
+    /// [`Frame::ui_view`] or the blur's), within `vp`, in a pass of its own.
+    fn ui_pass(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        label: &str,
+        vp: Viewport,
+        range: std::ops::Range<u32>,
+        timed: Option<(u32, u32)>,
+    ) {
+        if range.is_empty() {
+            return;
+        }
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some(label),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: timed.zip(self.gpu_timer.as_ref()).map(|((start, end), timer)| {
+                wgpu::RenderPassTimestampWrites {
+                    query_set: &timer.queries,
+                    beginning_of_pass_write_index: Some(start),
+                    end_of_pass_write_index: Some(end),
+                }
+            }),
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_viewport(vp.x as f32, vp.y as f32, vp.width as f32, vp.height as f32, 0.0, 1.0);
+        pass.set_scissor_rect(vp.x, vp.y, vp.width, vp.height);
+        pass.set_pipeline(&self.ui_pipeline);
+        pass.set_bind_group(0, &self.globals_bg, &[]);
+        pass.set_bind_group(1, &self.blocks_bg, &[]);
+        pass.set_bind_group(2, &self.font_bg, &[]);
+        pass.set_vertex_buffer(0, self.ui_buf.slice(..));
+        pass.draw(range, 0..1);
+    }
+
     /// v0.18 Track 7: draws a title frame, the panorama then `ui`; false if
     /// it was skipped (window hidden) or no panorama is loaded.
     pub fn render_title(&mut self, view: panorama::View, ui: &[UiVertex]) -> bool {
@@ -1194,21 +1297,19 @@ impl Renderer {
                 });
                 self.panorama.draw_blur(&mut pass);
             }
-            self.blur.finish(&mut encoder, &frame.view, [0, 0, w, h]);
+            self.blur.finish(&mut encoder, &frame.ui_view, [0, 0, w, h]);
         }
-        let timed = self.gpu_timer.as_mut().and_then(|timer| timer.next_pass());
-        {
+        // The blur passes already wrote a blurred frame; otherwise the
+        // panorama is drawn sharp onto the frame.
+        if !blurred {
+            let timed = self.gpu_timer.as_mut().and_then(|timer| timer.next_pass());
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("title"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &frame.view,
                     depth_slice: None,
                     resolve_target: None,
-                    ops: wgpu::Operations {
-                        // The blur passes already wrote a blurred frame.
-                        load: if blurred { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(wgpu::Color::BLACK) },
-                        store: wgpu::StoreOp::Store,
-                    },
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &self.depth,
@@ -1225,21 +1326,14 @@ impl Renderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            if !blurred {
-                self.panorama.draw(&mut pass);
-            }
-            if !ui.is_empty() {
-                pass.set_pipeline(&self.ui_pipeline);
-                pass.set_bind_group(0, &self.globals_bg, &[]);
-                pass.set_bind_group(1, &self.blocks_bg, &[]);
-                pass.set_bind_group(2, &self.font_bg, &[]);
-                pass.set_vertex_buffer(0, self.ui_buf.slice(..));
-                pass.draw(0..ui.len() as u32, 0..1);
-            }
+            self.panorama.draw(&mut pass);
         }
+        // v1.0 R17b: the screen in a pass of its own on the UI view.
+        let timed = if ui.is_empty() { None } else { self.gpu_timer.as_mut().and_then(|timer| timer.next_pass()) };
+        self.ui_pass(&mut encoder, &frame.ui_view, "title ui", Viewport::full(self.size()), 0..ui.len() as u32, timed);
         self.last_submission = Some(self.queue.submit([encoder.finish()]));
         frame.drawn = true;
-        self.stats.draw_calls = 1 + if blurred { blur::PASSES } else { 0 } + usize::from(!ui.is_empty());
+        self.stats.draw_calls = usize::from(!blurred) + if blurred { blur::PASSES } else { 0 } + usize::from(!ui.is_empty());
         self.end_frame(frame);
         true
     }
@@ -1649,7 +1743,7 @@ impl Renderer {
                     dimension: wgpu::TextureDimension::D2,
                     format: self.config.format,
                     usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-                    view_formats: &[],
+                    view_formats: self.config.view_formats.as_slice(),
                 }));
             }
         }
@@ -1659,12 +1753,13 @@ impl Renderer {
             None => self.offscreen.as_ref().unwrap(),
         };
         let view = target.create_view(&Default::default());
+        let ui_view = target.create_view(&wgpu::TextureViewDescriptor { format: self.ui_format, ..Default::default() });
         self.stats = RenderStats { meshes: self.meshes.len(), acquire_ms, ..Default::default() };
         self.frame_serial += 1;
         if let Some(timer) = &mut self.gpu_timer {
             timer.begin(self.frame_serial);
         }
-        Some(Frame { surface: frame, view, drawn: false })
+        Some(Frame { surface: frame, view, ui_view, drawn: false })
     }
 
     /// Draws one camera's view into `vp` (physical pixels). Each view is
@@ -1930,78 +2025,23 @@ impl Renderer {
                 pass.draw(0..3, 0..1);
                 pass.set_bind_group(0, &self.globals_bg, &[]);
             }
-
-            if under > 0 && !icon_now {
-                pass.set_pipeline(&self.ui_pipeline);
-                pass.set_bind_group(2, &self.font_bg, &[]);
-                pass.set_vertex_buffer(0, self.ui_buf.slice(..));
-                pass.draw(0..under as u32, 0..1);
-            }
+        }
+        // v1.0 R17b: the UI draws in passes of its own on a UI view
+        // (`Frame::ui_view`, or the blur's), so it blends sRGB values.
+        if !icon_now && under > 0 {
+            // The HUD under a blurring menu goes into the blur's scene.
+            let timed = self.gpu_timer.as_mut().and_then(|timer| timer.next_pass());
+            let target = if blurring { self.blur.scene_ui() } else { None }.unwrap_or(&frame.ui_view);
+            self.ui_pass(&mut encoder, target, "hud", vp, 0..under as u32, timed);
         }
         if blurring {
-            self.blur.finish(&mut encoder, view, [vp.x, vp.y, vp.width, vp.height]);
+            self.blur.finish(&mut encoder, &frame.ui_view, [vp.x, vp.y, vp.width, vp.height]);
             stats.draw_calls += blur::PASSES;
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("menu"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
-                })],
-                // The UI pipeline ignores depth but declares the format.
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.depth,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Discard }),
-                    stencil_ops: None,
-                }),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            pass.set_viewport(vp.x as f32, vp.y as f32, vp.width as f32, vp.height as f32, 0.0, 1.0);
-            pass.set_scissor_rect(vp.x, vp.y, vp.width, vp.height);
-            if hud.len() > under {
-                pass.set_bind_group(0, &self.globals_bg, &[]);
-                pass.set_bind_group(1, &self.blocks_bg, &[]);
-                pass.set_pipeline(&self.ui_pipeline);
-                pass.set_bind_group(2, &self.font_bg, &[]);
-                pass.set_vertex_buffer(0, self.ui_buf.slice(..));
-                pass.draw(under as u32..hud.len() as u32, 0..1);
-            }
+            self.ui_pass(&mut encoder, &frame.ui_view, "menu", vp, under as u32..hud.len() as u32, None);
         }
         if icon_now {
             self.copy_icon(&mut encoder, &*frame, vp);
-            if !hud.is_empty() {
-                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("hud after icon"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
-                    })],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: &self.depth,
-                        depth_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(0.0),
-                            store: wgpu::StoreOp::Discard,
-                        }),
-                        stencil_ops: None,
-                    }),
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                    multiview_mask: None,
-                });
-                pass.set_viewport(vp.x as f32, vp.y as f32, vp.width as f32, vp.height as f32, 0.0, 1.0);
-                pass.set_scissor_rect(vp.x, vp.y, vp.width, vp.height);
-                pass.set_pipeline(&self.ui_pipeline);
-                pass.set_bind_group(0, &self.globals_bg, &[]);
-                pass.set_bind_group(1, &self.blocks_bg, &[]);
-                pass.set_bind_group(2, &self.font_bg, &[]);
-                pass.set_vertex_buffer(0, self.ui_buf.slice(..));
-                pass.draw(0..hud.len() as u32, 0..1);
-            }
+            self.ui_pass(&mut encoder, &frame.ui_view, "hud after icon", vp, 0..hud.len() as u32, None);
         }
         self.last_submission = Some(self.queue.submit([encoder.finish()]));
         if let Some(icon) = &self.icon
@@ -2153,6 +2193,38 @@ mod tests {
                     .unwrap_or_else(|e| panic!("{name}, paged={paged:?}: {}", e.emit_to_string(&source)));
             }
         }
+    }
+
+    /// v1.0 R17b: the UI's specialization, which writes sRGB values for
+    /// the frame's non-sRGB view, parses and validates however the block
+    /// textures are paged.
+    #[test]
+    fn the_srgb_ui_shader_parses_and_validates() {
+        for paged in [None, Some(256), Some(2048)] {
+            for srgb in [false, true] {
+                let wgpu::ShaderSource::Wgsl(source) = ui_shader(paged, srgb) else { unreachable!() };
+                assert_eq!(source.contains("const SRGB_UI: bool = true;"), srgb);
+                let module = naga::front::wgsl::parse_str(&source)
+                    .unwrap_or_else(|e| panic!("paged={paged:?}: {}", e.emit_to_string(&source)));
+                naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
+                    .validate(&module)
+                    .unwrap_or_else(|e| panic!("paged={paged:?}: {}", e.emit_to_string(&source)));
+            }
+        }
+    }
+
+    /// v1.0 R17b: the UI draws through a non-sRGB view of an sRGB frame
+    /// only where the adapter allows views in another format for surfaces
+    /// and textures.
+    #[test]
+    fn the_ui_view_needs_an_srgb_frame_and_view_formats() {
+        use wgpu::{DownlevelFlags as D, TextureFormat as F};
+        let both = D::SURFACE_VIEW_FORMATS | D::VIEW_FORMATS;
+        assert_eq!(srgb_ui_format(F::Bgra8UnormSrgb, both), Some(F::Bgra8Unorm));
+        assert_eq!(srgb_ui_format(F::Rgba8UnormSrgb, D::all()), Some(F::Rgba8Unorm));
+        assert_eq!(srgb_ui_format(F::Bgra8UnormSrgb, D::VIEW_FORMATS), None);
+        assert_eq!(srgb_ui_format(F::Bgra8UnormSrgb, D::SURFACE_VIEW_FORMATS), None);
+        assert_eq!(srgb_ui_format(F::Bgra8Unorm, both), None, "only an sRGB frame has a UI view");
     }
 
     /// v1.0 gap Track 5c: the translucent shader animates the portal's own

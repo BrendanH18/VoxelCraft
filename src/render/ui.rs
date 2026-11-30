@@ -54,47 +54,34 @@ pub const fn rgb(hex: u32) -> Color {
 }
 
 /// One sRGB channel (0..1) as linear light: the sRGB transfer function the
-/// GPU inverts when it writes to the sRGB surface, so a value converted here
-/// shows on screen as written.
+/// GPU applies when it samples an sRGB texture.
+#[cfg(test)]
 pub fn srgb_to_linear(v: f32) -> f32 {
     if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
 }
 
-/// The shared UI colour conversion (art guide, "Colour pipeline"): every
-/// UI and HUD colour, flat or a texture tint, is written as sRGB and
-/// becomes linear here, as [`Ui::quad`] does for everything it draws.
-/// Alpha stays linear. A tint multiplies the texture in linear light,
-/// which is close to multiplying the sRGB values as Java's GUI does.
-pub fn linear(c: Color) -> Color {
-    [srgb_to_linear(c[0]), srgb_to_linear(c[1]), srgb_to_linear(c[2]), c[3]]
-}
-
-/// Black at `alpha` as Java blends it: Java's GUI mixes sRGB values, so a
-/// black overlay keeps `1 - alpha` of the sRGB colour behind it. Blending
-/// here is in linear light, where keeping that much takes an alpha of
-/// `1 - (1 - alpha)^2.2`. For screen dimming and list backings given as
-/// Java's alpha.
+/// Black at Java's `alpha`, for screen dimming and list backings. v1.0
+/// R17b: the UI blends sRGB values as Java's GUI does (`overlay.wgsl`'s
+/// `SRGB_UI`), so Java's alpha is used as it is.
 pub fn shade(alpha: f32) -> Color {
-    [0.0, 0.0, 0.0, blend_alpha(alpha)]
+    [0.0, 0.0, 0.0, alpha.clamp(0.0, 1.0)]
 }
 
 /// The inverse of [`srgb_to_linear`]: the sRGB value (0..1) the GPU writes
 /// for linear light `v`.
+#[cfg(test)]
 pub fn linear_to_srgb(v: f32) -> f32 {
     if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }
 }
 
-/// The exponent of the blending model below: how a share of sRGB value
-/// becomes a share of linear light (the sRGB curve is close to this power
-/// across the range). It models Java's blending; it converts no colour.
-pub const BLEND_GAMMA: f32 = 2.2;
-
-/// The linear-light alpha at which black darkens what's behind it as
-/// Java's sRGB blend at `alpha` does: Java keeps `1 - alpha` of the sRGB
-/// value, which is `(1 - alpha)^2.2` of its light (within a byte over the
-/// whole range). [`shade`] and the shared UI's veils use it.
-pub fn blend_alpha(alpha: f32) -> f32 {
-    1.0 - (1.0 - alpha.clamp(0.0, 1.0)).powf(BLEND_GAMMA)
+/// What the frame shows when the UI draws `color` (sRGB, with Java's
+/// alpha) over the sRGB value `behind` (0..1 per channel), on an adapter
+/// with a UI view: the blend of sRGB values Java's GUI does,
+/// `src * a + dst * (1 - a)`, stored to a byte.
+#[cfg(test)]
+pub fn blend_srgb(color: Color, behind: [f32; 3]) -> [u8; 3] {
+    let a = color[3].clamp(0.0, 1.0);
+    std::array::from_fn(|i| ((color[i] * a + behind[i] * (1.0 - a)).clamp(0.0, 1.0) * 255.0).round() as u8)
 }
 
 /// The font atlas: every glyph of [`voxelcraft::font`] as R8 coverage.
@@ -114,15 +101,12 @@ pub struct Ui {
     pub height: f32,
     /// Physical pixels per UI pixel (like Minecraft's GUI scale).
     pub scale: f32,
-    /// The last colour [`linear`] converted and its result: text and panels
-    /// repeat one colour for many quads.
-    converted: (Color, Color),
 }
 
 impl Ui {
     /// A UI with an explicit scale (see [`Ui::gui_scale`] and [`Ui::view_scale`]).
     pub fn with_scale(width: f32, height: f32, scale: f32) -> Self {
-        Self { verts: Vec::with_capacity(4096), width, height, scale, converted: (WHITE, WHITE) }
+        Self { verts: Vec::with_capacity(4096), width, height, scale }
     }
 
     /// The largest GUI scale that leaves at least 320x240 UI pixels, at
@@ -167,24 +151,14 @@ impl Ui {
         [x / self.width * 2.0 - 1.0, 1.0 - y / self.height * 2.0]
     }
 
-    /// Converts a colour [`Ui::quad`] hasn't just seen, kept out of line so
-    /// the quad itself stays small.
-    #[cold]
-    #[inline(never)]
-    fn convert(&mut self, color: Color) {
-        self.converted = (color, linear(color));
-    }
-
     /// Arbitrary quad in UI pixels, corners clockwise from top-left.
-    /// `color` is sRGB (see [`linear`]). Always inlined: callers build
-    /// thousands of quads a frame, and a call per quad costs more than the
-    /// quad (v0.18 track 1 measured 2.5 times the time per text quad).
+    /// `color` is an sRGB value with Java's alpha: v1.0 R17b, the UI
+    /// shader works in sRGB values and the GPU blends them as Java's GUI
+    /// does (`overlay.wgsl`). Always inlined: callers build thousands of
+    /// quads a frame, and a call per quad costs more than the quad (v0.18
+    /// track 1 measured 2.5 times the time per text quad).
     #[inline(always)]
     pub fn quad(&mut self, p: [[f32; 2]; 4], uv: [[f32; 2]; 4], layer: f32, color: Color) {
-        if self.converted.0 != color {
-            self.convert(color);
-        }
-        let color = self.converted.1;
         let v: [UiVertex; 4] =
             std::array::from_fn(|i| UiVertex { pos: self.ndc(p[i][0], p[i][1]), uv: uv[i], layer, color });
         self.verts.extend_from_slice(&[v[0], v[1], v[2], v[0], v[2], v[3]]);
@@ -212,8 +186,7 @@ impl Ui {
     /// both sRGB like every UI colour.
     pub fn gradient(&mut self, x: f32, y: f32, w: f32, h: f32, top: Color, bottom: Color) {
         let p = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
-        // sRGB in, as for `quad`.
-        let (top, bottom) = (linear(top), linear(bottom));
+        // sRGB values, as for `quad`, shading between them as Java's does.
         let colour = [top, top, bottom, bottom];
         let v: [UiVertex; 4] = std::array::from_fn(|i| UiVertex {
             pos: self.ndc(p[i][0], p[i][1]),
@@ -587,33 +560,31 @@ mod text_tests {
 
     #[test]
     fn colours_are_written_as_srgb_and_shown_as_written() {
-        // The GPU encodes linear output for the sRGB surface with the sRGB
-        // curve; its inverse here brings every byte back unchanged.
+        // The sRGB curve and its inverse bring every byte back unchanged:
+        // the UI shader decodes and encodes texels with them.
         let encode = linear_to_srgb;
         for byte in 0..=255u8 {
             let v = byte as f32 / 255.0;
             assert_eq!((encode(srgb_to_linear(v)) * 255.0).round() as u8, byte);
         }
         assert_eq!(rgb(0xC6C6C6), [198.0 / 255.0, 198.0 / 255.0, 198.0 / 255.0, 1.0]);
-        // Alpha is not converted; the panel grey becomes about 0.57 linear.
-        let panel = linear([0.78, 0.78, 0.78, 0.5]);
-        assert!((panel[0] - 0.5705).abs() < 1e-3 && panel[3] == 0.5, "{panel:?}");
-        // Ui::quad converts what it's given, flat colours and tints alike.
+        // v1.0 R17b: Ui::quad keeps what it's given, flat colours and tints
+        // alike: the shader works in sRGB values.
         let mut ui = Ui::with_scale(100.0, 100.0, 1.0);
         ui.rect(0.0, 0.0, 1.0, 1.0, rgb(0x404040));
-        ui.icon(0.0, 0.0, 16.0, 3u16, [0.5, 0.5, 0.5, 1.0]);
-        assert_eq!(ui.verts[0].color, linear(rgb(0x404040)));
-        assert_eq!(ui.verts[6].color[0], srgb_to_linear(0.5));
+        ui.icon(0.0, 0.0, 16.0, 3u16, [0.5, 0.5, 0.5, 0.25]);
+        ui.gradient(0.0, 0.0, 4.0, 4.0, [1.0, 0.0, 0.0, 0.75], [0.0, 0.0, 1.0, 0.5]);
+        assert_eq!(ui.verts[0].color, rgb(0x404040));
+        assert_eq!(ui.verts[6].color, [0.5, 0.5, 0.5, 0.25]);
+        assert_eq!((ui.verts[12].color, ui.verts[14].color), ([1.0, 0.0, 0.0, 0.75], [0.0, 0.0, 1.0, 0.5]));
     }
 
     #[test]
     fn shades_darken_as_javas_alpha_does() {
-        // Over a mid grey, Java's 112/255 black leaves 56% of the sRGB value.
-        let behind = 0.5f32;
-        let a = shade(112.0 / 255.0)[3];
-        let blended = srgb_to_linear(behind) * (1.0 - a);
-        let encode = linear_to_srgb;
-        assert!((encode(blended) - behind * (1.0 - 112.0 / 255.0)).abs() < 0.015, "{}", encode(blended));
+        // Java's 112/255 black over mid grey leaves 56% of the sRGB value,
+        // and so does the UI, which blends sRGB values.
+        assert_eq!(shade(112.0 / 255.0), [0.0, 0.0, 0.0, 112.0 / 255.0]);
+        assert_eq!(blend_srgb(shade(112.0 / 255.0), [0.4; 3]), [57; 3]);
         assert_eq!(shade(0.0)[3], 0.0);
         assert_eq!(shade(1.0)[3], 1.0);
     }
@@ -641,9 +612,8 @@ mod text_tests {
 
     /// Headless cost of the UI paths this track changed (`cargo test
     /// --profile ci --bin voxelcraft text_cost -- --ignored --nocapture`):
-    /// 40 shadowed lines of 57 characters in alternating colours (each line
-    /// converts two new colours), 3920 rectangles, one colour conversion
-    /// and one line's width.
+    /// 40 shadowed lines of 57 characters in alternating colours, 3920
+    /// rectangles and one line's width.
     #[test]
     #[ignore]
     fn text_cost() {
@@ -674,15 +644,10 @@ mod text_tests {
         }
         println!("text_cost: 3920 rectangles {:?} per frame", start.elapsed() / runs);
         let start = std::time::Instant::now();
-        for i in 0..1_000_000u32 {
-            std::hint::black_box(linear(std::hint::black_box([i as f32 * 1e-6, 0.5, 0.25, 1.0])));
-        }
-        let convert = start.elapsed() / 1_000_000;
-        let start = std::time::Instant::now();
         for _ in 0..runs {
             std::hint::black_box(Ui::text_width(std::hint::black_box(line)));
         }
-        println!("text_cost: linear() {convert:?} per colour, text_width {:?} per line", start.elapsed() / runs);
+        println!("text_cost: text_width {:?} per line", start.elapsed() / runs);
         println!(
             "text_cost: {glyphs} characters, {quads} quads: {per_frame:?} per frame, {:.1} ns per character",
             per_frame.as_nanos() as f64 / glyphs as f64
@@ -767,7 +732,7 @@ mod item_view_tests {
         ui.block_icon(0.0, 0.0, 64.0, Block::FURNACE, false);
         let front = xs(&ui, tex::FURNACE_FRONT);
         assert!(!front.is_empty() && front.iter().all(|&x| x >= 32.0 - 1e-3), "{front:?}");
-        let shades: Vec<f32> = ui.verts.iter().map(|v| linear_to_srgb(v.color[0])).collect();
+        let shades: Vec<f32> = ui.verts.iter().map(|v| v.color[0]).collect();
         for expected in [1.0, 0.6505, 0.4] {
             assert!(shades.iter().any(|s| (s - expected).abs() < 2e-3), "{expected} in {shades:?}");
         }
