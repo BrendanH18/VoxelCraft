@@ -440,3 +440,66 @@ fn natural_nest_bees_stay_compact_until_they_leave() {
     // Full records from bees that have flown still load.
     assert!(Occupant::load(&occupant(true, 7).save()).unwrap().mob().is_some());
 }
+
+/// R11d: `BeehiveBlockEntity.savedFlowerPos`: an entering bee's flower is
+/// the hive's (saved with the hives), and a released bee without one takes
+/// it nine times in ten.
+#[test]
+fn hive_flower_memory_survives_a_save() {
+    let mut w = world();
+    w.set_block(P, HIVE);
+    assert!(w.bee_enter(P, occupant(false, 0)));
+    assert_eq!(w.beehives.flowers.get(&P.to_array()), Some(&[4, 145, 4]));
+    let text = w.beehives_to_string();
+    let mut loaded = world();
+    loaded.set_block(P, HIVE);
+    loaded.load_beehives(&text);
+    assert_eq!(loaded.beehives.flowers.get(&P.to_array()), Some(&[4, 145, 4]));
+    // Mining the hive forgets it.
+    loaded.set_block(P, Block::AIR);
+    assert!(loaded.beehives.flowers.is_empty());
+    let mut given = 0;
+    for i in 0..40 {
+        let mut w = world();
+        for _ in 0..i {
+            w.roll();
+        }
+        w.set_block(P, HIVE);
+        w.beehives.flowers.insert(P.to_array(), [7, 145, 7]);
+        let mut m = crate::entity::Mob::new(MobKind::Bee, P.as_dvec3(), 0.);
+        m.bee.as_mut().unwrap().flower = None;
+        let o = Occupant { ticks: 700, ..Occupant::from_mob(&m) };
+        w.beehives.hives.entry(P.to_array()).or_default().bees[0] = Some(o);
+        let mut e = Entities::new(i as u64);
+        w.tick_beehives(&mut e, 0.05, &ctx());
+        assert_eq!(e.mobs.len(), 1, "released");
+        given += usize::from(e.mobs[0].bee.unwrap().flower == Some([7, 145, 7]));
+    }
+    assert!((28..=40).contains(&given), "{given} of 40");
+}
+
+/// R11d: a dispenser's `BEE_RELEASED` leaves the bees in at night, in rain
+/// or with the front blocked, and released bees keep their nectar.
+#[test]
+fn a_dispenser_leaves_bees_in_at_night_and_in_rain() {
+    let mut w = world();
+    w.set_block(P, HIVE);
+    w.bee_enter(P, occupant(true, 0));
+    let mut e = Entities::new(2);
+    w.raining = true;
+    w.release_hive_bees(&mut e, P);
+    assert!(e.mobs.is_empty(), "rain");
+    w.raining = false;
+    w.set_bee_clock(Dimension::Overworld, 18000);
+    w.release_hive_bees(&mut e, P);
+    assert!(e.mobs.is_empty(), "night");
+    w.set_bee_clock(Dimension::Overworld, 6000);
+    let front = P + hive(HIVE).unwrap().1.offset();
+    w.set_block(front, Block::STONE);
+    w.release_hive_bees(&mut e, P);
+    assert!(e.mobs.is_empty(), "blocked");
+    w.set_block(front, Block::AIR);
+    w.release_hive_bees(&mut e, P);
+    assert_eq!(e.mobs.len(), 1);
+    assert!(e.mobs[0].bee.unwrap().nectar, "BEE_RELEASED keeps the nectar");
+}

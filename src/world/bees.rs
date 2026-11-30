@@ -262,7 +262,16 @@ impl World {
         }
     }
     /// `BeehiveBlockEntity.releaseOccupant`; the released bee's index.
-    fn release_bee(&mut self, entities: &mut Entities, p: IVec3, o: Occupant, emergency: bool) -> Option<usize> {
+    /// R11d: `deliver` for `HONEY_DELIVERED` (the bee's nectar becomes the
+    /// hive's honey); `EMERGENCY` and `BEE_RELEASED` keep its nectar.
+    fn release_bee(
+        &mut self,
+        entities: &mut Entities,
+        p: IVec3,
+        o: Occupant,
+        emergency: bool,
+        deliver: bool,
+    ) -> Option<usize> {
         let f = self.get_block(p).and_then(hive).map_or(Facing::South, |(_, f, _)| f);
         let mut restored = o.mob()?;
         let age = if restored.age < 0 {
@@ -301,7 +310,7 @@ impl World {
         );
         let s = entities.mobs.last_mut().unwrap().bee.as_mut().unwrap();
         s.hive = Some(p.to_array());
-        s.nectar = o.nectar && emergency;
+        s.nectar = o.nectar && !deliver;
         s.crops = 0;
         s.since_pollination = 0;
         s.pollination = 0;
@@ -343,7 +352,7 @@ impl World {
     }
     pub fn tick_beehives(&mut self, entities: &mut Entities, dt: f64, ctx: &Ctx) {
         for (p, o) in std::mem::take(&mut self.beehives.released) {
-            self.release_bee(entities, p, o, true);
+            self.release_bee(entities, p, o, true, false);
         }
         self.beehives.time += dt;
         let ticks = (self.beehives.time * 20.).floor() as u32;
@@ -384,13 +393,13 @@ impl World {
                     if o.nectar && !face_fire && honey < 5 {
                         honey = (honey + if self.one_in(100) { 2 } else { 1 }).min(5);
                     }
-                    self.release_bee(entities, p, o, face_fire);
+                    self.release_bee(entities, p, o, face_fire, !face_fire);
                     changed = true;
                 }
             }
             if changed && near_fire && !face_fire {
                 for o in h.bees.iter_mut().filter_map(Option::take) {
-                    self.release_bee(entities, p, o, true);
+                    self.release_bee(entities, p, o, true, false);
                 }
             }
             h.honey = honey;
@@ -455,7 +464,7 @@ impl World {
             }
             let mut released = Vec::new();
             for o in h.bees.iter_mut().filter_map(Option::take) {
-                released.extend(self.release_bee(entities, p, o, true));
+                released.extend(self.release_bee(entities, p, o, true, false));
             }
             self.bees_near_player(entities, &released, player, false);
             self.beehives.hives.insert(p.to_array(), h);
@@ -465,12 +474,18 @@ impl World {
     }
     /// v0.17 Track C2: `BeehiveBlockEntity.emptyAllLivingFromHive` with
     /// no player and `BEE_RELEASED`, for a dispenser's shears or glass
-    /// bottle: every bee comes out, nobody is blamed. Java keeps bees in
-    /// at night or in rain for this status; here they always come out.
+    /// bottle: nobody is blamed. R11d: as in Java, the bees stay in while
+    /// `BEES_STAY_IN_HIVE` holds (night or rain) or the hive's front is
+    /// blocked, and keep their nectar.
     pub fn release_hive_bees(&mut self, entities: &mut Entities, p: IVec3) {
+        let front = self.get_block(p).and_then(hive).map(|(_, f, _)| p + f.offset());
+        let stay = self.beehives.night.unwrap_or(false) || self.raining;
+        if stay || front.is_none_or(|f| self.bee_exit_blocked(f)) {
+            return;
+        }
         let mut h = self.beehives.hives.remove(&p.to_array()).unwrap_or_default();
         for o in h.bees.iter_mut().filter_map(Option::take) {
-            self.release_bee(entities, p, o, false);
+            self.release_bee(entities, p, o, false, false);
         }
         self.beehives.hives.insert(p.to_array(), h);
     }
@@ -502,7 +517,7 @@ impl World {
             let sedated = self.hive_smoked(p);
             let mut released = Vec::new();
             for o in h.bees.into_iter().flatten() {
-                released.extend(self.release_bee(entities, p, o, true));
+                released.extend(self.release_bee(entities, p, o, true, false));
             }
             self.bees_near_player(entities, &released, player, sedated);
             entities.anger_bees(p, player);

@@ -303,20 +303,34 @@ impl Entities {
         self.player_spots.push((player, at));
     }
     /// `BeehiveBlock.angerNearbyBees`: every bee in the hive's box grown 8
-    /// across and 6 up and down without a target takes `player` as its
-    /// target; the anger follows (`updatePersistentAnger`, R11d).
+    /// across and 6 up and down without a target takes a random player of
+    /// those in the box as its target (none in it: nothing happens); the
+    /// anger follows (`updatePersistentAnger`, R11d). The players are where
+    /// the last update saw them; before any update, `player` (who acted).
     pub fn anger_bees(&mut self, p: IVec3, player: PlayerId) {
         let min = p.as_dvec3() - DVec3::new(8., 6., 8.);
         let max = (p + IVec3::ONE).as_dvec3() + DVec3::new(8., 6., 8.);
-        for m in &mut self.mobs {
+        let inside = |at: DVec3| {
+            // A player's 0.6 by 1.8 box against the hive's.
+            let (lo, hi) = (at - DVec3::new(0.3, 0.0, 0.3), at + DVec3::new(0.3, 1.8, 0.3));
+            lo.cmplt(max).all() && hi.cmpgt(min).all()
+        };
+        let players: Vec<PlayerId> = if self.player_spots.is_empty() {
+            vec![player]
+        } else {
+            self.player_spots.iter().filter(|(_, at)| inside(*at)).map(|(id, _)| *id).collect()
+        };
+        if players.is_empty() {
+            return;
+        }
+        for i in 0..self.mobs.len() {
+            let m = &self.mobs[i];
             let (lo, hi) = m.aabb();
-            if m.alive()
-                && m.bee.is_some()
-                && lo.cmplt(max).all()
-                && hi.cmpgt(min).all()
-                && m.bee_target().is_none()
+            if m.alive() && m.bee.is_some() && lo.cmplt(max).all() && hi.cmpgt(min).all() && m.bee_target().is_none()
             {
-                m.set_bee_target_player(player);
+                // `Util.getRandom(players, level.getRandom())`.
+                let pick = players[self.rng.next_int(players.len() as u32) as usize];
+                self.mobs[i].set_bee_target_player(pick);
             }
         }
     }
@@ -335,7 +349,14 @@ pub(crate) fn upkeep(m: &mut Mob, dt: f32, rng: &mut Rng, events: &mut Vec<Entit
     s.buzz = s.buzz.saturating_sub(ticks);
     if s.buzz == 0 {
         s.buzz = 20;
-        events.push(EntityEvent::Sound { sound: super::MobSound::Ambient(MobKind::Bee), pos: m.pos });
+        // R11d: an angry bee's loop is `entity.bee.loop_aggressive`
+        // (`BeeAggressiveSoundInstance`).
+        let sound = if s.anger > 0 {
+            super::MobSound::Event(crate::event_cues::Cue::BeeLoopAggressive)
+        } else {
+            super::MobSound::Ambient(MobKind::Bee)
+        };
+        events.push(EntityEvent::Sound { sound, pos: m.pos });
     }
     if m.in_water {
         s.underwater = s.underwater.saturating_add(ticks);

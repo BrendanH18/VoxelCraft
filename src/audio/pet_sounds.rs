@@ -789,6 +789,7 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
         // pollinating hum.
         Cue::BeeSting => (bee_sting(rng), 0.55),
         Cue::BeePollinate => (hive(rng, None, 0.9), 0.45),
+        Cue::BeeLoopAggressive => (hive(rng, None, 1.0), 0.6),
         Cue::BeehiveEnter => (hive(rng, Some(0.05), 0.7), 0.5),
         Cue::BeehiveExit => (hive(rng, Some(0.4), 0.7), 0.5),
         Cue::BeehiveWork => (hive(rng, None, 1.4), 0.45),

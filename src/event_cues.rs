@@ -372,6 +372,8 @@ cues! {
     // `BeePollinateGoal.tick`'s buzz at the flower.
     BeeSting => "entity.bee.sting", 1.0, Fixed(1.0), Neutral;
     BeePollinate => "entity.bee.pollinate", 1.0, Fixed(1.0), Neutral;
+    // R11d: `BeeAggressiveSoundInstance`'s loop while the bee is angry.
+    BeeLoopAggressive => "entity.bee.loop_aggressive", 1.0, Fixed(1.0), Neutral;
     // R16b: animated blocks and block entities. `BeehiveBlockEntity`
     // (`addOccupant`, `releaseOccupant`, `serverTick`'s work one tick in
     // 200) and the honey drop's landing (`HoneyFallAndLandParticle`, 0.3 to
