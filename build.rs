@@ -55,11 +55,10 @@ fn embed_mining_tags() {
         ("SHEARS_MINOR", &rules["shears"]["minor"]),
         ("TOOL_RULE_BLOCKS", &rules["all_blocks"]),
     ] {
-        generated.push_str(&format!("const {constant}: &[&str] = &[\n"));
-        for name in list(value) {
-            generated.push_str(&format!("{name:?},\n"));
-        }
-        generated.push_str("];\n");
+        let names = list(value);
+        assert!(names.iter().all(|n| !n.contains('\0')), "mining tag name contains NUL");
+        let joined = names.join("\0");
+        generated.push_str(&format!("const {constant}: &str = {joined:?};\n"));
     }
     fs::write(PathBuf::from(std::env::var("OUT_DIR").expect("build output")).join("mining_tags.rs"), generated)
         .expect("write static mining tags");
@@ -114,8 +113,40 @@ fn embed_recipe_book() {
         name_ids: BTreeMap<String, u16>,
         alts: Vec<Vec<u16>>,
         alt_ids: BTreeMap<Vec<u16>, u16>,
+        str_pool: String,
+        str_spans: BTreeMap<String, (u32, u16)>,
+        u16_pool: Vec<u16>,
+        u16_spans: BTreeMap<Vec<u16>, (u32, u16)>,
     }
     impl Tables {
+        fn intern_str(&mut self, s: &str) -> (u32, u16) {
+            if s.is_empty() {
+                return (0, 0);
+            }
+            if let Some(&span) = self.str_spans.get(s) {
+                return span;
+            }
+            let off = u32::try_from(self.str_pool.len()).expect("string pool fits u32");
+            let len = u16::try_from(s.len()).expect("string fits u16");
+            self.str_pool.push_str(s);
+            let span = (off, len);
+            self.str_spans.insert(s.to_string(), span);
+            span
+        }
+        fn intern_u16s(&mut self, slice: &[u16]) -> (u32, u16) {
+            if slice.is_empty() {
+                return (0, 0);
+            }
+            if let Some(&span) = self.u16_spans.get(slice) {
+                return span;
+            }
+            let off = u32::try_from(self.u16_pool.len()).expect("u16 pool fits u32");
+            let len = u16::try_from(slice.len()).expect("u16 slice fits u16");
+            self.u16_pool.extend_from_slice(slice);
+            let span = (off, len);
+            self.u16_spans.insert(slice.to_vec(), span);
+            span
+        }
         fn name(&mut self, id: &str) -> u16 {
             if let Some(&i) = self.name_ids.get(id) {
                 return i;
@@ -210,7 +241,10 @@ fn embed_recipe_book() {
         let count = recipe.get("count").and_then(Value::as_u64).unwrap_or(1);
         let category: String =
             fact["category"].as_str().expect("category").split('_').map(|w| w[..1].to_uppercase() + &w[1..]).collect();
-        let group = fact.get("group").and_then(Value::as_str).map_or("None".to_string(), |g| format!("Some({g:?})"));
+        let group_span = match fact.get("group").and_then(Value::as_str) {
+            Some(g) => t.intern_str(g),
+            None => (0, 0),
+        };
         let notify = fact.get("notify").and_then(Value::as_bool).unwrap_or(true);
         let unlock = &book["unlocks"][id];
         let mut items: Vec<u16> = Vec::new();
@@ -230,35 +264,56 @@ fn embed_recipe_book() {
         let enter: Vec<&str> =
             unlock["enter_blocks"].as_array().into_iter().flatten().map(|b| b.as_str().unwrap()).collect();
         assert!(enter.iter().all(|b| *b == "water"), "{id}: enter_block other than water");
+        let id_span = t.intern_str(id);
+        let slots_span = t.intern_u16s(&slots);
+        let unlock_span = t.intern_u16s(&items);
         rows.push_str(&format!(
-            "Raw {{ id: {id:?}, kind: Kind::{variant}, category: Category::{category}, group: {group}, \
-             notify: {notify}, width: {width}, height: {height}, slots: &{slots:?}, result: {result}, \
-             count: {count}, unlock: RawUnlock {{ items: &{items:?}, tick: {}, occupied_min: {}, enter_water: {} }} }},\n",
+            "PackedRaw {{ id: {id_span:?}, kind: Kind::{variant}, category: Category::{category}, \
+             group: {group_span:?}, notify: {notify}, width: {width}, height: {height}, \
+             slots: {slots_span:?}, result: {result}, count: {count}, unlock_items: {unlock_span:?}, \
+             unlock_tick: {}, unlock_occupied_min: {}, unlock_enter_water: {} }},\n",
             unlock["tick"] == true,
             unlock["occupied_min"].as_u64().unwrap_or(0),
             !enter.is_empty(),
         ));
     }
-    let mut generated = String::from(
-        "/// Java item IDs and English names the book names.\npub(super) static NAMES: &[(&str, &str)] = &[\n",
-    );
-    for n in &t.names {
-        let display = english.get(n).and_then(Value::as_str).unwrap_or("");
-        generated.push_str(&format!("({n:?}, {display:?}),\n"));
+    let name_spans: Vec<(u32, u16, u32, u16)> = t
+        .names
+        .clone()
+        .iter()
+        .map(|n| {
+            let display = english.get(n).and_then(Value::as_str).unwrap_or("");
+            let (id_off, id_len) = t.intern_str(n);
+            let (en_off, en_len) = t.intern_str(display);
+            (id_off, id_len, en_off, en_len)
+        })
+        .collect();
+    let alt_spans: Vec<(u32, u16)> = t.alts.clone().iter().map(|a| t.intern_u16s(a)).collect();
+    let special_joined: String = book["special"]
+        .as_array()
+        .expect("special recipes")
+        .iter()
+        .map(|s| {
+            let s = s.as_str().unwrap();
+            assert!(!s.contains('\0'), "special recipe name contains NUL");
+            s
+        })
+        .collect::<Vec<_>>()
+        .join("\0");
+    let mut generated = String::new();
+    generated.push_str(&format!("pub(super) const STR_POOL: &str = {:?};\n", t.str_pool));
+    generated.push_str(&format!("pub(super) static U16_POOL: &[u16] = &{:?};\n", t.u16_pool));
+    generated.push_str("/// Java item IDs and English names as spans into `STR_POOL`.\npub(super) static NAMES: &[(u32, u16, u32, u16)] = &[\n");
+    for span in &name_spans {
+        generated.push_str(&format!("{span:?},\n"));
     }
-    generated.push_str(
-        "];\n/// Ingredient alternatives, as indices into `NAMES`.\npub(super) static ALTS: &[&[u16]] = &[\n",
-    );
-    for a in &t.alts {
-        generated.push_str(&format!("&{a:?},\n"));
+    generated.push_str("];\n/// Ingredient alternatives as spans into `U16_POOL`.\npub(super) static ALTS: &[(u32, u16)] = &[\n");
+    for span in &alt_spans {
+        generated.push_str(&format!("{span:?},\n"));
     }
-    generated.push_str("];\n/// Every learnable Java 26.3 recipe, by ID.\npub(super) static LEARNABLE: &[Raw] = &[\n");
+    generated.push_str("];\n/// Every learnable Java 26.3 recipe, by ID.\npub(super) static LEARNABLE: &[PackedRaw] = &[\n");
     generated.push_str(&rows);
-    generated.push_str("];\n/// The special (never learnable) recipes.\npub(super) static SPECIAL: &[&str] = &[\n");
-    for s in book["special"].as_array().expect("special recipes") {
-        generated.push_str(&format!("{:?},\n", s.as_str().unwrap()));
-    }
-    generated.push_str("];\n");
+    generated.push_str(&format!("];\n/// The special (never learnable) recipes, NUL-separated.\npub(super) const SPECIAL: &str = {special_joined:?};\n"));
     fs::write(PathBuf::from(std::env::var("OUT_DIR").expect("build output")).join("recipe_book.rs"), generated)
         .expect("write recipe book table");
 }

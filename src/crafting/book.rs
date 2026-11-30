@@ -157,9 +157,62 @@ pub struct RawUnlock {
     pub enter_water: bool,
 }
 
+/// Pointer-free packed recipe row stored in `.rodata` (zero `.rela.dyn` relocations).
+struct PackedRaw {
+    id: (u32, u16),
+    kind: Kind,
+    category: Category,
+    group: (u32, u16),
+    notify: bool,
+    width: u8,
+    height: u8,
+    slots: (u32, u16),
+    result: u16,
+    count: u8,
+    unlock_items: (u32, u16),
+    unlock_tick: bool,
+    unlock_occupied_min: u8,
+    unlock_enter_water: bool,
+}
+
 mod data {
-    use super::{Category, Kind, Raw, RawUnlock};
+    use super::{Category, Kind, PackedRaw};
     include!(concat!(env!("OUT_DIR"), "/recipe_book.rs"));
+}
+
+fn str_at((off, len): (u32, u16)) -> &'static str {
+    &data::STR_POOL[off as usize..off as usize + len as usize]
+}
+
+fn u16_at((off, len): (u32, u16)) -> &'static [u16] {
+    &data::U16_POOL[off as usize..off as usize + len as usize]
+}
+
+pub(super) fn alt_slice(alt: u16) -> &'static [u16] {
+    u16_at(data::ALTS[alt as usize])
+}
+
+impl PackedRaw {
+    fn unpack(&self) -> Raw {
+        Raw {
+            id: str_at(self.id),
+            kind: self.kind,
+            category: self.category,
+            group: (self.group.1 > 0).then(|| str_at(self.group)),
+            notify: self.notify,
+            width: self.width,
+            height: self.height,
+            slots: u16_at(self.slots),
+            result: self.result,
+            count: self.count,
+            unlock: RawUnlock {
+                items: u16_at(self.unlock_items),
+                tick: self.unlock_tick,
+                occupied_min: self.unlock_occupied_min,
+                enter_water: self.unlock_enter_water,
+            },
+        }
+    }
 }
 
 /// The ID of a learnable recipe: its index in Java's sorted ID list. Saves
@@ -177,19 +230,19 @@ impl RecipeId {
         data::LEARNABLE.len()
     }
 
-    pub fn raw(self) -> &'static Raw {
-        &data::LEARNABLE[self.0 as usize]
+    pub fn raw(self) -> Raw {
+        data::LEARNABLE[self.0 as usize].unpack()
     }
 
     /// Java's recipe ID without the namespace (`oak_planks`).
     pub fn name(self) -> &'static str {
-        self.raw().id
+        str_at(data::LEARNABLE[self.0 as usize].id)
     }
 
     /// A learnable recipe by ID, with or without `minecraft:`.
     pub fn from_name(name: &str) -> Option<RecipeId> {
         let name = name.strip_prefix("minecraft:").unwrap_or(name);
-        data::LEARNABLE.binary_search_by(|r| r.id.cmp(name)).ok().map(|i| RecipeId(i as u16))
+        data::LEARNABLE.binary_search_by(|r| str_at(r.id).cmp(name)).ok().map(|i| RecipeId(i as u16))
     }
 
     /// The recipe as the book shows it, if VoxelCraft can make it.
@@ -202,7 +255,8 @@ impl RecipeId {
 /// Whether `name` is one of Java's special recipes, which are never
 /// learnable and always craft under `limited_crafting`.
 pub fn is_special(name: &str) -> bool {
-    data::SPECIAL.contains(&name.strip_prefix("minecraft:").unwrap_or(name))
+    let name = name.strip_prefix("minecraft:").unwrap_or(name);
+    data::SPECIAL.split('\0').any(|s| s == name)
 }
 
 /// One ingredient's accepted items.
@@ -332,11 +386,15 @@ struct Table {
 fn table() -> &'static Table {
     static TABLE: OnceLock<Table> = OnceLock::new();
     TABLE.get_or_init(|| {
-        let items: Vec<Option<Item>> =
-            data::NAMES.iter().map(|&(id, english)| crate::java_registry::item(id, english)).collect();
+        let items: Vec<Option<Item>> = data::NAMES
+            .iter()
+            .map(|&(id_off, id_len, en_off, en_len)| {
+                crate::java_registry::item(str_at((id_off, id_len)), str_at((en_off, en_len)))
+            })
+            .collect();
         let alternatives = |alt: u16| -> Ingredient {
             let mut out: Ingredient = Vec::new();
-            for &n in data::ALTS[alt as usize] {
+            for &n in alt_slice(alt) {
                 if let Some(item) = items[n as usize]
                     && !out.contains(&item)
                 {
@@ -348,7 +406,8 @@ fn table() -> &'static Table {
         let mut groups: Vec<&'static str> = Vec::new();
         let mut recipes = Vec::new();
         let mut by_id = vec![None; data::LEARNABLE.len()];
-        for (i, raw) in data::LEARNABLE.iter().enumerate() {
+        for (i, packed) in data::LEARNABLE.iter().enumerate() {
+            let raw = packed.unpack();
             if !matches!(
                 raw.kind,
                 Kind::Shaped
@@ -428,7 +487,7 @@ pub fn java_item(id: &str) -> Option<Item> {
     let table = table();
     data::NAMES
         .iter()
-        .position(|&(n, _)| n == id)
+        .position(|&(id_off, id_len, _, _)| str_at((id_off, id_len)) == id)
         .and_then(|i| table.items[i])
         .or_else(|| crate::java_registry::item(id, ""))
 }
@@ -700,7 +759,15 @@ pub fn matches_query(id: RecipeId, query: &str) -> bool {
     let Some(recipe) = id.recipe() else { return false };
     let item = recipe.result.item;
     let name = recipe.result.display_name().to_lowercase();
-    let java = table().items.iter().position(|&i| i == Some(item)).map(|i| data::NAMES[i].0).unwrap_or("");
+    let java = table()
+        .items
+        .iter()
+        .position(|&i| i == Some(item))
+        .map(|i| {
+            let (off, len, _, _) = data::NAMES[i];
+            str_at((off, len))
+        })
+        .unwrap_or("");
     query.split_whitespace().all(|word| name.contains(word) || java.contains(word) || item.matches_query(word))
 }
 
