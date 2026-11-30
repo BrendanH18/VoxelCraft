@@ -431,14 +431,7 @@ fn llama_target_selectors_follow_java() {
     m.llama_ai_mut().did_spit = true;
     m.llama_targets(&w, &c, &[], false, true, &mut rng);
     assert_eq!(m.llama_target(), Some(Foe::Player(PlayerId(1))));
-    let seen = |kind| Seen {
-        uid: 2,
-        kind,
-        pos: DVec3::new(4.5, 0.0, 0.5),
-        eye: 1.74,
-        alive: true,
-        tame: false,
-    };
+    let seen = |kind| Seen { uid: 2, kind, pos: DVec3::new(4.5, 0.0, 0.5), eye: 1.74, alive: true, tame: false };
     for (kind, wanted) in [(MobKind::Zombie, true), (MobKind::ZombifiedPiglin, false), (MobKind::Pillager, true)] {
         let mut m = super::Mob::new(MobKind::TraderLlama, DVec3::new(0.5, 0.0, 0.5), 0.0);
         m.uid = 1;
