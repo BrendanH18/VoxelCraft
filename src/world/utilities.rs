@@ -919,7 +919,13 @@ pub fn placed(
         return Some(decorated_pot(look, false, wet));
     }
     if block.canonical() == super::overworld_blocks::BIG_DRIPLEAF {
-        return Some(big_dripleaf(toward, Tilt::None, wet));
+        // `BigDripleafBlock.getStateForPlacement`: on a big dripleaf or its
+        // stem, that one's facing (v1.0 second gap round R6c).
+        let below = get(at - IVec3::Y);
+        let facing = below
+            .and_then(|b| dripleaf_of(b).map(|(f, _, _)| f).or(super::model_states::stem_of(b).map(|(f, _)| f)))
+            .unwrap_or(toward);
+        return Some(big_dripleaf(facing, Tilt::None, wet));
     }
     None
 }

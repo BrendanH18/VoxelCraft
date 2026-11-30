@@ -1310,7 +1310,8 @@ impl Block {
         // A thin bamboo stalk answers as the thick one (v1.0 gap track 6c).
         let c = super::overworld_blocks::thick_bamboo(c);
         // An anvil facing north or west answers as the south or east one, a
-        // brewing stand with bottles as the empty stand (R6b).
+        // brewing stand with bottles as the empty stand (R6b), a turned
+        // dripleaf as the north one (R6c).
         let c = super::model_states::alias(c.0).map_or(c, Block);
         (c != self).then_some(c)
     }
@@ -1604,6 +1605,11 @@ impl Block {
         if super::redstone_blocks::is_locked(self) {
             let unlocked = Block(super::redstone_blocks::locked_twin(self.0).expect("locked"));
             return super::redstone_blocks::with_lock(unlocked.with_facing(facing), true);
+        }
+        // v1.0 second gap round R6c: stems and small dripleaves keep their
+        // half and water.
+        if let Some(b) = super::model_states::dripleaf_facing(self, facing) {
+            return b;
         }
         if let Some(c) = self.alias() {
             return c.with_facing(facing).with_water(self.is_waterlogged());
@@ -3387,7 +3393,8 @@ pub(super) const fn make(id: u16) -> BlockInfo {
         return info;
     }
     // v1.0 second gap round R6b: anvils facing north and west and brewing
-    // stands with bottles look up as their originals.
+    // stands with bottles look up as their originals; R6c: turned
+    // dripleaves as the north ones.
     if let Some(original) = super::model_states::alias(id) {
         return make(original);
     }

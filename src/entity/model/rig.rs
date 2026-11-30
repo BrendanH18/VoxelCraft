@@ -143,6 +143,7 @@ impl Rig {
         let mut shown = [true; MAX_BONES];
         let mut out = Parts::new();
         let root = self.model_root();
+        out.root = root.1;
         for (i, b) in self.bones.iter().enumerate() {
             let [x, y, z] = self.at[i];
             let parent = if b.parent == ROOT {

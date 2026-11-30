@@ -633,6 +633,12 @@ pub fn outline_with(block: Block, neighbour: impl Fn(Facing) -> Block, below: Bl
     if super::utilities::is_custom(block) {
         return super::utilities::outline(block);
     }
+    // v1.0 second gap round R6c: `BigDripleafStemBlock.SHAPES`, a 6-wide
+    // column moved a quarter block away from its facing
+    // (`Block.column(6, 0, 16).move(0, 0, 0.25)` for north).
+    if let Some((facing, _)) = super::model_states::stem_of(block) {
+        return Boxes::from_box(b([5, 0, 1], [11, 16, 7]).turned(facing));
+    }
     let block = block.canonical();
     let neighbour = |f: Facing| neighbour(f).canonical();
     let below = below.canonical();
