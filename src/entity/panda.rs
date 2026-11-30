@@ -331,20 +331,29 @@ impl Entities {
                 {
                     m.turn_body_to(a.pos, 90.0);
                 }
+                // R16c: `PANDA_CANT_BREED` (1, 1; its call stood in).
                 if matches!(s.unhappy, 29 | 14) {
                     events.push(super::EntityEvent::Sound {
-                        sound: super::MobSound::Ambient(MobKind::Panda),
+                        sound: super::MobSound::Event(crate::event_cues::Cue::PandaCantBreed),
                         pos: m.pos,
                     });
                 }
                 s.unhappy = s.unhappy.saturating_sub(1);
                 if s.sneezing > 0 {
                     s.sneezing += 1;
+                    // R16c: `PANDA_PRE_SNEEZE` on the counter's first tick and
+                    // `PANDA_SNEEZE` (1, 1; its call stood in for the sneeze).
+                    if s.sneezing == 2 {
+                        events.push(super::EntityEvent::Sound {
+                            sound: super::MobSound::Event(crate::event_cues::Cue::PandaPreSneeze),
+                            pos: m.pos,
+                        });
+                    }
                     if s.sneezing > 21 {
                         s.sneezing = 0;
                         sneezes.push((m.pos, m.shape()));
                         events.push(super::EntityEvent::Sound {
-                            sound: super::MobSound::Ambient(MobKind::Panda),
+                            sound: super::MobSound::Event(crate::event_cues::Cue::PandaSneeze),
                             pos: m.pos,
                         });
                     }
@@ -620,6 +629,9 @@ impl Mob {
                         melee: true,
                     }),
                 }
+                // R16c: `playAttackSound`'s `PANDA_BITE` (1, 1).
+                let bite = super::MobSound::Event(crate::event_cues::Cue::PandaBite);
+                events.push(super::EntityEvent::Sound { sound: bite, pos: self.pos });
             }
             let speed = self.goal_speed(f64::from(1.2_f32));
             return Some((self.pursue(w, a.pos, speed, sees, true, rng), speed));

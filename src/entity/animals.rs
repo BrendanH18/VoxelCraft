@@ -416,6 +416,16 @@ impl Entities {
         if m.age_locked {
             m.persistent = true;
         }
+        // R16c: `AgeableMob`'s `GOLDEN_DANDELION_USE` as it locks the age,
+        // `GOLDEN_DANDELION_UNUSE` as it frees it (`PLAYERS`, 1, 1, at the
+        // mob's block).
+        let cue = if m.age_locked {
+            crate::event_cues::Cue::GoldenDandelionUse
+        } else {
+            crate::event_cues::Cue::GoldenDandelionUnuse
+        };
+        let at = m.pos.floor() + DVec3::splat(0.5);
+        self.pending_sounds.push(super::EntityEvent::Sound { sound: super::MobSound::Event(cue), pos: at });
         Some(true)
     }
 

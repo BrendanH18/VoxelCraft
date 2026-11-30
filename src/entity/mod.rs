@@ -311,6 +311,10 @@ pub enum MobSound {
     /// R16b: an event cue at a volume and pitch the entity rolled, in
     /// thousandths (a lying cat's purr: `0.6 + 0.4 × (r - r)`, pitch 1).
     EventWith(crate::event_cues::Cue, u16, u16),
+    /// R16c: an event cue in this mob's own sound category
+    /// (`getSoundSource`), for events any entity plays: burning in lava,
+    /// its fire put out.
+    EventFrom(crate::event_cues::Cue, MobKind),
 }
 
 /// Something an entity did that the game needs to react to.
@@ -5776,7 +5780,9 @@ mod tests {
         // It floats about meanwhile, so watch while it is still within 64.
         for tick in 0..200 {
             let events = e.update(0.05, &world, &c);
-            if events.iter().any(|ev| matches!(ev, EntityEvent::Sound { sound: MobSound::Fireball, .. })) {
+            if events.iter().any(|ev| {
+                matches!(ev, EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::GhastShoot), .. })
+            }) {
                 shots.push(tick);
             }
         }
@@ -5789,7 +5795,9 @@ mod tests {
         let mut shots = Vec::new();
         for update in 0..600 {
             let events = e.update(1.0 / 60.0, &world, &c);
-            if events.iter().any(|ev| matches!(ev, EntityEvent::Sound { sound: MobSound::Fireball, .. })) {
+            if events.iter().any(|ev| {
+                matches!(ev, EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::GhastShoot), .. })
+            }) {
                 shots.push(update);
             }
         }

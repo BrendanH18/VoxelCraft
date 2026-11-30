@@ -1190,7 +1190,15 @@ impl Entities {
         if into == MobKind::ZombifiedPiglin {
             mob.held = old.nether.is_some().then(|| old.nether_weapon());
         }
-        events.push(EntityEvent::Sound { sound: MobSound::Ambient(into), pos: old.pos + DVec3::Y * 1.6 });
+        // R16c: `finishConversion`'s `makeSound(…_CONVERTED_TO_ZOMBIFIED)`
+        // at the voice pitch (the new mob's call stood in).
+        let cue = match old.kind {
+            MobKind::Piglin => crate::event_cues::Cue::PiglinConvertedToZombified,
+            MobKind::PiglinBrute => crate::event_cues::Cue::PiglinBruteConvertedToZombified,
+            _ => crate::event_cues::Cue::HoglinConvertedToZombified,
+        };
+        let sound = if old.baby { MobSound::EventWith(cue, 1000, 1500) } else { MobSound::Event(cue) };
+        events.push(EntityEvent::Sound { sound, pos: old.pos });
         self.mobs[index] = mob;
         for stack in carried {
             self.items.push(ItemEntity::new(stack, pos + DVec3::Y * 0.5, DVec3::ZERO, PICKUP_DELAY, &mut self.rng));

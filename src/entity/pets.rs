@@ -105,6 +105,37 @@ impl Mob {
         self.pet_cue(call).map(MobSound::Event)
     }
 
+    /// R16c: a piglin's call past its fighting, retreating, admiring and
+    /// celebrating ones (`PiglinAi.getSoundForCurrentActivity`): jealous
+    /// while it sees a player holding a loved item
+    /// (`NEAREST_PLAYER_HOLDING_WANTED_ITEM`), else retreating near a
+    /// repellent (`PiglinSpecificSensor.findNearestRepellent`: a
+    /// `#piglin_repellents` block within 8 across and 4 up or down, a soul
+    /// campfire only lit). The game's piglins don't flee repellents yet;
+    /// this is only the call.
+    pub(crate) fn piglin_mood<W: super::MobWorld + ?Sized>(&self, world: &W, ctx: &super::Ctx) -> Option<Cue> {
+        if self.sees_loved_item_holder(world, ctx) {
+            return Some(Cue::PiglinJealous);
+        }
+        let at = self.pos.floor().as_ivec3();
+        for dy in -4..=4 {
+            for dz in -8..=8 {
+                for dx in -8..=8 {
+                    let Some(b) = world.block(at + glam::IVec3::new(dx, dy, dz)) else { continue };
+                    let repels = match b.name() {
+                        "soul fire" | "soul torch" | "soul wall torch" | "soul lantern" => true,
+                        "soul campfire" => crate::world::utilities::campfire_of(b).is_some_and(|c| c.lit),
+                        _ => false,
+                    };
+                    if repels {
+                        return Some(Cue::PiglinRetreat);
+                    }
+                }
+            }
+        }
+        None
+    }
+
     /// R16b: `cue` at its volume and this mob's `getVoicePitch` (`1 ± 0.2`
     /// triangular; a baby's 0.5 higher), from the mob's own sound stream.
     pub(crate) fn voice_cue(&mut self, cue: Cue) -> MobSound {
@@ -119,7 +150,7 @@ impl Mob {
     /// goat, an angry zoglin, zombified piglin, piglin brute, piglin or
     /// hoglin, and a piglin or hoglin running away (or turning) and a
     /// piglin admiring gold or celebrating.
-    fn state_ambient(&self) -> Option<Cue> {
+    pub(crate) fn state_ambient(&self) -> Option<Cue> {
         use Cue as C;
         let water = self.in_water;
         let n = self.nether.as_deref();
@@ -145,6 +176,19 @@ impl Mob {
             MobKind::Piglin if n.is_some_and(|n| n.dancing) => C::PiglinCelebrate,
             MobKind::Hoglin if fighting => C::HoglinAngry,
             MobKind::Hoglin if retreating => C::HoglinRetreat,
+            // R16c: `Villager.getAmbientSound` and the wandering trader's
+            // while a player trades with them.
+            MobKind::Villager if self.villager.as_ref().is_some_and(|v| v.trading) => C::VillagerTrade,
+            MobKind::WanderingTrader if self.villager.as_ref().is_some_and(|v| v.trading) => C::WanderingTraderTrade,
+            // `Panda.getAmbientSound` by its gene, and an angry bee's loop
+            // (`BeeAggressiveSoundInstance`; the bee's loop plays as its call).
+            MobKind::Panda if self.panda.as_ref().is_some_and(|s| s.variant() == super::panda::Gene::Aggressive) => {
+                C::PandaAggressiveAmbient
+            }
+            MobKind::Panda if self.panda.as_ref().is_some_and(|s| s.variant() == super::panda::Gene::Worried) => {
+                C::PandaWorriedAmbient
+            }
+            MobKind::Bee if self.bee.as_ref().is_some_and(|s| s.anger > 0) => C::BeeLoopAggressive,
             _ => return None,
         })
     }
@@ -157,6 +201,10 @@ impl Mob {
         let screaming = self.animal.as_ref().is_some_and(|a| a.screaming);
         let cue = match sound {
             MobSound::Hurt(MobKind::Goat) if screaming => C::GoatScreamingHurt,
+            // R16c: `Creaking.getHurtSound` while bound to its heart.
+            MobSound::Hurt(MobKind::Creaking) if self.creaking.as_ref().is_some_and(|s| s.home.is_some()) => {
+                C::CreakingSway
+            }
             // `Armadillo.getHurtSound` rolled up.
             MobSound::Hurt(MobKind::Armadillo) if self.armadillo.as_deref().is_some_and(|s| s.scared()) => {
                 C::ArmadilloHurtReduced
@@ -318,6 +366,11 @@ impl Entities {
         self.pending_sounds.push(EntityEvent::Sound { sound: MobSound::Event(cue), pos });
     }
 
+    /// R16c: any entity sound at `pos`, reported with the next update's.
+    pub fn play_sound_at(&mut self, sound: MobSound, pos: DVec3) {
+        self.pending_sounds.push(EntityEvent::Sound { sound, pos });
+    }
+
     /// R16b: `playEatingSound` for an animal fed by hand (`Animal.mobInteract`
     /// and `TamableAnimal.feed`): the cat's set's `eat`, the pig's, goat's,
     /// sniffer's, armadillo's, nautiluses' and the sulfur cube's own; the
@@ -369,6 +422,8 @@ pub fn eating_cue(m: &Mob) -> Option<Cue> {
         MobKind::Nautilus if baby => C::BabyNautilusEat,
         MobKind::Nautilus => C::NautilusEat,
         MobKind::ZombieNautilus => C::ZombieNautilusEat,
+        // R16c: `Strider.mobInteract`'s `STRIDER_EAT` (1, `1 ± 0.2`).
+        MobKind::Strider => C::StriderEat,
         _ => return None,
     })
 }

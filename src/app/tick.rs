@@ -11,6 +11,9 @@ impl Game {
         // v1.0 second gap round R8b: the curse's particle ages and goes.
         self.elder_curse = self.elder_curse.map(|a| a + 1).filter(|&a| a < crate::entity::model::CURSE_TICKS);
         self.tick_attended();
+        // R16c: the merchant's yes or no as its payment slots change.
+        self.trade_notify();
+        self.mount_gear_notify();
         self.tick_levels(false);
         self.take_pearl_trip();
         self.open_waiting_levels();
@@ -195,6 +198,23 @@ impl Game {
             let top = self.session.player.collision_shape().aabb(self.session.player.pos).1.y;
             self.world.douse_in_cauldron(self.session.player.pos, top);
         }
+        self.air_bubble_pops();
+        // R16c: `MobEffect.onEffectAdded`'s sound as Bad Omen or Raid Omen
+        // is newly given (`PLAYERS`, 1, 1, at the player).
+        for effect in self.session.vitals.effects.take_added_sounds() {
+            use voxelcraft::simulation::effects::Effect;
+            let cue = match effect {
+                Effect::RaidOmen => voxelcraft::event_cues::Cue::RaidOmenAdded,
+                _ => voxelcraft::event_cues::Cue::BadOmenAdded,
+            };
+            self.audio.play_event(cue, None, Some(crate::audio::SoundSource::Players));
+        }
+        // R16c: `playEntityOnFireExtinguishedSound` as water, rain or powder
+        // snow puts the player's fire out (`PLAYERS`, 0.7, `1.6 + (r - r) × 0.4`).
+        if burning && !self.session.vitals.burning() && (env.in_water || env.wet || env.in_powder_snow) {
+            let cue = voxelcraft::event_cues::Cue::GenericExtinguishFire;
+            self.audio.play_event(cue, None, Some(crate::audio::SoundSource::Players));
+        }
         use voxelcraft::simulation::damage::Cause;
         // v1.0 R2: Poison (magic) and Wither through the full hurt path,
         // first, as the rule tick's effects came first before.
@@ -202,7 +222,14 @@ impl Game {
             [(hurts.poison, Cause::MAGIC), (hurts.wither, Cause::WITHER), (hurts.magic, Cause::MAGIC)]
         {
             if damage > 0.0 {
+                let before = self.session.vitals.health;
                 self.damage_player_armored(damage, cause);
+                // R16c: `lavaHurt`'s `GENERIC_BURN` on a hit that hurt
+                // (`PLAYERS`, 0.4, `2 + r × 0.4`).
+                if cause == Cause::LAVA && self.session.vitals.health < before {
+                    let cue = voxelcraft::event_cues::Cue::GenericBurn;
+                    self.audio.play_event(cue, None, Some(crate::audio::SoundSource::Players));
+                }
             }
         }
         if hurts.freeze > 0.0 {
@@ -287,6 +314,7 @@ impl Game {
         self.explode_anchors();
         self.ride_minecarts(input);
         self.minecart_sounds();
+        self.riding_mob_sounds();
         // Detectors share Java's skyDarken with spawning, then apply the sun
         // angle themselves (DaylightDetectorBlock.updateSignalStrength).
         let ticks = (self.day_time.rem_euclid(1.) * 24000.).floor() as u32;
@@ -478,5 +506,33 @@ impl Game {
         self.tick_particles();
         (self.day_time, self.day_count) =
             crate::simulation::advance_day(self.day_time, self.day_count, dt, &self.gamerules);
+    }
+}
+
+impl Game {
+    /// R16c: `Hud.extractAirBubbles`' pop sound: under water, as the air
+    /// supply crosses into another bubble that is popping (the bubble two
+    /// ticks of air ahead is gone), `BUBBLE_POP` once per bubble at the
+    /// player (`PLAYERS`), louder and higher as the bar empties:
+    /// `0.5 + 0.1 × max(0, empty - 2)` and `1 + 0.1 × max(0, empty - 4)`.
+    pub(super) fn air_bubble_pops(&mut self) {
+        let under = self.session.player.head_in_water(&self.world);
+        let max = voxelcraft::simulation::survival::MAX_AIR * 20.0;
+        let air = (self.session.vitals.air * 20.0).round().clamp(0.0, max);
+        if !under {
+            self.bubble_popped = 0;
+            return;
+        }
+        let bubble = |offset: f32| ((air + offset) * 10.0 / max).ceil() as i32;
+        let (full, popping) = (bubble(-2.0), bubble(0.0));
+        let delay = if air != 0.0 { 1.0 } else { 0.0 };
+        let empty = 10 - bubble(delay);
+        if full != popping && (1..=10).contains(&popping) && self.bubble_popped != popping {
+            self.bubble_popped = popping;
+            let volume = 0.5 + 0.1 * (empty - 2).max(0) as f32;
+            let pitch = 1.0 + 0.1 * (empty - 4).max(0) as f32;
+            let cue = voxelcraft::event_cues::Cue::HudBubblePop;
+            self.audio.play_event_with(cue, None, Some(crate::audio::SoundSource::Players), volume, pitch);
+        }
     }
 }

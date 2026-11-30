@@ -1599,6 +1599,12 @@ impl Entities {
             s.spit_time = 40;
             let spit = super::thrown::Thrown::spit(mouth, target, m.uid, &mut self.rng);
             self.sculk.shot(mouth, crate::world::vibration::EventSource::mob(m.uid));
+            // R16c: `Llama.spit`'s `LLAMA_SPIT` (1, `1 ± 0.2`) at the llama.
+            let at = m.pos;
+            self.pending_sounds.push(super::EntityEvent::Sound {
+                sound: super::MobSound::Event(crate::event_cues::Cue::LlamaSpit),
+                pos: at,
+            });
             let m = &mut self.mobs[i];
             m.attack_cooldown = 2.0;
             m.attack_anim = 0.3;
@@ -1849,6 +1855,11 @@ impl Entities {
         if held == Some(Item::SADDLE) && s.tame && !s.saddled() && !m.baby && kind != MobKind::Llama {
             s.slots[0] = Some(Stack::new(Item::SADDLE, 1));
             consume = true;
+            // R16c: `onEquipItem`'s `getEquipSound(SADDLE)` (1, 1, the
+            // animal's category).
+            if let Some(cue) = saddle_cue(kind, m.in_water) {
+                self.pending_sounds.push(super::EntityEvent::Sound { sound: super::MobSound::Event(cue), pos: m.pos });
+            }
         } else if let Some(item) = held
             && (matches!(kind, MobKind::SkeletonHorse | MobKind::ZombieHorse | MobKind::Horse | MobKind::Llama)
                 || super::nautilus::is_nautilus(kind))
@@ -1867,11 +1878,15 @@ impl Entities {
             // v1.0 second gap round R3: `onEquipItem`'s equip sound for
             // horse or nautilus armor (`entity.horse.armor`,
             // `item.armor.equip_nautilus`), in the animal's category.
-            if previous.is_none_or(|p| Stack { damage: 0, ..p } != Stack { damage: 0, ..worn })
-                && let Some(cue) = crate::combat_cues::Cue::equip(item)
-            {
-                self.pending_sounds
-                    .push(super::EntityEvent::Sound { sound: super::MobSound::MobEquip(cue, false), pos });
+            if previous.is_none_or(|p| Stack { damage: 0, ..p } != Stack { damage: 0, ..worn }) {
+                if let Some(cue) = crate::combat_cues::Cue::equip(item) {
+                    self.pending_sounds
+                        .push(super::EntityEvent::Sound { sound: super::MobSound::MobEquip(cue, false), pos });
+                } else if kind == MobKind::Llama {
+                    // R16c: a carpet's `Equippable.llamaSwag` equip sound.
+                    let sound = super::MobSound::Event(crate::event_cues::Cue::LlamaSwag);
+                    self.pending_sounds.push(super::EntityEvent::Sound { sound, pos });
+                }
             }
             if let Some(stack) = previous {
                 let count = inventory.add_stack(stack);
@@ -2198,6 +2213,23 @@ impl Entities {
         self.vehicle_slots(id).is_some()
             && aabb.is_some_and(|(min, max)| crate::physics::box_distance_squared(eye, min, max) < range * range)
     }
+}
+
+/// R16c: `getEquipSound(SADDLE)` for a saddle put on `kind`: the horse
+/// family's (`AbstractHorse`), the camels', the pig's and the nautiluses'
+/// (`AbstractNautilus`: its underwater one in water). Striders' has no
+/// subtitle and plays nothing here.
+pub fn saddle_cue(kind: MobKind, in_water: bool) -> Option<crate::event_cues::Cue> {
+    use crate::event_cues::Cue as C;
+    Some(match kind {
+        MobKind::Camel => C::CamelSaddle,
+        MobKind::CamelHusk => C::CamelHuskSaddle,
+        MobKind::Pig => C::PigSaddle,
+        k if super::nautilus::is_nautilus(k) && in_water => C::NautilusSaddleUnderwaterEquip,
+        k if super::nautilus::is_nautilus(k) => C::NautilusSaddleEquip,
+        k if equine(k) => C::HorseSaddle,
+        _ => return None,
+    })
 }
 
 #[cfg(test)]

@@ -269,9 +269,21 @@ pub(super) fn upkeep<W: MobWorld + ?Sized>(
             a.target = player_id;
             a.mob_target = mob_id;
             a.beam = Some(to);
+            let charged = a.charge;
             a.charge += dt;
             m.yaw = ((to.z - eye.z) as f32).atan2((to.x - eye.x) as f32);
             let duration = if elder { 3.0 } else { 4.0 };
+            // R16c: `GuardianAttackSoundInstance` while the beam charges: a
+            // loop heard without distance (`HOSTILE`) at `scale²` and pitch
+            // `0.7 + 0.5 × scale` of the charge so far, played as a stretch
+            // every five ticks.
+            if a.charge > 0.0 && (charged / 0.25).floor() != (a.charge / 0.25).floor() {
+                let scale = (a.charge / duration).clamp(0.0, 1.0);
+                let volume = (scale * scale * 1000.0) as u16;
+                let pitch = ((0.7 + 0.5 * scale) * 1000.0) as u16;
+                let sound = super::MobSound::EventWith(crate::event_cues::Cue::GuardianAttack, volume, pitch);
+                events.push(EntityEvent::Sound { sound, pos: m.pos });
+            }
             if a.charge >= duration {
                 let magic = if m.difficulty == Difficulty::Hard { 3.0 } else { 1.0 };
                 let physical = if elder { 8.0 } else { 6.0 };
@@ -581,6 +593,9 @@ fn axolotl<W: MobWorld + ?Sized>(
                 knockback: delta.normalize_or_zero() * 0.3,
                 melee: true,
             });
+            // R16c: `playAttackSound`'s `AXOLOTL_ATTACK` (1, 1).
+            let sound = super::MobSound::Event(crate::event_cues::Cue::AxolotlAttack);
+            events.push(EntityEvent::Sound { sound, pos: m.pos });
         }
         let s = m.goal_speed(0.6);
         return (m.pursue(w, pos, s, true, true, rng), s);

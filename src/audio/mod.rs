@@ -20,6 +20,7 @@ mod bundle;
 mod combat;
 mod crafter;
 pub mod creatures;
+mod cue_sounds;
 mod dsp;
 mod environment;
 pub mod event_sounds;
@@ -447,6 +448,16 @@ impl Audio {
         let distance = sound.java_range() / sound.java_loudness().max(1.0);
         let source = source.unwrap_or(sound.source());
         self.play_ranged(source, sound, pos, volume.min(1.0), (pitch, pitch), distance * volume.max(1.0));
+    }
+
+    /// R16c: an event cue placed at `pos` but heard without falling off
+    /// with distance (Java's `Attenuation.NONE`), at its own volume and
+    /// pitch roll.
+    pub fn play_event_unattenuated(&mut self, cue: voxelcraft::event_cues::Cue, pos: DVec3) {
+        let pitch = cue.pitch().roll(self.rng.f32(), self.rng.f32());
+        let sound = Sound::Event(cue);
+        let volume = cue.volume().min(1.0);
+        self.play_ranged(sound.source(), sound, Some(pos), volume, (pitch, pitch), 1.0e6);
     }
 
     /// v1.0 second gap round R16: a uniform roll in `0..1` (Java's

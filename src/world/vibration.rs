@@ -657,6 +657,13 @@ impl World {
             return false;
         }
         let eggs = super::overworld_blocks::egg_count(from).is_some();
+        // R16c: `TurtleEggBlock.decreaseEggs`' `TURTLE_EGG_BREAK` as a mob
+        // tramples one, and the turtle's `TURTLE_LAY_EGG` as it lays.
+        if eggs {
+            self.block_cue_sound(cell, crate::event_cues::Cue::TurtleEggBreak);
+        } else if from == Block::AIR && super::overworld_blocks::egg_count(to).is_some() {
+            self.block_cue_sound(cell, crate::event_cues::Cue::TurtleLayEgg);
+        }
         let (event, affected) = if from == Block::AIR {
             (GameEvent::BlockPlace, to)
         } else if to == Block::AIR || eggs {

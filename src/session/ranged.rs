@@ -96,6 +96,15 @@ pub enum Ranged {
         from: DVec3,
         cue: Option<crate::weapons::Cue>,
     },
+    /// R16c: a crossbow's charging sound (`CrossbowItem.onUseTick`): the
+    /// start at a fifth of the charge (the Quick Charge level's own, 1 to
+    /// 3, else `loading_start`), the middle at half (`loading_middle`,
+    /// none with Quick Charge).
+    CrossbowCharging {
+        from: DVec3,
+        quick: u8,
+        middle: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -264,6 +273,18 @@ impl PlayerSession {
             return self.load_crossbow(slot);
         }
         self.ranged.draw = Some((slot, ticks + 1));
+        // R16c: `onUseTick`'s charging sounds, by the share of the charge
+        // the ticks used so far make.
+        if held == Some(Item::CROSSBOW) && charge > 0 {
+            let quick =
+                self.inventory.get(slot).map_or(0, |s| s.active_enchants().level(Enchantment::QuickCharge)).min(3);
+            let share = |t: u32| t as f32 / charge as f32;
+            let crossed = |at: f32| share(ticks) >= at && (ticks == 0 || share(ticks - 1) < at);
+            let middle = quick == 0 && crossed(0.5);
+            if crossed(0.2) || middle {
+                return Some(self.shot(Ranged::CrossbowCharging { from: self.player.pos, quick, middle }, None));
+            }
+        }
         None
     }
 

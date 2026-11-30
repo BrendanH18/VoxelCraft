@@ -678,6 +678,9 @@ pub struct Effects {
     /// Java doesn't save either): kept through a merge, as
     /// `LivingEntity.forceAddEffect` copies it to the replacing instance.
     darkness_blend: Blend,
+    /// R16c: effects newly added whose `MobEffect.withSoundOnAdded` plays
+    /// (Bad Omen's and Raid Omen's), for the game to play; not saved.
+    added_sounds: Vec<Effect>,
 }
 
 /// Java 26.3's `MobEffectInstance.BlendState`: the factor the client fades
@@ -798,6 +801,12 @@ fn mth_clamp(value: i32, min: i32, max: i32) -> i32 {
 }
 
 impl Effects {
+    /// R16c: the effects added since the last call whose Java effect plays
+    /// a sound as it is added (`event.mob_effect.bad_omen`, `raid_omen`).
+    pub fn take_added_sounds(&mut self) -> Vec<Effect> {
+        std::mem::take(&mut self.added_sounds)
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = &Active> {
         self.active.iter()
     }
@@ -901,6 +910,10 @@ impl Effects {
             }
             None => {
                 self.active.push(new);
+                // R16c: `onEffectAdded`'s `soundOnAdded`.
+                if matches!(effect, Effect::BadOmen | Effect::RaidOmen) && self.added_sounds.len() < 8 {
+                    self.added_sounds.push(effect);
+                }
                 true
             }
         };

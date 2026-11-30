@@ -7,7 +7,7 @@ use super::dsp::{self, Biquad, Mode, Rng, add_mode, crackle, mix_into, noise, sa
 use voxelcraft::event_cues::Cue;
 
 /// A damped knock: a body mode under a short band of noise.
-fn knock(rng: &mut Rng, secs: f32, body: f32, bright: f32, ring: f32) -> Vec<f32> {
+pub(super) fn knock(rng: &mut Rng, secs: f32, body: f32, bright: f32, ring: f32) -> Vec<f32> {
     let mut out = noise(rng, samples(secs), |t| dsp::ad(t, 0.002, secs * 0.15) * 0.7);
     Biquad::bandpass(bright, 1.0).run(&mut out);
     add_mode(
@@ -19,7 +19,7 @@ fn knock(rng: &mut Rng, secs: f32, body: f32, bright: f32, ring: f32) -> Vec<f32
 }
 
 /// A scrape: grainy noise dragged through a moving band.
-fn scrape(rng: &mut Rng, secs: f32, from: f32, to: f32, grain: (f32, f32)) -> Vec<f32> {
+pub(super) fn scrape(rng: &mut Rng, secs: f32, from: f32, to: f32, grain: (f32, f32)) -> Vec<f32> {
     let mut out = crackle(rng, samples(secs), grain, |t| 2200.0 * dsp::ad(t, secs * 0.2, secs * 0.4));
     let mid = (from + to) * 0.5;
     Biquad::bandpass(mid, 0.9).run(&mut out);
@@ -27,7 +27,7 @@ fn scrape(rng: &mut Rng, secs: f32, from: f32, to: f32, grain: (f32, f32)) -> Ve
 }
 
 /// A swish of air: band-passed noise swelling and fading.
-fn swish(rng: &mut Rng, secs: f32, centre: f32, q: f32) -> Vec<f32> {
+pub(super) fn swish(rng: &mut Rng, secs: f32, centre: f32, q: f32) -> Vec<f32> {
     let mut out = noise(rng, samples(secs), |t| {
         let x = t / secs;
         (x * std::f32::consts::PI).sin().powf(1.5)
@@ -37,7 +37,7 @@ fn swish(rng: &mut Rng, secs: f32, centre: f32, q: f32) -> Vec<f32> {
 }
 
 /// Bubbles: rising damped modes, `count` of them over `secs`.
-fn bubbles(out: &mut [f32], rng: &mut Rng, secs: f32, count: u32, pitch: f32, amp: f32) {
+pub(super) fn bubbles(out: &mut [f32], rng: &mut Rng, secs: f32, count: u32, pitch: f32, amp: f32) {
     for _ in 0..count {
         let at = samples(rng.range(0.0, secs * 0.85));
         let f = pitch * rng.range(0.7, 1.5);
@@ -46,7 +46,7 @@ fn bubbles(out: &mut [f32], rng: &mut Rng, secs: f32, count: u32, pitch: f32, am
 }
 
 /// A glint: a few high partials ringing out.
-fn glint(out: &mut [f32], at: f32, base: f32, amp: f32) {
+pub(super) fn glint(out: &mut [f32], at: f32, base: f32, amp: f32) {
     let start = samples(at);
     for (k, a) in [(1.0, 1.0), (2.7, 0.5), (5.1, 0.25)] {
         add_mode(out, start, Mode { freq: base * k, amp: amp * a, tau: 0.12, glide: 1.0, glide_tau: 1.0 });
@@ -54,7 +54,7 @@ fn glint(out: &mut [f32], at: f32, base: f32, amp: f32) {
 }
 
 /// A pour: hiss through a low band with bubbles in it.
-fn pour(rng: &mut Rng, secs: f32, band: f32, bubble: f32, count: u32) -> Vec<f32> {
+pub(super) fn pour(rng: &mut Rng, secs: f32, band: f32, bubble: f32, count: u32) -> Vec<f32> {
     let mut out = noise(rng, samples(secs), |t| dsp::ad(t, 0.03, secs * 0.35) * 0.6);
     Biquad::bandpass(band, 0.8).run(&mut out);
     bubbles(&mut out, rng, secs, count, bubble, 0.5);
@@ -62,7 +62,7 @@ fn pour(rng: &mut Rng, secs: f32, band: f32, bubble: f32, count: u32) -> Vec<f32
 }
 
 /// A voiced blip: a short tone gliding from `from` to `to` Hz.
-fn blip(rng: &mut Rng, secs: f32, from: f32, to: f32, buzz: f32) -> Vec<f32> {
+pub(super) fn blip(rng: &mut Rng, secs: f32, from: f32, to: f32, buzz: f32) -> Vec<f32> {
     let mut out = vec![0.0; samples(secs)];
     add_mode(&mut out, 0, Mode { freq: from, amp: 1.0, tau: secs * 0.4, glide: to / from, glide_tau: secs * 0.3 });
     if buzz > 0.0 {
@@ -74,7 +74,7 @@ fn blip(rng: &mut Rng, secs: f32, from: f32, to: f32, buzz: f32) -> Vec<f32> {
 }
 
 /// A shimmering warp (teleports): a swept band with a glassy tail.
-fn warp(rng: &mut Rng, secs: f32, from: f32, to: f32, tail: f32) -> Vec<f32> {
+pub(super) fn warp(rng: &mut Rng, secs: f32, from: f32, to: f32, tail: f32) -> Vec<f32> {
     let n = samples(secs);
     let mut out = noise(rng, n, |t| dsp::ad(t, secs * 0.1, secs * 0.3));
     // A crude swept band: two passes at the ends of the sweep.
@@ -146,6 +146,10 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Vec<f32> {
     }
     // R16b: wolves' and cats' sound sets, the pufferfish and animated blocks.
     if let Some(out) = super::pet_sounds::render(cue, rng) {
+        return out;
+    }
+    // R16c: the events R16b left never played.
+    if let Some(out) = super::cue_sounds::render(cue, rng) {
         return out;
     }
     let (out, peak) = match cue {

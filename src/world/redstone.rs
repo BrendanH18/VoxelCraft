@@ -967,6 +967,8 @@ impl World {
                         let history = self.redstone.toggles.entry(p).or_default();
                         history.push_back(now);
                         if history.len() >= 8 {
+                            // R16c: level event 1502's fizz.
+                            self.block_cue_sound(p, crate::event_cues::Cue::RedstoneTorchBurnout);
                             self.schedule_redstone(p, 160, priority::NORMAL);
                         }
                     }
@@ -1008,6 +1010,8 @@ impl World {
                     self.update_attached_neighbours(p, mount);
                     // `ButtonBlock.checkPressed` releasing: no arrow, no source.
                     self.emit_block_event(p, GameEvent::BlockDeactivate, EventSource::NONE, None);
+                    // R16c: and `playSound(null, …, false)`: the set's click off.
+                    self.block_cue_sound(p, crate::event_cues::Cue::button(b.name(), false));
                 } else {
                     self.schedule_redstone(p, 30, priority::NORMAL);
                 }
@@ -1388,6 +1392,21 @@ impl World {
             _ => None,
         };
         let used = self.use_redstone_inner(p, b);
+        // R16c: `LeverBlock.playSound`, `ButtonBlock.press`'s click on and
+        // `ComparatorBlock.useWithoutItem`'s click, at their pitches.
+        if used {
+            use crate::event_cues::Cue;
+            match r::component(b) {
+                Some(Component::Lever { on, .. }) => {
+                    self.block_cue_sound_at(p, Cue::LeverClick, if on { 0.5 } else { 0.6 })
+                }
+                Some(Component::Button { on: false, .. }) => self.block_cue_sound(p, Cue::button(b.name(), true)),
+                Some(Component::Comparator { subtract, .. }) => {
+                    self.block_cue_sound_at(p, Cue::ComparatorClick, if subtract { 0.5 } else { 0.55 })
+                }
+                _ => {}
+            }
+        }
         if used && let Some(event) = event {
             // The daylight detector names its new state (`Context.of(player, newState)`).
             let affected = (event == GameEvent::BlockChange).then(|| self.get_block(p)).flatten();
@@ -1686,6 +1705,11 @@ impl World {
     /// neighbour updates, then update around the plate and below it.
     pub(super) fn set_plate(&mut self, p: IVec3, b: Block, kind: u8, power: u8) {
         let next = keep_wood(b, r::plate(kind, power));
+        // R16c: `checkPressed`'s click as the plate goes down or comes up.
+        let was = matches!(r::component(b), Some(Component::Plate { power: old, .. }) if old > 0);
+        if was != (power > 0) {
+            self.block_cue_sound(p, crate::event_cues::Cue::pressure_plate(b.name(), power > 0));
+        }
         if next != b {
             self.set_block_flags(p, next, flags::UPDATE_CLIENTS);
             self.update_neighbors_at(p);

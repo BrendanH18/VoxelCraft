@@ -310,6 +310,8 @@ impl Mob {
             let s = self.breeze.as_mut().unwrap();
             s.walk_target = Some(goal);
             s.walk_left = b::SLIDE_MIN + rng.next_int(b::SLIDE_MAX - b::SLIDE_MIN + 1);
+            // R16c: `SlideToTargetSink.start`'s `BREEZE_SLIDE` (1, 1).
+            events.push(EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::BreezeSlide), pos });
             let _ = eye;
         }
         (None, 0.0)

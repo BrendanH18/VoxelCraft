@@ -1503,6 +1503,11 @@ impl Mob {
         self.brain_find(world, ctx, Sel::LovedItemPlayer, 16.0).is_some()
     }
 
+    /// R16c: [`Mob::find_closest_loved`] for the piglin's jealous call.
+    pub(crate) fn sees_loved_item_holder<W: MobWorld + ?Sized>(&self, world: &W, ctx: &Ctx) -> bool {
+        self.find_closest_loved(world, ctx)
+    }
+
     /// `Sniffer.canSniff`'s conditions the game tracks: not tempted,
     /// panicking, in water, in love, riding or leashed, and on the ground.
     fn sniffer_can_sniff(&self, ctx: &Ctx) -> bool {

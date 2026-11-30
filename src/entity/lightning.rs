@@ -61,6 +61,15 @@ impl Mob {
             if self.water_conversion.tick(wet) {
                 // `ConversionParams.single(..., true, true)` keeps equipment,
                 // name, age, persistence, effects, identity and passengers.
+                // R16c: `Zombie.doUnderWaterConversion`'s level event 1040
+                // (`ZOMBIE_CONVERTED_TO_DROWNED`) or the husk's 1041
+                // (`HUSK_CONVERTED_TO_ZOMBIE`).
+                let cue = if self.kind == MobKind::Husk {
+                    crate::event_cues::Cue::HuskConvertedToZombie
+                } else {
+                    crate::event_cues::Cue::ZombieConvertedToDrowned
+                };
+                self.cry_after = Some(super::MobSound::Event(cue));
                 self.kind = if self.kind == MobKind::Husk { MobKind::Zombie } else { MobKind::Drowned };
                 self.health = self.kind.max_health();
                 self.water_conversion = WaterConversion::default();

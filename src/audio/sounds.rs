@@ -898,6 +898,7 @@ impl Sound {
                     Category::Neutral => SoundSource::Neutral,
                     Category::Hostile => SoundSource::Hostile,
                     Category::Players => SoundSource::Players,
+                    Category::Weather => SoundSource::Weather,
                 }
             }
             Sound::Environment(voxelcraft::env_cues::Cue::LightningImpact) => SoundSource::Weather,

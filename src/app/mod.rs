@@ -208,6 +208,8 @@ struct Game {
     lightmap_clock: voxelcraft::atmosphere::LightmapClock,
     /// v1.0 R15b: the End's flashes (`EndFlashState`).
     end_flash: voxelcraft::atmosphere::EndFlash,
+    /// R16c: ticks until the last End flash's sound (`playDelayed(…, 30)`).
+    end_flash_sound: Option<u8>,
     /// Shift / Ctrl state (shift-click, Ctrl+Q, sneak-placing).
     modifiers: winit::keyboard::ModifiersState,
     mouse_grabbed: bool,
@@ -248,6 +250,15 @@ struct Game {
     work_scroll: usize,
     /// v1.0 R17c: the merchant screen's scroller is held (`isDragging`).
     trade_drag: bool,
+    /// R16c: the merchant and payment slots last seen, so a change sounds
+    /// `notifyTradeUpdated` whichever input made it.
+    trade_seen: Option<(u64, [Option<crate::inventory::Stack>; 2])>,
+    /// R16c: the mount and its saddle and body slots last seen on its
+    /// screen, so gear put on there sounds as `onEquipItem` plays it.
+    mount_seen: Option<(u32, [Option<crate::item::Item>; 2])>,
+    /// R16c: `Hud.lastBubblePopSoundPlayed`, the air bubble whose pop last
+    /// sounded (0 out of water).
+    bubble_popped: i32,
     /// Mouse position in physical pixels (for the inventory screen).
     cursor_px: (f32, f32),
     /// The host player's hands and open screen.
@@ -2050,14 +2061,17 @@ impl Game {
             }
         }
         for (pos, sound) in std::mem::take(&mut self.world.trip_sounds) {
-            // The existing click, at Java's volume 0.4 and the hook's pitch.
-            self.audio.play_in(
-                crate::audio::SoundSource::Blocks,
-                crate::audio::sounds::Sound::Click,
-                Some(pos.as_dvec3() + glam::DVec3::splat(0.5)),
-                0.4,
-                sound.pitch(),
-            );
+            // R16c: the hook's own events (`TripWireHookBlock.emitState`),
+            // at Java's volume 0.4 and pitch (the shared click before).
+            use crate::world::gadgets::TripSound as T;
+            use voxelcraft::event_cues::Cue as C;
+            let cue = match sound {
+                T::ClickOn => C::TripwireClickOn,
+                T::ClickOff => C::TripwireClickOff,
+                T::Attach => C::TripwireAttach,
+                T::Detach => C::TripwireDetach,
+            };
+            self.audio.play_event(cue, Some(pos.as_dvec3() + glam::DVec3::splat(0.5)), None);
         }
     }
 

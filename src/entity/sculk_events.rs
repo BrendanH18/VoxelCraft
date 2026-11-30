@@ -256,6 +256,11 @@ impl Entities {
             } else if support.is_none() && flapping(m, watch) {
                 // v1.0 Track 9: `Entity.processFlappingMovement` over air.
                 w.emit_game_event(m.pos, GameEvent::Flap, source, None);
+                // R16c: and `Parrot.onFlap`'s `PARROT_FLY` (0.15, 1).
+                if m.kind == MobKind::Parrot {
+                    let sound = super::MobSound::Event(crate::event_cues::Cue::ParrotFly);
+                    self.pending_sounds.push(super::EntityEvent::Sound { sound, pos: m.pos });
+                }
             }
             // `checkFallDamage`: landing after any fall.
             if m.on_ground {

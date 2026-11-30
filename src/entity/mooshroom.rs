@@ -35,6 +35,8 @@ impl Mob {
             && let Some(s) = &mut self.mooshroom
         {
             s.brown = !s.brown;
+            // R16c: `MushroomCow.thunderHit`'s `MOOSHROOM_CONVERT` (2, 1).
+            self.cry_after = Some(super::MobSound::Event(crate::event_cues::Cue::MooshroomConvert));
         }
     }
 }

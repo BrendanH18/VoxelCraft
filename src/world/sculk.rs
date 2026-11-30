@@ -823,6 +823,12 @@ impl World {
             self.emit_game_event(player.pos, GameEvent::Splash, source, None);
         }
         if player.bounced {
+            // R16c: `ShelfMushroomBlock.bounceOn`'s `SHELF_MUSHROOM_BOUNCE`
+            // (1, 1) for the block that bounced the player.
+            let cell = (player.pos - glam::DVec3::Y * 0.500_001).floor().as_ivec3();
+            if self.get_block(cell).is_some_and(|b| super::gen5_blocks::shelf_of(b).is_some()) {
+                self.block_cue_sound(cell, crate::event_cues::Cue::ShelfMushroomBounce);
+            }
             self.emit_game_event(player.pos, GameEvent::Bounce, source, None);
         }
         watch.glide_ticks = if player.fall_flying { watch.glide_ticks + 1 } else { 0 };

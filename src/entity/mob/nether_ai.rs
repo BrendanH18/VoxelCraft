@@ -344,6 +344,17 @@ impl Mob {
                 }
                 Foe::Mob(target) => EntityEvent::MobHit { target, attacker: self.uid, damage, knockback, melee: true },
             });
+            // R16c: `Hoglin.doHurtTarget`'s and `Zoglin.doHurtTarget`'s
+            // `makeSound(…_ATTACK)` (the voice pitch).
+            if tusks {
+                let cue = if self.kind == MobKind::Zoglin {
+                    crate::event_cues::Cue::ZoglinAttack
+                } else {
+                    crate::event_cues::Cue::HoglinAttack
+                };
+                let sound = self.voice_cue(cue);
+                events.push(EntityEvent::Sound { sound, pos: self.pos });
+            }
             if let Foe::Player(id) = foe
                 && let Some(target) = ctx.players.iter().find(|t| t.id == id)
             {
