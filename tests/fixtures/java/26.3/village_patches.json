@@ -1,0 +1,266 @@
+{
+ "_comment": "v1.0 second gap round R8c: the placed features Java 26.3's village pools name as feature elements (worldgen/placed_feature/{flower_plain,patch_berry_bush,patch_taiga_grass,patch_cactus}.json with worldgen/feature/{flower_plain,berry_bush,taiga_grass,cactus}.json and worldgen/block_state_provider/flower_plain.json inlined), written by hand from the 26.3 client jar (SHA-1 e877b6a07acd633fb3bb475002175cec036e7b87) in vegetation.json's form (namespaces dropped).",
+ "patches": {
+  "flower_plain": {
+   "feature": {
+    "to_place": {
+     "default_state": "dandelion",
+     "high_chance": 0.33333334,
+     "high_states": [
+      "poppy",
+      "azure_bluet",
+      "oxeye_daisy",
+      "cornflower"
+     ],
+     "low_states": [
+      "orange_tulip",
+      "red_tulip",
+      "pink_tulip",
+      "white_tulip"
+     ],
+     "noise": {
+      "base_amplitude": 0.955388882960065,
+      "base_octave": 0
+     },
+     "scale": 0.005,
+     "seed": 2345,
+     "threshold": -0.8,
+     "type": "noise_threshold"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "count": 64,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 6,
+      "min": -6,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 2,
+      "min": -2,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 6,
+      "min": -6,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_berry_bush": {
+   "feature": {
+    "to_place": {
+     "id": "sweet_berry_bush",
+     "properties": {
+      "age": "3"
+     }
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "count": 96,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "predicates": [
+       {
+        "tag": "air",
+        "type": "matching_block_tag"
+       },
+       {
+        "blocks": "grass_block",
+        "offset": [
+         0,
+         -1,
+         0
+        ],
+        "type": "matching_blocks"
+       }
+      ],
+      "type": "all_of"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_cactus": {
+   "feature": {
+    "allowed_placement": {
+     "tag": "air",
+     "type": "matching_block_tag"
+    },
+    "direction": "up",
+    "layers": [
+     {
+      "height": {
+       "max_inclusive": 3,
+       "min_inclusive": 1,
+       "type": "biased_to_bottom"
+      },
+      "provider": {
+       "id": "cactus",
+       "properties": {
+        "age": "0"
+       }
+      }
+     },
+     {
+      "height": {
+       "distribution": [
+        {
+         "data": 0,
+         "weight": 3
+        },
+        {
+         "data": 1,
+         "weight": 1
+        }
+       ],
+       "type": "weighted_list"
+      },
+      "provider": {
+       "id": "cactus_flower"
+      }
+     }
+    ],
+    "prioritize_tip": false,
+    "type": "block_column"
+   },
+   "placement": [
+    {
+     "count": 10,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "predicates": [
+       {
+        "tag": "air",
+        "type": "matching_block_tag"
+       },
+       {
+        "state": "cactus",
+        "type": "would_survive"
+       }
+      ],
+      "type": "all_of"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  },
+  "patch_taiga_grass": {
+   "feature": {
+    "to_place": {
+     "entries": [
+      {
+       "data": "short_grass",
+       "weight": 1
+      },
+      {
+       "data": "fern",
+       "weight": 4
+      }
+     ],
+     "type": "weighted"
+    },
+    "type": "simple_block"
+   },
+   "placement": [
+    {
+     "count": 32,
+     "type": "count"
+    },
+    {
+     "type": "offset",
+     "x": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "y": {
+      "max": 3,
+      "min": -3,
+      "plateau": 0,
+      "type": "trapezoid"
+     },
+     "z": {
+      "max": 7,
+      "min": -7,
+      "plateau": 0,
+      "type": "trapezoid"
+     }
+    },
+    {
+     "predicate": {
+      "tag": "air",
+      "type": "matching_block_tag"
+     },
+     "type": "block_predicate_filter"
+    }
+   ]
+  }
+ }
+}

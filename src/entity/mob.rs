@@ -28,6 +28,7 @@ mod frog;
 pub(crate) mod goals;
 pub(super) mod hazards;
 pub(crate) mod head;
+pub(crate) mod hostile;
 mod illager;
 mod navigate;
 pub(crate) use navigate::is_sand;
@@ -87,17 +88,12 @@ const SPIDER_CALM_DAYLIGHT: f32 = 0.45;
 pub(super) const PROVOKED_TIME: f32 = 12.0;
 /// Seconds zombified piglins stay angry after one of them is hit.
 pub const PIGLIN_ANGER_TIME: f32 = 30.0;
-/// Skeletons shoot from up to this far, and keep between these distances.
-const SHOOT_RANGE: f64 = 16.0;
 /// Witches throw from up to this far (Java's attack radius).
 const WITCH_RANGE: f64 = 10.0;
 const WITCH_SPEED: f64 = crate::entity::potion::WITCH_SPEED;
-const SKELETON_NEAR: f64 = 5.0;
-const SKELETON_FAR: f64 = 10.0;
-/// Creepers light their fuse this close and keep it lit within `FUSE_KEEP`.
-const FUSE_START: f64 = 3.0;
-const FUSE_KEEP: f64 = 7.0;
-/// Seconds from lighting the fuse to the explosion.
+/// Seconds from lighting the fuse to the explosion (`maxSwell`, 30 ticks;
+/// R12c: the creeper's `SwellGoal` and `Creeper.tick` in
+/// [`hostile`]).
 pub const FUSE_TIME: f32 = 1.5;
 pub const CREEPER_POWER: f32 = 3.0;
 /// Seconds an enderman stays angry after a stare or a hit (refreshed
@@ -1494,6 +1490,13 @@ pub struct Mob {
     /// lastHurtByMobTimestamp`), which the dragon's wings read. Not saved
     /// (Java's timestamp isn't either).
     pub(super) hurt_by_mob_ticks: u32,
+    /// v1.0 second gap round R12c: `getLastHurtByMob` (a player or a mob)
+    /// and its timestamp (a per-mob hurt counter), for the hostile tables'
+    /// `HurtByTargetGoal` (not saved, as in Java).
+    pub(crate) hurt_by: Option<(goals::Foe, u32)>,
+    /// R12c: the body yaw a goal holds this tick (`RangedBowAttackGoal`'s
+    /// strafing `lookAt`), instead of turning toward the movement.
+    pub(crate) face: Option<f32>,
     light_timer: f32,
     /// Blocked horizontally on the last physics step.
     pub(super) blocked: bool,
@@ -1647,6 +1650,9 @@ pub(crate) enum JavaGoals {
     Turtle(turtle::Goals),
     /// v1.0 second gap round R12b: the zombies' table goals.
     Zombie(chase::ZombieGoals),
+    /// v1.0 second gap round R12c: the skeletons', creepers' and spiders'
+    /// goal and target tables.
+    Hostile(hostile::HostileGoals),
 }
 
 impl Mob {
@@ -1783,6 +1789,8 @@ impl Mob {
             fire_left: 0.0,
             player_hit_left: 0.0,
             hurt_by_mob_ticks: u32::MAX,
+            hurt_by: None,
+            face: None,
             light_timer: 0.0,
             fuse: 0.0,
             swelling: false,
@@ -2216,7 +2224,11 @@ impl Mob {
             self.hit_cause = None;
             return false;
         }
-        self.take_damage(amount, true, false, rng)
+        // v1.0 second gap round R12c: `WolfArmor`'s absorption skips damage
+        // types in `#bypasses_wolf_armor` (the dragon's breath is
+        // `indirect_magic`).
+        let bypass = self.hit_cause.is_some_and(|c| c.kind.is(crate::simulation::damage::DamageTag::BypassesWolfArmor));
+        self.take_damage(amount, true, bypass, rng)
     }
 
     /// [`Mob::damage_pushed`] for a projectile's hit: armor and Projectile
@@ -2508,6 +2520,8 @@ impl Mob {
     /// remembers its player attacker so the raid can credit them as a hero.
     pub(super) fn player_hit_by(&mut self, owner: super::PlayerId) {
         self.player_hit();
+        // R12c: `setLastHurtByMob(player)`.
+        self.set_last_hurt_by(goals::Foe::Player(owner));
         if let Some(s) = &mut self.illager {
             s.raider.last_player = Some(owner);
         }
@@ -2928,7 +2942,11 @@ impl Mob {
             && self.java_moves(world);
         // Turn toward the direction of travel: v1.0 gap Track 2c,
         // `MoveControl.tick`'s `rotlerp(yRot, wanted, 90)` a tick.
-        if let Some(dir) = wish.filter(|_| !controlled && !java && !matches!(self.kind, MobKind::Bee | MobKind::Allay))
+        // R12c: a strafing skeleton keeps facing its target.
+        if let Some(yaw) = self.face.take() {
+            self.yaw = yaw;
+        } else if let Some(dir) =
+            wish.filter(|_| !controlled && !java && !matches!(self.kind, MobKind::Bee | MobKind::Allay))
         {
             let target = (dir.z as f32).atan2(dir.x as f32);
             self.yaw = turn_toward(self.yaw, target, std::f32::consts::FRAC_PI_2 * dtf / super::motion::TICK);
@@ -3175,6 +3193,12 @@ impl Mob {
         // v0.16 Track A: shulkers act in `Entities::shulker_upkeep`.
         if self.shulker.is_some() {
             return (None, 0.0);
+        }
+        // v1.0 second gap round R12c: the skeletons', creepers' and
+        // spiders' whole goal tables (their target selectors ran in
+        // `Entities::hostile_upkeep`).
+        if hostile::registered(self.kind) {
+            return self.hostile_think(world, ctx, rng, events);
         }
         // R12b: their `FloatGoal` and `ClimbOnTopOfPowderSnowGoal` (1, `JUMP`).
         if climb_snow::climbs(self.kind) {
@@ -3564,18 +3588,10 @@ impl Mob {
                     return (None, 0.0);
                 }
                 match self.kind {
-                    MobKind::Skeleton | MobKind::Stray | MobKind::Bogged | MobKind::Parched => {
-                        return self.skeleton_tactics(dt, world, target.pos, dir, hdist, rng, events);
-                    }
                     MobKind::Drowned if self.holds_trident() => {
                         return self.drowned_trident_tactics(dt, world, &target, rng, events);
                     }
                     MobKind::Witch => return self.witch_tactics(world, &target, dir, hdist, rng, events),
-                    MobKind::Creeper => {
-                        if let Some(stop) = self.creeper_fuse(dt, hdist, events) {
-                            return stop;
-                        }
-                    }
                     // v1.0 gap Track 2: Java's `MeleeAttackGoal` (the
                     // zombies' table runs above since R12b).
                     k if chase::java_melee(k) => {
@@ -4196,56 +4212,6 @@ impl Mob {
         false
     }
 
-    /// Skeletons keep their distance and shoot when they can see the
-    /// player whose feet are at `player`.
-    #[allow(clippy::too_many_arguments)]
-    fn skeleton_tactics<W: MobWorld + ?Sized>(
-        &mut self,
-        dt: f32,
-        world: &W,
-        player: DVec3,
-        dir: DVec3,
-        hdist: f64,
-        rng: &mut Rng,
-        events: &mut Vec<EntityEvent>,
-    ) -> (Option<DVec3>, f64) {
-        let eye = self.look_eye();
-        let target = player + DVec3::Y * 1.2;
-        if self.attack_cooldown <= 0.0 && hdist < SHOOT_RANGE && line_of_sight(world, eye, target) {
-            self.attack_cooldown = if self.kind == MobKind::Skeleton {
-                rng.range(1.6, 2.4)
-            } else {
-                self.kind.bow_interval(self.difficulty == crate::simulation::difficulty::Difficulty::Hard)
-            };
-            self.attack_anim = 0.35;
-            events.push(EntityEvent::Shoot {
-                from: eye + dir * 0.5,
-                target,
-                cause: match self.kind {
-                    MobKind::Stray => Cause::STRAY_ARROW,
-                    MobKind::Bogged => Cause::BOGGED_ARROW,
-                    MobKind::Parched => Cause::PARCHED_ARROW,
-                    _ => Cause::SKELETON_ARROW,
-                },
-                shooter: self.uid,
-            });
-            events.push(EntityEvent::Sound { sound: MobSound::Bow, pos: eye });
-        }
-        if rng.chance(dt * 0.4) {
-            self.detour_side = -self.detour_side;
-        }
-        let side = DVec3::new(-dir.z, 0.0, dir.x) * self.detour_side;
-        if hdist > SKELETON_FAR {
-            let speed = self.kind.chase_speed();
-            let sees = line_of_sight(world, eye, target);
-            (self.pursue(world, player, speed, sees, true, rng), speed)
-        } else if hdist < SKELETON_NEAR {
-            (Some((-dir + side * 0.3).normalize()), 2.0)
-        } else {
-            (Some(side), 1.0)
-        }
-    }
-
     /// Java's witch `aiStep`: each tick it may start drinking Water Breathing
     /// (15%, eye in water), Fire Resistance (15%, burning) or Healing (5%,
     /// hurt), and its drink (1.6 s, standing still) applies the potion's
@@ -4338,41 +4304,6 @@ impl Mob {
             return (None, 0.0);
         }
         (Some(dir), self.kind.chase_speed())
-    }
-
-    /// Creepers stop and hiss when close; returns the movement to use
-    /// while fusing (or `None` to keep approaching).
-    fn creeper_fuse(&mut self, dt: f32, hdist: f64, events: &mut Vec<EntityEvent>) -> Option<(Option<DVec3>, f64)> {
-        // `SwellGoal.canUse`: already swelling, or the target within 3 blocks;
-        // it stops past 7. A swell left by a fall burns down meanwhile.
-        let fusing = if self.swelling { hdist < FUSE_KEEP } else { hdist < FUSE_START };
-        self.swelling = fusing;
-        if !fusing {
-            self.fuse = (self.fuse - dt).max(0.0);
-            return None;
-        }
-        if self.fuse == 0.0 {
-            events.push(EntityEvent::Sound { sound: MobSound::Fuse, pos: self.pos });
-        }
-        self.fuse += dt;
-        if self.fuse >= FUSE_TIME {
-            let center = self.pos + DVec3::Y * (self.shape().height * 0.5);
-            if self.lightning_charged {
-                events.push(EntityEvent::ChargedBlast { center });
-            }
-            events.push(EntityEvent::Explosion {
-                center,
-                power: CREEPER_POWER * if self.lightning_charged { 2. } else { 1. },
-                // `explosion(creeper, creeper)`: TNT it sets off is the
-                // creeper's, who is gone by the time that goes off.
-                cause: Cause::CREEPER.by(Some(super::trident::Owner::Mob(self.uid))),
-                credit_player: false,
-            });
-            // Gone in the blast: no death animation, no loot.
-            self.health = 0.0;
-            self.dying = Some(DEATH_TIME);
-        }
-        Some((None, 0.0))
     }
 
     pub(super) fn physics_step<W: BlockSource + ?Sized>(

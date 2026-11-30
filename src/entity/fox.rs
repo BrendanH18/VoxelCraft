@@ -338,6 +338,8 @@ impl Entities {
         }
         self.player_hurts = self.player_hurts.wrapping_add(1);
         self.player_hurt_by.insert(victim, (Attacker::Player(attacker), self.player_hurts, 0));
+        // R12c: a PvP hit that landed stamps `lastHurtByMobTimestamp` too.
+        self.player_mob_hurt_age.insert(victim, 0);
     }
 
     /// The foxes' targets and senses before the mobs think: each target goal
@@ -349,6 +351,11 @@ impl Entities {
         // v1.0 gap Track 2f: `LivingEntity.baseTick` forgets a player's
         // `lastHurtByMob` 100 ticks after the hurt.
         self.player_hurt_by.retain(|_, (_, _, age)| {
+            *age += 1;
+            *age <= 100
+        });
+        // R12c: the dragon's wings read only the last few ticks.
+        self.player_mob_hurt_age.retain(|_, age| {
             *age += 1;
             *age <= 100
         });

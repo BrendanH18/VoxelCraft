@@ -18,8 +18,12 @@ pub(in crate::app) struct Summary {
     /// Save folder name (Java's level id).
     pub dir: String,
     pub name: String,
+    /// v1.0 R17d: the world's default game mode (Java's `LevelSummary`
+    /// shows the world's `GameType`, not the player's).
     pub mode: GameMode,
     pub hardcore: bool,
+    /// v1.0 R17d: Allow Cheats (`hasCommands`).
+    pub commands: bool,
     pub difficulty: Difficulty,
     pub seed: u64,
     /// Where the player was when the world was last saved.
@@ -102,8 +106,9 @@ pub(in crate::app) fn summary(saves_dir: &Path, dir: &str) -> Option<Summary> {
     let played = storage.level_modified(false).or_else(|| storage.level_modified(true));
     Some(Summary {
         name: prop("name").unwrap_or_else(|| dir.to_string()),
-        mode: prop("mode").and_then(|m| GameMode::from_name(&m)).unwrap_or_default(),
+        mode: level.as_ref().map_or(GameMode::Survival, |l| crate::app::commands::saved_default_mode(&l.props)),
         hardcore: prop("hardcore").is_some_and(|v| v == "true" || v == "1"),
+        commands: level.as_ref().is_none_or(|l| crate::app::commands::saved_allow_commands(&l.props)),
         difficulty: prop("difficulty").and_then(|d| Difficulty::from_name(&d)).unwrap_or_default(),
         seed: level.as_ref().map_or(0, |l| l.seed),
         nether: prop("dimension").as_deref() == Some("nether"),

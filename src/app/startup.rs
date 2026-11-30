@@ -72,6 +72,10 @@ impl Game {
             .or_else(|| existing.as_ref().and_then(|l| l.props.get("mode")).and_then(|m| GameMode::from_name(m)))
             .unwrap_or_default();
         let hardcore = starting_hardcore(new.as_ref(), existing.is_some(), args, &root_props);
+        // v1.0 R17d: the world's Allow Cheats and default game mode.
+        let saved_props = existing.as_ref().map(|l| &l.props);
+        let allow_commands = commands::starting_allow_commands(new.as_ref(), saved_props, args, mode, hardcore);
+        let default_mode = commands::starting_default_mode(new.as_ref(), saved_props, mode, hardcore);
         let difficulty = if hardcore {
             Difficulty::Hard
         } else {
@@ -327,6 +331,8 @@ impl Game {
             hearts: Default::default(),
             seat_hearts: Default::default(),
             difficulty_locked: root_props.get("difficulty_locked").is_some_and(|v| v == "true"),
+            allow_commands,
+            default_mode,
             gamerules,
             inventory_open: args.open_inventory,
             craft: crate::crafting::Grid::new(2),
@@ -511,7 +517,8 @@ impl Game {
         {
             game.set_grab(true);
         }
-        game.lan.mode = game.session.mode;
+        // v1.0 R17d: guests join in the world's default game mode.
+        game.lan.mode = game.default_mode;
         game.lan.cheats = args.lan_cheats;
         game.lan.pvp = args.lan_pvp;
         game.lan.restore_rules(root_props.get("lan_rules").map(String::as_str));

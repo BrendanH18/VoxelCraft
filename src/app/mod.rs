@@ -12,6 +12,7 @@ mod bow;
 mod bucket;
 mod bundles;
 mod clicks;
+mod commands;
 mod conduit;
 mod console;
 mod containers;
@@ -222,6 +223,12 @@ struct Game {
     seat_hearts: std::collections::HashMap<String, hearts::Hearts>,
     /// Java's `DifficultyLocked`: the Options screen's lock was used.
     difficulty_locked: bool,
+    /// v1.0 R17d: Java's `allowCommands` (`level.dat`): whether the
+    /// world's owner, and guests given command access, may run commands.
+    allow_commands: bool,
+    /// v1.0 R17d: Java's world `GameType` (`level.dat`), the default game
+    /// mode new players start in, apart from the host's own.
+    default_mode: GameMode,
     gamerules: GameRules,
     inventory_open: bool,
     /// Crafting grid of the open screen: 2x2 in the inventory, 3x3 at a
@@ -1176,6 +1183,10 @@ impl Game {
             } else {
                 "/gamemode creative"
             }),
+            // v1.0 R17d: as Java's F3 + N without permission (`debug.creative_spectator.error`).
+            A::GameMode if self.host_level() < voxelcraft::agent::PermissionLevel::Gamemasters => {
+                self.chat_line(&format!("{} Unable to switch game mode; no permission", lan::DEBUG_PREFIX));
+            }
             A::GameMode if !self.hardcore => {
                 let mode = match self.session.mode {
                     GameMode::Survival => GameMode::Creative,
@@ -2268,6 +2279,18 @@ impl Game {
     /// report completion on the frame after.
     fn screenshot_done(&mut self) -> bool {
         let Some(path) = self.screenshot.clone() else { return false };
+        // R8c: `--gateway-age` holds the gateways' age from the settled world
+        // until the capture: a spawn beam lasts 200 ticks, fewer than a
+        // software renderer's frames can take, so a one-off setting had
+        // passed before the frame was drawn (R8b's missing capture).
+        if self.screenshot_state >= 1
+            && let Some(age) = self.gateway_age
+            && let Some(fight) = &mut self.mobs.entities.fight
+        {
+            for g in &mut fight.gateway_entities.list {
+                (g.age, g.cooldown) = (age, 0);
+            }
+        }
         let settled = self.world.loaded_chunks() > 0 && self.world.pending_jobs() == 0;
         if self.open_trading
             && self.placed
@@ -2304,7 +2327,16 @@ impl Game {
                     || self.screenshot_settled.get_or_insert_with(Instant::now).elapsed() >= SCREENSHOT_FLUID_WAIT)
                 && self.mobs.waited() =>
             {
-                if let Some(age) = self.gateway_age.take()
+                if let Some(age) = self.gateway_age {
+                    log::info!(
+                        "--gateway-age {age}: {}",
+                        self.mobs.entities.fight.as_ref().map_or("no End fight here".to_string(), |f| format!(
+                            "{} gateways known",
+                            f.gateway_entities.list.len()
+                        ))
+                    );
+                }
+                if let Some(age) = self.gateway_age
                     && let Some(fight) = &mut self.mobs.entities.fight
                 {
                     // Gateways within 24 blocks join the fight's list if
@@ -2323,6 +2355,7 @@ impl Game {
                     for g in &mut fight.gateway_entities.list {
                         (g.age, g.cooldown) = (age, 0);
                     }
+                    log::info!("--gateway-age {age}: {} gateways after the scan", fight.gateway_entities.list.len());
                 }
                 self.screenshot_state = 1;
                 false
@@ -2787,7 +2820,7 @@ impl Game {
             verts,
         );
         crate::entity::model::build_beacon_beams(&self.world, camera, scene.time, draw, verts);
-        crate::entity::model::build_conduits(&self.world, camera, draw, verts);
+        crate::entity::model::build_conduits(&self.world, camera, forward, draw, verts);
         crate::entity::model::build_spawner_displays(&self.world, camera, alpha, draw, verts);
         if let Some(age) = self.elder_curse {
             crate::entity::model::build_elder_curse(age as f32 + alpha as f32, forward, verts);

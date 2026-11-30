@@ -144,7 +144,11 @@ fn processors_follow_the_java_lists() {
 /// overworld `aquifers.exclusion`), so no cave water borders a generation 7
 /// city. Counts the water in and round the city's start piece and the
 /// pieces next to it, leaving out spring sources; generation 6, without
-/// the exclusion, is printed for the record.
+/// the exclusion, is printed for the record. v1.0 second gap round R8c:
+/// generation 7's `beard_box` opens the rock beside the pieces, and where
+/// that margin leaves the deep dark (the city's bounds reach past it) the
+/// aquifer fills it as Java's does; those cells are counted apart. None
+/// stands in a piece or in the deep dark.
 #[test]
 fn generation_7_cities_hold_no_aquifer_water() {
     let water = |generation: Generation| {
@@ -154,6 +158,7 @@ fn generation_7_cities_hold_no_aquifer_water() {
         let lo = near.min.div_euclid(IVec3::splat(CHUNK_SIZE_I));
         let hi = near.max.div_euclid(IVec3::splat(CHUNK_SIZE_I));
         let mut count = 0;
+        let mut outside_deep_dark = 0;
         for cy in lo.y..=hi.y {
             for cz in lo.z..=hi.z {
                 for cx in lo.x..=hi.x {
@@ -168,7 +173,16 @@ fn generation_7_cities_hold_no_aquifer_water() {
                             for x in 0..CHUNK_SIZE_I {
                                 let p = base + IVec3::new(x, y, z);
                                 let inside = city.bounds.contains(p) || near.contains(p) && p.y < START_Y;
+                                let margin = generation >= Generation::V7
+                                    && !city.pieces.iter().any(|q| q.bounds.contains(p))
+                                    && g.biome_at(p) != Biome::DeepDark;
                                 if inside
+                                    && data.get(x as usize, y as usize, z as usize).is_water()
+                                    && !springs.contains(&p)
+                                    && margin
+                                {
+                                    outside_deep_dark += 1;
+                                } else if inside
                                     && data.get(x as usize, y as usize, z as usize).is_water()
                                     && !springs.contains(&p)
                                 {
@@ -190,6 +204,7 @@ fn generation_7_cities_hold_no_aquifer_water() {
                 }
             }
         }
+        eprintln!("{generation:?}: {outside_deep_dark} water in the beard's margin outside the deep dark");
         count
     };
     let old = water(Generation::V6);

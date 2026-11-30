@@ -26,6 +26,8 @@ mod r12_tests;
 #[cfg(test)]
 mod r12b_tests;
 #[cfg(test)]
+mod r12c_tests;
+#[cfg(test)]
 mod track4c_tests;
 #[cfg(test)]
 mod track8_tests;
@@ -254,6 +256,10 @@ pub struct DragonFireball {
     pub(super) vel: DVec3,
     dir: DVec3,
     age: u32,
+    /// v1.0 second gap round R8c: ticks until it can use a portal again
+    /// (`Entity.portalCooldown`; `AbstractHurtingProjectile.tick` calls
+    /// `handlePortal`).
+    pub portal_cooldown: u16,
 }
 
 /// A spreading cloud of dragon's breath (Java's `AreaEffectCloud` with
@@ -1272,6 +1278,7 @@ fn fireballs_from_replica(v: &serde_json::Value) -> Vec<DragonFireball> {
                         vel: DVec3::ZERO,
                         dir: replica_v3(&f[2]).unwrap_or(DVec3::X),
                         age: 0,
+                        portal_cooldown: 0,
                     })
                 })
                 .collect()
@@ -1416,6 +1423,7 @@ impl super::Entities {
                     let dead = m.damage_pushed(damage, &[push], rng);
                     if landed {
                         m.hurt_by_mob_ticks = 0;
+                        m.hurt_by = None;
                     }
                     m.hit_cause = None;
                     dead
@@ -2591,8 +2599,16 @@ impl Dragon {
             // round R12b: `recent` lists the players a living attacker hurt
             // in those ticks, this one's earlier hits included, and the
             // first wing's hit counts for the second).
+            // R12c: only a hit its hurt cooldown accepted stamps the
+            // timestamp (`hurtServer` returns before `setLastHurtByMob`
+            // otherwise), so an earlier hit this tick counts only if the
+            // player's cooldown takes it.
             let mut hurt = recent.contains(&t.id)
-                || events.iter().any(|e| matches!(e, EntityEvent::OwnerHurt { player, .. } if *player == t.id));
+                || events.iter().any(|e| matches!(e, EntityEvent::OwnerHurt { player, .. } if *player == t.id))
+                    && events.iter().any(|e| {
+                        matches!(e, EntityEvent::PlayerHit { player, damage, .. }
+                            if *player == t.id && !t.refuses_hit(*damage, true))
+                    });
             let mut landed = false;
             for reach in strike.wings {
                 if boxes_meet(body, reach) {
@@ -2673,8 +2689,46 @@ fn immune(b: Block) -> bool {
 }
 
 impl DragonFireball {
-    fn new(from: DVec3, dir: DVec3) -> Self {
-        Self { pos: from, previous_pos: from, vel: dir * 0.1, dir, age: 0 }
+    pub(in crate::entity) fn new(from: DVec3, dir: DVec3) -> Self {
+        Self { pos: from, previous_pos: from, vel: dir * 0.1, dir, age: 0, portal_cooldown: 0 }
+    }
+
+    /// v1.0 second gap round R8c: its motion in blocks a tick.
+    pub fn motion(&self) -> DVec3 {
+        self.vel
+    }
+
+    /// v1.0 second gap round R8c: moved to `pos` with motion `vel` (blocks
+    /// a tick), on `cooldown`, as it arrives through a portal; it keeps its
+    /// acceleration's heading turned as its motion is.
+    pub fn arrive(&mut self, pos: DVec3, vel: DVec3, cooldown: u16) {
+        let (a, b) = (self.vel.with_y(0.0), vel.with_y(0.0));
+        if a.length_squared() >= 1e-12 && b.length_squared() >= 1e-12 {
+            let (s, c) = (b.z.atan2(b.x) - a.z.atan2(a.x)).sin_cos();
+            let v = self.dir;
+            self.dir = DVec3::new(v.x * c - v.z * s, v.y, v.x * s + v.z * c);
+        }
+        (self.pos, self.previous_pos, self.vel, self.portal_cooldown) = (pos, pos, vel, cooldown);
+    }
+
+    /// v1.0 second gap round R8c: `[x, y, z, motion..., heading..., age,
+    /// portal cooldown]` (Java saves its `DragonFireball`s; VoxelCraft only
+    /// those no fight owns, `dragon_fireballs`, and a portal batch's).
+    pub fn save(&self) -> serde_json::Value {
+        let (p, v, d) = (self.pos, self.vel, self.dir);
+        serde_json::json!([p.x, p.y, p.z, v.x, v.y, v.z, d.x, d.y, d.z, self.age, self.portal_cooldown])
+    }
+
+    /// Reads [`DragonFireball::save`]; `None` for a malformed entry.
+    pub fn load(v: &serde_json::Value) -> Option<Self> {
+        let a = v.as_array()?;
+        let n = |i: usize| a.get(i).and_then(|v| v.as_f64()).filter(|v| v.is_finite());
+        let pos = DVec3::new(n(0)?, n(1)?, n(2)?);
+        let mut f = Self::new(pos, DVec3::new(n(6)?, n(7)?, n(8)?));
+        f.vel = DVec3::new(n(3)?, n(4)?, n(5)?);
+        f.age = n(9)?.clamp(0.0, 600.0) as u32;
+        f.portal_cooldown = n(10).unwrap_or(0.0).clamp(0.0, f64::from(u16::MAX)) as u16;
+        Some(f)
     }
 
     pub fn heading(&self) -> glam::Vec3 {
@@ -2804,14 +2858,23 @@ impl BreathCloud {
 }
 
 impl super::Entities {
+    /// v1.0 second gap round R12c: a living attacker's hit on `player` was
+    /// accepted by its hurt cooldown this tick (`hurtServer` went on to
+    /// `setLastHurtByMob`): the dragon's wings spare it for two ticks.
+    pub fn note_player_mob_hurt_accepted(&mut self, player: PlayerId) {
+        self.player_mob_hurt_age.insert(player, 0);
+    }
+
     /// v1.0 second gap round R12b: the players a living attacker (a mob, a
     /// player, the dragon) hurt in the last two ticks: their
-    /// `lastHurtByMob` (`player_hurt_by`, aged once a tick before the
-    /// dragons move) is at most 2 ticks old, so the wings'
-    /// `getLastHurtByMobTimestamp() < tickCount - 2` spares them.
+    /// `lastHurtByMobTimestamp` is at most 2 ticks old, so the wings'
+    /// `getLastHurtByMobTimestamp() < tickCount - 2` spares them. R12c: the
+    /// age counts only hits the player's hurt cooldown accepted
+    /// (`player_mob_hurt_age`, which the game stamps when a living attacker's
+    /// hit lands, aged once a tick before the dragons move).
     pub(super) fn recent_mob_hurt(&self) -> Vec<PlayerId> {
         let mut out: Vec<PlayerId> =
-            self.player_hurt_by.iter().filter(|(_, (_, _, age))| *age <= 2).map(|(p, _)| *p).collect();
+            self.player_mob_hurt_age.iter().filter(|(_, age)| **age <= 2).map(|(p, _)| *p).collect();
         out.sort_unstable_by_key(|p| p.0);
         out
     }
@@ -2847,6 +2910,9 @@ impl super::Entities {
                 m.hit_cause = None;
                 if landed {
                     m.hurt_by_mob_ticks = 0;
+                    // R12c: the dragon isn't a mob the hostile tables'
+                    // `HurtByTargetGoal` can target.
+                    m.hurt_by = None;
                 }
                 if m.shulker.is_some() {
                     m.vel = DVec3::ZERO;

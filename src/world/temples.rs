@@ -2788,6 +2788,137 @@ mod tests {
 }
 
 #[cfg(test)]
+mod lever_puzzle_tests {
+    //! v1.0 second gap round R8c (GEN-05d): `JungleTemplePiece`'s lever
+    //! and piston puzzle, solved in a running world in every orientation.
+    use super::super::{World, chunk::ChunkData, redstone_blocks as r, vibration::EventSource};
+    use super::*;
+    use std::sync::Arc;
+
+    /// Whether air (anything without collision) joins the corridor in front
+    /// of the levers to the hidden chest, within the temple's box.
+    fn reachable(w: &World, bounds: Bounds, from: IVec3, chest: IVec3) -> bool {
+        path(w, bounds, from, chest).is_some()
+    }
+
+    /// The air path from `from` to a cell beside `chest`, if any.
+    fn path(w: &World, bounds: Bounds, from: IVec3, chest: IVec3) -> Option<Vec<(IVec3, Block)>> {
+        let mut parent: FxHashMap<IVec3, IVec3> = FxHashMap::default();
+        let mut queue = std::collections::VecDeque::from([from]);
+        parent.insert(from, from);
+        while let Some(p) = queue.pop_front() {
+            if w.get_block(p).is_none_or(|b| b.is_solid()) {
+                continue;
+            }
+            if (p - chest).abs().element_sum() == 1 {
+                let mut out = vec![(p, w.get_block(p).unwrap_or(Block::AIR))];
+                let mut at = p;
+                while at != from {
+                    at = parent[&at];
+                    out.push((at, w.get_block(at).unwrap_or(Block::AIR)));
+                }
+                return Some(out);
+            }
+            for d in [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z] {
+                let q = p + d;
+                if bounds.contains(q) && !parent.contains_key(&q) {
+                    parent.insert(q, p);
+                    queue.push_back(q);
+                }
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn the_jungle_temple_lever_puzzle_opens_the_hidden_chest() {
+        let g = Arc::new(Generator::new(1));
+        for rot in 0..4 {
+            let built = jungle_temple(&g, IVec2::new(-40, -56), 70, rot, 9, &mut Rng(3));
+            let fresh = || {
+                let mut w = World::new_headless(g.clone(), Default::default(), 2);
+                let size = IVec3::splat(super::super::chunk::CHUNK_SIZE_I);
+                let (lo, hi) = (
+                    (built.bounds.min - IVec3::splat(2)).div_euclid(size),
+                    (built.bounds.max + IVec3::splat(2)).div_euclid(size),
+                );
+                for cy in lo.y..=hi.y {
+                    for cz in lo.z..=hi.z {
+                        for cx in lo.x..=hi.x {
+                            w.insert_chunk(IVec3::new(cx, cy, cz), Arc::new(ChunkData::Uniform(Block::AIR)), false);
+                        }
+                    }
+                }
+                for &(p, b) in &built.blocks {
+                    assert!(w.set_block(p, b), "{p}");
+                }
+                w
+            };
+            let mut levers: Vec<(IVec3, u8)> = built
+                .blocks
+                .iter()
+                .filter_map(|&(p, b)| match r::component(b) {
+                    Some(r::Component::Lever { mount, .. }) => Some((p, mount)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(levers.len(), 3);
+            // Facing the wall the levers hang on: left, middle, right.
+            let wall = r::support(levers[0].1);
+            let right = IVec3::new(-wall.z, 0, wall.x);
+            levers.sort_by_key(|(p, _)| p.dot(right));
+            let corridor = levers[1].0 - wall;
+            let chest = built
+                .blocks
+                .iter()
+                .filter(|(_, b)| (53..57).contains(&b.0))
+                .map(|&(p, _)| p)
+                .min_by_key(|p| (*p - levers[1].0).length_squared())
+                .unwrap();
+            let bounds = Bounds { min: built.bounds.min - IVec3::ONE, max: built.bounds.max + IVec3::ONE };
+            let run = |sequence: &[usize]| {
+                let mut w = fresh();
+                for &i in sequence {
+                    assert!(w.use_redstone_by(levers[i].0, EventSource::NONE));
+                    for _ in 0..12 {
+                        w.tick_redstone();
+                    }
+                }
+                reachable(&w, bounds, corridor, chest)
+            };
+            let start = fresh();
+            let open = path(&start, bounds, corridor, chest);
+            assert!(
+                open.is_none(),
+                "rot {rot}: the hidden chest starts closed off; chest {chest}, corridor {corridor}, path {:?}",
+                open.map(|p| p.into_iter().map(|(q, b)| (q - chest, b.name())).collect::<Vec<_>>())
+            );
+            let mut opening = Vec::new();
+            let mut sequences: Vec<Vec<usize>> = vec![vec![]];
+            for _ in 0..4 {
+                sequences = sequences.iter().flat_map(|s| (0..3).map(move |i| [s.clone(), vec![i]].concat())).collect();
+                opening.extend(sequences.iter().filter(|s| run(s)).cloned());
+                if !opening.is_empty() {
+                    break;
+                }
+            }
+            eprintln!("rot {rot}: opening sequences (0 left, 2 right): {opening:?}");
+            // Nothing shorter than four pulls opens it; every shortest
+            // solution pulls each outer lever twice (the middle one is a
+            // decoy), as in Java's (right, left, left, right, mirrored with
+            // the piece).
+            assert!(!opening.is_empty(), "rot {rot}: some lever sequence opens it");
+            for s in &opening {
+                assert_eq!(s.len(), 4, "rot {rot}: {s:?}");
+                assert_eq!((s.iter().filter(|&&i| i == 0).count(), s.iter().filter(|&&i| i == 2).count()), (2, 2));
+            }
+            let java = if rot < 2 { [0, 2, 2, 0] } else { [2, 0, 0, 2] };
+            assert!(opening.iter().any(|s| s[..] == java), "rot {rot}: {opening:?}");
+        }
+    }
+}
+
+#[cfg(test)]
 mod swamp_hut_box_tests {
     use super::*;
 

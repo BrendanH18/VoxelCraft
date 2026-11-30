@@ -124,7 +124,9 @@ impl Entities {
                 i += 1;
                 continue;
             }
-            let (uid, pos, idle) = (m.uid, m.pos, m.ai == super::mob::Ai::Idle);
+            // R8c: `SilverfishMergeWithStoneGoal.canUse`: no target and
+            // its navigation done (no stroll or path under way).
+            let (uid, pos, idle) = (m.uid, m.pos, m.ai == super::mob::Ai::Idle && m.nav.is_done());
             let targeted = m.move_ctl.target.is_some() || m.ai == super::mob::Ai::Chase;
             let Some(s) = m.silverfish.as_mut() else {
                 i += 1;

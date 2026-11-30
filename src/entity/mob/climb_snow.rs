@@ -49,7 +49,7 @@ impl<W: MobWorld + ?Sized> Host for Jumps<'_, W> {
 
 impl Mob {
     /// `ClimbOnTopOfPowderSnowGoal.canUse`.
-    fn climb_snow_can_use<W: MobWorld + ?Sized>(&self, world: &W) -> bool {
+    pub(super) fn climb_snow_can_use<W: MobWorld + ?Sized>(&self, world: &W) -> bool {
         if !(self.was_in_powder_snow || self.in_powder_snow(world)) || !self.walks_on_powder_snow() {
             return false;
         }

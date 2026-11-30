@@ -397,6 +397,23 @@ impl TrialChambers {
         out
     }
 
+    /// R8c: the chambers whose pieces Java's `encapsulate` reaches from the
+    /// chunk column at `base` (generation 7), with their template library.
+    pub(in crate::world) fn terrain_pieces(
+        &self,
+        g: &Generator,
+        base: IVec3,
+        mut f: impl FnMut(&jigsaw::Library, &[Placed]),
+    ) {
+        if g.generation < Generation::V7 || g.dimension != Dimension::Overworld {
+            return;
+        }
+        let min = IVec2::new(base.x, base.z) - IVec2::splat(13);
+        for c in self.around(g, min, min + IVec2::splat(CHUNK_SIZE_I + 25)) {
+            f(c.library(), &c.pieces);
+        }
+    }
+
     pub fn paint(&self, g: &Generator, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3) {
         if g.generation < Generation::V3 || g.dimension != Dimension::Overworld || base.y > 0 {
             return;
