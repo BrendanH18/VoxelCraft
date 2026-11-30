@@ -186,14 +186,25 @@ fn angry_endermen_and_zombified_piglins_go_for_their_attacker_not_the_nearest_pl
     }
 }
 
+/// The player target goals' tick: R11d moved the bee's into its own target
+/// selector (`BeeBecomeAngryTargetGoal`, `mob::bee_goals`), which the
+/// update runs.
+fn sense(e: &mut Entities, kind: MobKind, c: &Ctx) {
+    if kind == MobKind::Bee {
+        e.update(0.05, &grid(), c);
+    } else {
+        e.neutral_sense(&grid(), c);
+    }
+    e.spawn_ticks += 1;
+}
+
 /// `ResetUniversalAngerTargetGoal` and `isAngryAtAllPlayers`, with the rule on and off.
 fn angry_at_everyone(kind: MobKind) {
     // Off: the attacker is the target; the bystander never is.
     let mut e = provoked(kind, true, false, &[]);
     let c = ctx(dimension(kind));
     for _ in 0..40 {
-        e.neutral_sense(&grid(), &c);
-        e.spawn_ticks += 1;
+        sense(&mut e, kind, &c);
     }
     assert_eq!(e.mobs[0].anger_target(), Some(HOST), "{kind:?} off");
     // On: no persistent target at first, then the nearer bystander.
@@ -201,8 +212,7 @@ fn angry_at_everyone(kind: MobKind) {
     assert!(e.mobs[0].angry_at_all_players(), "{kind:?}");
     assert_eq!(e.mobs[0].anger_target(), None, "{kind:?}");
     for _ in 0..200 {
-        e.neutral_sense(&grid(), &c);
-        e.spawn_ticks += 1;
+        sense(&mut e, kind, &c);
         if e.mobs[0].anger_target().is_some() {
             break;
         }

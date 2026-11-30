@@ -132,7 +132,9 @@ fn bees_fight_back_against_mobs() {
     let z = e.mobs.len() - 1;
     let zuid = e.mobs[z].uid;
     e.mobs[z].persistent = true;
-    let c = ctx(vec![]);
+    // A player 20 blocks off keeps the mobs simulated; the bee isn't angry
+    // at it.
+    let c = ctx(vec![Target::new(PlayerId::HOST, DVec3::new(20.5, 0.0, 0.5), true)]);
     e.mobs[a].set_last_hurt_by(Foe::Mob(zuid));
     let mut hit = false;
     for _ in 0..60 {

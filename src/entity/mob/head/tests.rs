@@ -483,7 +483,9 @@ fn bees_and_wardens_keep_their_own_look_rules() {
     b.look.pitch = 30.0;
     b.look_tick();
     assert_eq!(b.look.pitch, 0.0, "not pollinating: level each tick");
+    // R11d: the goal's own `pollinating` flag (`mob::bee_goals`).
     b.bee.as_mut().unwrap().flower = Some([0, 63, 0]);
+    b.bee.as_mut().unwrap().pollinating = true;
     b.look.pitch = 30.0;
     b.look_tick();
     assert_eq!(b.look.pitch, 30.0, "pollinating: held");

@@ -11,11 +11,14 @@ fn world() -> World {
     w.set_block(P - IVec3::Y, Block::DIRT);
     w
 }
-/// R11d: a dirt floor under the sniffer and its head (2.25 blocks ahead).
+/// R11d: a dirt floor five blocks deep under the sniffer and its head
+/// (2.25 blocks ahead), across the loaded chunk.
 fn floor(w: &mut World) {
-    for x in 8..20 {
-        for z in 8..20 {
-            w.set_block(IVec3::new(x, P.y - 1, z), Block::DIRT);
+    for x in 0..32 {
+        for z in 0..32 {
+            for y in P.y - 5..P.y {
+                w.set_block(IVec3::new(x, y, z), Block::DIRT);
+            }
         }
     }
 }
@@ -74,6 +77,7 @@ fn digging_drops_once_persists_and_remembers_dimension() {
     let s = e.mobs[0].sniffer.as_mut().unwrap();
     s.start_dig(160);
     s.elapsed = 119;
+    s.left = 41;
     e.tick_sniffers(0.05, &mut w, &c);
     assert_eq!(e.items.len(), 1);
     assert!([Item::TORCHFLOWER_SEEDS, Item::PITCHER_POD].contains(&e.items[0].stack.item));
@@ -267,8 +271,10 @@ fn digging_cycle_plays_java_cues_and_sprays_the_dug_block() {
         e.tick_sniffers(0.05, &mut w, &c);
     }
     let heard = cues(&mut e);
-    assert_eq!(heard.first(), Some(&MobSound::Sniffer(Cue::DiggingStop)), "{heard:?}");
-    assert!(heard.contains(&MobSound::Sniffer(Cue::Happy)), "{heard:?}");
+    // The dig's last tick still loops its sound (`Digging` stops on time,
+    // `FinishedDigging` starts on the next brain tick, as in Java).
+    let at = |want: Cue| heard.iter().position(|&s| s == MobSound::Sniffer(want));
+    assert!(at(Cue::DiggingStop).is_some_and(|i| at(Cue::Happy).is_some_and(|j| i < j)), "{heard:?}");
     // Interruptions return to idle silently.
     let s = e.mobs[0].sniffer.as_mut().unwrap();
     s.switch(SNIFFING, 60);

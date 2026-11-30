@@ -100,8 +100,11 @@ fn nectar_delivery_fills_honey_after_2400_ticks_without_duplication() {
     let mut e = Entities::new(8);
     w.set_block(P, HIVE);
     w.bee_enter(P, occupant(true, 2399));
-    w.tick_beehives(&mut e, 0.05, &ctx());
-    assert!(e.mobs.is_empty());
+    // R11d: `BeeData.tick` is `ticksInHive++ > 2400`: out on the third tick.
+    for _ in 0..2 {
+        w.tick_beehives(&mut e, 0.05, &ctx());
+        assert!(e.mobs.is_empty());
+    }
     w.tick_beehives(&mut e, 0.05, &ctx());
     assert_eq!(e.mobs.len(), 1);
     assert!((1..=2).contains(&hive(w.get_block(P).unwrap()).unwrap().2));
@@ -181,9 +184,13 @@ fn bees_pollinate_and_apply_bounded_crop_boosts() {
     let m = &mut e.mobs[0];
     m.bee.as_mut().unwrap().flower = Some(p.to_array());
     // R11d: `BeePollinateGoal` on the shared selector: more than 400
-    // successful ticks, then one chance in five a full update to stop.
+    // successful ticks, then one chance in five a full update to stop. The
+    // flower search cooldown (20 to 60 at birth) is spent, so the goal
+    // starts before `BeeWanderGoal` can take the bee off.
+    e.mobs[0].bee_goals_mut();
+    e.mobs[0].bee.as_mut().unwrap().flower_cooldown = 0;
     let mut ticks = 0;
-    for _ in 0..800 {
+    for _ in 0..1200 {
         e.update_world(0.05, &mut w, &ctx(), crate::simulation::difficulty::Difficulty::Normal);
         ticks += 1;
         if e.mobs[0].bee.unwrap().nectar {
