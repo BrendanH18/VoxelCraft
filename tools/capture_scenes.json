@@ -10067,6 +10067,194 @@
     "advance_weather=false",
     "fire_damage=false"
    ]
+  },
+  {
+   "group": "ui",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     2
+    ]
+   },
+   "name": "trading",
+   "description": "v1.0 R17c: Java's merchant screen (MerchantScreen) for a master farmer: the offer list with its scroller, the level bar and the payment and result slots, opened with --open-trading",
+   "mode": "survival",
+   "pose": [
+    0.0,
+    151,
+    0.0,
+    90,
+    0
+   ],
+   "hud": true,
+   "wait": 2.0,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -6,
+     150,
+     -6,
+     6,
+     150,
+     8,
+     "grass"
+    ]
+   ],
+   "spawn": [
+    "villager,0,151,3,plains:farmer:5"
+   ],
+   "args": [
+    "--still-mobs",
+    "--open-trading",
+    "--give",
+    "emerald,64",
+    "--give",
+    "wheat,40",
+    "--give",
+    "pumpkin,12"
+   ]
+  },
+  {
+   "group": "ui",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     2
+    ]
+   },
+   "name": "book-edit",
+   "description": "v1.0 R17c: the book and quill editor (BookEditScreen) on the painted book, opened with --open-book",
+   "mode": "survival",
+   "pose": [
+    0.5,
+    160,
+    0.5,
+    90,
+    -20
+   ],
+   "render_distance": 4,
+   "args": [
+    "--give",
+    "writable_book",
+    "--open-book"
+   ]
+  },
+  {
+   "group": "ui",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     2
+    ]
+   },
+   "name": "sign-edit",
+   "description": "v1.0 R17c: the sign editor (SignEditScreen) on a standing oak sign, its text at Java's 0.9765628 scale, opened with --open-block",
+   "mode": "survival",
+   "pose": [
+    0.5,
+    160,
+    0.5,
+    90,
+    -20
+   ],
+   "render_distance": 4,
+   "place": [
+    "2,159,0,oak sign"
+   ],
+   "args": [
+    "--sign",
+    "2,159,0,Hello, world!|Left and right|R17c sign|WWWWWWWWWWWWWWW",
+    "--open-block",
+    "2,159,0"
+   ]
+  },
+  {
+   "group": "ui",
+   "name": "hand-left",
+   "description": "v1.0 R17c: Main Hand Left (--main-hand left) in first person: the sword in the left hand, the shield on the right",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     2
+    ]
+   },
+   "mode": "survival",
+   "pose": [
+    0.5,
+    160,
+    0.5,
+    90,
+    -10
+   ],
+   "render_distance": 4,
+   "args": [
+    "--main-hand",
+    "left",
+    "--give",
+    "iron_sword",
+    "--offhand",
+    "shield"
+   ]
+  },
+  {
+   "group": "ui",
+   "name": "hand-left-third",
+   "description": "v1.0 R17c: Main Hand Left in third person from the front (--camera front): the sword in the player's left hand, the shield in the right",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     2
+    ]
+   },
+   "mode": "survival",
+   "pose": [
+    0.5,
+    160,
+    0.5,
+    90,
+    0
+   ],
+   "render_distance": 4,
+   "hud": false,
+   "args": [
+    "--main-hand",
+    "left",
+    "--camera",
+    "front",
+    "--give",
+    "iron_sword",
+    "--offhand",
+    "shield"
+   ]
   }
  ]
 }

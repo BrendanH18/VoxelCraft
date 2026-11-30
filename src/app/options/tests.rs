@@ -22,6 +22,9 @@ pub(in crate::app) struct Host {
     pub fullscreen: u32,
     pub world: Option<WorldDifficulty>,
     pub window: Option<(u32, u32)>,
+    /// v1.0 R17c: the host's game mode and the world's rules, in a world.
+    pub mode: Option<crate::app::GameMode>,
+    pub rules: Option<voxelcraft::rules::GameRules>,
 }
 
 impl super::super::gui::Host for Host {
@@ -64,6 +67,18 @@ impl OptionsHost for Host {
         if let Some(d) = &mut self.world {
             d.locked = true;
         }
+    }
+    fn personal_game_mode(&self) -> Option<crate::app::GameMode> {
+        self.mode
+    }
+    fn set_personal_game_mode(&mut self, mode: crate::app::GameMode) {
+        self.mode = Some(mode);
+    }
+    fn game_rules(&self) -> Option<voxelcraft::rules::GameRules> {
+        self.rules.clone()
+    }
+    fn set_game_rules(&mut self, rules: voxelcraft::rules::GameRules) {
+        self.rules = Some(rules);
     }
 }
 
@@ -656,6 +671,56 @@ fn difficulty_moved_to_world_options_and_locks_like_java() {
     let hardcore = find(&WorldOptions::new(&host), &host, world::Id::Difficulty).unwrap();
     assert!(!hardcore.enabled);
     assert_eq!(hardcore.tooltip.as_deref(), Some("Cannot change the difficulty in a hardcore world."));
+}
+
+/// v1.0 R17c: World Options' Personal Game Mode cycles Java's game types
+/// and applies with Apply Changes; Edit Game Rules... opens the rule editor
+/// on the world's rules, whose Done changes them; both are greyed in
+/// Hardcore.
+#[test]
+fn world_options_change_the_game_mode_and_the_game_rules() {
+    use crate::app::GameMode;
+    let size = (640.0, 360.0);
+    let find =
+        |screen: &WorldOptions, host: &Host, id: world::Id| screen.widgets(host, size).into_iter().find(|w| w.id == id);
+    let mut host = Host {
+        world: world(Difficulty::Easy, false, false),
+        mode: Some(GameMode::Survival),
+        rules: Some(voxelcraft::rules::GameRules::default()),
+        ..Host::default()
+    };
+    let mut screen = WorldOptions::new(&host);
+    assert_eq!(label(&screen, &host, world::Id::PersonalGameMode), "Personal Game Mode: Survival");
+    let rules = find(&screen, &host, world::Id::GameRules).unwrap();
+    let difficulty = find(&screen, &host, world::Id::Difficulty).unwrap();
+    assert!(rules.enabled && rules.rect[1] == difficulty.rect[1], "beside the difficulty, as in Java's grid");
+    for want in ["Creative", "Adventure", "Spectator", "Survival", "Creative"] {
+        screen.activate(&mut host, world::Id::PersonalGameMode);
+        assert_eq!(label(&screen, &host, world::Id::PersonalGameMode), format!("Personal Game Mode: {want}"));
+    }
+    assert_eq!(host.mode, Some(GameMode::Survival), "waits for Apply Changes");
+    assert!(find(&screen, &host, world::Id::Apply).unwrap().enabled);
+    assert!(matches!(screen.activate(&mut host, world::Id::Apply), Step::Pop));
+    assert_eq!(host.mode, Some(GameMode::Creative));
+
+    // The rule editor's Done reaches the world once World Options is back on top.
+    let mut screen = WorldOptions::new(&host);
+    assert!(matches!(screen.activate(&mut host, world::Id::GameRules), Step::Push(_)), "opens the editor");
+    screen.editing().unwrap().borrow_mut().set("keep_inventory", "true").unwrap();
+    assert!(!host.rules.as_ref().unwrap().bool("keep_inventory"));
+    screen.tick(&mut host);
+    assert!(host.rules.as_ref().unwrap().bool("keep_inventory"), "Done's rules applied");
+
+    let host = Host { world: world(Difficulty::Hard, true, false), mode: Some(GameMode::Survival), ..host };
+    let screen = WorldOptions::new(&host);
+    let mode = find(&screen, &host, world::Id::PersonalGameMode).unwrap();
+    assert!(!mode.enabled && mode.tooltip.as_deref() == Some("Cannot change the game mode in a hardcore world."));
+    let rules = find(&screen, &host, world::Id::GameRules).unwrap();
+    assert!(!rules.enabled && rules.tooltip.as_deref() == Some("Cannot change game rules in a hardcore world."));
+    // A guest (no world of its own here) sees neither.
+    let guest = Host::default();
+    assert!(find(&WorldOptions::new(&guest), &guest, world::Id::PersonalGameMode).is_none());
+    assert!(find(&WorldOptions::new(&guest), &guest, world::Id::GameRules).is_none());
 }
 
 /// v1.0 final F6: Java 26.3's chat, video, sound and accessibility options

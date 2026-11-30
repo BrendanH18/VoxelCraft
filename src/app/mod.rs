@@ -303,6 +303,8 @@ struct Game {
     /// When `--screenshot` first found streaming settled (see [`SCREENSHOT_FLUID_WAIT`]).
     screenshot_settled: Option<Instant>,
     open_trading: bool,
+    /// v1.0 R17c: `--open-book`, done once the world is loaded.
+    open_book: bool,
     place: Vec<(glam::IVec3, Block)>,
     /// `--sign` front texts, written after `--place`.
     signs: Vec<(glam::IVec3, [String; 4])>,
@@ -566,6 +568,10 @@ impl Shell {
 fn apply_session_overrides(settings: &mut settings::Settings, args: &Args) {
     if let Some(rd) = args.render_distance {
         settings.render_distance = rd;
+    }
+    // v1.0 R17c: `--main-hand`.
+    if let Some(left) = args.left_handed {
+        settings.left_handed = left;
     }
     if let Some(v) = args.volume {
         settings.volume = v;
@@ -2201,8 +2207,15 @@ impl Game {
                 Some(b) if voxelcraft::world::workstations::lectern(b.0).is_some_and(|(_, book, _)| book) => {
                     self.open_lectern(p);
                 }
+                // v1.0 R17c: a sign opens its front's editor.
+                Some(_) if self.world.sign_at(p).is_some() => {
+                    self.open_sign_editor(p, true);
+                }
                 _ => log::warn!("--open-block {p}: no container there"),
             }
+        }
+        if std::mem::take(&mut self.open_book) && !self.open_held_book(self.body.actions.selected) {
+            log::warn!("--open-book: no book in hand");
         }
         self.spawn_pending_mobs();
         if let Some(name) = self.scripted_ride.take() {

@@ -25,8 +25,9 @@ pub const IMAGE: f32 = -3.0;
 
 /// The UI image atlas's side in pixels: the wordmark in the top-left
 /// 256 x 64, the default world icon beside it, then [`ICON_SLOTS`] world
-/// icons in 64-pixel cells.
-pub const IMAGE_ATLAS: u32 = 512;
+/// icons in 64-pixel cells; v1.0 R17c: the painted book below them
+/// (`book_art::BOOK_RECT`).
+pub const IMAGE_ATLAS: u32 = 1024;
 /// Where an image sits in the atlas, in pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ImageRect {
@@ -335,6 +336,11 @@ impl Ui {
     /// Text without a shadow (e.g. titles on light panels).
     pub fn text_flat(&mut self, x: f32, y: f32, s: &str, color: Color) -> f32 {
         self.glyphs(x, y, s, color, 1.0, None)
+    }
+
+    /// v1.0 R17c: [`Self::text_flat`] magnified `k` times (sign text).
+    pub fn text_flat_scaled(&mut self, x: f32, y: f32, s: &str, color: Color, k: f32) -> f32 {
+        self.glyphs(x, y, s, color, k, None)
     }
 
     /// Glyph quads for `s` with the line's top at `y`, magnified `k` times

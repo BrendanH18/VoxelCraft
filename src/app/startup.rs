@@ -396,6 +396,7 @@ impl Game {
             screenshot_state: 0,
             screenshot_settled: None,
             open_trading: args.open_trading,
+            open_book: args.open_book,
             place: args.place.clone(),
             signs: args.signs.clone(),
             pots: args.pots.clone(),
@@ -586,6 +587,10 @@ mod tests {
         assert_eq!(settings.gui_scale, 0);
         super::super::apply_session_overrides(&mut settings, &args(&[]));
         assert_eq!(settings.gui_scale, 0, "no flag keeps the option");
+        // v1.0 R17c: `--main-hand`.
+        super::super::apply_session_overrides(&mut settings, &args(&["--main-hand", "left"]));
+        assert!(settings.left_handed);
+        assert!(crate::parse_args_from(["--main-hand", "middle"].map(String::from)).is_err());
         assert!(
             crate::parse_args_from(["--gui-scale", "2"].map(String::from)).is_err(),
             "a normal run keeps its saved GUI Scale"
