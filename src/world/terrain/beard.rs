@@ -397,6 +397,9 @@ impl Generator {
         self.adapted_columns.get(pos, || self.build_adapted_columns(pos))
     }
 
+    /// Structure placement here may read base fields (`chunk_columns`) but
+    /// never adapted ones: the shared cache would make that build wait for
+    /// itself.
     fn build_adapted_columns(&self, pos: IVec2) -> Arc<ChunkColumns> {
         let base = IVec3::new(pos.x * CHUNK_SIZE_I, 0, pos.y * CHUNK_SIZE_I);
         let mut terms = Vec::new();

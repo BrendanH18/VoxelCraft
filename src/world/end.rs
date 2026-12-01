@@ -634,6 +634,27 @@ mod tests {
         }
         assert!((1100..1600).step_by(16).any(|x| generator.column(x, 0).is_some()));
     }
+
+    /// Generation 7 fills from cached noise tiles; the spawn platform
+    /// still overrides them.
+    #[test]
+    fn generation_7_spawn_platform_is_obsidian_under_three_air_layers() {
+        let generator = EndGen::with_generation(42, super::super::terrain::Generation::V7);
+        for z in -2..=2 {
+            for x in 98..=102 {
+                for (y, want) in [(48, Block::OBSIDIAN), (49, Block::AIR), (50, Block::AIR), (51, Block::AIR)] {
+                    let pos = IVec3::new(x, y, z);
+                    let local = super::super::chunk::local_of(pos);
+                    let got = generator.generate(super::super::chunk::chunk_of(pos)).get(
+                        local.x as usize,
+                        local.y as usize,
+                        local.z as usize,
+                    );
+                    assert_eq!(got, want, "{pos}");
+                }
+            }
+        }
+    }
     #[test]
     fn guarded_pillars_are_fully_caged() {
         let generator = EndGen::new(42);

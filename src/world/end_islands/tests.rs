@@ -1,7 +1,7 @@
 //! The ported End terrain against Java 26.3's own End noise router
 //! (`tests/fixtures/java/26.3/end_islands.json`, written by
 //! `tools/extract_java_end_islands_fixtures.py` from the pinned jar).
-use super::EndNoise;
+use super::{EndNoise, NoiseGrid};
 use serde_json::Value;
 
 fn fixture() -> Value {
@@ -76,4 +76,29 @@ fn chunk_columns_match_javas_noise_columns() {
     assert_eq!(checked, 3 * 5 * 256);
     // The chunks hold the central island and outer islands, not only void.
     assert!(solid > checked / 2, "{solid} of {checked}");
+}
+
+/// Slots are shared modulo 32, so a hit has to match the whole coordinate,
+/// including negative ones, and concurrent callers of one key agree.
+#[test]
+fn noise_grid_checks_the_whole_coordinate_and_shares_one_value() {
+    use glam::IVec2;
+    use std::sync::Barrier;
+    let grid = NoiseGrid::<i32>::new();
+    let starts = Barrier::new(4);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                starts.wait();
+                assert_eq!(grid.get(IVec2::new(5, -7), || 57), 57);
+            });
+        }
+    });
+    assert_eq!(grid.get(IVec2::new(5, -7), || panic!("lost a cached value")), 57);
+    for (pos, value) in [(IVec2::ZERO, 0), (IVec2::new(32, 0), 1), (IVec2::new(-32, -32), 2), (IVec2::new(0, 32), 3)] {
+        assert_eq!(grid.get(pos, || value), value, "{pos} reused another coordinate's slot");
+    }
+    assert_eq!(grid.get(IVec2::new(-1, -1), || 4), 4);
+    assert_eq!(grid.get(IVec2::new(31, 31), || 5), 5);
+    assert_eq!(grid.get(IVec2::new(31, 31), || panic!("lost (31, 31)")), 5);
 }

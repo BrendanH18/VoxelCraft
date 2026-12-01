@@ -243,7 +243,10 @@ impl<T: Clone> NoiseGrid<T> {
     }
 
     fn get(&self, pos: IVec2, sample: impl FnOnce() -> T) -> T {
-        let mut slot = self.0[((pos.y & 31) * 32 + (pos.x & 31)) as usize].lock().unwrap();
+        // A panic in `sample` leaves the slot unwritten, so its value is still sound.
+        let mut slot = self.0[((pos.y & 31) * 32 + (pos.x & 31)) as usize]
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some((key, value)) = &*slot
             && *key == pos
         {

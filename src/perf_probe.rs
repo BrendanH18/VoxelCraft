@@ -507,20 +507,32 @@ fn time_stream(dimension: Dimension, x: f64, z: f64, rd: i32) {
     let mut world = World::new(generator, Default::default(), rd);
     let t = std::time::Instant::now();
     let mut uploads = 0usize;
+    let mut meshed = rustc_hash::FxHashSet::default();
+    // `pending_jobs` leaves out biome colour jobs, and a chunk can't mesh
+    // until its column has them, so also wait for every chunk in range.
+    let done = |world: &World| world.pending_jobs() == 0 && world.chunks_awaiting_mesh() == 0;
     loop {
         world.update(at);
-        uploads += world.mesh_uploads.drain(..).count();
-        if world.pending_jobs() == 0 && uploads > 0 {
+        for (pos, _) in world.mesh_uploads.drain(..) {
+            uploads += 1;
+            meshed.insert(pos);
+        }
+        if done(&world) && uploads > 0 {
             world.update(at);
-            uploads += world.mesh_uploads.drain(..).count();
-            if world.pending_jobs() == 0 {
+            for (pos, _) in world.mesh_uploads.drain(..) {
+                uploads += 1;
+                meshed.insert(pos);
+            }
+            if done(&world) {
                 break;
             }
         }
+        assert!(t.elapsed() < Duration::from_secs(300), "{} chunks never meshed", world.chunks_awaiting_mesh());
         std::thread::sleep(Duration::from_micros(200));
     }
     let name = format!("stream_{}_{x}_{z}_rd{rd}", dimension.name());
-    time(&name, t.elapsed().as_secs_f64(), &format!("s ({} chunks, {uploads} meshed)", world.loaded_chunks()));
+    let detail = format!("s ({} chunks, {} meshed, {uploads} uploads)", world.loaded_chunks(), meshed.len());
+    time(&name, t.elapsed().as_secs_f64(), &detail);
 }
 
 #[test]
@@ -552,4 +564,12 @@ fn time_stream_nether_rd8() {
 fn time_stream_end_rd8() {
     time_stream(Dimension::End, 0.0, 0.0, 8);
     time_stream(Dimension::End, 1_200.0, 300.0, 8);
+}
+
+/// The End's noise caches hold 32×32 Java tiles; view distance 16 maps
+/// several live tiles to each slot.
+#[test]
+#[ignore = "timing for A/B runs"]
+fn time_stream_end_rd16() {
+    time_stream(Dimension::End, 1_200.0, 300.0, 16);
 }

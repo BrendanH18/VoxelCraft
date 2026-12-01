@@ -1135,6 +1135,12 @@ impl World {
         self.gen_in_flight.len() + self.mesh_in_flight + usize::from(held)
     }
 
+    /// Chunks in mesh range waiting for a mesh, including those still
+    /// waiting for their neighbours or biome colours.
+    pub fn chunks_awaiting_mesh(&self) -> usize {
+        self.dirty.len()
+    }
+
     pub fn worker_threads(&self) -> usize {
         self.workers.threads
     }

@@ -288,9 +288,12 @@ impl ColumnCache {
                 cell
             }
         };
-        // Workers needing the same field share the build. Other coordinates,
-        // even in this bucket, can start while it runs. The dependencies go
-        // from structure-adapted fields to base fields to raw noise only.
+        // Workers needing the same field share the build while its cell is
+        // in the bucket. Eight newer collisions can evict a cell mid-build:
+        // its callers still get its field, and a later request builds again.
+        // Other coordinates, even in this bucket, can start while it runs.
+        // The dependencies go from structure-adapted fields to base fields to
+        // raw noise only; a build that asked for its own field would hang.
         Arc::clone(cell.get_or_init(build))
     }
 
@@ -647,10 +650,11 @@ impl Generator {
             // Most dithered samples still fall within this field's one-block ring.
             let sx = (i % CHUNK_SIZE) as i32 + dx + M as i32;
             let sz = (i / CHUNK_SIZE) as i32 + dz + M as i32;
-            let biome = columns
-                .cols
-                .get(sz as usize)
-                .and_then(|row| row.get(sx as usize))
+            let biome = usize::try_from(sz)
+                .ok()
+                .and_then(|sz| columns.cols.get(sz))
+                .zip(usize::try_from(sx).ok())
+                .and_then(|(row, sx)| row.get(sx))
                 .map_or_else(|| self.climate_biome(x + dx, z + dz), |c| c.biome);
             *f = biome.foliage();
         }
@@ -2231,6 +2235,52 @@ mod tests {
         let replacement = g.chunk_columns(IVec2::X);
         let found = cache.get(IVec2::ZERO, || Arc::clone(&replacement));
         assert!(Arc::ptr_eq(&found, &replacement));
+    }
+
+    /// A second caller waits for an in-flight build instead of starting its
+    /// own, and evicting a cell mid-build keeps its field bound to its key.
+    #[test]
+    fn column_cache_waits_for_in_flight_builds_and_survives_eviction_mid_build() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let g = Generator::new(1);
+        let (field, other, cache) = (g.chunk_columns(IVec2::ZERO), g.chunk_columns(IVec2::X), ColumnCache::default());
+        let (cache, field, other) = (&cache, &field, &other);
+        let blocked_build = |pos: IVec2| {
+            let (started, wait_started) = mpsc::channel();
+            let (release, wait_release) = mpsc::channel::<()>();
+            let builder = move || {
+                cache.get(pos, || {
+                    started.send(()).unwrap();
+                    wait_release.recv().unwrap();
+                    Arc::clone(field)
+                })
+            };
+            (builder, wait_started, release)
+        };
+        std::thread::scope(|scope| {
+            // A waiter arriving mid-build shares it.
+            let (builder, started, release) = blocked_build(IVec2::ZERO);
+            let builder = scope.spawn(builder);
+            started.recv().unwrap();
+            let waiter = scope.spawn(|| cache.get(IVec2::ZERO, || panic!("built the same field twice")));
+            std::thread::sleep(Duration::from_millis(50));
+            release.send(()).unwrap();
+            assert!(Arc::ptr_eq(&builder.join().unwrap(), field));
+            assert!(Arc::ptr_eq(&waiter.join().unwrap(), field));
+
+            // Eight newer collisions evict a cell mid-build.
+            let (builder, started, release) = blocked_build(IVec2::X);
+            let builder = scope.spawn(builder);
+            started.recv().unwrap();
+            for x in 1..=8 {
+                cache.get(IVec2::new(1 + 8 * x, 0), || Arc::clone(other));
+            }
+            assert!(Arc::ptr_eq(&cache.get(IVec2::X, || Arc::clone(other)), other));
+            release.send(()).unwrap();
+            assert!(Arc::ptr_eq(&builder.join().unwrap(), field));
+        });
     }
 
     #[test]

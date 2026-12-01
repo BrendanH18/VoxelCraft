@@ -2949,8 +2949,8 @@ impl Block {
 
     /// Looks a block up by name (spaces or underscores).
     pub fn from_name(name: &str) -> Option<Block> {
-        static NAMES: std::sync::OnceLock<rustc_hash::FxHashMap<&'static str, Block>> = std::sync::OnceLock::new();
-        let names = NAMES.get_or_init(|| {
+        static BY_NAME: std::sync::OnceLock<rustc_hash::FxHashMap<&'static str, Block>> = std::sync::OnceLock::new();
+        let names = BY_NAME.get_or_init(|| {
             let mut names = rustc_hash::FxHashMap::default();
             // Names shared by several states resolve to the first visible state.
             for b in (0..STATE_CAPACITY as u16).map(Block).filter(|b| b.kind() != RenderKind::Invisible) {
@@ -4161,6 +4161,48 @@ mod tests {
         assert_eq!(tex::page_layers(tex::COUNT - 1).map(u32::is_power_of_two), Some(true));
     }
     use super::*;
+
+    /// The name index answers exactly as 1.0's scan over every state did.
+    #[test]
+    fn name_index_matches_a_scan_of_every_state() {
+        fn scan(name: &str) -> Option<Block> {
+            let name = name.replace('_', " ");
+            let explicit = [
+                ("waxed copper block", Block(crate::world::copper::WAXED_FIRST)),
+                ("scaffolding", crate::world::scaffolding::SCAFFOLDING),
+                ("ominous vault", crate::world::trial::OMINOUS_VAULT),
+                ("moving piston", crate::world::redstone_blocks::MOVING),
+                ("white wool", Block::WOOL),
+                ("nether portal", crate::world::portal::AXIS_X),
+            ];
+            if let Some(&(_, b)) = explicit.iter().find(|(n, _)| *n == name) {
+                return Some(b);
+            }
+            (0..STATE_CAPACITY as u16)
+                .map(Block)
+                .find(|b| b.kind() != RenderKind::Invisible && b.name() == name)
+                .map(|b| {
+                    if crate::world::copper_golem_statue::owns(b.0)
+                        || crate::world::end_blocks::is_end_rod(b)
+                        || crate::world::crafter::owns(b.0)
+                    {
+                        b.base()
+                    } else {
+                        b
+                    }
+                })
+                .or((name == "air").then_some(Block::AIR))
+        }
+        let mut names: Vec<String> = (0..STATE_CAPACITY as u16).map(|b| Block(b).name().to_owned()).collect();
+        names.sort();
+        names.dedup();
+        let underscored: Vec<String> = names.iter().map(|n| n.replace(' ', "_")).collect();
+        names.extend(underscored);
+        names.extend(["air", "moving_piston", "white wool", "not a block", ""].map(String::from));
+        for name in &names {
+            assert_eq!(Block::from_name(name), scan(name), "{name:?}");
+        }
+    }
 
     #[test]
     fn emission_table_matches_base_state_lookup_for_every_state() {
