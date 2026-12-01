@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/BrendanH18/VoxelCraft/security/advisories/new
+    about: For problems such as a way around update signing. Please report these privately, not in a public issue.
+  - name: Read the docs
+    url: https://github.com/BrendanH18/VoxelCraft/blob/main/docs/README.md
+    about: Gameplay, controls, LAN play, saves, updates and how the game is built.
