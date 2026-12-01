@@ -84,17 +84,30 @@ fn chunk_columns_match_javas_noise_columns() {
 fn noise_grid_checks_the_whole_coordinate_and_shares_one_value() {
     use glam::IVec2;
     use std::sync::Barrier;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     let grid = NoiseGrid::<i32>::new();
     let starts = Barrier::new(4);
+    let samples = AtomicUsize::new(0);
     std::thread::scope(|scope| {
         for _ in 0..4 {
             scope.spawn(|| {
                 starts.wait();
-                assert_eq!(grid.get(IVec2::new(5, -7), || 57), 57);
+                let value = grid.get(IVec2::new(5, -7), || {
+                    samples.fetch_add(1, Ordering::Relaxed);
+                    57
+                });
+                assert_eq!(value, 57);
             });
         }
     });
+    // The slot stays locked while sampling, so the others wait for it.
+    assert_eq!(samples.into_inner(), 1);
     assert_eq!(grid.get(IVec2::new(5, -7), || panic!("lost a cached value")), 57);
+    // A panicking sample leaves the slot usable.
+    let panicked =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| grid.get(IVec2::new(6, 6), || panic!("sample"))));
+    assert!(panicked.is_err());
+    assert_eq!(grid.get(IVec2::new(6, 6), || 66), 66);
     for (pos, value) in [(IVec2::ZERO, 0), (IVec2::new(32, 0), 1), (IVec2::new(-32, -32), 2), (IVec2::new(0, 32), 3)] {
         assert_eq!(grid.get(pos, || value), value, "{pos} reused another coordinate's slot");
     }

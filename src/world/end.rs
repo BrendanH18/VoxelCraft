@@ -640,17 +640,15 @@ mod tests {
     #[test]
     fn generation_7_spawn_platform_is_obsidian_under_three_air_layers() {
         let generator = EndGen::with_generation(42, super::super::terrain::Generation::V7);
+        let mut chunks = std::collections::HashMap::new();
         for z in -2..=2 {
             for x in 98..=102 {
                 for (y, want) in [(48, Block::OBSIDIAN), (49, Block::AIR), (50, Block::AIR), (51, Block::AIR)] {
                     let pos = IVec3::new(x, y, z);
+                    let cpos = super::super::chunk::chunk_of(pos);
+                    let chunk = chunks.entry(cpos).or_insert_with(|| generator.generate(cpos));
                     let local = super::super::chunk::local_of(pos);
-                    let got = generator.generate(super::super::chunk::chunk_of(pos)).get(
-                        local.x as usize,
-                        local.y as usize,
-                        local.z as usize,
-                    );
-                    assert_eq!(got, want, "{pos}");
+                    assert_eq!(chunk.get(local.x as usize, local.y as usize, local.z as usize), want, "{pos}");
                 }
             }
         }

@@ -527,7 +527,12 @@ fn time_stream(dimension: Dimension, x: f64, z: f64, rd: i32) {
                 break;
             }
         }
-        assert!(t.elapsed() < Duration::from_secs(300), "{} chunks never meshed", world.chunks_awaiting_mesh());
+        assert!(
+            t.elapsed() < Duration::from_secs(300),
+            "{} pending jobs, {} chunks never meshed",
+            world.pending_jobs(),
+            world.chunks_awaiting_mesh()
+        );
         std::thread::sleep(Duration::from_micros(200));
     }
     let name = format!("stream_{}_{x}_{z}_rd{rd}", dimension.name());

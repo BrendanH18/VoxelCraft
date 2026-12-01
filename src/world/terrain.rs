@@ -2242,7 +2242,7 @@ mod tests {
     #[test]
     fn column_cache_waits_for_in_flight_builds_and_survives_eviction_mid_build() {
         use std::sync::mpsc;
-        use std::time::Duration;
+        use std::time::{Duration, Instant};
 
         let g = Generator::new(1);
         let (field, other, cache) = (g.chunk_columns(IVec2::ZERO), g.chunk_columns(IVec2::X), ColumnCache::default());
@@ -2253,7 +2253,9 @@ mod tests {
             let builder = move || {
                 cache.get(pos, || {
                     started.send(()).unwrap();
-                    wait_release.recv().unwrap();
+                    // A cache that held its bucket lock while building would
+                    // block the test before release; time out and fail instead.
+                    wait_release.recv_timeout(Duration::from_secs(10)).expect("build never released");
                     Arc::clone(field)
                 })
             };
@@ -2265,7 +2267,16 @@ mod tests {
             let builder = scope.spawn(builder);
             started.recv().unwrap();
             let waiter = scope.spawn(|| cache.get(IVec2::ZERO, || panic!("built the same field twice")));
-            std::thread::sleep(Duration::from_millis(50));
+            // The bucket, the builder and the waiter each hold the in-flight cell.
+            let holders = || {
+                let bucket = cache.buckets[0][0].lock().unwrap();
+                bucket.iter().find(|(key, _)| *key == IVec2::ZERO).map_or(0, |(_, cell)| Arc::strong_count(cell))
+            };
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while holders() < 3 {
+                assert!(Instant::now() < deadline, "the second caller never found the in-flight cell");
+                std::thread::yield_now();
+            }
             release.send(()).unwrap();
             assert!(Arc::ptr_eq(&builder.join().unwrap(), field));
             assert!(Arc::ptr_eq(&waiter.join().unwrap(), field));
@@ -2280,6 +2291,8 @@ mod tests {
             assert!(Arc::ptr_eq(&cache.get(IVec2::X, || Arc::clone(other)), other));
             release.send(()).unwrap();
             assert!(Arc::ptr_eq(&builder.join().unwrap(), field));
+            // The evicted build finishing late doesn't replace the newer entry.
+            assert!(Arc::ptr_eq(&cache.get(IVec2::X, || panic!("lost the newer entry")), other));
         });
     }
 
