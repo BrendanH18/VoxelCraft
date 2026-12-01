@@ -1,0 +1,46 @@
+name: Java difference
+description: Something that works, but not the way it does in Minecraft Java Edition 26.3.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        VoxelCraft follows Java Edition 26.3, so a difference is a bug unless it's deliberate. Please [search existing issues](https://github.com/BrendanH18/VoxelCraft/issues?q=is%3Aissue) first.
+
+        Some differences are deliberate: the Overworld and Nether are VoxelCraft's own terrain (a Java seed won't give the same world), the art and sound are original, and some [side features](https://github.com/BrendanH18/VoxelCraft/blob/main/docs/roadmap.md#14-what-can-follow-10) aren't in yet. The [requirement inventory](https://github.com/BrendanH18/VoxelCraft/blob/main/docs/requirements.md) lists the known differences, if you'd like to check.
+  - type: input
+    id: area
+    attributes:
+      label: What is it about?
+      description: The block, item, mob, screen or mechanic.
+      placeholder: e.g. furnace minecarts, villager trades, piston timing
+    validations:
+      required: true
+  - type: textarea
+    id: java
+    attributes:
+      label: What Java does
+      description: Be as exact as you can, with numbers, timings or screenshots where they help.
+    validations:
+      required: true
+  - type: textarea
+    id: voxelcraft
+    attributes:
+      label: What VoxelCraft does
+      description: How to see it, with the seed and coordinates (F3) if it's in the world.
+    validations:
+      required: true
+  - type: textarea
+    id: source
+    attributes:
+      label: How do you know?
+      description: Optional. A side-by-side test in Java 26.3, a Minecraft Wiki page, a Mojang changelog or a comparison screenshot all help.
+      placeholder: e.g. I tried it in Java 26.3 myself, or a wiki link
+  - type: input
+    id: version
+    attributes:
+      label: VoxelCraft version
+      description: Shown at the bottom left of the title screen and in F3. If you built from source, paste `git rev-parse --short HEAD` instead.
+      placeholder: e.g. VoxelCraft 1.0, or a commit like abc1234
+    validations:
+      required: true

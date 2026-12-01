@@ -177,10 +177,10 @@ optimisations and assertions without its cross-crate link-time optimisation
    ```
 
    When a change touches Python (`tools/`, `packaging/` or `ruff.toml`), run
-   `uvx ruff@0.17.5 check && uvx ruff@0.17.5 format --check` here and the
+   `uvx ruff@0.17.6 check && uvx ruff@0.17.6 format --check` here and the
    tests of the tool you changed on Boat, for example
    `scripts/boat-check.sh -- 'python3 -m unittest tools/test_campaign_ledger.py'`.
-   `uvx ruff@0.17.5 format` applies the formatting. Ruff runs through `uvx`
+   `uvx ruff@0.17.6 format` applies the formatting. Ruff runs through `uvx`
    at that pinned version and is not a project dependency; the settings are
    in `ruff.toml`. The scripts must keep running on Python 3.9 (macOS's
    `/usr/bin/python3`).
@@ -195,9 +195,9 @@ optimisations and assertions without its cross-crate link-time optimisation
    can't, or for checks CI doesn't run.
 3. These aren't in CI, so they stay required before hand-off:
    - a new `tools/test_*.py`: CI runs only the tool test files `ci.yml`
-     names (`test_benchmark_scenes.py`, `test_check_doc_links.py` and
-     `test_campaign_ledger.py`), so run a new one on Boat until it's added
-     there;
+     names (`test_benchmark_scenes.py`, `test_capture_scenes.py`,
+     `test_check_doc_links.py` and `test_campaign_ledger.py`), so run a new
+     one on Boat until it's added there;
    - the relevant visual and persistence checks below. CI runs the
      headless generation and meshing benchmark; scripted scenes and
      screenshots stay on this Mac. No frame-time run is required.

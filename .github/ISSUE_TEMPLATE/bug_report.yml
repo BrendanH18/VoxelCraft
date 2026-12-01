@@ -1,73 +1,74 @@
 name: Bug report
-description: Report a crash, rendering problem, or gameplay bug.
+description: A crash, a rendering glitch, lost items or anything else that's broken.
+labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for helping improve VoxelCraft. Please search existing issues first.
-        Share enough detail to reproduce the problem, including your launch command.
+        Thanks for reporting! Please [search existing issues](https://github.com/BrendanH18/VoxelCraft/issues?q=is%3Aissue) first.
+        If the game works but behaves differently from Minecraft Java Edition 26.3, the [Java difference form](https://github.com/BrendanH18/VoxelCraft/issues/new?template=java_difference.yml) fits better.
   - type: textarea
     id: problem
     attributes:
       label: What happened?
-      description: Describe the problem and what you expected to happen instead.
+      description: What went wrong, and what you expected instead.
     validations:
       required: true
   - type: textarea
     id: reproduction
     attributes:
-      label: Steps to reproduce
-      description: Include the exact launch command, actions taken, and how often the issue happens.
+      label: What were you doing?
+      description: What you were doing when it happened. If you can make it happen again, list the steps.
       placeholder: |
-        1. Run cargo run --release -- ...
-        2. ...
+        1. Create a Survival world with seed 42
+        2. Go to X 120, Z -340 (shown in F3)
         3. ...
     validations:
       required: true
   - type: input
-    id: build
+    id: version
     attributes:
-      label: Commit and build
-      description: Paste the commit from `git rev-parse --short HEAD` and say whether this is a release or debug build.
-      placeholder: abc1234, cargo run --release
+      label: VoxelCraft version
+      description: Shown at the bottom left of the title screen and in F3, and in the name of the file you downloaded. If you built from source, paste `git rev-parse --short HEAD` instead.
+      placeholder: e.g. VoxelCraft 1.0, or a commit like abc1234
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Windows
+        - macOS (Apple Silicon)
+        - macOS (Intel, built from source)
+        - Linux (built from source)
+        - Other (built from source)
     validations:
       required: true
   - type: input
-    id: os
+    id: system
     attributes:
-      label: Operating system
-      description: Include the version; on Linux, include your distribution and X11 or Wayland session if known.
-      placeholder: macOS 26 / Windows 11 / Ubuntu 26.04, Wayland
-    validations:
-      required: true
-  - type: input
-    id: gpu
-    attributes:
-      label: GPU and driver
-      description: GPU model, driver version, and graphics backend if known. For build-only issues, enter N/A.
-      placeholder: Apple M5, Metal / NVIDIA RTX 4070, driver version ...
-    validations:
-      required: true
-  - type: input
-    id: rust
-    attributes:
-      label: Rust version
-      description: Paste the output of `rustc --version`.
-    validations:
-      required: true
+      label: OS version and GPU
+      description: On Linux, add your distribution and whether you use X11 or Wayland.
+      placeholder: e.g. Windows 11 24H2 with an NVIDIA RTX 4070, or macOS 26.1 on an M4
   - type: textarea
     id: world
     attributes:
-      label: World and graphics settings
-      description: Include the seed, coordinates, game mode, render distance, resolution, vsync setting, and whether this uses a new world or an existing save, where relevant.
+      label: World details
+      description: For world bugs, the seed, coordinates (F3), dimension and game mode, and whether the world was made with an earlier version.
   - type: textarea
     id: logs
     attributes:
-      label: Terminal output
-      description: Paste relevant logs or build errors. For a Rust panic, run with RUST_BACKTRACE=1 to capture a backtrace.
-      render: text
+      label: Logs
+      description: |
+        For crashes, drag in `voxelcraft.log` and, if it's there, `voxelcraft.previous.log`. They're in:
+        - Windows: `%LOCALAPPDATA%\VoxelCraft` (paste that into File Explorer's address bar)
+        - macOS: `~/Library/Application Support/VoxelCraft` (Finder → Go → Go to Folder)
+        - Linux: `~/.local/share/VoxelCraft`
+
+        If you built from source, run with `RUST_BACKTRACE=1` and paste the terminal output between lines of three backticks.
   - type: textarea
     id: screenshots
     attributes:
-      label: Screenshots or other context
-      description: Drag in screenshots or recordings for visual issues. For performance problems, include F3 details or benchmark output if available.
+      label: Screenshots or recordings
+      description: Drag them in. For performance problems, a screenshot with F3 open helps.

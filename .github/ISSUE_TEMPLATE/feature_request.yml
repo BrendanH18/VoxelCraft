@@ -1,27 +1,29 @@
-name: Feature request
-description: Suggest a gameplay, rendering, or developer experience improvement.
+name: Idea or feature request
+description: Suggest an improvement to the game, the tools or the docs.
+labels: ["enhancement"]
 body:
   - type: markdown
     attributes:
       value: |
-        Please search existing issues before suggesting a feature.
-        Explain the use case so the proposed change can be discussed in context.
+        Thanks for the idea! Please [search existing issues](https://github.com/BrendanH18/VoxelCraft/issues?q=is%3Aissue) first.
+        VoxelCraft follows Java Edition 26.3's single-player survival; online multiplayer and side features such as advancements, resource packs and mods are separate phases of the [roadmap](https://github.com/BrendanH18/VoxelCraft/blob/main/docs/roadmap.md).
+        If Java already does it and VoxelCraft doesn't, use the [Java difference form](https://github.com/BrendanH18/VoxelCraft/issues/new?template=java_difference.yml) instead.
   - type: textarea
     id: problem
     attributes:
-      label: What would this improve?
-      description: Describe the problem or use case, with an example if possible.
+      label: What would this help you do?
+      description: The problem or situation, with an example if you can.
     validations:
       required: true
   - type: textarea
     id: proposal
     attributes:
-      label: Proposed behavior
-      description: Describe how the feature would work from a player's or contributor's perspective.
+      label: What would you like to happen?
+      description: How it would work for a player or a contributor.
     validations:
       required: true
   - type: textarea
     id: alternatives
     attributes:
-      label: Alternatives and context
-      description: Share other approaches, existing workarounds, sketches, or relevant technical considerations.
+      label: Anything else?
+      description: Workarounds, other approaches, sketches or technical notes.
