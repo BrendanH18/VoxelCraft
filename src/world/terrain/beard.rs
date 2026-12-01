@@ -394,9 +394,13 @@ impl Generator {
         if self.generation < Generation::V3 || self.dimension != Dimension::Overworld {
             return self.chunk_columns(pos);
         }
-        if let Some(c) = self.adapted_columns.lock().unwrap().get(&pos) {
-            return Arc::clone(c);
-        }
+        self.adapted_columns.get(pos, || self.build_adapted_columns(pos))
+    }
+
+    /// Structure placement here may read base fields (`chunk_columns`) but
+    /// never adapted ones: the shared cache would make that build wait for
+    /// itself.
+    fn build_adapted_columns(&self, pos: IVec2) -> Arc<ChunkColumns> {
         let base = IVec3::new(pos.x * CHUNK_SIZE_I, 0, pos.y * CHUNK_SIZE_I);
         let mut terms = Vec::new();
         self.villages.terrain_pieces(self, base, |lib, p| add(&mut terms, lib, p, base, Mode::Thin));
@@ -411,7 +415,7 @@ impl Generator {
         self.ancient_cities.terrain_pieces(self, base, |lib, p| add_deep(&mut terms, lib, p, base, Mode::Box, 1));
         self.trial_chambers
             .terrain_pieces(self, base, |lib, p| add_deep(&mut terms, lib, p, base, Mode::Encapsulate, 1));
-        let c = if terms.is_empty() {
+        if terms.is_empty() {
             self.chunk_columns(pos)
         } else {
             // Placement has already sampled these seed-only columns. Copy
@@ -520,12 +524,7 @@ impl Generator {
             c.max_h = c.cols[1..W - 1].iter().flat_map(|row| row[1..W - 1].iter()).map(|c| c.height).max().unwrap();
             c.min_h = c.cols[1..W - 1].iter().flat_map(|row| row[1..W - 1].iter()).map(|c| c.height).min().unwrap();
             Arc::new(c)
-        };
-        let mut cache = self.adapted_columns.lock().unwrap();
-        if cache.len() >= COLUMN_CACHE_LIMIT {
-            cache.clear();
         }
-        Arc::clone(cache.entry(pos).or_insert(c))
     }
 }
 

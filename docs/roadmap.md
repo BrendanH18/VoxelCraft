@@ -2637,6 +2637,12 @@ problems are the measure.)
 
 ## 6. Performance acceptance
 
+After the 1.0 tag, median cold streaming at Overworld spawn (view distance
+12) fell from 19.85 s to 7.53 s on Boat. The central and outer End views
+took 65% and 63% less time at view distance 8, and the outer islands took
+95% less at view distance 16 (65.4 s to 3.4 s). All 110 generation, lighting, meshing and
+simulation digests passed. See the [measurements](verification/2026-12-01-v1.0-streaming.md).
+
 ### 6.1 Reference configuration and frame-time gate
 
 Releases no longer record frame-time runs (owner, 2026-11-27;

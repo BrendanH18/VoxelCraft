@@ -1,24 +1,19 @@
 //! Drawing helpers shared by the generation 4 catalogue painters (v0.15
 //! Track G): a frame that turns a piece so its front faces a given way, face
-//! cells for connectors, and cached block names.
+//! cells for connectors, and block names.
 
 use std::sync::Mutex;
 
 use glam::IVec3;
-use rustc_hash::FxHashMap;
 
 use super::super::block::{Block, Facing};
 use super::catalogue::{Conn, Draft, PieceSpec};
 
-/// A block by name, looked up once (`Block::from_name` scans every state).
+/// A block from the shared name index.
 /// A name VoxelCraft lacks gives stone and is listed by [`missing_names`],
 /// which the catalogue tests require to be empty.
 pub fn named(name: &str) -> Block {
-    static CACHE: Mutex<Option<FxHashMap<String, Option<Block>>>> = Mutex::new(None);
-    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    let map = cache.get_or_insert_with(FxHashMap::default);
-    let b = *map.entry(name.to_string()).or_insert_with(|| Block::from_name(name));
-    b.unwrap_or_else(|| {
+    Block::from_name(name).unwrap_or_else(|| {
         MISSING.lock().unwrap_or_else(|e| e.into_inner()).push(name.to_string());
         Block::STONE
     })
