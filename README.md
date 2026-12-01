@@ -96,8 +96,9 @@ mob behaviour and redstone are tested against Java Edition 26.3.
   badlands and frozen peaks, with lush caves and dripstone caverns below.
 - **Brewing, enchanting, anvils, smithing and beacons**, from wooden tools
   to netherite, with tridents, maces, spears and fireworks.
-- **Redstone that behaves like Java's**: pistons, slime and honey, hoppers,
-  dispensers and the crafter, so classic farms, clocks and sorters work.
+- **Redstone built on Java's rules**: pistons, slime and honey, hoppers,
+  dispensers and the crafter, tested against classic farms, clocks and
+  sorters.
 - **The screens you know**: the recipe book, the creative inventory with
   saved hotbars, drag-to-split stacks and the off-hand.
 - **Survival, Creative, Adventure and Spectator**, plus Hardcore worlds,

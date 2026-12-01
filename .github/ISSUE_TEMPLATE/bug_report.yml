@@ -66,6 +66,8 @@ body:
         - macOS: `~/Library/Application Support/VoxelCraft` (Finder → Go → Go to Folder)
         - Linux: `~/.local/share/VoxelCraft`
 
+        Issues are public, and logs can show your computer's user name in folder paths. Edit it out first if you'd rather not share it.
+
         If you built from source, run with `RUST_BACKTRACE=1` and paste the terminal output between lines of three backticks.
   - type: textarea
     id: screenshots
