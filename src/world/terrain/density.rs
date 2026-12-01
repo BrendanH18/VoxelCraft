@@ -405,17 +405,7 @@ impl Generator {
     /// Generation 7: the density field of chunk column `pos` before
     /// floating rock is taken out, cached for the neighbours' tests.
     fn raw_columns_v2(&self, pos: IVec2) -> Arc<ChunkColumns> {
-        if let Some(found) = self.raw_columns.lock().unwrap().get(&pos) {
-            return Arc::clone(found);
-        }
-        let found = Arc::new(self.relief_columns_v2(pos));
-        let mut cache = self.raw_columns.lock().unwrap();
-        if cache.len() >= COLUMN_CACHE_LIMIT
-            && let Some(key) = cache.keys().next().copied()
-        {
-            cache.remove(&key);
-        }
-        Arc::clone(cache.entry(pos).or_insert(found))
+        self.raw_columns.get(pos, || Arc::new(self.relief_columns_v2(pos)))
     }
 
     /// Generation 7 (v1.0 second gap round R7, GEN-02a): the rock of
@@ -951,6 +941,9 @@ impl Generator {
 /// chunks were generated first.
 pub(in crate::world) struct Carved<'a> {
     g: &'a Generator,
+    /// A feature usually reads within one 32×32 column or across its
+    /// border. Keep those immutable fields for the duration of the feature.
+    columns: [Option<(IVec2, Arc<ChunkColumns>)>; 4],
     nodes: FxHashMap<IVec3, [f32; 7]>,
     ravines: FxHashMap<IVec3, Option<Box<[bool]>>>,
     cells: Option<crate::world::caves::AquiferCells>,
@@ -958,7 +951,7 @@ pub(in crate::world) struct Carved<'a> {
 
 impl<'a> Carved<'a> {
     pub fn new(g: &'a Generator) -> Self {
-        Self { g, nodes: FxHashMap::default(), ravines: FxHashMap::default(), cells: None }
+        Self { g, columns: Default::default(), nodes: FxHashMap::default(), ravines: FxHashMap::default(), cells: None }
     }
 
     /// The carved terrain's block at `p`.
@@ -971,7 +964,11 @@ impl<'a> Carved<'a> {
             return g.natural_block(p, &mut FxHashMap::default(), &mut self.nodes);
         }
         let pos = IVec2::new(p.x.div_euclid(CHUNK_SIZE_I), p.z.div_euclid(CHUNK_SIZE_I));
-        let columns = g.terrain_columns(pos);
+        let slot = &mut self.columns[((pos.x & 1) | (pos.y & 1) << 1) as usize];
+        let columns = match slot {
+            Some((key, columns)) if *key == pos => columns,
+            slot => &slot.insert((pos, g.terrain_columns(pos))).1,
+        };
         let relief = columns.relief.as_deref().expect("generation 2 columns");
         let (lx, lz) = (p.x.rem_euclid(CHUNK_SIZE_I), p.z.rem_euclid(CHUNK_SIZE_I));
         let col = *columns.at(lx as usize, lz as usize);

@@ -546,3 +546,10 @@ fn time_stream_hotspot_rd8() {
 fn time_stream_nether_rd8() {
     time_stream(Dimension::Nether, 0.0, 0.0, 8);
 }
+
+#[test]
+#[ignore = "timing for A/B runs"]
+fn time_stream_end_rd8() {
+    time_stream(Dimension::End, 0.0, 0.0, 8);
+    time_stream(Dimension::End, 1_200.0, 300.0, 8);
+}

@@ -226,7 +226,7 @@ fn evict(g: &mut Generator, generation: Generation, step: usize) {
         // Everything, whatever caches the generator holds.
         0 => *g = fresh(generation),
         // Terrain columns only.
-        2 => g.columns.lock().unwrap().clear(),
+        2 => g.columns.clear(),
         // Structure caches, keeping terrain and villages.
         3 => {
             g.temples = crate::world::temples::Temples::new(SEED);
@@ -723,10 +723,10 @@ fn generation_3_sloped_structure_beards_ignore_order_threads_and_caches() {
     for (i, p) in chunks.iter().enumerate().rev() {
         assert_eq!(differs(&g, *p, &reference[i], "reverse"), None);
         if i % 3 == 0 {
-            g.adapted_columns.lock().unwrap().clear();
+            g.adapted_columns.clear();
         }
         if i % 5 == 0 {
-            g.columns.lock().unwrap().clear();
+            g.columns.clear();
         }
         if i % 7 == 0 {
             g.villages = crate::world::village::Villages::new(seed);

@@ -135,9 +135,6 @@ pub struct EndGen {
     chorus: Mutex<rustc_hash::FxHashMap<IVec2, Plants>>,
     /// Generation 7 (v1.0 gap Track 4): Java's End terrain noise.
     noise: Option<super::end_islands::EndNoise>,
-    /// Generation 7's end stone per 16-block chunk (see
-    /// [`super::end_islands::EndNoise::chunk`]), cached.
-    terrain: Mutex<rustc_hash::FxHashMap<IVec2, Terrain>>,
     /// Generation 7 (v1.0 gap Track 4b): `BiomeManager`'s zoom, which the
     /// decoration's `biome` filters read through.
     zoom: super::biome_zoom::BiomeZoom,
@@ -147,7 +144,6 @@ pub struct EndGen {
 
 /// One 16 x 16 chunk's end stone: bit y of `[z * 16 + x]`.
 type Terrain = Arc<[u128; 256]>;
-const TERRAIN_CACHE: usize = 1024;
 
 /// The blocks of the chorus plants grown in one 16-block chunk.
 type Plants = Arc<Vec<(IVec3, Block)>>;
@@ -221,7 +217,6 @@ impl EndGen {
             cities: super::end_city::Cities::new(seed),
             chorus: Mutex::new(rustc_hash::FxHashMap::default()),
             noise: (generation >= super::terrain::Generation::V7).then(|| super::end_islands::EndNoise::new(seed)),
-            terrain: Mutex::new(rustc_hash::FxHashMap::default()),
             zoom: super::biome_zoom::BiomeZoom::new(seed as i64),
             decoration: decoration::Caches::default(),
         }
@@ -231,24 +226,9 @@ impl EndGen {
         self.generation >= super::terrain::Generation::V5
     }
 
-    /// Generation 7: the end stone of the 16-block chunk `chunk`.
-    fn terrain(&self, noise: &super::end_islands::EndNoise, chunk: IVec2) -> Terrain {
-        if let Some(found) = self.terrain.lock().unwrap().get(&chunk) {
-            return Arc::clone(found);
-        }
-        let found = Arc::new(noise.chunk(chunk.x, chunk.y));
-        let mut cache = self.terrain.lock().unwrap();
-        if cache.len() >= TERRAIN_CACHE
-            && let Some(key) = cache.keys().next().copied()
-        {
-            cache.remove(&key);
-        }
-        Arc::clone(cache.entry(chunk).or_insert(found))
-    }
-
     /// Generation 7: the column's end stone, bit y for y 0..128.
     fn terrain_column(&self, noise: &super::end_islands::EndNoise, x: i32, z: i32) -> u128 {
-        let t = self.terrain(noise, IVec2::new(x >> 4, z >> 4));
+        let t = noise.terrain(IVec2::new(x >> 4, z >> 4));
         t[((z & 15) * 16 + (x & 15)) as usize]
     }
 
@@ -474,12 +454,29 @@ impl EndGen {
             return ChunkData::Uniform(Block::AIR);
         }
         let mut blocks = ChunkData::new_dense(Block::AIR);
-        let podium = self.podium();
+        // Each storage chunk covers four Java terrain tiles. Hold them for
+        // the fill so workers only enter the shared terrain cache four times.
+        let terrain: Option<[[Terrain; 2]; 2]> = self.noise.as_ref().map(|noise| {
+            std::array::from_fn(|z| {
+                std::array::from_fn(|x| noise.terrain(IVec2::new(cpos.x * 2 + x as i32, cpos.z * 2 + z as i32)))
+            })
+        });
+        let podium = ((-1..=0).contains(&cpos.x) && (-1..=0).contains(&cpos.z)).then(|| self.podium());
         for z in 0..CHUNK_SIZE {
             for x in 0..CHUNK_SIZE {
                 let (wx, wz) = (base.x + x as i32, base.z + z as i32);
-                let column = self.column(wx, wz);
-                let stone = self.noise.as_ref().map(|n| self.terrain_column(n, wx, wz));
+                if let Some(tiles) = &terrain {
+                    let column = tiles[z / 16][x / 16][(z % 16) * 16 + x % 16];
+                    let mut stone = (column >> base.y) as u32;
+                    while stone != 0 {
+                        blocks[index(x, stone.trailing_zeros() as usize, z)] = Block::END_STONE;
+                        stone &= stone - 1;
+                    }
+                } else if let Some((top, bottom)) = self.column(wx, wz) {
+                    for wy in bottom.max(base.y)..=top.min(base.y + CHUNK_SIZE_I - 1) {
+                        blocks[index(x, (wy - base.y) as usize, z)] = Block::END_STONE;
+                    }
+                }
                 let pillar = self.pillars.iter().find(|p| p.holds(wx, wz));
                 // Generation 5: `placeSpike` also clears its square above y 65.
                 let square = self
@@ -488,9 +485,13 @@ impl EndGen {
                     .find(|p| p.java && (wx - p.x).abs() <= p.radius && (wz - p.z).abs() <= p.radius);
                 // Cages reach past the round pillar, to its 5x5 square.
                 let cage = self.pillars.iter().find(|p| p.guarded && (wx - p.x).abs() <= 2 && (wz - p.z).abs() <= 2);
+                let platform = (wx - SPAWN.x).abs() <= 2 && (wz - SPAWN.z).abs() <= 2;
+                let podium = podium.filter(|_| wx.abs() <= 4 && wz.abs() <= 4);
+                if !platform && pillar.is_none() && square.is_none() && cage.is_none() && podium.is_none() {
+                    continue;
+                }
                 for y in 0..CHUNK_SIZE {
                     let wy = base.y + y as i32;
-                    let platform = (wx - SPAWN.x).abs() <= 2 && (wz - SPAWN.z).abs() <= 2;
                     let block = if platform && wy == SPAWN.y - 1 {
                         Block::OBSIDIAN
                     } else if platform && (SPAWN.y..SPAWN.y + 3).contains(&wy) {
@@ -503,15 +504,10 @@ impl EndGen {
                         Block::IRON_BARS
                     } else if square.is_some_and(|p| wy > 65 && wy <= p.top + 10) {
                         Block::AIR
-                    } else if let Some(b) = podium_block(podium, IVec3::new(wx, wy, wz), false) {
+                    } else if let Some(b) = podium.and_then(|p| podium_block(p, IVec3::new(wx, wy, wz), false)) {
                         b
-                    } else if match stone {
-                        Some(stone) => (0..128).contains(&wy) && stone & (1 << wy) != 0,
-                        None => column.is_some_and(|(top, bottom)| wy >= bottom && wy <= top),
-                    } {
-                        Block::END_STONE
                     } else {
-                        Block::AIR
+                        continue;
                     };
                     blocks[index(x, y, z)] = block;
                 }

@@ -14,7 +14,8 @@
 //! humid and far-inland ground. Each biome then gets its surface, trees,
 //! plants, ocean vegetation, ice and snow.
 
-use std::sync::{Arc, Mutex};
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use glam::{IVec2, IVec3};
 use rustc_hash::FxHashMap;
@@ -261,11 +262,51 @@ impl Dimension {
     }
 }
 
-/// Surface noise is independent of chunk Y. Keep a bounded set of column
-/// snapshots shared by generation workers, rather than resampling all
-/// twelve vertical chunks. Values are immutable and eviction never changes
-/// output.
-const COLUMN_CACHE_LIMIT: usize = 512;
+/// A column's vertical chunks share one immutable field. Spread the 512
+/// fields over an 8×8 grid; each bucket keeps its eight newest locations.
+type ColumnBucket = Mutex<VecDeque<(IVec2, Arc<OnceLock<Arc<ChunkColumns>>>)>>;
+#[derive(Default)]
+struct ColumnCache {
+    buckets: [[ColumnBucket; 8]; 8],
+}
+
+impl ColumnCache {
+    fn get(&self, pos: IVec2, build: impl FnOnce() -> Arc<ChunkColumns>) -> Arc<ChunkColumns> {
+        let cell = {
+            let mut bucket = self.buckets[(pos.y & 7) as usize][(pos.x & 7) as usize].lock().unwrap();
+            if let Some((_, cell)) = bucket.iter().find(|(key, _)| *key == pos) {
+                if let Some(columns) = cell.get() {
+                    return Arc::clone(columns);
+                }
+                Arc::clone(cell)
+            } else {
+                if bucket.len() == 8 {
+                    bucket.pop_front();
+                }
+                let cell = Arc::new(OnceLock::new());
+                bucket.push_back((pos, Arc::clone(&cell)));
+                cell
+            }
+        };
+        // Workers needing the same field share the build. Other coordinates,
+        // even in this bucket, can start while it runs. The dependencies go
+        // from structure-adapted fields to base fields to raw noise only.
+        Arc::clone(cell.get_or_init(build))
+    }
+
+    #[cfg(test)]
+    fn clear(&self) {
+        for bucket in self.buckets.iter().flatten() {
+            bucket.lock().unwrap().clear();
+        }
+    }
+
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
+        self.buckets.iter().flatten().all(|b| b.lock().unwrap().is_empty())
+    }
+}
+
 #[derive(Clone)]
 struct ChunkColumns {
     /// Columns of the chunk and a one-block ring around it, `[z][x]`.
@@ -336,12 +377,12 @@ pub struct Generator {
     pub trial_chambers: super::trial_chambers::TrialChambers,
     pub ruined_portals: super::ruined_portal::RuinedPortals,
     pub buried_treasure: super::buried_treasure::BuriedTreasure,
-    columns: Mutex<FxHashMap<IVec2, Arc<ChunkColumns>>>,
-    adapted_columns: Mutex<FxHashMap<IVec2, Arc<ChunkColumns>>>,
+    columns: ColumnCache,
+    adapted_columns: ColumnCache,
     /// Generation 7 (v1.0 second gap round R7, GEN-02a): density fields
     /// before floating rock is taken out, which the floating test reads
     /// around each chunk column.
-    raw_columns: Mutex<FxHashMap<IVec2, Arc<ChunkColumns>>>,
+    raw_columns: ColumnCache,
     /// Generation 7 (v1.0 second gap round R7c): each Java chunk's
     /// decoration, computed once (`java_placed`).
     decorations: java_placed::DecorationCache,
@@ -421,9 +462,9 @@ impl Generator {
             trial_chambers: super::trial_chambers::TrialChambers::new(seed),
             ruined_portals: super::ruined_portal::RuinedPortals::new(seed),
             buried_treasure: super::buried_treasure::BuriedTreasure::new(seed),
-            columns: Mutex::new(FxHashMap::default()),
-            adapted_columns: Mutex::new(FxHashMap::default()),
-            raw_columns: Mutex::new(FxHashMap::default()),
+            columns: ColumnCache::default(),
+            adapted_columns: ColumnCache::default(),
+            raw_columns: ColumnCache::default(),
             decorations: Default::default(),
             climate: ClimateNoise::new(seed),
             caves: Caves::new(seed),
@@ -597,12 +638,21 @@ impl Generator {
         if !self.dimension.has_sky() {
             return Box::new([0; CHUNK_SIZE * CHUNK_SIZE]);
         }
+        let columns = self.chunk_columns(IVec2::new(cx, cz));
         let mut out = Box::new([0u8; CHUNK_SIZE * CHUNK_SIZE]);
         for (i, f) in out.iter_mut().enumerate() {
             let (x, z) = (cx * CHUNK_SIZE_I + (i % CHUNK_SIZE) as i32, cz * CHUNK_SIZE_I + (i / CHUNK_SIZE) as i32);
             let h = hash3(x, 7, z, self.seed ^ 0xF01);
             let (dx, dz) = ((h % 9) as i32 - 4, ((h >> 8) % 9) as i32 - 4);
-            *f = self.climate_biome(x + dx, z + dz).foliage();
+            // Most dithered samples still fall within this field's one-block ring.
+            let sx = (i % CHUNK_SIZE) as i32 + dx + M as i32;
+            let sz = (i / CHUNK_SIZE) as i32 + dz + M as i32;
+            let biome = columns
+                .cols
+                .get(sz as usize)
+                .and_then(|row| row.get(sx as usize))
+                .map_or_else(|| self.climate_biome(x + dx, z + dz), |c| c.biome);
+            *f = biome.foliage();
         }
         out
     }
@@ -616,9 +666,9 @@ impl Generator {
         if !self.dimension.has_sky() {
             return out;
         }
+        let columns = self.chunk_columns(IVec2::new(cx, cz));
         for (i, line) in out.iter_mut().enumerate() {
-            let (x, z) = (cx * CHUNK_SIZE_I + (i % CHUNK_SIZE) as i32, cz * CHUNK_SIZE_I + (i / CHUNK_SIZE) as i32);
-            let biome = self.climate_biome(x, z);
+            let biome = columns.at(i % CHUNK_SIZE, i / CHUNK_SIZE).biome;
             *line = if biome.is_dry() {
                 i16::MAX
             } else if biome.is_cold() {
@@ -890,12 +940,12 @@ impl Generator {
     }
 
     fn chunk_columns(&self, pos: IVec2) -> Arc<ChunkColumns> {
-        if let Some(found) = self.columns.lock().unwrap().get(&pos) {
-            return Arc::clone(found);
-        }
-        // Do noise work outside the lock, so unrelated columns run in parallel.
+        self.columns.get(pos, || Arc::new(self.build_columns(pos)))
+    }
+
+    fn build_columns(&self, pos: IVec2) -> ChunkColumns {
         if self.density_terrain() {
-            return self.cache_columns(pos, Arc::new(self.chunk_columns_v2(pos)));
+            return self.chunk_columns_v2(pos);
         }
         let base = IVec3::new(pos.x * CHUNK_SIZE_I, 0, pos.y * CHUNK_SIZE_I) - IVec3::new(M as i32, 0, M as i32);
         let blank = Column { height: 0, biome: Biome::Plains, frozen: false, climate: Climate::default() };
@@ -912,17 +962,7 @@ impl Generator {
                 }
             }
         }
-        self.cache_columns(pos, Arc::new(ChunkColumns { cols, max_h, min_h, relief: None }))
-    }
-
-    fn cache_columns(&self, pos: IVec2, found: Arc<ChunkColumns>) -> Arc<ChunkColumns> {
-        let mut cache = self.columns.lock().unwrap();
-        if cache.len() >= COLUMN_CACHE_LIMIT
-            && let Some(key) = cache.keys().next().copied()
-        {
-            cache.remove(&key);
-        }
-        Arc::clone(cache.entry(pos).or_insert(found))
+        ChunkColumns { cols, max_h, min_h, relief: None }
     }
 
     pub fn generate(&self, cpos: IVec3) -> ChunkData {
@@ -2161,6 +2201,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn column_cache_shares_concurrent_builds_and_evicts_the_oldest_collision() {
+        use std::sync::Barrier;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let g = Generator::new(1);
+        let field = g.chunk_columns(IVec2::ZERO);
+        let cache = ColumnCache::default();
+        let starts = Barrier::new(4);
+        let builds = AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    starts.wait();
+                    let found = cache.get(IVec2::ZERO, || {
+                        builds.fetch_add(1, Ordering::Relaxed);
+                        Arc::clone(&field)
+                    });
+                    assert!(Arc::ptr_eq(&found, &field));
+                });
+            }
+        });
+        assert_eq!(builds.into_inner(), 1);
+
+        for x in 1..=8 {
+            cache.get(IVec2::new(-8 * x, 0), || Arc::clone(&field));
+        }
+        cache.get(IVec2::new(-8, 0), || panic!("lost a newer column"));
+        let replacement = g.chunk_columns(IVec2::X);
+        let found = cache.get(IVec2::ZERO, || Arc::clone(&replacement));
+        assert!(Arc::ptr_eq(&found, &replacement));
+    }
+
+    #[test]
     fn loaded_biomes_survive_density_cache_eviction_and_surface_edits() {
         use crate::entity::MobWorld;
         use crate::world::World;
@@ -2208,12 +2281,12 @@ mod tests {
                 // still uses generated terrain, never this new heightmap.
                 world.receive_chunk(pos, Arc::new(ChunkData::Uniform(Block::STONE)));
             }
-            g.columns.lock().unwrap().clear();
+            g.columns.clear();
             for (p, biome) in expected {
                 assert_eq!(world.cave_biome(p), biome, "{generation:?} at {p}");
                 assert_eq!(world.snow_golem_melts(p), biome.snow_golem_melts());
             }
-            assert!(g.columns.lock().unwrap().is_empty(), "gameplay rebuilt evicted density columns");
+            assert!(g.columns.is_empty(), "gameplay rebuilt evicted density columns");
 
             for pos in positions {
                 world.remove_chunk(pos);
@@ -2698,10 +2771,31 @@ mod tests {
     }
 
     #[test]
-    fn foliage_follows_the_biomes() {
-        let g = Generator::new(99);
-        let f = g.foliage(3, -7);
-        assert_eq!(*g.foliage(3, -7), *f, "deterministic");
+    fn foliage_and_snow_follow_the_original_climate_samples() {
+        for generation in [Generation::V1, Generation::V4, Generation::V7] {
+            let g = Generator::with_generation(99, Dimension::Overworld, generation);
+            for (cx, cz) in [(3, -7), (-1, 0), (0, 0)] {
+                let colours = g.foliage(cx, cz);
+                let snow = g.snow_lines(cx, cz);
+                for i in 0..CHUNK_SIZE * CHUNK_SIZE {
+                    let x = cx * CHUNK_SIZE_I + (i % CHUNK_SIZE) as i32;
+                    let z = cz * CHUNK_SIZE_I + (i / CHUNK_SIZE) as i32;
+                    let h = hash3(x, 7, z, g.seed ^ 0xF01);
+                    let dx = (h % 9) as i32 - 4;
+                    let dz = ((h >> 8) % 9) as i32 - 4;
+                    assert_eq!(colours[i], g.climate_biome(x + dx, z + dz).foliage());
+                    let biome = g.climate_biome(x, z);
+                    let expected = if biome.is_dry() {
+                        i16::MAX
+                    } else if biome.is_cold() {
+                        i16::MIN
+                    } else {
+                        (80.0 + (biome.temperature() - 0.15) * 800.0) as i16
+                    };
+                    assert_eq!(snow[i], expected);
+                }
+            }
+        }
     }
 
     #[test]

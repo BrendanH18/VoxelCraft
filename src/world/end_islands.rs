@@ -23,6 +23,10 @@
 //! match `NoiseBasedChunkGenerator` block for block; the fixture
 //! `tests/fixtures/java/26.3/end_islands.json` checks it against the jar.
 
+use std::sync::{Arc, Mutex};
+
+use glam::IVec2;
+
 use crate::enchant::JavaRandom;
 
 /// `GradientNoise.GRADIENT`.
@@ -227,8 +231,36 @@ fn stack(layers: &[Smeared], p: (i32, i32, i32), xz_scale: f64, y_scale: f64) ->
     out
 }
 
+/// A 32×32 window of independently locked slots. Check the full grid
+/// coordinate on a hit. A distant island can evict a slot while a worker
+/// using the previous value keeps its own copy.
+type GridSlot<T> = Mutex<Option<(IVec2, T)>>;
+struct NoiseGrid<T>(Box<[GridSlot<T>]>);
+
+impl<T: Clone> NoiseGrid<T> {
+    fn new() -> Self {
+        Self((0..32 * 32).map(|_| Mutex::new(None)).collect())
+    }
+
+    fn get(&self, pos: IVec2, sample: impl FnOnce() -> T) -> T {
+        let mut slot = self.0[((pos.y & 31) * 32 + (pos.x & 31)) as usize].lock().unwrap();
+        if let Some((key, value)) = &*slot
+            && *key == pos
+        {
+            return value.clone();
+        }
+        let value = sample();
+        *slot = Some((pos, value.clone()));
+        value
+    }
+}
+
 /// Java 26.3's End terrain noise for one world seed.
 pub struct EndNoise {
+    /// Neighbouring Java chunks share their eight-block corner columns.
+    corners: NoiseGrid<[f32; CORNERS_Y]>,
+    /// Terrain tiles are shared by every vertical section and decoration.
+    tiles: NoiseGrid<Arc<[u128; 256]>>,
     islands: Simplex,
     min_limit: Vec<Smeared>,
     max_limit: Vec<Smeared>,
@@ -256,7 +288,7 @@ impl EndNoise {
         let min_limit = fbm(&mut rng, -15, limit_smear, limit);
         let max_limit = fbm(&mut rng, -15, limit_smear, limit);
         let main = fbm(&mut rng, -7, main_smear, 12.75);
-        Self { islands, min_limit, max_limit, main }
+        Self { islands, min_limit, max_limit, main, corners: NoiseGrid::new(), tiles: NoiseGrid::new() }
     }
 
     /// `EndIslandFunction.getHeightValue` for the 8-block section `sx, sz`.
@@ -300,16 +332,16 @@ impl EndNoise {
     /// `end/base_3d_noise` at block `p`: the main noise picks between the
     /// two limit noises.
     fn base_3d(&self, p: (i32, i32, i32)) -> f32 {
-        let min = stack(&self.min_limit, p, XZ_MULTIPLIER, Y_MULTIPLIER);
-        let max = stack(&self.max_limit, p, XZ_MULTIPLIER, Y_MULTIPLIER);
+        let min = || stack(&self.min_limit, p, XZ_MULTIPLIER, Y_MULTIPLIER);
+        let max = || stack(&self.max_limit, p, XZ_MULTIPLIER, Y_MULTIPLIER);
         let main = stack(&self.main, p, XZ_MULTIPLIER / 80.0, Y_MULTIPLIER / 160.0);
         let alpha = (main + 0.5f32).clamp(0.0, 1.0);
         if alpha == 0.0 {
-            min
+            min()
         } else if alpha == 1.0 {
-            max
+            max()
         } else {
-            lerp(alpha, min, max)
+            lerp(alpha, min(), max())
         }
     }
 
@@ -341,8 +373,14 @@ impl EndNoise {
 
     /// The cell corners of the column at block `x, z` (a multiple of 8).
     fn corner_column(&self, x: i32, z: i32) -> [f32; CORNERS_Y] {
-        let islands = self.islands(x, z);
-        std::array::from_fn(|i| self.corner(islands, (x, i as i32 * CELL_Y, z)))
+        self.corners.get(IVec2::new(x / CELL_XZ, z / CELL_XZ), || {
+            let islands = self.islands(x, z);
+            std::array::from_fn(|i| self.corner(islands, (x, i as i32 * CELL_Y, z)))
+        })
+    }
+
+    pub(super) fn terrain(&self, chunk: IVec2) -> Arc<[u128; 256]> {
+        self.tiles.get(chunk, || Arc::new(self.chunk(chunk.x, chunk.y)))
     }
 
     /// Which blocks of the 16 x 16 chunk `cx, cz` are end stone: bit `y` of

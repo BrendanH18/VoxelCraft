@@ -2949,43 +2949,39 @@ impl Block {
 
     /// Looks a block up by name (spaces or underscores).
     pub fn from_name(name: &str) -> Option<Block> {
-        let name = name.replace('_', " ");
-        if name == "waxed copper block" {
-            return Some(Block(super::copper::WAXED_FIRST));
-        }
-        if name == "scaffolding" {
-            return Some(super::scaffolding::SCAFFOLDING);
-        }
-        if name == "ominous vault" {
-            return Some(super::trial::OMINOUS_VAULT);
-        }
-        // The invisible `moving_piston` (v0.17 Track B).
-        if name == "moving piston" {
-            return Some(super::redstone_blocks::MOVING);
-        }
-        if name == "white wool" {
-            return Some(Block::WOOL);
-        }
-        // Java's default state, `axis=x` (state 104 is the axis-less
-        // portal of older saves).
-        if name == "nether portal" {
-            return Some(super::portal::AXIS_X);
-        }
-        (0..STATE_CAPACITY as u16)
-            .map(Block)
-            .find(|b| b.kind() != RenderKind::Invisible && b.name() == name)
-            .map(|b| {
-                if super::copper_golem_statue::owns(b.0)
+        static NAMES: std::sync::OnceLock<rustc_hash::FxHashMap<&'static str, Block>> = std::sync::OnceLock::new();
+        let names = NAMES.get_or_init(|| {
+            let mut names = rustc_hash::FxHashMap::default();
+            // Names shared by several states resolve to the first visible state.
+            for b in (0..STATE_CAPACITY as u16).map(Block).filter(|b| b.kind() != RenderKind::Invisible) {
+                names.entry(b.name()).or_insert_with(|| {
+                    if super::copper_golem_statue::owns(b.0)
                         || super::end_blocks::is_end_rod(b)
-                        // v0.17 Track C1: the crafter's default state, not its first.
                         || super::crafter::owns(b.0)
-                {
-                    b.base()
-                } else {
-                    b
-                }
-            })
-            .or((name == "air").then_some(Block::AIR))
+                    {
+                        b.base()
+                    } else {
+                        b
+                    }
+                });
+            }
+            names.entry("air").or_insert(Block::AIR);
+            names.extend([
+                ("waxed copper block", Block(super::copper::WAXED_FIRST)),
+                ("scaffolding", super::scaffolding::SCAFFOLDING),
+                ("ominous vault", super::trial::OMINOUS_VAULT),
+                ("moving piston", super::redstone_blocks::MOVING),
+                ("white wool", Block::WOOL),
+                // Java's axis=x default. Older saves keep their axis-less state.
+                ("nether portal", super::portal::AXIS_X),
+            ]);
+            names
+        });
+        if name.as_bytes().contains(&b'_') {
+            names.get(name.replace('_', " ").as_str()).copied()
+        } else {
+            names.get(name).copied()
+        }
     }
 
     /// Whether Java's light engine compares this state's occlusion faces.
