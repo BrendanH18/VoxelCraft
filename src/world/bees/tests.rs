@@ -76,10 +76,11 @@ fn occupants_wait_for_day_dry_weather_open_exit_and_minimum_stay() {
     let mut c = ctx();
     w.tick_beehives(&mut e, 0.05, &c);
     assert!(e.mobs.is_empty(), "strictly more than 600 ticks");
-    c.raining = true;
+    // R18: the rain level, not the raining flag, keeps them in.
+    w.rain_level = 0.05;
     w.tick_beehives(&mut e, 2., &c);
-    assert!(e.mobs.is_empty());
-    c.raining = false;
+    assert!(e.mobs.is_empty(), "rain fading in");
+    w.rain_level = 0.0;
     c.daylight = 0.;
     w.tick_beehives(&mut e, 2., &c);
     assert!(e.mobs.is_empty());
@@ -100,8 +101,11 @@ fn nectar_delivery_fills_honey_after_2400_ticks_without_duplication() {
     let mut e = Entities::new(8);
     w.set_block(P, HIVE);
     w.bee_enter(P, occupant(true, 2399));
-    w.tick_beehives(&mut e, 0.05, &ctx());
-    assert!(e.mobs.is_empty());
+    // R11d: `BeeData.tick` is `ticksInHive++ > 2400`: out on the third tick.
+    for _ in 0..2 {
+        w.tick_beehives(&mut e, 0.05, &ctx());
+        assert!(e.mobs.is_empty());
+    }
     w.tick_beehives(&mut e, 0.05, &ctx());
     assert_eq!(e.mobs.len(), 1);
     assert!((1..=2).contains(&hive(w.get_block(P).unwrap()).unwrap().2));
@@ -155,9 +159,20 @@ fn smoke_prevents_harvest_anger_but_unsmoked_harvest_releases_bees() {
     assert!(w.beehive(P).unwrap().bees[0].is_some());
     w.set_block(P - IVec3::Y * 3, Block::AIR);
     w.set_block(P, block(false, Facing::South, 5));
+    // R11d: `emptyAllLivingFromHive(player)`: a released bee within 4
+    // blocks of the player takes it as its target; the anger follows on
+    // its next update (`updatePersistentAnger`).
+    let near = P.as_dvec3() + glam::DVec3::new(0.5, 0.0, 3.0);
+    e.set_player_spot(PlayerId::HOST, near);
     assert!(w.harvest_beehive(&mut e, P, PlayerId::HOST));
     assert_eq!(e.mobs.len(), 1);
-    assert!(e.mobs[0].bee.unwrap().anger >= 400);
+    assert_eq!(e.mobs[0].bee_target_player(), Some(PlayerId::HOST));
+    assert_eq!(e.mobs[0].bee.unwrap().cannot_enter, 0, "only a smoked hive's bees stay out");
+    let mut c = ctx();
+    c.players[0].pos = near;
+    e.update_world(0.05, &mut w, &c, crate::simulation::difficulty::Difficulty::Normal);
+    let anger = e.mobs[0].bee.unwrap().anger;
+    assert!((399..=780).contains(&anger), "{anger}");
     assert_eq!(hive(w.get_block(P).unwrap()).unwrap().2, 0);
 }
 #[test]
@@ -169,15 +184,22 @@ fn bees_pollinate_and_apply_bounded_crop_boosts() {
     e.spawn(MobKind::Bee, p.as_dvec3() + glam::DVec3::new(0.5, 0.6, 0.5));
     let m = &mut e.mobs[0];
     m.bee.as_mut().unwrap().flower = Some(p.to_array());
-    let mut events = Vec::new();
-    let mut rng = crate::entity::Rng::new(4);
-    for _ in 0..430 {
-        bee::steer(&mut e.mobs[0], 0.05, &w, &ctx(), &mut rng, &mut events);
+    // R11d: `BeePollinateGoal` on the shared selector: more than 400
+    // successful ticks, then one chance in five a full update to stop. The
+    // flower search cooldown (20 to 60 at birth) is spent, so the goal
+    // starts before `BeeWanderGoal` can take the bee off.
+    e.mobs[0].bee_goals_mut();
+    e.mobs[0].bee.as_mut().unwrap().flower_cooldown = 0;
+    let mut ticks = 0;
+    for _ in 0..1200 {
+        e.update_world(0.05, &mut w, &ctx(), crate::simulation::difficulty::Difficulty::Normal);
+        ticks += 1;
         if e.mobs[0].bee.unwrap().nectar {
             break;
         }
     }
-    assert!(e.mobs[0].bee.unwrap().nectar);
+    assert!(e.mobs[0].bee.unwrap().nectar, "no nectar after {ticks} ticks");
+    assert!(ticks > 400, "pollinating takes more than 400 ticks: {ticks}");
     let b = Block::crop(super::super::block::Crop::Beetroot, 2);
     w.set_block(P - IVec3::Y, Block::WET_FARMLAND);
     w.set_block(P, b);
@@ -194,12 +216,10 @@ fn sting_requires_success_and_stung_bees_eventually_die() {
     assert!(!e.mobs[0].bee.unwrap().stung);
     e.confirm_bee_sting(id, true);
     assert!(e.mobs[0].bee.unwrap().stung);
-    let w = world();
     let mut rng = crate::entity::Rng::new(2);
     let mut ev = vec![];
     for _ in 0..1200 {
         bee::upkeep(&mut e.mobs[0], 0.05, &mut rng, &mut ev);
-        bee::steer(&mut e.mobs[0], 0.05, &w, &ctx(), &mut rng, &mut ev);
         if e.mobs[0].health <= 0. {
             break;
         }
@@ -389,7 +409,9 @@ fn empty_harvest_is_safe_but_smoke_does_not_protect_mining() {
     w.set_block(P - IVec3::Y * 3, super::super::utilities::campfire(fire));
     assert!(w.hive_smoked(P));
     assert!(w.mine_beehive(&mut e, P, HIVE, None, PlayerId::HOST, true));
-    assert!(e.mobs[0].bee.unwrap().anger > 0, "pinned playerDestroy always alerts nearby bees");
+    // R11d: `angerNearbyBees` sets the target; the anger follows.
+    let target = e.mobs[0].bee_target_player();
+    assert_eq!(target, Some(PlayerId::HOST), "pinned playerDestroy always alerts nearby bees");
 }
 
 #[test]
@@ -425,4 +447,67 @@ fn natural_nest_bees_stay_compact_until_they_leave() {
     assert_eq!((bee.kind, bee.health), (MobKind::Bee, MobKind::Bee.max_health()));
     // Full records from bees that have flown still load.
     assert!(Occupant::load(&occupant(true, 7).save()).unwrap().mob().is_some());
+}
+
+/// R11d: `BeehiveBlockEntity.savedFlowerPos`: an entering bee's flower is
+/// the hive's (saved with the hives), and a released bee without one takes
+/// it nine times in ten.
+#[test]
+fn hive_flower_memory_survives_a_save() {
+    let mut w = world();
+    w.set_block(P, HIVE);
+    assert!(w.bee_enter(P, occupant(false, 0)));
+    assert_eq!(w.beehives.flowers.get(&P.to_array()), Some(&[4, 145, 4]));
+    let text = w.beehives_to_string();
+    let mut loaded = world();
+    loaded.set_block(P, HIVE);
+    loaded.load_beehives(&text);
+    assert_eq!(loaded.beehives.flowers.get(&P.to_array()), Some(&[4, 145, 4]));
+    // Mining the hive forgets it.
+    loaded.set_block(P, Block::AIR);
+    assert!(loaded.beehives.flowers.is_empty());
+    let mut given = 0;
+    for i in 0..40 {
+        let mut w = world();
+        for _ in 0..i {
+            w.roll();
+        }
+        w.set_block(P, HIVE);
+        w.beehives.flowers.insert(P.to_array(), [7, 145, 7]);
+        let mut m = crate::entity::Mob::new(MobKind::Bee, P.as_dvec3(), 0.);
+        m.bee.as_mut().unwrap().flower = None;
+        let o = Occupant { ticks: 700, ..Occupant::from_mob(&m) };
+        w.beehives.hives.entry(P.to_array()).or_default().bees[0] = Some(o);
+        let mut e = Entities::new(i as u64);
+        w.tick_beehives(&mut e, 0.05, &ctx());
+        assert_eq!(e.mobs.len(), 1, "released");
+        given += usize::from(e.mobs[0].bee.unwrap().flower == Some([7, 145, 7]));
+    }
+    assert!((28..=40).contains(&given), "{given} of 40");
+}
+
+/// R11d: a dispenser's `BEE_RELEASED` leaves the bees in at night, in rain
+/// or with the front blocked, and released bees keep their nectar.
+#[test]
+fn a_dispenser_leaves_bees_in_at_night_and_in_rain() {
+    let mut w = world();
+    w.set_block(P, HIVE);
+    w.bee_enter(P, occupant(true, 0));
+    let mut e = Entities::new(2);
+    w.rain_level = 0.1;
+    w.release_hive_bees(&mut e, P);
+    assert!(e.mobs.is_empty(), "rain, below `isRaining`'s 0.2");
+    w.rain_level = 0.0;
+    w.set_bee_clock(Dimension::Overworld, 18000);
+    w.release_hive_bees(&mut e, P);
+    assert!(e.mobs.is_empty(), "night");
+    w.set_bee_clock(Dimension::Overworld, 6000);
+    let front = P + hive(HIVE).unwrap().1.offset();
+    w.set_block(front, Block::STONE);
+    w.release_hive_bees(&mut e, P);
+    assert!(e.mobs.is_empty(), "blocked");
+    w.set_block(front, Block::AIR);
+    w.release_hive_bees(&mut e, P);
+    assert_eq!(e.mobs.len(), 1);
+    assert!(e.mobs[0].bee.unwrap().nectar, "BEE_RELEASED keeps the nectar");
 }

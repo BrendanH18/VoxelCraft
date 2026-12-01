@@ -54,13 +54,35 @@ try {
     Start-Sleep -Seconds 2
     Get-Process voxelcraft -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$installDir*" } | Stop-Process -Force
     if ((Get-Content (Join-Path $fixture "level.txt")) -ne "seed=424242") { throw "The update install changed player data" }
+    # v1.0 R17: the update watcher the game starts (a copy of the game run
+    # with --finish-update-windows). It installs, then starts the new
+    # version; here that is `voxelcraft.exe --version`, which exits without
+    # reporting a start, so the watcher must copy the old files back (the
+    # rollback copy the game made, marked here) and reopen the old version.
+    $version = [regex]::Match($installer[0].Name, "^VoxelCraft-(.+)-windows-x64-Setup\.exe$").Groups[1].Value
+    if (-not $version) { throw "Could not read the version from $($installer[0].Name)" }
+    $updates = Join-Path $env:TEMP "VoxelCraft watcher test $PID"
+    $rollback = Join-Path $updates "$version/rollback"
+    New-Item -ItemType Directory -Path $rollback -Force | Out-Null
+    Get-ChildItem -Path $installDir -File | Copy-Item -Destination $rollback
+    Set-Content -Path (Join-Path $rollback "INSTALL.txt") -Value "rollback copy"
+    $watcher = Join-Path $updates "update-watcher.exe"
+    Copy-Item (Join-Path $installDir "voxelcraft.exe") $watcher
+    $watch = Start-Process -FilePath $watcher -PassThru -ArgumentList @("--finish-update-windows", "0", "`"$($installer[0].FullName)`"", "`"$installDir`"", "`"$updates`"", $version, "--version")
+    $null = $watch.Handle
+    if (-not $watch.WaitForExit(600000)) { throw "The update watcher did not finish" }
+    if ($watch.ExitCode -ne 1) { throw "The update watcher exited with $($watch.ExitCode), not 1 (rolled back)" }
+    if ((Get-Content (Join-Path $installDir "INSTALL.txt")) -ne "rollback copy") { throw "The update watcher did not restore the old version" }
+    if (-not (Select-String -Path (Join-Path $updates "update.log") -SimpleMatch "restoring the previous version" -Quiet)) { throw "The update watcher did not log the rollback" }
+    if (Test-Path $rollback) { throw "The update watcher left its rollback copy" }
+    Remove-Item $updates -Recurse -Force -ErrorAction SilentlyContinue
     Run-And-Wait (Join-Path $installDir "unins000.exe") @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART")
     if (Test-Path (Join-Path $installDir "voxelcraft.exe")) { throw "Uninstall did not remove the executable" }
     if (Test-Path (Join-Path $installDir "voxelcraft-agent.exe")) { throw "Uninstall did not remove the agent client" }
     if (Test-Path $hostShortcut) { throw "Uninstall did not remove the agent host shortcut" }
     if (Test-Path $shortcut) { throw "Uninstall did not remove the shortcut" }
     if ((Get-Content (Join-Path $fixture "level.txt")) -ne "seed=424242") { throw "Uninstall changed player data" }
-    Write-Host "Install, reinstall, updater install, game and agent client launch and uninstall passed; saves preserved."
+    Write-Host "Install, reinstall, updater install, update rollback, game and agent client launch and uninstall passed; saves preserved."
 } finally {
     Remove-Item $fixture -Recurse -Force
 }

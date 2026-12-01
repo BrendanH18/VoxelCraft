@@ -6,8 +6,6 @@
 //! Java mixes floats and doubles; constants written as `0.91_f32` are Java
 //! float literals and are widened exactly where Java widens them.
 
-use std::f32::consts::FRAC_PI_2;
-
 use glam::{DVec3, IVec3};
 
 use super::fluid::{self, FluidContact};
@@ -29,8 +27,8 @@ const SNEAKING_SPEED: f32 = 0.3;
 const ITEM_USE_SPEED: f32 = 0.2;
 /// `Abilities.flyingSpeed`.
 const FLYING_SPEED: f32 = 0.05;
-/// The default `sprintWindow` option: ticks to double-tap forward.
-const SPRINT_WINDOW: u8 = 7;
+/// `LocalPlayer.aiStep`: ticks a second jump press has to toggle flight.
+const FLIGHT_TOGGLE_WINDOW: u8 = 7;
 /// `Attributes.STEP_HEIGHT` for players, as `maxUpStep` returns it.
 const MAX_UP_STEP: f32 = 0.6;
 
@@ -63,6 +61,9 @@ pub(super) struct Motion {
     /// `ClientInput.getMoveVector()` this tick: the unit key vector (left,
     /// forward) before `modifyInput`.
     move_vector: (f32, f32),
+    /// v1.0 round 2 R1: `Player.jumpTriggerTime`, the ticks left for a
+    /// second jump press to toggle creative flight.
+    pub(super) jump_trigger_time: u8,
 }
 
 /// `Block.getFriction`.
@@ -153,6 +154,10 @@ impl Player {
         if world.block(self.pos.floor().as_ivec3()).is_none() {
             return;
         }
+        // v1.0 final F8: the last step's landing was recorded with it.
+        if self.on_ground {
+            self.last_climbable = None;
+        }
         let before = self.pos;
         self.jumped = false;
         let mut dm = self.vel / TICK_RATE;
@@ -182,6 +187,12 @@ impl Player {
         self.vel = dm * TICK_RATE;
         self.soul.moved = self.pos - before;
         self.climbing = self.on_climbable(world);
+        // v1.0 final F8: `onClimbable` keeps the cell; `checkFallDamage`
+        // forgets it on the ground once the landing is recorded, which is
+        // the next step here (the landing's fall damage comes after the move).
+        if self.climbing {
+            self.last_climbable = Some(self.pos.floor().as_ivec3());
+        }
         // `LivingEntity.tick`: `fallFlyTicks` counts the glide; the wings ease.
         self.fall_fly_ticks = if self.fall_flying { self.fall_fly_ticks + 1 } else { 0 };
         self.tick_elytra_animation();
@@ -219,7 +230,8 @@ impl Player {
             self.motion.fall_distance = 0.0;
         }
         if pushed {
-            *dm += contact.current_impulse(*dm, false);
+            // v1.0 gap Track 2c: lava pushes at the Nether's `FAST_LAVA` rate.
+            *dm += contact.current_impulse(*dm, world.fast_lava());
         }
         self.motion.fluid = contact;
         self.in_water = contact.in_water();
@@ -258,8 +270,11 @@ impl Player {
             && !self.swimming
             && !riding
             && self.fits(world, PlayerPose::Crouching)
-            && (was_shift || !self.fits(world, PlayerPose::Standing));
+            && (was_shift || !self.sleeping && !self.fits(world, PlayerPose::Standing));
 
+        // v1.0 round 2 R1: `Player.isImmobile` while sleeping: no walking
+        // or jumping (`LivingEntity.aiStep`).
+        let input = if self.sleeping { MoveInput { descend: input.descend, ..Default::default() } } else { input };
         // `KeyboardInput.tick`: left and forward, unit length for keys.
         let (mut left, mut forward) = (-input.right as f32, input.forward as f32);
         let length = (left * left + forward * forward).sqrt();
@@ -275,7 +290,8 @@ impl Player {
         // `LocalPlayer.aiStep`: a pending auto-jump presses jump for this
         // tick (`input.makeJump()`).
         let mut input = input;
-        if self.motion.auto_jump_time > 0 {
+        let was_auto_jump = self.motion.auto_jump_time > 0;
+        if was_auto_jump {
             self.motion.auto_jump_time -= 1;
             input.jump = true;
         }
@@ -302,7 +318,7 @@ impl Player {
                 if self.motion.sprint_trigger_time > 0 {
                     self.sprinting = true;
                 } else {
-                    self.motion.sprint_trigger_time = SPRINT_WINDOW;
+                    self.motion.sprint_trigger_time = self.sprint_window;
                 }
             }
             if input.sprint {
@@ -331,7 +347,32 @@ impl Player {
         // a liquid.
         let fresh_jump = input.jump && !self.motion.was_jump;
         self.motion.was_jump = input.jump;
+        // v1.0 round 2 R1: `LocalPlayer.aiStep`'s creative flight: a
+        // spectator always flies; otherwise a fresh jump press (not an
+        // auto-jump) opens a 7-tick window, and a second one inside it
+        // toggles flight, taking off with a jump from the ground.
+        let mut just_toggled_flight = false;
+        if self.can_fly {
+            if self.noclip {
+                if !self.flying {
+                    self.flying = true;
+                    just_toggled_flight = true;
+                }
+            } else if fresh_jump && !was_auto_jump {
+                if self.motion.jump_trigger_time == 0 {
+                    self.motion.jump_trigger_time = FLIGHT_TOGGLE_WINDOW;
+                } else if !self.swimming && !riding {
+                    self.flying = !self.flying;
+                    if self.flying && self.on_ground {
+                        self.jump_from_ground(world, dm);
+                    }
+                    just_toggled_flight = true;
+                    self.motion.jump_trigger_time = 0;
+                }
+            }
+        }
         if fresh_jump
+            && !just_toggled_flight
             && !self.fall_flying
             && self.can_glide()
             && !self.motion.fluid.in_water()
@@ -356,6 +397,7 @@ impl Player {
             self.animation.update_bob(target);
         }
         // `Player.aiStep`.
+        self.motion.jump_trigger_time = self.motion.jump_trigger_time.saturating_sub(1);
         if self.flying && !riding {
             self.motion.fall_distance = 0.0;
         }
@@ -435,9 +477,9 @@ impl Player {
         }
         dm.y = dm.y.max(power as f64);
         if self.sprinting {
-            let angle = self.yaw - FRAC_PI_2;
-            dm.x += -angle.sin() as f64 * 0.2;
-            dm.z += angle.cos() as f64 * 0.2;
+            let (sin, cos) = self.yaw_sin_cos();
+            dm.x += -sin as f64 * 0.2;
+            dm.z += cos as f64 * 0.2;
         }
         self.jumped = true;
     }
@@ -446,7 +488,7 @@ impl Player {
     /// 0.6 of its vertical speed.
     fn travel<W: BlockSource + ?Sized>(&mut self, world: &W, input: DVec3, jumping: bool, dm: &mut DVec3) {
         if self.swimming {
-            let look_y = self.forward().y as f64;
+            let look_y = self.look_angle().y;
             let multiplier = if look_y < -0.2 { 0.085 } else { 0.06 };
             let head = DVec3::new(self.pos.x, self.pos.y + 1.0 - 0.1, self.pos.z).floor().as_ivec3();
             if look_y <= 0.0 || jumping || world.block(head).and_then(fluid::fluid_at).is_some() {
@@ -548,6 +590,14 @@ impl Player {
         }
     }
 
+    /// `Mth.sin` and `Mth.cos` of `getYRot() * DEG_TO_RAD`: Java's
+    /// 65,536-entry table at Java's float angle (`getYRot()` in degrees is
+    /// this yaw less a quarter turn).
+    pub(super) fn yaw_sin_cos(&self) -> (f32, f32) {
+        let radians = f64::from(crate::knockback::java_yaw_degrees(self.yaw) * crate::knockback::DEGREES_TO_RADIANS);
+        (crate::knockback::mth_sin(radians), crate::knockback::mth_cos(radians))
+    }
+
     /// `Entity.moveRelative` with `getInputVector`.
     fn move_relative(&self, speed: f32, input: DVec3, dm: &mut DVec3) {
         let length = input.length_squared();
@@ -555,8 +605,8 @@ impl Player {
             return;
         }
         let movement = if length > 1.0 { input.normalize() } else { input } * speed as f64;
-        let angle = self.yaw - FRAC_PI_2;
-        let (sin, cos) = (angle.sin() as f64, angle.cos() as f64);
+        let (sin, cos) = self.yaw_sin_cos();
+        let (sin, cos) = (sin as f64, cos as f64);
         *dm += DVec3::new(movement.x * cos - movement.z * sin, movement.y, movement.z * cos + movement.x * sin);
     }
 
@@ -663,7 +713,7 @@ impl Player {
     /// `Entity.isFree`: the box moved by `offset` hits no block and no liquid.
     fn is_free<W: BlockSource + ?Sized>(&self, world: &W, offset: DVec3) -> bool {
         let (min, max) = self.collision_shape().aabb(self.pos + offset);
-        if !physics::no_collision_context(world, min, max, Some(self.collision_context())) {
+        if !self.no_collision(world, min, max) {
             return false;
         }
         let (lo, hi) = (min.floor().as_ivec3(), max.ceil().as_ivec3() - IVec3::ONE);
@@ -796,11 +846,14 @@ impl Player {
         let speed = self.movement_speed();
         let mut dist_sq = diff.length_squared() as f32;
         if dist_sq <= 0.001 {
+            // v1.0 round 2 R1: Java's `KeyboardInput` move vector is always
+            // unit length (`Vec2.normalized`); a controller stick pushed part
+            // way looks as far ahead as a key.
             let (left, forward) = self.motion.move_vector;
+            let length = (left * left + forward * forward).sqrt();
+            let (left, forward) = if length > 1.0e-4 { (left / length, forward / length) } else { (0.0, 0.0) };
             let (input_xa, input_za) = (speed * left, speed * forward);
-            // `getYRot()` in Java's degrees is this yaw less a quarter turn.
-            let angle = self.yaw - FRAC_PI_2;
-            let (sin, cos) = (angle.sin(), angle.cos());
+            let (sin, cos) = self.yaw_sin_cos();
             diff =
                 DVec3::new((input_xa * cos - input_za * sin) as f64, diff.y, (input_za * cos + input_xa * sin) as f64);
             dist_sq = diff.length_squared() as f32;
@@ -810,7 +863,7 @@ impl Player {
         }
         let inverted = 1.0 / dist_sq.sqrt();
         let dir = diff * inverted as f64;
-        let facing = self.forward().as_dvec3();
+        let facing = self.look_angle();
         if ((facing.x * dir.x + facing.z * dir.z) as f32) < -0.15 {
             return;
         }
@@ -849,6 +902,10 @@ impl Player {
         physics::colliders_context(world, test_min, test_max, context, &mut colliders);
         // `BlockCollisions` walks `Cursor3D`: x fastest, then y, then z.
         colliders.sort_by_key(|c| (c.cell.z, c.cell.y, c.cell.x));
+        // v1.0 round 2 R1: `getCollisions` puts the entities' boxes first.
+        let blocks = colliders.len();
+        self.extra_colliders(test_min, test_max, false, &mut colliders);
+        colliders.rotate_left(blocks);
         let hits = |c: &Collider, (a, b): (DVec3, DVec3)| {
             let (lo, hi) = (a.min(b), a.max(b));
             c.min.x < hi.x && c.max.x > lo.x && c.min.y < hi.y && c.max.y > lo.y && c.min.z < hi.z && c.max.z > lo.z
@@ -887,6 +944,55 @@ impl Player {
             if dy > 0.5 && dy <= jump_height {
                 self.motion.auto_jump_time = 1;
             }
+        }
+    }
+
+    /// v1.0 round 2 R1: `CollisionGetter.noCollision(entity, box)`: no block,
+    /// no entity this player collides with and no world border in the box.
+    pub(crate) fn no_collision<W: BlockSource + ?Sized>(&self, world: &W, min: DVec3, max: DVec3) -> bool {
+        if !physics::no_collision_context(world, min, max, Some(self.collision_context())) {
+            return false;
+        }
+        let mut extra = Vec::new();
+        self.extra_colliders(min, max, true, &mut extra);
+        !extra.iter().any(|c| c.min.cmplt(max).all() && c.max.cmpgt(min).all())
+    }
+
+    /// v1.0 round 2 R1: the colliders Java adds to the blocks'
+    /// (`Entity.collectCollidersIgnoringWorldBorder`): the boxes of
+    /// [`Player::solid_entities`] the area touches
+    /// (`EntityGetter.getEntityCollisions`: inflated by `1.0E-7`, none for an
+    /// area under `1.0E-7`) and, with `border`, the world border's outside
+    /// while the player is close to it (`WorldBorder.isInsideCloseToBorder`).
+    /// Each gets a cell of its own, far from any block's.
+    fn extra_colliders(&self, min: DVec3, max: DVec3, border: bool, out: &mut Vec<Collider>) {
+        let size = max - min;
+        if (size.x + size.y + size.z) / 3.0 >= 1.0e-7 {
+            let (lo, hi) = (min - DVec3::splat(1.0e-7), max + DVec3::splat(1.0e-7));
+            for (i, &(a, b)) in self.solid_entities.iter().enumerate() {
+                if a.cmplt(hi).all() && b.cmpgt(lo).all() {
+                    out.push(Collider { min: a, max: b, cell: IVec3::new(i32::MIN, i32::MIN + i as i32, i32::MIN) });
+                }
+            }
+        }
+        if !border {
+            return;
+        }
+        let edge = crate::world::portal::BORDER;
+        let reach = (size.x.abs().max(size.z.abs())).max(1.0);
+        let (x, z) = (self.pos.x, self.pos.z);
+        let distance = (x - edge.min_x).min(edge.max_x - x).min(z - edge.min_z).min(edge.max_z - z);
+        let inside =
+            x >= edge.min_x - reach && x < edge.max_x + reach && z >= edge.min_z - reach && z < edge.max_z + reach;
+        if distance < reach * 2.0 && inside {
+            // `getCollisionShape`: everything outside the border's blocks.
+            let (x0, x1, z0, z1) = (edge.min_x.floor(), edge.max_x.ceil(), edge.min_z.floor(), edge.max_z.ceil());
+            let inf = f64::INFINITY;
+            let cell = |i: i32| IVec3::new(i32::MAX, i32::MAX - i, i32::MAX);
+            out.push(Collider { min: DVec3::new(-inf, -inf, -inf), max: DVec3::new(x0, inf, inf), cell: cell(0) });
+            out.push(Collider { min: DVec3::new(x1, -inf, -inf), max: DVec3::new(inf, inf, inf), cell: cell(1) });
+            out.push(Collider { min: DVec3::new(x0, -inf, -inf), max: DVec3::new(x1, inf, z0), cell: cell(2) });
+            out.push(Collider { min: DVec3::new(x0, -inf, z1), max: DVec3::new(x1, inf, inf), cell: cell(3) });
         }
     }
 
@@ -938,8 +1044,8 @@ impl Player {
     /// `LocalPlayer.isHorizontalCollisionMinor`: the wall turned the move by
     /// less than 8 degrees, which doesn't stop a sprint.
     fn horizontal_collision_minor(&self, movement: DVec3) -> bool {
-        let angle = self.yaw - FRAC_PI_2;
-        let (sin, cos) = (angle.sin() as f64, angle.cos() as f64);
+        let (sin, cos) = self.yaw_sin_cos();
+        let (sin, cos) = (sin as f64, cos as f64);
         let (xxa, zza) = (self.motion.xxa as f64, self.motion.zza as f64);
         let gx = xxa * cos - zza * sin;
         let gz = zza * cos + xxa * sin;
@@ -962,6 +1068,7 @@ impl Player {
         } else {
             let (qmin, qmax) = expand_towards(min, max, delta);
             physics::colliders_context(world, qmin, qmax, Some(self.collision_context()), &mut colliders);
+            self.extra_colliders(qmin, qmax, true, &mut colliders);
             physics::collide_with(&colliders, min, max, delta)
         };
         let mut result = step;
@@ -975,6 +1082,7 @@ impl Player {
                 smin.y += -1.0e-5_f32 as f64;
             }
             physics::colliders_context(world, smin, smax, Some(self.collision_context()), &mut colliders);
+            self.extra_colliders(smin, smax, true, &mut colliders);
             let skip = step.y as f32;
             let mut candidates: Vec<f32> = Vec::new();
             for group in colliders.chunk_by(|a, b| a.cell == b.cell) {
@@ -1048,11 +1156,10 @@ impl Player {
     /// within `height`.
     fn can_fall_at_least<W: BlockSource + ?Sized>(&self, world: &W, dx: f64, dz: f64, height: f64) -> bool {
         let (min, max) = self.collision_shape().aabb(self.pos);
-        physics::no_collision_context(
+        self.no_collision(
             world,
             DVec3::new(min.x + JAVA_EPSILON + dx, min.y - height - JAVA_EPSILON, min.z + JAVA_EPSILON + dz),
             DVec3::new(max.x - JAVA_EPSILON + dx, min.y, max.z - JAVA_EPSILON + dz),
-            Some(self.collision_context()),
         )
     }
 

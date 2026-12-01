@@ -36,10 +36,19 @@ pub struct Cloud {
     pub age: u32,
     clock: f64,
     victims: Vec<(u64, u32)>,
+    /// v1.0 second gap round R8b: ticks until it can use a portal again
+    /// (`Entity.portalCooldown`), saved as Java's `PortalCooldown`.
+    pub portal_cooldown: u16,
 }
 impl Cloud {
     pub fn new(pos: DVec3, potion: Potion, owner: Option<PlayerId>) -> Self {
-        Self { pos, potion, owner, radius: 3., age: 0, clock: 0., victims: Vec::new() }
+        Self { pos, potion, owner, radius: 3., age: 0, clock: 0., victims: Vec::new(), portal_cooldown: 0 }
+    }
+    /// v1.0 second gap round R8b: its box (`AreaEffectCloud.getDimensions`:
+    /// `scalable(radius * 2, 0.5)`), for the portal step.
+    pub fn aabb(&self) -> (DVec3, DVec3) {
+        let r = f64::from(self.radius);
+        (self.pos - DVec3::new(r, 0.0, r), self.pos + DVec3::new(r, 0.5, r))
     }
     fn contains(&self, pos: DVec3, min: DVec3, max: DVec3) -> bool {
         min.y < self.pos.y + 0.5
@@ -59,6 +68,7 @@ impl Cloud {
         dt: f64,
         c: &Ctx,
         mobs: &mut [Mob],
+        boss: &super::dragon::Boxes,
         rng: &mut Rng,
         events: &mut Vec<EntityEvent>,
     ) -> bool {
@@ -93,6 +103,11 @@ impl Cloud {
                     if effect.is_instant() {
                         let base = if effect == Effect::InstantDamage { 3. } else { -2. };
                         events.push(EntityEvent::PlayerMagic {
+                            // v1.0 gap Track 8g: `indirectMagic(cloud, owner)`.
+                            cause: crate::simulation::damage::Cause::potion_magic(
+                                self.owner.map(super::trident::Owner::Player),
+                                true,
+                            ),
                             player: t.id,
                             amount: base * (1u32 << amplifier.min(20)) as f32,
                         });
@@ -132,8 +147,9 @@ impl Cloud {
                     let harms = (effect == Effect::InstantDamage) != undead;
                     let amount = (if harms { 3. } else { 2. }) * (1u32 << amp.min(20)) as f32;
                     if harms {
-                        if self.owner.is_some() {
-                            m.player_hit();
+                        // R13b: `indirectMagic(cloud, owner)`'s source entity.
+                        if let Some(owner) = self.owner {
+                            m.player_hit_by(owner);
                         }
                         // Magic bypasses wolf armor (`BYPASSES_WOLF_ARMOR`).
                         let killed = m.damage_bypassing_wolf_armor(
@@ -157,11 +173,42 @@ impl Cloud {
                     return false;
                 }
             }
+            // v1.0 gap Track 4c: the dragons, each a `LivingEntity` whose
+            // feet must stand within the radius. Only the instant effects
+            // reach one (`EnderDragon.addEffect` refuses the rest), and only
+            // a player's cloud takes its health.
+            for &(hit, feet) in &boss.dragons {
+                if !self.potion.effects().any(|(e, _, _)| e.is_instant()) {
+                    break;
+                }
+                let (min, max) = super::dragon::WILD_SHAPE.aabb(feet);
+                let key = match hit {
+                    super::dragon::Hit::Wild(id, _) => u64::from(id),
+                    _ => u64::from(u32::MAX),
+                };
+                if !self.contains(feet, min, max) || !self.dose((2u64 << 32) | key) {
+                    continue;
+                }
+                for (effect, amp, _) in self.potion.effects() {
+                    let amount = (1u32 << amp.min(20)) as f32;
+                    match effect {
+                        Effect::InstantDamage => {
+                            let blow = super::dragon::Blow::projectile(3. * amount, self.owner.is_some());
+                            events.push(EntityEvent::DragonStruck { hit, blow, by: self.owner });
+                        }
+                        Effect::InstantHealth => events.push(EntityEvent::DragonHealed { hit, amount: 2. * amount }),
+                        _ => {}
+                    }
+                }
+                if self.radius < 0.5 {
+                    return false;
+                }
+            }
         }
         true
     }
     pub fn save(&self) -> Value {
-        json!({"pos":self.pos.to_array(),"potion":self.potion.0,"owner":self.owner.map(|p|p.0),"radius":self.radius,"age":self.age,"clock":self.clock,"victims":self.victims})
+        json!({"pos":self.pos.to_array(),"potion":self.potion.0,"owner":self.owner.map(|p|p.0),"radius":self.radius,"age":self.age,"clock":self.clock,"victims":self.victims,"portal_cooldown":self.portal_cooldown})
     }
     pub fn load(v: &Value) -> Option<Self> {
         let pos = v["pos"].as_array().filter(|a| a.len() == 3)?;
@@ -174,6 +221,7 @@ impl Cloud {
             Self::new(pos, Potion(p as u8), v["owner"].as_u64().and_then(|i| u32::try_from(i).ok()).map(PlayerId));
         s.radius = v["radius"].as_f64().filter(|x| x.is_finite() && (0.5..=3.).contains(x))? as f32;
         s.age = v["age"].as_u64()?.min(610) as u32;
+        s.portal_cooldown = super::portal_travel::saved_cooldown(&v["portal_cooldown"]);
         s.clock = v["clock"].as_f64().filter(|x| x.is_finite() && (0.0..0.05).contains(x)).unwrap_or(0.);
         if let Some(a) = v["victims"].as_array() {
             s.victims = a
@@ -284,19 +332,19 @@ mod tests {
         let ctx = context();
         let mut rng = Rng::new(1);
         for _ in 0..9 {
-            assert!(c.tick(0.05, &ctx, &mut [], &mut rng, &mut ev));
+            assert!(c.tick(0.05, &ctx, &mut [], &Default::default(), &mut rng, &mut ev));
         }
         assert!(ev.is_empty());
-        assert!(c.tick(0.05, &ctx, &mut [], &mut rng, &mut ev));
+        assert!(c.tick(0.05, &ctx, &mut [], &Default::default(), &mut rng, &mut ev));
         assert!(ev.iter().any(|e| matches!(e, EntityEvent::PlayerEffect { ticks: 225, .. })));
         assert!((c.radius - 2.495).abs() < 1e-5);
         c = Cloud::load(&c.save()).unwrap();
         ev.clear();
         for _ in 0..19 {
-            c.tick(0.05, &ctx, &mut [], &mut rng, &mut ev);
+            c.tick(0.05, &ctx, &mut [], &Default::default(), &mut rng, &mut ev);
         }
         assert!(ev.is_empty());
-        c.tick(0.05, &ctx, &mut [], &mut rng, &mut ev);
+        c.tick(0.05, &ctx, &mut [], &Default::default(), &mut rng, &mut ev);
         assert!(!ev.is_empty());
         let mut e = Entities::new(3);
         e.clouds.push(c);
@@ -324,7 +372,7 @@ mod tests {
         ctx.players.clear();
         let mut mobs = [Mob::new(MobKind::Stray, DVec3::ZERO, 0.), Mob::new(MobKind::Spider, DVec3::ZERO, 0.)];
         for _ in 0..10 {
-            c.tick(0.05, &ctx, &mut mobs, &mut Rng::new(4), &mut Vec::new());
+            c.tick(0.05, &ctx, &mut mobs, &Default::default(), &mut Rng::new(4), &mut Vec::new());
         }
         assert!((c.radius - 2.995).abs() < 1e-5);
         assert!(mobs.iter().all(|m| !m.effects.has(Effect::Poison)));

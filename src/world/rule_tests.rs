@@ -108,6 +108,26 @@ fn blasts_drop_snowballs_from_snow_layers() {
     assert_eq!(snowballs, 3, "three layers drop three snowballs");
 }
 
+/// R4 (BLD-03a): a bed's or respawn anchor's blast has no source entity
+/// (`level.explode(null, ...)`), so snow's `entity_properties` condition
+/// fails and the layers drop nothing; other blocks still drop.
+#[test]
+fn sourceless_blasts_drop_no_snowballs() {
+    let mut w = world();
+    w.set_tile_drops(true);
+    let snow = IVec3::new(0, FLOOR + 1, 0);
+    let dirt = IVec3::new(1, FLOOR + 1, 0);
+    w.edit(snow, super::overworld_blocks::snow_layer(3), false);
+    w.edit(dirt, Block::DIRT, false);
+    let center = DVec3::new(0.5, FLOOR as f64 + 1.5, 0.5);
+    let cells = w.exploded_cells(center, 5.0);
+    w.detonate_sourceless(&cells, 5.0, true, false, false);
+    assert_eq!((w.get_block(snow), w.get_block(dirt)), (Some(Block::AIR), Some(Block::AIR)));
+    assert!(w.drops.iter().all(|(_, s)| s.item != crate::item::Item::SNOWBALL), "{:?}", w.drops);
+    assert!(w.drops.iter().any(|(_, s)| s.item == crate::item::Item::from_block(Block::DIRT)));
+    assert!(!w.blast_without_entity, "the flag ends with the blast");
+}
+
 #[test]
 fn tnt_in_a_blast_chains_only_with_tnt_explodes() {
     for explodes in [true, false] {
@@ -155,4 +175,42 @@ fn random_tick_speed_zero_stops_random_ticks_and_higher_speeds_run_them() {
         fast.tick_random_rules(0.05, DVec3::new(0.5, 142.0, 0.5), 3000, true);
     }
     assert_eq!(dried(&fast), 16, "a high random_tick_speed ticks every cell");
+}
+
+/// v1.0 R2: `block_drops` gates `Block.popResource` only: a berry harvest
+/// drops nothing without it, while a decorated pot's contents
+/// (`Containers.dropContents`) spill either way.
+#[test]
+fn block_drops_gates_pop_resource_but_not_container_contents() {
+    use crate::{inventory::Stack, item::Item};
+    for drops in [true, false] {
+        let mut w = world();
+        w.set_tile_drops(drops);
+        let bush = IVec3::new(0, FLOOR + 1, 0);
+        w.edit(bush, Block(2061), false);
+        assert!(w.harvest(bush));
+        assert_eq!(w.drops.iter().any(|(_, s)| s.item == Item::SWEET_BERRIES), drops, "block_drops = {drops}");
+        w.drops.clear();
+        let pot = IVec3::new(2, FLOOR + 1, 0);
+        w.set_block(pot, super::utilities::decorated_pot(super::block::Facing::North, false, false));
+        assert!(w.decorated_pot_insert(pot, Stack::new(Item::DIAMOND, 1)));
+        w.set_block(pot, Block::AIR);
+        assert!(w.drops.iter().any(|(_, s)| s.item == Item::DIAMOND), "block_drops = {drops}");
+    }
+}
+
+/// v1.0 R2: a falling block that can't settle (a stalactite breaking where
+/// it lands) drops its item with `entity_drops`, whatever `block_drops` is.
+#[test]
+fn a_broken_falling_block_drops_only_with_entity_drops() {
+    use super::overworld_blocks::{Thickness, pointed_dripstone};
+    for (entity, tile) in [(true, false), (false, true)] {
+        let mut w = world();
+        w.set_tile_drops(tile);
+        w.rules = WorldRules { entity_drops: entity, ..WorldRules::default() };
+        let tip = pointed_dripstone(true, Thickness::Tip);
+        let p = IVec3::new(0, FLOOR + 1, 0);
+        assert!(w.stalactite_landed(p, &super::falling::FallingBlock::new(tip, p.as_dvec3(), 0.0)));
+        assert_eq!(!w.drops.is_empty(), entity, "entity_drops = {entity}");
+    }
 }

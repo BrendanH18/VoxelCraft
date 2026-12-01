@@ -6,7 +6,6 @@
 
 use glam::IVec3;
 
-use crate::audio::sounds::{Material, Sound};
 use crate::inventory::{HOTBAR_SLOTS, SLOTS, Stack, move_into};
 use crate::item::Item;
 use crate::render::ui::Ui;
@@ -14,12 +13,72 @@ use crate::world::World;
 use crate::world::block::Block;
 use voxelcraft::content::banner_patterns as bp;
 use voxelcraft::crafting::stonecutting;
+use voxelcraft::env_cues::Cue;
 use voxelcraft::inventory::components::BannerPattern;
 use voxelcraft::session::PlayerSession;
 
+use super::gui::style;
 use super::hud::SlotRef;
 use super::screen::Screen;
 use super::{Container, Game};
+
+/// v1.0 R17: the stonecutter's recipe and the loom's pattern buttons, in
+/// the colours of Java 26.3's sprites (`container/stonecutter/recipe*`,
+/// `container/loom/pattern*`): a light top and left edge, a fill and a dark
+/// bottom and right edge, the two odd corners in the fill; selected ones
+/// sunk (dark edge first).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum ListButton {
+    Normal,
+    Highlighted,
+    Selected,
+}
+
+impl ListButton {
+    pub fn of(selected: bool, hovered: bool) -> Self {
+        if selected {
+            Self::Selected
+        } else if hovered {
+            Self::Highlighted
+        } else {
+            Self::Normal
+        }
+    }
+
+    /// The top-left edge, the fill and the bottom-right edge.
+    pub fn colours(self) -> [u32; 3] {
+        match self {
+            Self::Normal => [0xE0CA9F, 0xA09172, 0x544C3B],
+            Self::Highlighted => [0xFAB9EF, 0xB688AE, 0x654C61],
+            Self::Selected => [0x211D17, 0x51493A, 0x6B614C],
+        }
+    }
+
+    pub fn draw(self, ui: &mut Ui, x: f32, y: f32, w: f32, h: f32) {
+        let [light, fill, dark] = self.colours().map(style::srgb);
+        ui.rect(x, y, w, h, fill);
+        ui.rect(x, y, w - 1.0, 1.0, light);
+        ui.rect(x, y + 1.0, 1.0, h - 2.0, light);
+        ui.rect(x + 1.0, y + h - 1.0, w - 1.0, 1.0, dark);
+        ui.rect(x + w - 1.0, y + 1.0, 1.0, h - 2.0, dark);
+    }
+}
+
+/// Java's 12 x 15 list scroller, grooved, or flat and darker when disabled.
+pub(super) fn scroller(ui: &mut Ui, x: f32, y: f32, active: bool) {
+    let (light, fill, groove, dark) =
+        if active { (0xFFFFFF, 0xC6C6C6, 0x8B8B8B, 0x555555) } else { (0xFFFFFF, 0x8B8B8B, 0x555555, 0x555555) };
+    ui.rect(x, y, 11.0, 1.0, style::srgb(light));
+    ui.rect(x + 11.0, y, 1.0, 1.0, style::srgb(0x8B8B8B));
+    ui.rect(x, y + 1.0, 1.0, 13.0, style::srgb(light));
+    ui.rect(x + 1.0, y + 1.0, 10.0, 13.0, style::srgb(fill));
+    for row in (2..13).step_by(2) {
+        ui.rect(x + 2.0, y + row as f32, 8.0, 1.0, style::srgb(groove));
+    }
+    ui.rect(x + 11.0, y + 1.0, 1.0, 14.0, style::srgb(dark));
+    ui.rect(x, y + 14.0, 1.0, 1.0, style::srgb(0x8B8B8B));
+    ui.rect(x + 1.0, y + 14.0, 10.0, 1.0, style::srgb(dark));
+}
 
 /// Visible recipe buttons: 4 × 3 on the stonecutter, 4 × 4 on the loom.
 pub(super) const COLS: usize = 4;
@@ -99,6 +158,14 @@ pub(super) fn loom_view(session: &PlayerSession) -> (Vec<BannerPattern>, Option<
     (list, selected.filter(|_| !full), result)
 }
 
+/// R15c (AUT-04c): `LoomScreen`'s tooltip over choice `i`: the pattern's
+/// name in the dye slot's colour (`DataComponents.DYE`, white without one).
+pub(super) fn loom_choice_tooltip(session: &PlayerSession, i: usize) -> Option<String> {
+    let (list, _, _) = loom_view(session);
+    let dye = session.work[1].and_then(|d| bp::loom_dye(d.item)).unwrap_or(crate::color::DyeColor::White);
+    list.get(i).map(|&p| bp::layer_title(p, dye))
+}
+
 pub(super) fn cartography_result(session: &PlayerSession, world: &World) -> Option<Stack> {
     world.maps.cartography_result(session.work[0], session.work[1])
 }
@@ -127,6 +194,192 @@ pub(super) fn sync_work_menu(container: Container, session: &mut PlayerSession) 
     }
 }
 
+/// v1.0 R17b: the cartography table's arrow from the inputs toward the
+/// preview: a 3-pixel shaft and a head narrowing to a point, 22 x 15.
+fn map_arrow(ui: &mut Ui, x: f32, y: f32, colour: crate::render::ui::Color) {
+    ui.rect(x, y + 6.0, 14.0, 3.0, colour);
+    for i in 0..8 {
+        let half = 7.0 - i as f32;
+        ui.rect(x + 14.0 + i as f32, y + 7.5 - half, 1.0, 2.0 * half, colour);
+    }
+}
+
+/// `cartography_table/error` (28 x 21) over the arrow: the panel grey, the
+/// arrow, and a red cross over it.
+/// R15c (AUT-04c): `container/loom/error`, 26 × 26 over the result slot: a
+/// red cross on the slot's recess (original drawing in the sprite's
+/// colours).
+fn loom_error(ui: &mut Ui, x: f32, y: f32) {
+    let (edge, middle) = (style::srgb(0x962300), style::srgb(0xBA370F));
+    for i in 0..18 {
+        let (a, b) = (x + 4.0 + i as f32, y + 4.0 + i as f32);
+        let back = y + 21.0 - i as f32;
+        for (cx, cy) in [(a, b), (a, back)] {
+            ui.rect(cx, cy, 2.0, 1.0, edge);
+            ui.rect(cx + 1.0, cy, 1.0, 1.0, middle);
+        }
+    }
+}
+
+fn map_error(ui: &mut Ui, x: f32, y: f32) {
+    ui.rect(x, y, 28.0, 21.0, style::srgb(style::token::PANEL));
+    map_arrow(ui, x + 2.0, y + 3.0, style::srgb(style::token::SLOT));
+    let (edge, middle) = (style::srgb(0x962300), style::srgb(0xBA370F));
+    for i in 0..14 {
+        let (a, b) = (x + 6.0 + i as f32, y + 3.0 + i as f32);
+        let back = y + 16.0 - i as f32;
+        for (cx, cy) in [(a, b), (a, back)] {
+            ui.rect(cx, cy, 2.0, 1.0, edge);
+            ui.rect(cx + 1.0, cy, 1.0, 1.0, middle);
+        }
+    }
+}
+
+/// A sheet of map paper `w` wide and 66 tall (`cartography_table/map`,
+/// `scaled_map` and `duplicated_map`): a dark edge, a brown rim and the
+/// paper; `scaled` marks the smaller map's square with a dotted line.
+fn map_sheet(ui: &mut Ui, x: f32, y: f32, w: f32, scaled: bool) {
+    let h = if w < 66.0 { 61.0 } else { 66.0 };
+    ui.rect(x, y, w, h, style::srgb(0x373737));
+    ui.rect(x + 1.0, y + 1.0, w - 2.0, h - 2.0, style::srgb(0x99876C));
+    ui.rect(x + 2.0, y + 2.0, w - 4.0, h - 4.0, style::srgb(0xD6BE96));
+    if scaled {
+        let ink = style::srgb(0x000000);
+        let mut t = 4.0;
+        while t < 62.0 {
+            ui.rect(x + t, y + 4.0, 2.0, 1.0, ink);
+            ui.rect(x + t, y + 61.0, 2.0, 1.0, ink);
+            ui.rect(x + 4.0, y + t, 1.0, 2.0, ink);
+            ui.rect(x + 61.0, y + t, 1.0, 2.0, ink);
+            t += 3.0;
+        }
+    }
+}
+
+/// `cartography_table/locked` (10 x 14): a padlock.
+fn map_padlock(ui: &mut Ui, x: f32, y: f32) {
+    let (dark, body, light) = (style::srgb(0x2A2A2A), style::srgb(0xA0A0A0), style::srgb(0xD6D6D6));
+    ui.rect(x + 2.0, y, 6.0, 1.0, dark);
+    ui.rect(x + 1.0, y + 1.0, 1.0, 5.0, dark);
+    ui.rect(x + 8.0, y + 1.0, 1.0, 5.0, dark);
+    ui.rect(x + 2.0, y + 1.0, 6.0, 1.0, light);
+    ui.rect(x, y + 6.0, 10.0, 8.0, dark);
+    ui.rect(x + 1.0, y + 7.0, 8.0, 6.0, body);
+    ui.rect(x + 1.0, y + 7.0, 8.0, 1.0, light);
+    ui.rect(x + 4.0, y + 9.0, 2.0, 3.0, style::srgb(0x454545));
+}
+
+/// The map's 128 x 128 colours drawn `k` UI pixels per map pixel with its
+/// top left at (x, y), as `MapRenderer` draws the map (nearest texels):
+/// map pixels are taken in blocks no smaller than a screen pixel, and runs
+/// of one colour along a row become one quad.
+fn draw_map(ui: &mut Ui, data: Option<&voxelcraft::world::maps::MapData>, x: f32, y: f32, k: f32) {
+    let Some(data) = data else { return };
+    let step = (1.0 / (k * ui.scale)).ceil().max(1.0) as usize;
+    let cell = k * step as f32;
+    for (row, my) in (0..128).step_by(step).enumerate() {
+        let mut col = 0;
+        let cols: Vec<u8> = (0..128).step_by(step).map(|mx| data.colors[my * 128 + mx]).collect();
+        while col < cols.len() {
+            let c = cols[col];
+            let start = col;
+            while col < cols.len() && cols[col] == c {
+                col += 1;
+            }
+            let [r, g, b, a] = voxelcraft::world::maps::rgba(c);
+            if a > 0 {
+                let colour = [r, g, b].map(|v| f32::from(v) / 255.0);
+                ui.rect(
+                    x + start as f32 * cell,
+                    y + row as f32 * cell,
+                    (col - start) as f32 * cell,
+                    cell,
+                    [colour[0], colour[1], colour[2], 1.0],
+                );
+            }
+        }
+    }
+}
+
+/// v1.0 R17c: the map's markers over [`draw_map`]'s pixels, as
+/// `MapRenderer.render` places them: each 8 map pixels across at its
+/// half-pixel spot (`MapData::decoration_view`), turned by its sixteenths.
+/// The glyphs are original, in Java's colours: a white arrow for a player
+/// (a dot when off the map), a green one for an item frame, a red cross
+/// for a treasure or target, and the structure icons the held map uses.
+fn draw_markers(ui: &mut Ui, data: Option<&voxelcraft::world::maps::MapData>, x: f32, y: f32, k: f32) {
+    let Some(data) = data else { return };
+    for d in &data.decorations {
+        let Some((mx, my, rotation, outside)) = data.decoration_view(d) else { continue };
+        let (cx, cy) = (x + mx * k, y + my * k);
+        let angle = (rotation as f32 * 22.5).to_radians();
+        // A point `(dx, dy)` map pixels from the marker's centre, turned.
+        let p = |dx: f32, dy: f32| {
+            let (s, c) = angle.sin_cos();
+            [cx + (dx * c - dy * s) * k, cy + (dx * s + dy * c) * k]
+        };
+        let solid = |ui: &mut Ui, pts: [[f32; 2]; 4], colour: u32| {
+            ui.quad(pts, [[0.0; 2]; 4], crate::render::ui::SOLID, style::srgb(colour));
+        };
+        if outside {
+            solid(ui, [p(-1.5, -1.5), p(1.5, -1.5), p(1.5, 1.5), p(-1.5, 1.5)], 0xFFFFFF);
+            continue;
+        }
+        match d.kind.as_str() {
+            // Java's player marker points along its rotation (south at 0).
+            "player" => {
+                solid(ui, [p(0.0, 4.5), p(3.5, -3.5), p(0.0, -1.5), p(-3.5, -3.5)], 0x202020);
+                solid(ui, [p(0.0, 3.0), p(2.5, -2.5), p(0.0, -1.0), p(-2.5, -2.5)], 0xFFFFFF);
+            }
+            "frame" => {
+                solid(ui, [p(0.0, 4.5), p(3.5, -3.5), p(0.0, -1.5), p(-3.5, -3.5)], 0x0F3A0F);
+                solid(ui, [p(0.0, 3.0), p(2.5, -2.5), p(0.0, -1.0), p(-2.5, -2.5)], 0x3FBF3F);
+            }
+            // R15c (AUT-04c): a banner's marker, upright (Java turns every
+            // one 180°): a dark crossbar over a cloth in the banner's dye
+            // (original glyph).
+            kind if voxelcraft::world::maps::banner_decoration_colour(kind).is_some() => {
+                let colour = voxelcraft::world::maps::banner_decoration_colour(kind).unwrap_or(0);
+                let [r, g, b] = crate::color::DyeColor::ALL[colour as usize].rgb();
+                let cloth = u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b);
+                let rect = |ui: &mut Ui, x0: f32, y0: f32, x1: f32, y1: f32, c: u32| {
+                    ui.rect(cx + x0 * k, cy + y0 * k, (x1 - x0) * k, (y1 - y0) * k, style::srgb(c));
+                };
+                rect(ui, -3.5, -4.5, 3.5, 4.5, 0x202020);
+                rect(ui, -2.5, -2.5, 2.5, 3.5, cloth);
+            }
+            kind if kind.contains("treasure") || kind == "target_x" || kind == "red_x" => {
+                for (a, b) in [((-3.0, -3.0), (3.0, 3.0)), ((3.0, -3.0), (-3.0, 3.0))] {
+                    let n = 0.9;
+                    let pts = |(ax, ay): (f32, f32), (bx, by): (f32, f32)| {
+                        let (ux, uy) = ((by - ay) * n / 8.5, -(bx - ax) * n / 8.5);
+                        [p(ax + ux, ay + uy), p(bx + ux, by + uy), p(bx - ux, by - uy), p(ax - ux, ay - uy)]
+                    };
+                    solid(ui, pts(a, b), 0xBF1F1F);
+                }
+            }
+            kind => {
+                let layer =
+                    voxelcraft::world::explorer_maps::decoration_layer(kind).unwrap_or(if kind.contains("monument") {
+                        2956
+                    } else if kind.contains("jungle") {
+                        2957
+                    } else if kind.contains("swamp") {
+                        2958
+                    } else {
+                        2959
+                    });
+                ui.quad(
+                    [p(-4.0, -4.0), p(4.0, -4.0), p(4.0, 4.0), p(-4.0, 4.0)],
+                    [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+                    f32::from(layer),
+                    [1.0; 4],
+                );
+            }
+        }
+    }
+}
+
 /// Where a stack goes when shift-clicked into the open workstation:
 /// `quickMoveStack`'s routing.
 fn input_for(container: Container, item: Item) -> Option<usize> {
@@ -151,7 +404,7 @@ fn takes_extra(item: Item) -> bool {
 }
 
 /// Whether the input slot `slot` takes `stack` (`Slot.mayPlace`).
-fn accepts(slot: SlotRef, stack: &Stack) -> bool {
+pub(super) fn accepts(slot: SlotRef, stack: &Stack) -> bool {
     match slot {
         SlotRef::CutInput => true,
         SlotRef::LoomBanner => bp::banner_color(stack.item).is_some(),
@@ -204,10 +457,16 @@ impl Screen<'_> {
             }
         }
         sync_work_menu(*self.container, self.session);
+        // v1.0 second gap round R15: each menu's own take sound at the
+        // block (`StonecutterMenu`, `LoomMenu`, `CartographyTableMenu`).
         let at = pos.as_dvec3() + glam::DVec3::splat(0.5);
-        let material =
-            if matches!(*self.container, Container::Stonecutter(_)) { Material::Stone } else { Material::Wood };
-        self.audio.play(Sound::Place(material), Some(at), 0.8, (1.2, 1.4));
+        // R16: each menu's own take sound, `BLOCKS`, 1, 1.
+        let cue = match *self.container {
+            Container::Stonecutter(_) => voxelcraft::event_cues::Cue::StonecutterTakeResult,
+            Container::Loom(_) => voxelcraft::event_cues::Cue::LoomTakeResult,
+            _ => voxelcraft::event_cues::Cue::CartographyTableTakeResult,
+        };
+        self.audio.play_event(cue, Some(at), None);
         Some(result)
     }
 
@@ -225,14 +484,16 @@ impl Screen<'_> {
                 if i < cut_list(self.session).len() && cut_selected(self.session) != Some(i) {
                     self.session.work_choice = Some(i as u16);
                     self.session.work_input = self.session.work[0].map(|s| s.item);
-                    self.audio.ui_click();
+                    // `StonecutterScreen.mouseClicked`: the UI select sound.
+                    self.audio.env(Cue::StonecutterSelectRecipe, None);
                 }
             }
             SlotRef::LoomChoice(i) => {
                 let (list, _, _) = loom_view(self.session);
                 if let Some(&p) = list.get(i) {
                     self.session.work_choice = Some(pattern_index(p));
-                    self.audio.ui_click();
+                    // `LoomScreen.mouseClicked`: the UI select sound.
+                    self.audio.env(Cue::LoomSelectPattern, None);
                 }
             }
             SlotRef::CutResult | SlotRef::LoomResult | SlotRef::MapResult => {
@@ -421,10 +682,12 @@ impl Game {
                 out.push((SlotRef::LoomPattern, px + 22.0, py + 44.0));
                 out.push((SlotRef::LoomResult, px + 142.0, py + 49.0));
             }
+            // v1.0 R17b: `CartographyTableMenu`'s slots, items at (15, 15),
+            // (15, 52) and (145, 39).
             Container::Cartography(_) => {
                 out.push((SlotRef::MapInput, px + 14.0, py + 14.0));
-                out.push((SlotRef::MapExtra, px + 14.0, py + 46.0));
-                out.push((SlotRef::MapResult, px + 144.0, py + 30.0));
+                out.push((SlotRef::MapExtra, px + 14.0, py + 51.0));
+                out.push((SlotRef::MapResult, px + 144.0, py + 38.0));
             }
             Container::Beacon(_) => {
                 let (x, y) = super::beacon::PAYMENT;
@@ -451,33 +714,26 @@ impl Game {
             SlotRef::LoomPattern => bp::item(0).icon_layer(),
             SlotRef::MapInput => Item::FILLED_MAP.icon_layer(),
             SlotRef::MapExtra => Item::PAPER.icon_layer(),
-            SlotRef::BeaconPayment => Item::IRON_INGOT.icon_layer(),
             _ => None,
         }
     }
 
     /// Draws the recipe list, pattern list or map preview.
     pub(super) fn workstation_ui(&self, ui: &mut Ui, px: f32, py: f32) {
-        let dark = [0.45, 0.45, 0.45, 1.0];
         let mouse = (self.cursor_px.0 / ui.scale, self.cursor_px.1 / ui.scale);
         let hovered = self.work_button_at(px, py, mouse.0, mouse.1);
         match self.body.container {
             Container::Stonecutter(_) => {
-                ui.rect(px + 51.0, py + 13.0, 66.0, 56.0, [0.55, 0.55, 0.55, 1.0]);
+                style::inset(ui, px + 51.0, py + 13.0, 66.0, 56.0, style::token::SLOT);
                 let selected = cut_selected(&self.session);
                 for (i, &(item, count)) in cut_list(&self.session).iter().enumerate() {
                     let Some((x, y, w, h)) = button_rect(self.body.container, i, self.work_scroll) else { continue };
-                    let fill = if selected == Some(i) {
-                        [0.35, 0.55, 0.35, 1.0]
-                    } else if hovered == Some(SlotRef::CutRecipe(i)) {
-                        [0.85, 0.85, 0.85, 1.0]
-                    } else {
-                        [0.7, 0.7, 0.7, 1.0]
-                    };
-                    ui.rect(px + x, py + y, w - 1.0, h - 1.0, fill);
-                    self.stack_ui(ui, px + x - 1.0, py + y, Stack::new(item, count));
+                    let look = ListButton::of(selected == Some(i), hovered == Some(SlotRef::CutRecipe(i)));
+                    // `StonecutterScreen`: the item one pixel down in its 16 x 18 button.
+                    look.draw(ui, px + x, py + y, w, h);
+                    self.stack_ui(ui, px + x - 1.0, py + y + 1.0, Stack::new(item, count));
                 }
-                self.list_scrollbar(ui, px + 119.0, py + 14.0, 54.0);
+                self.list_scrollbar(ui, px + 119.0, py + 15.0);
             }
             Container::Loom(_) => {
                 let (list, selected, result) = loom_view(&self.session);
@@ -488,69 +744,109 @@ impl Game {
                     self.session.work[1].and_then(|d| bp::loom_dye(d.item)).unwrap_or(crate::color::DyeColor::Black);
                 for (i, &p) in list.iter().enumerate() {
                     let Some((x, y, w, h)) = button_rect(self.body.container, i, self.work_scroll) else { continue };
-                    let frame = if selected == Some(i) {
-                        [0.35, 0.55, 0.35, 1.0]
-                    } else if hovered == Some(SlotRef::LoomChoice(i)) {
-                        [0.95, 0.95, 0.95, 1.0]
-                    } else {
-                        [0.3, 0.3, 0.3, 1.0]
-                    };
-                    ui.rect(px + x, py + y, w, h, frame);
+                    let look = ListButton::of(selected == Some(i), hovered == Some(SlotRef::LoomChoice(i)));
+                    look.draw(ui, px + x, py + y, w, h);
+                    // `loom/pattern`'s recess for the flag (not on the selected one).
+                    if look != ListButton::Selected {
+                        let [_, fill, light] = ListButton::Selected.colours();
+                        ui.rect(px + x + 4.0, py + y + 2.0, 6.0, 10.0, style::srgb(0x211D17));
+                        ui.rect(px + x + 5.0, py + y + 3.0, 5.0, 9.0, style::srgb(fill));
+                        ui.rect(px + x + 5.0, py + y + 11.0, 5.0, 1.0, style::srgb(light));
+                        ui.rect(px + x + 9.0, py + y + 3.0, 1.0, 9.0, style::srgb(light));
+                    }
                     // Each choice as `LoomScreen` draws it: the pattern in
                     // the dye's colour on a small flag of the banner's.
                     let layer = voxelcraft::inventory::components::BannerLayer { pattern: p, color: dye };
-                    super::patterns::draw_flag(ui, px + x + 4.0, py + y + 1.0, 6.0, 12.0, base, &[layer]);
+                    super::patterns::draw_flag(ui, px + x + 4.0, py + y + 2.0, 6.0, 10.0, base, &[layer]);
                 }
-                self.list_scrollbar(ui, px + 119.0, py + 13.0, 56.0);
-                // The result banner, large, right of the list.
-                if let Some(r) = result.or(banner) {
+                self.list_scrollbar(ui, px + 119.0, py + 13.0);
+                // R15c (AUT-04c): `LoomScreen.extractBackground`: the result's
+                // flag, Java's 20 × 40 flag model in the rect from (141, 8),
+                // only while there is a result; a banner with its six layers
+                // shows the error sprite over the result slot instead.
+                let full = banner.is_some_and(|b| bp::patterns(&b).layers.len() >= bp::MAX_LAYERS);
+                if full {
+                    loom_error(ui, px + 143.0 - 5.0, py + 57.0 - 5.0);
+                } else if let Some(r) = result {
                     let p = bp::patterns(&r);
                     let base = bp::banner_color(r.item).unwrap_or(crate::color::DyeColor::White);
-                    super::patterns::draw_flag(ui, px + 146.0, py + 6.0, 10.0, 20.0, base, &p.layers);
-                }
-                if banner.is_some_and(|b| bp::patterns(&b).layers.len() >= bp::MAX_LAYERS) {
-                    ui.text_flat(px + 60.0, py + 72.0 - 12.0, "Too many layers", [0.7, 0.2, 0.2, 1.0]);
+                    super::patterns::draw_flag(ui, px + 141.0, py + 8.0, 20.0, 40.0, base, &p.layers);
                 }
             }
-            Container::Cartography(_) => {
-                ui.rect(px + 66.0, py + 12.0, 66.0, 52.0, dark);
-                ui.rect(px + 67.0, py + 13.0, 64.0, 50.0, [0.82, 0.76, 0.6, 1.0]);
-                let [map, extra, _] = self.session.work;
-                let text = match (map.and_then(|m| self.world.maps.describe(&m)), extra.map(|e| e.item)) {
-                    (Some((scale, locked)), extra) => match extra {
-                        Some(Item::PAPER) if locked => "Locked".to_string(),
-                        Some(Item::PAPER) if scale >= voxelcraft::world::maps::MAX_SCALE => {
-                            "Fully zoomed out".to_string()
-                        }
-                        Some(Item::PAPER) => format!("Zoom out: 1:{}", 1u32 << (scale + 1)),
-                        Some(Item::MAP) => "Copy".to_string(),
-                        Some(i) if i == Item::from_block(Block::GLASS_PANE) && locked => "Already locked".into(),
-                        Some(i) if i == Item::from_block(Block::GLASS_PANE) => "Lock".to_string(),
-                        _ => format!("Scale 1:{}", 1u32 << scale),
-                    },
-                    _ => String::new(),
-                };
-                ui.text_flat(px + 70.0, py + 34.0, &text, [0.2, 0.15, 0.1, 1.0]);
-                for i in 0..5 {
-                    ui.rect(px + 116.0 + 20.0 + i as f32, py + 33.0 + i as f32, 1.0, 9.0 - 2.0 * i as f32, dark);
-                }
-            }
+            Container::Cartography(_) => self.cartography_ui(ui, px, py),
             Container::Beacon(pos) => {
                 let levels = self.world.beacon(pos).map_or(0, |b| b.levels);
-                super::beacon::draw(ui, &self.session, levels, px, py, hovered);
+                let dial = self.dial_of(&self.session.player);
+                super::beacon::draw(ui, &self.session, levels, px, py, hovered, dial);
             }
             _ => {}
         }
     }
 
-    fn list_scrollbar(&self, ui: &mut Ui, x: f32, y: f32, h: f32) {
+    /// v1.0 R17b: `CartographyTableScreen.extractBackground`: the "+"
+    /// between the inputs and the arrow toward the preview (the background
+    /// texture's), the error cross over the arrow when the paper or glass
+    /// can't be used, and the result's preview: the map on a sheet, smaller
+    /// on a sheet marked for zooming out, two overlapping sheets for a copy,
+    /// or with a padlock for locking, the map's own pixels drawn on it.
+    fn cartography_ui(&self, ui: &mut Ui, px: f32, py: f32) {
+        let grey = style::srgb(style::token::SLOT);
+        ui.rect(px + 20.0, py + 35.0, 3.0, 13.0, grey);
+        ui.rect(px + 15.0, py + 40.0, 13.0, 3.0, grey);
+        map_arrow(ui, px + 37.0, py + 34.0, grey);
+        let [map, extra, _] = self.session.work;
+        let extra = extra.map(|e| e.item);
+        let (copying, scaling) = (extra == Some(Item::MAP), extra == Some(Item::PAPER));
+        let locking = extra == Some(Item::from_block(Block::GLASS_PANE));
+        // v1.0 R17c: with its markers, the player's own among them
+        // (`MapRenderer.extractRenderState` takes every decoration).
+        let marked = self.carried_map(&self.session, map);
+        let data = marked.as_ref();
+        let mut blocked = false;
+        if let (Some(map), Some(data)) = (map, data) {
+            if data.locked {
+                blocked = true;
+                if scaling || locking {
+                    map_error(ui, px + 35.0, py + 31.0);
+                }
+            }
+            if scaling
+                && (!voxelcraft::world::maps::extendable(map.item) || data.scale >= voxelcraft::world::maps::MAX_SCALE)
+            {
+                blocked = true;
+                map_error(ui, px + 35.0, py + 31.0);
+            }
+        }
+        if scaling && !blocked {
+            map_sheet(ui, px + 67.0, py + 13.0, 66.0, true);
+            draw_map(ui, data, px + 85.0, py + 31.0, 0.226);
+            draw_markers(ui, data, px + 85.0, py + 31.0, 0.226);
+        } else if copying {
+            map_sheet(ui, px + 83.0, py + 13.0, 50.0, false);
+            draw_map(ui, data, px + 86.0, py + 16.0, 0.34);
+            draw_markers(ui, data, px + 86.0, py + 16.0, 0.34);
+            map_sheet(ui, px + 67.0, py + 29.0, 50.0, false);
+            draw_map(ui, data, px + 70.0, py + 32.0, 0.34);
+            draw_markers(ui, data, px + 70.0, py + 32.0, 0.34);
+        } else {
+            map_sheet(ui, px + 67.0, py + 13.0, 66.0, false);
+            draw_map(ui, data, px + 71.0, py + 17.0, 0.45);
+            draw_markers(ui, data, px + 71.0, py + 17.0, 0.45);
+            if locking {
+                map_padlock(ui, px + 118.0, py + 60.0);
+            }
+        }
+    }
+
+    /// v1.0 R17: Java's 12 x 15 scroller (`stonecutter/scroller` and
+    /// `loom/scroller`, `_disabled` while everything fits), `41 * scrollOffs`
+    /// below its top.
+    fn list_scrollbar(&self, ui: &mut Ui, x: f32, y: f32) {
         let (len, shown) = self.work_list();
-        let rows = len.div_ceil(COLS).max(1) as f32;
-        let thumb = (h * (shown as f32 / rows).min(1.0)).max(6.0);
-        let max = (rows - shown as f32).max(1.0);
-        let top = y + (h - thumb) * self.work_scroll as f32 / max;
-        ui.rect(x, y, 6.0, h, [0.45, 0.45, 0.45, 1.0]);
-        ui.rect(x, top, 6.0, thumb, if len > shown * COLS { [0.9, 0.9, 0.9, 1.0] } else { [0.6, 0.6, 0.6, 1.0] });
+        let rows = len.div_ceil(COLS);
+        let active = rows > shown;
+        let offs = if active { self.work_scroll as f32 / (rows - shown) as f32 } else { 0.0 };
+        scroller(ui, x, y + (41.0 * offs).floor(), active);
     }
 
     /// The block the open workstation screen belongs to is still there and
@@ -618,6 +914,31 @@ mod tests {
         s.work[2] = None;
         sync_work_menu(loom, &mut s);
         assert_eq!(loom_view(&s).1, None, "the globe isn't in the plain list");
+    }
+
+    /// v1.0 R17b: the cartography preview draws the map's own pixels at
+    /// `CartographyTableScreen`'s scale, in blocks no smaller than a screen
+    /// pixel, one quad per run of a colour; an unexplored map draws none.
+    #[test]
+    fn the_cartography_preview_draws_the_maps_pixels() {
+        use voxelcraft::world::maps::MapData;
+        let mut data = MapData::fresh(0, 0, 0, voxelcraft::world::terrain::Dimension::Overworld, true, false);
+        let mut ui = Ui::with_scale(400.0, 300.0, 2.0);
+        draw_map(&mut ui, Some(&data), 71.0, 17.0, 0.45);
+        assert!(ui.verts.is_empty());
+        for (i, c) in data.colors.iter_mut().enumerate() {
+            *c = if i % 128 < 64 { 4 * 7 + 1 } else { 4 * 12 + 2 };
+        }
+        draw_map(&mut ui, Some(&data), 71.0, 17.0, 0.45);
+        // 0.45 UI pixels at GUI scale 2 is 0.9 of a screen pixel: map
+        // pixels go in pairs, 64 rows of two runs.
+        assert_eq!(ui.verts.len() / 6, 64 * 2);
+        let ui_x = |v: &crate::render::ui::UiVertex| (v.pos[0] + 1.0) / 2.0 * 200.0;
+        let (lo, hi) = ui.verts.iter().map(ui_x).fold((f32::MAX, f32::MIN), |(lo, hi), x| (lo.min(x), hi.max(x)));
+        assert!(lo >= 70.9 && hi <= 71.0 + 128.0 * 0.45 + 0.6, "{lo} {hi}");
+        let mut big = Ui::with_scale(400.0, 300.0, 4.0);
+        draw_map(&mut big, Some(&data), 71.0, 17.0, 0.45);
+        assert_eq!(big.verts.len() / 6, 128 * 2, "every map pixel at GUI scale 4");
     }
 
     #[test]

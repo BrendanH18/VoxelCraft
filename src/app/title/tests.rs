@@ -57,6 +57,10 @@ struct Host {
     copied: Option<String>,
     offer: Option<String>,
     multiplayer: Cell<u32>,
+    /// v1.0 R17: what writing `options.txt` fails with, if it does.
+    options_error: Option<String>,
+    /// v1.0 R17b: the toasts shown, title and message.
+    toasts: Vec<(String, String)>,
 }
 
 impl Host {
@@ -73,6 +77,8 @@ impl Host {
             copied: None,
             offer: None,
             multiplayer: Cell::new(0),
+            options_error: None,
+            toasts: Vec::new(),
         }
     }
 
@@ -112,7 +118,7 @@ impl OptionsHost for Host {
     }
     fn apply_settings(&mut self) {}
     fn save_settings(&self) -> Result<(), String> {
-        Ok(())
+        self.options_error.clone().map_or(Ok(()), Err)
     }
     fn apply_fullscreen(&mut self) {}
 }
@@ -139,6 +145,9 @@ impl TitleHost for Host {
     }
     fn updates(&mut self) -> Step<Self> {
         Step::Stay
+    }
+    fn toast(&mut self, title: &str, message: &str) {
+        self.toasts.push((title.into(), message.into()));
     }
 }
 
@@ -469,30 +478,34 @@ fn edit_world_backs_up_opens_folders_and_copies_the_seed() {
     let world = worlds::summary(&host.saves, "base").unwrap();
     let mut stack = over_title(EditWorld::new(&world, Default::default()));
     let ids: Vec<usize> = buttons(&stack, &host).into_iter().map(|(i, _)| i).collect();
-    let [_reset_icon, folder, backup, backups, seed, ..] = ids[..] else { panic!("{ids:?}") };
+    let [_reset_icon, folder, backup, backups, _optimize, seed, ..] = ids[..] else { panic!("{ids:?}") };
     click(&mut stack, &mut host, folder);
     click(&mut stack, &mut host, backups);
     assert_eq!(host.opened, [host.saves.join("base"), host.root.join("backups")]);
     assert!(host.root.join("backups").is_dir(), "Open Backups Folder makes it first");
     click(&mut stack, &mut host, seed);
     assert_eq!(host.copied.as_deref(), Some("42"));
-    // Make Backup: a waiting screen, then back to the list with what was made.
+    // Make Backup: a waiting screen, then back to the list with Java's
+    // toast (v1.0 R17b, `makeBackupAndShowToast`).
     click(&mut stack, &mut host, backup);
     assert_eq!(stack.depth(), 3);
     stack.nav(&mut host, Nav::Back, SIZE);
     assert_eq!(stack.depth(), 3, "the backup can't be backed out of");
     tick_until(&mut stack, &mut host, |s, _| s.depth() != 3);
-    assert_eq!(stack.depth(), 2, "Edit World closed; the result shows over the list");
+    assert_eq!(stack.depth(), 1, "Edit World closed, back to the list");
     let made: Vec<_> = std::fs::read_dir(host.root.join("backups")).unwrap().flatten().collect();
     assert_eq!(made.len(), 1);
     assert!(made[0].path().join("level.txt").exists());
-    // A failed backup says why, over Edit World.
+    assert_eq!(host.toasts, [("Backed up: base".to_string(), "Size: 1 MB".to_string())]);
+    // A failed backup says why in the toast, back at the list.
     let held = Storage::new(host.saves.join("base")).lock().unwrap();
     let mut stack = over_title(EditWorld::new(&world, Default::default()));
     click(&mut stack, &mut host, backup);
-    // The waiting screen has no buttons; the error has one.
-    tick_until(&mut stack, &mut host, |s, h| !s.peek(h, SIZE).0.slots.is_empty());
-    assert_eq!(stack.depth(), 3, "the error is over Edit World");
+    tick_until(&mut stack, &mut host, |s, _| s.depth() != 3);
+    assert_eq!(stack.depth(), 1);
+    assert_eq!(host.toasts.len(), 2);
+    assert_eq!(host.toasts[1].0, "Backup failed");
+    assert!(!host.toasts[1].1.is_empty(), "the reason");
     drop(held);
 }
 
@@ -663,15 +676,19 @@ fn recreate_fills_create_new_world_from_the_world() {
     let (_, new) = played(key(&mut stack, &mut host, KeyCode::Enter)).unwrap();
     let new = new.unwrap();
     assert_eq!((new.mode, new.hardcore, new.difficulty), (GameMode::Survival, false, Difficulty::Easy));
+    // v1.0 R17d: a world saved before Allow Cheats ran every command, so
+    // Re-Create keeps it on (Java's `createFromExisting` copies the flag).
+    assert!(world.commands && new.allow_commands);
 }
 
 #[test]
 fn create_new_world_cycles_modes_and_switches_tabs() {
     let mut host = Host::new("create");
     let mut stack = over_title(CreateWorld::new());
-    // Game tab: Tab bar (2), name, mode, difficulty, then the footer.
-    assert_eq!(stack.peek(&host, SIZE).0.slots.len(), 7);
-    let (mode, difficulty, create) = (3, 4, 5);
+    // Game tab: Tab bar (3, with v1.0 final F6's More), name, mode,
+    // difficulty, Allow Cheats (v1.0 R17d), then the footer.
+    assert_eq!(stack.peek(&host, SIZE).0.slots.len(), 9);
+    let (mode, difficulty, allow, create) = (4, 5, 6, 7);
     // Survival, Hardcore (difficulty locked to Hard), Creative, Survival.
     click(&mut stack, &mut host, mode);
     assert!(!stack.peek(&host, SIZE).0.slots[difficulty].focusable, "Hardcore locks the difficulty");
@@ -680,16 +697,55 @@ fn create_new_world_cycles_modes_and_switches_tabs() {
     let (_, new) = played(click(&mut stack, &mut host, create)).unwrap();
     let new = new.unwrap();
     assert_eq!((new.mode, new.hardcore, new.difficulty), (GameMode::Creative, false, Difficulty::Hard));
-    // The controller: up to the tab bar, right to World; focusing a tab shows it.
+    assert!(new.allow_commands, "Creative's Allow Cheats starts on, as Java's does");
+    // v1.0 R17d: Allow Cheats starts off in Survival, is greyed and off in
+    // Hardcore, and the player's choice holds across modes after that.
+    let mut stack = over_title(CreateWorld::new());
+    let allow_label = |host: &Host, screen: &CreateWorld| {
+        let w = screen.widgets(host, SIZE).into_iter().find(|w| w.id == super::create::Id::AllowCommands).unwrap();
+        let crate::app::gui::Kind::Button(label) = w.kind else { panic!() };
+        (label, w.enabled)
+    };
+    let mut screen = CreateWorld::new();
+    assert_eq!(allow_label(&host, &screen), ("Allow Cheats: OFF".to_string(), true));
+    screen.activate(&mut host, super::create::Id::Mode);
+    assert_eq!(allow_label(&host, &screen), ("Allow Cheats: OFF".to_string(), false), "Hardcore greys it");
+    screen.activate(&mut host, super::create::Id::AllowCommands);
+    assert_eq!(allow_label(&host, &screen).0, "Allow Cheats: OFF");
+    screen.activate(&mut host, super::create::Id::Mode);
+    assert_eq!(allow_label(&host, &screen).0, "Allow Cheats: ON", "Creative");
+    screen.activate(&mut host, super::create::Id::AllowCommands);
+    screen.activate(&mut host, super::create::Id::Mode);
+    assert_eq!(allow_label(&host, &screen).0, "Allow Cheats: OFF", "turned off by hand, still off in Survival");
+    // The same through the stack: a click on the toggle, then Create.
+    assert!(stack.peek(&host, SIZE).0.slots[allow].focusable);
+    click(&mut stack, &mut host, allow);
+    let (_, new) = played(click(&mut stack, &mut host, create)).unwrap();
+    let new = new.unwrap();
+    assert!(new.allow_commands && !new.hardcore && new.mode == GameMode::Survival);
+    // The controller: up to the tab bar, onto World (the middle of three,
+    // above the name); focusing a tab shows it.
+    let mut stack = over_title(CreateWorld::new());
+    stack.nav(&mut host, Nav::Up, SIZE);
+    let (shape, _) = stack.peek(&host, SIZE);
+    assert_eq!(shape.slots.len(), 6, "World tab: the seed field and the footer");
+    stack.nav(&mut host, Nav::Down, SIZE);
+    typed(&mut stack, &mut host, "-7");
+    let (_, new) = played(click(&mut stack, &mut host, 4)).unwrap();
+    assert_eq!(new.unwrap().seed, Some(-7i64 as u64));
+    // v1.0 final F6: More has Game Rules, and greyed Experiments and Data
+    // Packs; the rules chosen there go with the new world.
     let mut stack = over_title(CreateWorld::new());
     stack.nav(&mut host, Nav::Up, SIZE);
     stack.nav(&mut host, Nav::Right, SIZE);
     let (shape, _) = stack.peek(&host, SIZE);
-    assert_eq!(shape.slots.len(), 5, "World tab: the seed field and the footer");
-    stack.nav(&mut host, Nav::Down, SIZE);
-    typed(&mut stack, &mut host, "-7");
-    let (_, new) = played(click(&mut stack, &mut host, 3)).unwrap();
-    assert_eq!(new.unwrap().seed, Some(-7i64 as u64));
+    assert_eq!(shape.slots.len(), 8, "More tab: three buttons and the footer");
+    assert!(shape.slots[3].focusable && !shape.slots[4].focusable && !shape.slots[5].focusable);
+    click(&mut stack, &mut host, 3);
+    assert_eq!(stack.depth(), 3, "Game Rules opens Edit Game Rules");
+    stack.nav(&mut host, Nav::Back, SIZE);
+    let (_, new) = played(click(&mut stack, &mut host, 6)).unwrap();
+    assert_eq!(*new.unwrap().rules, voxelcraft::rules::GameRules::default());
     // Cancel goes back.
     let mut stack = over_title(CreateWorld::new());
     stack.nav(&mut host, Nav::Back, SIZE);
@@ -759,4 +815,106 @@ fn screens_fit_every_window() {
             }
         }
     }
+}
+
+/// v1.0 R17 (UX-05a): Quit Game with an `options.txt` that can't be
+/// written tells the player why and asks; Cancel stays on the title,
+/// Quit Anyway quits. With the file writable it quits at once.
+#[test]
+fn quit_game_asks_when_options_cannot_be_saved() {
+    let mut host = Host::new("quit-unsaved");
+    host.options_error = Some("saves/options.txt: Read-only file system".into());
+    let mut stack = Stack::with_clipboard(Box::new(Memory::default()));
+    stack.open(Home);
+    // Home's buttons: Singleplayer, Multiplayer, Options..., Quit Game.
+    const QUIT: usize = 3;
+    assert!(click(&mut stack, &mut host, QUIT).is_none(), "doesn't quit without asking");
+    assert_eq!(stack.depth(), 2);
+    // Quit Anyway and Cancel.
+    assert_eq!(buttons(&stack, &host).len(), 2);
+    assert!(click(&mut stack, &mut host, 1).is_none(), "Cancel stays");
+    assert_eq!(stack.depth(), 1);
+    assert!(click(&mut stack, &mut host, QUIT).is_none());
+    assert!(matches!(click(&mut stack, &mut host, 0), Some(Action::Quit)), "Quit Anyway quits");
+    // Writable again: Quit Game quits straight away.
+    host.options_error = None;
+    let mut stack = Stack::with_clipboard(Box::new(Memory::default()));
+    stack.open(Home);
+    assert!(matches!(click(&mut stack, &mut host, QUIT), Some(Action::Quit)));
+}
+
+/// v1.0 R17 (UX-03a): Edit World's Optimize World, Java's fifth button:
+/// the backup prompt with Erase Cached Data, then the progress screen,
+/// which moves a world saved by v0.18 (`chunks.bin`) into region records
+/// and goes back to the world list when it finishes. Cancel on the prompt
+/// changes nothing.
+#[test]
+fn optimize_world_upgrades_a_release_world_and_returns_to_the_list() {
+    let mut host = Host::new("optimize");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/saves/v0.18/world");
+    let world_dir = host.saves.join("old");
+    std::fs::create_dir_all(&world_dir).unwrap();
+    for f in ["level.txt", "chunks.bin"] {
+        std::fs::copy(fixture.join(f), world_dir.join(f)).unwrap();
+    }
+    let world = worlds::summary(&host.saves, "old").unwrap();
+    let stale: std::rc::Rc<Cell<bool>> = Default::default();
+    let mut stack = over_title(EditWorld::new(&world, stale.clone()));
+    let ids: Vec<usize> = buttons(&stack, &host).into_iter().map(|(i, _)| i).collect();
+    let optimize = ids[4];
+    // The prompt: Erase Cached Data, the three answers; Cancel goes back.
+    click(&mut stack, &mut host, optimize);
+    assert_eq!(stack.depth(), 3);
+    assert_eq!(stack.peek(&host, SIZE).0.slots.len(), 4);
+    click(&mut stack, &mut host, 3);
+    assert_eq!(stack.depth(), 2);
+    assert!(world_dir.join("chunks.bin").exists(), "Cancel changes nothing");
+    // Erase Cached Data ticks; I Know What I'm Doing! optimizes without a backup.
+    click(&mut stack, &mut host, optimize);
+    click(&mut stack, &mut host, 0);
+    click(&mut stack, &mut host, 2);
+    assert_eq!(stack.depth(), 3, "the progress screen");
+    assert!(key(&mut stack, &mut host, KeyCode::Escape).is_none());
+    tick_until(&mut stack, &mut host, |s, _| s.depth() == 1);
+    assert!(stale.get(), "the world list reloads");
+    assert!(!world_dir.join("chunks.bin").exists() && world_dir.join("chunks.bin_old").exists());
+    assert!(Storage::new(&world_dir).has_regions());
+    assert!(host.level("old").props.contains_key(voxelcraft::world::REGION_KEY));
+    assert!(!host.root.join("backups").exists(), "no backup was asked for");
+    assert!(host.toasts.is_empty());
+}
+
+/// v1.0 R17b (UX-03a): Create Backup and Optimize shows Java's toast for
+/// the backup, made or failed, and optimizes either way
+/// (`EditWorldScreen.conditionallyMakeBackupAndShowToast`).
+#[test]
+fn optimize_world_optimizes_after_a_failed_backup_with_a_toast() {
+    let mut host = Host::new("optimize-backup");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/saves/v0.18/world");
+    let world_dir = host.saves.join("old");
+    std::fs::create_dir_all(&world_dir).unwrap();
+    for f in ["level.txt", "chunks.bin"] {
+        std::fs::copy(fixture.join(f), world_dir.join(f)).unwrap();
+    }
+    // A file where the backups folder goes: the backup fails.
+    std::fs::write(host.root.join("backups"), b"not a folder").unwrap();
+    let world = worlds::summary(&host.saves, "old").unwrap();
+    let mut stack = over_title(EditWorld::new(&world, Default::default()));
+    let optimize = buttons(&stack, &host)[4].0;
+    click(&mut stack, &mut host, optimize);
+    click(&mut stack, &mut host, 1);
+    tick_until(&mut stack, &mut host, |s, _| s.depth() == 1);
+    assert_eq!(host.toasts.len(), 1);
+    assert_eq!(host.toasts[0].0, "Backup failed");
+    assert!(Storage::new(&world_dir).has_regions(), "optimized anyway");
+    // With a backups folder, the toast says what was made.
+    std::fs::remove_file(host.root.join("backups")).unwrap();
+    let world = worlds::summary(&host.saves, "old").unwrap();
+    let mut stack = over_title(EditWorld::new(&world, Default::default()));
+    click(&mut stack, &mut host, optimize);
+    click(&mut stack, &mut host, 1);
+    tick_until(&mut stack, &mut host, |s, _| s.depth() == 1);
+    assert_eq!(host.toasts.len(), 2);
+    assert_eq!(host.toasts[1].0, "Backed up: old");
+    assert!(host.toasts[1].1.starts_with("Size: ") && host.toasts[1].1.ends_with(" MB"));
 }

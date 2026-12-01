@@ -1,0 +1,301 @@
+//! v1.0 R17d: the world's Allow Cheats flag and default game mode, as Java
+//! 26.3 keeps them in `level.dat` (`PrimaryLevelData`'s `allowCommands`
+//! and `GameType`), and who may run which commands
+//! (`IntegratedServer.getProfilePermissions`).
+use super::*;
+use std::collections::BTreeMap;
+use voxelcraft::agent::PermissionLevel;
+
+/// The level-file key for Java's `allowCommands`.
+pub(super) const ALLOW_COMMANDS_KEY: &str = "allow_commands";
+/// The level-file key for Java's world `GameType` (the default game mode).
+pub(super) const DEFAULT_MODE_KEY: &str = "default_game_mode";
+
+/// Writes Java's `allowCommands` and world `GameType` into the level
+/// file's properties (keys added in R17d; older versions ignore them).
+pub(super) fn record(props: &mut BTreeMap<String, String>, allow_commands: bool, default_mode: GameMode) {
+    props.insert(ALLOW_COMMANDS_KEY.to_string(), allow_commands.to_string());
+    props.insert(DEFAULT_MODE_KEY.to_string(), default_mode.name().to_string());
+}
+
+/// Whether a saved world allows commands. Worlds saved before R17d had no
+/// flag and ran every command, so they load with it on (Java reads a
+/// missing `allowCommands` as `GameType == CREATIVE`; VoxelCraft keeps
+/// what those worlds already did instead).
+pub(in crate::app) fn saved_allow_commands(props: &BTreeMap<String, String>) -> bool {
+    props.get(ALLOW_COMMANDS_KEY).is_none_or(|v| v != "false" && v != "0")
+}
+
+/// A saved world's default game mode. Worlds saved before R17d take the
+/// host's saved game mode, except Hardcore worlds, whose game type is
+/// always Survival in Java (`SelectedGameMode.HARDCORE`).
+pub(in crate::app) fn saved_default_mode(props: &BTreeMap<String, String>) -> GameMode {
+    if let Some(mode) = props.get(DEFAULT_MODE_KEY).and_then(|m| GameMode::from_name(m)) {
+        return mode;
+    }
+    if props.get("hardcore").is_some_and(|v| v == "true" || v == "1") {
+        return GameMode::Survival;
+    }
+    props.get("mode").and_then(|m| GameMode::from_name(m)).unwrap_or_default()
+}
+
+/// Java's Create New World default (`WorldCreationUiState.isAllowCommands`
+/// with the toggle untouched): on for Creative, off for Survival, and
+/// always off for Hardcore.
+pub(in crate::app) fn creation_default(mode: GameMode, hardcore: bool) -> bool {
+    !hardcore && mode == GameMode::Creative
+}
+
+/// The flag a starting world has: Create New World's toggle, the saved
+/// flag, or, for a world the command line creates, Java's default turned
+/// on by `--allow-commands` or by asking agents or LAN players to have
+/// commands (`--agent-cheats`, `--lan-cheats`), which need it. On an
+/// existing world `--allow-commands` turns it on, as World Options would.
+pub(super) fn starting_allow_commands(
+    new: Option<&title::NewWorld>,
+    existing: Option<&BTreeMap<String, String>>,
+    args: &Args,
+    mode: GameMode,
+    hardcore: bool,
+) -> bool {
+    if let Some(new) = new {
+        return new.allow_commands;
+    }
+    if let Some(props) = existing {
+        return args.allow_commands || saved_allow_commands(props);
+    }
+    args.allow_commands || creation_default(mode, hardcore) || (!hardcore && (args.agent_cheats || args.lan_cheats))
+}
+
+/// The default game mode a starting world has: the game mode chosen on
+/// Create New World (Hardcore is Survival), the saved one, or the starting
+/// player's for a world the command line creates.
+pub(super) fn starting_default_mode(
+    new: Option<&title::NewWorld>,
+    existing: Option<&BTreeMap<String, String>>,
+    mode: GameMode,
+    hardcore: bool,
+) -> GameMode {
+    if let Some(new) = new {
+        return new.mode;
+    }
+    if let Some(props) = existing {
+        return saved_default_mode(props);
+    }
+    if hardcore { GameMode::Survival } else { mode }
+}
+
+/// `GameType.getLongDisplayName` (`gameMode.*`).
+pub(in crate::app) fn long_mode_name(mode: GameMode) -> &'static str {
+    match mode {
+        GameMode::Survival => "Survival Mode",
+        GameMode::Creative => "Creative Mode",
+        GameMode::Adventure => "Adventure Mode",
+        GameMode::Spectator => "Spectator Mode",
+    }
+}
+
+impl Game {
+    /// The host's command permission level: an operator while the world
+    /// allows commands. A LAN guest's own game has none of the host's
+    /// world; its commands go to the host.
+    pub(super) fn host_level(&self) -> PermissionLevel {
+        PermissionLevel::owner(self.allow_commands && self.lan.client.is_none())
+    }
+
+    /// Another player's level: a LAN guest has command access from Open to
+    /// LAN, a CLI agent from `--agent-cheats`, and either only while the
+    /// world allows commands.
+    pub(super) fn player_level(&self, name: &str) -> PermissionLevel {
+        let access = if self.lan_owns(name) { self.lan.cheats } else { self.agents.cheats };
+        PermissionLevel::guest(self.allow_commands, access)
+    }
+
+    /// World Options' Allow Cheats (`IntegratedServer.setWorldAllowCommands`):
+    /// with Java's Force Game Mode on, players who lose their commands
+    /// return to the world's game mode.
+    pub(super) fn set_allow_commands(&mut self, allow: bool) {
+        if allow == self.allow_commands {
+            return;
+        }
+        self.allow_commands = allow;
+        self.enforce_default_mode();
+    }
+
+    /// Sets the world's default game mode. World Options
+    /// (`setWorldGameType`) puts every player without commands into it at
+    /// once; `/defaultgamemode` only does that while the world is open to
+    /// LAN and isn't Hardcore (`getForcedGameType`). Players who join later
+    /// (new LAN guests, controller seats and CLI agents) start in it.
+    pub(super) fn set_default_mode(&mut self, mode: GameMode, command: bool) {
+        self.default_mode = mode;
+        self.lan.mode = mode;
+        if !command || (self.lan.host.is_some() && !self.hardcore) {
+            self.enforce_default_mode();
+        }
+    }
+
+    /// `IntegratedServer.updateGameModeBasedOnPermission` with Force Game
+    /// Mode on (Java's default; VoxelCraft has no switch for it): every
+    /// player below `GAMEMASTER` is put into the world's game mode.
+    pub(super) fn enforce_default_mode(&mut self) {
+        let mode = self.default_mode;
+        if self.lan.client.is_none() && self.host_level() < PermissionLevel::Gamemasters && self.session.mode != mode {
+            self.set_mode(mode);
+        }
+        let names: Vec<String> = self.agents.players.keys().cloned().collect();
+        for name in names {
+            if self.player_level(&name) >= PermissionLevel::Gamemasters {
+                continue;
+            }
+            let bot = self.agents.players.get_mut(&name).unwrap();
+            if bot.agent.session.mode != mode {
+                bot.agent.set_mode(mode);
+            }
+        }
+    }
+
+    /// `/defaultgamemode`, from any player allowed to run it.
+    pub(super) fn default_game_mode_command(&mut self, mode: GameMode) -> String {
+        self.set_default_mode(mode, true);
+        format!("The default game mode is now {}", long_mode_name(mode))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn props(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    #[test]
+    fn old_worlds_keep_commands_and_take_the_players_mode() {
+        let old = props(&[("mode", "creative")]);
+        assert!(saved_allow_commands(&old));
+        assert_eq!(saved_default_mode(&old), GameMode::Creative);
+        let survival = props(&[("mode", "survival")]);
+        assert!(saved_allow_commands(&survival));
+        assert_eq!(saved_default_mode(&survival), GameMode::Survival);
+        // A Hardcore player who died is a spectator; the world is Survival.
+        let hardcore = props(&[("mode", "spectator"), ("hardcore", "true")]);
+        assert_eq!(saved_default_mode(&hardcore), GameMode::Survival);
+    }
+
+    #[test]
+    fn saved_flags_read_back() {
+        let saved = props(&[(ALLOW_COMMANDS_KEY, "false"), (DEFAULT_MODE_KEY, "adventure"), ("mode", "creative")]);
+        assert!(!saved_allow_commands(&saved));
+        assert_eq!(saved_default_mode(&saved), GameMode::Adventure);
+        let on = props(&[(ALLOW_COMMANDS_KEY, "true")]);
+        assert!(saved_allow_commands(&on));
+    }
+
+    #[test]
+    fn create_world_defaults_follow_javas() {
+        assert!(!creation_default(GameMode::Survival, false));
+        assert!(creation_default(GameMode::Creative, false));
+        assert!(!creation_default(GameMode::Survival, true));
+    }
+
+    fn args(list: &[&str]) -> Args {
+        crate::parse_args_from(list.iter().map(|s| s.to_string())).unwrap()
+    }
+
+    /// Both flags go through the real level file and come back, and a level
+    /// file without them (every world before R17d) keeps commands on.
+    #[test]
+    fn flags_save_and_reload_through_the_level_file() {
+        use crate::world::storage::{LevelInfo, Storage};
+        let dir = std::env::temp_dir().join(format!("voxelcraft-r17d-flags-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let storage = Storage::new(&dir);
+        let none = args(&[]);
+        for (allow, default, player) in [
+            (false, GameMode::Survival, "creative"),
+            (true, GameMode::Creative, "survival"),
+            (false, GameMode::Adventure, "spectator"),
+        ] {
+            let mut props = BTreeMap::from([("mode".to_string(), player.to_string())]);
+            record(&mut props, allow, default);
+            storage.save(&LevelInfo { seed: 1, player: None, props }, &[]).unwrap();
+            let text = std::fs::read_to_string(dir.join("level.txt")).unwrap();
+            assert!(text.lines().any(|l| l == format!("allow_commands={allow}")), "{text}");
+            assert!(text.lines().any(|l| l == format!("default_game_mode={}", default.name())), "{text}");
+            let saved = storage.load_level().unwrap().props;
+            assert_eq!(starting_allow_commands(None, Some(&saved), &none, GameMode::Survival, false), allow);
+            assert_eq!(starting_default_mode(None, Some(&saved), GameMode::Survival, false), default);
+            // The player's own mode stays apart from the world's.
+            assert_eq!(saved.get("mode").map(String::as_str), Some(player));
+            // `--allow-commands` turns a saved world's flag on, never off.
+            let flag = args(&["--allow-commands"]);
+            assert!(starting_allow_commands(None, Some(&saved), &flag, GameMode::Survival, false));
+        }
+        // A world saved before R17d: commands on, the player's mode.
+        let old = BTreeMap::from([("mode".to_string(), "creative".to_string())]);
+        storage.save(&LevelInfo { seed: 1, player: None, props: old }, &[]).unwrap();
+        let saved = storage.load_level().unwrap().props;
+        assert!(starting_allow_commands(None, Some(&saved), &none, GameMode::Creative, false));
+        assert_eq!(starting_default_mode(None, Some(&saved), GameMode::Creative, false), GameMode::Creative);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Every checked-in release save (`tests/fixtures/saves`) predates the
+    /// flags: each opens with commands on and its player's game mode as the
+    /// world's.
+    #[test]
+    fn release_fixtures_open_with_commands_on_and_their_players_mode() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/saves");
+        let mut checked = 0;
+        for entry in std::fs::read_dir(&root).unwrap().flatten() {
+            let world = entry.path().join("world");
+            let Ok(level) = crate::world::storage::Storage::new(&world).load_level() else { continue };
+            assert!(!level.props.contains_key(ALLOW_COMMANDS_KEY), "{}", world.display());
+            assert!(saved_allow_commands(&level.props), "{}", world.display());
+            let player = level.props.get("mode").and_then(|m| GameMode::from_name(m)).unwrap_or_default();
+            assert_eq!(saved_default_mode(&level.props), player, "{}", world.display());
+            checked += 1;
+        }
+        assert!(checked >= 10, "found {checked} fixtures");
+    }
+
+    /// Worlds the command line creates take Java's Create New World default,
+    /// turned on for scripted agents and LAN players with commands; Hardcore
+    /// stays off unless asked for outright.
+    #[test]
+    fn command_line_worlds_take_javas_default() {
+        let none = args(&[]);
+        assert!(!starting_allow_commands(None, None, &none, GameMode::Survival, false));
+        assert!(starting_allow_commands(None, None, &none, GameMode::Creative, false));
+        assert!(!starting_allow_commands(None, None, &none, GameMode::Creative, true));
+        assert!(starting_allow_commands(None, None, &args(&["--agent-cheats"]), GameMode::Survival, false));
+        assert!(starting_allow_commands(None, None, &args(&["--lan-cheats"]), GameMode::Survival, false));
+        assert!(!starting_allow_commands(None, None, &args(&["--agent-cheats"]), GameMode::Survival, true));
+        assert!(starting_allow_commands(None, None, &args(&["--allow-commands"]), GameMode::Survival, true));
+        assert_eq!(starting_default_mode(None, None, GameMode::Creative, false), GameMode::Creative);
+        assert_eq!(starting_default_mode(None, None, GameMode::Spectator, true), GameMode::Survival);
+        // A world made on Create New World keeps its screen's choices.
+        let new = title::NewWorld {
+            name: "w".into(),
+            seed: None,
+            mode: GameMode::Creative,
+            difficulty: Difficulty::Normal,
+            hardcore: false,
+            allow_commands: false,
+            rules: Box::default(),
+        };
+        assert!(!starting_allow_commands(Some(&new), None, &args(&["--agent-cheats"]), GameMode::Creative, false));
+        assert_eq!(starting_default_mode(Some(&new), None, GameMode::Survival, false), GameMode::Creative);
+    }
+
+    #[test]
+    fn permission_levels_follow_the_integrated_server() {
+        assert_eq!(PermissionLevel::owner(true), PermissionLevel::Owners);
+        assert_eq!(PermissionLevel::owner(false), PermissionLevel::All);
+        assert_eq!(PermissionLevel::guest(true, true), PermissionLevel::Gamemasters);
+        assert_eq!(PermissionLevel::guest(true, false), PermissionLevel::All);
+        // Command Access does nothing while the world disallows commands.
+        assert_eq!(PermissionLevel::guest(false, true), PermissionLevel::All);
+    }
+}

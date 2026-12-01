@@ -100,6 +100,8 @@ impl World {
                 return false;
             }
             self.set_block_flags(p, extended, flags::PLACED);
+            // R16c: `PISTON_EXTEND`.
+            self.block_cue_sound(p, crate::event_cues::Cue::PistonExtend);
             // v0.17 Track E1: the extended base is the context.
             self.emit_block_event(p, GameEvent::BlockActivate, EventSource::NONE, Some(extended));
             return true;
@@ -139,6 +141,8 @@ impl World {
         } else {
             self.remove_piston_arm(p + dir);
         }
+        // R16c: `PISTON_CONTRACT`.
+        self.block_cue_sound(p, crate::event_cues::Cue::PistonContract);
         // v0.17 Track E1: the moving piston is the context.
         self.emit_block_event(p, GameEvent::BlockDeactivate, EventSource::NONE, Some(r::MOVING));
         true

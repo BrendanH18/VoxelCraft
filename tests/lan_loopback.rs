@@ -198,3 +198,33 @@ fn long_books_from_a_guest_reach_the_host() {
         std::thread::sleep(Duration::from_millis(1));
     }
 }
+
+/// v1.0 second gap round R7c (GEN-06): the headless host sends the image of
+/// a map its agent carries, as Java's map data packets, so its clients can
+/// draw it like the desktop host's.
+#[test]
+fn headless_host_sends_carried_map_images() {
+    use voxelcraft::inventory::Stack;
+    use voxelcraft::item::Item;
+    use voxelcraft::world::maps::MapData;
+    use voxelcraft::world::terrain::Dimension;
+    let mut host = fixture();
+    let mut client = Connection::connect(host.address(), "Cartographer").unwrap();
+    until(&mut host, &mut client, |packet| matches!(packet, Packet::Welcome { .. }));
+    let mut map = MapData::fresh(0, 0, 0, Dimension::Overworld, true, false);
+    map.colors[3 + 4 * 128] = 29;
+    let stack = host.world.maps.create(map, Item::FILLED_MAP);
+    let id = stack.map_id.unwrap();
+    for agent in host.players.values_mut() {
+        agent.session.inventory.slots[0] = Some(Stack { count: 1, ..stack });
+    }
+    let mut maps = std::collections::BTreeMap::new();
+    until(&mut host, &mut client, |packet| match packet {
+        Packet::Map(p) => {
+            voxelcraft::lan::maps::apply(&mut maps, &p);
+            p.id == id
+        }
+        _ => false,
+    });
+    assert_eq!(maps[&id].colors[3 + 4 * 128], 29);
+}

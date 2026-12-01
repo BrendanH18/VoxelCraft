@@ -742,6 +742,19 @@ impl World {
         )
     }
 
+    /// v1.0 second gap round R8b: [`World::exploded_cells`] for primed TNT
+    /// that came through a portal (`PrimedTnt.USED_PORTAL_DAMAGE_CALCULATOR`):
+    /// Nether portal blocks cost its rays nothing (`Optional.empty()`, not
+    /// even the 0.3) and are never destroyed.
+    pub fn portal_sparing_exploded_cells(&mut self, center: DVec3, radius: f32) -> Vec<IVec3> {
+        self.exploded_cells_with(
+            center,
+            radius,
+            |_, _, b| if b.is_nether_portal() { None } else { resistance_against(b) },
+            |_, _, b| !b.is_nether_portal(),
+        )
+    }
+
     /// [`World::exploded_cells`] with a wind charge's calculator
     /// (`SimpleExplosionDamageCalculator` with `immuneBlocks`
     /// `#blocks_wind_charge_explosions`): only those blocks (bedrock; the
@@ -818,6 +831,24 @@ impl World {
         cells
     }
 
+    /// [`World::detonate`] for a blast with no source entity (a bed or
+    /// respawn anchor going off, `level.explode(null, ...)`): loot tables
+    /// that need an entity (`entity_properties` on `this`, as snow's does)
+    /// give nothing (R4, BLD-03a).
+    pub fn detonate_sourceless(
+        &mut self,
+        cells: &[IVec3],
+        radius: f32,
+        drop_blocks: bool,
+        decay: bool,
+        fire: bool,
+    ) -> usize {
+        self.blast_without_entity = true;
+        let removed = self.detonate(cells, radius, drop_blocks, decay, fire);
+        self.blast_without_entity = false;
+        removed
+    }
+
     /// Breaks the exploded `cells` (`interactWithBlocks`, then `createFire`
     /// with `fire`). `decay` is `DESTROY_WITH_DECAY`: drops are rolled with
     /// the explosion `radius`; without it every drop stays. TNT is primed
@@ -884,6 +915,12 @@ impl World {
             super::redstone_blocks::MOVING => self.moving_piston_drop(p).unwrap_or(block),
             _ => block,
         };
+        // The snow table's `entity_properties` condition on `this`: a blast
+        // with a source entity (TNT, a creeper, a fireball) supplies one, a
+        // bed's or respawn anchor's doesn't.
+        if self.blast_without_entity && super::overworld_blocks::snow_layers(block.canonical()).is_some() {
+            return;
+        }
         let start = self.drops.len();
         self.spill_with_item(p, block, None);
         let Some(radius) = radius else { return };

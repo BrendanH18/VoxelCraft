@@ -65,6 +65,29 @@ impl Game {
         }
     }
 
+    /// v1.0 gap Track 2h: the composters' sounds (`BLOCKS`, volume and
+    /// pitch 1) and level event 1505's `BONE_MEAL_USE` (the game's stand-in,
+    /// the grass placing sound, as the player's bone meal always played it).
+    pub(super) fn play_composter_events(&mut self) {
+        for (cell, cue) in self.world.take_composter_cues() {
+            let at = cell.as_dvec3() + DVec3::splat(0.5);
+            self.audio.play(Sound::Composter(cue), Some(at), 1.0, (1.0, 1.0));
+        }
+        for cell in self.world.take_bone_meal_sounds() {
+            let at = cell.as_dvec3() + DVec3::splat(0.5);
+            // Level event 1505: `BONE_MEAL_USE`, `BLOCKS`, 1, 1 (R16).
+            self.audio.play_event(voxelcraft::event_cues::Cue::BoneMealUse, Some(at), None);
+        }
+        // R16b: the other block events (beehives, eyeblossoms, dried ghasts).
+        for (at, cue) in self.world.take_cue_sounds() {
+            self.audio.play_event(cue, Some(at), None);
+        }
+        // R16c: a lever's and comparator's clicks at their own pitch.
+        for (at, cue, pitch) in self.world.take_pitched_cue_sounds() {
+            self.audio.play_event_at(cue, Some(at), None, pitch);
+        }
+    }
+
     /// The crafter screen's own parts, over the shared chest slots: disabled
     /// slot covers, the indicator and the result preview. `px`, `py` are the
     /// panel's slot origin.

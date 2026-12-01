@@ -361,6 +361,10 @@ impl PlayerSession {
                         // `CalibratedSculkSensorBlock.getStateForPlacement`: facing where the player looks.
                         if crate::world::cave_blocks::calibrated_of(block).is_some() {
                             block.with_facing(ctx.facing)
+                        } else if block == ob::BAMBOO {
+                            // v1.0 gap track 6c: `BambooStalkBlock.getStateForPlacement`.
+                            let at_cell = |c: IVec3| world.get_block(c).unwrap_or(Block::AIR);
+                            ob::bamboo_placed(at_cell(at - IVec3::Y), at_cell(at + IVec3::Y))
                         } else {
                             block
                         }
@@ -391,15 +395,12 @@ impl PlayerSession {
                     } else {
                         None
                     };
-                    // Partial shapes (and signs and banners, which have no
-                    // collision) check their own collision (`isUnobstructed`).
-                    let shaped_half = ss::stairs(block).is_some()
-                        || ss::slab(block).is_some()
-                        || crate::world::wood::owns(block.0)
-                        || crate::world::copper_golem_statue::owns(block.0)
-                        || crate::world::skulls::owns(block.0)
-                        || cb::owns(block.0);
-                    if (block.is_solid() && if shaped_half { obstructed(world, at, block) } else { blocked(at) })
+                    // `BlockItem.canPlace`'s `isUnobstructed`: the placed
+                    // state's own collision shape against players (R4: every
+                    // block, so lightning rods, chains, lanterns and other
+                    // thin blocks place beside a player as in Java; full
+                    // cubes test the whole cell as before).
+                    if (block.is_solid() && obstructed(world, at, block))
                         || partner.is_some_and(|(p, b)| !free(world, p) || (b.is_solid() && blocked(p)))
                     {
                         return Err("placement intersects a player or occupied partner cell");
@@ -426,14 +427,21 @@ impl PlayerSession {
         block = crate::world::wall_states::reshaped(block, |d| world.get_block(cell + d).unwrap_or(Block::AIR));
         // Complete validation before rolling vine age or changing neighbor/drop rules.
         block = world.placed_vine_age(cell, block)?;
+        // v1.0 second gap round R15: `RepeaterBlock.getStateForPlacement`'s lock.
+        block = world.placed_repeater(cell, block);
+        // R15c: the other redstone `getStateForPlacement` states.
+        block = world.placed_redstone_state(cell, block);
         world.touch_redstone_ore(hit);
         if kind == Kind::Block {
             world.before_overworld_place(cell, block);
         }
         let placed = world.set_block(cell, block);
         debug_assert!(placed, "validated loaded placement must succeed");
+        // R15c: `setPlacedBy` (a diode's first tick).
+        world.redstone_placed_by(cell);
         world.restore_hive_item(cell, held.hive);
         world.restore_shulker_box_item(cell, &held);
+        world.restore_pot_item(cell, &held);
         world.name_copper_golem_statue(cell, held.name);
         if kind != Kind::Block
             && let Some((pos, partner)) = partner

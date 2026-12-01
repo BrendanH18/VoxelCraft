@@ -54,6 +54,7 @@ impl World {
                 if !signs::survives(s, at, &|q| self.get_block(q)) {
                     self.edit(at, if s.wet { Block::WATER } else { Block::AIR }, true);
                     self.spill_block(at, b);
+                    self.post_destroyed(at, b);
                     work.push(at);
                 }
             }
@@ -164,6 +165,8 @@ impl World {
             use crate::world::vibration::{EventSource, GameEvent};
             let event = if signal { GameEvent::BlockActivate } else { GameEvent::BlockDeactivate };
             self.emit_block_event(p, event, EventSource::NONE, Some(block));
+            // R4: `ShelfBlock.neighborChanged`'s `SHELF_ACTIVATE` or `_DEACTIVATE`.
+            self.event_sounds.push((p, if signal { "block.shelf.activate" } else { "block.shelf.deactivate" }));
         }
     }
 
@@ -220,7 +223,7 @@ impl World {
         self.wood.version += 1;
         // Every shelf whose contents changed updates its comparators.
         for q in changed {
-            self.redstone_changed(q);
+            self.container_changed(q);
         }
         Some(used)
     }
@@ -267,7 +270,7 @@ impl World {
             }
         };
         self.wood.version += 1;
-        self.redstone_changed(p);
+        self.container_changed(p);
         Some((used, out))
     }
 
@@ -279,7 +282,7 @@ impl World {
         }
         self.wood.shelves.entry(p).or_default()[slot] = stack;
         self.wood.version += 1;
-        self.redstone_changed(p);
+        self.container_changed(p);
     }
 
     /// v0.17 Track C2: a hopper or dropper puts a book into, or takes one
@@ -297,7 +300,7 @@ impl World {
         let slots = if stack.is_some() { slots | 1 << slot } else { slots & !(1 << slot) };
         self.edit(p, bookshelf::state(facing, slots), false);
         self.wood.version += 1;
-        self.redstone_changed(p);
+        self.container_changed(p);
     }
 
     /// A comparator's reading of the block at `p`, read from the side

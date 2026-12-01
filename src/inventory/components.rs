@@ -320,6 +320,74 @@ pub enum Payload {
     Fireworks(crate::content::fireworks::Fireworks),
     /// v0.16 Track B: `firework_explosion` on a firework star.
     Explosion(crate::content::fireworks::Explosion),
+    /// v1.0 second gap round R5: `pot_decorations` on a decorated pot.
+    Pot(Box<PotDecorations>),
+}
+
+/// v1.0 second gap round R5: Java's `PotDecorations`, the stack each side
+/// of a decorated pot was made from (a brick or a pottery sherd), in
+/// Java's field order: back, left, right, front. `EMPTY` (no sides) is the
+/// item default, which a creative or structure pot without `sherds` has.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct PotDecorations {
+    pub sides: [Option<Stack>; 4],
+}
+
+impl PotDecorations {
+    pub const EMPTY: Self = Self { sides: [None; 4] };
+    pub const BACK: usize = 0;
+    pub const LEFT: usize = 1;
+    pub const RIGHT: usize = 2;
+    pub const FRONT: usize = 3;
+
+    /// `PotDecorations.allBrick`: a pot built from four bricks.
+    pub fn all_brick() -> Self {
+        Self { sides: [Some(Stack::new(Item::BRICK, 1)); 4] }
+    }
+
+    /// The stack each side shows, front first then left, right and back,
+    /// as `PotDecorations.addToTooltip` lists them.
+    pub fn tooltip_order(&self) -> impl Iterator<Item = Stack> + '_ {
+        [Self::FRONT, Self::LEFT, Self::RIGHT, Self::BACK].into_iter().filter_map(|i| self.sides[i])
+    }
+
+    /// What a cracked pot breaks into (`DecoratedPotBlock.getDrops`'s
+    /// `sherds` dynamic drop): left, back, front, right.
+    pub fn shards(&self) -> impl Iterator<Item = Stack> + '_ {
+        [Self::LEFT, Self::BACK, Self::FRONT, Self::RIGHT].into_iter().filter_map(|i| self.sides[i])
+    }
+
+    /// The decorations a decorated pot stack carries (`EMPTY` without the
+    /// component).
+    pub fn of(stack: &Stack) -> Self {
+        match stack.payload() {
+            Some(Payload::Pot(d)) => **d,
+            _ => Self::EMPTY,
+        }
+    }
+
+    /// `x,y,z`-free text for a level file: four stack fields joined by
+    /// `/`, `-` for an empty side (the stack text uses neither).
+    pub fn to_field(&self) -> String {
+        self.sides
+            .iter()
+            .map(|s| s.map_or_else(|| "-".to_string(), |s| encode64(stack_json(&s).to_string().as_bytes())))
+            .collect::<Vec<_>>()
+            .join("/")
+    }
+
+    pub fn from_field(text: &str) -> Option<Self> {
+        let mut out = Self::EMPTY;
+        let mut parts = text.split('/');
+        for side in &mut out.sides {
+            let part = parts.next()?;
+            if part != "-" {
+                let json: Value = serde_json::from_slice(&decode64(part)?).ok()?;
+                *side = Some(stack_from_json(&json).filter(|s| s.count == 1)?);
+            }
+        }
+        parts.next().is_none().then_some(out)
+    }
 }
 
 /// Java's `String.length` (UTF-16 code units), which its codecs limit.
@@ -364,6 +432,7 @@ impl Payload {
             // `Items.FIREWORK_ROCKET`'s default `Fireworks(1, [])`.
             Payload::Fireworks(f) => f.is_default(),
             Payload::Explosion(_) => false,
+            Payload::Pot(d) => **d == PotDecorations::EMPTY,
         }
     }
 
@@ -386,6 +455,7 @@ impl Payload {
             }
             Payload::Fireworks(f) => f.is_valid(),
             Payload::Explosion(e) => e.is_valid(),
+            Payload::Pot(d) => d.sides.iter().flatten().all(|s| s.count == 1),
         }
     }
 
@@ -433,6 +503,11 @@ impl Payload {
                 .collect::<Vec<_>>()}),
             Payload::Fireworks(f) => json!({ "fireworks": f.to_json() }),
             Payload::Explosion(e) => json!({ "firework_explosion": e.to_json() }),
+            Payload::Pot(d) => json!({"pot_decorations": d
+                .sides
+                .iter()
+                .map(|s| s.as_ref().map_or(Value::Null, stack_json))
+                .collect::<Vec<_>>()}),
         }
     }
 
@@ -487,6 +562,14 @@ impl Payload {
             }
             "fireworks" => Payload::Fireworks(crate::content::fireworks::Fireworks::from_json(body)?),
             "firework_explosion" => Payload::Explosion(crate::content::fireworks::Explosion::from_json(body)?),
+            "pot_decorations" => {
+                let sides = body.as_array().filter(|a| a.len() == 4)?;
+                let mut d = PotDecorations::EMPTY;
+                for (side, v) in d.sides.iter_mut().zip(sides) {
+                    *side = if v.is_null() { None } else { Some(stack_from_json(v)?) };
+                }
+                Payload::Pot(Box::new(d))
+            }
             _ => return None,
         };
         payload.is_valid().then_some(payload)
@@ -704,8 +787,8 @@ pub fn dye_tint_bytes(stack: Stack) -> [u8; 4] {
 }
 
 /// [`dye_tint`] as a UI colour (white when untinted): the sRGB tint as
-/// 0..1 values. The UI converts every colour it draws to linear itself
-/// (`render::ui::linear` in the game), so it is not decoded here.
+/// 0..1 values. The game's UI works in sRGB values, so it is not decoded
+/// here.
 pub fn dye_tint_f32(stack: Stack) -> [f32; 4] {
     dye_tint_bytes(stack).map(|c| f32::from(c) / 255.0)
 }

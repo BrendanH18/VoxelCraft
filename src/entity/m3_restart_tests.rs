@@ -79,6 +79,11 @@ impl Drop for Folder {
 /// fresh generator; returns the reloaded world (not yet streamed) and
 /// entities.
 fn restart(folder: &Folder, world: &World, entities: &Entities, dimension: Dimension) -> (World, Entities) {
+    restart_on(folder, world, entities, generator(dimension))
+}
+
+/// [`restart`] onto a fresh generator `g` (of any generation).
+fn restart_on(folder: &Folder, world: &World, entities: &Entities, g: Arc<Generator>) -> (World, Entities) {
     let mut props = BTreeMap::new();
     props.insert("chests".to_string(), world.chests_to_string());
     props.insert("spawners".to_string(), world.spawners_to_string());
@@ -87,7 +92,7 @@ fn restart(folder: &Folder, world: &World, entities: &Entities, dimension: Dimen
     storage.save(&LevelInfo { seed: SEED, player: None, props }, &world.modified_chunks()).unwrap();
     let level = storage.load_level().unwrap();
     let saved = storage.load_chunks().unwrap();
-    let mut world = World::new_headless(generator(dimension), saved, DISTANCE);
+    let mut world = World::new_headless(g, saved, DISTANCE);
     world.load_chests(&level.props["chests"]);
     world.load_spawners(&level.props["spawners"]);
     let mut entities = Entities::new(SEED);
@@ -140,7 +145,7 @@ fn generation_5_overworld_structures_stay_cleared_after_a_restart() {
     let camp_chest =
         find(&g, camp, 2, |f| matches!(f, Feature::StructureLoot(_, t) if t.starts_with("abandoned_camp")))
             .expect("an abandoned camp chest");
-    let stronghold = g.strongholds.nearest(IVec3::ZERO).expect("a stronghold");
+    let stronghold = g.strongholds.nearest(&*g, IVec3::ZERO).expect("a stronghold");
     let cage = find(&g, stronghold, 4, |f| matches!(f, Feature::Spawner(MobKind::Silverfish))).expect("a portal room");
     let library = find(&g, stronghold, 4, |f| matches!(f, Feature::StrongholdChest(_))).expect("a stronghold chest");
     let monument = g.temples.nearest(&g, Kind::Monument, IVec2::ZERO, 12_800).expect("a monument");
@@ -191,6 +196,66 @@ fn generation_5_overworld_structures_stay_cleared_after_a_restart() {
         entities.populate_structures(1.0, &world, &near, Difficulty::Normal);
     }
     assert_eq!(entities.count(MobKind::ElderGuardian), 0, "elder guardians respawned after the restart");
+}
+
+/// R8 (GEN-05d): a generation 7 desert pyramid's, jungle temple's and
+/// igloo's chests emptied, and a swamp hut's witch and cat (both in
+/// `SwampHutPiece`'s cell) killed, stay so after a restart; the structures
+/// are rebuilt from scratch on the fresh generator.
+#[test]
+fn generation_7_temples_stay_cleared_after_a_restart() {
+    use crate::world::temples::{Kind, LootTable};
+    let fresh = || Arc::new(Generator::with_generation(SEED, Dimension::Overworld, Generation::V7));
+    let g = fresh();
+    let mut chests = Vec::new();
+    for (kind, table) in [
+        (Kind::DesertPyramid, LootTable::DesertPyramid),
+        (Kind::JungleTemple, LootTable::JungleTemple),
+        (Kind::Igloo, LootTable::Igloo),
+    ] {
+        let at = g.temples.nearest(&g, kind, IVec2::ZERO, 12_800).unwrap_or_else(|| panic!("a {kind:?}"));
+        let chest = find(&g, at, 2, |f| matches!(f, Feature::TempleChest(_, t) if *t == table));
+        // Half of all igloos have no basement, so no chest.
+        assert!(chest.is_some() || kind == Kind::Igloo, "no {table:?} chest near {at}");
+        chests.extend(chest);
+    }
+    let hut = g.temples.nearest(&g, Kind::SwampHut, IVec2::ZERO, 12_800).expect("a swamp hut");
+
+    let folder = Folder::new("temples7");
+    let mut world = World::new_headless(Arc::clone(&g), Default::default(), DISTANCE);
+    let mut entities = Entities::new(SEED);
+    for &chest in &chests {
+        load(&mut world, chest, &[chest]);
+        assert!(loot(&mut world, chest) > 0, "the chest at {chest} was generated empty");
+    }
+    load(&mut world, hut, &[hut]);
+    let near = ctx(hut, Dimension::Overworld);
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while entities.count(MobKind::Witch) < 1 || entities.count(MobKind::Cat) < 1 {
+        world.update(hut.as_dvec3());
+        entities.populate_structures(1.0, &world, &near, Difficulty::Normal);
+        assert!(Instant::now() < deadline, "the hut at {hut} never populated");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let (witch, cat) = (
+        entities.mobs.iter().find(|m| m.kind == MobKind::Witch).unwrap().pos,
+        entities.mobs.iter().find(|m| m.kind == MobKind::Cat).unwrap().pos,
+    );
+    assert_eq!(witch, cat, "Java spawns both at the hut's (2, 2, 5)");
+    entities.mobs.retain(|m| !matches!(m.kind, MobKind::Witch | MobKind::Cat));
+
+    let (mut world, mut entities) = restart_on(&folder, &world, &entities, fresh());
+    for &chest in &chests {
+        load(&mut world, chest, &[chest]);
+        assert!(empty(&world, chest), "the chest at {chest} refilled after the restart");
+    }
+    load(&mut world, hut, &[hut]);
+    for _ in 0..5 {
+        world.update(hut.as_dvec3());
+        entities.populate_structures(1.0, &world, &near, Difficulty::Normal);
+    }
+    assert_eq!(entities.count(MobKind::Witch), 0, "the hut's witch respawned after the restart");
+    assert_eq!(entities.count(MobKind::Cat), 0, "the hut's cat respawned after the restart");
 }
 
 /// Why a monument's elders haven't spawned: each resident's cell, whether

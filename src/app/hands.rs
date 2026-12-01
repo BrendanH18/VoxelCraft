@@ -8,10 +8,7 @@
 use glam::DVec3;
 use voxelcraft::world::vibration::GameEvent as ItemUse;
 
-use crate::audio::{
-    Audio, SoundSource,
-    sounds::{Material, Sound},
-};
+use crate::audio::{Audio, SoundSource, building::Cue as BuildingCue, sounds::Sound};
 use crate::entity::Entities;
 use crate::item::Item;
 use crate::world::World;
@@ -41,6 +38,16 @@ pub(super) enum Request {
     MagicDamage(f32),
     /// An attack's extra knockback stopped this player's sprint (`setSprinting(false)`).
     StopSprint,
+    /// v1.0 round 2 R1: a mace smash or Wind Burst, which pushes the other
+    /// players around it too.
+    Smash(voxelcraft::session::combat::Smash),
+    /// v1.0 round 2 R1: a spear jab's reach, which stabs the other players
+    /// along it when PvP is on.
+    Stab(voxelcraft::session::combat::JabReach),
+    /// v1.0 second gap round R3: this player's sword swept round a mob or
+    /// vehicle's box (`doSweepAttack`), which reaches other players too
+    /// when PvP is on: the box, the charge and the weapon.
+    Sweep { target_box: (glam::DVec3, glam::DVec3), strength: f32, held: Option<voxelcraft::inventory::Stack> },
 }
 
 pub(super) struct Actor<'a> {
@@ -71,8 +78,26 @@ impl Actor<'_> {
     fn tool_broke(&mut self, item: Item) {
         self.popup(format!("{} broke", capitalize(item.name())));
         let eye = self.session.player.eye();
-        // Java plays the item-break sound as the player (`PLAYERS`).
-        self.audio.play_in(SoundSource::Players, Sound::Break(Material::Wood), Some(eye), 0.8, (1.3, 1.5));
+        // `LivingEntity.onEquippedItemBroken`: the item's break sound at the
+        // player, `PLAYERS`, 0.8, `0.8 + r × 0.4` (R16: its own event).
+        let at = self.session.player.pos;
+        self.audio.play_event(voxelcraft::event_cues::Cue::ItemBreak, Some(at), None);
+        // v1.0 gap Track 2g: `breakItem`'s five item particles.
+        let forward = self.session.player.forward().as_dvec3();
+        let seed = eye.x.to_bits() ^ eye.z.to_bits().rotate_left(21) ^ u64::from(item.0);
+        for p in crate::particles::living_item_particles(item, eye, forward, 5, seed) {
+            self.world.particles.push(p);
+        }
+    }
+
+    /// v1.0 gap Track 2g: `Consumable.emitParticlesAndSounds`' item particles
+    /// for food (drinks have none).
+    fn eating_particles(&mut self, item: Item, count: u32, seed: u64) {
+        let eye = self.session.player.eye();
+        let forward = self.session.player.forward().as_dvec3();
+        for p in crate::particles::living_item_particles(item, eye, forward, count, seed ^ eye.x.to_bits()) {
+            self.world.particles.push(p);
+        }
     }
 
     /// Attack/mine button pressed or released. `hit_player` is whether the
@@ -110,10 +135,14 @@ impl Actor<'_> {
         let slot = self.body.actions.selected;
         let spear = self.held().is_some_and(voxelcraft::weapons::is_spear);
         let result = self.session.attack(slot, self.world, self.entities, self.sprinting);
-        if let Ok(Outcome::Jab { tool_broken, attack, hit, lunge, from, .. }) = result {
+        if let Ok(Outcome::Jab { tool_broken, attack, hit, lunge, from, reach, .. }) = result {
             super::items::weapon_sound(self.audio, attack, from);
             if let Some(hit) = hit {
                 super::items::weapon_sound(self.audio, hit, from);
+            }
+            // v1.0 round 2 R1: the jab stabs the other players along it too.
+            if let Some(reach) = reach {
+                self.requests.push(Request::Stab(reach));
             }
             if let Some(level) = lunge {
                 super::items::weapon_sound(self.audio, voxelcraft::weapons::Cue::lunge(level), from);
@@ -127,9 +156,13 @@ impl Actor<'_> {
         if spear {
             return true;
         }
-        let Ok(Outcome::Hit { target, at, critical, tool_broken, sprint_cancelled, smash, .. }) = result else {
+        let Ok(Outcome::Hit { target, at, tool_broken, sprint_cancelled, smash, sweep_box, strength, .. }) = result
+        else {
             return false;
         };
+        if let Some(target_box) = sweep_box {
+            self.requests.push(Request::Sweep { target_box, strength, held: self.session.inventory.get(slot) });
+        }
         if let Some(smash) = smash {
             super::items::weapon_sound(self.audio, smash.cue, smash.at);
             if let Some(center) = smash.wind_burst {
@@ -138,26 +171,17 @@ impl Actor<'_> {
                 }
                 voxelcraft::weapons::mace::wind_burst_blocks(self.world, center);
             }
+            self.requests.push(Request::Smash(smash));
         }
         if sprint_cancelled {
             self.requests.push(Request::StopSprint);
         }
-        let (volume, pitch) = match target {
-            Hit::FenceKnot => (0.0, (1.0, 1.0)),
-            Hit::Cart => (0.7, (0.8, 1.0)),
-            Hit::Decor(effect) => {
-                if let Some(effect) = effect {
-                    super::utilities::decor_feedback(self.audio, at, effect);
-                }
-                (0.0, (1.0, 1.0))
-            }
-            Hit::Fireball => (0.7, (0.6, 0.8)),
-            Hit::Fight => (0.8, (0.9, 1.1)),
-            Hit::Mob(_) if critical => (0.8, (1.25, 1.4)),
-            Hit::Mob(_) => (0.8, (0.9, 1.1)),
-        };
-        if volume > 0.0 {
-            self.audio.play(Sound::Hit, Some(at), volume, pitch);
+        // v1.0 second gap round R3: the attack's own sounds (`Player.attack`:
+        // knockback, strong, weak, crit, sweep or no damage) come from the
+        // shared session with the entity sounds, for every player; the
+        // target's hurt cry is its own. Only a decoration's feedback is here.
+        if let Hit::Decor(Some(effect)) = target {
+            super::utilities::decor_feedback(self.audio, at, effect);
         }
         if let Some(item) = tool_broken {
             self.tool_broke(item);
@@ -177,12 +201,22 @@ impl Actor<'_> {
             if self.held().is_none_or(|i| i.food().is_none()) {
                 self.hand.swing();
             }
-            let did = self.use_held();
+            let mut did = self.use_held();
+            // v1.0 final track F1: a bow or crossbow in the off-hand draws
+            // when the main hand's use passed.
+            if !did
+                && let Some(shot) =
+                    self.session.start_offhand_draw(self.body.actions.selected, self.world, self.entities)
+            {
+                self.present_shot(shot);
+                did = true;
+            }
             // A click nothing answered raises a spyglass (`SpyglassItem.use`)
             // or a shield held in either hand.
             if !did && self.session.start_scoping(self.body.actions.selected) {
-                let eye = self.session.player.eye();
-                self.audio.play_in(SoundSource::Players, Sound::Click, Some(eye), 0.4, (1.6, 1.7));
+                // `SpyglassItem.use`: `player.playSound(SPYGLASS_USE, 1, 1)`.
+                let at = self.session.player.pos;
+                self.audio.play_event(voxelcraft::event_cues::Cue::SpyglassUse, Some(at), None);
                 self.session.use_vibration(self.entities, ItemUse::ItemInteractStart);
             } else if !did
                 && self.session.consumable_in_hands(self.body.actions.selected).is_none()
@@ -194,8 +228,8 @@ impl Actor<'_> {
             self.body.action_cooldown = ACTION_REPEAT;
         } else if !pressed {
             if self.session.stop_scoping() {
-                let eye = self.session.player.eye();
-                self.audio.play_in(SoundSource::Players, Sound::Click, Some(eye), 0.4, (1.2, 1.3));
+                let at = self.session.player.pos;
+                self.audio.play_event(voxelcraft::event_cues::Cue::SpyglassStopUsing, Some(at), None);
                 self.session.use_vibration(self.entities, ItemUse::ItemInteractFinish);
             }
             // v1.0 Track 9: lowering a shield is `stopUsingItem`.
@@ -236,12 +270,15 @@ impl Actor<'_> {
             && !self.session.scoping()
             && !self.session.consuming()
             && !self.session.brushing()
+            && !self.session.bundle_in_use()
             // Buckets, snowballs, eggs and rods act once per click, in either hand.
             && !self.held().is_some_and(once_per_click)
             && !self.body.used_once
         {
-            self.use_held();
+            // v1.0 second gap round R5: an off-hand use swings that hand
+            // instead ([`HandAnim::swing_off`]).
             self.hand.swing();
+            self.use_held();
             self.body.action_cooldown = ACTION_REPEAT;
         }
         if !self.body.left_held {
@@ -254,11 +291,34 @@ impl Actor<'_> {
             self.hand.swing();
             brush_sound(self.audio, stroke);
         }
+        // v1.0 gap track 6: held use throws a bundle's contents out.
+        if let Some(out) =
+            self.session.tick_bundle_use(self.body.actions.selected, acting && self.body.right_held, self.entities)
+        {
+            bundle_thrown(self.hand, self.audio, out);
+        }
         self.session.tick_blocking(self.body.actions.selected, acting && self.body.right_held);
         self.session.tick_scoping(self.body.actions.selected, acting && self.body.right_held);
-        self.eat(acting, dt);
+        self.session.tick_tooting(self.body.actions.selected, acting && self.body.right_held);
+        self.eat(acting);
         if let Some(shot) = self.session.tick_draw(self.body.actions.selected, acting, self.world, self.entities) {
             self.present_shot(shot);
+        }
+    }
+
+    /// v1.0 R2: the server's delayed destroy (`ServerPlayerGameMode.tick`),
+    /// once a tick whether or not attack is held; a destroy it completes
+    /// sounds and wears the tool like any other.
+    pub fn server_destroy(&mut self) {
+        use voxelcraft::session::mining::Outcome;
+        let slot = self.body.actions.selected;
+        if let Some(Outcome::Broken { cell, block, tool_broken, .. }) =
+            self.session.tick_server_destroy(slot, self.world, self.entities, self.gamerules)
+        {
+            self.audio.block_break(block, cell);
+            if let Some(item) = tool_broken {
+                self.tool_broke(item);
+            }
         }
     }
 
@@ -270,14 +330,11 @@ impl Actor<'_> {
             Ok(Outcome::Broken { cell, block, tool_broken, .. }) => {
                 self.audio.block_break(block, cell);
                 if let Some(item) = tool_broken {
-                    self.popup(format!("{} broke", capitalize(item.name())));
+                    self.tool_broke(item);
                 }
             }
-            Ok(Outcome::TeleportedEgg { destination, .. }) => {
-                if let Some(to) = destination {
-                    self.audio.play_in(SoundSource::Blocks, Sound::Teleport, Some(to.as_dvec3()), 0.6, (0.9, 1.1));
-                }
-            }
+            // `DragonEggBlock.teleport`: level event 2015 is particles only.
+            Ok(Outcome::TeleportedEgg { .. }) => {}
             // The session's destroy delay replaces the former adapter repeat cooldowns.
             Ok(Outcome::Delayed { .. }) => {}
             Err(_) => {}
@@ -286,7 +343,7 @@ impl Actor<'_> {
     }
 
     /// Held use advances the shared fixed-tick consumption clock.
-    fn eat(&mut self, acting: bool, dt: f64) {
+    fn eat(&mut self, acting: bool) {
         let slot = self.body.actions.selected;
         // Java uses the off-hand only when the main hand's use passes: a
         // click that placed a block doesn't also eat off-hand food.
@@ -301,8 +358,8 @@ impl Actor<'_> {
         // consumes block use before food or drink, except when sneaking.
         // Looking at a statue during an existing bite does not interrupt it.
         let composting = !self.sneaking && targeted.is_some_and(|b| crate::world::composter::level(b).is_some());
+        // v1.0 R15b (ENV-01b): riders use the statue too.
         let statue_use = !self.session.consuming()
-            && self.session.player.vehicle.is_none()
             && !self.sneaking
             && targeted.and_then(crate::world::copper_golem_statue::decode).is_some();
         let using =
@@ -321,29 +378,34 @@ impl Actor<'_> {
         };
         // This field is presentation only; progress belongs to the session.
         self.body.actions.eat_timer = f64::from(step.progress) * EAT_TIME;
-        if (before / 0.25).floor() != ((before + dt) / 0.25).floor() {
-            let eye = self.session.player.eye();
+        // v1.0 gap Track 2h: on Java's rhythm (`shouldEmitParticlesAndSounds`).
+        if step.effects {
+            // `Consumable.emitParticlesAndSounds`: the item's consume sound
+            // at the player (honey's own; R16: eating and drinking their own
+            // events), drinking at 0.5 and 0.9 to 1.
+            let at = self.session.player.pos;
             if held == Some(Item::HONEY_BOTTLE) {
-                self.audio.play(Sound::HoneyDrink, Some(eye), 0.7, (0.9, 1.1));
+                self.audio.play(Sound::HoneyDrink, Some(at), 0.5, (0.9, 1.0));
+            } else if drink {
+                self.audio.play_event(voxelcraft::event_cues::Cue::GenericDrink, Some(at), None);
             } else {
-                self.audio.play(Sound::Step(Material::Snow), Some(eye), 0.7, (1.4, 1.7));
+                self.audio.play_event(voxelcraft::event_cues::Cue::GenericEat, Some(at), None);
+            }
+            if let Some(item) = held.filter(|_| !drink) {
+                self.eating_particles(item, 5, before.to_bits());
             }
         }
         if let Some(consumed) = step.completed {
+            if !drink {
+                self.eating_particles(consumed.item, 16, before.to_bits() ^ 0x16);
+            }
             // v0.16 Track A: chorus fruit teleports (`CHORUS_FRUIT_TELEPORT`, `PLAYERS`).
             if consumed.item == voxelcraft::content::chorus::CHORUS_FRUIT
                 && let Some(from) = self.session.chorus_teleport(self.world, self.entities)
             {
-                let to = self.session.player.pos;
-                for at in [from, to] {
-                    self.audio.play_in(
-                        crate::audio::SoundSource::Players,
-                        Sound::Teleport,
-                        Some(at + DVec3::Y),
-                        1.0,
-                        (0.9, 1.1),
-                    );
-                }
+                // `TeleportRandomlyConsumeEffect`: `CHORUS_FRUIT_TELEPORT`
+                // where the player was, `PLAYERS`, 1, 1.
+                self.audio.play_event(voxelcraft::event_cues::Cue::ChorusFruitTeleport, Some(from), None);
             }
             self.requests.push(Request::MagicDamage(consumed.magic_damage));
         }
@@ -357,19 +419,10 @@ impl Actor<'_> {
             return false;
         }
         let s = &mut *self.session;
-        let elytra = s.inventory.get(slot).is_some_and(|s| s.item == voxelcraft::content::elytra::ELYTRA);
-        if !voxelcraft::survival_items::equip_armor(&s.player, &mut s.inventory, slot, s.mode, self.world) {
-            return false;
-        }
-        let eye = self.session.player.eye();
-        if elytra {
-            // v0.16 Track B: `ARMOR_EQUIP_ELYTRA`.
-            let sound = Sound::Flight(voxelcraft::content::fireworks::Cue::EquipElytra);
-            self.audio.play_in(SoundSource::Players, sound, Some(eye), 1.0, (1.0, 1.0));
-            return true;
-        }
-        self.audio.play_in(SoundSource::Players, Sound::Place(Material::Wood), Some(eye), 0.6, (1.4, 1.6));
-        true
+        // v1.0 second gap round R3: the equip sound (`Equippable.equipSound`,
+        // the elytra's too) plays from the slot change, as `onEquipItem`
+        // plays it for every way into the slot (`PlayerSession::equip_sounds`).
+        voxelcraft::survival_items::equip_armor(&s.player, &mut s.inventory, slot, s.mode, self.world)
     }
 
     fn start_draw(&mut self) -> bool {
@@ -380,7 +433,7 @@ impl Actor<'_> {
     fn present_shot(&mut self, shot: Shot) {
         items::shot_sound(self.audio, shot.ranged);
         if let Some(item) = shot.tool_broken {
-            self.popup(format!("{} broke", capitalize(item.name())));
+            self.tool_broke(item);
         }
     }
 
@@ -394,12 +447,17 @@ impl Actor<'_> {
             self.body.used_once = true;
         }
         self.body.main_used |= !done.off_hand;
+        // v1.0 second gap round R5: `swing(InteractionHand.OFF_HAND)`.
+        if done.off_hand {
+            self.hand.swing_off();
+        }
         if let Some(item) = done.tool_broken {
             self.tool_broke(item);
         }
         let centre = |cell: glam::IVec3| cell.as_dvec3() + DVec3::splat(0.5);
-        // Java's throw is the bow sound, pitched well down.
-        let throw = (0.5, (0.42, 0.62));
+        use voxelcraft::event_cues::Cue as EventCue;
+        // Thrown items' sounds play at the player's feet (`player.getX()…`).
+        let feet = self.session.player.pos;
         let cushion = |id: u32| self.entities.cart(id).is_some_and(|c| c.kind.cushion().is_some());
         let sat_on_cushion = matches!(done.used, Used::Mounted(id) if cushion(id));
         let audio = &mut *self.audio;
@@ -414,30 +472,61 @@ impl Actor<'_> {
             | Used::LecternBook { .. } => {
                 self.requests.push(Request::Open(done.used));
             }
-            // Dyes, ink sacs and glow ink sacs on signs; shelves and chiseled
-            // bookshelves (nearest existing sounds).
-            Used::SignInked { cell, .. } => {
-                audio.play(Sound::Place(Material::Wood), Some(centre(cell)), 0.6, (1.3, 1.5))
+            // R4: dyes, ink sacs and glow ink sacs on signs (`SignApplicator`:
+            // `DYE_USE`, `INK_SAC_USE`, `GLOW_INK_SAC_USE`, `BLOCKS`, 1, 1).
+            Used::SignInked { cell, item } => {
+                let cue = if item == Item::INK_SAC {
+                    BuildingCue::InkSacUse
+                } else if item == Item::GLOW_INK_SAC {
+                    BuildingCue::GlowInkSacUse
+                } else {
+                    BuildingCue::DyeUse
+                };
+                audio.play_in(SoundSource::Blocks, Sound::Building(cue), Some(centre(cell)), 1.0, (1.0, 1.0))
             }
+            // R4: shelves (`ShelfBlock.useItemOn`, `BLOCKS`, 1, 1) and chiseled
+            // bookshelves (`ChiseledBookShelfBlock.addBook`/`removeBook`).
             Used::Shelf { cell, used } => {
                 use crate::world::wood::ShelfUse;
-                let pitch = match used {
-                    ShelfUse::Placed | ShelfUse::BookIn { .. } => (1.0, 1.1),
-                    ShelfUse::Swapped { .. } | ShelfUse::BookOut { .. } => (1.2, 1.3),
-                    ShelfUse::Hotbar => (0.8, 0.9),
+                let cue = match used {
+                    ShelfUse::Placed => BuildingCue::ShelfPlaceItem,
+                    ShelfUse::Swapped { took: true } => BuildingCue::ShelfTakeItem,
+                    ShelfUse::Swapped { took: false } => BuildingCue::ShelfSingleSwap,
+                    ShelfUse::Hotbar => BuildingCue::ShelfMultiSwap,
+                    ShelfUse::BookIn { enchanted: false } => BuildingCue::BookshelfInsert,
+                    ShelfUse::BookIn { enchanted: true } => BuildingCue::BookshelfInsertEnchanted,
+                    ShelfUse::BookOut { enchanted: false } => BuildingCue::BookshelfPickup,
+                    ShelfUse::BookOut { enchanted: true } => BuildingCue::BookshelfPickupEnchanted,
                     ShelfUse::Nothing => return true,
                 };
-                audio.play(Sound::Place(Material::Wood), Some(centre(cell)), 0.8, pitch);
+                audio.play_in(SoundSource::Blocks, Sound::Building(cue), Some(centre(cell)), 1.0, (1.0, 1.0));
             }
-            Used::Bucket(effect) => bucket::feedback(audio, effect),
-            // Pearls, snowballs, eggs and fishing rods play in `NEUTRAL`, splash potions in `PLAYERS`.
-            Used::PearlThrown { from } | Used::ProjectileThrown { from } | Used::Rod { from, broke: false } => {
-                audio.play_in(SoundSource::Neutral, Sound::Bow, Some(from), throw.0, throw.1)
+            Used::Bucket(effect) => bucket::feedback(audio, effect, self.session.player.pos),
+            // R16: each throw's own event at Java's 0.5 and
+            // `0.4 / (r × 0.4 + 0.8)`, in its item's category, at the player.
+            Used::PearlThrown { .. } => audio.play_event(EventCue::EnderPearlThrow, Some(feet), None),
+            Used::Rod { broke: false, .. } => audio.play_event(EventCue::FishingBobberThrow, Some(feet), None),
+            Used::ProjectileThrown { item, .. } => {
+                let cue = match item {
+                    Item::EGG
+                    | voxelcraft::content::farm_variant::BLUE_EGG
+                    | voxelcraft::content::farm_variant::BROWN_EGG => EventCue::EggThrow,
+                    Item::EXPERIENCE_BOTTLE => EventCue::ExperienceBottleThrow,
+                    _ => EventCue::SnowballThrow,
+                };
+                audio.play_event(cue, Some(feet), None)
             }
-            Used::PotionThrown { from } => audio.play(Sound::Bow, Some(from), throw.0, throw.1),
+            Used::PotionThrown { lingering, .. } => {
+                let cue = if lingering { EventCue::LingeringPotionThrow } else { EventCue::SplashPotionThrow };
+                audio.play_event(cue, Some(feet), None)
+            }
+            Used::HornPlayed { instrument, from } => super::items::horn_sound(audio, instrument, from),
             Used::WindChargeThrown { from } => {
+                // `WindChargeItem.use`: 0.5, `0.4 / (r × 0.4 + 0.8)`, at the player.
+                let _ = from;
                 let cue = Sound::Breeze(voxelcraft::entity::breeze::Cue::Throw);
-                audio.play_in(SoundSource::Neutral, cue, Some(from), 0.5, throw.1)
+                let pitch = voxelcraft::event_cues::Pitch::Throw.roll(audio.uniform(), 0.0);
+                audio.play_in(SoundSource::Neutral, cue, Some(feet), 0.5, (pitch, pitch))
             }
             Used::Vault { cell, unlocked, rewarded, sound } => {
                 use voxelcraft::entity::breeze::Cue;
@@ -454,52 +543,104 @@ impl Actor<'_> {
             }
             Used::EyeReleased { from } => items::eye_thrown_sound(audio, from),
             Used::EyeInserted { cell, opened } => items::frame_filled_sounds(audio, cell, opened),
-            Used::EggTeleported { destination: Some(to) } => {
-                audio.play_in(SoundSource::Blocks, Sound::Teleport, Some(to.as_dvec3()), 0.6, (0.9, 1.1));
-            }
-            Used::Harvested { cell } => audio.play(Sound::Break(Material::Grass), Some(centre(cell)), 0.8, (1.0, 1.2)),
-            Used::Door { cell, open: Some(open) } => {
-                audio.play(Sound::Door(open), Some(centre(cell)), 0.8, (0.9, 1.1));
-            }
-            // TNT's fuse, flint and steel and fire are `BLOCKS` in Java.
-            Used::TntPrimed { cell } => {
-                audio.play_in(SoundSource::Blocks, Sound::Fuse, Some(cell.as_dvec3()), 1.0, (0.95, 1.05))
-            }
-            Used::Ignited { cell, portal } => {
-                audio.play(Sound::Place(Material::Stone), Some(cell.as_dvec3()), 0.7, (1.6, 1.9));
-                if portal {
-                    audio.play_in(SoundSource::Blocks, Sound::Fuse, Some(cell.as_dvec3()), 1.0, (0.5, 0.6));
+            // `DragonEggBlock.teleport` plays no sound.
+            Used::EggTeleported { .. } => {}
+            // R16: berries' own pick sounds; a beehive's shearing, or its
+            // honey bottled (`BOTTLE_FILL` at the player, `BLOCKS`).
+            Used::Harvested { cell } => {
+                let block = self.world.get_block(cell).unwrap_or(Block::AIR);
+                if crate::world::bees::hive(block).is_some() {
+                    let shears =
+                        self.session.inventory.get(self.body.actions.selected).map(|s| s.item) == Some(Item::SHEARS);
+                    if shears {
+                        audio.play_event(EventCue::BeehiveShear, Some(centre(cell)), None);
+                    } else {
+                        audio.play_event(EventCue::BottleFill, Some(feet), Some(SoundSource::Blocks));
+                    }
+                } else {
+                    let cave = matches!(block.0, 1944 | 1946);
+                    let cue = if cave { EventCue::CaveVinesPickBerries } else { EventCue::SweetBerryBushPickBerries };
+                    audio.play_event(cue, Some(centre(cell)), None);
                 }
             }
-            Used::Stripped { cell } => audio.play(Sound::Place(Material::Wood), Some(centre(cell)), 1.0, (0.8, 1.0)),
-            // Nearest shared sound for `LODESTONE_COMPASS_LOCK` (`PLAYERS`).
-            Used::CompassLocked { cell } => {
-                audio.play_in(SoundSource::Players, Sound::Place(Material::Stone), Some(centre(cell)), 1.0, (1.4, 1.6))
+            Used::Door { cell, open: Some(open) } => {
+                // R4: copper doors and trapdoors have their own events
+                // (`BlockSetType.COPPER`); the rest keep the shared door sound.
+                let event = self.world.get_block(cell).and_then(|b| crate::world::redstone::door_sound_event(b, open));
+                match BuildingCue::ALL.into_iter().find(|c| Some(c.event()) == event) {
+                    Some(cue) => {
+                        audio.play_in(SoundSource::Blocks, Sound::Building(cue), Some(centre(cell)), 1.0, (0.9, 1.0))
+                    }
+                    // R16: every other set's own door, trapdoor and gate events.
+                    None => match event.and_then(EventCue::from_event) {
+                        Some(cue) => audio.play_event(cue, Some(centre(cell)), None),
+                        None => audio.play(Sound::Door(open), Some(centre(cell)), 1.0, (0.9, 1.0)),
+                    },
+                }
             }
-            // Nearest shared sound for `item.axe.scrape`: a high, scratchy stone step.
-            Used::Waxed { cell } => audio.play(Sound::Place(Material::Snow), Some(centre(cell)), 1.0, (0.9, 1.1)),
-            Used::Scraped { cell } => audio.play(Sound::Step(Material::Stone), Some(centre(cell)), 1.0, (1.5, 1.8)),
-            Used::Statue { .. } | Used::BrushStarted => {}
-            // `CANDLE_EXTINGUISH` and `CAKE_ADD_CANDLE`, from the shared sound set.
-            Used::CandleExtinguished { cell } => {
-                audio.play_in(SoundSource::Blocks, Sound::Fuse, Some(centre(cell)), 0.3, (1.8, 2.0))
+            // `TntBlock.prime`: `TNT_PRIMED` at the new entity, `BLOCKS`, 1, 1.
+            Used::TntPrimed { cell } => audio.play_event(EventCue::TntPrimed, Some(centre(cell)), None),
+            // v1.0 gap Track 8f: a fire charge's `FIRECHARGE_USE` (the
+            // blaze's shot, `mob/ghast/fireball4` in Java's sound set), pitch
+            // `(r - r) * 0.2 + 1`.
+            // R16: `FIRECHARGE_USE` or `FLINTANDSTEEL_USE` (a new portal
+            // plays nothing of its own).
+            Used::Ignited { cell, charge: true, .. } => {
+                audio.play_event(EventCue::FireChargeUse, Some(centre(cell)), None)
             }
-            Used::CandlePlacedOnCake { cell } => {
-                audio.play_in(SoundSource::Blocks, Sound::Place(Material::Snow), Some(centre(cell)), 1.0, (1.0, 1.0))
+            Used::Ignited { cell, charge: false, .. } => {
+                audio.play_event(EventCue::FlintAndSteelUse, Some(centre(cell)), None)
             }
-            // `CUSHION_PLACE` (0.75, 0.8) and `CUSHION_SIT`, from the shared wool set.
-            Used::CushionPlaced { at } => {
-                audio.play_in(SoundSource::Blocks, Sound::Place(Material::Snow), Some(at), 0.75, (0.8, 0.8))
+            Used::Stripped { cell } => audio.play_event(EventCue::AxeStrip, Some(centre(cell)), None),
+            // R16b: `item.shovel.flatten`.
+            Used::Path { cell } => audio.play_event(EventCue::ShovelFlatten, Some(centre(cell)), None),
+            Used::CompassLocked { cell } => audio.play_event(EventCue::LodestoneCompassLock, Some(centre(cell)), None),
+            // R4: level event 3003 (`HONEYCOMB_WAX_ON`) and `AxeItem`'s
+            // `AXE_WAX_OFF` or `AXE_SCRAPE` (`BLOCKS`, 1, 1).
+            Used::Waxed { cell } => audio.play_in(
+                SoundSource::Blocks,
+                Sound::Building(BuildingCue::HoneycombWaxOn),
+                Some(centre(cell)),
+                1.0,
+                (1.0, 1.0),
+            ),
+            Used::Scraped { cell, wax_off } => {
+                let cue = if wax_off { BuildingCue::AxeWaxOff } else { BuildingCue::AxeScrape };
+                audio.play_in(SoundSource::Blocks, Sound::Building(cue), Some(centre(cell)), 1.0, (1.0, 1.0))
             }
+            Used::Statue { .. } | Used::BrushStarted | Used::BundleStarted => {}
+            // R4: `CANDLE_EXTINGUISH` (`AbstractCandleBlock.extinguish`, 1, 1)
+            // and `CAKE_ADD_CANDLE` (`CakeBlock.useItemOn`, 1, 1).
+            Used::CandleExtinguished { cell } => audio.play_in(
+                SoundSource::Blocks,
+                Sound::Building(BuildingCue::CandleExtinguish),
+                Some(centre(cell)),
+                1.0,
+                (1.0, 1.0),
+            ),
+            Used::CandlePlacedOnCake { cell } => audio.play_in(
+                SoundSource::Blocks,
+                Sound::Building(BuildingCue::CakeAddCandle),
+                Some(centre(cell)),
+                1.0,
+                (1.0, 1.0),
+            ),
+            // R4: `CUSHION_PLACE` (0.75, 0.8) and `CUSHION_SIT` (1, 1).
+            Used::CushionPlaced { at } => audio.play_in(
+                SoundSource::Blocks,
+                Sound::Building(BuildingCue::CushionPlace),
+                Some(at),
+                0.75,
+                (0.8, 0.8),
+            ),
             Used::Mounted(_) if sat_on_cushion => {
                 let at = self.session.player.pos;
-                audio.play_in(SoundSource::Neutral, Sound::Step(Material::Snow), Some(at), 1.0, (0.8, 0.9))
+                audio.play_in(SoundSource::Neutral, Sound::Building(BuildingCue::CushionSit), Some(at), 1.0, (1.0, 1.0))
             }
-            Used::Tilled { cell } => {
-                audio.play_in(SoundSource::Blocks, Sound::Step(Material::Gravel), Some(centre(cell)), 1.0, (0.8, 0.9))
-            }
-            Used::Carved { cell } => audio.play(Sound::Break(Material::Wood), Some(centre(cell)), 0.8, (0.9, 1.1)),
-            Used::BoneMeal { cell } => audio.play(Sound::Place(Material::Grass), Some(centre(cell)), 0.8, (1.2, 1.4)),
+            Used::Tilled { cell } => audio.play_event(EventCue::HoeTill, Some(centre(cell)), None),
+            Used::Carved { cell } => audio.play_event(EventCue::PumpkinCarve, Some(centre(cell)), None),
+            // v1.0 gap Track 2h: level event 1505's sound is the world's.
+            Used::BoneMeal { .. } => {}
             Used::Utility { cell, effect } => {
                 super::utilities::feedback(audio, cell, effect);
                 self.requests.push(Request::Open(done.used));
@@ -517,10 +658,19 @@ impl Actor<'_> {
                             self.requests.push(Request::Open(Used::EditSign { cell, front: true }));
                         }
                     }
+                    // `BucketItem.emptyContents`' `FIRE_EXTINGUISH`, 0.5,
+                    // `2.6 + (r - r) × 0.8`.
                     Outcome::WaterEvaporated { cell, .. } => {
-                        audio.play_in(SoundSource::Blocks, Sound::Fuse, Some(cell.as_dvec3()), 0.6, (1.6, 1.8));
+                        let pitch = 2.6 + (audio.spread(0.8) - 1.0);
+                        let sound = Sound::Building(BuildingCue::FireExtinguish);
+                        audio.play_in(SoundSource::Blocks, sound, Some(centre(cell)), 0.5, (pitch, pitch));
                     }
                 }
+            }
+            // R7c (GEN-06): `EmptyMapItem.use` plays the cartography table's
+            // take sound at the player, `PLAYERS`, 1, 1.
+            Used::MapCreated => {
+                audio.play_event(EventCue::CartographyTableTakeResult, Some(feet), Some(SoundSource::Players));
             }
             _ => {}
         }
@@ -532,8 +682,7 @@ impl Actor<'_> {
         let swapped = self.session.swap_hands(self.body.actions.selected);
         if swapped {
             self.body.actions.eat_timer = 0.0;
-            let eye = self.session.player.eye();
-            self.audio.play_in(SoundSource::Players, Sound::Place(Material::Wood), Some(eye), 0.4, (1.2, 1.4));
+            // Java plays no sound for swapping hands.
         }
         swapped
     }
@@ -541,15 +690,23 @@ impl Actor<'_> {
 
 /// Buckets, snowballs, eggs and rods act once per click, not again while
 /// the button is held.
-/// Java `BrushItem` plays the block's brush sound each stroke and level
-/// event 3008 the completion sound. These are the nearest original shared
-/// sounds: a light, high scrape of the block's material, then its break.
-fn brush_sound(audio: &mut Audio, stroke: voxelcraft::session::Stroke) {
-    let material = crate::audio::sounds::material(stroke.block);
+/// Java `BrushItem.onUseTick` plays the brushed block's brush sound each
+/// stroke (`BrushableBlock.getBrushSound`, else `BRUSH_GENERIC`; `BLOCKS`,
+/// volume and pitch 1), and level event 3008 its completed sound
+/// (`PLAYERS`, volume and pitch 1) as the find comes free.
+pub(super) fn brush_sound(audio: &mut Audio, stroke: voxelcraft::session::Stroke) {
+    use crate::audio::horns::BrushCue;
     let at = Some(stroke.pos.as_dvec3() + DVec3::splat(0.5));
-    audio.play_in(SoundSource::Blocks, Sound::Step(material), at, 0.6, (1.4, 1.6));
+    let gravel = voxelcraft::world::archaeology::decode(stroke.block).map(|(gravel, _)| gravel);
+    let cue = match gravel {
+        Some(true) => BrushCue::Gravel,
+        Some(false) => BrushCue::Sand,
+        None => BrushCue::Generic,
+    };
+    audio.play_in(SoundSource::Blocks, Sound::Brush(cue), at, 1.0, (1.0, 1.0));
     if stroke.completed {
-        audio.play_in(SoundSource::Blocks, Sound::Break(material), at, 1.0, (0.85, 1.0));
+        let done = if gravel == Some(true) { BrushCue::GravelComplete } else { BrushCue::SandComplete };
+        audio.play_in(SoundSource::Players, Sound::Brush(done), at, 1.0, (1.0, 1.0));
     }
 }
 
@@ -557,4 +714,16 @@ fn once_per_click(i: Item) -> bool {
     (i != Item::GLASS_BOTTLE && voxelcraft::survival_items::bucket::handles(i))
         || matches!(i, Item::SNOWBALL | Item::FISHING_ROD)
         || voxelcraft::content::farm_variant::is_egg(i)
+}
+
+/// v1.0 gap track 6: a stack thrown out of a bundle in use. `Player.drop`
+/// swings the main hand; `removeOneItemFromBundle` plays the remove sound
+/// at the player and `dropContent` the drop-contents sound at the player's
+/// block.
+pub(super) fn bundle_thrown(hand: &mut HandAnim, audio: &mut Audio, out: voxelcraft::session::bundles::Emptied) {
+    use voxelcraft::content::bundle::Cue;
+    hand.swing();
+    items::bundle_sound(audio, Cue::RemoveOne, Some(out.at));
+    let block = out.at.floor() + DVec3::splat(0.5);
+    items::bundle_sound(audio, Cue::DropContents, Some(block));
 }

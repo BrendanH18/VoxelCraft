@@ -91,7 +91,12 @@ pub fn block_pos_long(p: IVec3) -> i64 {
 /// of radius 4–6 shrinking by 0.5–1.5 per layer down.
 pub fn java_island(origin: IVec3) -> Vec<IVec3> {
     let mut rng = crate::enchant::JavaRandom::new(block_pos_long(origin));
-    let mut size = rng.next_bounded(3) as f32 + 4.0;
+    island_with(origin, &mut |n| rng.next_bounded(n))
+}
+
+/// `EndIslandFeature.place` at `origin` drawing from `int` (`nextInt`).
+pub fn island_with(origin: IVec3, int: &mut impl FnMut(i32) -> i32) -> Vec<IVec3> {
+    let mut size = int(3) as f32 + 4.0;
     let mut out = Vec::new();
     let mut y = 0;
     while size > 0.5 {
@@ -103,7 +108,7 @@ pub fn java_island(origin: IVec3) -> Vec<IVec3> {
                 }
             }
         }
-        size -= rng.next_bounded(2) as f32 + 0.5;
+        size -= int(2) as f32 + 0.5;
         y -= 1;
     }
     out
@@ -290,6 +295,31 @@ impl World {
         }
     }
 
+    /// Generation 7: where the return gateway at `cell` leads
+    /// (`end_gateway_return`'s exact exit), if it is one.
+    pub fn return_gateway_exit(&self, cell: IVec3) -> Option<IVec3> {
+        self.generator.end()?.return_gateway_at(cell)
+    }
+
+    /// Notes the return gateways a newly generated section holds.
+    pub(super) fn register_return_gateways(&mut self, pos: IVec3, data: &super::chunk::ChunkData) {
+        let Some(end) = self.generator.end() else { return };
+        let base = pos * super::chunk::CHUNK_SIZE_I;
+        let size = super::chunk::CHUNK_SIZE_I;
+        for cz in (base.z..base.z + size).step_by(16) {
+            for cx in (base.x..base.x + size).step_by(16) {
+                let Some(g) = end.return_gateway_at_chunk(glam::IVec2::new(cx >> 4, cz >> 4)) else { continue };
+                let l = g - base;
+                if l.cmpge(IVec3::ZERO).all()
+                    && l.cmplt(IVec3::splat(size)).all()
+                    && data.get(l.x as usize, l.y as usize, l.z as usize) == Block::END_GATEWAY
+                {
+                    self.generated_gateways.push(g);
+                }
+            }
+        }
+    }
+
     /// v0.16 Track G: the gateway exit search for the gateway at `entry`
     /// against the End as it stands (see [`gateway_exit`]).
     pub fn find_gateway_exit(&self, entry: IVec3) -> Option<GatewayExit> {
@@ -424,7 +454,17 @@ impl World {
         let Some(center) = find_portal(pos, |p| self.get_block(p)) else { return Some(false) };
         for dz in -1..=1 {
             for dx in -1..=1 {
-                self.set_block(center + IVec3::new(dx, 0, dz), Block::END_PORTAL);
+                let cell = center + IVec3::new(dx, 0, dz);
+                // v1.0 R15b (AUT-01b): `EnderEyeItem.useOn`'s
+                // `destroyBlock(pos, true, null)` first: whatever stood
+                // there breaks with its drops and its `block_destroy`.
+                if let Some(old) = self.get_block(cell).filter(|&b| b != Block::AIR && !b.is_fluid()) {
+                    self.spill_block(cell, old);
+                    if self.set_block(cell, Block::AIR) {
+                        self.post_destroyed(cell, old);
+                    }
+                }
+                self.set_block(cell, Block::END_PORTAL);
             }
         }
         Some(true)
@@ -435,6 +475,36 @@ impl World {
 mod tests {
     use super::*;
     use rustc_hash::FxHashMap;
+
+    /// R8b: a generation 7 return gateway near (1100, 0) of seed 12345,
+    /// for the gateway beam capture (a freshly generated gateway shows its
+    /// spawn beam for 200 ticks). Run by hand:
+    /// `cargo test --lib end_portal::tests::capture_spot -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn capture_spot() {
+        use crate::world::terrain::{Dimension, Generation, Generator};
+        let g = Generator::with_generation(12345, Dimension::End, Generation::V7);
+        let end = g.end().expect("the End");
+        let mut found = 0;
+        'search: for r in 0..40 {
+            for cz in -r..=r {
+                for cx in [-r, r] {
+                    for (x, z) in [(cx, cz), (cz, cx)] {
+                        let chunk = glam::IVec2::new(1100 / 16 + x, z);
+                        if let Some(at) = end.return_gateway_at_chunk(chunk) {
+                            println!("spot return gateway {at}");
+                            found += 1;
+                            if found >= 3 {
+                                break 'search;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(found > 0);
+    }
 
     #[test]
     fn egg_draws_match_the_java_fixture_in_xyz_order() {

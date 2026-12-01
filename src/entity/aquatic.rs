@@ -23,6 +23,12 @@ pub struct State {
     pub beam: Option<DVec3>,
     pub charge: f32,
     target: Option<super::PlayerId>,
+    /// v1.0 gap Track 3: a guardian's squid or axolotl target (its uid).
+    mob_target: Option<u32>,
+    /// v1.0 gap Track 3b: which of `Mob.serverAiStep`'s alternating ticks
+    /// this is; the target selector's full update (`canUse`) runs on every
+    /// other one.
+    selector_parity: bool,
     prey: Option<(u32, DVec3)>,
     sense_timer: f32,
     pub(super) play_dead: f32,
@@ -30,7 +36,6 @@ pub struct State {
     pub(crate) air: f32,
     dry: f32,
     damage_tick: f32,
-    effect_timer: f32,
     contact_timer: f32,
     /// Squid: `movementVector` (blocks a tick) and the tentacle cycle.
     pub(super) vector: DVec3,
@@ -44,6 +49,15 @@ pub struct State {
     /// selector updates.
     pub(super) flock_start: i32,
     pub(super) flock_recalc: i32,
+    /// R16b: the pufferfish's `inflateCounter` and `deflateTimer`, and
+    /// which tick its puff goal's selector update falls on.
+    pub(super) inflate: i32,
+    pub(super) deflate: i32,
+    pub(super) puff_parity: bool,
+    /// R11e: where a squid's attacker (a mob) is, from the entity pass;
+    /// `SquidFleeGoal.fleeTicks`.
+    pub(super) attacker_at: Option<DVec3>,
+    pub(super) flee_ticks: i32,
 }
 impl Default for State {
     fn default() -> Self {
@@ -51,9 +65,29 @@ impl Default for State {
     }
 }
 impl State {
+    /// R14: `Axolotl.rehydrate` (a splash of water): 1800 ticks more air,
+    /// up to the 6000 of `getMaxAirSupply`, here 90 seconds off the time
+    /// spent dry.
+    pub(super) fn rehydrate(&mut self) {
+        self.dry = (self.dry - 90.0).max(0.0);
+    }
+
+    /// R14: seconds spent out of water (tests).
+    #[cfg(test)]
+    pub(super) fn dry(&self) -> f32 {
+        self.dry
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_dry(&mut self, secs: f32) {
+        self.dry = secs;
+    }
+
     pub fn new() -> Self {
         Self {
             target: None,
+            mob_target: None,
+            selector_parity: false,
             prey: None,
             sense_timer: 0.0,
             play_dead: 0.0,
@@ -64,7 +98,6 @@ impl State {
             air: 240.0,
             dry: 0.0,
             damage_tick: 0.0,
-            effect_timer: 0.0,
             contact_timer: 0.0,
             vector: DVec3::ZERO,
             tentacle: 0.0,
@@ -73,6 +106,11 @@ impl State {
             school: 1,
             flock_start: 0,
             flock_recalc: 0,
+            inflate: 0,
+            deflate: 0,
+            puff_parity: false,
+            attacker_at: None,
+            flee_ticks: 0,
         }
     }
 }
@@ -85,13 +123,23 @@ fn wet<W: physics::BlockSource + ?Sized>(w: &W, p: DVec3) -> bool {
     w.block(p.floor().as_ivec3()).is_some_and(Block::holds_water)
 }
 
-pub(super) fn environment<W: MobWorld + ?Sized>(m: &mut Mob, dt: f32, w: &W) {
+pub(super) fn environment<W: MobWorld + ?Sized>(m: &mut Mob, dt: f32, w: &W, rng: &mut super::Rng) {
     if !m.alive() {
         return;
     }
-    let Some(a) = &mut m.aquatic else { return };
-    let submerged = wet(w, m.pos + DVec3::Y * (m.kind.shape().height * 0.8));
     let dolphin = m.kind == MobKind::Dolphin;
+    // v1.0 gap Track 3b: a dolphin breathes at its own eyes
+    // (`isEyeInFluid`, `updateFluidOnEyes` 0.11111111 under `getEyeY`):
+    // 0.3 up, a calf's 0.09375 (`BABY_DIMENSIONS`), and dries by its box
+    // (`isInWaterOrRain`).
+    let eye = if dolphin {
+        super::mob::dolphin::eye_height(m.baby || m.age < 0) - 0.111_111_11
+    } else {
+        m.kind.shape().height * 0.8
+    };
+    let box_wet = dolphin && m.touching_water(w);
+    let Some(a) = &mut m.aquatic else { return };
+    let submerged = wet(w, m.pos + DVec3::Y * eye);
     let axolotl = m.kind == MobKind::Axolotl;
     let guardian = matches!(m.kind, MobKind::Guardian | MobKind::ElderGuardian);
     if guardian {
@@ -99,7 +147,7 @@ pub(super) fn environment<W: MobWorld + ?Sized>(m: &mut Mob, dt: f32, w: &W) {
     }
     if dolphin {
         a.air = if submerged { a.air - dt } else { 240.0 };
-        a.dry = if wet(w, m.pos) || w.rains_on(m.pos.floor().as_ivec3()) { 0.0 } else { a.dry + dt };
+        a.dry = if box_wet || w.rains_on(m.pos.floor().as_ivec3()) { 0.0 } else { a.dry + dt };
     } else {
         a.dry = if submerged || (axolotl && w.rains_on(m.pos.floor().as_ivec3())) { 0.0 } else { a.dry + dt };
     }
@@ -108,17 +156,26 @@ pub(super) fn environment<W: MobWorld + ?Sized>(m: &mut Mob, dt: f32, w: &W) {
     if suffocating {
         a.damage_tick += dt;
         if a.damage_tick >= 1.0 {
-            m.health -= m.effects.absorb(2.0 * m.effects.resistance_factor());
             a.damage_tick %= 1.0;
+            // v1.0 gap Track 8d: `hurtServer(dryOut, 2)`, through the hurt
+            // cooldown and the rest of `hurtServer`.
+            m.damage_from(2.0, crate::simulation::damage::Cause::DRY_OUT, rng);
         }
     } else {
         a.damage_tick = 0.0;
     }
 }
 
+/// What a guardian aims its beam at.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Aim {
+    Player(super::PlayerId),
+    Mob(u32),
+}
+
 /// Effects and attacks that run whatever the mob is doing: the elder
-/// guardian's Mining Fatigue, the guardian beam, the pufferfish's puffing
-/// and stings. Returns `true` while the mob must
+/// guardian's Mining Fatigue and the guardian beam (R16b: the pufferfish's
+/// puffing and stings are `entity::pufferfish`'s). Returns `true` while the mob must
 /// hold still: a guardian aiming its beam (`GuardianAttackGoal` stops its
 /// navigation) or an axolotl playing dead.
 pub(super) fn upkeep<W: MobWorld + ?Sized>(
@@ -126,6 +183,7 @@ pub(super) fn upkeep<W: MobWorld + ?Sized>(
     dt: f32,
     w: &W,
     ctx: &Ctx,
+    rng: &mut super::Rng,
     events: &mut Vec<EntityEvent>,
 ) -> bool {
     let shape = m.shape();
@@ -140,11 +198,12 @@ pub(super) fn upkeep<W: MobWorld + ?Sized>(
             .is_none_or(|(home, r)| (p.floor().as_ivec3() - home).as_i64vec3().length_squared() < i64::from(r).pow(2))
     };
     let a = m.aquatic.as_mut().unwrap();
-    a.effect_timer -= dt;
     a.contact_timer -= dt;
     let guardian = matches!(m.kind, MobKind::Guardian | MobKind::ElderGuardian);
-    if m.kind == MobKind::ElderGuardian && a.effect_timer <= 0.0 {
-        a.effect_timer = 60.0;
+    // v1.0 second gap round R8b: the pulse comes when `(tickCount + id) %
+    // 1200 == 0` (`ElderGuardian.customServerAiStep`): once a minute, each
+    // elder at its own phase (its uid standing in for the entity id).
+    if m.kind == MobKind::ElderGuardian && m.tick_count.wrapping_add(m.uid).is_multiple_of(1200) {
         for t in ctx.players.iter().filter(|t| t.targetable && t.alive && t.pos.distance_squared(m.pos) < 2500.0) {
             events.push(EntityEvent::PlayerEffect {
                 player: t.id,
@@ -155,62 +214,127 @@ pub(super) fn upkeep<W: MobWorld + ?Sized>(
         }
     }
     if guardian {
-        let target = ctx
-            .players
-            .iter()
-            .filter(|t| t.targetable && t.alive)
-            .filter(|t| {
-                let d = t.pos.distance_squared(m.pos);
-                // `TargetGoal.canAttack`: the target stands inside the home.
-                d < 256.0
-                    && (a.target == Some(t.id) || d <= t.detection_range(16.).powi(2))
-                    && (m.kind == MobKind::ElderGuardian || d > 9.0)
-                    && within_home(t.pos)
-                    && super::mob::line_of_sight(w, eye, t.pos + DVec3::Y)
-            })
-            .min_by(|l, r| l.pos.distance_squared(m.pos).total_cmp(&r.pos.distance_squared(m.pos)));
-        if let Some(t) = target {
-            let to = t.pos + DVec3::Y;
-            if a.target != Some(t.id) {
+        // `NearestAttackableTargetGoal(LivingEntity, GuardianAttackSelector)`:
+        // players, squid (glow squid too) and axolotls more than 3 blocks
+        // away, within the 16-block follow range and the home, in sight.
+        // `GuardianAttackGoal` keeps its target (an elder even within 3
+        // blocks) while it stays in sight; v1.0 gap Track 3 added the mobs.
+        let elder = m.kind == MobKind::ElderGuardian;
+        let valid = |pos: DVec3, current: bool, range: f64| {
+            let d = pos.distance_squared(m.pos);
+            d < 256.0
+                && d <= range * range
+                && (if current { elder || d > 9.0 } else { d > 9.0 })
+                && within_home(pos)
+                && super::mob::line_of_sight(w, eye, pos + DVec3::Y)
+        };
+        let dist =
+            |l: &(Aim, DVec3), r: &(Aim, DVec3)| l.1.distance_squared(m.pos).total_cmp(&r.1.distance_squared(m.pos));
+        let kept = if let Some(id) = a.target {
+            ctx.players
+                .iter()
+                .find(|t| t.id == id && t.targetable && t.alive && valid(t.pos, true, 16.0))
+                .map(|t| (Aim::Player(t.id), t.pos))
+        } else if let Some(uid) = a.mob_target {
+            a.prey.filter(|&(u, pos)| u == uid && valid(pos, true, 16.0)).map(|(u, pos)| (Aim::Mob(u), pos))
+        } else {
+            None
+        };
+        // v1.0 gap Track 3b: without a target, `NearestAttackableTargetGoal`
+        // looks for one only on the selector's full updates (every other
+        // tick), and then only one time in five (`randomInterval`,
+        // `reducedTickDelay(10)`).
+        let mut roll = false;
+        for _ in 0..((dt / 0.05).round() as u32).max(1) {
+            a.selector_parity = !a.selector_parity;
+            if a.selector_parity && rng.next_int(5) == 0 {
+                roll = true;
+            }
+        }
+        let target = kept.or_else(|| {
+            if !roll {
+                return None;
+            }
+            let players = ctx
+                .players
+                .iter()
+                .filter(|t| t.targetable && t.alive && valid(t.pos, false, t.detection_range(16.)))
+                .map(|t| (Aim::Player(t.id), t.pos));
+            let prey = a.prey.filter(|&(_, pos)| valid(pos, false, 16.0)).map(|(u, pos)| (Aim::Mob(u), pos));
+            players.chain(prey).min_by(dist)
+        });
+        if let Some((aim, pos)) = target {
+            let to = pos + DVec3::Y;
+            let (player_id, mob_id) = match aim {
+                Aim::Player(id) => (Some(id), None),
+                Aim::Mob(uid) => (None, Some(uid)),
+            };
+            if a.target != player_id || a.mob_target != mob_id {
                 a.charge = -0.5;
             }
-            a.target = Some(t.id);
+            a.target = player_id;
+            a.mob_target = mob_id;
             a.beam = Some(to);
             a.charge += dt;
             m.yaw = ((to.z - eye.z) as f32).atan2((to.x - eye.x) as f32);
-            let duration = if m.kind == MobKind::ElderGuardian { 3.0 } else { 4.0 };
+            let duration = if elder { 3.0 } else { 4.0 };
+            // R18: `GuardianAttackSoundInstance` follows the charge
+            // (`Mob::guardian_beam_scale`).
             if a.charge >= duration {
                 let magic = if m.difficulty == Difficulty::Hard { 3.0 } else { 1.0 };
-                events.push(EntityEvent::PlayerBeam {
-                    player: t.id,
-                    physical: if m.kind == MobKind::ElderGuardian { 8.0 } else { 6.0 },
-                    magic,
-                });
+                let physical = if elder { 8.0 } else { 6.0 };
+                match aim {
+                    Aim::Player(player) => {
+                        events.push(EntityEvent::PlayerBeam { player, physical, magic, guardian: m.uid })
+                    }
+                    Aim::Mob(target) => {
+                        // v1.0 gap Track 3b: `GuardianAttackGoal.tick`'s two
+                        // hits. First `indirectMagic` (1, 2 more on Hard and
+                        // 2 more from an elder), whole, with `hurtServer`'s
+                        // 0.4 push away from the guardian; then `doHurtTarget`
+                        // (6, an elder's 8) inside the same invulnerability
+                        // window, which takes only what it adds over the
+                        // first (`actuallyHurt(damage - lastHurt)`) and
+                        // pushes nothing, or nothing at all if it adds none.
+                        // v1.0 gap Track 8d: the target's hurt cooldown
+                        // does that now; the second hit carries its whole
+                        // damage.
+                        let magic = magic + if elder { 2.0 } else { 0.0 };
+                        let away = (pos - m.pos).with_y(0.0).normalize_or_zero();
+                        events.push(EntityEvent::MobHit {
+                            target,
+                            attacker: m.uid,
+                            damage: magic,
+                            knockback: away * 8.0,
+                            melee: false,
+                        });
+                        if physical > magic {
+                            events.push(EntityEvent::MobHit {
+                                target,
+                                attacker: m.uid,
+                                damage: physical,
+                                knockback: DVec3::ZERO,
+                                // A guardian holds no weapon, so no Smite or
+                                // Bane applies.
+                                melee: true,
+                            });
+                        }
+                    }
+                }
                 a.charge = -1.0;
             }
+            // v1.0 gap Track 2c: `GuardianAttackGoal.tick`'s
+            // `setLookAt(target, 90, 90)`.
+            m.set_look_at(to, 90.0, 90.0);
             m.stop_navigation();
             return true;
         }
         a.target = None;
+        a.mob_target = None;
         a.beam = None;
         a.charge = 0.0;
     }
-    if m.kind == MobKind::Pufferfish {
-        let near = ctx.players.iter().any(|t| t.targetable && t.alive && t.pos.distance_squared(m.pos) < 4.0);
-        a.charge = if near { (a.charge + dt).min(2.0) } else { (a.charge - dt * 0.3).max(0.0) };
-        a.puff = if a.charge > 0.5 { 2 } else { u8::from(a.charge > 0.0) };
-        if a.puff > 0 && a.contact_timer <= 0.0 {
-            for t in ctx.players.iter().filter(|t| t.targetable && t.alive && t.pos.distance_squared(m.pos) < 1.0) {
-                events.push(EntityEvent::PlayerSting {
-                    player: t.id,
-                    damage: 1.0 + a.puff as f32,
-                    cause: crate::simulation::damage::Cause::PUFFERFISH,
-                    poison: 60 * a.puff as u32,
-                });
-                a.contact_timer = 1.0;
-            }
-        }
-    }
+    // R16b: the pufferfish puffs in `Entities::pufferfish_upkeep`.
     if m.kind == MobKind::Axolotl && a.play_dead > 0.0 {
         a.play_dead -= dt;
         m.health = (m.health + dt * 0.4).min(m.kind.max_health());
@@ -222,6 +346,21 @@ pub(super) fn upkeep<W: MobWorld + ?Sized>(
 
 /// `RandomStrollGoal.canUse` on the selector's full update: not idle for
 /// 100 ticks, and a one in `reducedTickDelay(interval)` roll.
+impl Mob {
+    /// R18: a guardian's `getAttackAnimationScale(0)` while its beam
+    /// charges (`clientSideAttackTime / getAttackDuration`, the charge so
+    /// far over 80 ticks, an elder's 60), which `GuardianAttackSoundInstance`
+    /// plays at; `None` while it charges nothing.
+    pub fn guardian_beam_scale(&self) -> Option<f32> {
+        if !matches!(self.kind, MobKind::Guardian | MobKind::ElderGuardian) {
+            return None;
+        }
+        let a = self.aquatic.as_ref()?;
+        let duration = if self.kind == MobKind::ElderGuardian { 3.0 } else { 4.0 };
+        (a.beam.is_some() && a.charge > 0.0).then(|| (a.charge / duration).clamp(0.0, 1.0))
+    }
+}
+
 fn stroll_roll(m: &Mob, rng: &mut Rng, interval: u32) -> bool {
     m.idle < 5.0 && rng.next_int(interval.div_ceil(2)) == 0
 }
@@ -239,12 +378,9 @@ fn start_stroll<W: MobWorld + ?Sized>(m: &mut Mob, w: &W, cell: IVec3, speed: f6
 /// The movement goals of swimmers with no running table goal, steering by
 /// navigation into their `MoveControl` (`mob::swim`):
 ///
-/// - fish: `PanicGoal` (1.25), `FishSwimGoal` (`RandomSwimmingGoal`, 1.0
-///   every 40 ticks) and, for schooling fish, `FollowFlockLeaderGoal`;
 /// - dolphins: `BreathAirGoal` below 140 ticks of air, then
 ///   `RandomSwimmingGoal` (1.0 every 10 ticks);
 /// - guardians: `RandomStrollGoal` (1.0 every 80 ticks);
-/// - squid: `SquidRandomMovementGoal` and `SquidFleeGoal`;
 /// - axolotls: the brain's attack (0.6 in water, 0.15 on land) and its idle
 ///   `RandomStroll.swim(0.5)` or `stroll(0.15)` whenever it has no walk target.
 ///
@@ -257,6 +393,11 @@ pub(super) fn steer<W: MobWorld + ?Sized>(
     rng: &mut Rng,
     events: &mut Vec<EntityEvent>,
 ) -> (Option<DVec3>, f64) {
+    // R11e: fish and squid run their whole tables on the shared selector
+    // (`mob::fish`).
+    if super::mob::registered::registered(m.kind) {
+        return (None, 0.0);
+    }
     // Kinds without a goal table count their own selector ticks.
     if super::mob::goals::table(m.kind).is_empty() {
         m.goals.ticks = m.goals.ticks.wrapping_add(1);
@@ -264,47 +405,21 @@ pub(super) fn steer<W: MobWorld + ?Sized>(
     let t = m.goals.ticks.wrapping_sub(1);
     let full = t.wrapping_add(m.uid).is_multiple_of(2) || t <= 1;
     let speed = |m: &Mob, modifier: f64| m.goal_speed(modifier);
-    match m.kind {
-        MobKind::Squid | MobKind::GlowSquid => {
-            squid(m, w, ctx, rng, full);
-            return (None, 0.0);
-        }
-        MobKind::Axolotl => return axolotl(m, w, ctx, rng, events),
-        _ => {}
+    if m.kind == MobKind::Axolotl {
+        return axolotl(m, w, ctx, rng, events);
     }
     if m.kind == MobKind::Dolphin {
         return m.dolphin_steer(w, ctx, rng, events, full);
     }
-    if m.kind.is_fish() && m.ai == Ai::Panic {
-        // `PanicGoal`: a fresh spot five blocks out each time the last is
-        // reached, until the hit is forgotten and the path is done.
-        m.ai_timer -= dt;
-        if m.ai_timer <= 0.0 && m.nav.is_done() {
-            m.ai = Ai::Idle;
-            m.path_move = false;
-            m.stop_navigation();
-        } else {
-            let s = m.panic_speed();
-            if m.ai_timer > 0.0
-                && m.nav.is_done()
-                && let Some(p) = m.default_random_pos(w, ctx, rng, 5, 4)
-            {
-                m.walk_to(w, p, 1, s, false);
-            }
-            return (m.follow_path(w, s, false), s);
-        }
-    } else if !m.kind.is_fish() && m.ai == Ai::Panic {
+    if m.ai == Ai::Panic {
         m.ai = Ai::Idle;
     }
-    let following = m.aquatic.as_ref().and_then(|a| a.leader);
     if m.ai == Ai::Wander && m.path_move {
         let s = m.stroll_speed();
         match m.follow_path(w, s, false) {
             Some(dir) if m.ai_timer > 0.0 => {
                 m.ai_timer -= dt;
-                if following.is_none() {
-                    return (Some(dir), s);
-                }
+                return (Some(dir), s);
             }
             _ => {
                 m.ai = Ai::Idle;
@@ -312,20 +427,6 @@ pub(super) fn steer<W: MobWorld + ?Sized>(
                 m.stop_navigation();
             }
         }
-    }
-    // `FollowFlockLeaderGoal` (no flags: it runs beside the swim goal): path
-    // to the leader every `adjustedTickDelay(10)`.
-    if let Some((_, leader)) = following {
-        let s = speed(m, 1.0);
-        if full {
-            let a = m.aquatic.as_mut().unwrap();
-            a.flock_recalc -= 1;
-            if a.flock_recalc <= 0 {
-                a.flock_recalc = 5;
-                m.walk_to(w, leader.floor().as_ivec3(), 1, s, false);
-            }
-        }
-        return (m.follow_path(w, s, false), s);
     }
     // `MoveTowardsRestrictionGoal` (5, move and look) outranks the guardian's
     // stroll (7): head back toward a home it has left.
@@ -390,60 +491,6 @@ pub(crate) fn air_above<W: MobWorld + ?Sized>(w: &W, pos: DVec3) -> IVec3 {
     (pos + DVec3::Y * 8.0).floor().as_ivec3()
 }
 
-/// `SquidRandomMovementGoal` on full updates and `SquidFleeGoal` every
-/// tick. The attacker is the nearest player for five seconds after a player
-/// hit (`getLastHurtByMob` lasts 100 ticks).
-fn squid<W: MobWorld + ?Sized>(m: &mut Mob, w: &W, ctx: &Ctx, rng: &mut Rng, full: bool) {
-    let in_water = m.in_water;
-    let idle = m.idle;
-    let pos = m.pos;
-    let attacker = (m.player_hit_left > 0.0)
-        .then(|| {
-            ctx.players
-                .iter()
-                .filter(|t| t.alive)
-                .min_by(|l, r| l.pos.distance_squared(pos).total_cmp(&r.pos.distance_squared(pos)))
-                .map(|t| t.pos)
-        })
-        .flatten();
-    let a = m.aquatic.as_mut().unwrap();
-    if full {
-        if idle > 5.0 {
-            a.vector = DVec3::ZERO;
-        } else if rng.next_int(25) == 0 || !in_water || a.vector.length_squared() <= 1e-5 {
-            let angle = rng.next_f32() * std::f32::consts::TAU;
-            a.vector = DVec3::new(
-                (angle.cos() * 0.2) as f64,
-                (-0.1 + rng.next_f32() * 0.2) as f64,
-                (angle.sin() * 0.2) as f64,
-            );
-        }
-    }
-    if let Some(from) = attacker.filter(|f| in_water && f.distance_squared(pos) < 100.0) {
-        let mut flee = pos - from;
-        let probe = (pos + flee).floor().as_ivec3();
-        let block = w.block(probe);
-        let air = block == Some(Block::AIR);
-        if air || block.is_some_and(Block::holds_water) {
-            let len = flee.length();
-            if len > 0.0 {
-                // Java normalizes into a discarded vector: only the scale applies.
-                let mut avoid = 3.0;
-                if len > 5.0 {
-                    avoid -= (len - 5.0) / 5.0;
-                }
-                if avoid > 0.0 {
-                    flee *= avoid;
-                }
-            }
-            if air {
-                flee.y = 0.0;
-            }
-            a.vector = flee / 20.0;
-        }
-    }
-}
-
 /// The axolotl brain's movement: `SetWalkTargetFromAttackTargetIfTargetOutOfReach`
 /// and `MeleeAttack(20)` against prey, else an idle swim or stroll.
 fn axolotl<W: MobWorld + ?Sized>(
@@ -463,7 +510,11 @@ fn axolotl<W: MobWorld + ?Sized>(
                 attacker: m.uid,
                 damage: 2.0,
                 knockback: delta.normalize_or_zero() * 0.3,
+                melee: true,
             });
+            // R16c: `playAttackSound`'s `AXOLOTL_ATTACK` (1, 1).
+            let sound = super::MobSound::Event(crate::event_cues::Cue::AxolotlAttack);
+            events.push(EntityEvent::Sound { sound, pos: m.pos });
         }
         let s = m.goal_speed(0.6);
         return (m.pursue(w, pos, s, true, true, rng), s);
@@ -643,7 +694,15 @@ impl Entities {
             filled.entity_data = s.bucket(m.health);
             filled.name = m.name;
         }
+        // R16b: `Bucketable.bucketMobPickup`'s `getPickupSound`, at the creature.
+        let cue = match m.kind {
+            MobKind::Axolotl => crate::event_cues::Cue::BucketFillAxolotl,
+            MobKind::Tadpole => crate::event_cues::Cue::BucketFillTadpole,
+            _ => crate::event_cues::Cue::BucketFillFish,
+        };
+        let at = m.pos;
         self.mobs.swap_remove(i);
+        self.play_cue_at(cue, at);
         if !creative {
             inventory.slots[slot] = Some(filled);
         } else if inventory.add_stack(filled) > 0 {
@@ -680,6 +739,7 @@ impl Entities {
                 kind: m.kind,
                 pos: m.pos,
                 baby: m.baby,
+                eye: m.eye_height(),
                 huntable: false,
             }));
         }
@@ -688,11 +748,45 @@ impl Entities {
                 continue;
             }
             let Some(a) = &mut m.aquatic else { continue };
+            // R11e: a squid's attacker, if a mob (`getLastHurtByMob`).
+            if matches!(m.kind, MobKind::Squid | MobKind::GlowSquid) {
+                a.attacker_at = match m.hurt_by {
+                    Some((super::mob::goals::Foe::Mob(uid), _)) => {
+                        self.nether_view.iter().find(|v| v.uid == uid).map(|v| v.pos)
+                    }
+                    _ => None,
+                };
+            }
+            // A guardian follows the squid or axolotl it aims at every tick.
+            if let Some(uid) = a.mob_target {
+                a.prey = self.nether_view.iter().find(|v| v.uid == uid).map(|v| (v.uid, v.pos));
+            }
+            // R11: a guardian's `NearestAttackableTargetGoal` searches at its
+            // roll on any full update, so its candidates are sensed every
+            // tick rather than twice a second.
+            let guardian = matches!(m.kind, MobKind::Guardian | MobKind::ElderGuardian);
             a.sense_timer -= dt;
-            if a.sense_timer > 0.0 {
+            if a.sense_timer > 0.0 && !guardian {
                 continue;
             }
             a.sense_timer = 0.5;
+            if guardian {
+                // v1.0 gap Track 3: `GuardianAttackSelector`'s squid, glow
+                // squid and axolotls; the nearest within the follow range
+                // (`upkeep` checks distance, home and sight).
+                if a.mob_target.is_none() {
+                    a.prey = self
+                        .nether_view
+                        .iter()
+                        .filter(|v| {
+                            matches!(v.kind, MobKind::Squid | MobKind::GlowSquid | MobKind::Axolotl)
+                                && v.pos.distance_squared(m.pos) < 256.0
+                        })
+                        .min_by(|l, r| l.pos.distance_squared(m.pos).total_cmp(&r.pos.distance_squared(m.pos)))
+                        .map(|v| (v.uid, v.pos));
+                }
+                continue;
+            }
             a.prey = None;
             if m.kind == MobKind::Axolotl {
                 a.prey = self
@@ -848,21 +942,29 @@ impl Entities {
                 // Peaceful still arrive once the difficulty goes up. The
                 // structure counts as populated only when all have spawned.
                 let mut complete = true;
-                for &(kind, p) in &b.residents {
+                let markers = resident_markers(&b.residents);
+                for (&(kind, p), &marker) in b.residents.iter().zip(&markers) {
                     if kind == MobKind::Cat
                         && let Some(old) = super::cat_spawner::legacy_hut_marker(&b, p)
                         && self.structures_populated.remove(&old)
                     {
                         self.structures_populated.insert(p);
                     }
-                    if self.structures_populated.contains(&p) {
+                    if self.structures_populated.contains(&marker) {
                         continue;
                     }
                     if difficulty == Difficulty::Peaceful && kind.is_hostile() {
                         complete = false;
                         continue;
                     }
-                    self.structures_populated.insert(p);
+                    self.structures_populated.insert(marker);
+                    // R9: residents listed on one block (a generation 7
+                    // mansion's group of allays) all spawn there at once.
+                    let group = b.residents.iter().filter(|r| r.1 == p && r.0 == kind).count();
+                    for _ in 1..group {
+                        self.spawn(kind, p.as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
+                        self.mobs.last_mut().unwrap().persistent = kind != MobKind::Pillager;
+                    }
                     self.spawn(kind, p.as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
                     let m = self.mobs.last_mut().unwrap();
                     m.persistent = kind != MobKind::Pillager;
@@ -879,14 +981,37 @@ impl Entities {
                     }
                 }
                 if complete {
-                    for (_, p) in &b.residents {
-                        self.structures_populated.remove(p);
+                    for marker in &markers {
+                        self.structures_populated.remove(marker);
                     }
                     self.structures_populated.insert(b.bounds.min);
                 }
             }
         }
     }
+}
+
+/// Each resident's saved population marker: its cell, shared by every
+/// resident of its kind there (R9's groups spawn together), or, for a
+/// different kind sharing the cell (R8: a generation 7 swamp hut's witch
+/// and cat both stand at `SwampHutPiece`'s (2, 2, 5)), that cell moved
+/// 4096 blocks down per kind listed there before it, below any world, so
+/// the two are recorded apart (a Peaceful world spawns the cat and still
+/// owes the witch).
+fn resident_markers(residents: &[(MobKind, IVec3)]) -> Vec<IVec3> {
+    residents
+        .iter()
+        .map(|&(kind, p)| {
+            let mut kinds: Vec<MobKind> = Vec::new();
+            for &(k, q) in residents {
+                if q == p && !kinds.contains(&k) {
+                    kinds.push(k);
+                }
+            }
+            let before = kinds.iter().position(|&k| k == kind).unwrap_or(0);
+            p - IVec3::Y * 4096 * before as i32
+        })
+        .collect()
 }
 
 /// Whether every block cell a `kind` standing at `pos` would cover is loaded.
@@ -968,11 +1093,11 @@ mod tests {
     fn fish_suffocate_and_water_resets_the_air_timer() {
         let mut m = Mob::new(MobKind::Cod, DVec3::ZERO, 0.0);
         let dry = Grid::flat(-64);
-        environment(&mut m, 15.5, &dry);
+        environment(&mut m, 15.5, &dry, &mut super::super::Rng::new(1));
         assert_eq!(m.health, 1.0);
-        environment(&mut m, 1.0, &water());
+        environment(&mut m, 1.0, &water(), &mut super::super::Rng::new(1));
         assert_eq!(m.aquatic.as_ref().unwrap().dry, 0.0);
-        environment(&mut m, 14.0, &dry);
+        environment(&mut m, 14.0, &dry, &mut super::super::Rng::new(1));
         assert_eq!(m.health, 1.0);
     }
     #[test]
@@ -981,19 +1106,25 @@ mod tests {
         let mut m = Mob::new(MobKind::Guardian, DVec3::ZERO, 0.0);
         let c = ctx(DVec3::new(10.0, 0.0, 0.0));
         let mut e = vec![];
+        let mut rng = Rng::new(3);
         for _ in 0..80 {
-            upkeep(&mut m, 0.05, &w, &c, &mut e);
+            upkeep(&mut m, 0.05, &w, &c, &mut rng, &mut e);
         }
         assert!(!e.iter().any(|e| matches!(e, EntityEvent::PlayerBeam { .. })));
         w.set(IVec3::new(5, 0, 0), Block::STONE);
         w.set(IVec3::new(5, 1, 0), Block::STONE);
-        upkeep(&mut m, 0.05, &w, &c, &mut e);
+        upkeep(&mut m, 0.05, &w, &c, &mut rng, &mut e);
         assert!(m.aquatic.as_ref().unwrap().beam.is_none());
         w.set(IVec3::new(5, 0, 0), Block::WATER);
         w.set(IVec3::new(5, 1, 0), Block::WATER);
-        for _ in 0..92 {
-            upkeep(&mut m, 0.05, &w, &c, &mut e);
+        // v1.0 gap Track 3b: the target comes back on a 1-in-5 roll every
+        // other tick, then the 4.5-second windup and charge.
+        let mut ticks = 0;
+        while ticks < 400 && !e.iter().any(|e| matches!(e, EntityEvent::PlayerBeam { .. })) {
+            upkeep(&mut m, 0.05, &w, &c, &mut rng, &mut e);
+            ticks += 1;
         }
+        assert!(ticks > 90, "the beam took its windup and charge: {ticks}");
         assert!(
             e.iter().any(
                 |e| matches!(e,EntityEvent::PlayerBeam{player,physical,..} if *player==PlayerId(7)&&*physical==6.0)
@@ -1002,8 +1133,43 @@ mod tests {
         assert!(e.iter().any(|e| matches!(e,EntityEvent::PlayerBeam{magic,..} if *magic==1.0)));
         let mut other = c;
         other.players[0].id = PlayerId(8);
-        upkeep(&mut m, 0.05, &w, &other, &mut e);
+        upkeep(&mut m, 0.05, &w, &other, &mut rng, &mut e);
+        for _ in 0..200 {
+            if m.aquatic.as_ref().unwrap().target == Some(PlayerId(8)) {
+                break;
+            }
+            upkeep(&mut m, 0.05, &w, &other, &mut rng, &mut e);
+        }
+        assert_eq!(m.aquatic.as_ref().unwrap().target, Some(PlayerId(8)));
         assert!(m.aquatic.as_ref().unwrap().charge < 0.0);
+    }
+
+    /// v1.0 gap Track 3b: `NearestAttackableTargetGoal`'s `randomInterval`:
+    /// without a target a guardian looks on every other tick, one time in
+    /// five, so it finds a player in sight after ten ticks on average.
+    #[test]
+    fn guardians_find_targets_one_selector_update_in_five() {
+        let w = water();
+        let c = ctx(DVec3::new(10.0, 0.0, 0.0));
+        let mut total = 0;
+        let runs = 400;
+        for seed in 0..runs {
+            let mut m = Mob::new(MobKind::Guardian, DVec3::ZERO, 0.0);
+            let mut rng = Rng::new(seed);
+            let mut e = vec![];
+            let mut ticks = 1;
+            upkeep(&mut m, 0.05, &w, &c, &mut rng, &mut e);
+            while m.aquatic.as_ref().unwrap().target.is_none() {
+                upkeep(&mut m, 0.05, &w, &c, &mut rng, &mut e);
+                ticks += 1;
+            }
+            // Found on a full update (the first, third, ... tick).
+            assert_eq!(ticks % 2, 1, "seed {seed}");
+            total += ticks;
+        }
+        let mean = total as f64 / runs as f64;
+        // Geometric over full updates: 2 × 5 - 1 = 9 ticks on average.
+        assert!((mean - 9.0).abs() < 1.2, "mean {mean}");
     }
     #[test]
     fn elders_fatigue_survival_players_even_through_walls_and_ignore_creative() {
@@ -1012,7 +1178,14 @@ mod tests {
         let mut c = ctx(DVec3::new(40.0, 0.0, 0.0));
         c.players.push(Target::new(PlayerId(8), DVec3::Y, false));
         let mut e = vec![];
-        upkeep(&mut m, 0.05, &w, &c, &mut e);
+        let mut rng = Rng::new(1);
+        // R8b: only on the ticks where `(tickCount + id) % 1200 == 0`.
+        m.uid = 1000;
+        m.tick_count = 199;
+        upkeep(&mut m, 0.05, &w, &c, &mut rng, &mut e);
+        assert!(e.is_empty(), "not this tick");
+        m.tick_count = 200;
+        upkeep(&mut m, 0.05, &w, &c, &mut rng, &mut e);
         assert_eq!(
             e.iter()
                 .filter(|e| matches!(
@@ -1023,20 +1196,14 @@ mod tests {
             1
         );
         e.clear();
-        upkeep(&mut m, 1.0, &w, &c, &mut e);
+        m.tick_count = 1399;
+        upkeep(&mut m, 0.05, &w, &c, &mut rng, &mut e);
         assert!(e.is_empty());
+        m.tick_count = 1400;
+        upkeep(&mut m, 0.05, &w, &c, &mut rng, &mut e);
+        assert_eq!(e.len(), 1, "a minute on");
     }
-    #[test]
-    fn pufferfish_stings_carry_their_poison() {
-        let w = water();
-        let c = ctx(DVec3::new(0.3, 0.0, 0.0));
-        let mut e = vec![];
-        let mut p = Mob::new(MobKind::Pufferfish, DVec3::ZERO, 0.0);
-        upkeep(&mut p, 0.6, &w, &c, &mut e);
-        // The Poison rides on the sting: `Pufferfish.playerTouch` applies it only when the sting hurts.
-        assert!(e.iter().any(|e| matches!(e, EntityEvent::PlayerSting { poison: 120, .. })));
-        assert!(!e.iter().any(|e| matches!(e, EntityEvent::PlayerEffect { effect: Effect::Poison, .. })));
-    }
+    // R16b: the pufferfish's puff and stings are `entity::pufferfish`'s.
     /// `ElderGuardian.customServerAiStep` homes it within 16 blocks of where
     /// it first acts. `TargetGoal.canAttack` then ignores players outside
     /// the home, and `MoveTowardsRestrictionGoal` brings it back.
@@ -1089,6 +1256,76 @@ mod tests {
         let mut events = vec![];
         steer(&mut e.mobs[3], 0.05, &w, &ctx(DVec3::ZERO), &mut Rng::new(1), &mut events);
         assert!(events.iter().any(|e| matches!(e, EntityEvent::MobHit { damage: 2.0, .. })));
+    }
+
+    /// R11e: on the shared selector a school's followers run
+    /// `FollowFlockLeaderGoal` (5, no flags) and never `FishSwimGoal`
+    /// (`canRandomSwim` is false for a follower), while the leader swims;
+    /// a follower whose leader swims past 11 blocks stops following.
+    #[test]
+    fn school_followers_follow_their_leader_on_the_selector() {
+        use crate::entity::mob::registered::{Slot, index_of};
+        let w = pool();
+        let mut e = Entities::new(4);
+        for x in [0.5, 3.5, 5.5] {
+            e.spawn(MobKind::Cod, DVec3::new(x, 2.0, 0.5));
+        }
+        e.ensure_mob_ids();
+        // A player far off keeps the fish acting (`noActionTime`).
+        let c = ctx(DVec3::new(0.5, 30.0, 0.5));
+        let flock = index_of(MobKind::Cod, Slot::Own(2));
+        let swim = index_of(MobKind::Cod, Slot::Own(1));
+        let mut followed = false;
+        for _ in 0..200 {
+            e.update(0.05, &w, &c);
+            for m in &e.mobs[1..] {
+                if m.aquatic.as_ref().unwrap().leader.is_some() {
+                    assert!(!swim.is_some_and(|g| m.goals.sel.running(g)), "followers don't swim at random");
+                    followed |= flock.is_some_and(|g| m.goals.sel.running(g));
+                }
+            }
+        }
+        assert!(followed, "a follower runs the flock goal");
+    }
+
+    /// R11e: `SquidFleeGoal` flees `getLastHurtByMob` within 10 blocks, a
+    /// mob too (an axolotl's or guardian's hit), at up to 3 blocks a second
+    /// (`movementVector`, 0.15 a tick at 5 blocks); the random movement goal
+    /// runs beside it. R11f: its bubble every tenth tick is
+    /// `level().addParticle` on the server, which draws nothing (only
+    /// `ClientLevel` overrides it), so no bubble shows.
+    #[test]
+    fn squid_flee_the_mob_that_hurt_them() {
+        let w = pool();
+        let mut e = Entities::new(8);
+        e.spawn(MobKind::Squid, DVec3::new(10.5, 3.0, 0.5));
+        e.spawn(MobKind::Guardian, DVec3::new(5.5, 3.0, 0.5));
+        e.ensure_mob_ids();
+        let guardian = e.mobs[1].uid;
+        e.mobs[0].set_last_hurt_by(crate::entity::mob::goals::Foe::Mob(guardian));
+        let c = ctx(DVec3::new(0.5, 30.0, 0.5));
+        for _ in 0..4 {
+            e.update(0.05, &w, &c);
+        }
+        let v = e.mobs[0].aquatic.as_ref().unwrap().vector;
+        assert!(v.x > 0.05, "flees east, away from the guardian: {v}");
+        e.particles.drain().for_each(drop);
+        let bubbles = (0..20)
+            .filter(|_| {
+                e.update(0.05, &w, &c);
+                e.particles.drain().any(
+                    |r| matches!(r, crate::particles::Request::Burst(b) if b.kind == crate::particles::Kind::Bubble),
+                )
+            })
+            .count();
+        assert_eq!(bubbles, 0, "Java's server-side `addParticle` draws no bubble");
+        // Past 100 ticks the hurt is forgotten and the flee ends.
+        for _ in 0..120 {
+            e.update(0.05, &w, &c);
+        }
+        let flee =
+            crate::entity::mob::registered::index_of(MobKind::Squid, crate::entity::mob::registered::Slot::Own(1));
+        assert!(!flee.is_some_and(|g| e.mobs[0].goals.sel.running(g)));
     }
 
     /// `AvoidEntityGoal(Player, 8, 1.6, 1.4)`: fish swim away from a
@@ -1207,13 +1444,15 @@ mod tests {
             Some(Stack::new(Item::armor(crate::item::ArmorPiece::Leggings, crate::item::ArmorMaterial::Diamond), 1)),
             Some(Stack::new(Item::armor(crate::item::ArmorPiece::Boots, crate::item::ArmorMaterial::Diamond), 1)),
         ];
+        // v1.0 gap Track 8d: the magic lands whole (no armor), then the
+        // attack inside the hurt cooldown by its excess, 5, through armor.
         let expected =
-            crate::simulation::survival::armor_reduce(6.0, a.inventory.armor_points(), a.inventory.armor_toughness())
+            crate::simulation::survival::armor_reduce(5.0, a.inventory.armor_points(), a.inventory.armor_toughness())
                 + 1.0;
-        let taken = a.hurt_beam(6.0, 1.0, &mut e);
+        let taken = a.hurt_beam(6.0, 1.0, None, &mut e);
         assert!((taken - expected).abs() < 1e-5);
         let mut bare = crate::agent::Agent::new(DVec3::ZERO);
-        assert_eq!(bare.hurt_beam(6.0, 1.0, &mut e), 7.0);
+        assert_eq!(bare.hurt_beam(6.0, 1.0, None, &mut e), 6.0);
     }
 
     #[test]
@@ -1369,5 +1608,62 @@ mod tests {
         eprintln!(
             "mob_movement_cost: swimmers {swim:.3} ms/tick, ghasts and blazes {fly:.3} ms/tick, dolphins and turtles {coastal:.3} ms/tick"
         );
+    }
+
+    /// v1.0 gap Track 3b: `GuardianAttackGoal.tick` hits a mob twice:
+    /// `indirectMagic` whole with the push, then `doHurtTarget` for what it
+    /// adds over that inside the invulnerability window, unpushed.
+    #[test]
+    fn a_guardian_beam_hits_a_mob_with_magic_then_the_rest_of_its_attack() {
+        let w = water();
+        let c = Ctx { players: vec![], ..ctx(DVec3::ZERO) };
+        for (kind, magic, physical) in [(MobKind::Guardian, 1.0, 6.0), (MobKind::ElderGuardian, 3.0, 8.0)] {
+            let mut m = Mob::new(kind, DVec3::ZERO, 0.0);
+            m.uid = 1;
+            let mut rng = Rng::new(5);
+            let mut e = vec![];
+            for _ in 0..400 {
+                m.aquatic.as_mut().unwrap().prey = Some((2, DVec3::new(6.0, 0.0, 0.0)));
+                upkeep(&mut m, 0.05, &w, &c, &mut rng, &mut e);
+                if e.iter().any(|e| matches!(e, EntityEvent::MobHit { .. })) {
+                    break;
+                }
+            }
+            let hits: Vec<_> = e
+                .iter()
+                .filter_map(|e| match *e {
+                    EntityEvent::MobHit { target: 2, damage, knockback, melee, .. } => Some((damage, knockback, melee)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(hits.len(), 2, "{kind:?}: {hits:?}");
+            assert_eq!((hits[0].0, hits[0].2), (magic, false), "{kind:?}");
+            assert!(hits[0].1.x > 0.0, "pushed away");
+            assert_eq!((hits[1].0, hits[1].1, hits[1].2), (physical, DVec3::ZERO, true), "{kind:?}");
+        }
+    }
+
+    /// v1.0 gap Track 3b: a dolphin breathes at its eyes, 0.3 up, a calf's
+    /// at 0.09375 (`updateFluidOnEyes`, 0.11111111 below them).
+    #[test]
+    fn a_calf_breathes_at_its_own_eye_height() {
+        let mut w = Grid::flat(-64);
+        for x in -3..=3 {
+            for y in -3..=8 {
+                for z in -3..=3 {
+                    w.set(IVec3::new(x, y, z), Block::WATER);
+                }
+            }
+        }
+        // Feet at 8.85: the adult's eyes (8.85 + 0.3 - 0.111) are out of the
+        // water; the calf's (8.85 + 0.094 - 0.111) still in it.
+        for (baby, under) in [(false, false), (true, true)] {
+            let mut m = Mob::new(MobKind::Dolphin, DVec3::new(0.5, 8.85, 0.5), 0.0);
+            m.baby = baby;
+            m.age = if baby { -24000 } else { 0 };
+            environment(&mut m, 1.0, &w, &mut super::super::Rng::new(1));
+            let air = m.aquatic.as_ref().unwrap().air;
+            assert_eq!(air < 240.0, under, "baby {baby}: {air}");
+        }
     }
 }

@@ -20,6 +20,52 @@ pub struct Decoration {
     /// Java Y rotation in degrees, before sixteenth-turn quantization.
     pub rotation: f32,
 }
+/// R15c (AUT-04c): `MapBanner`: a banner a map marks (`toggleBanner`),
+/// with its dye colour (VoxelCraft's banners carry no custom name).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MapBanner {
+    pub pos: IVec3,
+    pub colour: u8,
+}
+
+/// Java's dye colour ids, for the `banner_<colour>` decoration types.
+const DYE_IDS: [&str; 16] = [
+    "white",
+    "orange",
+    "magenta",
+    "light_blue",
+    "yellow",
+    "lime",
+    "pink",
+    "gray",
+    "light_gray",
+    "cyan",
+    "purple",
+    "blue",
+    "brown",
+    "green",
+    "red",
+    "black",
+];
+
+/// The `MapDecorationTypes` id of a banner marker of dye colour `colour`.
+pub fn banner_decoration(colour: u8) -> String {
+    format!("banner_{}", DYE_IDS[colour as usize % 16])
+}
+
+/// `DyeColor.getMapColor`: the map palette colour (`MapColor` id) of each
+/// dye, which banner markers are drawn in.
+pub const fn dye_map_color(colour: u8) -> u8 {
+    const IDS: [u8; 16] = [8, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29];
+    IDS[colour as usize % 16]
+}
+
+/// The dye colour of a banner marker's decoration type.
+pub fn banner_decoration_colour(kind: &str) -> Option<u8> {
+    let id = kind.strip_prefix("banner_")?;
+    DYE_IDS.iter().position(|&d| d == id).map(|i| i as u8)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct MapData {
     pub center: IVec2,
@@ -30,8 +76,62 @@ pub struct MapData {
     pub tracking: bool,
     pub unlimited: bool,
     pub locked: bool,
+    /// R15c (AUT-04c): `bannerMarkers`, saved with the map.
+    pub banners: Vec<MapBanner>,
 }
 impl MapData {
+    /// R15c (AUT-04c): `MapItemSavedData.toggleBanner`: a banner within the
+    /// map's area gains a marker (`banner_<colour>`, turned 180°), or loses
+    /// the one it has; a marker of another colour at the same block is
+    /// replaced. Refused outside the area and once more than 256 markers are
+    /// tracked. Returns whether anything changed.
+    pub fn toggle_banner(&mut self, pos: IVec3, colour: u8) -> bool {
+        let (x, z) = (f64::from(pos.x) + 0.5, f64::from(pos.z) + 0.5);
+        let scale = f64::from(1u32 << self.scale);
+        let (xd, zd) = ((x - f64::from(self.center.x)) / scale, (z - f64::from(self.center.y)) / scale);
+        if !(-63.0..=63.0).contains(&xd) || !(-63.0..=63.0).contains(&zd) {
+            return false;
+        }
+        let banner = MapBanner { pos, colour };
+        if let Some(i) = self.banners.iter().position(|&b| b == banner) {
+            self.banners.remove(i);
+            self.remove_banner_decoration(pos);
+            return true;
+        }
+        if self.decorations.len() > 256 {
+            return false;
+        }
+        self.banners.retain(|b| b.pos != pos);
+        self.remove_banner_decoration(pos);
+        self.banners.push(banner);
+        self.decorations.push(Decoration { kind: banner_decoration(colour), x, z, rotation: 180.0 });
+        true
+    }
+
+    fn remove_banner_decoration(&mut self, pos: IVec3) {
+        let (x, z) = (f64::from(pos.x) + 0.5, f64::from(pos.z) + 0.5);
+        self.decorations.retain(|d| !(banner_decoration_colour(&d.kind).is_some() && d.x == x && d.z == z));
+    }
+
+    /// R15c (AUT-04c): `MapItemSavedData.checkBanners` for the columns an
+    /// update sampled: a marked banner whose block no longer holds a banner
+    /// of its colour loses its marker. `banner_at` is the colour of the
+    /// banner at a block, if any.
+    pub fn check_banners(&mut self, columns: &[(i32, i32)], banner_at: impl Fn(IVec3) -> Option<u8>) {
+        if self.banners.is_empty() {
+            return;
+        }
+        let gone: Vec<IVec3> = self
+            .banners
+            .iter()
+            .filter(|b| columns.contains(&(b.pos.x, b.pos.z)) && banner_at(b.pos) != Some(b.colour))
+            .map(|b| b.pos)
+            .collect();
+        for pos in gone {
+            self.banners.retain(|b| b.pos != pos);
+            self.remove_banner_decoration(pos);
+        }
+    }
     pub fn fresh(x: i32, z: i32, scale: u8, dimension: Dimension, tracking: bool, unlimited: bool) -> Self {
         let scale = scale.min(4);
         let size = 128 << scale;
@@ -45,6 +145,7 @@ impl MapData {
             tracking,
             unlimited,
             locked: false,
+            banners: Vec::new(),
         }
     }
     /// MapItemSavedData.calculateDecorationLocationAndType. Coordinates are
@@ -254,6 +355,29 @@ pub fn extendable(item: Item) -> bool {
     item == Item::FILLED_MAP
 }
 
+/// `MapId.addToTooltip` (R7b, GEN-06): the grey lines under a filled
+/// map's name. `data` is the map's saved data, if the client has it.
+/// Unnamed maps that aren't waiting on a crafting result show their id;
+/// locked maps say so; advanced tooltips (F3 + H) add the scale and level.
+pub fn tooltip_lines(stack: &Stack, data: Option<&MapData>, advanced: bool) -> Vec<String> {
+    let Some(id) = stack.map_id.filter(|_| has_map_id(stack)) else { return Vec::new() };
+    let Some(data) = data else { return vec!["Unknown Map".to_owned()] };
+    let post = stack.entity_data;
+    let mut out = Vec::new();
+    if stack.name.as_str().is_none() && post != POST_SCALE && post != POST_LOCK {
+        out.push(format!("Id #{id}"));
+    }
+    if data.locked || post == POST_LOCK {
+        out.push("Locked".to_owned());
+    }
+    if advanced {
+        let scale = (data.scale + u8::from(post == POST_SCALE)).min(MAX_SCALE);
+        out.push(format!("Scaling at 1:{}", 1u32 << scale));
+        out.push(format!("(Level {scale}/{MAX_SCALE})"));
+    }
+    out
+}
+
 /// A stack with a `map_id` (`DataComponents.MAP_ID`).
 pub fn has_map_id(stack: &Stack) -> bool {
     stack.map_id.is_some() && stack.item.is_map() && stack.item != Item::MAP
@@ -367,6 +491,15 @@ impl MapStorage {
         Some(self.create(data, item))
     }
 
+    /// R7c: [`MapStorage::claim_target`] for an abandoned camp map to
+    /// destination `i` (its tag, `on_abandoned_camp_<biome>`, names the
+    /// references, as `skip_existing_chunks` keys them).
+    pub fn claim_camp_target(&mut self, i: usize, data: &MapData) -> bool {
+        let Some(d) = data.decorations.iter().find(|d| d.kind == super::camp_maps::DECORATION) else { return true };
+        let key = (super::camp_maps::tag(i), (d.x as i32).div_euclid(16), (d.z as i32).div_euclid(16));
+        self.references.insert(key)
+    }
+
     /// Whether an explorer map drawn away from the world (a worker's chest)
     /// points at a start an earlier map already referenced; otherwise the
     /// start gains its reference. Maps without `skip_existing_chunks`
@@ -378,7 +511,7 @@ impl MapStorage {
         self.references.insert(key)
     }
     pub fn serialize(&self) -> String {
-        let maps: Vec<_> = self.maps.iter().map(|(id,m)| json!({"id":id,"x":m.center.x,"z":m.center.y,"scale":m.scale,"dimension":m.dimension.name(),"tracking":m.tracking,"unlimited":m.unlimited,"locked":m.locked,"colors":m.colors.iter().map(|b|format!("{b:02x}")).collect::<String>(),"decorations":m.decorations.iter().map(|d|json!([d.kind,d.x,d.z,d.rotation])).collect::<Vec<_>>()})).collect();
+        let maps: Vec<_> = self.maps.iter().map(|(id,m)| json!({"id":id,"x":m.center.x,"z":m.center.y,"scale":m.scale,"dimension":m.dimension.name(),"tracking":m.tracking,"unlimited":m.unlimited,"locked":m.locked,"colors":m.colors.iter().map(|b|format!("{b:02x}")).collect::<String>(),"decorations":m.decorations.iter().map(|d|json!([d.kind,d.x,d.z,d.rotation])).collect::<Vec<_>>(),"banners":m.banners.iter().map(|b|json!([b.pos.x,b.pos.y,b.pos.z,b.colour])).collect::<Vec<_>>()})).collect();
         let references: Vec<_> = self.references.iter().map(|(tag, x, z)| json!([tag, x, z])).collect();
         json!({"version":1,"next":self.next_id,"time":self.game_ticks,"maps":maps,"references":references}).to_string()
     }
@@ -414,6 +547,14 @@ impl MapStorage {
                     z: d[2].as_f64()?,
                     rotation: d[3].as_f64()? as f32,
                 });
+            }
+            // R15c: saves before banner markers have none.
+            for b in m["banners"].as_array().into_iter().flatten() {
+                let int = |i: usize| b[i].as_i64().and_then(|v| i32::try_from(v).ok());
+                let (Some(x), Some(y), Some(z), Some(colour)) = (int(0), int(1), int(2), int(3)) else { continue };
+                if (0..16).contains(&colour) {
+                    data.banners.push(MapBanner { pos: IVec3::new(x, y, z), colour: colour as u8 });
+                }
             }
             out.next_id = out.next_id.max(id.checked_add(1)?);
             out.maps.insert(id, data);
@@ -586,7 +727,11 @@ impl World {
         if let Some(map) = storage.maps.get_mut(&id)
             && map.dimension == self.generator.dimension
         {
-            map.update(pos, *step, |x, z| {
+            // R15c: the columns sampled, for `checkBanners` (not on a
+            // ceiling map, whose update never calls it).
+            let mut sampled = Vec::new();
+            let nether = self.generator.dimension == Dimension::Nether;
+            let column = |x: i32, z: i32| {
                 if !self.column_loaded(x, z) {
                     return None;
                 }
@@ -619,6 +764,16 @@ impl World {
                     block_color(b)
                 };
                 Some((color, y, depth))
+            };
+            map.update(pos, *step, |x, z| {
+                let sample = column(x, z);
+                if sample.is_some() && !nether {
+                    sampled.push((x, z));
+                }
+                sample
+            });
+            map.check_banners(&sampled, |p| {
+                self.get_block(p).and_then(|b| super::colour_blocks::banner::decode(b.0)).map(|b| b.colour)
             });
         }
         self.maps = storage;
@@ -749,6 +904,9 @@ pub fn block_color(b: Block) -> u8 {
         "deepslate" | "cobbled deepslate" => 59,
         "raw iron block" => 60,
         "glow lichen" => 61,
+        // R7 (GEN-06): the fixture's last null besides the weathering
+        // copper above: Java registers wheat with `MapColor.PLANT`.
+        "wheat crops" => 7,
         _ if name.contains("leaves") || name.contains("grass") || name.contains("fern") || name.contains("vine") => 7,
         _ if name.contains("glass") && !name.contains("stained") || name.contains("torch") || name == "barrier" => 0,
         _ => 11,
@@ -788,6 +946,53 @@ mod tests {
             assert!(scaled.colors.iter().all(|&c| c == 0));
         }
     }
+    /// The fixture's null entries (R7): every weathering copper block takes
+    /// its age's colour (`WeatheringCopper`: orange, light grey terracotta,
+    /// warped stem, warped nylium) and wheat is `PLANT`.
+    /// R7b: Java's `MapId` tooltip lines: the id on an unnamed map, the
+    /// lock, and with advanced tooltips the scale and level (a scaling
+    /// result shows the scale it will have).
+    #[test]
+    fn map_tooltips_follow_javas_map_id_lines() {
+        let mut storage = MapStorage::default();
+        let stack = storage.create(MapData::fresh(0, 0, 1, Dimension::Overworld, true, false), Item::FILLED_MAP);
+        let id = stack.map_id.unwrap();
+        let data = storage.maps.get(&id).cloned();
+        assert_eq!(tooltip_lines(&stack, data.as_ref(), false), vec![format!("Id #{id}")]);
+        assert_eq!(
+            tooltip_lines(&stack, data.as_ref(), true),
+            vec![format!("Id #{id}"), "Scaling at 1:2".to_owned(), "(Level 1/4)".to_owned()]
+        );
+        assert_eq!(tooltip_lines(&stack, None, false), vec!["Unknown Map".to_owned()]);
+        let scaling = Stack { entity_data: POST_SCALE, ..stack };
+        assert_eq!(
+            tooltip_lines(&scaling, data.as_ref(), true),
+            vec!["Scaling at 1:4".to_owned(), "(Level 2/4)".to_owned()]
+        );
+        let mut locked = data.clone().unwrap();
+        locked.locked = true;
+        assert_eq!(tooltip_lines(&stack, Some(&locked), false), vec![format!("Id #{id}"), "Locked".to_owned()]);
+        let named = stack.with_name("Home").unwrap();
+        assert!(tooltip_lines(&named, data.as_ref(), false).is_empty());
+        assert!(tooltip_lines(&Stack::new(Item::MAP, 1), None, false).is_empty());
+    }
+
+    #[test]
+    fn null_fixture_entries_take_javas_colours() {
+        assert_eq!(block_color(Block::wheat(0)), 7);
+        assert_eq!(block_color(Block::wheat(7)), 7);
+        for (name, colour) in [
+            ("copper block", 15),
+            ("exposed copper", 44),
+            ("weathered cut copper stairs", 56),
+            ("oxidized copper bulb", 55),
+            ("waxed weathered copper door", 56),
+        ] {
+            if let Some(b) = Block::from_name(name) {
+                assert_eq!(block_color(b), colour, "{name}");
+            }
+        }
+    }
     #[test]
     fn colors_use_java_palette_and_brightness() {
         assert_eq!(rgba(12 * 4 + 2), [64, 64, 255, 255]);
@@ -800,6 +1005,37 @@ mod tests {
         assert_eq!(block_color(Block::GOLD_BLOCK), 30);
         assert_eq!(block_color(Block::AIR), 0);
     }
+    /// R15c (AUT-04c): `toggleBanner` adds and removes a banner's marker
+    /// inside the map's area only, a banner of another colour at the block
+    /// replaces it, the markers save, and `checkBanners` drops the marker of
+    /// a banner gone from a sampled column.
+    #[test]
+    fn banners_toggle_markers_that_save_and_go_with_their_banner() {
+        let mut m = MapData::fresh(0, 0, 0, Dimension::Overworld, true, false);
+        let pos = IVec3::new(10, 70, -5);
+        assert!(m.toggle_banner(pos, 14));
+        let red = Decoration { kind: "banner_red".into(), x: 10.5, z: -4.5, rotation: 180.0 };
+        assert_eq!(m.decorations, vec![red.clone()]);
+        assert_eq!(m.decoration_view(&red).map(|v| v.2), Some(8), "turned 180°");
+        assert!(m.toggle_banner(pos, 11));
+        assert_eq!(m.banners, vec![MapBanner { pos, colour: 11 }]);
+        assert_eq!(m.decorations.iter().map(|d| d.kind.as_str()).collect::<Vec<_>>(), ["banner_blue"]);
+        assert!(!m.toggle_banner(IVec3::new(200, 70, 0), 1), "outside the map");
+        let mut storage = MapStorage::default();
+        let stack = storage.create(m.clone(), Item::FILLED_MAP);
+        let loaded = MapStorage::load(&storage.serialize()).unwrap();
+        assert_eq!(loaded.maps[&stack.map_id.unwrap()], m);
+        assert!(m.toggle_banner(pos, 11), "toggled off");
+        assert!(m.banners.is_empty() && m.decorations.is_empty());
+        assert!(m.toggle_banner(pos, 11));
+        m.check_banners(&[(10, -5)], |_| Some(11));
+        assert_eq!(m.banners.len(), 1, "still there");
+        m.check_banners(&[(0, 0)], |_| None);
+        assert_eq!(m.banners.len(), 1, "its column wasn't sampled");
+        m.check_banners(&[(10, -5)], |_| None);
+        assert!(m.banners.is_empty() && m.decorations.is_empty());
+    }
+
     #[test]
     fn maps_and_stack_components_reload_and_old_stack_strings_still_load() {
         let mut storage = MapStorage::default();

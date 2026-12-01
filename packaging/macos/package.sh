@@ -58,6 +58,8 @@ cp packaging/INSTALL.txt "$stage/READ ME FIRST.txt"
 cp packaging/THIRD-PARTY-LICENSES.html "$stage/"
 ln -s /Applications "$stage/Applications"
 output="$repo/dist/VoxelCraft-$version-macos-$arch.dmg"
-hdiutil create -volname "VoxelCraft $version" -srcfolder "$stage" -ov -format UDZO "$output"
+# ULMO uses LZMA (supported since macOS 10.15; LSMinimumSystemVersion is 13.0)
+# and produces a much smaller download than UDZO (zlib).
+hdiutil create -volname "VoxelCraft $version" -srcfolder "$stage" -ov -format ULMO "$output"
 hdiutil verify "$output"
 echo "Built $output"

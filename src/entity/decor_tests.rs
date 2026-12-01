@@ -61,16 +61,19 @@ fn frames_hang_on_solid_faces_hold_and_turn_items_and_pop_them() {
 
     let (eye, dir) = aim(GROUND as f64 + 2.5);
     let mut inv = inventory(Item::DIAMOND, 3);
-    assert_eq!(e.use_decor(eye, dir, 3.0, &mut inv, 0, false).map(|u| u.1), Some(Effect::ItemAdded));
+    assert_eq!(e.use_decor(eye, dir, 3.0, &mut inv, 0, false).map(|u| u.1), Some(Effect::ItemAdded { glow: false }));
     assert_eq!(inv.slots[0].map(|s| s.count), Some(2));
     assert_eq!(e.decor[0].item.map(|s| (s.item, s.count)), Some((Item::DIAMOND, 1)));
     // A full frame turns its item an eighth each click, eight to a turn.
     for turn in 1..=9 {
-        assert_eq!(e.use_decor(eye, dir, 3.0, &mut inv, 0, false).map(|u| u.1), Some(Effect::ItemRotated));
+        assert_eq!(
+            e.use_decor(eye, dir, 3.0, &mut inv, 0, false).map(|u| u.1),
+            Some(Effect::ItemRotated { glow: false })
+        );
         assert_eq!(e.decor[0].rotation, turn % ROTATIONS);
     }
     // A hit pops the item out and leaves the frame; the next breaks it.
-    assert_eq!(e.hurt_decor(eye, dir, 3.0, false).map(|h| h.1), Some(Effect::ItemRemoved));
+    assert_eq!(e.hurt_decor(eye, dir, 3.0, false).map(|h| h.1), Some(Effect::ItemRemoved { glow: false }));
     assert_eq!(e.items.last().map(|i| i.stack.item), Some(Item::DIAMOND));
     assert_eq!(e.hurt_decor(eye, dir, 3.0, false).map(|h| h.1), Some(Effect::Broken(Kind::Frame { glow: false })));
     assert_eq!(e.items.last().map(|i| i.stack.item), Some(Item::ITEM_FRAME));
@@ -155,7 +158,7 @@ fn armor_stands_face_the_player_wear_armor_and_break_on_a_double_hit() {
 
     let (eye, dir) = (DVec3::new(3.5, GROUND as f64 + 2.4, 6.0), DVec3::NEG_Z);
     let mut inv = inventory(Item::armor(ArmorPiece::Chestplate, ArmorMaterial::Diamond), 1);
-    assert_eq!(e.use_decor(eye, dir, 4.0, &mut inv, 0, false).map(|u| u.1), Some(Effect::Equipped));
+    assert!(matches!(e.use_decor(eye, dir, 4.0, &mut inv, 0, false).map(|u| u.1), Some(Effect::Equipped(_))));
     assert!(inv.slots[0].is_none());
     assert_eq!(
         e.decor[0].armor[ArmorPiece::Chestplate as usize].map(|s| s.item),
@@ -166,7 +169,7 @@ fn armor_stands_face_the_player_wear_armor_and_break_on_a_double_hit() {
     assert_eq!(e.use_decor(eye, dir, 4.0, &mut stick, 0, false).map(|u| u.1), Some(Effect::Refused));
     // Empty-handed at chest height takes the chestplate back.
     let chest = (DVec3::new(3.5, GROUND as f64 + 2.2, 6.0), DVec3::NEG_Z);
-    assert_eq!(e.use_decor(chest.0, chest.1, 4.0, &mut inv, 0, false).map(|u| u.1), Some(Effect::Equipped));
+    assert!(matches!(e.use_decor(chest.0, chest.1, 4.0, &mut inv, 0, false).map(|u| u.1), Some(Effect::Equipped(_))));
     assert_eq!(inv.slots[0].map(|s| s.item), Some(Item::armor(ArmorPiece::Chestplate, ArmorMaterial::Diamond)));
     e.use_decor(eye, dir, 4.0, &mut inv, 0, false);
 
@@ -466,4 +469,123 @@ fn a_framed_item_is_culled_with_its_frame() {
         let items = framed_items(&e.decor, player, &view).count();
         assert_eq!((frame, items), (shown, usize::from(shown)), "{far} blocks away");
     }
+}
+
+/// v1.0 gap Track 2c: a mob's spear stab (`DamageTypes.SPEAR`, in
+/// `#can_break_armor_stand`) on an armor stand: nothing without
+/// mobGriefing (`ArmorStand.hurtServer` refuses a mob's damage); with it a
+/// wobble, and a second hit within five ticks breaks it.
+#[test]
+fn mob_stabs_wobble_and_break_armor_stands_only_with_mob_griefing() {
+    let w = world();
+    let mut e = Entities::new(1);
+    let ground = IVec3::new(3, GROUND, 3);
+    assert!(e.place_decor(&w, Item::ARMOR_STAND, ground, IVec3::Y, 0.0, &[]).unwrap().is_some());
+    let source = EventSource::mob(1);
+    e.villager_griefing = false;
+    e.mob_hurt_decor(0, source);
+    assert_eq!((e.decor.len(), e.decor[0].wobble), (1, 0), "refused without mobGriefing");
+    e.villager_griefing = true;
+    e.mob_hurt_decor(0, source);
+    assert_eq!((e.decor.len(), e.decor[0].wobble), (1, WOBBLE_TICKS), "a first hit wobbles");
+    e.tick_decor(&w);
+    e.mob_hurt_decor(0, source);
+    assert!(e.decor.is_empty(), "a second within five ticks breaks it");
+    assert!(e.items.iter().any(|i| i.stack.item == Item::ARMOR_STAND));
+}
+
+/// v1.0 R15b (AUT-01b): `ArmorStand.hurtServer` for fire. Standing in fire
+/// sets a stand alight (8 s) and each tick's `in_fire` takes 0.15 from it;
+/// every 20th burning tick `on_fire` takes 4 (`#burns_armor_stands`), each
+/// posting `entity_damage`; at half a heart it breaks, dropping only what it
+/// wears, posting `entity_die`. A burning stand saves its health and fire,
+/// and water puts it out.
+#[test]
+fn armor_stands_burn_down_in_fire_and_save_their_burns() {
+    use crate::world::vibration::GameEvent;
+    let mut w = world();
+    let cell = IVec3::new(2, GROUND, 2);
+    w.set_block(cell, Block::FIRE);
+    let mut e = Entities::new(1);
+    let mut stand = Decor::dispensed_stand(cell, 0.0);
+    let helmet = Item::armor(ArmorPiece::Helmet, ArmorMaterial::Iron);
+    stand.armor[ArmorPiece::Helmet as usize] = Some(Stack::new(helmet, 1));
+    e.decor.push(stand);
+    e.tick_decor(&w);
+    assert!(e.decor[0].burning(), "fire sets it alight");
+    assert_eq!(e.decor[0].fire, 160);
+    assert!((e.decor[0].health - 19.85).abs() < 1e-4, "{}", e.decor[0].health);
+    // A save mid-burn keeps its health and fire.
+    let saved = e.decor_to_string();
+    let mut back = Entities::new(2);
+    back.load_decor(&saved);
+    assert_eq!((back.decor[0].health, back.decor[0].fire), (e.decor[0].health, e.decor[0].fire));
+    // An old record (no health or fire) loads fresh.
+    let old: Vec<&str> = saved.split(',').take(9).collect();
+    let fresh = Decor::deserialize(&old.join(",")).unwrap();
+    assert_eq!((fresh.health, fresh.fire), (STAND_HEALTH, -1));
+    let mut ticks = 1;
+    while !e.decor.is_empty() && ticks < 400 {
+        e.tick_decor(&w);
+        ticks += 1;
+    }
+    assert!(e.decor.is_empty(), "burnt down");
+    // Standing in fire re-ignites it to 160 every tick, so every tick's
+    // `baseTick` finds the fire at a multiple of 20 and burns 4 off, with
+    // 0.15 from the fire itself: 19.85, 15.7, 11.55, 7.4, 3.25, gone.
+    assert_eq!(ticks, 6);
+    assert_eq!(e.items.len(), 1, "only the helmet drops");
+    let events: Vec<_> = e.sculk.events.iter().map(|p| p.1).collect();
+    assert!(events.contains(&GameEvent::EntityDamage) && events.last() == Some(&GameEvent::EntityDie), "{events:?}");
+
+    // Water puts a burning stand out.
+    let mut e = Entities::new(3);
+    let wet = IVec3::new(5, GROUND, 5);
+    w.set_block(wet, Block::WATER);
+    let mut stand = Decor::dispensed_stand(wet, 0.0);
+    stand.fire = 100;
+    e.decor.push(stand);
+    e.tick_decor(&w);
+    assert!(!e.decor[0].burning());
+}
+
+/// v1.0 R15b (AUT-04b): `LivingEntity.hurtServer` takes a quarter off a
+/// falling anvil's hit (`#damages_helmet`) on a mob with anything on its
+/// head; without a head item the whole hit lands.
+#[test]
+fn falling_anvils_lose_a_quarter_on_mob_heads() {
+    use crate::entity::equipment::Slot;
+    use crate::simulation::damage::Cause;
+    let mut e = Entities::new(5);
+    let (bare, capped) = (DVec3::new(2.5, 70.0, 2.5), DVec3::new(6.5, 70.0, 2.5));
+    e.spawn(crate::entity::MobKind::Skeleton, bare);
+    e.spawn(crate::entity::MobKind::Skeleton, capped);
+    let pumpkin = Stack::new(Item::from_block(crate::world::block::Block::CARVED_PUMPKIN), 1);
+    e.mobs[1].equipment.set(Slot::Head, Some(pumpkin));
+    let before = (e.mobs[0].health, e.mobs[1].health);
+    let hits = [(bare.floor().as_ivec3(), 8.0), (capped.floor().as_ivec3(), 8.0)];
+    e.falling_block_hits(&hits, Cause::FALLING_ANVIL);
+    assert!((before.0 - e.mobs[0].health - 8.0).abs() < 1e-4, "{}", e.mobs[0].health);
+    assert!((before.1 - e.mobs[1].health - 6.0).abs() < 1e-4, "{}", e.mobs[1].health);
+}
+
+/// R15c (ENV-03): snow growing into a decoration's cell teleports it
+/// (`Block.pushEntitiesUp`, `BlockAttachedEntity.setPos`): an item frame's
+/// centre stays in its cell, so it stays put; a two-tall painting's centre
+/// sits on its top edge, so it moves a block up.
+#[test]
+fn snow_pushes_hanging_decorations_as_java_teleports_them() {
+    let cell = IVec3::new(4, 100, 4);
+    let tall = PAINTINGS.iter().position(|&(_, w, h, _)| w == 1 && h == 2).expect("a 1 × 2 painting") as u8;
+    let mut e = Entities::new(1);
+    e.decor.push(Decor::new(Kind::Painting(tall), cell, IVec3::Z));
+    e.decor.push(Decor::new(Kind::Frame { glow: false }, cell + IVec3::X * 3, IVec3::Y));
+    let frame_cell = cell + IVec3::X * 3;
+    // A layer of snow becoming two (collision 0 → 2 pixels) in each cell.
+    e.apply_block_pushes(&[(cell, 0.0, 0.125), (frame_cell, 0.0, 0.125)]);
+    assert_eq!(e.decor[0].cell, cell + IVec3::Y, "the painting moves up a block");
+    assert_eq!(e.decor[1].cell, frame_cell, "a frame's centre stays in its cell");
+    // Snow that doesn't reach the painting's box leaves it.
+    e.apply_block_pushes(&[(cell + IVec3::Z, 0.0, 0.125)]);
+    assert_eq!(e.decor[0].cell, cell + IVec3::Y);
 }

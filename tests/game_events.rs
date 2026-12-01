@@ -132,8 +132,8 @@ const COVERAGE: &[(&str, &str)] = &[
     ("world.entity.Entity.applyMovementEmissionAndPlaySound", "posted: sculk player_moved, sculk_events (swim)"),
     ("world.entity.Entity.checkFallDamage", "posted: sculk player_moved, sculk_events (hit_ground)"),
     ("world.entity.Entity.doWaterSplashEffect", "posted: sculk player_moved, sculk_events (splash)"),
-    ("world.entity.Entity.dropAllLeashConnections", "gap: shearing off leads"),
-    ("world.entity.Entity.interact", "gap: leash interactions on non-mob entities"),
+    ("world.entity.Entity.dropAllLeashConnections", "posted: leash shear_leashes"),
+    ("world.entity.Entity.interact", "posted: leash boats use_boat_leash (unleashing a boat); mobs entity_use_event"),
     ("world.entity.Entity.kill", "absent: /kill targets only the player; nothing else is killed this way"),
     (
         "world.entity.Entity.processFlappingMovement",
@@ -198,7 +198,7 @@ const COVERAGE: &[(&str, &str)] = &[
     ("world.entity.animal.wolf.Wolf.tick", "absent: wolves don't shake off water"),
     ("world.entity.boss.enderdragon.EnderDragon.kill", "absent: /kill targets only the player"),
     ("world.entity.boss.enderdragon.EnderDragon.tickDeath", "posted: dragon tick_death"),
-    ("world.entity.decoration.ArmorStand.causeDamage", "gap: armor stands burning (fire damage)"),
+    ("world.entity.decoration.ArmorStand.causeDamage", "posted: entity::decor tick_decor (burning armor stands)"),
     (
         "world.entity.decoration.ArmorStand.hurtServer",
         "posted: combat attack (first hit, break), decor apply_entity_shots",
@@ -211,7 +211,7 @@ const COVERAGE: &[(&str, &str)] = &[
     ("world.entity.decoration.ItemFrame.dropItem", "posted: decor tick_decor (frames losing their wall)"),
     ("world.entity.decoration.ItemFrame.hurtServer", "posted: combat attack, decor apply_entity_shots"),
     ("world.entity.decoration.ItemFrame.interact", "posted: interact entity_use_event"),
-    ("world.entity.decoration.LeashFenceKnotEntity.interact", "gap: leads on fences"),
+    ("world.entity.decoration.LeashFenceKnotEntity.interact", "posted: leash use_fence_knot_by (taking mobs back)"),
     ("world.entity.item.ItemEntity.hurtServer", "posted: Entities explosions (items)"),
     ("world.entity.monster.Creeper.tick", "posted: sculk_events (fuse)"),
     ("world.entity.monster.Enderman.teleport", "posted: Mob::teleport"),
@@ -237,7 +237,7 @@ const COVERAGE: &[(&str, &str)] = &[
     ("world.entity.projectile.Projectile.tick", "posted: every projectile spawn (shoot)"),
     ("world.entity.projectile.ShulkerBullet.destroy", "posted: shulker bullets (hits)"),
     ("world.entity.vehicle.VehicleEntity.hurtServer", "posted: combat attack, decor apply_entity_shots"),
-    ("world.entity.vehicle.boat.AbstractBoat.onAboveBubbleColumn", "gap: boats over bubble columns"),
+    ("world.entity.vehicle.boat.AbstractBoat.onAboveBubbleColumn", "posted: minecart tick_minecarts (boats)"),
     ("world.entity.vehicle.boat.AbstractChestBoat.interact", "posted: interact entity_use_event"),
     ("world.entity.vehicle.boat.AbstractChestBoat.openCustomInventoryScreen", "posted: interact entity_use_event"),
     ("world.entity.vehicle.boat.AbstractChestBoat.stopOpen", "posted: Entities::set_vehicle_viewers"),
@@ -258,11 +258,11 @@ const COVERAGE: &[(&str, &str)] = &[
     ("world.item.FlintAndSteelItem.useOn", "posted: interact block_use_event (ignited)"),
     ("world.item.HangingEntityItem.useOn", "posted: interact block_use_event (decor placed)"),
     ("world.item.HoneycombItem.useOn", "posted: interact block_use_event (waxed)"),
-    ("world.item.InstrumentItem.play", "absent: goat horns can't be played"),
+    ("world.item.InstrumentItem.play", "posted: a goat horn blown, at the player"),
     ("world.item.JukeboxPlayable.tryInsertIntoJukebox", "posted: interact block_use_event"),
     ("world.item.JukeboxSongPlayer.stop", "posted: jukebox vibration_hook"),
     ("world.item.JukeboxSongPlayer.tick", "posted: jukebox vibration_hook"),
-    ("world.item.LeadItem.bindPlayerMobs", "gap: leads on fences"),
+    ("world.item.LeadItem.bindPlayerMobs", "posted: leash use_fence_knot_by (tying)"),
     ("world.item.MinecartItem.useOn", "posted: interact use_entity (cart placed)"),
     ("world.item.MobBucketItem.checkExtraContent", "posted: automation dispense, interact item_use_event"),
     ("world.item.PotionItem.useOn", "absent: water bottles don't turn dirt to mud"),
@@ -275,7 +275,11 @@ const COVERAGE: &[(&str, &str)] = &[
     ("world.item.enchantment.Enchantments.bootstrap", "posted: World::frost_walk_by"),
     ("world.item.enchantment.effects.SetBlockProperties.<init>", "absent: no enchantment sets block properties"),
     ("world.level.BaseSpawner.serverTick", "posted: spawning run_spawners"),
-    ("world.level.Level.destroyBlock", "gap: blocks mobs, falling and fluids break (mining posts its own)"),
+    (
+        "world.level.Level.destroyBlock",
+        "posted: world post_destroyed (support loss, scheduled breaks, buckets, eye frames), mob griefing, \
+         silverfish, farmers, sheep, projectiles, boats on lily pads, splash water, the End platform",
+    ),
     ("world.level.ServerExplosion.explode", "posted: app mobs and wither explosions"),
     ("world.level.block.AbstractCandleBlock.extinguish", "posted: interact block_use_event"),
     ("world.level.block.BasePressurePlateBlock.checkPressed", "posted: redstone_contacts, redstone tick"),
@@ -288,7 +292,7 @@ const COVERAGE: &[(&str, &str)] = &[
     ("world.level.block.ButtonBlock.press", "posted: World::use_redstone_by"),
     ("world.level.block.CakeBlock.eat", "posted: interact block_use_event"),
     ("world.level.block.CakeBlock.useItemOn", "posted: interact block_use_event"),
-    ("world.level.block.CampfireBlock.douse", "posted: interact block_use_event (shovels); gap for splashes"),
+    ("world.level.block.CampfireBlock.douse", "posted: interact block_use_event (shovels), fire dowse_fire (splashes)"),
     ("world.level.block.CauldronBlock.handlePrecipitation", "posted: cauldron_precipitation"),
     ("world.level.block.CauldronBlock.receiveStalactiteDrip", "posted: cauldron tick_drips"),
     ("world.level.block.CaveVines.use", "posted: interact block_use_event (harvested)"),
@@ -337,7 +341,7 @@ const COVERAGE: &[(&str, &str)] = &[
     ("world.level.block.TntBlock.prime", "posted: interact, redstone update, fire"),
     ("world.level.block.TrapDoorBlock.playSound", "posted: World::use_redstone_by, redstone update"),
     ("world.level.block.TripWireBlock.playerWillDestroy", "posted: mining"),
-    ("world.level.block.TripWireHookBlock.emitState", "posted: gadgets connect_hook"),
+    ("world.level.block.TripWireHookBlock.emitState", "posted: gadgets emit_hook_state"),
     ("world.level.block.TurtleEggBlock.decreaseEggs", "posted: World::animal_block"),
     ("world.level.block.TurtleEggBlock.randomTick", "posted: overworld flora random tick"),
     ("world.level.block.entity.BeehiveBlockEntity.addOccupant", "posted: bee entering"),
@@ -710,6 +714,82 @@ fn mob_block_changes_post_place_and_destroy() {
     assert!(at(&mut w, grass).is_empty());
 }
 
+/// v1.0 R15b (AUT-01b): `Level.destroyBlock`'s `block_destroy`: a torch
+/// losing its floor (`updateOrDestroy`, from no entity, naming the torch)
+/// and a mob's break (a silverfish's, from the mob).
+/// R15c (AUT-01b): a bone-mealed fungus breaks the plants its stem grows
+/// over (`HugeFungusFeature.placeStem`'s `destroyBlock(pos, true)`), which
+/// drop their loot and post `block_destroy` from no entity.
+#[test]
+fn a_planted_huge_fungus_destroys_the_plants_it_grows_over() {
+    use voxelcraft::world::nether_biome_blocks::{CRIMSON_FUNGUS, CRIMSON_NYLIUM, CRIMSON_ROOTS};
+    let mut w = world();
+    let roots = P + IVec3::Y;
+    w.set_block(P - IVec3::Y, CRIMSON_NYLIUM);
+    w.set_block(P, CRIMSON_FUNGUS);
+    w.set_block(roots, CRIMSON_ROOTS);
+    w.take_entity_game_events();
+    w.drops.clear();
+    // 40% of uses grow it.
+    for _ in 0..64 {
+        assert!(w.apply_bone_meal(P));
+        if w.get_block(roots) != Some(CRIMSON_ROOTS) {
+            break;
+        }
+    }
+    assert_ne!(w.get_block(roots), Some(CRIMSON_ROOTS), "the fungus grew");
+    let posted = at(&mut w, roots);
+    assert!(
+        posted.iter().any(|e| e.event == GameEvent::BlockDestroy && e.affected == Some(CRIMSON_ROOTS)),
+        "{posted:?}"
+    );
+    assert!(posted.iter().filter(|e| e.event == GameEvent::BlockDestroy).all(|e| e.source == EventSource::NONE));
+    assert!(w.drops.iter().any(|(_, s)| s.item == Item::from(CRIMSON_ROOTS)), "{:?}", w.drops);
+}
+
+/// R15c (AUT-01b): `/setblock … destroy` breaks what is there first
+/// (`SetBlockCommand`'s `Level.destroyBlock(pos, true)`): its drops and a
+/// `block_destroy` from no entity, naming the old block.
+#[test]
+fn setblock_destroy_posts_block_destroy() {
+    use voxelcraft::agent::command::Command;
+    assert!(matches!(Command::parse("setblock 8 145 8 stone destroy"), Ok(Command::SetBlockDestroy(..))));
+    assert!(matches!(Command::parse("setblock 8 145 8 stone keep"), Ok(Command::SetBlockKeep(..))));
+    assert!(matches!(Command::parse("setblock 8 145 8 stone replace"), Ok(Command::SetBlock(..))));
+    let mut w = world();
+    w.set_block(P, Block::PLANKS);
+    w.take_entity_game_events();
+    w.drops.clear();
+    assert!(w.destroy_block(P, true));
+    let posted = at(&mut w, P);
+    assert_eq!(kinds(&posted), [GameEvent::BlockDestroy]);
+    assert_eq!((posted[0].source, posted[0].affected), (EventSource::NONE, Some(Block::PLANKS)));
+    assert!(w.drops.iter().any(|(_, s)| s.item == Item::from(Block::PLANKS)), "{:?}", w.drops);
+    assert!(!w.destroy_block(P, true), "air has nothing to destroy");
+}
+
+#[test]
+fn destroyed_blocks_post_block_destroy() {
+    let mut w = world();
+    let base = P + IVec3::new(2, 0, 2);
+    let torch = base + IVec3::Y;
+    w.set_block(base, Block::STONE);
+    w.set_block(torch, Block::TORCH);
+    w.take_entity_game_events();
+    w.set_block(base, Block::AIR);
+    let popped = at(&mut w, torch);
+    assert_eq!(kinds(&popped), [GameEvent::BlockDestroy], "{popped:?}");
+    assert_eq!((popped[0].affected, popped[0].source.entity), (Some(Block::TORCH), None));
+    // A mob's break names the mob.
+    let cell = P + IVec3::new(6, 0, 0);
+    w.set_block(cell, Block::STONE);
+    w.take_entity_game_events();
+    assert!(w.animal_block_by(cell, Block::STONE, Block::AIR, Some(42)));
+    let broke = at(&mut w, cell);
+    assert_eq!(kinds(&broke), [GameEvent::BlockDestroy]);
+    assert_eq!(broke[0].source.entity, Some(vibration::EntityRef::Mob(42)));
+}
+
 #[test]
 fn player_uses_post_block_transforms_and_lever_pulls_from_the_player() {
     use voxelcraft::item::{Tier, ToolKind};
@@ -893,4 +973,49 @@ fn vehicle_stores_closing_and_hits_on_carts_post_their_events() {
     let damaged = queued(&mut w, &mut e);
     assert_eq!(kinds(&damaged), [GameEvent::EntityDamage]);
     assert_eq!(damaged[0].source.player, Some(PLAYER));
+}
+
+/// v1.0 final Track F4: `InstrumentItem.use` plays the horn and posts
+/// `instrument_play` at the player's position from the player; every goat
+/// horn then cools down for 140 ticks.
+#[test]
+fn goat_horns_post_instrument_play_and_cool_down() {
+    use voxelcraft::session::interact::{UseContext, Used};
+    let mut w = world();
+    let (mut s, mut e) = session();
+    s.inventory.slots[0] = Some(Stack::new(Item(Item::GOAT_HORN.0 + 5), 1));
+    s.inventory.slots[1] = Some(Stack::new(Item::GOAT_HORN, 1));
+    s.player.pitch = -1.2;
+    w.take_entity_game_events();
+    let ctx = UseContext { sneaking: false, others: &[] };
+    let used = s.use_held(0, &mut w, &mut e, &ctx).unwrap().unwrap();
+    assert_eq!(used.used, Used::HornPlayed { instrument: 5, from: s.player.pos });
+    let posted = w.take_entity_game_events();
+    assert_eq!(kinds(&posted), [GameEvent::InstrumentPlay]);
+    assert_eq!(posted[0].pos, s.player.pos);
+    assert_eq!(posted[0].source.player, Some(PLAYER));
+    // The cooldown is the item's, so another instrument waits too.
+    assert!(s.use_held(1, &mut w, &mut e, &ctx).is_err());
+    assert!(w.take_entity_game_events().is_empty());
+    assert!((s.vitals.horn_cooldown - 140.0 * 0.05).abs() < 1e-5, "Mth.floor(7.0 * 20) ticks");
+    s.vitals.horn_cooldown = 0.05;
+    assert!(s.use_held(1, &mut w, &mut e, &ctx).is_err(), "still cooling a tick before the end");
+    s.vitals.horn_cooldown = 0.0;
+    let used = s.use_held(1, &mut w, &mut e, &ctx).unwrap().unwrap();
+    assert!(matches!(used.used, Used::HornPlayed { instrument: 0, .. }));
+    // `startUsingItem`: held up (and slowing the player) until released
+    // or for its 140-tick use duration.
+    assert!(s.tooting() && s.using_item());
+    for _ in 0..139 {
+        s.tick_tooting(1, true);
+    }
+    assert!(s.tooting(), "held up for 139 ticks");
+    s.tick_tooting(1, true);
+    assert!(!s.tooting() && !s.using_item(), "lowered at its use duration");
+    s.vitals.horn_cooldown = 0.0;
+    s.use_held(1, &mut w, &mut e, &ctx).unwrap().unwrap();
+    s.tick_tooting(1, false);
+    assert!(!s.tooting(), "releasing use lowers it");
+    // The horn isn't used up.
+    assert!(s.inventory.get(0).is_some() && s.inventory.get(1).is_some());
 }

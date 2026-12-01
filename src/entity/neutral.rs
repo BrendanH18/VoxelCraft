@@ -91,20 +91,22 @@ impl Mob {
     pub(super) fn stop_being_angry(&mut self) {
         self.neutral_universal = false;
         match self.kind {
-            MobKind::Bee => {
-                if let Some(s) = &mut self.bee {
-                    s.anger = 0;
-                    s.target = None;
-                }
-            }
+            // R11d: and its target, mob target and last attacker.
+            MobKind::Bee => self.bee_stop_being_angry(),
             MobKind::PolarBear => {
                 if let Some(s) = &mut self.polar_bear {
                     s.calm();
                 }
             }
-            MobKind::Wolf | MobKind::Enderman | MobKind::ZombifiedPiglin => {
+            // R12d: the enderman's own (`hostile::enderman`): no last
+            // attacker, no target, no mob anger target either.
+            MobKind::Enderman => self.enderman_stop_being_angry(),
+            MobKind::Wolf | MobKind::ZombifiedPiglin => {
                 self.angry_player = None;
                 self.provoked = 0.0;
+                // R11: `setLastHurtByMob(null)`, `setTarget(null)` and a mob
+                // anger target.
+                self.wolf_forget_anger();
             }
             MobKind::IronGolem => {
                 self.angry_player = None;
@@ -123,8 +125,10 @@ impl Mob {
                     s.pollination = 0;
                 }
             }
-            MobKind::Wolf => self.provoked = self.provoked.max(super::mob::PROVOKED_TIME),
-            MobKind::Enderman => self.provoked = self.provoked.max(super::mob::ENDERMAN_ANGER_TIME),
+            // R11: `Wolf.PERSISTENT_ANGER_TIME`, 20 to 39 seconds.
+            MobKind::Wolf => self.wolf_anger_timer(rng),
+            // R12d: `Enderman.PERSISTENT_ANGER_TIME`, 20 to 39 seconds.
+            MobKind::Enderman => self.enderman_anger_timer(rng),
             MobKind::ZombifiedPiglin => self.provoked = self.provoked.max(super::mob::PIGLIN_ANGER_TIME),
             MobKind::IronGolem => self.player_hit_left = self.player_hit_left.max(5.0),
             _ => {}
@@ -204,18 +208,17 @@ impl Entities {
     pub(super) fn neutral_hurt_by(&mut self, index: usize, player: PlayerId) {
         let Some(m) = self.mobs.get_mut(index) else { return };
         match m.kind {
-            MobKind::Wolf if m.animal.as_ref().is_none_or(|a| a.owner != Some(player)) => {
-                m.angry_player = Some(player);
-                m.neutral_universal = false;
+            // R11: the wolf's `HurtByTargetGoal` takes the hit on its next
+            // full update (`mob::wolf`); `TamableAnimal.canAttack` refuses
+            // the owner there.
+            MobKind::Wolf => {
+                self.player_hurts = self.player_hurts.wrapping_add(1);
+                let stamp = self.player_hurts;
+                self.mobs[index].wolf_hurt_by(super::mob::goals::Foe::Player(player), stamp);
             }
             MobKind::IronGolem if !m.built => {
                 m.angry_player = Some(player);
                 m.neutral_universal = false;
-            }
-            MobKind::Enderman if m.alive() => {
-                m.angry_player = Some(player);
-                m.neutral_universal = false;
-                m.provoked = m.provoked.max(super::mob::ENDERMAN_ANGER_TIME);
             }
             MobKind::ZombifiedPiglin => {
                 let at = m.pos;
@@ -238,7 +241,11 @@ impl Entities {
         self.ensure_mob_ids();
         for i in 0..self.mobs.len() {
             let m = &self.mobs[i];
-            if !m.neutral_universal || !m.simulation_active {
+            // R12d: an enderman's `EndermanLookForPlayerGoal` picks its
+            // player on its own target table (`hostile::enderman`); R11d:
+            // bees pick theirs in their own target selector
+            // (`BeeBecomeAngryTargetGoal`, `mob::bee_goals`).
+            if !m.neutral_universal || !m.simulation_active || m.kind == MobKind::Enderman || m.kind == MobKind::Bee {
                 continue;
             }
             if !m.alive() || !m.angry_at_all_players() || m.anger_target().is_some() {
@@ -256,7 +263,7 @@ impl Entities {
             }
             let m = &self.mobs[i];
             let range = follow_range(m.kind).unwrap_or(16.0);
-            let eye = m.pos + DVec3::Y * m.shape().height * 0.85;
+            let eye = m.look_eye();
             let owner = m.animal.as_ref().and_then(|a| a.owner);
             // Every kind's start conditions are `TargetingConditions.forCombat()`,
             // which checks the line of sight (the enderman's too).
@@ -268,7 +275,7 @@ impl Entities {
                         && p.alive
                         && owner != Some(p.id)
                         && p.pos.distance_squared(m.pos) <= p.detection_range(range).powi(2)
-                        && super::mob::line_of_sight(w, eye, p.pos + DVec3::Y * 1.62)
+                        && super::mob::line_of_sight(w, eye, p.eye())
                 })
                 .min_by(|a, b| a.pos.distance_squared(m.pos).total_cmp(&b.pos.distance_squared(m.pos)))
                 .map(|p| p.id);

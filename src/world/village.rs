@@ -352,6 +352,135 @@ impl jigsaw::Palette for V4Palette {
     }
 }
 
+/// R8 (GEN-05b): generation 7's palette: generation 4's, with each Java
+/// template's door wood (one per style in the 26.3 jar: oak in plains,
+/// jungle in the desert, acacia in the savanna, spruce in the taiga and
+/// snowy villages) and bed colours (`village/java_beds.txt`). Where a Java
+/// template mixes two colours, each bed takes one of them by its foot's
+/// position, as the original templates place their beds where Java's
+/// don't stand.
+struct V7Palette(Style);
+
+/// R8c: whether the glass pane at cell `q` of catalogue template `template`
+/// stands straight: joined north and south only, or east and west only, to
+/// what `IronBarsBlock.attachsTo` joins in the template (panes, glass and
+/// full blocks, the palette's materials among them), as Java's template
+/// saves its panes' connections.
+fn straight_pane(template: u16, q: IVec3) -> bool {
+    type Joins = std::sync::Arc<rustc_hash::FxHashSet<IVec3>>;
+    static JOINS: std::sync::OnceLock<std::sync::Mutex<FxHashMap<u16, Joins>>> = std::sync::OnceLock::new();
+    let joins = {
+        let mut cache = JOINS.get_or_init(Default::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        std::sync::Arc::clone(cache.entry(template).or_insert_with(|| {
+            let t = &catalogue::library().templates[template as usize];
+            let joins = |spec: &jigsaw::Spec| match spec.base {
+                jigsaw::Base::Block(b) => {
+                    b.is_glass_pane() || b == Block::GLASS || b.stained_glass_color().is_some() || b.is_opaque()
+                }
+                jigsaw::Base::Role(_) => true,
+                _ => false,
+            };
+            let mut cells: FxHashMap<IVec3, bool> = FxHashMap::default();
+            for (a, b, spec) in &t.fills {
+                for x in a.x..=b.x {
+                    for y in a.y..=b.y {
+                        for z in a.z..=b.z {
+                            cells.insert(IVec3::new(x, y, z), joins(spec));
+                        }
+                    }
+                }
+            }
+            for c in &t.cells {
+                cells.insert(c.pos, joins(&c.spec));
+            }
+            std::sync::Arc::new(cells.into_iter().filter(|&(_, j)| j).map(|(p, _)| p).collect())
+        }))
+    };
+    let [n, s, e, w] = [-IVec3::Z, IVec3::Z, IVec3::X, -IVec3::X].map(|d| joins.contains(&(q + d)));
+    (n && s && !e && !w) || (e && w && !n && !s)
+}
+
+/// R8c: the placed feature a generation 4+ piece places as a patch, if it
+/// is one of the village feature elements Java places that way.
+fn patch_name(piece: &Placed) -> Option<&'static str> {
+    let name = catalogue::library().templates[piece.template as usize].name.strip_prefix("feature:")?;
+    Generator::is_village_patch(name).then_some(name)
+}
+
+/// Each Java village template's bed colours.
+fn java_beds() -> &'static FxHashMap<&'static str, Vec<crate::color::DyeColor>> {
+    static BEDS: std::sync::OnceLock<FxHashMap<&'static str, Vec<crate::color::DyeColor>>> = std::sync::OnceLock::new();
+    BEDS.get_or_init(|| {
+        include_str!("village/java_beds.txt")
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.is_empty())
+            .map(|l| {
+                let mut words = l.split(' ');
+                let name = words.next().unwrap();
+                let colours = words
+                    .map(|w| {
+                        let w = w.replace('_', " ");
+                        *crate::color::DyeColor::ALL
+                            .iter()
+                            .find(|c| c.adjective() == w)
+                            .unwrap_or_else(|| panic!("bed colour {w}"))
+                    })
+                    .collect();
+                (name, colours)
+            })
+            .collect()
+    })
+}
+
+impl jigsaw::Palette for V7Palette {
+    fn clear_above(&self) -> i32 {
+        V4Palette(self.0).clear_above()
+    }
+    fn role(&self, role: &str) -> Option<Block> {
+        V4Palette(self.0).role(role)
+    }
+    fn process_at(&self, block: Block, at: IVec3, piece: &Placed, existing: Block) -> Option<Block> {
+        // R8c: a plant patch element is placed as Java's feature after the
+        // pieces ([`Village::paint`]), not as its catalogue cell.
+        if patch_name(piece).is_some() {
+            return None;
+        }
+        // R8c: the abandoned villages' `blockstate_match` turns only straight
+        // panes brown, as Java's template saves each pane's connections.
+        let t = &catalogue::library().templates[piece.template as usize];
+        if block.is_glass_pane()
+            && let Some(list) = t.processors.and_then(|i| v4_processors()[i as usize])
+        {
+            if t.overhang > 0 && existing != Block::AIR && !existing.is_replaceable() {
+                return None;
+            }
+            let local = jigsaw::rotate(at - piece.origin, (4 - piece.rotation % 4) % 4);
+            return list.apply_pane(block, at, existing, straight_pane(piece.template, local));
+        }
+        V4Palette(self.0).process_at(block, at, piece, existing)
+    }
+    fn door(&self, facing: Facing, upper: bool) -> Block {
+        let wood = match self.0 {
+            Style::Plains => return Block::door(facing, false, upper),
+            Style::Desert => 3,
+            Style::Savanna => 4,
+            Style::Taiga | Style::Snowy => 1,
+        };
+        super::forms::wood_id(wood, if upper { 22 } else { 14 + facing as u16 })
+    }
+    fn bed(&self, piece: &Placed, foot: IVec3, head: bool) -> Block {
+        let name = catalogue::library().templates[piece.template as usize].name.as_str();
+        let colour = match java_beds().get(name).map(Vec::as_slice) {
+            Some([one]) => *one,
+            Some(several @ [_, _, ..]) => {
+                several[(super::noise::hash3(foot.x, foot.y, foot.z, 0xBED) % several.len() as u64) as usize]
+            }
+            _ => crate::color::DyeColor::Red,
+        };
+        Block::colored_bed(colour, head)
+    }
+}
+
 /// A resident of Java's village spawn pieces (`villagers`, `animals`,
 /// `cats`, `iron_golem`, `camel` pools), as the template names it:
 /// `id[:profession:type][:baby][:variant][:persistent]`.
@@ -373,7 +502,15 @@ pub enum Resident {
     /// A horse of Java's `Variant`: coat in the low byte, markings above.
     Horse(u16),
     Camel,
+    /// An `armor_stand` marker as generations 4 to 6 list it (never spawned).
     ArmorStand,
+    /// R8 (GEN-05b): a generation 7 armor stand: its index among its
+    /// template's `armor_stand` markers and the piece's turn (Java's taiga
+    /// armorer house holds two, an iron helmet's and an iron chestplate's).
+    PosedArmorStand {
+        stand: u8,
+        rotation: u8,
+    },
 }
 
 impl Resident {
@@ -403,25 +540,36 @@ fn surface(g: &Generator, x: i32, z: i32) -> i32 {
 }
 
 impl Village {
+    /// R8b (GEN-05b): the village style whose biomes hold the start piece's
+    /// centre (`JigsawPlacement.addPieces`' stub: the start box's middle
+    /// column, `(min + max) / 2`, at its `WORLD_SURFACE_WG` first free
+    /// height; `isValidBiome` reads that quart's noise biome).
+    fn start_style(&self, g: &Generator) -> Option<Style> {
+        let b = self.placed.first()?.bounds;
+        let (x, z) = ((b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2);
+        let y = surface(g, x, z) + 1;
+        Style::of(g.biome_at(IVec3::new(x, y.div_euclid(4) * 4, z)))
+    }
+
     fn generate(g: &Generator, center: IVec3, style: Style, seed: u64) -> Self {
         if g.generation >= Generation::V4 {
             let lib = catalogue::library();
             let settings = jigsaw::Settings { start_pool: style.start_pool(), max_depth: 6, max_distance: 80 };
-            let placed = jigsaw::assemble_enveloped(
-                lib,
-                &settings,
-                IVec2::new(center.x, center.z),
-                &|x, z| surface(g, x, z),
-                seed,
-                &|ps, p| g.beard_fit(lib, ps, p),
-            );
+            let at = IVec2::new(center.x, center.z);
+            let placed = if g.generation >= Generation::V7 {
+                jigsaw::assemble_adapted(lib, &settings, at, &|x, z| surface(g, x, z), seed)
+            } else {
+                jigsaw::assemble_enveloped(lib, &settings, at, &|x, z| surface(g, x, z), seed, &|ps, p| {
+                    g.beard_fit(lib, ps, p)
+                })
+            };
             let bounds = placed
                 .iter()
                 .map(|p| p.bounds)
                 .reduce(|a, b| a.union(&b))
                 .unwrap_or(Bounds { min: center, max: center });
             let mut v = Village { center, style, v4: true, v4_cache: Vec::new(), pieces: Vec::new(), placed, bounds };
-            v.v4_cache = v.v4_features().collect();
+            v.v4_cache = v.v4_features(g.generation >= Generation::V7).collect();
             return v;
         }
         if g.generation >= Generation::V3 {
@@ -479,18 +627,30 @@ impl Village {
     /// Generation 4's block entities and residents: loot containers with
     /// their Java tables, job sites (for their block entities), bed heads
     /// and the residents of Java's spawn pieces.
-    fn v4_features(&self) -> impl Iterator<Item = (IVec3, Feature)> + '_ {
+    fn v4_features(&self, posed: bool) -> impl Iterator<Item = (IVec3, Feature)> + '_ {
         let lib = catalogue::library();
         let surface = |_: i32, _: i32| 0;
-        let markers = jigsaw::markers(lib, &self.placed, &surface).into_iter().filter_map(|m| match m {
+        let markers = jigsaw::markers(lib, &self.placed, &surface).into_iter().filter_map(move |m| match m {
             jigsaw::Marker::Loot(at, table, seed) => {
                 // The library's own copy of the name lives for the program.
                 let table: &'static str = lib.loot.iter().find(|l| l.as_str() == table)?.as_str();
                 Some((at, Feature::StructureLoot(seed, table.strip_prefix("chests/").unwrap_or(table))))
             }
-            jigsaw::Marker::Mob(at, name) => Resident::parse(name).map(|r| (at, Feature::VillageResident(r))),
-            jigsaw::Marker::Spawner(..) => None,
+            jigsaw::Marker::Mob(at, name) if !posed || name != "armor_stand" => {
+                Resident::parse(name).map(|r| (at, Feature::VillageResident(r)))
+            }
+            jigsaw::Marker::Mob(..) | jigsaw::Marker::Spawner(..) => None,
         });
+        // Generation 7's armor stands carry their index in the piece and
+        // its turn.
+        let stands = self.placed.iter().filter(move |_| posed).flat_map(move |p| {
+            let t = &lib.templates[p.template as usize];
+            t.mobs.iter().filter(|(_, name)| name == "armor_stand").enumerate().map(move |(i, (c, _))| {
+                let stand = Resident::PosedArmorStand { stand: i as u8, rotation: p.rotation };
+                (p.world(*c), Feature::VillageResident(stand))
+            })
+        });
+        let markers = markers.chain(stands);
         let blocks = self.placed.iter().flat_map(move |p| {
             lib.templates[p.template as usize].cells.iter().filter_map(move |c| match c.spec.base {
                 jigsaw::Base::Block(b) if JOBS.contains(&b.base()) || b.base() == Block::BELL => {
@@ -527,12 +687,37 @@ impl Village {
         }))
     }
 
+    /// R8c (generation 7): the plant patches of the village's feature
+    /// elements (`FeaturePoolElement.place` with Java's placed features:
+    /// `flower_plain`, `patch_berry_bush`, `patch_taiga_grass`,
+    /// `patch_cactus`) that reach the chunk at `base`, in piece order, on
+    /// the pieces painted before them.
+    fn place_patches(&self, g: &Generator, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3) {
+        let covered = |q: IVec3| self.placed.iter().any(|p| patch_name(p).is_none() && p.bounds.contains(q));
+        for p in &self.placed {
+            let Some(name) = patch_name(p) else { continue };
+            let o = p.bounds.min;
+            // Seven blocks across, three up or down, and a cactus' four.
+            let reach = |v: i32, lo: i32, below: i32, above: i32| v + above >= lo && v - below < lo + CHUNK_SIZE_I;
+            if !reach(o.x, base.x, 7, 7) || !reach(o.z, base.z, 7, 7) || !reach(o.y, base.y, 3, 7) {
+                continue;
+            }
+            g.place_village_patch(name, o, p.seed ^ 0x9A7C_F10E, blocks, base, &covered);
+        }
+    }
+
     fn paint(&self, g: &Generator, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3) {
         if self.v4 {
             let surface = |x: i32, z: i32| g.terrain_column(x, z).height.max(SEA_LEVEL - 1);
             let solid = |x: i32, z: i32| g.terrain_column(x, z).height;
             let ground = jigsaw::Ground { surface: &surface, solid: &solid };
-            jigsaw::paint(catalogue::library(), &self.placed, &V4Palette(self.style), &ground, blocks, base);
+            let (v4, v7) = (V4Palette(self.style), V7Palette(self.style));
+            let palette: &dyn jigsaw::Palette =
+                if g.generation >= Generation::V7 { &jigsaw::NoFoundation(&v7) } else { &v4 };
+            jigsaw::paint(catalogue::library(), &self.placed, palette, &ground, blocks, base);
+            if g.generation >= Generation::V7 {
+                self.place_patches(g, blocks, base);
+            }
             return;
         }
         if !self.placed.is_empty() {
@@ -701,9 +886,24 @@ impl Villages {
         }
         let v = self
             .start(g, region)
-            .map(|(at, style)| {
-                Arc::new(Village::generate(g, at, style, super::noise::hash3(region.x, 0, region.y, self.seed ^ SALT)))
+            .and_then(|(at, style)| {
+                let seed = super::noise::hash3(region.x, 0, region.y, self.seed ^ SALT);
+                let v = Village::generate(g, at, style, seed);
+                if g.generation < Generation::V7 {
+                    return Some(v);
+                }
+                // R8b (GEN-05b): `Structure.isValidBiome` at the start
+                // piece's centre. Java tries each village structure of the
+                // set (`tryGenerateStructure`); the one whose biomes hold
+                // its start piece's centre is built, so a village whose
+                // centre lies in another village biome takes that style.
+                match v.start_style(g) {
+                    Some(s) if s == style => Some(v),
+                    Some(s) => Some(Village::generate(g, at, s, seed)).filter(|w| w.start_style(g) == Some(s)),
+                    None => None,
+                }
             })
+            .map(Arc::new)
             .filter(|v| g.generation < Generation::V3 || !v.placed.is_empty());
         let mut cache = self.cache.lock().unwrap();
         if cache.len() >= CACHE_LIMIT
@@ -987,6 +1187,78 @@ fn legacy_loot(seed: u64, style: Style) -> super::chest::Chest {
         }
     }
     chest.finish(&mut rng, 27)
+}
+
+#[cfg(test)]
+mod pane_tests {
+    //! v1.0 second gap round R8c (GEN-05b): the abandoned villages' brown
+    //! panes, generation 7.
+    use super::*;
+
+    /// R8c: generation 7 villages with a plant patch element near the
+    /// origin (for captures; run with `--ignored --nocapture`).
+    #[test]
+    #[ignore]
+    fn patch_capture_spots() {
+        for seed in [12345u64, 42, 7] {
+            let g = Generator::with_generation(seed, Dimension::Overworld, Generation::V7);
+            let Some(at) = g.villages.nearest(&g, IVec3::ZERO) else { continue };
+            let region = IVec2::new(at.x, at.z).div_euclid(IVec2::splat(16 * SPACING));
+            let Some(v) = g.villages.get(&g, region) else { continue };
+            for p in &v.placed {
+                if let Some(name) = patch_name(p) {
+                    eprintln!("seed {seed} village {at} {:?}: {name} at {}", v.style, p.bounds.min);
+                }
+            }
+        }
+    }
+
+    /// `zombie_plains`' rules: a pane that escapes the cobweb (half of
+    /// them, by `Mth.getSeed`) turns brown only when it stands straight; a
+    /// corner or lone pane stays clear. Generation 4 to 6's `apply` keeps
+    /// turning every one brown.
+    #[test]
+    fn only_straight_panes_turn_brown() {
+        let list = jigsaw::rules::list("zombie_plains").expect("the list");
+        let pane = Block::from_name("glass pane").expect("glass pane");
+        let brown = list
+            .apply(pane, IVec3::ZERO, Block::AIR)
+            .into_iter()
+            .chain((1..64).filter_map(|x| list.apply(pane, IVec3::new(x, 70, 0), Block::AIR)))
+            .find(|&b| b != pane && b.stained_pane_color().is_some())
+            .expect("a brown pane");
+        let (mut straight, mut bent, mut cobwebs) = (0, 0, 0);
+        for x in 0..64 {
+            let at = IVec3::new(x, 70, 3);
+            let s = list.apply_pane(pane, at, Block::AIR, true).unwrap();
+            let b = list.apply_pane(pane, at, Block::AIR, false).unwrap();
+            if s == Block::COBWEB {
+                assert_eq!(b, Block::COBWEB, "the cobweb draws first");
+                cobwebs += 1;
+                continue;
+            }
+            assert_eq!(s, brown);
+            assert_eq!(b, pane);
+            straight += 1;
+            bent += 1;
+        }
+        assert!(cobwebs > 10 && straight > 10 && bent > 10);
+        // In the catalogue, some of an abandoned house's panes stand
+        // straight between two joins and some don't.
+        let lib = catalogue::library();
+        let (mut yes, mut no) = (0, 0);
+        for (i, t) in lib.templates.iter().enumerate() {
+            if !t.name.contains("zombie") {
+                continue;
+            }
+            for c in &t.cells {
+                if matches!(c.spec.base, jigsaw::Base::Block(b) if b.is_glass_pane()) {
+                    if straight_pane(i as u16, c.pos) { yes += 1 } else { no += 1 }
+                }
+            }
+        }
+        assert!(yes > 0, "{yes} straight, {no} not");
+    }
 }
 
 #[cfg(test)]
@@ -1406,5 +1678,28 @@ mod registration_tests {
         println!("{checked} generation 4 chests from {tables:?}");
         assert!(checked > 0);
         assert!(tables.iter().all(|t| t.starts_with("village/village_")));
+    }
+
+    /// R8b (GEN-05b): every generation 7 village's start piece centre lies
+    /// in a biome of its own style (`isValidBiome` at the jigsaw stub).
+    #[test]
+    fn generation_7_villages_stand_in_their_biome_at_the_start_piece() {
+        let g7 = Generator::with_generation(42, Dimension::Overworld, Generation::V7);
+        let (mut found, mut refused) = (0, 0);
+        for z in -8..=8 {
+            for x in -8..=8 {
+                let region = IVec2::new(x, z);
+                match (g7.villages.start(&g7, region), g7.villages.get(&g7, region)) {
+                    (_, Some(v)) => {
+                        assert_eq!(v.start_style(&g7), Some(v.style), "village in region {region}");
+                        found += 1;
+                    }
+                    (Some(_), None) => refused += 1,
+                    (None, None) => {}
+                }
+            }
+        }
+        println!("{found} generation 7 villages; {refused} candidates refused at their start piece");
+        assert!(found > 5);
     }
 }

@@ -59,6 +59,14 @@ impl GameMode {
         !matches!(self, Self::Spectator)
     }
 
+    /// v1.0 gap Track 8: portals take the player. `Player.tick` sets
+    /// `noPhysics` for spectators, so `isAffectedByBlocks` is false and
+    /// `checkInsideBlocks` never calls a Nether portal's, End portal's or
+    /// End gateway's `entityInside` for them (Java 26.3; MC-46421).
+    pub const fn uses_portals(self) -> bool {
+        !matches!(self, Self::Spectator)
+    }
+
     /// Hostile mobs cannot see Creative or Spectator players.
     pub const fn targetable(self) -> bool {
         self.is_survival()
@@ -192,14 +200,14 @@ pub const JAVA_RULES: [RuleDef; 59] = [
     boolean("advance_time", "doDaylightCycle", true, I),
     boolean("advance_weather", "doWeatherCycle", true, I),
     boolean("allow_entering_nether_using_portals", "allowEnteringNetherUsingPortals", true, I),
-    boolean("block_drops", "doTileDrops", true, P),
+    boolean("block_drops", "doTileDrops", true, I),
     boolean("block_explosion_drop_decay", "blockExplosionDropDecay", true, I),
     boolean("command_blocks_work", "enableCommandBlocks", true, M("unscheduled")),
     boolean("command_block_output", "commandBlockOutput", true, M("unscheduled")),
     boolean("drowning_damage", "drowningDamage", true, I),
     boolean("elytra_movement_check", "disableElytraMovementCheck", true, N("server anti-cheat")),
     boolean("ender_pearls_vanish_on_death", "enderPearlsVanishOnDeath", true, I),
-    boolean("entity_drops", "doEntityDrops", true, P),
+    boolean("entity_drops", "doEntityDrops", true, I),
     boolean("fall_damage", "fallDamage", true, I),
     boolean("fire_damage", "fireDamage", true, I),
     integer("fire_spread_radius_around_player", "fireSpreadRadiusAroundPlayer", 128, -1, i32::MAX, I),
@@ -215,7 +223,7 @@ pub const JAVA_RULES: [RuleDef; 59] = [
     integer("max_block_modifications", "commandModificationBlockLimit", 32768, 1, i32::MAX, N("no fill or clone")),
     integer("max_command_forks", "maxCommandForkCount", 65536, 0, i32::MAX, N("no functions")),
     integer("max_command_sequence_length", "maxCommandChainLength", 65536, 0, i32::MAX, N("no functions")),
-    integer("max_entity_cramming", "maxEntityCramming", 24, 0, i32::MAX, M("v0.17")),
+    integer("max_entity_cramming", "maxEntityCramming", 24, 0, i32::MAX, P),
     integer("max_minecart_speed", "minecartMaxSpeed", 8, 1, 1000, N("experimental minecart rewrite")),
     integer("max_snow_accumulation_height", "snowAccumulationHeight", 1, 0, 8, I),
     boolean("mob_drops", "doMobLoot", true, I),
@@ -226,7 +234,7 @@ pub const JAVA_RULES: [RuleDef; 59] = [
     integer("players_nether_portal_creative_delay", "playersNetherPortalCreativeDelay", 0, 0, i32::MAX, I),
     integer("players_nether_portal_default_delay", "playersNetherPortalDefaultDelay", 80, 0, i32::MAX, I),
     integer("players_sleeping_percentage", "playersSleepingPercentage", 100, 0, i32::MAX, I),
-    boolean("projectiles_can_break_blocks", "projectilesCanBreakBlocks", true, M("v0.12")),
+    boolean("projectiles_can_break_blocks", "projectilesCanBreakBlocks", true, I),
     boolean("pvp", "pvp", true, M("v1.x")),
     boolean("raids", "disableRaids", true, I),
     integer("random_tick_speed", "randomTickSpeed", 3, 0, i32::MAX, I),
@@ -424,6 +432,11 @@ pub enum ExplosionSource {
 }
 
 impl ExplosionSource {
+    /// Classifies a blast by its cause: TNT's, or else by the death message.
+    pub fn of(cause: crate::simulation::damage::Cause) -> Self {
+        if cause.tnt { Self::Tnt } else { Self::of_cause(cause.text) }
+    }
+
     /// Classifies a blast by the death message it carries.
     pub fn of_cause(cause: &str) -> Self {
         if cause.contains("TNT") {
@@ -491,6 +504,7 @@ impl GameRules {
             difficulty: crate::world::WorldRules::default().difficulty,
             max_snow_accumulation_height: self.int("max_snow_accumulation_height") as u8,
             spawn_wardens: self.bool("spawn_wardens"),
+            entity_drops: self.bool("entity_drops"),
         }
     }
 
@@ -532,7 +546,9 @@ impl GameRules {
     /// `ServerLevel.isAllowedToEnterPortal` for a trip from `from`: only
     /// entering the Nether is gated.
     pub fn portal_allows_trip_from(&self, from: crate::world::terrain::Dimension) -> bool {
-        from != crate::world::terrain::Dimension::Overworld || self.bool("allow_entering_nether_using_portals")
+        // `ServerLevel.isAllowedToEnterPortal`: only trips into the Nether
+        // ask the rule (from the Overworld, or from the End, R9).
+        from == crate::world::terrain::Dimension::Nether || self.bool("allow_entering_nether_using_portals")
     }
 
     /// Whether a death skips the death screen: `immediate_respawn`, except in
@@ -580,6 +596,9 @@ mod tests {
         assert!(GameMode::Creative.invulnerable() && GameMode::Creative.can_fly());
         assert!(GameMode::Spectator.invulnerable() && !GameMode::Spectator.can_interact());
         assert!(GameMode::Adventure.is_survival() && !GameMode::Adventure.can_build());
+        // v1.0 gap Track 8: only spectators pass through portals untouched.
+        assert!(!GameMode::Spectator.uses_portals());
+        assert!([GameMode::Survival, GameMode::Creative, GameMode::Adventure].iter().all(|m| m.uses_portals()));
     }
 
     /// Java 26.3 `GameRules.<clinit>` read from `server-26.3-classes.jar`:
@@ -967,29 +986,31 @@ mod tests {
     fn explosions_choose_block_interaction_and_decay_like_server_level_explode() {
         let rules = GameRules::default();
         let blast = |rules: &GameRules, cause: &str| rules.explosion(ExplosionSource::of_cause(cause));
+        // v1.0 gap Track 8d: TNT's message is "blew up"; its cause says it's TNT.
+        let tnt = |rules: &GameRules| rules.explosion(ExplosionSource::of(crate::simulation::damage::Cause::TNT));
         // Java defaults: mobs and blocks decay their drops, TNT does not.
         assert_eq!(
             blast(&rules, "was blown up by a creeper"),
             ExplosionRules { destroys_blocks: true, drop_decay: true }
         );
         assert_eq!(
-            blast(&rules, "was fireballed by a ghast"),
+            blast(&rules, "was blown up by a ghast"),
             ExplosionRules { destroys_blocks: true, drop_decay: true }
         );
-        assert_eq!(blast(&rules, "was blown up by TNT"), ExplosionRules { destroys_blocks: true, drop_decay: false });
+        assert_eq!(tnt(&rules), ExplosionRules { destroys_blocks: true, drop_decay: false });
         assert_eq!(
             blast(&rules, "was killed by [Intentional Game Design]"),
             ExplosionRules { destroys_blocks: true, drop_decay: true }
         );
         assert_eq!(
-            blast(&rules, "was blown up by an End crystal"),
+            blast(&rules, crate::simulation::damage::Cause::END_CRYSTAL.text),
             ExplosionRules { destroys_blocks: true, drop_decay: true }
         );
         let mut rules = GameRules::default();
         rules.set("mob_griefing", "false").unwrap();
         assert!(!blast(&rules, "was blown up by a creeper").destroys_blocks);
-        assert!(!blast(&rules, "was fireballed by a ghast").destroys_blocks);
-        assert!(blast(&rules, "was blown up by TNT").destroys_blocks, "TNT ignores mob_griefing");
+        assert!(!blast(&rules, "was blown up by a ghast").destroys_blocks);
+        assert!(tnt(&rules).destroys_blocks, "TNT ignores mob_griefing");
         assert!(blast(&rules, "was killed by [Intentional Game Design]").destroys_blocks);
         for (rule, cause) in [
             ("mob_explosion_drop_decay", "was blown up by a creeper"),
@@ -999,7 +1020,7 @@ mod tests {
             assert!(!blast(&rules, cause).drop_decay, "{rule}");
         }
         rules.set("tnt_explosion_drop_decay", "true").unwrap();
-        assert!(blast(&rules, "was blown up by TNT").drop_decay);
+        assert!(tnt(&rules).drop_decay);
     }
 
     #[test]
@@ -1017,6 +1038,8 @@ mod tests {
         rules.set("allow_entering_nether_using_portals", "false").unwrap();
         assert!(!rules.portal_allows_trip_from(Dimension::Overworld));
         assert!(rules.portal_allows_trip_from(Dimension::Nether), "leaving the Nether is never blocked");
+        // R9: a Nether portal in the End leads to the Nether, so the rule asks.
+        assert!(!rules.portal_allows_trip_from(Dimension::End));
     }
 
     #[test]
@@ -1046,6 +1069,7 @@ mod tests {
                 difficulty: 2,
                 max_snow_accumulation_height: 1,
                 spawn_wardens: true,
+                entity_drops: true,
             }
         );
     }

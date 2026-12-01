@@ -19,6 +19,7 @@ mod dialog;
 mod layout;
 pub(in crate::app) mod style;
 mod text_field;
+mod toast;
 
 use std::time::Instant;
 
@@ -29,8 +30,9 @@ use crate::render::ui::{Color, Ui, WHITE, rgb};
 
 pub(super) use clipboard::{Clipboard, SystemClipboard};
 pub(super) use dialog::{Confirm, Notice};
-pub(super) use layout::{FOOTER, HEADER, OptionList, centred_rows};
+pub(super) use layout::{FOOTER, HEADER, LIST_W, OptionList, centred_rows};
 pub(super) use text_field::TextField;
+pub(super) use toast::SystemToast;
 
 /// x, y, width, height in UI pixels.
 pub(super) type Rect = [f32; 4];
@@ -266,6 +268,12 @@ pub(super) trait Screen<H: Host>: 'static {
     /// Keyboard, controller or mouse focus moved to a widget, as Java's
     /// lists select the focused row and tab bars show the focused tab.
     fn focus(&mut self, _host: &mut H, _id: Self::Id) {}
+    /// R4: Enter in the text field `id` moves the focus to the field this
+    /// returns instead of activating it (the sign editor's next line,
+    /// `AbstractSignEditScreen.keyPressed`).
+    fn enter_focus(&self, _id: Self::Id) -> Option<Self::Id> {
+        None
+    }
     /// A slider was moved to `t` (0..1).
     fn slide(&mut self, _host: &mut H, _id: Self::Id, _t: f32) {}
     fn field(&mut self, _id: Self::Id) -> Option<&mut TextField> {
@@ -322,6 +330,19 @@ pub(super) trait Screen<H: Host>: 'static {
     fn blurs(&self) -> bool {
         true
     }
+    /// v1.0 gap Track 8d: Java's `Screen.isPauseScreen` (true unless a
+    /// screen says otherwise): a pause screen on top pauses an unshared
+    /// world; the sign editor and a lectern's book don't.
+    fn pauses(&self) -> bool {
+        true
+    }
+    /// v1.0 gap Track 8c: Java's `Screen.isAllowedInPortal`, which is
+    /// `isPauseScreen` unless a screen says otherwise: pause screens stay
+    /// open in a Nether portal, and the rest (the sign editor, a lectern's
+    /// book) close as the player stands in one.
+    fn allowed_in_portal(&self) -> bool {
+        self.pauses()
+    }
     /// Anything the widgets don't draw, under them. `scroll` is how far the
     /// list is scrolled, in UI pixels.
     fn draw(&self, _host: &H, _ui: &mut Ui, _size: Size, _scroll: f32) {}
@@ -368,6 +389,7 @@ pub(super) trait Dyn<H: Host> {
     fn activate_at(&mut self, host: &mut H, size: Size, index: usize) -> Step<H>;
     fn click_at(&mut self, host: &mut H, size: Size, index: usize) -> Step<H>;
     fn focus_at(&mut self, host: &mut H, size: Size, index: usize);
+    fn enter_focus_at(&self, host: &H, size: Size, index: usize) -> Option<usize>;
     fn slide_at(&mut self, host: &mut H, size: Size, index: usize, t: f32);
     fn field_at(&mut self, host: &H, size: Size, index: usize) -> Option<&mut TextField>;
     fn back_dyn(&mut self, host: &mut H) -> Step<H>;
@@ -378,6 +400,8 @@ pub(super) trait Dyn<H: Host> {
     fn initial_focus_at(&self, host: &H, size: Size) -> Option<usize>;
     fn draw_dyn(&self, host: &H, ui: &mut Ui, frame: &Frame);
     fn blurs_dyn(&self) -> bool;
+    fn allowed_in_portal_dyn(&self) -> bool;
+    fn pauses_dyn(&self) -> bool;
 }
 
 /// Scrolling widgets moved by `scroll` and hidden outside the list.
@@ -442,6 +466,12 @@ impl<H: Host, S: Screen<H>> Dyn<H> for S {
         }
     }
 
+    fn enter_focus_at(&self, host: &H, size: Size, index: usize) -> Option<usize> {
+        let widgets = self.widgets(host, size);
+        let next = self.enter_focus(widgets.get(index)?.id)?;
+        widgets.iter().position(|w| w.id == next && w.focusable())
+    }
+
     fn slide_at(&mut self, host: &mut H, size: Size, index: usize, t: f32) {
         if let Some(w) = self.widgets(host, size).get(index).filter(|w| w.enabled) {
             self.slide(host, w.id, t.clamp(0.0, 1.0));
@@ -475,6 +505,14 @@ impl<H: Host, S: Screen<H>> Dyn<H> for S {
 
     fn blurs_dyn(&self) -> bool {
         self.blurs()
+    }
+
+    fn allowed_in_portal_dyn(&self) -> bool {
+        self.allowed_in_portal()
+    }
+
+    fn pauses_dyn(&self) -> bool {
+        self.pauses()
     }
 
     fn initial_focus_at(&self, host: &H, size: Size) -> Option<usize> {
@@ -582,6 +620,12 @@ impl<H: Host> Stack<H> {
         !self.entries.is_empty()
     }
 
+    /// v1.0 gap Track 8d: whether the top screen is a pause screen
+    /// (`Minecraft.isPaused` reads only the current screen).
+    pub fn pauses(&self) -> bool {
+        self.entries.last().is_some_and(|e| e.screen.pauses_dyn())
+    }
+
     /// Whether the top screen wants the world behind it blurred.
     pub fn blurs(&self) -> bool {
         self.entries.last().is_some_and(|e| e.screen.blurs_dyn())
@@ -605,6 +649,19 @@ impl<H: Host> Stack<H> {
     /// The top screen, with its initial focus settled.
     fn top(&mut self, host: &H, size: Size) -> Option<&mut Entry<H>> {
         top(&mut self.entries, host, size)
+    }
+
+    /// v1.0 gap Track 8c: `LocalPlayer.handlePortalTransitionEffect`'s
+    /// `setScreen(null)` for a screen that isn't
+    /// [`Screen::allowed_in_portal`]: it closes as Escape would close it
+    /// (the sign editor keeps its text, as `removed()` sends it), and
+    /// every screen with it.
+    pub fn close_for_portal(&mut self, host: &mut H) -> Option<H::Out> {
+        let entry = self.entries.last_mut().filter(|e| !e.screen.allowed_in_portal_dyn())?;
+        let step = entry.screen.back_dyn(host);
+        let out = self.apply(step);
+        self.close();
+        out
     }
 
     /// Does what a screen would ask for, from outside the stack (the app
@@ -731,6 +788,11 @@ impl<H: Host> Stack<H> {
             && let Some(field) = entry.screen.field_at(host, size, i)
         {
             if matches!(key.code, KeyCode::Enter | KeyCode::NumpadEnter) {
+                if let Some(next) = entry.screen.enter_focus_at(host, size, i) {
+                    entry.focus = Some(next);
+                    notify_focus(entry, host, size, focus);
+                    return None;
+                }
                 if key.repeat {
                     return None;
                 }
@@ -928,9 +990,18 @@ fn neighbour(shape: &Shape, from: usize, nav: Nav) -> Option<usize> {
             // Rows ahead in the list come before anything outside it, so Down
             // from a wide row doesn't skip to a centred Done below the list.
             let leaves_list = f.scrolls && !s.scrolls;
-            Some((i, ((leaves_list, !overlaps), ahead + across * 2.0)))
+            // v1.0 R17b: up or down onto widgets overlapping this one, the
+            // nearest row comes first, then the nearest in it, so Down from
+            // a full-width row reaches the half-width one under it before a
+            // centred one further down (Java's `nextFocusPathInDirection`
+            // takes the closest child that way).
+            let score = if vertical && overlaps { (ahead.round(), across) } else { (ahead + across * 2.0, 0.0) };
+            Some((i, ((leaves_list, !overlaps), score)))
         })
-        .min_by(|a, b| a.1.0.cmp(&b.1.0).then(a.1.1.total_cmp(&b.1.1)))
+        .min_by(|a, b| {
+            let ((ka, (a0, a1)), (kb, (b0, b1))) = (a.1, b.1);
+            ka.cmp(&kb).then(a0.total_cmp(&b0)).then(a1.total_cmp(&b1))
+        })
         .map(|(i, _)| i)
 }
 

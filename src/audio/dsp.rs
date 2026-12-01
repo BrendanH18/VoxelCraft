@@ -239,6 +239,29 @@ pub fn fade(buf: &mut [f32], fade_in: usize, fade_out: usize) {
     }
 }
 
+/// R18: a looping sound instance's buffer: `buf` without its first `pre`
+/// samples (the filters' settling) becomes a seamless loop of `loop_len`
+/// samples, its next `xfade` samples crossfaded (equal power) over its head;
+/// then its mean is removed and its peak set to `peak`. A tone with whole
+/// cycles in `loop_len` needs no crossfade (`xfade` 0).
+pub fn finish_loop(buf: Vec<f32>, pre: usize, loop_len: usize, xfade: usize, peak: f32) -> Vec<f32> {
+    let buf = &buf[pre.min(buf.len())..];
+    let loop_len = loop_len.min(buf.len()).max(1);
+    let xfade = xfade.min(buf.len() - loop_len).min(loop_len);
+    let mut out = buf[..loop_len].to_vec();
+    for (i, s) in out.iter_mut().enumerate().take(xfade) {
+        let t = i as f32 / xfade as f32 * PI / 2.0;
+        *s = buf[i] * t.sin() + buf[loop_len + i] * t.cos();
+    }
+    let mean = out.iter().sum::<f32>() / out.len() as f32;
+    let max = out.iter().fold(0.0f32, |m, s| m.max((s - mean).abs()));
+    let g = peak / max.max(1e-9);
+    for s in out.iter_mut() {
+        *s = ((*s - mean) * g).clamp(-peak, peak);
+    }
+    out
+}
+
 /// Turns `buf` (which must be `loop_len + xfade` long) into a seamless loop
 /// of `loop_len` samples by equal-power crossfading its tail over its head,
 /// then removes DC and normalises the RMS to `rms`.

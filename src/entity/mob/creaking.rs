@@ -32,8 +32,22 @@ impl Mob {
             active = true;
         }
         let s = self.creaking.as_mut().unwrap();
+        let (was_active, could_move) = (s.active, s.can_move);
         s.active = active;
         s.can_move = !watched;
+        // R16c: `makeSound` for `activate` and `deactivate`, and `tick`'s
+        // `CREAKING_UNFREEZE` / `CREAKING_FREEZE` as `canMove` changes.
+        use crate::event_cues::Cue as C;
+        let pos = self.pos;
+        for (changed, cue) in [
+            (active != was_active, if active { C::CreakingActivate } else { C::CreakingDeactivate }),
+            (watched == could_move, if watched { C::CreakingFreeze } else { C::CreakingUnfreeze }),
+        ] {
+            if changed {
+                let sound = self.voice_cue(cue);
+                events.push(EntityEvent::Sound { sound, pos });
+            }
+        }
         if watched {
             self.stop_navigation();
             self.vel = DVec3::ZERO;
@@ -53,7 +67,7 @@ impl Mob {
         } else {
             target.pos
         };
-        let sees = line_of_sight(w, self.pos + DVec3::Y * 2.3, target.pos + DVec3::Y * 1.62);
+        let sees = line_of_sight(w, self.look_eye(), target.eye());
         let to = target.pos - self.pos;
         if goal == target.pos && to.length_squared() < 4. && sees && self.attack_cooldown <= 0. {
             self.attack_cooldown = 2.;
@@ -62,10 +76,14 @@ impl Mob {
                 player: target.id,
                 damage: 3.,
                 knockback: ((to * DVec3::new(1., 0., 1.)).normalize_or_zero() * 6.).as_vec3(),
-                cause: crate::simulation::damage::Cause::mob("was slain by a creaking"),
+                cause: crate::simulation::damage::Cause::mob("was slain by a creaking")
+                    .by(Some(crate::entity::trident::Owner::Mob(self.uid))),
                 java: Some(crate::knockback::Hit::melee(self.pos, target.pos, 0., 0.)),
             });
             events.push(EntityEvent::OwnerHurt { player: target.id, attacker: self.uid });
+            // R16c: `playAttackSound`'s `makeSound(CREAKING_ATTACK)`.
+            let sound = self.voice_cue(crate::event_cues::Cue::CreakingAttack);
+            events.push(EntityEvent::Sound { sound, pos: self.pos });
         }
         let speed = crate::entity::path::ground_speed(0.4);
         (self.pursue(w, goal, speed, sees, true, rng), speed)

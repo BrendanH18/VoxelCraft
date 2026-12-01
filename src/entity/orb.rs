@@ -21,8 +21,12 @@ const GRAVITY: f64 = 12.0;
 const PULL: f64 = 40.0;
 /// Java's 0.5 x 0.5 box.
 pub(crate) const SHAPE: Shape = Shape::new(0.25, 0.5);
-/// Same-sized orbs whose boxes come within this of each other merge.
+/// `scanForMerges`: same-sized orbs within this of an orb's box
+/// (`getBoundingBox().inflate(0.5)`) may merge into it.
 const MERGE_DIST: f64 = 0.5;
+/// `canMerge`: orbs merge only when their entity ids differ by a multiple
+/// of 40.
+pub const MERGE_ID_MODULUS: u32 = 40;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct XpOrb {
@@ -41,6 +45,24 @@ pub struct XpOrb {
     pub phase: f32,
     /// Java's `ExperienceOrb.health`: explosions take it, and at 0 the orb is gone.
     pub health: i32,
+    /// v1.0 final Track F2: ticks until it can use a portal again
+    /// (`Entity.portalCooldown`; saved since R9).
+    pub portal_cooldown: u16,
+    /// v1.0 final F9: `Entity.fallDistance` (not saved), for powder snow's
+    /// collision shape: falling adds up, landing resets it.
+    pub fall_distance: f64,
+    /// R9: Java's `yRot`, random from the constructor
+    /// (`setYRot(random.nextDouble() * 360)`), which a trip through an End
+    /// portal or a turned Nether portal turns the motion by. VoxelCraft
+    /// radians.
+    pub yaw: f32,
+    /// v1.0 R15b (AUT-04a): the orb's entity id (`Entity.getId`), which
+    /// `canMerge` compares modulo 40; 0 until [`super::Entities`] hands one
+    /// out. Not saved: Java's ids aren't either.
+    pub id: u32,
+    /// `Entity.tickCount`: `scanForMerges` runs when it is 1 more than a
+    /// multiple of 20. Not saved, as Java's isn't.
+    pub ticks: u32,
 }
 
 /// Health of a fresh orb (`ExperienceOrb.health`).
@@ -51,7 +73,21 @@ impl XpOrb {
     pub fn new(value: u32, pos: DVec3, rng: &mut Rng) -> Self {
         let vel = DVec3::new(rng.range(-4.0, 4.0) as f64, rng.range(0.0, 8.0) as f64, rng.range(-4.0, 4.0) as f64);
         let phase = rng.range(0.0, std::f32::consts::TAU);
-        Self { value, count: 1, pos, previous_pos: pos, vel, age: 0.0, phase, health: HEALTH }
+        Self {
+            portal_cooldown: 0,
+            value,
+            count: 1,
+            pos,
+            previous_pos: pos,
+            vel,
+            age: 0.0,
+            phase,
+            health: HEALTH,
+            fall_distance: 0.0,
+            yaw: super::item::random_yaw(phase),
+            id: 0,
+            ticks: 0,
+        }
     }
 
     /// `ExperienceOrb(level, pos, roughly, value)`: a fresh orb whose random
@@ -84,6 +120,7 @@ impl XpOrb {
     /// expired).
     pub fn update<W: MobWorld + ?Sized>(&mut self, dt: f64, world: &W, ctx: &Ctx) -> bool {
         self.age += dt as f32;
+        self.ticks = self.ticks.wrapping_add(1);
         if self.age >= LIFETIME || physics::touches_block(world, self.pos, SHAPE, |b| b.is_lava() || b.is_fire()) {
             return false;
         }
@@ -114,8 +151,17 @@ impl XpOrb {
             let f = 1.0 - to.length() / FOLLOW_DIST;
             self.vel += to.normalize_or_zero() * f * f * PULL * dt;
         }
-        let delta = self.vel * dt;
-        let hit = physics::move_box(world, &mut self.pos, &mut self.vel, delta, SHAPE);
+        let mut delta = self.vel * dt;
+        // v1.0 round 2 R1: cobwebs and powder snow (`makeStuckInBlock`).
+        let (min, max) = SHAPE.aabb(self.pos);
+        if let Some(stuck) = physics::stuck_multiplier(world, min, max, None) {
+            delta *= stuck;
+            self.vel = DVec3::ZERO;
+        }
+        let context = Some(physics::CollisionContext::entity(self.pos.y, self.fall_distance, false));
+        let start_y = self.pos.y;
+        let hit = physics::move_box_context(world, &mut self.pos, &mut self.vel, delta, SHAPE, context);
+        self.fall_distance = super::item::fallen(self.fall_distance, hit.on_ground, start_y, self.pos.y);
         // Java's drag: 0.98 per tick, and ground friction sideways.
         let side = if hit.on_ground { 0.6f64 * 0.98 } else { 0.98 }.powf(ticks);
         self.vel *= DVec3::new(side, 0.98f64.powf(ticks), side);
@@ -137,17 +183,21 @@ impl XpOrb {
     }
 
     /// `x,y,z,age,value,count` for the level file, then `,health` once hurt.
+    /// R9: then `,health,yaw` (Java's `Rotation`, degrees), then
+    /// `,pc=<ticks>` while its portal cooldown runs.
     pub fn serialize(&self) -> String {
         let p = self.pos;
-        let health = if self.health == HEALTH { String::new() } else { format!(",{}", self.health) };
-        format!("{:.3},{:.3},{:.3},{:.1},{},{}{health}", p.x, p.y, p.z, self.age, self.value, self.count)
+        let tail = format!(",{},{:.2}", self.health, crate::knockback::java_yaw_degrees(self.yaw));
+        let cooldown = super::portal_travel::cooldown_field(self.portal_cooldown);
+        format!("{:.3},{:.3},{:.3},{:.1},{},{}{tail}{cooldown}", p.x, p.y, p.z, self.age, self.value, self.count)
     }
 
     /// Restores a stationary orb, rejecting nonfinite positions and empty values or counts.
     pub fn deserialize(text: &str, rng: &mut Rng) -> Option<Self> {
-        let f: Vec<&str> = text.split(',').collect();
+        let mut f: Vec<&str> = text.split(',').collect();
+        let cooldown = super::portal_travel::take_cooldown_field(&mut f).unwrap_or(0);
         let (&[x, y, z, age, value, count], health) = (&f[..f.len().min(6)], f.get(6)) else { return None };
-        if f.len() > 7 {
+        if f.len() > 8 {
             return None;
         }
         let num = |s: &str| s.parse::<f64>().ok().filter(|v| v.is_finite());
@@ -158,42 +208,71 @@ impl XpOrb {
         if let Some(health) = health {
             orb.health = health.parse().ok().filter(|h| (1..=HEALTH).contains(h))?;
         }
+        orb.portal_cooldown = cooldown;
+        // Older records have no yaw: the fresh random one stands.
+        if let Some(yaw) = f.get(7) {
+            let degrees: f32 = yaw.parse().ok().filter(|y: &f32| y.is_finite())?;
+            orb.yaw = super::portal_travel::yaw_of_java(degrees);
+        }
         Some(orb)
     }
 }
 
-/// Merges orbs of the same value lying close together (the older one
-/// absorbs the younger's count).
-pub fn merge(orbs: &mut Vec<XpOrb>) {
-    merge_active(orbs, |_| true);
+/// `ExperienceOrb.canMerge(orb, id, value)`: ids a multiple of 40 apart
+/// (Java's `(orb.getId() - id) % 40 == 0`) and the same value.
+pub fn can_merge(orb: &XpOrb, id: u32, value: u32) -> bool {
+    (i64::from(orb.id) - i64::from(id)) % i64::from(MERGE_ID_MODULUS) == 0 && orb.value == value
 }
 
-pub(super) fn merge_active(orbs: &mut Vec<XpOrb>, active: impl Fn(DVec3) -> bool) {
-    let reach = SHAPE.half_width * 2.0 + MERGE_DIST;
-    let mut i = 0;
-    while i < orbs.len() {
-        if !active(orbs[i].pos) {
-            i += 1;
+/// `ExperienceOrb.scanForMerges` for the orb at `i`: it absorbs every other
+/// orb whose box meets its own grown by 0.5 and that [`can_merge`] with it,
+/// taking their counts and the younger age (`merge`). `active` says which
+/// orbs are in ticking chunks (the rest aren't in the level's lists).
+/// The list keeps its order (absorbed orbs are discarded, as Java's are);
+/// returns the scanning orb's index after the removals.
+pub(super) fn scan_for_merges(orbs: &mut Vec<XpOrb>, i: usize, active: impl Fn(DVec3) -> bool) -> usize {
+    let (pos, id, value) = (orbs[i].pos, orbs[i].id, orbs[i].value);
+    let (lo, hi) = SHAPE.aabb(pos);
+    let (lo, hi) = (lo - DVec3::splat(MERGE_DIST), hi + DVec3::splat(MERGE_DIST));
+    let mut j = 0;
+    let mut i = i;
+    while j < orbs.len() {
+        let (b_lo, b_hi) = SHAPE.aabb(orbs[j].pos);
+        if j != i
+            && active(orbs[j].pos)
+            && can_merge(&orbs[j], id, value)
+            && b_lo.cmplt(hi).all()
+            && b_hi.cmpgt(lo).all()
+        {
+            let b = orbs.remove(j);
+            if j < i {
+                i -= 1;
+            }
+            let a = &mut orbs[i];
+            a.count = a.count.saturating_add(b.count);
+            a.age = a.age.min(b.age);
             continue;
         }
-        let mut j = i + 1;
-        while j < orbs.len() {
-            let (a, b) = (&orbs[i], &orbs[j]);
-            if !active(b.pos) {
-                j += 1;
-                continue;
-            }
-            if a.value == b.value && (a.pos - b.pos).abs().cmplt(DVec3::splat(reach)).all() {
-                let b = orbs.swap_remove(j);
-                let a = &mut orbs[i];
-                a.count = a.count.saturating_add(b.count);
-                a.age = a.age.min(b.age);
-                continue;
-            }
-            j += 1;
-        }
-        i += 1;
+        j += 1;
     }
+    i
+}
+
+/// `ExperienceOrb.tryMergeToExisting`: an award of `value` at `pos` joins an
+/// orb whose box meets the block-sized box around `pos` and whose id
+/// [`can_merge`] with `id` (the level random's `nextInt(40)`): its count
+/// goes up by one and its age starts again. Returns whether one took it.
+pub fn try_merge_to_existing(orbs: &mut [XpOrb], pos: DVec3, value: u32, id: u32) -> bool {
+    let (lo, hi) = (pos - DVec3::splat(0.5), pos + DVec3::splat(0.5));
+    let Some(orb) = orbs.iter_mut().find(|o| {
+        let (o_lo, o_hi) = SHAPE.aabb(o.pos);
+        o_lo.cmplt(hi).all() && o_hi.cmpgt(lo).all() && can_merge(o, id, value)
+    }) else {
+        return false;
+    };
+    orb.count = orb.count.saturating_add(1);
+    orb.age = 0.0;
+    true
 }
 
 /// A player at `feet` absorbs one touching orb if their pickup cooldown
@@ -307,7 +386,11 @@ mod tests {
         let mut rng = Rng::new(4);
         let at = |value, x: f64, rng: &mut Rng| XpOrb::new(value, DVec3::new(x, 10.0, 0.0), rng);
         let mut orbs = vec![at(3, 0.0, &mut rng), at(3, 0.4, &mut rng), at(7, 0.2, &mut rng), at(3, 5.0, &mut rng)];
-        merge(&mut orbs);
+        // Ids 1, 41, 81 and 121: all a multiple of 40 apart.
+        for (n, o) in orbs.iter_mut().enumerate() {
+            o.id = 1 + 40 * n as u32;
+        }
+        assert_eq!(scan_for_merges(&mut orbs, 0, |_| true), 0);
         let mut counts: Vec<(u32, u32)> = orbs.iter().map(|o| (o.value, o.count)).collect();
         counts.sort();
         assert_eq!(counts, [(3, 1), (3, 2), (7, 1)]);
@@ -326,6 +409,37 @@ mod tests {
         assert_eq!(xp.total, 13);
         assert_eq!(ticks, 5, "three orbs, one every two ticks");
         assert!(absorb(&mut orbs, feet, &mut xp, &mut Default::default(), 0).is_none());
+    }
+
+    /// v1.0 R15b (AUT-04a): `canMerge` takes ids a multiple of 40 apart, so
+    /// most neighbours stay apart; `tryMergeToExisting` adds an award to a
+    /// matching orb in the block around it and restarts its age.
+    #[test]
+    fn orbs_merge_only_with_ids_forty_apart() {
+        let mut rng = Rng::new(9);
+        let at = |x: f64, id: u32, rng: &mut Rng| XpOrb { id, ..XpOrb::new(3, DVec3::new(x, 10.0, 0.0), rng) };
+        let mut orbs = vec![at(0.0, 5, &mut rng), at(0.3, 6, &mut rng), at(0.6, 45, &mut rng), at(0.2, 85, &mut rng)];
+        scan_for_merges(&mut orbs, 0, |_| true);
+        let mut left: Vec<(u32, u32)> = orbs.iter().map(|o| (o.id, o.count)).collect();
+        left.sort();
+        assert_eq!(left, [(5, 3), (6, 1)]);
+        // A scan from the other side: an id below the scanner's still counts.
+        let mut orbs = vec![at(0.3, 5, &mut rng), at(0.0, 45, &mut rng)];
+        assert_eq!(scan_for_merges(&mut orbs, 1, |_| true), 0);
+        assert_eq!((orbs.len(), orbs[0].id, orbs[0].count), (1, 45, 2));
+        // Out of reach: boxes more than half a block apart.
+        let mut orbs = vec![at(0.0, 5, &mut rng), at(1.0, 45, &mut rng)];
+        scan_for_merges(&mut orbs, 0, |_| true);
+        assert_eq!(orbs.len(), 2);
+        assert!(can_merge(&at(0.0, 7, &mut rng), 47, 3) && !can_merge(&at(0.0, 7, &mut rng), 46, 3));
+        assert!(!can_merge(&at(0.0, 7, &mut rng), 47, 4), "values differ");
+
+        let mut orbs = vec![at(0.0, 13, &mut rng)];
+        orbs[0].age = 30.0;
+        assert!(!try_merge_to_existing(&mut orbs, DVec3::new(0.0, 10.2, 0.0), 3, 12));
+        assert!(!try_merge_to_existing(&mut orbs, DVec3::new(0.8, 10.2, 0.0), 3, 13), "out of the box");
+        assert!(try_merge_to_existing(&mut orbs, DVec3::new(0.5, 10.2, 0.0), 3, 13));
+        assert_eq!((orbs[0].count, orbs[0].age), (2, 0.0));
     }
 
     #[test]

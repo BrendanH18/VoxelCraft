@@ -44,6 +44,14 @@ pub enum Command {
     /// `recipes [all|craftable] [query]`: the known recipes the book shows.
     Recipes(Option<bool>, String),
     Chest(bool, usize),
+    /// v1.0 gap track 6b: `bundle <slot> [stack]`: the right click with an
+    /// empty cursor on the bundle in inventory slot 0..36 (hotbar first),
+    /// with tooltip cell `stack` picked as the wheel picks it (0 the front;
+    /// none takes the front), the stack going into the inventory.
+    Bundle(usize, Option<usize>),
+    /// v1.0 final track F1: `slot ...`, Java's container clicks on the
+    /// agent's own inventory screen ([`SlotAction`]).
+    Slot(SlotAction),
     /// `sign x y z front|back ["line", ...]`: one side's text, as the sign
     /// edit screen's Done sends it (`ServerboundSignUpdatePacket`).
     Sign(IVec3, bool, [String; 4]),
@@ -57,17 +65,28 @@ pub enum Command {
     Summon(crate::entity::MobKind, PositionSpec),
     SummonLightning(PositionSpec),
     Mode(GameMode),
+    /// v1.0 R17d: Java's `/defaultgamemode` (`DefaultGameModeCommands`):
+    /// the world's game type, which new players start in.
+    DefaultGameMode(GameMode),
     /// Java's `/tp`: a position, then optionally a rotation or a `facing`
     /// target.
     Teleport(PositionSpec, Option<Turn>),
     /// Java's `/rotate` (added in 1.21.2).
     Rotate(Turn),
-    SpawnPoint(PositionSpec),
+    /// v1.0 R2: with `/spawnpoint`'s optional rotation (yaw, pitch).
+    SpawnPoint(PositionSpec, Option<(Coordinate, Coordinate)>),
     SetBlock(IVec3, Block),
+    /// R15c (AUT-01b): `/setblock … destroy`: the block there is broken
+    /// first (`Level.destroyBlock(pos, true)`: drops, `block_destroy`).
+    SetBlockDestroy(IVec3, Block),
+    /// R15c: `/setblock … keep`: only into an empty block.
+    SetBlockKeep(IVec3, Block),
     Time(f64),
     TimeAdd(i64),
     TimeQuery(TimeQuery),
-    Weather(WeatherKind),
+    /// v1.0 second gap round R15: with Java's optional duration in ticks
+    /// (`TimeArgument.time(1)`).
+    Weather(WeatherKind, Option<i32>),
     Difficulty(Difficulty),
     GameRule {
         name: String,
@@ -161,6 +180,7 @@ const COMMAND_NAMES: &[&str] = &[
     "kill",
     "summon",
     "gamemode",
+    "defaultgamemode",
     "tp",
     "teleport",
     "rotate",
@@ -196,6 +216,25 @@ const COMMAND_NAMES: &[&str] = &[
     "recipe",
     "recipes",
 ];
+
+/// v1.0 final track F1: a click on the agent's own inventory screen, by
+/// Java `Inventory` index (0..35 hotbar first, 36..39 the armour from the
+/// boots up, 40 the off-hand), with the screen's cursor stack.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SlotAction {
+    /// `slot click <slot> [right]` (`PICKUP`).
+    Click(usize, bool),
+    /// `slot drag even|one|clone <slot>...` (`QUICK_CRAFT`).
+    Drag(crate::inventory::clicks::Drag, Vec<usize>),
+    /// `slot collect <slot>`: the double click (`PICKUP_ALL`).
+    Collect(usize),
+    /// `slot swap <slot> 1..9|offhand` (`SWAP`).
+    Swap(usize, Option<usize>),
+    /// `slot throw <slot> [all]` (`THROW`).
+    Throw(usize, bool),
+    /// `slot toss [one]`: the cursor stack thrown, as a click outside.
+    Toss(bool),
+}
 
 /// One Java command coordinate: absolute, or relative to the executor.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -340,6 +379,19 @@ impl Turn {
     }
 }
 
+/// v1.0 R2: `SetSpawnCommand.setSpawn`'s stored angle, in Java degrees:
+/// `rotation.getRotation(source)` (`~` counts from the player's look; none
+/// given is `ZERO_ROTATION`), the yaw wrapped and the pitch kept within 90.
+pub fn spawn_angle(rotation: Option<(Coordinate, Coordinate)>, player: &Player) -> [f32; 2] {
+    let Some((yaw, pitch)) = rotation else { return [0.0; 2] };
+    let (now_yaw, now_pitch) = java_rotation(player.yaw, player.pitch);
+    let angle = |c: Coordinate, now: f64| match c {
+        Coordinate::Absolute(v) => v,
+        Coordinate::Relative(v) => now + v,
+    };
+    [wrap_degrees(angle(yaw, now_yaw)) as f32, angle(pitch, now_pitch).clamp(-90.0, 90.0) as f32]
+}
+
 /// Java's `/tp`: moves the player to `pos`, then applies `turn`. Nothing
 /// changes when the position or the turn is invalid.
 pub fn teleport(player: &mut Player, pos: PositionSpec, turn: Option<Turn>) -> Result<(), String> {
@@ -432,7 +484,13 @@ impl EffectChange {
         match self {
             EffectChange::Give(effect, ticks, amp, particles) => {
                 let instance = effects::Active::new(effect, amp, ticks.max(1)).with_flags(false, particles, particles);
-                let (damage, changed) = vitals.give_effect(instance);
+                // v1.0 R2: `addEffect` keeps an instantaneous effect too; it
+                // heals or hurts on each tick it lasts.
+                let (damage, changed) = if effect.is_instant() {
+                    (0.0, !vitals.is_dead() && vitals.effects.add_lasting(instance))
+                } else {
+                    vitals.give_effect(instance)
+                };
                 if !changed {
                     return Err(GIVE_FAILED.into());
                 }
@@ -498,6 +556,27 @@ fn ticks(text: &str) -> Result<u32, String> {
     text.parse::<u32>().ok().filter(|n| (1..=200).contains(n)).ok_or_else(|| "ticks must be 1..200".into())
 }
 
+/// v1.0 second gap round R15: Java's `TimeArgument.parse` with a minimum
+/// of 1: a number (`readFloat`) and a unit, `d` (24000 ticks), `s` (20),
+/// `t` or none (1), rounded with `Math.round`.
+pub fn parse_duration(token: &str) -> Result<i32, String> {
+    let split = token.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-')).unwrap_or(token.len());
+    let (number, unit) = token.split_at(split);
+    let value: f32 = number.parse().map_err(|_| format!("Expected a number, got '{token}'"))?;
+    let factor = match unit {
+        "d" => 24_000.0,
+        "s" => 20.0,
+        "t" | "" => 1.0,
+        _ => return Err("Invalid unit".into()),
+    };
+    // `Math.round(float)`: `floor(x + 0.5)`, saturating.
+    let ticks = (value * factor + 0.5).floor().clamp(i32::MIN as f32, i32::MAX as f32) as i32;
+    if ticks < 1 {
+        return Err(format!("The tick count must not be less than 1, found {ticks}"));
+    }
+    Ok(ticks)
+}
+
 fn parse_time_fraction(token: &str) -> Result<f64, String> {
     match token {
         "day" => Ok(1_000.0 / 24_000.0),
@@ -556,7 +635,7 @@ pub fn tab_complete(input: &str) -> Option<String> {
     };
     let completed = match stem.first().copied().unwrap_or("") {
         "" => complete_options(COMMAND_NAMES, partial)?,
-        "gamemode" if stem.len() <= 1 => {
+        "gamemode" | "defaultgamemode" if stem.len() <= 1 => {
             complete_options(&["survival", "creative", "adventure", "spectator"], partial)?
         }
         "difficulty" if stem.len() <= 1 => complete_options(&["peaceful", "easy", "normal", "hard"], partial)?,
@@ -828,6 +907,39 @@ impl Command {
             ["chest", action @ ("take" | "put"), slot] => {
                 Self::Chest(*action == "take", slot.parse::<usize>().ok().filter(|n| *n < 27).ok_or_else(bad)?)
             }
+            ["bundle", slot] => Self::Bundle(slot.parse::<usize>().ok().filter(|n| *n < 36).ok_or_else(bad)?, None),
+            ["bundle", slot, pick] => Self::Bundle(
+                slot.parse::<usize>().ok().filter(|n| *n < 36).ok_or_else(bad)?,
+                Some(pick.parse::<usize>().ok().filter(|n| *n < crate::content::bundle::SHOWN_MAX).ok_or_else(bad)?),
+            ),
+            ["slot", rest @ ..] => {
+                use crate::inventory::clicks::Drag;
+                let slot = |w: &str| w.parse::<usize>().ok().filter(|n| *n <= 40).ok_or_else(bad);
+                Self::Slot(match rest {
+                    ["click", s] => SlotAction::Click(slot(s)?, false),
+                    ["click", s, "right"] => SlotAction::Click(slot(s)?, true),
+                    ["drag", kind, slots @ ..] if !slots.is_empty() && slots.len() <= 41 => SlotAction::Drag(
+                        match *kind {
+                            "even" => Drag::Even,
+                            "one" => Drag::One,
+                            "clone" => Drag::Clone,
+                            _ => return Err(bad()),
+                        },
+                        slots.iter().map(|w| slot(w)).collect::<Result<_, _>>()?,
+                    ),
+                    ["collect", s] => SlotAction::Collect(slot(s)?),
+                    ["swap", s, "offhand"] => SlotAction::Swap(slot(s)?, None),
+                    ["swap", s, k] => SlotAction::Swap(
+                        slot(s)?,
+                        Some(k.parse::<usize>().ok().filter(|k| (1..=9).contains(k)).ok_or_else(bad)? - 1),
+                    ),
+                    ["throw", s] => SlotAction::Throw(slot(s)?, false),
+                    ["throw", s, "all"] => SlotAction::Throw(slot(s)?, true),
+                    ["toss"] => SlotAction::Toss(false),
+                    ["toss", "one"] => SlotAction::Toss(true),
+                    _ => return Err(bad()),
+                })
+            }
             ["drop"] => Self::Drop,
             ["respawn"] => Self::Respawn,
             ["leave"] => Self::Leave,
@@ -855,20 +967,24 @@ impl Command {
             ["gamemode", name] => Self::Mode(GameMode::from_name(name).ok_or_else(bad)?),
             ["gamemode", name, "@s" | "@p"] => Self::Mode(GameMode::from_name(name).ok_or_else(bad)?),
             ["gamemode", "@s" | "@p", name] => Self::Mode(GameMode::from_name(name).ok_or_else(bad)?),
+            ["defaultgamemode", name] => Self::DefaultGameMode(GameMode::from_name(name).ok_or_else(bad)?),
             // Java's target-less `/tp <location>` takes no rotation.
             ["tp" | "teleport", x, y, z] => Self::Teleport(PositionSpec::parse_centered(x, y, z)?, None),
             ["tp" | "teleport", "@s" | "@p", x, y, z, turn @ ..] => {
                 Self::Teleport(PositionSpec::parse_centered(x, y, z)?, parse_turn(turn)?)
             }
             ["rotate", "@s" | "@p", turn @ ..] => Self::Rotate(parse_turn(turn)?.ok_or_else(bad)?),
-            ["spawnpoint"] | ["spawnpoint", "@s" | "@p"] => Self::SpawnPoint(PositionSpec([
-                Coordinate::Relative(0.0),
-                Coordinate::Relative(0.0),
-                Coordinate::Relative(0.0),
-            ])),
+            ["spawnpoint"] | ["spawnpoint", "@s" | "@p"] => Self::SpawnPoint(
+                PositionSpec([Coordinate::Relative(0.0), Coordinate::Relative(0.0), Coordinate::Relative(0.0)]),
+                None,
+            ),
             ["spawnpoint", x, y, z] | ["spawnpoint", "@s" | "@p", x, y, z] => {
-                Self::SpawnPoint(PositionSpec::parse(x, y, z)?)
+                Self::SpawnPoint(PositionSpec::parse(x, y, z)?, None)
             }
+            ["spawnpoint", "@s" | "@p", x, y, z, yaw, pitch] => Self::SpawnPoint(
+                PositionSpec::parse(x, y, z)?,
+                Some((Coordinate::parse(yaw)?, Coordinate::parse(pitch)?)),
+            ),
             ["setworldspawn"] | ["setworldspawn", "@s" | "@p"] => Self::SetWorldSpawn(PositionSpec([
                 Coordinate::Relative(0.0),
                 Coordinate::Relative(0.0),
@@ -877,8 +993,14 @@ impl Command {
             ["setworldspawn", x, y, z] | ["setworldspawn", "@s" | "@p", x, y, z] => {
                 Self::SetWorldSpawn(PositionSpec::parse(x, y, z)?)
             }
-            ["setblock", x, y, z, name] => {
+            ["setblock", x, y, z, name] | ["setblock", x, y, z, name, "replace"] => {
                 Self::SetBlock(xyz(x, y, z)?.floor().as_ivec3(), Block::from_name(name).ok_or_else(bad)?)
+            }
+            ["setblock", x, y, z, name, "destroy"] => {
+                Self::SetBlockDestroy(xyz(x, y, z)?.floor().as_ivec3(), Block::from_name(name).ok_or_else(bad)?)
+            }
+            ["setblock", x, y, z, name, "keep"] => {
+                Self::SetBlockKeep(xyz(x, y, z)?.floor().as_ivec3(), Block::from_name(name).ok_or_else(bad)?)
             }
             ["time", "set", t] => Self::Time(parse_time_fraction(t)?),
             ["time", "add", n] => Self::TimeAdd(n.parse::<i64>().map_err(|_| "time add needs an integer".to_string())?),
@@ -890,9 +1012,12 @@ impl Command {
             ["time", "night"] => Self::Time(parse_time_fraction("night")?),
             ["time", "midnight"] => Self::Time(parse_time_fraction("midnight")?),
             ["time", n] => Self::Time(parse_time_fraction(n)?),
-            ["weather", "clear"] => Self::Weather(WeatherKind::Clear),
-            ["weather", "rain"] => Self::Weather(WeatherKind::Rain),
-            ["weather", "thunder"] => Self::Weather(WeatherKind::Thunder),
+            ["weather", "clear"] => Self::Weather(WeatherKind::Clear, None),
+            ["weather", "rain"] => Self::Weather(WeatherKind::Rain, None),
+            ["weather", "thunder"] => Self::Weather(WeatherKind::Thunder, None),
+            ["weather", "clear", t] => Self::Weather(WeatherKind::Clear, Some(parse_duration(t)?)),
+            ["weather", "rain", t] => Self::Weather(WeatherKind::Rain, Some(parse_duration(t)?)),
+            ["weather", "thunder", t] => Self::Weather(WeatherKind::Thunder, Some(parse_duration(t)?)),
             ["difficulty", name] => Self::Difficulty(Difficulty::from_name(name).ok_or_else(bad)?),
             ["gamerule", name] => Self::GameRule { name: name.to_string(), value: None },
             ["gamerule", name, value] => Self::GameRule { name: name.to_string(), value: Some(value.to_string()) },
@@ -1013,10 +1138,13 @@ impl Command {
                 | Self::Summon(..)
                 | Self::SummonLightning(..)
                 | Self::Mode(..)
+                | Self::DefaultGameMode(..)
                 | Self::Teleport(..)
                 | Self::Rotate(..)
                 | Self::SpawnPoint(..)
                 | Self::SetBlock(..)
+                | Self::SetBlockDestroy(..)
+                | Self::SetBlockKeep(..)
                 | Self::Time(..)
                 | Self::Weather(..)
                 | Self::TimeAdd(..)
@@ -1027,6 +1155,70 @@ impl Command {
                 | Self::Enchant(..)
         )
     }
+}
+
+/// v1.0 R17d: Java's command permission levels (`PermissionLevel`): a
+/// player's level decides which commands exist for them at all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PermissionLevel {
+    /// `LEVEL_ALL`: every player.
+    All,
+    /// `LEVEL_MODERATORS`.
+    Moderators,
+    /// `LEVEL_GAMEMASTERS`: the commands Allow Cheats unlocks.
+    Gamemasters,
+    /// `LEVEL_ADMINS`.
+    Admins,
+    /// `LEVEL_OWNERS`: the single-player owner with commands allowed.
+    Owners,
+}
+
+impl PermissionLevel {
+    /// `IntegratedServer.getProfilePermissions`: the world's owner is an
+    /// operator (`OWNER`) while the world allows commands, else level 0.
+    pub fn owner(allow_commands: bool) -> Self {
+        if allow_commands { Self::Owners } else { Self::All }
+    }
+
+    /// `IntegratedServer.getCustomPermissionLevel`: another player (a LAN
+    /// guest or CLI agent) gets `GAMEMASTER` only while the world allows
+    /// commands and the host gave guests command access.
+    pub fn guest(allow_commands: bool, command_access: bool) -> Self {
+        if allow_commands && command_access { Self::Gamemasters } else { Self::All }
+    }
+
+    /// The level a command line needs, by its root literal as Java's
+    /// `requires(Commands.hasPermission(..))` sets it. VoxelCraft's own
+    /// player actions (`observe`, `move`, `trade`, ...) and client commands
+    /// (`splitscreen`) need none; `dimension` needs what Java's
+    /// `/execute in` does and `pvp` what the `pvp` game rule does.
+    pub fn required(input: &str) -> Self {
+        let name = input.trim().trim_start_matches('/').split_whitespace().next().unwrap_or("");
+        match name {
+            "give" | "clear" | "kill" | "summon" | "gamemode" | "defaultgamemode" | "tp" | "teleport" | "rotate"
+            | "spawnpoint" | "setworldspawn" | "setblock" | "time" | "weather" | "difficulty" | "gamerule"
+            | "locate" | "xp" | "experience" | "effect" | "enchant" | "say" | "dimension" | "pvp" => Self::Gamemasters,
+            "kick" => Self::Admins,
+            "save-all" | "stop" => Self::Owners,
+            // `help`, `list` (`players`), `seed` (level 0 on an integrated
+            // server) and everything that isn't a Java command.
+            _ => Self::All,
+        }
+    }
+
+    /// Whether a player at this level can run `input`.
+    pub fn allows(self, input: &str) -> bool {
+        Self::required(input) <= self
+    }
+}
+
+/// v1.0 R17d: what Java prints when a command doesn't exist for the player
+/// (`Commands.finishParsing` with `dispatcherUnknownCommand`): the
+/// message, then the context up to the cursor, which is 0 because the root
+/// literal never matched, so the whole input is marked.
+pub fn unknown_command(input: &str) -> [String; 2] {
+    let command = input.trim().trim_start_matches('/');
+    ["Unknown or incomplete command. See below for error".into(), format!("{command}<--[HERE]")]
 }
 
 #[cfg(test)]

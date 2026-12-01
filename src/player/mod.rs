@@ -83,6 +83,10 @@ pub struct Player {
     pub jumped: bool,
     /// On a ladder, vine or scaffolding (`onClimbable`): falls are broken.
     pub climbing: bool,
+    /// v1.0 final F8: `LivingEntity.lastClimbablePos`, the cell `onClimbable`
+    /// last found, forgotten once standing on the ground. Not saved (nor is
+    /// Java's).
+    pub last_climbable: Option<glam::IVec3>,
     /// Stuck in a cobweb, berry bush or powder snow (`makeStuckInBlock`): falls are broken.
     pub in_web: bool,
     /// Java HoneyBlock.entityInside reset fall distance this tick.
@@ -107,8 +111,25 @@ pub struct Player {
     pub soul: soul_speed::SoulSpeed,
     /// Minecart this player is riding.
     pub vehicle: Option<u32>,
+    /// v1.0 R15b (ENV-01b): `LocalPlayer.handsBusy`, set each ride tick
+    /// while steering a boat with any movement key down: no attacks, block
+    /// breaking or uses start, and the first-person hands go down. Not saved.
+    pub hands_busy: bool,
     /// v0.16 Track B: gliding on elytra (`isFallFlying`, shared flag 7).
     pub fall_flying: bool,
+    /// v1.0 round 2 R1: in a bed (`isSleeping`), set by the session; the
+    /// pose becomes `SLEEPING`.
+    pub sleeping: bool,
+    /// v1.0 round 2 R1: `getBedOrientation`, the bed's foot-to-head facing
+    /// while sleeping in a whole bed, for the camera and the model.
+    pub bed_facing: Option<crate::world::block::Facing>,
+    /// v1.0 round 2 R1: Riptide's spin (`isAutoSpinAttack`), set by the
+    /// session; the pose becomes `SPIN_ATTACK`.
+    pub spin_attack: bool,
+    /// v1.0 round 2 R1: the collision boxes of the entities near this player
+    /// that it collides with (`getEntityCollisions`; see
+    /// `Entities::solid_boxes_for`), filled in by the game before each tick.
+    pub solid_entities: Vec<(DVec3, DVec3)>,
     /// Ticks since gliding began (`getFallFlyingTicks`); zero on foot.
     pub fall_fly_ticks: u32,
     /// `fly_into_wall` damage the last tick's glide took from a wall.
@@ -122,6 +143,9 @@ pub struct Player {
     /// v1.0 Track 9: the Auto-Jump option (`autoJump`), copied in by the
     /// client that drives this player (`LocalPlayer.autoJumpEnabled`).
     pub auto_jump: bool,
+    /// v1.0 round 2 R1: the Sprint Window option (`sprintWindow`), copied
+    /// in by the client that drives this player: ticks to double-tap forward.
+    pub sprint_window: u8,
     /// v1.0 Track 9: `Camera.eyeHeightOld` and `eyeHeight`: the camera's
     /// eye height eases halfway to the pose's each tick (sneaking).
     camera_eye: (f64, f64),
@@ -130,6 +154,55 @@ pub struct Player {
     eye_height_before: f64,
     /// Java movement state carried between ticks.
     motion: travel::Motion,
+    /// R18: arrows and bee stingers stuck in the player
+    /// (`LivingEntity.getArrowCount`, `getStingerCount`), drawn by
+    /// `ArrowLayer` and `BeeStingerLayer`, and their shedding timers
+    /// (`removeArrowTime`, `removeStingerTime`). Java keeps them in synced
+    /// entity data, not the save, so they aren't saved.
+    pub stuck: StuckInBody,
+}
+
+/// R18: what [`Player::stuck`] holds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StuckInBody {
+    pub arrows: i32,
+    pub stingers: i32,
+    /// What places them (`StuckInBodyLayer` seeds its random with the
+    /// entity id): the player's id here.
+    pub seed: i64,
+    pub remove_arrow_time: i32,
+    pub remove_stinger_time: i32,
+}
+
+impl StuckInBody {
+    /// `LivingEntity.tick`'s server side: while any are stuck, one falls
+    /// out every `20 × (30 − count)` ticks (the timer is set when it runs
+    /// out, so the first goes after that many ticks).
+    pub fn tick(&mut self) {
+        fn shed(count: &mut i32, timer: &mut i32) {
+            if *count > 0 {
+                if *timer <= 0 {
+                    *timer = 20 * (30 - *count);
+                }
+                *timer -= 1;
+                if *timer <= 0 {
+                    *count -= 1;
+                }
+            }
+        }
+        shed(&mut self.arrows, &mut self.remove_arrow_time);
+        shed(&mut self.stingers, &mut self.remove_stinger_time);
+    }
+
+    /// `AbstractArrow.onHitEntity`: an arrow without Piercing that hurt.
+    pub fn add_arrow(&mut self) {
+        self.arrows = self.arrows.saturating_add(1);
+    }
+
+    /// `Bee.doHurtTarget`: a sting that hurt.
+    pub fn add_stinger(&mut self) {
+        self.stingers = self.stingers.saturating_add(1);
+    }
 }
 
 /// What status effects and equipment do to movement.
@@ -175,6 +248,7 @@ impl Player {
             descending: self.sneaking,
             fall_distance: self.motion.fall_distance,
             leather_boots: self.leather_boots,
+            falling_block: false,
         }
     }
     pub fn new(pos: DVec3) -> Self {
@@ -197,6 +271,7 @@ impl Player {
             eye_was_in_water: false,
             jumped: false,
             climbing: false,
+            last_climbable: None,
             in_web: false,
             honey_sliding: false,
             honey_landed: false,
@@ -210,6 +285,7 @@ impl Player {
             modifiers: Modifiers::default(),
             soul: Default::default(),
             vehicle: None,
+            hands_busy: false,
             fall_flying: false,
             fall_fly_ticks: 0,
             kinetic_damage: 0.0,
@@ -217,9 +293,15 @@ impl Player {
             elytra_rot: [ELYTRA_REST; 2],
             fov: (1.0, 1.0),
             auto_jump: false,
+            sprint_window: 7,
+            sleeping: false,
+            bed_facing: None,
+            spin_attack: false,
+            solid_entities: Vec::new(),
             camera_eye: (EYE_HEIGHT, EYE_HEIGHT),
             eye_height_before: EYE_HEIGHT,
             motion: Default::default(),
+            stuck: StuckInBody::default(),
         }
     }
 

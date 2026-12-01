@@ -57,6 +57,10 @@ pub const fn pair(id: u16) -> Option<(u16, bool)> {
     if let Some(p) = super::gen5_blocks::water_pair(id) {
         return Some(p);
     }
+    // v1.0 second gap round R6c: dripleaves' turned states.
+    if let Some(p) = super::model_states::water_pair(id) {
+        return Some(p);
+    }
     family_pair(id)
 }
 

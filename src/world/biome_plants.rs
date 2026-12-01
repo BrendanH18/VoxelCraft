@@ -156,7 +156,9 @@ pub const fn fire_odds(b: Block) -> Option<(u8, u8)> {
 
 /// Plants that placing another block overwrites.
 pub const fn replaceable(b: Block) -> bool {
-    matches!(b.0, 10006..=10008)
+    // v1.0 R15b (AUT-04b): `Properties.replaceable()` on leaf litter and
+    // bushes too, as on dry grass.
+    matches!(b.0, LITTER_FIRST..FLOWERS_FIRST | 10004 | 10006..=10008)
 }
 
 /// What breaking gives (`Some(None)`: nothing without shears); `None` for
@@ -232,7 +234,8 @@ impl World {
                 true
             }
             BoneMeal::Drop(item) => {
-                self.drops.push((p, Stack::new(item, 1)));
+                // `FlowerBedBlock.performBonemeal`'s `popResource` (v1.0 R2).
+                self.pop_resource(p, Stack::new(item, 1));
                 true
             }
             BoneMeal::Tall => {
@@ -257,6 +260,21 @@ pub fn palette_ids() -> impl Iterator<Item = u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v1.0 R15b (AUT-04b): placement overwrites what Java 26.3's
+    /// `Properties.replaceable()` (or a `canBeReplaced` of its own) allows:
+    /// leaf litter, bushes and dry grass, sculk veins (`MultifaceBlock`), not
+    /// pale hanging moss or firefly bushes.
+    #[test]
+    fn placement_replaces_what_java_marks_replaceable() {
+        for b in [LEAF_LITTER, Block(LITTER_FIRST + 15), BUSH, SHORT_DRY_GRASS, TALL_DRY_GRASS] {
+            assert!(b.is_replaceable(), "{}", b.0);
+        }
+        for b in [FIREFLY_BUSH, WILDFLOWERS, ob::PALE_HANGING_MOSS, ob::PALE_HANGING_MOSS_TIP] {
+            assert!(!b.is_replaceable(), "{}", b.0);
+        }
+        assert!(crate::world::cave_blocks::SCULK_VEIN.is_replaceable());
+    }
 
     #[test]
     fn states_register_with_their_rules() {

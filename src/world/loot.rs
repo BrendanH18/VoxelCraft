@@ -37,7 +37,7 @@ impl Random for LootRandom {
         self.0.next_float()
     }
 }
-pub fn shuffle<T>(items: &mut [T], rng: &mut impl Random) {
+pub fn shuffle<T>(items: &mut [T], rng: &mut (impl Random + ?Sized)) {
     for n in (2..=items.len()).rev() {
         let i = rng.bounded(n as u32) as usize;
         items.swap(n - 1, i);
@@ -53,13 +53,17 @@ impl LootItems {
     }
     pub fn finish(self, rng: &mut impl Random, size: usize) -> Chest {
         let mut chest = Chest::default();
-        fill(&mut chest, self.slots.into_iter().flatten().collect(), rng, size);
+        fill_dyn(&mut chest, self.slots.into_iter().flatten().collect(), rng, size);
         chest
     }
 }
 /// Java shuffles available slots first, then splits stacks, then shuffles
 /// the result; placement pops slots from the end. Existing slots survive.
-pub fn fill(chest: &mut Chest, mut items: Vec<Stack>, rng: &mut impl Random, size: usize) {
+pub fn fill(chest: &mut Chest, items: Vec<Stack>, rng: &mut impl Random, size: usize) {
+    fill_dyn(chest, items, rng, size);
+}
+
+fn fill_dyn(chest: &mut Chest, mut items: Vec<Stack>, rng: &mut dyn Random, size: usize) {
     let mut slots: Vec<_> = (0..size.min(chest.slots.len())).filter(|&i| chest.slots[i].is_none()).collect();
     shuffle(&mut slots, rng);
     items.retain(|s| s.count > 0);
@@ -175,6 +179,12 @@ impl RandomSequences {
         Some(Self { sequences })
     }
 }
+/// `RandomSupport.seedFromHashOf(name)`: the name's MD5 as two big-endian longs.
+pub(crate) fn md5_longs(name: &str) -> (u64, u64) {
+    let digest = md5(name.as_bytes());
+    (u64::from_be_bytes(digest[..8].try_into().unwrap()), u64::from_be_bytes(digest[8..].try_into().unwrap()))
+}
+
 // RFC 1321 digest; Java RandomSupport uses MD5 bytes in big-endian longs.
 fn md5(bytes: &[u8]) -> [u8; 16] {
     const SHIFTS: [u32; 64] = [
@@ -394,7 +404,7 @@ fn facts() -> &'static serde_json::Value {
     static DATA: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
     DATA.get_or_init(|| serde_json::from_str(include_str!("loot_tables.json")).expect("structure loot facts"))
 }
-fn uniform(v: &serde_json::Value, rng: &mut impl Random) -> u32 {
+fn uniform(v: &serde_json::Value, rng: &mut dyn Random) -> u32 {
     if let Some(n) = v.as_u64() {
         n as u32
     } else {
@@ -403,7 +413,7 @@ fn uniform(v: &serde_json::Value, rng: &mut impl Random) -> u32 {
         if lo >= hi { lo } else { lo + rng.bounded(hi - lo + 1) }
     }
 }
-fn uniform_float(v: &serde_json::Value, rng: &mut impl Random) -> f32 {
+fn uniform_float(v: &serde_json::Value, rng: &mut dyn Random) -> f32 {
     if let Some(n) = v.as_f64() {
         n as f32
     } else {
@@ -435,7 +445,7 @@ fn apply_enchantment(stack: &mut Stack, name: &str, level: u8) {
         stack.enchants.set(e, level);
     }
 }
-fn enchant_random(stack: &mut Stack, name: &str, modifier: &serde_json::Value, rng: &mut impl Random) {
+fn enchant_random(stack: &mut Stack, name: &str, modifier: &serde_json::Value, rng: &mut dyn Random) {
     let options: Vec<_> = enchant_options(&modifier["options"])
         .into_iter()
         .filter(|e| {
@@ -452,7 +462,7 @@ fn enchant_random(stack: &mut Stack, name: &str, modifier: &serde_json::Value, r
     let level = if max <= 1 { 1 } else { 1 + rng.bounded(max) };
     apply_enchantment(stack, e, level as u8);
 }
-fn enchant_levels(stack: &mut Stack, name: &str, modifier: &serde_json::Value, rng: &mut impl Random) {
+fn enchant_levels(stack: &mut Stack, name: &str, modifier: &serde_json::Value, rng: &mut dyn Random) {
     let mut enchantability = crate::enchant::enchantability(stack.item);
     if enchantability == 0 && (name.ends_with("_spear") || name.ends_with("_sword")) {
         enchantability = match name.split('_').next().unwrap_or("") {
@@ -531,12 +541,12 @@ pub fn table_with_random_at(
     name: &str,
     rng: &mut impl Random,
     biome: Option<&str>,
-    resolve: impl FnMut(Stack) -> Option<Stack>,
+    mut resolve: impl FnMut(Stack) -> Option<Stack>,
 ) -> Chest {
-    let items = roll_items_at(name, rng, biome, resolve);
+    let items = roll_items_dyn(name, rng, biome, &mut resolve);
     let mut chest = Chest::default();
     let size = if name == "jungle_temple_dispenser" || name.starts_with("dispensers/") { 9 } else { 27 };
-    fill(&mut chest, items, rng, size);
+    fill_dyn(&mut chest, items, rng, size);
     chest
 }
 
@@ -554,10 +564,19 @@ pub fn roll_items_at(
     biome: Option<&str>,
     mut resolve: impl FnMut(Stack) -> Option<Stack>,
 ) -> Vec<Stack> {
+    roll_items_dyn(name, rng, biome, &mut resolve)
+}
+
+fn roll_items_dyn(
+    name: &str,
+    rng: &mut dyn Random,
+    biome: Option<&str>,
+    resolve: &mut dyn FnMut(Stack) -> Option<Stack>,
+) -> Vec<Stack> {
     let mut items = Vec::new();
     let table = &facts()["tables"][name];
     if table.is_object() {
-        roll_table(table, rng, &mut resolve, &mut items, 0, biome);
+        roll_table(table, rng, resolve, &mut items, 0, biome);
     }
     items
 }
@@ -583,8 +602,8 @@ fn condition_holds(c: &serde_json::Value, biome: &str) -> bool {
 /// as a nested `NestedLootTable` shares its parent's context.
 fn roll_table(
     table: &serde_json::Value,
-    rng: &mut impl Random,
-    resolve: &mut impl FnMut(Stack) -> Option<Stack>,
+    rng: &mut dyn Random,
+    resolve: &mut dyn FnMut(Stack) -> Option<Stack>,
     items: &mut Vec<Stack>,
     depth: u32,
     biome: Option<&str>,
@@ -709,7 +728,13 @@ fn roll_table(
                     "set_instrument" => {
                         stack.item = crate::item::Item(crate::item::Item::GOAT_HORN.0 + rng.bounded(4) as u16);
                     }
-                    // v0.16 Track D: an abandoned camp map's `filled_map.*` name.
+                    // v0.16 Track D: an abandoned camp map's `filled_map.*` name,
+                    // R7c: as Java's `item_name` where the function targets it.
+                    "set_name" if m["target"].as_str() == Some("item_name") => {
+                        if let Some(key) = m["name"]["translate"].as_str() {
+                            stack.item_name = crate::inventory::ItemName::new(key);
+                        }
+                    }
                     "set_name" => {
                         if let Some(key) = m["name"]["translate"].as_str().and_then(|k| k.strip_prefix("filled_map.")) {
                             let words: Vec<String> = key
@@ -728,7 +753,7 @@ fn roll_table(
                             stack.entity_data = i as u32 + 1;
                         }
                         if let Some(mapped) = resolve(stack) {
-                            stack = crate::inventory::Stack { name: stack.name, ..mapped };
+                            stack = crate::inventory::Stack { name: stack.name, item_name: stack.item_name, ..mapped };
                         } else {
                             discard = true;
                         }
@@ -799,14 +824,26 @@ impl super::World {
     pub(super) fn number_maps(&mut self, rolled: RolledChest) -> Chest {
         let RolledChest { mut chest, maps, origin } = rolled;
         for (i, (item, data)) in maps.into_iter().enumerate() {
+            let unnumbered = Some(UNNUMBERED_MAP + i as u32);
+            // R7c: an abandoned camp map's destination, from its name.
+            let camp = (item == super::camp_maps::CAMP_MAP)
+                .then(|| chest.slots.iter().flatten().find(|s| s.map_id == unnumbered).and_then(|s| s.item_name))
+                .flatten()
+                .and_then(|n| super::camp_maps::DESTINATIONS.iter().position(|d| d.1 == n.text()));
             // A map whose target an earlier map referenced searches again
             // here, where the references are (`skip_existing_chunks`).
-            let id = if self.maps.claim_target(item, &data) {
+            let id = if let Some(d) = camp {
+                if self.maps.claim_camp_target(d, &data) {
+                    self.maps.create(data, item).map_id
+                } else {
+                    let stack = Stack { entity_data: d as u32 + 1, ..Stack::new(item, 1) };
+                    self.maps.explorer_stack(&self.generator, origin, stack, 50).and_then(|s| s.map_id)
+                }
+            } else if self.maps.claim_target(item, &data) {
                 self.maps.create(data, item).map_id
             } else {
                 self.maps.explorer(&self.generator, origin, item, 50).and_then(|s| s.map_id)
             };
-            let unnumbered = Some(UNNUMBERED_MAP + i as u32);
             if let Some(slot) = chest.slots.iter_mut().find(|s| s.is_some_and(|s| s.map_id == unnumbered)) {
                 match id {
                     Some(id) => slot.as_mut().unwrap().map_id = Some(id),
@@ -1025,5 +1062,45 @@ mod rolled_chest_tests {
         assert!(chest.slots.iter().flatten().any(|s| s.map_id == Some(1)));
         assert_eq!(chest, main.structure_loot("shipwreck_map", Some(7), origin));
         assert_eq!(worker.maps.serialize(), main.maps.serialize());
+    }
+
+    /// R7c (GEN-06): an abandoned camp map rolled on a worker whose camp an
+    /// earlier map already points at searches again when it is numbered
+    /// (`skip_existing_chunks`), as the main thread's roll does, or is
+    /// dropped, and keeps its `item_name`.
+    #[test]
+    fn worker_rolled_camp_maps_skip_camps_earlier_maps_found() {
+        use crate::world::camp_maps::CAMP_MAP;
+        let g = Arc::new(Generator::new(12345));
+        let name = "abandoned_camp_common_chest";
+        let origin = IVec3::new(0, 70, 0);
+        let seed = (0..400)
+            .find(|&s| {
+                let biome = Some(g.biome_at(origin).name());
+                table_with_random_at(name, &mut LootRandom::new(s), biome, |s| Some(Stack { map_id: Some(1), ..s }))
+                    .slots
+                    .iter()
+                    .flatten()
+                    .any(|s| s.item == CAMP_MAP)
+            })
+            .expect("a camp chest with a camp map");
+        let mut worker = World::new_headless(g.clone(), Default::default(), 1);
+        // The same chest rolled twice: the second camp map can't point at
+        // the camp the first one does.
+        let mut camps = Vec::new();
+        for _ in 0..2 {
+            let chest = worker.number_maps(RolledChest::roll(&g, name, seed, origin));
+            for s in chest.slots.iter().flatten().filter(|s| s.item == CAMP_MAP) {
+                assert!(s.item_name.is_some() && s.name.as_str().is_none(), "Java's item_name");
+                let data = &worker.maps.maps[&s.map_id.expect("numbered")];
+                let d = data.decorations.iter().find(|d| d.kind == crate::world::camp_maps::DECORATION).expect("camp");
+                camps.push(((d.x as i32).div_euclid(16), (d.z as i32).div_euclid(16)));
+            }
+        }
+        assert!(!camps.is_empty());
+        let mut unique = camps.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), camps.len(), "every camp map points at its own camp: {camps:?}");
     }
 }

@@ -2,7 +2,7 @@
 //! Model pixels use +Y up, +Z forward (Java's Y/Z signs are reversed).
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-use glam::{DVec3, Quat, Vec3};
+use glam::{DVec3, Mat4, Quat, Vec3};
 
 use super::model::{EntityVertex, cube, push_cuboid_flat};
 use crate::entity::model::PlayerPose;
@@ -83,6 +83,85 @@ pub enum Aim {
     CrossbowCharge(f32),
     /// A loaded crossbow held out to fire.
     CrossbowHold,
+    /// v1.0 gap track 6e: a trident being charged (`THROW_TRIDENT`): the
+    /// arm raised behind the head and the trident's `item/trident_throwing`
+    /// display.
+    Trident,
+    /// v1.0 round 2 R1: a spear being charged (`ArmPose.SPEAR`,
+    /// `SpearAnimations.thirdPersonHandUse`): ticks used and the spear's
+    /// `KineticWeapon`.
+    Spear(f32, crate::weapons::spear::Kinetic),
+}
+
+/// v1.0 round 2 R1: `SpearAnimations.progress`.
+fn spear_progress(time: f32, start: f32, end: f32) -> f32 {
+    if end == start { if time >= end { 1.0 } else { 0.0 } } else { ((time - start) / (end - start)).clamp(0.0, 1.0) }
+}
+
+/// v1.0 round 2 R1: `SpearAnimations.thirdPersonHandUse`'s arm rotation
+/// (Java's x, y and z, before this model's negated y and z) for a spear
+/// held `time` ticks, from the head's Java angles; `low` while gliding or
+/// swimming. `UseParams.fromKineticWeapon` with `Ease`'s curves.
+pub fn spear_arm(head_x: f32, head_y: f32, low: bool, time: f32, k: crate::weapons::spear::Kinetic) -> [f32; 3] {
+    let deg = PI / 180.0;
+    let mut y = -0.1 + head_y;
+    let mut x = -FRAC_PI_2 + head_x + 0.8;
+    if low {
+        x -= 0.9599311;
+    }
+    y = deg * (y / deg).clamp(-60.0, 60.0);
+    x = deg * (x / deg).clamp(-120.0, 30.0);
+    let mut z = 0.0;
+    if time > 0.0 {
+        let raising = k.delay_ticks as f32;
+        let swayed = (k.dismount.max_ticks + k.delay_ticks) as f32;
+        let lowered = (k.knockback.max_ticks + k.delay_ticks) as f32;
+        let raised_back = (k.damage.max_ticks + k.delay_ticks) as f32;
+        let raise = spear_progress(time, 0.0, raising);
+        let (start, middle, end) =
+            (spear_progress(raise, 0.0, 0.5), spear_progress(raise, 0.5, 0.8), spear_progress(raise, 0.8, 1.0));
+        let sway = spear_progress(time, swayed - 20.0, swayed);
+        let lower = out_cubic(in_out_elastic(spear_progress(time - 20.0, lowered - 40.0, lowered)));
+        let back = spear_progress(time, raised_back - 5.0, raised_back);
+        let intensity = 2.0 * out_circ(sway) - 2.0 * in_circ(back);
+        let mth = |a: f32| crate::knockback::mth_sin(f64::from(a));
+        let slow = mth(time * 19.0 * deg) * intensity;
+        let fast = mth(time * 30.0 * deg) * intensity;
+        y += -fast * deg * intensity;
+        z += -slow * deg * intensity * 0.5;
+        x += deg * (-40.0 * start + 30.0 * middle - 20.0 * end + 20.0 * lower + 10.0 * back + 0.6 * slow * intensity);
+    }
+    [x, y, z]
+}
+
+/// `Ease.outCubic`.
+fn out_cubic(x: f32) -> f32 {
+    1.0 - (1.0 - x).powi(3)
+}
+
+/// `Ease.outCirc`.
+fn out_circ(x: f32) -> f32 {
+    (1.0 - (x - 1.0) * (x - 1.0)).sqrt()
+}
+
+/// `Ease.inCirc`.
+fn in_circ(x: f32) -> f32 {
+    -(1.0 - x * x).sqrt() + 1.0
+}
+
+/// `Ease.inOutElastic`.
+fn in_out_elastic(x: f32) -> f32 {
+    if x == 0.0 || x == 1.0 {
+        return x;
+    }
+    let pi = f64::from(PI);
+    let x = f64::from(x);
+    let sin = ((20.0 * x - 11.125) * pi * 4.0 / 9.0).sin();
+    if x < 0.5 {
+        (-(2f64.powf(20.0 * x - 10.0) * sin) / 2.0) as f32
+    } else {
+        (2f64.powf(-20.0 * x + 10.0) * sin / 2.0 + 1.0) as f32
+    }
 }
 
 /// Render inputs belong to the view/player, never to a global camera.
@@ -106,15 +185,138 @@ pub struct PlayerAppearance {
     /// The held stack's `minecraft:dye` icon tint (a dyed or leather item);
     /// `None` falls back to the item's undyed tint.
     pub held_tint: Option<[u8; 3]>,
+    /// v1.0 gap track 6c: the whole held stack, when known (its glint,
+    /// banner patterns and 3D model); `None` draws `held` as a plain stack.
+    pub held_stack: Option<crate::inventory::Stack>,
+    /// v1.0 final track F1: the off-hand stack, held in the left hand
+    /// (`ItemInHandLayer` with `HumanoidArm.LEFT`).
+    pub off_stack: Option<crate::inventory::Stack>,
     pub aim: Aim,
     /// v0.15 Track D: under Glowing, outlined through walls.
     pub glowing: bool,
     /// v0.16 Track B: an elytra is worn (its wings are drawn).
     pub elytra: bool,
+    /// v1.0 gap Track 8d: on fire (`displayFireAnimation`, which a
+    /// spectator never is): Java's flame is drawn over the player's box.
+    pub burning: bool,
+    /// The camera's look, which the flame faces (`Vec3::ZERO`: toward the
+    /// camera's position instead).
+    pub view: Vec3,
+    /// v1.0 R17b: the skin's outer layers shown (Skin Customization).
+    pub model_parts: ModelParts,
+    /// v1.0 R17c: Main Hand is Left (`Player.getMainArm`): the held item,
+    /// its poses and the attack swing are the left arm's, the off-hand's
+    /// stack the right's.
+    pub left_handed: bool,
+    /// R11f: the parrots on the left and right shoulders, by variant
+    /// (`ParrotOnShoulderLayer`).
+    pub shoulders: [Option<u8>; 2],
+}
+
+/// v1.0 R17b: Java's `PlayerModelPart` mask, the Skin Customization
+/// toggles: which of the skin's outer layers the model draws. Bits as
+/// Java's (`getMask`), all shown by default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModelParts(pub u8);
+
+impl ModelParts {
+    pub const CAPE: u8 = 1 << 0;
+    pub const JACKET: u8 = 1 << 1;
+    pub const LEFT_SLEEVE: u8 = 1 << 2;
+    pub const RIGHT_SLEEVE: u8 = 1 << 3;
+    pub const LEFT_PANTS_LEG: u8 = 1 << 4;
+    pub const RIGHT_PANTS_LEG: u8 = 1 << 5;
+    pub const HAT: u8 = 1 << 6;
+    pub const ALL: ModelParts = ModelParts(0x7F);
+    /// Java's parts in its order (`PlayerModelPart.values()`), with their
+    /// `options.txt` ids (`modelPart_<id>`) and labels.
+    pub const JAVA: [(u8, &'static str, &'static str); 7] = [
+        (Self::CAPE, "cape", "Cape"),
+        (Self::JACKET, "jacket", "Jacket"),
+        (Self::LEFT_SLEEVE, "left_sleeve", "Left Sleeve"),
+        (Self::RIGHT_SLEEVE, "right_sleeve", "Right Sleeve"),
+        (Self::LEFT_PANTS_LEG, "left_pants_leg", "Left Pants Leg"),
+        (Self::RIGHT_PANTS_LEG, "right_pants_leg", "Right Pants Leg"),
+        (Self::HAT, "hat", "Hat"),
+    ];
+    /// The outer layer of each of [`pose`]'s six parts: head, body, right
+    /// arm, left arm, right leg, left leg.
+    const OUTER: [u8; 6] =
+        [Self::HAT, Self::JACKET, Self::RIGHT_SLEEVE, Self::LEFT_SLEEVE, Self::RIGHT_PANTS_LEG, Self::LEFT_PANTS_LEG];
+
+    pub fn shows(self, part: u8) -> bool {
+        self.0 & part != 0
+    }
+
+    pub fn set(&mut self, part: u8, on: bool) {
+        if on {
+            self.0 |= part;
+        } else {
+            self.0 &= !part;
+        }
+    }
+}
+
+impl Default for ModelParts {
+    fn default() -> Self {
+        Self::ALL
+    }
 }
 
 const PLAYER_SCALE: f32 = 0.9375;
 const UNTINTED: [u8; 4] = [255, 255, 255, 0];
+
+/// v1.0 gap track 6c: `ItemInHandLayer`'s right-hand grip on an arm with
+/// `pivot` and `rot` (in this model's frame, pixels), as a matrix from the
+/// held item's model space (a block is 0..1) to camera-relative blocks,
+/// before the item's display transform: `translateToHand`, then a turn of
+/// -90 degrees about x and 180 about y and Java's offset of (1, 2, -10)
+/// sixteenths, or (0, 1, -4.5) for a baby model (`useBabyOffset`). Java's
+/// model frame is this one turned half about x (y down, back toward +Z).
+pub(crate) fn third_person_hand(pivot: Vec3, rot: Quat, origin: Vec3, body: Quat, scale: f32, baby: bool) -> Mat4 {
+    let offset = if baby { Vec3::new(0.0, 1.0, -4.5) } else { Vec3::new(1.0, 2.0, -10.0) };
+    Mat4::from_translation(origin)
+        * Mat4::from_quat(body)
+        * Mat4::from_scale(Vec3::splat(scale / 16.0))
+        * Mat4::from_translation(pivot)
+        * Mat4::from_quat(rot)
+        * Mat4::from_rotation_x(PI)
+        * Mat4::from_scale(Vec3::splat(16.0))
+        * Mat4::from_rotation_x(-FRAC_PI_2)
+        * Mat4::from_rotation_y(PI)
+        * Mat4::from_translation(offset / 16.0)
+}
+
+/// v1.0 gap track 6d: `ItemInHandLayer`'s chain after a model's
+/// `translateToHand`, given that hand as a matrix from this model's frame
+/// (pixels) to camera-relative blocks: half a turn about x into Java's
+/// frame, -90 degrees about x, 180 about y and the adult offset of (1, 2,
+/// -10) sixteenths, from the held item's model space.
+pub(crate) fn item_in_hand_layer(hand: Mat4) -> Mat4 {
+    hand * Mat4::from_rotation_x(PI)
+        * Mat4::from_scale(Vec3::splat(16.0))
+        * Mat4::from_rotation_x(-FRAC_PI_2)
+        * Mat4::from_rotation_y(PI)
+        * Mat4::from_translation(Vec3::new(1.0, 2.0, -10.0) / 16.0)
+}
+
+/// v1.0 gap track 6c: `stack` held in the third-person right hand `hand`
+/// ([`third_person_hand`]): its model placed with Java's
+/// `thirdperson_righthand` display transform, for the renderer's item model
+/// pass to draw with the glint and translucency (`light` is the holder's
+/// sky and block light, 0..1).
+pub(crate) fn held_item(
+    stack: crate::inventory::Stack,
+    hand: Mat4,
+    light: (f32, f32),
+    block: Option<crate::world::block::Block>,
+    icon: Option<u16>,
+    tint: Option<[u8; 3]>,
+) -> super::model::HeldItemModel {
+    let display = crate::content::item_display::held(&stack);
+    let transform = hand * crate::content::item_display::Context::ThirdPersonRightHand.matrix(&display);
+    super::model::HeldItemModel { stack, transform, sky_light: light.0, block_light: light.1, block, icon, tint }
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct Limb {
@@ -139,39 +341,83 @@ pub(super) fn pose(player: &Player, appearance: &PlayerAppearance, time: f32) ->
         amount /= (speed * speed * speed).max(1.0);
     }
     let phase = position * 0.6662;
-    let mut right_arm = (phase + PI).cos() * amount;
-    let mut left_arm = phase.cos() * amount;
+    let walk_right = (phase + PI).cos() * amount;
+    let walk_left = phase.cos() * amount;
+    // v1.0 R17c: the poses below are worked out for the main arm (`main`)
+    // and the other one as Java's `poseRightArm` does for a right-handed
+    // player; a left-handed one (`poseLeftArm`, `isRightHanded` false)
+    // is their mirror, with the head's turn mirrored going in and the
+    // arms swapped and their turns mirrored coming out. The walk swing
+    // stays each arm's own.
+    let lh = appearance.left_handed;
+    let (main_walk, other_walk) = if lh { (walk_left, walk_right) } else { (walk_right, walk_left) };
+    let mut main = main_walk;
+    let mut other = other_walk;
     if appearance.held.is_some() {
-        right_arm = right_arm * 0.5 - PI / 10.0;
+        main = main * 0.5 - PI / 10.0;
     }
     if appearance.using > 0.0 {
-        right_arm = -FRAC_PI_2 - player.pitch;
+        main = -FRAC_PI_2 - player.pitch;
     }
     // Java's ranged arm poses (`HumanoidModel.poseRightArm` and `AnimationUtils`),
     // with its Y rotations negated for this model's flipped axes.
-    let head_yaw = angle(player.animation.body_yaw - player.yaw);
-    let (mut right_yaw, mut left_yaw) = (None, None);
+    let head_yaw = angle(player.animation.body_yaw - player.yaw) * if lh { -1.0 } else { 1.0 };
+    let (mut main_yaw, mut other_yaw) = (None, None);
+    let mut spear_z = 0.0;
     match appearance.aim {
         Aim::None => {}
         Aim::Bow => {
-            (right_arm, left_arm) = (-FRAC_PI_2 - player.pitch, -FRAC_PI_2 - player.pitch);
-            (right_yaw, left_yaw) = (Some(0.1 + head_yaw), Some(-0.5 + head_yaw));
+            (main, other) = (-FRAC_PI_2 - player.pitch, -FRAC_PI_2 - player.pitch);
+            (main_yaw, other_yaw) = (Some(0.1 + head_yaw), Some(-0.5 + head_yaw));
         }
         Aim::CrossbowCharge(done) => {
-            right_arm = -0.97079635;
-            left_arm = -0.97079635 + (-FRAC_PI_2 + 0.97079635) * done;
-            (right_yaw, left_yaw) = (Some(0.8), Some(-(0.4 + (0.85 - 0.4) * done)));
+            main = -0.97079635;
+            other = -0.97079635 + (-FRAC_PI_2 + 0.97079635) * done;
+            (main_yaw, other_yaw) = (Some(0.8), Some(-(0.4 + (0.85 - 0.4) * done)));
         }
         Aim::CrossbowHold => {
-            (right_arm, left_arm) = (-FRAC_PI_2 - player.pitch + 0.1, -1.5 - player.pitch);
-            (right_yaw, left_yaw) = (Some(0.3 + head_yaw), Some(-0.6 + head_yaw));
+            (main, other) = (-FRAC_PI_2 - player.pitch + 0.1, -1.5 - player.pitch);
+            (main_yaw, other_yaw) = (Some(0.3 + head_yaw), Some(-0.6 + head_yaw));
+        }
+        // `HumanoidModel.poseRightArm`'s `THROW_TRIDENT`, in place of the
+        // held item's pose: half the walk swing, a half turn back.
+        Aim::Trident => {
+            main = main_walk * 0.5 - PI;
+            main_yaw = Some(0.0);
+        }
+        // v1.0 round 2 R1: `ArmPose.SPEAR` (Java's head angles are this
+        // model's pitch and head yaw negated, and its y and z turn the
+        // other way here).
+        Aim::Spear(time, kinetic) => {
+            let low = player.fall_flying || player.swim_amount > 0.0;
+            let [x, y, z] = spear_arm(-player.pitch, -head_yaw, low, time, kinetic);
+            main = x;
+            main_yaw = Some(-y);
+            spear_z = -z;
         }
     }
+    let mirror = |yaw: Option<f32>| if lh { yaw.map(|y| -y) } else { yaw };
+    let (mut right_arm, mut left_arm, right_yaw, left_yaw, right_z, left_z) = if lh {
+        (other, main, mirror(other_yaw), mirror(main_yaw), 0.0, -spear_z)
+    } else {
+        (main, other, main_yaw, other_yaw, spear_z, 0.0)
+    };
+    // `setupAttackAnimation` on the attack arm (the main one): the body
+    // turns the other way for a left arm, and Java adds the body's turn to
+    // the left arm's pitch whichever arm swings.
     let attack = appearance.swing.clamp(0.0, 1.0);
-    let turn = (attack.sqrt() * TAU).sin() * 0.2;
+    let turn = (attack.sqrt() * TAU).sin() * 0.2 * if lh { -1.0 } else { 1.0 };
     let ease = 1.0 - (1.0 - attack).powi(4);
-    right_arm -= (ease * PI).sin() * 1.2 + (attack * PI).sin() * (player.pitch + 0.7) * 0.75;
+    let hit = (ease * PI).sin() * 1.2 + (attack * PI).sin() * (player.pitch + 0.7) * 0.75;
+    if lh {
+        left_arm -= hit;
+    } else {
+        right_arm -= hit;
+    }
     left_arm += turn;
+    let (right_attack, left_attack) =
+        if lh { (0.0, (attack * PI).sin() * 0.4) } else { ((attack * PI).sin() * 0.4, 0.0) };
+    let (right_turn, left_turn) = if lh { (turn, turn * 3.0) } else { (turn * 3.0, turn) };
     let riding = player.vehicle.is_some();
     if riding {
         right_arm -= std::f32::consts::PI / 5.;
@@ -221,8 +467,13 @@ pub(super) fn pose(player: &Player, appearance: &PlayerAppearance, time: f32) ->
             [4.0, 8.0, 4.0],
             [0.0, 0.0],
             // v0.16 Track B: a gliding head looks 45 degrees up from the body.
-            ry(angle(player.animation.body_yaw - player.yaw))
-                * rx(if player.fall_flying { -std::f32::consts::FRAC_PI_4 } else { -player.pitch }),
+            // v1.0 round 2 R1: a sleeper's head lies straight (`xRot` 0).
+            if player.pose == PlayerPose::Sleeping {
+                Quat::IDENTITY
+            } else {
+                ry(angle(player.animation.body_yaw - player.yaw))
+                    * rx(if player.fall_flying { -std::f32::consts::FRAC_PI_4 } else { -player.pitch })
+            },
         ),
         limb(
             [0.0, if crouch { 20.8 } else { 24.0 }, 0.0],
@@ -236,14 +487,14 @@ pub(super) fn pose(player: &Player, appearance: &PlayerAppearance, time: f32) ->
             [-3.0, -10.0, -2.0],
             [1.0, 2.0, 2.0],
             [40.0, 16.0],
-            ry(right_yaw.unwrap_or(turn * 3.0)) * rx(right_arm + idle_x) * rz(-(attack * PI).sin() * 0.4 + idle_z),
+            ry(right_yaw.unwrap_or(right_turn)) * rx(right_arm + idle_x) * rz(-right_attack + idle_z + right_z),
         ),
         limb(
             [turn.cos() * 5.0, arm_y, turn.sin() * 5.0],
             [-1.0, -10.0, -2.0],
             [3.0, 2.0, 2.0],
             [32.0, 48.0],
-            ry(left_yaw.unwrap_or(turn)) * rx(left_arm - idle_x) * rz(-idle_z),
+            ry(left_yaw.unwrap_or(left_turn)) * rx(left_arm - idle_x) * rz(-left_attack - idle_z + left_z),
         ),
         limb(
             [-1.9, leg_y, leg_z],
@@ -266,6 +517,14 @@ pub(super) fn pose(player: &Player, appearance: &PlayerAppearance, time: f32) ->
     ]
 }
 
+/// v1.0 round 2 R1: Java's `Ry(sleepDirectionToRotation) * Rz(90) * Ry(270)`
+/// in this model's axes: the model's up (+Y) along `along` (the bed's foot
+/// to head) and its face (+Z) up.
+fn sleeping_rotation(along: Vec3) -> Quat {
+    let along = along.normalize_or(Vec3::X);
+    Quat::from_mat3(&glam::Mat3::from_cols(along.cross(Vec3::Y), along, Vec3::Y))
+}
+
 /// One texture-mapped box, as triangles (its faces are painted per vertex below).
 /// `material`: 1 = procedural skin atlas; 2 = existing block/item atlas.
 #[allow(clippy::too_many_arguments)]
@@ -281,7 +540,29 @@ pub(crate) fn textured_box(
     scale: f32,
     tint: [u8; 4],
 ) {
-    let c = cube(p.min.map(|v| v - inflation), p.max.map(|v| v + inflation), [255; 3], 0);
+    textured_box_grown(out, p, [inflation; 3], false, origin, body, light, material, layer, scale, tint);
+}
+
+/// [`textured_box`] grown by its own amount along each axis (Java's
+/// `CubeDeformation(growX, growY, growZ)`), the UV net still the box's
+/// own size, and with `mirror` the texture mirrored as Java's
+/// `CubeListBuilder.mirror()` mirrors it (the side faces' rectangles
+/// swapped and every face's u turned round) (v1.0 second gap round R6c).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn textured_box_grown(
+    out: &mut Vec<EntityVertex>,
+    p: &Limb,
+    grow: [f32; 3],
+    mirror: bool,
+    origin: Vec3,
+    body: Quat,
+    light: ([u8; 4], u8),
+    material: u8,
+    layer: u16,
+    scale: f32,
+    tint: [u8; 4],
+) {
+    let c = cube(std::array::from_fn(|i| p.min[i] - grow[i]), std::array::from_fn(|i| p.max[i] + grow[i]), [255; 3], 0);
     let start = out.len();
     push_cuboid_flat(
         out,
@@ -295,9 +576,11 @@ pub(crate) fn textured_box(
     let [w, h, d] = std::array::from_fn(|i| p.max[i] - p.min[i]);
     let [u, v] = p.uv;
     // Java's cuboid UV net: right/front/left/back around a top/bottom strip.
+    let (west, east) = if mirror { (1, 0) } else { (0, 1) };
+    let sides = [[u + d + w, v + d, d, h], [u, v + d, d, h]];
     let rects = [
-        [u + d + w, v + d, d, h],
-        [u, v + d, d, h],
+        sides[west],
+        sides[east],
         [u + d, v, w, d],
         [u + d + w, v, w, d],
         [u + d + w + d, v + d, w, h],
@@ -335,6 +618,7 @@ pub(crate) fn textured_box(
                 1 => (a, b),
                 _ => (if positive { a } else { 1.0 - a }, 1.0 - b),
             };
+            let x = if mirror { 1.0 - x } else { x };
             vertex.uv = if material == 2 { [x, y] } else { [rect[0] + x * rect[2], rect[1] + y * rect[3]] };
             vertex.color = tint;
             vertex.torch[1] = material;
@@ -351,11 +635,22 @@ pub fn build_player(
     lighting: (f32, f32),
     time: f32,
     appearance: PlayerAppearance,
-    out: &mut Vec<EntityVertex>,
+    out: &mut super::model::EntityMesh,
 ) {
-    let origin = (position - camera).as_vec3();
+    let mut origin = (position - camera).as_vec3();
     let fall = appearance.death.map_or(0.0, |t| (((t * 20.0 - 1.0).max(0.0) / 20.0 * 1.6).sqrt()).min(1.0) * FRAC_PI_2);
     let mut body = Quat::from_rotation_y(FRAC_PI_2 - player.animation.body_yaw) * Quat::from_rotation_z(fall);
+    if player.pose == PlayerPose::Sleeping && appearance.death.is_none() {
+        // v1.0 round 2 R1: `LivingEntityRenderer.submit` and `setupRotations`
+        // for `Pose.SLEEPING`: lying on the back, head toward the bed's head,
+        // the feet moved back by the standing eye height less 0.1.
+        let (sin, cos) = player.animation.body_yaw.sin_cos();
+        let along = player.bed_facing.map_or(Vec3::new(cos, 0.0, sin), |f| f.offset().as_vec3());
+        if player.bed_facing.is_some() {
+            origin -= along * (PlayerPose::STANDING_EYE as f32 - 0.1);
+        }
+        body = sleeping_rotation(along);
+    }
     // v0.16 Track B: `AvatarRenderer.setupRotations` while gliding: the body
     // tips toward the look (scaled in over the first ten ticks) and rolls
     // toward the turn between motion and look.
@@ -373,68 +668,182 @@ pub fn build_player(
             body *= Quat::from_rotation_y(-roll);
         }
     }
+    // v1.0 round 2 R1: `setupRotations` for `isAutoSpinAttack` (Riptide):
+    // the body tips along the look and turns 75 degrees a tick about its
+    // length (this model's y rotations are Java's negated).
+    if player.spin_attack && appearance.death.is_none() && player.pose != PlayerPose::Sleeping {
+        body *=
+            Quat::from_rotation_x(-FRAC_PI_2 + player.pitch) * Quat::from_rotation_y((time * 20.0 * 75.0).to_radians());
+    }
     let light = (
         [(lighting.0.clamp(0.0, 1.0) * 255.0) as u8, 0, if appearance.hurt { 255 } else { 0 }, 0],
         (lighting.1.clamp(0.0, 1.0) * 255.0) as u8,
     );
+    // v1.0 gap Track 8d: `EntityRenderDispatcher.submit`'s flame over the
+    // player's box for its pose (standing, crouching, swimming), in block
+    // light 15 and the player's sky light, invisible or not.
+    if appearance.burning {
+        let shape = player.collision_shape();
+        let size = (shape.half_width as f32 * 2.0, shape.height as f32);
+        let forward = if appearance.view == Vec3::ZERO { origin } else { appearance.view };
+        super::model::flame(out, origin, size, forward, light.0[0], time);
+    }
     let parts = pose(player, &appearance, time);
     const OVERLAYS: [[f32; 2]; 6] = [[32., 0.], [16., 32.], [40., 32.], [48., 48.], [0., 32.], [0., 48.]];
     for (i, p) in parts.iter().enumerate().filter(|_| !appearance.invisible) {
         textured_box(out, p, 0.0, origin, body, light, 1, 0, PLAYER_SCALE, UNTINTED);
+        // v1.0 R17b: Skin Customization hides an outer layer.
+        if !appearance.model_parts.shows(ModelParts::OUTER[i]) {
+            continue;
+        }
         let mut overlay = *p;
         overlay.uv = OVERLAYS[i];
         textured_box(out, &overlay, if i == 0 { 0.5 } else { 0.25 }, origin, body, light, 1, 0, PLAYER_SCALE, UNTINTED);
     }
     draw_armor(out, &parts, &appearance.armor, origin, body, PLAYER_SCALE, light);
+    // R18: `ArrowLayer` and `BeeStingerLayer`, drawn on an invisible player too.
+    draw_stuck(out, player.stuck, &parts, origin, body, light);
+    shoulder_parrots(player, position, camera, lighting, &appearance, body, out);
     if appearance.elytra {
         draw_wings(out, player, appearance.alpha, origin, body, light);
     }
+    // v1.0 R17c: the main hand's arm is the left one for a left-handed
+    // player, the off-hand's the right one.
+    let (main_arm, off_arm) = if appearance.left_handed { (parts[3], parts[2]) } else { (parts[2], parts[3]) };
     if let Some(item) = appearance.held {
-        let arm = parts[2];
-        // ItemInHandLayer's right grip: translated to the fist, then down 90°.
-        let mut held = limb([0.; 3], [-4., -4., -0.5], [4., 4., 0.5], [0., 0.], Quat::IDENTITY);
-        held.pivot = arm.pivot + arm.rot * Vec3::new(-1.0, -9.0, 1.0);
-        held.rot = arm.rot * Quat::from_rotation_x(-FRAC_PI_2) * Quat::from_rotation_y(PI);
-        if let Some(statue) = appearance.held_statue.and_then(crate::world::copper_golem_statue::decode) {
-            let block = crate::world::copper_golem_statue::block(statue);
-            for bounds in crate::world::copper_golem_statue::mesh(statue).as_slice() {
-                held.min = bounds.min.map(|v| (v as f32 - 8.0) * 0.4);
-                held.max = bounds.max.map(|v| (v as f32 - 8.0) * 0.4);
-                textured_box(out, &held, 0.0, origin, body, light, 2, block.info().tex[0], PLAYER_SCALE, UNTINTED);
-                let start = out.len() - 36;
-                for (i, face) in out[start..].as_chunks_mut::<6>().0.iter_mut().enumerate() {
-                    let tex = block.info().tex[i ^ 1];
-                    for vertex in face {
-                        vertex.torch[2] = tex as u8;
-                        vertex.torch[3] = (tex >> 8) as u8;
-                    }
-                }
-            }
-        } else if let Some(block) = item.block().filter(|b| !b.flat_icon()) {
-            held.min = [-3.2; 3];
-            held.max = [3.2; 3];
-            textured_box(out, &held, 0.0, origin, body, light, 2, block.info().tex[0], PLAYER_SCALE, UNTINTED);
-            // Use the appropriate face textures (grass, logs, crafting tables).
-            let start = out.len() - 36;
-            for (i, face) in out[start..].as_chunks_mut::<6>().0.iter_mut().enumerate() {
-                let tex = block.info().tex[i ^ 1];
-                for vertex in face {
-                    vertex.torch[2] = tex as u8;
-                    vertex.torch[3] = (tex >> 8) as u8;
-                }
-            }
+        // v1.0 gap track 6c: the item's own model (a block's boxes, a 3D
+        // item mesh or the extruded sprite) with its third-person display
+        // transform, drawn by the item model pass.
+        let stack = appearance.held_stack.filter(|s| s.item == item).unwrap_or(crate::inventory::Stack::new(item, 1));
+        let left = appearance.left_handed;
+        let hand = third_person_hand(main_arm.pivot, main_arm.rot, origin, body, PLAYER_SCALE, false)
+            * if left { Mat4::from_translation(Vec3::new(-2.0, 0.0, 0.0) / 16.0) } else { Mat4::IDENTITY };
+        let mut model =
+            held_item(stack, hand, lighting, appearance.held_statue, appearance.held_icon, appearance.held_tint);
+        // v1.0 gap track 6e: Java's trident item definition switches to
+        // `item/trident_throwing` while it is used (`minecraft:using_item`).
+        let display = if appearance.aim == Aim::Trident && item == crate::weapons::TRIDENT {
+            crate::content::item_display::TRIDENT_THROWING
         } else {
-            // The default thirdperson_righthand display for handheld items.
-            held.rot *= Quat::from_rotation_y(-FRAC_PI_2) * Quat::from_rotation_z(55f32.to_radians());
-            let layer = item.block().map_or_else(
-                || appearance.held_icon.or_else(|| item.icon_layer()).unwrap_or(crate::world::block::tex::ITEM_BASE),
-                |b| b.info().tex[0],
-            );
-            let tint = appearance
-                .held_tint
-                .or_else(|| crate::inventory::components::undyed_tint(item))
-                .map_or(UNTINTED, |[r, g, b]| [r, g, b, 0]);
-            textured_box(out, &held, 0.0, origin, body, light, 2, layer, PLAYER_SCALE, tint);
+            crate::content::item_display::held(&stack)
+        };
+        model.transform = hand * hand_display(&display, left);
+        out.push_held(model);
+    }
+    if let Some(stack) = appearance.off_stack {
+        // v1.0 final track F1: the left arm's grip, Java's offset of
+        // (-1, 2, -10) sixteenths, and the left hand's display transform:
+        // the right one's mirror (`ItemTransform.apply` with `leftHand`).
+        // A left-handed player holds it in the right hand.
+        let left = !appearance.left_handed;
+        let hand = third_person_hand(off_arm.pivot, off_arm.rot, origin, body, PLAYER_SCALE, false)
+            * if left { Mat4::from_translation(Vec3::new(-2.0, 0.0, 0.0) / 16.0) } else { Mat4::IDENTITY };
+        let display = crate::content::item_display::held(&stack);
+        let transform = hand * hand_display(&display, left);
+        let block = crate::world::copper_golem_statue::item_model(stack);
+        let tint = crate::inventory::components::dye_tint(&stack);
+        out.push_held(super::model::HeldItemModel {
+            stack,
+            transform,
+            sky_light: lighting.0,
+            block_light: lighting.1,
+            block,
+            icon: None,
+            tint,
+        });
+    }
+}
+
+/// The third-person display transform from an item's model space: the
+/// right hand's (`thirdperson_righthand`), or for the left hand its mirror
+/// (`ItemTransform.apply` with `leftHand`), so the item keeps its own
+/// handedness.
+fn hand_display(display: &crate::content::item_display::Display, left: bool) -> Mat4 {
+    use crate::content::item_display::Context;
+    if !left {
+        return Context::ThirdPersonRightHand.matrix(display);
+    }
+    let mirror = Mat4::from_scale(Vec3::new(-1.0, 1.0, 1.0));
+    mirror
+        * display.transform(Context::ThirdPersonRightHand).matrix()
+        * mirror
+        * Mat4::from_translation(Vec3::splat(-0.5))
+}
+
+/// R18: `PlayerModel.bodyParts` in Java's order (head, body, left arm,
+/// right arm, left leg, right leg): each part's place in [`pose`]'s array
+/// and its one cube in Java's model space (y down, back +Z; this model's
+/// y and z are Java's negated).
+const STUCK_PARTS: [(usize, [f32; 3], [f32; 3]); 6] = [
+    (0, [-4.0, -8.0, -4.0], [4.0, 0.0, 4.0]),
+    (1, [-4.0, 0.0, -2.0], [4.0, 12.0, 2.0]),
+    (3, [-1.0, -2.0, -2.0], [3.0, 10.0, 2.0]),
+    (2, [-3.0, -2.0, -2.0], [1.0, 10.0, 2.0]),
+    (5, [-2.0, 0.0, -2.0], [2.0, 12.0, 2.0]),
+    (4, [-2.0, 0.0, -2.0], [2.0, 12.0, 2.0]),
+];
+
+/// R18: an arrow stuck in a player, the size `ArrowLayer` draws
+/// `ArrowModel` (its length from 10.8 pixels outside the point to 3.6
+/// inside, scaled 0.9), along +Z toward the body, in the game's own arrow
+/// colours (`model::ARROW`).
+const STUCK_ARROW: [super::model::Cuboid; 4] = [
+    cube([-0.5, -0.5, -10.8], [0.5, 0.5, 3.6], [140, 104, 64], 10),
+    cube([-0.75, -0.75, 2.1], [0.75, 0.75, 3.6], [150, 150, 150], 10),
+    cube([-1.5, -0.2, -10.8], [1.5, 0.2, -7.2], [235, 235, 235], 0),
+    cube([-0.2, -1.5, -10.8], [0.2, 1.5, -7.2], [235, 235, 235], 0),
+];
+
+/// R18: a bee's stinger, `BeeStingerModel`'s two pixels across the point,
+/// in an original dark brown.
+const STINGER: [super::model::Cuboid; 1] = [cube([-0.25, -0.25, -1.0], [0.25, 0.25, 1.0], [52, 40, 30], 4)];
+
+/// R18: where `StuckInBodyLayer.submit` puts `count` items for the entity
+/// `seed`: for each, a random part ([`STUCK_PARTS`]) and its cube
+/// (`getRandomBodyPart`, `getRandomCube`), a random point in it (on the
+/// surface for stingers: one axis snapped to the far face or the middle,
+/// `snapToFace`), pointing at the cube's centre. Returns the part's index
+/// in [`pose`]'s array, and the point and direction in this model's space.
+pub(crate) fn stuck_placements(seed: i64, count: i32, on_surface: bool) -> Vec<(usize, Vec3, Vec3)> {
+    let mut random = crate::enchant::JavaRandom::new(seed);
+    (0..count.clamp(0, 64))
+        .map(|_| {
+            let (part, min, max) = STUCK_PARTS[random.next_bounded(6) as usize];
+            // The part's only cube.
+            random.next_bounded(1);
+            let mut mid = [random.next_float(), random.next_float(), random.next_float()];
+            if on_surface {
+                let plane = random.next_bounded(3) as usize;
+                mid[plane] = if mid[plane] > 0.5 { 1.0 } else { 0.5 };
+            }
+            let at: [f32; 3] = std::array::from_fn(|i| min[i] + mid[i] * (max[i] - min[i]));
+            let toward: [f32; 3] = std::array::from_fn(|i| -(mid[i] * 2.0 - 1.0));
+            (part, Vec3::new(at[0], -at[1], -at[2]), Vec3::new(toward[0], -toward[1], -toward[2]))
+        })
+        .collect()
+}
+
+/// R18: `ArrowLayer` and `BeeStingerLayer` (`StuckInBodyLayer`): the
+/// player's stuck arrows inside its cubes and stingers on them, each
+/// pointing in toward its cube's centre, moving with its part.
+fn draw_stuck(
+    out: &mut super::model::EntityMesh,
+    stuck: crate::player::StuckInBody,
+    parts: &[Limb; 6],
+    origin: Vec3,
+    body: Quat,
+    light: ([u8; 4], u8),
+) {
+    let s = PLAYER_SCALE / 16.0;
+    for (count, on_surface, model) in [(stuck.arrows, false, &STUCK_ARROW[..]), (stuck.stingers, true, &STINGER[..])] {
+        for (i, (part, at, toward)) in stuck_placements(stuck.seed, count, on_surface).into_iter().enumerate() {
+            let p = &parts[part];
+            let point = p.pivot + p.rot * at;
+            let turn = body * p.rot * Quat::from_rotation_arc(Vec3::Z, toward.normalize_or(Vec3::Z));
+            for c in model {
+                let xf = |v: Vec3| origin + (body * point + turn * v) * s;
+                super::model::push_cuboid(out, c, &xf, turn, light, ([0.0; 3], 0.0), i as f32);
+            }
         }
     }
 }
@@ -476,6 +885,44 @@ fn draw_wings(
 
 /// HumanoidArmorLayer part order: head, body, right arm, left arm, right leg, left leg.
 /// Outer pieces inflate by 1; leggings by 0.5. Leather draws an undyed trim just outside.
+/// R11f: `ParrotOnShoulderLayer`: each shoulder's parrot in
+/// `ParrotModel.Pose.ON_SHOULDER`, 0.4 to the side and 1.5 up (1.3
+/// crouching) in the player's model space, so at its scale (0.9375), turned
+/// with the body, its head with the player's and its tail with the
+/// player's walk.
+fn shoulder_parrots(
+    player: &Player,
+    position: DVec3,
+    camera: DVec3,
+    lighting: (f32, f32),
+    appearance: &PlayerAppearance,
+    body: Quat,
+    out: &mut super::model::EntityMesh,
+) {
+    let crouch = player.pose == PlayerPose::Crouching;
+    for (side, variant) in appearance.shoulders.into_iter().enumerate() {
+        let Some(variant) = variant else { continue };
+        // The left shoulder is this model's +x.
+        let x = if side == 0 { 0.4 } else { -0.4 } * 16.0;
+        let local = Vec3::new(x, if crouch { 20.8 } else { 24.0 }, 0.0) * (PLAYER_SCALE / 16.0);
+        let feet = position + (body * local).as_dvec3();
+        let mut m = super::Mob::new(super::MobKind::Parrot, feet, player.animation.body_yaw);
+        m.previous_pos = feet;
+        m.on_ground = true;
+        m.head_yaw = angle(player.yaw - player.animation.body_yaw);
+        m.head_pitch = player.pitch;
+        m.limb_phase = player.animation.position;
+        m.limb_amp = player.animation.speed;
+        m.sky_light = lighting.0;
+        m.block_light = lighting.1;
+        if let Some(a) = m.animal.as_mut() {
+            a.variant = variant;
+            a.perched = Some(side as u8);
+        }
+        super::model::build(std::slice::from_ref(&m), camera, appearance.view, 512.0, 1.0, out);
+    }
+}
+
 pub(crate) fn draw_armor(
     out: &mut Vec<EntityVertex>,
     parts: &[Limb; 6],
@@ -505,6 +952,49 @@ pub(crate) fn draw_armor(
         // v0.15 Track D: the armor trim, just outside the armor.
         if let Some((pattern, colour)) = piece.trim {
             paint(out, 0.04, super::armor::trim_layer(pattern, inner), super::armor::trim_tint(colour));
+        }
+    }
+}
+
+/// v1.0 second gap round R6c: one cuboid of Java's baby armor mesh
+/// (`HumanoidModel.createBabyArmorMesh`), posed, with its deformation:
+/// the slot's (`BABY_OUTER_ARMOR_DEFORMATION` or the inner one, the legs'
+/// and waist's `extend(-0.1)`).
+#[derive(Clone, Copy)]
+pub(crate) struct BabyPiece {
+    pub limb: Limb,
+    pub grow: [f32; 3],
+    /// Java's `mirror()` (the left foot).
+    pub mirror: bool,
+}
+
+/// R6c: `HumanoidArmorLayer` on a baby (`LayerType.HUMANOID_BABY`): each
+/// worn slot's cuboids of the baby armor mesh (`BABY_ARMOR_PARTS_PER_SLOT`:
+/// the head; the body and arms; the waist and legs; the feet), all from
+/// the material's one `humanoid_baby` sheet, leather's dyed with its
+/// overlay over it. Trims are not drawn on babies (`EquipmentLayerRenderer`:
+/// `hasTrim` is false for `HUMANOID_BABY`), so an enchanted piece always
+/// glints.
+pub(crate) fn draw_baby_armor(
+    out: &mut Vec<EntityVertex>,
+    slots: &[&[BabyPiece]; 4],
+    worn: &[Option<super::armor::Worn>; 4],
+    origin: Vec3,
+    body: Quat,
+    scale: f32,
+    light: ([u8; 4], u8),
+) {
+    for (pieces, piece) in slots.iter().zip(worn) {
+        let Some(piece) = *piece else { continue };
+        let paint = |out: &mut Vec<EntityVertex>, extra: f32, layer: u16, tint: [u8; 4]| {
+            for b in *pieces {
+                let grow = b.grow.map(|g| g + extra);
+                textured_box_grown(out, &b.limb, grow, b.mirror, origin, body, light, 3, layer, scale, tint);
+            }
+        };
+        paint(out, 0.0, super::armor::baby_layer(piece.kind), super::armor::tint(&piece, false));
+        if piece.kind == super::armor::ArmorKind::Leather {
+            paint(out, 0.04, super::armor::baby_leather_overlay(), super::armor::tint(&piece, true));
         }
     }
 }
@@ -651,6 +1141,28 @@ mod tests {
         let done = toward_front(Aim::CrossbowCharge(1.0)).1;
         assert!(low.y < -0.3 && done.y.abs() < 0.05 && done.x < low.x, "{low} {done}");
     }
+    /// R11f: `ParrotOnShoulderLayer` draws a parrot on each shoulder held,
+    /// a shoulder's width apart and up at the shoulders' height.
+    #[test]
+    fn shoulder_parrots_are_drawn_on_the_shoulders() {
+        let p = Player::new(DVec3::ZERO);
+        let camera = DVec3::new(4.0, 1.5, 0.0);
+        let bare = PlayerAppearance { alpha: 1.0, view: Vec3::NEG_X, ..Default::default() };
+        let mut plain = super::super::model::EntityMesh::flat();
+        build_player(&p, DVec3::ZERO, camera, (1.0, 0.0), 0.0, bare, &mut plain);
+        let mut both = super::super::model::EntityMesh::flat();
+        let held = PlayerAppearance { shoulders: [Some(0), Some(3)], ..bare };
+        build_player(&p, DVec3::ZERO, camera, (1.0, 0.0), 0.0, held, &mut both);
+        let extra: Vec<Vec3> = both.iter().skip(plain.iter().count()).map(|v| Vec3::from_array(v.pos)).collect();
+        assert!(!extra.is_empty(), "no parrots drawn");
+        let lo = extra.iter().fold(Vec3::splat(f32::MAX), |a, b| a.min(*b));
+        let hi = extra.iter().fold(Vec3::splat(f32::MIN), |a, b| a.max(*b));
+        // Camera-relative: the shoulders are 1.5 * 0.9375 up, 0.4 * 0.9375
+        // to each side; each parrot is about half a block tall.
+        let up = 1.5 * 0.9375 - camera.y as f32;
+        assert!((lo.y - up).abs() < 0.1 && hi.y - lo.y > 0.4, "{lo} {hi}");
+        assert!(hi.z - lo.z > 0.7, "both sides: {lo} {hi}");
+    }
     #[test]
     fn opposing_limbs_and_sneak_pivots_match_java() {
         let mut p = Player::new(DVec3::ZERO);
@@ -696,11 +1208,100 @@ mod tests {
         assert!(out.iter().any(|v| v.color[3] == 255));
     }
 
+    /// R18: `StuckInBodyLayer`'s placements follow Java's random: a part
+    /// (`nextInt(6)`), its cube (`nextInt(1)`), three floats, and for a
+    /// stinger a face (`nextInt(3)`); arrows point in toward the cube's
+    /// centre, and stuck items add geometry that moves with their part.
+    #[test]
+    fn stuck_arrows_and_stingers_are_placed_as_java_places_them() {
+        let mut r = crate::enchant::JavaRandom::new(42);
+        let part = r.next_bounded(6) as usize;
+        r.next_bounded(1);
+        let mid = [r.next_float(), r.next_float(), r.next_float()];
+        let placed = stuck_placements(42, 3, false);
+        assert_eq!(placed.len(), 3);
+        let (vc, min, max) = STUCK_PARTS[part];
+        assert_eq!(placed[0].0, vc);
+        let x = min[0] + mid[0] * (max[0] - min[0]);
+        assert!((placed[0].1.x - x).abs() < 1e-5 && (placed[0].2.x - (1.0 - 2.0 * mid[0])).abs() < 1e-5);
+        assert_eq!(placed, stuck_placements(42, 3, false), "the same seed places them the same way");
+        // Stingers: one axis at the far face (1) or the middle (0.5).
+        for (part, at, toward) in stuck_placements(7, 20, true) {
+            let (_, min, max) = STUCK_PARTS.iter().copied().find(|s| s.0 == part).unwrap();
+            let java = [at.x, -at.y, -at.z];
+            let snapped = (0..3).any(|i| {
+                let f = (java[i] - min[i]) / (max[i] - min[i]);
+                (f - 1.0).abs() < 1e-5 || (f - 0.5).abs() < 1e-5
+            });
+            assert!(snapped && toward.is_finite(), "{at} {toward}");
+        }
+        let mesh = |stuck: crate::player::StuckInBody| {
+            let mut p = Player::new(DVec3::ZERO);
+            p.stuck = stuck;
+            let mut out = crate::entity::model::EntityMesh::flat();
+            let look = PlayerAppearance { alpha: 1.0, invisible: true, ..Default::default() };
+            build_player(&p, DVec3::ZERO, DVec3::new(0.0, 1.0, -4.0), (1.0, 0.0), 0.0, look, &mut out);
+            out.len()
+        };
+        let none = mesh(Default::default());
+        let arrows = mesh(crate::player::StuckInBody { arrows: 2, ..Default::default() });
+        let stingers = mesh(crate::player::StuckInBody { stingers: 2, ..Default::default() });
+        assert_eq!(arrows - none, 2 * STUCK_ARROW.len() * 36, "drawn on an invisible player too");
+        assert_eq!(stingers - none, 2 * STINGER.len() * 36);
+    }
+
+    /// v1.0 R17b: Skin Customization: each part's outer layer is a box of
+    /// its own, left out when its toggle is off; the cape's bit changes
+    /// nothing (the skin has no cape).
+    #[test]
+    fn skin_customization_hides_outer_layers() {
+        let p = Player::new(DVec3::ZERO);
+        let mesh = |parts: ModelParts| {
+            let mut out = crate::entity::model::EntityMesh::flat();
+            let look = PlayerAppearance { alpha: 1.0, model_parts: parts, ..Default::default() };
+            build_player(&p, DVec3::ZERO, DVec3::new(0.0, 1.0, -4.0), (1.0, 0.0), 0.0, look, &mut out);
+            out.len()
+        };
+        let all = mesh(ModelParts::default());
+        assert_eq!(all, mesh(ModelParts::ALL));
+        let bare = mesh(ModelParts(ModelParts::CAPE));
+        assert_eq!(bare, mesh(ModelParts(0)), "no cape to hide");
+        for (bit, id, _) in ModelParts::JAVA.into_iter().skip(1) {
+            let mut parts = ModelParts::ALL;
+            parts.set(bit, false);
+            assert_eq!(6 * (all - mesh(parts)), all - bare, "{id}");
+        }
+    }
+
     #[test]
     fn skin_has_a_face_and_transparent_overlays() {
         let skin = skin_pixels();
         assert_eq!(skin.len(), 64 * 64 * 4);
         assert_eq!(skin[(12 * 64 + 10) * 4 + 3], 255);
         assert_eq!(skin[(12 * 64 + 42) * 4 + 3], 0);
+    }
+}
+
+#[cfg(test)]
+mod spear_pose_tests {
+    use super::*;
+
+    /// v1.0 round 2 R1: `SpearAnimations.thirdPersonHandUse`: the arm points
+    /// 0.8 below straight ahead and 0.1 inward, then the raise (-40, +30
+    /// and -20 degrees over the delay) lifts it; gliding lowers it.
+    #[test]
+    fn a_charging_spear_raises_the_arm_as_java_does() {
+        let k = crate::weapons::spear::kinetic(crate::item::Tier::Iron);
+        let [x, y, z] = spear_arm(0.0, 0.0, false, 0.0, k);
+        assert!((x - (-FRAC_PI_2 + 0.8)).abs() < 1e-6 && (y + 0.1).abs() < 1e-6 && z == 0.0);
+        // Raised over the delay (-40 + 30 - 20 degrees, give or take the
+        // sway and lowering that may overlap the delay's end).
+        let raised = spear_arm(0.0, 0.0, false, k.delay_ticks as f32, k)[0];
+        assert!(raised < x - 10.0_f32.to_radians(), "{raised} {x}");
+        let low = spear_arm(0.0, 0.0, true, 0.0, k)[0];
+        assert!((low - (x - 0.9599311)).abs() < 1e-6);
+        // The clamps: no more than 60 degrees aside or 120 up.
+        let [x, y, _] = spear_arm(-3.0, 3.0, false, 0.0, k);
+        assert!((y - 60.0_f32.to_radians()).abs() < 1e-5 && (x + 120.0_f32.to_radians()).abs() < 1e-5);
     }
 }

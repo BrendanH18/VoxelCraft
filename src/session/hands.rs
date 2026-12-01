@@ -20,6 +20,7 @@ use crate::{
     enchant,
     inventory::{HOTBAR_SLOTS, Stack},
     item::Item,
+    knockback,
     simulation::effects::Effect,
 };
 
@@ -51,6 +52,10 @@ pub(super) struct State {
     /// v0.15 Track B: the hand holding a spyglass up and the ticks it has
     /// been held (`LivingEntity.useItem` for `SpyglassItem`).
     scoping: Option<(Hand, u32)>,
+    /// v1.0 final Track F4: ticks a goat horn has been held up after it was
+    /// blown (`InstrumentItem.use`'s `startUsingItem`, up to its 140-tick
+    /// use duration).
+    tooting: Option<u32>,
 }
 
 /// What a shield did to one attack.
@@ -60,6 +65,9 @@ pub struct ShieldHit {
     pub blocked: bool,
     /// The hit wore the shield out and it broke.
     pub broke: bool,
+    /// v1.0 second gap round R3: the attacker's axe disabled the shield
+    /// (`BlocksAttacks.disable`, which plays its `disabled_sound`).
+    pub disabled: bool,
 }
 
 /// Items whose right-click starts a held use, which the off-hand never overrides.
@@ -172,6 +180,27 @@ impl PlayerSession {
         self.hands.scoping.take().is_some()
     }
 
+    /// v1.0 final Track F4: `InstrumentItem.use` starts using the horn.
+    pub(super) fn start_tooting(&mut self) {
+        self.hands.tooting = Some(0);
+    }
+
+    /// One tick of holding a blown horn up: releasing use, losing the horn
+    /// from the hand or its 140-tick use duration lower it.
+    pub fn tick_tooting(&mut self, slot: usize, held: bool) {
+        let Some(ticks) = self.hands.tooting else { return };
+        let there = self.inventory.get(slot).is_some_and(|s| crate::content::goat_horn::instrument(s.item).is_some());
+        let ticks = ticks + 1;
+        self.hands.tooting =
+            (held && there && !self.vitals.is_dead() && ticks < crate::content::goat_horn::USE_TICKS).then_some(ticks);
+    }
+
+    /// v1.0 final Track F4: a blown goat horn is held up (Java's
+    /// `isUsingItem` with `ItemUseAnimation.TOOT_HORN`).
+    pub fn tooting(&self) -> bool {
+        self.hands.tooting.is_some()
+    }
+
     /// Java's `isScoping`: using a spyglass.
     pub fn scoping(&self) -> bool {
         self.hands.scoping.is_some()
@@ -233,12 +262,14 @@ impl PlayerSession {
         }
         let flat = DVec3::new(toward.x, 0.0, toward.z);
         let view = self.player.forward().as_dvec3();
-        let facing = DVec3::new(view.x, 0.0, view.z);
-        // A hit straight from above or below has no horizontal source: not blocked.
-        if flat.length_squared() <= 1e-9 || flat.normalize().dot(facing) <= 0.0 {
+        let facing = DVec3::new(view.x, 0.0, view.z).normalize_or_zero();
+        // A hit straight from above or below has no horizontal source: not
+        // blocked. `DamageReduction.resolve` blocks up to 90 degrees off the
+        // view, the boundary included (v1.0 second gap round R3).
+        if flat.length_squared() <= 1e-9 || flat.normalize().dot(facing) < 0.0 {
             return ShieldHit::default();
         }
-        let mut hit = ShieldHit { blocked: true, broke: false };
+        let mut hit = ShieldHit { blocked: true, broke: false, disabled: false };
         let axe = std::mem::take(&mut self.hands.axe);
         if amount >= WEAR_THRESHOLD && self.mode.is_survival() {
             let points = 1 + amount.floor() as u16;
@@ -260,9 +291,59 @@ impl PlayerSession {
             }
         }
         if axe {
-            self.disable_shield();
+            hit.disabled = self.disable_shield();
         }
         hit
+    }
+
+    /// v1.0 second gap round R3: [`Self::shield_intercept`] for an attack by
+    /// a living attacker whose weapon `disables` blocking
+    /// (`LivingEntity.getSecondsToDisableBlocking`: an axe's 5 seconds,
+    /// which `Player.blockUsingItem` passes to `BlocksAttacks.disable`):
+    /// a mob's axe as much as a player's.
+    pub fn shield_intercept_by(&mut self, slot: usize, amount: f32, toward: DVec3, disables: bool) -> ShieldHit {
+        // A LAN player's axe marks the hit beforehand ([`Self::axe_incoming`]).
+        if disables {
+            self.axe_incoming(true);
+        }
+        let hit = self.shield_intercept(slot, amount, toward);
+        if disables {
+            self.axe_incoming(false);
+        }
+        hit
+    }
+
+    /// v1.0 second gap round R3: the sounds of a hit this player's shield
+    /// stopped, queued at their feet: a broken shield's `item.shield.break`
+    /// (its `BREAK_SOUND`, `breakItem`), a disabled one's
+    /// `item.shield.break` (`BlocksAttacks.disable`'s `disabled_sound`) and
+    /// `item.shield.block` (`onBlocked`).
+    pub fn shield_sounds(&self, hit: ShieldHit, entities: &mut crate::entity::Entities) {
+        use crate::combat_cues::Cue;
+        if !hit.blocked {
+            return;
+        }
+        let at = self.player.pos;
+        if hit.broke {
+            entities.combat_sound(Cue::ShieldBreak, at);
+        }
+        if hit.disabled {
+            entities.combat_sound(Cue::ShieldBreak, at);
+        }
+        entities.combat_sound(Cue::ShieldBlock, at);
+    }
+
+    /// v1.0 second gap round R3: `blockedByItem` of a hoglin or zoglin whose
+    /// attack this player's shield stopped: `HoglinBase.throwTarget` tosses
+    /// the player all the same (other attackers push nothing on a full block).
+    pub fn thrown_while_blocking(&mut self, hit: &knockback::Hit, jitter: &mut dyn FnMut() -> f64) {
+        if hit.throw.is_none() {
+            return;
+        }
+        let toss = knockback::Hit { pushes: [None, None], punch: None, throw: hit.throw };
+        let resistance = f64::from(self.inventory.knockback_resistance()).clamp(-2.0, 1.0);
+        let motion = toss.apply(self.player.vel / knockback::TICK_RATE, resistance, self.player.on_ground, jitter);
+        self.player.vel = motion * knockback::TICK_RATE;
     }
 
     /// Marks the next attack on this player as an axe's (`Player.canDisableShield`),
@@ -312,6 +393,7 @@ impl PlayerSession {
             }
         }
         self.vitals.death = None;
+        self.vitals.killer = None;
         self.vitals.totems_used = self.vitals.totems_used.wrapping_add(1);
         self.vitals.health = 1.0;
         self.vitals.effects.clear();

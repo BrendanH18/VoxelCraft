@@ -474,3 +474,127 @@ fn text_helpers_fit_and_wrap() {
     let lines = wrap("the quick brown fox jumps over the lazy dog", 60.0);
     assert!(lines.len() > 1 && lines.iter().all(|l| Ui::text_width(l) <= 60.0), "{lines:?}");
 }
+
+/// v1.0 gap Track 8c: a screen Java's portal closes (`isAllowedInPortal`
+/// false) closes as Escape closes it, taking the screens under it too; a
+/// pause screen stays.
+#[test]
+fn a_portal_closes_screens_not_allowed_in_it() {
+    struct Sign;
+    impl Screen<TestHost> for Sign {
+        type Id = Id;
+        fn title(&self, _: &TestHost) -> String {
+            "Sign".into()
+        }
+        fn widgets(&self, _: &TestHost, _: Size) -> Vec<Widget<Id>> {
+            Vec::new()
+        }
+        fn activate(&mut self, _: &mut TestHost, _: Id) -> Step<TestHost> {
+            Step::Stay
+        }
+        fn back(&mut self, host: &mut TestHost) -> Step<TestHost> {
+            host.log.push("kept the text".into());
+            Step::Pop
+        }
+        fn allowed_in_portal(&self) -> bool {
+            false
+        }
+    }
+    let mut host = TestHost::default();
+    let mut stack: Stack<TestHost> = Stack::with_clipboard(Box::new(Memory::default()));
+    stack.open(Test::new(0));
+    assert_eq!(stack.close_for_portal(&mut host), None);
+    assert!(stack.is_open(), "a pause screen stays");
+    stack.open(Sign);
+    stack.close_for_portal(&mut host);
+    assert_eq!(host.log, ["kept the text"]);
+    assert!(!stack.is_open(), "Java's setScreen(null) leaves nothing open");
+}
+
+/// v1.0 gap Track 8d: `Minecraft.isPaused` reads the current screen's
+/// `isPauseScreen` only, and `isAllowedInPortal` follows it: a screen that
+/// isn't a pause screen (the sign editor) on top of a pause screen doesn't
+/// pause, and closes in a portal.
+#[test]
+fn only_a_pause_screen_on_top_pauses() {
+    struct Sign;
+    impl Screen<TestHost> for Sign {
+        type Id = Id;
+        fn title(&self, _: &TestHost) -> String {
+            "Sign".into()
+        }
+        fn widgets(&self, _: &TestHost, _: Size) -> Vec<Widget<Id>> {
+            Vec::new()
+        }
+        fn activate(&mut self, _: &mut TestHost, _: Id) -> Step<TestHost> {
+            Step::Stay
+        }
+        fn pauses(&self) -> bool {
+            false
+        }
+    }
+    let mut host = TestHost::default();
+    let mut stack: Stack<TestHost> = Stack::with_clipboard(Box::new(Memory::default()));
+    assert!(!stack.pauses(), "nothing open");
+    stack.open(Test::new(0));
+    assert!(stack.pauses());
+    stack.open(Sign);
+    assert!(!stack.pauses(), "the top screen decides");
+    stack.close_for_portal(&mut host);
+    assert!(!stack.is_open());
+}
+
+/// R4: four lines that Enter walks through as the sign editor's do
+/// (`AbstractSignEditScreen.keyPressed`: `line + 1 & 3`), without
+/// activating anything.
+struct Lines([TextField; 4]);
+
+impl Screen<TestHost> for Lines {
+    type Id = usize;
+
+    fn title(&self, _: &TestHost) -> String {
+        "Lines".into()
+    }
+
+    fn widgets(&self, _: &TestHost, _: Size) -> Vec<Widget<usize>> {
+        (0..4).map(|i| Widget::field(i, [10.0, 10.0 + i as f32 * 20.0, 100.0, 18.0])).collect()
+    }
+
+    fn activate(&mut self, host: &mut TestHost, id: usize) -> Step<TestHost> {
+        host.log.push(format!("activate {id}"));
+        Step::Stay
+    }
+
+    fn field(&mut self, id: usize) -> Option<&mut TextField> {
+        self.0.get_mut(id)
+    }
+
+    fn field_ref(&self, id: usize) -> Option<&TextField> {
+        self.0.get(id)
+    }
+
+    fn initial_focus(&self) -> Option<usize> {
+        Some(0)
+    }
+
+    fn enter_focus(&self, id: usize) -> Option<usize> {
+        Some((id + 1) & 3)
+    }
+}
+
+#[test]
+fn enter_moves_to_the_next_line_where_a_screen_asks_for_it() {
+    let mut stack = Stack::with_clipboard(Box::new(Memory::default()));
+    let mut host = TestHost::default();
+    stack.open(Lines(std::array::from_fn(|_| TextField::new(15))));
+    stack.key(&mut host, &Key::typed("a"), SIZE);
+    assert_eq!(focused(&stack), Some(0), "the first line starts focused");
+    for expected in [1, 2, 3, 0] {
+        stack.key(&mut host, &key(KeyCode::Enter), SIZE);
+        assert_eq!(focused(&stack), Some(expected));
+    }
+    stack.key(&mut host, &Key::typed("b"), SIZE);
+    assert!(host.log.is_empty(), "Enter activates nothing: {:?}", host.log);
+    let entry = stack.entries.last_mut().unwrap();
+    assert_eq!(entry.screen.field_at(&host, SIZE, 0).unwrap().text(), "ab");
+}

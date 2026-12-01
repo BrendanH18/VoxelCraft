@@ -7,13 +7,16 @@ pub mod atmosphere;
 pub mod camera;
 pub mod capture;
 pub mod color;
+pub mod combat_cues;
 pub mod content;
 pub mod control;
 pub mod crafting;
 pub mod creative;
 pub mod enchant;
 pub mod entity;
+pub mod env_cues;
 pub mod equipment;
+pub mod event_cues;
 pub mod font;
 pub mod grindstone;
 pub mod inventory;
@@ -25,7 +28,10 @@ pub mod mesh;
 pub mod mining;
 #[path = "audio/music.rs"]
 pub mod music;
+pub mod optimize;
 pub mod particles;
+#[cfg(test)]
+mod perf_probe;
 pub mod performance;
 pub mod physics;
 pub mod player;

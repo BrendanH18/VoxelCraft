@@ -82,6 +82,16 @@ impl SpawnerState {
         SpawnerState::Cooldown,
     ];
 
+    /// v1.0 second gap round R8b: `TrialSpawnerState.spinningMobSpeed`
+    /// where `hasSpinningMob` (waiting for players 200, active 1000).
+    pub const fn spinning_mob_speed(self) -> Option<f64> {
+        match self {
+            SpawnerState::WaitingForPlayers => Some(200.0),
+            SpawnerState::Active => Some(1000.0),
+            _ => None,
+        }
+    }
+
     /// `TrialSpawnerState.lightLevel`.
     pub const fn light(self) -> u8 {
         match self {
@@ -272,6 +282,11 @@ pub fn java_item(name: &str) -> Option<Item> {
     })
 }
 
+/// v1.0 second gap round R6b: the vault's top layer (ominous or not).
+pub const fn vault_top_layer(ominous: bool) -> u16 {
+    VAULT_TEX + if ominous { 7 } else { 0 } + 5
+}
+
 /// Original procedural textures: dark tuff-and-copper cages for the
 /// spawner, copper-banded strongboxes for the vault; ominous variants
 /// are teal-tinted.
@@ -310,10 +325,14 @@ pub fn pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
                     stone
                 }
             }
+            // Sides: a cage (R14: open between the bars, as Java's vault
+            // sides are, so the display item shows inside).
             3 | 4 => {
                 if frame || band {
                     accent
-                } else if lit && (x + y).is_multiple_of(6) {
+                } else if !x.is_multiple_of(3) {
+                    return [0, 0, 0, 0];
+                } else if lit && y.is_multiple_of(3) {
                     [accent[0] / 2 + 110, accent[1] / 2 + 100, accent[2] / 2 + 60]
                 } else {
                     stone
@@ -434,8 +453,33 @@ impl super::World {
         self.trial.spawners.get_mut(&p.to_array())
     }
 
+    /// R16b: where the trial spawners are, for their client tick's hum.
+    pub fn trial_spawner_cells(&self) -> impl Iterator<Item = IVec3> + '_ {
+        self.trial.spawners.keys().map(|p| IVec3::from_array(*p))
+    }
+
     pub fn trial_vault(&self, p: IVec3) -> Option<&vault::Vault> {
         self.trial.vaults.get(&p.to_array())
+    }
+
+    /// R14 (PRO-07): the vaults showing an item (`VaultRenderer`: a vault
+    /// whose shared data has a display item, `shouldDisplayActiveEffects`).
+    /// v1.0 second gap round R8b: every trial spawner showing a display mob
+    /// (`TrialSpawnerStateData.getOrCreateDisplayEntity`: a state with a
+    /// spinning mob and a next spawn): its cell, the potential and its
+    /// `oSpin` and `spin`.
+    pub fn trial_spawner_displays(&self) -> impl Iterator<Item = (IVec3, spawner::Potential, f64, f64)> + '_ {
+        self.trial.spawners.iter().filter_map(|(p, s)| {
+            let p = IVec3::from_array(*p);
+            let (state, ominous) = self.get_block(p).and_then(spawner)?;
+            state.spinning_mob_speed()?;
+            let potential = s.next_spawn.and_then(|i| s.potentials(ominous).get(i as usize)).copied()?;
+            Some((p, potential, s.o_spin, s.spin))
+        })
+    }
+
+    pub fn vault_displays(&self) -> impl Iterator<Item = (IVec3, crate::inventory::Stack)> + '_ {
+        self.trial.vaults.iter().filter_map(|(p, v)| v.display.map(|s| (IVec3::from_array(*p), s)))
     }
 
     /// Sets which configuration a trial spawner uses (structure

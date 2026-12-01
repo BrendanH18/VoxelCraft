@@ -11,7 +11,7 @@ use glam::{DVec3, IVec3};
 use super::thrown::{self, Thrown};
 #[cfg(test)]
 use super::villager::Profession;
-use super::{Ctx, Entities, EntityEvent, MobKind, MobWorld, PlayerId};
+use super::{Ctx, Entities, EntityEvent, MobKind, MobSound, MobWorld, PlayerId};
 #[cfg(test)]
 use crate::simulation::difficulty::Difficulty;
 use crate::world::block::{Block, Facing};
@@ -79,6 +79,31 @@ fn anger_target<'a>(mob: &super::Mob, ctx: &'a Ctx) -> Option<&'a super::Target>
 }
 
 const GOLEM_RANGE: f64 = 16.0;
+
+/// v1.0 second gap round R13: `SpawnUtil.Strategy.LEGACY_IRON_GOLEM`: not
+/// cobweb, cactus, a glass pane or stained glass (pane), leaves, a conduit,
+/// ice, TNT, glowstone, a beacon, a sea lantern, frosted ice, tinted glass
+/// or glass; with air or a liquid above, and itself `isSolid` or powder
+/// snow.
+fn legacy_iron_golem_floor(b: Block, above: Block) -> bool {
+    let name = b.name();
+    let excluded = b.is_leaves()
+        || b == Block::GLASS
+        || b == Block::ICE
+        || name == "cobweb"
+        || name == "cactus"
+        || name.ends_with("glass pane")
+        || name.ends_with("stained glass")
+        || matches!(name, "conduit" | "tnt" | "glowstone" | "beacon" | "sea lantern" | "frosted ice" | "tinted glass");
+    if excluded {
+        return false;
+    }
+    // `isAir()` or `liquid()` (a water or lava block; a bubble column isn't one).
+    let above_ok = matches!(above.name(), "air" | "cave air" | "void air")
+        || (above.is_water() && !crate::world::bubble::is_column(above))
+        || above.is_lava();
+    above_ok && (super::monster_spawns::legacy_solid(b) || name == "powder snow")
+}
 /// `Villager.TIME_SINCE_SLEEPING_FOR_GOLEM_SPAWNING`.
 pub(super) const GOLEM_SLEEP_TICKS: i64 = 24000;
 /// `getBoundingBox().inflate(10)` around a villager (0.6 by 1.95), as a
@@ -216,25 +241,27 @@ impl Entities {
                     MobKind::IronGolem if self.player_foe(i, ctx).is_some() => self
                         .player_foe(i, ctx)
                         .filter(|p| p.pos.distance_squared(pos) < GOLEM_RANGE * GOLEM_RANGE)
-                        .map(|p| p.pos),
+                        .map(|p| (p.pos, p.eye_height())),
                     MobKind::IronGolem => self
                         .mob_index
                         .nearest(&self.mobs, pos, GOLEM_RANGE, |o| o.kind.is_hostile() && o.kind != MobKind::Creeper)
-                        .map(|j| self.mobs[j].pos),
-                    MobKind::Zombie | MobKind::Husk | MobKind::Drowned | MobKind::ZombieVillager => self
+                        .map(|j| (self.mobs[j].pos, self.mobs[j].eye_height())),
+                    // R12e: the drowned's villager goal is on its table.
+                    MobKind::Zombie | MobKind::Husk | MobKind::ZombieVillager => self
                         .mob_index
                         .nearest(&self.mobs, pos, GOLEM_RANGE, |o| o.kind == MobKind::Villager)
                         .filter(|&j| {
                             !ctx.nearest_target(pos)
                                 .is_some_and(|p| p.pos.distance_squared(pos) < self.mobs[j].pos.distance_squared(pos))
                         })
-                        .map(|j| self.mobs[j].pos),
+                        .map(|j| (self.mobs[j].pos, self.mobs[j].eye_height())),
                     // Wandering traders flee through `AvoidEntityGoal` (`mob::goals`).
                     // Java creepers do not flee golems (they flee cats/ocelots).
                     _ => None,
                 }
             };
-            self.mobs[i].hunt = hunt;
+            self.mobs[i].hunt = hunt.map(|h| h.0);
+            self.mobs[i].hunt_eye = hunt.map_or(1.0, |h| h.1);
             self.mobs[i].strike = false;
         }
     }
@@ -259,12 +286,32 @@ impl Entities {
             {
                 let dir = (player.pos - pos).normalize_or_zero();
                 events.push(EntityEvent::PlayerHit {
-                    java: None,
+                    // v1.0 second gap round R3: `IronGolem.doHurtTarget`:
+                    // `hurtServer`'s push, then, for a hit that landed,
+                    // `0.4F * max(0, 1 - knockback_resistance)` blocks a tick
+                    // added upward (a `Throw` with no horizontal part and
+                    // `strength 1 * lift 0.8 * 0.5`).
+                    java: Some(crate::knockback::Hit {
+                        pushes: [Some(crate::knockback::Push::hurt(pos, player.pos)), None],
+                        punch: None,
+                        throw: Some(crate::knockback::Throw {
+                            strength: 1.0,
+                            dx: 0.0,
+                            dz: 0.0,
+                            turn: 0.0,
+                            reach: 0.0,
+                            lift: 0.8,
+                        }),
+                    }),
                     player: player.id,
                     damage: iron_damage(&mut self.rng),
                     knockback: (dir * 6.0 + DVec3::Y * 8.0).as_vec3(),
-                    cause: crate::simulation::damage::Cause::mob("was slain by an iron golem"),
+                    cause: crate::simulation::damage::Cause::mob("was slain by an iron golem")
+                        .by(Some(super::trident::Owner::Mob(self.mobs[i].uid))),
                 });
+                // R16c: `doHurtTarget`'s `IRON_GOLEM_ATTACK` (1, 1).
+                events
+                    .push(EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::IronGolemAttack), pos });
                 continue;
             }
             if kind.is_zombie() {
@@ -282,6 +329,7 @@ impl Entities {
             let Some(j) = victim else { continue };
             let damage = iron_damage(&mut self.rng);
             self.hit_mob(i, j, damage, 8.0, events);
+            events.push(EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::IronGolemAttack), pos });
         }
     }
 
@@ -334,7 +382,8 @@ impl Entities {
                 v.golem_seen = if seen { 30.0 } else { (v.golem_seen - 1.0).max(0.0) };
             }
         }
-        let now = self.village_day * 24000 + (self.village_time.rem_euclid(1.0) * 24000.0) as i64;
+        // R13: gossip times and the last sleep are game time, as Java's.
+        let now = self.game_time;
         let mut gossiped = Vec::new();
         self.share_gossip(now, &mut gossiped);
         // `VillagerPanicTrigger.tick`: a panicking villager checks every 100 ticks.
@@ -351,8 +400,10 @@ impl Entities {
     /// (slept in the last 24000 ticks, no golem detected recently) counts
     /// the villagers that want one in its box grown by 10 blocks; three
     /// suffice when it panics (checked every 100 ticks), five after it
-    /// gossips. The golem tries ten spots within 8 blocks across and 6 up
-    /// or down; every villager in the box then remembers a golem.
+    /// gossips. The golem is placed by `SpawnUtil.trySpawnMob(IRON_GOLEM,
+    /// MOB_SUMMONED, pos, 10, 8, 6, LEGACY_IRON_GOLEM, false)`
+    /// ([`Entities::summon_golem_near`]); every villager in the box then
+    /// remembers a golem.
     fn summon_golems<W: MobWorld + ?Sized>(&mut self, world: &W, now: i64, panic_check: bool, gossiped: &[usize]) {
         let n = self.mobs.len();
         for i in 0..n {
@@ -390,22 +441,7 @@ impl Entities {
                 }
             });
             if eligible >= needed {
-                let mut spawned = false;
-                'attempts: for _ in 0..10 {
-                    let x = pos.x.floor() as i32 + self.rng.next_int(17) as i32 - 8;
-                    let z = pos.z.floor() as i32 + self.rng.next_int(17) as i32 - 8;
-                    for y in ((pos.y.floor() as i32 - 6)..=(pos.y.floor() as i32 + 6)).rev() {
-                        let feet = DVec3::new(x as f64 + 0.5, y as f64, z as f64 + 0.5);
-                        if world.loaded(feet.floor().as_ivec3())
-                            && world.block(IVec3::new(x, y - 1, z)).is_some_and(|b| b.is_opaque())
-                            && !crate::physics::overlaps_solid(world, feet, MobKind::IronGolem.shape())
-                        {
-                            self.spawn(MobKind::IronGolem, feet);
-                            spawned = true;
-                            break 'attempts;
-                        }
-                    }
-                }
+                let spawned = self.summon_golem_near(world, pos.floor().as_ivec3());
                 if spawned {
                     self.mob_index.visit(pos, GOLEM_BOX_Y, |j| {
                         let o = &mut self.mobs[j];
@@ -421,6 +457,70 @@ impl Entities {
         }
     }
 
+    /// v1.0 second gap round R13: `SpawnUtil.trySpawnMob` with the
+    /// villagers' arguments (10 attempts, 8 across, 6 up and down,
+    /// `Strategy.LEGACY_IRON_GOLEM`, no collision check). Each attempt
+    /// takes `randomBetweenInclusive(-8, 8)` for x and then z, starts 6
+    /// above the villager's block and walks down to 6 below
+    /// (`moveToPossibleSpawnPosition`) for a block the strategy accepts
+    /// with air or a liquid above it, and stands the golem on it; the
+    /// golem then needs `IronGolem.checkSpawnObstruction`: a floor an
+    /// entity can stand on, `isValidEmptySpawnBlock` for its cell (fluid
+    /// ignored) and the two above, and no living mob or player in its box
+    /// (`isUnobstructed`). `checkSpawnRules` holds for any summoned golem
+    /// (walk target value 0). Returns whether a golem was summoned.
+    pub(super) fn summon_golem_near<W: MobWorld + ?Sized>(&mut self, world: &W, start: IVec3) -> bool {
+        const TRIES: u32 = 10;
+        const XZ: i32 = 8;
+        const Y: i32 = 6;
+        for _ in 0..TRIES {
+            let dx = self.rng.next_int((2 * XZ + 1) as u32) as i32 - XZ;
+            let dz = self.rng.next_int((2 * XZ + 1) as u32) as i32 - XZ;
+            let column = start + IVec3::new(dx, 0, dz);
+            // `setWithOffset(start, dx, 6, dz)`, then down a block at a time.
+            let mut above = world.block(column + IVec3::Y * Y);
+            let mut found = None;
+            for y in (-Y..=Y).rev() {
+                let cell = column + IVec3::Y * (y - 1);
+                let here = world.block(cell);
+                if let (Some(here), Some(up)) = (here, above)
+                    && legacy_iron_golem_floor(here, up)
+                {
+                    found = Some(cell + IVec3::Y);
+                    break;
+                }
+                above = here;
+            }
+            let Some(feet) = found else { continue };
+            let at = feet.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
+            if self.golem_obstruction_free(world, feet, at) {
+                self.spawn(MobKind::IronGolem, at);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// `IronGolem.checkSpawnObstruction` at `feet`.
+    fn golem_obstruction_free<W: MobWorld + ?Sized>(&self, world: &W, feet: IVec3, at: DVec3) -> bool {
+        use super::monster_spawns::{entity_can_stand_on, valid_empty_cell, valid_empty_cell_dry};
+        let kind = MobKind::IronGolem;
+        if !world.block(feet - IVec3::Y).is_some_and(entity_can_stand_on) {
+            return false;
+        }
+        for dy in 1..3 {
+            if !world.block(feet + IVec3::Y * dy).is_some_and(|b| valid_empty_cell(b, kind)) {
+                return false;
+            }
+        }
+        if !world.block(feet).is_some_and(|b| valid_empty_cell_dry(b, kind)) {
+            return false;
+        }
+        let (lo, hi) = kind.shape().aabb(at);
+        let overlaps = |(a, b): (DVec3, DVec3)| a.cmplt(hi).all() && lo.cmplt(b).all();
+        !self.mobs.iter().any(|m| m.alive() && overlaps(m.aabb())) && !self.player_boxes.iter().any(|&b| overlaps(b))
+    }
+
     fn snow_golems<W: MobWorld + ?Sized>(&mut self, world: &W) {
         let n = self.mobs.len();
         for i in 0..n {
@@ -434,7 +534,9 @@ impl Entities {
             let p = pos.floor().as_ivec3();
             if world.snow_golem_melts(p) {
                 let at = self.mobs[i].pos;
-                if self.mobs[i].damage(1.0, None, &mut self.rng) {
+                // `SnowGolem.aiStep`: `hurtServer(onFire, 1)` each tick, which
+                // the hurt cooldown spaces (v1.0 gap Track 8d).
+                if self.mobs[i].damage_from(1.0, crate::simulation::damage::Cause::ON_FIRE, &mut self.rng) {
                     self.drop_loot_with_fire(MobKind::SnowGolem, at, 0, false, false);
                 }
                 if !self.mobs[i].alive() {
@@ -809,6 +911,9 @@ mod tests {
         let v = e.mobs[0].villager.as_ref().unwrap();
         assert_eq!(v.gossip.reputation(PlayerId::HOST), 125);
         assert_eq!(v.profession, Profession::Cleric);
+        // R13: the cured villager's trades draw on the world pass.
+        let v = e.mobs[0].villager.as_mut().unwrap();
+        v.fill_trades(&mut crate::world::loot::RandomSequences::default(), 0);
         let offer = v.offers.iter().copied().flatten().next().unwrap();
         assert!(v.priced(offer).count <= offer.price().count);
         assert!(v.priced(offer).count >= 1);

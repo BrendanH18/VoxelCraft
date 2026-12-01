@@ -1,0 +1,149 @@
+//! v1.0 round 2 R1: the motion and fall of dropped items, experience orbs
+//! and armor stands in the level file and chunk records. Java saves every
+//! entity's `Motion` and `fall_distance` (`Entity.saveWithoutId`); the
+//! `items`, `orbs` and `decor` keys keep their formats, so each kind's
+//! motion goes in a key of its own, one `;` entry per entity of the old key
+//! in the same order: `vx,vy,vz,fall` (velocity as the entity keeps it, the
+//! fall distance), or empty for an entity at rest that hasn't fallen. A key
+//! whose entries are all empty isn't written. Older saves, and older builds
+//! reading these, load the entities at rest as before.
+
+use std::collections::BTreeMap;
+
+use glam::DVec3;
+
+use super::decor::{Decor, Kind};
+use super::{Entities, ItemEntity, XpOrb};
+
+/// The level file keys, beside `items`, `orbs` and `decor`.
+pub const KEYS: [&str; 3] = ["item_motion", "orb_motion", "decor_motion"];
+
+fn entry(vel: DVec3, fall: f64) -> String {
+    if vel == DVec3::ZERO && fall == 0.0 { String::new() } else { format!("{},{},{},{fall}", vel.x, vel.y, vel.z) }
+}
+
+/// A saved entry's velocity and fall distance; `None` when empty or malformed.
+fn read(entry: Option<&&str>) -> Option<(DVec3, f64)> {
+    let n: Vec<f64> =
+        entry?.split(',').map(|v| v.parse().ok().filter(|v: &f64| v.is_finite())).collect::<Option<_>>()?;
+    let &[x, y, z, fall] = &n[..] else { return None };
+    Some((DVec3::new(x, y, z), fall.max(0.0)))
+}
+
+fn put(props: &mut BTreeMap<String, String>, key: &str, entries: impl Iterator<Item = String>) {
+    let entries: Vec<String> = entries.collect();
+    if entries.iter().any(|e| !e.is_empty()) {
+        props.insert(key.to_string(), entries.join(";"));
+    }
+}
+
+fn motions(props: &BTreeMap<String, String>, key: &str) -> Vec<String> {
+    props.get(key).map(|m| m.split(';').map(str::to_owned).collect()).unwrap_or_default()
+}
+
+impl Entities {
+    /// Writes [`KEYS`] in the order of `items_to_string`, `orbs_to_string`
+    /// and `decor_to_string`, stored entities included.
+    pub(super) fn save_motion(&self, props: &mut BTreeMap<String, String>) {
+        let stored = self.storage.chunks();
+        let items = self.items.iter().chain(stored.iter().flat_map(|c| &c.items));
+        put(props, KEYS[0], items.map(|i| entry(i.vel, i.fall_distance)));
+        let orbs = self.orbs.iter().chain(stored.iter().flat_map(|c| &c.orbs));
+        put(props, KEYS[1], orbs.map(|o| entry(o.vel, o.fall_distance)));
+        let decor = self.decor.iter().chain(stored.iter().flat_map(|c| &c.decor));
+        put(
+            props,
+            KEYS[2],
+            decor.map(
+                |d| if d.kind == Kind::Stand { entry(DVec3::Y * d.vel_y, d.fall_distance) } else { String::new() },
+            ),
+        );
+    }
+
+    /// Loads `items`, `orbs` and `decor` with their motion keys.
+    pub(super) fn load_with_motion(&mut self, props: &BTreeMap<String, String>) {
+        if let Some(text) = props.get("items") {
+            let motion = motions(props, KEYS[0]);
+            let rng = &mut self.rng;
+            for (i, s) in text.split(';').filter(|s| !s.is_empty()).enumerate() {
+                if let Some(mut item) = ItemEntity::deserialize(s, rng) {
+                    if let Some((vel, fall)) = read(motion.get(i).map(String::as_str).as_ref()) {
+                        (item.vel, item.fall_distance) = (vel, fall);
+                    }
+                    self.items.push(item);
+                }
+            }
+        }
+        if let Some(text) = props.get("orbs") {
+            let motion = motions(props, KEYS[1]);
+            let rng = &mut self.rng;
+            for (i, s) in text.split(';').filter(|s| !s.is_empty()).enumerate() {
+                if let Some(mut orb) = XpOrb::deserialize(s, rng) {
+                    if let Some((vel, fall)) = read(motion.get(i).map(String::as_str).as_ref()) {
+                        (orb.vel, orb.fall_distance) = (vel, fall);
+                    }
+                    self.orbs.push(orb);
+                }
+            }
+        }
+        if let Some(text) = props.get("decor") {
+            let motion = motions(props, KEYS[2]);
+            for (i, s) in text.split(';').filter(|s| !s.is_empty()).enumerate() {
+                if let Some(mut d) = Decor::deserialize(s) {
+                    if d.kind == Kind::Stand
+                        && let Some((vel, fall)) = read(motion.get(i).map(String::as_str).as_ref())
+                    {
+                        (d.vel_y, d.fall_distance) = (vel.y, fall);
+                    }
+                    self.decor.push(d);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::inventory::Stack;
+    use crate::item::Item;
+
+    /// v1.0 round 2 R1: a save mid-flight keeps the velocity and fall of
+    /// items, orbs and armor stands, and an older save's entries load at
+    /// rest; the old keys keep their format.
+    #[test]
+    fn items_orbs_and_stands_keep_their_motion_and_fall_across_a_save() {
+        let mut e = Entities::new(3);
+        e.drop_from_block(Stack::new(Item::DIAMOND, 2), glam::IVec3::new(4, 70, 4));
+        e.drop_from_block(Stack::new(Item::STICK, 1), glam::IVec3::new(9, 70, 4));
+        e.items[0].vel = DVec3::new(1.5, -4.0, 0.25);
+        e.items[0].fall_distance = 3.5;
+        e.items[1].vel = DVec3::ZERO;
+        e.items[1].fall_distance = 0.0;
+        e.spawn_xp(DVec3::new(2.5, 80.0, 2.5), 7);
+        e.orbs[0].vel = DVec3::new(0.0, -2.0, 0.5);
+        e.orbs[0].fall_distance = 1.25;
+        let mut stand = Decor::dispensed_stand(glam::IVec3::new(1, 90, 1), 0.0);
+        stand.vel_y = -0.75;
+        stand.fall_distance = 6.0;
+        e.decor.push(stand);
+        let mut props = BTreeMap::new();
+        e.save_props(&mut props);
+        assert_eq!(props["item_motion"].split(';').nth(1), Some(""), "the item at rest has an empty entry");
+        let mut loaded = Entities::new(3);
+        loaded.load_props(&props);
+        assert_eq!(loaded.items.len(), 2);
+        assert_eq!((loaded.items[0].vel, loaded.items[0].fall_distance), (DVec3::new(1.5, -4.0, 0.25), 3.5));
+        assert_eq!((loaded.items[1].vel, loaded.items[1].fall_distance), (DVec3::ZERO, 0.0));
+        assert_eq!((loaded.orbs[0].vel, loaded.orbs[0].fall_distance), (DVec3::new(0.0, -2.0, 0.5), 1.25));
+        assert_eq!((loaded.decor[0].vel_y, loaded.decor[0].fall_distance), (-0.75, 6.0));
+        // The old keys are as an older build wrote them, and load at rest
+        // without the motion keys.
+        props.retain(|k, _| !KEYS.contains(&k.as_str()));
+        let mut old = Entities::new(3);
+        old.load_props(&props);
+        assert_eq!((old.items[0].vel, old.items[0].fall_distance), (DVec3::ZERO, 0.0));
+        assert_eq!(old.orbs[0].vel, DVec3::ZERO);
+        assert_eq!((old.decor[0].vel_y, old.decor[0].fall_distance), (0.0, 0.0));
+    }
+}

@@ -14,6 +14,7 @@
 pub mod camp_templates;
 pub(super) mod ocean_ruins;
 mod outpost_templates;
+mod scattered;
 
 /// The generated abandoned camp catalogue (`jigsaw::abandoned_camps`).
 pub(super) fn camp_catalogue() -> String {
@@ -367,11 +368,11 @@ impl Builder {
     }
 
     /// `generateBox` with `MossStoneSelector`, in Java's y, x, z order.
-    fn moss_box(&mut self, rng: &mut Rng, [x0, y0, z0, x1, y1, z1]: [i32; 6]) {
+    fn moss_box(&mut self, rng: &mut dyn PieceRandom, [x0, y0, z0, x1, y1, z1]: [i32; 6]) {
         for y in y0..=y1 {
             for x in x0..=x1 {
                 for z in z0..=z1 {
-                    let block = if rng.unit() < 0.4 { Block::COBBLESTONE } else { Block::MOSSY_COBBLESTONE };
+                    let block = if rng.float() < 0.4 { Block::COBBLESTONE } else { Block::MOSSY_COBBLESTONE };
                     self.set(x, y, z, block);
                 }
             }
@@ -393,7 +394,10 @@ impl Builder {
     /// `createChest`: facing as `StructurePiece.reorient` chooses from the solid
     /// blocks beside it (a lone solid side makes it face away; otherwise the
     /// legacy turn sequence from north).
-    fn java_chest(&mut self, x: i32, y: i32, z: i32, seed: u64, table: LootTable) {
+    /// `drawn` is the loot seed a generation 7 piece drew (Java's
+    /// `random.nextLong()`); without one the seed is mixed from `seed` and
+    /// the chest's position, as generations 1 to 6 do.
+    fn java_chest(&mut self, x: i32, y: i32, z: i32, seed: u64, drawn: Option<u64>, table: LootTable) {
         let p = self.world(x, y, z);
         let solid = |b: &Self, d: Facing| b.blocks.get(&(p + d.offset())).is_some_and(|blk| blk.is_opaque());
         let is_chest =
@@ -437,7 +441,8 @@ impl Builder {
             }
         });
         self.blocks.insert(p, Block::CHEST.with_facing(facing));
-        self.features.push((p, Feature::TempleChest(seed ^ hash3(p.x, p.y, p.z, 0x7E), table)));
+        let seed = drawn.unwrap_or(seed ^ hash3(p.x, p.y, p.z, 0x7E));
+        self.features.push((p, Feature::TempleChest(seed, table)));
     }
 
     fn facing(&self, b: Block, f: Facing) -> Block {
@@ -445,10 +450,16 @@ impl Builder {
     }
 
     fn chest(&mut self, x: i32, y: i32, z: i32, f: Facing, seed: u64, table: LootTable) {
+        let p = self.world(x, y, z);
+        self.chest_seeded(x, y, z, f, seed ^ hash3(p.x, p.y, p.z, 0x7E), table);
+    }
+
+    /// A chest whose loot seed is `seed` itself.
+    fn chest_seeded(&mut self, x: i32, y: i32, z: i32, f: Facing, seed: u64, table: LootTable) {
         let b = self.facing(Block::CHEST, f);
         self.set(x, y, z, b);
         let p = self.world(x, y, z);
-        self.features.push((p, Feature::TempleChest(seed ^ hash3(p.x, p.y, p.z, 0x7E), table)));
+        self.features.push((p, Feature::TempleChest(seed, table)));
     }
 
     /// Pillars of `b` from local `(x, y, z)` down to the ground under it.
@@ -540,8 +551,7 @@ impl Temples {
     /// Whether the ocean ruin starting at `start` is a warm one (Java's
     /// `ocean_ruin_warm`, which shares the `ocean_ruins` placement).
     pub fn ocean_ruin_is_warm(&self, g: &Generator, start: IVec2) -> bool {
-        let centre = start * 16 + IVec2::splat(8);
-        ocean_ruins::warm(g.column(centre.x, centre.y).biome)
+        ocean_ruins::start_is_warm(g, start)
     }
 
     /// The structure of `kind` in `region`, built on first use.
@@ -566,6 +576,9 @@ impl Temples {
         } else if kind == Kind::Mansion {
             // Laid out once per start and cached with the other structures.
             super::mansion::start(g, start).map(|s| Arc::new(Built::mansion(super::mansion::Layout::build(g, s))))
+        } else if scattered::handles(g, kind) {
+            // R8 (GEN-05d): generation 7's ports of Java's scattered pieces.
+            scattered::valid(g, kind, start).then(|| Arc::new(scattered::build(g, kind, start)))
         } else {
             let centre = start * 16 + IVec2::splat(8);
             let col = g.column(centre.x, centre.y);
@@ -601,6 +614,12 @@ impl Temples {
         }
         if kind == Kind::Shipwreck && g.generation >= super::terrain::Generation::V5 {
             return super::shipwreck::kind_at(g, start).is_some();
+        }
+        if scattered::handles(g, kind) {
+            return scattered::valid(g, kind, start);
+        }
+        if kind == Kind::OceanRuin && g.generation >= super::terrain::Generation::V7 {
+            return ocean_ruins::valid_v7(g, start);
         }
         let centre = start * 16 + IVec2::splat(8);
         let col = g.column(centre.x, centre.y);
@@ -822,6 +841,11 @@ impl Temples {
             // Generation 5 shipwrecks waterlog what they place in water, as
             // `StructureTemplate.placeInWorld` does.
             let waterlogs = b.kind == Kind::Shipwreck && g.generation >= super::terrain::Generation::V5;
+            // R8 (GEN-05e): Java's icebergs (`local_modifications`) are in
+            // place before a monument's `generateWaterBox`, which keeps ice
+            // (`FILL_KEEP`); VoxelCraft lays its icebergs first too, so a
+            // generation 7 monument's water leaves their ice.
+            let keeps_ice = b.kind == Kind::Monument && g.generation >= super::terrain::Generation::V7;
             let start = b.blocks.partition_point(|(p, _)| p.y < base.y);
             for &(p, block) in &b.blocks[start..] {
                 if p.y > top.y {
@@ -830,10 +854,63 @@ impl Temples {
                 if chunk.contains(p) {
                     let l = p - base;
                     let i = index(l.x as usize, l.y as usize, l.z as usize);
+                    if keeps_ice
+                        && matches!(block, Block::WATER | Block::AIR)
+                        && matches!(blocks[i], Block::ICE | super::gadgets::PACKED_ICE | ob::BLUE_ICE)
+                    {
+                        continue;
+                    }
                     blocks[i] = if waterlogs { super::waterlog::carried(blocks[i], block) } else { block };
                 }
             }
         }
+    }
+
+    /// R8 (GEN-05d): whether column `(x, z)` lies in the footprint of a
+    /// generation 7 desert pyramid, jungle temple, swamp hut or igloo,
+    /// where Java's later vegetation can't root a tree.
+    pub(super) fn covers_column(&self, g: &Generator, x: i32, z: i32) -> bool {
+        let kinds = [Kind::DesertPyramid, Kind::JungleTemple, Kind::SwampHut, Kind::Igloo];
+        let q = IVec2::new(x, z);
+        self.around_kinds(g, q, q, &kinds)
+            .iter()
+            .any(|b| (b.bounds.min.x..=b.bounds.max.x).contains(&x) && (b.bounds.min.z..=b.bounds.max.z).contains(&z))
+    }
+
+    /// R8 (GEN-05e): the floor each column of a generation 7 monument's
+    /// box in the chunk at `base` is left with (chunk-local `x`, `z`): the
+    /// monument's highest solid block under the sea's surface, else the
+    /// sea bed under the box, which `generateWaterBox` floods from its
+    /// bottom up.
+    pub(super) fn monument_floors(&self, g: &Generator, base: IVec3) -> Vec<(usize, usize, i32)> {
+        let top = base + IVec3::splat(CHUNK_SIZE_I - 1);
+        let mut out = Vec::new();
+        for b in self.around_kinds(g, IVec2::new(base.x, base.z), IVec2::new(top.x, top.z), &[Kind::Monument]) {
+            let area = b.spawns;
+            let (x0, x1) = (area.min.x.max(base.x), area.max.x.min(top.x));
+            let (z0, z1) = (area.min.z.max(base.z), area.max.z.min(top.z));
+            if x0 > x1 || z0 > z1 {
+                continue;
+            }
+            let mut floors: FxHashMap<IVec2, i32> = FxHashMap::default();
+            for &(p, block) in &b.blocks {
+                let inside = (x0..=x1).contains(&p.x) && (z0..=z1).contains(&p.z);
+                if inside && p.y < SEA_LEVEL - 1 && !block.is_fluid() && block != Block::AIR {
+                    let f = floors.entry(IVec2::new(p.x, p.z)).or_insert(p.y);
+                    *f = (*f).max(p.y);
+                }
+            }
+            for z in z0..=z1 {
+                for x in x0..=x1 {
+                    let floor = floors
+                        .get(&IVec2::new(x, z))
+                        .copied()
+                        .unwrap_or_else(|| g.column(x, z).height.min(area.min.y - 1));
+                    out.push(((x - base.x) as usize, (z - base.z) as usize, floor));
+                }
+            }
+        }
+        out
     }
 
     /// Paints only the woodland mansions crossing the chunk at `base`: a
@@ -1018,12 +1095,12 @@ fn desert_pyramid(g: &Generator, centre: IVec2, ground: i32, rot: u8, seed: u64)
 /// stair-fed basement and two tripwire arrow traps, a lever and piston puzzle
 /// guarding the hidden chest, and the main chest behind the first trap.
 /// `JungleTemplePiece$MossStoneSelector` picks cobblestone 40% of the time,
-/// mossy cobblestone otherwise. Differences from Java: chiseled stone bricks
-/// (no such block yet) are stone bricks, and the piece's average ground height
-/// is taken over the whole footprint rather than only the chunk being
-/// generated.
+/// mossy cobblestone otherwise. Generations 1 to 6 draw from VoxelCraft's
+/// stream and use stone bricks for the three chiseled stone bricks;
+/// generation 7 ([`scattered`]) draws from Java's decoration random and
+/// places them. The piece lies inside its start chunk, so the footprint's
+/// average ground is the start chunk's, as Java's.
 fn jungle_temple(g: &Generator, centre: IVec2, _ground: i32, rot: u8, seed: u64, rng: &mut Rng) -> Built {
-    use super::redstone_blocks as r;
     let orient = [Facing::North, Facing::East, Facing::South, Facing::West][rot as usize % 4];
     let corner = centre - IVec2::splat(8);
     let (dx, dz) = if matches!(orient, Facing::North | Facing::South) { (12, 15) } else { (15, 12) };
@@ -1036,7 +1113,43 @@ fn jungle_temple(g: &Generator, centre: IVec2, _ground: i32, rot: u8, seed: u64,
             count += 1;
         }
     }
-    let mut b = Builder::scattered(IVec3::new(corner.x, sum / count, corner.y), orient, 12, 15);
+    let b = Builder::scattered(IVec3::new(corner.x, sum / count, corner.y), orient, 12, 15);
+    jungle_temple_piece(b, seed, rng, Block::STONE_BRICKS)
+}
+
+/// The random a ported piece's `postProcess` draws from: VoxelCraft's
+/// stream in generations 1 to 6, Java's decoration random in generation 7.
+trait PieceRandom {
+    /// `random.nextFloat()`, widened: a float `nextFloat` returns is below
+    /// `0.4F` exactly when it is below `0.4`, so comparisons agree.
+    fn float(&mut self) -> f64;
+    /// A container's loot seed (`random.nextLong()`), or `None` where the
+    /// legacy builders derive it from the structure's seed instead.
+    fn loot(&mut self) -> Option<u64>;
+}
+
+impl PieceRandom for Rng {
+    fn float(&mut self) -> f64 {
+        self.unit()
+    }
+    fn loot(&mut self) -> Option<u64> {
+        None
+    }
+}
+
+impl PieceRandom for super::worldgen_random::WorldgenRandom {
+    fn float(&mut self) -> f64 {
+        f64::from(self.next_float())
+    }
+    fn loot(&mut self) -> Option<u64> {
+        Some(self.next_long() as u64)
+    }
+}
+
+/// `JungleTemplePiece.postProcess` into `b`, drawing from `rng` in Java's
+/// order; `chiseled` is the block of its three chiseled stone bricks.
+fn jungle_temple_piece(mut b: Builder, seed: u64, rng: &mut dyn PieceRandom, chiseled: Block) -> Built {
+    use super::redstone_blocks as r;
     let (north, south, east, west) = (Facing::North, Facing::South, Facing::East, Facing::West);
     let mossy = Block::MOSSY_COBBLESTONE;
     // Java's `StairBlock.FACING` points at the tall back; the engine's at the low side.
@@ -1155,7 +1268,8 @@ fn jungle_temple(g: &Generator, centre: IVec2, _ground: i32, rot: u8, seed: u64,
     b.set(5, -3, 1, wire);
     b.set(4, -3, 1, wire);
     b.set(3, -3, 1, mossy);
-    b.dispenser(3, -2, 1, north, seed ^ 1);
+    let trap = rng.loot().unwrap_or(seed ^ 1);
+    b.dispenser(3, -2, 1, north, trap);
     let v = ob::vine(b.turn(south));
     b.set(3, -2, 2, v);
     // Trap two.
@@ -1170,11 +1284,13 @@ fn jungle_temple(g: &Generator, centre: IVec2, _ground: i32, rot: u8, seed: u64,
     b.set(9, -3, 5, wire);
     b.set(9, -3, 4, mossy);
     b.set(9, -2, 4, wire);
-    b.dispenser(9, -2, 3, west, seed ^ 3);
+    let trap = rng.loot().unwrap_or(seed ^ 3);
+    b.dispenser(9, -2, 3, west, trap);
     let v = ob::vine(b.turn(east));
     b.set(8, -1, 3, v);
     b.set(8, -2, 3, v);
-    b.java_chest(8, -3, 3, seed, LootTable::JungleTemple);
+    let main = rng.loot();
+    b.java_chest(8, -3, 3, seed, main, LootTable::JungleTemple);
     for (x, y, z) in
         [(9, -3, 2), (8, -3, 1), (4, -3, 5), (5, -2, 5), (5, -1, 5), (6, -3, 5), (7, -2, 5), (7, -1, 5), (8, -3, 5)]
     {
@@ -1184,7 +1300,7 @@ fn jungle_temple(g: &Generator, centre: IVec2, _ground: i32, rot: u8, seed: u64,
     // The lever and piston puzzle that opens the hidden chest.
     b.fill_box([8, -3, 8, 10, -1, 10], air);
     for x in [8, 9, 10] {
-        b.set(x, -2, 11, Block::STONE_BRICKS);
+        b.set(x, -2, 11, chiseled);
     }
     let lever = r::lever(1 + Facing::ALL.iter().position(|&a| a == b.turn(north)).unwrap() as u8, false);
     for x in [8, 9, 10] {
@@ -1203,7 +1319,8 @@ fn jungle_temple(g: &Generator, centre: IVec2, _ground: i32, rot: u8, seed: u64,
     // Java's repeater `FACING` is its input side; the engine's is its output.
     let repeater = r::repeater(b.turn(north).opposite(), 1, false);
     b.set(10, -2, 10, repeater);
-    b.java_chest(9, -3, 10, seed ^ 2, LootTable::JungleTemple);
+    let hidden = rng.loot();
+    b.java_chest(9, -3, 10, seed ^ 2, hidden, LootTable::JungleTemple);
     b.finish(Kind::JungleTemple, 0)
 }
 
@@ -1212,6 +1329,8 @@ fn face_code(f: Facing) -> u8 {
     Facing::ALL.iter().position(|&a| a == f).unwrap() as u8
 }
 
+/// Generations 1 to 6's original hut on the centre column's ground
+/// (generation 7 ports `SwampHutPiece`, [`scattered`]).
 fn swamp_hut(g: &Generator, centre: IVec2, ground: i32, rot: u8) -> Built {
     let floor = ground.max(SEA_LEVEL) + 2;
     let origin = IVec3::new(centre.x - 3, floor, centre.y - 4);
@@ -1255,6 +1374,14 @@ fn igloo_basement_drop(rng: &mut Rng) -> i32 {
 
 fn igloo(g: &Generator, centre: IVec2, ground: i32, rot: u8, seed: u64, rng: &mut Rng) -> Built {
     let origin = IVec3::new(centre.x - 4, ground + 1, centre.y - 4);
+    let drop = (rng.below(2) == 0).then(|| igloo_basement_drop(rng));
+    igloo_at(g, origin, rot, drop, seed, None)
+}
+
+/// The original igloo with its floor at `origin`'s y: a basement `drop`
+/// blocks below the original four-piece laboratory, if any, and its
+/// chest's loot seed `chest` (drawn in generation 7) or mixed from `seed`.
+fn igloo_at(g: &Generator, origin: IVec3, rot: u8, drop: Option<i32>, seed: u64, chest: Option<u64>) -> Built {
     let mut b = Builder::new(origin, IVec2::new(9, 9), rot);
     for z in 0..9 {
         for x in 0..9 {
@@ -1289,13 +1416,12 @@ fn igloo(g: &Generator, centre: IVec2, ground: i32, rot: u8, seed: u64, rng: &mu
             }
         }
     }
-    if rng.below(2) == 0 {
+    if let Some(drop) = drop {
         // The secret basement: a trapdoor under the carpet, a ladder down
         // to a stone brick room with a chest and a brewing stand. Java's
         // `IglooPieces.addPieces` stacks `nextInt(8) + 4` three-block shaft
         // pieces, so the laboratory floor sits `depth * 3` blocks down
         // (12..=33); `drop` is how far below the original four-piece room.
-        let drop = igloo_basement_drop(rng);
         b.set(4, -1, 4, super::redstone_blocks::WOOD_TRAPDOOR);
         let ladder = b.facing(Block::LADDER, Facing::South);
         for y in (-9 - drop)..=-2 {
@@ -1310,7 +1436,10 @@ fn igloo(g: &Generator, centre: IVec2, ground: i32, rot: u8, seed: u64, rng: &mu
         b.fill(4, -12 - drop, 4, 4, -8 - drop, 4, ladder);
         b.fill(4, -12 - drop, 3, 4, -2, 3, Block::STONE_BRICKS);
         let floor = -12 - drop;
-        b.chest(2, floor, 9, Facing::North, seed, LootTable::Igloo);
+        match chest {
+            Some(drawn) => b.chest_seeded(2, floor, 9, Facing::North, drawn, LootTable::Igloo),
+            None => b.chest(2, floor, 9, Facing::North, seed, LootTable::Igloo),
+        }
         b.set(6, floor, 9, Block::BREWING_STAND);
         b.features.push((b.world(6, floor, 9), Feature::IglooBrewing));
         b.set(4, floor, 9, Block::TORCH);
@@ -1599,7 +1728,15 @@ fn monument(g: &Generator, centre: IVec2, rot: u8, rng: &mut Rng) -> Built {
     for (x, y, z) in [(10, 12, 38), (47, 12, 38), (29, 18, 43)] {
         b.residents.push((crate::entity::MobKind::ElderGuardian, b.world(x, y, z)));
     }
-    b.finish(Kind::Monument, 4)
+    // R10 (MOB-01c): `monument.json`'s overrides hold over the structure's
+    // full box, which is `MonumentBuilding`'s 58 × 23 × 58 from y 39 to 61
+    // (`makeBoundingBox(west, 39, north, direction, 58, 23, 58)`). This
+    // older building has the same footprint and base, so its box is that
+    // one: not the legs down to the sea floor, nor four blocks over the roof.
+    let (a, c) = (b.world(0, 0, 0), b.world(57, 22, 57));
+    let mut built = b.finish(Kind::Monument, 4);
+    built.spawns = Bounds { min: a.min(c), max: a.max(c) };
+    built
 }
 
 // Tables are the Java 26.3 chest loot tables, pinned in
@@ -2651,8 +2788,157 @@ mod tests {
 }
 
 #[cfg(test)]
+mod lever_puzzle_tests {
+    //! v1.0 second gap round R8c (GEN-05d): `JungleTemplePiece`'s lever
+    //! and piston puzzle, solved in a running world in every orientation.
+    use super::super::{World, chunk::ChunkData, redstone_blocks as r, vibration::EventSource};
+    use super::*;
+    use std::sync::Arc;
+
+    /// Whether air (anything without collision) joins the corridor in front
+    /// of the levers to the hidden chest, within the temple's box.
+    fn reachable(w: &World, bounds: Bounds, from: IVec3, chest: IVec3) -> bool {
+        path(w, bounds, from, chest).is_some()
+    }
+
+    /// The air path from `from` to a cell beside `chest`, if any.
+    fn path(w: &World, bounds: Bounds, from: IVec3, chest: IVec3) -> Option<Vec<(IVec3, Block)>> {
+        let mut parent: FxHashMap<IVec3, IVec3> = FxHashMap::default();
+        let mut queue = std::collections::VecDeque::from([from]);
+        parent.insert(from, from);
+        while let Some(p) = queue.pop_front() {
+            if w.get_block(p).is_none_or(|b| b.is_solid()) {
+                continue;
+            }
+            if (p - chest).abs().element_sum() == 1 {
+                let mut out = vec![(p, w.get_block(p).unwrap_or(Block::AIR))];
+                let mut at = p;
+                while at != from {
+                    at = parent[&at];
+                    out.push((at, w.get_block(at).unwrap_or(Block::AIR)));
+                }
+                return Some(out);
+            }
+            for d in [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z] {
+                let q = p + d;
+                if bounds.contains(q) && !parent.contains_key(&q) {
+                    parent.insert(q, p);
+                    queue.push_back(q);
+                }
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn the_jungle_temple_lever_puzzle_opens_the_hidden_chest() {
+        let g = Arc::new(Generator::new(1));
+        for rot in 0..4 {
+            let built = jungle_temple(&g, IVec2::new(-40, -56), 70, rot, 9, &mut Rng(3));
+            let fresh = || {
+                let mut w = World::new_headless(g.clone(), Default::default(), 2);
+                let size = IVec3::splat(super::super::chunk::CHUNK_SIZE_I);
+                let (lo, hi) = (
+                    (built.bounds.min - IVec3::splat(2)).div_euclid(size),
+                    (built.bounds.max + IVec3::splat(2)).div_euclid(size),
+                );
+                for cy in lo.y..=hi.y {
+                    for cz in lo.z..=hi.z {
+                        for cx in lo.x..=hi.x {
+                            w.insert_chunk(IVec3::new(cx, cy, cz), Arc::new(ChunkData::Uniform(Block::AIR)), false);
+                        }
+                    }
+                }
+                for &(p, b) in &built.blocks {
+                    assert!(w.set_block(p, b), "{p}");
+                }
+                w
+            };
+            let mut levers: Vec<(IVec3, u8)> = built
+                .blocks
+                .iter()
+                .filter_map(|&(p, b)| match r::component(b) {
+                    Some(r::Component::Lever { mount, .. }) => Some((p, mount)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(levers.len(), 3);
+            // Facing the wall the levers hang on: left, middle, right.
+            let wall = r::support(levers[0].1);
+            let right = IVec3::new(-wall.z, 0, wall.x);
+            levers.sort_by_key(|(p, _)| p.dot(right));
+            let corridor = levers[1].0 - wall;
+            let chest = built
+                .blocks
+                .iter()
+                .filter(|(_, b)| (53..57).contains(&b.0))
+                .map(|&(p, _)| p)
+                .min_by_key(|p| (*p - levers[1].0).length_squared())
+                .unwrap();
+            let bounds = Bounds { min: built.bounds.min - IVec3::ONE, max: built.bounds.max + IVec3::ONE };
+            let run = |sequence: &[usize]| {
+                let mut w = fresh();
+                for &i in sequence {
+                    assert!(w.use_redstone_by(levers[i].0, EventSource::NONE));
+                    for _ in 0..12 {
+                        w.tick_redstone();
+                    }
+                }
+                reachable(&w, bounds, corridor, chest)
+            };
+            let start = fresh();
+            let open = path(&start, bounds, corridor, chest);
+            assert!(
+                open.is_none(),
+                "rot {rot}: the hidden chest starts closed off; chest {chest}, corridor {corridor}, path {:?}",
+                open.map(|p| p.into_iter().map(|(q, b)| (q - chest, b.name())).collect::<Vec<_>>())
+            );
+            let mut opening = Vec::new();
+            let mut sequences: Vec<Vec<usize>> = vec![vec![]];
+            for _ in 0..4 {
+                sequences = sequences.iter().flat_map(|s| (0..3).map(move |i| [s.clone(), vec![i]].concat())).collect();
+                opening.extend(sequences.iter().filter(|s| run(s)).cloned());
+                if !opening.is_empty() {
+                    break;
+                }
+            }
+            eprintln!("rot {rot}: opening sequences (0 left, 2 right): {opening:?}");
+            // Nothing shorter than four pulls opens it; every shortest
+            // solution pulls each outer lever twice (the middle one is a
+            // decoy), as in Java's (right, left, left, right, mirrored with
+            // the piece).
+            assert!(!opening.is_empty(), "rot {rot}: some lever sequence opens it");
+            for s in &opening {
+                assert_eq!(s.len(), 4, "rot {rot}: {s:?}");
+                assert_eq!((s.iter().filter(|&&i| i == 0).count(), s.iter().filter(|&&i| i == 2).count()), (2, 2));
+            }
+            let java = if rot < 2 { [0, 2, 2, 0] } else { [2, 0, 0, 2] };
+            assert!(opening.iter().any(|s| s[..] == java), "rot {rot}: {opening:?}");
+        }
+    }
+}
+
+#[cfg(test)]
 mod swamp_hut_box_tests {
     use super::*;
+
+    /// R10 (MOB-01c): a legacy monument's spawn box is
+    /// `MonumentBuilding`'s 58 × 23 × 58 from y 39 to 61 over its footprint.
+    #[test]
+    fn legacy_monument_spawns_use_the_building_box() {
+        use super::super::terrain::Generation;
+        let g = Generator::with_generation(3, Dimension::Overworld, Generation::V4);
+        for rot in 0..4 {
+            let mut rng = Rng(9 + u64::from(rot));
+            let b = monument(&g, IVec2::new(200, 300), rot, &mut rng);
+            assert_eq!((b.spawns.min.y, b.spawns.max.y), (39, 61));
+            assert_eq!(b.spawns.max - b.spawns.min + IVec3::ONE, IVec3::new(58, 23, 58));
+            assert_eq!((b.spawns.min.x, b.spawns.min.z), (200 - 29, 300 - 29));
+            for (_, at) in &b.residents {
+                assert!(b.spawns.contains(*at), "elder guardian at {at}");
+            }
+        }
+    }
 
     /// v1.0 Track 6: `swamp_hut.json`'s witch and cat overrides hold inside
     /// `SwampHutPiece`'s 7 × 7 × 9 box (`bounding_box: piece`), which

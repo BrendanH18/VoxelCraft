@@ -74,6 +74,9 @@ pub(super) struct Atmosphere {
     /// `visual/sky_light_factor` and `visual/sky_light_color`.
     pub sky_light: (f32, [f32; 3]),
     pub cloud_color: [f32; 4],
+    /// The lightmap's night-vision strength (`Effects::lightmap_vision`):
+    /// Night Vision's scale, or Conduit Power's underwater vision.
+    pub night_vision: f32,
 }
 
 impl Atmosphere {
@@ -192,6 +195,61 @@ impl Game {
         }
     }
 
+    /// v1.0 R15b: one client tick of the lightmap's flicker and a Wither
+    /// boss bar's darkening (`BossHealthOverlay.shouldDarkenScreen`: any
+    /// Wither whose bar the host sees).
+    pub(super) fn tick_lightmap_clock(&mut self) {
+        let darken = !self.mobs.entities.wither_bars(self.session.player.pos).is_empty();
+        self.lightmap_clock.tick(voxelcraft::enchant::roll, darken);
+        // `ClientLevel.tick`: the End's flashes run on its clock
+        // (`WorldClocks.THE_END`, R15c).
+        if self.dimension == crate::world::terrain::Dimension::End {
+            self.end_flash.tick(self.end_clock);
+            // R16c: `ClientLevel.tick`: a flash starting (not under the
+            // credits) plays `WEATHER_END_FLASH` 30 ticks later, from its
+            // way ten blocks off the camera, without falling off.
+            if self.end_flash.started() && self.credits.is_none() {
+                self.end_flash_sound = Some(30);
+            }
+        }
+        if let Some(left) = self.end_flash_sound {
+            if left <= 1 {
+                self.end_flash_sound = None;
+                let [x, y, z] = self.end_flash.sound_direction();
+                let at = self.session.player.eye() + glam::DVec3::new(f64::from(x), f64::from(y), f64::from(z)) * 10.0;
+                self.audio.play_event_unattenuated(voxelcraft::event_cues::Cue::WeatherEndFlash, at);
+            } else {
+                self.end_flash_sound = Some(left - 1);
+            }
+        }
+    }
+
+    /// v1.0 R15b: the lightmap inputs for a frame `partial` ticks on.
+    pub(super) fn lightmap_inputs(&self, partial: f32) -> crate::render::LightmapInputs {
+        let end = self.dimension == crate::world::terrain::Dimension::End;
+        let flash = if end { self.end_flash.intensity(partial) } else { 0.0 };
+        crate::render::LightmapInputs {
+            block_factor: self.lightmap_clock.block_factor(),
+            boss_darkening: self.lightmap_clock.boss_darkening(partial),
+            end_flash: (flash > 1.0e-5).then(|| {
+                let [x, y, z] = self.end_flash.direction();
+                [x, y, z, flash]
+            }),
+        }
+    }
+
+    /// v1.0 R15b: `LightmapRenderStateExtractor`'s End flash on the sky
+    /// factor (unless Hide Sky Flashes is on): all of it, or a third under
+    /// a boss bar that fogs the world (the dragon's).
+    pub(super) fn end_flash_light(&self, partial: f32) -> f32 {
+        if self.dimension != crate::world::terrain::Dimension::End || self.settings.hide_lightning_flashes {
+            return 0.0;
+        }
+        let flash = self.end_flash.intensity(partial);
+        let fog = self.mobs.entities.fight.as_ref().is_some_and(|f| f.boss_bar(self.session.player.pos).is_some());
+        if fog { flash / 3.0 } else { flash }
+    }
+
     /// Java 26.3's fog, sky and clouds seen from `camera` in view `view`
     /// (0 is the host's) by a player with `vitals`, looking along `forward`.
     /// Each view keeps its own biome blend, rain fog and water vision, as
@@ -249,7 +307,9 @@ impl Game {
         } else {
             state.water_ticks = (state.water_ticks - scene.ticks * 10.0).max(0.0);
         }
-        let darkness = effects.get(Effect::Darkness).map(|e| (e.ticks as f32 / 22.0).min(1.0));
+        // `DarknessFogEnvironment` applies while the effect is on, scaled by
+        // its blend factor (`getEffectBlendFactor`), which fades in and out.
+        let darkness = effects.has(Effect::Darkness).then(|| effects.darkness_blend(scene.alpha as f32));
         let weather = if dimension == Dimension::Overworld {
             atm::Weather { rain: self.weather.rain_level(), thunder: self.weather.thunder_level() }
         } else {
@@ -275,14 +335,16 @@ impl Game {
             fire_resistance: effects.has(Effect::FireResistance),
             blindness: effects.get(Effect::Blindness).map(|e| e.ticks),
             darkness,
-            night_vision: if darkness.is_some() { 0.0 } else { effects.night_vision(scene.time) },
+            night_vision: if darkness.is_some() { 0.0 } else { effects.night_vision(scene.alpha as f32) },
             water_vision: if medium == Medium::Water { atm::water_vision(state.water_ticks as u32) } else { 0.0 },
+            boss_darkening: self.lightmap_clock.boss_darkening(scene.alpha as f32),
         };
         state.rain.update(&eye, scene.ticks);
         Atmosphere {
             fog: atm::fog(&eye, state.rain),
             sky_light: atm::sky_light(&eye),
             cloud_color: atm::cloud_color(&eye),
+            night_vision: effects.lightmap_vision(scene.alpha as f32, eye.water_vision),
         }
     }
 
@@ -308,18 +370,33 @@ impl Game {
                 match event {
                     Event::Broke(pos, block) => self.audio.block_break(block, pos),
                     Event::Placed(pos, block) => self.audio.block_place(block, pos),
-                    Event::Bucket(effect) => super::bucket::feedback(&mut self.audio, effect),
+                    Event::Bucket(effect) => {
+                        super::bucket::feedback(&mut self.audio, effect, bot.agent.session.player.pos)
+                    }
                     Event::HoneyDrink => {
-                        self.audio.play(
-                            crate::audio::Sound::HoneyDrink,
-                            Some(bot.agent.session.player.eye()),
-                            0.7,
-                            (0.9, 1.1),
-                        );
+                        let at = bot.agent.session.player.pos;
+                        self.audio.play(crate::audio::Sound::HoneyDrink, Some(at), 0.5, (0.9, 1.0));
+                    }
+                    // R16: `entity.generic.eat` (an agent's drinks chew too).
+                    // R16: their landing's sounds, at their feet.
+                    Event::Landed { damage, landed, on } => {
+                        let powder = on == Some(crate::world::scaffolding::POWDER_SNOW) && landed > 0.0;
+                        let at = Some(bot.agent.session.player.pos);
+                        self.audio.fall_sounds(damage, powder.then_some(landed), on, at);
                     }
                     Event::Chew => {
-                        let sound = crate::audio::sounds::Sound::Step(crate::audio::sounds::Material::Snow);
-                        self.audio.play(sound, Some(bot.agent.session.player.eye()), 0.7, (1.4, 1.7));
+                        let at = bot.agent.session.player.pos;
+                        self.audio.play_event(voxelcraft::event_cues::Cue::GenericEat, Some(at), None);
+                    }
+                    // v1.0 gap Track 2h: the eating particles of a CLI
+                    // player (`spawnItemParticles`).
+                    Event::EatParticles(item, count) => {
+                        let player = &bot.agent.session.player;
+                        let (eye, forward) = (player.eye(), player.forward().as_dvec3());
+                        let seed = eye.x.to_bits() ^ eye.z.to_bits().rotate_left(17) ^ u64::from(count);
+                        for p in voxelcraft::particles::living_item_particles(item, eye, forward, count, seed) {
+                            self.world.particles.push(p);
+                        }
                     }
                     Event::Shot(shot) => super::items::shot_sound(&mut self.audio, shot.ranged),
                     Event::Xp(chime) => {
@@ -327,6 +404,14 @@ impl Game {
                     }
                     Event::EyeThrown(from) => super::items::eye_thrown_sound(&mut self.audio, from),
                     Event::FrameFilled(pos, opened) => super::items::frame_filled_sounds(&mut self.audio, pos, opened),
+                    Event::Brushed(stroke) => super::hands::brush_sound(&mut self.audio, stroke),
+                    Event::Horn(kind, from) => super::items::horn_sound(&mut self.audio, kind, from),
+                    Event::BundleThrown(out) => {
+                        use voxelcraft::content::bundle::Cue;
+                        super::items::bundle_sound(&mut self.audio, Cue::RemoveOne, Some(out.at));
+                        let block = out.at.floor() + glam::DVec3::splat(0.5);
+                        super::items::bundle_sound(&mut self.audio, Cue::DropContents, Some(block));
+                    }
                 }
             }
         }
@@ -337,19 +422,30 @@ impl Game {
         for bot in self.agents.players.values_mut().filter(|b| b.active) {
             let a = &bot.agent;
             let feet = a.previous_pos.lerp(a.player.pos, alpha);
-            let distance = (feet - bot.drawn_feet).with_y(0.0).length();
+            let moved = feet - bot.drawn_feet;
             bot.drawn_feet = feet;
-            let walked = if paused || a.player.flying || distance > 4.0 { 0.0 } else { distance as f32 };
-            self.audio.other_steps(&a.player, &self.world, walked as f64, &mut bot.stride);
+            let moved = if paused || moved.length() > 4.0 { DVec3::ZERO } else { moved };
+            self.audio.other_steps(&a.player, &self.world, moved, &mut bot.stride);
             if a.swings != bot.seen_swings {
                 bot.seen_swings = a.swings;
                 bot.hand.swing();
             }
+            // v1.0 second gap round R5: the off-hand's stack and draw.
+            let off_drawing = a.session.drawing_slot() == Some(voxelcraft::inventory::OFFHAND);
+            let drawn = if off_drawing { a.inventory.offhand } else { a.inventory.get(a.selected) };
+            bot.hand.set_off(
+                a.inventory.offhand,
+                off_drawing,
+                voxelcraft::session::ranged::crossbow_charge_ticks(
+                    drawn.map_or(Default::default(), |s| s.active_enchants()),
+                ),
+            );
             bot.hand.update(
                 dt,
                 a.inventory.get(a.selected).map(|s| s.item),
                 a.session.item_swap_scale(a.selected, 1.0),
                 a.session.draw_ticks(),
+                a.session.player.hands_busy,
             );
         }
     }
@@ -377,7 +473,9 @@ impl Game {
                 a.session.mode == super::GameMode::Spectator,
             );
             let fog_end = atmosphere.end();
-            let draw = atmosphere.draw_distance(a.player.pos, self.world.render_distance());
+            let draw = atmosphere
+                .draw_distance(a.player.pos, self.world.render_distance())
+                .scaled(self.settings.entity_distance);
             let models = self.block_models(scene.alpha, camera, &draw);
             let highlight = a.target(&self.world).map(|(p, _)| {
                 let (min, max) = self.world.outline(p);
@@ -397,16 +495,22 @@ impl Game {
                 others.push((
                     &self.session.player,
                     host_feet,
-                    Self::stamp_look(
-                        host_dial,
-                        self.hand.appearance(
-                            &self.session.vitals,
-                            (self.body.actions.eat_timer / super::EAT_TIME) as f32,
-                            scene.alpha,
-                            self.session.inventory.armor,
-                            self.session.inventory.get(self.body.actions.selected),
-                        ),
-                    ),
+                    crate::entity::model::PlayerAppearance {
+                        model_parts: self.settings.model_parts,
+                        left_handed: self.settings.left_handed,
+                        shoulders: self.session.shoulders.variants,
+                        ..Self::stamp_look(
+                            host_dial,
+                            self.hand.appearance(
+                                &self.session.vitals,
+                                (self.body.actions.eat_timer / super::EAT_TIME) as f32,
+                                scene.alpha,
+                                self.session.inventory.armor,
+                                self.session.inventory.get(self.body.actions.selected),
+                                self.session.inventory.offhand,
+                            ),
+                        )
+                    },
                     self.lan.profile.as_str(),
                 ));
             }
@@ -415,7 +519,7 @@ impl Game {
                     others.push((
                         &b.agent.session.player,
                         b.agent.previous_pos.lerp(b.agent.session.player.pos, scene.alpha),
-                        Self::stamp_look(
+                        b.dress(Self::stamp_look(
                             host_dial.at(
                                 b.agent.session.player.yaw,
                                 b.agent.session.player.pos.x,
@@ -427,8 +531,9 @@ impl Game {
                                 scene.alpha,
                                 b.agent.session.inventory.armor,
                                 b.agent.session.inventory.get(b.agent.selected),
+                                b.agent.session.inventory.offhand,
                             ),
-                        ),
+                        )),
                         other.as_str(),
                     ));
                 }
@@ -441,7 +546,7 @@ impl Game {
             }
             let shadows = self.settings.entity_shadows;
             let verts = self.mobs.entities.shadows(&self.world, camera, scene.alpha, &casters, shadows);
-            super::push_avatars(&self.world, &others, camera, fog_end, scene.time, verts);
+            super::push_avatars(&self.world, &others, (camera, forward), fog_end, scene.time, verts);
             crate::render::signs::text(
                 &mut self.mobs.sign_text,
                 crate::render::signs::FONT_VERSION,
@@ -450,7 +555,9 @@ impl Game {
                 verts,
             );
             crate::entity::model::build_beacon_beams(&self.world, camera, scene.time, draw, verts);
-            crate::entity::model::build_conduits(&self.world, camera, draw, verts);
+            crate::entity::model::build_conduits(&self.world, camera, forward, draw, verts);
+            crate::entity::model::build_lectern_books(&self.world, camera, draw, verts);
+            crate::entity::model::build_spawner_displays(&self.world, camera, scene.alpha, draw, verts);
             if !bot.camera.first_person() {
                 crate::entity::model::build_player(
                     &a.player,
@@ -461,21 +568,32 @@ impl Game {
                         self.world.block_light(eye.floor().as_ivec3()) as f32 / 15.0,
                     ),
                     scene.time,
-                    Self::stamp_look(
-                        host_dial.at(a.player.yaw, a.player.pos.x, a.player.pos.z),
-                        bot.hand.appearance(
-                            &a.vitals,
-                            pad.map_or(a.eating(), |p| p.1),
-                            scene.alpha,
-                            a.inventory.armor,
-                            a.inventory.get(bot.agent.selected),
-                        ),
-                    ),
+                    crate::entity::model::PlayerAppearance {
+                        view: forward,
+                        shoulders: a.shoulders.variants,
+                        ..Self::stamp_look(
+                            host_dial.at(a.player.yaw, a.player.pos.x, a.player.pos.z),
+                            bot.hand.appearance(
+                                &a.vitals,
+                                pad.map_or(a.eating(), |p| p.1),
+                                scene.alpha,
+                                a.inventory.armor,
+                                a.inventory.get(bot.agent.selected),
+                                a.inventory.offhand,
+                            ),
+                        )
+                    },
                     verts,
                 );
             }
             self.renderer.set_entities(verts);
-            super::weather::sheets(&self.world, camera, scene.rain, &mut self.weather_verts);
+            super::weather::sheets(
+                &self.world,
+                camera,
+                scene.rain,
+                self.settings.weather_radius as i32,
+                &mut self.weather_verts,
+            );
             self.renderer.set_weather(&self.weather_verts);
             let mut params = FrameParams {
                 camera,
@@ -505,7 +623,11 @@ impl Game {
                 sky_light_color: [1.0; 3],
                 clouds: self.cloud_params(scene, atmosphere.cloud_color),
                 cloud_color: [0.0; 4],
-                daylight: if self.dimension.has_sky() { atmosphere.sky_light.0 } else { scene.sky.daylight },
+                daylight: if self.dimension.has_sky() {
+                    atmosphere.sky_light.0
+                } else {
+                    scene.sky.daylight + self.end_flash_light(scene.alpha as f32)
+                },
                 zenith_color: [0.0; 3],
                 sun_dir: scene.sky.sun_dir,
                 dimension: self.dimension,
@@ -548,7 +670,13 @@ impl Game {
                     },
                 ),
                 rain: scene.rain,
-                night_vision: a.vitals.effects.vision(scene.time, a.player.head_in_water(&self.world)),
+                night_vision: atmosphere.night_vision,
+                darkness: crate::render::Darkness::of(
+                    &a.vitals.effects,
+                    scene.alpha as f32,
+                    self.settings.darkness_effect_scale,
+                ),
+                lightmap: self.lightmap_inputs(scene.alpha as f32),
                 ui,
                 // Controller players' screens are in-game panels: no blur.
                 blur: 0,
@@ -566,6 +694,12 @@ impl Game {
         let a = &bot.agent;
         let mut ui = Ui::with_scale(w as f32, h as f32, self.view_scale((w, h)));
         let (sw, sh) = ui.size();
+        // R15c (AUT-04c): `Hud.extractSpyglassOverlay` in this player's own
+        // view, as the host's (first person, scoping).
+        let first_person = self.followed().any(|(n, b)| n == name && b.camera.first_person());
+        if self.show_hud && first_person && a.session.scoping() {
+            super::hud::spyglass_overlay(&mut ui, sw, sh, a.session.scoping_ticks());
+        }
         super::hud::frozen_overlay(&mut ui, sw, sh, a.vitals.ticks_frozen);
         let underwater = a.player.head_in_water(&self.world);
         if underwater {
@@ -576,11 +710,16 @@ impl Game {
             ui.rect(0.0, 0.0, sw, sh, [0.8, 0.0, 0.0, 0.35 * (1.0 - hurt / super::hud::HURT_FLASH)]);
         }
         if a.vitals.is_dead() {
-            ui.rect(0.0, 0.0, sw, sh, [0.5, 0.0, 0.0, 0.45]);
-            let msg = format!("{name} {}", a.vitals.death.as_deref().unwrap_or("died"));
-            ui.text(((sw - Ui::text_width(&msg)) / 2.0).floor(), (sh / 2.0 - 10.0).floor(), &msg, WHITE);
-            let hint = if self.pads.seated(name) { "Press A to respawn" } else { "Waiting to respawn" };
-            ui.text(((sw - Ui::text_width(hint)) / 2.0).floor(), (sh / 2.0 + 4.0).floor(), hint, WHITE);
+            // v1.0 R17: a controller player's death screen is Java's, drawn
+            // as its screen below (`pad_menu_ui`); a followed agent's own
+            // adapter respawns it.
+            if !self.pads.seated(name) {
+                ui.rect(0.0, 0.0, sw, sh, [0.5, 0.0, 0.0, 0.45]);
+                let msg = crate::simulation::death_message::line(name, a.vitals.death.as_deref());
+                ui.text(((sw - Ui::text_width(&msg)) / 2.0).floor(), (sh / 2.0 - 10.0).floor(), &msg, WHITE);
+                let hint = "Waiting to respawn";
+                ui.text(((sw - Ui::text_width(hint)) / 2.0).floor(), (sh / 2.0 + 4.0).floor(), hint, WHITE);
+            }
         } else {
             let (cx, cy) = ((sw / 2.0).floor(), (sh / 2.0).floor());
             ui.rect(cx - 5.0, cy - 0.5, 10.0, 1.0, [1.0, 1.0, 1.0, 0.85]);
@@ -603,6 +742,10 @@ impl Game {
             dial: self.dial_of(&a.player),
             vehicle: a.player.vehicle,
             shield_cooldown: a.session.shield_cooldown_fraction(),
+            hearts: self.seat_hearts.get(name).unwrap_or(&NO_HEARTS),
+            hardcore: self.hardcore,
+            // Controller players have no options of their own.
+            left_handed: false,
         };
         // Screens cover the hotbar, as Minecraft's do.
         let pad = self.pad_view(name).unwrap_or_default();
@@ -637,6 +780,9 @@ impl Game {
         ui.verts
     }
 }
+
+/// v1.0 R2: the hearts of an agent the tick hasn't seen yet.
+static NO_HEARTS: std::sync::LazyLock<super::hearts::Hearts> = std::sync::LazyLock::new(Default::default);
 
 #[cfg(test)]
 mod tests {

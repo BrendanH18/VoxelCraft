@@ -54,13 +54,19 @@ const T_PILLAR_SIDE: u16 = TEX + 1;
 const T_PILLAR_TOP: u16 = TEX + 2;
 const T_ROD: u16 = TEX + 3;
 const T_ROD_BASE: u16 = TEX + 4;
+/// v1.0 gap track 6f: the end rod's one texture, drawn in Java's
+/// `end_rod` layout (every face of the model samples it).
+pub const ROD_LAYER: u16 = T_ROD;
 const T_CHORUS_PLANT: u16 = TEX + 5;
 const T_FLOWER_SIDE: u16 = TEX + 6;
 const T_FLOWER_TOP: u16 = TEX + 7;
 const T_FLOWER_DEAD: u16 = TEX + 8;
 /// The chorus fruit, popped chorus fruit and shulker shell icons.
 pub const ICON_TEX: u16 = TEX + 9;
-pub const TEX_END: u16 = TEX + 12;
+/// v1.0 second gap round R8b: the End gateway's beam, original art in
+/// Java's `end_gateway_beam` layout (see [`pixel`]).
+pub const GATEWAY_BEAM_TEX: u16 = TEX + 12;
+pub const TEX_END: u16 = TEX + 13;
 const _: () = assert!(LAST <= RESERVED_LAST && TEX >= 529 && TEX_END <= 609);
 
 /// `Blocks`: purpur `strength(1.5, 6)` (the slab `2.0, 6`), End rod and
@@ -206,7 +212,9 @@ pub const fn registry(id: u16) -> (&'static str, RenderKind, [u16; 6]) {
         return ("purpur slab", kind, P);
     }
     if id >= END_ROD_FIRST && id < END_ROD_FIRST + 6 {
-        return ("end rod", RenderKind::Shaped, [T_ROD, T_ROD, T_ROD, T_ROD_BASE, T_ROD, T_ROD]);
+        // v1.0 gap track 6f: Java's `end_rod` model maps every face, the
+        // base's underside included, from its one texture.
+        return ("end rod", RenderKind::Shaped, [T_ROD; 6]);
     }
     if id >= CHORUS_FLOWER.0 && id <= CHORUS_FLOWER.0 + DEAD_AGE as u16 {
         let (side, top) = if id == CHORUS_FLOWER.0 + DEAD_AGE as u16 {
@@ -451,9 +459,40 @@ pub fn pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
     let n = (hash(layer, x, y) % 13) as i32 - 6;
     let (xi, yi) = (x as i32, y as i32);
     match layer {
+        // v1.0 second gap round R8b: Java's `end_gateway_beam` layout, an
+        // opaque 16 x 16 grey the beam's colour tints: the two outer
+        // columns each side dark, the middle brighter in short vertical
+        // streaks, so the scrolling beam flickers lengthwise. Original
+        // shades and streaks.
+        GATEWAY_BEAM_TEX => {
+            let edge = [136, 160, 150, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 150, 160, 136][x];
+            if edge > 0 {
+                let k = edge + (hash(layer, x, y / 4) % 9) as i32 - 4;
+                return shade([k, k, k], 0);
+            }
+            // Streaks: each column runs in segments of two to five rows.
+            let run = (hash(layer, x, 0) % 4) as usize + 2;
+            let seg = (y + (hash(layer, x, 1) % 5) as usize) / run;
+            let k = 170 + (hash(layer, x, seg + 2) % 48) as i32 - (xi - 8).abs() * 2;
+            shade([k, k, k], 0)
+        }
         T_ROD => {
+            // v1.0 gap track 6f: Java's `end_rod` layout. The rod's sides
+            // down columns 0-1 (rows 0-14), its glowing cap at (2, 0), the
+            // base's top and underside at (2, 2) to (5, 5) and the base's
+            // rim along row 6 (columns 2-5). The rest is unused.
             let glow = 236 + n.abs();
-            shade([glow, glow - 6, glow + 2], 0)
+            match (xi, yi) {
+                (0, 0..=14) => shade([glow + 6, glow, glow + 8], 0),
+                (1, 0..=14) => shade([glow - 10, glow - 16, glow - 6], 0),
+                (2..=3, 0..=1) => shade([252, 248, 255], 0),
+                (2..=5, 2..=5) => {
+                    let edge = xi == 2 || xi == 5 || yi == 2 || yi == 5;
+                    shade(if edge { [170, 146, 180] } else { [204, 182, 212] }, n / 2)
+                }
+                (2..=5, 6) => shade([150, 126, 162], n / 2),
+                _ => shade([glow, glow - 6, glow + 2], 0),
+            }
         }
         T_ROD_BASE => shade([196, 172, 204], n),
         T_CHORUS_PLANT => {
@@ -726,6 +765,8 @@ impl World {
         }
         self.particles.push(crate::particles::Request::Break { cell: p, block: b });
         self.edit(p, Block::AIR, true);
+        // v1.0 R15b (AUT-01b): `destroyBlock`'s `block_destroy`.
+        self.post_destroyed(p, b);
         self.update_chorus(p);
     }
 
@@ -781,6 +822,9 @@ impl World {
         self.spill_block(p, b);
         self.particles.push(crate::particles::Request::Break { cell: p, block: b });
         self.set_block(p, Block::AIR);
+        // v1.0 R15b (AUT-01b): `block_destroy` from the projectile.
+        let projectile = crate::world::vibration::EventSource::projectile(None);
+        self.emit_block_event(p, crate::world::vibration::GameEvent::BlockDestroy, projectile, Some(b));
         true
     }
 }

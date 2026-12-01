@@ -2,7 +2,7 @@ use std::sync::{Arc, OnceLock};
 
 use super::dsp::{self, RATE};
 use super::export::{stats, wav_bytes};
-use super::mixer::{Command, FAR, MAX_OTHERS, MAX_VOICES, Mixer, NEAR, attenuation, pan_gains};
+use super::mixer::{Command, MAX_OTHERS, MAX_VOICES, Mixer, linear_attenuation, pan_gains};
 use super::sounds::{Call, ContainerCue, Material, Voice, material};
 use super::*;
 use crate::world::gadgets::Instrument;
@@ -84,16 +84,17 @@ fn block_materials() {
 
 #[test]
 fn attenuation_curve() {
-    assert_eq!(attenuation(0.0), 1.0);
-    assert_eq!(attenuation(NEAR), 1.0);
-    assert_eq!(attenuation(FAR), 0.0);
-    assert_eq!(attenuation(FAR * 2.0), 0.0);
-    let mut prev = 1.0;
-    for i in 0..100 {
-        let a = attenuation(NEAR + (FAR - NEAR) * i as f32 / 100.0);
-        assert!(a <= prev && a >= 0.0);
-        prev = a;
-    }
+    // v1.0 second gap round R16: Java's linear falloff for every sound.
+    assert_eq!(linear_attenuation(0.0, 16.0), 1.0);
+    assert_eq!(linear_attenuation(8.0, 16.0), 0.5);
+    assert_eq!(linear_attenuation(16.0, 16.0), 0.0);
+    assert_eq!(linear_attenuation(32.0, 16.0), 0.0);
+    assert_eq!(Sound::Click.java_range(), 16.0);
+    // `sounds.json`'s own distances, and louder sounds carry farther.
+    assert_eq!(Sound::Container(super::sounds::ContainerCue::ChestOpen).java_range(), 12.0);
+    assert_eq!(Sound::Explosion.java_range(), 64.0);
+    assert_eq!(Sound::Note(Instrument::ALL[0]).java_range(), 48.0);
+    assert_eq!(Sound::Warden(crate::entity::warden::Cue::Step).java_range(), 160.0);
 }
 
 #[test]
@@ -129,7 +130,7 @@ fn play(gain: f32, pos: Option<[f32; 3]>) -> Command {
 }
 
 fn play_in(source: SoundSource, gain: f32, pos: Option<[f32; 3]>) -> Command {
-    Command::Play { sound: Sound::Click, variant: 0, gain, pitch: 1.0, source, pos }
+    Command::Play { sound: Sound::Click, variant: 0, gain, pitch: 1.0, source, pos, range: 0.0 }
 }
 
 #[test]
@@ -181,7 +182,7 @@ fn mixer_master_and_distance() {
     let (mut mixer, tx) = test_mixer(buf);
     tx.send(Command::Listener { pos: [0.0; 3], yaw: 0.0 }).unwrap();
     // Out of earshot: never becomes a voice.
-    tx.send(play(1.0, Some([FAR + 1.0, 0.0, 0.0]))).unwrap();
+    tx.send(play(1.0, Some([17.0, 0.0, 0.0]))).unwrap();
     let mut out = vec![0.0; 2 * 512];
     mixer.render(&mut out, 2);
     assert_eq!(mixer.active_voices(), 0);
@@ -190,7 +191,7 @@ fn mixer_master_and_distance() {
     mixer.render(&mut out, 2);
     let (l, r) = (out[1000], out[1001]);
     let (pl, pr) = pan_gains([0.0, 0.0, 10.0], 0.0);
-    let a = attenuation(10.0) * 0.5;
+    let a = linear_attenuation(10.0, 16.0) * 0.5;
     assert!((l - pl * a).abs() < 1e-4 && (r - pr * a).abs() < 1e-4, "{l} {r}");
     // Muting fades to silence within a few blocks.
     tx.send(Command::Volume(SoundSource::Master, 0.0)).unwrap();
@@ -198,6 +199,87 @@ fn mixer_master_and_distance() {
         mixer.render(&mut out, 2);
     }
     assert!(out.iter().all(|s| s.abs() < 1e-3));
+}
+
+/// v1.0 final Track F4: a goat horn is heard linearly to 256 blocks and a
+/// jukebox's song to 64 (Java's `Attenuation.LINEAR` to `16 * volume`),
+/// where an ordinary sound has gone quiet at 16.
+#[test]
+fn horns_and_discs_reach_java_s_linear_range() {
+    assert_eq!(Sound::Horn(3).java_range(), 256.0);
+    assert_eq!(Sound::Disc(Instrument::ALL[0]).java_range(), 64.0);
+    assert!((linear_attenuation(128.0, 256.0) - 0.5).abs() < 1e-6);
+    assert_eq!(linear_attenuation(300.0, 256.0), 0.0);
+    for (sound, dist) in [(Sound::Horn(0), 200.0f32), (Sound::Disc(Instrument::ALL[0]), 48.0)] {
+        let (mut mixer, tx) = test_mixer(vec![0.5; 48_000]);
+        tx.send(Command::Listener { pos: [0.0; 3], yaw: 0.0 }).unwrap();
+        let pos = Some([dist, 0.0, 0.0]);
+        tx.send(Command::Play {
+            sound,
+            variant: 0,
+            gain: 1.0,
+            pitch: 1.0,
+            source: SoundSource::Records,
+            pos,
+            range: 0.0,
+        })
+        .unwrap();
+        let mut out = vec![0.0; 2 * 512];
+        mixer.render(&mut out, 2);
+        assert_eq!(mixer.active_voices(), 1, "{} heard at {dist} blocks", sound.name());
+        let expected = linear_attenuation(dist, sound.java_range()) * 0.5;
+        let (pl, pr) = pan_gains([dist, 0.0, 0.0], 0.0);
+        assert!((out[1000] - pl * expected).abs() < 1e-4 && (out[1001] - pr * expected).abs() < 1e-4);
+    }
+    // A disc out of its range takes no voice.
+    let (mut mixer, tx) = test_mixer(vec![0.5; 48_000]);
+    tx.send(Command::Listener { pos: [0.0; 3], yaw: 0.0 }).unwrap();
+    let sound = Sound::Disc(Instrument::ALL[0]);
+    tx.send(Command::Play {
+        sound,
+        variant: 0,
+        gain: 1.0,
+        pitch: 1.0,
+        source: SoundSource::Records,
+        pos: Some([65.0, 0.0, 0.0]),
+        range: 0.0,
+    })
+    .unwrap();
+    mixer.render(&mut vec![0.0; 2 * 512], 2);
+    assert_eq!(mixer.active_voices(), 0);
+}
+
+/// v1.0 final Track F4: the eight horns are distinct, the disc's notes
+/// share the note block's buffers, and the mobs that borrowed a voice
+/// have their own.
+#[test]
+fn horns_discs_and_own_voices_have_their_own_buffers() {
+    let bank = bank();
+    let first = |s: Sound| bank.variants(s).0;
+    let horns: std::collections::BTreeSet<usize> = (0..8).map(|k| first(Sound::Horn(k))).collect();
+    assert_eq!(horns.len(), 8);
+    for i in Instrument::ALL {
+        assert_eq!(bank.variants(Sound::Disc(i)), bank.variants(Sound::Note(i)));
+    }
+    for k in 0..8 {
+        let (start, _) = bank.variants(Sound::Horn(k));
+        let secs = bank.buffers[start].len() as f32 / RATE;
+        assert!((3.0..9.0).contains(&secs), "horn {k} lasts {secs} s");
+    }
+    for v in [
+        Voice::IronGolem,
+        Voice::Llama,
+        Voice::Camel,
+        Voice::SnowGolem,
+        Voice::Phantom,
+        Voice::Silverfish,
+        Voice::Turtle,
+    ] {
+        assert_ne!(first(Sound::Mob(v, Call::Hurt)), first(Sound::Mob(Voice::Cow, Call::Hurt)));
+        assert_eq!(Sound::Mob(v, Call::Hurt).java_event().unwrap(), format!("entity.{}.hurt", v.name()));
+    }
+    assert_eq!(Sound::Mob(Voice::BabyTurtle, Call::Death).java_event().unwrap(), "entity.turtle.death_baby");
+    assert_eq!(Sound::Horn(7).java_event().unwrap(), "item.goat_horn.sound.7");
 }
 
 #[test]
@@ -214,7 +296,7 @@ fn split_screen_players_hear_nearby_sounds() {
     mixer.render(&mut out, 2);
     assert_eq!(mixer.active_voices(), 1);
     let (pl, pr) = pan_gains([0.0, 0.0, 2.0], 0.0);
-    let a = attenuation(2.0) * 0.5;
+    let a = linear_attenuation(2.0, 16.0) * 0.5;
     assert!((out[1000] - pl * a).abs() < 1e-4 && (out[1001] - pr * a).abs() < 1e-4);
     // Once that player is gone, a new sound there is out of earshot.
     tx.send(Command::Others { count: 0, ears }).unwrap();
@@ -313,6 +395,9 @@ fn synthesis_is_fast() {
     // and the blocks' own sounds on first use, so the whole bank is reported,
     // not bounded: on Windows CI it ran 3.1 s beside
     // `lazy_block_sounds_are_the_eager_banks_bits`, which builds it too.
+    // Round 2's sounds took the startup bank to 3.9 s there; the Java
+    // events, environment cues, mob voices, warden and horns then joined
+    // the lazy sounds ([`Bank::lazy`]).
     let start = std::time::Instant::now();
     let startup = Bank::startup();
     let startup_ms = start.elapsed().as_secs_f64() * 1000.0;
@@ -344,6 +429,7 @@ fn mixer_is_cheap() {
                 pitch: 1.1,
                 source: SoundSource::Blocks,
                 pos,
+                range: 0.0,
             });
         }
         tx.send(Command::Listener { pos: [0.0, 0.0, block as f32 * 0.01], yaw: 0.3 }).unwrap();
@@ -663,6 +749,21 @@ fn blocks_play_their_own_java_sound_types() {
             }
         }
     }
+    // v1.0 second gap round R16: crops and nether wart plant with their own
+    // `item.*` events; an empty event plays nothing.
+    let find = |java: &str| {
+        (0..STATE_CAPACITY as u16)
+            .map(Block)
+            .find(|&b| !b.name().is_empty() && sound_type(b).is_some_and(|t| t.0 == java))
+    };
+    use voxelcraft::event_cues::Cue as C;
+    for (java, cue) in [("CROP", C::CropPlant), ("NETHER_WART", C::NetherWartPlant)] {
+        let block = find(java).unwrap_or_else(|| panic!("a {java} block"));
+        assert_eq!(play(block, BlockCue::Place).map(|p| p.0), Some(Sound::Event(cue)), "{java}");
+    }
+    if let Some(ghast) = find("DRIED_GHAST") {
+        assert_eq!(play(ghast, BlockCue::Place), None, "intentionally_empty plays nothing");
+    }
     println!("{resolved} states play their Java sound type; {} names have no Java block:", unresolved.len());
     for name in &unresolved {
         println!("  {name}");
@@ -703,7 +804,7 @@ fn lazy_block_sounds_are_the_eager_banks_bits() {
     assert_eq!(lazy.buffers.len(), eager.buffers.len());
     for sound in Sound::all() {
         assert_eq!(lazy.variants(sound), eager.variants(sound), "{}", sound.name());
-        // Only the blocks' own sounds wait for their first use.
+        // Only the lazy sounds ([`Bank::lazy`]) wait for their first use.
         assert_eq!(lazy.is_ready(sound), !Bank::lazy(sound), "{}", sound.name());
     }
     let lazy_bytes = eager.total_samples().saturating_sub(lazy.total_samples()) * 4;
@@ -726,14 +827,21 @@ fn the_audio_thread_renders_a_first_use_then_plays_it() {
     let (mixer_tx, mixer_rx) = crossbeam_channel::bounded(16);
     let (stop_tx, stop_rx) = crossbeam_channel::bounded::<()>(0);
     let served = Arc::clone(&bank);
-    let thread = std::thread::spawn(move || serve(&served, &synth_rx, &mixer_tx, &stop_rx));
+    let thread = std::thread::spawn(move || serve(&served, &synth_rx, &mixer_tx, &stop_rx, None));
     let (step, ..) = block_sounds::play(Block::STONE, BlockCue::Step).unwrap();
     let (brk, ..) = block_sounds::play(Block::STONE, BlockCue::Break).unwrap();
     assert!(Bank::lazy(step) && !bank.is_ready(step) && !bank.is_ready(brk));
     // A prefetch renders without playing.
     synth_tx.send(Synth { sound: brk, play: None }).unwrap();
-    let play =
-        Command::Play { sound: step, variant: 0, gain: 1.0, pitch: 1.0, source: SoundSource::Players, pos: None };
+    let play = Command::Play {
+        sound: step,
+        variant: 0,
+        gain: 1.0,
+        pitch: 1.0,
+        source: SoundSource::Players,
+        pos: None,
+        range: 0.0,
+    };
     synth_tx.send(Synth { sound: step, play: Some(play) }).unwrap();
     let forwarded = mixer_rx.recv_timeout(std::time::Duration::from_secs(10)).expect("the play was passed on");
     assert!(matches!(forwarded, Command::Play { sound, .. } if sound == step));
@@ -755,8 +863,16 @@ fn the_mixer_skips_a_lazy_sound_that_isnt_ready() {
     let (step, ..) = block_sounds::play(Block::STONE, BlockCue::Step).unwrap();
     let (tx, rx) = crossbeam_channel::bounded(4);
     let mut mixer = Mixer::new(bank, rx, RATE, 1.0);
-    tx.send(Command::Play { sound: step, variant: 0, gain: 1.0, pitch: 1.0, source: SoundSource::Players, pos: None })
-        .unwrap();
+    tx.send(Command::Play {
+        sound: step,
+        variant: 0,
+        gain: 1.0,
+        pitch: 1.0,
+        source: SoundSource::Players,
+        pos: None,
+        range: 0.0,
+    })
+    .unwrap();
     mixer.render(&mut [0.0; 512], 2);
     assert_eq!(mixer.active_voices(), 0);
 }
@@ -811,4 +927,97 @@ fn startup_bank_memory_and_time() {
             digest(&lazy)
         );
     }
+}
+
+/// R18: a sound instance's tick for the test mixer's sound.
+fn instance(id: u64, gain: f32, looping: bool, start: bool) -> Command {
+    Command::Instance {
+        id,
+        sound: Sound::Click,
+        variant: 0,
+        gain,
+        pitch: 1.0,
+        source: SoundSource::Ui,
+        pos: None,
+        range: 0.0,
+        looping,
+        start,
+    }
+}
+
+/// R18: a looping sound instance plays past its buffer's end, follows each
+/// tick's volume, pauses and resumes in place, and fades out when stopped.
+#[test]
+fn sound_instances_loop_follow_their_ticks_and_stop() {
+    let (mut mixer, tx) = test_mixer(vec![0.25; 1000]);
+    tx.send(instance(7, 1.0, true, true)).unwrap();
+    let mut out = vec![0.0; 2 * 4800];
+    mixer.render(&mut out, 2);
+    assert!(out[1] < 0.25, "ramps in over its first block: {}", out[1]);
+    assert!((out[2 * 4000] - 0.25).abs() < 1e-5, "loops past the buffer: {}", out[2 * 4000]);
+    assert_eq!(mixer.active_instances(), 1);
+    // A quieter tick: the next block ramps down to it.
+    tx.send(instance(7, 0.5, true, false)).unwrap();
+    mixer.render(&mut out, 2);
+    assert!((out[out.len() - 1] - 0.125).abs() < 1e-5, "{}", out[out.len() - 1]);
+    // An update for an instance never started begins a loop (its start was
+    // dropped), but never a one-shot (it may have finished).
+    tx.send(instance(8, 0.0, false, false)).unwrap();
+    mixer.render(&mut out, 2);
+    assert_eq!(mixer.active_instances(), 1);
+    tx.send(instance(9, 0.0, true, false)).unwrap();
+    mixer.render(&mut out, 2);
+    assert_eq!(mixer.active_instances(), 2);
+    tx.send(Command::StopInstance(9)).unwrap();
+    // Paused: silent but kept; resumed: heard again.
+    tx.send(Command::PauseInstances(true)).unwrap();
+    mixer.render(&mut out, 2);
+    mixer.render(&mut out, 2);
+    assert_eq!(out[out.len() - 1], 0.0);
+    assert_eq!(mixer.active_instances(), 1);
+    tx.send(Command::PauseInstances(false)).unwrap();
+    mixer.render(&mut out, 2);
+    assert!((out[out.len() - 1] - 0.125).abs() < 1e-5, "{}", out[out.len() - 1]);
+    // Stopped: fades out over a block and frees its slot.
+    tx.send(Command::StopInstance(7)).unwrap();
+    mixer.render(&mut out, 2);
+    assert_eq!(mixer.active_instances(), 0);
+    assert_eq!(out[out.len() - 1], 0.0);
+    tx.send(Command::StopInstances).unwrap();
+}
+
+/// R18: a one-shot instance (the sniffer's dig) ends with its buffer.
+#[test]
+fn a_one_shot_sound_instance_ends_with_its_buffer() {
+    let (mut mixer, tx) = test_mixer(vec![0.25; 1000]);
+    tx.send(instance(1, 1.0, false, true)).unwrap();
+    let mut out = vec![0.0; 2 * 4800];
+    mixer.render(&mut out, 2);
+    assert_eq!(mixer.active_instances(), 0);
+    assert!(out[2 * 500] > 0.2 && out[2 * 1200] == 0.0);
+}
+
+/// R18: the sounds Java plays as looping sound instances are seamless
+/// loops (`every_sound_renders_clean_buffers` checks their seams).
+#[test]
+fn sound_instance_sounds_are_loops() {
+    use crate::entity::minecart::Cue as Cart;
+    use voxelcraft::event_cues::Cue as C;
+    for sound in [
+        Sound::Mob(Voice::Bee, Call::Ambient),
+        Sound::Event(C::BeeLoopAggressive),
+        Sound::Event(C::GuardianAttack),
+        Sound::Event(C::HappyGhastRiding),
+        Sound::Event(C::NautilusRiding),
+        Sound::Minecart(Cart::Rolling),
+        Sound::Minecart(Cart::Inside),
+        Sound::Minecart(Cart::InsideUnderwater),
+        Sound::Flight(voxelcraft::content::fireworks::Cue::ElytraFlying),
+    ] {
+        assert!(sound.is_loop(), "{}", sound.name());
+    }
+    // The sniffer's dig plays once (`looping = false`), long enough for a dig.
+    let dig = Sound::Sniffer(crate::entity::sniffer::Cue::Digging);
+    assert!(!dig.is_loop());
+    assert!(bank().buffers[bank().variants(dig).0].len() as f32 > 8.0 * RATE);
 }

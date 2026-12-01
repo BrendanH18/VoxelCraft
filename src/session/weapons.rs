@@ -156,7 +156,7 @@ impl PlayerSession {
         let eye = self.player.eye();
         let range = spear::player_range(self.mode.is_creative());
         let block = self.spear_block_distance(world, eye, look, range.max + along.max(0.0) / TICK_RATE);
-        let targets = entities.spear_targets(eye, look, range, along / TICK_RATE, block, None);
+        let targets = entities.spear_targets(world, eye, look, range, along / TICK_RATE, block, None);
         let clock = self.weapons.clock;
         let mut affected = 0u8;
         let yaw = crate::knockback::java_yaw_degrees(self.player.yaw);
@@ -185,6 +185,26 @@ impl PlayerSession {
             if out.affected {
                 affected = affected.saturating_add(1);
                 self.after_stab(slot, out.knocked);
+            }
+        }
+        // v1.0 gap Track 2d: the dragon's parts, remembered for the contact
+        // cooldown as the mobs are; a contact that hurts or knocks back lands.
+        let sharpness = crate::enchant::damage_bonus(stack.active_enchants(), crate::enchant::Creature::Other);
+        for hit in entities.spear_dragon_parts(world, eye, look, range, along / TICK_RATE, block) {
+            let key = dragon_key(hit);
+            if self.weapons.stabbed.iter().any(|&(u, at)| u == key && clock - at < u64::from(kinetic.contact_cooldown))
+            {
+                continue;
+            }
+            self.weapons.stabbed.retain(|&(u, _)| u != key);
+            self.weapons.stabbed.push((key, clock));
+            let Some(contact) = kinetic.contact(used, along, 0.0, 1.0, true) else { continue };
+            if contact.damage {
+                entities.strike_as(hit, contact.amount + sharpness, self.id, self.mode.is_creative());
+            }
+            if contact.damage || contact.knockback {
+                affected = affected.saturating_add(1);
+                self.after_stab(slot, contact.knockback);
             }
         }
         if affected == 0 {
@@ -232,15 +252,7 @@ impl PlayerSession {
     /// How far along `look` from `eye` the first block collision box is,
     /// within `max` (`ClipContext.Block.COLLIDER`).
     pub(super) fn spear_block_distance(&self, world: &World, eye: DVec3, look: DVec3, max: f64) -> Option<f64> {
-        let step = look.normalize_or_zero() * max;
-        let to = eye + step;
-        let mut boxes = Vec::new();
-        crate::physics::colliders(world, eye.min(to), eye.max(to), &mut boxes);
-        boxes
-            .iter()
-            .filter_map(|c| crate::physics::ray_aabb(eye, step, c.min, c.max).filter(|t| *t <= 1.0))
-            .min_by(f64::total_cmp)
-            .map(|t| t * max)
+        spear::block_distance(world, eye, look, max)
     }
 
     /// Releasing use with a trident (`TridentItem.releaseUsing`): after at
@@ -301,6 +313,8 @@ impl PlayerSession {
         let push = tr::rotation_vector(y_rot, x_rot).normalize_or_zero() * f64::from(strength);
         self.player.vel += push * TICK_RATE;
         self.weapons.spin = Some(Spin { ticks: tr::SPIN_TICKS, stack });
+        // v1.0 round 2 R1: `isAutoSpinAttack` gives the `SPIN_ATTACK` pose.
+        self.player.spin_attack = true;
         self.weapons.last_pos = Some(self.player.pos);
         if self.player.on_ground {
             let lifted = self.player.pos + DVec3::Y * tr::RIPTIDE_LIFT;
@@ -331,6 +345,13 @@ impl PlayerSession {
     /// first mob its swept box touches with 8 damage and bounces back, or
     /// stops on a wall.
     pub fn tick_weapons(&mut self, entities: &mut Entities) -> Option<Shot> {
+        let shot = self.tick_spin(entities);
+        // v1.0 round 2 R1: the pose follows `isAutoSpinAttack`.
+        self.player.spin_attack = self.weapons.spin.is_some();
+        shot
+    }
+
+    fn tick_spin(&mut self, entities: &mut Entities) -> Option<Shot> {
         self.weapons.clock = self.weapons.clock.wrapping_add(1);
         let from = self.weapons.last_pos.replace(self.player.pos);
         let mut spin = self.weapons.spin?;
@@ -416,6 +437,24 @@ impl PlayerSession {
     /// For tests and adapters: the player this session belongs to.
     pub fn weapon_owner(&self) -> PlayerId {
         self.id
+    }
+}
+
+/// v1.0 gap Track 2d: a dragon part's key in the charge's stabbed list
+/// (mob uids count up from 1; parts take the top of the range).
+fn dragon_key(hit: crate::entity::dragon::Hit) -> u32 {
+    use crate::entity::dragon::{Hit, Part};
+    let index = |part: Part| match part {
+        Part::Head => 0,
+        Part::Neck => 1,
+        Part::Body => 2,
+        Part::Tail(n) => 3 + u32::from(n),
+        Part::Wing(n) => 6 + u32::from(n),
+    };
+    match hit {
+        Hit::Dragon(part) => u32::MAX - index(part),
+        Hit::Wild(id, part) => u32::MAX - 16 - (id.wrapping_mul(16) + index(part)),
+        Hit::Crystal(id) => u32::MAX / 2 - id,
     }
 }
 
@@ -509,6 +548,51 @@ mod tests {
         // 0.01 + 1.2 blocks a tick upward.
         assert!(s.player.vel.y > 20.0, "{}", s.player.vel.y);
         assert_eq!(s.vitals.impulse_impact_y(), Some(y));
+    }
+
+    /// v1.0 round 2 R1: a mace hit on another player (LAN PvP) has the
+    /// smash's aftermath too: the bounce, the impulse and the knockback of
+    /// the mobs around the struck player, whom the area knockback skips.
+    #[test]
+    fn a_smash_on_a_player_bounces_and_pushes_the_mobs_around_them() {
+        use crate::session::combat::MaceTarget;
+        let w = world();
+        let mut e = Entities::new(5);
+        let mut s = session(Stack::new(weapons::MACE, 1));
+        let target = s.player.pos + DVec3::new(2.0, 0.0, 0.0);
+        e.spawn(MobKind::Zombie, target + DVec3::new(0.0, 0.0, 2.5));
+        let y = s.player.pos.y;
+        let smash = s
+            .mace_aftermath(MaceTarget::Player(PlayerId(7)), target, true, 6.0, Default::default(), &w, &mut e)
+            .expect("a 6-block fall smashes");
+        assert_eq!(smash.knockback, Some((target, true)), "heavy past 5 blocks");
+        assert_eq!(smash.target_player, Some(PlayerId(7)));
+        assert!((s.player.vel.y - 0.2).abs() < 1e-3, "bounced");
+        assert_eq!(s.vitals.impulse_impact_y(), Some(y));
+        assert!(e.mobs[0].vel.y > 10.0, "the zombie beside the player is thrown up");
+        assert!(
+            s.mace_aftermath(MaceTarget::Player(PlayerId(7)), target, true, 1.0, Default::default(), &w, &mut e)
+                .is_none(),
+            "no smash below 1.5 blocks"
+        );
+    }
+
+    /// v1.0 round 2 R1: a jab reports its reach and stab, so the game can
+    /// stab the players along it (LAN PvP) as it stabbed the mobs.
+    #[test]
+    fn a_jab_reports_its_reach_for_other_players() {
+        let w = world();
+        let mut e = Entities::new(5);
+        let mut s = session(Stack::new(weapons::spear(Tier::Iron), 1));
+        charge(&mut s, 25);
+        let eye = s.player.eye();
+        let out = s.attack(0, &w, &mut e, false).unwrap();
+        let Outcome::Jab { reach: Some(reach), .. } = out else { panic!("{out:?}") };
+        let range = weapons::spear::player_range(false);
+        assert!((reach.from - (eye + DVec3::X * range.min)).length() < 1e-6, "{reach:?}");
+        assert!((reach.span.length() - (range.max - range.min)).abs() < 1e-6);
+        assert_eq!(reach.damage, 3.0, "the iron spear's charged attack, as on a zombie");
+        assert!((reach.extra - 0.4).abs() < 1e-6);
     }
 
     #[test]

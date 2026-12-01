@@ -584,6 +584,9 @@ enum CTest {
     Always,
     Is(Matcher),
     Random(Matcher, f32),
+    /// v1.0 second gap round R8c: `blockstate_match` on a straight glass
+    /// pane (`north` and `south` only, or `east` and `west` only).
+    StraightPane(Matcher),
 }
 
 impl CTest {
@@ -593,16 +596,32 @@ impl CTest {
             Test::Block(b) => CTest::Is(Matcher::of_block(b)),
             Test::Random(b, p) => CTest::Random(Matcher::of_block(b), p),
             Test::Tag(t) => CTest::Is(Matcher::of_tag(t)),
-            // Glass panes have no connection states here; a pane matches.
-            Test::State(b, _) => CTest::Is(Matcher::of_block(b)),
+            // Glass panes have no connection states here: the abandoned
+            // villages' two rules (each straight pane) are one test, which
+            // the caller answers from the template ([`Compiled::apply_pane`]).
+            Test::State(b, props) => {
+                let straight = |a: &str, b: &str| {
+                    ["north", "south", "east", "west"].iter().all(|k| {
+                        props.iter().find(|(p, _)| p == k).is_some_and(|(_, v)| (*v == "true") == (*k == a || *k == b))
+                    })
+                };
+                if b == "glass_pane" && (straight("north", "south") || straight("east", "west")) {
+                    CTest::StraightPane(Matcher::of_block(b))
+                } else {
+                    CTest::Is(Matcher::of_block(b))
+                }
+            }
         }
     }
 
-    fn test(&self, b: Block, random: &mut crate::enchant::JavaRandom) -> bool {
+    /// `straight`: whether the template's pane stands straight, when the
+    /// caller knows it (generation 7); without it every pane matches.
+    fn test(&self, b: Block, random: &mut crate::enchant::JavaRandom, straight: Option<bool>) -> bool {
         match self {
             CTest::Always => true,
             CTest::Is(m) => m.matches(b),
             CTest::Random(m, p) => m.matches(b) && random.next_float() < *p,
+            CTest::StraightPane(m) => m.matches(b) && straight.unwrap_or(true),
         }
     }
 }
@@ -651,6 +670,24 @@ impl Compiled {
     /// [`Compiled::apply`] for a piece placed at `reference` (the world
     /// position position predicates measure from).
     pub fn apply_in(&self, block: Block, at: IVec3, existing: Block, reference: IVec3) -> Option<Block> {
+        self.apply_shaped(block, at, existing, reference, None)
+    }
+
+    /// v1.0 second gap round R8c: [`Compiled::apply`] for a glass pane whose
+    /// template connections are known: `blockstate_match` on a straight
+    /// pane passes only when `straight`.
+    pub fn apply_pane(&self, block: Block, at: IVec3, existing: Block, straight: bool) -> Option<Block> {
+        self.apply_shaped(block, at, existing, at, Some(straight))
+    }
+
+    fn apply_shaped(
+        &self,
+        block: Block,
+        at: IVec3,
+        existing: Block,
+        reference: IVec3,
+        straight: Option<bool>,
+    ) -> Option<Block> {
         let mut block = block;
         for step in &self.steps {
             match step {
@@ -662,8 +699,8 @@ impl Compiled {
                 CStep::Rules(rules) => {
                     let mut random = super::processor_random(at);
                     for (input, location, pos, out) in rules {
-                        if input.test(block, &mut random)
-                            && location.test(existing, &mut random)
+                        if input.test(block, &mut random, straight)
+                            && location.test(existing, &mut random, None)
                             && pos.is_none_or(|p| p.test(at, reference, &mut random))
                         {
                             block = *out;

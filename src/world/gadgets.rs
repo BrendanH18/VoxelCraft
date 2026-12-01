@@ -380,73 +380,151 @@ impl World {
         self.particles.push(Request::Burst(burst));
     }
 
-    /// Recompute both ends and all intermediate string cells. A Java line
-    /// contains 1..40 wires; gaps detach it but still notify the other end.
-    pub(super) fn connect_hook(&mut self, p: IVec3) {
-        let Some((facing, _, _)) = self.get_block(p).and_then(hook_state) else { return };
-        let mut end = None;
-        let mut wires = Vec::new();
-        let mut complete = true;
-        let mut power = false;
-        for distance in 1..=41 {
-            let q = p + facing.offset() * distance;
-            let Some(b) = self.get_block(q) else { return };
-            if let Some((other, _, _)) = hook_state(b) {
+    /// `TripWireHookBlock.calculateState`: the hook at `p` (in `state`,
+    /// which may no longer be in the world) scans up to 41 cells ahead for
+    /// string and a hook facing back. `wire_source` is the distance of a
+    /// string cell whose state is `wire_source_state` (a string that just
+    /// changed, or was broken: `TripWireBlock.updateSource`), which also
+    /// schedules this hook's recheck in 10 ticks. Java 26.3, transcribed.
+    pub(super) fn calculate_hook_state(
+        &mut self,
+        p: IVec3,
+        state: Block,
+        being_destroyed: bool,
+        can_update: bool,
+        wire_source: i32,
+        wire_source_state: Option<Block>,
+    ) {
+        use super::redstone_order::flags::UPDATE_ALL;
+        let Some((facing, was_attached, was_powered)) = hook_state(state) else { return };
+        let mut attached = !being_destroyed;
+        let mut powered = false;
+        let mut receiver = 0;
+        let mut wire_states = [None; 42];
+        for i in 1..42 {
+            let q = p + facing.offset() * i;
+            // Java's `getBlockState` loads the chunk; an unloaded cell is
+            // no string here.
+            let mut wire = self.get_block(q).unwrap_or(Block::AIR);
+            if let Some((other, _, _)) = hook_state(wire) {
                 if other == facing.opposite() {
-                    end = Some(q);
+                    receiver = i;
                 }
                 break;
             }
-            if let Some((on, _, disarmed)) = wire_state(b) {
-                wires.push(q);
-                power |= on && !disarmed;
+            if !is_tripwire(wire) && i != wire_source {
+                wire_states[i as usize] = None;
+                attached = false;
             } else {
-                complete = false;
+                if i == wire_source {
+                    wire = wire_source_state.unwrap_or(wire);
+                }
+                let (wire_powered, _, disarmed) = wire_state(wire).unwrap_or((false, false, false));
+                powered |= !disarmed && wire_powered;
+                wire_states[i as usize] = Some(wire);
+                if i == wire_source {
+                    self.schedule_redstone(p, 10, 0);
+                    attached &= !disarmed;
+                }
             }
         }
-        let pulse = self.redstone.trip_pulse.get(&p).is_some_and(|&due| due > self.redstone.tick);
-        let attached = (complete || pulse) && end.is_some() && !wires.is_empty();
-        let on = attached && power || pulse;
-        if let Some((_, was_attached, was_on)) = self.get_block(p).and_then(hook_state)
-            && let Some(sound) = TripSound::of_change(attached, on, was_attached, was_on)
-        {
-            self.trip_sounds.push((p, sound));
-            // `emitState` runs for the far hook first, with this hook's old
-            // state, then for this one; neither names a source.
-            let source = EventSource::NONE;
-            if let Some(end) = end {
-                self.emit_block_event(end, sound.game_event(), source, None);
+        attached &= receiver > 1;
+        powered &= attached;
+        if receiver > 0 {
+            let q = p + facing.offset() * receiver;
+            let opposite = facing.opposite();
+            self.set_block_flags(q, hook(opposite, attached, powered), UPDATE_ALL);
+            self.notify_hook_neighbours(q, opposite);
+            if !self.get_block(p).is_some_and(is_hook) {
+                // `onRemoved(newState, …)`: `newState` is the default
+                // state's facing (north) with the new attachment and power.
+                self.hook_removed(hook(Facing::North, attached, powered), p);
+                return;
             }
-            self.emit_block_event(p, sound.game_event(), source, None);
+            self.emit_hook_state(q, attached, powered, was_attached, was_powered);
         }
-        let next = hook(facing, attached, on);
-        if self.get_block(p) != Some(next) {
-            self.edit(p, next, false);
-        }
-        if let Some(end) = end {
-            let other = hook(facing.opposite(), attached, on);
-            if self.get_block(end) != Some(other) {
-                self.edit(end, other, false);
+        self.emit_hook_state(p, attached, powered, was_attached, was_powered);
+        if !being_destroyed {
+            self.set_block_flags(p, hook(facing, attached, powered), UPDATE_ALL);
+            if can_update {
+                self.notify_hook_neighbours(p, facing);
             }
         }
-        for q in wires {
-            if let Some((on, was_attached, disarmed)) = self.get_block(q).and_then(wire_state)
-                && was_attached != attached
-            {
-                self.edit(q, tripwire(on, attached, disarmed), false);
+        if was_attached != attached {
+            for i in 1..receiver {
+                let q = p + facing.offset() * i;
+                let Some(wire) = wire_states[i as usize] else { continue };
+                if self.get_block(q).is_some_and(|b| is_tripwire(b) || is_hook(b))
+                    && let Some((on, _, disarmed)) = wire_state(wire)
+                {
+                    self.set_block_flags(q, tripwire(on, attached, disarmed), UPDATE_ALL);
+                }
             }
         }
     }
 
-    fn hooks_of(&self, start: IVec3) -> Vec<IVec3> {
-        let mut out = Vec::new();
-        for step in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
-            for distance in 1..=41 {
-                let q = start + step * distance;
-                let Some(b) = self.get_block(q) else { break };
+    /// `TripWireHookBlock.emitState`: the first change that applies plays
+    /// its sound and posts its game event, from no source.
+    fn emit_hook_state(&mut self, p: IVec3, attached: bool, powered: bool, was_attached: bool, was_powered: bool) {
+        if let Some(sound) = TripSound::of_change(attached, powered, was_attached, was_powered) {
+            self.trip_sounds.push((p, sound));
+            self.emit_block_event(p, sound.game_event(), EventSource::NONE, None);
+        }
+    }
+
+    /// `TripWireHookBlock.notifyNeighbors`: around the hook, then around
+    /// the block it hangs on.
+    fn notify_hook_neighbours(&mut self, p: IVec3, facing: Facing) {
+        self.update_neighbors_at(p);
+        self.update_neighbors_at(p - facing.offset());
+    }
+
+    /// `TripWireHookBlock.onRemoved`.
+    fn hook_removed(&mut self, state: Block, p: IVec3) {
+        let Some((facing, attached, powered)) = hook_state(state) else { return };
+        if attached || powered {
+            self.calculate_hook_state(p, state, true, false, -1, None);
+        }
+        if powered {
+            self.notify_hook_neighbours(p, facing);
+        }
+    }
+
+    /// `TripWireHookBlock.affectNeighborsAfterRemoval` and
+    /// `TripWireBlock.affectNeighborsAfterRemoval` (not moved by a piston):
+    /// a removed hook recalculates its line; a removed string updates its
+    /// hooks as a powered string, so an armed one pulses them.
+    pub(super) fn tripwire_removed(&mut self, p: IVec3, old: Block, moved: bool) {
+        if moved {
+            return;
+        }
+        if is_hook(old) {
+            self.hook_removed(old, p);
+        } else if let Some((_, attached, disarmed)) = wire_state(old) {
+            self.update_tripwire_source(p, tripwire(true, attached, disarmed));
+        }
+    }
+
+    /// `TripWireBlock.onPlace` for a new string, and `TripWireHookBlock
+    /// .setPlacedBy` for a hook a player places.
+    pub(super) fn tripwire_placed(&mut self, p: IVec3, new: Block) {
+        if is_tripwire(new) {
+            self.update_tripwire_source(p, new);
+        } else if is_hook(new) {
+            self.calculate_hook_state(p, new, false, false, -1, None);
+        }
+    }
+
+    /// `TripWireBlock.updateSource`: the hooks south and west of the string
+    /// (each recalculates its far end too) hear `state` at their distance.
+    fn update_tripwire_source(&mut self, p: IVec3, state: Block) {
+        for direction in [Facing::South, Facing::West] {
+            for i in 1..42 {
+                let q = p + direction.offset() * i;
+                let b = self.get_block(q).unwrap_or(Block::AIR);
                 if let Some((facing, _, _)) = hook_state(b) {
-                    if facing.offset() == -step {
-                        out.push(q);
+                    if facing == direction.opposite() {
+                        self.calculate_hook_state(q, b, false, true, i, Some(state));
                     }
                     break;
                 }
@@ -455,67 +533,65 @@ impl World {
                 }
             }
         }
-        out
     }
 
-    /// Wake distant hooks on every string edit, including a gap or hook removal.
-    pub(super) fn track_tripwire(&mut self, p: IVec3, old: Block, new: Block) {
-        if old == new || !(is_tripwire(old) || is_tripwire(new) || is_hook(old) || is_hook(new)) {
-            return;
-        }
-        if is_hook(old) && !is_hook(new) {
-            self.redstone.trip_pulse.remove(&p);
-        }
-        let cut = wire_state(old).is_some_and(|(_, attached, disarmed)| attached && !disarmed) && !is_tripwire(new);
-        for hook_pos in self.hooks_of(p) {
-            if cut {
-                self.redstone.trip_pulse.insert(hook_pos, self.redstone.tick + 10);
-                self.schedule_redstone(hook_pos, 10, 0);
-            }
-            self.redstone_changed(hook_pos);
-        }
-    }
-
-    /// String senses entities independently of whether it has a complete line.
+    /// `TripWireBlock.entityInside` for the strings entities touch this
+    /// tick (`World::redstone_contacts`): an unpowered string with no
+    /// tick scheduled checks.
     pub(super) fn refresh_tripwires(&mut self) {
-        let contacts = std::mem::take(&mut self.redstone.contacts);
-        for (&p, contact) in &contacts {
-            if contact.all == 0 {
-                continue;
-            }
-            if let Some((on, attached, disarmed)) = self.get_block(p).and_then(wire_state) {
-                if !on {
-                    self.edit(p, tripwire(true, attached, disarmed), false);
-                }
-                self.schedule_redstone(p, 10, 0);
+        let touched: Vec<IVec3> = self
+            .redstone
+            .contacts
+            .iter()
+            .filter(|(p, c)| c.all > 0 && self.get_block(**p).is_some_and(is_tripwire))
+            .map(|(&p, _)| p)
+            .collect();
+        for p in touched {
+            if self.get_block(p).and_then(wire_state).is_some_and(|(on, _, _)| !on) && !self.redstone_tick_scheduled(p)
+            {
+                self.tripwire_check_pressed(p, true);
             }
         }
-        self.redstone.contacts = contacts;
     }
 
+    /// `TripWireBlock.tick`: a powered string checks for entities.
     pub(super) fn tripwire_tick(&mut self, p: IVec3) {
-        let Some((on, attached, disarmed)) = self.get_block(p).and_then(wire_state) else { return };
-        let occupied = self.redstone.contacts.get(&p).is_some_and(|c| c.all > 0);
-        if on != occupied {
-            self.edit(p, tripwire(occupied, attached, disarmed), false);
+        if self.get_block(p).and_then(wire_state).is_some_and(|(on, _, _)| on) {
+            let occupied = self.redstone.contacts.get(&p).is_some_and(|c| c.all > 0);
+            self.tripwire_check_pressed(p, occupied);
         }
-        if occupied {
+    }
+
+    /// `TripWireBlock.checkPressed`.
+    fn tripwire_check_pressed(&mut self, p: IVec3, pressed: bool) {
+        let Some((was, attached, disarmed)) = self.get_block(p).and_then(wire_state) else { return };
+        if pressed != was {
+            let state = tripwire(pressed, attached, disarmed);
+            self.set_block_flags(p, state, super::redstone_order::flags::UPDATE_ALL);
+            self.update_tripwire_source(p, state);
+        }
+        if pressed {
             self.schedule_redstone(p, 10, 0);
+        } else if was {
+            self.schedule_redstone(p, 1, 0);
         }
     }
 
+    /// `TripWireHookBlock.tick`.
     pub(super) fn hook_tick(&mut self, p: IVec3) {
-        self.redstone.trip_pulse.remove(&p);
-        self.connect_hook(p);
+        if let Some(b) = self.get_block(p).filter(|&b| is_hook(b)) {
+            self.calculate_hook_state(p, b, false, true, -1, None);
+        }
     }
 
-    /// Shears arm-safe removal. String still drops normally.
+    /// `TripWireBlock.playerWillDestroy` with shears: `setBlock(disarmed,
+    /// 260)`, no neighbour updates. String still drops normally.
     pub fn disarm_tripwire(&mut self, p: IVec3) -> bool {
         let Some((on, attached, disarmed)) = self.get_block(p).and_then(wire_state) else { return false };
         if disarmed {
             return false;
         }
-        self.edit(p, tripwire(on, attached, true), false);
+        self.set_block_flags(p, tripwire(on, attached, true), 0);
         true
     }
 }
@@ -585,26 +661,30 @@ mod tests {
         for x in 3..5 {
             w.set_block(IVec3::new(x, 140, 4), TRIPWIRE);
         }
-        w.tick_redstone();
-        let sounds: Vec<_> = w.trip_sounds.drain(..).map(|(_, s)| s).collect();
-        assert_eq!(sounds, [Attach], "one attach sound for the whole line");
+        // R15d: the string's `onPlace` runs `calculateState` at once, and
+        // `emitState` sounds at the far hook, then this one.
+        let sounds = std::mem::take(&mut w.trip_sounds);
+        assert_eq!(sounds, [(b, Attach), (a, Attach)], "each hook sounds once");
         w.redstone.contacts.insert(IVec3::new(3, 140, 4), Default::default());
         w.redstone.contacts.get_mut(&IVec3::new(3, 140, 4)).unwrap().all = 1;
         w.refresh_tripwires();
-        w.tick_redstone();
-        assert_eq!(w.trip_sounds.drain(..).map(|(_, s)| s).collect::<Vec<_>>(), [ClickOn]);
+        assert_eq!(w.trip_sounds.drain(..).map(|(_, s)| s).collect::<Vec<_>>(), [ClickOn, ClickOn]);
         w.redstone.contacts.clear();
         w.tripwire_tick(IVec3::new(3, 140, 4));
-        w.tick_redstone();
-        assert_eq!(w.trip_sounds.drain(..).map(|(_, s)| s).collect::<Vec<_>>(), [ClickOff]);
+        assert_eq!(w.trip_sounds.drain(..).map(|(_, s)| s).collect::<Vec<_>>(), [ClickOff, ClickOff]);
+        for _ in 0..12 {
+            w.tick_redstone();
+        }
+        assert!(w.trip_sounds.is_empty(), "the hooks' rechecks find nothing new");
         // Cutting an armed line pulses the hooks on (a click), then off again.
         w.set_block(IVec3::new(4, 140, 4), Block::AIR);
-        w.tick_redstone();
-        assert_eq!(w.trip_sounds.drain(..).map(|(_, s)| s).collect::<Vec<_>>(), [ClickOn]);
+        assert_eq!(w.trip_sounds.drain(..).map(|(_, s)| s).collect::<Vec<_>>(), [ClickOn, ClickOn]);
         for _ in 0..11 {
             w.tick_redstone();
         }
-        assert_eq!(w.trip_sounds.drain(..).map(|(_, s)| s).collect::<Vec<_>>(), [ClickOff]);
+        assert_eq!(w.trip_sounds.drain(..).map(|(_, s)| s).collect::<Vec<_>>(), [ClickOff, ClickOff]);
+        assert_eq!(hook_state(w.get_block(b).unwrap()), Some((Facing::West, false, false)));
+        assert!(!wire_state(w.get_block(IVec3::new(3, 140, 4)).unwrap()).unwrap().1, "the rest detaches");
     }
 
     #[test]
@@ -654,6 +734,61 @@ mod tests {
         w.tick_redstone();
         assert!(!hook_state(w.get_block(a).unwrap()).unwrap().2);
     }
+    /// R15d (AUT-01a): a hook a player places runs `setPlacedBy`'s
+    /// `calculateState`, one written by `/setblock` waits for its line to
+    /// change, and a hook whose support goes breaks by its `updateShape`,
+    /// its removal detaching the far hook at once (`onRemoved`) but not
+    /// the strings.
+    #[test]
+    fn hooks_place_and_break_as_javas_calculate_state() {
+        let mut w = world();
+        let a = IVec3::new(2, 140, 4);
+        let b = IVec3::new(5, 140, 4);
+        w.set_block(a - IVec3::X, Block::STONE);
+        w.set_block(b + IVec3::X, Block::STONE);
+        for x in 3..5 {
+            w.set_block(IVec3::new(x, 140, 4), TRIPWIRE);
+        }
+        w.set_block(b, hook(Facing::West, false, false));
+        w.set_block(a, hook(Facing::East, false, false));
+        assert_eq!(hook_state(w.get_block(a).unwrap()), Some((Facing::East, false, false)));
+        assert!(w.trip_sounds.is_empty());
+        w.redstone_placed_by(a);
+        assert_eq!(hook_state(w.get_block(a).unwrap()), Some((Facing::East, true, false)));
+        assert_eq!(hook_state(w.get_block(b).unwrap()), Some((Facing::West, true, false)));
+        assert!(wire_state(w.get_block(a + IVec3::X).unwrap()).unwrap().1, "the string attaches");
+        w.set_block(b + IVec3::X, Block::AIR);
+        assert_eq!(w.get_block(b), Some(Block::AIR), "an unsupported hook breaks");
+        assert_eq!(hook_state(w.get_block(a).unwrap()), Some((Facing::East, false, false)));
+        // `calculateState` returns once it finds its own hook gone, before
+        // the strings' update: they stay attached, as in Java.
+        assert!(wire_state(w.get_block(a + IVec3::X).unwrap()).unwrap().1);
+    }
+
+    /// R15d (AUT-01a): `TripWireBlock.entityInside` checks only an unpowered
+    /// string with no tick waiting; a powered string's tick keeps it down
+    /// while touched (every 10 ticks) and lets it up once it's free.
+    #[test]
+    fn strings_check_pressed_as_java() {
+        let mut w = world();
+        let p = IVec3::new(3, 140, 4);
+        w.set_block(p, TRIPWIRE);
+        w.redstone.contacts.entry(p).or_default().all = 1;
+        w.refresh_tripwires();
+        assert_eq!(wire_state(w.get_block(p).unwrap()), Some((true, false, false)));
+        assert!(w.redstone_tick_scheduled(p));
+        for _ in 0..10 {
+            w.tick_redstone();
+        }
+        assert!(wire_state(w.get_block(p).unwrap()).unwrap().0, "still touched at its tick");
+        assert!(w.redstone_tick_scheduled(p), "rescheduled while touched");
+        w.redstone.contacts.clear();
+        for _ in 0..12 {
+            w.tick_redstone();
+        }
+        assert!(!wire_state(w.get_block(p).unwrap()).unwrap().0, "released at its next tick");
+    }
+
     #[test]
     fn nether_wood_uses_bass_instruments() {
         use super::super::nether_biome_blocks::NetherWood;
@@ -713,7 +848,7 @@ mod tests {
         assert_eq!(instrument(Block::ICE), Instrument::Harp);
     }
     #[test]
-    fn active_cut_alarm_and_wire_recheck_survive_save_restore() {
+    fn a_cut_lines_pulse_and_recheck_survive_save_restore() {
         let mut w = world();
         let a = IVec3::new(2, 140, 4);
         let b = IVec3::new(5, 140, 4);
@@ -734,7 +869,7 @@ mod tests {
             restored.insert_chunk(*pos, slot.data.clone(), true);
         }
         restored.load_redstone(&save);
-        assert_eq!(restored.redstone.trip_pulse, w.redstone.trip_pulse);
+        assert_eq!(hook_state(restored.get_block(a).unwrap()), Some((Facing::East, true, true)), "pulsed");
         let mut before: Vec<_> = save.split('|').collect();
         let restored_save = restored.redstone_to_string();
         let mut after: Vec<_> = restored_save.split('|').collect();
@@ -745,7 +880,14 @@ mod tests {
             restored.tick_redstone();
         }
         assert_eq!(hook_state(restored.get_block(a).unwrap()), Some((Facing::East, false, false)));
-        assert!(restored.redstone.trip_pulse.is_empty());
+        // A save from before R15d kept the pulse as a `w` entry: it loads
+        // and is dropped (the hook's own saved tick rechecks it).
+        let mut old = world();
+        for (pos, slot) in &w.chunks {
+            old.insert_chunk(*pos, slot.data.clone(), true);
+        }
+        old.load_redstone(&format!("{save}|w,2,140,4,7"));
+        assert!(!old.redstone_to_string().contains("|w,"));
     }
 
     #[test]

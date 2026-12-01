@@ -36,8 +36,10 @@ mod create;
 mod edit;
 mod home;
 mod multiplayer;
+mod optimize;
 mod prompts;
 mod recover;
+pub(in crate::app) mod rules;
 mod select;
 mod update;
 mod worlds;
@@ -58,6 +60,10 @@ pub(crate) struct NewWorld {
     pub mode: GameMode,
     pub difficulty: Difficulty,
     pub hardcore: bool,
+    /// v1.0 R17d: the Game tab's Allow Cheats (Java's `allowCommands`).
+    pub allow_commands: bool,
+    /// v1.0 final F6: the More tab's game rules (boxed: they are large).
+    pub rules: Box<voxelcraft::rules::GameRules>,
 }
 
 /// What the title screen asks the app to do.
@@ -94,6 +100,8 @@ pub(in crate::app) trait TitleHost: OptionsHost<Out = Action> + Sized {
     }
     /// Forgets loaded icons, so files changed since are read again.
     fn forget_icons(&self) {}
+    /// v1.0 R17b: shows Java's `SystemToast` (a backup made or failed).
+    fn toast(&mut self, title: &str, message: &str);
 }
 
 /// World icons read from disk per frame at most, so a long list never
@@ -190,6 +198,8 @@ pub(super) struct Title {
     panorama: Option<mpsc::Receiver<Result<panorama::Faces, String>>>,
     last_frame: Instant,
     icons: RefCell<Icons>,
+    /// v1.0 R17b: the toast over the title screens.
+    toast: Option<gui::SystemToast>,
 }
 
 impl gui::Host for Title {
@@ -224,6 +234,10 @@ impl OptionsHost for Title {
     fn apply_fullscreen(&mut self) {
         self.shell.settings.fullscreen.apply(&self.shell.renderer.window);
     }
+
+    fn sound_devices(&self) -> Vec<String> {
+        self.shell.audio.devices()
+    }
 }
 
 impl TitleHost for Title {
@@ -253,6 +267,10 @@ impl TitleHost for Title {
 
     fn updates(&mut self) -> Step<Self> {
         Step::push(update::UpdateScreen)
+    }
+
+    fn toast(&mut self, title: &str, message: &str) {
+        self.toast = Some(gui::SystemToast::new(title, message, Instant::now()));
     }
 
     fn world_icon(&self, dir: &str) -> Option<[f32; 4]> {
@@ -305,6 +323,7 @@ impl Title {
             clipboard: SystemClipboard,
             panorama,
             last_frame: Instant::now(),
+            toast: None,
             icons: RefCell::default(),
         }
     }
@@ -369,6 +388,12 @@ impl Title {
     /// Shows that `options.txt` couldn't be written, over whatever is open.
     pub fn options_error(&mut self, reason: String) {
         self.menus.open(super::options::save_failed(reason));
+    }
+
+    /// v1.0 R17: closing the window with an unwritable `options.txt` asks
+    /// first, as Quit Game does.
+    pub fn confirm_quit_unsaved(&mut self, reason: String) {
+        self.menus.open(super::options::quit_unsaved(reason, |_| Step::Out(Action::Quit)));
     }
 
     /// Opens a world from outside the list (`--world`) the way the list
@@ -560,6 +585,9 @@ impl Title {
         let (w, h) = self.shell.renderer.size();
         let mut ui = Ui::with_scale(w as f32, h as f32, self.ui_scale());
         self.menus.draw(self, &mut ui);
+        if let Some(toast) = &self.toast {
+            toast.draw(&mut ui, Instant::now());
+        }
         ui.verts
     }
 
@@ -668,6 +696,8 @@ impl Title {
             ui,
             rain: 0.0,
             night_vision: 0.0,
+            darkness: crate::render::Darkness::default(),
+            lightmap: crate::render::LightmapInputs::default(),
             // v0.18 Track 2: Java blurs what is behind the title screens
             // (`Screen.extractBlurredBackground`) by Menu Background Blur.
             blur: self.blur(),

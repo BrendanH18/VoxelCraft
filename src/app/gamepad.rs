@@ -30,14 +30,14 @@ use crate::player::MoveInput;
 use crate::world::block::Block;
 use voxelcraft::agent::{Agent, Command};
 
+pub(super) mod pad_books;
+
 /// Stick travel ignored around the centre, as a fraction of full tilt.
 const DEADZONE: f32 = 0.15;
 /// Full right-stick tilt turns this fast (radians per second).
 const LOOK_RATE: f32 = 4.0;
 /// Trigger travel that counts as pressed.
 const TRIGGER: f32 = 0.3;
-/// Two jumps this close toggle flight in creative (Java uses 7 ticks).
-const DOUBLE_TAP_TICKS: u32 = 7;
 /// Menu cursor repeat while the left stick is held over.
 const NAV_DELAY: Duration = Duration::from_millis(350);
 const NAV_REPEAT: Duration = Duration::from_millis(120);
@@ -148,8 +148,6 @@ struct Seat {
     drop_since: Option<Instant>,
     sneaking: bool,
     sprinting: bool,
-    /// Ticks since the last jump press.
-    since_jump: u32,
     /// Open screen; gameplay input is ignored while it's up.
     menu: Option<Menu>,
     /// Left-stick menu direction and when it next repeats.
@@ -159,6 +157,62 @@ struct Seat {
     message: Option<(String, Instant)>,
     /// The lines of the sign side open in [`Menu::Sign`].
     sign_text: [String; 4],
+    /// v1.0 second gap round R15: the pages and title of the book and
+    /// quill open in [`Menu::Book`].
+    book_pages: Vec<String>,
+    book_title: String,
+    /// v1.0 gap track 6b: the stack picked in the bundle under the screen
+    /// cursor (the slot and its index), as the desktop wheel picks one
+    /// (`BundleMouseActions`). Java 26.3 has no controller input; the
+    /// right stick, which screens don't otherwise use, picks: down the next
+    /// stack, up the previous, as the wheel's notches do.
+    bundle: Option<(super::pad_menu::Slot, usize)>,
+    /// The right stick's pick direction (down) and when it next repeats.
+    pick: Option<(bool, Instant)>,
+    /// v1.0 final track F1: the last A or Y press on a slot (whether it was
+    /// Y, and when), for Java's double click, and the stack Y last moved
+    /// (`lastQuickMoved`).
+    last_click: Option<(super::hud::SlotRef, bool, Instant)>,
+    last_quick: Option<crate::inventory::Stack>,
+    /// v1.0 final track F1: a drag in progress: A (or X) held down with a
+    /// stack on the cursor, and the slots the cursor has crossed.
+    drag: Option<PadDrag>,
+    /// v1.0 second gap round R5: when LT went down over a slot, until it
+    /// throws one (released early) or the whole stack (held).
+    throw_since: Option<Instant>,
+}
+
+/// v1.0 second gap round R5: the slot keys of Java's container screens on
+/// a controller seat. Java 26.3 has no controller input, so these use the
+/// buttons screens leave free: LT is the drop key (`THROW`; a tap throws
+/// one, holding it half a second the whole stack, as B does in play), RT
+/// the middle button (`CLONE`, and in creative its fill drag), R3 the
+/// swap-hands key and View/Back the number key of the selected hotbar slot
+/// (`SWAP`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum SlotKey {
+    Throw { whole: bool },
+    Clone,
+    SwapOffhand,
+    SwapHotbar,
+}
+
+/// The slot key a button presses on an open screen (LT is timed apart).
+fn slot_key_for(button: Button) -> Option<SlotKey> {
+    Some(match button {
+        Button::RightTrigger2 => SlotKey::Clone,
+        Button::RightThumb => SlotKey::SwapOffhand,
+        Button::Select => SlotKey::SwapHotbar,
+        _ => return None,
+    })
+}
+
+/// A controller drag: the button's kind, the screen and the slots crossed.
+#[derive(Clone, Debug)]
+struct PadDrag {
+    kind: crate::inventory::clicks::Drag,
+    container: Container,
+    slots: Vec<super::hud::SlotRef>,
 }
 
 /// What a seat asks of its agent for one tick.
@@ -167,7 +221,6 @@ struct TickInput {
     actions: Vec<Press>,
     /// A was pressed (respawns when dead, leaves a bed).
     jumped: bool,
-    toggle_flight: bool,
 }
 
 impl Seat {
@@ -183,12 +236,19 @@ impl Seat {
             drop_since: None,
             sneaking: false,
             sprinting: false,
-            since_jump: u32::MAX,
             menu: None,
             nav: None,
             body: Body::default(),
             message: None,
             sign_text: Default::default(),
+            book_pages: Vec::new(),
+            book_title: String::new(),
+            bundle: None,
+            pick: None,
+            last_click: None,
+            last_quick: None,
+            drag: None,
+            throw_since: None,
         }
     }
 
@@ -201,6 +261,30 @@ impl Seat {
         self.drop_since = None;
         self.toggled = (false, false);
         self.body.let_go();
+    }
+
+    /// v1.0 gap track 6b: a bundle pick from the right stick's vertical
+    /// axis (`true` down, the wheel's next stack): one on a flick, then
+    /// repeating like the menu moves.
+    fn stick_pick(&mut self, y: f32, now: Instant) -> Option<bool> {
+        let dir = (y.abs() >= 0.6).then_some(y < 0.0);
+        match (dir, self.pick) {
+            (None, _) => {
+                self.pick = None;
+                None
+            }
+            (Some(d), Some((held, at))) if d == held => {
+                if now < at {
+                    return None;
+                }
+                self.pick = Some((d, now + NAV_REPEAT));
+                Some(d)
+            }
+            (Some(d), _) => {
+                self.pick = Some((d, now + NAV_DELAY));
+                Some(d)
+            }
+        }
     }
 
     /// Menu moves from the left stick: one on a flick, then repeating.
@@ -272,36 +356,33 @@ impl Seat {
     /// Consume this tick's presses into agent input. Sprint lasts until the
     /// player stops walking forward, like Java's sprint key.
     fn tick_input(&mut self) -> TickInput {
-        let mut toggle_flight = false;
         let mut jumped = false;
         let mut actions = Vec::new();
         for press in self.presses.drain(..) {
             match press {
                 Press::Sneak => self.sneaking = !self.sneaking,
                 Press::Sprint => self.sprinting = true,
-                Press::Jump => {
-                    jumped = true;
-                    toggle_flight |= self.since_jump <= DOUBLE_TAP_TICKS;
-                    self.since_jump = if toggle_flight { u32::MAX } else { 0 };
-                }
+                // v1.0 round 2 R1: a double tap toggles flight in the
+                // player's tick, as Java's `jumpTriggerTime` does.
+                Press::Jump => jumped = true,
                 other => actions.push(other),
             }
         }
-        self.since_jump = self.since_jump.saturating_add(1);
         let walk = self.held.walk;
         self.sprinting &= walk.y > 0.5;
         TickInput {
             input: MoveInput {
                 forward: walk.y as f64,
                 right: walk.x as f64,
-                jump: self.held.jump,
+                // A tap between two ticks still reaches the tick (as the
+                // desktop's `jump_pressed` does), so double taps toggle flight.
+                jump: self.held.jump || jumped,
                 descend: self.sneaking,
                 sprint: self.sprinting,
                 ..Default::default()
             },
             actions,
             jumped,
-            toggle_flight,
         }
     }
 }
@@ -440,11 +521,23 @@ impl Pads {
     pub(super) fn trading(&self, id: u64) -> bool {
         self.seats.iter().any(|s| matches!(s.menu,Some(Menu::Items {tab:Tab::Trading(other),..}) if id==other))
     }
+
+    /// v1.0 gap Track 2d: the merchants controller players trade with, by
+    /// the agent profile each seat plays as.
+    pub(super) fn trading_seats(&self) -> impl Iterator<Item = (u64, &str)> + '_ {
+        self.seats.iter().filter_map(|s| match s.menu {
+            Some(Menu::Items { tab: Tab::Trading(id), .. }) => Some((id, s.name.as_str())),
+            _ => None,
+        })
+    }
 }
 impl Game {
     pub(super) fn open_pad_trading(&mut self, id: u64) -> bool {
         if let Some(seat) = self.pads.seats.first_mut() {
             seat.open(Menu::items(Tab::Trading(id)));
+            if let Some(bot) = self.agents.players.get_mut(&seat.name) {
+                bot.agent.session.work_choice = None;
+            }
             true
         } else {
             false
@@ -459,6 +552,9 @@ impl Game {
         let mut joins = Vec::new();
         let mut popups = Vec::new();
         let mut navs = Vec::new();
+        let mut drag_ends = Vec::new();
+        let mut slot_keys = Vec::new();
+        let mut picks = Vec::new();
         let mut host_navs = Vec::new();
         let mut closing = Vec::new();
         let mut skip_credits = false;
@@ -477,10 +573,35 @@ impl Game {
                 (EventType::ButtonPressed(button, _), None) if self.menu.is_open() || self.death.is_open() => {
                     host_navs.extend(super::gui::Nav::from_pad(button));
                 }
+                // v1.0 second gap round R5: the slot keys on an open screen.
+                (EventType::ButtonPressed(Button::LeftTrigger2, _), Some(seat)) if seat.menu.is_some() => {
+                    seat.throw_since = Some(Instant::now());
+                }
+                (EventType::ButtonReleased(Button::LeftTrigger2, _), Some(seat)) if seat.throw_since.is_some() => {
+                    seat.throw_since = None;
+                    slot_keys.push((seat.name.clone(), SlotKey::Throw { whole: false }));
+                }
+                (EventType::ButtonPressed(button, _), Some(seat))
+                    if seat.menu.is_some()
+                        && let Some(key) = slot_key_for(button) =>
+                {
+                    slot_keys.push((seat.name.clone(), key));
+                }
+                (EventType::ButtonReleased(Button::RightTrigger2, _), Some(seat))
+                    if seat.drag.as_ref().is_some_and(|d| d.kind == crate::inventory::clicks::Drag::Clone) =>
+                {
+                    drag_ends.push(seat.name.clone());
+                }
                 (EventType::ButtonPressed(button, _), Some(seat)) => match button {
                     _ if seat.menu.is_some() => navs.extend(nav_for(button).map(|n| (seat.name.clone(), n))),
                     Button::Start => seat.open(Menu::Pause { choice: 0 }),
-                    Button::North => seat.open(Menu::items(Tab::Inventory)),
+                    // v1.0 second gap round R15: riding, the inventory
+                    // button opens the vehicle's store (Java's `OPEN_INVENTORY`).
+                    Button::North => {
+                        let vehicle = self.agents.players.get(&seat.name).and_then(|b| b.agent.session.player.vehicle);
+                        let tab = self.mobs.entities.ridden_store(vehicle).map_or(Tab::Inventory, Tab::Vehicle);
+                        seat.open(Menu::items(tab));
+                    }
                     Button::East => {
                         seat.drop_since = Some(Instant::now());
                         seat.presses.push(Press::DropOne);
@@ -488,6 +609,11 @@ impl Game {
                     _ => seat.presses.extend(press_for(button)),
                 },
                 (EventType::ButtonReleased(Button::East, _), Some(seat)) => seat.drop_since = None,
+                (EventType::ButtonReleased(Button::South | Button::West, _), Some(seat))
+                    if seat.drag.as_ref().is_some_and(|d| d.kind != crate::inventory::clicks::Drag::Clone) =>
+                {
+                    drag_ends.push(seat.name.clone());
+                }
                 (EventType::Connected, None) => {
                     let uuid = gilrs.gamepad(event.id).uuid();
                     if let Some(seat) = self.pads.seats.iter_mut().find(|s| s.id.is_none() && s.uuid == uuid) {
@@ -531,8 +657,13 @@ impl Game {
                 using,
             );
             if seat.menu.is_some() {
+                if seat.throw_since.is_some_and(|t| now - t >= DROP_STACK_HOLD) {
+                    seat.throw_since = None;
+                    slot_keys.push((seat.name.clone(), SlotKey::Throw { whole: true }));
+                }
                 let stick = Vec2::new(pad.value(Axis::LeftStickX), pad.value(Axis::LeftStickY));
                 navs.extend(seat.stick_nav(stick, now).map(|n| (seat.name.clone(), n)));
+                picks.extend(seat.stick_pick(pad.value(Axis::RightStickY), now).map(|d| (seat.name.clone(), d)));
                 continue;
             }
             if seat.drop_since.is_some_and(|t| now - t >= DROP_STACK_HOLD) {
@@ -553,6 +684,9 @@ impl Game {
                 {
                     let d = look_delta(seat.held.look, dt, self.settings.sensitivity);
                     bot.agent.session.player.look(d.x, -d.y);
+                    // R11: `onPassengerTurned` clamps each turn in a boat.
+                    let id = bot.agent.session.id;
+                    self.mobs.entities.clamp_boat_rider(&mut bot.agent.session.player, id);
                 }
             }
         }
@@ -572,6 +706,15 @@ impl Game {
             if self.pad_nav(&name, nav) {
                 popups.push(format!("{name} left the game"));
             }
+        }
+        for (name, key) in slot_keys {
+            self.pad_slot_key(&name, key);
+        }
+        for name in drag_ends {
+            self.pad_drag_end(&name);
+        }
+        for (name, down) in picks {
+            self.pad_pick(&name, down);
         }
         for nav in host_navs {
             if let Some(action) = self.menu_nav(nav) {
@@ -602,7 +745,8 @@ impl Game {
         if !self.agents.players.contains_key(&name) {
             let mut agent = Agent::new(self.beside_host());
             agent.session.player.yaw = self.session.player.yaw;
-            agent.set_mode(self.session.mode);
+            // v1.0 R17d: a new player starts in the world's default game mode.
+            agent.set_mode(self.default_mode);
             self.agents.insert(name.clone(), agent);
         }
         self.agents.players.get_mut(&name).unwrap().active = true;
@@ -668,20 +812,88 @@ impl Game {
         }
     }
 
+    /// v1.0 gap track 6b: controller player `name`'s bundle pick, while
+    /// the bundle it was made in is under their cursor and still holds it
+    /// (`onStopHovering` otherwise).
+    pub(super) fn pad_bundle_pick(&self, name: &str) -> Option<usize> {
+        let seat = self.pads.seats.iter().find(|s| s.name == name)?;
+        let (slot, i) = seat.bundle?;
+        let Some(Menu::Items { tab, .. }) = seat.menu else { return None };
+        let menu = seat.menu?;
+        (menu.slot(self.pad_lists(name, tab)) == Some(slot)).then_some(())?;
+        let stack = self.pad_slot_stack(name, tab, slot)?;
+        (voxelcraft::content::bundle::is_bundle(stack.item) && i < stack.bundle_contents().len()).then_some(i)
+    }
+
+    /// v1.0 gap track 6b: the right stick over a bundle that shows stacks
+    /// moves controller player `name`'s pick, as a wheel notch does
+    /// (`ScrollWheelHandler.getNextScrollWheelSelection`).
+    fn pad_pick(&mut self, name: &str, down: bool) {
+        let Some(i) = self.pads.seats.iter().position(|s| s.name == name) else { return };
+        let Some(menu @ Menu::Items { tab, .. }) = self.pads.seats[i].menu else { return };
+        let Some(slot) = menu.slot(self.pad_lists(name, tab)) else { return };
+        let Some(stack) =
+            self.pad_slot_stack(name, tab, slot).filter(|s| voxelcraft::content::bundle::is_bundle(s.item))
+        else {
+            return;
+        };
+        let limit = voxelcraft::content::bundle::shown_count(stack.bundle_contents().len());
+        let current = self.pad_bundle_pick(name);
+        let next = voxelcraft::content::bundle::next_selection(if down { -1.0 } else { 1.0 }, current, limit);
+        self.pads.seats[i].bundle = next.map(|n| (slot, n));
+    }
+
     /// One menu press. Returns whether the player left the game.
     fn pad_nav(&mut self, name: &str, nav: Nav) -> bool {
         let Some(i) = self.pads.seats.iter().position(|s| s.name == name) else { return false };
         let Some(mut menu) = self.pads.seats[i].menu else { return false };
         let tab = match menu {
             Menu::Items { tab, .. } => tab,
-            Menu::Pause { .. } | Menu::Sign { .. } | Menu::Rename { .. } => Tab::Inventory,
+            Menu::Pause { .. } | Menu::Sign { .. } | Menu::Rename { .. } | Menu::Book { .. } | Menu::Death { .. } => {
+                Tab::Inventory
+            }
         };
+        // Moving off the bundle drops the pick (`onStopHovering`).
+        if self.pad_bundle_pick(name).is_none() {
+            self.pads.seats[i].bundle = None;
+        }
         let action = menu.press(nav, self.pad_lists(name, tab));
+        if matches!(nav, Nav::Up | Nav::Down | Nav::Left | Nav::Right) && self.pads.seats[i].drag.is_some() {
+            self.pad_drag_over(i, name, menu.slot(self.pad_lists(name, tab)));
+        }
         if action == Action::Leave {
             self.leave_pad(name);
             return true;
         }
-        if self.apply_menu(i, name, menu, action) {
+        // v1.0 R17: the death screen's buttons, once 20 client ticks have
+        // run since it (or its confirmation) opened.
+        if let (Action::Death(button), Menu::Death { opened, confirm, .. }) = (action, menu) {
+            if !super::death::live_since(opened, self.client_ticks) {
+                return false;
+            }
+            match button {
+                super::pad_menu::DeathButton::Respawn => {
+                    self.pads.seats[i].menu = None;
+                    self.respawn_pad(i);
+                    if self.hardcore
+                        && let Some(bot) = self.agents.players.get_mut(name)
+                    {
+                        // Spectate World, as for the host.
+                        bot.agent.set_mode(voxelcraft::rules::GameMode::Spectator);
+                    }
+                }
+                // Hardcore and the confirmation leave at once.
+                super::pad_menu::DeathButton::TitleScreen if confirm || self.hardcore => {
+                    self.leave_pad(name);
+                    return true;
+                }
+                super::pad_menu::DeathButton::TitleScreen => {
+                    self.pads.seats[i].menu = Some(Menu::Death { choice: 0, opened: self.client_ticks, confirm: true });
+                }
+            }
+            return false;
+        }
+        if self.apply_menu(i, name, &mut menu, action) {
             self.pads.seats[i].menu = Some(menu);
         } else {
             self.pads.seats[i].menu = None;
@@ -811,7 +1023,12 @@ impl Game {
                             || agent.session.vitals.is_dead()
                     }
                     Menu::Pause { .. } => false,
+                    Menu::Book { .. } => false,
+                    // v1.0 R17: the death screen goes once they're alive.
+                    Menu::Death { .. } => !agent.session.vitals.is_dead(),
                 };
+                // v1.0 second gap round R15: a book menu closes with its book.
+                let gone = gone || self.pad_book_gone(i, menu);
                 if gone {
                     self.pads.seats[i].menu = None;
                     self.close_pad_menu(&name);
@@ -819,10 +1036,9 @@ impl Game {
                 continue;
             }
             if agent.session.vitals.is_dead() {
-                self.pads.seats[i].body.let_go();
-                if tick.jumped {
-                    self.respawn_pad(i);
-                }
+                // v1.0 R17: Java's death screen, which A answers once its
+                // 20-tick delay has run (`pad_nav`).
+                self.pads.seats[i].open(Menu::Death { choice: 0, opened: self.client_ticks, confirm: false });
                 continue;
             }
             if agent.session.sleeping.is_some() {
@@ -831,14 +1047,6 @@ impl Game {
                     agent.session.sleeping = None;
                 }
                 continue;
-            }
-            if tick.toggle_flight && agent.session.player.can_fly {
-                let _ = agent.execute(
-                    Command::Fly(!agent.session.player.flying),
-                    &mut self.world,
-                    &mut self.mobs.entities,
-                    &[],
-                );
             }
             let mut presses = Vec::new();
             for action in tick.actions {
@@ -852,6 +1060,7 @@ impl Game {
             agent.hold(tick.input, false, false);
             // v1.0 Track 9: a controller seat is a local player too.
             agent.session.player.auto_jump = self.settings.auto_jump;
+            agent.session.player.sprint_window = self.settings.sprint_window;
             let mut body = std::mem::take(&mut self.pads.seats[i].body);
             let fighter = super::lan::PlayerRef::Agent(name.clone());
             let mut requests = Vec::new();
@@ -895,8 +1104,27 @@ impl Game {
         match request {
             Request::Popup(text) => self.pads.seats[i].message = Some((text, Instant::now())),
             Request::StopSprint => self.stop_sprint(&name),
+            Request::Smash(smash) => {
+                if let Some(id) = self.agents.players.get(&name).map(|b| b.id) {
+                    self.smash_players(id, &smash);
+                }
+            }
+            Request::Stab(reach) => {
+                if let Some(id) = self.agents.players.get(&name).map(|b| b.id) {
+                    self.stab_players(id, &reach);
+                }
+            }
+            Request::Sweep { target_box, strength, held } => {
+                self.sweep_lan_players(&super::lan::PlayerRef::Agent(name), target_box, strength, held);
+            }
             Request::Open(Used::OpenVehicle(id)) => self.pads.seats[i].open(Menu::items(Tab::Vehicle(id))),
-            Request::Open(Used::OpenMerchant(id)) => self.pads.seats[i].open(Menu::items(Tab::Trading(id))),
+            Request::Open(Used::OpenMerchant(id)) => {
+                // v1.0 R17c: a new merchant screen starts on the first offer.
+                if let Some(bot) = self.agents.players.get_mut(&name) {
+                    bot.agent.session.work_choice = None;
+                }
+                self.pads.seats[i].open(Menu::items(Tab::Trading(id)))
+            }
             Request::Open(Used::Screen { cell, .. } | Used::Bed { cell }) => self.pad_use_block(i, cell),
             Request::Open(Used::EditSign { cell, front }) => {
                 let Some((sign, entity)) = self.world.sign_at(cell) else { return };
@@ -913,6 +1141,9 @@ impl Game {
             }) => {
                 self.pads.seats[i].open(Menu::items(Tab::EnderChest(cell)));
             }
+            // v1.0 second gap round R15 (AUT-04c): lecterns and books.
+            Request::Open(Used::Lectern { cell }) => self.pad_open_lectern(i, cell),
+            Request::Open(Used::OpenBook { slot }) => self.pad_open_book(i, slot),
             Request::Open(_) => {}
             Request::MagicDamage(amount) => {
                 if let Some(bot) = self.agents.players.get_mut(&name) {
@@ -1019,6 +1250,146 @@ impl Game {
         Some((result, requests))
     }
 
+    /// v1.0 final track F1: a second A on the same slot within Java's
+    /// 250 ms with a stack held collects matching items (`PICKUP_ALL`); a
+    /// second Y moves every matching stack of that section (the shift
+    /// double-click). Returns whether the press was a double click.
+    pub(super) fn pad_double_click(
+        &mut self,
+        seat: usize,
+        name: &str,
+        container: Container,
+        slot: super::hud::SlotRef,
+        quick: bool,
+    ) -> bool {
+        let now = Instant::now();
+        let last = self.pads.seats[seat].last_click.replace((slot, quick, now));
+        let double = last.is_some_and(|(s, q, t)| s == slot && q == quick && now - t < Duration::from_millis(250));
+        let held = self.agents.players.get(name).and_then(|b| b.agent.session.inventory.cursor);
+        let mut container = container;
+        let mut no_grid = crate::crafting::Grid::new(2);
+        if double && super::clicks::real_slot(slot) && (quick || held.is_some()) {
+            self.pads.seats[seat].last_click = None;
+            let last_quick = self.pads.seats[seat].last_quick;
+            self.agent_screen(name, &mut container, &mut no_grid, |s| {
+                if quick {
+                    if let Some(last) = last_quick {
+                        s.move_all(slot, last);
+                    }
+                } else {
+                    s.pickup_all(slot, false);
+                }
+            });
+            self.pads.seats[seat].body.container = container;
+            return true;
+        }
+        if quick {
+            self.pads.seats[seat].last_quick =
+                self.agent_screen(name, &mut container, &mut no_grid, |s| s.stack_at(slot)).and_then(|(s, _)| s);
+        }
+        false
+    }
+
+    /// v1.0 final track F1: A (left drag, `Drag::Even`) or X (right drag,
+    /// one each) pressed with a stack held over a slot starts a drag; the
+    /// click waits for the release, as the mouse's does. Returns whether a
+    /// drag started.
+    pub(super) fn pad_begin_drag(
+        &mut self,
+        seat: usize,
+        name: &str,
+        container: Container,
+        slot: super::hud::SlotRef,
+        right: bool,
+    ) -> bool {
+        let held = self.agents.players.get(name).and_then(|b| b.agent.session.inventory.cursor);
+        if held.is_none() || !super::clicks::real_slot(slot) {
+            return false;
+        }
+        let kind = if right { crate::inventory::clicks::Drag::One } else { crate::inventory::clicks::Drag::Even };
+        self.pads.seats[seat].drag = Some(PadDrag { kind, container, slots: vec![slot] });
+        true
+    }
+
+    /// v1.0 second gap round R5: a slot key ([`SlotKey`]) over the slot
+    /// under a controller player's cursor, through the same screen
+    /// transactions as the keyboard's Q, F, number keys and middle button.
+    pub(super) fn pad_slot_key(&mut self, name: &str, key: SlotKey) {
+        let Some(seat) = self.pads.seats.iter().position(|s| s.name == name) else { return };
+        let Some(menu @ Menu::Items { tab, .. }) = self.pads.seats[seat].menu else { return };
+        let Some(cursor) = menu.slot(self.pad_lists(name, tab)) else { return };
+        let Some(slot) = self.pad_slot_ref(tab, cursor) else { return };
+        let Some(bot) = self.agents.players.get(name) else { return };
+        let (held, selected) = (bot.agent.session.inventory.cursor, bot.agent.selected);
+        let creative = bot.agent.session.mode.is_creative();
+        let (mut container, mut no_grid) = (tab.container(), crate::crafting::Grid::new(2));
+        match key {
+            SlotKey::Throw { whole } => {
+                self.agent_screen(name, &mut container, &mut no_grid, |s| s.throw_slot(slot, whole));
+            }
+            SlotKey::SwapOffhand => {
+                self.agent_screen(name, &mut container, &mut no_grid, |s| s.swap_slot(slot, None));
+            }
+            SlotKey::SwapHotbar => {
+                self.agent_screen(name, &mut container, &mut no_grid, |s| s.swap_slot(slot, Some(selected)));
+            }
+            // `CLONE` (`hasInfiniteMaterials`): a full stack onto an empty
+            // cursor; with a stack held, the middle button's fill drag.
+            SlotKey::Clone if !creative => return,
+            SlotKey::Clone if held.is_some() => {
+                if super::clicks::real_slot(slot) {
+                    let kind = crate::inventory::clicks::Drag::Clone;
+                    self.pads.seats[seat].drag = Some(PadDrag { kind, container, slots: vec![slot] });
+                }
+                return;
+            }
+            SlotKey::Clone => {
+                let stack = self.pad_slot_stack(name, tab, cursor);
+                if let Some(bot) = self.agents.players.get_mut(name) {
+                    voxelcraft::creative::clone(&mut bot.agent.session.inventory.cursor, stack);
+                }
+            }
+        }
+        self.pads.seats[seat].body.container = container;
+        self.audio.ui_click();
+    }
+
+    /// The cursor moved onto `slot` during a drag: it joins if it can.
+    fn pad_drag_over(&mut self, seat: usize, name: &str, slot: Option<super::pad_menu::Slot>) {
+        let Some(super::pad_menu::Slot::Ref(slot)) = slot else { return };
+        let Some(drag) = self.pads.seats[seat].drag.clone() else { return };
+        if drag.slots.contains(&slot) || !super::clicks::real_slot(slot) {
+            return;
+        }
+        let (mut container, mut no_grid) = (drag.container, crate::crafting::Grid::new(2));
+        let taken = drag.slots.len();
+        let ok = self
+            .agent_screen(name, &mut container, &mut no_grid, |s| s.drag_accepts(slot, drag.kind, taken))
+            .is_some_and(|(ok, _)| ok);
+        if ok && let Some(d) = &mut self.pads.seats[seat].drag {
+            d.slots.push(slot);
+        }
+    }
+
+    /// The drag's button came up: one slot is an ordinary click, more share
+    /// the held stack out (`QUICK_CRAFT`).
+    fn pad_drag_end(&mut self, name: &str) {
+        let Some(seat) = self.pads.seats.iter().position(|s| s.name == name) else { return };
+        let Some(drag) = self.pads.seats[seat].drag.take() else { return };
+        if self.pads.seats[seat].menu.is_none() {
+            return;
+        }
+        let right = drag.kind == crate::inventory::clicks::Drag::One;
+        if let [only] = drag.slots[..] {
+            self.pad_click(seat, name, drag.container, only, false, right);
+        } else {
+            let (mut container, mut no_grid) = (drag.container, crate::crafting::Grid::new(2));
+            self.agent_screen(name, &mut container, &mut no_grid, |s| s.drag(&drag.slots, drag.kind));
+            self.pads.seats[seat].body.container = container;
+        }
+        self.audio.ui_click();
+    }
+
     /// A controller player's click (or quick move) on a slot of `container`.
     pub(super) fn pad_click(
         &mut self,
@@ -1032,13 +1403,25 @@ impl Game {
         // Controller crafting uses recipe slots, so their screens have no grid of their own.
         let mut container = container;
         let mut no_grid = crate::crafting::Grid::new(2);
+        // v1.0 gap track 6b: the bundle pick under the cursor goes with the
+        // click, as the desktop's wheel pick does; anything but putting a
+        // stack in clears it.
+        let selected = self.pad_bundle_pick(name);
         let done = self.agent_screen(name, &mut container, &mut no_grid, |s| {
-            if quick { s.quick_move(slot) } else { s.click_slot(slot, right) }
+            if quick {
+                s.quick_move(slot);
+                None
+            } else {
+                s.click_slot_selected(slot, right, selected)
+            }
         });
+        if !done.as_ref().and_then(|(click, _)| *click).is_some_and(voxelcraft::content::bundle::Click::keeps_selection)
+        {
+            self.pads.seats[seat].bundle = None;
+        }
         self.pads.seats[seat].body.container = container;
         for request in done.map(|(_, r)| r).unwrap_or_default() {
             match request {
-                super::screen::Request::Popup(text) => self.pads.seats[seat].message = Some((text, Instant::now())),
                 super::screen::Request::Close => {
                     self.pads.seats[seat].menu = None;
                     self.close_pad_menu(name);
@@ -1099,7 +1482,7 @@ impl Game {
             seat.open(Menu::items(Tab::Chest(pos)));
         } else if crate::world::furnace::is_furnace(block) {
             seat.open(Menu::items(Tab::Furnace(pos)));
-        } else if block == Block::BREWING_STAND {
+        } else if block.is_brewing_stand() {
             seat.open(Menu::items(Tab::Brewing(pos)));
         } else if block == Block::ENCHANTING_TABLE {
             seat.open(Menu::items(Tab::Enchanting(pos)));
@@ -1211,26 +1594,6 @@ mod tests {
     }
 
     #[test]
-    fn double_tapping_jump_toggles_flight_once() {
-        let mut s = seat();
-        s.presses.push(Press::Jump);
-        assert!(!s.tick_input().toggle_flight);
-        for _ in 0..3 {
-            s.tick_input();
-        }
-        s.presses.push(Press::Jump);
-        assert!(s.tick_input().toggle_flight);
-        // A third tap starts a new pair rather than toggling back.
-        s.presses.push(Press::Jump);
-        assert!(!s.tick_input().toggle_flight);
-        for _ in 0..DOUBLE_TAP_TICKS + 1 {
-            s.tick_input();
-        }
-        s.presses.push(Press::Jump);
-        assert!(!s.tick_input().toggle_flight, "slow taps don't fly");
-    }
-
-    #[test]
     fn sprint_lasts_until_forward_is_released_and_sneak_toggles() {
         let mut s = seat();
         s.held.walk = Vec2::new(0.0, 1.0);
@@ -1313,5 +1676,17 @@ mod tests {
         assert_eq!(s.stick_nav(right, t + NAV_DELAY + NAV_REPEAT), Some(Nav::Right));
         assert_eq!(s.stick_nav(Vec2::ZERO, t + NAV_DELAY * 2), None);
         assert_eq!(s.stick_nav(Vec2::new(0.0, -0.8), t + NAV_DELAY * 2), Some(Nav::Down));
+    }
+
+    #[test]
+    fn the_right_stick_picks_bundle_stacks_once_then_repeats() {
+        // v1.0 gap track 6b: down (negative y) picks the next stack.
+        let mut s = seat();
+        let t = Instant::now();
+        assert_eq!(s.stick_pick(-0.9, t), Some(true));
+        assert_eq!(s.stick_pick(-0.9, t + Duration::from_millis(100)), None);
+        assert_eq!(s.stick_pick(-0.9, t + NAV_DELAY), Some(true));
+        assert_eq!(s.stick_pick(0.1, t + NAV_DELAY), None);
+        assert_eq!(s.stick_pick(0.8, t + NAV_DELAY), Some(false));
     }
 }

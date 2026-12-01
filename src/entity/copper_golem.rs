@@ -405,6 +405,27 @@ impl Entities {
         self.pending_sounds.push(EntityEvent::Sound { sound: MobSound::CopperGolem(Sound::Spawn, stage as u8), pos });
         index
     }
+    /// R4 (BLD-05a): the cells whose unit cube above meets a cat in its
+    /// sitting pose, for `ChestBlock.isCatSittingOnChest` (chests there
+    /// don't open, and their comparators read 0). Cats standing on the
+    /// 14/16-high lid count, as Java's box query finds them.
+    pub fn sitting_cat_cells(&self) -> rustc_hash::FxHashSet<IVec3> {
+        let mut cells: rustc_hash::FxHashSet<IVec3> = Default::default();
+        for m in &self.mobs {
+            if m.kind == MobKind::Cat && m.alive() && m.animal.as_ref().is_some_and(|a| a.sit_pose) {
+                let (lo, hi) = m.shape().aabb(m.pos);
+                for x in lo.x.floor() as i32..hi.x.ceil() as i32 {
+                    for z in lo.z.floor() as i32..hi.z.ceil() as i32 {
+                        for y in lo.y.floor() as i32 - 1..hi.y.ceil() as i32 - 1 {
+                            cells.insert(IVec3::new(x, y, z));
+                        }
+                    }
+                }
+            }
+        }
+        cells
+    }
+
     /// Atomic mutable-world transport tick, called by update_world before physics.
     /// Weathering uses the saved global simulation age, independent of the day
     /// clock, time-setting commands and the advance_time gamerule.
@@ -414,24 +435,14 @@ impl Entities {
             return;
         }
         let mut open_counts: rustc_hash::FxHashMap<IVec3, u16> = Default::default();
-        let mut cat_blocks: rustc_hash::FxHashSet<IVec3> = Default::default();
+        // Java queries cats whose AABB intersects the unit cube above
+        // either half, including cats standing on the 14/16-height lid.
+        let cat_blocks = self.sitting_cat_cells();
         for m in &self.mobs {
             if m.alive()
                 && let Some(p) = m.copper_golem.as_ref().and_then(|s| s.opened_chest)
             {
                 *open_counts.entry(world.chest_halves(p).0).or_default() += 1;
-            }
-            if m.kind == MobKind::Cat && m.animal.as_ref().is_some_and(|a| a.sit_pose) {
-                // Java queries cats whose AABB intersects the unit cube above
-                // either half, including cats standing on the 14/16-height lid.
-                let (lo, hi) = m.shape().aabb(m.pos);
-                for x in lo.x.floor() as i32..hi.x.ceil() as i32 {
-                    for z in lo.z.floor() as i32..hi.z.ceil() as i32 {
-                        for y in lo.y.floor() as i32 - 1..hi.y.ceil() as i32 - 1 {
-                            cat_blocks.insert(IVec3::new(x, y, z));
-                        }
-                    }
-                }
             }
         }
         for i in 0..self.mobs.len() {
@@ -470,7 +481,8 @@ impl Entities {
                 } else {
                     s.spin = s.spin.saturating_sub(1);
                 }
-                if (m.limb_phase - s.last_step).abs() >= std::f32::consts::PI {
+                // A step each half of Java's leg cycle (`cos(pos * 0.6662)`).
+                if (m.limb_phase - s.last_step).abs() >= std::f32::consts::PI / super::motion::WALK_FREQ {
                     s.last_step = m.limb_phase;
                     self.pending_sounds.push(EntityEvent::Sound {
                         sound: MobSound::CopperGolem(Sound::Step, s.stage as u8),
@@ -637,8 +649,12 @@ impl Entities {
             }
             self.mobs[i].copper_golem = Some(s);
         }
-        let open: Vec<_> =
-            self.mobs.iter().filter(|m| m.alive()).filter_map(|m| m.copper_golem.as_ref()?.opened_chest).collect();
+        let open: Vec<_> = self
+            .mobs
+            .iter()
+            .filter(|m| m.alive())
+            .filter_map(|m| Some((m.copper_golem.as_ref()?.opened_chest?, m.uid)))
+            .collect();
         world.set_golem_chest_viewers(open);
     }
 }

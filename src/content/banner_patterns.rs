@@ -171,6 +171,105 @@ pub(crate) fn item_info(item: Item) -> Option<ItemInfo> {
     })
 }
 
+/// R15c (AUT-04c): the English (`en_us.json`) names of Java 26.3's dye
+/// colours, as banner layers name them.
+const COLOUR_TITLES: [&str; 16] = [
+    "White",
+    "Orange",
+    "Magenta",
+    "Light Blue",
+    "Yellow",
+    "Lime",
+    "Pink",
+    "Gray",
+    "Light Gray",
+    "Cyan",
+    "Purple",
+    "Blue",
+    "Brown",
+    "Green",
+    "Red",
+    "Black",
+];
+
+/// R15c (AUT-04c): a pattern's English name, `block.minecraft.banner.<id>.*`
+/// in Java 26.3's `en_us.json` without its colour.
+pub fn pattern_title(p: BannerPattern) -> &'static str {
+    match p.name() {
+        "base" => "Field",
+        "border" => "Bordure",
+        "bricks" => "Field Masoned",
+        "circle" => "Roundel",
+        "creeper" => "Creeper Charge",
+        "cross" => "Saltire",
+        "curly_border" => "Bordure Indented",
+        "diagonal_left" => "Per Bend Sinister",
+        "diagonal_right" => "Per Bend",
+        "diagonal_up_left" => "Per Bend Inverted",
+        "diagonal_up_right" => "Per Bend Sinister Inverted",
+        "flow" => "Flow",
+        "flower" => "Flower Charge",
+        "globe" => "Globe",
+        "gradient_up" => "Base Gradient",
+        "gradient" => "Gradient",
+        "guster" => "Guster",
+        "half_horizontal_bottom" => "Per Fess Inverted",
+        "half_horizontal" => "Per Fess",
+        "half_vertical_right" => "Per Pale Inverted",
+        "half_vertical" => "Per Pale",
+        "mojang" => "Thing",
+        "piglin" => "Snout",
+        "rhombus" => "Lozenge",
+        "skull" => "Skull Charge",
+        "small_stripes" => "Paly",
+        "square_bottom_left" => "Base Dexter Canton",
+        "square_bottom_right" => "Base Sinister Canton",
+        "square_top_left" => "Chief Dexter Canton",
+        "square_top_right" => "Chief Sinister Canton",
+        "straight_cross" => "Cross",
+        "stripe_bottom" => "Base",
+        "stripe_center" => "Pale",
+        "stripe_downleft" => "Bend Sinister",
+        "stripe_downright" => "Bend",
+        "stripe_left" => "Pale Dexter",
+        "stripe_middle" => "Fess",
+        "stripe_right" => "Pale Sinister",
+        "stripe_top" => "Chief",
+        "triangle_bottom" => "Chevron",
+        "triangle_top" => "Inverted Chevron",
+        "triangles_bottom" => "Base Indented",
+        "triangles_top" => "Chief Indented",
+        other => other,
+    }
+}
+
+/// R15c (AUT-04c): `BannerPatternLayers.Layer.description`:
+/// `block.minecraft.banner.<pattern>.<colour>`, the colour then the pattern.
+pub fn layer_title(pattern: BannerPattern, color: DyeColor) -> String {
+    format!("{} {}", COLOUR_TITLES[color as usize], pattern_title(pattern))
+}
+
+/// R15c (AUT-04c): `BannerPatternLayers.addToTooltip`: the first six
+/// layers' names, which Java draws grey under the item's name. The ominous
+/// banner hides them (`TooltipDisplay`, `Raid.getOminousBannerInstance`).
+pub fn layer_lines(stack: &Stack) -> Vec<String> {
+    if is_ominous(stack) {
+        return Vec::new();
+    }
+    patterns(stack).layers.iter().take(MAX_LAYERS).map(|l| layer_title(l.pattern, l.color)).collect()
+}
+
+/// R15c (AUT-04c): a pattern item's name in Java 26.3 (`item.minecraft.
+/// <id>_banner_pattern`): "Banner Pattern", but for the two with their own.
+/// The game's item names stay unique for lookups.
+pub fn pattern_item_title(item: Item) -> Option<&'static str> {
+    Some(match entry(item)?.pattern {
+        "bricks" => "Field Masoned Banner Pattern",
+        "curly_border" => "Bordure Indented Banner Pattern",
+        _ => "Banner Pattern",
+    })
+}
+
 /// The colour of a banner item (`BannerItem.getColor`), standing or wall
 /// state alike; `None` for anything else.
 pub fn banner_color(item: Item) -> Option<DyeColor> {

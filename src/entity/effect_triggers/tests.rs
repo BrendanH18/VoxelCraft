@@ -145,6 +145,8 @@ fn infested_hits_release_silverfish() {
     let mut rng = Rng::new(7);
     for _ in 0..200 {
         e.mobs[0].health = 100.0;
+        // v1.0 gap Track 8d: separate hits, each past the last one's cooldown.
+        e.mobs[0].damage_cooldown = 0;
         e.mobs[0].damage(0.5, None, &mut rng);
     }
     let rolled = e.mobs[0].infested;
@@ -164,6 +166,24 @@ fn infested_hits_release_silverfish() {
     e.player_infested_hits(200, DVec3::new(4.5, 65.0, 4.5), DVec3::X);
     let fish = e.mobs.len() - before;
     assert!((8..=60).contains(&fish), "{fish}");
+}
+
+/// v1.0 R2: 26.3's `die` keeps the effects, so the killing hit rolls
+/// Infested too.
+#[test]
+fn a_killing_hit_rolls_infested_too() {
+    let mut rng = Rng::new(11);
+    let mut rolled = 0u32;
+    for _ in 0..400 {
+        let mut m = Mob::new(MobKind::Zombie, DVec3::ZERO, 0.0);
+        m.effects.add(Effect::Infested, 0, 3600);
+        m.health = 1.0;
+        m.damage(5.0, None, &mut rng);
+        assert!(m.health <= 0.0);
+        rolled += u32::from(m.infested);
+    }
+    // 400 kills at 0.1, one or two each.
+    assert!((15..=120).contains(&rolled), "{rolled}");
 }
 
 /// The chance and counts match `MobEffects`.
@@ -285,11 +305,11 @@ fn spectral_arrows_make_their_target_glow() {
 fn glowing_mobs_feed_the_outline_mask() {
     let mut mesh = model::EntityMesh::default();
     let mut mobs = vec![Mob::new(MobKind::Zombie, DVec3::new(2.0, 0.0, 0.0), 0.0)];
-    model::build(&mobs, DVec3::ZERO, glam::Vec3::X, 64.0, 0.0, 1.0, &mut mesh);
+    model::build(&mobs, DVec3::ZERO, glam::Vec3::X, 64.0, 1.0, &mut mesh);
     assert!(mesh.glow_boxes().is_empty() && mesh.glow_verts().is_empty());
     mobs[0].effects.add(Effect::Glowing, 0, 200);
     mesh.clear();
-    model::build(&mobs, DVec3::ZERO, glam::Vec3::X, 64.0, 0.0, 1.0, &mut mesh);
+    model::build(&mobs, DVec3::ZERO, glam::Vec3::X, 64.0, 1.0, &mut mesh);
     assert_eq!(mesh.glow_boxes().len(), mesh.boxes().len());
     assert_eq!(mesh.glow_verts().len(), mesh.len());
     assert!(!mesh.glow_boxes().is_empty() || !mesh.glow_verts().is_empty());
@@ -312,4 +332,25 @@ fn health_boost_raises_and_then_caps_mob_health() {
     }
     assert!(!e.mobs[0].effects.has(Effect::HealthBoost));
     assert!(e.mobs[0].health <= base, "{}", e.mobs[0].health);
+}
+
+/// v1.0 R2: Invisibility hides a mob's body (`isBodyVisible`) but not its
+/// eyes layer (`EyesLayer`): an invisible spider still shows its eyes, an
+/// invisible cow nothing.
+#[test]
+fn invisible_mobs_draw_only_their_eyes() {
+    let size = |mobs: &[Mob]| {
+        let mut mesh = model::EntityMesh::default();
+        model::build(mobs, DVec3::ZERO, glam::Vec3::X, 64.0, 1.0, &mut mesh);
+        mesh.boxes().len() + mesh.len()
+    };
+    let mut spider = vec![Mob::new(MobKind::Spider, DVec3::new(2.0, 0.0, 0.0), 0.0)];
+    let seen = size(&spider);
+    spider[0].effects.add(Effect::Invisibility, 0, 200);
+    let hidden = size(&spider);
+    assert!(hidden > 0 && hidden < seen, "{hidden} of {seen}");
+    let mut cow = vec![Mob::new(MobKind::Cow, DVec3::new(2.0, 0.0, 0.0), 0.0)];
+    assert!(size(&cow) > 0);
+    cow[0].effects.add(Effect::Invisibility, 0, 200);
+    assert_eq!(size(&cow), 0);
 }

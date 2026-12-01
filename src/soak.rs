@@ -736,6 +736,8 @@ impl Soak {
         w.set_tile_drops(true);
         w.rules = WorldRules { difficulty: Difficulty::Normal.id(), ..self.rules.world_rules() };
         w.raining = raining;
+        // R18: the soak's weather switches at once, at full level.
+        w.rain_level = f32::from(u8::from(raining));
         self.agent.hold(MoveInput::default(), false, false);
         self.agent.tick_rules(w, &mut self.entities, Difficulty::Normal, &self.rules);
         self.agent.events.clear();
@@ -758,6 +760,7 @@ impl Soak {
             self.entities.apply_piston_pushes(w);
         }
         self.entities.stalactite_hits(w.stalactite_hits());
+        self.entities.stalactite_hits(w.anvil_hits());
         w.tick_automation_entities(&mut self.entities);
         let time = w.maps.game_ticks;
         w.tick_beacons(time);
@@ -777,9 +780,10 @@ impl Soak {
         e.clock_time = self.day_count * 24_000 + (self.day_time * 24_000.0).round() as i64;
         e.village_time = self.day_time;
         e.village_day = self.day_count;
+        e.game_time = w.maps.game_ticks.min(i64::MAX as u64) as i64;
         e.thundering = thundering;
         for (cell, short_fuse) in std::mem::take(&mut w.primed_tnt) {
-            e.prime_tnt(cell, short_fuse);
+            e.prime_tnt(cell, short_fuse, None);
         }
         e.release_silverfish(&mut w.released_silverfish);
         crate::entity::golem::finish_golems(w, e);

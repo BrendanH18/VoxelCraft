@@ -15,21 +15,121 @@ const TERMINAL_SPEED: f64 = 40.0;
 #[derive(Clone, Copy, Debug)]
 pub struct FallingBlock {
     pub block: Block,
-    /// Minimum corner; x and z stay on the grid.
+    /// Minimum corner; x and z stay on the grid unless a piston pushed it.
     pub pos: DVec3,
     pub previous_pos: DVec3,
     speed: f64,
+    /// v1.0 final F9: sideways speed (blocks a second, y unused) a slime
+    /// block's horizontal push gave it (`deltaMovement`, 0.98 drag a tick).
+    /// v1.0 round 2 R1: saved in `falling_motion`.
+    side: DVec3,
     /// Damage per block fallen to whatever it lands on
     /// (`FallingBlockEntity.setHurtsEntities`; only a stalactite's tip).
     pub(super) hurt: f32,
     /// Where it started falling, for the fall distance.
     pub(super) from_y: f64,
+    /// v1.0 second gap round R8b: ticks until it can use a portal again
+    /// (`Entity.portalCooldown`), saved as Java's `PortalCooldown` (the
+    /// fourth number of its `falling_motion` entry, while it runs).
+    pub portal_cooldown: u16,
+    /// v1.0 second gap round R8c: it came to rest inside a portal block
+    /// (which has no collision, so Java's falls into it) and waits for its
+    /// portal step (`onGround`; not saved).
+    pub(super) resting: bool,
 }
 
 impl FallingBlock {
     pub(super) fn new(block: Block, pos: DVec3, speed: f64) -> Self {
-        FallingBlock { block, pos, previous_pos: pos, speed, hurt: 0.0, from_y: pos.y }
+        FallingBlock {
+            block,
+            pos,
+            previous_pos: pos,
+            speed,
+            side: DVec3::ZERO,
+            hurt: 0.0,
+            from_y: pos.y,
+            portal_cooldown: 0,
+            resting: false,
+        }
     }
+
+    /// v1.0 second gap round R8b: its box (`EntityType.FALLING_BLOCK`'s
+    /// 0.98 square, centred on its cell).
+    pub fn aabb(&self) -> (DVec3, DVec3) {
+        FALLING_SHAPE.aabb(self.pos + DVec3::new(0.5, 0.0, 0.5))
+    }
+
+    /// v1.0 second gap round R8b: its motion in blocks a second (sideways
+    /// speed, and the fall as negative y), for a portal trip.
+    pub fn motion(&self) -> DVec3 {
+        DVec3::new(self.side.x, -self.speed, self.side.z)
+    }
+
+    /// v1.0 second gap round R8b: its entry of the `falling` property and
+    /// of `falling_motion`, as [`World::falling_to_string`] and
+    /// [`World::falling_motion_to_string`] write them, for a portal batch.
+    pub fn entry(&self) -> (String, String) {
+        let entry = format!("{},{},{},{},{}", self.block.0, self.pos.x, self.pos.y, self.pos.z, self.speed);
+        // A stalactite's tip also keeps its damage and start height.
+        let entry = if self.hurt > 0.0 { format!("{entry},{},{}", self.hurt, self.from_y) } else { entry };
+        let motion = if self.side == DVec3::ZERO && self.from_y == self.pos.y && self.portal_cooldown == 0 {
+            String::new()
+        } else if self.portal_cooldown > 0 {
+            format!("{},{},{},{}", self.side.x, self.side.z, self.from_y, self.portal_cooldown)
+        } else {
+            format!("{},{},{}", self.side.x, self.side.z, self.from_y)
+        };
+        (entry, motion)
+    }
+
+    /// Reads one [`FallingBlock::entry`]; `None` for a malformed or
+    /// impossible block. A malformed motion is ignored.
+    pub fn parse(entry: &str, motion: &str) -> Option<FallingBlock> {
+        let fields: Vec<_> = entry.split(',').collect();
+        let (&[block, x, y, z, speed], tip) = fields.split_at_checked(5)? else {
+            return None;
+        };
+        let block = Block(block.parse().ok()?);
+        let pos = DVec3::new(x.parse().ok()?, y.parse().ok()?, z.parse().ok()?);
+        let speed: f64 = speed.parse().ok()?;
+        let mut f = FallingBlock::new(block, pos, speed);
+        if let &[hurt, from_y] = tip {
+            (f.hurt, f.from_y) = (hurt.parse().ok()?, from_y.parse().ok()?);
+        } else if !tip.is_empty() {
+            return None;
+        }
+        let valid = (block.has_gravity()
+            || super::scaffolding::is_scaffolding(block)
+            || super::overworld_blocks::dripstone_of(block.canonical()).is_some())
+            && pos.is_finite()
+            && speed.is_finite()
+            && f.hurt.is_finite()
+            && f.from_y.is_finite()
+            && (0.0..=TERMINAL_SPEED).contains(&speed);
+        if !valid {
+            return None;
+        }
+        let n: Vec<f64> = motion.split(',').filter_map(|v| v.parse().ok()).filter(|v: &f64| v.is_finite()).collect();
+        if let &[sx, sz, from_y, ..] = &n[..]
+            && n.len() <= 4
+        {
+            f.side = DVec3::new(sx, 0.0, sz);
+            f.from_y = from_y;
+            f.portal_cooldown = n.get(3).map_or(0, |&c| c.clamp(0.0, f64::from(u16::MAX)) as u16);
+        }
+        Some(f)
+    }
+}
+
+/// `EntityType.FALLING_BLOCK`'s 0.98 × 0.98 box, for piston pushes.
+pub const FALLING_SHAPE: crate::physics::Shape = crate::physics::Shape { half_width: 0.49, height: 0.98 };
+
+/// v1.0 second gap round R8c: Nether portals, End portals and End gateways
+/// have no collision (`Blocks`' `noCollision`), so a falling block falls
+/// into them, but they can't be replaced: one landing in them drops as an
+/// item (`canBeReplaced` fails), unless it goes through first.
+pub fn is_portal_cell(b: Block) -> bool {
+    b.is_nether_portal() || b == Block::END_PORTAL || b == Block::END_GATEWAY
 }
 
 /// Whether a falling block passes through (and lands over) this block.
@@ -38,6 +138,38 @@ pub fn can_fall_into(b: Block) -> bool {
 }
 
 impl World {
+    /// v1.0 final F7: `PistonMovingBlockEntity.moveCollidedEntities` for
+    /// falling blocks, right after the moving blocks advance. A slime
+    /// block's launch becomes its fall speed (v1.0 final F9: or, pushing
+    /// sideways, its sideways speed); a horizontal push moves it off the
+    /// grid, and it then moves as its box does ([`World::tick_falling`]).
+    pub(super) fn push_falling_blocks(&mut self) {
+        if self.falling.is_empty() {
+            return;
+        }
+        let mut falling = std::mem::take(&mut self.falling);
+        for f in &mut falling {
+            let half = DVec3::new(0.5, 0.0, 0.5);
+            let mut feet = f.pos + half;
+            let mut vel = DVec3::new(f.side.x, -f.speed, f.side.z);
+            let body = super::piston::PushBody {
+                pos: &mut feet,
+                vel: &mut vel,
+                vel_per_tick: 20.0,
+                shape: FALLING_SHAPE,
+                on_ground: Some(false),
+                noclip: false,
+                step: 0.0,
+            };
+            if super::piston::push_body(self, body) {
+                f.pos = feet - half;
+                f.speed = -vel.y;
+                f.side = DVec3::new(vel.x, 0.0, vel.z);
+            }
+        }
+        self.falling = falling;
+    }
+
     /// `FallingBlockEntity.fall`: the cell keeps its fluid, the entity is dry.
     pub(super) fn start_scaffolding_fall(&mut self, p: IVec3, block: Block, wet: bool) {
         self.set_block(p, if wet { Block::WATER } else { Block::AIR });
@@ -50,12 +182,22 @@ impl World {
         let mut entries = vec!["v1".to_string()];
         let mut stored: Vec<_> = self.stored_falling.iter().collect();
         stored.sort_unstable_by_key(|(p, _)| (p.x, p.y, p.z));
-        entries.extend(self.falling.iter().chain(stored.into_iter().flat_map(|(_, blocks)| blocks)).map(|f| {
-            let entry = format!("{},{},{},{},{}", f.block.0, f.pos.x, f.pos.y, f.pos.z, f.speed);
-            // A stalactite's tip also keeps its damage and start height.
-            if f.hurt > 0.0 { format!("{entry},{},{}", f.hurt, f.from_y) } else { entry }
-        }));
+        entries
+            .extend(self.falling.iter().chain(stored.into_iter().flat_map(|(_, blocks)| blocks)).map(|f| f.entry().0));
         entries.join("|")
+    }
+
+    /// v1.0 round 2 R1: the `falling_motion` dimension property, one `;`
+    /// entry per [`World::falling_to_string`] block in the same order: the
+    /// sideways speed and the height the fall began at (Java's `Motion` and
+    /// `fall_distance`), empty for a block falling straight from where it
+    /// is. Empty when every entry is.
+    pub fn falling_motion_to_string(&self) -> String {
+        let mut stored: Vec<_> = self.stored_falling.iter().collect();
+        stored.sort_unstable_by_key(|(p, _)| (p.x, p.y, p.z));
+        let entries: Vec<String> =
+            self.falling.iter().chain(stored.into_iter().flat_map(|(_, blocks)| blocks)).map(|f| f.entry().1).collect();
+        if entries.iter().all(String::is_empty) { String::new() } else { entries.join(";") }
     }
 
     /// Moves the falling blocks of chunk `pos`, which is unloading, into
@@ -81,38 +223,23 @@ impl World {
     }
 
     pub fn load_falling(&mut self, text: &str) {
+        self.load_falling_with_motion(text, "");
+    }
+
+    /// [`World::load_falling`] with the `falling_motion` property
+    /// ([`World::falling_motion_to_string`]; v1.0 round 2 R1), whose entries
+    /// go with the blocks in order. A malformed motion entry is ignored.
+    pub fn load_falling_with_motion(&mut self, text: &str, motion: &str) {
         let mut entries = text.split('|');
         if entries.next() != Some("v1") {
             return;
         }
         self.falling.clear();
         self.stored_falling.clear();
+        let mut motions = motion.split(';');
         for entry in entries {
-            let fields: Vec<_> = entry.split(',').collect();
-            let parsed = (|| {
-                let (&[block, x, y, z, speed], tip) = fields.split_at_checked(5)? else {
-                    return None;
-                };
-                let block = Block(block.parse().ok()?);
-                let pos = DVec3::new(x.parse().ok()?, y.parse().ok()?, z.parse().ok()?);
-                let speed: f64 = speed.parse().ok()?;
-                let mut f = FallingBlock::new(block, pos, speed);
-                if let &[hurt, from_y] = tip {
-                    (f.hurt, f.from_y) = (hurt.parse().ok()?, from_y.parse().ok()?);
-                } else if !tip.is_empty() {
-                    return None;
-                }
-                ((block.has_gravity()
-                    || super::scaffolding::is_scaffolding(block)
-                    || super::overworld_blocks::dripstone_of(block.canonical()).is_some())
-                    && pos.is_finite()
-                    && speed.is_finite()
-                    && f.hurt.is_finite()
-                    && f.from_y.is_finite()
-                    && (0.0..=TERMINAL_SPEED).contains(&speed))
-                .then_some(f)
-            })();
-            if let Some(block) = parsed {
+            let motion = motions.next().unwrap_or("");
+            if let Some(block) = FallingBlock::parse(entry, motion) {
                 // Blocks of chunks that aren't loaded wait in storage.
                 let chunk = self.entity_chunk(block.pos);
                 if self.chunk_loaded(chunk) {
@@ -172,6 +299,7 @@ impl World {
                     // kelp and seagrass leave their water behind.
                     self.edit(above, if a.is_waterlogged() { Block::WATER } else { Block::AIR }, true);
                     self.spill_block(above, a);
+                    self.post_destroyed(above, a);
                     p = above;
                 }
                 Some(a) if super::archaeology::owns(a.0) && can_fall_into(b) => {
@@ -221,6 +349,7 @@ impl World {
             {
                 self.edit(at, Block::AIR, true);
                 self.spill_block(at, ladder);
+                self.post_destroyed(at, ladder);
             }
         }
     }
@@ -238,6 +367,7 @@ impl World {
         }
         self.edit(below, if lantern.is_waterlogged() { Block::WATER } else { Block::AIR }, true);
         self.spill_block(below, lantern);
+        self.post_destroyed(below, lantern);
     }
 
     /// Snap render interpolation when the offline game pauses.
@@ -257,15 +387,42 @@ impl World {
                 return true;
             }
             f.speed = (f.speed + GRAVITY * dt).min(TERMINAL_SPEED);
+            // v1.0 final F9: off the grid, or moving sideways, it moves as
+            // `FallingBlockEntity.tick`'s `move(SELF, deltaMovement)` does:
+            // its 0.98 box against every block shape it meets.
+            let on_grid = |v: f64| (v - v.round()).abs() < 1.0e-9;
+            if f.side != DVec3::ZERO || !on_grid(f.pos.x) || !on_grid(f.pos.z) {
+                return match self.move_falling_box(f, dt) {
+                    Some(Some(cell)) => {
+                        landed.push((cell, *f));
+                        false
+                    }
+                    Some(None) => false,
+                    None => true,
+                };
+            }
             let target = f.pos.y - f.speed * dt;
-            let cell = f.pos.floor().as_ivec3();
+            // `blockPosition`: the cell under its centre (v1.0 final F7: a
+            // piston can push it off the grid).
+            let cell = (f.pos + DVec3::new(0.5, 0.0, 0.5)).floor().as_ivec3();
+            // Launched up by a slime block: it stops under whatever it
+            // would rise into.
+            if target > f.pos.y {
+                let top = IVec3::new(cell.x, (target + FALLING_SHAPE.height).floor() as i32, cell.z);
+                if !self.get_block(top).is_some_and(can_fall_into) {
+                    f.speed = 0.0;
+                    return true;
+                }
+                f.pos.y = target;
+                return true;
+            }
             // Check every cell the bottom face is in or passes into, so fast
             // blocks never tunnel through a floor, and a block falling right
             // behind another stacks on it once that one lands.
             let mut y = cell.y;
             while y as f64 + 1.0 > target {
                 match self.get_block(IVec3::new(cell.x, y, cell.z)) {
-                    Some(b) if can_fall_into(b) && y >= self.min_y() => {
+                    Some(b) if (can_fall_into(b) || is_portal_cell(b)) && y >= self.min_y() => {
                         if b == super::frog_blocks::FROGSPAWN {
                             self.edit(IVec3::new(cell.x, y, cell.z), Block::AIR, false);
                         }
@@ -278,7 +435,15 @@ impl World {
                     // Unloaded below: wait for the chunk rather than vanish.
                     None => return true,
                     Some(_) => {
-                        landed.push((IVec3::new(cell.x, y + 1, cell.z), *f));
+                        // R8c: at rest inside a portal it waits a tick for
+                        // its portal step (Java's goes in the same tick);
+                        // still there after that, it lands (and drops).
+                        let rest = IVec3::new(cell.x, y + 1, cell.z);
+                        if !f.resting && f.portal_cooldown == 0 && self.get_block(rest).is_some_and(is_portal_cell) {
+                            (f.pos.y, f.speed, f.resting) = (rest.y as f64, 0.0, true);
+                            return true;
+                        }
+                        landed.push((rest, *f));
                         return false;
                     }
                 }
@@ -292,12 +457,27 @@ impl World {
             let mut block = fell.block;
             // `FallingBlockEntity.causeFallDamage`: an anvil that fell more
             // than a block may land one step more worn, or break.
+            // v1.0 second gap round R15: it hurts the living entities in
+            // its box (2 a block past the first, at most 40, as the
+            // `falling_anvil` damage type), and plays level event 1031 as it
+            // lands (`AnvilBlock.onLand`) or 1029 as it breaks
+            // (`onBrokenAfterFall`).
             if block.is_anvil() {
                 let roll = (self.roll() >> 40) as f32 / (1u64 << 24) as f32;
-                match crate::enchant::falling_anvil_landing(block, fell.from_y - p.y as f64, roll).1 {
-                    Some(None) => continue,
+                let (damage, wear) = crate::enchant::falling_anvil_landing(block, fell.from_y - p.y as f64, roll);
+                if damage > 0.0 {
+                    self.anvil_hit(p, damage);
+                }
+                match wear {
+                    Some(None) => {
+                        self.env_cue(p, crate::env_cues::Cue::AnvilDestroy);
+                        continue;
+                    }
                     Some(Some(worn)) => block = worn,
                     None => {}
+                }
+                if self.get_block(p).is_some_and(can_fall_into) {
+                    self.env_cue(p, crate::env_cues::Cue::AnvilLand);
                 }
             }
             // BrushableBlock disables placement and drops after falling.
@@ -321,17 +501,35 @@ impl World {
                 .into_iter()
                 .any(|d| self.get_block(p + d).is_none());
             if scaffold && !unknown && super::scaffolding::distance(|q| self.get_block(q), p) == 7 {
-                self.spill_block(p, block);
+                // v1.0 R2: `spawnAtLocation(block)` with `entity_drops`.
+                self.drop_fallen(p, block);
                 continue;
             }
             if scaffold && unknown {
                 self.schedule_redstone(p, 1, 0);
             }
-            // Something may have been built in the way since; then it's lost.
-            if self.get_block(p).is_some_and(can_fall_into) {
-                self.edit(p, self.solidify_powder(p, block), true);
-                self.settle(p);
+            // Something may have been built in the way since: v1.0 R2,
+            // `mayReplace` fails and it drops as an item (`entity_drops`).
+            match self.get_block(p) {
+                Some(here) if can_fall_into(here) => {
+                    self.edit(p, self.solidify_powder(p, block), true);
+                    self.settle(p);
+                }
+                Some(_) => self.drop_fallen(p, block),
+                None => {}
             }
+        }
+    }
+
+    /// v1.0 R2: `FallingBlockEntity`'s `spawnAtLocation(block)` for a block
+    /// that couldn't settle: its own item, only with `entity_drops`.
+    /// The item is the block's own (its loot, without a tool), whatever
+    /// `block_drops` is.
+    pub(in crate::world) fn drop_fallen(&mut self, p: IVec3, block: Block) {
+        if self.rules.entity_drops {
+            let tile = std::mem::replace(&mut self.tile_drops, true);
+            self.spill_block(p, block);
+            self.tile_drops = tile;
         }
     }
 
@@ -361,14 +559,343 @@ impl World {
     /// Removes many blocks at once without drops (the dragon smashing
     /// through), remeshing on the workers and relighting once.
     pub fn break_blocks(&mut self, cells: &[IVec3]) {
-        let removed: Vec<IVec3> = cells.iter().copied().filter(|&p| self.edit(p, Block::AIR, false)).collect();
+        // `Level.removeBlock` leaves the cell's fluid: a waterlogged block's
+        // water ([`World::edit`]), and (v1.0 gap Track 8b) a bubble column's
+        // source, from which the column re-forms on the next bubble tick.
+        let to = |w: &Self, p: IVec3| {
+            if w.get_block(p).is_some_and(super::bubble::is_column) { Block::WATER } else { Block::AIR }
+        };
+        let removed: Vec<IVec3> = cells
+            .iter()
+            .copied()
+            .filter(|&p| {
+                let to = to(self, p);
+                self.edit(p, to, false)
+            })
+            .collect();
         for &p in &removed {
             self.settle(p);
         }
         self.update_block_light();
     }
 
+    /// v1.0 final F9: one step of a falling block that left the grid: its
+    /// 0.98 box moves through `physics` with the falling block's collision
+    /// context (powder snow holds it), then 0.98 drag a tick on its
+    /// sideways speed. Returns the cell it lands in (`blockPosition`, the
+    /// cell its bottom centre is in) once it is on the ground, or a
+    /// concrete powder's in water; `Some(None)` when it landed with that
+    /// cell's floor free (on a ledge's edge): `wouldContinueFalling`, so
+    /// Java drops it as an item. It waits while the cell below it isn't
+    /// loaded.
+    fn move_falling_box(&mut self, f: &mut FallingBlock, dt: f64) -> Option<Option<IVec3>> {
+        let half = DVec3::new(0.5, 0.0, 0.5);
+        let mut feet = f.pos + half;
+        let cell = feet.floor().as_ivec3();
+        if self.get_block(cell - IVec3::Y).is_none() || self.get_block(cell).is_none() {
+            f.speed = 0.0;
+            return None;
+        }
+        let mut vel = DVec3::new(f.side.x, -f.speed, f.side.z);
+        let context = crate::physics::CollisionContext {
+            falling_block: true,
+            ..crate::physics::CollisionContext::entity(feet.y, 0.0, false)
+        };
+        let delta = vel * dt;
+        let hit = crate::physics::move_box_context(&*self, &mut feet, &mut vel, delta, FALLING_SHAPE, Some(context));
+        f.pos = feet - half;
+        f.speed = -vel.y;
+        f.side = DVec3::new(vel.x, 0.0, vel.z) * 0.98f64.powf(dt * 20.0);
+        if f.side.length_squared() < 1.0e-10 {
+            f.side = DVec3::ZERO;
+        }
+        let cell = feet.floor().as_ivec3();
+        let here = self.get_block(cell);
+        if here == Some(super::frog_blocks::FROGSPAWN) {
+            self.edit(cell, Block::AIR, false);
+        }
+        let wet = f.block.concrete_powder_color().is_some() && here.is_some_and(Block::is_water);
+        if !hit.on_ground && !wet {
+            return None;
+        }
+        if !wet && self.get_block(cell - IVec3::Y).is_some_and(can_fall_into) {
+            // `spawnAtLocation(block)`: the block's own item, with
+            // `entity_drops` (v1.0 R2).
+            self.drop_fallen(cell, f.block);
+            return Some(None);
+        }
+        Some(Some(cell))
+    }
+
     pub fn falling_blocks(&self) -> &[FallingBlock] {
         &self.falling
+    }
+
+    /// v1.0 second gap round R8b: every falling block's portal step
+    /// (`FallingBlockEntity.tick` calls `handlePortal`): `step` marks it
+    /// or counts its cooldown down, and those that go leave the world.
+    pub fn falling_portal_departures(
+        &mut self,
+        mut step: impl FnMut(&World, (DVec3, DVec3), &mut u16) -> Option<(super::portal::PortalKind, IVec3)>,
+    ) -> Vec<(super::portal::PortalKind, IVec3, FallingBlock)> {
+        if self.falling.is_empty() {
+            return Vec::new();
+        }
+        let mut falling = std::mem::take(&mut self.falling);
+        let mut out = Vec::new();
+        falling.retain_mut(|f| match step(self, f.aabb(), &mut f.portal_cooldown) {
+            Some((kind, cell)) => {
+                out.push((kind, cell, *f));
+                false
+            }
+            None => true,
+        });
+        self.falling = falling;
+        out
+    }
+
+    /// v1.0 second gap round R8c: the rest of the tick of a falling block
+    /// that just crossed to or from the End (`FallingBlockEntity.teleport`
+    /// sets `forceTickAfterTeleportToDuplicate`, so the departed entity
+    /// finishes `tick` in the old level): on the ground it lands where it
+    /// is, which in a portal it can't (`canBeReplaced` fails), so it drops
+    /// as an item with `entity_drops`, while its copy goes on. In the air
+    /// nothing more happens (its 600-tick limit isn't modelled).
+    pub fn finish_departed_falling(&mut self, f: &FallingBlock) {
+        if !f.resting {
+            return;
+        }
+        let p = (f.pos + DVec3::new(0.5, 0.0, 0.5)).floor().as_ivec3();
+        match self.get_block(p) {
+            Some(here) if can_fall_into(here) && !self.get_block(p - IVec3::Y).is_some_and(can_fall_into) => {
+                self.edit(p, self.solidify_powder(p, f.block), true);
+                self.settle(p);
+            }
+            Some(_) => self.drop_fallen(p, f.block),
+            None => {}
+        }
+    }
+
+    /// v1.0 second gap round R8b: a falling block arrives through a portal
+    /// with its feet at `feet` and motion `vel` (blocks a second; see
+    /// [`FallingBlock::motion`]), on its cooldown. Its fall so far goes
+    /// with it.
+    pub fn arrive_falling(&mut self, mut f: FallingBlock, feet: DVec3, vel: DVec3, cooldown: u16) {
+        let pos = feet - DVec3::new(0.5, 0.0, 0.5);
+        f.from_y += pos.y - f.pos.y;
+        (f.pos, f.previous_pos) = (pos, pos);
+        f.speed = (-vel.y).clamp(0.0, TERMINAL_SPEED);
+        f.side = DVec3::new(vel.x, 0.0, vel.z);
+        f.portal_cooldown = cooldown;
+        f.resting = false;
+        let chunk = self.entity_chunk(f.pos);
+        if self.chunk_loaded(chunk) {
+            self.falling.push(f);
+        } else {
+            self.stored_falling.entry(chunk).or_default().push(f);
+        }
+    }
+}
+
+#[cfg(test)]
+mod piston_tests {
+    //! v1.0 final F7: moving blocks push falling blocks
+    //! (`FallingBlockEntity` is `PushReaction.PUSH_PULL`).
+    use super::*;
+    use crate::world::{chunk::ChunkData, redstone_blocks as r, terrain::Generator};
+    use std::sync::Arc;
+
+    const O: IVec3 = IVec3::new(8, 140, 8);
+
+    /// v1.0 round 2 R1: a save keeps a pushed block's sideways speed and
+    /// where its fall began (`falling_motion`); `falling` keeps its format.
+    #[test]
+    fn a_saved_falling_block_keeps_its_sideways_speed_and_fall() {
+        let mut w = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
+        w.insert_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)), false);
+        let mut f = FallingBlock::new(Block::SAND, O.as_dvec3(), 3.0);
+        f.side = DVec3::new(2.5, 0.0, -1.0);
+        f.from_y = O.y as f64 + 6.0;
+        w.falling.push(FallingBlock::new(Block::GRAVEL, O.as_dvec3() + DVec3::X, 0.0));
+        w.falling.push(f);
+        let (blocks, motion) = (w.falling_to_string(), w.falling_motion_to_string());
+        assert_eq!(blocks.split('|').count(), 3, "v1 and two plain entries");
+        assert!(!blocks.contains(&format!("{}", O.y + 6)), "the old key's format is unchanged");
+        let mut loaded = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
+        loaded.insert_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)), false);
+        loaded.load_falling_with_motion(&blocks, &motion);
+        let sand = loaded.falling.iter().find(|b| b.block == Block::SAND).unwrap();
+        assert_eq!((sand.side, sand.from_y, sand.speed), (f.side, f.from_y, 3.0));
+        let gravel = loaded.falling.iter().find(|b| b.block == Block::GRAVEL).unwrap();
+        assert_eq!((gravel.side, gravel.from_y), (DVec3::ZERO, gravel.pos.y));
+        // Without the key (an older save), they fall from where they are.
+        loaded.load_falling(&blocks);
+        assert!(loaded.falling.iter().all(|b| b.side == DVec3::ZERO && b.from_y == b.pos.y));
+    }
+
+    #[test]
+    fn a_falling_block_in_front_of_a_pushed_stone_moves_with_it_and_lands_in_its_new_column() {
+        let mut w = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
+        for c in [IVec3::new(0, 4, 0), IVec3::new(0, 3, 0)] {
+            w.insert_chunk(c, Arc::new(ChunkData::Uniform(Block::AIR)), false);
+        }
+        assert!(w.set_block(O, r::piston(2, false, false)));
+        assert!(w.set_block(O + IVec3::X, Block::STONE));
+        // Sand in the stone's destination cell, hanging there mid-fall.
+        w.falling.push(FallingBlock::new(Block::SAND, (O + IVec3::X * 2).as_dvec3(), 0.0));
+        assert!(w.set_block(O - IVec3::Z, r::REDSTONE_BLOCK));
+        for _ in 0..3 {
+            w.tick_redstone();
+        }
+        // 0.98 wide from x + 2.01: two pushes of 0.5 put it 0.01 past the
+        // stone's face, back on the grid one cell east.
+        let f = w.falling[0];
+        assert!((f.pos.x - (O.x as f64 + 3.0)).abs() < 1e-9, "{:?}", f.pos);
+        assert_eq!(f.pos.y, O.y as f64);
+        assert!(w.set_block(O + IVec3::X * 3 - IVec3::Y * 2, Block::STONE));
+        for _ in 0..40 {
+            w.tick_falling(0.05);
+        }
+        assert_eq!(w.get_block(O + IVec3::X * 3 - IVec3::Y), Some(Block::SAND));
+    }
+
+    /// v1.0 final F9: a slime block's sideways push leaves the sand moving
+    /// at a block a tick (`deltaMovement`, 0.98 drag a tick); off the grid
+    /// it collides as its 0.98 box does, so it stops against a pillar,
+    /// falls down its face and lands in the column under its centre.
+    #[test]
+    fn sand_a_slime_block_launches_sideways_flies_on_and_lands_against_a_pillar() {
+        let mut w = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
+        for c in [IVec3::new(0, 4, 0), IVec3::new(1, 4, 0)] {
+            w.insert_chunk(c, Arc::new(ChunkData::Uniform(Block::AIR)), false);
+        }
+        assert!(w.set_block(O, r::piston(2, false, false)));
+        assert!(w.set_block(O + IVec3::X, crate::world::stone_blocks::SLIME_BLOCK));
+        w.falling.push(FallingBlock::new(Block::SAND, (O + IVec3::X * 2).as_dvec3(), 0.0));
+        let floor = O.y - 3;
+        for x in O.x..O.x + 12 {
+            assert!(w.set_block(IVec3::new(x, floor, O.z), Block::STONE));
+        }
+        for y in floor..O.y + 2 {
+            assert!(w.set_block(IVec3::new(O.x + 6, y, O.z), Block::STONE));
+        }
+        assert!(w.set_block(O - IVec3::Z, r::REDSTONE_BLOCK));
+        for _ in 0..3 {
+            w.tick_redstone();
+        }
+        let f = w.falling[0];
+        assert!((f.side.x - 20.0).abs() < 1e-9, "launched east: {:?}", f.side);
+        for _ in 0..60 {
+            w.tick_falling(0.05);
+        }
+        assert!(w.falling.is_empty(), "landed");
+        assert_eq!(w.get_block(IVec3::new(O.x + 5, floor + 1, O.z)), Some(Block::SAND));
+    }
+}
+
+#[cfg(test)]
+mod portal_tests {
+    //! v1.0 second gap round R8b: falling blocks through portals
+    //! (`FallingBlockEntity.tick`'s `handlePortal`).
+    use super::*;
+    use crate::world::portal::PortalKind;
+    use crate::world::{chunk::ChunkData, terrain::Generator};
+    use std::sync::Arc;
+
+    #[test]
+    fn a_falling_block_leaves_through_a_portal_and_arrives_with_its_fall_and_cooldown() {
+        let mut w = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
+        w.insert_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)), false);
+        let cell = IVec3::new(8, 140, 8);
+        w.set_block(cell, Block::NETHER_PORTAL);
+        let mut f = FallingBlock::new(Block::SAND, cell.as_dvec3() + DVec3::Y * 0.3, 12.0);
+        f.from_y = cell.y as f64 + 10.0;
+        w.falling.push(f);
+        let gone = w.falling_portal_departures(|world, aabb, cooldown| {
+            crate::entity::portal_travel::step(world, aabb, true, cooldown, &mut |_| true)
+        });
+        assert_eq!(gone.len(), 1);
+        assert!(w.falling.is_empty());
+        let (kind, entry, f) = gone[0];
+        assert_eq!((kind, entry), (PortalKind::Nether, cell));
+        assert_eq!(f.motion(), DVec3::new(0.0, -12.0, 0.0));
+        // Its batch entries read back as the same block.
+        let (text, motion) = f.entry();
+        let back = FallingBlock::parse(&text, &motion).expect("its entry");
+        assert_eq!((back.block, back.pos, back.from_y), (f.block, f.pos, f.from_y));
+        let feet = DVec3::new(8.5, 150.0, 8.5);
+        w.arrive_falling(back, feet, f.motion(), 300);
+        let a = w.falling[0];
+        assert_eq!((a.pos, a.portal_cooldown), (DVec3::new(8.0, 150.0, 8.0), 300));
+        assert!((a.from_y - (150.0 + 9.7)).abs() < 1e-9, "its fall so far goes with it: {}", a.from_y);
+        assert_eq!(a.speed, 12.0);
+        // The cooldown is saved (`PortalCooldown`) and read back.
+        let (text, motion) = (w.falling_to_string(), w.falling_motion_to_string());
+        let mut again = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
+        again.insert_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)), false);
+        again.load_falling_with_motion(&text, &motion);
+        assert_eq!(again.falling[0].portal_cooldown, 300);
+        // On cooldown, it stays.
+        let gone = again.falling_portal_departures(|world, aabb, cooldown| {
+            crate::entity::portal_travel::step(world, aabb, true, cooldown, &mut |_| true)
+        });
+        assert!(gone.is_empty());
+    }
+    /// R8c: a falling block falls into an End portal (no collision), rests
+    /// there a tick, leaves through it, and the departed block finishes its
+    /// tick in the old level: on the ground in a portal it can't replace,
+    /// so it drops as an item while its copy travels (Java's End duplicate,
+    /// `forceTickAfterTeleportToDuplicate`). Arriving on its cooldown, one
+    /// landing in a portal drops instead of waiting.
+    #[test]
+    fn a_falling_block_crossing_to_the_end_leaves_its_item_behind() {
+        let mut w = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
+        w.insert_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)), false);
+        let cell = IVec3::new(8, 140, 8);
+        w.set_block(cell - IVec3::Y, Block::BEDROCK);
+        w.set_block(cell, Block::END_PORTAL);
+        w.falling.push(FallingBlock::new(Block::SAND, (cell + IVec3::Y * 2).as_dvec3(), 12.0));
+        // The game's portal step follows each tick's fall.
+        for _ in 0..10 {
+            w.tick_falling(0.05);
+            if w.falling.first().is_some_and(|f| f.resting) {
+                break;
+            }
+        }
+        assert_eq!(w.falling.len(), 1, "it rests in the portal");
+        assert!(w.falling[0].resting);
+        assert_eq!(w.falling[0].pos.y, cell.y as f64);
+        assert_eq!(w.get_block(cell), Some(Block::END_PORTAL), "the portal stays");
+        let gone = w.falling_portal_departures(|world, aabb, cooldown| {
+            crate::entity::portal_travel::step(world, aabb, true, cooldown, &mut |_| true)
+        });
+        assert_eq!(gone.len(), 1);
+        let (kind, _, f) = gone[0];
+        assert_eq!(kind, PortalKind::End);
+        w.drops.clear();
+        w.finish_departed_falling(&f);
+        assert!(w.drops.iter().any(|(_, s)| s.item == crate::item::Item::from(Block::SAND)), "the item stays behind");
+        assert_eq!(w.get_block(cell), Some(Block::END_PORTAL));
+        // Without `entity_drops` nothing stays.
+        w.drops.clear();
+        w.rules.entity_drops = false;
+        w.finish_departed_falling(&f);
+        assert!(w.drops.is_empty());
+        w.rules.entity_drops = true;
+        // In the air, the departed block leaves nothing.
+        let mut airborne = f;
+        airborne.resting = false;
+        w.finish_departed_falling(&airborne);
+        assert!(w.drops.is_empty());
+        // Arriving on its cooldown, one that lands in the portal drops.
+        let mut back = FallingBlock::new(Block::SAND, (cell + IVec3::Y).as_dvec3(), 4.0);
+        back.portal_cooldown = 300;
+        w.falling.push(back);
+        for _ in 0..10 {
+            w.tick_falling(0.05);
+        }
+        assert!(w.falling.is_empty());
+        assert_eq!(w.get_block(cell), Some(Block::END_PORTAL));
+        assert!(w.drops.iter().any(|(_, s)| s.item == crate::item::Item::from(Block::SAND)));
     }
 }

@@ -52,7 +52,13 @@ pub(super) enum SlotRef {
     SmithBase,
     SmithAddition,
     SmithResult,
+    /// An offer button of the merchant screen, by its index in the offer
+    /// array (pressing it selects the offer).
     Trade(usize),
+    /// v1.0 R17c: the merchant's two payment slots and its result
+    /// (`MerchantMenu`'s slots 0, 1 and 2).
+    TradePay(usize),
+    TradeResult,
     /// v0.15 Track B: the stonecutter's input, result and recipe buttons.
     CutInput,
     CutResult,
@@ -104,6 +110,13 @@ pub(super) struct HudPlayer<'a> {
     pub vehicle: Option<u32>,
     /// Share of a disabled shield's cooldown left, 0..1.
     pub shield_cooldown: f32,
+    /// v1.0 R2: the client's heart blink and tick count for this player.
+    pub hearts: &'a super::hearts::Hearts,
+    /// v1.0 R2: hardcore hearts (`LevelData.isHardcore`).
+    pub hardcore: bool,
+    /// v1.0 R17c: Main Hand is Left: the off-hand slot sits right of the
+    /// hotbar (`Gui.extractItemHotbar`'s `getMainArm().getOpposite()`).
+    pub left_handed: bool,
 }
 
 impl Game {
@@ -135,13 +148,25 @@ impl Game {
             self.credits_ui(&mut ui, t);
             return (ui.verts, None);
         }
-        if self.camera.first_person() && self.session.scoping() {
+        // v1.0 gap track 6: `--item-review` labels its tiles and nothing else.
+        if self.item_review_ui(&mut ui) {
+            return (ui.verts, None);
+        }
+        // R16: `Hud.isHidden` (F1) leaves out the HUD itself; screens and
+        // (over an in-game screen) captions still draw.
+        let hud = self.show_hud;
+        let captions = hud || self.inventory_open;
+        if hud && self.camera.first_person() && self.session.scoping() {
             spyglass_overlay(&mut ui, sw, sh, self.session.scoping_ticks());
         }
-        if self.portal_time > 0.0 {
-            // The portal's purple swims in as it takes hold.
-            let k = (self.portal_time / self.portal_needed()).min(1.0);
-            ui.rect(0.0, 0.0, sw, sh, [0.45, 0.1, 0.75, 0.15 + 0.55 * k]);
+        let portal = self.distortion.portal(1.0);
+        if portal > 0.0 {
+            // The portal's purple swims in as it takes hold: the client's
+            // own intensity (v1.0 gap Track 8b), through
+            // `Hud.extractPortalOverlay`'s curve (`a⁴ × 0.8 + 0.2` below
+            // full), as a flat tint for the portal texture.
+            let alpha = if portal < 1.0 { portal.powi(4) * 0.8 + 0.2 } else { 1.0 };
+            ui.rect(0.0, 0.0, sw, sh, [0.45, 0.1, 0.75, 0.7 * alpha]);
         } else {
             // Java's green nausea overlay, which takes over from the warp as
             // Distortion Effects goes down (a flat tint: no nausea texture).
@@ -163,7 +188,7 @@ impl Game {
 
         // Crosshair: `Hud.extractCrosshair` draws it, and its attack
         // indicator, in first person only (v1.0 Track 9).
-        if !self.session.vitals.is_dead() && self.camera.first_person() {
+        if hud && !self.session.vitals.is_dead() && self.camera.first_person() {
             let (cx, cy) = ((sw / 2.0).floor(), (sh / 2.0).floor());
             ui.rect(cx - 5.0, cy - 0.5, 10.0, 1.0, [1.0, 1.0, 1.0, 0.85]);
             ui.rect(cx - 0.5, cy - 5.0, 1.0, 10.0, [1.0, 1.0, 1.0, 0.85]);
@@ -185,23 +210,29 @@ impl Game {
             }
         }
 
-        self.hotbar_ui(&mut ui, now);
+        if hud {
+            self.hotbar_ui(&mut ui, now);
+        }
         let mut bar_y = 12.0;
-        if let Some(health) = self.mobs.entities.fight.as_ref().and_then(|f| f.boss_bar(self.session.player.pos)) {
+        if let Some(health) =
+            self.mobs.entities.fight.as_ref().and_then(|f| f.boss_bar(self.session.player.pos)).filter(|_| hud)
+        {
             boss_bar_ui(&mut ui, "Ender Dragon", health, sw);
             bar_y += 19.0;
         }
         // v0.16 Track C: each Wither in range (`BossBarColor.PURPLE`, `PROGRESS`).
-        for progress in self.mobs.entities.wither_bars(self.session.player.pos) {
+        for progress in self.mobs.entities.wither_bars(self.session.player.pos).into_iter().filter(|_| hud) {
             super::wither::boss_bar_ui(&mut ui, progress, sw, bar_y);
             bar_y += 19.0;
         }
         // v0.15 Track E: the raid bar (`BossBarColor.RED`, `NOTCHED_10`),
         // under any other boss bar as Java stacks them.
-        if let Some(bar) = self.mobs.entities.raids.bar_for(self.session.id) {
+        // A LAN guest's comes from the host (v1.0 final F6).
+        let raid_bar = self.mobs.entities.raids.bar_for(self.session.id);
+        if let Some(bar) = raid_bar.or(self.lan.client.as_ref().and(self.lan.raid_bar)).filter(|_| hud) {
             raid_bar_ui(&mut ui, &bar.title.text(), bar.progress, sw, bar_y);
         }
-        if self.show_debug {
+        if hud && self.show_debug {
             self.debug_ui(&mut ui);
         }
         if let Some(t) = self.session.sleeping {
@@ -218,7 +249,7 @@ impl Game {
         }
         // v0.18 Track 9: Java draws captions under a menu screen and over
         // in-game screens such as the inventory.
-        if self.menu.is_open() {
+        if captions && self.menu.is_open() {
             self.captions_ui(&mut ui);
         }
         // v0.18 Track 2: Java's death screen (`death.rs`); an immediate
@@ -246,7 +277,7 @@ impl Game {
         if self.console.open {
             self.console_ui(&mut ui);
         }
-        if !self.menu.is_open() {
+        if captions && !self.menu.is_open() {
             self.captions_ui(&mut ui);
         }
         // F3 already includes the same FPS measurement. Draw last so the
@@ -303,6 +334,9 @@ impl Game {
             dial: self.dial_of(&self.session.player),
             vehicle: self.session.player.vehicle,
             shield_cooldown: self.session.shield_cooldown_fraction(),
+            hearts: &self.hearts,
+            hardcore: self.hardcore,
+            left_handed: self.settings.left_handed,
         };
         let y0 = self.bar_ui(ui, &hud, now);
         let survival = hud.survival;
@@ -314,7 +348,10 @@ impl Game {
         {
             let scale = self.session.attack_strength(self.body.actions.selected, 0.0);
             if scale < 1.0 {
-                let x = ((sw - HOTBAR_WIDTH) / 2.0).floor() + HOTBAR_WIDTH + 6.0;
+                // v1.0 R17c: on the left for a left-handed player (the
+                // off-hand's slot takes the right).
+                let left = ((sw - HOTBAR_WIDTH) / 2.0).floor();
+                let x = if self.settings.left_handed { left - 22.0 } else { left + HOTBAR_WIDTH + 6.0 };
                 hotbar_attack_indicator(ui, x, y0 + 2.0, scale);
             }
         }
@@ -352,13 +389,16 @@ impl Game {
                     hud.vitals.wind_charge_cooldown / (voxelcraft::entity::wind::COOLDOWN_TICKS as f32 * 0.05)
                 } else if stack.item == voxelcraft::content::chorus::CHORUS_FRUIT {
                     hud.vitals.chorus_cooldown / voxelcraft::content::chorus::COOLDOWN
+                } else if voxelcraft::content::goat_horn::instrument(stack.item).is_some() {
+                    hud.vitals.horn_cooldown / voxelcraft::content::goat_horn::cooldown_seconds()
                 } else {
                     hud.vitals.pearl_cooldown / crate::entity::pearl::COOLDOWN
                 };
-                if matches!(
+                if (matches!(
                     stack.item,
                     Item::ENDER_PEARL | crate::world::trial::WIND_CHARGE | voxelcraft::content::chorus::CHORUS_FRUIT
-                ) && cooling > 0.0
+                ) || voxelcraft::content::goat_horn::instrument(stack.item).is_some())
+                    && cooling > 0.0
                 {
                     let h = (16.0 * cooling).ceil();
                     ui.rect(sx + 2.0, y0 + 3.0 + 16.0 - h, 16.0, h, [1.0, 1.0, 1.0, 0.5]);
@@ -369,9 +409,10 @@ impl Game {
         // The selected slot's 24 x 24 frame, over its neighbours' frames.
         let sel = x0 + 1.0 + hud.selected as f32 * slot;
         hotbar_selection(ui, sel - 2.0, y0 - 1.0);
-        // The off-hand slot sits left of the hotbar, as Java's does on the left.
+        // The off-hand slot sits left of the hotbar, as Java's does on the
+        // left; v1.0 R17c: right of it for a left-handed player.
         if let Some(stack) = hud.inventory.offhand {
-            let sx = x0 - slot - 4.0;
+            let sx = if hud.left_handed { x0 + total + 2.0 } else { x0 - slot - 4.0 };
             hotbar_strip(ui, sx, y0, slot + 2.0, slot + 2.0);
             style::outline(ui, [sx + 1.0, y0 + 1.0, slot, slot], style::veil(token::SLOT, 0.6));
             draw_stack(ui, sx + 2.0, y0 + 2.0, stack, hud.survival, hud.dial);
@@ -394,43 +435,30 @@ impl Game {
     }
 
     /// Hearts above the left half of the hotbar and air bubbles above the
-    /// right half, like Minecraft. Hearts shake after a hit and at low
-    /// health.
+    /// right half, like Minecraft. v1.0 R2: the hearts follow Java's
+    /// `Hud.extractHearts` ([`super::hearts`]): their style, the blink after
+    /// a change of health, Regeneration's bump and the low-health jitter.
     fn vitals_ui(&self, ui: &mut Ui, hud: &HudPlayer, left: f32, right: f32, y: f32, now: Instant) {
         const ICON: f32 = 9.0;
         const STEP: f32 = 8.0;
         let v = hud.vitals;
-        let half_hearts = v.health.ceil() as u32;
-        let absorption = v.effects.absorption().ceil() as u32;
-        let shaking = v.since_damage() < survival::INVULNERABLE || v.health + v.effects.absorption() <= 4.0;
-        // Re-roll the jitter 20 times a second.
+        // Re-roll the food jitter 20 times a second.
         let tick = ((now - self.started).as_secs_f32() * 20.0) as u32;
-        // Java's `Gui.renderHearts`: golden absorption hearts follow the
-        // health hearts, ten to a row, rows closing up as there are more.
-        // `Gui.extractPlayerHealth`: Health Boost adds hearts (`max_health`
-        // rounded up, in half hearts).
-        let health_hearts = (v.max_health().max(v.health).ceil() as u32).div_ceil(2);
-        let hearts = health_hearts + absorption.div_ceil(2);
-        let rows = hearts.div_ceil(10);
-        let row_step = (10 - (rows as i32 - 2)).max(3) as f32;
-        for i in 0..hearts {
-            let layer = match half_hearts.saturating_sub(i * 2) {
-                _ if i >= health_hearts => tex::HEART_EMPTY,
-                0 => tex::HEART_EMPTY,
-                1 if v.ticks_frozen >= 140 => tex::HEART_FROZEN_HALF,
-                1 => tex::HEART_HALF,
-                _ if v.ticks_frozen >= 140 => tex::HEART_FROZEN_FULL,
-                _ => tex::HEART_FULL,
-            };
-            let jitter = if shaking { (hash(i, tick) % 3) as f32 - 1.0 } else { 0.0 };
-            let (hx, hy) = (left + 1.0 + (i % 10) as f32 * STEP, y - (i / 10) as f32 * row_step + jitter);
-            ui.icon(hx, hy, ICON, layer, WHITE);
-            let absorbed = (i * 2).saturating_sub(health_hearts * 2);
-            if i >= health_hearts && absorbed < absorption {
-                let layer =
-                    if absorbed + 1 == absorption { tex::HEART_ABSORBING_HALF } else { tex::HEART_ABSORBING_FULL };
-                ui.icon(hx, hy, ICON, layer, WHITE);
-            }
+        let layout = hud.hearts.layout(super::hearts::Body {
+            health: v.health,
+            max_health: v.max_health(),
+            absorption: v.effects.absorption(),
+            poisoned: v.effects.has(effects::Effect::Poison),
+            withered: v.effects.has(effects::Effect::Wither),
+            frozen: v.ticks_frozen >= 140,
+            regenerating: v.effects.has(effects::Effect::Regeneration),
+        });
+        let rows = layout.rows;
+        let row_step = layout.row_step as f32;
+        for s in &layout.sprites {
+            let hx = left + 1.0 + s.column as f32 * STEP;
+            let hy = y - s.row as f32 * row_step + s.dy as f32;
+            heart_sprite(ui, hx, hy, ICON, *s, hud.hardcore);
         }
 
         // Armor points sit above the hearts: a full chestplate per two
@@ -530,6 +558,35 @@ impl Game {
         turns
     }
 
+    /// A filled map `session`'s player carries, with their own marker
+    /// added while it tracks them in this dimension (`tickCarriedBy`; in
+    /// the Nether the marker spins).
+    pub(super) fn carried_map(
+        &self,
+        session: &voxelcraft::session::PlayerSession,
+        stack: Option<Stack>,
+    ) -> Option<crate::world::maps::MapData> {
+        let stack = stack.filter(|s| s.item.is_map() && s.item != Item::MAP)?;
+        let mut map = self.world.maps.maps.get(&stack.map_id?)?.clone();
+        if map.tracking && map.dimension == self.dimension {
+            let rotation = if self.dimension == crate::world::terrain::Dimension::Nether {
+                let tick = (self.world.maps.game_ticks / 10) as i32;
+                ((tick.wrapping_mul(tick).wrapping_mul(34187121).wrapping_add(tick.wrapping_mul(121)) >> 15) & 15)
+                    as f32
+                    * 22.5
+            } else {
+                session.player.yaw.to_degrees() - 90.0
+            };
+            map.decorations.push(crate::world::maps::Decoration {
+                kind: "player".into(),
+                x: session.player.pos.x,
+                z: session.player.pos.z,
+                rotation,
+            });
+        }
+        Some(map)
+    }
+
     pub(super) fn map_hand(
         &self,
         session: &voxelcraft::session::PlayerSession,
@@ -538,33 +595,48 @@ impl Game {
     ) -> crate::render::hand::Hand {
         let main = session.inventory.get(selected);
         hand.tint = main.map(voxelcraft::entity::wolf_armor::item_tint_bytes);
-        hand.block =
-            main.filter(|s| Some(s.item) == hand.item).and_then(voxelcraft::world::copper_golem_statue::item_model);
-        let image = |stack: Option<Stack>| {
-            let stack = stack.filter(|s| s.item.is_map() && s.item != Item::MAP)?;
-            let mut map = self.world.maps.maps.get(&stack.map_id?)?.clone();
-            if map.tracking && map.dimension == self.dimension {
-                let rotation = if self.dimension == crate::world::terrain::Dimension::Nether {
-                    let tick = (self.world.maps.game_ticks / 10) as i32;
-                    ((tick.wrapping_mul(tick).wrapping_mul(34187121).wrapping_add(tick.wrapping_mul(121)) >> 15) & 15)
-                        as f32
-                        * 22.5
-                } else {
-                    session.player.yaw.to_degrees() - 90.0
-                };
-                map.decorations.push(crate::world::maps::Decoration {
-                    kind: "player".into(),
-                    x: session.player.pos.x,
-                    z: session.player.pos.z,
-                    rotation,
-                });
-            }
-            Some(Box::new(map))
-        };
+        let held = main.filter(|s| Some(s.item) == hand.item);
+        hand.block = held.and_then(voxelcraft::world::copper_golem_statue::item_model);
+        hand.glint = held.is_some_and(|s| s.has_foil());
+        hand.translucent = held.as_ref().is_some_and(crate::item::translucent);
+        hand.mesh = held.filter(|s| {
+            voxelcraft::content::item_models::has_mesh(s.item)
+                || voxelcraft::content::item_models::has_in_hand_mesh(s.item)
+        });
+        hand.stack = held;
+        let image = |stack: Option<Stack>| self.carried_map(session, stack).map(Box::new);
         hand.map = image(main);
         hand.off_map = image(session.inventory.offhand);
         hand.map_small = session.inventory.offhand.is_some();
         hand.invisible = session.vitals.effects.has(effects::Effect::Invisibility);
+        // v1.0 final track F1: the off-hand's stack, drawn on the left
+        // (`ItemInHandRenderer.renderHandsWithItems`), raised.
+        // v1.0 second gap round R5: the off-hand's own swing, height and
+        // draw, and the stack it shows until it is lowered out of view.
+        let (shown, swing, equip, draw_ticks) =
+            hand.off.take().map_or((None, 0.0, 0.0, None), |o| (o.stack, o.swing, o.equip, o.draw_ticks));
+        let charge_ticks = hand.charge_ticks;
+        hand.off = shown.filter(|_| hand.off_map.is_none()).map(|off| {
+            Box::new(crate::render::hand::Hand {
+                swing,
+                equip,
+                draw_ticks,
+                charge_ticks,
+                item: Some(off.item),
+                block: voxelcraft::world::copper_golem_statue::item_model(off),
+                sky_light: hand.sky_light,
+                block_light: hand.block_light,
+                tint: Some(voxelcraft::entity::wolf_armor::item_tint_bytes(off)),
+                glint: off.has_foil(),
+                translucent: crate::item::translucent(&off),
+                mesh: Some(off).filter(|s| {
+                    voxelcraft::content::item_models::has_mesh(s.item)
+                        || voxelcraft::content::item_models::has_in_hand_mesh(s.item)
+                }),
+                stack: Some(off),
+                ..Default::default()
+            })
+        });
         hand
     }
 
@@ -770,18 +842,63 @@ fn shield_veil(ui: &mut Ui, stack: Stack, cooldown: f32, x: f32, y: f32) {
 }
 
 pub(super) fn draw_stack(ui: &mut Ui, x: f32, y: f32, stack: Stack, counts: bool, dial: crate::item::Dial) {
-    let layer = stack.item.dial_layer(dial.for_stack(&stack)).or_else(|| stack.item.icon_layer());
-    match (voxelcraft::world::copper_golem_statue::item_model(stack).or_else(|| stack.item.block()), layer) {
-        (Some(block), _) => ui.block_icon(x + 2.0, y + 2.0, 14.0, block),
+    draw_model(ui, x, y, stack, dial);
+    draw_decorations(ui, x, y, stack, counts);
+}
+
+/// A stack's model in a slot at `(x, y)`: its block icon or flat icon, with
+/// the glint and banner patterns.
+pub(super) fn draw_model(ui: &mut Ui, x: f32, y: f32, stack: Stack, dial: crate::item::Dial) {
+    draw_model_sized(ui, x, y, 16.0, stack, dial);
+    if !voxelcraft::content::item_models::has_mesh(stack.item) {
+        super::patterns::draw_icon_patterns(ui, x, y, &stack);
+    }
+}
+
+/// [`draw_model`] `size` pixels across (16 in a slot), without the banner
+/// patterns.
+pub(super) fn draw_model_sized(ui: &mut Ui, x: f32, y: f32, size: f32, stack: Stack, dial: crate::item::Dial) {
+    let layer = stack.item.dial_layer(dial.for_stack(&stack)).or_else(|| crate::item::stack_flat_layer(&stack));
+    let px = size / 16.0;
+    // v1.0 gap track 6b: beds, banners, the shield and two plants in 3D.
+    // v1.0 gap track 6c: 3D items in Java's GUI orientation, with the glint.
+    if let Some(mesh) = voxelcraft::content::item_models::mesh(&stack) {
+        ui.item_mesh(x + px, y + px, size, &mesh, stack.has_foil());
+        return;
+    }
+    match (crate::item::model_block(&stack), layer) {
+        (Some(block), _) => ui.block_icon(x + px, y + px, size, block, stack.has_foil()),
         (None, Some(layer)) => {
-            ui.icon(x + 1.0, y + 1.0, 16.0, layer, crate::entity::wolf_armor::item_tint(stack));
-            if !stack.enchants.is_empty() || stack.item.has_glint() || stack.lodestone.is_some() {
-                glint(ui, x + 1.0, y + 1.0, 16.0, layer);
+            // A flat item's GUI transform only moves it (the amethyst buds
+            // sit two pixels up).
+            let t = voxelcraft::content::item_display::of(&stack).gui.translation;
+            let (x, y) = (x + px + t[0] * px, y + px - t[1] * px);
+            ui.icon(x, y, size, layer, crate::entity::wolf_armor::item_tint(stack));
+            if stack.has_foil() {
+                glint(ui, x, y, size, layer);
             }
         }
         (None, None) => {}
     }
-    super::patterns::draw_icon_patterns(ui, x, y, &stack);
+}
+
+/// A stack's bars and count over its model (`GuiGraphics.itemDecorations`).
+pub(super) fn draw_decorations(ui: &mut Ui, x: f32, y: f32, stack: Stack, counts: bool) {
+    draw_decorations_coloured(ui, x, y, stack, counts, WHITE);
+}
+
+/// `ChatFormatting.YELLOW`, for a drag's counts cut to a slot's limit.
+const YELLOW: crate::render::ui::Color = [1.0, 1.0, 0.33, 1.0];
+
+/// [`draw_decorations`] with the count in `colour`.
+fn draw_decorations_coloured(
+    ui: &mut Ui,
+    x: f32,
+    y: f32,
+    stack: Stack,
+    counts: bool,
+    colour: crate::render::ui::Color,
+) {
     if let Some(wear) = stack.wear() {
         // Minecraft's bar: green when new, through yellow to red.
         let w = (13.0 * wear).round().max(1.0);
@@ -805,15 +922,14 @@ pub(super) fn draw_stack(ui: &mut Ui, x: f32, y: f32, stack: Stack, counts: bool
             2
         };
         let n = std::str::from_utf8(&digits[start..]).expect("decimal digits");
-        ui.text(x + 17.0 - Ui::text_width(n), y + 9.0, n, WHITE);
+        ui.text(x + 17.0 - Ui::text_width(n), y + 9.0, n, colour);
     }
 }
 
 /// The enchantment glint: a faint purple sheen over the icon's shape with
 /// a brighter band sweeping down it.
 fn glint(ui: &mut Ui, x: f32, y: f32, size: f32, layer: u16) {
-    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-    let t = START.get_or_init(Instant::now).elapsed().as_secs_f32();
+    let t = crate::render::ui::glint_clock();
     ui.icon_shape(x, y, size, layer, [0.0, 0.0, 1.0, 1.0], [0.55, 0.25, 1.0, 0.3]);
     let band = 0.3;
     let top = (t * 0.6).fract() * (1.0 + band) - band;
@@ -839,13 +955,18 @@ impl Game {
     /// Height of the top section: room for the four armor slots in the
     /// survival inventory, three rows of slots otherwise.
     fn top_h(&self) -> f32 {
-        if let Container::Trading(id) = self.body.container {
-            return self
-                .mobs
-                .entities
-                .merchant(id)
-                .and_then(|m| m.villager.as_ref())
-                .map_or(46.0, |v| 26.0 + if v.wandering { 60.0 } else { v.level as f32 * 20.0 });
+        // v1.0 R17c: `MerchantMenu`'s inventory at y 84.
+        if let Container::Trading(_) = self.body.container {
+            return super::trading::TOP_H;
+        }
+        // v1.0 gap Track 3b: a mount's screen has the survival
+        // inventory's height (`imageHeight` 166, the inventory at y 84).
+        if self.mount_screen().is_some() {
+            return SURVIVAL_TOP;
+        }
+        // R14 (PRO-06): `BeaconMenu`'s inventory at y 137.
+        if let Container::Beacon(_) = self.body.container {
+            return super::beacon::TOP_H;
         }
         match self.open_container_count() {
             5 => return SLOT + 14.0,
@@ -858,6 +979,15 @@ impl Game {
             // v0.18 Track 4: `InventoryScreen`'s main grid starts at y 84.
             (true, true) => SURVIVAL_TOP,
             (true, false) => CRAFT_H,
+        }
+    }
+
+    /// v1.0 gap Track 3b: the open mount's screen layout (Java's
+    /// `HorseInventoryScreen` or `NautilusInventoryScreen`).
+    pub(super) fn mount_screen(&self) -> Option<crate::entity::mounts::MountScreen> {
+        match self.body.container {
+            Container::Minecart(id) => self.mobs.entities.mount_screen(id),
+            _ => None,
         }
     }
 
@@ -880,9 +1010,28 @@ impl Game {
         if self.shows_search() { super::search::HEIGHT } else { 0.0 }
     }
 
+    /// R14 (PRO-06): the panel's drawn left edge and width for a panel at
+    /// `px`: the standard width, or the beacon's 230-wide image drawn
+    /// around it so its inventory lines up (`BeaconScreen`).
+    fn panel_span(&self, px: f32) -> (f32, f32) {
+        if let Container::Beacon(_) = self.body.container {
+            (px - super::beacon::JAVA_X, super::beacon::WIDTH)
+        } else if let Container::Trading(_) = self.body.container {
+            (px - super::trading::JAVA_X, super::trading::WIDTH)
+        } else {
+            (px, PANEL_W)
+        }
+    }
+
     /// Top-left corner and height of the inventory panel.
-    fn panel(&self, screen: (f32, f32)) -> (f32, f32, f32) {
+    pub(super) fn panel(&self, screen: (f32, f32)) -> (f32, f32, f32) {
         let h = PANEL_H + self.top_h() + self.search_h();
+        // v1.0 R17c: the merchant's 276-wide image is centred
+        // (`leftPos = (width - imageWidth) / 2`).
+        if let Container::Trading(_) = self.body.container {
+            let x = ((screen.0 - super::trading::WIDTH) / 2.0).floor() + super::trading::JAVA_X;
+            return (x, ((screen.1 - h) / 2.0).floor(), h);
+        }
         // v0.18 Track 5: beside an open recipe book, as Java moves the menu.
         (self.panel_left(screen.0), ((screen.1 - h) / 2.0).floor(), h)
     }
@@ -903,18 +1052,13 @@ impl Game {
         let (px, py, _) = self.panel(screen);
         let py = py + self.search_h();
         let mut out = Vec::with_capacity(46);
-        let top = if let Container::Trading(id) = self.body.container {
-            if let Some(v) = self.mobs.entities.merchant(id).and_then(|m| m.villager.as_ref()) {
-                for (i, o) in v.offers.iter().enumerate() {
-                    if o.is_some() {
-                        out.push((
-                            SlotRef::Trade(i),
-                            px + 62.0 + (i % 2) as f32 * 80.0,
-                            py + 22.0 + (i / 2) as f32 * 20.0,
-                        ));
-                    }
-                }
-            }
+        let top = if let Container::Trading(_) = self.body.container {
+            // v1.0 R17c: `MerchantMenu`'s payment slots and result; the
+            // offer buttons aren't slots (`trade_button_at`).
+            use super::trading::{PAY, RESULT};
+            out.push((SlotRef::TradePay(0), px + PAY[0].0, py + PAY[0].1));
+            out.push((SlotRef::TradePay(1), px + PAY[1].0, py + PAY[1].1));
+            out.push((SlotRef::TradeResult, px + RESULT.0, py + RESULT.1));
             self.top_h()
         } else if let Container::Chest(p) = self.body.container
             && super::crafter::is_crafter(&self.world, p)
@@ -923,6 +1067,15 @@ impl Game {
             for i in 0..crate::world::crafter::SLOTS {
                 let (x, y) = super::crafter::grid_slot(i);
                 out.push((SlotRef::Chest(i), px + x, py + y));
+            }
+            self.top_h()
+        } else if let Some(screen) = self.mount_screen() {
+            // v1.0 gap Track 3b: `HorseInventoryMenu`'s and
+            // `NautilusInventoryMenu`'s slots (frames a pixel up and left of
+            // Java's corners): saddle and body down the left, the chest's
+            // columns right of the mount.
+            for (i, x, y) in screen.slots() {
+                out.push((SlotRef::Chest(i), px + x - 1.0, py + y - 1.0));
             }
             self.top_h()
         } else if matches!(self.body.container, Container::Chest(_) | Container::Minecart(_)) {
@@ -972,7 +1125,8 @@ impl Game {
             CRAFT_H
         } else if super::workstations::is_workstation(self.body.container) {
             self.workstation_slots(px, py, &mut out);
-            CRAFT_H
+            // R14 (PRO-06): `BeaconMenu`'s inventory sits lower, at y 137.
+            if let Container::Beacon(_) = self.body.container { super::beacon::TOP_H } else { CRAFT_H }
         } else if let Container::Brewing(_) = self.body.container {
             // Java's layout: fuel top left, the ingredient over three
             // bottles in a fan.
@@ -1041,7 +1195,8 @@ impl Game {
         // `AbstractRecipeBookScreen.hasClickedOutside`: the book and its
         // tabs aren't outside.
         let on_book = self.book_control().is_some();
-        !Rect { x, y, w: PANEL_W, h }.contains(mouse) && !on_book && !self.book_covers_menu()
+        let (x, w) = self.panel_span(x);
+        !Rect { x, y, w, h }.contains(mouse) && !on_book && !self.book_covers_menu()
     }
 
     pub(super) fn slot_under_cursor(&self) -> Option<SlotRef> {
@@ -1058,6 +1213,12 @@ impl Game {
         if super::workstations::is_workstation(self.body.container) {
             let (px, py, _) = self.panel((w as f32 / scale, h as f32 / scale));
             if let Some(button) = self.work_button_at(px, py + self.search_h(), mx, my) {
+                return Some(button);
+            }
+        }
+        if let Container::Trading(_) = self.body.container {
+            let (px, py, _) = self.panel((w as f32 / scale, h as f32 / scale));
+            if let Some(button) = self.trade_button_at(px, py, mx, my) {
                 return Some(button);
             }
         }
@@ -1085,14 +1246,23 @@ impl Game {
             return;
         }
         let (px, py, panel_h) = self.panel((sw, sh));
-        effect_list_ui(ui, &self.session.vitals.effects, px, py);
-        style::panel(ui, px, py, PANEL_W, panel_h);
+        // v1.0 R17c: left of the drawn image (the merchant's and beacon's
+        // are wider than the standard panel).
+        let (bg_x, bg_w) = self.panel_span(px);
+        effect_list_ui(ui, &self.session.vitals.effects, bg_x, py);
+        style::panel(ui, bg_x, py, bg_w, panel_h);
         if self.shows_search() {
             self.search_ui(ui);
         }
         let py = py + self.search_h();
         let top_py = py;
+        // v1.0 gap Track 3b: Java titles a mount's screen with its name.
+        let mount_name = match self.body.container {
+            Container::Minecart(id) if self.mount_screen().is_some() => self.mobs.entities.mount_name(id),
+            _ => None,
+        };
         let title = match (self.body.container, self.session.mode) {
+            _ if mount_name.is_some() => mount_name.as_deref().unwrap_or_default(),
             (Container::CraftingTable, _) => "Crafting",
             (Container::Furnace(_), _) => "Furnace",
             (Container::Chest(p), _) if self.world.chest_partner(p).is_some() => "Large Chest",
@@ -1120,11 +1290,17 @@ impl Game {
         } else if let Container::Anvil(_) = self.body.container {
             // `AnvilScreen`'s title sits right of the hammer, at x 60.
             style::title(ui, px + 60.0, py + 6.0, title);
+        } else if let Container::Cartography(_) = self.body.container {
+            // v1.0 R17b: `CartographyTableScreen` raises its title 2 pixels.
+            style::title(ui, px + 8.0, py + 4.0, title);
+        } else if let Container::Beacon(_) = self.body.container {
+            // R14: `BeaconScreen.extractLabels` draws only its two power
+            // labels, no title.
         } else {
             style::title(ui, px + 8.0, py + 6.0, title);
         }
-        if let Container::Trading(id) = self.body.container {
-            self.trading_ui(ui, id, px, py);
+        if let Container::Trading(_) = self.body.container {
+            self.trading_ui(ui, px, py);
         } else if let Container::Brewing(p) = self.body.container
             && let Some(b) = self.world.brewing_stand(p)
         {
@@ -1169,6 +1345,17 @@ impl Game {
             ui.rect(px + 25.0, top_py + 7.0, 50.0, 71.0, style::srgb(token::OUTLINE));
             super::preview::player(ui, (px + 26.0, top_py + 8.0, px + 75.0, top_py + 78.0), 30.0, 0.0625, mouse);
         }
+        if let (Some(_), Container::Minecart(id)) = (self.mount_screen(), self.body.container) {
+            // v1.0 gap Track 3b: `AbstractMountInventoryScreen`'s mount in
+            // the dark box (26, 18) to (78, 70), size 17, turning toward the
+            // pointer.
+            let mouse = (self.cursor_px.0 / ui.scale, self.cursor_px.1 / ui.scale);
+            ui.rect(px + 25.0, top_py + 17.0, 54.0, 54.0, style::srgb(token::OUTLINE));
+            ui.rect(px + 26.0, top_py + 18.0, 52.0, 52.0, style::srgb(0x000000));
+            if let Some(m) = self.mobs.entities.mount(id) {
+                super::preview::mob(ui, m, (px + 26.0, top_py + 18.0, px + 78.0, top_py + 70.0), 17.0, 0.25, mouse);
+            }
+        }
         self.slots_ui(ui, px, top_py);
     }
 
@@ -1178,30 +1365,28 @@ impl Game {
     pub(super) fn slots_ui(&self, ui: &mut Ui, px: f32, top_py: f32) {
         let (sw, sh) = ui.size();
         let hovered = self.slot_under_cursor();
+        let mount = self.mount_screen();
         for (r, x, y) in self.inventory_slots((sw, sh)) {
             // v0.18 Track 2: Java's slot frame, and the bigger frame of a
             // crafting or furnace result.
-            if matches!(r, SlotRef::CraftResult | SlotRef::FurnaceOutput) && !self.shows_armor() {
+            // v1.0 R17b: the cartography table's result too.
+            if matches!(r, SlotRef::CraftResult | SlotRef::FurnaceOutput | SlotRef::MapResult) && !self.shows_armor() {
                 style::big_slot(ui, x, y);
             }
             style::slot(ui, x, y);
-            let stack = match r {
-                SlotRef::Inventory(i) => self.session.inventory.get(i),
-                SlotRef::Palette(stack) => Some(stack),
-                SlotRef::PaletteEmpty | SlotRef::Destroy => None,
-                SlotRef::Craft(i) => self.craft.cells[i],
-                SlotRef::CraftResult => super::screen::crafting_result(
-                    &self.craft,
-                    &self.world,
-                    &self.session,
-                    self.gamerules.bool("limited_crafting"),
-                ),
-                SlotRef::Armor(p) => self.session.inventory.armor[p as usize],
-                SlotRef::Offhand => self.session.inventory.offhand,
-                f => self.container_slot(f),
-            };
+            // v1.0 final track F1: a dragged slot shows what it will hold
+            // over Java's white highlight (`renderSlot` while quick crafting).
+            let dragged = self.screen_mouse.preview.as_ref().and_then(|(p, _)| p.iter().find(|(s, ..)| *s == r));
+            if dragged.is_some() {
+                ui.rect(x + 1.0, y + 1.0, 16.0, 16.0, [1.0, 1.0, 1.0, 0.5]);
+            }
+            let stack = dragged.map(|(_, s, _)| *s).or_else(|| self.slot_stack(r));
             // Faint outline of what goes in an empty armor or lapis slot.
             let outline = match (r, stack) {
+                // v1.0 gap Track 3b: a mount's saddle and body slots
+                // (`container/slot/saddle`, `horse_armor`, `llama_armor`,
+                // `nautilus_armor_inventory`).
+                (SlotRef::Chest(i @ (0 | 1)), None) if mount.is_some() => mount_slot_sprite(mount, i),
                 (SlotRef::Armor(p), None) => Item::armor(p, ArmorMaterial::Iron).icon_layer(),
                 (SlotRef::Offhand, None) => Item::SHIELD.icon_layer(),
                 (SlotRef::EnchantLapis, None) => Item::LAPIS_LAZULI.icon_layer(),
@@ -1217,8 +1402,20 @@ impl Game {
                 ui.icon_shape(x + 1.0, y + 1.0, 16.0, layer, [0.0, 0.0, 1.0, 1.0], style::srgba(0xE0E0E0, 0.5));
             }
             if let Some(stack) = stack {
-                if matches!(self.body.container, Container::Trading(_)) {
+                // v1.0 gap track 6: a hovered bundle holds up its selection.
+                let chosen = (hovered == Some(r)).then(|| self.bundle_selected_stack(r, &stack)).flatten();
+                if let Some(chosen) = chosen {
+                    let dial = self.dial_of(&self.session.player);
+                    super::bundles::draw_open_bundle(ui, x, y, stack, chosen, dial);
+                } else if matches!(self.body.container, Container::Trading(_)) {
                     draw_stack(ui, x, y, stack, true, self.dial_of(&self.session.player));
+                } else if dragged.is_some_and(|(.., full)| *full) {
+                    // v1.0 second gap round R5: a share cut to the slot's
+                    // limit shows its count in yellow (`renderSlot`).
+                    draw_model(ui, x, y, stack, self.dial_of(&self.session.player));
+                    draw_decorations(ui, x, y, stack, false);
+                    let n = stack.count.to_string();
+                    ui.text(x + 17.0 - Ui::text_width(&n), y + 9.0, &n, YELLOW);
                 } else {
                     self.stack_ui(ui, x, y, stack);
                 }
@@ -1246,26 +1443,10 @@ impl Game {
         if let Some(p) = crafter {
             self.crafter_ui(ui, p, px, top_py);
         }
-        let hovered_stack = match hovered {
-            Some(SlotRef::Inventory(i)) => self.session.inventory.get(i),
-            Some(SlotRef::Palette(stack)) => Some(stack),
-            Some(SlotRef::PaletteEmpty) => None,
-            Some(SlotRef::Destroy) => {
-                self.tooltip(ui, "Destroy Item");
-                None
-            }
-            Some(SlotRef::Craft(i)) => self.craft.cells[i],
-            Some(SlotRef::CraftResult) => super::screen::crafting_result(
-                &self.craft,
-                &self.world,
-                &self.session,
-                self.gamerules.bool("limited_crafting"),
-            ),
-            Some(SlotRef::Armor(p)) => self.session.inventory.armor[p as usize],
-            Some(SlotRef::Offhand) => self.session.inventory.offhand,
-            Some(f) => self.container_slot(f),
-            None => None,
-        };
+        if hovered == Some(SlotRef::Destroy) {
+            self.tooltip(ui, "Destroy Item");
+        }
+        let hovered_stack = hovered.and_then(|h| self.slot_stack(h));
         // v0.18 Track 5: the recipe book, its button and the ghost recipe.
         let recipe_hint = self
             .recipe_book_ui(ui, Instant::now())
@@ -1289,7 +1470,27 @@ impl Game {
             self.tooltip(ui, "Click to disable slot");
         } else if let Some(SlotRef::EnchantOffer(i)) = hovered {
             self.offer_tooltip(ui, i);
-        } else if let Some(stack) = hovered_stack {
+        } else if let (Some(SlotRef::LoomChoice(i)), Container::Loom(_)) = (hovered, self.body.container)
+            && let Some(text) = super::workstations::loom_choice_tooltip(&self.session, i)
+        {
+            // R15c (AUT-04c): `LoomScreen`: the hovered pattern in the dye's
+            // colour (`<pattern>.<colour>`, white without a dye).
+            self.tooltip(ui, &text);
+        } else if hovered.is_none() && self.trade_restock_tooltip() {
+            // v1.0 R17c: `merchant.deprecated` over the out-of-stock cross.
+            self.tooltip(ui, "Villagers restock up to two times per day.");
+        } else if let (Container::Beacon(_), Some(text)) =
+            (self.body.container, hovered.and_then(|h| super::beacon::tooltip(&self.session, h)))
+        {
+            // R14: the power buttons' and Done/Cancel's tooltips.
+            self.tooltip(ui, &text);
+        } else if let Some(stack) = hovered_stack.filter(|s| {
+            // v1.0 gap track 6b: `AbstractContainerScreen.extractTooltip`
+            // shows a hovered stack's tooltip only with nothing held, or
+            // when its tooltip image asks to (`showTooltipWithItemInHand`:
+            // only the bundle's does).
+            self.session.inventory.cursor.is_none() || voxelcraft::content::bundle::is_bundle(s.item)
+        }) {
             match stack
                 .item
                 .as_potion()
@@ -1297,7 +1498,13 @@ impl Game {
                 .or(stack.lingering_contents())
                 .or(stack.arrow_potion())
             {
-                Some(potion) => self.potion_tooltip(ui, stack.display_name(), potion),
+                Some(potion) => self.potion_tooltip(ui, stack, potion),
+                // v1.0 gap track 6: a bundle's contents (`ClientBundleTooltip`).
+                None if voxelcraft::content::bundle::is_bundle(stack.item) => {
+                    let selected = hovered.and_then(|h| self.bundle_selected_at(h));
+                    let colour = if stack.enchants.is_empty() { WHITE } else { [0.33, 1.0, 1.0, 1.0] };
+                    self.bundle_tooltip(ui, stack, selected, colour)
+                }
                 // v0.15 Track D: armor trims and trim templates.
                 None if stack.trim.is_some() || voxelcraft::content::trim::template_pattern(stack.item).is_some() => {
                     self.trim_tooltip(ui, stack)
@@ -1305,6 +1512,7 @@ impl Game {
                 // v0.16 Track B: shulker box contents, fireworks, epic elytra.
                 None if stack.item.is_epic()
                     || voxelcraft::content::shulker_box::is_shulker_box(stack.item)
+                    || !voxelcraft::world::utilities::pots::tooltip_lines(&stack).is_empty()
                     || matches!(
                         stack.item,
                         voxelcraft::content::fireworks::FIREWORK_ROCKET | voxelcraft::content::fireworks::FIREWORK_STAR
@@ -1312,27 +1520,69 @@ impl Game {
                 {
                     self.flight_tooltip(ui, stack)
                 }
+                // v1.0 second gap round R7b: a filled map's id, lock and scale
+                // (`MapId.addToTooltip`).
+                None if voxelcraft::world::maps::has_map_id(&stack) && stack.enchants.is_empty() => {
+                    self.map_tooltip(ui, stack)
+                }
                 None if !stack.enchants.is_empty() => self.enchant_tooltip(ui, stack),
                 // Java's `Rarity.RARE` names are aqua.
-                None if stack.item.is_rare() => self.tooltip_coloured(ui, stack.display_name(), [0.33, 1.0, 1.0, 1.0]),
+                None if stack.item.is_rare() => self.item_tooltip(ui, stack, [0.33, 1.0, 1.0, 1.0]),
                 // `Rarity.UNCOMMON` names are yellow.
-                None if stack.item.is_uncommon() => {
-                    self.tooltip_coloured(ui, stack.display_name(), [1.0, 1.0, 0.33, 1.0])
-                }
-                None => self.tooltip(ui, stack.display_name()),
+                None if stack.item.is_uncommon() => self.item_tooltip(ui, stack, [1.0, 1.0, 0.33, 1.0]),
+                None => self.item_tooltip(ui, stack, WHITE),
             }
         }
         // The held stack follows the mouse.
-        if let Some(stack) = self.session.inventory.cursor {
+        // v1.0 final track F1: during a drag it shows what will be left.
+        let cursor = match &self.screen_mouse.preview {
+            Some((_, left)) => {
+                self.session.inventory.cursor.and_then(|c| (*left > 0).then_some(Stack { count: *left, ..c }))
+            }
+            None => self.session.inventory.cursor,
+        };
+        if let Some(stack) = cursor {
             let scale = ui.scale;
             self.stack_ui(ui, self.cursor_px.0 / scale - 9.0, self.cursor_px.1 / scale - 9.0, stack);
+        } else if let (Some(held), Some((_, 0))) = (self.session.inventory.cursor, &self.screen_mouse.preview) {
+            // v1.0 second gap round R5: a drag that uses the whole stack
+            // leaves the cursor's item with a yellow "0" (`render`).
+            let (x, y) = (self.cursor_px.0 / ui.scale - 9.0, self.cursor_px.1 / ui.scale - 9.0);
+            draw_model(ui, x, y, held, self.dial_of(&self.session.player));
+            ui.text(x + 17.0 - Ui::text_width("0"), y + 9.0, "0", YELLOW);
+        }
+    }
+
+    /// The stack a slot of the open screen shows.
+    pub(super) fn slot_stack(&self, slot: SlotRef) -> Option<Stack> {
+        match slot {
+            SlotRef::Inventory(i) => self.session.inventory.get(i),
+            SlotRef::Palette(stack) => Some(stack),
+            SlotRef::PaletteEmpty | SlotRef::Destroy => None,
+            SlotRef::Craft(i) => self.craft.cells[i],
+            SlotRef::CraftResult => super::screen::crafting_result(
+                &self.craft,
+                &self.world,
+                &self.session,
+                self.gamerules.bool("limited_crafting"),
+            ),
+            SlotRef::Armor(p) => self.session.inventory.armor[p as usize],
+            SlotRef::Offhand => self.session.inventory.offhand,
+            f => self.container_slot(f),
         }
     }
 
     /// Contents of a furnace or chest slot on the open screen.
     fn container_slot(&self, slot: SlotRef) -> Option<Stack> {
-        if let (Container::Trading(id), SlotRef::Trade(i)) = (self.body.container, slot) {
-            return self.mobs.entities.merchant(id)?.villager.as_ref()?.offers.get(i)?.map(|o| o.output);
+        // v1.0 R17c: an offer button shows the stack under the pointer
+        // (its tooltip's), the payment slots the player's work slots.
+        if let Container::Trading(_) = self.body.container {
+            match slot {
+                SlotRef::Trade(i) => return self.trade_tooltip_stack(i),
+                SlotRef::TradePay(i) => return self.session.work[i],
+                SlotRef::TradeResult => return self.trade_result(),
+                _ => {}
+            }
         }
         if let (Container::Minecart(id), SlotRef::Chest(i)) = (self.body.container, slot) {
             return self.mobs.entities.vehicle_slots(id)?.get(i).copied().flatten();
@@ -1375,6 +1625,68 @@ impl Game {
 
     pub(super) fn tooltip(&self, ui: &mut Ui, text: &str) {
         self.tooltip_coloured(ui, text, WHITE);
+    }
+
+    /// v1.0 gap track 6b: the lines Java's advanced tooltips (F3+H) end a
+    /// stack's tooltip with, when they are on (`content::advanced_tooltip`).
+    pub(super) fn advanced_lines(&self, stack: &Stack) -> Vec<(String, Color)> {
+        if !self.settings.advanced_tooltips {
+            return Vec::new();
+        }
+        voxelcraft::content::advanced_tooltip::lines(stack)
+            .into_iter()
+            .map(|(line, c)| {
+                let [r, g, b] = c.rgb().map(|v| f32::from(v) / 255.0);
+                (line, [r, g, b, 1.0])
+            })
+            .collect()
+    }
+
+    /// v1.0 second gap round R7b: a filled map's name with Java's grey
+    /// `MapId` lines under it, then the advanced lines.
+    fn map_tooltip(&self, ui: &mut Ui, stack: Stack) {
+        let data = stack.map_id.and_then(|id| self.world.maps.maps.get(&id));
+        let grey = [0.67, 0.67, 0.67, 1.0];
+        let mut lines: Vec<(String, Color)> =
+            voxelcraft::world::maps::tooltip_lines(&stack, data, self.settings.advanced_tooltips)
+                .into_iter()
+                .map(|l| (l, grey))
+                .collect();
+        lines.extend(self.advanced_lines(&stack));
+        let colour = if stack.item.is_uncommon() { [1.0, 1.0, 0.33, 1.0] } else { WHITE };
+        if lines.is_empty() {
+            return self.tooltip_coloured(ui, stack.display_name(), colour);
+        }
+        self.lines_tooltip(ui, &capitalize(stack.display_name()), colour, &lines);
+    }
+
+    /// A stack's name in `colour` (its rarity's), with the advanced lines
+    /// under it when they are on.
+    fn item_tooltip(&self, ui: &mut Ui, stack: Stack, colour: Color) {
+        // R15c (AUT-04c): a banner's or shield's layers, grey
+        // (`BannerPatternLayers.addToTooltip`), before the advanced lines.
+        let grey = [0.67, 0.67, 0.67, 1.0];
+        let mut lines: Vec<(String, Color)> =
+            voxelcraft::content::banner_patterns::layer_lines(&stack).into_iter().map(|l| (l, grey)).collect();
+        lines.extend(self.advanced_lines(&stack));
+        if lines.is_empty() {
+            return self.tooltip_coloured(ui, stack.display_name(), colour);
+        }
+        self.lines_tooltip(ui, &capitalize(stack.display_name()), colour, &lines);
+    }
+
+    /// A title over lines of text, each in its own colour.
+    fn lines_tooltip(&self, ui: &mut Ui, title: &str, colour: Color, lines: &[(String, Color)]) {
+        let w = lines.iter().map(|(l, _)| Ui::text_width(l)).fold(Ui::text_width(title), f32::max);
+        let h = 14.0 + 11.0 * lines.len() as f32;
+        let (sw, sh) = ui.size();
+        let x = (self.cursor_px.0 / ui.scale + 10.0).min(sw - w - 6.0).max(3.0);
+        let y = (self.cursor_px.1 / ui.scale - 12.0).clamp(3.0, (sh - h + 3.0).max(3.0));
+        style::tooltip_box(ui, x.floor(), y.floor(), w, h - 6.0);
+        ui.text(x, y, title, colour);
+        for (i, (line, c)) in lines.iter().enumerate() {
+            ui.text(x, y + 11.0 * (i + 1) as f32, line, *c);
+        }
     }
 
     /// [`Self::tooltip`] with the name in `colour` (an item's rarity colour).
@@ -1501,19 +1813,15 @@ impl Game {
     /// grey line per enchantment, curses in red, like Java.
     pub(super) fn enchant_tooltip(&self, ui: &mut Ui, stack: Stack) {
         let title = capitalize(stack.display_name());
-        let lines = stack.enchants.lines();
-        let w = lines.iter().map(|(l, _)| Ui::text_width(l)).fold(Ui::text_width(&title), f32::max);
-        let h = 14.0 + 11.0 * lines.len() as f32;
-        let (sw, sh) = ui.size();
-        let x = (self.cursor_px.0 / ui.scale + 10.0).min(sw - w - 6.0).max(3.0);
-        let y = (self.cursor_px.1 / ui.scale - 12.0).clamp(3.0, (sh - h + 3.0).max(3.0));
-        style::tooltip_box(ui, x.floor(), y.floor(), w, h - 6.0);
+        let mut lines: Vec<(String, Color)> = stack
+            .enchants
+            .lines()
+            .into_iter()
+            .map(|(line, curse)| (line, if curse { [1.0, 0.33, 0.33, 1.0] } else { [0.67, 0.67, 0.67, 1.0] }))
+            .collect();
+        lines.extend(self.advanced_lines(&stack));
         let colour = if stack.item == Item::ENCHANTED_BOOK { [1.0, 1.0, 0.33, 1.0] } else { [0.33, 1.0, 1.0, 1.0] };
-        ui.text(x, y, &title, colour);
-        for (i, (line, curse)) in lines.iter().enumerate() {
-            let c = if *curse { [1.0, 0.33, 0.33, 1.0] } else { [0.67, 0.67, 0.67, 1.0] };
-            ui.text(x, y + 11.0 * (i + 1) as f32, line, c);
-        }
+        self.lines_tooltip(ui, &title, colour, &lines);
     }
 
     /// v0.15 Track D: a trimmed piece of armor (`ArmorTrim.addToTooltip`:
@@ -1533,6 +1841,7 @@ impl Game {
         for (line, curse) in stack.enchants.lines() {
             lines.push((line, if curse { [1.0, 0.33, 0.33, 1.0] } else { [0.67, 0.67, 0.67, 1.0] }));
         }
+        lines.extend(self.advanced_lines(&stack));
         let w = lines.iter().map(|(l, _)| Ui::text_width(l)).fold(Ui::text_width(&title), f32::max);
         let h = 14.0 + 11.0 * lines.len() as f32;
         let (sw, sh) = ui.size();
@@ -1548,7 +1857,8 @@ impl Game {
     /// v0.16 Track B: a shulker box's contents
     /// (`ItemContainerContents.addToTooltip`, the "more" line italic in
     /// Java), a firework's flight and stars in grey (`Fireworks` and
-    /// `FireworkExplosion.addToTooltip`), then enchantments; epic items
+    /// `FireworkExplosion.addToTooltip`), a decorated pot's sides in grey
+    /// (`PotDecorations.addToTooltip`), then enchantments; epic items
     /// (the elytra) are named in light purple.
     fn flight_tooltip(&self, ui: &mut Ui, stack: Stack) {
         let title = capitalize(stack.display_name());
@@ -1563,9 +1873,14 @@ impl Game {
         let mut lines: Vec<(String, Color)> =
             voxelcraft::content::shulker_box::tooltip_lines(&stack).into_iter().map(|l| (l, WHITE)).collect();
         lines.extend(voxelcraft::content::fireworks::tooltip_lines(&stack).into_iter().map(|l| (l, grey)));
+        // v1.0 second gap round R5: a decorated pot's sides.
+        lines.extend(
+            voxelcraft::world::utilities::pots::tooltip_lines(&stack).into_iter().map(|l| (capitalize(&l), grey)),
+        );
         for (line, curse) in stack.enchants.lines() {
             lines.push((line, if curse { [1.0, 0.33, 0.33, 1.0] } else { grey }));
         }
+        lines.extend(self.advanced_lines(&stack));
         let w = lines.iter().map(|(l, _)| Ui::text_width(l)).fold(Ui::text_width(&title), f32::max);
         let h = 14.0 + 11.0 * lines.len() as f32;
         let (sw, sh) = ui.size();
@@ -1580,12 +1895,18 @@ impl Game {
 
     /// A potion's name with Java's effect line under it: blue for good
     /// effects, red for harmful, grey for none.
-    fn potion_tooltip(&self, ui: &mut Ui, name: &str, potion: voxelcraft::potion::Potion) {
-        let title = capitalize(name);
+    fn potion_tooltip(&self, ui: &mut Ui, stack: Stack, potion: voxelcraft::potion::Potion) {
+        let title = capitalize(stack.display_name());
         let details = potion.describe_lines();
         let effects: Vec<_> = potion.effects().collect();
-        let w = details.iter().map(|s| Ui::text_width(s)).fold(Ui::text_width(&title), f32::max);
-        let h = 11.0 * (details.len() + 1) as f32 + 3.0;
+        // v1.0 gap track 6b: the advanced lines (F3+H) after the effects.
+        let extra = self.advanced_lines(&stack);
+        let w = details
+            .iter()
+            .map(|s| Ui::text_width(s))
+            .chain(extra.iter().map(|(l, _)| Ui::text_width(l)))
+            .fold(Ui::text_width(&title), f32::max);
+        let h = 11.0 * (details.len() + extra.len() + 1) as f32 + 3.0;
         let (sw, sh) = ui.size();
         let x = (self.cursor_px.0 / ui.scale + 10.0).min(sw - w - 6.0).max(3.0);
         let y = (self.cursor_px.1 / ui.scale - 12.0).clamp(3.0, (sh - h).max(3.0));
@@ -1598,6 +1919,9 @@ impl Game {
                 Some(_) => [0.33, 0.33, 1.0, 1.0],
             };
             ui.text(x, y + 11.0 * (i + 1) as f32, detail, colour);
+        }
+        for (i, (line, c)) in extra.iter().enumerate() {
+            ui.text(x, y + 11.0 * (details.len() + i + 1) as f32, line, *c);
         }
     }
 
@@ -1729,11 +2053,65 @@ fn debug_right_row(left_ends: &[f32], mut row: usize, x: f32) -> usize {
 }
 
 /// Small integer hash for HUD jitter.
+/// v1.0 R2: one `Hud.HeartType` sprite (`getSprite(isHardcore, isHalf,
+/// isBlink)`) in the game's own heart art, which has no separate textures
+/// for most of Java's 48 sprites: poisoned and withered hearts recolour the
+/// frozen heart (each with its own highlight), a blinking sprite is the
+/// heart washed white, and a hardcore heart carries a second highlight on
+/// its right lobe.
+fn heart_sprite(ui: &mut Ui, x: f32, y: f32, size: f32, s: super::hearts::Sprite, hardcore: bool) {
+    use super::hearts::HeartType as H;
+    let frozen = if s.half { tex::HEART_FROZEN_HALF } else { tex::HEART_FROZEN_FULL };
+    // (layer, tint, highlight colour)
+    let (layer, tint, highlight): (u16, [f32; 3], [f32; 3]) = match s.kind {
+        H::Container => (tex::HEART_EMPTY, [1.0; 3], [0.55, 0.3, 0.3]),
+        H::Normal => (if s.half { tex::HEART_HALF } else { tex::HEART_FULL }, [1.0; 3], [1.0, 0.67, 0.67]),
+        H::Frozen => (frozen, [1.0; 3], [0.86, 0.99, 1.0]),
+        H::Absorbing => {
+            (if s.half { tex::HEART_ABSORBING_HALF } else { tex::HEART_ABSORBING_FULL }, [1.0; 3], [1.0, 0.96, 0.67])
+        }
+        // Frozen's blue (93, 190, 233) to a sickly green (120, 150, 30).
+        H::Poisoned => (frozen, [1.29, 0.79, 0.13], [0.85, 0.95, 0.35]),
+        // To a dark grey (75, 75, 75), with a light grey highlight.
+        H::Withered => (frozen, [0.81, 0.39, 0.32], [0.67, 0.67, 0.67]),
+    };
+    let [r, g, b] = tint;
+    ui.icon(x, y, size, layer, [r, g, b, 1.0]);
+    // The texture's highlight sits at x 0..6, y 3..6 of 16; a half heart's
+    // fill is its left half.
+    let [hr, hg, hb] = highlight;
+    if matches!(s.kind, H::Withered | H::Poisoned) {
+        ui.icon_shape(x, y, size, layer, [0.0, 3.0 / 16.0, 6.0 / 16.0, 6.0 / 16.0], [hr, hg, hb, 1.0]);
+    }
+    if hardcore && s.kind != H::Container && !s.half {
+        ui.icon_shape(x, y, size, layer, [9.0 / 16.0, 3.0 / 16.0, 12.0 / 16.0, 5.0 / 16.0], [hr, hg, hb, 1.0]);
+    }
+    if s.blinking {
+        let right = if s.half && s.kind != H::Container { 0.5 } else { 1.0 };
+        ui.icon_shape(x, y, size, layer, [0.0, 0.0, right, 1.0], [1.0, 1.0, 1.0, 0.55]);
+    }
+}
+
 fn hash(a: u32, b: u32) -> u32 {
     let mut h = a.wrapping_mul(0x9E37_79B9) ^ b.wrapping_mul(0x85EB_CA6B);
     h ^= h >> 15;
     h = h.wrapping_mul(0x2C1B_3C6D);
     h ^ (h >> 12)
+}
+
+/// v1.0 gap Track 3b: the empty sprite of a mount screen's saddle (`slot`
+/// 0) or body slot (1), as the item it takes, drawn as the armor slots' are.
+pub(super) fn mount_slot_sprite(screen: Option<crate::entity::mounts::MountScreen>, slot: usize) -> Option<u16> {
+    use crate::entity::mounts::MountArmor;
+    let item = match (slot, screen?.armor) {
+        (0, _) => Item::SADDLE,
+        (_, Some(MountArmor::Horse)) => Item::IRON_HORSE_ARMOR,
+        // White carpet (block 576), the shape of Java's `llama_armor` sprite.
+        (_, Some(MountArmor::Llama)) => Item::from_block(crate::world::block::Block(576)),
+        (_, Some(MountArmor::Nautilus)) => voxelcraft::equipment::IRON_NAUTILUS_ARMOR,
+        (_, None) => return None,
+    };
+    item.icon_layer()
 }
 
 fn capitalize(s: &str) -> String {
@@ -1807,7 +2185,7 @@ pub(super) fn frozen_overlay(ui: &mut Ui, w: f32, h: f32, ticks: u16) {
 /// from 0.5 toward 1.125 by half the distance a tick, approximated here
 /// from the ticks the spyglass has been up. The scope art is original: a
 /// dark ring and a faint crosshair.
-fn spyglass_overlay(ui: &mut Ui, sw: f32, sh: f32, ticks: u32) {
+pub(super) fn spyglass_overlay(ui: &mut Ui, sw: f32, sh: f32, ticks: u32) {
     use voxelcraft::content::spyglass::{SCOPE_EASE_PER_TICK, SCOPE_START, SCOPE_TARGET};
     let scale = SCOPE_TARGET - (SCOPE_TARGET - SCOPE_START) * (-SCOPE_EASE_PER_TICK * ticks as f32).exp();
     let side = (sw.min(sh) * scale).floor();

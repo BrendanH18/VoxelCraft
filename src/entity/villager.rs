@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 fn hash(mut seed: u64) -> u64 {
     crate::world::noise::splitmix64(&mut seed)
 }
-use super::{Entities, EntityEvent, Mob, MobKind, MobWorld};
+use super::{Entities, Mob, MobKind, MobWorld};
 #[path = "villager_trades.rs"]
 pub mod trades;
 use trades::TradeDef;
@@ -51,6 +51,46 @@ impl Profession {
         Self::Leatherworker,
         Self::Mason,
     ];
+    /// v1.0 gap Track 2h: the professions with a job site and a work sound,
+    /// in [`Profession::ALL`]'s order.
+    pub const WORKERS: [Self; 13] = [
+        Self::Farmer,
+        Self::Fisherman,
+        Self::Shepherd,
+        Self::Fletcher,
+        Self::Librarian,
+        Self::Cartographer,
+        Self::Cleric,
+        Self::Armorer,
+        Self::Weaponsmith,
+        Self::Toolsmith,
+        Self::Butcher,
+        Self::Leatherworker,
+        Self::Mason,
+    ];
+
+    /// v1.0 gap Track 2h: `VillagerProfession.workSound`, which
+    /// `WorkAtPoi.start` plays (`Villager.playWorkSound`); none for the
+    /// unemployed and nitwits.
+    pub fn work_sound(self) -> Option<&'static str> {
+        Some(match self {
+            Self::None | Self::Nitwit => return None,
+            Self::Farmer => "entity.villager.work_farmer",
+            Self::Fisherman => "entity.villager.work_fisherman",
+            Self::Shepherd => "entity.villager.work_shepherd",
+            Self::Fletcher => "entity.villager.work_fletcher",
+            Self::Librarian => "entity.villager.work_librarian",
+            Self::Cartographer => "entity.villager.work_cartographer",
+            Self::Cleric => "entity.villager.work_cleric",
+            Self::Armorer => "entity.villager.work_armorer",
+            Self::Weaponsmith => "entity.villager.work_weaponsmith",
+            Self::Toolsmith => "entity.villager.work_toolsmith",
+            Self::Butcher => "entity.villager.work_butcher",
+            Self::Leatherworker => "entity.villager.work_leatherworker",
+            Self::Mason => "entity.villager.work_mason",
+        })
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::None => "Unemployed",
@@ -91,7 +131,7 @@ impl Profession {
 pub fn is_poi(b: Block) -> bool {
     b.is_bed_head()
         || b.base() == Block::BELL
-        || (b == Block::BREWING_STAND
+        || (b.is_brewing_stand()
             || b == Block::SMITHING_TABLE
             || ((904..=948).contains(&b.0) || crate::world::composter::level(b).is_some()))
             && Profession::of(b).is_some()
@@ -172,6 +212,9 @@ impl Offer {
         .then_some(out)
     }
 }
+/// `Villager.setUnhappy`: 40 ticks of the head shake.
+pub const UNHAPPY_TICKS: u8 = 40;
+
 #[derive(Clone, Debug)]
 pub struct Villager {
     pub id: u64,
@@ -183,23 +226,52 @@ pub struct Villager {
     pub offers: [Option<Offer>; 10],
     pub sleeping: bool,
     pub trading: bool,
+    /// v1.0 gap Track 2d: the player trading (`AbstractVillager.tradingPlayer`,
+    /// not saved), set with `trading`.
+    pub customer: Option<crate::entity::PlayerId>,
     pub goal: Option<DVec3>,
+    /// R13b: the Java speed modifier of a walk the brain packages set
+    /// (`LocateHidingPlace`'s, the pre-raid walk's); `None` keeps the
+    /// game's own walking speeds. Not saved.
+    pub(crate) goal_modifier: Option<f32>,
     pub fleeing: bool,
+    /// R13b: `NEAREST_HOSTILE`: the hostile's uid and where it stands (the
+    /// sense pass keeps the position live). Not saved.
+    pub(crate) hostile: Option<(u32, DVec3)>,
     pub(crate) growth: f32,
     pub(crate) active: bool,
     /// Host-only discount retained for compatibility with old saves.
     pub reputation: i16,
     pub(super) last_slept: Option<i64>,
     pub(super) golem_seen: f32,
+    /// The 8-slot inventory (`AbstractVillager.inventory`, saved as `food`:
+    /// older saves hold only food; v1.0 gap Track 2g adds seeds, wheat and
+    /// bone meal).
     pub(super) food: [Option<Stack>; 8],
     pub(super) food_level: u8,
     pub(super) courtship: u16,
     pub(crate) bell_hide: f32,
+    /// R13b: `HIDING_PLACE` (`LocateHidingPlace`), whether its walk target
+    /// is still set, the ticks spent within 3 blocks of it
+    /// (`SetHiddenState`) and whether the raid package (not a bell) hides
+    /// it. None is saved, as Java's hiding memories aren't.
+    pub(crate) hide_at: Option<IVec3>,
+    pub(crate) hide_walk: bool,
+    pub(crate) hidden_ticks: u16,
+    pub(crate) raid_hide: bool,
     /// v1.0 Track 6: the raid activity `SetRaidStatus` chose (never saved;
     /// Java's brain activities aren't).
     pub raid_activity: RaidActivity,
+    /// v1.0 gap Track 2c: the scheduled activity the village pass last
+    /// chose, whose look behaviours the brain runs (never saved).
+    pub(crate) activity: Activity,
     /// Ticks left of `CelebrateVillagersSurvivedRaid`; 0 when not running.
     pub celebrate: u16,
+    /// v1.0 gap Track 7f: Java's `unhappyCounter` (`DATA_UNHAPPY_COUNTER`,
+    /// synched to clients, never saved): ticks left of the head shake a
+    /// refused trade or a pestered child starts ([`UNHAPPY_TICKS`]);
+    /// `Villager.tick` counts it down.
+    pub unhappy: u8,
     pub wandering: bool,
     /// Biome variant used by Java 26.3 cartographer predicates.
     pub map_variant: Option<String>,
@@ -208,8 +280,6 @@ pub struct Villager {
     pub meeting: Option<IVec3>,
     /// Java `lastGossipTime` (absolute ticks); gossip waits 1200 ticks.
     pub(super) last_gossip: Option<i64>,
-    /// Java `WorkAtPoi.lastCheck` (absolute ticks): a work check every 300.
-    pub(super) work_check: Option<i64>,
     seed: u64,
     /// Java `lastRestockCheckDay`: the day the last restock check saw.
     restock_day: i64,
@@ -217,10 +287,59 @@ pub struct Villager {
     restocks: u8,
     /// Java `lastRestockGameTime` (absolute ticks).
     last_restock: i64,
+    /// v1.0 second gap round R13: the levels whose trade set waits to be
+    /// drawn (bit `level - 1`), Java's `offers == null` after a new
+    /// profession and the `updateTrades` of a promotion. Drawing needs the
+    /// world's random sequences, so [`Entities::fill_trades`] draws them
+    /// on the world pass (at once after a trade); saved as `trades_due`.
+    pub(crate) trades_due: u8,
+    /// R13b: Java's `getOffers` read the due offers while the world's
+    /// random sequences weren't at hand, so the world pass draws them
+    /// next (and a promotion's `updateTrades`). Not saved.
+    pub(crate) offers_wanted: bool,
+    /// v1.0 second gap round R13: loaded from a save whose times
+    /// (`last_restock`, `slept`, gossip decay) count the day clock; the
+    /// village pass moves them onto the game time once, keeping each
+    /// interval (saved as `day_clock` until then).
+    pub(crate) day_clock: bool,
+    /// v1.0 second gap round R13: `POTENTIAL_JOB_SITE` (saved, as Java's
+    /// brain memory is): the job site `AcquirePoi` claimed, which becomes
+    /// the job site once the villager walks to it.
+    pub potential_job: Option<IVec3>,
+    /// R13: `GoToPotentialJobSite`'s ticks left while it runs.
+    pub(crate) job_walk: Option<i32>,
+    /// R13: each `AcquirePoi` instance (potential job site, home, meeting
+    /// point; not saved).
+    pub(crate) acquire: [super::villager_poi::Acquire; 3],
+    /// R13b: `NearestLivingEntitySensor` (`scanRate` 20): ticks to its next
+    /// scan (`None` before its first, which comes `nextInt(20)` ticks in)
+    /// and the villagers of `NEAREST_LIVING_ENTITIES` from the last, nearest
+    /// first. Not saved, as Java's sensors and this memory aren't.
+    pub(crate) sense_in: Option<i32>,
+    pub(crate) nearest_living: Vec<u32>,
+    /// R13b: `NearestBedSensor`'s `batchCache` (positions and when they
+    /// expire, in game ticks). Not saved.
+    pub(crate) bed_cache: Vec<(IVec3, i64)>,
+    /// R13: the dimension of the potential job site, home, meeting point
+    /// and job site memories (`GlobalPos`), `None` for this one. A villager
+    /// keeps them through a portal; the walk that needs one forgets it
+    /// (`SetWalkTargetFromBlockMemory`). Saved as `memory_dims`.
+    pub(crate) dims: [Option<crate::world::terrain::Dimension>; 4],
+    /// R13: `updateSpecialPrices(tradingPlayer)`: the customer, reputation
+    /// and Hero of the Village level the open trade's prices were set
+    /// from. Java writes them into each offer's `specialPriceDiff` at
+    /// `startTrading` and on `updateTrades`, `catchUpDemand` or new gossip
+    /// while trading, and resets them at `stopTrading`; never saved here
+    /// (a reload ends the trade).
+    pub(crate) special: Option<(super::PlayerId, i16, Option<u8>)>,
     /// v0.15 Track E: players with Hero of the Village and its amplifier,
     /// copied in by the raid tick (not saved); [`Villager::priced_for`]
     /// passes the owner's to [`Villager::priced_with_hero`].
     pub heroes: Vec<(super::PlayerId, u8)>,
+    /// v1.0 R17c: on a LAN guest's copy, the first cost's count its host
+    /// prices each offer at for that guest (`getCostA`; 0 for none), so the
+    /// guest's screen shows its own discounts. Never set on the host.
+    pub view_prices: Option<[u8; 10]>,
 }
 impl Mob {
     /// What a LAN client's trading screen shows: merchant id, profession, level, xp and offers.
@@ -234,6 +353,14 @@ impl Mob {
             "wandering": v.wandering,
             "offers": v.offers.map(|o| o.map(Offer::save)),
         }))
+    }
+    /// v1.0 R17c: [`Mob::trade_view`] with the first costs `owner` pays
+    /// (`prices`), for a LAN guest's screen.
+    pub fn trade_view_for(&self, owner: super::PlayerId) -> Option<Value> {
+        let mut view = self.trade_view()?;
+        let v = self.villager.as_ref()?;
+        view["prices"] = json!(v.offers.map(|o| o.map_or(0, |o| v.priced_for(o, owner).count)));
+        Some(view)
     }
     /// Applies [`Mob::trade_view`] to a client's copy of the merchant.
     pub fn apply_trade_view(&mut self, t: &Value) {
@@ -249,6 +376,13 @@ impl Mob {
                 *slot = Offer::load(o);
             }
         }
+        v.view_prices = t["prices"].as_array().map(|p| {
+            let mut out = [0; 10];
+            for (slot, n) in out.iter_mut().zip(p) {
+                *slot = n.as_u64().unwrap_or(0).min(u8::MAX as u64) as u8;
+            }
+            out
+        });
     }
 }
 
@@ -264,7 +398,10 @@ impl Villager {
             offers: [None; 10],
             sleeping: false,
             trading: false,
+            customer: None,
             goal: None,
+            goal_modifier: None,
+            hostile: None,
             fleeing: false,
             seed,
             growth: 0.0,
@@ -276,18 +413,35 @@ impl Villager {
             food_level: 0,
             courtship: 0,
             bell_hide: 0.0,
+            hide_at: None,
+            hide_walk: false,
+            hidden_ticks: 0,
+            raid_hide: false,
             raid_activity: RaidActivity::None,
+            activity: Activity::Idle,
             celebrate: 0,
+            unhappy: 0,
             wandering: false,
             map_variant: None,
             gossip: Default::default(),
             meeting: None,
             last_gossip: None,
-            work_check: None,
             restock_day: 0,
             restocks: 0,
             last_restock: 0,
+            trades_due: 0,
+            offers_wanted: false,
+            day_clock: false,
+            potential_job: None,
+            job_walk: None,
+            acquire: Default::default(),
+            sense_in: None,
+            nearest_living: Vec::new(),
+            bed_cache: Vec::new(),
+            dims: [None; 4],
+            special: None,
             heroes: Vec::new(),
+            view_prices: None,
         }
     }
     pub fn observation(&self) -> Value {
@@ -313,9 +467,44 @@ impl Villager {
     }
     /// What `owner` pays: [`Self::priced_with_hero`] with the owner's Hero of
     /// the Village level, which the raid tick copies into [`Self::heroes`].
+    ///
+    /// R13: while `owner` trades, the prices stay those `startTrading` set
+    /// (a Hero of the Village effect ending, or the trade's own gossip,
+    /// changes them only at the next `updateSpecialPrices`).
     pub fn priced_for(&self, offer: Offer, owner: super::PlayerId) -> Stack {
+        if let Some(prices) = &self.view_prices
+            && let Some(i) = self.offers.iter().position(|o| *o == Some(offer))
+            && prices[i] > 0
+        {
+            return Stack { count: prices[i], ..offer.cost };
+        }
+        if let Some((p, reputation, hero)) = self.special
+            && p == owner
+            && self.customer == Some(owner)
+        {
+            if self.wandering {
+                return offer.price();
+            }
+            return offer.price_with(special_price_diff(offer, reputation as i32, hero));
+        }
         let hero = self.heroes.iter().find(|h| h.0 == owner).map(|h| h.1);
         self.priced_with_hero(offer, owner, hero)
+    }
+    /// R13: the trading player (`setTradingPlayer`): a new customer's prices
+    /// are set now (`startTrading`'s `updateSpecialPrices`).
+    pub fn set_customer(&mut self, customer: Option<super::PlayerId>) {
+        if customer != self.customer {
+            self.customer = customer;
+            self.special = None;
+            self.update_special_prices();
+        }
+    }
+    /// R13: `updateSpecialPrices(tradingPlayer)` while someone trades.
+    pub(crate) fn update_special_prices(&mut self) {
+        if let Some(p) = self.customer {
+            let hero = self.heroes.iter().find(|h| h.0 == p).map(|h| h.1);
+            self.special = Some((p, self.reputation_of(p), hero));
+        }
     }
     /// Java `updateSpecialPrices` then `getCostA`: the reputation and Hero
     /// of the Village (`hero` is its amplifier) discounts become the offer's
@@ -332,31 +521,106 @@ impl Villager {
             self.level = 1;
             self.xp = 0;
             self.offers = [None; 10];
+            // `setVillagerData`: a new profession nulls the offers.
+            self.trades_due = 0;
             self.unlock();
         }
+    }
+    /// R13: leaving `here` through a portal: its present POI memories
+    /// belong to `here`.
+    pub(crate) fn tag_memories(&mut self, here: crate::world::terrain::Dimension) {
+        use super::villager_poi::{JOB, Memory};
+        let present = [
+            (Memory::PotentialJob as usize, self.potential_job.is_some()),
+            (Memory::Home as usize, self.home.is_some()),
+            (Memory::Meeting as usize, self.meeting.is_some()),
+            (JOB, self.job.is_some()),
+        ];
+        for (k, some) in present {
+            if some && self.dims[k].is_none() {
+                self.dims[k] = Some(here);
+            }
+        }
+    }
+    /// R13: arriving in `here`: memories of `here` are local again.
+    pub(crate) fn untag_memories(&mut self, here: crate::world::terrain::Dimension) {
+        for d in &mut self.dims {
+            if *d == Some(here) {
+                *d = None;
+            }
+        }
+    }
+    /// R13: whether `memory` is of this dimension.
+    pub(crate) fn local(&self, memory: super::villager_poi::Memory) -> bool {
+        self.dims[memory as usize].is_none()
+    }
+    /// R13: whether the job site is of this dimension.
+    pub(crate) fn job_local(&self) -> bool {
+        self.dims[super::villager_poi::JOB].is_none()
     }
     /// The villager type (`VillagerType`), from its biome: `plains` until known.
     pub fn variant(&self) -> &str {
         self.map_variant.as_deref().unwrap_or("plains")
     }
-    /// `AbstractVillager.addOffersFromTradeSet` without duplicates: draws
-    /// the level's `amount` offers from its tag, removing each entry it
-    /// tries; an entry that yields no offer (wrong villager type, discarded
-    /// result, or an item the game lacks) is skipped and another drawn.
-    /// Offers append after the last one, as Java's offer list does.
-    fn unlock(&mut self) {
-        let seed = hash(self.seed ^ ((self.profession as u64) << 32) ^ self.level as u64);
-        let mut rng = crate::enchant::JavaRandom::new(seed as i64);
-        let mut left: Vec<&TradeDef> = trades::TRADES
-            .iter()
-            .filter(|(p, l, _)| *p == self.profession && *l == self.level)
-            .map(|(_, _, d)| d)
-            .collect();
+    /// Java `Villager.updateTrades`, due: the current level's trade set
+    /// waits for [`Villager::fill_trades`] (a profession with no trades,
+    /// the unemployed's and the nitwit's, draws nothing).
+    pub(crate) fn unlock(&mut self) {
+        if (1..=5).contains(&self.level) {
+            self.trades_due |= 1 << (self.level - 1);
+        }
+    }
+    /// v1.0 second gap round R13: `AbstractVillager.addOffersFromTradeSet`
+    /// for each due level (lowest first), or the wandering trader's three
+    /// sets (`WanderingTrader.updateTrades`). Each set draws from its
+    /// world random sequence `minecraft:trade_set/<profession>/level_<n>`
+    /// (`trade_set/wandering_trader/{buying,uncommon,common}`), created from
+    /// the world seed as Java's `RandomSequences` does:
+    /// `addOffersFromItemListingsWithoutDuplicates` takes the level's
+    /// `amount` offers, each `remove(nextInt(left))` from the tag's entries,
+    /// an entry yielding no offer (wrong villager type, discarded result)
+    /// skipped. Offers append after the last one, as Java's list does.
+    pub fn fill_trades(&mut self, sequences: &mut crate::world::loot::RandomSequences, world_seed: u64) {
+        let due = std::mem::take(&mut self.trades_due);
+        if due == 0 {
+            return;
+        }
+        // `updateTrades` ends with `updateSpecialPrices(tradingPlayer)`.
+        self.update_special_prices();
+        let variant = self.variant().to_owned();
+        if self.wandering {
+            for (set, amount, defs) in trades::WANDERING {
+                let key = format!("minecraft:trade_set/wandering_trader/{set}");
+                self.draw_set(sequences.get(world_seed, &key), defs.iter().collect(), amount as usize, &variant);
+            }
+            return;
+        }
+        let profession = self.profession;
+        if matches!(profession, Profession::None | Profession::Nitwit) {
+            return;
+        }
+        for level in 1..=5u8 {
+            if due & (1 << (level - 1)) == 0 {
+                continue;
+            }
+            let defs: Vec<&TradeDef> =
+                trades::TRADES.iter().filter(|(p, l, _)| *p == profession && *l == level).map(|(_, _, d)| d).collect();
+            let key = format!("minecraft:trade_set/{}/level_{level}", profession.name().to_ascii_lowercase());
+            self.draw_set(sequences.get(world_seed, &key), defs, trades::amount(profession, level), &variant);
+        }
+    }
+    fn draw_set(
+        &mut self,
+        rng: &mut crate::world::loot::Xoroshiro,
+        mut left: Vec<&TradeDef>,
+        want: usize,
+        variant: &str,
+    ) {
+        use crate::world::loot::Random;
         let mut found = 0;
-        let want = trades::amount(self.profession, self.level);
         while found < want && !left.is_empty() {
-            let d = left.remove(rng.next_bounded(left.len() as i32) as usize);
-            if let Some(offer) = d.offer(hash(seed ^ rng.next_int() as u64), self.variant()) {
+            let d = left.remove(rng.bounded(left.len() as u32) as usize);
+            if let Some(offer) = d.offer(rng, variant) {
                 self.push_offer(offer);
                 found += 1;
             }
@@ -375,6 +639,14 @@ impl Villager {
     /// catches up the demand updates missed that day (`catchUpDemand`).
     /// Then a restock needs a used offer and either no restock yet today or
     /// fewer than two and 2400 ticks since the last.
+    /// R13b: whether [`Villager::restock`] reads the offers (`getOffers`):
+    /// on a new day (`catchUpDemand`), or when a restock is allowed
+    /// (`needsToRestock` after `allowedToRestock`).
+    pub fn restock_reads_offers(&self, now: i64, day: i64) -> bool {
+        let new_day = now > self.last_restock + 12000 || self.restock_day > 0 && day > self.restock_day;
+        new_day || self.restocks == 0 || self.restocks < 2 && now > self.last_restock + 2400
+    }
+
     pub fn restock(&mut self, now: i64, day: i64) -> bool {
         let mut new_day = now > self.last_restock + 12000;
         new_day |= self.restock_day > 0 && day > self.restock_day;
@@ -383,6 +655,8 @@ impl Villager {
             self.last_restock = now;
             self.catch_up_demand();
             self.restocks = 0;
+            // `catchUpDemand` ends with `updateSpecialPrices(tradingPlayer)`.
+            self.update_special_prices();
         }
         let allowed = self.restocks == 0 || self.restocks < 2 && now > self.last_restock + 2400;
         if !allowed || !self.offers.iter().flatten().any(|o| o.uses > 0) {
@@ -434,9 +708,7 @@ impl Villager {
             let mut left = cost.count;
             for s in &mut slots {
                 if let Some(stack) = s
-                    && stack.item == cost.item
-                    && stack.enchants == cost.enchants
-                    && stack.damage == 0
+                    && pays(stack, &cost)
                 {
                     let n = left.min(stack.count);
                     left -= n;
@@ -466,9 +738,114 @@ impl Villager {
             return Err("inventory full");
         }
         inv.slots = slots;
+        Ok(self.notify_trade(index, owner))
+    }
+
+    /// v1.0 R17c: `MerchantOffer.satisfiedBy(buyA, buyB)` for offer
+    /// `index` at `owner`'s price: `a` is the first cost's item with at
+    /// least its price (`getModifiedCostCount`), and `b` the second cost
+    /// (or empty when the offer has none).
+    pub fn satisfied_by(&self, index: usize, a: Option<Stack>, b: Option<Stack>, owner: super::PlayerId) -> bool {
+        let Some(offer) = self.offers.get(index).copied().flatten() else { return false };
+        let price = self.priced_for(offer, owner);
+        if !a.is_some_and(|a| pays(&a, &price) && a.count >= price.count) {
+            return false;
+        }
+        match offer.second {
+            None => b.is_none(),
+            Some(cost) => b.is_some_and(|b| pays(&b, &cost) && b.count >= cost.count),
+        }
+    }
+
+    /// v1.0 R17c: `MerchantOffers.getRecipeFor(buyA, buyB, selectionHint)`
+    /// over the offers in list order (the array's filled entries): a hint
+    /// past the first offer checks only that offer; the first offer's (or
+    /// none) checks them all.
+    fn recipe_for(
+        &self,
+        a: Option<Stack>,
+        b: Option<Stack>,
+        hint: Option<usize>,
+        owner: super::PlayerId,
+    ) -> Option<usize> {
+        let list: Vec<usize> = (0..self.offers.len()).filter(|&i| self.offers[i].is_some()).collect();
+        match hint.and_then(|h| list.iter().position(|&i| i == h)) {
+            Some(pos) if pos > 0 => self.satisfied_by(list[pos], a, b, owner).then_some(list[pos]),
+            _ => list.into_iter().find(|&i| self.satisfied_by(i, a, b, owner)),
+        }
+    }
+
+    /// v1.0 R17c: `MerchantContainer.updateSellItem` for the payment slots
+    /// `payment` and selection hint `hint`: the active offer (with whether
+    /// it is paid by the slots swapped) and the result slot's stack. An
+    /// out-of-stock offer stays active with no result; an explorer map
+    /// still looking for its destination sells nothing yet.
+    pub fn sell_item(
+        &self,
+        payment: [Option<Stack>; 2],
+        hint: Option<usize>,
+        owner: super::PlayerId,
+    ) -> (Option<(usize, bool)>, Option<Stack>) {
+        let (a, b) = if payment[0].is_none() { (payment[1], None) } else { (payment[0], payment[1]) };
+        if a.is_none() {
+            return (None, None);
+        }
+        let sells = |i: usize| self.offers[i].is_some_and(|o| o.stocked() && map_ready(o.output));
+        let first = self.recipe_for(a, b, hint, owner);
+        if let Some(i) = first.filter(|&i| sells(i)) {
+            return (Some((i, false)), self.offers[i].map(|o| o.output));
+        }
+        match self.recipe_for(b, a, hint, owner) {
+            Some(i) if sells(i) => (Some((i, true)), self.offers[i].map(|o| o.output)),
+            _ => (first.map(|i| (i, false)), None),
+        }
+    }
+
+    /// v1.0 R17c: `MerchantResultSlot.onTake`: the payment slots pay for
+    /// the active offer (`offer.take(buyA, buyB) || offer.take(buyB,
+    /// buyA)`, each shrinking by the price), then `notifyTrade`. Returns
+    /// the result and the experience orb's size, or `None` when the slots
+    /// don't buy anything.
+    pub fn take_from_payment(
+        &mut self,
+        payment: &mut [Option<Stack>; 2],
+        hint: Option<usize>,
+        owner: super::PlayerId,
+    ) -> Option<(Stack, u32)> {
+        let (Some((index, _)), Some(result)) = self.sell_item(*payment, hint, owner) else { return None };
+        let offer = self.offers[index]?;
+        let price = self.priced_for(offer, owner);
+        let [x, y] = *payment;
+        let (pa, pb) = if self.satisfied_by(index, x, y, owner) {
+            (0, 1)
+        } else if self.satisfied_by(index, y, x, owner) {
+            (1, 0)
+        } else {
+            return None;
+        };
+        let shrink = |slot: &mut Option<Stack>, n: u8| {
+            if let Some(s) = slot {
+                s.count -= n.min(s.count);
+                if s.count == 0 {
+                    *slot = None;
+                }
+            }
+        };
+        shrink(&mut payment[pa], price.count);
+        if let Some(cost) = offer.second {
+            shrink(&mut payment[pb], cost.count);
+        }
+        Some((result, self.notify_trade(index, owner)))
+    }
+
+    /// `AbstractVillager.notifyTrade` and `rewardTradeXp` after offer
+    /// `index` was paid for: a use, the trading gossip, the villager's
+    /// experience and promotion. Returns the experience orb's size.
+    fn notify_trade(&mut self, index: usize, owner: super::PlayerId) -> u32 {
+        let offer = self.offers[index].expect("a paid offer");
         self.offers[index].as_mut().unwrap().uses += 1;
         if self.wandering {
-            return Ok(3 + (hash(self.seed ^ self.offers[index].unwrap().uses as u64) % 4) as u32);
+            return 3 + (hash(self.seed ^ self.offers[index].unwrap().uses as u64) % 4) as u32;
         }
         // Java's `TRADE` reputation event: two trading gossip.
         self.gossip.add(owner, super::villager_gossip::TRADING, 2);
@@ -480,10 +857,24 @@ impl Villager {
         if promoted {
             self.level += 1;
             self.unlock();
+            // R13b: `increaseMerchantCareer` draws the new level's set at once.
+            self.offers_wanted = true;
         }
-        Ok(3 + (hash(self.seed ^ self.xp as u64 ^ self.offers[index].unwrap().uses as u64) % 4) as u32
-            + if promoted { 5 } else { 0 })
+        3 + (hash(self.seed ^ self.xp as u64 ^ self.offers[index].unwrap().uses as u64) % 4) as u32
+            + if promoted { 5 } else { 0 }
     }
+}
+
+/// Whether `stack` is the item a cost asks for (`ItemCost.test`): the same
+/// item and enchantments, undamaged.
+pub fn pays(stack: &Stack, cost: &Stack) -> bool {
+    stack.item == cost.item && stack.enchants == cost.enchants && stack.damage == 0
+}
+
+/// Whether an offer's result can be handed over: an explorer map needs its
+/// destination first ([`Entities::prepare_merchant_maps`]).
+pub fn map_ready(output: Stack) -> bool {
+    !(output.item.is_map() && output.item != Item::MAP && output.map_id.is_none())
 }
 
 /// Java `Villager.updateSpecialPrices` for one offer: `-floor(reputation *
@@ -498,6 +889,82 @@ pub fn special_price_diff(offer: Offer, reputation: i32, hero: Option<u8>) -> i3
     diff
 }
 
+/// v1.0 second gap round R13: where a POI record comes in Java's
+/// `PoiManager.getInSquare` stream around `center` (`radius` blocks):
+/// chunks from the square's lowest corner with x fastest
+/// (`ChunkPos.rangeClosed`), each chunk's sections bottom to top, and in a
+/// section the type's `HashSet<PoiRecord>` in bucket order (`PoiRecord`
+/// hashes by `BlockPos.hashCode`; `same_type_in_section` records of the
+/// type in that section size the table, 16 buckets doubling past three
+/// quarters full). Records in one bucket keep insertion order in Java;
+/// here they fall back to their position. Smaller sorts first.
+pub(crate) fn poi_stream_order(
+    center: IVec3,
+    radius: i32,
+    p: IVec3,
+    same_type_in_section: usize,
+) -> (i32, i32, i32, u32, [i32; 3]) {
+    let chunk_radius = radius.div_euclid(16) + 1;
+    let (cx, cz) = (center.x.div_euclid(16), center.z.div_euclid(16));
+    let (px, pz) = (p.x.div_euclid(16), p.z.div_euclid(16));
+    let h = (p.y.wrapping_add(p.z.wrapping_mul(31))).wrapping_mul(31).wrapping_add(p.x);
+    let spread = (h ^ ((h as u32) >> 16) as i32) as u32;
+    let mut cap = 16usize;
+    while same_type_in_section > cap * 3 / 4 {
+        cap *= 2;
+    }
+    (pz - (cz - chunk_radius), px - (cx - chunk_radius), p.y.div_euclid(16), spread & (cap as u32 - 1), [p.y, p.z, p.x])
+}
+
+/// R13b: the HOME POIs (bed heads) within `radius` blocks of `center`
+/// (`distSqr`) in Java's `PoiManager.getInRange` stream order.
+pub(crate) fn homes_in_range<W: MobWorld + ?Sized>(world: &W, center: IVec3, radius: i32) -> Vec<IVec3> {
+    let mut all: Vec<IVec3> = Vec::new();
+    world.village_pois(&mut |p, b| {
+        if b.is_bed_head() {
+            all.push(p);
+        }
+    });
+    let section = |p: IVec3| p.div_euclid(IVec3::splat(16));
+    let mut found: Vec<_> = all
+        .iter()
+        .copied()
+        .filter(|&p| block_dist_sqr(p, center) <= i64::from(radius) * i64::from(radius))
+        .map(|p| {
+            let n = all.iter().filter(|&&q| section(q) == section(p)).count();
+            (poi_stream_order(center, radius, p, n), p)
+        })
+        .collect();
+    found.sort_by_key(|&(order, _)| order);
+    found.into_iter().map(|(_, p)| p).collect()
+}
+
+/// R13b: the batch `NearestBedSensor` and `SetClosestHomeAsWalkTarget`
+/// path to: the homes of `stream` its cache doesn't hold, each counted
+/// (`triedCount`) and, while the count is under five, taken and cached
+/// until `last_update + 40`. Returns the batch and the count.
+pub(crate) fn home_batch(stream: &[IVec3], cache: &mut Vec<(IVec3, i64)>, last_update: i64) -> (Vec<IVec3>, u32) {
+    let mut tried = 0;
+    let mut batch = Vec::new();
+    for &p in stream {
+        if cache.iter().any(|&(q, _)| q == p) {
+            continue;
+        }
+        tried += 1;
+        if tried >= 5 {
+            continue;
+        }
+        cache.push((p, last_update + 40));
+        batch.push(p);
+    }
+    (batch, tried)
+}
+
+/// `BlockPos.distSqr` between block positions.
+pub(crate) fn block_dist_sqr(a: IVec3, b: IVec3) -> i64 {
+    (a - b).as_i64vec3().length_squared()
+}
+
 /// `PoiTypes.MEETING`'s tickets: villagers that can share one bell.
 pub const MEETING_TICKETS: u8 = 32;
 /// `getMeetPackage`: villagers walk until this close to their bell.
@@ -508,8 +975,9 @@ pub const WORK_CHECK_COOLDOWN: i64 = 300;
 pub const WORK_DISTANCE: f64 = 1.73;
 
 /// The villager brain activities the schedules choose between.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Activity {
+    #[default]
     Idle,
     Work,
     Meet,
@@ -542,31 +1010,6 @@ pub fn schedule_activity(tick: u32, baby: bool) -> Activity {
 /// `VillagerData.NEXT_LEVEL_XP_THRESHOLDS`: the XP that ends each level.
 pub const LEVEL_XP: [u16; 5] = [0, 10, 70, 150, 250];
 
-/// How close (blocks) a farmer must be to cut a crop.
-const HARVEST_REACH: f64 = 1.5;
-/// Farmers look for ripe crops this far from their job site.
-const HARVEST_RADIUS: i32 = 5;
-/// The ripe crop closest to `from` around a farmer's job site (wheat, carrots, potatoes and beetroot at their maximum age).
-fn ripe_crop<W: MobWorld + ?Sized>(world: &W, job: IVec3, from: DVec3) -> Option<IVec3> {
-    let mut best: Option<(f64, IVec3)> = None;
-    for dy in -1..=1 {
-        for dz in -HARVEST_RADIUS..=HARVEST_RADIUS {
-            for dx in -HARVEST_RADIUS..=HARVEST_RADIUS {
-                let cell = job + IVec3::new(dx, dy, dz);
-                let ripe =
-                    world.block(cell).is_some_and(|b| b.as_crop().is_some_and(|(crop, stage)| stage == crop.max_age()));
-                if ripe && world.block(cell - IVec3::Y).is_some_and(|b| b.is_farmland()) {
-                    let d = (cell.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)).distance_squared(from);
-                    if best.is_none_or(|(bd, _)| d < bd) {
-                        best = Some((d, cell));
-                    }
-                }
-            }
-        }
-    }
-    best.map(|(_, cell)| cell)
-}
-
 /// Where a sleeping villager lies: the head half's centre on top of the mattress, turned so
 /// the body stretches toward the foot (Java's `SLEEPING` pose; the renderer lays the head
 /// toward the pillow). `None` if the bed's foot half cannot be found.
@@ -588,6 +1031,14 @@ fn bed_pose<W: MobWorld + ?Sized>(world: &W, head: IVec3) -> Option<(DVec3, f32)
 impl Entities {
     /// Resolve deferred exploration modifiers before the merchant screen opens.
     pub fn prepare_merchant_maps(&mut self, world: &mut crate::world::World, id: u64) {
+        // R13: offers still due are drawn before the screen reads them
+        // (R13b: `mobInteract`'s `getOffers`, after any asked for before).
+        self.fill_trades(world);
+        if let Some(i) = self.mobs.iter().position(|m| m.alive() && m.villager.as_ref().is_some_and(|v| v.id == id)) {
+            self.lend_sequences(world);
+            self.read_offers(i);
+            self.return_sequences(world);
+        }
         let Some(m) = self.mobs.iter_mut().find(|m| m.villager.as_ref().is_some_and(|v| v.id == id)) else { return };
         let v = m.villager.as_mut().unwrap();
         if v.map_variant.is_none() {
@@ -611,6 +1062,53 @@ impl Entities {
                     *slot = None;
                 }
             }
+        }
+    }
+    /// v1.0 second gap round R13: draws every loaded merchant's due trade
+    /// sets ([`Villager::fill_trades`]) from the world's random sequences.
+    /// The world pass runs it each tick, the trading paths after a trade
+    /// (a promotion's `updateTrades` is immediate in Java).
+    pub fn fill_trades(&mut self, world: &mut crate::world::World) {
+        let seed = world.generator.seed;
+        for m in &mut self.mobs {
+            // A zombie villager keeps its profession but has no offers.
+            // R13b: only offers a `getOffers` already asked for.
+            if matches!(m.kind, MobKind::Villager | MobKind::WanderingTrader)
+                && m.alive()
+                && let Some(v) = m.villager.as_mut().filter(|v| v.offers_wanted)
+            {
+                v.offers_wanted = false;
+                v.fill_trades(&mut world.loot_sequences, seed);
+            }
+        }
+    }
+
+    /// R13b: Java's `getOffers` on mob `i`: due offers are drawn now from
+    /// the sequences `update_world` lent the entity pass, or marked for the
+    /// world pass when they aren't at hand.
+    pub(super) fn read_offers(&mut self, i: usize) {
+        let Some(v) = self.mobs.get_mut(i).and_then(|m| m.villager.as_mut()) else { return };
+        if v.trades_due == 0 {
+            return;
+        }
+        match &mut self.trade_sequences {
+            Some((sequences, seed)) => {
+                v.offers_wanted = false;
+                v.fill_trades(sequences, *seed);
+            }
+            None => v.offers_wanted = true,
+        }
+    }
+
+    /// R13b: lends the world's random sequences to the entity pass.
+    pub(super) fn lend_sequences(&mut self, world: &mut crate::world::World) {
+        self.trade_sequences = Some((std::mem::take(&mut world.loot_sequences), world.generator.seed));
+    }
+
+    /// R13b: returns what [`Entities::lend_sequences`] lent.
+    pub(super) fn return_sequences(&mut self, world: &mut crate::world::World) {
+        if let Some((sequences, _)) = self.trade_sequences.take() {
+            world.loot_sequences = sequences;
         }
     }
     pub fn merchant(&self, id: u64) -> Option<&Mob> {
@@ -650,14 +1148,125 @@ impl Entities {
         }
         let v = m.villager.as_mut().unwrap();
         let level = v.level;
-        let xp = v.trade_for(index, inv, owner)?;
+        let traded = v.trade_for(index, inv, owner);
+        // R16c: this path puts the offer's payment in and takes the result
+        // in one go: `notifyTradeUpdated` for the payment (yes, or no when
+        // it can't be paid), then `notifyTrade` for a trade made.
+        self.notify_trade_updated(id, traded.is_ok());
+        if traded.is_ok() {
+            self.notify_trade(id);
+        }
+        let m =
+            self.mobs.iter_mut().find(|m| m.villager.as_ref().is_some_and(|v| v.id == id)).ok_or("villager gone")?;
+        let xp = traded?;
         // `rewardTradeXp`: a promotion comes with Regeneration for 200 ticks.
         if m.kind == MobKind::Villager && m.villager.as_ref().unwrap().level > level {
             m.effects.add(crate::simulation::effects::Effect::Regeneration, 0, 200);
         }
         Ok(xp)
     }
+    /// v1.0 R17c: taking merchant `id`'s result slot (`MerchantResultSlot.onTake`)
+    /// with `owner`'s payment slots ([`Villager::take_from_payment`]): the
+    /// result and the experience orb, with `rewardTradeXp`'s Regeneration
+    /// on a promotion.
+    pub fn take_trade(
+        &mut self,
+        id: u64,
+        payment: &mut [Option<Stack>; 2],
+        hint: Option<usize>,
+        owner: super::PlayerId,
+    ) -> Option<(Stack, u32)> {
+        let m = self.mobs.iter_mut().find(|m| m.alive() && m.villager.as_ref().is_some_and(|v| v.id == id))?;
+        if !matches!(m.kind, MobKind::Villager | MobKind::WanderingTrader)
+            || m.age < 0
+            || m.villager.as_ref().unwrap().sleeping
+        {
+            return None;
+        }
+        let v = m.villager.as_mut().unwrap();
+        let level = v.level;
+        let taken = v.take_from_payment(payment, hint, owner)?;
+        // R16c: `notifyTrade` holds the next call (and trade sound) off.
+        let interval = super::mob_steps::ambient_interval(m.kind, false);
+        m.ambient_time = -interval;
+        if m.kind == MobKind::Villager && m.villager.as_ref().unwrap().level > level {
+            m.effects.add(crate::simulation::effects::Effect::Regeneration, 0, 200);
+        }
+        Some(taken)
+    }
+    /// R16c: `AbstractVillager.notifyTradeUpdated`, as the merchant
+    /// screen's payment slots change: once its ambient time is 20 ticks
+    /// past the last call, `makeSound(getTradeUpdatedSound)` (a villager's
+    /// or wandering trader's yes when the result slot holds a trade, else
+    /// its no) and the ambient time starts over.
+    pub fn notify_trade_updated(&mut self, id: u64, valid: bool) {
+        let Some(m) = self.mobs.iter_mut().find(|m| m.alive() && m.villager.as_ref().is_some_and(|v| v.id == id))
+        else {
+            return;
+        };
+        let interval = super::mob_steps::ambient_interval(m.kind, false);
+        if m.ambient_time <= -interval + 20 {
+            return;
+        }
+        m.ambient_time = -interval;
+        let sound = match (m.kind == MobKind::WanderingTrader, valid) {
+            (false, false) => super::MobSound::VillagerNo(m.age < 0),
+            (false, true) => m.voice_cue(crate::event_cues::Cue::VillagerYes),
+            (true, true) => m.voice_cue(crate::event_cues::Cue::WanderingTraderYes),
+            (true, false) => m.voice_cue(crate::event_cues::Cue::WanderingTraderNo),
+        };
+        let pos = m.pos;
+        self.pending_sounds.push(super::EntityEvent::Sound { sound, pos });
+    }
+
+    /// R16c: `AbstractVillager.notifyTrade`'s reset of the ambient time.
+    pub fn notify_trade(&mut self, id: u64) {
+        if let Some(m) = self.mobs.iter_mut().find(|m| m.villager.as_ref().is_some_and(|v| v.id == id)) {
+            m.ambient_time = -super::mob_steps::ambient_interval(m.kind, false);
+        }
+    }
+
     pub fn target_merchant(&self, world: &crate::world::World, eye: DVec3, dir: DVec3, reach: f64) -> Option<u64> {
+        let m = &self.mobs[self.target_villager(world, eye, dir, reach)?];
+        let v = m.villager.as_ref()?;
+        (m.age >= 0 && !v.sleeping).then_some(v.id)
+    }
+
+    /// v1.0 gap Track 7f: `Villager.mobInteract` on a villager child (not
+    /// asleep and not trading): it shakes its head (`setUnhappy`) and the
+    /// use is spent. Returns whether a child was there.
+    pub fn pester_child(&mut self, world: &crate::world::World, eye: DVec3, dir: DVec3, reach: f64) -> bool {
+        let Some(i) = self.target_villager(world, eye, dir, reach) else { return false };
+        let m = &mut self.mobs[i];
+        let Some(v) = m.villager.as_mut().filter(|v| !v.sleeping && !v.trading) else { return false };
+        if m.kind != MobKind::Villager || m.age >= 0 {
+            return false;
+        }
+        v.unhappy = UNHAPPY_TICKS;
+        // v1.0 gap Track 8f: `setUnhappy` says no.
+        let pos = m.pos;
+        self.pending_sounds.push(super::EntityEvent::Sound { sound: super::MobSound::VillagerNo(true), pos });
+        true
+    }
+
+    /// v1.0 gap Track 7f: `Villager.mobInteract`'s refusal when it has no
+    /// offers (`setUnhappy` for the main hand): the villager shakes its
+    /// head. Wandering traders never do (their `mobInteract` doesn't).
+    pub fn refuse_trade(&mut self, id: u64) {
+        if let Some(m) =
+            self.mobs.iter_mut().find(|m| m.alive() && m.villager.as_ref().is_some_and(|v| v.id == id && !v.trading))
+            && m.kind == MobKind::Villager
+        {
+            m.villager.as_mut().unwrap().unhappy = UNHAPPY_TICKS;
+            // v1.0 gap Track 8f: `setUnhappy` says no.
+            let (pos, baby) = (m.pos, m.age < 0);
+            self.pending_sounds.push(super::EntityEvent::Sound { sound: super::MobSound::VillagerNo(baby), pos });
+        }
+    }
+
+    /// The villager or wandering trader the eye's ray reaches first, not
+    /// behind a block.
+    fn target_villager(&self, world: &crate::world::World, eye: DVec3, dir: DVec3, reach: f64) -> Option<usize> {
         let (i, t) = self.raycast(eye, dir, reach)?;
         // Use the shared voxel ray to prevent trading through walls.
         if world.raycast(eye, dir, reach).is_some_and(|h| {
@@ -671,8 +1280,7 @@ impl Entities {
             return None;
         }
         let m = &self.mobs[i];
-        let v = m.villager.as_ref()?;
-        (matches!(m.kind, MobKind::Villager | MobKind::WanderingTrader) && m.age >= 0 && !v.sleeping).then_some(v.id)
+        (matches!(m.kind, MobKind::Villager | MobKind::WanderingTrader) && m.villager.is_some()).then_some(i)
     }
     /// v0.15 Track G: spawns each generation 4 village resident (Java's
     /// villager, cat, iron golem, animal and camel spawn pieces) once, when
@@ -686,8 +1294,11 @@ impl Entities {
     ) {
         use crate::world::village::Resident as R;
         let mut due = Vec::new();
+        // R8c: generation 7's with their chunk (Java's `postProcess`).
+        let with_chunk = world.structure_entities_with_chunk();
+        let ready = |p: IVec3| if with_chunk { world.loaded(p) } else { world.entity_ticking(p) };
         world.village_residents(&mut |p, r| {
-            if !self.villager_births.contains(&p) && world.entity_ticking(p) {
+            if !self.villager_births.contains(&p) && ready(p) {
                 due.push((p, r));
             }
         });
@@ -704,6 +1315,21 @@ impl Entities {
                 R::Camel => MobKind::Camel,
                 R::ArmorStand => {
                     self.villager_births.insert(p);
+                    continue;
+                }
+                R::PosedArmorStand { stand, rotation } => {
+                    // R8 (GEN-05b): the taiga armorer's stands as Java's
+                    // template places them: an iron helmet at yaw 45, an
+                    // iron chestplate at yaw 90, turned with the piece
+                    // (`Entity.rotate`). Only generation 7 lists them.
+                    self.villager_births.insert(p);
+                    use crate::item::{ArmorMaterial, ArmorPiece, Item};
+                    let (yaw, piece) =
+                        if stand == 0 { (45.0, ArmorPiece::Helmet) } else { (90.0, ArmorPiece::Chestplate) };
+                    let mut d = super::decor::Decor::dispensed_stand(p, yaw + 90.0 * f32::from(rotation));
+                    d.armor[piece as usize] =
+                        Some(crate::inventory::Stack::new(Item::armor(piece, ArmorMaterial::Iron), 1));
+                    self.decor.push(d);
                     continue;
                 }
             };
@@ -748,7 +1374,119 @@ impl Entities {
         }
     }
 
+    /// R13b: hiding villagers, every tick. A villager that heard a bell
+    /// (the hide package) runs `SetHiddenState(15, 3)` (sixteen ticks within
+    /// 3 blocks of its hiding place end it, as do 300 ticks after the bell,
+    /// `bell_hide`'s 15 seconds) and then `LocateHidingPlace(32, .., 2)`; one
+    /// in a raid (the raid package) `LocateHidingPlace(24, .., 1)`. With no
+    /// walk target (reached: Manhattan block distance within its close
+    /// distance), `LocateHidingPlace` takes the first bed Java's POI stream
+    /// finds within close + 1 if its centre is within the close distance,
+    /// else a random bed within the radius (`PoiManager.getRandom`, any
+    /// occupancy), else its own home, and walks there unless already close.
+    pub(super) fn villager_hiding<W: MobWorld + ?Sized>(&mut self, world: &W) {
+        let hiding = |m: &Mob| {
+            m.alive() && m.kind == MobKind::Villager && m.villager.as_ref().is_some_and(|v| v.bell_hide > 0.0)
+        };
+        if !self.mobs.iter().any(hiding) {
+            for m in &mut self.mobs {
+                if let Some(v) = &mut m.villager
+                    && v.hide_at.is_some()
+                {
+                    (v.hide_at, v.hide_walk, v.hidden_ticks) = (None, false, 0);
+                }
+            }
+            return;
+        }
+        let mut beds: Vec<IVec3> = Vec::new();
+        world.village_pois(&mut |p, b| {
+            if b.is_bed_head() {
+                beds.push(p);
+            }
+        });
+        beds.sort_unstable_by_key(|p| p.to_array());
+        for i in 0..self.mobs.len() {
+            let m = &self.mobs[i];
+            if !m.alive() || m.kind != MobKind::Villager {
+                continue;
+            }
+            let Some(v) = m.villager.as_ref() else { continue };
+            if v.bell_hide <= 0.0 {
+                if v.hide_at.is_some() {
+                    let v = self.mobs[i].villager.as_mut().unwrap();
+                    (v.hide_at, v.hide_walk, v.hidden_ticks) = (None, false, 0);
+                }
+                continue;
+            }
+            let (pos, cell) = (m.pos, m.pos.floor().as_ivec3());
+            let (radius, close) = if v.raid_hide { (24, 1) } else { (32, 2) };
+            // `SetHiddenState(15, 3)`, the bell's hide package only.
+            if !v.raid_hide
+                && let Some(p) = v.hide_at
+            {
+                let v = self.mobs[i].villager.as_mut().unwrap();
+                if block_dist_sqr(p, cell) < 9 {
+                    v.hidden_ticks += 1;
+                }
+                if v.hidden_ticks > 15 {
+                    (v.bell_hide, v.hide_at, v.hide_walk, v.hidden_ticks) = (0.0, None, false, 0);
+                    continue;
+                }
+            }
+            let v = self.mobs[i].villager.as_ref().unwrap();
+            let reached = v.hide_at.is_some_and(|p| {
+                let d = (p - cell).abs();
+                d.x + d.y + d.z <= close
+            });
+            if v.hide_walk && !reached {
+                continue;
+            }
+            let home = v.home;
+            // `PoiManager.find(HOME, .., close + 1, ANY)`: the first in the
+            // stream, kept only within `close` of its centre.
+            let near: Vec<IVec3> = beds
+                .iter()
+                .copied()
+                .filter(|&b| block_dist_sqr(b, cell) <= i64::from((close + 1) * (close + 1)))
+                .collect();
+            let first = near
+                .iter()
+                .copied()
+                .min_by_key(|&b| {
+                    let n = near
+                        .iter()
+                        .filter(|q| q.div_euclid(IVec3::splat(16)) == b.div_euclid(IVec3::splat(16)))
+                        .count();
+                    poi_stream_order(cell, close + 1, b, n)
+                })
+                .filter(|b| (b.as_dvec3() + 0.5).distance_squared(pos) < f64::from(close * close));
+            let place = first
+                .or_else(|| {
+                    let around: Vec<IVec3> = beds
+                        .iter()
+                        .copied()
+                        .filter(|&b| block_dist_sqr(b, cell) <= i64::from(radius * radius))
+                        .collect();
+                    (!around.is_empty()).then(|| around[self.rng.next_int(around.len() as u32) as usize])
+                })
+                .or(home);
+            let v = self.mobs[i].villager.as_mut().unwrap();
+            if let Some(p) = place {
+                v.hide_at = Some(p);
+                v.hide_walk = (p.as_dvec3() + 0.5).distance_squared(pos) >= f64::from(close * close);
+                v.goal = v.hide_walk.then(|| p.as_dvec3() + DVec3::new(0.5, 0.6, 0.5));
+                v.goal_modifier = v.hide_walk.then_some(if v.raid_hide { 0.7 } else { 0.625 });
+            } else {
+                v.hide_walk = false;
+            }
+        }
+    }
+
     pub(super) fn village_upkeep<W: MobWorld + ?Sized>(&mut self, dt: f32, world: &W) {
+        // v1.0 second gap round R13: the core package's POI behaviours run
+        // every tick (`villager_poi`).
+        self.villager_poi_tick(world, (dt * 20.0).round() as i64);
+        self.villager_hiding(world);
         self.village_timer -= dt;
         if self.village_timer > 0.0 {
             return;
@@ -771,40 +1509,50 @@ impl Entities {
             }
         });
         self.mob_index.rebuild(&self.mobs);
-        self.claimed_beds.clear();
-        self.claimed_jobs.clear();
-        self.claimed_meetings.clear();
-        for m in &self.mobs {
-            if m.alive()
-                && m.kind == MobKind::Villager
-                && let Some(v) = &m.villager
-            {
-                if let Some(p) = v.home {
-                    self.claimed_beds.insert(p);
-                }
-                if let Some(p) = v.job {
-                    self.claimed_jobs.insert(p);
-                }
-                if let Some(p) = v.meeting {
-                    *self.claimed_meetings.entry(p).or_default() += 1;
-                }
-            }
-        }
         let tick = (self.village_time.rem_euclid(1.0) * 24000.0) as u32;
-        let now = self.village_day * 24000 + tick as i64;
+        // v1.0 second gap round R13: Java times gossip decay, sleep and
+        // restocks by the game time, which a frozen daylight cycle doesn't stop.
+        let now = self.game_time;
         for i in 0..self.mobs.len() {
             let pos = self.mobs[i].pos;
+            let eye = self.mobs[i].look_eye();
+            // `VillagerHostilesSensor` reads `NEAREST_VISIBLE_LIVING_ENTITIES`
+            // (R13): the hostile must be in sight (`hasLineOfSight`, eye to
+            // eye), and an invisible one within 2 blocks (`TargetingConditions`'
+            // `max(16 * visibility, 2)`).
             let threat = self
                 .mob_index
                 .nearest(&self.mobs, pos, 15.0, |o| {
-                    super::illager::villager_fear(o.kind).is_some_and(|d| o.pos.distance_squared(pos) <= d * d)
+                    let d2 = o.pos.distance_squared(pos);
+                    super::illager::villager_fear(o.kind).is_some_and(|d| d2 <= d * d)
+                        && (!o.effects.has(crate::simulation::effects::Effect::Invisibility) || d2 <= 4.0)
+                        && super::mob::line_of_sight(world, eye, o.look_eye())
                 })
-                .map(|j| self.mobs[j].pos);
+                .map(|j| (self.mobs[j].uid, self.mobs[j].pos));
+            // R13b: `NEAREST_HOSTILE` (the entity, whose position the panic
+            // package reads live).
+            let hostile = threat;
+            let threat = threat.map(|t| t.1);
             let m = &mut self.mobs[i];
             if !m.alive() || !world.entity_ticking(m.pos.floor().as_ivec3()) {
                 continue;
             }
+            // R13b: the bed sensor's path capabilities.
+            let bed_caps = (m.age < 0).then(|| m.caps(false));
             let Some(v) = &mut m.villager else { continue };
+            if std::mem::take(&mut v.day_clock) {
+                // R13: an older save's day-clock times, shifted to game time.
+                let shift = now - (self.village_day * 24000 + tick as i64);
+                if v.last_restock != 0 {
+                    v.last_restock += shift;
+                }
+                if let Some(t) = &mut v.last_slept {
+                    *t += shift;
+                }
+                if v.gossip.last_decay != 0 {
+                    v.gossip.last_decay += shift;
+                }
+            }
             if v.map_variant.is_none() {
                 v.map_variant = Some(map_variant(world.biome(m.pos.x as i32, m.pos.z as i32)).into());
             }
@@ -813,100 +1561,77 @@ impl Entities {
                 continue;
             }
 
-            // Java `ValidateNearbyPoi` then `ResetProfession`: losing the job
-            // site fires only a villager that has never traded (no XP, level 1).
-            if let Some(p) = v.job
-                && world.loaded(p)
-                && world.block(p).and_then(Profession::of) != Some(v.profession)
-            {
-                self.claimed_jobs.remove(&p);
-                v.job = None;
-                if v.xp == 0 && v.level <= 1 {
-                    v.set_profession(Profession::None)
-                }
-            }
-            if let Some(p) = v.home
-                && world.loaded(p)
-                && world.block(p).is_none_or(|b| !b.is_bed_head())
-            {
-                self.claimed_beds.remove(&p);
-                v.home = None;
-            }
-            if let Some(p) = v.meeting
-                && world.loaded(p)
-                && world.block(p).is_none_or(|b| b.base() != Block::BELL)
-            {
-                v.meeting = None;
-            }
-            // Java `AcquirePoi` (`SCAN_RANGE` 48, closest first): beds at any
-            // age, job sites and meeting bells (32 tickets each) for adults.
+            // R13: `ValidateNearbyPoi`, `ResetProfession` and `AcquirePoi`
+            // run every tick in `villager_poi_tick`.
             let adult = m.age >= 0;
-            let wants_job = v.job.is_none() && adult && v.profession != Profession::Nitwit;
-            let wants_meeting = v.meeting.is_none() && adult;
-            if v.home.is_none() || wants_job || wants_meeting {
-                let mut home = None;
-                let mut job = None;
-                let mut meeting = None;
-                let mut hd = 48.0f64.powi(2);
-                let mut jd = hd;
-                let mut md = hd;
-                world.village_pois(&mut |p, b| {
-                    let dist = m.pos.distance_squared(p.as_dvec3());
-                    let prof = Profession::of(b);
-                    if b.is_bed_head()
-                        && (dist < hd || dist == hd && home.is_some_and(|h: IVec3| p.to_array() < h.to_array()))
-                        && !self.claimed_beds.contains(&p)
-                        && !self.storage.claims_bed(p)
-                    {
-                        hd = dist;
-                        home = Some(p);
-                    } else if b.base() == Block::BELL
-                        && (dist < md || dist == md && meeting.is_some_and(|h: IVec3| p.to_array() < h.to_array()))
-                        && self.claimed_meetings.get(&p).copied().unwrap_or(0) < MEETING_TICKETS
-                    {
-                        md = dist;
-                        meeting = Some(p);
-                    } else if let Some(prof) = prof
-                        && (v.xp == 0 || prof == v.profession)
-                        && (dist < jd
-                            || dist == jd && job.is_some_and(|j: (IVec3, Profession)| p.to_array() < j.0.to_array()))
-                        && !self.claimed_jobs.contains(&p)
-                        && !self.storage.claims_job(p)
-                    {
-                        jd = dist;
-                        job = Some((p, prof));
-                    }
-                });
-                if v.home.is_none() {
-                    v.home = home;
-                    if let Some(p) = home {
-                        self.claimed_beds.insert(p);
-                    }
-                }
-                if wants_meeting && let Some(p) = meeting {
-                    v.meeting = Some(p);
-                    *self.claimed_meetings.entry(p).or_default() += 1;
-                }
-                if wants_job && let Some((p, prof)) = job {
-                    v.job = Some(p);
-                    self.claimed_jobs.insert(p);
-                    v.set_profession(prof);
+            // v1.0 gap Track 2e: `NearestBedSensor` (babies' `NEAREST_BED`
+            // for `JumpOnBed`). R13b: Java's sensor: at most four homes
+            // within 48 in the POI stream that its 40-tick cache doesn't
+            // hold, and the one a path reaches; the memory stays otherwise.
+            if m.age < 0 {
+                let cell = m.pos.floor().as_ivec3();
+                let last = now + i64::from(self.rng.next_int(20));
+                let stream = homes_in_range(world, cell, 48);
+                let (batch, tried) = home_batch(&stream, &mut v.bed_cache, last);
+                let start = super::path::Start { pos: m.pos, on_ground: m.on_ground, in_water: m.in_water };
+                let path = bed_caps.and_then(|caps| super::path::find_path(world, &caps, start, &batch, 1));
+                match path.filter(|p| p.reached).map(|p| p.target).filter(|t| batch.contains(t)) {
+                    Some(bed) => m.walking.nearest_bed = Some(bed),
+                    None if tried < 5 => v.bed_cache.retain(|&(_, t)| t >= last),
+                    None => {}
                 }
             }
             let activity = schedule_activity(tick, m.age < 0);
+            v.activity = activity;
+            // R13: `SetWalkTargetFromBlockMemory` forgets a memory of another
+            // dimension when its activity's walk needs it (rest: home; work:
+            // job site; meet: meeting point); the other level's ticket went
+            // with the villager.
+            use super::villager_poi::{JOB, Memory};
+            match activity {
+                Activity::Rest if !v.local(Memory::Home) => {
+                    v.home = None;
+                    v.dims[Memory::Home as usize] = None;
+                }
+                Activity::Work if !v.job_local() => {
+                    v.job = None;
+                    v.dims[JOB] = None;
+                }
+                Activity::Meet if !v.local(Memory::Meeting) => {
+                    v.meeting = None;
+                    v.dims[Memory::Meeting as usize] = None;
+                }
+                _ => {}
+            }
             v.fleeing = threat.is_some();
             v.sleeping = false;
-            v.goal = if let Some(z) = threat {
-                let d = (m.pos - z) * DVec3::new(1.0, 0.0, 1.0);
-                Some(m.pos + d.normalize_or_zero() * 10.0)
+            // R13b: the hide packages walk at `speedModifier` (0.5) × 1.25,
+            // the raid package's at × 1.4.
+            v.goal_modifier =
+                (threat.is_none() && v.bell_hide > 0.0 && v.hide_walk).then_some(if v.raid_hide { 0.7 } else { 0.625 });
+            v.hostile = hostile;
+            // R13b: the panic package walks `WALK_TARGET` itself (each tick,
+            // `Mob::panic_walk`).
+            v.goal = if threat.is_some() {
+                None
             } else if v.bell_hide > 0.0 {
-                v.home.map(|p| p.as_dvec3() + DVec3::new(0.5, 0.6, 0.5))
+                // R13b: the hiding place `LocateHidingPlace` chose, while its
+                // walk target stands.
+                v.hide_at.filter(|_| v.hide_walk).map(|p| p.as_dvec3() + DVec3::new(0.5, 0.6, 0.5))
             } else if v.trading {
                 None
+            } else if v.job_walk.is_some()
+                && let Some(p) = v.potential_job
+            {
+                // R13: `GoToPotentialJobSite` (core, after the activity's own
+                // walks) sets the walk target to the potential job site.
+                Some(p.as_dvec3() + DVec3::new(0.5, 0.0, 0.5))
             } else {
+                // v1.0 gap Track 2f: the work package's own walks
+                // (`SetWalkTargetFromBlockMemory(JOB_SITE, 0.5, 9, ..)` and
+                // its `RunOne`) take a working villager to its job site.
                 match activity {
                     Activity::Rest => v.home.map(|p| p.as_dvec3() + DVec3::new(0.5, 0.6, 0.5)),
-                    Activity::Work if adult => v.job.map(|p| p.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)),
                     // `SetWalkTargetFromBlockMemory(MEETING_POINT, .., 6, ..)`:
                     // walk until within six blocks of the bell.
                     Activity::Meet if adult => v
@@ -916,26 +1641,6 @@ impl Entities {
                     _ => None,
                 }
             };
-            // Java's `HarvestFarmland`: farmers on shift cut ripe crops near their composter.
-            if v.profession == Profession::Farmer
-                && self.villager_griefing
-                && m.age >= 0
-                && !v.fleeing
-                && !v.trading
-                && v.bell_hide <= 0.0
-                && activity == Activity::Work
-                && let Some(job) = v.job
-                && let Some(cell) = ripe_crop(world, job, m.pos)
-            {
-                let at = cell.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
-                if ((at - m.pos) * DVec3::new(1.0, 0.0, 1.0)).length_squared() < HARVEST_REACH * HARVEST_REACH
-                    && (at.y - m.pos.y).abs() < 2.0
-                {
-                    self.pending_sounds.push(EntityEvent::VillagerHarvest { cell });
-                } else {
-                    v.goal = Some(at);
-                }
-            }
             if activity == Activity::Rest
                 && !v.fleeing
                 && v.bell_hide <= 0.0
@@ -945,7 +1650,7 @@ impl Entities {
                 v.sleeping = m.pos.distance_squared(p.as_dvec3() + DVec3::new(0.5, 0.6, 0.5)) < 2.25;
             }
             if v.sleeping {
-                v.last_slept = Some(self.village_day * 24000 + tick as i64);
+                v.last_slept = Some(now);
                 if let Some(bed) = v.home
                     && let Some((at, yaw)) = bed_pose(world, bed)
                 {
@@ -955,20 +1660,10 @@ impl Entities {
                     m.vel = DVec3::ZERO;
                 }
             }
-            // Java `WorkAtPoi`: while working, at most every 300 ticks and on a
-            // coin flip, a villager within 1.73 blocks of its job site's centre
-            // works it, which restocks when `shouldRestock` allows.
-            if activity == Activity::Work
-                && !v.fleeing
-                && !v.sleeping
-                && v.work_check.is_none_or(|t| now - t >= WORK_CHECK_COOLDOWN)
-                && hash(v.seed ^ now as u64).is_multiple_of(2)
-            {
-                v.work_check = Some(now);
-                if v.job.is_some_and(|p| m.pos.distance_squared(p.as_dvec3() + 0.5) < WORK_DISTANCE * WORK_DISTANCE) {
-                    v.restock(now, self.village_day);
-                }
-            }
+            // Java `WorkAtPoi.start` (the work package's `RunOne` started it,
+            // v1.0 gap Track 2f): the villager restocks when `shouldRestock`
+            // allows.
+            // R13: `WorkAtPoi`'s restock runs on its tick in `villager_poi_tick`.
         }
         self.breed_villagers(world);
         self.life_tick(world);
@@ -1001,6 +1696,10 @@ impl Entities {
                     if m.uid != 0 {
                         saved["uid"] = json!(m.uid);
                     }
+                    // v1.0 gap Track 1: Java's `fall_distance`, written only mid-fall.
+                    if m.saved_fall_distance() > 0.0 {
+                        saved["fall_distance"] = json!(m.saved_fall_distance());
+                    }
                     Some(saved)
                 }
                 MobKind::Villager | MobKind::ZombieVillager | MobKind::WanderingTrader => {
@@ -1012,6 +1711,21 @@ impl Entities {
                     "last_restock":v.last_restock,"meeting":v.meeting.map(|p|p.to_array()),"slept":v.last_slept,"golem_seen":v.golem_seen,"gossip":v.gossip.save(),"food":v.food.map(stack_to_string),"food_level":v.food_level,"bell_hide":v.bell_hide,"reputation":v.reputation,"weakness":m.weakness_left,"convert":m.convert_left,"convert_tick":m.convert_tick,"convert_by":m.convert_by.map(|p|p.0)});
                     if let Some(variant) = &v.map_variant {
                         saved["map_variant"] = json!(variant);
+                    }
+                    // v1.0 second gap round R13: trade sets not drawn yet.
+                    if v.trades_due != 0 {
+                        saved["trades_due"] = json!(v.trades_due);
+                    }
+                    // R13: times still on an older save's day clock.
+                    if v.day_clock {
+                        saved["day_clock"] = json!(true);
+                    }
+                    // R13: `POTENTIAL_JOB_SITE` and memories of another dimension.
+                    if let Some(p) = v.potential_job {
+                        saved["potential_job"] = json!(p.to_array());
+                    }
+                    if v.dims.iter().any(Option::is_some) {
+                        saved["memory_dims"] = json!(v.dims.map(|d| d.map(|d| d.name())));
                     }
                     // v0.14: `equipment` and `drop_chances` replace `armor` and `glint`.
                     m.equipment.save_into(&mut saved, false);
@@ -1028,12 +1742,17 @@ impl Entities {
                     if m.uid != 0 {
                         saved["uid"] = json!(m.uid);
                     }
+                    // v1.0 gap Track 1: Java's `fall_distance`, written only mid-fall.
+                    if m.saved_fall_distance() > 0.0 {
+                        saved["fall_distance"] = json!(m.saved_fall_distance());
+                    }
                     Some(saved)
                 }
                 _ => None,
             })
             .collect();
-        json!({"trader_spawner":[self.trader_spawner.delay,self.trader_spawner.chance],"next":self.next_villager_id,"mobs":mobs,"births":self.villager_births.iter().map(|p|p.to_array()).collect::<Vec<_>>()}).to_string()
+        // R13: `clock` marks villager times as game time (older saves: day clock).
+        json!({"clock":"game","trader_spawner":[self.trader_spawner.delay,self.trader_spawner.chance],"next":self.next_villager_id,"mobs":mobs,"births":self.villager_births.iter().map(|p|p.to_array()).collect::<Vec<_>>()}).to_string()
     }
     pub fn load_villagers(&mut self, text: &str) {
         let Ok(root) = serde_json::from_str::<Value>(text) else { return };
@@ -1058,6 +1777,7 @@ impl Entities {
                 }
             }
         }
+        let game_clock = root["clock"].as_str().filter(|c| *c == "game");
         let Some(mobs) = root["mobs"].as_array() else { return };
         for a in mobs {
             let load = || -> Option<Mob> {
@@ -1132,10 +1852,7 @@ impl Entities {
                 v.meeting = pos(&a["meeting"]);
                 if let Some(food) = a["food"].as_array() {
                     for (slot, s) in v.food.iter_mut().zip(food) {
-                        *slot = s
-                            .as_str()
-                            .and_then(|s| stack_from_str(s).flatten())
-                            .filter(|s| super::villager_breeding::food_points(s.item) > 0);
+                        *slot = s.as_str().and_then(|s| stack_from_str(s).flatten()).filter(|s| s.count > 0);
                     }
                 }
                 v.food_level = a["food_level"].as_u64().unwrap_or(0).min(15) as u8;
@@ -1143,7 +1860,26 @@ impl Entities {
                 v.last_slept = a["slept"].as_i64();
                 v.golem_seen = a["golem_seen"].as_f64().unwrap_or(0.0).clamp(0.0, 30.0) as f32;
                 v.gossip = super::villager_gossip::Gossip::load(&a["gossip"]);
+                v.day_clock = game_clock.is_none() || a["day_clock"] == true;
+                v.potential_job = pos(&a["potential_job"]);
+                if let Some(dims) = a["memory_dims"].as_array() {
+                    for (slot, d) in v.dims.iter_mut().zip(dims) {
+                        *slot = d.as_str().and_then(crate::world::terrain::Dimension::from_name);
+                    }
+                }
                 v.reputation = i16::try_from(a["reputation"].as_i64().unwrap_or(0)).unwrap_or(0);
+                // v1.0 second gap round R13: sets still to draw. A save from
+                // before kept no such state: a merchant with a job but no
+                // offers is Java's `offers == null` and draws its level's set.
+                v.trades_due = match a["trades_due"].as_u64() {
+                    Some(due) => (due & 0x1F) as u8,
+                    None if v.offers.iter().all(Option::is_none)
+                        && (v.wandering || !matches!(v.profession, Profession::None | Profession::Nitwit)) =>
+                    {
+                        if v.wandering { 1 } else { 1 << (v.level - 1) }
+                    }
+                    None => 0,
+                };
                 // Older saves could hold a promotion waiting on the merchant
                 // timer 26.3 no longer has; it lands now.
                 if a["promote_pending"] == true && a["promote"].as_f64().is_some_and(|t| t > 0.0) && v.level < 5 {
@@ -1169,6 +1905,9 @@ impl Entities {
                 m.equipment = super::equipment::load_mob_equipment(a, fresh, &super::equipment::Legacy::villager(a));
                 if kind == MobKind::WanderingTrader {
                     m.trader = Some(Box::new(super::wandering_trader::Trader::load(&a["trader"], p)?));
+                    // R13: `home_pos`/`home_radius` from `setHomeTo`.
+                    m.restrict =
+                        m.trader.as_ref().and_then(|t| t.home).map(|h| (h, super::wandering_trader::HOME_RADIUS));
                 }
                 m.villager = Some(Box::new(v));
                 Some(m)
@@ -1177,6 +1916,7 @@ impl Entities {
                 m.effects = crate::simulation::effects::Effects::deserialize(a["effects"].as_str().unwrap_or(""));
                 super::leash::load(&mut m, &a["identity"]);
                 m.riding = a["riding"].as_u64().and_then(|u| u32::try_from(u).ok());
+                m.restore_fall_distance(a["fall_distance"].as_f64().unwrap_or(0.0));
                 // v1.0 Track 3b: the uid it had, unless another mob has it.
                 if let Some(uid) = a["uid"].as_u64().and_then(|u| u32::try_from(u).ok()).filter(|&u| u != 0)
                     && !self.mobs.iter().any(|o| o.uid == uid)
@@ -1208,7 +1948,9 @@ pub fn level_offers(profession: Profession, level: u8) -> Vec<Offer> {
     trades::TRADES
         .iter()
         .filter(|(p, l, _)| *p == profession && *l == level)
-        .filter_map(|(_, _, d)| d.offer(0, d.types.first().copied().unwrap_or("plains")))
+        .filter_map(|(_, _, d)| {
+            d.offer(&mut crate::enchant::JavaRandom::new(0), d.types.first().copied().unwrap_or("plains"))
+        })
         .collect()
 }
 
@@ -1218,6 +1960,14 @@ mod tests {
     use crate::entity::{Ctx, PlayerId, Target};
     use crate::physics::BlockSource;
     use rustc_hash::FxHashMap;
+    /// R13: a `java.util.Random` standing in for a trade set's sequence.
+    fn jr(seed: u64) -> crate::enchant::JavaRandom {
+        crate::enchant::JavaRandom::new(seed as i64)
+    }
+    /// R13: draws the due trade sets from a fresh world's sequences (seed 0).
+    fn drawn(v: &mut Villager) {
+        v.fill_trades(&mut crate::world::loot::RandomSequences::default(), 0);
+    }
     struct VillageGrid {
         blocks: FxHashMap<IVec3, Block>,
         loaded: bool,
@@ -1262,6 +2012,13 @@ mod tests {
         e.village_timer = 0.0;
         e.village_upkeep(1.0, w);
     }
+    /// R13: `n` village passes of a second each (`AcquirePoi` waits for its
+    /// schedule, 20 to 39 ticks between runs).
+    fn steps(e: &mut Entities, w: &VillageGrid, n: usize) {
+        for _ in 0..n {
+            step(e, w);
+        }
+    }
     /// The table entry with Java id `id`.
     fn def(id: &str) -> &'static TradeDef {
         trades::TRADES.iter().find(|(_, _, d)| d.id == id).map(|(_, _, d)| d).unwrap()
@@ -1269,7 +2026,7 @@ mod tests {
     fn fixed() -> Villager {
         let mut v = Villager::new(1, 42);
         v.profession = Profession::Farmer;
-        v.offers[0] = def("farmer/1/wheat_emerald").offer(9, "plains");
+        v.offers[0] = def("farmer/1/wheat_emerald").offer(&mut jr(9), "plains");
         v
     }
     #[test]
@@ -1288,8 +2045,10 @@ mod tests {
             assert!((3..=6).contains(&xp) || i == 4 && (8..=11).contains(&xp));
         }
         // Java 26.3 `rewardTradeXp` promotes at once; the level-2 offers
-        // follow the first.
+        // follow the first, drawn from their trade set's world sequence (R13).
         assert_eq!((v.level, v.xp), (2, 10));
+        assert_eq!(v.trades_due, 0b10);
+        drawn(&mut v);
         assert_eq!(v.offers[0].unwrap().uses, 5);
         assert!(v.offers[1].is_some() && v.offers[2].is_some() && v.offers[3].is_none());
         assert_eq!(
@@ -1304,7 +2063,7 @@ mod tests {
     #[test]
     fn full_inventory_and_second_payment_leave_no_partial_trade() {
         let mut v = Villager::new(1, 6);
-        v.offers[0] = def("librarian/1/emerald_and_book_enchanted_book").offer(6, "plains");
+        v.offers[0] = def("librarian/1/emerald_and_book_enchanted_book").offer(&mut jr(6), "plains");
         let o = v.offers[0].unwrap();
         let mut inv = Inventory::default();
         inv.slots.fill(Some(Stack::new(Block::STONE, 64)));
@@ -1351,7 +2110,7 @@ mod tests {
     }
     #[test]
     fn special_prices_follow_update_special_prices() {
-        let o = def("farmer/1/wheat_emerald").offer(1, "plains").unwrap();
+        let o = def("farmer/1/wheat_emerald").offer(&mut jr(1), "plains").unwrap();
         assert_eq!(special_price_diff(o, 0, None), 0);
         assert_eq!(special_price_diff(o, 100, None), -5);
         assert_eq!(special_price_diff(o, -100, None), 5);
@@ -1359,7 +2118,7 @@ mod tests {
         assert_eq!(special_price_diff(o, 0, Some(0)), -6);
         assert_eq!(special_price_diff(o, 0, Some(4)), -11);
         // At least one off for cheap offers.
-        let bread = def("farmer/1/emerald_bread").offer(1, "plains").unwrap();
+        let bread = def("farmer/1/emerald_bread").offer(&mut jr(1), "plains").unwrap();
         assert_eq!(special_price_diff(bread, 0, Some(0)), -1);
         // The clamp applies once, after demand and the special price.
         let mut hot = o;
@@ -1374,16 +2133,31 @@ mod tests {
         let p = IVec3::new(2, 0, 0);
         w.blocks.insert(p, Block::COMPOSTER);
         let mut e = Entities::new(4);
-        e.spawn(MobKind::Villager, DVec3::ZERO);
+        // R13: villager 0 stands within 2 blocks of the site's centre, so
+        // `AssignProfessionFromJobSite` follows its claim at once; villager
+        // 1, a baby, never claims a job site (`AcquirePoi`'s `onlyIfAdult`).
+        e.spawn(MobKind::Villager, DVec3::new(2.5, 0.0, 1.5));
         e.spawn(MobKind::Villager, DVec3::new(1.0, 0.0, 0.0));
-        step(&mut e, &w);
-        assert_eq!(e.mobs.iter().filter(|m| m.villager.as_ref().unwrap().job == Some(p)).count(), 1);
+        e.mobs[1].age = -24000;
+        steps(&mut e, &w, 3);
+        let claims = |e: &Entities| {
+            e.mobs
+                .iter()
+                .filter(|m| {
+                    let v = m.villager.as_ref().unwrap();
+                    v.job == Some(p) || v.potential_job == Some(p)
+                })
+                .count()
+        };
+        assert_eq!(claims(&e), 1);
+        assert_eq!(e.mobs[0].villager.as_ref().unwrap().job, Some(p));
         assert_eq!(e.mobs[0].villager.as_ref().unwrap().profession, Profession::Farmer);
         w.blocks.remove(&p);
         step(&mut e, &w);
         assert_eq!(e.mobs[0].villager.as_ref().unwrap().profession, Profession::None);
         w.blocks.insert(p, Block::COMPOSTER);
-        step(&mut e, &w);
+        steps(&mut e, &w, 3);
+        assert_eq!(e.mobs[0].villager.as_ref().unwrap().profession, Profession::Farmer);
         e.mobs[0].villager.as_mut().unwrap().xp = 2;
         w.blocks.insert(p, Block::LECTERN);
         step(&mut e, &w);
@@ -1403,7 +2177,8 @@ mod tests {
         let mut e = Entities::new(1);
         e.spawn(MobKind::Villager, DVec3::new(0.5, 0.6, 0.5));
         e.village_time = 0.6;
-        step(&mut e, &w);
+        // R13: `AcquirePoi` runs on its schedule (the first pass sets it).
+        steps(&mut e, &w, 2);
         assert_eq!(e.mobs[0].villager.as_ref().unwrap().home, Some(bed));
         assert!(e.mobs[0].villager.as_ref().unwrap().sleeping);
         e.spawn(MobKind::Zombie, DVec3::new(2.0, 0.0, 0.0));
@@ -1411,56 +2186,31 @@ mod tests {
         let v = e.mobs[0].villager.as_ref().unwrap();
         assert!(v.fleeing);
         assert!(!v.sleeping);
-        assert!(v.goal.unwrap().x < 0.5);
+        // R13b: the panic package walks away from the hostile it knows
+        // (`Mob::panic_walk`), not the village pass.
+        assert!(v.goal.is_none());
+        assert_eq!(v.hostile.map(|h| h.1), Some(DVec3::new(2.0, 0.0, 0.0)));
         e.mobs.pop();
         e.village_time = 0.25;
         step(&mut e, &w);
         assert!(!e.mobs[0].villager.as_ref().unwrap().sleeping);
     }
     #[test]
-    fn farmers_walk_to_ripe_crops_near_their_composter_and_harvest_them() {
-        let mut w = grid();
-        let job = IVec3::new(0, 1, 0);
-        w.blocks.insert(job, Block::COMPOSTER);
-        let ripe = IVec3::new(4, 1, 1);
-        let young = IVec3::new(-3, 1, 0);
-        for (cell, stage) in [(ripe, 7), (young, 3)] {
-            w.blocks.insert(cell - IVec3::Y, Block::FARMLAND);
-            w.blocks.insert(cell, Block::wheat(stage));
-        }
-        let mut e = Entities::new(1);
-        e.spawn(MobKind::Villager, DVec3::new(0.5, 1.0, 0.5));
-        e.village_time = 0.2;
-        let events = |e: &mut Entities| {
-            step(e, &w);
-            std::mem::take(&mut e.pending_sounds)
-        };
-        assert!(events(&mut e).is_empty(), "claims the composter first; the crop is out of reach");
-        let v = e.mobs[0].villager.as_ref().unwrap();
-        assert_eq!(v.profession, Profession::Farmer);
-        assert_eq!(v.goal, Some(ripe.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)), "heads for the ripe wheat only");
-        e.mobs[0].pos = DVec3::new(3.7, 1.0, 1.5);
-        assert!(matches!(events(&mut e)[..], [EntityEvent::VillagerHarvest { cell }] if cell == ripe));
-        // Off shift or with mobGriefing off, the crops are left alone.
-        e.village_time = 0.6;
-        assert!(events(&mut e).is_empty());
-        e.village_time = 0.2;
-        e.villager_griefing = false;
-        assert!(events(&mut e).is_empty());
-    }
-    #[test]
     fn farmers_recognize_beetroot_age_three_but_do_not_harvest_stems() {
         let mut w = grid();
-        let job = IVec3::new(0, 1, 0);
         let young = IVec3::new(1, 1, 0);
         let ripe = IVec3::new(3, 1, 0);
         w.blocks.insert(young - IVec3::Y, Block::FARMLAND);
         w.blocks.insert(young, Block::crop(crate::world::block::Crop::Beetroot, 2));
         w.blocks.insert(ripe - IVec3::Y, Block::FARMLAND);
         w.blocks.insert(ripe, Block::crop(crate::world::block::Crop::Beetroot, 3));
-        assert_eq!(ripe_crop(&w, job, job.as_dvec3()), Some(ripe));
+        // v1.0 gap Track 2f: `HarvestFarmland.validPos` (a `CropBlock` at its
+        // maximum age, or air over farmland).
+        use super::super::mob::brain_walk::harvestable;
+        assert!(harvestable(&w, ripe));
+        assert!(!harvestable(&w, young));
         w.blocks.insert(ripe, crate::world::crops::stem_block(crate::world::crops::Fruit::Melon, 7));
-        assert_eq!(ripe_crop(&w, job, job.as_dvec3()), None);
+        assert!(!harvestable(&w, ripe));
     }
     #[test]
     fn sleeping_villagers_lie_on_the_head_half_with_their_head_on_the_pillow() {
@@ -1472,7 +2222,7 @@ mod tests {
             let mut e = Entities::new(1);
             e.spawn(MobKind::Villager, DVec3::new(0.7, 0.6, 0.4));
             e.village_time = 0.6;
-            step(&mut e, &w);
+            steps(&mut e, &w, 2);
             let m = &e.mobs[0];
             assert!(m.villager.as_ref().unwrap().sleeping);
             assert_eq!(m.pos, DVec3::new(0.5, Block::BED_FOOT.height(), 0.5));
@@ -1495,6 +2245,7 @@ mod tests {
         v.level = 3;
         v.xp = 80;
         v.unlock();
+        drawn(v);
         v.offers[0].as_mut().unwrap().uses = 2;
         v.restock_day = 7;
         v.restocks = 2;
@@ -1536,13 +2287,17 @@ mod tests {
         {
             let mut v = Villager::new(1, 999);
             v.set_profession(p);
+            assert!(v.offers.iter().flatten().count() == 0, "{p:?} draws on the world pass");
+            drawn(&mut v);
             assert!(v.offers.iter().flatten().count() > 0, "{p:?}");
             let mut again = Villager::new(1, 999);
             again.set_profession(p);
+            drawn(&mut again);
             assert_eq!(v.offers, again.offers);
             for l in 2..=5 {
                 v.level = l;
                 v.unlock();
+                drawn(&mut v);
             }
             for o in v.offers.iter().flatten() {
                 assert!(o.cost.count > 0 && o.cost.count <= o.cost.max());
@@ -1550,13 +2305,13 @@ mod tests {
                 assert!(o.xp > 0);
             }
         }
-        let farmer = def("farmer/1/wheat_emerald").offer(4, "plains").unwrap();
+        let farmer = def("farmer/1/wheat_emerald").offer(&mut jr(4), "plains").unwrap();
         assert_eq!((farmer.cost.count, farmer.output.item, farmer.max_uses, farmer.xp), (20, Item::EMERALD, 16, 2));
-        let enchanted = def("toolsmith/5/emerald_enchanted_diamond_pickaxe").offer(4, "plains").unwrap();
+        let enchanted = def("toolsmith/5/emerald_enchanted_diamond_pickaxe").offer(&mut jr(4), "plains").unwrap();
         assert!(!enchanted.output.enchants.is_empty());
         assert!((18..=32).contains(&enchanted.cost.count));
         // `toItemCost` clamps to the stack size: one book and quill, not two.
-        let books = def("librarian/4/writable_book_emerald").offer(4, "plains").unwrap();
+        let books = def("librarian/4/writable_book_emerald").offer(&mut jr(4), "plains").unwrap();
         assert_eq!(books.cost, Stack::new(Item::WRITABLE_BOOK, 1));
     }
     /// Java 26.3 `villager_trade/cleric/5/emerald_experience_bottle.json`:
@@ -1578,6 +2333,7 @@ mod tests {
             for l in 2..=5 {
                 v.level = l;
                 v.unlock();
+                drawn(&mut v);
             }
             let offer = v
                 .offers
@@ -1599,7 +2355,7 @@ mod tests {
     fn master_fletcher_crossbows_have_their_enchantment() {
         let def = def("fletcher/5/emerald_enchanted_crossbow");
         for seed in 0..100 {
-            let offer = def.offer(seed, "plains").unwrap();
+            let offer = def.offer(&mut jr(seed), "plains").unwrap();
             assert_eq!(offer.output.item, Item::CROSSBOW);
             // `enchant_with_levels` over `#on_traded_equipment`, discarded unless enchanted.
             assert!(!offer.output.enchants.is_empty());
@@ -1698,29 +2454,41 @@ mod tests {
         assert!(!restored.mobs[2].baby);
     }
     #[test]
-    fn villagers_share_excess_and_obey_pickup_gamerule() {
+    fn villagers_pick_up_what_java_wants_and_obey_the_gamerule() {
+        // v1.0 gap Track 2g: `Villager.wantsToPickUp`: `VILLAGER_PICKS_UP`
+        // (seeds, bread, wheat, beetroots), villager food, and the farmer's
+        // requested items (bone meal); nothing else.
         let w = grid();
         let mut e = Entities::new(8);
         e.spawn(MobKind::Villager, DVec3::ZERO);
-        e.spawn(MobKind::Villager, DVec3::X);
-        e.mobs[0].villager.as_mut().unwrap().food[0] = Some(Stack::new(Item::BREAD, 6));
-        e.breed_villagers(&w);
-        assert_eq!(e.mobs[1].villager.as_ref().unwrap().food_points(), 0, "small stacks are not shared");
-        e.mobs[0].villager.as_mut().unwrap().food[0] = Some(Stack::new(Item::CARROT, 36));
-        e.breed_villagers(&w);
-        assert_eq!(e.mobs[0].villager.as_ref().unwrap().food_points(), 18);
-        assert_eq!(e.mobs[1].villager.as_ref().unwrap().food_points(), 18);
-        e.mobs[0].villager.as_mut().unwrap().food = [None; 8];
-        e.mobs[1].villager.as_mut().unwrap().food = [None; 8];
-        e.drop_from_block(Stack::new(Item::POTATO, 12), IVec3::ZERO);
-        e.items[0].pickup_delay = 0.0;
+        for item in [Item::POTATO, Item::WHEAT_SEEDS, Item::BONE_MEAL, Item::IRON_INGOT] {
+            e.drop_from_block(Stack::new(item, 12), IVec3::ZERO);
+        }
+        for it in &mut e.items {
+            it.pickup_delay = 0.0;
+        }
         e.villager_griefing = false;
-        e.breed_villagers(&w);
-        assert_eq!(e.items[0].stack.count, 12);
+        e.villager_pickup(&w);
+        assert_eq!(e.items.len(), 4, "mobGriefing off: nothing is picked up");
         e.villager_griefing = true;
-        e.breed_villagers(&w);
-        assert!(e.items.is_empty());
-        assert_eq!(e.mobs.iter().map(|m| m.villager.as_ref().unwrap().food_points()).sum::<u16>(), 12);
+        e.villager_pickup(&w);
+        let left: Vec<Item> = e.items.iter().map(|i| i.stack.item).collect();
+        assert_eq!(left, [Item::BONE_MEAL, Item::IRON_INGOT], "an unemployed villager wants no bone meal");
+        let v = e.mobs[0].villager.as_ref().unwrap();
+        assert_eq!((v.count_item(Item::POTATO), v.count_item(Item::WHEAT_SEEDS)), (12, 12));
+        assert_eq!(v.food_points(), 12, "seeds aren't food");
+        e.mobs[0].villager.as_mut().unwrap().set_profession(Profession::Farmer);
+        e.villager_pickup(&w);
+        assert_eq!(e.items.iter().map(|i| i.stack.item).collect::<Vec<_>>(), [Item::IRON_INGOT]);
+        assert_eq!(e.mobs[0].villager.as_ref().unwrap().count_item(Item::BONE_MEAL), 12);
+        // Breeding eats only the food, and the inventory saves and loads.
+        let v = e.mobs[0].villager.as_mut().unwrap();
+        v.eat_for_breeding();
+        assert_eq!((v.count_item(Item::POTATO), v.count_item(Item::WHEAT_SEEDS)), (0, 12));
+        let mut restored = Entities::new(8);
+        restored.load_villagers(&e.villagers_to_string());
+        let v = restored.mobs[0].villager.as_ref().unwrap();
+        assert_eq!((v.count_item(Item::WHEAT_SEEDS), v.count_item(Item::BONE_MEAL)), (12, 12));
     }
     #[test]
     fn breeding_requires_food_free_bed_and_two_blocks_headroom() {
@@ -1789,12 +2557,24 @@ mod tests {
 #[cfg(test)]
 #[path = "villager_fixture_tests.rs"]
 mod fixture_tests;
+#[cfg(test)]
+#[path = "villager_r13_tests.rs"]
+mod r13_tests;
+#[cfg(test)]
+#[path = "villager_r13b_tests.rs"]
+mod r13b_tests;
 
 #[cfg(test)]
 mod map_tests {
     use super::*;
     use crate::world::{World, terrain::Generator};
     use std::sync::Arc;
+    fn jr(seed: u64) -> crate::enchant::JavaRandom {
+        crate::enchant::JavaRandom::new(seed as i64)
+    }
+    fn drawn(v: &mut Villager) {
+        v.fill_trades(&mut crate::world::loot::RandomSequences::default(), 0);
+    }
     #[test]
     fn cartographer_explorer_offer_points_at_located_monument_and_reloads() {
         let generator = Arc::new(Generator::new(42));
@@ -1809,7 +2589,7 @@ mod map_tests {
             .iter()
             .find(|(_, _, d)| d.id == "cartographer/3/emerald_and_compass_ocean_monument_map")
             .unwrap();
-        v.push_offer(monument.2.offer(1, "desert").unwrap());
+        v.push_offer(monument.2.offer(&mut jr(1), "desert").unwrap());
         let id = v.id;
         entities.prepare_merchant_maps(&mut world, id);
         let offer = entities.mobs[0]
@@ -1850,6 +2630,7 @@ mod map_tests {
         v.set_profession(Profession::Cartographer);
         v.level = 5;
         v.unlock();
+        drawn(v);
         let id = v.id;
         entities.prepare_merchant_maps(&mut world, id);
         let map = crate::world::explorer_maps::WOODLAND_MANSION_MAP;
@@ -1873,6 +2654,7 @@ mod map_tests {
         v.set_profession(Profession::Cartographer);
         v.level = 5;
         v.unlock();
+        drawn(v);
         let id = v.id;
         let map = crate::world::explorer_maps::WOODLAND_MANSION_MAP;
         let index = v.offers.iter().position(|o| o.is_some_and(|o| o.output.item == map)).unwrap();
@@ -2009,6 +2791,47 @@ mod resident_tests {
         assert!(reloaded.mobs.is_empty(), "a reloaded world respawned {:?}", reloaded.mobs.len());
     }
 
+    /// R8c: loaded but not ticking (beyond the simulation distance), a
+    /// generation 7 village's residents arrive with their chunk, as Java's
+    /// `postProcess` adds them; earlier generations wait for the tick.
+    #[test]
+    fn generation_7_residents_arrive_with_their_chunk() {
+        struct Far(Vec<(IVec3, Resident)>, bool);
+        impl crate::physics::BlockSource for Far {
+            fn block(&self, _: IVec3) -> Option<Block> {
+                Some(Block::AIR)
+            }
+        }
+        impl MobWorld for Far {
+            fn loaded(&self, _: IVec3) -> bool {
+                true
+            }
+            fn entity_ticking(&self, _: IVec3) -> bool {
+                false
+            }
+            fn surface(&self, _: i32, _: i32) -> Option<i32> {
+                Some(-1)
+            }
+            fn exposed(&self, _: IVec3) -> bool {
+                true
+            }
+            fn village_residents(&self, visit: &mut dyn FnMut(IVec3, Resident)) {
+                for &(p, r) in &self.0 {
+                    visit(p, r)
+                }
+            }
+            fn structure_entities_with_chunk(&self) -> bool {
+                self.1
+            }
+        }
+        let residents = vec![(IVec3::new(0, 0, 0), Resident::parse("villager:none:plains").unwrap())];
+        let mut e = Entities::new(7);
+        e.populate_village_residents(&Far(residents.clone(), false), Difficulty::Normal);
+        assert!(e.mobs.is_empty(), "generations 4 to 6 wait for the cell to tick");
+        e.populate_village_residents(&Far(residents, true), Difficulty::Normal);
+        assert_eq!(e.mobs.len(), 1);
+    }
+
     #[test]
     fn residents_parse_every_java_spawn_piece() {
         assert_eq!(Resident::parse("villager:none:snow:baby"), Some(Resident::Villager { nitwit: false, baby: true }));
@@ -2022,5 +2845,80 @@ mod resident_tests {
         assert_eq!(Resident::parse("pig:persistent"), Some(Resident::Pig));
         assert_eq!(Resident::parse("armor_stand"), Some(Resident::ArmorStand));
         assert_eq!(Resident::parse("parrot"), None);
+    }
+}
+
+#[cfg(test)]
+mod merchant_menu_tests {
+    use super::*;
+    use crate::entity::PlayerId;
+
+    fn offer(cost: Stack, second: Option<Stack>, output: Stack) -> Offer {
+        Offer { cost, second, output, uses: 0, max_uses: 12, xp: 5, demand: 0, multiplier: 0.05 }
+    }
+
+    fn farmer() -> Villager {
+        let mut v = Villager::new(3, 9);
+        v.profession = Profession::Farmer;
+        v.offers[0] = Some(offer(Stack::new(Item::EMERALD, 1), None, Stack::new(Item::BREAD, 6)));
+        v.offers[2] = Some(offer(Stack::new(Item::EMERALD, 1), None, Stack::new(Item::APPLE, 4)));
+        v.offers[3] =
+            Some(offer(Stack::new(Item::EMERALD, 3), Some(Stack::new(Item::BOOK, 1)), Stack::new(Item::PAPER, 9)));
+        v
+    }
+
+    #[test]
+    fn the_selection_hint_past_the_first_offer_checks_only_that_offer() {
+        let v = farmer();
+        let pay = [Some(Stack::new(Item::EMERALD, 4)), None];
+        let host = PlayerId::HOST;
+        // No hint, or the first offer's: the first offer the slots pay for.
+        assert_eq!(v.sell_item(pay, None, host), (Some((0, false)), Some(Stack::new(Item::BREAD, 6))));
+        assert_eq!(v.sell_item(pay, Some(0), host).1, Some(Stack::new(Item::BREAD, 6)));
+        // The apple offer (list position 1) is the hint: only it.
+        assert_eq!(v.sell_item(pay, Some(2), host), (Some((2, false)), Some(Stack::new(Item::APPLE, 4))));
+        // The paper offer needs its book: nothing, though bread is paid for.
+        assert_eq!(v.sell_item(pay, Some(3), host), (None, None));
+        let with_book = [Some(Stack::new(Item::BOOK, 1)), Some(Stack::new(Item::EMERALD, 3))];
+        // Swapped slots pay too (`getRecipeFor(buyB, buyA)`).
+        assert_eq!(v.sell_item(with_book, Some(3), host), (Some((3, true)), Some(Stack::new(Item::PAPER, 9))));
+        assert!(!v.satisfied_by(3, Some(Stack::new(Item::EMERALD, 2)), Some(Stack::new(Item::BOOK, 1)), host));
+    }
+
+    #[test]
+    fn taking_from_the_payment_slots_shrinks_them_by_the_price_and_counts_the_trade() {
+        let mut v = farmer();
+        // Alone, so no other one-emerald offer answers the payment.
+        v.offers[2] = None;
+        v.offers[0].as_mut().unwrap().demand = 40;
+        // Demand raises the price: 1 + floor(1 * 40 * 0.05) = 3.
+        assert_eq!(v.priced(v.offers[0].unwrap()).count, 3);
+        let mut pay = [Some(Stack::new(Item::EMERALD, 2)), None];
+        assert_eq!(v.take_from_payment(&mut pay, None, PlayerId::HOST), None);
+        pay[0] = Some(Stack::new(Item::EMERALD, 5));
+        let (result, xp) = v.take_from_payment(&mut pay, None, PlayerId::HOST).unwrap();
+        assert_eq!(result, Stack::new(Item::BREAD, 6));
+        assert!((3..=6).contains(&xp));
+        assert_eq!(pay, [Some(Stack::new(Item::EMERALD, 2)), None]);
+        assert_eq!(v.offers[0].unwrap().uses, 1);
+        assert_eq!(v.xp, 5);
+        // Out of stock: the offer stays active with no result.
+        v.offers[0].as_mut().unwrap().uses = 12;
+        assert_eq!(
+            v.sell_item([Some(Stack::new(Item::EMERALD, 9)), None], None, PlayerId::HOST),
+            (Some((0, false)), None)
+        );
+    }
+
+    #[test]
+    fn a_guest_copy_shows_the_prices_its_host_sent() {
+        let mut v = farmer();
+        let o = v.offers[3].unwrap();
+        assert_eq!(v.priced_for(o, PlayerId(4)).count, 3);
+        let mut prices = [0; 10];
+        prices[3] = 1;
+        v.view_prices = Some(prices);
+        assert_eq!(v.priced_for(o, PlayerId(4)).count, 1);
+        assert_eq!(v.priced_for(v.offers[0].unwrap(), PlayerId(4)).count, 1);
     }
 }

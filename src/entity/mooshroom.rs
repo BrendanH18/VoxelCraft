@@ -35,6 +35,8 @@ impl Mob {
             && let Some(s) = &mut self.mooshroom
         {
             s.brown = !s.brown;
+            // R16c: `MushroomCow.thunderHit`'s `MOOSHROOM_CONVERT` (2, 1).
+            self.cry_after = Some(super::MobSound::Event(crate::event_cues::Cue::MooshroomConvert));
         }
     }
 }
@@ -125,8 +127,16 @@ impl Entities {
         }
         let s = m.mooshroom.as_mut()?;
         if item == Item::BOWL {
+            // R16b: `MushroomCow.mobInteract`'s milking sound at the mooshroom.
+            let cue = if s.stew != 0 {
+                crate::event_cues::Cue::MooshroomSuspiciousMilk
+            } else {
+                crate::event_cues::Cue::MooshroomMilk
+            };
             let result =
                 if s.stew != 0 { stew(std::mem::take(&mut s.stew)) } else { Stack::new(Item::MUSHROOM_STEW, 1) };
+            let at = m.pos + glam::DVec3::Y;
+            self.play_cue_at(cue, at);
             return Some(Use::Exchange(result));
         }
         if item == Item::BUCKET {
@@ -155,6 +165,14 @@ impl Entities {
                 s.stew = code;
             }
             let kind = if consume { crate::particles::Kind::Effect } else { crate::particles::Kind::Smoke };
+            // R16b: a flower it takes: `MOOSHROOM_EAT` at 2 and 1.
+            if consume {
+                let at = m.pos + glam::DVec3::Y;
+                self.pending_sounds.push(super::EntityEvent::Sound {
+                    sound: super::MobSound::Event(crate::event_cues::Cue::MooshroomEat),
+                    pos: at,
+                });
+            }
             self.particles.push(crate::particles::Request::Burst(crate::particles::Burst::new(
                 kind,
                 m.pos + glam::DVec3::Y,

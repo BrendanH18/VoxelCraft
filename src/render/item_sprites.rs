@@ -16,24 +16,24 @@ const HANDLE: [u8; 3] = [137, 103, 39];
 const HANDLE_DARK: [u8; 3] = [86, 64, 26];
 
 /// Pixel centre, so shapes are symmetric on the 16x16 grid.
-fn centre(x: i32, y: i32) -> (f32, f32) {
+pub(super) fn centre(x: i32, y: i32) -> (f32, f32) {
     (x as f32 + 0.5, y as f32 + 0.5)
 }
 
 /// Deterministic sprite noise; `variation` picks an independent pattern.
 /// A procedural graphics helper with no cryptographic purpose.
-fn noise(x: i32, y: i32, variation: u64) -> f32 {
+pub(super) fn noise(x: i32, y: i32, variation: u64) -> f32 {
     hash_f(x, y, 0, 0x17E3 ^ variation)
 }
 
-fn tint(c: [u8; 3], f: f32) -> Rgba {
+pub(super) fn tint(c: [u8; 3], f: f32) -> Rgba {
     let s = |v: u8| (v as f32 * f).clamp(0.0, 255.0) as u8;
     [s(c[0]), s(c[1]), s(c[2]), 255]
 }
 
 /// Shades a pixel of a filled shape: a highlight where the shape's top or
 /// left edge is, a dark rim on its bottom and right edges.
-fn shaded(inside: &dyn Fn(i32, i32) -> bool, x: i32, y: i32, c: [u8; 3], grain: f32) -> Option<Rgba> {
+pub(super) fn shaded(inside: &dyn Fn(i32, i32) -> bool, x: i32, y: i32, c: [u8; 3], grain: f32) -> Option<Rgba> {
     if !inside(x, y) {
         return None;
     }
@@ -116,7 +116,9 @@ fn weapon(i: u8, x: i32, y: i32) -> Option<Rgba> {
             if let Some(p) = shaded(&blade, x, y, c, 0.05) {
                 return Some(if u == 15 && (8..=13).contains(&v) { tint(c, 1.25) } else { p });
             }
-            handle(x, y, 0, 8)
+            // v1.0 gap track 6: the shaft runs into the head (it stopped
+            // six pixels short, leaving the head floating).
+            handle(x, y, 0, 11)
         }
     }
 }
@@ -163,7 +165,8 @@ fn tool(kind: ToolKind, tier: Tier, x: i32, y: i32) -> Option<Rgba> {
     }
     let top = match kind {
         ToolKind::Sword => -1,
-        ToolKind::Shovel => 8,
+        // v1.0 gap track 6: up into the blade (a pixel short before).
+        ToolKind::Shovel => 9,
         ToolKind::Pickaxe => 9,
         ToolKind::Hoe | ToolKind::Axe => 11,
     };
@@ -603,9 +606,11 @@ pub fn pixel(sprite: Sprite, x: usize, y: usize) -> Rgba {
                 Some(tint([232, 188, 52], 1.0))
             }
         }
-        Sprite::Crossbow { loaded } => {
+        Sprite::Crossbow { .. } | Sprite::CrossbowFirework => {
             // A stock along the diagonal with a bowed limb across its top end.
             // `s` runs along the stock toward the top right, `k` across it.
+            let rocket = sprite == Sprite::CrossbowFirework;
+            let loaded = rocket || matches!(sprite, Sprite::Crossbow { loaded: true });
             let (s, k) = ((x - y) as f32, (x + y - 15) as f32);
             let limb = |x: i32, y: i32| {
                 let (s, k) = ((x - y) as f32, (x + y - 15) as f32);
@@ -617,8 +622,21 @@ pub fn pixel(sprite: Sprite, x: usize, y: usize) -> Rgba {
             } else {
                 k.abs() <= 6.0 && (s - 3.0).abs() <= 0.5
             };
-            let bolt = loaded && k == 0.0 && (-3.0..=9.0).contains(&s);
-            if bolt {
+            let bolt = loaded && !rocket && k == 0.0 && (-3.0..=9.0).contains(&s);
+            // v1.0 second gap round R3: `crossbow_firework` holds a rocket
+            // instead: a red paper tube with a white band and a pointed
+            // nose, wider than an arrow, along the stock.
+            let nose = s >= 7.0;
+            let tube = rocket && k.abs() <= 1.0 && (-3.0..=9.0).contains(&s) && (!nose || k == 0.0);
+            if tube {
+                Some(if nose {
+                    tint([214, 214, 220], 1.0)
+                } else if (2.0..=3.0).contains(&s) {
+                    tint([236, 236, 236], 1.0)
+                } else {
+                    tint([186, 40, 36], if k == 0.0 { 1.05 } else { 0.85 })
+                })
+            } else if bolt {
                 Some(if s >= 7.0 { tint([190, 190, 196], 1.0) } else { tint([150, 112, 60], 1.05) })
             } else if limb(x, y) {
                 shaded(&limb, x, y, [96, 96, 104], 0.05)
@@ -1040,6 +1058,38 @@ pub fn pixel(sprite: Sprite, x: usize, y: usize) -> Rgba {
             } else if pouch(x, y) {
                 let seam = x == 8 && (9..=14).contains(&y);
                 shaded(&pouch, x, y, c, 0.06).map(|p| if seam { tint(c, 0.74) } else { p })
+            } else {
+                None
+            }
+        }
+        Sprite::BundleOpenBack(c) => {
+            // Original v1.0 icon: the open pouch's far rim and its dark
+            // inside, drawn behind the stack the bundle holds up.
+            let (px, py) = centre(x, y);
+            let mouth = ((px - 8.0) / 6.2).powi(2) + ((py - 8.4) / 3.4).powi(2);
+            if mouth > 1.0 || py > 10.5 {
+                None
+            } else if mouth > 0.62 && py < 8.4 {
+                Some(tint(c, if x <= 7 { 1.12 } else { 0.98 }))
+            } else {
+                Some(tint(c, 0.34))
+            }
+        }
+        Sprite::BundleOpenFront(c) => {
+            // Original v1.0 icon: the pouch's front, rounded below a pale
+            // frilled near rim, with the string tie hanging at its side;
+            // it covers the lower part of the stack held up in it.
+            let body = |x: i32, y: i32| {
+                let (px, py) = centre(x, y);
+                ((px - 8.0) / 6.6).powi(2) + ((py - 10.9) / 4.6).powi(2) <= 1.0 && y >= 9
+            };
+            if (x == 13 && (9..=11).contains(&y)) || (x == 14 && y == 12) {
+                Some(tint([214, 196, 150], 0.95))
+            } else if body(x, y) && y == 9 {
+                Some(tint(c, if (x + y) % 3 == 0 { 1.25 } else { 1.12 }))
+            } else if body(x, y) {
+                let seam = x == 8 && (11..=14).contains(&y);
+                shaded(&body, x, y, c, 0.06).map(|p| if seam { tint(c, 0.74) } else { p })
             } else {
                 None
             }

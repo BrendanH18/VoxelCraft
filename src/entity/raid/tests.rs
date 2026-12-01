@@ -73,6 +73,9 @@ fn village(e: &mut Entities) -> Village {
         let v = e.mobs.last_mut().unwrap().villager.as_mut().unwrap();
         v.home = Some(bed);
         v.set_profession([Profession::Armorer, Profession::Farmer, Profession::Librarian, Profession::Fletcher][i]);
+        // R13: they have traded, so `ResetProfession` keeps their
+        // professions without a job site.
+        v.xp = 1;
     }
     let mut grid = Grid::flat(FLOOR);
     for &(p, b) in &pois {
@@ -334,6 +337,7 @@ fn hero_of_the_village_cuts_villager_prices() {
     e.spawn(MobKind::Villager, DVec3::ZERO);
     let v = e.mobs[0].villager.as_mut().unwrap();
     v.set_profession(Profession::Farmer);
+    v.fill_trades(&mut crate::world::loot::RandomSequences::default(), 0);
     let offer = v.offers.iter().flatten().next().copied().unwrap();
     let plain = v.priced_for(offer, PlayerId::HOST).count;
     v.heroes = vec![(PlayerId::HOST, 0)];
@@ -851,8 +855,11 @@ fn a_ringing_bell_lights_up_nearby_raiders() {
         }
     }
     assert!(resonated);
+    // The mob of `kind` nearest where it was spawned (the cow may stroll).
     let glowing = |kind: MobKind, x: f64| {
-        e.mobs.iter().find(|m| m.kind == kind && (m.pos.x - x).abs() < 3.0).unwrap().effects.has(Effect::Glowing)
+        let off = |m: &&Mob| (m.pos.x - x).abs();
+        let m = e.mobs.iter().filter(|m| m.kind == kind).min_by(|a, b| off(a).total_cmp(&off(b))).unwrap();
+        m.effects.has(Effect::Glowing)
     };
     assert!(glowing(MobKind::Pillager, 20.5), "within 48");
     assert!(glowing(MobKind::Vindicator, 40.5), "within 48");
@@ -944,7 +951,11 @@ fn bar_titles_round_trip_and_read_like_java() {
 fn the_wave_horn_reaches_each_player_in_range_once() {
     let guest = PlayerId(2);
     let guest_pos = DVec3::new(0.5, f64::from(FLOOR), 0.5);
-    for host_pos in [DVec3::new(150.5, f64::from(FLOOR), 0.5), DVec3::new(4.5, f64::from(FLOOR), 0.5)] {
+    // R13: the far host stands beyond any wave spawn: an early search's
+    // ring reaches about 104 blocks from the centre (`0.22 * 15 - 0.24`
+    // rings of 32 plus jitter), and a host within 64 of the wave hears the
+    // horn, so 150 blocks held only for one random stream.
+    for host_pos in [DVec3::new(250.5, f64::from(FLOOR), 0.5), DVec3::new(4.5, f64::from(FLOOR), 0.5)] {
         let mut e = Entities::new(21);
         let w = village(&mut e);
         e.difficulty = Difficulty::Easy;
@@ -1014,12 +1025,19 @@ fn raid_witches_heal_raiders_they_can_see() {
             break;
         }
         e.mobs[hurt].health = e.mobs[hurt].health.min(3.0);
+        // R12e: held where it stands; left alone it walks off to the
+        // village and the witch, on her own target goal now, loses it past
+        // her follow range (drinking Swiftness on the way, as Java's).
+        e.mobs[hurt].pos = DVec3::new(4.5, f64::from(FLOOR), 30.5);
+        e.mobs[hurt].vel = DVec3::ZERO;
     }
     let (_, potion) = thrown.expect("the witch threw a potion at the hurt vindicator");
     assert_eq!(potion, healing, "Healing at 4 health or less");
-    let r = &e.mobs[witch].illager.as_ref().unwrap().raider;
-    assert!(r.heal_target.is_none(), "it drops its target after the throw");
-    assert!(r.heal_cooldown > 0 && r.heal_cooldown <= WITCH_HEAL_COOLDOWN);
+    // R12e: the heal goal is the witch's own target goal now.
+    let h = e.mobs[witch].hostile_goals().expect("the witch's tables");
+    assert!(h.target.is_none(), "it drops its target after the throw");
+    // `reducedTickDelay(200)`, counted down a tick at a time.
+    assert!(h.witch.heal_cooldown > 0 && h.witch.heal_cooldown <= 100);
     assert!(e.mobs[loner].illager.is_none());
 }
 
@@ -1125,4 +1143,217 @@ fn raid_statistics_count_and_round_trip() {
     assert_eq!(Stats::parse(&text), s);
     assert_eq!(Stats::parse("raid_win=x,=3,Bad=1,raid_trigger=4").get(Stats::RAID_TRIGGER), 4);
     assert_eq!(Stats::parse("").get(Stats::RAID_WIN), 0);
+}
+
+// ------------------------------------------------------------ v1.0 R13b
+
+/// A pillager of raid `id` spawned as a raid's (`EVENT`) at `pos`.
+fn raider_in(e: &mut Entities, id: u32, pos: DVec3) -> usize {
+    e.raids_event_spawn = true;
+    e.spawn(MobKind::Pillager, pos);
+    e.raids_event_spawn = false;
+    let i = e.mobs.len() - 1;
+    join(e, i, id);
+    i
+}
+
+/// `Raider.die`: the hero is the player behind the killing damage
+/// (`source.getEntity()`), not a player who hit it before something else
+/// killed it.
+#[test]
+fn heroes_are_the_players_whose_damage_killed_the_raider() {
+    let mut e = Entities::new(131);
+    let w = village(&mut e);
+    let d = Difficulty::Normal;
+    e.difficulty = d;
+    let c = ctx(vec![player_at(DVec3::new(0.5, f64::from(FLOOR), 0.5))]);
+    let id = e.create_or_extend_raid(&w, PlayerId::HOST, IVec3::new(0, FLOOR, 0), 1, true).unwrap();
+    let a = raider_in(&mut e, id, DVec3::new(20.5, f64::from(FLOOR), 0.5));
+    let b = raider_in(&mut e, id, DVec3::new(-20.5, f64::from(FLOOR), 0.5));
+    tick(&mut e, &w, &c, d);
+    // The host hits `a`, then something without a source kills it.
+    e.hurt_by_player(a, 1.0, &[None, None], PlayerId::HOST);
+    let mut rng = Rng::new(7);
+    e.mobs[a].damage_cooldown = 0;
+    assert!(e.mobs[a].damage(1000.0, None, &mut rng), "the fall killed it");
+    tick(&mut e, &w, &c, d);
+    assert!(e.raids.get(id).unwrap().heroes.is_empty(), "a hit before the killing damage makes no hero");
+    // The host's own blow kills `b`.
+    e.hurt_by_player(b, 1000.0, &[None, None], PlayerId::HOST);
+    tick(&mut e, &w, &c, d);
+    assert_eq!(e.raids.get(id).unwrap().heroes, vec![PlayerId::HOST]);
+}
+
+/// Raiders stored with their unloaded chunk still count (and keep their
+/// health in the bar) until the raid's next `updateRaiders`, which takes
+/// them out with their health; one back before then is counted once.
+#[test]
+fn stored_raiders_count_until_the_raid_next_updates_its_raiders() {
+    let mut e = Entities::new(132);
+    let w = village(&mut e);
+    let d = Difficulty::Normal;
+    e.difficulty = d;
+    let c = ctx(vec![player_at(DVec3::new(0.5, f64::from(FLOOR), 0.5))]);
+    let id = e.create_or_extend_raid(&w, PlayerId::HOST, IVec3::new(0, FLOOR, 0), 1, true).unwrap();
+    let i = raider_in(&mut e, id, DVec3::new(30.5, f64::from(FLOOR), 0.5));
+    let health = e.mobs[i].health;
+    e.raids.raids.iter_mut().find(|r| r.id == id).unwrap().total_health = health;
+    // Its chunk unloads.
+    let m = e.mobs.remove(i);
+    e.raiders_departed(vec![(id, Departed { uid: m.uid, health, wave: 1, leader: false })]);
+    assert_eq!(e.raiders_alive(id), 1, "still counted");
+    assert!((e.raider_health(id) - health).abs() < 1e-4);
+    // Back before the check: counted once.
+    e.mobs.push(m);
+    e.raiders_returned();
+    assert_eq!(e.raiders_alive(id), 1);
+    assert!(e.raids.get(id).unwrap().departed.is_empty());
+    // Unloaded again: the next `updateRaiders` (every 20 ticks) removes it.
+    let uid = e.mobs.pop().unwrap().uid;
+    e.raiders_departed(vec![(id, Departed { uid, health, wave: 1, leader: false })]);
+    for _ in 0..20 {
+        tick(&mut e, &w, &c, d);
+    }
+    let raid = e.raids.get(id).unwrap();
+    assert!(raid.departed.is_empty(), "updateRaiders took it out");
+    assert_eq!(e.raiders_alive(id), 0);
+    assert!(raid.total_health.abs() < 1e-4, "with its health: {}", raid.total_health);
+}
+
+/// A raider's `noActionTime` grows by three a tick (`serverAiStep`'s one
+/// and `updateNoActionTime`'s two); any other mob's by one.
+#[test]
+fn raiders_no_action_time_grows_three_a_tick() {
+    let mut p = Mob::new(MobKind::Pillager, DVec3::ZERO, 0.0);
+    let mut cow = Mob::new(MobKind::Cow, DVec3::ZERO, 0.0);
+    p.idle = 20.0 * 0.05;
+    cow.idle = 20.0 * 0.05;
+    assert_eq!(no_action_ticks(&p), 60);
+    assert_eq!(no_action_time(&p), 60);
+    assert_eq!(no_action_time(&cow), 20);
+    // `Raids.canJoinRaid` and `updateRaiders` read 2400: 800 ticks idle.
+    p.idle = 800.0 * 0.05;
+    assert_eq!(no_action_ticks(&p), MAX_NO_ACTION_TIME);
+}
+
+/// `RaiderMoveThroughVillageGoal.canUse`: the raid tick offers the homes
+/// within 48 blocks on the raider's full updates; the goal draws a
+/// uniformly random one that it didn't visit, forgetting the oldest of
+/// more than three visited.
+#[test]
+fn the_village_walk_draws_a_random_unvisited_home() {
+    let mut e = Entities::new(133);
+    let w = village(&mut e);
+    let d = Difficulty::Normal;
+    e.difficulty = d;
+    let id = e.create_or_extend_raid(&w, PlayerId::HOST, IVec3::new(0, FLOOR, 0), 1, true).unwrap();
+    let i = raider_in(&mut e, id, DVec3::new(0.5, f64::from(FLOOR), 0.5));
+    e.refresh_villages(&w, true);
+    let homes = e.raids.villages.homes.clone();
+    assert_eq!(homes.len(), 4);
+    e.mobs[i].goals.ticks = 0;
+    e.raider_upkeep(&w);
+    let mut near = e.mobs[i].illager.as_ref().unwrap().raider.village_near.clone();
+    near.sort_by_key(|h| h.to_array());
+    assert_eq!(near, homes, "every bed within 48 blocks");
+    let mut rng = Rng::new(9);
+    let mut drawn = Vec::new();
+    for _ in 0..200 {
+        let mut visited = vec![homes[0]];
+        drawn.push(draw_village_home(&homes, &mut visited, &mut rng).unwrap());
+    }
+    assert!(!drawn.contains(&homes[0]), "a visited home isn't drawn");
+    for h in &homes[1..] {
+        assert!(drawn.contains(h), "{h} is drawn too");
+    }
+    // `updateVisited`: past three, the oldest goes.
+    let mut visited = homes.clone();
+    assert_eq!(draw_village_home(&homes, &mut visited, &mut rng), Some(homes[0]));
+    assert_eq!(visited, homes[1..].to_vec());
+}
+
+/// `HoldGroundAttackGoal`: a patrolling pillager with a target beyond 10
+/// blocks holds its ground and shouts the target to the raiders within 8;
+/// once the target is within 10 it turns aggressive, and stopping shouts
+/// `setAggressive(true)` to them.
+#[test]
+fn holding_ground_shouts_the_target_to_raiders_within_eight_blocks() {
+    let mut e = Entities::new(134);
+    let w = village(&mut e);
+    e.mobs.clear();
+    let d = Difficulty::Normal;
+    e.difficulty = d;
+    e.raids_event_spawn = true;
+    // The third is beyond 8 blocks and beyond its follow range of the
+    // player; a wall keeps the player out of the others' sight, so only a
+    // shout gives them the target.
+    for x in [0.5, 4.5, 40.5] {
+        e.spawn(MobKind::Pillager, DVec3::new(x, f64::from(FLOOR), 60.5));
+    }
+    e.raids_event_spawn = false;
+    let mut w = w;
+    for x in -12..=48 {
+        for y in FLOOR..FLOOR + 5 {
+            w.grid.set(IVec3::new(x, y, 70), Block::STONE);
+        }
+    }
+    e.mobs[0].illager.as_mut().unwrap().raider.patrolling = true;
+    e.mobs[0].move_ctl.target = Some(PlayerId::HOST);
+    let far = Target::new(PlayerId::HOST, DVec3::new(0.5, f64::from(FLOOR), 80.5), true);
+    let c = ctx(vec![far]);
+    for _ in 0..4 {
+        tick(&mut e, &w, &c, d);
+    }
+    assert!(e.mobs[0].illager.as_ref().unwrap().holding, "it holds its ground");
+    assert_eq!(e.mobs[1].move_ctl.target, Some(PlayerId::HOST), "the raider within 8 heard");
+    assert_ne!(e.mobs[2].move_ctl.target, Some(PlayerId::HOST), "the one 40 away didn't");
+    // The target comes within 10.
+    let near = Target::new(PlayerId::HOST, DVec3::new(0.5, f64::from(FLOOR), 66.5), true);
+    let c = ctx(vec![near]);
+    for _ in 0..4 {
+        tick(&mut e, &w, &c, d);
+    }
+    let a = e.mobs[0].illager.as_ref().unwrap();
+    assert!(!a.holding && a.aggressive, "it turned aggressive and stopped holding");
+    assert!(e.mobs[1].illager.as_ref().unwrap().aggressive, "and shouted it on");
+}
+
+/// `LocateHidingPlace` and `SetHiddenState`: after a bell a villager hides
+/// at a random home within 32 blocks (the first bed within reach when it
+/// stands at one), and sixteen ticks within 3 blocks of it end the hiding.
+#[test]
+fn villagers_hide_at_a_random_home_and_come_out_after_sixteen_ticks() {
+    let mut e = Entities::new(135);
+    let w = village(&mut e);
+    let homes: Vec<IVec3> = w.pois.iter().map(|p| p.0).collect();
+    let mut picked = Vec::new();
+    for _ in 0..60 {
+        e.mobs[0].pos = DVec3::new(0.5, f64::from(FLOOR), 0.5);
+        let v = e.mobs[0].villager.as_mut().unwrap();
+        v.bell_hide = 15.0;
+        (v.hide_at, v.hide_walk, v.hidden_ticks) = (None, false, 0);
+        e.villager_hiding(&w);
+        let v = e.mobs[0].villager.as_ref().unwrap();
+        let at = v.hide_at.expect("a hiding place");
+        assert!(homes.contains(&at));
+        assert!(v.hide_walk && v.goal.is_some() && v.goal_modifier == Some(0.625));
+        picked.push(at);
+    }
+    picked.sort_by_key(|p| p.to_array());
+    picked.dedup();
+    assert!(picked.len() > 1, "a random home each time: {picked:?}");
+    // Standing at a bed: that one, no walk; sixteen ticks there end it.
+    let bed = homes[0];
+    e.mobs[0].pos = bed.as_dvec3() + DVec3::new(0.5, 0.6, 0.5);
+    let v = e.mobs[0].villager.as_mut().unwrap();
+    (v.hide_at, v.hide_walk, v.hidden_ticks) = (None, false, 0);
+    e.villager_hiding(&w);
+    let v = e.mobs[0].villager.as_ref().unwrap();
+    assert_eq!((v.hide_at, v.hide_walk), (Some(bed), false));
+    for t in 1..=16 {
+        e.villager_hiding(&w);
+        let v = e.mobs[0].villager.as_ref().unwrap();
+        assert_eq!(v.bell_hide > 0.0, t < 16, "tick {t}");
+    }
+    assert!(e.mobs[0].villager.as_ref().unwrap().hide_at.is_none());
 }

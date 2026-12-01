@@ -39,8 +39,15 @@ pub(super) struct State {
     delay: u8,
     /// Server `gameTicks - destroyProgressStart`: held ticks since the target started.
     age: u32,
-    /// Server `hasDelayedDestroy`: a rejected stop-destroy and its elapsed ticks.
+    /// Server `hasDelayedDestroy`: a rejected stop-destroy's position and
+    /// `delayedTickStart` (the server tick its destroying started).
     delayed: Option<(IVec3, u32)>,
+    /// v1.0 R2: server `gameTicks`, counted once a tick by
+    /// [`PlayerSession::tick_server_destroy`] from the player's arrival or
+    /// respawn (a new `ServerPlayerGameMode`). Not saved, as in Java.
+    game_ticks: u32,
+    /// Server `destroyProgressStart`: `game_ticks` when the target started.
+    start_tick: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -81,7 +88,15 @@ impl PlayerSession {
     /// Releases the attack input (Java `stopDestroyBlock`): progress is lost,
     /// but a pending destroy delay is kept.
     pub fn cancel_mining(&mut self) {
-        self.mining = State { delay: self.mining.delay, delayed: self.mining.delayed, ..State::default() };
+        let State { delay, delayed, game_ticks, .. } = self.mining;
+        self.mining = State { delay, delayed, game_ticks, ..State::default() };
+    }
+
+    /// v1.0 R2: a respawn's new `ServerPlayerGameMode`: no delayed destroy
+    /// and the server's tick count from zero. The client's destroy delay
+    /// (`MultiPlayerGameMode`) carries over.
+    pub(super) fn reset_server_mining(&mut self) {
+        self.mining = State { delay: self.mining.delay, ..State::default() };
     }
 
     /// Remaining destroy-delay ticks.
@@ -108,6 +123,11 @@ impl PlayerSession {
         if !self.mode.can_build() || self.vitals.is_dead() || self.sleeping.is_some() {
             return Err("player cannot mine now");
         }
+        // v1.0 R15b: `startAttack` (which starts breaking) refuses while
+        // steering a boat; a break already under way continues.
+        if self.player.hands_busy && !self.mining.held {
+            return Err("hands are busy steering");
+        }
         if slot >= HOTBAR_SLOTS {
             return Err("selected slot out of range");
         }
@@ -123,9 +143,6 @@ impl PlayerSession {
         let held = self.inventory.get(slot);
         if held.is_some_and(|s| s.count == 0 || s.count > s.item.max_stack()) {
             return Err("invalid held stack");
-        }
-        if let Some(out) = self.tick_delayed_destroy(held, slot, world, entities, rules) {
-            return Ok(out);
         }
         // Held input survives a missed ray or adapter error. Re-aiming is a
         // continue, not a new press; a changed target starts at zero.
@@ -190,7 +207,7 @@ impl PlayerSession {
             // The server disagrees (the rate fell since the start): the block
             // stays, and the server destroys it once its own progress reaches 1.
             if self.mining.delayed.is_none() {
-                self.mining.delayed = Some((pos, age));
+                self.mining.delayed = Some((pos, self.mining.start_tick));
             }
             self.mining.target = None;
             return Ok(Outcome::Hit { player: self.id, cell: pos, block, progress: 0. });
@@ -198,24 +215,37 @@ impl PlayerSession {
         Ok(self.destroy(pos, block, slot, world, entities, rules))
     }
 
-    /// Server `tick` with `hasDelayedDestroy`: destroy the rejected block once
-    /// the current rate over the elapsed ticks reaches one. Runs on every
-    /// mining tick, as adapters call no other per-tick session hook.
-    fn tick_delayed_destroy(
+    /// v1.0 R2: server `ServerPlayerGameMode.tick`, once every tick whatever
+    /// the attack input, after the tick's mining action (the client's
+    /// packets come first): count `gameTicks`, then destroy a block whose
+    /// stop-destroy was rejected once its progress reaches one. 26.3 passes
+    /// `delayedTickStart`, the tick the destroying started, where earlier
+    /// versions passed the ticks since then, so the progress is
+    /// `getDestroyProgress * (delayedTickStart + 1)`: a destroy started late
+    /// enough in the session finishes on the next tick, an early one waits
+    /// for a faster rate. `slot` is the selected hotbar slot (Java's main
+    /// hand). Adapters call it once a tick for every player.
+    pub fn tick_server_destroy(
         &mut self,
-        held: Option<Stack>,
         slot: usize,
         world: &mut World,
         entities: &mut Entities,
         rules: &GameRules,
     ) -> Option<Outcome> {
-        let (pos, elapsed) = self.mining.delayed?;
-        let elapsed = elapsed + 1;
-        let block = world.get_block(pos).filter(|&b| b != Block::AIR);
-        let Some(block) = block else {
+        self.mining.game_ticks = self.mining.game_ticks.wrapping_add(1);
+        let (pos, start) = self.mining.delayed?;
+        let block = world.get_block(pos);
+        if block.is_some_and(|b| b == Block::AIR) {
             self.mining.delayed = None;
             return None;
-        };
+        }
+        // An unloaded block (Java would load it) and a player who can't act
+        // now keep the destroy waiting.
+        let block = block?;
+        if !self.mode.can_build() || self.vitals.is_dead() || slot >= HOTBAR_SLOTS {
+            return None;
+        }
+        let held = self.inventory.get(slot);
         let digger = mining::Digger {
             held,
             helmet: self.inventory.armor[0].map_or(Default::default(), |s| s.enchants),
@@ -224,12 +254,16 @@ impl PlayerSession {
         };
         let effects = &self.vitals.effects;
         let rate = mining::dig_progress_with(block, digger, effects.dig_speed_factor(), effects.mining_factor());
-        if rate * ((elapsed + 1) as f32) < 1. {
-            self.mining.delayed = Some((pos, elapsed));
+        if rate * (start as f32 + 1.) < 1. {
             return None;
         }
         self.mining.delayed = None;
         Some(self.destroy(pos, block, slot, world, entities, rules))
+    }
+
+    /// Whether a rejected stop-destroy is waiting for the server's progress.
+    pub fn delayed_destroy(&self) -> Option<IVec3> {
+        self.mining.delayed.map(|(pos, _)| pos)
     }
 
     fn same_target(&self, pos: IVec3, held: Option<Stack>) -> bool {
@@ -273,6 +307,7 @@ impl PlayerSession {
         self.mining.target = Some((pos, held));
         self.mining.progress = 0.;
         self.mining.age = 0;
+        self.mining.start_tick = self.mining.game_ticks;
         None
     }
 

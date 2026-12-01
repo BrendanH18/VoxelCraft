@@ -21,7 +21,12 @@ impl Entities {
             }
         }
         self.difficulty = difficulty;
-        let local_difficulty = difficulty.effective(self.clock_time, 0, self.moon_brightness);
+        // R18: the loaded columns' inhabited time, for local difficulty.
+        let inhabited = &mut self.inhabited;
+        inhabited.clear();
+        world.inhabited_columns(&mut |c, t| {
+            inhabited.insert(c, t);
+        });
         let mut events = Vec::new();
         events.append(&mut self.pending_sounds);
         if difficulty == crate::simulation::difficulty::Difficulty::Peaceful {
@@ -54,10 +59,15 @@ impl Entities {
         self.populate_end_cities(dt as f32, world, ctx);
         self.trader_tick(dt as f32, world, ctx);
         self.tick_decor(world);
+        self.player_boxes.clear();
+        self.player_boxes.extend(ctx.players.iter().filter(|t| t.alive && !t.spectator).map(|t| t.shape.aabb(t.pos)));
         self.village_upkeep(dt as f32, world);
+        self.villager_pickup(world);
         self.populate_village_residents(world, difficulty);
+        self.populate_mineshaft_carts(world);
         self.cat_spawner_tick(dt, world, ctx);
         self.assign_hunts(ctx);
+        self.zombie_village_sense(world, ctx);
         self.endermite_upkeep(dt, world);
         self.silverfish_upkeep(dt, world, &mut events);
         self.sulfur_cube_upkeep(dt, world, ctx, &mut events);
@@ -78,6 +88,7 @@ impl Entities {
             .collect();
         self.player_spots.clear();
         self.player_spots.extend(ctx.players.iter().map(|t| (t.id, t.pos)));
+        self.age_departed(dt as f32);
         self.resolve_hurt_by(ctx);
         self.call_reinforcements(world, ctx);
         self.nether_sense(dt as f32, world, ctx);
@@ -89,17 +100,36 @@ impl Entities {
         self.panda_upkeep(dt, world, ctx, &mut events);
         self.armadillo_upkeep(dt, world, ctx, &mut events);
         self.ocelot_upkeep(dt, ctx);
+        // R11c: the cats' and ocelots' target selectors.
+        self.feline_upkeep(world, ctx, &mut events);
+        self.parrot_upkeep();
+        self.fox_upkeep(ctx);
+        self.wolf_upkeep(world, ctx);
+        // v1.0 second gap round R12c: the hostile tables' target selectors.
+        self.hostile_upkeep(world, ctx);
+        // v1.0 second gap round R11d: the bees' target selectors.
+        self.bee_upkeep(world, ctx);
+        // R16b: wolves shaking dry, cats begging and hissing.
+        self.pets_upkeep(dt, world, &mut events);
+        self.cats_hiss(&mut events);
+        self.pufferfish_upkeep(dt, ctx, &mut events);
+        self.fox_village_stroll(world, ctx);
         self.tick_allays(dt, world, ctx, &mut events);
         self.tick_animals(dt as f32, world, ctx, &mut events);
         self.tick_leashes(dt as f32, world, ctx);
         self.tick_boat_leashes(dt as f32, world, ctx);
-        self.tick_llamas(ctx);
+        self.tick_llamas(world, ctx);
         self.tick_undead_mounts(dt, world, ctx);
+        self.piglin_rides(world, ctx);
         self.sense_goals(world);
+        // v1.0 gap Track 2c: what the mobs' look goals and brains see.
+        self.sense_looks(world);
         self.sense_schools();
         self.sense_dolphins(world, &moved);
         // v0.16 Track C: the Wither's server AI before the mobs move.
         self.wither_tick(dt, world, ctx, &mut events);
+        // v1.0 gap Track 2b: lowered mob spears stab before the mobs move.
+        self.mob_spear_stabs(world, ctx, &mut events);
         if self.still.is_some() {
             self.still_ticks = self.still_ticks.saturating_add(1);
         }
@@ -125,6 +155,8 @@ impl Entities {
                 || m.kind == MobKind::Wither
                 || m.ocelot.as_ref().is_some_and(|s| s.trusting || s.ticks <= 2400)
                 || m.persistent
+                // R12d: `Enderman.requiresCustomPersistence` while it carries a block.
+                || m.carried_block.is_some()
                 || m.creaking.as_ref().is_some_and(|s| s.home.is_some())
                 || m.built
                 || m.riding.is_some()
@@ -141,7 +173,9 @@ impl Entities {
             let near = ctx.nearest_player_dist2(m.pos);
             let far = m.kind.category().despawn_distance();
             let calm = category::MobCategory::NO_DESPAWN_DISTANCE;
-            let idle_out = m.idle > 30.0
+            // R13b: `noActionTime > 600` on Java's count (a raider's three a
+            // tick).
+            let idle_out = super::raid::no_action_time(m) > 600
                 && near.is_some_and(|d| d > calm * calm)
                 && (!patrolling || near.is_some_and(|d| d > super::raid::PATROL_DESPAWN_SQR));
             let gone = m.trader.as_ref().is_some_and(|t| t.despawn <= 0.0)
@@ -168,6 +202,8 @@ impl Entities {
                     self.particles.push(crate::particles::Request::Burst(burst));
                 }
                 let dead = self.mobs.swap_remove(i);
+                // v1.0 final F8: a death message may still name it.
+                self.depart(&dead);
                 if dead.dying.is_some_and(|t| t >= mob::DEATH_TIME)
                     && let Some(stack) = dead
                         .wolf_armor
@@ -244,15 +280,33 @@ impl Entities {
                 && (self.mobs[i].on_ground || self.still_ticks > 10)
             {
                 self.mobs[i].hold_still(world, face);
+                self.mobs[i].burning = self.still_burning;
                 i += 1;
                 continue;
             }
             let before_tame = self.mobs[i].mount.as_ref().map(|s| (s.tame, s.rider));
             let grounded = self.mobs[i].on_ground;
             self.mobs[i].difficulty = difficulty;
-            self.mobs[i].local_difficulty = local_difficulty;
+            self.mobs[i].griefing = self.villager_griefing;
+            self.mobs[i].local_difficulty = self.local_difficulty_at(self.mobs[i].pos);
             self.mobs[i].trader_night = (0.5..0.96).contains(&self.village_time);
             self.mobs[i].update(dt, world, ctx, &mut self.rng, &mut events);
+            // R11f: a rabbit's hop dust (entity event 1, `spawnSprintParticle`).
+            if let Some((pos, vel, cell, block)) = self.mobs[i].goals.hop.dust.take() {
+                self.particles.push(crate::particles::Request::Sprint { pos, vel, cell, block });
+            }
+            // R13b: `TradeWithVillager`'s gaze lock reaches its partner now.
+            self.apply_gaze_lock(i);
+            // R13b: `HoldGroundAttackGoal`'s shout reaches the raiders now.
+            self.raider_shout(i);
+            // R13b: `ShowTradesToPlayer` read due offers: draw them and let it
+            // finish its tick with them.
+            if self.trade_sequences.is_some()
+                && self.mobs[i].villager.as_ref().is_some_and(|v| v.offers_wanted && v.trades_due != 0)
+            {
+                self.read_offers(i);
+                self.mobs[i].show_trades_tick(ctx);
+            }
             let m = &self.mobs[i];
             if let Some((tame, rider)) = before_tame
                 && let Some(s) = &m.mount
@@ -280,7 +334,7 @@ impl Entities {
         self.mob_index.rebuild(&self.mobs);
         self.watch_doors(dt as f32, &mut events);
         self.resolve_strikes(ctx, &mut events);
-        self.separate(dt);
+        self.separate(dt, ctx, &mut events);
         self.position_undead_riders();
         self.nether_upkeep(ctx, &mut events);
         self.dolphin_items();
@@ -300,6 +354,7 @@ impl Entities {
                 cell,
                 from: Block::AIR,
                 to: crate::world::overworld_blocks::turtle_eggs(eggs),
+                by: None,
             });
         }
         let mut frog_clutches = std::collections::HashSet::new();
@@ -313,6 +368,7 @@ impl Entities {
                     cell,
                     from: Block::AIR,
                     to: crate::world::frog_blocks::FROGSPAWN,
+                    by: None,
                 });
             }
         }
@@ -332,10 +388,21 @@ impl Entities {
             }
         }
         // v1.0 Track 7: dragons no fight owns (spawn eggs).
-        self.wild_dragons.update(dt, world, ctx, &mut self.rng, &self.crystals, &mut events);
+        self.wild_dragons.griefing_off = !self.villager_griefing;
+        // R12b: the players hurt by a living attacker in the last two ticks
+        // (`lastHurtByMob`, aged by `fox_upkeep`), for the wings.
+        let recent = self.recent_mob_hurt();
+        self.wild_dragons.recent_mob_hurt.clone_from(&recent);
         if let Some(fight) = &mut self.fight {
+            fight.recent_mob_hurt = recent;
+            fight.griefing_off = !self.villager_griefing;
+        }
+        let dragons_from = events.len();
+        self.wild_dragons.update(dt, world, ctx, &mut self.rng, &self.crystals, self.fight.as_ref(), &mut events);
+        if let Some(fight) = &mut self.fight {
+            fight.dragon_ticking = fight.dragon.as_ref().is_none_or(|d| world.entity_ticking(d.pos.floor().as_ivec3()));
             // The End's crystals tick with the fight.
-            fight.update(dt, world, ctx, &mut self.rng, &mut self.crystals, &mut events);
+            fight.update_beside(dt, world, ctx, &mut self.rng, &mut self.crystals, &self.wild_dragons, &mut events);
         } else if !self.crystals.is_empty() {
             self.crystal_time += dt;
             while self.crystal_time >= 0.05 - 1e-9 {
@@ -344,6 +411,18 @@ impl Entities {
             }
         } else {
             self.crystal_time = 0.0;
+        }
+        // v1.0 second gap round R12: the dragons' wings and bites on mobs.
+        self.dragon_strikes(&mut events);
+        // R12b: their breath on mobs.
+        self.breath_on_mobs(&mut events);
+        // v1.0 gap Track 8: `EnderDragon.aiStep`'s `processFlappingMovement`
+        // posts `flap` at the dragon with each wing beat it sounds.
+        for e in &events[dragons_from..] {
+            if let EntityEvent::Sound { sound: super::MobSound::DragonFlap, pos } = *e {
+                let none = crate::world::vibration::EventSource::NONE;
+                self.sculk.post(pos, crate::world::vibration::GameEvent::Flap, none, None);
+            }
         }
 
         // Mob bow/crossbow shots become arrows, blaze shots fireballs.
@@ -370,6 +449,11 @@ impl Entities {
                 EntityEvent::MobArrow { from, vel, cause, shooter, enchants } => {
                     let mut arrow = Arrow::mob_shot(from, vel, cause, shooter);
                     arrow.enchants = enchants;
+                    // R12d: a stray's, bogged's or parched's arrow at a mob
+                    // carries its kind's effect, as at a player.
+                    arrow.custom_effect =
+                        self.mobs.iter().find(|m| m.uid == shooter).and_then(|m| m.kind.arrow_effect());
+                    arrow.tipped = arrow.custom_effect.is_some();
                     let source = crate::world::vibration::EventSource::mob(shooter);
                     self.sculk.post(from, crate::world::vibration::GameEvent::ProjectileShoot, source, None);
                     self.arrows.push(arrow);
@@ -390,25 +474,29 @@ impl Entities {
                     self.sculk.post(t.pos, crate::world::vibration::GameEvent::ProjectileShoot, source, None);
                     self.tridents.push(t);
                 }
-                EntityEvent::ThrowPotion { from, vel, potion } => {
-                    // The witch isn't named, so the shot has no source.
-                    self.sculk.shot(from, crate::world::vibration::EventSource::NONE);
-                    self.potions.push(potion::ThrownPotion::new(potion, None, from, vel));
+                EntityEvent::ThrowPotion { from, vel, potion, thrower } => {
+                    // R15d (AUT-01b): `projectile_shoot` from its owner, the witch.
+                    self.sculk.shot(from, crate::world::vibration::EventSource::mob(thrower));
+                    let mut thrown = potion::ThrownPotion::new(potion, None, from, vel);
+                    thrown.thrower = Some(thrower);
+                    self.potions.push(thrown);
                 }
                 EntityEvent::ShootWindCharge { from, dir, inaccuracy, shooter } => {
                     self.sculk.shot(from, crate::world::vibration::EventSource::mob(shooter));
                     self.thrown.push(thrown::Thrown::breeze_charge(from, dir, inaccuracy, shooter, &mut self.rng));
                 }
                 EntityEvent::ChargedBlast { center } => self.charged_blasts.push(center),
-                EntityEvent::Fireball { from, dir, large } => {
-                    let ball =
+                EntityEvent::Fireball { from, dir, large, shooter } => {
+                    let mut ball =
                         if large { fireball::Fireball::large(from, dir) } else { fireball::Fireball::new(from, dir) };
+                    ball.owner = Some(super::trident::Owner::Mob(shooter));
                     if large {
                         let mut burst = crate::particles::Burst::new(crate::particles::Kind::LargeSmoke, from, 6);
                         burst.spread = DVec3::splat(0.4);
                         self.particles.push(crate::particles::Request::Burst(burst));
                     }
-                    self.sculk.shot(from, crate::world::vibration::EventSource::NONE);
+                    // R15d (AUT-01b): from its owner, the ghast or blaze.
+                    self.sculk.shot(from, crate::world::vibration::EventSource::mob(shooter));
                     self.fireballs.push(ball);
                 }
                 _ => {}
@@ -426,7 +514,11 @@ impl Entities {
                     | EntityEvent::ShootWindCharge { .. }
             )
         });
-        self.update_wither_skulls(world, ctx, &mut events);
+        // v1.0 gap Track 4c: the crystals and dragon parts as they now
+        // stand, for every projectile but arrows (which strike them at
+        // once); their hits are applied once they have all moved.
+        let boss = super::dragon::Boxes::new(self.fight.as_ref(), &self.wild_dragons, &self.crystals);
+        self.update_wither_skulls(world, ctx, &boss, &mut events);
         {
             let (mobs, sculk) = (&self.mobs, &mut self.sculk);
             let carts: Vec<(u32, DVec3, DVec3)> = if self.fireballs.is_empty() {
@@ -439,10 +531,19 @@ impl Entities {
                     return true;
                 }
                 let before = f.pos;
-                let keep = f.update(dt, world, ctx, mobs, &carts, &mut events);
+                let keep = f.update(dt, world, ctx, mobs, &carts, &boss, &mut events);
                 if !keep {
-                    let none = crate::world::vibration::EventSource::NONE;
-                    sculk.land(world, f.pos, f.pos - before, none);
+                    // R15d (AUT-01b): `Context.of(this)`, a projectile of its owner.
+                    let source = match f.owner {
+                        Some(super::trident::Owner::Player(id)) => {
+                            sculk_events::Sculk::projectile_source(Some(id), None)
+                        }
+                        Some(super::trident::Owner::Mob(uid)) => {
+                            sculk_events::Sculk::projectile_source(None, Some(uid))
+                        }
+                        None => sculk_events::Sculk::projectile_source(None, None),
+                    };
+                    sculk.land(world, f.pos, f.pos - before, source);
                 }
                 keep
             });
@@ -450,10 +551,10 @@ impl Entities {
         if self.arrows.iter().any(|a| a.piercing()) {
             self.ensure_mob_ids();
         }
-        let targets = if self.arrows.is_empty() { Vec::new() } else { self.arrow_targets() };
+        let others = if self.arrows.is_empty() { Vec::new() } else { self.arrow_targets() };
         {
             let (mobs, rng, sculk) = (&mut self.mobs, &mut self.rng, &mut self.sculk);
-            let mut boss = super::dragon::Targets {
+            let mut targets = super::dragon::Targets {
                 fight: self.fight.as_mut(),
                 wild: &mut self.wild_dragons,
                 crystals: &mut self.crystals,
@@ -464,7 +565,7 @@ impl Entities {
                 }
                 let was_stuck = a.is_stuck();
                 let before = a.pos;
-                let keep = a.update(dt, world, ctx, mobs, &targets, Some(&mut boss), rng, &mut events);
+                let keep = a.update(dt, world, ctx, mobs, &others, Some(&mut targets), rng, &mut events);
                 // `Projectile.onHit`: `projectile_land` on the block it stuck
                 // in, or where it hit an entity and went.
                 if !was_stuck && (a.is_stuck() || !keep) {
@@ -475,13 +576,21 @@ impl Entities {
                 keep
             });
             // Thrown things are removed when they hit (`Projectile.onHit`).
+            let mut gateways = self.fight.as_mut().map(|f| &mut f.gateway_entities);
+            let pearl_tickets = &mut self.pearl_tickets;
             self.pearls.retain_mut(|p| {
+                // v1.0 final F11: a pearl ticks where its chunk is
+                // entity-ticking, which its own ticket keeps it (the
+                // owner's `ENDER_PEARL` ticket, [`Entities::pearl_tickets`]),
+                // in whatever level it flies.
                 if !world.entity_ticking(p.pos.floor().as_ivec3()) {
                     return true;
                 }
-                let keep = p.update(dt, world, mobs, rng, &mut events);
+                let keep = p.update(dt, world, mobs, rng, &mut events, gateways.as_deref_mut(), &boss);
                 if !keep {
                     sculk.land(world, p.pos, p.vel, sculk_events::Sculk::projectile_source(Some(p.owner), None));
+                } else if let Some(chunk) = p.ticket() {
+                    pearl_tickets.push(chunk);
                 }
                 keep
             });
@@ -489,9 +598,10 @@ impl Entities {
                 if !world.entity_ticking(p.pos.floor().as_ivec3()) {
                     return true;
                 }
-                let keep = p.update(dt, world, ctx, mobs, rng, &mut events);
+                let keep = p.update(dt, world, ctx, mobs, &boss, rng, &mut events);
                 if !keep {
-                    sculk.land(world, p.pos, p.vel, sculk_events::Sculk::projectile_source(p.owner, None));
+                    // R15d (AUT-01b): a witch's potion is its projectile.
+                    sculk.land(world, p.pos, p.vel, sculk_events::Sculk::projectile_source(p.owner, p.thrower));
                 }
                 keep
             });
@@ -499,7 +609,7 @@ impl Entities {
                 if !world.entity_ticking(t.pos.floor().as_ivec3()) {
                     return true;
                 }
-                let keep = t.update(dt, world, mobs, &self.mob_index, &ctx.players, rng, &mut events);
+                let keep = t.update(dt, world, mobs, &self.mob_index, &ctx.players, &boss, rng, &mut events);
                 if !keep {
                     let source = sculk_events::Sculk::projectile_source(t.owner, t.shooter);
                     sculk.land(world, t.pos, t.pos - t.previous_pos, source);
@@ -508,16 +618,34 @@ impl Entities {
             });
         }
         self.pearl_endermites(&events, ctx);
-        self.update_tridents(dt, world, ctx, &mut events);
+        self.update_tridents(dt, world, ctx, &boss, &mut events);
         // v0.16 Track B: firework rockets.
-        self.update_fireworks(world, ctx, &mut events);
+        self.update_fireworks(world, ctx, &boss, &mut events);
         {
             let (rng, mobs, index) = (&mut self.rng, &self.mobs, &self.mob_index);
             let mut i = 0;
             while i < self.bobbers.len() {
                 if !world.entity_ticking(self.bobbers[i].pos.floor().as_ivec3())
-                    || self.bobbers[i].update(dt, world, rng, ctx, mobs, index)
+                    || self.bobbers[i].update(dt, world, rng, ctx, mobs, index, &boss)
                 {
+                    // v1.0 gap Track 8d: the block its flight hit.
+                    let b = &mut self.bobbers[i];
+                    // R16b: `FishingHook.catchingFish`: a bite splashes (0.25,
+                    // `1 ± 0.4`).
+                    if std::mem::take(&mut b.splashed) {
+                        let cue = crate::event_cues::Cue::FishingBobberSplash;
+                        events.push(EntityEvent::Sound { sound: MobSound::Event(cue), pos: b.pos });
+                    }
+                    if let Some(cell) = b.struck.take() {
+                        events.push(super::projectile::block_hit(
+                            cell,
+                            b.pos,
+                            b.burning(),
+                            false,
+                            Some(super::trident::Owner::Player(b.owner)),
+                            false,
+                        ));
+                    }
                     i += 1;
                 } else {
                     self.bobbers.swap_remove(i);
@@ -533,8 +661,9 @@ impl Entities {
         self.ensure_mob_ids();
         self.clouds.retain_mut(|cloud| {
             !world.entity_ticking(cloud.pos.floor().as_ivec3())
-                || cloud.tick(dt, ctx, &mut self.mobs, &mut self.rng, &mut events)
+                || cloud.tick(dt, ctx, &mut self.mobs, &boss, &mut self.rng, &mut events)
         });
+        self.apply_dragon_hits(&mut events);
         self.update_eyes(dt, world, &mut events);
         self.apply_entity_shots(&events, ctx);
         self.resolve_mob_hits(&mut events);
@@ -589,10 +718,7 @@ impl Entities {
                         self.animals_owner_attack(i, owner);
                     }
                 }
-                EntityEvent::OwnerHurt { player, attacker } => {
-                    // Java's OwnerHurtByTargetGoal: wolves go for whatever hurt their owner.
-                    self.animals_defend_owner(attacker, player);
-                }
+                EntityEvent::OwnerHurt { player, attacker } => self.mob_hurt_player(player, attacker),
                 EntityEvent::DragonXp { pos, points } => {
                     if self.mob_loot {
                         self.spawn_xp(pos, points);
@@ -601,10 +727,10 @@ impl Entities {
                 EntityEvent::MobKilled { kind, pos, burning, player_kill, looting } => {
                     self.drop_loot_with_fire(kind, pos, looting, burning, player_kill);
                 }
-                EntityEvent::LaidEgg { pos, variant } => {
-                    // `Chicken.aiStep`: `entity_place` at the hen (not named).
-                    let none = crate::world::vibration::EventSource::NONE;
-                    self.sculk.post(pos, crate::world::vibration::GameEvent::EntityPlace, none, None);
+                EntityEvent::LaidEgg { pos, variant, hen } => {
+                    // `Chicken.aiStep`: `entity_place` at the hen, from it (R15d).
+                    let source = crate::world::vibration::EventSource::mob(hen);
+                    self.sculk.post(pos, crate::world::vibration::GameEvent::EntityPlace, source, None);
                     // `gameplay/chicken_lay`: the variant's egg.
                     self.drop_from_block(crate::inventory::Stack::new(variant.egg(), 1), pos.floor().as_ivec3());
                 }
@@ -616,6 +742,12 @@ impl Entities {
                 }
                 EntityEvent::ExperienceBurst { pos, toward, points } => self.spawn_xp_toward(pos, toward, points),
                 EntityEvent::DropEquipment { stack, pos } => self.scatter(stack, pos),
+                EntityEvent::ThrowItem { stack, pos, vel } => {
+                    self.items.push(item::ItemEntity::new(stack, pos, vel, 0.5, &mut self.rng));
+                }
+                EntityEvent::ItemParticle { pos, vel, item } => {
+                    self.particles.push(crate::particles::Request::Item { pos, vel, item });
+                }
                 _ => {}
             }
         }
@@ -628,19 +760,53 @@ impl Entities {
                     | EntityEvent::Hatched { .. }
                     | EntityEvent::ExperienceBurst { .. }
                     | EntityEvent::DropEquipment { .. }
+                    | EntityEvent::ThrowItem { .. }
+                    | EntityEvent::ItemParticle { .. }
             )
         });
-        self.items.retain_mut(|item| !world.entity_ticking(item.pos.floor().as_ivec3()) || item.update(dt, world));
+        let mut destroyed = Vec::new();
+        self.items.retain_mut(|item| {
+            if !world.entity_ticking(item.pos.floor().as_ivec3()) {
+                return true;
+            }
+            let alive = item.update(dt, world);
+            // Burnt, not despawned: a bundle spills what it holds.
+            if !alive && item.age < item::LIFETIME {
+                destroyed.push(*item);
+            }
+            alive
+        });
+        for item in destroyed {
+            self.spill_destroyed(&item);
+        }
         self.orbs.retain_mut(|orb| !world.entity_ticking(orb.pos.floor().as_ivec3()) || orb.update(dt, world, ctx));
+        // v1.0 R15b (AUT-04a): `ExperienceOrb.tick`'s `scanForMerges` on
+        // each ticking orb's own schedule (`tickCount % 20 == 1`), with
+        // `canMerge`'s ids; orbs without one (loaded, made outside
+        // `spawn_xp`) get theirs first.
+        for i in 0..self.orbs.len() {
+            if self.orbs[i].id == 0 {
+                self.orbs[i].id = self.fresh_orb_id();
+            }
+        }
+        let mut i = 0;
+        while i < self.orbs.len() {
+            let ticking = |p: DVec3| world.entity_ticking(p.floor().as_ivec3());
+            if ticking(self.orbs[i].pos) && self.orbs[i].ticks % 20 == 1 {
+                i = orb::scan_for_merges(&mut self.orbs, i, ticking);
+            }
+            i += 1;
+        }
         let tnt_explodes = self.tnt_explodes;
+        let mobs = &self.mobs;
+        let alive = |uid| mobs.iter().find(|m| m.uid == uid && m.alive()).map(|m| m.kind);
         self.tnt.retain_mut(|t| {
-            !world.entity_ticking(t.pos.floor().as_ivec3()) || t.update(dt, world, &mut events, tnt_explodes)
+            !world.entity_ticking(t.pos.floor().as_ivec3()) || t.update(dt, world, &mut events, tnt_explodes, alive)
         });
         self.merge_timer -= dt as f32;
         if self.merge_timer <= 0.0 {
             self.merge_timer = MERGE_INTERVAL;
             item::merge_active(&mut self.items, |p| world.entity_ticking(p.floor().as_ivec3()));
-            orb::merge_active(&mut self.orbs, |p| world.entity_ticking(p.floor().as_ivec3()));
         }
 
         let dtf = dt as f32;
@@ -657,6 +823,66 @@ impl Entities {
             }
         }
         events.retain(|e| !matches!(e, EntityEvent::Vibration { .. }));
+        // v1.0 R15b (ENV-01a): the splashes over bubble columns.
+        self.bubble_column_splashes(world, ctx);
         events
+    }
+}
+
+impl Entities {
+    /// Mob `attacker` hurt `player` (their `lastHurtByMob`): Java's
+    /// `OwnerHurtByTargetGoal` sends their wolves at it, and (v1.0 gap
+    /// Track 2f) foxes that trust them defend against it. v1.0 gap Track
+    /// 8f: also the mob behind a blast that hurt them.
+    ///
+    /// [`EntityEvent::OwnerHurt`]; v1.0 gap Track 2h: also called by the game for a blast a mob is behind (a
+    /// ghast's fireball, a creeper), as `hurtServer` records any living
+    /// source entity.
+    pub fn mob_hurt_player(&mut self, player: PlayerId, attacker: u32) {
+        // R11: their wolves' `OwnerHurtByTargetGoal` reads the entry below
+        // (`mob::wolf`).
+        self.player_hurts = self.player_hurts.wrapping_add(1);
+        // v1.0 gap Track 2f: the player's `lastHurtByMob`, which foxes that
+        // trust it defend against.
+        self.player_hurt_by.insert(player, (fox::Attacker::Mob(attacker), self.player_hurts, 0));
+    }
+
+    /// v1.0 gap Track 8f: a blast hurt mob `i`, and `by` was behind it
+    /// (`DamageSource.getEntity`, for primed TNT its owner): `hurtServer`
+    /// makes them its attacker (`setLastHurtByMob`, `lastHurtByPlayer`),
+    /// as a projectile they shot does.
+    pub(super) fn blamed_for_blast(&mut self, i: usize, by: super::trident::Owner, killed: bool) {
+        use super::trident::Owner;
+        let Some((kind, own_uid)) = self.mobs.get(i).map(|m| (m.kind, m.uid)) else { return };
+        match by {
+            Owner::Player(owner) => {
+                if kind == MobKind::Villager {
+                    self.note_villager_hurt(i, owner, killed);
+                }
+                if killed {
+                    return;
+                }
+                if kind == MobKind::Warden {
+                    self.warden_hurt(i, crate::world::vibration::EntityRef::Player(owner), false);
+                }
+                if self.mobs[i].nether.is_some() {
+                    self.nether_hurt(i, nether::Foe::Player(owner));
+                }
+                self.hurt_by_player_target(i, owner);
+                self.animals_owner_attack(i, owner);
+            }
+            // A mob isn't its own attacker (a creeper's blast is its own).
+            Owner::Mob(uid) if uid != own_uid && !killed => {
+                let Some(attacker) = self.mobs.iter().find(|a| a.uid == uid && a.alive()) else { return };
+                if kind == MobKind::Wither {
+                    if super::wither::friend(attacker.kind) {
+                        return;
+                    }
+                    self.wither_hurt_by_mob(i, uid);
+                }
+                self.hurt_by_mob(i, uid, false);
+            }
+            Owner::Mob(_) => {}
+        }
     }
 }

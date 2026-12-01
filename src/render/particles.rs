@@ -12,7 +12,8 @@ use crate::world::{
     block::{Block, tex},
 };
 
-const SPRITES: usize = 16;
+/// R16b: 28 with the falling leaves' (`particles::ambient::LEAF_SPRITES`).
+const SPRITES: usize = 28;
 const FRAMES: usize = 8;
 
 #[repr(C)]
@@ -24,9 +25,14 @@ struct Instance {
     color: [f32; 4],
     /// sky, block, texture array layer, block/sprite flag
     light: [f32; 4],
+    /// R16b: the quad's roll in radians (falling leaves spin), then unused.
+    roll: [f32; 4],
 }
 
 pub(super) struct ParticlePass {
+    /// R16b: the average colour of a leaves texture layer, for the falling
+    /// leaves' tint.
+    leaf_tints: std::collections::HashMap<u16, [f32; 3]>,
     pipeline: wgpu::RenderPipeline,
     buffer: wgpu::Buffer,
     camera: wgpu::Buffer,
@@ -118,7 +124,7 @@ impl ParticlePass {
                 module: &shader, entry_point: Some("vs_main"), compilation_options: Default::default(),
                 buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<Instance>() as u64, step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4],
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32x4],
                 })],
             },
             primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
@@ -138,7 +144,15 @@ impl ParticlePass {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        Self { pipeline, buffer, camera, sprites, staging: Vec::with_capacity(CAPACITY), count: 0 }
+        Self {
+            leaf_tints: Default::default(),
+            pipeline,
+            buffer,
+            camera,
+            sprites,
+            staging: Vec::with_capacity(CAPACITY),
+            count: 0,
+        }
     }
 
     pub(super) fn draw(&self, pass: &mut wgpu::RenderPass<'_>) -> usize {
@@ -166,7 +180,20 @@ impl Renderer {
                 continue;
             }
             let t = ((p.age as f32 + alpha as f32) / p.lifetime.max(1) as f32).clamp(0.0, 1.0);
+            let mut color = p.color;
             let (layer, terrain) = match p.texture {
+                // R16b: a falling leaf's sprite in its leaves' colour.
+                Texture::Leaf { tint, layer } => {
+                    if let Some(b) = tint {
+                        let group = world.foliage_at(p.origin.x as i32, p.origin.z as i32).unwrap_or(0);
+                        let tex = tex::tinted(b.base().info().tex[0], group);
+                        let c = *pass.leaf_tints.entry(tex).or_insert_with(|| leaf_tint(tex));
+                        for (k, v) in c.iter().enumerate() {
+                            color[k] *= v;
+                        }
+                    }
+                    (f32::from(layer), 0.0)
+                }
                 Texture::Block(b) => {
                     let b = if b == Block::GRASS { Block::DIRT } else { b.base() };
                     let layer = tex::tinted(
@@ -176,8 +203,10 @@ impl Renderer {
                     (layer as f32, 1.0)
                 }
                 Texture::Sprite(s) => ((s as usize * FRAMES + (t * (FRAMES - 1) as f32) as usize) as f32, 0.0),
+                // v1.0 gap Track 2g: the item icon array.
+                Texture::Item(layer) => (f32::from(layer), 4.0),
             };
-            let scale = if matches!(p.texture, Texture::Block(_)) {
+            let scale = if matches!(p.texture, Texture::Block(_) | Texture::Item(_) | Texture::Leaf { .. }) {
                 1.0
             } else {
                 match p.style {
@@ -198,7 +227,7 @@ impl Renderer {
                 center: (pos - camera).as_vec3().to_array(),
                 size: p.size * scale,
                 uv: p.uv,
-                color: p.color,
+                color,
                 light: [
                     if p.emissive { 1.0 } else { sky },
                     if p.emissive {
@@ -211,6 +240,7 @@ impl Renderer {
                     layer,
                     terrain + if p.emissive { 2.0 } else { 0.0 },
                 ],
+                roll: [p.roll_o + (p.roll - p.roll_o) * alpha as f32, 0.0, 0.0, 0.0],
             });
         }
         pass.count = pass.staging.len() as u32;
@@ -221,10 +251,88 @@ impl Renderer {
     }
 }
 
+/// R16b: a leaves texture's average colour, brightened to stand for the
+/// tint Java multiplies its grey leaf sprite by (its leaves' colour).
+fn leaf_tint(layer: u16) -> [f32; 3] {
+    let (mut sum, mut n) = ([0.0f32; 3], 0.0f32);
+    for y in 0..16 {
+        for x in 0..16 {
+            let p = super::textures::texel(layer, x, y);
+            if p[3] > 0 {
+                for (total, c) in sum.iter_mut().zip(p) {
+                    *total += f32::from(c) / 255.0;
+                }
+                n += 1.0;
+            }
+        }
+    }
+    let avg = sum.map(|v| v / n.max(1.0));
+    let peak = avg.iter().fold(0.0f32, |m, v| m.max(*v)).max(1e-3);
+    // Java's foliage tints peak around 0.7 (`#48B518`'s green is 0.71).
+    avg.map(|v| (v / peak * 0.72).min(1.0))
+}
+
+/// R16b: an original falling-leaf sprite: shape `i` (0..12) of `kind`
+/// (0 a leaf drawn in grey for its tint, 1 a cherry petal, 2 a pale oak
+/// leaf, 3 a red, 4 an orange and 5 a yellow poplar leaf), or `None` off
+/// the shape.
+fn leaf_sprite(kind: usize, i: usize, x: usize, y: usize) -> Option<[u8; 4]> {
+    let angle = i as f32 * 0.52 + if kind == 1 { 0.3 } else { 0.0 };
+    let (s, c) = angle.sin_cos();
+    let (dx, dy) = (x as f32 - 7.5, y as f32 - 7.5);
+    // Into the leaf's frame: `u` along it, `v` across.
+    let u = dx * c + dy * s;
+    let v = -dx * s + dy * c;
+    let (len, wide) = match kind {
+        1 => (3.0 + (i % 3) as f32 * 0.6, 2.4 + (i % 2) as f32 * 0.5),
+        3..=5 => (5.5 + (i % 2) as f32, 2.2),
+        _ => (4.2 + (i % 4) as f32 * 0.5, 2.4 + (i % 3) as f32 * 0.4),
+    };
+    let edge = (u / len).powi(2) + (v / wide).powi(2);
+    // A stem off the base, but for petals.
+    let stem = kind != 1 && v.abs() < 0.6 && u < -len + 0.2 && u > -len - 1.8;
+    if edge > 1.0 && !stem {
+        return None;
+    }
+    let vein = kind != 1 && v.abs() < 0.5 && u.abs() < len - 0.5;
+    let shade = 1.0 - 0.18 * ((v + wide) / (2.0 * wide)) - if vein || stem { 0.2 } else { 0.0 };
+    let base: [f32; 3] = match kind {
+        0 => [235.0, 235.0, 235.0],
+        1 => [246.0, 178.0, 214.0],
+        2 => [168.0, 176.0, 158.0],
+        3 => [196.0, 52.0, 36.0],
+        4 => [226.0, 128.0, 38.0],
+        _ => [232.0, 196.0, 60.0],
+    };
+    let (r, g, b) = (base[0] * shade, base[1] * shade, base[2] * shade);
+    Some([r as u8, g as u8, b as u8, 255])
+}
+
 /// Original procedural 16px sprites, eight stages each. No external assets.
 fn sprites() -> Vec<u8> {
     let mut data = vec![0; SPRITES * FRAMES * 16 * 16 * 4];
-    for kind in 0..SPRITES {
+    // R16b: the falling leaves' sprites: twelve leaves, twelve petals and
+    // twelve pale oak leaves over two kinds each, then four of each poplar.
+    for slot in 0..(SPRITES - 20) * FRAMES {
+        let (kind, i) = match slot {
+            0..12 => (0, slot),
+            16..28 => (1, slot - 16),
+            32..44 => (2, slot - 32),
+            48..52 => (3, slot - 48),
+            52..56 => (4, slot - 52),
+            56..60 => (5, slot - 56),
+            _ => continue,
+        };
+        for y in 0..16 {
+            for x in 0..16 {
+                if let Some(c) = leaf_sprite(kind, i, x, y) {
+                    let at = (((20 * FRAMES + slot) * 16 + y) * 16 + x) * 4;
+                    data[at..at + 4].copy_from_slice(&c);
+                }
+            }
+        }
+    }
+    for kind in 0..20 {
         for frame in 0..FRAMES {
             for y in 0..16 {
                 for x in 0..16 {
@@ -261,6 +369,34 @@ fn sprites() -> Vec<u8> {
                                 || dx > 1.0 && dx < 5.5 && (dy + 5.0 - (dx - 1.0) * 0.9).abs() < 1.2
                         }
                         9 => r < 6.0 && r > 3.0 && (dx > 0.0 || dy > 0.0) || (dy + 3.0).abs() < 1.5 && dx.abs() < 4.0,
+                        // v1.0 gap Track 2h: a happy villager's four-point
+                        // glint, and a composter's crumb of compost.
+                        16 => (dx.abs() < 1.0 && dy.abs() < 5.0) || (dy.abs() < 1.0 && dx.abs() < 5.0) || r < 2.0,
+                        17 => r < 2.6 && noise > 1.0,
+                        // v1.0 second gap round R3: the sweep's crescent, an
+                        // arc over the upper half that a blade draws left to
+                        // right through the frames, thinning as it goes.
+                        18 => {
+                            let along = (dy.atan2(dx) + std::f32::consts::PI) / std::f32::consts::PI;
+                            let head = 0.35 + frame as f32 * 0.12;
+                            let tail = frame as f32 * 0.11;
+                            dy < 1.0
+                                && (5.0..7.6 - frame as f32 * 0.2).contains(&r)
+                                && (tail..=head.min(1.0)).contains(&along)
+                        }
+                        // R14: an original soul wisp for `soul` (Java's own
+                        // is an animated sprite): a round head with two
+                        // hollow eyes over a wavering tail, which rises,
+                        // thins and frays as it ages.
+                        19 => {
+                            let f = frame as f32;
+                            let hy = dy + 2.5 + f * 0.4;
+                            let head = dx * dx + hy * hy < (4.2 - f * 0.25).powi(2);
+                            let eyes = (dx.abs() - 1.6).abs() < 0.8 && (hy + 0.6).abs() < 1.0;
+                            let sway = (dy * 0.9 + f).sin() * 1.2;
+                            let tail = dy > -1.0 && dy < 7.0 - f * 0.6 && (dx - sway).abs() < (6.0 - dy) * 0.35;
+                            (head && !eyes || tail) && noise > f * 0.55
+                        }
                         _ => dx.abs() < 2.5 && dy.abs() < 4.0,
                     };
                     if !on {
@@ -270,6 +406,15 @@ fn sprites() -> Vec<u8> {
                         [255, (170.0 + dy * 10.0).clamp(70.0, 250.0) as u8, 35, 255]
                     } else if kind == 14 {
                         [60, (190.0 + dy * 8.0).clamp(120.0, 255.0) as u8, 255, 255]
+                    } else if kind == 16 {
+                        // Java's sprite is green; its particle is white.
+                        [(70.0 + noise * 4.0) as u8, (200.0 + noise * 4.0) as u8, 60, 255]
+                    } else if kind == 19 {
+                        // Pale soul blue, whiter at the head.
+                        let w = (dy + 8.0) * 7.0;
+                        [(170.0 + noise * 4.0 - w * 0.6).clamp(90.0, 230.0) as u8, (235.0 - w * 0.25) as u8, 255, 255]
+                    } else if kind == 17 {
+                        [(110.0 + noise * 6.0) as u8, (92.0 + noise * 5.0) as u8, 40, 255]
                     } else {
                         let c = (220.0 + noise * 3.0).min(255.0) as u8;
                         [c, c, c, 255]
@@ -281,4 +426,140 @@ fn sprites() -> Vec<u8> {
         }
     }
     data
+}
+
+#[cfg(test)]
+mod r3_capture {
+    /// v1.0 second gap round R3: `cargo test --profile ci --bin voxelcraft
+    /// r3_capture_sheet -- --ignored` writes target/r3-captures/crossbows_and_sweep.png:
+    /// the unloaded, arrow-loaded and rocket-loaded crossbow icons, then the
+    /// eight frames of the `sweep_attack` particle sprite, each magnified
+    /// eight times on a checkerboard.
+    #[test]
+    #[ignore]
+    fn r3_capture_sheet() {
+        use crate::item::Sprite;
+        const K: usize = 8;
+        let cells = 3 + super::FRAMES;
+        let (w, h) = (cells * 17 * K, 17 * K);
+        let mut img = vec![60u8; w * h * 4];
+        let sprites = super::sprites();
+        for cell in 0..cells {
+            let ox = cell * 17 * K;
+            for y in 0..16 * K {
+                for x in 0..16 * K {
+                    let p = match cell {
+                        0 => crate::render::item_sprites::pixel(Sprite::Crossbow { loaded: false }, x / K, y / K),
+                        1 => crate::render::item_sprites::pixel(Sprite::Crossbow { loaded: true }, x / K, y / K),
+                        2 => crate::render::item_sprites::pixel(Sprite::CrossbowFirework, x / K, y / K),
+                        f => {
+                            let i = (((18 * super::FRAMES + f - 3) * 16 + y / K) * 16 + x / K) * 4;
+                            [sprites[i], sprites[i + 1], sprites[i + 2], sprites[i + 3]]
+                        }
+                    };
+                    let o = (y * w + ox + x) * 4;
+                    let bg = if (x / K + y / K).is_multiple_of(2) { 90 } else { 110 };
+                    for c in 0..3 {
+                        img[o + c] = ((p[c] as u32 * p[3] as u32 + bg * (255 - p[3] as u32)) / 255) as u8;
+                    }
+                    img[o + 3] = 255;
+                }
+            }
+        }
+        std::fs::create_dir_all("target/r3-captures").unwrap();
+        let file = std::fs::File::create("target/r3-captures/crossbows_and_sweep.png").unwrap();
+        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w as u32, h as u32);
+        enc.set_color(png::ColorType::Rgba);
+        enc.write_header().unwrap().write_image_data(&img).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod r16b_capture {
+    /// R16b: `cargo test --profile ci --bin voxelcraft r16b_leaf_sheet --
+    /// --ignored` writes target/r16b-captures/falling_leaves.png, eight
+    /// times magnified on a checkerboard. Row 1, before: the random quarter
+    /// of the oak, birch, cherry and pale oak leaves textures the falling
+    /// leaves drew (their blocks' own colours). Rows 2 to 4, after: the
+    /// twelve tinted leaves in plains oak, swamp oak and birch colours
+    /// (`leaf_tint` of each leaves texture), each turned by a
+    /// different roll as they spin; rows 5 to 7, the twelve cherry petals,
+    /// the twelve pale oak leaves, and the red, orange and yellow poplars'
+    /// four each.
+    #[test]
+    #[ignore]
+    fn r16b_leaf_sheet() {
+        use crate::world::block::{Block, tex};
+        const K: usize = 8;
+        let cols = 12;
+        let rows = 7;
+        let (w, h) = (cols * 17 * K, rows * 17 * K);
+        let mut img = vec![60u8; w * h * 4];
+        let sprites = super::sprites();
+        let oak = Block::LEAVES.info().tex[0];
+        let quarter = |layer: u16, x: usize, y: usize, i: usize| {
+            let (u, v) = ((i % 3) * 4, (i / 3) * 4);
+            crate::render::textures::texel(layer, u + x / 4, v + y / 4)
+        };
+        let leaves = [
+            oak,
+            crate::world::block::Block::from_name("birch leaves").map_or(oak, |b| b.info().tex[0]),
+            crate::world::block::Block::from_name("cherry leaves").map_or(oak, |b| b.info().tex[0]),
+            crate::world::block::Block::from_name("pale oak leaves").map_or(oak, |b| b.info().tex[0]),
+        ];
+        let tints = [super::leaf_tint(oak), super::leaf_tint(tex::tinted(oak, 1)), super::leaf_tint(leaves[1])];
+        for row in 0..rows {
+            for col in 0..cols {
+                let (ox, oy) = (col * 17 * K, row * 17 * K);
+                for y in 0..16 * K {
+                    for x in 0..16 * K {
+                        let p: [u8; 4] = match row {
+                            0 if col < 8 => quarter(leaves[col / 2], x / K, y / K, col),
+                            0 => [0; 4],
+                            1..=3 => {
+                                // Turned by the roll a spinning leaf reaches.
+                                let roll = col as f32 * 0.5;
+                                let (s, c) = roll.sin_cos();
+                                let (dx, dy) = (x as f32 / K as f32 - 7.5, y as f32 / K as f32 - 7.5);
+                                let (sx, sy) = (dx * c + dy * s + 7.5, -dx * s + dy * c + 7.5);
+                                if !(0.0..16.0).contains(&sx) || !(0.0..16.0).contains(&sy) {
+                                    [0; 4]
+                                } else {
+                                    let i = (((20 * super::FRAMES + col) * 16 + sy as usize) * 16 + sx as usize) * 4;
+                                    let t = tints[row - 1];
+                                    let a = sprites[i + 3];
+                                    [
+                                        (sprites[i] as f32 * t[0]) as u8,
+                                        (sprites[i + 1] as f32 * t[1]) as u8,
+                                        (sprites[i + 2] as f32 * t[2]) as u8,
+                                        a,
+                                    ]
+                                }
+                            }
+                            r => {
+                                let slot = match r {
+                                    4 => 16 + col,
+                                    5 => 32 + col,
+                                    _ => 48 + col,
+                                };
+                                let i = (((20 * super::FRAMES + slot) * 16 + y / K) * 16 + x / K) * 4;
+                                [sprites[i], sprites[i + 1], sprites[i + 2], sprites[i + 3]]
+                            }
+                        };
+                        let o = ((oy + y) * w + ox + x) * 4;
+                        let bg = if (x / K + y / K).is_multiple_of(2) { 90 } else { 110 };
+                        for c in 0..3 {
+                            img[o + c] = ((p[c] as u32 * p[3] as u32 + bg * (255 - p[3] as u32)) / 255) as u8;
+                        }
+                        img[o + 3] = 255;
+                    }
+                }
+            }
+        }
+        std::fs::create_dir_all("target/r16b-captures").unwrap();
+        let file = std::fs::File::create("target/r16b-captures/falling_leaves.png").unwrap();
+        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w as u32, h as u32);
+        enc.set_color(png::ColorType::Rgba);
+        enc.write_header().unwrap().write_image_data(&img).unwrap();
+    }
 }

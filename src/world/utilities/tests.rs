@@ -731,3 +731,52 @@ fn wolf_armor_washing_uses_water_in_creative_and_preserves_the_stack() {
     );
     assert_eq!(w.get_block(at), Some(cauldron(Contents::Water(1))));
 }
+
+/// v1.0 R2: `DecoratedPotBlock.onProjectileHit`: the pot cracks and breaks
+/// with its drops, four bricks for a plain pot and what it held; a
+/// waterlogged pot leaves its water. Anything else is left alone.
+#[test]
+fn a_projectile_breaks_a_decorated_pot_into_its_sides_and_contents() {
+    let mut w = world();
+    let p = IVec3::new(3, 70, 3);
+    w.set_block(p, decorated_pot(Facing::North, false, false));
+    assert!(w.decorated_pot_insert(p, crate::inventory::Stack::new(Item::DIAMOND, 1)));
+    w.drops.clear();
+    assert!(w.decorated_pot_shot(p));
+    assert_eq!(w.get_block(p), Some(Block::AIR));
+    let count = |item| w.drops.iter().filter(|(_, s)| s.item == item).map(|(_, s)| u32::from(s.count)).sum::<u32>();
+    assert_eq!((count(Item::BRICK), count(Item::DIAMOND)), (4, 1));
+    assert_eq!(count(Item::from_block(DECORATED_POT)), 0, "a cracked pot doesn't drop itself");
+    let wet = decorated_pot(Facing::East, false, true);
+    w.set_block(p, wet);
+    assert!(w.decorated_pot_shot(p));
+    assert_eq!(w.get_block(p), Some(Block::WATER));
+    w.set_block(p, Block::STONE);
+    assert!(!w.decorated_pot_shot(p));
+    assert_eq!(w.get_block(p), Some(Block::STONE));
+}
+
+/// R15d (AUT-01b): a copper golem is its chest's `ContainerUser`: the first
+/// golem opening it posts `container_open` from that golem, and the last to
+/// leave posts `container_close` from itself.
+#[test]
+fn golem_chest_events_name_the_golem() {
+    use crate::world::vibration::{EventSource, GameEvent};
+    let mut w = world();
+    let p = IVec3::new(4, 140, 4);
+    w.set_block(p, Block::CHEST);
+    w.set_entity_listeners(true);
+    w.take_entity_game_events();
+    w.set_golem_chest_viewers([(p, 7)]);
+    let posted = w.take_entity_game_events();
+    assert_eq!(
+        posted.iter().map(|e| (e.event, e.source)).collect::<Vec<_>>(),
+        [(GameEvent::ContainerOpen, EventSource::mob(7))]
+    );
+    w.set_golem_chest_viewers([]);
+    let posted = w.take_entity_game_events();
+    assert_eq!(
+        posted.iter().map(|e| (e.event, e.source)).collect::<Vec<_>>(),
+        [(GameEvent::ContainerClose, EventSource::mob(7))]
+    );
+}

@@ -297,6 +297,14 @@ impl World {
         for (p, b) in changes {
             let Some(old) = self.get_block(p).filter(|&cur| cur != b) else { continue };
             if self.edit(p, b, false) {
+                // R16c: level event 1501 (`LiquidBlock.fizz`, `LavaFluid.fizz`):
+                // lava hardening by water, or water under lava turning to
+                // stone, `LAVA_EXTINGUISH` (0.5, `2.6 + (r - r) × 0.8`).
+                if matches!(b, Block::OBSIDIAN | Block::COBBLESTONE | Block::STONE)
+                    && (old.fluid() == Some(Fluid::Lava) || old.is_water())
+                {
+                    self.block_cue_sound(p, crate::event_cues::Cue::LavaExtinguish);
+                }
                 self.update_sponges(p);
                 // Water washes plants and torches away as items; lava burns them.
                 if washes_away(old) && b.is_water() {

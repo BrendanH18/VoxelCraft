@@ -172,6 +172,12 @@ impl NetherFossils {
         }
     }
 
+    /// The fossils whose bones reach the columns from `base` to `top`.
+    pub(super) fn meeting(&self, g: &NetherGen, base: IVec3, top: IVec3) -> Vec<Arc<Relic>> {
+        let columns = Bounds { min: IVec3::new(base.x, i32::MIN, base.z), max: IVec3::new(top.x, i32::MAX, top.z) };
+        self.nearby(g, base, top.x - base.x + 1).into_iter().filter(|r| r.bounds.intersects(&columns)).collect()
+    }
+
     /// Exposure checks must see the same bones as full chunk generation.
     pub(super) fn column_at(
         &self,
@@ -193,9 +199,72 @@ impl NetherFossils {
     }
 }
 
+/// R9 (generation 7): `NetherFossilPiece.placeDriedGhast`. A positional
+/// random from the world seed (`createThreadLocalInstance(seed)
+/// .forkPositional().at(box centre)`, Java's LCG) places, one time in two, a
+/// dried ghast in a random cell of the fossil's bottom layer, turned by a
+/// random `Rotation` from its default north, if that cell is air once the
+/// bones are down. Returns the cell and the block; the caller checks the air.
+pub(super) fn dried_ghast(seed: u64, b: Bounds) -> Option<(IVec3, Block)> {
+    use super::block::Facing;
+    use super::dried_ghast::{State, block};
+    use crate::enchant::JavaRandom;
+    let span = b.max - b.min + IVec3::ONE;
+    // `BoundingBox.getCenter`.
+    let c = b.min + span / 2;
+    // `Mth.getSeed`.
+    let s = i64::from(c.x.wrapping_mul(3_129_871)) ^ i64::from(c.z).wrapping_mul(116_129_781) ^ i64::from(c.y);
+    let s = s.wrapping_mul(s).wrapping_mul(42_317_861).wrapping_add(s.wrapping_mul(11)) >> 16;
+    let fork = JavaRandom::new(seed as i64).next_long();
+    let mut r = JavaRandom::new(s ^ fork);
+    if r.next_float() >= 0.5 {
+        return None;
+    }
+    let x = b.min.x + r.next_bounded(span.x);
+    let z = b.min.z + r.next_bounded(span.z);
+    // `Rotation.getRandom` turning the default north: none, a quarter
+    // clockwise, a half, a quarter counter-clockwise.
+    let facing = [Facing::North, Facing::East, Facing::South, Facing::West][r.next_bounded(4) as usize];
+    Some((IVec3::new(x, b.min.y, z), block(State { hydration: 0, facing, waterlogged: false })))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// R9: generation 7's Nether fossils hold a dried ghast one time in two
+    /// (Java's `placeDriedGhast`), on their bottom layer where it was air.
+    #[test]
+    fn generation_7_fossils_hide_dried_ghasts() {
+        let g = NetherGen::with_generation(12345, Generation::V7);
+        let valley = g.biomes.nearest(IVec3::ZERO, NetherBiome::SoulSandValley, 20000).expect("soul sand valley");
+        let region = IVec2::new(valley.x, valley.z).div_euclid(IVec2::splat(32));
+        let (mut fossils, mut ghasts, mut placed) = (0, 0, 0);
+        for z in -12..=12 {
+            for x in -12..=12 {
+                let Some(r) = g.fossils.get(&g, region + IVec2::new(x, z)) else { continue };
+                fossils += 1;
+                let Some((p, b)) = dried_ghast(g.seed(), r.bounds) else { continue };
+                ghasts += 1;
+                assert_eq!(p.y, r.bounds.min.y);
+                assert!(r.bounds.contains(p));
+                assert!(super::super::dried_ghast::owns(b.0));
+                assert_eq!(dried_ghast(g.seed(), r.bounds), Some((p, b)), "the same every time");
+                let c = p.div_euclid(IVec3::splat(CHUNK_SIZE_I));
+                let l = p - c * CHUNK_SIZE_I;
+                let got = g.generate(c).get(l.x as usize, l.y as usize, l.z as usize);
+                if got == b {
+                    placed += 1;
+                } else {
+                    // Only where the cell wasn't air: a bone or the ground.
+                    assert!(got != Block::AIR, "{p}: {got:?}");
+                }
+            }
+        }
+        eprintln!("{fossils} fossils, {ghasts} rolled a dried ghast, {placed} placed");
+        assert!(fossils >= 10 && ghasts > 0 && ghasts < fossils, "{ghasts} of {fossils}");
+        assert!(placed > 0);
+    }
 
     #[test]
     fn grid_is_java_linear_and_legacy_generations_have_no_fossils() {

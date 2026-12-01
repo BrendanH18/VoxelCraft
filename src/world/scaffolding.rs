@@ -145,8 +145,10 @@ impl World {
             for z in lo.z..=hi.z {
                 for x in lo.x..=hi.x {
                     let p = IVec3::new(x, y, z);
-                    if self.get_block(p) == Some(POWDER_SNOW) {
-                        self.set_block(p, Block::AIR);
+                    // v1.0 R15b (AUT-01b): `destroyBlock(pos, false)` posts
+                    // `block_destroy` (no entity).
+                    if self.get_block(p) == Some(POWDER_SNOW) && self.set_block(p, Block::AIR) {
+                        self.post_destroyed(p, POWDER_SNOW);
                     }
                 }
             }
@@ -176,7 +178,10 @@ impl World {
                 self.start_scaffolding_fall(p, new.with_water(false), wet);
             } else {
                 self.spill_block(p, old);
-                self.set_block(p, Block::AIR);
+                if self.set_block(p, Block::AIR) {
+                    // v1.0 R15b (AUT-01b): `destroyBlock`'s `block_destroy`.
+                    self.post_destroyed(p, old);
+                }
             }
         } else if new != old {
             self.set_block(p, new);
@@ -186,3 +191,6 @@ impl World {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod entity_tests;

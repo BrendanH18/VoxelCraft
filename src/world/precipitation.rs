@@ -4,11 +4,11 @@ use glam::{IVec2, IVec3};
 
 /// 26.3 uses an explicit block tag, not collision or light opacity. Resolve
 /// the reference names once and use bounded state lookups on sampled columns.
-fn motion_blocking(b: Block) -> bool {
-    static STATES: std::sync::OnceLock<[bool; super::block::STATE_CAPACITY]> = std::sync::OnceLock::new();
+pub(crate) fn motion_blocking(b: Block) -> bool {
+    static STATES: std::sync::OnceLock<Box<[bool; super::block::STATE_CAPACITY]>> = std::sync::OnceLock::new();
     let states = STATES.get_or_init(|| {
         let data: serde_json::Value =
-            serde_json::from_str(include_str!("../../tests/fixtures/java/26.3/lightning_weather.json"))
+            serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/lightning_weather.min.json")))
                 .expect("pinned weather tags");
         let names: rustc_hash::FxHashSet<&str> = data["motion_blocking"]
             .as_array()
@@ -16,7 +16,12 @@ fn motion_blocking(b: Block) -> bool {
             .iter()
             .filter_map(serde_json::Value::as_str)
             .collect();
-        std::array::from_fn(|i| names.contains(crate::content::mining::reference_name(Block(i as u16).base())))
+        (0..super::block::STATE_CAPACITY)
+            .map(|i| names.contains(crate::content::mining::reference_name(Block(i as u16).base())))
+            .collect::<Vec<_>>()
+            .into_boxed_slice()
+            .try_into()
+            .unwrap()
     });
     b.holds_water() || b.is_lava() || states.get(usize::from(b.0)).copied().unwrap_or(false)
 }
@@ -51,7 +56,9 @@ impl World {
             for x in 0..2 {
                 for z in 0..2 {
                     let c = key * 2 + IVec2::new(x, z);
-                    if self.activity.contains(IVec3::new(c.x * 16, 0, c.y * 16), true) {
+                    // v1.0 round 2 R1: `ServerLevel.tickChunk` (precipitation
+                    // with the random ticks) runs on entity-ticking chunks.
+                    if self.activity.contains(IVec3::new(c.x * 16, 0, c.y * 16), false) {
                         chunks.push(c);
                     }
                 }

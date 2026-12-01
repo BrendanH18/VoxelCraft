@@ -118,7 +118,9 @@ fn polar_bear_hurt_goal_alerts_adults_only_when_the_victim_is_a_cub() {
     e.spawn_baby(MobKind::PolarBear, DVec3::new(2.5, 1.0, 0.5));
     e.ensure_mob_ids();
     e.polar_hurt(2, Foe::Player(PlayerId::HOST));
-    sense(&mut e, &w, &c, 1);
+    // R11f: the cub's goal alerts on the cub's next full update (one of the
+    // next two ticks), and the adult takes the target on its next.
+    sense(&mut e, &w, &c, 3);
     assert!(e.mobs[..2].iter().all(|m| m.polar_bear.as_ref().unwrap().current.is_some()));
     assert!(e.mobs[2].polar_bear.as_ref().unwrap().current.is_none());
 }
@@ -132,6 +134,10 @@ fn polar_bear_anger_and_age_survive_save_but_the_standing_pose_is_transient() {
     let mut c = ctx();
     bear(&mut e, DVec3::new(0.5, 1.0, 0.5));
     e.polar_hurt(0, Foe::Player(PlayerId::HOST));
+    // R11e: no anger at the hurt itself; it starts with the hurt goal's
+    // target on the bear's next full update (`updatePersistentAnger`).
+    assert!(e.mobs[0].polar_bear.as_ref().unwrap().angry_at.is_none());
+    assert_eq!(e.mobs[0].polar_bear.as_ref().unwrap().anger_end, -1);
     sense(&mut e, &w, &c, 1);
     let end = e.mobs[0].polar_bear.as_ref().unwrap().anger_end;
     assert!((401..=781).contains(&end));
@@ -162,28 +168,40 @@ fn polar_bear_player_targeting_respects_peaceful_creative_death_and_universal_an
     bear(&mut e, DVec3::new(0.5, 1.0, 0.5));
     e.polar_hurt(0, Foe::Player(PlayerId::HOST));
     e.difficulty = Difficulty::Peaceful;
-    sense(&mut e, &w, &c, 1);
+    sense(&mut e, &w, &c, 2);
     assert!(e.mobs[0].polar_bear.as_ref().unwrap().current.is_none());
     e.difficulty = Difficulty::Normal;
     e.polar_hurt(0, Foe::Player(PlayerId::HOST));
     c.players[0].targetable = false;
-    sense(&mut e, &w, &c, 1);
+    sense(&mut e, &w, &c, 2);
     assert!(e.mobs[0].polar_bear.as_ref().unwrap().angry_at.is_none());
     c.players[0].targetable = true;
+    // R11e: the anger starts with the hurt goal's target on the next full
+    // update, then holds for a player who died until the death notice.
     e.polar_hurt(0, Foe::Player(PlayerId::HOST));
+    sense(&mut e, &w, &c, 2);
     c.players[0].alive = false;
     sense(&mut e, &w, &c, 1);
     assert_eq!(e.mobs[0].polar_bear.as_ref().unwrap().angry_at, Some(Foe::Player(PlayerId::HOST)), "until told");
     e.player_died(PlayerId::HOST, c.players[0].pos);
     assert!(e.mobs[0].polar_bear.as_ref().unwrap().angry_at.is_none());
     e.neutral_forgive_dead_players = false;
+    c.players[0].alive = true;
     e.polar_hurt(0, Foe::Player(PlayerId::HOST));
+    sense(&mut e, &w, &c, 2);
+    c.players[0].alive = false;
     e.player_died(PlayerId::HOST, c.players[0].pos);
     sense(&mut e, &w, &c, 1);
     assert_eq!(e.mobs[0].polar_bear.as_ref().unwrap().angry_at, Some(Foe::Player(PlayerId::HOST)));
+    // Under `universal_anger` a player's hurt starts no hurt goal:
+    // `ResetUniversalAngerTargetGoal` forgets the grudge and angers the bear
+    // at every player, and its angry-player goal takes the nearest.
     e.neutral_universal_anger = true;
     c.players.push(Target::new(PlayerId(9), DVec3::new(3.5, 1.0, 0.5), true));
     e.polar_hurt(0, Foe::Player(PlayerId::HOST));
+    sense(&mut e, &w, &c, 2);
+    let s = e.mobs[0].polar_bear.as_ref().unwrap();
+    assert!(s.angry_at.is_none() && s.anger_end > e.spawn_ticks as i64, "angry at every player");
     sense(&mut e, &w, &c, 100);
     assert_eq!(e.mobs[0].polar_bear.as_ref().unwrap().current.unwrap().foe, Foe::Player(PlayerId(9)));
 }
@@ -249,4 +267,41 @@ fn polar_bear_stops_anger_when_its_mob_target_dies() {
     e.mobs[1].damage(100.0, None, &mut e.rng);
     sense(&mut e, &w, &c, 1);
     assert!(e.mobs[0].polar_bear.as_ref().unwrap().angry_at.is_none());
+}
+
+/// v1.0 gap Track 8f: whoever was behind a blast (primed TNT's owner) is the
+/// attacker of the mobs it hurts (`hurtServer`'s `setLastHurtByMob`): a
+/// skeleton's TNT turns a polar bear on the skeleton, a player's on the
+/// player; a blast with no one behind it angers no one.
+#[test]
+fn a_blast_makes_whoever_was_behind_it_the_attacker_of_what_it_hurts() {
+    use crate::entity::trident::Owner;
+    let world = Grid::flat(10);
+    let center = DVec3::new(0.5, 10.5, 0.5);
+    let bear = |by: Option<Owner>| {
+        let mut e = Entities::new(9);
+        e.mobs.push(Mob::new(MobKind::PolarBear, DVec3::new(2.5, 10.0, 0.5), 0.0));
+        e.mobs.push(Mob::new(MobKind::Skeleton, DVec3::new(40.5, 10.0, 0.5), 0.0));
+        e.ensure_mob_ids();
+        let skeleton = e.mobs[1].uid;
+        let by = by.map(|o| if o == Owner::Mob(0) { Owner::Mob(skeleton) } else { o });
+        let full = e.mobs[0].health;
+        e.explode_by(&world, center, 2.0, (false, true), by);
+        assert!(e.mobs[0].health < full, "the bear was hurt");
+        let player_hits = e.hurt_by.clone();
+        // R11e: the anger follows the hurt goal's target on the bear's next
+        // full update.
+        e.resolve_hurt_by(&ctx());
+        let w = Habitat { grid: Grid::flat(10), biome: Biome::SnowyPlains, light: 15 };
+        sense(&mut e, &w, &ctx(), 2);
+        (e.mobs[0].polar_bear.as_ref().unwrap().angry_at, skeleton, player_hits, e.mobs[0].uid)
+    };
+    let (angry, skeleton, hits, _) = bear(Some(Owner::Mob(0)));
+    assert_eq!(angry, Some(Foe::Mob(skeleton)));
+    assert!(hits.is_empty());
+    // A player's hit waits for the bear's `HurtByTargetGoal` on the next update.
+    let (_, _, hits, uid) = bear(Some(Owner::Player(PlayerId(2))));
+    assert_eq!(hits, [(uid, PlayerId(2))]);
+    let (angry, _, hits, _) = bear(None);
+    assert_eq!((angry, hits.len()), (None, 0));
 }

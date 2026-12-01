@@ -81,16 +81,6 @@ impl MobKind {
             _ => None,
         }
     }
-    pub(super) fn bow_interval(self, hard: bool) -> f32 {
-        let ticks = match (self, hard) {
-            (Self::Bogged | Self::Parched, true) => 50,
-            (Self::Bogged | Self::Parched, false) => 70,
-            (_, true) => 20,
-            (_, false) => 40,
-        };
-        // RangedBowAttackGoal's interval elapses before its 20-tick draw.
-        (ticks + 20) as f32 / 20.0
-    }
 }
 impl Mob {
     pub(super) fn freeze_in_powder_snow<W: MobWorld + ?Sized>(&mut self, dt: f32, world: &W) {
@@ -102,6 +92,8 @@ impl Mob {
         if self.freezing.get_or_insert_with(Default::default).tick(dt, snow) {
             self.kind = MobKind::Stray;
             self.freezing = None;
+            // R16c: `Skeleton.doFreezeConversion`'s level event 1048.
+            self.cry_after = Some(super::MobSound::Event(crate::event_cues::Cue::SkeletonConvertedToStray));
             // `Mob.convertTo` makes a new entity: full health. SINGLE keeps
             // identity, equipment, effects and persistence.
             self.health = self.kind.max_health();
@@ -140,6 +132,22 @@ impl Entities {
         else {
             return;
         };
+        // A zombified piglin's spawn golden sword or spear, or a converted
+        // piglin's weapon, is its main hand (`nether::Weapon`): it drops
+        // like any main-hand item at the default chance, worn at random.
+        let held = (kind == MobKind::ZombifiedPiglin && self.mobs[i].equipment.main_hand().is_none())
+            .then(|| self.mobs[i].held.unwrap_or(super::nether::Weapon::GoldenSword).item())
+            .flatten();
+        if let Some(item) = held
+            && player_kill
+            && self.rng.next_f32() < super::equipment::looting_chance(super::equipment::DEFAULT_DROP_CHANCE, looting)
+        {
+            let mut stack = Stack::new(item, 1);
+            if let Some(max) = item.durability() {
+                stack.damage = super::equipment::reroll_wear(max, &mut self.rng);
+            }
+            self.scatter(stack, pos);
+        }
         let drops = self.mobs[i].equipment.death_drops(player_kill, looting, &mut self.rng);
         for stack in drops {
             self.scatter(stack, pos);

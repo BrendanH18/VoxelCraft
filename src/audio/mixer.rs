@@ -19,12 +19,11 @@ use super::sounds::{Bank, Sound};
 use super::source::SoundSource;
 
 pub const MAX_VOICES: usize = 32;
+/// R18: sound instances (Java's `TickableSoundInstance`s: loops that follow
+/// their entity) playing at once.
+pub const MAX_INSTANCES: usize = 24;
 /// Frames mixed per inner block; gains ramp linearly across a block.
 const BLOCK: usize = 256;
-/// Distance (blocks) within which positional sounds play at full volume.
-pub const NEAR: f32 = 2.0;
-/// Distance at which positional sounds become inaudible.
-pub const FAR: f32 = 24.0;
 /// Extra split-screen listeners besides the host.
 pub const MAX_OTHERS: usize = 3;
 /// Largest left/right pan, so nothing is ever fully in one ear.
@@ -44,6 +43,10 @@ pub enum Command {
         /// World position, or `None` for sounds at the listener (UI, own
         /// footsteps).
         pos: Option<[f32; 3]>,
+        /// v1.0 second gap round R16: Java's range for this play in blocks,
+        /// or 0 for the sound's own ([`Sound::java_range`]); a play louder
+        /// than 1 carries farther.
+        range: f32,
     },
     Listener {
         pos: [f32; 3],
@@ -67,6 +70,31 @@ pub enum Command {
         cave: f32,
         rain: f32,
     },
+    /// R18: one tick of a sound instance (Java's `TickableSoundInstance`):
+    /// its volume, pitch and position for this tick. `start` begins it (a
+    /// variant picked with `variant`); without it an instance the mixer
+    /// doesn't have is begun only if it loops (its start was dropped), so a
+    /// one-shot instance that has finished stays finished.
+    Instance {
+        id: u64,
+        sound: Sound,
+        variant: u32,
+        gain: f32,
+        pitch: f32,
+        source: SoundSource,
+        pos: Option<[f32; 3]>,
+        /// Linear range in blocks, set when the instance starts.
+        range: f32,
+        looping: bool,
+        start: bool,
+    },
+    /// R18: stops a sound instance (it fades over one block).
+    StopInstance(u64),
+    /// R18: stops every sound instance (leaving a world).
+    StopInstances,
+    /// R18: pauses (true) or resumes the sound instances, as Java's
+    /// `SoundEngine.pause` does for the pause screen.
+    PauseInstances(bool),
 }
 
 #[derive(Clone, Copy)]
@@ -76,9 +104,44 @@ struct Voice {
     step: f64,
     gain: f32,
     spatial: Option<[f32; 3]>,
+    /// Java's linear range in blocks ([`Sound::java_range`]; v1.0 final
+    /// Track F4 for horns and discs, v1.0 second gap round R16 for all).
+    range: f32,
     source: u8,
     /// Gains applied at the end of the last block (ramp start).
     cur: (f32, f32),
+}
+
+/// R18: a playing sound instance.
+#[derive(Clone, Copy)]
+struct Instance {
+    id: u64,
+    buf: u16,
+    pos: f64,
+    pitch: f32,
+    gain: f32,
+    spatial: Option<[f32; 3]>,
+    range: f32,
+    source: u8,
+    looping: bool,
+    /// Fading out over the next block, then freed.
+    stopping: bool,
+    cur: (f32, f32),
+}
+
+impl Instance {
+    fn voice(&self) -> Voice {
+        Voice {
+            buf: self.buf,
+            pos: self.pos,
+            step: 1.0,
+            gain: self.gain,
+            spatial: self.spatial,
+            range: self.range,
+            source: self.source,
+            cur: self.cur,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -90,10 +153,11 @@ struct Loop {
     target: f32,
 }
 
-/// Distance attenuation: 1 within [`NEAR`], smoothly to 0 at [`FAR`].
-pub fn attenuation(dist: f32) -> f32 {
-    let x = ((dist - NEAR) / (FAR - NEAR)).clamp(0.0, 1.0);
-    (1.0 - x) * (1.0 - x)
+/// v1.0 final Track F4: Java's `Attenuation.LINEAR` (OpenAL's linear
+/// distance model with reference distance 0): full at the source, silent
+/// at `range`.
+pub fn linear_attenuation(dist: f32, range: f32) -> f32 {
+    (1.0 - dist / range.max(1.0)).clamp(0.0, 1.0)
 }
 
 /// Left/right gains for a source at `rel` (source minus listener) heard by a
@@ -117,7 +181,8 @@ fn voice_gains(v: &Voice, listener: [f32; 3], yaw: f32) -> (f32, f32) {
     let Some(p) = v.spatial else { return (v.gain, v.gain) };
     let rel = [p[0] - listener[0], p[1] - listener[1], p[2] - listener[2]];
     let dist = (rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2]).sqrt();
-    let a = attenuation(dist) * v.gain;
+    let fall = linear_attenuation(dist, v.range);
+    let a = fall * v.gain;
     let (l, r) = pan_gains(rel, yaw);
     (l * a, r * a)
 }
@@ -156,6 +221,9 @@ pub struct Mixer {
     lp: [OnePole; 4],
     limiter: f32,
     ambient: [Loop; 3],
+    /// R18: the sound instances, and whether they are paused.
+    instances: [Option<Instance>; MAX_INSTANCES],
+    instances_paused: bool,
     left: [f32; BLOCK],
     right: [f32; BLOCK],
 }
@@ -188,9 +256,17 @@ impl Mixer {
             lp: [OnePole::default(); 4],
             limiter: 1.0,
             ambient,
+            instances: [None; MAX_INSTANCES],
+            instances_paused: false,
             left: [0.0; BLOCK],
             right: [0.0; BLOCK],
         }
+    }
+
+    /// v1.0 R17b: the output's sample rate, when the sound Device changes.
+    /// Sounds already playing keep the step they started with.
+    pub fn set_out_rate(&mut self, out_rate: f32) {
+        self.out_rate = out_rate;
     }
 
     pub fn with_music(mut self, music: voxelcraft::music::MusicReader) -> Self {
@@ -201,6 +277,12 @@ impl Mixer {
     #[cfg(test)]
     pub fn active_voices(&self) -> usize {
         self.voices.iter().filter(|v| v.is_some()).count()
+    }
+
+    /// R18: the sound instances playing (not fading out).
+    #[cfg(test)]
+    pub fn active_instances(&self) -> usize {
+        self.instances.iter().flatten().filter(|i| !i.stopping).count()
     }
 
     /// Fills an interleaved output buffer with `channels` channels.
@@ -227,8 +309,8 @@ impl Mixer {
 
     pub fn apply(&mut self, cmd: Command) {
         match cmd {
-            Command::Play { sound, variant, gain, pitch, source, pos } => {
-                self.play(sound, variant, gain, pitch, source, pos)
+            Command::Play { sound, variant, gain, pitch, source, pos, range } => {
+                self.play(sound, variant, gain, pitch, source, pos, range)
             }
             Command::Listener { pos, yaw } => {
                 self.listener = pos;
@@ -250,10 +332,99 @@ impl Mixer {
                 self.ambient[1].target = cave.clamp(0.0, 1.0);
                 self.ambient[2].target = rain.clamp(0.0, 1.0);
             }
+            Command::Instance { id, sound, variant, gain, pitch, source, pos, range, looping, start } => {
+                self.instance(id, sound, variant, gain, pitch, source, pos, range, looping, start)
+            }
+            Command::StopInstance(id) => {
+                for i in self.instances.iter_mut().flatten().filter(|i| i.id == id) {
+                    i.stopping = true;
+                }
+            }
+            Command::StopInstances => {
+                for i in self.instances.iter_mut().flatten() {
+                    i.stopping = true;
+                }
+            }
+            Command::PauseInstances(paused) => self.instances_paused = paused,
         }
     }
 
-    fn play(&mut self, sound: Sound, variant: u32, gain: f32, pitch: f32, source: SoundSource, pos: Option<[f32; 3]>) {
+    /// R18: a sound instance's tick: updates the playing one with `id`, or
+    /// begins it (see [`Command::Instance`]).
+    #[allow(clippy::too_many_arguments)]
+    fn instance(
+        &mut self,
+        id: u64,
+        sound: Sound,
+        variant: u32,
+        gain: f32,
+        pitch: f32,
+        source: SoundSource,
+        pos: Option<[f32; 3]>,
+        range: f32,
+        looping: bool,
+        start: bool,
+    ) {
+        let gain = if gain.is_finite() { gain.clamp(0.0, 1.0) } else { 0.0 };
+        // `SoundEngine.calculatePitch`: 0.5 to 2.
+        let pitch = if pitch.is_finite() { pitch.clamp(0.5, 2.0) } else { 1.0 };
+        if let Some(i) = self.instances.iter_mut().flatten().find(|i| i.id == id && !i.stopping) {
+            i.gain = gain;
+            i.pitch = pitch;
+            i.spatial = pos;
+            return;
+        }
+        if !start && !looping {
+            return;
+        }
+        let (first, count) = self.bank.variants(sound);
+        if count == 0 {
+            return;
+        }
+        let buf = first + variant as usize % count;
+        // A lazily synthesized sound waits until it's ready (`Audio::tick_instances`
+        // asks for it), and a loop then starts on a later tick.
+        if self.bank.buffers[buf].len() < 2 {
+            return;
+        }
+        let instance = Instance {
+            id,
+            buf: buf as u16,
+            pos: 0.0,
+            pitch,
+            gain,
+            spatial: pos,
+            range: if range > 0.0 { range } else { sound.java_range() },
+            source: source.index() as u8,
+            looping,
+            stopping: false,
+            cur: (0.0, 0.0),
+        };
+        let slot = match self.instances.iter().position(Option::is_none) {
+            Some(slot) => slot,
+            // Full: replace the quietest, as `Audio::tick_instances` keeps
+            // the loudest (it never asks for more than fit).
+            None => {
+                let quietest = |i: &Option<Instance>| i.as_ref().map_or(0.0, |i| i.cur.0.max(i.cur.1));
+                (0..MAX_INSTANCES)
+                    .min_by(|&a, &b| quietest(&self.instances[a]).total_cmp(&quietest(&self.instances[b])))
+                    .unwrap_or(0)
+            }
+        };
+        self.instances[slot] = Some(instance);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn play(
+        &mut self,
+        sound: Sound,
+        variant: u32,
+        gain: f32,
+        pitch: f32,
+        source: SoundSource,
+        pos: Option<[f32; 3]>,
+        range: f32,
+    ) {
         let (start, count) = self.bank.variants(sound);
         if count == 0 || gain.is_nan() || pitch.is_nan() || gain <= 0.0 || pitch <= 0.0 {
             return;
@@ -276,6 +447,7 @@ impl Mixer {
             step: pitch as f64 * RATE as f64 / self.out_rate as f64,
             gain,
             spatial: pos,
+            range: if range > 0.0 { range } else { sound.java_range() },
             source: source.index() as u8,
             cur: (0.0, 0.0),
         };
@@ -354,6 +526,59 @@ impl Mixer {
             }
             v.cur = target;
             self.voices[slot] = if done { None } else { Some(v) };
+        }
+
+        // --- Sound instances (R18) -----------------------------------------
+        // Each follows its last tick's gain, pitch and position, ramping
+        // the gain across the block as voices do; a looping one wraps, a
+        // one-shot ends with its buffer, and a stopped one fades out over
+        // the block. Paused instances fade out and hold their place.
+        for slot in 0..MAX_INSTANCES {
+            let Some(mut inst) = self.instances[slot] else { continue };
+            let silent = inst.stopping || self.instances_paused;
+            let target = if silent {
+                (0.0, 0.0)
+            } else {
+                let g = heard(&inst.voice(), self.listener, self.yaw, &self.others[..self.other_count]);
+                let category = ramp[inst.source as usize].1;
+                (g.0 * category, g.1 * category)
+            };
+            if self.instances_paused && !inst.stopping && inst.cur.0.max(inst.cur.1) < 1e-6 {
+                continue;
+            }
+            let buf: &[f32] = &self.bank.buffers[inst.buf as usize];
+            let len = buf.len();
+            let step = inst.pitch as f64 * RATE as f64 / self.out_rate as f64;
+            let (dl, dr) = ((target.0 - inst.cur.0) * inv_n, (target.1 - inst.cur.1) * inv_n);
+            let (mut gl, mut gr) = inst.cur;
+            let mut done = len < 2;
+            for i in 0..n {
+                if done {
+                    break;
+                }
+                let idx = inst.pos as usize;
+                // A loop's last sample runs on into its first.
+                let next = match idx + 1 {
+                    next if next < len => next,
+                    _ if inst.looping && idx < len => 0,
+                    _ => {
+                        done = true;
+                        break;
+                    }
+                };
+                let frac = (inst.pos - idx as f64) as f32;
+                let s = buf[idx] + (buf[next] - buf[idx]) * frac;
+                gl += dl;
+                gr += dr;
+                left[i] += s * gl;
+                right[i] += s * gr;
+                inst.pos += step;
+                if inst.looping && inst.pos >= len as f64 {
+                    inst.pos %= len as f64;
+                }
+            }
+            inst.cur = target;
+            self.instances[slot] = if done || inst.stopping { None } else { Some(inst) };
         }
 
         // --- Ambient loops --------------------------------------------------

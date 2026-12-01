@@ -66,6 +66,10 @@ pub fn crossbow_volley(enchants: Enchants, forward: DVec3) -> Vec<(DVec3, bool)>
 pub(super) struct State {
     /// The hotbar slot drawing and ticks drawn. Selecting another slot lets go.
     draw: Option<(usize, u32)>,
+    /// v1.0 second gap round R5: the main hand's hotbar slot while the
+    /// off-hand draws, which `Player.getProjectile` searches after the
+    /// off-hand and before the inventory (`ProjectileWeaponItem.getHeldProjectile`).
+    main: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -92,6 +96,15 @@ pub enum Ranged {
         from: DVec3,
         cue: Option<crate::weapons::Cue>,
     },
+    /// R16c: a crossbow's charging sound (`CrossbowItem.onUseTick`): the
+    /// start at a fifth of the charge (the Quick Charge level's own, 1 to
+    /// 3, else `loading_start`), the middle at half (`loading_middle`,
+    /// none with Quick Charge).
+    CrossbowCharging {
+        from: DVec3,
+        quick: u8,
+        middle: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -108,6 +121,8 @@ pub const FIREWORK_BOLT: u32 = u32::MAX - 2;
 /// `CrossbowItem.getDurabilityUse`: a rocket wears a crossbow three uses.
 pub const FIREWORK_DURABILITY_USE: u16 = 3;
 
+use crate::inventory::OFFHAND;
+
 impl PlayerSession {
     /// `Player.getProjectile` for a crossbow: a rocket or arrow held in the
     /// off-hand (`ARROW_OR_FIREWORK`), else arrows as a bow finds them.
@@ -115,15 +130,35 @@ impl PlayerSession {
         if let Some(s) = self.inventory.offhand.filter(|s| s.item == crate::content::fireworks::FIREWORK_ROCKET) {
             return Some((None, s));
         }
+        // v1.0 second gap round R5: with the crossbow in the off-hand, a
+        // main-hand rocket comes before an inventory arrow (an off-hand
+        // arrow still comes first, as the off-hand is searched first).
+        let offhand_arrow = self
+            .inventory
+            .offhand
+            .is_some_and(|s| matches!(s.item, Item::ARROW | Item::TIPPED_ARROW | Item::SPECTRAL_ARROW));
+        if !offhand_arrow
+            && let Some(main) = self.ranged.main
+            && let Some(s) = self.inventory.get(main).filter(|s| s.item == crate::content::fireworks::FIREWORK_ROCKET)
+        {
+            return Some((Some(main), s));
+        }
         self.arrow_ammo()
     }
 
-    /// Java prefers projectiles held in the offhand, then inventory order.
+    /// `Player.getProjectile`: Java prefers projectiles held in the
+    /// off-hand, then the main hand (`getHeldProjectile`; only an off-hand
+    /// weapon leaves the main hand free for them), then inventory order.
     fn arrow_ammo(&self) -> Option<(Option<usize>, crate::inventory::Stack)> {
         let is_arrow =
             |s: crate::inventory::Stack| matches!(s.item, Item::ARROW | Item::TIPPED_ARROW | Item::SPECTRAL_ARROW);
         if let Some(s) = self.inventory.offhand.filter(|s| is_arrow(*s)) {
             return Some((None, s));
+        }
+        if let Some(main) = self.ranged.main
+            && let Some(s) = self.inventory.get(main).filter(|s| is_arrow(*s))
+        {
+            return Some((Some(main), s));
         }
         self.inventory.slots.iter().enumerate().find_map(|(i, s)| s.filter(|s| is_arrow(*s)).map(|s| (Some(i), s)))
     }
@@ -169,12 +204,40 @@ impl PlayerSession {
         if self.can_charge_weapon(slot, world) {
             return Some(self.start_weapon_charge(slot));
         }
+        if slot != OFFHAND {
+            self.ranged.main = None;
+        }
         if !self.can_draw(slot, world) {
             return None;
         }
         self.ranged.draw = Some((slot, 0));
         self.use_vibration(entities, crate::world::vibration::GameEvent::ItemInteractStart);
         Some(self.shot(Ranged::Drawing, None))
+    }
+
+    /// v1.0 final track F1: `BowItem.use` and `CrossbowItem.use` for the
+    /// off-hand (`InteractionHand.OFF_HAND`), reached when the main hand's
+    /// use in hotbar slot `main` passed: a main hand that draws, eats,
+    /// drinks, scopes, blocks or charges keeps the use.
+    pub fn start_offhand_draw(&mut self, main: usize, world: &World, entities: &mut Entities) -> Option<Shot> {
+        let off = self.inventory.offhand?.item;
+        if !matches!(off, Item::BOW | Item::CROSSBOW | Item::CHARGED_CROSSBOW) || self.drawing() {
+            return None;
+        }
+        let holds = self.inventory.get(main).is_some_and(|s| {
+            matches!(s.item, Item::BOW | Item::CROSSBOW | Item::CHARGED_CROSSBOW | Item::SPYGLASS | Item::SHIELD)
+                || s.item.is_drink()
+                || s.item.food().is_some() && self.can_eat(s.item)
+        });
+        if holds || self.can_charge_weapon(main, world) {
+            return None;
+        }
+        self.ranged.main = Some(main);
+        let shot = self.start_draw(OFFHAND, world, entities);
+        if self.ranged.draw.is_none() {
+            self.ranged.main = None;
+        }
+        shot
     }
 
     /// v1.0 Track 9: `ItemStack.causeUseVibration` from `startUsingItem`
@@ -191,6 +254,12 @@ impl PlayerSession {
             return self.tick_weapon_charge(slot, using, world, entities);
         }
         let (drawn_slot, ticks) = self.ranged.draw?;
+        // v1.0 final track F1: an off-hand draw goes on whatever the
+        // hotbar selects (`updatingUsingItem` watches the used hand).
+        if drawn_slot == OFFHAND {
+            self.ranged.main = Some(slot);
+        }
+        let slot = if drawn_slot == OFFHAND { OFFHAND } else { slot };
         let held = self.inventory.get(slot).map(|s| s.item);
         if !using || drawn_slot != slot || !matches!(held, Some(Item::BOW | Item::CROSSBOW)) {
             self.ranged.draw = None;
@@ -204,6 +273,18 @@ impl PlayerSession {
             return self.load_crossbow(slot);
         }
         self.ranged.draw = Some((slot, ticks + 1));
+        // R16c: `onUseTick`'s charging sounds, by the share of the charge
+        // the ticks used so far make.
+        if held == Some(Item::CROSSBOW) && charge > 0 {
+            let quick =
+                self.inventory.get(slot).map_or(0, |s| s.active_enchants().level(Enchantment::QuickCharge)).min(3);
+            let share = |t: u32| t as f32 / charge as f32;
+            let crossed = |at: f32| share(ticks) >= at && (ticks == 0 || share(ticks - 1) < at);
+            let middle = quick == 0 && crossed(0.5);
+            if crossed(0.2) || middle {
+                return Some(self.shot(Ranged::CrossbowCharging { from: self.player.pos, quick, middle }, None));
+            }
+        }
         None
     }
 
@@ -215,6 +296,10 @@ impl PlayerSession {
         }
         let (drawn_slot, ticks) = self.ranged.draw.take()?;
         self.use_vibration(entities, crate::world::vibration::GameEvent::ItemInteractFinish);
+        if drawn_slot == OFFHAND {
+            self.ranged.main = Some(slot);
+        }
+        let slot = if drawn_slot == OFFHAND { OFFHAND } else { slot };
         let power = power(ticks);
         if drawn_slot != slot || power < MIN_POWER || self.inventory.get(slot).map(|s| s.item) != Some(Item::BOW) {
             return None;
@@ -271,6 +356,7 @@ impl PlayerSession {
     /// crossbow doesn't zoom the view like a drawn bow.
     pub fn draw_power(&self, slot: usize) -> Option<f32> {
         let (drawn_slot, ticks) = self.ranged.draw?;
+        let slot = if drawn_slot == OFFHAND { OFFHAND } else { slot };
         (drawn_slot == slot && self.inventory.get(slot).map(|s| s.item) == Some(Item::BOW)).then(|| power(ticks))
     }
 
@@ -278,15 +364,19 @@ impl PlayerSession {
     /// crossbow (keeping wear and enchantments) and an arrow is used up.
     fn load_crossbow(&mut self, slot: usize) -> Option<Shot> {
         // v0.16 Track B: a rocket in the off-hand loads first.
-        if let Some((_, rocket)) =
+        if let Some((from, rocket)) =
             self.crossbow_ammo().filter(|(_, s)| s.item == crate::content::fireworks::FIREWORK_ROCKET)
         {
             if self.mode.is_survival() {
-                let mut s = rocket;
-                s.count -= 1;
-                self.inventory.offhand = (s.count > 0).then_some(s);
+                if let Some(i) = from {
+                    self.inventory.take_one(i);
+                } else {
+                    let mut s = rocket;
+                    s.count -= 1;
+                    self.inventory.offhand = (s.count > 0).then_some(s);
+                }
             }
-            if let Some(stack) = &mut self.inventory.slots[slot] {
+            if let Some(stack) = self.inventory.slot_mut(slot) {
                 stack.item = Item::CHARGED_CROSSBOW;
                 stack.entity_data = FIREWORK_BOLT;
                 stack.payload = rocket.payload;
@@ -298,7 +388,7 @@ impl PlayerSession {
         if self.mode.is_survival() {
             self.take_arrow()?;
         }
-        if let Some(stack) = &mut self.inventory.slots[slot] {
+        if let Some(stack) = self.inventory.slot_mut(slot) {
             stack.item = Item::CHARGED_CROSSBOW;
             stack.entity_data = potion.map_or_else(
                 || match ammo.map(|s| s.item) {
@@ -327,7 +417,7 @@ impl PlayerSession {
                 payload: loaded.payload,
                 ..crate::inventory::Stack::new(crate::content::fireworks::FIREWORK_ROCKET, 1)
             };
-            if let Some(stack) = &mut self.inventory.slots[slot] {
+            if let Some(stack) = self.inventory.slot_mut(slot) {
                 stack.item = Item::CROSSBOW;
                 stack.entity_data = 0;
                 stack.payload = None;
@@ -346,7 +436,7 @@ impl PlayerSession {
         let tipped = self.inventory.get(slot).is_some_and(|s| s.entity_data != 0) && !spectral;
         let potion = self.inventory.get(slot).and_then(|s| s.arrow_potion());
         let piercing = Enchants::NONE.with(Enchantment::Piercing, held.level(Enchantment::Piercing));
-        if let Some(stack) = &mut self.inventory.slots[slot] {
+        if let Some(stack) = self.inventory.slot_mut(slot) {
             stack.item = Item::CROSSBOW;
             stack.entity_data = 0;
         }
@@ -425,6 +515,64 @@ mod tests {
         assert_ne!(Item::CROSSBOW.icon_layer(), Item::CHARGED_CROSSBOW.icon_layer());
         const { assert!(CROSSBOW_POWER > 1.0 && CROSSBOW_CHARGE_TICKS == 25) };
     }
+
+    /// v1.0 second gap round R3: a loaded crossbow shows Java's
+    /// `charge_type` icon (`items/crossbow.json`): `crossbow_arrow` for an
+    /// arrow, spectral or tipped arrow, `crossbow_firework` for a rocket.
+    /// Its load, enchantments and wear survive a save and reload, and the
+    /// reloaded crossbow fires what it held.
+    #[test]
+    fn loaded_crossbows_show_their_charge_type_and_survive_a_save() {
+        use crate::{enchant::Enchantment, inventory::Inventory, inventory::Stack, item::stack_flat_layer};
+        let (world, mut e) = (test_world(), Entities::new(8));
+        let rocket = crate::content::fireworks::FIREWORK_ROCKET;
+        let load = |ammo: Stack| {
+            let mut s = PlayerSession::new(PlayerId(30), DVec3::new(0., 140., 0.));
+            let mut bow = Stack::new(Item::CROSSBOW, 1);
+            bow.enchants = bow.enchants.with(Enchantment::Multishot, 1).with(Enchantment::QuickCharge, 2);
+            bow.damage = 7;
+            s.inventory.slots[0] = Some(bow);
+            s.inventory.offhand = Some(ammo);
+            s
+        };
+        let mut shown = Vec::new();
+        for ammo in [Stack::new(Item::ARROW, 4), Stack::new(rocket, 4), Stack::new(Item::SPECTRAL_ARROW, 4)] {
+            let mut s = load(ammo);
+            let (world, mut e) = (test_world(), Entities::new(8));
+            assert!(s.start_draw(0, &world, &mut e).is_some());
+            for _ in 0..30 {
+                s.tick_draw(0, true, &world, &mut e);
+            }
+            let loaded = s.inventory.get(0).unwrap();
+            assert_eq!(loaded.item, Item::CHARGED_CROSSBOW);
+            shown.push(stack_flat_layer(&loaded));
+            // Saved and reloaded with the inventory, the load, wear and
+            // enchantments stay; the icon with them.
+            let back = Inventory::deserialize(&s.inventory.serialize()).unwrap();
+            assert_eq!(back.slots[0], s.inventory.slots[0]);
+            assert_eq!(stack_flat_layer(&back.slots[0].unwrap()), stack_flat_layer(&loaded));
+        }
+        let arrow = Item::CHARGED_CROSSBOW.flat_layer();
+        assert_eq!(
+            shown,
+            vec![arrow, Some(crate::world::block::tex::item_layer(crate::item::crossbow_firework_icon())), arrow]
+        );
+        assert_ne!(shown[1], Item::CROSSBOW.flat_layer());
+        assert_eq!(stack_flat_layer(&Stack::new(Item::CROSSBOW, 1)), Item::CROSSBOW.flat_layer());
+
+        // A rocket-loaded crossbow reloaded from its save fires rockets: three with Multishot.
+        let mut s = load(Stack::new(rocket, 4));
+        assert!(s.start_draw(0, &world, &mut e).is_some());
+        for _ in 0..30 {
+            s.tick_draw(0, true, &world, &mut e);
+        }
+        let mut reloaded = PlayerSession::new(PlayerId(31), DVec3::new(0., 140., 0.));
+        reloaded.inventory = Inventory::deserialize(&s.inventory.serialize()).unwrap();
+        assert!(reloaded.start_draw(0, &world, &mut e).is_some());
+        assert_eq!(e.fireworks.len(), 3);
+        assert_eq!(reloaded.inventory.get(0).unwrap().item, Item::CROSSBOW);
+        assert_eq!(stack_flat_layer(&reloaded.inventory.get(0).unwrap()), Item::CROSSBOW.flat_layer());
+    }
     #[test]
     fn tipped_bow_ammo_is_consumed_with_infinity_and_keeps_its_potion() {
         use crate::{inventory::Stack, potion::Potion};
@@ -482,5 +630,45 @@ mod tests {
         assert!(s.inventory.offhand.is_none());
         assert_eq!(s.inventory.get(1).unwrap().count, 8);
         assert_eq!(e.arrows[0].potion, Some(p));
+    }
+
+    /// v1.0 second gap round R5: `Player.getProjectile` for an off-hand bow
+    /// takes the main hand's arrows before the inventory's, and an
+    /// off-hand crossbow a main-hand rocket.
+    #[test]
+    fn an_offhand_bow_shoots_the_main_hands_arrows_before_the_inventorys() {
+        use crate::{inventory::Stack, potion::Potion};
+        let mut s = PlayerSession::new(PlayerId::HOST, DVec3::new(0., 140., 0.));
+        let p = Potion::from_id("poison").unwrap();
+        s.inventory.slots[0] = Some(Stack::new(Item::ARROW, 8));
+        s.inventory.slots[4] = Some(Stack::tipped_arrow(p, 3));
+        s.inventory.offhand = Some(Stack::new(Item::BOW, 1));
+        let (world, mut e) = (test_world(), Entities::new(8));
+        assert!(s.start_offhand_draw(4, &world, &mut e).is_some());
+        for _ in 0..20 {
+            s.tick_draw(4, true, &world, &mut e);
+        }
+        assert!(s.release_draw(4, &world, &mut e).is_some());
+        assert_eq!(s.inventory.get(4).unwrap().count, 2, "the main hand's tipped arrow");
+        assert_eq!(s.inventory.get(0).unwrap().count, 8);
+        assert_eq!(e.arrows[0].potion, Some(p));
+        // A main-hand bow keeps Java's off-hand, then inventory order.
+        s.inventory.offhand = None;
+        s.inventory.slots[4] = Some(Stack::new(Item::BOW, 1));
+        s.ranged.draw = Some((4, 20));
+        assert!(s.release_draw(4, &world, &mut e).is_some());
+        assert_eq!(s.inventory.get(0).unwrap().count, 7);
+        // An off-hand crossbow loads a main-hand rocket first.
+        let rocket = crate::content::fireworks::FIREWORK_ROCKET;
+        s.inventory.offhand = Some(Stack::new(Item::CROSSBOW, 1));
+        s.inventory.slots[4] = Some(Stack::new(rocket, 2));
+        assert!(s.start_offhand_draw(4, &world, &mut e).is_some());
+        for _ in 0..30 {
+            s.tick_draw(4, true, &world, &mut e);
+        }
+        assert_eq!(s.inventory.offhand.unwrap().item, Item::CHARGED_CROSSBOW);
+        assert_eq!(s.inventory.offhand.unwrap().entity_data, FIREWORK_BOLT);
+        assert_eq!(s.inventory.get(4).unwrap().count, 1);
+        assert_eq!(s.inventory.get(0).unwrap().count, 7);
     }
 }

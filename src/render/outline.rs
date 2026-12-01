@@ -1,8 +1,11 @@
 //! v0.15 Track D: the Glowing outline. [`super::entity::EntityPass`] draws
 //! the glowing entities' geometry into a one-channel mask before the main
 //! pass (only on frames with a glowing entity in view); this full-screen
-//! pass then turns the pixels just outside that mask white, after the world
-//! and without depth, so the outline shows through walls.
+//! pass then draws the outline round that mask, after the world and without
+//! depth, so the outline shows through walls. v1.0 R2: the outline is Java
+//! 26.3's `entity_outline` post chain (Sobel edges, then a box blur across
+//! and down) blended over the frame as `ENTITY_OUTLINE_BLIT` does
+//! (`shaders/outline.wgsl`).
 
 use super::DEPTH_FORMAT;
 
@@ -62,7 +65,24 @@ impl Outline {
                 module: &shader,
                 entry_point: Some("fs_outline"),
                 compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+                // `BlendFunction.ENTITY_OUTLINE_BLIT`: SRC_ALPHA,
+                // ONE_MINUS_SRC_ALPHA for colour; the alpha stays.
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState {
+                        color: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::SrcAlpha,
+                            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                        alpha: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::Zero,
+                            dst_factor: wgpu::BlendFactor::One,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
             }),
             multiview_mask: None,
             cache: None,

@@ -85,7 +85,7 @@ pub fn use_animal_target(
     if player.sneaking && entities.tie_led_mobs_to(index, owner) {
         return true;
     }
-    if held.is_some_and(|s| s.item == Item::SHEARS) && entities.shear_leashes(index) {
+    if held.is_some_and(|s| s.item == Item::SHEARS) && entities.shear_leashes(index, Some(owner)) {
         if !creative {
             inventory.wear(slot, 1);
         }
@@ -98,6 +98,10 @@ pub fn use_animal_target(
         return true;
     }
     if let Some(action) = held.and_then(|s| entities.use_mooshroom(index, s.item)) {
+        // R16b: a bucket on a mooshroom is a cow's milking (`COW_MILK`).
+        if held.is_some_and(|s| s.item == Item::BUCKET) {
+            entities.play_cue_at(crate::event_cues::Cue::CowMilk, player.pos + glam::DVec3::Y);
+        }
         match action {
             crate::entity::mooshroom::Use::Exchange(stack) => {
                 // Java's bowl overload disables Creative duplicate suppression,
@@ -250,10 +254,16 @@ pub fn use_mob(
         if !creative {
             inventory.take_one(slot);
         }
+        // R16c: `startConverting`'s entity event 16, `ZOMBIE_VILLAGER_CURE`
+        // at the eyes (`1 + r`, `0.3 + r × 0.7`).
+        let eye = entities.mobs[index].pos + glam::DVec3::Y * 1.74;
+        entities.play_cue_at(crate::event_cues::Cue::ZombieVillagerCure, eye);
         return true;
     }
     if held.item == Item::BUCKET && entities.mobs[index].kind == crate::entity::MobKind::Cow {
         exchange(inventory, slot, Item::MILK_BUCKET, creative, entities, player);
+        // R16b: `AbstractCow.mobInteract`'s `COW_MILK`, at the player.
+        entities.play_cue_at(crate::event_cues::Cue::CowMilk, player.pos + glam::DVec3::Y);
         return true;
     }
     false
@@ -269,7 +279,7 @@ pub fn use_rod(
     creative: bool,
     owner: PlayerId,
     entities: &mut Entities,
-    world: &crate::world::World,
+    world: &mut crate::world::World,
     owner_luck: i32,
 ) -> Option<bool> {
     let held = inventory.get(slot)?;
@@ -277,7 +287,12 @@ pub fn use_rod(
         return None;
     }
     if entities.has_bobber(owner) {
-        let wear = entities.reel(owner, player.pos, owner_luck, world).unwrap_or(0);
+        // v1.0 second gap round R13: `gameplay/fishing`'s `random_sequence`.
+        const FISHING: &str = "minecraft:gameplay/fishing";
+        let seed = world.generator.seed;
+        let mut loot = *world.loot_sequences.get(seed, FISHING);
+        let wear = entities.reel(owner, player.pos, owner_luck, &*world, &mut loot).unwrap_or(0);
+        *world.loot_sequences.get(seed, FISHING) = loot;
         let broke = !creative && inventory.wear(slot, wear);
         return Some(broke);
     }
@@ -378,6 +393,8 @@ pub fn use_composter(
     if level == 8 {
         if let Some(stack) = world.take_compost(pos) {
             entities.drop_from_block(stack, pos + glam::IVec3::Y);
+            // v1.0 gap Track 2h: `extractProduce`'s `block.composter.empty`.
+            world.composter_cue(pos, crate::world::composter::Cue::Empty);
         }
         return true;
     }

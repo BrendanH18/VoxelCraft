@@ -43,15 +43,43 @@ impl Cue {
         Cue::EggPlop,
     ];
 }
+/// R11d: the `SnifferAi` behaviour running besides the idle `RunOne`'s
+/// scent and sniff (which `mob::brain_walk` starts).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Behaviour {
+    #[default]
+    None,
+    /// `Searching` (600 ticks): walking to the sniffed spot.
+    Searching,
+    /// `Digging(160, 180)`.
+    Digging,
+    /// `FinishedDigging(40)`.
+    Finished,
+    /// `FeelingHappy(40, 100)`.
+    Happy,
+}
 #[derive(Clone, Debug)]
 pub struct State {
+    /// `Sniffer.State` (`DATA_STATE`).
     pub pose: u8,
+    /// Ticks since the pose changed (the animation clock) and the running
+    /// scent or sniff's length.
     pub elapsed: u16,
     pub duration: u16,
+    /// `SNIFF_COOLDOWN`'s remaining ticks (saved, as Java's brain saves it).
     pub cooldown: u16,
+    /// `SNIFFER_SNIFFING_TARGET`.
     pub target: Option<IVec3>,
+    /// `SNIFFER_EXPLORED_POSITIONS` (saved).
     pub explored: Vec<(u8, IVec3)>,
+    /// The gift of this dig has dropped (`DATA_DROP_SEED_AT_TICK` passed).
     pub dropped: bool,
+    /// R11d: `SNIFFER_DIGGING` and `SNIFFER_HAPPY` (not saved, as in Java).
+    pub digging: bool,
+    pub happy: bool,
+    /// R11d: the running behaviour and the ticks before it times out.
+    pub(crate) behaviour: Behaviour,
+    pub(crate) left: u16,
     carry: f64,
     /// The cue `Sniffer.transitionTo` plays for the state just entered.
     entered: Option<Cue>,
@@ -66,6 +94,10 @@ impl Default for State {
             target: None,
             explored: Vec::new(),
             dropped: false,
+            digging: false,
+            happy: false,
+            behaviour: Behaviour::None,
+            left: 0,
             carry: 0.0,
             entered: None,
         }
@@ -83,13 +115,12 @@ impl State {
         json!({"pose":self.pose,"elapsed":self.elapsed,"duration":self.duration,"cooldown":self.cooldown,
             "target":self.target.map(|p|p.to_array()),"explored":self.explored.iter().map(|(d,p)|json!([d,p.to_array()])).collect::<Vec<_>>(),"dropped":self.dropped})
     }
+    /// R11d: Java saves only the brain's `SNIFF_COOLDOWN` and
+    /// `SNIFFER_EXPLORED_POSITIONS`; the state (`DATA_STATE`), the sniffing
+    /// target and the digging are not saved, so a loaded sniffer starts
+    /// idle. The other fields are still written for older builds.
     pub fn load(&mut self, v: &Value) {
-        self.pose = v["pose"].as_u64().unwrap_or(0).min(6) as u8;
-        self.elapsed = v["elapsed"].as_u64().unwrap_or(0).min(600) as u16;
-        self.duration = v["duration"].as_u64().unwrap_or(100).clamp(1, 600) as u16;
         self.cooldown = v["cooldown"].as_u64().unwrap_or(0).min(9600) as u16;
-        self.target = pos(&v["target"]);
-        self.dropped = v["dropped"] == true;
         self.explored = v["explored"]
             .as_array()
             .into_iter()
@@ -98,6 +129,7 @@ impl State {
             .filter_map(|v| Some((v[0].as_u64()?.min(2) as u8, pos(&v[1])?)))
             .collect();
     }
+    /// `Sniffer.transitionTo`: the state and its cue.
     fn switch(&mut self, pose: u8, duration: u16) {
         self.entered = match pose {
             SCENTING => Some(Cue::Scenting),
@@ -106,10 +138,42 @@ impl State {
             HAPPY => Some(Cue::Happy),
             _ => None,
         };
+        // `onDiggingStart`: the gift drops 120 ticks on.
+        if pose == DIGGING {
+            self.dropped = false;
+        }
         self.pose = pose;
         self.elapsed = 0;
         self.duration = duration;
     }
+    /// v1.0 gap Track 2e: the idle `RunOne` starts `Scenting` or
+    /// `Sniffing` (`transitionTo`) for `duration` ticks.
+    pub(crate) fn start(&mut self, pose: u8, duration: u16) {
+        self.switch(pose, duration);
+    }
+
+    /// A scent or sniff stopped before its time (`transitionTo(IDLING)`).
+    pub(crate) fn stop_early(&mut self) {
+        self.switch(IDLE, 100);
+    }
+
+    /// `SnifferAi.resetSniffing`: no digging, no sniffing target, idle.
+    fn reset(&mut self) {
+        self.digging = false;
+        self.target = None;
+        self.switch(IDLE, 100);
+    }
+
+    /// Tests: a `Digging` behaviour of `duration` ticks at the start of its
+    /// dig.
+    #[cfg(test)]
+    pub(crate) fn start_dig(&mut self, duration: u16) {
+        self.digging = true;
+        self.behaviour = Behaviour::Digging;
+        self.left = duration;
+        self.switch(DIGGING, duration);
+    }
+
     pub(super) fn look(&self) -> Value {
         json!({"pose":self.pose,"elapsed":self.elapsed})
     }
@@ -142,71 +206,90 @@ fn dimension(d: Dimension) -> u8 {
         Dimension::End => 2,
     }
 }
+/// `Sniffer.canDig(pos)` short of its path: the dig tag, and not
+/// explored in this dimension.
 fn valid(w: &World, s: &State, p: IVec3, d: u8) -> bool {
-    w.get_block(p).is_some_and(diggable)
-        && w.get_block(p + IVec3::Y) == Some(Block::AIR)
-        && !s.explored.contains(&(d, p))
+    w.get_block(p).is_some_and(diggable) && !s.explored.contains(&(d, p))
 }
-/// Per-tick effects of the current state. `SnifferSoundInstance` loops
-/// `SNIFFER_DIGGING` while searching or digging (an original one-second cue
-/// every 20 ticks here); `playSearchingSound` adds `SNIFFER_SEARCHING` every
-/// 20 ticks; `emitDiggingParticles` sprays the dug block between 1.7 s and
-/// 6 s of the dig with its hit sound every 10 ticks. Java spawns 30 terrain
-/// particles a tick; two crack particles a tick keep the request queue bounded.
-fn effects(w: &mut World, s: &State, pos: DVec3, sounds: &mut Vec<EntityEvent>) {
-    let mut cue = |sound| sounds.push(EntityEvent::Sound { sound, pos });
-    if matches!(s.pose, SEARCHING | DIGGING) && s.elapsed % 20 == 1 {
-        cue(MobSound::Sniffer(Cue::Digging));
+/// `Sniffer.getHeadBlock`: 2.25 blocks ahead (`getForward`), 0.2 up.
+pub(crate) fn head_block(m: &Mob) -> IVec3 {
+    let ahead = m.pos + DVec3::new(f64::from(m.yaw.cos()), 0.0, f64::from(m.yaw.sin())) * 2.25;
+    DVec3::new(ahead.x, m.pos.y + f64::from(0.2_f32), ahead.z).floor().as_ivec3()
+}
+/// `Sniffer.isTempted`: a player within 10 blocks holding its food (the
+/// `FOOD_TEMPTATIONS` sensor).
+fn tempted(m: &Mob, ctx: &Ctx) -> bool {
+    ctx.players.iter().any(|p| {
+        p.alive && !p.spectator && p.holds(|i| i == Item::TORCHFLOWER_SEEDS) && p.pos.distance_squared(m.pos) < 100.0
+    })
+}
+/// `Sniffer.canSniff`: not tempted, panicking, in water or in love, on the
+/// ground, not riding and not leashed.
+fn can_sniff(m: &Mob, ctx: &Ctx) -> bool {
+    !tempted(m, ctx)
+        && m.ai != super::mob::Ai::Panic
+        && !m.in_water
+        && m.animal.as_ref().is_none_or(|a| a.love <= 0.0)
+        && m.on_ground
+        && m.riding.is_none()
+        && m.leash.is_none()
+}
+/// `Sniffer.canDig()`: not panicking, tempted, a baby or in water, on the
+/// ground and not riding, with the block below its head diggable,
+/// unexplored and reachable (`createPath(pos, 1).canReach()`).
+fn can_dig(w: &World, m: &Mob, s: &State, ctx: &Ctx, d: u8) -> bool {
+    if m.ai == super::mob::Ai::Panic || tempted(m, ctx) || m.baby || m.in_water || !m.on_ground || m.riding.is_some() {
+        return false;
     }
+    let p = head_block(m) - IVec3::Y;
+    valid(w, s, p, d) && reachable(w, m, p)
+}
+/// `createPath(pos, 1).canReach()`.
+fn reachable(w: &World, m: &Mob, p: IVec3) -> bool {
+    let start = super::path::Start { pos: m.pos, on_ground: m.on_ground, in_water: m.in_water };
+    super::path::find_path(w, &m.caps(false), start, &[p], 1).is_some_and(|path| path.reached)
+}
+/// Per-tick effects of the current state (R18: `SnifferSoundInstance` is a
+/// sound instance, [`Mob::sniffer_digging_sound`]); `playSearchingSound`
+/// adds `SNIFFER_SEARCHING` every 20 ticks; `emitDiggingParticles` sprays 30 particles of the block below
+/// the head a tick between 1.7 s and 6 s of the dig (R11d: at Java's spot,
+/// 0.65 below the head block's centre), with its hit sound every 10 ticks.
+fn effects(w: &mut World, s: &State, head: IVec3, pos: DVec3, sounds: &mut Vec<EntityEvent>) {
+    let mut cue = |sound| sounds.push(EntityEvent::Sound { sound, pos });
     if s.pose == SEARCHING && s.elapsed % 20 == 11 {
         cue(MobSound::Sniffer(Cue::Searching));
     }
     if s.pose != DIGGING || !(35..120).contains(&s.elapsed) {
         return;
     }
-    let Some(cell) = s.target else { return };
-    let Some(block) = w.get_block(cell).filter(|&b| b != Block::AIR) else { return };
-    for _ in 0..2 {
-        w.particles.push(crate::particles::Request::Hit { cell, block, face: IVec3::Y });
-    }
+    let Some(block) = w.get_block(head - IVec3::Y).filter(|&b| b != Block::AIR) else { return };
+    let at = head.as_dvec3() + DVec3::new(0.5, 0.5 - f64::from(0.65_f32), 0.5);
+    w.particles.push(crate::particles::Request::Terrain { pos: at, block, count: 30 });
     if s.elapsed.is_multiple_of(10) {
         cue(MobSound::SnifferDigHit(block));
     }
 }
 impl Mob {
+    /// R18: `SnifferSoundInstance`: `Some` while it plays on (searching or
+    /// digging, `canPlayDiggingSound`), `Some(true)` on the dig's first tick
+    /// (`onDiggingStart`'s entity event 63 begins it; it plays once).
+    pub fn sniffer_digging_sound(&self) -> Option<bool> {
+        let s = self.sniffer.as_ref()?;
+        matches!(s.pose, SEARCHING | DIGGING).then_some(s.pose == DIGGING && s.elapsed <= 1)
+    }
+
+    /// R11d: the sniffer's movement is its brain's: the core
+    /// `MoveToTargetSink` walks `WALK_TARGET` (the search's spot included);
+    /// nothing else moves it while it scents, sniffs, digs or rises.
     pub(super) fn sniffer_steer<W: MobWorld + ?Sized>(
         &mut self,
         _dt: f32,
-        w: &W,
-        c: &Ctx,
-        r: &mut Rng,
+        _w: &W,
+        _c: &Ctx,
+        _r: &mut Rng,
     ) -> Option<(Option<DVec3>, f64)> {
-        let interrupted = self.baby
-            || self.in_water
-            || self.hurt > 0.0
-            || self.riding.is_some()
-            || self.ai == super::mob::Ai::Panic
-            || self.animal.as_ref().is_some_and(|a| a.love > 0.0)
-            || c.players.iter().any(|p| {
-                p.alive
-                    && !p.spectator
-                    && p.held_item == Some(Item::TORCHFLOWER_SEEDS)
-                    && p.pos.distance_squared(self.pos) < 100.0
-            });
-        if interrupted {
-            let s = self.sniffer.as_mut().unwrap();
-            s.switch(IDLE, 100);
-            s.target = None;
-            return None;
-        }
-        let s = self.sniffer.as_ref().unwrap();
-        if s.pose == SEARCHING {
-            let target = s.target?;
-            let speed = self.goal_speed(1.25);
-            let wish = self.pursue(w, target.as_dvec3() + DVec3::new(0.5, 1., 0.5), speed, true, false, r);
-            return Some((wish, speed));
-        }
-        if s.pose != IDLE {
+        let s = self.sniffer.as_ref()?;
+        if matches!(s.pose, DIGGING | RISING) && s.behaviour != Behaviour::None {
             self.stop_navigation();
             return Some((None, 0.0));
         }
@@ -215,6 +298,14 @@ impl Mob {
 }
 impl Entities {
     /// Called from the same authoritative update_world transaction as bees and golems.
+    ///
+    /// R11d: `SnifferAi`'s activities as Java's brain runs them, a tick at a
+    /// time: `DIG` (no walk target, `SNIFFER_DIGGING`), else `SNIFF` (a
+    /// sniffing target and a walk target), else `IDLE` (no digging); each
+    /// starts its behaviours (`Digging`, `FinishedDigging`; `Searching`;
+    /// `FeelingHappy`, with the idle `RunOne` in `mob::brain_walk`), and the
+    /// running ones tick or stop. `AnimalPanic`, `AnimalMakeLove` and
+    /// `FollowTemptation` reset the sniffing as they start.
     pub fn tick_sniffers(&mut self, dt: f64, w: &mut World, ctx: &Ctx) {
         self.hatch_dried_ghasts(w);
         for (p, hatched) in std::mem::take(&mut w.sniffer_egg_events) {
@@ -236,57 +327,32 @@ impl Entities {
             {
                 continue;
             }
-            let m = &mut self.mobs[i];
-            let mut s = m.sniffer.take().unwrap();
+            let mut s = self.mobs[i].sniffer.take().unwrap();
             s.carry += dt.clamp(0.0, 0.25) * 20.;
             let ticks = s.carry.floor() as u16;
             s.carry -= ticks as f64;
             for _ in 0..ticks {
+                let m = &mut self.mobs[i];
                 if let Some(cue) = s.entered.take() {
                     self.pending_sounds.push(EntityEvent::Sound { sound: MobSound::Sniffer(cue), pos: m.pos });
                 }
                 s.cooldown = s.cooldown.saturating_sub(1);
                 s.elapsed = s.elapsed.saturating_add(1);
-                effects(w, &s, m.pos, &mut self.pending_sounds);
-                // v1.0 Track 9: `Sniffer.emitDiggingParticles` posts
-                // `entity_action` at its head block every tenth tick of a dig.
-                if s.pose == DIGGING && s.elapsed.is_multiple_of(10) {
-                    let ahead = m.pos + DVec3::new(m.yaw.cos() as f64, 0.0, m.yaw.sin() as f64) * 2.25;
-                    let head = DVec3::new(ahead.x, m.pos.y + 0.2_f32 as f64, ahead.z).floor().as_ivec3();
-                    let source = super::warden::mob_source(m);
-                    w.emit_block_event(head, crate::world::vibration::GameEvent::EntityAction, source, None);
-                }
-                if m.baby
-                    || m.in_water
-                    || m.hurt > 0.0
-                    || m.riding.is_some()
-                    || m.ai == super::mob::Ai::Panic
-                    || m.animal.as_ref().is_some_and(|a| a.love > 0.0)
-                    || ctx.players.iter().any(|p| {
-                        p.alive
-                            && !p.spectator
-                            && p.held_item == Some(Item::TORCHFLOWER_SEEDS)
-                            && p.pos.distance_squared(m.pos) < 100.0
-                    })
-                {
-                    s.switch(IDLE, 100);
-                    s.target = None;
-                    continue;
-                }
-                if s.pose == DIGGING && !s.target.is_some_and(|p| valid(w, &s, p, d)) {
-                    s.switch(IDLE, 100);
-                    s.target = None;
-                    continue;
-                }
-                if s.pose == DIGGING && s.elapsed >= 120 && !s.dropped {
+                let head = head_block(m);
+                effects(w, &s, head, m.pos, &mut self.pending_sounds);
+                // `dropSeed`: the gift at the head block, 120 ticks into the
+                // dig (`DATA_DROP_SEED_AT_TICK`).
+                if s.pose == DIGGING && s.elapsed == 120 && !s.dropped {
                     s.dropped = true;
                     use crate::world::loot::Random;
                     let rng = w.loot_sequences.get(w.generator.seed, "minecraft:gameplay/sniffer_digging");
                     let item = if rng.bounded(2) == 0 { Item::TORCHFLOWER_SEEDS } else { Item::PITCHER_POD };
                     // Gift loot is independent of doMobLoot (LivingEntity.dropFromGiftLootTable).
+                    // `new ItemEntity(level, head.x, head.y, head.z, ..)`: the
+                    // block's corner, with the item's own toss.
                     self.items.push(super::ItemEntity::new(
                         Stack::new(item, 1),
-                        s.target.unwrap().as_dvec3() + DVec3::new(0.5, 1.2, 0.5),
+                        head.as_dvec3(),
                         DVec3::ZERO,
                         0.5,
                         &mut self.rng,
@@ -294,70 +360,144 @@ impl Entities {
                     let sound = MobSound::Sniffer(Cue::DropSeed);
                     self.pending_sounds.push(EntityEvent::Sound { sound, pos: m.pos });
                 }
-                if s.pose == SEARCHING {
-                    if let Some(p) = s.target.filter(|&p| valid(w, &s, p, d)) {
-                        let at = p.as_dvec3() + DVec3::new(0.5, 1., 0.5);
-                        if m.on_ground && m.pos.distance_squared(at) < 2.25 {
-                            s.switch(DIGGING, 160 + self.rng.next_int(21) as u16);
-                            s.dropped = false;
-                        } else if s.elapsed >= 600 {
-                            s.switch(IDLE, 100);
-                            s.target = None;
-                        }
-                    } else {
-                        s.switch(IDLE, 100);
-                        s.target = None;
-                    }
-                    continue;
+                // v1.0 Track 9: `Sniffer.emitDiggingParticles` posts
+                // `entity_action` at its head block every tenth tick of a dig.
+                if s.pose == DIGGING && s.elapsed.is_multiple_of(10) {
+                    let source = super::warden::mob_source(m);
+                    w.emit_block_event(head, crate::world::vibration::GameEvent::EntityAction, source, None);
                 }
-                if s.elapsed < s.duration {
-                    continue;
+                let panicking = m.ai == super::mob::Ai::Panic;
+                // `resetSniffing` as `AnimalPanic`, `AnimalMakeLove` or
+                // `FollowTemptation` starts (they run as long as their cause).
+                let love = m.animal.as_ref().is_some_and(|a| a.partner.is_some());
+                if (panicking || love || tempted(m, ctx) && m.goals.tempt_player.is_some())
+                    && (s.digging || s.target.is_some())
+                {
+                    s.reset();
                 }
-                match s.pose {
-                    IDLE if s.cooldown == 0 => {
-                        if self.rng.next_int(2) == 0 {
-                            s.switch(SCENTING, 40 + self.rng.next_int(41) as u16);
-                        } else {
-                            s.switch(SNIFFING, 40 + self.rng.next_int(41) as u16);
-                        }
-                    }
-                    SCENTING => s.switch(IDLE, 100),
-                    SNIFFING => {
-                        // Sniffer.calculateDigPosition: five LandRandomPos attempts,
-                        // horizontal radii 10,12,14,16,18 and vertical radius 3.
-                        s.target = None;
-                        for attempt in 0..5 {
-                            let Some(feet) = m.random_pos(w, ctx, &mut self.rng, 10 + 2 * attempt, 3, true) else {
-                                continue;
-                            };
-                            let p = feet - IVec3::Y;
-                            if !valid(w, &s, p, d) {
-                                continue;
-                            }
-                            let start = super::path::Start { pos: m.pos, on_ground: m.on_ground, in_water: m.in_water };
-                            if super::path::find_path(w, &m.caps(false), start, &[p], 1)
-                                .is_some_and(|path| path.reached)
-                            {
-                                s.target = Some(p);
-                                break;
-                            }
-                        }
-                        s.switch(if s.target.is_some() { SEARCHING } else { IDLE }, 600);
-                    }
-                    DIGGING => {
-                        s.cooldown = 9600;
+                let walk = m.walking.walk;
+                // `updateActivity`: `DIG`, `SNIFF`, else `IDLE`.
+                let dig = !panicking && walk.is_none() && s.digging;
+                let sniff = !panicking && s.target.is_some() && walk.is_some();
+                // Start what the active activity may start (`updateActivity`
+                // ran at the end of the last tick).
+                if s.behaviour == Behaviour::None {
+                    if dig && s.cooldown == 0 && can_sniff(m, ctx) {
+                        // `Digging(160, 180)`.
+                        s.behaviour = Behaviour::Digging;
+                        s.left = 160 + self.rng.next_int(21) as u16;
+                        s.switch(DIGGING, s.left);
+                    } else if dig && s.cooldown > 0 {
+                        // `FinishedDigging(40)`.
+                        s.behaviour = Behaviour::Finished;
+                        s.left = 40;
                         s.switch(RISING, 40);
+                    } else if sniff && !dig && can_sniff(m, ctx) {
+                        // `Searching` (600).
+                        s.behaviour = Behaviour::Searching;
+                        s.left = 600;
+                        s.switch(SEARCHING, 600);
+                    } else if !dig && !sniff && !s.digging && s.happy && !matches!(s.pose, SCENTING | SNIFFING) {
+                        // `FeelingHappy(40, 100)`.
+                        s.behaviour = Behaviour::Happy;
+                        s.left = 40 + self.rng.next_int(61) as u16;
+                        s.switch(HAPPY, s.left);
                     }
-                    RISING => {
-                        if let Some(p) = s.target.take() {
-                            s.explored.truncate(20);
-                            s.explored.insert(0, (d, p));
+                } else {
+                    // `tickOrStop`: time out, or `canStillUse`.
+                    s.left = s.left.saturating_sub(1);
+                    let timed_out = s.left == 0;
+                    match s.behaviour {
+                        Behaviour::Searching => {
+                            let ok = can_sniff(m, ctx);
+                            if !ok {
+                                s.switch(IDLE, 100);
+                            }
+                            let on = walk
+                                .and_then(|w| match w.to {
+                                    super::mob::brain_walk::WalkTo::Point(p) => Some(p.floor().as_ivec3()),
+                                    _ => None,
+                                })
+                                .is_some_and(|c| Some(c) == s.target);
+                            if !ok || !on || timed_out {
+                                // `Searching.stop`: dig if it can here.
+                                if can_dig(w, m, &s, ctx, d) && can_sniff(m, ctx) {
+                                    s.digging = true;
+                                }
+                                m.set_walk(None);
+                                m.stop_navigation();
+                                s.target = None;
+                                s.behaviour = Behaviour::None;
+                            }
                         }
-                        s.switch(HAPPY, 40 + self.rng.next_int(61) as u16);
+                        Behaviour::Digging => {
+                            let love = m.animal.as_ref().is_some_and(|a| a.love > 0.0);
+                            if timed_out {
+                                s.cooldown = 9600;
+                                s.behaviour = Behaviour::None;
+                            } else if !s.digging || !can_dig(w, m, &s, ctx, d) || love {
+                                s.reset();
+                                s.behaviour = Behaviour::None;
+                            }
+                        }
+                        Behaviour::Finished => {
+                            if timed_out || !s.digging {
+                                // `onDiggingComplete`: the block under its feet
+                                // (`getOnPos`) joins the explored, newest first.
+                                s.switch(IDLE, 100);
+                                if timed_out {
+                                    let on = (m.pos - DVec3::Y * 0.2).floor().as_ivec3();
+                                    s.explored.truncate(20);
+                                    s.explored.insert(0, (d, on));
+                                }
+                                s.digging = false;
+                                s.happy = true;
+                                s.behaviour = Behaviour::None;
+                            }
+                        }
+                        Behaviour::Happy => {
+                            if timed_out {
+                                s.switch(IDLE, 100);
+                                s.happy = false;
+                                s.behaviour = Behaviour::None;
+                            }
+                        }
+                        Behaviour::None => {}
                     }
-                    _ => s.switch(IDLE, 100),
+                }
+                // Then the idle `RunOne`'s running scent or sniff ticks (Java's
+                // brain starts behaviours before it ticks the running ones).
+                if matches!(s.pose, SCENTING | SNIFFING) && s.behaviour == Behaviour::None {
+                    let sniffing = s.pose == SNIFFING;
+                    if sniffing && !can_sniff(m, ctx) {
+                        s.switch(IDLE, 100);
+                    } else if s.elapsed >= s.duration {
+                        s.switch(IDLE, 100);
+                        // `Sniffing.stop` on time: `calculateDigPosition`,
+                        // five `LandRandomPos` spots (10 to 18 across, 3 up
+                        // or down), the first diggable, unexplored and
+                        // reachable block under one; it walks there at 1.25.
+                        if sniffing {
+                            for attempt in 0..5 {
+                                let Some(feet) = m.random_pos(w, ctx, &mut self.rng, 10 + 2 * attempt, 3, true) else {
+                                    continue;
+                                };
+                                let p = feet - IVec3::Y;
+                                if valid(w, &s, p, d) && reachable(w, m, p) {
+                                    s.target = Some(p);
+                                    m.set_walk(Some(super::mob::brain_walk::Walk {
+                                        to: super::mob::brain_walk::WalkTo::Point(p.as_dvec3() + DVec3::splat(0.5)),
+                                        speed: 1.25,
+                                        close: 0,
+                                    }));
+                                    break;
+                                }
+                            }
+                        }
+                    }
                 }
             }
+            let m = &mut self.mobs[i];
             if let Some(cue) = s.entered.take() {
                 self.pending_sounds.push(EntityEvent::Sound { sound: MobSound::Sniffer(cue), pos: m.pos });
             }

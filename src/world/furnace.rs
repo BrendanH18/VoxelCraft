@@ -470,7 +470,7 @@ impl Furnace {
     /// bucket's bucket) takes the emptied slot or is dropped.
     fn consume_fuel(&mut self) -> Option<Stack> {
         let fuel = self.fuel?;
-        let remainder = if fuel.item == Item::LAVA_BUCKET { Some(Item::BUCKET) } else { fuel.item.remainder() };
+        let remainder = fuel.item.crafting_remainder();
         self.fuel = take_one(self.fuel);
         let remainder = remainder.map(|i| Stack::new(i, 1));
         if self.fuel.is_none() {
@@ -507,15 +507,35 @@ impl Furnace {
 
     /// Pays out and clears the tally (`getRecipesToAwardAndPopExperience`):
     /// each recipe rounds on its own, drawing a fresh `roll` in 0..1.
-    pub fn take_xp(&mut self, mut roll: impl FnMut() -> f32) -> u32 {
-        std::mem::take(&mut self.recipes_used).into_iter().map(|r| award(r.count, r.xp, roll())).sum()
+    pub fn take_xp(&mut self, roll: impl FnMut() -> f32) -> u32 {
+        self.take_xp_awards(roll).into_iter().sum()
+    }
+
+    /// v1.0 second gap round R15: the tally's awards, one per recipe in
+    /// tally order, each its own `ExperienceOrb.award` (so each splits into
+    /// orbs by itself). `createExperience` draws `nextFloat` only for a
+    /// recipe whose total has a fraction.
+    pub fn take_xp_awards(&mut self, mut roll: impl FnMut() -> f32) -> Vec<u32> {
+        std::mem::take(&mut self.recipes_used)
+            .into_iter()
+            .map(|r| {
+                let total = r.count as f32 * r.xp;
+                let roll = if total.fract() != 0.0 { roll() } else { 1.0 };
+                award(r.count, r.xp, roll)
+            })
+            .collect()
     }
 
     /// A player took from the output (`FurnaceResultSlot`): if the output
     /// shrank from `before`, even partly, the whole tally is paid. A take
     /// that moved nothing pays nothing and keeps it.
     pub fn take_output_xp(&mut self, before: u8, roll: impl FnMut() -> f32) -> Option<u32> {
-        (self.output.map_or(0, |s| s.count) < before).then(|| self.take_xp(roll))
+        self.take_output_awards(before, roll).map(|a| a.into_iter().sum())
+    }
+
+    /// [`Furnace::take_output_xp`] as per-recipe awards.
+    pub fn take_output_awards(&mut self, before: u8, roll: impl FnMut() -> f32) -> Option<Vec<u32>> {
+        (self.output.map_or(0, |s| s.count) < before).then(|| self.take_xp_awards(roll))
     }
 
     /// Everything inside, for when the furnace is broken.
@@ -637,7 +657,7 @@ impl World {
     }
 
     pub fn furnace_mut(&mut self, p: IVec3) -> Option<&mut Furnace> {
-        self.redstone_changed(p);
+        self.container_changed(p);
         self.furnaces.get_mut(&p)
     }
 
@@ -649,9 +669,11 @@ impl World {
             if let Some(mut f) = self.furnaces.remove(&p) {
                 self.drops.extend(f.take_all().into_iter().map(|s| (p, s)));
                 // `preRemoveSideEffects` pops the tally at the block's centre.
-                let xp = f.take_xp(|| (self.roll() >> 40) as f32 / (1u64 << 24) as f32);
-                if xp > 0 {
-                    self.xp_drops.push((p, xp));
+                // v1.0 second gap round R15: one award per recipe.
+                for xp in f.take_xp_awards(|| (self.roll() >> 40) as f32 / (1u64 << 24) as f32) {
+                    if xp > 0 {
+                        self.xp_drops.push((p, xp));
+                    }
                 }
             }
         } else if is_furnace(new) {
@@ -684,7 +706,7 @@ impl World {
         for (p, lit, changed, dropped) in relight {
             self.drops.extend(dropped.into_iter().map(|s| (p, s)));
             if changed {
-                self.redstone_changed(p);
+                self.container_changed(p);
             }
             let Some((_, facing)) = self.get_block(p).filter(|&b| is_furnace(b)).and_then(Block::oriented) else {
                 continue;
@@ -926,6 +948,25 @@ mod tests {
         assert_eq!(award(3, 0.1, 0.5), 0, "3 * 0.1 = 0.3 rounds up only on a roll below 0.3");
         assert_eq!(award(3, 0.1, 0.2), 1);
         assert_eq!(award(10, 0.7, 0.99), 7, "a whole total never rounds up");
+        // v1.0 second gap round R15: each recipe is its own award, and a
+        // whole total draws nothing.
+        let mut f2 = furnace(Item::from_block(Block::IRON_ORE), 1, Item::COAL, 1);
+        run(&mut f2, 200);
+        f2.set_input(Some(Stack::new(Item::RAW_IRON, 1)));
+        run(&mut f2, 200);
+        let mut rolls = [0.69, 0.71].into_iter();
+        assert_eq!(f2.take_xp_awards(|| rolls.next().unwrap()), [1, 0]);
+        let mut whole =
+            Furnace { recipes_used: vec![RecipeUse { recipe: Item(1), xp: 1.0, count: 2 }], ..Furnace::default() };
+        let mut drawn = 0;
+        assert_eq!(
+            whole.take_xp_awards(|| {
+                drawn += 1;
+                0.0
+            }),
+            [2]
+        );
+        assert_eq!(drawn, 0, "`createExperience` draws only for a fraction");
     }
 
     #[test]

@@ -15,6 +15,8 @@ use crate::simulation::difficulty::Difficulty;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum MenuAction {
     Quit,
+    /// v1.0 R17: close the game (Quit Anyway after options failed to save).
+    QuitGame,
 }
 
 impl gui::Host for Game {
@@ -50,6 +52,10 @@ impl OptionsHost for Game {
         Some(self.renderer.size())
     }
 
+    fn sound_devices(&self) -> Vec<String> {
+        self.audio.devices()
+    }
+
     fn difficulty(&self) -> Option<options::WorldDifficulty> {
         // A LAN client's difficulty is the host's: nothing here would change it.
         if self.lan.client.is_some() {
@@ -66,11 +72,55 @@ impl OptionsHost for Game {
         self.difficulty_locked = true;
     }
 
-    fn cycle_difficulty(&mut self) {
+    fn personal_game_mode(&self) -> Option<GameMode> {
+        self.lan.client.is_none().then_some(self.session.mode)
+    }
+
+    fn set_personal_game_mode(&mut self, mode: GameMode) {
+        if !self.hardcore && self.lan.client.is_none() && mode != self.session.mode {
+            self.set_mode(mode);
+        }
+    }
+
+    fn game_rules(&self) -> Option<voxelcraft::rules::GameRules> {
+        self.lan.client.is_none().then(|| self.gamerules.clone())
+    }
+
+    fn set_game_rules(&mut self, rules: voxelcraft::rules::GameRules) {
+        if self.hardcore || self.lan.client.is_some() {
+            return;
+        }
+        self.gamerules = rules;
+        // As `/gamerule` does for the rule the world keeps a copy of.
+        self.world.set_tile_drops(self.gamerules.bool("block_drops"));
+    }
+
+    fn allow_commands(&self) -> Option<bool> {
+        self.lan.client.is_none().then_some(self.allow_commands)
+    }
+
+    fn set_allow_commands(&mut self, allow: bool) {
+        // In Hardcore only an operator may change it, so it can only go off.
+        if self.lan.client.is_none() && (!self.hardcore || !allow) {
+            Game::set_allow_commands(self, allow);
+        }
+    }
+
+    fn default_game_mode(&self) -> Option<GameMode> {
+        self.lan.client.is_none().then_some(self.default_mode)
+    }
+
+    fn set_default_game_mode(&mut self, mode: GameMode) {
+        if !self.hardcore && self.lan.client.is_none() {
+            self.set_default_mode(mode, false);
+        }
+    }
+
+    fn set_difficulty(&mut self, level: Difficulty) {
         if self.hardcore || self.difficulty_locked {
             return;
         }
-        self.difficulty = self.difficulty.next();
+        self.difficulty = level;
         if self.difficulty == Difficulty::Peaceful {
             self.mobs.entities.despawn_hostiles();
         }
@@ -81,12 +131,15 @@ impl OptionsHost for Game {
 pub(super) enum PauseId {
     Resume,
     Options,
+    WorldOptions,
     Lan,
     Quit,
 }
 
 /// Java's Game Menu, without the Advancements, Statistics and feedback
-/// buttons VoxelCraft has no screens for.
+/// buttons VoxelCraft has no screens for. Options and World Options share a
+/// row as in Java 26.3 (v1.0 final F6); Open to LAN keeps its own row, since
+/// World Options has no Multiplayer section.
 pub(super) struct Pause;
 
 impl Screen<Game> for Pause {
@@ -106,7 +159,11 @@ impl Screen<Game> for Pause {
         gui::centred_rows(
             vec![
                 vec![Widget::button(PauseId::Resume, z, "Back to Game")],
-                vec![Widget::button(PauseId::Options, z, "Options..."), Widget::button(PauseId::Lan, z, lan)],
+                vec![
+                    Widget::button(PauseId::Options, z, "Options..."),
+                    Widget::button(PauseId::WorldOptions, z, "World Options..."),
+                ],
+                vec![Widget::button(PauseId::Lan, z, lan)],
                 vec![Widget::button(PauseId::Quit, z, "Save and Quit to Title")],
             ],
             204.0,
@@ -118,6 +175,7 @@ impl Screen<Game> for Pause {
         match id {
             PauseId::Resume => Step::Close,
             PauseId::Options => Step::push(options::Options),
+            PauseId::WorldOptions => Step::push(options::WorldOptions::new(game)),
             PauseId::Lan if game.lan.host.is_none() && game.lan.client.is_none() => Step::push(OpenLan),
             PauseId::Lan => {
                 game.show_popup("World is already connected to LAN");
@@ -153,11 +211,25 @@ impl Screen<Game> for OpenLan {
     fn widgets(&self, game: &Game, size: Size) -> Vec<Widget<LanId>> {
         let z = [0.0; 4];
         let lan = &game.lan;
+        // v1.0 R17d: Java 26.3's Command Access (`updateGuestCommandAccessButton`):
+        // the guests' commands, greyed off while the world disallows commands.
+        let access = Widget::button(
+            LanId::Cheats,
+            z,
+            format!("Command Access: {}", gui::on_off(lan.cheats && game.allow_commands)),
+        );
+        let access = if game.allow_commands {
+            access.tooltip("Controls whether players that join your world can use commands or not.")
+        } else {
+            access.enabled(false).tooltip(
+                "Cannot change the command access of players joining your world when commands are not allowed.",
+            )
+        };
         gui::centred_rows(
             vec![
                 vec![
                     Widget::button(LanId::Mode, z, format!("Game Mode: {}", super::capitalize(lan.mode.name()))),
-                    Widget::button(LanId::Cheats, z, format!("Allow Cheats: {}", gui::on_off(lan.cheats))),
+                    access,
                 ],
                 vec![Widget::button(LanId::Pvp, z, format!("PvP: {}", gui::on_off(lan.pvp)))],
                 vec![Widget::button(LanId::Start, z, "Start LAN World"), Widget::button(LanId::Cancel, z, "Cancel")],
@@ -175,7 +247,8 @@ impl Screen<Game> for OpenLan {
                     _ => GameMode::Survival,
                 }
             }
-            LanId::Cheats => game.lan.cheats = !game.lan.cheats,
+            LanId::Cheats if game.allow_commands => game.lan.cheats = !game.lan.cheats,
+            LanId::Cheats => {}
             LanId::Pvp => game.lan.pvp = !game.lan.pvp,
             LanId::Start => match game.open_lan("0.0.0.0:0".parse().unwrap()) {
                 Ok(()) => return Step::Close,
@@ -192,8 +265,20 @@ impl Screen<Game> for OpenLan {
 }
 
 /// The in-world menus `--open-menu` can start with.
-pub(super) const STARTUP_MENUS: [&str; 9] =
-    ["pause", "lan", "options", "video", "sound", "controls", "mouse", "keybinds", "accessibility"];
+pub(super) const STARTUP_MENUS: [&str; 12] = [
+    "pause",
+    "lan",
+    "options",
+    "skin",
+    "video",
+    "sound",
+    "controls",
+    "mouse",
+    "keybinds",
+    "accessibility",
+    "chat",
+    "world",
+];
 
 /// The stack `--open-menu` starts a world with: the pause menu, then
 /// Options and the screens above it, as a player reaches them.
@@ -206,6 +291,7 @@ pub(super) fn startup_menu(name: Option<&str>) -> Stack<Game> {
     match name {
         Some("pause") | None => {}
         Some("lan") => stack.open(OpenLan),
+        Some("world") => stack.open(options::WorldOptions::default()),
         Some(screen) => options::open_screens(&mut stack, screen),
     }
     stack
@@ -221,7 +307,7 @@ impl Game {
 
     /// Runs `f` on the menu stack with the game as its host; resumes play
     /// when it closes the last screen.
-    fn with_menu<T>(&mut self, f: impl FnOnce(&mut Stack<Game>, &mut Game, Size) -> T) -> T {
+    pub(super) fn with_menu<T>(&mut self, f: impl FnOnce(&mut Stack<Game>, &mut Game, Size) -> T) -> T {
         let mut stack = std::mem::take(&mut self.menu);
         let (_, size) = self.menu_view();
         let was_open = stack.is_open();
@@ -325,6 +411,26 @@ impl Game {
         self.renderer.set_mipmap_levels(s.mipmap_levels);
         self.audio.set_volumes(|source| s.sound_volume(source));
         self.audio.set_subtitles(s.show_subtitles);
+        self.audio.set_notification_time(s.notification_time);
+        // v1.0 R17b: the sound Device option.
+        self.audio.set_device(s.sound_device.name());
+    }
+
+    /// v1.0 R17: writes `options.txt` outside the Options screens (F11,
+    /// F3+H); a failure shows on screen, as a failed world save does.
+    pub(super) fn save_settings_or_show(&mut self) {
+        if let Err(reason) = self.save_settings() {
+            self.show_popup(&options::save_failed_line(&reason));
+        }
+    }
+
+    /// v1.0 R17: closing the window when `options.txt` can't be written
+    /// opens the pause menu and asks, with the reason.
+    pub(super) fn confirm_quit_unsaved(&mut self, reason: String) {
+        if !self.menu.is_open() {
+            self.open_menu();
+        }
+        self.menu.open(options::quit_unsaved(reason, |_| Step::Out(MenuAction::QuitGame)));
     }
 
     /// Writes `options.txt`, logging and returning what went wrong.

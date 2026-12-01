@@ -95,13 +95,14 @@ pub(super) fn render(cue: Cue, rng: &mut Rng) -> Vec<f32> {
             dsp::finish(out, 0.5)
         }
         Cue::ElytraFlying => {
-            // A stretch of rushing air, swelling and fading so stretches
-            // overlap smoothly.
-            let len = samples(0.9);
-            let mut out = noise(rng, len, |t| (std::f32::consts::PI * t / 0.9).sin());
+            // R18: rushing air as a seamless loop
+            // (`ElytraOnPlayerSoundInstance` loops it), with a slow swell.
+            let (pre, looped, xfade) = (0.1, 1.5, 0.3);
+            let len = samples(pre + looped + xfade);
+            let mut out = noise(rng, len, |t| 0.8 + 0.2 * (std::f32::consts::TAU * t / looped).sin());
             Biquad::lowpass(1100.0, 0.6).run(&mut out);
             Biquad::highpass(120.0, 0.7).run(&mut out);
-            dsp::finish(out, 0.5)
+            dsp::finish_loop(out, samples(pre), samples(looped), samples(xfade), 0.5)
         }
     }
 }

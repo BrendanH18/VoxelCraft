@@ -19,13 +19,22 @@ pub(super) struct Mobs {
     /// until it's released.
     /// `--spawn` requests, applied once the world has loaded.
     pending: Vec<(MobKind, IVec3, Option<crate::entity::armor::Equipped>)>,
-    /// `--spawn allay,x,y,z,item`: liked items by index into `pending`.
+    /// `--spawn allay,x,y,z,item`: liked items by index into `pending`
+    /// (main-hand items for other mobs).
     held: Vec<(usize, crate::item::Item)>,
+    /// `--spawn kind,x,y,z,baby`: babies by index into `pending`.
+    babies: Vec<usize>,
+    /// R13b: `--spawn kind,x,y,z,captain`: captains by index into `pending`.
+    captains: Vec<usize>,
+    /// v1.0 gap Track 7e: `type[:profession[:level]]` of spawned villagers.
+    villagers: Vec<(usize, String)>,
     /// `--wait`: seconds to keep simulating before a `--screenshot`.
     wait: f64,
     wait_start: Option<Instant>,
     /// `--still-mobs` (see `Entities::still`).
     still: bool,
+    /// v1.0 gap Track 8d: `--burning`.
+    burning: bool,
     /// Sign text laid out once and redrawn from the cache each frame.
     pub sign_text: crate::render::signs::TextCache,
 }
@@ -36,10 +45,14 @@ impl Mobs {
             entities: Entities::new(seed),
             pending: spawn,
             held: Vec::new(),
+            babies: Vec::new(),
+            captains: Vec::new(),
+            villagers: Vec::new(),
             wait,
             wait_start: None,
             sign_text: Default::default(),
             still: false,
+            burning: false,
         }
     }
 
@@ -47,8 +60,25 @@ impl Mobs {
         Self { held, ..self }
     }
 
+    pub fn babies(self, babies: Vec<usize>) -> Self {
+        Self { babies, ..self }
+    }
+
+    pub fn captains(self, captains: Vec<usize>) -> Self {
+        Self { captains, ..self }
+    }
+
+    pub fn villagers(self, villagers: Vec<(usize, String)>) -> Self {
+        Self { villagers, ..self }
+    }
+
     pub fn still(self, still: bool) -> Self {
         Self { still, ..self }
+    }
+
+    /// v1.0 gap Track 8d: `--burning`: still mobs hold still on fire.
+    pub fn burning(self, burning: bool) -> Self {
+        Self { burning, ..self }
     }
 
     /// Whether `--still-mobs` pins this capture's mobs.
@@ -62,6 +92,14 @@ impl Mobs {
         let start = *self.wait_start.get_or_insert_with(Instant::now);
         start.elapsed().as_secs_f64() >= self.wait
     }
+}
+
+/// What a blast spares ([`Game::explode_blocks`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Spared {
+    Nothing,
+    Rails,
+    NetherPortals,
 }
 
 impl Game {
@@ -112,8 +150,12 @@ impl Game {
     pub(super) fn spawn_pending_mobs(&mut self) {
         if self.mobs.still {
             self.mobs.entities.still = Some(self.session.player.eye());
+            self.mobs.entities.still_burning = self.mobs.burning;
         }
         let held = std::mem::take(&mut self.mobs.held);
+        let babies = std::mem::take(&mut self.mobs.babies);
+        let captains = std::mem::take(&mut self.mobs.captains);
+        let villagers = std::mem::take(&mut self.mobs.villagers);
         for (i, (kind, mut pos, armor)) in std::mem::take(&mut self.mobs.pending).into_iter().enumerate() {
             if pos.y == i32::MIN {
                 pos.y = self.world.generator.column(pos.x, pos.z).height + 1;
@@ -133,9 +175,68 @@ impl Game {
                 mob.equipment.wear_set(equipped.kind, equipped.glint);
             }
             if let Some(&(_, item)) = held.iter().find(|(at, _)| *at == i)
-                && let Some(allay) = self.mobs.entities.mobs.last_mut().and_then(|m| m.allay.as_mut())
+                && let Some(mob) = self.mobs.entities.mobs.last_mut()
             {
-                allay.liked = Some(crate::inventory::Stack::new(item, 1));
+                let stack = crate::inventory::Stack::new(item, 1);
+                match mob.allay.as_mut() {
+                    Some(allay) => allay.liked = Some(stack),
+                    // v1.0 second gap round R12d: an enderman carries a
+                    // holdable block (`--spawn enderman,x,y,z,grass_block`).
+                    None if mob.kind == entity::MobKind::Enderman && item.block().is_some() => {
+                        mob.carried_block = item.block();
+                    }
+                    None => mob.equipment.set(crate::entity::equipment::Slot::MainHand, Some(stack)),
+                }
+            }
+            // R13b: a captain wearing the ominous banner.
+            if captains.contains(&i)
+                && let Some(mob) = self.mobs.entities.mobs.last_mut()
+            {
+                crate::entity::raid::make_captain(mob);
+            }
+            // v1.0 gap Track 7e: a dressed villager for the outfit scenes.
+            if let Some((_, spec)) = villagers.iter().find(|(at, _)| *at == i)
+                && let Some(v) = self.mobs.entities.mobs.last_mut().and_then(|m| m.villager.as_mut())
+            {
+                let mut fields = spec.split(':');
+                v.map_variant = fields.next().map(str::to_owned);
+                if let Some(p) = fields.next() {
+                    let p = entity::villager::Profession::ALL.into_iter().find(|j| j.name().eq_ignore_ascii_case(p));
+                    v.set_profession(p.unwrap_or_default());
+                }
+                v.level = fields.next().and_then(|l| l.parse().ok()).unwrap_or(v.level).clamp(1, 5);
+            }
+            // R11b: a farm animal's climate variant for the capture scenes.
+            if let Some((_, spec)) = villagers.iter().find(|(at, _)| *at == i)
+                && let Some(v) = voxelcraft::content::farm_variant::FarmVariant::from_name(spec)
+                && let Some(mob) = self.mobs.entities.mobs.last_mut()
+            {
+                mob.set_farm_variant(v);
+            }
+            // R11c: a tame cat sitting or lying, for the capture scenes.
+            if let Some((_, spec)) = villagers.iter().find(|(at, _)| *at == i)
+                && matches!(spec.as_str(), "sitting" | "lying")
+                && let Some(mob) = self.mobs.entities.mobs.last_mut()
+            {
+                mob.pose_cat_for_capture(spec == "lying");
+            }
+            // R11f: a parrot on the host's shoulder, for the capture scenes.
+            // `--pose` holds the player in flight, which would let it go
+            // (`handleShoulderEntities`), so the host stands instead.
+            if villagers.iter().any(|(at, spec)| *at == i && spec == "shoulder") {
+                let last = self.mobs.entities.mobs.len() - 1;
+                self.session.shoulders.seat_parrot(&mut self.mobs.entities, last, PlayerId::HOST);
+                if !self.session.mode.can_fly() {
+                    self.session.player.flying = false;
+                }
+                continue;
+            }
+            // v1.0 gap Track 7b: a baby for the capture scenes' baby models.
+            if babies.contains(&i)
+                && let Some(mob) = self.mobs.entities.mobs.last_mut()
+            {
+                // Animals take their baby age from this on their first tick.
+                mob.baby = true;
             }
         }
     }
@@ -143,6 +244,9 @@ impl Game {
     /// What the entities see of the players and the world this update.
     pub(super) fn entity_ctx(&self) -> entity::Ctx {
         let mut players = vec![Target {
+            invulnerable: self.session.mode.invulnerable(),
+            last_hurt: self.session.vitals.cooling_down(),
+            difficulty: self.difficulty,
             spectator: self.session.mode == voxelcraft::rules::GameMode::Spectator,
             alive: !self.session.vitals.is_dead(),
             look: self.session.player.forward().as_dvec3(),
@@ -155,11 +259,13 @@ impl Game {
             shape: self.session.player.collision_shape(),
             gold_armor: crate::entity::nether::wears_gold(&self.session.inventory.armor),
             held_item: self.held_item(),
+            offhand_item: self.session.inventory.offhand.map(|s| s.item),
             on_ground: self.session.player.on_ground,
             health: self.session.vitals.health,
             effects: self.session.vitals.effects.mask(),
             armor_pieces: self.session.inventory.armor.iter().flatten().count() as u8,
             head: self.session.inventory.armor[0].and_then(|s| crate::world::skulls::kind_of_item(s.item)),
+            gaze_disguise: Target::gaze_disguise_of(self.session.inventory.armor[0]),
             sneaking: self.session.player.sneaking,
             darkness_ticks: self
                 .session
@@ -170,9 +276,17 @@ impl Game {
             in_water: self.session.player.in_water,
             swimming: self.session.player.swimming,
             time_since_rest: self.session.vitals.time_since_rest,
+            // R11c: `isSleeping` and `getSleepTimer()` (cats relax on it).
+            sleeping: self.session.sleeping.is_some(),
+            sleep_ticks: self.session.sleeping.map_or(0, |t| (t * 20.0) as u32),
+            flying: self.session.player.flying,
+            in_powder_snow: self.session.player.in_powder_snow,
             sprinting: self.session.player.sprinting,
             blocking: self.session.blocking(),
             fall_flying: self.session.player.fall_flying,
+            fall_distance: self.session.player.collision_context().fall_distance,
+            // R11f: Riptide's spin lets shoulder parrots go.
+            spin_attack: self.session.player.spin_attack,
             passenger: self.session.player.vehicle.is_some(),
             vel: self.session.player.vel,
             ..Target::new(
@@ -181,9 +295,23 @@ impl Game {
                 self.session.mode.targetable() && !self.session.vitals.is_dead(),
             )
         }];
+        // v1.0 gap Track 8e: a player watching the End credits has left the
+        // level (`ServerPlayer.showEndCredits`: `removePlayerImmediately`),
+        // so no mob, projectile or spawn rule finds them.
+        if self.credits.is_some() {
+            players.clear();
+        }
         // Agents keep source-dimension positions until arrival relocates them.
         if self.arrival.is_none() {
             players.extend(self.agents.targets());
+        }
+        // v1.0 final F11: nobody is in a background level, and nothing
+        // spawns there (natural and custom spawning need a player near).
+        if self.unattended {
+            players.clear();
+        }
+        for p in &mut players {
+            p.difficulty = self.difficulty;
         }
         entity::Ctx {
             spawn_light: crate::simulation::lighting::SpawnLight::for_dimension(
@@ -200,7 +328,7 @@ impl Game {
                 0.0
             },
             raining: self.weather.is_raining() && self.dimension.has_sky(),
-            spawning: self.gamerules.bool("spawn_mobs"),
+            spawning: self.gamerules.bool("spawn_mobs") && !self.unattended,
             dimension: self.dimension,
         }
     }
@@ -208,6 +336,14 @@ impl Game {
     pub(super) fn update_mobs(&mut self, dt: f64) {
         // Entities leave the level with their chunk and return when it loads.
         self.mobs.entities.sync_chunk_entities(&mut self.world);
+        // v1.0 final Track F2: entities through portals, before they move.
+        self.entity_portals();
+        // Return gateways generated since: new block entities, age 0.
+        for g in std::mem::take(&mut self.world.generated_gateways) {
+            if let Some(fight) = &mut self.mobs.entities.fight {
+                fight.gateway_entities.placed(g);
+            }
+        }
         self.mobs.entities.moon_brightness =
             [1.0, 0.75, 0.5, 0.25, 0.0, 0.25, 0.5, 0.75][self.day_count.rem_euclid(8) as usize];
         self.mobs.entities.clock_time =
@@ -231,10 +367,29 @@ impl Game {
         self.mobs.entities.neutral_universal_anger = self.gamerules.bool("universal_anger");
         self.mobs.entities.village_time = self.day_time;
         self.mobs.entities.village_day = self.day_count;
+        self.mobs.entities.game_time = self.world.maps.game_ticks.min(i64::MAX as u64) as i64;
+        self.mobs.entities.dimension = self.dimension;
+        self.mobs.entities.player_beds.clear();
+        self.mobs.entities.player_beds.extend(self.session.sleeping_bed());
+        // v1.0 gap Track 2d: each merchant's customer (`tradingPlayer`): the
+        // host, a controller player or a LAN player with its screen open.
+        let mut customers: Vec<(u64, crate::entity::PlayerId)> = Vec::new();
+        let attended = !self.unattended;
+        if attended
+            && self.inventory_open
+            && let super::Container::Trading(id) = self.body.container
+        {
+            customers.push((id, crate::entity::PlayerId::HOST));
+        }
+        let agent = |name: &str| self.agents.players.get(name).map(|b| b.agent.session.id);
+        if attended {
+            customers.extend(self.pads.trading_seats().filter_map(|(id, name)| Some((id, agent(name)?))));
+            customers.extend(self.lan_trading().filter_map(|(id, name)| Some((id, agent(name)?))));
+        }
         for m in &mut self.mobs.entities.mobs {
             if let Some(v) = &mut m.villager {
-                v.trading = self.inventory_open && self.body.container == super::Container::Trading(v.id)
-                    || self.pads.trading(v.id);
+                v.set_customer(customers.iter().find(|c| c.0 == v.id).map(|c| c.1));
+                v.trading = v.customer.is_some() || (attended && self.pads.trading(v.id));
             }
         }
         // Java keeps the hook while a rod is in either hand.
@@ -242,9 +397,11 @@ impl Game {
         if !(self.held_item() == Some(crate::item::Item::FISHING_ROD) || off_rod) || self.session.vitals.is_dead() {
             self.mobs.entities.drop_bobber(self.session.id);
         }
-        super::seat_rider(&self.mobs.entities, &mut self.session.player, crate::entity::PlayerId::HOST);
-        for bot in self.agents.players.values_mut().filter(|b| b.active) {
-            super::seat_rider(&self.mobs.entities, &mut bot.agent.session.player, bot.agent.session.id);
+        if attended {
+            super::seat_rider(&self.mobs.entities, &mut self.session.player, crate::entity::PlayerId::HOST);
+            for bot in self.agents.players.values_mut().filter(|b| b.active) {
+                super::seat_rider(&self.mobs.entities, &mut bot.agent.session.player, bot.agent.session.id);
+            }
         }
         if self.difficulty == crate::simulation::difficulty::Difficulty::Peaceful {
             self.mobs.entities.despawn_hostiles();
@@ -261,8 +418,10 @@ impl Game {
                 }
             });
         }
+        // Fire, redstone and dispensers light TNT for no one (`TntBlock.prime`
+        // with no source, `DispenseItemBehavior`'s `PrimedTnt(.., null)`).
         for (cell, short_fuse) in std::mem::take(&mut self.world.primed_tnt) {
-            self.mobs.entities.prime_tnt(cell, short_fuse);
+            self.mobs.entities.prime_tnt(cell, short_fuse, None);
             self.audio.play_in(SoundSource::Blocks, Sound::Fuse, Some(cell.as_dvec3()), 1.0, (0.95, 1.05));
         }
         // v0.16 Track E: silverfish out of broken infested blocks.
@@ -278,20 +437,51 @@ impl Game {
         self.mobs.entities.tick_lightning(dt, &mut self.world, &ctx, self.weather.is_thundering());
         let mut smashed = Vec::new();
         let mut arrow_effects = crate::entity::ArrowEffectGate::default();
-        for event in self.mobs.entities.update_world(dt, &mut self.world, &ctx, self.difficulty) {
+        let mut events = self.mobs.entities.update_world(dt, &mut self.world, &ctx, self.difficulty);
+        // v1.0 second gap round R11f: each player's shoulder parrots
+        // (`entity::shoulder`): landings, the shoulder ambient and releases.
+        for t in &ctx.players {
+            let shoulders = if t.id == PlayerId::HOST {
+                Some(&mut self.session.shoulders)
+            } else {
+                self.agents.by_id_mut(t.id).map(|b| &mut b.agent.session.shoulders)
+            };
+            if let Some(shoulders) = shoulders {
+                self.mobs.entities.shoulder_pass(t, shoulders, &mut events);
+            }
+        }
+        // v1.0 second gap round R12c: the players a living attacker hit this
+        // tick (`OwnerHurt` goes with the hit); a hit the hurt cooldown
+        // accepts stamps their `lastHurtByMobTimestamp`.
+        let mob_hurt: Vec<PlayerId> = events
+            .iter()
+            .filter_map(|e| match e {
+                EntityEvent::OwnerHurt { player, .. } => Some(*player),
+                _ => None,
+            })
+            .collect();
+        for event in events {
             match event {
                 EntityEvent::ArrowEffectsStart { player } => arrow_effects.begin(player),
                 EntityEvent::ArrowEffectsEnd => arrow_effects.end(),
-                EntityEvent::ProjectileBlockHit { cell, pos, normal, arrow, burning } => {
+                EntityEvent::ProjectileBlockHit { cell, pos, normal, arrow, burning, mob_owned, by, impact } => {
                     self.world.hit_redstone_target(cell, pos, normal, arrow);
                     self.world.touch_redstone_ore(cell);
                     if burning {
                         self.world.light_candle(cell);
+                        self.burning_projectile_hit(cell, mob_owned, by);
                     }
                     // v0.16 Track A: `ChorusFlowerBlock.onProjectileHit`: a
                     // projectile that may break blocks breaks the flower.
-                    if self.gamerules.bool("projectiles_can_break_blocks") {
+                    // v1.0 R2: and `DecoratedPotBlock`'s, the pot; both need
+                    // `mayInteract` (a mob's projectile `mob_griefing`) and
+                    // `mayBreak` (an impact projectile and the rule).
+                    if impact
+                        && self.gamerules.bool("projectiles_can_break_blocks")
+                        && (!mob_owned || self.gamerules.bool("mob_griefing"))
+                    {
                         self.world.chorus_flower_shot(cell);
+                        self.world.decorated_pot_shot(cell);
                     }
                 }
                 EntityEvent::PlayerHit { player: PlayerId::HOST, damage, knockback, java, cause } => {
@@ -301,13 +491,30 @@ impl Game {
                         Some(away) => Some(-away),
                         None => Some(-knockback.as_dvec3()),
                     };
-                    let accepted = self.damage_player_from(self.difficulty.mob_damage(damage), cause, toward);
+                    // v1.0 second gap round R3: a mob's axe disables the
+                    // shield that stops it (`Player.blockUsingItem`).
+                    let disables = self.mobs.entities.hit_disables_shield(cause);
+                    let (accepted, blocked) =
+                        self.damage_player_shielded(self.difficulty.mob_damage(damage), cause, toward, disables);
                     arrow_effects.record_hit(PlayerId::HOST, if self.session.vitals.is_dead() { 0. } else { accepted });
+                    if accepted > 0. && mob_hurt.contains(&PlayerId::HOST) {
+                        self.mobs.entities.note_player_mob_hurt_accepted(PlayerId::HOST);
+                    }
+                    // A hoglin's or zoglin's `blockedByItem` tosses the
+                    // player all the same (`HoglinBase.throwTarget`).
+                    if blocked
+                        && self.mobs.entities.blocked_attacker_tosses(cause)
+                        && let Some(hit) = java
+                    {
+                        let entities = &mut self.mobs.entities;
+                        self.session.thrown_while_blocking(&hit, &mut || f64::from(entities.roll_range(0.0, 1.0)));
+                    }
                     if accepted > 0. {
                         if let Some(hit) = java {
                             let entities = &mut self.mobs.entities;
                             self.session.knocked_back(&hit, &mut || f64::from(entities.roll_range(0.0, 1.0)));
-                        } else {
+                        } else if self.session.vitals.last_hit_fresh() {
+                            // Only a full hit takes `hurtServer`'s push.
                             self.session.player.hurt_from(knockback.as_dvec3());
                             let resistance = self.session.inventory.knockback_resistance();
                             self.session.player.vel +=
@@ -325,6 +532,47 @@ impl Game {
                         };
                         arrow_effects
                             .record_hit(player, if bot.agent.session.vitals.is_dead() { 0. } else { accepted });
+                        if accepted > 0. && mob_hurt.contains(&player) {
+                            self.mobs.entities.note_player_mob_hurt_accepted(player);
+                        }
+                    }
+                }
+                // v1.0 second gap round R12: `Entity.push` (the dragon's
+                // wings), untouched by knockback resistance.
+                EntityEvent::PlayerPushed { player, motion } => {
+                    let add = motion * crate::knockback::TICK_RATE;
+                    if player == PlayerId::HOST {
+                        if !self.session.vitals.is_dead() {
+                            self.session.player.vel += add;
+                        }
+                    } else if let Some(bot) = self.agents.by_id_mut(player) {
+                        bot.agent.session.player.vel += add;
+                    }
+                }
+                // v1.0 gap Track 2b: a mob's spear contact that knocks back
+                // or dismounts without (or besides) damage.
+                EntityEvent::PlayerShove { player, pushes } => {
+                    let entities = &mut self.mobs.entities;
+                    if player == PlayerId::HOST {
+                        self.session.shoved(pushes, &mut || f64::from(entities.roll_range(0.0, 1.0)));
+                    } else if let Some(bot) = self.agents.by_id_mut(player) {
+                        bot.agent.session.shoved(pushes, &mut || f64::from(entities.roll_range(0.0, 1.0)));
+                    }
+                }
+                EntityEvent::PlayerDismount { player } => {
+                    if player == PlayerId::HOST {
+                        if self.session.player.vehicle.take().is_some()
+                            && let Some(pos) = self.mobs.entities.dismount(&self.world, PlayerId::HOST)
+                        {
+                            self.session.player.pos = pos;
+                            self.session.player.vel = DVec3::ZERO;
+                        }
+                    } else if let Some(bot) = self.agents.by_id_mut(player)
+                        && bot.agent.session.player.vehicle.take().is_some()
+                        && let Some(pos) = self.mobs.entities.dismount(&self.world, player)
+                    {
+                        bot.agent.session.player.pos = pos;
+                        bot.agent.session.player.vel = DVec3::ZERO;
                     }
                 }
                 EntityEvent::PlayerSonicBoom { player: PlayerId::HOST, damage, push, from } => {
@@ -333,8 +581,9 @@ impl Game {
                     let damage = self.difficulty.mob_damage(damage);
                     let toward = from - self.session.player.pos;
                     let slot = self.body.actions.selected;
-                    if !self.session.shield_intercept(slot, damage, toward).blocked
-                        && self.damage_player(damage, Cause::SONIC_BOOM) > 0.0
+                    let shield = self.session.shield_intercept(slot, damage, toward);
+                    self.session.shield_sounds(shield, &mut self.mobs.entities);
+                    if !shield.blocked && self.damage_player(damage, Cause::SONIC_BOOM) > 0.0
                     {
                         let resistance = self.session.inventory.knockback_resistance();
                         self.session.player.vel += crate::simulation::survival::knockback_taken(
@@ -387,25 +636,47 @@ impl Game {
                 // Its sounds and particles came from the entity pass.
                 EntityEvent::FireworkBurst { .. } => {}
                 EntityEvent::PlayerFall { player, damage } => {
+                    // R11: the rider's own `causeFallDamage` (through
+                    // `propagateFallToPassengers`): their Jump Boost raises
+                    // `SAFE_FALL_DISTANCE` by a block a level, and
+                    // `floor(d - 3 - n)` is `floor(d - 3) - n`.
                     if player == PlayerId::HOST {
-                        self.damage_player(damage, Cause::FALL);
-                    } else if let Some(bot) = self.agents.by_id_mut(player) {
-                        bot.agent.hurt_fall(damage, &mut self.mobs.entities);
-                    }
-                }
-                EntityEvent::PlayerBeam { player, physical, magic } => {
-                    let physical = self.difficulty.mob_damage(physical);
-                    if player == PlayerId::HOST {
-                        let reduced = crate::simulation::survival::armor_reduce(
-                            physical,
-                            self.session.inventory.armor_points(),
-                            self.session.inventory.armor_toughness(),
-                        );
-                        if self.damage_player(reduced + magic, Cause::GUARDIAN_BEAM) > 0.0 {
-                            self.session.inventory.wear_armor(physical);
+                        let boost = self.session.vitals.effects.jump_boost() as f32;
+                        let damage = (damage - boost).max(0.0);
+                        if damage > 0.0 {
+                            self.damage_player(damage, Cause::FALL);
                         }
                     } else if let Some(bot) = self.agents.by_id_mut(player) {
-                        bot.agent.hurt_beam(physical, magic, &mut self.mobs.entities);
+                        let boost = bot.agent.session.vitals.effects.jump_boost() as f32;
+                        let damage = (damage - boost).max(0.0);
+                        if damage > 0.0 {
+                            bot.agent.hurt_fall(damage, &mut self.mobs.entities);
+                        }
+                    }
+                }
+                EntityEvent::PlayerBeam { player, physical, magic, guardian } => {
+                    let physical = self.difficulty.mob_damage(physical);
+                    // v1.0 final F8: `indirectMagic(guardian, guardian)` and
+                    // `mobAttack(guardian)`, both naming the guardian.
+                    let by = Some(crate::entity::trident::Owner::Mob(guardian));
+                    if player == PlayerId::HOST {
+                        // v1.0 gap Track 8d: `GuardianAttackGoal.tick`'s two
+                        // hits, `indirectMagic` then the attack, which the
+                        // hurt cooldown lets in only by its excess.
+                        self.damage_player(magic, Cause::GUARDIAN_MAGIC.by(by));
+                        self.damage_player_armored(physical, Cause::GUARDIAN_BEAM.by(by));
+                    } else if let Some(bot) = self.agents.by_id_mut(player) {
+                        bot.agent.hurt_beam(physical, magic, by, &mut self.mobs.entities);
+                    }
+                }
+                // R18: the arrow that just hurt this player stays stuck in them.
+                EntityEvent::ArrowStuck { player } => {
+                    if arrow_effects.landed_on(player) {
+                        if player == PlayerId::HOST {
+                            self.session.player.stuck.add_arrow();
+                        } else if let Some(bot) = self.agents.by_id_mut(player) {
+                            bot.agent.session.player.stuck.add_arrow();
+                        }
                     }
                 }
                 EntityEvent::BeeSting { uid, player, poison } => {
@@ -420,8 +691,11 @@ impl Game {
                         hit
                     } else if let Some(bot) = self.agents.by_id_mut(player) {
                         let toward = source.map(|p| p - bot.agent.session.player.pos);
-                        let blocked = toward
-                            .is_some_and(|d| bot.agent.session.shield_intercept(bot.agent.selected, damage, d).blocked);
+                        let shield = toward.map(|d| bot.agent.session.shield_intercept(bot.agent.selected, damage, d));
+                        if let Some(shield) = shield {
+                            bot.agent.session.shield_sounds(shield, &mut self.mobs.entities);
+                        }
+                        let blocked = shield.is_some_and(|s| s.blocked);
                         let hit = !blocked
                             && bot.agent.hurt(damage, Cause::BEE_STING, DVec3::ZERO, &mut self.mobs.entities) > 0.;
                         if hit && poison > 0 {
@@ -435,21 +709,45 @@ impl Game {
                     } else {
                         false
                     };
+                    // R18: a sting that hurt leaves its stinger
+                    // (`setStingerCount(getStingerCount() + 1)`).
+                    if applied {
+                        if player == PlayerId::HOST {
+                            self.session.player.stuck.add_stinger();
+                        } else if let Some(bot) = self.agents.by_id_mut(player) {
+                            bot.agent.session.player.stuck.add_stinger();
+                        }
+                    }
+                    // `Bee.doHurtTarget`'s `BEE_STING` on a sting that hurt
+                    // plays from the bee (R11d's `confirm_bee_sting`).
                     self.mobs.entities.confirm_bee_sting(uid, applied);
                 }
                 EntityEvent::PlayerSting { player, damage, cause, poison } => {
                     // Pufferfish contact (`mobAttack`) and guardian thorns both
                     // have a living, non-player cause, so difficulty scales them.
                     let damage = self.difficulty.mob_damage(damage);
+                    // R16b: the pufferfish's sting that hurts sends Java's
+                    // `PUFFER_FISH_STING` game event: the sting sound at the player.
+                    let puffer = cause == Cause::PUFFERFISH;
                     if player == PlayerId::HOST {
-                        if self.damage_player_armored(damage, cause) > 0.0 && poison > 0 {
-                            self.session.vitals.apply_effect(crate::simulation::effects::Effect::Poison, 0, poison);
+                        if self.damage_player_armored(damage, cause) > 0.0 {
+                            if poison > 0 {
+                                self.session.vitals.apply_effect(crate::simulation::effects::Effect::Poison, 0, poison);
+                            }
+                            if puffer {
+                                self.audio.play_event(voxelcraft::event_cues::Cue::PufferFishSting, None, None);
+                            }
                         }
                     } else if let Some(bot) = self.agents.by_id_mut(player)
                         && bot.agent.hurt(damage, cause, DVec3::ZERO, &mut self.mobs.entities) > 0.0
-                        && poison > 0
                     {
-                        bot.agent.session.vitals.apply_effect(crate::simulation::effects::Effect::Poison, 0, poison);
+                        if poison > 0 {
+                            bot.agent.session.vitals.apply_effect(crate::simulation::effects::Effect::Poison, 0, poison);
+                        }
+                        if puffer {
+                            let at = bot.agent.session.player.pos;
+                            self.audio.play_event(voxelcraft::event_cues::Cue::PufferFishSting, Some(at), None);
+                        }
                     }
                 }
                 EntityEvent::PlayerEffect { player: PlayerId::HOST, effect, amplifier, ticks } => {
@@ -460,6 +758,14 @@ impl Game {
                         let damage = self.session.vitals.apply_effect(effect, amplifier, ticks);
                         if damage > 0.0 {
                             self.damage_player(damage, Cause::MAGIC);
+                        }
+                        // R8b: the elder's pulse shows its curse
+                        // (`GUARDIAN_ELDER_EFFECT` to each player it fatigued).
+                        if is_elder_curse(effect, amplifier, ticks) {
+                            self.elder_curse = Some(0);
+                            // R8c: with its sound at the player.
+                            let at = self.session.player.pos;
+                            self.audio.play_event(voxelcraft::event_cues::Cue::ElderGuardianCurse, Some(at), None);
                         }
                     }
                 }
@@ -482,27 +788,58 @@ impl Game {
                     burst.color =
                         Some([colour[0] as f32 / 255.0, colour[1] as f32 / 255.0, colour[2] as f32 / 255.0, 1.0]);
                     self.world.particles.push(crate::particles::Request::Burst(burst));
-                    // `SPLASH_POTION_BREAK` plays in `NEUTRAL`.
-                    let glass = Sound::Break(crate::audio::sounds::Material::Glass);
-                    self.audio.play_in(SoundSource::Neutral, glass, Some(pos), 1.0, (0.9, 1.1));
+                    // `SPLASH_POTION_BREAK` plays in `NEUTRAL` (R16b: its own
+                    // event, no longer the glass's break).
+                    self.audio.play_event(voxelcraft::event_cues::Cue::SplashPotionBreak, Some(pos), None);
                 }
-                EntityEvent::PlayerMagic { player: PlayerId::HOST, amount } => {
+                // R14: a water bottle's `douseFire` on the cells in front of
+                // the face it hit, with each put-out's sound: fire's break
+                // (`SoundType.WOOL`, level event 2001), the candle's
+                // extinguish and level event 1009's fizz for a campfire.
+                EntityEvent::SplashWater { cell, face, owner } => {
+                    use crate::audio::sounds::Material;
+                    for (p, what) in self.world.splash_water_on_block(cell, face, owner) {
+                        let at = Some(p.as_dvec3() + DVec3::splat(0.5));
+                        let (sound, gain, pitch) = match what {
+                            crate::world::Dowsed::Fire => (Sound::Break(Material::Snow), 1.0, (0.8, 0.8)),
+                            crate::world::Dowsed::Candle => (Sound::Fuse, 0.3, (1.8, 2.0)),
+                            crate::world::Dowsed::Campfire => (Sound::Fuse, 0.5, (2.0, 2.4)),
+                        };
+                        self.audio.play_in(SoundSource::Blocks, sound, at, gain, pitch);
+                    }
+                }
+                // R14: `extinguishFire` for a burning player in a water
+                // bottle's splash, with `GENERIC_EXTINGUISH_FIRE`.
+                EntityEvent::PlayerDoused { player } => {
+                    let vitals = if player == PlayerId::HOST {
+                        Some((&mut self.session.vitals, self.session.player.pos))
+                    } else {
+                        self.agents.by_id_mut(player).map(|bot| (&mut bot.agent.session.vitals, bot.agent.session.player.pos))
+                    };
+                    if let Some((vitals, at)) = vitals
+                        && vitals.burning()
+                    {
+                        vitals.extinguish();
+                        self.audio.play_in(SoundSource::Players, Sound::Fuse, Some(at), 0.7, (1.2, 2.0));
+                    }
+                }
+                EntityEvent::PlayerMagic { player: PlayerId::HOST, amount, cause } => {
                     if arrow_effects.allows() && self.session.mode.is_survival() {
                         if amount > 0.0 {
-                            self.damage_player(amount, Cause::MAGIC);
+                            self.damage_player(amount, cause);
                         } else {
                             self.session.vitals.health =
                                 (self.session.vitals.health - amount).min(self.session.vitals.max_health());
                         }
                     }
                 }
-                EntityEvent::PlayerMagic { player, amount } => {
+                EntityEvent::PlayerMagic { player, amount, cause } => {
                     if arrow_effects.allows()
                         && let Some(bot) = self.agents.by_id_mut(player)
                         && bot.agent.session.mode.is_survival()
                     {
                         if amount > 0.0 {
-                            bot.agent.hurt_magic(amount, &mut self.mobs.entities);
+                            bot.agent.hurt_magic_by(amount, cause, &mut self.mobs.entities);
                         } else {
                             bot.agent.session.vitals.health =
                                 (bot.agent.session.vitals.health - amount).min(bot.agent.session.vitals.max_health());
@@ -519,13 +856,30 @@ impl Game {
                         crate::world::vibration::EventSource::NONE,
                         None,
                     );
-                    self.explode_blocks(center, power, Cause::TNT, false, true, spares_rails);
+                    let spared = if spares_rails { Spared::Rails } else { Spared::Nothing };
+                    self.explode_blocks(center, power, Cause::TNT, false, true, spared);
+                }
+                EntityEvent::PortalTntExplosion { center, power, cause, credit_player } => {
+                    self.world.emit_game_event(
+                        center,
+                        crate::world::vibration::GameEvent::Explode,
+                        crate::world::vibration::EventSource::NONE,
+                        None,
+                    );
+                    self.explode_blocks(center, power, cause, credit_player, true, Spared::NetherPortals);
                 }
                 EntityEvent::WindBurst(burst) => self.wind_burst(&burst),
                 // v0.16 Track C: the Wither's blasts, broken blocks and roses.
-                EntityEvent::WitherBlast { center, power, dangerous } => self.wither_explode(center, power, dangerous),
-                EntityEvent::WitherBreak { min, max, pos } => self.wither_break(min, max, pos),
+                EntityEvent::WitherBlast { center, power, dangerous, owner } => {
+                    self.wither_explode(center, power, dangerous, owner)
+                }
+                EntityEvent::WitherBreak { min, max, pos, uid } => self.wither_break(min, max, pos, uid),
                 EntityEvent::WitherRose { pos } => self.wither_rose(pos),
+                // v1.0 final F11: its owner is in another level, and goes
+                // there (`ThrownEnderpearl.onHit`).
+                EntityEvent::PearlLanded { owner, pos } if self.unattended => {
+                    self.pearl_owner_away(owner, pos);
+                }
                 EntityEvent::PearlLanded { owner, pos } => {
                     let mut burst = crate::particles::Burst::new(crate::particles::Kind::Portal, pos + DVec3::Y, 32);
                     burst.spread = DVec3::Y;
@@ -545,8 +899,8 @@ impl Game {
                         bot.agent.session.vitals.ignite(secs);
                     }
                 }
-                EntityEvent::IgniteBlock { cell } => {
-                    if self.gamerules.bool("mob_griefing") {
+                EntityEvent::IgniteBlock { cell, mob_owned } => {
+                    if !mob_owned || self.gamerules.bool("mob_griefing") {
                         self.world.ignite(cell);
                     }
                 }
@@ -556,16 +910,52 @@ impl Game {
                 | EntityEvent::ThrowPotion { .. }
                 | EntityEvent::ThrowTrident { .. }
                 | EntityEvent::ShootWindCharge { .. } => {}
-                EntityEvent::MobGrief { cell, block, drops } => {
+                EntityEvent::MobGrief { cell, block, drops, by } => {
                     // `destroyBlock(pos, true, ravager)` or the door goal's
                     // `removeBlock`, both under `mobGriefing`.
                     if self.gamerules.bool("mob_griefing") && self.world.get_block(cell) == Some(block) {
                         if drops {
                             self.world.spill_block(cell, block);
                         }
-                        self.world.set_block(cell, crate::world::block::Block::AIR);
+                        let removed = self.world.set_block(cell, crate::world::block::Block::AIR);
                         self.audio.block_break(block, cell);
+                        // v1.0 R15b (AUT-01b): `destroyBlock`'s `block_destroy`
+                        // from the ravager (`removeBlock` posts none).
+                        if drops && removed {
+                            self.world.particles.push(crate::particles::Request::Break { cell, block });
+                            let source = crate::world::vibration::EventSource::mob(by);
+                            let destroy = crate::world::vibration::GameEvent::BlockDestroy;
+                            self.world.emit_block_event(cell, destroy, source, Some(block));
+                        }
                     }
+                }
+                EntityEvent::DoorBroken { cell } => {
+                    // v1.0 gap Track 2: `BreakDoorGoal.tick` at 240. The goal
+                    // checked `mobGriefing` when it started, so it isn't checked
+                    // again. `removeBlock` takes the cell silently; the door's
+                    // other half loses its support and `destroyBlock`s with
+                    // particles, its break sound and its loot (the door item from
+                    // a lower half); then `levelEvent(1021)`.
+                    use crate::world::block::{Block, Shaped};
+                    let door = |b: Option<Block>| b.filter(|b| b.is_door());
+                    if door(self.world.get_block(cell)).is_some() {
+                        self.world.set_block(cell, Block::AIR);
+                        for other in [cell + IVec3::Y, cell - IVec3::Y] {
+                            let Some(block) = door(self.world.get_block(other)) else { continue };
+                            if matches!(block.shaped(), Some(Shaped::Door { upper: false, .. })) {
+                                self.world.spill_block(other, block);
+                            }
+                            self.world.set_block(other, Block::AIR);
+                            self.world.particles.push(crate::particles::Request::Break { cell: other, block });
+                            self.audio.block_break(block, other);
+                            let none = crate::world::vibration::EventSource::NONE;
+                            let destroy = crate::world::vibration::GameEvent::BlockDestroy;
+                            self.world.emit_block_event(other, destroy, none, Some(block));
+                        }
+                    }
+                    let sound = Sound::Illager(voxelcraft::entity::illager::Cue::DoorBreak);
+                    let at = cell.as_dvec3() + DVec3::splat(0.5);
+                    self.audio.play_in(SoundSource::Hostile, sound, Some(at), 2.0, (0.8, 1.2));
                 }
                 EntityEvent::TridentBrokeDripstone { cell, mob_owned } => {
                     // `Projectile.mayInteract` (a mob's needs `mobGriefing`) and `mayBreak`.
@@ -575,31 +965,96 @@ impl Game {
                         self.audio.block_break(block, cell);
                     }
                 }
+                // R11f: a shoulder parrot's call, in the player's category.
+                EntityEvent::ShoulderSound { sound, pos } => match sound {
+                    MobSound::EventWith(cue, volume, pitch) if volume > 0 => {
+                        let (volume, pitch) = (f32::from(volume) / 1000.0, f32::from(pitch) / 1000.0);
+                        self.audio.play_event_with(cue, Some(pos), Some(SoundSource::Players), volume, pitch);
+                    }
+                    MobSound::Ambient(kind) => {
+                        let pitch = voice_pitch(kind, false) + (self.audio.spread(0.2) - 1.0);
+                        let gain = 0.7 * mob_volume(kind, false);
+                        let sound = Sound::Mob(voice(kind), Call::Ambient);
+                        self.audio.play_in(SoundSource::Players, sound, Some(pos), gain, (pitch, pitch));
+                    }
+                    _ => {}
+                },
                 EntityEvent::Sound { sound, pos } => {
-                    // Brutes and zoglins are deeper takes on piglin and hoglin voices.
-                    let deep = matches!(
-                        sound,
-                        MobSound::Ambient(MobKind::PiglinBrute | MobKind::Zoglin)
-                            | MobSound::Hurt(MobKind::PiglinBrute | MobKind::Zoglin)
-                            | MobSound::Death(MobKind::PiglinBrute | MobKind::Zoglin)
-                    );
                     let source = mob_sound_source(sound);
                     let (sound, gain) = match sound {
                         MobSound::Thunder => {
-                            self.audio.play_in(SoundSource::Weather, Sound::Thunder, None, 1., (0.8, 1.));
+                            // R15b (ENV-03): `playLocalSound` at the bolt, at
+                            // volume 10000 (`java_loudness`): heard everywhere,
+                            // panned toward it.
+                            self.audio.play_in(SoundSource::Weather, Sound::Thunder, Some(pos), 1., (0.8, 1.));
+                            // v1.0 second gap round R15 (ENV-03): `LightningBolt.tick`'s
+                            // separate impact at the bolt (volume 2, pitch 0.5–0.7).
+                            self.audio.env(voxelcraft::env_cues::Cue::LightningImpact, Some(pos));
                             continue;
                         }
+                        // R16c: the shooter's own arrow-hit ding, at their ears.
+                        MobSound::Event(voxelcraft::event_cues::Cue::ArrowHitPlayer) => {
+                            self.audio.play_event(voxelcraft::event_cues::Cue::ArrowHitPlayer, None, None);
+                            continue;
+                        }
+                        // R16b: Java events at their own volume and pitch.
+                        MobSound::Event(cue) => {
+                            self.audio.play_event(cue, Some(pos), None);
+                            continue;
+                        }
+                        // A volume of 0 is Java's empty event: nothing plays.
+                        MobSound::EventWith(_, 0, _) => continue,
+                        MobSound::EventFrom(cue, kind) => {
+                            self.audio.play_event(cue, Some(pos), Some(voice(kind).source()));
+                            continue;
+                        }
+                        MobSound::EventWith(cue, volume, pitch) => {
+                            let (volume, pitch) = (f32::from(volume) / 1000.0, f32::from(pitch) / 1000.0);
+                            self.audio.play_event_with(cue, Some(pos), None, volume, pitch);
+                            continue;
+                        }
+                        // R16: the frog's own events (`ShootTongue`,
+                        // `LongJumpToRandomPos`, `TryLaySpawnOnFluidNearLand`,
+                        // `FrogspawnBlock`, `Tadpole.ageUp`); Java has no
+                        // landing sound of its own (its steps play).
                         MobSound::FrogAction(action) => {
                             use voxelcraft::entity::frog::FrogSound as F;
-                            match action {
-                                F::Tongue => (Sound::Bow, 2.0),
-                                F::Eat => (Sound::Pop, 2.0),
-                                F::Jump => (Sound::Swim, 1.0),
-                                F::Land => (Sound::Swim, 2.0),
-                                F::Lay => (Sound::Swim, 1.0),
-                                F::Hatch => (Sound::Pop, 1.0),
-                                F::Grow => (Sound::Pop, 0.15),
-                            }
+                            use voxelcraft::event_cues::Cue as C;
+                            let cue = match action {
+                                F::Tongue => C::FrogTongue,
+                                F::Eat => C::FrogEat,
+                                F::Jump => C::FrogLongJump,
+                                F::Land => continue,
+                                F::Lay => C::FrogLaySpawn,
+                                F::Hatch => C::FrogspawnHatch,
+                                F::Grow => C::TadpoleGrowUp,
+                            };
+                            self.audio.play_event(cue, Some(pos), None);
+                            continue;
+                        }
+                        MobSound::DecorBroken(kind) => {
+                            let effect = voxelcraft::entity::decor::Effect::Broken(kind);
+                            super::utilities::decor_feedback(&mut self.audio, pos, effect);
+                            continue;
+                        }
+                        // R4: `Cushion.dropItem`: `CUSHION_BREAK` (1, 1) and
+                        // ten of its wool's block particles (shown here as
+                        // the wool's breaking burst at its cell).
+                        MobSound::CushionBroken(colour) => {
+                            let dye = crate::color::DyeColor::ALL[usize::from(colour.min(15))];
+                            let wool = crate::world::block::Block::wool(dye);
+                            self.world.particles.push(crate::particles::Request::Break {
+                                cell: pos.floor().as_ivec3(),
+                                block: wool,
+                            });
+                            let cue = crate::audio::building::Cue::CushionBreak;
+                            let source = crate::audio::SoundSource::Neutral;
+                            self.audio.play_in(source, Sound::Building(cue), Some(pos), 1.0, (1.0, 1.0));
+                            continue;
+                        }
+                        MobSound::Decor(effect) => {
+                            super::utilities::decor_feedback(&mut self.audio, pos, effect);
+                            continue;
                         }
                         MobSound::Allay(action) => (Sound::Allay(action), 0.8),
                         MobSound::Warden(cue) => (Sound::Warden(cue), warden_volume(cue)),
@@ -612,6 +1067,10 @@ impl Game {
                             continue;
                         }
                         MobSound::Breeze(cue) => (Sound::Breeze(cue), 1.0),
+                        // `levelEvent(1019)` plays at volume 2.
+                        MobSound::Illager(cue @ voxelcraft::entity::illager::Cue::DoorAttack) => {
+                            (Sound::Illager(cue), 2.0)
+                        }
                         MobSound::Illager(cue) => (Sound::Illager(cue), 1.0),
                         MobSound::Raid(cue) => (Sound::Raid(cue), 1.0),
                         MobSound::Flight(cue) => (Sound::Flight(self.far_firework(cue, pos)), 1.0),
@@ -622,18 +1081,60 @@ impl Game {
                             continue;
                         }
                         MobSound::Wither(cue) => (Sound::Wither(cue), 1.0),
-                        // v0.16 Track A: the nearest shared sounds for the shulker's cues.
+                        // R16: the shulker's own events (v0.16 Track A had
+                        // the nearest shared sounds).
                         MobSound::Shulker(cue) => {
                             use voxelcraft::entity::shulker::Cue;
-                            match cue {
-                                Cue::Open => (Sound::Door(true), 0.6),
-                                Cue::Close => (Sound::Door(false), 0.6),
-                                Cue::Shoot => (Sound::Bow, 1.0),
-                                Cue::Teleport => (Sound::Teleport, 1.0),
-                                Cue::BulletHit | Cue::BulletHurt => (Sound::Hit, 1.0),
-                            }
+                            use voxelcraft::event_cues::Cue as C;
+                            let cue = match cue {
+                                Cue::Open => C::ShulkerOpen,
+                                Cue::Close => C::ShulkerClose,
+                                Cue::Shoot => C::ShulkerShoot,
+                                Cue::Teleport => C::ShulkerTeleport,
+                                Cue::BulletHit => C::ShulkerBulletHit,
+                                Cue::BulletHurt => C::ShulkerBulletHurt,
+                            };
+                            self.audio.play_event(cue, Some(pos), None);
+                            continue;
                         }
                         MobSound::SulfurCube(cue) => (Sound::SulfurCube(cue), 0.8),
+                        // v1.0 gap Track 3b: `makeSound` at volume 1.
+                        MobSound::Mount(cue) => (Sound::Mount(cue), 1.0),
+                        MobSound::Lead(cue) => (Sound::Lead(cue), 1.0),
+                        // v1.0 gap Track 2f: the fox's own sounds; its night
+                        // screech plays at volume 2.
+                        MobSound::Fox(cue) => {
+                            use voxelcraft::entity::fox::Cue;
+                            let ambient = 0.7 * mob_volume(MobKind::Fox, false);
+                            let volume = match cue {
+                                Cue::Sleep => ambient,
+                                Cue::Screech => 2.0 * ambient,
+                                _ => 1.0,
+                            };
+                            (Sound::Fox(cue), volume)
+                        }
+                        // v1.0 gap Track 2g: the launch at volume 1, the
+                        // landing's step at 2.
+                        // R16: `Goat.playStepSound`, volume 0.15, pitch 1.
+                        MobSound::GoatStep => {
+                            let sound = Sound::Goat(voxelcraft::entity::animals::long_jump::Cue::Step);
+                            self.audio.play_in(SoundSource::Neutral, sound, Some(pos), 0.15, (1.0, 1.0));
+                            continue;
+                        }
+                        MobSound::Goat(cue) => {
+                            let landing = cue == voxelcraft::entity::animals::long_jump::Cue::Step;
+                            (Sound::Goat(cue), if landing { 2.0 } else { 1.0 })
+                        }
+                        // v1.0 gap Track 2h: `makeSound` at the villager's
+                        // volume, 1.
+                        MobSound::VillagerWork(job) => (Sound::VillagerWork(job), 1.0),
+                        // v1.0 gap Track 2h: the game's chewing stand-in for
+                        // `PANDA_EAT` (Java's volume is 0.5 or 1).
+                        // R16: `PANDA_EAT` at `0.5 + 0.5 × nextInt(2)`, `(r - r) × 0.2 + 1`.
+                        MobSound::PandaEat => {
+                            self.audio.play_event(voxelcraft::event_cues::Cue::PandaEat, Some(pos), None);
+                            continue;
+                        }
                         MobSound::CopperGolem(action, stage) => (Sound::CopperGolem(action, stage), 0.7),
                         MobSound::Hurt(MobKind::CopperGolem) => {
                             (Sound::CopperGolem(voxelcraft::entity::copper_golem::Sound::Hurt, 0), 0.9)
@@ -656,29 +1157,187 @@ impl Game {
                         }
                         MobSound::Bell => (Sound::Bell, 1.0),
                         // Procedural stand-ins for Java's `wandering_trader.disappeared`/`reappeared`.
-                        MobSound::TraderDrink(true) => (Sound::Teleport, 0.5),
-                        MobSound::TraderDrink(false) => (Sound::Pop, 0.8),
-                        MobSound::BoatPaddle(water) => (
-                            Sound::Step(if water {
-                                crate::audio::sounds::Material::Water
-                            } else {
-                                crate::audio::sounds::Material::Wood
-                            }),
-                            0.6,
-                        ),
+                        // R16: `UseItemGoal.stop`'s finishing sound, 1,
+                        // `0.9 + r × 0.2` (its drinking is the item's).
+                        MobSound::TraderDrink(vanished) => {
+                            use voxelcraft::event_cues::Cue as C;
+                            let cue = if vanished { C::WanderingTraderDisappeared } else { C::WanderingTraderReappeared };
+                            self.audio.play_event(cue, Some(pos), None);
+                            continue;
+                        }
+                        // R16c: `AbstractBoat.getPaddleSound`'s own events (1,
+                        // `0.8 + r × 0.4`; the water and wood steps stood in).
+                        MobSound::BoatPaddle(water) => {
+                            use voxelcraft::event_cues::Cue as C;
+                            let cue = if water { C::BoatPaddleWater } else { C::BoatPaddleLand };
+                            self.audio.play_event(cue, Some(pos), None);
+                            continue;
+                        }
+                        MobSound::BoatSplash => (Sound::Break(crate::audio::sounds::Material::Water), 1.0),
                         MobSound::Fuse => (Sound::Fuse, 1.0),
-                        MobSound::Bow => (Sound::Bow, 1.0),
-                        MobSound::Ambient(kind) => (Sound::Mob(voice(kind), Call::Ambient), 0.7 * mob_volume(kind)),
-                        MobSound::Hurt(kind) => (Sound::Mob(voice(kind), Call::Hurt), 0.9 * mob_volume(kind)),
-                        MobSound::Death(kind) => (Sound::Mob(voice(kind), Call::Death), 0.9 * mob_volume(kind)),
+                        // R16: `AbstractSkeleton.performRangedAttack` and the
+                        // illusioner's: `SKELETON_SHOOT`, 1, `1 / (r × 0.4 + 0.8)`.
+                        MobSound::Bow => {
+                            self.audio.play_event(voxelcraft::event_cues::Cue::SkeletonShoot, Some(pos), None);
+                            continue;
+                        }
+                        // v1.0 gap Track 8f: `makeSound(VILLAGER_NO)` at volume 1
+                        // and the voice pitch, `(r - r) * 0.2 + 1` (1.5 for a child).
+                        MobSound::VillagerNo(baby) => {
+                            let pitch = if baby { (1.3, 1.7) } else { (0.8, 1.2) };
+                            self.audio.play_in(SoundSource::Neutral, Sound::VillagerNo, Some(pos), 1.0, pitch);
+                            continue;
+                        }
+                        // v1.0 final Track F4: mobs' own footsteps at their
+                        // `playStepSound` volume and pitch 1.
+                        // R16: every mob's, in the mob's own category.
+                        MobSound::Step(kind, cue) => {
+                            use voxelcraft::entity::mob_steps::StepCue as C;
+                            let source = voice(kind).source();
+                            // A fish's flop is `makeSound`: `getVoicePitch`.
+                            let fish = matches!(
+                                cue,
+                                C::CodFlop
+                                    | C::SalmonFlop
+                                    | C::TropicalFishFlop
+                                    | C::PufferfishFlop
+                                    | C::TadpoleFlop
+                                    | C::SlimeAttack
+                            );
+                            let pitch = if fish { self.audio.spread(0.2) } else { 1.0 };
+                            self.audio.play_in(source, Sound::MobStep(cue), Some(pos), cue.volume(), (pitch, pitch));
+                            continue;
+                        }
+                        // R16: `waterSwimSound`'s volume and `playSwimSound`'s
+                        // pitch, 1 ± 0.4 (triangular).
+                        MobSound::Swim(kind, cue, hundredths) => {
+                            let source = voice(kind).source();
+                            let pitch = self.audio.spread(0.4);
+                            let volume = f32::from(hundredths) / 100.0;
+                            self.audio.play_in(source, Sound::MobStep(cue), Some(pos), volume, (pitch, pitch));
+                            continue;
+                        }
+                        // R16: `Entity.playStepSound`, the block's own step.
+                        MobSound::BlockStep(kind, block) => {
+                            self.audio.block_step(block, pos, voice(kind).source());
+                            continue;
+                        }
+                        // R16: `AbstractHorse.playStepSound`: the horse's
+                        // event at the block's volume (× 0.15) and pitch.
+                        MobSound::HorseStep { baby, horse, gallop, block } => {
+                            use voxelcraft::entity::mob_steps::StepCue as C;
+                            let (name, volume, pitch) = crate::audio::block_sounds::sound_type(block)
+                                .map_or(("STONE", 1.0, 1.0), |(n, t)| (n, t.volume, t.pitch));
+                            let wood = matches!(name, "WOOD" | "NETHER_WOOD" | "STEM" | "CHERRY_WOOD" | "BAMBOO_WOOD");
+                            if let Some(cue) = voxelcraft::entity::mob_steps::horse_step(baby, wood, gallop) {
+                                let sound = Sound::MobStep(cue);
+                                self.audio.play_in(SoundSource::Neutral, sound, Some(pos), volume * 0.15, (pitch, pitch));
+                                if cue == C::HorseGallop && horse && self.audio.chance(0.1) {
+                                    // R16c: `playGallopSound`'s baby breath for a foal.
+                                    let breathe = if baby {
+                                        Sound::Event(voxelcraft::event_cues::Cue::BabyHorseBreathe)
+                                    } else {
+                                        Sound::MobStep(C::HorseBreathe)
+                                    };
+                                    self.audio.play_in(SoundSource::Neutral, breathe, Some(pos), volume * 0.6, (pitch, pitch));
+                                }
+                            }
+                            continue;
+                        }
+                        // v1.0 second gap round R3: attack, shield and equip sounds.
+                        MobSound::Combat(cue) => {
+                            let sound = Sound::Combat(cue);
+                            self.audio.play_in(sound.source(), sound, Some(pos), cue.volume(), cue.pitch());
+                            continue;
+                        }
+                        MobSound::MobEquip(cue, hostile) => {
+                            let source = if hostile { SoundSource::Hostile } else { SoundSource::Neutral };
+                            self.audio.play_in(source, Sound::Combat(cue), Some(pos), cue.volume(), cue.pitch());
+                            continue;
+                        }
+                        MobSound::BabyTurtle(death) => {
+                            let call = if death { Call::Death } else { Call::Hurt };
+                            (Sound::Mob(Voice::BabyTurtle, call), 0.9)
+                        }
+                        // R11b: the cow, pig and chicken sound variants.
+                        MobSound::Farm(v, call) => {
+                            use entity::animals::FarmVoice as F;
+                            let voice = match v {
+                                F::CowMoody => Voice::CowMoody,
+                                F::PigBig => Voice::PigBig,
+                                F::PigMini => Voice::PigMini,
+                                F::ChickenPicky => Voice::ChickenPicky,
+                                // R16b: wolves' and cats' variants play their own
+                                // events (`MobSound::Event`), never this.
+                                F::CatRoyal => Voice::Cat,
+                                _ => Voice::Wolf,
+                            };
+                            let call = [Call::Ambient, Call::Hurt, Call::Death][usize::from(call.min(2))];
+                            (Sound::Mob(voice, call), if call == Call::Ambient { 0.7 } else { 0.9 })
+                        }
+                        // R16: a slime's or magma cube's squish or jump.
+                        MobSound::CubeHop(kind, size, landing) => {
+                            if let Some((cue, volume, centre)) =
+                                voxelcraft::entity::mob_steps::cube_hop(kind, size, landing)
+                            {
+                                let pitch = if landing {
+                                    self.audio.spread(0.2) / 0.8
+                                } else {
+                                    self.audio.spread(0.2) * centre
+                                };
+                                let source = voice(kind).source();
+                                self.audio.play_in(source, Sound::MobStep(cue), Some(pos), volume.min(1.0), (pitch, pitch));
+                            }
+                            continue;
+                        }
+                        // R16: a tiny cube's `hurt_small` and `death_small`.
+                        MobSound::SmallCube(kind, cry) => {
+                            let v = if kind == MobKind::MagmaCube { Voice::MagmaCubeSmall } else { Voice::SlimeSmall };
+                            let call = if cry == voxelcraft::entity::Cry::Death { Call::Death } else { Call::Hurt };
+                            let pitch = self.audio.spread(0.2);
+                            self.audio.play_in(v.source(), Sound::Mob(v, call), Some(pos), 0.9 * 0.4, (pitch, pitch));
+                            continue;
+                        }
+                        // R16: `getSoundVolume` and `getVoicePitch`
+                        // (`(r - r) × 0.2 + 1`, a baby's + 0.5).
+                        MobSound::Ambient(kind) | MobSound::Hurt(kind) | MobSound::Death(kind) | MobSound::Baby(kind, _) => {
+                            use voxelcraft::entity::Cry;
+                            let (baby, cry) = match sound {
+                                MobSound::Ambient(_) => (false, Cry::Ambient),
+                                MobSound::Hurt(_) => (false, Cry::Hurt),
+                                MobSound::Death(_) => (false, Cry::Death),
+                                MobSound::Baby(_, cry) => (true, cry),
+                                _ => unreachable!(),
+                            };
+                            let call = match cry {
+                                Cry::Ambient => Call::Ambient,
+                                Cry::Hurt => Call::Hurt,
+                                Cry::Death => Call::Death,
+                            };
+                            let base = if call == Call::Ambient { 0.7 } else { 0.9 };
+                            let v = if baby { baby_voice(kind) } else { voice(kind) };
+                            let pitch = voice_pitch(kind, baby) + (self.audio.spread(0.2) - 1.0);
+                            let gain = base * mob_volume(kind, baby);
+                            let source = source.unwrap_or(voice(kind).source());
+                            self.audio.play_in(source, Sound::Mob(v, call), Some(pos), gain, (pitch, pitch));
+                            continue;
+                        }
                         MobSound::Scream => (Sound::Scream, 1.0),
                         MobSound::Teleport => (Sound::Teleport, 0.8),
                         MobSound::Fireball => (Sound::Fireball, 0.9),
                         MobSound::EyeDeath => (Sound::EyeDeath, 0.8),
                         MobSound::DragonFlap => (Sound::DragonFlap, 1.0),
                         MobSound::DragonGrowl => (Sound::DragonGrowl, 1.0),
-                        MobSound::DragonShoot => (Sound::Fireball, 1.0),
-                        MobSound::DragonSmash => (Sound::Explosion, 0.25),
+                        MobSound::DragonRoar => {
+                            self.audio.play_in(SoundSource::Hostile, Sound::DragonGrowl, Some(pos), 2.5, (0.8, 1.1));
+                            continue;
+                        }
+                        // R16c: level event 1017, `ENDER_DRAGON_SHOOT` at 10 (the
+                        // blaze's shot stood in).
+                        MobSound::DragonShoot => {
+                            self.audio.play_event(voxelcraft::event_cues::Cue::EnderDragonShoot, Some(pos), None);
+                            continue;
+                        }
                         // Java plays the death to the whole dimension.
                         MobSound::DragonDeath => {
                             self.audio.play(Sound::DragonDeath, None, 1.0, (1.0, 1.0));
@@ -687,20 +1346,20 @@ impl Game {
                     };
                     let pitch = if sound == Sound::Fireball && gain == 1.0 {
                         (0.6, 0.7)
-                    } else if deep {
-                        (0.72, 0.82)
                     } else {
                         (0.9, 1.1)
                     };
                     self.audio.play_in(source.unwrap_or(sound.source()), sound, Some(pos), gain, pitch);
                 }
                 EntityEvent::MobShot { pos, .. } | EntityEvent::EntityShot { pos, .. } => {
-                    // An arrow landing is the arrow entity's sound, `NEUTRAL`.
-                    self.audio.play_in(SoundSource::Neutral, Sound::Hit, Some(pos + DVec3::Y * 0.5), 0.8, (0.9, 1.1))
+                    // An arrow landing is the arrow entity's `ARROW_HIT`, `NEUTRAL`
+                    // (R16: its own event).
+                    self.audio.play_event(voxelcraft::event_cues::Cue::ArrowHit, Some(pos + DVec3::Y * 0.5), None)
                 }
                 EntityEvent::Shoot { .. }
                 | EntityEvent::LingeringCloud { .. }
                 | EntityEvent::MobHit { .. }
+                | EntityEvent::MobStab(_)
                 | EntityEvent::OwnerHurt { .. }
                 | EntityEvent::DragonXp { .. }
                 | EntityEvent::MobKilled { .. }
@@ -708,9 +1367,26 @@ impl Game {
                 | EntityEvent::Hatched { .. }
                 | EntityEvent::ExperienceBurst { .. }
                 | EntityEvent::DropEquipment { .. }
+                | EntityEvent::ThrowItem { .. }
+                | EntityEvent::ItemParticle { .. }
+                // Applied by the entities within their tick.
+                | EntityEvent::DragonStruck { .. }
+                | EntityEvent::DragonHealed { .. }
                 | EntityEvent::Vibration { .. } => {}
-                EntityEvent::AnimalBlock { cell, from, to } => {
-                    self.world.animal_block(cell, from, to);
+                EntityEvent::MobTrample { cell, fall, width, height } => {
+                    let griefing = self.gamerules.bool("mob_griefing");
+                    let none = crate::world::vibration::EventSource::NONE;
+                    self.world.trample_farmland(cell, fall, width, height, griefing, none);
+                }
+                EntityEvent::AnimalBlock { cell, from, to, by } => {
+                    let applied = self.world.animal_block_by(cell, from, to, by);
+                    // R12e: an enderman's take or put the world refused (the
+                    // cell changed first in this tick) is undone, as Java's
+                    // synchronous `removeBlock` and `setBlockAndUpdate` never
+                    // leave it carrying a block that stayed, or lose one.
+                    if !applied && let Some(uid) = by {
+                        self.mobs.entities.enderman_block_refused(uid, from, to);
+                    }
                 }
                 EntityEvent::VillagerDoor { cell } => {
                     if self.world.get_block(cell).is_some_and(|b| {
@@ -719,22 +1395,43 @@ impl Game {
                         self.toggle_door(cell, glam::Vec3::ZERO);
                     }
                 }
-                EntityEvent::VillagerHarvest { cell } => {
+                EntityEvent::VillagerHarvest { cell, villager } => {
                     if let Some(block) = self.world.get_block(cell)
                         && let Some((crop, age)) = block.as_crop()
                         && age == crop.max_age()
                     {
+                        // `HarvestFarmland`: `destroyBlock` (break particles
+                        // and sound, the drops for the farmer to pick up);
+                        // v1.0 gap Track 2g: the farmer replants from its seeds.
                         self.world.spill_block(cell, block);
-                        self.world.set_block(cell, crate::world::block::Block::crop(crop, 0));
-                        // `HarvestFarmland`: `destroyBlock` then the replanting's `block_place`.
-                        let none = crate::world::vibration::EventSource::NONE;
+                        self.world.set_block(cell, crate::world::block::Block::AIR);
+                        self.world.particles.push(crate::particles::Request::Break { cell, block });
+                        self.audio.block_break(block, cell);
+                        // R15d (AUT-01b): `destroyBlock(…, body)`: from the farmer.
+                        let source = crate::world::vibration::EventSource::mob(villager);
                         let destroy = crate::world::vibration::GameEvent::BlockDestroy;
-                        self.world.emit_block_event(cell, destroy, none, Some(block));
-                        let replanted = self.world.get_block(cell);
-                        let place = crate::world::vibration::GameEvent::BlockPlace;
-                        self.world.emit_block_event(cell, place, none, replanted);
+                        self.world.emit_block_event(cell, destroy, source, Some(block));
                     }
                 }
+                EntityEvent::VillagerPlant { cell, block, villager } => {
+                    if self.world.get_block(cell) == Some(crate::world::block::Block::AIR)
+                        && self.world.get_block(cell - glam::IVec3::Y).is_some_and(|b| b.is_farmland())
+                        && self.world.set_block(cell, block)
+                    {
+                        // `setBlockAndUpdate`, `block_place` (`Context.of(body,
+                        // state)`, R15d: from the farmer), `item.crop.plant`.
+                        let source = crate::world::vibration::EventSource::mob(villager);
+                        let place = crate::world::vibration::GameEvent::BlockPlace;
+                        self.world.emit_block_event(cell, place, source, Some(block));
+                        self.audio.block_place(block, cell);
+                    }
+                }
+                EntityEvent::VillagerBonemeal { cell } => {
+                    // `BoneMealItem.growCrop` and level event 1505 (v1.0
+                    // gap Track 2h: its particles and sound are the world's).
+                    self.world.use_bone_meal(cell);
+                }
+                EntityEvent::VillagerCompost { cell, from, to } => self.world.villager_compost(cell, from, to),
                 EntityEvent::RingBell { pos, mob } => {
                     self.world.ring_bell_by(pos, crate::world::vibration::EventSource::mob(mob));
                 }
@@ -746,6 +1443,34 @@ impl Game {
                     }
                 }
                 EntityEvent::BreakBlock { cell } => smashed.push(cell),
+                // v1.0 second gap round R12b: `ZombieAttackTurtleEggGoal`'s
+                // `removeBlock` (no drops; its goal checked `mobGriefing`).
+                EntityEvent::ZombieBrokeEgg { cell } => {
+                    if let Some(block) = self
+                        .world
+                        .get_block(cell)
+                        .filter(|&b| crate::world::overworld_blocks::egg_stage(b).is_some())
+                    {
+                        self.world.set_block(cell, crate::world::block::Block::AIR);
+                        self.world.particles.push(crate::particles::Request::Break { cell, block });
+                        // R16c: `Zombie.playBreakSound`: `TURTLE_EGG_BREAK`
+                        // (0.7, 0.9–1.1; the block's break stood in).
+                        let at = cell.as_dvec3() + glam::DVec3::splat(0.5);
+                        self.audio.play_event(voxelcraft::event_cues::Cue::TurtleEggBreak, Some(at), None);
+                    }
+                }
+                // Level event 2008 (`LevelEventHandler`): one explosion particle.
+                // v1.0 gap Track 2f: level event 2001 at a block that stays.
+                EntityEvent::DestroyEffect { cell } => {
+                    if let Some(block) = self.world.get_block(cell).filter(|&b| b != crate::world::block::Block::AIR) {
+                        self.world.particles.push(crate::particles::Request::Break { cell, block });
+                        self.audio.block_break(block, cell);
+                    }
+                }
+                EntityEvent::DragonSmashed { cell } => {
+                    let pos = cell.as_dvec3() + DVec3::splat(0.5);
+                    self.world.particles.push(crate::particles::Request::Explosion { pos, large: false });
+                }
                 EntityEvent::Shove { player: PlayerId::HOST, velocity } => {
                     if self.session.mode.is_survival() && !self.session.vitals.is_dead() {
                         let push = crate::simulation::survival::knockback_taken(
@@ -767,6 +1492,11 @@ impl Game {
                     }
                 }
                 EntityEvent::BuildGateway { pos } => self.world.build_gateway(pos),
+                // v1.0 final F11: the owner is in another level; the pearl
+                // lands at the gateway's mouth.
+                EntityEvent::PearlGateway { owner, pos, .. } if self.unattended => {
+                    self.pearl_owner_away(owner, pos);
+                }
                 EntityEvent::PearlGateway { owner, cell, pos } => {
                     if owner == PlayerId::HOST {
                         if !self.session.vitals.is_dead() {
@@ -832,17 +1562,14 @@ fn mob_sound_source(sound: MobSound) -> Option<SoundSource> {
             Some(SoundSource::Blocks)
         }
         MobSound::FrogAction(_) => Some(SoundSource::Neutral),
-        // `AbstractVillager`, boats and the dragon's smashing: `NEUTRAL`, `NEUTRAL`, `HOSTILE`.
-        MobSound::TraderDrink(_) | MobSound::BoatPaddle(_) => Some(SoundSource::Neutral),
+        // `AbstractVillager` and boats: `NEUTRAL`.
+        MobSound::TraderDrink(_) | MobSound::BoatPaddle(_) | MobSound::BoatSplash => Some(SoundSource::Neutral),
+        // v1.0 gap Track 2h: the panda's `playSound`, `NEUTRAL`.
+        MobSound::PandaEat => Some(SoundSource::Neutral),
         MobSound::Thunder => Some(SoundSource::Weather),
-        MobSound::DragonSmash => Some(SoundSource::Hostile),
         // Skeletons and pillagers shoot as hostile mobs, not as the player.
         MobSound::Bow => Some(SoundSource::Hostile),
         MobSound::Shulker(_) => Some(SoundSource::Hostile),
-        // The snow golem borrows the slime's voice but is a friendly mob.
-        MobSound::Ambient(MobKind::SnowGolem)
-        | MobSound::Hurt(MobKind::SnowGolem)
-        | MobSound::Death(MobKind::SnowGolem) => Some(SoundSource::Neutral),
         _ => None,
     }
 }
@@ -854,14 +1581,60 @@ fn warden_volume(cue: voxelcraft::entity::warden::Cue) -> f32 {
     use voxelcraft::entity::warden::Cue;
     match cue {
         Cue::Heartbeat | Cue::TendrilClicks => 0.8,
-        Cue::Step => 0.7,
         _ => 1.0,
     }
 }
 
-// Java Bat.getSoundVolume; samples stay normalized like the other voices.
-fn mob_volume(kind: MobKind) -> f32 {
-    if kind == MobKind::Bat { 0.1 } else { 1.0 }
+/// `getSoundVolume` (v1.0 second gap round R16: every override): the
+/// voices' gain, at most 1 (Java's louder mobs carry farther instead,
+/// [`Sound::java_range`]); samples stay normalized like the other voices.
+fn mob_volume(kind: MobKind, baby: bool) -> f32 {
+    use MobKind as K;
+    match kind {
+        K::Bat => 0.1,
+        K::Allay | K::Squid | K::GlowSquid | K::Cow | K::Mooshroom | K::Bee | K::Wolf => 0.4,
+        // `AbstractCubeMob`: 0.4 × size (a small cube's).
+        K::Slime | K::MagmaCube => 0.4,
+        K::Horse
+        | K::Donkey
+        | K::Mule
+        | K::SkeletonHorse
+        | K::ZombieHorse
+        | K::Llama
+        | K::TraderLlama
+        | K::Camel
+        | K::CamelHusk => 0.8,
+        K::HappyGhast if baby => 1.0,
+        _ => 1.0,
+    }
+}
+
+/// `getVoicePitch`'s centre: 1, a baby's 1.5 (a baby zombie villager's 2);
+/// the happy ghast's is always 1, a bat's 0.95 of the usual.
+fn voice_pitch(kind: MobKind, baby: bool) -> f32 {
+    match kind {
+        MobKind::HappyGhast => 1.0,
+        MobKind::Bat => 0.95,
+        MobKind::ZombieVillager if baby => 2.0,
+        _ if baby => 1.5,
+        _ => 1.0,
+    }
+}
+
+/// R16: a baby's voice: its own sound set where Java has one
+/// (`PigSoundVariant.babySounds` and the like), else the adult's.
+fn baby_voice(kind: MobKind) -> Voice {
+    match kind {
+        MobKind::Pig => Voice::BabyPig,
+        MobKind::Chicken => Voice::BabyChicken,
+        MobKind::Wolf => Voice::BabyWolf,
+        MobKind::Cat => Voice::BabyCat,
+        MobKind::Horse => Voice::BabyHorse,
+        MobKind::Nautilus => Voice::BabyNautilus,
+        MobKind::PolarBear => Voice::BabyPolarBear,
+        MobKind::Turtle => Voice::BabyTurtle,
+        kind => voice(kind),
+    }
 }
 
 /// v0.16 Track C: `NOTE_BLOCK_IMITATE_*`, the sound a note block plays with
@@ -911,37 +1684,56 @@ fn voice(kind: MobKind) -> Voice {
         MobKind::Allay => Voice::Allay,
         MobKind::CopperGolem => Voice::Skeleton,
         MobKind::Creaking => Voice::Creaking,
-        MobKind::Tadpole => Voice::Fish,
+        MobKind::Tadpole => Voice::Tadpole,
         MobKind::Sheep => Voice::Sheep,
         MobKind::Chicken => Voice::Chicken,
-        MobKind::Zombie | MobKind::Husk | MobKind::Drowned | MobKind::ZombieVillager => Voice::Zombie,
-        MobKind::Phantom | MobKind::Skeleton | MobKind::Stray | MobKind::Bogged | MobKind::WitherSkeleton => {
-            Voice::Skeleton
-        }
+        MobKind::Zombie => Voice::Zombie,
+        MobKind::Husk => Voice::Husk,
+        MobKind::Drowned => Voice::Drowned,
+        MobKind::ZombieVillager => Voice::ZombieVillager,
+        MobKind::Phantom => Voice::Phantom,
+        MobKind::Skeleton => Voice::Skeleton,
+        MobKind::Stray => Voice::Stray,
+        MobKind::Bogged => Voice::Bogged,
+        MobKind::WitherSkeleton => Voice::WitherSkeleton,
         MobKind::Creeper => Voice::Creeper,
         MobKind::Spider | MobKind::CaveSpider => Voice::Spider,
-        MobKind::ZombifiedPiglin => Voice::Zombie,
+        MobKind::ZombifiedPiglin => Voice::ZombifiedPiglin,
         MobKind::Enderman => Voice::Enderman,
         MobKind::Blaze => Voice::Blaze,
-        MobKind::Silverfish => Voice::Spider,
-        MobKind::Slime | MobKind::MagmaCube => Voice::Slime,
+        MobKind::Silverfish => Voice::Silverfish,
+        MobKind::Slime => Voice::Slime,
+        MobKind::MagmaCube => Voice::MagmaCube,
         MobKind::Ghast => Voice::Ghast,
         MobKind::Witch => Voice::Witch,
-        MobKind::Villager | MobKind::WanderingTrader => Voice::Villager,
-        MobKind::TraderLlama | MobKind::Llama | MobKind::Camel => Voice::Cow,
-        MobKind::SkeletonHorse | MobKind::ZombieHorse | MobKind::Horse | MobKind::Donkey | MobKind::Mule => {
-            Voice::Horse
-        }
-        MobKind::IronGolem => Voice::Cow,
-        MobKind::SnowGolem => Voice::Slime,
-        MobKind::Piglin | MobKind::PiglinBrute => Voice::Piglin,
-        MobKind::Hoglin | MobKind::Zoglin => Voice::Hoglin,
+        MobKind::Villager => Voice::Villager,
+        MobKind::WanderingTrader => Voice::WanderingTrader,
+        // `TraderLlama` extends `Llama`.
+        MobKind::TraderLlama | MobKind::Llama => Voice::Llama,
+        MobKind::Camel => Voice::Camel,
+        MobKind::Horse => Voice::Horse,
+        MobKind::SkeletonHorse => Voice::SkeletonHorse,
+        MobKind::ZombieHorse => Voice::ZombieHorse,
+        MobKind::Donkey => Voice::Donkey,
+        MobKind::Mule => Voice::Mule,
+        MobKind::IronGolem => Voice::IronGolem,
+        MobKind::SnowGolem => Voice::SnowGolem,
+        MobKind::Piglin => Voice::Piglin,
+        MobKind::PiglinBrute => Voice::PiglinBrute,
+        MobKind::Hoglin => Voice::Hoglin,
+        MobKind::Zoglin => Voice::Zoglin,
         MobKind::Strider => Voice::Strider,
-        MobKind::Cod | MobKind::Salmon | MobKind::TropicalFish | MobKind::Pufferfish | MobKind::Turtle => Voice::Fish,
-        MobKind::Squid | MobKind::GlowSquid => Voice::Squid,
+        MobKind::Cod => Voice::Fish,
+        MobKind::Salmon => Voice::Salmon,
+        MobKind::TropicalFish => Voice::TropicalFish,
+        MobKind::Pufferfish => Voice::Pufferfish,
+        MobKind::Turtle => Voice::Turtle,
+        MobKind::Squid => Voice::Squid,
+        MobKind::GlowSquid => Voice::GlowSquid,
         MobKind::Dolphin => Voice::Dolphin,
         MobKind::Axolotl => Voice::Axolotl,
-        MobKind::Guardian | MobKind::ElderGuardian => Voice::Guardian,
+        MobKind::Guardian => Voice::Guardian,
+        MobKind::ElderGuardian => Voice::ElderGuardian,
         MobKind::Cat => Voice::Cat,
         MobKind::Pillager => Voice::Pillager,
         MobKind::Wolf => Voice::Wolf,
@@ -958,18 +1750,23 @@ impl Game {
     /// player in this world: wind charges, and the shared entry point the
     /// mace's Wind Burst can call.
     pub(super) fn wind_burst(&mut self, burst: &voxelcraft::entity::wind::WindBurst) {
-        let mut sessions: Vec<&mut voxelcraft::session::PlayerSession> = vec![&mut self.session];
+        // A player watching the credits isn't in the level (v1.0 gap Track 8e).
+        let mut sessions: Vec<&mut voxelcraft::session::PlayerSession> =
+            if self.credits.is_none() { vec![&mut self.session] } else { Vec::new() };
         if self.arrival.is_none() {
             sessions.extend(self.agents.players.values_mut().filter(|b| b.active).map(|b| &mut b.agent.session));
         }
         voxelcraft::entity::wind::wind_burst(&mut self.world, &mut self.mobs.entities, &mut sessions, burst);
-        self.audio.play_in(
-            SoundSource::Neutral,
-            Sound::Breeze(voxelcraft::entity::breeze::Cue::Burst),
-            Some(burst.center),
-            1.0,
-            (0.9, 1.1),
-        );
+        // R16c: a breeze's charge (`BreezeWindCharge.explode`) and the Wind
+        // Charged effect's burst (`WindChargedMobEffect`) play
+        // `BREEZE_WIND_CHARGE_BURST`; a player's charge its own.
+        let breeze = burst.knockback == voxelcraft::entity::wind::BREEZE_KNOCKBACK && !burst.resets_fall;
+        let sound = if breeze {
+            Sound::Event(voxelcraft::event_cues::Cue::BreezeWindBurst)
+        } else {
+            Sound::Breeze(voxelcraft::entity::breeze::Cue::Burst)
+        };
+        self.audio.play_in(SoundSource::Neutral, sound, Some(burst.center), 1.0, (0.9, 1.1));
     }
 
     /// Before a save: End crystal hits still queued for the next tick are
@@ -993,6 +1790,27 @@ impl Game {
             // What the blasts broke drops now, before the save is written.
             self.spawn_world_drops();
             self.mobs.entities.release_silverfish(&mut self.world.released_silverfish);
+        }
+    }
+
+    /// v1.0 gap Track 8b: a burning projectile's `onProjectileHit` on a
+    /// campfire (`CampfireBlock`: lit unless waterlogged) or TNT
+    /// (`TntBlock`: primed and removed while `tnt_explodes`), if it may
+    /// interact there (`Projectile.mayInteract`: a mob's only with
+    /// `mob_griefing`). v1.0 gap Track 8e: the TNT's owner is the
+    /// projectile's owner, `by` (`TntBlock.onProjectileHit`).
+    fn burning_projectile_hit(&mut self, cell: IVec3, mob_owned: bool, by: Option<crate::entity::trident::Owner>) {
+        if mob_owned && !self.gamerules.bool("mob_griefing") {
+            return;
+        }
+        if self.world.light_campfire(cell) {
+            return;
+        }
+        use crate::world::block::Block;
+        if self.world.get_block(cell) == Some(Block::TNT) && self.world.rules.tnt_explodes {
+            self.world.set_block(cell, Block::AIR);
+            self.mobs.entities.prime_tnt(cell, false, by);
+            self.audio.play_in(SoundSource::Blocks, Sound::Fuse, Some(cell.as_dvec3()), 1.0, (0.95, 1.05));
         }
     }
 
@@ -1024,12 +1842,13 @@ impl Game {
         credit_player: bool,
         breaks_blocks: bool,
     ) {
-        self.explode_blocks(center, power, cause, credit_player, breaks_blocks, false);
+        self.explode_blocks(center, power, cause, credit_player, breaks_blocks, Spared::Nothing);
     }
 
-    /// [`Game::explode_with`]; `spares_rails` is a primed TNT minecart's
-    /// blast, which leaves rails and the blocks under them
-    /// (`MinecartTNT.getBlockExplosionResistance`, `shouldBlockExplode`).
+    /// [`Game::explode_with`] with the blocks the blast spares: a primed TNT
+    /// minecart's leaves rails and the blocks under them
+    /// (`MinecartTNT.getBlockExplosionResistance`, `shouldBlockExplode`),
+    /// TNT that came through a portal its Nether portal blocks (R8b).
     fn explode_blocks(
         &mut self,
         center: DVec3,
@@ -1037,42 +1856,76 @@ impl Game {
         cause: Cause,
         credit_player: bool,
         breaks_blocks: bool,
-        spares_rails: bool,
+        spared: Spared,
     ) {
         // `ServerLevel.explode`: the interaction decides whether blocks break
         // and whether their drops decay.
-        let mut blast = self.gamerules.explosion(voxelcraft::rules::ExplosionSource::of_cause(cause.text));
+        let mut blast = self.gamerules.explosion(voxelcraft::rules::ExplosionSource::of(cause));
         blast.destroys_blocks &= breaks_blocks;
         // `ServerExplosion.explode`: find the cells, hurt entities while the
         // walls about to go still shield them, then break the blocks.
-        let cells = match (blast.destroys_blocks, spares_rails) {
+        let cells = match (blast.destroys_blocks, spared) {
             (false, _) => Vec::new(),
-            (true, false) => self.world.exploded_cells(center, power),
-            (true, true) => self.world.rail_sparing_exploded_cells(center, power),
+            (true, Spared::Nothing) => self.world.exploded_cells(center, power),
+            (true, Spared::Rails) => self.world.rail_sparing_exploded_cells(center, power),
+            (true, Spared::NetherPortals) => self.world.portal_sparing_exploded_cells(center, power),
         };
-        self.mobs.entities.explode_with(&self.world, center, power, credit_player, blast.destroys_blocks);
-        if let Some((damage, push)) = self.session.blast(&self.world, center, power) {
+        // v1.0 gap Track 8f: whoever was behind the blast (TNT's owner, a
+        // ghast) is the attacker of every mob and player it hurts.
+        let flags = (credit_player, blast.destroys_blocks);
+        self.mobs.entities.explode_by(&self.world, center, power, flags, cause.by);
+        let blamed = match cause.by {
+            Some(crate::entity::trident::Owner::Mob(uid)) => Some(uid),
+            _ => None,
+        };
+        // A player watching the credits isn't in the level (v1.0 gap Track 8e),
+        // and nobody is in a background one (v1.0 final F11).
+        if self.credits.is_none()
+            && !self.unattended
+            && let Some((damage, push)) = self.session.blast(&self.world, center, power)
+        {
             let toward = Some(center - self.session.player.pos);
             if self.damage_player_from(self.difficulty.mob_damage(damage), cause, toward) > 0.0 {
                 self.session.player.hurt_from(push);
+                if let Some(uid) = blamed {
+                    self.mobs.entities.mob_hurt_player(crate::entity::PlayerId::HOST, uid);
+                    self.mobs.entities.note_player_mob_hurt_accepted(crate::entity::PlayerId::HOST);
+                }
             }
             self.session.player.vel += push;
         }
-        if self.arrival.is_none() {
+        if self.arrival.is_none() && !self.unattended {
             for bot in self.agents.players.values_mut().filter(|b| b.active) {
                 if let Some((damage, push)) = bot.agent.session.blast(&self.world, center, power) {
-                    bot.agent.hurt(self.difficulty.mob_damage(damage), cause, DVec3::ZERO, &mut self.mobs.entities);
+                    let taken =
+                        bot.agent.hurt(self.difficulty.mob_damage(damage), cause, DVec3::ZERO, &mut self.mobs.entities);
+                    if taken > 0.0
+                        && let Some(uid) = blamed
+                    {
+                        self.mobs.entities.mob_hurt_player(bot.id, uid);
+                        self.mobs.entities.note_player_mob_hurt_accepted(bot.id);
+                    }
                     bot.agent.session.player.vel += push;
                 }
             }
         }
         if blast.destroys_blocks {
-            let fire = self.gamerules.explosion_fire(cause.text);
-            self.world.detonate(&cells, power, self.gamerules.bool("block_drops"), blast.drop_decay, fire);
+            // TNT never sets fires, whoever lit it (its text may name a ghast).
+            let fire = !cause.tnt && self.gamerules.explosion_fire(cause.text);
+            let drops = self.gamerules.bool("block_drops");
+            // R4: beds and respawn anchors blow up with no source entity
+            // (`level.explode(null, ...)`), which snow's loot needs.
+            if cause.kind == voxelcraft::simulation::damage::Cause::BAD_RESPAWN_POINT.kind {
+                self.world.detonate_sourceless(&cells, power, drops, blast.drop_decay, fire);
+            } else {
+                self.world.detonate(&cells, power, drops, blast.drop_decay, fire);
+            }
         }
-        // TNT caught in the blast goes off soon after.
+        // TNT caught in the blast goes off soon after, lit by whoever was
+        // behind it (`TntBlock.wasExploded`: `explosion.getIndirectSourceEntity()`,
+        // v1.0 gap Track 8e).
         for (cell, short_fuse) in std::mem::take(&mut self.world.primed_tnt) {
-            self.mobs.entities.prime_tnt(cell, short_fuse);
+            self.mobs.entities.prime_tnt(cell, short_fuse, cause.by);
         }
         self.audio.play(Sound::Explosion, Some(center), 1.0, (0.9, 1.05));
     }
@@ -1125,6 +1978,12 @@ impl Game {
     }
 }
 
+/// R8b: the elder guardian's pulse (Mining Fatigue III for 6000 ticks), the
+/// only source of that exact effect.
+fn is_elder_curse(effect: voxelcraft::simulation::effects::Effect, amplifier: u8, ticks: u32) -> bool {
+    effect == voxelcraft::simulation::effects::Effect::MiningFatigue && amplifier == 2 && ticks == 6000
+}
+
 /// v0.16 Track F: `MobEffectUtil.addEffectToPlayersAround` as the elder
 /// guardian calls it (Mining Fatigue III for 6000 ticks, display limit
 /// 1200) skips a player whose Mining Fatigue is already at least III with
@@ -1137,8 +1996,6 @@ fn elder_curse_held(
     ticks: u32,
 ) -> bool {
     use voxelcraft::simulation::effects::Effect;
-    effect == Effect::MiningFatigue
-        && amplifier == 2
-        && ticks == 6000
+    is_elder_curse(effect, amplifier, ticks)
         && effects.get(Effect::MiningFatigue).is_some_and(|a| a.amplifier >= 2 && a.ticks > 1199)
 }

@@ -360,6 +360,13 @@ pub(super) fn valid_spawn_floor(b: Block, kind: MobKind) -> bool {
 /// not a full collision block, not a redstone power source, no fluid,
 /// no rails, and nothing that would hurt it.
 pub(super) fn valid_empty_cell(b: Block, kind: MobKind) -> bool {
+    valid_empty_cell_dry(b, kind) && !b.is_fluid() && !b.is_waterlogged()
+}
+
+/// v1.0 second gap round R13: [`valid_empty_cell`] with the fluid left
+/// out, as `IronGolem.checkSpawnObstruction` asks it for the golem's own
+/// cell (`Fluids.EMPTY.defaultFluidState()`).
+pub(super) fn valid_empty_cell_dry(b: Block, kind: MobKind) -> bool {
     use crate::world::redstone_blocks::{Component, component};
     let signal = matches!(
         component(b),
@@ -382,7 +389,40 @@ pub(super) fn valid_empty_cell(b: Block, kind: MobKind) -> bool {
     let burning = b.is_fire() || b.is_lava() || b == Block::MAGMA || b.name() == "campfire";
     let dangerous = (burning && !kind.fire_immune())
         || matches!(b.name(), "wither rose" | "sweet berry bush" | "cactus" | "powder snow");
-    !full_collision(b) && !signal && !b.is_fluid() && !b.is_waterlogged() && !b.is_rail() && !dangerous
+    !full_collision(b) && !signal && !b.is_rail() && !dangerous
+}
+
+/// v1.0 second gap round R13: `BlockState.entityCanStandOn`: the
+/// collision shape's top face is full.
+pub(super) fn entity_can_stand_on(b: Block) -> bool {
+    use crate::world::shape;
+    let boxes = shape::collision_or_cube(b, |_| Block::AIR, Block::AIR, shape::Above::NONE);
+    boxes
+        .as_slice()
+        .iter()
+        .any(|x| x.max[1] == 16 && x.min[0] == 0 && x.min[2] == 0 && x.max[0] == 16 && x.max[2] == 16)
+}
+
+/// v1.0 second gap round R13: `BlockState.isSolid` (`calculateSolid`): a
+/// collision shape whose bounds average at least 0.7291667 of a block
+/// across their three sides, or are a full block high.
+pub(super) fn legacy_solid(b: Block) -> bool {
+    use crate::world::shape;
+    let boxes = shape::collision_or_cube(b, |_| Block::AIR, Block::AIR, shape::Above::NONE);
+    let s = boxes.as_slice();
+    if s.is_empty() {
+        return false;
+    }
+    let mut lo = [16u8; 3];
+    let mut hi = [0u8; 3];
+    for x in s {
+        for a in 0..3 {
+            lo[a] = lo[a].min(x.min[a]);
+            hi[a] = hi[a].max(x.max[a]);
+        }
+    }
+    let size = |a: usize| f64::from(hi[a].saturating_sub(lo[a])) / 16.0;
+    (size(0) + size(1) + size(2)) / 3.0 >= 0.7291666666666666 || size(1) >= 1.0
 }
 
 /// Java's `Monster.isDarkEnoughToSpawn` in the Overworld (`monster_spawn_block_light_limit`
@@ -654,6 +694,16 @@ impl Entities {
         {
             m.set_sulfur_size(super::sulfur_cube::BABY_SIZE);
         }
+        // v1.0 gap Track 3: `Dolphin.finalizeSpawn` starts a pack's
+        // `AgeableMobGroupData(0.1F)`: after the first, one in ten is a baby.
+        if kind == MobKind::Dolphin
+            && group.size > 0
+            && self.rng.next_f32() <= super::mob::dolphin::BABY_SPAWN_CHANCE
+            && let Some(m) = self.mobs.last_mut()
+        {
+            m.baby = true;
+            m.age = super::animals::BABY_AGE;
+        }
         group.size += 1;
         let Some(m) = self.mobs.last_mut() else { return };
         // The first member picks the horse coat, llama colour, rabbit or fox
@@ -703,6 +753,33 @@ mod tests {
             [(MobKind::Axolotl, false), (MobKind::Hoglin, false), (MobKind::Cow, false), (MobKind::Zombie, false)],
             "natural undead now save conversion state without becoming persistence-required"
         );
+    }
+
+    #[test]
+    fn dolphin_packs_start_with_an_adult_then_one_in_ten_babies() {
+        // `Dolphin.finalizeSpawn`'s `AgeableMobGroupData(0.1F)` (v1.0 gap Track 3).
+        let mut e = Entities::new(9);
+        let mut group = PackGroup::default();
+        for _ in 0..2000 {
+            e.spawn_natural(MobKind::Dolphin, DVec3::new(0.5, 50.0, 0.5), Biome::Ocean, &mut group);
+        }
+        assert!(!e.mobs[0].baby, "the first of a pack is an adult");
+        let babies = e.mobs.iter().filter(|m| m.baby).count();
+        assert!((150..=250).contains(&babies), "{babies} babies in 1999");
+        assert!(e.mobs.iter().filter(|m| m.baby).all(|m| m.age == super::super::animals::BABY_AGE));
+    }
+
+    /// R11d: `Strider.finalizeSpawn` gives each adult a fresh group of size
+    /// 0, so a pack's striders are never rolled babies (a baby strider only
+    /// rides one, a jockey).
+    #[test]
+    fn strider_packs_have_no_baby_members() {
+        let mut e = Entities::new(12);
+        let mut group = PackGroup::default();
+        for _ in 0..300 {
+            e.spawn_natural(MobKind::Strider, DVec3::new(0.5, 32.0, 0.5), Biome::Plains, &mut group);
+        }
+        assert!(e.mobs.iter().filter(|m| m.kind == MobKind::Strider && m.riding.is_none()).all(|m| !m.baby));
     }
 
     fn fixture() -> Value {

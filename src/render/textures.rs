@@ -17,6 +17,8 @@ mod colour;
 mod copper;
 #[path = "copper_golem_statue_textures.rs"]
 mod copper_golem_statue;
+#[path = "fire_1_textures.rs"]
+pub(crate) mod fire_1;
 #[path = "gen5_textures.rs"]
 mod gen5;
 #[path = "material_textures.rs"]
@@ -108,7 +110,29 @@ fn points(layer: u16, n: usize) -> Vec<(f32, f32)> {
 
 const STONE: [u8; 3] = [125, 125, 125];
 
+/// v1.0 gap Track 2c: a mob material pattern's texel (layers
+/// `entity::model::PATTERN_TEX`..), for the mount screen's preview, which
+/// draws without the GPU's entity shader.
+pub fn mob_pattern_pixel(layer: u16, x: usize, y: usize) -> Rgba {
+    mob::pixel(layer, x % SIZE, y % SIZE)
+}
+
 pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
+    // v1.0 final track F3: fire's second texture, packed.
+    if (tex::FIRE_1..tex::FIRE_1_END).contains(&layer) {
+        return fire_1::packed(layer - tex::FIRE_1, x, y);
+    }
+    // v1.0 second gap round R6: the Java models' art.
+    if (voxelcraft::content::model_art::TEX..voxelcraft::content::model_art::TEX_END).contains(&layer) {
+        return voxelcraft::content::model_art::pixel(layer, x, y);
+    }
+    // v1.0 gap track 6b: the item models' plant layers.
+    if (voxelcraft::content::item_models::DIODE_TEX..voxelcraft::content::item_models::DIODE_TEX_END).contains(&layer) {
+        return voxelcraft::content::item_models::diode_pixel(layer, x, y);
+    }
+    if (voxelcraft::content::item_models::TEX..voxelcraft::content::item_models::TEX_END).contains(&layer) {
+        return voxelcraft::content::item_models::pixel(layer, x, y);
+    }
     // v0.18 Track 3: the materials, workstations and fixtures it redrew.
     // Stone (layer 0) stays the authored asset; nothing here draws it.
     if let Some(pixel) = material::pixel(layer, x, y) {
@@ -755,7 +779,13 @@ pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
         l if (tex::CRACK_0..tex::CRACK_0 + tex::CRACK_STAGES as u16).contains(&l) => {
             crack((l - tex::CRACK_0) as u8, x, y)
         }
-        l if let Some((base, group)) = tex::untinted(l) => tint_foliage(pixel(base, x, y), group),
+        l if let Some((base, group)) = tex::untinted(l) => {
+            if group == tex::DAPPLED {
+                tint_dappled(pixel(base, x, y), base)
+            } else {
+                tint_foliage(pixel(base, x, y), group)
+            }
+        }
         _ => {
             // Missing texture: magenta checkerboard.
             if (x / 4 + y / 4).is_multiple_of(2) { [255, 0, 255, 255] } else { [0, 0, 0, 255] }
@@ -871,6 +901,27 @@ fn tint_foliage(p: Rgba, group: u8) -> Rgba {
     };
     let c = |v: u8, k: f32| (v as f32 * k).clamp(0.0, 255.0) as u8;
     [c(r, f[0]), c(g, f[1]), c(b, f[2]), p[3]]
+}
+
+/// v1.0 second gap round R7c: a foliage texel in the dappled forest. The
+/// plain textures are drawn in the plains' colours (Java's colour maps at
+/// temperature 0.8 and downfall 0.4: grass #91bd59, foliage #77ab2f), so
+/// each channel is scaled by the dappled forest's colour over the plains'
+/// one: `grass_color` #df6827 for grass, tall grass and ferns,
+/// `foliage_color` #e68e30 for leaves (`dappled_forest.json`'s effects).
+/// Dirt and transparent texels stay, as for the other groups.
+fn tint_dappled(p: Rgba, base: u16) -> Rgba {
+    let (r, g, b) = (p[0], p[1], p[2]);
+    if p[3] == 0 || g <= r || g < b {
+        return p;
+    }
+    let (to, from): ([f32; 3], [f32; 3]) = if base == tex::LEAVES {
+        ([230.0, 142.0, 48.0], [119.0, 171.0, 47.0])
+    } else {
+        ([223.0, 104.0, 39.0], [145.0, 189.0, 89.0])
+    };
+    let c = |v: u8, k: usize| (v as f32 * to[k] / from[k]).clamp(0.0, 255.0) as u8;
+    [c(r, 0), c(g, 1), c(b, 2), p[3]]
 }
 
 /// The eye of ender set in a frame: green with a dark slit pupil, `y`
@@ -989,6 +1040,16 @@ pub fn texel(layer: u16, x: usize, y: usize) -> Rgba {
     let recovery = clock + crate::item::CLOCK_FRAMES;
     let effects = recovery + crate::item::RECOVERY_FRAMES;
     match tex::item_index(layer) {
+        // v1.0 second gap round R3: the rocket-loaded crossbow.
+        Some(index) if index == crate::item::crossbow_firework_icon() => {
+            super::item_sprites::pixel(crate::item::Sprite::CrossbowFirework, x, y)
+        }
+        Some(index) if index >= crate::item::block_item_icon_base() => {
+            super::block_item_sprites::pixel(index - crate::item::block_item_icon_base(), x, y)
+        }
+        Some(index) if index >= crate::item::open_bundle_icon_base() => {
+            crate::item::open_bundle_sprite(index).map_or([0, 0, 0, 0], |s| super::item_sprites::pixel(s, x, y))
+        }
         Some(index) if index >= effects => Effect::ALL
             .get((index - effects) as usize)
             .map_or([0, 0, 0, 0], |&e| super::item_sprites::effect_pixel(e, x, y)),
@@ -1033,9 +1094,15 @@ pub fn generate_mips() -> Vec<Vec<u8>> {
 }
 
 /// Layers of the item icon array: every item's icon, the compass and clock
-/// frames, then the status effect icons.
+/// frames, the status effect icons, the open bundles, then the block items
+/// drawn as sprites (v1.0 gap track 6b).
 pub fn item_layers() -> u32 {
-    crate::item::icon_count() + crate::item::animated_icons() + crate::simulation::effects::Effect::ALL.len() as u32
+    crate::item::icon_count()
+        + crate::item::animated_icons()
+        + crate::simulation::effects::Effect::ALL.len() as u32
+        + crate::item::OPEN_BUNDLE_ICONS
+        + voxelcraft::content::block_item_sprites::ICONS
+        + crate::item::LATE_STACK_ICONS
 }
 
 /// Mip levels of the item icon array (see [`generate_mips`]).
@@ -1144,6 +1211,24 @@ mod tests {
     /// 2 x 2 repeat at 4x, over a blue-grey that shows the see-through
     /// texels) to `$VC_FINAL_ART_SHEET`; run with `--ignored --nocapture`.
     /// The layer of each cell is printed in sheet order.
+    /// v1.0 second gap round R6b: every shader that samples block layers
+    /// animates the stonecutter's saw through the same layers
+    /// `content::model_art` draws its three frames in.
+    #[test]
+    fn shaders_animate_the_saw_through_its_frames() {
+        use voxelcraft::content::model_art::{SAW_FRAMES, STONECUTTER_SAW};
+        for shader in [
+            include_str!("shaders/chunk.wgsl"),
+            include_str!("shaders/overlay.wgsl"),
+            include_str!("shaders/block_model.wgsl"),
+            include_str!("shaders/entity.wgsl"),
+        ] {
+            assert!(shader.contains(&format!("const STONECUTTER_SAW: u32 = {STONECUTTER_SAW}u;")));
+            assert!(shader.contains(&format!("const SAW_FRAMES: u32 = {SAW_FRAMES}u;")));
+            assert!(shader.contains("let layer = saw_frame(layer_in);"));
+        }
+    }
+
     #[test]
     #[ignore]
     fn final_art_sheet() {
@@ -1177,6 +1262,21 @@ mod tests {
     fn final_art_b_sheet() {
         let Ok(path) = std::env::var("VC_FINAL_ART_B_SHEET") else { return };
         write_sheet(&path, &final_art_b_layers());
+    }
+
+    /// Writes v1.0 gap Track 7's layers (the amethyst buds and cluster
+    /// standing then hanging, the bamboo's two leaf sprites, the potted
+    /// bamboo and its leaf) as a review sheet to `$VC_FINAL_ART_C_SHEET`.
+    #[test]
+    #[ignore]
+    fn final_art_c_sheet() {
+        let Ok(path) = std::env::var("VC_FINAL_ART_C_SHEET") else { return };
+        use crate::world::overworld_blocks::t as ob;
+        let mut layers: Vec<u16> = (ob::BUDS..ob::BUDS + 8).collect();
+        layers.extend([ob::BAMBOO_SMALL_LEAVES, ob::BAMBOO_LARGE_LEAVES]);
+        layers.push(crate::world::utilities::t::POTTED + crate::world::utilities::POTTED_BAMBOO as u16);
+        layers.push(crate::world::utilities::POTTED_BAMBOO_LEAF);
+        write_sheet(&path, &layers);
     }
 
     /// Writes one FNV-1a checksum per block layer (every layer below

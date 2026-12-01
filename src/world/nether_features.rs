@@ -24,6 +24,13 @@ pub trait Level {
     fn block(&self, p: IVec3) -> Block;
     fn place(&mut self, p: IVec3, b: Block);
 
+    /// `Level.destroyBlock(pos, true)`: in a live world the block drops its
+    /// loot and posts `block_destroy` (R15c, AUT-01b); generation just
+    /// clears it.
+    fn destroy(&mut self, p: IVec3) {
+        self.place(p, Block::AIR);
+    }
+
     fn empty(&self, p: IVec3) -> bool {
         self.block(p) == Block::AIR
     }
@@ -99,7 +106,13 @@ fn place_stem(
                 if !fungus_replaceable(level.block(p), true) {
                     continue;
                 }
-                if planted || !corner || float(rng) < 0.1 {
+                if planted {
+                    // A planted fungus breaks what it grows over.
+                    if level.block(p - IVec3::Y) != Block::AIR {
+                        level.destroy(p);
+                    }
+                    level.place(p, wood.stem());
+                } else if !corner || float(rng) < 0.1 {
                     level.place(p, wood.stem());
                 }
             }
@@ -139,7 +152,7 @@ fn place_hat(
                     continue;
                 }
                 if planted && level.block(p - IVec3::Y) != Block::AIR && level.block(p) != Block::AIR {
-                    level.place(p, Block::AIR);
+                    level.destroy(p);
                 }
                 if lower {
                     if !inside {
@@ -781,6 +794,33 @@ pub fn glowstone(level: &mut impl Level, rng: &mut Rng, origin: IVec3) -> bool {
         if touching == 1 && level.empty(origin + d) {
             grid[index(d)] = true;
             level.place(origin + d, Block::GLOWSTONE);
+        }
+    }
+    true
+}
+
+/// Generation 7: `RandomNeighborSpreadFeature` of glowstone as Java runs
+/// it on the decorated level: a try places glowstone in air touching
+/// exactly one glowstone block, whichever feature placed it.
+pub fn glowstone_spread(level: &mut impl Level, rng: &mut Rng, origin: IVec3) -> bool {
+    level.place(origin, Block::GLOWSTONE);
+    let (attempts, xz, y) = GLOWSTONE_SPREAD;
+    for _ in 0..attempts {
+        let p = origin + IVec3::new(xz.sample(rng), y.sample(rng), xz.sample(rng));
+        if !level.empty(p) {
+            continue;
+        }
+        let mut touching = 0;
+        for d in DIRECTIONS {
+            if level.block(p + d) == Block::GLOWSTONE {
+                touching += 1;
+                if touching > 1 {
+                    break;
+                }
+            }
+        }
+        if touching == 1 {
+            level.place(p, Block::GLOWSTONE);
         }
     }
     true

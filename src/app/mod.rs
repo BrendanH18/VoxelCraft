@@ -10,6 +10,9 @@ mod benchmark;
 mod books;
 mod bow;
 mod bucket;
+mod bundles;
+mod clicks;
+mod commands;
 mod conduit;
 mod console;
 mod containers;
@@ -29,10 +32,14 @@ mod gamepad;
 mod gui;
 mod hand;
 mod hands;
+mod hearts;
 mod hud;
+mod item_review;
 mod items;
 mod keys;
 mod lan;
+mod levels;
+pub(crate) mod mac_quit;
 mod menu;
 mod mobs;
 mod options;
@@ -40,6 +47,7 @@ mod pad_menu;
 mod particles;
 mod patterns;
 mod player_actions;
+mod portal_travel;
 mod preview;
 mod raid;
 mod recipe_book;
@@ -49,6 +57,7 @@ mod search;
 mod settings;
 mod sign_edit;
 mod smithing;
+mod sound_instances;
 mod split;
 mod startup;
 mod tick;
@@ -185,9 +194,23 @@ struct Game {
     respawn_due: bool,
     /// Java's `ScrollWheelHandler`: wheel movement short of a whole notch.
     scroll: f64,
+    /// v1.0 gap track 6: the hovered bundle's selected stack, and the
+    /// bundle wheel's own part-notches (`BundleMouseActions`).
+    bundle_selection: Option<(hud::SlotRef, usize)>,
+    bundle_scroll: f64,
+    /// v1.0 final track F1: the mouse's drag, double-click and last
+    /// shift-click on container screens (`AbstractContainerScreen`).
+    screen_mouse: clicks::ScreenMouse,
     frame_limit: frame_limit::FrameLimit,
     /// Nausea and portal warp (Distortion Effects).
     distortion: distortion::Distortion,
+    /// v1.0 R15b: the lightmap's block-light flicker and a Wither boss
+    /// bar's world darkening.
+    lightmap_clock: voxelcraft::atmosphere::LightmapClock,
+    /// v1.0 R15b: the End's flashes (`EndFlashState`).
+    end_flash: voxelcraft::atmosphere::EndFlash,
+    /// R16c: ticks until the last End flash's sound (`playDelayed(…, 30)`).
+    end_flash_sound: Option<u8>,
     /// Shift / Ctrl state (shift-click, Ctrl+Q, sneak-placing).
     modifiers: winit::keyboard::ModifiersState,
     mouse_grabbed: bool,
@@ -197,8 +220,18 @@ struct Game {
     difficulty: Difficulty,
     /// World-wide one-life flag; locks difficulty to Hard.
     hardcore: bool,
+    /// v1.0 R2: the host's health hearts (`Hud`'s blink and tick count).
+    hearts: hearts::Hearts,
+    /// v1.0 R2: each agent's hearts, for the split-screen views.
+    seat_hearts: std::collections::HashMap<String, hearts::Hearts>,
     /// Java's `DifficultyLocked`: the Options screen's lock was used.
     difficulty_locked: bool,
+    /// v1.0 R17d: Java's `allowCommands` (`level.dat`): whether the
+    /// world's owner, and guests given command access, may run commands.
+    allow_commands: bool,
+    /// v1.0 R17d: Java's world `GameType` (`level.dat`), the default game
+    /// mode new players start in, apart from the host's own.
+    default_mode: GameMode,
     gamerules: GameRules,
     inventory_open: bool,
     /// Crafting grid of the open screen: 2x2 in the inventory, 3x3 at a
@@ -213,8 +246,20 @@ struct Game {
     /// `saves/hotbars.txt`; `None` in scripted runs, which save nothing.
     hotbars_path: Option<std::path::PathBuf>,
     /// Rows scrolled in the stonecutter's recipe list or the loom's
-    /// pattern list (v0.15 Track B).
+    /// pattern list (v0.15 Track B), or the merchant's offers (`scrollOff`,
+    /// v1.0 R17c).
     work_scroll: usize,
+    /// v1.0 R17c: the merchant screen's scroller is held (`isDragging`).
+    trade_drag: bool,
+    /// R16c: the merchant and payment slots last seen, so a change sounds
+    /// `notifyTradeUpdated` whichever input made it.
+    trade_seen: Option<(u64, [Option<crate::inventory::Stack>; 2])>,
+    /// R16c: the mount and its saddle and body slots last seen on its
+    /// screen, so gear put on there sounds as `onEquipItem` plays it.
+    mount_seen: Option<(u32, [Option<crate::item::Item>; 2])>,
+    /// R16c: `Hud.lastBubblePopSoundPlayed`, the air bubble whose pop last
+    /// sounded (0 out of water).
+    bubble_popped: i32,
     /// Mouse position in physical pixels (for the inventory screen).
     cursor_px: (f32, f32),
     /// The host player's hands and open screen.
@@ -223,7 +268,6 @@ struct Game {
     /// v0.18 Track 9: this frame's captions (Closed Captions).
     captions: Vec<crate::audio::subtitles::Shown>,
     hand: hand::HandAnim,
-    last_space: Instant,
     last_frame: Instant,
     clock: crate::simulation::FixedClock,
     previous_eye: DVec3,
@@ -235,10 +279,21 @@ struct Game {
     day_time: f64,
     /// Completed daylight cycles for `/time query day`.
     day_count: i64,
+    /// R15c (ENV-05): Java 26.3's `WorldClocks.THE_END` total ticks: its own
+    /// clock, ticked with the Overworld's (`ServerClockManager.tick`) and
+    /// set by `/time` in the End; the End's flashes read it.
+    end_clock: i64,
     /// Whether this player has already seen the end credits.
     credits_seen: bool,
     /// Seconds into the credits while they play.
     credits: Option<f32>,
+    /// v1.0 gap Track 8f: ender pearls kept with their owners while the
+    /// owner or the pearl is out of this level, saved with each owner's
+    /// player data.
+    owned_pearls: voxelcraft::entity::saved_projectiles::OwnedPearls,
+    /// v1.0 second gap round R8b: ticks into the elder guardian's curse
+    /// before the host's eyes (`ElderGuardianParticle`), while it shows.
+    elder_curse: Option<u32>,
     /// Shared Overworld spawn changed by `/setworldspawn`.
     world_spawn: glam::IVec3,
     weather: weather::Weather,
@@ -256,6 +311,9 @@ struct Game {
     fps: f64,
     cpu_ms: f64,
     show_debug: bool,
+    /// A debug key combination was used while the debug key was held
+    /// (v1.0 gap track 6b), so letting it go doesn't toggle the overlay.
+    debug_key_used: bool,
     /// Short message above the hotbar (item names, mode changes).
     popup: (String, Instant),
     /// Why the last save failed, until it succeeds again.
@@ -266,20 +324,32 @@ struct Game {
     world_icon: Option<world_icon::WorldIcon>,
     /// v0.18 Track 7: `--panorama DIR` and the face being rendered.
     panorama_out: Option<std::path::PathBuf>,
+    /// v1.0 gap track 6: `--item-review`'s contact sheets in progress.
+    item_review: Option<item_review::ItemReview>,
     panorama_face: Option<usize>,
     screenshot_state: u32,
     /// When `--screenshot` first found streaming settled (see [`SCREENSHOT_FLUID_WAIT`]).
     screenshot_settled: Option<Instant>,
     open_trading: bool,
+    /// v1.0 R17c: `--open-book`, done once the world is loaded.
+    open_book: bool,
     place: Vec<(glam::IVec3, Block)>,
     /// `--sign` front texts, written after `--place`.
     signs: Vec<(glam::IVec3, [String; 4])>,
+    /// v1.0 second gap round R5: `--pot` sides (captures).
+    pots: Vec<(glam::IVec3, [Option<Item>; 4])>,
     carts: Vec<(crate::entity::minecart::CartKind, glam::IVec3, bool)>,
-    /// v0.17 Track D1: ticks counted for the minecart sound stretches.
-    cart_sound_tick: u32,
+    /// R18: the sound instances wanted this tick (kept to reuse its room),
+    /// and the host's elytra wind instance.
+    sound_instances: Vec<crate::audio::instances::Instance>,
+    elytra_sound: sound_instances::ElytraSound,
     decor_scene: Vec<(IVec3, IVec3, Item, Option<Item>)>,
     /// `--brush`: strokes on suspicious blocks, after `--place`.
     brush_scene: Vec<(IVec3, IVec3, u8)>,
+    /// R8b: `--gateway-age`, applied once the screenshot's world settles.
+    gateway_age: Option<u64>,
+    /// v1.0 gap Track 8c: `--projectile` arrows and tridents to stick in blocks.
+    projectile_scene: Vec<(bool, IVec3, bool)>,
     /// `--open-block`: a container to open once placements are done.
     open_block: Option<IVec3>,
     /// `--drop`: thrown once the world has loaded.
@@ -301,6 +371,9 @@ struct Game {
     /// v0.18 Track 2: the death screen and its quit confirmation, apart
     /// from `menu` because they don't pause the game.
     death: gui::Stack<Game>,
+    /// v1.0 R17: game ticks this client has run (Java's client ticks),
+    /// which the death screens' 20-tick delays count.
+    client_ticks: u64,
     /// When a LAN guest last asked the host to respawn it (the death
     /// screen stays closed meanwhile).
     death_respawn_sent: Option<Instant>,
@@ -326,10 +399,46 @@ struct Game {
     overworld_props: std::collections::BTreeMap<String, String>,
     /// Travelling: where the player goes once the ground there has loaded.
     arrival: Option<dimension::Arrival>,
-    /// Seconds spent standing in a portal.
-    portal_time: f32,
-    /// Just came out of a portal: stepping out of it rearms it.
+    /// v1.0 gap Track 8b: the server's Nether portal countdown (Java's
+    /// `PortalProcessor`), which carries on across a trip as Java's does.
+    portal: crate::world::portal::PortalProcessor,
+    /// v1.0 gap Track 8b: the client's own `insidePortalThisTick`, set as the
+    /// player moves through a Nether portal and used up by the portal look
+    /// (`LocalPlayer.handlePortalTransitionEffect`) the same tick.
+    portal_seen: bool,
+    /// A trip refused because the save failed: stepping out rearms it.
     portal_locked: bool,
+    /// Java's `portalCooldown` after a portal or gateway trip, in seconds
+    /// (`Player.getDimensionChangingDelay`, 10 ticks); touching a portal or
+    /// gateway meanwhile restarts it rather than using it.
+    portal_cooldown: f64,
+    /// v1.0 gap Track 8c: Nether portals owed by trips the
+    /// `allow_entering_nether_using_portals` rule refused (Java's
+    /// `getPortalDestination` builds the exit portal before
+    /// `teleportToPortalDestination` refuses the trip), built when the
+    /// Nether next loads ([`dimension::OwedPortal`]). Saved in the root
+    /// level file.
+    owed_portals: Vec<dimension::OwedPortal>,
+    /// v1.0 final Track F2: entities that went through portals to other
+    /// dimensions, waiting for them to load ([`portal_travel::PortalArrival`]).
+    /// Saved in the root level file.
+    portal_arrivals: Vec<portal_travel::PortalArrival>,
+    /// v1.0 final Track F2: the vehicle the host rides through a portal to
+    /// another dimension, out of the level until the host arrives.
+    carried_vehicle: Option<voxelcraft::entity::portal_travel::Departure>,
+    /// v1.0 final F11: the other dimensions that have been loaded, run in
+    /// the background as Java runs them ([`levels`]).
+    levels: Vec<levels::Level>,
+    /// v1.0 final F11: the current level's chunk tickets and empty time
+    /// (a background level carries its own).
+    tickets: voxelcraft::world::tickets::Tickets,
+    empty_time: voxelcraft::world::tickets::EmptyTime,
+    /// v1.0 final F11: a background level is swapped in and ticking: the
+    /// host and the other players aren't in it.
+    unattended: bool,
+    /// v1.0 final F11: the host's pearl landed in another level (its
+    /// dimension and where): the host goes there after the levels tick.
+    pearl_trip: Option<(Dimension, DVec3)>,
 }
 
 pub struct App {
@@ -478,6 +587,9 @@ impl Shell {
         self.renderer.set_mipmap_levels(s.mipmap_levels);
         self.audio.set_volumes(|source| s.sound_volume(source));
         self.audio.set_subtitles(s.show_subtitles);
+        self.audio.set_notification_time(s.notification_time);
+        // v1.0 R17b: the sound Device option.
+        self.audio.set_device(s.sound_device.name());
     }
 }
 
@@ -486,6 +598,10 @@ impl Shell {
 fn apply_session_overrides(settings: &mut settings::Settings, args: &Args) {
     if let Some(rd) = args.render_distance {
         settings.render_distance = rd;
+    }
+    // v1.0 R17c: `--main-hand`.
+    if let Some(left) = args.left_handed {
+        settings.left_handed = left;
     }
     if let Some(v) = args.volume {
         settings.volume = v;
@@ -498,6 +614,30 @@ fn apply_session_overrides(settings: &mut settings::Settings, args: &Args) {
     // they pick a scale; `Ui::gui_scale` still caps it to the window.
     if let Some(scale) = args.gui_scale {
         settings.gui_scale = scale;
+    }
+}
+
+impl App {
+    /// The window's close request (and macOS Command-Q, `mac_quit`). v1.0
+    /// R17: as Quit Game, an `options.txt` that can't be written asks
+    /// before the game closes (Quit Anyway or Cancel).
+    fn close_requested(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(title) = self.title.as_mut() {
+            match title.save_settings() {
+                Ok(()) => event_loop.exit(),
+                Err(reason) => title.confirm_quit_unsaved(reason),
+            }
+            return;
+        }
+        let Some(game) = self.game.as_mut() else { return };
+        if game.benchmark.is_none()
+            && let Err(reason) = game.save_settings()
+        {
+            game.confirm_quit_unsaved(reason);
+            return;
+        }
+        self.save_on_exit = game.benchmark.is_none();
+        event_loop.exit();
     }
 }
 
@@ -550,9 +690,10 @@ impl ApplicationHandler for App {
         };
         let mut renderer = pollster::block_on(Renderer::new(window, settings.vsync, options));
         renderer.force_offscreen = self.args.benchmark_scene.is_some() && self.args.benchmark_offscreen;
-        let mut audio = crate::audio::Audio::new(self.args.mute, settings.volume);
+        let mut audio = crate::audio::Audio::new(self.args.mute, settings.volume, settings.sound_device.name());
         audio.set_volumes(|source| settings.sound_volume(source));
         audio.set_subtitles(settings.show_subtitles);
+        audio.set_notification_time(settings.notification_time);
         let root = self.saves_dir.parent().unwrap_or(&self.saves_dir);
         let source = match &self.args.update_source {
             Some(dir) => crate::update::Source::Folder(dir.clone()),
@@ -615,10 +756,11 @@ impl ApplicationHandler for App {
 
     /// Route window events to the active title/game screen and handle exit requests.
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        if matches!(event, WindowEvent::CloseRequested) {
+            self.close_requested(event_loop);
+            return;
+        }
         if let Some(title) = self.title.as_mut() {
-            if matches!(event, WindowEvent::CloseRequested) {
-                event_loop.exit();
-            }
             match title.event(event) {
                 Some(title::Action::Play(dir, new)) => {
                     let shell = self.title.take().expect("title screen").into_shell();
@@ -647,10 +789,6 @@ impl ApplicationHandler for App {
             return;
         }
         match event {
-            WindowEvent::CloseRequested => {
-                self.save_on_exit = game.benchmark.is_none();
-                event_loop.exit();
-            }
             WindowEvent::Resized(size) => game.renderer.resize(size.width, size.height),
             WindowEvent::CursorMoved { position, .. } => {
                 game.cursor_px = (position.x as f32, position.y as f32);
@@ -659,6 +797,8 @@ impl ApplicationHandler for App {
                     game.death_cursor_moved();
                 }
                 game.creative_drag();
+                game.trade_dragged();
+                game.screen_drag_moved();
             }
             WindowEvent::Focused(true) => game.had_focus = true,
             WindowEvent::ModifiersChanged(m) => game.modifiers = m.state(),
@@ -691,8 +831,11 @@ impl ApplicationHandler for App {
                             return;
                         }
                         if game.menu.is_open() {
-                            if game.menu_key(&event) == Some(menu::MenuAction::Quit) {
-                                self.quit_to_title();
+                            match game.menu_key(&event) {
+                                Some(menu::MenuAction::Quit) => self.quit_to_title(),
+                                // Closed on the next frame, like the gamepad's.
+                                quit @ Some(menu::MenuAction::QuitGame) => game.menu_action = quit,
+                                None => {}
                             }
                             return;
                         }
@@ -733,8 +876,10 @@ impl ApplicationHandler for App {
                     return;
                 }
                 if game.menu.is_open() {
-                    if game.menu_click(button, pressed) == Some(menu::MenuAction::Quit) {
-                        self.quit_to_title();
+                    match game.menu_click(button, pressed) {
+                        Some(menu::MenuAction::Quit) => self.quit_to_title(),
+                        quit @ Some(menu::MenuAction::QuitGame) => game.menu_action = quit,
+                        None => {}
                     }
                     return;
                 }
@@ -750,12 +895,26 @@ impl ApplicationHandler for App {
                     // even when it's a mouse button.
                     if pressed && game.settings.keys.is(keys::Action::Inventory, input) {
                         game.toggle_inventory();
-                    } else if pressed && button == MouseButton::Middle && game.shows_palette() {
+                    } else if pressed && game.begin_screen_drag(button) {
+                    } else if pressed
+                        && button == MouseButton::Middle
+                        && (game.shows_palette() || game.session.mode.is_creative())
+                    {
                         game.creative_clone();
                     } else if pressed {
+                        // v1.0 R17c: the merchant's scroll bar (Java takes
+                        // any button there).
+                        game.trade_press();
+                        game.note_screen_click(button);
                         game.inventory_click(button == MouseButton::Right);
-                    } else if button == MouseButton::Left {
+                    } else if button == MouseButton::Left && game.creative_release() {
                         game.creative.dragging = false;
+                    } else {
+                        game.screen_release(button);
+                        game.trade_drag = false;
+                        if button == MouseButton::Left {
+                            game.creative.dragging = false;
+                        }
                     }
                     return;
                 }
@@ -770,7 +929,14 @@ impl ApplicationHandler for App {
                     game.on_release(input);
                 }
             }
-            WindowEvent::MouseWheel { .. } if game.console.open => {}
+            // v1.0 final F6: the open chat scrolls (`ChatScreen.mouseScrolled`).
+            WindowEvent::MouseWheel { delta, .. } if game.console.open => {
+                let lines = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y as f64,
+                    MouseScrollDelta::PixelDelta(p) => p.y / 30.0,
+                };
+                game.chat_wheel(lines);
+            }
             WindowEvent::MouseWheel { delta, .. } => {
                 let lines = match delta {
                     MouseScrollDelta::LineDelta(_, y) => y as f64,
@@ -780,9 +946,17 @@ impl ApplicationHandler for App {
             }
             WindowEvent::RedrawRequested => {
                 game.frame();
-                if game.menu_action.take() == Some(menu::MenuAction::Quit) {
-                    self.quit_to_title();
-                    return;
+                match game.menu_action.take() {
+                    Some(menu::MenuAction::Quit) => {
+                        self.quit_to_title();
+                        return;
+                    }
+                    Some(menu::MenuAction::QuitGame) => {
+                        self.save_on_exit = true;
+                        event_loop.exit();
+                        return;
+                    }
+                    None => {}
                 }
                 if let Some(reason) = game.lan.lost.take() {
                     self.quit_to_title();
@@ -811,12 +985,17 @@ impl ApplicationHandler for App {
                 delta.0 as f32 * k * sign(game.settings.invert_mouse_x),
                 delta.1 as f32 * k * sign(game.settings.invert_mouse_y),
             );
+            // R11: `Entity.turn` → `AbstractBoat.onPassengerTurned`: every
+            // mouse move is held within 105° of the boat (`clampRotation`).
+            game.mobs.entities.clamp_boat_rider(&mut game.session.player, crate::entity::PlayerId::HOST);
         }
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
-        // macOS Command-Q emits LoopExiting without a CloseRequested event.
-        // Scripted captures/benchmarks only save if the user explicitly quits.
+        // v1.0 R17b: macOS Command-Q arrives as a close request
+        // (`mac_quit`); an exit without one (the system ending the app)
+        // still saves here. Scripted captures/benchmarks only save if the
+        // user explicitly quits.
         if self.save_on_exit
             && let Some(game) = &mut self.game
         {
@@ -830,7 +1009,11 @@ impl ApplicationHandler for App {
         }
     }
 
-    fn about_to_wait(&mut self, _el: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        // v1.0 R17b: macOS Command-Q, held back as a close request.
+        if mac_quit::take() {
+            self.close_requested(el);
+        }
         if let Some(game) = &self.game {
             game.renderer.window.request_redraw();
         }
@@ -934,10 +1117,23 @@ impl Game {
 
     /// A key or mouse button let go during play.
     fn on_release(&mut self, input: keys::Input) {
+        let bindings = self.settings.keys;
+        // Java's `KeyboardHandler.keyPress`: with the debug modifier and
+        // the overlay on one key, the overlay toggles when it is let go,
+        // unless a debug key was used while it was held.
+        if !self.menu.is_open()
+            && !self.console.open
+            && self.debug_keys_shared()
+            && bindings.actions(input).any(|a| a == keys::Action::DebugModifier)
+        {
+            if !self.debug_key_used {
+                self.show_debug = !self.show_debug;
+            }
+            self.debug_key_used = false;
+        }
         if self.menu.is_open() || self.console.open || self.inventory_open || !self.mouse_grabbed {
             return;
         }
-        let bindings = self.settings.keys;
         for action in bindings.actions(input) {
             match action {
                 // A toggled button ignores the release (`ToggleKeyMapping.setDown`).
@@ -963,7 +1159,7 @@ impl Game {
         if let Some(slot) = action.hotbar() {
             // v0.17 Track D2: over a slot of an open screen, number keys
             // swap that slot with the hotbar slot instead.
-            if self.inventory_open && self.lan.client.is_none() && !dead && self.swap_under_cursor(slot) {
+            if self.inventory_open && !dead && self.swap_under_cursor(slot) {
                 return;
             }
             // v0.18 Track 4: `Minecraft.handleKeybinds` for a player with
@@ -987,6 +1183,9 @@ impl Game {
             A::PickBlock => self.pick_block(),
             A::Inventory => self.toggle_inventory(),
             A::Drop => self.drop_selected(self.modifiers.control_key()),
+            // v1.0 final track F1: over a slot of an open screen the
+            // swap-hands key swaps it with the off-hand (`SWAP`, button 40).
+            A::SwapHands if self.inventory_open && !dead => self.swap_slot_under_cursor(None),
             A::SwapHands if playing => {
                 if self.lan.client.is_some() {
                     self.lan_command("swap");
@@ -1002,6 +1201,10 @@ impl Game {
             } else {
                 "/gamemode creative"
             }),
+            // v1.0 R17d: as Java's F3 + N without permission (`debug.creative_spectator.error`).
+            A::GameMode if self.host_level() < voxelcraft::agent::PermissionLevel::Gamemasters => {
+                self.chat_line(&format!("{} Unable to switch game mode; no permission", lan::DEBUG_PREFIX));
+            }
             A::GameMode if !self.hardcore => {
                 let mode = match self.session.mode {
                     GameMode::Survival => GameMode::Creative,
@@ -1015,16 +1218,9 @@ impl Game {
             }
             // Waiting in bed for other players: jumping gets up.
             A::Jump if self.session.sleeping.is_some() => self.session.sleeping = None,
-            A::Jump => {
-                self.jump_pressed = true;
-                // Double-tap jump toggles flight, like Minecraft creative.
-                let now = Instant::now();
-                if self.session.player.can_fly && now - self.last_space < Duration::from_millis(280) {
-                    self.session.player.flying = !self.session.player.flying;
-                    self.session.player.vel.y = 0.0;
-                }
-                self.last_space = now;
-            }
+            // v1.0 round 2 R1: a double tap toggles creative flight in the
+            // player's tick (`LocalPlayer.aiStep`'s 7-tick `jumpTriggerTime`).
+            A::Jump => self.jump_pressed = true,
             // Java's `ToggleKeyMapping`: a press flips the held state.
             A::Sneak if self.settings.toggle_sneak => self.sneak_toggled = !self.sneak_toggled,
             A::Sprint if self.settings.toggle_sprint => self.sprint_toggled = !self.sprint_toggled,
@@ -1038,7 +1234,28 @@ impl Game {
                 self.show_popup(if muted { "Sound off" } else { "Sound on" });
             }
             A::ToggleGui => self.show_hud = !self.show_hud,
-            A::DebugOverlay => self.show_debug = !self.show_debug,
+            // Java's default binds the debug modifier and the overlay to
+            // the same key: the overlay toggles when it is let go, unless a
+            // debug key was used while it was held (`usedDebugKeyAsModifier`).
+            // v1.0 gap track 6c: bound apart, the overlay key toggles it
+            // when pressed.
+            A::DebugOverlay if !self.debug_keys_shared() => self.show_debug = !self.show_debug,
+            A::DebugOverlay => {}
+            A::DebugModifier => self.debug_key_used = false,
+            // v1.0 gap track 6b: F3+H, `KeyboardHandler.handleDebugKeys`.
+            A::AdvancedTooltips if self.held(A::DebugModifier) => {
+                self.debug_key_used = true;
+                self.settings.advanced_tooltips = !self.settings.advanced_tooltips;
+                // v1.0 gap track 6c: in chat, as `debugFeedbackTranslated`
+                // puts it (`showDebugChat`).
+                self.chat_line(if self.settings.advanced_tooltips {
+                    "[Debug]: Advanced tooltips: shown"
+                } else {
+                    "[Debug]: Advanced tooltips: hidden"
+                });
+                self.save_settings_or_show();
+            }
+            A::AdvancedTooltips => {}
             A::TogglePerspective => self.camera.cycle(),
             A::Fullscreen => {
                 // Leaves whatever fullscreen the window is in, or enters the
@@ -1052,8 +1269,7 @@ impl Game {
                     _ => fullscreen::Mode::Off,
                 };
                 self.settings.fullscreen.apply(w);
-                // Logged; leaving Options or the world shows a failure on screen.
-                let _ = self.save_settings();
+                self.save_settings_or_show();
             }
             A::RenderDistanceDown | A::RenderDistanceUp => {
                 let step = if action == A::RenderDistanceDown { -1 } else { 1 };
@@ -1067,6 +1283,12 @@ impl Game {
 
     /// Whether an action's key is down: held, or toggled on for Sneak and
     /// Sprint in Toggle mode. A table lookup per call.
+    /// Java's `modifierAndOverlayIsSame`: the debug modifier and overlay
+    /// keys are bound to the same key (as by default).
+    fn debug_keys_shared(&self) -> bool {
+        self.settings.keys.get(keys::Action::DebugModifier) == self.settings.keys.get(keys::Action::DebugOverlay)
+    }
+
     fn held(&self, action: keys::Action) -> bool {
         match action {
             keys::Action::Sneak if self.settings.toggle_sneak => self.sneak_toggled,
@@ -1083,10 +1305,16 @@ impl Game {
         let lines = if s.discrete_scroll && lines != 0.0 { lines.signum() } else { lines } * s.scroll_sensitivity;
         if self.menu.is_open() {
             self.menu_wheel(lines as f32);
+        } else if self.inventory_open && self.bundle_wheel(lines) {
+            // v1.0 gap track 6: a hovered bundle takes the wheel first, as
+            // `AbstractContainerScreen.mouseScrolled` asks its slot actions.
         } else if self.inventory_open && self.shows_palette() {
             // v0.18 Track 4: `CreativeModeInventoryScreen.mouseScrolled`
             // takes the scaled wheel as it comes.
             self.creative_wheel(lines);
+        } else if self.inventory_open && matches!(self.body.container, Container::Trading(_)) {
+            // v1.0 R17c: `MerchantScreen.mouseScrolled`.
+            self.trade_wheel(lines);
         } else if self.inventory_open {
             // Small steps add up, as on the hotbar, so low sensitivities still scroll.
             if self.scroll != 0.0 && lines.signum() != self.scroll.signum() {
@@ -1152,30 +1380,76 @@ impl Game {
         amount: f32,
         cause: impl Into<voxelcraft::simulation::damage::Cause>,
     ) -> f32 {
-        let cause = cause.into();
+        self.hurt_player(amount, cause.into(), false).1
+    }
+
+    /// [`Game::damage_player`], through armor points too when `armored`.
+    /// The hurt cooldown sees `amount` before armor and the armor's
+    /// enchantments, as Java's `hurtServer` does (v1.0 gap Track 8d).
+    /// Returns what armor wears by (zero for `#bypasses_armor` damage or
+    /// unarmored) and the damage taken.
+    fn hurt_player(&mut self, amount: f32, cause: voxelcraft::simulation::damage::Cause, armored: bool) -> (f32, f32) {
         // Java's `Player.isInvulnerableTo` for the fall, fire and drowning rules.
         if self.gamerules.damage_immunity().blocks(cause) {
-            return 0.0;
+            return (0.0, 0.0);
         }
-        let amount = crate::enchant::protect(amount, &self.session.inventory.armor, cause);
-        let taken = self.session.vitals.damage(amount, cause, self.session.mode.invulnerable());
+        let invulnerable = self.session.mode.invulnerable();
+        let inv = &self.session.inventory;
+        let (points, toughness) = (inv.armor_points(), inv.armor_toughness());
+        let mut worn = false;
+        let (landed, taken) = self.session.vitals.hurt(amount, cause, invulnerable, |a| {
+            let a = if armored {
+                let (reduced, w) = voxelcraft::simulation::damage::after_armor(a, cause, points, toughness);
+                worn = w;
+                reduced
+            } else {
+                a
+            };
+            crate::enchant::protect(a, &inv.armor, cause)
+        });
+        let wear = if worn { landed } else { 0.0 };
         if taken > 0.0 {
             // A stronger hit inside the immunity window keeps the hurt direction, as Java skips it.
             if self.session.vitals.last_hit_fresh() {
                 self.session.player.animation.hurt_direction = 0.0;
             }
             self.session.sleeping = None;
-            self.audio.play(crate::audio::sounds::Sound::Hurt, None, 0.9, (0.92, 1.05));
+            // `Player.getHurtSound` by damage type (R16: the drowning, fire,
+            // freezing and berry bush cries have their own events).
+            use voxelcraft::event_cues::Cue as C;
+            use voxelcraft::simulation::damage::DamageType as T;
+            let own = match cause.kind {
+                T::OnFire => Some(C::PlayerHurtOnFire),
+                T::Drown => Some(C::PlayerHurtDrown),
+                T::SweetBerryBush => Some(C::PlayerHurtSweetBerryBush),
+                T::Freeze => Some(C::PlayerHurtFreeze),
+                _ => None,
+            };
+            // R16b: `LivingEntity.hurtServer`: a lethal hit plays no hurt
+            // cry; the death sound (or the totem) follows below.
+            match own {
+                _ if self.session.vitals.is_dead() => {}
+                Some(cue) => self.audio.play_event(cue, None, None),
+                None => self.audio.play(crate::audio::sounds::Sound::Hurt, None, 0.9, (0.92, 1.05)),
+            }
+        }
+        let saved =
+            taken > 0.0 && self.session.vitals.is_dead() && self.session.totem_saves(self.body.actions.selected);
+        // v1.0 R2: `onMobHurt` at the hit (Infested's silverfish), after a
+        // totem and before the death step.
+        self.session.settle_effect_hooks(&mut self.mobs.entities);
+        if saved {
+            self.show_popup("Totem of Undying");
+            // Entity event 35: `TOTEM_USE` at the player (R16).
+            self.audio.play_event(voxelcraft::event_cues::Cue::TotemUse, None, None);
+            return (wear, taken);
         }
         if taken > 0.0 && self.session.vitals.is_dead() {
-            if self.session.totem_saves(self.body.actions.selected) {
-                self.show_popup("Totem of Undying");
-                self.audio.play(crate::audio::sounds::Sound::Hurt, None, 0.6, (1.4, 1.6));
-                return taken;
-            }
+            // R16b: `makeSound(getDeathSound())`: `entity.player.death`.
+            self.audio.play_event(voxelcraft::event_cues::Cue::PlayerDeath, None, None);
             self.on_death();
         }
-        taken
+        (wear, taken)
     }
 
     /// [`Game::damage_player_armored`] for an attack that comes from a place,
@@ -1187,20 +1461,33 @@ impl Game {
         cause: impl Into<voxelcraft::simulation::damage::Cause>,
         toward: Option<glam::DVec3>,
     ) -> f32 {
+        self.damage_player_shielded(amount, cause, toward, false).0
+    }
+
+    /// v1.0 second gap round R3: [`Game::damage_player_from`] for a living
+    /// attacker whose weapon `disables` blocking (a mob's axe), returning
+    /// the damage taken and whether a shield stopped the hit. The shield's
+    /// block, disable and break sounds are Java's (`item.shield.block`,
+    /// `item.shield.break`).
+    pub(crate) fn damage_player_shielded(
+        &mut self,
+        amount: f32,
+        cause: impl Into<voxelcraft::simulation::damage::Cause>,
+        toward: Option<glam::DVec3>,
+        disables: bool,
+    ) -> (f32, bool) {
         if let Some(toward) = toward {
             let slot = self.body.actions.selected;
-            let hit = self.session.shield_intercept(slot, amount, toward);
+            let hit = self.session.shield_intercept_by(slot, amount, toward, disables);
             if hit.blocked {
-                self.audio.play(crate::audio::sounds::Sound::Hit, None, 0.7, (0.5, 0.7));
+                self.session.shield_sounds(hit, &mut self.mobs.entities);
                 if hit.broke {
                     self.show_popup("Shield broke");
-                    let sound = crate::audio::sounds::Sound::Break(crate::audio::sounds::Material::Wood);
-                    self.audio.play_in(crate::audio::SoundSource::Players, sound, None, 0.8, (1.3, 1.5));
                 }
-                return 0.0;
+                return (0.0, true);
             }
         }
-        self.damage_player_armored(amount, cause)
+        (self.damage_player_armored(amount, cause), false)
     }
 
     /// Hurts the player through their armor (mobs, arrows, blasts, lava),
@@ -1212,18 +1499,14 @@ impl Game {
         cause: impl Into<voxelcraft::simulation::damage::Cause>,
     ) -> f32 {
         let cause = cause.into();
-        let (reduced, worn) = voxelcraft::simulation::damage::after_armor(
-            amount,
-            cause,
-            self.session.inventory.armor_points(),
-            self.session.inventory.armor_toughness(),
-        );
-        let taken = self.damage_player(reduced, cause);
-        if taken > 0.0 && worn && self.session.mode.is_survival() {
-            for item in self.session.inventory.wear_armor(amount) {
+        let (wear, taken) = self.hurt_player(amount, cause, true);
+        // `hurtArmor` wears by what landed (a stronger hit's excess); fire
+        // spares netherite (v1.0 second gap round R3).
+        let fire = cause.is(voxelcraft::simulation::damage::DamageTag::IsFire);
+        if taken > 0.0 && wear > 0.0 && self.session.mode.is_survival() {
+            for item in self.session.inventory.wear_armor_by(wear, fire) {
                 self.show_popup(&format!("{} broke", capitalize(item.name())));
-                let sound = crate::audio::sounds::Sound::Break(crate::audio::sounds::Material::Wood);
-                self.audio.play_in(crate::audio::SoundSource::Players, sound, None, 0.8, (1.3, 1.5));
+                self.audio.play_event(voxelcraft::event_cues::Cue::ItemBreak, None, None);
             }
         }
         taken
@@ -1233,9 +1516,64 @@ impl Game {
     /// takes the shared death step (drops unless spectating or
     /// `keepInventory`, as every adapter does).
     fn on_death(&mut self) {
+        // v1.0 gap Track 8f: `ServerPlayer.die` names the killer and, with
+        // `show_death_messages`, sends the message to every player's chat.
+        // v1.0 gap Track 8g: any attacker, mob or player, as Java names them.
+        let attacker =
+            self.session.vitals.killer.as_ref().and_then(|k| self.attacker(k.owner, &self.player_attackers()));
+        self.session.vitals.name_killer(|_| attacker);
         if self.gamerules.bool("show_death_messages") {
-            log::info!("player {}", self.session.vitals.death.as_deref().unwrap_or("died"));
+            let line = crate::simulation::death_message::line(&self.lan.profile, self.session.vitals.death.as_deref());
+            log::info!("{line}");
+            // A LAN guest's death goes out from the host, which runs it.
+            if self.lan.client.is_none() {
+                self.broadcast_chat(&line);
+            }
         }
+        self.enter_death();
+    }
+
+    /// v1.0 gap Track 8g: every player as a death message names them: their
+    /// profile name and their main-hand item's custom name.
+    pub(super) fn player_attackers(
+        &self,
+    ) -> std::collections::BTreeMap<crate::entity::PlayerId, voxelcraft::simulation::death_message::Attacker> {
+        use voxelcraft::simulation::death_message::Attacker;
+        let weapon = |stack: Option<crate::inventory::Stack>| stack.and_then(|s| s.name.as_str().map(str::to_string));
+        let host = Attacker {
+            name: self.lan.profile.clone(),
+            weapon: weapon(self.session.inventory.get(self.body.actions.selected)),
+            alive: !self.session.vitals.is_dead(),
+        };
+        std::iter::once((crate::entity::PlayerId::HOST, host))
+            .chain(self.agents.players.iter().map(|(name, b)| {
+                let a = Attacker {
+                    name: name.clone(),
+                    weapon: weapon(b.agent.session.inventory.get(b.agent.selected)),
+                    alive: !b.agent.session.vitals.is_dead(),
+                };
+                (b.id, a)
+            }))
+            .collect()
+    }
+
+    /// v1.0 gap Track 8g: `owner` as a death message names them: a player
+    /// from `players`, a mob by its custom name or its kind's Java name
+    /// with its main-hand item's custom name (None once it's gone).
+    pub(super) fn attacker(
+        &self,
+        owner: crate::entity::trident::Owner,
+        players: &std::collections::BTreeMap<crate::entity::PlayerId, voxelcraft::simulation::death_message::Attacker>,
+    ) -> Option<voxelcraft::simulation::death_message::Attacker> {
+        match owner {
+            crate::entity::trident::Owner::Player(id) => players.get(&id).cloned(),
+            crate::entity::trident::Owner::Mob(uid) => self.mobs.entities.attacker(uid),
+        }
+    }
+
+    /// The death screen's side of [`Game::on_death`], also for a player
+    /// loaded dead (whose death was announced when it happened).
+    fn enter_death(&mut self) {
         if self.inventory_open {
             self.toggle_inventory();
         }
@@ -1265,6 +1603,11 @@ impl Game {
         self.sneak_toggled = false;
         self.sprint_toggled = false;
         self.distortion.reset();
+        // v1.0 gap Track 8b: the respawned player is a new `ServerPlayer`,
+        // with no portal count or cooldown.
+        self.portal = Default::default();
+        self.portal_seen = false;
+        self.portal_cooldown = 0.0;
         self.body.left_held = false;
         self.body.right_held = false;
         self.jump_pressed = false;
@@ -1358,8 +1701,7 @@ impl Game {
         }
         if !self.inventory_open
             && self.body.container == Container::Inventory
-            && let Some(id) = self.session.player.vehicle
-            && self.mobs.entities.vehicle_slots(id).is_some_and(|slots| !slots.is_empty())
+            && let Some(id) = self.mobs.entities.ridden_store(self.session.player.vehicle)
         {
             self.body.container = Container::Minecart(id);
         }
@@ -1438,14 +1780,21 @@ impl Game {
                 return;
             }
             if self.session.inventory.cursor.is_some() && self.cursor_off_panel() {
-                self.lan_click(lan::LAN_OUTSIDE_SLOT, right, false);
+                self.lan_click(lan::LAN_OUTSIDE_SLOT, right, false, None);
                 return;
             }
             if let Some(slot) = self.slot_under_cursor() {
                 self.recipe_slot_clicked(slot);
             }
-            if let Some(slot) = self.slot_under_cursor().and_then(lan::encode_slot) {
-                self.lan_click(slot, right, self.modifiers.shift_key());
+            let hovered = self.slot_under_cursor();
+            if let Some(slot) = hovered.and_then(lan::encode_slot) {
+                let shift = self.modifiers.shift_key();
+                let selected = hovered.and_then(|h| self.bundle_selected_at(h)).filter(|_| !shift);
+                self.lan_click(slot, right, shift, selected);
+                // The host's answer arrives later; Java clears the selection
+                // on every click but a stack going in, which the guest
+                // can't tell yet, so it clears it.
+                self.bundle_selection = None;
             }
             return;
         }
@@ -1483,6 +1832,8 @@ impl Game {
             if let Some(slot) = slot {
                 self.quick_move(slot);
             }
+            // `BundleMouseActions.onSlotClicked`: a quick move clears it.
+            self.bundle_selection = None;
             return;
         }
         if let Some(slot) = slot {
@@ -1506,7 +1857,6 @@ impl Game {
         let mut close = false;
         for request in std::mem::take(&mut s.requests) {
             match request {
-                screen::Request::Popup(text) => self.show_popup(&text),
                 screen::Request::Close => close = true,
             }
         }
@@ -1517,10 +1867,14 @@ impl Game {
     }
 
     fn click_slot(&mut self, slot: hud::SlotRef, right: bool) {
-        self.with_screen(|s| s.click_slot(slot, right));
+        let selected = self.bundle_selected_at(slot);
+        let click = self.with_screen(|s| s.click_slot_selected(slot, right, selected));
+        self.bundle_clicked(click);
     }
 
     fn quick_move(&mut self, slot: hud::SlotRef) {
+        // `lastQuickMoved`, for a shift double-click.
+        self.screen_mouse.last_quick_moved = self.slot_stack(slot);
         self.with_screen(|s| s.quick_move(slot));
     }
 
@@ -1537,13 +1891,10 @@ impl Game {
         if self.lan.client.is_some() {
             return;
         }
-        let stack = match self.slot_under_cursor() {
-            Some(hud::SlotRef::Palette(s)) => Some(s),
-            Some(hud::SlotRef::Inventory(i)) => self.session.inventory.get(i),
-            Some(hud::SlotRef::Armor(p)) => self.session.inventory.armor[p as usize],
-            Some(hud::SlotRef::Offhand) => self.session.inventory.offhand,
-            _ => None,
-        };
+        // `CLONE` takes any slot's stack for a player with infinite
+        // materials (v1.0 final track F1: every screen, not only the
+        // creative one).
+        let stack = self.slot_under_cursor().and_then(|slot| self.slot_stack(slot));
         voxelcraft::creative::clone(&mut self.session.inventory.cursor, stack);
     }
 
@@ -1590,6 +1941,12 @@ impl Game {
             };
         if self.session.player.vehicle.is_some() {
             wish.push((crate::entity::PlayerId::HOST, rider(&self.session.player, input)));
+        }
+        // v1.0 R15b (ENV-01b): `rideTick`'s `handsBusy`, cleared off a boat.
+        self.session.player.hands_busy = self.mobs.entities.hands_busy(crate::entity::PlayerId::HOST, &input);
+        for bot in self.agents.players.values_mut().filter(|b| b.active) {
+            let input = bot.agent.movement_input();
+            bot.agent.session.player.hands_busy = self.mobs.entities.hands_busy(bot.agent.session.id, &input);
         }
         for bot in self.agents.players.values().filter(|b| b.active && b.agent.session.player.vehicle.is_some()) {
             wish.push((bot.agent.session.id, rider(&bot.agent.session.player, bot.agent.movement_input())));
@@ -1654,9 +2011,10 @@ impl Game {
             self.audio.play(sound, Some(pos), gain, pitch);
         }
         // Playing records: original tunes through the note voices
-        // (`SoundSource::Records`), heard like any positioned sound.
+        // (`SoundSource::Records`). v1.0 final Track F4: as Java's
+        // `forJukeboxSong` (volume 4, linear attenuation), heard to 64 blocks.
         for note in std::mem::take(&mut self.world.records) {
-            let sound = crate::audio::sounds::Sound::Note(crate::world::gadgets::Instrument::from_u8(note.instrument));
+            let sound = crate::audio::sounds::Sound::Disc(crate::world::gadgets::Instrument::from_u8(note.instrument));
             let hz = crate::world::gadgets::pitch_hz(note.pitch);
             self.audio.play(sound, Some(note.pos.as_dvec3() + glam::DVec3::splat(0.5)), note.gain, (hz, hz));
         }
@@ -1666,50 +2024,72 @@ impl Game {
                 self.show_popup(&format!("Now Playing: {}", crate::world::jukebox::song_title(song)));
             }
         }
+        // v1.0 second gap round R15: the world's own sounds (anvils landing
+        // and breaking).
+        for (pos, cue) in self.world.take_env_cues() {
+            self.audio.env(cue, Some(pos.as_dvec3() + glam::DVec3::splat(0.5)));
+            // R15c: level event 1502's five `SMOKE` at `pos + 0.2 + 0.6 *
+            // nextDouble` on each axis.
+            if cue == voxelcraft::env_cues::Cue::RedstoneTorchBurnout {
+                let mut burst = crate::particles::Burst::new(
+                    crate::particles::Kind::Smoke,
+                    pos.as_dvec3() + glam::DVec3::splat(0.5),
+                    5,
+                );
+                burst.spread = glam::DVec3::splat(0.3);
+                self.mobs.entities.particles.push(crate::particles::Request::Burst(burst));
+            }
+        }
         // Level event 1043, `BOOK_PAGE_TURN`: a lectern's page turned.
         for voxelcraft::world::workstations::PageTurn(pos) in std::mem::take(&mut self.world.page_turns) {
+            // v1.0 second gap round R15: its own sound.
             let at = pos.as_dvec3() + glam::DVec3::splat(0.5);
-            self.audio.play_in(
-                crate::audio::SoundSource::Blocks,
-                crate::audio::sounds::Sound::Click,
-                Some(at),
-                0.5,
-                (1.8, 2.0),
-            );
+            self.audio.play_event(voxelcraft::event_cues::Cue::BookPageTurn, Some(at), None);
         }
         // v0.16 Track A: level events 1033 and 1034 (`CHORUS_FLOWER_GROW`
-        // and `CHORUS_FLOWER_DEATH`, `BLOCKS`), with the nearest shared sounds.
+        // and `CHORUS_FLOWER_DEATH`, `BLOCKS`, 1, 1; R16: their own events).
         for event in std::mem::take(&mut self.world.chorus_events) {
             use crate::world::end_blocks::ChorusEvent;
-            let (cell, sound) = match event {
-                ChorusEvent::Grew(cell) => {
-                    (cell, crate::audio::sounds::Sound::Place(crate::audio::sounds::Material::Wood))
-                }
-                ChorusEvent::Died(cell) => {
-                    (cell, crate::audio::sounds::Sound::Break(crate::audio::sounds::Material::Wood))
-                }
+            use voxelcraft::event_cues::Cue as C;
+            let (cell, cue) = match event {
+                ChorusEvent::Grew(cell) => (cell, C::ChorusFlowerGrow),
+                ChorusEvent::Died(cell) => (cell, C::ChorusFlowerDeath),
             };
-            self.audio.play_in(
-                crate::audio::SoundSource::Blocks,
-                sound,
-                Some(cell.as_dvec3() + glam::DVec3::splat(0.5)),
-                1.0,
-                (0.8, 1.0),
-            );
+            self.audio.play_event(cue, Some(cell.as_dvec3() + glam::DVec3::splat(0.5)), None);
         }
         // v1.0 Track 5: Soul Speed's escaping souls, at volume 0.6.
         for (pos, pitch) in std::mem::take(&mut self.world.soul_sounds) {
             self.audio.play(crate::audio::sounds::Sound::SoulEscape, Some(pos), 0.6, (pitch, pitch));
         }
+        // R4: the world's own block sounds, by Java event: the building
+        // blocks' cues where there is one, the shared door sound for the
+        // other doors, trapdoors and gates (pitch `0.9 + 0.1 x random`).
+        for (cell, event) in std::mem::take(&mut self.world.event_sounds) {
+            let at = Some(cell.as_dvec3() + glam::DVec3::splat(0.5));
+            let source = crate::audio::SoundSource::Blocks;
+            if let Some(cue) = crate::audio::building::Cue::ALL.into_iter().find(|c| c.event() == event) {
+                let pitch = if event.contains("door") { (0.9, 1.0) } else { (1.0, 1.0) };
+                self.audio.play_in(source, crate::audio::sounds::Sound::Building(cue), at, 1.0, pitch);
+            } else if let Some(cue) = voxelcraft::event_cues::Cue::from_event(event) {
+                // R16: each block set's own door, trapdoor and gate events.
+                self.audio.play_event(cue, at, Some(source));
+            } else if event.ends_with(".open") || event.ends_with(".close") {
+                let sound = crate::audio::sounds::Sound::Door(event.ends_with(".open"));
+                self.audio.play_in(source, sound, at, 1.0, (0.9, 1.0));
+            }
+        }
         for (pos, sound) in std::mem::take(&mut self.world.trip_sounds) {
-            // The existing click, at Java's volume 0.4 and the hook's pitch.
-            self.audio.play_in(
-                crate::audio::SoundSource::Blocks,
-                crate::audio::sounds::Sound::Click,
-                Some(pos.as_dvec3() + glam::DVec3::splat(0.5)),
-                0.4,
-                sound.pitch(),
-            );
+            // R16c: the hook's own events (`TripWireHookBlock.emitState`),
+            // at Java's volume 0.4 and pitch (the shared click before).
+            use crate::world::gadgets::TripSound as T;
+            use voxelcraft::event_cues::Cue as C;
+            let cue = match sound {
+                T::ClickOn => C::TripwireClickOn,
+                T::ClickOff => C::TripwireClickOff,
+                T::Attach => C::TripwireAttach,
+                T::Detach => C::TripwireDetach,
+            };
+            self.audio.play_event(cue, Some(pos.as_dvec3() + glam::DVec3::splat(0.5)), None);
         }
     }
 
@@ -1735,14 +2115,10 @@ impl Game {
             Used::OpenBook { slot } => {
                 self.open_held_book(slot);
             }
+            // `LecternBlock.placeBook`: `BOOK_PUT`, `BLOCKS`, 1, 1 (R16).
             Used::LecternBook { cell } => {
                 let at = cell.as_dvec3() + DVec3::splat(0.5);
-                self.audio.play(
-                    crate::audio::sounds::Sound::Place(crate::audio::sounds::Material::Wood),
-                    Some(at),
-                    1.0,
-                    (1.4, 1.6),
-                );
+                self.audio.play_event(voxelcraft::event_cues::Cue::BookPut, Some(at), None);
             }
             Used::Utility { cell, effect } => self.present_utility(cell, effect),
             _ => {}
@@ -1755,7 +2131,7 @@ impl Game {
             Block::CRAFTING_TABLE => self.open_crafting_table(),
             b if crate::world::furnace::is_furnace(b) => self.open_furnace(cell),
             b if crate::world::chest::is_chest(b) => self.open_chest(cell),
-            Block::BREWING_STAND => self.open_brewing(cell),
+            b if b.is_brewing_stand() => self.open_brewing(cell),
             Block::ENCHANTING_TABLE => self.open_enchanting(cell),
             b if b.is_anvil() => self.open_anvil(cell),
             b if b.base() == Block::GRINDSTONE => self.open_grindstone(cell),
@@ -1797,14 +2173,36 @@ impl Game {
             if pos.y == i32::MIN {
                 pos.y = self.world.generator.column(pos.x, pos.z).height + 1;
             }
+            // Fire in an obsidian frame lights it, as `BaseFireBlock.onPlace`
+            // does in Java (v1.0 gap Track 5c: how captures build a portal).
+            if block == Block::FIRE && self.world.light_portal(pos) {
+                continue;
+            }
+            // R15d: a lectern placed `has_book` gets a book and quill, put
+            // there as a player does (`LecternBlock.tryPlaceBook`).
+            let lectern_book = voxelcraft::world::workstations::lectern(block.0).filter(|l| l.1);
+            let block = match lectern_book {
+                Some((facing, _, powered)) => voxelcraft::world::workstations::lectern_state(facing, false, powered),
+                None => block,
+            };
             // A double plant's lower half brings its upper half, as item placement does.
             self.world.before_overworld_place(pos, block);
             if !self.world.set_block(pos, block) {
                 failed_placements += 1;
                 log::warn!("--place {pos} {}: chunk not loaded", block.name());
+            } else if lectern_book.is_some() {
+                let book = crate::inventory::Stack::new(crate::item::Item::WRITABLE_BOOK, 1);
+                self.world.place_lectern_book(pos, book);
             }
         }
         self.world.tick_redstone();
+        // v1.0 second gap round R5: `--pot`'s sides, on the pot placed there.
+        for (pos, sides) in std::mem::take(&mut self.pots) {
+            let d = voxelcraft::inventory::components::PotDecorations {
+                sides: sides.map(|s| s.map(|i| crate::inventory::Stack::new(i, 1))),
+            };
+            self.world.restore_pot_item(pos, &voxelcraft::world::utilities::pots::pot_item(d));
+        }
         for (pos, lines) in std::mem::take(&mut self.signs) {
             if let Err(e) = self.world.set_sign_text(pos, true, lines) {
                 log::warn!("--sign {pos}: {e}");
@@ -1835,6 +2233,9 @@ impl Game {
         for (pos, face, item, held) in std::mem::take(&mut self.decor_scene) {
             self.place_scripted_decor(pos, face, item, held);
         }
+        for (trident, cell, fire) in std::mem::take(&mut self.projectile_scene) {
+            self.mobs.entities.stick_scripted_projectile(trident, cell, fire);
+        }
         for (pos, face, strokes) in std::mem::take(&mut self.brush_scene) {
             if !self.world.brush_scripted(pos, face, strokes) {
                 log::warn!("--brush {pos}: not a suspicious block");
@@ -1863,7 +2264,7 @@ impl Game {
                 Some(Block::CRAFTING_TABLE) => self.open_crafting_table(),
                 Some(b) if crate::world::furnace::is_furnace(b) => self.open_furnace(p),
                 Some(b) if crate::world::chest::is_chest(b) => self.open_chest(p),
-                Some(Block::BREWING_STAND) => self.open_brewing(p),
+                Some(b) if b.is_brewing_stand() => self.open_brewing(p),
                 Some(Block::ENCHANTING_TABLE) => self.open_enchanting(p),
                 Some(b) if b.is_anvil() => self.open_anvil(p),
                 Some(b) if b.base() == Block::GRINDSTONE => self.open_grindstone(p),
@@ -1875,8 +2276,15 @@ impl Game {
                 Some(b) if voxelcraft::world::workstations::lectern(b.0).is_some_and(|(_, book, _)| book) => {
                     self.open_lectern(p);
                 }
+                // v1.0 R17c: a sign opens its front's editor.
+                Some(_) if self.world.sign_at(p).is_some() => {
+                    self.open_sign_editor(p, true);
+                }
                 _ => log::warn!("--open-block {p}: no container there"),
             }
+        }
+        if std::mem::take(&mut self.open_book) && !self.open_held_book(self.body.actions.selected) {
+            log::warn!("--open-book: no book in hand");
         }
         self.spawn_pending_mobs();
         if let Some(name) = self.scripted_ride.take() {
@@ -1913,6 +2321,18 @@ impl Game {
     /// report completion on the frame after.
     fn screenshot_done(&mut self) -> bool {
         let Some(path) = self.screenshot.clone() else { return false };
+        // R8c: `--gateway-age` holds the gateways' age from the settled world
+        // until the capture: a spawn beam lasts 200 ticks, fewer than a
+        // software renderer's frames can take, so a one-off setting had
+        // passed before the frame was drawn (R8b's missing capture).
+        if self.screenshot_state >= 1
+            && let Some(age) = self.gateway_age
+            && let Some(fight) = &mut self.mobs.entities.fight
+        {
+            for g in &mut fight.gateway_entities.list {
+                (g.age, g.cooldown) = (age, 0);
+            }
+        }
         let settled = self.world.loaded_chunks() > 0 && self.world.pending_jobs() == 0;
         if self.open_trading
             && self.placed
@@ -1949,6 +2369,36 @@ impl Game {
                     || self.screenshot_settled.get_or_insert_with(Instant::now).elapsed() >= SCREENSHOT_FLUID_WAIT)
                 && self.mobs.waited() =>
             {
+                if let Some(age) = self.gateway_age {
+                    log::info!(
+                        "--gateway-age {age}: {}",
+                        self.mobs.entities.fight.as_ref().map_or("no End fight here".to_string(), |f| format!(
+                            "{} gateways known",
+                            f.gateway_entities.list.len()
+                        ))
+                    );
+                }
+                if let Some(age) = self.gateway_age
+                    && let Some(fight) = &mut self.mobs.entities.fight
+                {
+                    // Gateways within 24 blocks join the fight's list if
+                    // they aren't in it, so a fresh capture world shows them.
+                    let at = self.session.player.pos.floor().as_ivec3();
+                    for dy in -24..=24 {
+                        for dz in -24..=24 {
+                            for dx in -24..=24 {
+                                let p = at + IVec3::new(dx, dy, dz);
+                                if self.world.get_block(p) == Some(Block::END_GATEWAY) {
+                                    fight.gateway_entities.placed(p);
+                                }
+                            }
+                        }
+                    }
+                    for g in &mut fight.gateway_entities.list {
+                        (g.age, g.cooldown) = (age, 0);
+                    }
+                    log::info!("--gateway-age {age}: {} gateways after the scan", fight.gateway_entities.list.len());
+                }
                 self.screenshot_state = 1;
                 false
             }
@@ -1970,6 +2420,12 @@ impl Game {
                     self.panorama_face = None;
                     self.panorama_out = None;
                 }
+                false
+            }
+            // v1.0 gap track 6: `--item-review`: one item a frame, then the
+            // screenshot.
+            1 if self.item_review.is_some() => {
+                self.step_item_review();
                 false
             }
             // `--world-icon` waits for the icon before the screenshot.
@@ -2116,11 +2572,19 @@ impl Game {
     fn act(&mut self, acting: bool, dt: f64) {
         // Agents (controller/LAN hands) charge in their own tick; this is the host's.
         self.session.tick_attack_strength(self.body.actions.selected);
+        // v1.0 second gap round R3: `onEquipItem`'s equip sounds.
+        self.session.equip_sounds(&mut self.mobs.entities);
         if let Some(shot) = self.session.tick_weapons(&mut self.mobs.entities) {
             items::shot_sound(&mut self.audio, shot.ranged);
         }
         let aiming = self.attacking();
         self.with_hands(|hands| hands.act(acting, dt, aiming));
+    }
+
+    /// v1.0 R2: the host's `ServerPlayerGameMode.tick`, every tick after
+    /// its hands act (agents run theirs in their own tick).
+    fn tick_server_destroy(&mut self) {
+        self.with_hands(|hands| hands.server_destroy());
     }
 
     /// Runs `f` on the acting player's hands and resolves what it requests.
@@ -2146,10 +2610,15 @@ impl Game {
             match request {
                 // The host's sprint follows the held key, which Java's client also re-engages.
                 hands::Request::StopSprint => {}
+                hands::Request::Smash(smash) => self.smash_players(crate::entity::PlayerId::HOST, &smash),
+                hands::Request::Stab(reach) => self.stab_players(crate::entity::PlayerId::HOST, &reach),
                 hands::Request::Popup(text) => self.show_popup(&text),
                 hands::Request::Open(used) => self.present_use(used),
                 hands::Request::MagicDamage(amount) => {
                     self.damage_player(amount, voxelcraft::simulation::damage::Cause::MAGIC);
+                }
+                hands::Request::Sweep { target_box, strength, held } => {
+                    self.sweep_lan_players(&lan::PlayerRef::Host, target_box, strength, held);
                 }
             }
         }
@@ -2163,12 +2632,23 @@ impl Game {
         let now = Instant::now();
         self.poll_lan();
         self.poll_agents();
+        // v1.0 final F6: Chat Delay's held lines (`ChatListener.tick`).
+        self.console.release(self.settings.chat.delay);
+        // v1.0 final track F1: the drag's preview for this frame's slots.
+        self.screen_mouse.preview = if self.inventory_open { self.drag_preview() } else { None };
+        // v1.0 gap Track 8d: only a pause screen pauses (`isPauseScreen`):
+        // not the sign editor, a lectern's book or the console (Java's
+        // `ChatScreen`). Track 8e: nor the End credits (`WinScreen` with
+        // its poem), during which the player has left the level.
         let paused = pauses_simulation(
-            self.menu.is_open() || self.console.open || self.credits.is_some(),
+            self.menu.pauses(),
             self.agents.host.is_some() || self.lan.host.is_some() || self.lan.client.is_some(),
         );
+        // R18: the pause screen pauses the sound instances.
+        self.audio.pause_instances(paused);
         self.respawn_if_due();
         self.sync_death_screen();
+        self.track_bundle_hover();
         let elapsed = now - self.last_frame;
         self.last_frame = now;
         let ticks = self.clock.advance(elapsed, paused);
@@ -2223,6 +2703,7 @@ impl Game {
             }
         }
         for _ in 0..ticks {
+            self.client_ticks += 1;
             if self.lan.client.is_some() {
                 self.tick_lan_client();
             } else {
@@ -2271,12 +2752,32 @@ impl Game {
         // the rider's camera distance.
         let eye = eye + glam::DVec3::Y * self.session.player.camera_eye_offset(alpha as f32);
         let distance = self.mobs.entities.camera_distance(self.session.player.vehicle);
-        let (camera, forward) = self.camera.view_at(&self.world, eye, self.session.player.forward(), distance);
+        let (camera, forward) =
+            match voxelcraft::camera::sleeping_view(&self.session.player, self.camera.first_person()) {
+                // v1.0 round 2 R1: `Camera.setup` for a sleeper in first person.
+                Some((lift, forward)) => (eye + lift, forward),
+                None => self.camera.view_at(&self.world, eye, self.session.player.forward(), distance),
+            };
+        // v1.0 second gap round R5: the off-hand's stack and draw.
+        let off_drawing = self.session.drawing_slot() == Some(voxelcraft::inventory::OFFHAND);
+        let drawn = if off_drawing {
+            self.session.inventory.offhand
+        } else {
+            self.session.inventory.get(self.body.actions.selected)
+        };
+        self.hand.set_off(
+            self.session.inventory.offhand,
+            off_drawing,
+            voxelcraft::session::ranged::crossbow_charge_ticks(
+                drawn.map_or(Default::default(), |s| s.active_enchants()),
+            ),
+        );
         self.hand.update(
             dt as f32,
             self.held_item(),
             self.session.item_swap_scale(self.body.actions.selected, 1.0),
             self.session.draw_ticks(),
+            self.session.player.hands_busy,
         );
         self.animate_hands(dt as f32, alpha, paused);
         for (pos, mesh) in self.world.mesh_uploads.drain(..) {
@@ -2327,7 +2828,7 @@ impl Game {
                 (
                     &b.agent.session.player,
                     b.agent.previous_pos.lerp(b.agent.session.player.pos, alpha),
-                    Self::stamp_look(
+                    b.dress(Self::stamp_look(
                         pose,
                         b.hand.appearance(
                             &b.agent.session.vitals,
@@ -2335,14 +2836,17 @@ impl Game {
                             alpha,
                             b.agent.session.inventory.armor,
                             b.agent.session.inventory.get(b.agent.selected),
+                            b.agent.session.inventory.offhand,
                         ),
-                    ),
+                    )),
                     name.as_str(),
                 )
             })
             .collect();
         benchmark::mark(&mut self.benchmark, 2);
-        let draw = atmosphere.draw_distance(self.session.player.pos, self.world.render_distance());
+        let draw = atmosphere
+            .draw_distance(self.session.player.pos, self.world.render_distance())
+            .scaled(self.settings.entity_distance);
         self.mobs.entities.mesh(&self.world.maps, camera, forward, draw, scene.time, alpha);
         // v0.18 Track 6: ground shadows, for the players drawn in this view too.
         let mut casters = shadow_casters(&self.world, others.iter().map(|o| o.1), alpha);
@@ -2351,7 +2855,7 @@ impl Game {
                 .push(voxelcraft::entity::shadow::player(eye - (self.session.player.eye() - self.session.player.pos)));
         }
         let verts = self.mobs.entities.shadows(&self.world, camera, alpha, &casters, self.settings.entity_shadows);
-        push_avatars(&self.world, &others, camera, fog_end, scene.time, verts);
+        push_avatars(&self.world, &others, (camera, forward), fog_end, scene.time, verts);
         crate::render::signs::text(
             &mut self.mobs.sign_text,
             crate::render::signs::FONT_VERSION,
@@ -2360,7 +2864,13 @@ impl Game {
             verts,
         );
         crate::entity::model::build_beacon_beams(&self.world, camera, scene.time, draw, verts);
-        crate::entity::model::build_conduits(&self.world, camera, draw, verts);
+        crate::entity::model::build_conduits(&self.world, camera, forward, draw, verts);
+        // R15d (AUT-04c): `LecternRenderer`'s book.
+        crate::entity::model::build_lectern_books(&self.world, camera, draw, verts);
+        crate::entity::model::build_spawner_displays(&self.world, camera, alpha, draw, verts);
+        if let Some(age) = self.elder_curse {
+            crate::entity::model::build_elder_curse(age as f32 + alpha as f32, forward, verts);
+        }
         if !self.camera.first_person() {
             let glow = verts.glow_start();
             let look = Self::stamp_look(
@@ -2371,8 +2881,18 @@ impl Game {
                     alpha,
                     self.session.inventory.armor,
                     self.session.inventory.get(self.body.actions.selected),
+                    self.session.inventory.offhand,
                 ),
             );
+            // v1.0 R17b: Skin Customization's outer layers; R17c: Main Hand.
+            let look = crate::entity::model::PlayerAppearance {
+                view: forward,
+                model_parts: self.settings.model_parts,
+                left_handed: self.settings.left_handed,
+                // R11f: the parrots on the host's shoulders.
+                shoulders: self.session.shoulders.variants,
+                ..look
+            };
             crate::entity::model::build_player(
                 &self.session.player,
                 eye - (self.session.player.eye() - self.session.player.pos),
@@ -2390,7 +2910,7 @@ impl Game {
         self.renderer.set_entities(verts);
         benchmark::mark(&mut self.benchmark, 3);
         self.renderer.set_particles(&self.particles.pool, &self.world, camera, self.session.player.forward(), alpha);
-        weather::sheets(&self.world, camera, scene.rain, &mut self.weather_verts);
+        weather::sheets(&self.world, camera, scene.rain, self.settings.weather_radius as i32, &mut self.weather_verts);
         self.renderer.set_weather(&self.weather_verts);
         let viewports = self.viewports();
         // v0.18 Track 9: the captions as heard from the camera this frame.
@@ -2399,7 +2919,10 @@ impl Game {
             let right = forward.cross(glam::DVec3::Y).normalize_or_zero();
             self.captions = self.audio.subtitles(self.session.player.eye(), forward, right);
         }
+        // R16: with the HUD hidden (F1) Java still draws an open in-game
+        // screen such as the inventory, and the captions over it.
         let (ui, blur_from) = if self.show_hud
+            || self.inventory_open
             || self.session.vitals.is_dead()
             || self.menu.is_open()
             || self.console.open
@@ -2441,7 +2964,11 @@ impl Game {
             sky_light_color: [1.0; 3],
             clouds: self.cloud_params(&scene, atmosphere.cloud_color),
             cloud_color: [0.0; 4],
-            daylight: if self.dimension.has_sky() { atmosphere.sky_light.0 } else { scene.sky.daylight },
+            daylight: if self.dimension.has_sky() {
+                atmosphere.sky_light.0
+            } else {
+                scene.sky.daylight + self.end_flash_light(alpha as f32)
+            },
             zenith_color: [0.0; 3],
             sun_dir: scene.sky.sun_dir,
             dimension: self.dimension,
@@ -2469,21 +2996,25 @@ impl Game {
                 let eye = self.session.player.eye();
                 let eating = (self.body.actions.eat_timer / EAT_TIME) as f32;
                 let held = self.session.inventory.get(self.body.actions.selected);
-                self.map_hand(
+                let hand = self.map_hand(
                     &self.session,
                     self.body.actions.selected,
                     Self::stamp_hand(
                         held.map_or(dial, |s| dial.for_stack(&s)),
                         self.hand.view(eating, crate::entity::sky_light(&self.world, eye), self.torch_light(eye)),
                     ),
-                )
+                );
+                // v1.0 R17c: Main Hand.
+                crate::render::hand::Hand { left_handed: self.settings.left_handed, ..hand }
             }),
             rain: scene.rain,
-            night_vision: self
-                .session
-                .vitals
-                .effects
-                .vision(scene.time, self.session.player.head_in_water(&self.world)),
+            night_vision: atmosphere.night_vision,
+            darkness: crate::render::Darkness::of(
+                &self.session.vitals.effects,
+                alpha as f32,
+                self.settings.darkness_effect_scale,
+            ),
+            lightmap: self.lightmap_inputs(alpha as f32),
             ui,
             // v0.18 Track 2: a menu over the world blurs what is under it.
             blur: blur_from.map_or(0, |_| self.settings.menu_blur),
@@ -2599,6 +3130,7 @@ impl Game {
             .map(|f| crate::render::BlockModel {
                 patterns: None,
                 lid: None,
+                swing: None,
                 min: f.previous_pos.lerp(f.pos, alpha),
                 size: 1.0,
                 block: f.block,
@@ -2608,12 +3140,17 @@ impl Game {
                 icon: None,
                 orient: None,
                 tint: [255; 4],
+                glint: false,
+                translucent: false,
+                mesh: None,
+                transform: None,
             })
             .chain(self.mobs.entities.tnt.iter().map(|t| {
                 let s = t.size();
                 crate::render::BlockModel {
                     patterns: None,
                     lid: None,
+                    swing: None,
                     min: t.previous_pos.lerp(t.pos, alpha)
                         - glam::DVec3::new(s as f64 / 2.0, (s as f64 - 1.0) / 2.0, s as f64 / 2.0),
                     size: s,
@@ -2625,12 +3162,17 @@ impl Game {
                     icon: None,
                     orient: None,
                     tint: [255; 4],
+                    glint: false,
+                    translucent: false,
+                    mesh: None,
+                    transform: None,
                 }
             }))
             .chain(self.world.moving_piston_blocks(alpha).chain(self.world.moving_piston_heads(alpha)).map(
                 |(block, min)| crate::render::BlockModel {
                     patterns: None,
                     lid: None,
+                    swing: None,
                     min,
                     size: 1.0,
                     block,
@@ -2640,12 +3182,17 @@ impl Game {
                     icon: None,
                     orient: None,
                     tint: [255; 4],
+                    glint: false,
+                    translucent: false,
+                    mesh: None,
+                    transform: None,
                 },
             ))
-            .chain(self.item_models(alpha))
+            .chain(self.item_models(alpha, camera))
             .chain(self.banner_models(camera))
             .chain(self.shulker_models(camera, alpha))
             .chain(self.lid_models(alpha))
+            .chain(self.bell_models(alpha))
             .chain(self.decor_models(camera, view))
             .collect()
     }
@@ -2656,7 +3203,7 @@ impl Game {
 fn push_avatars(
     world: &World,
     players: &[(&Player, DVec3, crate::entity::model::PlayerAppearance, &str)],
-    camera: DVec3,
+    (camera, forward): (DVec3, glam::Vec3),
     fog_end: f32,
     time: f32,
     verts: &mut crate::entity::model::EntityMesh,
@@ -2666,6 +3213,7 @@ fn push_avatars(
         let inside = (camera - feet).with_y(0.0).length() < 0.4 && (feet.y..feet.y + 1.9).contains(&camera.y);
         if !inside && feet.distance_squared(camera) < (fog_end as f64 + 2.0).powi(2) {
             let glow = verts.glow_start();
+            let appearance = crate::entity::model::PlayerAppearance { view: forward, ..appearance };
             crate::entity::model::build_player(
                 player,
                 feet,
@@ -2692,10 +3240,12 @@ fn capitalize(s: &str) -> String {
 }
 
 /// Single-player pause, as Java's integrated server pauses only while it is
-/// not shared: an open game menu, the console or the credits stop gameplay
-/// ticks, unless other players are in this world (the CLI agent server, a
-/// LAN host or a LAN client). Controller players' own menus never pause the
-/// world; the inventory and container screens don't either.
+/// not shared: an open pause screen (`Screen.isPauseScreen`) or the credits
+/// stop gameplay ticks, unless other players are in this world (the CLI
+/// agent server, a LAN host or a LAN client). Controller players' own menus
+/// never pause the world; the inventory and container screens, the sign
+/// editor, a lectern's book and the console (Java's `ChatScreen`) don't
+/// either (v1.0 gap Track 8d).
 fn pauses_simulation(screen_open: bool, shared: bool) -> bool {
     screen_open && !shared
 }

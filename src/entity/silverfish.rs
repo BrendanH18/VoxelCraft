@@ -124,7 +124,9 @@ impl Entities {
                 i += 1;
                 continue;
             }
-            let (uid, pos, idle) = (m.uid, m.pos, m.ai == super::mob::Ai::Idle);
+            // R8c: `SilverfishMergeWithStoneGoal.canUse`: no target and
+            // its navigation done (no stroll or path under way).
+            let (uid, pos, idle) = (m.uid, m.pos, m.ai == super::mob::Ai::Idle && m.nav.is_done());
             let targeted = m.move_ctl.target.is_some() || m.ai == super::mob::Ai::Chase;
             let Some(s) = m.silverfish.as_mut() else {
                 i += 1;
@@ -147,11 +149,12 @@ impl Entities {
                             let Some(b) = world.block(cell) else { continue };
                             let Some(host) = infested::host(b) else { continue };
                             if griefing {
-                                events.push(EntityEvent::AnimalBlock { cell, from: b, to: Block::AIR });
+                                // `destroyBlock(testPos, true, silverfish)`.
+                                events.push(EntityEvent::AnimalBlock { cell, from: b, to: Block::AIR, by: Some(uid) });
                                 self.particles.push(crate::particles::Request::Break { cell, block: b });
                                 released.push(cell);
                             } else {
-                                events.push(EntityEvent::AnimalBlock { cell, from: b, to: host });
+                                events.push(EntityEvent::AnimalBlock { cell, from: b, to: host, by: None });
                             }
                             if self.rng.next_int(2) == 0 {
                                 break;
@@ -165,7 +168,7 @@ impl Entities {
                     if let Some(b) = world.block(cell)
                         && let Some(to) = infested::infested(b)
                     {
-                        events.push(EntityEvent::AnimalBlock { cell, from: b, to });
+                        events.push(EntityEvent::AnimalBlock { cell, from: b, to, by: None });
                         merged = true;
                         break;
                     }

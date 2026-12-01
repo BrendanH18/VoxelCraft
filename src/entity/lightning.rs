@@ -61,6 +61,15 @@ impl Mob {
             if self.water_conversion.tick(wet) {
                 // `ConversionParams.single(..., true, true)` keeps equipment,
                 // name, age, persistence, effects, identity and passengers.
+                // R16c: `Zombie.doUnderWaterConversion`'s level event 1040
+                // (`ZOMBIE_CONVERTED_TO_DROWNED`) or the husk's 1041
+                // (`HUSK_CONVERTED_TO_ZOMBIE`).
+                let cue = if self.kind == MobKind::Husk {
+                    crate::event_cues::Cue::HuskConvertedToZombie
+                } else {
+                    crate::event_cues::Cue::ZombieConvertedToDrowned
+                };
+                self.cry_after = Some(super::MobSound::Event(cue));
                 self.kind = if self.kind == MobKind::Husk { MobKind::Zombie } else { MobKind::Drowned };
                 self.health = self.kind.max_health();
                 self.water_conversion = WaterConversion::default();
@@ -168,7 +177,9 @@ impl super::Entities {
                     if world.rains_on(target) {
                         let difficulty =
                             crate::simulation::difficulty::Difficulty::ALL[usize::from(world.rules.difficulty.min(3))];
-                        let local = difficulty.effective(self.clock_time, 0, self.moon_brightness);
+                        // R18: `getCurrentDifficultyAt(pos)`, with the column's inhabited time.
+                        let local =
+                            difficulty.effective(self.clock_time, world.inhabited_time(target), self.moon_brightness);
                         let trap = ctx.spawning
                             && self.rng.chance(local * 0.01)
                             && !world
@@ -257,9 +268,12 @@ impl super::Entities {
                                     looting: 0,
                                 });
                             }
-                        } else if m.hurt <= 0. {
+                        } else {
+                            // `Entity.thunderHit`, each tick of the bolt:
+                            // `hurtServer(lightningBolt, 5)`, which the hurt
+                            // cooldown spaces (v1.0 gap Track 8d).
                             m.ignite(8.);
-                            if m.damage(5., None, &mut self.rng) {
+                            if m.damage_from(5., crate::simulation::damage::Cause::LIGHTNING, &mut self.rng) {
                                 self.pending_sounds.push(EntityEvent::MobKilled {
                                     kind: m.kind,
                                     pos: m.pos,
@@ -318,7 +332,19 @@ impl super::Entities {
     pub(crate) fn thunder_hit_objects(&mut self, bolt: DVec3) {
         let (low, high) = (bolt - DVec3::splat(3.), bolt + DVec3::new(3., 9., 3.));
         let hit = |(lo, hi): (DVec3, DVec3)| hi.cmpgt(low).all() && lo.cmplt(high).all();
-        self.items.retain_mut(|item| !hit(item.aabb()) || item.hurt(LIGHTNING_DAMAGE));
+        // v1.0 second gap round R15: a destroyed bundle or shulker box
+        // spills what it holds (`ItemEntity.hurtServer`'s `onDestroyed`).
+        let mut destroyed = Vec::new();
+        self.items.retain_mut(|item| {
+            let alive = !hit(item.aabb()) || item.hurt(LIGHTNING_DAMAGE);
+            if !alive {
+                destroyed.push(*item);
+            }
+            alive
+        });
+        for item in destroyed {
+            self.spill_destroyed(&item);
+        }
         self.orbs.retain_mut(|orb| !hit(orb.aabb()) || orb.hurt(LIGHTNING_DAMAGE));
         let carts: Vec<u32> = self.minecarts.iter().filter(|c| hit(c.aabb())).map(|c| c.id).collect();
         for id in carts {
@@ -359,6 +385,22 @@ impl super::Entities {
             }
             for d in self.decor.iter_mut().filter(|d| d.kind == super::decor::Kind::Stand) {
                 up(&mut d.pos, super::decor::STAND_SHAPE, cell, bottom, top);
+            }
+            // R15c (ENV-03): item frames and paintings are teleported too
+            // (`teleportRelative(0, 1 + offset, 0)`, the box coming down onto
+            // the new shape from a block up), and `BlockAttachedEntity.setPos`
+            // makes the block holding the moved centre theirs: a frame's
+            // centre stays in its cell, an even-sized painting's (on a block
+            // edge) moves it a block up, or along the wall.
+            let (low, high) = (cell.as_dvec3() + DVec3::Y * bottom, cell.as_dvec3() + DVec3::new(1.0, top, 1.0));
+            for d in self.decor.iter_mut().filter(|d| d.is_hanging()) {
+                let (lo, hi) = d.aabb();
+                if !(hi.cmpgt(low).all() && lo.cmplt(high).all()) {
+                    continue;
+                }
+                let lift = (high.y - lo.y).clamp(0.0, 1.0);
+                let centre = (lo + hi) * 0.5 + DVec3::Y * lift;
+                d.cell = centre.floor().as_ivec3();
             }
         }
     }

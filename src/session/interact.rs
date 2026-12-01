@@ -37,6 +37,8 @@ pub enum Used {
     /// A lead, name tag, food or taming item was used on an animal.
     Animal,
     BrushStarted,
+    /// v1.0 gap track 6: a bundle is now in use (`BundleItem.use`).
+    BundleStarted,
     /// The player now rides this vehicle.
     Mounted(u32),
     CartPlaced,
@@ -47,6 +49,11 @@ pub enum Used {
         at: DVec3,
     },
     MapCreated,
+    /// R15c (AUT-04c): a filled map toggled a banner's marker
+    /// (`MapItem.useOn`).
+    MapBanner {
+        cell: IVec3,
+    },
     /// A cushion was set down at this position (`CushionItem.useOn`).
     CushionPlaced {
         at: DVec3,
@@ -98,15 +105,25 @@ pub enum Used {
     },
     PotionThrown {
         from: DVec3,
+        /// v1.0 second gap round R16: a lingering potion (its own throw sound).
+        lingering: bool,
     },
     EyeReleased {
         from: DVec3,
     },
     ProjectileThrown {
         from: DVec3,
+        /// v1.0 second gap round R16: what was thrown (its own throw sound).
+        item: Item,
     },
     /// A wind charge left the hand (`WIND_CHARGE_THROW`).
     WindChargeThrown {
+        from: DVec3,
+    },
+    /// v1.0 final Track F4: a goat horn blown (`InstrumentItem.use`): its
+    /// instrument (Java registry index) and the player's position.
+    HornPlayed {
+        instrument: u8,
         from: DVec3,
     },
     /// An item was used on an active vault: `unlocked` with a key, else
@@ -167,9 +184,12 @@ pub enum Used {
         cell: IVec3,
     },
     /// Flint and steel lit `cell`; `portal` if it opened a Nether portal.
+    /// v1.0 gap Track 8f: `charge` when a fire charge did
+    /// (`FireChargeItem.playSound`'s `FIRECHARGE_USE`).
     Ignited {
         cell: IVec3,
         portal: bool,
+        charge: bool,
     },
     /// Flint and steel struck without lighting anything.
     FlintFizzled,
@@ -186,9 +206,11 @@ pub enum Used {
     Waxed {
         cell: IVec3,
     },
-    /// An axe removed wax or scraped copper back one oxidation stage.
+    /// An axe removed wax (`wax_off`) or scraped copper back one oxidation
+    /// stage.
     Scraped {
         cell: IVec3,
+        wax_off: bool,
     },
     Tilled {
         cell: IVec3,
@@ -257,9 +279,9 @@ impl PlayerSession {
     pub fn block_takes_use(&self, slot: usize, world: &World, sneaking: bool) -> bool {
         let held = self.inventory.get(slot).map(|s| s.item);
         let Some((pos, _)) = self.block_target(world) else { return false };
+        // v1.0 R15b (ENV-01b): riders too (`useItemOn` has no vehicle check).
         if world.get_block(pos).and_then(crate::world::copper_golem_statue::decode).is_some() {
-            return self.player.vehicle.is_none()
-                && !(sneaking && (held.is_some() || self.inventory.offhand.is_some()));
+            return !(sneaking && (held.is_some() || self.inventory.offhand.is_some()));
         }
         crate::content::interaction::block_use_precedes_stack(
             world,
@@ -302,6 +324,26 @@ impl PlayerSession {
         if !self.player.pos.is_finite() || !self.player.yaw.is_finite() || !self.player.pitch.is_finite() {
             return Err("player view is unavailable");
         }
+        // v1.0 R15b (ENV-01b): `Minecraft.startUseItem` does nothing while
+        // the hands steer a boat.
+        if self.player.hands_busy {
+            return Err("hands are busy steering");
+        }
+        // R15c (ENV-01b): a rider's pick skips its own vehicle
+        // ([`Entities::rider_pick`]) for the whole use.
+        entities.rider_pick = self.player.vehicle;
+        let result = self.use_held_picked(slot, world, entities, ctx);
+        entities.rider_pick = None;
+        result
+    }
+
+    fn use_held_picked(
+        &mut self,
+        slot: usize,
+        world: &mut World,
+        entities: &mut Entities,
+        ctx: &UseContext,
+    ) -> Result<Option<Use>, &'static str> {
         let mut tool_broken = None;
         let mut off_hand = false;
         // Try the main hand first, including its empty-hand entity uses.
@@ -321,7 +363,6 @@ impl PlayerSession {
         if used.is_none()
             && !main_holds_use
             && self.inventory.offhand.is_none()
-            && self.player.vehicle.is_none()
             && let Some(index) = self.mob_target(world, entities)
             && entities.return_copper_golem_cargo(index, self.player.pos)
         {
@@ -338,6 +379,9 @@ impl PlayerSession {
             self.inventory.swap_offhand(slot);
             if result.as_ref().is_ok_and(|u| *u == Some(Used::BrushStarted)) {
                 self.brushing.off = true;
+            }
+            if result.as_ref().is_ok_and(|u| *u == Some(Used::BundleStarted)) {
+                self.bundle_use.off = true;
             }
             match result {
                 Ok(u) => {
@@ -406,8 +450,10 @@ impl PlayerSession {
         if let Some(u) = used {
             self.item_use_event(world, entities, u);
         }
-        // Riders use items (Java `Item.use` has no vehicle check) but not blocks.
-        if used.is_none() && self.player.vehicle.is_none() {
+        // v1.0 R15b (ENV-01b): riders use blocks too (doors, chests, levers):
+        // `startUseItem`'s `useItemOn` has no vehicle check, only
+        // `isHandsBusy` (above).
+        if used.is_none() {
             used = self.use_block(slot, world, entities, ctx, tool_broken)?;
         }
         Ok(used)
@@ -471,7 +517,7 @@ impl PlayerSession {
                     // `HangingEntityItem` / `ArmorStandItem.useOn`.
                     D::Placed(_) => E::EntityPlace,
                     // `ItemFrame.interact`.
-                    D::ItemAdded | D::ItemRotated | D::ItemRemoved => E::BlockChange,
+                    D::ItemAdded { .. } | D::ItemRotated { .. } | D::ItemRemoved { .. } => E::BlockChange,
                     _ => return,
                 };
                 world.emit_game_event(at, event, source, None);
@@ -493,15 +539,17 @@ impl PlayerSession {
             Used::Bucket(B::Filled { at, .. } | B::BottleFilled { at }) => {
                 (at.as_dvec3() + DVec3::splat(0.5), E::FluidPickup)
             }
-            Used::Bucket(B::Poured { at, .. } | B::Released { at }) => {
+            Used::Bucket(B::Poured { at, .. } | B::Released { at, .. }) => {
                 (at.as_dvec3() + DVec3::splat(0.5), E::FluidPlace)
             }
-            Used::ProjectileThrown { from }
+            Used::ProjectileThrown { from, .. }
             | Used::PearlThrown { from }
-            | Used::PotionThrown { from }
+            | Used::PotionThrown { from, .. }
             | Used::EyeReleased { from }
             | Used::RocketLaunched { from }
             | Used::WindChargeThrown { from } => (from, E::ProjectileShoot),
+            // `InstrumentItem.play`: `instrument_play` at the player.
+            Used::HornPlayed { from, .. } => (from, E::InstrumentPlay),
             Used::Rod { from, .. } => {
                 // `FishingRodItem.use`: a cast leaves a bobber out.
                 let cast = entities.bobbers.iter().any(|b| b.owner == self.id);
@@ -538,15 +586,44 @@ impl PlayerSession {
     ) -> Result<Option<Used>, &'static str> {
         let creative = self.mode.is_creative();
         let clicks = survival_items::Reach { block: self.block_reach(), entity: self.entity_reach() };
-        if let Some(id) = self.player.vehicle {
-            if entities.boost_mount(self.id, &mut self.inventory, slot, creative) {
-                return Ok(Some(Used::Boosted));
-            }
-            if entities.vehicle_slots(id).is_some_and(|slots| !slots.is_empty()) {
-                return Ok(Some(Used::OpenVehicle(id)));
-            }
-            return Ok(None);
+        // v1.0 second gap round R15: a rider's click boosts a mount or
+        // passes to the held item (buckets included); the vehicle's store
+        // opens from the inventory key ([`Entities::ridden_store`]), as in
+        // Java, where a ridden horse's `mobInteract` passes.
+        let riding = self.player.vehicle.is_some();
+        if riding && entities.boost_mount(self.id, &mut self.inventory, slot, creative) {
+            return Ok(Some(Used::Boosted));
         }
+        // R15c (ENV-01b): otherwise a rider uses whatever else the crosshair
+        // picks (feeding, trading, leashing, shearing): `startUseItem` has
+        // no vehicle check, and the pick skips the rider's own vehicle.
+        self.use_other_entity(slot, world, entities, ctx, tool_broken, creative, clicks, riding)
+    }
+
+    /// R15d (ENV-01b): the old vehicle's `stopRiding` when a rider boards
+    /// another: it lets go and posts `entity_dismount` from the rider, before
+    /// the new vehicle's `entity_mount` (`Used::Mounted`).
+    fn leave_old_vehicle(&mut self, world: &mut World, entities: &mut Entities, old: Option<u32>) {
+        if let Some(at) = old.and_then(|old| entities.leave_vehicle(self.id, old)) {
+            let source = crate::world::vibration::EventSource::player(self.id, self.player.sneaking);
+            world.emit_game_event(at, crate::world::vibration::GameEvent::EntityDismount, source, None);
+        }
+    }
+
+    /// The rest of [`Self::use_entity`], with the rider's own vehicle out of
+    /// the pick. A rider boards another vehicle from its seat (R15d).
+    #[allow(clippy::too_many_arguments)]
+    fn use_other_entity(
+        &mut self,
+        slot: usize,
+        world: &mut World,
+        entities: &mut Entities,
+        ctx: &UseContext,
+        tool_broken: &mut Option<Item>,
+        creative: bool,
+        clicks: survival_items::Reach,
+        riding: bool,
+    ) -> Result<Option<Used>, &'static str> {
         let (eye, dir) = (self.player.eye(), self.player.forward().as_dvec3());
         let reach = crate::entity::minecart::interaction_reach(world, eye, dir, self.entity_reach());
         if let Some(id) = entities.vehicle_container(eye, dir, reach)
@@ -592,8 +669,12 @@ impl PlayerSession {
         ) {
             return Ok(Some(Used::Animal));
         }
+        // R15d (ENV-01b): a rider boards another vehicle from its seat,
+        // leaving the old one first (`Entity.startRiding`'s `stopRiding`).
+        let old = self.player.vehicle.filter(|_| riding);
         if entities.use_mount(eye, dir, reach, self.id, &mut self.inventory, slot, creative) {
-            if let Some(id) = entities.mount_for_player(self.id) {
+            if let Some(id) = entities.mount_for_player_except(self.id, old) {
+                self.leave_old_vehicle(world, entities, old);
                 self.player.vehicle = Some(id);
                 return Ok(Some(Used::Mounted(id)));
             }
@@ -607,7 +688,7 @@ impl PlayerSession {
         }
         // v1.0 Track 6: a boat's lead (`Entity.interact`) before boarding it.
         let held = self.inventory.get(slot).map(|s| s.item);
-        if let Some(used) = entities.use_boat_leash(eye, dir, reach, self.id, held, creative) {
+        if let Some(used) = entities.use_boat_leash(eye, dir, reach, self.id, held, creative, ctx.sneaking) {
             if used && !creative {
                 self.inventory.take_one(slot);
             }
@@ -617,6 +698,7 @@ impl PlayerSession {
         let sneaking_at_cushion = ctx.sneaking
             && entities.cart_ray(eye, dir, reach).is_some_and(|i| entities.minecarts[i].kind.cushion().is_some());
         if !sneaking_at_cushion && let Some(id) = entities.mount_cart(eye, dir, reach, self.id) {
+            self.leave_old_vehicle(world, entities, old);
             self.player.vehicle = Some(id);
             return Ok(Some(Used::Mounted(id)));
         }
@@ -654,7 +736,16 @@ impl PlayerSession {
                 .merchant(id)
                 .and_then(|m| m.villager.as_ref())
                 .is_some_and(|v| v.offers.iter().any(Option::is_some));
-            return Ok(Some(if offers { Used::OpenMerchant(id) } else { Used::MerchantRefused }));
+            if !offers {
+                // v1.0 gap Track 7f: `setUnhappy`, the refusal's head shake.
+                entities.refuse_trade(id);
+                return Ok(Some(Used::MerchantRefused));
+            }
+            return Ok(Some(Used::OpenMerchant(id)));
+        }
+        // v1.0 gap Track 7f: a villager child shakes its head at any use.
+        if !ctx.sneaking && entities.pester_child(world, eye, dir, self.entity_reach()) {
+            return Ok(Some(Used::MerchantRefused));
         }
         if let Some(index) = self.mob_target(world, entities)
             && let Some(item) = self.inventory.get(slot).map(|s| s.item)
@@ -696,6 +787,13 @@ impl PlayerSession {
         // the book (`Player.openItemGui`).
         if self.inventory.get(slot).is_some_and(|s| matches!(s.item, Item::WRITABLE_BOOK | Item::WRITTEN_BOOK)) {
             return Ok(Some(Used::OpenBook { slot }));
+        }
+        // v1.0 gap track 6: `BundleItem.use` starts using the bundle; held
+        // use then throws its contents out (`session::bundles`).
+        if self.inventory.get(slot).is_some_and(|s| crate::content::bundle::is_bundle(s.item))
+            && self.start_bundle_use(slot, entities)
+        {
+            return Ok(Some(Used::BundleStarted));
         }
         if self.inventory.get(slot).is_some_and(|s| s.item == Item::MAP) {
             let pos = self.player.pos.floor().as_ivec3();
@@ -779,14 +877,14 @@ impl PlayerSession {
             if survival {
                 self.inventory.take_one(slot);
             }
-            return Ok(Some(Used::PotionThrown { from: eye }));
+            return Ok(Some(Used::PotionThrown { from: eye, lingering: true }));
         }
         if let Some(potion) = held.as_splash_potion() {
             entities.throw_potion(self.id, potion, eye, dir, carry);
             if survival {
                 self.inventory.take_one(slot);
             }
-            return Ok(Some(Used::PotionThrown { from: eye }));
+            return Ok(Some(Used::PotionThrown { from: eye, lingering: false }));
         }
         if held == Item::EYE_OF_ENDER
             && !target.and_then(|(pos, _)| world.get_block(pos)).is_some_and(|b| b.base() == Block::END_PORTAL_FRAME)
@@ -795,7 +893,11 @@ impl PlayerSession {
                 return Err("eyes of ender only find strongholds in the overworld");
             }
             let from = self.player.pos + DVec3::Y * (crate::player::SHAPE.height * 0.5);
-            let stronghold = world.generator.strongholds.nearest(from.floor().as_ivec3()).ok_or("no stronghold")?;
+            let stronghold = world
+                .generator
+                .strongholds
+                .nearest(&*world.generator, from.floor().as_ivec3())
+                .ok_or("no stronghold")?;
             entities.release_eye(from, stronghold.as_dvec3());
             if survival {
                 self.inventory.take_one(slot);
@@ -816,8 +918,18 @@ impl PlayerSession {
             }
             return Ok(Some(Used::WindChargeThrown { from: eye }));
         }
+        // v1.0 final Track F4: `InstrumentItem.use` plays the instrument
+        // and puts every goat horn on its 140-tick cooldown.
+        if let Some(instrument) = crate::content::goat_horn::instrument(held) {
+            if self.vitals.horn_cooldown > 0.0 {
+                return Err("goat horn cooling down");
+            }
+            self.vitals.horn_cooldown = crate::content::goat_horn::cooldown_seconds();
+            self.start_tooting();
+            return Ok(Some(Used::HornPlayed { instrument, from: self.player.pos }));
+        }
         if survival_items::throw_held(&self.player, &mut self.inventory, slot, creative, self.id, entities) {
-            return Ok(Some(Used::ProjectileThrown { from: eye }));
+            return Ok(Some(Used::ProjectileThrown { from: eye, item: held }));
         }
         let luck = self.vitals.effects.luck();
         if let Some(broke) =
@@ -976,14 +1088,14 @@ impl PlayerSession {
             // `FlintAndSteelItem` / `FireChargeItem.useOn`: lighting a candle,
             // candle cake or campfire changes it; fire beside is placed.
             Used::Ignited { cell, .. } => {
-                let fire = world.get_block(cell).is_some_and(|b| b.is_fire() || b == Block::NETHER_PORTAL);
+                let fire = world.get_block(cell).is_some_and(|b| b.is_fire() || b.is_nether_portal());
                 (cell, if fire { E::BlockPlace } else { E::BlockChange }, source, None)
             }
             // `BlockTransformer.transformBlock` (shovels, axes, hoes) and
             // `HoneycombItem` / `SignBlock` waxing: the new state.
             Used::Path { cell }
             | Used::Stripped { cell }
-            | Used::Scraped { cell }
+            | Used::Scraped { cell, .. }
             | Used::Tilled { cell }
             | Used::Waxed { cell }
             | Used::SignInked { cell, .. } => (cell, E::BlockChange, source, state(world, cell)),
@@ -1041,9 +1153,9 @@ impl PlayerSession {
                 // `RespawnAnchorBlock.charge`.
                 U::PotPlanted
                 | U::PotEmptied
-                | U::PotFilled
+                | U::PotFilled { .. }
                 | U::FoodPlaced
-                | U::Lit
+                | U::Lit { .. }
                 | U::Doused
                 | U::AnchorCharged => (cell, E::BlockChange, source, state(world, cell)),
                 // `CauldronInteractions`: none of them names the player.
@@ -1148,6 +1260,12 @@ impl PlayerSession {
             && (held.is_none() || world.redstone_usable(pos))
             && world.use_redstone_by(pos, source)
         {
+            // v1.0 final track F3: the bell shakes from the face struck.
+            if world.get_block(pos).is_some_and(|b| b.base() == Block::BELL)
+                && let Some(face) = world.bell_hit_face(pos, self.player.eye(), self.player.forward().as_dvec3())
+            {
+                world.shake_bell(pos, face);
+            }
             return Ok(Some(Used::Redstone { cell: pos }));
         }
         world.touch_redstone_ore(pos);
@@ -1231,7 +1349,7 @@ impl PlayerSession {
                     if b == Block::CRAFTING_TABLE
                         || crate::world::furnace::is_furnace(b)
                         || crate::world::chest::is_chest(b)
-                        || b == Block::BREWING_STAND
+                        || b.is_brewing_stand()
                         || b == Block::ENCHANTING_TABLE
                         || b.is_anvil()
                         || b.base() == Block::GRINDSTONE
@@ -1307,22 +1425,50 @@ impl PlayerSession {
             } else {
                 wear(self, 1, tool_broken);
             }
-            return Ok(Some(Used::Ignited { cell: pos, portal: false }));
+            return Ok(Some(Used::Ignited { cell: pos, portal: false, charge: held == Some(Item::FIRE_CHARGE) }));
+        }
+        // `TntBlock.useItemOn`: flint and steel or a fire charge primes TNT
+        // in the player's name (`prime(level, pos, player, ..)`, v1.0 gap
+        // Track 8e), the charge used up outside creative.
+        if matches!(held, Some(Item::FLINT_AND_STEEL | Item::FIRE_CHARGE))
+            && world.get_block(pos) == Some(Block::TNT)
+            && world.rules.tnt_explodes
+        {
+            world.set_block(pos, Block::AIR);
+            entities.prime_tnt(pos, false, Some(crate::entity::trident::Owner::Player(self.id)));
+            if held == Some(Item::FIRE_CHARGE) {
+                if survival {
+                    self.inventory.take_one(slot);
+                }
+            } else {
+                wear(self, 1, tool_broken);
+            }
+            return Ok(Some(Used::TntPrimed { cell: pos }));
         }
         if held == Some(Item::FLINT_AND_STEEL) {
-            if world.get_block(pos) == Some(Block::TNT) && world.rules.tnt_explodes {
-                world.set_block(pos, Block::AIR);
-                entities.prime_tnt(pos, false);
-                wear(self, 1, tool_broken);
-                return Ok(Some(Used::TntPrimed { cell: pos }));
-            }
             let at = pos + normal;
             if !world.ignite(at) {
                 return Ok(Some(Used::FlintFizzled));
             }
             wear(self, 1, tool_broken);
-            let portal = world.get_block(at) == Some(Block::NETHER_PORTAL);
-            return Ok(Some(Used::Ignited { cell: at, portal }));
+            let portal = world.get_block(at).is_some_and(Block::is_nether_portal);
+            return Ok(Some(Used::Ignited { cell: at, portal, charge: false }));
+        }
+        // v1.0 gap Track 8f: `FireChargeItem.useOn` sets fire in the cell
+        // beside the clicked face where `BaseFireBlock.canBePlacedAt` allows
+        // (lighting a portal frame there too), the charge used up outside
+        // creative; where fire can't go it does nothing and keeps the
+        // charge (`InteractionResult.FAIL`).
+        if held == Some(Item::FIRE_CHARGE) {
+            let at = pos + normal;
+            if !world.ignite(at) {
+                return Ok(None);
+            }
+            if survival {
+                self.inventory.take_one(slot);
+            }
+            let portal = world.get_block(at).is_some_and(Block::is_nether_portal);
+            return Ok(Some(Used::Ignited { cell: at, portal, charge: true }));
         }
         if let Some(used) = self.use_item_on(slot, world, entities, pos, normal, tool_broken) {
             return Ok(Some(used));
@@ -1441,6 +1587,19 @@ impl PlayerSession {
         if self.lock_compass(world, entities, slot, pos) {
             return Some(Used::CompassLocked { cell: pos });
         }
+        // R15c (AUT-04c): `MapItem.useOn`: a filled map used on a banner
+        // toggles its marker (`toggleBanner`); a refusal fails the use.
+        if item == Item::FILLED_MAP
+            && let Some(banner) = crate::world::colour_blocks::banner::decode(block.0)
+        {
+            let id = self.inventory.get(slot)?.map_id;
+            if let Some(data) = id.and_then(|id| world.maps.maps.get_mut(&id))
+                && !data.toggle_banner(pos, banner.colour)
+            {
+                return None;
+            }
+            return Some(Used::MapBanner { cell: pos });
+        }
         if item == Item::HONEYCOMB && world.wax_copper(pos) {
             if survival {
                 self.inventory.take_one(slot);
@@ -1473,9 +1632,14 @@ impl PlayerSession {
             return Some(Used::Stripped { cell: pos });
         }
         // The axe's copper `scrape` transformer (Java's block_transformer/axe.json).
-        if tool == Some(ToolKind::Axe) && world.scrape_copper(pos) {
-            wear(self);
-            return Some(Used::Scraped { cell: pos });
+        if tool == Some(ToolKind::Axe) {
+            // R4: whether the axe takes wax off (`AXE_WAX_OFF`) or scrapes
+            // (`AXE_SCRAPE`).
+            let wax_off = crate::world::copper::waxed(block);
+            if world.scrape_copper(pos) {
+                wear(self);
+                return Some(Used::Scraped { cell: pos, wax_off });
+            }
         }
         if tool == Some(ToolKind::Hoe) {
             if matches!(block, Block::GRASS | Block::DIRT) && open_above && world.set_block(pos, Block::FARMLAND) {
@@ -1494,7 +1658,7 @@ impl PlayerSession {
                 return Some(Used::Carved { cell: pos });
             }
         }
-        if item == Item::BONE_MEAL && world.apply_bone_meal(pos) {
+        if item == Item::BONE_MEAL && world.use_bone_meal(pos) {
             if survival {
                 self.inventory.take_one(slot);
             }
@@ -1579,7 +1743,10 @@ impl PlayerSession {
             return None;
         }
         let item = picked_item(b);
-        let statue = world.copper_golem_statue_item(pos);
+        // v1.0 second gap round R5: a decorated pot picks with its sides
+        // (`DecoratedPotBlock.getCloneItemStack`), matched component for
+        // component like a statue.
+        let statue = world.copper_golem_statue_item(pos).or_else(|| world.pot_item_at(pos));
         let found = if let Some(stack) = statue {
             self.inventory.slots.iter().position(|s| s.is_some_and(|s| s.stacks_with(&stack)))
         } else {

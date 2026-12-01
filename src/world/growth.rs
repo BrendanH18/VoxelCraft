@@ -7,7 +7,7 @@
 use glam::{DVec3, IVec3};
 
 use super::World;
-use super::block::{Block, Wood};
+use super::block::Block;
 use super::chunk::{CHUNK_BITS, CHUNK_SIZE_I, chunk_of};
 use super::noise::splitmix64;
 use crate::inventory::Stack;
@@ -18,6 +18,54 @@ use crate::item::{Item, ToolKind};
 const TICKS_PER_SECTION: f64 = 60.0;
 /// Leaves farther than this (in steps through leaves) from a log decay.
 const LEAF_REACH: i32 = 6;
+
+/// v1.0 gap Track 2h: where `BoneMealItem.addGrowthParticles` (level event
+/// 1505) puts its happy-villager particles, by the block there after the
+/// bone meal: `BonemealableBlock.getType` and `getParticlePos`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoneMealKind {
+    /// `NEIGHBOR_SPREADER` (grass, nylium, netherrack, moss and pale moss):
+    /// spread over the blocks above.
+    Spreader,
+    /// The water block (seagrass grows from it), spread from it.
+    Water,
+    /// `GROWER`: within its own cell.
+    Grower,
+    /// `GROWER` with its particles in the cell below (rooted dirt,
+    /// mangrove leaves).
+    GrowerBelow,
+}
+
+/// v1.0 gap Track 2h: the [`BoneMealKind`] of `b`, or none when Java's
+/// block isn't a `BonemealableBlock` (no particles): air, full blocks such
+/// as the logs a sapling became, the torchflower a crop grew into, and the
+/// double plants (`DoublePlantBlock`: tall grass, large fern, tall
+/// seagrass) short grass and seagrass become. Other plants and shaped
+/// growers count as growers: the game reads the block's render kind
+/// (crossed planes or a shape) in place of Java's class.
+pub fn bone_meal_kind(b: Block) -> Option<BoneMealKind> {
+    use super::block::RenderKind;
+    use super::overworld_blocks as ob;
+    if b == Block::GRASS
+        || super::nether_biome_blocks::is_nylium(b)
+        || b == Block::NETHERRACK
+        || b == ob::MOSS_BLOCK
+        || b == ob::PALE_MOSS_BLOCK
+    {
+        return Some(BoneMealKind::Spreader);
+    }
+    if b.is_water() && !super::bubble::is_column(b) {
+        return Some(BoneMealKind::Water);
+    }
+    if b == ob::ROOTED_DIRT || b.base() == ob::MANGROVE_LEAVES {
+        return Some(BoneMealKind::GrowerBelow);
+    }
+    let double_plant = (2049..=2052).contains(&b.0) || b == ob::TALL_SEAGRASS || b == ob::TALL_SEAGRASS_TOP;
+    if b == Block::AIR || double_plant || b == super::sniffer_plants::TORCHFLOWER {
+        return None;
+    }
+    matches!(b.kind(), RenderKind::Cross | RenderKind::Shaped).then_some(BoneMealKind::Grower)
+}
 
 /// One in this many random ticks ages nether wart (Java's rate).
 const WART_GROWTH: u64 = 10;
@@ -88,6 +136,7 @@ fn growth_rule(b: Block) -> RandomRule {
         b if matches!(super::gen5_blocks::spike_of(b), Some((true, _, _))) => RandomRule::Speleothem,
         b if (1600..=1687).contains(&b.0) => RandomRule::NetherFlora,
         b if (super::overworld_blocks::FIRST..=super::overworld_blocks::LAST).contains(&b.canonical().0)
+            || super::overworld_blocks::is_thin_bamboo(b.canonical().0)
             || (2150..=2157).contains(&b.0)
             || (2160..=2164).contains(&b.canonical().0) =>
         {
@@ -107,13 +156,6 @@ fn random_rule(b: Block) -> RandomRule {
     let rules = RULES
         .get_or_init(|| (0..super::block::STATE_CAPACITY as u16).map(|id| classify_random_rule(Block(id))).collect());
     rules.get(b.0 as usize).copied().unwrap_or_else(|| classify_random_rule(b))
-}
-
-/// Java 26.3 `TreeGrower.DARK_OAK` and `PALE_OAK` have only a 2x2 (mega)
-/// feature, so a lone sapling of either can never grow.
-fn needs_two_by_two(sapling: Block) -> bool {
-    let sapling = sapling.base();
-    sapling == super::overworld_blocks::DARK_OAK_SAPLING || sapling == super::overworld_blocks::PALE_OAK_SAPLING
 }
 
 impl World {
@@ -205,6 +247,12 @@ impl World {
         // `copy_components` from the banner's block entity.
         if let Some(stack) = self.banner_drop(p, block) {
             self.drops.push((p, stack));
+            return;
+        }
+        // v1.0 second gap round R5: a pot with its sides, or its sides once
+        // cracked.
+        if let Some(stacks) = self.pot_drops(p, block) {
+            self.drops.extend(stacks.into_iter().map(|s| (p, s)));
             return;
         }
         // v0.16 Track B: the box with its contents (`copy_components`).
@@ -417,8 +465,9 @@ impl World {
             return;
         }
         // A storage chunk contains eight Java 16³ sections. Tick only the
-        // sections whose horizontal Java chunk is block-ticking; the boundary
-        // may split a storage chunk in half.
+        // sections whose horizontal Java chunk is entity-ticking (v1.0 round
+        // 2 R1; block-ticking before); the boundary may split a storage chunk
+        // in half.
         let mut chunks: Vec<_> = match self.activity.block_columns() {
             // Only storage columns that reach the block-ticking border, not every loaded chunk.
             Some(bounds) => {
@@ -462,7 +511,11 @@ impl World {
                     for sx in 0..2 {
                         let corner = IVec3::new(sx, sy, sz) * 16;
                         let base = cpos * CHUNK_SIZE_I + corner;
-                        if !self.activity.contains(base, true) {
+                        // v1.0 round 2 R1: `ChunkMap.forEachBlockTickingChunk`
+                        // walks `forEachEntityTickingChunk`: random ticks reach
+                        // entity-ticking chunks (level 31), not the block-ticking
+                        // ring beyond them.
+                        if !self.activity.contains(base, false) {
                             continue;
                         }
                         for _ in 0..n {
@@ -521,7 +574,15 @@ impl World {
             RandomRule::GlowingOre => self.extinguish_ore(p, b),
             RandomRule::Cane => self.tick_cane(p, b),
             RandomRule::Eyeblossom => {
-                self.tick_eyeblossom(p, b);
+                // R16b: a random tick's change plays the long switch sound.
+                if self.tick_eyeblossom(p, b) {
+                    let cue = if b == super::eyeblossom::CLOSED {
+                        crate::event_cues::Cue::EyeblossomOpenLong
+                    } else {
+                        crate::event_cues::Cue::EyeblossomCloseLong
+                    };
+                    self.cue_sound(p.as_dvec3() + glam::DVec3::splat(0.5), cue);
+                }
             }
             RandomRule::Copper => self.tick_copper(p, b),
             RandomRule::Statue => self.tick_copper_golem_statue(p, b),
@@ -625,108 +686,43 @@ impl World {
         self.grow_tree(p)
     }
 
-    /// Grows the sapling at `p` into a tree if there's room for its trunk.
-    /// Leaves only fill air, like world generation. Returns whether it grew.
-    pub fn grow_tree(&mut self, mut p: IVec3) -> bool {
-        let Some(sapling) = self.get_block(p) else { return false };
-        if needs_two_by_two(sapling) {
-            let Some(corner) = self.two_by_two_corner(p, sapling) else { return false };
-            p = corner;
-        }
-        // Four spruce or jungle saplings in a 2x2 grow the giant tree.
-        let mut giant = false;
-        if matches!(sapling.base(), Block::SPRUCE_SAPLING | Block::JUNGLE_SAPLING)
-            && let Some(corner) = self.two_by_two_corner(p, sapling)
-        {
-            (p, giant) = (corner, true);
-        }
-        let v = self.roll() as u32;
-        let mut blocks = Vec::new();
-        let ground = p - IVec3::Y;
-        let Some(wood) = sapling.wood().filter(|_| sapling.is_sapling()) else { return false };
-        let sapling = sapling.base();
-        let spruce = giant && wood == Wood::Spruce;
-        match wood {
-            Wood::Spruce if giant => {
-                super::trees::mega_spruce_v2(ground, v, v & 0x100 != 0, &mut |q, b| blocks.push((q, b)))
-            }
-            Wood::Jungle if giant => super::trees::mega_jungle_v2(ground, v, &mut |q, b| blocks.push((q, b))),
-            // v1.0 Track 4: `TreeGrower.PALE_OAK` grows `pale_oak_bonemeal`.
-            Wood::PaleOak => {
-                super::pale_garden::pale_oak_bonemeal(ground, u64::from(v), &mut |q, b| blocks.push((q, b)))
-            }
-            _ => super::trees::tree(wood, ground, v, &mut |q, b| blocks.push((q, b))),
-        }
-        let room = blocks.iter().filter(|(_, b)| b.is_log()).all(|&(q, _)| {
-            q == p
-                || self
-                    .get_block(q)
-                    .is_some_and(|b| b.base() == sapling || b == Block::AIR || b.is_replaceable() || b.is_leaves())
-        });
-        if !room {
-            return false;
-        }
-        // TreeGrower chooses the 5% bee feature only with a flower in its
-        // 5 x 3 x 5 search, for oak, birch and cherry saplings.
-        let bee_nest = if matches!(wood, Wood::Oak | Wood::Birch | Wood::Cherry)
-            && (-1..=1).any(|dy| {
-                (-2..=2).any(|dx| {
-                    (-2..=2)
-                        .any(|dz| self.get_block(p + IVec3::new(dx, dy, dz)).is_some_and(super::bees::sapling_flower))
-                })
-            }) {
-            super::bees::decorate_tree_with_chance(&blocks, self.roll(), 0.05)
-        } else {
-            None
-        };
-        for (q, b) in blocks {
-            let free = self.get_block(q).is_some_and(|cur| cur == Block::AIR || (b.is_log() && !cur.is_log()));
-            if free {
-                self.edit(q, b, false);
-            }
-        }
-        if let Some((q, b)) = bee_nest
-            && self.get_block(q) == Some(Block::AIR)
-            && self.get_block(q + IVec3::Z) == Some(Block::AIR)
-        {
-            self.edit(q, b, false);
-            self.populate_bee_nest(q);
-        }
-        let trunk: &[(i32, i32)] =
-            if giant || needs_two_by_two(sapling) { &[(0, 0), (1, 0), (0, 1), (1, 1)] } else { &[(0, 0)] };
-        for &(dx, dz) in trunk {
-            let soil = ground + IVec3::new(dx, 0, dz);
-            if self.get_block(soil) == Some(Block::GRASS) || self.get_block(soil).is_some_and(Block::is_farmland) {
-                self.edit(soil, Block::DIRT, false);
-            }
-        }
-        if spruce {
-            // A giant spruce leaves podzol and a little coarse dirt around it.
-            for (soil, b) in super::trees::podzol_disc(ground, v) {
-                if matches!(self.get_block(soil), Some(Block::GRASS | Block::DIRT | Block::SNOWY_GRASS)) {
-                    self.edit(soil, b, false);
-                }
-            }
-        }
-        true
-    }
-
-    /// Java's `TreeGrower.findTwoByTwoSaplingPos`: the north-west corner of
-    /// the first complete 2x2 of `sapling` containing `p`, trying x and then
-    /// z offsets from 0 down to -1.
-    fn two_by_two_corner(&self, p: IVec3, sapling: Block) -> Option<IVec3> {
-        [0, -1].into_iter().flat_map(|x| [0, -1].map(move |z| p + IVec3::new(x, 0, z))).find(|&q| {
-            [IVec3::ZERO, IVec3::X, IVec3::Z, IVec3::X + IVec3::Z]
-                .into_iter()
-                .all(|d| self.get_block(q + d).is_some_and(|b| b.base() == sapling.base()))
-        })
+    /// Grows the sapling at `p` into a tree: Java's `TreeGrower.growTree`
+    /// with its configured features (v1.0 second gap round R7c,
+    /// [`super::java_growth`]). Returns whether it grew.
+    pub fn grow_tree(&mut self, p: IVec3) -> bool {
+        self.grow_java_tree(p)
     }
 
     /// Bone meal on the block at `p`: crops grow 2-5 stages, saplings have a
     /// 45% chance to grow, and grass sprouts tall grass and flowers around.
     /// Returns whether the bone meal was used.
+    /// v1.0 gap Track 2h: bone meal used at `p` by anyone (a player, a
+    /// dispenser, a farmer's `UseBonemeal`): [`World::apply_bone_meal`],
+    /// then level event 1505 when it grew something: the happy-villager
+    /// particles and the bone meal sound (queued for the game).
+    pub fn use_bone_meal(&mut self, p: IVec3) -> bool {
+        if !self.apply_bone_meal(p) {
+            return false;
+        }
+        self.particles.push(crate::particles::Request::Growth { cell: p, count: 15, bone_meal: true });
+        if self.bone_meal_sounds.len() < 256 {
+            self.bone_meal_sounds.push(p);
+        }
+        true
+    }
+
+    /// v1.0 gap Track 2h: where bone meal was used since the last call
+    /// (level event 1505's `BONE_MEAL_USE`).
+    pub fn take_bone_meal_sounds(&mut self) -> Vec<IVec3> {
+        std::mem::take(&mut self.bone_meal_sounds)
+    }
+
     pub fn apply_bone_meal(&mut self, p: IVec3) -> bool {
         let Some(b) = self.get_block(p) else { return false };
+        // R7c: `MushroomBlock` grows its huge mushroom (Java's feature).
+        if b == Block::RED_MUSHROOM || b == Block::BROWN_MUSHROOM {
+            return self.mushroom_bone_meal(p, b);
+        }
         if let Some(used) = self.sniffer_bone_meal(p, b) {
             return used;
         }
@@ -766,7 +762,7 @@ impl World {
             // Java's `SaplingBlock.isValidBonemealTarget` is `TreeGrower.canGrow`:
             // a dark or pale oak sapling outside a 2x2 keeps the bone meal.
             b if b.is_sapling() => {
-                if needs_two_by_two(b) && self.two_by_two_corner(p, b).is_none() {
+                if !self.sapling_bone_meal_target(p, b) {
                     return false;
                 }
                 if self.roll() % 100 < 45 {

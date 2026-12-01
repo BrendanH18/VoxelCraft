@@ -540,31 +540,60 @@ fn continued_mining_does_not_relight_ore_after_a_random_tick() {
     assert!(s.breaking(&w).is_some());
 }
 
+/// `ServerPlayerGameMode.handleBlockBreakAction` rejects a stop-destroy
+/// below 0.7, and `tick` (every server tick, held attack or not) destroys
+/// the block once `getDestroyProgress * (delayedTickStart + 1)` reaches one:
+/// 26.3 passes the tick the destroying started, not the ticks since.
 #[test]
-fn server_rejects_a_stop_destroy_below_the_tolerance_and_destroys_when_its_own_progress_reaches_one() {
+fn server_rejects_a_stop_destroy_below_the_tolerance_and_destroys_it_on_its_own_tick() {
     let rules = GameRules::default();
-    let (mut w, mut s, mut e) = scene(Block::DIRT, Dimension::Overworld);
     let mut shovel = Stack::new(Item::tool(ToolKind::Shovel, Tier::Diamond), 1);
     shovel.enchants = Enchants::NONE.with(Enchantment::Efficiency, 2);
-    s.inventory.slots[0] = Some(shovel);
-    assert!(matches!(s.tick_mining(0, &mut w, &mut e, &rules).unwrap(), Outcome::Hit { .. }));
-    // The player leaves the ground: the client still completes (0.87 + 0.17) but the
-    // server's `rate * (ticks + 1)` is 0.35, below `STOP_DESTROY_BLOCK`'s 0.7.
-    s.player.on_ground = false;
-    assert!(matches!(s.tick_mining(0, &mut w, &mut e, &rules).unwrap(), Outcome::Hit { progress: 0., .. }));
-    assert_eq!(w.get_block(AT), Some(Block::DIRT));
-    // Java's delayed destroy fires once `0.17 * (elapsed + 1) >= 1`.
-    let mut ticks = 0;
-    let broken = loop {
-        ticks += 1;
-        let out = s.tick_mining(0, &mut w, &mut e, &rules).unwrap();
-        if matches!(out, Outcome::Broken { .. }) || ticks > 20 {
-            break out;
+    let rejected = |server_ticks: u32| {
+        let (mut w, mut s, mut e) = scene(Block::DIRT, Dimension::Overworld);
+        s.inventory.slots[0] = Some(shovel);
+        for _ in 0..server_ticks {
+            assert!(s.tick_server_destroy(0, &mut w, &mut e, &rules).is_none());
         }
+        assert!(matches!(s.tick_mining(0, &mut w, &mut e, &rules).unwrap(), Outcome::Hit { .. }));
+        assert!(s.tick_server_destroy(0, &mut w, &mut e, &rules).is_none());
+        // The player leaves the ground: the client still completes (0.87 +
+        // 0.17) but the server's `rate * (ticks + 1)` is 0.35, below 0.7.
+        s.player.on_ground = false;
+        assert!(matches!(s.tick_mining(0, &mut w, &mut e, &rules).unwrap(), Outcome::Hit { progress: 0., .. }));
+        assert_eq!(w.get_block(AT), Some(Block::DIRT));
+        assert_eq!(s.delayed_destroy(), Some(AT));
+        // The attack is released; the server's tick runs on.
+        s.cancel_mining();
+        (w, s, e)
     };
-    assert!(matches!(broken, Outcome::Broken { cell: AT, .. }), "{broken:?}");
-    assert_eq!(ticks, 4);
+    // Started on server tick 10: 0.17 * 11 >= 1 on the next server tick.
+    let (mut w, mut s, mut e) = rejected(10);
+    let out = s.tick_server_destroy(0, &mut w, &mut e, &rules);
+    assert!(matches!(out, Some(Outcome::Broken { cell: AT, .. })), "{out:?}");
     assert_eq!(w.get_block(AT), Some(Block::AIR));
+    assert_eq!(s.delayed_destroy(), None);
+    // Started on the session's first tick: 0.17 * 1 never reaches one at
+    // this rate, held or not.
+    let (mut w, mut s, mut e) = rejected(0);
+    for _ in 0..40 {
+        assert!(s.tick_server_destroy(0, &mut w, &mut e, &rules).is_none());
+    }
+    assert_eq!(w.get_block(AT), Some(Block::DIRT));
+    // Back on the ground with Haste II the rate passes one by itself.
+    s.player.on_ground = true;
+    s.vitals.effects.add(voxelcraft::simulation::effects::Effect::Haste, 1, 200);
+    let out = s.tick_server_destroy(0, &mut w, &mut e, &rules);
+    assert!(matches!(out, Some(Outcome::Broken { cell: AT, .. })), "{out:?}");
+    // A block that goes away clears the waiting destroy, and so does a
+    // respawn's new game mode.
+    let (mut w, mut s, mut e) = rejected(0);
+    w.set_block(AT, Block::AIR);
+    assert!(s.tick_server_destroy(0, &mut w, &mut e, &rules).is_none());
+    assert_eq!(s.delayed_destroy(), None);
+    let (_, mut s, _) = rejected(0);
+    s.respawn(DVec3::new(0.5, 70.0, 0.5), 0.0, false);
+    assert_eq!(s.delayed_destroy(), None);
     // A steady rate always passes: 1.0 >= 0.7.
     let (mut w, mut s, mut e) = scene(Block::DIRT, Dimension::Overworld);
     s.inventory.slots[0] = Some(shovel);

@@ -82,11 +82,16 @@ pub enum Cue {
     CrossbowShoot,
     /// `*.celebrate`.
     Celebrate(MobKind),
+    /// v1.0 gap Track 2: `zombie.attack_wooden_door` (level event 1019) and
+    /// `zombie.break_wooden_door` (1021), played by `BreakDoorGoal` for
+    /// zombies and vindicators alike.
+    DoorAttack,
+    DoorBreak,
 }
 
 impl Cue {
     /// Every cue, for the sound bank.
-    pub const ALL: [Cue; 16] = [
+    pub const ALL: [Cue; 18] = [
         Cue::Prepare(Spell::SummonVex),
         Cue::Prepare(Spell::Fangs),
         Cue::Prepare(Spell::Wololo),
@@ -103,6 +108,8 @@ impl Cue {
         Cue::Celebrate(MobKind::Vindicator),
         Cue::Celebrate(MobKind::Evoker),
         Cue::Celebrate(MobKind::Pillager),
+        Cue::DoorAttack,
+        Cue::DoorBreak,
     ];
 
     /// A stable key for sound banks and LAN.
@@ -124,6 +131,8 @@ impl Cue {
             Cue::Celebrate(MobKind::Evoker) => "evoker.celebrate",
             Cue::Celebrate(MobKind::Pillager) => "pillager.celebrate",
             Cue::Celebrate(_) => "vindicator.celebrate",
+            Cue::DoorAttack => "zombie.attack_wooden_door",
+            Cue::DoorBreak => "zombie.break_wooden_door",
         }
     }
 
@@ -232,6 +241,17 @@ pub const FANG_BITE_AT: i32 = -8;
 pub const FANG_DAMAGE: f32 = 6.0;
 pub const FANG_INFLATE: f64 = 0.2;
 pub const FANG_SHAPE: Shape = Shape::new(0.25, 0.8);
+
+/// v1.0 second gap round R12: a bite's push on a player at `victim`.
+/// `indirectMagic(fangs, evoker)` takes `dealDefaultKnockback` away from
+/// the fangs' position (its source position: the fangs aren't a
+/// projectile); a bite with no evoker is `magic`, `#no_knockback`.
+pub(crate) fn fang_push(owned: bool, fangs: DVec3, victim: DVec3) -> crate::knockback::Hit {
+    crate::knockback::Hit {
+        pushes: [owned.then(|| crate::knockback::Push::hurt(fangs, victim)), None],
+        ..Default::default()
+    }
+}
 
 /// Where a cast puts its fangs, before each finds the ground: `(x, z,
 /// yaw in radians, warmup ticks)`, relative to the evoker at the origin,
@@ -463,7 +483,8 @@ pub enum Crossbow {
 
 /// `Vindicator.setCustomName`: this name makes it attack everything.
 pub const JOHNNY: &str = "Johnny";
-/// `BreakDoorGoal.DEFAULT_DOOR_BREAK_TIME`.
+/// `BreakDoorGoal.DEFAULT_DOOR_BREAK_TIME` (the goal itself is shared with
+/// zombies in `mob::door_break`).
 pub const DOOR_BREAK_TIME: u32 = 240;
 
 /// `VindicatorBreakDoorGoal`'s predicate: Normal or Hard, and only in an
@@ -510,8 +531,12 @@ pub struct Raider {
     pub patrol_target: Option<IVec3>,
     /// `Raider.ticksOutsideRaid` (not saved, as in Java).
     pub ticks_outside: i32,
-    /// The last player to hit it, credited as a hero if it dies in a raid.
+    /// The last player to hit it.
     pub last_player: Option<super::PlayerId>,
+    /// v1.0 second gap round R13b: the player whose damage killed it
+    /// (`Raider.die`'s `source.getEntity()`), credited as a hero if it
+    /// dies in a raid. Not saved.
+    pub killer: Option<super::PlayerId>,
     /// Its death has been handled by the raid tick.
     pub dead_seen: bool,
     /// Goal inputs from the raid tick: the active raid's centre while it is
@@ -520,8 +545,18 @@ pub struct Raider {
     /// ominous banner to fetch (`ObtainRaidLeaderBannerGoal`).
     pub raid_center: Option<IVec3>,
     pub in_village: bool,
+    /// R13b: the running `RaiderMoveThroughVillageGoal`'s home (`poiPos`),
+    /// the homes within 48 blocks the raid tick found for its `canUse` on
+    /// this full update (empty when the raid isn't valid or it has a
+    /// target), the spot its navigation walks to and its `stuck` flag.
     pub village_target: Option<IVec3>,
+    pub village_near: Vec<IVec3>,
+    pub village_walk: Option<glam::DVec3>,
+    pub village_stuck: bool,
     pub visited: Vec<IVec3>,
+    /// R13b: an active raid is within 96 blocks (`ServerLevel.isRaided`),
+    /// which lets a vindicator's paths open doors.
+    pub raided: bool,
     pub banner_target: Option<glam::DVec3>,
     /// `LongDistancePatrolGoal`: other patrollers within 16, the step a
     /// leader just chose for its companions, and the cooldown after a
@@ -529,11 +564,6 @@ pub struct Raider {
     pub companions: bool,
     pub patrol_step: Option<IVec3>,
     pub patrol_cooldown: u32,
-    /// v1.0 Track 6: a witch's `NearestHealableRaiderTargetGoal.cooldown`
-    /// in ticks, and the raider it means to heal (`setTarget`) with that
-    /// raider's position. Neither is saved, as in Java.
-    pub heal_cooldown: i32,
-    pub heal_target: Option<(u32, glam::DVec3)>,
 }
 
 impl Raider {
@@ -622,7 +652,10 @@ pub struct State {
     pub(crate) hurt_by: Option<u32>,
     pub(crate) hunted: Option<u32>,
     /// The mob target and where it stands this tick (`illager_upkeep`).
-    pub(crate) foe_at: Option<(u32, DVec3, Shape)>,
+    pub(crate) foe_at: Option<(u32, DVec3, Shape, f64)>,
+    /// R13b: the mob target is an iron golem (`Raider.aiStep` resets a
+    /// raid member's `noActionTime` while it targets a player or golem).
+    pub(crate) foe_golem: bool,
     /// `spellCastingTickCount` (saved as `spell_ticks`).
     pub spell_ticks: i32,
     /// The spell being cast (`DATA_SPELL_CASTING_ID`).
@@ -641,8 +674,6 @@ pub struct State {
     pub(crate) wololo: Option<(u32, DVec3)>,
     /// `Vindicator.isJohnny` (`johnny`).
     pub johnny: bool,
-    /// A door being broken (`BreakDoorGoal.breakTime`).
-    pub(crate) door: Option<(IVec3, u32)>,
     /// The vex's owner (`owner`), bound origin (`bound_pos`) and limited
     /// life (`life_ticks`).
     pub owner: Option<u32>,
@@ -672,6 +703,13 @@ pub struct State {
     pub(crate) actions: Vec<Action>,
     /// v0.15 Track E: where a raid or patrol goal is walking.
     pub(crate) raider_walk: Option<DVec3>,
+    /// R13b: `HoldGroundAttackGoal` is running, and the target it shouts to
+    /// the raiders within 8 blocks this tick (with `setAggressive` when
+    /// it stops), which the raid tick hands out. Neither is saved.
+    pub(crate) holding: bool,
+    pub(crate) shout: Option<(super::nether::Foe, bool)>,
+    /// R13b: the door a running `RaiderOpenDoorGoal` opened (not saved).
+    pub(crate) door_opened: Option<IVec3>,
 }
 
 impl Default for State {
@@ -684,6 +722,7 @@ impl Default for State {
             hurt_by: None,
             hunted: None,
             foe_at: None,
+            foe_golem: false,
             spell_ticks: 0,
             spell: Spell::None,
             casting: None,
@@ -693,7 +732,6 @@ impl Default for State {
             last_blind: None,
             wololo: None,
             johnny: false,
-            door: None,
             owner: None,
             bound: None,
             life: None,
@@ -713,6 +751,9 @@ impl Default for State {
             aggressive: false,
             actions: Vec::new(),
             raider_walk: None,
+            holding: false,
+            shout: None,
+            door_opened: None,
         }
     }
 }
@@ -966,9 +1007,12 @@ impl Entities {
             }
         }
         // Targets among mobs: kinds, positions and owners in one pass.
-        let view: Vec<(u32, MobKind, DVec3, Shape, bool)> =
-            self.mobs.iter().map(|m| (m.uid, m.kind, m.pos, m.shape(), m.alive() && m.simulation_active)).collect();
-        let owner_kind = |uid: Option<u32>, view: &[(u32, MobKind, DVec3, Shape, bool)]| {
+        let view: Vec<(u32, MobKind, DVec3, Shape, bool, f64)> = self
+            .mobs
+            .iter()
+            .map(|m| (m.uid, m.kind, m.pos, m.shape(), m.alive() && m.simulation_active, m.eye_height()))
+            .collect();
+        let owner_kind = |uid: Option<u32>, view: &[(u32, MobKind, DVec3, Shape, bool, f64)]| {
             uid.and_then(|u| view.iter().find(|v| v.0 == u && v.4)).map(|v| v.1)
         };
         for i in 0..self.mobs.len() {
@@ -1002,21 +1046,21 @@ impl Entities {
             } else if hunted.is_none() && full && self.rng.next_int(5) == 0 {
                 // `NearestAttackableTargetGoal` (`randomInterval` 10): the
                 // nearest it can see within its follow range.
-                let eye = pos + DVec3::Y * (self.mobs[i].shape().height * 0.85);
+                let eye = self.mobs[i].look_eye();
                 let me = &self.mobs[i];
                 hunted = self
                     .mobs
                     .iter()
                     .filter(|m| m.simulation_active && m.pos.distance_squared(pos) <= range * range)
                     .filter(|m| attackable(me, johnny, m, owner_kind(m.illager.as_ref().and_then(|t| t.owner), &view)))
-                    .filter(|m| super::mob::line_of_sight(world, eye, m.pos + DVec3::Y * (m.shape().height * 0.85)))
+                    .filter(|m| super::mob::line_of_sight(world, eye, m.look_eye()))
                     .min_by(|a, b| a.pos.distance_squared(pos).total_cmp(&b.pos.distance_squared(pos)))
                     .map(|m| m.uid);
             }
             let find = |u: Option<u32>| {
                 u.and_then(|u| view.iter().find(|v| v.0 == u && v.4))
                     .filter(|v| v.2.distance_squared(pos) <= range * range)
-                    .map(|v| (v.0, v.2, v.3))
+                    .map(|v| (v.0, v.2, v.3, v.5))
             };
             let at_hurt = find(hurt_by);
             let at_hunt = find(hunted);
@@ -1024,8 +1068,24 @@ impl Entities {
             if at_hurt.is_none() {
                 s.hurt_by = None;
             }
+            let was_hunted = s.hunted;
             s.hunted = at_hunt.map(|f| f.0);
             s.foe_at = at_hurt.or(at_hunt);
+            let foe_kind = s.foe_at.and_then(|f| view.iter().find(|v| v.0 == f.0)).map(|v| v.1);
+            s.foe_golem = foe_kind == Some(MobKind::IronGolem);
+            // R13b: `VindicatorJohnnyAttackGoal.start` (a target no other
+            // target goal takes) resets `noActionTime`.
+            let johnny_start = johnny
+                && s.hunted.is_some()
+                && s.hunted != was_hunted
+                && at_hurt.is_none()
+                && !matches!(
+                    s.hunted.and_then(|u| view.iter().find(|v| v.0 == u)).map(|v| v.1),
+                    Some(MobKind::Villager | MobKind::WanderingTrader | MobKind::IronGolem)
+                );
+            if johnny_start {
+                self.mobs[i].idle = 0.0;
+            }
             if kind == MobKind::Evoker && full {
                 self.evoker_senses(i);
             }
@@ -1268,7 +1328,7 @@ impl Entities {
                     damage: RAVAGER_ROAR_DAMAGE,
                     knockback: glam::Vec3::ZERO,
                     java: Some(crate::knockback::Hit::melee(from, t.pos, yaw, 0.0)),
-                    cause: RAVAGER_ROAR,
+                    cause: RAVAGER_ROAR.by(Some(super::trident::Owner::Mob(uid))),
                 });
                 events.push(EntityEvent::OwnerHurt { player: t.id, attacker: uid });
                 events
@@ -1360,19 +1420,30 @@ impl Entities {
                 }
             }
             let (kind, pos, burning) = (m.kind, m.pos, m.burning);
+            // v1.0 second gap round R12: `indirectMagic(fangs, evoker)`
+            // takes `hurtServer`'s default push away from the fangs (an
+            // ownerless `magic` bite is `#no_knockback`).
+            if owner.is_some() && !m.refuses_hit(FANG_DAMAGE) && m.full_hit() {
+                m.knock_back(crate::knockback::Push::hurt(fang.pos, pos), &mut self.rng);
+            }
             if m.damage_bypassing_wolf_armor(FANG_DAMAGE, None, &mut self.rng) {
                 let player_kill = m.player_hit_left > 0.0;
                 events.push(EntityEvent::MobKilled { kind, pos, burning, player_kill, looting: 0 });
             }
         }
+        // v1.0 final F8: `EvokerFangs.dealDamageTo`: `indirectMagic(fangs,
+        // evoker)` while the evoker is in the level, else plain `magic`.
+        let owned = fang.owner != 0 && self.mobs.iter().any(|m| m.uid == fang.owner);
+        let cause = if owned { FANGS_CAUSE.by(Some(super::trident::Owner::Mob(fang.owner))) } else { Cause::MAGIC };
         for t in &ctx.players {
             if t.targetable && touches(t.pos, t.shape) {
                 events.push(EntityEvent::PlayerHit {
                     player: t.id,
                     damage: FANG_DAMAGE,
                     knockback: glam::Vec3::ZERO,
-                    java: None,
-                    cause: FANGS_CAUSE,
+                    // v1.0 second gap round R12: as for mobs above.
+                    java: Some(fang_push(owned, fang.pos, t.pos)),
+                    cause,
                 });
             }
         }

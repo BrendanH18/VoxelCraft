@@ -22,6 +22,25 @@ impl World {
         self.utilities.decorated.entry(p).or_insert(stack);
     }
 
+    /// v1.0 R2: `DecoratedPotBlock.onProjectileHit` for a projectile that
+    /// may break blocks (the caller checks `mayInteract` and `mayBreak`): the
+    /// pot cracks (`setBlock(..., CRACKED, 260)`) and is destroyed with its
+    /// drops (`destroyBlock(pos, true, projectile)`): its four sides, or
+    /// bricks, and what it held. A waterlogged pot leaves its water. Returns
+    /// whether a pot broke.
+    pub fn decorated_pot_shot(&mut self, p: IVec3) -> bool {
+        let Some(b) = self.get_block(p) else { return false };
+        let Some((facing, _, wet)) = super::decorated_pot_of(b) else { return false };
+        let cracked = super::decorated_pot(facing, true, wet);
+        self.spill_block(p, cracked);
+        self.particles.push(crate::particles::Request::Break { cell: p, block: cracked });
+        self.set_block(p, if b.is_waterlogged() { Block::WATER } else { Block::AIR });
+        // v1.0 R15b (AUT-01b): `block_destroy` from the projectile.
+        let projectile = crate::world::vibration::EventSource::projectile(None);
+        self.emit_block_event(p, crate::world::vibration::GameEvent::BlockDestroy, projectile, Some(cracked));
+        true
+    }
+
     /// Adds one item to the decorated pot at `p` (`DecoratedPotBlock.useItemOn`).
     pub fn decorated_pot_insert(&mut self, p: IVec3, one: Stack) -> bool {
         if !self.get_block(p).is_some_and(|b| super::decorated_pot_of(b).is_some()) {
@@ -40,7 +59,7 @@ impl World {
         };
         // `BlockEntity.setChanged` wakes comparators reading the pot.
         if added {
-            self.redstone_changed(p);
+            self.container_changed(p);
         }
         added
     }
@@ -104,7 +123,13 @@ impl World {
             .chain(self.utilities.viewers.keys().filter(|q| !old.contains_key(q)).copied())
             .collect();
         for q in changed {
-            self.redstone_changed(q);
+            // `TrappedChestBlockEntity.signalOpenCount`: a trapped chest's
+            // count updates its neighbours and below; a plain chest's tells
+            // nobody.
+            if self.get_block(q).and_then(super::trapped_chest_of).is_some() {
+                self.update_neighbors_at(q);
+                self.update_neighbors_at(q - IVec3::Y);
+            }
             // `ContainerOpenersCounter.decrementOpeners`: the last viewer left
             // (golems count too). Opening is posted by the player's use.
             if old.contains_key(&q)
@@ -121,33 +146,72 @@ impl World {
         }
     }
 
+    /// R4 (BLD-05a): the cells under sitting cats this tick, from the
+    /// entities: `ChestBlock.isCatSittingOnChest` asks for cats in their
+    /// sitting pose whose box meets the unit cube above a chest half. A
+    /// chest they block doesn't open and its comparators read 0, so the
+    /// chests whose state changed tell their comparators.
+    pub fn set_sitting_cat_cells(&mut self, cells: rustc_hash::FxHashSet<IVec3>) {
+        if cells == self.utilities.sitting_cats {
+            return;
+        }
+        let old = std::mem::replace(&mut self.utilities.sitting_cats, cells);
+        let changed: Vec<IVec3> = old.symmetric_difference(&self.utilities.sitting_cats).copied().collect();
+        for p in changed {
+            if self.get_block(p).is_some_and(|b| crate::world::double_chest::state(b).is_some()) {
+                let (first, second) = self.chest_halves(p);
+                for q in std::iter::once(first).chain(second) {
+                    self.container_changed(q);
+                }
+            }
+        }
+    }
+
+    /// Whether a sitting cat blocks the chest half at `p` (see
+    /// [`World::set_sitting_cat_cells`]).
+    pub fn cat_sits_on(&self, p: IVec3) -> bool {
+        self.utilities.sitting_cats.contains(&p)
+    }
+
     /// Golem viewers are independent of player screen reconciliation.
-    pub fn set_golem_chest_viewers(&mut self, open: impl IntoIterator<Item = IVec3>) {
+    /// Each entry is a chest cell a golem has open and the golem's uid.
+    pub fn set_golem_chest_viewers(&mut self, open: impl IntoIterator<Item = (IVec3, u32)>) {
         let mut viewers: rustc_hash::FxHashMap<IVec3, u8> = Default::default();
-        for p in open {
+        let mut openers: rustc_hash::FxHashMap<IVec3, u32> = Default::default();
+        for (p, golem) in open {
             let (first, second) = self.chest_halves(p);
             for q in std::iter::once(first).chain(second) {
                 if self.get_block(q).is_some_and(|b| crate::world::double_chest::state(b).is_some()) {
                     let n = viewers.entry(q).or_default();
                     *n = n.saturating_add(1);
+                    openers.entry(q).or_insert(golem);
                 }
             }
         }
+        let old_openers = std::mem::replace(&mut self.utilities.golem_openers, openers);
         if viewers != self.utilities.golem_viewers {
             let old = std::mem::replace(&mut self.utilities.golem_viewers, viewers);
             let changed: Vec<_> = old.keys().chain(self.utilities.golem_viewers.keys()).copied().collect();
             for p in changed {
-                self.redstone_changed(p);
+                if self.get_block(p).and_then(super::trapped_chest_of).is_some() {
+                    self.update_neighbors_at(p);
+                    self.update_neighbors_at(p - IVec3::Y);
+                }
                 // A golem is a `ContainerUser`: the first opener posts
                 // `container_open`, the last to leave `container_close`.
                 let (was, now) = (old.contains_key(&p), self.utilities.golem_viewers.contains_key(&p));
                 if was != now && !self.utilities.viewers.contains_key(&p) {
-                    let event = if now {
-                        crate::world::vibration::GameEvent::ContainerOpen
+                    // R15d (AUT-01b): from the golem opening it, or the one
+                    // that had it open (`gameEvent(user, …)`).
+                    let (event, golem) = if now {
+                        (crate::world::vibration::GameEvent::ContainerOpen, self.utilities.golem_openers.get(&p))
                     } else {
-                        crate::world::vibration::GameEvent::ContainerClose
+                        (crate::world::vibration::GameEvent::ContainerClose, old_openers.get(&p))
                     };
-                    self.emit_block_event(p, event, crate::world::vibration::EventSource::NONE, None);
+                    let source = golem.map_or(crate::world::vibration::EventSource::NONE, |&uid| {
+                        crate::world::vibration::EventSource::mob(uid)
+                    });
+                    self.emit_block_event(p, event, source, None);
                 }
             }
         }

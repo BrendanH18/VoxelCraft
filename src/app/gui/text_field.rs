@@ -39,6 +39,11 @@ pub(in crate::app) struct TextField {
     start: Cell<usize>,
     /// Grey text shown while the field is empty.
     hint: String,
+    /// v1.0 R17b: drawn as a sign's line in this colour
+    /// (`AbstractSignEditScreen`): centred, no box, no shadow.
+    sign: Option<Color>,
+    /// v1.0 R17c: the sign text's scale (`getSignTextScale`).
+    sign_scale: f32,
 }
 
 impl TextField {
@@ -51,6 +56,8 @@ impl TextField {
             max_width: None,
             start: Cell::new(0),
             hint: String::new(),
+            sign: None,
+            sign_scale: 1.0,
         }
     }
 
@@ -58,6 +65,19 @@ impl TextField {
         let mut field = Self::new(max);
         field.set(text);
         field
+    }
+
+    /// v1.0 R17b: draws the field as a line of sign text in `colour`.
+    pub fn on_sign(mut self, colour: Color) -> Self {
+        self.sign = Some(colour);
+        self
+    }
+
+    /// v1.0 R17c: sign text drawn `k` times its size about the line's
+    /// centre (0.9765628 on a standing or wall sign, as `SignEditScreen`).
+    pub fn sign_scale(mut self, k: f32) -> Self {
+        self.sign_scale = k;
+        self
     }
 
     /// Limits typing to `width` font pixels (see `max_width`).
@@ -306,7 +326,35 @@ impl TextField {
         }
     }
 
+    /// v1.0 R17b: `extractSignText` for one line: the whole line centred
+    /// on the rect, the caret an underscore after the text or a bar of the
+    /// line's height before a character, the selection behind it.
+    fn draw_sign_line(&self, ui: &mut Ui, [x, y, w, _]: Rect, colour: Color, focused: bool, caret: bool) {
+        let k = self.sign_scale;
+        // v1.0 R17c: Java scales the text about the sign's centre line.
+        let centre = (x + w / 2.0).floor();
+        let left = centre - (Ui::text_width(&self.text) / 2.0).floor() * k;
+        ui.text_flat_scaled(left, y, &self.text, colour, k);
+        let at = |i: usize| if i == 0 { 0.0 } else { (Ui::text_width(&self.text[..i]) + 1.0) * k };
+        let (a, b) = self.selection();
+        if focused && a != b {
+            ui.rect(left + at(a) - k, y - k, at(b) - at(a), 10.0 * k, SELECTION);
+        }
+        if caret {
+            let cx = left + at(self.cursor);
+            if self.cursor == self.text.len() {
+                ui.text_flat_scaled(cx, y, "_", colour, k);
+            } else {
+                ui.rect(cx - k, y - k, k, 10.0 * k, [colour[0], colour[1], colour[2], 1.0]);
+            }
+        }
+    }
+
     pub fn draw(&self, ui: &mut Ui, [x, y, w, h]: Rect, focused: bool, caret: bool, enabled: bool) {
+        if let Some(colour) = self.sign {
+            self.draw_sign_line(ui, [x, y, w, h], colour, focused, caret);
+            return;
+        }
         ui.rect(x, y, w, h, if focused { WHITE } else { BORDER });
         ui.rect(x + 1.0, y + 1.0, w - 2.0, h - 2.0, [0.0, 0.0, 0.0, 1.0]);
         let width = Self::inner(w);

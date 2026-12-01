@@ -656,6 +656,11 @@ impl super::World {
                 let next = next.unwrap_or(Block::AIR);
                 if next != state {
                     self.edit(q, next, true);
+                    // v1.0 R15b (AUT-01b): with no face left, `updateShape`'s
+                    // air is `updateOrDestroy`'s `destroyBlock`.
+                    if next == Block::AIR {
+                        self.post_destroyed(q, state);
+                    }
                 }
             }
         }

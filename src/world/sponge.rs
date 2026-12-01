@@ -32,6 +32,8 @@ impl World {
         // where water evaporates, not when a neighbour changes.
         if self.get_block(changed) == Some(ob::WET_SPONGE) && self.generator.dimension == Dimension::Nether {
             self.edit(changed, ob::SPONGE, true);
+            // R16c: `WET_SPONGE_DRIES` (1, `(1 + r × 0.2) × 0.7`).
+            self.block_cue_sound(changed, crate::event_cues::Cue::WetSpongeDries);
         }
         for p in std::iter::once(changed).chain(DIRECTIONS.map(|d| changed + d)) {
             if self.get_block(p) == Some(ob::SPONGE) {
@@ -80,6 +82,8 @@ impl World {
         }
         if !removed.is_empty() {
             self.edit(origin, ob::WET_SPONGE, true);
+            // R16c: `tryAbsorbWater`'s `SPONGE_ABSORB` (1, 1).
+            self.block_cue_sound(origin, crate::event_cues::Cue::SpongeAbsorb);
             for q in removed {
                 self.wake_fluids(q);
                 self.update_overworld_plants(q);

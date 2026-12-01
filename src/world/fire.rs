@@ -48,6 +48,29 @@ fn java_chunk(p: IVec3) -> IVec2 {
     IVec2::new(p.x >> 4, p.z >> 4)
 }
 
+/// What [`World::dowse_fire`] put out.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Dowsed {
+    /// Fire or soul fire, destroyed (its break sound plays).
+    Fire,
+    /// A candle or candle cake (`AbstractCandleBlock.extinguish`).
+    Candle,
+    /// A campfire (level event 1009).
+    Campfire,
+}
+
+impl Dowsed {
+    /// The Java sound event the put-out plays.
+    pub fn sound_event(self) -> &'static str {
+        match self {
+            // `destroyBlock`'s level event 2001: fire's `SoundType.WOOL` break.
+            Dowsed::Fire => "block.wool.break",
+            Dowsed::Candle => "block.candle.extinguish",
+            Dowsed::Campfire => "block.fire.extinguish",
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct FireState {
     /// Authoritative schedules; removed/replaced fires leave harmless stale
@@ -321,7 +344,12 @@ impl World {
             }
         }
 
-        let humid = matches!(self.foliage_at(p.x, p.z), Some(1 | 3));
+        // `EnvironmentAttributes.INCREASED_FIRE_BURNOUT` at the fire: an
+        // attribute of eight Overworld biomes (R4: it was the swamp and jungle
+        // foliage groups, which took in dark forests, sparse jungles and lush
+        // caves and left out the three snowy peaks and slopes).
+        let humid = self.generator.dimension == super::terrain::Dimension::Overworld
+            && self.biome_at(p).increased_fire_burnout();
         // Direct neighbours are consumed, faster vertically. TNT primes
         // instead of dropping as an item; burned blocks never drop loot.
         for d in SIDES {
@@ -331,7 +359,9 @@ impl World {
             if b.fire_odds().1 == 0 || self.roll() % chance >= b.fire_odds().1 as u64 {
                 continue;
             }
-            let new = if b != Block::TNT && self.roll() % (age as u64 + 10) < 5 && !self.rains_on(q) {
+            // `checkBurnOut` replaces TNT too (with fire or air) before
+            // priming it.
+            let new = if self.roll() % (age as u64 + 10) < 5 && !self.rains_on(q) {
                 let age = (age + (self.roll() % 5 / 4) as u8).min(15);
                 self.fire_state(q, age)
             } else {
@@ -377,6 +407,74 @@ impl World {
                 }
             }
         }
+    }
+
+    /// `AbstractThrownPotion.dowseFire` (R4, BLD-01d): what a splash of
+    /// water does to the cell `p`: fire (and soul fire) is destroyed without
+    /// drops, a lit candle or candle cake goes out, and a lit campfire is
+    /// doused. Returns what it put out, so the caller can play the sound
+    /// (`Dowsed::sound_event`). v1.0 R15b (AUT-01b): with Java's game
+    /// events: the fire's `block_destroy` from the potion
+    /// (`Level.destroyBlock`), the candle's `block_change` from no one
+    /// (`AbstractCandleBlock.extinguish(null, …)`) and the campfire's
+    /// `block_change` from the thrower (`CampfireBlock.douse(getOwner(), …)`).
+    pub fn dowse_fire(&mut self, p: IVec3, owner: Option<crate::entity::PlayerId>) -> Option<Dowsed> {
+        use super::vibration::{EntityRef, EventSource, GameEvent};
+        let b = self.get_block(p)?;
+        if b.is_fire() {
+            // `level.destroyBlock(pos, false, potion)`: break particles, no drops.
+            let destroyed = self.set_block(p, Block::AIR);
+            if destroyed {
+                let potion = EventSource::projectile(owner.map(EntityRef::Player));
+                self.emit_block_event(p, GameEvent::BlockDestroy, potion, Some(b));
+            }
+            return destroyed.then_some(Dowsed::Fire);
+        }
+        if super::colour_blocks::candle::is_lit(b) {
+            let out = self.extinguish_candle(p);
+            if out {
+                self.emit_block_event(p, GameEvent::BlockChange, EventSource::NONE, None);
+            }
+            return out.then_some(Dowsed::Candle);
+        }
+        if super::utilities::campfire_of(b).is_some_and(|c| c.lit) {
+            // Level event 1009 (`FIRE_EXTINGUISH` with smoke), then
+            // `CampfireBlock.dowse` and `LIT=false`; the food stays.
+            for i in 0..8 {
+                let mut smoke = crate::particles::Burst::new(
+                    crate::particles::Kind::LargeSmoke,
+                    p.as_dvec3() + DVec3::new(0.25 + f64::from(i % 2) * 0.5, 0.5, 0.25 + f64::from(i / 4) * 0.5),
+                    1,
+                );
+                smoke.velocity = DVec3::new(0.0, 0.05, 0.0);
+                self.particles.push(crate::particles::Request::Burst(smoke));
+            }
+            let source = owner.map_or(EventSource::NONE, |id| EventSource::player(id, false));
+            self.emit_block_event(p, GameEvent::BlockChange, source, None);
+            return self.douse_campfire(p).then_some(Dowsed::Campfire);
+        }
+        None
+    }
+
+    /// `AbstractThrownPotion.onHitBlock` for a splash or lingering water
+    /// bottle that hit `cell` on its `face`: [`World::dowse_fire`] on the
+    /// cell in front of that face, the hit cell itself and the four cells
+    /// beside the one in front. The hook R14's splash water calls; returns
+    /// each cell put out.
+    pub fn splash_water_on_block(
+        &mut self,
+        cell: IVec3,
+        face: IVec3,
+        owner: Option<crate::entity::PlayerId>,
+    ) -> Vec<(IVec3, Dowsed)> {
+        let front = cell + face;
+        let mut out = Vec::new();
+        for p in [front, cell].into_iter().chain(HORIZONTAL.map(|d| front + d)) {
+            if let Some(what) = self.dowse_fire(p, owner) {
+                out.push((p, what));
+            }
+        }
+        out
     }
 
     /// `LightningBolt.spawnFire`: on Normal or Hard (with fire ticking
@@ -504,130 +602,10 @@ mod tests {
         assert!(world.ignite(p));
     }
 
-    /// The (encouragement, flammability) a block family has in Java's public
-    /// flammability table (the wiki's "Fire" page), by registry name; `None`
-    /// for names the table does not mention (checked to burn nothing).
-    fn documented(name: &str) -> Option<(u8, u8)> {
-        const WOODS: [&str; 11] = [
-            "oak", "spruce", "birch", "jungle", "acacia", "dark oak", "mangrove", "cherry", "pale oak", "bamboo",
-            "poplar",
-        ];
-        let wood = WOODS.iter().find_map(|w| name.strip_prefix(w).and_then(|rest| rest.strip_prefix(' ')));
-        if let Some(kind) = wood {
-            return match kind {
-                "planks" | "slab" | "stairs" | "fence" | "fence gate" | "mosaic" | "roots" => Some((5, 20)),
-                "log" | "wood" | "block" => Some((5, 5)),
-                "leaves" => Some((30, 60)),
-                "shelf" => Some((30, 20)),
-                _ => None,
-            };
-        }
-        let stripped = name.strip_prefix("stripped ").unwrap_or(name);
-        if stripped.ends_with(" log") || stripped.ends_with(" wood") || name == "block of stripped bamboo" {
-            return Some((5, 5));
-        }
-        if name == "block of bamboo" {
-            return Some((5, 5));
-        }
-        Some(match name {
-            "azalea leaves" | "flowering azalea leaves" => (30, 60),
-            "orange poplar leaves" | "red poplar leaves" | "yellow poplar leaves" => (30, 60),
-            "red shrub" | "golden dandelion" => (60, 100),
-            "wool" => (30, 60),
-            n if n.ends_with(" wool") => (30, 60),
-            n if n.ends_with(" carpet") && !n.contains("moss") => (60, 20),
-            "bookshelf" | "lectern" => (30, 20),
-            "composter" | "beehive" => (5, 20),
-            "bee nest" => (30, 20),
-            "hay bale" => (60, 20),
-            "tnt" => (15, 100),
-            "vines" | "glow lichen" => (15, 100),
-            "leaf litter" | "wildflowers" | "bush" | "firefly bush" | "short dry grass" | "tall dry grass" => (60, 100),
-            "dried kelp block" => (30, 60),
-            "bamboo" | "scaffolding" => (60, 60),
-            "tall grass" | "fern" | "dead bush" | "large fern" | "sweet berry bush" | "dandelion" | "poppy"
-            | "blue orchid" | "allium" | "azure bluet" | "red tulip" | "orange tulip" | "white tulip"
-            | "pink tulip" | "oxeye daisy" | "cornflower" | "lily of the valley" | "sunflower" | "lilac"
-            | "rose bush" | "peony" | "open eyeblossom" | "closed eyeblossom" | "wither rose" => (60, 100),
-            _ => return None,
-        })
-    }
-
-    /// Every registered state, family by family, against the documented table.
-    #[test]
-    fn every_flammable_family_matches_the_documented_flammability_table() {
-        let mut checked = std::collections::BTreeSet::new();
-        for id in 0..crate::world::block::STATE_CAPACITY as u16 {
-            let b = Block(id);
-            if b.name() == "unknown" || b.is_waterlogged() || b.waterloggable() && b.with_water(false) != b {
-                continue;
-            }
-            // Wool stairs and slabs are VoxelCraft's, burning as the wool they are cut from.
-            if b.name().ends_with("wool slab") || b.name().ends_with("wool stairs") {
-                assert_eq!(b.fire_odds(), (30, 60), "{}", b.name());
-                continue;
-            }
-            // Top halves of tall plants answer as their bottoms.
-            let name = b.name().strip_suffix(" top").unwrap_or(b.name());
-            if let Some(odds) = documented(name) {
-                assert_eq!(b.fire_odds(), odds, "{} ({id})", b.name());
-                checked.insert(name.to_string());
-            } else if !matches!(
-                name,
-                "moss block"
-                    | "moss carpet"
-                    | "pale moss block"
-                    | "pale moss carpet"
-                    | "azalea"
-                    | "flowering azalea"
-                    | "cave vines"
-                    | "cave vines plant"
-                    | "spore blossom"
-                    | "hanging roots"
-                    | "pink petals"
-                    | "pale hanging moss"
-                    | "pale hanging moss plant"
-                    | "tall grass plant"
-                    | "straw bed"
-            ) {
-                assert_eq!(b.fire_odds(), (0, 0), "{} ({id}) is not in the flammability table", b.name());
-            }
-        }
-        // The sweep reached every family the table names.
-        for family in [
-            "oak planks",
-            "spruce slab",
-            "birch stairs",
-            "jungle fence",
-            "acacia fence gate",
-            "oak log",
-            "stripped oak log",
-            "oak wood",
-            "mangrove roots",
-            "dark oak leaves",
-            "azalea leaves",
-            "bookshelf",
-            "lectern",
-            "composter",
-            "hay bale",
-            "tnt",
-            "vines",
-            "dried kelp block",
-            "bamboo",
-            "scaffolding",
-            "wool",
-            "red carpet",
-            "dead bush",
-            "sunflower",
-            "sweet berry bush",
-            "bamboo mosaic",
-            "block of bamboo",
-            "block of stripped bamboo",
-            "pale oak shelf",
-        ] {
-            assert!(checked.contains(family), "no state of {family} was checked");
-        }
-    }
+    // R4: every state's odds and lava ignition are checked against the 26.3
+    // jar's `FireBlock.bootStrap` and `ignitedByLava` in
+    // `tests/java_building_blocks.rs`; the wiki-table sweep that stood here
+    // is gone with the data it read.
 
     #[test]
     fn doors_saplings_mushrooms_and_furniture_without_an_entry_do_not_burn_by_fire() {
@@ -655,12 +633,14 @@ mod tests {
                 assert_eq!(b.fire_odds(), (0, 0), "{name}");
             }
         }
-        // Wooden doors, ladders and containers still catch from lava.
-        for name in ["oak door", "acacia door", "ladder", "chest", "crafting table", "white banner"] {
+        // Wooden doors and containers still catch from lava; ladders don't
+        // (`Blocks.LADDER` has no `ignitedByLava`).
+        for name in ["oak door", "acacia door", "chest", "crafting table", "white banner"] {
             if let Some(b) = Block::from_name(name) {
                 assert!(b.ignited_by_lava(), "{name}");
             }
         }
+        assert!(!Block::LADDER.ignited_by_lava());
     }
 
     #[test]
@@ -703,7 +683,7 @@ mod tests {
         assert!(w.ignite(AT));
         for y in 0..3 {
             for dx in 0..2 {
-                assert_eq!(w.get_block(AT + IVec3::new(dx, y, 0)), Some(Block::NETHER_PORTAL));
+                assert_eq!(w.get_block(AT + IVec3::new(dx, y, 0)), Some(crate::world::portal::AXIS_X));
             }
         }
         assert!(w.fire.pending.is_empty());
@@ -959,6 +939,61 @@ mod tests {
         assert!(w.get_block(AT).unwrap().is_water());
         assert!(!w.fire.pending.contains_key(&AT));
         assert!(w.drops.is_empty());
+    }
+
+    /// R4 (BLD-01d): the hook R14's splash water calls
+    /// (`AbstractThrownPotion.onHitBlock`/`dowseFire`): a water bottle that
+    /// hits the floor's top face puts out the fire in front of it and the
+    /// four cells beside that, a lit candle and a lit campfire, without drops.
+    #[test]
+    fn splash_water_puts_out_fire_candles_and_campfires() {
+        use crate::world::colour_blocks::candle;
+        use crate::world::utilities::{Campfire, campfire, campfire_of};
+        let mut w = world();
+        for dz in -3..=3 {
+            for dx in -3..=3 {
+                w.edit(AT + IVec3::new(dx, -1, dz), Block::STONE, false);
+            }
+        }
+        assert!(w.ignite(AT));
+        let lit_candle = candle::candle(3, 2, true, false);
+        w.set_block(AT + IVec3::X, lit_candle);
+        let fire =
+            Campfire { soul: false, lit: true, signal: false, wet: false, facing: crate::world::block::Facing::North };
+        w.set_block(AT + IVec3::NEG_Z, campfire(fire));
+        // Two cells away: out of the splash's reach.
+        w.set_block(AT + IVec3::new(2, 0, 0), lit_candle);
+        w.drops.clear();
+        w.set_entity_listeners(true);
+        w.take_entity_game_events();
+        let out = w.splash_water_on_block(AT - IVec3::Y, IVec3::Y, Some(crate::entity::PlayerId(4)));
+        assert_eq!(
+            out,
+            vec![(AT, Dowsed::Fire), (AT + IVec3::X, Dowsed::Candle), (AT + IVec3::NEG_Z, Dowsed::Campfire)]
+        );
+        assert_eq!(w.get_block(AT), Some(Block::AIR));
+        assert_eq!(w.get_block(AT + IVec3::X), Some(candle::candle(3, 2, false, false)));
+        assert_eq!(w.get_block(AT + IVec3::NEG_Z).and_then(campfire_of), Some(Campfire { lit: false, ..fire }));
+        assert_eq!(w.get_block(AT + IVec3::new(2, 0, 0)), Some(lit_candle));
+        assert!(w.drops.is_empty());
+        assert_eq!(Dowsed::Candle.sound_event(), "block.candle.extinguish");
+        // v1.0 R15b (AUT-01b): the fire's `block_destroy` from the potion
+        // (owned by the thrower), the candle's `block_change` from no one,
+        // the campfire's from the thrower (`CampfireBlock.douse`).
+        use crate::world::vibration::{EntityRef, GameEvent};
+        let events: Vec<_> =
+            w.take_entity_game_events().into_iter().map(|e| (e.event, e.source.entity, e.source.player)).collect();
+        let thrower = Some(crate::entity::PlayerId(4));
+        assert_eq!(
+            events,
+            [
+                (GameEvent::BlockDestroy, None, thrower),
+                (GameEvent::BlockChange, None, None),
+                (GameEvent::BlockChange, Some(EntityRef::Player(crate::entity::PlayerId(4))), thrower),
+            ]
+        );
+        // Nothing to put out: nothing happens.
+        assert!(w.splash_water_on_block(AT - IVec3::Y, IVec3::Y, None).is_empty());
     }
 
     #[test]

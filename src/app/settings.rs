@@ -5,6 +5,50 @@ use std::path::Path;
 
 use crate::audio::SoundSource;
 
+/// v1.0 round 2 R1: Java's `sprintWindow` default and `IntRange` top.
+pub const SPRINT_WINDOW_DEFAULT: u8 = 7;
+pub const SPRINT_WINDOW_MAX: u8 = 10;
+
+/// v1.0 R17b: Java's `soundDevice`: the output device's name, empty for
+/// the system default. Kept in a buffer of its own so `Settings` stays
+/// `Copy`; a longer name is cut at a character boundary (it then matches no
+/// device, so the system default plays, as for a device that's gone).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct SoundDevice {
+    len: u8,
+    bytes: [u8; SoundDevice::MAX],
+}
+
+impl SoundDevice {
+    pub const MAX: usize = 120;
+
+    pub fn new(name: &str) -> Self {
+        let mut end = name.len().min(Self::MAX);
+        while !name.is_char_boundary(end) {
+            end -= 1;
+        }
+        let mut bytes = [0; Self::MAX];
+        bytes[..end].copy_from_slice(&name.as_bytes()[..end]);
+        Self { len: end as u8, bytes }
+    }
+
+    pub fn name(&self) -> &str {
+        std::str::from_utf8(&self.bytes[..self.len as usize]).unwrap_or("")
+    }
+}
+
+impl Default for SoundDevice {
+    fn default() -> Self {
+        Self::new("")
+    }
+}
+
+impl std::fmt::Debug for SoundDevice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}", self.name())
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Settings {
     /// In 32-block chunks.
@@ -65,6 +109,9 @@ pub struct Settings {
     pub discrete_scroll: bool,
     /// v0.18 Track 9: Java's Closed Captions (`showSubtitles`, off).
     pub show_subtitles: bool,
+    /// v1.0 gap track 6b: Java's `advancedItemTooltips` (F3+H, off): item
+    /// tooltips add the durability, the item's id and its component count.
+    pub advanced_tooltips: bool,
     /// Text Background Opacity (`textBackgroundOpacity`, 0..1, 0.5): the
     /// text backing where Text Background is Everywhere.
     pub text_background_opacity: f32,
@@ -80,6 +127,10 @@ pub struct Settings {
     /// v0.18 Track 7: Panorama Scroll Speed (`panoramaScrollSpeed`, 0..1,
     /// 1): how fast the title panorama turns.
     pub panorama_speed: f64,
+    /// v1.0 second gap round R16: Notification Time
+    /// (`notificationDisplayTime`, 0.5 to 10 in tenths, default 1): how long
+    /// captions (and Java's toasts) stay up.
+    pub notification_time: f64,
     /// v0.18 Track 8: Java's Clouds (`renderClouds`: Fancy).
     pub clouds: voxelcraft::atmosphere::Clouds,
     /// Cloud Distance (`cloudRange`) in Java chunks, 2..128 (64, Java's
@@ -97,9 +148,146 @@ pub struct Settings {
     pub toggle_use: bool,
     /// Auto-Jump (`autoJump`, off in Java 26.3): `LocalPlayer.updateAutoJump`.
     pub auto_jump: bool,
+    /// v1.0 round 2 R1: Sprint Window (`sprintWindow`, 0 to 10, 7): the
+    /// ticks a second tap of forward has to start a sprint; 0 is OFF.
+    pub sprint_window: u8,
     /// Attack Indicator (`attackIndicator`, Crosshair).
     pub attack_indicator: AttackIndicator,
+    /// v1.0 final F6: Entity Distance (`entityDistanceScaling`, 0.5 to 5 in
+    /// quarters, 1): multiplies `Entity.viewScale`, how far entities draw.
+    pub entity_distance: f64,
+    /// Weather Effect Radius (`weatherRadius`, 3 to 10 blocks, 10).
+    pub weather_radius: u32,
+    /// Darkness Pulsing (`darknessEffectScale`, 0..1, 1): scales Darkness's
+    /// dimming and pulse in the lightmap (`LightmapRenderStateExtractor`).
+    pub darkness_effect_scale: f32,
+    /// Narrator/Voice (`soundCategory_voice`, 1): Java's Voice category,
+    /// which only the narrator plays in.
+    pub voice_volume: f32,
+    /// Chat Settings (`ChatOptionsScreen`), each under Java's key and default.
+    pub chat: ChatOptions,
+    /// v1.0 R17b: Skin Customization's toggles (`modelPart_<part>`, all on).
+    pub model_parts: voxelcraft::entity::player_model::ModelParts,
+    /// v1.0 R17b: the sound Device (`soundDevice`, the system default).
+    pub sound_device: SoundDevice,
+    /// v1.0 R17c: Main Hand (`mainHand`, Right): `true` for Left.
+    pub left_handed: bool,
     pub keys: super::keys::Bindings,
+}
+
+/// Java's `ChatVisiblity`, saved as its id (0, 1, 2; `LEGACY_CODEC`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ChatVisibility {
+    #[default]
+    Full,
+    System,
+    Hidden,
+}
+
+impl ChatVisibility {
+    pub const ALL: [Self; 3] = [Self::Full, Self::System, Self::Hidden];
+
+    pub fn id(self) -> i32 {
+        self as i32
+    }
+
+    pub fn from_id(id: i32) -> Self {
+        Self::ALL[id.rem_euclid(3) as usize]
+    }
+
+    pub fn next(self) -> Self {
+        Self::from_id(self.id() + 1)
+    }
+
+    /// `options.chat.visibility.full`, `.system`, `.hidden`.
+    pub fn caption(self) -> &'static str {
+        match self {
+            Self::Full => "Shown",
+            Self::System => "Commands Only",
+            Self::Hidden => "Hidden",
+        }
+    }
+}
+
+/// Java 26.3's chat options (`Options.chat*`), with `ChatComponent`'s sizes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChatOptions {
+    /// Chat (`chatVisibility`, Shown).
+    pub visibility: ChatVisibility,
+    /// Colors (`chatColors`, on).
+    pub colors: bool,
+    /// Chat Text Opacity (`chatOpacity`, 1): text alpha `0.1 + 0.9 * v`.
+    pub opacity: f32,
+    /// Chat Text Size (`chatScale`, 1; OFF at 0).
+    pub scale: f32,
+    /// Line Spacing (`chatLineSpacing`, 0).
+    pub line_spacing: f32,
+    /// Chat Delay (`chatDelay`, 0 to 6 seconds in tenths, 0).
+    pub delay: f32,
+    /// Width (`chatWidth`, 1: 320 pixels).
+    pub width: f32,
+    /// Focused Height (`chatHeightFocused`, 1: 180 pixels).
+    pub height_focused: f32,
+    /// Unfocused Height (`chatHeightUnfocused`, 90 pixels).
+    pub height_unfocused: f32,
+}
+
+impl Default for ChatOptions {
+    fn default() -> Self {
+        Self {
+            visibility: ChatVisibility::Full,
+            colors: true,
+            opacity: 1.0,
+            scale: 1.0,
+            line_spacing: 0.0,
+            delay: 0.0,
+            width: 1.0,
+            height_focused: 1.0,
+            height_unfocused: CHAT_HEIGHT_UNFOCUSED_DEFAULT,
+        }
+    }
+}
+
+/// `ChatComponent.defaultUnfocusedPct`: 70 / 160.
+pub const CHAT_HEIGHT_UNFOCUSED_DEFAULT: f32 = 70.0 / 160.0;
+
+impl ChatOptions {
+    /// `ChatComponent.getWidth`: 40 to 320 pixels.
+    pub fn width_px(pct: f32) -> i32 {
+        (f64::from(pct) * 280.0 + 40.0).floor() as i32
+    }
+
+    /// `ChatComponent.getHeight`: 20 to 180 pixels.
+    pub fn height_px(pct: f32) -> i32 {
+        (f64::from(pct) * 160.0 + 20.0).floor() as i32
+    }
+
+    /// `ChatComponent.getLineHeight`.
+    pub fn line_height(&self) -> i32 {
+        (9.0 * (f64::from(self.line_spacing) + 1.0)) as i32
+    }
+
+    /// `ChatComponent.getLinesPerPage` for the focused or unfocused chat.
+    pub fn lines_per_page(&self, focused: bool) -> usize {
+        let h = Self::height_px(if focused { self.height_focused } else { self.height_unfocused });
+        (h / self.line_height().max(1)).max(0) as usize
+    }
+
+    fn clamped(mut self) -> Self {
+        for v in [
+            &mut self.opacity,
+            &mut self.scale,
+            &mut self.line_spacing,
+            &mut self.width,
+            &mut self.height_focused,
+            &mut self.height_unfocused,
+        ] {
+            *v = v.clamp(0.0, 1.0);
+        }
+        // `IntRange(0, 60).xmap(v / 10)`: tenths of a second.
+        self.delay = (self.delay.clamp(0.0, 6.0) * 10.0).round() / 10.0;
+        self
+    }
 }
 
 /// Java's `AttackIndicatorStatus`, saved as its id (0, 1, 2) like Java's
@@ -150,6 +338,10 @@ pub const MENU_BLUR_DEFAULT: u32 = 5;
 pub const SCROLL_STEPS: (i32, i32) = (-200, 100);
 /// Mipmap Levels' range (Java 26.3; `tests/fixtures/java/26.3/mipmap_levels.json`).
 pub const MIPMAP_LEVELS: (u32, u32) = (0, 4);
+/// Entity Distance's range (`IntRange(2, 20).xmap(v / 4.0)`).
+pub const ENTITY_DISTANCE: (f64, f64) = (0.5, 5.0);
+/// Weather Effect Radius's range and default in blocks.
+pub const WEATHER_RADIUS: (u32, u32) = (3, 10);
 
 impl Default for Settings {
     fn default() -> Self {
@@ -189,11 +381,13 @@ impl Default for Settings {
             scroll_sensitivity: 1.0,
             discrete_scroll: false,
             show_subtitles: false,
+            advanced_tooltips: false,
             text_background_opacity: 0.5,
             background_for_chat_only: true,
             mipmap_levels: MIPMAP_LEVELS.1,
             menu_blur: MENU_BLUR_DEFAULT,
             panorama_speed: voxelcraft::title::options::PANORAMA_SPEED_DEFAULT,
+            notification_time: 1.0,
             clouds: voxelcraft::atmosphere::Clouds::Fancy,
             cloud_range: voxelcraft::atmosphere::DEFAULT_CLOUD_RANGE,
             hide_lightning_flashes: false,
@@ -201,7 +395,16 @@ impl Default for Settings {
             toggle_attack: false,
             toggle_use: false,
             auto_jump: false,
+            sprint_window: SPRINT_WINDOW_DEFAULT,
             attack_indicator: AttackIndicator::Crosshair,
+            entity_distance: 1.0,
+            weather_radius: WEATHER_RADIUS.1,
+            darkness_effect_scale: 1.0,
+            voice_volume: 1.0,
+            chat: ChatOptions::default(),
+            model_parts: Default::default(),
+            sound_device: SoundDevice::default(),
+            left_handed: false,
             keys: Default::default(),
         }
     }
@@ -326,6 +529,7 @@ impl Settings {
             "mouseWheelSensitivity" => self.scroll_sensitivity = num().unwrap_or(self.scroll_sensitivity),
             "discrete_mouse_scroll" => flag(&mut self.discrete_scroll),
             "showSubtitles" => flag(&mut self.show_subtitles),
+            "advancedItemTooltips" => flag(&mut self.advanced_tooltips),
             "textBackgroundOpacity" => {
                 self.text_background_opacity = num().map_or(self.text_background_opacity, |v| v as f32)
             }
@@ -333,6 +537,7 @@ impl Settings {
             "mipmapLevels" => self.mipmap_levels = value.parse().unwrap_or(self.mipmap_levels),
             "menuBackgroundBlurriness" => self.menu_blur = value.parse().unwrap_or(self.menu_blur),
             "panoramaScrollSpeed" => self.panorama_speed = num().unwrap_or(self.panorama_speed),
+            "notificationDisplayTime" => self.notification_time = num().unwrap_or(self.notification_time),
             // Java also reads a boolean here (true: Fancy, false: OFF).
             "renderClouds" => {
                 self.clouds = voxelcraft::atmosphere::Clouds::parse(value).unwrap_or(self.clouds);
@@ -343,9 +548,66 @@ impl Settings {
             "toggleAttack" => flag(&mut self.toggle_attack),
             "toggleUse" => flag(&mut self.toggle_use),
             "autoJump" => flag(&mut self.auto_jump),
+            // `IntRange(0, 10)`: a value outside it keeps the option as it was.
+            "sprintWindow" => {
+                if let Some(ticks) = value.parse::<u8>().ok().filter(|&t| t <= SPRINT_WINDOW_MAX) {
+                    self.sprint_window = ticks;
+                }
+            }
             "attackIndicator" => {
                 if let Ok(id) = value.parse::<i32>() {
                     self.attack_indicator = AttackIndicator::from_id(id);
+                }
+            }
+            // v1.0 final F6.
+            "entityDistanceScaling" => self.entity_distance = num().unwrap_or(self.entity_distance),
+            "weatherRadius" => self.weather_radius = value.parse().unwrap_or(self.weather_radius),
+            "darknessEffectScale" => {
+                self.darkness_effect_scale = num().map_or(self.darkness_effect_scale, |v| v as f32)
+            }
+            "soundCategory_voice" => self.voice_volume = num().map_or(self.voice_volume, |v| v as f32),
+            // Java's keys for the other categories, as a Java file has them.
+            key if let Some(source) = key
+                .strip_prefix("soundCategory_")
+                .and_then(|name| SoundSource::ALL.into_iter().find(|s| s.java_name() == name)) =>
+            {
+                if let Some(v) = num() {
+                    self.set_sound_volume(source, v as f32);
+                }
+            }
+            "chatVisibility" => {
+                if let Ok(id) = value.parse::<i32>() {
+                    self.chat.visibility = ChatVisibility::from_id(id);
+                }
+            }
+            "chatColors" => flag(&mut self.chat.colors),
+            "chatOpacity" => self.chat.opacity = num().map_or(self.chat.opacity, |v| v as f32),
+            "chatScale" => self.chat.scale = num().map_or(self.chat.scale, |v| v as f32),
+            "chatLineSpacing" => self.chat.line_spacing = num().map_or(self.chat.line_spacing, |v| v as f32),
+            "chatDelay" => self.chat.delay = num().map_or(self.chat.delay, |v| v as f32),
+            "chatWidth" => self.chat.width = num().map_or(self.chat.width, |v| v as f32),
+            "chatHeightFocused" => self.chat.height_focused = num().map_or(self.chat.height_focused, |v| v as f32),
+            "chatHeightUnfocused" => {
+                self.chat.height_unfocused = num().map_or(self.chat.height_unfocused, |v| v as f32)
+            }
+            // v1.0 R17b: the device's name as it is (empty: the default).
+            "soundDevice" => self.sound_device = SoundDevice::new(value),
+            // v1.0 R17c: `HumanoidArm`'s serialized name (Java's file
+            // writes it quoted); anything else keeps the default.
+            "mainHand" => match value.trim_matches('"') {
+                "left" => self.left_handed = true,
+                "right" => self.left_handed = false,
+                _ => {}
+            },
+            // v1.0 R17b: Java's `modelPart_<id>` lines.
+            key if let Some((bit, _, _)) = key.strip_prefix("modelPart_").and_then(|id| {
+                voxelcraft::entity::player_model::ModelParts::JAVA.into_iter().find(|(_, name, _)| *name == id)
+            }) =>
+            {
+                match value {
+                    "true" => self.model_parts.set(bit, true),
+                    "false" => self.model_parts.set(bit, false),
+                    _ => {}
                 }
             }
             _ => return self.keys.parse_line(key, value),
@@ -384,6 +646,32 @@ impl Settings {
             self.attack_indicator.id(),
             self.view_bobbing,
         ));
+        out.push_str(&format!("sprintWindow={}\n", self.sprint_window));
+        // Java's `Codec.doubleRange` writes the double ("1.0").
+        out.push_str(&format!("notificationDisplayTime={:?}\n", self.notification_time));
+        out.push_str(&format!("advancedItemTooltips={}\n", self.advanced_tooltips));
+        let c = &self.chat;
+        out.push_str(&format!(
+            "entityDistanceScaling={}\nweatherRadius={}\ndarknessEffectScale={}\nsoundCategory_voice={:.2}\nchatVisibility={}\nchatColors={}\nchatOpacity={}\nchatScale={}\nchatLineSpacing={}\nchatDelay={}\nchatWidth={}\nchatHeightFocused={}\nchatHeightUnfocused={}\n",
+            self.entity_distance,
+            self.weather_radius,
+            self.darkness_effect_scale,
+            self.voice_volume,
+            c.visibility.id(),
+            c.colors,
+            c.opacity,
+            c.scale,
+            c.line_spacing,
+            c.delay,
+            c.width,
+            c.height_focused,
+            c.height_unfocused,
+        ));
+        for (bit, id, _) in voxelcraft::entity::player_model::ModelParts::JAVA {
+            out.push_str(&format!("modelPart_{id}={}\n", self.model_parts.shows(bit)));
+        }
+        out.push_str(&format!("soundDevice={}\n", self.sound_device.name()));
+        out.push_str(&format!("mainHand={}\n", if self.left_handed { "left" } else { "right" }));
         self.keys.serialize(out);
     }
 
@@ -439,10 +727,19 @@ impl Settings {
             *v = v.clamp(0.0, 1.0);
         }
         self.panorama_speed = self.panorama_speed.clamp(0.0, 1.0);
+        // `IntRange(5, 100)` over ten: tenths from 0.5 to 10.
+        self.notification_time = (self.notification_time.clamp(0.5, 10.0) * 10.0).round() / 10.0;
         let (lo, hi) = SCROLL_STEPS;
         self.scroll_sensitivity = self.scroll_sensitivity.clamp(scroll_sensitivity(lo), scroll_sensitivity(hi));
         let (lo, hi) = voxelcraft::atmosphere::CLOUD_RANGE;
         self.cloud_range = self.cloud_range.clamp(lo, hi);
+        // Entity Distance moves in quarters.
+        let (lo, hi) = ENTITY_DISTANCE;
+        self.entity_distance = (self.entity_distance.clamp(lo, hi) * 4.0).round() / 4.0;
+        self.weather_radius = self.weather_radius.clamp(WEATHER_RADIUS.0, WEATHER_RADIUS.1);
+        self.darkness_effect_scale = self.darkness_effect_scale.clamp(0.0, 1.0);
+        self.voice_volume = self.voice_volume.clamp(0.0, 1.0);
+        self.chat = self.chat.clamped();
         self
     }
 
@@ -530,9 +827,72 @@ mod tests {
         assert!(Settings::parse("hideLightningFlashes=true").hide_lightning_flashes);
     }
 
+    /// v1.0 round 2 R1: Sprint Window under Java's `sprintWindow` key,
+    /// 7 by default, 0 to 10, kept across a save; a value outside the range
+    /// is ignored.
+    #[test]
+    fn sprint_window_uses_javas_key_range_and_default() {
+        let d = Settings::default();
+        assert_eq!(d.sprint_window, 7);
+        assert!(d.serialize().contains("sprintWindow=7\n"));
+        for ticks in [0, 3, 10] {
+            let s = Settings { sprint_window: ticks, ..Settings::default() };
+            assert_eq!(Settings::parse(&s.serialize()).sprint_window, ticks);
+        }
+        assert_eq!(Settings::parse("sprintWindow=11").sprint_window, 7);
+        assert_eq!(Settings::parse("sprintWindow=-1").sprint_window, 7);
+        assert_eq!(Settings::parse("sprintWindow=x").sprint_window, 7);
+    }
+
     /// v1.0 Track 9: Java 26.3's control options under its `options.txt`
     /// keys and defaults (Hold, Hold, Auto-Jump off, Crosshair), kept across a
     /// save; an attack indicator id out of range wraps like Java's codec.
+    /// v1.0 R17b: the sound Device under Java's `soundDevice`, empty for
+    /// the system default; a name with `=` in it reads back whole.
+    #[test]
+    fn the_sound_device_uses_javas_key() {
+        assert_eq!(Settings::default().sound_device.name(), "");
+        assert_eq!(Settings::parse("fov=70").sound_device.name(), "");
+        let s = Settings::parse("soundDevice=Speakers (Realtek(R) Audio)");
+        assert_eq!(s.sound_device.name(), "Speakers (Realtek(R) Audio)");
+        assert!(s.serialize().contains("soundDevice=Speakers (Realtek(R) Audio)\n"));
+        assert_eq!(Settings::parse("soundDevice=a=b").sound_device.name(), "a=b");
+        let long = "é".repeat(100);
+        let cut = SoundDevice::new(&long);
+        assert!(cut.name().len() <= SoundDevice::MAX && long.starts_with(cut.name()));
+    }
+
+    /// v1.0 R17b: Skin Customization's parts under Java's `modelPart_<id>`
+    /// keys, all shown by default and in older files without them.
+    #[test]
+    fn skin_customization_uses_javas_model_part_keys() {
+        use voxelcraft::entity::player_model::ModelParts;
+        assert_eq!(Settings::default().model_parts, ModelParts::ALL);
+        assert_eq!(Settings::parse("fov=70").model_parts, ModelParts::ALL);
+        let s = Settings::parse("modelPart_hat=false\nmodelPart_left_sleeve=false\nmodelPart_jacket=maybe");
+        assert!(!s.model_parts.shows(ModelParts::HAT) && !s.model_parts.shows(ModelParts::LEFT_SLEEVE));
+        assert!(s.model_parts.shows(ModelParts::JACKET) && s.model_parts.shows(ModelParts::RIGHT_SLEEVE));
+        let saved = s.serialize();
+        assert!(saved.contains("modelPart_hat=false\n") && saved.contains("modelPart_cape=true\n"));
+        assert_eq!(Settings::parse(&saved).model_parts, s.model_parts);
+    }
+
+    /// v1.0 R17c: Main Hand under Java's `mainHand`, Right by default and
+    /// in older files without it; Java's quoted value reads too.
+    #[test]
+    fn main_hand_uses_javas_key() {
+        assert!(!Settings::default().left_handed);
+        assert!(!Settings::parse("fov=70").left_handed);
+        assert!(Settings::parse("mainHand=left").left_handed);
+        assert!(Settings::parse("mainHand=\"left\"").left_handed);
+        assert!(!Settings::parse("mainHand=middle").left_handed);
+        let s = Settings { left_handed: true, ..Settings::default() };
+        let saved = s.serialize();
+        assert!(saved.contains("mainHand=left\n"));
+        assert!(Settings::parse(&saved).left_handed);
+        assert!(Settings::default().serialize().contains("mainHand=right\n"));
+    }
+
     #[test]
     fn control_toggles_auto_jump_and_attack_indicator_use_javas_keys() {
         let d = Settings::default();
@@ -709,6 +1069,18 @@ mod tests {
     /// v0.18 Track 7: Panorama Scroll Speed keeps Java's key, default and
     /// 0..1 range, survives a save, and old files get the default.
     #[test]
+    fn notification_time_round_trips_with_javas_key_and_range() {
+        assert_eq!(Settings::default().notification_time, 1.0);
+        let s = Settings { notification_time: 2.5, ..Settings::default() };
+        let text = s.serialize();
+        assert!(text.contains("notificationDisplayTime=2.5\n"), "{text}");
+        assert_eq!(Settings::parse(&text).notification_time, 2.5);
+        assert_eq!(Settings::parse("fov=80\n").notification_time, 1.0, "old files keep the default");
+        assert_eq!(Settings::parse("notificationDisplayTime=40\n").notification_time, 10.0);
+        assert_eq!(Settings::parse("notificationDisplayTime=0.1\n").notification_time, 0.5);
+    }
+
+    #[test]
     fn panorama_speed_round_trips_with_javas_key_and_default() {
         use voxelcraft::title::options::{PANORAMA_SPEED_DEFAULT, PANORAMA_SPEED_KEY};
         assert_eq!(Settings::default().panorama_speed, PANORAMA_SPEED_DEFAULT);
@@ -735,6 +1107,114 @@ mod tests {
             ..Settings::default()
         };
         assert_eq!(Settings::parse(&s.serialize()), s);
+    }
+
+    /// v1.0 R17 (UX-05a): every option, each away from its default, is
+    /// written to `options.txt` on disk, read back by a fresh load and
+    /// comes back whole. The literal names every field, so a new option
+    /// can't be added without joining this check.
+    #[test]
+    fn every_option_survives_a_save_and_reload() {
+        use super::super::keys::{Action, Input};
+        let mut keys = super::super::keys::Bindings::default();
+        keys.set(Action::Jump, Input::Mouse(winit::event::MouseButton::Back));
+        keys.set(Action::Drop, Input::Unbound);
+        let s = Settings {
+            render_distance: 12,
+            simulation_distance: 6,
+            fov: 95.0,
+            sensitivity: 1.5,
+            volume: 0.75,
+            music_volume: 0.25,
+            vsync: false,
+            enhanced_graphics: false,
+            show_fps: true,
+            view_bobbing: false,
+            particles: crate::particles::Setting::Minimal,
+            fullscreen: super::super::fullscreen::Mode::Borderless,
+            check_updates: false,
+            skip_update: crate::update::Version::parse("1.2.0"),
+            record_volume: 0.1,
+            weather_volume: 0.2,
+            block_volume: 0.3,
+            hostile_volume: 0.4,
+            neutral_volume: 0.5,
+            player_volume: 0.6,
+            ambient_volume: 0.7,
+            ui_volume: 0.8,
+            gui_scale: 2,
+            max_fps: 90,
+            brightness: 1.0,
+            fov_effects: 0.25,
+            distortion: 0.5,
+            damage_tilt: 0.75,
+            toggle_sneak: true,
+            toggle_sprint: true,
+            invert_mouse_x: true,
+            invert_mouse_y: true,
+            scroll_sensitivity: 0.5,
+            discrete_scroll: true,
+            show_subtitles: true,
+            advanced_tooltips: true,
+            text_background_opacity: 0.25,
+            background_for_chat_only: false,
+            mipmap_levels: 2,
+            menu_blur: 9,
+            panorama_speed: 0.5,
+            notification_time: 2.5,
+            clouds: voxelcraft::atmosphere::Clouds::Fast,
+            cloud_range: 32,
+            hide_lightning_flashes: true,
+            entity_shadows: false,
+            toggle_attack: true,
+            toggle_use: true,
+            auto_jump: true,
+            attack_indicator: AttackIndicator::Hotbar,
+            entity_distance: 2.5,
+            weather_radius: 5,
+            darkness_effect_scale: 0.5,
+            voice_volume: 0.25,
+            sprint_window: 3,
+            chat: ChatOptions {
+                visibility: ChatVisibility::System,
+                colors: false,
+                opacity: 0.5,
+                scale: 0.75,
+                line_spacing: 0.5,
+                delay: 1.5,
+                width: 0.5,
+                height_focused: 0.25,
+                height_unfocused: 0.75,
+            },
+            model_parts: voxelcraft::entity::player_model::ModelParts(0b010_1010),
+            sound_device: SoundDevice::new("USB Audio Device = Speakers"),
+            left_handed: true,
+            keys,
+        };
+        let dir = std::env::temp_dir().join(format!("voxelcraft-options-reload-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("saves").join("options.txt");
+        assert_eq!(save_or_report(&s, &path), Ok(()));
+        let read = Settings::load(&path);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(read, s);
+        assert_ne!(read, Settings::default());
+    }
+
+    /// v1.0 R17 (UX-05a): a file that can't be written is reported with
+    /// its path, for the notice and the in-world message.
+    #[test]
+    fn an_unwritable_options_file_is_reported_with_its_path() {
+        let dir = std::env::temp_dir().join(format!("voxelcraft-options-unwritable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // A folder where the file should be can't be written over.
+        let path = dir.join("options.txt");
+        std::fs::create_dir_all(&path).unwrap();
+        let reason = save_or_report(&Settings::default(), &path).unwrap_err();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(reason.starts_with(&format!("{}: ", path.display())), "{reason}");
+        assert!(super::super::options::save_failed_line(&reason).starts_with("Could not save options: "));
     }
 
     #[test]

@@ -203,6 +203,58 @@ pub const BAMBOO: Block = Block(2022);
 pub const BAMBOO_SMALL_LEAVES: Block = Block(2023);
 pub const BAMBOO_LARGE_LEAVES: Block = Block(2024);
 pub const BAMBOO_SAPLING: Block = Block(2025);
+/// v1.0 gap track 6c: Java's bamboo `age=0`, the thin stalk (2 texels
+/// across), with no, small and large leaves: states 14038-14040 (Track 6's
+/// reservation). The stalks 2022-2024 are `age=1` (3 texels), as Java's
+/// `BambooFeature` generates every stalk; saves from before this have only
+/// those. Each thin state answers as its thick one for every rule
+/// ([`Block`]'s aliases); only the drawing and growth read the age.
+pub const THIN_BAMBOO: Block = Block(THIN_BAMBOO_FIRST);
+pub const THIN_BAMBOO_SMALL_LEAVES: Block = Block(THIN_BAMBOO_FIRST + 1);
+pub const THIN_BAMBOO_LARGE_LEAVES: Block = Block(THIN_BAMBOO_FIRST + 2);
+pub const THIN_BAMBOO_FIRST: u16 = 14038;
+pub const THIN_BAMBOO_LAST: u16 = 14040;
+
+/// A thin bamboo state (`age=0`).
+pub const fn is_thin_bamboo(id: u16) -> bool {
+    id >= THIN_BAMBOO_FIRST && id <= THIN_BAMBOO_LAST
+}
+
+/// The thick stalk a thin one answers as; any other block unchanged.
+pub const fn thick_bamboo(b: Block) -> Block {
+    if is_thin_bamboo(b.0) { Block(b.0 - THIN_BAMBOO_FIRST + 2022) } else { b }
+}
+
+/// A bamboo stalk's Java `age` (0 thin, 1 thick) and `leaves` (0 none, 1
+/// small, 2 large).
+pub const fn bamboo_stalk(b: Block) -> Option<(u8, u8)> {
+    match b.0 {
+        2022..=2024 => Some((1, (b.0 - 2022) as u8)),
+        THIN_BAMBOO_FIRST..=THIN_BAMBOO_LAST => Some((0, (b.0 - THIN_BAMBOO_FIRST) as u8)),
+        _ => None,
+    }
+}
+
+/// `BambooStalkBlock.getStateForPlacement`: bamboo placed on a shoot is a
+/// bare thin stalk, on a stalk a bare stalk of its thickness, under a stalk
+/// one of that stalk's; anywhere else it is planted as a shoot.
+pub fn bamboo_placed(below: Block, above: Block) -> Block {
+    if below.canonical() == BAMBOO_SAPLING {
+        return bamboo(0, 0);
+    }
+    if let Some((age, _)) = bamboo_stalk(below.canonical()) {
+        return bamboo(age, 0);
+    }
+    match bamboo_stalk(above.canonical()) {
+        Some((age, _)) => bamboo(age, 0),
+        None => BAMBOO_SAPLING,
+    }
+}
+
+/// The bamboo stalk of `age` and `leaves` ([`bamboo_stalk`]).
+pub const fn bamboo(age: u8, leaves: u8) -> Block {
+    Block(if age == 0 { THIN_BAMBOO_FIRST } else { 2022 } + leaves as u16)
+}
 pub const BAMBOO_BLOCK: Block = Block(2026);
 pub const BAMBOO_PLANKS: Block = Block(2027);
 pub const BAMBOO_MOSAIC: Block = Block(2028);
@@ -369,6 +421,17 @@ pub const fn egg_count(b: Block) -> Option<u8> {
 
 pub const fn vine(wall: Facing) -> Block {
     Block(2054 + wall as u16)
+}
+
+/// v1.0 second gap round R7c (GEN-02c): Java's vine with only its `up`
+/// face, under a ceiling (`VineBlock.UP`; `VinesFeature` tries the block
+/// above first). R7's first reserved state; it answers as the vine for
+/// every property but its shape and support ([`Block::alias`]).
+pub const CEILING_VINE: Block = Block(14214);
+
+/// Any vine: on a wall or under a ceiling.
+pub fn is_vine(b: Block) -> bool {
+    vine_wall(b).is_some() || b == CEILING_VINE
 }
 
 /// The wall a vine hangs on.
@@ -614,7 +677,7 @@ pub const fn base(id: u16) -> Option<Block> {
         2023 | 2024 => BAMBOO,
         2031 => PALE_HANGING_MOSS_TIP,
         2042 | 2044 | 2046 | 2048 | 2050 | 2052 => Block(id - 1),
-        2055..=2057 => VINE,
+        2055..=2057 | 14214 => VINE,
         2059..=2061 => SWEET_BERRY_BUSH,
         2160..=2164 => MANGROVE_PROPAGULE,
         SAPLING_STAGE_ONE..=SAPLING_STAGE_ONE_LAST => STAGE_ZERO[(id - SAPLING_STAGE_ONE) as usize],
@@ -742,8 +805,12 @@ pub fn drop(b: Block) -> Option<Option<Item>> {
 
 /// Blocks shears (and silk touch) keep.
 pub fn sheared_drop(b: Block) -> Option<Item> {
+    // A turned small dripleaf as the north one (R6c).
+    let b = super::model_states::dripleaf_original(b).unwrap_or(b);
     match b.0 {
         1949 | 1952 | 1953 | 1962 | 2030 | 2031 | 2054..=2057 => Some(b.base().into()),
+        // R7c's ceiling vine is Java's vine: shears keep it.
+        14214 => Some(VINE.into()),
         1963 | 1964 => Some(SEAGRASS.into()),
         2049 | 2050 => Some(Block::FERN.into()),
         2051 | 2052 => Some(Block::TALL_GRASS.into()),
@@ -781,7 +848,9 @@ pub fn silk_drop(b: Block) -> Option<Item> {
 
 /// Plants, snow and vines that placing a block overwrites.
 pub fn replaceable(b: Block) -> bool {
-    matches!(b.0, 1910 | 1949 | 1962..=1964 | 2049..=2052 | 2054..=2057 | 2030 | 2031)
+    // v1.0 R15b (AUT-04b): pale hanging moss (2030, 2031) isn't
+    // `Properties.replaceable()` in 26.3 and has no `canBeReplaced` of its own.
+    matches!(b.0, 1910 | 1949 | 1962..=1964 | 2049..=2052 | 2054..=2057)
 }
 
 /// Java's `BlockTags.CLIMBABLE` members from this module.
@@ -929,6 +998,8 @@ pub fn hangs_from(block: Block, above: Block) -> Option<bool> {
         1944..=1947 => sturdy(above) || matches!(above.0, 1944..=1947),
         1948 | 1949 => sturdy(above),
         2030 | 2031 => sturdy(above) || above.is_leaves() || above == PALE_HANGING_MOSS,
+        // R7c: a ceiling vine holds to what a wall vine holds to.
+        14214 => sturdy(above) || above.is_leaves() || above.is_log(),
         _ => return None,
     })
 }
@@ -1005,6 +1076,8 @@ pub fn boxes(b: Block) -> Option<&'static [super::shape::Box16]> {
         [bx([0, 0, 0], [1, 16, 16])],
     ];
     static DRIPLEAF: [B; 1] = [bx([0, 11, 0], [16, 15, 16])];
+    // `VineBlock`'s up face: the plate under the ceiling.
+    static CEILING_VINE_BOX: [B; 1] = [bx([0, 15, 0], [16, 16, 16])];
     static BAMBOO_POST: [B; 1] = [bx([6, 0, 6], [10, 16, 10])];
     static COCOA_PODS: [[[B; 1]; 4]; 3] = {
         // Age 0 is 4x5x4, age 1 6x7x6, age 2 8x9x8, hanging under the top
@@ -1056,9 +1129,10 @@ pub fn boxes(b: Block) -> Option<&'static [super::shape::Box16]> {
         }
         out
     };
-    Some(match b.0 {
+    Some(match thick_bamboo(b).0 {
         2400..=2415 => &WALL_BUD_BOXES[(b.0 - WALL_BUDS) as usize],
         2054..=2057 => &VINES[(b.0 - 2054) as usize],
+        14214 => &CEILING_VINE_BOX,
         1950 => &DRIPLEAF,
         2022..=2024 => &BAMBOO_POST,
         2062..=2073 => {
@@ -1067,6 +1141,23 @@ pub fn boxes(b: Block) -> Option<&'static [super::shape::Box16]> {
         }
         _ => return None,
     })
+}
+
+/// v1.0 gap Track 7: bamboo with small or large leaves draws them, as
+/// Java's `bamboo_small_leaves` and `bamboo_large_leaves` models do, on two
+/// planes crossing at the middle of the cell (Java's run 0.8 to 15.2; these
+/// 1 to 15), beside its post. Drawn only: the post is still the only box
+/// that collides or outlines.
+pub fn bamboo_leaf_planes(b: Block) -> Option<[super::shape::Box16; 2]> {
+    use super::shape::Box16 as B;
+    matches!(thick_bamboo(b).0, 2023 | 2024)
+        .then_some([B { min: [1, 0, 8], max: [15, 16, 8] }, B { min: [8, 0, 1], max: [8, 16, 15] }])
+}
+
+/// The layer a leafy bamboo's mesh box `index` draws with: its post is the
+/// bare stalk (Java's `bamboo_stalk`), the planes the leaves.
+pub fn box_layer(b: Block, index: usize) -> Option<u16> {
+    (bamboo_leaf_planes(b).is_some() && index == 0).then_some(t::BAMBOO)
 }
 
 /// Collision boxes where they differ from [`boxes`]: vines are passable.
@@ -1108,6 +1199,8 @@ pub fn placed(block: Block, normal: IVec3) -> Option<Block> {
         1914 => pointed_dripstone(normal.y < 0, Thickness::Tip),
         1926..=1929 if normal.y < 0 => Block(block.0 + 4),
         1926..=1929 if normal.y == 0 => amethyst_bud_facing(block.0 - 1926, normal),
+        // R7c: on a block's underside, the vine's up face.
+        2054 if normal.y < 0 => CEILING_VINE,
         2054 => {
             let wall = Facing::from_offset(-normal)?;
             vine(wall)

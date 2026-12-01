@@ -1,14 +1,61 @@
 //! Fixed gameplay tick coordination, separate from frame rendering.
 use super::*;
 impl Game {
+    /// R15c (AUT-02): the moving-piston block entities, after the entities
+    /// moved, then the pushes they made. R15d (AUT-01b): the vibration
+    /// listeners' block-entity tick first, with every game event the
+    /// entities posted this tick delivered.
+    pub(super) fn tick_moving_pistons_and_push(&mut self) {
+        self.mobs.entities.flush_sculk_events(&mut self.world);
+        self.world.tick_sculk();
+        self.world.tick_daylight_detectors();
+        self.world.tick_moving_pistons();
+        if !self.world.piston_pushes().is_empty() {
+            crate::world::piston::push_player(&self.world, &mut self.session.player);
+            for bot in self.agents.players.values_mut().filter(|b| b.active) {
+                crate::world::piston::push_player(&self.world, &mut bot.agent.session.player);
+            }
+            self.mobs.entities.apply_piston_pushes(&self.world);
+        }
+    }
+
     /// One fixed gameplay step. Rendering and worker polling never
     /// change the amount of simulation time advanced here.
     pub(super) fn tick(&mut self) {
-        self.world.set_simulation_players(
-            std::iter::once(self.session.player.pos)
-                .chain(self.agents.players.values().filter(|b| b.active).map(|b| b.agent.session.player.pos)),
-        );
-        self.world.set_simulation_spectators(
+        // v1.0 final F11: every level ticks each game tick, in Java's order
+        // (the Overworld, the Nether, the End): first those before the
+        // host's, then the host's, then those after it ([`super::levels`]).
+        // R15c (ENV-05): `ServerClockManager.tick`: every clock advances once a
+        // server tick while `advance_time` holds; the End's has its own count.
+        if self.gamerules.bool("advance_time") {
+            self.end_clock = self.end_clock.saturating_add(1);
+        }
+        // R13b: villagers' POI tickets in the dimensions they left.
+        self.share_foreign_claims();
+        self.tick_levels(true);
+        // v1.0 second gap round R8b: the curse's particle ages and goes.
+        self.elder_curse = self.elder_curse.map(|a| a + 1).filter(|&a| a < crate::entity::model::CURSE_TICKS);
+        self.tick_attended();
+        // R16c: the merchant's yes or no as its payment slots change.
+        self.trade_notify();
+        self.mount_gear_notify();
+        self.tick_levels(false);
+        self.take_pearl_trip();
+        self.open_waiting_levels();
+    }
+
+    /// The host's level's tick, with the host's own.
+    fn tick_attended(&mut self) {
+        // v1.0 final F11: its tickets (portals, pearls far away) load and
+        // tick chunks beyond the players' own.
+        self.update_level_tickets();
+        // v1.0 gap Track 8f: a host watching the End credits has left the
+        // level with their chunk tickets (`showEndCredits`), so only the
+        // other players keep chunks ticking.
+        let host = self.credits.is_none().then_some(self.session.player.pos);
+        self.world.set_simulation_players_with_host(
+            host,
+            self.agents.players.values().filter(|b| b.active).map(|b| b.agent.session.player.pos),
             std::iter::once(self.session.mode == voxelcraft::rules::GameMode::Spectator).chain(
                 self.agents
                     .players
@@ -17,22 +64,32 @@ impl Game {
                     .map(|b| b.agent.session.mode == voxelcraft::rules::GameMode::Spectator),
             ),
         );
+        // v1.0 gap Track 8f: pearls leave and come back with their owners.
+        self.sync_owned_pearls();
         self.world.set_tile_drops(self.gamerules.bool("block_drops"));
         // Before any interaction this tick: breaking a cart or lighting a TNT
         // cart reads these rules directly in Java.
         self.mobs.entities.entity_drops = self.gamerules.bool("entity_drops");
+        self.mobs.entities.block_drops = self.gamerules.bool("block_drops");
         self.mobs.entities.tnt_explodes = self.gamerules.bool("tnt_explodes");
         self.world.rules =
             crate::world::WorldRules { difficulty: self.difficulty.id(), ..self.gamerules.world_rules() };
         let dt = crate::simulation::TICK_SECONDS;
         self.session.settle_wake(&self.world);
-        let arriving = self.update_arrival();
-        let input = self.movement_input(arriving);
+        // v1.0 gap Track 8b: `handlePortal` comes before the player moves,
+        // and a trip it sets off holds them until they arrive.
+        // v1.0 final Track F2: a ridden vehicle's portal marks the host's count.
+        self.update_vehicle_portal();
+        let arriving = self.update_arrival() || self.process_portal();
+        // v1.0 gap Track 8e: a player watching the End credits has left the
+        // level (`showEndCredits`) and doesn't move; their own tick
+        // (`ServerPlayer.doTick`: effects, hunger, burning) runs on.
+        let away = self.credits.is_some();
+        let input = self.movement_input(arriving || away);
         self.jump_pressed = false;
         self.previous_eye = self.session.player.eye();
         let before = self.session.player.pos;
-        let portal_before = self.portal_time;
-        if !arriving {
+        if !arriving && !away {
             let on_cushion = self
                 .session
                 .player
@@ -43,11 +100,11 @@ impl Game {
                 && input.descend
                 && let Some(pos) = self.mobs.entities.dismount(&self.world, crate::entity::PlayerId::HOST)
             {
-                // `Cushion.removePassenger`: `CUSHION_GET_UP`, from the shared wool set.
+                // `Cushion.removePassenger`: `CUSHION_GET_UP` (1, 1).
                 if on_cushion {
                     let source = crate::audio::SoundSource::Neutral;
-                    let sound = crate::audio::sounds::Sound::Step(crate::audio::sounds::Material::Snow);
-                    self.audio.play_in(source, sound, Some(pos), 1.0, (1.1, 1.2));
+                    let sound = crate::audio::sounds::Sound::Building(crate::audio::building::Cue::CushionGetUp);
+                    self.audio.play_in(source, sound, Some(pos), 1.0, (1.0, 1.0));
                 }
                 self.session.player.pos = pos;
                 self.session.player.vehicle = None;
@@ -62,6 +119,9 @@ impl Game {
                     .player
                     .wear_boots(crate::enchant::armor_level(armor, crate::enchant::Enchantment::DepthStrider));
                 self.session.player.auto_jump = self.settings.auto_jump;
+                self.session.player.sprint_window = self.settings.sprint_window;
+                // v1.0 round 2 R1: the boats, shulkers and ghasts it collides with.
+                self.session.player.solid_entities = self.mobs.entities.solid_boxes_for(&self.session.player);
                 self.session.player.tick(input, &self.world);
                 self.world.powder_snow_fire(&self.session.player, self.session.vitals.burning());
                 // `BigDripleafBlock.entityInside`: a leaf stood on starts to tilt.
@@ -74,7 +134,7 @@ impl Game {
                     self.session.mode == GameMode::Spectator,
                     self.session.mode.is_creative(),
                 );
-                self.update_portal(dt);
+                self.update_portal();
             } else {
                 self.session.player.vel = DVec3::ZERO;
                 self.session.player.on_ground = true;
@@ -82,7 +142,9 @@ impl Game {
             }
         }
         let nausea = self.session.vitals.effects.get(voxelcraft::simulation::effects::Effect::Nausea).map(|e| e.ticks);
-        self.distortion.tick(nausea, self.portal_time > portal_before);
+        let in_portal = self.portal_effect();
+        self.distortion.tick(nausea, in_portal);
+        self.tick_lightmap_clock();
         // Damage, death and armor changes as game events.
         self.world.player_vitals(
             self.session.id,
@@ -103,9 +165,13 @@ impl Game {
         if self.lan.client.is_none() {
             self.session.tick_recipe_book(&self.world);
         }
+        // A LAN guest's maps are the host's: their images arrive in map
+        // packets (R7, GEN-06).
+        let own_maps = self.lan.client.is_none();
         for stack in [self.session.inventory.get(self.body.actions.selected), self.session.inventory.offhand]
             .into_iter()
             .flatten()
+            .filter(|_| own_maps)
         {
             self.world.tick_map(stack, self.session.player.pos, self.session.id.0 as u64);
         }
@@ -119,6 +185,8 @@ impl Game {
         self.update_sleep(dt);
         // Java's isRaining compares the faded rain level, not the target state.
         self.world.raining = self.weather.is_raining() && self.dimension.has_sky();
+        // R18: the faded level, for `BEES_STAY_IN_HIVE`.
+        self.world.rain_level = if self.dimension.has_sky() { self.weather.rain_level() } else { 0.0 };
         let env = crate::simulation::survival::Env {
             respiration: crate::enchant::armor_level(
                 &self.session.inventory.armor,
@@ -151,23 +219,84 @@ impl Game {
         // Wither damage lands inside the rule tick, not through `damage_player`.
         if was_alive && self.session.vitals.is_dead() && self.session.totem_saves(self.body.actions.selected) {
             self.show_popup("Totem of Undying");
-            self.audio.play(crate::audio::sounds::Sound::Hurt, None, 0.6, (1.4, 1.6));
+            self.audio.play_event(voxelcraft::event_cues::Cue::TotemUse, None, None);
         }
         if burning {
             let top = self.session.player.collision_shape().aabb(self.session.player.pos).1.y;
             self.world.douse_in_cauldron(self.session.player.pos, top);
         }
+        self.air_bubble_pops();
+        // R16c: `MobEffect.onEffectAdded`'s sound as Bad Omen or Raid Omen
+        // is newly given (`PLAYERS`, 1, 1, at the player).
+        for effect in self.session.vitals.effects.take_added_sounds() {
+            use voxelcraft::simulation::effects::Effect;
+            let cue = match effect {
+                Effect::RaidOmen => voxelcraft::event_cues::Cue::RaidOmenAdded,
+                _ => voxelcraft::event_cues::Cue::BadOmenAdded,
+            };
+            self.audio.play_event(cue, None, Some(crate::audio::SoundSource::Players));
+        }
+        // R16c: `playEntityOnFireExtinguishedSound` as water, rain or powder
+        // snow puts the player's fire out (`PLAYERS`, 0.7, `1.6 + (r - r) × 0.4`).
+        if burning && !self.session.vitals.burning() && (env.in_water || env.wet || env.in_powder_snow) {
+            let cue = voxelcraft::event_cues::Cue::GenericExtinguishFire;
+            self.audio.play_event(cue, None, Some(crate::audio::SoundSource::Players));
+        }
         use voxelcraft::simulation::damage::Cause;
+        // v1.0 R2: Poison (magic) and Wither through the full hurt path,
+        // first, as the rule tick's effects came first before.
+        for (damage, cause) in
+            [(hurts.poison, Cause::MAGIC), (hurts.wither, Cause::WITHER), (hurts.magic, Cause::MAGIC)]
+        {
+            if damage > 0.0 {
+                let before = self.session.vitals.health;
+                self.damage_player_armored(damage, cause);
+                // R16c: `lavaHurt`'s `GENERIC_BURN` on a hit that hurt
+                // (`PLAYERS`, 0.4, `2 + r × 0.4`).
+                if cause == Cause::LAVA && self.session.vitals.health < before {
+                    let cue = voxelcraft::event_cues::Cue::GenericBurn;
+                    self.audio.play_event(cue, None, Some(crate::audio::SoundSource::Players));
+                }
+            }
+        }
         if hurts.freeze > 0.0 {
             self.damage_player_armored(hurts.freeze, Cause::FREEZE);
         }
         self.trample(hurts.landed);
+        // R16: the landing's sounds, as `causeFallDamage` (or powder snow's
+        // `fallOn`) plays them.
+        let below = (self.session.player.pos - DVec3::Y * 0.2).floor().as_ivec3();
+        let landed_on = self.world.get_block(below);
+        let powder = landed_on == Some(crate::world::scaffolding::POWDER_SNOW) && hurts.landed > 0.0;
+        self.audio.fall_sounds(hurts.fall, powder.then_some(hurts.landed), landed_on, None);
+        // R16b: `BubbleColumnAmbientSoundHandler`: the first bubble column in
+        // the box, 0.4 shorter at each end.
+        let (lo, hi) = self.session.player.collision_shape().aabb(self.session.player.pos);
+        let (lo, hi) = (lo + DVec3::new(1e-6, 0.4 + 1e-6, 1e-6), hi - DVec3::new(1e-6, 0.4 + 1e-6, 1e-6));
+        let mut column = None;
+        if lo.y <= hi.y {
+            'cells: for y in lo.y.floor() as i32..=hi.y.floor() as i32 {
+                for z in lo.z.floor() as i32..=hi.z.floor() as i32 {
+                    for x in lo.x.floor() as i32..=hi.x.floor() as i32 {
+                        if let Some(b) = self.world.get_block(glam::IVec3::new(x, y, z))
+                            && crate::world::bubble::is_column(b)
+                        {
+                            column = Some(crate::world::bubble::drags(b));
+                            break 'cells;
+                        }
+                    }
+                }
+            }
+        }
+        let spectator = self.session.mode == voxelcraft::rules::GameMode::Spectator;
+        self.audio.bubble_column(column, spectator);
         // Armor takes its share of each type outside `#bypasses_armor`.
         for (damage, cause) in [
             (hurts.fall, Cause::FALL),
             (hurts.drown, Cause::DROWN),
             (hurts.lava, Cause::LAVA),
             (hurts.stalactite, Cause::FALLING_STALACTITE),
+            (hurts.stalagmite, Cause::STALAGMITE),
             (hurts.kinetic, Cause::FLY_INTO_WALL),
             (hurts.fire, Cause::IN_FIRE),
             (hurts.hot_floor, Cause::HOT_FLOOR),
@@ -190,19 +319,30 @@ impl Game {
         {
             // As a hit's armor wear does when a piece breaks.
             self.show_popup(&format!("{} broke", super::capitalize(boots.name())));
-            let sound = crate::audio::sounds::Sound::Break(crate::audio::sounds::Material::Wood);
-            self.audio.play_in(crate::audio::SoundSource::Players, sound, None, 0.8, (1.3, 1.5));
+            self.audio.play_event(voxelcraft::event_cues::Cue::ItemBreak, None, None);
         }
         self.session.tick_elytra();
-        self.elytra_wind();
+        // R18: `LivingEntity.tick` sheds stuck arrows and stingers.
+        self.session.player.stuck.tick();
         let acting = !self.menu.is_open() && !self.console.open && self.mouse_grabbed && !self.inventory_open;
         self.act(acting, dt);
+        self.tick_server_destroy();
+        // v1.0 R2: `Gui.tick` and `LocalPlayer.hurtTo` for every player's hearts.
+        let now = std::time::Instant::now();
+        let v = &self.session.vitals;
+        self.hearts.tick(v.health, !v.is_dead(), now);
+        for (name, bot) in &self.agents.players {
+            let v = &bot.agent.session.vitals;
+            self.seat_hearts.entry(name.clone()).or_default().tick(v.health, !v.is_dead(), now);
+        }
+        self.seat_hearts.retain(|name, _| self.agents.players.contains_key(name));
         self.drive_lan(dt);
         self.drive_pads(dt);
         self.tick_agents();
         self.explode_anchors();
         self.ride_minecarts(input);
-        self.minecart_sounds();
+        // R18: the sound instances (loops that follow their entity).
+        self.tick_sound_instances();
         // Detectors share Java's skyDarken with spawning, then apply the sun
         // angle themselves (DaylightDetectorBlock.updateSignalStrength).
         let ticks = (self.day_time.rem_euclid(1.) * 24000.).floor() as u32;
@@ -264,7 +404,7 @@ impl Game {
         let vehicles: Vec<u32> =
             host_vehicle.into_iter().chain(self.pads.open_vehicles()).chain(self.open_vehicles()).collect();
         self.mobs.entities.set_vehicle_viewers(vehicles);
-        crate::simulation::tick_world_rules(
+        crate::simulation::tick_world_rules_before_entities(
             &mut self.world,
             self.session.player.pos,
             self.gamerules.int("fire_spread_radius_around_player") != 0,
@@ -307,15 +447,6 @@ impl Game {
             }
         }
         self.mobs.entities.apply_block_pushes(&block_pushes);
-        // v0.17 Track B: blocks pistons moved this tick push and launch
-        // players and entities (`PistonMovingBlockEntity.moveCollidedEntities`).
-        if !self.world.piston_pushes().is_empty() {
-            crate::world::piston::push_player(&self.world, &mut self.session.player);
-            for bot in self.agents.players.values_mut().filter(|b| b.active) {
-                crate::world::piston::push_player(&self.world, &mut bot.agent.session.player);
-            }
-            self.mobs.entities.apply_piston_pushes(&self.world);
-        }
         self.play_notes();
         self.mobs.entities.stalactite_hits(self.world.stalactite_hits());
         // Players in a stalactite's cell as it lands are hit too, wherever
@@ -327,6 +458,36 @@ impl Game {
         landed(&self.world, &mut self.session);
         for bot in self.agents.players.values_mut().filter(|b| b.active) {
             landed(&self.world, &mut bot.agent.session);
+        }
+        // v1.0 second gap round R15: a falling anvil hurts the mobs and the
+        // players (not creative or spectating) in its cell as it lands.
+        if !self.world.anvil_hits().is_empty() {
+            let hits = self.world.anvil_hits().to_vec();
+            self.mobs.entities.falling_block_hits(&hits, voxelcraft::simulation::damage::Cause::FALLING_ANVIL);
+            let under = |s: &voxelcraft::session::PlayerSession| {
+                let (min, max) = s.player.collision_shape().aabb(s.player.pos);
+                let exposed = !matches!(s.mode, GameMode::Creative | GameMode::Spectator);
+                hits.iter()
+                    .filter(|(p, _)| p.as_dvec3().cmplt(max).all() && (p.as_dvec3() + DVec3::ONE).cmpgt(min).all())
+                    .map(|&(_, d)| d)
+                    .fold(0.0, f32::max)
+                    * f32::from(u8::from(exposed))
+            };
+            let host = under(&self.session);
+            if host > 0.0 {
+                self.damage_player_armored(host, voxelcraft::simulation::damage::Cause::FALLING_ANVIL);
+            }
+            for bot in self.agents.players.values_mut().filter(|b| b.active) {
+                let damage = under(&bot.agent.session);
+                if damage > 0.0 {
+                    bot.agent.hurt(
+                        damage,
+                        voxelcraft::simulation::damage::Cause::FALLING_ANVIL,
+                        DVec3::ZERO,
+                        &mut self.mobs.entities,
+                    );
+                }
+            }
         }
         if self.world.has_deferred_dispenses() {
             // v0.17 Track C2: dispensers dress players in front of them too.
@@ -353,14 +514,49 @@ impl Game {
         self.tick_trial();
         self.tick_beacons();
         self.play_crafter_events();
+        self.play_composter_events();
         self.tick_conduits();
         self.tick_potent_sulfur();
         self.tick_raid_omens();
         self.update_mobs(dt);
+        self.take_pearl_tickets();
         self.apply_raid_outcomes();
         self.update_items();
+        // v0.17 Track B, R15c (AUT-02): `tickBlockEntities` after the
+        // entities moved: each moving block advances and pushes and launches
+        // the players and entities it meets
+        // (`PistonMovingBlockEntity.moveCollidedEntities`).
+        self.tick_moving_pistons_and_push();
         self.tick_particles();
         (self.day_time, self.day_count) =
             crate::simulation::advance_day(self.day_time, self.day_count, dt, &self.gamerules);
+    }
+}
+
+impl Game {
+    /// R16c: `Hud.extractAirBubbles`' pop sound: under water, as the air
+    /// supply crosses into another bubble that is popping (the bubble two
+    /// ticks of air ahead is gone), `BUBBLE_POP` once per bubble at the
+    /// player (`PLAYERS`), louder and higher as the bar empties:
+    /// `0.5 + 0.1 × max(0, empty - 2)` and `1 + 0.1 × max(0, empty - 4)`.
+    pub(super) fn air_bubble_pops(&mut self) {
+        let under = self.session.player.head_in_water(&self.world);
+        let max = voxelcraft::simulation::survival::MAX_AIR * 20.0;
+        let air = (self.session.vitals.air * 20.0).round().clamp(0.0, max);
+        if !under {
+            self.bubble_popped = 0;
+            return;
+        }
+        let bubble = |offset: f32| ((air + offset) * 10.0 / max).ceil() as i32;
+        let (full, popping) = (bubble(-2.0), bubble(0.0));
+        let delay = if air != 0.0 { 1.0 } else { 0.0 };
+        let empty = 10 - bubble(delay);
+        if full != popping && (1..=10).contains(&popping) && self.bubble_popped != popping {
+            self.bubble_popped = popping;
+            let volume = 0.5 + 0.1 * (empty - 2).max(0) as f32;
+            let pitch = 1.0 + 0.1 * (empty - 4).max(0) as f32;
+            let cue = voxelcraft::event_cues::Cue::HudBubblePop;
+            self.audio.play_event_with(cue, None, Some(crate::audio::SoundSource::Players), volume, pitch);
+        }
     }
 }

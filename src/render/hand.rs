@@ -16,7 +16,6 @@ use rustc_hash::FxHashMap;
 use super::block_model::BlockVertex;
 use crate::item::Item;
 use crate::world::block::tex;
-use crate::world::shape;
 
 /// Everything about the hand this frame.
 #[derive(Clone, Debug, Default)]
@@ -42,6 +41,31 @@ pub struct Hand {
     /// Invisibility hides the bare arm, as Java's `renderHandsWithItems`
     /// does; a held item still draws.
     pub invisible: bool,
+    /// v1.0 gap track 6b: the held stack has the enchantment glint.
+    pub glint: bool,
+    /// v1.0 gap track 6b: the held stack draws blended (stained glass).
+    pub translucent: bool,
+    /// v1.0 gap track 6b: the held stack, when it is drawn with a 3D item
+    /// mesh (`content::item_models`: beds, banners, the shield, two plants).
+    pub mesh: Option<voxelcraft::inventory::Stack>,
+    /// v1.0 gap track 6d: the held stack (its display transforms).
+    pub stack: Option<voxelcraft::inventory::Stack>,
+    /// v1.0 gap track 6e: ticks a held trident has been charged
+    /// (`ItemUseAnimation.TRIDENT`), drawn thrown back.
+    pub trident_charge: Option<f32>,
+    /// v1.0 second gap round R5: ticks a held bow or crossbow has been drawn
+    /// (`ItemUseAnimation.BOW`, the crossbow's loading pose), and a
+    /// crossbow's charge time in ticks.
+    pub draw_ticks: Option<f32>,
+    pub charge_ticks: f32,
+    /// v1.0 final track F1: the off-hand's item, drawn mirrored on the left
+    /// (`ItemInHandRenderer.renderArmWithItem` for `HumanoidArm.LEFT`);
+    /// its own `item`, `stack`, `mesh`, `glint` and `equip` apply.
+    pub off: Option<Box<Hand>>,
+    /// v1.0 R17c: Main Hand is Left (`Player.getMainArm`): the main hand is
+    /// drawn on the left (mirrored) and the off-hand on the right, as
+    /// `renderHandsWithItems` picks each hand's `HumanoidArm`.
+    pub left_handed: bool,
 }
 
 /// Minecraft draws the hand with this field of view, whatever the setting.
@@ -60,7 +84,7 @@ const ARM_PIVOT: Vec3 = Vec3::new(-5.0, 2.0, 0.0);
 pub(super) struct SpriteMasks(FxHashMap<u16, [u16; 16]>);
 
 impl SpriteMasks {
-    fn get(&mut self, layer: u16) -> [u16; 16] {
+    pub(super) fn get(&mut self, layer: u16) -> [u16; 16] {
         *self.0.entry(layer).or_insert_with(|| {
             std::array::from_fn(|y| {
                 (0..16).fold(0u16, |row, x| row | ((super::textures::texel(layer, x, y)[3] >= 128) as u16) << x)
@@ -89,6 +113,47 @@ fn translate(x: f32, y: f32, z: f32) -> Mat4 {
     Mat4::from_translation(Vec3::new(x, y, z))
 }
 
+/// v1.0 second gap round R7c: Java's `calculateMapTilt` for pitch `x_rot`
+/// (degrees, down positive): 1 looking level or up (the map lowered and
+/// laid back), easing to 0 at 49.5 degrees down (raised upright into
+/// view).
+fn map_tilt(x_rot: f32) -> f32 {
+    let tilt = (1.0 - x_rot / 45.0 + 0.1).clamp(0.0, 1.0);
+    -(tilt * PI).cos() * 0.5 + 0.5
+}
+
+/// v1.0 second gap round R7c: Java's `renderPlayerArm` up to the arm part
+/// (`invert` 1 for the right arm, -1 for the left), swung by `attack`
+/// and lowered by `equip`.
+fn player_arm(attack: f32, equip: f32, invert: f32) -> Mat4 {
+    let root = attack.sqrt();
+    translate(
+        invert * (-0.3 * (root * PI).sin() + 0.64),
+        0.4 * (root * 2.0 * PI).sin() - 0.6 - equip * 0.6,
+        -0.4 * (attack * PI).sin() - 0.72,
+    ) * rot_y(invert * 45.0)
+        * rot_y(invert * (root * PI).sin() * 70.0)
+        * rot_z(invert * (attack * attack * PI).sin() * -20.0)
+        * translate(-invert, 3.6, 3.5)
+        * rot_z(invert * 120.0)
+        * rot_x(200.0)
+        * rot_y(invert * -135.0)
+        * translate(invert * 5.6, 0.0, 0.0)
+}
+
+/// The player model's right or left arm: its pivot (`PlayerModel`'s
+/// `right_arm` at (-5, 2, 0), `left_arm` at (5, 2, 0)) and its box, in
+/// blocks.
+fn arm_box(left: bool) -> (Mat4, Vec3, Vec3) {
+    if left {
+        let pivot = Vec3::new(-ARM_PIVOT.x, ARM_PIVOT.y, ARM_PIVOT.z);
+        let (lo, hi) = (Vec3::new(-ARM_MAX.x, ARM_MIN.y, ARM_MIN.z), Vec3::new(-ARM_MIN.x, ARM_MAX.y, ARM_MAX.z));
+        (translate(pivot.x / 16.0, pivot.y / 16.0, pivot.z / 16.0), lo / 16.0, hi / 16.0)
+    } else {
+        (translate(ARM_PIVOT.x / 16.0, ARM_PIVOT.y / 16.0, ARM_PIVOT.z / 16.0), ARM_MIN / 16.0, ARM_MAX / 16.0)
+    }
+}
+
 /// Shading for a face whose normal points along `n` in the view frame:
 /// lit from above like terrain faces.
 fn shade(n: Vec3) -> f32 {
@@ -102,11 +167,17 @@ struct Builder<'a> {
     to_world: Mat4,
     light: (f32, f32),
     tint: [u8; 4],
+    /// The off-hand's pass: the view frame mirrored across x (Java's
+    /// `side = -1`). The item's display transform is mirrored too
+    /// (`ItemTransform.apply` with `leftHand`), so the item itself isn't
+    /// and the winding stands.
+    mirror: bool,
 }
 
 impl Builder<'_> {
     /// One quad; `corners` in the view frame, counter-clockwise from outside.
     fn quad(&mut self, corners: [Vec3; 4], uv: [[f32; 2]; 4], layer: u16) {
+        let corners = if self.mirror { corners.map(|c| Vec3::new(-c.x, c.y, c.z)) } else { corners };
         let n = (corners[1] - corners[0]).cross(corners[2] - corners[0]);
         let s = shade(n);
         for i in [0, 1, 2, 2, 3, 0] {
@@ -138,46 +209,50 @@ impl Builder<'_> {
             } else {
                 [corner(false, false), corner(false, true), corner(true, true), corner(true, false)]
             };
-            // As in `block_model`: sides map (horizontal, down), tops (x, z).
-            let uv = c.map(|p| match d {
-                0 => [p.z, 1.0 - p.y],
-                1 => [p.x, p.z],
-                _ => [p.x, 1.0 - p.y],
-            });
+            // Java's face UVs, as in `block_model` (v1.0 gap track 6d).
+            let uv = c.map(|p| crate::mesh::face_uv(face, p.to_array()));
             self.quad(c.map(|p| m.transform_point3(p)), uv, layer);
         }
     }
 
-    /// A flat icon extruded 1/16 deep: front and back faces, plus a strip
-    /// along every pixel edge between solid and clear.
+    /// A flat icon extruded 1/16 deep (see [`extrude`]).
     fn sprite(&mut self, m: Mat4, layer: u16, mask: [u16; 16]) {
-        let solid = |x: i32, y: i32| (0..16).contains(&x) && (0..16).contains(&y) && mask[y as usize] >> x & 1 == 1;
-        let p = |x: f32, y: f32, z: f32| m.transform_point3(Vec3::new(x / 16.0, 1.0 - y / 16.0, z / 16.0));
-        let full = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
-        self.quad([p(0., 16., 1.), p(16., 16., 1.), p(16., 0., 1.), p(0., 0., 1.)], full, layer);
-        let back = [[1.0, 1.0], [0.0, 1.0], [0.0, 0.0], [1.0, 0.0]];
-        self.quad([p(16., 16., 0.), p(0., 16., 0.), p(0., 0., 0.), p(16., 0., 0.)], back, layer);
-        for y in 0..16 {
-            for x in 0..16 {
-                if !solid(x, y) {
-                    continue;
-                }
-                let uv = [[(x as f32 + 0.5) / 16.0, (y as f32 + 0.5) / 16.0]; 4];
-                let (fx, fy) = (x as f32, y as f32);
-                if !solid(x - 1, y) {
-                    self.quad([p(fx, fy, 0.), p(fx, fy + 1., 0.), p(fx, fy + 1., 1.), p(fx, fy, 1.)], uv, layer);
-                }
-                if !solid(x + 1, y) {
-                    let x1 = fx + 1.0;
-                    self.quad([p(x1, fy, 1.), p(x1, fy + 1., 1.), p(x1, fy + 1., 0.), p(x1, fy, 0.)], uv, layer);
-                }
-                if !solid(x, y - 1) {
-                    self.quad([p(fx, fy, 1.), p(fx + 1., fy, 1.), p(fx + 1., fy, 0.), p(fx, fy, 0.)], uv, layer);
-                }
-                if !solid(x, y + 1) {
-                    let y1 = fy + 1.0;
-                    self.quad([p(fx, y1, 0.), p(fx + 1., y1, 0.), p(fx + 1., y1, 1.), p(fx, y1, 1.)], uv, layer);
-                }
+        extrude(mask, |c, uv| self.quad(c.map(|p| m.transform_point3(p)), uv, layer));
+    }
+}
+
+/// A flat icon extruded as Java's `ItemModelGenerator` extrudes it: front
+/// and back faces over the whole 16 × 16, plus a strip along every pixel
+/// edge between solid and clear. Corners are in the model's unit square
+/// (x right, y up) and 1/16 deep (z from 0 to 1/16), counter-clockwise from
+/// outside, with their UVs.
+pub(super) fn extrude(mask: [u16; 16], mut quad: impl FnMut([Vec3; 4], [[f32; 2]; 4])) {
+    let solid = |x: i32, y: i32| (0..16).contains(&x) && (0..16).contains(&y) && mask[y as usize] >> x & 1 == 1;
+    let p = |x: f32, y: f32, z: f32| Vec3::new(x / 16.0, 1.0 - y / 16.0, z / 16.0);
+    let full = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
+    quad([p(0., 16., 1.), p(16., 16., 1.), p(16., 0., 1.), p(0., 0., 1.)], full);
+    let back = [[1.0, 1.0], [0.0, 1.0], [0.0, 0.0], [1.0, 0.0]];
+    quad([p(16., 16., 0.), p(0., 16., 0.), p(0., 0., 0.), p(16., 0., 0.)], back);
+    for y in 0..16 {
+        for x in 0..16 {
+            if !solid(x, y) {
+                continue;
+            }
+            let uv = [[(x as f32 + 0.5) / 16.0, (y as f32 + 0.5) / 16.0]; 4];
+            let (fx, fy) = (x as f32, y as f32);
+            if !solid(x - 1, y) {
+                quad([p(fx, fy, 0.), p(fx, fy + 1., 0.), p(fx, fy + 1., 1.), p(fx, fy, 1.)], uv);
+            }
+            if !solid(x + 1, y) {
+                let x1 = fx + 1.0;
+                quad([p(x1, fy, 1.), p(x1, fy + 1., 1.), p(x1, fy + 1., 0.), p(x1, fy, 0.)], uv);
+            }
+            if !solid(x, y - 1) {
+                quad([p(fx, fy, 1.), p(fx + 1., fy, 1.), p(fx + 1., fy, 0.), p(fx, fy, 0.)], uv);
+            }
+            if !solid(x, y + 1) {
+                let y1 = fy + 1.0;
+                quad([p(fx, y1, 0.), p(fx + 1., y1, 0.), p(fx + 1., y1, 1.), p(fx, y1, 1.)], uv);
             }
         }
     }
@@ -193,6 +268,30 @@ pub(super) fn vertices(
     view_effect: Mat4,
     masks: &mut SpriteMasks,
 ) -> Vec<BlockVertex> {
+    let left = hand.left_handed;
+    let mut out = build(hand, forward, fov_y, aspect, view_effect, masks, left, true);
+    // v1.0 final track F1: the off-hand item, unless a two-handed or
+    // off-hand map already took that side.
+    if let Some(off) = hand.off.as_deref().filter(|o| o.item.is_some() && hand.off_map.is_none()) {
+        let off = Hand { invisible: true, map: None, off_map: None, off: None, ..off.clone() };
+        out.extend(build(&off, forward, fov_y, aspect, view_effect, masks, !left, false));
+    }
+    out
+}
+
+/// One hand's triangles: `mirror` draws it on the left (Java's `side = -1`),
+/// `main` says it is the main hand.
+#[allow(clippy::too_many_arguments)]
+fn build(
+    hand: &Hand,
+    forward: Vec3,
+    fov_y: f32,
+    aspect: f32,
+    view_effect: Mat4,
+    masks: &mut SpriteMasks,
+    mirror: bool,
+    main: bool,
+) -> Vec<BlockVertex> {
     let mut out = Vec::new();
     // View frame -> camera-relative world, squeezed to the hand's FOV.
     let f = forward.normalize();
@@ -206,7 +305,7 @@ pub(super) fn vertices(
         * view_effect.inverse()
         * Mat4::from_scale(Vec3::new(k, k, 1.0))
         * view_effect;
-    let mut b = Builder { out: &mut out, to_world, light: (hand.sky_light, hand.block_light), tint: [255; 4] };
+    let mut b = Builder { out: &mut out, to_world, light: (hand.sky_light, hand.block_light), tint: [255; 4], mirror };
 
     let s = hand.swing;
     let root = s.sqrt();
@@ -214,13 +313,72 @@ pub(super) fn vertices(
     let inward = 0.56 * (1.0 - (aspect / WIDE_ASPECT).clamp(0.0, 1.0));
     let bob = translate(-inward, 0.0, 0.0);
 
-    for (map, small, left) in [(&hand.map, hand.map_small, false), (&hand.off_map, true, true)] {
+    // v1.0 second gap round R7c (GEN-06): Java's held maps
+    // (`FirstPersonHandsAndItemsRenderer.renderTwoHandedMap` and
+    // `renderOneHandedMap`): with the off hand empty, a map in the main hand
+    // is held in both hands, tilting from the hands up into view as the
+    // player looks down; otherwise each map is held in its own hand beside
+    // that arm. `xRot` is the camera's pitch, down positive.
+    let x_rot = (-f.y).clamp(-1.0, 1.0).asin().to_degrees();
+    // v1.0 R17c: maps are drawn unmirrored, on the side of the hand that
+    // holds them (`renderOneHandedMap`'s `flip`).
+    b.mirror = false;
+    for (map, small, left, main) in [(&hand.map, hand.map_small, mirror, true), (&hand.off_map, true, !mirror, false)] {
         let Some(map) = map else { continue };
-        let size = (if small { 0.52 } else { 1.05 }) * (aspect / 0.95).clamp(0.25, 1.0);
-        let offset = if small { (0.45 - inward).max(0.1) * if left { -1.0 } else { 1.0 } } else { 0.0 };
-        let m = translate(offset, -0.42 - hand.equip * 0.6, -1.05) * rot_x(-18.0) * Mat4::from_scale(Vec3::splat(size));
+        let inv = if left { -1.0 } else { 1.0 };
+        // Only the main hand swings here.
+        let attack = if main { s } else { 0.0 };
+        let root = attack.sqrt();
+        let m = if small {
+            // Narrow views slide a one-handed map in from its side.
+            let base = translate(-inv * inward, 0.0, 0.0) * translate(inv * 0.125, -0.125, 0.0);
+            if !hand.invisible {
+                let (pivot, lo, hi) = arm_box(left);
+                b.cuboid(
+                    base * rot_z(inv * 10.0) * player_arm(attack, hand.equip, inv) * pivot,
+                    lo,
+                    hi,
+                    [tex::SKIN; 6],
+                );
+            }
+            let x_swing = (root * PI).sin();
+            base * translate(inv * 0.51, -0.08 + hand.equip * -1.2, -0.75)
+                * translate(
+                    inv * -0.5 * x_swing,
+                    0.4 * (root * 2.0 * PI).sin() - 0.3 * x_swing,
+                    -0.3 * (attack * PI).sin(),
+                )
+                * rot_x(x_swing * -45.0)
+                * rot_y(inv * x_swing * -30.0)
+        } else {
+            let tilt = map_tilt(x_rot);
+            let base = translate(0.0, 0.1 * (attack * PI).sin(), -0.4 * (root * PI).sin())
+                * translate(0.0, 0.04 + hand.equip * -1.2 + tilt * -0.5, -0.72)
+                * rot_x(tilt * -85.0);
+            if !hand.invisible {
+                // `renderMapHand` for the right arm, then the left.
+                for left in [false, true] {
+                    let side = if left { -1.0 } else { 1.0 };
+                    let (pivot, lo, hi) = arm_box(left);
+                    let arm = base
+                        * rot_y(90.0)
+                        * rot_y(92.0)
+                        * rot_x(45.0)
+                        * rot_z(side * -41.0)
+                        * translate(side * 0.3, -1.1, 0.45)
+                        * pivot;
+                    b.cuboid(arm, lo, hi, [tex::SKIN; 6]);
+                }
+            }
+            base * rot_x((root * PI).sin() * 20.0) * Mat4::from_scale(Vec3::splat(2.0))
+        };
+        // `renderMap`: turned to face the player, 0.38 blocks across over
+        // its 142-pixel background (`MAP_BACKGROUND`), the 128 × 128 image
+        // on it.
+        let m = m * Mat4::from_scale(Vec3::splat(0.38));
         let palette = |color: u8| [[((color % 16) as f32 + 0.5) / 16.0, ((color / 16) as f32 + 0.5) / 16.0]; 4];
-        let point = |x: f32, y: f32, z: f32| m.transform_point3(Vec3::new(x / 128.0 - 0.5, 0.5 - y / 128.0, z));
+        // Depths are given at the old unit scale (the layers stay apart).
+        let point = |x: f32, y: f32, z: f32| m.transform_point3(Vec3::new(x / 128.0 - 0.5, 0.5 - y / 128.0, z * 2.6));
         let mut rect = |x: f32, y: f32, w: f32, h: f32, c: u8, depth: f32| {
             b.quad(
                 [point(x, y + h, depth), point(x + w, y + h, depth), point(x + w, y, depth), point(x, y, depth)],
@@ -287,6 +445,24 @@ pub(super) fn vertices(
                         ))
                 };
                 b.quad([p(-3.0, -3.0), p(0.0, -1.5), p(3.0, -3.0), p(0.0, 4.0)], palette(7 * 4 + 2), 2955);
+            } else if let Some(colour) = crate::world::maps::banner_decoration_colour(&d.kind) {
+                // R15c (AUT-04c): a banner's marker, upright: a dark frame
+                // round a cloth in the banner's dye (original glyph).
+                let cloth = crate::world::maps::dye_map_color(colour) * 4 + 2;
+                for (x0, y0, x1, y1, c, depth) in
+                    [(-3.5, -4.5, 3.5, 4.5, 29 * 4 + 2, 0.005), (-2.5, -2.5, 2.5, 3.5, cloth, 0.006)]
+                {
+                    b.quad(
+                        [
+                            point(x + x0, y + y1, depth),
+                            point(x + x1, y + y1, depth),
+                            point(x + x1, y + y0, depth),
+                            point(x + x0, y + y0, depth),
+                        ],
+                        palette(c),
+                        2955,
+                    );
+                }
             } else if d.kind.contains("treasure") || d.kind == "target_x" {
                 for offset in -3..=3 {
                     let offset = offset as f32;
@@ -339,6 +515,7 @@ pub(super) fn vertices(
     if hand.map.is_some() {
         return out;
     }
+    b.mirror = mirror;
 
     let Some(item) = hand.item else {
         if hand.invisible {
@@ -379,38 +556,138 @@ pub(super) fn vertices(
         * rot_x((root * PI).sin() * -80.0)
         * rot_y(-45.0);
 
+    // v1.0 gap track 6e: a charging trident (`FirstPersonHandsAndItemsRenderer`'s
+    // `TRIDENT` use animation): no swing, the arm's placement, then raised
+    // and turned back, shaking once charged past a tenth, drawn back and
+    // stretched toward its full charge at 10 ticks.
+    let arm = match hand.trident_charge.filter(|_| item == voxelcraft::weapons::TRIDENT) {
+        Some(held) => {
+            let power = (held / 10.0).min(1.0);
+            let shake = if power > 0.1 { ((held - 0.1) * 1.3).sin() * (power - 0.1) } else { 0.0 };
+            bob * translate(0.56, -0.52 - hand.equip * 0.6, -0.72)
+                * translate(-0.5, 0.7, 0.1)
+                * rot_x(-55.0)
+                * rot_y(35.3)
+                * rot_z(-9.785)
+                * translate(0.0, shake * 0.004, 0.0)
+                * translate(0.0, 0.0, power * 0.2)
+                * Mat4::from_scale(Vec3::new(1.0, 1.0, 1.0 + power * 0.2))
+                * rot_y(-45.0)
+        }
+        None => arm,
+    };
+    // v1.0 second gap round R5: a bow being drawn (`BOW`) or a crossbow
+    // being loaded, in either hand (the off-hand's pass is mirrored):
+    // no swing, raised and turned, shaking once past a tenth of its power,
+    // pulled back and stretched toward full power.
+    let shake = |power: f32, held: f32| {
+        if power > 0.1 {
+            translate(0.0, ((held - 0.1) * 1.3).sin() * (power - 0.1) * 0.004, 0.0)
+        } else {
+            Mat4::IDENTITY
+        }
+    };
+    let placed = bob * translate(0.56, -0.52 - hand.equip * 0.6, -0.72);
+    let arm = match hand.draw_ticks {
+        Some(held) if item == Item::BOW => {
+            let p = held / 20.0;
+            let power = ((p * p + p * 2.0) / 3.0).min(1.0);
+            placed
+                * translate(-0.278_568_2, 0.183_443_87, 0.157_315_31)
+                * rot_x(-13.935)
+                * rot_y(35.3)
+                * rot_z(-9.785)
+                * shake(power, held)
+                * translate(0.0, 0.0, power * 0.04)
+                * Mat4::from_scale(Vec3::new(1.0, 1.0, 1.0 + power * 0.2))
+                * rot_y(-45.0)
+        }
+        Some(held) if item == Item::CROSSBOW => {
+            let power = (held / hand.charge_ticks.max(1.0)).min(1.0);
+            placed
+                * translate(-0.478_568_2, -0.094_387, 0.057_315_31)
+                * rot_x(-11.935)
+                * rot_y(65.3)
+                * rot_z(-9.785)
+                * shake(power, held)
+                * translate(0.0, 0.0, power * 0.04)
+                * Mat4::from_scale(Vec3::new(1.0, 1.0, 1.0 + power * 0.2))
+                * rot_y(-45.0)
+        }
+        // A loaded crossbow in the main hand is held across, once still.
+        _ if item == Item::CHARGED_CROSSBOW && main && s < 0.001 => arm * translate(-0.641_864, 0.0, 0.0) * rot_y(10.0),
+        _ => arm,
+    };
+
+    // v1.0 final track F1: the left hand's display transform is the right
+    // one's mirror, about the model's centre (`half`), so with the view
+    // frame's mirror the item keeps its own handedness.
+    let left = |half: Vec3| {
+        if mirror {
+            Mat4::from_translation(half) * Mat4::from_scale(Vec3::new(-1.0, 1.0, 1.0)) * Mat4::from_translation(-half)
+        } else {
+            Mat4::IDENTITY
+        }
+    };
+    let start = b.out.len();
+    // v1.0 gap track 6b: a 3D item mesh with Java's first-person transform.
+    if let Some(mesh) = hand.mesh.filter(|s| s.item == item).and_then(|s| {
+        voxelcraft::content::item_models::mesh(&s).or_else(|| voxelcraft::content::item_models::in_hand_mesh(&s))
+    }) {
+        let m = arm
+            * voxelcraft::content::item_models::Context::FirstPersonRightHand.matrix(&mesh.display)
+            * left(Vec3::splat(0.5));
+        for q in &mesh.quads {
+            b.tint = q.tint.unwrap_or([255; 4]);
+            b.quad(q.corners.map(|c| m.transform_point3(c)), q.uv, q.layer);
+        }
+        if hand.glint {
+            b.out[start..].iter_mut().for_each(|v| v.layer |= super::block_model::GLINT);
+        }
+        return out;
+    }
     let block = hand.block.or_else(|| item.block()).filter(|b| !b.flat_icon());
     match block {
         Some(block) => {
-            // Block models: turned 45 degrees and shrunk to 0.4, centred.
-            let m = arm * rot_y(45.0) * Mat4::from_scale(Vec3::splat(0.4)) * translate(-0.5, -0.5, -0.5);
-            let tex = block.info().tex;
-            let mut boxes = shape::item_shape(block);
-            if boxes.is_empty() {
-                let top = 16 - block.top_drop();
-                boxes = shape::Boxes::from_box(shape::Box16 { min: [0; 3], max: [16, top, 16] });
-            }
-            for bx in boxes.as_slice() {
-                let (lo, hi) = (Vec3::from_array(bx.min.map(f32::from)), Vec3::from_array(bx.max.map(f32::from)));
-                b.cuboid(m, lo / 16.0, hi / 16.0, tex);
+            // v1.0 gap track 6d: the block item's model through its whole
+            // `firstperson_righthand` transform (`block/block`: 45 degrees
+            // about y at 0.4; an orientable block 135, a chest 315).
+            let stack =
+                hand.stack.filter(|s| s.item == item).unwrap_or_else(|| voxelcraft::inventory::Stack::new(item, 1));
+            let display = voxelcraft::content::item_display::drawn(&stack);
+            let m = arm
+                * voxelcraft::content::item_display::Context::FirstPersonRightHand.matrix(&display)
+                * left(Vec3::splat(0.5));
+            for q in super::ui::block_item_quads(block) {
+                b.quad(q.corners.map(|c| m.transform_point3(c)), q.uv, q.layer);
             }
         }
         None => {
             // Flat items: Minecraft's first-person "handheld" transform.
             let layer = match item.block() {
-                Some(block) => block.info().tex[0],
-                None => hand.icon.or_else(|| item.icon_layer()).unwrap_or(tex::ITEM_BASE),
-            };
+                Some(_) => item.flat_layer(),
+                // v1.0 second gap round R3: a rocket-loaded crossbow's own icon.
+                None => hand.icon.or_else(|| {
+                    hand.stack
+                        .filter(|s| s.item == item)
+                        .map_or_else(|| item.icon_layer(), |s| crate::item::stack_flat_layer(&s))
+                }),
+            }
+            .unwrap_or(tex::ITEM_BASE);
             // Mirrored front to back, so the icon's right (a sword's tip)
             // points away from the eye and the handle sits in the hand.
             let display = translate(1.13 / 16.0, 3.2 / 16.0, 1.13 / 16.0)
                 * Mat4::from_scale(Vec3::new(1.0, 1.0, -1.0))
                 * Mat4::from_quat(Quat::from_euler(EulerRot::XYZ, 0.0, deg(-90.0), deg(25.0)))
                 * Mat4::from_scale(Vec3::splat(0.68))
-                * translate(-0.5, -0.5, -0.5 / 16.0);
+                * translate(-0.5, -0.5, -0.5 / 16.0)
+                * left(Vec3::new(0.5, 0.5, 0.5 / 16.0));
             b.tint = hand.tint.unwrap_or([255; 4]);
             b.sprite(arm * display, layer, masks.get(layer));
         }
+    }
+    if hand.glint {
+        b.out[start..].iter_mut().for_each(|v| v.layer |= super::block_model::GLINT);
     }
     out
 }
@@ -476,6 +753,37 @@ mod tests {
             bounds(&vertices(&hand, Vec3::NEG_Z, fov, WIDE_ASPECT, Mat4::IDENTITY, &mut a))
         );
     }
+    /// v1.0 second gap round R5: a bow drawn in either hand is raised and
+    /// pulled back (`ItemUseAnimation.BOW`), the off-hand's mirrored.
+    #[test]
+    fn a_drawn_bow_is_raised_and_pulled_back_in_either_hand() {
+        let mut masks = SpriteMasks::default();
+        let fov = 70f32.to_radians();
+        let bow = |draw_ticks| Hand { item: Some(Item::BOW), draw_ticks, sky_light: 1.0, ..Default::default() };
+        let rest = bounds(&vertices(&bow(None), Vec3::NEG_Z, fov, WIDE_ASPECT, Mat4::IDENTITY, &mut masks));
+        let drawn = bounds(&vertices(&bow(Some(20.0)), Vec3::NEG_Z, fov, WIDE_ASPECT, Mat4::IDENTITY, &mut masks));
+        assert_ne!(rest, drawn);
+        let centre = |b: (Vec3, Vec3)| (b.0 + b.1) / 2.0;
+        assert!(centre(drawn).y > centre(rest).y, "raised: {rest:?} {drawn:?}");
+        assert!(centre(drawn).x < centre(rest).x, "toward the middle");
+        // Off-hand: the mirror image, on the left.
+        let off = Hand { off: Some(Box::new(bow(Some(20.0)))), invisible: true, ..Default::default() };
+        let left = bounds(&vertices(&off, Vec3::NEG_Z, fov, WIDE_ASPECT, Mat4::IDENTITY, &mut masks));
+        assert!((left.0.x + drawn.1.x).abs() < 1e-4 && (left.1.x + drawn.0.x).abs() < 1e-4, "{left:?} {drawn:?}");
+        // A crossbow being loaded moves too.
+        let crossbow = |draw_ticks| Hand {
+            item: Some(Item::CROSSBOW),
+            draw_ticks,
+            charge_ticks: 25.0,
+            sky_light: 1.0,
+            ..Default::default()
+        };
+        assert_ne!(
+            bounds(&vertices(&crossbow(None), Vec3::NEG_Z, fov, WIDE_ASPECT, Mat4::IDENTITY, &mut masks)),
+            bounds(&vertices(&crossbow(Some(10.0)), Vec3::NEG_Z, fov, WIDE_ASPECT, Mat4::IDENTITY, &mut masks))
+        );
+    }
+
     #[test]
     fn camera_bob_is_applied_once_at_the_fixed_hand_fov() {
         let hand = Hand { item: Some(Item::STICK), sky_light: 1.0, ..Default::default() };
@@ -511,11 +819,18 @@ mod map_tests {
         let geometry =
             vertices(&hand, Vec3::NEG_Z, 70.0f32.to_radians(), 16.0 / 9.0, Mat4::IDENTITY, &mut SpriteMasks::default());
         assert!(geometry.len() < 1000, "uniform colours coalesce into one run per row");
-        assert!(geometry.iter().all(|v| v.layer == 2955 && v.pos.iter().all(|p| p.is_finite())));
+        // The map's palette quads and, since R7c, Java's two arms holding it.
+        assert!(
+            geometry
+                .iter()
+                .all(|v| (v.layer == 2955 || v.layer == u32::from(tex::SKIN)) && v.pos.iter().all(|p| p.is_finite()))
+        );
+        assert!(geometry.iter().any(|v| v.layer == u32::from(tex::SKIN)), "both arms hold a two-handed map");
         let narrow =
             vertices(&hand, Vec3::NEG_Z, 70.0f32.to_radians(), 0.8, Mat4::IDENTITY, &mut SpriteMasks::default());
-        let lo = narrow.iter().map(|v| v.pos[0]).fold(f32::INFINITY, f32::min);
-        let hi = narrow.iter().map(|v| v.pos[0]).fold(f32::NEG_INFINITY, f32::max);
+        let map = narrow.iter().filter(|v| v.layer == 2955);
+        let lo = map.clone().map(|v| v.pos[0]).fold(f32::INFINITY, f32::min);
+        let hi = map.map(|v| v.pos[0]).fold(f32::NEG_INFINITY, f32::max);
         assert!((lo + hi).abs() < 1e-5, "two-handed maps stay centred in narrow views");
         let mut small = hand.clone();
         small.map_small = true;
@@ -528,5 +843,52 @@ mod map_tests {
             &mut SpriteMasks::default(),
         );
         assert!(small_vertices.iter().all(|v| v.pos.iter().all(|p| p.is_finite())));
+    }
+
+    /// v1.0 second gap round R7c (GEN-06): Java's `renderTwoHandedMap`
+    /// raises the map toward the middle of the view as the player looks
+    /// down (`calculateMapTilt`), held by both arms; `renderOneHandedMap`
+    /// holds an off-hand map left of centre beside its arm; invisibility
+    /// hides the arms and leaves the map.
+    #[test]
+    fn held_maps_follow_javas_one_and_two_handed_poses() {
+        let data =
+            crate::world::maps::MapData::fresh(0, 0, 0, crate::world::terrain::Dimension::Overworld, true, false);
+        let hand = Hand {
+            item: Some(Item::FILLED_MAP),
+            map: Some(Box::new(data.clone())),
+            sky_light: 1.0,
+            ..Default::default()
+        };
+        let fov = 70.0f32.to_radians();
+        let draw = |hand: &Hand, forward: Vec3| {
+            vertices(hand, forward, fov, WIDE_ASPECT, Mat4::IDENTITY, &mut SpriteMasks::default())
+        };
+        // In the view frame (looking along -z, the camera turned to `forward`).
+        let map_centre = |v: &[BlockVertex], forward: Vec3| {
+            let f = forward.normalize();
+            let r = f.cross(Vec3::Y).normalize();
+            let u = r.cross(f);
+            let map: Vec<Vec3> = v.iter().filter(|v| v.layer == 2955).map(|v| Vec3::from_array(v.pos)).collect();
+            let c = map.iter().copied().sum::<Vec3>() / map.len() as f32;
+            Vec3::new(c.dot(r), c.dot(u), -c.dot(f))
+        };
+        assert_eq!(map_tilt(-30.0), 1.0);
+        assert_eq!(map_tilt(4.5), 1.0);
+        assert!(map_tilt(49.5).abs() < 1e-6);
+        let level = Vec3::NEG_Z;
+        let down = Vec3::new(0.0, -1.0, -1.0).normalize();
+        let flat = map_centre(&draw(&hand, level), level);
+        let tilted = map_centre(&draw(&hand, down), down);
+        assert!(flat.y < -0.4 && tilted.y > flat.y + 0.3, "{flat} {tilted}");
+        assert!(flat.x.abs() < 1e-4 && tilted.x.abs() < 1e-4, "two-handed maps are centred");
+        let unseen = Hand { invisible: true, ..hand.clone() };
+        let v = draw(&unseen, level);
+        assert!(!v.is_empty() && v.iter().all(|v| v.layer == 2955));
+        // An off-hand map: one-handed, left of centre, with the left arm.
+        let off = Hand { off_map: Some(Box::new(data)), sky_light: 1.0, ..Default::default() };
+        let v = draw(&off, level);
+        assert!(map_centre(&v, level).x < -0.3, "{}", map_centre(&v, level));
+        assert!(v.iter().any(|v| v.layer == u32::from(tex::SKIN)));
     }
 }

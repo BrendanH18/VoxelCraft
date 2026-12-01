@@ -21,6 +21,11 @@ pub(super) fn live_coral_plant(b: Block) -> bool {
         || matches!(super::utilities::wall_fan_of(b), Some((_, false, _, _)))
 }
 
+/// A bamboo shoot or stalk of either age.
+fn is_bamboo(b: Block) -> bool {
+    matches!(ob::thick_bamboo(b.canonical()).0, 2022..=2025)
+}
+
 impl World {
     /// Re-checks the plants around a changed cell: hanging plants need what
     /// they hang from, wall plants their wall, double plants both halves.
@@ -32,12 +37,17 @@ impl World {
         for q in [p, p - IVec3::Y, p + IVec3::Y, p + IVec3::X, p - IVec3::X, p + IVec3::Z, p - IVec3::Z] {
             let Some(b) = self.get_block(q).map(Block::canonical) else { continue };
             let b = if super::utilities::dripleaf_of(b).is_some() { ob::BIG_DRIPLEAF } else { b };
+            // A turned stem or small dripleaf by the north one's (R6c).
+            let b = super::model_states::dripleaf_original(b).unwrap_or(b);
+            // A thin bamboo stalk lives by the thick one's rules.
+            let b = ob::thick_bamboo(b);
             if !(ob::FIRST..=ob::LAST).contains(&b.0)
                 && !super::biome_plants::owns(b.0)
                 && ob::propagule_age(b).is_none()
                 && ob::bud_facing(b).is_none()
                 && super::gen5_blocks::spike_of(b).is_none()
                 && super::gen5_blocks::shelf_of(b).is_none()
+                && b != ob::CEILING_VINE
             {
                 continue;
             }
@@ -57,6 +67,7 @@ impl World {
                 {
                     self.edit(at, Block::AIR, true);
                     self.spill_block(at, h);
+                    self.post_destroyed(at, h);
                     at -= IVec3::Y;
                 }
                 continue;
@@ -66,6 +77,7 @@ impl World {
             {
                 self.edit(q, Block::AIR, true);
                 self.spill_block(q, b);
+                self.post_destroyed(q, b);
                 continue;
             }
             if let Some((lower, upper)) = ob::double_of(b) {
@@ -73,6 +85,8 @@ impl World {
                 let partner = Block(if upper { lower.0 } else { lower.0 + 1 });
                 if self.get_block(other).is_some_and(|o| o.canonical() != partner) {
                     self.edit(q, Block::AIR, true);
+                    // v1.0 R15b (AUT-01b): `updateOrDestroy`'s `block_destroy`.
+                    self.post_destroyed(q, b);
                     // Tall grass and large fern loot needs both halves
                     // (`location_check`), so an orphaned lower half drops nothing.
                     if !upper && !matches!(b, ob::LARGE_FERN | ob::DOUBLE_TALL_GRASS) {
@@ -87,6 +101,18 @@ impl World {
                 self.edit(q, Block::AIR, true);
                 continue;
             }
+            // `DoublePlantBlock.updateShape` (R6c): a small dripleaf's lower
+            // half goes with its upper one. Its loot needs shears, so the
+            // orphan drops nothing.
+            if b == ob::SMALL_DRIPLEAF
+                && self
+                    .get_block(q + IVec3::Y)
+                    .is_some_and(|above| !matches!(super::model_states::small_dripleaf_of(above), Some((_, true, _))))
+            {
+                self.edit(q, Block::AIR, true);
+                self.post_destroyed(q, b);
+                continue;
+            }
             self.fix_stem(q, b);
         }
     }
@@ -94,12 +120,15 @@ impl World {
     /// Kelp, cave vines, pale hanging moss and big dripleaf are a head with
     /// stem parts behind it.
     fn fix_stem(&mut self, q: IVec3, b: Block) {
+        if b == ob::BIG_DRIPLEAF || b == ob::BIG_DRIPLEAF_STEM {
+            self.fix_dripleaf(q);
+            return;
+        }
         let (head, stem, grows) = match b {
             ob::KELP | ob::KELP_PLANT => (ob::KELP, ob::KELP_PLANT, IVec3::Y),
             ob::PALE_HANGING_MOSS_TIP | ob::PALE_HANGING_MOSS => {
                 (ob::PALE_HANGING_MOSS_TIP, ob::PALE_HANGING_MOSS, IVec3::NEG_Y)
             }
-            ob::BIG_DRIPLEAF | ob::BIG_DRIPLEAF_STEM => (ob::BIG_DRIPLEAF, ob::BIG_DRIPLEAF_STEM, IVec3::Y),
             b if matches!(b.0, 1944..=1947) => {
                 let lit = matches!(b.0, 1945 | 1947);
                 let continues = self.get_block(q - IVec3::Y).is_some_and(|n| matches!(n.canonical().0, 1944..=1947));
@@ -115,6 +144,36 @@ impl World {
         let want = if continues { stem } else { head };
         if want != b {
             self.edit(q, want, true);
+        }
+    }
+
+    /// v1.0 second gap round R6c: a big dripleaf with more dripleaf above
+    /// becomes a stem with its facing and water
+    /// (`BigDripleafBlock.updateShape`'s `withPropertiesOf`), and a stem
+    /// with neither a stem nor a leaf above breaks with every stem below it
+    /// (`BigDripleafStemBlock.canSurvive`, its tick's `destroyBlock`; each
+    /// drops a big dripleaf unless blown up).
+    fn fix_dripleaf(&mut self, q: IVec3) {
+        use super::model_states::{dripleaf_stem, stem_of};
+        use super::utilities::dripleaf_of;
+        let Some(raw) = self.get_block(q) else { return };
+        let Some(above) = self.get_block(q + IVec3::Y) else { return };
+        let continues = dripleaf_of(above).is_some() || stem_of(above).is_some();
+        if let Some((facing, _, wet)) = dripleaf_of(raw) {
+            if continues {
+                self.edit(q, dripleaf_stem(facing, wet), true);
+            }
+            return;
+        }
+        if continues {
+            return;
+        }
+        let mut at = q;
+        while let Some(stem) = self.get_block(at).filter(|b| stem_of(*b).is_some()) {
+            self.edit(at, Block::AIR, true);
+            self.spill_block(at, stem);
+            self.post_destroyed(at, stem);
+            at -= IVec3::Y;
         }
     }
 
@@ -152,7 +211,7 @@ impl World {
     /// Random-tick growth for this module's plants. Returns whether `b`
     /// belongs here.
     pub(super) fn tick_overworld_flora(&mut self, p: IVec3, b: Block) -> bool {
-        let b = b.canonical();
+        let b = ob::thick_bamboo(b.canonical());
         match b.0 {
             2160..=2163 => {
                 self.edit(p, ob::hanging_propagule(ob::propagule_age(b).unwrap() + 1), true);
@@ -202,9 +261,8 @@ impl World {
             // Bamboo shoots and stalks grow up one in three ticks, to 12-16 tall.
             2022..=2025 => {
                 if self.one_in(3) && self.get_block(p + IVec3::Y) == Some(Block::AIR) && self.lit_enough(p + IVec3::Y) {
-                    let height = (0..16)
-                        .take_while(|&d| self.get_block(p - IVec3::Y * d).is_some_and(|q| matches!(q.0, 2022..=2025)))
-                        .count();
+                    let height =
+                        (0..16).take_while(|&d| self.get_block(p - IVec3::Y * d).is_some_and(is_bamboo)).count();
                     if height < 12 + (self.roll() % 5) as usize {
                         self.grow_bamboo(p);
                     }
@@ -257,6 +315,13 @@ impl World {
                     let stage = ob::egg_stage(b).unwrap();
                     // v1.0 Track 9: `TurtleEggBlock.randomTick` posts
                     // `block_destroy` on hatching, else `block_change`.
+                    // R16c: `TURTLE_EGG_HATCH` or `TURTLE_EGG_CRACK` (0.7, 0.9–1.1).
+                    let cue = if stage == 2 {
+                        crate::event_cues::Cue::TurtleEggHatch
+                    } else {
+                        crate::event_cues::Cue::TurtleEggCrack
+                    };
+                    self.block_cue_sound(p, cue);
                     if stage == 2 {
                         self.edit(p, Block::AIR, true);
                         self.hatched_turtles.push((p, count));
@@ -288,25 +353,46 @@ impl World {
         self.growth_light(p, false) >= 9
     }
 
-    /// Adds one stalk on top of the bamboo at `p`, moving its leaves up.
+    /// Adds one stalk on top of the bamboo at `p` (v1.0 gap track 6c:
+    /// Java's rules, with the stalks' `age`). A shoot
+    /// (`BambooSaplingBlock.growBamboo`) puts a thin stalk with small leaves
+    /// above itself and becomes a bare thin stalk under it (its
+    /// `updateShape`). A stalk (`BambooStalkBlock.growBamboo`) puts one with
+    /// small leaves above a bare stalk, or with large ones above a leafy
+    /// stalk, which then has small leaves and the stalk under it none; the
+    /// new stalk is thick (`age=1`) above a thick one or once the stalk is
+    /// three tall, so a grown shoot's lowest three stay thin.
     fn grow_bamboo(&mut self, p: IVec3) {
         let top = p + IVec3::Y;
-        self.edit(top, ob::BAMBOO_LARGE_LEAVES, true);
-        if self.get_block(p) == Some(ob::BAMBOO_SAPLING) {
-            self.edit(p, ob::BAMBOO, true);
-        } else {
-            self.edit(p, ob::BAMBOO_SMALL_LEAVES, true);
-            if self.get_block(p - IVec3::Y).is_some_and(|b| matches!(b.0, 2023 | 2024)) {
-                self.edit(p - IVec3::Y, ob::BAMBOO, true);
-            }
+        let Some(here) = self.get_block(p).map(|b| b.canonical()) else { return };
+        if here == ob::BAMBOO_SAPLING {
+            self.edit(top, ob::bamboo(0, 1), true);
+            self.edit(p, ob::bamboo(0, 0), true);
+            return;
         }
+        let stalk = |b: Option<Block>| b.map(Block::canonical).and_then(ob::bamboo_stalk);
+        let (below, two_below) = (stalk(self.get_block(p - IVec3::Y)), stalk(self.get_block(p - IVec3::Y * 2)));
+        let leaves = match below {
+            Some((age, l)) if l != 0 => {
+                if let Some((two_age, _)) = two_below {
+                    self.edit(p - IVec3::Y, ob::bamboo(age, 1), true);
+                    self.edit(p - IVec3::Y * 2, ob::bamboo(two_age, 0), true);
+                }
+                2
+            }
+            _ => 1,
+        };
+        let age = if stalk(Some(here)).is_some_and(|(a, _)| a == 1) || two_below.is_some() { 1 } else { 0 };
+        self.edit(top, ob::bamboo(age, leaves), true);
     }
 
     /// Bone meal on one of this module's blocks (`None`: not ours).
     pub(super) fn overworld_bone_meal(&mut self, p: IVec3, b: Block) -> Option<bool> {
-        let (real, b) = (b, b.canonical());
+        let (real, b) = (b, ob::thick_bamboo(b.canonical()));
         // A big dripleaf facing or tilted any way grows like the plain one.
         let b = if super::utilities::dripleaf_of(b).is_some() { ob::BIG_DRIPLEAF } else { b };
+        // A turned stem or small dripleaf grows as the north one (R6c).
+        let b = super::model_states::dripleaf_original(b).unwrap_or(b);
         Some(match b.0 {
             2011 if self.get_block(p - IVec3::Y) == Some(Block::AIR) => {
                 self.edit(p - IVec3::Y, ob::hanging_propagule(0), true);
@@ -318,22 +404,9 @@ impl World {
                 true
             }
             2164 => false,
-            // Azaleas grow into azalea trees 45% of the time.
-            1940 | 1941 => {
-                if self.roll() % 100 < 45 {
-                    let v = self.roll() as u32;
-                    let mut blocks = Vec::new();
-                    super::trees::azalea_tree(p - IVec3::Y, v, &mut |q, b| blocks.push((q, b)));
-                    for (q, b) in blocks {
-                        let free = q == p || self.get_block(q).is_some_and(|c| c == Block::AIR || c.is_replaceable());
-                        if free {
-                            self.edit(q, b, false);
-                        }
-                    }
-                    self.edit(p - IVec3::Y, ob::ROOTED_DIRT, false);
-                }
-                true
-            }
+            // Azaleas grow `TreeGrower.AZALEA`'s tree 45% of the time
+            // (v1.0 second gap round R7c: Java's `azalea_tree` feature).
+            1940 | 1941 => self.azalea_bone_meal(p),
             // Moss spreads over nearby stone and dirt, with plants on top.
             1907 => {
                 for _ in 0..24 {
@@ -408,7 +481,7 @@ impl World {
             2070..=2073 => false,
             2022..=2025 => {
                 let mut top = p;
-                while self.get_block(top + IVec3::Y).is_some_and(|q| matches!(q.0, 2022..=2025)) {
+                while self.get_block(top + IVec3::Y).is_some_and(is_bamboo) {
                     top += IVec3::Y;
                 }
                 if self.get_block(top + IVec3::Y) == Some(Block::AIR) {
@@ -418,18 +491,35 @@ impl World {
                     false
                 }
             }
-            // Small dripleaf grows into a big one; big dripleaf grows taller.
+            // Small dripleaf grows into a big one; big dripleaf grows taller
+            // (v1.0 second gap round R6c: Java's heights, facing and water).
             1952 | 1953 => {
-                let base = if b.0 == 1953 { p - IVec3::Y } else { p };
-                self.edit(base + IVec3::Y, Block::AIR, true);
-                self.edit(base, ob::BIG_DRIPLEAF_STEM, true);
-                self.edit(base + IVec3::Y, ob::BIG_DRIPLEAF, true);
+                let Some((facing, upper, _)) = super::model_states::small_dripleaf_of(real) else { return Some(false) };
+                let base = if upper { p - IVec3::Y } else { p };
+                self.grow_small_dripleaf(base, facing);
                 true
             }
             1950 => {
-                if self.get_block(p + IVec3::Y) == Some(Block::AIR) {
-                    self.edit(p, ob::BIG_DRIPLEAF_STEM, true);
-                    self.edit(p + IVec3::Y, ob::BIG_DRIPLEAF, true);
+                let Some((facing, _, _)) = super::utilities::dripleaf_of(real) else { return Some(false) };
+                if self.dripleaf_room(p + IVec3::Y) {
+                    self.grow_dripleaf(p, p, facing);
+                    true
+                } else {
+                    false
+                }
+            }
+            1951 => {
+                // `BigDripleafStemBlock.performBonemeal`: the leaf at the
+                // top of the stem grows, facing as this stem.
+                let Some((facing, _)) = super::model_states::stem_of(real) else { return Some(false) };
+                let mut head = p + IVec3::Y;
+                while self.get_block(head).is_some_and(|n| super::model_states::stem_of(n).is_some()) {
+                    head += IVec3::Y;
+                }
+                if self.get_block(head).is_some_and(|n| super::utilities::dripleaf_of(n).is_some())
+                    && self.dripleaf_room(head + IVec3::Y)
+                {
+                    self.grow_dripleaf(head, head, facing);
                     true
                 } else {
                     false
@@ -438,11 +528,12 @@ impl World {
             // Flowers that grow tall drop a copy of themselves.
             2041..=2048 => {
                 let (lower, _) = ob::double_of(b).unwrap();
-                self.drops.push((p, Stack::new(lower, 1)));
+                // `TallFlowerBlock.performBonemeal`'s `popResource` (v1.0 R2).
+                self.pop_resource(p, Stack::new(lower, 1));
                 true
             }
             2029 => {
-                self.drops.push((p, Stack::new(ob::PINK_PETALS, 1)));
+                self.pop_resource(p, Stack::new(ob::PINK_PETALS, 1));
                 true
             }
             // Saplings (2014..=2017) use the shared `apply_bone_meal` arm,
@@ -458,12 +549,13 @@ impl World {
         match b.0 {
             2060 | 2061 => {
                 let n = 1 + self.roll() % 2 + (b.0 == 2061) as u64;
-                self.drops.push((p, Stack::new(Item::SWEET_BERRIES, n as u8)));
+                // `popResource` (v1.0 R2): only with `block_drops`.
+                self.pop_resource(p, Stack::new(Item::SWEET_BERRIES, n as u8));
                 self.edit(p, ob::berry_bush(1), true);
                 true
             }
             1945 | 1947 => {
-                self.drops.push((p, Stack::new(Item::GLOW_BERRIES, 1)));
+                self.pop_resource(p, Stack::new(Item::GLOW_BERRIES, 1));
                 self.edit(p, Block(b.0 - 1), true);
                 true
             }
@@ -535,11 +627,67 @@ impl World {
         matches!(self.get_block(p).and_then(ob::dripstone_of), Some((false, Thickness::Tip)))
     }
 
+    /// `BigDripleafBlock.canGrowInto`: inside the world and air, water or a
+    /// small dripleaf.
+    fn dripleaf_room(&self, p: IVec3) -> bool {
+        self.contains_y(p.y)
+            && self.get_block(p).is_some_and(|b| {
+                b == Block::AIR || b == Block::WATER || super::model_states::small_dripleaf_of(b).is_some()
+            })
+    }
+
+    /// Stems from `from` up to `top_stem`, then the leaf above it, all facing
+    /// `facing`, each holding the water of its cell
+    /// (`BigDripleafStemBlock.place`, `BigDripleafBlock.place`). The leaf
+    /// goes first, so the stems find it.
+    fn grow_dripleaf(&mut self, from: IVec3, top_stem: IVec3, facing: Facing) {
+        use super::utilities::{Tilt, big_dripleaf};
+        let wet = |w: &Self, at: IVec3| w.get_block(at).is_some_and(super::waterlog::holds_source);
+        let head_wet = wet(self, top_stem + IVec3::Y);
+        self.edit_exact(top_stem + IVec3::Y, big_dripleaf(facing, Tilt::None, head_wet), true);
+        let mut at = top_stem;
+        while at.y >= from.y {
+            let w = wet(self, at);
+            self.edit_exact(at, super::model_states::dripleaf_stem(facing, w), true);
+            at -= IVec3::Y;
+        }
+    }
+
+    /// `SmallDripleafBlock.performBonemeal`: the upper half gives way to its
+    /// cell's water, then `BigDripleafBlock.placeWithRandomHeight` grows a
+    /// dripleaf 2-5 tall (as far as there is room) from the lower half,
+    /// facing as the small one.
+    fn grow_small_dripleaf(&mut self, base: IVec3, facing: Facing) {
+        use super::utilities::{Tilt, big_dripleaf};
+        let above = base + IVec3::Y;
+        if self.get_block(above).and_then(super::model_states::small_dripleaf_of).is_some() {
+            let water = self.get_block(above).is_some_and(super::waterlog::holds_source);
+            self.edit_exact(above, if water { Block::WATER } else { Block::AIR }, true);
+        }
+        let desired = 2 + (self.roll() % 4) as i32;
+        let mut height = 0;
+        while height < desired && self.dripleaf_room(base + IVec3::Y * height) {
+            height += 1;
+        }
+        if height == 0 {
+            return;
+        }
+        let leaf = base + IVec3::Y * (height - 1);
+        if height == 1 {
+            let wet = self.get_block(leaf).is_some_and(super::waterlog::holds_source);
+            self.edit_exact(leaf, big_dripleaf(facing, Tilt::None, wet), true);
+        } else {
+            self.grow_dripleaf(base, leaf - IVec3::Y, facing);
+        }
+    }
+
     /// Whether a block placed into `at` against `normal` stays: hanging
     /// plants need a ceiling, wall plants a wall, waterlogged plants water.
     pub fn overworld_placement_ok(&self, at: IVec3, block: Block) -> Option<bool> {
         let block = block.canonical();
-        if !(ob::FIRST..=ob::LAST).contains(&block.0) && ob::bud_facing(block).is_none() {
+        // A turned small dripleaf places as the north one (R6c).
+        let block = super::model_states::dripleaf_original(block).unwrap_or(block);
+        if !(ob::FIRST..=ob::LAST).contains(&block.0) && ob::bud_facing(block).is_none() && block != ob::CEILING_VINE {
             return None;
         }
         // Kelp and seagrass need a water source (`KelpBlock`/`SeagrassBlock`
@@ -555,7 +703,10 @@ impl World {
         if let Some(wall) = ob::wall_of(block) {
             return Some(self.get_block(at + wall.offset()).and_then(|w| ob::wall_ok(block, w)).unwrap_or(false));
         }
-        if matches!(ob::double_of(block), Some((_, false))) || block == ob::TALL_SEAGRASS {
+        // `DoublePlantBlock.getStateForPlacement` (the small dripleaf's
+        // too): room for the upper half.
+        if matches!(ob::double_of(block), Some((_, false))) || block == ob::TALL_SEAGRASS || block == ob::SMALL_DRIPLEAF
+        {
             let room = self.get_block(at + IVec3::Y).is_some_and(|b| b.is_replaceable() && b != Block::LAVA);
             if !room {
                 return Some(false);
@@ -575,6 +726,11 @@ impl World {
         }
         if block == ob::TALL_SEAGRASS {
             self.edit(at + IVec3::Y, ob::TALL_SEAGRASS_TOP, true);
+        }
+        // `SmallDripleafBlock.setPlacedBy` (R6c): the upper half, facing as
+        // the lower one, holding its own cell's water.
+        if let Some((facing, false, _)) = super::model_states::small_dripleaf_of(block) {
+            self.edit(at + IVec3::Y, super::model_states::small_dripleaf(facing, true, false), true);
         }
     }
 
@@ -630,6 +786,143 @@ mod tests {
         assert_eq!(w.get_block(flower), Some(Block::AIR), "the lower half goes with the upper");
     }
 
+    /// v1.0 second gap round R6c: dripleaves keep their facing as Java
+    /// places and grows them: a small dripleaf brings its upper half
+    /// (`setPlacedBy`) and goes with it; bone meal grows it into a big
+    /// dripleaf 2-5 tall facing the same way (`placeWithRandomHeight`); a
+    /// big dripleaf placed on one faces as it and turns it into a stem
+    /// (`withPropertiesOf`); bone meal on a stem grows its leaf; breaking
+    /// the leaf breaks every stem under it (`BigDripleafStemBlock.canSurvive`),
+    /// each dropping a big dripleaf; generation reads Java's facings.
+    #[test]
+    fn dripleaves_place_grow_and_break_keeping_their_facing() {
+        use crate::world::model_states::{dripleaf_stem, small_dripleaf, stem_of};
+        use crate::world::utilities::{Tilt, big_dripleaf, dripleaf_of};
+        let mut w = world();
+        let at = IVec3::new(4, 70, 4);
+        let cell = |w: &World, dy: i32| w.get_block(at + IVec3::Y * dy).unwrap();
+        w.set_block(at - IVec3::Y, Block::CLAY);
+        let lower = small_dripleaf(Facing::East, false, false);
+        assert_ne!(w.overworld_placement_ok(at, lower), Some(false));
+        w.before_overworld_place(at, lower);
+        w.set_block(at, lower);
+        assert_eq!(cell(&w, 1), small_dripleaf(Facing::East, true, false), "the upper half");
+        w.set_block(at + IVec3::Y, Block::AIR);
+        assert_eq!(cell(&w, 0), Block::AIR, "the lower half goes with the upper");
+        // No room for the upper half: no placing.
+        w.set_block(at + IVec3::Y, Block::STONE);
+        assert_eq!(w.overworld_placement_ok(at, lower), Some(false));
+        w.set_block(at + IVec3::Y, Block::AIR);
+
+        w.before_overworld_place(at, lower);
+        w.set_block(at, lower);
+        assert!(w.apply_bone_meal(at + IVec3::Y));
+        let height = (0..7).take_while(|&dy| cell(&w, dy) != Block::AIR).count() as i32;
+        assert!((2..=5).contains(&height), "{height}");
+        for dy in 0..height - 1 {
+            assert_eq!(stem_of(cell(&w, dy)), Some((Facing::East, false)), "stem {dy}");
+        }
+        assert_eq!(dripleaf_of(cell(&w, height - 1)), Some((Facing::East, Tilt::None, false)));
+
+        // A big dripleaf placed on the leaf faces as it, whichever way the
+        // player looks; the leaf under it becomes a stem.
+        let top = at + IVec3::Y * height;
+        let get = |c: IVec3| w.get_block(c);
+        let placed =
+            crate::world::utilities::placed(ob::BIG_DRIPLEAF, top, Facing::North, glam::Vec3::NEG_Z, false, get);
+        assert_eq!(placed, Some(big_dripleaf(Facing::East, Tilt::None, false)));
+        w.set_block(top, placed.unwrap());
+        assert_eq!(cell(&w, height - 1), dripleaf_stem(Facing::East, false));
+        // Bone meal on the lowest stem grows the leaf at the top.
+        assert!(w.apply_bone_meal(at));
+        assert_eq!(cell(&w, height), dripleaf_stem(Facing::East, false));
+        assert_eq!(dripleaf_of(cell(&w, height + 1)), Some((Facing::East, Tilt::None, false)));
+
+        // Breaking the leaf breaks the stems, each dropping a big dripleaf.
+        w.drops.clear();
+        w.set_block(at + IVec3::Y * (height + 1), Block::AIR);
+        for dy in 0..=height {
+            assert_eq!(cell(&w, dy), Block::AIR, "{dy}");
+        }
+        let leaves: u32 = w
+            .drops
+            .iter()
+            .filter(|(_, s)| s.item == Item::from_block(ob::BIG_DRIPLEAF))
+            .map(|(_, s)| s.count as u32)
+            .sum();
+        assert_eq!(leaves, height as u32 + 1);
+
+        // Generation keeps Java's facings (`CaveFeatures.makeDripleaf`).
+        let state = |v: serde_json::Value| crate::world::java_feature::state(&v);
+        assert_eq!(
+            state(
+                serde_json::json!({"id": "small_dripleaf", "properties": {"facing": "south", "half": "upper", "waterlogged": "true"}})
+            ),
+            Some(small_dripleaf(Facing::South, true, true))
+        );
+        assert_eq!(
+            state(
+                serde_json::json!({"id": "big_dripleaf_stem", "properties": {"facing": "west", "waterlogged": "false"}})
+            ),
+            Some(dripleaf_stem(Facing::West, false))
+        );
+        assert_eq!(
+            state(serde_json::json!({"id": "big_dripleaf", "properties": {"facing": "east", "tilt": "none"}})),
+            Some(big_dripleaf(Facing::East, Tilt::None, false))
+        );
+        assert_eq!(state(serde_json::json!("small_dripleaf")), Some(ob::SMALL_DRIPLEAF));
+        assert_eq!(
+            crate::world::java_feature::upper_half(small_dripleaf(Facing::West, false, true)),
+            Some(small_dripleaf(Facing::West, true, false))
+        );
+    }
+
+    /// v1.0 gap track 6c: bamboo grows by Java's `growBamboo`: a shoot
+    /// becomes a bare thin stalk under a thin one with small leaves, the
+    /// stalk is thin up to three tall and thick above, the top two carry
+    /// large leaves over one with small, the rest none, and a thin stalk follows the rules
+    /// of the thick one (it survives on its kind and drops bamboo).
+    #[test]
+    fn bamboo_grows_thin_then_thick_with_javas_leaves() {
+        let mut w = world();
+        let at = IVec3::new(6, 70, 6);
+        w.set_block(at - IVec3::Y, Block::GRASS);
+        w.set_block(at, ob::BAMBOO_SAPLING);
+        let stalk = |w: &World, dy: i32| w.get_block(at + IVec3::Y * dy).and_then(ob::bamboo_stalk);
+        w.grow_bamboo(at);
+        assert_eq!((stalk(&w, 0), stalk(&w, 1)), (Some((0, 0)), Some((0, 1))));
+        w.grow_bamboo(at + IVec3::Y);
+        assert_eq!(stalk(&w, 2), Some((0, 1)), "still thin: nothing two below the top");
+        w.grow_bamboo(at + IVec3::Y * 2);
+        assert_eq!(stalk(&w, 3), Some((1, 2)), "thick once three tall");
+        assert_eq!((stalk(&w, 2), stalk(&w, 1), stalk(&w, 0)), (Some((0, 1)), Some((0, 1)), Some((0, 0))));
+        w.grow_bamboo(at + IVec3::Y * 3);
+        let column: Vec<_> = (0..5).map(|dy| stalk(&w, dy).unwrap()).collect();
+        assert_eq!(column, [(0, 0), (0, 0), (0, 1), (1, 2), (1, 2)]);
+        w.grow_bamboo(at + IVec3::Y * 4);
+        let column: Vec<_> = (0..6).map(|dy| stalk(&w, dy).unwrap()).collect();
+        assert_eq!(column, [(0, 0), (0, 0), (0, 0), (1, 1), (1, 2), (1, 2)]);
+        // A thin stalk survives on the stalk below and breaks into bamboo
+        // when it loses its ground, as the thick one does.
+        w.set_block(at - IVec3::Y, Block::AIR);
+        assert_eq!(w.get_block(at), Some(Block::AIR));
+        assert!(w.drops.iter().any(|(_, s)| s.item == Item::from_block(ob::BAMBOO)));
+    }
+
+    /// v1.0 gap track 6c: `BambooStalkBlock.getStateForPlacement`.
+    #[test]
+    fn placed_bamboo_takes_its_neighbours_thickness() {
+        let air = Block::AIR;
+        assert_eq!(ob::bamboo_placed(Block::GRASS, air), ob::BAMBOO_SAPLING);
+        assert_eq!(ob::bamboo_placed(ob::BAMBOO_SAPLING, air), ob::THIN_BAMBOO);
+        assert_eq!(ob::bamboo_placed(ob::THIN_BAMBOO_SMALL_LEAVES, air), ob::THIN_BAMBOO);
+        assert_eq!(ob::bamboo_placed(ob::BAMBOO_LARGE_LEAVES, air), ob::BAMBOO);
+        assert_eq!(ob::bamboo_placed(Block::GRASS, ob::BAMBOO), ob::BAMBOO);
+        assert_eq!(ob::thick_bamboo(ob::THIN_BAMBOO_LARGE_LEAVES), ob::BAMBOO_LARGE_LEAVES);
+        assert_eq!(ob::THIN_BAMBOO.base(), ob::BAMBOO);
+        assert_eq!(ob::THIN_BAMBOO.name(), "bamboo");
+    }
+
     #[test]
     fn berries_ripen_and_are_picked() {
         let mut w = world();
@@ -652,6 +945,29 @@ mod tests {
         w.set_block(vine, ob::vine(Facing::North));
         assert_eq!(w.overworld_placement_ok(vine, ob::vine(Facing::North)), Some(true));
         w.set_block(wall, Block::AIR);
+        assert_eq!(w.get_block(vine), Some(Block::AIR));
+    }
+    /// v1.0 second gap round R7c (GEN-02c): Java's vine `up` face. A vine
+    /// placed on a block's underside hangs under it, holds while the block
+    /// is there, drops as a vine and is climbable, and falls when it goes.
+    #[test]
+    fn ceiling_vines_hang_under_their_block_and_fall_without_it() {
+        let mut w = world();
+        let roof = IVec3::new(6, 80, 6);
+        w.set_block(roof, Block::STONE);
+        let vine = roof - IVec3::Y;
+        let placed = ob::placed(ob::VINE, IVec3::NEG_Y).unwrap();
+        assert_eq!(placed, ob::CEILING_VINE);
+        assert_eq!(w.overworld_placement_ok(vine, placed), Some(true));
+        assert_eq!(w.overworld_placement_ok(vine + IVec3::X * 3, placed), Some(false), "no ceiling");
+        w.set_block(vine, placed);
+        assert_eq!(w.get_block(vine), Some(ob::CEILING_VINE));
+        assert!(ob::is_vine(placed) && ob::vine_wall(placed).is_none());
+        assert!(placed.is_climbable() && placed.is_replaceable());
+        assert_eq!(placed.name(), "vines");
+        assert_eq!(placed.base(), ob::VINE);
+        assert_eq!(ob::boxes(placed).map(|b| (b[0].min, b[0].max)), Some(([0, 15, 0], [16, 16, 16])));
+        w.set_block(roof, Block::AIR);
         assert_eq!(w.get_block(vine), Some(Block::AIR));
     }
     #[test]

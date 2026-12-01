@@ -28,6 +28,16 @@ impl Level for Planting<'_> {
     fn place(&mut self, p: IVec3, b: Block) {
         self.0.set_block(p, b);
     }
+
+    /// `Level.destroyBlock(pos, true)`: break particles, the block's drops,
+    /// then `block_destroy` from no entity.
+    fn destroy(&mut self, p: IVec3) {
+        let Some(old) = self.0.get_block(p).filter(|&b| b != Block::AIR) else { return };
+        self.0.spill_block(p, old);
+        if self.0.set_block(p, Block::AIR) {
+            self.0.post_destroyed(p, old);
+        }
+    }
 }
 
 impl World {
@@ -187,6 +197,7 @@ impl World {
                 while let Some(v) = self.get_block(at).filter(|v| matches!(Vine::of(*v), Some((Vine::Weeping, _)))) {
                     self.edit(at, Block::AIR, true);
                     self.spill_block(at, v);
+                    self.post_destroyed(at, v);
                     at -= IVec3::Y;
                 }
                 continue;

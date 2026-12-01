@@ -20,6 +20,50 @@ pub const SHORT_HEAD: f32 = 0.25;
 /// interrupted by a falling edge drops its block (event 2).
 pub const SPIT_PROGRESS: f32 = 0.5;
 
+/// `PistonHeadBlock`'s collision boxes for a head facing `facing`, relative
+/// to its cell: the 4-pixel platform on the facing side and the 4 × 4 arm
+/// behind it, 16 pixels long (`SHAPES`: 4 of them inside the base's cell)
+/// or 12 when `short` (`SHAPES_SHORT`).
+pub fn head_boxes(facing: u8, short: bool, mut f: impl FnMut(DVec3, DVec3)) {
+    let d = r::direction(facing);
+    let axis = if d.x != 0 {
+        0
+    } else if d.y != 0 {
+        1
+    } else {
+        2
+    };
+    // Along the axis, `t` runs from the side away from `facing` (0) to its
+    // face (1).
+    let span = |lo: f64, hi: f64| if d[axis] > 0 { (lo, hi) } else { (1.0 - hi, 1.0 - lo) };
+    let mut boxed = |(lo, hi): (f64, f64), cross: f64| {
+        let mut min = DVec3::splat(cross);
+        let mut max = DVec3::splat(1.0 - cross);
+        min[axis] = lo;
+        max[axis] = hi;
+        f(min, max);
+    };
+    boxed(span(0.75, 1.0), 0.0);
+    boxed(span(if short { 0.0 } else { -0.25 }, 0.75), 6.0 / 16.0);
+}
+
+/// R15d (AUT-02): the part of a static head's long arm outside its own
+/// cell (`PistonHeadBlock.SHAPES`, not `SHORT`), relative to the head's
+/// cell: 4 pixels into the base's cell behind it.
+pub fn head_arm_outside(facing: u8) -> (DVec3, DVec3) {
+    let d = r::direction(facing);
+    let mut min = DVec3::splat(6.0 / 16.0);
+    let mut max = DVec3::splat(10.0 / 16.0);
+    for axis in 0..3 {
+        if d[axis] > 0 {
+            (min[axis], max[axis]) = (-0.25, 0.0);
+        } else if d[axis] < 0 {
+            (min[axis], max[axis]) = (1.0, 1.25);
+        }
+    }
+    (min, max)
+}
+
 /// One `PistonMovingBlockEntity`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Moving {
@@ -73,9 +117,22 @@ impl Moving {
     }
 
     /// `getCollisionRelatedBlockState` (which pushes entities): a retracting
-    /// base pushes with its head; head shortness is not modelled.
+    /// base pushes with its head.
     pub fn push_state(&self) -> Block {
         if self.retracting_base() { r::piston_head(self.facing, self.sticky_piston()) } else { self.moved }
+    }
+
+    /// The collision boxes of [`Moving::push_state`], relative to the cell:
+    /// a retracting base's head is `SHORT` past progress 0.25; a moving
+    /// head (`movedState`) has its long arm (R15c).
+    pub fn push_boxes(&self, mut f: impl FnMut(DVec3, DVec3)) {
+        if self.retracting_base() {
+            head_boxes(self.facing, self.progress > SHORT_HEAD, f);
+        } else if let Some(Component::PistonHead { facing, .. }) = r::component(self.moved) {
+            head_boxes(facing, false, f);
+        } else {
+            crate::physics::block_collision_boxes(self.moved, &mut f);
+        }
     }
 
     /// The block drawn in motion.
@@ -94,9 +151,15 @@ impl Moving {
         if self.progress < 1.0 && noclip == Some(self.movement()) {
             return;
         }
-        let state = if self.source { r::piston_head(self.facing, self.sticky_piston()) } else { self.moved };
         let off = lo + self.direction().as_dvec3() * f64::from(self.extended_progress(self.progress));
-        crate::physics::block_collision_boxes(state, |a, b| f(off + a, off + b));
+        if self.source {
+            // `getCollisionShape`: the head, `SHORT` while
+            // `extending != (1 - progress < 0.25)` (R15c).
+            let short = self.extending != (1.0 - self.progress < SHORT_HEAD);
+            head_boxes(self.facing, short, |a, b| f(off + a, off + b));
+        } else {
+            crate::physics::block_collision_boxes(self.moved, |a, b| f(off + a, off + b));
+        }
     }
 }
 
@@ -144,6 +207,12 @@ impl World {
     /// block lands the tick after it reaches full progress; landing
     /// neighbour updates run at once, as Java's do inside the ticker. It
     /// also ends Java's `handlingTick`.
+    /// `ServerLevel.isHandlingTick` ends with the block events, whether or
+    /// not the moving blocks tick next.
+    pub fn end_block_event_phase(&mut self) {
+        self.pistons.handling_tick = false;
+    }
+
     pub fn tick_moving_pistons(&mut self) {
         self.pistons.handling_tick = false;
         self.pistons.pushes.clear();
@@ -171,6 +240,7 @@ impl World {
                     self.landed_shape_updates(p, landed);
                     self.neighbor_changed_at(p);
                     self.settle(p);
+                    self.flush_redstone_changes();
                 }
             } else {
                 let m = *m;
@@ -182,6 +252,11 @@ impl World {
             }
         }
         self.pistons.order_scratch = order;
+        // v1.0 final F7: falling blocks are entities Java's moving blocks
+        // push like any other (`PushReaction.PUSH_PULL`).
+        if !self.pistons.pushes.is_empty() {
+            self.push_falling_blocks();
+        }
     }
 
     /// What a moving cell becomes: `updateFromNeighbourShapes` of the moved
@@ -206,7 +281,13 @@ impl World {
             if self.get_block(p) != Some(landed) {
                 return;
             }
-            self.redstone_shape_update(p, landed, d);
+            self.redstone_shape_update(
+                p,
+                landed,
+                d,
+                super::super::redstone_order::flags::UPDATE_CLIENTS,
+                super::super::redstone_order::SHAPE_UPDATE_LIMIT,
+            );
         }
     }
 
@@ -278,6 +359,79 @@ impl World {
             let progress = m.progress_o + (m.progress - m.progress_o) * a;
             (m.drawn(), p.as_dvec3() + m.direction().as_dvec3() * f64::from(m.extended_progress(progress)))
         })
+    }
+
+    /// R15c (AUT-02): the moving cells within `radius` of `here` for a LAN
+    /// guest's snapshot (`ClientboundBlockEntityDataPacket` carries Java's),
+    /// each `[x, y, z, moved, facing, extending, source, progress_o,
+    /// progress]`, in ticker order.
+    pub fn moving_pistons_near(&self, here: DVec3, radius: f64) -> serde_json::Value {
+        let mut cells: Vec<_> = self
+            .pistons
+            .moving
+            .iter()
+            .filter(|(p, _)| (p.as_dvec3() + DVec3::splat(0.5)).distance_squared(here) <= radius * radius)
+            .collect();
+        cells.sort_unstable_by_key(|(_, m)| m.order);
+        serde_json::Value::Array(
+            cells
+                .into_iter()
+                .map(|(p, m)| {
+                    serde_json::json!([
+                        p.x,
+                        p.y,
+                        p.z,
+                        m.moved.0,
+                        m.facing,
+                        m.extending,
+                        m.source,
+                        m.progress_o,
+                        m.progress
+                    ])
+                })
+                .collect(),
+        )
+    }
+
+    /// A LAN guest's copy of the host's moving cells
+    /// ([`World::moving_pistons_near`]): drawn and collided with as the
+    /// host's, never ticked here.
+    pub fn apply_moving_pistons(&mut self, list: &serde_json::Value) {
+        let Some(list) = list.as_array() else { return };
+        self.pistons.moving.clear();
+        for (order, v) in list.iter().enumerate() {
+            let Some(a) = v.as_array() else { continue };
+            let int = |i: usize| a.get(i).and_then(serde_json::Value::as_i64);
+            let float = |i: usize| a.get(i).and_then(serde_json::Value::as_f64).map(|f| f.clamp(0.0, 1.0) as f32);
+            let flag = |i: usize| a.get(i).and_then(serde_json::Value::as_bool);
+            let (Some(x), Some(y), Some(z), Some(moved), Some(facing)) = (int(0), int(1), int(2), int(3), int(4))
+            else {
+                continue;
+            };
+            let (Some(extending), Some(source), Some(progress_o), Some(progress)) =
+                (flag(5), flag(6), float(7), float(8))
+            else {
+                continue;
+            };
+            let (Ok(moved), Ok(facing)) = (u16::try_from(moved), u8::try_from(facing)) else { continue };
+            if (moved as usize) >= crate::world::block::STATE_CAPACITY || facing >= 6 {
+                continue;
+            }
+            let p = IVec3::new(x as i32, y as i32, z as i32);
+            self.pistons.moving.insert(
+                p,
+                Moving {
+                    moved: Block(moved),
+                    facing,
+                    extending,
+                    source,
+                    progress,
+                    progress_o,
+                    last_ticked: 0,
+                    order: order as u64,
+                },
+            );
+        }
     }
 
     /// Save records: `M` for each moving cell, in ticker order. Queued

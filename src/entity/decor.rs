@@ -122,6 +122,8 @@ const BREAK_WINDOW: u64 = 5;
 pub const STAND_SHAPE: Shape = Shape { half_width: 0.25, height: 1.975 };
 /// Ticks an armor stand wobbles after a first hit (`ArmorStand.handleEntityEvent(32)`).
 const WOBBLE_TICKS: u8 = 5;
+/// v1.0 R15b: an armor stand's `MAX_HEALTH` (`LivingEntity` default 20).
+pub const STAND_HEALTH: f32 = 20.0;
 
 /// An item frame, painting or armor stand.
 #[derive(Clone, Debug, PartialEq)]
@@ -135,7 +137,10 @@ pub struct Decor {
     /// Armor stands: the feet.
     pub pos: DVec3,
     pub previous_pos: DVec3,
-    vel_y: f64,
+    pub(super) vel_y: f64,
+    /// v1.0 final F9: an armor stand's `fallDistance` (not saved), for
+    /// powder snow.
+    pub(super) fall_distance: f64,
     /// Armor stands: Java's yaw in degrees (0 faces south, +Z).
     pub yaw: f32,
     /// What an item frame holds, turned `rotation` eighths of a turn.
@@ -149,6 +154,15 @@ pub struct Decor {
     pub wobble: u8,
     pub sky_light: f32,
     pub block_light: f32,
+    /// v1.0 second gap round R8b: an armor stand's ticks until it can use a
+    /// portal again (`Entity.portalCooldown`), saved as Java's
+    /// `PortalCooldown` (the record's `pc=` tail, written while it runs).
+    pub portal_cooldown: u16,
+    /// v1.0 R15b (AUT-01b): an armor stand's health (`LivingEntity`, 20)
+    /// and `remainingFireTicks` (-1 fresh, burning above 0), both saved
+    /// (Java's `Health` and `Fire`).
+    pub health: f32,
+    pub fire: i32,
 }
 
 impl Decor {
@@ -169,6 +183,7 @@ impl Decor {
             pos,
             previous_pos: pos,
             vel_y: 0.0,
+            fall_distance: 0.0,
             yaw: 0.0,
             item: None,
             rotation: 0,
@@ -178,7 +193,15 @@ impl Decor {
             wobble: 0,
             sky_light: 1.0,
             block_light: 0.0,
+            portal_cooldown: 0,
+            health: STAND_HEALTH,
+            fire: -1,
         }
+    }
+
+    /// v1.0 R15b: `Entity.isOnFire`.
+    pub fn burning(&self) -> bool {
+        self.fire > 0
     }
 
     /// A structure's item frame at `cell`, facing `facing` out of the wall,
@@ -282,13 +305,20 @@ impl Decor {
             Kind::Stand => {
                 let p = self.pos;
                 let a = self.armor.map(stack_to_string);
-                format!("S,{:.3},{:.3},{:.3},{},{},{},{},{}", p.x, p.y, p.z, self.yaw, a[0], a[1], a[2], a[3])
+                // v1.0 R15b: health and fire ticks appended (old records
+                // have neither and load fresh), before R8b's cooldown tail.
+                format!(
+                    "S,{:.3},{:.3},{:.3},{},{},{},{},{},{},{}",
+                    p.x, p.y, p.z, self.yaw, a[0], a[1], a[2], a[3], self.health, self.fire
+                ) + &super::portal_travel::cooldown_field(self.portal_cooldown)
             }
         }
     }
 
-    fn deserialize(text: &str) -> Option<Decor> {
-        let f: Vec<&str> = text.split(',').collect();
+    pub(super) fn deserialize(text: &str) -> Option<Decor> {
+        let mut f: Vec<&str> = text.split(',').collect();
+        // R8b: an armor stand's running portal cooldown.
+        let cooldown = if f.first() == Some(&"S") { super::portal_travel::take_cooldown_field(&mut f) } else { None };
         let int = |i: usize| f.get(i).and_then(|s| s.parse::<i32>().ok());
         let ivec = |i: usize| Some(IVec3::new(int(i)?, int(i + 1)?, int(i + 2)?));
         match *f.first()? {
@@ -308,7 +338,7 @@ impl Decor {
                 let cell = ivec(1)?;
                 is_unit(facing).then(|| Decor::new(Kind::Painting(v as u8), cell, facing))
             }
-            "S" if f.len() == 9 => {
+            "S" if f.len() == 9 || f.len() == 11 => {
                 let num = |i: usize| f.get(i).and_then(|s| s.parse::<f64>().ok()).filter(|v| v.is_finite());
                 let pos = DVec3::new(num(1)?, num(2)?, num(3)?);
                 let mut d = Decor::new(Kind::Stand, pos.floor().as_ivec3(), IVec3::Y);
@@ -317,6 +347,11 @@ impl Decor {
                     // An unreadable slot is lost on its own, not the whole stand.
                     d.armor[i] = stack_from_str(f[5 + i]).flatten();
                 }
+                if f.len() == 11 {
+                    d.health = num(9).filter(|h| *h > 0.0).map_or(STAND_HEALTH, |h| (h as f32).min(STAND_HEALTH));
+                    d.fire = int(10).unwrap_or(-1).clamp(i16::MIN as i32, i16::MAX as i32);
+                }
+                d.portal_cooldown = cooldown.unwrap_or(0);
                 Some(d)
             }
             _ => None,
@@ -387,15 +422,22 @@ pub fn clicked_slot(armor: &[Option<Stack>; 4], y: f64) -> Option<ArmorPiece> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
     Placed(Kind),
-    /// An item went into a frame (`ITEM_FRAME_ADD_ITEM`).
-    ItemAdded,
-    ItemRotated,
-    ItemRemoved,
+    /// An item went into a frame (`ITEM_FRAME_ADD_ITEM`; a glow frame's own).
+    ItemAdded {
+        glow: bool,
+    },
+    ItemRotated {
+        glow: bool,
+    },
+    ItemRemoved {
+        glow: bool,
+    },
     Broken(Kind),
     /// A first hit on an armor stand.
     Wobbled,
-    /// An armor stand took or gave a piece.
-    Equipped,
+    /// An armor stand took or gave a piece; the item it now wears there
+    /// (v1.0 second gap round R16: its equip sound).
+    Equipped(Option<Item>),
     /// The decoration took the click but nothing happened (Java's `FAIL`).
     Refused,
 }
@@ -504,17 +546,17 @@ impl Entities {
         let held = inventory.get(slot);
         let d = &mut self.decor[i];
         match d.kind {
-            Kind::Frame { .. } => {
+            Kind::Frame { glow } => {
                 if d.item.is_some() {
                     d.rotation = (d.rotation + 1) % ROTATIONS;
-                    return Some((at, Effect::ItemRotated));
+                    return Some((at, Effect::ItemRotated { glow }));
                 }
                 let stack = held?;
                 d.item = Some(Stack { count: 1, ..stack });
                 if !creative {
                     inventory.take_one(slot);
                 }
-                Some((at, Effect::ItemAdded))
+                Some((at, Effect::ItemAdded { glow }))
             }
             Kind::Painting(_) => None,
             Kind::Stand => {
@@ -543,7 +585,7 @@ impl Entities {
                         inventory.slots[slot] = worn;
                     }
                 }
-                Some((at, Effect::Equipped))
+                Some((at, Effect::Equipped(d.armor[piece as usize].map(|s| s.item))))
             }
         }
     }
@@ -554,27 +596,68 @@ impl Entities {
     pub fn hurt_decor(&mut self, eye: DVec3, dir: DVec3, reach: f64, creative: bool) -> Option<(DVec3, Effect)> {
         let (i, t) = self.decor_ray(eye, dir, reach)?;
         let at = eye + dir.normalize_or_zero() * t;
+        Some(self.hurt_decor_at(i, at, creative))
+    }
+
+    /// v1.0 second gap round R3: `Player.doSweepAttack` on armor stands
+    /// (living entities that aren't markers; VoxelCraft has no marker
+    /// stands): each stand whose box meets `target_box` grown by
+    /// (1, 0.25, 1), within three blocks of the attacker's feet `origin`,
+    /// takes the swept player hit as `ArmorStand.hurtServer` does: it
+    /// wobbles, or breaks on a second hit within five ticks or from a
+    /// creative player. Returns each stand's position and what the hit did.
+    pub fn sweep_stands(&mut self, target_box: (DVec3, DVec3), origin: DVec3, creative: bool) -> Vec<(DVec3, Effect)> {
+        use crate::knockback::{SWEEP_RANGE_SQR, in_sweep_box};
+        let mut swept: Vec<usize> = (0..self.decor.len())
+            .filter(|&i| {
+                let d = &self.decor[i];
+                d.kind == Kind::Stand
+                    && in_sweep_box(target_box, d.aabb())
+                    && d.pos.distance_squared(origin) < SWEEP_RANGE_SQR
+                    // The struck stand itself isn't swept (`nearby != entity`).
+                    && d.aabb() != target_box
+            })
+            .collect();
+        // Breaking removes stands, so the later ones go first.
+        swept.reverse();
+        swept
+            .into_iter()
+            .map(|i| {
+                let at = self.decor[i].pos;
+                let (at, effect) = self.hurt_decor_at(i, at, creative);
+                self.pending_sounds.push(super::EntityEvent::Sound { sound: super::MobSound::Decor(effect), pos: at });
+                (at, effect)
+            })
+            .collect()
+    }
+
+    /// [`Entities::hurt_decor`] on decoration `i`, struck at `at`.
+    fn hurt_decor_at(&mut self, i: usize, at: DVec3, creative: bool) -> (DVec3, Effect) {
         let now = self.decor_clock;
-        let drops = !creative && self.entity_drops;
+        // v1.0 R2: an armor stand pops its item and equipment
+        // (`Block.popResource`, `block_drops`); frames and paintings follow
+        // `entity_drops`.
+        let rule = if self.decor[i].kind == Kind::Stand { self.block_drops } else { self.entity_drops };
+        let drops = !creative && rule;
         let d = &mut self.decor[i];
         match d.kind {
-            Kind::Frame { .. } if d.item.is_some() => {
+            Kind::Frame { glow } if d.item.is_some() => {
                 // The framed item pops out; the frame stays.
                 let stack = d.item.take();
                 let spot = drop_spot(d);
                 if let Some(s) = stack.filter(|_| drops) {
                     self.items.push(ItemEntity::new(s, spot, DVec3::ZERO, 0.5, &mut self.rng));
                 }
-                Some((at, Effect::ItemRemoved))
+                (at, Effect::ItemRemoved { glow })
             }
             Kind::Stand if !creative && d.last_hit.is_none_or(|last| now.saturating_sub(last) > BREAK_WINDOW) => {
                 d.last_hit = Some(now);
                 d.wobble = WOBBLE_TICKS;
-                Some((at, Effect::Wobbled))
+                (at, Effect::Wobbled)
             }
             kind => {
                 self.break_decor(i, drops, drops);
-                Some((at, Effect::Broken(kind)))
+                (at, Effect::Broken(kind))
             }
         }
     }
@@ -651,7 +734,8 @@ impl Entities {
         decor.sort_by_key(|&(i, _, _)| std::cmp::Reverse(i));
         decor.dedup_by_key(|&mut (i, _, _)| i);
         for (i, creative, source) in decor {
-            let drops = !creative && self.entity_drops;
+            let rule = if self.decor[i].kind == Kind::Stand { self.block_drops } else { self.entity_drops };
+            let drops = !creative && rule;
             // v1.0 Track 9: a framed item popping out posts `block_change`
             // (`ItemFrame.hurtServer`); anything else breaks (`kill`, `entity_die`).
             let framed = matches!(self.decor[i].kind, Kind::Frame { .. }) && self.decor[i].item.is_some();
@@ -694,6 +778,7 @@ impl Entities {
     pub(super) fn tick_decor<W: super::MobWorld + ?Sized>(&mut self, world: &W) {
         self.decor_clock += 1;
         let mut gone = Vec::new();
+        let mut burns: Vec<(usize, f32)> = Vec::new();
         for i in 0..self.decor.len() {
             let d = &mut self.decor[i];
             d.previous_pos = d.pos;
@@ -718,15 +803,115 @@ impl Entities {
             // `LivingEntity.travel`: gravity 0.08 and drag 0.98 a tick.
             d.vel_y = (d.vel_y - 0.08) * 0.98;
             let mut vel = DVec3::Y * d.vel_y;
-            let hit = physics::move_box(world, &mut d.pos, &mut vel, DVec3::Y * d.vel_y, STAND_SHAPE);
+            // v1.0 final F7: the stand's own collision context (leather
+            // boots hold it up on powder snow).
+            let boots = d.armor[ArmorPiece::Boots as usize]
+                .is_some_and(|s| s.item.as_armor() == Some((ArmorPiece::Boots, ArmorMaterial::Leather)));
+            let context = Some(physics::CollisionContext::entity(d.pos.y, d.fall_distance, boots));
+            let start_y = d.pos.y;
+            // v1.0 round 2 R1: `makeStuckInBlock` for a living stand: cobwebs,
+            // berry bushes, and powder snow at its feet.
+            let mut delta = DVec3::Y * d.vel_y;
+            let (min, max) = STAND_SHAPE.aabb(d.pos);
+            if let Some(stuck) = physics::stuck_multiplier(world, min, max, Some(d.pos.floor().as_ivec3())) {
+                delta *= stuck;
+                d.vel_y = 0.0;
+                vel = DVec3::ZERO;
+            }
+            // v1.0 R15b (AUT-01b): `Entity.baseTick`'s burn before the move:
+            // every 20th tick on fire (out of lava) is `on_fire` damage,
+            // `#burns_armor_stands`: 4 off while above half a heart.
+            let start = d.pos;
+            let mut hurt = 0.0;
+            if d.fire > 0 {
+                let in_lava = physics::touches_block(world, d.pos, STAND_SHAPE, |b| b.is_lava());
+                if d.fire % 20 == 0 && !in_lava && d.health > 0.5 {
+                    hurt += 4.0;
+                }
+                d.fire -= 1;
+            }
+            let hit = physics::move_box_context(world, &mut d.pos, &mut vel, delta, STAND_SHAPE, context);
+            let fell = d.fall_distance + (start_y - d.pos.y).max(0.0);
+            d.fall_distance = super::item::fallen(d.fall_distance, hit.on_ground, start_y, d.pos.y);
             if hit.on_ground {
                 d.vel_y = 0.0;
+                // R16c: `LivingEntity.causeFallDamage`: a landing that would
+                // hurt (`calculateFallDamage` over the safe 3 blocks) plays
+                // `getFallDamageSound`, the stand's `ARMOR_STAND_FALL` (1, 1).
+                if fell > 3.0 + 1e-6 {
+                    let sound = super::MobSound::Event(crate::event_cues::Cue::ArmorStandFall);
+                    self.pending_sounds.push(super::EntityEvent::Sound { sound, pos: d.pos });
+                }
+            }
+            // `applyEffectsFromBlocks` after it: fire ignites it (8 s, a
+            // fresh stand's -1 first counting up) and its `in_fire` hit,
+            // `#ignites_armor_stands`, takes 0.15 from a burning stand or
+            // sets one alight for 5 s; lava sets it alight for 15 s (its
+            // `lava` hit does nothing); water or rain puts it out.
+            let (half, height) = (STAND_SHAPE.half_width, STAND_SHAPE.height);
+            let touched = super::projectile::touched_blocks(world, start, d.pos, half, height);
+            if touched.fire {
+                if d.fire < 0 {
+                    d.fire += 1;
+                }
+                if d.fire >= 0 {
+                    d.fire = d.fire.max(160);
+                }
+                if d.fire > 0 {
+                    hurt += 0.15;
+                } else {
+                    d.fire = d.fire.max(100);
+                }
+            }
+            if touched.lava {
+                d.fire = d.fire.max(300);
+            }
+            if touched.water || super::projectile::in_rain(world, d.pos, STAND_SHAPE.height) {
+                d.fire = d.fire.min(0);
+            }
+            if hurt > 0.0 {
+                burns.push((i, hurt));
             }
             if d.pos.y < -128.0 {
                 gone.push(i);
             }
         }
+        // v1.0 R15b (AUT-01b): `ArmorStand.causeDamage` for the burns: above
+        // half a heart it posts `entity_damage` (from no entity); at or
+        // below it breaks (`brokenByAnything`: its break sound and only
+        // what it wears, at the cell above its feet) and posts `entity_die`.
+        let mut burnt = Vec::new();
+        for (i, hurt) in burns {
+            let d = &mut self.decor[i];
+            d.health -= hurt;
+            if d.health <= 0.5 {
+                burnt.push(i);
+            } else {
+                self.post_decor_event(i, GameEvent::EntityDamage, EventSource::NONE);
+            }
+        }
         let drops = self.entity_drops;
+        burnt.sort_unstable();
+        for i in burnt.into_iter().rev() {
+            if gone.contains(&i) {
+                continue;
+            }
+            let pos = self.decor[i].pos;
+            self.pending_sounds
+                .push(super::EntityEvent::Sound { sound: super::MobSound::DecorBroken(Kind::Stand), pos });
+            self.post_decor_event(i, GameEvent::EntityDie, EventSource::NONE);
+            let d = self.decor.swap_remove(i);
+            let spot = (d.pos + DVec3::Y).floor() + DVec3::new(0.5, 0.5, 0.5);
+            for s in d.armor.iter().flatten().copied().filter(|_| drops) {
+                self.items.push(ItemEntity::new(s, spot, DVec3::ZERO, 0.5, &mut self.rng));
+            }
+            // `swap_remove` moved the last stand into `i`.
+            if let Some(g) = gone.iter_mut().find(|g| **g == self.decor.len()) {
+                *g = i;
+            }
+        }
+        gone.sort_unstable();
+        gone.dedup();
         for i in gone.into_iter().rev() {
             // v1.0 Track 9: a frame that lost its wall posts `block_change`
             // (`ItemFrame.dropItem`); a painting posts nothing.
@@ -737,10 +922,70 @@ impl Entities {
         }
     }
 
+    /// v1.0 gap Track 2c: a mob's melee stab (`DamageTypes.SPEAR`, in
+    /// `#can_break_armor_stand`) on decoration `i`: a framed item pops out
+    /// whatever the rules (`ItemFrame.hurtServer` drops it first); otherwise
+    /// a mob's damage does nothing without mobGriefing
+    /// (`BlockAttachedEntity` and `ArmorStand.hurtServer`); with it an
+    /// armor stand wobbles, and breaks on a second hit within 5 ticks, and
+    /// an empty frame or a painting breaks.
+    pub(super) fn mob_hurt_decor(&mut self, i: usize, source: EventSource) {
+        if i >= self.decor.len() {
+            return;
+        }
+        let drops = self.entity_drops;
+        let now = self.decor_clock;
+        let framed = matches!(self.decor[i].kind, Kind::Frame { .. }) && self.decor[i].item.is_some();
+        if framed {
+            self.post_decor_event(i, GameEvent::BlockChange, source);
+            let d = &mut self.decor[i];
+            let stack = d.item.take();
+            let spot = drop_spot(d);
+            if let Some(s) = stack.filter(|_| drops) {
+                self.items.push(ItemEntity::new(s, spot, DVec3::ZERO, 0.5, &mut self.rng));
+            }
+            return;
+        }
+        if !self.villager_griefing {
+            return;
+        }
+        let d = &mut self.decor[i];
+        if d.kind == Kind::Stand && d.last_hit.is_none_or(|last| now.saturating_sub(last) > BREAK_WINDOW) {
+            d.last_hit = Some(now);
+            d.wobble = WOBBLE_TICKS;
+            self.post_decor_event(i, GameEvent::EntityDamage, source);
+            return;
+        }
+        self.post_decor_event(i, GameEvent::EntityDie, source);
+        self.break_decor(i, drops, drops);
+    }
+
     /// v1.0 Track 9: queues `event` at decoration `i`.
     fn post_decor_event(&mut self, i: usize, event: GameEvent, source: EventSource) {
         let pos = self.decor[i].pos;
         self.sculk.post(pos, event, source, None);
+    }
+
+    /// v1.0 final F7: a moving block reached hanging decoration `i`:
+    /// `BlockAttachedEntity.move` kills it (`entity_die`) and drops its
+    /// item, a frame's held item with it (`dropItem`, which posts a
+    /// frame's `block_change`).
+    pub(super) fn piston_break_decor(&mut self, i: usize) {
+        let drops = self.entity_drops;
+        self.post_decor_event(i, GameEvent::EntityDie, EventSource::NONE);
+        // v1.0 final F9: `dropItem`'s break sound: a frame's always
+        // (`ItemFrame.dropItem`), a painting's only under `doEntityDrops`
+        // (`Painting.dropItem`).
+        let kind = self.decor[i].kind;
+        let frame = matches!(kind, Kind::Frame { .. });
+        if frame || drops {
+            let pos = self.decor[i].pos;
+            self.pending_sounds.push(super::EntityEvent::Sound { sound: super::MobSound::DecorBroken(kind), pos });
+        }
+        if frame {
+            self.post_decor_event(i, GameEvent::BlockChange, EventSource::NONE);
+        }
+        self.break_decor(i, drops, drops);
     }
 
     /// `ArmorStand.hurtServer` for explosions: stands caught in a blast break,
@@ -771,11 +1016,21 @@ impl Entities {
 
     /// Falling stalactites that landed this tick hurt the mobs in their cells.
     pub fn stalactite_hits(&mut self, hits: &[(IVec3, f32)]) {
+        self.falling_block_hits(hits, crate::simulation::damage::Cause::FALLING_STALACTITE);
+    }
+
+    /// v1.0 R15b: falling blocks that landed this tick hurt the mobs in
+    /// their cells with `cause` (`FallingBlockEntity.causeFallDamage`'s
+    /// `falling_anvil` or `falling_stalactite`): worn armor, protection and
+    /// a head item's quarter (`#damages_helmet`) see it.
+    pub fn falling_block_hits(&mut self, hits: &[(IVec3, f32)], cause: crate::simulation::damage::Cause) {
         for &(cell, damage) in hits {
             let cell_box = (cell.as_dvec3(), cell.as_dvec3() + DVec3::ONE);
             for m in &mut self.mobs {
                 if overlaps(m.aabb(), cell_box) {
+                    m.hit_cause = Some(cause);
                     m.damage(damage, None, &mut self.rng);
+                    m.hit_cause = None;
                 }
             }
         }
@@ -831,6 +1086,10 @@ struct Wrapped<'a, W: BlockSource + ?Sized>(&'a W);
 impl<W: BlockSource + ?Sized> BlockSource for Wrapped<'_, W> {
     fn block(&self, p: IVec3) -> Option<Block> {
         self.0.block(p)
+    }
+
+    fn fast_lava(&self) -> bool {
+        self.0.fast_lava()
     }
 }
 
@@ -1048,14 +1307,21 @@ fn build_framed_map(
             let (s, c) = angle.sin_cos();
             point(x + dx * c - dy * s, y + dx * s + dy * c, DEPTH + 0.02)
         };
+        // R15c (AUT-04c): a banner's marker in its dye's colour.
+        let banner = crate::world::maps::banner_decoration_colour(&d.kind);
         let colour = match d.kind.as_str() {
+            _ if banner.is_some() => crate::color::DyeColor::ALL[banner.unwrap_or(0) as usize].rgb(),
             "frame" => [60, 180, 60],
             k if k.contains("treasure") || k == "target_x" || k == "red_x" => [190, 40, 40],
             k if k.contains("monument") => [60, 170, 170],
             k if k.contains("mansion") => [110, 80, 50],
             _ => [230, 210, 120],
         };
-        let quad = if d.kind == "frame" {
+        let quad = if banner.is_some() {
+            // Upright (every banner marker is turned 180°): a cloth.
+            let at = |dx: f32, dy: f32| point(x + dx, y + dy, DEPTH + 0.02);
+            [at(-2.5, -4.0), at(2.5, -4.0), at(2.5, 4.0), at(-2.5, 4.0)]
+        } else if d.kind == "frame" {
             // An arrow pointing the way the frame faces (south at zero).
             [glyph(-3.0, -3.0), glyph(0.0, -1.5), glyph(3.0, -3.0), glyph(0.0, 4.0)]
         } else {

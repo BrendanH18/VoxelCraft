@@ -52,7 +52,8 @@ macro_rules! biomes {
 
             /// Which colour grass and leaves take on here (see
             /// `block::tex::tinted`): 0 temperate green, 1 murky swamp,
-            /// 2 dry and yellow, 3 lush jungle, 4 cold and blue.
+            /// 2 dry and yellow, 3 lush jungle, 4 cold and blue, 5 the
+            /// dappled forest's orange.
             pub fn foliage(self) -> u8 {
                 match self {
                     $(Biome::$variant => $foliage),*
@@ -119,8 +120,9 @@ biomes! {
     // Generation 2 only (`world::deep_dark`); biomes are never saved.
     DeepDark "deep_dark" 0.8 0,
     // Generation 5 only (v0.16 Track D). Java's dappled forest grass and
-    // leaves are orange; the nearest foliage group here is the dry one.
-    DappledForest "dappled_forest" 0.6 2,
+    // leaves are orange (`grass_color` #df6827, `foliage_color` #e68e30):
+    // their own group since R7c (`tex::DAPPLED`).
+    DappledForest "dappled_forest" 0.6 5,
     SulfurCaves "sulfur_caves" 0.8 0,
 }
 
@@ -169,6 +171,18 @@ impl Biome {
     /// Ocean, river or beach: water-side biomes with no land mobs or villages.
     pub fn is_watery(self) -> bool {
         self.is_ocean() || self.is_river()
+    }
+
+    /// Java 26.3's `minecraft:gameplay/increased_fire_burnout` biome
+    /// attribute (`EnvironmentAttributes.INCREASED_FIRE_BURNOUT`): fire burns
+    /// blocks away sooner and spreads half as readily here
+    /// (`building_blocks.json`).
+    pub fn increased_fire_burnout(self) -> bool {
+        use Biome::*;
+        matches!(
+            self,
+            BambooJungle | FrozenPeaks | JaggedPeaks | Jungle | MangroveSwamp | MushroomFields | SnowySlopes | Swamp
+        )
     }
 
     pub fn is_swamp(self) -> bool {

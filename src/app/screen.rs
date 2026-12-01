@@ -5,10 +5,7 @@
 
 use glam::{DVec3, IVec3};
 
-use crate::audio::{
-    Audio, SoundSource,
-    sounds::{Material, Sound},
-};
+use crate::audio::{Audio, sounds::Sound};
 use crate::crafting::Grid;
 use crate::enchant::{self, AnvilResult, Offer};
 use crate::entity::Entities;
@@ -24,7 +21,6 @@ use super::hud::SlotRef;
 /// Something the clicking player's adapter must do.
 #[derive(Debug, PartialEq)]
 pub(super) enum Request {
-    Popup(String),
     /// v0.16 Track C: the screen asked to close (the beacon's Done and
     /// Cancel buttons).
     Close,
@@ -209,7 +205,7 @@ impl Screen<'_> {
                 let Some(stack) = self.session.inventory.armor[piece as usize].take() else { return };
                 self.session.inventory.armor[piece as usize] = self.move_to_player(stack);
             }
-            SlotRef::Trade(i) => self.buy_trade(i),
+            s @ (SlotRef::Trade(_) | SlotRef::TradePay(_) | SlotRef::TradeResult) => self.merchant_quick_move(s),
             SlotRef::CutInput
             | SlotRef::CutResult
             | SlotRef::CutRecipe(_)
@@ -418,6 +414,23 @@ impl Screen<'_> {
         }
     }
 
+    /// v1.0 gap track 6: [`Self::click_slot`] with the clicked bundle's
+    /// selected stack (`selected`, from the front), playing the sound of
+    /// any bundle click (`BundleItem.play*Sound`, by the player). Returns
+    /// what the bundle override did.
+    pub(super) fn click_slot_selected(
+        &mut self,
+        slot: SlotRef,
+        right: bool,
+        selected: Option<usize>,
+    ) -> Option<voxelcraft::content::bundle::Click> {
+        let ((), click) = voxelcraft::content::bundle::clicking(selected, || self.click_slot(slot, right));
+        if let Some(cue) = click.and_then(voxelcraft::content::bundle::Click::cue) {
+            super::items::bundle_sound(self.audio, cue, Some(self.session.player.pos));
+        }
+        click
+    }
+
     /// A left (or right) click on a slot of the open container screen.
     pub(super) fn click_slot(&mut self, slot: SlotRef, right: bool) {
         if self.workstation_click(slot, right) {
@@ -429,7 +442,9 @@ impl Screen<'_> {
                 crate::inventory::click_slot(&mut self.craft.cells[i], &mut self.session.inventory.cursor, right)
             }
             Some(SlotRef::CraftResult) => self.take_craft_result(),
-            Some(SlotRef::Trade(i)) => self.buy_trade(i),
+            Some(s @ (SlotRef::Trade(_) | SlotRef::TradePay(_) | SlotRef::TradeResult)) => {
+                self.merchant_click(s, right)
+            }
             Some(SlotRef::Offhand) => self.session.inventory.click_offhand(right),
             Some(SlotRef::Armor(piece)) => {
                 self.session.inventory.click_armor(piece, right, self.session.mode.is_creative())
@@ -554,8 +569,8 @@ impl Screen<'_> {
         }
         self.session.vitals.xp.seed = enchant::new_seed();
         let at = pos.as_dvec3() + DVec3::splat(0.5);
-        // `ENCHANTMENT_TABLE_USE` is `BLOCKS`.
-        self.audio.play_in(SoundSource::Blocks, Sound::LevelUp, Some(at), 0.6, (1.5, 1.7));
+        // `ENCHANTMENT_TABLE_USE`, `BLOCKS` (R16: its own event).
+        self.audio.play_event(voxelcraft::event_cues::Cue::EnchantmentTableUse, Some(at), None);
     }
 
     /// Shift-click from the inventory onto the table: lapis to its slot,
@@ -607,6 +622,8 @@ impl Screen<'_> {
             if xp > 0 {
                 self.world.xp_drops.push((pos, xp));
             }
+            // v1.0 second gap round R15: level event 1042.
+            self.audio.env(voxelcraft::env_cues::Cue::GrindstoneUse, Some(pos.as_dvec3() + DVec3::splat(0.5)));
             return Some(result.output);
         }
         let Container::Anvil(pos) = *self.container else { return None };
@@ -624,11 +641,13 @@ impl Screen<'_> {
         let broke = if survival { enchant::wear_anvil(self.world, pos) } else { None };
         // A broken anvil's screen closes on the next update (see
         // `Game::update_items`), returning what's held.
-        if broke == Some(true) {
-            self.audio.play(Sound::Break(Material::Stone), Some(at), 1.0, (0.5, 0.6));
+        // Level events 1029 and 1030 (R16: their own events).
+        let cue = if broke == Some(true) {
+            voxelcraft::event_cues::Cue::AnvilDestroy
         } else {
-            self.audio.play(Sound::Place(Material::Stone), Some(at), 0.9, (1.6, 1.8));
-        }
+            voxelcraft::event_cues::Cue::AnvilUse
+        };
+        self.audio.play_event(cue, Some(at), None);
         Some(result.output)
     }
 
@@ -690,8 +709,9 @@ impl Screen<'_> {
                 *input = None;
             }
         }
+        // `SmithingMenu.onTake`: level event 1044 (R16).
         let at = pos.as_dvec3() + DVec3::splat(0.5);
-        self.audio.play(Sound::Place(Material::Wood), Some(at), 0.8, (1.3, 1.5));
+        self.audio.play_event(voxelcraft::event_cues::Cue::SmithingTableUse, Some(at), None);
         Some(result)
     }
 
@@ -718,21 +738,5 @@ impl Screen<'_> {
         .find_map(|(i, accepts)| (accepts && self.session.work[i].is_none()).then_some(i));
         let Some(i) = slot else { return Some(stack) };
         move_into(stack, std::slice::from_mut(&mut self.session.work[i]), &[0])
-    }
-
-    pub(super) fn buy_trade(&mut self, index: usize) {
-        let Container::Trading(id) = *self.container else { return };
-        if !self.entities.merchant_in_reach(id, self.session.player.eye(), self.session.entity_screen_range()) {
-            return;
-        }
-        // A level-up while the screen is open can unlock an explorer map.
-        self.entities.prepare_merchant_maps(self.world, id);
-        match self.entities.trade_for(id, index, &mut self.session.inventory, self.session.id) {
-            Ok(xp) => {
-                self.entities.spawn_xp(self.session.player.pos, xp);
-                self.audio.ui_click();
-            }
-            Err(message) => self.requests.push(Request::Popup(message.to_string())),
-        }
     }
 }

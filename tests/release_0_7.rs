@@ -179,7 +179,12 @@ fn wolf_attacks_its_owners_arrow_target() {
         }
     }
     assert!(e.mobs[1].health < MobKind::Cow.max_health(), "fixture arrow must hit the cow");
-    assert!(e.mobs[0].animal.as_ref().unwrap().foe.is_some(), "wolf should retaliate against its owner's target");
+    // R11: `OwnerHurtTargetGoal` takes it on the wolf's next full update.
+    let cow = e.mobs[1].uid;
+    for _ in 0..4 {
+        e.update(0.05, &Flat, &ctx());
+    }
+    assert_eq!(e.mobs[0].wolf_target_mob(), Some(cow), "wolf should retaliate against its owner's target");
 }
 #[test]
 fn wolf_defends_its_owner_from_a_zombie() {
@@ -194,11 +199,11 @@ fn wolf_defends_its_owner_from_a_zombie() {
     c.daylight = 0.;
     for _ in 0..80 {
         e.update(0.05, &Flat, &c);
-        if e.mobs[0].animal.as_ref().unwrap().foe.is_some() {
+        if e.mobs[0].wolf_target_mob().is_some() {
             break;
         }
     }
-    assert_eq!(e.mobs[0].animal.as_ref().unwrap().foe.map(|f| f.0), Some(zombie));
+    assert_eq!(e.mobs[0].wolf_target_mob(), Some(zombie));
 }
 
 fn run(e: &mut Entities, c: &Ctx, ticks: usize) -> Vec<voxelcraft::entity::EntityEvent> {
@@ -224,7 +229,9 @@ fn a_hurt_llama_spits_once_and_the_spit_hits() {
             })
             .count()
     };
-    let first = run(&mut e, &c, 30);
+    // v1.0 gap Track 2d: `RangedAttackGoal`'s `attackTime` spits 40 ticks
+    // after the llama starts aiming.
+    let first = run(&mut e, &c, 60);
     assert_eq!(hits(&first), 1, "one spit lands");
     assert_eq!(hits(&run(&mut e, &c, 100)), 0, "a llama spits once per provocation");
 }
@@ -237,10 +244,28 @@ fn llamas_spit_at_wild_wolves_which_keep_away() {
         m.baby = false;
         m.age = 0;
     }
-    let health = e.mobs[1].health;
-    run(&mut e, &ctx(), 30);
-    assert!(e.mobs[1].health < health, "spit hurts the wolf");
-    assert!(e.mobs[1].pos.x > 5.5, "the wolf runs from the llama");
+    // v1.0 gap Track 2d: `RangedAttackGoal` aims for 40 ticks before the
+    // first spit. R11c: `LlamaAttackWolfGoal` looks only within a quarter of
+    // the 40-block follow range (10), one chance in `reducedTickDelay(16)`,
+    // and the wolf flees the llama (24 blocks) meanwhile, so the wolf is held
+    // 5 blocks off until the spit; Java's `Llama.spit` doesn't lead, so the
+    // test checks the spit rather than a hit.
+    let mut spat = None;
+    for t in 0..200 {
+        e.mobs[1].pos = DVec3::new(5., 1., 0.);
+        run(&mut e, &ctx(), 1);
+        if spat.is_none() && !e.thrown.is_empty() {
+            spat = Some(t);
+            break;
+        }
+    }
+    assert!(spat.is_some_and(|t| t >= 39), "it spits at the wolf after aiming: {spat:?}");
+    let mut fled = false;
+    for _ in 0..200 {
+        run(&mut e, &ctx(), 1);
+        fled |= e.mobs[1].pos.distance(e.mobs[0].pos) > 7.0;
+    }
+    assert!(fled, "the wolf runs from the llama");
 }
 #[test]
 fn llamas_follow_a_led_llama_in_a_caravan() {

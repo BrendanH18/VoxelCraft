@@ -32,7 +32,6 @@ pub enum RenderKind {
 
 #[derive(Clone, Copy, Debug)]
 pub struct BlockInfo {
-    pub name: &'static str,
     pub kind: RenderKind,
     /// Participates in collision and can be targeted by the crosshair.
     pub solid: bool,
@@ -43,6 +42,13 @@ pub struct BlockInfo {
     /// Holds water ([`Block::is_waterlogged`]); kept here because meshing
     /// asks for every face and already has this entry in cache.
     pub waterlogged: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct RawBlockInfo {
+    pub name: &'static str,
+    pub tex: [u16; 6],
+    info: BlockInfo,
 }
 
 /// Texture array layers. Must match the generators in `render::textures`.
@@ -130,6 +136,11 @@ pub mod tex {
     /// Seven flame animation frames.
     pub const FIRE_0: u16 = 89;
     pub const FIRE_FRAMES: u8 = 7;
+    /// v1.0 final track F3: Java's second fire texture (`fire_1`, and
+    /// `soul_fire_1` in soul fire's colours), seven frames packed one per
+    /// colour channel into three layers (`render::textures::fire_1`).
+    pub const FIRE_1: u16 = 4088;
+    pub const FIRE_1_END: u16 = FIRE_1 + 3;
     pub const SPRUCE_LOG_SIDE: u16 = 96;
     pub const SPRUCE_LOG_TOP: u16 = 97;
     pub const BIRCH_LOG_SIDE: u16 = 98;
@@ -165,6 +176,13 @@ pub mod tex {
     pub const FOLIAGE_0: u16 = 131;
     pub const FOLIAGE: [u16; 5] = [GRASS_TOP, GRASS_SIDE, LEAVES, TALL_GRASS, FERN];
     pub const FOLIAGE_GROUPS: u8 = 5;
+    /// v1.0 second gap round R7c: the dappled forest's own group (Java's
+    /// fixed `grass_color` and `foliage_color`), whose tinted copies of
+    /// [`FOLIAGE`] are in R7's layers from 4352 (the groups above end at
+    /// [`END_STONE`]).
+    pub const DAPPLED: u8 = 5;
+    pub const DAPPLED_0: u16 = 4352;
+    pub const DAPPLED_END: u16 = DAPPLED_0 + FOLIAGE.len() as u16;
     pub const END_STONE: u16 = FOLIAGE_0 + (FOLIAGE_GROUPS as u16 - 1) * FOLIAGE.len() as u16;
     pub const SPAWNER: u16 = END_STONE + 1;
     /// Nether wart's three looks: ages 0-1, age 2 and ripe (age 3).
@@ -381,11 +399,23 @@ pub mod tex {
         ];
         // v0.15 Track D's frosted ice (layers 4000..4004) and Track F's
         // explorer maps (4056..4066) set the count.
-        const ENDS2: [u32; 3] = [
+        const ENDS2: [u32; 9] = [
             super::super::frosted_ice::TEX_END as u32,
             super::super::explorer_maps::TEX_END as u32,
-            // v0.16 Track A (layers 529..541).
+            // v0.16 Track A (layers 529..541), and R8b's gateway beam (541).
             super::super::end_blocks::TEX_END as u32,
+            // v1.0 gap Track 7: the potted bamboo's leaf (4066).
+            super::super::utilities::GAP_TEX_END as u32,
+            // v1.0 gap track 6b: the item models' plant layers (4080..4084).
+            crate::content::item_models::TEX_END as u32,
+            // v1.0 final track F3: fire's second texture (4088..4091).
+            FIRE_1_END as u32,
+            // v1.0 final F10: the repeater's and comparator's tops (4092..4096).
+            crate::content::item_models::DIODE_TEX_END as u32,
+            // v1.0 second gap round R6: the Java models' art (4096..).
+            crate::content::model_art::TEX_END as u32,
+            // v1.0 second gap round R7c: the dappled forest's tint (4352..).
+            DAPPLED_END as u32,
         ];
         let mut max = 0;
         let mut i = 0;
@@ -414,11 +444,16 @@ pub mod tex {
     const _: () = assert!(super::super::overworld_blocks::TEX_END <= 1750);
     const _: () = assert!(super::super::overworld_blocks::TEX == 1450);
     const _: () = assert!((CRYING_OBSIDIAN as u32) < COUNT);
-    /// Twelve bits in the 12-byte quad record. Adapters whose array limit is
-    /// below [`COUNT`] bind up to eight pages of the largest power-of-two
-    /// size they support (two of 2048 on Apple GPUs; 256-layer pages hold
-    /// the first 2048 layers).
-    pub const CAPACITY: u32 = 4096;
+    /// Thirteen bits: the 12-byte quad record carries twelve, and v1.0
+    /// second gap round R6's baked Java faces (detail plane code 30) a
+    /// thirteenth, so layers from 4096 ([`crate::content::model_art`]'s)
+    /// are drawn by those faces only ([`QUAD_LAYERS`]). Adapters whose
+    /// array limit is below [`COUNT`] bind up to eight pages of the largest
+    /// power-of-two size they support (three of 2048 on Apple GPUs;
+    /// 256-layer pages hold the first 2048 layers).
+    pub const CAPACITY: u32 = 8192;
+    /// The layers every quad can address (twelve bits).
+    pub const QUAD_LAYERS: u32 = 4096;
     pub const PAGES: usize = 8;
     const _: () = assert!(COUNT <= CAPACITY);
 
@@ -458,14 +493,27 @@ pub mod tex {
         if group == 0 {
             return layer;
         }
+        if group == DAPPLED {
+            return FOLIAGE.iter().position(|&l| l == layer).map_or(layer, |i| DAPPLED_0 + i as u16);
+        }
         match FOLIAGE.iter().position(|&l| l == layer) {
             Some(i) => FOLIAGE_0 + (group as u16 - 1) * FOLIAGE.len() as u16 + i as u16,
             None => layer,
         }
     }
 
+    /// The group a detail quad tints with: those quads address 4096
+    /// layers, so the dappled forest's falls back to the dry group.
+    #[inline]
+    pub fn detail_group(group: u8) -> u8 {
+        if group == DAPPLED { 2 } else { group }
+    }
+
     /// The plain layer and foliage group a tinted layer was made from.
     pub fn untinted(layer: u16) -> Option<(u16, u8)> {
+        if (DAPPLED_0..DAPPLED_END).contains(&layer) {
+            return Some((FOLIAGE[(layer - DAPPLED_0) as usize], DAPPLED));
+        }
         let i = layer.checked_sub(FOLIAGE_0)? as usize;
         (i < (FOLIAGE_GROUPS as usize - 1) * FOLIAGE.len())
             .then(|| (FOLIAGE[i % FOLIAGE.len()], (i / FOLIAGE.len()) as u8 + 1))
@@ -752,86 +800,20 @@ impl Block {
         (165..=180).contains(&self.0) || self == super::nether_biome_blocks::SOUL_FIRE
     }
 
-    /// Minecraft's (encouragement, consumption) fire odds. Wooden doors,
-    /// ladders and containers can kindle lava fires but aren't consumed.
+    /// Java's `(igniteOdds, burnOdds)` from `FireBlock.bootStrap` (R4: one
+    /// table read from the 26.3 jar, [`super::java_fire`]); waterlogged
+    /// states never burn (`FireBlock.getBurnOdds`/`getIgniteOdds`).
     pub fn fire_odds(self) -> (u8, u8) {
-        if let Some((nest, _, _)) = super::bees::hive(self) {
-            return (if nest { 30 } else { 5 }, 20);
-        }
-        // `FireBlock.getBurnOdds`/`getIgniteOdds`: waterlogged states never burn.
         if super::waterlog::wet(self.0) {
             return (0, 0);
         }
-        if let Some(odds) = super::cave_blocks::fire_odds(self) {
-            return odds;
-        }
-        if let Some(odds) = super::gen5_blocks::fire_odds(self) {
-            return odds;
-        }
-        if let Some(p) = super::wood::props(self) {
-            return p.fire;
-        }
-        if let Some(c) = self.alias() {
-            return c.fire_odds();
-        }
-        if let Some(odds) = super::colour_blocks::fire_odds(self) {
-            return odds;
-        }
-        if super::scaffolding::is_scaffolding(self) {
-            return (60, 60);
-        }
-        if self.carpet_color().is_some() {
-            return (60, 20);
-        }
-        if let Some(odds) = super::overworld_blocks::fire_odds(self).or_else(|| super::biome_plants::fire_odds(self)) {
-            return odds;
-        }
-        if matches!(self, super::eyeblossom::OPEN | super::eyeblossom::CLOSED | super::wither_rose::WITHER_ROSE) {
-            return (60, 100);
-        }
-        // `FireBlock.bootStrap` lists no doors: the wooden ones only burn from lava.
-        if self.is_door() || matches!(super::forms::wood_form(self.0), Some(super::forms::WoodForm::Door { .. })) {
-            return (0, 0);
-        }
-        match self.material() {
-            b if b.is_log() => (5, 5),
-            b if b.is_planks() => (5, 20),
-            b if b.is_leaves() || b.wool_color().is_some() => (30, 60),
-            Block::TNT => (15, 100),
-            // Wooden furniture of the village, as `FireBlock` lists it.
-            Block::BOOKSHELF | Block::LECTERN => (30, 20),
-            Block::COMPOSTER => (5, 20),
-            Block::HAY_BALE => (60, 20),
-            Block::TALL_GRASS
-            | Block::FERN
-            | Block::DEAD_BUSH
-            | Block::DANDELION
-            | Block::POPPY
-            | Block::BLUE_ORCHID => (60, 100),
-            _ => (0, 0),
-        }
+        super::java_fire::odds(self)
     }
 
+    /// Java's `BlockStateBase.ignitedByLava` (R4: the 26.3 jar's table,
+    /// [`super::java_fire`]): what lava's random ticks set fire beside.
     pub fn ignited_by_lava(self) -> bool {
-        // `Blocks.JUKEBOX`: `ignitedByLava()`.
-        if super::jukebox::is_jukebox(self) {
-            return true;
-        }
-        if let Some(p) = super::wood::props(self) {
-            return p.lava;
-        }
-        if let Some(c) = self.alias() {
-            return c.ignited_by_lava();
-        }
-        self.fire_odds().0 > 0
-            // Wooden doors (not the nether woods') catch from lava though fire leaves them alone.
-            || super::forms::planks_of(self).is_some_and(|planks| planks.fire_odds().0 > 0)
-            || super::colour_blocks::ignited_by_lava(self)
-            || self.is_bed()
-            || matches!(
-                self.base(),
-                Block::OAK_DOOR | Block::LADDER | Block::CRAFTING_TABLE | Block::CHEST | Block::SMITHING_TABLE
-            )
+        super::java_fire::ignited_by_lava(self)
     }
 
     /// A complete top face can support fire, even on glass; top slabs and
@@ -1108,7 +1090,14 @@ impl Block {
     /// The next worse anvil (`None` once a damaged one breaks), keeping
     /// its direction.
     pub fn anvil_damaged(self) -> Option<Block> {
-        (self.is_anvil() && self.0 < 219).then(|| Block(self.0 + 2))
+        let (wear, facing) = super::model_states::anvil(self)?;
+        (wear < 2).then(|| super::model_states::anvil_block(wear + 1, facing))
+    }
+
+    /// A brewing stand, whatever bottles it shows (v1.0 second gap round
+    /// R6b's `has_bottle_*` states).
+    pub fn is_brewing_stand(self) -> bool {
+        super::model_states::bottles(self).is_some()
     }
 
     pub fn is_ladder(self) -> bool {
@@ -1179,6 +1168,62 @@ impl Block {
             || super::wood::flat_icon(self)
             || super::colour_blocks::flat_icon(self)
             || super::cave_blocks::multiface_of(self).is_some()
+            || java_flat_block_item(self)
+            || crate::content::block_item_sprites::is_item_block(self)
+    }
+
+    /// v1.0 gap track 6b: an item of this block draws blended, as Java's
+    /// translucent chunk layer does (`ItemBlockRenderTypes`): stained glass
+    /// and stained panes, and the translucent blocks that aren't fluids
+    /// (ice, tinted glass, slime and honey blocks).
+    pub fn item_translucent(self) -> bool {
+        self.stained_glass_color().is_some()
+            || self.stained_pane_color().is_some()
+            || (self.kind() == RenderKind::Translucent && self.fluid().is_none())
+            || super::stone_blocks::translucent_solid(self.0)
+            || self == Block::HONEY_BLOCK
+    }
+
+    /// v1.0 gap track 6: the state an item of this block is drawn as. Java's
+    /// item models are the block models with their front to the north,
+    /// which a slot shows on the right (v1.0 gap track 6c: Java's GUI turn;
+    /// it was the left in the game's mirrored view); a whole-cube block with a front
+    /// (furnaces, pumpkins, dispensers, hives, observers) is turned to face
+    /// north, whatever state the item holds. Anything else draws as it is.
+    pub fn item_facing(self) -> Block {
+        use super::redstone_blocks::{self as r, Component};
+        match r::component(self) {
+            // Pistons' items point up (`piston_inventory`).
+            Some(Component::Piston { sticky, .. }) => return r::piston(4, sticky, false),
+            // Dispensers, droppers and observers face north (index 1).
+            Some(Component::Dispenser { dropper, .. }) => return r::dispenser(1, dropper),
+            Some(Component::Observer { .. }) => return r::observer(1, false),
+            _ => {}
+        }
+        // v1.0 gap track 6c: shaped blocks whose item model is a facing's
+        // block model, turned to the facing Java's blockstates give no turn:
+        // fence gates face south; the lectern, big dripleaf, dried ghast and
+        // calibrated sculk sensor north.
+        let model_facing = if self.is_gate() {
+            Some(Facing::South)
+        } else if self.base() == Block::LECTERN
+            || self.base() == super::overworld_blocks::BIG_DRIPLEAF
+            || super::dried_ghast::decode(self).is_some()
+            || super::cave_blocks::calibrated_of(self).is_some()
+        {
+            Some(Facing::North)
+        } else {
+            None
+        };
+        if let Some(facing) = model_facing {
+            let turned = self.with_facing(facing);
+            return if turned.base() == self.base() { turned } else { self };
+        }
+        if !super::shape::item_shape(self).is_empty() || self.top_drop() != 0 {
+            return self;
+        }
+        let turned = self.with_facing(Facing::North);
+        if turned.base() == self.base() { turned } else { self }
     }
 
     /// Badlands terracotta: 0 plain, then orange, yellow, red, brown, white
@@ -1276,6 +1321,9 @@ impl Block {
     fn alias(self) -> Option<Block> {
         let c = self.canonical();
         let c = super::wall_states::original(c.0).unwrap_or(c);
+        // A locked repeater answers as the unlocked one (v1.0 second gap
+        // round R15).
+        let c = super::redstone_blocks::locked_twin(c.0).map_or(c, Block);
         // A log or wood block on its side answers as its Y-axis state.
         let c = super::wood::alias(c.0).map_or(c, Block);
         // A chest's double half answers as the single chest.
@@ -1284,7 +1332,24 @@ impl Block {
         let c = if super::sugar_cane::owns(c.0) { Block::SUGAR_CANE } else { c };
         // Farmland of moisture 1-6 answers as dry farmland (v1.0 Track 4).
         let c = if super::farmland::owns(c.0) { Block::FARMLAND } else { c };
+        // A Nether portal along either axis answers as the portal (v1.0 gap
+        // Track 5b).
+        let c = if super::portal::owns(c.0) { Block::NETHER_PORTAL } else { c };
+        // A thin bamboo stalk answers as the thick one (v1.0 gap track 6c).
+        let c = super::overworld_blocks::thick_bamboo(c);
+        // An anvil facing north or west answers as the south or east one, a
+        // brewing stand with bottles as the empty stand (R6b), a turned
+        // dripleaf as the north one (R6c).
+        let c = super::model_states::alias(c.0).map_or(c, Block);
+        // A ceiling vine answers as the vine (v1.0 second gap round R7c).
+        let c = if c == super::overworld_blocks::CEILING_VINE { super::overworld_blocks::VINE } else { c };
         (c != self).then_some(c)
+    }
+
+    /// A Nether portal block of either axis, or of a save from before
+    /// portals had one ([`super::portal::AXIS_X`]).
+    pub fn is_nether_portal(self) -> bool {
+        super::portal::is_portal(self)
     }
 
     /// Farmland of any moisture ([`super::farmland`]).
@@ -1403,6 +1468,12 @@ impl Block {
         }
         if super::farmland::owns(self.0) {
             return Block::FARMLAND;
+        }
+        if super::portal::owns(self.0) {
+            return Block::NETHER_PORTAL;
+        }
+        if super::overworld_blocks::is_thin_bamboo(self.0) {
+            return super::overworld_blocks::BAMBOO;
         }
         if super::heavy_core::owns(self.0) {
             return super::heavy_core::HEAVY_CORE;
@@ -1560,6 +1631,16 @@ impl Block {
         if super::colour_blocks::owns(self.0) && !super::colour_blocks::owns_shape(self.0) {
             return self;
         }
+        // v1.0 second gap round R15: a locked repeater keeps its lock.
+        if super::redstone_blocks::is_locked(self) {
+            let unlocked = Block(super::redstone_blocks::locked_twin(self.0).expect("locked"));
+            return super::redstone_blocks::with_lock(unlocked.with_facing(facing), true);
+        }
+        // v1.0 second gap round R6c: stems and small dripleaves keep their
+        // half and water.
+        if let Some(b) = super::model_states::dripleaf_facing(self, facing) {
+            return b;
+        }
         if let Some(c) = self.alias() {
             return c.with_facing(facing).with_water(self.is_waterlogged());
         }
@@ -1579,9 +1660,12 @@ impl Block {
             }
             // Frames keep their eye.
             Block::END_PORTAL_FRAME => Block(200 + i + if self.0 >= 204 { 4 } else { 0 }),
-            // Anvils turn broadside to whoever places them (Java's facing
-            // is the placer's clockwise), so the top runs across their view.
-            b @ (Block::ANVIL | Block::CHIPPED_ANVIL | Block::DAMAGED_ANVIL) => Block(b.0 + !facing.along_x() as u16),
+            // Anvils turn broadside to whoever places them: Java's facing
+            // is the placer's direction clockwise (`facing` is the side
+            // toward the placer), so the top runs across their view.
+            b @ (Block::ANVIL | Block::CHIPPED_ANVIL | Block::DAMAGED_ANVIL) => {
+                super::model_states::anvil_block(((b.0 - 215) / 2) as u8, facing.opposite().clockwise())
+            }
             b if i == 0 => b,
             Block::FURNACE => Block(46 + i),
             Block::LIT_FURNACE => Block(49 + i),
@@ -2722,10 +2806,12 @@ impl Block {
         (84..=90).contains(&self.0).then(|| (self.0 - 84) as u8)
     }
 
-    /// Whether the crosshair can select this block (anything visible but fluids).
+    /// Whether the crosshair can select this block (anything visible but
+    /// fluids). A Nether portal is met at its thin plane (Java's
+    /// `NetherPortalBlock.getShape`, v1.0 gap Track 5c).
     #[inline(always)]
     pub fn is_targetable(self) -> bool {
-        self.kind() != RenderKind::Invisible && !self.is_fluid() && self != Block::NETHER_PORTAL
+        self.kind() != RenderKind::Invisible && !self.is_fluid()
     }
 
     /// Sand, gravel and the dragon egg fall when nothing holds them up.
@@ -2857,7 +2943,8 @@ impl Block {
     }
 
     pub fn name(self) -> &'static str {
-        self.info().name
+        // SAFETY: `slot` is < STATE_CAPACITY for every id the game constructs.
+        unsafe { NAMES.get_unchecked(self.slot()) }
     }
 
     /// Looks a block up by name (spaces or underscores).
@@ -2878,6 +2965,11 @@ impl Block {
         }
         if name == "white wool" {
             return Some(Block::WOOL);
+        }
+        // Java's default state, `axis=x` (state 104 is the axis-less
+        // portal of older saves).
+        if name == "nether portal" {
+            return Some(super::portal::AXIS_X);
         }
         (0..STATE_CAPACITY as u16)
             .map(Block)
@@ -3312,19 +3404,35 @@ const fn holds_water(id: u16) -> bool {
     super::overworld_blocks::waterlogged(id) || matches!(super::waterlog::pair(id), Some((_, true)))
 }
 
-pub(super) const fn make(id: u16) -> BlockInfo {
+pub(super) const fn make(id: u16) -> RawBlockInfo {
     use RenderKind::*;
+    // v1.0 second gap round R15: a locked repeater is drawn and registered
+    // as its unlocked twin (the model reads the lock).
+    if let Some(unlocked) = super::redstone_blocks::locked_twin(id) {
+        return make(unlocked);
+    }
+    // v1.0 second gap round R7c: a ceiling vine is registered and drawn
+    // as the vine (its shape is `overworld_blocks::boxes`').
+    if id == super::overworld_blocks::CEILING_VINE.0 {
+        return make(super::overworld_blocks::VINE.0);
+    }
     // A BLD-04f waterlog partner looks and collides like its original.
     let canonical = super::waterlog::canonical(id);
     if canonical != id {
         let mut info = make(canonical);
-        info.waterlogged = holds_water(id);
+        info.info.waterlogged = holds_water(id);
         return info;
     }
     if let Some(original) = super::wall_states::original(id) {
         let mut info = make(original.0);
-        info.waterlogged = holds_water(id);
+        info.info.waterlogged = holds_water(id);
         return info;
+    }
+    // v1.0 second gap round R6b: anvils facing north and west and brewing
+    // stands with bottles look up as their originals; R6c: turned
+    // dripleaves as the north ones.
+    if let Some(original) = super::model_states::alias(id) {
+        return make(original);
     }
     let (name, kind, tex) = match id {
         id if super::trial::owns(id) => super::trial::registry(id),
@@ -3371,6 +3479,16 @@ pub(super) const fn make(id: u16) -> BlockInfo {
         12256..=super::frosted_ice::LAST => super::frosted_ice::registry(id),
         // Sugar cane ages 1-15 (13952 itself stays unregistered).
         13953..=super::sugar_cane::LAST => super::sugar_cane::registry(id),
+        // v1.0 gap track 6c: the thin bamboo stalks, named and drawn as the
+        // thick ones (their boxes differ, `mesh`).
+        super::overworld_blocks::THIN_BAMBOO_FIRST..=super::overworld_blocks::THIN_BAMBOO_LAST => {
+            match super::overworld_blocks::registry(id - super::overworld_blocks::THIN_BAMBOO_FIRST + 2022) {
+                Some(info) => info,
+                None => ("unknown", Invisible, all(0)),
+            }
+        }
+        // v1.0 gap Track 5b: the Nether portal along X and along Z.
+        super::portal::FIRST..=super::portal::LAST => ("nether portal", Translucent, all(tex::PORTAL)),
         // v1.0 Track 4: farmland moistures 1-6.
         super::farmland::FIRST..=super::farmland::LAST => {
             super::farmland::registry(id, column(tex::DIRT, tex::FARMLAND, tex::DIRT))
@@ -3410,7 +3528,7 @@ pub(super) const fn make(id: u16) -> BlockInfo {
         7680..=8191 => match super::mount_states::twin(id) {
             Some(t) => {
                 let twin = make(t.0);
-                (twin.name, twin.kind, twin.tex)
+                (twin.name, twin.info.kind, twin.tex)
             }
             None => match super::mount_states::lantern_registry(id) {
                 Some(info) => info,
@@ -3456,7 +3574,7 @@ pub(super) const fn make(id: u16) -> BlockInfo {
                 Some(b) => b.0,
                 None => 0,
             });
-            (stage_zero.name, stage_zero.kind, stage_zero.tex)
+            (stage_zero.name, stage_zero.info.kind, stage_zero.tex)
         }
         super::slab_stair_states::STAIRS_ORIGIN..=super::slab_stair_states::RESERVED_LAST => {
             match super::slab_stair_states::registry(id) {
@@ -3732,27 +3850,28 @@ pub(super) const fn make(id: u16) -> BlockInfo {
         && id != 208
         && id != 210
         && !super::cave_blocks::passable(id);
-    BlockInfo {
-        name,
+    let info = BlockInfo {
         kind,
         solid: solid && !(id >= 7936 && id <= 7968) && id != super::frog_blocks::FROGSPAWN.0,
         self_cull: matches!(id, 5 | 10 | 97 | 104 | 7968 | 8128)
+            || super::portal::owns(id)
             || stained_glass
             || super::stone_blocks::self_cull(id)
             || super::copper::self_culls(id),
         tex,
         waterlogged: holds_water(id),
-    }
+    };
+    RawBlockInfo { name, tex, info }
 }
 
 /// States per part of [`INFO`]'s evaluation.
 const INFO_PART: usize = STATE_CAPACITY / 4;
 
 const fn info_part(start: usize) -> [BlockInfo; INFO_PART] {
-    let mut arr = [make(0); INFO_PART];
+    let mut arr = [make(0).info; INFO_PART];
     let mut i = 0;
     while i < INFO_PART {
-        arr[i] = make((start + i) as u16);
+        arr[i] = make((start + i) as u16).info;
         i += 1;
     }
     arr
@@ -3773,9 +3892,11 @@ const INFO_2: [BlockInfo; INFO_PART] = info_part(2 * INFO_PART);
 #[allow(long_running_const_eval, clippy::large_const_arrays)]
 const INFO_3: [BlockInfo; INFO_PART] = info_part(3 * INFO_PART);
 
+/// Hot per-state block metadata (16 bytes, no pointers -> lives in `.rodata`
+/// with zero dynamic relocations and twice the cache density).
 pub static INFO: [BlockInfo; STATE_CAPACITY] = {
     let parts = [INFO_0, INFO_1, INFO_2, INFO_3];
-    let mut arr = [make(0); STATE_CAPACITY];
+    let mut arr = [make(0).info; STATE_CAPACITY];
     let mut i = 0;
     while i < STATE_CAPACITY {
         arr[i] = parts[i / INFO_PART][i % INFO_PART];
@@ -3783,6 +3904,17 @@ pub static INFO: [BlockInfo; STATE_CAPACITY] = {
     }
     arr
 };
+
+/// Cold per-state display names, built once on first use instead of emitting
+/// 32,768 string pointers and dynamic relocations in `.data.rel.ro`/`.rela.dyn`.
+static NAMES: std::sync::LazyLock<Box<[&'static str; STATE_CAPACITY]>> = std::sync::LazyLock::new(|| {
+    let mut names: Box<[&'static str; STATE_CAPACITY]> =
+        vec![""; STATE_CAPACITY].into_boxed_slice().try_into().unwrap();
+    for (i, slot) in names.iter_mut().enumerate() {
+        *slot = make(i as u16).name;
+    }
+    names
+});
 
 /// States whose occlusion geometry participates in Java light propagation.
 const fn shape_blocks_light(id: u16) -> bool {
@@ -3848,6 +3980,7 @@ const fn emission_of(i: usize) -> u8 {
             36 => 14,                                               // torch
             46 | 50..=52 | 913..=916 | 921..=924 => 13,             // lit furnace, every facing
             104 => 11,                                              // Nether portal
+            _ if super::portal::owns(i as u16) => 11,               // ... along X or Z
             200..=207 | 209 => 1,                                   // portal frames and dragon egg
             213 => 7,                                               // enchanting table
             1152 | 1154 | 1156 | 1158 | 1160 => 7,                  // lit redstone torches
@@ -3961,6 +4094,60 @@ static OPAQUE: [bool; STATE_CAPACITY] = {
     }
     arr
 };
+
+/// v1.0 gap track 6: block items Java 26.3 draws as a flat sprite of one of
+/// the block's own textures (`item/generated` with a `block/...` layer, from
+/// `tests/fixtures/java/26.3/item_models.json`), which drew their world
+/// shape in 3D until 2026-11-27: glass panes show their glass, bars their
+/// bars, and the lily pad, vine and frogspawn their own texture. (The
+/// lever, redstone torch and tripwire hook stay 3D: their textures are
+/// their boxes' materials, not sprites like Java's.)
+const JAVA_FLAT_BLOCK_ITEMS: &[&str] = &[
+    "glass_pane",
+    "white_stained_glass_pane",
+    "orange_stained_glass_pane",
+    "magenta_stained_glass_pane",
+    "light_blue_stained_glass_pane",
+    "yellow_stained_glass_pane",
+    "lime_stained_glass_pane",
+    "pink_stained_glass_pane",
+    "gray_stained_glass_pane",
+    "light_gray_stained_glass_pane",
+    "cyan_stained_glass_pane",
+    "purple_stained_glass_pane",
+    "blue_stained_glass_pane",
+    "brown_stained_glass_pane",
+    "green_stained_glass_pane",
+    "red_stained_glass_pane",
+    "black_stained_glass_pane",
+    "iron_bars",
+    "copper_bars",
+    "exposed_copper_bars",
+    "weathered_copper_bars",
+    "oxidized_copper_bars",
+    "waxed_copper_bars",
+    "waxed_exposed_copper_bars",
+    "waxed_weathered_copper_bars",
+    "waxed_oxidized_copper_bars",
+    "lily_pad",
+    "vine",
+    "frogspawn",
+];
+
+/// Whether `block` is the block of one of [`JAVA_FLAT_BLOCK_ITEMS`]' items.
+fn java_flat_block_item(block: Block) -> bool {
+    static BLOCKS: std::sync::OnceLock<Vec<Block>> = std::sync::OnceLock::new();
+    BLOCKS
+        .get_or_init(|| {
+            JAVA_FLAT_BLOCK_ITEMS
+                .iter()
+                // The vine's English name is plural ("Vines").
+                .filter_map(|&id| crate::java_registry::item(id, if id == "vine" { "Vines" } else { "" }))
+                .filter_map(crate::item::Item::block)
+                .collect()
+        })
+        .contains(&block)
+}
 
 #[cfg(test)]
 mod tests {
@@ -4222,7 +4409,8 @@ mod tests {
         }
         for b in [Block::OAK_DOOR, Block::LADDER, Block::CHEST, Block::CRAFTING_TABLE, Block::BED_FOOT] {
             assert_eq!(b.fire_odds(), (0, 0), "{} isn't consumed by fire", b.name());
-            assert!(b.ignited_by_lava());
+            // `Blocks.LADDER` has no `ignitedByLava` (R4, the 26.3 jar).
+            assert_eq!(b.ignited_by_lava(), b != Block::LADDER, "{}", b.name());
         }
         assert!(!Block::STONE.ignited_by_lava());
         assert_eq!(Block::NETHERRACK.fire_odds(), (0, 0));
@@ -4326,7 +4514,8 @@ mod tests {
 
     #[test]
     fn foliage_layers_round_trip() {
-        for group in 0..tex::FOLIAGE_GROUPS {
+        // R7c: the dappled forest's group, in its own layers.
+        for group in (0..tex::FOLIAGE_GROUPS).chain([tex::DAPPLED]) {
             for layer in tex::FOLIAGE {
                 let t = tex::tinted(layer, group);
                 assert!((t as u32) < tex::COUNT);

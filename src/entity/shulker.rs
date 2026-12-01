@@ -81,6 +81,9 @@ pub struct State {
     /// teleport and duplication).
     pub(crate) hurt: bool,
     pub(crate) bullet_hit: bool,
+    /// v1.0 gap Track 2d: its `LookAtPlayerGoal` (priority 1) took `LOOK`
+    /// from the running `ShulkerAttackGoal` (4), which stops.
+    pub(crate) look_interrupt: bool,
     carry: f64,
 }
 
@@ -99,12 +102,18 @@ impl Default for State {
             peek_time: 0,
             hurt: false,
             bullet_hit: false,
+            look_interrupt: false,
             carry: 0.0,
         }
     }
 }
 
 impl State {
+    /// Whether `ShulkerAttackGoal` is running (it holds `MOVE` and `LOOK`).
+    pub(crate) fn attacking(&self) -> bool {
+        self.attacking
+    }
+
     /// `isClosed`.
     pub fn closed(&self) -> bool {
         self.peek == 0
@@ -196,7 +205,7 @@ pub struct Bullet {
     pub pos: DVec3,
     /// Position at the start of the last simulation step, for rendering.
     pub previous_pos: DVec3,
-    vel: DVec3,
+    pub(super) vel: DVec3,
     /// The shooting shulker's id (never hit by its own bullet).
     owner: u32,
     target: Option<PlayerId>,
@@ -205,7 +214,16 @@ pub struct Bullet {
     delta: DVec3,
     carry: f64,
     age: u32,
+    /// v1.0 second gap round R8b: ticks until it can use a portal again
+    /// (`Entity.portalCooldown`), saved as Java's `PortalCooldown`.
+    pub portal_cooldown: u16,
+    /// v1.0 second gap round R8c: its move ended inside a portal it may
+    /// use, so it waits for its portal step (not saved).
+    pub(super) portal_bound: bool,
 }
+
+/// `EntityTypes.SHULKER_BULLET`: 0.3125 square (v1.0 second gap round R8c).
+const BULLET_SIZE: f64 = 0.3125;
 
 /// Seconds a bullet may fly before it is dropped (it has no lifetime in
 /// Java, but a target-less bullet falls until it hits something).
@@ -225,6 +243,8 @@ impl Bullet {
             delta: DVec3::ZERO,
             carry: 0.0,
             age: 0,
+            portal_cooldown: 0,
+            portal_bound: false,
         }
     }
 
@@ -316,9 +336,71 @@ impl Bullet {
             delta: DVec3::ZERO,
             carry: 0.0,
             age: 0,
+            portal_cooldown: 0,
+            portal_bound: false,
         };
         b.select_next(w, Some(avoid), Some(target_pos), rng);
         b
+    }
+}
+
+impl Bullet {
+    /// v1.0 second gap round R12: `ShulkerBullet.addAdditionalSaveData` with
+    /// `Projectile`'s owner and `Entity`'s position and motion: `Target`,
+    /// `Dir` (Java's legacy id, `Direction.get3DDataValue`), `Steps` and the
+    /// target delta (`TXD`, `TYD`, `TZD`). The game's age (its stand-in for a
+    /// lifetime) goes with it.
+    pub(super) fn save(&self) -> Value {
+        use super::saved_projectiles::v3;
+        json!({
+            "pos": v3(self.pos),
+            "motion": v3(self.vel),
+            "owner": self.owner,
+            "target": self.target.map(|t| t.0),
+            "dir": self.dir.and_then(|d| Dir::ALL.iter().position(|&a| a == d)),
+            "steps": self.steps,
+            "delta": v3(self.delta),
+            "age": self.age,
+            "portal_cooldown": self.portal_cooldown,
+        })
+    }
+
+    /// Reads [`Bullet::save`]; `None` for a malformed entry.
+    pub(super) fn load(v: &Value) -> Option<Self> {
+        use super::saved_projectiles::read_v3;
+        let pos = read_v3(&v["pos"])?;
+        Some(Self {
+            pos,
+            previous_pos: pos,
+            vel: read_v3(&v["motion"]).unwrap_or(DVec3::ZERO),
+            owner: v["owner"].as_u64().and_then(|u| u32::try_from(u).ok()).unwrap_or(0),
+            target: v["target"].as_u64().and_then(|t| u32::try_from(t).ok()).map(PlayerId),
+            dir: v["dir"].as_u64().and_then(|d| Dir::ALL.get(d as usize).copied()),
+            steps: v["steps"].as_i64().and_then(|s| i32::try_from(s).ok()).unwrap_or(0),
+            delta: read_v3(&v["delta"]).unwrap_or(DVec3::ZERO),
+            carry: 0.0,
+            age: v["age"].as_u64().and_then(|a| u32::try_from(a).ok()).unwrap_or(0),
+            portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
+            portal_bound: false,
+        })
+    }
+}
+
+impl Entities {
+    /// v1.0 second gap round R12: the bullets in flight, under
+    /// `shulker_bullets`, written only when there are any (so older saves
+    /// resave unchanged). Java saves them with their chunk.
+    pub(super) fn save_shulker_bullets(&self, props: &mut std::collections::BTreeMap<String, String>) {
+        if !self.shulker_bullets.is_empty() {
+            let list: Vec<Value> = self.shulker_bullets.iter().map(Bullet::save).collect();
+            props.insert("shulker_bullets".to_string(), Value::Array(list).to_string());
+        }
+    }
+
+    pub(super) fn load_shulker_bullets(&mut self, props: &std::collections::BTreeMap<String, String>) {
+        if let Some(Ok(Value::Array(list))) = props.get("shulker_bullets").map(|t| serde_json::from_str::<Value>(t)) {
+            self.shulker_bullets.extend(list.iter().filter_map(Bullet::load));
+        }
     }
 }
 
@@ -335,6 +417,8 @@ enum BulletHit {
     Player(PlayerId),
     Mob(usize),
     Block,
+    /// v1.0 gap Track 4c: an End crystal or a dragon part.
+    Boss(super::dragon::Hit),
 }
 
 impl Entities {
@@ -453,9 +537,19 @@ impl Entities {
         let target = self.mobs[i].shulker.as_ref().unwrap().target;
         let target_pos = target.and_then(|id| ctx.players.iter().find(|t| t.id == id).map(|t| t.pos));
         // `ShulkerAttackGoal`.
+        // v1.0 gap Track 2d: `LookAtPlayerGoal` (1) outranks the attack goal
+        // (4) for `LOOK`: while it runs the attack can't start, and when it
+        // starts it stops a running attack.
+        if std::mem::take(&mut self.mobs[i].shulker.as_mut().unwrap().look_interrupt)
+            && self.mobs[i].shulker.as_ref().unwrap().attacking
+        {
+            self.mobs[i].shulker.as_mut().unwrap().attacking = false;
+            self.set_peek(i, 0, events);
+        }
         let attacking = self.mobs[i].shulker.as_ref().unwrap().attacking;
+        let allowed = self.mobs[i].idle_look_allows(4, true);
         match (target.zip(target_pos), attacking) {
-            (Some(_), false) if !peaceful => {
+            (Some(_), false) if !peaceful && allowed => {
                 let s = self.mobs[i].shulker.as_mut().unwrap();
                 s.attacking = true;
                 s.peeking = false;
@@ -471,11 +565,11 @@ impl Entities {
         if let Some((id, tp)) = target.zip(target_pos)
             && self.mobs[i].shulker.as_ref().unwrap().attacking
         {
-            // `getLookControl().setLookAt(target)`.
-            let d = tp + DVec3::Y * 1.62 - (pos + DVec3::Y * 0.5);
+            // `getLookControl().setLookAt(target, 180, 180)`: Track 2d's
+            // `ShulkerLookControl` turns the head in the shell's own frame.
+            let eye = ctx.players.iter().find(|t| t.id == id).map_or(tp + DVec3::Y * 1.62, |t| t.eye());
             let m = &mut self.mobs[i];
-            m.head_yaw = (d.z.atan2(d.x) as f32) - m.yaw;
-            m.head_pitch = (d.y.atan2(d.x.hypot(d.z))) as f32;
+            m.goal_look_at(eye, 180.0, 180.0);
             let s = m.shulker.as_mut().unwrap();
             s.attack_time -= 1;
             if tp.distance_squared(pos) < 400.0 {
@@ -651,6 +745,12 @@ impl Entities {
         if self.difficulty == Difficulty::Peaceful {
             return false;
         }
+        // R8c: bound for a portal, it waits for its portal step (Java's
+        // goes in the tick it enters); one that stays (a gateway cooling
+        // down, a refused trip) flies on from the next tick.
+        if std::mem::take(&mut self.shulker_bullets[i].portal_bound) {
+            return true;
+        }
         let b = self.shulker_bullets[i].clone();
         let target = b.target.and_then(|id| ctx.players.iter().find(|t| t.id == id && t.alive && !t.spectator));
         let mut b = b;
@@ -691,9 +791,33 @@ impl Entities {
                 hit = Some(BulletHit::Mob(j));
                 break;
             }
+            if let Some(h) = super::dragon::hit_at(self.fight.as_ref(), &self.wild_dragons, &self.crystals, p) {
+                hit = Some(BulletHit::Boss(h));
+                break;
+            }
         }
         if hit.is_none() {
+            // v1.0 R15b (ENV-01a): `ShulkerBullet.tick`'s
+            // `applyEffectsFromBlocks` after the move: `Projectile`'s
+            // bubble column pushes.
+            let from = b.pos;
             b.pos += b.vel;
+            if let Some(dy) = super::projectile::bubble_columns(world, from, b.pos, 0.15625, 0.3125, b.vel.y, false) {
+                b.vel.y = dy;
+            }
+        } else if b.portal_cooldown == 0 && {
+            // R8c: `ShulkerBullet.tick` moves, then `handlePortal` if it
+            // is inside a portal this tick: one that goes is gone before
+            // its hit (`hitTargetOrDeflectSelf` only while alive).
+            let moved = b.pos + b.vel;
+            let r = BULLET_SIZE / 2.0;
+            let (lo, hi) = (moved - DVec3::new(r, 0.0, r), moved + DVec3::new(r, BULLET_SIZE, r));
+            super::portal_travel::touched_portal(world, lo, hi).is_some()
+        } {
+            b.pos += b.vel;
+            b.portal_bound = true;
+            self.shulker_bullets[i] = b;
+            return true;
         }
         self.particles.push(crate::particles::Request::Burst(crate::particles::Burst::new(
             crate::particles::Kind::EndRod,
@@ -738,12 +862,16 @@ impl Entities {
                 let push = DVec3::new(b.vel.x, 0.0, b.vel.z).normalize_or_zero() * 2.0 + DVec3::Y * 2.0;
                 events.push(EntityEvent::ArrowEffectsStart { player });
                 events.push(EntityEvent::PlayerHit {
-                    java: None,
+                    // v1.0 second gap round R12: `mobProjectile` takes
+                    // `hurtServer`'s default push along the bullet's motion.
+                    java: Some(crate::knockback::Hit::arrow(b.vel, 0)),
                     player,
                     damage: BULLET_DAMAGE,
                     knockback: push.as_vec3(),
                     cause: BULLET_CAUSE,
                 });
+                // v1.0 gap Track 2g: the shulker is the player's `lastHurtByMob`.
+                events.push(EntityEvent::OwnerHurt { player, attacker: b.owner });
                 events.push(EntityEvent::PlayerEffect {
                     player,
                     effect: crate::simulation::effects::Effect::Levitation,
@@ -756,12 +884,25 @@ impl Entities {
                 let m = &mut self.mobs[j];
                 m.hit_cause = Some(BULLET_CAUSE);
                 let before = m.health;
-                m.damage_pushed(BULLET_DAMAGE, &[], &mut self.rng);
+                // v1.0 second gap round R12: the default push along the
+                // bullet's motion (it had none).
+                m.damage_pushed(BULLET_DAMAGE, &[crate::knockback::Push::projectile(b.vel)], &mut self.rng);
                 if m.health < before {
                     m.effects.add(crate::simulation::effects::Effect::Levitation, 0, LEVITATION_TICKS);
                     if let Some(s) = &mut m.shulker {
                         s.bullet_hit = true;
                     }
+                }
+            }
+            // `mobProjectile(this, shulker)` for 4: it breaks a crystal, and
+            // lands on a dragon without hurting it (a shulker isn't a
+            // player); a part isn't living, so nothing levitates.
+            BulletHit::Boss(struck) => {
+                if !struck.is_dragon() {
+                    // v1.0 gap Track 8b: the crystal's blast names the shulker.
+                    let shulker = self.mobs.iter().any(|m| m.uid == b.owner && m.alive()).then_some(MobKind::Shulker);
+                    let blow = super::dragon::Blow::projectile(BULLET_DAMAGE, false).blamed_on(shulker);
+                    events.push(EntityEvent::DragonStruck { hit: struck, blow, by: None });
                 }
             }
             BulletHit::Block => {
@@ -773,11 +914,15 @@ impl Entities {
         }
     }
 
-    /// Spawns the shulkers of End city `Sentry` markers near players, once
-    /// each (like the other structures' residents), when their cells are
-    /// loaded. Java spawns them while the chunk generates; VoxelCraft's
-    /// structures populate when a player first comes near.
+    /// Spawns the shulkers of End city `Sentry` markers, once each, as soon
+    /// as their cells are loaded. Java spawns them while the chunk generates
+    /// (`EndCityPieces.handleDataMarker`), so they stand on a city from the
+    /// moment its chunks exist; R9: here they come with the chunk's loading,
+    /// at any distance the world loads (the render distance's 32 chunks at
+    /// most), rather than when a player first comes within 96 blocks.
     pub(super) fn populate_end_cities<W: MobWorld + ?Sized>(&mut self, dt: f32, w: &W, ctx: &Ctx) {
+        /// Beyond the farthest loaded chunk (32 Java chunks of 16 blocks).
+        const LOADED_REACH: i32 = 32 * 16 + 32;
         if ctx.dimension != crate::world::terrain::Dimension::End {
             return;
         }
@@ -788,7 +933,7 @@ impl Entities {
         self.end_city_timer = 1.0;
         let mut spawn = Vec::new();
         for t in &ctx.players {
-            for p in w.end_city_sentries(t.pos.floor().as_ivec3(), 96) {
+            for p in w.end_city_sentries(t.pos.floor().as_ivec3(), LOADED_REACH) {
                 if !w.loaded(p) || self.structures_populated.contains(&p) {
                     continue;
                 }
@@ -808,7 +953,7 @@ impl Entities {
         // (v0.16 Track B's item), hung once.
         let mut frames = Vec::new();
         for t in &ctx.players {
-            for (cell, facing) in w.end_city_elytra_frames(t.pos.floor().as_ivec3(), 96) {
+            for (cell, facing) in w.end_city_elytra_frames(t.pos.floor().as_ivec3(), LOADED_REACH) {
                 if w.loaded(cell) && !self.structures_populated.contains(&cell) && !frames.contains(&(cell, facing)) {
                     frames.push((cell, facing));
                 }

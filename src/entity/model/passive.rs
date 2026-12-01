@@ -9,15 +9,16 @@ const MUSHROOM: &[Cuboid] = &[
     cube([0.7, 5.5, -1.3], [1.6, 5.6, -0.3], [243, 224, 194], 12),
 ];
 pub(super) fn mooshroom(m: &Mob) -> Parts {
-    let swing = m.limb_phase.sin() * m.limb_amp * 0.9;
+    // `CowModel`, a `QuadrupedModel`.
+    let swing = walk_cos(m) * motion::LEG_SWING;
     let head = Quat::from_rotation_y(-m.head_yaw) * Quat::from_rotation_x(-m.head_pitch);
     let rx = Quat::from_rotation_x;
     let mut p = parts![
         part(COW_BODY, [0.0; 3], Quat::IDENTITY),
-        part(COW_LEG, [-4.0, 12.0, 6.0], rx(swing)),
-        part(COW_LEG, [4.0, 12.0, 6.0], rx(-swing)),
-        part(COW_LEG, [-4.0, 12.0, -6.0], rx(-swing)),
-        part(COW_LEG, [4.0, 12.0, -6.0], rx(swing)),
+        part(COW_LEG, [-4.0, 12.0, 6.0], rx(-swing)),
+        part(COW_LEG, [4.0, 12.0, 6.0], rx(swing)),
+        part(COW_LEG, [-4.0, 12.0, -6.0], rx(swing)),
+        part(COW_LEG, [4.0, 12.0, -6.0], rx(-swing)),
         part(COW_HEAD, [0.0, 18.0, 9.0], head),
     ];
     if !m.baby && m.age >= 0 {
@@ -112,9 +113,13 @@ const FROG_BODY: &[Cuboid] = &[
 const FROG_LEG: &[Cuboid] =
     &[cube([-0.7, 0.0, -1.5], [0.7, 2.2, 1.5], FROG_SKIN, 20), cube([-0.8, 0.0, 0.5], [0.8, 0.6, 2.0], FROG_SKIN, 14)];
 const FROG_THROAT: &[Cuboid] = &[cube([-2.5, 1.2, 3.7], [2.5, 4.3, 5.2], [234, 215, 158], 14)];
-pub(super) fn frog(m: &Mob, time: f32) -> Parts {
+pub(super) fn frog(m: &Mob) -> Parts {
     let state = m.frog.as_ref().unwrap();
-    let swing = if state.pose == 4 { 0.7 } else { (time * 5.0).sin() * m.limb_amp * 0.35 };
+    // `FrogModel` plays a keyframe walk on land and a swim in water; these
+    // legs keep its loop and strength.
+    let walk = if m.in_water { motion::FROG_SWIM } else { motion::FROG_WALK };
+    let (phase, scale) = motion::keyframe_phase(m.limb_phase, m.limb_amp, walk);
+    let swing = if state.pose == 4 { 0.7 } else { phase.sin() * 0.35 * scale };
     let mut p = parts![part(FROG_BODY, [0.0; 3], Quat::IDENTITY)];
     for (x, z, sign) in [(-3.2, -2.2, 1.0), (3.2, -2.2, -1.0), (-2.6, 2.2, -1.0), (2.6, 2.2, 1.0)] {
         p.push(part(FROG_LEG, [x, 0.0, z], Quat::from_rotation_x(swing * sign)));
@@ -169,43 +174,6 @@ pub(super) fn tongue(m: &Mob, camera: DVec3, out: &mut EntityMesh, light: ([u8; 
     let from = (from - camera).as_vec3();
     push_cuboid(out, &c, &|v| from + rot * v / 16.0, rot, light, (FIRE, 0.0), 0.0);
 }
-const BAT_BODY: &[Cuboid] = &[
-    cube([-1.8, 0.0, -0.8], [1.8, 3.0, 0.8], [55, 43, 35], 18),
-    cube([-2.0, 3.0, -1.5], [2.0, 10.0, 1.5], [83, 60, 48], 32),
-    cube([-2.5, 9.0, -1.7], [2.5, 13.0, 2.0], [101, 75, 57], 28),
-    cube([-2.5, 12.0, -0.7], [-1.1, 14.4, 0.5], [128, 87, 70], 20),
-    cube([1.1, 12.0, -0.7], [2.5, 14.4, 0.5], [128, 87, 70], 20),
-    cube([-1.8, 10.5, 2.0], [-0.9, 11.5, 2.1], [24, 20, 17], 0),
-    cube([0.9, 10.5, 2.0], [1.8, 11.5, 2.1], [24, 20, 17], 0),
-    cube([-0.6, 9.5, 2.0], [0.6, 10.3, 2.6], [176, 115, 102], 16),
-    // v0.18 Track 6: eye glints, inner ears and two small fangs.
-    cube([-1.5, 11.1, 2.1], [-1.2, 11.4, 2.15], [214, 208, 196], 0),
-    cube([1.2, 11.1, 2.1], [1.5, 11.4, 2.15], [214, 208, 196], 0),
-    cube([-2.2, 12.4, 0.5], [-1.4, 14.0, 0.55], [150, 96, 86], 0),
-    cube([1.4, 12.4, 0.5], [2.2, 14.0, 0.55], [150, 96, 86], 0),
-    cube([-0.55, 9.1, 2.0], [-0.25, 9.5, 2.05], [236, 232, 222], 0),
-    cube([0.25, 9.1, 2.0], [0.55, 9.5, 2.05], [236, 232, 222], 0),
-];
-const BAT_WING: &[Cuboid] = &[
-    cube([0.0, -3.0, -0.4], [5.0, 1.0, 0.4], [79, 51, 43], 25),
-    cube([5.0, -5.0, -0.3], [10.0, 0.0, 0.3], [95, 61, 51], 30),
-    cube([5.0, 0.0, -0.5], [10.0, 0.5, 0.5], [134, 91, 69], 18),
-];
-pub(super) fn bat(m: &Mob, time: f32) -> Parts {
-    let resting = m.bat.as_ref().is_some_and(|s| s.resting);
-    let flip = if resting { Quat::from_rotation_z(PI) } else { Quat::IDENTITY };
-    let body_y = if resting { 14.4 } else { 0.0 };
-    let flap = if resting { 1.3 } else { (time * std::f32::consts::TAU * 2.0).sin() * 0.8 };
-    let mut p = parts![part(BAT_BODY, [0.0, body_y, 0.0], flip)];
-    for side in [-1.0, 1.0] {
-        let pivot = Vec3::new(side * 2.0, 9.0, 0.0);
-        let pivot = Vec3::new(0.0, body_y, 0.0) + flip * pivot;
-        let mirror = if side < 0.0 { Quat::from_rotation_y(PI) } else { Quat::IDENTITY };
-        p.push(part(BAT_WING, pivot.to_array(), flip * mirror * Quat::from_rotation_y(flap)));
-    }
-    p
-}
-
 const BEAR_FUR: Rgb = [227, 225, 208];
 const BEAR_BODY: &[Cuboid] = &[cube([-7.0, -1.0, -4.0], [7.0, 11.0, 18.0], BEAR_FUR, 20)];
 const BEAR_HEAD: &[Cuboid] = &[
@@ -233,7 +201,9 @@ pub(super) fn polar_bear(m: &Mob) -> Parts {
     let rot = Quat::from_rotation_x(-1.2 * stand);
     let hip = Vec3::new(0.0, 9.0, -8.0);
     let at = |v: [f32; 3]| (hip + rot * (Vec3::from_array(v) - hip)).to_array();
-    let swing = m.limb_phase.sin() * m.limb_amp * (1.0 - stand) * 0.7;
+    // `PolarBearModel` walks as a `QuadrupedModel`, standing or not (v1.0
+    // gap Track 7c: the right hind leg, on -X, on the walk's cosine).
+    let swing = walk_cos(m) * motion::LEG_SWING;
     parts![
         part(BEAR_BODY, hip.to_array(), rot),
         part(
@@ -311,7 +281,9 @@ pub(super) fn panda(m: &Mob, time: f32) -> Parts {
     };
     let center = Vec3::new(0.0, 10.0, 0.0);
     let at = |p: [f32; 3]| (center + rot * (Vec3::from_array(p) - center)).to_array();
-    let swing = m.limb_phase.sin() * m.limb_amp * 0.65;
+    // `PandaModel` walks as a `QuadrupedModel` (v1.0 gap Track 7c: on
+    // Java's sides).
+    let swing = walk_cos(m) * motion::LEG_SWING;
     let head = Quat::from_rotation_y(-m.head_yaw)
         * Quat::from_rotation_x(
             -m.head_pitch
@@ -359,58 +331,6 @@ pub(super) fn panda(m: &Mob, time: f32) -> Parts {
     p
 }
 
-const ARMADILLO_SHELL: &[Cuboid] = &[
-    cube([-4.7, 3.0, -5.3], [4.7, 8.3, 3.5], [181, 132, 117], 20),
-    cube([-3.8, 8.3, -4.6], [3.8, 10.1, 2.8], [195, 145, 126], 18),
-    cube([-5.0, 3.2, -3.2], [5.0, 8.4, -2.5], [136, 94, 84], 15),
-    cube([-5.0, 3.2, -0.8], [5.0, 8.4, -0.1], [136, 94, 84], 15),
-    cube([-4.8, 3.2, 1.6], [4.8, 8.4, 2.3], [136, 94, 84], 15),
-];
-const ARMADILLO_HEAD: &[Cuboid] = &[
-    cube([-2.6, 0.0, -1.0], [2.6, 4.6, 3.4], [190, 140, 119], 18),
-    cube([-1.8, 0.5, 3.4], [1.8, 2.8, 6.0], [169, 116, 99], 15),
-    cube([-1.8, 4.6, -0.3], [-0.5, 7.0, 0.6], [176, 126, 108], 16),
-    cube([0.5, 4.6, -0.3], [1.8, 7.0, 0.6], [176, 126, 108], 16),
-    cube([-2.7, 2.6, 2.0], [-2.5, 3.5, 3.0], [27, 24, 21], 0),
-    cube([2.5, 2.6, 2.0], [2.7, 3.5, 3.0], [27, 24, 21], 0),
-    // v0.18 Track 6: a dark nose tip and pink inner ears.
-    cube([-0.7, 1.2, 6.0], [0.7, 2.0, 6.05], [92, 60, 52], 0),
-    cube([-1.6, 5.0, 0.6], [-0.7, 6.6, 0.65], [214, 150, 140], 0),
-    cube([0.7, 5.0, 0.6], [1.6, 6.6, 0.65], [214, 150, 140], 0),
-];
-const ARMADILLO_LEG: &[Cuboid] = &[
-    cube([-1.1, -3.0, -1.1], [1.1, 0.0, 1.1], [152, 102, 89], 16),
-    cube([-1.2, -3.0, 0.5], [1.2, -2.4, 1.7], [210, 186, 153], 10),
-];
-const ARMADILLO_TAIL: &[Cuboid] = &[cube([-0.7, 0.0, -6.5], [0.7, 1.0, 0.0], [167, 113, 97], 18)];
-const ARMADILLO_BALL: &[Cuboid] = &[
-    cube([-4.8, 1.0, -4.8], [4.8, 9.0, 4.8], [174, 122, 108], 18),
-    cube([-3.4, 0.0, -3.4], [3.4, 10.3, 3.4], [190, 139, 120], 18),
-    cube([-4.9, 1.3, -2.4], [4.9, 9.2, -1.8], [135, 91, 81], 12),
-    cube([-4.9, 1.3, 0.4], [4.9, 9.2, 1.0], [135, 91, 81], 12),
-    cube([-4.9, 1.3, 3.2], [4.9, 9.2, 3.8], [135, 91, 81], 12),
-];
-pub(super) fn armadillo(m: &Mob) -> Parts {
-    let s = m.armadillo.as_ref().unwrap();
-    if s.hide() {
-        return parts![part(ARMADILLO_BALL, [0.0; 3], Quat::IDENTITY)];
-    }
-    let swing = m.limb_phase.sin() * m.limb_amp * 0.7;
-    let mut p = parts![
-        part(ARMADILLO_SHELL, [0.0; 3], Quat::IDENTITY),
-        part(
-            ARMADILLO_HEAD,
-            [0.0, 1.0, 3.4],
-            Quat::from_rotation_y(-m.head_yaw) * Quat::from_rotation_x(-m.head_pitch)
-        ),
-        part(ARMADILLO_TAIL, [0.0, 3.0, -5.0], Quat::from_rotation_x(-0.15))
-    ];
-    for (x, z, phase) in [(-3.2, -3.0, swing), (3.2, -3.0, -swing), (-3.2, 2.2, -swing), (3.2, 2.2, swing)] {
-        p.push(part(ARMADILLO_LEG, [x, 3.0, z], Quat::from_rotation_x(phase)));
-    }
-    p
-}
-
 const WOLF_PLATE: Rgb = [210, 170, 153];
 const WOLF_BODY_ARMOR: &[Cuboid] = &[
     cube([-3.5, 7.0, -5.8], [3.5, 12.6, 4.0], WOLF_PLATE, 16),
@@ -433,54 +353,4 @@ pub(super) fn wolf_armor(m: &Mob, at: [f32; 3], rot: Quat) -> Parts {
         p.push(part(&WOLF_ARMOR_CRACKS[..cracks], at, rot));
     }
     p
-}
-
-// Original golden spotted pelt, narrow muzzle and ringed tail.
-const OCELOT_BODY: &[Cuboid] = &[
-    cube([-3.0, 5.0, -7.0], [3.0, 10.0, 5.0], [184, 139, 65], 15),
-    cube([-2.5, 5.0, -5.5], [2.5, 5.15, 4.0], [224, 204, 153], 12),
-    cube([-3.1, 6.5, -5.5], [-2.95, 8.0, -4.2], [53, 40, 29], 3),
-    cube([-3.1, 8.0, -2.7], [-2.95, 9.2, -1.5], [53, 40, 29], 3),
-    cube([-3.1, 6.0, 0.3], [-2.95, 7.5, 1.6], [53, 40, 29], 3),
-    cube([-3.1, 8.3, 2.6], [-2.95, 9.4, 4.0], [53, 40, 29], 3),
-    cube([2.95, 6.0, -4.7], [3.1, 7.3, -3.3], [53, 40, 29], 3),
-    cube([2.95, 8.1, -1.8], [3.1, 9.3, -0.4], [53, 40, 29], 3),
-    cube([2.95, 6.3, 1.3], [3.1, 7.7, 2.6], [53, 40, 29], 3),
-    cube([-1.8, 9.95, -4.3], [-0.5, 10.1, -3.1], [53, 40, 29], 3),
-    cube([0.5, 9.95, -0.7], [1.8, 10.1, 0.6], [53, 40, 29], 3),
-];
-const OCELOT_HEAD: &[Cuboid] = &[
-    cube([-2.5, -2.0, -1.0], [2.5, 1.5, 3.0], [195, 151, 77], 14),
-    cube([-2.4, 1.2, -0.3], [-1.0, 2.3, 1.0], [61, 43, 30], 6),
-    cube([1.0, 1.2, -0.3], [2.4, 2.3, 1.0], [61, 43, 30], 6),
-    cube([-1.8, -1.6, 2.95], [1.8, -0.4, 3.8], [228, 213, 175], 10),
-    cube([-0.6, -0.6, 3.75], [0.6, 0.1, 3.9], [91, 56, 46], 2),
-    cube([-2.1, 0.0, 2.95], [-1.0, 0.8, 3.1], [101, 157, 65], 1),
-    cube([1.0, 0.0, 2.95], [2.1, 0.8, 3.1], [101, 157, 65], 1),
-];
-const OCELOT_LEG: &[Cuboid] = &[
-    cube([-1.0, -5.0, -1.0], [1.0, 0.0, 1.0], [184, 139, 65], 13),
-    cube([-1.05, -4.5, -1.05], [1.05, -3.8, 1.05], [64, 46, 29], 4),
-];
-const OCELOT_TAIL: &[Cuboid] = &[
-    cube([-0.65, 0.0, -9.0], [0.65, 1.3, 0.0], [184, 139, 65], 13),
-    cube([-0.7, -0.05, -9.05], [0.7, 1.35, -7.7], [53, 40, 29], 4),
-    cube([-0.7, -0.05, -5.6], [0.7, 1.35, -4.7], [53, 40, 29], 4),
-    cube([-0.7, -0.05, -2.7], [0.7, 1.35, -1.9], [53, 40, 29], 4),
-];
-pub(super) fn ocelot(m: &Mob) -> Parts {
-    let s = m.ocelot.as_ref().unwrap();
-    let low = if s.crouching { -1.3 } else { 0.0 };
-    let swing = (m.limb_phase * if s.sprinting { 1.6 } else { 1.0 }).sin() * m.limb_amp * 0.9;
-    let rx = Quat::from_rotation_x;
-    let head = Quat::from_rotation_y(-m.head_yaw) * rx(-m.head_pitch);
-    parts![
-        part(OCELOT_BODY, [0.0, low, 0.0], Quat::IDENTITY),
-        part(OCELOT_HEAD, [0.0, 9.0 + low, 6.0], head),
-        part(OCELOT_LEG, [-2.0, 5.0, 4.0], rx(swing)),
-        part(OCELOT_LEG, [2.0, 5.0, 4.0], rx(-swing)),
-        part(OCELOT_LEG, [-2.0, 5.0, -5.0], rx(-swing)),
-        part(OCELOT_LEG, [2.0, 5.0, -5.0], rx(swing)),
-        part(OCELOT_TAIL, [0.0, 7.0 + low, -7.0], rx(if s.sprinting { -0.4 } else { 0.15 }))
-    ]
 }

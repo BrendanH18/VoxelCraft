@@ -123,9 +123,9 @@ fn statue_name_snapshot_and_no_drop_removal_do_not_leave_stale_names() {
 
 #[test]
 fn third_person_held_statues_draw_their_pose_and_high_texture_layers() {
-    use voxelcraft::entity::model::{PlayerAppearance, build_player};
+    use voxelcraft::entity::model::{EntityMesh, PlayerAppearance, build_player};
     let p = voxelcraft::player::Player::new(DVec3::ZERO);
-    let mut positions = Vec::new();
+    let mut held = Vec::new();
     for pose in Pose::ALL {
         let block = statue::block(Statue { pose, ..Statue::new(Stage::Oxidized, true) });
         let look = PlayerAppearance {
@@ -134,20 +134,24 @@ fn third_person_held_statues_draw_their_pose_and_high_texture_layers() {
             alpha: 1.0,
             ..Default::default()
         };
-        let mut vertices = Vec::new();
-        build_player(&p, DVec3::ZERO, DVec3::ZERO, (1.0, 0.0), 0.0, look, &mut vertices);
-        let held: Vec<_> = vertices.iter().filter(|v| v.torch[1] == 2).collect();
-        assert_eq!(held.len(), 8 * 36, "statue must use the eight-part model, not one cube");
-        for v in &held {
-            let layer = v.torch[2] as u16 | ((v.torch[3] as u16) << 8);
+        // v1.0 gap track 6c: the held item is drawn by the item model pass,
+        // as the statue's eight-part model in its pose.
+        let mut mesh = EntityMesh::flat();
+        build_player(&p, DVec3::ZERO, DVec3::ZERO, (1.0, 0.0), 0.0, look, &mut mesh);
+        let [item] = mesh.held_items() else { panic!("one held item") };
+        assert_eq!(item.block, Some(block));
+        assert_eq!(
+            voxelcraft::world::shape::item_boxes(block).as_slice().len(),
+            8,
+            "the eight-part model, not one cube"
+        );
+        for layer in block.info().tex {
             assert!((statue::TEXTURE_FIRST + 9..statue::TEXTURE_END).contains(&layer));
         }
-        positions.push(held.iter().map(|v| v.pos).collect::<Vec<_>>());
+        held.push(block);
     }
-    for (i, pose) in positions.iter().enumerate() {
-        for other in &positions[i + 1..] {
-            assert_ne!(pose, other, "each pose must remain distinct in the hand");
-        }
+    for (i, pose) in held.iter().enumerate() {
+        assert!(!held[i + 1..].contains(pose), "each pose must remain distinct in the hand");
     }
 }
 
@@ -167,7 +171,7 @@ fn honeycomb_and_axe_change_only_wax_and_oxidation_and_charge_the_held_stack() {
     let axe = Item::tool(ToolKind::Axe, Tier::Iron);
     s.inventory.slots[0] = Some(Stack::new(axe, 1));
     let used = s.use_held(0, &mut w, &mut entities, &ctx).unwrap().unwrap();
-    assert_eq!(used.used, Used::Scraped { cell: P });
+    assert_eq!(used.used, Used::Scraped { cell: P, wax_off: true });
     assert_eq!(statue::decode(w.get_block(P).unwrap()), Some(before));
     assert_eq!(s.inventory.get(0).unwrap().damage, 1);
     s.use_held(0, &mut w, &mut entities, &ctx).unwrap().unwrap();
@@ -289,7 +293,11 @@ fn empty_offhand_returns_cargo_only_after_the_main_hand_passes() {
 }
 
 #[test]
-fn mounted_item_uses_bypass_statue_priority_in_either_hand() {
+fn riders_use_statues_before_thrown_items_as_on_foot() {
+    // v1.0 R15b (ENV-01b): a rider's click reaches the block as on foot.
+    // Java's pick skips the rider's own vehicle (`ProjectileUtil.getEntityHitResult`,
+    // `getRootVehicle`), and `ServerPlayerGameMode.useItemOn` has no vehicle
+    // check, so the statue takes the click before the thrown item.
     use voxelcraft::{entity::minecart::CartKind, potion::Potion};
     for mount in [None, Some(CartKind::Rideable), Some(CartKind::Boat { wood: 0, chest: false })] {
         for item in [Item::SNOWBALL, Item::EGG, Item::ENDER_PEARL, Item::splash_potion(Potion(0))] {
@@ -309,22 +317,9 @@ fn mounted_item_uses_bypass_statue_priority_in_either_hand() {
                 }
                 let used =
                     s.use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[] }).unwrap().unwrap();
-                if mount.is_some() {
-                    assert!(
-                        matches!(
-                            used.used,
-                            Used::ProjectileThrown { .. } | Used::PearlThrown { .. } | Used::PotionThrown { .. }
-                        ),
-                        "{mount:?}, {item:?}, offhand={offhand}: {used:?}"
-                    );
-                    assert_eq!(used.off_hand, offhand);
-                    assert_eq!(w.get_block(P), Some(block));
-                    assert!(s.inventory.get(0).is_none() && s.inventory.offhand.is_none());
-                } else {
-                    assert!(matches!(used.used, Used::Statue { .. }));
-                    assert_ne!(w.get_block(P), Some(block));
-                    assert_eq!(if offhand { s.inventory.offhand } else { s.inventory.get(0) }, Some(stack));
-                }
+                assert!(matches!(used.used, Used::Statue { .. }), "{mount:?}, {item:?}, offhand={offhand}: {used:?}");
+                assert_ne!(w.get_block(P), Some(block));
+                assert_eq!(if offhand { s.inventory.offhand } else { s.inventory.get(0) }, Some(stack));
             }
         }
     }
@@ -373,7 +368,8 @@ fn empty_hand_returns_full_cargo_and_poppy_shears_wax_and_axe_use_the_same_entit
     assert!(e.mobs[0].copper_golem.as_ref().unwrap().waxed());
     s.inventory.slots[0] = Some(Stack::new(Item::tool(ToolKind::Axe, Tier::Iron), 1));
     for stage in [Stage::Weathered, Stage::Exposed, Stage::Unaffected] {
-        assert_eq!(s.use_held(0, &mut w, &mut e, &ctx).unwrap().unwrap().used, Used::Scraped { cell: P });
+        let used = s.use_held(0, &mut w, &mut e, &ctx).unwrap().unwrap().used;
+        assert!(matches!(used, Used::Scraped { cell: P, .. }), "{used:?}");
         let state = e.mobs[0].copper_golem.as_ref().unwrap();
         assert_eq!(state.stage, stage);
         assert!(!state.waxed());
@@ -465,10 +461,15 @@ fn a_golem_carries_each_statue_pose_as_original_geometry() {
         e.mobs[0].copper_golem.as_mut().unwrap().cargo =
             Some(Statue { pose, ..Statue::new(Stage::Weathered, false) }.item_stack(StackName::default()));
         let mut verts = voxelcraft::entity::model::EntityMesh::flat();
-        voxelcraft::entity::model::build(&e.mobs, DVec3::ZERO, glam::Vec3::Z, 100.0, 0.0, 1.0, &mut verts);
-        let cargo: Vec<_> = verts.iter().filter(|v| v.torch[1] == 2).collect();
-        assert_eq!(cargo.len(), 8 * 36);
-        poses.push(cargo.into_iter().map(|v| v.pos).collect::<Vec<_>>());
+        voxelcraft::entity::model::build(&e.mobs, DVec3::ZERO, glam::Vec3::Z, 100.0, 1.0, &mut verts);
+        // v1.0 gap track 6d: the cargo is held as the item model pass draws
+        // it (`ItemInHandLayer`), the statue's posed block as its model.
+        let held = verts.held_items();
+        assert_eq!(held.len(), 1);
+        let stack = e.mobs[0].copper_golem.as_ref().unwrap().cargo.unwrap();
+        assert_eq!(held[0].block, voxelcraft::world::copper_golem_statue::item_model(stack));
+        assert!(held[0].block.is_some());
+        poses.push(held[0].block);
     }
     for (i, pose) in poses.iter().enumerate() {
         assert!(poses[i + 1..].iter().all(|other| other != pose));

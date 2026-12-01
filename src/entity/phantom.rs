@@ -13,6 +13,9 @@ pub struct State {
     pub anchor: DVec3,
     pub swooping: bool,
     pub cat_near: bool,
+    /// R16b: the swoop just ended for a cat nearby; the cats hiss
+    /// (`PhantomSweepAttackGoal.canContinueToUse`'s `Cat.hiss`).
+    pub cat_scare: bool,
     target: Option<PlayerId>,
     next_sweep: i32,
     scan: i32,
@@ -24,6 +27,8 @@ pub struct State {
     speed: f64,
     clock: f64,
     collision: bool,
+    /// R16c: `tickCount`, for its wing beat's `PHANTOM_FLAP`. Not saved.
+    ticks: u32,
 }
 impl State {
     pub fn new(pos: DVec3) -> Self {
@@ -32,6 +37,7 @@ impl State {
             anchor: pos.floor() + DVec3::Y * 5.,
             swooping: false,
             cat_near: false,
+            cat_scare: false,
             target: None,
             next_sweep: 10,
             scan: 20,
@@ -43,6 +49,7 @@ impl State {
             speed: 0.1,
             clock: 0.,
             collision: false,
+            ticks: 0,
         }
     }
     pub fn save(&self) -> Value {
@@ -92,7 +99,7 @@ impl Entities {
                 if cell.y < SEA_LEVEL || !w.world_surface(cell.x, cell.z).is_some_and(|top| cell.y > top) {
                     continue;
                 }
-                let local = self.difficulty.effective(self.clock_time, 0, self.moon_brightness);
+                let local = self.local_difficulty_at(t.pos);
                 if local <= self.rng.next_f32() * 3.
                     || self.rng.next_int(t.time_since_rest.clamp(1, i32::MAX as u32)) < 72000
                 {
@@ -142,6 +149,18 @@ impl Mob {
             if !self.alive() {
                 break;
             }
+            // R16c: `Phantom.tick`: a flap (`0.95 + r × 0.05` volume and
+            // pitch) as the wing beat's cosine, offset by `getId() * 3`,
+            // falls through 0.
+            s.ticks = s.ticks.wrapping_add(1);
+            let beat = |t: u32| {
+                ((self.uid.wrapping_mul(3).wrapping_add(t)) as f32 * 7.448451_f32.to_radians() + std::f32::consts::PI)
+                    .cos()
+            };
+            if beat(s.ticks) > 0.0 && beat(s.ticks + 1) <= 0.0 {
+                let sound = super::MobSound::Event(crate::event_cues::Cue::PhantomFlap);
+                events.push(EntityEvent::Sound { sound, pos: self.pos });
+            }
             let mut target = s.target.and_then(|id| c.players.iter().find(|t| t.id == id && t.alive && t.targetable));
             s.scan -= 1;
             if target.is_none() && s.scan <= 0 {
@@ -178,9 +197,13 @@ impl Mob {
                 if s.next_sweep <= 0 {
                     s.swooping = true;
                     s.next_sweep = (8 + rng.next_int(4) as i32) * 20;
+                    // R16c: `PHANTOM_SWOOP` (10, `0.95 + r × 0.1`).
+                    let sound = super::MobSound::Event(crate::event_cues::Cue::PhantomSwoop);
+                    events.push(EntityEvent::Sound { sound, pos: self.pos });
                 }
             }
             if s.swooping && (s.cat_near || s.collision || self.hurt > 0.) {
+                s.cat_scare = s.cat_near;
                 s.swooping = false;
                 s.target = None;
                 target = None;
@@ -192,13 +215,19 @@ impl Mob {
                 let (p, q) = t.shape.aabb(t.pos);
                 if (b + DVec3::splat(0.2)).cmpgt(p).all() && (a - DVec3::splat(0.2)).cmplt(q).all() {
                     events.push(EntityEvent::PlayerHit {
-                        java: None,
+                        // v1.0 second gap round R12: `Mob.doHurtTarget`:
+                        // `hurtServer`'s push away from the phantom, and no
+                        // extra (its `attack_knockback` is 0).
+                        java: Some(crate::knockback::Hit::melee(self.pos, t.pos, 0.0, 0.0)),
                         player: t.id,
                         damage: (6. + f32::from(s.size) + self.effects.attack_bonus()).max(0.),
                         knockback: (t.pos - self.pos).normalize_or_zero().as_vec3() * 4.,
                         cause: crate::simulation::damage::Cause::mob("was slain by a phantom"),
                     });
                     events.push(EntityEvent::OwnerHurt { player: t.id, attacker: self.uid });
+                    // R16c: level event 1039, `PHANTOM_BITE` (0.3, 0.9–1.0).
+                    let sound = super::MobSound::Event(crate::event_cues::Cue::PhantomBite);
+                    events.push(EntityEvent::Sound { sound, pos: self.pos.floor() + DVec3::splat(0.5) });
                     s.swooping = false;
                 }
             } else {
@@ -268,7 +297,11 @@ impl Mob {
                     shape.height * (1. + f64::from(s.size) * 0.15),
                 );
                 let delta = vel;
-                s.collision = physics::move_box(w, &mut self.pos, &mut vel, delta, shape).horizontal;
+                s.collision = {
+                    let context = Some(self.collision_context());
+                    physics::move_box_context(w, &mut self.pos, &mut vel, delta, shape, context)
+                }
+                .horizontal;
                 self.vel = vel * 0.91 * 20.;
                 self.on_ground = false;
             }

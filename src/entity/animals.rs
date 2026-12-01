@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use super::{Ctx, Entities, EntityEvent, Mob, MobKind, MobWorld, PlayerId, Rng};
 use crate::{color::DyeColor, inventory::Stack, item::Item, particles};
 mod lifecycle;
+pub mod long_jump;
 
 pub const BABY_AGE: i32 = -24000;
 pub const BREEDING_COOLDOWN: i32 = 6000;
@@ -38,15 +39,20 @@ pub struct State {
     pub mouth_time: f32,
     pub perched: Option<u8>,
     pub dancing: bool,
-    pub imitate: f32,
-    pub foe: Option<(u32, DVec3)>,
-    pub foe_time: f32,
     pub ramming: f32,
     pub ram_goal: Option<DVec3>,
     pub ram_prepare: f32,
     pub ram_cooldown: f32,
     pub stationary: f32,
     pub jump_cooldown: f32,
+    /// v1.0 gap Track 2f: the goat's `Pose.LONG_JUMPING` (not saved:
+    /// Java's `Pose` is written only as entity data the client reads).
+    pub long_jumping: bool,
+    /// v1.0 gap Track 2g: a running `LongJumpToRandomPos` and the ticks
+    /// left of `LongJumpMidJump` (never saved, as Java's running behaviours
+    /// aren't; `jump_cooldown` is `LONG_JUMP_COOLDOWN_TICKS`, saved).
+    pub(crate) long_jump: Option<Box<long_jump::LongJump>>,
+    pub(crate) mid_jump_left: i32,
     pub horns: u8,
     pub horn_kind: u8,
     pub screaming: bool,
@@ -55,6 +61,102 @@ pub struct State {
     pub partner: Option<(u32, DVec3)>,
     /// `BreedGoal.tick` reached `breed()` with this partner this tick.
     pub breed_now: Option<u32>,
+    /// R11b: a cow's, pig's or chicken's sound variant other than `classic`
+    /// (saved as `sound_variant`, its registry name, only when set).
+    pub sound_variant: Option<FarmVoice>,
+    /// R11c: `Rabbit.moreCarrotTicks` (saved as `more_carrot_ticks`, Java's
+    /// `MoreCarrotTicks`, only when set): a rabbit that ate a carrot waits
+    /// before it raids again.
+    pub more_carrot_ticks: i32,
+    /// R16b: `Wolf.isWet`, `isShaking` and `shakeAnim` (never saved, as
+    /// Java's aren't), and `Cat.tickCount` for its begging.
+    pub wet: bool,
+    pub shaking: bool,
+    pub shake: f32,
+    pub(crate) pet_ticks: u32,
+}
+
+/// R11b: Java 26.3's non-classic sound variants (`cow_sound_variant`,
+/// `pig_sound_variant`, `chicken_sound_variant`): `CowSoundVariants`'
+/// `moody`, `PigSoundVariants`' `big` and `mini`, `ChickenSoundVariants`'
+/// `picky`. `finalizeSpawn` picks one of a kind's variants at random
+/// (`pickRandomSoundVariant`, classic included); a bred baby keeps the
+/// classic default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FarmVoice {
+    CowMoody,
+    PigBig,
+    PigMini,
+    ChickenPicky,
+    /// R16b: `WolfSoundVariants`' `puglin`, `sad`, `angry`, `grumpy`, `big`
+    /// and `cute`, and `CatSoundVariants`' `royal` (saved the same way).
+    WolfPuglin,
+    WolfSad,
+    WolfAngry,
+    WolfGrumpy,
+    WolfBig,
+    WolfCute,
+    CatRoyal,
+}
+
+impl FarmVoice {
+    /// The registry name, without `minecraft:`.
+    pub fn name(self) -> &'static str {
+        match self {
+            FarmVoice::CowMoody => "moody",
+            FarmVoice::PigBig => "big",
+            FarmVoice::PigMini => "mini",
+            FarmVoice::ChickenPicky => "picky",
+            FarmVoice::WolfPuglin => "puglin",
+            FarmVoice::WolfSad => "sad",
+            FarmVoice::WolfAngry => "angry",
+            FarmVoice::WolfGrumpy => "grumpy",
+            FarmVoice::WolfBig => "big",
+            FarmVoice::WolfCute => "cute",
+            FarmVoice::CatRoyal => "royal",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        let name = name.strip_prefix("minecraft:").unwrap_or(name);
+        [FarmVoice::CowMoody, FarmVoice::PigBig, FarmVoice::PigMini, FarmVoice::ChickenPicky]
+            .into_iter()
+            .find(|v| v.name() == name)
+    }
+
+    /// R16b: `kind`'s variant called `name` (a wolf's `big` isn't a pig's).
+    pub fn for_kind(kind: MobKind, name: &str) -> Option<Self> {
+        let name = name.strip_prefix("minecraft:").unwrap_or(name);
+        FarmVoice::of(kind).iter().flatten().copied().find(|v| v.name() == name)
+    }
+
+    /// A kind's sound variants in registry order, `None` for `classic`.
+    pub fn of(kind: MobKind) -> &'static [Option<FarmVoice>] {
+        match kind {
+            MobKind::Cow => &[None, Some(FarmVoice::CowMoody)],
+            MobKind::Pig => &[None, Some(FarmVoice::PigBig), Some(FarmVoice::PigMini)],
+            MobKind::Chicken => &[None, Some(FarmVoice::ChickenPicky)],
+            // R16b: `Wolf` and `Cat.finalizeSpawn`'s `pickRandomSoundVariant`.
+            MobKind::Wolf => &[
+                None,
+                Some(FarmVoice::WolfPuglin),
+                Some(FarmVoice::WolfSad),
+                Some(FarmVoice::WolfAngry),
+                Some(FarmVoice::WolfGrumpy),
+                Some(FarmVoice::WolfBig),
+                Some(FarmVoice::WolfCute),
+            ],
+            MobKind::Cat => &[None, Some(FarmVoice::CatRoyal)],
+            _ => &[],
+        }
+    }
+
+    /// Whether this variant's sounds belong to `kind` and age: pigs' and
+    /// chickens' variants have their classic baby sounds (`baby_sounds`), a
+    /// cow's have none.
+    fn speaks(self, kind: MobKind, baby: bool) -> bool {
+        FarmVoice::of(kind).contains(&Some(self)) && (kind == MobKind::Cow || !baby)
+    }
 }
 impl State {
     pub fn new(pos: DVec3) -> Self {
@@ -79,20 +181,26 @@ impl State {
             mouth_time: 0.0,
             perched: None,
             dancing: false,
-            imitate: 10.0,
-            foe: None,
-            foe_time: 0.0,
             ramming: 0.0,
             ram_goal: None,
             ram_prepare: 0.0,
             ram_cooldown: 30.0,
             stationary: 0.0,
             jump_cooldown: 30.0,
+            long_jumping: false,
+            long_jump: None,
+            mid_jump_left: 0,
             horns: 2,
             horn_kind: 0,
             screaming: false,
             partner: None,
             breed_now: None,
+            sound_variant: None,
+            more_carrot_ticks: 0,
+            wet: false,
+            shaking: false,
+            shake: 0.0,
+            pet_ticks: 0,
         }
     }
 }
@@ -165,11 +273,35 @@ impl MobKind {
                 | Self::Nautilus
         )
     }
+    /// R11: Java's `Animal` class (`instanceof Animal`, which a boat's seat
+    /// reads): the breedable kinds and the other `Animal` subclasses
+    /// (mules, trader llamas, undead horses, camel husks, parrots, polar
+    /// bears, zombie nautiluses, happy ghasts).
+    pub fn is_java_animal(self) -> bool {
+        self.is_breedable()
+            || matches!(
+                self,
+                Self::Mule
+                    | Self::TraderLlama
+                    | Self::SkeletonHorse
+                    | Self::ZombieHorse
+                    | Self::CamelHusk
+                    | Self::Parrot
+                    | Self::PolarBear
+                    | Self::ZombieNautilus
+                    | Self::HappyGhast
+            )
+    }
     /// Mates must match, except that a horse and a donkey make a mule.
     pub fn can_mate_with(self, other: MobKind) -> bool {
         self == other || matches!((self, other), (Self::Horse, Self::Donkey) | (Self::Donkey, Self::Horse))
     }
 }
+/// `AgeableMob.getSpeedUpSecondsWhenFeeding`: `(int)(ticks / 20 * 0.1F)`.
+pub(crate) fn speed_up_seconds(ticks_left: i32) -> i32 {
+    ((ticks_left / 20) as f32 * 0.1) as i32
+}
+
 impl Mob {
     pub fn ready_to_breed(&self) -> bool {
         self.alive()
@@ -186,16 +318,61 @@ impl Mob {
     }
     /// Feeding a baby removes 10% of its remaining growth time, rounded to
     /// whole seconds as Java's ageUp does. Never starts love mode.
+    /// v1.0 gap Track 2c: `Animal.mobInteract` ages it up *forced*
+    /// (`ageUp(getSpeedUpSecondsWhenFeeding(-age), true)`), so the time
+    /// it skipped is kept as [`Mob::forced_age`], carried into adulthood
+    /// as its starting age, with the 40 ticks of particles.
     pub fn feed_growth(&mut self) {
         if self.kind == MobKind::Turtle {
             self.grow = (self.grow + ((1200.0 - self.grow) * 0.1).floor()).min(1200.0);
             self.age = -((1200.0 - self.grow) * 20.0) as i32;
         } else if self.age < 0 {
-            self.age = (self.age + ((-self.age / 20) as f32 * 0.1) as i32 * 20).min(0);
-            self.baby = self.age < 0;
+            // `getSpeedUpSecondsWhenFeeding`: `(int)(ticks / 20 * 0.1F)`.
+            self.age_up(((-self.age / 20) as f32 * 0.1) as i32, true);
         }
     }
+    /// v1.0 gap Track 3b: `AgeableMob.ageUp(seconds, forced)`: older by
+    /// `seconds`, at most to adulthood; forced growth adds to
+    /// [`Mob::forced_age`] and starts 40 ticks of particles; coming of age
+    /// this way, the adult takes the forced age as its age (counting down).
+    pub fn age_up(&mut self, seconds: i32, forced: bool) {
+        let old = self.age;
+        let age = (old + seconds * 20).min(0);
+        self.age = age;
+        if forced {
+            self.forced_age += age - old;
+            if self.forced_age_timer == 0 {
+                self.forced_age_timer = 40;
+            }
+        }
+        if self.age == 0 {
+            self.age = self.forced_age;
+        }
+        self.baby = self.age < 0;
+    }
     pub(super) fn advance_animal_age(&mut self, dt: f32) {
+        // v1.0 gap Track 3b: `AgeableMob.aiStep` for a dolphin (no animal
+        // state): the forced-growth particle every fourth tick, then a
+        // baby a tick older a tick (unless age-locked) and a forced adult
+        // a tick younger, down to 0.
+        if self.kind == MobKind::Dolphin && self.alive() && (self.age != 0 || self.forced_age_timer > 0) {
+            self.grow += dt * 20.0;
+            let ticks = self.grow.floor() as i32;
+            self.grow -= ticks as f32;
+            for _ in 0..ticks {
+                if self.forced_age_timer > 0 {
+                    if self.forced_age_timer.is_multiple_of(4) {
+                        self.forced_sparkles = self.forced_sparkles.saturating_add(1);
+                    }
+                    self.forced_age_timer -= 1;
+                }
+            }
+            if !(self.age_locked && self.baby) {
+                self.age = if self.age < 0 { (self.age + ticks).min(0) } else { (self.age - ticks).max(0) };
+            }
+            self.baby = self.age < 0;
+            return;
+        }
         // `AgeableMob.canAgeUp`: an age-locked baby stays one.
         if !self.alive() || self.kind == MobKind::Turtle && self.baby || self.age_locked && self.baby {
             return;
@@ -207,6 +384,16 @@ impl Mob {
             a.growth += dt * 20.0;
             let ticks = a.growth.floor() as i32;
             a.growth -= ticks as f32;
+            // v1.0 gap Track 2c: `AgeableMob.aiStep`'s forced-growth
+            // particle every fourth tick of its 40.
+            for _ in 0..ticks {
+                if self.forced_age_timer > 0 {
+                    if self.forced_age_timer.is_multiple_of(4) {
+                        self.forced_sparkles = self.forced_sparkles.saturating_add(1);
+                    }
+                    self.forced_age_timer -= 1;
+                }
+            }
             self.age = if self.age < 0 { (self.age + ticks).min(0) } else { (self.age - ticks).max(0) };
             self.baby = self.age < 0;
         }
@@ -224,7 +411,7 @@ impl Entities {
         let m = self.mobs.get_mut(index)?;
         if !m.alive()
             || !m.baby
-            || (m.animal.is_none() && m.kind != MobKind::SulfurCube)
+            || (m.animal.is_none() && !matches!(m.kind, MobKind::SulfurCube | MobKind::Dolphin))
             || matches!(m.kind, MobKind::ZombieHorse | MobKind::SkeletonHorse | MobKind::Villager)
         {
             return None;
@@ -234,6 +421,16 @@ impl Entities {
         if m.age_locked {
             m.persistent = true;
         }
+        // R16c: `AgeableMob`'s `GOLDEN_DANDELION_USE` as it locks the age,
+        // `GOLDEN_DANDELION_UNUSE` as it frees it (`PLAYERS`, 1, 1, at the
+        // mob's block).
+        let cue = if m.age_locked {
+            crate::event_cues::Cue::GoldenDandelionUse
+        } else {
+            crate::event_cues::Cue::GoldenDandelionUnuse
+        };
+        let at = m.pos.floor() + DVec3::splat(0.5);
+        self.pending_sounds.push(super::EntityEvent::Sound { sound: super::MobSound::Event(cue), pos: at });
         Some(true)
     }
 
@@ -294,9 +491,14 @@ impl Entities {
             }
             MobKind::Cat if !tame && food.is_some_and(cat_food) => {
                 self.mobs[index].persistent = true;
-                return Some(self.try_to_tame(index, player));
+                let result = self.try_to_tame(index, player);
+                // R16b: `Cat.mobInteract`'s `playEatingSound`.
+                self.eating_sound(index);
+                return Some(result);
             }
             MobKind::Parrot if !tame && food.is_some_and(seeds) => {
+                // R16b: `Parrot.mobInteract`'s `PARROT_EAT`.
+                self.eating_sound(index);
                 return Some(self.try_to_tame(index, player));
             }
             MobKind::Parrot if tame => {
@@ -349,6 +551,8 @@ impl Entities {
                     // `feed(player, hand, stack, 1, 1)`.
                     let heal = food.and_then(Item::food).map_or(1.0, |f| f.0 as f32);
                     m.health = (m.health + heal).min(m.max_health());
+                    // R16b: `feed`'s `playEatingSound`.
+                    self.eating_sound(index);
                     return Some(true);
                 }
                 if let Some(result) = self.feed_for_love(index, food, player) {
@@ -372,7 +576,7 @@ impl Entities {
         let a = m.animal.as_mut().unwrap();
         a.sitting = !a.sitting;
         a.perched = None;
-        a.foe = None;
+        m.set_wolf_target(None);
     }
 
     /// `tryToTame`: one in three for wolves and cats, one in ten for
@@ -387,7 +591,9 @@ impl Entities {
             m.nav.stop();
             let a = m.animal.as_mut().unwrap();
             a.owner = Some(player);
-            a.foe = None;
+            // `setTarget(null)`.
+            m.set_wolf_target(None);
+            let a = m.animal.as_mut().unwrap();
             if kind != MobKind::Parrot {
                 a.sitting = true;
             }
@@ -415,7 +621,8 @@ impl Entities {
         if !m.kind.breeding_food(food) {
             return None;
         }
-        if m.baby || m.age < 0 {
+        let baby = m.baby || m.age < 0;
+        if baby {
             m.feed_growth();
         } else {
             let a = m.animal.as_mut()?;
@@ -433,7 +640,13 @@ impl Entities {
         if super::mounts::camel_like(m.kind) {
             self.post_mob_event(index, crate::world::vibration::GameEvent::Eat);
         }
-        self.animal_hearts(index);
+        // v1.0 gap Track 2c: hearts only for love (`setInLove`); a fed
+        // baby shows the forced growth's particles instead.
+        if !baby {
+            self.animal_hearts(index);
+        }
+        // R16b: `Animal.mobInteract`'s `playEatingSound`.
+        self.eating_sound(index);
         Some(true)
     }
     pub(super) fn animal_hearts(&mut self, index: usize) {
@@ -467,6 +680,14 @@ impl Entities {
             }
             if child.kind == MobKind::Wolf && c.owner.is_some() {
                 child.health = 40.0;
+            }
+            // R16b: `Wolf.getBreedOffspring` picks the pup a sound variant
+            // (a cat's kitten keeps the classic set), from a roll of its own
+            // so the shared stream is unchanged.
+            if child.kind == MobKind::Wolf {
+                let voices = FarmVoice::of(MobKind::Wolf);
+                let mut roll = Rng::new(a.pos.x.to_bits() ^ b.pos.z.to_bits().rotate_left(23) ^ 0x3F0F);
+                c.sound_variant = voices[roll.next_int(voices.len() as u32) as usize];
             }
             c.collar = inherit_color(
                 a.animal.as_ref().map_or(DyeColor::Red, |a| a.collar),
@@ -517,6 +738,20 @@ impl Entities {
             if !m.alive() || !world.entity_ticking(m.pos.floor().as_ivec3()) {
                 continue;
             }
+            // v1.0 gap Track 2c: forced growth's `HAPPY_VILLAGER` particles
+            // (`getRandomX(1)`, `getRandomY() + 0.5`), as the dolphin's.
+            let sparkles = std::mem::take(&mut m.forced_sparkles);
+            let (pos, shape) = (m.pos, m.shape());
+            for _ in 0..sparkles {
+                let mut b = particles::Burst::new(
+                    particles::Kind::HappyVillager,
+                    pos + DVec3::Y * (shape.height * 0.5 + 0.5),
+                    1,
+                );
+                b.spread = DVec3::new(shape.half_width * 2.0, shape.height, shape.half_width * 2.0);
+                self.particles.push(particles::Request::Burst(b));
+            }
+            let m = &mut self.mobs[i];
             let Some(a) = m.animal.as_mut() else { continue };
             a.love = (a.love - dt).max(0.0);
             a.hearts -= dt;
@@ -612,9 +847,20 @@ pub fn inherit_color(a: DyeColor, b: DyeColor, rng: &mut Rng) -> DyeColor {
     }
 }
 pub(super) fn save(a: &State) -> Value {
-    json!({"love":a.love,"love_by":a.love_by.map(|p|p.0),"courtship":a.courtship,"home":a.home.to_array(),"pregnant":a.pregnant,"owner":a.owner.map(|p|p.0),"sitting":a.sitting,"collar":a.collar as u8,"growth":a.growth,"grazing":a.grazing,"variant":a.variant, "trusted":a.trusted.map(|p|p.map(|p|p.0)), "mouth":a.mouth.map(|s|crate::inventory::stack_to_string(Some(s))), "mouth_time":a.mouth_time, "perched":a.perched, "horns":a.horns, "horn_kind":a.horn_kind, "screaming":a.screaming, "ram_cooldown":a.ram_cooldown, "jump_cooldown":a.jump_cooldown})
+    let mut v = json!({"love":a.love,"love_by":a.love_by.map(|p|p.0),"courtship":a.courtship,"home":a.home.to_array(),"pregnant":a.pregnant,"owner":a.owner.map(|p|p.0),"sitting":a.sitting,"collar":a.collar as u8,"growth":a.growth,"grazing":a.grazing,"variant":a.variant, "trusted":a.trusted.map(|p|p.map(|p|p.0)), "mouth":a.mouth.map(|s|crate::inventory::stack_to_string(Some(s))), "mouth_time":a.mouth_time, "perched":a.perched, "horns":a.horns, "horn_kind":a.horn_kind, "screaming":a.screaming, "ram_cooldown":a.ram_cooldown, "jump_cooldown":a.jump_cooldown});
+    // R11b: written only when set.
+    if let Some(s) = a.sound_variant {
+        v["sound_variant"] = json!(s.name());
+    }
+    // R11c: written only when set.
+    if a.more_carrot_ticks > 0 {
+        v["more_carrot_ticks"] = json!(a.more_carrot_ticks);
+    }
+    v
 }
 pub(super) fn load(a: &mut State, v: &Value) {
+    a.sound_variant = v["sound_variant"].as_str().and_then(FarmVoice::from_name);
+    a.more_carrot_ticks = v["more_carrot_ticks"].as_i64().unwrap_or(0).clamp(0, 1 << 20) as i32;
     let timer =
         |key: &str, max: f32| v[key].as_f64().filter(|f| f.is_finite()).unwrap_or(0.0).clamp(0.0, max as f64) as f32;
     a.variant = v["variant"].as_u64().unwrap_or(0).min(8) as u8;
@@ -661,6 +907,21 @@ pub fn seeds(food: Item) -> bool {
     )
 }
 /// `#cat_food`: what tames, heals and breeds cats.
+/// R11c: one roll of `gameplay/cat_morning_gift` (rabbit hide, rabbit
+/// foot, raw chicken, feather, rotten flesh and string at weight 10 each,
+/// phantom membrane at 2).
+pub(crate) fn cat_gift_roll(rng: &mut Rng) -> Item {
+    let roll = rng.next_int(62);
+    match roll / 10 {
+        0 => Item::RABBIT_HIDE,
+        1 => Item::RABBIT_FOOT,
+        2 => Item::RAW_CHICKEN,
+        3 => Item::FEATHER,
+        4 => Item::ROTTEN_FLESH,
+        5 => Item::STRING,
+        _ => Item::PHANTOM_MEMBRANE,
+    }
+}
 pub fn cat_food(food: Item) -> bool {
     matches!(food, Item::COD | Item::SALMON)
 }
@@ -701,6 +962,27 @@ impl Mob {
         }
     }
 
+    /// R11b: `sound` in this mob's sound variant: a moody cow's, big or mini
+    /// pig's or picky chicken's ambient, hurt and death calls (`getSoundSet`;
+    /// babies of pigs and chickens keep the classic baby sounds).
+    pub(crate) fn voiced(&self, sound: super::MobSound) -> super::MobSound {
+        use super::MobSound as S;
+        // R16b: wolves' and cats' variants play their own events.
+        if matches!(self.kind, MobKind::Wolf | MobKind::Cat) {
+            return self.pet_voiced(sound);
+        }
+        let Some(v) = self.animal.as_ref().and_then(|a| a.sound_variant) else { return sound };
+        if !v.speaks(self.kind, self.is_baby()) {
+            return sound;
+        }
+        match sound {
+            S::Ambient(k) if k == self.kind => S::Farm(v, 0),
+            S::Hurt(k) if k == self.kind => S::Farm(v, 1),
+            S::Death(k) if k == self.kind => S::Farm(v, 2),
+            other => other,
+        }
+    }
+
     /// Sets a chicken's, cow's or pig's climate variant; other mobs keep theirs.
     pub fn set_farm_variant(&mut self, variant: crate::content::farm_variant::FarmVariant) {
         if has_farm_variant(self.kind)
@@ -724,6 +1006,8 @@ pub(super) fn on_spawn(m: &mut Mob, rng: &mut Rng) {
     if m.kind == MobKind::Goat {
         a.screaming = rng.chance(0.02);
         a.ram_cooldown = rng.range(30.0, 300.0);
+        // v1.0 gap Track 2g: `GoatAi.initMemories`' long-jump cooldown.
+        a.jump_cooldown = long_jump::cooldown_seconds(rng);
         a.horn_kind = rng.next_int(4) as u8 + if a.screaming { 4 } else { 0 };
     }
 }
@@ -755,62 +1039,46 @@ impl Mob {
         // starts only on the ground and out of water (`canUse`) and runs
         // while the order stands (`canContinueToUse`).
         let (on_ground, in_water) = (self.on_ground, self.in_water);
+        // R10: a registered table (wolves) runs `SitWhenOrderedToGoal` and
+        // `MeleeAttackGoal` in its selector; their bodies are here.
+        let registered = super::mob::registered::registered(self.kind);
         let a = self.animal.as_mut()?;
-        if !a.sitting {
-            a.sit_pose = false;
-        } else if !a.sit_pose && on_ground && !in_water {
-            a.sit_pose = true;
+        if !registered {
+            if !a.sitting {
+                a.sit_pose = false;
+            } else if !a.sit_pose && on_ground && !in_water {
+                a.sit_pose = true;
+            }
         }
         let a = self.animal.as_ref()?;
         if a.sit_pose || a.sleeping {
             self.stop_goal(w);
             return Some((None, 0.0));
         }
-        if self.kind == MobKind::Wolf
-            && let Some(id) = self.angry_player
-        {
-            if let Some(t) = ctx.players.iter().find(|t| t.id == id && t.targetable) {
-                self.stop_goal(w);
-                let flat = (t.pos - self.pos) * DVec3::new(1.0, 0.0, 1.0);
-                if flat.length_squared() < 2.25 && self.attack_cooldown <= 0.0 {
-                    self.attack_cooldown = 1.0;
-                    // Wolves inherit `Mob.doHurtTarget`: the default push away
-                    // from the wolf, then its attack knockback (none) along its facing.
-                    let extra = crate::knockback::attack_strength(self.attack_knockback(), 0, false);
-                    let yaw = (-flat.x).atan2(flat.z).to_degrees() as f32;
-                    events.push(EntityEvent::PlayerHit {
-                        java: Some(crate::knockback::Hit::melee(self.pos, t.pos, yaw, extra)),
-                        player: id,
-                        damage: 4.0,
-                        knockback: (flat.normalize_or(DVec3::X) * 4.0 + DVec3::Y * 3.0).as_vec3(),
-                        cause: crate::simulation::damage::Cause::mob("was slain by a wolf"),
-                    });
+        // R11: the wolf's `LeapAtTargetGoal` (4) flies until it lands
+        // (`travelInAir`'s 0.91 a tick, which the air steering leaves
+        // undamped), and its `MeleeAttackGoal` (5) chases and bites its
+        // target (`mob::wolf`).
+        if self.kind == MobKind::Wolf && registered {
+            use super::mob::registered::Slot;
+            if self.slot_running(Slot::Leap) {
+                if !self.on_ground {
+                    self.vel.x *= 0.91;
+                    self.vel.z *= 0.91;
                 }
-                return Some((self.pursue(w, t.pos, 3.0, true, true, rng), 3.0));
+                self.stop_goal(w);
+                return Some((None, 0.0));
             }
-            // `updatePersistentAnger` forgives a creative or spectating
-            // player; a dead one is left to `forgive_dead_players`.
-            if ctx.players.iter().any(|t| t.id == id && t.alive && !t.targetable) {
-                self.angry_player = None;
+            if self.slot_running(Slot::Melee) {
+                self.stop_goal(w);
+                return Some(self.wolf_melee_tick(w, ctx, rng, events));
             }
         }
-        if let Some((target, goal)) = a.foe {
+        // v1.0 gap Track 2g: a goat readying or flying a long jump stands
+        // (the jump carries it).
+        if self.kind == MobKind::Goat && self.goat_jump_busy() {
             self.stop_goal(w);
-            let flat = (goal - self.pos) * DVec3::new(1.0, 0.0, 1.0);
-            if flat.length_squared() < 2.25
-                && self.attack_cooldown <= 0.0
-                && super::mob::line_of_sight(w, self.pos + DVec3::Y * 0.7, goal + DVec3::Y * 0.5)
-            {
-                self.attack_cooldown = 1.0;
-                self.attack_anim = 0.3;
-                events.push(EntityEvent::MobHit {
-                    target,
-                    attacker: self.uid,
-                    damage: 4.0,
-                    knockback: flat.normalize_or(DVec3::X) * 4.0 + DVec3::Y * 2.0,
-                });
-            }
-            return Some((self.pursue(w, goal, 3.0, true, true, rng), 3.0));
+            return Some((None, 0.0));
         }
         if self.kind == MobKind::Goat && a.ramming > 0.0 {
             let goal = a.ram_goal?;
@@ -822,66 +1090,29 @@ impl Mob {
     }
 }
 impl Entities {
-    /// Wolves defend the actual attacking profile, never an active pad slot.
+    /// Player `owner` hurt mob `index` (`setLastHurtMob`, with a fresh
+    /// timestamp): their wolves' `OwnerHurtTargetGoal` takes it
+    /// (`mob::wolf`; R11). The profile is the attacking player's, never an
+    /// active pad slot.
     pub(super) fn animals_owner_attack(&mut self, index: usize, owner: PlayerId) {
+        self.ensure_mob_ids();
         let Some(target) = self.mobs.get(index) else { return };
-        if matches!(target.kind, MobKind::Creeper | MobKind::Ghast)
-            || target.animal.as_ref().is_some_and(|a| a.owner == Some(owner))
-        {
-            return;
-        }
-        let foe = (target.uid, target.pos);
-        for m in &mut self.mobs {
-            if m.kind == MobKind::Wolf
-                && m.alive()
-                && m.pos.distance_squared(foe.1) < 256.0
-                && let Some(a) = m.animal.as_mut()
-                && a.owner == Some(owner)
-                && !a.sitting
-            {
-                a.foe = Some(foe);
-                a.foe_time = 30.0;
-            }
-        }
+        let uid = target.uid;
+        self.player_hurts = self.player_hurts.wrapping_add(1);
+        self.player_hurt_mob.insert(owner, (uid, self.player_hurts));
     }
-    pub(super) fn animals_defend_owner(&mut self, attacker: u32, owner: PlayerId) {
-        if let Some(index) = self.mobs.iter().position(|m| m.uid == attacker) {
-            self.animals_owner_attack(index, owner);
-        }
-    }
-    pub fn cat_morning_gifts(&mut self, owner: PlayerId, pos: DVec3) {
-        let eligible: Vec<_> = self
-            .mobs
-            .iter()
-            .filter(|m| {
-                m.kind == MobKind::Cat
-                    && m.alive()
-                    && m.pos.distance_squared(pos) < 100.0
-                    && m.animal.as_ref().is_some_and(|a| a.owner == Some(owner) && !a.sitting)
-            })
-            .map(|m| m.pos)
-            .collect();
-        for at in eligible {
-            if self.rng.chance(0.7) {
-                let roll = self.rng.next_int(62);
-                let item = match roll / 10 {
-                    0 => Item::RABBIT_FOOT,
-                    1 => Item::RABBIT_HIDE,
-                    2 => Item::STRING,
-                    3 => Item::ROTTEN_FLESH,
-                    4 => Item::FEATHER,
-                    5 => Item::RAW_CHICKEN,
-                    _ => Item::PHANTOM_MEMBRANE,
-                };
-                self.scatter(Stack::new(item, 1), at);
-            }
-        }
+    /// The bed code's morning wake of `owner` (`stopSleepInBed(false,
+    /// true)`, which leaves `getSleepTimer()` at 100 for ten ticks). R11c:
+    /// Java's gift comes from each cat whose `CatRelaxOnOwnerGoal` stops
+    /// then (`mob::feline`); `_pos` is no longer needed.
+    pub fn cat_morning_gifts(&mut self, owner: PlayerId, _pos: DVec3) {
+        self.cat_wake.insert(owner, 10);
     }
     pub(super) fn tick_companions<W: MobWorld + ?Sized>(
         &mut self,
         dt: f32,
         w: &W,
-        ctx: &Ctx,
+        _ctx: &Ctx,
         events: &mut Vec<EntityEvent>,
     ) {
         self.mob_index.rebuild(&self.mobs);
@@ -890,102 +1121,114 @@ impl Entities {
             if !self.mobs[i].alive() || !w.entity_ticking(self.mobs[i].pos.floor().as_ivec3()) {
                 continue;
             }
-            let Some(a) = self.mobs[i].animal.as_ref() else { continue };
-            let foe =
-                a.foe.and_then(|(id, _)| self.mobs.iter().find(|m| m.uid == id && m.alive()).map(|m| (id, m.pos)));
-            let imitation = if self.mobs[i].kind == MobKind::Parrot && a.imitate <= dt {
-                self.mob_index
-                    .nearest(&self.mobs, self.mobs[i].pos, 20.0, |b| b.kind.is_hostile() && b.alive())
-                    .map(|j| self.mobs[j].kind)
+            if self.mobs[i].animal.is_none() {
+                continue;
+            }
+            // R16b: `Parrot.aiStep`: one tick in 400, `imitateNearbyMobs`: one
+            // time in two, a random mob it knows within its box grown by 20
+            // (`MOB_SOUND_MAP`), from the parrot's own sound stream.
+            let imitation = if self.mobs[i].kind == MobKind::Parrot {
+                let ticks = ((dt / 0.05).round() as u32).max(1);
+                let parrot = &mut self.mobs[i];
+                if (0..ticks).any(|_| parrot.sound_roll(400) == 0) && parrot.sound_roll(2) == 0 {
+                    let (lo, hi) = parrot.shape().aabb(parrot.pos);
+                    let (lo, hi) = (lo - DVec3::splat(20.0), hi + DVec3::splat(20.0));
+                    let near: Vec<Option<crate::event_cues::Cue>> = self
+                        .mobs
+                        .iter()
+                        .filter(|b| b.alive() && b.kind != MobKind::Parrot)
+                        .filter(|b| {
+                            let (a0, a1) = b.shape().aabb(b.pos);
+                            a0.cmplt(hi).all() && lo.cmplt(a1).all()
+                        })
+                        .filter_map(|b| super::pets::imitation(b.kind))
+                        .collect();
+                    if near.is_empty() {
+                        None
+                    } else {
+                        let pick = near[self.mobs[i].sound_roll(near.len() as u32) as usize];
+                        Some(pick)
+                    }
+                } else {
+                    None
+                }
             } else {
                 None
             };
             let m = &mut self.mobs[i];
             let a = m.animal.as_mut().unwrap();
-            a.foe = foe;
-            a.foe_time = (a.foe_time - dt).max(0.0);
-            if a.foe_time == 0.0 {
-                a.foe = None;
-            }
-            let m = &mut self.mobs[i];
-            let a = m.animal.as_mut().unwrap();
-            a.begging = m.kind == MobKind::Wolf
-                && ctx.players.iter().any(|t| {
-                    t.pos.distance_squared(m.pos) < 64.0 && t.held_item.is_some_and(|i| i == Item::BONE || wolf_food(i))
-                });
+            // R10: a wolf begs while its `BegGoal` runs (`mob::registered`).
             if m.kind == MobKind::Fox {
-                a.sleeping = ctx.daylight > 0.5
-                    && a.love == 0.0
-                    && !m.in_water
-                    && !ctx
-                        .players
-                        .iter()
-                        .any(|t| t.pos.distance_squared(m.pos) < 64.0 && !a.trusted.contains(&Some(t.id)));
+                // v1.0 gap Track 2e: `SleepGoal` (`mob::fox`) puts it to sleep.
                 a.mouth_time += dt;
+                // v1.0 gap Track 2f: `canHoldItem`: an empty mouth, or food
+                // over something that isn't once it has held that a tick;
+                // what it held is spat out (`spitOutItem`, `FOX_SPIT`).
+                let food = |s: &Stack| s.item.food().is_some();
+                let held = a.mouth;
+                let holds =
+                    |s: &Stack| held.is_none() || a.mouth_time > 0.0 && food(s) && !held.is_some_and(|h| food(&h));
+                let at = m.pos + DVec3::Y * (m.kind.shape().height * 0.8);
                 if self.villager_griefing
-                    && a.mouth.is_none()
-                    && let Some(j) =
-                        self.items.iter().position(|it| it.pickup_delay <= 0.0 && it.pos.distance_squared(m.pos) < 2.25)
+                    && let Some(j) = self.items.iter().position(|it| {
+                        it.pickup_delay <= 0.0 && it.pos.distance_squared(m.pos) < 2.25 && holds(&it.stack)
+                    })
                 {
                     let s = self.items[j].stack;
+                    if let Some(old) = held {
+                        // At its look direction, a block up, 40 ticks before
+                        // it can be picked up.
+                        let ahead = crate::entity::mob::spear::view_vector(0.0, m.yaw.to_degrees() - 90.0);
+                        let spot = m.pos + DVec3::new(ahead.x, 1.0, ahead.z);
+                        // `ItemEntity`'s own toss: up to 0.1 a tick across, 0.2 up.
+                        let mut toss = || f64::from(self.rng.range(-0.1, 0.1)) * 20.0;
+                        let vel = DVec3::new(toss(), 4.0, toss());
+                        self.items.push(super::item::ItemEntity::new(old, spot, vel, 2.0, &mut self.rng));
+                        events.push(EntityEvent::Sound { sound: super::MobSound::Fox(super::fox::Cue::Spit), pos: at });
+                    }
                     a.mouth = Some(Stack { count: 1, ..s });
                     a.mouth_time = 0.0;
                     m.persistent = true;
                     self.items[j].stack.count -= 1;
                 }
-                if a.mouth_time >= 30.0 && a.mouth.is_some_and(|s| s.item.food().is_some()) {
+                // `canEat`: food, no target, on the ground and awake; past 28
+                // seconds it chews (`FOX_EAT`, one tick in ten), past 30 it
+                // eats.
+                let fox_target = m.fox.as_ref().is_some_and(|s| s.target.is_some());
+                let on_ground = m.on_ground;
+                let can_eat = a.mouth.is_some_and(|s| food(&s)) && !fox_target && on_ground && !a.sleeping;
+                if can_eat && a.mouth_time >= 30.0 {
                     a.mouth = None;
                     a.mouth_time = 0.0;
+                } else if can_eat && a.mouth_time > 28.0 && self.rng.chance(0.1) {
+                    events.push(EntityEvent::Sound { sound: super::MobSound::Fox(super::fox::Cue::Eat), pos: at });
+                    // v1.0 gap Track 2g: entity event 45: eight particles of
+                    // the mouth item, half a block ahead at its feet, up to
+                    // 0.05 aside and 0.15 to 0.25 up a tick (the client's
+                    // random; the fox doesn't pitch while eating).
+                    if let Some(item) = a.mouth.map(|s| s.item) {
+                        let yaw = (m.yaw.to_degrees() - 90.0).to_radians() as f64;
+                        let look = crate::entity::mob::spear::view_vector(0.0, m.yaw.to_degrees() - 90.0);
+                        let from = m.pos + DVec3::new(look.x / 2.0, 0.0, look.z / 2.0);
+                        let mut local = super::Rng::new(u64::from(m.uid) ^ u64::from(a.mouth_time.to_bits()) << 17);
+                        for _ in 0..8 {
+                            let dx = (f64::from(local.next_f32()) - 0.5) * 0.1;
+                            let dy = f64::from(local.next_f32()) * 0.1 + 0.1;
+                            // `Vec3.yRot(-yRot)` of (dx, dy, 0).
+                            let vel = DVec3::new(dx * (-yaw).cos(), dy + 0.05, -dx * (-yaw).sin());
+                            events.push(EntityEvent::ItemParticle { pos: from, vel, item });
+                        }
+                    }
                 }
             }
             if m.kind == MobKind::Parrot {
-                a.imitate -= dt;
-                if a.imitate <= 0.0 {
-                    a.imitate = self.rng.range(10.0, 30.0);
-                    if let Some(kind) = imitation {
-                        events.push(EntityEvent::Sound { sound: super::MobSound::Ambient(kind), pos: m.pos });
-                    }
+                // R16b: the imitation, at 0.7 and `getPitch` (the happy
+                // ghast's is empty).
+                if let Some(Some(cue)) = imitation {
+                    events.push(EntityEvent::Sound { sound: super::MobSound::Event(cue), pos: m.pos });
                 }
-                let m = &mut self.mobs[i];
-                let a = m.animal.as_mut().unwrap();
-                if let Some(t) = ctx.players.iter().find(|t| Some(t.id) == a.owner && t.alive) {
-                    if a.perched.is_none()
-                        && !a.sitting
-                        && !t.in_water
-                        && t.on_ground
-                        && m.pos.distance_squared(t.pos) < 1.0
-                    {
-                        // Two shoulders per player: check every parrot already sitting on one.
-                        let taken = |side: u8| {
-                            self.mobs.iter().enumerate().any(|(j, b)| {
-                                j != i
-                                    && b.kind == MobKind::Parrot
-                                    && b.alive()
-                                    && b.animal
-                                        .as_ref()
-                                        .is_some_and(|a| a.owner == Some(t.id) && a.perched == Some(side))
-                            })
-                        };
-                        if let Some(side) = [0, 1].into_iter().find(|&side| !taken(side)) {
-                            self.mobs[i].animal.as_mut().unwrap().perched = Some(side);
-                        }
-                    }
-                    let m = &mut self.mobs[i];
-                    let a = m.animal.as_mut().unwrap();
-                    if let Some(side) = a.perched {
-                        if t.in_water || !t.on_ground || !t.alive {
-                            a.perched = None;
-                            m.pos = t.pos + DVec3::Y * 1.5;
-                            m.vel = DVec3::Y * 2.0;
-                        } else {
-                            let right = DVec3::new(-t.look.z, 0.0, t.look.x).normalize_or(DVec3::Z);
-                            m.pos = t.pos + DVec3::Y * 1.45 + right * if side == 0 { -0.35 } else { 0.35 };
-                            m.vel = DVec3::ZERO;
-                        }
-                    }
-                } else {
-                    a.perched = None;
-                }
+                // R11f: the landing on and leaving of the owner's shoulder
+                // are `Entities::shoulder_pass`'s (`entity::shoulder`).
             }
         }
         self.items.retain(|i| i.stack.count > 0);
@@ -1038,6 +1281,10 @@ impl Entities {
             let baby = match m.kind {
                 // FoxGroupData never rolls babies; the third fox on is one.
                 MobKind::Fox => pack_size >= 2,
+                // R11d: `Strider.finalizeSpawn` hands every adult a fresh
+                // `AgeableMobGroupData(0.5F)` (or a jockey's `(0.0F)`) of
+                // size 0, so no pack member is rolled a baby.
+                MobKind::Strider => false,
                 // The first member of a pack is always an adult.
                 _ if pack_size == 0 => false,
                 // RabbitGroupData's baby chance is 1.
@@ -1281,10 +1528,13 @@ mod tests {
         assert_eq!(e.use_animal(0, Some(Stack::new(Item::ROTTEN_FLESH, 1)), PlayerId(71)), Some(true));
         assert_eq!(e.mobs[0].health, 40.0);
         assert_eq!(e.mobs[0].animal.as_ref().unwrap().love, 0.0);
+        // R11: the hit is the attacking profile's `lastHurtMob`, which only
+        // that player's wolves' `OwnerHurtTargetGoal` takes (`mob::wolf`).
         e.animals_owner_attack(1, PlayerId(72));
-        assert!(e.mobs[0].animal.as_ref().unwrap().foe.is_none());
+        assert_eq!(e.player_hurt_mob.get(&PlayerId(72)).map(|h| h.0), Some(2));
+        assert!(!e.player_hurt_mob.contains_key(&PlayerId(71)));
         e.animals_owner_attack(1, PlayerId(71));
-        assert_eq!(e.mobs[0].animal.as_ref().unwrap().foe.unwrap().0, 2);
+        assert_eq!(e.player_hurt_mob.get(&PlayerId(71)).map(|h| h.0), Some(2));
     }
     #[test]
     fn fox_babies_trust_both_feeders_without_becoming_tame() {
@@ -1312,11 +1562,39 @@ mod tests {
         e.mobs[0].animal.as_mut().unwrap().owner = Some(PlayerId::HOST);
         let mut c = ctx();
         let w = Flat(Grid::flat(0));
-        e.tick_companions(0.05, &w, &c, &mut Vec::new());
-        assert!(e.mobs[0].animal.as_ref().unwrap().perched.is_some());
+        // R11c: `LandOnOwnersShoulderGoal` (`mob::parrot`) wants the
+        // shoulder; R11f: it lands when its box touches the owner's, into
+        // the player's shoulder data (`entity::shoulder`).
+        let mut sh = super::super::shoulder::Shoulders::default();
+        let mut ev = Vec::new();
+        e.tick_companions(0.05, &w, &c, &mut ev);
+        e.shoulder_pass(&c.players[0], &mut sh, &mut ev);
+        assert_eq!((e.mobs.len(), sh.is_empty()), (1, true), "not without the goal");
+        e.mobs[0].goals.parrot.wants_shoulder = true;
+        e.mobs[0].pos = c.players[0].pos + DVec3::Y;
+        e.shoulder_pass(&c.players[0], &mut sh, &mut ev);
+        assert!(e.mobs.is_empty() && sh.records[0].is_some(), "on the left shoulder, out of the world");
+        // R11e: a jump doesn't shake it off; past half a block of fall it
+        // leaves, but only once it has sat for more than 20 ticks
+        // (`removeEntitiesOnShoulder`), 0.7 above the player's feet.
         c.players[0].on_ground = false;
-        e.tick_companions(0.05, &w, &c, &mut Vec::new());
-        assert!(e.mobs[0].animal.as_ref().unwrap().perched.is_none());
+        e.shoulder_pass(&c.players[0], &mut sh, &mut ev);
+        assert!(e.mobs.is_empty(), "a jump keeps it");
+        c.players[0].fall_distance = 1.0;
+        for _ in 0..19 {
+            e.shoulder_pass(&c.players[0], &mut sh, &mut ev);
+            assert!(e.mobs.is_empty(), "held for 20 ticks");
+        }
+        e.shoulder_pass(&c.players[0], &mut sh, &mut ev);
+        assert!(sh.is_empty());
+        assert_eq!(e.mobs.len(), 1);
+        assert_eq!(e.mobs[0].pos, c.players[0].pos + DVec3::Y * f64::from(0.7_f32));
+        assert_eq!(e.mobs[0].animal.as_ref().unwrap().owner, Some(PlayerId::HOST));
+        // An owner off the ground can't take it.
+        e.mobs[0].goals.parrot.wants_shoulder = true;
+        e.mobs[0].pos = c.players[0].pos + DVec3::Y;
+        e.shoulder_pass(&c.players[0], &mut sh, &mut ev);
+        assert!(sh.is_empty() && e.mobs.len() == 1, "not on a falling owner");
         assert_eq!(e.use_animal(0, Some(Stack::new(Item::COOKIE, 1)), PlayerId::HOST), Some(true));
         assert!(!e.mobs[0].alive());
         assert!(e.items.iter().any(|i| i.stack.item == Item::FEATHER));
@@ -1496,11 +1774,12 @@ mod tests {
         e.mobs[wolf].in_water = true;
         e.mobs[wolf].on_ground = true;
         let mut rng = Rng(1);
-        let mut events = Vec::new();
-        e.mobs[wolf].companion_think(0.05, &w, &c, &mut rng, &mut events);
+        // R10: the wolf's goal selector runs the goal (the first two ticks
+        // are full updates).
+        e.mobs[wolf].run_goals(&w, &c, &mut rng);
         assert!(!e.mobs[wolf].animal.as_ref().unwrap().sit_pose, "no sitting in water");
         e.mobs[wolf].in_water = false;
-        e.mobs[wolf].companion_think(0.05, &w, &c, &mut rng, &mut events);
+        e.mobs[wolf].run_goals(&w, &c, &mut rng);
         assert!(e.mobs[wolf].animal.as_ref().unwrap().sit_pose);
         let mut back = Entities::new(4);
         back.load_nether_mobs(&e.nether_mobs_to_string());
@@ -1539,11 +1818,19 @@ mod tests {
             let owner = DVec3::new(30.5, 1.0, 0.5);
             let mut c = ctx();
             c.players[0].pos = owner;
+            // R11c: where the teleport lands (a cat's `FollowOwnerGoal` stops
+            // within 5, so it may stroll off afterwards).
+            let mut landed = None;
             for _ in 0..40 {
+                let before = e.mobs[i].pos;
                 e.update(0.05, &w, &c);
+                if landed.is_none() && (e.mobs[i].pos - before).length() > 8.0 {
+                    landed = Some((e.mobs[i].pos - owner).with_y(0.0).length());
+                }
             }
             let d = (e.mobs[i].pos - owner).with_y(0.0).length();
             if follows {
+                let d = landed.unwrap_or(d);
                 assert!(d <= 4.5, "{kind:?} is {d} from its owner");
                 assert!(d >= 1.5, "{kind:?} landed {d} from its owner");
             } else {
@@ -1639,5 +1926,134 @@ mod tests {
                 assert_eq!((i64::from(ours.1), i64::from(ours.2)), count, "{kind:?} {id}");
             }
         }
+    }
+
+    /// v1.0 gap Track 2c: `Animal.mobInteract` feeds a baby with
+    /// `ageUp(getSpeedUpSecondsWhenFeeding(-age), true)`: the skipped time
+    /// is kept as `forcedAge` (and saved), with the 40 ticks of particles,
+    /// for every animal fed its food, not only calves.
+    #[test]
+    fn fed_babies_keep_their_forced_age() {
+        let mut e = Entities::new(3);
+        for (i, (kind, food)) in
+            [(MobKind::Cow, Item::WHEAT), (MobKind::Pig, Item::CARROT), (MobKind::Chicken, Item::WHEAT_SEEDS)]
+                .into_iter()
+                .enumerate()
+        {
+            e.spawn(kind, DVec3::new(i as f64 * 4.0 + 0.5, 64.0, 0.5));
+            let j = e.mobs.len() - 1;
+            e.mobs[j].baby = true;
+            e.mobs[j].age = -24000;
+            assert_eq!(e.feed_for_love(j, Some(food), PlayerId::HOST), Some(true), "{kind:?}");
+            let m = &e.mobs[j];
+            assert_eq!((m.age, m.forced_age, m.forced_age_timer), (-21600, 2400, 40), "{kind:?}");
+            assert_eq!(super::super::nether::save_mob(m)["forced_age"], 2400);
+            let m = &mut e.mobs[j];
+            for _ in 0..40 {
+                m.advance_animal_age(0.05);
+            }
+            assert_eq!(m.forced_sparkles, 10, "{kind:?}");
+        }
+    }
+
+    /// v1.0 gap Track 3b: `AgeableMob.ageUp(seconds, forced)` and
+    /// `forcedAge`: a fed calf keeps the time it was forced through (and
+    /// saves it); coming of age through `ageUp` makes that its age; 40
+    /// ticks of particles, one every fourth.
+    #[test]
+    fn forced_growth_is_kept_saved_and_given_back_on_coming_of_age() {
+        let mut m = Mob::new(MobKind::Dolphin, DVec3::ZERO, 0.0);
+        m.baby = true;
+        m.age = -24000;
+        m.age_up(speed_up_seconds(24000), true);
+        assert_eq!((m.age, m.forced_age, m.forced_age_timer), (-21600, 2400, 40));
+        // A feeding is a tenth of the time left, so it never reaches 0
+        // itself; a bigger, unforced `ageUp` does, and gives the forced age.
+        let saved = super::super::nether::save_mob(&m);
+        assert_eq!(saved["forced_age"], 2400);
+        let loaded = super::super::nether::load_mob(&saved).unwrap();
+        assert_eq!((loaded.forced_age, loaded.age), (2400, -21600));
+        m.age_up(1200, false);
+        assert_eq!(m.age, 2400);
+        assert!(!m.baby);
+        for _ in 0..40 {
+            m.advance_animal_age(0.05);
+        }
+        assert_eq!(m.forced_sparkles, 10);
+        assert_eq!(m.age, 2360, "an adult's positive age counts down");
+        // Unforced, untouched mobs still save as before.
+        let plain = Mob::new(MobKind::Dolphin, DVec3::ZERO, 0.0);
+        assert!(super::super::nether::save_mob(&plain).get("forced_age").is_none());
+    }
+
+    /// R11: a boat seats Java's `Animal` subclasses 0.2 further forward,
+    /// breedable or not; water animals, villagers and golems aren't.
+    #[test]
+    fn java_animals_include_the_unbreedable_subclasses() {
+        for k in [MobKind::Mule, MobKind::Parrot, MobKind::PolarBear, MobKind::ZombieHorse, MobKind::HappyGhast] {
+            assert!(k.is_java_animal() && !k.is_breedable(), "{k:?}");
+        }
+        for k in [MobKind::Cow, MobKind::Hoglin, MobKind::Camel] {
+            assert!(k.is_java_animal(), "{k:?}");
+        }
+        for k in [MobKind::Dolphin, MobKind::Villager, MobKind::IronGolem, MobKind::Tadpole, MobKind::Allay] {
+            assert!(!k.is_java_animal(), "{k:?}");
+        }
+    }
+}
+
+/// R11b: the cow, pig and chicken sound variants.
+#[cfg(test)]
+mod sound_variants {
+    use super::*;
+    use crate::entity::{Entities, MobSound as S};
+
+    #[test]
+    fn spawns_pick_a_sound_variant_and_bred_babies_keep_the_classic() {
+        for kind in [MobKind::Cow, MobKind::Pig, MobKind::Chicken] {
+            let mut e = Entities::new(3);
+            for i in 0..120 {
+                e.spawn(kind, DVec3::new(i as f64 * 1.37, 64.0, i as f64 * 0.91));
+            }
+            for v in FarmVoice::of(kind) {
+                let n = e.mobs.iter().filter(|m| m.animal.as_ref().unwrap().sound_variant == *v).count();
+                // `getRandom`: each of the kind's variants about equally often.
+                let share = 120 / FarmVoice::of(kind).len();
+                assert!(n > share / 3, "{kind:?} {v:?}: {n} of 120");
+            }
+            e.spawn_baby(kind, DVec3::ZERO);
+            assert_eq!(e.mobs.last().unwrap().animal.as_ref().unwrap().sound_variant, None, "bred: classic");
+        }
+        assert!(FarmVoice::of(MobKind::Sheep).is_empty() && FarmVoice::of(MobKind::Mooshroom).is_empty());
+    }
+
+    #[test]
+    fn sound_variants_save_only_when_set_and_voice_their_calls() {
+        let mut a = State::new(DVec3::ZERO);
+        assert!(save(&a).get("sound_variant").is_none(), "written only when set");
+        a.sound_variant = Some(FarmVoice::PigMini);
+        let v = save(&a);
+        assert_eq!(v["sound_variant"], "mini");
+        let mut back = State::new(DVec3::ZERO);
+        load(&mut back, &v);
+        assert_eq!(back.sound_variant, Some(FarmVoice::PigMini));
+        let mut old = State::new(DVec3::ZERO);
+        load(&mut old, &serde_json::json!({"variant": 1}));
+        assert_eq!(old.sound_variant, None, "an older save is classic");
+        // Calls.
+        let mut pig = Mob::new(MobKind::Pig, DVec3::ZERO, 0.0);
+        pig.animal.as_mut().unwrap().sound_variant = Some(FarmVoice::PigBig);
+        assert_eq!(pig.voiced(S::Ambient(MobKind::Pig)), S::Farm(FarmVoice::PigBig, 0));
+        assert_eq!(pig.voiced(S::Hurt(MobKind::Pig)), S::Farm(FarmVoice::PigBig, 1));
+        assert_eq!(pig.voiced(S::Death(MobKind::Pig)), S::Farm(FarmVoice::PigBig, 2));
+        pig.baby = true;
+        pig.age = -24000;
+        assert_eq!(pig.voiced(S::Ambient(MobKind::Pig)), S::Ambient(MobKind::Pig), "a piglet's baby sounds");
+        let mut calf = Mob::new(MobKind::Cow, DVec3::ZERO, 0.0);
+        calf.baby = true;
+        calf.age = -24000;
+        calf.animal.as_mut().unwrap().sound_variant = Some(FarmVoice::CowMoody);
+        assert_eq!(calf.voiced(S::Ambient(MobKind::Cow)), S::Farm(FarmVoice::CowMoody, 0), "cows have no baby set");
+        assert_eq!(FarmVoice::from_name("minecraft:picky"), Some(FarmVoice::ChickenPicky));
     }
 }

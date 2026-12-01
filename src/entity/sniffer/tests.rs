@@ -11,6 +11,24 @@ fn world() -> World {
     w.set_block(P - IVec3::Y, Block::DIRT);
     w
 }
+/// R11d: a dirt floor five blocks deep under the sniffer and its head
+/// (2.25 blocks ahead), across the loaded chunk.
+fn floor(w: &mut World) {
+    for x in 0..32 {
+        for z in 0..32 {
+            for y in P.y - 5..P.y {
+                w.set_block(IVec3::new(x, y, z), Block::DIRT);
+            }
+        }
+    }
+}
+/// A sniffer standing at `P`, facing +X.
+fn standing(e: &mut Entities) {
+    e.spawn(MobKind::Sniffer, P.as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
+    let m = e.mobs.last_mut().unwrap();
+    m.yaw = 0.0;
+    m.on_ground = true;
+}
 fn ctx() -> Ctx {
     Ctx {
         players: Vec::new(),
@@ -51,34 +69,99 @@ fn attributes_food_egg_breeding_and_wire_reservation() {
 #[test]
 fn digging_drops_once_persists_and_remembers_dimension() {
     let mut w = world();
+    floor(&mut w);
     let mut e = Entities::new(7);
-    e.spawn(MobKind::Sniffer, P.as_dvec3());
+    standing(&mut e);
     e.mob_loot = false; // Gifts are not death loot in Java.
     let c = ctx();
     let s = e.mobs[0].sniffer.as_mut().unwrap();
-    s.pose = DIGGING;
+    s.start_dig(160);
     s.elapsed = 119;
-    s.duration = 160;
-    s.target = Some(P - IVec3::Y);
+    s.left = 41;
     e.tick_sniffers(0.05, &mut w, &c);
     assert_eq!(e.items.len(), 1);
     assert!([Item::TORCHFLOWER_SEEDS, Item::PITCHER_POD].contains(&e.items[0].stack.item));
-    let saved = super::super::nether::save_mob(&e.mobs[0]);
-    e.mobs[0] = super::super::nether::load_mob(&saved).unwrap();
+    // `dropSeed`: at the head block's corner, 2.25 ahead.
+    let head = IVec3::new(P.x + 2, P.y, P.z);
+    assert!(e.items[0].pos.distance(head.as_dvec3()) < 0.6, "{:?}", e.items[0].pos);
     assert!(e.mobs[0].sniffer.as_ref().unwrap().dropped);
     for _ in 0..100 {
         e.tick_sniffers(0.05, &mut w, &c);
     }
     assert_eq!(e.items.len(), 1);
     let s = e.mobs[0].sniffer.as_ref().unwrap();
+    // `onDiggingComplete`: the block under its feet (`getOnPos`).
     assert_eq!(s.explored, vec![(0, P - IVec3::Y)]);
     assert!(s.cooldown > 9500);
-    let state = s.save();
-    let mut loaded = State::default();
-    loaded.load(&state);
-    assert_eq!(loaded.explored, s.explored);
-    assert!(!valid(&w, &loaded, P - IVec3::Y, 0));
-    assert!(valid(&w, &loaded, P - IVec3::Y, 1));
+    assert!(s.happy && s.pose == HAPPY, "FeelingHappy follows the rise: {}", s.pose);
+    // Java saves `SNIFF_COOLDOWN` and the explored positions only: a loaded
+    // sniffer starts idle.
+    let saved = super::super::nether::save_mob(&e.mobs[0]);
+    let loaded = super::super::nether::load_mob(&saved).unwrap();
+    let l = loaded.sniffer.as_ref().unwrap();
+    assert_eq!((l.pose, l.digging, l.happy, l.target), (IDLE, false, false, None));
+    assert_eq!(l.explored, s.explored);
+    assert_eq!(l.cooldown, s.cooldown);
+    assert!(!valid(&w, l, P - IVec3::Y, 0));
+    assert!(valid(&w, l, P - IVec3::Y, 1));
+}
+#[test]
+fn a_dig_stops_where_its_head_cant_dig() {
+    let mut w = world();
+    let mut e = Entities::new(9);
+    standing(&mut e);
+    let c = ctx();
+    // Only the block under its feet is dirt: the head's block isn't
+    // diggable, so `Digging.canStillUse` fails and resets the sniffing.
+    e.mobs[0].sniffer.as_mut().unwrap().start_dig(160);
+    e.tick_sniffers(0.05, &mut w, &c);
+    let s = e.mobs[0].sniffer.as_ref().unwrap();
+    assert_eq!((s.pose, s.digging, s.cooldown), (IDLE, false, 0));
+    // With dirt there, it digs on.
+    floor(&mut w);
+    let s = e.mobs[0].sniffer.as_mut().unwrap();
+    s.start_dig(160);
+    for _ in 0..20 {
+        e.tick_sniffers(0.05, &mut w, &c);
+    }
+    assert_eq!(e.mobs[0].sniffer.as_ref().unwrap().pose, DIGGING);
+    // A gift needs no air over the dug block (Java navigates to it).
+    w.set_block(IVec3::new(P.x + 2, P.y, P.z), Block::TALL_GRASS);
+    for _ in 0..20 {
+        e.tick_sniffers(0.05, &mut w, &c);
+    }
+    assert_eq!(e.mobs[0].sniffer.as_ref().unwrap().pose, DIGGING);
+}
+#[test]
+fn a_finished_sniff_searches_then_digs_at_its_head() {
+    let mut w = world();
+    floor(&mut w);
+    let mut e = Entities::new(11);
+    standing(&mut e);
+    let c = ctx();
+    let s = e.mobs[0].sniffer.as_mut().unwrap();
+    s.start(SNIFFING, 40);
+    s.elapsed = 39;
+    e.tick_sniffers(0.05, &mut w, &c);
+    let m = &e.mobs[0];
+    let s = m.sniffer.as_ref().unwrap();
+    assert_eq!(s.pose, IDLE);
+    let target = s.target.expect("calculateDigPosition found a spot");
+    assert!(diggable(w.get_block(target).unwrap()));
+    let walk = m.walking.walk.expect("a walk target at 1.25");
+    assert_eq!(walk.speed, 1.25);
+    assert_eq!(walk.close, 0);
+    // `SNIFF` starts `Searching`.
+    e.tick_sniffers(0.05, &mut w, &c);
+    assert_eq!(e.mobs[0].sniffer.as_ref().unwrap().pose, SEARCHING);
+    // The walk ends (`MoveToTargetSink` erased it): `Searching.stop` sets
+    // `SNIFFER_DIGGING` as its head can dig, and `DIG` starts `Digging`.
+    e.mobs[0].set_walk(None);
+    e.tick_sniffers(0.05, &mut w, &c);
+    let s = e.mobs[0].sniffer.as_ref().unwrap();
+    assert!(s.digging && s.target.is_none());
+    e.tick_sniffers(0.05, &mut w, &c);
+    assert_eq!(e.mobs[0].sniffer.as_ref().unwrap().pose, DIGGING);
 }
 #[test]
 fn egg_hatching_boost_timing_scheduled_save_and_snifflet_age() {
@@ -165,29 +248,38 @@ fn digging_cycle_plays_java_cues_and_sprays_the_dug_block() {
     use crate::particles::Request;
     let mut w = world();
     let mut e = Entities::new(7);
-    e.spawn(MobKind::Sniffer, P.as_dvec3());
+    floor(&mut w);
+    standing(&mut e);
     let c = ctx();
     let s = e.mobs[0].sniffer.as_mut().unwrap();
-    s.switch(DIGGING, 160);
-    s.target = Some(P - IVec3::Y);
+    s.start_dig(160);
     w.particles.drain().for_each(drop);
+    // R18: the dig's start begins `SnifferSoundInstance` (event 63), which
+    // plays on while it digs.
+    assert_eq!(e.mobs[0].sniffer_digging_sound(), Some(true));
     for _ in 0..159 {
         e.tick_sniffers(0.05, &mut w, &c);
     }
+    assert_eq!(e.mobs[0].sniffer_digging_sound(), Some(false));
     let heard = cues(&mut e);
     let count = |want: MobSound| heard.iter().filter(|&&s| s == want).count();
     assert_eq!(count(MobSound::Sniffer(Cue::DropSeed)), 1);
-    assert_eq!(count(MobSound::Sniffer(Cue::Digging)), 8, "{heard:?}");
+    assert_eq!(count(MobSound::Sniffer(Cue::Digging)), 0, "an instance, not repeated cues: {heard:?}");
     // Hit sounds every 10 ticks inside the 1.7 s – 6 s particle window.
     assert_eq!(count(MobSound::SnifferDigHit(Block::DIRT)), 8);
-    let hits = w.particles.drain().filter(|r| matches!(r, Request::Hit { block: Block::DIRT, .. })).count();
-    assert_eq!(hits, 2 * 85);
-    for _ in 0..42 {
+    // R11d: 30 particles a tick at the head, as Java sprays them.
+    let sprays =
+        w.particles.drain().filter(|r| matches!(r, Request::Terrain { block: Block::DIRT, count: 30, .. })).count();
+    assert_eq!(sprays, 85);
+    for _ in 0..45 {
         e.tick_sniffers(0.05, &mut w, &c);
     }
     let heard = cues(&mut e);
-    assert_eq!(heard.first(), Some(&MobSound::Sniffer(Cue::DiggingStop)), "{heard:?}");
-    assert!(heard.contains(&MobSound::Sniffer(Cue::Happy)), "{heard:?}");
+    // `Digging` stops on time, `FinishedDigging` starts on the next brain
+    // tick, as in Java; rising stops the digging sound.
+    assert_eq!(e.mobs[0].sniffer_digging_sound(), None);
+    let at = |want: Cue| heard.iter().position(|&s| s == MobSound::Sniffer(want));
+    assert!(at(Cue::DiggingStop).is_some_and(|i| at(Cue::Happy).is_some_and(|j| i < j)), "{heard:?}");
     // Interruptions return to idle silently.
     let s = e.mobs[0].sniffer.as_mut().unwrap();
     s.switch(SNIFFING, 60);

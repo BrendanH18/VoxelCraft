@@ -69,6 +69,8 @@ positive pitch looks up. Wait until `state.loaded` is true before moving.
 | `recipe id [max]` | The recipe book's click on an unlocked recipe (Java ID such as `oak_planks` or `minecraft:oak_planks`): Java's placement fills the 2x2 grid (or the targeted crafting table's 3x3) from the inventory, one set or every set with `max`, takes the results and returns what's left |
 | `recipes [all\|craftable] [query]` | The unlocked recipes the book shows for the current grid, each with `craftable` and `new` (highlighted) flags; `craftable` lists only those, `all` ignores the book's filter. `observe` reports `recipe_book` (known and new counts, open and filter settings) |
 | `chest take/put slot` | Transfer a stack using chest slot 0–26; put uses selected hotbar slot |
+| `bundle slot [stack]` | Take a stack out of the bundle in inventory slot 0–35 (hotbar first): the front stack, or the contents tooltip's cell 0–11 (0 the front) as the mouse wheel or a controller's right stick picks one; it goes into the inventory, and what doesn't fit is dropped |
+| `slot click N [right]`, `slot drag even\|one\|clone N...`, `slot collect N`, `slot swap N 1..9\|offhand`, `slot throw N [all]`, `slot toss [one]` | Java's inventory clicks on your own inventory screen, by Java slot (0–35 hotbar first, 36–39 the armour from the boots up, 40 the off-hand), with a cursor stack kept between commands: pick up or put down, drag the held stack across slots (shared evenly, one each, or in creative a full stack each), gather matching items as a double click does, swap with a hotbar slot or the off-hand, throw from a slot, or throw the held stack ([v1.0 final F1](verification/2026-11-28-v1.0-final-f1-inventory.md)) |
 | `sign x y z front\|back ["line", ...]` | Write up to four lines on one side of a sign within reach, as the sign editor's Done does (a JSON array keeps spaces) |
 | `furnace take/put slot` | Slot is `input`, `fuel` or `output`; move items through the aimed furnace; put uses the selected hotbar slot, output is take-only and taking releases stored XP |
 | `anvil 1..9` | On the targeted anvil, combine the selected stack with that hotbar slot (repair with material, merge two of an item, or apply an enchanted book), paying levels; the result replaces the selected stack |
@@ -95,16 +97,27 @@ target/release/voxelcraft-agent --player builder give stone 64
 target/release/voxelcraft-agent --player builder fly on
 ```
 
-Cheats additionally allow `tp x y z`, `rotate @s yaw pitch`, `setblock x y z block`, `time noon` and
-`weather clear`. Cheats are disabled for agents unless explicitly enabled.
-The local in-game console keeps the game's existing unrestricted debug controls.
+Cheats additionally allow `tp x y z`, `rotate @s yaw pitch`, `setblock x y z block`, `time noon`,
+`weather clear` and `defaultgamemode mode`. Cheats are disabled for agents unless explicitly enabled.
+Agents are other players on the host's world, so, as Java's permission
+levels have it (v1.0 R17d), `--agent-cheats` gives them Java's
+gamemaster commands only while the world's **Allow Cheats** is on: a world
+the command line creates turns it on for `--agent-cheats`, and
+`--allow-commands` turns it on for any world. Without permission a
+command answers as Java's does, `Unknown or incomplete command. See below
+for error` followed by the command and `<--[HERE]`. A new agent starts in
+the world's default game mode.
 
 ## In-game console
 
 Press **/**, **T**, or **`** to open the console. Enter executes a command,
 Escape closes it, Up/Down browse history, and Tab completes command names.
 Text entry consumes gameplay keys. Offline play pauses while the console is
-open; hosted play continues. Try `/help`, `/give diamond_pickaxe`,
+open; hosted play continues. The commands that need permission work only
+while the world's **Allow Cheats** is on (set on Create New World, changed
+in World Options); with it off, Java's level-0 commands (`/help`, `/seed`,
+`/players`) still work and the rest answer `Unknown or incomplete command`,
+as Java's do (v1.0 R17d). Try `/help`, `/give diamond_pickaxe`,
 `/gamemode creative`, `/tp 0 150 0`, `/time night`, `/weather rain`,
 `/setblock 4 150 0 glowstone` or `/dimension nether`.
 

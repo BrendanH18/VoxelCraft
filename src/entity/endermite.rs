@@ -53,7 +53,7 @@ pub struct State {
     /// player target in `Mob::move_ctl`).
     pub(super) foe: Option<u32>,
     /// Where `foe` stands this tick, filled in by [`Entities::endermite_upkeep`].
-    pub(super) foe_at: Option<(DVec3, Shape)>,
+    pub(super) foe_at: Option<(DVec3, Shape, f64)>,
     /// `MeleeAttackGoal.ticksUntilNextAttack`.
     pub(super) attack_wait: u32,
     /// Seconds not yet counted as a tick of `life`.
@@ -110,6 +110,23 @@ impl Entities {
         }
     }
 
+    /// v1.0 second gap round R12: [`Entities::pearl_endermites`] for a pearl
+    /// that landed in this level while its thrower is in another
+    /// (`ThrownEnderpearl.onHit` on a trip across levels): the same 5% roll,
+    /// and the endermite goes into the pearl's level at the thrower's
+    /// coordinates in theirs, facing as they did, when this level spawns
+    /// monsters (`ServerLevel.isSpawningMonsters`: `spawn_mobs` and
+    /// `spawn_monsters`) and the difficulty isn't Peaceful.
+    pub fn pearl_endermite_away(&mut self, at: DVec3, look: DVec3, spawn_mobs: bool) {
+        if self.rng.next_f32() < PEARL_CHANCE
+            && spawn_mobs
+            && self.monster_spawning
+            && self.difficulty != crate::simulation::difficulty::Difficulty::Peaceful
+        {
+            self.mobs.push(Mob::new(MobKind::Endermite, at, yaw_of(look)));
+        }
+    }
+
     /// Per tick, for every loaded endermite: `aiStep` counts its life unless
     /// it is persistent and discards it at [`MAX_LIFE`]; its mob target is
     /// dropped when that mob died or left the follow range. Endermen that
@@ -148,7 +165,7 @@ impl Entities {
                 .iter()
                 .find(|o| o.uid == foe && o.alive() && o.simulation_active)
                 .filter(|o| o.pos.distance_squared(pos) <= FOLLOW_RANGE * FOLLOW_RANGE)
-                .map(|o| (o.pos, o.shape()));
+                .map(|o| (o.pos, o.shape(), o.eye_height()));
             let s = self.mobs[i].endermite.as_mut().unwrap();
             s.foe_at = at;
             if at.is_none() {
@@ -162,6 +179,11 @@ impl Entities {
     /// enderman with no player to be angry at walks at the nearest endermite
     /// within its 64-block follow range that it can see.
     fn endermen_hunt<W: MobWorld + ?Sized>(&mut self, world: &W) {
+        // v1.0 second gap round R12d: the enderman's target table holds this
+        // goal now (`mob::hostile`).
+        if super::mob::hostile::registered(MobKind::Enderman) {
+            return;
+        }
         let mites: Vec<DVec3> = self
             .mobs
             .iter()
@@ -185,6 +207,7 @@ impl Entities {
                 .filter(|&&p| super::mob::line_of_sight(world, eye, p + DVec3::Y * EYE_HEIGHT))
                 .min_by(|a, b| a.distance_squared(m.pos).total_cmp(&b.distance_squared(m.pos)))
                 .copied();
+            m.hunt_eye = EYE_HEIGHT;
         }
     }
 
@@ -204,6 +227,7 @@ impl Entities {
             attacker,
             damage: ENDERMAN_DAMAGE,
             knockback: dir * 4.0 + DVec3::Y * 2.0,
+            melee: true,
         });
     }
 }

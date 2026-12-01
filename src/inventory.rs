@@ -5,28 +5,80 @@
 use crate::enchant::{self, Enchants};
 use crate::item::{ArmorPiece, Item};
 
+pub mod clicks;
 pub mod components;
 use components::{Payload, StackPayload, Trim};
 
 pub const HOTBAR_SLOTS: usize = 9;
 pub const SLOTS: usize = 36;
-/// Plain UTF-8 bytes kept inline so [`Stack`] remains cheap to copy.
-pub const STACK_NAME_MAX: usize = 64;
+/// Java's `Inventory.SLOT_OFFHAND`: the off-hand as a hand slot
+/// ([`Inventory::get`], [`Inventory::wear`], [`Inventory::slot_mut`]).
+pub const OFFHAND: usize = 40;
+/// The most UTF-8 bytes a name may take. v1.0 R15b (AUT-04b): Java's anvil
+/// takes 50 UTF-16 units (`AnvilMenu.MAX_NAME_LENGTH`), at most three bytes
+/// each, so any name it allows fits (the old inline form kept 64).
+pub const STACK_NAME_MAX: usize = 150;
 
-/// A stack's custom display name. Java stores a rich text component; this
-/// compact clone keeps up to 64 UTF-8 bytes and preserves them through saves
-/// and item transforms.
+/// v1.0 second gap round R7c (GEN-06): Java's `item_name` component
+/// (`DataComponents.ITEM_NAME`), a stack's own default name: shown in place
+/// of the item's name unless a custom name is set, not italic, and no bar
+/// to the map tooltip's "Id" line (`MapId.addToTooltip` tests
+/// `CUSTOM_NAME` only). Loot's `set_name` with `target: item_name` writes
+/// it. It keeps the translation key, interned with its English text (a
+/// few per world: the abandoned camp maps' eight).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct StackName {
-    len: u8,
-    bytes: [u8; STACK_NAME_MAX],
-}
+pub struct ItemName(&'static (String, String));
 
-impl Default for StackName {
-    fn default() -> Self {
-        Self { len: 0, bytes: [0; STACK_NAME_MAX] }
+impl ItemName {
+    /// The name with translation key `key` (`[a-z0-9_.]`, at most 96
+    /// bytes); `None` for anything else.
+    pub fn new(key: &str) -> Option<Self> {
+        let ok = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'.';
+        if key.is_empty() || key.len() > 96 || !key.bytes().all(ok) {
+            return None;
+        }
+        static TABLE: std::sync::OnceLock<std::sync::Mutex<Vec<&'static (String, String)>>> =
+            std::sync::OnceLock::new();
+        let mut table = TABLE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(&found) = table.iter().find(|e| e.0 == key) {
+            return Some(Self(found));
+        }
+        let entry: &'static (String, String) = Box::leak(Box::new((key.to_owned(), english(key))));
+        table.push(entry);
+        Some(Self(entry))
+    }
+
+    /// The translation key (`filled_map.bamboo_camp_map`).
+    pub fn key(self) -> &'static str {
+        &self.0.0
+    }
+
+    /// The English text (`Bamboo Camp Map`).
+    pub fn text(self) -> &'static str {
+        &self.0.1
     }
 }
+
+/// English for an `item_name` key: Java's `en_us` text for the keys loot
+/// sets (each word of the key's last part, capitalised: the camp maps'
+/// `filled_map.<biome>_camp_map`).
+fn english(key: &str) -> String {
+    let last = key.rsplit('.').next().unwrap_or(key);
+    last.split('_').filter(|w| !w.is_empty()).map(|w| w[..1].to_uppercase() + &w[1..]).collect::<Vec<_>>().join(" ")
+}
+
+/// A stack's custom display name. Java stores a rich text component; this
+/// keeps the plain text through saves and item transforms. v1.0 R15b: the
+/// text is interned (one copy of each distinct name for the session), so
+/// [`Stack`] stays cheap to copy whatever the name's length; equal names
+/// are equal handles.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct StackName(u32);
+
+/// The interned names: the text of each handle (handle `n` is entry
+/// `n - 1`; 0 is no name) and the handle of each text.
+type NameTable = (Vec<&'static str>, rustc_hash::FxHashMap<&'static str, u32>);
+static NAMES: std::sync::LazyLock<std::sync::RwLock<NameTable>> = std::sync::LazyLock::new(Default::default);
 
 impl StackName {
     pub fn new(text: &str) -> Option<Self> {
@@ -36,19 +88,34 @@ impl StackName {
         if text.len() > STACK_NAME_MAX {
             return None;
         }
-        let mut name = Self { len: text.len() as u8, ..Self::default() };
-        name.bytes[..text.len()].copy_from_slice(text.as_bytes());
-        Some(name)
+        if let Some(&id) = NAMES.read().unwrap_or_else(|e| e.into_inner()).1.get(text) {
+            return Some(Self(id));
+        }
+        let mut names = NAMES.write().unwrap_or_else(|e| e.into_inner());
+        if let Some(&id) = names.1.get(text) {
+            return Some(Self(id));
+        }
+        // Names are few (typed at anvils, read from saves) and live for the
+        // session.
+        let text: &'static str = Box::leak(text.to_owned().into_boxed_str());
+        names.0.push(text);
+        let id = names.0.len() as u32;
+        names.1.insert(text, id);
+        Some(Self(id))
     }
 
-    pub fn as_str(&self) -> Option<&str> {
-        (self.len > 0).then(|| std::str::from_utf8(&self.bytes[..self.len as usize]).expect("StackName is valid UTF-8"))
+    pub fn as_str(&self) -> Option<&'static str> {
+        if self.0 == 0 {
+            return None;
+        }
+        NAMES.read().unwrap_or_else(|e| e.into_inner()).0.get(self.0 as usize - 1).copied()
     }
 
     fn to_hex(self) -> String {
         const HEX: &[u8; 16] = b"0123456789abcdef";
-        let mut out = String::with_capacity(self.len as usize * 2);
-        for &byte in &self.bytes[..self.len as usize] {
+        let text = self.as_str().unwrap_or("");
+        let mut out = String::with_capacity(text.len() * 2);
+        for &byte in text.as_bytes() {
             out.push(HEX[(byte >> 4) as usize] as char);
             out.push(HEX[(byte & 15) as usize] as char);
         }
@@ -65,12 +132,11 @@ impl StackName {
             b'A'..=b'F' => Some(b - b'A' + 10),
             _ => None,
         };
-        let mut name = Self { len: (text.len() / 2) as u8, ..Self::default() };
-        for i in 0..name.len as usize {
-            name.bytes[i] = nibble(text.as_bytes()[i * 2])? << 4 | nibble(text.as_bytes()[i * 2 + 1])?;
+        let mut bytes = Vec::with_capacity(text.len() / 2);
+        for pair in text.as_bytes().chunks(2) {
+            bytes.push(nibble(pair[0])? << 4 | nibble(pair[1])?);
         }
-        std::str::from_utf8(&name.bytes[..name.len as usize]).ok()?;
-        Some(name)
+        Self::new(std::str::from_utf8(&bytes).ok()?)
     }
 }
 
@@ -83,7 +149,8 @@ pub struct Stack {
     /// Enchantments (an enchanted book's are the ones it stores).
     pub enchants: Enchants,
     /// Java's anvil prior-work penalty: levels added to the next anvil use.
-    pub repair_cost: u16,
+    /// v1.0 R15b (AUT-04b): Java's int (it stops at `Integer.MAX_VALUE`).
+    pub repair_cost: u32,
     /// A plain custom display name (Java uses a styled text component).
     pub name: StackName,
     /// Item-specific component payload: captured creature data (bucket variant/
@@ -102,6 +169,8 @@ pub struct Stack {
     /// The interned variable-size component: bundle contents, book content
     /// or banner patterns (see [`components`]). `None` is the item default.
     pub payload: Option<StackPayload>,
+    /// v1.0 second gap round R7c: Java's `item_name` ([`ItemName`]).
+    pub item_name: Option<ItemName>,
 }
 
 /// Java's `LodestoneTracker` (always `tracked`, as a lodestone makes it):
@@ -147,6 +216,7 @@ impl Stack {
             hive: None,
             trim: None,
             payload: None,
+            item_name: None,
         }
     }
 
@@ -165,6 +235,7 @@ impl Stack {
             && self.hive == other.hive
             && self.trim == other.trim
             && self.payload == other.payload
+            && self.item_name == other.item_name
     }
 
     /// This stack with `payload` interned into its payload slot (an item
@@ -237,6 +308,12 @@ impl Stack {
         {
             return crate::item::lingering_name(p);
         }
+        // R7c: Java's `item_name` stands in for the item's name.
+        if self.name.as_str().is_none()
+            && let Some(name) = self.item_name
+        {
+            return name.text();
+        }
         // `WrittenBookItem.getName`: the title; the ominous banner's `item_name`.
         if self.name.as_str().is_none() {
             if let Some(book) = crate::content::books::written(self)
@@ -247,6 +324,10 @@ impl Stack {
             if crate::content::banner_patterns::is_ominous(self) {
                 return crate::content::banner_patterns::OMINOUS_NAME;
             }
+            // R15c (AUT-04c): Java's names for the pattern items.
+            if let Some(title) = crate::content::banner_patterns::pattern_item_title(self.item) {
+                return title;
+            }
         }
         // `CompassItem.getName`.
         self.name
@@ -255,6 +336,15 @@ impl Stack {
     }
 
     /// Remaining durability as a fraction, for tools that have been used.
+    /// `ItemStack.hasFoil`: the enchantment glint, on enchanted stacks
+    /// (and enchanted books' stored enchantments), lodestone compasses and
+    /// the items Java always draws with it (written books, the enchanted
+    /// golden apple, the experience bottle, the Nether star, the End
+    /// crystal). Slots, held and dropped items all draw it.
+    pub fn has_foil(&self) -> bool {
+        !self.enchants.is_empty() || self.item.has_glint() || self.lodestone.is_some()
+    }
+
     pub fn wear(&self) -> Option<f32> {
         let max = self.item.durability()?;
         (self.damage > 0).then(|| 1.0 - self.damage as f32 / max as f32)
@@ -302,7 +392,16 @@ impl Inventory {
     }
 
     pub fn get(&self, slot: usize) -> Option<Stack> {
+        // v1.0 final track F1: Java's off-hand index (`Inventory.SLOT_OFFHAND`).
+        if slot == OFFHAND {
+            return self.offhand;
+        }
         self.slots[slot]
+    }
+
+    /// The stack in `slot`, the off-hand at [`OFFHAND`].
+    pub fn slot_mut(&mut self, slot: usize) -> &mut Option<Stack> {
+        if slot == OFFHAND { &mut self.offhand } else { &mut self.slots[slot] }
     }
 
     /// Java's swap-item-with-offhand action: the selected hotbar stack and
@@ -357,12 +456,12 @@ impl Inventory {
     /// `true` if that broke it (the slot is then empty). Non-tools are
     /// untouched.
     pub fn wear(&mut self, slot: usize, uses: u16) -> bool {
-        let Some(s) = &mut self.slots[slot] else { return false };
+        let Some(s) = self.slot_mut(slot) else { return false };
         let Some(max) = s.item.durability() else { return false };
         let uses = (0..uses).filter(|_| enchant::wears(s.enchants, false, enchant::roll())).count() as u16;
         s.damage = s.damage.saturating_add(uses);
         if s.damage >= max {
-            self.slots[slot] = None;
+            *self.slot_mut(slot) = None;
             return true;
         }
         false
@@ -492,10 +591,22 @@ impl Inventory {
     /// of it, at least one use; unbreaking skips some). Returns the pieces
     /// that broke.
     pub fn wear_armor(&mut self, damage: f32) -> Vec<Item> {
+        self.wear_armor_by(damage, false)
+    }
+
+    /// v1.0 second gap round R3: [`Inventory::wear_armor`] for a hit whose
+    /// damage type is `#is_fire` when `fire` (`LivingEntity.doHurtEquipment`):
+    /// a piece whose `DAMAGE_RESISTANT` resists fire (netherite armor,
+    /// `fireResistant()`) isn't worn by it (`ItemStack.canBeHurtBy`), and
+    /// the elytra (`Equippable.damageOnHurt` false) is never worn by a hit.
+    pub fn wear_armor_by(&mut self, damage: f32, fire: bool) -> Vec<Item> {
         let uses = ((damage / 4.0) as u16).max(1);
         let mut broken = Vec::new();
         for slot in &mut self.armor {
             let Some(s) = slot else { continue };
+            if s.item == crate::content::elytra::ELYTRA || fire && s.item.fire_resistant() {
+                continue;
+            }
             let Some(max) = s.item.durability() else { continue };
             let worn = (0..uses).filter(|_| enchant::wears(s.enchants, true, enchant::roll())).count() as u16;
             s.damage = s.damage.saturating_add(worn);
@@ -609,8 +720,9 @@ impl Inventory {
 /// then the `entity_data` component), or `-` for nothing. Optional trailing
 /// fields follow, written up to the last one present with `~` for an absent
 /// one: a lodestone compass's target, the map id, the hive payload, the
-/// armor trim (`pattern.material`) and the interned payload (unpadded
-/// base64 JSON). Fields are only ever appended, so every older string loads.
+/// armor trim (`pattern.material`), the interned payload (unpadded
+/// base64 JSON) and (R7c) the `item_name` translation key. Fields are only
+/// ever appended, so every older string loads.
 pub fn stack_to_string(stack: Option<Stack>) -> String {
     match stack {
         None => "-".to_string(),
@@ -623,7 +735,8 @@ pub fn stack_to_string(stack: Option<Stack>) -> String {
                 || s.map_id.is_some()
                 || s.hive.is_some()
                 || s.trim.is_some()
-                || s.payload.is_some() =>
+                || s.payload.is_some()
+                || s.item_name.is_some() =>
         {
             let mut text = format!(
                 "{}:{}:{}:{}:{}:{}:{}",
@@ -641,6 +754,7 @@ pub fn stack_to_string(stack: Option<Stack>) -> String {
                 s.hive.map(|h| h.to_hex()),
                 s.trim.map(Trim::to_field),
                 s.payload.map(|p| p.field().to_owned()),
+                s.item_name.map(|n| n.key().to_owned()),
             ];
             if let Some(last) = tail.iter().rposition(Option::is_some) {
                 for field in &tail[..=last] {
@@ -666,7 +780,7 @@ pub fn stack_from_str(text: &str) -> Option<Option<Stack>> {
     let count: u8 = fields.next()?.parse().ok()?;
     let damage: u16 = fields.next().map_or(Some(0), |d| d.parse().ok())?;
     let enchants = fields.next().map_or(Some(Enchants::NONE), Enchants::from_hex)?;
-    let repair_cost: u16 = fields.next().map_or(Some(0), |d| d.parse().ok())?;
+    let repair_cost: u32 = fields.next().map_or(Some(0), |d| d.parse().ok())?;
     let name = fields.next().map_or(Some(StackName::default()), StackName::from_hex)?;
     let entity_data = fields.next().map_or(Some(0), |d| d.parse().ok())?;
     let lodestone = match fields.next() {
@@ -690,6 +804,10 @@ pub fn stack_from_str(text: &str) -> Option<Option<Stack>> {
         Some("~") | None => None,
         Some(s) => Payload::from_field(s)?,
     };
+    let item_name = match fields.next() {
+        Some("~") | None => None,
+        Some(s) => Some(ItemName::new(s)?),
+    };
     if fields.next().is_some() {
         return None;
     }
@@ -711,6 +829,7 @@ pub fn stack_from_str(text: &str) -> Option<Option<Stack>> {
         hive,
         trim,
         payload,
+        item_name,
     }))
 }
 
@@ -870,6 +989,26 @@ mod tests {
         assert_eq!(inv.slots[24].unwrap().display_name(), "Miner's \u{2728}");
         assert_eq!(Inventory::deserialize(&inv.serialize()), Some(inv));
         assert!(Stack::new(Item::DIAMOND, 1).with_name(&"x".repeat(STACK_NAME_MAX + 1)).is_none());
+    }
+
+    /// v1.0 R15b (AUT-04b): every name Java's anvil takes (50 UTF-16 units,
+    /// here 150 bytes of three-byte characters) fits and saves, and the
+    /// prior-work penalty is an int that doubles up to `Integer.MAX_VALUE`.
+    #[test]
+    fn long_names_and_large_penalties_survive_saves_and_anvils() {
+        let name = "\u{6f22}".repeat(50);
+        assert_eq!(crate::enchant::valid_anvil_name(&name).as_deref(), Some(name.as_str()));
+        assert!(crate::enchant::valid_anvil_name(&"\u{6f22}".repeat(51)).is_none());
+        let mut inv = Inventory::default();
+        inv.slots[0] = Stack::new(Item::DIAMOND, 1).with_name(&name).map(|s| Stack { repair_cost: 1 << 30, ..s });
+        let back = Inventory::deserialize(&inv.serialize()).unwrap();
+        assert_eq!(back, inv);
+        assert_eq!(back.slots[0].unwrap().name.as_str(), Some(name.as_str()));
+        assert_eq!(StackName::new(&name), StackName::new(&name.clone()), "equal names are one handle");
+        let sword = Item::tool(ToolKind::Sword, Tier::Diamond);
+        let worn = Stack { damage: 500, repair_cost: 1 << 30, ..Stack::new(sword, 1) };
+        let repaired = crate::enchant::anvil_menu(worn, Some(Stack::new(Item::DIAMOND, 1)), None, true).unwrap();
+        assert_eq!(repaired.output.repair_cost, i32::MAX as u32);
     }
 
     #[test]

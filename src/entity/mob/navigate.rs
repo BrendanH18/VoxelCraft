@@ -26,7 +26,13 @@ impl MobKind {
 
     /// `RandomStrollGoal.interval`: the mean ticks between stroll starts.
     pub(crate) fn stroll_interval(self) -> f32 {
-        if self == MobKind::Strider { 60.0 } else { 120.0 }
+        match self {
+            MobKind::Strider => 60.0,
+            // v1.0 second gap round R8c: `SilverfishMergeWithStoneGoal`
+            // is a `RandomStrollGoal(1.0, 10)`.
+            MobKind::Silverfish => 10.0,
+            _ => 120.0,
+        }
     }
 
     /// Swims at the surface: Java's `FloatGoal` or brain `Swim` mobs, and the
@@ -67,6 +73,8 @@ impl MobKind {
                 | MobKind::Turtle
                 | MobKind::Hoglin
                 | MobKind::Strider
+                // R10 (MOB-02b): `Bee extends Animal`.
+                | MobKind::Bee
         )
     }
 
@@ -202,6 +210,13 @@ impl MobKind {
             K::Wolf | K::Goat => m.with(T::PowderSnow, -1.0).with(T::OnTopOfPowderSnow, -1.0),
             K::Fox => m.with(T::DamagingInNeighbor, 0.0).with(T::Damaging, 0.0),
             K::Parrot => m.with(T::FireInNeighbor, -1.0).with(T::Fire, -1.0).with(T::Cocoa, -1.0),
+            // R10 (MOB-02b): `Bee`'s constructor.
+            K::Bee => m
+                .with(T::Fire, -1.0)
+                .with(T::Water, -1.0)
+                .with(T::WaterBorder, 16.0)
+                .with(T::Cocoa, -1.0)
+                .with(T::Fence, -1.0),
             K::Blaze => m.with(T::Water, -1.0).with(T::Lava, 8.0).with(T::FireInNeighbor, 0.0).with(T::Fire, 0.0),
             K::Strider => m.with(T::Water, -1.0).with(T::Lava, 0.0).with(T::FireInNeighbor, 0.0).with(T::Fire, 0.0),
             K::Enderman => m.with(T::Water, -1.0),
@@ -242,6 +257,11 @@ impl Mob {
             .kind
             .nav_caps((shape.half_width * 2.0) as f32, shape.height as f32)
             .follow_range(self.follow_range() as f32);
+        // R10 (MOB-02b): `Bee.createNavigation`'s `setRequiredPathLength(48)`
+        // (`getMaxPathLength` is the larger of it and the follow range).
+        if self.kind == MobKind::Bee {
+            caps = caps.follow_range(self.follow_range().max(48.0) as f32);
+        }
         if hunting {
             let id = match self.difficulty {
                 crate::simulation::difficulty::Difficulty::Peaceful => 0,
@@ -253,6 +273,21 @@ impl Mob {
             caps.max_fall = (spare.max(0) as f32 + 3.0).floor() as i32;
         }
         // `FollowOwnerGoal.start` sets the water malus to 0 until it stops.
+        // v1.0 gap Track 2: `Zombie.setCanBreakDoors` sets
+        // `navigation.setCanOpenDoors`, so its paths go through closed
+        // wooden doors (which its door goal then breaks).
+        if super::door_break::zombie_family(self.kind) && self.attrs.can_break_doors {
+            caps.can_open_doors = true;
+        }
+        // R13b: `Vindicator.customServerAiStep`: `setCanOpenDoors(isRaided)`.
+        if self.kind == MobKind::Vindicator && self.illager.as_ref().is_some_and(|s| s.raider.raided) {
+            caps.can_open_doors = true;
+        }
+        // R12b: `MoveThroughVillageGoal.canUse` leaves the navigation able to
+        // open doors.
+        if self.zombie_goals().is_some_and(|z| z.opens_doors) {
+            caps.can_open_doors = true;
+        }
         if self.goals.water_free {
             caps.malus = caps.malus.with(PathType::Water, 0.0);
         }
@@ -293,11 +328,16 @@ impl Mob {
         let wanted = self.nav.tick(world, &caps, &mover);
         // `followThePath` sets the move control's wanted position; swimmers
         // steer by it in `swim`.
-        if self.kind.java_swimmer() {
+        // R12e: so does a drowned's (`DrownedMoveControl`, in water); R11f:
+        // and the parrot's `FlyingMoveControl` and the rabbit's
+        // `RabbitMoveControl`.
+        if self.kind.java_swimmer() || matches!(self.kind, MobKind::Drowned | MobKind::Parrot | MobKind::Rabbit) {
             self.set_wanted(wanted, speed);
         }
         let wanted = wanted?;
+        // R11f: the rabbit's move control turns it (`mob::rabbit`).
         if caps.evaluator == Evaluator::Fly
+            || self.kind == MobKind::Rabbit
             || (matches!(caps.evaluator, Evaluator::Swim { .. }) || caps.evaluator.amphibious()) && self.in_water
         {
             self.pathing = true;
@@ -371,9 +411,19 @@ impl Mob {
         }
         // `WallClimberNavigation`: past the path's end, keep pushing toward
         // the destination so the horizontal collision starts a climb.
+        // R12c: Java's `tick` stops only within the mob's width of the
+        // target block's centre (3D), or once above that block and within
+        // its width of the centre of the block at the target's level under
+        // it, so a target straight up a wall is climbed to.
         if matches!(self.kind, MobKind::Spider | MobKind::CaveSpider) {
+            let width = self.shape().half_width * 2.0;
+            let cell = goal.floor();
+            let centre = |c: DVec3| c + DVec3::splat(0.5);
+            let level = DVec3::new(self.pos.x.floor(), cell.y, self.pos.z.floor());
+            let arrived = centre(cell).distance_squared(self.pos) < width * width
+                || self.pos.y > cell.y && centre(level).distance_squared(self.pos) < width * width;
             let flat = (goal - self.pos) * DVec3::new(1.0, 0.0, 1.0);
-            if flat.length_squared() > (self.shape().half_width * 2.0).powi(2) {
+            if !arrived {
                 return Some(flat.normalize_or(DVec3::X));
             }
         }
@@ -412,6 +462,17 @@ impl Mob {
             }
             return 0.0;
         }
+        // R8c: `Silverfish.getWalkTargetValue`: 10 over a block it can
+        // hide in (`InfestedBlock.isCompatibleHostBlock`), else a monster's.
+        if self.kind == MobKind::Silverfish
+            && world.block(p - IVec3::Y).is_some_and(|b| crate::world::infested::infested(b).is_some())
+        {
+            return 10.0;
+        }
+        // R10: `Bee.getWalkTargetValue`: air 10, anything else 0.
+        if self.kind == MobKind::Bee {
+            return if world.block(p) == Some(Block::AIR) { 10.0 } else { 0.0 };
+        }
         // `Turtle.getWalkTargetValue`: water unless heading home, then sand.
         if self.kind == MobKind::Turtle {
             if !self.turtle_going_home() && world.block(p).is_some_and(Block::holds_water) {
@@ -422,8 +483,9 @@ impl Mob {
             }
         }
         let animal = self.kind.is_animal();
-        // `Warden.getWalkTargetValue` is 0 everywhere.
-        if !animal && !self.kind.is_hostile() || self.kind == MobKind::Warden {
+        // `Warden.getWalkTargetValue` and (R12d) `Enderman.getWalkTargetValue`
+        // are 0 everywhere.
+        if !animal && !self.kind.is_hostile() || matches!(self.kind, MobKind::Warden | MobKind::Enderman) {
             return 0.0;
         }
         // `Guardian.getWalkTargetValue`: water scores 10 plus the light cost.
@@ -465,9 +527,25 @@ impl Mob {
         v: i32,
         land: bool,
     ) -> Option<IVec3> {
+        self.random_pos_by(world, rng, h, v, land, |p| f64::from(self.walk_value(world, ctx, p)))
+    }
+
+    /// [`Mob::random_pos`] with its own `scorer` (`RandomPos.generateRandomPos`
+    /// keeps the best of ten spots, from negative infinity with a strict
+    /// comparison, so a spot every score refuses gives nothing; v1.0 second
+    /// gap round R12b: `MoveThroughVillageGoal`'s village scorer).
+    pub(crate) fn random_pos_by<W: MobWorld + ?Sized>(
+        &self,
+        world: &W,
+        rng: &mut Rng,
+        h: i32,
+        v: i32,
+        land: bool,
+        scorer: impl Fn(IVec3) -> f64,
+    ) -> Option<IVec3> {
         let caps = self.caps(false);
         let restrict = self.restricted(h);
-        let mut best: Option<(f32, IVec3)> = None;
+        let mut best: Option<(f64, IVec3)> = None;
         for _ in 0..10 {
             let dx = rng.next_int((2 * h + 1) as u32) as i32 - h;
             let dy = rng.next_int((2 * v + 1) as u32) as i32 - v;
@@ -494,8 +572,8 @@ impl Mob {
             }
             // Java starts from negative infinity with a strict comparison, so
             // a strider in lava never picks dry land.
-            let value = self.walk_value(world, ctx, p);
-            if value > best.map_or(f32::NEG_INFINITY, |(b, _)| b) {
+            let value = scorer(p);
+            if value > best.map_or(f64::NEG_INFINITY, |(b, _)| b) {
                 best = Some((value, p));
             }
         }
@@ -621,7 +699,9 @@ impl Mob {
     /// Mobs idle for 100 ticks (`noActionTime`: no player within 32 blocks
     /// and unhurt) stop strolling.
     pub(crate) fn try_stroll<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx, rng: &mut Rng) -> bool {
-        if self.idle >= 5.0
+        // R13b: `checkNoActionTime`'s 100 on Java's count (a raider's
+        // three a tick).
+        if crate::entity::raid::no_action_time(self) >= 100
             || !self.caps(false).evaluator.can_update(&self.mover(self.stroll_speed()), self.caps(false).can_float)
         {
             return false;
@@ -690,11 +770,14 @@ impl Mob {
     /// stand on (`PathNavigation`), anything below but air
     /// (`AmphibiousPathNavigation`, for axolotls and turtles), or not a solid
     /// cube itself (`WaterBoundPathNavigation`).
-    fn stable_destination<W: MobWorld + ?Sized>(&self, world: &W, p: IVec3) -> bool {
+    pub(crate) fn stable_destination<W: MobWorld + ?Sized>(&self, world: &W, p: IVec3) -> bool {
         match self.kind {
             // `TurtlePathNavigation`: water while travelling.
             MobKind::Turtle if self.turtle_travelling() => world.block(p).is_some_and(Block::is_water),
-            MobKind::Axolotl | MobKind::Turtle => world.block(p - IVec3::Y).is_some_and(|b| b != Block::AIR),
+            // `AmphibiousPathNavigation` (R12e: the drowned's too).
+            MobKind::Axolotl | MobKind::Turtle | MobKind::Drowned => {
+                world.block(p - IVec3::Y).is_some_and(|b| b != Block::AIR)
+            }
             _ if matches!(self.caps(false).evaluator, Evaluator::Swim { .. }) => {
                 world.block(p).is_some_and(|b| !(b.is_solid() && b.is_opaque()))
             }

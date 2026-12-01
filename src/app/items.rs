@@ -33,15 +33,17 @@ impl Game {
     pub(super) fn update_items(&mut self) {
         self.spawn_world_drops();
         for cell in std::mem::take(&mut self.world.brews_done) {
-            // Java's brewing stand bubbling as a brew finishes.
+            // Level event 1035: `BREWING_STAND_BREW`, `BLOCKS`, 1, 1 (R16:
+            // its own event).
             let at = cell.as_dvec3() + DVec3::splat(0.5);
-            // The brewing stand's bubbling is `BLOCKS` in Java.
-            self.audio.play_in(SoundSource::Blocks, crate::audio::sounds::Sound::Swim, Some(at), 0.5, (1.6, 1.9));
+            self.audio.play_event(voxelcraft::event_cues::Cue::BrewingStandBrew, Some(at), None);
         }
         for stack in self.session.inventory.take_spill() {
             self.mobs.entities.throw(stack, self.session.player.eye(), self.session.player.forward().as_dvec3());
         }
-        if !self.session.vitals.is_dead() {
+        // A player watching the End credits isn't in the level to touch
+        // items (v1.0 gap Track 8e).
+        if !self.session.vitals.is_dead() && self.credits.is_none() {
             self.pick_up_items();
         }
         let session = &self.session;
@@ -123,14 +125,6 @@ impl Game {
             if self.session.vitals.is_dead() || self.session.sleeping.is_some() {
                 return;
             }
-            // `ThrownEnderpearl` plays the landing sound as `PLAYERS`.
-            self.audio.play_in(
-                SoundSource::Players,
-                Sound::Teleport,
-                Some(self.session.player.pos + DVec3::Y),
-                0.8,
-                (0.9, 1.1),
-            );
             self.session.player.pos = pos;
             self.session.player.vel = DVec3::ZERO;
             self.session.vitals.reset_fall();
@@ -139,17 +133,24 @@ impl Game {
         } else if let Some(bot) = self.agents.by_id_mut(owner)
             && bot.active
         {
-            let from = bot.agent.session.player.pos;
-            if bot.agent.pearl_teleport(pos, &mut self.mobs.entities) {
-                self.audio.play_in(SoundSource::Players, Sound::Teleport, Some(from + DVec3::Y), 0.8, (0.9, 1.1));
-            }
+            bot.agent.pearl_teleport(pos, &mut self.mobs.entities);
         }
-        self.audio.play_in(SoundSource::Players, Sound::Teleport, Some(pos + DVec3::Y), 0.8, (0.9, 1.1));
+        // `ThrownEnderpearl.playSound`: `PLAYER_TELEPORT` where it landed,
+        // `PLAYERS`, 1, 1 (R16: its own event, once).
+        self.audio.play_event(voxelcraft::event_cues::Cue::PlayerTeleport, Some(pos), None);
     }
 
     /// Q: drops one of the selected item, or the whole stack with Ctrl.
     /// With the inventory open, drops from the slot under the mouse.
     pub(super) fn drop_selected(&mut self, whole_stack: bool) {
+        // v1.0 final track F1: a guest's drop key over a slot (`THROW`).
+        if self.lan.client.is_some()
+            && self.inventory_open
+            && let Some(code) = self.slot_under_cursor().and_then(super::lan::encode_slot)
+        {
+            self.lan_command(&format!("slot_throw {code} {}", whole_stack as u8));
+            return;
+        }
         if self.lan.client.is_some() {
             self.lan_command(if whole_stack { "drop_stack" } else { "drop" });
             return;
@@ -166,15 +167,10 @@ impl Game {
                     return;
                 }
                 // v0.17 Track D2: over a storage slot the drop key throws
-                // from it, with nothing held (`THROW`).
+                // from it, with nothing held (`THROW`); v1.0 final track
+                // F1: any slot of any screen.
                 Some(s) => {
-                    if let Some(slot) = super::screen::storage_slot(s) {
-                        self.with_screen(|screen| {
-                            if let Some(mut storage) = screen.storage() {
-                                storage.throw(slot, whole_stack);
-                            }
-                        });
-                    }
+                    self.with_screen(|screen| screen.throw_slot(s, whole_stack));
                     return;
                 }
                 None => return,
@@ -195,25 +191,12 @@ impl Game {
     /// swaps that slot with hotbar slot `hotbar` (`SWAP`). Returns whether
     /// a slot was under the mouse.
     pub(super) fn swap_under_cursor(&mut self, hotbar: usize) -> bool {
-        // v0.18 Track 4: `SWAP` on a creative cell puts a full stack of it
-        // in that hotbar slot; an empty cell does nothing.
-        match self.slot_under_cursor() {
-            Some(super::hud::SlotRef::Palette(s)) => {
-                self.session.inventory.slots[hotbar] = Some(Stack { count: s.max(), ..s });
-                return true;
-            }
-            Some(super::hud::SlotRef::PaletteEmpty | super::hud::SlotRef::Destroy) => return true,
-            _ => {}
+        // v1.0 final track F1: every slot of every screen, for the host
+        // and LAN guests (`clicks::swap_slot`).
+        if self.slot_under_cursor().is_none() {
+            return false;
         }
-        let Some(slot) = self.slot_under_cursor().and_then(super::screen::storage_slot) else { return false };
-        self.with_screen(|screen| match screen.storage() {
-            Some(mut storage) => storage.swap(slot, hotbar),
-            None => {
-                if let voxelcraft::session::storage::StorageSlot::Inventory(i) = slot {
-                    voxelcraft::session::storage::swap_in_inventory(&mut screen.session.inventory, i, hotbar);
-                }
-            }
-        });
+        self.swap_slot_under_cursor(Some(hotbar));
         true
     }
 
@@ -234,61 +217,120 @@ impl Game {
     /// Spinning, bobbing models for nearby dropped items: a small cube for
     /// blocks, a flat icon for everything else, with extra copies for
     /// bigger stacks.
-    pub(super) fn item_models(&self, alpha: f64) -> Vec<BlockModel> {
+    pub(super) fn item_models(&self, alpha: f64, camera: DVec3) -> Vec<BlockModel> {
         let mut out = Vec::new();
         for item in &self.mobs.entities.items {
             if item.pos.distance_squared(self.session.player.pos) > DRAW_DIST * DRAW_DIST {
                 continue;
             }
-            let block = crate::world::copper_golem_statue::item_model(item.stack)
-                .or_else(|| item.stack.item.block())
-                .filter(|b| !b.flat_icon());
-            let icon = match block {
-                Some(_) => None,
-                None => item
-                    .stack
-                    .item
-                    .block()
-                    .map(|b| b.info().tex[0])
-                    .or_else(|| item.stack.item.dial_layer(self.dial_of(&self.session.player).for_stack(&item.stack)))
-                    .or_else(|| item.stack.item.icon_layer()),
-            };
-            let size = if block.is_some() { 0.25 } else { 0.5 };
-            let spin = item.age + item.phase;
-            let bob = 0.1 + 0.07 * (item.age * 2.0 + item.phase).sin() as f64;
-            let sky_light = crate::entity::sky_light(&self.world, item.pos + DVec3::Y * 0.25);
-            let block_light = self.torch_light(item.pos + DVec3::Y * 0.25);
-            let copies = match item.stack.count {
-                1 => 1,
-                2..=16 => 2,
-                17..=32 => 3,
-                _ => 4,
-            };
-            for i in 0..copies {
-                // Copies sit a little apart, the same way every frame.
-                let k = i as f64;
-                let offset = DVec3::new((k * 2.3).sin(), 0.0, (k * 1.7).cos()) * 0.06 * k.min(1.0);
-                let min = item.previous_pos.lerp(item.pos, alpha)
-                    + offset
-                    + DVec3::new(-size / 2.0, bob + k * 0.03, -size / 2.0);
-                out.push(BlockModel {
-                    patterns: None,
-                    lid: None,
-                    min,
-                    size: size as f32,
-                    block: block.unwrap_or(Block::AIR),
-                    sky_light,
-                    block_light,
-                    yaw: spin,
-                    icon,
-                    orient: None,
-                    tint: voxelcraft::entity::wolf_armor::item_tint_bytes(item.stack),
-                });
+            let pos = item.previous_pos.lerp(item.pos, alpha);
+            // `ItemEntityRenderer`: `sin(ageInTicks / 10 + bobOffs) * 0.1 + 0.1`.
+            let bob = 0.1 + 0.1 * (item.age * 2.0 + item.phase).sin() as f64;
+            let light = pos + DVec3::Y * 0.25;
+            self.dropped_models(item.stack, pos, item.age + item.phase, bob, camera, light, &mut out);
+        }
+        // R14 (PRO-07): `VaultRenderer`: the display item at (0.5, 0.4, 0.5)
+        // of the vault, turning 10 degrees a tick (`VaultClientData`).
+        let spin = (self.started.elapsed().as_secs_f64() * 200.0).to_radians().rem_euclid(std::f64::consts::TAU) as f32;
+        for (p, stack) in self.world.vault_displays() {
+            let pos = p.as_dvec3() + DVec3::new(0.5, 0.4, 0.5);
+            if pos.distance_squared(self.session.player.pos) <= DRAW_DIST * DRAW_DIST {
+                // Lit as the vault's block is (`lightCoords`): from the open
+                // cell above, not the vault's own solid cell.
+                let light = p.as_dvec3() + DVec3::new(0.5, 1.5, 0.5);
+                self.dropped_models(stack, pos, spin, 0.0, camera, light, &mut out);
             }
+        }
+        // v1.0 gap track 6: `--item-review`'s staged item, at rest.
+        if let Some((stack, pos, spin)) = self.item_review_drop() {
+            self.dropped_models(stack, pos, spin, 0.0, camera, pos + DVec3::Y * 0.25, &mut out);
         }
         out
     }
+
+    /// The models of a dropped `stack` lying at `pos`, turned `spin` and
+    /// raised `bob` (with copies for bigger stacks). As Java's
+    /// `ItemEntityRenderer` places them, the model's lowest point (its
+    /// bounding box's) hovers 1/16 above the item's feet before the bob.
+    #[allow(clippy::too_many_arguments)]
+    fn dropped_models(
+        &self,
+        stack: Stack,
+        pos: DVec3,
+        spin: f32,
+        bob: f64,
+        camera: DVec3,
+        light: DVec3,
+        out: &mut Vec<BlockModel>,
+    ) {
+        // v1.0 gap track 6b: beds, banners, the shield and two plants
+        // drawn with their 3D model's ground transform.
+        let mesh = voxelcraft::content::item_models::mesh(&stack)
+            .map(|m| m.lowest(voxelcraft::content::item_models::Context::Ground) as f64);
+        let block = crate::item::model_block(&stack);
+        let icon = match block {
+            Some(_) => None,
+            None => stack
+                .item
+                .dial_layer(self.dial_of(&self.session.player).for_stack(&stack))
+                .or_else(|| crate::item::stack_flat_layer(&stack)),
+        };
+        let size = if block.is_some() { 1.0 } else { 0.5 };
+        // v1.0 gap track 6d: a block item through its whole `ground`
+        // transform, raised so its lowest point (`getModelBoundingBox`)
+        // hovers `ITEM_MIN_HOVER_HEIGHT` over the feet.
+        let ground = block.filter(|_| mesh.is_none()).map(|b| {
+            let local = voxelcraft::content::item_display::Context::Ground
+                .matrix(&voxelcraft::content::item_display::drawn(&stack));
+            (local, crate::render::extent_y(&stack, Some(b), local).0 as f64)
+        });
+        // `ITEM_MIN_HOVER_HEIGHT` (a flat icon's quad starts at its bottom edge).
+        let lift = HOVER;
+        let sky_light = crate::entity::sky_light(&self.world, light);
+        let block_light = self.torch_light(light);
+        let copies = match stack.count {
+            1 => 1,
+            2..=16 => 2,
+            17..=32 => 3,
+            _ => 4,
+        };
+        for i in 0..copies {
+            // Copies sit a little apart, the same way every frame.
+            let k = i as f64;
+            let offset = DVec3::new((k * 2.3).sin(), 0.0, (k * 1.7).cos()) * 0.06 * k.min(1.0);
+            let mut min = pos + offset + DVec3::new(-size / 2.0, lift + bob + k * 0.03, -size / 2.0);
+            if let Some(lowest) = mesh.or(ground.map(|g| g.1)) {
+                // The model's origin, its lowest point hovering.
+                min = pos + offset + DVec3::new(0.0, HOVER - lowest + bob + k * 0.03, 0.0);
+            }
+            let transform = ground.map(|(local, _)| {
+                glam::Mat4::from_translation((min - camera).as_vec3()) * glam::Mat4::from_rotation_y(-spin) * local
+            });
+            out.push(BlockModel {
+                patterns: None,
+                lid: None,
+                swing: None,
+                min,
+                size: if mesh.is_some() { 1.0 } else { size as f32 },
+                block: block.unwrap_or(Block::AIR),
+                sky_light,
+                block_light,
+                yaw: spin,
+                icon,
+                orient: None,
+                tint: voxelcraft::entity::wolf_armor::item_tint_bytes(stack),
+                glint: stack.has_foil(),
+                translucent: crate::item::translucent(&stack),
+                mesh: mesh.map(|_| (stack, voxelcraft::content::item_models::Context::Ground)),
+                transform,
+            });
+        }
+    }
 }
+
+/// `ItemEntityRenderer.ITEM_MIN_HOVER_HEIGHT`: how far a dropped item's
+/// model floats above its feet at the bottom of its bob.
+const HOVER: f64 = 1.0 / 16.0;
 
 /// The orb pickup ding (Java's random pitch around 0.9) and, every five
 /// levels, the level-up fanfare. `at` is `None` for the local player.
@@ -304,8 +346,31 @@ pub(super) fn shot_sound(audio: &mut Audio, ranged: voxelcraft::session::ranged:
     use voxelcraft::session::ranged::Ranged;
     match ranged {
         Ranged::Drawing => {}
-        Ranged::CrossbowLoaded { from } => audio.play(Sound::Bow, Some(from), 0.5, (0.55, 0.65)),
-        Ranged::CrossbowFired { from } => audio.play(Sound::Bow, Some(from), 0.9, (1.25, 1.35)),
+        // R16c: `CrossbowItem.onUseTick`'s charging sounds (`PLAYERS`, 0.5, 1).
+        Ranged::CrossbowCharging { from, quick, middle } => {
+            use voxelcraft::event_cues::Cue as C;
+            let cue = match (middle, quick) {
+                (true, _) => C::CrossbowLoadingMiddle,
+                (false, 1) => C::CrossbowQuickCharge1,
+                (false, 2) => C::CrossbowQuickCharge2,
+                (false, 3) => C::CrossbowQuickCharge3,
+                _ => C::CrossbowLoadingStart,
+            };
+            audio.play_event(cue, Some(from), None);
+        }
+        // R16: `CrossbowItem`'s own events: the loading end at 1 and
+        // `1 / (r × 0.5 + 1) + 0.2`, the shot at 1 and `getShotPitch`
+        // (`1 / (r × 0.5 + 1.8) + 0.53` for the middle arrow).
+        Ranged::CrossbowLoaded { from } => {
+            let pitch = voxelcraft::event_cues::Pitch::Ratio(1.0, 0.5, 1.0).roll(audio.uniform(), 0.0) + 0.2;
+            let sound = Sound::Illager(crate::entity::illager::Cue::CrossbowLoaded);
+            audio.play_in(SoundSource::Players, sound, Some(from), 1.0, (pitch, pitch));
+        }
+        Ranged::CrossbowFired { from } => {
+            let pitch = voxelcraft::event_cues::Pitch::Ratio(1.0, 0.5, 1.8).roll(audio.uniform(), 0.0) + 0.53;
+            let sound = Sound::Illager(crate::entity::illager::Cue::CrossbowShoot);
+            audio.play_in(SoundSource::Players, sound, Some(from), 1.0, (pitch, pitch));
+        }
         Ranged::ArrowShot { from, power } => {
             let pitch = (1.0 + 0.2 * (1.0 - power), 1.1 + 0.2 * (1.0 - power));
             audio.play(Sound::Bow, Some(from), 0.8, pitch);
@@ -317,14 +382,30 @@ pub(super) fn shot_sound(audio: &mut Audio, ranged: voxelcraft::session::ranged:
     }
 }
 
+/// v1.0 gap track 6: one of the bundle sounds at Java's volume and pitch.
+pub(super) fn bundle_sound(audio: &mut Audio, cue: voxelcraft::content::bundle::Cue, at: Option<DVec3>) {
+    let (volume, pitch) = cue.volume_pitch();
+    audio.play(Sound::Bundle(cue), at, volume, pitch);
+}
+
 /// A v0.16 weapon sound at `at`, at Java's volume 1 and pitch 1.
 pub(super) fn weapon_sound(audio: &mut Audio, cue: voxelcraft::weapons::Cue, at: DVec3) {
     audio.play(Sound::Weapon(cue), Some(at), 1.0, (0.95, 1.05));
 }
 
 /// Java's eye launch whoosh, pitched down like a thrown pearl.
+/// v1.0 final Track F4: `InstrumentItem.play`, the instrument's sound at
+/// the player in `RECORDS`, volume `range / 16` (Java clamps the gain to 1
+/// and hears it linearly to 256 blocks, [`Sound::java_range`]), pitch 1.
+pub(super) fn horn_sound(audio: &mut Audio, instrument: u8, from: DVec3) {
+    // `playSound(player, player, ...)` plays at the player's feet.
+    audio.play_in(SoundSource::Records, Sound::Horn(instrument), Some(from), 1.0, (1.0, 1.0));
+}
+
+/// R16: `EnderEyeItem.use`'s `ENDER_EYE_LAUNCH`, `NEUTRAL`, 1,
+/// `lerp(r, 0.33, 0.5)`.
 pub(super) fn eye_thrown_sound(audio: &mut Audio, from: DVec3) {
-    audio.play_in(SoundSource::Neutral, Sound::Bow, Some(from), 0.5, (0.42, 0.62));
+    audio.play_event(voxelcraft::event_cues::Cue::EnderEyeLaunch, Some(from), None);
 }
 
 /// An eye settling into the frame at `pos`, and the portal opening.

@@ -15,8 +15,19 @@ pub struct State {
     pub armor: Option<Stack>,
     fall_distance: f64,
     pub(super) pending_fall: f32,
+    /// R16b: the last hit was absorbed (`getHurtSound`'s
+    /// `item.wolf_armor.damage`), and the crack or break it made.
+    pub(super) absorbed: bool,
+    pub(super) cue: Option<crate::event_cues::Cue>,
 }
 impl State {
+    /// Blocks fallen since the wolf last landed.
+    pub(super) fn fall_distance(&self) -> f64 {
+        self.fall_distance
+    }
+    pub(super) fn set_fall_distance(&mut self, distance: f64) {
+        self.fall_distance = distance;
+    }
     pub(super) fn load(&mut self, text: Option<&str>) {
         self.armor = text
             .and_then(|s| stack_from_str(s).flatten())
@@ -75,6 +86,7 @@ impl Mob {
             return amount;
         }
         let uses = amount.ceil().min(u16::MAX as f32) as u16;
+        let before = cracks(a.damage);
         if !a.enchants.has(Enchantment::Unbreaking) {
             a.damage = a.damage.saturating_add(uses);
         } else {
@@ -87,8 +99,14 @@ impl Mob {
                 }
             }
         }
+        // R16b: `actuallyHurt`'s crack when the armor looks more worn, and
+        // the break sound when it goes.
+        s.absorbed = true;
         if a.damage >= DURABILITY {
             s.armor = None;
+            s.cue = Some(crate::event_cues::Cue::WolfArmorBreak);
+        } else if cracks(a.damage) != before {
+            s.cue = Some(crate::event_cues::Cue::WolfArmorCrack);
         }
         // The hit that breaks the armor is absorbed in full.
         0.0
@@ -102,8 +120,23 @@ impl Mob {
         }
         if landed {
             let distance = std::mem::take(&mut s.fall_distance);
-            if below != Some(crate::world::stone_blocks::SLIME_BLOCK) {
-                s.pending_fall += (distance - 3.0 - f64::from(self.effects.jump_boost())).ceil().max(0.0) as f32;
+            self.note_landing(below, distance);
+            let Some(s) = &mut self.wolf_armor else { return };
+            // v1.0 gap Track 1: `Block.fallOn` and `calculateFallDamage` as
+            // for every other mob (hay, slime, a dripstone tip).
+            if distance > 0.0
+                && let Some(landing) = super::mob::hazards::landing(below)
+            {
+                let damage = super::mob::hazards::fall_damage(
+                    MobKind::Wolf,
+                    distance + landing.extra,
+                    landing.modifier,
+                    self.effects.jump_boost(),
+                );
+                if damage > 0.0 {
+                    s.pending_fall += damage;
+                    self.pending_fall_cause = landing.cause;
+                }
             }
         }
     }
@@ -146,7 +179,15 @@ impl Entities {
             return None;
         };
         let pos = self.mobs[index].pos;
-        self.pending_sounds.push(EntityEvent::Sound { sound: MobSound::Ambient(MobKind::Wolf), pos });
+        // v1.0 second gap round R3: putting it on plays `onEquipItem`'s
+        // `item.armor.equip_wolf` in the wolf's category.
+        // R16b: the repair's and the shears' own sounds.
+        let sound = match result {
+            Use::Equip => MobSound::MobEquip(crate::combat_cues::Cue::EquipWolf, false),
+            Use::Repair => MobSound::Event(crate::event_cues::Cue::WolfArmorRepair),
+            Use::Remove => MobSound::Event(crate::event_cues::Cue::ArmorUnequipWolf),
+        };
+        self.pending_sounds.push(EntityEvent::Sound { sound, pos });
         Some(result)
     }
 }

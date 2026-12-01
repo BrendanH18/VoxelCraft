@@ -429,6 +429,64 @@ test, and uploaded both artifacts ([#101](https://github.com/BrendanH18/VoxelCra
   track records listed in the
   [v0.18 scope](roadmap.md#v020-scope-presentation-and-performance).
 
+### 3.9 v1.0 delivery record — 2026-11-28 (prepared, awaiting the owner)
+
+The 1.0 build is prepared on `t3/prep-release-1-0`
+([#128](https://github.com/BrendanH18/VoxelCraft/pull/128)): the v1.0
+acceptance build ([#124](https://github.com/BrendanH18/VoxelCraft/pull/124)),
+the LAN and thumbnail fixes
+([#126](https://github.com/BrendanH18/VoxelCraft/pull/126)), and the
+gap-closing build the owner chose on 2026-11-27 instead of tagging with 22
+Partial rows ([plan](roadmap.md#v10-gap-plan-2026-11-27)): tracks 1 to 8
+and their follow-ups, and a final wave (F1 to F10) for the Java
+differences an audit of 0.18's known limitations found, and F11 for FE-05. Version 1.0.0;
+release notes in `packaging/RELEASE-NOTES.md`. It is not tagged.
+
+- **Evidence:** every track's verification record under
+  `verification/2026-11-2[78]-v1.0-*.md`; a Boat check (clippy for both
+  feature sets, every library and game test, the integration files each
+  track used) after each merge; CI's full suite on the pull request.
+- **Owner decisions taken (2026-11-27):** close the Partial rows; FE-03 (no
+  Force Unicode Font); FE-04 (decoration overlaps, extended to the End);
+  port Java's End islands; spectators can't use portals; bamboo's
+  sub-texel geometry; Java's slot icon orientation; the nautilus shell
+  first; the right stick for bundles; the owner's play verifies rows.
+- **Owner decisions taken (2026-11-28):** every look merged overnight
+  approved ("all looks good": gap Tracks 6c, 6d, 6e, 6f, 7d, 7e, 7f, 8c's
+  and 8d's flames, final F1's off-hand, F3's block variants, fire and
+  bells, and F10's models); FE-05 (one running dimension) closed rather
+  than accepted, in [final Track F11](verification/2026-11-28-v1.0-final-f11-dimensions.md),
+  merged the same day: the other dimensions run on Java's chunk tickets.
+- **Played (2026-11-29):** the owner played `1d3d4b2` and reported that
+  it plays well. 18 rows moved to Verified (21 in all); 103 stay
+  Implemented, unverified for the remaining Java differences their records
+  name.
+- **Owner decision (2026-11-29):** close the remaining Java differences
+  before tagging, in the [second gap round](roadmap.md#v10-round-2-2026-11-29).
+- **Second gap round done (2026-11-30):** its 18 tracks (R1 to R18) and 24
+  follow-ups are merged into `t3/prep-release-1-0`; the inventory, the
+  roadmap and the release notes were refreshed from the integration head
+  `b138a314`. Records: `verification/2026-11-29-v1.0-r2-*.md` and
+  `verification/2026-11-30-v1.0-r2-*.md`, each with its targeted Boat
+  checks. No row became Verified (21 stay); BLD-05c moved from Partial to
+  Implemented, unverified, so 104 rows are Implemented, unverified: 42
+  with nothing open, 62 still naming items, several of them owner
+  decisions [listed with the round](roadmap.md#v10-round-2-2026-11-29).
+- **Owner, 2026-11-30:** the gap rounds stop; the 62 rows that still
+  name items ship in 1.0 as known gaps
+  ([requirements](requirements.md)), with the round's open decisions
+  after 1.0. The owner approved the round's looks, the new GitHub About
+  text, topics and homepage, the new app icon (an original amber cube
+  mark in place of the grass block) and deleting `docs/vanilla-recipes/`;
+  all were applied the same day.
+- **Waiting on the owner's go-ahead** for the merge, the `1.0` tag and the
+  published release; the owner's play still verifies rows.
+- **Not run:** no frame-time runs (dropped by the owner, 2026-11-27);
+  nobody has played the build since the second gap round began. The
+  integration head with R11f, R7c and these documents passed the full
+  test set on Boat (formatting, both clippy runs, every test target)
+  before it was pushed to `t3/prep-release-1-0`; CI runs on the push.
+
 ## Assessment follow-ups, 2026-10-13 to 2026-10-16
 
 These paragraphs opened the roadmap's §4 "Core requirement catalogue".

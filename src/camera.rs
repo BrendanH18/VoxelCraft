@@ -48,6 +48,19 @@ impl CameraMode {
     }
 }
 
+/// v1.0 round 2 R1: `Camera.setup` for a sleeper in first person (a detached
+/// camera ignores the bed): turned to the bed's orientation less a half turn
+/// (`getBedOrientation().toYRot() - 180`, south without one), level, and
+/// moved 0.15 up. Returns the eye's offset and the view direction.
+pub fn sleeping_view(player: &crate::player::Player, first_person: bool) -> Option<(DVec3, Vec3)> {
+    if !player.sleeping || !first_person {
+        return None;
+    }
+    // Facing the bed's foot from its head; Java's yRot 0 looks south (+Z).
+    let forward = player.bed_facing.map_or(Vec3::Z, |f| -f.offset().as_vec3());
+    Some((DVec3::Y * 0.15_f32 as f64, forward))
+}
+
 /// Java Camera.getMaxZoom probes all corners of a +/-0.1-block eye cube,
 /// clipping visual block shapes and ignoring fluids. Use the ray distance
 /// as an additional conservative bound: Java's Euclidean hit-to-eye distance
@@ -299,5 +312,24 @@ mod tests {
         assert!(bob_hurt(0.25, None, std::f32::consts::FRAC_PI_2, 1.).abs_diff_eq(Mat4::from_rotation_x(-angle), 1e-6));
         let death = bob_hurt(2., Some(1.), 0., 1.);
         assert!(death.abs_diff_eq(Mat4::from_rotation_z((40f32 - 8000. / 220.).to_radians()), 1e-6));
+    }
+
+    /// v1.0 round 2 R1: a sleeper's first-person camera looks from the bed's
+    /// head to its foot, level, 0.15 above the sleeping eye; a detached
+    /// camera and a waking player keep their own view.
+    #[test]
+    fn a_sleeper_looks_down_the_bed_from_the_pillow() {
+        use crate::world::block::Facing;
+        let mut p = crate::player::Player::new(DVec3::ZERO);
+        assert!(sleeping_view(&p, true).is_none());
+        p.sleeping = true;
+        p.bed_facing = Some(Facing::East);
+        p.pitch = 0.7;
+        let (lift, forward) = sleeping_view(&p, true).unwrap();
+        assert_eq!(lift, DVec3::Y * 0.15_f32 as f64);
+        assert_eq!(forward, Vec3::NEG_X, "the bed's head is east, so the sleeper looks west");
+        assert!(sleeping_view(&p, false).is_none());
+        p.bed_facing = None;
+        assert_eq!(sleeping_view(&p, true).unwrap().1, Vec3::Z, "yRot 0: south");
     }
 }

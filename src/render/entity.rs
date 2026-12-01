@@ -63,7 +63,8 @@ impl EntityPass {
             bind_group_layouts: &[Some(globals), Some(blocks), Some(&skin_layout)],
             immediate_size: 0,
         });
-        let layers = crate::entity::armor::ARRAY_LAYERS;
+        // R15d: the lectern book's sheet follows the armor sheets.
+        let layers = crate::entity::armor::ARRAY_LAYERS + 1;
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("player skin and armor"),
             size: wgpu::Extent3d { width: 64, height: 64, depth_or_array_layers: layers },
@@ -76,6 +77,8 @@ impl EntityPass {
         });
         let mut pixels = crate::entity::player_model::skin_pixels();
         pixels.extend(crate::entity::armor::layer_pixels());
+        debug_assert_eq!(u32::from(crate::entity::model::BOOK_SHEET_LAYER), crate::entity::armor::ARRAY_LAYERS);
+        pixels.extend(crate::entity::model::lectern_book_sheet());
         debug_assert_eq!(pixels.len(), layers as usize * 64 * 64 * 4);
         queue.write_texture(
             texture.as_image_copy(),
@@ -251,6 +254,8 @@ impl Renderer {
     /// Sets the entity geometry for the next view drawn (camera-relative to
     /// its `FrameParams::camera`).
     pub fn set_entities(&mut self, mesh: &EntityMesh) {
+        self.held_models.clear();
+        self.held_models.extend(mesh.held_items().iter().map(super::block_model::held_model));
         let e = &mut self.entities;
         let boxes = mesh.boxes();
         if boxes.len() > e.box_capacity {

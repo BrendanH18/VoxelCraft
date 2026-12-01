@@ -24,9 +24,11 @@ pub enum Effect {
         at: IVec3,
         fluid: Block,
     },
-    /// A fish bucket's water and creature were released (`BUCKET_EMPTY_FISH`).
+    /// A fish bucket's water and creature were released (`BUCKET_EMPTY_FISH`;
+    /// v1.0 second gap round R16: the bucket, for its own empty sound).
     Released {
         at: IVec3,
+        bucket: Item,
     },
     Evaporated {
         at: IVec3,
@@ -114,7 +116,7 @@ pub fn use_bucket(
             // `BottleItem.use`: any water source fills it, including the
             // water a waterlogged block holds; the water stays.
             let (at, _) = world.raycast_sources(eye, dir, reach)?;
-            if !waterlog::holds_source(world.get_block(at)?) {
+            if !may_interact(at) || !waterlog::holds_source(world.get_block(at)?) {
                 return None;
             }
             super::exchange(inventory, slot, Item::potion(Potion::WATER), creative, entities, player);
@@ -122,12 +124,20 @@ pub fn use_bucket(
         }
         Item::BUCKET => {
             let (at, _) = world.raycast_sources(eye, dir, reach)?;
+            if !may_interact(at) {
+                return None;
+            }
             let (result, fluid) = pick_up(world, at)?;
             super::exchange(inventory, slot, result, creative, entities, player);
             Some(Effect::Filled { at, fluid })
         }
         Item::POWDER_SNOW_BUCKET => {
             let (hit, normal) = world.raycast(eye, dir, reach)?;
+            // `ServerGamePacketListenerImpl.handleUseItemOn` refuses a use
+            // on a block outside `mayInteract`.
+            if !may_interact(hit) {
+                return None;
+            }
             let old = world.get_block(hit)?;
             let at = if old.is_replaceable() { hit } else { hit + normal };
             if at.y < world.min_y() || at.y >= world.max_y() || !world.get_block(at)?.is_replaceable() {
@@ -152,6 +162,9 @@ pub fn use_bucket(
         // the cube comes out on the clicked face, fluids ignored.
         crate::entity::sulfur_cube::BUCKET => {
             let (hit, normal) = world.raycast(eye, dir, reach)?;
+            if !may_interact(hit) {
+                return None;
+            }
             let at = hit + normal;
             if at.y < world.min_y() || at.y >= world.max_y() {
                 return None;
@@ -160,7 +173,7 @@ pub fn use_bucket(
             if !creative {
                 super::exchange(inventory, slot, Item::BUCKET, false, entities, player);
             }
-            Some(Effect::Released { at })
+            Some(Effect::Released { at, bucket: held })
         }
         _ if creature => {
             let effect = pour(world, eye, dir, reach, Block::WATER, player.sneaking)?;
@@ -175,10 +188,19 @@ pub fn use_bucket(
                 super::exchange(inventory, slot, Item::BUCKET, false, entities, player);
             }
             // `BucketItem.emptyContents` plays the empty sound only when the water stays.
-            Some(if evaporated { effect } else { Effect::Released { at } })
+            Some(if evaporated { effect } else { Effect::Released { at, bucket: held } })
         }
         _ => None,
     }
+}
+
+/// v1.0 second gap round R15: `Level.mayInteract` for a player, which
+/// `BucketItem.use` and `BottleItem.use` check at the block they hit.
+/// Single player has no spawn protection (`MinecraftServer
+/// .isUnderSpawnProtection` is false; only the dedicated server overrides
+/// it), so only the world border refuses.
+pub fn may_interact(at: IVec3) -> bool {
+    crate::world::portal::BORDER.contains_block(at)
 }
 
 /// `BucketPickup.pickupBlock` for the block at `at`: a water or lava source
@@ -211,6 +233,9 @@ pub fn pick_up(world: &mut World, at: IVec3) -> Option<(Item, Block)> {
 /// `BucketItem.use` with a raycast that ignores fluids (`ClipContext.Fluid.NONE`).
 fn pour(world: &mut World, eye: DVec3, dir: DVec3, reach: f64, fluid: Block, sneaking: bool) -> Option<Effect> {
     let (hit, normal) = world.raycast(eye, dir, reach)?;
+    if !may_interact(hit) {
+        return None;
+    }
     empty_contents(world, hit, normal, fluid, sneaking)
 }
 
@@ -258,10 +283,15 @@ pub fn empty_at(world: &mut World, at: IVec3, fluid: Block, retry: Option<(IVec3
         world.fill_waterlogged(at);
         return Some(Effect::Poured { at, fluid });
     }
-    if may_replace && old != Block::AIR && !old.is_fluid() {
+    let destroyed = may_replace && old != Block::AIR && !old.is_fluid();
+    if destroyed {
         // `Level.destroyBlock(pos, true)`: the replaced block drops its loot.
         world.spill_block(at, old);
     }
     world.set_block(at, fluid);
+    // v1.0 R15b (AUT-01b): and posts `block_destroy` (no entity).
+    if destroyed {
+        world.post_destroyed(at, old);
+    }
     Some(Effect::Poured { at, fluid })
 }

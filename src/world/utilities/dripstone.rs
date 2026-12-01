@@ -46,6 +46,8 @@ impl World {
         if self.tile_drops {
             self.spill_block(cell, block);
         }
+        // v1.0 R15b (AUT-01b): `destroyBlock`'s `block_destroy` (no entity).
+        self.post_destroyed(cell, block);
         Some(block)
     }
 
@@ -84,9 +86,9 @@ impl World {
         if !speleothem(fell.block) {
             return false;
         }
-        if self.tile_drops {
-            self.spill_block(p, fell.block);
-        }
+        // v1.0 R2: `FallingBlockEntity`'s `spawnAtLocation(block)`, which
+        // `entity_drops` gates (not `block_drops`).
+        self.drop_fallen(p, fell.block);
         if fell.hurt > 0.0 {
             let damage = fall_damage(fell.from_y - p.y as f64, fell.hurt);
             if damage > 0.0 {
@@ -98,6 +100,7 @@ impl World {
 
     pub(in crate::world) fn clear_stalactite_hits(&mut self) {
         self.utilities.stalactite_hits.clear();
+        self.utilities.anvil_hits.clear();
     }
 
     /// The damage of a stalactite that landed this tick in a cell the box

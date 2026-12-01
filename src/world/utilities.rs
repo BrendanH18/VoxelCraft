@@ -15,6 +15,7 @@ pub mod chests;
 pub mod dripleaf;
 pub mod dripstone;
 pub mod interact;
+pub mod pots;
 mod ticks;
 
 #[cfg(test)]
@@ -39,16 +40,35 @@ pub struct State {
     pub(in crate::world) campfires: FxHashMap<IVec3, campfire::Slots>,
     /// The stack a decorated pot holds.
     pub(in crate::world) decorated: FxHashMap<IVec3, Stack>,
+    /// v1.0 second gap round R5: what each decorated pot is made of, where
+    /// that isn't four bricks ([`pots`]).
+    pub(in crate::world) sherds: FxHashMap<IVec3, crate::inventory::components::PotDecorations>,
+    /// Decorations of pots removed this tick, for their drops.
+    removed_pots: FxHashMap<IVec3, crate::inventory::components::PotDecorations>,
     /// Cauldrons a dripstone drip will reach, with ticks left
     /// (`PointedDripstoneBlock.maybeTransferFluid`'s scheduled tick).
     pub(in crate::world) drips: Vec<(IVec3, u16)>,
     /// Players looking into each trapped chest.
     viewers: FxHashMap<IVec3, u8>,
     golem_viewers: FxHashMap<IVec3, u8>,
+    /// R15d (AUT-01b): a golem with each chest cell open, by [`Mob::uid`]:
+    /// the `ContainerUser` that `container_open` and `container_close` name.
+    ///
+    /// [`Mob::uid`]: crate::entity::Mob::uid
+    golem_openers: FxHashMap<IVec3, u32>,
+    /// R4 (BLD-05a): cells whose unit cube above meets a cat in its sitting
+    /// pose (`ChestBlock.isCatSittingOnChest`), set by the entities each tick.
+    pub(in crate::world) sitting_cats: rustc_hash::FxHashSet<IVec3>,
     /// Tilting big dripleaves, with ticks to their next tilt.
     pub(in crate::world) tilts: Vec<(IVec3, u16)>,
     /// Cells where a falling stalactite landed this tick, with its damage.
     stalactite_hits: Vec<(IVec3, f32)>,
+    /// v1.0 second gap round R15: cells where a falling anvil landed this
+    /// tick, with its damage (`FallingBlockEntity.causeFallDamage`).
+    anvil_hits: Vec<(IVec3, f32)>,
+    /// v1.0 second gap round R15: sounds the world played this tick
+    /// (anvils landing and breaking), for the client.
+    env_cues: Vec<(IVec3, crate::env_cues::Cue)>,
     /// Respawn anchors used outside the Nether this tick, for the host to
     /// blow up whichever player used them.
     anchor_blasts: Vec<IVec3>,
@@ -64,6 +84,28 @@ impl crate::world::World {
     /// (`RespawnAnchorBlock.explode`, power 5, fiery).
     pub fn take_anchor_blasts(&mut self) -> Vec<IVec3> {
         std::mem::take(&mut self.utilities.anchor_blasts)
+    }
+
+    /// v1.0 second gap round R15: the sounds the world played since the
+    /// last call, at their blocks.
+    pub fn take_env_cues(&mut self) -> Vec<(IVec3, crate::env_cues::Cue)> {
+        std::mem::take(&mut self.utilities.env_cues)
+    }
+
+    pub(in crate::world) fn env_cue(&mut self, p: IVec3, cue: crate::env_cues::Cue) {
+        if self.utilities.env_cues.len() < 256 {
+            self.utilities.env_cues.push((p, cue));
+        }
+    }
+
+    /// v1.0 second gap round R15: where falling anvils landed this tick,
+    /// with their damage, for the entities in those cells.
+    pub fn anvil_hits(&self) -> &[(IVec3, f32)] {
+        &self.utilities.anvil_hits
+    }
+
+    pub(in crate::world) fn anvil_hit(&mut self, p: IVec3, damage: f32) {
+        self.utilities.anvil_hits.push((p, damage));
     }
 }
 
@@ -212,6 +254,31 @@ pub const POTTED: [(Block, &str); 33] = {
 /// Index of the cactus and the bamboo in [`POTTED`] (drawn as posts).
 pub const POTTED_CACTUS: usize = 25;
 pub const POTTED_BAMBOO: usize = 26;
+/// v1.0 gap Track 7: the potted bamboo's single leaf, on its own plane
+/// (Java's `potted_bamboo` model, texture `bamboo_singleleaf`). The first
+/// of the track's reserved layers 4066..=4079.
+pub const POTTED_BAMBOO_LEAF: u16 = 4066;
+/// One past the layers the gap tracks added.
+pub const GAP_TEX_END: u16 = POTTED_BAMBOO_LEAF + 1;
+
+/// The potted bamboo.
+pub const fn is_potted_bamboo(b: Block) -> bool {
+    b.0 == POTTED_FIRST + POTTED_BAMBOO as u16
+}
+
+/// v1.0 gap Track 7: the potted bamboo's leaf plane, drawn after its pot
+/// and post (box [`POTTED_BAMBOO_LEAF_BOX`]): Java's `potted_bamboo`
+/// element from (0, 2, 8) to (16, 18, 8) (Track 7b: no longer cut at the
+/// top of the cell). It is drawn only, never collided with or outlined.
+pub const POTTED_BAMBOO_LEAF_PLANE: Box16 = bx([0, 2, 8], [16, 18, 8]);
+/// The leaf plane's place among the potted bamboo's mesh boxes.
+pub const POTTED_BAMBOO_LEAF_BOX: usize = POT_BOXES.len() + 1;
+
+/// The layer a potted bamboo's mesh box `index` draws with, where it
+/// isn't the pot's own.
+pub fn box_layer(b: Block, index: usize) -> Option<u16> {
+    (is_potted_bamboo(b) && index == POTTED_BAMBOO_LEAF_BOX).then_some(POTTED_BAMBOO_LEAF)
+}
 
 /// Java's coral colours for wall fan names, as in `overworld_blocks`.
 const WALL_FAN_NAMES: [&str; 10] = [
@@ -857,7 +924,13 @@ pub fn placed(
         return Some(decorated_pot(look, false, wet));
     }
     if block.canonical() == super::overworld_blocks::BIG_DRIPLEAF {
-        return Some(big_dripleaf(toward, Tilt::None, wet));
+        // `BigDripleafBlock.getStateForPlacement`: on a big dripleaf or its
+        // stem, that one's facing (v1.0 second gap round R6c).
+        let below = get(at - IVec3::Y);
+        let facing = below
+            .and_then(|b| dripleaf_of(b).map(|(f, _, _)| f).or(super::model_states::stem_of(b).map(|(f, _)| f)))
+            .unwrap_or(toward);
+        return Some(big_dripleaf(facing, Tilt::None, wet));
     }
     None
 }
@@ -926,7 +999,8 @@ pub fn boxes(b: Block) -> Boxes {
         POT_BOXES.iter().for_each(|&x| out.push(x));
         match potted_plant(b).map(|_| b.0.wrapping_sub(POTTED_FIRST) as usize) {
             Some(POTTED_CACTUS) => out.push(bx([6, 4, 6], [10, 16, 10])),
-            Some(POTTED_BAMBOO) => out.push(bx([7, 4, 7], [9, 16, 9])),
+            // Java's post starts at the pot's floor (v1.0 gap Track 7b).
+            Some(POTTED_BAMBOO) => out.push(bx([7, 0, 7], [9, 16, 9])),
             Some(_) => {
                 // The cross model, as two planes along the axes.
                 out.push(bx([3, 4, 8], [13, 16, 8]));

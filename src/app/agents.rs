@@ -5,7 +5,7 @@ use glam::{DVec3, IVec3};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use voxelcraft::{
-    agent::{Agent, Command},
+    agent::{Agent, Command, PermissionLevel},
     control::{Host, VERSION},
     entity::{PlayerId, Target},
 };
@@ -22,8 +22,15 @@ pub(super) struct Bot {
     pub hand: super::hand::HandAnim,
     pub seen_swings: u32,
     pub drawn_feet: DVec3,
-    /// Distance walked toward the next footstep.
-    pub stride: f64,
+    /// v1.0 second gap round R16: their `Entity.move` sound state.
+    pub stride: crate::audio::StepState,
+    /// v1.0 gap Track 8f: this death's message has gone out (a death from
+    /// a blast or another player's hit lands outside the agent's own tick).
+    pub announced: bool,
+    /// v1.0 R17c: the player's Skin Customization parts and Main Hand
+    /// (Java's `ClientInformation.modelCustomisation` and `mainHand`): a LAN
+    /// guest's own, sent with `client_info`; Java's defaults otherwise.
+    pub look: (voxelcraft::entity::player_model::ModelParts, bool),
 }
 
 impl Bot {
@@ -31,6 +38,8 @@ impl Bot {
     fn new(id: PlayerId, mut agent: Agent) -> Self {
         agent.session.id = id;
         let (seen_swings, drawn_feet) = (agent.swings, agent.session.player.pos);
+        // A profile loaded dead died before it was saved.
+        let announced = agent.session.vitals.is_dead();
         Self {
             id,
             agent,
@@ -40,7 +49,20 @@ impl Bot {
             hand: Default::default(),
             seen_swings,
             drawn_feet,
-            stride: 0.0,
+            stride: Default::default(),
+            announced,
+            look: Default::default(),
+        }
+    }
+
+    /// v1.0 R17c: `appearance` with this player's outer layers and main arm.
+    pub fn dress(&self, appearance: crate::entity::model::PlayerAppearance) -> crate::entity::model::PlayerAppearance {
+        crate::entity::model::PlayerAppearance {
+            model_parts: self.look.0,
+            left_handed: self.look.1,
+            // R11f: the parrots on their shoulders.
+            shoulders: self.agent.session.shoulders.variants,
+            ..appearance
         }
     }
 }
@@ -66,6 +88,8 @@ impl Agents {
     /// Active agents as mob targets.
     pub fn targets(&self) -> impl Iterator<Item = Target> + '_ {
         self.players.values().filter(|b| b.active).map(|b| Target {
+            invulnerable: b.agent.creative || b.agent.session.mode.invulnerable(),
+            last_hurt: b.agent.session.vitals.cooling_down(),
             spectator: b.agent.session.mode == voxelcraft::rules::GameMode::Spectator,
             alive: !b.agent.session.vitals.is_dead(),
             look: b.agent.session.player.forward().as_dvec3(),
@@ -79,11 +103,13 @@ impl Agents {
             shape: b.agent.session.player.collision_shape(),
             gold_armor: voxelcraft::entity::nether::wears_gold(&b.agent.session.inventory.armor),
             held_item: b.agent.session.inventory.get(b.agent.selected).map(|s| s.item),
+            offhand_item: b.agent.session.inventory.offhand.map(|s| s.item),
             on_ground: b.agent.session.player.on_ground,
             health: b.agent.session.vitals.health,
             effects: b.agent.session.vitals.effects.mask(),
             armor_pieces: b.agent.session.inventory.armor.iter().flatten().count() as u8,
             head: b.agent.session.inventory.armor[0].and_then(|s| crate::world::skulls::kind_of_item(s.item)),
+            gaze_disguise: Target::gaze_disguise_of(b.agent.session.inventory.armor[0]),
             sneaking: b.agent.session.player.sneaking,
             darkness_ticks: b
                 .agent
@@ -95,10 +121,18 @@ impl Agents {
             in_water: b.agent.session.player.in_water,
             swimming: b.agent.session.player.swimming,
             time_since_rest: b.agent.session.vitals.time_since_rest,
+            // R11c: `isSleeping` and `getSleepTimer()` (cats relax on it).
+            sleeping: b.agent.session.sleeping.is_some(),
+            sleep_ticks: b.agent.session.sleeping.map_or(0, |t| (t * 20.0) as u32),
+            flying: b.agent.session.player.flying,
+            in_powder_snow: b.agent.session.player.in_powder_snow,
             sprinting: b.agent.session.player.sprinting,
             blocking: b.agent.session.blocking(),
             passenger: b.agent.session.player.vehicle.is_some(),
             fall_flying: b.agent.session.player.fall_flying,
+            fall_distance: b.agent.session.player.collision_context().fall_distance,
+            // R11f: Riptide's spin lets shoulder parrots go.
+            spin_attack: b.agent.session.player.spin_attack,
             vel: b.agent.session.player.vel,
             ..Target::new(b.id, b.agent.session.player.pos, b.agent.targetable())
         })
@@ -115,7 +149,7 @@ impl Agents {
             let mut inventory = b.agent.session.inventory.clone();
             inventory.return_stacks(b.agent.session.work.into_iter().flatten());
             let mode = if b.agent.creative { voxelcraft::rules::GameMode::Creative } else { b.agent.session.mode };
-            json!({"name":name,"id":b.id.0,"position":b.agent.session.player.pos.to_array(),"yaw":b.agent.session.player.yaw,"pitch":b.agent.session.player.pitch,"mode":mode.name(),"creative":b.agent.creative,"selected":b.agent.selected,"flying":b.agent.session.player.flying,"time_since_rest":b.agent.session.vitals.time_since_rest,"ticks_frozen":b.agent.session.vitals.ticks_frozen,"warden_spawn_tracker":b.agent.session.vitals.warden.save(),"health":b.agent.session.vitals.health,"air":b.agent.session.vitals.air,"food":b.agent.session.vitals.hunger.food,"saturation":b.agent.session.vitals.hunger.saturation,"exhaustion":b.agent.session.vitals.hunger.exhaustion,"xp":b.agent.session.vitals.xp.serialize(),"effects":b.agent.session.vitals.effects.serialize(),"inventory":inventory.serialize(),"ender_chest":b.agent.session.ender.serialize(),"bed":b.agent.session.spawn_bed.map(|p|p.to_array()),"spawn_point":b.agent.session.spawn_point.map(|p|p.to_array()),"last_death":b.agent.session.last_death_to_string(),"raid_omen_position":b.agent.session.raid_omen_to_string(),"stats":b.agent.session.stats.serialize(),"recipe_book":b.agent.session.recipe_book.serialize(),"dimension":dimension})
+            json!({"name":name,"id":b.id.0,"position":b.agent.session.player.pos.to_array(),"yaw":b.agent.session.player.yaw,"pitch":b.agent.session.player.pitch,"mode":mode.name(),"creative":b.agent.creative,"selected":b.agent.selected,"flying":b.agent.session.player.flying,"time_since_rest":b.agent.session.vitals.time_since_rest,"ticks_frozen":b.agent.session.vitals.ticks_frozen,"warden_spawn_tracker":b.agent.session.vitals.warden.save(),"fall_state":b.agent.session.vitals.fall_state(),"health":b.agent.session.vitals.health,"air":b.agent.session.vitals.air,"food":b.agent.session.vitals.hunger.food,"saturation":b.agent.session.vitals.hunger.saturation,"exhaustion":b.agent.session.vitals.hunger.exhaustion,"xp":b.agent.session.vitals.xp.serialize(),"effects":b.agent.session.vitals.effects.serialize(),"inventory":inventory.serialize(),"ender_chest":b.agent.session.ender.serialize(),"bed":b.agent.session.spawn_bed.map(|p|p.to_array()),"spawn_point":b.agent.session.spawn_point.map(|p|p.to_array()),"spawn_angle":b.agent.session.spawn_angle_to_string(),"last_death":b.agent.session.last_death_to_string(),"raid_omen_position":b.agent.session.raid_omen_to_string(),"stats":b.agent.session.stats.serialize(),"recipe_book":b.agent.session.recipe_book.serialize(),"shoulders":b.agent.session.shoulders.save(),"dimension":dimension})
         }).collect();
         json!(profiles).to_string()
     }
@@ -158,6 +192,7 @@ impl Agents {
                 .as_array()
                 .filter(|v| v.len() == 3)
                 .and_then(|v| Some(IVec3::new(v[0].as_i64()? as i32, v[1].as_i64()? as i32, v[2].as_i64()? as i32)));
+            agent.session.restore_spawn_angle(p["spawn_angle"].as_str());
             if let Some(text) = p["last_death"].as_str() {
                 agent.session.load_last_death(text);
             }
@@ -167,6 +202,8 @@ impl Agents {
             if let Some(text) = p["stats"].as_str() {
                 agent.session.stats = voxelcraft::session::raid::Stats::parse(text);
             }
+            // R11f: the parrots on their shoulders (absent before R11f).
+            agent.session.shoulders = voxelcraft::entity::shoulder::Shoulders::load(&p["shoulders"]);
             // v0.18 Track 5: profiles saved before the recipe book start from
             // Java's initial book; the first tick checks the loaded inventory.
             if let Some(text) = p["recipe_book"].as_str() {
@@ -192,6 +229,10 @@ impl Agents {
                 p["time_since_rest"].as_u64().unwrap_or(0).min(i32::MAX as u64) as u32;
             agent.session.vitals.ticks_frozen = p["ticks_frozen"].as_u64().unwrap_or(0).min(140) as u16;
             agent.session.vitals.warden = crate::world::sculk::WardenSpawnTracker::load(&p["warden_spawn_tracker"]);
+            // v1.0 round 2 R1: a fall or a mace smash's impulse in progress.
+            if p["fall_state"].is_object() {
+                agent.session.vitals.restore_fall_state(&p["fall_state"]);
+            }
             if let Some(text) = p["effects"].as_str() {
                 agent.session.vitals.effects = crate::simulation::effects::Effects::deserialize(text);
                 agent.session.vitals.restore_boosted_health(p["health"].as_f64().unwrap_or(20.0) as f32);
@@ -313,9 +354,23 @@ impl Game {
             };
             let parsed = Command::parse(&req.command);
             let result = (|| -> Result<Option<Value>, String> {
+                // v1.0 R17d: an agent is another player on the host's world:
+                // `GAMEMASTER` with `--agent-cheats` while the world allows
+                // commands, else level 0, where Java's commands don't exist.
+                let level = PermissionLevel::guest(self.allow_commands, self.agents.cheats);
+                if !level.allows(&req.command) {
+                    let hint = if self.allow_commands {
+                        "agent cheats disabled; host needs --agent-cheats"
+                    } else {
+                        "the world's Allow Cheats is off"
+                    };
+                    let [message, context] = voxelcraft::agent::unknown_command(&req.command);
+                    return Err(format!("{message}\n{context}\n({hint})"));
+                }
                 let command = parsed?;
-                if command.cheat() && !self.agents.cheats {
-                    return Err("agent cheats disabled; host needs --agent-cheats".into());
+                if let Command::DefaultGameMode(mode) = command {
+                    let text = self.default_game_mode_command(mode);
+                    return Ok(Some(json!({"ok":true,"version":VERSION,"message":text})));
                 }
                 if matches!(command, Command::Dimension(_)) {
                     return Err("dimension travel is controlled by the host in this prototype".into());
@@ -327,8 +382,10 @@ impl Game {
                     if self.agents.players.len() >= 32 {
                         return Err("profile limit reached".into());
                     }
-                    self.agents
-                        .insert(req.player.clone(), Agent::new(self.session.player.pos + DVec3::new(2.0, 0.0, 0.0)));
+                    // v1.0 R17d: a new player starts in the world's default game mode.
+                    let mut agent = Agent::new(self.session.player.pos + DVec3::new(2.0, 0.0, 0.0));
+                    agent.set_mode(self.default_mode);
+                    self.agents.insert(req.player.clone(), agent);
                 }
                 let sleep = matches!(command, Command::Sleep);
                 let active = self.agents.players.values().filter(|b| b.active).count();
@@ -393,9 +450,16 @@ impl Game {
                             return Err("player is dead; respawn first".into());
                         }
                         Command::Sleep => {}
+                        // R15c (ENV-05): the End's own clock there.
+                        Command::Time(t) if self.dimension == crate::world::terrain::Dimension::End => {
+                            self.end_clock = (t * 24_000.0).round().max(0.0) as i64;
+                        }
+                        Command::TimeAdd(ticks) if self.dimension == crate::world::terrain::Dimension::End => {
+                            self.end_clock = self.end_clock.saturating_add(ticks).max(0);
+                        }
                         Command::Time(t) => self.day_time = t.rem_euclid(1.0),
                         Command::TimeAdd(ticks) => self.add_time_ticks(ticks),
-                        Command::Weather(kind) => self.apply_weather(kind),
+                        Command::Weather(kind, duration) => self.apply_weather(kind, duration),
                         Command::Respawn => {
                             bot.agent.execute(Command::Respawn, &mut self.world, &mut self.mobs.entities, &[])?;
                         }
@@ -443,17 +507,32 @@ impl Game {
         if self.arrival.is_some() {
             return;
         }
+        let attackers = self.player_attackers();
         let mut players = std::mem::take(&mut self.agents.players);
+        let mut lines = Vec::new();
         for (name, bot) in players.iter_mut().filter(|(_, b)| b.active) {
-            let was_dead = bot.agent.session.vitals.is_dead();
             bot.agent.tick_rules(&mut self.world, &mut self.mobs.entities, self.difficulty, &self.gamerules);
-            if !was_dead && bot.agent.session.vitals.is_dead() && self.gamerules.bool("show_death_messages") {
-                log::info!("{name} {}", bot.agent.session.vitals.death.as_deref().unwrap_or("died"));
+            // v1.0 gap Track 8f: the message names the killer and the
+            // player by their profile names, and goes to every chat.
+            // v1.0 gap Track 8g: any attacker, mob or player.
+            let vitals = &mut bot.agent.session.vitals;
+            let entities = &self.mobs.entities;
+            vitals.name_killer(|owner| match owner {
+                crate::entity::trident::Owner::Player(id) => attackers.get(&id).cloned(),
+                crate::entity::trident::Owner::Mob(uid) => entities.attacker(uid),
+            });
+            if vitals.is_dead() && !bot.announced && self.gamerules.bool("show_death_messages") {
+                lines.push(crate::simulation::death_message::line(name, vitals.death.as_deref()));
             }
+            bot.announced = vitals.is_dead();
             // `ServerPlayer.die` stores `lastDeathLocation` before an
             // immediate or hardcore respawn can clear the dead state.
             bot.agent.session.record_death(&self.world);
-            if self.hardcore {
+            // v1.0 R17c: a LAN guest's own Game Over screen chooses
+            // Spectate World (the `respawn` command); CLI agents, with no
+            // screen, become spectators at once.
+            let guest = self.lan.bodies().any(|b| b.0 == name.as_str());
+            if self.hardcore && !guest {
                 bot.agent.hardcore_spectate();
             } else if self.gamerules.respawns_immediately(false) && bot.agent.session.vitals.is_dead() {
                 let _ = bot.agent.execute(Command::Respawn, &mut self.world, &mut self.mobs.entities, &[]);
@@ -465,6 +544,14 @@ impl Game {
             }
         }
         self.agents.players = players;
+        // A LAN guest's copies of the others aren't where deaths happen; the
+        // host's messages reach its chat.
+        if self.lan.client.is_none() {
+            for line in lines {
+                log::info!("{line}");
+                self.broadcast_chat(&line);
+            }
+        }
     }
     /// This initial host keeps agents in the host's active dimension, retaining inventory across travel.
     pub(super) fn relocate_agents(&mut self) {
@@ -541,6 +628,7 @@ mod tests {
         agent.creative = true;
         agent.selected = 2;
         agent.session.spawn_bed = Some(IVec3::new(4, 70, -2));
+        agent.session.spawn_angle = [-135.5, 20.0];
         agent.session.player.flying = true;
         agent.session.vitals.hunger = crate::simulation::survival::Hunger::restore(8.0, 2.0, 1.0);
         agent.session.vitals.xp = crate::simulation::experience::Experience::restore(7, 4, 90);
@@ -561,6 +649,7 @@ mod tests {
         assert_eq!(bot.agent.session.vitals.time_since_rest, 123456);
         assert_eq!(bot.agent.session.vitals.xp, crate::simulation::experience::Experience::restore(7, 4, 90));
         assert_eq!(bot.agent.session.spawn_bed, Some(IVec3::new(4, 70, -2)));
+        assert_eq!(bot.agent.session.spawn_angle, [-135.5, 20.0], "v1.0 R2: the stored spawn angle");
         restored.restore(&text, "nether", spawn);
         assert_eq!(restored.players["builder"].agent.session.player.pos, spawn);
         assert_eq!(restored.players["builder"].id, PlayerId(1));

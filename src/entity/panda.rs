@@ -1,11 +1,6 @@
 //! Java 26.3 panda genes and the action/retaliation state on shared animal goals.
 use super::{Ctx, Entities, Mob, MobKind, MobWorld, PlayerId, Rng, nether::Foe};
-use crate::{
-    inventory::Stack,
-    item::Item,
-    physics::Shape,
-    world::{block::Block, overworld_blocks as o},
-};
+use crate::{inventory::Stack, item::Item, physics::Shape, world::overworld_blocks as o};
 use glam::{DVec3, IVec3};
 use serde_json::{Value, json};
 
@@ -48,8 +43,10 @@ impl Gene {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Aim {
     foe: Foe,
-    pos: DVec3,
-    shape: Shape,
+    pub(super) pos: DVec3,
+    pub(super) shape: Shape,
+    /// The target's eye height (Track 2d).
+    eye: f64,
 }
 #[derive(Clone, Debug, Default)]
 pub struct State {
@@ -66,21 +63,32 @@ pub struct State {
     got_bamboo: bool,
     did_bite: bool,
     unseen: u16,
-    ticks: u32,
+    /// `tickCount`.
+    pub(super) ticks: u32,
     unhappy_cooldown: u32,
-    sit_cooldown: u32,
-    back_cooldown: u32,
-    forage: Option<DVec3>,
-    roll_delta: DVec3,
+    /// R11e: `PandaSitGoal.cooldown` and `PandaLieOnBackGoal.cooldown`.
+    pub(super) sit_cooldown: u32,
+    pub(super) back_cooldown: u32,
+    /// R11e: an edible item in its box grown by 6 (`PandaSitGoal.canUse`)
+    /// and the first in its box grown by 8 (`start`), from the upkeep.
+    pub(super) food_near: bool,
+    pub(super) food_at: Option<DVec3>,
+    /// R11e: `MeleeAttackGoal.lastCanUseCheck` (the panda's ticks).
+    pub(super) melee_check: Option<u32>,
+    pub(super) roll_delta: DVec3,
     fall_distance: f64,
     carry: f64,
     pub(super) spit: Option<Stack>,
+    /// v1.0 gap Track 2d: `PandaBreedGoal` found no bamboo and points its
+    /// `PandaLookAtPlayerGoal` at the nearest player (`setTarget`), which the
+    /// look goals pick up.
+    pub(crate) look_at_nearest: bool,
 }
 impl State {
     pub fn variant(&self) -> Gene {
         if matches!(self.main, Gene::Brown | Gene::Weak) && self.main != self.hidden { Gene::Normal } else { self.main }
     }
-    pub(super) fn can_act(&self) -> bool {
+    pub(crate) fn can_act(&self) -> bool {
         !self.on_back && !self.scared && !self.sitting && self.eating == 0 && self.rolling == 0
     }
     pub fn save(&self) -> Value {
@@ -131,7 +139,7 @@ pub(super) fn inherit(child: &mut Mob, a: &Mob, b: &Mob, rng: &mut Rng) {
 fn edible(item: Item) -> bool {
     item == Item::from_block(o::BAMBOO) || item == Item::CAKE
 }
-fn in_box(pos: DVec3, shape: Shape, p: DVec3, other: Shape, xz: f64, y: f64) -> bool {
+pub(super) fn in_box(pos: DVec3, shape: Shape, p: DVec3, other: Shape, xz: f64, y: f64) -> bool {
     (pos.x - p.x).abs() < shape.half_width + other.half_width + xz
         && (pos.z - p.z).abs() < shape.half_width + other.half_width + xz
         && pos.y - y < p.y + other.height
@@ -158,18 +166,9 @@ impl Mob {
         if s.ticks >= s.unhappy_cooldown {
             s.unhappy = 32;
             s.unhappy_cooldown = s.ticks.saturating_add(600);
+            s.look_at_nearest = true;
         }
         false
-    }
-    /// Action priority on the shared selector; custom sit is 7, attack is 3.
-    fn panda_priority(&self) -> u8 {
-        if let Some(i) = self.goals.running {
-            super::mob::goals::table(self.kind)[i as usize].priority
-        } else if self.ai == super::mob::Ai::Panic {
-            2
-        } else {
-            u8::MAX
-        }
     }
 }
 impl Entities {
@@ -188,9 +187,10 @@ impl Entities {
         if s.scared {
             return None;
         }
+        // `mobInteract`: `setOnBack(false)` (R11e: the lie goal keeps its
+        // own cooldown, set when it stops).
         if s.on_back {
             s.on_back = false;
-            s.back_cooldown = s.ticks.saturating_add(200);
             return Some(false);
         }
         if !held.is_some_and(|h| m.kind.breeding_food(h.item)) {
@@ -225,7 +225,7 @@ impl Entities {
     }
     pub(super) fn panda_hurt(&mut self, index: usize, foe: Foe) {
         let Some(victim) = self.mobs.get(index).filter(|m| m.kind == MobKind::Panda && m.alive()) else { return };
-        let (pos, shape) = (victim.pos, victim.shape());
+        let (pos, shape, eye) = (victim.pos, victim.shape(), victim.eye_height());
         for (i, m) in self.mobs.iter_mut().enumerate() {
             if m.kind != MobKind::Panda || !m.alive() || foe == Foe::Mob(m.uid) {
                 continue;
@@ -236,7 +236,7 @@ impl Entities {
                     && m.panda.as_ref().is_some_and(|s| s.variant() == Gene::Aggressive && s.target.is_none());
             if eligible {
                 let s = m.panda.as_mut().unwrap();
-                s.target = Some(Aim { foe, pos, shape });
+                s.target = Some(Aim { foe, pos, shape, eye });
                 s.got_bamboo = false;
                 s.did_bite = false;
                 s.unseen = 0;
@@ -260,7 +260,6 @@ impl Entities {
             if !self.mobs[i].simulation_active || !self.mobs[i].alive() || self.mobs[i].panda.is_none() {
                 continue;
             }
-            let priority = self.mobs[i].panda_priority();
             let mut s = self.mobs[i].panda.take().unwrap();
             s.scared = s.variant() == Gene::Worried && self.thundering;
             if self.mobs[i].in_water {
@@ -286,12 +285,12 @@ impl Entities {
                                 && p.targetable
                                 && self.difficulty != crate::simulation::difficulty::Difficulty::Peaceful
                         })
-                        .map(|p| Aim { foe: a.foe, pos: p.pos, shape: p.shape }),
+                        .map(|p| Aim { foe: a.foe, pos: p.pos, shape: p.shape, eye: p.eye_height() }),
                     Foe::Mob(id) => self
                         .mobs
                         .iter()
                         .find(|m| m.uid == id && m.alive() && m.simulation_active)
-                        .map(|m| Aim { foe: a.foe, pos: m.pos, shape: m.shape() }),
+                        .map(|m| Aim { foe: a.foe, pos: m.pos, shape: m.shape(), eye: m.eye_height() }),
                 })
                 .filter(|a| a.pos.distance_squared(self.mobs[i].pos) <= 256.0);
             s.target = if s.did_bite || s.got_bamboo { None } else { target };
@@ -300,19 +299,30 @@ impl Entities {
                 s.did_bite = false;
                 s.unseen = 0;
             }
+            // R11e: what `PandaSitGoal` looks for: an edible item in the
+            // box grown by 6 (`canUse`) and the first in the box grown by 8
+            // (`start`).
+            {
+                let m = &self.mobs[i];
+                let edible_in = |grow: f64| {
+                    self.items.iter().find(|h| {
+                        h.health > 0
+                            && h.pickup_delay <= 0.0
+                            && edible(h.stack.item)
+                            && in_box(m.pos, m.shape(), h.pos, Shape::new(0.125, 0.25), grow, grow)
+                    })
+                };
+                s.food_near = edible_in(6.0).is_some();
+                s.food_at = edible_in(8.0).map(|h| h.pos);
+            }
             s.carry += dt.max(0.0);
             let ticks = ((s.carry + 1e-9) / 0.05).floor() as u16;
             s.carry -= f64::from(ticks) * 0.05;
             for _ in 0..ticks.min(100) {
                 s.ticks = s.ticks.saturating_add(1);
                 let m = &mut self.mobs[i];
-                let full = (u64::from(s.ticks) + u64::from(m.uid)).is_multiple_of(2);
                 if let Some(a) = s.target {
-                    if super::mob::line_of_sight(
-                        w,
-                        m.pos + DVec3::Y * m.shape().height * 0.85,
-                        a.pos + DVec3::Y * a.shape.height * 0.85,
-                    ) {
+                    if super::mob::line_of_sight(w, m.look_eye(), a.pos + DVec3::Y * a.eye) {
                         s.unseen = 0;
                     } else {
                         s.unseen = s.unseen.saturating_add(1);
@@ -321,20 +331,36 @@ impl Entities {
                         }
                     }
                 }
+                // v1.0 gap Track 2d: `aiStep` turns an unhappy panda toward
+                // its target (`lookAt(target, 90, 90)`).
+                if s.unhappy > 0
+                    && let Some(a) = s.target
+                {
+                    m.turn_body_to(a.pos, 90.0);
+                }
+                // R16c: `PANDA_CANT_BREED` (1, 1; its call stood in).
                 if matches!(s.unhappy, 29 | 14) {
                     events.push(super::EntityEvent::Sound {
-                        sound: super::MobSound::Ambient(MobKind::Panda),
+                        sound: super::MobSound::Event(crate::event_cues::Cue::PandaCantBreed),
                         pos: m.pos,
                     });
                 }
                 s.unhappy = s.unhappy.saturating_sub(1);
                 if s.sneezing > 0 {
                     s.sneezing += 1;
+                    // R16c: `PANDA_PRE_SNEEZE` on the counter's first tick and
+                    // `PANDA_SNEEZE` (1, 1; its call stood in for the sneeze).
+                    if s.sneezing == 2 {
+                        events.push(super::EntityEvent::Sound {
+                            sound: super::MobSound::Event(crate::event_cues::Cue::PandaPreSneeze),
+                            pos: m.pos,
+                        });
+                    }
                     if s.sneezing > 21 {
                         s.sneezing = 0;
                         sneezes.push((m.pos, m.shape()));
                         events.push(super::EntityEvent::Sound {
-                            sound: super::MobSound::Ambient(MobKind::Panda),
+                            sound: super::MobSound::Event(crate::event_cues::Cue::PandaSneeze),
                             pos: m.pos,
                         });
                     }
@@ -360,6 +386,17 @@ impl Entities {
                     s.eating = 1;
                 }
                 if s.eating > 0 {
+                    // v1.0 gap Track 2h: `addEatingParticles`, every fifth
+                    // tick of eating: `PANDA_EAT` and six particles of the
+                    // held item.
+                    if s.eating.is_multiple_of(5) {
+                        events.push(super::EntityEvent::Sound { sound: super::MobSound::PandaEat, pos: m.pos });
+                        if let Some(item) = m.animal.as_ref().and_then(|a| a.mouth).map(|h| h.item) {
+                            for (pos, vel) in eating_particles(m, u64::from(s.ticks)) {
+                                events.push(super::EntityEvent::ItemParticle { pos, vel, item });
+                            }
+                        }
+                    }
                     if s.eating > 80 && self.rng.next_int(20) == 1 {
                         if s.eating > 100 && m.animal.as_ref().unwrap().mouth.is_some_and(|h| edible(h.item)) {
                             m.animal.as_mut().unwrap().mouth = None;
@@ -373,85 +410,6 @@ impl Entities {
                         s.eating = s.eating.saturating_add(1);
                     }
                 }
-                if full {
-                    if s.on_back
-                        && (m.in_water
-                            || s.variant() != Gene::Lazy && self.rng.next_int(300) == 1
-                            || self.rng.next_int(1000) == 1)
-                    {
-                        s.on_back = false;
-                        s.back_cooldown = s.ticks.saturating_add(200);
-                    }
-                    if s.sitting
-                        && !s.scared
-                        && (m.in_water
-                            || s.variant() != Gene::Lazy && self.rng.next_int(300) == 1
-                            || self.rng.next_int(1000) == 1)
-                    {
-                        s.sitting = false;
-                        if let Some(h) = m.animal.as_mut().unwrap().mouth.take() {
-                            self.items.push(super::item::ItemEntity::new(h, m.pos, DVec3::ZERO, 0.5, &mut self.rng));
-                            s.sit_cooldown = s.ticks.saturating_add(
-                                (10 + self.rng.next_int(if s.variant() == Gene::Lazy { 50 } else { 150 })) * 20,
-                            );
-                        }
-                    }
-                    if m.baby
-                        && s.sneezing == 0
-                        && s.can_act()
-                        && (s.variant() == Gene::Weak && self.rng.next_int(250) == 1 || self.rng.next_int(3000) == 1)
-                    {
-                        s.sneezing = 1;
-                    }
-                    if s.can_act()
-                        && s.variant() == Gene::Lazy
-                        && s.ticks > s.back_cooldown
-                        && self.rng.next_int(200) == 1
-                    {
-                        s.on_back = true;
-                    }
-                    if priority > 12 && (m.baby || s.variant() == Gene::Playful) && m.on_ground && s.can_act() {
-                        let d = DVec3::new(f64::from(m.yaw.cos()), 0.0, f64::from(m.yaw.sin()));
-                        let edge = IVec3::new(
-                            if d.x.abs() > 0.5 { d.x.signum() as i32 } else { 0 },
-                            -1,
-                            if d.z.abs() > 0.5 { d.z.signum() as i32 } else { 0 },
-                        );
-                        if w.block(m.pos.floor().as_ivec3() + edge) == Some(Block::AIR)
-                            || s.variant() == Gene::Playful && self.rng.next_int(30) == 1
-                            || self.rng.next_int(250) == 1
-                        {
-                            s.rolling = 1;
-                            s.roll_delta = m.vel.with_y(0.0) + d * if m.baby { 2.0 } else { 4.0 };
-                            m.vel = s.roll_delta + DVec3::Y * 5.4;
-                        }
-                    }
-                    if priority > 7
-                        && s.target.is_none()
-                        && !m.baby
-                        && !m.in_water
-                        && s.can_act()
-                        && s.unhappy == 0
-                        && s.ticks >= s.sit_cooldown
-                    {
-                        let mouth = m.animal.as_ref().unwrap().mouth;
-                        if mouth.is_some() {
-                            s.sitting = true;
-                            s.forage = None;
-                        } else {
-                            s.forage = self
-                                .items
-                                .iter()
-                                .find(|h| {
-                                    h.health > 0
-                                        && h.pickup_delay <= 0.0
-                                        && edible(h.stack.item)
-                                        && in_box(m.pos, m.shape(), h.pos, Shape::new(0.125, 0.25), 6.0, 6.0)
-                                })
-                                .map(|h| h.pos);
-                        }
-                    }
-                }
                 if self.villager_griefing
                     && m.animal.as_ref().unwrap().mouth.is_none()
                     && let Some(j) = self.items.iter().position(|h| {
@@ -462,11 +420,8 @@ impl Entities {
                     })
                 {
                     // Java picks up the entire stack, and consumes the entire hand at the end.
+                    // R11e: `PandaSitGoal.tick` sits it down (`pickUpItem` doesn't).
                     m.animal.as_mut().unwrap().mouth = Some(self.items.swap_remove(j).stack);
-                    if !m.baby && !m.in_water && priority > 7 {
-                        s.sitting = true;
-                        s.forage = None;
-                    }
                 }
             }
             self.mobs[i].panda = Some(s);
@@ -539,81 +494,111 @@ impl Mob {
             }
         }
     }
+    /// R11e: the panda's movement after its goals ran on the shared
+    /// selector (`mob::panda_ai`): `PandaAttackGoal`'s chase and bite while
+    /// it holds `MOVE`, `PandaSitGoal`'s walk to food; `PandaMoveControl`
+    /// holds it still while it can't act.
     pub(super) fn panda_think<W: MobWorld + ?Sized>(
         &mut self,
         w: &W,
         rng: &mut Rng,
         events: &mut Vec<super::EntityEvent>,
     ) -> Option<(Option<DVec3>, f64)> {
-        let priority = self.panda_priority();
-        let s = self.panda.as_mut()?;
-        if s.sitting && !s.scared && priority < 7 {
-            s.sitting = false;
-            s.eating = 0;
-            if let Some(h) = self.animal.as_mut().unwrap().mouth.take() {
-                s.spit = Some(h);
-                s.sit_cooldown =
-                    s.ticks.saturating_add((10 + rng.next_int(if s.variant() == Gene::Lazy { 50 } else { 150 })) * 20);
+        let can_act = self.panda.as_ref()?.can_act();
+        let goal = self.panda_move_goal();
+        let wish = match goal {
+            Some(super::mob::panda_ai::ATTACK) => self.panda_attack_tick(w, rng, events),
+            Some(super::mob::panda_ai::SIT) if !self.nav.is_done() => {
+                let speed = self.goal_speed(f64::from(1.2_f32));
+                Some((self.follow_path(w, speed, false), speed))
             }
-        }
-        if !s.can_act() {
+            Some(_) => Some((None, 0.0)),
+            None => None,
+        };
+        if !can_act {
             self.nav.stop();
             return Some((None, 0.0));
         }
-        if let Some(a) = s.target
-            && priority > 2
-        {
-            self.stop_goal(w);
-            let d = a.pos - self.pos;
-            let dir = d.with_y(0.0).normalize_or(DVec3::X);
-            let sees = super::mob::line_of_sight(
-                w,
-                self.pos + DVec3::Y * self.shape().height * 0.85,
-                a.pos + DVec3::Y * a.shape.height * 0.85,
-            );
-            let reach = 2.0399999618530273_f64.sqrt() - 0.6000000238418579;
-            if in_box(self.pos, self.shape(), a.pos, a.shape, reach, 0.0) && sees && self.attack_cooldown <= 0.0 {
-                self.attack_cooldown = 1.0;
-                self.attack_anim = 0.35;
-                let s = self.panda.as_mut().unwrap();
-                if s.variant() != Gene::Aggressive {
-                    s.did_bite = true;
-                }
-                match a.foe {
-                    Foe::Player(player) => {
-                        events.push(super::EntityEvent::PlayerHit {
-                            player,
-                            damage: 6.0,
-                            knockback: (dir * 6.0 + DVec3::Y * 5.0).as_vec3(),
-                            java: Some(crate::knockback::Hit::melee(
-                                self.pos,
-                                a.pos,
-                                (-dir.x).atan2(dir.z).to_degrees() as f32,
-                                0.0,
-                            )),
-                            cause: crate::simulation::damage::Cause::mob("was slain by a panda"),
-                        });
-                        events.push(super::EntityEvent::OwnerHurt { player, attacker: self.uid });
-                    }
-                    Foe::Mob(target) => events.push(super::EntityEvent::MobHit {
-                        target,
-                        attacker: self.uid,
-                        damage: 6.0,
-                        knockback: dir * 4.0 + DVec3::Y * 2.0,
-                    }),
-                }
-            }
-            let speed = self.goal_speed(f64::from(1.2_f32));
-            return Some((self.pursue(w, a.pos, speed, sees, true, rng), speed));
-        }
-        if let Some(at) = s.forage
-            && priority > 7
-        {
-            let speed = self.goal_speed(f64::from(1.2_f32));
-            return Some((self.pursue(w, at, speed, true, false, rng), speed));
-        }
-        None
+        wish
     }
+
+    /// `MeleeAttackGoal.tick` (every tick): look at the target, chase it
+    /// and bite within reach every 20 ticks.
+    fn panda_attack_tick<W: MobWorld + ?Sized>(
+        &mut self,
+        w: &W,
+        rng: &mut Rng,
+        events: &mut Vec<super::EntityEvent>,
+    ) -> Option<(Option<DVec3>, f64)> {
+        let a = self.panda.as_ref()?.target?;
+        let d = a.pos - self.pos;
+        let dir = d.with_y(0.0).normalize_or(DVec3::X);
+        let sees = super::mob::line_of_sight(w, self.look_eye(), a.pos + DVec3::Y * a.eye);
+        self.set_look_at(a.pos + DVec3::Y * a.eye, 30.0, 30.0);
+        if self.panda_in_reach(a.pos, a.shape) && sees && self.attack_cooldown <= 0.0 {
+            self.attack_cooldown = 1.0;
+            self.attack_anim = 0.35;
+            let s = self.panda.as_mut().unwrap();
+            if s.variant() != Gene::Aggressive {
+                s.did_bite = true;
+            }
+            match a.foe {
+                Foe::Player(player) => {
+                    events.push(super::EntityEvent::PlayerHit {
+                        player,
+                        damage: 6.0,
+                        knockback: (dir * 6.0 + DVec3::Y * 5.0).as_vec3(),
+                        java: Some(crate::knockback::Hit::melee(
+                            self.pos,
+                            a.pos,
+                            (-dir.x).atan2(dir.z).to_degrees() as f32,
+                            0.0,
+                        )),
+                        cause: crate::simulation::damage::Cause::mob("was slain by a panda"),
+                    });
+                    events.push(super::EntityEvent::OwnerHurt { player, attacker: self.uid });
+                }
+                Foe::Mob(target) => events.push(super::EntityEvent::MobHit {
+                    target,
+                    attacker: self.uid,
+                    damage: 6.0,
+                    knockback: dir * 4.0 + DVec3::Y * 2.0,
+                    melee: true,
+                }),
+            }
+            // R16c: `playAttackSound`'s `PANDA_BITE` (1, 1).
+            let bite = super::MobSound::Event(crate::event_cues::Cue::PandaBite);
+            events.push(super::EntityEvent::Sound { sound: bite, pos: self.pos });
+        }
+        let speed = self.goal_speed(f64::from(1.2_f32));
+        Some((self.pursue(w, a.pos, speed, sees, true, rng), speed))
+    }
+}
+
+/// v1.0 gap Track 2h: `Panda.addEatingParticles`' six particles (the
+/// client's random, seeded by `seed`): up to 0.4 aside, 0.3 to 0.9 down
+/// from a block over the eyes and 0.8 to 1.2 ahead of the body, moving up
+/// to 0.05 aside and 0.1 to 0.2 up turned by the head's pitch and the
+/// facing, then 0.05 up (blocks a tick).
+fn eating_particles(m: &Mob, seed: u64) -> [(DVec3, DVec3); 6] {
+    let mut rng = Rng::new(u64::from(m.uid).rotate_left(32) ^ seed ^ 0x5041_4e44);
+    // Java's degrees: `yRot` from the game's yaw, `xRot` from the pitch
+    // (positive looks down there).
+    let y_rot = f64::from(m.yaw.to_degrees() - 90.0).to_radians();
+    let body = f64::from(m.body_yaw.to_degrees() - 90.0).to_radians();
+    let x_rot = -f64::from(m.head_pitch);
+    // `Vec3.xRot` and `Vec3.yRot` by `a` radians.
+    let x_turn = |v: DVec3, a: f64| DVec3::new(v.x, v.y * a.cos() + v.z * a.sin(), v.z * a.cos() - v.y * a.sin());
+    let y_turn = |v: DVec3, a: f64| DVec3::new(v.x * a.cos() + v.z * a.sin(), v.y, v.z * a.cos() - v.x * a.sin());
+    let eye = m.pos.y + m.eye_height();
+    std::array::from_fn(|_| {
+        let mut f = || f64::from(rng.next_f32());
+        let vel = DVec3::new((f() - 0.5) * 0.1, f() * 0.1 + 0.1, (f() - 0.5) * 0.1);
+        let vel = y_turn(x_turn(vel, -x_rot), -y_rot);
+        let at = DVec3::new((f() - 0.5) * 0.8, -f() * 0.6 - 0.3, 1.0 + (f() - 0.5) * 0.4);
+        let at = y_turn(at, -body) + DVec3::new(m.pos.x, eye + 1.0, m.pos.z);
+        (at, vel + DVec3::Y * 0.05)
+    })
 }
 
 #[cfg(test)]

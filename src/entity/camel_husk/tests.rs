@@ -53,9 +53,10 @@ fn camel_husk_and_parched_registration_match_java() {
     let p = &f["parched"];
     assert_eq!(p["arrow_weakness_ticks"].as_u64(), Some(u64::from(crate::entity::hostiles::PARCHED_WEAKNESS_TICKS)));
     assert_eq!(MobKind::Parched.arrow_effect(), Some((Effect::Weakness, 0, 600)));
-    // Their intervals plus the 20-tick draw, as the other variants.
-    assert_eq!(MobKind::Parched.bow_interval(true), (num(&p["hard_attack_interval"]) as f32 + 20.0) / 20.0);
-    assert_eq!(MobKind::Parched.bow_interval(false), (num(&p["attack_interval"]) as f32 + 20.0) / 20.0);
+    // R12c: the skeleton table's `RangedBowAttackGoal` interval.
+    let interval = crate::entity::mob::hostile::bow_interval;
+    assert_eq!(f64::from(interval(MobKind::Parched, true)), num(&p["hard_attack_interval"]));
+    assert_eq!(f64::from(interval(MobKind::Parched, false)), num(&p["attack_interval"]));
     assert!(!MobKind::Parched.accepts_potion_effect(Effect::Weakness));
     assert!(MobKind::Parched.is_bow_skeleton() && MobKind::Parched.is_hostile());
     let e = &f["tags"]["entity_type"];
@@ -155,9 +156,12 @@ fn natural_husks_bring_camel_husks_with_a_parched_and_spears() {
         let husk = &e.mobs[0];
         assert_eq!(husk.equipment.main_hand().map(|s| s.item), Some(crate::weapons::spear(crate::item::Tier::Iron)));
         assert!(!e.mobs[c].persistent);
-        // Front and back seats, half a block either side of the camel's middle.
+        // Front and back seats: `Camel.getPassengerAttachmentPoint` puts
+        // the driver half a block forward and the second rider 0.7 back
+        // (v1.0 gap Track 3).
         let parched = e.mobs.iter().find(|m| m.kind == MobKind::Parched).unwrap();
-        assert!((husk.pos.distance(parched.pos) - 1.0).abs() < 1e-6);
+        let apart = (husk.pos - parched.pos).with_y(0.0).length();
+        assert!((apart - 1.2).abs() < 1e-6, "{apart}");
     }
     assert!((20..=65).contains(&jockeys), "{jockeys} of 400");
     // No room for a camel husk: no try.
@@ -314,5 +318,47 @@ fn natural_striders_carry_piglin_and_baby_strider_jockeys() {
         e.mobs[0].baby = false;
         e.natural_jockeys(&world, crate::world::terrain::Biome::Plains);
         assert!(e.mobs.iter().all(|m| m.kind != MobKind::ZombifiedPiglin));
+    }
+}
+
+/// v1.0 R2: `Spider.finalizeSpawn`: on Hard a tenth of the special
+/// multiplier of natural spiders keep an infinite Speed, Strength,
+/// Regeneration or Invisibility. Cave spiders
+/// (`CaveSpider.finalizeSpawn` returns early) and other difficulties roll
+/// no effect.
+#[test]
+fn natural_spiders_roll_hard_effects() {
+    use crate::simulation::difficulty::Difficulty;
+    use crate::simulation::effects::Effect;
+    let world = Grid::flat(0);
+    let roll = |kind: MobKind, difficulty: Difficulty, seed: u64| {
+        let mut e = Entities::new(seed);
+        e.difficulty = difficulty;
+        // Day 150 under a full moon: effective 3.75, special 0.875.
+        e.clock_time = 3_600_000;
+        e.moon_brightness = 1.0;
+        e.spawn(kind, DVec3::new(0.5, 1.0, 0.5));
+        e.natural_jockeys(&world, crate::world::terrain::Biome::Plains);
+        e
+    };
+    let mut effects = 0;
+    for seed in 0..3000 {
+        let e = roll(MobKind::Spider, Difficulty::Hard, seed);
+        assert_eq!(e.mobs.len(), 1);
+        let kept: Vec<_> = e.mobs[0].effects.sorted();
+        if let [a] = kept[..] {
+            effects += 1;
+            assert!(a.is_infinite());
+            assert!(matches!(a.effect, Effect::Speed | Effect::Strength | Effect::Regeneration | Effect::Invisibility));
+        } else {
+            assert!(kept.is_empty());
+        }
+    }
+    // 0.0875 of 3000 is about 262.
+    assert!((190..=340).contains(&effects), "{effects}");
+    for seed in 0..500 {
+        assert!(roll(MobKind::Spider, Difficulty::Normal, seed).mobs[0].effects.is_empty());
+        let cave = roll(MobKind::CaveSpider, Difficulty::Hard, seed);
+        assert!(cave.mobs.len() == 1 && cave.mobs[0].effects.is_empty());
     }
 }

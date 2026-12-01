@@ -22,6 +22,12 @@ pub(in crate::app) struct Host {
     pub fullscreen: u32,
     pub world: Option<WorldDifficulty>,
     pub window: Option<(u32, u32)>,
+    /// v1.0 R17c: the host's game mode and the world's rules, in a world.
+    pub mode: Option<crate::app::GameMode>,
+    pub rules: Option<voxelcraft::rules::GameRules>,
+    /// v1.0 R17d: the world's Allow Cheats and default game mode.
+    pub allow: Option<bool>,
+    pub default_mode: Option<crate::app::GameMode>,
 }
 
 impl super::super::gui::Host for Host {
@@ -52,18 +58,46 @@ impl OptionsHost for Host {
     fn difficulty(&self) -> Option<WorldDifficulty> {
         self.world
     }
-    fn cycle_difficulty(&mut self) {
+    fn set_difficulty(&mut self, level: Difficulty) {
         if let Some(d) = &mut self.world
             && !d.hardcore
             && !d.locked
         {
-            d.level = d.level.next();
+            d.level = level;
         }
     }
     fn lock_difficulty(&mut self) {
         if let Some(d) = &mut self.world {
             d.locked = true;
         }
+    }
+    fn personal_game_mode(&self) -> Option<crate::app::GameMode> {
+        self.mode
+    }
+    fn set_personal_game_mode(&mut self, mode: crate::app::GameMode) {
+        self.mode = Some(mode);
+    }
+    fn game_rules(&self) -> Option<voxelcraft::rules::GameRules> {
+        self.rules.clone()
+    }
+    fn set_game_rules(&mut self, rules: voxelcraft::rules::GameRules) {
+        self.rules = Some(rules);
+    }
+    fn allow_commands(&self) -> Option<bool> {
+        self.allow
+    }
+    fn set_allow_commands(&mut self, allow: bool) {
+        self.allow = Some(allow);
+        // Force Game Mode: losing commands puts the player in the world's mode.
+        if !allow && let Some(default) = self.default_mode {
+            self.mode = Some(default);
+        }
+    }
+    fn default_game_mode(&self) -> Option<crate::app::GameMode> {
+        self.default_mode
+    }
+    fn set_default_game_mode(&mut self, mode: crate::app::GameMode) {
+        self.default_mode = Some(mode);
     }
 }
 
@@ -163,17 +197,21 @@ fn check<S: Screen<Host>>(make: impl Fn() -> S, name: &str) {
 fn every_options_screen_fits_and_every_widget_is_reachable() {
     check(|| Options, "Options");
     check(|| VideoSettings, "Video Settings");
+    check(|| skin::SkinCustomization, "Skin Customization");
     check(|| MusicAndSounds, "Music & Sounds");
     check(|| Controls, "Controls");
     check(|| MouseSettings, "Mouse Settings");
     check(|| Accessibility, "Accessibility Settings");
+    check(|| chat::ChatSettings, "Chat Settings");
+    check(WorldOptions::default, "World Options");
     check(KeyBinds::default, "Key Binds");
     check(|| credits::CreditsAndAttribution, "Credits and Attribution");
 }
 
-fn slider_value<S: Screen<Host>>(screen: &S, host: &Host, id: S::Id) -> Option<f32> {
+/// A slider's position and its number of steps.
+fn slider_steps<S: Screen<Host>>(screen: &S, host: &Host, id: S::Id) -> Option<(f32, u32)> {
     screen.widgets(host, (640.0, 360.0)).into_iter().find_map(|w| match w.kind {
-        Kind::Slider { value, .. } if w.id == id => Some(value),
+        Kind::Slider { value, steps, .. } if w.id == id => Some((value, steps)),
         _ => None,
     })
 }
@@ -201,8 +239,10 @@ fn sliders<S: Screen<Host>>(mut screen: S) {
     for id in ids {
         for t in [0.0, 1.0, 0.5] {
             screen.slide(&mut host, id, t);
-            let v = slider_value(&screen, &host, id).unwrap();
-            assert!((v - t).abs() < 0.03, "{id:?} at {t} reads {v}");
+            let (v, steps) = slider_steps(&screen, &host, id).unwrap();
+            // A slider of few steps lands on its nearest step.
+            let tolerance = (0.5 / steps as f32).max(0.03);
+            assert!((v - t).abs() <= tolerance + 1e-6, "{id:?} at {t} reads {v}");
             assert_eq!(host.settings.clamped(), host.settings, "{id:?} gives valid settings");
         }
     }
@@ -216,6 +256,7 @@ fn sliders_cover_their_whole_range_both_ways() {
     sliders(MusicAndSounds);
     sliders(MouseSettings);
     sliders(Accessibility);
+    sliders(chat::ChatSettings);
     let mut host = Host::default();
     VideoSettings.slide(&mut host, video::Id::RenderDistance, 0.2);
     assert_eq!(host.settings.render_distance, 8);
@@ -263,7 +304,9 @@ fn entity_shadows_toggles_like_java() {
     let ids: Vec<_> = video.widgets(&host, (640.0, 360.0)).iter().map(|w| w.id).collect();
     let at = |id| ids.iter().position(|&i| i == id).unwrap();
     assert_eq!(at(video::Id::EntityShadows), at(video::Id::MipmapLevels) + 1);
-    assert_eq!(at(video::Id::MenuBlur), at(video::Id::EntityShadows) + 1);
+    // v1.0 final F6: Entity Distance sits between them, as in Java.
+    assert_eq!(at(video::Id::EntityDistance), at(video::Id::EntityShadows) + 1);
+    assert_eq!(at(video::Id::MenuBlur), at(video::Id::EntityDistance) + 1);
 }
 
 /// v0.18 Track 3: Mipmap Levels is Java's slider: 0 to 4 in whole steps,
@@ -341,10 +384,64 @@ fn accessibility_sliders_use_javas_labels_and_curves() {
     assert_eq!(label(&screen, &host, accessibility::Id::PanoramaSpeed), "Panorama Scroll Speed: 0%");
     screen.slide(&mut host, accessibility::Id::PanoramaSpeed, 0.25);
     assert_eq!(host.settings.panorama_speed, 0.25);
+    // v1.0 second gap round R16: Notification Time, Java's "1.0x" in tenths.
+    assert_eq!(label(&screen, &host, accessibility::Id::NotificationTime), "Notification Time: 1.0x");
+    screen.slide(&mut host, accessibility::Id::NotificationTime, 1.0);
+    assert_eq!(host.settings.notification_time, 10.0);
+    assert_eq!(label(&screen, &host, accessibility::Id::NotificationTime), "Notification Time: 10.0x");
+    screen.slide(&mut host, accessibility::Id::NotificationTime, 0.0);
+    assert_eq!(label(&screen, &host, accessibility::Id::NotificationTime), "Notification Time: 0.5x");
+    screen.slide(&mut host, accessibility::Id::NotificationTime, 15.0 / 95.0);
+    assert_eq!(host.settings.notification_time, 2.0);
     screen.activate(&mut host, accessibility::Id::ViewBobbing);
     assert!(!host.settings.view_bobbing);
     assert_eq!(crate::app::fov_effects(1.2, 0.0), 1.0, "FOV Effects OFF keeps the FOV");
     assert!((crate::app::fov_effects(1.2, 0.5) - 1.1).abs() < 1e-6);
+}
+
+/// v1.0 R17b: Skin Customization lists Java's parts in Java's order,
+/// without the cape the skin doesn't have, and each button flips its part.
+#[test]
+fn skin_customization_toggles_each_outer_layer() {
+    use voxelcraft::entity::player_model::ModelParts;
+    let mut host = Host::default();
+    let mut screen = skin::SkinCustomization;
+    let labels: Vec<String> = skin::parts().map(|(bit, _)| label(&screen, &host, skin::Id::Part(bit))).collect();
+    assert_eq!(
+        labels,
+        ["Jacket: ON", "Left Sleeve: ON", "Right Sleeve: ON", "Left Pants Leg: ON", "Right Pants Leg: ON", "Hat: ON"]
+    );
+    screen.activate(&mut host, skin::Id::Part(ModelParts::HAT));
+    assert!(!host.settings.model_parts.shows(ModelParts::HAT));
+    assert_eq!(label(&screen, &host, skin::Id::Part(ModelParts::HAT)), "Hat: OFF");
+    screen.activate(&mut host, skin::Id::Part(ModelParts::HAT));
+    assert_eq!(host.settings.model_parts, ModelParts::ALL);
+    assert_eq!(label(&Options, &host, Id::Skin), "Skin Customization...");
+    // v1.0 R17c: Main Hand ends the list and cycles Right and Left.
+    assert_eq!(label(&screen, &host, skin::Id::MainHand), "Main Hand: Right");
+    screen.activate(&mut host, skin::Id::MainHand);
+    assert!(host.settings.left_handed);
+    assert_eq!(label(&screen, &host, skin::Id::MainHand), "Main Hand: Left");
+    screen.activate(&mut host, skin::Id::MainHand);
+    assert!(!host.settings.left_handed);
+}
+
+/// v1.0 R17b: the sound Device cycles as Java's `CycleButton` over
+/// System Default and each device, and a device that's gone goes back to
+/// System Default.
+#[test]
+fn the_sound_device_cycles_through_the_devices() {
+    use sound::{device_label, next_device};
+    let devices = ["Speakers".to_string(), "Headphones".to_string()];
+    assert_eq!(next_device("", &devices), "Speakers");
+    assert_eq!(next_device("Speakers", &devices), "Headphones");
+    assert_eq!(next_device("Headphones", &devices), "");
+    assert_eq!(next_device("Unplugged", &devices), "");
+    assert_eq!(next_device("", &[]), "");
+    assert_eq!(device_label(""), "Device: System Default");
+    assert_eq!(device_label("Headphones"), "Device: Headphones");
+    let host = Host::default();
+    assert_eq!(label(&MusicAndSounds, &host, sound::Id::Device), "Device: System Default");
 }
 
 /// Every sound category has a slider, laid out as Java's Music & Sound Options.
@@ -373,6 +470,7 @@ fn music_and_sounds_follows_javas_layout() {
             "Friendly Mobs: 100%",
             "Players: 100%",
             "Ambient/Environment: 100%",
+            "Narrator/Voice: 100%",
             "UI: 100%",
         ]
     );
@@ -392,6 +490,7 @@ fn music_and_sounds_follows_javas_layout() {
     for source in SoundSource::ALL {
         quiet.settings.set_sound_volume(source, 0.0);
     }
+    quiet.settings.voice_volume = 0.0;
     for w in MusicAndSounds.widgets(&quiet, size) {
         if let Kind::Slider { label, .. } = w.kind {
             assert!(label.ends_with(": OFF"), "{label}");
@@ -426,9 +525,12 @@ fn every_sound_slider_is_reachable_by_keyboard_and_controller() {
         stack.open(MusicAndSounds);
         let (shape, _) = stack.peek(&host, size);
         let sliders: Vec<usize> = (0..shape.slots.len()).filter(|&i| shape.slots[i].focusable).collect();
-        // Ten sliders, Closed Captions (v0.18 Track 9) and Done.
-        assert_eq!(sliders.len(), SoundSource::ALL.len() + 2, "{size:?}");
+        // Ten sliders, Narrator/Voice (v1.0 final F6), Device (v1.0
+        // R17b), Closed Captions (v0.18 Track 9) and Done.
+        assert_eq!(sliders.len(), SoundSource::ALL.len() + 4, "{size:?}");
         for (n, source) in SoundSource::ALL.into_iter().enumerate() {
+            // Narrator/Voice sits before UI, the last category.
+            let n = if source == SoundSource::Ui { n + 1 } else { n };
             // Tab to slider `n`, lower it with the arrow key, raise it with the D-pad.
             let mut tabs = Host::default();
             let mut keys: Stack<Host> = Stack::default();
@@ -523,49 +625,323 @@ fn toggles_apply_at_once_and_fullscreen_reaches_the_window() {
     assert_eq!(host.settings.scroll_sensitivity, 10.0);
 }
 
+/// v1.0 final F6: Difficulty and its lock left Options for World Options,
+/// as in Java 26.3, where changes wait for Apply Changes and the lock asks
+/// first.
 #[test]
-fn difficulty_shows_only_in_a_world_and_locks_like_java() {
-    let find = |host: &Host, id: Id| Options.widgets(host, (640.0, 360.0)).into_iter().find(|w| w.id == id);
-    assert!(find(&Host::default(), Id::Difficulty).is_none(), "the title screen has no difficulty");
-    assert!(find(&Host::default(), Id::Lock).is_none());
-    let mut host = Host { world: world(Difficulty::Easy, false, false), ..Host::default() };
-    let button = find(&host, Id::Difficulty).unwrap();
-    let lock = find(&host, Id::Lock).unwrap();
+fn difficulty_moved_to_world_options_and_locks_like_java() {
+    let size = (640.0, 360.0);
+    let in_world = Host { world: world(Difficulty::Easy, false, false), ..Host::default() };
+    let labels: Vec<_> = Options.widgets(&in_world, size).into_iter().map(|w| format!("{:?}", w.kind)).collect();
+    assert!(labels.iter().all(|l| !l.contains("Difficulty")), "Options has no difficulty: {labels:?}");
+    let find =
+        |screen: &WorldOptions, host: &Host, id: world::Id| screen.widgets(host, size).into_iter().find(|w| w.id == id);
+    assert!(find(&WorldOptions::new(&Host::default()), &Host::default(), world::Id::Difficulty).is_none());
+    let mut host = in_world;
+    let mut screen = WorldOptions::new(&host);
+    let button = find(&screen, &host, world::Id::Difficulty).unwrap();
+    let lock = find(&screen, &host, world::Id::Lock).unwrap();
     assert!(button.enabled && lock.enabled);
     assert_eq!(button.rect[0] + button.rect[2], lock.rect[0], "the lock sits at the button's end");
     assert_eq!(button.rect[2] + lock.rect[2], 150.0);
-    Options.activate(&mut host, Id::Difficulty);
+    assert!(!find(&screen, &host, world::Id::Apply).unwrap().enabled, "nothing to apply yet");
+    screen.activate(&mut host, world::Id::Difficulty);
+    assert_eq!(host.world.unwrap().level, Difficulty::Easy, "waits for Apply Changes");
+    assert_eq!(label(&screen, &host, world::Id::Difficulty), "Difficulty: Normal");
+    assert!(find(&screen, &host, world::Id::Apply).unwrap().enabled);
+    assert!(matches!(screen.activate(&mut host, world::Id::Apply), Step::Pop));
+    assert_eq!(host.world.unwrap().level, Difficulty::Normal, "applied");
+    // Cancel drops a change.
+    let mut screen = WorldOptions::new(&host);
+    screen.activate(&mut host, world::Id::Difficulty);
+    assert!(matches!(screen.activate(&mut host, world::Id::Cancel), Step::Pop));
     assert_eq!(host.world.unwrap().level, Difficulty::Normal);
 
-    // The lock asks first; No leaves it unlocked, Yes locks it for good.
-    let size = (640.0, 360.0);
+    // The lock asks on Apply; No goes back to World Options, Yes locks it.
     let mut stack: Stack<Host> = Stack::default();
-    stack.open(Options);
-    let lock_at = |stack: &Stack<Host>, host: &Host| {
+    stack.open(WorldOptions::new(&host));
+    let centre = |stack: &Stack<Host>, host: &Host, id: world::Id| {
         let (shape, _) = stack.peek(host, size);
-        let i = Options.widgets(host, size).iter().position(|w| w.id == Id::Lock).unwrap();
+        let i = WorldOptions::new(host).widgets(host, size).iter().position(|w| w.id == id).unwrap();
         let [x, y, w, h] = shape.slots[i].rect;
         (x + w / 2.0, y + h / 2.0)
     };
-    let at = lock_at(&stack, &host);
-    stack.mouse_moved(&mut host, at, size);
-    stack.mouse_button(&mut host, MouseButton::Left, true, size);
+    let click = |stack: &mut Stack<Host>, host: &mut Host, at| {
+        stack.mouse_moved(host, at, size);
+        stack.mouse_button(host, MouseButton::Left, true, size);
+    };
+    let (lock_at, apply_at) = (centre(&stack, &host, world::Id::Lock), centre(&stack, &host, world::Id::Apply));
+    click(&mut stack, &mut host, lock_at);
+    click(&mut stack, &mut host, apply_at);
     stack.key(&mut host, &Key::new(KeyCode::Escape), size);
-    assert!(!host.world.unwrap().locked, "cancelled");
-    stack.mouse_button(&mut host, MouseButton::Left, true, size);
+    assert!(!host.world.unwrap().locked, "No keeps it unlocked");
+    assert!(stack.is_open(), "back on World Options");
+    click(&mut stack, &mut host, apply_at);
     stack.nav(&mut host, Nav::Down, size);
     stack.nav(&mut host, Nav::Activate, size);
     assert!(host.world.unwrap().locked, "Yes locks the difficulty");
-    let button = find(&host, Id::Difficulty).unwrap();
+    assert!(!stack.is_open(), "and returns to the pause menu");
+    let screen = WorldOptions::new(&host);
+    let button = find(&screen, &host, world::Id::Difficulty).unwrap();
     assert!(!button.enabled && button.tooltip.as_deref() == Some("Difficulty is locked."));
-    assert!(!find(&host, Id::Lock).unwrap().enabled);
-    Options.activate(&mut host, Id::Difficulty);
-    assert_eq!(host.world.unwrap().level, Difficulty::Normal, "locked difficulty can't change");
+    assert!(!find(&screen, &host, world::Id::Lock).unwrap().enabled);
 
     let host = Host { world: world(Difficulty::Hard, true, false), ..Host::default() };
-    let hardcore = find(&host, Id::Difficulty).unwrap();
+    let hardcore = find(&WorldOptions::new(&host), &host, world::Id::Difficulty).unwrap();
     assert!(!hardcore.enabled);
     assert_eq!(hardcore.tooltip.as_deref(), Some("Cannot change the difficulty in a hardcore world."));
+}
+
+/// v1.0 R17c: World Options' Personal Game Mode cycles Java's game types
+/// and applies with Apply Changes; Edit Game Rules... opens the rule editor
+/// on the world's rules, whose Done changes them; both are greyed in
+/// Hardcore.
+#[test]
+fn world_options_change_the_game_mode_and_the_game_rules() {
+    use crate::app::GameMode;
+    let size = (640.0, 360.0);
+    let find =
+        |screen: &WorldOptions, host: &Host, id: world::Id| screen.widgets(host, size).into_iter().find(|w| w.id == id);
+    let mut host = Host {
+        world: world(Difficulty::Easy, false, false),
+        mode: Some(GameMode::Survival),
+        rules: Some(voxelcraft::rules::GameRules::default()),
+        ..Host::default()
+    };
+    let mut screen = WorldOptions::new(&host);
+    assert_eq!(label(&screen, &host, world::Id::PersonalGameMode), "Personal Game Mode: Survival");
+    let rules = find(&screen, &host, world::Id::GameRules).unwrap();
+    assert!(rules.enabled);
+    for want in ["Creative", "Adventure", "Spectator", "Survival", "Creative"] {
+        screen.activate(&mut host, world::Id::PersonalGameMode);
+        assert_eq!(label(&screen, &host, world::Id::PersonalGameMode), format!("Personal Game Mode: {want}"));
+    }
+    assert_eq!(host.mode, Some(GameMode::Survival), "waits for Apply Changes");
+    assert!(find(&screen, &host, world::Id::Apply).unwrap().enabled);
+    assert!(matches!(screen.activate(&mut host, world::Id::Apply), Step::Pop));
+    assert_eq!(host.mode, Some(GameMode::Creative));
+
+    // The rule editor's Done reaches the world once World Options is back on top.
+    let mut screen = WorldOptions::new(&host);
+    assert!(matches!(screen.activate(&mut host, world::Id::GameRules), Step::Push(_)), "opens the editor");
+    screen.editing().unwrap().borrow_mut().set("keep_inventory", "true").unwrap();
+    assert!(!host.rules.as_ref().unwrap().bool("keep_inventory"));
+    screen.tick(&mut host);
+    assert!(host.rules.as_ref().unwrap().bool("keep_inventory"), "Done's rules applied");
+
+    let host = Host { world: world(Difficulty::Hard, true, false), mode: Some(GameMode::Survival), ..host };
+    let screen = WorldOptions::new(&host);
+    let mode = find(&screen, &host, world::Id::PersonalGameMode).unwrap();
+    assert!(!mode.enabled && mode.tooltip.as_deref() == Some("Cannot change the game mode in a hardcore world."));
+    let rules = find(&screen, &host, world::Id::GameRules).unwrap();
+    assert!(!rules.enabled && rules.tooltip.as_deref() == Some("Cannot change game rules in a hardcore world."));
+    // A guest (no world of its own here) sees neither.
+    let guest = Host::default();
+    assert!(find(&WorldOptions::new(&guest), &guest, world::Id::PersonalGameMode).is_none());
+    assert!(find(&WorldOptions::new(&guest), &guest, world::Id::GameRules).is_none());
+}
+
+/// v1.0 R17d: World Options' Default Game Mode and Allow Cheats, laid out
+/// and gated as Java 26.3's `WorldOptionsScreen` does.
+#[test]
+fn world_options_default_game_mode_and_allow_cheats_follow_java() {
+    use crate::app::GameMode;
+    let size = (640.0, 360.0);
+    let find =
+        |screen: &WorldOptions, host: &Host, id: world::Id| screen.widgets(host, size).into_iter().find(|w| w.id == id);
+    let mut host = Host {
+        world: world(Difficulty::Easy, false, false),
+        mode: Some(GameMode::Survival),
+        rules: Some(voxelcraft::rules::GameRules::default()),
+        allow: Some(true),
+        default_mode: Some(GameMode::Survival),
+        ..Host::default()
+    };
+    let mut screen = WorldOptions::new(&host);
+    let ids: Vec<_> = screen.widgets(&host, size).into_iter().map(|w| w.id).collect();
+    let at = |id| ids.iter().position(|i| *i == id).unwrap();
+    assert!(at(world::Id::DefaultGameMode) < at(world::Id::PersonalGameMode), "Default Game Mode comes first");
+    let default = find(&screen, &host, world::Id::DefaultGameMode).unwrap();
+    assert_eq!(default.rect[2], 310.0, "as wide as the list, like Java's 308-wide button");
+    assert_eq!(default.tooltip.as_deref(), Some("Changes the default game mode of the world."));
+    let allow = find(&screen, &host, world::Id::AllowCommands).unwrap();
+    let difficulty = find(&screen, &host, world::Id::Difficulty).unwrap();
+    assert_eq!(allow.rect[1], difficulty.rect[1], "Allow Cheats beside the difficulty, as in Java's grid");
+    assert!(allow.rect[0] < difficulty.rect[0]);
+    assert_eq!(label(&screen, &host, world::Id::AllowCommands), "Allow Cheats: ON");
+    assert_eq!(allow.tooltip.as_deref(), Some("Allows the use of commands in this world."));
+    let rules = find(&screen, &host, world::Id::GameRules).unwrap();
+    assert!(rules.rect[1] > difficulty.rect[1], "Edit Game Rules... on the next row");
+
+    // The default game mode cycles Java's game types and waits for Apply.
+    for want in ["Creative", "Adventure", "Spectator", "Survival", "Creative"] {
+        screen.activate(&mut host, world::Id::DefaultGameMode);
+        assert_eq!(label(&screen, &host, world::Id::DefaultGameMode), format!("Default Game Mode: {want}"));
+    }
+    assert_eq!(host.default_mode, Some(GameMode::Survival));
+    assert!(matches!(screen.activate(&mut host, world::Id::Apply), Step::Pop));
+    assert_eq!(host.default_mode, Some(GameMode::Creative));
+    assert_eq!(host.mode, Some(GameMode::Survival), "the player's own mode is apart");
+
+    // Turning Allow Cheats off greys both game modes at once and puts them
+    // back to the world's (`updatePermissionDependentButtons`); the rule
+    // editor follows the world's flag only once it's applied.
+    let mut screen = WorldOptions::new(&host);
+    screen.activate(&mut host, world::Id::PersonalGameMode);
+    screen.activate(&mut host, world::Id::AllowCommands);
+    assert_eq!(label(&screen, &host, world::Id::AllowCommands), "Allow Cheats: OFF");
+    for id in [world::Id::DefaultGameMode, world::Id::PersonalGameMode] {
+        let w = find(&screen, &host, id).unwrap();
+        assert!(!w.enabled, "{id:?}");
+        assert_eq!(w.tooltip.as_deref(), Some("Changing the game mode requires operator permissions."));
+    }
+    assert_eq!(label(&screen, &host, world::Id::PersonalGameMode), "Personal Game Mode: Creative");
+    screen.activate(&mut host, world::Id::DefaultGameMode);
+    assert_eq!(label(&screen, &host, world::Id::DefaultGameMode), "Default Game Mode: Creative", "greyed");
+    assert!(find(&screen, &host, world::Id::GameRules).unwrap().enabled);
+    assert!(find(&screen, &host, world::Id::Difficulty).unwrap().enabled, "the owner keeps the difficulty");
+    assert!(matches!(screen.activate(&mut host, world::Id::Apply), Step::Pop));
+    assert_eq!(host.allow, Some(false));
+    assert_eq!(host.mode, Some(GameMode::Creative), "in the world's game mode");
+
+    let mut screen = WorldOptions::new(&host);
+    let rules = find(&screen, &host, world::Id::GameRules).unwrap();
+    assert!(!rules.enabled);
+    assert_eq!(rules.tooltip.as_deref(), Some("Updating game rules requires operator permissions."));
+    assert!(matches!(screen.activate(&mut host, world::Id::GameRules), Step::Stay));
+    // Turning it back on enables the game modes before Apply.
+    screen.activate(&mut host, world::Id::AllowCommands);
+    assert!(find(&screen, &host, world::Id::DefaultGameMode).unwrap().enabled);
+    assert!(matches!(screen.activate(&mut host, world::Id::Apply), Step::Pop));
+    assert_eq!(host.allow, Some(true));
+
+    // Hardcore: the game modes and rules are greyed; Allow Cheats can only
+    // be changed by an operator, so a world without commands can't get them.
+    let hardcore = Host {
+        world: world(Difficulty::Hard, true, false),
+        allow: Some(false),
+        default_mode: Some(GameMode::Survival),
+        ..Host::default()
+    };
+    let screen = WorldOptions::new(&hardcore);
+    let allow = find(&screen, &hardcore, world::Id::AllowCommands).unwrap();
+    assert!(!allow.enabled);
+    assert_eq!(allow.tooltip.as_deref(), Some("Cannot allow commands in a hardcore world."));
+    let default = find(&screen, &hardcore, world::Id::DefaultGameMode).unwrap();
+    assert!(!default.enabled && default.tooltip.as_deref() == Some("Cannot change the game mode in a hardcore world."));
+    let mut hardcore = Host { allow: Some(true), ..hardcore };
+    let mut screen = WorldOptions::new(&hardcore);
+    assert!(find(&screen, &hardcore, world::Id::AllowCommands).unwrap().enabled, "an operator may turn them off");
+    screen.activate(&mut hardcore, world::Id::AllowCommands);
+    assert!(matches!(screen.activate(&mut hardcore, world::Id::Apply), Step::Pop));
+    assert_eq!(hardcore.allow, Some(false));
+
+    // A LAN guest has neither.
+    let guest = Host::default();
+    assert!(find(&WorldOptions::new(&guest), &guest, world::Id::DefaultGameMode).is_none());
+    assert!(find(&WorldOptions::new(&guest), &guest, world::Id::AllowCommands).is_none());
+}
+
+/// v1.0 final F6: Java 26.3's chat, video, sound and accessibility options
+/// with their labels, ranges, defaults and `options.txt` keys.
+#[test]
+fn final_f6_options_use_javas_labels_ranges_and_keys() {
+    let mut host = Host::default();
+    let c = chat::ChatSettings;
+    assert_eq!(label(&c, &host, chat::Id::Visibility), "Chat: Shown");
+    assert_eq!(label(&c, &host, chat::Id::Colors), "Colors: ON");
+    assert_eq!(label(&c, &host, chat::Id::Opacity), "Chat Text Opacity: 100%");
+    assert_eq!(label(&c, &host, chat::Id::TextBackgroundOpacity), "Text Background Opacity: 50%");
+    assert_eq!(label(&c, &host, chat::Id::Scale), "Chat Text Size: 100%");
+    assert_eq!(label(&c, &host, chat::Id::LineSpacing), "Line Spacing: 0%");
+    assert_eq!(label(&c, &host, chat::Id::Delay), "Chat Delay: None");
+    assert_eq!(label(&c, &host, chat::Id::Width), "Width: 320px");
+    assert_eq!(label(&c, &host, chat::Id::HeightFocused), "Focused Height: 180px");
+    assert_eq!(label(&c, &host, chat::Id::HeightUnfocused), "Unfocused Height: 90px");
+    let mut c = chat::ChatSettings;
+    for (want, _) in [("Commands Only", 1), ("Hidden", 2), ("Shown", 0)] {
+        c.activate(&mut host, chat::Id::Visibility);
+        assert_eq!(label(&c, &host, chat::Id::Visibility), format!("Chat: {want}"));
+    }
+    c.slide(&mut host, chat::Id::Opacity, 0.0);
+    assert_eq!(label(&c, &host, chat::Id::Opacity), "Chat Text Opacity: 10%");
+    c.slide(&mut host, chat::Id::Scale, 0.0);
+    assert_eq!(label(&c, &host, chat::Id::Scale), "Chat Text Size: OFF");
+    c.slide(&mut host, chat::Id::Delay, 0.25);
+    assert_eq!(label(&c, &host, chat::Id::Delay), "Chat Delay: 1.5 second(s)");
+    c.slide(&mut host, chat::Id::Width, 0.0);
+    assert_eq!(label(&c, &host, chat::Id::Width), "Width: 40px");
+    c.slide(&mut host, chat::Id::HeightUnfocused, 0.0);
+    assert_eq!(label(&c, &host, chat::Id::HeightUnfocused), "Unfocused Height: 20px");
+
+    let mut v = VideoSettings;
+    let mut host = Host::default();
+    assert_eq!(label(&v, &host, video::Id::EntityDistance), "Entity Distance: 100%");
+    assert_eq!(label(&v, &host, video::Id::WeatherRadius), "Weather Effect Radius: 10 Blocks");
+    v.slide(&mut host, video::Id::EntityDistance, 0.0);
+    assert_eq!(
+        (host.settings.entity_distance, label(&v, &host, video::Id::EntityDistance).as_str()),
+        (0.5, "Entity Distance: 50%")
+    );
+    v.slide(&mut host, video::Id::EntityDistance, 1.0);
+    assert_eq!(host.settings.entity_distance, 5.0);
+    v.slide(&mut host, video::Id::WeatherRadius, 0.0);
+    assert_eq!(label(&v, &host, video::Id::WeatherRadius), "Weather Effect Radius: 3 Blocks");
+    // Java's Quality order ends Entity Shadows, Entity Distance, Menu
+    // Background Blur, Cloud Distance ... Weather Effect Radius.
+    let ids: Vec<_> = v.widgets(&host, (640.0, 360.0)).into_iter().map(|w| w.id).collect();
+    let at = |id| ids.iter().position(|&i| i == id).unwrap();
+    assert!(at(video::Id::EntityShadows) + 1 == at(video::Id::EntityDistance));
+    assert!(at(video::Id::EntityDistance) + 1 == at(video::Id::MenuBlur));
+    assert!(at(video::Id::CloudDistance) + 1 == at(video::Id::WeatherRadius));
+
+    let mut a = Accessibility;
+    let mut host = Host::default();
+    assert_eq!(label(&a, &host, accessibility::Id::DarknessPulsing), "Darkness Pulsing: 100%");
+    a.slide(&mut host, accessibility::Id::DarknessPulsing, 0.5);
+    assert_eq!(host.settings.darkness_effect_scale, 0.25, "the slider moves the square root");
+    a.slide(&mut host, accessibility::Id::DarknessPulsing, 0.0);
+    assert_eq!(label(&a, &host, accessibility::Id::DarknessPulsing), "Darkness Pulsing: OFF");
+    a.slide(&mut host, accessibility::Id::ChatDelay, 1.0);
+    assert_eq!(host.settings.chat.delay, 6.0);
+    let ids: Vec<_> = a.widgets(&host, (640.0, 360.0)).into_iter().map(|w| w.id).collect();
+    let at = |id| ids.iter().position(|&i| i == id).unwrap();
+    assert!(at(accessibility::Id::TextBackground) + 1 == at(accessibility::Id::ChatOpacity));
+    assert!(at(accessibility::Id::FovEffects) + 1 == at(accessibility::Id::DarknessPulsing));
+
+    // Saved under Java's keys; a file without them gets Java's defaults.
+    let mut s = Settings {
+        entity_distance: 2.25,
+        weather_radius: 5,
+        darkness_effect_scale: 0.36,
+        voice_volume: 0.4,
+        ..Settings::default()
+    };
+    s.chat.visibility = crate::app::settings::ChatVisibility::System;
+    s.chat.colors = false;
+    s.chat.delay = 2.5;
+    s.chat.height_unfocused = 0.25;
+    let text = s.serialize();
+    for line in [
+        "entityDistanceScaling=2.25",
+        "weatherRadius=5",
+        "darknessEffectScale=0.36",
+        "soundCategory_voice=0.40",
+        "chatVisibility=1",
+        "chatColors=false",
+        "chatDelay=2.5",
+        "chatHeightUnfocused=0.25",
+    ] {
+        assert!(text.lines().any(|l| l == line), "{line} in\n{text}");
+    }
+    assert_eq!(Settings::parse(&text), s);
+    let old = Settings::parse("render_distance=4\n");
+    assert_eq!(old.chat, crate::app::settings::ChatOptions::default());
+    assert_eq!((old.entity_distance, old.weather_radius, old.darkness_effect_scale), (1.0, 10, 1.0));
+    // A Java options.txt's sound keys read too.
+    let java = Settings::parse("soundCategory_hostile:0.25\nsoundCategory_hostile=0.25\nchatVisibility=2\n");
+    assert_eq!(java.hostile_volume, 0.25);
+    assert_eq!(java.chat.visibility, crate::app::settings::ChatVisibility::Hidden);
 }
 
 /// A Key Binds screen in a stack, and the rect centre of one of its widgets.
@@ -823,6 +1199,18 @@ fn controls_list_javas_toggles_and_auto_jump_in_order() {
     use controls::ControlsId as C;
     assert!(at(C::Sneak) < at(C::Sprint) && at(C::Sprint) < at(C::Attack));
     assert!(at(C::Attack) < at(C::Use) && at(C::Use) < at(C::AutoJump));
+    // v1.0 round 2 R1: Sprint Window follows Auto-Jump, 7 ticks by default.
+    assert!(at(C::AutoJump) < at(C::SprintWindow));
+    assert_eq!(label(&controls, &host, C::SprintWindow), "Sprint Window: 7");
+    controls.slide(&mut host, C::SprintWindow, 0.0);
+    assert_eq!(
+        (host.settings.sprint_window, label(&controls, &host, C::SprintWindow).as_str()),
+        (0, "Sprint Window: OFF")
+    );
+    controls.slide(&mut host, C::SprintWindow, 1.0);
+    assert_eq!(host.settings.sprint_window, 10);
+    controls.slide(&mut host, C::SprintWindow, 0.7);
+    assert_eq!(host.settings.sprint_window, 7);
     assert_eq!(label(&controls, &host, C::Attack), "Attack/Destroy: Hold");
     assert_eq!(label(&controls, &host, C::Use), "Use Item/Place Block: Hold");
     assert_eq!(label(&controls, &host, C::AutoJump), "Auto-Jump: OFF");

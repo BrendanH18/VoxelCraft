@@ -164,10 +164,10 @@ Sandboxes run Linux, like the Linux CI job: they check the code and tests
 but not macOS- or Windows-only code, the GPU or performance. Run the game,
 screenshots, scripted scenes and benchmarks locally; frame-time runs, when
 one is made, are measured on the reference M5 MacBook Pro. CI runs the same checks on every
-pull request: Linux on the owner's `namespace-profile-gitrunner` Namespace
-profile, macOS on an inline `nscloud-*` label with a cache volume, and
-Windows on GitHub's `windows-latest`, since the Namespace plan doesn't allow
-Windows instances.
+pull request on GitHub-hosted standard runners (owner, 2026-11-30; before
+that, Linux and macOS ran on Namespace): `ubuntu-24.04`, `macos-26` and
+`windows-latest`, with `Swatinem/rust-cache` keeping cargo's build between
+runs.
 
 ## Headless simulation foundation
 
@@ -291,6 +291,25 @@ perf report --comm voxelcraft --children --percentage relative
 The [v0.18 performance record](verification/2026-11-23-v0.18-performance.md)
 has the measurements taken with it.
 
+### Output digests for speed-ups
+
+A speed-up must leave generation, light, meshes and the simulation bit
+for bit as they were. `src/perf_probe.rs` holds ignored tests that digest
+them (generated chunks of generations 1 to 7 in all three dimensions on
+two seeds, generation 7's golden sets, the light and meshes of a lit area,
+and 400 ticks of the `entities` and `village` scenes loaded with one
+worker so they repeat) and check every digest against the ones pinned
+before the 2026-11-30 work; its `time_*` tests are the timings that work
+compared, one process per run, alternating the two builds. See the
+[record](verification/2026-11-30-performance-generation-meshing.md).
+
+```sh
+scripts/boat-check.sh -- 'cargo test --profile ci --locked --lib perf_probe::probe_ -- --ignored --test-threads 8'
+```
+
+A change that should alter output (a new generation) re-pins the digests
+it moves and says why.
+
 ### Long-session soak
 
 `examples/soak.rs` (v1.0 Track 3, `src/soak.rs`) runs a headless session
@@ -349,7 +368,9 @@ options) and `--size WxH` the window's size in physical pixels.
 use the [per-user data folder](releases.md#player-data-and-old-saves); add
 `--data-dir target/screenshots` to isolate a scripted run. In `--place` and
 `--spawn`, `~` for the y coordinate means the terrain surface
-(`--spawn allay,x,y,z,item` also gives the allay an item to hold); `--place` also
+(`--spawn allay,x,y,z,item` also gives the allay an item to hold, any other
+mob that item in its main hand, and `--spawn kind,x,y,z,baby` spawns a baby);
+`--place` also
 takes a raw block id instead of a name, for oriented states such as stairs
 facing east. Placing the lower half of a double plant (tall flowers, tall
 seagrass, pitcher plants and mature pitcher crops) also places its upper half,
@@ -471,6 +492,29 @@ Differences from Metal seen so far (2026-11-23,
   distance 6 for world scenes, 4 for in-world UI scenes and 2 for the title
   screens.
 
+### Item review sheets
+
+`--item-review DIR` (v1.0 gap track 6) stages every registered item, one a
+frame, and lays the frames into contact sheets `items-NN.png` in DIR, 6 ×
+5 tiles each: the slot icon and the same icon three times as large under
+its list index and Java id, the item lying dropped on a block 1.15 ahead
+of the pose (at the bottom of its bob, turned to show two sides), and the
+item held in first person. The list is every Java 26.3 item id the game
+resolves, then the game's own variants; `--item-review-range 2,13,30-35`
+picks entries by index. Run it at `--size 320x320` with a block placed
+under the stage; the review runs in about 1½ minutes on Boat:
+
+```sh
+places=(); for x in -1 0 1 2 3 4; do for z in -2 -1 0 1 2; do places+=(--place "$x,150,$z,smooth_stone"); done; done
+scripts/boat-capture.sh --out target/captures/item-review --name review -- --world review --new \
+    --seed 42 --creative --pose 0.5,151,0.5,0,-24 --place 1,151,0,smooth_stone --size 320x320 --rd 2 \
+    --time 0.25 --gamerule advance_time=false --weather clear --gamerule advance_weather=false \
+    --animation-time 7.3 "${places[@]}" --item-review /home/user/captures/review
+```
+
+A larger `--size` (640x640) with a short range is a closer look at a few
+items.
+
 ### The title panorama
 
 The title screen's panorama is six 1024 x 1024 faces in
@@ -556,6 +600,11 @@ first tick, and fliers hold still after ten ticks. The flag also restarts
 the entity random sequence from the world seed before the scene's
 scripted throws and spawns, so wool colours, babies and variants come out
 the same every run, and the pinned scenes compare like with like.
+`--burning` (capture-only, v1.0 gap Track 8d) starts the player alight
+for ten minutes and holds `--still-mobs` mobs still on fire, for captures
+of Java's flame; the `burning-mobs` and `burning-player` scenes instead
+set mobs and the player alight the ordinary way (the noon sun, a fire
+block), so they run on older commits too.
 
 `python3 tools/compare_captures.py target/captures/<before> target/captures/<after>`
 puts each capture the two folders share side by side (before on the left)

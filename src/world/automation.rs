@@ -47,6 +47,13 @@ pub(super) struct AutomationState {
     cart_hoppers: Vec<IVec3>,
     /// Hoppers whose pull (from a cart or items above) is left the same way.
     suck_hoppers: Vec<IVec3>,
+    /// v1.0 R15b (AUT-03): droppers whose front holds no block container
+    /// but a container cart's box (`getContainerAt`'s entity container):
+    /// the dropper, its facing, the slot and the stack, for the entity pass.
+    dropper_carts: Vec<(IVec3, u8, u8, Stack)>,
+    /// v1.0 R15b (AUT-03): a crafter's result (or remainder) for a
+    /// container cart in front: the crafter, its front and the stack.
+    pub(super) crafter_carts: Vec<(IVec3, IVec3, Stack)>,
     /// The game tick the hopper phase last ran, plus one (0: never).
     hopper_phase: u64,
     /// Whether `item_cells` indexes this hopper phase's items.
@@ -143,7 +150,12 @@ impl World {
 
     pub(super) fn automation_tick(&mut self, p: IVec3, b: Block) {
         match r::component(b) {
-            Some(Component::Dispenser { facing, dropper }) => self.dispense(p, facing, dropper),
+            Some(Component::Dispenser { facing, dropper }) => {
+                // R16c: the dispense's level event, from what it did.
+                let before = self.dispense_watch(p);
+                self.dispense(p, facing, dropper);
+                self.dispense_sound(p, dropper, before);
+            }
             // Hoppers tick as block entities (`tick_hoppers`); a scheduled
             // tick from an older save only enrols the hopper.
             Some(Component::Hopper { .. }) => self.register_hopper(p),
@@ -434,7 +446,7 @@ impl World {
                         // `setChanged` updates comparators at once
                         // (`updateNeighbourForOutputSignal`), not at the
                         // start of the next tick.
-                        self.drain_redstone_changes();
+                        self.flush_redstone_changes();
                     }
                 }
                 Some(_) => {
@@ -666,6 +678,12 @@ impl World {
                 }
                 return;
             }
+            // v1.0 R15b (AUT-03): a chest or hopper cart (or chest boat) in
+            // front is the container: the entity pass puts the item in.
+            if self.automation.cart_cells.contains(&front) {
+                self.automation.dropper_carts.push((p, facing, slot as u8, stack));
+                return;
+            }
             self.set_container_stack(p, slot, rest);
             self.queue_dispensed(p, facing, Output::Item, one);
             return;
@@ -733,7 +751,7 @@ impl World {
             Behaviour::BoneMeal => {
                 // Java `BoneMealDispenseItemBehavior`: it fertilises the block in front and is only
                 // used up when that grew something; otherwise the stack stays in the slot.
-                if self.apply_bone_meal(front) {
+                if self.use_bone_meal(front) {
                     self.set_container_stack(p, slot, rest);
                 }
                 return;
@@ -883,6 +901,57 @@ impl World {
         self.queue_dispensed(p, facing, Output::Item, one);
     }
 
+    /// R16c: what a dispense can change, to tell afterwards which sound
+    /// it made: the nine slots and the queues it hands work to.
+    fn dispense_watch(&self, p: IVec3) -> ([Option<Stack>; 9], usize, usize, usize) {
+        let mut slots = [None; 9];
+        if let Some(c) = self.chest(p) {
+            slots.copy_from_slice(&c.slots[..9]);
+        }
+        (slots, self.automation.output.len(), self.automation.deferred.len(), self.primed_tnt.len())
+    }
+
+    /// R16c: the level event a dispense plays (`DispenserBlock.dispenseFrom`,
+    /// `DropperBlock.dispenseFrom` and the behaviours' `playSound`): 1001
+    /// (`block.dispenser.fail`) with nothing to dispense or when an optional
+    /// behaviour did nothing; a projectile's 1002 (`launch`); otherwise
+    /// 1000 (`dispense`). A dropper feeding a container plays nothing, and
+    /// a dispense that waits for the entity pass plays its sound there. A
+    /// spawn egg that can't spawn still plays 1000 (its behaviour is a
+    /// default one); with nothing changed the slot isn't known, so that is
+    /// told by every filled slot holding a spawn egg.
+    fn dispense_sound(&mut self, p: IVec3, dropper: bool, before: ([Option<Stack>; 9], usize, usize, usize)) {
+        use crate::event_cues::Cue;
+        let (slots, output, deferred, primed) = before;
+        if self.automation.deferred.len() > deferred {
+            return;
+        }
+        let out = self.automation.output.get(output..).unwrap_or_default().iter().find(|o| o.0 == p);
+        let cue = if slots.iter().all(Option::is_none) {
+            Cue::DispenserFail
+        } else if let Some(&(_, _, kind, stack)) = out {
+            match kind {
+                Output::Shot => match dispensing::projectile(stack.item).map(|c| c.event) {
+                    Some(1002) => Cue::DispenserLaunch,
+                    // Rockets, fire charges and wind charges play their
+                    // own launch events (1004, 1018, 1051).
+                    _ => return,
+                },
+                _ => Cue::DispenserDispense,
+            }
+        } else if dropper {
+            return;
+        } else if self.chest(p).is_some_and(|c| c.slots[..9] != slots)
+            || self.primed_tnt.len() > primed
+            || slots.iter().flatten().all(|s| dispensing::behaviour(s.item) == Behaviour::SpawnEgg)
+        {
+            Cue::DispenserDispense
+        } else {
+            Cue::DispenserFail
+        };
+        self.block_cue_sound(p, cue);
+    }
+
     /// `DispenserBlockEntity.insertItem`: the first empty or matching slot.
     pub(super) fn insert_dispenser(&mut self, p: IVec3, stack: Stack) -> Option<Stack> {
         self.insert_container(p, stack, IVec3::Y)
@@ -907,8 +976,21 @@ impl World {
 
     /// Whether a dispense waits for the entity pass (the app then lends
     /// [`World::tick_automation_entities_with`] its players).
+    /// v1.0 R15b: whether a container cart's box reached `cell` at the last
+    /// entity pass.
+    pub(super) fn automation_cart_at(&self, cell: IVec3) -> bool {
+        self.automation.cart_cells.contains(&cell)
+    }
+
+    /// v1.0 R15b: leaves a crafter's output for the cart in front of it.
+    pub(super) fn automation_crafter_cart(&mut self, p: IVec3, front: IVec3, stack: Stack) {
+        self.automation.crafter_carts.push((p, front, stack));
+    }
+
     pub fn has_deferred_dispenses(&self) -> bool {
         !self.automation.deferred.is_empty()
+            || !self.automation.dropper_carts.is_empty()
+            || !self.automation.crafter_carts.is_empty()
     }
 
     /// [`World::tick_automation_entities`] with the players a dispenser can
@@ -922,6 +1004,10 @@ impl World {
         // v0.17 Track C2: dispenses that look for entities.
         if !self.automation.deferred.is_empty() {
             self.run_deferred_dispenses(entities, players);
+        }
+        // v1.0 R15b (AUT-03): droppers and crafters into container carts.
+        if !self.automation.dropper_carts.is_empty() || !self.automation.crafter_carts.is_empty() {
+            self.deliver_to_carts(entities);
         }
         // v0.16 Track H: `SulfurCubeBlockDispenseItemBehavior.dispenseBlock`:
         // the first adult cube in the cell in front that takes the block;
@@ -1010,6 +1096,9 @@ impl World {
         } else {
             self.hopper_phase(Some(entities));
         }
+        // R15c: the entity pass's container and cart changes tell
+        // comparators before the tick ends.
+        self.flush_redstone_changes();
     }
 
     /// `ejectItems` into minecart `i`: the first hopper slot whose one item
@@ -1122,6 +1211,75 @@ impl World {
 
     fn pull_into_cart(&mut self, from: IVec3, slots: &mut [Option<Stack>]) -> bool {
         self.transfer_into_cart(from, slots, IVec3::NEG_Y)
+    }
+}
+
+/// `HopperBlockEntity.addItem` into a container entity's `slots`, in slot
+/// order (`tryMoveInItem`: an empty slot takes the stack, a matching one
+/// what fits). Returns what's left.
+fn add_to_cart(slots: &mut [Option<Stack>], mut stack: Stack) -> Option<Stack> {
+    for cell in slots.iter_mut() {
+        match cell {
+            None => {
+                let n = stack.count.min(stack.max());
+                *cell = Some(Stack { count: n, ..stack });
+                stack.count -= n;
+            }
+            Some(have) if have.stacks_with(&stack) => {
+                let n = have.max().saturating_sub(have.count).min(stack.count);
+                have.count += n;
+                stack.count -= n;
+            }
+            Some(_) => {}
+        }
+        if stack.count == 0 {
+            return None;
+        }
+    }
+    Some(stack)
+}
+
+impl World {
+    /// v1.0 R15b (AUT-03): `DropperBlock.dispenseFrom` and
+    /// `CrafterBlock.dispenseItem` when `getContainerAt` in front finds a
+    /// container entity (one picked at random among several): a dropper
+    /// puts one item in, keeping it when the cart is full; a crafter puts
+    /// in what fits and spits the rest out of its front. A cart gone since
+    /// leaves the dropper's item to drop and the crafter's to spit.
+    fn deliver_to_carts(&mut self, entities: &mut crate::entity::Entities) {
+        for (p, facing, slot, stack) in std::mem::take(&mut self.automation.dropper_carts) {
+            let slot = slot as usize;
+            if !matches!(self.get_block(p).and_then(r::component), Some(r::Component::Dispenser { dropper: true, .. }))
+                || self.container_stack(p, slot) != Some(stack)
+            {
+                continue;
+            }
+            let front = p + r::direction(facing);
+            let one = Stack { count: 1, ..stack };
+            let rest = (stack.count > 1).then_some(Stack { count: stack.count - 1, ..stack });
+            match pick_container_cart(entities, front, || self.roll()) {
+                Some(i) => {
+                    let n = entities.minecarts[i].slot_count();
+                    if add_to_cart(&mut entities.minecarts[i].slots[..n], one).is_none() {
+                        self.set_container_stack(p, slot, rest);
+                    }
+                }
+                None => {
+                    self.set_container_stack(p, slot, rest);
+                    self.queue_dispensed(p, facing, Output::Item, one);
+                }
+            }
+        }
+        for (p, front, stack) in std::mem::take(&mut self.automation.crafter_carts) {
+            let mut rest = Some(stack);
+            if let Some(i) = pick_container_cart(entities, p + front, || self.roll()) {
+                let n = entities.minecarts[i].slot_count();
+                rest = add_to_cart(&mut entities.minecarts[i].slots[..n], stack);
+            }
+            if let Some(rest) = rest {
+                self.crafter_spit(p, front, rest);
+            }
+        }
     }
 }
 
@@ -1467,6 +1625,37 @@ mod tests {
         ticks(&mut w, 5);
         assert_eq!(w.chest(P).unwrap().slots[0].unwrap().count, 2);
     }
+    /// v1.0 R15b (AUT-03): `DropperBlock.dispenseFrom` finds a chest
+    /// minecart in front through `getContainerAt` and puts one item in, in
+    /// slot order; with the cart full the dropper keeps it; with the cart
+    /// gone the item drops.
+    #[test]
+    fn droppers_fill_container_carts_in_front() {
+        use crate::entity::minecart::CartKind;
+        let mut w = world();
+        put(&mut w, P, r::dispenser(2, true));
+        w.chest_mut(P).unwrap().slots[0] = Some(Stack::new(Item::DIAMOND, 3));
+        let mut e = crate::entity::Entities::new(3);
+        let id = e.spawn_cart(CartKind::Chest, (P + IVec3::X).as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
+        // The entity pass records the cart's cells.
+        w.tick_automation_entities(&mut e);
+        put(&mut w, P - IVec3::X, r::REDSTONE_BLOCK);
+        ticks(&mut w, 4);
+        w.tick_automation_entities(&mut e);
+        assert_eq!(e.cart(id).unwrap().slots[0], Some(Stack::new(Item::DIAMOND, 1)));
+        assert_eq!(w.chest(P).unwrap().slots[0], Some(Stack::new(Item::DIAMOND, 2)));
+        assert!(e.items.is_empty());
+        // Full: the dropper keeps its diamond.
+        e.cart_mut(id).unwrap().slots.fill(Some(Stack::new(Item::IRON_INGOT, 64)));
+        put(&mut w, P - IVec3::X, Block::AIR);
+        ticks(&mut w, 1);
+        put(&mut w, P - IVec3::X, r::REDSTONE_BLOCK);
+        ticks(&mut w, 4);
+        w.tick_automation_entities(&mut e);
+        assert_eq!(w.chest(P).unwrap().slots[0], Some(Stack::new(Item::DIAMOND, 2)));
+        assert!(e.items.is_empty());
+    }
+
     #[test]
     fn dispensers_release_captured_water_creatures_once_with_their_payload() {
         let mut w = world();

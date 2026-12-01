@@ -11,10 +11,7 @@ pub struct State {
     pub crouching: bool,
     pub sprinting: bool,
     pub ticks: u32,
-    pub(super) prey: Option<(u32, DVec3)>,
     pub(super) tempt_anchor: Option<(PlayerId, DVec3, DVec3)>,
-    pub(super) leaping: bool,
-    sense: u8,
     carry: f64,
 }
 impl Mob {
@@ -68,43 +65,17 @@ impl Entities {
         if !self.mobs.iter().any(|m| m.ocelot.is_some()) {
             return;
         }
-        self.ensure_mob_ids();
-        self.mob_index.rebuild(&self.mobs);
-        let by_uid: rustc_hash::FxHashMap<u32, usize> = self.mobs.iter().enumerate().map(|(i, m)| (m.uid, i)).collect();
         for i in 0..self.mobs.len() {
             if self.mobs[i].ocelot.is_none() || !self.mobs[i].alive() || !self.mobs[i].simulation_active {
                 continue;
             }
-            let mut s = self.mobs[i].ocelot.take().unwrap();
+            let s = self.mobs[i].ocelot.as_mut().unwrap();
             s.carry += dt.max(0.0);
             let ticks = ((s.carry + 1e-9) / 0.05).floor().min(u32::MAX as f64) as u32;
             s.carry -= f64::from(ticks) * 0.05;
             s.ticks = s.ticks.saturating_add(ticks);
-            s.crouching = false;
-            s.sprinting = false;
-            s.sense = s.sense.saturating_sub(ticks.min(255) as u8);
-            let pos = self.mobs[i].pos;
-            let prey = |m: &Mob| m.kind == MobKind::Chicken || (m.kind == MobKind::Turtle && m.baby && !m.in_water);
-            s.prey = s.prey.and_then(|(uid, _)| {
-                by_uid
-                    .get(&uid)
-                    .map(|&j| &self.mobs[j])
-                    .filter(|m| m.alive() && prey(m) && m.pos.distance_squared(pos) <= 225.0)
-                    .map(|m| (uid, m.pos))
-            });
-            if s.prey.is_none() && s.sense == 0 {
-                s.sense = 10;
-                let target = self
-                    .mob_index
-                    .nearest(&self.mobs, pos, 16.0, |m| m.kind == MobKind::Chicken && (m.pos.y - pos.y).abs() <= 4.0)
-                    .or_else(|| {
-                        self.mob_index.nearest(&self.mobs, pos, 16.0, |m| {
-                            m.kind == MobKind::Turtle && m.baby && !m.in_water && (m.pos.y - pos.y).abs() <= 4.0
-                        })
-                    });
-                s.prey = target.map(|j| (self.mobs[j].uid, self.mobs[j].pos));
-            }
-            self.mobs[i].ocelot = Some(s);
+            // R11c: the hunt is the target selector's and the goals'
+            // (`mob::feline`); `customServerAiStep` sets the pose.
         }
     }
 }

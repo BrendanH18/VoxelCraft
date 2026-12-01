@@ -51,16 +51,29 @@ fn temp_dir(tag: &str) -> std::path::PathBuf {
     ))
 }
 
-/// Save properties with each entity list in a fixed order, without the
+/// Save properties with each entity list in a fixed order (items and orbs
+/// cut to the fields a v0.8 record has), without the
 /// keys later versions retired: `animal.nest_time` (VoxelCraft's nesting
 /// timer, replaced by Java's unsaved `TurtleLayEggGoal` counter), and a
 /// mob's `armor` and `glint` (v0.14 saves `equipment` slots instead, and
 /// only when a slot is filled; these records wore nothing). Villager
-/// records written before v0.15 Track H are converted to its keys.
+/// records written before v0.15 Track H are converted to its keys, and
+/// R13's `day_clock` marker is left out.
 fn normalized(props: &BTreeMap<String, String>) -> BTreeMap<String, Vec<String>> {
     let mut out = BTreeMap::new();
     for key in ["items", "orbs", "minecarts"] {
-        let mut parts: Vec<_> = props[key].split(';').filter(|s| !s.is_empty()).map(str::to_string).collect();
+        // v1.0 R9: items and orbs append their health and Java's saved yaw
+        // (`Rotation`), which an old record lacks and gets on load.
+        let keep = match key {
+            "items" => 5,
+            "orbs" => 6,
+            _ => usize::MAX,
+        };
+        let mut parts: Vec<_> = props[key]
+            .split(';')
+            .filter(|s| !s.is_empty())
+            .map(|s| s.split(',').take(keep).collect::<Vec<_>>().join(","))
+            .collect();
         parts.sort();
         out.insert(key.to_string(), parts);
     }
@@ -78,6 +91,17 @@ fn normalized(props: &BTreeMap<String, String>) -> BTreeMap<String, Vec<String>>
                 if let Some(record) = m.as_object_mut() {
                     record.remove("armor");
                     record.remove("glint");
+                    // v1.0 R12b: a piglin's weapon is also saved as its
+                    // main-hand stack (`equipment.mainhand`), which an old
+                    // record with only `weapon` gets on load.
+                    if record.get("kind").and_then(|k| k.as_str()) == Some("piglin") {
+                        record.remove("equipment");
+                    }
+                    // v1.0 R13: villager times of a save without the
+                    // `"clock":"game"` mark stay on the day clock, marked
+                    // `day_clock`, until a village pass moves them onto
+                    // the game time; the values themselves are unchanged.
+                    record.remove("day_clock");
                     // v0.15 Track H: a villager's restock time became an
                     // absolute tick (`last_restock` from `day` and `last`),
                     // the meeting bell is saved, the merchant timer is gone

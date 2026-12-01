@@ -4,6 +4,7 @@
 //! Camera, hand animation and screen navigation belong to their adapters.
 mod archaeology;
 pub mod books;
+pub mod bundles;
 pub use archaeology::Stroke;
 mod allay;
 pub mod combat;
@@ -54,6 +55,16 @@ pub struct PlayerSession {
     sleep_spot: Option<SleepSpot>,
     pub spawn_bed: Option<IVec3>,
     pub spawn_point: Option<IVec3>,
+    /// v1.0 R2: the yaw and pitch, in Java degrees, stored with the spawn
+    /// (`LevelData.RespawnData`): the look the player had when they last
+    /// lay down in their spawn bed (`startSleepInBed`), or `/spawnpoint`'s
+    /// rotation (none given is 0, 0). A bed's stand-up search starts from
+    /// the yaw; a spawn point respawns facing both. Saved; older saves,
+    /// like Java's data fixer, give 0, 0.
+    pub spawn_angle: [f32; 2],
+    /// v1.0 R2: the pitch [`PlayerSession::personal_spawn`] chose for the
+    /// respawn that follows it ([`PlayerSession::respawn`] takes it).
+    respawn_pitch: f32,
     /// The Nether respawn anchor last set as the respawn point (it replaces
     /// a bed, and a bed replaces it).
     pub spawn_anchor: Option<IVec3>,
@@ -76,6 +87,8 @@ pub struct PlayerSession {
     ranged: ranged::State,
     consumption: consumption::State,
     brushing: archaeology::State,
+    /// v1.0 gap track 6: a bundle being emptied by holding use.
+    bundle_use: bundles::State,
     hands: hands::State,
     mining: mining::State,
     weapons: weapons::State,
@@ -97,6 +110,9 @@ pub struct PlayerSession {
     /// v0.18 Track 5: known and highlighted recipes and the book's
     /// settings (Java's saved `recipeBook`).
     pub recipe_book: crate::crafting::book::RecipeBook,
+    /// v1.0 second gap round R11f: the parrots on this player's shoulders
+    /// (`ServerPlayer.shoulderEntityLeft`/`Right`).
+    pub shoulders: crate::entity::shoulder::Shoulders,
     /// v0.18 Track 2: the anvil's name box (`AnvilMenu.itemName`) and the
     /// left-hand stack it was typed for. Not saved: Java's menu forgets it
     /// when the screen closes or the left input changes.
@@ -117,14 +133,17 @@ struct SleepSpot {
 /// dimension change moves them further.
 const LIE_DRIFT: f64 = 0.05;
 
-/// The angle (Java degrees) a bed respawn assumes the player had when they set
-/// it. Java stores that yaw with the spawn; VoxelCraft's saves hold only the
-/// bed, and Java's own data fixer gives old spawns 0 as well.
-const STORED_BED_ANGLE: f32 = 0.0;
+/// v1.0 round 2 R1: whether a sleeper at `pos` still lies where they lay
+/// down at `lie`: Java's `setPosToBed` puts them 0.125 above the bed, and
+/// the sleeping box settles onto it, so they may sink that far.
+fn still_lying(lie: DVec3, pos: DVec3) -> bool {
+    let sink = lie.y - pos.y;
+    (lie - pos).with_y(0.0).length() < LIE_DRIFT && (-LIE_DRIFT..0.125 + LIE_DRIFT).contains(&sink)
+}
 
 /// Java's default spawn angle (yaw 0, facing south along +Z) in VoxelCraft's
-/// yaw convention, where yaw 0 faces +X. Used for the world spawn and set
-/// spawn points, which store no angle of their own.
+/// yaw convention, where yaw 0 faces +X. Used for the world spawn, which
+/// stores no angle of its own.
 pub const DEFAULT_SPAWN_YAW: f32 = std::f32::consts::FRAC_PI_2;
 
 /// Personal spawn selection; adapters supply their existing world-spawn fallback.
@@ -137,6 +156,11 @@ pub struct PersonalSpawn {
 }
 
 impl PlayerSession {
+    /// v1.0 second gap round R13: the bed head this player sleeps in
+    /// (its `OCCUPIED` state, which villagers' bed claims read).
+    pub fn sleeping_bed(&self) -> Option<IVec3> {
+        self.sleeping.and(self.sleep_spot.as_ref().map(|s| s.head))
+    }
     /// v0.18 Track 2: what the anvil's name box holds for the item now in
     /// the left input, `None` while it still shows the item's own name
     /// (`AnvilScreen.slotChanged` resets the box when that item changes).
@@ -221,7 +245,12 @@ impl PlayerSession {
     pub fn new(id: PlayerId, pos: DVec3) -> Self {
         Self {
             id,
-            player: Player::new(pos),
+            player: {
+                // R18: stuck arrows and stingers are placed by the player's id.
+                let mut player = Player::new(pos);
+                player.stuck.seed = i64::from(id.0);
+                player
+            },
             inventory: Inventory::default(),
             vitals: Vitals::default(),
             mode: GameMode::Survival,
@@ -232,6 +261,8 @@ impl PlayerSession {
             sleep_spot: None,
             spawn_bed: None,
             spawn_point: None,
+            spawn_angle: [0.0; 2],
+            respawn_pitch: 0.0,
             spawn_anchor: None,
             last_death: None,
             death_recorded: false,
@@ -242,6 +273,7 @@ impl PlayerSession {
             ranged: Default::default(),
             consumption: Default::default(),
             brushing: Default::default(),
+            bundle_use: Default::default(),
             hands: Default::default(),
             mining: Default::default(),
             weapons: Default::default(),
@@ -252,6 +284,7 @@ impl PlayerSession {
             stats: Default::default(),
             recipe_book: Default::default(),
             anvil_name: None,
+            shoulders: Default::default(),
         }
     }
 
@@ -269,6 +302,8 @@ impl PlayerSession {
             sleep_spot: None,
             spawn_bed: None,
             spawn_point: None,
+            spawn_angle: [0.0; 2],
+            respawn_pitch: 0.0,
             spawn_anchor: None,
             last_death: None,
             death_recorded: false,
@@ -279,6 +314,7 @@ impl PlayerSession {
             ranged: Default::default(),
             consumption: Default::default(),
             brushing: Default::default(),
+            bundle_use: Default::default(),
             hands: Default::default(),
             mining: Default::default(),
             weapons: Default::default(),
@@ -289,6 +325,7 @@ impl PlayerSession {
             stats: Default::default(),
             recipe_book: Default::default(),
             anvil_name: None,
+            shoulders: Default::default(),
         }
     }
 
@@ -342,8 +379,16 @@ impl PlayerSession {
     /// v0.15 Track D: rolls the silverfish of hits taken under Infested
     /// since the last call. Every adapter calls it once a tick after damage.
     pub fn settle_effect_hooks(&mut self, entities: &mut Entities) {
+        // v1.0 R2: adapters settle right after each hit lands, so the roll
+        // happens at the hit, the killing one included (26.3's `die` keeps
+        // the effects). A totem that saved the player cleared Infested
+        // first, and its hit rolls nothing.
+        // v1.0 R2: the hits' damage statistics.
+        let [taken, absorbed] = std::mem::take(&mut self.vitals.damage_stats);
+        self.stats.add(raid::Stats::DAMAGE_TAKEN, taken);
+        self.stats.add(raid::Stats::DAMAGE_ABSORBED, absorbed);
         let hits = std::mem::take(&mut self.vitals.infested_hits);
-        if hits > 0 && !self.vitals.is_dead() {
+        if hits > 0 && self.vitals.effects.has(crate::simulation::effects::Effect::Infested) {
             let at = self.player.pos + DVec3::Y * 0.9;
             entities.player_infested_hits(hits, at, self.player.forward().as_dvec3());
         }
@@ -449,12 +494,16 @@ impl PlayerSession {
     pub fn respawn(&mut self, at: DVec3, yaw: f32, keep_inventory: bool) {
         self.cancel_consumption();
         self.cancel_mining();
+        self.reset_server_mining();
         // A stalactite that hit the body before respawning stays with it.
         self.stalactite = 0.0;
         self.respawns = self.respawns.wrapping_add(1);
         self.player = Player::new(at);
+        // R18: a respawned player has nothing stuck in it.
+        self.player.stuck.seed = i64::from(self.id.0);
         self.player.yaw = yaw.rem_euclid(std::f32::consts::TAU);
-        self.player.pitch = 0.0;
+        // v1.0 R2: a spawn point's stored pitch, else level.
+        self.player.pitch = std::mem::take(&mut self.respawn_pitch);
         self.player.can_fly = self.mode.can_fly();
         self.player.noclip = self.mode == GameMode::Spectator;
         self.player.flying = self.mode == GameMode::Spectator;
@@ -479,6 +528,10 @@ impl PlayerSession {
         self.player.pos = at;
         self.player.vel = DVec3::ZERO;
         self.player.flying = false;
+        // v1.0 round 2 R1: `startSleeping` sets `Pose.SLEEPING`.
+        self.player.sleeping = true;
+        self.player.bed_facing = bed.map(|(_, facing)| facing);
+        self.player.pose = crate::entity::model::PlayerPose::Sleeping;
         self.sleeping = Some(0.0);
         self.vitals.time_since_rest = 0;
         self.sleep_spot = bed.map(|(head, facing)| SleepSpot { head, facing, lie: at });
@@ -498,9 +551,18 @@ impl PlayerSession {
     pub fn settle_wake(&mut self, world: &crate::world::World) {
         use crate::world::dismount;
         if self.sleeping.is_some() {
+            // A session restored asleep (a LAN snapshot) lies down too.
+            self.player.sleeping = true;
             return;
         }
-        let Some(spot) = self.sleep_spot.take().filter(|s| s.lie.distance(self.player.pos) < LIE_DRIFT) else { return };
+        if self.player.sleeping {
+            // v1.0 round 2 R1: `stopSleeping` stands the player up
+            // (`Pose.STANDING`) wherever the stand-up search puts them.
+            self.player.sleeping = false;
+            self.player.bed_facing = None;
+            self.player.pose = crate::entity::model::PlayerPose::Standing;
+        }
+        let Some(spot) = self.sleep_spot.take().filter(|s| still_lying(s.lie, self.player.pos)) else { return };
         if !world.get_block(spot.head).is_some_and(dismount::is_sleep_head) {
             return;
         }
@@ -515,6 +577,29 @@ impl PlayerSession {
         self.player.pitch = 0.0;
     }
 
+    /// v1.0 R2: the player's look as Java's `getYRot` and `getXRot`, in
+    /// degrees, which `startSleepInBed` stores with the spawn.
+    pub fn look_angle(&self) -> [f32; 2] {
+        let (yaw, pitch) = crate::agent::command::java_rotation(self.player.yaw, self.player.pitch);
+        [yaw as f32, pitch as f32]
+    }
+
+    /// v1.0 R2: the saved form of [`PlayerSession::spawn_angle`], "yaw,pitch".
+    pub fn spawn_angle_to_string(&self) -> String {
+        format!("{},{}", self.spawn_angle[0], self.spawn_angle[1])
+    }
+
+    /// Reads [`PlayerSession::spawn_angle_to_string`]'s text; anything else
+    /// (an older save) leaves 0, 0. A pitch is kept within 90 degrees.
+    pub fn restore_spawn_angle(&mut self, text: Option<&str>) {
+        let parsed = text.and_then(|t| {
+            let (yaw, pitch) = t.split_once(',')?;
+            let (yaw, pitch) = (yaw.trim().parse::<f32>().ok()?, pitch.trim().parse::<f32>().ok()?);
+            (yaw.is_finite() && pitch.is_finite()).then_some([yaw, pitch.clamp(-90.0, 90.0)])
+        });
+        self.spawn_angle = parsed.unwrap_or([0.0; 2]);
+    }
+
     /// Java's `ServerPlayer.findRespawnAndUseSpawnBlock` for a bed: the spot
     /// beside the bed's head where `AbstractBedBlock.findStandUpPosition`
     /// finds room, facing the bed. A bed that is gone, or boxed in so nobody
@@ -522,6 +607,7 @@ impl PlayerSession {
     /// adapter falls back to the world spawn.
     pub fn personal_spawn(&mut self, world: &crate::world::World) -> PersonalSpawn {
         use crate::world::{dismount, terrain::Dimension};
+        self.respawn_pitch = 0.0;
         if world.generator.dimension != Dimension::Overworld {
             return PersonalSpawn { position: None, yaw: DEFAULT_SPAWN_YAW, missing_bed: false };
         }
@@ -534,17 +620,21 @@ impl PlayerSession {
                 .and_then(|half| world.bed_partner(foot, half))
                 .and_then(|head| dismount::bed_orientation(foot, head));
             if let Some((position, yaw)) =
-                bed.and_then(|(head, facing)| dismount::bed_stand_up(world, head, facing, STORED_BED_ANGLE))
+                bed.and_then(|(head, facing)| dismount::bed_stand_up(world, head, facing, self.spawn_angle[0]))
             {
                 return PersonalSpawn { position: Some(position), yaw, missing_bed: false };
             }
             self.spawn_bed = None;
             missing_bed = true;
         }
-        PersonalSpawn {
-            position: self.spawn_point.map(|point| point.as_dvec3() + DVec3::new(0.5, 0., 0.5)),
-            yaw: DEFAULT_SPAWN_YAW,
-            missing_bed,
-        }
+        // v1.0 R2: a forced spawn point faces its stored angle
+        // (`RespawnPosAngle(pos, yaw, pitch)`); the world spawn its default.
+        let Some(point) = self.spawn_point else {
+            return PersonalSpawn { position: None, yaw: DEFAULT_SPAWN_YAW, missing_bed };
+        };
+        let [yaw, pitch] = self.spawn_angle;
+        let (yaw, pitch) = crate::agent::command::from_java_rotation(f64::from(yaw), f64::from(pitch));
+        self.respawn_pitch = pitch;
+        PersonalSpawn { position: Some(point.as_dvec3() + DVec3::new(0.5, 0., 0.5)), yaw, missing_bed }
     }
 }

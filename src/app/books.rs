@@ -8,33 +8,49 @@
 use glam::IVec3;
 
 use super::Game;
-use super::gui::{BUTTON_H, Key, Screen, Size, Step, TextField, Widget};
+use super::gui::{BUTTON_H, Key, Look, Rect, Screen, Size, Step, TextField, Widget, style};
 use crate::render::ui::Ui;
 use voxelcraft::content::books;
 use voxelcraft::inventory::components::{WRITABLE_MAX_PAGES, WRITABLE_PAGE_LENGTH};
 use winit::keyboard::KeyCode;
 
-/// `BookViewScreen.IMAGE_WIDTH`/`IMAGE_HEIGHT`, the page text's offsets.
+/// `BookViewScreen.IMAGE_WIDTH`/`IMAGE_HEIGHT`, the page text's offsets
+/// from the book's top left, which `backgroundTop` puts 2 pixels down.
 const IMAGE: f32 = 192.0;
+const TOP: f32 = 2.0;
 const TEXT_X: f32 = 36.0;
-const TEXT_Y: f32 = 30.0;
+const TEXT_Y: f32 = TOP + 30.0;
 const LINE: f32 = 9.0;
-const PAPER: [f32; 4] = [0.93, 0.89, 0.78, 1.0];
-const INK: [f32; 4] = [0.05, 0.05, 0.05, 1.0];
+/// The page text's colour.
+const INK: [f32; 4] = crate::render::ui::rgb(0x000000);
 
 fn book_left(sw: f32) -> f32 {
     ((sw - IMAGE) / 2.0).floor()
 }
 
-/// The book's page and its indicator, as `BookViewScreen.render` lays them out.
-fn draw_page(ui: &mut Ui, sw: f32, page: &str, index: usize, count: usize, caret: bool) {
+/// v1.0 R17b: the open book as `book.png` lays it out at the book's top
+/// left: the cover from x 20 to 165 and y 1 to 180 (a dark edge, then the
+/// leather), the page inside it. v1.0 R17c: painted (`render::book_art`:
+/// grained leather, aged paper, the stitched binding and the curled
+/// corner), original art in the texture's layout and colours.
+fn draw_book(ui: &mut Ui, left: f32) {
+    use crate::render::book_art::{BOOK_ORIGIN, BOOK_RECT};
+    let (x, y) = (left + BOOK_ORIGIN.0, TOP + BOOK_ORIGIN.1 - 2.0);
+    let r = BOOK_RECT;
+    let part = [r.x as f32, r.y as f32, r.w as f32, r.h as f32];
+    ui.image(x, y, r.w as f32, r.h as f32, part, crate::render::ui::WHITE);
+}
+
+/// The book's page and its indicator, as `BookViewScreen.visitText` lays
+/// them out: the indicator right-aligned at x 148, y 16, and at most 14
+/// lines (`128 / 9`) from (36, 30), all in black.
+pub(super) fn draw_page(ui: &mut Ui, sw: f32, page: &str, index: usize, count: usize, caret: bool) {
     let left = book_left(sw);
-    ui.rect(left + 20.0, 2.0, IMAGE - 40.0, IMAGE - 10.0, [0.45, 0.3, 0.18, 1.0]);
-    ui.rect(left + 24.0, 6.0, IMAGE - 48.0, IMAGE - 18.0, PAPER);
+    draw_book(ui, left);
     let indicator = format!("Page {} of {}", index + 1, count.max(1));
-    ui.text_flat(left + IMAGE - 44.0 - Ui::text_width(&indicator), 18.0, &indicator, INK);
+    ui.text_flat(left + 148.0 - Ui::text_width(&indicator), TOP + 16.0, &indicator, INK);
     let lines = books::wrap(page, books::PAGE_WIDTH, Ui::text_width);
-    for (i, line) in lines.iter().take(books::PAGE_LINES + 2).enumerate() {
+    for (i, line) in lines.iter().take(books::PAGE_LINES).enumerate() {
         ui.text_flat(left + TEXT_X, TEXT_Y + i as f32 * LINE, line, INK);
     }
     if caret {
@@ -44,17 +60,49 @@ fn draw_page(ui: &mut Ui, sw: f32, page: &str, index: usize, count: usize, caret
     }
 }
 
-/// The page buttons (`PageButton` at x 43 and 116, y 157).
+/// The page buttons (`PageButton` at x 43 and 116, y 157 from the book's
+/// top), drawn by [`draw_page_arrow`].
 fn page_buttons<Id>(sw: f32, back: Id, forward: Id, show_back: bool, show_forward: bool) -> Vec<Widget<Id>> {
     let left = book_left(sw);
     let mut out = Vec::new();
     if show_back {
-        out.push(Widget::button(back, [left + 43.0, 157.0, 23.0, 13.0], "<"));
+        out.push(Widget::custom(back, [left + 43.0, TOP + 157.0, 23.0, 13.0]));
     }
     if show_forward {
-        out.push(Widget::button(forward, [left + 116.0, 157.0, 23.0, 13.0], ">"));
+        out.push(Widget::custom(forward, [left + 116.0, TOP + 157.0, 23.0, 13.0]));
     }
     out
+}
+
+/// v1.0 R17b: `PageButton`'s arrow (`widget/page_forward`, 23 x 13, and
+/// `page_backward` mirrored), paper-coloured, red while hovered or
+/// focused: a curled shaft into a head. Original drawing in the sprites'
+/// colours.
+fn draw_page_arrow(ui: &mut Ui, [x, y, w, _]: Rect, forward: bool, look: Look) {
+    let (edge, fill) = if look.hot() {
+        (style::srgb(0xCE1F00), style::srgb(0xE58A62))
+    } else {
+        (style::srgb(0xC5B091), style::srgb(0xFDF6E5))
+    };
+    // Rows of (start, length) from the left, for the forward arrow.
+    const HEAD: [(f32, f32); 8] =
+        [(14.0, 7.0), (13.0, 8.0), (14.0, 7.0), (15.0, 6.0), (14.0, 7.0), (13.0, 8.0), (13.0, 4.0), (16.0, 3.0)];
+    const SHAFT: [(f32, f32); 5] = [(6.0, 1.0), (5.0, 3.0), (4.0, 5.0), (3.0, 11.0), (4.0, 10.0)];
+    let at = |sx: f32, len: f32| if forward { x + sx } else { x + w - sx - len };
+    for (row, &(sx, len)) in HEAD.iter().enumerate() {
+        ui.rect(at(sx, len), y + 2.0 + row as f32, len, 1.0, edge);
+        if len > 2.0 {
+            ui.rect(at(sx + 1.0, len - 2.0), y + 2.0 + row as f32, len - 2.0, 1.0, fill);
+        }
+    }
+    for (row, &(sx, len)) in SHAFT.iter().enumerate() {
+        ui.rect(at(sx, len), y + 4.0 + row as f32, len, 1.0, edge);
+        if len > 2.0 {
+            ui.rect(at(sx + 1.0, len - 2.0), y + 4.0 + row as f32, len - 2.0, 1.0, fill);
+        }
+    }
+    ui.rect(at(5.0, 9.0), y + 9.0, 9.0, 1.0, edge);
+    ui.rect(at(6.0, 8.0), y + 10.0, 8.0, 1.0, edge);
 }
 
 // ---- Book and quill ---------------------------------------------------------
@@ -77,11 +125,129 @@ pub(super) struct BookEdit {
     page: usize,
     /// The sign screen's title box, while signing.
     signing: Option<TextField>,
+    /// R15c (AUT-04c): `MultiLineEditBox`'s cursor and the selection's other
+    /// end, byte offsets into the current page (on a character boundary).
+    caret: usize,
+    anchor: usize,
+}
+
+/// R15c (AUT-04c): the byte span of each wrapped line of `page`, in order
+/// ([`books::wrap`]'s lines found in the page).
+fn line_spans(page: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut pos = 0;
+    for line in books::wrap(page, books::PAGE_WIDTH, Ui::text_width) {
+        // A wrapped line starts after the spaces its break dropped.
+        let start = pos + page[pos..].find(line.as_str()).unwrap_or(0);
+        pos = start + line.len();
+        spans.push((start, pos));
+        // A paragraph's newline ends its last line.
+        if page[pos..].starts_with('\n') {
+            pos += 1;
+        }
+    }
+    spans
+}
+
+/// The wrapped line holding byte `at`, and its span.
+fn line_of(spans: &[(usize, usize)], at: usize) -> (usize, (usize, usize)) {
+    let i = spans.iter().rposition(|&(start, _)| start <= at).unwrap_or(0);
+    (i, spans.get(i).copied().unwrap_or((0, 0)))
+}
+
+fn prev_char(s: &str, at: usize) -> usize {
+    s[..at].char_indices().next_back().map_or(0, |(i, _)| i)
+}
+
+fn next_char(s: &str, at: usize) -> usize {
+    s[at..].chars().next().map_or(at, |c| at + c.len_utf8())
 }
 
 impl BookEdit {
     fn current(&mut self) -> &mut String {
         &mut self.pages[self.page]
+    }
+
+    /// `MultiLineEditBox.setValue` on a page change: the cursor at the end.
+    fn caret_to_end(&mut self) {
+        self.caret = self.pages[self.page].len();
+        self.anchor = self.caret;
+    }
+
+    fn selection(&self) -> (usize, usize) {
+        (self.caret.min(self.anchor), self.caret.max(self.anchor))
+    }
+
+    /// Removes the selection; whether there was one.
+    fn delete_selection(&mut self) -> bool {
+        let (a, b) = self.selection();
+        if a == b {
+            return false;
+        }
+        self.current().replace_range(a..b, "");
+        self.caret = a;
+        self.anchor = a;
+        true
+    }
+
+    /// Moves the cursor, extending the selection with Shift
+    /// (`Textfield.seekCursor`).
+    fn seek(&mut self, to: usize, shift: bool) {
+        self.caret = to;
+        if !shift {
+            self.anchor = to;
+        }
+    }
+
+    /// `MultiLineEditBox.renderContents`: the selection highlighted behind
+    /// the text, and the cursor blinking every 300 ms in the text's colour:
+    /// a bar inside a line, `_` at its end.
+    fn draw_cursor(&self, ui: &mut Ui, sw: f32) {
+        let page = &self.pages[self.page];
+        let left = book_left(sw);
+        let spans = line_spans(page);
+        let (a, b) = self.selection();
+        for (i, &(s, e)) in spans.iter().enumerate().take(books::PAGE_LINES) {
+            let (from, to) = (a.max(s), b.min(e));
+            if from < to {
+                let (x0, x1) = (Ui::text_width(&page[s..from]), Ui::text_width(&page[s..to]));
+                let y = TEXT_Y + i as f32 * LINE - 1.0;
+                ui.rect(left + TEXT_X + x0, y, x1 - x0, LINE, [0.0, 0.0, 1.0, 0.45]);
+            }
+        }
+        let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+        if !(millis / 300).is_multiple_of(2) {
+            return;
+        }
+        let (row, (s, e)) = line_of(&spans, self.caret);
+        if row >= books::PAGE_LINES {
+            return;
+        }
+        let x = left + TEXT_X + Ui::text_width(&page[s..self.caret.clamp(s, page.len())]);
+        let y = TEXT_Y + row as f32 * LINE;
+        if self.caret >= e {
+            ui.text_flat(x, y, "_", INK);
+        } else {
+            ui.rect(x, y - 1.0, 1.0, LINE + 1.0, INK);
+        }
+    }
+
+    /// `MultiLineEditBox.seekCursorLine`: the same x on the line above or
+    /// below.
+    fn line_step(&self, down: bool) -> usize {
+        let page = &self.pages[self.page];
+        let spans = line_spans(page);
+        let (i, (start, _)) = line_of(&spans, self.caret);
+        let x = Ui::text_width(&page[start..self.caret]);
+        let target = if down { i + 1 } else { i.wrapping_sub(1) };
+        let Some(&(s, e)) = spans.get(target) else {
+            return if down { page.len() } else { 0 };
+        };
+        let mut at = s;
+        while at < e && Ui::text_width(&page[s..next_char(page, at)]) <= x {
+            at = next_char(page, at);
+        }
+        at
     }
 
     /// `MultiLineEditBox`'s limits: 1024 characters and 14 lines a page.
@@ -90,12 +256,17 @@ impl BookEdit {
             && books::wrap(page, books::PAGE_WIDTH, Ui::text_width).len() <= books::PAGE_LINES
     }
 
+    /// Types `text` at the cursor over the selection, a character at a time
+    /// while the page still fits (`MultiLineEditBox.insertText`).
     fn insert(&mut self, text: &str) {
+        self.delete_selection();
         for c in text.chars().filter(|&c| c == '\n' || voxelcraft::font::allowed(c)) {
             let mut next = self.current().clone();
-            next.push(c);
+            next.insert(self.caret, c);
             if Self::fits(&next) {
                 *self.current() = next;
+                self.caret += c.len_utf8();
+                self.anchor = self.caret;
             }
         }
     }
@@ -106,6 +277,12 @@ impl BookEdit {
             self.pages.push(String::new());
         }
         self.page = (self.page + 1).min(self.pages.len() - 1);
+        self.caret_to_end();
+    }
+
+    fn back_page(&mut self) {
+        self.page = self.page.saturating_sub(1);
+        self.caret_to_end();
     }
 
     /// `eraseEmptyTrailingPages`.
@@ -120,6 +297,10 @@ impl BookEdit {
 
 impl Screen<Game> for BookEdit {
     type Id = EditId;
+
+    fn draw_custom(&self, _: &Game, ui: &mut Ui, id: EditId, rect: Rect, look: Look) {
+        draw_page_arrow(ui, rect, id != EditId::Back, look);
+    }
 
     fn title(&self, _: &Game) -> String {
         if self.signing.is_some() { String::new() } else { "Edit Book".into() }
@@ -144,7 +325,7 @@ impl Screen<Game> for BookEdit {
 
     fn activate(&mut self, game: &mut Game, id: EditId) -> Step<Game> {
         match id {
-            EditId::Back => self.page = self.page.saturating_sub(1),
+            EditId::Back => self.back_page(),
             EditId::Forward => self.forward(),
             EditId::Sign => self.signing = Some(TextField::new(books::SIGN_TITLE_LENGTH)),
             EditId::Cancel => self.signing = None,
@@ -180,18 +361,78 @@ impl Screen<Game> for BookEdit {
         None
     }
 
-    /// The page takes typing, Backspace, Enter (a new line) and Page Up /
-    /// Page Down (`BookEditScreen.keyPressed`).
+    /// The page takes typing at the cursor, Backspace and Delete, the arrow
+    /// keys, Home and End (Shift selecting), Ctrl+A, C, X and V, Enter (a
+    /// new line) and Page Up / Page Down (`BookEditScreen.keyPressed` and
+    /// `MultiLineEditBox`, R15c).
     fn typed(&mut self, _: &mut Game, key: &Key) -> bool {
+        use super::gui::{Clipboard, SystemClipboard};
         if self.signing.is_some() {
             return false;
         }
+        let shift = key.shift;
+        let len = self.pages[self.page].len();
         match key.code {
             KeyCode::Backspace => {
-                self.current().pop();
+                if !self.delete_selection() && self.caret > 0 {
+                    let (at, caret) = (prev_char(&self.pages[self.page], self.caret), self.caret);
+                    self.current().replace_range(at..caret, "");
+                    self.seek(at, false);
+                }
+            }
+            KeyCode::Delete => {
+                if !self.delete_selection() && self.caret < len {
+                    let (at, caret) = (next_char(&self.pages[self.page], self.caret), self.caret);
+                    self.current().replace_range(caret..at, "");
+                }
+            }
+            KeyCode::ArrowLeft => {
+                let (a, _) = self.selection();
+                let to = if !shift && a != self.caret.max(self.anchor) {
+                    a
+                } else {
+                    prev_char(&self.pages[self.page], self.caret)
+                };
+                self.seek(to, shift);
+            }
+            KeyCode::ArrowRight => {
+                let (_, b) = self.selection();
+                let to = if !shift && b != self.caret.min(self.anchor) {
+                    b
+                } else {
+                    next_char(&self.pages[self.page], self.caret)
+                };
+                self.seek(to, shift);
+            }
+            KeyCode::ArrowUp => self.seek(self.line_step(false), shift),
+            KeyCode::ArrowDown => self.seek(self.line_step(true), shift),
+            KeyCode::Home | KeyCode::End if key.command => {
+                self.seek(if key.code == KeyCode::Home { 0 } else { len }, shift);
+            }
+            KeyCode::Home | KeyCode::End => {
+                let (_, (start, end)) = line_of(&line_spans(&self.pages[self.page]), self.caret);
+                self.seek(if key.code == KeyCode::Home { start } else { end }, shift);
+            }
+            KeyCode::KeyA if key.command => {
+                self.anchor = 0;
+                self.caret = len;
+            }
+            KeyCode::KeyC | KeyCode::KeyX if key.command => {
+                let (a, b) = self.selection();
+                if a != b {
+                    SystemClipboard.set(&self.pages[self.page][a..b]);
+                    if key.code == KeyCode::KeyX {
+                        self.delete_selection();
+                    }
+                }
+            }
+            KeyCode::KeyV if key.command => {
+                if let Some(text) = SystemClipboard.get() {
+                    self.insert(&text);
+                }
             }
             KeyCode::Enter | KeyCode::NumpadEnter => self.insert("\n"),
-            KeyCode::PageUp => self.page = self.page.saturating_sub(1),
+            KeyCode::PageUp => self.back_page(),
             KeyCode::PageDown => self.forward(),
             KeyCode::Escape | KeyCode::Tab => return false,
             _ => match &key.text {
@@ -213,9 +454,7 @@ impl Screen<Game> for BookEdit {
     fn background(&self, _: &Game, ui: &mut Ui, (sw, sh): Size) {
         ui.rect(0.0, 0.0, sw, sh, [0.0, 0.0, 0.0, 0.45]);
         if self.signing.is_some() {
-            let left = book_left(sw);
-            ui.rect(left + 20.0, 2.0, IMAGE - 40.0, IMAGE - 10.0, [0.45, 0.3, 0.18, 1.0]);
-            ui.rect(left + 24.0, 6.0, IMAGE - 48.0, IMAGE - 18.0, PAPER);
+            draw_book(ui, book_left(sw));
             let cx = (sw / 2.0).floor();
             let label = "Enter Book Title:";
             ui.text_flat(cx - Ui::text_width(label) / 2.0, 46.0, label, INK);
@@ -226,7 +465,8 @@ impl Screen<Game> for BookEdit {
             let note = "will no longer be editable.";
             ui.text_flat(cx - Ui::text_width(note) / 2.0, 117.0, note, INK);
         } else {
-            draw_page(ui, sw, &self.pages[self.page], self.page, self.pages.len(), true);
+            draw_page(ui, sw, &self.pages[self.page], self.page, self.pages.len(), false);
+            self.draw_cursor(ui, sw);
         }
     }
 }
@@ -250,6 +490,10 @@ pub(super) struct BookView {
 
 impl Screen<Game> for BookView {
     type Id = ViewId;
+
+    fn draw_custom(&self, _: &Game, ui: &mut Ui, id: ViewId, rect: Rect, look: Look) {
+        draw_page_arrow(ui, rect, id != ViewId::Back, look);
+    }
 
     fn title(&self, _: &Game) -> String {
         String::new()
@@ -286,11 +530,23 @@ impl Screen<Game> for BookView {
         };
         if page != self.page {
             self.page = page;
+            // v1.0 second gap round R15: `PageButton.playDownSound`, the
+            // page turn as a UI sound (a lectern also plays level event
+            // 1043 at the block for everyone near).
+            game.audio.env(voxelcraft::env_cues::Cue::BookPageTurn, None);
             if let Some(pos) = self.lectern {
                 game.lectern_page(pos, page);
             }
         }
         Step::Stay
+    }
+
+    /// v1.0 gap Track 8c: a lectern's book is `LecternScreen`, which
+    /// isn't a pause screen, so a Nether portal closes it and (Track 8d)
+    /// an unshared world goes on behind it; a book in hand
+    /// (`BookViewScreen`) pauses and stays.
+    fn pauses(&self) -> bool {
+        self.lectern.is_none()
     }
 
     fn back(&mut self, _: &mut Game) -> Step<Game> {
@@ -359,7 +615,8 @@ impl Game {
             if pages.is_empty() {
                 pages.push(String::new());
             }
-            self.open_book_screen(BookEdit { slot, pages, page: 0, signing: None });
+            let end = pages.first().map_or(0, String::len);
+            self.open_book_screen(BookEdit { slot, pages, page: 0, signing: None, caret: end, anchor: end });
             true
         } else if stack.item == books::WRITTEN_BOOK {
             self.open_book_screen(BookView { lectern: None, pages: books::pages(&stack), page: 0 });
@@ -417,5 +674,44 @@ impl Game {
             Ok(None) => {}
             Err(e) => log::info!("lectern book not taken: {e}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod cursor_tests {
+    use super::*;
+
+    fn editor(text: &str) -> BookEdit {
+        BookEdit {
+            slot: 0,
+            pages: vec![text.to_string()],
+            page: 0,
+            signing: None,
+            caret: text.len(),
+            anchor: text.len(),
+        }
+    }
+
+    /// R15c (AUT-04c): `MultiLineEditBox` types at its cursor, over a
+    /// selection, and moves between wrapped lines at the same x.
+    #[test]
+    fn the_book_editor_types_at_its_cursor() {
+        let mut e = editor("abc");
+        e.seek(1, false);
+        e.insert("XÉ");
+        assert_eq!(e.pages[0], "aXÉbc", "Latin-1 the font draws, at the cursor");
+        assert_eq!(e.caret, "aXÉ".len());
+        e.seek(0, true);
+        e.insert("z");
+        assert_eq!(e.pages[0], "zbc", "typing replaces the selection");
+        assert!(!e.delete_selection());
+        let mut e = editor("first\nsecond line");
+        e.seek(2, false);
+        let down = e.line_step(true);
+        // `plainSubstrByWidth`: "fi" is 7 pixels, so "s" (6) fits, "se" not.
+        assert_eq!(&e.pages[0][..down], "first\ns", "the same x a line down");
+        e.seek(down, false);
+        assert_eq!(e.line_step(false), 1, "and back up: \"f\" fits in 6");
+        assert_eq!(line_spans("ab\n\ncd"), vec![(0, 2), (3, 3), (4, 6)]);
     }
 }

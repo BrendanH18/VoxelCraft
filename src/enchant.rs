@@ -702,6 +702,7 @@ impl Enchants {
 
 /// Java's `java.util.Random` (and Minecraft's legacy random source): the
 /// enchanting table's offers come from it, seeded per player.
+#[derive(Clone)]
 pub struct JavaRandom(u64);
 
 const MULTIPLIER: u64 = 0x5_DEEC_E66D;
@@ -746,6 +747,28 @@ impl JavaRandom {
 
     pub fn next_float(&mut self) -> f32 {
         self.next(24) as f32 / (1 << 24) as f32
+    }
+
+    /// `Random.nextDouble`: 26 then 27 bits, scaled by 2^-53.
+    pub fn next_double(&mut self) -> f64 {
+        let high = i64::from(self.next(26));
+        let low = i64::from(self.next(27));
+        ((high << 27) + low) as f64 * (1.0 / (1u64 << 53) as f64)
+    }
+}
+
+/// v1.0 second gap round R13: the loot rolls' random interface, so the
+/// enchantment selection below runs on a `java.util.Random` (the table) or
+/// on a world random sequence (`XoroshiroRandomSource`: trades, fishing).
+impl crate::world::loot::Random for JavaRandom {
+    fn bounded(&mut self, n: u32) -> u32 {
+        self.next_bounded(n as i32) as u32
+    }
+    fn boolean(&mut self) -> bool {
+        self.next_boolean()
+    }
+    fn float(&mut self) -> f32 {
+        self.next_float()
     }
 }
 
@@ -908,12 +931,12 @@ fn available(power: u32, item: Item, options: Options) -> Vec<(Enchantment, u8)>
 }
 
 /// Java's `WeightedRandom.getRandomItem`.
-fn weighted_pick(rng: &mut JavaRandom, list: &[(Enchantment, u8)]) -> Option<(Enchantment, u8)> {
+fn weighted_pick<R: crate::world::loot::Random>(rng: &mut R, list: &[(Enchantment, u8)]) -> Option<(Enchantment, u8)> {
     let total: u32 = list.iter().map(|(e, _)| e.def().weight).sum();
     if total == 0 {
         return None;
     }
-    let mut roll = rng.next_bounded(total as i32);
+    let mut roll = rng.bounded(total) as i32;
     for &(e, l) in list {
         roll -= e.def().weight as i32;
         if roll < 0 {
@@ -925,19 +948,26 @@ fn weighted_pick(rng: &mut JavaRandom, list: &[(Enchantment, u8)]) -> Option<(En
 
 /// Java's `selectEnchantment`: rolls the enchantments for an offer of
 /// `cost` levels.
-fn select(rng: &mut JavaRandom, item: Item, cost: u32, options: Options) -> Vec<(Enchantment, u8)> {
+fn select<R: crate::world::loot::Random>(
+    rng: &mut R,
+    item: Item,
+    cost: u32,
+    options: Options,
+) -> Vec<(Enchantment, u8)> {
     let ench = enchantability(item) as i32;
     let mut picked = Vec::new();
     if ench == 0 {
         return picked;
     }
-    let mut level = cost as i32 + 1 + rng.next_bounded(ench / 4 + 1) + rng.next_bounded(ench / 4 + 1);
-    let f = (rng.next_float() + rng.next_float() - 1.0) * 0.15;
+    let mut level = cost as i32 + 1;
+    level += rng.bounded((ench / 4 + 1) as u32) as i32;
+    level += rng.bounded((ench / 4 + 1) as u32) as i32;
+    let f = (rng.float() + rng.float() - 1.0) * 0.15;
     level = ((level as f32 + level as f32 * f + 0.5).floor() as i32).max(1);
     let mut options = available(level as u32, item, options);
     if let Some(first) = weighted_pick(rng, &options) {
         picked.push(first);
-        while rng.next_bounded(50) <= level {
+        while rng.bounded(50) as i32 <= level {
             let (last, _) = *picked.last().expect("picked one");
             options.retain(|&(e, _)| last.compatible(e));
             match weighted_pick(rng, &options) {
@@ -969,12 +999,24 @@ fn offer_list(rng: &mut JavaRandom, item: Item, cost: u32) -> Vec<(Enchantment, 
 /// (`EnchantmentHelper.enchantItem`): `selectEnchantment` at `levels`, every
 /// pick applied, and a book turned into an enchanted book. Unlike the table,
 /// no enchantment is removed from a book.
-pub fn enchant_with_levels(rng: &mut JavaRandom, item: Item, levels: u32) -> (Item, Enchants) {
+pub fn enchant_with_levels<R: crate::world::loot::Random>(rng: &mut R, item: Item, levels: u32) -> (Item, Enchants) {
     let mut enchants = Enchants::NONE;
     for (e, level) in select(rng, item, levels, Options::RandomLoot) {
         enchants.set(e, level);
     }
     (if item == Item::BOOK { Item::ENCHANTED_BOOK } else { item }, enchants)
+}
+
+/// v1.0 second gap round R13: `EnchantWithLevelsFunction` with `options:
+/// #minecraft:on_traded_equipment` (= `#non_treasure`, the table's set), as
+/// the smiths', fletchers' and fishermen's trades roll it: every pick of
+/// `selectEnchantment` at `levels` applied, nothing removed.
+pub fn enchant_traded<R: crate::world::loot::Random>(rng: &mut R, item: Item, levels: u32) -> Enchants {
+    let mut enchants = Enchants::NONE;
+    for (e, level) in select(rng, item, levels, Options::Table) {
+        enchants.set(e, level);
+    }
+    enchants
 }
 
 /// Java mob_spawn_equipment provider: non-treasure, inclusive cost
@@ -1053,13 +1095,11 @@ pub fn anvil_any_cost(left: Stack, right: Option<Stack>, creative: bool) -> Opti
 
 /// `AnvilMenu.validateName`: the name box's text with control characters
 /// and section signs filtered out (`StringUtil.filterText`), refused past
-/// 50 characters. VoxelCraft also refuses names its stacks can't hold
-/// (more than 64 UTF-8 bytes).
+/// 50 characters (UTF-16 units; every name that fits them fits a stack,
+/// v1.0 R15b).
 pub fn valid_anvil_name(name: &str) -> Option<String> {
     let filtered: String = name.chars().filter(|&c| c != '\u{a7}' && c >= ' ' && c != '\u{7f}').collect();
-    let fits =
-        filtered.encode_utf16().count() <= ANVIL_MAX_NAME_LENGTH && filtered.len() <= crate::inventory::STACK_NAME_MAX;
-    fits.then_some(filtered)
+    (filtered.encode_utf16().count() <= ANVIL_MAX_NAME_LENGTH).then_some(filtered)
 }
 
 /// Java's `AnvilMenu.createResult` with the name box holding `name`
@@ -1164,9 +1204,10 @@ pub fn anvil_menu(left: Stack, right: Option<Stack>, name: Option<&str>, creativ
         cost = cost.min(TOO_EXPENSIVE - 1);
         uses = Some(0);
     }
-    let prior = left.repair_cost.max(right.map_or(0, |r| r.repair_cost)) as u32;
-    let next = if only_renaming { prior } else { prior * 2 + 1 };
-    out.repair_cost = next.min(u16::MAX as u32) as u16;
+    let prior = left.repair_cost.max(right.map_or(0, |r| r.repair_cost));
+    // `calculateIncreasedRepairCost`: `min(cost * 2 + 1, Integer.MAX_VALUE)`.
+    let next = if only_renaming { prior } else { (u64::from(prior) * 2 + 1).min(i32::MAX as u64) as u32 };
+    out.repair_cost = next;
     Some(AnvilResult { output: out, cost, uses })
 }
 
@@ -1281,13 +1322,19 @@ pub enum Creature {
 /// sharpness 0.5 per level + 0.5; smite and bane 2.5 per level).
 pub fn damage_bonus(held: Enchants, target: Creature) -> f32 {
     let sharp = held.level(Enchantment::Sharpness);
-    let mut bonus = if sharp > 0 { 0.5 * sharp as f32 + 0.5 } else { 0.0 };
-    bonus += match target {
+    let bonus = if sharp > 0 { 0.5 * sharp as f32 + 0.5 } else { 0.0 };
+    bonus + creature_damage_bonus(held, target)
+}
+
+/// The part of [`damage_bonus`] the target decides: Smite's 2.5 a level
+/// against `#sensitive_to_smite` and Bane of Arthropods' against
+/// `#sensitive_to_bane_of_arthropods`.
+pub fn creature_damage_bonus(held: Enchants, target: Creature) -> f32 {
+    match target {
         Creature::Undead => 2.5 * held.level(Enchantment::Smite) as f32,
         Creature::Arthropod => 2.5 * held.level(Enchantment::BaneOfArthropods) as f32,
         Creature::Other => 0.0,
-    };
-    bonus
+    }
 }
 
 /// Extra mining speed from efficiency (Java: level² + 1, on the right tool).

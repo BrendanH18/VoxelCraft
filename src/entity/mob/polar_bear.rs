@@ -32,6 +32,13 @@ impl Mob {
             d.x * d.x + d.z * d.z <= 2
         })
     }
+    /// R11b: `PolarBearMeleeAttackGoal.canUse` and `canContinueToUse`: a
+    /// grown bear with a living target (its target goals in
+    /// `Entities::polar_sense` choose it).
+    pub(crate) fn polar_melee_target(&self) -> bool {
+        !self.baby && self.polar_bear.as_ref().is_some_and(|s| s.current.is_some())
+    }
+
     pub(super) fn polar_think<W: MobWorld + ?Sized>(
         &mut self,
         w: &W,
@@ -39,6 +46,12 @@ impl Mob {
         events: &mut Vec<EntityEvent>,
     ) -> Option<(Option<DVec3>, f64)> {
         let target = self.polar_bear.as_ref()?.current?;
+        // R11b: the bear's selector runs the melee goal (1), which panic
+        // (1, registered after it) can't take over, and which outranks
+        // following, strolling and looking.
+        if !self.slot_running(super::registered::Slot::PolarMelee) {
+            return None;
+        }
         if self.baby
             || self
                 .goals
@@ -51,12 +64,9 @@ impl Mob {
         let delta = target.pos - self.pos;
         let flat = delta.with_y(0.0);
         let dir = flat.normalize_or(DVec3::X);
-        self.head_target = (wrap(dir.z.atan2(dir.x) as f32 - self.yaw).clamp(-1.2, 1.2), 0.0);
-        let sees = line_of_sight(
-            w,
-            self.pos + DVec3::Y * self.shape().height * 0.85,
-            target.pos + DVec3::Y * target.shape.height * 0.85,
-        );
+        // `MeleeAttackGoal.tick`: `setLookAt(target, 30, 30)`.
+        self.set_look_at(target.pos + DVec3::Y * target.eye, super::head::ATTACK_LOOK, super::head::ATTACK_LOOK);
+        let sees = line_of_sight(w, self.look_eye(), target.pos + DVec3::Y * target.eye);
         let can_attack = polar_melee(self.pos, self.shape(), target.pos, target.shape) && sees;
         let s = self.polar_bear.as_mut().unwrap();
         if can_attack && self.attack_cooldown <= 0.0 {
@@ -82,6 +92,7 @@ impl Mob {
                     attacker: self.uid,
                     damage,
                     knockback: dir * 4.0 + DVec3::Y * 2.0,
+                    melee: true,
                 }),
             }
         } else if delta.length_squared() < (target.shape.half_width * 2.0 + 3.0).powi(2) {
@@ -93,7 +104,10 @@ impl Mob {
                 s.standing = true;
                 if s.warning == 0 {
                     s.warning = 40;
-                    events.push(EntityEvent::Sound { sound: MobSound::Ambient(MobKind::PolarBear), pos: self.pos });
+                    // R16c: `playWarningSound`'s `makeSound(POLAR_BEAR_WARNING)`
+                    // (its call stood in).
+                    let sound = self.voice_cue(crate::event_cues::Cue::PolarBearWarning);
+                    events.push(EntityEvent::Sound { sound, pos: self.pos });
                 }
             }
         } else {
@@ -134,9 +148,15 @@ impl Mob {
         let delta = dm;
         let shape = self.shape();
         let hit = if self.on_ground {
-            physics::move_box_stepping(w, &mut self.pos, &mut dm, delta, shape, 0.6)
+            {
+                let context = Some(self.collision_context());
+                physics::move_box_stepping_context(w, &mut self.pos, &mut dm, delta, shape, 0.6, context)
+            }
         } else {
-            physics::move_box(w, &mut self.pos, &mut dm, delta, shape)
+            {
+                let context = Some(self.collision_context());
+                physics::move_box_context(w, &mut self.pos, &mut dm, delta, shape, context)
+            }
         };
         self.on_ground = hit.on_ground;
         self.blocked = hit.horizontal;
@@ -194,10 +214,23 @@ mod tests {
             foe: Foe::Player(crate::entity::PlayerId::HOST),
             pos: DVec3::new(3.5, 1.0, 0.5),
             shape: crate::player::SHAPE,
+            eye: crate::player::EYE_HEIGHT,
         });
         m.attack_cooldown = 0.5;
         let mut rng = Rng::new(2);
         let mut events = Vec::new();
+        // R11b: the bear's selector starts `PolarBearMeleeAttackGoal` first.
+        let ctx = crate::entity::Ctx {
+            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
+            players: Vec::new(),
+            daylight: 1.0,
+            spawning: false,
+            raining: false,
+            dimension: crate::world::terrain::Dimension::Overworld,
+        };
+        assert_eq!(m.polar_think(&w, &mut rng, &mut events), None, "not before the goal starts");
+        m.run_goals(&w, &ctx, &mut rng);
+        assert!(m.slot_running(super::super::registered::Slot::PolarMelee));
         m.polar_think(&w, &mut rng, &mut events);
         assert!(m.polar_bear.as_ref().unwrap().standing);
         assert_eq!(events.iter().filter(|e| matches!(e, EntityEvent::Sound { .. })).count(), 1);

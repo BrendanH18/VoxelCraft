@@ -26,6 +26,13 @@ holds the same table (`JAVA_RULES`) and a test keeps this file identical to it.
   (`GameRuleRegistryFix.convertBooleanInverted`). `raids` is the one the
   engine enforces: `disableRaids=true` loads as `raids false`, and a world
   with raids off saves `disableRaids=true`.
+- Create New World's More tab opens **Game Rules** (Java's Edit Game
+  Rules, v1.0 final F6): every rule the engine enforces under Java's
+  categories and names, an ON/OFF button or a number box each (out-of-range
+  numbers grey Done), with the id, Java's description and the default as its
+  tooltip. The new world starts with them; `--gamerule` still sets over them.
+  Rules the engine lacks aren't listed. There is no in-world rule editor:
+  `/gamerule` changes them in a world.
 - A rule never changes saved IDs. Adding an implemented rule means moving its row
   from Missing to Implemented here, in `JAVA_RULES` and in a test; the test
   `docs_inventory_lists_every_rule_with_its_support_level` fails until they agree.
@@ -51,14 +58,14 @@ enforced.
 | `advance_time` | `doDaylightCycle` | boolean | `true` | Implemented | - | Stops the day clock (`simulation::advance_day`); the moon phase follows the day count. Sleeping skips the night only when on (`Game::update_sleep`, graphical session). |
 | `advance_weather` | `doWeatherCycle` | boolean | `true` | Implemented | - | Freezes the rain and thunder spell timers; the levels keep fading as in `ServerLevel.advanceWeatherCycle`. Sleeping clears rain only when on. |
 | `allow_entering_nether_using_portals` | `allowEnteringNetherUsingPortals` | boolean | `true` | Implemented | - | Blocks Overworld to Nether travel only (`ServerLevel.isAllowedToEnterPortal`). Java computes the destination portal before the check; VoxelCraft checks first. |
-| `block_drops` | `doTileDrops` | boolean | `true` | Partial | - | Gates mined blocks, explosions, beds, furnace, chest and brewing contents and growth drops. Java gates every `Block.popResource` and `popExperience`; the other pop sites (composter, crop and bush harvest) are not audited. |
+| `block_drops` | `doTileDrops` | boolean | `true` | Implemented | - | Java gates `Block.popResource` and `popExperience` (v1.0 R2 audit of every drop site): mined blocks and their experience, explosions, beds, harvested sweet and glow berries, bone-mealed tall flowers, pink petals and wildflowers, a candle off a cake, armor stands and their equipment, an infested block's silverfish. Container contents (chests, furnaces, brewing stands, campfires, decorated pots, shelves, chiseled bookshelves), jukebox records, lectern books and brushed loot use plain item entities, which no rule gates. |
 | `block_explosion_drop_decay` | `blockExplosionDropDecay` | boolean | `true` | Implemented | - | Beds, respawn anchors and end crystals: destroyed blocks drop with chance 1/power (`DESTROY_WITH_DECAY`). |
 | `command_blocks_work` | `enableCommandBlocks` | boolean | `true` | Missing | unscheduled | No command blocks, so the rule has nothing to govern. |
 | `command_block_output` | `commandBlockOutput` | boolean | `true` | Missing | unscheduled | No command blocks. |
 | `drowning_damage` | `drowningDamage` | boolean | `true` | Implemented | - | Player-only, as `Player.isInvulnerableTo` with the `is_drowning` tag; mobs still drown. |
 | `elytra_movement_check` | `disableElytraMovementCheck` | boolean | `true` | Not applicable | n/a | Server-side movement validation of remote players. |
 | `ender_pearls_vanish_on_death` | `enderPearlsVanishOnDeath` | boolean | `true` | Implemented | - | A dead owner's pearls are discarded each tick (`ThrownEnderpearl.tick`). |
-| `entity_drops` | `doEntityDrops` | boolean | `true` | Partial | - | Gates the item and contents of broken boats and minecarts. Falling blocks, leads, paintings and item frames are not gated yet (frames and paintings arrive in v0.12). |
+| `entity_drops` | `doEntityDrops` | boolean | `true` | Implemented | - | Gates broken boats, minecarts and cushions with their contents, item frames, paintings, leash knots and leads, a copper golem's lead, and (v1.0 R2) a falling block that breaks or can't settle (`FallingBlockEntity.tick`'s `spawnAtLocation`, pointed dripstone and scaffolding included). |
 | `fall_damage` | `fallDamage` | boolean | `true` | Implemented | - | Player-only, as `Player.isInvulnerableTo` with the `is_fall` tag (fall, ender pearl, stalagmite); mobs still take fall damage. |
 | `fire_damage` | `fireDamage` | boolean | `true` | Implemented | - | Player-only, `is_fire` tag: fire, burning, lava, magma, campfire and blaze fireballs. A ghast fireball's blast is explosion damage and is not blocked (its direct 6-damage hit, which is fire-tagged, is not modelled). |
 | `fire_spread_radius_around_player` | `fireSpreadRadiusAroundPlayer` | integer -1..2147483647 | `128` | Implemented | - | Replaces `doFireTick` and `allowFireTicksAwayFromPlayer` (0: no fire ticks, -1: everywhere, else within the radius of a player). VoxelCraft saves it as `fireSpreadRadiusAroundPlayer` and still reads and accepts both older booleans. |
@@ -74,18 +81,18 @@ enforced.
 | `max_block_modifications` | `commandModificationBlockLimit` | integer 1..2147483647 | `32768` | Not applicable | n/a | There is no `/fill` or `/clone`. |
 | `max_command_forks` | `maxCommandForkCount` | integer 0..2147483647 | `65536` | Not applicable | n/a | There are no functions or `/execute`. |
 | `max_command_sequence_length` | `maxCommandChainLength` | integer 0..2147483647 | `65536` | Not applicable | n/a | There are no functions. |
-| `max_entity_cramming` | `maxEntityCramming` | integer 0..2147483647 | `24` | Missing | v0.17 | No cramming damage; farm designs rely on it (reference farms, v0.17). |
+| `max_entity_cramming` | `maxEntityCramming` | integer 0..2147483647 | `24` | Partial | - | v1.0 R2: a mob touching more than `max_entity_cramming - 1` pushable mobs takes 6 cramming damage one tick in four (`LivingEntity.pushEntities`); 0 turns it off. Oozing's slimes respect it. Not yet: players taking cramming damage, and players, boats and minecarts counting toward a mob's crowd (Java's `getPushableEntities` lists every pushable entity). |
 | `max_minecart_speed` | `minecartMaxSpeed` | integer 1..1000 | `8` | Not applicable | n/a | Registered behind Java's experimental minecart feature flag; VoxelCraft keeps the stable minecart speed. |
 | `max_snow_accumulation_height` | `snowAccumulationHeight` | integer 0..8 | `1` | Implemented | - | Caps snowfall accumulation at 0–8 layers; Java 26.3 random-tick attempts (ENV-03). |
 | `mob_drops` | `doMobLoot` | boolean | `true` | Implemented | - | Gates the loot and experience of mobs that die (`LivingEntity.dropAllDeathLoot`). Sniffer digging gifts and breeding eggs remain enabled (Java 26.3 `dropFromGiftLootTable` / `spawnChildFromBreeding`; implemented, unverified, [Track C](verification/2026-11-05-v0.15-sniffers.md)). |
 | `mob_explosion_drop_decay` | `mobExplosionDropDecay` | boolean | `true` | Implemented | - | Creeper and ghast blasts: drops survive with chance 1/power. |
-| `mob_griefing` | `mobGriefing` | boolean | `true` | Partial | - | Gates creeper and ghast block damage, fireball fires, the dragon's smashing, and villager, piglin and allay item pickup. Enderman block carrying, zombie door breaking, silverfish, mob farmland and turtle-egg trampling and snow golem trails are not modelled. |
+| `mob_griefing` | `mobGriefing` | boolean | `true` | Partial | - | Gates creeper, ghast, wither and dragon block damage, fireball fires, zombie door breaking, silverfish, mob farmland trampling, fox berry eating, ravager leaves, evoker sheep, item pickup (villagers, piglins, allays, dolphins, mobs), Weaving's cobwebs and mobs' projectiles' block effects. Not modelled: endermen carrying blocks, snow golem snow trails and turtle egg trampling (their mobs' systems). |
 | `natural_health_regeneration` | `naturalRegeneration` | boolean | `true` | Implemented | - | Gates food regeneration and Peaceful regeneration (health, saturation and food). |
 | `player_movement_check` | `disablePlayerMovementCheck` | boolean | `true` | Not applicable | n/a | Server-side movement validation of remote players. |
-| `players_nether_portal_creative_delay` | `playersNetherPortalCreativeDelay` | integer 0..2147483647 | `0` | Implemented | - | Ticks in a portal for invulnerable players (Creative and Spectator). |
+| `players_nether_portal_creative_delay` | `playersNetherPortalCreativeDelay` | integer 0..2147483647 | `0` | Implemented | - | Ticks in a Nether portal for invulnerable players (Creative; spectators pass through portals). |
 | `players_nether_portal_default_delay` | `playersNetherPortalDefaultDelay` | integer 0..2147483647 | `80` | Implemented | - | Ticks in a portal for survival and Adventure players (80 = 4 s). |
 | `players_sleeping_percentage` | `playersSleepingPercentage` | integer 0..2147483647 | `100` | Implemented | - | Share of players who must sleep, rounded up and at least one. |
-| `projectiles_can_break_blocks` | `projectilesCanBreakBlocks` | boolean | `true` | Missing | v0.12 | Governs arrows and similar hitting chorus flowers, pointed dripstone and decorated pots (v0.12, v0.16). |
+| `projectiles_can_break_blocks` | `projectilesCanBreakBlocks` | boolean | `true` | Implemented | - | `Projectile.mayBreak`: an `#impact_projectiles` projectile (arrows, tridents, snowballs, eggs, fireballs, wither skulls, firework rockets, wind charges) breaks chorus flowers and (v1.0 R2) decorated pots, and a trident faster than 0.6 pointed dripstone and sulfur spikes; a mob's projectile also needs `mob_griefing` (`mayInteract`). |
 | `pvp` | `pvp` | boolean | `true` | Missing | v1.x | LAN sessions have their own player-versus-player toggle, off unless chosen; the rule joins the registry with multiplayer. |
 | `raids` | `disableRaids` | boolean | `true` | Implemented | - | Stops every raid (`Raids.tick`) and keeps omens from starting one (`createOrExtendRaid`); the legacy name is inverted. v0.15 Track E. |
 | `random_tick_speed` | `randomTickSpeed` | integer 0..2147483647 | `3` | Implemented | - | Random ticks per section per tick (`ServerChunkCache.tickChunks`). |
@@ -93,7 +100,7 @@ enforced.
 | `respawn_radius` | `spawnRadius` | integer 0..2147483647 | `10` | Implemented | - | Spread of the world spawn search (`PlayerSpawnFinder`). |
 | `send_command_feedback` | `sendCommandFeedback` | boolean | `true` | Implemented | - | Quiet successful console commands; failures still print. CLI agents always receive results. |
 | `show_advancement_messages` | `announceAdvancements` | boolean | `true` | Not applicable | n/a | There are no advancements (side feature, roadmap section 1.4). |
-| `show_death_messages` | `showDeathMessages` | boolean | `true` | Partial | - | VoxelCraft writes death messages to the log only; there is no chat, so the rule has nothing visible to hide. |
+| `show_death_messages` | `showDeathMessages` | boolean | `true` | Partial | - | A player's death message goes to every player's chat and the log (`ServerPlayer.die`). Not yet: a tamed animal's death message to its owner (`TamableAnimal.die`), which needs a mob's combat tracker. |
 | `spawner_blocks_work` | `spawnerBlocksEnabled` | boolean | `true` | Implemented | - | Stops monster cages from ticking (`BaseSpawner.serverTick`), and spawn eggs then fail on spawners and trial spawners ("Spawner blocks are not enabled", v0.18). |
 | `spawn_mobs` | `doMobSpawning` | boolean | `true` | Implemented | - | Natural spawning and custom spawners; chunk-generation herds are not gated, as in Java. |
 | `spawn_monsters` | `spawnMonsters` | boolean | `true` | Implemented | - | Hostile spawn categories only; animals and water creatures still spawn. |
@@ -110,6 +117,7 @@ enforced.
 
 ## Difficulty
 
-Difficulty is world state rather than a rule. The effects VoxelCraft implements,
+Difficulty is world state rather than a rule. In a world it is set on the
+pause menu's World Options, with Java's lock (v1.0 final F6). The effects VoxelCraft implements,
 with the Java class they were read from, are listed in
 [the 2026-10-17 verification record](verification/2026-10-17-game-rules-difficulty.md).

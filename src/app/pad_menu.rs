@@ -5,7 +5,11 @@
 //!
 //! The D-pad or left stick moves the cursor. A clicks a slot like a left
 //! click (take, place, swap or merge, using the inventory cursor), X like a
-//! right click (half a stack, or one item), and Y like a shift-click. LB/RB
+//! right click (half a stack, or one item), and Y like a shift-click.
+//! v1.0 final track F1: with a stack held, holding A (or X) and moving the
+//! cursor drags it across slots (shared evenly, or one each); a second A
+//! within 250 ms gathers matching items and a second Y moves every
+//! matching stack, as Java's double clicks do. LB/RB
 //! switch between inventory, crafting and (in creative) the palette; B closes.
 //! Slot clicks run the same screen transactions as the mouse
 //! (`screen::Screen`) on the controller player's own session.
@@ -69,6 +73,8 @@ pub(super) enum Tab {
 const STONECUTTER: [SlotRef; 2] = [SlotRef::CutInput, SlotRef::CutResult];
 const LOOM: [SlotRef; 4] = [SlotRef::LoomBanner, SlotRef::LoomDye, SlotRef::LoomPattern, SlotRef::LoomResult];
 const CARTOGRAPHY: [SlotRef; 3] = [SlotRef::MapInput, SlotRef::MapExtra, SlotRef::MapResult];
+/// v1.0 R17c: the merchant's payment slots and result, under the offers.
+const TRADE: [SlotRef; 3] = [SlotRef::TradePay(0), SlotRef::TradePay(1), SlotRef::TradeResult];
 
 /// Rows of choices a tab shows under its first row.
 fn choice_rows(tab: Tab, lists: Lists) -> usize {
@@ -85,7 +91,7 @@ impl Tab {
             Tab::Chest(_) | Tab::Vehicle(_) => crate::world::chest::is_chest(block),
             Tab::EnderChest(_) => crate::world::utilities::ender_chest_of(block).is_some(),
             Tab::Furnace(_) => crate::world::furnace::is_furnace(block),
-            Tab::Brewing(_) => block == Block::BREWING_STAND,
+            Tab::Brewing(_) => block.is_brewing_stand(),
             Tab::Enchanting(_) => block == Block::ENCHANTING_TABLE,
             Tab::Anvil(_) => block.is_anvil(),
             Tab::Grindstone(_) => block.base() == Block::GRINDSTONE,
@@ -125,6 +131,15 @@ pub(super) enum Menu {
     Pause {
         choice: usize,
     },
+    /// v1.0 R17: Java's death screen in a controller player's view
+    /// (`DeathScreen`, then `TitleConfirmScreen` when `confirm`): `choice`
+    /// is the focused button, `opened` the client tick the screen opened,
+    /// whose 20-tick delay the game checks before a press counts.
+    Death {
+        choice: usize,
+        opened: u64,
+        confirm: bool,
+    },
     Items {
         tab: Tab,
         col: usize,
@@ -149,6 +164,18 @@ pub(super) enum Menu {
         pos: IVec3,
         key: (usize, usize),
         shift: bool,
+    },
+    /// v1.0 second gap round R15: a book on the lectern at `lectern`, or
+    /// held in `slot`; `write` for a book and quill, on the sign editor's
+    /// keyboard (`gamepad::pad_books`).
+    Book {
+        lectern: Option<IVec3>,
+        slot: usize,
+        page: usize,
+        key: (usize, usize),
+        shift: bool,
+        write: bool,
+        signing: bool,
     },
 }
 
@@ -176,6 +203,22 @@ pub(super) enum Action {
     /// Sign editor: type a character, or erase the last one.
     Type(char),
     Erase,
+    /// v1.0 second gap round R15: a book's page forward (true) or back,
+    /// taking a lectern's book, and signing a book and quill.
+    Page(bool),
+    Take,
+    Sign,
+    /// v1.0 R17: a death screen button (the game checks its delay).
+    Death(DeathButton),
+}
+
+/// v1.0 R17: the death screen's two answers.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum DeathButton {
+    /// Respawn (Spectate World in Hardcore).
+    Respawn,
+    /// Title Screen: for a controller player, leaving the game.
+    TitleScreen,
 }
 
 /// Lengths of the list tabs: craftable results, and palette items (zero
@@ -252,6 +295,25 @@ impl Menu {
                 Nav::A | Nav::B | Nav::Start => Action::Close,
                 _ => Action::None,
             },
+            // `DeathScreen`: its buttons stacked, Escape does nothing. The
+            // confirmation (`ConfirmScreen`): Title Screen then Respawn side
+            // by side, Escape answers Respawn.
+            Menu::Death { choice, confirm, .. } => match nav {
+                Nav::Up | Nav::Down if !*confirm => {
+                    *choice = 1 - *choice;
+                    Action::None
+                }
+                Nav::Left | Nav::Right if *confirm => {
+                    *choice = 1 - *choice;
+                    Action::None
+                }
+                Nav::A => Action::Death(match (*confirm, *choice) {
+                    (false, 0) | (true, 1) => DeathButton::Respawn,
+                    _ => DeathButton::TitleScreen,
+                }),
+                Nav::B | Nav::Start if *confirm => Action::Death(DeathButton::Respawn),
+                _ => Action::None,
+            },
             Menu::Sign { line, key, shift, .. } => {
                 match nav {
                     // `AbstractSignEditScreen.keyPressed`: up and down wrap through the four lines.
@@ -261,6 +323,7 @@ impl Menu {
                 }
                 Action::None
             }
+            Menu::Book { .. } => super::gamepad::pad_books::press(self, nav),
             Menu::Rename { pos, key, shift } => {
                 let pos = *pos;
                 match keyboard(nav, key, shift) {
@@ -314,7 +377,6 @@ impl Menu {
     }
 
     /// The slot under the cursor, if any.
-    #[cfg(test)]
     pub fn slot(&self, lists: Lists) -> Option<Slot> {
         match *self {
             Menu::Items { tab, col, row } if rows(tab, lists) > 0 => {
@@ -328,7 +390,7 @@ impl Menu {
 /// The on-screen keyboard shared by the sign editor and the anvil's name
 /// box: the cursor moves over the keys, A types the key under it (or
 /// Shift, Space, Delete, Done), X erases, Y shifts, B or Start is Done.
-fn keyboard(nav: Nav, (col, row): &mut (usize, usize), shift: &mut bool) -> Action {
+pub(super) fn keyboard(nav: Nav, (col, row): &mut (usize, usize), shift: &mut bool) -> Action {
     let rows = KEYS.len() + 1;
     match nav {
         Nav::Up | Nav::Down => {
@@ -376,7 +438,9 @@ fn rows(tab: Tab, lists: Lists) -> usize {
         | Tab::Smithing(_)
         | Tab::Beacon(_) => 5,
         Tab::Stonecutter(_) | Tab::Loom(_) | Tab::Cartography(_) => 5 + choice_rows(tab, lists),
-        Tab::Trading(_) => 6,
+        // v1.0 R17c: two rows of offers, the payments and result, then the
+        // inventory.
+        Tab::Trading(_) => 7,
         Tab::Chest(_) | Tab::EnderChest(_) | Tab::Vehicle(_) => container_rows(lists) + 4,
         Tab::Crafting => lists.crafts.div_ceil(COLS),
         Tab::Palette(_) => lists.palette.div_ceil(COLS),
@@ -386,10 +450,12 @@ fn rows(tab: Tab, lists: Lists) -> usize {
 fn row_len(tab: Tab, row: usize, lists: Lists) -> usize {
     let list = match tab {
         Tab::Trading(_) if row < 2 => return 5,
+        Tab::Trading(_) if row == 2 => return TRADE.len(),
         Tab::Chest(_) | Tab::EnderChest(_) | Tab::Vehicle(_) if row < container_rows(lists) => {
             return (lists.container - row * container_cols(lists)).min(container_cols(lists));
         }
-        Tab::Inventory if row == 0 => return ArmorPiece::ALL.len(),
+        // v1.0 second gap round R3: the four armor slots and the off-hand.
+        Tab::Inventory if row == 0 => return ArmorPiece::ALL.len() + 1,
         Tab::Furnace(_) if row == 0 => return FURNACE.len(),
         Tab::Brewing(_) if row == 0 => return BREWING.len(),
         Tab::Enchanting(_) if row == 0 => return ENCHANTING.len(),
@@ -415,8 +481,10 @@ fn slot(tab: Tab, col: usize, row: usize, lists: Lists) -> Slot {
     let inv = |i: usize| Slot::Ref(SlotRef::Inventory(i));
     match tab {
         Tab::Trading(_) if row < 2 => Slot::Ref(SlotRef::Trade(row * 5 + col)),
-        Tab::Trading(_) if row == 5 => inv(col),
-        Tab::Trading(_) => inv(COLS * (row - 1) + col),
+        Tab::Trading(_) if row == 2 => Slot::Ref(TRADE[col]),
+        Tab::Trading(_) if row == 6 => inv(col),
+        Tab::Trading(_) => inv(COLS * (row - 2) + col),
+        Tab::Inventory if row == 0 && col == ArmorPiece::ALL.len() => Slot::Ref(SlotRef::Offhand),
         Tab::Inventory if row == 0 => Slot::Ref(SlotRef::Armor(ArmorPiece::ALL[col])),
         Tab::Furnace(_) if row == 0 => Slot::Ref(FURNACE[col]),
         Tab::Brewing(_) if row == 0 => Slot::Ref(BREWING[col]),
@@ -551,7 +619,11 @@ impl Game {
 
     /// Do what a menu press asked for seat `seat`, playing `name`. Returns
     /// false to close the menu.
-    pub(super) fn apply_menu(&mut self, seat: usize, name: &str, menu: Menu, action: Action) -> bool {
+    pub(super) fn apply_menu(&mut self, seat: usize, name: &str, menu: &mut Menu, action: Action) -> bool {
+        if let Menu::Book { .. } = menu {
+            return self.pad_book(seat, name, menu, action);
+        }
+        let menu = *menu;
         if let Menu::Rename { .. } = menu {
             match action {
                 Action::Type(c) => self.pad_rename_type(name, Some(c)),
@@ -580,7 +652,9 @@ impl Game {
             Action::Close | Action::Leave => return false,
             Action::Click(slot, right) => (slot, false, right),
             Action::QuickMove(slot) => (slot, true, false),
-            Action::Type(_) | Action::Erase => return true,
+            Action::Type(_) | Action::Erase | Action::Page(_) | Action::Take | Action::Sign | Action::Death(_) => {
+                return true;
+            }
         };
         let slot = match slot {
             Slot::Ref(s) => s,
@@ -632,13 +706,79 @@ impl Game {
                 return true;
             }
         };
+        if !right && self.pad_double_click(seat, name, tab.container(), slot, quick) {
+            self.audio.ui_click();
+            return true;
+        }
+        // v1.0 final track F1: with a stack held, A or X starts a drag.
+        if !quick && self.pad_begin_drag(seat, name, tab.container(), slot, right) {
+            return true;
+        }
         self.pad_click(seat, name, tab.container(), slot, quick, right);
         self.audio.ui_click();
         true
     }
 
+    /// v1.0 second gap round R5: the screen slot under a controller
+    /// player's cursor, a palette cell as its stack (`None` for a recipe,
+    /// the name box or anything else that isn't a slot).
+    pub(super) fn pad_slot_ref(&self, tab: Tab, slot: Slot) -> Option<SlotRef> {
+        match slot {
+            Slot::Ref(s) => Some(s),
+            Slot::Palette(i) => match tab {
+                Tab::Palette(t) if !is_hotbar_tab(tab) => match palette(t, &self.hotbars).get(i)? {
+                    Some(stack) => Some(SlotRef::Palette(*stack)),
+                    None => Some(SlotRef::PaletteEmpty),
+                },
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// Closing a screen returns the stack on the cursor to the inventory,
     /// throwing whatever doesn't fit.
+    /// v1.0 gap track 6b: the stack in `slot` of controller player
+    /// `name`'s screen on `tab`, where a bundle can be picked from: their
+    /// inventory, the open chest, vehicle or ender chest, or the palette.
+    pub(super) fn pad_slot_stack(&self, name: &str, tab: Tab, slot: Slot) -> Option<Stack> {
+        let bot = self.agents.players.get(name)?;
+        match slot {
+            Slot::Ref(SlotRef::Inventory(i)) => bot.agent.session.inventory.slots.get(i).copied().flatten(),
+            Slot::Ref(SlotRef::Chest(i)) => match tab {
+                Tab::Vehicle(id) => self.mobs.entities.vehicle_slots(id).and_then(|s| s.get(i).copied().flatten()),
+                Tab::Chest(pos) => self.world.chest_slot(pos, i),
+                Tab::EnderChest(_) => bot.agent.session.ender.slots.get(i).copied().flatten(),
+                _ => None,
+            },
+            Slot::Palette(i) => match tab {
+                Tab::Palette(t) => palette(t, &self.hotbars).get(i).copied().flatten(),
+                _ => None,
+            },
+            // v1.0 gap track 6c: the workstations' input slots, as the
+            // controller screen draws them, so a bundle there can be picked.
+            Slot::Ref(SlotRef::FurnaceInput | SlotRef::FurnaceFuel) => {
+                let Tab::Furnace(pos) = tab else { return None };
+                let furnace = self.world.furnace(pos)?;
+                if slot == Slot::Ref(SlotRef::FurnaceInput) { furnace.input } else { furnace.fuel }
+            }
+            Slot::Ref(SlotRef::BrewIngredient | SlotRef::BrewFuel | SlotRef::BrewBottle(_)) => {
+                let Tab::Brewing(pos) = tab else { return None };
+                let brewing = self.world.brewing_stand(pos)?;
+                match slot {
+                    Slot::Ref(SlotRef::BrewBottle(i)) => brewing.bottles[i],
+                    Slot::Ref(SlotRef::BrewIngredient) => brewing.ingredient,
+                    _ => brewing.fuel,
+                }
+            }
+            Slot::Ref(SlotRef::EnchantItem | SlotRef::AnvilLeft | SlotRef::SmithTemplate) => self.pad_work(name)[0],
+            Slot::Ref(SlotRef::EnchantLapis | SlotRef::AnvilRight | SlotRef::SmithBase) => self.pad_work(name)[1],
+            Slot::Ref(SlotRef::SmithAddition) => self.pad_work(name)[2],
+            Slot::Ref(s) if super::workstations::is_workstation_slot(s) => self.pad_workstation_slot(name, s),
+            _ => None,
+        }
+    }
+
     pub(super) fn close_pad_menu(&mut self, name: &str) {
         let work = self.take_pad_work(name);
         let Some(bot) = self.agents.players.get_mut(name) else { return };
@@ -716,7 +856,7 @@ impl Game {
 
 /// The on-screen keyboard from `y`, centred, with key `key` lit; returns
 /// the y under it.
-fn pad_keyboard_ui(ui: &mut Ui, mut y: f32, key: (usize, usize), shift: bool) -> f32 {
+pub(super) fn pad_keyboard_ui(ui: &mut Ui, mut y: f32, key: (usize, usize), shift: bool) -> f32 {
     let sw = ui.size().0;
     {
         for row in 0..=KEYS.len() {
@@ -742,10 +882,49 @@ fn pad_keyboard_ui(ui: &mut Ui, mut y: f32, key: (usize, usize), shift: bool) ->
 }
 
 impl Game {
+    /// v1.0 R17: Java's death screen (or its quit confirmation) in a
+    /// controller player's view, as the host's own draws it: the red
+    /// gradient, the title at twice its size, the death message and score,
+    /// and the buttons, greyed for the first 20 client ticks.
+    fn pad_death_ui(&self, ui: &mut Ui, name: &str, choice: usize, opened: u64, confirm: bool) {
+        use super::death::{self, DeathScreen};
+        let size = ui.size();
+        let (sw, _) = size;
+        style::backdrop(ui, style::DEATH_VEIL_TOP, style::DEATH_VEIL_BOTTOM);
+        let live = death::live_since(opened, self.client_ticks);
+        let state = |i: usize| match (live, i == choice) {
+            (false, _) => style::State::Disabled,
+            (true, true) => style::State::Hot,
+            (true, false) => style::State::Normal,
+        };
+        let button = |ui: &mut Ui, rect: [f32; 4], label: &str, s: style::State| {
+            style::button(ui, rect, s);
+            let x = rect[0] + ((rect[2] - Ui::text_width(label)) / 2.0).floor();
+            ui.text(x, rect[1] + ((rect[3] - 8.0) / 2.0).floor(), label, style::text_colour(s));
+        };
+        if confirm {
+            let (top, [quit, again]) = death::confirm_layout(size);
+            let title = "Are you sure you want to quit?";
+            ui.text(((sw - Ui::text_width(title)) / 2.0).floor(), top, title, WHITE);
+            button(ui, quit, "Title Screen", state(0));
+            button(ui, again, "Respawn", state(1));
+            return;
+        }
+        let Some(bot) = self.agents.players.get(name) else { return };
+        let vitals = &bot.agent.session.vitals;
+        let cause = vitals.death.as_deref().map(|cause| crate::simulation::death_message::line(name, Some(cause)));
+        death::draw_text(ui, DeathScreen::title_text(self.hardcore), cause.as_deref(), vitals.xp.total, sw);
+        let [respawn, title] = death::button_rects(size);
+        button(ui, respawn, if self.hardcore { "Spectate World" } else { "Respawn" }, state(0));
+        button(ui, title, "Title Screen", state(1));
+    }
+
     /// Draws `menu` over a controller player's view.
     pub(super) fn pad_menu_ui(&self, ui: &mut Ui, name: &str, menu: Menu) {
         let (sw, sh) = ui.size();
-        ui.rect(0.0, 0.0, sw, sh, [0.0, 0.0, 0.0, 0.45]);
+        if !matches!(menu, Menu::Death { .. }) {
+            ui.rect(0.0, 0.0, sw, sh, [0.0, 0.0, 0.0, 0.45]);
+        }
         let Some(bot) = self.agents.players.get(name) else { return };
         let inv = &bot.agent.session.inventory;
         let dial = crate::item::Dial {
@@ -774,6 +953,10 @@ impl Game {
                 }
                 return;
             }
+            Menu::Death { choice, opened, confirm } => {
+                self.pad_death_ui(ui, name, choice, opened, confirm);
+                return;
+            }
             Menu::Items { tab, col, row } => (tab, col, row),
             Menu::Sign { hanging, line, key, shift, .. } => {
                 self.pad_sign_ui(ui, name, hanging, line, key, shift);
@@ -781,6 +964,10 @@ impl Game {
             }
             Menu::Rename { key, shift, .. } => {
                 self.pad_rename_ui(ui, name, key, shift);
+                return;
+            }
+            Menu::Book { .. } => {
+                self.pad_book_ui(ui, name, menu);
                 return;
             }
         };
@@ -817,7 +1004,7 @@ impl Game {
                 let k = choice_rows(tab, lists);
                 4.0 * ((r >= 1) as u8 + (r > k) as u8 + (r >= 4 + k) as u8) as f32
             }
-            Tab::Trading(_) => 4.0 * ((r >= 2) as u8 + (r >= 5) as u8) as f32,
+            Tab::Trading(_) => 4.0 * ((r >= 2) as u8 + (r >= 3) as u8 + (r >= 6) as u8) as f32,
             Tab::Chest(_) | Tab::EnderChest(_) | Tab::Vehicle(_) => {
                 4.0 * ((r >= container_rows(lists)) as u8 + (r >= container_rows(lists) + 3) as u8) as f32
             }
@@ -860,7 +1047,7 @@ impl Game {
             Tab::Enchanting(_) => "Enchant  (item, lapis, offers)",
             Tab::Anvil(_) => "Anvil  (item, material or book, result)",
             Tab::Grindstone(_) => "Repair & Disenchant  (item, item, result)",
-            Tab::Trading(_) => "Trading  (select an offer)",
+            Tab::Trading(_) => "Trading  (offers; payments and result)",
             Tab::Smithing(_) => "Smithing  (template, diamond gear, ingot, result)",
             Tab::Stonecutter(_) => "Stonecutter  (input, result; then recipes)",
             Tab::Loom(_) => "Loom  (banner, dye, pattern, result; then patterns)",
@@ -942,6 +1129,7 @@ impl Game {
                 style::outline(ui, [x, y, 17.0, 17.0], style::veil(style::token::SLOT, 0.5));
                 let stack = match slot(tab, c, r, lists) {
                     Slot::Ref(SlotRef::Armor(p)) => inv.armor[p as usize],
+                    Slot::Ref(SlotRef::Offhand) => inv.offhand,
                     Slot::Ref(SlotRef::Trade(i)) => {
                         if let Tab::Trading(id) = tab {
                             self.mobs
@@ -977,6 +1165,16 @@ impl Game {
                     Slot::Ref(SlotRef::SmithBase) => work[1],
                     Slot::Ref(SlotRef::SmithAddition) => work[2],
                     Slot::Ref(SlotRef::SmithResult) => smithing,
+                    Slot::Ref(SlotRef::TradePay(i)) => work[i],
+                    Slot::Ref(SlotRef::TradeResult) => match tab {
+                        Tab::Trading(id) => self
+                            .mobs
+                            .entities
+                            .merchant(id)
+                            .and_then(|m| m.villager.as_ref())
+                            .and_then(|v| super::trading::sell_item(v, &bot.agent.session).1),
+                        _ => None,
+                    },
                     Slot::Ref(s) if super::workstations::is_workstation_slot(s) => self.pad_workstation_slot(name, s),
                     Slot::Ref(_) => None,
                     Slot::Recipe(i) => crafts.get(i).map(|&(_, result, _)| result),
@@ -989,6 +1187,14 @@ impl Game {
                         None
                     }
                 };
+                // v1.0 gap Track 3b: a mount's empty saddle and body slots
+                // show the item they take, as on the mount screen.
+                if let (None, Tab::Vehicle(id), Slot::Ref(SlotRef::Chest(i @ (0 | 1)))) =
+                    (stack, tab, slot(tab, c, r, lists))
+                    && let Some(layer) = super::hud::mount_slot_sprite(self.mobs.entities.mount_screen(id), i)
+                {
+                    ui.icon_shape(x, y, 16.0, layer, [0.0, 0.0, 1.0, 1.0], style::srgba(0xE0E0E0, 0.5));
+                }
                 if let Some(stack) = stack {
                     draw_stack(ui, x - 0.5, y - 0.5, stack, true, dial);
                 }
@@ -1060,11 +1266,21 @@ impl Game {
             && row < 2
         {
             let i = row * 5 + col;
-            self.pad_trade_details(ui, id, i, px, py + ph + 18.0);
+            self.pad_trade_details(ui, (id, bot.agent.session.id), i, px, py + ph + 18.0);
         }
         if let Some((stack, x, y)) = hovered {
+            // v1.0 gap track 6b: a bundle's contents tooltip, with this
+            // player's pick (the right stick), as the desktop shows it; Java
+            // shows it even while a stack is held.
+            if let Some(stack) = stack.filter(|s| voxelcraft::content::bundle::is_bundle(s.item)) {
+                let selected = self.pad_bundle_pick(name);
+                let colour = if stack.enchants.is_empty() { WHITE } else { [0.33, 1.0, 1.0, 1.0] };
+                self.bundle_tooltip_at(ui, stack, selected, colour, (x + 18.0, y + 6.0), dial);
+            }
             if let Some(held) = inv.cursor {
                 draw_stack(ui, x + 6.0, y + 6.0, held, true, dial);
+            } else if stack.is_some_and(|s| voxelcraft::content::bundle::is_bundle(s.item)) {
+                // Its tooltip above names it.
             } else if let Some((e, level)) = clue {
                 let text = format!("{} . . . ?", e.describe(level));
                 let tx = (x + 9.0 - Ui::text_width(&text) / 2.0).clamp(0.0, (sw - Ui::text_width(&text)).max(0.0));
@@ -1087,6 +1303,30 @@ mod tests {
     use super::*;
 
     const NONE: Lists = Lists { crafts: 0, palette: 0, container: 27, choices: 0 };
+
+    /// v1.0 second gap round R15 (AUT-04c): the controller's book menu.
+    #[test]
+    fn book_menus_turn_pages_take_books_write_and_sign() {
+        let mut lectern = super::super::gamepad::pad_books::book_menu(Some(IVec3::ONE), 0, 0, false);
+        assert_eq!(lectern.press(Nav::Left, NONE), Action::Page(false));
+        assert_eq!(lectern.press(Nav::Rb, NONE), Action::Page(true));
+        assert_eq!(lectern.press(Nav::A, NONE), Action::Take);
+        assert_eq!(lectern.press(Nav::B, NONE), Action::Close);
+        let mut held = super::super::gamepad::pad_books::book_menu(None, 2, 0, false);
+        assert_eq!(held.press(Nav::A, NONE), Action::None, "a held book has nothing to take");
+        let mut quill = super::super::gamepad::pad_books::book_menu(None, 2, 0, true);
+        assert_eq!(quill.press(Nav::A, NONE), Action::Type('1'));
+        assert_eq!(quill.press(Nav::X, NONE), Action::Erase);
+        assert_eq!(quill.press(Nav::Rb, NONE), Action::Page(true));
+        assert_eq!(quill.press(Nav::Start, NONE), Action::Sign);
+        if let Menu::Book { signing, .. } = &mut quill {
+            *signing = true;
+        }
+        assert_eq!(quill.press(Nav::Rb, NONE), Action::None, "no page turns on the title page");
+        assert_eq!(quill.press(Nav::B, NONE), Action::None);
+        assert!(matches!(quill, Menu::Book { signing: false, .. }), "B leaves the title page");
+        assert_eq!(quill.press(Nav::B, NONE), Action::Close, "B is Done");
+    }
     fn inv(i: usize) -> Option<Slot> {
         Some(Slot::Ref(SlotRef::Inventory(i)))
     }
@@ -1119,7 +1359,10 @@ mod tests {
         m.press(Nav::Left, NONE);
         assert_eq!(m.slot(NONE), inv(8));
         m.press(Nav::Down, NONE);
-        assert_eq!(m.slot(NONE), Some(Slot::Ref(SlotRef::Armor(ArmorPiece::Boots))), "wraps to armor, clamped");
+        // v1.0 second gap round R3: the armor row ends with the off-hand.
+        assert_eq!(m.slot(NONE), Some(Slot::Ref(SlotRef::Offhand)), "wraps to the armor row, clamped");
+        m.press(Nav::Left, NONE);
+        assert_eq!(m.slot(NONE), Some(Slot::Ref(SlotRef::Armor(ArmorPiece::Boots))));
         m.press(Nav::Down, NONE);
         assert_eq!(m.slot(NONE), inv(9 + 3));
         assert_eq!(m.press(Nav::A, NONE), Action::Click(Slot::Ref(SlotRef::Inventory(12)), false));
@@ -1185,6 +1428,16 @@ mod tests {
 
     #[test]
     fn pause_offers_resume_and_leave() {
+        let mut d = Menu::Death { choice: 0, opened: 0, confirm: false };
+        assert_eq!(d.press(Nav::B, NONE), Action::None, "Escape does nothing on the death screen");
+        assert_eq!(d.press(Nav::A, NONE), Action::Death(DeathButton::Respawn));
+        assert_eq!(d.press(Nav::Down, NONE), Action::None);
+        assert_eq!(d.press(Nav::A, NONE), Action::Death(DeathButton::TitleScreen));
+        let mut c = Menu::Death { choice: 0, opened: 0, confirm: true };
+        assert_eq!(c.press(Nav::A, NONE), Action::Death(DeathButton::TitleScreen));
+        assert_eq!(c.press(Nav::Right, NONE), Action::None);
+        assert_eq!(c.press(Nav::A, NONE), Action::Death(DeathButton::Respawn));
+        assert_eq!(c.press(Nav::B, NONE), Action::Death(DeathButton::Respawn), "Escape answers Respawn");
         let mut m = Menu::Pause { choice: 0 };
         assert_eq!(m.press(Nav::A, NONE), Action::Close);
         m.press(Nav::Down, NONE);
@@ -1249,12 +1502,18 @@ mod trading_navigation_tests {
         assert_eq!(menu.press(Nav::A, lists), Action::Click(Slot::Ref(SlotRef::Trade(1)), false));
         menu.press(Nav::Down, lists);
         assert_eq!(menu.slot(lists), Some(Slot::Ref(SlotRef::Trade(6))));
+        // v1.0 R17c: the payment slots and result come next.
         menu.press(Nav::Down, lists);
-        assert_eq!(menu.slot(lists), Some(Slot::Ref(SlotRef::Inventory(10))));
+        assert_eq!(menu.slot(lists), Some(Slot::Ref(SlotRef::TradePay(1))));
+        menu.press(Nav::Right, lists);
+        assert_eq!(menu.slot(lists), Some(Slot::Ref(SlotRef::TradeResult)));
+        assert_eq!(menu.press(Nav::Y, lists), Action::QuickMove(Slot::Ref(SlotRef::TradeResult)));
+        menu.press(Nav::Down, lists);
+        assert_eq!(menu.slot(lists), Some(Slot::Ref(SlotRef::Inventory(11))));
         for _ in 0..3 {
             menu.press(Nav::Down, lists);
         }
-        assert_eq!(menu.slot(lists), Some(Slot::Ref(SlotRef::Inventory(1))));
+        assert_eq!(menu.slot(lists), Some(Slot::Ref(SlotRef::Inventory(2))));
         assert_eq!(Tab::Trading(7).container(), Container::Trading(7));
     }
 }

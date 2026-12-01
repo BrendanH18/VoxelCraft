@@ -64,24 +64,30 @@ fn night(at: DVec3) -> Ctx {
 fn drowned_swim_up_to_a_player_instead_of_walking_the_bottom() {
     let scene = Scene { water: true, ..Scene::default() };
     let target = DVec3::new(5.5, 6.0, 0.5);
+    // R12e: `Drowned.wantsToSwim` reads the target's `isInWater`.
+    let mut ctx = night(target);
+    ctx.players[0].in_water = true;
     let mut entities = Entities::new(73);
     entities.spawn(MobKind::Drowned, DVec3::new(0.5, 2.0, 0.5));
     let mut hit = false;
     for _ in 0..300 {
         hit |= entities
-            .update(0.05, &scene, &night(target))
+            .update(0.05, &scene, &ctx)
             .iter()
             .any(|e| matches!(e, voxelcraft::entity::EntityEvent::PlayerHit { .. }));
     }
     assert!(hit, "drowned did not reach elevated underwater target: {:?}", entities.mobs[0].pos);
     assert!(entities.mobs[0].pos.y > 4.0);
-    // Killed mid-chase, the body sinks instead of hanging in the water.
-    let y = entities.mobs[0].pos.y;
+    // R12e: killed mid-chase, the body still travels (Java's `aiStep` stops
+    // only the AI): wanting to swim under water, `Drowned.travelInWater`
+    // keeps nine tenths of its motion a tick, unsteered and without gravity.
+    let speed = entities.mobs[0].vel.length();
     entities.mobs[0].dying = Some(0.0);
     for _ in 0..10 {
-        entities.update(0.05, &scene, &night(target));
+        entities.update(0.05, &scene, &ctx);
     }
-    assert!(entities.mobs[0].pos.y < y - 0.1, "corpse hung at {:?}", entities.mobs[0].pos);
+    let after = entities.mobs[0].vel.length();
+    assert!(after <= speed * 0.5 + 1e-6, "the body coasted on from {speed} to {after}");
 }
 
 #[test]
@@ -94,7 +100,13 @@ fn following_parrot_flies_round_a_wall_and_across_a_gap() {
             }
         }
     }
-    for y in 1..=7 {
+    // R11f: the wall goes down through the pit, so the way is round or
+    // over it. With Java's flight (`FlyingMoveControl`, a falling parrot's
+    // 0.6) the parrot descends slowly, and on a node path under the wall
+    // `shouldTargetNextNodeInDirection`'s clear line from its feet slips
+    // under the wall's edge and aims it at the nodes beyond, against the
+    // wall.
+    for y in -8..=7 {
         for z in -2..=2 {
             scene.set(IVec3::new(4, y, z), Block::STONE);
         }
@@ -110,11 +122,16 @@ fn following_parrot_flies_round_a_wall_and_across_a_gap() {
         e.update(0.05, &scene, &ctx);
         let p = e.mobs[0].pos;
         went_around |= p.z.abs() > 2.5 || p.y >= 8.0;
-        reached |= p.x > 8.0;
+        // R11f: past the wall and most of the gap. Within 5 blocks of its
+        // owner `FollowOwnerGoal` doesn't start again once its path ends,
+        // and Java's `FlyingMoveControl` (not hovering in place) lets a
+        // waiting parrot glide down, at most `0.08 × 0.91 × 0.6 / (1 -
+        // 0.546)` (about 0.096) a tick, never a free fall.
+        reached |= p.x > 6.5;
         if reached {
             break;
         }
-        assert!(p.y > 0.0, "parrot fell through the gap: {p:?}");
+        assert!(e.mobs[0].vel.y > -0.1 * 20.0, "parrot fell through the gap: {p:?} {:?}", e.mobs[0].vel);
     }
     assert!(went_around && reached, "parrot failed wall/gap route: {:?}", e.mobs[0].pos);
 }
@@ -131,10 +148,14 @@ fn spider_climbs_a_three_high_wall_to_its_unreachable_target() {
         }
     }
     // The target stands near the edge, so the spider sees it over the top
-    // (Java's spiders only take a target they can see, v1.0 Track 7).
-    let ctx = night(DVec3::new(3.5, 4.0, 0.5));
+    // (Java's spiders only take a target they can see, v1.0 Track 7). R12c:
+    // 2.5 blocks in from the edge, with the spider 3 blocks farther back,
+    // so that it is more than 4 blocks off all the way to the wall's foot:
+    // closer, Java's `LeapAtTargetGoal` (2 to 4 blocks, on the ground)
+    // keeps leaping the spider at the wall instead of letting it climb.
+    let ctx = night(DVec3::new(5.5, 4.0, 0.5));
     let mut e = Entities::new(19);
-    e.spawn(MobKind::Spider, DVec3::new(0.5, 1.0, 0.5));
+    e.spawn(MobKind::Spider, DVec3::new(-2.5, 1.0, 0.5));
     let mut climbed = false;
     for _ in 0..400 {
         e.update(0.05, &scene, &ctx);
@@ -151,10 +172,15 @@ fn a_new_wall_on_an_active_path_is_recomputed_before_the_stuck_timeout() {
     let ctx = night(target);
     let mut e = Entities::new(23);
     e.spawn(MobKind::Zombie, DVec3::new(0.5, 1.0, 0.5));
-    for _ in 0..25 {
+    // Until it has found its target (Java's search runs one full update in
+    // five) and set off: once the wall hides the player it can't find one.
+    for _ in 0..200 {
         e.update(0.05, &scene, &ctx);
+        if e.mobs[0].pos.x > 2.0 {
+            break;
+        }
     }
-    assert!(e.mobs[0].pos.x < 5.0);
+    assert!(e.mobs[0].pos.x > 2.0 && e.mobs[0].pos.x < 5.0, "{:?}", e.mobs[0].pos);
     for y in 1..=3 {
         for z in -1..=1 {
             scene.set(IVec3::new(5, y, z), Block::STONE);
@@ -163,7 +189,9 @@ fn a_new_wall_on_an_active_path_is_recomputed_before_the_stuck_timeout() {
     let mut went_around = false;
     for _ in 0..70 {
         e.update(0.05, &scene, &ctx);
-        went_around |= e.mobs[0].pos.z.abs() > 1.5;
+        // Past the wall's face beside it (the wall spans z −1..2; the
+        // zombie is 0.6 wide), which only a detour can do.
+        went_around |= e.mobs[0].pos.x > 5.5 && e.mobs[0].pos.z.abs() > 1.3;
     }
     assert!(went_around, "new wall did not trigger a detour: {:?}", e.mobs[0].pos);
 }
@@ -171,9 +199,13 @@ fn a_new_wall_on_an_active_path_is_recomputed_before_the_stuck_timeout() {
 #[test]
 fn idle_drowned_sink_to_the_bottom_instead_of_hovering() {
     let scene = Scene { water: true, ..Scene::default() };
-    // A distant creative player: nothing to chase.
+    // A distant creative player: nothing to chase. R12e: by day, as at
+    // night a drowned this far below sea level looks for land
+    // (`DrownedSwimUpGoal`) and swims up.
     let mut ctx = night(DVec3::new(500.5, 6.0, 0.5));
     ctx.players[0].targetable = false;
+    ctx.spawn_light = SpawnLight::DAY;
+    ctx.daylight = 1.0;
     let mut entities = Entities::new(5);
     entities.spawn(MobKind::Drowned, DVec3::new(0.5, 6.0, 0.5));
     entities.mobs[0].persistent = true;

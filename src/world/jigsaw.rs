@@ -8,8 +8,10 @@
 //! fallback pool.
 //!
 //! [`assemble`] follows `JigsawPlacement.Placer`: a start template at a
-//! random rotation sits on the surface at its centre; connectors are taken
-//! breadth first (every placement priority is 0), each connector's pool is
+//! random rotation sits on the surface at its centre; pieces are expanded
+//! by Java's `SequencedPriorityIterator` (highest placement priority first,
+//! first in first out within one), each piece's connectors shuffled then
+//! stably sorted by selection priority, and each connector's pool is
 //! shuffled by weight with the fallback pool after it (only the fallback at
 //! the maximum depth), an empty element stops the connector, rotations and
 //! the candidate's connectors are shuffled, and a candidate fits when a
@@ -19,12 +21,13 @@
 //! into its own piece uses that piece's interior instead, and every piece
 //! keeps using the space it was placed in. Rigid pieces line connectors up
 //! exactly; a terrain-following piece, or a child of one, is set from the
-//! surface at the connector. Not modelled: placement and selection
-//! priorities other than 0, Java's random sequence (layouts are original,
-//! so seeds can't match anyway), the "expansion hack" that grows a start's
-//! box, processors other than the bridge rule. Generation 3 villages and outposts
-//! use the terrain density beard in `terrain::beard`; foundations remain
-//! a fallback where its finite kernel cannot reach the existing ground.
+//! surface at the connector. Libraries with `use_expansion_hack` (villages)
+//! grow a candidate no taller than 16 to hold the tallest piece its
+//! inward connectors' pools could add ([`expansion`], Java's
+//! `getMaxSize` over the pool and its fallback). Generation 3 villages and
+//! outposts use the terrain density beard in `terrain::beard`;
+//! foundations remain a fallback where its finite kernel cannot reach the
+//! existing ground (generations 3 to 6; generation 7 has none).
 //!
 //! Besides the format documented in `jigsaw/village.txt`, templates take
 //! `fill x0 y0 z0 x1 y1 z1 <spec>` (an inclusive box of a block, role or
@@ -48,7 +51,7 @@ use glam::{IVec2, IVec3};
 use rustc_hash::FxHashMap;
 
 use super::block::{Block, Facing};
-use super::chunk::{CHUNK_SIZE_I, CHUNK_VOLUME, index};
+use super::chunk::{CHUNK_SIZE_I, CHUNK_VOLUME};
 use super::noise::hash3;
 use super::structure::{Bounds, Rng};
 
@@ -371,12 +374,17 @@ impl Library {
                     layers_seen.push(y);
                     layer = Some((y, 0));
                 }
-                "jigsaw" if words.len() == 8 => {
+                // R8 (GEN-05a): an optional placement and selection
+                // priority (Java's jigsaw `placement_priority` and
+                // `selection_priority`; in 26.3 only trial chambers set any).
+                "jigsaw" if words.len() == 8 || words.len() == 10 => {
                     let (facing, vertical) = match words[4] {
                         "up" => (Facing::North, 1),
                         "down" => (Facing::North, -1),
                         f => (parse_facing(f).map_err(err)?, 0),
                     };
+                    let (placement, selection) =
+                        if words.len() == 10 { (int(words[8])?, int(words[9])?) } else { (0, 0) };
                     jigsaws.push(Jigsaw {
                         pos: vec3(&words[1..4])?,
                         facing,
@@ -386,8 +394,8 @@ impl Library {
                         pool: words[7].to_string(),
                         top: Facing::North,
                         aligned: false,
-                        placement: 0,
-                        selection: 0,
+                        placement,
+                        selection,
                     })
                 }
                 "home" if words.len() == 7 => homes.push((vec3(&words[1..4])?, vec3(&words[4..7])?)),
@@ -664,7 +672,43 @@ pub fn assemble_enveloped(
         let c = (b.min + b.max) / 2;
         IVec3::new(at.x, surface(c.x, c.z), at.y)
     };
-    assemble_impl(lib, settings, &place, surface, seed, Some(validate))
+    assemble_impl(lib, settings, &place, surface, seed, Mode::Enveloped(validate))
+}
+
+/// v1.0 final F5 (generation 7): Java's `JigsawPlacement` for surface
+/// structures adapted by `beard_thin`. The start's floor is projected to
+/// the heightmap at its box's centre; a rigid child of a terrain-matching
+/// parent stands at the heightmap at the parent's connector
+/// (`getFirstFreeHeight(WORLD_SURFACE_WG)`), rigid-to-rigid joins keep
+/// their parent's plane, and nothing is dropped for steep ground: only
+/// the free-space checks reject a piece, and the beard shapes the ground.
+pub fn assemble_adapted(
+    lib: &Library,
+    settings: &Settings,
+    at: IVec2,
+    surface: &dyn Fn(i32, i32) -> i32,
+    seed: u64,
+) -> Vec<Placed> {
+    let place = |t: &Template, r| {
+        let b = bounds_of(t, IVec3::new(at.x, 0, at.y), r);
+        let c = (b.min + b.max) / 2;
+        IVec3::new(at.x, surface(c.x, c.z), at.y)
+    };
+    assemble_aliased(lib, settings, &place, surface, seed, Mode::Java, &|p| p)
+}
+
+/// How the assembler fits surface pieces to the ground.
+#[derive(Clone, Copy)]
+enum Mode<'a> {
+    /// Rigid children of terrain parents pinned at vertical joins
+    /// (structures without terrain adaptation, and generations 1 to 6's
+    /// non-surface jigsaws).
+    Legacy,
+    /// Generations 3 to 6's ±6-block envelope and combined-density check,
+    /// which drop pieces that don't fit.
+    Enveloped(&'a PlacementCheck<'a>),
+    /// Java's projection with no envelope (generation 7).
+    Java,
 }
 
 /// A conservative subinterval of the 24-block beard support. Ground farther
@@ -700,7 +744,7 @@ pub fn assemble_with(
     surface: &dyn Fn(i32, i32) -> i32,
     seed: u64,
 ) -> Vec<Placed> {
-    assemble_impl(lib, settings, place, surface, seed, None)
+    assemble_impl(lib, settings, place, surface, seed, Mode::Legacy)
 }
 
 fn assemble_impl(
@@ -709,9 +753,9 @@ fn assemble_impl(
     place: &dyn Fn(&Template, u8) -> IVec3,
     surface: &dyn Fn(i32, i32) -> i32,
     seed: u64,
-    validate: Option<&PlacementCheck<'_>>,
+    mode: Mode<'_>,
 ) -> Vec<Placed> {
-    assemble_aliased(lib, settings, place, surface, seed, validate, &|p| p)
+    assemble_aliased(lib, settings, place, surface, seed, mode, &|p| p)
 }
 
 /// Java's `PoolAliasLookup`: the pool a connector (or the start) names
@@ -727,7 +771,7 @@ pub fn assemble_with_aliases(
     seed: u64,
     aliases: &Aliases<'_>,
 ) -> Vec<Placed> {
-    assemble_aliased(lib, settings, place, surface, seed, None, aliases)
+    assemble_aliased(lib, settings, place, surface, seed, Mode::Legacy, aliases)
 }
 
 /// The assembler behind every entry point; `aliases` maps pool names
@@ -738,10 +782,15 @@ fn assemble_aliased(
     place: &dyn Fn(&Template, u8) -> IVec3,
     surface: &dyn Fn(i32, i32) -> i32,
     seed: u64,
-    validate: Option<&PlacementCheck<'_>>,
+    mode: Mode<'_>,
     aliases: &Aliases<'_>,
 ) -> Vec<Placed> {
-    let bounded = validate.is_some();
+    let validate = match mode {
+        Mode::Enveloped(check) => Some(check),
+        Mode::Legacy | Mode::Java => None,
+    };
+    let java = matches!(mode, Mode::Java);
+    let bounded = !matches!(mode, Mode::Legacy);
     let mut rng = Rng(seed);
     let mut max_heights: FxHashMap<String, i32> = FxHashMap::default();
     let Some(start_pool) = lib.pools.get(aliases(settings.start_pool)) else { return Vec::new() };
@@ -848,7 +897,10 @@ fn assemble_aliased(
                         // structures instead project rigid children of terrain
                         // parents at the connector, including outpost plates.
                         let project = bounded && !rigid && ct.projection == Projection::Rigid;
-                        let y = if (jig.vertical != 0 && !project) || rigid && ct.projection == Projection::Rigid {
+                        // Java projects every join but a rigid-to-rigid one
+                        // to the heightmap at the parent's connector.
+                        let pinned = if java { false } else { jig.vertical != 0 && !project };
+                        let y = if pinned || rigid && ct.projection == Projection::Rigid {
                             target.y - local.y
                         } else {
                             *ground_at.get_or_insert_with(|| surface(p.x, p.z) + 1) - local.y
@@ -859,7 +911,7 @@ fn assemble_aliased(
                         let child_delta =
                             if ct.projection == Projection::Rigid { parent_delta - relative_y } else { 0 };
                         let ground = origin.y + child_delta;
-                        let options = if bounded && ct.projection == Projection::Rigid {
+                        let options = if validate.is_some() && ct.projection == Projection::Rigid {
                             let b = bounds_of(ct, origin, r);
                             let Some((mut lo, mut hi)) = envelope(b, surface) else { continue };
                             // Template air/floors replace density inside boxes.
@@ -1029,6 +1081,43 @@ fn pick(pool: &Pool, rng: &mut Rng) -> Option<u16> {
     None
 }
 
+/// v1.0 final F5 (generation 7): `palette` without the fallback
+/// foundation under rigid pieces. Java's `JigsawStructure` adds none: the
+/// `beard_thin` terrain adaptation alone fills under a building, and where
+/// the ground falls away farther than its kernel reaches, the building
+/// overhangs as Java's does.
+pub struct NoFoundation<'a>(pub &'a dyn Palette);
+
+impl Palette for NoFoundation<'_> {
+    fn role(&self, role: &str) -> Option<Block> {
+        if role == "foundation" { None } else { self.0.role(role) }
+    }
+    fn job(&self, piece: &Placed) -> Block {
+        self.0.job(piece)
+    }
+    fn crop(&self, hash: u64) -> Block {
+        self.0.crop(hash)
+    }
+    fn on_water(&self, block: Block) -> Block {
+        self.0.on_water(block)
+    }
+    fn process(&self, block: Block, at: IVec3, piece: &Placed) -> Option<Block> {
+        self.0.process(block, at, piece)
+    }
+    fn process_at(&self, block: Block, at: IVec3, piece: &Placed, existing: Block) -> Option<Block> {
+        self.0.process_at(block, at, piece, existing)
+    }
+    fn clear_above(&self) -> i32 {
+        self.0.clear_above()
+    }
+    fn door(&self, facing: Facing, upper: bool) -> Block {
+        self.0.door(facing, upper)
+    }
+    fn bed(&self, piece: &Placed, foot: IVec3, head: bool) -> Block {
+        self.0.bed(piece, foot, head)
+    }
+}
+
 /// What a structure's blocks are made of.
 pub trait Palette {
     /// The block for a `$role` (`None` leaves the world as it is).
@@ -1060,6 +1149,16 @@ pub trait Palette {
     fn clear_above(&self) -> i32 {
         CLEAR_ABOVE
     }
+    /// A template door half, closed, facing `facing` (oak unless the
+    /// palette knows the template's wood).
+    fn door(&self, facing: Facing, upper: bool) -> Block {
+        Block::door(facing, false, upper)
+    }
+    /// A template bed half whose foot is at `foot` (red unless the palette
+    /// knows the template's colours).
+    fn bed(&self, _piece: &Placed, _foot: IVec3, head: bool) -> Block {
+        if head { Block::BED_HEAD } else { Block::BED_FOOT }
+    }
 }
 
 /// The ground a structure is painted onto.
@@ -1084,9 +1183,13 @@ pub fn resolve(
     let block = match spec.base {
         Base::Block(b) => b,
         Base::Role(r) => roles[r as usize]?,
-        Base::Door => return Some(Block::door(face(spec.facing.unwrap_or(Facing::North)), false, spec.upper)),
-        Base::BedFoot => Block::BED_FOOT,
-        Base::BedHead => Block::BED_HEAD,
+        Base::Door => return Some(palette.door(face(spec.facing.unwrap_or(Facing::North)), spec.upper)),
+        Base::BedFoot | Base::BedHead => {
+            let head = matches!(spec.base, Base::BedHead);
+            // The bed's foot cell, so both halves agree on its colour.
+            let to_head = face(spec.facing.unwrap_or(Facing::South)).offset();
+            palette.bed(piece, if head { pos - to_head } else { pos }, head)
+        }
         Base::Crop => palette.crop(hash3(pos.x, pos.y, pos.z, piece.seed)),
         Base::Job => palette.job(piece),
         Base::Chest | Base::Loot(_) => Block::CHEST,
@@ -1121,12 +1224,10 @@ impl Canvas<'_> {
         if p.cmplt(self.base).any() || p.cmpgt(self.top).any() {
             return None;
         }
-        let l = p - self.base;
-        Some(if self.blocks.len() == CHUNK_VOLUME {
-            index(l.x as usize, l.y as usize, l.z as usize)
-        } else {
-            l.y as usize
-        })
+        // X fastest, then Z, then Y: a chunk's order for a 32-block cube
+        // (`chunk::index`), and just the height for one column.
+        let (l, size) = (p - self.base, self.top - self.base + IVec3::ONE);
+        Some(((l.y * size.z + l.z) * size.x + l.x) as usize)
     }
 }
 
@@ -1320,6 +1421,41 @@ pub fn markers<'a>(lib: &'a Library, pieces: &'a [Placed], surface: &dyn Fn(i32,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::world::chunk::index;
+
+    /// v1.0 final F5: on ground too steep for generations 3 to 6's ±6-block
+    /// envelope a village disappears; Java's projection (generation 7)
+    /// keeps it and its buildings, the start's floor at the heightmap at
+    /// its box's centre.
+    #[test]
+    fn adapted_villages_keep_their_buildings_on_steep_ground() {
+        let lib = super::super::village::catalogue::library();
+        let settings = Settings { start_pool: "village/plains/town_centers", max_depth: 6, max_distance: 80 };
+        let slope = |x: i32, _z: i32| 70 + 3 * x;
+        let accept = |_: &[Placed], _: &Placed| true;
+        let rigid = |ps: &[Placed]| {
+            ps.iter().filter(|p| lib.templates[p.template as usize].projection == Projection::Rigid).count()
+        };
+        for seed in 0..8u64 {
+            let enveloped = assemble_enveloped(lib, &settings, IVec2::ZERO, &slope, seed, &accept);
+            let adapted = assemble_adapted(lib, &settings, IVec2::ZERO, &slope, seed);
+            assert!(
+                rigid(&adapted) > rigid(&enveloped),
+                "seed {seed}: {} rigid pieces adapted, {} enveloped",
+                rigid(&adapted),
+                rigid(&enveloped)
+            );
+            assert!(adapted.len() > 1, "seed {seed}: only {} pieces", adapted.len());
+            let start = adapted[0];
+            let c = (start.bounds.min + start.bounds.max) / 2;
+            assert_eq!(start.origin.y, slope(c.x, c.z), "seed {seed}: the start's floor at the heightmap");
+            let houses = adapted[1..]
+                .iter()
+                .filter(|p| lib.templates[p.template as usize].projection == Projection::Rigid)
+                .count();
+            assert!(houses > 0, "seed {seed}: no rigid building kept");
+        }
+    }
 
     #[test]
     fn rotations_turn_clockwise_like_java() {
@@ -1545,6 +1681,144 @@ end
                     }
                 }
             }
+        }
+    }
+
+    /// R8 (GEN-05a): `JigsawPlacement`'s priorities. A child of a higher
+    /// placement-priority connector expands first (`SequencedPriorityIterator`),
+    /// and a higher selection-priority connector is tried first whatever the
+    /// shuffle (`sortBySelectionPriority`).
+    #[test]
+    fn placement_and_selection_priorities_order_the_assembly() {
+        let lib = Library::parse(
+            r#"
+template start
+size 1 1 1
+jigsaw 0 0 0 east a low lows 0 0
+jigsaw 0 0 0 west b high highs 1 1
+end
+template low_child
+size 1 1 1
+jigsaw 0 0 0 west low x empty
+jigsaw 0 0 0 east lg lowg lowgs
+end
+template high_child
+size 1 1 1
+jigsaw 0 0 0 east high x empty
+jigsaw 0 0 0 west hg highg highgs
+end
+template low_grand
+size 1 1 1
+jigsaw 0 0 0 west lowg x empty
+end
+template high_grand
+size 1 1 1
+jigsaw 0 0 0 east highg x empty
+end
+pool starts
+1 start
+end
+pool lows
+1 low_child
+end
+pool highs
+1 high_child
+end
+pool lowgs
+1 low_grand
+end
+pool highgs
+1 high_grand
+end
+"#,
+        )
+        .unwrap();
+        let name = |p: &Placed| lib.templates[p.template as usize].name.clone();
+        let settings = Settings { start_pool: "starts", max_depth: 3, max_distance: 32 };
+        for seed in 0..32 {
+            let pieces = assemble(&lib, &settings, IVec2::ZERO, &flat, seed);
+            let names: Vec<String> = pieces.iter().map(name).collect();
+            assert_eq!(names, ["start", "high_child", "low_child", "high_grand", "low_grand"], "seed {seed}");
+        }
+        // Without the priorities either child could come first.
+        let plain = Library::parse(&lib_text_without_priorities()).unwrap();
+        let firsts: std::collections::HashSet<String> = (0..32)
+            .map(|seed| assemble(&plain, &settings, IVec2::ZERO, &flat, seed))
+            .map(|pieces| plain.templates[pieces[1].template as usize].name.clone())
+            .collect();
+        assert_eq!(firsts.len(), 2, "{firsts:?}");
+    }
+
+    fn lib_text_without_priorities() -> String {
+        r#"
+template start
+size 1 1 1
+jigsaw 0 0 0 east a low lows
+jigsaw 0 0 0 west b high highs
+end
+template low_child
+size 1 1 1
+jigsaw 0 0 0 west low x empty
+end
+template high_child
+size 1 1 1
+jigsaw 0 0 0 east high x empty
+end
+pool starts
+1 start
+end
+pool lows
+1 low_child
+end
+pool highs
+1 high_child
+end
+"#
+        .to_string()
+    }
+
+    /// R8 (GEN-05a): the expansion hack grows a child no taller than 16 to
+    /// the tallest piece of the pools (and fallbacks) its inward connectors
+    /// name, as `tryPlacingChildren` does; a taller child or one whose
+    /// connectors all point out keeps its own box.
+    #[test]
+    fn the_expansion_hack_follows_java() {
+        let lib = Library::parse(
+            r#"
+template short
+size 3 3 3
+jigsaw 1 1 1 east in x tall
+jigsaw 2 1 1 east out x tall
+end
+template outward
+size 3 3 3
+jigsaw 2 1 1 east out x tall
+end
+template giant
+size 3 17 3
+jigsaw 1 1 1 east in x tall
+end
+template tower
+size 1 10 1
+end
+template hut
+size 1 4 1
+end
+pool tall fallback huts
+1 tower
+end
+pool huts
+1 hut
+end
+"#,
+        )
+        .unwrap();
+        let t = |n: &str| lib.template(n).unwrap();
+        let mut heights = FxHashMap::default();
+        for r in 0..4 {
+            assert_eq!(expansion(&lib, t("short"), r, &|p| p, &mut heights), 10, "rotation {r}");
+            assert_eq!(expansion(&lib, t("outward"), r, &|p| p, &mut heights), 0);
+            assert_eq!(expansion(&lib, t("giant"), r, &|p| p, &mut heights), 0);
         }
     }
 

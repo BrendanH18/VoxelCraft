@@ -72,6 +72,10 @@ impl Game {
             .or_else(|| existing.as_ref().and_then(|l| l.props.get("mode")).and_then(|m| GameMode::from_name(m)))
             .unwrap_or_default();
         let hardcore = starting_hardcore(new.as_ref(), existing.is_some(), args, &root_props);
+        // v1.0 R17d: the world's Allow Cheats and default game mode.
+        let saved_props = existing.as_ref().map(|l| &l.props);
+        let allow_commands = commands::starting_allow_commands(new.as_ref(), saved_props, args, mode, hardcore);
+        let default_mode = commands::starting_default_mode(new.as_ref(), saved_props, mode, hardcore);
         let difficulty = if hardcore {
             Difficulty::Hard
         } else {
@@ -80,7 +84,18 @@ impl Game {
                 .or_else(|| root_props.get("difficulty").and_then(|d| Difficulty::from_name(d)))
                 .unwrap_or_default()
         };
-        let gamerules = starting_rules(root_props.get("gamerules").map(String::as_str), args);
+        // A world made on the create screen starts with its More tab's rules.
+        let mut gamerules = starting_rules(root_props.get("gamerules").map(String::as_str), args);
+        if existing.is_none()
+            && let Some(new) = &new
+        {
+            gamerules = (*new.rules).clone();
+            for (name, value) in &args.gamerules {
+                if let Err(e) = gamerules.set(name, value) {
+                    log::warn!("--gamerule {name}={value}: {e}");
+                }
+            }
+        }
         let inventory = existing
             .as_ref()
             .and_then(|l| l.props.get("inventory"))
@@ -93,6 +108,9 @@ impl Game {
         let mut inventory = inventory;
         for &(item, count) in &args.give {
             inventory.add(item, count);
+        }
+        if let Some(item) = args.offhand {
+            inventory.offhand = Some(Stack::new(item, 1));
         }
         for &item in &args.wear {
             if let Some((piece, _)) = item.as_armor() {
@@ -115,6 +133,8 @@ impl Game {
         }
 
         let prop = |k: &str| existing.as_ref().and_then(|l| l.props.get(k));
+        // R9: Java's `PortalCooldown`, in ticks (none in older saves).
+        let portal_cooldown = super::dimension::load_portal_cooldown(prop("portal_cooldown").map(String::as_str));
         let mut vitals = Vitals::restore(
             prop("health").and_then(|s| s.parse().ok()).unwrap_or(survival::MAX_HEALTH),
             prop("air").and_then(|s| s.parse().ok()).unwrap_or(survival::MAX_AIR),
@@ -125,6 +145,9 @@ impl Game {
         }
         if let Some(a) = args.air {
             vitals.air = a.clamp(0.0, survival::MAX_AIR);
+        }
+        if args.burning {
+            vitals.ignite(600.0);
         }
         if let Some(text) = prop("hunger") {
             let n: Vec<f32> = text.split(',').filter_map(|v| v.parse().ok()).collect();
@@ -143,6 +166,10 @@ impl Game {
         vitals.ticks_frozen = prop("ticks_frozen").and_then(|s| s.parse::<u16>().ok()).unwrap_or(0).min(140);
         if let Some(v) = prop("warden_spawn_tracker").and_then(|t| serde_json::from_str(t).ok()) {
             vitals.warden = crate::world::sculk::WardenSpawnTracker::load(&v);
+        }
+        // v1.0 round 2 R1: a fall or a mace smash's impulse in progress.
+        if let Some(v) = prop("fall_state").and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok()) {
+            vitals.restore_fall_state(&v);
         }
         if let Some(text) = prop("effects") {
             vitals.effects = crate::simulation::effects::Effects::deserialize(text);
@@ -172,11 +199,13 @@ impl Game {
         // player had walked through one where they stood.
         let arrival = (dimension != saved_dimension && args.pose.is_none()).then(|| {
             if dimension == Dimension::End {
-                return dimension::Arrival::EndSpawn;
+                return dimension::Arrival::EndSpawn { vel: DVec3::ZERO };
             }
             let scale = if dimension == Dimension::Nether { 1.0 / 8.0 } else { 8.0 };
             let p = (player.pos * DVec3::new(scale, 0.0, scale)).floor().as_ivec3();
-            dimension::Arrival::Portal(p.with_y(if dimension == Dimension::Nether { 64 } else { 100 }), true)
+            dimension::Arrival::Portal(crate::world::portal::PortalTrip::without_portal(
+                p.with_y(if dimension == Dimension::Nether { 64 } else { 100 }),
+            ))
         });
         if let Some([x, y, z, yaw, pitch]) = args.pose {
             player.pos = DVec3::new(x, y, z);
@@ -235,6 +264,7 @@ impl Game {
             let n: Vec<i32> = text.split(',').filter_map(|value| value.parse().ok()).collect();
             (n.len() == 3).then(|| IVec3::new(n[0], n[1], n[2]))
         });
+        session.restore_spawn_angle(existing.as_ref().and_then(|l| l.props.get("spawn_angle")).map(String::as_str));
         if let Some(text) = existing.as_ref().and_then(|l| l.props.get("last_death")) {
             session.load_last_death(text);
         }
@@ -243,6 +273,12 @@ impl Game {
         }
         if let Some(text) = existing.as_ref().and_then(|l| l.props.get("stats")) {
             session.stats = voxelcraft::session::raid::Stats::parse(text);
+        }
+        // R11f: the parrots on the host's shoulders.
+        if let Some(text) = existing.as_ref().and_then(|l| l.props.get("shoulders")) {
+            session.shoulders = voxelcraft::entity::shoulder::Shoulders::load(
+                &serde_json::from_str(text).unwrap_or(serde_json::Value::Null),
+            );
         }
         // v0.18 Track 5: a save from before the recipe book starts from Java's
         // initial book; the first tick checks the loaded inventory.
@@ -286,14 +322,24 @@ impl Game {
             sprint_toggled: false,
             respawn_due: false,
             scroll: 0.0,
+            bundle_selection: None,
+            bundle_scroll: 0.0,
+            screen_mouse: Default::default(),
             frame_limit: Default::default(),
             distortion: Default::default(),
+            lightmap_clock: Default::default(),
+            end_flash: Default::default(),
+            end_flash_sound: None,
             modifiers: Default::default(),
             mouse_grabbed: false,
             jump_pressed: false,
             difficulty,
             hardcore,
+            hearts: Default::default(),
+            seat_hearts: Default::default(),
             difficulty_locked: root_props.get("difficulty_locked").is_some_and(|v| v == "true"),
+            allow_commands,
+            default_mode,
             gamerules,
             inventory_open: args.open_inventory,
             craft: crate::crafting::Grid::new(2),
@@ -306,6 +352,10 @@ impl Game {
                 .unwrap_or_default(),
             hotbars_path,
             work_scroll: 0,
+            trade_drag: false,
+            trade_seen: None,
+            mount_seen: None,
+            bubble_popped: 0,
             cursor_px: (0.0, 0.0),
             body: Default::default(),
             show_hud: !args.no_hud,
@@ -313,7 +363,6 @@ impl Game {
             hand: Default::default(),
             camera: args.camera,
             scripted_ride: args.ride.clone(),
-            last_space: now - Duration::from_secs(1),
             last_frame: now,
             clock: Default::default(),
             previous_eye,
@@ -324,8 +373,13 @@ impl Game {
                 .or_else(|| existing.as_ref().and_then(|l| l.props.get("time")).and_then(|t| t.parse().ok()))
                 .unwrap_or(0.08),
             day_count: root_props.get("day_count").and_then(|value| value.parse().ok()).unwrap_or(0),
+            // R15c: older saves start the End's clock at 0, as a world new to
+            // Java's clocks does.
+            end_clock: super::save::saved_end_clock(&root_props),
             credits_seen: root_props.get("credits_seen").is_some_and(|v| v == "1"),
             credits: None,
+            owned_pearls: Default::default(),
+            elder_curse: None,
             world_spawn: root_props
                 .get("world_spawn")
                 .and_then(|text| {
@@ -349,6 +403,7 @@ impl Game {
             fps: 0.0,
             cpu_ms: 0.0,
             show_debug: args.debug_overlay,
+            debug_key_used: false,
             popup: (String::new(), now - Duration::from_secs(10)),
             save_error: None,
             screenshot: args.screenshot.clone(),
@@ -357,16 +412,22 @@ impl Game {
             world_icon: (args.join.is_none() && (settings_path.is_some() || args.world_icon))
                 .then(|| world_icon::WorldIcon::new(saves_dir.join(world_dir))),
             panorama_out: args.panorama.clone(),
+            item_review: args.item_review.clone().map(|dir| item_review::ItemReview::new(dir, &args.item_review_range)),
             panorama_face: None,
             screenshot_state: 0,
             screenshot_settled: None,
             open_trading: args.open_trading,
+            open_book: args.open_book,
             place: args.place.clone(),
             signs: args.signs.clone(),
+            pots: args.pots.clone(),
             carts: args.carts.clone(),
-            cart_sound_tick: 0,
+            sound_instances: Vec::new(),
+            elytra_sound: Default::default(),
             decor_scene: args.decor.clone(),
             brush_scene: args.brush.clone(),
+            gateway_age: args.gateway_age,
+            projectile_scene: args.projectiles.clone(),
             open_block: args.open_block,
             drop: args.drop.clone(),
             orbs: args.orbs.clone(),
@@ -377,11 +438,16 @@ impl Game {
             audio,
             mobs: mobs::Mobs::new(seed, args.spawn.clone(), args.wait)
                 .holding(args.spawn_held.clone())
-                .still(args.still_mobs),
+                .babies(args.spawn_baby.clone())
+                .captains(args.spawn_captain.clone())
+                .villagers(args.spawn_villager.clone())
+                .still(args.still_mobs)
+                .burning(args.burning),
             particles: crate::particles::System::new(seed),
             menu: menu::startup_menu(args.open_menu.as_deref()),
             menu_action: None,
             death: Default::default(),
+            client_ticks: 0,
             anvil_name: Default::default(),
             death_respawn_sent: None,
             had_focus: false,
@@ -391,8 +457,22 @@ impl Game {
             dimension,
             overworld_props: if dimension != Dimension::Overworld { overworld_props } else { Default::default() },
             arrival,
-            portal_time: 0.0,
+            portal: Default::default(),
+            portal_seen: false,
             portal_locked: false,
+            portal_cooldown,
+            owed_portals: root_props
+                .get(super::dimension::OWED_PORTALS_KEY)
+                .map_or_else(Vec::new, |t| super::dimension::parse_owed_portals(t)),
+            portal_arrivals: root_props
+                .get(super::portal_travel::PORTAL_ARRIVALS_KEY)
+                .map_or_else(Vec::new, |t| super::portal_travel::parse_arrivals(t)),
+            carried_vehicle: None,
+            levels: Vec::new(),
+            tickets: Default::default(),
+            empty_time: Default::default(),
+            unattended: false,
+            pearl_trip: None,
             terrain_version: existing
                 .as_ref()
                 .map_or(2, |l| l.props.get("terrain").and_then(|v| v.parse().ok()).unwrap_or(1)),
@@ -412,7 +492,26 @@ impl Game {
             .unwrap_or_default();
         game.world.maps =
             root_props.get("maps").and_then(|s| crate::world::maps::MapStorage::load(s)).unwrap_or_default();
+        // v1.0 second gap round R7c (captures): a filled map given with
+        // `--give` or `--offhand` has no map yet; it gets a fresh one centred
+        // where the player stands, as using an empty map there would.
+        let at = game.session.player.pos.floor().as_ivec3();
+        let dimension = game.world.generator.dimension;
+        let inventory = &mut game.session.inventory;
+        for slot in inventory.slots.iter_mut().chain(std::iter::once(&mut inventory.offhand)) {
+            if let Some(stack) = slot.as_mut().filter(|s| s.item == crate::item::Item::FILLED_MAP && s.map_id.is_none())
+            {
+                let data = crate::world::maps::MapData::fresh(at.x, at.z, 0, dimension, true, false);
+                stack.map_id = game.world.maps.create(data, crate::item::Item::FILLED_MAP).map_id;
+            }
+        }
         game.restore_dimension(&dimension_props);
+        game.load_owned_pearls(&root_props);
+        // v1.0 final F11: the other dimensions whose tickets are still
+        // running, or that something waits for, run in the background.
+        if args.join.is_none() {
+            game.open_ticketed_levels();
+        }
         // v0.18 Track 0's capture flags: `--open-recipe-book` opens the
         // crafting book (Track 5), `--creative-tab` selects a creative tab
         // (Track 4; the operator tab isn't shown, so it stays on the default).
@@ -425,7 +524,7 @@ impl Game {
             game.creative_select(tab);
         }
         if game.session.vitals.is_dead() {
-            game.on_death();
+            game.enter_death();
         } else if game.screenshot.is_none()
             && game.bench_render.is_none()
             && game.benchmark.is_none()
@@ -433,7 +532,8 @@ impl Game {
         {
             game.set_grab(true);
         }
-        game.lan.mode = game.session.mode;
+        // v1.0 R17d: guests join in the world's default game mode.
+        game.lan.mode = game.default_mode;
         game.lan.cheats = args.lan_cheats;
         game.lan.pvp = args.lan_pvp;
         game.lan.restore_rules(root_props.get("lan_rules").map(String::as_str));
@@ -524,6 +624,10 @@ mod tests {
         assert_eq!(settings.gui_scale, 0);
         super::super::apply_session_overrides(&mut settings, &args(&[]));
         assert_eq!(settings.gui_scale, 0, "no flag keeps the option");
+        // v1.0 R17c: `--main-hand`.
+        super::super::apply_session_overrides(&mut settings, &args(&["--main-hand", "left"]));
+        assert!(settings.left_handed);
+        assert!(crate::parse_args_from(["--main-hand", "middle"].map(String::from)).is_err());
         assert!(
             crate::parse_args_from(["--gui-scale", "2"].map(String::from)).is_err(),
             "a normal run keeps its saved GUI Scale"
@@ -587,22 +691,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let storage = Storage::new(&dir);
 
-        // A new world: the latest generation (6 since v1.0 Track 8), written as `worldgen=6`.
+        // A new world: the latest generation (7 since the v1.0 gap Tracks 4 and 5), written as `worldgen=7`.
         let generation = world_generation(None);
-        assert_eq!(generation, Generation::V6);
+        assert_eq!(generation, Generation::V7);
         let generator = Generator::with_generation(7, Dimension::Overworld, generation);
         let mut props = std::collections::BTreeMap::new();
         super::super::save::record_generation(&mut props, generator.generation);
         storage.save(&LevelInfo { seed: 7, player: None, props }, &[]).unwrap();
         let text = std::fs::read_to_string(dir.join("level.txt")).unwrap();
-        assert!(text.lines().any(|line| line == "worldgen=6"), "{text}");
+        assert!(text.lines().any(|line| line == "worldgen=7"), "{text}");
 
-        // Reloaded, it stays generation 6.
+        // Reloaded, it stays generation 7.
         let saved = storage.load_level().unwrap();
-        assert_eq!(world_generation(Some(&saved)), Generation::V6);
-        assert_eq!(Generator::with_generation(saved.seed, Dimension::Overworld, Generation::V6).generation.number(), 6);
+        assert_eq!(world_generation(Some(&saved)), Generation::V7);
+        assert_eq!(Generator::with_generation(saved.seed, Dimension::Overworld, Generation::V7).generation.number(), 7);
 
         // Older worlds keep theirs.
+        storage.set_props(&[(Generation::KEY, "6")]).unwrap();
+        assert_eq!(world_generation(Some(&storage.load_level().unwrap())), Generation::V6);
         storage.set_props(&[(Generation::KEY, "5")]).unwrap();
         assert_eq!(world_generation(Some(&storage.load_level().unwrap())), Generation::V5);
         storage.set_props(&[(Generation::KEY, "2")]).unwrap();

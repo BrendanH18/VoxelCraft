@@ -1,6 +1,18 @@
 //! World save assembly and persistence, separate from event dispatch.
 use super::*;
 use crate::world::region::REGION_DIR;
+/// v1.0 gap Track 8f: a player's ender pearls in their player data (Java's
+/// `ender_pearls`).
+pub(super) const PEARLS_KEY: &str = "ender_pearls";
+/// R15c (ENV-05): the End's clock (`WorldClocks.THE_END`'s total ticks).
+pub(super) const END_CLOCK_KEY: &str = "end_clock";
+
+/// The End's clock a load starts from: the saved `end_clock`, or 0 for a
+/// save from before R15c, as a world new to Java's clocks starts.
+pub(super) fn saved_end_clock(props: &std::collections::BTreeMap<String, String>) -> i64 {
+    props.get(END_CLOCK_KEY).and_then(|value| value.parse().ok()).unwrap_or(0)
+}
+
 impl Game {
     /// Saves the world and waits until it is on disk: quitting, changing
     /// dimension, `/save` and the LAN host's save all finish here before
@@ -48,6 +60,7 @@ impl Game {
         props.insert("difficulty".to_string(), self.difficulty.name().to_string());
         props.insert("hardcore".to_string(), self.hardcore.to_string());
         props.insert("difficulty_locked".to_string(), self.difficulty_locked.to_string());
+        commands::record(&mut props, self.allow_commands, self.default_mode);
         props.insert("gamerules".to_string(), self.gamerules.serialize());
         props.insert("lan_rules".to_string(), self.lan.rules_text());
         props.insert(
@@ -62,26 +75,52 @@ impl Game {
         props.insert("inventory".to_string(), inventory.serialize());
         props.insert("health".to_string(), self.session.vitals.health.to_string());
         props.insert("air".to_string(), format!("{:.2}", self.session.vitals.air));
+        // R9: Java's `PortalCooldown` (`Entity.saveWithoutId`), in ticks.
+        props.insert("portal_cooldown".to_string(), super::dimension::save_portal_cooldown(self.portal_cooldown));
         props.insert("xp".to_string(), self.session.vitals.xp.serialize());
         props.insert("effects".to_string(), self.session.vitals.effects.serialize());
         props.insert("time_since_rest".into(), self.session.vitals.time_since_rest.to_string());
         props.insert("ticks_frozen".to_string(), self.session.vitals.ticks_frozen.to_string());
         props.insert("warden_spawn_tracker".into(), self.session.vitals.warden.save().to_string());
+        // v1.0 round 2 R1: a fall or a mace smash's impulse in progress.
+        if let Some(fall) = self.session.vitals.fall_state() {
+            props.insert("fall_state".into(), fall.to_string());
+        }
         let h = self.session.vitals.hunger;
         props.insert("hunger".to_string(), format!("{:.2},{:.2},{:.3}", h.food, h.saturation, h.exhaustion));
         if let Some(cause) = &self.session.vitals.death {
             props.insert("death".to_string(), cause.clone());
         }
+        // v1.0 gap Track 8f: the host's pearls (`ServerPlayer.saveEnderPearls`).
+        let host = crate::entity::PlayerId::HOST;
+        if let Some(pearls) = self.saved_pearls(host) {
+            props.insert(PEARLS_KEY.to_string(), pearls.to_string());
+        }
         props.insert("dimension".to_string(), self.dimension.name().to_string());
         props.insert("time".to_string(), format!("{:.5}", self.day_time));
         props.insert("day_count".to_string(), self.day_count.to_string());
+        props.insert(END_CLOCK_KEY.to_string(), self.end_clock.to_string());
         props.insert("weather".to_string(), self.weather.serialize());
         if self.credits_seen {
             props.insert("credits_seen".to_string(), "1".to_string());
         }
+        if !self.owed_portals.is_empty() {
+            props.insert(dimension::OWED_PORTALS_KEY.to_string(), dimension::owed_portals_text(&self.owed_portals));
+        }
+        // v1.0 final Track F2: travellers waiting for other dimensions, and
+        // a vehicle on its way with the host.
+        let arrivals = self.saved_portal_arrivals();
+        if !arrivals.is_empty() {
+            props.insert(
+                super::portal_travel::PORTAL_ARRIVALS_KEY.to_string(),
+                super::portal_travel::arrivals_text(&arrivals),
+            );
+        }
         if let Some(b) = self.session.spawn_bed {
             props.insert("bed".to_string(), format!("{},{},{}", b.x, b.y, b.z));
         }
+        // v1.0 R2: the angle stored with the spawn (an additive key).
+        props.insert("spawn_angle".to_string(), self.session.spawn_angle_to_string());
         props.insert("ender_chest".to_string(), self.ender_for_save().serialize());
         if let Some(a) = self.session.spawn_anchor {
             props.insert("spawn_anchor".to_string(), format!("{},{},{}", a.x, a.y, a.z));
@@ -93,12 +132,20 @@ impl Game {
             props.insert("raid_omen_position".to_string(), text);
         }
         props.insert("stats".to_string(), self.session.stats.serialize());
+        // R11f: the parrots on the host's shoulders (an additive key, written
+        // only when one sits there).
+        if !self.session.shoulders.is_empty() {
+            props.insert("shoulders".to_string(), self.session.shoulders.save().to_string());
+        }
         props.insert("recipe_book".to_string(), self.session.recipe_book.serialize());
         if let Some(p) = self.session.spawn_point {
             props.insert("spawn_point".to_string(), format!("{},{},{}", p.x, p.y, p.z));
         }
         let seed = self.world.generator.seed;
         record_generation(&mut props, self.world.generator.generation);
+        // v1.0 final F11: the levels running in the background first (an
+        // Overworld among them gives the root level file its state).
+        self.save_background_levels(seed);
         if self.world.writes_records() {
             self.save_regions(seed, props, wait);
             self.last_save = Instant::now();
@@ -211,6 +258,50 @@ impl Game {
     }
 }
 
+impl Game {
+    /// v1.0 final F11: saves each background level as the host's level is
+    /// saved: entities stored in its unloaded chunks and its loaded chunks
+    /// to their region records, then (once those are on disk) its level
+    /// file. A background Overworld's level state goes into the root level
+    /// file with the player's (`overworld_props`), written by the host's
+    /// level's save after it. Each waits until it is on disk: they hold
+    /// only what their tickets reach.
+    fn save_background_levels(&mut self, seed: u64) {
+        for i in 0..self.levels.len() {
+            let result = self.with_level(i, |g| {
+                if !g.world.writes_records() {
+                    return Ok(None);
+                }
+                let stored = g.mobs.entities.take_stored_batches(&mut g.world);
+                let records = g.world.save_records(stored);
+                let props = g.dimension_props();
+                log::info!("saved {records} {} chunk records (in the background)", g.dimension.name());
+                if g.dimension == Dimension::Overworld {
+                    return g.world.flush_regions().map(|()| Some(props));
+                }
+                let dimension = dimension::storage_for(&g.storage, g.dimension);
+                let own = LevelInfo { seed, player: None, props };
+                if let Some(store) = g.world.regions() {
+                    store.after_writes(move || {
+                        dimension.save_level(&own)?;
+                        dimension.retire_chunks_file()
+                    });
+                }
+                g.world.flush_regions().map(|()| None)
+            });
+            match result {
+                Ok(Some(overworld)) => self.overworld_props = overworld,
+                Ok(None) => {}
+                Err(e) => {
+                    log::error!("save failed: {e}");
+                    self.show_popup(&format!("Could not save the world: {e}"));
+                    self.save_error = Some(e.to_string());
+                }
+            }
+        }
+    }
+}
+
 /// Records the world's generator in its `level.txt` properties, for
 /// `startup::world_generation` to read back.
 pub(super) fn record_generation(props: &mut std::collections::BTreeMap<String, String>, generation: Generation) {
@@ -223,8 +314,73 @@ fn may_hold_regions(regions: &std::path::Path) -> bool {
     !matches!(regions.try_exists(), Ok(false))
 }
 
+impl Game {
+    /// v1.0 gap Track 8f: the pearls saved with the host's and each
+    /// profile's player data, waiting until their owner is in their level.
+    pub(super) fn load_owned_pearls(&mut self, root: &std::collections::BTreeMap<String, String>) {
+        if let Some(v) = root.get(PEARLS_KEY).and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok()) {
+            self.owned_pearls.load(&v, crate::entity::PlayerId::HOST);
+        }
+        let Some(serde_json::Value::Array(profiles)) =
+            root.get("agents").and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok())
+        else {
+            return;
+        };
+        for p in &profiles {
+            if let Some(bot) = p["name"].as_str().and_then(|n| self.agents.players.get(n)) {
+                self.owned_pearls.load(&p[PEARLS_KEY], bot.id);
+            }
+        }
+    }
+
+    /// v1.0 gap Track 8f: pearls are in the level only while their owner
+    /// is (the host, or an active profile).
+    pub(super) fn sync_owned_pearls(&mut self) {
+        if self.lan.client.is_some() {
+            return;
+        }
+        let agents = &self.agents.players;
+        let present = |id: crate::entity::PlayerId| {
+            id == crate::entity::PlayerId::HOST || agents.values().any(|b| b.active && b.id == id)
+        };
+        self.owned_pearls.sync(&mut self.mobs.entities, self.dimension, present);
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    /// R15d (ENV-05): the End's clock goes through the level file as the
+    /// save writes it and the load reads it, and the End's flashes after
+    /// the reload are those the clock would have shown without one; a
+    /// save from before R15c (the v0.18 fixture) starts it at 0.
+    #[test]
+    fn the_ends_clock_survives_save_and_reload() {
+        use voxelcraft::world::storage::{LevelInfo, Storage};
+        let dir = std::env::temp_dir().join(format!("voxelcraft-end-clock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let storage = Storage::new(&dir);
+        let clock: i64 = 9_876_543;
+        let mut props = std::collections::BTreeMap::new();
+        props.insert(super::END_CLOCK_KEY.to_string(), clock.to_string());
+        storage.save_level(&LevelInfo { seed: 1, player: None, props }).unwrap();
+        let loaded = super::saved_end_clock(&storage.load_level().unwrap().props);
+        assert_eq!(loaded, clock);
+        let (mut kept, mut reloaded) = (voxelcraft::atmosphere::EndFlash::default(), Default::default());
+        let mut lit = 0;
+        for t in 0..1_800 {
+            kept.tick(clock + t);
+            voxelcraft::atmosphere::EndFlash::tick(&mut reloaded, loaded + t);
+            assert_eq!(kept, reloaded, "tick {t}");
+            lit += usize::from(kept.intensity(1.0) > 0.0);
+        }
+        assert!(lit > 0, "three intervals hold flashes");
+        std::fs::remove_dir_all(&dir).unwrap();
+        let old = Storage::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/saves/v0.18/world"));
+        let old = old.load_level().unwrap();
+        assert!(!old.props.contains_key(super::END_CLOCK_KEY));
+        assert_eq!(super::saved_end_clock(&old.props), 0);
+    }
+
     /// Review fix S4, round 2: a region folder that can't be checked (here a
     /// symlink loop, which `Path::exists` reports as missing) counts as one
     /// that is there.

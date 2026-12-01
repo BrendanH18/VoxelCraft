@@ -257,11 +257,27 @@ pub struct Minecart {
     pub(crate) leash_wait: u16,
     /// `LeashData.angularMomentum`; never saved.
     pub(crate) leash_spin: f64,
+    /// R11b: where this boat's rope runs to (its holder's rope hold), for
+    /// drawing; never saved.
+    pub leash_pos: Option<DVec3>,
+    /// v1.0 final Track F2: ticks until it can use a portal again
+    /// (`Entity.portalCooldown`; not saved).
+    pub portal_cooldown: u16,
 }
 
 impl Minecart {
+    /// v1.0 final F9: `CollisionContext.of(cart)`, Java 26.3's
+    /// `EntityCollisionContext` for minecarts and boats alike (its
+    /// `MinecartCollisionContext` serves only the experimental minecart
+    /// movement): scaffolding holds a cart only from above and powder snow
+    /// only once it has fallen more than 2.5 blocks.
+    pub fn collision_context(&self) -> physics::CollisionContext {
+        physics::CollisionContext::entity(self.pos.y, self.fall_distance, false)
+    }
+
     pub fn new(id: u32, kind: CartKind, pos: DVec3) -> Self {
         Self {
+            portal_cooldown: 0,
             id,
             kind,
             pos,
@@ -294,6 +310,7 @@ impl Minecart {
             leash: None,
             leash_wait: 0,
             leash_spin: 0.0,
+            leash_pos: None,
         }
     }
 
@@ -424,7 +441,7 @@ impl Minecart {
             return self.pos + DVec3::Y * (seat - attach);
         }
         let count = usize::from(self.passengers).max(index + 1);
-        self.pos + self.boat_attachment(index, count, mob.kind.is_breedable()) - DVec3::Y * attach
+        self.pos + self.boat_attachment(index, count, mob.kind.is_java_animal()) - DVec3::Y * attach
     }
 
     /// `AbstractBoat.clampRotation` for a mob aboard: it faces the boat's
@@ -477,6 +494,14 @@ impl Minecart {
         } else {
             self.come_off(world, in_water);
             self.activator = false;
+        }
+        // v1.0 R15b (ENV-01a): `OldMinecartBehavior.tick`'s
+        // `applyEffectsFromBlocks` after the move: a bubble column lifts or
+        // drags the cart with `Entity`'s caps and clears its fall.
+        let (min, max) = SHAPE.aabb(self.pos);
+        if let Some(dy) = crate::world::bubble::apply(|p| world.get_block(p), min, max, self.vel.y) {
+            self.vel.y = dy;
+            self.fall_distance = 0.0;
         }
         let dx = self.previous_pos.x - self.pos.x;
         let dz = self.previous_pos.z - self.pos.z;
@@ -596,7 +621,18 @@ impl Minecart {
         );
         let mut velocity = self.vel * 20.0;
         let speed = self.vel.x.hypot(self.vel.z);
-        let hit = physics::move_box(world, &mut self.pos, &mut velocity, delta, SHAPE);
+        let context = Some(self.collision_context());
+        // v1.0 round 2 R1: cobwebs and powder snow (`makeStuckInBlock`).
+        let (min, max) = self.aabb();
+        let delta = match physics::stuck_multiplier(world, min, max, None) {
+            Some(stuck) => {
+                self.vel = DVec3::ZERO;
+                velocity = DVec3::ZERO;
+                delta * stuck
+            }
+            None => delta,
+        };
+        let hit = physics::move_box_context(world, &mut self.pos, &mut velocity, delta, SHAPE, context);
         if self.kind == CartKind::Tnt && hit.horizontal && speed >= 0.1 {
             self.blast_now(speed);
         }
@@ -744,7 +780,16 @@ impl Minecart {
         let mut vel = self.vel * 20.0;
         let from_y = self.pos.y;
         let speed = self.vel.x.hypot(self.vel.z);
-        let hit = physics::move_box(world, &mut self.pos, &mut vel, self.vel, SHAPE);
+        let context = Some(self.collision_context());
+        // v1.0 round 2 R1: cobwebs and powder snow (`makeStuckInBlock`).
+        let mut delta = self.vel;
+        let (min, max) = self.aabb();
+        if let Some(stuck) = physics::stuck_multiplier(world, min, max, None) {
+            delta *= stuck;
+            self.vel = DVec3::ZERO;
+            vel = DVec3::ZERO;
+        }
+        let hit = physics::move_box_context(world, &mut self.pos, &mut vel, delta, SHAPE, context);
         self.fall_distance += (from_y - self.pos.y).max(0.0);
         if self.kind == CartKind::Tnt && (hit.horizontal && speed >= 0.1 || hit.on_ground && self.fall_distance >= 3.0)
         {
@@ -777,8 +822,10 @@ impl Minecart {
             Some(l) if self.kind.boat().is_some() => format!(",{}", super::leash::leash_code(l)),
             _ => String::new(),
         };
+        // R9: Java's `PortalCooldown`, a tagged last field while it runs.
+        let cooldown = super::portal_travel::cooldown_field(self.portal_cooldown);
         format!(
-            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}{furnace}{leash}",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}{furnace}{leash}{cooldown}",
             self.id,
             self.kind.code(),
             self.pos.x,
@@ -798,7 +845,9 @@ impl Minecart {
     }
 
     pub fn deserialize(text: &str) -> Option<Self> {
-        let mut parts = text.split(',');
+        let mut fields: Vec<&str> = text.split(',').collect();
+        let cooldown = super::portal_travel::take_cooldown_field(&mut fields).unwrap_or(0);
+        let mut parts = fields.into_iter();
         let id: u32 = parts.next()?.parse().ok()?;
         let kind = CartKind::from_u8(parts.next()?.parse().ok()?)?;
         let pos = DVec3::new(parts.next()?.parse().ok()?, parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
@@ -845,6 +894,7 @@ impl Minecart {
             return None;
         }
         let mut cart = Self::new(id, kind, pos);
+        cart.portal_cooldown = cooldown;
         cart.leash = leash;
         cart.fuel = fuel;
         cart.push = push;
@@ -1052,6 +1102,34 @@ impl super::Entities {
         Some(self.spawn_cart(kind, cell.as_dvec3() + DVec3::new(0.5, 0.0625 + height, 0.5)))
     }
 
+    /// v1.0 final F5: spawns each generation 7 mineshaft chest minecart
+    /// once, when its rail cell ticks (`MineShaftCorridor.createChest`
+    /// adds a `MinecartChest` at the cell's centre with the
+    /// `abandoned_mineshaft` table). The cell joins the saved
+    /// `villager_births` receipts, so a cart broken or ridden away never
+    /// respawns when its unedited chunk generates again. The contents are
+    /// rolled at spawn rather than when the cart is first opened.
+    pub(super) fn populate_mineshaft_carts<W: super::MobWorld + ?Sized>(&mut self, world: &W) {
+        let mut due = Vec::new();
+        // R8c: with their chunk (`MineShaftCorridor.createChest` runs in
+        // `postProcess`).
+        let with_chunk = world.structure_entities_with_chunk();
+        let ready = |p: IVec3| if with_chunk { world.loaded(p) } else { world.entity_ticking(p) };
+        world.mineshaft_carts(&mut |p, seed| {
+            if !self.villager_births.contains(&p) && ready(p) {
+                due.push((p, seed));
+            }
+        });
+        for (p, seed) in due {
+            self.villager_births.insert(p);
+            let id = self.spawn_cart(CartKind::Chest, p.as_dvec3() + DVec3::new(0.5, 0.0625, 0.5));
+            let chest = crate::world::mineshaft::loot(seed);
+            if let Some(cart) = self.cart_mut(id) {
+                cart.slots = chest.slots;
+            }
+        }
+    }
+
     pub fn spawn_cart(&mut self, kind: CartKind, pos: DVec3) -> u32 {
         let id = self.next_cart;
         self.next_cart = self.next_cart.saturating_add(1);
@@ -1099,6 +1177,8 @@ impl super::Entities {
         self.minecarts
             .iter()
             .enumerate()
+            // R15c: a rider's pick skips its own vehicle.
+            .filter(|(_, c)| self.rider_pick != Some(c.id))
             .filter_map(|(i, c)| {
                 let (min, max) = c.aabb();
                 physics::ray_aabb(eye, dir, min, max).filter(|t| *t <= reach).map(|t| (i, t))
@@ -1211,6 +1291,12 @@ impl super::Entities {
 
     fn drop_cart(&mut self, index: usize, item: Item, pos: DVec3, drop_item: bool) {
         let cart = self.minecarts.swap_remove(index);
+        // R4: `Cushion.dropItem` plays `CUSHION_BREAK` and shows its wool
+        // breaking, whatever broke it and whether it drops.
+        if let Some(colour) = cart.kind.cushion() {
+            let sound = super::MobSound::CushionBroken(colour);
+            self.pending_sounds.push(super::EntityEvent::Sound { sound, pos });
+        }
         // `AbstractBoat.remove`: a destroyed boat drops its lead.
         if cart.leash.is_some() && self.entity_drops {
             self.scatter(Stack::new(Item::LEAD, 1), cart.pos);
@@ -1269,10 +1355,29 @@ impl super::Entities {
         true
     }
 
+    #[cfg(test)]
+    pub(crate) fn clear_cart_for_test(&mut self, id: u32) {
+        self.clear_cart(id);
+    }
+
     fn clear_cart(&mut self, id: u32) {
         for mob in &mut self.mobs {
             if mob.riding == Some(id) {
                 mob.riding = None;
+            }
+        }
+        // R11c: `Leashable.tickLeash` drops a lead whose holder died
+        // (`!isAlive()`) at once, with its item: a destroyed boat's tied mobs
+        // and boats lose theirs now, not after the missing holder's wait.
+        let tied = super::leash::Leash::Boat(id);
+        for i in 0..self.mobs.len() {
+            if self.mobs[i].leash == Some(tied) {
+                self.drop_leash(i, true);
+            }
+        }
+        for j in 0..self.minecarts.len() {
+            if self.minecarts[j].leash == Some(tied) {
+                self.drop_boat_leash(j, true);
             }
         }
     }
@@ -1381,13 +1486,11 @@ impl super::Entities {
                 }
                 let cart = &self.minecarts[i];
                 if !cart.kind.is_minecart() {
-                    // Boats keep the earlier contact push.
-                    if near_cart(m.pos, m.shape().half_width, at) {
-                        let delta = (at - m.pos).with_y(0.0);
-                        let dist = delta.length();
-                        if dist >= 0.01 {
-                            self.minecarts[i].vel += delta / dist * (1.0 / dist).min(1.0) * 0.05;
-                        }
+                    // R10 (MOB-02a): the mob's `pushEntities` meets the boat
+                    // (`AbstractBoat.push`, below).
+                    let ((min, max), (cmin, cmax)) = (m.aabb(), cart.aabb());
+                    if boxes_meet(min, max, cmin, cmax) {
+                        self.boat_push_mob(i, j);
                     }
                     continue;
                 }
@@ -1401,6 +1504,23 @@ impl super::Entities {
                 }
             }
         }
+    }
+
+    /// R10 (MOB-02a): `AbstractBoat.push(mob)`: a mob whose feet are no
+    /// higher than the boat's bottom gets `Entity.push` with it, 0.05 blocks a
+    /// tick along the larger axis' square root: the mob moves away (callers
+    /// pass only pushable mobs, [`mob_pushable`]) and so does the boat,
+    /// unless it carries someone (`isVehicle`).
+    fn boat_push_mob(&mut self, i: usize, j: usize) {
+        let (cart, m) = (&self.minecarts[i], &self.mobs[j]);
+        if m.pos.y > cart.pos.y || m.riding == Some(cart.id) {
+            return;
+        }
+        let Some(v) = super::mob_index::java_push(m.pos, cart.pos) else { return };
+        if !self.carrying(i) {
+            self.minecarts[i].vel -= v / 20.0;
+        }
+        self.mobs[j].vel += v;
     }
 
     /// `OldMinecartBehavior.pushAndPickupEntities` for minecart `i` after
@@ -1456,6 +1576,42 @@ impl super::Entities {
         }
     }
 
+    /// v1.0 R15b: `LilyPadBlock.entityInside`: a boat breaks every lily pad
+    /// its box (less 1.0E-5) meets, with drops (`destroyBlock(pos, true,
+    /// boat)`), posting `block_destroy` from the boat (its controlling
+    /// player, for shriekers).
+    fn boat_breaks_lily_pads(&mut self, world: &mut World, i: usize) {
+        use crate::world::overworld_blocks::LILY_PAD;
+        let (min, max) = self.minecarts[i].aabb();
+        let eps = DVec3::splat(1.0e-5);
+        let (min, max) = (min + eps, max - eps);
+        // The pad's shape: the cell's bottom 1.5 sixteenths.
+        let pad_top = 1.5 / 16.0;
+        let source = crate::world::vibration::EventSource { player: self.minecarts[i].rider, ..Default::default() };
+        for y in min.y.floor() as i32..=max.y.floor() as i32 {
+            for z in min.z.floor() as i32..=max.z.floor() as i32 {
+                for x in min.x.floor() as i32..=max.x.floor() as i32 {
+                    let cell = IVec3::new(x, y, z);
+                    if world.get_block(cell) != Some(LILY_PAD) || min.y >= f64::from(y) + pad_top {
+                        continue;
+                    }
+                    world.spill_block(cell, LILY_PAD);
+                    if world.set_block(cell, Block::AIR) {
+                        let destroy = crate::world::vibration::GameEvent::BlockDestroy;
+                        world.emit_block_event(cell, destroy, source, Some(LILY_PAD));
+                    }
+                }
+            }
+        }
+    }
+
+    /// v1.0 R15b: `LocalPlayer.rideTick`'s `handsBusy`: `player` controls
+    /// a boat (its first passenger) and holds a movement key.
+    pub fn hands_busy(&self, player: super::PlayerId, input: &crate::player::MoveInput) -> bool {
+        (input.forward != 0.0 || input.right != 0.0)
+            && self.minecarts.iter().any(|c| c.rider == Some(player) && c.kind.boat().is_some())
+    }
+
     /// Advance every cart one game tick. `wish` is each rider's blocks-per-tick
     /// push and movement keys.
     pub fn tick_minecarts(&mut self, world: &mut World, wish: &[(super::PlayerId, RiderInput)]) {
@@ -1482,6 +1638,9 @@ impl super::Entities {
             // v1.0 Track 7: a boat steers by its controlling player's keys.
             self.minecarts[i].boat_keys = passenger.map(|p| p.keys);
             self.minecarts[i].step(world, passenger.map_or(DVec3::ZERO, |p| p.push), mob_passenger);
+            if self.minecarts[i].kind.boat().is_some() {
+                self.boat_breaks_lily_pads(world, i);
+            }
             if std::mem::take(&mut self.minecarts[i].ignited_by_fire) {
                 let fuse = self.rng.next_int(20) + self.rng.next_int(20);
                 self.minecarts[i].fuse = Some(fuse as u16);
@@ -1490,6 +1649,28 @@ impl super::Entities {
             if let Some(water) = cart.boat.stroke {
                 self.pending_sounds
                     .push(super::EntityEvent::Sound { sound: super::MobSound::BoatPaddle(water), pos: cart.pos });
+            }
+            // v1.0 second gap round R15 (ENV-01a, AUT-01b): over a bubble
+            // column, one time in 100 per `onAboveBubbleColumn` call, the
+            // splash sound and Java's `splash` game event from the
+            // controlling passenger.
+            for _ in 0..cart.boat.splash_rolls {
+                if self.rng.next_int(100) == 0 {
+                    let cart = &self.minecarts[i];
+                    let (pos, rider) = (cart.pos, cart.rider);
+                    self.pending_sounds.push(super::EntityEvent::Sound { sound: super::MobSound::BoatSplash, pos });
+                    // v1.0 R15b: with it, one `SPLASH` at (x + r, y + 0.7, z + r).
+                    let at = pos + DVec3::new(f64::from(self.rng.next_f32()), 0.7, f64::from(self.rng.next_f32()));
+                    self.particles.push(crate::particles::Request::Burst(crate::particles::Burst::new(
+                        crate::particles::Kind::Splash,
+                        at,
+                        1,
+                    )));
+                    let source = rider.map_or(crate::world::vibration::EventSource::NONE, |id| {
+                        crate::world::vibration::EventSource::player(id, false)
+                    });
+                    self.sculk.post(pos, crate::world::vibration::GameEvent::Splash, source, None);
+                }
             }
 
             if self.minecarts[i].eject {
@@ -1578,6 +1759,28 @@ impl super::Entities {
                 mob.persistent = true;
                 mob.pos = seat;
                 mob.vel = DVec3::ZERO;
+            }
+        }
+        // R10 (MOB-02a): every boat pushes the mobs its box grown 0.2
+        // across (and 0.01 less tall) meets and doesn't take aboard
+        // (`AbstractBoat.tick`, then `push`).
+        for c in 0..self.minecarts.len() {
+            let cart = &self.minecarts[c];
+            if cart.kind.boat().is_none() || !world.is_entity_ticking(cart.pos.floor().as_ivec3()) {
+                continue;
+            }
+            let (cmin, cmax) = cart.aabb();
+            let grow = DVec3::new(0.2, -0.01, 0.2);
+            let (cmin, cmax) = (cmin - grow, cmax + grow);
+            let mut near = Vec::new();
+            self.mob_index.visit(cart.pos, MOB_REACH, |j| near.push(j));
+            near.sort_unstable();
+            for j in near {
+                let m = &self.mobs[j];
+                let (min, max) = m.aabb();
+                if m.alive() && m.riding.is_none() && mob_pushable(m) && boxes_meet(min, max, cmin, cmax) {
+                    self.boat_push_mob(c, j);
+                }
             }
         }
         let n = self.minecarts.len();
@@ -1815,6 +2018,59 @@ mod tests {
     use crate::world::terrain::Generator;
     use std::sync::Arc;
 
+    /// Rails holding generation 7 mineshaft chest minecarts.
+    struct Shaft(Vec<(IVec3, u64)>);
+
+    impl BlockSource for Shaft {
+        fn block(&self, p: IVec3) -> Option<Block> {
+            Some(if p.y < 0 { Block::PLANKS } else { Block::AIR })
+        }
+    }
+
+    impl super::super::MobWorld for Shaft {
+        fn loaded(&self, _: IVec3) -> bool {
+            true
+        }
+        fn surface(&self, _: i32, _: i32) -> Option<i32> {
+            Some(-1)
+        }
+        fn exposed(&self, _: IVec3) -> bool {
+            false
+        }
+        fn mineshaft_carts(&self, visit: &mut dyn FnMut(IVec3, u64)) {
+            for &(p, seed) in &self.0 {
+                visit(p, seed)
+            }
+        }
+    }
+
+    /// `MineShaftCorridor.createChest`: one chest minecart per cell, at
+    /// its centre, filled from `abandoned_mineshaft`, saved with the level
+    /// and never spawned twice, even after a reload.
+    #[test]
+    fn mineshaft_chest_minecarts_spawn_once_with_their_loot_and_stay_saved() {
+        let w = Shaft(vec![(IVec3::new(3, 0, 5), 11), (IVec3::new(9, 0, 5), 12)]);
+        let mut e = super::super::Entities::new(7);
+        e.populate_mineshaft_carts(&w);
+        assert_eq!(e.minecarts.len(), 2);
+        let cart = &e.minecarts[0];
+        assert_eq!(cart.kind, CartKind::Chest);
+        assert_eq!((cart.pos.x, cart.pos.z), (3.5, 5.5));
+        assert_eq!(cart.slots, crate::world::mineshaft::loot(11).slots);
+        assert!(cart.slots.iter().any(Option::is_some), "the abandoned_mineshaft table always rolls something");
+        e.populate_mineshaft_carts(&w);
+        assert_eq!(e.minecarts.len(), 2, "a cart's cell spawns it once");
+        let saved = e.minecarts_to_string();
+        let mut reloaded = super::super::Entities::new(7);
+        reloaded.load_minecarts(&saved);
+        assert_eq!(reloaded.minecarts.len(), 2);
+        assert_eq!(reloaded.minecarts[0].slots, e.minecarts[0].slots);
+        reloaded.load_villagers(&e.villagers_to_string());
+        reloaded.minecarts.clear();
+        reloaded.populate_mineshaft_carts(&w);
+        assert!(reloaded.minecarts.is_empty(), "a reloaded world respawned its mineshaft carts");
+    }
+
     fn world() -> World {
         let mut w = World::new_headless(Arc::new(Generator::new(3)), Default::default(), 2);
         w.insert_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)), false);
@@ -1864,6 +2120,36 @@ mod tests {
         // sit on the cart's feet.
         assert_eq!(c.mob_seat(0, &Mob::new(MobKind::Villager, at, 0.0)).y, 140.0);
         assert_eq!(c.mob_seat(0, &Mob::new(MobKind::WanderingTrader, at, 0.0)).y, 140.0);
+    }
+
+    /// v1.0 final F9: carts and boats collide through Java's
+    /// `EntityCollisionContext`: neither walks on powder snow, so a short
+    /// drop sinks them to the stone under it, and a long one rests on the
+    /// 0.9 falling shape for the tick it lands.
+    #[test]
+    fn carts_and_boats_sink_through_powder_snow_unless_they_fall_far() {
+        let base = IVec3::new(8, 140, 8);
+        for kind in [CartKind::Rideable, CartKind::Boat { wood: 0, chest: false }] {
+            let mut w = world();
+            w.set_block(base - IVec3::Y, Block::STONE);
+            w.set_block(base, crate::world::scaffolding::POWDER_SNOW);
+            let drop = |w: &mut World, from: f64| {
+                let mut e = super::super::Entities::new(1);
+                e.minecarts.push(Minecart::new(7, kind, base.as_dvec3() + DVec3::new(0.5, from, 0.5)));
+                let mut ys = Vec::new();
+                for _ in 0..60 {
+                    e.tick_minecarts(w, &[]);
+                    ys.push(e.minecarts[0].pos.y - base.y as f64);
+                }
+                ys
+            };
+            let short = drop(&mut w, 1.2);
+            assert!(short.last().unwrap().abs() < 1e-4, "{kind:?} sinks to the stone: {short:?}");
+            let long = drop(&mut w, 6.0);
+            let rested = long.iter().any(|&y| (y - f64::from(0.9_f32)).abs() < 1e-4);
+            assert!(rested, "{kind:?} rests on the falling shape: {long:?}");
+            assert!(long.last().unwrap().abs() < 1e-4, "{kind:?} then sinks: {long:?}");
+        }
     }
 
     #[test]
@@ -1992,6 +2278,42 @@ mod tests {
                 c.step(&w, DVec3::ZERO, false);
             }
             assert_eq!(c.pos.y > 145.5, rises, "{column:?}: {}", c.pos.y);
+        }
+    }
+
+    /// v1.0 R15b (ENV-01a): a minecart off its rails in a bubble column is
+    /// lifted (up to 0.7 a tick inside, 1.8 at the top) or dragged under
+    /// (down to 0.3) by `Entity`'s capped handlers after its move, and its
+    /// fall resets; a cart in still water sinks.
+    #[test]
+    fn minecarts_ride_bubble_columns_like_any_entity() {
+        use crate::world::bubble::{DOWN, UP};
+        for (column, rises) in [(Some(UP), true), (Some(DOWN), false), (None, false)] {
+            let mut w = world();
+            for x in 0..16 {
+                for z in 0..16 {
+                    for y in 130..160 {
+                        w.set_block(IVec3::new(x, y, z), Block::WATER);
+                    }
+                }
+            }
+            if let Some(column) = column {
+                for y in 130..160 {
+                    w.edit(IVec3::new(3, y, 3), column, false);
+                }
+            }
+            let mut c = Minecart::new(1, CartKind::Rideable, DVec3::new(3.5, 145.0, 3.5));
+            let mut fastest: f64 = 0.0;
+            for _ in 0..20 {
+                c.step(&w, DVec3::ZERO, false);
+                fastest = fastest.max(c.vel.y.abs());
+            }
+            assert_eq!(c.pos.y > 145.5, rises, "{column:?}: {}", c.pos.y);
+            if let Some(column) = column {
+                let cap = if column == UP { 0.7 } else { 0.3 };
+                assert!(fastest <= cap + 0.05, "{column:?}: {fastest}");
+                assert_eq!(c.fall_distance, 0.0);
+            }
         }
     }
 
@@ -2321,6 +2643,9 @@ mod tests {
         c.vel.z = -0.2;
         c.step(&w, DVec3::ZERO, false);
         assert!(c.vel.x > 0.0 && c.vel.z < 0.0);
+        // R15c: a powered rail keeps its power only with a signal
+        // (`BaseRailBlock.onPlace` runs `updateState`).
+        w.set_block(p - IVec3::Y, crate::world::redstone_blocks::REDSTONE_BLOCK);
         w.set_block(p, rails::special(RailKind::Activator, RailShape::NorthSouth, true));
         for kind in [CartKind::Rideable, CartKind::Hopper, CartKind::Tnt] {
             let mut c = Minecart::new(1, kind, p.as_dvec3() + DVec3::new(0.5, 0.1, 0.5));
@@ -2434,7 +2759,8 @@ mod tests {
     fn hopper_activation_latches_until_an_unpowered_activator_and_unloaded_fuses_pause() {
         let mut w = world();
         let p = IVec3::new(8, 140, 8);
-        w.set_block(p - IVec3::Y, Block::STONE);
+        // R15c: powered by the block under it (`BaseRailBlock.onPlace`).
+        w.set_block(p - IVec3::Y, crate::world::redstone_blocks::REDSTONE_BLOCK);
         let mut c = Minecart::new(1, CartKind::Hopper, p.as_dvec3() + DVec3::new(0.5, 0.1, 0.5));
         w.set_block(p, rails::special(RailKind::Activator, RailShape::NorthSouth, true));
         c.step(&w, DVec3::ZERO, false);
@@ -2442,6 +2768,7 @@ mod tests {
         w.set_block(p, Block::RAIL);
         c.step(&w, DVec3::ZERO, false);
         assert!(c.disabled);
+        w.set_block(p - IVec3::Y, Block::STONE);
         w.set_block(p, rails::ACTIVATOR_RAIL);
         c.step(&w, DVec3::ZERO, false);
         assert!(!c.disabled);

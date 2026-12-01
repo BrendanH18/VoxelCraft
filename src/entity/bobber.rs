@@ -8,12 +8,12 @@
 //! the first mob it touches, which reeling drags toward the player.
 //! Luck and the jungle biome are read when the line is reeled, as in Java.
 
+use crate::world::loot::Random;
 use glam::{DVec3, IVec3};
 
 use super::mob_index::MobIndex;
 use super::{Ctx, Mob, MobWorld, PlayerId, Rng};
 use crate::content::fishing::{self, Condition, Entry, Loot};
-use crate::enchant::JavaRandom;
 use crate::inventory::Stack;
 use crate::world::block::Block;
 
@@ -30,12 +30,14 @@ pub struct Bobber {
     pub owner: PlayerId,
     pub pos: DVec3,
     pub previous_pos: DVec3,
-    vel: DVec3,
+    pub(super) vel: DVec3,
     state: State,
     on_ground: bool,
     ground_time: f32,
     /// Seconds of fractional ticks waiting to be applied to the bite clock.
     tick_acc: f32,
+    /// R16b: a fish bit since the last update (`FISHING_BOBBER_SPLASH`).
+    pub(super) splashed: bool,
     time_until_lured: i32,
     time_until_hooked: i32,
     nibble: i32,
@@ -46,6 +48,14 @@ pub struct Bobber {
     luck: i32,
     /// The `uid` of the mob the hook is snagged on.
     hooked: Option<u32>,
+    /// v1.0 gap Track 4c: the End crystal or dragon part it is snagged on
+    /// (`EnderDragonPart` and `EndCrystal` are pickable).
+    hooked_boss: Option<super::dragon::Hit>,
+    /// v1.0 gap Track 8d: `remainingFireTicks` (it applies block effects,
+    /// `FishingHook.tick`), and the block its flight hit this tick, for
+    /// `onHitBlock`'s `onProjectileHit`. Not saved.
+    fire: u16,
+    pub(super) struck: Option<glam::IVec3>,
 }
 
 /// What reeling a bobber does to the rod and what it brings back.
@@ -79,6 +89,7 @@ impl Bobber {
             on_ground: false,
             ground_time: 0.0,
             tick_acc: 0.0,
+            splashed: false,
             time_until_lured: 0,
             time_until_hooked: 0,
             nibble: 0,
@@ -88,9 +99,13 @@ impl Bobber {
             lure: i32::from(lure),
             luck: i32::from(luck),
             hooked: None,
+            hooked_boss: None,
+            fire: 0,
+            struck: None,
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn update<W: MobWorld + ?Sized>(
         &mut self,
         dt: f64,
@@ -99,6 +114,7 @@ impl Bobber {
         ctx: &Ctx,
         mobs: &[Mob],
         index: &MobIndex,
+        boss: &super::dragon::Boxes,
     ) -> bool {
         let owner = ctx.players.iter().find(|p| p.id == self.owner && p.alive);
         if owner.is_none_or(|p| p.pos.distance_squared(self.pos) > 1024.0) || self.pos.y < -64.0 {
@@ -110,15 +126,44 @@ impl Bobber {
                 return false;
             }
         }
+        let start = self.pos;
         match self.state {
-            State::Flying => self.fly(dt, world, mobs, index),
+            State::Flying => self.fly(dt, world, mobs, index, boss),
             State::Bobbing => self.bob(dt, world, rng),
-            State::Hooked => self.follow(mobs),
+            State::Hooked => self.follow(mobs, boss),
+        }
+        // v1.0 gap Track 8d: `applyEffectsFromBlocks` after the move, then
+        // `baseTick`'s burn.
+        super::projectile::tick_fire(&mut self.fire, world, start, self.pos, 0.125, 0.25);
+        // v1.0 R15b (ENV-01a): `Projectile`'s bubble column pushes, unless
+        // it hangs from a mob.
+        if !matches!(self.state, State::Hooked)
+            && let Some(dy) =
+                super::projectile::bubble_columns(world, start, self.pos, 0.125, 0.25, self.vel.y / 20.0, false)
+        {
+            self.vel.y = dy * 20.0;
         }
         true
     }
 
-    fn fly<W: MobWorld + ?Sized>(&mut self, dt: f64, world: &W, mobs: &[Mob], index: &MobIndex) {
+    /// v1.0 gap Track 8d: on fire (`isOnFire`).
+    pub fn burning(&self) -> bool {
+        self.fire > 0
+    }
+
+    /// v1.0 gap Track 8d: a LAN client's copy burns as the host says.
+    pub fn set_burning(&mut self, burning: bool) {
+        self.fire = if burning { self.fire.max(1) } else { 0 };
+    }
+
+    fn fly<W: MobWorld + ?Sized>(
+        &mut self,
+        dt: f64,
+        world: &W,
+        mobs: &[Mob],
+        index: &MobIndex,
+        boss: &super::dragon::Boxes,
+    ) {
         let ticks = dt * 20.0;
         self.vel.y -= 12.0 * dt;
         self.vel *= 0.92_f64.powf(ticks);
@@ -131,7 +176,16 @@ impl Bobber {
                 self.hooked = Some(mob.uid);
                 self.vel = DVec3::ZERO;
                 self.state = State::Hooked;
-                self.follow(mobs);
+                self.follow(mobs, boss);
+                return;
+            }
+            if let Some(&(hit, ..)) = boss.list.iter().find(|(_, min, max)| {
+                next.cmpge(*min - DVec3::splat(0.3)).all() && next.cmple(*max + DVec3::splat(0.3)).all()
+            }) {
+                self.hooked_boss = Some(hit);
+                self.vel = DVec3::ZERO;
+                self.state = State::Hooked;
+                self.follow(mobs, boss);
                 return;
             }
             if world.block(cell).is_some_and(|b| b.holds_water()) {
@@ -145,6 +199,9 @@ impl Bobber {
             }
             if world.block(cell).is_some_and(|b| b.is_solid()) {
                 self.vel = DVec3::ZERO;
+                if !self.on_ground {
+                    self.struck = Some(cell);
+                }
                 self.on_ground = true;
                 return;
             }
@@ -172,7 +229,22 @@ impl Bobber {
     }
 
     /// Hooked: ride the mob at 80% of its height, or fall free if it is gone.
-    fn follow(&mut self, mobs: &[Mob]) {
+    /// A crystal or dragon part is ridden the same way (`getY(0.8)` of its
+    /// box), until it is gone.
+    fn follow(&mut self, mobs: &[Mob], boss: &super::dragon::Boxes) {
+        if let Some(hit) = self.hooked_boss {
+            match boss.list.iter().find(|(h, ..)| *h == hit) {
+                Some(&(_, min, max)) => {
+                    let centre = (min + max) / 2.0;
+                    self.pos = DVec3::new(centre.x, min.y + (max.y - min.y) * 0.8, centre.z);
+                }
+                None => {
+                    self.hooked_boss = None;
+                    self.state = State::Flying;
+                }
+            }
+            return;
+        }
         match self.hooked.and_then(|uid| mobs.iter().find(|m| m.uid == uid && m.alive())) {
             Some(mob) => {
                 let (min, max) = mob.aabb();
@@ -243,6 +315,7 @@ impl Bobber {
             if self.time_until_hooked <= 0 {
                 self.nibble = 20 + (rng.next_f32() * 21.0) as i32;
                 self.biting = true;
+                self.splashed = true;
             }
         } else if self.time_until_lured > 0 {
             self.time_until_lured -= step;
@@ -263,16 +336,22 @@ impl Bobber {
     /// `owner_luck` is the player's Luck attribute (Java adds it to the rod's
     /// Luck of the Sea) and `jungle` whether the hook's biome is a jungle now,
     /// as the loot table's `location_check` reads it at the reel.
-    pub fn retrieve(&self, rng: &mut Rng, owner_luck: i32, jungle: bool) -> Retrieve {
+    ///
+    /// v1.0 second gap round R13: `loot` is the loot context's random, the
+    /// world random sequence `minecraft:gameplay/fishing` (the table's
+    /// `random_sequence`, which its nested tables share); the experience
+    /// is the hook's own random (`random.nextInt(6) + 1`).
+    pub fn retrieve<R: Random>(&self, rng: &mut Rng, loot: &mut R, owner_luck: i32, jungle: bool) -> Retrieve {
         let mut wear = 0;
         let mut catch = None;
         let mut xp = 0;
-        if self.hooked.is_some() {
-            // Java: a snagged entity costs five uses and is pulled in (no loot).
+        if self.hooked.is_some() || self.hooked_boss.is_some() {
+            // Java: a snagged entity costs five uses and is pulled in (no loot;
+            // a dragon part's pull is lost when the dragon places it again).
             wear = 5;
         } else if self.biting {
             wear = 1;
-            catch = roll_catch(rng, self.luck + owner_luck, CatchContext { open_water: self.open_water, jungle });
+            catch = roll_catch(loot, self.luck + owner_luck, CatchContext { open_water: self.open_water, jungle });
             xp = 1 + (rng.next_f32() * 6.0) as u32;
         }
         if self.on_ground {
@@ -323,7 +402,7 @@ impl CatchContext {
 /// Java 26.3 `gameplay/fishing` with `luck` (Luck of the Sea): junk, fish or
 /// (in open water) treasure. Closed water keeps junk and fish; only the
 /// treasure entry is conditioned. `None` when every weight is zero.
-pub fn roll_catch(rng: &mut Rng, luck: i32, ctx: CatchContext) -> Option<Stack> {
+pub fn roll_catch<R: Random>(rng: &mut R, luck: i32, ctx: CatchContext) -> Option<Stack> {
     let category = choose(rng, &fishing::CATEGORIES, luck, ctx)?.value;
     let loot = choose(rng, category.table(), luck, ctx)?.value;
     Some(loot_stack(rng, &loot))
@@ -331,7 +410,12 @@ pub fn roll_catch(rng: &mut Rng, luck: i32, ctx: CatchContext) -> Option<Stack> 
 
 /// Java's `LootPool.addRandomItem`: eligible entries with a positive
 /// weight; a lone one is taken without a roll, otherwise `nextInt(total)`.
-fn choose<'a, T>(rng: &mut Rng, entries: &'a [Entry<T>], luck: i32, ctx: CatchContext) -> Option<&'a Entry<T>> {
+fn choose<'a, T, R: Random>(
+    rng: &mut R,
+    entries: &'a [Entry<T>],
+    luck: i32,
+    ctx: CatchContext,
+) -> Option<&'a Entry<T>> {
     let eligible = |e: &&Entry<T>| ctx.allows(e.condition) && e.weight(luck) > 0;
     let (count, total) = entries.iter().filter(eligible).fold((0, 0), |(n, t), e| (n + 1, t + e.weight(luck)));
     if count == 0 {
@@ -340,7 +424,7 @@ fn choose<'a, T>(rng: &mut Rng, entries: &'a [Entry<T>], luck: i32, ctx: CatchCo
     if count == 1 {
         return entries.iter().find(eligible);
     }
-    let mut roll = rng.next_int(total as u32) as i32;
+    let mut roll = rng.bounded(total as u32) as i32;
     for entry in entries.iter().filter(eligible) {
         roll -= entry.weight(luck);
         if roll < 0 {
@@ -351,17 +435,33 @@ fn choose<'a, T>(rng: &mut Rng, entries: &'a [Entry<T>], luck: i32, ctx: CatchCo
 }
 
 /// An item entry's stack after `set_count`, `set_damage` and
-/// `enchant_with_levels`.
-fn loot_stack(rng: &mut Rng, loot: &Loot) -> Stack {
+/// `enchant_with_levels`, drawing as Java's functions do: `set_damage`'s
+/// uniform is `Mth.nextFloat(min, max)` (one `nextFloat`), and
+/// `enchant_with_levels` runs `selectEnchantment` on the same random.
+fn loot_stack<R: Random>(rng: &mut R, loot: &Loot) -> Stack {
     let mut stack = Stack::new(loot.item, loot.count);
     if let (Some((min, max)), Some(durability)) = (loot.damage, loot.item.durability()) {
-        stack.damage = set_damage(rng.range(min, max), durability);
+        let fraction = if min >= max { min } else { rng.float() * (max - min) + min };
+        stack.damage = set_damage(fraction, durability);
     }
     if let Some(levels) = loot.enchant_levels {
-        let mut source = JavaRandom::new(rng.next_u64() as i64);
-        (stack.item, stack.enchants) = crate::enchant::enchant_with_levels(&mut source, stack.item, levels);
+        (stack.item, stack.enchants) = crate::enchant::enchant_with_levels(rng, stack.item, levels);
     }
     stack
+}
+
+/// The entities' generator as a loot random (tests and callers without a
+/// world sequence).
+impl Random for Rng {
+    fn bounded(&mut self, n: u32) -> u32 {
+        self.next_int(n)
+    }
+    fn boolean(&mut self) -> bool {
+        self.next_int(2) == 1
+    }
+    fn float(&mut self) -> f32 {
+        self.next_f32()
+    }
 }
 
 /// Java's `SetItemDamageFunction` (not additive): `fraction` is the
@@ -499,7 +599,7 @@ mod tests {
             Bobber::cast(PlayerId::HOST, DVec3::new(0.5, 4.0, 0.5), DVec3::new(0.0, -1.0, 0.0), 0, 0, &mut rng);
         let ctx = host_ctx();
         for _ in 0..40 {
-            assert!(bobber.update(1.0 / 20.0, &world, &mut rng, &ctx, &[], &MobIndex::default()));
+            assert!(bobber.update(1.0 / 20.0, &world, &mut rng, &ctx, &[], &MobIndex::default(), &Default::default()));
         }
         assert_eq!(bobber.state, State::Bobbing, "pos {:?}", bobber.pos);
         assert!(open_water(&world, IVec3::new(0, 1, 0)));
@@ -556,7 +656,7 @@ mod tests {
         let ctx = host_ctx();
         let mut heights = Vec::new();
         for tick in 0..400 {
-            assert!(bobber.update(0.05, &world, &mut rng, &ctx, &[], &MobIndex::default()));
+            assert!(bobber.update(0.05, &world, &mut rng, &ctx, &[], &MobIndex::default(), &Default::default()));
             if tick >= 100 && !bobber.biting {
                 heights.push(bobber.pos.y);
             }
@@ -564,6 +664,32 @@ mod tests {
         let mean = heights.iter().sum::<f64>() / heights.len() as f64;
         assert!((mean - (1.0 + 8.0 / 9.0)).abs() < 0.15, "rides the surface at {mean}");
         assert!(heights.iter().all(|y| (1.4..2.2).contains(y)), "bounded bob");
+    }
+
+    /// R13: the catch is rolled from the world's `minecraft:gameplay/fishing`
+    /// random sequence (the table's `random_sequence`), which the reel
+    /// advances; the hook's own random only gives the experience.
+    #[test]
+    fn a_reel_rolls_the_world_fishing_sequence() {
+        use crate::world::loot::{RandomSequences, Xoroshiro};
+        let key = "minecraft:gameplay/fishing";
+        let mut rng = Rng::new(5);
+        let mut bobber = Bobber::cast(PlayerId::HOST, DVec3::new(0.5, 1.2, 0.5), DVec3::Y, 0, 0, &mut rng);
+        bobber.biting = true;
+        bobber.open_water = true;
+        let ctx = CatchContext { open_water: true, jungle: false };
+        let mut expected = Xoroshiro::sequence(42, key);
+        let mut sequences = RandomSequences::default();
+        for _ in 0..30 {
+            let want = roll_catch(&mut expected, 0, ctx);
+            let mut world = *sequences.get(42, key);
+            let got = bobber.retrieve(&mut rng, &mut world, 0, false).catch;
+            *sequences.get(42, key) = world;
+            assert_eq!(got, want);
+            // A save and load between reels resumes the sequence.
+            sequences = RandomSequences::load(&sequences.serialize()).unwrap();
+        }
+        assert_eq!(sequences.sequences[key], expected);
     }
 
     #[test]
@@ -577,7 +703,7 @@ mod tests {
             (0..6000)
                 .filter(|_| {
                     bobber
-                        .retrieve(&mut rng, luck, jungle)
+                        .retrieve(&mut Rng::new(1), &mut rng, luck, jungle)
                         .catch
                         .is_some_and(|s| s.item == Item::from_block(crate::world::overworld_blocks::BAMBOO))
                 })
@@ -590,7 +716,7 @@ mod tests {
             let mut rng = Rng::new(22);
             (0..6000)
                 .filter(|_| {
-                    let catch = bobber.retrieve(&mut rng, luck, false).catch.unwrap();
+                    let catch = bobber.retrieve(&mut Rng::new(1), &mut rng, luck, false).catch.unwrap();
                     fishing::TREASURE.iter().any(|e| e.value.item == catch.item)
                 })
                 .count()

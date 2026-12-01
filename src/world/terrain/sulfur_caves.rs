@@ -14,7 +14,7 @@
 
 use glam::IVec3;
 
-use super::{Biome, Block, CHUNK_SIZE, CHUNK_SIZE_I, CHUNK_VOLUME, ChunkColumns, Generator, index};
+use super::{Biome, Block, CHUNK_SIZE, CHUNK_SIZE_I, CHUNK_VOLUME, ChunkColumns, Generation, Generator, index};
 use crate::world::gen5_blocks::{self as g, Potent};
 use crate::world::noise::{Perlin, splitmix64};
 use crate::world::overworld_blocks::Thickness;
@@ -24,6 +24,14 @@ const NOISE_SALT: u64 = 0x0005_0F1E_CAFE;
 /// `sulfur_cave_bands`: the block and its noise range, first match wins.
 const BANDS: [(Block, f32, f32); 3] = [(g::CINNABAR, -0.4, -0.1), (g::SULFUR, 0.0, 0.4), (g::CINNABAR, 0.4, f32::MAX)];
 const FEATURE_SALT: u64 = 0x0005_0F1E_5B1C;
+
+/// The band the strata noise gives at `p`, if any.
+fn band_at(noise: &Perlin, p: IVec3) -> Option<Block> {
+    let p = p.as_vec3();
+    let n = noise.noise3(p.x / 32.0, p.y / 32.0, p.z / 32.0)
+        + 0.25 * noise.noise3(p.x / 8.0 + 31.0, p.y / 8.0, p.z / 8.0 - 17.0);
+    BANDS.iter().find(|(_, lo, hi)| (*lo..=*hi).contains(&n)).map(|&(band, _, _)| band)
+}
 
 impl Generator {
     /// Whether the cell at height `y` of column `(x, z)` of this chunk lies in
@@ -61,16 +69,28 @@ impl Generator {
                     if !self.sulfur_cell(columns, x, wy, z) {
                         continue;
                     }
-                    let p = (base + IVec3::new(x as i32, y as i32, z as i32)).as_vec3();
-                    let n = noise.noise3(p.x / 32.0, p.y / 32.0, p.z / 32.0)
-                        + 0.25 * noise.noise3(p.x / 8.0 + 31.0, p.y / 8.0, p.z / 8.0 - 17.0);
-                    match BANDS.iter().find(|(_, lo, hi)| (*lo..=*hi).contains(&n)) {
-                        Some(&(band, _, _)) => blocks[i] = band,
-                        None => continue,
+                    if let Some(band) = band_at(&noise, base + IVec3::new(x as i32, y as i32, z as i32)) {
+                        blocks[i] = band;
                     }
                 }
             }
         }
+    }
+
+    /// R7c: the `sulfur_cave_bands` noise.
+    pub(super) fn sulfur_noise(&self) -> Perlin {
+        Perlin::new(self.seed ^ NOISE_SALT)
+    }
+
+    /// R7c: [`Generator::sulfur_bands`] at one block of stone or deepslate
+    /// in column `col`: what generation 7's features see of the strata.
+    pub(super) fn sulfur_band(&self, noise: &Perlin, col: &super::Column, p: IVec3) -> Option<Block> {
+        if crate::world::deep_dark::cave_biome(self.generation, &col.climate, col.height, p.y)
+            != Some(Biome::SulfurCaves)
+        {
+            return None;
+        }
+        band_at(noise, p)
     }
 
     /// `sulfur_spike_cluster`, `sulfur_spike` and `sulfur_pool` in the
@@ -90,7 +110,9 @@ impl Generator {
         for _ in 0..3 {
             let (x, z) = (1 + int(14) as usize, 1 + int(14) as usize);
             let y = 1 + int(14) as usize;
-            if !self.sulfur_cell(columns, x, base.y + y as i32, z) {
+            // Generation 7 places Java's lake-shaped `sulfur_pool` instead
+            // (`java_placed`, R7b); the draws stay so the spikes don't move.
+            if !self.sulfur_cell(columns, x, base.y + y as i32, z) || self.generation >= Generation::V7 {
                 continue;
             }
             self.sulfur_pool(blocks, x, y, z);
