@@ -26,9 +26,8 @@ impl Entities {
         if players.is_empty() {
             return;
         }
-        let mut state = category::SpawnState::new(&players, &self.mobs, |c| {
-            world.world_surface(c.x * 16 + 8, c.y * 16 + 8).is_some()
-        });
+        let mut state =
+            category::SpawnState::new(&players, &self.mobs, |c| world.has_world_surface(c.x * 16 + 8, c.y * 16 + 8));
         let enabled = MobCategory::SPAWNING.map(|c| {
             // `spawnEnemies` is spawn_mobs && spawn_monsters; Peaceful
             // monsters fail their own spawn rules. Ambient bats also run here.

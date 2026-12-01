@@ -543,6 +543,41 @@ fn water_view(b: Block) -> Block {
     if b.is_waterlogged() && !b.is_opaque() { Block::WATER } else { b }
 }
 
+/// [`mesh_region`]'s fast path (2026-11-30 performance work): per block
+/// state, whether its cell draws nothing in the face sweep (air and other
+/// invisible states that hold no fluid), whether it is a plain opaque cube
+/// (no fluid, no water, no model of its own), and whether, as a neighbour,
+/// it hides a plain cube's face (an opaque state as the sweep sees it,
+/// through [`water_view`]). Cells it settles are the ones the general path
+/// gives no quad and collects nothing for; everything else (fluids,
+/// waterlogged blocks, baked and detailed models) takes the general path.
+const SWEEP_SKIP: u8 = 1;
+const SWEEP_PLAIN: u8 = 2;
+const SWEEP_HIDES: u8 = 4;
+
+fn sweep_classes() -> &'static [u8] {
+    static CLASSES: std::sync::OnceLock<Box<[u8]>> = std::sync::OnceLock::new();
+    CLASSES.get_or_init(|| {
+        (0..crate::world::block::STATE_CAPACITY)
+            .map(|id| {
+                let b = Block(id as u16);
+                let plain = !b.is_waterlogged() && b.fluid().is_none();
+                let mut class = 0;
+                if plain && b.kind() == RenderKind::Invisible {
+                    class |= SWEEP_SKIP;
+                }
+                if plain && b.kind() == RenderKind::Opaque && !java_uv::cube_model(b) {
+                    class |= SWEEP_PLAIN;
+                }
+                if water_view(b).kind() == RenderKind::Opaque {
+                    class |= SWEEP_HIDES;
+                }
+                class
+            })
+            .collect()
+    })
+}
+
 /// The boxes of the shaped block `b` at region index `i`.
 fn shaped_boxes(blocks: &[Block], i: usize, b: Block) -> Boxes {
     let at = |d: glam::IVec3| {
@@ -762,6 +797,7 @@ fn mesh_region(r: &Region, foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE], origin: glam
     let mut model_cells: Vec<Option<&'static [java_uv::ModelFace]>> = Vec::new();
     // v1.0 second gap round R6: each shaped cell's baked Java faces, if any.
     let mut java_cells: Vec<Option<java_uv::JModel>> = Vec::new();
+    let classes = sweep_classes();
 
     for face in 0..6 {
         for (starts, quads) in face_start.iter_mut().zip(&out) {
@@ -783,6 +819,17 @@ fn mesh_region(r: &Region, foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE], origin: glam
                 let mut i = ridx(p[0], p[1], p[2]) as isize;
                 for uu in 0..CHUNK_SIZE {
                     let raw = blocks[i as usize];
+                    // Air, and a plain cube against an opaque neighbour:
+                    // no quad, nothing to collect.
+                    let class = classes[usize::from(raw.0)];
+                    if class & SWEEP_SKIP != 0
+                        || (class & SWEEP_PLAIN != 0
+                            && classes[usize::from(blocks[(i + sd) as usize].0)] & SWEEP_HIDES != 0)
+                    {
+                        mask[vv * CHUNK_SIZE + uu] = 0;
+                        i += su;
+                        continue;
+                    }
                     // Waterlogged blocks mesh as water here; their own model
                     // joins the other cross-shaped or shaped blocks (a leaf
                     // or root cube, or a bottom slab, as one box).
@@ -1364,6 +1411,23 @@ pub fn chunk_heights(data: &ChunkData, base_y: i32) -> [i16; CHUNK_SIZE * CHUNK_
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The sweep's fast path settles air and buried plain cubes only.
+    #[test]
+    fn sweep_classes_take_only_plain_cells() {
+        let class = |b: Block| sweep_classes()[usize::from(b.0)];
+        assert_eq!(class(Block::AIR), SWEEP_SKIP);
+        assert_eq!(class(Block::STONE), SWEEP_PLAIN | SWEEP_HIDES);
+        for b in [Block::WATER, Block::LAVA, Block::GLASS, Block::LEAVES] {
+            assert_eq!(class(b) & (SWEEP_SKIP | SWEEP_PLAIN), 0, "{b:?}");
+        }
+        for id in 0..crate::world::block::STATE_CAPACITY {
+            let b = Block(id as u16);
+            if class(b) & (SWEEP_SKIP | SWEEP_PLAIN) != 0 {
+                assert!(!b.is_waterlogged() && b.fluid().is_none(), "{b:?}");
+            }
+        }
+    }
 
     /// One corner of a quad, decoded the way `chunk.wgsl` does it.
     #[derive(Debug, Clone, Copy, PartialEq)]

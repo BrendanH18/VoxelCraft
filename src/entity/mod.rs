@@ -989,6 +989,10 @@ pub trait MobWorld: BlockSource {
     fn world_surface(&self, x: i32, z: i32) -> Option<i32> {
         self.surface(x, z)
     }
+    /// `world_surface(x, z).is_some()`, which a world may answer faster.
+    fn has_world_surface(&self, x: i32, z: i32) -> bool {
+        self.world_surface(x, z).is_some()
+    }
     /// Fully loaded 16-block columns eligible for the one-time generation pass.
     /// Synthetic worlds opt in explicitly rather than inventing new chunks every tick.
     fn generation_columns(&self, _visit: &mut dyn FnMut(glam::IVec2)) {}
@@ -1188,6 +1192,9 @@ impl MobWorld for World {
     }
     fn world_surface(&self, x: i32, z: i32) -> Option<i32> {
         self.world_surface_height(x, z)
+    }
+    fn has_world_surface(&self, x: i32, z: i32) -> bool {
+        World::has_world_surface(self, x, z)
     }
     fn light_settled(&self) -> bool {
         World::light_settled(self)
