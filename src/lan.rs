@@ -125,8 +125,9 @@ pub struct MapPacket {
     pub tracking: bool,
     pub unlimited: bool,
     pub locked: bool,
-    /// Kind, x, z and Java rotation of each marker.
-    pub decorations: Vec<(String, f64, f64, f32)>,
+    /// Kind, x, z, Java rotation and (v1.1 Track 1) name of each marker,
+    /// empty for none.
+    pub decorations: Vec<(String, f64, f64, f32, String)>,
     /// Java's `MapPatch`: the rectangle (x, z, width, height) of colours
     /// that changed, row by row, if any did.
     pub patch: Option<(u8, u8, u8, u8, Vec<u8>)>,
@@ -281,14 +282,15 @@ impl Packet {
                 out.extend_from_slice(&m.center.1.to_le_bytes());
                 out.push(u8::from(m.tracking) | u8::from(m.unlimited) << 1 | u8::from(m.locked) << 2);
                 out.extend_from_slice(&(m.decorations.len() as u16).to_le_bytes());
-                for (kind, x, z, rotation) in &m.decorations {
-                    if kind.len() > 32 {
+                for (kind, x, z, rotation, name) in &m.decorations {
+                    if kind.len() > 32 || name.len() > crate::inventory::STACK_NAME_MAX {
                         return Err(bad("invalid map marker"));
                     }
                     string(&mut out, kind);
                     out.extend_from_slice(&x.to_le_bytes());
                     out.extend_from_slice(&z.to_le_bytes());
                     out.extend_from_slice(&rotation.to_le_bytes());
+                    string(&mut out, name);
                 }
                 match &m.patch {
                     Some((x, z, w, h, colors)) => {
@@ -445,10 +447,11 @@ impl Packet {
                     let kind = r.text(32)?;
                     let (x, z) = (f64::from_le_bytes(r.take()?), f64::from_le_bytes(r.take()?));
                     let rotation = r.f32()?;
+                    let name = r.text(crate::inventory::STACK_NAME_MAX)?;
                     if !x.is_finite() || !z.is_finite() || !rotation.is_finite() {
                         return Err(bad("invalid map marker"));
                     }
-                    decorations.push((kind, x, z, rotation));
+                    decorations.push((kind, x, z, rotation, name));
                 }
                 let patch = match r.u8()? {
                     0 => None,
