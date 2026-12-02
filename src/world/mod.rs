@@ -2041,6 +2041,37 @@ impl World {
         }
     }
 
+    /// v1.1 Track 6 (AUT-02): Java's `getBlockState` on a chunk that isn't
+    /// loaded loads it there and then (`ServerChunkCache.getChunk(x, z,
+    /// FULL, true)` on the server thread): the chunk's record if it has
+    /// one, else the generator, run on this thread and installed as
+    /// streaming installs chunks (a streamed copy that arrives later is
+    /// dropped, and the chunk unloads with the next recentre if it lies
+    /// outside the keep range, as Java's leaves with its ticket). Returns
+    /// whether the chunk is loaded; a LAN replica loads nothing (its host
+    /// sends its chunks), nor does a row outside the dimension.
+    pub(crate) fn load_chunk_now(&mut self, pos: IVec3) -> bool {
+        if self.chunks.contains_key(&pos) {
+            return true;
+        }
+        if self.remote || !self.generator.dimension.chunk_rows().contains(&pos.y) {
+            return false;
+        }
+        if let Some(data) = self.saved.remove(&pos) {
+            self.insert_chunk(pos, data, true);
+        } else {
+            let record = self.regions.as_ref().and_then(|store| store.reader().read(pos));
+            match record {
+                Some(record) if record.blocks.is_some() => self.insert_record(pos, record),
+                record => {
+                    let chunk = GeneratedChunk::new(&self.generator, pos, self.generator.generate(pos));
+                    self.insert_generated(pos, chunk, record);
+                }
+            }
+        }
+        self.chunks.contains_key(&pos)
+    }
+
     /// v1.0 Track 3b: installs a chunk read from its region record, blocks
     /// and all. Its saved fire ticks are scheduled before the chunk's fires
     /// are scanned, so they keep their delays.

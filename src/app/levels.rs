@@ -342,13 +342,16 @@ impl Game {
         // v1.0 second gap round R15: falling anvils hurt mobs as stalactites do.
         self.mobs.entities.stalactite_hits(self.world.anvil_hits());
         if running {
-            self.world.tick_automation_entities(&mut self.mobs.entities);
+            self.world.tick_dispensed_entities_with(&mut self.mobs.entities, &mut []);
             self.tick_trial();
             self.tick_beacons();
             self.tick_conduits();
             self.tick_potent_sulfur();
             self.explode_anchors();
             self.update_mobs(dt);
+            // v1.1 Track 6 (AUT-02): the hoppers after the entities, before
+            // the moving blocks (Java's `tickBlockEntities`).
+            self.world.tick_hopper_entities(&mut self.mobs.entities);
             // R15c (AUT-02): the moving pistons after the entities (no
             // player is in this level); R15d (AUT-01b): the vibration
             // listeners first, with the entities' game events delivered.

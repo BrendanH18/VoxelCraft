@@ -995,8 +995,23 @@ impl World {
 
     /// [`World::tick_automation_entities`] with the players a dispenser can
     /// dress (v0.17 Track C2: `EquipmentDispenseItemBehavior` reaches
-    /// players too).
+    /// players too): [`World::tick_dispensed_entities_with`], then
+    /// [`World::tick_hopper_entities`], for callers that tick no entities
+    /// between them.
     pub fn tick_automation_entities_with(
+        &mut self,
+        entities: &mut crate::entity::Entities,
+        players: &mut [crate::entity::dispensed::DispenseTarget<'_>],
+    ) {
+        self.tick_dispensed_entities_with(entities, players);
+        self.tick_hopper_entities(entities);
+    }
+
+    /// v1.1 Track 6 (AUT-02): the entity work of this tick's block ticks
+    /// and block events (dispensers' and droppers' entities, crafters into
+    /// carts, sulfur cubes fed, bells rung), which Java does in those
+    /// phases, before the entities tick, so what they spawn moves this tick.
+    pub fn tick_dispensed_entities_with(
         &mut self,
         entities: &mut crate::entity::Entities,
         players: &mut [crate::entity::dispensed::DispenseTarget<'_>],
@@ -1087,9 +1102,18 @@ impl World {
         }
         output.clear();
         self.automation.output = output;
-        // Java ticks entities, then block entities: the hopper minecarts'
-        // own pickup and where the container carts are, then the hoppers,
-        // which meet carts where they stand now and items where they lie.
+        self.flush_redstone_changes();
+    }
+
+    /// v1.1 Track 6 (AUT-02): the hoppers' block-entity tick, which Java
+    /// runs in `tickBlockEntities` after the entities moved, with the
+    /// moving blocks: the game calls it after its entity pass and before
+    /// [`World::tick_moving_pistons`] (Java's tickers run in creation
+    /// order, and a moving block is created by this tick's block event,
+    /// after the hoppers already standing). First the hopper minecarts'
+    /// own pickup and where the container carts are, then the hoppers,
+    /// which meet carts where they stand now and items where they lie.
+    pub fn tick_hopper_entities(&mut self, entities: &mut crate::entity::Entities) {
         self.exchange_minecarts(entities);
         if self.automation.hopper_phase == self.redstone.tick + 1 {
             self.finish_hopper_moves(entities);
@@ -1484,13 +1508,17 @@ mod tests {
         assert_eq!(w.get_block(P), Some(r::PISTON));
     }
     #[test]
-    fn unloaded_destination_stops_push_and_saved_motion_finishes_without_duplication() {
+    fn unloaded_destination_loads_and_saved_motion_finishes_without_duplication() {
         let mut w = world();
+        // v1.1 Track 6 (AUT-02): the head's cell is in an unloaded chunk,
+        // which Java's `getBlockState` loads (it used to stop the push).
         let p = IVec3::new(super::super::chunk::CHUNK_SIZE_I - 1, 145, 8);
+        assert!(!w.is_loaded(p + IVec3::X));
         put(&mut w, p, r::piston(2, false, false));
         put(&mut w, p - IVec3::X, r::REDSTONE_BLOCK);
         ticks(&mut w, 3);
-        assert_eq!(w.get_block(p), Some(r::piston(2, false, false)));
+        assert!(w.is_loaded(p + IVec3::X), "the push loaded the chunk ahead");
+        assert_eq!(w.get_block(p), Some(r::piston(2, false, true)));
         put(&mut w, P, r::piston(2, true, false));
         put(&mut w, P + IVec3::X, Block::GOLD_BLOCK);
         put(&mut w, P - IVec3::X, r::REDSTONE_BLOCK);
@@ -1587,6 +1615,49 @@ mod tests {
         let save = w.automation_to_string();
         w.load_automation(&save);
         assert_eq!(w.automation.cooldown.get(&P), Some(&8));
+    }
+    /// v1.1 Track 6 (AUT-02): Java ticks hoppers in `tickBlockEntities`,
+    /// after the entities moved, so an item falling into a hopper's
+    /// `SUCK_AABB` this tick is taken this tick. The game's split pass:
+    /// dispensing before the entities, the hoppers after them; ticked the
+    /// old way round (hoppers first), the item waits a tick.
+    #[test]
+    fn hoppers_take_items_where_this_ticks_entity_pass_left_them() {
+        let ctx = crate::entity::Ctx {
+            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
+            players: vec![],
+            daylight: 1.0,
+            spawning: false,
+            raining: false,
+            dimension: crate::world::terrain::Dimension::Overworld,
+        };
+        for java_order in [true, false] {
+            let mut w = world();
+            put(&mut w, P, r::hopper(4, false));
+            let mut e = crate::entity::Entities::new(7);
+            let mut rng = crate::entity::Rng::new(7);
+            // Just over the pickup box (two blocks up), falling into it.
+            let at = P.as_dvec3() + DVec3::new(0.5, 2.02, 0.5);
+            e.items.push(crate::entity::ItemEntity::new(
+                Stack::new(Item::DIAMOND, 1),
+                at,
+                DVec3::new(0.0, -4.0, 0.0),
+                0.0,
+                &mut rng,
+            ));
+            w.tick_redstone();
+            if java_order {
+                w.tick_dispensed_entities_with(&mut e, &mut []);
+                e.update(0.05, &w, &ctx);
+                w.tick_hopper_entities(&mut e);
+            } else {
+                w.tick_automation_entities(&mut e);
+                e.update(0.05, &w, &ctx);
+            }
+            assert!(e.items.first().is_none_or(|i| i.pos.y < at.y), "it fell into the box");
+            let taken = w.chest(P).unwrap().slots[0];
+            assert_eq!(taken.is_some(), java_order, "taken in the tick it arrived: {taken:?}");
+        }
     }
     #[test]
     fn automation_container_capacity_and_fullness_survive_save_and_family_replacement() {

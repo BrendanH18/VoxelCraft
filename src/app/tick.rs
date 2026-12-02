@@ -507,9 +507,9 @@ impl Game {
             for bot in self.agents.players.values_mut().filter(|b| b.active) {
                 players.push(target(&mut bot.agent.session));
             }
-            self.world.tick_automation_entities_with(&mut self.mobs.entities, &mut players);
+            self.world.tick_dispensed_entities_with(&mut self.mobs.entities, &mut players);
         } else {
-            self.world.tick_automation_entities(&mut self.mobs.entities);
+            self.world.tick_dispensed_entities_with(&mut self.mobs.entities, &mut []);
         }
         self.tick_trial();
         self.tick_beacons();
@@ -522,6 +522,10 @@ impl Game {
         self.take_pearl_tickets();
         self.apply_raid_outcomes();
         self.update_items();
+        // v1.1 Track 6 (AUT-02): the hoppers' block-entity tick after the
+        // entities moved (Java's `tickBlockEntities`), before the moving
+        // blocks this tick's block events made.
+        self.world.tick_hopper_entities(&mut self.mobs.entities);
         // v0.17 Track B, R15c (AUT-02): `tickBlockEntities` after the
         // entities moved: each moving block advances and pushes and launches
         // the players and entities it meets
