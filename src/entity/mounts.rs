@@ -1408,13 +1408,17 @@ pub(super) fn control<W: super::MobWorld + ?Sized>(
     ctx: &super::Ctx,
     rng: &mut Rng,
 ) -> Option<(Option<DVec3>, f64)> {
-    if mob.kind == MobKind::HappyGhast || super::nautilus::is_nautilus(mob.kind) {
-        // Flying and swimming mounts travel in their own Java ticks
-        // (`happy_ghast`, `nautilus`); a steering rider replaces their AI.
+    // v1.2 Track 2c: a happy ghast's goals run while a player rides it (a
+    // player passenger leaves the control flags enabled); its Java tick
+    // replaces their movement with the ridden travel (`happy_ghast`).
+    if mob.kind == MobKind::HappyGhast {
+        return None;
+    }
+    if super::nautilus::is_nautilus(mob.kind) {
+        // Swimming mounts travel in their own Java ticks (`nautilus`); a
+        // steering rider replaces their AI.
         mob.mount.as_ref()?;
-        let steered =
-            if mob.kind == MobKind::HappyGhast { mob.happy_ghast_controlled() } else { mob.nautilus_controlled() };
-        return (steered && mob.alive()).then_some((None, 0.));
+        return (mob.nautilus_controlled() && mob.alive()).then_some((None, 0.));
     }
     let s = mob.mount.as_mut()?;
     if mob.health <= 0.0 {

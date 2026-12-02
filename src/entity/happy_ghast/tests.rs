@@ -365,3 +365,168 @@ fn waterlogged_dried_ghasts_hydrate_and_hatch_a_ghastling_facing_their_way() {
     w.tick_redstone();
     assert_eq!(w.get_block(q).and_then(dried_ghast::decode).map(|s| s.hydration), Some(1));
 }
+
+/// v1.2 Track 2c: `HappyGhast.registerGoals` (Java 26.3) on the shared
+/// selector.
+#[test]
+fn adult_goal_table_matches_register_goals() {
+    assert_eq!(GOALS, [Goal::Float, Goal::Tempt, Goal::RandomFloat]);
+    let specs: Vec<_> = GOAL_SPECS.iter().map(|s| (s.priority, s.flags, s.every_tick, s.interruptable)).collect();
+    use crate::entity::mob::selector::{JUMP, LOOK, MOVE};
+    assert_eq!(specs, [(3, JUMP, true, true), (4, MOVE | LOOK, false, true), (5, MOVE, false, true)]);
+}
+
+/// Ticks one mob's AI and movement `n` times through the entity update.
+fn run(e: &mut Entities, world: &Grid, c: &Ctx, n: usize) {
+    for _ in 0..n {
+        e.update(0.05, world, c);
+    }
+}
+
+/// The tempt goal (`TemptGoal.ForNonPathfinders(1.0, …, false, 7.0)`)
+/// takes the nearest player holding a snowball within 16 blocks, looks at
+/// them and wants a point between itself and their eyes; within 7 blocks
+/// it waits. Once the player lets go it stops and calms down for
+/// `reducedTickDelay(100)` updates, in which no snowball tempts it.
+#[test]
+fn tempt_goal_follows_a_snowball_waits_close_and_calms_down() {
+    let world = Grid::flat(0);
+    let mut m = Mob::new(MobKind::HappyGhast, DVec3::new(0.5, 80.0, 0.5), 0.0);
+    let mut rng = crate::entity::Rng::new(4);
+    let mut p = Target::new(PlayerId(3), DVec3::new(12.5, 80.0, 0.5), true);
+    p.held_item = Some(Item::SNOWBALL);
+    let far = Target::new(PlayerId(4), DVec3::new(30.5, 80.0, 0.5), true);
+    let mut c = ctx(vec![far, p]);
+    for _ in 0..4 {
+        m.happy_ghast_think(0.05, &world, &c, &mut rng);
+    }
+    let h = m.happy_ghast.as_ref().unwrap();
+    assert!(h.running(Goal::Tempt) && !h.running(Goal::RandomFloat));
+    assert_eq!(h.tempt, Some(PlayerId(3)));
+    let eye = p.eye();
+    assert_eq!(m.move_ctl.look, Some(eye));
+    let wanted = m.move_ctl.wanted.expect("a point toward the player");
+    let along = (wanted - m.pos).normalize();
+    assert!((along - (eye - m.pos).normalize()).length() < 1e-9, "on the line to the eyes");
+    // Within the stop distance it waits (`setWait`).
+    c.players[1].pos = DVec3::new(6.5, 80.0, 0.5);
+    for _ in 0..2 {
+        m.happy_ghast_think(0.05, &world, &c, &mut rng);
+    }
+    assert!(m.happy_ghast.as_ref().unwrap().running(Goal::Tempt));
+    assert_eq!(m.move_ctl.wanted, None);
+    // The snowball goes away: the goal stops and calms down.
+    c.players[1].held_item = None;
+    for _ in 0..2 {
+        m.happy_ghast_think(0.05, &world, &c, &mut rng);
+    }
+    let h = m.happy_ghast.as_ref().unwrap();
+    assert!(!h.running(Goal::Tempt));
+    assert_eq!(m.move_ctl.look, None);
+    c.players[1].held_item = Some(Item::SNOWBALL);
+    for _ in 0..90 {
+        m.happy_ghast_think(0.05, &world, &c, &mut rng);
+        assert!(!m.happy_ghast.as_ref().unwrap().running(Goal::Tempt), "calming down");
+    }
+    for _ in 0..20 {
+        m.happy_ghast_think(0.05, &world, &c, &mut rng);
+    }
+    assert!(m.happy_ghast.as_ref().unwrap().running(Goal::Tempt), "tempted again after 50 updates");
+    // An adult without a harness follows a harness too.
+    let harness_item = harness(DyeColor::Blue);
+    c.players[1].held_item = Some(harness_item);
+    assert!(tempted_by(&m, harness_item));
+    for _ in 0..2 {
+        m.happy_ghast_think(0.05, &world, &c, &mut rng);
+    }
+    assert!(m.happy_ghast.as_ref().unwrap().running(Goal::Tempt));
+}
+
+/// `HappyGhastFloatGoal`: in water deeper than its jump threshold it jumps
+/// (`jumpInLiquid`) four ticks in five, but not on a still timeout.
+#[test]
+fn float_goal_jumps_in_water_but_not_on_a_still_timeout() {
+    let mut world = Grid::flat(0);
+    for x in -3..=3 {
+        for y in 60..=66 {
+            for z in -3..=3 {
+                world.set(IVec3::new(x, y, z), Block::WATER);
+            }
+        }
+    }
+    let mut e = Entities::new(3);
+    let i = adult(&mut e, DVec3::new(0.5, 61.0, 0.5));
+    let c = ctx(Vec::new());
+    assert!(e.mobs[i].happy_ghast_float_goal_can_use(&world));
+    run(&mut e, &world, &c, 4);
+    assert!(e.mobs[i].happy_ghast.as_ref().unwrap().running(Goal::Float));
+    // The jump it asks is `jumpInLiquid`'s 0.04 up, before the water's
+    // 0.8 drag.
+    let mut m = Mob::new(MobKind::HappyGhast, DVec3::new(0.5, 61.0, 0.5), 0.0);
+    m.jump = true;
+    let mut dm = DVec3::ZERO;
+    m.happy_ghast_tick(&world, &mut dm, &mut crate::entity::Rng::new(1));
+    assert!((dm.y - f64::from(0.04_f32) * 0.8).abs() < 1e-9, "{}", dm.y);
+    assert!(!m.jump);
+    e.mobs[i].happy_ghast.as_mut().unwrap().still_timeout = MAX_STILL_TIMEOUT;
+    assert!(!e.mobs[i].happy_ghast_float_goal_can_use(&world));
+    run(&mut e, &world, &c, 2);
+    assert!(!e.mobs[i].happy_ghast.as_ref().unwrap().running(Goal::Float));
+}
+
+/// Ghastlings run their brain with no goals (`babyGhastSetup`); growing up
+/// registers the adult's goals afresh (`adultGhastSetup`), and a loaded
+/// adult registers them again (goals aren't saved).
+#[test]
+fn ghastlings_have_no_goals_and_adults_register_them() {
+    let world = Grid::flat(0);
+    let mut rng = crate::entity::Rng::new(8);
+    let c = ctx(Vec::new());
+    let mut m = Mob::new(MobKind::HappyGhast, DVec3::new(0.5, 80.0, 0.5), 0.0);
+    m.happy_ghast_think(0.05, &world, &c, &mut rng);
+    assert!(m.happy_ghast.as_ref().unwrap().goals_registered);
+    assert!(m.happy_ghast.as_ref().unwrap().running(Goal::RandomFloat), "floats off at once");
+    assert!(m.move_ctl.wanted.is_some());
+    m.baby = true;
+    m.age = -100;
+    m.happy_ghast_think(0.05, &world, &c, &mut rng);
+    let h = m.happy_ghast.as_ref().unwrap();
+    assert!(!h.goals_registered && !h.sel.any_running(), "removeAllGoals");
+    m.baby = false;
+    m.age = 0;
+    m.move_ctl.wanted = None;
+    m.happy_ghast_think(0.05, &world, &c, &mut rng);
+    assert!(m.happy_ghast.as_ref().unwrap().running(Goal::RandomFloat));
+    // Saved and loaded: the goal state starts afresh.
+    let mut e = Entities::new(9);
+    let i = adult(&mut e, DVec3::new(0.5, 80.0, 0.5));
+    run(&mut e, &world, &c, 3);
+    assert!(e.mobs[i].happy_ghast.as_ref().unwrap().goals_registered);
+    let mut restored = Entities::new(10);
+    restored.load_nether_mobs(&e.nether_mobs_to_string());
+    let g = restored.mobs.iter().find(|m| m.kind == MobKind::HappyGhast).unwrap();
+    assert!(!g.happy_ghast.as_ref().unwrap().goals_registered);
+    run(&mut restored, &world, &c, 1);
+    let g = restored.mobs.iter().find(|m| m.kind == MobKind::HappyGhast).unwrap();
+    assert!(g.happy_ghast.as_ref().unwrap().goals_registered);
+}
+
+/// A player aboard leaves the control flags enabled, so the goals keep
+/// running while ridden; the rider's travel replaces their movement.
+#[test]
+fn goals_run_while_ridden_and_the_rider_steers() {
+    let world = Grid::flat(0);
+    let mut e = Entities::new(5);
+    let i = harnessed(&mut e, DVec3::new(0.5, 80.0, 0.5));
+    e.mobs[i].happy_ghast.as_mut().unwrap().ticks = 100;
+    assert!(e.board_happy_ghast(i, PlayerId::HOST));
+    e.mobs[i].happy_ghast.as_mut().unwrap().still_timeout = 0;
+    let mut p = Target::new(PlayerId(9), DVec3::new(10.5, 80.0, 0.5), true);
+    p.held_item = Some(Item::SNOWBALL);
+    let c = ctx(vec![p]);
+    let start = e.mobs[i].pos;
+    run(&mut e, &world, &c, 40);
+    assert!(e.mobs[i].happy_ghast_controlled());
+    assert!(e.mobs[i].happy_ghast.as_ref().unwrap().running(Goal::Tempt), "the goals run");
+    assert!(e.mobs[i].pos.distance(start) < 1e-6, "no input, no travel: {:?}", e.mobs[i].pos - start);
+}
