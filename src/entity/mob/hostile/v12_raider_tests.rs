@@ -268,8 +268,12 @@ fn an_evokers_casting_goal_holds_it_while_a_spell_is_cast() {
     let at = m.pos;
     while e.mobs[ev].illager.as_ref().unwrap().casting_spell() {
         e.update(0.05, &world, &c);
-        // (Summoned vexes may jostle it; it walks nowhere itself.)
-        assert!(e.mobs[ev].pos.with_y(0.0).distance(at.with_y(0.0)) < 0.25, "it stands while casting");
+        // It walks nowhere itself. Once its vexes are summoned they push it
+        // (`Entity.push`), and Java's `travel` carries that push on
+        // (v1.2 Track 3), so only the time before the summon is checked.
+        if !e.mobs.iter().any(|m| m.kind == MobKind::Vex) {
+            assert!(e.mobs[ev].pos.with_y(0.0).distance(at.with_y(0.0)) < 1e-9, "it stands while casting");
+        }
     }
     for _ in 0..2 {
         e.update(0.05, &world, &c);
