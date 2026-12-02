@@ -12,7 +12,7 @@ use glam::{DVec3, IVec3};
 use super::PlayerId;
 #[cfg(test)]
 use super::villager::Profession;
-use super::{Ctx, Entities, EntityEvent, MobKind, MobSound, MobWorld};
+use super::{Ctx, Entities, EntityEvent, MobKind, MobWorld};
 #[cfg(test)]
 use crate::simulation::difficulty::Difficulty;
 use crate::world::block::{Block, Facing};
@@ -72,13 +72,6 @@ pub fn iron_damage(rng: &mut super::Rng) -> f32 {
     7.5 + rng.next_int(15) as f32
 }
 
-/// `NeutralMob.isAngryAt`: only the persistent target. A golem angry at
-/// every player (`universal_anger`) has one picked in `neutral` first.
-fn anger_target<'a>(mob: &super::Mob, ctx: &'a Ctx) -> Option<&'a super::Target> {
-    let owner = mob.angry_player?;
-    ctx.players.iter().find(|p| p.id == owner && p.alive && p.targetable)
-}
-
 const GOLEM_RANGE: f64 = 16.0;
 
 /// v1.0 second gap round R13: `SpawnUtil.Strategy.LEGACY_IRON_GOLEM`: not
@@ -112,7 +105,7 @@ pub(super) const GOLEM_SLEEP_TICKS: i64 = 24000;
 const GOLEM_BOX_XZ: f64 = 10.6;
 const GOLEM_BOX_Y: f64 = 11.95;
 /// Java `DefendVillageTargetGoal`: villagers this unpopular with a player make it a target.
-const HOSTILE_REPUTATION: i16 = -100;
+pub(super) const HOSTILE_REPUTATION: i16 = -100;
 
 /// Remove a finished pumpkin pattern and spawn the golem that was built.
 pub fn finish_golems(world: &mut crate::world::World, entities: &mut Entities) {
@@ -183,50 +176,8 @@ fn finish_copper_pattern(world: &mut crate::world::World, entities: &mut Entitie
 }
 
 impl Entities {
-    /// Java `DefendVillageTargetGoal.canUse`: a wild iron golem targets a player within
-    /// `inflate(10, 8, 10)` of itself whom a villager in that box rates at -100 or worse.
-    fn reputation_foe<'a>(&self, i: usize, ctx: &'a Ctx) -> Option<&'a super::Target> {
-        let golem = &self.mobs[i];
-        if golem.kind != MobKind::IronGolem || golem.built || !golem.alive() {
-            return None;
-        }
-        let shape = golem.shape();
-        let reach = DVec3::new(10.0 + shape.half_width, 8.0, 10.0 + shape.half_width);
-        let low = golem.pos - reach;
-        let high = golem.pos + DVec3::new(reach.x, shape.height + 8.0, reach.z);
-        let inside = |p: DVec3| p.cmpge(low).all() && p.cmple(high).all();
-        let mut foe = None;
-        self.mob_index.visit(golem.pos, 11.0, |j| {
-            let m = &self.mobs[j];
-            let (true, true, Some(v)) = (m.kind == MobKind::Villager, m.alive() && inside(m.pos), &m.villager) else {
-                return;
-            };
-            for p in &ctx.players {
-                if p.targetable
-                    && p.alive
-                    && inside(p.pos)
-                    && v.reputation_of(p.id) <= HOSTILE_REPUTATION
-                    && foe.is_none_or(|f: &super::Target| {
-                        p.pos.distance_squared(golem.pos) < f.pos.distance_squared(golem.pos)
-                    })
-                {
-                    foe = Some(p);
-                }
-            }
-        });
-        foe
-    }
-
-    /// The player an iron golem is set on: an unpopular one first, then whoever hit it.
-    fn player_foe<'a>(&self, i: usize, ctx: &'a Ctx) -> Option<&'a super::Target> {
-        self.reputation_foe(i, ctx).or_else(|| {
-            let m = &self.mobs[i];
-            if m.angry_at_player() { anger_target(m, ctx) } else { None }
-        })
-    }
-
-    /// Point iron golems at monsters near villagers, or at a player who hit them.
-    /// Built golems never retaliate against players.
+    /// Point zombies at villagers. v1.2 Track 2: iron golems choose their
+    /// targets on their own target selector (`mob::hostile::golem`).
     pub(super) fn assign_hunts(&mut self, ctx: &Ctx) {
         self.mob_index.rebuild(&self.mobs);
         for i in 0..self.mobs.len() {
@@ -239,14 +190,6 @@ impl Entities {
                 None
             } else {
                 match m.kind {
-                    MobKind::IronGolem if self.player_foe(i, ctx).is_some() => self
-                        .player_foe(i, ctx)
-                        .filter(|p| p.pos.distance_squared(pos) < GOLEM_RANGE * GOLEM_RANGE)
-                        .map(|p| (p.pos, p.eye_height())),
-                    MobKind::IronGolem => self
-                        .mob_index
-                        .nearest(&self.mobs, pos, GOLEM_RANGE, |o| o.kind.is_hostile() && o.kind != MobKind::Creeper)
-                        .map(|j| (self.mobs[j].pos, self.mobs[j].eye_height())),
                     // R12e: the drowned's villager goal is on its table.
                     MobKind::Zombie | MobKind::Husk | MobKind::ZombieVillager => self
                         .mob_index
@@ -267,8 +210,9 @@ impl Entities {
         }
     }
 
-    /// Land the swings `think` asked for. Angry golems hit players; the rest hit monsters.
-    pub(super) fn resolve_strikes(&mut self, ctx: &Ctx, events: &mut Vec<EntityEvent>) {
+    /// Land the swings `think` asked for (v1.2 Track 2: an iron golem's
+    /// hits are its `MeleeAttackGoal`'s, `mob::hostile::golem`).
+    pub(super) fn resolve_strikes(&mut self, _ctx: &Ctx, events: &mut Vec<EntityEvent>) {
         let n = self.mobs.len();
         for i in 0..n {
             if !self.mobs[i].strike || !self.mobs[i].alive() {
@@ -281,40 +225,6 @@ impl Entities {
                 self.enderman_strike(i, events);
                 continue;
             }
-            if kind == MobKind::IronGolem
-                && let Some(player) = self.player_foe(i, ctx)
-                && player.pos.distance_squared(pos) < 9.0
-            {
-                let dir = (player.pos - pos).normalize_or_zero();
-                events.push(EntityEvent::PlayerHit {
-                    // v1.0 second gap round R3: `IronGolem.doHurtTarget`:
-                    // `hurtServer`'s push, then, for a hit that landed,
-                    // `0.4F * max(0, 1 - knockback_resistance)` blocks a tick
-                    // added upward (a `Throw` with no horizontal part and
-                    // `strength 1 * lift 0.8 * 0.5`).
-                    java: Some(crate::knockback::Hit {
-                        pushes: [Some(crate::knockback::Push::hurt(pos, player.pos)), None],
-                        punch: None,
-                        throw: Some(crate::knockback::Throw {
-                            strength: 1.0,
-                            dx: 0.0,
-                            dz: 0.0,
-                            turn: 0.0,
-                            reach: 0.0,
-                            lift: 0.8,
-                        }),
-                    }),
-                    player: player.id,
-                    damage: iron_damage(&mut self.rng),
-                    knockback: (dir * 6.0 + DVec3::Y * 8.0).as_vec3(),
-                    cause: crate::simulation::damage::Cause::mob("was slain by an iron golem")
-                        .by(Some(super::trident::Owner::Mob(self.mobs[i].uid))),
-                });
-                // R16c: `doHurtTarget`'s `IRON_GOLEM_ATTACK` (1, 1).
-                events
-                    .push(EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::IronGolemAttack), pos });
-                continue;
-            }
             if kind.is_zombie() {
                 let bitten = self.mob_index.nearest(&self.mobs, pos, 1.5, |m| m.kind == MobKind::Villager);
                 if let Some(j) = bitten {
@@ -322,15 +232,6 @@ impl Entities {
                 }
                 continue;
             }
-            let victim = (kind == MobKind::IronGolem)
-                .then(|| {
-                    self.mob_index.nearest(&self.mobs, pos, 3.0, |m| m.kind.is_hostile() && m.kind != MobKind::Creeper)
-                })
-                .flatten();
-            let Some(j) = victim else { continue };
-            let damage = iron_damage(&mut self.rng);
-            self.hit_mob(i, j, damage, 8.0, events);
-            events.push(EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::IronGolemAttack), pos });
         }
     }
 
@@ -712,13 +613,49 @@ mod tests {
         e.spawn(MobKind::IronGolem, DVec3::new(0.5, 1.0, 0.5));
         e.spawn(MobKind::Zombie, DVec3::new(2.0, 1.0, 0.5));
         e.spawn(MobKind::Villager, DVec3::new(4.0, 1.0, 0.5));
-        let events = e.update(0.05, &world, &ctx(DVec3::new(40.0, 1.0, 0.5), false));
+        // v1.2 Track 2: the golem's mob target goal rolls one in
+        // `reducedTickDelay(5)` each full update, then its melee goal hits.
+        // By night, so the zombie isn't burning (a hit inside its hurt
+        // cooldown takes no knockback).
+        let night = Ctx {
+            daylight: 0.0,
+            spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
+            ..ctx(DVec3::new(40.0, 1.0, 0.5), false)
+        };
+        let mut events = Vec::new();
+        let swung = |ev: &[EntityEvent]| {
+            ev.iter().any(|x| {
+                matches!(
+                    x,
+                    EntityEvent::Sound {
+                        sound: crate::entity::MobSound::Event(crate::event_cues::Cue::IronGolemAttack),
+                        ..
+                    }
+                )
+            })
+        };
+        for _ in 0..80 {
+            events = e.update(0.05, &world, &night);
+            if swung(&events) {
+                break;
+            }
+            e.mobs[1].pos = DVec3::new(2.0, 0.0, 0.5);
+        }
+        assert!(swung(&events), "the golem swung at the zombie");
         assert!(e.mobs[1].health < MobKind::Zombie.max_health(), "zombie health {}", e.mobs[1].health);
-        // `IronGolem.doHurtTarget` scales its 0.4 lift by `1 - knockback
-        // resistance`, which a zombie's spawn bonus raises by up to 0.05.
-        let lift = 8.0 * (1.0 - e.mobs[1].knockback_resistance());
-        assert!(lift < 8.0 && e.mobs[1].vel.y >= lift - 1e-9, "knockup {} for {lift}", e.mobs[1].vel.y);
         assert!(events.iter().all(|ev| !matches!(ev, EntityEvent::PlayerHit { .. })));
+        // `IronGolem.doHurtTarget`'s 0.4 lift (less the zombie's knockback
+        // resistance) throws it well clear of the ground. v1.2 Track 2: the
+        // hit is now the melee goal's, so it is read over the next ticks.
+        let ground = 0.0;
+        let mut top = e.mobs[1].pos.y;
+        let mut trace = vec![(e.mobs[1].pos.y, e.mobs[1].vel.y, e.mobs[1].health)];
+        for _ in 0..8 {
+            e.update(0.05, &world, &night);
+            top = top.max(e.mobs[1].pos.y);
+            trace.push((e.mobs[1].pos.y, e.mobs[1].vel.y, e.mobs[1].health));
+        }
+        assert!(top - ground > 0.5, "knocked up {} blocks: {trace:?}", top - ground);
         let before = e.mobs[0].health;
         e.mobs[0].vel = DVec3::ZERO;
         e.attack(0, DVec3::X, 1.0);

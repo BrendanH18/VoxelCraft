@@ -748,6 +748,12 @@ fn a_swept_iron_golem_turns_on_the_attacker_not_the_host() {
     charge(&mut s, 20);
     s.attack(0, &w, &mut e, false).unwrap();
     assert!(lost_kind(&e, golem) > 0.0, "the golem was swept");
+    // v1.2 Track 2: the golem's `HurtByTargetGoal` takes the hit on its next
+    // full update, and `updatePersistentAnger` the target on the tick after.
+    let ctx = Ctx { players: vec![MobTarget::new(PlayerId(3), s.player.pos, true)], ..night(DVec3::ZERO) };
+    for _ in 0..2 {
+        e.update(0.05, &w, &ctx);
+    }
     assert_eq!(e.mobs[golem].angry_at(), Some(PlayerId(3)));
 }
 

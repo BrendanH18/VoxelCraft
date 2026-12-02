@@ -66,11 +66,13 @@ mod cube;
 mod drowned;
 mod enderman;
 mod fiery;
+mod golem;
 mod witch;
 pub(crate) use cube::CubeGoals;
 pub(crate) use drowned::DrownedGoals;
 pub(crate) use enderman::{EndermanGoals, holdable_blocks};
 pub(crate) use fiery::FieryGoals;
+pub(crate) use golem::GolemGoals;
 pub(crate) use witch::WitchGoals;
 
 /// The goals these tables register.
@@ -172,6 +174,8 @@ pub(crate) enum G {
     /// [`spell_goals`](crate::entity::illager::spell_goals), a
     /// `SpellcasterUseSpellGoal`.
     UseSpell(u8),
+    /// v1.2 Track 2: the iron golem's own goal `i` ([`golem`]).
+    Golem(u8),
 }
 
 /// The target goals these tables register.
@@ -206,6 +210,14 @@ pub(crate) enum T {
     /// (`NearestAttackableTargetGoal<LivingEntity>(0, mustSee, mustReach,
     /// attackable)`; only a Johnny's starts).
     Johnny,
+    /// v1.2 Track 2: `DefendVillageTargetGoal`.
+    DefendVillage,
+    /// v1.2 Track 2: `NearestAttackableTargetGoal<Player>(10, mustSee,
+    /// isAngryAt)` (the iron golem's).
+    AngryPlayers,
+    /// v1.2 Track 2: `NearestAttackableTargetGoal<Mob>(5, mustSee false,
+    /// Enemy and not a creeper)` (the iron golem's).
+    GolemEnemies,
 }
 
 const SKELETON: [G; 8] =
@@ -510,6 +522,28 @@ const RAVAGER_SPECS: [Spec; 10] = [
 ];
 const RAVAGER_T: [T; 4] = [T::HurtBy, T::Players, T::Villagers, T::Golems];
 const RAVAGER_T_SPECS: [Spec; 4] = [spec(2, TARGET), spec(3, TARGET), spec(4, TARGET), spec(4, TARGET)];
+// v1.2 Track 2: `IronGolem.registerGoals`.
+const IRON_GOLEM: [G; 7] = [
+    G::Melee,
+    G::Golem(golem::TOWARDS_TARGET),
+    G::Golem(golem::BACK_TO_VILLAGE),
+    G::Golem(golem::VILLAGE_STROLL),
+    G::Golem(golem::OFFER_FLOWER),
+    G::Look,
+    G::RandomLook,
+];
+const IRON_GOLEM_SPECS: [Spec; 7] = [
+    every_tick(1, MOVE | LOOK),
+    spec(2, MOVE),
+    spec(2, MOVE),
+    spec(4, MOVE),
+    spec(5, MOVE | LOOK),
+    spec(7, LOOK),
+    every_tick(8, MOVE | LOOK),
+];
+const IRON_GOLEM_T: [T; 5] = [T::DefendVillage, T::HurtBy, T::AngryPlayers, T::GolemEnemies, T::ResetAnger];
+const IRON_GOLEM_T_SPECS: [Spec; 5] =
+    [spec(1, TARGET), spec(2, TARGET), spec(3, TARGET), spec(3, TARGET), spec(4, TARGET)];
 
 const SKELETON_T: [T; 4] = [T::HurtBy, T::Players, T::Golems, T::BabyTurtles];
 const SKELETON_T_SPECS: [Spec; 4] = [spec(1, TARGET), spec(2, TARGET), spec(3, TARGET), spec(3, TARGET)];
@@ -548,6 +582,7 @@ fn table(kind: MobKind) -> Option<(&'static [G], &'static [Spec])> {
         K::Evoker => (&EVOKER, &EVOKER_SPECS),
         K::Illusioner => (&ILLUSIONER, &ILLUSIONER_SPECS),
         K::Ravager => (&RAVAGER, &RAVAGER_SPECS),
+        K::IronGolem => (&IRON_GOLEM, &IRON_GOLEM_SPECS),
         _ => return None,
     })
 }
@@ -569,6 +604,7 @@ fn targets(kind: MobKind) -> (&'static [T], &'static [Spec]) {
         K::Vindicator => (&VINDICATOR_T, &VINDICATOR_T_SPECS),
         K::Pillager | K::Evoker | K::Illusioner => (&ILLAGER_T, &ILLAGER_T_SPECS),
         K::Ravager => (&RAVAGER_T, &RAVAGER_T_SPECS),
+        K::IronGolem => (&IRON_GOLEM_T, &IRON_GOLEM_T_SPECS),
         _ => (&SKELETON_T, &SKELETON_T_SPECS),
     }
 }
@@ -609,6 +645,8 @@ fn melee_traits(kind: MobKind) -> (f64, bool) {
         // `SpiderAttackGoal`: `super(mob, 1.0, true)`; v1.2 Track 1: the
         // ravager's `MeleeAttackGoal(this, 1.0, true)`.
         MobKind::Spider | MobKind::CaveSpider | MobKind::Ravager => (1.0, true),
+        // v1.2 Track 2: `IronGolem`'s `MeleeAttackGoal(this, 1.0, true)`.
+        MobKind::IronGolem => (1.0, true),
         _ => (1.0, false),
     }
 }
@@ -752,6 +790,8 @@ pub(crate) struct HostileGoals {
     /// R12e: the iron golems near a slime or magma cube, which its `push`
     /// hurts when they touch.
     pub(crate) nearby_golems: Vec<(u32, View)>,
+    /// v1.2 Track 2: the iron golem's goal state and what it senses.
+    pub(crate) golem: GolemGoals,
 }
 
 /// A target's view: where it is, its eyes and box, whether it lives.
@@ -1002,6 +1042,13 @@ impl Mob {
             };
             return (self.follow_path(world, speed, false), speed);
         }
+        // v1.2 Track 2: the iron golem's walking goals.
+        if self.kind == MobKind::IronGolem
+            && let Some(i) = sel.holder(MOVE)
+            && let G::Golem(g) = slots[i]
+        {
+            return self.golem_walk(world, g);
+        }
         if running(G::Stroll) || running(G::Merge) || running(G::TowardsHome) {
             let speed = self.goal_speed(stroll_modifier(self.kind));
             return (self.follow_path(world, speed, false), speed);
@@ -1095,6 +1142,11 @@ impl Mob {
         {
             self.hostile_goals_mut().next_attack = 20;
             self.attack_cooldown = 1.0;
+            // v1.2 Track 2: `IronGolem.doHurtTarget`.
+            if self.kind == MobKind::IronGolem {
+                self.golem_hit(foe, ctx, rng, events);
+                return (wish, speed);
+            }
             let dir = (v.pos - self.pos).with_y(0.0).normalize_or(DVec3::X);
             match foe {
                 Foe::Player(id) => {
@@ -1450,6 +1502,7 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             G::Crossbow => self.m.crossbow_can_use(ctx),
             G::CastSpell => self.m.casting_can_use(),
             G::UseSpell(k) => self.m.spell_can_use(k, ctx),
+            G::Golem(g) => self.m.golem_can_use(world, ctx, self.rng, g),
         }
     }
 
@@ -1513,6 +1566,7 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             G::Crossbow => self.m.crossbow_can_use(ctx),
             G::CastSpell => self.m.casting_can_use(),
             G::UseSpell(k) => self.m.spell_can_continue(k, ctx),
+            G::Golem(g) => self.m.golem_can_continue(ctx, g),
         }
     }
 
@@ -1558,6 +1612,7 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             // `SpellcasterCastingSpellGoal.start`: the navigation stops.
             G::CastSpell => self.m.stop_navigation(),
             G::UseSpell(k) => self.m.spell_start(k, self.ctx, self.events),
+            G::Golem(g) => self.m.golem_start(self.world, g),
         }
         // v1.2 Track 1: `MeleeAttackGoal.start` and
         // `RangedBowAttackGoal.start`: `setAggressive(true)`.
@@ -1580,6 +1635,7 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             G::SwimUp => self.m.swim_up_stop(),
             G::RaidVillage => self.m.stop_village_walk(),
             G::WitchRanged => self.m.witch_ranged_stop(),
+            G::Golem(g) => self.m.golem_stop(g),
             G::RandomStroll => {
                 self.m.path_move = false;
                 if self.m.ai == Ai::Wander {
@@ -1707,6 +1763,7 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             G::Crossbow => self.wish = Some(self.m.crossbow_tick(world, ctx, self.rng, self.events)),
             G::CastSpell => self.m.casting_tick(ctx),
             G::UseSpell(k) => self.m.spell_tick(k, world, ctx, self.events),
+            G::Golem(g) => self.m.golem_tick(g),
         }
     }
 }
@@ -1735,8 +1792,14 @@ impl<W: MobWorld + ?Sized> Targets<'_, W> {
     /// `Mob.canAttack`: a living target, never a creative or spectating
     /// player (`EntitySelector.ATTACK_ALLOWED`).
     fn can_attack(&self, foe: Foe) -> bool {
+        // v1.2 Track 2: `IronGolem.canAttack`: no creeper, and no player for
+        // a golem a player built.
+        let golem = self.m.kind == MobKind::IronGolem;
         match foe {
-            Foe::Player(id) => self.ctx.players.iter().any(|t| t.id == id && t.alive && t.targetable),
+            Foe::Player(id) => {
+                self.m.golem_may_attack_players()
+                    && self.ctx.players.iter().any(|t| t.id == id && t.alive && t.targetable)
+            }
             Foe::Mob(uid) => {
                 uid != self.m.uid
                     && self.cands.iter().any(|c| {
@@ -1746,6 +1809,8 @@ impl<W: MobWorld + ?Sized> Targets<'_, W> {
                             // baby villagers; `Mob.canAttack` refuses ghasts.
                             && !(crate::entity::illager::is_illager(self.m.kind) && c.baby && drowned::villager(c.kind))
                             && !(raider_kind(self.m.kind) && c.kind == MobKind::Ghast)
+                            // v1.2 Track 2: `IronGolem.canAttack`: no creeper.
+                            && !(golem && c.kind == MobKind::Creeper)
                     })
             }
         }
@@ -1797,6 +1862,17 @@ impl<W: MobWorld + ?Sized> Targets<'_, W> {
                 (p, None) => p,
             };
         }
+        // v1.2 Track 2: the golem's player goal with `isAngryAt`.
+        if slot == T::AngryPlayers {
+            return self
+                .ctx
+                .players
+                .iter()
+                .filter(|t| self.m.golem_angry_at(t, self.universal_anger))
+                .filter(|t| self.conditions(Foe::Player(t.id), Some(range), true))
+                .min_by(|a, b| a.pos.distance_squared(eye).total_cmp(&b.pos.distance_squared(eye)))
+                .map(|t| Foe::Player(t.id));
+        }
         if matches!(slot, T::Players | T::WitchPlayers) {
             // R12d: the slimes', magma cubes' and ghasts' player predicate:
             // within 4 blocks up or down.
@@ -1829,12 +1905,19 @@ impl<W: MobWorld + ?Sized> Targets<'_, W> {
                 // `Raider`, with the witch's selector: in an active raid,
                 // not a witch.
                 T::HealRaider => crate::entity::illager::is_raider(c.kind) && c.kind != MobKind::Witch,
+                // v1.2 Track 2: `target instanceof Enemy && !(target
+                // instanceof Creeper)`.
+                T::GolemEnemies => super::snow_golem::enemy(c.kind) && c.kind != MobKind::Creeper,
                 _ => false,
             })
             .filter(|c| {
                 // `getTargetSearchArea`: the box the follow range spans.
+                // v1.2 Track 2: `forCombat` checks sight whatever `mustSee`
+                // says (the golem's mob goal; `mustSee` is read only by
+                // `canContinueToUse`).
+                let sight = must_see(self.m.kind, slot) || slot == T::GolemEnemies;
                 (c.view.pos - self.m.pos).abs().max_element() <= range
-                    && self.conditions(Foe::Mob(c.uid), Some(range), must_see(self.m.kind, slot))
+                    && self.conditions(Foe::Mob(c.uid), Some(range), sight)
             })
             .min_by(|a, b| a.view.pos.distance_squared(eye).total_cmp(&b.view.pos.distance_squared(eye)))
             .map(|c| Foe::Mob(c.uid))
@@ -1851,12 +1934,14 @@ impl<W: MobWorld + ?Sized> Targets<'_, W> {
 }
 
 /// `TargetGoal.mustSee`: every target goal here but the drowned's,
-/// pillager's, evoker's and illusioner's `<AbstractVillager>(false)` and
-/// the evoker's and illusioner's `<IronGolem>(false)` (v1.2 Track 1).
+/// pillager's, evoker's and illusioner's `<AbstractVillager>(false)`, the
+/// evoker's and illusioner's `<IronGolem>(false)` (v1.2 Track 1), and the
+/// iron golem's `DefendVillageTargetGoal` and `<Mob>(false)` (v1.2 Track 2).
 fn must_see(kind: MobKind, slot: T) -> bool {
     match slot {
         T::Villagers => matches!(kind, MobKind::Vindicator | MobKind::Ravager),
         T::Golems => !matches!(kind, MobKind::Evoker | MobKind::Illusioner),
+        T::GolemEnemies | T::DefendVillage => false,
         _ => true,
     }
 }
@@ -1929,6 +2014,7 @@ impl<W: MobWorld + ?Sized> Host for Targets<'_, W> {
         match slot {
             T::EndermanLook => self.m.look_for_player_can_use(self.world, self.ctx, self.universal_anger),
             T::ResetAnger => self.m.reset_anger_can_use(self.universal_anger),
+            T::DefendVillage => self.m.defend_village_can_use(self.ctx),
             T::HurtBy => {
                 let Some((foe, stamp)) = self.m.last_hurt_by() else { return false };
                 let seen = self.m.hostile_goals().map_or(0, |h| h.hurt_by_stamp);
@@ -1980,7 +2066,9 @@ impl<W: MobWorld + ?Sized> Host for Targets<'_, W> {
                 if slot == T::WitchPlayers && !self.m.witch_can_attack() {
                     return false;
                 }
-                if self.rng.next_int(reduced(10) as u32) != 0 {
+                // v1.2 Track 2: the golem's mob goal's `randomInterval` 5.
+                let interval = if slot == T::GolemEnemies { 5 } else { 10 };
+                if self.rng.next_int(reduced(interval) as u32) != 0 {
                     return false;
                 }
                 let pick = self.nearest(slot);
@@ -2033,6 +2121,7 @@ impl<W: MobWorld + ?Sized> Host for Targets<'_, W> {
                 }
                 Some(foe)
             }
+            T::DefendVillage => h.golem_defend_target(),
             _ => h.found,
         };
         h.found = None;
@@ -2165,6 +2254,7 @@ impl Entities {
                     k,
                     MobKind::IronGolem | MobKind::Turtle | MobKind::Piglin | MobKind::PiglinBrute | MobKind::Endermite
                 ) || own == MobKind::Drowned && (drowned::villager(k) || k == MobKind::Axolotl)
+                    || own == MobKind::IronGolem && super::snow_golem::enemy(k)
                     || own == MobKind::Witch && crate::entity::illager::is_raider(k)
                     // v1.2 Track 1: the raiders' `AbstractVillager` goals, and
                     // a Johnny's `LivingEntity` one.
@@ -2233,6 +2323,10 @@ impl Entities {
                 let m = &mut self.mobs[i];
                 m.hostile_goals_mut().nearby_boxes = boxes;
                 m.enderman_update_anger(ctx, &mut rng, |_| target_alive);
+            }
+            // v1.2 Track 2: what the iron golem's goals read.
+            if self.mobs[i].kind == MobKind::IronGolem {
+                self.golem_sense(i, world, ctx, &mut rng, full);
             }
             // R12e: `AbstractCubeMob.push` hurts any iron golem it touches.
             if self.mobs[i].kind.is_cube() {

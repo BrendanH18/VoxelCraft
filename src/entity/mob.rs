@@ -1990,11 +1990,6 @@ impl Mob {
         }
     }
 
-    /// A player hit this iron golem recently, so it may hit back.
-    pub(super) fn angry_at_player(&self) -> bool {
-        self.kind == MobKind::IronGolem && !self.built && self.player_hit_left > 0.0
-    }
-
     /// The cure finished: a villager again, with Java's major_positive discount.
     /// Returns the preserved equipment that drops (`ZombieVillager.finishConversion`).
     pub(super) fn finish_cure(&mut self) -> Vec<crate::inventory::Stack> {
@@ -2590,9 +2585,6 @@ impl Mob {
             self.stop_navigation();
             self.path_move = true;
         }
-        if self.kind == MobKind::IronGolem && !self.built && self.player_hit_left > 0.0 {
-            self.player_hit_left = self.player_hit_left.max(15.0);
-        }
         // R12d: an enderman's anger is its `NeutralMob` timer, which its
         // target goals and `updatePersistentAnger` keep (`hostile::enderman`).
         if self.kind != MobKind::Enderman {
@@ -2970,8 +2962,10 @@ impl Mob {
             v.unhappy = v.unhappy.saturating_sub(1);
         }
         self.provoked = (self.provoked - dtf).max(0.0);
-        if matches!(self.kind, MobKind::Wolf | MobKind::Llama | MobKind::Enderman | MobKind::ZombifiedPiglin)
-            && self.provoked == 0.0
+        if matches!(
+            self.kind,
+            MobKind::Wolf | MobKind::Llama | MobKind::Enderman | MobKind::ZombifiedPiglin | MobKind::IronGolem
+        ) && self.provoked == 0.0
         {
             self.angry_player = None;
             self.neutral_universal = false;
@@ -3422,7 +3416,15 @@ impl Mob {
         // spiders' whole goal tables (their target selectors ran in
         // `Entities::hostile_upkeep`).
         if hostile::registered(self.kind) {
-            return self.hostile_think(world, ctx, rng, events);
+            let wish = self.hostile_think(world, ctx, rng, events);
+            // v1.2 Track 2: a leashed iron golem's lead pulls it as before;
+            // its goals still run.
+            if self.kind == MobKind::IronGolem
+                && let Some(lead) = self.leash_think(dt, world, rng)
+            {
+                return lead;
+            }
+            return wish;
         }
         // R12b: their `FloatGoal` and `ClimbOnTopOfPowderSnowGoal` (1, `JUMP`).
         if climb_snow::climbs(self.kind) {
