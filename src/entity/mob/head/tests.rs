@@ -108,6 +108,18 @@ fn the_body_follows_a_still_head_and_holds_it_while_moving() {
     assert_eq!(s.body_yaw, sb);
 }
 
+/// `head_goals` for a kind on the per-kind look tables. The iron golem's
+/// table (`SEVEN_EIGHT`) still holds Java's `LookAtPlayerGoal(Player, 6)`
+/// and `RandomLookAroundGoal`, but since v1.2 Track 2 the golem runs them in
+/// its registered selector, so these tests drive the table directly.
+fn old_look_goals(m: &mut Mob, w: &Grid, ctx: &Ctx, rng: &mut Rng, wish: bool) {
+    m.look_ready();
+    m.look_goals(w, ctx, rng, wish);
+    m.head.requested = false;
+    m.head.move_priority = None;
+    m.head.ticks = m.head.ticks.wrapping_add(1);
+}
+
 /// `LookAtPlayerGoal(Player, 6)` at the default 0.02 chance per full
 /// update: an iron golem (a 6-block look goal like the cow's; cows run
 /// theirs in their registered selector since R10, `mob::registered`, polar
@@ -123,12 +135,12 @@ fn a_cow_looks_at_a_nearby_player_for_javas_time() {
         let mut rng = Rng::new(seed);
         let mut m = mob(MobKind::IronGolem);
         for _ in 0..400 {
-            m.head_goals(&w, &far, &mut rng, true);
+            old_look_goals(&mut m, &w, &far, &mut rng, true);
             assert!(!matches!(m.head.running, Some((_, Running::LookAt { .. }))), "too far");
         }
         let mut ticks = 0;
         while !matches!(m.head.running, Some((_, Running::LookAt { .. }))) {
-            m.head_goals(&w, &near, &mut rng, true);
+            old_look_goals(&mut m, &w, &near, &mut rng, true);
             ticks += 1;
             assert!(ticks < 5000, "seed {seed}");
         }
@@ -138,7 +150,7 @@ fn a_cow_looks_at_a_nearby_player_for_javas_time() {
         assert!(wrap_degrees(m.look.head - yaw).abs() < wrap_degrees(m.body_yrot() - yaw).abs());
         let mut held = 0;
         while matches!(m.head.running, Some((_, Running::LookAt { .. }))) {
-            m.head_goals(&w, &near, &mut rng, true);
+            old_look_goals(&mut m, &w, &near, &mut rng, true);
             held += 1;
             assert!(held < 200);
         }
@@ -158,12 +170,12 @@ fn random_looks_wait_for_a_still_mob_and_yield_to_attacks() {
     let mut rng = Rng::new(3);
     let mut m = mob(MobKind::IronGolem);
     for _ in 0..2000 {
-        m.head_goals(&w, &none, &mut rng, true);
+        old_look_goals(&mut m, &w, &none, &mut rng, true);
         assert!(m.head.running.is_none());
     }
     let mut ticks = 0;
     while !matches!(m.head.running, Some((_, Running::Random { .. }))) {
-        m.head_goals(&w, &none, &mut rng, false);
+        old_look_goals(&mut m, &w, &none, &mut rng, false);
         ticks += 1;
         assert!(ticks < 5000);
     }
@@ -171,7 +183,7 @@ fn random_looks_wait_for_a_still_mob_and_yield_to_attacks() {
     // Something else asks the look control (an attack): the random look stops.
     let at = m.look_eye() + DVec3::X;
     m.set_look_at(at, ATTACK_LOOK, ATTACK_LOOK);
-    m.head_goals(&w, &none, &mut rng, false);
+    old_look_goals(&mut m, &w, &none, &mut rng, false);
     assert!(m.head.running.is_none());
 }
 
