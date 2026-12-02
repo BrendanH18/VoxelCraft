@@ -1219,7 +1219,7 @@ impl PlayerSession {
             && !ctx.sneaking
             && matches!(held, Some(Item::SHEARS | Item::GLASS_BOTTLE))
             && world.get_block(pos).and_then(crate::world::bees::hive).is_some_and(|(_, _, h)| h == 5)
-            && world.harvest_beehive(entities, pos, self.id)
+            && world.harvest_beehive(entities, pos, self.id, self.player.collision_shape().aabb(self.player.pos))
         {
             // v1.0 Track 9: `BeehiveBlock.useItemOn` posts `shear` or
             // `fluid_pickup` from the player (and no `block_change`).

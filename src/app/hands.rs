@@ -44,6 +44,9 @@ pub(super) enum Request {
     /// v1.0 round 2 R1: a spear jab's reach, which stabs the other players
     /// along it when PvP is on.
     Stab(voxelcraft::session::combat::JabReach),
+    /// v1.1 Track 3: a charging spear's reach this tick, whose contact
+    /// stabs the other players along it when PvP is on.
+    Charge(voxelcraft::session::combat::ChargeReach),
     /// v1.0 second gap round R3: this player's sword swept round a mob or
     /// vehicle's box (`doSweepAttack`), which reaches other players too
     /// when PvP is on: the box, the charge and the weapon.
@@ -303,6 +306,9 @@ impl Actor<'_> {
         self.eat(acting);
         if let Some(shot) = self.session.tick_draw(self.body.actions.selected, acting, self.world, self.entities) {
             self.present_shot(shot);
+        }
+        if let Some(reach) = self.session.take_charge_reach() {
+            self.requests.push(Request::Charge(reach));
         }
     }
 

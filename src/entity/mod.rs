@@ -1787,6 +1787,16 @@ pub struct Entities {
     nether_view: Vec<nether::Seen>,
     /// Players at the last update, to credit melee hits on nether mobs.
     player_spots: Vec<(PlayerId, DVec3)>,
+    /// v1.1 Track 3: the collision boxes of the players who weren't
+    /// spectators at the last update (`EntitySelector.NO_SPECTATORS`), for
+    /// `BeehiveBlock.angerNearbyBees`.
+    bee_box_players: Vec<(PlayerId, DVec3, DVec3)>,
+    /// v1.1 Track 3: the section each player and dragon is in and when it
+    /// entered it, by its cloud dose key ([`Entities::stamp_sections`]);
+    /// mobs keep theirs. Never saved.
+    section_stamps: Vec<(u64, IVec3, u64)>,
+    /// The last section-entry stamp handed out.
+    section_clock: u64,
     /// Player hits waiting for the hurt mob's `HurtByTargetGoal.canUse`
     /// (mob uid, attacker), resolved against the next update's players.
     hurt_by: Vec<(u32, PlayerId)>,
@@ -1943,6 +1953,9 @@ impl Entities {
             departed: Vec::new(),
             nether_view: Vec::new(),
             player_spots: Vec::new(),
+            bee_box_players: Vec::new(),
+            section_stamps: Vec::new(),
+            section_clock: 0,
             hurt_by: Vec::new(),
             sculk: Default::default(),
             rider_pick: None,
@@ -4511,6 +4524,71 @@ mod tests {
         e.update(0.05, &world, &c);
         assert!((2..=4).contains(&e.mobs.len()));
         assert!(e.mobs.iter().all(|m| m.size == 2 && m.health == 4.0));
+    }
+
+    /// v1.1 Track 3: a levitating mob follows `travelInAir` tick by tick:
+    /// each tick it moves by the motion the last one left, then the motion
+    /// eases toward 0.05 a tick per level (0.2 of the gap, 0.98 drag).
+    #[test]
+    fn a_levitating_mob_rises_by_java_s_per_tick_motion() {
+        use crate::simulation::effects::Effect;
+        let world = Grid::flat(10);
+        let c = ctx(DVec3::new(40.0, 10.0, 0.5));
+        let mut e = Entities::new(3);
+        e.mobs.push(Mob::new(MobKind::Cow, DVec3::new(0.5, 10.0, 0.5), 0.0));
+        e.update(0.05, &world, &c);
+        e.mobs[0].effects.add(Effect::Levitation, 1, 400);
+        e.mobs[0].vel = DVec3::ZERO;
+        let mut y = e.mobs[0].pos.y;
+        let mut motion = 0.0;
+        for tick in 0..30 {
+            e.mobs[0].ai = mob::Ai::Idle;
+            e.update(0.05, &world, &c);
+            let m = &e.mobs[0];
+            y += motion;
+            motion = (motion + (0.1 - motion) * 0.2) * f64::from(0.98_f32);
+            assert!((m.pos.y - y).abs() < 1e-9, "tick {tick}: {} against {y}", m.pos.y);
+            assert!((m.vel.y / 20.0 - motion).abs() < 1e-12, "tick {tick}");
+        }
+        assert!(e.mobs[0].pos.y > 11.0, "it rose");
+    }
+
+    /// v1.1 Track 3: `AbstractCubeMob.setSize` takes any size from 1 to
+    /// 127, so a trial spawner's `Size: 2` slime is size 3 (9 health, a
+    /// 1.53 box, 3 damage) and splits into size-1 slimes; slimes and magma
+    /// cubes save Java's `Size` and reload at their size (they used to
+    /// reload at size 1); a record from before keeps loading at size 1.
+    #[test]
+    fn a_size_three_slime_lives_splits_and_reloads_at_its_size() {
+        let mut m = Mob::new(MobKind::Slime, DVec3::new(0.5, 10.0, 0.5), 0.0);
+        m.set_size(3);
+        assert_eq!((m.size, m.health, m.max_health()), (3, 9.0, 9.0));
+        assert!((m.shape().height - 1.53).abs() < 1e-9);
+        m.set_size(200);
+        assert_eq!(m.size, 127, "`Mth.clamp(size, 1, 127)`");
+        m.set_size(3);
+        m.health = 7.0;
+        let saved = nether::save_mob(&m);
+        assert_eq!(saved["size"], 2, "Java's `Size`, one less");
+        let back = nether::load_mob(&saved).unwrap();
+        assert_eq!((back.size, back.health, back.max_health()), (3, 7.0, 9.0));
+        let mut old = saved.clone();
+        old.as_object_mut().unwrap().remove("size");
+        assert_eq!(nether::load_mob(&old).unwrap().size, 1, "a record from before v1.1");
+        let mut cube = Mob::new(MobKind::MagmaCube, DVec3::ZERO, 0.0);
+        cube.set_size(4);
+        assert_eq!(nether::load_mob(&nether::save_mob(&cube)).unwrap().size, 4);
+        // It splits into two to four size-1 slimes.
+        let world = Grid::flat(10);
+        let c = ctx(DVec3::new(30.0, 10.0, 0.5));
+        let mut e = Entities::new(7);
+        e.mob_loot = false;
+        e.mobs.push(Mob::new(MobKind::Slime, DVec3::new(0.5, 10.0, 0.5), 0.0));
+        e.mobs[0].set_size(3);
+        e.mobs[0].dying = Some(mob::DEATH_TIME);
+        e.update(0.05, &world, &c);
+        assert!((2..=4).contains(&e.mobs.len()), "{}", e.mobs.len());
+        assert!(e.mobs.iter().all(|m| m.size == 1 && m.health == 1.0));
     }
 
     #[test]

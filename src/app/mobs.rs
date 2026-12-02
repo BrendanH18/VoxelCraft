@@ -28,6 +28,9 @@ pub(super) struct Mobs {
     captains: Vec<usize>,
     /// v1.0 gap Track 7e: `type[:profession[:level]]` of spawned villagers.
     villagers: Vec<(usize, String)>,
+    /// v1.1 Track 3: `--spawn-effect` and `--spawn-trial`, by index.
+    effects: Vec<(usize, voxelcraft::simulation::effects::Active)>,
+    trial: Vec<(usize, crate::entity::armor::ArmorKind)>,
     /// `--wait`: seconds to keep simulating before a `--screenshot`.
     wait: f64,
     wait_start: Option<Instant>,
@@ -48,6 +51,8 @@ impl Mobs {
             babies: Vec::new(),
             captains: Vec::new(),
             villagers: Vec::new(),
+            effects: Vec::new(),
+            trial: Vec::new(),
             wait,
             wait_start: None,
             sign_text: Default::default(),
@@ -70,6 +75,15 @@ impl Mobs {
 
     pub fn villagers(self, villagers: Vec<(usize, String)>) -> Self {
         Self { villagers, ..self }
+    }
+
+    /// v1.1 Track 3: `--spawn-effect` and `--spawn-trial`.
+    pub fn dressed(
+        self,
+        effects: Vec<(usize, voxelcraft::simulation::effects::Active)>,
+        trial: Vec<(usize, crate::entity::armor::ArmorKind)>,
+    ) -> Self {
+        Self { effects, trial, ..self }
     }
 
     pub fn still(self, still: bool) -> Self {
@@ -156,6 +170,8 @@ impl Game {
         let babies = std::mem::take(&mut self.mobs.babies);
         let captains = std::mem::take(&mut self.mobs.captains);
         let villagers = std::mem::take(&mut self.mobs.villagers);
+        let effects = std::mem::take(&mut self.mobs.effects);
+        let trial = std::mem::take(&mut self.mobs.trial);
         for (i, (kind, mut pos, armor)) in std::mem::take(&mut self.mobs.pending).into_iter().enumerate() {
             if pos.y == i32::MIN {
                 pos.y = self.world.generator.column(pos.x, pos.z).height + 1;
@@ -186,6 +202,16 @@ impl Game {
                         mob.carried_block = item.block();
                     }
                     None => mob.equipment.set(crate::entity::equipment::Slot::MainHand, Some(stack)),
+                }
+            }
+            // v1.1 Track 3: effects (an invisible glowing mob's outline)
+            // and trial chamber armor with its trims, for the captures.
+            if let Some(mob) = self.mobs.entities.mobs.last_mut() {
+                for &(_, a) in effects.iter().filter(|(at, _)| *at == i) {
+                    mob.effects.add(a.effect, a.amplifier, a.ticks);
+                }
+                for &(_, kind) in trial.iter().filter(|(at, _)| *at == i) {
+                    crate::entity::trial::wear_trial_armor(mob, kind);
                 }
             }
             // R13b: a captain wearing the ominous banner.
@@ -1351,12 +1377,13 @@ impl Game {
                     };
                     self.audio.play_in(source.unwrap_or(sound.source()), sound, Some(pos), gain, pitch);
                 }
-                EntityEvent::MobShot { pos, .. } | EntityEvent::EntityShot { pos, .. } => {
-                    // An arrow landing is the arrow entity's `ARROW_HIT`, `NEUTRAL`
-                    // (R16: its own event).
-                    self.audio.play_event(voxelcraft::event_cues::Cue::ArrowHit, Some(pos + DVec3::Y * 0.5), None)
-                }
-                EntityEvent::Shoot { .. }
+                // v1.1 Track 3: an arrow plays its own hit sound
+                // (`AbstractArrow.soundEvent`, `entity.arrow.hit` or a
+                // crossbow's `item.crossbow.hit`) as a sound event, on blocks
+                // too; tridents, rockets, clouds and potions have their own.
+                EntityEvent::MobShot { .. }
+                | EntityEvent::EntityShot { .. }
+                | EntityEvent::Shoot { .. }
                 | EntityEvent::LingeringCloud { .. }
                 | EntityEvent::MobHit { .. }
                 | EntityEvent::MobStab(_)

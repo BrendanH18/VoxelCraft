@@ -1020,6 +1020,9 @@ impl Mob {
             40.0
         } else if self.kind == MobKind::SulfurCube {
             super::sulfur_cube::HEALTH_PER_SIZE * f32::from(self.size)
+        } else if matches!(self.kind, MobKind::Slime | MobKind::MagmaCube) {
+            // v1.1 Track 3: `AbstractCubeMob.setCubeMobHealth`, `size²`.
+            f32::from(self.size).powi(2)
         } else {
             self.leader_max_health(self.kind.max_health())
         };

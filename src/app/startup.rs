@@ -441,6 +441,7 @@ impl Game {
                 .babies(args.spawn_baby.clone())
                 .captains(args.spawn_captain.clone())
                 .villagers(args.spawn_villager.clone())
+                .dressed(args.spawn_effects.clone(), args.spawn_trial.clone())
                 .still(args.still_mobs)
                 .burning(args.burning),
             particles: crate::particles::System::new(seed),

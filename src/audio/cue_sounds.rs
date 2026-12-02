@@ -888,6 +888,14 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
             mix_at(&mut o, &w, 0.25, 0.1);
             (o, 0.55)
         }
+        CrossbowHit => {
+            // v1.1 Track 3: a bolt's hit: the arrow's knock, tighter and
+            // brighter, with a short metallic tick.
+            let mut o = knock(rng, 0.12, 320.0, 2800.0, 0.15);
+            add_mode(&mut o, 0, Mode { freq: 170.0, amp: 0.5, tau: 0.03, glide: 0.9, glide_tau: 0.02 });
+            glint(&mut o, 0.004, 3400.0, 0.12);
+            (o, 0.5)
+        }
         _ => return None,
     };
     Some(dsp::finish(pad(out), peak))

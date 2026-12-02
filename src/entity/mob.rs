@@ -1368,6 +1368,10 @@ pub struct Mob {
     /// v0.16 Track C: seconds left in which a death counts as the Wither's
     /// kill (its skull or blast hurt this mob), growing a wither rose. Never saved.
     pub(crate) wither_credit: f32,
+    /// v1.1 Track 3: the chunk section it is in and when it entered it
+    /// (0 before its first update), the order of Java's section entity
+    /// lists ([`super::Entities::stamp_sections`]). Never saved.
+    pub(super) section: (glam::IVec3, u64),
     /// Witch: seconds left drinking, and the potion it is drinking.
     drink_left: f32,
     drinking: &'static str,
@@ -1770,6 +1774,7 @@ impl Mob {
             wolf_armor: (kind == MobKind::Wolf).then(Box::default),
             wither: (kind == MobKind::Wither).then(Box::default),
             wither_credit: 0.0,
+            section: (glam::IVec3::ZERO, 0),
             drink_left: 0.0,
             drinking: "",
             age: 0,
@@ -1932,7 +1937,11 @@ impl Mob {
         let weapon = if self.kind == MobKind::ZombifiedPiglin { 0.0 } else { self.weapon_attack_bonus() };
         // v1.0 gap Track 8g: the mob is the hit's attacker, which the death
         // message names (its custom name) and the kill credit remembers.
-        ((base + strength + held + weapon - weakness).max(0.0), cause.by(Some(super::trident::Owner::Mob(self.uid))))
+        // v1.1 Track 3: the hit's weapon (`DamageSource.getWeaponItem`, the
+        // main hand) lowers the target's armor by its Breach.
+        let breach = self.main_hand().map_or(0, |s| s.active_enchants().level(crate::enchant::Enchantment::Breach));
+        let cause = cause.by(Some(super::trident::Owner::Mob(self.uid))).with_breach(breach);
+        ((base + strength + held + weapon - weakness).max(0.0), cause)
     }
 
     /// Retaliation from the armor worn by a player struck in melee.
@@ -2116,15 +2125,29 @@ impl Mob {
         self.kind == MobKind::Goat && self.animal.as_ref().is_some_and(|a| a.long_jumping)
     }
 
+    /// v1.1 Track 3: `LivingEntity.travelInAir` under Levitation, once a
+    /// tick after the move with the motion the move left (a ceiling
+    /// stops it): `y += (0.05 × (amplifier + 1) - y) × 0.2`, then the 0.98
+    /// drag, in blocks a tick. It used to ease continuously before each
+    /// move, in closed form.
+    fn levitation_tick(&mut self, dt: f64) {
+        let Some(amplifier) = self.effects.levitation() else { return };
+        if self.in_water {
+            return;
+        }
+        let target = 0.05 * (f64::from(amplifier) + 1.0);
+        for _ in 0..((dt / super::motion::TICK as f64).round() as u32).max(1) {
+            let y = self.vel.y / crate::knockback::TICK_RATE;
+            self.vel.y = (y + (target - y) * 0.2) * f64::from(0.98_f32) * crate::knockback::TICK_RATE;
+        }
+    }
+
+    /// `AbstractCubeMob.setSize(size, true)`: `Mth.clamp(size, 1, 127)`
+    /// and a full `size²` health. v1.1 Track 3: any size, not only 1, 2
+    /// and 4 (a trial spawner's `Size: 2` slime is size 3).
     pub fn set_size(&mut self, size: u8) {
-        self.size = if size >= 4 {
-            4
-        } else if size >= 2 {
-            2
-        } else {
-            1
-        };
-        self.health = (self.size as f32).powi(2);
+        self.size = size.clamp(1, 127);
+        self.health = f32::from(self.size).powi(2);
     }
 
     pub fn aabb(&self) -> (DVec3, DVec3) {
@@ -3151,6 +3174,7 @@ impl Mob {
                 let controlled = self.mount.as_ref().is_some_and(|s| s.controlled());
                 self.physics_step(h, world, wish, speed * if controlled { 1. } else { self.speed_factor() });
             }
+            self.levitation_tick(dt);
         }
         // v1.1 Track 2: whether it ended the move on a ladder or vine, for
         // `isPushable`.
@@ -4487,13 +4511,11 @@ impl Mob {
                 self.vel.x += (target.x - self.vel.x) * k;
                 self.vel.z += (target.z - self.vel.z) * k;
             }
-            self.vel.y = if let Some(amplifier) = self.effects.levitation() {
-                // v0.15 Track D: `LivingEntity.travelInAir` eases the motion
-                // toward 0.05 blocks a tick per level (0.2 of the gap a tick,
-                // then 0.98 drag) instead of falling.
-                let ticks = dt * 20.0;
-                let target = 0.05 * (f64::from(amplifier) + 1.0) * 20.0;
-                (target + (self.vel.y - target) * 0.8f64.powf(ticks)) * 0.98f64.powf(ticks)
+            self.vel.y = if self.effects.levitation().is_some() {
+                // v1.1 Track 3: a levitating mob moves with the motion its
+                // last tick left; `Mob::levitation_tick` eases it after the
+                // tick's move, as Java's `travelInAir` does.
+                self.vel.y
             } else if long_jump {
                 // v1.0 gap Track 2g: `LongJumpUtil`'s arc: Java's 0.08 a tick
                 // squared and, with friction discarded, no drag.

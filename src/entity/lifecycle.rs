@@ -89,6 +89,11 @@ impl Entities {
             .collect();
         self.player_spots.clear();
         self.player_spots.extend(ctx.players.iter().map(|t| (t.id, t.pos)));
+        self.bee_box_players.clear();
+        self.bee_box_players.extend(ctx.players.iter().filter(|t| !t.spectator).map(|t| {
+            let (lo, hi) = t.shape.aabb(t.pos);
+            (t.id, lo, hi)
+        }));
         self.age_departed(dt as f32);
         self.resolve_hurt_by(ctx);
         self.call_reinforcements(world, ctx);
@@ -451,6 +456,8 @@ impl Entities {
                             .map_or(Default::default(), |s| s.enchants);
                     }
                     arrow.tipped = arrow.custom_effect.is_some();
+                    // v1.1 Track 3: a piglin's crossbow bolt hits with `CROSSBOW_HIT`.
+                    arrow.crossbow = self.mobs.iter().any(|m| m.uid == shooter && m.holds_crossbow());
                     // `Projectile.tick`'s first tick: `projectile_shoot` from its owner.
                     let source = crate::world::vibration::EventSource::mob(shooter);
                     self.sculk.post(from, crate::world::vibration::GameEvent::ProjectileShoot, source, None);
@@ -464,6 +471,8 @@ impl Entities {
                     arrow.custom_effect =
                         self.mobs.iter().find(|m| m.uid == shooter).and_then(|m| m.kind.arrow_effect());
                     arrow.tipped = arrow.custom_effect.is_some();
+                    // v1.1 Track 3: a pillager's bolt hits with `CROSSBOW_HIT`.
+                    arrow.crossbow = self.mobs.iter().any(|m| m.uid == shooter && m.holds_crossbow());
                     let source = crate::world::vibration::EventSource::mob(shooter);
                     self.sculk.post(from, crate::world::vibration::GameEvent::ProjectileShoot, source, None);
                     self.arrows.push(arrow);
@@ -669,10 +678,15 @@ impl Entities {
         }
         events.retain(|e| !matches!(e, EntityEvent::LingeringCloud { .. }));
         self.ensure_mob_ids();
-        self.clouds.retain_mut(|cloud| {
-            !world.entity_ticking(cloud.pos.floor().as_ivec3())
-                || cloud.tick(dt, ctx, &mut self.mobs, &boss, &mut self.rng, &mut events)
-        });
+        self.stamp_sections(ctx, &boss);
+        {
+            let stamps = &self.section_stamps;
+            let (mobs, rng) = (&mut self.mobs, &mut self.rng);
+            self.clouds.retain_mut(|cloud| {
+                !world.entity_ticking(cloud.pos.floor().as_ivec3())
+                    || cloud.tick(dt, ctx, mobs, &boss, stamps, rng, &mut events)
+            });
+        }
         self.apply_dragon_hits(&mut events);
         self.update_eyes(dt, world, &mut events);
         self.apply_entity_shots(&events, ctx);

@@ -816,6 +816,10 @@ cues! {
     IllusionerMirrorMove => "entity.illusioner.mirror_move", 1.0, Fixed(1.0), Hostile;
     // The End's flash (`DirectionalSoundInstance`, `WEATHER`, 1, 1).
     WeatherEndFlash => "weather.end_flash", 1.0, Fixed(1.0), Weather;
+    // v1.1 Track 3 (appended): a crossbow's arrow hitting
+    // (`CrossbowItem.createProjectile`'s `setSoundEvent(CROSSBOW_HIT)`,
+    // played as `ARROW_HIT` is: 1, `1.2 / (r × 0.2 + 0.9)`, `NEUTRAL`).
+    CrossbowHit => "item.crossbow.hit", 1.0, Ratio(1.2, 0.2, 0.9), Neutral;
 }
 
 impl Cue {

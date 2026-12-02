@@ -2083,6 +2083,11 @@ pub(crate) fn save_mob(m: &Mob) -> Value {
     if let Some(s) = &m.shulker {
         v["shulker"] = s.save();
     }
+    // v1.1 Track 3: `AbstractCubeMob` saves `Size` (one less than the
+    // size); slimes and magma cubes used to reload at size 1.
+    if matches!(m.kind, MobKind::Slime | MobKind::MagmaCube) {
+        v["size"] = (m.size - 1).into();
+    }
     if let Some(s) = &m.sulfur_cube {
         s.save_into(&mut v);
         // `AbstractCubeMob` saves `Size` (one less than the size).
@@ -2367,6 +2372,13 @@ pub(crate) fn load_mob(v: &Value) -> Option<Mob> {
     m.effects = crate::simulation::effects::Effects::deserialize(v["effects"].as_str().unwrap_or(""));
     m.grow = v["grow"].as_f64().filter(|g| g.is_finite() && *g >= 0.0).unwrap_or(0.0) as f32;
     m.wool_color = crate::color::DyeColor::ALL.get(v["color"].as_u64().unwrap_or(0).min(15) as usize).copied().unwrap();
+    // v1.1 Track 3: `readAdditionalSaveData`'s `setSize(Size + 1, false)`;
+    // records from before v1.1 have none (size 1, as they loaded then).
+    if matches!(kind, MobKind::Slime | MobKind::MagmaCube)
+        && let Some(size) = v["size"].as_u64()
+    {
+        m.set_size(size.min(126) as u8 + 1);
+    }
     if let Some(h) = v["health"].as_f64().filter(|h| *h > 0.0) {
         m.health = (h as f32).min(m.mount.as_ref().map_or(m.max_health(), |s| s.max_health));
     }

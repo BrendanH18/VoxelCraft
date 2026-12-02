@@ -203,6 +203,17 @@ impl EntityMesh {
         }
     }
 
+    /// v1.1 Track 3: moves everything emitted since `mark` into the outline
+    /// geometry alone: an invisible glowing entity's hidden body, which
+    /// Java draws only into the outline buffer
+    /// (`LivingEntityRenderer.getRenderType`'s `outline` render type when
+    /// the body isn't visible but the entity glows).
+    pub fn glow_only(&mut self, mark: GlowMark) {
+        self.glow_verts.extend(self.verts.drain(mark.verts.min(self.verts.len())..));
+        self.glow_verts.extend(self.translucent.drain(mark.translucent.min(self.translucent.len())..));
+        self.glow_boxes.extend(self.boxes.drain(mark.boxes.min(self.boxes.len())..));
+    }
+
     /// The outline geometry: glowing entities' boxes and triangles.
     pub fn glow_boxes(&self) -> &[BoxInstance] {
         &self.glow_boxes
@@ -1821,6 +1832,9 @@ pub fn build(
         // endermen's) draw anyway, as do the armor and held items drawn
         // after the body.
         let invisible = m.effects.has(crate::simulation::effects::Effect::Invisibility);
+        // v1.1 Track 3: an invisible glowing mob's hidden body still
+        // outlines (into the outline geometry alone).
+        let outlined = m.effects.glowing() && m.alive();
         for (pi, p) in posed.iter().enumerate() {
             let rot = body * p.rot;
             let xf = |v: Vec3| origin + body * ((p.pivot + p.rot * (p.stretch * v)) * model_scale) * scale / 16.0;
@@ -1832,10 +1846,10 @@ pub fn build(
                 || matches!(m.kind, MobKind::Blaze | MobKind::GlowSquid);
             let light = if glow { [light[0], 0, light[2], 255] } else { light };
             for (ci, c) in p.boxes.iter().enumerate() {
-                if invisible
+                let hidden = invisible
                     && !std::ptr::eq(p.boxes, ENDERMAN_EYES)
-                    && !(matches!(m.kind, MobKind::Spider | MobKind::CaveSpider) && c.color == SPIDER_EYES)
-                {
+                    && !(matches!(m.kind, MobKind::Spider | MobKind::CaveSpider) && c.color == SPIDER_EYES);
+                if hidden && !outlined {
                     continue;
                 }
                 let mut cuboid = *c;
@@ -1909,9 +1923,13 @@ pub fn build(
                     }
                 }
                 let seed = (pi * 8 + ci) as f32;
+                let hidden_from = hidden.then(|| out.glow_start());
                 match &frame {
                     Some(frame) if !cuboid.translucent => push_framed(out, &cuboid, frame, (light, torch), tint, seed),
                     _ => push_cuboid(out, &cuboid, &xf, rot, (light, torch), tint, seed),
+                }
+                if let Some(mark) = hidden_from {
+                    out.glow_only(mark);
                 }
             }
         }
@@ -2053,9 +2071,11 @@ pub fn build_arrows(arrows: &[Arrow], camera: DVec3, forward: Vec3, time: f32, a
                 if a.spectral {
                     // v0.15 Track D: a glowstone-gold spectral head.
                     c.color = [246, 206, 72];
-                } else if let Some(p) = a.potion {
-                    c.color = p.colour();
-                } else if a.custom_effect.is_some() || a.tipped {
+                } else if let Some(colour) = a.tip_colour() {
+                    // v1.1 Track 3: the contents' colour, a mob's custom
+                    // effect's too.
+                    c.color = colour;
+                } else if a.tipped {
                     c.color = [162, 99, 181];
                 }
             }
