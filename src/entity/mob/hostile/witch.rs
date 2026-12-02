@@ -284,10 +284,11 @@ impl Mob {
 
     /// `RaiderCelebration.tick` on the selector's full updates: its
     /// `getCelebrateSound` one time in `adjustedTickDelay(100)`, a jump one
-    /// time in `adjustedTickDelay(50)` when not riding.
+    /// time in `adjustedTickDelay(50)` when not riding. v1.2 Track 1: each
+    /// raider kind's own sound.
     pub(super) fn celebrate_tick(&mut self, rng: &mut Rng, events: &mut Vec<EntityEvent>) {
         if rng.next_int(super::reduced(100) as u32) == 0 {
-            let sound = self.voice_cue(crate::event_cues::Cue::WitchCelebrate);
+            let sound = self.celebrate_sound();
             events.push(EntityEvent::Sound { sound, pos: self.pos });
         }
         if self.riding.is_none() && rng.next_int(super::reduced(50) as u32) == 0 {
