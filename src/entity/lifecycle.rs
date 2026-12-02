@@ -446,6 +446,8 @@ impl Entities {
                             .map_or(Default::default(), |s| s.enchants);
                     }
                     arrow.tipped = arrow.custom_effect.is_some();
+                    // v1.1 Track 3: a piglin's crossbow bolt hits with `CROSSBOW_HIT`.
+                    arrow.crossbow = self.mobs.iter().any(|m| m.uid == shooter && m.holds_crossbow());
                     // `Projectile.tick`'s first tick: `projectile_shoot` from its owner.
                     let source = crate::world::vibration::EventSource::mob(shooter);
                     self.sculk.post(from, crate::world::vibration::GameEvent::ProjectileShoot, source, None);
@@ -459,6 +461,8 @@ impl Entities {
                     arrow.custom_effect =
                         self.mobs.iter().find(|m| m.uid == shooter).and_then(|m| m.kind.arrow_effect());
                     arrow.tipped = arrow.custom_effect.is_some();
+                    // v1.1 Track 3: a pillager's bolt hits with `CROSSBOW_HIT`.
+                    arrow.crossbow = self.mobs.iter().any(|m| m.uid == shooter && m.holds_crossbow());
                     let source = crate::world::vibration::EventSource::mob(shooter);
                     self.sculk.post(from, crate::world::vibration::GameEvent::ProjectileShoot, source, None);
                     self.arrows.push(arrow);

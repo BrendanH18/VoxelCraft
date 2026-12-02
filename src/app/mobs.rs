@@ -1351,12 +1351,13 @@ impl Game {
                     };
                     self.audio.play_in(source.unwrap_or(sound.source()), sound, Some(pos), gain, pitch);
                 }
-                EntityEvent::MobShot { pos, .. } | EntityEvent::EntityShot { pos, .. } => {
-                    // An arrow landing is the arrow entity's `ARROW_HIT`, `NEUTRAL`
-                    // (R16: its own event).
-                    self.audio.play_event(voxelcraft::event_cues::Cue::ArrowHit, Some(pos + DVec3::Y * 0.5), None)
-                }
-                EntityEvent::Shoot { .. }
+                // v1.1 Track 3: an arrow plays its own hit sound
+                // (`AbstractArrow.soundEvent`, `entity.arrow.hit` or a
+                // crossbow's `item.crossbow.hit`) as a sound event, on blocks
+                // too; tridents, rockets, clouds and potions have their own.
+                EntityEvent::MobShot { .. }
+                | EntityEvent::EntityShot { .. }
+                | EntityEvent::Shoot { .. }
                 | EntityEvent::LingeringCloud { .. }
                 | EntityEvent::MobHit { .. }
                 | EntityEvent::MobStab(_)
