@@ -178,8 +178,12 @@ pub struct PlayerAppearance {
     pub alpha: f32,
     /// Helmet, chest, leggings, boots.
     pub armor: [Option<super::armor::Worn>; 4],
-    /// Animated compass or clock layer, when `held` is one of those.
+    /// Animated compass or clock layer, when `held` is one of those, or a
+    /// drawn bow's or crossbow's pulling sprite (v1.1 Track 7).
     pub held_icon: Option<u16>,
+    /// v1.1 Track 7: the off-hand's drawn bow's or crossbow's pulling
+    /// sprite.
+    pub off_icon: Option<u16>,
     /// Pose-bearing statue block model from the complete held stack.
     pub held_statue: Option<crate::world::block::Block>,
     /// The held stack's `minecraft:dye` icon tint (a dyed or leather item);
@@ -748,7 +752,7 @@ pub fn build_player(
             sky_light: lighting.0,
             block_light: lighting.1,
             block,
-            icon: None,
+            icon: appearance.off_icon,
             tint,
         });
     }

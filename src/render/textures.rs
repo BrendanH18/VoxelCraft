@@ -1044,6 +1044,11 @@ pub fn texel(layer: u16, x: usize, y: usize) -> Rgba {
     let recovery = clock + crate::item::CLOCK_FRAMES;
     let effects = recovery + crate::item::RECOVERY_FRAMES;
     match tex::item_index(layer) {
+        // v1.1 Track 7: the pulling bows and crossbows, the tipped arrows
+        // and lingering potions by potion.
+        Some(index) if index >= crate::item::track7_icon_base() => {
+            crate::item::track7_sprite(index).map_or([0, 0, 0, 0], |s| super::item_sprites::pixel(s, x, y))
+        }
         // v1.0 second gap round R3: the rocket-loaded crossbow.
         Some(index) if index == crate::item::crossbow_firework_icon() => {
             super::item_sprites::pixel(crate::item::Sprite::CrossbowFirework, x, y)
@@ -1098,8 +1103,10 @@ pub fn generate_mips() -> Vec<Vec<u8>> {
 }
 
 /// Layers of the item icon array: every item's icon, the compass and clock
-/// frames, the status effect icons, the open bundles, then the block items
-/// drawn as sprites (v1.0 gap track 6b).
+/// frames, the status effect icons, the open bundles, the block items
+/// drawn as sprites (v1.0 gap track 6b), the rocket-loaded crossbow (R3),
+/// then the pulling bows and crossbows and the per-potion tipped arrows and
+/// lingering potions (v1.1 Track 7).
 pub fn item_layers() -> u32 {
     crate::item::icon_count()
         + crate::item::animated_icons()
@@ -1107,6 +1114,7 @@ pub fn item_layers() -> u32 {
         + crate::item::OPEN_BUNDLE_ICONS
         + voxelcraft::content::block_item_sprites::ICONS
         + crate::item::LATE_STACK_ICONS
+        + crate::item::TRACK7_ICONS
 }
 
 /// Mip levels of the item icon array (see [`generate_mips`]).
