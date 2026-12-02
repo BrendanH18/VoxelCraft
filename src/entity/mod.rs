@@ -4508,6 +4508,33 @@ mod tests {
         assert!(e.mobs.iter().all(|m| m.size == 2 && m.health == 4.0));
     }
 
+    /// v1.1 Track 3: a levitating mob follows `travelInAir` tick by tick:
+    /// each tick it moves by the motion the last one left, then the motion
+    /// eases toward 0.05 a tick per level (0.2 of the gap, 0.98 drag).
+    #[test]
+    fn a_levitating_mob_rises_by_java_s_per_tick_motion() {
+        use crate::simulation::effects::Effect;
+        let world = Grid::flat(10);
+        let c = ctx(DVec3::new(40.0, 10.0, 0.5));
+        let mut e = Entities::new(3);
+        e.mobs.push(Mob::new(MobKind::Cow, DVec3::new(0.5, 10.0, 0.5), 0.0));
+        e.update(0.05, &world, &c);
+        e.mobs[0].effects.add(Effect::Levitation, 1, 400);
+        e.mobs[0].vel = DVec3::ZERO;
+        let mut y = e.mobs[0].pos.y;
+        let mut motion = 0.0;
+        for tick in 0..30 {
+            e.mobs[0].ai = mob::Ai::Idle;
+            e.update(0.05, &world, &c);
+            let m = &e.mobs[0];
+            y += motion;
+            motion = (motion + (0.1 - motion) * 0.2) * f64::from(0.98_f32);
+            assert!((m.pos.y - y).abs() < 1e-9, "tick {tick}: {} against {y}", m.pos.y);
+            assert!((m.vel.y / 20.0 - motion).abs() < 1e-12, "tick {tick}");
+        }
+        assert!(e.mobs[0].pos.y > 11.0, "it rose");
+    }
+
     /// v1.1 Track 3: `AbstractCubeMob.setSize` takes any size from 1 to
     /// 127, so a trial spawner's `Size: 2` slime is size 3 (9 health, a
     /// 1.53 box, 3 damage) and splits into size-1 slimes; slimes and magma

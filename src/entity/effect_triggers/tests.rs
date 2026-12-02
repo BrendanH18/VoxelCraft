@@ -315,6 +315,30 @@ fn glowing_mobs_feed_the_outline_mask() {
     assert!(!mesh.glow_boxes().is_empty() || !mesh.glow_verts().is_empty());
 }
 
+/// v1.1 Track 3: an invisible glowing mob's hidden body goes into the
+/// outline geometry alone (Java's `outline` render type for a body that
+/// isn't visible): the outline traces the whole mob while nothing of the
+/// body is drawn.
+#[test]
+fn an_invisible_glowing_mob_outlines_its_hidden_body() {
+    let build = |effects: &[Effect]| {
+        let mut mesh = model::EntityMesh::default();
+        let mut m = Mob::new(MobKind::Zombie, DVec3::new(2.0, 0.0, 0.0), 0.0);
+        m.equipment = Default::default();
+        for &e in effects {
+            m.effects.add(e, 0, 200);
+        }
+        model::build(&[m], DVec3::ZERO, glam::Vec3::X, 64.0, 1.0, &mut mesh);
+        (mesh.boxes().len() + mesh.len(), mesh.glow_boxes().len() + mesh.glow_verts().len())
+    };
+    let (seen, outline) = build(&[Effect::Glowing]);
+    assert!(seen > 0 && outline == seen);
+    assert_eq!(build(&[Effect::Invisibility]), (0, 0), "nothing of an invisible zombie is drawn");
+    let (hidden_seen, hidden_outline) = build(&[Effect::Invisibility, Effect::Glowing]);
+    assert_eq!(hidden_seen, 0, "the body stays hidden");
+    assert_eq!(hidden_outline, outline, "but outlines as a visible glowing one's does");
+}
+
 /// Health Boost raises a mob's maximum health by 4 a level; when it ends,
 /// health above the plain maximum goes.
 #[test]

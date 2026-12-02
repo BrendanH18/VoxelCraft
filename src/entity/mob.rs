@@ -2089,6 +2089,23 @@ impl Mob {
         self.kind == MobKind::Goat && self.animal.as_ref().is_some_and(|a| a.long_jumping)
     }
 
+    /// v1.1 Track 3: `LivingEntity.travelInAir` under Levitation, once a
+    /// tick after the move with the motion the move left (a ceiling
+    /// stops it): `y += (0.05 × (amplifier + 1) - y) × 0.2`, then the 0.98
+    /// drag, in blocks a tick. It used to ease continuously before each
+    /// move, in closed form.
+    fn levitation_tick(&mut self, dt: f64) {
+        let Some(amplifier) = self.effects.levitation() else { return };
+        if self.in_water {
+            return;
+        }
+        let target = 0.05 * (f64::from(amplifier) + 1.0);
+        for _ in 0..((dt / super::motion::TICK as f64).round() as u32).max(1) {
+            let y = self.vel.y / crate::knockback::TICK_RATE;
+            self.vel.y = (y + (target - y) * 0.2) * f64::from(0.98_f32) * crate::knockback::TICK_RATE;
+        }
+    }
+
     /// `AbstractCubeMob.setSize(size, true)`: `Mth.clamp(size, 1, 127)`
     /// and a full `size²` health. v1.1 Track 3: any size, not only 1, 2
     /// and 4 (a trial spawner's `Size: 2` slime is size 3).
@@ -3121,6 +3138,7 @@ impl Mob {
                 let controlled = self.mount.as_ref().is_some_and(|s| s.controlled());
                 self.physics_step(h, world, wish, speed * if controlled { 1. } else { self.speed_factor() });
             }
+            self.levitation_tick(dt);
         }
         let wolf_fall = self.wolf_armor.as_mut().map_or(0.0, |s| std::mem::take(&mut s.pending_fall));
         if wolf_fall > 0.0 {
@@ -4441,13 +4459,11 @@ impl Mob {
                 self.vel.x += (target.x - self.vel.x) * k;
                 self.vel.z += (target.z - self.vel.z) * k;
             }
-            self.vel.y = if let Some(amplifier) = self.effects.levitation() {
-                // v0.15 Track D: `LivingEntity.travelInAir` eases the motion
-                // toward 0.05 blocks a tick per level (0.2 of the gap a tick,
-                // then 0.98 drag) instead of falling.
-                let ticks = dt * 20.0;
-                let target = 0.05 * (f64::from(amplifier) + 1.0) * 20.0;
-                (target + (self.vel.y - target) * 0.8f64.powf(ticks)) * 0.98f64.powf(ticks)
+            self.vel.y = if self.effects.levitation().is_some() {
+                // v1.1 Track 3: a levitating mob moves with the motion its
+                // last tick left; `Mob::levitation_tick` eases it after the
+                // tick's move, as Java's `travelInAir` does.
+                self.vel.y
             } else if long_jump {
                 // v1.0 gap Track 2g: `LongJumpUtil`'s arc: Java's 0.08 a tick
                 // squared and, with friction discarded, no drag.
