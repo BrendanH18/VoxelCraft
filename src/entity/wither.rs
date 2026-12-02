@@ -770,15 +770,21 @@ impl Entities {
         }
         let mut skulls = std::mem::take(&mut self.wither_skulls);
         let difficulty = self.difficulty;
+        // v1.2 Track 6 (PRO-06): a skull outside the build height flies on
+        // (`hasChunkAt` asks only for its column, and there are no blocks
+        // there to hit) until `Entity.checkBelowWorld` discards it 64 below
+        // the bottom.
+        let (bottom, top) = (ctx.dimension.min_y(), ctx.dimension.max_y());
         skulls.retain_mut(|k| {
             // Frozen where entities don't tick, including a restored skull
             // whose chunk hasn't streamed in yet; gone if a ticking cell
             // still has no block.
             let cell = k.pos.floor().as_ivec3();
-            if !world.entity_ticking(cell) {
+            let inside = (bottom..top).contains(&cell.y);
+            if !world.entity_ticking(cell.with_y(cell.y.clamp(bottom, top - 1))) {
                 return true;
             }
-            if world.block(cell).is_none() {
+            if inside && world.block(cell).is_none() {
                 return false;
             }
             // `AbstractHurtingProjectile.tick`: an owner that can't be found
@@ -790,7 +796,7 @@ impl Entities {
                 return false;
             }
             match k.tick(world, ctx, &self.mobs, boss) {
-                None => true,
+                None => k.pos.y >= f64::from(bottom - 64),
                 Some(hit) => {
                     let source = super::sculk_events::Sculk::projectile_source(None, k.owner);
                     let heading = k.pos - k.previous_pos;

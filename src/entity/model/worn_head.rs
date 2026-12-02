@@ -35,6 +35,9 @@ impl Transforms {
     pub const DEFAULT: Self = Self { skull_y_offset: 0.0, horizontal_scale: 1.0 };
     /// `PiglinRenderer.PIGLIN_CUSTOM_HEAD_TRANSFORMS`.
     pub const PIGLIN: Self = Self { skull_y_offset: 0.0, horizontal_scale: 1.001_953_1 };
+    /// v1.2 Track 6: `VillagerRenderer.CUSTOM_HEAD_TRANSFORMS` (its
+    /// `yOffset` moves only non-skull head items).
+    pub const VILLAGER: Self = Self { skull_y_offset: -0.074_218_75, horizontal_scale: 1.0 };
 }
 
 /// The item-space-to-camera transform of a skull worn on a head part at
@@ -100,8 +103,14 @@ mod tests {
         let front = t.transform_vector3(quads[4].normal);
         assert!(front.z > 0.99, "{front}");
         // A villager's `skullYOffset` (-0.07421875) lifts it 1.1875 px.
-        let villager = Transforms { skull_y_offset: -0.074_218_75, horizontal_scale: 1.0 };
-        let v = transform(Vec3::new(0.0, 24.0, 0.0), Quat::IDENTITY, Vec3::ZERO, Quat::IDENTITY, 16.0, villager);
+        let v = transform(
+            Vec3::new(0.0, 24.0, 0.0),
+            Quat::IDENTITY,
+            Vec3::ZERO,
+            Quat::IDENTITY,
+            16.0,
+            Transforms::VILLAGER,
+        );
         assert!((v.transform_point3(Vec3::new(0.5, 0.0, 0.5)).y - 25.1875).abs() < 1e-3);
         assert!(
             worn_skull(Some(crate::inventory::Stack::new(

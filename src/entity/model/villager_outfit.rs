@@ -1190,6 +1190,48 @@ mod tests {
         assert!(a[3].rot.angle_between(b[3].rot) > 0.5);
     }
 
+    /// v1.2 Track 6 (PRO-06): `CustomHeadLayer` puts a worn skull on the
+    /// head of villagers (lifted by `VillagerRenderer`'s skull offset),
+    /// wandering traders, illagers and wither skeletons, its base at the
+    /// neck; babies of these models still show none.
+    #[test]
+    fn villagers_illagers_and_wither_skeletons_wear_skulls() {
+        let skull = crate::inventory::Stack::new(crate::world::skulls::item(crate::world::skulls::Kind::Creeper), 1);
+        let worn = |out: &EntityMesh| out.held_items().iter().filter(|h| h.stack.item == skull.item).count();
+        let base = |out: &EntityMesh| {
+            let h = out.held_items().iter().find(|h| h.stack.item == skull.item).unwrap();
+            h.transform.transform_point3(Vec3::new(0.5, 0.0, 0.5))
+        };
+        for kind in [
+            MobKind::Villager,
+            MobKind::WanderingTrader,
+            MobKind::Pillager,
+            MobKind::Vindicator,
+            MobKind::Evoker,
+            MobKind::Illusioner,
+            MobKind::WitherSkeleton,
+        ] {
+            let mut m = if kind == MobKind::Villager {
+                dressed(kind, "plains", Profession::Farmer)
+            } else {
+                Mob::new(kind, DVec3::new(10.0, 64.0, 0.0), 0.0)
+            };
+            assert_eq!(worn(&mesh(&m)), 0, "{kind:?}");
+            m.equipment.set(crate::entity::equipment::Slot::Head, Some(skull));
+            let out = mesh(&m);
+            assert_eq!(worn(&out), 1, "{kind:?}");
+            // The skull's base sits at the neck, above the feet (the mesh
+            // is relative to the camera, level with them).
+            let neck = base(&out).y;
+            assert!((1.0..2.0).contains(&neck), "{kind:?}: {neck}");
+        }
+        let mut baby = dressed(MobKind::Villager, "plains", Profession::None);
+        baby.baby = true;
+        baby.age = crate::entity::animals::BABY_AGE;
+        baby.equipment.set(crate::entity::equipment::Slot::Head, Some(skull));
+        assert_eq!(worn(&mesh(&baby)), 0);
+    }
+
     /// `CrossedArmsItemLayer`: the shown trade held up in front of the
     /// folded arms, at the chest.
     #[test]
