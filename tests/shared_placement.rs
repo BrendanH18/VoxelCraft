@@ -233,8 +233,11 @@ fn colored_beds_place_both_halves_once_and_blocked_heads_are_atomic() {
             matches!(session.place_held(0,&mut world,&[]).unwrap(),Outcome::Placed{cell,kind:Kind::Bed,..} if cell==foot)
         );
         cli.execute(Command::Place, &mut cli_world, &mut entities, &[]).unwrap();
-        assert_eq!(world.get_block(foot), Some(Block::colored_bed(color, false)));
-        assert_eq!(world.get_block(head), Some(Block::colored_bed(color, true)));
+        // v1.2 Track 8: both halves keep the facing, foot to head (east).
+        use voxelcraft::world::{bed_facing::bed, block::Facing};
+        assert_eq!(world.get_block(foot), Some(bed(color, false, Facing::East)));
+        assert_eq!(world.get_block(head), Some(bed(color, true, Facing::East)));
+        assert_eq!(world.get_block(foot).unwrap().bed_color(), Some(color));
         assert_eq!(world.get_block(foot), cli_world.get_block(foot));
         assert_eq!(world.get_block(head), cli_world.get_block(head));
         assert_eq!(session.inventory.get(0), None);
@@ -260,8 +263,9 @@ fn looking_straight_down_does_not_reverse_bed_direction() {
     session.player.pos = DVec3::new(7.5, 148., 4.5);
     session.player.pitch = -std::f32::consts::FRAC_PI_2;
     session.place_held(0, &mut world, &[]).unwrap();
-    assert_eq!(world.get_block(IVec3::new(7, 146, 4)), Some(Block::colored_bed(color, false)));
-    assert_eq!(world.get_block(IVec3::new(8, 146, 4)), Some(Block::colored_bed(color, true)));
+    use voxelcraft::world::{bed_facing::bed, block::Facing};
+    assert_eq!(world.get_block(IVec3::new(7, 146, 4)), Some(bed(color, false, Facing::East)));
+    assert_eq!(world.get_block(IVec3::new(8, 146, 4)), Some(bed(color, true, Facing::East)));
 }
 
 #[test]

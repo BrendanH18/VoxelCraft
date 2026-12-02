@@ -831,6 +831,8 @@ pub fn silk_drop(b: Block) -> Option<Item> {
     if egg_count(b).is_some() {
         return Some(TURTLE_EGG.into());
     }
+    // v1.2 Track 8: snowy podzol and mycelium keep the plain block.
+    let b = super::snowy::original(b.0).unwrap_or(b);
     match b.0 {
         1900
         | 1903
