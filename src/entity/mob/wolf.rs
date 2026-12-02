@@ -118,6 +118,11 @@ pub(crate) struct WolfAi {
     /// `HurtByTargetGoal.start` asks the entity pass to alert the wolves
     /// around (`alertOthers`).
     pub alert: Option<Foe>,
+    /// v1.1 Track 4: a snow golem's `RangedAttackGoal.seeTime`, and the
+    /// throw its `performRangedAttack` asked the entity pass for (the
+    /// target's feet and eye height).
+    pub see_time: i32,
+    pub throw: Option<(DVec3, f64)>,
 }
 
 /// `Wolf.wantsToAttack(target, owner)`.
@@ -149,6 +154,11 @@ impl Mob {
 
     fn wolf_ai_mut(&mut self) -> &mut WolfAi {
         self.goals.wolf.get_or_insert_with(Default::default)
+    }
+
+    /// v1.1 Track 4: the killer bunny keeps its targets in the same state.
+    pub(super) fn wolf_ai_mut_pub(&mut self) -> &mut WolfAi {
+        self.wolf_ai_mut()
     }
 
     /// `Mob.getTarget` of a wolf.
@@ -239,6 +249,11 @@ impl Mob {
     /// `MeleeAttackGoal.canUse`, at most every 20 ticks: a living target the
     /// wolf has a path to, or is within reach of.
     pub(crate) fn wolf_melee_can_use<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx) -> bool {
+        // v1.1 Track 4: a rabbit's goal is registered only for the killer
+        // bunny (`Rabbit.setVariant`).
+        if self.kind != MobKind::Wolf && !self.is_killer_bunny() {
+            return false;
+        }
         let now = self.goals.ticks;
         if self.wolf_ai().and_then(|w| w.melee_check).is_some_and(|t| now.wrapping_sub(t) < CAN_USE_COOLDOWN) {
             return false;
@@ -248,7 +263,7 @@ impl Mob {
         if !v.alive {
             return false;
         }
-        let speed = self.goal_speed(1.0);
+        let speed = self.goal_speed(self.melee_modifier());
         self.walk_to(world, v.pos.floor().as_ivec3(), 0, speed, true)
             || super::super::endermite::within_melee(self.pos, self.shape(), v.pos, v.shape)
     }
@@ -299,7 +314,7 @@ impl Mob {
     ) -> (Option<DVec3>, f64) {
         let Some((foe, v)) = self.wolf_target_view(ctx) else { return (None, 0.0) };
         self.set_look_at(v.pos + DVec3::Y * v.eye, super::head::ATTACK_LOOK, super::head::ATTACK_LOOK);
-        let speed = self.goal_speed(1.0);
+        let speed = self.goal_speed(self.melee_modifier());
         let wish = self.pursue(world, v.pos, speed, true, true, rng);
         let w = self.wolf_ai_mut();
         w.next_attack = (w.next_attack - 1).max(0);
@@ -311,6 +326,37 @@ impl Mob {
             self.wolf_ai_mut().next_attack = 20;
             self.attack_anim = 0.3;
             let flat = (v.pos - self.pos) * DVec3::new(1.0, 0.0, 1.0);
+            // v1.1 Track 4: the killer bunny bites for its attack damage
+            // (3 and `EVIL_ATTACK_POWER_INCREMENT`), as itself (its name
+            // in the death message), with `playAttackSound`'s
+            // `RABBIT_ATTACK`.
+            if self.is_killer_bunny() {
+                let (base, cause) = self.melee_attack();
+                let damage = base + super::rabbit::EVIL_ATTACK_BONUS;
+                match foe {
+                    Foe::Player(id) => {
+                        let extra = crate::knockback::attack_strength(self.attack_knockback(), 0, false);
+                        let yaw = (-flat.x).atan2(flat.z).to_degrees() as f32;
+                        events.push(EntityEvent::PlayerHit {
+                            java: Some(crate::knockback::Hit::melee(self.pos, v.pos, yaw, extra)),
+                            player: id,
+                            damage,
+                            knockback: (flat.normalize_or(DVec3::X) * 4.0 + DVec3::Y * 3.0).as_vec3(),
+                            cause,
+                        });
+                    }
+                    Foe::Mob(target) => events.push(EntityEvent::MobHit {
+                        target,
+                        attacker: self.uid,
+                        damage,
+                        knockback: flat.normalize_or(DVec3::X) * 4.0 + DVec3::Y * 2.0,
+                        melee: true,
+                    }),
+                }
+                let bite = crate::entity::MobSound::Event(crate::event_cues::Cue::RabbitAttack);
+                events.push(EntityEvent::Sound { sound: bite, pos: self.pos });
+                return (wish, speed);
+            }
             match foe {
                 Foe::Player(id) => {
                     // Wolves inherit `Mob.doHurtTarget`: the default push away
@@ -341,10 +387,17 @@ impl Mob {
         (wish, speed)
     }
 
+    /// `MeleeAttackGoal`'s speed modifier: the wolf's 1, the killer
+    /// bunny's 1.4 (v1.1 Track 4).
+    fn melee_modifier(&self) -> f64 {
+        if self.kind == MobKind::Rabbit { 1.4 } else { 1.0 }
+    }
+
     /// The wolf was hurt by `by` (`setLastHurtByMob`); `stamp` is a fresh
     /// hurt counter.
     pub(crate) fn wolf_hurt_by(&mut self, by: Foe, stamp: u32) {
-        if self.kind != MobKind::Wolf {
+        // v1.1 Track 4: the killer bunny's `HurtByTargetGoal` reads it too.
+        if self.kind != MobKind::Wolf && !self.is_killer_bunny() {
             return;
         }
         let w = self.wolf_ai_mut();

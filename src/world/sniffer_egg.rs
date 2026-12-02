@@ -32,6 +32,48 @@ pub fn pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
 /// Java level event 3009 (`ParticleUtils.spawnParticlesOnBlockFaces` with
 /// `UniformInt.of(3, 6)`): shell specks on every face of a boosted egg.
 const FACES: [IVec3; 6] = [IVec3::NEG_Y, IVec3::Y, IVec3::NEG_Z, IVec3::Z, IVec3::NEG_X, IVec3::X];
+
+/// v1.1 Track 4 (MOB-03e): level event 3009's `egg_crack` particles
+/// (`SuspendedTownParticle.EggCrackProvider`, Java's `glint` sprite), in
+/// `Direction` order: per face 3 to 6 (`UniformInt.of(3, 6)`), each 0.55
+/// out from the centre on the face's axis and anywhere within half a block
+/// on the others (`spawnParticleOnFace`), its speed a roll in -0.5..0.5 on
+/// those axes (`getRandomSpeedRanges`) and none along the face's. The
+/// client's random is a local one seeded by the cell, off the world's
+/// stream.
+pub(super) fn egg_crack_specks(p: IVec3, block: Block) -> Vec<crate::particles::Request> {
+    let mut r = crate::entity::Rng::new(
+        (p.x as u64).wrapping_mul(0x9E37_79B9)
+            ^ (p.y as u64).rotate_left(21)
+            ^ (p.z as u64).rotate_left(42)
+            ^ u64::from(block.0),
+    );
+    let mut out = Vec::new();
+    let centre = p.as_dvec3() + glam::DVec3::splat(0.5);
+    for face in FACES {
+        let n = 3 + r.next_int(4);
+        for _ in 0..n {
+            let speed = glam::DVec3::new(r.next_f64() - 0.5, r.next_f64() - 0.5, r.next_f64() - 0.5);
+            let f = face.as_dvec3();
+            let mut at = centre;
+            let mut vel = glam::DVec3::ZERO;
+            for axis in 0..3 {
+                if f[axis] == 0.0 {
+                    at[axis] += r.next_f64() - 0.5;
+                    vel[axis] = speed[axis];
+                } else {
+                    at[axis] += f[axis] * 0.55;
+                }
+            }
+            let mut b = crate::particles::Burst::new(crate::particles::Kind::EggCrack, at, 1);
+            b.velocity = vel;
+            b.spread = glam::DVec3::ZERO;
+            b.velocity_spread = glam::DVec3::ZERO;
+            out.push(crate::particles::Request::Burst(b));
+        }
+    }
+    out
+}
 impl World {
     pub(super) fn track_sniffer_egg(&mut self, p: IVec3, old: Block, new: Block) {
         if old != new && owns(new.0) {
@@ -44,12 +86,8 @@ impl World {
                 Some(new),
             );
             if self.schedule_sniffer_egg(p) {
-                // A positional count keeps visuals off the gameplay random stream.
-                for (i, face) in FACES.into_iter().enumerate() {
-                    let n = 3 + ((p.x.wrapping_mul(31) ^ p.y.wrapping_mul(17) ^ p.z.wrapping_mul(7) ^ i as i32) & 3);
-                    for _ in 0..n {
-                        self.particles.push(crate::particles::Request::Hit { cell: p, block: new, face });
-                    }
+                for speck in egg_crack_specks(p, new) {
+                    self.particles.push(speck);
                 }
             }
         }

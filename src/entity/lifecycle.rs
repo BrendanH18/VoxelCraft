@@ -111,6 +111,9 @@ impl Entities {
         self.parrot_upkeep();
         self.fox_upkeep(ctx);
         self.wolf_upkeep(world, ctx);
+        // v1.1 Track 4: the killer bunnies' and snow golems' target selectors.
+        self.killer_bunny_upkeep(world, ctx);
+        self.snow_golem_upkeep(world, ctx);
         // v1.0 second gap round R12c: the hostile tables' target selectors.
         self.hostile_upkeep(world, ctx);
         // v1.0 second gap round R11d: the bees' target selectors.
@@ -125,6 +128,8 @@ impl Entities {
         self.tick_leashes(dt as f32, world, ctx);
         self.tick_boat_leashes(dt as f32, world, ctx);
         self.tick_llamas(world, ctx);
+        // v1.1 Track 4: the snow golems' throws.
+        self.snow_golem_throws();
         self.tick_undead_mounts(dt, world, ctx);
         self.piglin_rides(world, ctx);
         self.sense_goals(world);

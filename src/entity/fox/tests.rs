@@ -447,3 +447,54 @@ fn a_fox_saved_asleep_sleeps_on_after_a_reload() {
     assert!(!loaded.mobs[0].animal.as_ref().unwrap().sleeping, "an alert fox wakes");
     assert_ne!(loaded.mobs[0].goals.sel.holder(MOVE), sleep);
 }
+
+/// v1.1 Track 4 (MOB-03e): a fox that finishes a chorus fruit teleports by
+/// `TeleportRandomlyConsumeEffect`: within 8 blocks on each axis, onto
+/// ground, with `FOX_TELEPORT` where it lands and the `teleport` game event
+/// where it was; other food doesn't move it.
+#[test]
+fn a_fox_eating_chorus_fruit_teleports() {
+    use crate::{entity::EntityEvent, event_cues::Cue, inventory::Stack, item::Item};
+    let w = Field { grid: Grid::flat(64), open: true };
+    for (food, moves) in [(crate::content::chorus::CHORUS_FRUIT, true), (Item::SWEET_BERRIES, false)] {
+        let mut e = Entities::new(29);
+        let at = DVec3::new(0.5, 64.0, 0.5);
+        fox(&mut e, at);
+        let a = e.mobs[0].animal.as_mut().unwrap();
+        a.mouth = Some(Stack::new(food, 1));
+        a.mouth_time = 29.9;
+        let mut teleported = None;
+        let mut vibration = None;
+        for _ in 0..10 {
+            e.mobs[0].on_ground = true;
+            let before = e.mobs[0].pos;
+            for ev in e.update(0.05, &w, &ctx(1.0)) {
+                if let EntityEvent::Sound { sound: crate::entity::MobSound::Event(Cue::FoxTeleport), pos } = ev {
+                    teleported = Some((before, pos));
+                }
+            }
+            // The entity pass queues its game events for the world.
+            if let Some((pos, ..)) =
+                e.sculk.events.iter().find(|(_, ev, ..)| *ev == crate::world::vibration::GameEvent::Teleport)
+            {
+                vibration = Some(*pos);
+            }
+            if e.mobs[0].animal.as_ref().unwrap().mouth.is_none() {
+                break;
+            }
+        }
+        assert_eq!(e.mobs[0].animal.as_ref().unwrap().mouth, None, "eaten");
+        if !moves {
+            assert!(teleported.is_none() && vibration.is_none());
+            continue;
+        }
+        let (from, to) = teleported.expect("the fox teleported");
+        assert_eq!(vibration, Some(from), "the game event where it was");
+        assert!((to.x - from.x).abs() <= 8.0 && (to.z - from.z).abs() <= 8.0);
+        // Down to the first solid block, a block lower each step, keeping
+        // the roll's fraction (it falls the rest).
+        assert!((64.0..65.0).contains(&to.y), "{}", to.y);
+        assert!(e.mobs[0].pos.distance(to) < 0.5, "it stays where it landed");
+        assert!(to.distance(from) > 1e-6);
+    }
+}

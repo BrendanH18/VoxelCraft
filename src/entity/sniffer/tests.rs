@@ -296,8 +296,26 @@ fn egg_crack_hatch_and_plop_cues_with_boost_particles() {
     w.set_block(P - IVec3::Y, crate::world::overworld_blocks::MOSS_BLOCK);
     w.particles.drain().for_each(drop);
     w.set_block(P, egg::EGG);
-    let specks = w.particles.drain().filter(|r| matches!(r, Request::Hit { block: egg::EGG, .. })).count();
-    assert!((18..=36).contains(&specks), "{specks}");
+    // v1.1 Track 4: level event 3009's `egg_crack` particles, 3 to 6 a
+    // face, 0.55 out from the centre on the face's axis and moving only
+    // along the face.
+    let specks: Vec<_> = w
+        .particles
+        .drain()
+        .filter_map(|r| match r {
+            Request::Burst(b) if b.kind == crate::particles::Kind::EggCrack => Some(b),
+            _ => None,
+        })
+        .collect();
+    assert!((18..=36).contains(&specks.len()), "{}", specks.len());
+    let centre = P.as_dvec3() + DVec3::splat(0.5);
+    for b in &specks {
+        let off = b.pos - centre;
+        let out = (0..3).filter(|&a| (off[a].abs() - 0.55).abs() < 1e-9).collect::<Vec<_>>();
+        assert_eq!(out.len(), 1, "on one face: {off:?}");
+        assert_eq!(b.velocity[out[0]], 0.0, "no speed off the face");
+        assert!((0..3).all(|a| a == out[0] || off[a].abs() <= 0.5 && b.velocity[a].abs() <= 0.5));
+    }
     for _ in 0..3 {
         w.load_redstone("v1,0,1|t,12,145,12,1,0,0,15120");
         w.tick_redstone();
@@ -310,7 +328,7 @@ fn egg_crack_hatch_and_plop_cues_with_boost_particles() {
     let mut plain = world();
     plain.particles.drain().for_each(drop);
     plain.set_block(P, egg::EGG);
-    assert_eq!(plain.particles.drain().filter(|r| matches!(r, Request::Hit { .. })).count(), 0);
+    assert_eq!(plain.particles.drain().filter(|r| matches!(r, Request::Hit { .. } | Request::Burst(_))).count(), 0);
     let mut e = Entities::new(7);
     e.spawn(MobKind::Sniffer, P.as_dvec3());
     e.spawn(MobKind::Sniffer, P.as_dvec3() + DVec3::X);

@@ -279,6 +279,8 @@ const TABLES: &[&[Reg]] = &[
     super::panda_ai::PANDA,
     // R11d.
     super::bee_goals::BEE,
+    // v1.1 Track 4.
+    super::snow_golem::SNOW_GOLEM,
 ];
 
 /// The goals `kind` registers, if its whole table runs on the shared
@@ -311,6 +313,8 @@ pub(crate) fn table(kind: MobKind) -> Option<&'static [Reg]> {
         K::Panda => super::panda_ai::PANDA,
         // R11d.
         K::Bee => super::bee_goals::BEE,
+        // v1.1 Track 4.
+        K::SnowGolem => super::snow_golem::SNOW_GOLEM,
         _ => return None,
     })
 }
@@ -383,6 +387,9 @@ impl<W: MobWorld + ?Sized> Host for Animal<'_, W> {
                     G::Stroll => self.m.stroll_can_use(world, ctx, self.rng),
                     // The lava goal keeps its own `canUse` state.
                     G::Lava => self.m.go_to_lava_can_use(world, self.rng),
+                    // v1.1 Track 4: `RabbitAvoidEntityGoal.canUse`: never
+                    // for the killer bunny.
+                    G::Avoid(_) if self.m.is_killer_bunny() => false,
                     _ => self.m.goal_can_use(world, ctx, self.rng, e),
                 }
             }
@@ -758,6 +765,7 @@ impl Mob {
             MobKind::Panda => self.panda_can_use(w, rng, i),
             k if k.is_fish() || matches!(k, MobKind::Squid | MobKind::GlowSquid) => self.fish_can_use(w, ctx, rng, i),
             MobKind::Bee => self.bee_can_use(w, ctx, i),
+            MobKind::SnowGolem => self.snow_golem_can_use(ctx, i),
             _ => false,
         }
     }
@@ -772,6 +780,7 @@ impl Mob {
             MobKind::Rabbit => self.rabbit_can_continue(w, i),
             MobKind::Parrot => self.parrot_can_continue(ctx, i),
             MobKind::Bee => self.bee_can_continue(w, ctx, i),
+            MobKind::SnowGolem => self.snow_golem_can_continue(ctx, i),
             _ => false,
         }
     }
@@ -799,6 +808,7 @@ impl Mob {
             MobKind::Panda => self.panda_stop(rng, i),
             k if k.is_fish() => self.fish_stop(i),
             MobKind::Bee => self.bee_stop(i),
+            MobKind::SnowGolem => self.snow_golem_stop(i),
             _ => {}
         }
     }
@@ -814,6 +824,7 @@ impl Mob {
             MobKind::Panda => self.panda_goal_tick(i),
             k if k.is_fish() || matches!(k, MobKind::Squid | MobKind::GlowSquid) => self.fish_goal_tick(w, ctx, rng, i),
             MobKind::Bee => self.bee_tick(w, ctx, i),
+            MobKind::SnowGolem => self.snow_golem_tick(w, ctx, i),
             _ => {}
         }
     }
@@ -827,6 +838,7 @@ impl Mob {
             MobKind::Turtle => self.turtle_wish(w),
             k if k.is_fish() => self.fish_wish(w),
             MobKind::Bee => self.bee_wish(w),
+            MobKind::SnowGolem => self.snow_golem_wish(w),
             _ => None,
         }
     }

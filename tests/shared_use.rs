@@ -406,3 +406,34 @@ fn pick_block_reports_the_hotbar_slot_without_changing_anything() {
     s.inventory.slots[4] = None;
     assert_eq!(s.pick_hotbar_slot(&w), None, "not in the hotbar");
 }
+
+/// v1.1 Track 4 (FOO-02): `ShearsItem.useOn`: shears set a weeping or
+/// twisting vine's tip to `GrowingPlantHeadBlock.MAX_AGE` (25), which never
+/// grows again, for one point of wear; a tip already at 25 and the vine's
+/// body aren't a shears use.
+#[test]
+fn shears_stop_a_vine_tip_growing() {
+    use voxelcraft::world::nether_biome_blocks::{VINE_MAX_AGE, Vine};
+    for vine in Vine::ALL {
+        let (mut w, mut s, mut e) = scene(Some(Item::SHEARS));
+        // What it hangs from or stands on.
+        w.set_block(WALL - vine.grows(), Block::NETHERRACK);
+        w.set_block(WALL, vine.head(3));
+        assert_eq!(w.get_block(WALL), Some(vine.head(3)));
+        let hit = s.block_hit(&w).map(|h| h.cell);
+        assert_eq!(hit, Some(WALL), "the tip is under the crosshair");
+        assert_eq!(use_held(&mut s, &mut w, &mut e, false), Some(Used::Cropped { cell: WALL }));
+        assert_eq!(w.get_block(WALL), Some(vine.head(VINE_MAX_AGE)));
+        assert_eq!(s.inventory.get(0).unwrap().damage, 1);
+        let again = |s: &mut PlayerSession, w: &mut World, e: &mut Entities| {
+            s.use_held(0, w, e, &UseContext { sneaking: false, others: &[] }).ok().flatten().map(|u| u.used)
+        };
+        assert_ne!(again(&mut s, &mut w, &mut e), Some(Used::Cropped { cell: WALL }), "already grown");
+        assert_eq!(s.inventory.get(0).unwrap().damage, 1);
+        // A body (with a tip beyond it, or it would become a tip itself).
+        w.set_block(WALL + vine.grows(), vine.head(3));
+        w.set_block(WALL, vine.plant());
+        assert_ne!(again(&mut s, &mut w, &mut e), Some(Used::Cropped { cell: WALL }), "the body");
+        assert_eq!(w.get_block(WALL), Some(vine.plant()));
+    }
+}

@@ -8,10 +8,11 @@
 //! axis. Snow: two snow blocks under the pumpkin. Jack o'lanterns count.
 use glam::{DVec3, IVec3};
 
-use super::thrown::{self, Thrown};
+#[cfg(test)]
+use super::PlayerId;
 #[cfg(test)]
 use super::villager::Profession;
-use super::{Ctx, Entities, EntityEvent, MobKind, MobSound, MobWorld, PlayerId};
+use super::{Ctx, Entities, EntityEvent, MobKind, MobSound, MobWorld};
 #[cfg(test)]
 use crate::simulation::difficulty::Difficulty;
 use crate::world::block::{Block, Facing};
@@ -366,7 +367,7 @@ impl Entities {
         }
     }
 
-    /// Once a second: summon village golems and let snow golems throw.
+    /// Once a second: summon village golems and melt snow golems.
     pub(super) fn life_tick<W: MobWorld + ?Sized>(&mut self, world: &W) {
         self.mob_index.rebuild(&self.mobs);
         for i in 0..self.mobs.len() {
@@ -544,18 +545,8 @@ impl Entities {
                     continue;
                 }
             }
-            let target = self
-                .mob_index
-                .nearest(&self.mobs, pos, 10.0, |m| m.kind.is_hostile())
-                .map(|j| self.mobs[j].pos + DVec3::Y);
-            let Some(at) = target else { continue };
-            let eye = pos + DVec3::Y * 1.2;
-            let mut snow =
-                Thrown::launch(thrown::Kind::Snowball, PlayerId::HOST, eye, at - eye, DVec3::ZERO, &mut self.rng);
-            snow.owner = None;
-            snow.shooter = Some(self.mobs[i].uid);
-            self.sculk.shot(eye, crate::world::vibration::EventSource::mob(self.mobs[i].uid));
-            self.thrown.push(snow);
+            // v1.1 Track 4: its throws are its `RangedAttackGoal`'s
+            // (`mob::snow_golem`).
         }
     }
 }

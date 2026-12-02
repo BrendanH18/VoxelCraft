@@ -674,3 +674,120 @@ impl Entities {
 
 #[cfg(test)]
 mod tests;
+
+/// v1.1 Track 4 (MOB-03e): `TeleportRandomlyConsumeEffect`'s 16 tries at a
+/// random spot within 8 blocks on each axis (`diameter` 16).
+const CHORUS_TRIES: u32 = 16;
+const CHORUS_DIAMETER: f64 = 16.0;
+
+impl Entities {
+    /// v1.1 Track 4 (MOB-03e): a fox finishing a chorus fruit
+    /// (`Fox.aiStep`'s `finishUsingItem`, the fruit's
+    /// `TeleportRandomlyConsumeEffect.apply`): up to 16 tries at a spot within
+    /// 8 blocks on each axis, the height clamped to the dimension's logical
+    /// height, after leaving any vehicle; the first that
+    /// `LivingEntity.randomTeleport` accepts moves it. Then the `teleport`
+    /// game event where it was, `FOX_TELEPORT` (`NEUTRAL`, 1, 1) where it is,
+    /// entity event 46's portal particles (at the old position, where the
+    /// client still has it when the event arrives) and level event 2017's
+    /// trail from its old block to its new one, a stopped navigation and no
+    /// fall distance. Returns whether it moved.
+    pub(super) fn fox_chorus_teleport<W: MobWorld + ?Sized>(
+        &mut self,
+        i: usize,
+        w: &W,
+        events: &mut Vec<super::EntityEvent>,
+    ) -> bool {
+        // `getMinY` and `getLogicalHeight`: the Nether's is 128.
+        let here = self.mobs[i].pos;
+        let (lo, hi) = if w.nether_biome_at(here.floor().as_ivec3()).is_some() {
+            (0.0, 127.0)
+        } else {
+            (f64::from(crate::world::chunk::WORLD_MIN_Y), f64::from(crate::world::chunk::WORLD_MAX_Y - 1))
+        };
+        for _ in 0..CHORUS_TRIES {
+            let from = self.mobs[i].pos;
+            let x = from.x + (self.rng.next_f64() - 0.5) * CHORUS_DIAMETER;
+            let y = (from.y + (self.rng.next_f64() - 0.5) * CHORUS_DIAMETER).clamp(lo, hi);
+            let z = from.z + (self.rng.next_f64() - 0.5) * CHORUS_DIAMETER;
+            // `if (user.isPassenger()) user.stopRiding()`, on every try.
+            self.mobs[i].riding = None;
+            let Some(to) = random_teleport(w, DVec3::new(x, y, z), self.mobs[i].shape()) else { continue };
+            let m = &mut self.mobs[i];
+            m.pos = to;
+            m.vel = DVec3::ZERO;
+            m.fall_distance = 0.0;
+            m.stop_navigation();
+            let uid = m.uid;
+            let shape = m.shape();
+            events.push(super::EntityEvent::Vibration {
+                pos: from,
+                event: crate::world::vibration::GameEvent::Teleport,
+                source: crate::world::vibration::EventSource::mob(uid),
+            });
+            events.push(super::EntityEvent::Sound {
+                sound: super::MobSound::Event(crate::event_cues::Cue::FoxTeleport),
+                pos: to,
+            });
+            let mut fx = super::Rng::new(u64::from(uid) ^ to.x.to_bits().rotate_left(11) ^ to.z.to_bits());
+            let mut spark = |pos: DVec3, fx: &mut super::Rng| {
+                let vel = DVec3::new(
+                    f64::from((fx.next_f32() - 0.5) * 0.2),
+                    f64::from((fx.next_f32() - 0.5) * 0.2),
+                    f64::from((fx.next_f32() - 0.5) * 0.2),
+                );
+                let mut b = crate::particles::Burst::new(crate::particles::Kind::Portal, pos, 1);
+                b.velocity = vel;
+                b.spread = DVec3::ZERO;
+                b.velocity_spread = DVec3::ZERO;
+                self.particles.push(crate::particles::Request::Burst(b));
+            };
+            // Entity event 46: 128 along `xo`→`x` (both still the old place
+            // on the client), across twice the width and up the height.
+            let w2 = shape.half_width * 2.0;
+            for _ in 0..128 {
+                let p = from
+                    + DVec3::new(
+                        (fx.next_f64() - 0.5) * w2 * 2.0,
+                        fx.next_f64() * shape.height,
+                        (fx.next_f64() - 0.5) * w2 * 2.0,
+                    );
+                spark(p, &mut fx);
+            }
+            // Level event 2017 (`singleBlockTeleportationParticles`): 128
+            // between the two blocks.
+            let (a, b) = (from.floor(), to.floor());
+            for _ in 0..128 {
+                let t = fx.next_f64();
+                let p = b.lerp(a, t) + DVec3::new(fx.next_f64(), fx.next_f64() - 0.5, fx.next_f64());
+                spark(p, &mut fx);
+            }
+            return true;
+        }
+        false
+    }
+}
+
+/// `LivingEntity.randomTeleport(x, y, z, true, #consumable_does_not_teleport_to)`
+/// (the tag is empty): in a loaded chunk, down from `target` to the first
+/// block in `#entities_can_teleport_to` (`blocksMotion`: the game's solid
+/// blocks), lowering the height a block each step; there the box must meet
+/// no block and no liquid. Returns the new feet.
+fn random_teleport<W: MobWorld + ?Sized>(w: &W, target: DVec3, shape: crate::physics::Shape) -> Option<DVec3> {
+    let mut cell = target.floor().as_ivec3();
+    if !w.loaded(cell) {
+        return None;
+    }
+    let mut y = target.y;
+    while cell.y > crate::world::chunk::WORLD_MIN_Y {
+        cell.y -= 1;
+        if w.block(cell).is_some_and(|b| b.is_solid()) {
+            let to = DVec3::new(target.x, y, target.z);
+            let clear = !crate::physics::overlaps_solid(w, to, shape)
+                && !crate::physics::touches_block(w, to, shape, |b| b.is_fluid() || b.holds_water());
+            return clear.then_some(to);
+        }
+        y -= 1.0;
+    }
+    None
+}

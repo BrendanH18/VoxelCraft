@@ -218,6 +218,11 @@ pub enum Used {
     Carved {
         cell: IVec3,
     },
+    /// v1.1 Track 4: shears stopped a growing plant's tip
+    /// (`ShearsItem.useOn`: `block.growing_plant.crop`).
+    Cropped {
+        cell: IVec3,
+    },
     BoneMeal {
         cell: IVec3,
     },
@@ -1098,7 +1103,9 @@ impl PlayerSession {
             | Used::Scraped { cell, .. }
             | Used::Tilled { cell }
             | Used::Waxed { cell }
-            | Used::SignInked { cell, .. } => (cell, E::BlockChange, source, state(world, cell)),
+            | Used::SignInked { cell, .. }
+            // v1.1 Track 4: `ShearsItem.useOn`'s `BLOCK_CHANGE` with the new state.
+            | Used::Cropped { cell } => (cell, E::BlockChange, source, state(world, cell)),
             // `PumpkinBlock.useItemOn`.
             Used::Carved { cell } => (cell, E::Shear, source, None),
             // `AbstractCandleBlock.extinguish`, `CakeBlock.useItemOn`,
@@ -1649,6 +1656,20 @@ impl PlayerSession {
                 return Some(Used::Tilled { cell: pos });
             }
             return None;
+        }
+        // v1.1 Track 4 (FOO-02): `ShearsItem.useOn`: a weeping or twisting
+        // vine's tip below `GrowingPlantHeadBlock.MAX_AGE` goes to it
+        // (`getMaxAgeState`), so it never grows again; one point of wear.
+        // (Kelp and cave vine heads have no age state in this engine.)
+        if item == Item::SHEARS
+            && let Some((vine, Some(age))) = crate::world::nether_biome_blocks::Vine::of(block)
+            && age < crate::world::nether_biome_blocks::VINE_MAX_AGE
+            && world.set_block(pos, vine.head(crate::world::nether_biome_blocks::VINE_MAX_AGE))
+        {
+            if survival && self.inventory.wear(slot, 1) {
+                *tool_broken = Some(item);
+            }
+            return Some(Used::Cropped { cell: pos });
         }
         if item == Item::SHEARS && block == Block::PUMPKIN {
             let facing = Facing::toward(self.player.forward());

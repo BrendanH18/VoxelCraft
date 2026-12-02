@@ -110,6 +110,8 @@ pub mod tnt;
 pub mod trial;
 pub mod trident;
 pub mod undead_mounts;
+#[cfg(test)]
+mod v11_track4_tests;
 pub mod villager;
 mod villager_breeding;
 mod villager_gossip;

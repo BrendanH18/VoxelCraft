@@ -25,9 +25,15 @@ mod endermite;
 pub(crate) mod equine;
 mod eyes;
 pub(crate) mod feline;
+mod killer_bunny;
 pub(crate) mod llama;
 mod parrot;
 mod rabbit;
+mod snow_golem;
+/// v1.1 Track 4: `Rabbit.Variant.EVIL`'s id, for the model's colours.
+pub(crate) const fn rabbit_evil() -> u8 {
+    rabbit::EVIL
+}
 pub(crate) use eyes::baby_shape;
 mod frog;
 pub(crate) mod goals;
@@ -1057,6 +1063,9 @@ impl MobKind {
             MobKind::Illusioner => (2.0, Cause::mob("was slain by an illusioner")),
             MobKind::Nautilus => (super::nautilus::ATTACK_DAMAGE, Cause::mob("was slain by a nautilus")),
             MobKind::ZombieNautilus => (super::nautilus::ATTACK_DAMAGE, Cause::mob("was slain by a zombie nautilus")),
+            // v1.1 Track 4: `Rabbit.createAttributes`' 3 (the killer bunny
+            // adds 5, `mob::rabbit`).
+            MobKind::Rabbit => (3.0, Cause::mob("was slain by a rabbit")),
             _ => (3.0, Cause::mob("was slain by a zombie")),
         }
     }
@@ -2424,6 +2433,9 @@ impl Mob {
         } else if self.kind == MobKind::Wither && !bypass_wolf_armor {
             // `WitherBoss.createAttributes`: 4 armor points.
             crate::simulation::survival::armor_reduce_with(amount, super::wither::ARMOR, 0.0, self.armor_effectiveness)
+        } else if self.is_killer_bunny() && !bypass_wolf_armor {
+            // v1.1 Track 4: `setVariant(EVIL)`'s base armor of 8.
+            crate::simulation::survival::armor_reduce_with(amount, rabbit::EVIL_ARMOR, 0.0, self.armor_effectiveness)
         } else {
             amount
         };
@@ -3470,7 +3482,7 @@ impl Mob {
             self.feline_after_goals(registered_goals.flatten(), events);
         }
         if self.kind == MobKind::Rabbit {
-            self.rabbit_after_goals(world, rng, events);
+            self.rabbit_after_goals(world, ctx, rng, events);
         }
         if self.kind == MobKind::Turtle {
             self.turtle_after_goals(dt);
@@ -5222,6 +5234,12 @@ impl super::Entities {
                 _ if self.mobs[index].illager.is_some() => self.illager_hurt(index, super::nether::Foe::Player(player)),
                 MobKind::Wolf | MobKind::IronGolem | MobKind::Enderman | MobKind::ZombifiedPiglin => {
                     self.neutral_hurt_by(index, player)
+                }
+                // v1.1 Track 4: the killer bunny's `HurtByTargetGoal`.
+                MobKind::Rabbit if self.mobs[index].is_killer_bunny() => {
+                    self.player_hurts = self.player_hurts.wrapping_add(1);
+                    let stamp = self.player_hurts;
+                    self.mobs[index].wolf_hurt_by(goals::Foe::Player(player), stamp);
                 }
                 _ => {}
             }

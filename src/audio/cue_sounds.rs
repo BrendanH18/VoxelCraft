@@ -896,6 +896,35 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
             glint(&mut o, 0.004, 3400.0, 0.12);
             (o, 0.5)
         }
+        // v1.1 Track 4: the killer bunny's bite, a fox vanishing on chorus
+        // fruit, and shears nipping a plant's tip.
+        RabbitAttack => {
+            let mut o = voice(rng, "rabbit", Call::Hurt, 0.8);
+            let snap = knock(rng, 0.05, 1900.0, 4200.0, 0.06);
+            mix_at(&mut o, &snap, 0.9, 0.02);
+            let snap2 = knock(rng, 0.05, 1700.0, 3800.0, 0.06);
+            mix_at(&mut o, &snap2, 0.7, 0.13);
+            (o, 0.55)
+        }
+        FoxTeleport => {
+            let mut o = warp(rng, 0.7, 2200.0, 700.0, 1400.0);
+            let v = voice(rng, "fox", Call::Ambient, 1.3);
+            mix_at(&mut o, &v, 0.25, 0.0);
+            (o, 0.5)
+        }
+        SnowGolemShoot => {
+            // A snowball packed and flung: a crunch and a swish.
+            let mut o = scrape(rng, 0.12, 900.0, 2200.0, (3.0, 6.0));
+            let w = swish(rng, 0.25, 1400.0, 1.0);
+            mix_at(&mut o, &w, 0.8, 0.06);
+            (o, 0.45)
+        }
+        GrowingPlantCrop => {
+            let mut o = knock(rng, 0.05, 3000.0, 6500.0, 0.08);
+            let leaf = scrape(rng, 0.18, 700.0, 1500.0, (2.0, 4.0));
+            mix_at(&mut o, &leaf, 0.45, 0.03);
+            (o, 0.45)
+        }
         _ => return None,
     };
     Some(dsp::finish(pad(out), peak))

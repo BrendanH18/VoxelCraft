@@ -88,9 +88,10 @@ fn java_attributes_regeneration_flight_and_no_loot_or_natural_spawn() {
     for _ in 0..100 {
         travel(m, 0.05, &world, Some(DVec3::X), 1.);
     }
-    // FlyingMoveControl sets .1 forward input and .1 speed; .98 input,
-    // .91 drag. Steady displacement per second = .0098/.09*20.
-    assert!((m.vel.x - (0.0098 / 0.09 * 0.91 * 20.)).abs() < 0.001);
+    // FlyingMoveControl sets .1 forward input and .1 speed (v1.1 Track 4:
+    // no .98, which `applyInput` spends before the move control sets a
+    // fresh input), .91 drag: the motion settles at .01 × .91 / .09 a tick.
+    assert!((m.vel.x - (0.01 / 0.09 * 0.91 * 20.)).abs() < 0.001);
     assert!((m.pos.y - 10.).abs() < 0.0001, "no gravity");
     assert_eq!(m.health, 8., "no fall damage");
 }

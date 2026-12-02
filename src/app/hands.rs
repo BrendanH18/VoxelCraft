@@ -645,6 +645,8 @@ impl Actor<'_> {
             }
             Used::Tilled { cell } => audio.play_event(EventCue::HoeTill, Some(centre(cell)), None),
             Used::Carved { cell } => audio.play_event(EventCue::PumpkinCarve, Some(centre(cell)), None),
+            // v1.1 Track 4: `GROWING_PLANT_CROP` (`BLOCKS`, 1, 1).
+            Used::Cropped { cell } => audio.play_event(EventCue::GrowingPlantCrop, Some(centre(cell)), None),
             // v1.0 gap Track 2h: level event 1505's sound is the world's.
             Used::BoneMeal { .. } => {}
             Used::Utility { cell, effect } => {
