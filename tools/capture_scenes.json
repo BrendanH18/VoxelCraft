@@ -10603,6 +10603,45 @@
    "args": [
     "--still-mobs"
    ]
+  },
+  {
+   "name": "mobs-nautilus",
+   "group": "mobs",
+   "description": "v1.2 Track 10: the nautilus, the temperate zombie nautilus and the warm (coral) zombie nautilus at noon, pinned with --still-mobs, seen from above and to the side: the textured shell, the open lower shell and body (the cut-outs) and the corals",
+   "pose": [
+    0.5,
+    154.0,
+    12.5,
+    90,
+    -28
+   ],
+   "hud": false,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     150,
+     12,
+     8,
+     150,
+     24,
+     "grass"
+    ]
+   ],
+   "spawn": [
+    "nautilus,-4,151,17",
+    "zombie_nautilus,0,151,18,temperate",
+    "zombie_nautilus,4,151,17,warm"
+   ],
+   "args": [
+    "--still-mobs"
+   ]
   }
  ]
 }
