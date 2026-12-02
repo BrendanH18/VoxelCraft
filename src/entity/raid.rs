@@ -1735,7 +1735,12 @@ impl Entities {
             let in_village = self.raids.villages.is_village(pos);
             let kind = m.kind;
             let full = m.goals.full(m.uid);
-            let untargeted = m.move_ctl.target.is_none() && m.illager.as_ref().is_some_and(|s| s.foe_at.is_none());
+            // v1.2 Track 1: raiders on the shared tables keep one target.
+            let untargeted = if super::mob::hostile::registered(m.kind) {
+                m.hostile_target().is_none()
+            } else {
+                m.move_ctl.target.is_none() && m.illager.as_ref().is_some_and(|s| s.foe_at.is_none())
+            };
             let Some(s) = &mut m.illager else { continue };
             let raid = s.raider.raid.and_then(|id| self.raids.raids.iter().find(|r| r.id == id));
             let r = &mut s.raider;
@@ -1802,6 +1807,18 @@ impl Entities {
             }
             let (a, b) = m.aabb();
             if !(a.cmplt(hi).all() && b.cmpgt(lo).all()) || m.pos.distance_squared(pos) > 64.0 {
+                continue;
+            }
+            // v1.2 Track 1: `setTarget` on a raider on the shared tables (the
+            // witch's too).
+            if super::mob::hostile::registered(m.kind) {
+                m.set_hostile_target(Some(match foe {
+                    Foe::Player(p) => super::mob::goals::Foe::Player(p),
+                    Foe::Mob(u) => super::mob::goals::Foe::Mob(u),
+                }));
+                if aggressive && let Some(s) = m.illager.as_mut() {
+                    s.aggressive = true;
+                }
                 continue;
             }
             match foe {

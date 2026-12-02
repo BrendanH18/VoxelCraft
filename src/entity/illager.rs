@@ -696,8 +696,6 @@ pub struct State {
     pub(crate) attack_delay: u32,
     pub(crate) path_delay: i32,
     pub(crate) use_ticks: u32,
-    /// `MeleeAttackGoal.ticksUntilNextAttack` (and the bow goal's timer).
-    pub(crate) attack_wait: u32,
     /// `isAggressive`: drawn as the attacking pose.
     pub aggressive: bool,
     pub(crate) actions: Vec<Action>,
@@ -747,7 +745,6 @@ impl Default for State {
             attack_delay: 0,
             path_delay: 0,
             use_ticks: 0,
-            attack_wait: 0,
             aggressive: false,
             actions: Vec::new(),
             raider_walk: None,
@@ -1020,6 +1017,15 @@ impl Entities {
             if !self.mobs[i].simulation_active || !self.mobs[i].alive() || self.mobs[i].kind == MobKind::Witch {
                 continue;
             }
+            // v1.2 Track 1: the illagers' and ravagers' target selectors run
+            // on the shared tables (`Entities::hostile_upkeep`); the evoker's
+            // spell goals still read what it senses here.
+            if super::mob::hostile::raider_kind(self.mobs[i].kind) {
+                if self.mobs[i].kind == MobKind::Evoker && self.mobs[i].goals.full(self.mobs[i].uid) {
+                    self.evoker_senses(i);
+                }
+                continue;
+            }
             let (pos, kind, uid, johnny, owner) =
                 (self.mobs[i].pos, self.mobs[i].kind, self.mobs[i].uid, s.johnny, s.owner);
             let range = follow_range(kind);
@@ -1030,8 +1036,15 @@ impl Entities {
             if kind == MobKind::Vex
                 && let Some(o) = owner.and_then(|o| self.mobs.iter().find(|m| m.uid == o && m.alive()))
             {
-                copied = o.illager.as_ref().and_then(|t| t.foe_at.map(|f| f.0));
-                owner_player = o.move_ctl.target;
+                // v1.2 Track 1: the owner's `getTarget` on its shared tables.
+                match o.hostile_target() {
+                    Some(super::mob::goals::Foe::Mob(u)) => copied = Some(u),
+                    Some(super::mob::goals::Foe::Player(p)) => owner_player = Some(p),
+                    None => {
+                        copied = o.illager.as_ref().and_then(|t| t.foe_at.map(|f| f.0));
+                        owner_player = o.move_ctl.target;
+                    }
+                }
             }
             let full = self.mobs[i].goals.full(uid);
             let s = self.mobs[i].illager.as_ref().unwrap();
@@ -1100,7 +1113,7 @@ impl Entities {
         let roll = self.rng.next_int(SUMMON_ROLL) + 1;
         let m = &self.mobs[i];
         let s = m.illager.as_ref().unwrap();
-        let free = s.foe_at.is_none() && m.move_ctl.target.is_none() && !s.casting_spell();
+        let free = m.hostile_target().is_none() && !s.casting_spell();
         let keep = s.casting.is_some_and(|(g, _)| g == WOLOLO);
         let pos = m.pos;
         let sheep: Vec<(u32, DVec3)> = if free && !keep && self.villager_griefing {
@@ -1135,7 +1148,16 @@ impl Entities {
     /// boxes touch `unitCubeFromLowerCorner(position).inflate(range, 10,
     /// range)`.
     pub(super) fn illager_hurt(&mut self, index: usize, foe: Foe) {
-        let Some(m) = self.mobs.get(index).filter(|m| m.illager.is_some() && m.alive()) else { return };
+        // v1.2 Track 1: the illagers' and ravagers' `HurtByTargetGoal` runs
+        // on their shared tables (`Entities::hostile_upkeep`), reading
+        // `getLastHurtByMob`.
+        let Some(m) = self
+            .mobs
+            .get(index)
+            .filter(|m| m.illager.is_some() && m.alive() && !super::mob::hostile::raider_kind(m.kind))
+        else {
+            return;
+        };
         if let Foe::Mob(uid) = foe
             && self.mobs.iter().any(|a| a.uid == uid && is_raider(a.kind))
         {
