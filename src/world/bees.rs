@@ -451,7 +451,13 @@ impl World {
             self.drops.push((p, Stack::new(crate::item::Item::HONEYCOMB, 3)));
         }
     }
-    pub fn harvest_beehive(&mut self, entities: &mut Entities, p: IVec3, player: PlayerId) -> bool {
+    pub fn harvest_beehive(
+        &mut self,
+        entities: &mut Entities,
+        p: IVec3,
+        player: PlayerId,
+        player_box: (glam::DVec3, glam::DVec3),
+    ) -> bool {
         let Some((nest, f, 5)) = self.get_block(p).and_then(hive) else {
             return false;
         };
@@ -461,7 +467,7 @@ impl World {
             // hive for the player (`EMERGENCY`).
             let mut h = self.beehives.hives.remove(&p.to_array()).unwrap_or_default();
             if h.bees.iter().any(Option::is_some) {
-                entities.anger_bees(p, player);
+                entities.anger_bees(p, player, player_box);
             }
             let mut released = Vec::new();
             for o in h.bees.iter_mut().filter_map(Option::take) {
@@ -490,6 +496,7 @@ impl World {
         }
         self.beehives.hives.insert(p.to_array(), h);
     }
+    #[allow(clippy::too_many_arguments)]
     pub fn mine_beehive(
         &mut self,
         entities: &mut Entities,
@@ -497,6 +504,7 @@ impl World {
         b: Block,
         held: Option<Stack>,
         player: PlayerId,
+        player_box: (glam::DVec3, glam::DVec3),
         drops: bool,
     ) -> bool {
         let Some((nest, _, honey)) = hive(b) else {
@@ -521,7 +529,7 @@ impl World {
                 released.extend(self.release_bee(entities, p, o, true, false));
             }
             self.bees_near_player(entities, &released, player, sedated);
-            entities.anger_bees(p, player);
+            entities.anger_bees(p, player, player_box);
             if drops && !nest {
                 self.drops.push((p, Stack::new(HIVE, 1)));
             }

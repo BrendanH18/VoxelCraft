@@ -373,7 +373,15 @@ impl PlayerSession {
             crate::world::vibration::EventSource::player(self.id, self.player.sneaking),
             Some(block),
         );
-        let hive_handled = world.mine_beehive(entities, pos, block, held, self.id, drops && harvest);
+        let hive_handled = world.mine_beehive(
+            entities,
+            pos,
+            block,
+            held,
+            self.id,
+            self.player.collision_shape().aabb(self.player.pos),
+            drops && harvest,
+        );
         let statue_handled = world.mine_copper_golem_statue(pos, drops && harvest);
         world.set_block(pos, if melts { Block::WATER } else { Block::AIR });
         // v0.16 Track B: `ShulkerBoxBlock.playerWillDestroy` drops a Creative

@@ -88,6 +88,11 @@ impl Entities {
             .collect();
         self.player_spots.clear();
         self.player_spots.extend(ctx.players.iter().map(|t| (t.id, t.pos)));
+        self.bee_box_players.clear();
+        self.bee_box_players.extend(ctx.players.iter().filter(|t| !t.spectator).map(|t| {
+            let (lo, hi) = t.shape.aabb(t.pos);
+            (t.id, lo, hi)
+        }));
         self.age_departed(dt as f32);
         self.resolve_hurt_by(ctx);
         self.call_reinforcements(world, ctx);

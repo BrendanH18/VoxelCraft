@@ -1777,6 +1777,10 @@ pub struct Entities {
     nether_view: Vec<nether::Seen>,
     /// Players at the last update, to credit melee hits on nether mobs.
     player_spots: Vec<(PlayerId, DVec3)>,
+    /// v1.1 Track 3: the collision boxes of the players who weren't
+    /// spectators at the last update (`EntitySelector.NO_SPECTATORS`), for
+    /// `BeehiveBlock.angerNearbyBees`.
+    bee_box_players: Vec<(PlayerId, DVec3, DVec3)>,
     /// Player hits waiting for the hurt mob's `HurtByTargetGoal.canUse`
     /// (mob uid, attacker), resolved against the next update's players.
     hurt_by: Vec<(u32, PlayerId)>,
@@ -1933,6 +1937,7 @@ impl Entities {
             departed: Vec::new(),
             nether_view: Vec::new(),
             player_spots: Vec::new(),
+            bee_box_players: Vec::new(),
             hurt_by: Vec::new(),
             sculk: Default::default(),
             rider_pick: None,
