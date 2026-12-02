@@ -4508,6 +4508,44 @@ mod tests {
         assert!(e.mobs.iter().all(|m| m.size == 2 && m.health == 4.0));
     }
 
+    /// v1.1 Track 3: `AbstractCubeMob.setSize` takes any size from 1 to
+    /// 127, so a trial spawner's `Size: 2` slime is size 3 (9 health, a
+    /// 1.53 box, 3 damage) and splits into size-1 slimes; slimes and magma
+    /// cubes save Java's `Size` and reload at their size (they used to
+    /// reload at size 1); a record from before keeps loading at size 1.
+    #[test]
+    fn a_size_three_slime_lives_splits_and_reloads_at_its_size() {
+        let mut m = Mob::new(MobKind::Slime, DVec3::new(0.5, 10.0, 0.5), 0.0);
+        m.set_size(3);
+        assert_eq!((m.size, m.health, m.max_health()), (3, 9.0, 9.0));
+        assert!((m.shape().height - 1.53).abs() < 1e-9);
+        m.set_size(200);
+        assert_eq!(m.size, 127, "`Mth.clamp(size, 1, 127)`");
+        m.set_size(3);
+        m.health = 7.0;
+        let saved = nether::save_mob(&m);
+        assert_eq!(saved["size"], 2, "Java's `Size`, one less");
+        let back = nether::load_mob(&saved).unwrap();
+        assert_eq!((back.size, back.health, back.max_health()), (3, 7.0, 9.0));
+        let mut old = saved.clone();
+        old.as_object_mut().unwrap().remove("size");
+        assert_eq!(nether::load_mob(&old).unwrap().size, 1, "a record from before v1.1");
+        let mut cube = Mob::new(MobKind::MagmaCube, DVec3::ZERO, 0.0);
+        cube.set_size(4);
+        assert_eq!(nether::load_mob(&nether::save_mob(&cube)).unwrap().size, 4);
+        // It splits into two to four size-1 slimes.
+        let world = Grid::flat(10);
+        let c = ctx(DVec3::new(30.0, 10.0, 0.5));
+        let mut e = Entities::new(7);
+        e.mob_loot = false;
+        e.mobs.push(Mob::new(MobKind::Slime, DVec3::new(0.5, 10.0, 0.5), 0.0));
+        e.mobs[0].set_size(3);
+        e.mobs[0].dying = Some(mob::DEATH_TIME);
+        e.update(0.05, &world, &c);
+        assert!((2..=4).contains(&e.mobs.len()), "{}", e.mobs.len());
+        assert!(e.mobs.iter().all(|m| m.size == 1 && m.health == 1.0));
+    }
+
     #[test]
     fn magma_cubes_hurt_when_tiny_and_only_larger_cubes_drop_cream() {
         let world = Grid::flat(10);

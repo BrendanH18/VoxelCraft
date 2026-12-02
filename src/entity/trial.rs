@@ -439,7 +439,7 @@ impl Entities {
             let mut mob = super::Mob::new(potential.kind, pos, yaw);
             mob.baby = potential.baby;
             if let Some(size) = potential.size {
-                // Java's `Size` tag plus one; sizes above 2 clamp here.
+                // Java's `Size` tag plus one (v1.1 Track 3: size 3 too).
                 mob.set_size(size);
             }
             self.mobs.push(mob);
@@ -731,21 +731,30 @@ const TRIAL_SLOT_DROP_CHANCE: f32 = 0.0;
 /// `Mob.equip(EquipmentTable)` with `equipment/trial_chamber_melee` or
 /// `_ranged`, rolled as the tables are: one armor set (chainmail 4, iron 2,
 /// diamond 1) whose helmet and chestplate each come with chance 0.5,
-/// enchanted Protection, Projectile and Fire Protection IV, then the weapon
-/// pool into the main hand (`EquipmentUser.resolveSlot`). Only the slots
-/// the table filled get its drop chance (0); naturally rolled armor in the
-/// other slots keeps its own. Chainmail is drawn without an item until the
-/// chainmail items exist, and the copper trims are not represented.
+/// enchanted Protection, Projectile and Fire Protection IV and trimmed
+/// (`set_components`' `minecraft:trim`: copper bolt on chainmail, copper
+/// flow on iron and diamond; v1.1 Track 3), then the weapon pool into the
+/// main hand (`EquipmentUser.resolveSlot`). Only the slots the table
+/// filled get its drop chance (0); naturally rolled armor in the other
+/// slots keeps its own.
 fn equip(m: &mut super::Mob, table: &str, rng: &mut Rng) {
     use super::armor::ArmorKind;
     use super::equipment::{Slot, trial_armor_enchants};
+    use crate::inventory::components::{Trim, TrimMaterial, TrimPattern};
     use crate::item::{ArmorPiece, Item, Tier, ToolKind};
     let set = weighted(rng, &[(ArmorKind::Chain, 4), (ArmorKind::Iron, 2), (ArmorKind::Diamond, 1)])
         .unwrap_or(ArmorKind::Chain);
+    let pattern = if set == ArmorKind::Chain { TrimPattern::Bolt } else { TrimPattern::Flow };
+    let trim = Trim { pattern, material: TrimMaterial::Copper };
     for piece in [ArmorPiece::Helmet, ArmorPiece::Chestplate] {
         if rng.next_f32() < 0.5 {
+            let slot = Slot::of_piece(piece);
             m.equipment.wear(piece, set, trial_armor_enchants());
-            m.equipment.set_drop_chance(Slot::of_piece(piece), TRIAL_SLOT_DROP_CHANCE);
+            if let Some(mut stack) = m.equipment.get(slot).copied() {
+                stack.trim = Some(trim);
+                m.equipment.set(slot, Some(stack));
+            }
+            m.equipment.set_drop_chance(slot, TRIAL_SLOT_DROP_CHANCE);
         }
     }
     use crate::enchant::Enchantment as E;

@@ -2089,15 +2089,12 @@ impl Mob {
         self.kind == MobKind::Goat && self.animal.as_ref().is_some_and(|a| a.long_jumping)
     }
 
+    /// `AbstractCubeMob.setSize(size, true)`: `Mth.clamp(size, 1, 127)`
+    /// and a full `size²` health. v1.1 Track 3: any size, not only 1, 2
+    /// and 4 (a trial spawner's `Size: 2` slime is size 3).
     pub fn set_size(&mut self, size: u8) {
-        self.size = if size >= 4 {
-            4
-        } else if size >= 2 {
-            2
-        } else {
-            1
-        };
-        self.health = (self.size as f32).powi(2);
+        self.size = size.clamp(1, 127);
+        self.health = f32::from(self.size).powi(2);
     }
 
     pub fn aabb(&self) -> (DVec3, DVec3) {
