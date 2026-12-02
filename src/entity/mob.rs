@@ -3135,7 +3135,13 @@ impl Mob {
 
         // R12e: cubes and the drowned in water jump in their Java tick
         // (`LivingEntity.aiStep`'s jump, `jumpInLiquid`).
-        let java_jump = java && matches!(self.kind, MobKind::Slime | MobKind::MagmaCube | MobKind::Drowned);
+        // v1.2 Track 2c: the sulfur cube's (`CubeMobMoveControl`) and the
+        // happy ghast's (`HappyGhastFloatGoal`) too.
+        let java_jump = java
+            && matches!(
+                self.kind,
+                MobKind::Slime | MobKind::MagmaCube | MobKind::Drowned | MobKind::SulfurCube | MobKind::HappyGhast
+            );
         if !java_jump
             && !ground
             && std::mem::take(&mut self.jump)
@@ -3465,11 +3471,6 @@ impl Mob {
             return (self.pursue(world, goal, speed, sees, true, rng), speed);
         }
         if let Some(wish) = self.leash_think(dt, world, rng) {
-            return wish;
-        }
-        if self.sulfur_cube.is_some()
-            && let Some(wish) = self.sulfur_cube_think(dt, world, rng)
-        {
             return wish;
         }
         if self.sniffer.is_some()

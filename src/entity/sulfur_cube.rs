@@ -20,7 +20,9 @@
 //! Shears eject the block (the cube waits 100 ticks before taking another);
 //! an empty bucket scoops an adult into a `sulfur_cube_bucket`.
 //!
-//! The goals and the ball physics live in `mob::sulfur_cube`; this module
+//! The goals run on the hostile tables' selector (v1.2 Track 2c,
+//! `mob::hostile::sulfur`) with `CubeMobMoveControl` (`mob::hostile::cube`);
+//! the ball physics live in `mob::sulfur_cube`; this module
 //! holds the numbers, the archetypes, the saved state and the entity-level
 //! passes. Every number is checked against
 //! `tests/fixtures/java/26.3/sulfur_cube.json`.
@@ -357,13 +359,10 @@ pub struct State {
     pub fuse: i32,
     /// `FROM_BUCKET` (saved as `from_bucket`).
     pub from_bucket: bool,
-    /// `CubeMobRandomDirectionGoal.chosenDegrees` (radians) and
-    /// `nextRandomizeTime`.
-    pub(super) heading: f32,
-    pub(super) heading_wait: i32,
-    /// What a goal hops toward this update: a tempting player's or an item's
-    /// position, filled in by [`Entities::sulfur_cube_upkeep`].
-    pub(super) lure: Option<DVec3>,
+    /// v1.2 Track 2c: the nearest item `SulfurCubeSearchForItemsGoal` can
+    /// go for (no pickup delay, swallowable, its box within the cube's
+    /// grown by 8), sensed by [`Entities::sulfur_cube_upkeep`].
+    pub(super) item: Option<DVec3>,
     /// `tickCount`, for the buoyancy wobble.
     pub(super) ticks: u32,
     /// Seconds not yet spent on a whole ball-physics tick.
@@ -381,9 +380,7 @@ impl Default for State {
             push_cooldown: 0,
             fuse: -1,
             from_bucket: false,
-            heading: 0.0,
-            heading_wait: 0,
-            lure: None,
+            item: None,
             ticks: 0,
             carry: 0.0,
             timer_carry: 0.0,
@@ -737,7 +734,7 @@ impl Entities {
                 events.push(EntityEvent::Sound { sound: MobSound::Fuse, pos: self.mobs[i].pos });
             }
             self.sulfur_age_and_land(i, ticks, events);
-            self.sulfur_lure(i, ctx);
+            self.sulfur_lure(i);
             if griefing {
                 self.sulfur_pickup(i);
             }
@@ -792,39 +789,29 @@ impl Entities {
         }
     }
 
-    /// The goal targets of a cube without a block: a player holding what it
-    /// wants within the tempt range, else (adults whose pickup timer ran
-    /// out) the nearest swallowable item within 8 blocks.
-    fn sulfur_lure(&mut self, i: usize, ctx: &Ctx) {
+    /// v1.2 Track 2c: what `SulfurCubeSearchForItemsGoal.canUse` finds:
+    /// the nearest item (`getNearestEntity` from the cube's position) whose
+    /// box meets the cube's grown by 8, with no pickup delay and a
+    /// swallowable block (`ALLOWED_ITEMS`).
+    fn sulfur_lure(&mut self, i: usize) {
         let m = &self.mobs[i];
-        let s = m.sulfur_cube.as_ref().unwrap();
-        let lure = if m.sulfur_has_block() {
-            None
-        } else {
-            let baby = m.baby;
-            let wanted = |item: Item| if baby { is_food(item) } else { swallowable(item) };
-            let player = ctx
-                .players
-                .iter()
-                .filter(|t| t.alive && !t.spectator && t.held_item.is_some_and(wanted))
-                .filter(|t| t.pos.distance_squared(m.pos) <= TEMPT_RANGE * TEMPT_RANGE)
-                .min_by(|a, b| a.pos.distance_squared(m.pos).total_cmp(&b.pos.distance_squared(m.pos)))
-                .map(|t| t.pos);
-            player.or_else(|| {
-                if baby || s.pickup_timer > 0 {
-                    return None;
-                }
-                let (min, max) = m.aabb();
-                let (min, max) = (min - DVec3::splat(SEARCH_RANGE), max + DVec3::splat(SEARCH_RANGE));
-                self.items
-                    .iter()
-                    .filter(|it| it.pickup_delay <= 0.0 && it.stack.count > 0 && swallowable(it.stack.item))
-                    .filter(|it| it.pos.cmpge(min).all() && it.pos.cmple(max).all())
-                    .min_by(|a, b| a.pos.distance_squared(m.pos).total_cmp(&b.pos.distance_squared(m.pos)))
-                    .map(|it| it.pos)
-            })
-        };
-        self.mobs[i].sulfur_cube.as_mut().unwrap().lure = lure;
+        let (min, max) = m.aabb();
+        let (min, max) = (min - DVec3::splat(SEARCH_RANGE), max + DVec3::splat(SEARCH_RANGE));
+        let mut best: Option<(f64, DVec3)> = None;
+        for it in &self.items {
+            let (imin, imax) = it.aabb();
+            let d = it.pos.distance_squared(m.pos);
+            if it.pickup_delay <= 0.0
+                && it.stack.count > 0
+                && swallowable(it.stack.item)
+                && imin.cmplt(max).all()
+                && imax.cmpgt(min).all()
+                && best.is_none_or(|(b, _)| d < b)
+            {
+                best = Some((d, it.pos));
+            }
+        }
+        self.mobs[i].sulfur_cube.as_mut().unwrap().item = best.map(|(_, p)| p);
     }
 
     /// `Mob.aiStep`'s loot pickup with `SulfurCube.pickUpItem`: an adult

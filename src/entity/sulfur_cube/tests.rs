@@ -444,6 +444,97 @@ fn adults_hop_to_swallowable_items_and_take_them() {
     assert!(e.mobs[i].persistent);
 }
 
+/// v1.2 Track 2c: `AbstractCubeMob.registerGoals`, then
+/// `SulfurCube.addBehaviourGoals` (Java 26.3) on the hostile tables'
+/// selector; `addTargetingGoals` registers nothing.
+#[test]
+fn goal_tables_match_register_goals() {
+    use crate::entity::mob::hostile::{G, tables};
+    use crate::entity::mob::selector::{JUMP, LOOK, MOVE};
+    let (goals, specs, targets, tspecs) = tables(MobKind::SulfurCube).expect("a table");
+    assert_eq!(goals, [G::CubeFloat, G::CubeDirection, G::CubeJumping, G::Sulfur(0), G::Sulfur(1)]);
+    let specs: Vec<_> = specs.iter().map(|s| (s.priority, s.flags, s.every_tick, s.interruptable)).collect();
+    assert_eq!(
+        specs,
+        [
+            (1, JUMP | MOVE, true, true),
+            (4, LOOK, false, true),
+            (5, JUMP | MOVE, false, true),
+            (2, LOOK, false, true),
+            (3, LOOK, false, true),
+        ]
+    );
+    assert!(targets.is_empty() && tspecs.is_empty());
+}
+
+/// Runs `n` entity updates.
+fn run(e: &mut Entities, w: &Grid, c: &Ctx, n: usize) {
+    for _ in 0..n {
+        e.update(0.05, w, c);
+    }
+}
+
+/// `SulfurCubeTemptGoal`: an adult follows a player holding a block it can
+/// swallow, a baby one holding a slime ball; it turns toward the player
+/// (`lookAt(player, 10, 10)`) and hops that way. Let go, the goal stops
+/// and calms down for `reducedTickDelay(100)` updates.
+#[test]
+fn players_tempt_adults_with_blocks_and_babies_with_slime_balls() {
+    let w = Grid::flat(0);
+    let mut e = Entities::new(21);
+    let i = cube(&mut e, DVec3::new(0.5, 0.0, 0.5));
+    let mut p = Target::new(PlayerId(5), DVec3::new(6.5, 0.0, 0.5), true);
+    p.held_item = Some(Item::from_block(Block::STONE));
+    let mut c = ctx(vec![p]);
+    run(&mut e, &w, &c, 4);
+    assert_eq!(e.mobs[i].goals.tempt_player, Some(PlayerId(5)));
+    assert!(e.mobs[i].goals.sel.running(3), "SulfurCubeTemptGoal runs");
+    assert!(!e.mobs[i].goals.sel.running(1), "it holds LOOK over the random direction");
+    let start = e.mobs[i].pos.x;
+    run(&mut e, &w, &c, 80);
+    assert!(e.mobs[i].pos.x > start + 1.5, "it hops toward the player: {}", e.mobs[i].pos.x);
+    c.players[0].held_item = None;
+    run(&mut e, &w, &c, 2);
+    assert!(!e.mobs[i].goals.sel.running(3));
+    assert!((49..=50).contains(&e.mobs[i].goals.calm_down), "{}", e.mobs[i].goals.calm_down);
+    // A baby wants slime balls, not blocks.
+    let b = cube(&mut e, DVec3::new(-20.5, 0.0, 0.5));
+    e.mobs[b].set_sulfur_size(BABY_SIZE);
+    c.players[0].pos = DVec3::new(-24.5, 0.0, 0.5);
+    c.players[0].held_item = Some(Item::from_block(Block::STONE));
+    run(&mut e, &w, &c, 4);
+    assert_eq!(e.mobs[b].goals.tempt_player, None);
+    c.players[0].held_item = Some(Item::SLIME_BALL);
+    run(&mut e, &w, &c, 4);
+    assert_eq!(e.mobs[b].goals.tempt_player, Some(PlayerId(5)));
+}
+
+/// A block in its body removes every goal and its move control stops;
+/// emptied (shears), it registers the goals again and hops about.
+#[test]
+fn a_block_removes_the_goals_and_shears_bring_them_back() {
+    let w = Grid::flat(0);
+    let mut e = Entities::new(22);
+    let i = cube(&mut e, DVec3::new(0.5, 0.0, 0.5));
+    let c = ctx(vec![]);
+    run(&mut e, &w, &c, 4);
+    assert!(e.mobs[i].goals.sel.running(2), "CubeMobKeepOnJumpingGoal");
+    assert_eq!(e.use_sulfur_cube(i, Some(Stack::new(Block::STONE, 1))), Some(Use::Swallowed));
+    assert!(!e.mobs[i].goals.sel.any_running(), "removeAllGoals");
+    e.mobs[i].vel = DVec3::ZERO;
+    let held = e.mobs[i].pos;
+    run(&mut e, &w, &c, 60);
+    assert!(!e.mobs[i].goals.sel.any_running());
+    assert!((e.mobs[i].pos - held).with_y(0.0).length() < 1e-9, "no hops with a block");
+    assert_eq!(e.use_sulfur_cube(i, Some(Stack::new(Item::SHEARS, 1))), Some(Use::Sheared));
+    e.items.clear();
+    run(&mut e, &w, &c, 4);
+    assert!(e.mobs[i].goals.sel.running(2), "the goals are back");
+    let start = e.mobs[i].pos;
+    run(&mut e, &w, &c, 200);
+    assert!(e.mobs[i].pos.distance(start) > 1.0, "it hops about again");
+}
+
 /// Generation 5, seed 12345: natural spawning in a real sulfur cave
 /// (generated chunks around the nearest one) makes sulfur cubes from the
 /// biome's monster list, in the dark, whatever the light.
