@@ -1246,6 +1246,8 @@ impl Game {
             limited_crafting: self.gamerules.bool("limited_crafting"),
         };
         let result = f(&mut screen);
+        // v1.1 Track 5 (BLD-02a): a hand edit ends the book's recipe hint.
+        screen.craft.forget_stale_hint();
         let requests = std::mem::take(&mut screen.requests);
         Some((result, requests))
     }

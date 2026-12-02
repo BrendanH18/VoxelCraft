@@ -65,7 +65,11 @@ pub fn place_in_grid(
     let all: Vec<usize> = (0..n * n).collect();
     let mut menu =
         Menu { slots: &mut grid.cells[..n * n], width: n, height: n, inputs: &all, clear: &all, furnace: false };
-    place(recipe, &mut menu, inventory, selected, max, creative, matches)
+    let outcome = place(recipe, &mut menu, inventory, selected, max, creative, matches);
+    // v1.1 Track 5 (BLD-02a): `finishPlacingRecipe` recomputes the result
+    // with the placed recipe as the hint, which counts while it matches.
+    grid.hint = recipe.matches_grid(grid).then_some(grid.cells);
+    outcome
 }
 
 /// Fills a furnace's input with `recipe`'s ingredient
