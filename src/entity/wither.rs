@@ -1298,6 +1298,10 @@ impl Skull {
         if let Some(dy) = super::projectile::bubble_columns(world, from, self.pos, 0.15625, 0.3125, dy, false) {
             self.motion.y = dy;
         }
+        // v1.2 Track 4 (PLY-02c): and honey's side.
+        if let Some(slide) = super::projectile::honey(world, self.pos, 0.15625, 0.3125, self.motion) {
+            self.motion = slide;
+        }
         None
     }
 

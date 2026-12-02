@@ -477,7 +477,10 @@ impl Game {
         self.mobs.entities.tick_lightning(dt, &mut self.world, &ctx, self.weather.is_thundering());
         let mut smashed = Vec::new();
         let mut arrow_effects = crate::entity::ArrowEffectGate::default();
+        // v1.2 Track 4 (GEN-04c): bullets take portals inside their tick.
+        self.mobs.entities.nether_trips = self.gamerules.portal_allows_trip_from(self.dimension);
         let mut events = self.mobs.entities.update_world(dt, &mut self.world, &ctx, self.difficulty);
+        self.bullet_portals();
         // v1.0 second gap round R11f: each player's shoulder parrots
         // (`entity::shoulder`): landings, the shoulder ambient and releases.
         for t in &ctx.players {

@@ -272,9 +272,67 @@ fn a_bullet_whose_move_ends_in_a_portal_goes_before_its_hit() {
         let c = ctx(vec![Target::new(PlayerId::HOST, DVec3::new(4.5, 10.0, 0.5), true)]);
         let events = run(&mut e, &world, &c, 1);
         let hit = events.iter().any(|ev| matches!(ev, EntityEvent::PlayerHit { .. }));
-        (hit, e.shulker_bullets.first().map(|b| b.portal_bound))
+        (hit, e.shulker_bullets.first().map(|b| b.portal_bound.is_some()))
     };
     assert_eq!(fire(true, 0), (false, Some(true)), "bound for the portal, no hit");
     assert_eq!(fire(false, 0), (true, None), "without the portal it hits");
     assert_eq!(fire(true, 300), (true, None), "on cooldown it can't use the portal");
+}
+
+/// v1.2 Track 4 (GEN-04c): `ShulkerBullet.tick` takes its portal right
+/// after its move (`isInsidePortalThisTick` then `handlePortal`), so the
+/// game sends it through in the tick it entered, not at the next tick's
+/// portal step. A refused Nether trip leaves it on its cooldown: it hits,
+/// and the Nether is still owed its exit portal. The next tick's start
+/// only counts the cooldown down.
+#[test]
+fn a_bullet_crosses_a_portal_in_the_tick_it_enters_it() {
+    let shot = |allowed: bool| {
+        let mut world = Grid::flat(10);
+        world.set(IVec3::new(4, 11, 0), Block::NETHER_PORTAL);
+        let mut e = Entities::new(7);
+        e.nether_trips = allowed;
+        let mut b = Bullet::replica(DVec3::new(3.95, 11.0, 0.5), DVec3::new(3.95, 11.0, 0.5));
+        b.vel = DVec3::new(0.3, 0.0, 0.0);
+        e.shulker_bullets.push(b);
+        let c = ctx(vec![Target::new(PlayerId::HOST, DVec3::new(4.5, 10.0, 0.5), true)]);
+        let events = run(&mut e, &world, &c, 1);
+        let hit = events.iter().any(|ev| matches!(ev, EntityEvent::PlayerHit { .. }));
+        let (gone, refused) = e.bound_bullet_departures();
+        let cooldown = gone.first().map(|d| d.kind);
+        (hit, gone.len(), refused.len(), e.shulker_bullets.len(), cooldown)
+    };
+    let nether = Some(crate::world::portal::PortalKind::Nether);
+    assert_eq!(shot(true), (false, 1, 0, 0, nether), "it leaves in the tick it entered, without its hit");
+    assert_eq!(shot(false), (true, 0, 1, 0, None), "refused: it hits, and the Nether is owed its portal");
+    // Flying on through a portal on its cooldown restarts the cooldown.
+    let mut world = Grid::flat(10);
+    world.set(IVec3::new(4, 11, 0), Block::NETHER_PORTAL);
+    let mut e = Entities::new(7);
+    let mut b = Bullet::replica(DVec3::new(3.95, 11.0, 0.5), DVec3::new(3.95, 11.0, 0.5));
+    b.vel = DVec3::new(0.3, 0.0, 0.0);
+    b.portal_cooldown = 40;
+    e.shulker_bullets.push(b);
+    run(&mut e, &world, &ctx(Vec::new()), 1);
+    assert_eq!(e.shulker_bullets[0].portal_cooldown, 300);
+    assert!(e.shulker_bullets[0].portal_bound.is_none());
+    assert!(e.bound_bullet_departures().0.is_empty());
+}
+
+/// v1.2 Track 4 (PLY-02c): `applyEffectsFromBlocks` after the move: a
+/// bullet falling past a honey block's side slides at `doSlideMovement`'s
+/// speed.
+#[test]
+fn a_falling_bullet_slides_down_honey() {
+    let mut world = Grid::flat(0);
+    world.set(IVec3::new(5, 20, 0), Block::HONEY_BLOCK);
+    let mut e = Entities::new(7);
+    // Its box (0.3125 wide) reaches into the honey cell's side gap.
+    let at = DVec3::new(4.85, 20.5, 0.5);
+    let mut b = Bullet::replica(at, at);
+    b.vel = DVec3::new(0.0, -0.4, 0.0);
+    e.shulker_bullets.push(b);
+    run(&mut e, &world, &ctx(Vec::new()), 1);
+    let v = e.shulker_bullets[0].vel;
+    assert!((v.y + (0.05 + 0.08) * f64::from(0.98_f32)).abs() < 1e-9, "{v}");
 }

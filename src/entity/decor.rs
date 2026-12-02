@@ -779,6 +779,9 @@ impl Entities {
         self.decor_clock += 1;
         let mut gone = Vec::new();
         let mut burns: Vec<(usize, f32)> = Vec::new();
+        // v1.2 Track 4 (PLY-02c): a stand's move meets boats, living
+        // shulkers and still happy ghasts (`Entity.collide`).
+        let solids = if self.decor.iter().any(|d| !d.is_hanging()) { self.collidable_boxes() } else { Vec::new() };
         for i in 0..self.decor.len() {
             let d = &mut self.decor[i];
             d.previous_pos = d.pos;
@@ -830,7 +833,7 @@ impl Entities {
                 }
                 d.fire -= 1;
             }
-            let hit = physics::move_box_context(world, &mut d.pos, &mut vel, delta, STAND_SHAPE, context);
+            let hit = physics::move_box_with(world, &mut d.pos, &mut vel, delta, STAND_SHAPE, context, &solids);
             let fell = d.fall_distance + (start_y - d.pos.y).max(0.0);
             d.fall_distance = super::item::fallen(d.fall_distance, hit.on_ground, start_y, d.pos.y);
             // v1.1 Track 2 (PLY-02c): honey's side slows its fall.

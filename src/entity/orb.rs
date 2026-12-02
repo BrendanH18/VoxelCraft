@@ -119,6 +119,19 @@ impl XpOrb {
     /// Steps physics; returns `false` when the orb is gone (burnt or
     /// expired).
     pub fn update<W: MobWorld + ?Sized>(&mut self, dt: f64, world: &W, ctx: &Ctx) -> bool {
+        self.update_among(dt, world, ctx, &[])
+    }
+
+    /// [`XpOrb::update`] among entities: v1.2 Track 4 (PLY-02c), its move
+    /// stops at `solids` (`Entities::collidable_boxes`), as
+    /// `Entity.collide`'s entity colliders.
+    pub fn update_among<W: MobWorld + ?Sized>(
+        &mut self,
+        dt: f64,
+        world: &W,
+        ctx: &Ctx,
+        solids: &[physics::EntityBox],
+    ) -> bool {
         self.age += dt as f32;
         self.ticks = self.ticks.wrapping_add(1);
         if self.age >= LIFETIME || physics::touches_block(world, self.pos, SHAPE, |b| b.is_lava() || b.is_fire()) {
@@ -160,7 +173,7 @@ impl XpOrb {
         }
         let context = Some(physics::CollisionContext::entity(self.pos.y, self.fall_distance, false));
         let start_y = self.pos.y;
-        let hit = physics::move_box_context(world, &mut self.pos, &mut self.vel, delta, SHAPE, context);
+        let hit = physics::move_box_with(world, &mut self.pos, &mut self.vel, delta, SHAPE, context, solids);
         self.fall_distance = super::item::fallen(self.fall_distance, hit.on_ground, start_y, self.pos.y);
         // v1.1 Track 2 (PLY-02c): honey's side slows its fall.
         if let Some(slide) = physics::honey_slide(world, self.pos, SHAPE, hit.on_ground, self.vel / 20.0) {

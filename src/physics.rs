@@ -486,7 +486,10 @@ fn collide_entities<W: BlockSource + ?Sized>(
     // The same tolerance as the blocks': a box flush with the mover (as a
     // collision leaves it) neither stops it nor counts as overlapped.
     let e = DVec3::splat(EPS);
-    let (inner, start) = ((min + e, max - e), (from.0 + e, from.1 - e));
+    // v1.2 Track 4: the whole sweep along the axis, as `Shapes.collide`
+    // meets a box anywhere ahead within the move, so a fast faller (an
+    // item, TNT, a falling block) can't pass through a boat's thin box.
+    let (inner, start) = ((min.min(from.0) + e, max.max(from.1) - e), (from.0 + e, from.1 - e));
     for &b in entities {
         if boxes_overlap(b, inner) && !boxes_overlap(b, start) {
             meet(b.0, b.1);

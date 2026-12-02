@@ -240,6 +240,10 @@ impl Fireball {
         {
             self.vel.y = dy * 20.0;
         }
+        // v1.2 Track 4 (PLY-02c): and honey's side.
+        if let Some(slide) = super::projectile::honey(world, self.pos, size / 2.0, size, self.vel / 20.0) {
+            self.vel = slide * 20.0;
+        }
         self.age < LIFETIME && self.pos.y > -64.0
     }
 

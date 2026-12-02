@@ -641,7 +641,8 @@ impl Minecart {
             }
             None => delta,
         };
-        let hit = physics::move_box_context(world, &mut self.pos, &mut velocity, delta, SHAPE, context);
+        let hit =
+            physics::move_box_with(world, &mut self.pos, &mut velocity, delta, SHAPE, context, &self.solid_entities);
         if self.kind == CartKind::Tnt && hit.horizontal && speed >= 0.1 {
             self.blast_now(speed);
         }
@@ -798,7 +799,7 @@ impl Minecart {
             self.vel = DVec3::ZERO;
             vel = DVec3::ZERO;
         }
-        let hit = physics::move_box_context(world, &mut self.pos, &mut vel, delta, SHAPE, context);
+        let hit = physics::move_box_with(world, &mut self.pos, &mut vel, delta, SHAPE, context, &self.solid_entities);
         self.fall_distance += (from_y - self.pos.y).max(0.0);
         if self.kind == CartKind::Tnt && (hit.horizontal && speed >= 0.1 || hit.on_ground && self.fall_distance >= 3.0)
         {
@@ -1652,8 +1653,10 @@ impl super::Entities {
             self.minecarts[i].previous_pos = self.minecarts[i].pos;
             // v1.0 Track 7: a boat steers by its controlling player's keys.
             self.minecarts[i].boat_keys = passenger.map(|p| p.keys);
-            // v1.1 Track 2 (FOO-04a): what the boat collides with.
-            if self.minecarts[i].kind.boat().is_some() {
+            // v1.1 Track 2 (FOO-04a): what the boat collides with. v1.2
+            // Track 4 (PLY-02c): a minecart too (`AbstractMinecart.canCollideWith`
+            // is the same `canVehicleCollide`), on the rails and off them.
+            if self.minecarts[i].kind.cushion().is_none() {
                 let mut boxes = std::mem::take(&mut self.minecarts[i].solid_entities);
                 self.boat_solids(i, &mut boxes);
                 self.minecarts[i].solid_entities = boxes;

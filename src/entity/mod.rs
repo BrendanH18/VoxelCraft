@@ -112,6 +112,8 @@ pub mod trident;
 pub mod undead_mounts;
 #[cfg(test)]
 mod v11_track4_tests;
+#[cfg(test)]
+mod v12_track4_tests;
 pub mod villager;
 mod villager_breeding;
 mod villager_gossip;
@@ -1717,6 +1719,14 @@ pub struct Entities {
     pub monster_spawning: bool,
     /// The tnt_explodes gamerule: primed TNT and lit carts detonate.
     pub tnt_explodes: bool,
+    /// v1.2 Track 4 (GEN-04c): the `allow_entering_nether_using_portals`
+    /// rule for a trip from this level, for the portal steps entities take
+    /// inside their own tick (shulker bullets).
+    pub nether_trips: bool,
+    /// v1.2 Track 4: Nether trips refused inside entities' ticks, which
+    /// still owe the Nether its exit portal (taken with
+    /// [`Entities::bound_bullet_departures`]).
+    pub(crate) refused_trips: Vec<portal_travel::Refused>,
     /// The entity_drops gamerule: destroyed boats and minecarts drop their
     /// item and contents.
     pub entity_drops: bool,
@@ -1921,6 +1931,8 @@ impl Entities {
             trader_spawning: true,
             monster_spawning: true,
             tnt_explodes: true,
+            nether_trips: true,
+            refused_trips: Vec::new(),
             entity_drops: true,
             block_drops: true,
             spawner_blocks: true,

@@ -2797,6 +2797,11 @@ impl DragonFireball {
             }
             self.pos = next;
         }
+        // v1.2 Track 4 (PLY-02c): `AbstractHurtingProjectile.tick`'s
+        // `applyEffectsFromBlocks`: honey's side slows it.
+        if let Some(slide) = super::projectile::honey(world, self.pos, 0.5, 1.0, self.vel) {
+            self.vel = slide;
+        }
         self.age < 600 && self.pos.y > -64.0
     }
 }

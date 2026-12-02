@@ -770,6 +770,10 @@ impl Arrow {
         if let Some(dy) = bubble_columns(world, start, self.pos, ARROW_HALF, ARROW_HEIGHT, self.vel.y / 20.0, false) {
             self.vel.y = dy * 20.0;
         }
+        // v1.2 Track 4 (PLY-02c): and honey's side.
+        if let Some(slide) = honey(world, self.pos, ARROW_HALF, ARROW_HEIGHT, self.vel / 20.0) {
+            self.vel = slide * 20.0;
+        }
         self.age < MAX_FLIGHT && self.pos.y > -64.0
     }
 
@@ -975,6 +979,23 @@ impl Touched {
         }
         self.water
     }
+}
+
+/// v1.2 Track 4 (PLY-02c): `HoneyBlock.entityInside` from a projectile's
+/// `applyEffectsFromBlocks` after its move: a box (`half` each way across,
+/// `height` tall) with its feet at `pos`, beside a honey block and falling
+/// faster than `isSlidingDown` allows, slides down it at `doSlideMovement`'s
+/// speed. `motion` and the result are blocks a tick; `None` when no honey
+/// slides it. Projectiles are never on the ground, and none of them plays
+/// the slide's sound or particles (`doesEntityDoHoneyBlockSlideEffects`).
+pub(super) fn honey<W: BlockSource + ?Sized>(
+    world: &W,
+    pos: DVec3,
+    half: f64,
+    height: f64,
+    motion: DVec3,
+) -> Option<DVec3> {
+    crate::physics::honey_slide(world, pos, crate::physics::Shape { half_width: half, height }, false, motion)
 }
 
 /// v1.0 R15b (ENV-01a): the bubble columns a box (`half` each way across,

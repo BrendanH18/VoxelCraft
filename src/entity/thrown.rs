@@ -437,6 +437,10 @@ impl Thrown {
             {
                 self.vel.y = dy * 20.0;
             }
+            // v1.2 Track 4 (PLY-02c): and honey's side.
+            if let Some(slide) = super::projectile::honey(world, to, size / 2.0, size, self.vel / 20.0) {
+                self.vel = slide * 20.0;
+            }
         }
         let steps = (delta.length() / STEP).ceil().max(1.0) as u32;
         // v1.0 gap Track 8: the End crystal this spit broke this tick.

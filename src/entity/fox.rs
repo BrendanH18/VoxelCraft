@@ -698,13 +698,21 @@ impl Entities {
         w: &W,
         events: &mut Vec<super::EntityEvent>,
     ) -> bool {
-        // `getMinY` and `getLogicalHeight`: the Nether's is 128.
+        // `getMinY` and `getLogicalHeight`: v1.2 Track 4 (MOB-03e), this
+        // level's dimension's (the Nether's 0 to 127, the End's 0 to 255).
+        // A Nether-biome world outside a dimension (a test) is the Nether.
         let here = self.mobs[i].pos;
-        let (lo, hi) = if w.nether_biome_at(here.floor().as_ivec3()).is_some() {
-            (0.0, 127.0)
+        let dimension = if w.nether_biome_at(here.floor().as_ivec3()).is_some() {
+            crate::world::terrain::Dimension::Nether
         } else {
-            (f64::from(crate::world::chunk::WORLD_MIN_Y), f64::from(crate::world::chunk::WORLD_MAX_Y - 1))
+            self.dimension
         };
+        let floor = dimension.min_y();
+        let (lo, hi) = (f64::from(floor), f64::from(floor + dimension.logical_height() - 1));
+        // v1.2 Track 4: `level.noCollision(aabb)` also asks the entities a
+        // box collides with (`canBeCollidedWith(null)`: boats, living
+        // shulkers, still happy ghasts), as they stand now.
+        let solids = self.collidable_boxes();
         for _ in 0..CHORUS_TRIES {
             let from = self.mobs[i].pos;
             let x = from.x + (self.rng.next_f64() - 0.5) * CHORUS_DIAMETER;
@@ -712,7 +720,9 @@ impl Entities {
             let z = from.z + (self.rng.next_f64() - 0.5) * CHORUS_DIAMETER;
             // `if (user.isPassenger()) user.stopRiding()`, on every try.
             self.mobs[i].riding = None;
-            let Some(to) = random_teleport(w, DVec3::new(x, y, z), self.mobs[i].shape()) else { continue };
+            let Some(to) = random_teleport(w, DVec3::new(x, y, z), self.mobs[i].shape(), floor, &solids) else {
+                continue;
+            };
             let m = &mut self.mobs[i];
             m.pos = to;
             m.vel = DVec3::ZERO;
@@ -773,17 +783,28 @@ impl Entities {
 /// block in `#entities_can_teleport_to` (`blocksMotion`: the game's solid
 /// blocks), lowering the height a block each step; there the box must meet
 /// no block and no liquid. Returns the new feet.
-fn random_teleport<W: MobWorld + ?Sized>(w: &W, target: DVec3, shape: crate::physics::Shape) -> Option<DVec3> {
+fn random_teleport<W: MobWorld + ?Sized>(
+    w: &W,
+    target: DVec3,
+    shape: crate::physics::Shape,
+    min_y: i32,
+    solids: &[crate::physics::EntityBox],
+) -> Option<DVec3> {
     let mut cell = target.floor().as_ivec3();
     if !w.loaded(cell) {
         return None;
     }
     let mut y = target.y;
-    while cell.y > crate::world::chunk::WORLD_MIN_Y {
+    // v1.2 Track 4 (MOB-03e): down to the dimension's own bottom
+    // (`level.getMinY()`), never onto the floor below the End's void.
+    while cell.y > min_y {
         cell.y -= 1;
         if w.block(cell).is_some_and(|b| b.is_solid()) {
             let to = DVec3::new(target.x, y, target.z);
+            let (min, max) = shape.aabb(to);
+            let (lo, hi) = (min - DVec3::splat(1.0e-7), max + DVec3::splat(1.0e-7));
             let clear = !crate::physics::overlaps_solid(w, to, shape)
+                && !solids.iter().any(|&(a, b)| a.cmplt(hi).all() && b.cmpgt(lo).all())
                 && !crate::physics::touches_block(w, to, shape, |b| b.is_fluid() || b.holds_water());
             return clear.then_some(to);
         }
