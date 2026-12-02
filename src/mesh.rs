@@ -581,6 +581,12 @@ fn sweep_classes() -> &'static [u8] {
 
 /// The boxes of the shaped block `b` at region index `i`.
 fn shaped_boxes(blocks: &[Block], i: usize, b: Block) -> Boxes {
+    // v1.2 Track 6 (GEN-05e): Java's `block/conduit` model has no
+    // elements; `ConduitRenderer` draws the shell while the conduit is
+    // inactive (`entity::model::build_conduits`).
+    if crate::world::conduit::owns(b.0) {
+        return Boxes::new();
+    }
     let at = |d: glam::IVec3| {
         blocks[(i as isize + d.x as isize + d.y as isize * (D * D) as isize + d.z as isize * D as isize) as usize]
     };
@@ -1572,6 +1578,17 @@ mod tests {
         (build(&world.mesh_input(glam::IVec3::new(0, 2, 0)), &mut Region::default()), placed)
     }
 
+    /// v1.2 Track 6 (GEN-05e): Java's `block/conduit` model is empty (the
+    /// shell is `ConduitRenderer`'s, drawn only while inactive), so a dry
+    /// conduit meshes nothing and a waterlogged one only its water.
+    #[test]
+    fn conduits_mesh_no_shell() {
+        assert!(mesh_blocks(&[([5, 5, 5], crate::world::conduit::CONDUIT)]).quads.is_empty());
+        let wet = mesh_blocks(&[([5, 5, 5], crate::world::conduit::WATERLOGGED)]);
+        let water = mesh_blocks(&[([5, 5, 5], Block::WATER)]);
+        assert_eq!(wet.quads.len(), water.quads.len());
+    }
+
     /// v1.0 second gap round R7c: in a dappled forest column (foliage
     /// group 5) grass tops, oak leaves and tall grass draw the dappled
     /// tint's layers from 4352, whose bit 12 normal and cross quads carry
@@ -2529,6 +2546,19 @@ mod tests {
                 label.clone(),
             ));
             cases.push((crate::world::redstone_blocks::lever(mount, on), Block::AIR, "j_levers", label));
+        }
+        // v1.2 Track 6 (BLD-01c): copper and redstone wall torches, tilted.
+        for facing in [Facing::South, Facing::North, Facing::East, Facing::West] {
+            let copper = (0..crate::world::block::STATE_CAPACITY as u16)
+                .map(Block)
+                .find(|&b| crate::world::copper::wall_torch_facing(b) == Some(facing))
+                .expect("a copper wall torch");
+            cases.push((copper, Block::AIR, "j_wall_torches", format!("facing={}", name(facing))));
+            for lit in [false, true] {
+                let mount = Facing::ALL.iter().position(|&f| f == facing).unwrap() as u8 + 1;
+                let b = crate::world::redstone_blocks::torch(mount, lit);
+                cases.push((b, Block::AIR, "j_redstone_wall_torches", format!("facing={},lit={lit}", name(facing))));
+            }
         }
         for (b, below, family, label) in cases {
             let mut blocks = vec![([5, 5, 5], b)];

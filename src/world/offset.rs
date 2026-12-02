@@ -271,9 +271,66 @@ pub fn bamboo_outline(b: Block) -> Option<(DVec3, DVec3)> {
     Some((DVec3::new(0.5 - half, 0.0, 0.5 - half), DVec3::new(0.5 + half, 1.0, 0.5 + half)))
 }
 
+/// v1.2 Track 6 (BLD-01c): `WallTorchBlock.getShape` (copper and redstone
+/// wall torches; `RedstoneWallTorchBlock` takes it too): `boxZ(5, 3, 13,
+/// 11, 16)` turned to the torch's facing, 5 pixels wide and centred on half
+/// pixels, which `shape::Box16` can't hold. Relative to the cell.
+pub fn wall_torch_outline(b: Block) -> Option<(DVec3, DVec3)> {
+    use super::block::Facing;
+    use super::redstone_blocks::{Component, component};
+    let facing = super::copper::wall_torch_facing(b).or_else(|| match component(b) {
+        Some(Component::Torch { mount: m @ 1..=4, .. }) => Some(Facing::ALL[usize::from(m - 1)]),
+        _ => None,
+    })?;
+    // Facing south (against the north wall), then a quarter turn clockwise
+    // seen from above, `(x, z) -> (16 - z, x)`, per step to the facing.
+    let (mut lo, mut hi) = ([5.5, 3.0, 0.0], [10.5, 13.0, 5.0]);
+    let turns = match facing {
+        Facing::South => 0,
+        Facing::West => 1,
+        Facing::North => 2,
+        Facing::East => 3,
+    };
+    for _ in 0..turns {
+        (lo, hi) = ([16.0 - hi[2], lo[1], lo[0]], [16.0 - lo[2], hi[1], hi[0]]);
+    }
+    Some((DVec3::from_array(lo) / 16.0, DVec3::from_array(hi) / 16.0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v1.2 Track 6 (BLD-01c): Java's wall torch outline, 5 pixels wide
+    /// on half pixels, 10 high from y 3 and 5 out from the wall, for every
+    /// facing of copper and redstone wall torches; standing torches have
+    /// none here.
+    #[test]
+    fn wall_torches_take_javas_five_pixel_outline() {
+        use crate::world::block::Facing;
+        let px = |x: f64| x / 16.0;
+        let want = |f: Facing| match f {
+            Facing::South => ([5.5, 3.0, 0.0], [10.5, 13.0, 5.0]),
+            Facing::North => ([5.5, 3.0, 11.0], [10.5, 13.0, 16.0]),
+            Facing::East => ([0.0, 3.0, 5.5], [5.0, 13.0, 10.5]),
+            Facing::West => ([11.0, 3.0, 5.5], [16.0, 13.0, 10.5]),
+        };
+        for (i, f) in Facing::ALL.into_iter().enumerate() {
+            let (lo, hi) = want(f);
+            let expect = Some((DVec3::from_array(lo.map(px)), DVec3::from_array(hi.map(px))));
+            let copper = (0..STATE_CAPACITY as u16)
+                .map(Block)
+                .find(|&b| super::super::copper::wall_torch_facing(b) == Some(f))
+                .expect("a copper wall torch");
+            assert_eq!(wall_torch_outline(copper), expect, "copper {f:?}");
+            for lit in [false, true] {
+                let redstone = super::super::redstone_blocks::torch(i as u8 + 1, lit);
+                assert_eq!(wall_torch_outline(redstone), expect, "redstone {f:?}");
+            }
+        }
+        assert_eq!(wall_torch_outline(super::super::redstone_blocks::torch(0, true)), None);
+        assert_eq!(wall_torch_outline(Block::TORCH), None);
+    }
 
     /// v1.0 gap track 6d: bamboo's stalk model at these positions, as
     /// Java's `java.util.Random` (the algorithm of the block renderer's

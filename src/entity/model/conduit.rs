@@ -13,8 +13,11 @@
 //!   camera's orientation then a half turn about x, at 4/3 scale: open while
 //!   the conduit hunts, closed otherwise.
 //!
-//! Cutout, as Java's `entityCutout`. The shell is the block, drawn whether
-//! or not the conduit is active (Java draws it only while inactive).
+//! Cutout, as Java's `entityCutout`. v1.2 Track 6 (GEN-05e): while the
+//! conduit is inactive the renderer draws only the shell
+//! (`createShellLayer`, a 6 × 6 × 6 box on 32 × 16) at the cell's centre,
+//! turned `getActiveRotation(0)` degrees about y; the block's own model is
+//! empty, so an active conduit shows no shell.
 
 use super::*;
 
@@ -123,6 +126,26 @@ const CAGE: TexturedBox = TexturedBox {
     wind: None,
 };
 
+/// `createShellLayer`: `addBox(-3, -3, -3, 6, 6, 6)` on 32 × 16.
+const SHELL: TexturedBox = TexturedBox {
+    min: Vec3::splat(-3.0),
+    size: Vec3::splat(6.0),
+    tex_offs: (0.0, 0.0),
+    inflate: 0.0,
+    tex: (32, 16),
+    layer: crate::world::conduit::SHELL_BASE_TEX,
+    wind: None,
+};
+
+/// The inactive conduit at `rel` (the camera-relative corner of its
+/// cell): `translate(0.5, 0.5, 0.5)`, `rotateDegrees(YP, rotation)`.
+fn build_inactive(out: &mut EntityMesh, rel: Vec3, rotation: f32) {
+    let px = 1.0 / 16.0;
+    let centre = rel + Vec3::splat(0.5);
+    let turn = Quat::from_rotation_y(rotation.to_radians());
+    SHELL.push(out, &|v| centre + turn * (v * px));
+}
+
 /// `createWindLayer`: `addBox(-8, -8, -8, 16, 16, 16)` on 64 × 32, in the
 /// animation's frame `frame` (v1.1 Track 7).
 fn wind(vertical: bool, frame: u16) -> TexturedBox {
@@ -198,7 +221,8 @@ fn build_active(
     eye(hunting).push(out, &|v| cage_at + face * (v * px * 0.5 * (4.0 / 3.0)));
 }
 
-/// Every active conduit within Java's 64 blocks (v1.0 Track 2). `time` is
+/// Every conduit within Java's 64 blocks (v1.0 Track 2): an active one's
+/// cage, wind and eye, an inactive one's shell (v1.2 Track 6). `time` is
 /// the client's seconds, which run the wind's animation as Java's texture
 /// ticker does (a frame every [`crate::world::conduit::WIND_FRAME_TICKS`]
 /// client ticks, the same frame on every conduit; v1.1 Track 7).
@@ -213,14 +237,15 @@ pub fn build_conduits(
     let view = view.into();
     let frame = crate::world::conduit::wind_frame((time.max(0.0) * 20.0) as u64);
     for (pos, c) in world.loaded_conduits() {
-        if !c.active {
-            continue;
-        }
         // `BlockEntityRenderer.shouldRender` measures from the cell's centre.
         if !view.conduit(pos.as_dvec3() + DVec3::splat(0.5), camera) {
             continue;
         }
         let rel = (pos.as_dvec3() - camera).as_vec3();
+        if !c.active {
+            build_inactive(out, rel, c.active_rotation(0.0));
+            continue;
+        }
         let animation = c.tick_count as f32;
         let phase = c.tick_count / 66 % 3;
         build_active(out, rel, animation, c.active_rotation(0.0), phase, c.hunting, forward, frame);
@@ -266,15 +291,43 @@ mod tests {
         let first = crate::world::conduit::WIND_FRAMES_TEX + (21 + 4) * 6;
         assert_eq!(layers, (first..first + 6).collect());
         // The shell's 6 × 6 × 6 layout on 32 × 16 crosses the tile edge at
-        // u 16 with its top (12..18): two quads there.
-        let shell = TexturedBox { min: Vec3::splat(-3.0), size: Vec3::splat(6.0), ..CAGE };
+        // u 16 with its top (12..18) and east side (12..18): two quads there.
         let mut out = EntityMesh::default();
-        shell.push(&mut out, &|v| v);
+        SHELL.push(&mut out, &|v| v);
         assert_eq!(out.len(), 8 * 6);
+        let layers: std::collections::BTreeSet<u16> =
+            out.iter().map(|v| u16::from(v.torch[2]) | u16::from(v.torch[3]) << 8).collect();
+        let s = crate::world::conduit::SHELL_BASE_TEX;
+        assert_eq!(layers, [s, s + 1].into_iter().collect());
         // The eye has its two faces only.
         let mut out = EntityMesh::default();
         eye(true).push(&mut out, &|v| v);
         assert_eq!(out.len(), 2 * 6);
+    }
+
+    /// v1.2 Track 6 (GEN-05e): an inactive conduit is its shell, the
+    /// cell's middle 6 × 6 × 6, turned `getActiveRotation(0)` degrees about
+    /// y; an active one draws no shell.
+    #[test]
+    fn an_inactive_conduit_draws_only_its_shell() {
+        let mut out = EntityMesh::default();
+        build_inactive(&mut out, Vec3::ZERO, 0.0);
+        assert_eq!(out.len(), 8 * 6);
+        let (lo, hi) = out.iter().fold((Vec3::splat(9.0), Vec3::splat(-9.0)), |(lo, hi), v| {
+            (lo.min(Vec3::from(v.pos)), hi.max(Vec3::from(v.pos)))
+        });
+        assert!((lo - Vec3::splat(5.0 / 16.0)).abs().max_element() < 1e-5, "{lo}");
+        assert!((hi - Vec3::splat(11.0 / 16.0)).abs().max_element() < 1e-5, "{hi}");
+        // Degrees, not radians: 45 turns a corner out to the diagonal.
+        let mut out = EntityMesh::default();
+        build_inactive(&mut out, Vec3::ZERO, 45.0);
+        let reach = out.iter().map(|v| v.pos[0] - 0.5).fold(0.0, f32::max);
+        assert!((reach - 3.0 * 2f32.sqrt() / 16.0).abs() < 1e-4, "{reach}");
+        // The active parts have no shell layer.
+        let mut out = EntityMesh::default();
+        build_active(&mut out, Vec3::ZERO, 0.0, 0.0, 0, false, Vec3::Z, 0);
+        let s = crate::world::conduit::SHELL_BASE_TEX;
+        assert!(out.iter().all(|v| !(s..s + 2).contains(&(u16::from(v.torch[2]) | u16::from(v.torch[3]) << 8))));
     }
 
     /// The parts: the cage turns `getActiveRotation` radians (Java's

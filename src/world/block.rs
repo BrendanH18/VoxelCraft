@@ -1361,6 +1361,8 @@ impl Block {
         let c = super::model_states::alias(c.0).map_or(c, Block);
         // A ceiling vine answers as the vine (v1.0 second gap round R7c).
         let c = if c == super::overworld_blocks::CEILING_VINE { super::overworld_blocks::VINE } else { c };
+        // A hung bell answers as the floor bell of its facing (v1.2 Track 6).
+        let c = super::bell_states::alias(c.0).map_or(c, Block);
         (c != self).then_some(c)
     }
 
@@ -1657,6 +1659,10 @@ impl Block {
         // v1.0 second gap round R6c: stems and small dripleaves keep their
         // half and water.
         if let Some(b) = super::model_states::dripleaf_facing(self, facing) {
+            return b;
+        }
+        // v1.2 Track 6: a hung bell keeps its attachment.
+        if let Some(b) = super::bell_states::with_facing(self, facing) {
             return b;
         }
         if let Some(c) = self.alias() {
@@ -3446,6 +3452,10 @@ pub(super) const fn make(id: u16) -> RawBlockInfo {
     // stands with bottles look up as their originals; R6c: turned
     // dripleaves as the north ones.
     if let Some(original) = super::model_states::alias(id) {
+        return make(original);
+    }
+    // v1.2 Track 6: hung bells look up as the floor bell of their facing.
+    if let Some(original) = super::bell_states::alias(id) {
         return make(original);
     }
     let (name, kind, tex) = match id {

@@ -20,6 +20,7 @@ pub mod bastion;
 pub mod beacon;
 pub mod bees;
 pub mod bell;
+pub mod bell_states;
 pub mod biome;
 pub mod biome_plants;
 pub mod biome_zoom;
@@ -2454,6 +2455,10 @@ impl World {
         // v1.0 gap track 6c: the outlines Java moves by the block's offset.
         let o = offset::outline_offset(b, p).as_vec3();
         if let Some((min, max)) = offset::bamboo_outline(b) {
+            return ((min.as_vec3() + o).to_array(), (max.as_vec3() + o).to_array());
+        }
+        // v1.2 Track 6: the wall torch's half-pixel box.
+        if let Some((min, max)) = offset::wall_torch_outline(b) {
             return ((min.as_vec3() + o).to_array(), (max.as_vec3() + o).to_array());
         }
         let neighbour = |f: block::Facing| self.get_block(p + f.offset()).unwrap_or(Block::AIR);

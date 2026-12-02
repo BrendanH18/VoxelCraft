@@ -973,6 +973,10 @@ pub fn ray_shape<W: BlockSource + ?Sized>(world: &W, cell: IVec3, origin: DVec3,
     if let Some((min, max)) = crate::world::offset::bamboo_outline(b) {
         return ray_aabb_face(origin, dir, lo + min, lo + max);
     }
+    // v1.2 Track 6: the wall torch's half-pixel box.
+    if let Some((min, max)) = crate::world::offset::wall_torch_outline(b) {
+        return ray_aabb_face(origin, dir, lo + min, lo + max);
+    }
     let v = |c: [u8; 3]| DVec3::new(c[0] as f64, c[1] as f64, c[2] as f64) / 16.0;
     let below = world.block(cell - IVec3::Y).unwrap_or(Block::AIR);
     let above = shape::Above::read(b, |d| world.block(cell + d).unwrap_or(Block::AIR));

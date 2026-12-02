@@ -592,6 +592,12 @@ pub fn is_wall_torch(b: Block) -> bool {
     of(b, Family::Torch).is_some_and(|c| c.local > 0)
 }
 
+/// A copper wall torch's facing (away from its wall), or `None` for
+/// anything else.
+pub fn wall_torch_facing(b: Block) -> Option<Facing> {
+    of(b, Family::Torch).filter(|c| c.local > 0).map(|c| Facing::ALL[(c.local - 1) as usize])
+}
+
 /// The standing copper torch, in Java's `wall_post_override` tag.
 pub fn is_standing_torch(b: Block) -> bool {
     of(b, Family::Torch).is_some_and(|c| c.local == 0)
@@ -896,7 +902,9 @@ pub fn collision(b: Block, out: &mut Boxes) {
 
 /// Selection outlines that differ from the drawn boxes: the lightning rod's
 /// column, `WallTorchBlock`'s 6×10×5 box against the wall (Java's is 5
-/// wide; ours rounds to whole pixels) and the standing torch's 4×10×4 column.
+/// wide on half pixels: the crosshair and the drawn outline take that,
+/// [`super::offset::wall_torch_outline`]; this whole-pixel box serves the
+/// rest) and the standing torch's 4×10×4 column.
 pub fn outline(b: Block) -> Option<Boxes> {
     let c = state(b).filter(|_| owns(b.0))?;
     match c.family {
