@@ -273,9 +273,7 @@ impl Game {
 
     /// Whether the columns at `target` and `r` blocks around it are loaded.
     pub(super) fn ground_loaded(&self, target: IVec3, r: i32) -> bool {
-        [(-r, -r), (r, -r), (-r, r), (r, r), (0, 0)]
-            .iter()
-            .all(|&(dx, dz)| self.world.column_loaded(target.x + dx, target.z + dz))
+        self.world.ground_loaded(target, r)
     }
 
     /// The work that waits for ground in this level: portals a refused trip

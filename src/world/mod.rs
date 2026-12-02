@@ -461,6 +461,9 @@ pub struct World {
     mineshaft_carts: FxHashMap<IVec3, u64>,
     /// Banners in loaded chunks (see `colour_blocks`), which draw as models.
     banners: FxHashMap<IVec3, Block>,
+    /// v1.1 Track 1 (AUT-04c): loaded lecterns whose state is `has_book`,
+    /// which draw a book whether or not they hold one (`LecternRenderer`).
+    book_lecterns: FxHashSet<IVec3>,
     /// Straw beds in use (head, where the sleeper lies), which break when left.
     straw_sleepers: Vec<(IVec3, DVec3)>,
     /// Leaves waiting to decay (seconds left) after a log near them went.
@@ -829,6 +832,8 @@ impl World {
         // The snapshot replaces the chunk's banners for the renderer.
         self.banners.retain(|p, _| chunk_of(*p) != pos);
         self.register_banners(pos, &data);
+        self.book_lecterns.retain(|p| chunk_of(*p) != pos);
+        self.register_book_lecterns(pos, &data);
         self.forget_shulker_boxes(pos);
         self.register_shulker_boxes(pos, &data);
         self.forget_campfires(pos);
@@ -977,6 +982,7 @@ impl World {
             village_residents: FxHashMap::default(),
             mineshaft_carts: FxHashMap::default(),
             banners: FxHashMap::default(),
+            book_lecterns: FxHashSet::default(),
             straw_sleepers: Vec::new(),
             leaf_decay: FxHashMap::default(),
             random_ticks: 0.0,
@@ -1312,6 +1318,15 @@ impl World {
     pub fn column_loaded(&self, x: i32, z: i32) -> bool {
         let key = column_of(chunk_of(IVec3::new(x, 0, z)));
         self.columns.get(&key).is_some_and(|c| c.loaded == self.column_chunks())
+    }
+
+    /// Whether the columns at `target` and `r` blocks round it are loaded
+    /// (its four corners and middle: `r` is under a column's width, so they
+    /// name every column the square touches).
+    pub fn ground_loaded(&self, target: IVec3, r: i32) -> bool {
+        [(-r, -r), (r, -r), (-r, r), (r, r), (0, 0)]
+            .iter()
+            .all(|&(dx, dz)| self.column_loaded(target.x + dx, target.z + dz))
     }
 
     pub fn is_loaded(&self, block: IVec3) -> bool {
@@ -2139,6 +2154,7 @@ impl World {
         }
         self.register_village_life(pos, &data);
         self.register_banners(pos, &data);
+        self.register_book_lecterns(pos, &data);
         self.register_shulker_boxes(pos, &data);
         self.register_campfires(pos, &data);
         self.register_beehives(pos, &data, modified);
@@ -2179,6 +2195,7 @@ impl World {
         self.village_residents.retain(|p, _| chunk_of(*p) != pos);
         self.mineshaft_carts.retain(|p, _| chunk_of(*p) != pos);
         self.banners.retain(|p, _| chunk_of(*p) != pos);
+        self.book_lecterns.retain(|p| chunk_of(*p) != pos);
         self.forget_shulker_boxes(pos);
         self.forget_campfires(pos);
         self.unload_block_light(pos, slot.block_light.as_ref());

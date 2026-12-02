@@ -799,6 +799,30 @@ impl Agent {
         Ok(())
     }
 
+    /// v1.1 Track 1 (PLY-03c): [`Command::Respawn`] once the ground it reads
+    /// has loaded, the host's rule (`PlayerSession::respawn_ground`): the
+    /// spawn bed and the cells round it, so the stand-up search never counts
+    /// an unloaded neighbour as solid, nor a bed in an unloaded chunk as
+    /// missing. Until then the dead player is held at the bed, which streams
+    /// the ground in round it, and this returns false; the adapter asks again
+    /// each tick.
+    pub fn respawn_when_loaded(&mut self, world: &mut World, entities: &mut Entities) -> Result<bool, String> {
+        if !self.session.vitals.is_dead() {
+            return Err("player is alive".into());
+        }
+        if let Some((target, r)) = self.session.respawn_ground(world.generator.dimension)
+            && !world.ground_loaded(target, r)
+        {
+            let player = &mut self.session.player;
+            player.pos = target.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
+            player.vel = DVec3::ZERO;
+            self.previous_pos = player.pos;
+            return Ok(false);
+        }
+        self.execute(Command::Respawn, world, entities, &[])?;
+        Ok(true)
+    }
+
     fn craft(&mut self, item: Item, world: &World, entities: &mut Entities) -> Result<(), String> {
         let at_table = self.at_crafting_table(world);
         let (inventory, remainders, _, grid) = crafting::recipes()
@@ -2509,6 +2533,67 @@ mod tests {
         die_and_respawn(&mut agent, &mut world);
         assert_eq!(agent.spawn_bed, None, "a broken bed is forgotten");
         assert_ne!(agent.player.pos.floor().as_ivec3(), bed);
+    }
+
+    /// v1.1 Track 1 (PLY-03c): an agent's respawn waits, held at its bed,
+    /// until the columns two blocks round the bed have loaded, as the
+    /// host's does: an unloaded neighbour isn't counted as solid, and a bed
+    /// in an unloaded chunk isn't missing.
+    #[test]
+    fn respawn_waits_for_the_beds_unloaded_neighbours() {
+        let mut world = world();
+        let mut entities = Entities::new(1);
+        let (west, home) = (glam::IVec2::new(-1, 0), glam::IVec2::ZERO);
+        // Both columns flat and whole (stone to y 148), whatever streaming
+        // had reached.
+        for c in [west, home] {
+            world.unload_test_column(c);
+            world.load_test_column(c, 148);
+        }
+        // The foot at x 1: two blocks west (x -1) is the next column; along
+        // z, both reaches stay in the bed's.
+        let bed = IVec3::new(1, 150, 10);
+        for x in -1..4 {
+            for z in 8..13 {
+                world.set_block(IVec3::new(x, 149, z), Block::STONE);
+            }
+        }
+        world.set_block(bed, Block::BED_FOOT);
+        world.set_block(bed + IVec3::X, Block::BED_HEAD);
+        let mut agent = Agent::new(DVec3::new(8.5, 150.0, 8.5));
+        agent.spawn_bed = Some(bed);
+        assert!(world.ground_loaded(bed, crate::session::BED_SEARCH_REACH));
+        let beside = DVec3::new(2.5, 150.0, 9.5);
+
+        // A neighbour's column is out: the agent waits at the bed.
+        world.unload_test_column(west);
+        assert!(!world.ground_loaded(bed, crate::session::BED_SEARCH_REACH));
+        agent.vitals.damage(100.0, "test", false);
+        assert_eq!(agent.respawn_when_loaded(&mut world, &mut entities), Ok(false));
+        assert!(agent.vitals.is_dead(), "still waiting");
+        assert_eq!(agent.player.pos, bed.as_dvec3() + DVec3::new(0.5, 0.0, 0.5), "held at the bed");
+        assert_eq!(agent.previous_pos, agent.player.pos);
+        world.load_test_column(west, 148);
+        assert_eq!(agent.respawn_when_loaded(&mut world, &mut entities), Ok(true));
+        assert!(!agent.vitals.is_dead());
+        assert_eq!(agent.player.pos, beside, "beside the head (north), as when loaded");
+        assert_eq!(agent.respawn_when_loaded(&mut world, &mut entities), Err("player is alive".into()));
+
+        // The bed's own column is out: the bed isn't forgotten as missing.
+        world.unload_test_column(home);
+        agent.vitals.damage(100.0, "test", false);
+        assert_eq!(agent.respawn_when_loaded(&mut world, &mut entities), Ok(false));
+        assert_eq!(agent.spawn_bed, Some(bed), "the bed is kept while it loads");
+        world.load_test_column(home, 148);
+        assert_eq!(agent.respawn_when_loaded(&mut world, &mut entities), Ok(true));
+        assert_eq!(agent.player.pos, beside);
+        assert_eq!(agent.spawn_bed, Some(bed));
+
+        // No bed: nothing to wait for (the world spawn reads no loaded ground).
+        agent.spawn_bed = None;
+        world.unload_test_column(west);
+        agent.vitals.damage(100.0, "test", false);
+        assert_eq!(agent.respawn_when_loaded(&mut world, &mut entities), Ok(true));
     }
 
     #[test]
