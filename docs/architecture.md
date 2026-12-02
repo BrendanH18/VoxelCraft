@@ -13,9 +13,9 @@ covers the rendering and simulation choices behind the game.
 | Bounded immutable surface-column cache | Reuses height and biome noise across vertical chunks; at most 512 columns (about 4 MiB plus cache headers), with noise calculated outside the worker lock |
 | State-indexed light emission | A single byte lookup avoids orientation decoding in each lighting cell |
 | Greedy meshing | Merges coplanar faces with identical texture/AO/light into one quad |
-| Detail quads for shaped blocks | Stairs, fences and doors use the same 12-byte quad record, flagged to cover part of a cell in 1/16 steps, so they share the chunk passes and face culling |
+| Detail quads for shaped blocks | Stairs, fences and doors use the same quad record, flagged to cover part of a cell in 1/16 steps, so they share the chunk passes and face culling |
 | Face-direction culling | Quads are grouped by facing per chunk; groups facing away from the camera are skipped (~45% fewer quads drawn) |
-| 12-byte quad records with vertex pulling | The vertex shader expands each quad from a storage buffer; ~9x smaller than Minecraft's 4 vertices x 28 bytes |
+| 16-byte quad records with vertex pulling | The vertex shader expands each quad from a storage buffer; ~7x smaller than Minecraft's 4 vertices x 28 bytes. 12 bytes until v1.2 Track 9 added word 3 (quarter light levels, Java's darkest AO and a biome tint palette entry; [record](verification/2026-12-02-v1.2-track-09-biome-blend-light.md)) |
 | Pooled quad arena | All chunk meshes share a few large GPU buffers (best-fit free list), so drawing needs no per-chunk buffer binds |
 | One shared quad index buffer | No per-chunk index data |
 | Render lighting computed inside mesh jobs over a 15-block margin | Exact at chunk borders with zero shared mutable light state, so every job runs in parallel |
@@ -113,8 +113,9 @@ retain their IDs; higher block states use `item::BLOCK_ITEM_BASE + state_id`
 item 1072 (state 8128). Always convert with `Item::from_block` or
 `Item::from`, rather than casting a block ID to an item ID.
 
-Block texture constants and `BlockInfo::tex` are u16. Quads still occupy
-12 bytes, with 12 layer bits (4096 layers, raised from 2048 for v0.12): the
+Block texture constants and `BlockInfo::tex` are u16. Quads occupy
+16 bytes since v1.2 Track 9 (12 before; word 3 holds quarter light levels,
+the darkest AO and the biome tint, see `src/mesh.rs`), with 12 layer bits (4096 layers, raised from 2048 for v0.12): the
 low byte remains in word 1; normal/cross quads use word 1 bits 21..24 for the
 high bits. Shaped quads use word 0 bits 5, 11 and 17, since their cell
 coordinates need only five bits, and bit 30, the top bit of the lower v
