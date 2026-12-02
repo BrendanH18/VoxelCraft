@@ -405,6 +405,9 @@ impl Mob {
 }
 /// FlyingMoveControl(20,true), travelFlying: both attributes are .1;
 /// no gravity/fall damage, 90 degree yaw limit, 20 degree pitch limit.
+/// v1.1 Track 4: the input is the move control's fresh `zza`/`yya`, with no
+/// 0.98: `LivingEntity.aiStep` runs `applyInput` (its 0.98) before
+/// `serverAiStep` sets them, so Java's allay never loses it.
 pub(super) fn travel<W: MobWorld + ?Sized>(m: &mut Mob, dt: f64, world: &W, wish: Option<DVec3>, modifier: f64) {
     let mut dm = m.vel * 0.05;
     let mut input = DVec3::ZERO;
@@ -422,8 +425,7 @@ pub(super) fn travel<W: MobWorld + ?Sized>(m: &mut Mob, dt: f64, world: &W, wish
         m.move_ctl.pitch += (pitch - m.move_ctl.pitch).clamp(-20_f32.to_radians(), 20_f32.to_radians());
         input =
             DVec3::new(m.yaw.cos() as f64, if dir.y.abs() > 1e-5 { dir.y.signum() } else { 0. }, m.yaw.sin() as f64)
-                * speed
-                * 0.98;
+                * speed;
     }
     let water = physics::touches_block(world, m.pos, m.shape(), Block::holds_water);
     let lava = physics::touches_block(world, m.pos, m.shape(), Block::is_lava);
