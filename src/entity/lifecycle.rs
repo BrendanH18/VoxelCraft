@@ -105,6 +105,8 @@ impl Entities {
         self.parrot_upkeep();
         self.fox_upkeep(ctx);
         self.wolf_upkeep(world, ctx);
+        // v1.1 Track 4: the killer bunnies' target selectors.
+        self.killer_bunny_upkeep(world, ctx);
         // v1.0 second gap round R12c: the hostile tables' target selectors.
         self.hostile_upkeep(world, ctx);
         // v1.0 second gap round R11d: the bees' target selectors.

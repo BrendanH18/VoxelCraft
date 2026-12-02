@@ -816,6 +816,17 @@ cues! {
     IllusionerMirrorMove => "entity.illusioner.mirror_move", 1.0, Fixed(1.0), Hostile;
     // The End's flash (`DirectionalSoundInstance`, `WEATHER`, 1, 1).
     WeatherEndFlash => "weather.end_flash", 1.0, Fixed(1.0), Weather;
+    // v1.1 Track 4: a goat milked (`Goat.mobInteract`: `player.playSound`,
+    // the player's `PLAYERS`, 1, 1; the screaming goat's own event), the
+    // killer bunny's bite (`Rabbit.playAttackSound`: 1 and
+    // `(r - r) × 0.2 + 1`, in its `HOSTILE`), a fox's chorus fruit
+    // (`TeleportRandomlyConsumeEffect.apply`: `NEUTRAL`, 1, 1) and shears
+    // on a growing plant's tip (`ShearsItem.useOn`: `BLOCKS`, 1, 1).
+    GoatMilk => "entity.goat.milk", 1.0, Fixed(1.0), Players;
+    GoatScreamingMilk => "entity.goat.screaming.milk", 1.0, Fixed(1.0), Players;
+    RabbitAttack => "entity.rabbit.attack", 1.0, Triangle(1.0, 0.2), Hostile;
+    FoxTeleport => "entity.fox.teleport", 1.0, Fixed(1.0), Neutral;
+    GrowingPlantCrop => "block.growing_plant.crop", 1.0, Fixed(1.0), Blocks;
 }
 
 impl Cue {

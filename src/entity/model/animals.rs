@@ -239,13 +239,8 @@ pub(super) fn colour(m: &Mob, c: &mut Cuboid) {
         let k = if a.variant % 9 == 4 { k + 0.3 } else { k };
         c.color = coat.map(|v| (f32::from(v) * k).min(255.0) as u8);
     }
-    // White rabbits have red eyes.
-    if m.kind == MobKind::Rabbit && a.variant % 6 == 1 && c.color == [30, 28, 26] {
-        c.color = [176, 40, 44];
-    }
-    if m.kind == MobKind::Rabbit && c.color == [158, 123, 88] {
-        c.color = [[158, 123, 88], [228, 224, 218], [49, 43, 39], [183, 158, 127], [142, 115, 85], [183, 164, 134]]
-            [a.variant as usize % 6];
+    if m.kind == MobKind::Rabbit {
+        rabbit_colour(m, a.variant, c);
     }
 }
 
@@ -264,4 +259,34 @@ pub(super) fn model_scale(m: &Mob) -> Vec3 {
         },
         1.0,
     )
+}
+
+/// A rabbit's coat by `Rabbit.Variant` id (v1.1 Track 4: Java's ids, each
+/// coat its texture's main colour: brown, white, black, white splotched
+/// (its dark patches aren't drawn), gold, salt), white rabbits' and the
+/// killer bunny's red eyes, and `RabbitRenderer`'s two specials: the
+/// killer bunny (`rabbit_caerbannog`: a pinkish white with a bloodied
+/// mouth) and any rabbit named "Toast" (`rabbit_toast`, drawn over every
+/// variant: its black coat).
+fn rabbit_colour(m: &Mob, variant: u8, c: &mut Cuboid) {
+    let evil = variant == crate::entity::mob::rabbit_evil();
+    let toast = m.name.as_str() == Some("Toast");
+    match c.color {
+        // The coat.
+        [158, 123, 88] => {
+            c.color = if toast {
+                [54, 50, 49]
+            } else if evil {
+                [244, 228, 228]
+            } else {
+                [[158, 123, 88], [232, 228, 228], [36, 33, 38], [232, 228, 228], [247, 227, 173], [152, 138, 114]]
+                    [usize::from(variant) % 6]
+            };
+        }
+        // The eyes.
+        [30, 28, 26] if !toast && (variant == 1 || evil) => c.color = [176, 40, 44],
+        // The mouth and nose.
+        [120, 90, 84] | [218, 170, 166] if !toast && evil => c.color = [222, 92, 90],
+        _ => {}
+    }
 }

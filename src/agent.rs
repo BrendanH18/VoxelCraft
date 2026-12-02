@@ -413,8 +413,11 @@ impl Agent {
                 }
             }
             Command::SummonLightning(pos) => entities.summon_lightning(pos.resolve(self.session.player.pos)?, false),
-            Command::Summon(kind, pos) => {
+            Command::Summon(kind, pos, rabbit) => {
                 entities.spawn(kind, pos.resolve(self.session.player.pos)?);
+                if let Some(v) = rabbit {
+                    entities.summoned_rabbit_variant(v);
+                }
             }
             Command::Xp(change) => {
                 if let Some(chime) = change.apply(&mut self.session.vitals.xp) {

@@ -12,8 +12,9 @@ use crate::world::{
     block::{Block, tex},
 };
 
-/// R16b: 28 with the falling leaves' (`particles::ambient::LEAF_SPRITES`).
-const SPRITES: usize = 28;
+/// R16b: 28 with the falling leaves' (`particles::ambient::LEAF_SPRITES`);
+/// v1.1 Track 4: 29 with the egg crack's glint after them.
+const SPRITES: usize = 29;
 const FRAMES: usize = 8;
 
 #[repr(C)]
@@ -313,7 +314,7 @@ fn sprites() -> Vec<u8> {
     let mut data = vec![0; SPRITES * FRAMES * 16 * 16 * 4];
     // R16b: the falling leaves' sprites: twelve leaves, twelve petals and
     // twelve pale oak leaves over two kinds each, then four of each poplar.
-    for slot in 0..(SPRITES - 20) * FRAMES {
+    for slot in 0..8 * FRAMES {
         let (kind, i) = match slot {
             0..12 => (0, slot),
             16..28 => (1, slot - 16),
@@ -329,6 +330,27 @@ fn sprites() -> Vec<u8> {
                     let at = (((20 * FRAMES + slot) * 16 + y) * 16 + x) * 4;
                     data[at..at + 4].copy_from_slice(&c);
                 }
+            }
+        }
+    }
+    // v1.1 Track 4: the egg crack's glint (Java's `glint`, an original
+    // drawing): a small green four-point star with a pale heart, the same in
+    // every frame.
+    // Drawn on an 8 × 8 grid (Java's sprite size) at two pixels a cell.
+    for frame in 0..FRAMES {
+        for y in 0..16usize {
+            for x in 0..16usize {
+                let (dx, dy) = ((x / 2).abs_diff(3), (y / 2).abs_diff(3));
+                let c: [u8; 3] = match (dx, dy) {
+                    (0, 0) => [204, 255, 212],
+                    (0, 1) | (1, 0) => [24, 206, 92],
+                    (1, 1) => [6, 158, 44],
+                    (0, 2) | (2, 0) => [12, 182, 58],
+                    (0, 3) | (3, 0) => [4, 138, 32],
+                    _ => continue,
+                };
+                let at = (((28 * FRAMES + frame) * 16 + y) * 16 + x) * 4;
+                data[at..at + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
             }
         }
     }

@@ -62,7 +62,10 @@ pub enum Command {
     Give(Item, u8),
     Clear,
     Kill,
-    Summon(crate::entity::MobKind, PositionSpec),
+    /// v1.1 Track 4: with a rabbit's `RabbitType` from the data tag
+    /// (`{RabbitType:99}`, the killer bunny); a tag skips the random
+    /// variant, as Java's `finalizeSpawn` is skipped.
+    Summon(crate::entity::MobKind, PositionSpec, Option<u8>),
     SummonLightning(PositionSpec),
     Mode(GameMode),
     /// v1.0 R17d: Java's `/defaultgamemode` (`DefaultGameModeCommands`):
@@ -960,9 +963,16 @@ impl Command {
             ["summon", name] => Self::Summon(
                 crate::entity::MobKind::from_name(name).ok_or_else(bad)?,
                 PositionSpec([Coordinate::Relative(0.0), Coordinate::Relative(0.0), Coordinate::Relative(0.0)]),
+                None,
             ),
-            ["summon", name, x, y, z] => {
-                Self::Summon(crate::entity::MobKind::from_name(name).ok_or_else(bad)?, PositionSpec::parse(x, y, z)?)
+            ["summon", name, x, y, z] => Self::Summon(
+                crate::entity::MobKind::from_name(name).ok_or_else(bad)?,
+                PositionSpec::parse(x, y, z)?,
+                None,
+            ),
+            ["summon", name, x, y, z, data] => {
+                let kind = crate::entity::MobKind::from_name(name).ok_or_else(bad)?;
+                Self::Summon(kind, PositionSpec::parse(x, y, z)?, Some(summon_rabbit_type(kind, data).ok_or_else(bad)?))
             }
             ["gamemode", name] => Self::Mode(GameMode::from_name(name).ok_or_else(bad)?),
             ["gamemode", name, "@s" | "@p"] => Self::Mode(GameMode::from_name(name).ok_or_else(bad)?),
@@ -1233,4 +1243,24 @@ fn voxelcraft_pattern(name: &str) -> Option<String> {
 /// A block cell from three whole coordinates.
 fn cell(x: &str, y: &str, z: &str) -> Option<IVec3> {
     Some(IVec3::new(x.parse().ok()?, y.parse().ok()?, z.parse().ok()?))
+}
+
+/// v1.1 Track 4: the one data tag `/summon` reads: a rabbit's
+/// `{RabbitType:N}` (`Rabbit.Variant.LEGACY_CODEC`: an unknown id is
+/// `BROWN`, 0). Anything else is refused.
+fn summon_rabbit_type(kind: crate::entity::MobKind, data: &str) -> Option<u8> {
+    if kind != crate::entity::MobKind::Rabbit {
+        return None;
+    }
+    let inner = data.strip_prefix('{')?.strip_suffix('}')?;
+    let (key, value) = inner.split_once(':')?;
+    if key.trim() != "RabbitType" {
+        return None;
+    }
+    let id: i64 = value.trim().trim_end_matches(['b', 'B', 's', 'S']).parse().ok()?;
+    Some(match id {
+        0..=5 => id as u8,
+        99 => 99,
+        _ => 0,
+    })
 }

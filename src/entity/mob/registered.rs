@@ -383,6 +383,9 @@ impl<W: MobWorld + ?Sized> Host for Animal<'_, W> {
                     G::Stroll => self.m.stroll_can_use(world, ctx, self.rng),
                     // The lava goal keeps its own `canUse` state.
                     G::Lava => self.m.go_to_lava_can_use(world, self.rng),
+                    // v1.1 Track 4: `RabbitAvoidEntityGoal.canUse`: never
+                    // for the killer bunny.
+                    G::Avoid(_) if self.m.is_killer_bunny() => false,
                     _ => self.m.goal_can_use(world, ctx, self.rng, e),
                 }
             }

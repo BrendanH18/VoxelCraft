@@ -712,6 +712,13 @@ impl Entities {
             c.tame = true;
             c.owner = p.owner;
         }
+        // v1.1 Track 4: `Rabbit.getBreedOffspring` `setVariant`s the kit:
+        // a killer bunny's kit is one, named as one.
+        if child.kind == MobKind::Rabbit
+            && let Some(v) = child.animal.as_ref().map(|c| c.variant)
+        {
+            child.set_rabbit_variant(v);
+        }
         super::mooshroom::inherit(&mut child, a, b, &mut self.rng);
         super::panda::inherit(&mut child, a, b, &mut self.rng);
         super::armadillo::fresh(&mut child, &mut self.rng);
@@ -863,7 +870,11 @@ pub(super) fn load(a: &mut State, v: &Value) {
     a.more_carrot_ticks = v["more_carrot_ticks"].as_i64().unwrap_or(0).clamp(0, 1 << 20) as i32;
     let timer =
         |key: &str, max: f32| v[key].as_f64().filter(|f| f.is_finite()).unwrap_or(0.0).clamp(0.0, max as f64) as f32;
-    a.variant = v["variant"].as_u64().unwrap_or(0).min(8) as u8;
+    // v1.1 Track 4: a rabbit's `Variant.EVIL` is 99.
+    a.variant = match v["variant"].as_u64().unwrap_or(0) {
+        99 => 99,
+        n => n.min(8) as u8,
+    };
     if let Some(t) = v["trusted"].as_array() {
         for (slot, id) in a.trusted.iter_mut().zip(t) {
             *slot = id.as_u64().and_then(|n| u32::try_from(n).ok()).map(PlayerId);
@@ -993,6 +1004,37 @@ impl Mob {
     }
 }
 
+/// v1.1 Track 4 (MOB-03a): `Rabbit.getRandomRabbitVariant` for a roll in
+/// `0..100`, as `Rabbit.Variant` ids: `#spawns_white_rabbits` 80% white
+/// (1) and 20% white splotched (3), `#spawns_gold_rabbits` gold (4), and
+/// elsewhere 50% brown (0), 40% salt (5) and 10% black (2).
+pub(crate) fn rabbit_variant_for(biome: crate::world::terrain::Biome, roll: u32) -> u8 {
+    use crate::world::terrain::Biome::*;
+    if matches!(
+        biome,
+        SnowyPlains
+            | IceSpikes
+            | FrozenOcean
+            | SnowyTaiga
+            | FrozenRiver
+            | SnowyBeach
+            | FrozenPeaks
+            | JaggedPeaks
+            | SnowySlopes
+            | Grove
+    ) {
+        if roll < 80 { 1 } else { 3 }
+    } else if biome == Desert {
+        4
+    } else if roll < 50 {
+        0
+    } else if roll < 90 {
+        5
+    } else {
+        2
+    }
+}
+
 pub(super) fn on_spawn(m: &mut Mob, rng: &mut Rng) {
     super::armadillo::fresh(m, rng);
     let Some(a) = m.animal.as_mut() else { return };
@@ -1059,7 +1101,8 @@ impl Mob {
         // (`travelInAir`'s 0.91 a tick, which the air steering leaves
         // undamped), and its `MeleeAttackGoal` (5) chases and bites its
         // target (`mob::wolf`).
-        if self.kind == MobKind::Wolf && registered {
+        // v1.1 Track 4: the killer bunny's `MeleeAttackGoal` (4) too.
+        if (self.kind == MobKind::Wolf || self.is_killer_bunny()) && registered {
             use super::mob::registered::Slot;
             if self.slot_running(Slot::Leap) {
                 if !self.on_ground {
@@ -1155,6 +1198,7 @@ impl Entities {
             } else {
                 None
             };
+            let mut ate_chorus = false;
             let m = &mut self.mobs[i];
             let a = m.animal.as_mut().unwrap();
             // R10: a wolf begs while its `BegGoal` runs (`mob::registered`).
@@ -1198,8 +1242,12 @@ impl Entities {
                 let on_ground = m.on_ground;
                 let can_eat = a.mouth.is_some_and(|s| food(&s)) && !fox_target && on_ground && !a.sleeping;
                 if can_eat && a.mouth_time >= 30.0 {
+                    // v1.1 Track 4 (MOB-03e): `finishUsingItem` applies the
+                    // food's consume effects: chorus fruit teleports it.
+                    let chorus = a.mouth.is_some_and(|s| s.item == crate::content::chorus::CHORUS_FRUIT);
                     a.mouth = None;
                     a.mouth_time = 0.0;
+                    ate_chorus = chorus;
                 } else if can_eat && a.mouth_time > 28.0 && self.rng.chance(0.1) {
                     events.push(EntityEvent::Sound { sound: super::MobSound::Fox(super::fox::Cue::Eat), pos: at });
                     // v1.0 gap Track 2g: entity event 45: eight particles of
@@ -1230,6 +1278,9 @@ impl Entities {
                 // R11f: the landing on and leaving of the owner's shoulder
                 // are `Entities::shoulder_pass`'s (`entity::shoulder`).
             }
+            if ate_chorus {
+                self.fox_chorus_teleport(i, w, events);
+            }
         }
         self.items.retain(|i| i.stack.count > 0);
     }
@@ -1256,13 +1307,7 @@ impl Entities {
             a.variant = matches!(biome, SnowyTaiga | Grove) as u8;
         }
         if m.kind == MobKind::Rabbit {
-            a.variant = if matches!(biome, SnowyPlains | SnowyTaiga | Grove) {
-                if self.rng.chance(0.8) { 1 } else { 5 }
-            } else if biome == Desert {
-                4
-            } else {
-                [0, 2, 3, 5][self.rng.next_int(4) as usize]
-            };
+            a.variant = rabbit_variant_for(biome, self.rng.next_int(100));
         }
         if m.kind == MobKind::Wolf {
             a.variant = match biome {
