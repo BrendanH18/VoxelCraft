@@ -10,7 +10,7 @@ impl Game {
         self.world.tick_sculk();
         self.world.tick_daylight_detectors();
         self.world.tick_moving_pistons();
-        if !self.world.piston_pushes().is_empty() {
+        if self.world.has_entity_pushes() {
             crate::world::piston::push_player(&self.world, &mut self.session.player);
             for bot in self.agents.players.values_mut().filter(|b| b.active) {
                 crate::world::piston::push_player(&self.world, &mut bot.agent.session.player);

@@ -1,0 +1,568 @@
+//! v1.1 Track 5: the Java 26.3 item components a stack carries in its
+//! interned [`StackExtra`] slot, which block entities and Adventure mode
+//! read:
+//!
+//! - `lock` (`LockCode`, an `ItemPredicate`): a container or beacon placed
+//!   from the item takes it (`BaseContainerBlockEntity`
+//!   `applyImplicitComponents`), and only a player holding a matching item
+//!   in the main hand (or a spectator) opens it (`LockCode.canUnlock`).
+//! - `can_place_on` and `can_break` (`AdventureModePredicate`, a list of
+//!   `BlockPredicate`s): what an Adventure player may use the item on
+//!   (`ItemStack.useOn`) or break with it (`Player.blockActionRestricted`).
+//! - `profile` (`ResolvableProfile`): a player head's owner. Offline only
+//!   its name is kept (no id, skin or properties are fetched); it names the
+//!   head (`PlayerHeadItem.getName`, "%s's Head").
+//! - `note_block_sound`: the sound a player head above a note block plays
+//!   (`NoteBlock.getCustomSoundId`).
+//!
+//! The parts of these predicates VoxelCraft can't evaluate are refused when
+//! read (a `/give` reports it), never approximated: block predicates take
+//! `blocks` (an id, a list of ids or a block tag the game knows) but no
+//! `state`, `nbt` or `components`; item predicates take `items` (ids),
+//! `count` and the exact `minecraft:custom_name` component.
+//!
+//! Like [`super::components::StackPayload`], the slot is interned: `Copy`,
+//! pointer-sized, equal exactly when the components are. Saves store the
+//! components' JSON (Java's component codecs, with Java ids), base64
+//! encoded, as the stack string's last field.
+
+use serde_json::{Map, Value, json};
+
+use crate::world::block::Block;
+
+/// `MinMaxBounds.Ints`: `count` as a number or `{min, max}`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Default)]
+pub struct Ints {
+    pub min: Option<i64>,
+    pub max: Option<i64>,
+}
+
+impl Ints {
+    pub fn matches(self, n: i64) -> bool {
+        self.min.is_none_or(|m| n >= m) && self.max.is_none_or(|m| n <= m)
+    }
+
+    fn is_any(self) -> bool {
+        self.min.is_none() && self.max.is_none()
+    }
+
+    fn from_json(v: &Value) -> Option<Self> {
+        if let Some(n) = v.as_i64() {
+            return Some(Self { min: Some(n), max: Some(n) });
+        }
+        let o = v.as_object()?;
+        if o.keys().any(|k| k != "min" && k != "max") {
+            return None;
+        }
+        let bound = |k: &str| match o.get(k) {
+            None => Some(None),
+            Some(v) => v.as_i64().map(Some),
+        };
+        Some(Self { min: bound("min")?, max: bound("max")? })
+    }
+
+    fn to_json(self) -> Value {
+        match (self.min, self.max) {
+            (Some(a), Some(b)) if a == b => json!(a),
+            _ => {
+                let mut o = Map::new();
+                if let Some(a) = self.min {
+                    o.insert("min".into(), json!(a));
+                }
+                if let Some(b) = self.max {
+                    o.insert("max".into(), json!(b));
+                }
+                Value::Object(o)
+            }
+        }
+    }
+}
+
+/// A Java id with its namespace (`minecraft:` when none is given).
+fn full_id(id: &str) -> String {
+    if id.contains(':') { id.to_owned() } else { format!("minecraft:{id}") }
+}
+
+/// A `HolderSet`'s JSON: one id, a `#tag` or a list of ids.
+fn ids_from_json(v: &Value) -> Option<Vec<String>> {
+    match v {
+        Value::String(s) => Some(vec![s.clone()]),
+        Value::Array(a) if !a.is_empty() => {
+            a.iter().map(|v| v.as_str().filter(|s| !s.starts_with('#')).map(str::to_owned)).collect()
+        }
+        _ => None,
+    }
+}
+
+fn ids_to_json(ids: &[String]) -> Value {
+    match ids {
+        [one] => json!(one),
+        _ => json!(ids),
+    }
+}
+
+/// `ItemPredicate`, as far as VoxelCraft can test it.
+#[derive(Clone, PartialEq, Eq, Debug, Hash, Default)]
+pub struct ItemPredicate {
+    /// `items`: Java item ids (no tags).
+    pub items: Option<Vec<String>>,
+    pub count: Ints,
+    /// `components`' exact `minecraft:custom_name`, as plain text.
+    pub custom_name: Option<String>,
+}
+
+impl ItemPredicate {
+    /// `ItemPredicate.test` on a stack, `None` being the empty stack (whose
+    /// count is 0 and whose item is air).
+    pub fn test(&self, stack: Option<&crate::inventory::Stack>) -> bool {
+        if let Some(items) = &self.items {
+            let Some(s) = stack else { return false };
+            if !items.iter().any(|id| crate::java_registry::item(id, "") == Some(s.item)) {
+                return false;
+            }
+        }
+        if !self.count.matches(stack.map_or(0, |s| i64::from(s.count))) {
+            return false;
+        }
+        match &self.custom_name {
+            Some(name) => stack.and_then(|s| s.name.as_str()) == Some(name.as_str()),
+            None => true,
+        }
+    }
+
+    /// `LockCode.NO_LOCK`: the empty predicate, which every hand passes.
+    pub fn is_empty(&self) -> bool {
+        self.items.is_none() && self.count.is_any() && self.custom_name.is_none()
+    }
+
+    pub fn from_json(v: &Value) -> Result<Self, String> {
+        let o = v.as_object().ok_or("an item predicate is a compound")?;
+        let mut p = Self::default();
+        for (key, value) in o {
+            match key.as_str() {
+                "items" => {
+                    let ids = ids_from_json(value).ok_or("items: item tags aren't supported; list item ids")?;
+                    for id in &ids {
+                        if id.starts_with('#') {
+                            return Err("items: item tags aren't supported; list item ids".into());
+                        }
+                        if crate::java_registry::item(id, "").is_none() {
+                            return Err(format!("unknown item: {id}"));
+                        }
+                    }
+                    p.items = Some(ids.iter().map(|id| full_id(id)).collect());
+                }
+                "count" => p.count = Ints::from_json(value).ok_or("count is a number or {min, max}")?,
+                "components" => {
+                    let c = value.as_object().ok_or("components is a compound")?;
+                    for (k, v) in c {
+                        match k.trim_start_matches("minecraft:") {
+                            "custom_name" => {
+                                p.custom_name = Some(plain_text(v).ok_or("custom_name must be plain text")?.to_owned());
+                            }
+                            other => return Err(format!("the {other} component can't be matched here")),
+                        }
+                    }
+                }
+                other => return Err(format!("item predicates' {other} isn't supported")),
+            }
+        }
+        Ok(p)
+    }
+
+    pub fn to_json(&self) -> Value {
+        let mut o = Map::new();
+        if let Some(items) = &self.items {
+            o.insert("items".into(), ids_to_json(items));
+        }
+        if !self.count.is_any() {
+            o.insert("count".into(), self.count.to_json());
+        }
+        if let Some(name) = &self.custom_name {
+            o.insert("components".into(), json!({"minecraft:custom_name": name}));
+        }
+        Value::Object(o)
+    }
+}
+
+/// Plain text: a string, or a text component with only `text`.
+fn plain_text(v: &Value) -> Option<&str> {
+    match v {
+        Value::String(s) => Some(s),
+        Value::Object(o) if o.len() == 1 => o.get("text")?.as_str(),
+        _ => None,
+    }
+}
+
+/// The blocks one `BlockPredicate` names.
+#[derive(Clone, PartialEq, Eq, Debug, Hash)]
+pub enum BlockSet {
+    /// Java block ids.
+    Ids(Vec<String>),
+    /// A block tag (`#minecraft:logs`).
+    Tag(String),
+}
+
+/// `BlockPredicate`, as far as VoxelCraft can test it.
+#[derive(Clone, PartialEq, Eq, Debug, Hash)]
+pub struct BlockPredicate {
+    /// `blocks`; `None` matches every block.
+    pub blocks: Option<BlockSet>,
+}
+
+impl BlockPredicate {
+    /// `matchesState`.
+    pub fn matches(&self, b: Block) -> bool {
+        use crate::world::java_feature as jf;
+        match &self.blocks {
+            None => true,
+            Some(BlockSet::Ids(ids)) => ids.iter().any(|id| jf::is_block(id, b)),
+            Some(BlockSet::Tag(tag)) => jf::in_tag(tag, b),
+        }
+    }
+
+    fn from_json(v: &Value) -> Result<Self, String> {
+        let o = v.as_object().ok_or("a block predicate is a compound")?;
+        let mut blocks = None;
+        for (key, value) in o {
+            match key.as_str() {
+                "blocks" => {
+                    if let Some(tag) = value.as_str().and_then(|s| s.strip_prefix('#')) {
+                        let tag = full_id(tag);
+                        if !crate::world::java_feature::knows_tag(&tag) {
+                            return Err(format!("the block tag #{tag} isn't known"));
+                        }
+                        blocks = Some(BlockSet::Tag(tag));
+                    } else {
+                        let ids = ids_from_json(value).ok_or("blocks is an id, a #tag or a list of ids")?;
+                        for id in &ids {
+                            if crate::java_registry::block(id, "").is_none() {
+                                return Err(format!("unknown block: {id}"));
+                            }
+                        }
+                        blocks = Some(BlockSet::Ids(ids.iter().map(|id| full_id(id)).collect()));
+                    }
+                }
+                other => return Err(format!("block predicates' {other} isn't supported")),
+            }
+        }
+        Ok(Self { blocks })
+    }
+
+    fn to_json(&self) -> Value {
+        match &self.blocks {
+            None => json!({}),
+            Some(BlockSet::Ids(ids)) => json!({"blocks": ids_to_json(ids)}),
+            Some(BlockSet::Tag(tag)) => json!({"blocks": format!("#{tag}")}),
+        }
+    }
+}
+
+/// `AdventureModePredicate`: any of its block predicates.
+#[derive(Clone, PartialEq, Eq, Debug, Hash)]
+pub struct AdventurePredicate(pub Vec<BlockPredicate>);
+
+impl AdventurePredicate {
+    /// `test(BlockInWorld)`.
+    pub fn test(&self, b: Block) -> bool {
+        self.0.iter().any(|p| p.matches(b))
+    }
+
+    /// The `compactListCodec`: one predicate or a non-empty list.
+    pub fn from_json(v: &Value) -> Result<Self, String> {
+        match v {
+            Value::Array(a) if a.is_empty() => Err("the list of block predicates is empty".into()),
+            Value::Array(a) => Ok(Self(a.iter().map(BlockPredicate::from_json).collect::<Result<_, _>>()?)),
+            v => Ok(Self(vec![BlockPredicate::from_json(v)?])),
+        }
+    }
+
+    fn to_json(&self) -> Value {
+        match self.0.as_slice() {
+            [one] => one.to_json(),
+            all => Value::Array(all.iter().map(BlockPredicate::to_json).collect()),
+        }
+    }
+
+    /// `computeTooltip`: each distinct block the predicates name, or
+    /// "Can't be used" (`item.canUse.unknown`) when one names none. A tag's
+    /// blocks are listed as Java's `HolderSet` streams them.
+    pub fn tooltip(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for p in &self.0 {
+            let blocks: Vec<Block> = match &p.blocks {
+                None => return vec!["Unknown".into()],
+                Some(BlockSet::Ids(ids)) => ids.iter().filter_map(|id| crate::java_registry::block(id, "")).collect(),
+                Some(BlockSet::Tag(tag)) => crate::world::java_feature::tag_blocks(tag),
+            };
+            for b in blocks {
+                let name = b.canonical().base().name().to_owned();
+                if !out.contains(&name) {
+                    out.push(name);
+                }
+            }
+        }
+        out
+    }
+}
+
+/// `ResolvableProfile`: offline, only the owner's name.
+#[derive(Clone, PartialEq, Eq, Debug, Hash)]
+pub struct Profile {
+    pub name: String,
+}
+
+/// The components of a [`StackExtra`].
+#[derive(Clone, PartialEq, Eq, Debug, Hash, Default)]
+pub struct Extra {
+    pub lock: Option<ItemPredicate>,
+    pub can_place_on: Option<AdventurePredicate>,
+    pub can_break: Option<AdventurePredicate>,
+    pub profile: Option<Profile>,
+    pub note_block_sound: Option<String>,
+}
+
+/// The Java component ids [`Extra`] models.
+pub const MODELLED: [&str; 5] = ["can_break", "can_place_on", "lock", "note_block_sound", "profile"];
+
+impl Extra {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// One component from its Java JSON (`id` with or without
+    /// `minecraft:`). `Ok(false)` when `id` isn't one of [`MODELLED`].
+    pub fn set_json(&mut self, id: &str, v: &Value) -> Result<bool, String> {
+        match id.trim_start_matches("minecraft:") {
+            "lock" => self.lock = Some(ItemPredicate::from_json(v)?),
+            "can_place_on" => self.can_place_on = Some(AdventurePredicate::from_json(v)?),
+            "can_break" => self.can_break = Some(AdventurePredicate::from_json(v)?),
+            "profile" => {
+                let name = match v {
+                    Value::String(s) => s.clone(),
+                    Value::Object(o) if o.keys().all(|k| k == "name") => {
+                        o.get("name").and_then(Value::as_str).ok_or("profile needs a name")?.to_owned()
+                    }
+                    _ => return Err("profile: only a player name is supported (offline)".into()),
+                };
+                // `ExtraCodecs.PLAYER_NAME`: 1 to 16 characters, no spaces
+                // or control characters.
+                if name.is_empty() || name.chars().count() > 16 || name.chars().any(|c| c <= ' ' || c == '\u{7f}') {
+                    return Err(format!("invalid player name: {name}"));
+                }
+                self.profile = Some(Profile { name });
+            }
+            "note_block_sound" => {
+                let id = v.as_str().ok_or("note_block_sound is a sound id")?;
+                if id.is_empty() || id.contains(char::is_whitespace) {
+                    return Err(format!("invalid sound id: {id}"));
+                }
+                self.note_block_sound = Some(full_id(id));
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    fn to_json(&self) -> Value {
+        let mut o = Map::new();
+        if let Some(l) = &self.lock {
+            o.insert("lock".into(), l.to_json());
+        }
+        if let Some(p) = &self.can_place_on {
+            o.insert("can_place_on".into(), p.to_json());
+        }
+        if let Some(p) = &self.can_break {
+            o.insert("can_break".into(), p.to_json());
+        }
+        if let Some(p) = &self.profile {
+            o.insert("profile".into(), json!({"name": p.name}));
+        }
+        if let Some(s) = &self.note_block_sound {
+            o.insert("note_block_sound".into(), json!(s));
+        }
+        Value::Object(o)
+    }
+
+    fn from_json(v: &Value) -> Option<Self> {
+        let mut e = Self::default();
+        for (k, v) in v.as_object()? {
+            if !e.set_json(k, v).ok()? {
+                return None;
+            }
+        }
+        Some(e)
+    }
+
+    /// Interns these components; `None` when there are none.
+    pub fn intern(self) -> Option<StackExtra> {
+        use std::collections::HashMap;
+        use std::sync::{Mutex, OnceLock};
+        if self.is_default() {
+            return None;
+        }
+        static TABLE: OnceLock<Mutex<HashMap<&'static str, &'static Interned>>> = OnceLock::new();
+        let field = super::components::encode64(&serde_json::to_vec(&self.to_json()).expect("extra JSON"));
+        let mut table = TABLE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(&found) = table.get(field.as_str()) {
+            return Some(StackExtra(found));
+        }
+        let head_name = self.profile.as_ref().map(|p| format!("{}'s head", p.name));
+        let interned: &'static Interned = Box::leak(Box::new(Interned { extra: self, field, head_name }));
+        table.insert(interned.field.as_str(), interned);
+        Some(StackExtra(interned))
+    }
+}
+
+struct Interned {
+    extra: Extra,
+    /// The saved field, encoded once.
+    field: String,
+    /// `PlayerHeadItem.getName` with the profile's name.
+    head_name: Option<String>,
+}
+
+/// A stack's interned [`Extra`].
+#[derive(Clone, Copy)]
+pub struct StackExtra(&'static Interned);
+
+impl PartialEq for StackExtra {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self.0, other.0)
+    }
+}
+
+impl Eq for StackExtra {}
+
+impl std::fmt::Debug for StackExtra {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.extra.fmt(f)
+    }
+}
+
+impl std::ops::Deref for StackExtra {
+    type Target = Extra;
+    fn deref(&self) -> &Extra {
+        &self.0.extra
+    }
+}
+
+impl StackExtra {
+    pub fn get(self) -> &'static Extra {
+        &self.0.extra
+    }
+
+    /// The saved field (unpadded base64 of the components' JSON).
+    pub fn field(self) -> &'static str {
+        &self.0.field
+    }
+
+    /// Reads a saved field.
+    pub fn from_field(text: &str) -> Option<Option<StackExtra>> {
+        if text.len() > super::components::MAX_FIELD {
+            return None;
+        }
+        let bytes = super::components::decode64(text)?;
+        Some(Extra::from_json(&serde_json::from_slice(&bytes).ok()?)?.intern())
+    }
+
+    /// A player head's name from its profile ("Steve's head").
+    pub fn head_name(self) -> Option<&'static str> {
+        self.0.head_name.as_deref()
+    }
+}
+
+/// `Extra` with `f` applied, interned; the stack's other components kept.
+pub fn with_extra(stack: crate::inventory::Stack, f: impl FnOnce(&mut Extra)) -> crate::inventory::Stack {
+    let mut e = stack.extra.map(|e| e.get().clone()).unwrap_or_default();
+    f(&mut e);
+    crate::inventory::Stack { extra: e.intern(), ..stack }
+}
+
+/// The tooltip lines Java adds for `can_break` and then `can_place_on`
+/// (`ItemStack.addDetailsToTooltip`): a blank line, the grey header, then
+/// each block in dark grey. `(text, dark)` per line.
+pub fn tooltip_lines(stack: &crate::inventory::Stack) -> Vec<(String, bool)> {
+    let mut out = Vec::new();
+    let Some(e) = stack.extra else { return out };
+    for (pred, header) in [(&e.can_break, "Can break:"), (&e.can_place_on, "Can be placed on:")] {
+        if let Some(p) = pred {
+            out.push((String::new(), false));
+            out.push((header.to_owned(), false));
+            out.extend(p.tooltip().into_iter().map(|line| (capitalize(&line), true)));
+        }
+    }
+    out
+}
+
+fn capitalize(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::inventory::{Stack, StackName, stack_from_str, stack_to_string};
+    use crate::item::Item;
+
+    #[test]
+    fn components_round_trip_through_the_stack_string() {
+        let mut e = Extra::default();
+        e.set_json(
+            "minecraft:lock",
+            &json!({"items": "minecraft:stick", "components": {"minecraft:custom_name": "Key"}}),
+        )
+        .unwrap();
+        e.set_json("can_place_on", &json!([{"blocks": "stone"}, {"blocks": ["dirt", "minecraft:grass_block"]}]))
+            .unwrap();
+        e.set_json("can_break", &json!({"blocks": "#minecraft:logs"})).unwrap();
+        e.set_json("profile", &json!("Alex")).unwrap();
+        e.set_json("note_block_sound", &json!("entity.pig.ambient")).unwrap();
+        let stack = Stack { extra: e.clone().intern(), ..Stack::new(crate::item::Item::STICK, 3) };
+        let text = stack_to_string(Some(stack));
+        let back = stack_from_str(&text).unwrap().unwrap();
+        assert_eq!(back, stack);
+        assert_eq!(*back.extra.unwrap(), e);
+        assert!(back.stacks_with(&stack));
+        assert!(!back.stacks_with(&Stack::new(Item::STICK, 3)));
+        // Old strings without the field still read.
+        assert_eq!(stack_from_str("5:3").unwrap().unwrap().extra, None);
+    }
+
+    #[test]
+    fn locks_test_the_main_hand() {
+        let lock = ItemPredicate::from_json(&json!({"items": "stick", "components": {"custom_name": "Key"}})).unwrap();
+        let named = Stack { name: StackName::new("Key").unwrap(), ..Stack::new(Item::STICK, 1) };
+        assert!(lock.test(Some(&named)));
+        assert!(!lock.test(Some(&Stack::new(Item::STICK, 1))));
+        assert!(!lock.test(None));
+        let any = ItemPredicate::from_json(&json!({})).unwrap();
+        assert!(any.is_empty() && any.test(None));
+        let counted = ItemPredicate::from_json(&json!({"count": {"min": 2}})).unwrap();
+        assert!(!counted.test(Some(&Stack::new(Item::STICK, 1))) && counted.test(Some(&Stack::new(Item::STICK, 2))));
+    }
+
+    #[test]
+    fn unsupported_parts_are_refused_not_approximated() {
+        assert!(BlockPredicate::from_json(&json!({"blocks": "stone", "state": {"lit": "true"}})).is_err());
+        assert!(BlockPredicate::from_json(&json!({"nbt": "{}"})).is_err());
+        assert!(BlockPredicate::from_json(&json!({"blocks": "no_such_block"})).is_err());
+        assert!(ItemPredicate::from_json(&json!({"items": "#minecraft:planks"})).is_err());
+        assert!(ItemPredicate::from_json(&json!({"predicates": {}})).is_err());
+        assert!(AdventurePredicate::from_json(&json!([])).is_err());
+        assert!(Extra::default().set_json("profile", &json!({"id": [1, 2, 3, 4]})).is_err());
+    }
+
+    #[test]
+    fn adventure_predicates_match_blocks_and_list_them() {
+        let p = AdventurePredicate::from_json(&json!([{"blocks": "stone"}, {"blocks": ["dirt", "stone"]}])).unwrap();
+        assert!(p.test(Block::STONE) && p.test(Block::DIRT) && !p.test(Block::COBBLESTONE));
+        assert_eq!(p.tooltip(), ["stone", "dirt"]);
+        let logs = AdventurePredicate::from_json(&json!({"blocks": "#logs"})).unwrap();
+        assert!(logs.test(Block::LOG) && !logs.test(Block::STONE));
+        let any = AdventurePredicate::from_json(&json!({})).unwrap();
+        assert!(any.test(Block::STONE));
+        assert_eq!(any.tooltip(), ["Unknown"]);
+    }
+}

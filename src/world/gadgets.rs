@@ -359,10 +359,15 @@ impl World {
         }
         if let Some(head) = head {
             // `triggerEvent`: a mob head plays its mob at pitch 1 with no
-            // note particle; a player head (`CUSTOM_HEAD`) without a
-            // `note_block_sound` plays nothing. Both still notify listeners.
+            // note particle; a player head (`CUSTOM_HEAD`) plays its
+            // `note_block_sound` (v1.1 Track 5), or nothing without one.
+            // Both still notify listeners.
             if let Some(i) = head {
                 self.notes.push((p, 12, i as u8));
+            } else if let Some(sound) = self.head_note_block_sound(p + IVec3::Y)
+                && self.custom_notes.len() < 64
+            {
+                self.custom_notes.push((p, sound));
             }
             self.allay_notes.push(p);
             self.emit_block_event(p, GameEvent::NoteBlockPlay, source, None);

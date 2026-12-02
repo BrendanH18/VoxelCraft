@@ -59,6 +59,7 @@ const MAX_EVENTS: usize = 64;
 pub const EAT_TICKS: u32 = 32;
 
 pub mod command;
+pub mod item_argument;
 pub use command::{
     Anchor, Command, Coordinate, EffectChange, PermissionLevel, PositionSpec, TimeQuery, Turn, WeatherKind, XpChange,
     tab_complete, unknown_command,
@@ -152,6 +153,17 @@ impl Agent {
         }
     }
 
+    /// v1.1 Track 5: `LockCode.canUnlock` with the selected stack in the
+    /// main hand; a refusal plays `block.chest.locked` there.
+    fn unlock(&self, world: &mut World, pos: IVec3) -> Result<(), String> {
+        if world.may_unlock(pos, self.session.inventory.get(self.selected).as_ref(), false) {
+            Ok(())
+        } else {
+            world.lock_refused(pos);
+            Err("that container is locked".into())
+        }
+    }
+
     fn furnace_transfer(
         &mut self,
         take: bool,
@@ -163,6 +175,7 @@ impl Agent {
             return Err("furnace slot out of range".into());
         }
         let (pos, _) = self.target(world).ok_or("no furnace within reach")?;
+        self.unlock(world, pos)?;
         let f = world.furnace(pos).ok_or("target is not a furnace")?;
         let before_output = f.output.map_or(0, |s| s.count);
         let existing = [f.input, f.fuel, f.output][slot];
@@ -291,7 +304,16 @@ impl Agent {
         }
         match command {
             Command::Run(input, n, mine) => {
-                if mine && !self.session.mode.can_build() {
+                // v1.1 Track 5: Adventure breaks only what the main hand's
+                // `can_break` names (`PlayerSession::may_break_block`,
+                // checked each tick against the block in view).
+                let can_break = self
+                    .session
+                    .inventory
+                    .get(self.selected)
+                    .and_then(|s| s.extra)
+                    .is_some_and(|e| e.can_break.is_some());
+                if mine && !(self.session.mode.can_build() || (self.session.mode == GameMode::Adventure && can_break)) {
                     return Err("this game mode cannot break blocks".into());
                 }
                 self.input = input;
@@ -394,9 +416,9 @@ impl Agent {
                 let slot = &mut self.session.inventory.slots[self.selected];
                 *slot = Some(crate::enchant::command(*slot, e, level)?);
             }
-            Command::Give(item, count) => {
+            Command::Give(stack, count) => {
                 let mut inv = self.session.inventory.clone();
-                if inv.add(item, count) > 0 {
+                if inv.add_stack(Stack { count, ..stack }) > 0 {
                     return Err("inventory full".into());
                 }
                 self.session.inventory = inv;
@@ -515,6 +537,8 @@ impl Agent {
                     // The agent protocol has no screens or beds: use its container,
                     // trade and sleep commands, or sneak to build against the block.
                     Used::Screen { .. } => return Err("that block opens a screen; use its command or sneak".into()),
+                    // v1.1 Track 5: `LockCode.canUnlock` refused the main hand.
+                    Used::Locked { .. } => return Err("that container is locked".into()),
                     Used::Bed { .. } => return Err("use the sleep command for beds".into()),
                     Used::EditSign { .. } => return Err("signs are written with: sign x y z front|back [lines]".into()),
                     Used::OpenVehicle(_) => return Err("that vehicle has storage; use chest take/put".into()),
@@ -625,16 +649,20 @@ impl Agent {
                     return Err("the chest is blocked from above".into());
                 }
                 // v0.16 Track B: a shulker box needs room for its lid, and
-                // takes no shulker box.
-                if !ender && world.get_block(pos).is_some_and(|b| crate::world::shulker_box::owns(b.0)) {
-                    if !world.shulker_box_opens(pos) {
-                        return Err("the shulker box's lid is blocked".into());
-                    }
-                    if !take
-                        && self.session.inventory.get(self.selected).is_some_and(|s| !world.container_accepts(pos, &s))
-                    {
-                        return Err("a shulker box can't hold a shulker box".into());
-                    }
+                // takes no shulker box. v1.1 Track 5: boats and shulkers in
+                // the way count, and a lock is checked after the lid.
+                let shulker = !ender && world.get_block(pos).is_some_and(|b| crate::world::shulker_box::owns(b.0));
+                if shulker && !world.shulker_box_opens_among(pos, entities) {
+                    return Err("the shulker box's lid is blocked".into());
+                }
+                if !ender {
+                    self.unlock(world, pos)?;
+                }
+                if shulker
+                    && !take
+                    && self.session.inventory.get(self.selected).is_some_and(|s| !world.container_accepts(pos, &s))
+                {
+                    return Err("a shulker box can't hold a shulker box".into());
                 }
                 let slots = if ender { crate::world::chest::SLOTS } else { world.container_slots(pos) };
                 if slot >= slots {
@@ -932,6 +960,7 @@ impl Agent {
         world: &mut World,
     ) -> Result<(), String> {
         let pos = self.targeted(world, crate::world::beacon::BEACON, "beacon")?;
+        self.unlock(world, pos)?;
         let slot = (0..crate::inventory::SLOTS)
             .find(|&i| self.session.inventory.get(i).is_some_and(|s| crate::world::beacon::is_payment(s.item)))
             .ok_or("no iron ingot, gold ingot, emerald, diamond or netherite ingot to pay with")?;

@@ -388,9 +388,9 @@ impl Game {
             Command::Help => {
                 return Ok(format!("{HELP} Host only: splitscreen [player|off|side|stacked]."));
             }
-            Command::Give(item, count) => {
-                let left = self.session.inventory.add(item, count);
-                return Ok(format!("Gave {} {}", count - left, item.name()));
+            Command::Give(stack, count) => {
+                let left = self.session.inventory.add_stack(voxelcraft::inventory::Stack { count, ..stack });
+                return Ok(format!("Gave {} {}", count - left, stack.display_name()));
             }
             Command::Clear => {
                 let count: u32 = self.session.inventory.take_all().into_iter().map(|stack| stack.count as u32).sum();

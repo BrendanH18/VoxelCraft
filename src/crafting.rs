@@ -43,12 +43,33 @@ pub struct Grid {
     pub size: usize,
     /// Row-major; only the first `size * size` cells are used.
     pub cells: [Option<Stack>; 9],
+    /// v1.1 Track 5 (BLD-02a): the cells the recipe book just placed
+    /// (`CraftingMenu.finishPlacingRecipe` passes the placed recipe to
+    /// `slotChangedCraftingGrid` as `recipeHint`). While the grid still
+    /// holds exactly these cells the placed recipe wins over the matcher's
+    /// first match (`RecipeManager.getRecipeFor`'s hint); any change by
+    /// hand (`slotsChanged`, no hint) ends it ([`Grid::forget_stale_hint`]).
+    pub hint: Option<[Option<Stack>; 9]>,
 }
 
 impl Grid {
     pub fn new(size: usize) -> Self {
         assert!(size == 2 || size == 3);
-        Self { size, cells: [None; 9] }
+        Self { size, cells: [None; 9], hint: None }
+    }
+
+    /// Whether the recipe book's placement still stands (see [`Grid::hint`]).
+    pub fn hinted(&self) -> bool {
+        self.hint == Some(self.cells)
+    }
+
+    /// Ends a placement hint once the cells have changed, as Java's next
+    /// `slotsChanged` recomputes the result without one. Call after every
+    /// hand edit of the grid (screens call it on each click and frame).
+    pub fn forget_stale_hint(&mut self) {
+        if self.hint.is_some() && !self.hinted() {
+            self.hint = None;
+        }
     }
 
     pub fn cell(&self, x: usize, y: usize) -> Option<Stack> {
@@ -127,8 +148,15 @@ impl Grid {
             return Some(result);
         }
         // v1.0 second gap round R5: `DecoratedPotRecipe`, listed before the
-        // four-brick `decorated_pot_simple` in Java's registry.
-        if let Some(result) = pot::result(self.size, &self.cells) {
+        // four-brick `decorated_pot_simple` in Java's registry. v1.1 Track 5
+        // (BLD-02a): a recipe the book placed is Java's `recipeHint`, which
+        // `getRecipeFor` takes before the first match; the only book recipe
+        // whose grid the special recipe also matches is
+        // `decorated_pot_simple` (four bricks), which then makes the plain
+        // pot from the table below.
+        if !self.hinted()
+            && let Some(result) = pot::result(self.size, &self.cells)
+        {
             return Some(result);
         }
         let (w, h, items) = self.trimmed()?;

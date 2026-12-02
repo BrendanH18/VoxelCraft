@@ -65,15 +65,18 @@ pub fn with_contents(stack: Stack, slots: &[Option<Stack>]) -> Stack {
     Stack { payload: Payload::Container(slots[..last].to_vec()).intern(), ..stack }
 }
 
-/// `ItemContainerContents.addToTooltip`: the first five stacks as "name x
-/// count", then "and N more...". (26.3 names the line
-/// `item.container.item_count`, which en_us leaves untranslated; the
-/// shulker box's older `%s x %s` wording is used.)
+/// `ItemContainerContents.addToTooltip`: the first five stacks as "count x
+/// name" (`item.container.item_count` with the count, then the hover
+/// name), then "and N more..." (`item.container.more_items`). v1.1 Track 5:
+/// en_us.json has neither key; the client's `deprecated.json` renames the
+/// shulker box's `container.shulkerBox.itemCount` ("%s x %s") and
+/// `container.shulkerBox.more` to them when it loads the language
+/// (`ClientLanguage`, `DeprecatedTranslationsInfo.applyToMap`).
 pub fn tooltip_lines(stack: &Stack) -> Vec<String> {
     let Some(Payload::Container(slots)) = stack.payload() else { return Vec::new() };
     let items: Vec<&Stack> = slots.iter().flatten().collect();
     let mut out: Vec<String> =
-        items.iter().take(TOOLTIP_STACKS).map(|s| format!("{} x {}", s.display_name(), s.count)).collect();
+        items.iter().take(TOOLTIP_STACKS).map(|s| format!("{} x {}", s.count, s.display_name())).collect();
     if items.len() > TOOLTIP_STACKS {
         out.push(format!("and {} more...", items.len() - TOOLTIP_STACKS));
     }
@@ -121,7 +124,7 @@ mod tests {
         slots[20] = Some(Stack::new(Item::APPLE, 1));
         let full = with_contents(Stack::new(boxes[0], 1), &slots);
         assert_eq!(contents(&full), slots);
-        assert_eq!(tooltip_lines(&full), ["diamond x 5", "apple x 1"]);
+        assert_eq!(tooltip_lines(&full), ["5 x diamond", "1 x apple"]);
         assert_eq!(with_contents(Stack::new(boxes[0], 1), &[None; SLOTS]), Stack::new(boxes[0], 1));
         let text = crate::inventory::stack_to_string(Some(full));
         assert_eq!(crate::inventory::stack_from_str(&text), Some(Some(full)));

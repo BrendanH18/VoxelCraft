@@ -59,7 +59,8 @@ pub enum Command {
     Drop,
     Respawn,
     Leave,
-    Give(Item, u8),
+    /// v1.1 Track 5: the item with its components (count 1), and the count.
+    Give(crate::inventory::Stack, u8),
     Clear,
     Kill,
     /// v1.1 Track 4: with a rabbit's `RabbitType` from the data tag
@@ -806,6 +807,29 @@ impl Command {
         }
     }
 
+    /// `give [@s|@p] <item>[<components>] [count]` (v1.1 Track 5: Java's
+    /// `ItemArgument`, whose components may hold spaces).
+    fn parse_give(text: &str) -> Result<Self, String> {
+        let bad = || "use: give [@s|@p] item[components] [count]".to_string();
+        let rest = text.trim().trim_start_matches('/').strip_prefix("give").ok_or_else(bad)?.trim_start();
+        let rest = match rest.split_once(char::is_whitespace) {
+            Some(("@s" | "@p", after)) => after.trim_start(),
+            _ if matches!(rest, "@s" | "@p") => return Err(bad()),
+            _ => rest,
+        };
+        let end = super::item_argument::token_end(rest);
+        if end == 0 {
+            return Err(bad());
+        }
+        let stack = super::item_argument::parse(&rest[..end])?;
+        let count = match rest[end..].split_whitespace().collect::<Vec<_>>().as_slice() {
+            [] => 1,
+            [n] => n.parse::<u8>().ok().filter(|n| *n > 0).ok_or_else(bad)?,
+            _ => return Err(bad()),
+        };
+        Ok(Self::Give(stack, count))
+    }
+
     /// Parse slash commands and CLI input identically, rejecting extra arguments and non-finite numbers.
     pub fn parse(text: &str) -> Result<Self, String> {
         let mut words: Vec<_> = text.trim().trim_start_matches('/').split_whitespace().collect();
@@ -946,12 +970,7 @@ impl Command {
             ["drop"] => Self::Drop,
             ["respawn"] => Self::Respawn,
             ["leave"] => Self::Leave,
-            ["give", "@s" | "@p", name] => Self::Give(item(name)?, 1),
-            ["give", "@s" | "@p", name, n] => {
-                Self::Give(item(name)?, n.parse::<u8>().ok().filter(|n| *n > 0).ok_or_else(bad)?)
-            }
-            ["give", name] => Self::Give(item(name)?, 1),
-            ["give", name, n] => Self::Give(item(name)?, n.parse::<u8>().ok().filter(|n| *n > 0).ok_or_else(bad)?),
+            ["give", ..] => return Self::parse_give(text),
             ["clear"] | ["clear", "@s" | "@p"] => Self::Clear,
             ["kill"] | ["kill", "@s" | "@p"] => Self::Kill,
             ["summon", "lightning_bolt" | "minecraft:lightning_bolt"] => {

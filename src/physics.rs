@@ -19,6 +19,8 @@ pub trait BlockSource {
     /// piston-moved blocks that may reach into `min..max`, with the cell
     /// each belongs to. They follow their progress, so a box can lie
     /// partly in a neighbouring cell. Only worlds have moving blocks.
+    /// v1.1 Track 5: also each shulker box whose lid is up
+    /// (`ShulkerBoxBlock.getShape`), as its own cell's box.
     fn moving_boxes(&self, _min: DVec3, _max: DVec3, _f: &mut dyn FnMut(IVec3, DVec3, DVec3)) {}
 
     /// v1.0 gap Track 2c: the dimension's `FAST_LAVA` environment
@@ -37,6 +39,7 @@ impl BlockSource for World {
 
     fn moving_boxes(&self, min: DVec3, max: DVec3, f: &mut dyn FnMut(IVec3, DVec3, DVec3)) {
         self.piston_collision_boxes(min, max, None, f);
+        self.shulker_lid_boxes(min, max, f);
     }
 
     fn fast_lava(&self) -> bool {
@@ -293,6 +296,21 @@ fn cell_boxes_general<W: BlockSource + ?Sized>(
             lo + DVec3::new((8. - width / 2.) / 16., -1. / 16., (8. - width / 2.) / 16.),
             lo + DVec3::new((8. + width / 2.) / 16., height / 16., (8. + width / 2.) / 16.),
         );
+        return;
+    }
+    // v1.1 Track 5: a shulker box's shape grows with its lid; a shut box is
+    // a full cube.
+    if let Some(b) = b.filter(|b| crate::world::shulker_box::owns(b.0)) {
+        let mut open = false;
+        world.moving_boxes(lo, lo + DVec3::ONE, &mut |cell, bmin, bmax| {
+            if cell == p && world.block(cell) == Some(b) {
+                open = true;
+                f(bmin, bmax);
+            }
+        });
+        if !open {
+            f(lo, lo + DVec3::ONE);
+        }
         return;
     }
     match b {

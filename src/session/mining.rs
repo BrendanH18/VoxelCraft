@@ -120,7 +120,10 @@ impl PlayerSession {
         entities: &mut Entities,
         rules: &GameRules,
     ) -> Result<Outcome, &'static str> {
-        if !self.mode.can_build() || self.vitals.is_dead() || self.sleeping.is_some() {
+        if !(self.mode.can_build() || self.mode == crate::rules::GameMode::Adventure)
+            || self.vitals.is_dead()
+            || self.sleeping.is_some()
+        {
             return Err("player cannot mine now");
         }
         // v1.0 R15b: `startAttack` (which starts breaking) refuses while
@@ -156,6 +159,12 @@ impl PlayerSession {
         }
         .ok_or("no block in reach")?;
         let block = world.get_block(pos).ok_or("target is unloaded")?;
+        // v1.1 Track 5: `blockActionRestricted`: an Adventure player breaks
+        // only what the main hand's `can_break` names
+        // (`MultiPlayerGameMode.startDestroyBlock`/`continueDestroyBlock`).
+        if !self.may_break_block(block, held) {
+            return Err("this game mode cannot break that block");
+        }
         let creative = self.mode.is_creative();
         // Java `Item.canDestroyBlock`: tools without `can_destroy_blocks_in_creative`.
         if creative && held.is_some_and(|s| !mining::can_destroy_in_creative(s.item)) {
@@ -242,10 +251,15 @@ impl PlayerSession {
         // An unloaded block (Java would load it) and a player who can't act
         // now keep the destroy waiting.
         let block = block?;
-        if !self.mode.can_build() || self.vitals.is_dead() || slot >= HOTBAR_SLOTS {
+        if self.vitals.is_dead() || slot >= HOTBAR_SLOTS {
             return None;
         }
         let held = self.inventory.get(slot);
+        // v1.1 Track 5: `ServerPlayerGameMode.destroyBlock`'s
+        // `blockActionRestricted`.
+        if !self.may_break_block(block, held) {
+            return None;
+        }
         let digger = mining::Digger {
             held,
             helmet: self.inventory.armor[0].map_or(Default::default(), |s| s.enchants),

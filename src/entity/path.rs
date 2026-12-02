@@ -2043,6 +2043,43 @@ mod tests {
         assert!(p.nodes.iter().any(|n| n.pos == IVec3::new(3, 64, 0) && n.ty == PathType::WalkableDoor));
     }
 
+    /// v1.1 Track 5 (BLD-01c): copper doors open by hand
+    /// (`BlockSetType.COPPER.canOpenByHand`), so `getPathTypeFromState`
+    /// makes them `DOOR_WOOD_CLOSED` and `InteractWithDoor` opens them
+    /// (`#mob_interactable_doors` lists every copper door); iron doors
+    /// stay `DOOR_IRON_CLOSED`.
+    #[test]
+    fn copper_doors_are_doors_mobs_open() {
+        use crate::world::copper::{Copper, Family, Stage, encode};
+        let east =
+            crate::world::block::Facing::ALL.iter().position(|&f| f == crate::world::block::Facing::East).unwrap()
+                as u16;
+        for stage in [Stage::Unaffected, Stage::Oxidized] {
+            for waxed in [false, true] {
+                let half = |upper: bool| {
+                    encode(Copper { family: Family::Door, stage, local: east + if upper { 16 } else { 0 }, waxed })
+                };
+                assert_eq!(classify(half(false)), PathType::DoorWoodClosed, "{}", half(false).name());
+                let mut w = flat();
+                for z in -12..=12 {
+                    for y in 64..=66 {
+                        w.0.set(IVec3::new(3, y, z), Block::STONE);
+                    }
+                }
+                w.0.set(IVec3::new(3, 64, 0), half(false));
+                w.0.set(IVec3::new(3, 65, 0), half(true));
+                let target = [IVec3::new(6, 64, 0)];
+                assert!(!find_path(&w, &zombie(), at(0, 0), &target, 0).unwrap().reached);
+                let mut villager = Caps::new(0.6, 1.95);
+                villager.can_open_doors = true;
+                let p = find_path(&w, &villager, at(0, 0), &target, 0).unwrap();
+                assert!(p.reached, "{:?}", cells(&p));
+                assert!(p.nodes.iter().any(|n| n.pos == IVec3::new(3, 64, 0) && n.ty == PathType::WalkableDoor));
+            }
+        }
+        assert_eq!(classify(crate::world::redstone_blocks::IRON_DOOR), PathType::DoorIronClosed);
+    }
+
     #[test]
     fn avoids_lava_and_pays_to_stay_clear_of_it() {
         let mut w = flat();

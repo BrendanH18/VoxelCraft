@@ -834,6 +834,9 @@ cues! {
     // v1.1 Track 4: `SnowGolem.performRangedAttack` (1, `0.4 / (r × 0.4 +
     // 0.8)`, its `NEUTRAL`).
     SnowGolemShoot => "entity.snow_golem.shoot", 1.0, Throw, Neutral;
+    // v1.1 Track 5: a lock refusing a player
+    // (`BaseContainerBlockEntity.sendChestLockedNotifications`: 1, 1).
+    ChestLocked => "block.chest.locked", 1.0, Fixed(1.0), Blocks;
 }
 
 impl Cue {

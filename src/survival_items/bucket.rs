@@ -108,9 +108,20 @@ pub fn use_bucket(
         return Some(Effect::Creature);
     }
     let creature = crate::entity::aquatic::bucket_kind(held).is_some();
-    if held != Item::GLASS_BOTTLE && !mode.can_build() {
+    if held != Item::GLASS_BOTTLE && !(mode.can_build() || mode == GameMode::Adventure) {
         return None;
     }
+    // v1.1 Track 5: `Player.mayUseItemAt`: without `mayBuild`, the block hit
+    // must match the bucket's `can_place_on` (the powder snow bucket's
+    // `useOn` has `ItemStack.useOn`'s same test).
+    let adventure = !mode.can_build();
+    let may_use = |world: &World, at: IVec3| {
+        !adventure
+            || stack
+                .extra
+                .and_then(|e| e.can_place_on.clone())
+                .is_some_and(|p| world.get_block(at).is_some_and(|b| p.test(b)))
+    };
     match held {
         Item::GLASS_BOTTLE => {
             // `BottleItem.use`: any water source fills it, including the
@@ -124,7 +135,7 @@ pub fn use_bucket(
         }
         Item::BUCKET => {
             let (at, _) = world.raycast_sources(eye, dir, reach)?;
-            if !may_interact(at) {
+            if !may_interact(at) || !may_use(world, at) {
                 return None;
             }
             let (result, fluid) = pick_up(world, at)?;
@@ -135,7 +146,7 @@ pub fn use_bucket(
             let (hit, normal) = world.raycast(eye, dir, reach)?;
             // `ServerGamePacketListenerImpl.handleUseItemOn` refuses a use
             // on a block outside `mayInteract`.
-            if !may_interact(hit) {
+            if !may_interact(hit) || !may_use(world, hit) {
                 return None;
             }
             let old = world.get_block(hit)?;
@@ -151,7 +162,7 @@ pub fn use_bucket(
         }
         Item::WATER_BUCKET | Item::LAVA_BUCKET => {
             let fluid = if held == Item::WATER_BUCKET { Block::WATER } else { Block::LAVA };
-            let effect = pour(world, eye, dir, reach, fluid, player.sneaking)?;
+            let effect = pour(world, eye, dir, reach, fluid, player.sneaking, &may_use)?;
             // Creative keeps its filled bucket and does not receive an empty one.
             if !creative {
                 super::exchange(inventory, slot, Item::BUCKET, false, entities, player);
@@ -162,7 +173,7 @@ pub fn use_bucket(
         // the cube comes out on the clicked face, fluids ignored.
         crate::entity::sulfur_cube::BUCKET => {
             let (hit, normal) = world.raycast(eye, dir, reach)?;
-            if !may_interact(hit) {
+            if !may_interact(hit) || !may_use(world, hit) {
                 return None;
             }
             let at = hit + normal;
@@ -176,7 +187,7 @@ pub fn use_bucket(
             Some(Effect::Released { at, bucket: held })
         }
         _ if creature => {
-            let effect = pour(world, eye, dir, reach, Block::WATER, player.sneaking)?;
+            let effect = pour(world, eye, dir, reach, Block::WATER, player.sneaking, &may_use)?;
             let (at, evaporated) = match effect {
                 Effect::Poured { at, .. } => (at, false),
                 Effect::Evaporated { at } => (at, true),
@@ -231,9 +242,17 @@ pub fn pick_up(world: &mut World, at: IVec3) -> Option<(Item, Block)> {
 }
 
 /// `BucketItem.use` with a raycast that ignores fluids (`ClipContext.Fluid.NONE`).
-fn pour(world: &mut World, eye: DVec3, dir: DVec3, reach: f64, fluid: Block, sneaking: bool) -> Option<Effect> {
+fn pour(
+    world: &mut World,
+    eye: DVec3,
+    dir: DVec3,
+    reach: f64,
+    fluid: Block,
+    sneaking: bool,
+    may_use: &dyn Fn(&World, IVec3) -> bool,
+) -> Option<Effect> {
     let (hit, normal) = world.raycast(eye, dir, reach)?;
-    if !may_interact(hit) {
+    if !may_interact(hit) || !may_use(world, hit) {
         return None;
     }
     empty_contents(world, hit, normal, fluid, sneaking)

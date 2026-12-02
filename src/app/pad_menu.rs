@@ -1037,9 +1037,11 @@ impl Game {
                 };
                 &tab_title
             }
-            Tab::Chest(p) if self.world.chest_partner(p).is_some() => "Large Chest",
-            Tab::Chest(p) if super::crafter::is_crafter(&self.world, p) => "Crafter  (A on an empty slot: toggle)",
-            Tab::Chest(p) => super::hud::container_title(self.world.get_block(p)),
+            Tab::Chest(p) if super::crafter::is_crafter(&self.world, p) && self.world.custom_name(p).is_none() => {
+                "Crafter  (A on an empty slot: toggle)"
+            }
+            // v1.1 Track 5: custom names (`getDisplayName`).
+            Tab::Chest(p) => self.world.container_display_name(p, super::hud::container_title(self.world.get_block(p))),
             Tab::EnderChest(_) => "Ender Chest",
             Tab::Vehicle(id) => self.mobs.entities.vehicle_title(id),
             Tab::Furnace(_) => "Furnace",

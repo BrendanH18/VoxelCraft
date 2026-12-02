@@ -215,6 +215,9 @@ pub struct PlayerAppearance {
     /// R11f: the parrots on the left and right shoulders, by variant
     /// (`ParrotOnShoulderLayer`).
     pub shoulders: [Option<u8>; 2],
+    /// v1.1 Track 5 (PRO-06): a head or skull in the head slot, drawn by
+    /// `CustomHeadLayer` (shown on an invisible player too).
+    pub head: Option<crate::inventory::Stack>,
 }
 
 /// v1.0 R17b: Java's `PlayerModelPart` mask, the Skin Customization
@@ -705,6 +708,11 @@ pub fn build_player(
         textured_box(out, &overlay, if i == 0 { 0.5 } else { 0.25 }, origin, body, light, 1, 0, PLAYER_SCALE, UNTINTED);
     }
     draw_armor(out, &parts, &appearance.armor, origin, body, PLAYER_SCALE, light);
+    // v1.1 Track 5 (PRO-06): `AvatarRenderer`'s `CustomHeadLayer`.
+    if let Some(stack) = super::model::worn_head::worn_skull(appearance.head) {
+        let (head, t) = (&parts[0], super::model::worn_head::Transforms::DEFAULT);
+        super::model::worn_head::draw(out, head.pivot, head.rot, stack, origin, body, PLAYER_SCALE, lighting, t);
+    }
     // R18: `ArrowLayer` and `BeeStingerLayer`, drawn on an invisible player too.
     draw_stuck(out, player.stuck, &parts, origin, body, light);
     shoulder_parrots(player, position, camera, lighting, &appearance, body, out);

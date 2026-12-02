@@ -715,7 +715,8 @@ impl Game {
         match self.body.container {
             Container::Stonecutter(_) => "Stonecutter",
             Container::Loom(_) => "Loom",
-            Container::Beacon(_) => "Beacon",
+            // v1.1 Track 5: a named beacon's name (`getDisplayName`).
+            Container::Beacon(p) => self.world.custom_name(p).unwrap_or("Beacon"),
             _ => "Cartography Table",
         }
     }

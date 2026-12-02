@@ -291,7 +291,7 @@ voxelcraft [options]
                     (repeatable; e.g. --give iron_pickaxe --give coal,16)
   --drop item[,n]   throw n of an item in front of the player once loaded
                     (repeatable; like --give)
-  --wear item       put on a piece of armor at startup (repeatable)
+  --wear item       put on a piece of armor or a head at startup (repeatable)
   --offhand item    hold one of an item in the off-hand at startup
   --enchant e[,l]   enchant the first hotbar stack (or a book there) with
                     level l (default 1) of enchantment e (repeatable)
@@ -968,8 +968,10 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             }
             "--wear" => {
                 let v = value("--wear")?;
-                let item = item::Item::from_name(v.trim()).filter(|i| i.as_armor().is_some());
-                args.wear.push(item.ok_or(format!("--wear: not armor: {v}"))?);
+                // v1.1 Track 5: heads and skulls too (the head slot).
+                let item = item::Item::from_name(v.trim())
+                    .filter(|&i| i.as_armor().is_some() || world::skulls::kind_of_item(i).is_some());
+                args.wear.push(item.ok_or(format!("--wear: not armor or a head: {v}"))?);
             }
             "--camera" => {
                 args.camera = match value("--camera")?.as_str() {

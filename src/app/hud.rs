@@ -670,6 +670,23 @@ impl Game {
 /// The brewing stand's gauges: blaze fuel left under the fuel slot, the
 /// brew's progress as an arrow down beside the ingredient and rising
 /// bubbles on its other side while it brews.
+/// v1.1 Track 5: the display name a lock's "… is locked!" names
+/// (`getDisplayName`: the custom name, else the block entity's default).
+pub(super) fn locked_name(world: &crate::world::World, p: glam::IVec3) -> &'static str {
+    use crate::world::furnace::{FurnaceKind, is_furnace};
+    let default = match world.get_block(p) {
+        Some(b) if is_furnace(b) => match FurnaceKind::of(b) {
+            FurnaceKind::Normal => "Furnace",
+            FurnaceKind::Smoker => "Smoker",
+            FurnaceKind::Blast => "Blast Furnace",
+        },
+        Some(b) if b.is_brewing_stand() => "Brewing Stand",
+        Some(crate::world::beacon::BEACON) => "Beacon",
+        b => container_title(b),
+    };
+    world.container_display_name(p, default)
+}
+
 /// Java's screen title for a slot container block.
 pub(super) fn container_title(block: Option<crate::world::block::Block>) -> &'static str {
     use crate::world::redstone_blocks::{self as r, Component};
@@ -1267,13 +1284,14 @@ impl Game {
         let title = match (self.body.container, self.session.mode) {
             _ if mount_name.is_some() => mount_name.as_deref().unwrap_or_default(),
             (Container::CraftingTable, _) => "Crafting",
-            (Container::Furnace(_), _) => "Furnace",
-            (Container::Chest(p), _) if self.world.chest_partner(p).is_some() => "Large Chest",
-            (Container::Chest(p), _) => container_title(self.world.get_block(p)),
+            // v1.1 Track 5: a block entity's custom name titles its screen
+            // (`getDisplayName`; a double chest's halves in Java's order).
+            (Container::Furnace(p), _) => self.world.container_display_name(p, "Furnace"),
+            (Container::Chest(p), _) => self.world.container_display_name(p, container_title(self.world.get_block(p))),
             (Container::EnderChest(_), _) => "Ender Chest",
             (Container::Minecart(id), _) => self.mobs.entities.vehicle_title(id),
-            (Container::Brewing(_), _) => "Brewing Stand",
-            (Container::Enchanting(_), _) => "Enchant",
+            (Container::Brewing(p), _) => self.world.container_display_name(p, "Brewing Stand"),
+            (Container::Enchanting(p), _) => self.world.container_display_name(p, "Enchant"),
             // `container.repair`.
             (Container::Anvil(_), _) => "Repair & Name",
             (Container::Grindstone(_), _) => "Repair & Disenchant",
@@ -1633,16 +1651,20 @@ impl Game {
     /// v1.0 gap track 6b: the lines Java's advanced tooltips (F3+H) end a
     /// stack's tooltip with, when they are on (`content::advanced_tooltip`).
     pub(super) fn advanced_lines(&self, stack: &Stack) -> Vec<(String, Color)> {
-        if !self.settings.advanced_tooltips {
-            return Vec::new();
-        }
-        voxelcraft::content::advanced_tooltip::lines(stack)
+        // v1.1 Track 5: `can_break` and `can_place_on` come just before the
+        // advanced lines (`ItemStack.addDetailsToTooltip`), on every tooltip.
+        let mut out: Vec<(String, Color)> = voxelcraft::inventory::extra::tooltip_lines(stack)
             .into_iter()
-            .map(|(line, c)| {
-                let [r, g, b] = c.rgb().map(|v| f32::from(v) / 255.0);
-                (line, [r, g, b, 1.0])
-            })
-            .collect()
+            .map(|(line, dark)| (line, if dark { [0.33, 0.33, 0.33, 1.0] } else { [0.67, 0.67, 0.67, 1.0] }))
+            .collect();
+        if !self.settings.advanced_tooltips {
+            return out;
+        }
+        out.extend(voxelcraft::content::advanced_tooltip::lines(stack).into_iter().map(|(line, c)| {
+            let [r, g, b] = c.rgb().map(|v| f32::from(v) / 255.0);
+            (line, [r, g, b, 1.0])
+        }));
+        out
     }
 
     /// v1.0 second gap round R7b: a filled map's name with Java's grey
