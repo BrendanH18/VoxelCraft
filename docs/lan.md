@@ -143,11 +143,18 @@ binary framing:
 - the raid bar (`raid_bar`: the title code and progress) while the player is
   in a raid, as Java's `ServerBossEvent` shows it to every raid player
   (v1.0 final F6; a snapshot without one hides it);
-- sounds (dense bank keys) and particle requests near the player, and every
-  player's block-breaking progress within 32 blocks;
+- sounds (dense bank keys) and particle requests near the player (a
+  teleport's portal particles as Java's two events, entity event 46 and
+  level event 2017, since v1.2), and every player's block-breaking
+  progress within 32 blocks. The guest plays its own riding and elytra
+  loops, as Java's client starts them;
 - the text of signs and the contents of shelves and chiseled bookshelves
   within 160 blocks, nearest first up to 64 KiB, sent when any of them
   changes or the player has moved 16 blocks since the last send;
+- the sides of the decorated pots within 160 blocks that aren't four
+  bricks (the 128 nearest, `x,y,z=sides`), sent when they change (v1.2);
+- an overlay message for the player, once: the "… is locked!" of a lock
+  that refused them (Java's `sendOverlayMessage`, v1.2);
 - a request to open the sign editor (Java's `openTextEdit`) after the player
   places or uses a sign. The client answers Done with
   `sign x y z front|back ["line", ...]`, which the host accepts only for the
