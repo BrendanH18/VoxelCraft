@@ -1492,6 +1492,7 @@ impl Game {
                                 self.stab_players(id, &reach);
                             }
                         }
+                        Request::Charge(reach) => self.charge_players(&PlayerRef::Agent(name.clone()), &reach),
                         Request::Sweep { target_box, strength, held } => {
                             self.sweep_lan_players(&PlayerRef::Agent(name.clone()), target_box, strength, held);
                         }
@@ -2975,6 +2976,100 @@ impl Game {
         }
     }
 
+    /// v1.1 Track 3: a charging spear's contact with the players along its
+    /// reach (`KineticWeapon.damageEntities` takes every entity
+    /// `getHitEntitiesAlong` finds, nearest first), when the host allows
+    /// PvP: each at most once a contact cooldown, by its own motion along
+    /// the look, as `Player.stabAttack` does it: the hurt with its push,
+    /// then `causeExtraKnockback`'s 0.4 and Knockback's pushes whether or
+    /// not it hurt, the dismount, Fire Aspect after a hurt, and the
+    /// attacker's wear, exhaustion and hit cue.
+    pub(super) fn charge_players(&mut self, attacker: &PlayerRef, reach: &voxelcraft::session::combat::ChargeReach) {
+        if self.lan.host.is_none() || !self.lan.pvp {
+            return;
+        }
+        let Some(attacker_id) = self.player(attacker).map(|s| s.id) else { return };
+        let host = std::iter::once((PlayerRef::Host, &self.session));
+        let agents = self
+            .agents
+            .players
+            .iter()
+            .filter(|(_, b)| b.active)
+            .map(|(n, b)| (PlayerRef::Agent(n.clone()), &b.agent.session));
+        let mut struck: Vec<(PlayerRef, crate::entity::PlayerId, DVec3, f64)> = host
+            .chain(agents)
+            .filter(|(_, s)| s.id != attacker_id && !s.vitals.is_dead() && s.mode != GameMode::Spectator)
+            .filter(|(_, s)| {
+                let (min, max) = s.player.collision_shape().aabb(s.player.pos);
+                voxelcraft::weapons::spear::stab_hits(&self.world, reach.from, reach.span, min, max, reach.margin)
+            })
+            .map(|(who, s)| {
+                let motion = s.motion(&self.mobs.entities);
+                (who, s.id, motion, s.player.pos.distance_squared(reach.from))
+            })
+            .collect();
+        struck.sort_by(|a, b| a.3.total_cmp(&b.3));
+        for (who, id, motion, _) in struck {
+            let Some(stab) = self.player_mut(attacker).and_then(|s| s.charge_contact(reach, id, motion)) else {
+                continue;
+            };
+            let hurt = stab.damage.is_some_and(|damage| {
+                self.hurt_player_ref(&who, damage, (reach.origin, reach.yaw, 0.0), stab.fire, attacker_id)
+                    .is_some_and(|(_, _, landed)| landed)
+            });
+            let knocked = stab.pushes[0] > 0.0;
+            if knocked {
+                let pushes =
+                    stab.pushes.map(|k| (k > 0.0).then(|| crate::knockback::Push::facing(f64::from(k), reach.yaw)));
+                let entities = &mut self.mobs.entities;
+                let jitter = &mut || f64::from(entities.roll_range(0.0, 1.0));
+                match &who {
+                    PlayerRef::Host => self.session.shoved(pushes, jitter),
+                    PlayerRef::Agent(name) => {
+                        if let Some(b) = self.agents.players.get_mut(name) {
+                            b.agent.session.shoved(pushes, jitter);
+                        }
+                    }
+                }
+            }
+            let dismounted = stab.dismount && self.dismount_player_ref(&who);
+            if hurt {
+                self.mobs.entities.note_player_hurt_by_player(id, attacker_id);
+            }
+            if (hurt || knocked || dismounted)
+                && let Some(me) = self.player_mut(attacker)
+            {
+                let eye = me.player.eye();
+                if let Some(cue) = me.charge_landed(reach, knocked) {
+                    super::items::weapon_sound(&mut self.audio, cue, eye);
+                }
+            }
+        }
+    }
+
+    /// v1.1 Track 3: `stopRiding` for a player a charge's contact
+    /// dismounted, as a mob's spear contact does (`PlayerDismount`).
+    fn dismount_player_ref(&mut self, who: &PlayerRef) -> bool {
+        let id = match who {
+            PlayerRef::Host => crate::entity::PlayerId::HOST,
+            PlayerRef::Agent(name) => match self.agents.players.get(name) {
+                Some(b) => b.id,
+                None => return false,
+            },
+        };
+        let Some(s) = self.player_mut(who) else { return false };
+        if s.player.vehicle.take().is_none() {
+            return false;
+        }
+        if let Some(pos) = self.mobs.entities.dismount(&self.world, id)
+            && let Some(s) = self.player_mut(who)
+        {
+            s.player.pos = pos;
+            s.player.vel = DVec3::ZERO;
+        }
+        true
+    }
+
     /// v1.0 round 2 R1: a LAN PvP mace hit's aftermath, by the session's
     /// `mace_aftermath`, then its sound, Wind Burst's blocks and the other
     /// players' knockback.
@@ -3077,9 +3172,24 @@ impl Game {
         fire: f32,
         by: crate::entity::PlayerId,
     ) -> Option<(DVec3, [u8; 4], bool)> {
+        self.hurt_player_breached(target, amount, (source, yaw, extra), fire, by, 0)
+    }
+
+    /// [`Game::hurt_player_ref`] by a weapon with Breach `breach` (a mace's,
+    /// v1.1 Track 3): `CombatRules.getDamageAfterAbsorb` lowers the target's
+    /// armor by the weapon's `armor_effectiveness`, as on mobs.
+    fn hurt_player_breached(
+        &mut self,
+        target: &PlayerRef,
+        amount: f32,
+        (source, yaw, extra): (DVec3, f32, f32),
+        fire: f32,
+        by: crate::entity::PlayerId,
+        breach: u8,
+    ) -> Option<(DVec3, [u8; 4], bool)> {
         // v1.0 gap Track 8f: "was slain by" the attacker, by name.
         let owner = Some(crate::entity::trident::Owner::Player(by));
-        let cause = voxelcraft::simulation::damage::Cause::PLAYER_ATTACK.by(owner);
+        let cause = voxelcraft::simulation::damage::Cause::PLAYER_ATTACK.by(owner).with_breach(breach);
         let hit = knockback::Hit::melee(source, self.player(target)?.player.pos, yaw, extra);
         let landed = match target {
             PlayerRef::Host => {
@@ -3200,7 +3310,9 @@ impl Game {
         }
         let attacker_id = self.player(attacker).map_or(crate::entity::PlayerId::HOST, |s| s.id);
         let target_id = self.player(&target).map_or(crate::entity::PlayerId::HOST, |s| s.id);
-        let hurt = self.hurt_player_ref(&target, damage, (attacker_pos, yaw, extra), fire, attacker_id);
+        // v1.1 Track 3: the mace's Breach lowers the target's armor.
+        let breach = if mace { enchants.level(crate::enchant::Enchantment::Breach) } else { 0 };
+        let hurt = self.hurt_player_breached(&target, damage, (attacker_pos, yaw, extra), fire, attacker_id, breach);
         if let Some(t) = self.player_mut(&target) {
             t.axe_incoming(false);
         }

@@ -118,6 +118,47 @@ pub struct JabReach {
     pub fire: f32,
 }
 
+/// v1.1 Track 3: one tick of a spear's charge past its delay
+/// (`KineticWeapon.damageEntities`, which takes every entity
+/// `ProjectileUtil.getHitEntitiesAlong` finds), for the players along it,
+/// whom the session can't see: their boxes grown by `margin` that cross
+/// `from..from + span` meet it. [`PlayerSession::charge_contact`] decides
+/// what a contact does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChargeReach {
+    pub from: DVec3,
+    pub span: DVec3,
+    pub margin: f64,
+    /// The attacker's look and its speed along it in blocks a second
+    /// (`KineticWeapon.getMotion`), and the ticks the spear has been used.
+    pub look: DVec3,
+    pub along: f64,
+    pub used: u32,
+    /// The spear and its hotbar slot.
+    pub held: crate::inventory::Stack,
+    pub slot: usize,
+    /// The attacker's feet and Java yaw, for the hurt push and
+    /// `causeExtraKnockback`'s.
+    pub origin: DVec3,
+    pub yaw: f32,
+}
+
+/// v1.1 Track 3: what one charge contact does to another player
+/// (`Player.stabAttack` with the spear in use, so neither its damage nor
+/// its enchantment bonus is scaled by the attack charge).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChargeStab {
+    /// `baseMobDamage + floor(relativeSpeed × damageMultiplier)` and the
+    /// enchantments' bonus, when the contact deals damage.
+    pub damage: Option<f32>,
+    /// `causeExtraKnockback`'s two pushes along the attacker's yaw, 0.4 and
+    /// the Knockback level's (zero when the contact doesn't knock back).
+    pub pushes: [f32; 2],
+    pub dismount: bool,
+    /// Fire Aspect's seconds of fire, for a hurt.
+    pub fire: f32,
+}
+
 /// v1.0 round 2 R1: what a mace struck.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MaceTarget {

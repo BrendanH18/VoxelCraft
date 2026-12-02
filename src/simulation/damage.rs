@@ -526,11 +526,16 @@ pub struct Cause {
     /// to, its owner (`LivingEntity.resolvePlayerResponsibleForDamage`).
     /// Never saved.
     pub credit: Option<crate::entity::PlayerId>,
+    /// v1.1 Track 3: the Breach level of the weapon behind the hit
+    /// (`DamageSource.getWeaponItem`, which `CombatRules.getDamageAfterAbsorb`
+    /// gives `EnchantmentHelper.modifyArmorEffectiveness`): -0.15 of the
+    /// armor's fraction a level. Never saved.
+    pub breach: u8,
 }
 
 impl Cause {
     pub const fn new(kind: DamageType, text: &'static str) -> Self {
-        Self { kind, text, tnt: false, by: None, names: None, credit: None }
+        Self { kind, text, tnt: false, by: None, names: None, credit: None, breach: 0 }
     }
 
     /// v1.0 final F8: this cause crediting `player` with the hit (a tamed
@@ -547,6 +552,11 @@ impl Cause {
     /// v1.0 gap Track 8e: this cause with `by` as the entity behind it.
     pub const fn by(self, by: Option<crate::entity::trident::Owner>) -> Self {
         Self { by, ..self }
+    }
+
+    /// v1.1 Track 3: the hit's weapon has Breach `level` (a mace's).
+    pub const fn with_breach(self, level: u8) -> Self {
+        Self { breach: level, ..self }
     }
 
     /// v1.0 gap Track 8g: a thrown potion's or (`cloud`) its lingering
@@ -848,18 +858,35 @@ impl std::fmt::Display for Cause {
 
 /// Armor's share of a hit (`LivingEntity.getDamageAfterArmorAbsorb`):
 /// `bypasses_armor` damage keeps its full amount and wears nothing.
-/// Returns the damage left and whether the armor takes wear.
+/// Returns the damage left and whether the armor takes wear. v1.1 Track 3:
+/// the weapon's Breach lowers the armor's fraction
+/// (`CombatRules.getDamageAfterAbsorb`), on players as on mobs.
 pub fn after_armor(amount: f32, cause: Cause, points: u32, toughness: f32) -> (f32, bool) {
     if cause.is(DamageTag::BypassesArmor) {
         (amount, false)
     } else {
-        (super::survival::armor_reduce(amount, points, toughness), true)
+        let effectiveness = crate::weapons::mace::BREACH_PER_LEVEL * f32::from(cause.breach);
+        (super::survival::armor_reduce_with(amount, points, toughness, effectiveness), true)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v1.1 Track 3: a weapon's Breach lowers a player's armor fraction
+    /// (`CombatRules.getDamageAfterAbsorb`), by 0.15 a level, down to none.
+    #[test]
+    fn breach_lowers_a_player_s_armor() {
+        // 20 points against 10: max(20 - 10 / 2, 4) = 15 points, 60% blocked.
+        let (plain, worn) = after_armor(10.0, Cause::PLAYER_ATTACK, 20, 0.0);
+        assert!((plain - 4.0).abs() < 1e-5 && worn, "{plain}");
+        let (breach_ii, _) = after_armor(10.0, Cause::PLAYER_ATTACK.with_breach(2), 20, 0.0);
+        assert!((breach_ii - 7.0).abs() < 1e-5, "{breach_ii}");
+        let (breach_iv, _) = after_armor(10.0, Cause::PLAYER_ATTACK.with_breach(4), 20, 0.0);
+        assert!((breach_iv - 10.0).abs() < 1e-5, "{breach_iv}");
+        assert_eq!(Cause::PLAYER_ATTACK.breach, 0);
+    }
 
     #[test]
     fn ids_round_trip_and_known_texts_resolve() {

@@ -1114,6 +1114,7 @@ impl Game {
                     self.stab_players(id, &reach);
                 }
             }
+            Request::Charge(reach) => self.charge_players(&super::lan::PlayerRef::Agent(name), &reach),
             Request::Sweep { target_box, strength, held } => {
                 self.sweep_lan_players(&super::lan::PlayerRef::Agent(name), target_box, strength, held);
             }

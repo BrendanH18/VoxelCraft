@@ -1917,7 +1917,11 @@ impl Mob {
         let weapon = if self.kind == MobKind::ZombifiedPiglin { 0.0 } else { self.weapon_attack_bonus() };
         // v1.0 gap Track 8g: the mob is the hit's attacker, which the death
         // message names (its custom name) and the kill credit remembers.
-        ((base + strength + held + weapon - weakness).max(0.0), cause.by(Some(super::trident::Owner::Mob(self.uid))))
+        // v1.1 Track 3: the hit's weapon (`DamageSource.getWeaponItem`, the
+        // main hand) lowers the target's armor by its Breach.
+        let breach = self.main_hand().map_or(0, |s| s.active_enchants().level(crate::enchant::Enchantment::Breach));
+        let cause = cause.by(Some(super::trident::Owner::Mob(self.uid))).with_breach(breach);
+        ((base + strength + held + weapon - weakness).max(0.0), cause)
     }
 
     /// Retaliation from the armor worn by a player struck in melee.

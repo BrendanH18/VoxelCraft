@@ -46,9 +46,12 @@ pub fn smash_bonus(fall_distance: f64, fall_flying: bool, enchants: Enchants) ->
     (damage + f64::from(density) * f) as f32
 }
 
+/// Breach's `armor_effectiveness` change a level (`enchantment/breach`).
+pub const BREACH_PER_LEVEL: f32 = -0.15;
+
 /// Breach's `armor_effectiveness` change: -0.15 per level.
 pub fn breach_effectiveness(enchants: Enchants) -> f32 {
-    -0.15 * f32::from(enchants.level(Enchantment::Breach))
+    BREACH_PER_LEVEL * f32::from(enchants.level(Enchantment::Breach))
 }
 
 /// `MaceItem.getKnockbackPower`: how hard the smash pushes a living thing
