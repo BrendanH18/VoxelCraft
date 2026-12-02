@@ -459,6 +459,13 @@ pub struct World {
     /// spawn, by rail cell, with their `abandoned_mineshaft` loot seeds
     /// (derived from generation like `village_residents`, never saved).
     mineshaft_carts: FxHashMap<IVec3, u64>,
+    /// v1.1 Track 6 (GEN-05h): the End cities' structure entities in
+    /// loaded chunks, registered as their chunk is installed (Java adds them
+    /// in `EndCityPiece.handleDataMarker` as the chunk generates): a
+    /// shulker's `Sentry` cell (`None`) or the ship's `Elytra` frame cell
+    /// with the way it faces out of its wall. Derived from generation, never
+    /// saved; the entities' saved `structures_populated` keeps each to once.
+    end_city_entities: FxHashMap<IVec3, Option<IVec3>>,
     /// Banners in loaded chunks (see `colour_blocks`), which draw as models.
     banners: FxHashMap<IVec3, Block>,
     /// Straw beds in use (head, where the sleeper lies), which break when left.
@@ -976,6 +983,7 @@ impl World {
             village_homes: FxHashMap::default(),
             village_residents: FxHashMap::default(),
             mineshaft_carts: FxHashMap::default(),
+            end_city_entities: FxHashMap::default(),
             banners: FxHashMap::default(),
             straw_sleepers: Vec::new(),
             leaf_decay: FxHashMap::default(),
@@ -2169,6 +2177,7 @@ impl World {
             self.register_return_gateways(pos, &data);
         }
         self.register_village_life(pos, &data);
+        self.register_end_city_entities(pos);
         self.register_banners(pos, &data);
         self.register_shulker_boxes(pos, &data);
         self.register_campfires(pos, &data);
@@ -2209,6 +2218,7 @@ impl World {
         self.village_homes.retain(|p, _| chunk_of(*p) != pos);
         self.village_residents.retain(|p, _| chunk_of(*p) != pos);
         self.mineshaft_carts.retain(|p, _| chunk_of(*p) != pos);
+        self.end_city_entities.retain(|p, _| chunk_of(*p) != pos);
         self.banners.retain(|p, _| chunk_of(*p) != pos);
         self.forget_shulker_boxes(pos);
         self.forget_campfires(pos);

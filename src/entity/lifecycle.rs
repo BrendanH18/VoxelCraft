@@ -56,7 +56,7 @@ impl Entities {
         self.spawn_phantoms(dt, world, ctx);
         self.sense_phantoms();
         self.populate_structures(dt as f32, world, ctx, difficulty);
-        self.populate_end_cities(dt as f32, world, ctx);
+        self.populate_end_cities(world);
         self.trader_tick(dt as f32, world, ctx);
         self.tick_decor(world);
         self.player_boxes.clear();

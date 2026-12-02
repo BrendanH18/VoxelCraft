@@ -1085,16 +1085,11 @@ pub trait MobWorld: BlockSource {
     fn structures_near(&self, _p: IVec3, _r: i32) -> Vec<std::sync::Arc<crate::world::temples::Built>> {
         Vec::new()
     }
-    /// v0.16 Track A: the shulker cells (`Sentry` markers) of End cities
-    /// within `r` blocks of `p`.
-    fn end_city_sentries(&self, _p: IVec3, _r: i32) -> Vec<IVec3> {
-        Vec::new()
-    }
-    /// The End ships' elytra item frames (cell and facing out of the wall)
-    /// within `r` blocks of `p`.
-    fn end_city_elytra_frames(&self, _p: IVec3, _r: i32) -> Vec<(IVec3, IVec3)> {
-        Vec::new()
-    }
+    /// v1.1 Track 6 (GEN-05h): the End cities' structure entities in the
+    /// loaded chunks, registered with their chunks: each shulker's cell
+    /// (`Sentry` marker, `None`) and the ships' elytra item frames (cell,
+    /// `Some` facing out of the wall).
+    fn end_city_entities(&self, _visit: &mut dyn FnMut(IVec3, Option<IVec3>)) {}
     /// `findNearestMapStructure(DOLPHIN_LOCATED, p, 50, false)`: the nearest
     /// ocean ruin or shipwreck a fed dolphin leads to.
     fn dolphin_treasure(&self, _p: IVec3) -> Option<IVec3> {
@@ -1222,23 +1217,8 @@ impl MobWorld for World {
     fn structures_near(&self, p: IVec3, r: i32) -> Vec<std::sync::Arc<crate::world::temples::Built>> {
         self.generator.temples.near(&self.generator, p, r)
     }
-    fn end_city_sentries(&self, p: IVec3, r: i32) -> Vec<IVec3> {
-        let Some(end) = self.generator.end() else { return Vec::new() };
-        let (lo, hi) = (glam::IVec2::new(p.x - r, p.z - r), glam::IVec2::new(p.x + r, p.z + r));
-        end.cities_near(lo, hi)
-            .iter()
-            .flat_map(|c| c.sentries.iter().copied().filter(|s| (*s - p).abs().max_element() <= r).collect::<Vec<_>>())
-            .collect()
-    }
-    fn end_city_elytra_frames(&self, p: IVec3, r: i32) -> Vec<(IVec3, IVec3)> {
-        let Some(end) = self.generator.end() else { return Vec::new() };
-        let (lo, hi) = (glam::IVec2::new(p.x - r, p.z - r), glam::IVec2::new(p.x + r, p.z + r));
-        end.cities_near(lo, hi)
-            .iter()
-            .filter_map(|c| c.elytra_frame)
-            .filter(|f| (f.cell - p).abs().max_element() <= r)
-            .map(|f| (f.cell, f.facing.offset()))
-            .collect()
+    fn end_city_entities(&self, visit: &mut dyn FnMut(IVec3, Option<IVec3>)) {
+        self.visit_end_city_entities(visit);
     }
     fn dolphin_treasure(&self, p: IVec3) -> Option<IVec3> {
         use crate::world::temples::Kind;
@@ -1625,8 +1605,6 @@ pub struct Entities {
     /// v1.0 Track 9: the vehicle stores each player has open, one entry per
     /// viewer ([`Entities::set_vehicle_viewers`]). Not saved.
     vehicle_viewers: Vec<u32>,
-    /// Seconds until End city sentries are checked again.
-    end_city_timer: f32,
     /// Ominous item spawners over trial chamber fights (see [`trial`]).
     pub item_spawners: Vec<trial::ItemSpawner>,
     pub puffs: Vec<Puff>,
@@ -1868,7 +1846,6 @@ impl Entities {
             charged_blasts: Vec::new(),
             shulker_bullets: Vec::new(),
             vehicle_viewers: Vec::new(),
-            end_city_timer: 0.0,
             item_spawners: Vec::new(),
             puffs: Vec::new(),
             lightning: Vec::new(),

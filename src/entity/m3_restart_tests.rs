@@ -348,9 +348,18 @@ fn generation_5_end_city_stays_cleared_after_a_restart() {
         load(&mut world, frame, &[s]);
     }
     assert!(loot(&mut world, chest) > 0, "the End city chest at {chest} was generated empty");
-    let near = ctx(frame, Dimension::End);
+    // v1.1 Track 6 (GEN-05h): every sentry and the frame came registered
+    // with their chunks, and the first entity pass brings them all.
+    let mut registered = Vec::new();
+    world.visit_end_city_entities(&mut |p, f| registered.push((p, f)));
+    for &s in &sentries {
+        assert!(registered.contains(&(s, None)), "the sentry at {s} came with its chunk");
+    }
+    assert!(registered.iter().any(|&(p, f)| p == frame && f.is_some()), "the frame came with its chunk");
+    entities.populate_end_cities(&world);
+    assert!(entities.count(MobKind::Shulker) >= sentries.len(), "all in one pass");
     for _ in 0..3 {
-        entities.populate_end_cities(1.0, &world, &near);
+        entities.populate_end_cities(&world);
     }
     let shulkers = entities.count(MobKind::Shulker);
     assert!(shulkers >= sentries.len(), "{shulkers} shulkers for {} sentries", sentries.len());
@@ -367,7 +376,7 @@ fn generation_5_end_city_stays_cleared_after_a_restart() {
     }
     assert!(empty(&world, chest), "the End city chest refilled after the restart");
     for _ in 0..3 {
-        entities.populate_end_cities(1.0, &world, &near);
+        entities.populate_end_cities(&world);
     }
     assert_eq!(entities.count(MobKind::Shulker), 0, "shulkers respawned after the restart");
     assert!(entities.decor.is_empty(), "the elytra frame was hung again");
