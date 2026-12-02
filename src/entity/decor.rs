@@ -1490,6 +1490,27 @@ fn build_stand(d: &Decor, rel: Vec3, light: Light, out: &mut EntityMesh) {
     // Worn pieces as shells around the stand.
     for (piece, stack) in ArmorPiece::ALL.iter().zip(&d.armor) {
         let Some(stack) = stack else { continue };
+        // v1.1 Track 5 (PRO-06): `ArmorStandRenderer`'s `CustomHeadLayer`
+        // draws a head or skull itself, on the head part
+        // (`ArmorStandArmorModel`'s `head` at Java y 1: 23 px up).
+        if *piece == ArmorPiece::Helmet
+            && let Some(skull) = super::model::worn_head::worn_skull(Some(*stack))
+        {
+            let lit = (f32::from(light.0[0]) / 255.0, f32::from(light.1) / 255.0);
+            let t = super::model::worn_head::Transforms::DEFAULT;
+            super::model::worn_head::draw(
+                out,
+                Vec3::new(0.0, 23.0, 0.0),
+                Quat::IDENTITY,
+                skull,
+                rel,
+                rot,
+                16.0,
+                lit,
+                t,
+            );
+            continue;
+        }
         let c = stand_shell_colour(stack);
         let (min, max) = match piece {
             ArmorPiece::Helmet => ([-4.5, 23.5, -4.5], [4.5, 32.5, 4.5]),

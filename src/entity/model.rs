@@ -1100,6 +1100,7 @@ mod spawner_display;
 mod villager_outfit;
 mod warden;
 mod wither;
+pub(crate) mod worn_head;
 pub use conduit::build_conduits;
 pub use elder_curse::{CURSE_TICKS, build_elder_curse};
 pub use lectern_book::{BOOK_SHEET_LAYER, build_lectern_books, sheet_pixels as lectern_book_sheet};
@@ -1934,6 +1935,25 @@ pub fn build(
             } else {
                 let limbs = humanoid_armor(&posed);
                 super::player_model::draw_armor(out, &limbs, &worn, origin, body, scale, (light, torch));
+            }
+            // v1.1 Track 5 (PRO-06): `CustomHeadLayer` draws a worn head or
+            // skull (`HumanoidMobRenderer`; piglins' own transforms).
+            if !m.is_baby()
+                && let Some(stack) =
+                    worn_head::worn_skull(m.equipment.get(crate::entity::equipment::Slot::Head).copied())
+            {
+                let head = if m.kind == MobKind::ZombieVillager {
+                    villager_outfit::zombie_villager_armor(&posed)[0]
+                } else {
+                    humanoid_armor(&posed)[0]
+                };
+                let t = if matches!(m.kind, MobKind::Piglin | MobKind::ZombifiedPiglin) {
+                    worn_head::Transforms::PIGLIN
+                } else {
+                    worn_head::Transforms::DEFAULT
+                };
+                let lit = (f32::from(light[0]) / 255.0, f32::from(torch) / 255.0);
+                worn_head::draw(out, head.pivot, head.rot, stack, origin, body, scale, lit, t);
             }
         }
         if let Some(stack) = held_stack(m) {

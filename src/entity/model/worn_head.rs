@@ -1,0 +1,115 @@
+//! v1.1 Track 5 (PRO-06): a head or skull worn in the head slot, drawn as
+//! Java 26.3's `CustomHeadLayer` draws one (`state.wornHeadType`): from
+//! the head part (`translateToHead`), `translate(0, skullYOffset, 0)`,
+//! `scale(1.1875)`, then the kind's skull model at rest
+//! (`SkullBlockRenderer.submitSkull` with no direction), whose base sits at
+//! the head part's pivot and whose face is the wearer's. The whole layer is
+//! first scaled by the renderer's `horizontalScale` (the piglin's
+//! 1.0019531) about the entity's origin.
+//!
+//! The skull is the head item's own model ([`crate::world::skulls::item_quads`],
+//! the skull on a unit cell's floor centre facing +z), drawn by the item
+//! model pass with the transform that puts it there. A player head shows
+//! the default player head (no skins are fetched offline).
+use glam::{Mat4, Quat, Vec3};
+
+use super::{EntityMesh, HeldItemModel};
+
+/// `CustomHeadLayer.SKULL_SCALE`.
+pub const SKULL_SCALE: f32 = 1.1875;
+
+/// The skull `stack` is, if it is one.
+pub fn worn_skull(stack: Option<crate::inventory::Stack>) -> Option<crate::inventory::Stack> {
+    stack.filter(|s| crate::world::skulls::kind_of_item(s.item).is_some())
+}
+
+/// `CustomHeadLayer.Transforms`' `skullYOffset` (blocks, Java's y down)
+/// and `horizontalScale`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Transforms {
+    pub skull_y_offset: f32,
+    pub horizontal_scale: f32,
+}
+
+impl Transforms {
+    pub const DEFAULT: Self = Self { skull_y_offset: 0.0, horizontal_scale: 1.0 };
+    /// `PiglinRenderer.PIGLIN_CUSTOM_HEAD_TRANSFORMS`.
+    pub const PIGLIN: Self = Self { skull_y_offset: 0.0, horizontal_scale: 1.001_953_1 };
+}
+
+/// The item-space-to-camera transform of a skull worn on a head part at
+/// `pivot` turned by `rot` (model pixels, y up, the face toward +z).
+pub fn transform(pivot: Vec3, rot: Quat, origin: Vec3, body: Quat, scale: f32, t: Transforms) -> Mat4 {
+    let h = t.horizontal_scale;
+    Mat4::from_translation(origin)
+        * Mat4::from_quat(body)
+        * Mat4::from_scale(Vec3::splat(scale / 16.0))
+        * Mat4::from_scale(Vec3::new(h, 1.0, h))
+        * Mat4::from_translation(pivot)
+        * Mat4::from_quat(rot)
+        // Java's `translate(0, skullYOffset, 0)` in blocks with y down.
+        * Mat4::from_translation(Vec3::new(0.0, -t.skull_y_offset * 16.0, 0.0))
+        * Mat4::from_scale(Vec3::splat(SKULL_SCALE * 16.0))
+        * Mat4::from_translation(Vec3::new(-0.5, 0.0, -0.5))
+}
+
+/// Pushes the worn skull for the item model pass. `light` is the sky and
+/// block light (0..1).
+#[allow(clippy::too_many_arguments)]
+pub fn draw(
+    out: &mut EntityMesh,
+    pivot: Vec3,
+    rot: Quat,
+    stack: crate::inventory::Stack,
+    origin: Vec3,
+    body: Quat,
+    scale: f32,
+    light: (f32, f32),
+    t: Transforms,
+) {
+    out.push_held(HeldItemModel {
+        stack,
+        transform: transform(pivot, rot, origin, body, scale, t),
+        sky_light: light.0,
+        block_light: light.1,
+        block: None,
+        icon: None,
+        tint: None,
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A skull on an unturned head at the neck (24 px up) covers the head:
+    /// its base at the neck, its 8 px cube grown to 9.5 px, its face to the
+    /// front (+z).
+    #[test]
+    fn a_worn_skull_sits_on_the_neck_and_covers_the_head() {
+        let t =
+            transform(Vec3::new(0.0, 24.0, 0.0), Quat::IDENTITY, Vec3::ZERO, Quat::IDENTITY, 16.0, Transforms::DEFAULT);
+        let quads = crate::world::skulls::item_quads(crate::world::skulls::Kind::Zombie);
+        let points: Vec<Vec3> = quads.iter().flat_map(|q| q.corners).map(|c| t.transform_point3(c)).collect();
+        let min = points.iter().copied().fold(Vec3::splat(f32::MAX), Vec3::min);
+        let max = points.iter().copied().fold(Vec3::splat(f32::MIN), Vec3::max);
+        assert!((min.y - 24.0).abs() < 1e-3, "{min}");
+        assert!((max.y - (24.0 + 8.0 * SKULL_SCALE)).abs() < 1e-3, "{max}");
+        assert!((max.x - 4.0 * SKULL_SCALE).abs() < 1e-3 && (min.z + 4.0 * SKULL_SCALE).abs() < 1e-3);
+        // The front face (the fifth quad, +z in the model) faces +z.
+        let front = t.transform_vector3(quads[4].normal);
+        assert!(front.z > 0.99, "{front}");
+        // A villager's `skullYOffset` (-0.07421875) lifts it 1.1875 px.
+        let villager = Transforms { skull_y_offset: -0.074_218_75, horizontal_scale: 1.0 };
+        let v = transform(Vec3::new(0.0, 24.0, 0.0), Quat::IDENTITY, Vec3::ZERO, Quat::IDENTITY, 16.0, villager);
+        assert!((v.transform_point3(Vec3::new(0.5, 0.0, 0.5)).y - 25.1875).abs() < 1e-3);
+        assert!(
+            worn_skull(Some(crate::inventory::Stack::new(
+                crate::world::skulls::item(crate::world::skulls::Kind::Creeper),
+                1
+            )))
+            .is_some()
+        );
+        assert!(worn_skull(Some(crate::inventory::Stack::new(crate::item::Item::DIAMOND, 1))).is_none());
+    }
+}

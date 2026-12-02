@@ -184,6 +184,8 @@ impl HandAnim {
             left_handed: false,
             // R11f: likewise the shoulder parrots.
             shoulders: [None; 2],
+            // v1.1 Track 5 (PRO-06): a worn head or skull.
+            head: worn[0].filter(|s| crate::world::skulls::kind_of_item(s.item).is_some()),
         }
     }
 

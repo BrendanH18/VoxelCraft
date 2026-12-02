@@ -299,9 +299,17 @@ pub fn outline(s: Skull) -> Boxes {
 }
 
 /// The boxes items draw: a full cube, so the head's face fills the icon
-/// as Java's head items do.
+/// as Java's head items do (the shape tables' item shape; the item model
+/// itself is [`item_quads`]).
 pub fn item_boxes() -> Boxes {
     Boxes::from_box(Box16::FULL)
+}
+
+/// v1.1 Track 5 (PRO-06): a head item's model in item space (a block is
+/// 0..1): the kind's skull model as `SkullSpecialRenderer` draws it, on
+/// the block's floor centre with its face toward +Z, at rest.
+pub fn item_quads(kind: Kind) -> Vec<Quad> {
+    quads(Skull { kind, mount: Mount::Floor(8), powered: false }, 0.0)
 }
 
 /// `RotationSegment.convertToSegment(yRot)`: `Math.round(yRot * 16 / 360) & 15`.
