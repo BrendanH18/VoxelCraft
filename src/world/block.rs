@@ -3494,6 +3494,7 @@ pub(super) const fn make(id: u16) -> RawBlockInfo {
         super::shulker_box::FIRST..=super::shulker_box::LAST => super::shulker_box::registry(id),
         super::dried_ghast::FIRST..=super::dried_ghast::LAST => super::dried_ghast::registry(id),
         super::skulls::FIRST..=super::skulls::LAST => super::skulls::registry(id),
+        super::skulls::STILL_POWERED_FIRST..=super::skulls::STILL_POWERED_LAST => super::skulls::registry(id),
         12724..=12725 => super::wither_rose::registry(id),
         12726 => super::beacon::registry(),
         super::crafter::FIRST..=super::crafter::LAST => super::crafter::registry(id),

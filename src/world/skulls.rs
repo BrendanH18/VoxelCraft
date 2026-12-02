@@ -11,10 +11,12 @@
 //!   16–19 a wall head's `facing` in [`Facing::ALL`] order (south, north,
 //!   east, west).
 //! - 12684–12723: powered piglin heads, then powered dragon heads, with the
-//!   same `local` layout. Java registers `powered` on every head, but only
-//!   these two animate when powered; the other kinds' powered states (which
-//!   look and act the same) are not registered, so the reservation holds
-//!   the beacon and wither rose as well.
+//!   same `local` layout (the two kinds `SkullBlockEntity.animation`
+//!   animates while powered).
+//! - 31264–31363 (v1.1 Track 5, BLD-05a): the other five kinds' powered
+//!   states, `31264 + kind * 20 + local` for skeleton to creeper. Java's
+//!   `AbstractSkullBlock` gives every head `POWERED`; Track C's reservation
+//!   had no room for them, so until v1.1 those heads didn't keep it.
 //!
 //! Heads have no chunk mesh: they draw as block-entity models (their
 //! rotations aren't axis-aligned and the dragon's reaches past the cell),
@@ -31,6 +33,11 @@ const PER_KIND: u16 = 20;
 pub const POWERED_FIRST: u16 = FIRST + 7 * PER_KIND;
 pub const LAST: u16 = POWERED_FIRST + 2 * PER_KIND - 1;
 const _: () = assert!(POWERED_FIRST == 12684 && LAST == 12723);
+/// v1.1 Track 5: powered skeleton, wither skeleton, player, zombie and
+/// creeper heads (Track 5's reservation, 31264–31775).
+pub const STILL_POWERED_FIRST: u16 = 31264;
+pub const STILL_POWERED_LAST: u16 = STILL_POWERED_FIRST + 5 * PER_KIND - 1;
+const _: () = assert!(STILL_POWERED_LAST == 31363);
 
 /// Texture layers: per kind its front, back, side, top and bottom, then
 /// the piglin's snout-and-ears layer and the dragon's horn-and-jaw layer.
@@ -162,12 +169,12 @@ pub enum Mount {
 pub struct Skull {
     pub kind: Kind,
     pub mount: Mount,
-    /// `AbstractSkullBlock.POWERED`; only stored for animated kinds.
+    /// `AbstractSkullBlock.POWERED`.
     pub powered: bool,
 }
 
 pub const fn owns(id: u16) -> bool {
-    id >= FIRST && id <= LAST
+    (id >= FIRST && id <= LAST) || (id >= STILL_POWERED_FIRST && id <= STILL_POWERED_LAST)
 }
 
 const fn local(mount: Mount) -> u16 {
@@ -178,12 +185,13 @@ const fn local(mount: Mount) -> u16 {
 }
 
 pub const fn encode(s: Skull) -> Block {
-    let powered = s.powered && s.kind.animated();
-    if powered {
+    if !s.powered {
+        Block(FIRST + s.kind as u16 * PER_KIND + local(s.mount))
+    } else if s.kind.animated() {
         let k = if matches!(s.kind, Kind::Piglin) { 0 } else { 1 };
         Block(POWERED_FIRST + k * PER_KIND + local(s.mount))
     } else {
-        Block(FIRST + s.kind as u16 * PER_KIND + local(s.mount))
+        Block(STILL_POWERED_FIRST + s.kind as u16 * PER_KIND + local(s.mount))
     }
 }
 
@@ -191,7 +199,10 @@ pub const fn decode(b: Block) -> Option<Skull> {
     if !owns(b.0) {
         return None;
     }
-    let (kind, powered, l) = if b.0 >= POWERED_FIRST {
+    let (kind, powered, l) = if b.0 >= STILL_POWERED_FIRST {
+        let i = b.0 - STILL_POWERED_FIRST;
+        (Kind::ALL[(i / PER_KIND) as usize], true, i % PER_KIND)
+    } else if b.0 >= POWERED_FIRST {
         let i = b.0 - POWERED_FIRST;
         (if i < PER_KIND { Kind::Piglin } else { Kind::Dragon }, true, i % PER_KIND)
     } else {
@@ -607,11 +618,8 @@ const fn eye_row(cx: i32) -> bool {
 
 impl super::World {
     /// `AbstractSkullBlock.neighborChanged`: a head follows the redstone
-    /// signal at its cell; only animated kinds store it.
+    /// signal at its cell (`setBlock` with flag 2: no neighbour updates).
     pub(super) fn skull_neighbour(&mut self, p: IVec3, s: Skull) {
-        if !s.kind.animated() {
-            return;
-        }
         let signal = self.redstone_power(p) > 0;
         if signal != s.powered {
             self.edit(p, encode(Skull { powered: signal, ..s }), false);
@@ -634,15 +642,17 @@ mod tests {
                     let b = encode(s);
                     assert!(owns(b.0), "{s:?}");
                     let back = decode(b).unwrap();
-                    assert_eq!(back, Skull { powered: powered && kind.animated(), ..s });
+                    assert_eq!(back, s);
+                    assert_eq!(b.name(), encode(Skull { powered: false, ..s }).name());
                     seen.insert(b.0);
                 }
             }
         }
-        // 7 kinds × 20 unpowered, plus 2 × 20 powered.
-        assert_eq!(seen.len(), 180);
+        // Java's 7 kinds × 20 placements × `powered`.
+        assert_eq!(seen.len(), 280);
         assert_eq!(*seen.iter().min().unwrap(), FIRST);
-        assert_eq!(*seen.iter().max().unwrap(), LAST);
+        assert_eq!(*seen.iter().max().unwrap(), STILL_POWERED_LAST);
+        assert_eq!(seen.iter().filter(|&&id| id <= LAST).count(), 180);
     }
 
     #[test]
