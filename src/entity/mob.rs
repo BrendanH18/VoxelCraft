@@ -29,6 +29,7 @@ mod killer_bunny;
 pub(crate) mod llama;
 mod parrot;
 mod rabbit;
+mod snow_golem;
 /// v1.1 Track 4: `Rabbit.Variant.EVIL`'s id, for the model's colours.
 pub(crate) const fn rabbit_evil() -> u8 {
     rabbit::EVIL

@@ -176,3 +176,45 @@ fn rabbit_variants_follow_their_biome_odds() {
     assert_eq!(count(Biome::Desert, 4), 100);
     assert_eq!((count(Biome::Plains, 0), count(Biome::Plains, 5), count(Biome::Plains, 2)), (50, 40, 10));
 }
+
+/// MOB-02d: the snow golem's `registerGoals` on the shared selector: its
+/// target goal takes an enemy it sees within 16 blocks, its
+/// `RangedAttackGoal` throws a snowball at it every 20 ticks with
+/// `SNOW_GOLEM_SHOOT`; a sulfur cube isn't an `Enemy`.
+#[test]
+fn snow_golems_throw_at_enemies_on_their_goal_table() {
+    use crate::entity::mob::registered::{self, Slot};
+    assert_eq!(registered::table(MobKind::SnowGolem).map(<[_]>::len), Some(4));
+    let w = crate::physics::test_util::Grid::flat(0);
+    let c = ctx(Vec::new());
+    for (foe, throws) in [(MobKind::Zombie, true), (MobKind::SulfurCube, false)] {
+        let mut e = Entities::new(17);
+        e.spawn(MobKind::SnowGolem, DVec3::new(0.5, 0.0, 0.5));
+        e.spawn(foe, DVec3::new(6.5, 0.0, 0.5));
+        e.ensure_mob_ids();
+        let golem = e.mobs[0].uid;
+        let mut shots = Vec::new();
+        let mut sounds = 0;
+        for tick in 0..120 {
+            // Keep the foe where it is.
+            e.mobs[1].pos = DVec3::new(6.5, 0.0, 0.5);
+            e.mobs[1].vel = DVec3::ZERO;
+            for ev in e.update(0.05, &w, &c) {
+                if matches!(ev, EntityEvent::Sound { sound: MobSound::Event(Cue::SnowGolemShoot), .. }) {
+                    sounds += 1;
+                }
+            }
+            if e.thrown.iter().any(|t| t.shooter == Some(golem) && t.pos.distance(e.mobs[0].pos) < 2.5) {
+                shots.push(tick);
+            }
+            e.thrown.retain(|t| t.shooter != Some(golem) || t.pos.distance(e.mobs[0].pos) < 2.5);
+        }
+        if throws {
+            assert!(e.mobs[0].slot_running(Slot::Own(0)), "the ranged goal runs");
+            assert!(sounds >= 3, "{sounds} throws");
+            assert!(!shots.is_empty());
+        } else {
+            assert_eq!(sounds, 0, "a sulfur cube isn't an enemy");
+        }
+    }
+}

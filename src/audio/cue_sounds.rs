@@ -904,6 +904,13 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
             mix_at(&mut o, &v, 0.25, 0.0);
             (o, 0.5)
         }
+        SnowGolemShoot => {
+            // A snowball packed and flung: a crunch and a swish.
+            let mut o = scrape(rng, 0.12, 900.0, 2200.0, (3.0, 6.0));
+            let w = swish(rng, 0.25, 1400.0, 1.0);
+            mix_at(&mut o, &w, 0.8, 0.06);
+            (o, 0.45)
+        }
         GrowingPlantCrop => {
             let mut o = knock(rng, 0.05, 3000.0, 6500.0, 0.08);
             let leaf = scrape(rng, 0.18, 700.0, 1500.0, (2.0, 4.0));

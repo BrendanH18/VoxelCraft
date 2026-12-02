@@ -827,6 +827,9 @@ cues! {
     RabbitAttack => "entity.rabbit.attack", 1.0, Triangle(1.0, 0.2), Hostile;
     FoxTeleport => "entity.fox.teleport", 1.0, Fixed(1.0), Neutral;
     GrowingPlantCrop => "block.growing_plant.crop", 1.0, Fixed(1.0), Blocks;
+    // v1.1 Track 4: `SnowGolem.performRangedAttack` (1, `0.4 / (r × 0.4 +
+    // 0.8)`, its `NEUTRAL`).
+    SnowGolemShoot => "entity.snow_golem.shoot", 1.0, Throw, Neutral;
 }
 
 impl Cue {

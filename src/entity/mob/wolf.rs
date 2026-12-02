@@ -118,6 +118,11 @@ pub(crate) struct WolfAi {
     /// `HurtByTargetGoal.start` asks the entity pass to alert the wolves
     /// around (`alertOthers`).
     pub alert: Option<Foe>,
+    /// v1.1 Track 4: a snow golem's `RangedAttackGoal.seeTime`, and the
+    /// throw its `performRangedAttack` asked the entity pass for (the
+    /// target's feet and eye height).
+    pub see_time: i32,
+    pub throw: Option<(DVec3, f64)>,
 }
 
 /// `Wolf.wantsToAttack(target, owner)`.
