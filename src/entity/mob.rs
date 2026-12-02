@@ -1509,6 +1509,18 @@ pub struct Mob {
     light_timer: f32,
     /// Blocked horizontally on the last physics step.
     pub(super) blocked: bool,
+    /// v1.1 Track 2 (MOB-02a): the boxes of the entities this mob collides
+    /// with this tick (`Entity.collide`'s `getEntityCollisions`: boats,
+    /// shulkers, still happy ghasts), filled by `Entities` before its update
+    /// and read by every mover. Not saved.
+    pub(crate) solid_entities: Vec<crate::physics::EntityBox>,
+    /// v1.1 Track 2 (MOB-02a): `LivingEntity.onClimbable` after its last
+    /// move; a climbing mob isn't pushable (`LivingEntity.isPushable`). Not
+    /// saved.
+    pub(crate) climbing: bool,
+    /// v1.1 Track 2 (PLY-02c): slid down honey this tick, for the slide's
+    /// effects. Not saved.
+    pub(crate) honey_sliding: bool,
     /// Seconds left sidestepping around an obstacle while chasing, and
     /// which side (+1 / -1).
     detour: f32,
@@ -1818,6 +1830,9 @@ impl Mob {
             bee: (kind == MobKind::Bee).then(super::bee::State::default),
             provoked: 0.0,
             blocked: false,
+            solid_entities: Vec::new(),
+            climbing: false,
+            honey_sliding: false,
             detour: 0.0,
             detour_side: 1.0,
             ambient_time: 0,
@@ -2012,6 +2027,27 @@ impl Mob {
     /// above one in leather boots or in `powder_snow_walkable_mobs`.
     pub fn collision_context(&self) -> crate::physics::CollisionContext {
         crate::physics::CollisionContext::entity(self.pos.y, self.fall_distance, self.walks_on_powder_snow())
+    }
+
+    /// v1.1 Track 2 (MOB-02a): `LivingEntity.onClimbable`: a climbable
+    /// block at the feet, or an open trapdoor over a ladder facing its way;
+    /// never for horses, llamas and camels (`AbstractHorse`), happy ghasts
+    /// or phantoms, which override it.
+    pub(crate) fn on_climbable<W: BlockSource + ?Sized>(&self, world: &W) -> bool {
+        if super::mounts::equine(self.kind)
+            || matches!(self.kind, MobKind::TraderLlama | MobKind::HappyGhast | MobKind::Phantom)
+        {
+            return false;
+        }
+        let at = self.pos.floor().as_ivec3();
+        let Some(b) = world.block(at) else { return false };
+        b.is_climbable()
+            || matches!(
+                crate::world::redstone_blocks::component(b),
+                Some(crate::world::redstone_blocks::Component::Trapdoor { facing, open: true, .. })
+                    if world.block(at - glam::IVec3::Y).and_then(Block::shaped)
+                        == Some(crate::world::block::Shaped::Ladder(facing))
+            )
     }
 
     /// R14 (PRO-03): how a walker's ground speed scales on the block under
@@ -3115,6 +3151,22 @@ impl Mob {
                 let controlled = self.mount.as_ref().is_some_and(|s| s.controlled());
                 self.physics_step(h, world, wish, speed * if controlled { 1. } else { self.speed_factor() });
             }
+        }
+        // v1.1 Track 2: whether it ended the move on a ladder or vine, for
+        // `isPushable`.
+        self.climbing = self.alive() && self.on_climbable(world);
+        // v1.1 Track 2 (PLY-02c): `HoneyBlock.entityInside` slides every
+        // entity down honey's side, not only players (a vex has no
+        // physics, and riders move with their vehicle).
+        self.honey_sliding = false;
+        if self.alive()
+            && self.riding.is_none()
+            && self.kind != MobKind::Vex
+            && let Some(slide) = physics::honey_slide(world, self.pos, self.shape(), self.on_ground, self.vel / 20.0)
+        {
+            self.vel = slide * 20.0;
+            self.fall_distance = 0.0;
+            self.honey_sliding = true;
         }
         let wolf_fall = self.wolf_armor.as_mut().map_or(0.0, |s| std::mem::take(&mut s.pending_fall));
         if wolf_fall > 0.0 {
@@ -4545,7 +4597,7 @@ impl Mob {
         let hit = if self.on_ground {
             {
                 let context = Some(self.collision_context());
-                physics::move_box_stepping_context(
+                physics::move_box_stepping_with(
                     world,
                     &mut self.pos,
                     &mut moving,
@@ -4553,12 +4605,13 @@ impl Mob {
                     shape,
                     step_height,
                     context,
+                    &self.solid_entities,
                 )
             }
         } else {
             {
                 let context = Some(self.collision_context());
-                physics::move_box_context(world, &mut self.pos, &mut moving, delta, shape, context)
+                physics::move_box_with(world, &mut self.pos, &mut moving, delta, shape, context, &self.solid_entities)
             }
         };
         // A blocked axis stops the walking and the current alike.
@@ -4636,7 +4689,13 @@ impl Mob {
     /// Whether the obstacle ahead is a single-block ledge we can jump onto.
     fn can_step_up<W: BlockSource + ?Sized>(&self, world: &W, dir: DVec3) -> bool {
         let raised = self.pos + DVec3::new(0.0, 1.02, 0.0);
-        !physics::overlaps_solid(world, raised, self.shape())
+        // v1.1 Track 2: only a block ledge. Java's `MoveControl` jumps for
+        // the path's next node, never at an entity in the way, so a boat or
+        // shulker that blocks the walk isn't jumped onto.
+        let ledge =
+            self.solid_entities.is_empty() || physics::overlaps_solid(world, self.pos + dir * 0.4, self.shape());
+        ledge
+            && !physics::overlaps_solid(world, raised, self.shape())
             && !physics::overlaps_solid(world, raised + dir * 0.4, self.shape())
     }
 

@@ -620,6 +620,14 @@ impl Generator {
                 let steep_rule = col.biome.is_mountain() || col.biome.is_peak() || col.biome == Biome::StonyShore;
                 let steep = if steep_rule { relief.steepness(lx, wy, lz) } else { 0 };
                 self.surface_block(face, wx, wz, steep)
+            } else if self.powder_snow_at(col.biome, wx, wz, true)
+                && face.height >= SEA_LEVEL
+                && (col.biome == Biome::Grove || relief.steepness(lx, face.height, lz) < 4)
+            {
+                // Generation 8 (v1.1 Track 2): `powder_snow_under_surface`,
+                // not under water, and on snowy slopes not on a steep face
+                // (`steep` comes first in its rule).
+                super::super::scaffolding::POWDER_SNOW
             } else {
                 self.filler_block(face, wy)
             }
@@ -1061,6 +1069,116 @@ mod tests {
                         )]
                     );
                 }
+            }
+        }
+    }
+
+    /// v1.1 Track 2 (PLY-02c): generation 8 follows Java 26.3's grove and
+    /// snowy slopes rules: the top block is powder snow exactly where the
+    /// `powder_snow` noise is in 0.35..=0.6 (unless the slope's steep rule
+    /// or water came first), else a snow block; below it powder snow where
+    /// the noise is in 0.45..=0.58. Generation 7, which 1.0 shipped, has
+    /// none, and its groves keep their old tops.
+    #[test]
+    fn generation_8_lays_powder_snow_in_groves_and_snowy_slopes() {
+        let v8 = Generator::with_generation(42, Dimension::Overworld, Generation::V8);
+        let v7 = Generator::with_generation(42, Dimension::Overworld, Generation::V7);
+        for biome in [Biome::Grove, Biome::SnowySlopes] {
+            let at = v8.nearest_biome(IVec2::ZERO, biome, 20_000).expect("the biome near the origin");
+            let (mut columns, mut powder, mut under, mut snow) = (0, 0, 0, 0);
+            for z in at.z - 48..at.z + 48 {
+                for x in at.x - 48..at.x + 48 {
+                    if v8.column(x, z).biome != biome {
+                        continue;
+                    }
+                    columns += 1;
+                    let col = v8.structure_column_v2(x, z);
+                    let top = col.top(false);
+                    let block = col.get(top);
+                    let surface_range = v8.powder_snow_at(biome, x, z, false);
+                    if block == crate::world::scaffolding::POWDER_SNOW {
+                        powder += 1;
+                        assert!(surface_range, "{biome:?} {x},{z}: powder snow outside the noise range");
+                    } else if block == Block::SNOW {
+                        snow += 1;
+                        assert!(!surface_range, "{biome:?} {x},{z}: a snow block where powder snow goes");
+                    }
+                    if v8.powder_snow_at(biome, x, z, true) && block != Block::WATER {
+                        under += (col.get(top - 1) == crate::world::scaffolding::POWDER_SNOW) as u32;
+                    }
+                    let old = v7.structure_column_v2(x, z);
+                    assert!(
+                        (old.min_y..=old.top(false)).all(|y| old.get(y) != crate::world::scaffolding::POWDER_SNOW),
+                        "generation 7 has none at {x},{z}"
+                    );
+                }
+            }
+            assert!(columns > 500, "{biome:?}: {columns}");
+            assert!(powder > 0 && under > 0 && snow > powder, "{biome:?}: {powder} powder, {under} under, {snow} snow");
+            assert!(under < powder, "the deeper range is narrower");
+        }
+    }
+
+    /// v1.1 Track 2: outside groves and snowy slopes, generation 8 is
+    /// generation 7 block for block.
+    #[test]
+    fn generation_8_matches_generation_7_elsewhere() {
+        let v8 = Generator::with_generation(42, Dimension::Overworld, Generation::V8);
+        let v7 = Generator::with_generation(42, Dimension::Overworld, Generation::V7);
+        let mut checked = 0;
+        for target in [Biome::Plains, Biome::Desert, Biome::Forest, Biome::Savanna, Biome::Swamp, Biome::JaggedPeaks] {
+            let at = v8.nearest_biome(IVec2::ZERO, target, 20_000).expect("the biome near the origin");
+            let c = IVec2::new(at.x.div_euclid(CHUNK_SIZE_I), at.z.div_euclid(CHUNK_SIZE_I));
+            // Far enough from any grove or snowy slope that no decoration reaches.
+            let clear = (-48..=48).step_by(4).all(|dz| {
+                (-48..=48)
+                    .step_by(4)
+                    .all(|dx| !matches!(v8.column(at.x + dx, at.z + dz).biome, Biome::Grove | Biome::SnowySlopes))
+            });
+            if !clear {
+                continue;
+            }
+            for cy in Dimension::Overworld.chunk_rows() {
+                let p = IVec3::new(c.x, cy, c.y);
+                let (a, b) = (v8.generate(p), v7.generate(p));
+                let same = (0..CHUNK_SIZE)
+                    .all(|y| (0..CHUNK_SIZE).all(|z| (0..CHUNK_SIZE).all(|x| a.get(x, y, z) == b.get(x, y, z))));
+                assert!(same, "{target:?} chunk {p}");
+            }
+            checked += 1;
+        }
+        assert!(checked >= 2, "{checked} biomes compared");
+    }
+
+    /// Run on Boat with `--ignored`: grove and snowy slopes tops and logs
+    /// in generations 7 and 8 around seed 42's nearest of each.
+    #[test]
+    #[ignore = "probe; run on Boat with --ignored --nocapture"]
+    fn probe_grove_tops_and_trees() {
+        for generation in [Generation::V7, Generation::V8] {
+            let g = Generator::with_generation(42, Dimension::Overworld, generation);
+            for biome in [Biome::Grove, Biome::SnowySlopes] {
+                let at = g.nearest_biome(IVec2::ZERO, biome, 20_000).unwrap();
+                let mut tops: FxHashMap<Block, u32> = FxHashMap::default();
+                let mut logs = 0;
+                let mut chunks = FxHashMap::default();
+                for z in (at.z - 32..at.z + 32).step_by(2) {
+                    for x in (at.x - 32..at.x + 32).step_by(2) {
+                        if g.column(x, z).biome != biome {
+                            continue;
+                        }
+                        let blocks = column_blocks(&g, x, z, &mut chunks);
+                        logs += blocks.iter().filter(|b| b.is_log()).count();
+                        if let Some(b) =
+                            blocks.iter().rev().find(|b| b.is_solid() || **b == crate::world::scaffolding::POWDER_SNOW)
+                        {
+                            *tops.entry(*b).or_default() += 1;
+                        }
+                    }
+                }
+                let mut tops: Vec<_> = tops.into_iter().map(|(b, n)| (format!("{b:?}"), n)).collect();
+                tops.sort_by_key(|t| std::cmp::Reverse(t.1));
+                println!("{generation:?} {biome:?} at {at}: logs {logs}, tops {tops:?}");
             }
         }
     }

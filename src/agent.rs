@@ -1231,6 +1231,9 @@ impl Agent {
                 self.creative || self.session.mode.is_creative(),
             );
         } else {
+            // v1.1 Track 2: the flight toggle runs while riding.
+            let jumpable = entities.rides_jumpable(self.session.id, &self.session.player);
+            self.session.player.ride_tick(input, jumpable);
             entities.mount_input(self.session.id, &self.session.player, input, &self.session.inventory, self.selected);
             entities.seat_player(&mut self.session.player, self.session.id);
             self.session.player.refresh_riding_contact(world);

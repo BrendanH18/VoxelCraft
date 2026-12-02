@@ -64,6 +64,11 @@ pub(super) struct Motion {
     /// v1.0 round 2 R1: `Player.jumpTriggerTime`, the ticks left for a
     /// second jump press to toggle creative flight.
     pub(super) jump_trigger_time: u8,
+    /// v1.1 Track 2 (PLY-02a): `Entity.movementThisTick`: each move's start,
+    /// end and the movement asked for, which `applyEffectsFromBlocks` walks.
+    moves: Vec<(DVec3, DVec3, DVec3)>,
+    /// `Entity.oldPosition()`: where this tick began.
+    tick_start: Option<DVec3>,
 }
 
 /// `Block.getFriction`.
@@ -159,6 +164,9 @@ impl Player {
             self.last_climbable = None;
         }
         let before = self.pos;
+        self.motion.tick_start = Some(before);
+        self.motion.moves.clear();
+        self.swept_blocks.clear();
         self.jumped = false;
         let mut dm = self.vel / TICK_RATE;
         // A player standing still carries gravity's resting fall each tick,
@@ -212,6 +220,34 @@ impl Player {
         } else {
             (self.swim_amount - 0.09).max(0.0)
         };
+    }
+
+    /// v1.1 Track 2 (PLY-02a): what of `LocalPlayer.aiStep` and
+    /// `Player.aiStep` touches flight while riding (`rideTick` runs the
+    /// player's tick; the game moves a rider with its vehicle instead): a
+    /// fresh jump press opens the 7-tick `jumpTriggerTime`, and a second one
+    /// inside it toggles creative flight when the vehicle is one the player
+    /// controls that can jump (`jumpableVehicle()`, `jumpable_vehicle`). A
+    /// passenger is never on the ground (`Player.tick`), so the toggle holds.
+    pub fn ride_tick(&mut self, input: MoveInput, jumpable_vehicle: bool) {
+        // A rider's box goes where its vehicle takes it; nothing was met on
+        // a walk of its own.
+        self.swept_blocks.clear();
+        let fresh_jump = input.jump && !self.motion.was_jump;
+        self.motion.was_jump = input.jump;
+        if self.can_fly {
+            if self.noclip {
+                self.flying = true;
+            } else if fresh_jump {
+                if self.motion.jump_trigger_time == 0 {
+                    self.motion.jump_trigger_time = FLIGHT_TOGGLE_WINDOW;
+                } else if !self.swimming && jumpable_vehicle {
+                    self.flying = !self.flying;
+                    self.motion.jump_trigger_time = 0;
+                }
+            }
+        }
+        self.motion.jump_trigger_time = self.motion.jump_trigger_time.saturating_sub(1);
     }
 
     /// `Entity.baseTick`: fluid contact and currents, then `updateSwimming`.
@@ -784,6 +820,8 @@ impl Player {
         let movement = self.collide(world, delta);
         let moved = movement.length_squared();
         if moved > 1.0e-7 || delta.length_squared() - moved < 1.0e-7 {
+            // `addMovementThisTick`, for `applyEffectsFromBlocks`.
+            self.motion.moves.push((self.pos, self.pos + movement, delta));
             self.pos += movement;
         }
         let x_collision = (delta.x - movement.x).abs() >= 1.0e-5_f32 as f64;
@@ -1260,50 +1298,95 @@ impl Player {
     }
 
     /// `Entity.applyEffectsFromBlocks` for the blocks that slow the player:
-    /// cobwebs and sweet berry bushes (`makeStuckInBlock`).
+    /// cobwebs and sweet berry bushes (`makeStuckInBlock`), powder snow and
+    /// honey's slide. v1.1 Track 2 (PLY-02a): over the tick's movements, as
+    /// `checkInsideBlocks` walks them: each move one axis at a time in
+    /// `axisStepOrder` (Y, then the larger of X and Z), every cell the box
+    /// (deflated by `1.0E-5`) passes through, each block once, in the order
+    /// the box meets them, so a fast move no longer skips a cobweb or bush
+    /// it went through. It used to read only the box after the move.
     fn apply_effects_from_blocks<W: BlockSource + ?Sized>(&mut self, world: &W, dm: &mut DVec3) {
         self.in_web = false;
+        self.swept_blocks.clear();
+        let mut moves = std::mem::take(&mut self.motion.moves);
         if self.noclip {
             return;
         }
         self.slime_step_on(world, dm);
-        let (min, max) = self.collision_shape().aabb(self.pos);
-        let (min, max) = (min + DVec3::splat(1.0e-5), max - DVec3::splat(1.0e-5));
-        let (lo, hi) = (min.floor().as_ivec3(), max.floor().as_ivec3());
-        for y in lo.y..=hi.y {
-            for z in lo.z..=hi.z {
-                for x in lo.x..=hi.x {
-                    let Some(b) = world.block(IVec3::new(x, y, z)) else { continue };
-                    if b == Block::HONEY_BLOCK {
-                        self.honey_slide(IVec3::new(x, y, z), dm);
-                        continue;
+        // `applyEffectsFromBlocks()`: the tick's moves, or the whole way from
+        // the tick's start, and the rest of the way to where it is now.
+        match moves.last() {
+            None => moves.push((self.motion.tick_start.unwrap_or(self.pos), self.pos, DVec3::ZERO)),
+            Some(&(_, to, _)) if to.distance_squared(self.pos) > f64::from(9.9999994e-11_f32) => {
+                moves.push((to, self.pos, DVec3::ZERO))
+            }
+            Some(_) => {}
+        }
+        let shape = self.collision_shape();
+        let deflate = DVec3::splat(f64::from(1.0e-5_f32));
+        let mut visited: Vec<IVec3> = Vec::new();
+        for &(from, to, asked) in &moves {
+            let delta = to - from;
+            let mut steps: Vec<(DVec3, DVec3)> = Vec::new();
+            if asked != DVec3::ZERO && delta.length_squared() > 0.0 {
+                let order = if asked.x.abs() < asked.z.abs() { [1, 2, 0] } else { [1, 0, 2] };
+                let mut at = from;
+                for axis in order {
+                    if delta[axis] != 0.0 {
+                        let mut next = at;
+                        next[axis] += delta[axis];
+                        steps.push((at, next));
+                        at = next;
                     }
-                    if b == crate::world::scaffolding::POWDER_SNOW {
-                        self.in_powder_snow = true;
+                }
+            } else {
+                steps.push((from, to));
+            }
+            for (a, b) in steps {
+                let (min, max) = shape.aabb(a);
+                for cell in physics::cells_swept(min + deflate, max - deflate, b - a) {
+                    let Some(block) = world.block(cell).filter(|&b| b != Block::AIR) else { continue };
+                    if !visited.contains(&cell) {
+                        visited.push(cell);
+                        self.swept_blocks.push(block);
+                        self.block_inside(world, cell, block, dm);
                     }
-                    let stuck = if b == crate::world::scaffolding::POWDER_SNOW {
-                        // Living entities are slowed only when their feet cell is powder snow.
-                        if world.block(self.pos.floor().as_ivec3()) != Some(b) {
-                            continue;
-                        }
-                        DVec3::new(f64::from(0.9_f32), 1.5, f64::from(0.9_f32))
-                    } else if b == Block::COBWEB {
-                        if self.modifiers.weaving {
-                            DVec3::from_array(crate::simulation::effects::WEAVING_WEB_SPEED)
-                        } else {
-                            DVec3::new(0.25, 0.05_f32 as f64, 0.25)
-                        }
-                    } else if crate::world::overworld_blocks::berry_age(b).is_some() {
-                        DVec3::new(0.8_f32 as f64, 0.75, 0.8_f32 as f64)
-                    } else {
-                        continue;
-                    };
-                    self.motion.stuck = stuck;
-                    self.motion.fall_distance = 0.0;
-                    self.in_web = true;
                 }
             }
         }
+        moves.clear();
+        self.motion.moves = moves;
+    }
+
+    /// One block's `entityInside` from [`Self::apply_effects_from_blocks`].
+    fn block_inside<W: BlockSource + ?Sized>(&mut self, world: &W, cell: IVec3, b: Block, dm: &mut DVec3) {
+        if b == Block::HONEY_BLOCK {
+            self.honey_slide(cell, dm);
+            return;
+        }
+        if b == crate::world::scaffolding::POWDER_SNOW {
+            self.in_powder_snow = true;
+        }
+        let stuck = if b == crate::world::scaffolding::POWDER_SNOW {
+            // Living entities are slowed only when their feet cell is powder snow.
+            if world.block(self.pos.floor().as_ivec3()) != Some(b) {
+                return;
+            }
+            DVec3::new(f64::from(0.9_f32), 1.5, f64::from(0.9_f32))
+        } else if b == Block::COBWEB {
+            if self.modifiers.weaving {
+                DVec3::from_array(crate::simulation::effects::WEAVING_WEB_SPEED)
+            } else {
+                DVec3::new(0.25, 0.05_f32 as f64, 0.25)
+            }
+        } else if crate::world::overworld_blocks::berry_age(b).is_some() {
+            DVec3::new(0.8_f32 as f64, 0.75, 0.8_f32 as f64)
+        } else {
+            return;
+        };
+        self.motion.stuck = stuck;
+        self.motion.fall_distance = 0.0;
+        self.in_web = true;
     }
 }
 

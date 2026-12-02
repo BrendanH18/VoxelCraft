@@ -1518,6 +1518,15 @@ impl Ctx {
     }
 }
 
+/// [`Entities::honey_slide_effects`] on the fields it uses.
+pub(super) fn honey_effects(rng: &mut Rng, particles: &mut crate::particles::Requests, pos: DVec3) {
+    let sound = rng.next_int(5) == 0;
+    let count = if rng.next_int(5) == 0 { 5 } else { 0 };
+    if sound || count != 0 {
+        particles.push(crate::particles::Request::Honey { pos, count, sound });
+    }
+}
+
 /// Small deterministic RNG (splitmix64). R11d: `Clone` and `Debug`, so a
 /// mob's goal state can keep its own (`mob::bee_goals`).
 #[derive(Clone, Debug)]
@@ -1665,8 +1674,9 @@ pub struct Entities {
     /// number `shouldRestock` compares.
     pub game_time: i64,
     /// R13: the boxes of the living, non-spectating players as of the
-    /// latest update, which a summoned golem's `isUnobstructed` reads.
-    pub(super) player_boxes: Vec<(DVec3, DVec3)>,
+    /// latest update, which a summoned golem's `isUnobstructed` reads (and,
+    /// v1.1 Track 2, a boat's collisions).
+    pub(super) player_boxes: Vec<(PlayerId, (DVec3, DVec3))>,
     /// R13: this level's dimension (set by the host), which tags villagers'
     /// POI memories through portals.
     pub dimension: Dimension,
@@ -2899,6 +2909,14 @@ impl Entities {
     pub fn load_items(&mut self, text: &str) {
         let rng = &mut self.rng;
         self.items.extend(text.split(';').filter(|s| !s.is_empty()).filter_map(|s| ItemEntity::deserialize(s, rng)));
+    }
+
+    /// v1.1 Track 2 (PLY-02c): `HoneyBlock.maybeDoSlideEffects` for an
+    /// entity that does them (living, minecarts, primed TNT, boats) sliding
+    /// down honey at `pos`: one time in five the slide sound, and one in
+    /// five the five slide particles (entity event 53).
+    pub(super) fn honey_slide_effects(&mut self, pos: DVec3) {
+        honey_effects(&mut self.rng, &mut self.particles, pos);
     }
 
     /// Gently pushes overlapping mobs apart, and crams them (R10, MOB-02a).

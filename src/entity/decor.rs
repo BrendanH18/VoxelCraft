@@ -833,6 +833,12 @@ impl Entities {
             let hit = physics::move_box_context(world, &mut d.pos, &mut vel, delta, STAND_SHAPE, context);
             let fell = d.fall_distance + (start_y - d.pos.y).max(0.0);
             d.fall_distance = super::item::fallen(d.fall_distance, hit.on_ground, start_y, d.pos.y);
+            // v1.1 Track 2 (PLY-02c): honey's side slows its fall.
+            if let Some(slide) = physics::honey_slide(world, d.pos, STAND_SHAPE, hit.on_ground, DVec3::Y * d.vel_y) {
+                d.vel_y = slide.y;
+                d.fall_distance = 0.0;
+                super::honey_effects(&mut self.rng, &mut self.particles, d.pos);
+            }
             if hit.on_ground {
                 d.vel_y = 0.0;
                 // R16c: `LivingEntity.causeFallDamage`: a landing that would

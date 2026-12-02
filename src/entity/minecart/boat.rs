@@ -285,7 +285,12 @@ impl Minecart {
             self.boat.water_level = self.pos.y + HEIGHT;
             let target = self.water_level_above(world) as f64 - HEIGHT + 0.101;
             let (min, max) = self.shape().aabb(DVec3::new(self.pos.x, target, self.pos.z));
-            if physics::no_collision_context(world, min, max, Some(self.collision_context())) {
+            // v1.1 Track 2: `noCollision(this, box)` sees the entities it
+            // collides with too (`noEntityCollision`: any box meeting the
+            // target inflated by `1.0E-7`).
+            let (lo, hi) = (min - DVec3::splat(physics::JAVA_EPSILON), max + DVec3::splat(physics::JAVA_EPSILON));
+            let entity_free = !self.solid_entities.iter().any(|&(a, b)| a.cmplt(hi).all() && b.cmpgt(lo).all());
+            if entity_free && physics::no_collision_context(world, min, max, Some(self.collision_context())) {
                 self.pos.y = target;
                 self.vel.y = 0.0;
                 self.boat.last_yd = 0.0;
@@ -361,6 +366,13 @@ impl Minecart {
         let mut colliders: Vec<Collider> = Vec::new();
         let (lo, hi, context) = (min.min(min + delta), max.max(max + delta), Some(self.collision_context()));
         physics::colliders_context(world, lo, hi, context, &mut colliders);
+        // v1.1 Track 2 (FOO-04a): `getEntityCollisions`, each its own shape.
+        let (elo, ehi) = (lo - DVec3::splat(physics::JAVA_EPSILON), hi + DVec3::splat(physics::JAVA_EPSILON));
+        for (n, &(a, b)) in self.solid_entities.iter().enumerate() {
+            if a.cmplt(ehi).all() && b.cmpgt(elo).all() {
+                colliders.push(Collider { min: a, max: b, cell: IVec3::new(i32::MIN, i32::MIN + n as i32, i32::MIN) });
+            }
+        }
         let moved = physics::collide_with(&colliders, min, max, delta);
         self.pos += moved;
         let (x, z) = (moved.x != delta.x, moved.z != delta.z);
@@ -410,7 +422,7 @@ impl Minecart {
         let eps = DVec3::splat(1.0e-5);
         let (min, max) = (min + eps, max - eps);
         let back = from - self.pos;
-        for p in swept_cells(min + back, max + back, self.pos - from) {
+        for p in physics::cells_swept(min + back, max + back, self.pos - from) {
             let Some(b) = world.block(p).filter(|&b| crate::world::bubble::is_column(b)) else { continue };
             let down = crate::world::bubble::drags(b);
             if world.block(p + IVec3::Y) == Some(Block::AIR) {
@@ -515,6 +527,13 @@ impl Minecart {
         }
         let from = self.pos;
         self.move_boat(world);
+        // v1.1 Track 2 (PLY-02c): honey's side slows its fall
+        // (`HoneyBlock.entityInside`).
+        if let Some(slide) = physics::honey_slide(world, self.pos, self.shape(), self.on_ground, self.vel) {
+            self.vel = slide;
+            self.fall_distance = 0.0;
+            self.honey_sliding = true;
+        }
         // `applyEffectsFromBlocks`, twice, over the path from the tick's
         // start (`oldPosition`) to here.
         self.bubble_effects(world, from);
@@ -565,43 +584,6 @@ impl Minecart {
     }
 }
 
-/// The cells a box from `min` to `max` meets as it moves by `delta`
-/// (`BlockGetter.forEachBlockIntersectedBetween`): each cell of the start
-/// and end boxes' bounds whose unit cube the moving box overlaps at some
-/// point of the move (per axis, the times it overlaps, intersected).
-fn swept_cells(min: DVec3, max: DVec3, delta: DVec3) -> Vec<IVec3> {
-    let (lo, hi) = (min.min(min + delta).floor().as_ivec3(), max.max(max + delta).floor().as_ivec3());
-    let mut out = Vec::new();
-    // The times in [0, 1] at which [a + t d, b + t d] overlaps [c, c + 1].
-    let span = |a: f64, b: f64, d: f64, c: f64| -> Option<(f64, f64)> {
-        if d == 0.0 {
-            return (b > c && a < c + 1.0).then_some((0.0, 1.0));
-        }
-        let (t1, t2) = ((c - b) / d, (c + 1.0 - a) / d);
-        let (lo, hi) = (t1.min(t2), t1.max(t2));
-        (hi > 0.0 && lo < 1.0).then_some((lo.max(0.0), hi.min(1.0)))
-    };
-    for y in lo.y..=hi.y {
-        for z in lo.z..=hi.z {
-            for x in lo.x..=hi.x {
-                let p = IVec3::new(x, y, z);
-                let c = p.as_dvec3();
-                let t = [
-                    span(min.x, max.x, delta.x, c.x),
-                    span(min.y, max.y, delta.y, c.y),
-                    span(min.z, max.z, delta.z, c.z),
-                ];
-                if let [Some(a), Some(b), Some(d)] = t
-                    && a.0.max(b.0).max(d.0) <= a.1.min(b.1).min(d.1)
-                {
-                    out.push(p);
-                }
-            }
-        }
-    }
-    out
-}
-
 /// `Mth.wrapDegrees`.
 fn wrap_degrees(a: f32) -> f32 {
     let w = a % 360.0;
@@ -622,6 +604,7 @@ mod tests {
     use super::*;
     use crate::entity::PlayerId;
     use crate::entity::minecart::CartKind;
+    use crate::physics::EntityBox;
     use rustc_hash::FxHashMap;
 
     /// Horizontal layers: `block` from `lo` up to (not including) `hi`.
@@ -727,6 +710,54 @@ mod tests {
         let snapped = snapped.unwrap();
         let targets = [63.0 - HEIGHT + 0.101, surface() - HEIGHT + 0.101];
         assert!(targets.iter().any(|t| (snapped - t).abs() < 1e-9), "{snapped} vs {targets:?}");
+    }
+
+    /// v1.1 Track 2 (FOO-04a): `floatBoat`'s snap asks `noCollision(this,
+    /// box)`, which sees the entities the boat collides with: a box at the
+    /// surface (another boat, a swimming mob) keeps the boat from snapping
+    /// up to it, and the boat lands in the water by its own fall instead.
+    #[test]
+    fn the_water_landing_snap_sees_entity_boxes() {
+        let world = sea();
+        let land = |blocker: Option<EntityBox>| {
+            let mut b = boat(DVec3::new(0.5, 63.3, 0.5));
+            b.solid_entities.extend(blocker);
+            for _ in 0..20 {
+                let before = b.boat.status;
+                b.step_boat(&world, None);
+                if before == Status::InAir && b.boat.status == Status::InWater {
+                    return b.pos.y;
+                }
+            }
+            panic!("never landed");
+        };
+        let snapped = land(None);
+        let targets = [63.0 - HEIGHT + 0.101, surface() - HEIGHT + 0.101];
+        assert!(targets.iter().any(|t| (snapped - t).abs() < 1e-9), "{snapped} vs {targets:?}");
+        // Another boat floating beside it, touching the target box: the fall
+        // slides past it, but `noEntityCollision` looks 1.0E-7 further.
+        let float = surface() - 0.65 * HEIGHT;
+        let side = 0.5 + WIDTH / 2.0;
+        let beside = (DVec3::new(side, float, -0.2), DVec3::new(side + WIDTH, float + HEIGHT, 1.2));
+        let landed = land(Some(beside));
+        assert!(targets.iter().all(|t| (landed - t).abs() > 1e-3), "no snap: {landed}");
+        // Far enough away, it snaps as before.
+        let away = (DVec3::new(5.0, float, 0.0), DVec3::new(6.3, float + HEIGHT, 1.0));
+        assert!((land(Some(away)) - snapped).abs() < 1e-9);
+    }
+
+    /// v1.1 Track 2 (FOO-04a): `Entity.collide` with the boat's entity
+    /// colliders: paddling into a box stops the boat flush with it.
+    #[test]
+    fn a_paddled_boat_stops_at_an_entity_box() {
+        let world = sea();
+        let float = surface() - 0.65 * HEIGHT;
+        let mut b = boat(DVec3::new(0.5, float, 0.5));
+        b.set_java_yaw(0.0);
+        // A shulker-sized box ahead, along +z.
+        b.solid_entities.push((DVec3::new(0.0, float - 0.5, 4.0), DVec3::new(1.0, float + 0.5, 5.0)));
+        drive(&mut b, &world, UP, 100);
+        assert!((b.pos.z + WIDTH / 2.0 - 4.0).abs() < 1e-6, "flush: {}", b.pos.z + WIDTH / 2.0);
     }
 
     #[test]
@@ -896,7 +927,7 @@ mod tests {
     /// box, and no cell the moving box never meets.
     #[test]
     fn block_effects_follow_the_swept_box() {
-        let cells = |min: DVec3, max: DVec3, d: DVec3| swept_cells(min, max, d);
+        let cells = |min: DVec3, max: DVec3, d: DVec3| physics::cells_swept(min, max, d);
         // Three cells along a fast straight move; the final box alone meets one.
         let c = cells(DVec3::new(0.1, 0.1, 0.1), DVec3::new(0.9, 0.5, 0.9), DVec3::new(2.0, 0.0, 0.0));
         assert_eq!(c, vec![IVec3::new(0, 0, 0), IVec3::new(1, 0, 0), IVec3::new(2, 0, 0)]);

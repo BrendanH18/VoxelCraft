@@ -350,10 +350,10 @@ pub struct Vitals {
     /// existing immunity window, which deals only the difference, without the
     /// default knockback (`hurtServer`'s flag); true otherwise.
     fresh_hit: bool,
-    /// Highest feet Y since last standing on the ground (None while
-    /// flying or swimming).
-    fall_peak: Option<f64>,
-    /// Java fallDistance accumulates every downward movement until reset.
+    /// Java's `fallDistance`: every downward movement adds to it until a
+    /// reset (landing, water, climbing, flight), and a landing's damage is
+    /// measured by it (v1.1 Track 2; earlier builds measured from the fall's
+    /// peak). Saved with [`Vitals::fall_state`].
     critical_fall_distance: f64,
     previous_fall_y: Option<f64>,
     /// `LivingEntity.currentImpulseImpactPos` (its height): a mace smash's
@@ -429,7 +429,6 @@ impl Default for Vitals {
             fire_timer: 0.0,
             last_damage: 0.0,
             fresh_hit: true,
-            fall_peak: None,
             impulse_impact_y: None,
             impulse_grace: 0,
             critical_fall_distance: 0.0,
@@ -461,11 +460,6 @@ impl Vitals {
     /// a block of fall (a geyser's lift), for landing damage and for the
     /// fall a mace smash reads.
     pub fn cap_fall(&mut self, y: f64) {
-        if let Some(peak) = self.fall_peak
-            && peak > y + 1.0
-        {
-            self.fall_peak = Some(y + 1.0);
-        }
         if self.fall_distance(y) > 1.0 {
             self.critical_fall_distance = 1.0;
             self.previous_fall_y = Some(y);
@@ -798,68 +792,47 @@ impl Vitals {
         }
         hurts.magic = effect.damage;
         let fire_proof = self.effects.has(Effect::FireResistance);
-        // Slow falling cancels falls; jump boost forgives a block per level.
-        // `LivingEntity.travel` resets the fall under Slow Falling or Levitation.
-        if (self.effects.has(Effect::SlowFalling) || self.effects.has(Effect::Levitation)) && !env.on_ground {
-            self.fall_peak = self.fall_peak.map(|_| env.y);
-        }
-        // v0.16 Track B: `Entity.checkFallDistanceAccumulation` while gliding:
-        // a glide that isn't diving steeply keeps at most one block of fall.
-        if env.fall_flying
-            && env.fall_speed > -0.5
-            && let Some(peak) = self.fall_peak
-            && peak - env.y > 1.0
-        {
-            self.fall_peak = Some(env.y + 1.0);
-        }
         let jump_levels = self.effects.jump_boost() as f64;
-
-        // Java accumulates downward moves, even if a bounce rises in between.
-        // Keep the retained fall-damage peak separately from critical eligibility.
-        if env.on_ground
-            || env.flying
-            || env.in_water
-            || env.climbing
-            || self.effects.has(Effect::SlowFalling)
-            || self.effects.has(Effect::Levitation)
-        {
-            self.critical_fall_distance = 0.0;
-        } else if let Some(y) = self.previous_fall_y {
-            self.critical_fall_distance += f64::from((y - env.y).max(0.0) as f32);
-        }
-        // `Entity.baseTick` halves the fall distance in lava before the
-        // tick's move, which then adds its own descent (landing included).
-        if env.lava_before_move
-            && let (Some(peak), Some(last)) = (self.fall_peak, self.previous_fall_y)
-        {
-            self.fall_peak = Some(last + (peak.max(last) - last) * 0.5);
-        }
+        // v1.1 Track 2 (PLY-02c): Java's `fallDistance`, which
+        // `Entity.checkFallDamage` adds every downward move to (a rise, from
+        // a wind charge or a bounce, takes nothing off), and which a landing
+        // measures its damage by. It used to be measured from the fall's
+        // peak, which forgot the fall before a rise.
+        let descent = self.previous_fall_y.map_or(0.0, |last| f64::from((last - env.y).max(0.0) as f32));
         self.previous_fall_y = Some(env.y);
-
-        // Falling: remember the highest point since standing on the ground
-        // (including the ground itself, so stepping off a ledge counts
-        // the full drop).
-        if env.flying || env.in_water || env.on_powder_snow {
-            self.fall_peak = None;
-        } else if env.climbing {
-            self.fall_peak = Some(env.y);
-        } else if env.on_ground {
-            if let Some(peak) = self.fall_peak {
-                hurts.landed = peak - env.y;
+        let mut fall = self.critical_fall_distance;
+        // Before the tick's move: `Entity.baseTick` halves it in lava,
+        // `LivingEntity.travel` resets it under Slow Falling or Levitation,
+        // and `updateFallFlying`'s `checkFallDistanceAccumulation` keeps a
+        // glide that isn't diving steeply (v0.16 Track B) to one block.
+        if env.lava_before_move {
+            fall *= 0.5;
+        }
+        if self.effects.has(Effect::SlowFalling) || self.effects.has(Effect::Levitation) {
+            fall = 0.0;
+        }
+        if env.fall_flying && env.fall_speed > -0.5 && fall > 1.0 {
+            fall = 1.0;
+        }
+        // The move: out of water, a descent adds to it. Flight, water,
+        // climbing, cobwebs, powder snow and honey slides reset it.
+        if env.flying || env.in_water || env.climbing {
+            fall = 0.0;
+        } else {
+            fall += descent;
+        }
+        if env.on_ground {
+            // `Block.fallOn` runs for any fall at all, and the landing resets it.
+            if fall > 0.0 {
+                hurts.landed = fall;
                 // `LivingEntity.causeFallDamage` after a mace smash: the fall
                 // counts only from the impact height, and the context ends on
                 // landing above it, once its grace runs out or once it hurts.
                 // `PointedDripstoneBlock.fallOn` passes `fallDistance + 2.5`,
                 // which the impulse clamp then sees.
-                let extra = if env.on_stalagmite && peak > env.y {
-                    crate::world::speleothem::STALAGMITE_FALL_EXTRA
-                } else {
-                    0.0
-                };
-                let mut fallen = peak - env.y + extra;
-                if fallen > 0.0
-                    && let Some(impact) = self.impulse_impact_y
-                {
+                let extra = if env.on_stalagmite { crate::world::speleothem::STALAGMITE_FALL_EXTRA } else { 0.0 };
+                let mut fallen = fall + extra;
+                if let Some(impact) = self.impulse_impact_y {
                     fallen = fallen.min(impact - env.y);
                     if fallen <= 0.0 || self.impulse_grace == 0 {
                         self.impulse_impact_y = None;
@@ -871,7 +844,9 @@ impl Vitals {
                     hurts.stalagmite =
                         scaled_fall_damage(distance, crate::world::speleothem::STALAGMITE_FALL_MULTIPLIER);
                 }
-                hurts.fall = if env.on_slime || env.on_stalagmite {
+                // `PowderSnowBlock.fallOn` only sounds; `SlimeBlock.fallOn`
+                // passes a 0 multiplier.
+                hurts.fall = if env.on_slime || env.on_stalagmite || env.on_powder_snow {
                     0.0
                 } else if env.on_hay || env.on_honey {
                     hay_fall_damage(distance)
@@ -886,10 +861,9 @@ impl Vitals {
                     self.impulse_grace = 0;
                 }
             }
-            self.fall_peak = Some(env.y);
-        } else {
-            self.fall_peak = Some(self.fall_peak.map_or(env.y, |p| p.max(env.y)));
+            fall = 0.0;
         }
+        self.critical_fall_distance = fall;
 
         // Air and drowning.
         if env.head_in_water && !creative && !self.effects.water_breathing() {
@@ -1040,7 +1014,6 @@ impl Vitals {
         self.impulse_grace = self.impulse_grace.max(crate::weapons::mace::IMPULSE_GRACE_TICKS);
         self.critical_fall_distance = 0.0;
         self.previous_fall_y = Some(y);
-        self.fall_peak = Some(y);
     }
 
     /// `ServerPlayer.onExplosionHit` for a blast not from a wind charge (Wind
@@ -1056,15 +1029,17 @@ impl Vitals {
 
     /// v1.0 round 2 R1: the fall in progress and the impulse context for a
     /// save (Java's `fall_distance`, `current_explosion_impact_pos` and
-    /// `current_impulse_context_reset_grace_time`): the fall's peak, the
-    /// accumulated fall and the height it was last measured at, and the
-    /// impact height and its grace. `None` when there is nothing to keep.
+    /// `current_impulse_context_reset_grace_time`): the accumulated fall and
+    /// the height it was last measured at, and the impact height and its
+    /// grace. `None` when there is nothing to keep. v1.1 Track 2: `peak`,
+    /// which builds before v1.1 measured landings from, is still written (as
+    /// the height a straight fall of the same distance began at) for them,
+    /// and no longer read.
     pub fn fall_state(&self) -> Option<serde_json::Value> {
         let idle = self.critical_fall_distance == 0.0 && self.impulse_impact_y.is_none() && self.impulse_grace == 0;
-        let level = self.fall_peak.is_none_or(|peak| self.previous_fall_y == Some(peak));
-        (!(idle && level)).then(|| {
+        (!idle).then(|| {
             serde_json::json!({
-                "peak": self.fall_peak,
+                "peak": self.previous_fall_y.map(|y| y + self.critical_fall_distance),
                 "fall_distance": self.critical_fall_distance,
                 "last_y": self.previous_fall_y,
                 "impact_y": self.impulse_impact_y,
@@ -1076,7 +1051,6 @@ impl Vitals {
     /// Restores [`Vitals::fall_state`]; unreadable values keep their defaults.
     pub fn restore_fall_state(&mut self, v: &serde_json::Value) {
         let finite = |k: &str| v[k].as_f64().filter(|f| f.is_finite());
-        self.fall_peak = finite("peak");
         self.critical_fall_distance = finite("fall_distance").unwrap_or(0.0).max(0.0);
         self.previous_fall_y = finite("last_y");
         self.impulse_impact_y = finite("impact_y");
@@ -1085,7 +1059,6 @@ impl Vitals {
 
     /// Forgets the height a fall started from (after a teleport).
     pub fn reset_fall(&mut self) {
-        self.fall_peak = None;
         self.critical_fall_distance = 0.0;
         self.previous_fall_y = None;
     }
@@ -1414,10 +1387,63 @@ mod tests {
         assert_eq!(v.tick(DT, &ground(58.0), false).fall, 0.0);
 
         let mut v = Vitals::default();
+        // A flight down from 100 forgets the height.
         v.tick(DT, &Env { y: 100.0, flying: true, ..Env::default() }, false);
+        v.tick(DT, &Env { y: 66.0, flying: true, ..Env::default() }, false);
         // Flight stops 2 blocks up: only those 2 blocks count.
-        v.tick(DT, &air(66.0), false);
+        v.tick(DT, &air(65.0), false);
         assert_eq!(v.tick(DT, &ground(64.0), false).fall, 0.0);
+    }
+
+    /// v1.1 Track 2 (PLY-02c): `Entity.checkFallDamage` adds each downward
+    /// move to `fallDistance` and a rise takes nothing off, so a fall broken
+    /// by a lift (a wind charge) keeps what it fell before: 5 blocks, a
+    /// 3-block rise, then 14 more land as 19 (16 damage), not as the 14
+    /// below the second peak (11).
+    #[test]
+    fn a_rise_mid_fall_keeps_the_fall_before_it() {
+        let mut v = Vitals::default();
+        v.tick(DT, &ground(80.0), false);
+        for y in [77.5, 75.0, 76.5, 78.0, 74.0, 70.0, 66.0] {
+            assert_eq!(v.tick(DT, &air(y), false).fall, 0.0);
+        }
+        assert!((v.fall_distance(66.0) - 17.0).abs() < 1e-9, "{}", v.fall_distance(66.0));
+        let landing = v.tick(DT, &ground(64.0), false);
+        assert!((landing.landed - 19.0).abs() < 1e-9, "{}", landing.landed);
+        assert_eq!(landing.fall, 16.0);
+        assert_eq!(v.fall_distance(64.0), 0.0, "the landing resets it");
+        // Water anywhere on the way still breaks it.
+        v.tick(DT, &air(74.0), false);
+        v.tick(DT, &Env { y: 70.0, in_water: true, ..Env::default() }, false);
+        assert_eq!(v.tick(DT, &ground(64.0), false).fall, 3.0, "only the 6 blocks after the water");
+    }
+
+    /// v1.1 Track 2: a save mid-fall keeps the accumulated fall (`fall_state`'s
+    /// `fall_distance` and `last_y`, saved since v1.0 round 2), so the landing
+    /// after a reload hurts as much; `peak` is still written for older
+    /// builds, and a v1.0 save's own `peak` is ignored.
+    #[test]
+    fn a_saved_fall_lands_as_hard_after_reload() {
+        let mut v = Vitals::default();
+        v.tick(DT, &ground(80.0), false);
+        for y in [75.0, 78.0, 70.0] {
+            v.tick(DT, &air(y), false);
+        }
+        let saved = v.fall_state().expect("a fall in progress is saved");
+        assert_eq!(saved["fall_distance"], 13.0);
+        assert_eq!(saved["last_y"], 70.0);
+        assert_eq!(saved["peak"], 83.0, "for older builds: 13 blocks above 70");
+        let mut back = Vitals::default();
+        back.restore_fall_state(&saved);
+        assert_eq!(back.tick(DT, &ground(64.0), false).fall, 16.0);
+        // A v1.0 save: its peak (78) isn't what the landing measures.
+        let old =
+            serde_json::json!({"peak": 78.0, "fall_distance": 13.0, "last_y": 70.0, "impact_y": null, "grace": 0});
+        let mut back = Vitals::default();
+        back.restore_fall_state(&old);
+        assert_eq!(back.tick(DT, &ground(64.0), false).fall, 16.0);
+        // Standing still saves nothing.
+        assert!(back.fall_state().is_none());
     }
 
     #[test]

@@ -299,7 +299,7 @@ impl Mob {
                 let delta = vel;
                 s.collision = {
                     let context = Some(self.collision_context());
-                    physics::move_box_context(w, &mut self.pos, &mut vel, delta, shape, context)
+                    physics::move_box_with(w, &mut self.pos, &mut vel, delta, shape, context, &self.solid_entities)
                 }
                 .horizontal;
                 self.vel = vel * 0.91 * 20.;

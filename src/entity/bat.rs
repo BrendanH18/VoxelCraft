@@ -120,7 +120,7 @@ impl Mob {
             let delta = dm;
             let hit = {
                 let context = Some(self.collision_context());
-                physics::move_box_context(world, &mut self.pos, &mut dm, delta, shape, context)
+                physics::move_box_with(world, &mut self.pos, &mut dm, delta, shape, context, &self.solid_entities)
             };
             self.on_ground = hit.on_ground;
             self.blocked = hit.horizontal;

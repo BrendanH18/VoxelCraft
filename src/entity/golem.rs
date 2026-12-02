@@ -518,7 +518,8 @@ impl Entities {
         }
         let (lo, hi) = kind.shape().aabb(at);
         let overlaps = |(a, b): (DVec3, DVec3)| a.cmplt(hi).all() && lo.cmplt(b).all();
-        !self.mobs.iter().any(|m| m.alive() && overlaps(m.aabb())) && !self.player_boxes.iter().any(|&b| overlaps(b))
+        !self.mobs.iter().any(|m| m.alive() && overlaps(m.aabb()))
+            && !self.player_boxes.iter().any(|&(_, b)| overlaps(b))
     }
 
     fn snow_golems<W: MobWorld + ?Sized>(&mut self, world: &W) {

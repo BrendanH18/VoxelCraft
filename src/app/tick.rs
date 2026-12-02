@@ -136,6 +136,9 @@ impl Game {
                 );
                 self.update_portal();
             } else {
+                // v1.1 Track 2: the flight toggle runs while riding.
+                let jumpable = self.mobs.entities.rides_jumpable(crate::entity::PlayerId::HOST, &self.session.player);
+                self.session.player.ride_tick(input, jumpable);
                 self.session.player.vel = DVec3::ZERO;
                 self.session.player.on_ground = true;
                 self.session.player.refresh_riding_contact(&self.world);

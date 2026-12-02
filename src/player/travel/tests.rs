@@ -886,3 +886,82 @@ fn the_world_border_stops_a_player() {
     run(&mut far, &world, forward(), 10);
     assert!(far.pos.x > 1.5, "{}", far.pos);
 }
+
+/// v1.1 Track 2 (PLY-02a): `checkInsideBlocks` walks the tick's movement,
+/// so a player falling through a cobweb in one tick is caught by it (the
+/// stuck multiplier, the fall reset), though the box after the move is
+/// already below the web. The box after the move alone missed it.
+#[test]
+fn a_fast_fall_through_a_cobweb_is_caught_on_the_way() {
+    let mut world = ground();
+    let web = IVec3::new(0, FLOOR + 10, 0);
+    world.set(web, Block::COBWEB);
+    let mut p = Player::new(DVec3::new(0.5, FLOOR as f64 + 12.0, 0.5));
+    p.vel.y = -3.9 * 20.0;
+    p.motion.fall_distance = 5.0;
+    p.tick(MoveInput::default(), &world);
+    let (_, top) = p.collision_shape().aabb(p.pos);
+    assert!(top.y < web.y as f64, "the box ends below the web: {}", top.y);
+    assert!(p.in_web, "the web on the way caught it");
+    assert_eq!(p.motion.stuck, DVec3::new(0.25, 0.05_f32 as f64, 0.25));
+    assert_eq!(p.motion.fall_distance, 0.0, "makeStuckInBlock resets the fall");
+    // The same fall beside the web is not caught.
+    let mut q = Player::new(DVec3::new(2.5, FLOOR as f64 + 12.0, 0.5));
+    q.vel.y = -3.9 * 20.0;
+    q.tick(MoveInput::default(), &world);
+    assert!(!q.in_web);
+}
+
+/// v1.1 Track 2 (PLY-02a): while riding, `LocalPlayer.aiStep` still
+/// counts `jumpTriggerTime`, and a second fresh press inside 7 ticks
+/// toggles creative flight from a vehicle the player controls that can
+/// jump (`jumpableVehicle()`), never from another vehicle; a held key is
+/// one press.
+#[test]
+fn a_double_jump_while_riding_a_jumpable_vehicle_toggles_flight() {
+    let jump = MoveInput { jump: true, ..Default::default() };
+    let rider = |jumpable: bool, gap: usize| {
+        let mut p = Player::new(DVec3::new(0.5, FLOOR as f64 + 1.0, 0.5));
+        p.can_fly = true;
+        p.vehicle = Some(7);
+        p.ride_tick(jump, jumpable);
+        for _ in 1..gap {
+            p.ride_tick(MoveInput::default(), jumpable);
+        }
+        p.ride_tick(jump, jumpable);
+        p
+    };
+    assert!(rider(true, 6).flying, "a saddled horse: the second press toggles");
+    assert!(!rider(true, 7).flying, "after 7 ticks the window has closed");
+    assert!(!rider(false, 3).flying, "a boat or minecart: no toggle");
+    let mut p = rider(true, 3);
+    assert!(p.flying);
+    p.ride_tick(MoveInput::default(), true);
+    p.ride_tick(jump, true);
+    p.ride_tick(MoveInput::default(), true);
+    p.ride_tick(jump, true);
+    assert!(!p.flying, "two more presses toggle it back");
+    let mut held = Player::new(DVec3::ZERO);
+    held.can_fly = true;
+    held.vehicle = Some(7);
+    for _ in 0..12 {
+        held.ride_tick(jump, true);
+    }
+    assert!(!held.flying, "a held key never toggles");
+}
+
+/// v1.1 Track 2 (PLY-02a): fire met on the way counts as fire contact
+/// (`BaseFireBlock.entityInside` through the swept `checkInsideBlocks`),
+/// though the box after the move is past it.
+#[test]
+fn fire_met_on_the_way_is_recorded() {
+    let mut world = ground();
+    world.set(IVec3::new(0, FLOOR + 8, 0), Block::FIRE);
+    let mut p = Player::new(DVec3::new(0.5, FLOOR as f64 + 9.5, 0.5));
+    p.vel.y = -3.9 * 20.0;
+    p.tick(MoveInput::default(), &world);
+    assert!(p.pos.y + 1.8 < FLOOR as f64 + 8.0, "{}", p.pos.y);
+    assert!(p.swept_blocks.contains(&Block::FIRE));
+    p.ride_tick(MoveInput::default(), false);
+    assert!(p.swept_blocks.is_empty(), "a rider meets nothing of its own");
+}
