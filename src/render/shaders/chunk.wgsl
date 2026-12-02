@@ -233,31 +233,43 @@ struct VsOut {
     // is the chunk-local position, so the fragment finds its cell.
     @location(9) @interpolate(flat) variant: vec4<i32>,
     @location(10) local: vec3<f32>,
-    // v1.2 Track 9: the biome tint, rgb the block's colour over the colour
-    // the art is painted in (sRGB), w 0 untinted, 1 green texels only
-    // (grass and foliage art with untinted parts), 2 every texel.
+    // v1.2 Track 9: the biome tint (`tint_of`): rgb the block's colour
+    // over the reference's luma (sRGB), w which texels it tints.
     @location(11) @interpolate(flat) tint: vec4<f32>,
 };
 
 // v1.2 Track 9 (owner decision 12): a palette entry's kind (bits 24-31:
-// 1 grass, 2 foliage, 3 dry foliage, 4 water) and Java's colour. The
-// game's tinted art is painted in the plains' colours (grass #91BD59,
-// foliage #77AB2F, dry foliage #A37546) and the default water #3F76E4
-// (`biome_tint::TintKind::reference`), so a texel is scaled by the colour
-// over that one: Java's grey texture times the colour, in sRGB.
+// 1 grass, 2 foliage, 3 dry foliage, 4 water) and Java's colour. Java
+// multiplies a grey texture by the colour; the game's tinted art is painted
+// in the plains' colours (grass #91BD59, foliage #77AB2F, dry foliage
+// #A37546) and the default water #3F76E4 (`biome_tint::TintKind::reference`),
+// so a texel's grey is its luma over the reference's (`biome_tint::tinted`).
+// rgb: the colour over the reference's luma, w: 0 untinted, 1 green
+// texels only (grass and foliage art with untinted parts), 2 every texel
+// (dry foliage), 3 blue texels only (water, and not a cauldron's rim).
 fn tint_of(entry: u32) -> vec4<f32> {
-    var refs = array<vec3<f32>, 4>(
-        vec3<f32>(145.0, 189.0, 89.0), vec3<f32>(119.0, 171.0, 47.0),
-        vec3<f32>(163.0, 117.0, 70.0), vec3<f32>(63.0, 118.0, 228.0));
+    // Rec. 601 luma of the four references.
+    var ref_luma = array<f32, 4>(
+        (0.299 * 145.0 + 0.587 * 189.0 + 0.114 * 89.0) / 255.0,
+        (0.299 * 119.0 + 0.587 * 171.0 + 0.114 * 47.0) / 255.0,
+        (0.299 * 163.0 + 0.587 * 117.0 + 0.114 * 70.0) / 255.0,
+        (0.299 * 63.0 + 0.587 * 118.0 + 0.114 * 228.0) / 255.0);
     let kind = entry >> 24u;
-    let c = vec3<f32>(f32((entry >> 16u) & 255u), f32((entry >> 8u) & 255u), f32(entry & 255u));
-    return vec4<f32>(c / refs[(kind - 1u) & 3u], select(2.0, 1.0, kind <= 2u));
+    let c = vec3<f32>(f32((entry >> 16u) & 255u), f32((entry >> 8u) & 255u), f32(entry & 255u)) / 255.0;
+    var mode = 1.0;
+    if kind == 3u {
+        mode = 2.0;
+    } else if kind == 4u {
+        mode = 3.0;
+    }
+    return vec4<f32>(c / ref_luma[(kind - 1u) & 3u], mode);
 }
 fn apply_tint(c: vec3<f32>, t: vec4<f32>) -> vec3<f32> {
-    if t.w == 0.0 || (t.w == 1.0 && !(c.g > c.r && c.g >= c.b)) {
+    if t.w == 0.0 || (t.w == 1.0 && !(c.g > c.r && c.g >= c.b)) || (t.w == 3.0 && !(c.b > c.r && c.b > c.g)) {
         return c;
     }
-    return from_srgb(to_srgb(c) * t.rgb);
+    let s = to_srgb(c);
+    return from_srgb(t.rgb * dot(s, vec3<f32>(0.299, 0.587, 0.114)));
 }
 
 // Reserved detail coordinate 31 is the half-sixteenth frogspawn height.

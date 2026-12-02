@@ -155,8 +155,8 @@ impl TintKind {
 
     /// The colour VoxelCraft's original tinted art is painted in: the
     /// plains' (grass, foliage and dry foliage) and the default water
-    /// colour. The chunk shader scales a tinted texel by the block's colour
-    /// over this one, so the art looks as drawn in the plains.
+    /// colour. A tinted texel's grey is its luma over this one's
+    /// ([`tinted`]).
     pub fn reference(self) -> u32 {
         let plains = &BIOMES[id_of("plains").unwrap() as usize];
         match self {
@@ -271,11 +271,25 @@ fn block_tint_of(b: Block) -> BlockTint {
     }
 }
 
-/// `c`'s colour over `kind`'s [`TintKind::reference`], per channel: what
-/// the shader scales a tinted texel of VoxelCraft's art by (in sRGB).
-pub fn ratio(kind: TintKind, c: u32) -> [f32; 3] {
-    let r = kind.reference();
-    [16, 8, 0].map(|s| (c >> s & 0xFF) as f32 / ((r >> s & 0xFF) as f32).max(1.0))
+/// An `0xRRGGBB` colour as sRGB channels in 0..1.
+pub fn rgb(c: u32) -> [f32; 3] {
+    [16, 8, 0].map(|s| (c >> s & 0xFF) as f32 / 255.0)
+}
+
+/// Rec. 601 luma of sRGB channels.
+pub fn luma(c: [f32; 3]) -> f32 {
+    0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]
+}
+
+/// A texel of VoxelCraft's tinted art (sRGB channels) in `colour`, as
+/// `chunk.wgsl`'s `apply_tint` draws it: Java multiplies a grey texture by
+/// the colour, and the art is painted in `kind`'s
+/// [`TintKind::reference`], so the texel's grey is its luma over the
+/// reference's, and the result is the colour times that grey. A texel of
+/// the reference colour is drawn in exactly `colour`.
+pub fn tinted(kind: TintKind, colour: u32, texel: [f32; 3]) -> [f32; 3] {
+    let grey = luma(texel) / luma(rgb(kind.reference()));
+    rgb(colour).map(|v| v * grey)
 }
 
 /// Biome Blend's range (`biomeBlendRadius`) and default.
@@ -522,6 +536,23 @@ mod tests {
             if let Some(x) = (p.x..p.x + 2000).find(|&x| g.column(x, p.z).biome != a) {
                 let c = g.column(x, p.z);
                 println!("POSE {x} {} {} {} {}", p.z, c.height, a.name(), c.biome.name());
+            }
+        }
+    }
+
+    /// The art's reference colour tints to exactly Java's colour, and a
+    /// texel keeps its brightness relative to the reference.
+    #[test]
+    fn tinted_art_takes_javas_colour() {
+        for kind in TintKind::ALL {
+            let swamp = colour(id_of("swamp").unwrap(), kind, 0, 0);
+            let got = tinted(kind, swamp, rgb(kind.reference()));
+            for (g, w) in got.iter().zip(rgb(swamp)) {
+                assert!((g - w).abs() < 1e-6, "{kind:?}");
+            }
+            let half = tinted(kind, swamp, rgb(kind.reference()).map(|v| v / 2.0));
+            for (g, w) in half.iter().zip(rgb(swamp)) {
+                assert!((g - w / 2.0).abs() < 1e-6, "{kind:?}");
             }
         }
     }

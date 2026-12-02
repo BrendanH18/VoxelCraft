@@ -705,7 +705,11 @@ impl<'a> Tinter<'a> {
     fn bits(&mut self, b: Block, layer: u32, x: usize, z: usize) -> u32 {
         let kind = match biome_tint::block_tint(b) {
             BlockTint::None => return 0,
-            BlockTint::WaterLayer if layer != u32::from(tex::WATER) => return 0,
+            BlockTint::WaterLayer
+                if layer != u32::from(tex::WATER) && layer != u32::from(crate::world::utilities::t::CAULDRON_WATER) =>
+            {
+                return 0;
+            }
             BlockTint::WaterLayer => TintKind::Water,
             BlockTint::Kind(kind) => kind,
         };
