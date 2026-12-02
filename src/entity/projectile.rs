@@ -203,6 +203,13 @@ impl Arrow {
         events.push(EntityEvent::Sound { sound: super::MobSound::Event(self.hit_cue()), pos });
     }
 
+    /// A saved or replicated custom effect, `[id, amplifier, ticks]`.
+    pub fn replica_effect(v: &serde_json::Value) -> Option<(crate::simulation::effects::Effect, u8, u32)> {
+        let e = v.as_array()?;
+        let effect = crate::simulation::effects::Effect::from_id(e.first()?.as_str()?)?;
+        Some((effect, u8::try_from(e.get(1)?.as_u64()?).ok()?, u32::try_from(e.get(2)?.as_u64()?).ok()?))
+    }
+
     /// R9: Java's `yRot` (degrees): the eased rotation once it has flown,
     /// else its motion's (`Projectile.shoot`).
     pub(super) fn java_yaw(&self) -> f32 {
@@ -216,10 +223,7 @@ impl Arrow {
         let vel = s::read_v3(&v["motion"]).unwrap_or(DVec3::ZERO);
         let dir = s::read_v3(&v["dir"]).map_or(vel.normalize_or(DVec3::X), |d| d.normalize_or(DVec3::X));
         let num = |key: &str| v[key].as_u64().and_then(|n| u32::try_from(n).ok());
-        let custom_effect = v["effect"].as_array().and_then(|e| {
-            let effect = crate::simulation::effects::Effect::from_id(e.first()?.as_str()?)?;
-            Some((effect, u8::try_from(e.get(1)?.as_u64()?).ok()?, u32::try_from(e.get(2)?.as_u64()?).ok()?))
-        });
+        let custom_effect = Self::replica_effect(&v["effect"]);
         let rot = v["rot"].as_array().and_then(|r| {
             let (y, x) = (r.first()?.as_f64()? as f32, r.get(1)?.as_f64()? as f32);
             (y.is_finite() && x.is_finite()).then_some((y, x))

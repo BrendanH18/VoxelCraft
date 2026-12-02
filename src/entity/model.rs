@@ -2053,9 +2053,11 @@ pub fn build_arrows(arrows: &[Arrow], camera: DVec3, forward: Vec3, time: f32, a
                 if a.spectral {
                     // v0.15 Track D: a glowstone-gold spectral head.
                     c.color = [246, 206, 72];
-                } else if let Some(p) = a.potion {
-                    c.color = p.colour();
-                } else if a.custom_effect.is_some() || a.tipped {
+                } else if let Some(colour) = a.tip_colour() {
+                    // v1.1 Track 3: the contents' colour, a mob's custom
+                    // effect's too.
+                    c.color = colour;
+                } else if a.tipped {
                     c.color = [162, 99, 181];
                 }
             }
