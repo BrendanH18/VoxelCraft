@@ -459,3 +459,36 @@ impl Renderer {
         e.glow_count = glow.len() as u32;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// v1.2 Track 10: the mob atlas as a review sheet, at twice its size
+    /// on a grey checkerboard (so the cut-outs show), written to
+    /// `VC_MOB_ATLAS_SHEET`. Run with `--ignored`.
+    #[test]
+    #[ignore]
+    fn mob_atlas_sheet() {
+        use crate::entity::model::skins::{ATLAS_H, ATLAS_W, atlas};
+        let Ok(path) = std::env::var("VC_MOB_ATLAS_SHEET") else { return };
+        let (w, h) = (ATLAS_W * 2, ATLAS_H * 2);
+        let mut img = vec![0u8; w * h * 4];
+        let atlas = atlas();
+        for y in 0..h {
+            for x in 0..w {
+                let back = if (x / 8 + y / 8) % 2 == 0 { 92u32 } else { 108 };
+                let i = ((y / 2) * ATLAS_W + x / 2) * 4;
+                let a = u32::from(atlas[i + 3]);
+                let o = (y * w + x) * 4;
+                for c in 0..3 {
+                    img[o + c] = ((u32::from(atlas[i + c]) * a + back * (255 - a)) / 255) as u8;
+                }
+                img[o + 3] = 255;
+            }
+        }
+        let file = std::fs::File::create(path).unwrap();
+        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w as u32, h as u32);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header().unwrap().write_image_data(&img).unwrap();
+    }
+}
