@@ -128,13 +128,12 @@ impl Profession {
         })
     }
 }
+/// Whether `b` is a village POI the villagers' brains track: a bed's head
+/// (`PoiTypes.HOME`), any bell (`MEETING`) or any state of a job site
+/// block (`getBlockStates`: every lectern, with or without a book, powered
+/// or not; v1.2 Track 6, MOB-05a).
 pub fn is_poi(b: Block) -> bool {
-    b.is_bed_head()
-        || b.base() == Block::BELL
-        || (b.is_brewing_stand()
-            || b == Block::SMITHING_TABLE
-            || ((904..=948).contains(&b.0) || crate::world::composter::level(b).is_some()))
-            && Profession::of(b).is_some()
+    b.is_bed_head() || b.base() == Block::BELL || Profession::of(b).is_some()
 }
 
 /// v1.0 Track 6: `Activity.PRE_RAID` and `Activity.RAID`, which

@@ -315,6 +315,12 @@ impl Entities {
     /// its collision box now, and the others where the last update saw them
     /// (v1.1 Track 3).
     pub fn anger_bees(&mut self, p: IVec3, actor: PlayerId, actor_box: (DVec3, DVec3)) {
+        self.anger_bees_around(p, Some((actor, actor_box)));
+    }
+    /// [`Entities::anger_bees`] with `actor` when a player acted, or none
+    /// (an explosion: v1.2 Track 6, FOO-01b), when every player in the box
+    /// is where the last update saw it.
+    pub fn anger_bees_around(&mut self, p: IVec3, actor: Option<(PlayerId, (DVec3, DVec3))>) {
         let min = p.as_dvec3() - DVec3::new(8., 6., 8.);
         let max = (p + IVec3::ONE).as_dvec3() + DVec3::new(8., 6., 8.);
         let inside = |lo: DVec3, hi: DVec3| lo.cmplt(max).all() && hi.cmpgt(min).all();
@@ -330,11 +336,17 @@ impl Entities {
             return;
         }
         let mut players: Vec<PlayerId> = Vec::new();
-        if inside(actor_box.0, actor_box.1) {
+        if let Some((actor, (lo, hi))) = actor
+            && inside(lo, hi)
+        {
             players.push(actor);
         }
+        let acted = actor.map(|(id, _)| id);
         players.extend(
-            self.bee_box_players.iter().filter(|&&(id, lo, hi)| id != actor && inside(lo, hi)).map(|&(id, _, _)| id),
+            self.bee_box_players
+                .iter()
+                .filter(|&&(id, lo, hi)| Some(id) != acted && inside(lo, hi))
+                .map(|&(id, _, _)| id),
         );
         if players.is_empty() {
             return;
