@@ -131,11 +131,19 @@ pub enum Generation {
     /// keeps its own output, pinned by
     /// `generation_7_chunk_hashes_stay_identical`.
     V8 = 8,
+    /// v1.2: generation 8 with Java 26.3's vine faces (Track 8, GEN-02c:
+    /// `VinesFeature` and the trunk and leaf vine decorators give every
+    /// face they set, and the jungle and swamp trees' vines take theirs),
+    /// kelp and cave vine heads with Java's `age`, and the igloo's bed with
+    /// its template's facing. Generation 8 shipped with v1.1, so it keeps
+    /// its own output, pinned by `generation_8_chunk_hashes_stay_identical`.
+    /// Other v1.2 tracks that change generated blocks add theirs here too.
+    V9 = 9,
 }
 
 impl Generation {
     /// What new worlds use.
-    pub const LATEST: Generation = Generation::V8;
+    pub const LATEST: Generation = Generation::V9;
     /// The `level.txt` key.
     pub const KEY: &'static str = "worldgen";
 
@@ -153,6 +161,7 @@ impl Generation {
             Some(Ok(6)) => Generation::V6,
             Some(Ok(7)) => Generation::V7,
             Some(Ok(8)) => Generation::V8,
+            Some(Ok(9)) => Generation::V9,
             Some(_) => {
                 log::warn!("unknown world generation {value:?}; using {:?}", Generation::LATEST);
                 Generation::LATEST
@@ -2679,6 +2688,7 @@ mod tests {
         assert_eq!(Generation::from_prop(Some("6")), Generation::V6);
         assert_eq!(Generation::from_prop(Some("7")), Generation::V7);
         assert_eq!(Generation::from_prop(Some("8")), Generation::V8);
+        assert_eq!(Generation::from_prop(Some("9")), Generation::V9);
         assert_eq!(Generation::from_prop(Some("99")), Generation::LATEST);
         assert_eq!(Generation::from_prop(Some(&Generation::LATEST.number().to_string())), Generation::LATEST);
         assert_eq!(Generator::new(1).generation, Generation::LATEST);
