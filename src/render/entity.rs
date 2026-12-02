@@ -1,11 +1,14 @@
 //! Entity pass: every mob's plain boxes in one instanced draw (the vertex
-//! shader expands each [`BoxInstance`] into its faces), then the textured,
-//! translucent and flat geometry from a per-frame buffer of camera-relative
-//! triangles. Both are built by `crate::entity::model`.
+//! shader expands each [`BoxInstance`] into its faces), then (v1.2 Track
+//! 10) every textured mob box from the mob atlas in a second, unculled
+//! instanced draw ([`SkinnedBox`]), then the textured, translucent and flat
+//! geometry from a per-frame buffer of camera-relative triangles. All are
+//! built by `crate::entity::model`.
 
 use super::{DEPTH_FORMAT, Renderer};
 
 pub use crate::entity::model::EntityVertex;
+use crate::entity::model::skins::SkinnedBox;
 use crate::entity::model::{BOX_VERTICES, BoxInstance, EntityMesh};
 
 pub(super) struct EntityPass {
@@ -34,6 +37,16 @@ pub(super) struct EntityPass {
     glow_buffer: wgpu::Buffer,
     glow_capacity: usize,
     glow_count: u32,
+    /// v1.2 Track 10: textured boxes from the mob atlas, one instanced
+    /// draw without culling (`entityCutoutNoCull`), and their glow mask.
+    skinned: wgpu::RenderPipeline,
+    skinned_buffer: wgpu::Buffer,
+    skinned_capacity: usize,
+    skinned_count: u32,
+    mask_skinned: wgpu::RenderPipeline,
+    glow_skinned_buffer: wgpu::Buffer,
+    glow_skinned_capacity: usize,
+    glow_skinned_count: u32,
 }
 
 impl EntityPass {
@@ -47,16 +60,29 @@ impl EntityPass {
     ) -> Self {
         let skin_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("humanoid skin layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                    view_dimension: wgpu::TextureViewDimension::D2Array,
-                    multisampled: false,
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                // v1.2 Track 10: the mob atlas.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+            ],
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("entity pipeline layout"),
@@ -86,13 +112,41 @@ impl EntityPass {
             wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: Some(64) },
             texture.size(),
         );
+        // v1.2 Track 10: the mob atlas, painted once at startup.
+        let atlas = {
+            use crate::entity::model::skins::{ATLAS_H, ATLAS_W, atlas};
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("mob atlas"),
+                size: wgpu::Extent3d { width: ATLAS_W as u32, height: ATLAS_H as u32, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            queue.write_texture(
+                texture.as_image_copy(),
+                atlas(),
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(ATLAS_W as u32 * 4),
+                    rows_per_image: Some(ATLAS_H as u32),
+                },
+                texture.size(),
+            );
+            texture.create_view(&Default::default())
+        };
         let skin = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("humanoid skin"),
             layout: &skin_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&texture.create_view(&Default::default())),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&texture.create_view(&Default::default())),
+                },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&atlas) },
+            ],
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("entity shader"),
@@ -113,65 +167,35 @@ impl EntityPass {
                 5 => Unorm8x4, 6 => Unorm8x4, 7 => Unorm8x4, 8 => Unorm8x4
             ],
         };
+        let skinned_instances = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<SkinnedBox>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &wgpu::vertex_attr_array![
+                0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32x4,
+                6 => Uint32x4, 7 => Unorm8x4, 8 => Unorm8x4, 9 => Unorm8x4, 10 => Unorm8x4
+            ],
+        };
         let make = |label, entry_point, buffer, depth_write, blend| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some(entry_point),
-                    compilation_options: Default::default(),
-                    buffers: &[Some(buffer)],
-                },
-                primitive: wgpu::PrimitiveState { cull_mode: Some(wgpu::Face::Back), ..Default::default() },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: DEPTH_FORMAT,
-                    depth_write_enabled: Some(depth_write),
-                    depth_compare: Some(wgpu::CompareFunction::Greater),
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                multisample: Default::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some("fs_main"),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState { format, blend, write_mask: wgpu::ColorWrites::ALL })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
+            Self::pipeline(device, &layout, &shader, format, label, entry_point, buffer, depth_write, blend, true)
         };
-        let make_mask = |label, entry_point, buffer| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some(entry_point),
-                    compilation_options: Default::default(),
-                    buffers: &[Some(buffer)],
-                },
-                primitive: Default::default(),
-                depth_stencil: None,
-                multisample: Default::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some("fs_mask"),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: super::outline::MASK_FORMAT,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
+        let make_mask =
+            |label, entry_point, buffer| Self::mask_pipeline(device, &layout, &shader, label, entry_point, buffer);
         let mask_boxes = make_mask("glow mask boxes", "vs_box", instances.clone());
         let mask_verts = make_mask("glow mask", "vs_main", vertices.clone());
+        let mask_skinned = make_mask("glow mask skinned boxes", "vs_skinned", skinned_instances.clone());
         let boxes = make("entity boxes", "vs_box", instances, true, None);
+        let skinned = Self::pipeline(
+            device,
+            &layout,
+            &shader,
+            format,
+            "entity skinned boxes",
+            "vs_skinned",
+            skinned_instances,
+            true,
+            None,
+            false,
+        );
         let pipeline = make("entities", "vs_main", vertices.clone(), true, None);
         let translucent =
             make("translucent entities", "vs_main", vertices, false, Some(wgpu::BlendState::ALPHA_BLENDING));
@@ -197,12 +221,101 @@ impl EntityPass {
             glow_buffer: Self::create_buffer(device, "glow vertices", 256 * std::mem::size_of::<EntityVertex>()),
             glow_capacity: 256,
             glow_count: 0,
+            skinned,
+            skinned_buffer: Self::create_buffer(device, "skinned boxes", 256 * std::mem::size_of::<SkinnedBox>()),
+            skinned_capacity: 256,
+            skinned_count: 0,
+            mask_skinned,
+            glow_skinned_buffer: Self::create_buffer(device, "glow skinned", 64 * std::mem::size_of::<SkinnedBox>()),
+            glow_skinned_capacity: 64,
+            glow_skinned_count: 0,
         }
+    }
+
+    /// An entity pipeline; `cull` drops back faces (all but the textured
+    /// boxes, which Java draws with `entityCutoutNoCull`).
+    #[allow(clippy::too_many_arguments)]
+    fn pipeline(
+        device: &wgpu::Device,
+        layout: &wgpu::PipelineLayout,
+        shader: &wgpu::ShaderModule,
+        format: wgpu::TextureFormat,
+        label: &str,
+        entry_point: &str,
+        buffer: wgpu::VertexBufferLayout<'_>,
+        depth_write: bool,
+        blend: Option<wgpu::BlendState>,
+        cull: bool,
+    ) -> wgpu::RenderPipeline {
+        let cull_mode = cull.then_some(wgpu::Face::Back);
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(label),
+            layout: Some(layout),
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some(entry_point),
+                compilation_options: Default::default(),
+                buffers: &[Some(buffer)],
+            },
+            primitive: wgpu::PrimitiveState { cull_mode, ..Default::default() },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(depth_write),
+                depth_compare: Some(wgpu::CompareFunction::Greater),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState { format, blend, write_mask: wgpu::ColorWrites::ALL })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    }
+
+    /// A Glowing mask pipeline (no depth, no culling) for `entry_point`.
+    fn mask_pipeline(
+        device: &wgpu::Device,
+        layout: &wgpu::PipelineLayout,
+        shader: &wgpu::ShaderModule,
+        label: &str,
+        entry_point: &str,
+        buffer: wgpu::VertexBufferLayout<'_>,
+    ) -> wgpu::RenderPipeline {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(label),
+            layout: Some(layout),
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some(entry_point),
+                compilation_options: Default::default(),
+                buffers: &[Some(buffer)],
+            },
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some("fs_mask"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: super::outline::MASK_FORMAT,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
     }
 
     /// Whether any glowing entity is in this frame's geometry.
     pub(super) fn glowing(&self) -> bool {
-        self.glow_box_count > 0 || self.glow_count > 0
+        self.glow_box_count > 0 || self.glow_count > 0 || self.glow_skinned_count > 0
     }
 
     /// Draws the glowing entities into the outline mask.
@@ -212,6 +325,11 @@ impl EntityPass {
             pass.set_pipeline(&self.mask_boxes);
             pass.set_vertex_buffer(0, self.glow_box_buffer.slice(..));
             pass.draw(0..BOX_VERTICES, 0..self.glow_box_count);
+        }
+        if self.glow_skinned_count > 0 {
+            pass.set_pipeline(&self.mask_skinned);
+            pass.set_vertex_buffer(0, self.glow_skinned_buffer.slice(..));
+            pass.draw(0..BOX_VERTICES, 0..self.glow_skinned_count);
         }
         if self.glow_count > 0 {
             pass.set_pipeline(&self.mask_verts);
@@ -235,6 +353,12 @@ impl EntityPass {
             pass.set_bind_group(2, &self.skin, &[]);
             pass.set_vertex_buffer(0, self.box_buffer.slice(..));
             pass.draw(0..BOX_VERTICES, 0..self.box_count);
+        }
+        if self.skinned_count > 0 {
+            pass.set_pipeline(&self.skinned);
+            pass.set_bind_group(2, &self.skin, &[]);
+            pass.set_vertex_buffer(0, self.skinned_buffer.slice(..));
+            pass.draw(0..BOX_VERTICES, 0..self.skinned_count);
         }
         if self.count == 0 {
             return;
@@ -270,6 +394,21 @@ impl Renderer {
             self.queue.write_buffer(&e.box_buffer, 0, bytemuck::cast_slice(boxes));
         }
         e.box_count = boxes.len() as u32;
+        // v1.2 Track 10: the textured boxes, and the glowing ones.
+        let device = &self.device;
+        let upload = |list: &[SkinnedBox], buffer: &mut wgpu::Buffer, capacity: &mut usize, label: &str| {
+            if list.len() > *capacity {
+                *capacity = list.len().next_power_of_two();
+                *buffer = EntityPass::create_buffer(device, label, *capacity * std::mem::size_of::<SkinnedBox>());
+            }
+            if !list.is_empty() {
+                self.queue.write_buffer(buffer, 0, bytemuck::cast_slice(list));
+            }
+            list.len() as u32
+        };
+        e.skinned_count = upload(mesh.skinned(), &mut e.skinned_buffer, &mut e.skinned_capacity, "skinned boxes");
+        e.glow_skinned_count =
+            upload(mesh.glow_skinned(), &mut e.glow_skinned_buffer, &mut e.glow_skinned_capacity, "glow skinned");
         // v0.18 Track 6: the mesh keeps its blended triangles (slime shells,
         // ground shadows) in their own list, so both go up as they are and
         // the translucent pipeline draws the second range.
@@ -318,5 +457,38 @@ impl Renderer {
             self.queue.write_buffer(&e.glow_buffer, 0, bytemuck::cast_slice(glow));
         }
         e.glow_count = glow.len() as u32;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// v1.2 Track 10: the mob atlas as a review sheet, at twice its size
+    /// on a grey checkerboard (so the cut-outs show), written to
+    /// `VC_MOB_ATLAS_SHEET`. Run with `--ignored`.
+    #[test]
+    #[ignore]
+    fn mob_atlas_sheet() {
+        use crate::entity::model::skins::{ATLAS_H, ATLAS_W, atlas};
+        let Ok(path) = std::env::var("VC_MOB_ATLAS_SHEET") else { return };
+        let (w, h) = (ATLAS_W * 2, ATLAS_H * 2);
+        let mut img = vec![0u8; w * h * 4];
+        let atlas = atlas();
+        for y in 0..h {
+            for x in 0..w {
+                let back = if (x / 8 + y / 8) % 2 == 0 { 92u32 } else { 108 };
+                let i = ((y / 2) * ATLAS_W + x / 2) * 4;
+                let a = u32::from(atlas[i + 3]);
+                let o = (y * w + x) * 4;
+                for c in 0..3 {
+                    img[o + c] = ((u32::from(atlas[i + c]) * a + back * (255 - a)) / 255) as u8;
+                }
+                img[o + 3] = 255;
+            }
+        }
+        let file = std::fs::File::create(path).unwrap();
+        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w as u32, h as u32);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header().unwrap().write_image_data(&img).unwrap();
     }
 }

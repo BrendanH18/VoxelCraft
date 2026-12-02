@@ -253,6 +253,15 @@ impl Game {
                     mob.set_rabbit_variant(v as u8);
                 }
             }
+            // v1.2 Track 10: a zombie nautilus's variant (`warm` is the
+            // coral one), for the capture scenes.
+            if let Some((_, spec)) = villagers.iter().find(|(at, _)| *at == i)
+                && let Some(mob) =
+                    self.mobs.entities.mobs.last_mut().filter(|m| m.kind == entity::MobKind::ZombieNautilus)
+                && let Some(mount) = mob.mount.as_mut()
+            {
+                mount.variant = u8::from(spec == "warm");
+            }
             // R11c: a tame cat sitting or lying, for the capture scenes.
             if let Some((_, spec)) = villagers.iter().find(|(at, _)| *at == i)
                 && matches!(spec.as_str(), "sitting" | "lying")
