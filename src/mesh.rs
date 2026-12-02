@@ -2716,6 +2716,35 @@ mod tests {
         check_java_faces(&mesh, &fixture["j_tripwires"][&label], &label);
     }
 
+    /// v1.1 Track 7 (FOO-04b): Java 26.3 has one `tripwire` texture, and its
+    /// detached string models (`tripwire_n` and the rest) sample rows 4-6
+    /// of it while the attached ones (`tripwire_attached_*`) sample rows
+    /// 6-8; every string state draws its own rows, and the texture's two
+    /// strings differ (R6b's art: loose, then taut).
+    #[test]
+    fn tripwire_strings_sample_their_attached_or_detached_rows() {
+        for attached in [false, true] {
+            let rows = if attached { 6.0..=8.0 } else { 4.0..=6.0 };
+            for bits in 0..16 {
+                let row = super::java_uv::J_TRIPWIRES[usize::from(attached) * 16 + bits];
+                assert!(!row.is_empty());
+                for &id in row {
+                    let face = super::java_uv::jface(id);
+                    for k in 0..4 {
+                        let v = face.tex_uv(k)[1] * 16.0;
+                        assert!(rows.contains(&v), "attached={attached} bits {bits}: v {v}");
+                    }
+                }
+            }
+        }
+        let tex = crate::content::model_art::TRIPWIRE;
+        let row = |y: usize| (0..16).map(|x| crate::content::model_art::pixel(tex, x, y)).collect::<Vec<_>>();
+        for y in [4, 5, 6, 7] {
+            assert!(row(y).iter().all(|p| p[3] == 255), "row {y} is drawn");
+        }
+        assert_ne!((row(4), row(5)), (row(6), row(7)), "the loose and taut strings differ");
+    }
+
     /// v1.0 second gap round R6: the item models that are Java's unturned
     /// block models take the baked faces: the anvil's, grindstone's,
     /// lectern's, stonecutter's, lightning rod's, piston's and observer's.
