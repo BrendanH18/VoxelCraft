@@ -5,20 +5,25 @@
 //! kept, and the world reopens from its records with its blocks, chest,
 //! mobs and dropped stack. A second run finds every record current and
 //! skips it, as Java skips chunks already at the current data version.
+//!
+//! v1.1 Track 1 (#129): Cancel while a migration writes waits for its
+//! transaction, starts no later dimension and releases the session lock.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use glam::IVec3;
 use serde_json::Value;
 use voxelcraft::entity::{Entities, MobKind};
 use voxelcraft::inventory::Stack;
 use voxelcraft::item::Item;
-use voxelcraft::optimize::{self, Progress, Stage};
+use voxelcraft::optimize::{self, Checkpoint, Progress, Stage};
 use voxelcraft::world::region::{REGION_DIR, RegionStore};
 use voxelcraft::world::storage::{SavedChunks, Storage};
-use voxelcraft::world::terrain::Generator;
+use voxelcraft::world::terrain::{Dimension, Generator};
 use voxelcraft::world::{GENERATION_KEY, REGION_KEY, World};
 
 const RELEASES: [&str; 11] =
@@ -180,5 +185,132 @@ fn a_world_open_elsewhere_is_not_touched_and_cancel_stops_between_chunks() {
     }
     assert_eq!(progress.stage(), Stage::Finished);
     assert!(progress.converted() > 0);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The fixture of a v0.18 world with its Nether and End in `chunks.bin`
+/// (the Overworld has none), copied to a disposable folder.
+fn copy_dimensions(what: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("voxelcraft-optimize-{what}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    copy_dir(&fixtures().join("dimensions-v0.18/world"), &dir);
+    dir
+}
+
+/// A dimension's files as the fixture has them.
+fn fixture_bytes(d: &str, file: &str) -> Vec<u8> {
+    std::fs::read(fixtures().join("dimensions-v0.18/world").join(d).join(file)).unwrap()
+}
+
+/// v1.1 Track 1 (#129): Cancel pressed while the Nether's migration has its
+/// records, level file and `chunks.bin` retirement in flight. The job
+/// finishes that transaction (Java's `RegionStorageUpgrader` stops between
+/// region files, never inside one) and holds the world until then; then it
+/// stops as canceled, releases the session lock and never begins the End.
+/// The Nether reopens from its records; the End is untouched, and a later
+/// run moves it.
+#[test]
+fn cancel_while_a_migration_writes_finishes_it_and_starts_no_later_dimension() {
+    let dir = copy_dimensions("cancel-writing");
+    let nether = Storage::new(dir.join("nether"));
+    let before = nether.load_chunks().unwrap();
+    let level = nether.load_level().unwrap();
+    assert!(!before.is_empty());
+
+    let (seen_tx, seen) = mpsc::channel();
+    let (go, go_rx) = mpsc::channel::<()>();
+    let go_rx = Mutex::new(go_rx);
+    let progress = Arc::new(Progress::default());
+    progress.set_hook(Box::new(move |at| {
+        let _ = seen_tx.send(at);
+        if at == Checkpoint::Committing(Dimension::Nether) {
+            // Paused with the writes queued, until the test says go.
+            let _ = go_rx.lock().unwrap().recv_timeout(Duration::from_secs(60));
+        }
+    }));
+    let job = optimize::start_with(dir.clone(), false, progress);
+    let mut reached = Vec::new();
+    while reached.last() != Some(&Checkpoint::Committing(Dimension::Nether)) {
+        reached.push(seen.recv_timeout(Duration::from_secs(60)).expect("the Nether's migration begins"));
+    }
+    assert_eq!(
+        reached,
+        [
+            Checkpoint::Dimension(Dimension::Overworld),
+            Checkpoint::Dimension(Dimension::Nether),
+            Checkpoint::Committing(Dimension::Nether),
+        ]
+    );
+
+    job.cancel();
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(!job.finished(), "the job is still finishing its transaction");
+    assert!(Storage::new(&dir).locked_elsewhere(), "and holds the world");
+    go.send(()).unwrap();
+    job.wait();
+    assert_eq!(job.stage(), Stage::Canceled);
+    assert!(!Storage::new(&dir).locked_elsewhere(), "the session lock is released");
+    let held = Storage::new(&dir).lock().expect("the world opens");
+    assert_eq!(seen.try_iter().collect::<Vec<_>>(), [], "no later dimension began");
+
+    // The Nether's transaction is whole: every chunk in a record, the level
+    // file rewritten (the old one kept) and chunks.bin retired unchanged.
+    assert_eq!(job.converted(), before.len());
+    assert!(!dir.join("nether/chunks.bin").exists());
+    assert_eq!(std::fs::read(dir.join("nether/chunks.bin_old")).unwrap(), fixture_bytes("nether", "chunks.bin"));
+    assert_eq!(nether.load_level_old().unwrap().props, level.props);
+    let migrated = nether.load_level().unwrap();
+    assert_eq!(migrated.props[REGION_KEY], "", "the level file holds no chunk");
+    let (store, damage) = RegionStore::open(dir.join("nether").join(REGION_DIR), false).unwrap();
+    assert!(damage.is_empty());
+    for (p, c) in &before {
+        let blocks = store.read(*p).and_then(|r| r.blocks).unwrap_or_else(|| panic!("chunk {p}'s record"));
+        for i in (0..32 * 32 * 32).step_by(7) {
+            let (x, y, z) = (i % 32, i / 1024, i / 32 % 32);
+            assert_eq!(blocks.get(x, y, z), c.get(x, y, z), "chunk {p}");
+        }
+    }
+    drop(store);
+
+    // The End wasn't begun.
+    assert_eq!(std::fs::read(dir.join("end/chunks.bin")).unwrap(), fixture_bytes("end", "chunks.bin"));
+    assert_eq!(std::fs::read(dir.join("end/level.txt")).unwrap(), fixture_bytes("end", "level.txt"));
+    assert!(!dir.join("end").join(REGION_DIR).exists());
+
+    // Optimizing again moves the End, and finds the Nether's records current.
+    drop(held);
+    let again = run(&dir, false);
+    assert_eq!(again.stage(), Stage::Finishing);
+    assert!(!dir.join("end/chunks.bin").exists() && dir.join("end/chunks.bin_old").exists());
+    assert_eq!(nether.load_level().unwrap().props, migrated.props, "the Nether isn't rewritten");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// v1.1 Track 1 (#129): Cancel before a migration's first write (here as
+/// the Nether begins) writes nothing: its chunks.bin, level file and the
+/// End stay as they were, and the lock is released.
+#[test]
+fn cancel_before_a_migration_writes_leaves_the_dimension_unchanged() {
+    let dir = copy_dimensions("cancel-before");
+    let progress = Arc::new(Progress::default());
+    let weak = Arc::downgrade(&progress);
+    progress.set_hook(Box::new(move |at| {
+        assert_ne!(at, Checkpoint::Committing(Dimension::Nether), "no write begins after Cancel");
+        if at == Checkpoint::Dimension(Dimension::Nether)
+            && let Some(p) = weak.upgrade()
+        {
+            p.cancel();
+        }
+    }));
+    let job = optimize::start_with(dir.clone(), false, progress);
+    job.wait();
+    assert_eq!(job.stage(), Stage::Canceled);
+    assert_eq!(job.converted() + job.skipped(), 0);
+    assert!(!Storage::new(&dir).locked_elsewhere());
+    for d in ["nether", "end"] {
+        assert_eq!(std::fs::read(dir.join(d).join("chunks.bin")).unwrap(), fixture_bytes(d, "chunks.bin"), "{d}");
+        assert_eq!(std::fs::read(dir.join(d).join("level.txt")).unwrap(), fixture_bytes(d, "level.txt"), "{d}");
+        assert!(!dir.join(d).join(REGION_DIR).exists(), "{d}");
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }
