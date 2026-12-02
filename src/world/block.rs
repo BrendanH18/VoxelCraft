@@ -399,7 +399,7 @@ pub mod tex {
         ];
         // v0.15 Track D's frosted ice (layers 4000..4004) and Track F's
         // explorer maps (4056..4066) set the count.
-        const ENDS2: [u32; 9] = [
+        const ENDS2: [u32; 10] = [
             super::super::frosted_ice::TEX_END as u32,
             super::super::explorer_maps::TEX_END as u32,
             // v0.16 Track A (layers 529..541), and R8b's gateway beam (541).
@@ -416,6 +416,8 @@ pub mod tex {
             crate::content::model_art::TEX_END as u32,
             // v1.0 second gap round R7c: the dappled forest's tint (4352..).
             DAPPLED_END as u32,
+            // v1.1 Track 7: the conduit wind's other 21 frames (4480..4732).
+            super::super::conduit::WIND_FRAMES_END as u32,
         ];
         let mut max = 0;
         let mut i = 0;

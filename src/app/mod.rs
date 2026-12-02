@@ -2864,7 +2864,7 @@ impl Game {
             verts,
         );
         crate::entity::model::build_beacon_beams(&self.world, camera, scene.time, draw, verts);
-        crate::entity::model::build_conduits(&self.world, camera, forward, draw, verts);
+        crate::entity::model::build_conduits(&self.world, camera, forward, scene.time, draw, verts);
         // R15d (AUT-04c): `LecternRenderer`'s book.
         crate::entity::model::build_lectern_books(&self.world, camera, draw, verts);
         crate::entity::model::build_spawner_displays(&self.world, camera, alpha, draw, verts);

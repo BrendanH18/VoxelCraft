@@ -56,6 +56,78 @@ pub const TEX_END: u16 = 1010;
 // Inside Track F's reservations: states 30848–30975, layers 989–1028.
 const _: () = assert!(FIRST >= 30848 && LAST <= 30975 && SHELL_TEX >= 989 && TEX_END <= 1029);
 
+/// v1.1 Track 7: Java's `wind.png` and `wind_vertical.png` are 22 frames
+/// of 64 × 32 (`wind.png.mcmeta`: `frametime` 3, `height` 32, no
+/// interpolation); frame 0 is [`WIND_TEX`] and [`WIND_VERTICAL_TEX`], and
+/// the other 21 of each follow here, each frame's six used 16 × 16 tiles
+/// ([`WIND_USED_TILES`]; the top row's first and last are unused, as in
+/// Java's layout), the wind's frames then the vertical wind's, on Track 7's
+/// layers 4480–4731.
+pub const WIND_FRAMES_TEX: u16 = 4480;
+pub const WIND_FRAMES: u16 = 22;
+/// Client ticks a wind frame shows (`frametime`).
+pub const WIND_FRAME_TICKS: u32 = 3;
+/// The tiles of a 64 × 32 wind frame the box's faces sample, row by row.
+pub const WIND_USED_TILES: [u16; 6] = [1, 2, 4, 5, 6, 7];
+pub const WIND_FRAMES_END: u16 = WIND_FRAMES_TEX + 2 * (WIND_FRAMES - 1) * WIND_USED_TILES.len() as u16;
+// Track 7's reservation: layers 4480–4799.
+const _: () = assert!(WIND_FRAMES_TEX >= 4480 && WIND_FRAMES_END <= 4800);
+
+/// The layer of tile `tile` (0..8, row by row) of frame `frame` of the wind
+/// (`vertical`: the vertical wind's). An unused tile answers with frame
+/// 0's, which is clear.
+pub fn wind_layer(vertical: bool, frame: u16, tile: u16) -> u16 {
+    let first = if vertical { WIND_VERTICAL_TEX } else { WIND_TEX };
+    let frame = frame % WIND_FRAMES;
+    match WIND_USED_TILES.iter().position(|&t| t == tile) {
+        Some(used) if frame > 0 => {
+            WIND_FRAMES_TEX + (u16::from(vertical) * (WIND_FRAMES - 1) + frame - 1) * 6 + used as u16
+        }
+        _ => first + tile,
+    }
+}
+
+/// The frame Java's animated wind shows `ticks` client ticks in.
+pub fn wind_frame(ticks: u64) -> u16 {
+    (ticks / u64::from(WIND_FRAME_TICKS) % u64::from(WIND_FRAMES)) as u16
+}
+
+/// A texel of [`WIND_FRAMES_TEX`]'s layers.
+pub fn wind_frame_pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
+    let i = layer - WIND_FRAMES_TEX;
+    let (slot, used) = (i / 6, usize::from(i % 6));
+    let vertical = slot >= WIND_FRAMES - 1;
+    let frame = slot % (WIND_FRAMES - 1) + 1;
+    wind_pixel(vertical, frame, usize::from(WIND_USED_TILES[used]), x, y)
+}
+
+/// A texel of tile `tile` of the wind's frame `frame`: three pale gusts
+/// across each face, drifting a face's width over the 22 frames so the
+/// loop closes, their dashes sliding along them twice as fast; the
+/// vertical wind's run the other way. Original art in Java's layout.
+fn wind_pixel(vertical: bool, frame: u16, tile: usize, x: usize, y: usize) -> [u8; 4] {
+    const CLEAR: [u8; 4] = [0, 0, 0, 0];
+    if tile == 0 || tile == 3 {
+        return CLEAR;
+    }
+    let grain = ((x * 5 + y * 11 + (x ^ y) * 3) % 7) as u8 * 4;
+    let (a, b) = if vertical { (y, x) } else { (x, y) };
+    let drift = f32::from(frame) * 16.0 / f32::from(WIND_FRAMES);
+    let slide = (drift * 2.0).round() as usize;
+    for k in 0..3 {
+        let row = (k as f32 * 16.0 / 3.0 + tile as f32 * 5.0 + drift).rem_euclid(16.0);
+        let off = (b as f32 + 0.5 - row).rem_euclid(16.0);
+        if off.min(16.0 - off) >= 0.5 {
+            continue;
+        }
+        let along = (a + slide + k * 5 + tile * 3) % 16;
+        if along % 8 < 5 {
+            return [220, 240, 238, (180 + grain) | 0x80];
+        }
+    }
+    CLEAR
+}
+
 /// `Blocks.CONDUIT`: `strength(3.0F)`.
 pub const HARDNESS: f32 = 3.0;
 /// `lightLevel(state -> 15)`.
@@ -426,16 +498,10 @@ fn model_pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
             [226, 236, 230, 255]
         };
     }
-    // The wind: pale gusts across the six 16 × 16 faces (the top row's
-    // first and last tiles are unused, as in Java's layout); the vertical
-    // wind's run the other way.
+    // The wind's first frame: pale gusts across the six 16 × 16 faces (the
+    // top row's first and last tiles are unused, as in Java's layout); the
+    // vertical wind's run the other way (v1.1 Track 7: [`wind_pixel`]).
     let vertical = layer >= WIND_VERTICAL_TEX;
     let tile = (layer - if vertical { WIND_VERTICAL_TEX } else { WIND_TEX }) as usize;
-    if tile == 0 || tile == 3 {
-        return CLEAR;
-    }
-    let (a, b) = if vertical { (y, x) } else { (x, y) };
-    let wave = (b + tile * 3 + (a / 4) % 3) % 6;
-    let gust = wave == 0 && !(a * 7 + b * 3 + tile).is_multiple_of(5);
-    if gust { [220, 240, 238, (180 + grain) | 0x80] } else { CLEAR }
+    wind_pixel(vertical, 0, tile, x, y)
 }

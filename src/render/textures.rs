@@ -154,6 +154,10 @@ pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
     if (crate::world::conduit::SHELL_TEX..crate::world::conduit::TEX_END).contains(&layer) {
         return crate::world::conduit::pixel(layer, x, y);
     }
+    // v1.1 Track 7: the conduit wind's other 21 frames.
+    if (crate::world::conduit::WIND_FRAMES_TEX..crate::world::conduit::WIND_FRAMES_END).contains(&layer) {
+        return crate::world::conduit::wind_frame_pixel(layer, x, y);
+    }
     if (crate::world::beacon::GLASS_TEX..crate::world::beacon::TEX_END).contains(&layer) {
         return crate::world::beacon::pixel(layer, x, y);
     }
