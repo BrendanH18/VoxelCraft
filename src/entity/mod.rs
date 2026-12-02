@@ -2157,9 +2157,6 @@ impl Entities {
             }
             mob.set_size(1 << exponent);
         }
-        if let Some(p) = &mut mob.phantom {
-            p.start_circle(&mut self.rng);
-        }
         nether::on_spawn(&mut mob, &mut self.rng);
         // v0.15 Track E: raid witches carry the raider state; natural
         // witches can't join raids (`Raider.finalizeSpawn`).
