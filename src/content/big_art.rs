@@ -59,8 +59,8 @@ pub const fn gpu_bytes() -> usize {
 
 const CLEAR: [u8; 4] = [0; 4];
 
-fn grain(index: u16, x: usize, y: usize, salt: u64) -> f32 {
-    crate::world::noise::hash_f(x as i32, y as i32, index as i32, 0x5164 ^ salt)
+fn grain(index: u16, x: usize, y: usize, stream: u64) -> f32 {
+    crate::world::noise::hash_f(x as i32, y as i32, index as i32, 0x5164 ^ stream)
 }
 
 fn shade(c: [u8; 3], f: f32) -> [u8; 4] {
@@ -85,39 +85,39 @@ pub fn pixel(index: u16, x: usize, y: usize) -> [u8; 4] {
 /// Planks laid across a board `w` by `h` texels, `(x, y)` inside it: a
 /// darker frame, three boards split by seams, grain streaks along each
 /// board and the odd knot.
-fn board(index: u16, c: [u8; 3], x: usize, y: usize, w: usize, h: usize, salt: u64) -> [u8; 4] {
+fn board(index: u16, c: [u8; 3], x: usize, y: usize, w: usize, h: usize, stream: u64) -> [u8; 4] {
     if x == 0 || y == 0 || x + 1 == w || y + 1 == h {
         let corner = (x == 0 || x + 1 == w) && (y == 0 || y + 1 == h);
-        return shade(c, if corner { 0.66 } else { 0.74 } + grain(index, x, y, salt) * 0.06);
+        return shade(c, if corner { 0.66 } else { 0.74 } + grain(index, x, y, stream) * 0.06);
     }
     // Board rows inside the frame, three boards of near-equal height.
     let row = (y - 1) * 3 / (h - 2);
     let seam = y > 1 && (y - 2) * 3 / (h - 2) != row;
     if seam {
-        return shade(c, 0.8 + grain(index, x, y, salt + 1) * 0.04);
+        return shade(c, 0.8 + grain(index, x, y, stream + 1) * 0.04);
     }
     // Streaks: runs along the board, offset per board.
-    let run = grain(index, (x + row * 7) / 5, y, salt + 2);
+    let run = grain(index, (x + row * 7) / 5, y, stream + 2);
     let streak = run > 0.72;
     let knot = {
-        let kx = 4 + (grain(index, row, 0, salt + 3) * (w - 8) as f32) as usize;
+        let kx = 4 + (grain(index, row, 0, stream + 3) * (w - 8) as f32) as usize;
         let ky = 1 + row * (h - 2) / 3 + (h - 2) / 6;
-        y == ky && x.abs_diff(kx) <= 1 && grain(index, row, 1, salt + 4) > 0.45
+        y == ky && x.abs_diff(kx) <= 1 && grain(index, row, 1, stream + 4) > 0.45
     };
     let f = if knot {
         0.72
     } else if streak {
         0.88
     } else {
-        0.95 + grain(index, x, y, salt + 5) * 0.08
+        0.95 + grain(index, x, y, stream + 5) * 0.08
     };
     shade(c, f)
 }
 
 /// Vertical grain down a post or a bar's end, `(x, y)` inside it.
-fn post(index: u16, c: [u8; 3], x: usize, y: usize, salt: u64) -> [u8; 4] {
-    let line = grain(index, x, y / 4, salt) > 0.7;
-    shade(c, if line { 0.62 } else { 0.7 + grain(index, x, y, salt + 1) * 0.08 })
+fn post(index: u16, c: [u8; 3], x: usize, y: usize, stream: u64) -> [u8; 4] {
+    let line = grain(index, x, y / 4, stream) > 0.7;
+    shade(c, if line { 0.62 } else { 0.7 + grain(index, x, y, stream + 1) * 0.08 })
 }
 
 /// `<wood>_sign`.
