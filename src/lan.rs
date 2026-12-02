@@ -23,7 +23,10 @@ use glam::IVec3;
 /// It also adds the Book packet (issue #97), before any release used 5.
 /// 6: desktop hosts send inventory changes separately from tick state.
 /// 8: v1.0 second gap round R7 (GEN-06): the Map packet carries map images.
-pub const PROTOCOL: u16 = 8;
+/// 9: v1.1 (still versioned 1.0.0): map markers carry banner names (Track 1),
+/// arrows their effect colours (Track 3), and the egg-crack particle kind
+/// (Track 4) is new, so a 1.0 peer is refused.
+pub const PROTOCOL: u16 = 9;
 pub const GAME_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const MAX_FRAME: usize = 256 * 1024;
 /// One inventory part per host tick leaves half the I/O budget for state and terrain.
