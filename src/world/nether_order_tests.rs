@@ -172,8 +172,7 @@ fn later_features_build_on_earlier_ones() {
 /// floors and the features follow.
 #[test]
 fn generation_7_dresses_each_biome_like_java() {
-    let g = NetherGen::new(2024);
-    assert_eq!(g.generation, Generation::V7);
+    let g = NetherGen::with_generation(2024, Generation::V7);
     let crimson = area(&g, NetherBiome::CrimsonForest);
     for b in [nb::CRIMSON_NYLIUM, nb::CRIMSON_STEM, nb::NETHER_WART_BLOCK, nb::CRIMSON_ROOTS, Block::GLOWSTONE] {
         assert!(count(&crimson, |c| c == b) > 0, "crimson forest has {}", b.name());

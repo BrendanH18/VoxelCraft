@@ -1119,8 +1119,10 @@ mod tests {
         }
     }
 
-    /// v1.1 Track 2: outside groves and snowy slopes, generation 8 is
-    /// generation 7 block for block.
+    /// v1.1 Track 2: outside groves and snowy slopes, generation 8's
+    /// surfaces are generation 7's block for block. Track 6's cave features
+    /// over their chunk's ores (GEN-02c) change cells underground, so the
+    /// comparison stops 8 blocks under each column's top.
     #[test]
     fn generation_8_matches_generation_7_elsewhere() {
         let v8 = Generator::with_generation(42, Dimension::Overworld, Generation::V8);
@@ -1141,9 +1143,17 @@ mod tests {
             for cy in Dimension::Overworld.chunk_rows() {
                 let p = IVec3::new(c.x, cy, c.y);
                 let (a, b) = (v8.generate(p), v7.generate(p));
-                let same = (0..CHUNK_SIZE)
-                    .all(|y| (0..CHUNK_SIZE).all(|z| (0..CHUNK_SIZE).all(|x| a.get(x, y, z) == b.get(x, y, z))));
-                assert!(same, "{target:?} chunk {p}");
+                for z in 0..CHUNK_SIZE {
+                    for x in 0..CHUNK_SIZE {
+                        let (wx, wz) = (p.x * CHUNK_SIZE_I + x as i32, p.z * CHUNK_SIZE_I + z as i32);
+                        let floor = v7.structure_column_v2(wx, wz).top(false) - 8;
+                        for y in 0..CHUNK_SIZE {
+                            if p.y * CHUNK_SIZE_I + y as i32 >= floor {
+                                assert_eq!(a.get(x, y, z), b.get(x, y, z), "{target:?} chunk {p} at {x},{y},{z}");
+                            }
+                        }
+                    }
+                }
             }
             checked += 1;
         }
