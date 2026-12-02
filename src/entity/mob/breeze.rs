@@ -1,7 +1,10 @@
 //! The breeze's fight activity (Java 26.3 `BreezeAi.initFightActivity`):
 //! `Shoot` (priority 1), `LongJump` (2), `ShootWhenStuck` (3) and `Slide`
 //! (4), with `BreezeAttackEntitySensor` choosing the nearest attackable
-//! player in its follow range. Idle breezes stroll at 0.6 speed.
+//! player in its follow range. v1.2 Track 2 (PRO-07): with no target the
+//! idle activity's `RunOne` (`DoNothing(20, 100)` or
+//! `RandomStroll.stroll(0.6)`) sets the walk target its
+//! `SlideToTargetSink(20, 40)` slides to.
 use super::super::breeze::{self as b, Pose};
 use super::*;
 
@@ -86,7 +89,7 @@ impl Mob {
     fn breeze_tick<W: MobWorld + ?Sized>(
         &mut self,
         w: &W,
-        _ctx: &Ctx,
+        ctx: &Ctx,
         target: Option<&super::super::Target>,
         rng: &mut Rng,
         events: &mut Vec<EntityEvent>,
@@ -112,8 +115,20 @@ impl Mob {
         }
         let s = self.breeze.as_mut().unwrap();
         s.whirl -= 1;
+        // v1.2 Track 2 (PRO-07): the idle activity's `SlideToTargetSink(20,
+        // 40)` (priority 2) walks `WALK_TARGET`, whether the fight's `Slide`
+        // or the idle stroll set it; the fight activity needs it absent, so
+        // a running slide holds the breeze in its idle activity.
+        if s.walk_target.is_some()
+            && s.pose == Pose::Standing
+            && let Some(wish) = self.breeze_slide_sink(w, target.is_some(), rng)
+        {
+            return wish;
+        }
+        let s = self.breeze.as_mut().unwrap();
         let Some(t) = target else {
-            // No fight: `StopAttackingIfTargetInvalid`, then idle strolling.
+            // No fight: `StopAttackingIfTargetInvalid`, then the idle
+            // activity.
             if s.pose != Pose::LongJumping {
                 s.pose = Pose::Standing;
             }
@@ -121,7 +136,17 @@ impl Mob {
             s.shoot_charging = 0;
             s.shoot_recovering = 0;
             s.jump_target = None;
-            s.walk_target = None;
+            // v1.2 Track 2 (PRO-07): the idle `RunOne` (priority 3):
+            // `DoNothing(20, 100)` or `RandomStroll.stroll(0.6)`, whose walk
+            // target the slide sink starts on the next tick.
+            if s.pose == Pose::Standing && s.walk_target.is_none() {
+                self.brain_movement(w, ctx, rng, super::brain_walk::Movement::BreezeIdle);
+                if let Some(walk) = self.walking.walk.take()
+                    && let super::brain_walk::WalkTo::Point(goal) = walk.to
+                {
+                    self.breeze_start_slide(goal, rng, events);
+                }
+            }
             return (None, 0.0);
         };
         let to_target = t.pos - pos;
@@ -214,20 +239,6 @@ impl Mob {
             return (None, 0.0);
         }
 
-        // A slide walking to its target (`SlideToTargetSink`).
-        if let Some(goal) = s.walk_target {
-            s.walk_left = s.walk_left.saturating_sub(1);
-            let arrived = (goal - pos).with_y(0.0).length_squared() <= 1.0;
-            if arrived || s.walk_left == 0 || !on_ground {
-                s.walk_target = None;
-                s.shoot = b::SHOOT_AFTER_SLIDE;
-            } else {
-                let speed = self.slide_speed();
-                return (self.pursue(w, goal, speed, true, true, rng), speed);
-            }
-        }
-        let s = self.breeze.as_mut().unwrap();
-
         // 1. Shoot.
         if s.pose == Pose::Standing
             && s.shoot > 0
@@ -307,14 +318,45 @@ impl Mob {
                     pos + d.normalize_or_zero() * DVec3::new(keep, 0.0, keep)
                 }
             });
-            let s = self.breeze.as_mut().unwrap();
-            s.walk_target = Some(goal);
-            s.walk_left = b::SLIDE_MIN + rng.next_int(b::SLIDE_MAX - b::SLIDE_MIN + 1);
-            // R16c: `SlideToTargetSink.start`'s `BREEZE_SLIDE` (1, 1).
-            events.push(EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::BreezeSlide), pos });
+            self.breeze_start_slide(goal, rng, events);
             let _ = eye;
         }
         (None, 0.0)
+    }
+
+    /// `WALK_TARGET` for the slide sink, which runs `min..=max` ticks.
+    /// R16c: `SlideToTargetSink.start`'s `BREEZE_SLIDE` (1, 1).
+    fn breeze_start_slide(&mut self, goal: DVec3, rng: &mut Rng, events: &mut Vec<EntityEvent>) {
+        let pos = self.pos;
+        let s = self.breeze.as_mut().unwrap();
+        s.walk_target = Some(goal);
+        s.walk_left = b::SLIDE_MIN + rng.next_int(b::SLIDE_MAX - b::SLIDE_MIN + 1);
+        events.push(EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::BreezeSlide), pos });
+    }
+
+    /// One tick of the running slide (`SlideToTargetSink`): `Some` while it
+    /// walks; at its end it erases the walk target and, with an attack
+    /// target, remembers `BREEZE_SHOOT` for 60 ticks (`stop`).
+    fn breeze_slide_sink<W: MobWorld + ?Sized>(
+        &mut self,
+        w: &W,
+        fighting: bool,
+        rng: &mut Rng,
+    ) -> Option<(Option<DVec3>, f64)> {
+        let (pos, on_ground) = (self.pos, self.on_ground);
+        let s = self.breeze.as_mut().unwrap();
+        let goal = s.walk_target?;
+        s.walk_left = s.walk_left.saturating_sub(1);
+        let arrived = (goal - pos).with_y(0.0).length_squared() <= 1.0;
+        if arrived || s.walk_left == 0 || !on_ground {
+            s.walk_target = None;
+            if fighting {
+                s.shoot = b::SHOOT_AFTER_SLIDE;
+            }
+            return None;
+        }
+        let speed = self.slide_speed();
+        Some((self.pursue(w, goal, speed, true, true, rng), speed))
     }
 }
 

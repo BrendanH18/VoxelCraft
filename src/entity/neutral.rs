@@ -76,8 +76,9 @@ impl Mob {
     fn neutral_angry(&self) -> bool {
         match self.kind {
             MobKind::Bee => self.bee.is_some_and(|s| s.anger > 0),
-            MobKind::Wolf | MobKind::Enderman | MobKind::ZombifiedPiglin => self.provoked > 0.0,
-            MobKind::IronGolem => self.angry_at_player(),
+            // v1.2 Track 2: the iron golem's `NeutralMob` timer, as the
+            // enderman's.
+            MobKind::Wolf | MobKind::Enderman | MobKind::ZombifiedPiglin | MobKind::IronGolem => self.provoked > 0.0,
             _ => false,
         }
     }
@@ -101,16 +102,14 @@ impl Mob {
             // R12d: the enderman's own (`hostile::enderman`): no last
             // attacker, no target, no mob anger target either.
             MobKind::Enderman => self.enderman_stop_being_angry(),
+            // v1.2 Track 2: the iron golem's is the same (`hostile::golem`).
+            MobKind::IronGolem => self.enderman_stop_being_angry(),
             MobKind::Wolf | MobKind::ZombifiedPiglin => {
                 self.angry_player = None;
                 self.provoked = 0.0;
                 // R11: `setLastHurtByMob(null)`, `setTarget(null)` and a mob
                 // anger target.
                 self.wolf_forget_anger();
-            }
-            MobKind::IronGolem => {
-                self.angry_player = None;
-                self.player_hit_left = 0.0;
             }
             _ => {}
         }
@@ -129,8 +128,9 @@ impl Mob {
             MobKind::Wolf => self.wolf_anger_timer(rng),
             // R12d: `Enderman.PERSISTENT_ANGER_TIME`, 20 to 39 seconds.
             MobKind::Enderman => self.enderman_anger_timer(rng),
+            // v1.2 Track 2: `IronGolem.PERSISTENT_ANGER_TIME`, the same.
+            MobKind::IronGolem => self.enderman_anger_timer(rng),
             MobKind::ZombifiedPiglin => self.provoked = self.provoked.max(super::mob::PIGLIN_ANGER_TIME),
-            MobKind::IronGolem => self.player_hit_left = self.player_hit_left.max(5.0),
             _ => {}
         }
     }
@@ -216,10 +216,6 @@ impl Entities {
                 let stamp = self.player_hurts;
                 self.mobs[index].wolf_hurt_by(super::mob::goals::Foe::Player(player), stamp);
             }
-            MobKind::IronGolem if !m.built => {
-                m.angry_player = Some(player);
-                m.neutral_universal = false;
-            }
             MobKind::ZombifiedPiglin => {
                 let at = m.pos;
                 self.anger_piglins(at, player);
@@ -245,7 +241,11 @@ impl Entities {
             // player on its own target table (`hostile::enderman`); R11d:
             // bees pick theirs in their own target selector
             // (`BeeBecomeAngryTargetGoal`, `mob::bee_goals`).
-            if !m.neutral_universal || !m.simulation_active || m.kind == MobKind::Enderman || m.kind == MobKind::Bee {
+            // v1.2 Track 2: so do iron golems (`hostile::golem`).
+            if !m.neutral_universal
+                || !m.simulation_active
+                || matches!(m.kind, MobKind::Enderman | MobKind::Bee | MobKind::IronGolem)
+            {
                 continue;
             }
             if !m.alive() || !m.angry_at_all_players() || m.anger_target().is_some() {

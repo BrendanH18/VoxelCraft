@@ -112,6 +112,8 @@ pub mod trident;
 pub mod undead_mounts;
 #[cfg(test)]
 mod v11_track4_tests;
+#[cfg(test)]
+mod v12_track2_tests;
 pub mod villager;
 mod villager_breeding;
 mod villager_gossip;
@@ -3571,9 +3573,6 @@ impl Entities {
         let kind = mob.kind;
         // v0.15 Track E: the killer a raid credits as a hero.
         mob.player_hit_by(owner);
-        if kind == MobKind::IronGolem && !self.neutral_universal_anger {
-            mob.angry_player = Some(owner);
-        }
         // `hurtServer`'s own push lands only with a full hit; the attack's
         // extra or sweep push with any hit that lands.
         let killed = mob.damage_knocked(damage, pushes[0], pushes[1].as_slice(), &mut self.rng);
@@ -3830,17 +3829,8 @@ impl Entities {
     /// gossip, and wild wolves, unbuilt iron golems and llamas turning on them.
     fn player_hurt_mob(&mut self, index: usize, owner: PlayerId, killed: bool) {
         self.note_villager_hurt(index, owner, killed);
-        let m = &mut self.mobs[index];
-        let retaliates = match m.kind {
-            // Under `universal_anger` these two take the hit through `neutral`.
-            // R11: a wolf answers through its `HurtByTargetGoal` (`mob::wolf`).
-            MobKind::Wolf => false,
-            MobKind::IronGolem => !m.built && !self.neutral_universal_anger,
-            _ => false,
-        };
-        if retaliates {
-            m.angry_player = Some(owner);
-        }
+        // R11: a wolf answers through its `HurtByTargetGoal` (`mob::wolf`);
+        // v1.2 Track 2: an iron golem through its own (`mob::hostile::golem`).
         // R11c: llamas and trader llamas answer through their
         // `LlamaHurtByTargetGoal` (`mob::llama`); a wandering trader's trader
         // llamas through `TraderLlamaDefendWanderingTraderGoal`.

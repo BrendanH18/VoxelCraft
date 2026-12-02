@@ -1678,11 +1678,16 @@ impl Entities {
                 MobKind::IronGolem | MobKind::SnowGolem | MobKind::TraderLlama => {
                     let mut saved = json!({
                     "identity":super::leash::save(m), "kind": m.kind.name(), "p": m.pos.to_array(), "yaw": m.yaw,
-                    "health": m.health, "effects":m.effects.serialize(), "built": m.built, "anger": m.player_hit_left, "anger_player":m.angry_player.map(|p|p.0), "trader": m.trader.as_ref().map(|t|t.save()),
+                    "health": m.health, "effects":m.effects.serialize(), "built": m.built, "anger": if m.kind == MobKind::IronGolem { m.provoked } else { m.player_hit_left }, "anger_player":m.angry_player.map(|p|p.0), "trader": m.trader.as_ref().map(|t|t.save()),
                     });
                     // Angry at every player (`universal_anger`); written only when set.
                     if m.neutral_universal {
                         saved["anger_all"] = json!(true);
+                    }
+                    // v1.2 Track 2: an iron golem's `angry_at` when it is a
+                    // mob (its uid); written only then.
+                    if let Some(uid) = m.enderman_angry_mob().filter(|_| m.kind == MobKind::IronGolem) {
+                        saved["anger_mob"] = json!(uid);
                     }
                     if m.attributes() != super::zombie::Attrs::default() {
                         saved["attributes"] = m.attrs.save();
@@ -1819,8 +1824,24 @@ impl Entities {
                     m.built = a["built"].as_bool().unwrap_or(false);
                     m.angry_player =
                         a["anger_player"].as_u64().and_then(|p| u32::try_from(p).ok()).map(super::PlayerId);
-                    m.player_hit_left = a["anger"].as_f64().unwrap_or(0.0).clamp(0.0, 60.0) as f32;
+                    let anger = a["anger"].as_f64().filter(|t| t.is_finite()).unwrap_or(0.0).clamp(0.0, 60.0) as f32;
                     m.neutral_universal = kind == MobKind::IronGolem && a["anger_all"] == true;
+                    // v1.2 Track 2: an iron golem's `anger` is its `NeutralMob`
+                    // timer (seconds left; older saves kept its retaliation
+                    // timer there), with `readPersistentAngerSaveData`'s
+                    // `setTarget` to the persistent target.
+                    if kind == MobKind::IronGolem {
+                        m.provoked = anger;
+                        let mob = a["anger_mob"].as_u64().and_then(|u| u32::try_from(u).ok());
+                        m.set_enderman_angry_mob(mob);
+                        let target =
+                            m.angry_player.map(super::mob::goals::Foe::Player).or(mob.map(super::mob::goals::Foe::Mob));
+                        if target.is_some() {
+                            m.set_hostile_target(target);
+                        }
+                    } else {
+                        m.player_hit_left = anger;
+                    }
                     return Some(m);
                 }
                 let id = a["id"].as_u64()?;

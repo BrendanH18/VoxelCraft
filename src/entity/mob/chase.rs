@@ -548,6 +548,34 @@ impl Mob {
         if away.length() == 0.0 {
             away = DVec3::new(next_double(rng) - 0.5, 0.0, next_double(rng) - 0.5);
         }
+        self.land_pos_in_direction(world, ctx, rng, min, max, v, away)
+    }
+
+    /// v1.2 Track 2: `LandRandomPos.getPosTowards(mob, h, v, towards)`.
+    pub(crate) fn land_pos_towards<W: MobWorld + ?Sized>(
+        &self,
+        world: &W,
+        ctx: &Ctx,
+        rng: &mut Rng,
+        h: i32,
+        v: i32,
+        towards: DVec3,
+    ) -> Option<DVec3> {
+        self.land_pos_in_direction(world, ctx, rng, 0.0, f64::from(h), v, towards - self.pos)
+    }
+
+    /// `LandRandomPos.getPosInDirection`.
+    #[allow(clippy::too_many_arguments)]
+    fn land_pos_in_direction<W: MobWorld + ?Sized>(
+        &self,
+        world: &W,
+        ctx: &Ctx,
+        rng: &mut Rng,
+        min: f64,
+        max: f64,
+        v: i32,
+        away: DVec3,
+    ) -> Option<DVec3> {
         let caps = self.caps(false);
         let mut best: Option<(f32, IVec3)> = None;
         for _ in 0..10 {
