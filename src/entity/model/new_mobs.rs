@@ -78,13 +78,20 @@ const NAUTILUS_ARMOR: Rgb = [3, 201, 3];
 /// first, as the baby (v1.0 gap Track 7c) already did. The saddle and
 /// armor are `NautilusSaddleModel`'s and `NautilusArmorModel`'s shell
 /// boxes grown by their deformations, and a warm zombie nautilus carries
-/// `ZombieNautilusCoralModel`'s corals, hidden under armor. Colours,
-/// stripes, eyes and the corals' look are this game's own.
+/// `ZombieNautilusCoralModel`'s corals, hidden under armor.
+///
+/// v1.2 Track 10: the shell, body, mouths and corals are Java's boxes
+/// with their `texOffs` (128 × 128), the flat planes included, drawn from
+/// this game's own `nautilus`, `zombie_nautilus` and
+/// `zombie_nautilus_coral` textures (`skin_art::nautilus`), whose
+/// see-through faces are the cut-outs: the lower shell open on top and
+/// behind round the body, the body and mouths open tubes. The saddle and
+/// armor stay coloured boxes (their equipment layers aren't converted).
 mod adult {
     use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
 
     use super::super::keyframes::{Anim, Rot, Scale, ch, l};
-    use super::super::rig::{Bone, ROOT, Rig, bone, jbox, jboxg};
+    use super::super::rig::{Bone, ROOT, Rig, bone, jboxg, jtex, jtexg};
     use super::*;
 
     pub const SHELL_PART: usize = 1;
@@ -98,62 +105,32 @@ mod adult {
 
     include!("keyframe_defs/nautilus.rs");
 
-    const EYE: Rgb = [24, 24, 30];
-    const GLINT: Rgb = [230, 228, 220];
-    const YELLOW: Rgb = [226, 196, 64];
-    const PINK: Rgb = [214, 108, 150];
-    const BLUE: Rgb = [70, 100, 214];
-    const RED: Rgb = [188, 50, 48];
-    /// A coral fan: Java's flat `addBox` given a tenth of a pixel's depth.
-    const fn fan(o: [f32; 3], s: [f32; 3], color: Rgb) -> Cuboid {
-        let mut o = o;
-        let mut s = s;
-        let mut axis = 0;
-        while axis < 3 {
-            if s[axis] == 0.0 {
-                o[axis] -= 0.05;
-                s[axis] = 0.1;
-            }
-            axis += 1;
-        }
-        jbox(o, s, color, 0)
-    }
+    pub(in crate::entity::model) const UPPER_SHELL: Cuboid = jtex([-7.0, -10.0, -7.0], [14.0, 10.0, 16.0], [0, 0]);
+    pub(in crate::entity::model) const LOWER_SHELL: Cuboid = jtex([-7.0, 0.0, -7.0], [14.0, 8.0, 20.0], [0, 26]);
+    pub(in crate::entity::model) const SHELL_PLANE: Cuboid = jtex([-7.0, 0.0, 6.0], [14.0, 8.0, 0.0], [48, 26]);
+    pub(in crate::entity::model) const BODY_BOX: Cuboid = jtex([-5.0, -4.51, -3.0], [10.0, 8.0, 14.0], [0, 54]);
+    pub(in crate::entity::model) const BODY_PLANE: Cuboid = jtex([-5.0, -4.51, 7.0], [10.0, 8.0, 0.0], [0, 76]);
+    pub(in crate::entity::model) const UPPER_MOUTH_BOX: Cuboid =
+        jtexg([-5.0, -2.0, 0.0], [10.0, 4.0, 4.0], -0.001, [54, 54]);
+    pub(in crate::entity::model) const INNER_MOUTH_BOX: Cuboid = jtex([-3.0, -2.0, -0.5], [6.0, 4.0, 4.0], [54, 70]);
+    pub(in crate::entity::model) const LOWER_MOUTH_BOX: Cuboid =
+        jtexg([-5.0, -1.98, 0.0], [10.0, 4.0, 4.0], -0.001, [54, 62]);
+    pub(in crate::entity::model) const YELLOW_FAN: Cuboid = jtex([-4.5, -3.5, 0.0], [6.0, 8.0, 0.0], [0, 85]);
+    pub(in crate::entity::model) const PINK_FAN: Cuboid = jtex([-4.5, 4.5, 0.0], [6.0, 0.0, 8.0], [-8, 94]);
+    pub(in crate::entity::model) const PINK_SECOND: Cuboid = jtex([-3.0, 0.0, -4.0], [6.0, 0.0, 8.0], [-8, 94]);
+    pub(in crate::entity::model) const BLUE_FAN: Cuboid = jtex([-3.5, -5.5, 0.0], [5.0, 10.0, 0.0], [0, 102]);
+    pub(in crate::entity::model) const RED_FIRST: Cuboid = jtex([-4.5, -5.5, 0.0], [6.0, 10.0, 0.0], [0, 112]);
+    pub(in crate::entity::model) const RED_SECOND: Cuboid = jtex([-2.5, -5.5, 0.0], [4.0, 10.0, 0.0], [0, 112]);
+
     /// (Java writes the corals' quarter and eighth turns as 1.5708 and
     /// 0.7854.)
-    static BONES: &[Bone] = &[
+    pub(in crate::entity::model) static BONES: &[Bone] = &[
         bone(&[], ROOT, [0.0, 29.0, -6.0], [0.0; 3]),
-        bone(
-            &[
-                jbox([-7.0, -10.0, -7.0], [14.0, 10.0, 16.0], SHELL, 22).with(Pattern::Mottle),
-                jbox([-7.0, 0.0, -7.0], [14.0, 8.0, 20.0], SHELL, 22).with(Pattern::Mottle),
-                // The coil's bands, as the baby's, on the shell's sides.
-                jbox([-7.1, -7.5, 1.0], [14.2, 1.6, 8.0], STRIPE, 10),
-                jbox([-7.1, -3.6, -3.0], [14.2, 1.4, 12.0], STRIPE, 10),
-                jbox([-7.1, 2.4, 1.0], [14.2, 1.6, 12.0], STRIPE, 10),
-                // The aperture's dark lip round the body, at the back.
-                jbox([-6.0, 0.4, 12.95], [12.0, 7.2, 0.1], [92, 52, 40], 0),
-            ],
-            0,
-            [0.0, -13.0, 5.0],
-            [0.0; 3],
-        ),
-        bone(
-            &[
-                // Java's body box ends at its face plane (z 7), where the
-                // mouth parts take over.
-                jbox([-5.0, -4.51, -3.0], [10.0, 8.0, 10.0], SOFT, 18),
-                jbox([-5.1, -2.6, 5.85], [0.1, 1.4, 1.0], EYE, 0),
-                jbox([5.0, -2.6, 5.85], [0.1, 1.4, 1.0], EYE, 0),
-                jbox([-5.15, -2.5, 5.95], [0.05, 0.5, 0.4], GLINT, 0),
-                jbox([5.1, -2.5, 5.95], [0.05, 0.5, 0.4], GLINT, 0),
-            ],
-            0,
-            [0.0, -8.5, 12.3],
-            [0.0; 3],
-        ),
-        bone(&[jboxg([-5.0, -2.0, 0.0], [10.0, 4.0, 4.0], -0.001, SOFT, 16)], BODY as u8, [0.0, -2.51, 7.0], [0.0; 3]),
-        bone(&[jbox([-3.0, -2.0, -0.5], [6.0, 4.0, 4.0], [150, 92, 84], 10)], BODY as u8, [0.0, -0.51, 7.5], [0.0; 3]),
-        bone(&[jboxg([-5.0, -1.98, 0.0], [10.0, 4.0, 4.0], -0.001, SOFT, 16)], BODY as u8, [0.0, 1.49, 7.0], [0.0; 3]),
+        bone(&[UPPER_SHELL, LOWER_SHELL, SHELL_PLANE], 0, [0.0, -13.0, 5.0], [0.0; 3]),
+        bone(&[BODY_BOX, BODY_PLANE], 0, [0.0, -8.5, 12.3], [0.0; 3]),
+        bone(&[UPPER_MOUTH_BOX], BODY as u8, [0.0, -2.51, 7.0], [0.0; 3]),
+        bone(&[INNER_MOUTH_BOX], BODY as u8, [0.0, -0.51, 7.5], [0.0; 3]),
+        bone(&[LOWER_MOUTH_BOX], BODY as u8, [0.0, 1.49, 7.0], [0.0; 3]),
         // `NautilusSaddleModel`: the upper shell grown by 0.2, here a seat
         // on its top with straps down its sides.
         bone(
@@ -167,8 +144,8 @@ mod adult {
             [0.0; 3],
         ),
         // `NautilusArmorModel`: the shell grown by a hundredth (here 0.15,
-        // over the bands and under the saddle); plates over the upper shell
-        // and the front of the lower.
+        // under the saddle); plates over the upper shell and the front of
+        // the lower.
         bone(
             &[
                 jboxg([-7.0, -10.0, -7.0], [14.0, 10.0, 16.0], 0.15, NAUTILUS_ARMOR, 24),
@@ -180,17 +157,30 @@ mod adult {
         ),
         bone(&[], SHELL_PART as u8, [8.0, 4.5, -8.0], [0.0; 3]),
         bone(&[], CORALS as u8, [0.0, -11.0, 11.0], [0.0; 3]),
-        bone(&[fan([-4.5, -3.5, 0.0], [6.0, 8.0, 0.0], YELLOW)], 9, [0.0, 0.0, 2.0], [0.0, -FRAC_PI_4, 0.0]),
-        bone(&[fan([-4.5, -3.5, 0.0], [6.0, 8.0, 0.0], YELLOW)], 9, [0.0; 3], [0.0, FRAC_PI_4, 0.0]),
-        bone(&[fan([-4.5, 4.5, 0.0], [6.0, 0.0, 8.0], PINK)], CORALS as u8, [-12.5, -18.0, 11.0], [0.0; 3]),
-        bone(&[fan([-3.0, 0.0, -4.0], [6.0, 0.0, 8.0], PINK)], 12, [-1.5, 4.5, 4.0], [0.0, 0.0, FRAC_PI_2]),
+        bone(&[YELLOW_FAN], 9, [0.0, 0.0, 2.0], [0.0, -FRAC_PI_4, 0.0]),
+        bone(&[YELLOW_FAN], 9, [0.0; 3], [0.0, FRAC_PI_4, 0.0]),
+        bone(&[PINK_FAN], CORALS as u8, [-12.5, -18.0, 11.0], [0.0; 3]),
+        bone(&[PINK_SECOND], 12, [-1.5, 4.5, 4.0], [0.0, 0.0, FRAC_PI_2]),
         bone(&[], CORALS as u8, [-14.0, 0.0, 5.5], [0.0; 3]),
-        bone(&[fan([-3.5, -5.5, 0.0], [5.0, 10.0, 0.0], BLUE)], 14, [0.0, 0.0, -2.0], [0.0, FRAC_PI_4, 0.0]),
-        bone(&[fan([-3.5, -5.5, 0.0], [5.0, 10.0, 0.0], BLUE)], 14, [0.0; 3], [0.0, -FRAC_PI_4, 0.0]),
+        bone(&[BLUE_FAN], 14, [0.0, 0.0, -2.0], [0.0, FRAC_PI_4, 0.0]),
+        bone(&[BLUE_FAN], 14, [0.0; 3], [0.0, -FRAC_PI_4, 0.0]),
         bone(&[], CORALS as u8, [0.0; 3], [0.0; 3]),
-        bone(&[fan([-2.5, -5.5, 0.0], [4.0, 10.0, 0.0], RED)], 17, [-0.5, -1.0, 1.5], [0.0, -0.829, 0.0]),
-        bone(&[fan([-4.5, -5.5, 0.0], [6.0, 10.0, 0.0], RED)], 17, [0.0; 3], [0.0, FRAC_PI_4, 0.0]),
+        bone(&[RED_SECOND], 17, [-0.5, -1.0, 1.5], [0.0, -0.829, 0.0]),
+        bone(&[RED_FIRST], 17, [0.0; 3], [0.0, FRAC_PI_4, 0.0]),
     ];
+
+    /// v1.2 Track 10: the texture: `nautilus` for the nautilus, the
+    /// zombie's variant's (`zombie_nautilus` for the temperate,
+    /// `zombie_nautilus_coral` for the warm) for the zombie nautilus.
+    pub fn texture(m: &Mob) -> skins::Tex {
+        if m.kind == MobKind::Nautilus {
+            skins::NAUTILUS
+        } else if m.mount.as_ref().is_some_and(|s| s.variant == 1) {
+            skins::ZOMBIE_NAUTILUS_CORAL
+        } else {
+            skins::ZOMBIE_NAUTILUS
+        }
+    }
 
     /// `NautilusModel.setupAnim`: the body turns toward the look within 10
     /// degrees each way and `NautilusAnimation.SWIMMING` runs on the walk
@@ -208,9 +198,39 @@ mod adult {
         // `ZombieNautilusCoralModel`: the warm variant's corals, hidden
         // under armor.
         r.shown[CORALS] = m.kind == MobKind::ZombieNautilus && s.is_some_and(|s| s.variant == 1) && !armored;
-        r.parts()
+        let mut p = r.parts();
+        p.skin_all(skins::Skin::one(texture(m)));
+        p
     }
 }
+
+/// v1.2 Track 10: the nets `skin_art::nautilus` paints, in its order:
+/// the upper and lower shell and the shell's plane, the body and its
+/// plane, the upper, inner and lower mouth, then the yellow, pink, blue
+/// and (wider) red coral.
+pub(super) const NAUTILUS_NETS: [skins::TexBox; 12] = {
+    const fn net(c: Cuboid) -> skins::TexBox {
+        match c.tex {
+            Some(t) => t,
+            None => panic!("a nautilus box without its net"),
+        }
+    }
+    use adult::*;
+    [
+        net(UPPER_SHELL),
+        net(LOWER_SHELL),
+        net(SHELL_PLANE),
+        net(BODY_BOX),
+        net(BODY_PLANE),
+        net(UPPER_MOUTH_BOX),
+        net(INNER_MOUTH_BOX),
+        net(LOWER_MOUTH_BOX),
+        net(YELLOW_FAN),
+        net(PINK_FAN),
+        net(BLUE_FAN),
+        net(RED_FIRST),
+    ]
+};
 
 pub(super) fn nautilus(m: &Mob, time: f32) -> Parts {
     adult::pose(m, time)
@@ -399,5 +419,83 @@ mod tests {
         z.mount.as_mut().unwrap().slots[1] =
             Some(crate::inventory::Stack::new(crate::equipment::DIAMOND_NAUTILUS_ARMOR, 1));
         assert_eq!(nautilus(&z, 0.0).len(), 6, "armor hides the corals");
+    }
+
+    /// v1.2 Track 10: the nautilus's boxes are `NautilusModel`'s (and the
+    /// corals `ZombieNautilusCoralModel`'s) with their `texOffs`, the
+    /// texture follows the kind and variant, and the cut-outs are where
+    /// Java's are: the lower shell open on top and behind, the body and
+    /// mouths open at both ends, the planes drawn on one side.
+    #[test]
+    fn the_nautilus_is_java_s_textured_model_with_its_cut_outs() {
+        use super::super::skins::{self, Face, TexBox};
+        // (Java `addBox` origin, size, `texOffs`) in NAUTILUS_NETS' order.
+        let java: [([f32; 3], [f32; 3], [i16; 2]); 12] = [
+            ([-7.0, -10.0, -7.0], [14.0, 10.0, 16.0], [0, 0]),
+            ([-7.0, 0.0, -7.0], [14.0, 8.0, 20.0], [0, 26]),
+            ([-7.0, 0.0, 6.0], [14.0, 8.0, 0.0], [48, 26]),
+            ([-5.0, -4.51, -3.0], [10.0, 8.0, 14.0], [0, 54]),
+            ([-5.0, -4.51, 7.0], [10.0, 8.0, 0.0], [0, 76]),
+            ([-5.0, -2.0, 0.0], [10.0, 4.0, 4.0], [54, 54]),
+            ([-3.0, -2.0, -0.5], [6.0, 4.0, 4.0], [54, 70]),
+            ([-5.0, -1.98, 0.0], [10.0, 4.0, 4.0], [54, 62]),
+            ([-4.5, -3.5, 0.0], [6.0, 8.0, 0.0], [0, 85]),
+            ([-4.5, 4.5, 0.0], [6.0, 0.0, 8.0], [-8, 94]),
+            ([-3.5, -5.5, 0.0], [5.0, 10.0, 0.0], [0, 102]),
+            ([-4.5, -5.5, 0.0], [6.0, 10.0, 0.0], [0, 112]),
+        ];
+        for (i, (_, s, uv)) in java.iter().enumerate() {
+            assert_eq!(NAUTILUS_NETS[i], TexBox { uv: *uv, size: *s, mirror: false }, "{i}");
+        }
+        let shell = adult::BONES[adult::SHELL_PART].boxes;
+        assert_eq!(shell[0].min, [-7.0, -0.0, -9.0]);
+        assert_eq!(shell[2].min, [-7.0, -8.0, -6.0]);
+        // The textures by kind and variant; every part of a nautilus but
+        // its gear draws from the atlas.
+        let mut m = Mob::new(MobKind::Nautilus, DVec3::new(10.0, 64.0, 0.0), 0.0);
+        assert_eq!(adult::texture(&m), skins::NAUTILUS);
+        assert!(nautilus(&m, 0.0).iter().all(|p| p.skin == skins::Skin::one(skins::NAUTILUS)));
+        let mut out = EntityMesh::flat();
+        build(std::slice::from_ref(&m), DVec3::new(0.0, 64.0, 0.0), Vec3::X, 100.0, 1.0, &mut out);
+        assert!(!out.is_empty() && out.iter().all(|v| v.torch[1] == skins::SKIN_MATERIAL));
+        m.kind = MobKind::ZombieNautilus;
+        assert_eq!(adult::texture(&m), skins::ZOMBIE_NAUTILUS);
+        m.mount.as_mut().unwrap().variant = 1;
+        assert_eq!(adult::texture(&m), skins::ZOMBIE_NAUTILUS_CORAL);
+        // The cut-outs, as opaque fractions of each face.
+        let all = skins::textures();
+        let fraction = |t: u16, net: usize, face: Face| {
+            let img = &all[usize::from(t)];
+            let [x, y, w, h] = skins::rect(face, &NAUTILUS_NETS[net]).map(|v| v as i32);
+            let n = (0..h).flat_map(|j| (0..w).map(move |i| (i, j))).filter(|&(i, j)| img.get(x + i, y + j)[3] != 0);
+            n.count() as f32 / (w * h).max(1) as f32
+        };
+        for t in [skins::NAUTILUS, skins::ZOMBIE_NAUTILUS, skins::ZOMBIE_NAUTILUS_CORAL] {
+            // Upper shell: whole but for most of its hidden underside.
+            for face in [Face::Down, Face::West, Face::North, Face::East, Face::South] {
+                assert_eq!(fraction(t, 0, face), 1.0, "{face:?}");
+            }
+            assert!(fraction(t, 0, Face::Up) < 0.5);
+            // Lower shell: open on top and behind, its sides cut round the
+            // aperture.
+            assert_eq!(fraction(t, 1, Face::Down), 0.0);
+            assert_eq!(fraction(t, 1, Face::South), 0.0);
+            assert_eq!(fraction(t, 1, Face::North), 1.0);
+            let side = fraction(t, 1, Face::West);
+            assert!((0.6..0.95).contains(&side), "{side}");
+            // The planes show their front only; the body and mouths are
+            // open tubes with frayed sides.
+            assert_eq!((fraction(t, 2, Face::North), fraction(t, 2, Face::South)), (1.0, 0.0));
+            assert_eq!((fraction(t, 4, Face::North), fraction(t, 4, Face::South)), (1.0, 0.0));
+            for net in [3, 5, 6, 7] {
+                assert_eq!(fraction(t, net, Face::North), 0.0, "{net}");
+                assert_eq!(fraction(t, net, Face::South), 0.0, "{net}");
+                let side = fraction(t, net, Face::West);
+                assert!((0.4..1.0).contains(&side), "{net}: {side}");
+            }
+            // Only the warm zombie's texture paints the corals.
+            let corals = fraction(t, 8, Face::North);
+            assert_eq!(corals > 0.2, t == skins::ZOMBIE_NAUTILUS_CORAL, "{corals}");
+        }
     }
 }

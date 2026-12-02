@@ -7,7 +7,8 @@
 use std::f32::consts::FRAC_PI_8;
 
 use super::keyframes::{Anim, Pos, Rot, Scale, c, ch, l};
-use super::rig::{Bone, ROOT, Rig, bone, face, jbox};
+use super::rig::{Bone, ROOT, Rig, bone, face, jbox, jtex};
+use super::skins::Tex;
 use super::*;
 
 /// Ticks since an animation state started, with the partial tick.
@@ -35,60 +36,70 @@ pub(super) mod rabbit {
 
     include!("keyframe_defs/rabbit.rs");
 
-    /// The coat (`animals::colour` paints each variant) and the eyes (red
-    /// on white rabbits).
-    const FUR: Rgb = [158, 123, 88];
-    const EAR: &[Cuboid] = &[
-        jbox([-1.0, -4.2929, -0.1213], [2.0, 5.0, 1.0], FUR, 18),
-        face([-0.6, 0.6], [-3.9, -0.4], -0.1213, 0.05, [220, 164, 161]),
-    ];
-    const HAUNCH: &[Cuboid] = &[jbox([-1.0, 0.0, -5.0], [2.0, 1.0, 6.0], FUR, 24)];
-    static BONES: &[Bone] = &[
-        bone(&[jbox([-4.0, -6.0, -9.0], [8.0, 6.0, 10.0], FUR, 24)], ROOT, [0.0, 23.0, 4.0], [-FRAC_PI_8, 0.0, 0.0]),
-        bone(
-            &[jbox([-2.0, -3.0084, -1.0125], [4.0, 4.0, 4.0], [236, 225, 202], 12)],
-            0,
-            [0.0, -4.9916, 0.0125],
-            [0.0; 3],
-        ),
-        bone(
-            &[
-                jbox([-2.5, -3.0, -4.0], [5.0, 5.0, 5.0], FUR, 22),
-                // Eyes with glints, a pink nose, a mouth and whiskers.
-                face([-2.3, -1.1], [-1.6, -0.4], -4.0, 0.1, [30, 28, 26]),
-                face([1.1, 2.3], [-1.6, -0.4], -4.0, 0.1, [30, 28, 26]),
-                face([-1.85, -1.5], [-1.5, -1.15], -4.1, 0.05, [222, 218, 210]),
-                face([1.5, 1.85], [-1.5, -1.15], -4.1, 0.05, [222, 218, 210]),
-                face([-0.6, 0.6], [0.0, 0.7], -4.0, 0.1, [218, 170, 166]),
-                face([-0.4, 0.4], [1.1, 1.4], -4.0, 0.05, [120, 90, 84]),
-                face([-2.5, -1.2], [0.7, 0.8], -4.0, 0.08, [214, 210, 200]),
-                face([1.2, 2.5], [0.7, 0.8], -4.0, 0.08, [214, 210, 200]),
-            ],
-            0,
-            [0.0, -5.2929, -8.1213],
-            [FRAC_PI_8, 0.0, 0.0],
-        ),
-        bone(EAR, HEAD as u8, [1.5, -3.7071, -0.8787], [0.0; 3]),
-        bone(EAR, HEAD as u8, [-1.5, -3.7071, -0.8787], [0.0; 3]),
+    /// v1.2 Track 10: `AdultRabbitModel.createBodyLayer`'s boxes with their
+    /// `texOffs` (64 × 64), drawn from the coat's texture
+    /// (`skin_art::rabbit`: this game's art, markings included).
+    const BODY_BOX: Cuboid = jtex([-4.0, -6.0, -9.0], [8.0, 6.0, 10.0], [0, 0]);
+    const TAIL_BOX: Cuboid = jtex([-2.0, -3.0084, -1.0125], [4.0, 4.0, 4.0], [20, 16]);
+    const HEAD_BOX: Cuboid = jtex([-2.5, -3.0, -4.0], [5.0, 5.0, 5.0], [0, 16]);
+    const LEFT_EAR_BOX: Cuboid = jtex([-1.0, -4.2929, -0.1213], [2.0, 5.0, 1.0], [32, 0]);
+    const RIGHT_EAR_BOX: Cuboid = jtex([-1.0, -4.2929, -0.1213], [2.0, 5.0, 1.0], [26, 0]);
+    const RIGHT_FRONT_LEG_BOX: Cuboid = jtex([-0.9, -1.0, -0.9], [2.0, 4.0, 2.0], [36, 18]);
+    const LEFT_FRONT_LEG_BOX: Cuboid = jtex([-1.0, -1.0, -1.0], [2.0, 4.0, 2.0], [44, 18]);
+    const RIGHT_HAUNCH_BOX: Cuboid = jtex([-1.0, 0.0, -5.0], [2.0, 1.0, 6.0], [20, 24]);
+    const LEFT_HAUNCH_BOX: Cuboid = jtex([-1.0, 0.0, -5.0], [2.0, 1.0, 6.0], [36, 24]);
+
+    /// The nets, in part order (body, tail, head, left and right ear,
+    /// right and left front leg, right and left haunch), for the painter.
+    pub(in crate::entity::model) const NETS: [skins::TexBox; 9] = {
+        const fn net(c: Cuboid) -> skins::TexBox {
+            match c.tex {
+                Some(t) => t,
+                None => panic!("a rabbit box without its net"),
+            }
+        }
+        [
+            net(BODY_BOX),
+            net(TAIL_BOX),
+            net(HEAD_BOX),
+            net(LEFT_EAR_BOX),
+            net(RIGHT_EAR_BOX),
+            net(RIGHT_FRONT_LEG_BOX),
+            net(LEFT_FRONT_LEG_BOX),
+            net(RIGHT_HAUNCH_BOX),
+            net(LEFT_HAUNCH_BOX),
+        ]
+    };
+
+    pub(in crate::entity::model) static BONES: &[Bone] = &[
+        bone(&[BODY_BOX], ROOT, [0.0, 23.0, 4.0], [-FRAC_PI_8, 0.0, 0.0]),
+        bone(&[TAIL_BOX], 0, [0.0, -4.9916, 0.0125], [0.0; 3]),
+        bone(&[HEAD_BOX], 0, [0.0, -5.2929, -8.1213], [FRAC_PI_8, 0.0, 0.0]),
+        bone(&[LEFT_EAR_BOX], HEAD as u8, [1.5, -3.7071, -0.8787], [0.0; 3]),
+        bone(&[RIGHT_EAR_BOX], HEAD as u8, [-1.5, -3.7071, -0.8787], [0.0; 3]),
         bone(&[], 0, [0.0, -1.5349, -6.3108], [0.0; 3]),
-        bone(
-            &[jbox([-0.9, -1.0, -0.9], [2.0, 4.0, 2.0], FUR, 22)],
-            FRONTLEGS as u8,
-            [-2.0, 1.9239, 0.3827],
-            [FRAC_PI_8, 0.0, 0.0],
-        ),
-        bone(
-            &[jbox([-1.0, -1.0, -1.0], [2.0, 4.0, 2.0], FUR, 22)],
-            FRONTLEGS as u8,
-            [2.0, 1.9239, 0.4827],
-            [FRAC_PI_8, 0.0, 0.0],
-        ),
+        bone(&[RIGHT_FRONT_LEG_BOX], FRONTLEGS as u8, [-2.0, 1.9239, 0.3827], [FRAC_PI_8, 0.0, 0.0]),
+        bone(&[LEFT_FRONT_LEG_BOX], FRONTLEGS as u8, [2.0, 1.9239, 0.4827], [FRAC_PI_8, 0.0, 0.0]),
         bone(&[], ROOT, [0.0, 23.0, 4.0], [0.0; 3]),
         bone(&[], BACKLEGS as u8, [-3.0, 0.5, 0.0], [0.0; 3]),
-        bone(HAUNCH, RIGHT_HIND_LEG as u8, [0.0, -0.5, 0.0], [0.0, FRAC_PI_8, 0.0]),
+        bone(&[RIGHT_HAUNCH_BOX], RIGHT_HIND_LEG as u8, [0.0, -0.5, 0.0], [0.0, FRAC_PI_8, 0.0]),
         bone(&[], BACKLEGS as u8, [3.0, 0.5, 0.0], [0.0; 3]),
-        bone(HAUNCH, LEFT_HIND_LEG as u8, [0.0, -0.5, 0.0], [0.0, -FRAC_PI_8, 0.0]),
+        bone(&[LEFT_HAUNCH_BOX], LEFT_HIND_LEG as u8, [0.0, -0.5, 0.0], [0.0, -FRAC_PI_8, 0.0]),
     ];
+
+    /// v1.2 Track 10: the texture `RabbitRenderer.getTextureLocation`
+    /// picks: `rabbit_toast` for any rabbit named "Toast", the killer
+    /// bunny's `rabbit_caerbannog`, else its variant's.
+    pub fn texture(m: &Mob) -> skins::Tex {
+        let variant = m.animal.as_ref().map_or(0, |a| a.variant);
+        if m.name.as_str() == Some("Toast") {
+            skins::RABBIT_TOAST
+        } else if variant == crate::entity::mob::rabbit_evil() {
+            skins::RABBIT_EVIL
+        } else {
+            skins::RABBIT + Tex::from(variant % 6)
+        }
+    }
 
     /// `RabbitModel.setupAnim`: the head looks unless the idle tilt plays;
     /// `RabbitAnimation.HOP` runs from the tick the rabbit leaves the
@@ -106,7 +117,9 @@ pub(super) mod rabbit {
         if let Some(t) = tilt {
             IDLE_HEAD_TILT.apply(&mut r, t);
         }
-        r.parts()
+        let mut p = r.parts();
+        p.skin_all(skins::Skin::one(texture(m)));
+        p
     }
 }
 
@@ -358,5 +371,70 @@ mod tests {
         assert_eq!(zombie.piglin_fighting(), None);
         zombie.set_piglin_fighting(true);
         assert_ne!(zombie.ai, super::super::Ai::Chase);
+    }
+
+    /// v1.2 Track 10: the adult rabbit's boxes are `AdultRabbitModel`'s
+    /// with its `texOffs` (Java's `addBox` origins and sizes, this game's
+    /// axes), and every rabbit draws from the atlas.
+    #[test]
+    fn the_rabbit_is_java_s_textured_model() {
+        use super::super::skins::{self, TexBox};
+        // (part, Java `addBox` origin, size, `texOffs`), from
+        // `AdultRabbitModel.createBodyLayer`.
+        type Java = (usize, [f32; 3], [f32; 3], [i16; 2]);
+        let java: [Java; 9] = [
+            (rabbit::BODY, [-4.0, -6.0, -9.0], [8.0, 6.0, 10.0], [0, 0]),
+            (rabbit::TAIL, [-2.0, -3.0084, -1.0125], [4.0, 4.0, 4.0], [20, 16]),
+            (rabbit::HEAD, [-2.5, -3.0, -4.0], [5.0, 5.0, 5.0], [0, 16]),
+            (rabbit::LEFT_EAR, [-1.0, -4.2929, -0.1213], [2.0, 5.0, 1.0], [32, 0]),
+            (rabbit::RIGHT_EAR, [-1.0, -4.2929, -0.1213], [2.0, 5.0, 1.0], [26, 0]),
+            (rabbit::RIGHT_FRONT_LEG, [-0.9, -1.0, -0.9], [2.0, 4.0, 2.0], [36, 18]),
+            (rabbit::LEFT_FRONT_LEG, [-1.0, -1.0, -1.0], [2.0, 4.0, 2.0], [44, 18]),
+            (10, [-1.0, 0.0, -5.0], [2.0, 1.0, 6.0], [20, 24]),
+            (12, [-1.0, 0.0, -5.0], [2.0, 1.0, 6.0], [36, 24]),
+        ];
+        for (i, (bone, o, s, uv)) in java.into_iter().enumerate() {
+            let c = rabbit::BONES[bone].boxes[0];
+            assert_eq!(c.tex, Some(TexBox { uv, size: s, mirror: false }), "bone {bone}");
+            assert_eq!(c.min, [o[0], -(o[1] + s[1]), -(o[2] + s[2])], "bone {bone}");
+            assert_eq!(rabbit::NETS[i], c.tex.unwrap());
+        }
+        let mut m = Mob::new(MobKind::Rabbit, DVec3::ZERO, 0.0);
+        let parts = rabbit::pose(&m, 0.0);
+        assert!(parts.iter().all(|p| p.skin == skins::Skin::one(skins::RABBIT)));
+        let mut out = EntityMesh::flat();
+        build(std::slice::from_ref(&m), DVec3::new(-3.0, 0.0, 0.0), Vec3::X, 100.0, 1.0, &mut out);
+        assert!(!out.is_empty() && out.iter().all(|v| v.torch[1] == skins::SKIN_MATERIAL));
+        // Each variant its own coat; Toast over any of them; the killer
+        // bunny its own.
+        for v in 0..6u8 {
+            m.animal.as_mut().unwrap().variant = v;
+            assert_eq!(rabbit::texture(&m), skins::RABBIT + u16::from(v));
+        }
+        m.name = crate::inventory::StackName::new("Toast").unwrap();
+        assert_eq!(rabbit::texture(&m), skins::RABBIT_TOAST);
+        m.name = Default::default();
+        m.animal.as_mut().unwrap().variant = crate::entity::mob::rabbit_evil();
+        assert_eq!(rabbit::texture(&m), skins::RABBIT_EVIL);
+    }
+
+    /// v1.2 Track 10: the coats' markings: white splotched is white with
+    /// dark patches (plain white has none), Toast is black with white
+    /// markings, and every coat is its own.
+    #[test]
+    fn rabbit_coats_carry_their_markings() {
+        use super::super::skins;
+        let all = skins::textures();
+        let dark = |t: u16| all[usize::from(t)].px.iter().filter(|p| p[3] != 0 && p[0] < 90 && p[1] < 90).count();
+        let light = |t: u16| all[usize::from(t)].px.iter().filter(|p| p[3] != 0 && p[0] > 200 && p[2] > 200).count();
+        let (white, splotched) = (skins::RABBIT + 1, skins::RABBIT + 3);
+        assert!(dark(white) < 10, "{}", dark(white));
+        assert!(dark(splotched) > 60, "{}", dark(splotched));
+        assert!(light(splotched) > 200);
+        assert!(dark(skins::RABBIT_TOAST) > 150 && light(skins::RABBIT_TOAST) > 60);
+        let mut seen = std::collections::HashSet::new();
+        for t in skins::RABBIT..skins::NAUTILUS {
+            assert!(seen.insert(all[usize::from(t)].px.clone()), "{}", skins::java_path(t));
+        }
     }
 }

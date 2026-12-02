@@ -205,8 +205,16 @@ pub(super) fn mob(
         let strength = f32::from(noise) / 255.0;
         let pattern = (t[0].torch[1] == crate::entity::model::PATTERN_MATERIAL)
             .then(|| u16::from_le_bytes([t[0].torch[2], t[0].torch[3]]));
+        // v1.2 Track 10: a textured box's triangles carry atlas texels.
+        let skinned = t[0].torch[1] == crate::entity::model::skins::SKIN_MATERIAL;
         let colour_at = |tx: f32, ty: f32| -> [f32; 4] {
-            let lit = if let Some(layer) = pattern {
+            let lit = if skinned {
+                let px = crate::entity::model::skins::atlas_texel(tx as i32, ty as i32);
+                if px[3] < 26 {
+                    return [0.0; 4];
+                }
+                std::array::from_fn::<f32, 3, _>(|i| linear(f32::from(px[i]) / 255.0) * base[i])
+            } else if let Some(layer) = pattern {
                 let px = crate::render::textures::mob_pattern_pixel(
                     layer,
                     tx.rem_euclid(16.0) as usize,
@@ -251,7 +259,10 @@ pub(super) fn mob(
             while tx < hi.x {
                 if inside(glam::Vec2::new(tx + 0.5, ty + 0.5)) {
                     let quad = [at(tx, ty), at(tx + 1.0, ty), at(tx + 1.0, ty + 1.0), at(tx, ty + 1.0)];
-                    ui.quad(quad, [[0.0; 2]; 4], SOLID, colour_at(tx, ty));
+                    let colour = colour_at(tx, ty);
+                    if colour[3] > 0.0 {
+                        ui.quad(quad, [[0.0; 2]; 4], SOLID, colour);
+                    }
                 }
                 tx += 1.0;
             }

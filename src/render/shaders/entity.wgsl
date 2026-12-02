@@ -122,6 +122,64 @@ fn sample_block(uv: vec2<f32>, layer_in: u32) -> vec4<f32> {
     }
 }
 @group(2) @binding(0) var skin: texture_2d_array<f32>;
+// v1.2 Track 10: the mob atlas (`entity::model::skins`), read a texel at a
+// time as Java's entity textures are (no filtering, no mipmaps).
+@group(2) @binding(1) var mob_atlas: texture_2d<f32>;
+const NO_SKIN: u32 = 0xffffffffu;
+
+// v1.2 Track 10: `ModelPart.Cube`'s texture net (`skins::skin_uv`): the
+// texel of the point at fractions `t` along this game's x, y and z of a
+// box on face `face` (-X, +X, -Y, +Y, -Z, +Z), from `texOffs` and the
+// `addBox` size (net.xyz; net.w: mirrored). -X shows Java's west, +X east
+// (swapped when mirrored), -Y up, +Y down, -Z south and +Z north.
+fn skin_uv(face: u32, t: vec3<f32>, net: vec4<f32>, offs: vec2<f32>) -> vec2<f32> {
+    let w = net.x;
+    let h = net.y;
+    let d = net.z;
+    let mirror = net.w > 0.5;
+    let fx = select(t.x, 1.0 - t.x, mirror);
+    let fy = 1.0 - t.y;
+    let fz = 1.0 - t.z;
+    let u1 = offs.x + d;
+    let u2 = u1 + w;
+    let v1 = offs.y + d;
+    var f = face;
+    if mirror && face < 2u {
+        f = 1u - face;
+    }
+    switch f {
+        case 0u: { return vec2<f32>(u1 - fz * d, v1 + fy * h); }
+        case 1u: { return vec2<f32>(u2 + fz * d, v1 + fy * h); }
+        case 2u: { return vec2<f32>(u2 + fx * w, v1 - fz * d); }
+        case 3u: { return vec2<f32>(u1 + fx * w, offs.y + t.z * d); }
+        case 4u: { return vec2<f32>(u2 + d + w - fx * w, v1 + fy * h); }
+        default: { return vec2<f32>(u1 + fx * w, v1 + fy * h); }
+    }
+}
+
+// The texel at `uv` of a box's layered textures (each layer's atlas
+// origin `x | y << 16`, bottom first): the last layer with an opaque
+// texel there wins, as Java's cutout layers drawn over one another do.
+// A flat-path vertex (no layers) carries its atlas texel itself.
+fn skin_texel(uv: vec2<f32>, skins: vec4<u32>) -> vec4<f32> {
+    let local = vec2<i32>(floor(uv));
+    if skins.x == NO_SKIN {
+        return textureLoad(mob_atlas, local, 0);
+    }
+    var out = vec4<f32>(0.0);
+    for (var i = 0u; i < 4u; i++) {
+        let s = skins[i];
+        if s == NO_SKIN {
+            break;
+        }
+        let texel = textureLoad(mob_atlas, local + vec2<i32>(i32(s & 0xffffu), i32(s >> 16u)), 0);
+        // `entityCutout`'s threshold.
+        if texel.a >= 0.1 {
+            out = texel;
+        }
+    }
+    return out;
+}
 
 // v1.0 gap Track 5c: lightmap.fsh's ambient term, added before sky and
 // block light: the dimension's `visual/ambient_light_color`, or Night
@@ -202,6 +260,8 @@ struct VsOut {
     @location(4) torch: f32,
     @location(6) @interpolate(flat) material: u32,
     @location(7) @interpolate(flat) layer: u32,
+    // v1.2 Track 10: a textured box's layers' atlas origins (`NO_SKIN`: none).
+    @location(8) @interpolate(flat) skins: vec4<u32>,
 };
 
 @vertex
@@ -222,6 +282,7 @@ fn vs_main(
     out.light = light;
     out.dist = fog_distances(pos);
     out.rel = pos;
+    out.skins = vec4<u32>(NO_SKIN);
     return out;
 }
 
@@ -286,6 +347,63 @@ fn vs_box(
     out.light = vec4<f32>(light.x, shade, light.z, light.w);
     out.dist = fog_distances(pos);
     out.rel = pos;
+    out.skins = vec4<u32>(NO_SKIN);
+    return out;
+}
+
+// v1.2 Track 10: one vertex of a textured box (`SkinnedBox` in
+// entity/model/skins.rs, whose `vertex` mirrors this): the box placed as
+// `vs_box` places it, its UV from Java's texture net, drawn without culling
+// (`entityCutoutNoCull`) so the inside shows through cut-outs.
+@vertex
+fn vs_skinned(
+    @builtin(vertex_index) index: u32,
+    @location(0) row0: vec4<f32>,
+    @location(1) row1: vec4<f32>,
+    @location(2) row2: vec4<f32>,
+    // Box corners; w: `texOffs` u and v.
+    @location(3) lo: vec4<f32>,
+    @location(4) hi: vec4<f32>,
+    // The `addBox` size; w: mirrored.
+    @location(5) net: vec4<f32>,
+    @location(6) skins: vec4<u32>,
+    @location(7) color: vec4<f32>,
+    @location(8) light: vec4<f32>,
+    @location(9) shade_xy: vec4<f32>,
+    @location(10) shade_z: vec4<f32>,
+) -> VsOut {
+    let face = index / 6u;
+    let corner = index % 6u;
+    let axis = face / 2u;
+    let positive = (face & 1u) == 1u;
+    let a = f32((select(38u, 22u, positive) >> corner) & 1u);
+    let b = f32((select(50u, 52u, positive) >> corner) & 1u);
+    let side = select(0.0, 1.0, positive);
+    var t: vec3<f32>;
+    var shade: f32;
+    if axis == 0u {
+        t = vec3<f32>(side, a, b);
+        shade = select(shade_xy.x, shade_xy.y, positive);
+    } else if axis == 1u {
+        t = vec3<f32>(b, side, a);
+        shade = select(shade_xy.z, shade_xy.w, positive);
+    } else {
+        t = vec3<f32>(a, b, side);
+        shade = select(shade_z.x, shade_z.y, positive);
+    }
+    let p = lo.xyz + (hi.xyz - lo.xyz) * t;
+    let pos = vec3<f32>(dot(row0.xyz, p) + row0.w, dot(row1.xyz, p) + row1.w, dot(row2.xyz, p) + row2.w);
+    var out: VsOut;
+    out.torch = light.y;
+    out.material = 11u;
+    out.layer = 0u;
+    out.clip = g.view_proj * vec4<f32>(pos, 1.0);
+    out.uv = skin_uv(face, t, net, vec2<f32>(lo.w, hi.w));
+    out.color = color;
+    out.light = vec4<f32>(light.x, shade, light.z, light.w);
+    out.dist = fog_distances(pos);
+    out.rel = pos;
+    out.skins = skins;
     return out;
 }
 
@@ -380,6 +498,12 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let tex = textureLoad(skin, texel, i32(in.layer), 0);
         if tex.a < 0.5 { discard; }
         base = tex.rgb * pow(in.color.rgb, vec3<f32>(2.2));
+    } else if in.material == 11u {
+        // v1.2 Track 10: a textured box's layers from the mob atlas,
+        // tinted by the vertex colour (white for none).
+        let tex = skin_texel(in.uv, in.skins);
+        if tex.a < 0.1 { discard; }
+        base = tex.rgb * pow(in.color.rgb, vec3<f32>(2.2));
     } else if in.material == 6u {
         // v0.18 Track 6: the pattern is a grey modulation, neutral at linear 0.5.
         base = pow(in.color.rgb, vec3<f32>(2.2)) * held_block.rgb * 2.0;
@@ -457,6 +581,8 @@ fn fs_mask(in: VsOut) -> @location(0) vec4<f32> {
         if textureLoad(skin, texel, 0, 0).a < 0.5 { discard; }
     } else if in.material == 3u {
         if textureLoad(skin, texel, i32(in.layer), 0).a < 0.5 { discard; }
+    } else if in.material == 11u {
+        if skin_texel(in.uv, in.skins).a < 0.1 { discard; }
     }
     return vec4<f32>(1.0, 1.0, 1.0, 1.0);
 }

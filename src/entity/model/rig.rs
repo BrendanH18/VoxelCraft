@@ -57,6 +57,32 @@ pub(super) const fn jboxg(o: [f32; 3], s: [f32; 3], g: f32, color: Rgb, noise: u
     cube([o[0] - g, -(o[1] + s[1]) - g, -(o[2] + s[2]) - g], [o[0] + s[0] + g, -o[1] + g, -o[2] + g], color, noise)
 }
 
+/// v1.2 Track 10: Java's `texOffs(uv).addBox(o, s)`: [`jbox`] with its
+/// texture net, white (the texture's colours show as they are).
+pub(super) const fn jtex(o: [f32; 3], s: [f32; 3], uv: [i16; 2]) -> Cuboid {
+    let mut c = jbox(o, s, [255; 3], 0);
+    c.tex = Some(skins::TexBox { uv, size: s, mirror: false });
+    c
+}
+
+/// [`jtex`] with a `CubeDeformation` of `g` on every side (the net keeps
+/// the box's own size).
+pub(super) const fn jtexg(o: [f32; 3], s: [f32; 3], g: f32, uv: [i16; 2]) -> Cuboid {
+    let mut c = jboxg(o, s, g, [255; 3], 0);
+    c.tex = Some(skins::TexBox { uv, size: s, mirror: false });
+    c
+}
+
+impl Cuboid {
+    /// The box's net mirrored (`CubeListBuilder.mirror()`).
+    pub(super) const fn mirrored(mut self) -> Cuboid {
+        if let Some(t) = &mut self.tex {
+            t.mirror = true;
+        }
+        self
+    }
+}
+
 /// A detail drawn flat on a Java box's face: `jbox` with the face's depth
 /// given as Java's z of the face (`front`) and a thickness out of it.
 /// Detail boxes (eyes, noses, markings) are this game's own.
@@ -156,7 +182,7 @@ impl Rig {
             shown[i] &= self.shown[i];
             if shown[i] && !self.skip[i] && !b.boxes.is_empty() {
                 let (pivot, rot, stretch) = world[i];
-                out.push(Part { boxes: b.boxes, pivot, rot, stretch });
+                out.push(Part { boxes: b.boxes, pivot, rot, stretch, skin: skins::Skin::NONE });
             }
         }
         out
