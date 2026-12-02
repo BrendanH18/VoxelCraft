@@ -117,11 +117,19 @@ pub enum Generation {
     /// generation 6's output is pinned by
     /// `generation_6_chunk_hashes_stay_identical`.
     V7 = 7,
+    /// v1.1 (Track 2, PLY-02c): generation 7 with Java 26.3's grove and
+    /// snowy slopes surfaces (`material_rule/overworld/biome_surface/grove`
+    /// and `snowy_slopes` and their `under_biome_surface` rules): powder
+    /// snow where the `powder_snow` noise is between 0.35 and 0.6 on the top
+    /// block and between 0.45 and 0.58 under it, and snow blocks on the
+    /// rest of a grove's top. Generation 7 shipped with 1.0, so it keeps
+    /// its own output.
+    V8 = 8,
 }
 
 impl Generation {
     /// What new worlds use.
-    pub const LATEST: Generation = Generation::V7;
+    pub const LATEST: Generation = Generation::V8;
     /// The `level.txt` key.
     pub const KEY: &'static str = "worldgen";
 
@@ -138,6 +146,7 @@ impl Generation {
             Some(Ok(5)) => Generation::V5,
             Some(Ok(6)) => Generation::V6,
             Some(Ok(7)) => Generation::V7,
+            Some(Ok(8)) => Generation::V8,
             Some(_) => {
                 log::warn!("unknown world generation {value:?}; using {:?}", Generation::LATEST);
                 Generation::LATEST
@@ -351,6 +360,9 @@ impl StructureColumn {
     }
 }
 
+/// Generation 8's `powder_snow` noise seed salt.
+const POWDER_SNOW_SALT: u64 = 0x90_5D3E_0008;
+
 pub struct Generator {
     pub seed: u64,
     pub dimension: Dimension,
@@ -391,6 +403,11 @@ pub struct Generator {
     decorations: java_placed::DecorationCache,
     climate: ClimateNoise,
     caves: Caves,
+    /// Generation 8 (v1.1 Track 2): Java's `powder_snow` noise (first
+    /// octave -6, four octaves of 1; under FE-01 its permutations are
+    /// VoxelCraft's, from the seed), which places powder snow in groves and
+    /// on snowy slopes.
+    powder_snow: super::nether_biome::NormalNoise,
     /// Surface patches: podzol, gravel, coarse dirt, moss.
     patch: Perlin,
     /// Badlands hoodoos, icebergs and other column features.
@@ -474,7 +491,24 @@ impl Generator {
             patch: p(31),
             feature: p(32),
             swamp: p(33),
+            powder_snow: super::nether_biome::NormalNoise::new(seed ^ POWDER_SNOW_SALT, -6, &[1.0; 4]),
         }
+    }
+
+    /// Generation 8 (v1.1 Track 2): Java's `powder_snow` surface rules for
+    /// the grove and snowy slopes: whether the `powder_snow` noise at
+    /// `(x, 0, z)` (`NoiseThresholdConditionSource`) lies in the top
+    /// block's range (0.35 to 0.6, `powder_snow_surface`) or, `under`, the
+    /// narrower range of the blocks below it (0.45 to 0.58,
+    /// `powder_snow_under_surface`). Never before generation 8 or in other
+    /// biomes.
+    pub(super) fn powder_snow_at(&self, biome: Biome, x: i32, z: i32, under: bool) -> bool {
+        if self.generation < Generation::V8 || !matches!(biome, Biome::Grove | Biome::SnowySlopes) {
+            return false;
+        }
+        let (min, max) = if under { (0.45, 0.58) } else { (0.35, 0.6) };
+        let n = self.powder_snow.sample(f64::from(x), 0.0, f64::from(z));
+        (min..=max).contains(&n)
     }
 
     pub(super) fn structure_column(&self, x: i32, z: i32) -> StructureColumn {
@@ -798,6 +832,10 @@ impl Generator {
             // R7b: Java's ice spikes surface rule lays snow blocks, which
             // Java's `ice_spike` and `ice_patch` stand on (generation 7).
             IceSpikes if self.generation >= Generation::V7 => Block::SNOW,
+            // Generation 8 (v1.1 Track 2): Java's grove and snowy slopes
+            // rules: powder snow, else a snow block.
+            Grove | SnowySlopes if self.powder_snow_at(col.biome, x, z, false) => super::scaffolding::POWDER_SNOW,
+            Grove if self.generation >= Generation::V8 => Block::SNOW,
             JaggedPeaks | SnowySlopes => Block::SNOW,
             FrozenPeaks => {
                 if patch > 0.1 {
@@ -2631,6 +2669,7 @@ mod tests {
         assert_eq!(Generation::from_prop(Some("5")), Generation::V5);
         assert_eq!(Generation::from_prop(Some("6")), Generation::V6);
         assert_eq!(Generation::from_prop(Some("7")), Generation::V7);
+        assert_eq!(Generation::from_prop(Some("8")), Generation::V8);
         assert_eq!(Generation::from_prop(Some("99")), Generation::LATEST);
         assert_eq!(Generation::from_prop(Some(&Generation::LATEST.number().to_string())), Generation::LATEST);
         assert_eq!(Generator::new(1).generation, Generation::LATEST);
