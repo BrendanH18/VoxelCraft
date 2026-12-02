@@ -2531,6 +2531,11 @@ impl Mob {
         if let Some(s) = &mut self.copper_golem {
             s.interrupt();
         }
+        // v1.2 Track 2b: `Guardian.hurtServer` forces its stroll
+        // (`randomStrollGoal.trigger()`).
+        if matches!(self.kind, MobKind::Guardian | MobKind::ElderGuardian) {
+            self.guardian_trigger_stroll();
+        }
         // Only a full hit sets `hurtTime` and sends the damage event
         // (`handleDamageEvent` kicks the legs); any hit that lands is
         // remembered (`setLastHurtByMob`).
@@ -3435,13 +3440,6 @@ impl Mob {
         {
             return wish;
         }
-        // Raid witches carry the raider state but keep the witch's own goals.
-        if self.illager.is_some()
-            && self.kind != MobKind::Witch
-            && let Some(wish) = self.illager_think(dt, world, ctx, rng, events)
-        {
-            return wish;
-        }
         if self.kind == MobKind::Bat {
             self.bat_sense(world, ctx);
             return (None, 0.0);
@@ -3573,9 +3571,9 @@ impl Mob {
                 return self.steered_strider(world, ctx, rng);
             }
         }
-        // A guardian aiming its beam stands still, and an axolotl playing
-        // dead (`PLAY_DEAD`, its top activity) does nothing else.
-        if self.kind.is_aquatic() && super::aquatic::upkeep(self, dt, world, ctx, rng, events) {
+        // An axolotl playing dead (`PLAY_DEAD`, its top activity) does
+        // nothing else.
+        if self.kind.is_aquatic() && super::aquatic::upkeep(self, dt) {
             self.stop_goal(world);
             return (None, 0.0);
         }
@@ -5193,15 +5191,13 @@ impl super::Entities {
         if self.mobs.get(index).is_some_and(|m| {
             matches!(
                 m.kind,
-                MobKind::Wither
-                    | MobKind::Dolphin
+                MobKind::Dolphin
                     | MobKind::Blaze
                     | MobKind::Bee
                     | MobKind::PolarBear
                     | MobKind::Panda
                     | MobKind::Armadillo
                     | MobKind::Endermite
-                    | MobKind::Shulker
             ) || m.illager.is_some()
                 || super::neutral::is_neutral(m.kind)
         }) {
@@ -5245,12 +5241,10 @@ impl super::Entities {
             match self.mobs[index].kind {
                 MobKind::Dolphin => self.dolphin_hurt_by(index, player),
                 MobKind::Blaze => self.blaze_hurt_by(index, player),
-                MobKind::Wither => self.wither_hurt_by(index, player),
                 MobKind::PolarBear => self.polar_hurt(index, super::nether::Foe::Player(player)),
                 MobKind::Panda => self.panda_hurt(index, super::nether::Foe::Player(player)),
                 MobKind::Armadillo => self.armadillo_hurt(index, super::nether::Foe::Player(player)),
                 MobKind::Endermite => self.endermite_hurt(index, super::nether::Foe::Player(player)),
-                MobKind::Shulker => self.shulker_hurt_by(index, player),
                 _ if self.mobs[index].illager.is_some() => self.illager_hurt(index, super::nether::Foe::Player(player)),
                 MobKind::Wolf | MobKind::IronGolem | MobKind::Enderman | MobKind::ZombifiedPiglin => {
                     self.neutral_hurt_by(index, player)

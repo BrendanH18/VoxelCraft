@@ -10,11 +10,9 @@
 //! illusioner's mirror and blindness), the illusioner's arrows and the
 //! ravager's `aiStep`.
 //!
-//! The vex still runs its older selector from `Mob::think` (its own track
-//! moves it): `HurtByTargetGoal(Raider)` first (a mob attacker in
-//! `illager::State::hurt_by`, a player through the shared player target),
-//! then its owner's target ([`crate::entity::illager`]'s upkeep), then its
-//! charge and random move goals.
+//! v1.2 Track 2b: the vex's tables run on the shared selector too
+//! ([`super::hostile`]'s `vex` goals); its charge lands this module's
+//! `melee_hit`.
 use super::*;
 use crate::entity::illager::{
     self as il, Action, BLINDNESS, Crossbow, Cue, INVISIBILITY_TICKS, MIRROR, SUMMON, SpellGoal, WOLOLO,
@@ -25,7 +23,7 @@ use crate::simulation::effects::Effect;
 
 /// What an illager is after this tick.
 #[derive(Clone, Copy)]
-enum Aim<'a> {
+pub(in crate::entity::mob) enum Aim<'a> {
     Player(&'a Target),
     /// uid, feet, box and eye height.
     Mob(u32, DVec3, Shape, f64),
@@ -75,72 +73,6 @@ impl Mob {
         self.hurt_by_target(player);
     }
 
-    pub(super) fn illager_think<W: MobWorld + ?Sized>(
-        &mut self,
-        dt: f32,
-        world: &W,
-        ctx: &Ctx,
-        rng: &mut Rng,
-        events: &mut Vec<EntityEvent>,
-    ) -> Option<(Option<DVec3>, f64)> {
-        let full = self.goals.full(self.uid);
-        let ticks = self.goal_ticks(dt);
-        let wish = self.illager_goals(full, ticks, world, ctx, rng, events);
-        // `run_goals` counts the selector's tick when the table runs.
-        if wish.is_some() || goals::table(self.kind).is_empty() {
-            self.goals.ticks = self.goals.ticks.wrapping_add(1);
-        }
-        wish
-    }
-
-    /// The target this tick, in the target selector's priority order.
-    fn illager_aim<'a, W: MobWorld + ?Sized>(
-        &mut self,
-        world: &W,
-        ctx: &'a Ctx,
-        rng: &mut Rng,
-        full: bool,
-    ) -> Option<Aim<'a>> {
-        let s = self.illager.as_ref()?;
-        if let Some((uid, pos, shape, eye)) = s.foe_at.filter(|f| s.hurt_by == Some(f.0)) {
-            return Some(Aim::Mob(uid, pos, shape, eye));
-        }
-        let foe_at = s.foe_at;
-        // Stunned or roaring ravagers see nothing (`hasLineOfSight`).
-        if self.illager.as_ref().is_some_and(|s| s.stun_tick > 0 || s.roar_tick > 0) {
-            return self.move_ctl.target.and_then(|id| ctx.players.iter().find(|t| t.id == id)).map(Aim::Player);
-        }
-        let range = il::follow_range(self.kind);
-        let player = self.java_target(world, ctx, rng, range, full, |_| true);
-        if player.is_some() && matches!(self.kind, MobKind::Evoker | MobKind::Illusioner) {
-            // `setUnseenMemoryTicks(300)`.
-            self.move_ctl.unseen_limit = selector::reduced(300);
-        }
-        if let Some(t) = player {
-            return Some(Aim::Player(t));
-        }
-        foe_at.map(|(uid, pos, shape, eye)| Aim::Mob(uid, pos, shape, eye))
-    }
-
-    /// The vex's goals for this tick (its targets as [`Self::illager_aim`]
-    /// finds them).
-    fn illager_goals<W: MobWorld + ?Sized>(
-        &mut self,
-        full: bool,
-        _ticks: u32,
-        world: &W,
-        ctx: &Ctx,
-        rng: &mut Rng,
-        events: &mut Vec<EntityEvent>,
-    ) -> Option<(Option<DVec3>, f64)> {
-        if self.kind != MobKind::Vex {
-            return None;
-        }
-        let aim = self.illager_aim(world, ctx, rng, full);
-        self.vex_goals(full, aim, world, rng, events);
-        Some((None, 0.0))
-    }
-
     /// Turn the head toward `at` (the attack goals' `setLookAt(target, 30,
     /// 30)`; v1.0 gap Track 2c).
     fn face(&mut self, at: DVec3) {
@@ -149,7 +81,7 @@ impl Mob {
 
     /// The melee hit `Mob.doHurtTarget` lands on `aim`: the attack damage
     /// attribute with the held weapon, its knockback and Fire Aspect.
-    fn melee_hit(&mut self, aim: Aim, rng: &mut Rng, events: &mut Vec<EntityEvent>) {
+    pub(in crate::entity::mob) fn melee_hit(&mut self, aim: Aim, rng: &mut Rng, events: &mut Vec<EntityEvent>) {
         let dir = (aim.pos() - self.pos).with_y(0.0).normalize_or(DVec3::X);
         let (damage, cause) = self.melee_attack();
         let fire = self.weapon_fire_seconds();
@@ -195,72 +127,6 @@ impl Mob {
             let s = self.illager.as_mut().unwrap();
             s.attack_tick = il::RAVAGER_ATTACK_TICKS;
             events.push(EntityEvent::Sound { sound: MobSound::Illager(Cue::RavagerAttack), pos: self.pos });
-        }
-    }
-
-    /// The vex's `VexChargeAttackGoal` (4) and `VexRandomMoveGoal` (8),
-    /// which aim its `MoveControl`; `illager::vex_travel` flies it.
-    fn vex_goals<W: MobWorld + ?Sized>(
-        &mut self,
-        full: bool,
-        aim: Option<Aim>,
-        world: &W,
-        rng: &mut Rng,
-        events: &mut Vec<EntityEvent>,
-    ) {
-        let pos = self.pos;
-        let s = self.illager.as_mut().unwrap();
-        if s.charging {
-            match aim {
-                Some(aim) if s.wanted.is_some() => {
-                    let (min, max) = self.kind.shape().aabb(pos);
-                    let (tmin, tmax) = aim.shape().aabb(aim.pos());
-                    if min.cmplt(tmax).all() && max.cmpgt(tmin).all() {
-                        s.charging = false;
-                        self.melee_hit(aim, rng, events);
-                    } else if pos.distance_squared(aim.pos()) < il::VEX_REAIM_SQR {
-                        s.wanted = Some((aim.eye(), 1.0));
-                    }
-                }
-                _ => s.charging = false,
-            }
-        }
-        let s = self.illager.as_mut().unwrap();
-        if !s.charging
-            && s.wanted.is_none()
-            && full
-            && let Some(aim) = aim
-            && rng.next_int(selector::reduced(il::VEX_CHARGE_ROLL as i32) as u32) == 0
-            && pos.distance_squared(aim.pos()) > il::VEX_CHARGE_MIN_SQR
-        {
-            s.wanted = Some((aim.eye(), 1.0));
-            s.charging = true;
-            events.push(EntityEvent::Sound { sound: MobSound::Illager(Cue::VexCharge), pos });
-        }
-        let s = self.illager.as_mut().unwrap();
-        if !s.charging && s.wanted.is_none() && full && rng.next_int(selector::reduced(7) as u32) == 0 {
-            let origin = s.bound.unwrap_or(pos.floor().as_ivec3());
-            for _ in 0..3 {
-                let c = origin
-                    + IVec3::new(rng.next_int(15) as i32 - 7, rng.next_int(11) as i32 - 5, rng.next_int(15) as i32 - 7);
-                if world.block(c) == Some(crate::world::block::Block::AIR) {
-                    s.wanted = Some((c.as_dvec3() + DVec3::splat(0.5), il::VEX_WANDER_SPEED));
-                    break;
-                }
-            }
-        }
-        // `VexMoveControl`: face the target, or the way it flies.
-        let s = self.illager.as_ref().unwrap();
-        let toward = match (aim, s.wanted) {
-            (Some(aim), Some(_)) => Some(aim.pos() - pos),
-            (None, Some(_)) => Some(self.vel),
-            _ => None,
-        };
-        if let Some(d) = toward.filter(|d| d.x != 0.0 || d.z != 0.0) {
-            self.yaw = (d.z as f32).atan2(d.x as f32);
-        }
-        if let Some(aim) = aim {
-            self.face(aim.eye());
         }
     }
 

@@ -643,8 +643,11 @@ impl Mob {
 
     /// `GuardianMoveControl.tick` and `Guardian.travelInWater`.
     fn guardian_tick<W: MobWorld + ?Sized>(&mut self, world: &W, dm: &mut DVec3, in_water: bool, alive: bool) {
-        let aiming = self.aquatic.as_ref().is_some_and(|a| a.beam.is_some());
-        match self.move_target().filter(|_| alive && !aiming) {
+        // v1.2 Track 2b: `travelInWater` sinks only with no target
+        // (`getTarget() == null`); `GuardianAttackGoal` stops the
+        // navigation, which stops the move control.
+        let targeted = self.hostile_target().is_some();
+        match self.move_target().filter(|_| alive) {
             Some(wanted) => {
                 let d = wanted - self.pos;
                 let len = d.length();
@@ -671,7 +674,7 @@ impl Mob {
             move_relative(dm, 0.1, input, self.yrot());
             self.java_move(world, dm, self.step_height());
             *dm *= 0.9;
-            if !self.move_ctl.moving && !aiming {
+            if !self.move_ctl.moving && !targeted {
                 dm.y -= 0.005;
             }
         } else {

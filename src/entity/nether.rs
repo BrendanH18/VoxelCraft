@@ -758,7 +758,6 @@ impl Entities {
                     if friend || self.mobs[i].wither.as_ref().is_some_and(|s| s.invul > 0) {
                         continue;
                     }
-                    self.wither_hurt_by_mob(i, attacker);
                 }
                 // `Mob.doHurtTarget`: `EnchantmentHelper.modifyDamage` adds the
                 // main-hand weapon's Smite or Bane of Arthropods when the target

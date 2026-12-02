@@ -928,11 +928,8 @@ impl Entities {
             // A mob isn't its own attacker (a creeper's blast is its own).
             Owner::Mob(uid) if uid != own_uid && !killed => {
                 let Some(attacker) = self.mobs.iter().find(|a| a.uid == uid && a.alive()) else { return };
-                if kind == MobKind::Wither {
-                    if super::wither::friend(attacker.kind) {
-                        return;
-                    }
-                    self.wither_hurt_by_mob(i, uid);
+                if kind == MobKind::Wither && super::wither::friend(attacker.kind) {
+                    return;
                 }
                 self.hurt_by_mob(i, uid, false);
             }

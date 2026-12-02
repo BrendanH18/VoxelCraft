@@ -165,7 +165,7 @@ fn it_shoots_homing_bullets_that_levitate_players() {
         }
     }
     assert!(shot, "it opened and fired");
-    assert_eq!(e.mobs[i].shulker().unwrap().target, Some(PlayerId::HOST));
+    assert_eq!(e.mobs[i].hostile_target(), Some(crate::entity::mob::goals::Foe::Player(PlayerId::HOST)));
     assert!(
         events.iter().any(|ev| matches!(
             ev,

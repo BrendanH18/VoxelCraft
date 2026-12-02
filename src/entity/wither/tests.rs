@@ -253,7 +253,9 @@ fn mobs_that_hurt_it_become_its_target_on_selection_ticks() {
         assert_eq!(s.targets[0], Some(Foe::Mob(pig)));
     }
     let tick = switched.expect("the golem becomes the target") as u32;
-    assert!(tick.wrapping_add(wid).is_multiple_of(2), "chosen on a selection tick");
+    // v1.2 Track 2b: its selectors' full update, on the shared count
+    // (`goals.ticks`, one behind `tick_count`).
+    assert!(crate::entity::mob::selector::full_update(tick - 1, wid), "chosen on a selection tick");
     // The hurt goal keeps its target while the pig stays nearer.
     for _ in 0..6 {
         e.wither_tick(0.05, &world, &ctx, &mut events);

@@ -254,8 +254,6 @@ impl Entities {
             if charging || super::wither::friend(self.mobs[attacker].kind) {
                 return;
             }
-            let uid = self.mobs[attacker].uid;
-            self.wither_hurt_by_mob(victim, uid);
         }
         if self.mobs[victim].damage(damage, Some(dir * 6.0 + DVec3::Y * up), &mut self.rng) {
             events.push(EntityEvent::MobKilled {
