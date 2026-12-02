@@ -693,32 +693,25 @@ impl Generator {
         Column { height, biome, frozen: biome.is_cold(), climate }
     }
 
-    /// Foliage colour group (see [`Biome::foliage`]) of every column in
-    /// chunk column `(cx, cz)`, indexed `x + z * CHUNK_SIZE`. Each column
-    /// samples the biome a few blocks off at random, so colours dither
-    /// into each other across biome borders instead of changing in a line.
-    pub fn foliage(&self, cx: i32, cz: i32) -> Box<[u8; CHUNK_SIZE * CHUNK_SIZE]> {
+    /// v1.2 Track 9: the biome colour id ([`super::biome_tint`]) of every
+    /// column in chunk column `(cx, cz)`, indexed `x + z * CHUNK_SIZE`: the
+    /// surface biome in the Overworld, the Nether biome in the Nether and
+    /// `the_end` in the End. Biome Blend averages them per block (it
+    /// replaces the dithered colour groups each column used to sample a
+    /// few blocks off).
+    pub fn tint_biomes(&self, cx: i32, cz: i32) -> Box<[u8; CHUNK_SIZE * CHUNK_SIZE]> {
+        use super::biome_tint;
+        if self.nether.is_some() {
+            return Box::new(std::array::from_fn(|i| {
+                let (x, z) = (cx * CHUNK_SIZE_I + (i % CHUNK_SIZE) as i32, cz * CHUNK_SIZE_I + (i / CHUNK_SIZE) as i32);
+                self.nether_biome(x, z).map_or_else(biome_tint::the_end, biome_tint::nether)
+            }));
+        }
         if !self.dimension.has_sky() {
-            return Box::new([0; CHUNK_SIZE * CHUNK_SIZE]);
+            return Box::new([biome_tint::the_end(); CHUNK_SIZE * CHUNK_SIZE]);
         }
         let columns = self.chunk_columns(IVec2::new(cx, cz));
-        let mut out = Box::new([0u8; CHUNK_SIZE * CHUNK_SIZE]);
-        for (i, f) in out.iter_mut().enumerate() {
-            let (x, z) = (cx * CHUNK_SIZE_I + (i % CHUNK_SIZE) as i32, cz * CHUNK_SIZE_I + (i / CHUNK_SIZE) as i32);
-            let h = hash3(x, 7, z, self.seed ^ 0xF01);
-            let (dx, dz) = ((h % 9) as i32 - 4, ((h >> 8) % 9) as i32 - 4);
-            // Most dithered samples still fall within this field's one-block ring.
-            let sx = (i % CHUNK_SIZE) as i32 + dx + M as i32;
-            let sz = (i / CHUNK_SIZE) as i32 + dz + M as i32;
-            let biome = usize::try_from(sz)
-                .ok()
-                .and_then(|sz| columns.cols.get(sz))
-                .zip(usize::try_from(sx).ok())
-                .and_then(|(row, sx)| row.get(sx))
-                .map_or_else(|| self.climate_biome(x + dx, z + dz), |c| c.biome);
-            *f = biome.foliage();
-        }
-        out
+        Box::new(std::array::from_fn(|i| biome_tint::overworld(columns.at(i % CHUNK_SIZE, i / CHUNK_SIZE).biome)))
     }
 
     /// Where snow starts in every column of chunk column `(cx, cz)`,
@@ -2909,19 +2902,16 @@ mod tests {
     }
 
     #[test]
-    fn foliage_and_snow_follow_the_original_climate_samples() {
+    fn tints_and_snow_follow_the_original_climate_samples() {
         for generation in [Generation::V1, Generation::V4, Generation::V7] {
             let g = Generator::with_generation(99, Dimension::Overworld, generation);
             for (cx, cz) in [(3, -7), (-1, 0), (0, 0)] {
-                let colours = g.foliage(cx, cz);
+                let tints = g.tint_biomes(cx, cz);
                 let snow = g.snow_lines(cx, cz);
                 for i in 0..CHUNK_SIZE * CHUNK_SIZE {
                     let x = cx * CHUNK_SIZE_I + (i % CHUNK_SIZE) as i32;
                     let z = cz * CHUNK_SIZE_I + (i / CHUNK_SIZE) as i32;
-                    let h = hash3(x, 7, z, g.seed ^ 0xF01);
-                    let dx = (h % 9) as i32 - 4;
-                    let dz = ((h >> 8) % 9) as i32 - 4;
-                    assert_eq!(colours[i], g.climate_biome(x + dx, z + dz).foliage());
+                    assert_eq!(tints[i], super::super::biome_tint::overworld(g.column(x, z).biome));
                     let biome = g.climate_biome(x, z);
                     let expected = if biome.is_dry() {
                         i16::MAX

@@ -132,10 +132,10 @@ const PINNED: &[(&str, u64)] = &[
     ("gen7.overworld.12345.features", 0xaaae_1551_b950_3376),
     ("light.nether.12345", 0x7e7a_5ef7_aff9_34bb),
     ("light.overworld.12345", 0xa9e5_a2d3_8d68_457b),
-    ("mesh.nether.12345", 0x56d3_adbd_b05a_5ebe),
-    ("mesh.overworld.12345", 0xeaf5_9f5d_d038_834f),
-    ("quads.nether.12345", 0x0000_0000_0000_c270),
-    ("quads.overworld.12345", 0x0000_0000_0006_bf4f),
+    ("mesh.nether.12345", 0x1195_7a51_b600_c84d),
+    ("mesh.overworld.12345", 0x0687_7618_f70e_7be2),
+    ("quads.nether.12345", 0x0000_0000_0000_c3ed),
+    ("quads.overworld.12345", 0x0000_0000_0007_1a6e),
     ("ticks.entities.blocks", 0x46a3_465c_5cc3_cf49),
     ("ticks.entities.entity_props", 0xbdff_a7ee_6df9_3b3d),
     ("ticks.entities.mob_count", 0x0000_0000_0000_0092),
@@ -317,6 +317,7 @@ fn light_mesh_digests(dimension: Dimension, seed: u64, r: i32) -> Vec<(String, u
         world.receive_chunk(p, Arc::new(g.generate(p)));
     }
     world.update_block_light();
+    world.fill_tints();
     let (mut light, mut mesh, mut quads) = (Fnv::new(), Fnv::new(), 0u64);
     let mut region = crate::mesh::Region::default();
     for &p in &positions {
@@ -344,6 +345,10 @@ fn light_mesh_digests(dimension: Dimension, seed: u64, r: i32) -> Vec<(String, u
             for n in pass {
                 mesh.bytes(&n.to_le_bytes());
             }
+        }
+        // v1.2 Track 9: the biome colour palette.
+        for t in &m.tints {
+            mesh.bytes(&t.to_le_bytes());
         }
     }
     let name = format!("{}.{seed}", dimension.name());
@@ -483,6 +488,7 @@ fn time_light_and_meshing() {
     }
     world.update_block_light();
     time("light_initialization", t.elapsed().as_secs_f64() * 1e3, "ms");
+    world.fill_tints();
     let mut region = crate::mesh::Region::default();
     let (mut meshed, mut quads) = (0, 0);
     let t = std::time::Instant::now();

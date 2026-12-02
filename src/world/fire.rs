@@ -591,7 +591,7 @@ mod tests {
             world.insert_chunk(IVec3::new(0, y, 0), Arc::new(ChunkData::Uniform(Block::AIR)), false);
         }
         let col = world.columns.get_mut(&IVec2::ZERO).unwrap();
-        col.foliage = Some(Box::new([0; CHUNK_SIZE * CHUNK_SIZE]));
+        col.tints = Some(Arc::new([crate::world::biome_tint::id_of("plains").unwrap(); CHUNK_SIZE * CHUNK_SIZE]));
         // A plains-like snow line: rain below y = 160.
         col.snow = Some(Box::new([160; CHUNK_SIZE * CHUNK_SIZE]));
         world

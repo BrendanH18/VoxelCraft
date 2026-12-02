@@ -1,11 +1,11 @@
 //! Chunk lighting and greedy meshing.
 //!
 //! Mesh workers consume snapshots of the authoritative gameplay light arrays.
-//! A one-cell neighbour margin supplies corner light/AO and connected shapes;
+//! A two-cell neighbour margin supplies corner light/AO and connected shapes;
 //! workers never flood or invent a second set of light levels.
 //!
-//! Each quad is one 12-byte record (three `u32`s) that the vertex shader
-//! expands into its four corners (vertex pulling):
+//! Each quad is one 16-byte record (four `u32`s; three before v1.2 Track 9)
+//! that the vertex shader expands into its four corners (vertex pulling):
 //!
 //! | word | bits  | field                                              |
 //! |------|-------|----------------------------------------------------|
@@ -23,6 +23,21 @@
 //! | 1    | 25-26 | random variant group (v1.0 final track F3)         |
 //! | 1    | 29    | texture layer bit 12 (normal and cross quads, R7c) |
 //! | 2    | 0-31  | per corner: sky light (low 4 bits), block light    |
+//! | 3    | 0-15  | per corner: quarter levels of sky (bits 0-1) and block light (2-3) |
+//! | 3    | 16-27 | biome tint: palette entry + 1 (0 untinted)         |
+//! | 3    | 28-31 | per corner: Java's darkest ambient occlusion (0.2) |
+//!
+//! v1.2 Track 9 (owner decisions 8 and 12): word 3 is the same for every
+//! kind of quad, and a quad whose word 3 is 0 means exactly what its three
+//! words meant before. Smooth lighting is Java 26.3's
+//! (`BlockModelLighter.prepareQuadAmbientOcclusion`,
+//! `LightCoordsUtil.smoothBlend`): each corner's light is the sum of four
+//! cells' levels over four, so word 2 holds its whole levels and word 3 the
+//! quarters; its shade counts the cells whose `getShadeBrightness` is 0.2
+//! (none to four: word 1's two AO bits hold 1.0 to 0.4 as 3 to 0, and a
+//! word 3 bit 0.2). The biome tint names an entry of the chunk's colour
+//! palette ([`MeshData::tints`], stored after its quads), each entry
+//! `kind << 24 | 0xRRGGBB` ([`crate::world::biome_tint`]).
 //!
 //! For a face on axis `d` the u and v axes are `(d + 1) % 3` and
 //! `(d + 2) % 3`; corners 0-3 are (0,0), (w,0), (w,h), (0,h) in (u,v).
@@ -100,6 +115,7 @@
 
 use std::sync::Arc;
 
+use crate::world::biome_tint::{self, BlockTint, TintKind};
 use crate::world::block::{Block, Facing, RenderKind, tex};
 use crate::world::chunk::{CHUNK_SIZE, CHUNK_SIZE_I, ChunkData, WORLD_MAX_Y, WORLD_MIN_Y};
 use crate::world::shape::{self, Boxes};
@@ -267,8 +283,10 @@ pub fn java_sign_faces(row: SignRow, layer: u16) -> Vec<JavaItemFace> {
         .collect()
 }
 
-/// Margin for adjacent face/corner light, AO and connected shape samples.
-pub const MARGIN: usize = 1;
+/// Margin for adjacent face/corner light, AO and connected shape samples:
+/// two cells since v1.2 Track 9, as Java's smooth lighting reads whether
+/// the cell beyond each side cell lets light through.
+pub const MARGIN: usize = 2;
 /// Region edge length.
 pub const D: usize = CHUNK_SIZE + 2 * MARGIN;
 pub const REGION_VOLUME: usize = D * D * D;
@@ -291,9 +309,14 @@ pub struct MeshInput {
     pub base_y: i32,
     /// The dimension's lowest block y: missing chunks below it are bedrock.
     pub min_y: i32,
-    /// Foliage colour group of each of the chunk's columns, indexed
-    /// `x + z * CHUNK_SIZE` (see `block::tex::tinted`).
-    pub foliage: Box<[u8; CHUNK_SIZE * CHUNK_SIZE]>,
+    /// v1.2 Track 9: the biome colour ids
+    /// ([`crate::world::biome_tint`]) of the 3 × 3 chunk columns around the
+    /// chunk, index `(dx + 1) + (dz + 1) * 3`, each indexed
+    /// `x + z * CHUNK_SIZE`; Biome Blend reads up to 7 columns into the
+    /// neighbours.
+    pub tints: [Option<biome_tint::ColumnIds>; 9],
+    /// The Biome Blend radius (`biomeBlendRadius`, 0 to 7).
+    pub blend: u8,
     /// v0.18 Track 9: local cells drawn as block-entity models instead (a
     /// chest whose lid is open or moving, a barrel in use); usually empty.
     pub models: Vec<glam::IVec3>,
@@ -335,9 +358,12 @@ pub struct MeshData {
     /// Opaque quads, then cutout, then translucent; within each pass,
     /// grouped by face direction in [`FACE_ORDER`] so the renderer can skip
     /// directions that face away from the camera.
-    pub quads: Vec<[u32; 3]>,
+    pub quads: Vec<[u32; 4]>,
     /// Quad count per pass and face group (in [`FACE_ORDER`]).
     pub face_quads: [[u32; 6]; PASSES],
+    /// v1.2 Track 9: the biome colour palette the quads' word 3 names
+    /// (entry `kind << 24 | 0xRRGGBB`), uploaded after the quads.
+    pub tints: Vec<u32>,
     /// Packed reference light for checking simulation/mesh agreement.
     #[cfg(test)]
     pub(crate) block_light: Option<crate::world::lighting::BlockLight>,
@@ -362,7 +388,7 @@ fn ridx(x: usize, y: usize, z: usize) -> usize {
     x + z * D + y * D * D
 }
 
-/// Reusable per-worker scratch space (≈154 KiB).
+/// Reusable per-worker scratch space (≈228 KiB).
 pub struct Region {
     blocks: Vec<Block>,
     sky: Vec<u8>,
@@ -450,69 +476,264 @@ fn face_visible(b: Block, n: Block) -> bool {
     }
 }
 
-/// Smooth lighting and ambient occlusion for the four corners (-u-v, +u-v,
-/// +u+v, -u+v) of a face whose front cell is region index `front`: 2 bits
-/// of AO (3 = none, also used when `!occlude`) and 8 bits of light per
-/// corner.
+/// v1.2 Track 9: per block state, what Java's smooth lighting reads of a
+/// cell. [`SHADE_DARK`]: `getShadeBrightness` is 0.2 (a full collision
+/// cube, with `TransparentBlock`'s glass, copper grates, barriers, light
+/// blocks and structure voids at 1.0, and mud, soul sand and eight snow
+/// layers at 0.2); [`PERMEABLE`]: `isLightPermeable` (not solid-render, or
+/// no light dampening); [`SOLID_RENDER`]: `isSolidRender`.
+const SHADE_DARK: u8 = 1;
+const PERMEABLE: u8 = 2;
+const SOLID_RENDER: u8 = 4;
+
+fn light_classes() -> &'static [u8] {
+    static CLASSES: std::sync::OnceLock<Box<[u8]>> = std::sync::OnceLock::new();
+    CLASSES.get_or_init(|| (0..crate::world::block::STATE_CAPACITY).map(|id| light_class(Block(id as u16))).collect())
+}
+
+/// [`light_classes`]' entry for one state.
+pub(crate) fn light_class(b: Block) -> u8 {
+    let c = b.canonical();
+    let name = c.name();
+    let full = {
+        let boxes = shape::collision_or_cube(c, |_| Block::AIR, Block::AIR, shape::Above::NONE);
+        matches!(boxes.as_slice(), [only] if *only == shape::Box16::FULL)
+    };
+    let bright = name == "glass"
+        || name.ends_with("stained glass")
+        || name == "tinted glass"
+        || name.ends_with("copper grate")
+        || matches!(name, "barrier" | "light" | "structure void");
+    let dark = matches!(name, "mud" | "soul sand") || crate::world::overworld_blocks::snow_layers(c) == Some(8);
+    let solid = b.is_opaque();
+    let mut class = 0;
+    if dark || (full && !bright) {
+        class |= SHADE_DARK;
+    }
+    if !solid || b.light_opacity() == 0 {
+        class |= PERMEABLE;
+    }
+    if solid {
+        class |= SOLID_RENDER;
+    }
+    class
+}
+
+/// For each face (+X, -X, +Y, -Y, +Z, -Z), Java's first side cell
+/// (`AdjacencyInfo.corners[0]`) in the face's (u, v) plane: whether it lies
+/// along v rather than u, and whether it is on the positive side. Java
+/// takes its light and shade for every corner whose diagonal it skips.
+const SIDE0: [(bool, bool); 6] =
+    [(false, false), (false, true), (true, true), (true, false), (false, false), (true, true)];
+
+/// A cell's light as `LightCoordsUtil.getLightCoords` reads it: (sky,
+/// block), the block level at least the state's own emission.
+#[inline(always)]
+fn cell_light(blocks: &[Block], sky: &[u8], blk: &[u8], i: usize) -> (u32, u32) {
+    (u32::from(sky[i]), u32::from(blk[i].max(blocks[i].emission())))
+}
+
+/// `LightCoordsUtil.smoothBlend` as the sums of the four cells' sky and
+/// block levels (four times the blended level): with a centre above level
+/// 2, a neighbour at 0 sky and 0 block takes the centre's light and one
+/// with 0 sky takes the centre's sky.
+#[inline(always)]
+fn smooth_blend(n: [(u32, u32); 3], c: (u32, u32)) -> (u32, u32) {
+    let fill = c.0 > 2 || c.1 > 2;
+    n.iter().fold(c, |(s, b), &(ns, nb)| match (fill, ns, nb) {
+        (true, 0, 0) => (s + c.0, b + c.1),
+        (true, 0, _) => (s + c.0, b + nb),
+        _ => (s + ns, b + nb),
+    })
+}
+
+/// Java 26.3's smooth lighting and ambient occlusion
+/// (`BlockModelLighter.prepareQuadAmbientOcclusion`, square faces) for the
+/// four corners (-u-v, +u-v, +u+v, -u+v) of a face pointing along `sd`
+/// (face `face`). A *cubic* face lies on its cell's edge: `base` is the
+/// cell in front of it, which is also the centre. Otherwise `base` is the
+/// block's own cell, and the centre light is the next cell's (its own when
+/// that is solid-render). Each corner blends the two side cells, the
+/// diagonal (skipped for Java's first side cell when neither side's cell
+/// beyond is light-permeable) and the centre: its light by
+/// [`smooth_blend`], its shade by the cells at 0.2. Returns word 1's AO
+/// bits, word 2's whole light levels and word 3's quarter levels and
+/// darkest-AO bits.
+#[allow(clippy::too_many_arguments)]
 #[inline(always)]
 fn shade_corners(
     blocks: &[Block],
     sky: &[u8],
     blk: &[u8],
-    front: isize,
+    base: isize,
+    sd: isize,
     su: isize,
     sv: isize,
-    occlude: bool,
-) -> (u64, u64) {
-    let at = |off: isize| (front + off) as usize;
-    let o = |off: isize| blocks[at(off)].is_opaque();
-    let (um, up, vm, vp) = (o(-su), o(su), o(-sv), o(sv));
-    // Per corner: side offsets.
-    let corners = [(um, vm, -su, -sv), (up, vm, su, -sv), (up, vp, su, sv), (um, vp, -su, sv)];
-    let (mut ao, mut light) = (0u64, 0u64);
-    for (c, &(s1, s2, du, dv)) in corners.iter().enumerate() {
-        let corner = o(du + dv);
-        let a = if !occlude {
-            3
-        } else if s1 && s2 {
-            0
+    face: usize,
+    cubic: bool,
+) -> (u64, u64, u64) {
+    let classes = light_classes();
+    let class = |i: isize| classes[usize::from(blocks[i as usize].0)];
+    let light = |i: isize| cell_light(blocks, sky, blk, i as usize);
+    let dark = |i: isize| u32::from(class(i) & SHADE_DARK);
+    let (centre_light, centre_dark) = if cubic {
+        (light(base), dark(base))
+    } else {
+        let next = base + sd;
+        (if class(next) & SOLID_RENDER != 0 { light(base) } else { light(next) }, dark(base))
+    };
+    // The four side cells (-u, +u, -v, +v), each read once: light, shade
+    // and whether the cell beyond it lets light through.
+    let sides = [base - su, base + su, base - sv, base + sv];
+    let side = sides.map(|i| (light(i), dark(i), class(i + sd) & PERMEABLE != 0));
+    let (along_v, positive) = SIDE0[face];
+    let first = side[usize::from(along_v) * 2 + usize::from(positive)];
+    let (mut ao, mut lit, mut extra) = (0u64, 0u64, 0u64);
+    for (c, (ku, kv)) in [(0, 2), (1, 2), (1, 3), (0, 3)].into_iter().enumerate() {
+        let (a, b) = (side[ku], side[kv]);
+        let (diag_light, diag_dark) = if a.2 || b.2 {
+            let diag = sides[ku] + sides[kv] - base;
+            (light(diag), dark(diag))
         } else {
-            3 - (s1 as u64 + s2 as u64 + corner as u64)
+            (first.0, first.1)
         };
-        // Smooth lighting: average the transparent cells touching this
-        // vertex in front of the face.
-        let (mut ls, mut lb, mut cnt) = (sky[at(0)] as u32, blk[at(0)] as u32, 1u32);
-        if !s1 {
-            ls += sky[at(du)] as u32;
-            lb += blk[at(du)] as u32;
-            cnt += 1;
-        }
-        if !s2 {
-            ls += sky[at(dv)] as u32;
-            lb += blk[at(dv)] as u32;
-            cnt += 1;
-        }
-        if !corner && !(s1 && s2) {
-            ls += sky[at(du + dv)] as u32;
-            lb += blk[at(du + dv)] as u32;
-            cnt += 1;
-        }
-        let ls = ((ls + cnt / 2) / cnt) as u64;
-        let lb = ((lb + cnt / 2) / cnt) as u64;
-        ao |= a << (c * 2);
-        light |= (ls | lb << 4) << (c * 8);
+        let (s, bl) = smooth_blend([a.0, b.0, diag_light], centre_light);
+        let shade = 4 - (a.1 + b.1 + diag_dark + centre_dark);
+        ao |= u64::from(shade.saturating_sub(1)) << (c * 2);
+        lit |= u64::from(s >> 2 | (bl >> 2) << 4) << (c * 8);
+        extra |= u64::from((s & 3) | (bl & 3) << 2) << (c * 4) | u64::from(shade == 0) << (28 + c);
     }
-    (ao, light)
+    (ao, lit, extra)
 }
 
 /// Brightness proxy per corner for picking the triangulation diagonal:
 /// whether to split along the other diagonal so AO and light gradients
-/// stay symmetric (avoids the classic anisotropy artefact).
+/// stay symmetric (avoids the classic anisotropy artefact). v1.2 Track 9:
+/// in quarter levels with word 3 (`extra`); a quad whose word 3 is 0 flips
+/// as before.
 #[inline(always)]
-fn flip_diagonal(ao: u32, light: u32) -> u32 {
-    let bright = |c: u32| (ao >> (c * 2) & 3) * 16 + (light >> (c * 8) & 15) + (light >> (c * 8 + 4) & 15);
+fn flip_corners(ao: u32, light: u32, extra: u32) -> u32 {
+    let bright = |c: u32| {
+        let a = if extra >> (28 + c) & 1 == 1 { 0 } else { (ao >> (c * 2) & 3) + 1 };
+        let q = extra >> (c * 4);
+        a * 64 + (light >> (c * 8) & 15) * 4 + (q & 3) + (light >> (c * 8 + 4) & 15) * 4 + (q >> 2 & 3)
+    };
     (bright(0) + bright(2) < bright(1) + bright(3)) as u32
 }
+
+/// [`flip_corners`] for a quad with whole light levels.
+#[inline(always)]
+fn flip_diagonal(ao: u32, light: u32) -> u32 {
+    flip_corners(ao, light, 0)
+}
+
+/// v1.2 Track 9: Java's fluid light (`FluidRenderer.getLightCoords`), the
+/// same at every corner: the larger sky and block levels of the fluid's
+/// cell and the one above it (for its bottom face, of the cell below and
+/// its own).
+#[inline(always)]
+fn fluid_light(blocks: &[Block], sky: &[u8], blk: &[u8], i: usize, face: usize) -> u64 {
+    let other = if face == 3 { i - D * D } else { i + D * D };
+    let (a, b) = (cell_light(blocks, sky, blk, i), cell_light(blocks, sky, blk, other));
+    u64::from(a.0.max(b.0) | a.1.max(b.1) << 4) * 0x0101_0101
+}
+
+/// v1.2 Track 9: the quad record list of one pass. It takes four-word
+/// quads, and three-word quads as they were before word 3 (word 3 zero:
+/// whole light levels, no tint), so producers written for the 12-byte
+/// format still push unchanged.
+#[derive(Default)]
+struct Quads(Vec<[u32; 4]>);
+
+trait IntoQuad {
+    fn quad(self) -> [u32; 4];
+}
+
+impl IntoQuad for [u32; 4] {
+    fn quad(self) -> [u32; 4] {
+        self
+    }
+}
+
+impl IntoQuad for [u32; 3] {
+    fn quad(self) -> [u32; 4] {
+        [self[0], self[1], self[2], 0]
+    }
+}
+
+impl Quads {
+    fn push(&mut self, q: impl IntoQuad) {
+        self.0.push(q.quad());
+    }
+}
+
+impl std::ops::Deref for Quads {
+    type Target = Vec<[u32; 4]>;
+    fn deref(&self) -> &Vec<[u32; 4]> {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Quads {
+    fn deref_mut(&mut self) -> &mut Vec<[u32; 4]> {
+        &mut self.0
+    }
+}
+
+/// v1.2 Track 9: the chunk's biome colours and the palette its quads name.
+struct Tinter<'a> {
+    tints: biome_tint::ChunkTints<'a>,
+    palette: Vec<u32>,
+    index: rustc_hash::FxHashMap<u32, u32>,
+    /// Per kind, each column's tint bits once worked out (0 not yet).
+    columns: [Option<Box<[u32; CHUNK_SIZE * CHUNK_SIZE]>>; 4],
+}
+
+impl<'a> Tinter<'a> {
+    fn new(input: &'a MeshInput) -> Self {
+        Self {
+            tints: biome_tint::ChunkTints::new(&input.tints, (input.origin.x, input.origin.z), input.blend),
+            palette: Vec::new(),
+            index: Default::default(),
+            columns: Default::default(),
+        }
+    }
+
+    /// Word 3's tint bits for a face of `b` drawn with `layer` in local
+    /// column `(x, z)`: its palette entry + 1, or 0 untinted.
+    #[inline]
+    fn bits(&mut self, b: Block, layer: u32, x: usize, z: usize) -> u32 {
+        let kind = match biome_tint::block_tint(b) {
+            BlockTint::None => return 0,
+            BlockTint::WaterLayer
+                if layer != u32::from(tex::WATER) && layer != u32::from(crate::world::utilities::t::CAULDRON_WATER) =>
+            {
+                return 0;
+            }
+            BlockTint::WaterLayer => TintKind::Water,
+            BlockTint::Kind(kind) => kind,
+        };
+        let column = &mut self.columns[kind.index()].get_or_insert_with(|| Box::new([0; CHUNK_SIZE * CHUNK_SIZE]))
+            [x + z * CHUNK_SIZE];
+        if *column != 0 {
+            return *column;
+        }
+        let entry = (kind as u32) << 24 | self.tints.get(kind, x, z);
+        let next = self.palette.len() as u32;
+        let i = *self.index.entry(entry).or_insert_with(|| {
+            self.palette.push(entry);
+            next
+        });
+        // Twelve bits: 4095 entries (a chunk's 1024 columns rarely give
+        // more than one per kind); a fuller palette repeats its last.
+        *column = (i.min(TINT_MAX - 1) + 1) << TINT_SHIFT;
+        *column
+    }
+}
+
+/// Word 3's tint field.
+const TINT_SHIFT: u32 = 16;
+const TINT_MAX: u32 = 4095;
 
 /// Word 1 flag of a detail quad (see the module docs).
 const DETAIL: u32 = 1 << 31;
@@ -535,6 +756,10 @@ const WORD_GROUP_SHIFT: u32 = 25;
 /// of the merge key (the variant group uses its bits 12-13).
 const WORD_LAYER_BIT_12: u32 = 29;
 const LAYER_BIT_12_SHIFT: u64 = 15;
+/// v1.2 Track 9: the merge key is 128 bits: word 3 in bits 64-95, and a
+/// fluid surface's flag (its AO bits holding its drop) in bit 96.
+const WORD3_SHIFT: u32 = 64;
+const FLUID: u128 = 1 << 96;
 
 /// What face culling and water surfaces see: waterlogged blocks are water
 /// (their own model is added separately), except a waterlogged cube that
@@ -690,11 +915,11 @@ fn beside(i: usize, f: usize) -> usize {
 /// (`ModelBlockRenderer`).
 #[allow(clippy::too_many_arguments)]
 fn push_java_faces(
-    out: &mut [Vec<[u32; 3]>; PASSES],
+    out: &mut [Quads; PASSES],
     blocks: &[Block],
     sky: &[u8],
     blk: &[u8],
-    foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE],
+    tinter: &mut Tinter,
     i: usize,
     b: Block,
     jm: java_uv::JModel,
@@ -718,17 +943,20 @@ fn push_java_faces(
         if edge && blocks[front].is_opaque() {
             continue;
         }
-        let base = tex::tinted(b.info().tex[dir], foliage[x + z * CHUNK_SIZE]) as u32;
+        let base = u32::from(b.info().tex[dir]);
         let layer = jm.layer(b, f, base);
-        let (ao, light) = if f.no_ao() || emits || jm.flat() {
-            (0xFF, u32::from(sky[front] | blk[front] << 4) * 0x0101_0101)
+        let tint = tinter.bits(b, layer, x, z);
+        let (ao, light, extra) = if f.no_ao() || emits || jm.flat() {
+            (0xFF, u32::from(sky[front] | blk[front] << 4) * 0x0101_0101, 0)
         } else {
             let d = dir / 2;
             let (u, v) = ((d + 1) % 3, (d + 2) % 3);
-            let (ao, light) = shade_corners(blocks, sky, blk, front as isize, strides[u], strides[v], true);
+            let sd = if dir % 2 == 0 { strides[d] } else { -strides[d] };
+            let (ao, light, extra) =
+                shade_corners(blocks, sky, blk, front as isize, sd, strides[u], strides[v], dir, edge);
             // Each vertex takes the corner of the face it lies toward.
             let centre = [0, 1, 2].map(|a| f.pos.iter().map(|p| i32::from(p[a])).sum::<i32>());
-            let (mut vao, mut vlight) = (0u32, 0u32);
+            let (mut vao, mut vlight, mut vextra) = (0u32, 0u32, 0u32);
             for (k, p) in f.pos.iter().enumerate() {
                 let hi_u = i32::from(p[u]) * 4 > centre[u];
                 let hi_v = i32::from(p[v]) * 4 > centre[v];
@@ -740,8 +968,9 @@ fn push_java_faces(
                 };
                 vao |= ((ao >> (c * 2)) as u32 & 3) << (k * 2);
                 vlight |= ((light >> (c * 8)) as u32 & 255) << (k * 8);
+                vextra |= ((extra >> (c * 4)) as u32 & 15) << (k * 4) | ((extra >> (28 + c)) as u32 & 1) << (28 + k);
             }
-            (vao, vlight)
+            (vao, vlight, vextra)
         };
         let pass = if f.turned() {
             CROSS
@@ -759,9 +988,10 @@ fn push_java_faces(
                 | (dir as u32) << 18
                 | (id & 511) << 21
                 | (layer >> 11 & 1) << 30
-                | flip_diagonal(ao, light) << 31,
+                | flip_corners(ao, light, extra) << 31,
             (layer & 255) | ao << 8 | (id >> 9 & 511) << 16 | (layer >> 12 & 1) << 25 | PLANE_JAVA_FACE << 26 | DETAIL,
             light,
+            extra | tint,
         ]);
     }
 }
@@ -775,7 +1005,9 @@ pub fn build(input: &MeshInput, region: &mut Region) -> MeshData {
         region.blocks[ridx(x, y, z)] = Block::AIR;
     }
     region.copy_light(&input.light);
-    let mesh = mesh_region(region, &input.foliage, input.origin);
+    let mut tinter = Tinter::new(input);
+    let mut mesh = mesh_region(region, &mut tinter, input.origin);
+    mesh.tints = tinter.palette;
     #[cfg(test)]
     let mesh = MeshData {
         block_light: Region::centre_light(&region.block_light),
@@ -786,14 +1018,14 @@ pub fn build(input: &MeshInput, region: &mut Region) -> MeshData {
 }
 
 /// Greedy-meshes the centre chunk of a lit region.
-fn mesh_region(r: &Region, foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE], origin: glam::IVec3) -> MeshData {
+fn mesh_region(r: &Region, tinter: &mut Tinter, origin: glam::IVec3) -> MeshData {
     let blocks = &r.blocks[..];
     let (sky, blk) = (&r.sky[..], &r.block_light[..]);
-    let mut out: [Vec<[u32; 3]>; PASSES] = Default::default();
+    let mut out: [Quads; PASSES] = Default::default();
     // Where each (pass, face) run of `out` starts, in face order.
     let mut face_start = [[0usize; 7]; PASSES];
     let strides = [1isize, (D * D) as isize, D as isize]; // x, y, z
-    let mut mask = [0u64; CHUNK_SIZE * CHUNK_SIZE];
+    let mut mask = [0u128; CHUNK_SIZE * CHUNK_SIZE];
     // Region indices of cross-shaped blocks, and of shaped blocks with
     // their boxes, collected during the +X sweep.
     let mut cross_cells = Vec::new();
@@ -943,28 +1175,43 @@ fn mesh_region(r: &Region, foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE], origin: glam
                             RenderKind::Translucent => 2,
                             _ => 0,
                         };
-                        let (mut ao, light) = shade_corners(blocks, sky, blk, ni, su, sv, kind != 2);
-                        if kind == 2 {
-                            ao = drop_at(i); // fluids have no AO; carry the surface drop instead
-                        }
                         let (x, z) = match d {
                             0 => (slice, vv),
                             1 => (vv, uu),
                             _ => (uu, slice),
                         };
-                        let layer = tex::tinted(b.info().tex[face], foliage[x + z * CHUNK_SIZE]) as u64;
+                        let base_layer = u32::from(b.info().tex[face]);
+                        // v1.2 Track 9: fluids are lit flat as Java's
+                        // `FluidRenderer` lights them, with no AO (their AO
+                        // bits carry the surface drop); everything else by
+                        // Java's smooth lighting.
+                        let fluid = b.fluid().is_some();
+                        let (ao, light, extra) = if fluid {
+                            (drop_at(i), fluid_light(blocks, sky, blk, i as usize, face), 0)
+                        } else if face == 2 && b.top_drop() > 0 {
+                            // A low block's top lies inside its cell: Java's
+                            // non-cubic face, sides read in the block's layer.
+                            shade_corners(blocks, sky, blk, i, sd, su, sv, face, false)
+                        } else {
+                            shade_corners(blocks, sky, blk, ni, sd, su, sv, face, true)
+                        };
+                        let extra = extra | u64::from(tinter.bits(b, base_layer, x, z));
+                        let layer = u64::from(base_layer);
                         // R7c: layer bit 12 (the dappled tint's layers) in
                         // key bit 15, above the variant group's two bits.
                         let layer = (layer & 0xFFF) | (layer >> 12 & 1) << LAYER_BIT_12_SHIFT;
                         let drop = (b.top_drop() as u64) << DROP_SHIFT;
                         let group = if kind == 0 { variants::group(b) as u64 } else { 0 };
-                        key = PRESENT
-                            | kind << KIND_SHIFT
-                            | ao << AO_SHIFT
-                            | layer
-                            | group << GROUP_SHIFT
-                            | drop
-                            | light << LIGHT_SHIFT;
+                        key = u128::from(
+                            PRESENT
+                                | kind << KIND_SHIFT
+                                | ao << AO_SHIFT
+                                | layer
+                                | group << GROUP_SHIFT
+                                | drop
+                                | light << LIGHT_SHIFT,
+                        ) | u128::from(extra) << WORD3_SHIFT
+                            | if fluid { FLUID } else { 0 };
                         any = true;
                     }
                     mask[vv * CHUNK_SIZE + uu] = key;
@@ -1004,16 +1251,18 @@ fn mesh_region(r: &Region, foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE], origin: glam
                         mask[row..row + w].fill(0);
                     }
 
-                    // (For water the AO bits hold the surface drop.)
-                    let flip = flip_diagonal(((key >> AO_SHIFT) & 0xFF) as u32, (key >> LIGHT_SHIFT) as u32);
+                    let word3 = (key >> WORD3_SHIFT) as u32;
+                    let key = key as u64 as u128 | key & FLUID;
                     let kind = ((key >> KIND_SHIFT) & 3) as usize;
                     let layer = ((key & 0xFFF) | (key >> LAYER_BIT_12_SHIFT & 1) << 12) as u32;
-                    // Water has no AO; its upper edge is lowered instead.
-                    let (corner_ao, drop) = if kind == 2 {
+                    // Fluids have no AO; their upper edge is lowered instead
+                    // (their AO bits hold the surface drop).
+                    let (corner_ao, drop) = if key & FLUID != 0 {
                         (0xFF, ((key >> AO_SHIFT) & 31) as u32)
                     } else {
                         (((key >> AO_SHIFT) & 0xFF) as u32, ((key >> DROP_SHIFT) & 31) as u32)
                     };
+                    let flip = flip_corners(corner_ao, (key >> LIGHT_SHIFT) as u32, word3);
                     let mut pos = [0u32; 3];
                     pos[d] = (slice + positive as usize) as u32;
                     pos[u] = uu as u32;
@@ -1033,6 +1282,7 @@ fn mesh_region(r: &Region, foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE], origin: glam
                             | (((key >> GROUP_SHIFT) & 7) as u32) << WORD_GROUP_SHIFT
                             | (layer >> 12 & 1) << WORD_LAYER_BIT_12,
                         (key >> LIGHT_SHIFT) as u32,
+                        word3,
                     ]);
                     uu += w;
                 }
@@ -1110,9 +1360,9 @@ fn mesh_region(r: &Region, foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE], origin: glam
                 OPAQUE
             };
             let (x, y, z) = (i % D - MARGIN, i / (D * D) - MARGIN, i / D % D - MARGIN);
-            // R7c: detail quads address 4096 layers, so the dappled tint's
-            // (from 4352) falls back to the dry group there.
-            let layer = tex::tinted(b.info().tex[face], tex::detail_group(foliage[x + z * CHUNK_SIZE])) as u32;
+            // v1.2 Track 9: the plain layer, tinted by the block's biome
+            // colour (`Tinter`) rather than a per-group layer.
+            let layer = u32::from(b.info().tex[face]);
             if let Some(rail) = b.rail_shape() {
                 if face == 2 || face == 3 {
                     // Detail lower-u values 17..20 tag the four slopes; all
@@ -1165,15 +1415,17 @@ fn mesh_region(r: &Region, foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE], origin: glam
                     Some((i as isize, if positive { hi } else { lo }, r))
                 };
                 if let Some((front, plane, r)) = stalk {
-                    let (ao, light) = shade_corners(blocks, sky, blk, front, su, sv, true);
-                    let (ao, light) = (ao as u32, light as u32);
+                    let cubic = front != i as isize;
+                    let base = if cubic { front } else { i as isize };
+                    let (ao, light, extra) = shade_corners(blocks, sky, blk, base, sd, su, sv, face, cubic);
+                    let (ao, light, extra) = (ao as u32, light as u32, extra as u32);
                     // v1.0 gap track 6d: Java's stalk model for the cell, in
                     // word 0 bits 29-30 (its texture column).
                     let at = origin + glam::IVec3::new(x as i32, y as i32, z as i32);
                     let model = u32::from(crate::world::offset::bamboo_model(at.x, at.y, at.z));
-                    let mut q = fine_quad([x, y, z], face as u32, stalk_layer, plane, r, false, ao, light);
-                    q[0] |= model << 29;
-                    out[pass].push(q);
+                    let q = fine_quad([x, y, z], face as u32, stalk_layer, plane, r, false, ao, light);
+                    let flip = flip_corners(ao, light, extra) << 31;
+                    out[pass].push([q[0] & !(1 << 31) | flip | model << 29, q[1], q[2], extra]);
                 }
                 // The leaf planes: x across at z 8 (faces +-Z) and z across
                 // at x 8 (faces +-X), lit flat by the cell, no occlusion.
@@ -1191,7 +1443,7 @@ fn mesh_region(r: &Region, foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE], origin: glam
             }
             // v1.0 second gap round R6: Java's baked faces (plane code 30).
             if let Some(jm) = java_cells[k] {
-                push_java_faces(&mut out, blocks, sky, blk, foliage, i, b, jm, face, pass);
+                push_java_faces(&mut out, blocks, sky, blk, tinter, i, b, jm, face, pass);
                 if jm.replaces() {
                     continue;
                 }
@@ -1288,12 +1540,16 @@ fn mesh_region(r: &Region, foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE], origin: glam
                 // `ModelBlockRenderer` draws a light-emitting block without
                 // ambient occlusion, its faces inside the cell flat with the
                 // cell's own light.
-                let (ao, light) = if portal {
-                    (0xFF, u64::from(sky[i] | blk[i] << 4) * 0x0101_0101)
+                let (ao, light, extra) = if portal {
+                    (0xFF, u64::from(sky[i] | blk[i] << 4) * 0x0101_0101, 0)
                 } else {
-                    shade_corners(blocks, sky, blk, front, su, sv, true)
+                    // v1.2 Track 9: Java's smooth lighting, cubic on the
+                    // cell's edge (the cell in front), otherwise read from
+                    // the block's own cell.
+                    shade_corners(blocks, sky, blk, front, sd, su, sv, face, on_edge)
                 };
-                let (ao, light) = (ao as u32, light as u32);
+                let (ao, light, extra) = (ao as u32, light as u32, extra as u32);
+                let extra = extra | tinter.bits(b, layer, x, z);
                 let coord = |value: u8, axis: usize| {
                     if b == crate::world::frog_blocks::FROGSPAWN && axis == 1 && value == 2 {
                         31
@@ -1334,7 +1590,7 @@ fn mesh_region(r: &Region, foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE], origin: glam
                         | (spare & 1) << 25
                         | r[2] << 26
                         | (layer >> 11 & 1) << 30
-                        | flip_diagonal(ao, light) << 31,
+                        | flip_corners(ao, light, extra) << 31,
                     (layer & 255)
                         | ao << 8
                         | r[1] << 16
@@ -1344,6 +1600,7 @@ fn mesh_region(r: &Region, foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE], origin: glam
                         | depth << 26
                         | DETAIL,
                     light,
+                    extra,
                 ]);
             }
         }
@@ -1356,7 +1613,8 @@ fn mesh_region(r: &Region, foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE], origin: glam
         let (x, y, z) = (i % D - MARGIN, i / (D * D) - MARGIN, i / D % D - MARGIN);
         let l = (sky[i] | blk[i] << 4) as u32;
         let pos = (x | y << 6 | z << 12) as u32;
-        let layer = tex::tinted(b.info().tex[0], foliage[x + z * CHUNK_SIZE]) as u32;
+        let layer = u32::from(b.info().tex[0]);
+        let tint = tinter.bits(b, layer, x, z);
         let turn = side_cross(b).unwrap_or(0) << 21;
         // v1.0 gap track 6c: the plant's offset kind (`world::offset`).
         let shift = if turn == 0 { crate::world::offset::kind(b).map_or(0, |k| k as u32) << 24 } else { 0 };
@@ -1365,6 +1623,7 @@ fn mesh_region(r: &Region, foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE], origin: glam
                 pos | face << 18 | turn | shift,
                 (layer & 255) | 0xFF << 8 | (layer >> 8 & 15) << 21 | (layer >> 12 & 1) << WORD_LAYER_BIT_12,
                 l * 0x0101_0101,
+                tint,
             ]);
         }
     }
@@ -1372,7 +1631,7 @@ fn mesh_region(r: &Region, foliage: &[u8; CHUNK_SIZE * CHUNK_SIZE], origin: glam
     face_start[CROSS] = [0, cross.len(), cross.len(), cross.len(), cross.len(), cross.len(), 0];
 
     // Concatenate the passes, reordering face groups into FACE_ORDER.
-    let mut mesh = MeshData { quads: Vec::with_capacity(out.iter().map(Vec::len).sum()), ..Default::default() };
+    let mut mesh = MeshData { quads: Vec::with_capacity(out.iter().map(|q| q.len()).sum()), ..Default::default() };
     for pass in 0..PASSES {
         face_start[pass][6] = out[pass].len();
         for (group, &face) in FACE_ORDER[pass].iter().enumerate() {
@@ -1447,7 +1706,7 @@ mod tests {
     }
 
     /// The quad's corners in index-buffer order (triangles 0-1-2, 2-3-0).
-    fn corners(q: [u32; 3]) -> [Corner; 4] {
+    fn corners(q: [u32; 4]) -> [Corner; 4] {
         let face = (q[0] >> 18) & 7;
         let d = (face / 2) as usize;
         let (u, v) = ((d + 1) % 3, (d + 2) % 3);
@@ -1489,7 +1748,7 @@ mod tests {
     /// stored as 0, the plane's code (1.5/16 for 31, the edge the face
     /// points to for Java's UV codes 17-24, 1/16 for a rail's slope, a
     /// model face's depth code for 29).
-    fn detail_position(q: [u32; 3], c: u32) -> [f32; 3] {
+    fn detail_position(q: [u32; 4], c: u32) -> [f32; 3] {
         let face = (q[0] >> 18) & 7;
         let d = (face / 2) as usize;
         let (u, v) = ((d + 1) % 3, (d + 2) % 3);
@@ -1519,7 +1778,7 @@ mod tests {
     /// v1.0 gap track 6e: a detail quad's texture coordinates at its corner
     /// `c` in texels (0..16, wrapped), decoded as `chunk.wgsl` does: the
     /// planar default under Java's UV symmetry and offset.
-    fn detail_uv(q: [u32; 3], c: u32) -> [f32; 2] {
+    fn detail_uv(q: [u32; 4], c: u32) -> [f32; 2] {
         const M: [[f32; 4]; 8] = [
             [1., 0., 0., 1.],
             [-1., 0., 0., 1.],
@@ -1589,31 +1848,206 @@ mod tests {
         assert_eq!(wet.quads.len(), water.quads.len());
     }
 
-    /// v1.0 second gap round R7c: in a dappled forest column (foliage
-    /// group 5) grass tops, oak leaves and tall grass draw the dappled
-    /// tint's layers from 4352, whose bit 12 normal and cross quads carry
-    /// in word 1 bit 29; a cell elsewhere keeps the plain layer.
+    /// The palette entry a quad's word 3 names, as `chunk.wgsl` reads it.
+    fn tint_of(m: &MeshData, q: &[u32; 4]) -> Option<u32> {
+        let i = q[3] >> TINT_SHIFT & 0xFFF;
+        (i != 0).then(|| m.tints[i as usize - 1])
+    }
+
+    /// v1.2 Track 9 (replacing R7c's dappled layers): grass tops, oak
+    /// leaves and short grass draw their plain layers, tinted by their
+    /// column's biome colour: in a dappled forest Java's `grass_color`
+    /// #DF6827 and `foliage_color` #E68E30; stone stays untinted.
     #[test]
-    fn dappled_forest_foliage_draws_its_own_layers() {
+    fn biome_colours_tint_grass_and_leaves() {
         let columns = (-1..=1).flat_map(|z| (-1..=1).map(move |x| glam::IVec2::new(x, z)));
         let mut world = crate::world::lighting::flat_test_world(columns, -64);
         world.edit(glam::IVec3::new(4, 70, 4), Block::GRASS, false);
         world.edit(glam::IVec3::new(8, 70, 8), Block::LEAVES, false);
         world.edit(glam::IVec3::new(12, 70, 12), Block::TALL_GRASS, false);
+        world.edit(glam::IVec3::new(16, 70, 16), Block::STONE, false);
         let mut input = world.mesh_input(glam::IVec3::new(0, 2, 0));
-        *input.foliage = [tex::DAPPLED; CHUNK_SIZE * CHUNK_SIZE];
+        let dappled = biome_tint::id_of("dappled_forest").unwrap();
+        input.tints = std::array::from_fn(|_| Some(std::sync::Arc::new([dappled; CHUNK_SIZE * CHUNK_SIZE])));
         let m = build(&input, &mut Region::default());
-        let layers: Vec<u32> = m
-            .quads
-            .iter()
-            .filter(|q| q[1] & DETAIL == 0)
-            .map(|q| (q[1] & 255) | (q[1] >> 21 & 15) << 8 | (q[1] >> WORD_LAYER_BIT_12 & 1) << 12)
-            .collect();
-        for plain in [tex::GRASS_TOP, tex::LEAVES, tex::TALL_GRASS] {
-            let tinted = u32::from(tex::tinted(plain, tex::DAPPLED));
-            assert!(tinted >= u32::from(tex::DAPPLED_0) && tinted < u32::from(tex::DAPPLED_END));
-            assert!(layers.contains(&tinted), "{plain} as {tinted}: {layers:?}");
+        let layer = |q: &[u32; 4]| (q[1] & 255) | (q[1] >> 21 & 15) << 8 | (q[1] >> WORD_LAYER_BIT_12 & 1) << 12;
+        let tinted = |l: u16| {
+            m.quads
+                .iter()
+                .filter(|q| q[1] & DETAIL == 0 && layer(q) == u32::from(l))
+                .map(|q| tint_of(&m, q))
+                .collect::<Vec<_>>()
+        };
+        let grass = (TintKind::Grass as u32) << 24 | 0xDF_6827;
+        let foliage = (TintKind::Foliage as u32) << 24 | 0xE6_8E30;
+        for (l, want) in [(tex::GRASS_TOP, grass), (tex::TALL_GRASS, grass), (tex::LEAVES, foliage)] {
+            let got = tinted(l);
+            assert!(!got.is_empty() && got.iter().all(|&t| t == Some(want)), "{l}: {got:x?}");
         }
+        assert!(tinted(tex::STONE).iter().all(Option::is_none));
+    }
+
+    fn smooth_fixture() -> serde_json::Value {
+        serde_json::from_str(include_str!("../tests/fixtures/java/26.3/smooth_light.json")).unwrap()
+    }
+
+    /// v1.2 Track 9: [`smooth_blend`]'s sums against the jar's
+    /// `LightCoordsUtil.smoothBlend` (four times the blended level, the
+    /// quarter levels Java's lightmap samples).
+    #[test]
+    fn smooth_blend_matches_javas_light_coords() {
+        let java = smooth_fixture();
+        let unpack = |v: u64| ((v >> 20 & 15) as u32, (v >> 4 & 15) as u32);
+        for s in java["smooth_blend"]["samples"].as_array().unwrap() {
+            let v: Vec<u64> = s.as_array().unwrap().iter().map(|x| x.as_u64().unwrap()).collect();
+            let (sky, block) = smooth_blend([unpack(v[0]), unpack(v[1]), unpack(v[2])], unpack(v[3]));
+            assert_eq!((sky * 4, block * 4), ((v[4] >> 16 & 0xFF) as u32, (v[4] & 0xFF) as u32), "{s}");
+        }
+    }
+
+    /// v1.2 Track 9: [`SIDE0`] is Java's `AdjacencyInfo.corners[0]` for
+    /// each face, in the face's (u, v) plane.
+    #[test]
+    fn first_side_cells_are_javas() {
+        let java = smooth_fixture();
+        let dir = |n: &str| match n {
+            "down" => [0, -1, 0],
+            "up" => [0, 1, 0],
+            "north" => [0, 0, -1],
+            "south" => [0, 0, 1],
+            "west" => [-1, 0, 0],
+            _ => [1, 0, 0],
+        };
+        for (face, name) in ["east", "west", "up", "down", "south", "north"].into_iter().enumerate() {
+            let first = dir(java["adjacency_corners"][name][0].as_str().unwrap());
+            let d = face / 2;
+            let (u, v) = ((d + 1) % 3, (d + 2) % 3);
+            let (along_v, positive) = SIDE0[face];
+            let axis = if along_v { v } else { u };
+            let mut want = [0; 3];
+            want[axis] = if positive { 1 } else { -1 };
+            assert_eq!(first, want, "{name}");
+        }
+    }
+
+    /// v1.2 Track 9: [`shade_corners`] against a literal port of Java's
+    /// `prepareQuadAmbientOcclusion` for a square cubic face (its four
+    /// `corners` directions, the diagonal skipped as Java skips it, taking
+    /// side 0's values), over random cells: each of our corners equals
+    /// Java's vertex at the same place, light and shade.
+    #[test]
+    fn corners_match_javas_ambient_occlusion() {
+        let java = smooth_fixture();
+        let palette = [
+            Block::AIR,
+            Block::STONE,
+            Block::LEAVES,
+            Block::GLASS,
+            Block::GLOWSTONE,
+            Block::WATER,
+            Block::TORCH,
+            Block::GRAVEL,
+        ];
+        let mut rng = crate::enchant::JavaRandom::new(9);
+        let classes = light_classes();
+        let names = ["east", "west", "up", "down", "south", "north"];
+        let step = |n: &str| -> [isize; 3] {
+            match n {
+                "down" => [0, -1, 0],
+                "up" => [0, 1, 0],
+                "north" => [0, 0, -1],
+                "south" => [0, 0, 1],
+                "west" => [-1, 0, 0],
+                _ => [1, 0, 0],
+            }
+        };
+        let strides = [1isize, (D * D) as isize, D as isize];
+        let off = |v: [isize; 3]| v[0] * strides[0] + v[1] * strides[1] + v[2] * strides[2];
+        for _ in 0..300 {
+            let mut blocks = vec![Block::AIR; REGION_VOLUME];
+            let (mut sky, mut blk) = (vec![0u8; REGION_VOLUME], vec![0u8; REGION_VOLUME]);
+            let centre = ridx(8, 8, 8) as isize;
+            for dz in -3..=3isize {
+                for dy in -3..=3isize {
+                    for dx in -3..=3isize {
+                        let i = (centre + off([dx, dy, dz])) as usize;
+                        blocks[i] = palette[rng.next_bounded(palette.len() as i32) as usize];
+                        let opaque = blocks[i].is_opaque();
+                        sky[i] = if opaque || rng.next_bounded(4) == 0 { 0 } else { rng.next_bounded(16) as u8 };
+                        blk[i] = if opaque { blocks[i].emission() } else { rng.next_bounded(16) as u8 };
+                    }
+                }
+            }
+            for (face, name) in names.into_iter().enumerate() {
+                let d = face / 2;
+                let (u, v) = ((d + 1) % 3, (d + 2) % 3);
+                let sd = off(step(name));
+                let base = centre + sd;
+                let (ao, light, extra) =
+                    shade_corners(&blocks, &sky, &blk, base, sd, strides[u], strides[v], face, true);
+                // Java, literally.
+                let light_of = |i: isize| cell_light(&blocks, &sky, &blk, i as usize);
+                let shade =
+                    |i: isize| if classes[usize::from(blocks[i as usize].0)] & SHADE_DARK != 0 { 0.2f32 } else { 1.0 };
+                let corner: Vec<[isize; 3]> = java["adjacency_corners"][match name {
+                    "east" => "east",
+                    "west" => "west",
+                    "up" => "up",
+                    "down" => "down",
+                    "south" => "south",
+                    _ => "north",
+                }]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|n| step(n.as_str().unwrap()))
+                .collect();
+                let side = |k: usize| base + off(corner[k]);
+                let perm = |k: usize| classes[usize::from(blocks[(side(k) + sd) as usize].0)] & PERMEABLE != 0;
+                let diag = |i: usize, j: usize| {
+                    if !perm(i) && !perm(j) { side(0) } else { base + off(corner[i]) + off(corner[j]) }
+                };
+                for (i, j) in [(0, 3), (0, 2), (1, 2), (1, 3)] {
+                    let at = [0, 1, 2].map(|a| corner[i][a] + corner[j][a]);
+                    let c = match (at[u] > 0, at[v] > 0) {
+                        (false, false) => 0,
+                        (true, false) => 1,
+                        (true, true) => 2,
+                        (false, true) => 3,
+                    };
+                    let (s, b) =
+                        smooth_blend([light_of(side(j)), light_of(side(i)), light_of(diag(i, j))], light_of(base));
+                    let java_shade = (shade(side(j)) + shade(side(i)) + shade(diag(i, j)) + shade(base)) * 0.25;
+                    let ours_light = (light >> (c * 8) & 255) as u32;
+                    let q = (extra >> (c * 4) & 15) as u32;
+                    assert_eq!((ours_light & 15) * 4 + (q & 3), s, "sky, {name} corner {c}");
+                    assert_eq!((ours_light >> 4) * 4 + (q >> 2), b, "block, {name} corner {c}");
+                    let a = if extra >> (28 + c) & 1 == 1 { 0 } else { (ao >> (c * 2) & 3) + 1 };
+                    assert!(
+                        (0.2 + 0.2 * a as f32 - java_shade).abs() < 1e-5,
+                        "shade, {name} corner {c}: {a} vs {java_shade}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// v1.2 Track 9: a quarter level reaches the quad. A stone floor lit
+    /// by sky through one open column beside a roofed one: the corner
+    /// between them blends 15s and darker cells into a level with quarters.
+    #[test]
+    fn floor_corners_carry_quarter_levels() {
+        let mut blocks = Vec::new();
+        for x in 0..12 {
+            for z in 0..12 {
+                blocks.push(([x, 4, z], Block::STONE));
+                if x >= 6 {
+                    blocks.push(([x, 6, z], Block::STONE));
+                }
+            }
+        }
+        let m = mesh_blocks(&blocks);
+        assert!(m.quads.iter().any(|q| q[3] & 0xFFFF != 0), "some corner has a quarter level");
     }
 
     #[test]
@@ -1761,7 +2195,15 @@ mod tests {
     #[test]
     fn adjacent_blocks_merge() {
         let m = mesh_blocks(&[([5, 5, 5], Block::STONE), ([6, 5, 5], Block::STONE)]);
-        assert_eq!(m.pass_quads(OPAQUE), 6);
+        // v1.2 Track 9: every face merges but the underside, whose two
+        // cells' corners differ by quarter levels of the skylight under them.
+        for face in [0, 1, 2, 4, 5] {
+            assert_eq!(m.quads.iter().filter(|q| (q[0] >> 18) & 7 == face).count(), 1, "face {face}");
+        }
+        let under: Vec<_> = m.quads.iter().filter(|q| (q[0] >> 18) & 7 == 3).collect();
+        assert_eq!(under.len(), 2);
+        assert_eq!(under[0][1], under[1][1], "same layer and AO");
+        assert_ne!((under[0][2], under[0][3]), (under[1][2], under[1][3]), "different light");
     }
 
     #[test]
@@ -3039,7 +3481,7 @@ mod tests {
         }
         for contents in [Contents::Water(1), Contents::Water(3), Contents::Lava, Contents::PowderSnow(2)] {
             let m = mesh_blocks(&[([5, 5, 5], cauldron(contents))]);
-            let at_cell = |q: &&[u32; 3]| [q[0] & 31, q[0] >> 6 & 31, q[0] >> 12 & 31] == [5, 5, 5];
+            let at_cell = |q: &&[u32; 4]| [q[0] & 31, q[0] >> 6 & 31, q[0] >> 12 & 31] == [5, 5, 5];
             let others: Vec<_> = m
                 .quads
                 .iter()
@@ -3192,7 +3634,7 @@ mod tests {
 
     /// A detail quad's texture layer, decoded as `chunk.wgsl` does (a fine
     /// quad keeps layer bit 11 in word 0 bit 18).
-    fn detail_layer(q: [u32; 3]) -> u16 {
+    fn detail_layer(q: [u32; 4]) -> u16 {
         let fine = (q[0] >> 18 & 7) >= 6;
         let top = if fine { q[0] >> 18 & 1 } else { q[0] >> 30 & 1 };
         ((q[1] & 255) | (q[0] >> 5 & 1) << 8 | (q[0] >> 11 & 1) << 9 | (q[0] >> 17 & 1) << 10 | top << 11) as u16
@@ -3232,7 +3674,7 @@ mod tests {
     /// v1.0 gap track 6c: a fine quad's corners in its cell (sixteenths),
     /// decoded as `chunk.wgsl` decodes them (before the offset), with its
     /// real face and whether it is a leaf plane.
-    fn fine_corners(q: [u32; 3]) -> (u32, bool, [[f32; 3]; 4]) {
+    fn fine_corners(q: [u32; 4]) -> (u32, bool, [[f32; 3]; 4]) {
         const CODES: [f32; 9] = [0.0, 0.8, 6.5, 7.0, 9.0, 9.5, 15.2, 16.0, 8.0];
         assert_eq!(q[1] & DETAIL, DETAIL);
         assert!(q[0] >> 18 & 7 >= 6, "not a fine quad");

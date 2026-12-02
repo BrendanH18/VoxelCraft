@@ -342,6 +342,40 @@ fn mipmap_levels_is_javas_slider() {
     assert_eq!(pos(video::Id::MipmapLevels), pos(video::Id::Particles) + 1);
 }
 
+/// v1.2 Track 9: Biome Blend in Video Settings with Java's labels
+/// (`options.biomeBlendRadius.N` in en_us.json), first in Quality &
+/// Performance (before Render Distance), stepping 0 to 7.
+#[test]
+fn biome_blend_slider_uses_javas_labels_and_place() {
+    let mut host = Host::default();
+    let mut video = VideoSettings;
+    assert_eq!(label(&video, &host, video::Id::BiomeBlend), "Biome Blend: 5x5 (Normal)");
+    let labels = [
+        "OFF (Fastest)",
+        "3x3 (Fast)",
+        "5x5 (Normal)",
+        "7x7 (High)",
+        "9x9 (Very High)",
+        "11x11 (Extreme)",
+        "13x13 (Showoff)",
+        "15x15 (Maximum)",
+    ];
+    for (n, want) in labels.iter().enumerate() {
+        video.slide(&mut host, video::Id::BiomeBlend, n as f32 / 7.0);
+        assert_eq!(host.settings.biome_blend, n as u8);
+        assert_eq!(label(&video, &host, video::Id::BiomeBlend), format!("Biome Blend: {want}"));
+    }
+    let java: serde_json::Value =
+        serde_json::from_str(include_str!("../../../tests/fixtures/java/26.3/mipmap_levels.json")).unwrap();
+    let order = java["quality_options"].as_array().unwrap();
+    assert_eq!(order[0], "biomeBlendRadius");
+    assert_eq!(order[1], "renderDistance");
+    let ids: Vec<_> = video.widgets(&host, (640.0, 360.0)).into_iter().map(|w| w.id).collect();
+    let pos = |id| ids.iter().position(|&i| i == id).unwrap();
+    assert_eq!(pos(video::Id::BiomeBlend), pos(video::Id::Graphics) + 1);
+    assert_eq!(pos(video::Id::RenderDistance), pos(video::Id::BiomeBlend) + 1);
+}
+
 #[test]
 fn gui_scale_cycles_auto_then_each_scale_that_fits() {
     let mut host = Host { window: Some((1920, 1080)), ..Host::default() };

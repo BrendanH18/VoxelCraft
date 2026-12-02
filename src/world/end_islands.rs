@@ -107,10 +107,17 @@ fn smoothstep(x: f32) -> f32 {
 }
 
 /// Java's `SimplexNoise`, two-dimensional `get` only.
-struct Simplex(Gradient);
+pub(crate) struct Simplex(Gradient);
 
 impl Simplex {
-    fn get(&self, x: f64, y: f64) -> f32 {
+    /// v1.2 Track 9: `new SimplexNoise(new WorldgenRandom(new
+    /// LegacyRandomSource(seed)), true)`, the form `Biome.BIOME_INFO_NOISE`
+    /// takes (no noise offset; the three offset doubles are still drawn).
+    pub(crate) fn without_offset(seed: i64) -> Self {
+        Simplex(Gradient::new(&mut JavaRandom::new(seed), 0.0))
+    }
+
+    pub(crate) fn get(&self, x: f64, y: f64) -> f32 {
         let sqrt3 = 3.0f64.sqrt();
         let f2 = 0.5 * (sqrt3 - 1.0);
         let g2 = (3.0 - sqrt3) / 6.0;

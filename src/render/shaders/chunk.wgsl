@@ -1,8 +1,10 @@
-// Chunk terrain shader. Quads are 12-byte records in a storage buffer (see
-// src/mesh.rs) that the vertex shader expands into corners (vertex
-// pulling): with the shared quad index buffer and base_vertex = first quad
-// * 4, vertex_index / 4 is the quad and vertex_index % 4 the corner. The
-// per-draw instance attribute is the chunk origin relative to the camera.
+// Chunk terrain shader. Quads are 16-byte records in a storage buffer (see
+// src/mesh.rs; 12 bytes before v1.2 Track 9) that the vertex shader expands
+// into corners (vertex pulling): with the shared quad index buffer and
+// base_vertex = first quad * 4, vertex_index / 4 is the quad and
+// vertex_index % 4 the corner. The per-draw instance attributes are the
+// chunk origin relative to the camera, its world origin and where its
+// biome colour palette starts in the page.
 
 struct Globals {
     view_proj: mat4x4<f32>,
@@ -231,7 +233,44 @@ struct VsOut {
     // is the chunk-local position, so the fragment finds its cell.
     @location(9) @interpolate(flat) variant: vec4<i32>,
     @location(10) local: vec3<f32>,
+    // v1.2 Track 9: the biome tint (`tint_of`): rgb the block's colour
+    // over the reference's luma (sRGB), w which texels it tints.
+    @location(11) @interpolate(flat) tint: vec4<f32>,
 };
+
+// v1.2 Track 9 (owner decision 12): a palette entry's kind (bits 24-31:
+// 1 grass, 2 foliage, 3 dry foliage, 4 water) and Java's colour. Java
+// multiplies a grey texture by the colour; the game's tinted art is painted
+// in the plains' colours (grass #91BD59, foliage #77AB2F, dry foliage
+// #A37546) and the default water #3F76E4 (`biome_tint::TintKind::reference`),
+// so a texel's grey is its luma over the reference's (`biome_tint::tinted`).
+// rgb: the colour over the reference's luma, w: 0 untinted, 1 green
+// texels only (grass and foliage art with untinted parts), 2 every texel
+// (dry foliage), 3 blue texels only (water, and not a cauldron's rim).
+fn tint_of(entry: u32) -> vec4<f32> {
+    // Rec. 601 luma of the four references.
+    var ref_luma = array<f32, 4>(
+        (0.299 * 145.0 + 0.587 * 189.0 + 0.114 * 89.0) / 255.0,
+        (0.299 * 119.0 + 0.587 * 171.0 + 0.114 * 47.0) / 255.0,
+        (0.299 * 163.0 + 0.587 * 117.0 + 0.114 * 70.0) / 255.0,
+        (0.299 * 63.0 + 0.587 * 118.0 + 0.114 * 228.0) / 255.0);
+    let kind = entry >> 24u;
+    let c = vec3<f32>(f32((entry >> 16u) & 255u), f32((entry >> 8u) & 255u), f32(entry & 255u)) / 255.0;
+    var mode = 1.0;
+    if kind == 3u {
+        mode = 2.0;
+    } else if kind == 4u {
+        mode = 3.0;
+    }
+    return vec4<f32>(c / ref_luma[(kind - 1u) & 3u], mode);
+}
+fn apply_tint(c: vec3<f32>, t: vec4<f32>) -> vec3<f32> {
+    if t.w == 0.0 || (t.w == 1.0 && !(c.g > c.r && c.g >= c.b)) || (t.w == 3.0 && !(c.b > c.r && c.b > c.g)) {
+        return c;
+    }
+    let s = to_srgb(c);
+    return from_srgb(t.rgb * dot(s, vec3<f32>(0.299, 0.587, 0.114)));
+}
 
 // Reserved detail coordinate 31 is the half-sixteenth frogspawn height.
 fn detail_coord(value:u32)->f32 {
@@ -399,11 +438,17 @@ fn variant_symmetry(group: u32, index: u32, face: u32) -> u32 {
 }
 
 @vertex
-fn vs_main(@builtin(vertex_index) vi: u32, @location(1) offset: vec3<f32>, @location(2) origin: vec3<i32>) -> VsOut {
-    let q = (vi >> 2u) * 3u;
+fn vs_main(
+    @builtin(vertex_index) vi: u32,
+    @location(1) offset: vec3<f32>,
+    @location(2) origin: vec3<i32>,
+    @location(3) tints: u32,
+) -> VsOut {
+    let q = (vi >> 2u) * 4u;
     let w0 = quads[q];
     let w1 = quads[q + 1u];
     let w2 = quads[q + 2u];
+    let w3 = quads[q + 3u];
     let face = (w0 >> 18u) & 7u;
     let size = vec2<u32>(((w0 >> 21u) & 31u) + 1u, ((w0 >> 26u) & 31u) + 1u);
     let detail = (w1 & 0x80000000u) != 0u;
@@ -605,6 +650,10 @@ fn vs_main(@builtin(vertex_index) vi: u32, @location(1) offset: vec3<f32>, @loca
 
     var face_shade = array<f32, 8>(0.8, 0.8, 1.0, 0.55, 0.68, 0.68, 0.9, 0.9);
     var ao_curve = array<f32, 4>(0.42, 0.62, 0.82, 1.0);
+    // v1.2 Track 9: Java's darkest corner (all four cells at 0.2), word 3.
+    if ((w3 >> (28u + c)) & 1u) == 1u {
+        ao_curve[0] = 0.22;
+    }
 
     let rel = offset + local;
     var out: VsOut;
@@ -650,9 +699,16 @@ fn vs_main(@builtin(vertex_index) vi: u32, @location(1) offset: vec3<f32>, @loca
     }
     out.variant = vec4<i32>(origin, i32(group | (face << 4u) | second));
     out.local = local;
-    out.light = vec2<f32>(f32(light & 15u), f32(light >> 4u)) / 15.0;
-    let sky_level = f32(light & 15u);
-    let block_level = f32(light >> 4u);
+    // v1.2 Track 9 (owner decision 8): Java's quarter light levels, word 3.
+    let quarters = (w3 >> (4u * c)) & 15u;
+    let sky_level = f32(light & 15u) + f32(quarters & 3u) / 4.0;
+    let block_level = f32(light >> 4u) + f32(quarters >> 2u) / 4.0;
+    out.light = vec2<f32>(sky_level, block_level) / 15.0;
+    let tint = (w3 >> 16u) & 0xFFFu;
+    out.tint = vec4<f32>(0.0);
+    if tint != 0u {
+        out.tint = tint_of(quads[tints + tint - 1u]);
+    }
     out.lightmap = sample_lightmap(block_level, sky_level);
     out.sun_tint = sun_tint(block_level, sky_level, out.normal);
     return out;
@@ -751,7 +807,8 @@ fn sample_opaque(in: VsOut) -> vec4<f32> {
 
 @fragment
 fn fs_opaque(in: VsOut) -> @location(0) vec4<f32> {
-    let tex = sample_opaque(in);
+    var tex = sample_opaque(in);
+    tex = vec4<f32>(apply_tint(tex.rgb, in.tint), tex.a);
     return vec4<f32>(apply_fog(tex.rgb * lighting(in), in.dist), 1.0);
 }
 
@@ -777,6 +834,7 @@ fn fs_cutout(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     if tex.a < 0.5 {
         discard;
     }
+    tex = vec4<f32>(apply_tint(tex.rgb, in.tint), tex.a);
     return vec4<f32>(apply_fog(tex.rgb * select(lighting(in), vec3<f32>(1.0), fire), in.dist), 1.0);
 }
 
@@ -802,7 +860,7 @@ fn fs_translucent(in: VsOut) -> @location(0) vec4<f32> {
         let other = textureSampleGrad(blocks, blocks_sampler, in.uv + vec2<f32>(-step, step), PORTAL_LAYER, dx, dy);
         tex = (tex + other) * 0.5;
     }
-    var color = tex.rgb * lighting(in);
+    var color = apply_tint(tex.rgb, in.tint) * lighting(in);
     var alpha = tex.a;
     if g.environment.y > 0.5 && in.layer == 5u && in.normal.y > 0.5 && in.rel.y < 0.0 {
         // Analytic normals keep greedy quad edges joined. Spatial periods
