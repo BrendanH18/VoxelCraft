@@ -151,7 +151,12 @@ fn the_killer_bunny_hunts_and_bites_players() {
                         assert_eq!((player, damage), (PlayerId(1), 8.0));
                         bites += 1;
                     }
-                    EntityEvent::Sound { sound: MobSound::Event(Cue::RabbitAttack), .. } => sounds += 1,
+                    // v1.2 Track 7: the game plays it once the bite lands.
+                    EntityEvent::AttackSound {
+                        target: nether::Foe::Player(PlayerId(1)),
+                        sound: MobSound::Event(Cue::RabbitAttack),
+                        ..
+                    } => sounds += 1,
                     _ => {}
                 }
             }

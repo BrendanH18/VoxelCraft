@@ -593,9 +593,15 @@ impl<W: MobWorld + ?Sized> Dolphin<'_, W> {
                 cause: crate::simulation::damage::Cause::mob("was slain by a dolphin")
                     .by(Some(crate::entity::trident::Owner::Mob(self.m.uid))),
             });
-            // R16c: `playAttackSound`'s `DOLPHIN_ATTACK` (1, 1).
+            // R16c: `playAttackSound`'s `DOLPHIN_ATTACK` (1, 1); v1.2
+            // Track 7: once the hit lands.
             let sound = crate::entity::MobSound::Event(crate::event_cues::Cue::DolphinAttack);
-            self.events.push(EntityEvent::Sound { sound, pos: self.m.pos });
+            self.events.push(EntityEvent::AttackSound {
+                attacker: self.m.uid,
+                target: crate::entity::nether::Foe::Player(t.id),
+                sound,
+                pos: self.m.pos,
+            });
         }
     }
 

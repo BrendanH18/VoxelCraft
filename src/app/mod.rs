@@ -3045,7 +3045,13 @@ impl Game {
                     ),
                 );
                 // v1.0 R17c: Main Hand.
-                crate::render::hand::Hand { left_handed: self.settings.left_handed, ..hand }
+                // v1.2 Track 7 (GEN-06): Skin Customization's sleeves.
+                let parts = self.settings.model_parts;
+                let hide_sleeves = [
+                    !parts.shows(voxelcraft::entity::player_model::ModelParts::RIGHT_SLEEVE),
+                    !parts.shows(voxelcraft::entity::player_model::ModelParts::LEFT_SLEEVE),
+                ];
+                crate::render::hand::Hand { left_handed: self.settings.left_handed, hide_sleeves, ..hand }
             }),
             rain: scene.rain,
             night_vision: atmosphere.night_vision,

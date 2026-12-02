@@ -3,7 +3,7 @@ use super::*;
 use crate::world::{block::Block, overworld_blocks as ob};
 
 impl Entities {
-    pub(super) fn tick_animal_lifecycle<W: MobWorld + ?Sized>(
+    pub(crate) fn tick_animal_lifecycle<W: MobWorld + ?Sized>(
         &mut self,
         dt: f32,
         w: &W,
@@ -16,10 +16,12 @@ impl Entities {
                 continue;
             }
             let cell = m.pos.floor().as_ivec3();
-            // Turtles and flying mobs never break turtle eggs. Walking has
-            // a 1/100 per-tick roll; landing is handled by the client helper.
+            // `TurtleEggBlock.stepOn`'s 1/100 roll a tick; v1.2 Track 7
+            // (PLY-03d): `canDestroyEgg` spares turtles and bats and lets
+            // other mobs break eggs only under `mobGriefing`.
             if m.kind != MobKind::Turtle
-                && m.kind != MobKind::Parrot
+                && m.kind != MobKind::Bat
+                && self.villager_griefing
                 && m.on_ground
                 && let Some(b) = w.block(cell)
                 && let Some(count) = ob::egg_count(b)
@@ -35,6 +37,27 @@ impl Entities {
                     },
                     by: None,
                 });
+            }
+            // v1.2 Track 7 (PLY-03d): `SnowGolem.aiStep`: under `mobGriefing`
+            // a layer of snow in each air cell a quarter block either way of
+            // it at its feet, where snow can stand, posting `block_place`
+            // from the golem.
+            if m.kind == MobKind::SnowGolem && self.villager_griefing {
+                let layer = ob::snow_layer(1);
+                for i in 0..4 {
+                    let x = (m.pos.x + f64::from((i % 2 * 2 - 1) as f32 * 0.25)).floor() as i32;
+                    let z = (m.pos.z + f64::from((i / 2 % 2 * 2 - 1) as f32 * 0.25)).floor() as i32;
+                    let at = IVec3::new(x, m.pos.y.floor() as i32, z);
+                    let below = w.block(at - IVec3::Y).unwrap_or(Block::AIR);
+                    if w.block(at) == Some(Block::AIR) && ob::can_stay_on(layer, below) == Some(true) {
+                        events.push(EntityEvent::AnimalBlock {
+                            cell: at,
+                            from: Block::AIR,
+                            to: layer,
+                            by: Some(m.uid),
+                        });
+                    }
+                }
             }
             let Some(a) = m.animal.as_mut() else { continue };
             // R10: `EatBlockGoal` starts in the sheep's goal selector

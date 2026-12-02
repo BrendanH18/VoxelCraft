@@ -139,8 +139,11 @@ impl SmashSound {
 /// Wind Burst's `block_interaction: trigger` around `center`, through the
 /// wind charge's block pass (doors, trapdoors, gates, buttons, levers,
 /// bells and candles; nothing breaks). The push on players and mobs is
-/// [`wind_burst_push`]'s; the gust particles are not drawn yet.
+/// [`wind_burst_push`]'s. v1.2 Track 7: and its particle, the enchantment's
+/// `large_particle`, `gust_emitter_large` (a radius of 3.5 that triggers
+/// blocks isn't `Explosion.isSmall`; it names no block particles).
 pub fn wind_burst_blocks(world: &mut crate::world::World, center: DVec3) {
     let burst = crate::entity::wind::WindBurst::new(center, WIND_BURST_RADIUS, 0.0, false, None);
     world.wind_trigger(&burst);
+    world.particles.push(crate::particles::Request::GustEmitter { pos: center, large: true });
 }

@@ -81,9 +81,12 @@ impl Mob {
                 java: Some(crate::knockback::Hit::melee(self.pos, target.pos, 0., 0.)),
             });
             events.push(EntityEvent::OwnerHurt { player: target.id, attacker: self.uid });
-            // R16c: `playAttackSound`'s `makeSound(CREAKING_ATTACK)`.
+            // R16c: `playAttackSound`'s `makeSound(CREAKING_ATTACK)`; v1.2
+            // Track 7: `Mob.doHurtTarget` plays it once the hit lands (the
+            // client's entity event 4 plays it with no listener).
             let sound = self.voice_cue(crate::event_cues::Cue::CreakingAttack);
-            events.push(EntityEvent::Sound { sound, pos: self.pos });
+            let target = crate::entity::nether::Foe::Player(target.id);
+            events.push(EntityEvent::AttackSound { attacker: self.uid, target, sound, pos: self.pos });
         }
         let speed = crate::entity::path::ground_speed(0.4);
         (self.pursue(w, goal, speed, sees, true, rng), speed)

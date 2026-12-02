@@ -267,6 +267,47 @@ pub enum Used {
     },
 }
 
+impl Used {
+    /// v1.2 Track 7 (UX-03c): whether `Minecraft.startUseItem` calls
+    /// `LocalPlayer.itemUsed` (the used hand dips and rises again,
+    /// `FirstPersonHandsAndItems.itemUsed`) for this use: always for an
+    /// item used in the air (`gameMode.useItem` succeeding), never for an
+    /// entity interaction, and for a block use only when the hand still
+    /// holds something and its count changed (or the player has infinite
+    /// materials). `before` and `after` are the used hand's stack.
+    pub fn dips_hand(
+        &self,
+        before: Option<crate::inventory::Stack>,
+        after: Option<crate::inventory::Stack>,
+        infinite: bool,
+    ) -> bool {
+        match self {
+            Used::Boosted
+            | Used::BundleStarted
+            | Used::MapCreated
+            | Used::OpenBook { .. }
+            | Used::Bucket(_)
+            | Used::PearlThrown { .. }
+            | Used::RocketLaunched { .. }
+            | Used::PotionThrown { .. }
+            | Used::EyeReleased { .. }
+            | Used::ProjectileThrown { .. }
+            | Used::WindChargeThrown { .. }
+            | Used::HornPlayed { .. }
+            | Used::Rod { .. } => true,
+            Used::OpenVehicle(_)
+            | Used::Animal
+            | Used::Mounted(_)
+            | Used::FurnaceCart { .. }
+            | Used::OpenMerchant(_)
+            | Used::MerchantRefused
+            | Used::Sheep { .. }
+            | Used::Mob => false,
+            _ => after.is_some() && (infinite || before.map(|s| s.count) != after.map(|s| s.count)),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Use {
     pub player: PlayerId,

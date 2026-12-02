@@ -520,6 +520,54 @@ pub fn flop(kind: MobKind) -> Option<StepCue> {
     })
 }
 
+/// v1.2 Track 7: `Monster.getSwimSplashSound` and `Hoglin`'s:
+/// `entity.hostile.splash`, for every kind whose Java class extends
+/// `Monster` (checked against the 26.3 class tree: the illagers and
+/// raiders, piglins, skeletons, zombies and their kin, spiders, the
+/// guardians, silverfish, endermites, the breeze, creaking, warden, vex,
+/// witch, blaze, enderman, creeper, zoglin and the Wither) and the hoglin.
+/// The strider, slimes, ghast, phantom and shulker aren't monsters there.
+pub(crate) fn monster_splash(kind: MobKind) -> bool {
+    use MobKind as K;
+    matches!(
+        kind,
+        K::Zombie
+            | K::Husk
+            | K::Drowned
+            | K::ZombieVillager
+            | K::ZombifiedPiglin
+            | K::Skeleton
+            | K::Stray
+            | K::Bogged
+            | K::Parched
+            | K::WitherSkeleton
+            | K::Creeper
+            | K::Spider
+            | K::CaveSpider
+            | K::Enderman
+            | K::Endermite
+            | K::Silverfish
+            | K::Blaze
+            | K::Witch
+            | K::Guardian
+            | K::ElderGuardian
+            | K::Piglin
+            | K::PiglinBrute
+            | K::Hoglin
+            | K::Zoglin
+            | K::Pillager
+            | K::Vindicator
+            | K::Evoker
+            | K::Illusioner
+            | K::Ravager
+            | K::Vex
+            | K::Breeze
+            | K::Creaking
+            | K::Warden
+            | K::Wither
+    )
+}
+
 /// `Monster.getSwimSound` (and `Hoglin`'s): `entity.hostile.swim`.
 fn monster_swim(kind: MobKind) -> bool {
     use MobKind as K;

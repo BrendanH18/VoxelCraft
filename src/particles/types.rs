@@ -73,10 +73,18 @@ pub enum Kind {
     /// (`egg_crack`, drawing the `glint` sprite), from a sniffer egg on
     /// moss (level event 3009).
     EggCrack,
+    /// v1.2 Track 7: `SquidInkParticle.Provider` (`squid_ink`), black, and
+    /// its `GlowInkProvider` (`glow_squid_ink`), green-blue, from a hurt
+    /// squid (`Squid.spawnInk`), on the generic sprites.
+    SquidInk,
+    GlowSquidInk,
+    /// v1.2 Track 7: `GustParticle.Provider` (`gust`), from the gust
+    /// emitters of wind charges and Wind Burst.
+    Gust,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 36] = [
+    pub const ALL: [Kind; 39] = [
         Kind::Smoke,
         Kind::LargeSmoke,
         Kind::Rain,
@@ -113,6 +121,9 @@ impl Kind {
         Kind::BubbleColumnUp,
         Kind::CurrentDown,
         Kind::EggCrack,
+        Kind::SquidInk,
+        Kind::GlowSquidInk,
+        Kind::Gust,
     ];
 
     pub fn sprite(self) -> u16 {
@@ -148,6 +159,10 @@ impl Kind {
             Self::SweepAttack => 18,
             // v1.1 Track 4: after the falling leaves' eight.
             Self::EggCrack => 28,
+            // v1.2 Track 7: Java's ink draws the generic sprites (the
+            // smoke's), largest first; the gust its own (original) frames.
+            Self::SquidInk | Self::GlowSquidInk => 0,
+            Self::Gust => 29,
         }
     }
 }
@@ -194,12 +209,21 @@ struct Emitter {
     age: u8,
 }
 
+/// v1.2 Track 7: a `GustSeedParticle` (`large`: `gust_emitter_large`'s
+/// `Provider(3.0, 7, 0)`, else `gust_emitter_small`'s `(1.0, 3, 2)`).
+struct GustSeed {
+    pos: DVec3,
+    age: u8,
+    large: bool,
+}
+
 pub struct System {
     pub pool: Pool,
     pub(super) rng: Rng,
     /// Nether biomes of the quarts around the last sampled camera.
     pub(super) biomes: super::ambient::BiomeWindow,
     explosions: VecDeque<Emitter>,
+    gusts: VecDeque<GustSeed>,
     tracking: VecDeque<Tracking>,
     /// v0.16 Track B: firework bursts in progress.
     pub(super) fireworks: VecDeque<super::firework::Starter>,
@@ -245,6 +269,7 @@ impl System {
             rng: Rng::new(seed ^ 0x7061_7274_6963_6c65),
             biomes: Default::default(),
             explosions: VecDeque::with_capacity(256),
+            gusts: VecDeque::with_capacity(64),
             tracking: VecDeque::with_capacity(256),
             fireworks: VecDeque::with_capacity(64),
             gas_sounds: Vec::new(),
@@ -259,6 +284,7 @@ impl System {
     pub fn clear(&mut self) {
         self.pool.clear();
         self.explosions.clear();
+        self.gusts.clear();
         self.tracking.clear();
         self.fireworks.clear();
     }
@@ -337,6 +363,13 @@ impl System {
                     b.forced = true;
                     self.burst(b, setting);
                 }
+            }
+            // v1.2 Track 7: both gust emitters override the limiter.
+            Request::GustEmitter { pos, large } => {
+                if self.gusts.len() == 64 {
+                    self.gusts.pop_front();
+                }
+                self.gusts.push_back(GustSeed { pos, age: 0, large });
             }
             Request::EyeBreak { pos } => self.eye_break(pos, setting),
             // Firework bursts are spawned whatever the particle setting.
@@ -499,6 +532,27 @@ impl System {
             e.age += 1;
             if e.age < 8 {
                 self.explosions.push_back(e);
+            }
+        }
+        // v1.2 Track 7: `GustSeedParticle.tick`: every `delay + 1` ticks
+        // three `GUST`s within `scale` of it each way (`r - r`), until its
+        // age reaches its lifetime.
+        let n = self.gusts.len();
+        for _ in 0..n {
+            let mut g = self.gusts.pop_front().unwrap();
+            let (scale, lifetime, delay) = if g.large { (3.0, 7, 0) } else { (1.0, 3, 2) };
+            if g.age.is_multiple_of(delay + 1) {
+                for _ in 0..3 {
+                    let mut d = || self.rng.next_f64() - self.rng.next_f64();
+                    let offset = DVec3::new(d(), d(), d()) * scale;
+                    let p = self.make(Kind::Gust, g.pos + offset, DVec3::ZERO);
+                    self.pool.spawn(p);
+                }
+            }
+            let age = g.age;
+            g.age += 1;
+            if age != lifetime {
+                self.gusts.push_back(g);
             }
         }
         // Lava pops emit their own smoke; collect into a bounded stack scratch
@@ -794,6 +848,32 @@ impl System {
                     (20.0 / rng.range(0.2, 1.0)) as u16
                 };
             }
+            Kind::SquidInk | Kind::GlowSquidInk => {
+                // v1.2 Track 7: `SquidInkParticle`: the given motion, no
+                // collisions or gravity (it sinks 0.0074 a tick in air, in
+                // `Particle::tick`), friction 0.92, quad size 0.5, opaque,
+                // `0.5 × 12 / (r × 0.8 + 0.2)` ticks, fading from halfway,
+                // full bright (`SimpleAnimatedParticle.getLightCoords`).
+                p.physics = false;
+                p.friction = 0.92;
+                p.gravity = 0.0;
+                p.velocity = velocity;
+                p.size = 0.5;
+                p.lifetime = (0.5f32 * 12.0 / (rng.next_f32() * 0.8 + 0.2)) as u16;
+                p.color = if kind == Kind::SquidInk { [0.0, 0.0, 0.0, 1.0] } else { [0.2, 0.8, 0.6, 1.0] };
+                p.emissive = true;
+            }
+            Kind::Gust => {
+                // v1.2 Track 7: `GustParticle`: still, quad size 1, 12 to
+                // 15 ticks through its frames, full bright.
+                p.motion = Motion::Stationary;
+                p.physics = false;
+                p.velocity = DVec3::ZERO;
+                p.size = 1.0;
+                p.lifetime = 12 + rng.next_int(4) as u16;
+                p.color = [1.0; 4];
+                p.emissive = true;
+            }
             Kind::CrimsonSpore | Kind::WarpedSpore => {
                 // SuspendedParticle: hangs where it spawns (an eighth lower),
                 // no physics or gravity, lifetime 16 / (0.2..1.0) ticks.
@@ -1056,6 +1136,63 @@ mod tests {
         assert!(system.explosions.is_empty());
         assert!(system.pool.iter().count() <= 48);
         assert!(system.pool.iter().all(|p| p.emissive && p.motion == Motion::Stationary));
+    }
+
+    /// v1.2 Track 7: `GustSeedParticle`: the large emitter (`3.0, 7, 0`)
+    /// makes three gusts a tick for eight ticks within 3 blocks each way,
+    /// the small one (`1.0, 3, 2`) three at its first and fourth ticks
+    /// within 1; they override the limiter, stand still, last 12 to 15
+    /// ticks and are full bright.
+    #[test]
+    fn gust_emitters_follow_javas_seeds() {
+        let world = world();
+        for (large, count, reach) in [(true, 24, 3.0), (false, 6, 1.0)] {
+            let mut system = System::new(9);
+            let at = DVec3::new(0.5, 150.0, 0.5);
+            system.request(Request::GustEmitter { pos: at, large }, Setting::Minimal, &world);
+            for _ in 0..12 {
+                system.tick(&world, Setting::Minimal);
+            }
+            assert!(system.gusts.is_empty());
+            let gusts: Vec<_> = system.pool.iter().filter(|p| p.style == Kind::Gust).collect();
+            assert_eq!(gusts.len(), count, "large {large}");
+            for p in gusts {
+                assert!((p.pos - at).abs().max_element() <= reach);
+                assert!(p.emissive && p.motion == Motion::Stationary && p.size == 1.0);
+                assert!((12..=15).contains(&p.lifetime));
+            }
+        }
+    }
+
+    /// v1.2 Track 7: `SquidInkParticle`: the motion it was sent with,
+    /// friction 0.92, quad size 0.5, `6 / (r × 0.8 + 0.2)` ticks, black (or
+    /// the glow squid's 0.2, 0.8, 0.6), sinking 0.0074 a tick in air but not
+    /// in water, and fading from halfway.
+    #[test]
+    fn squid_ink_moves_sinks_and_fades_as_javas() {
+        let mut system = System::new(5);
+        let v = DVec3::new(0.01, -0.12, 0.03);
+        for kind in [Kind::SquidInk, Kind::GlowSquidInk] {
+            let p = system.make(kind, DVec3::new(0.5, 5.5, 0.5), v);
+            assert_eq!(p.velocity, v);
+            assert!((6..=30).contains(&p.lifetime), "{}", p.lifetime);
+            assert!(p.emissive && !p.physics && p.size == 0.5);
+            assert_eq!(p.color, if kind == Kind::SquidInk { [0.0, 0.0, 0.0, 1.0] } else { [0.2, 0.8, 0.6, 1.0] });
+        }
+        let mut grid = crate::physics::test_util::Grid::flat(0);
+        grid.set(IVec3::new(0, 5, 0), Block::WATER);
+        let mut wet = system.make(Kind::SquidInk, DVec3::new(0.5, 5.5, 0.5), DVec3::ZERO);
+        let mut dry = system.make(Kind::SquidInk, DVec3::new(0.5, 9.5, 0.5), DVec3::ZERO);
+        wet.lifetime = 20;
+        dry.lifetime = 20;
+        assert!(wet.tick(&grid) && dry.tick(&grid));
+        assert_eq!(wet.velocity, DVec3::ZERO, "no sinking in water");
+        assert!((dry.velocity.y + 0.0074).abs() < 1e-12, "{}", dry.velocity.y);
+        for _ in 0..14 {
+            dry.tick(&grid);
+        }
+        // Age 15 of 20: `1 - (15 - 10) / 20`.
+        assert!((dry.color[3] - 0.75).abs() < 1e-6, "{}", dry.color[3]);
     }
 
     #[test]

@@ -837,6 +837,10 @@ cues! {
     // v1.1 Track 5: a lock refusing a player
     // (`BaseContainerBlockEntity.sendChestLockedNotifications`: 1, 1).
     ChestLocked => "block.chest.locked", 1.0, Fixed(1.0), Blocks;
+    // v1.2 Track 7: a monster's (and a hoglin's) slow splash into water
+    // (`Monster.getSwimSplashSound`, `doWaterSplashEffect`: the move's
+    // volume, `1 ± 0.4`).
+    HostileSplash => "entity.hostile.splash", 1.0, Triangle(1.0, 0.4), Hostile;
 }
 
 impl Cue {

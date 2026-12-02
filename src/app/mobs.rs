@@ -490,6 +490,25 @@ impl Game {
                 self.mobs.entities.shoulder_pass(t, shoulders, &mut events);
             }
         }
+        // v1.2 Track 7 (PLY-03d): `TamableAnimal.die`: a pet's death message
+        // in its owner's chat under `show_death_messages`, finished with the
+        // names of whoever it names, as a player's own.
+        let pet_deaths = std::mem::take(&mut self.mobs.entities.pet_deaths);
+        if !pet_deaths.is_empty() && self.gamerules.bool("show_death_messages") {
+            let players = self.player_attackers();
+            for d in pet_deaths {
+                let mut death = d.death;
+                if let (Some(text), Some(pending)) = (death.as_mut(), d.pending.as_ref()) {
+                    pending.finish(text, |o| self.attacker(o, &players));
+                }
+                let line = voxelcraft::simulation::death_message::line(&d.name, death.as_deref());
+                log::info!("{line}");
+                // Java sends it to the owner alone: this screen's player.
+                if d.owner == PlayerId::HOST {
+                    self.chat_line(&line);
+                }
+            }
+        }
         // v1.0 second gap round R12c: the players a living attacker hit this
         // tick (`OwnerHurt` goes with the hit); a hit the hurt cooldown
         // accepts stamps their `lastHurtByMobTimestamp`.
@@ -500,8 +519,21 @@ impl Game {
                 _ => None,
             })
             .collect();
-        for event in events {
+        // v1.2 Track 7: whether the last mob hit on each player landed
+        // (`hurtServer` returned true), for the `AttackSound` after it; a
+        // landed one turns into the sound itself, handled next.
+        let mut hit_landed: Vec<(PlayerId, bool)> = Vec::new();
+        let mut then: Option<EntityEvent> = None;
+        let mut events = events.into_iter();
+        while let Some(event) = then.take().or_else(|| events.next()) {
             match event {
+                EntityEvent::AttackSound { target: voxelcraft::entity::nether::Foe::Player(player), sound, pos, .. } => {
+                    if hit_landed.iter().any(|&(p, landed)| p == player && landed) {
+                        then = Some(EntityEvent::Sound { sound, pos });
+                    }
+                }
+                // Mob targets were resolved with their hits.
+                EntityEvent::AttackSound { .. } => {}
                 EntityEvent::ArrowEffectsStart { player } => arrow_effects.begin(player),
                 EntityEvent::ArrowEffectsEnd => arrow_effects.end(),
                 EntityEvent::ProjectileBlockHit { cell, pos, normal, arrow, burning, mob_owned, by, impact } => {
@@ -534,8 +566,12 @@ impl Game {
                     // v1.0 second gap round R3: a mob's axe disables the
                     // shield that stops it (`Player.blockUsingItem`).
                     let disables = self.mobs.entities.hit_disables_shield(cause);
+                    let hits = self.session.vitals.hits_landed();
                     let (accepted, blocked) =
                         self.damage_player_shielded(self.difficulty.mob_damage(damage), cause, toward, disables);
+                    let landed = !blocked && self.session.vitals.hits_landed() != hits;
+                    hit_landed.retain(|&(p, _)| p != PlayerId::HOST);
+                    hit_landed.push((PlayerId::HOST, landed));
                     arrow_effects.record_hit(PlayerId::HOST, if self.session.vitals.is_dead() { 0. } else { accepted });
                     if accepted > 0. && mob_hurt.contains(&PlayerId::HOST) {
                         self.mobs.entities.note_player_mob_hurt_accepted(PlayerId::HOST);
@@ -564,12 +600,16 @@ impl Game {
                 }
                 EntityEvent::PlayerHit { player, damage, knockback, java, cause } => {
                     arrow_effects.record_hit(player, 0.);
+                    hit_landed.retain(|&(p, _)| p != player);
                     if let Some(bot) = self.agents.by_id_mut(player) {
                         let damage = self.difficulty.mob_damage(damage);
+                        let hits = bot.agent.session.vitals.hits_landed();
                         let accepted = match java {
                             Some(hit) => bot.agent.hurt_knocked(damage, cause, &hit, &mut self.mobs.entities),
                             None => bot.agent.hurt(damage, cause, knockback.as_dvec3(), &mut self.mobs.entities),
                         };
+                        // A shield's block returns before the cooldown counts it.
+                        hit_landed.push((player, bot.agent.session.vitals.hits_landed() != hits));
                         arrow_effects
                             .record_hit(player, if bot.agent.session.vitals.is_dead() { 0. } else { accepted });
                         if accepted > 0. && mob_hurt.contains(&player) {
@@ -643,6 +683,14 @@ impl Game {
                         self.damage_player_armored(5., Cause::LIGHTNING);
                     } else if let Some(bot) = self.agents.by_id_mut(player) {
                         bot.agent.hurt(5., Cause::LIGHTNING, DVec3::ZERO, &mut self.mobs.entities);
+                    }
+                }
+                // v1.2 Track 7 (PLY-03d): a crammed player.
+                EntityEvent::PlayerCrammed { player } => {
+                    if player == PlayerId::HOST {
+                        self.damage_player_armored(6., Cause::CRAMMING);
+                    } else if let Some(bot) = self.agents.by_id_mut(player) {
+                        bot.agent.hurt(6., Cause::CRAMMING, DVec3::ZERO, &mut self.mobs.entities);
                     }
                 }
                 // v0.16 Track B: a held rocket pushes a gliding player.
@@ -1214,6 +1262,14 @@ impl Game {
                             continue;
                         }
                         MobSound::BoatSplash => (Sound::Break(crate::audio::sounds::Material::Water), 1.0),
+                        // v1.2 Track 7: a mob's `doWaterSplashEffect`.
+                        MobSound::Splash { hostile, volume, pitch } => {
+                            let source = if hostile { SoundSource::Hostile } else { SoundSource::Neutral };
+                            let (volume, pitch) = (f32::from(volume) / 1000.0, f32::from(pitch) / 1000.0);
+                            let water = Sound::Break(crate::audio::sounds::Material::Water);
+                            self.audio.play_in(source, water, Some(pos), volume, (pitch, pitch));
+                            continue;
+                        }
                         MobSound::Fuse => (Sound::Fuse, 1.0),
                         // R16: `AbstractSkeleton.performRangedAttack` and the
                         // illusioner's: `SKELETON_SHOOT`, 1, `1 / (r × 0.4 + 0.8)`.

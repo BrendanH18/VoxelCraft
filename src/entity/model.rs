@@ -1684,6 +1684,27 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
 /// (v1.0 Track 2: [`super::draw_distance`]) that isn't behind the camera;
 /// returns how many mobs were drawn. A plain `f32` draws everything within
 /// that many blocks.
+/// v1.2 Track 7 (UX-02): where `m` is drawn from its position: an invisible
+/// illusioner at its four images (`IllusionerRenderer.submit`: each
+/// image's offset, `getIllusionOffsets`, wobbling by `cos(i + age × 0.5) ×
+/// 0.025`, `cos(i + age × 0.75) × 0.0125` and `cos(i + age × 0.7) ×
+/// 0.025`), anything else once where it is.
+pub(crate) fn illusioner_images(m: &Mob, alpha: f64) -> [Option<DVec3>; 4] {
+    let invisible = m.effects.has(crate::simulation::effects::Effect::Invisibility);
+    let (true, MobKind::Illusioner) = (invisible, m.kind) else { return [Some(DVec3::ZERO), None, None, None] };
+    let offsets = m.illusion.as_ref().map_or([DVec3::ZERO; 4], |s| s.offsets(alpha as f32));
+    let age = m.age_in_ticks(alpha as f32);
+    std::array::from_fn(|i| {
+        let k = i as f32;
+        let wobble = DVec3::new(
+            f64::from((k + age * 0.5).cos() * 0.025),
+            f64::from((k + age * 0.75).cos() * 0.0125),
+            f64::from((k + age * 0.7).cos() * 0.025),
+        );
+        Some(offsets[i] + wobble)
+    })
+}
+
 pub fn build(
     mobs: &[Mob],
     camera: DVec3,
@@ -1694,11 +1715,13 @@ pub fn build(
 ) -> usize {
     let view = view.into();
     let mut drawn = 0;
-    for m in mobs {
+    // v1.2 Track 7 (UX-02): an invisible illusioner is drawn as its four
+    // images (`IllusionerRenderer.submit`), every other mob once.
+    for (m, image) in mobs.iter().flat_map(|m| illusioner_images(m, alpha).into_iter().flatten().map(move |o| (m, o))) {
         if m.trader.as_ref().is_some_and(|t| t.invisible) {
             continue;
         }
-        let pos = m.previous_pos.lerp(m.pos, alpha);
+        let pos = m.previous_pos.lerp(m.pos, alpha) + image;
         let rel = (pos - camera).as_vec3();
         let center = rel + Vec3::Y * m.selection_shape().height as f32 * 0.5;
         let radius = if m.polar_bear.is_some() {
@@ -1832,7 +1855,9 @@ pub fn build(
         // isBodyVisible`); the eyes layers (`EyesLayer`: spiders' and
         // endermen's) draw anyway, as do the armor and held items drawn
         // after the body.
-        let invisible = m.effects.has(crate::simulation::effects::Effect::Invisibility);
+        // v1.2 Track 7: `IllusionerRenderer.isBodyVisible` is always true.
+        let invisible =
+            m.effects.has(crate::simulation::effects::Effect::Invisibility) && m.kind != MobKind::Illusioner;
         // v1.1 Track 3: an invisible glowing mob's hidden body still
         // outlines (into the outline geometry alone).
         let outlined = m.effects.glowing() && m.alive();

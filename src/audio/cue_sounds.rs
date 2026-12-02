@@ -733,6 +733,16 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
             bubbles(&mut o, rng, 0.4, if big { 10 } else { 6 }, if big { 600.0 } else { 900.0 }, 0.4);
             (o, 0.5)
         }
+        HostileSplash => {
+            // v1.2 Track 7: a heavy body dropping in: a low slap, a darker
+            // splash and a few deep bubbles.
+            let mut o = noise(rng, samples(0.6), |t| dsp::ad(t, 0.004, 0.15));
+            Biquad::bandpass(800.0, 0.6).run(&mut o);
+            let k = knock(rng, 0.08, 140.0, 900.0, 0.2);
+            mix_at(&mut o, &k, 0.7, 0.0);
+            bubbles(&mut o, rng, 0.45, 8, 420.0, 0.35);
+            (o, 0.5)
+        }
         BreezeSlide => {
             let mut o = swish(rng, 0.45, 1400.0, 0.8);
             let w = warp(rng, 0.4, 2200.0, 900.0, 0.0);

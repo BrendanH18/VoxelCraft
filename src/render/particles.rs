@@ -13,8 +13,9 @@ use crate::world::{
 };
 
 /// R16b: 28 with the falling leaves' (`particles::ambient::LEAF_SPRITES`);
-/// v1.1 Track 4: 29 with the egg crack's glint after them.
-const SPRITES: usize = 29;
+/// v1.1 Track 4: 29 with the egg crack's glint after them; v1.2 Track 7:
+/// 30 with the gust's.
+const SPRITES: usize = 30;
 const FRAMES: usize = 8;
 
 #[repr(C)]
@@ -351,6 +352,31 @@ fn sprites() -> Vec<u8> {
                 };
                 let at = (((28 * FRAMES + frame) * 16 + y) * 16 + x) * 4;
                 data[at..at + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+            }
+        }
+    }
+    // v1.2 Track 7: the gust (Java's `gust` frames, an original drawing): a
+    // pale curl of wind, two arcs spiralling out from the centre that open
+    // up, turn and fray as it ages.
+    for frame in 0..FRAMES {
+        let f = frame as f32;
+        for y in 0..16usize {
+            for x in 0..16usize {
+                let (dx, dy) = (x as f32 - 7.5, y as f32 - 7.5);
+                let r = (dx * dx + dy * dy).sqrt();
+                let a = dy.atan2(dx) + f * 0.35;
+                // Two spiral arms: radius growing with the angle round.
+                let arm = |phase: f32| {
+                    let t = (a + phase).rem_euclid(std::f32::consts::TAU);
+                    let want = 1.5 + f * 0.35 + t * (0.75 + f * 0.04);
+                    (r - want).abs() < 0.9 + f * 0.06
+                };
+                let fray = ((x * 29 + y * 13 + frame * 7) % 9) as f32;
+                if r < 7.6 && (arm(0.0) || arm(std::f32::consts::PI)) && fray >= f * 0.9 {
+                    let c = (250.0 - r * 6.0 - f * 4.0).clamp(170.0, 250.0) as u8;
+                    let at = (((29 * FRAMES + frame) * 16 + y) * 16 + x) * 4;
+                    data[at..at + 4].copy_from_slice(&[c, c, c.saturating_add(4), 255]);
+                }
             }
         }
     }
