@@ -54,6 +54,9 @@ pub use block_model::{BlockModel, extent_y};
 struct ChunkInstance {
     offset: [f32; 3],
     origin: [i32; 3],
+    /// v1.2 Track 9: the word of the chunk's page where its biome colour
+    /// palette starts.
+    tints: u32,
 }
 use ui::UiVertex;
 
@@ -110,7 +113,10 @@ struct Globals {
 struct ChunkMesh {
     /// Where the quads live in the arena.
     alloc: arena::Allocation,
+    /// Records held: the quads, then the palette (v1.2 Track 9).
     quads: u32,
+    /// The palette's first word in the page.
+    tints: u32,
     /// First quad of each (pass, face) group, `pass * 6 + face`; the last
     /// entry is the total.
     offsets: [u32; PASSES * 6 + 1],
@@ -943,7 +949,7 @@ impl Renderer {
         let chunk_buffers = [Some(wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<ChunkInstance>() as u64,
             step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &wgpu::vertex_attr_array![1 => Float32x3, 2 => Sint32x3],
+            attributes: &wgpu::vertex_attr_array![1 => Float32x3, 2 => Sint32x3, 3 => Uint32],
         })];
         let make_chunk_pipeline = |label: &str,
                                    fs: &str,
@@ -1727,7 +1733,9 @@ impl Renderer {
         for (i, n) in mesh.face_quads.as_flattened().iter().enumerate() {
             offsets[i + 1] = offsets[i] + n;
         }
-        self.meshes.insert(pos, ChunkMesh { alloc, quads: mesh.quads.len() as u32, offsets });
+        let tints = (alloc.offset + mesh.quads.len() as u32) * 4;
+        let records = arena::QuadArena::records(&mesh);
+        self.meshes.insert(pos, ChunkMesh { alloc, quads: records, tints, offsets });
     }
 
     /// Forgets every chunk mesh, entity and weather sheet (leaving a world).
@@ -1909,11 +1917,12 @@ impl Renderer {
             self.instances = Self::create_instance_buffer(&self.device, self.instance_capacity);
         }
         self.instance_scratch.clear();
-        self.instance_scratch.extend(
-            self.visible
-                .iter()
-                .map(|v| ChunkInstance { offset: v.2, origin: (v.1 * crate::world::chunk::CHUNK_SIZE_I).to_array() }),
-        );
+        let meshes = &self.meshes;
+        self.instance_scratch.extend(self.visible.iter().map(|v| ChunkInstance {
+            offset: v.2,
+            origin: (v.1 * crate::world::chunk::CHUNK_SIZE_I).to_array(),
+            tints: meshes.get(&v.1).map_or(0, |m| m.tints),
+        }));
         if !self.instance_scratch.is_empty() {
             self.queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&self.instance_scratch));
         }

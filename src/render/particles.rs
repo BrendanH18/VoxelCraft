@@ -7,10 +7,7 @@ use glam::{DVec3, Vec3};
 
 use super::{DEPTH_FORMAT, Renderer};
 use crate::particles::{CAPACITY, Kind, Motion, Pool, Texture};
-use crate::world::{
-    World,
-    block::{Block, tex},
-};
+use crate::world::{World, block::Block};
 
 /// R16b: 28 with the falling leaves' (`particles::ambient::LEAF_SPRITES`);
 /// v1.1 Track 4: 29 with the egg crack's glint after them.
@@ -184,24 +181,29 @@ impl Renderer {
             let mut color = p.color;
             let (layer, terrain) = match p.texture {
                 // R16b: a falling leaf's sprite in its leaves' colour.
+                // v1.2 Track 9: the leaves' art colour scaled to the
+                // biome's blended foliage colour, as the leaves are drawn.
                 Texture::Leaf { tint, layer } => {
                     if let Some(b) = tint {
-                        let group = world.foliage_at(p.origin.x as i32, p.origin.z as i32).unwrap_or(0);
-                        let tex = tex::tinted(b.base().info().tex[0], group);
+                        let tex = b.base().info().tex[0];
                         let c = *pass.leaf_tints.entry(tex).or_insert_with(|| leaf_tint(tex));
+                        let r = biome_ratio(world, b.base(), p.origin, false);
                         for (k, v) in c.iter().enumerate() {
-                            color[k] *= v;
+                            color[k] *= v * r[k];
                         }
                     }
                     (f32::from(layer), 0.0)
                 }
                 Texture::Block(b) => {
+                    // Java's `colorAsTerrainParticle`: a grass block's
+                    // particles are its dirt, untinted; other tinted blocks
+                    // take their biome colour.
                     let b = if b == Block::GRASS { Block::DIRT } else { b.base() };
-                    let layer = tex::tinted(
-                        b.info().tex[0],
-                        world.foliage_at(p.origin.x as i32, p.origin.z as i32).unwrap_or(0),
-                    );
-                    (layer as f32, 1.0)
+                    let r = biome_ratio(world, b, p.origin, true);
+                    for (k, v) in r.iter().enumerate() {
+                        color[k] *= v;
+                    }
+                    (f32::from(b.info().tex[0]), 1.0)
                 }
                 Texture::Sprite(s) => ((s as usize * FRAMES + (t * (FRAMES - 1) as f32) as usize) as f32, 0.0),
                 // v1.0 gap Track 2g: the item icon array.
@@ -250,6 +252,24 @@ impl Renderer {
             self.queue.write_buffer(&pass.buffer, 0, bytemuck::cast_slice(&pass.staging));
         }
     }
+}
+
+/// v1.2 Track 9: how much a particle of block `b` at `origin` is scaled
+/// for its biome colour ([`biome_tint::ratio`]): sRGB factors for a colour
+/// multiplier, or linear ones for a sampled texture.
+fn biome_ratio(world: &World, b: Block, origin: glam::DVec3, linear: bool) -> [f32; 3] {
+    use voxelcraft::world::biome_tint::{self, BlockTint};
+    let BlockTint::Kind(kind) = biome_tint::block_tint(b) else { return [1.0; 3] };
+    let Some(c) = world.biome_tint(origin.x.floor() as i32, origin.z.floor() as i32, kind) else { return [1.0; 3] };
+    if !linear {
+        return biome_tint::ratio(kind, c);
+    }
+    let lin = |v: u32| {
+        let v = v as f32 / 255.0;
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    let reference = kind.reference();
+    [16, 8, 0].map(|s| lin(c >> s & 0xFF) / lin(reference >> s & 0xFF).max(1e-6))
 }
 
 /// R16b: a leaves texture's average colour, brightened to stand for the

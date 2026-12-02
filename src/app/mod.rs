@@ -2707,6 +2707,9 @@ impl Game {
         // Streaming spends at most this much of a frame on light; the rest
         // is resolved before the frame's first tick, below.
         self.world.set_stream_light_budget(Some(STREAM_LIGHT_BUDGET));
+        // v1.2 Track 9: Biome Blend (a no-op unless it changed, or this is
+        // a new world or dimension).
+        self.world.set_biome_blend(self.settings.biome_blend);
         self.world.update_players(self.session.player.pos, &self.agents.positions());
         if self.lan.client.is_none()
             && !self.placed

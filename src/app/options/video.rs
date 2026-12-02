@@ -2,15 +2,15 @@
 //! Performance, Preferences) with the options VoxelCraft can honour, in
 //! Java's order (Quality & Performance: `tests/fixtures/java/26.3/mipmap_levels.json`).
 //! Options that would need renderer work VoxelCraft doesn't have are left
-//! out: Biome Blend (block tints pick a texture layer per biome, with no
-//! colour to average), Smooth Lighting, Chunk Builder, the leaf, transparency
-//! and filtering options. v0.18 Track 8 adds Clouds and Cloud Distance;
+//! out: Smooth Lighting, Chunk Builder, the leaf, transparency and
+//! filtering options. v1.2 Track 9 adds Biome Blend, first in Quality &
+//! Performance as in Java. v0.18 Track 8 adds Clouds and Cloud Distance;
 //! Entity Shadows (Track 6) switches the ground shadows; v1.0 final F6 adds
 //! Entity Distance and Weather Effect Radius.
 
 use super::{OptionsHost, change, close, frac, lerp};
 use crate::app::gui::{OptionList, Rect, Screen, Size, Step, Widget, on_off};
-use crate::app::settings::{ENTITY_DISTANCE, MAX_FPS, MIPMAP_LEVELS, RENDER_DISTANCE, WEATHER_RADIUS};
+use crate::app::settings::{BIOME_BLEND, ENTITY_DISTANCE, MAX_FPS, MIPMAP_LEVELS, RENDER_DISTANCE, WEATHER_RADIUS};
 use crate::render::ui::Ui;
 use crate::world::activity::SIMULATION_DISTANCE_RANGE;
 use voxelcraft::atmosphere::CLOUD_RANGE;
@@ -25,6 +25,7 @@ pub(in crate::app) enum Id {
     Brightness,
     QualityHeader,
     Graphics,
+    BiomeBlend,
     RenderDistance,
     SimulationDistance,
     Clouds,
@@ -73,6 +74,22 @@ pub(in crate::app) fn brightness_label(v: f32) -> String {
 /// Java's Mipmap Levels label: OFF at 0, otherwise the number.
 pub(in crate::app) fn mipmap_label(levels: u32) -> String {
     if levels == 0 { "Mipmap Levels: OFF".into() } else { format!("Mipmap Levels: {levels}") }
+}
+
+/// v1.2 Track 9: Java's Biome Blend label (`options.biomeBlendRadius.N`,
+/// N = 2r + 1).
+pub(in crate::app) fn biome_blend_label(radius: u8) -> String {
+    let value = match radius {
+        0 => "OFF (Fastest)",
+        1 => "3x3 (Fast)",
+        2 => "5x5 (Normal)",
+        3 => "7x7 (High)",
+        4 => "9x9 (Very High)",
+        5 => "11x11 (Extreme)",
+        6 => "13x13 (Showoff)",
+        _ => "15x15 (Maximum)",
+    };
+    format!("Biome Blend: {value}")
 }
 
 /// GUI Scale's top value for this window (Auto picks it).
@@ -129,6 +146,14 @@ impl<H: OptionsHost> Screen<H> for VideoSettings {
             format!("Graphics: {}", if s.enhanced_graphics { "Enhanced" } else { "Classic" }),
         ));
         list.pairs(vec![
+            // v1.2 Track 9: first in Java's Quality & Performance list.
+            Widget::slider(
+                Id::BiomeBlend,
+                z,
+                biome_blend_label(s.biome_blend),
+                frac(f32::from(s.biome_blend), (f32::from(BIOME_BLEND.0), f32::from(BIOME_BLEND.1))),
+                u32::from(BIOME_BLEND.1 - BIOME_BLEND.0),
+            ),
             // Stored in 32-block chunks; labelled in Java's 16-block chunks
             // so a distance reads as it does in Java.
             Widget::slider(
@@ -237,6 +262,10 @@ impl<H: OptionsHost> Screen<H> for VideoSettings {
             }
             Id::Brightness => change(host, |s| s.brightness = (t * 100.0).round() / 100.0),
             Id::MipmapLevels => change(host, |s| s.mipmap_levels = lerp(range_u(MIPMAP_LEVELS), t).round() as u32),
+            Id::BiomeBlend => {
+                let range = (f32::from(BIOME_BLEND.0), f32::from(BIOME_BLEND.1));
+                change(host, |s| s.biome_blend = lerp(range, t).round() as u8)
+            }
             Id::MenuBlur => change(host, |s| s.menu_blur = super::menu_blur_at(t)),
             Id::CloudDistance => change(host, |s| s.cloud_range = lerp(cloud_range(), t).round() as u32),
             Id::EntityDistance => {

@@ -22,6 +22,7 @@ pub mod bees;
 pub mod bell;
 pub mod biome;
 pub mod biome_plants;
+pub mod biome_tint;
 pub mod biome_zoom;
 pub mod block;
 pub mod brewing;
@@ -284,8 +285,9 @@ struct Column {
     /// Shared copy-on-write, so mesh jobs can snapshot it by reference.
     heights: Arc<[i16; CHUNK_SIZE * CHUNK_SIZE]>,
     loaded: i32,
-    /// Biome colours, once a worker has worked them out.
-    foliage: Option<Box<[u8; CHUNK_SIZE * CHUNK_SIZE]>>,
+    /// v1.2 Track 9: each column's biome colour id
+    /// ([`biome_tint`]), once a worker has worked them out.
+    tints: Option<biome_tint::ColumnIds>,
     /// Snow lines (see `Generator::snow_lines`), worked out with the colours.
     snow: Option<Box<[i16; CHUNK_SIZE * CHUNK_SIZE]>>,
     /// Original terrain heights, retained independently of the generator's
@@ -394,6 +396,8 @@ pub struct World {
     simulation_spectators: Vec<bool>,
     region: Option<Box<Region>>,
     meshes_enabled: bool,
+    /// v1.2 Track 9: Biome Blend's radius for meshes and tints.
+    biome_blend: u8,
     /// v1.0 final F11: a level nobody is in (see [`tickets`]): no host
     /// view to stream, mesh or keep; only what its tickets reach loads.
     background: bool,
@@ -878,7 +882,7 @@ impl World {
             Column {
                 heights: Arc::new([NO_HEIGHT; CHUNK_SIZE * CHUNK_SIZE]),
                 loaded: 0,
-                foliage: None,
+                tints: None,
                 snow: None,
                 biome_heights: None,
                 sky_lit: false,
@@ -959,6 +963,7 @@ impl World {
             simulation_spectators: Vec::new(),
             region: None,
             meshes_enabled,
+            biome_blend: biome_tint::DEFAULT_BLEND_RADIUS,
             background: false,
             meshes_when_viewed: meshes_enabled,
             ticket_loads: Vec::new(),
@@ -1398,12 +1403,55 @@ impl World {
         self.generator.biome_at(p)
     }
 
-    /// Foliage colour group of a column (see `terrain::Biome::foliage`),
-    /// once known.
-    pub fn foliage_at(&self, x: i32, z: i32) -> Option<u8> {
+    /// v1.2 Track 9: the biome colour id of column `(x, z)`, once known.
+    pub fn tint_biome_at(&self, x: i32, z: i32) -> Option<u8> {
         let col = self.columns.get(&column_of(chunk_of(IVec3::new(x, 0, z))))?;
         let l = local_of(IVec3::new(x, 0, z));
-        col.foliage.as_ref().map(|f| f[(l.x + l.z * CHUNK_SIZE_I) as usize])
+        col.tints.as_ref().map(|f| f[(l.x + l.z * CHUNK_SIZE_I) as usize])
+    }
+
+    /// v1.2 Track 9: Java's blended `kind` colour (`calculateBlockTint`)
+    /// at column `(x, z)` with this world's Biome Blend, once the column's
+    /// biomes are known.
+    pub fn biome_tint(&self, x: i32, z: i32, kind: biome_tint::TintKind) -> Option<u32> {
+        self.tint_biome_at(x, z)?;
+        biome_tint::blend_at(|x, z| self.tint_biome_at(x, z), x, z, self.biome_blend, kind)
+    }
+
+    /// v1.2 Track 9: works out every loaded column's biome colour ids now,
+    /// where no worker has yet (benchmarks and tests that mesh at once).
+    pub fn fill_tints(&mut self) {
+        for (pos, col) in &mut self.columns {
+            if col.tints.is_none() {
+                col.tints = Some(self.generator.tint_biomes(pos.x, pos.y).into());
+            }
+        }
+    }
+
+    /// v1.2 Track 9: the Biome Blend radius (`biomeBlendRadius`, 0 to 7)
+    /// meshes blend over.
+    pub fn biome_blend(&self) -> u8 {
+        self.biome_blend
+    }
+
+    /// Sets Biome Blend; a change remeshes every chunk, as Java's
+    /// `allChanged` does.
+    pub fn set_biome_blend(&mut self, radius: u8) {
+        let radius = radius.min(biome_tint::BLEND_RADIUS.1);
+        if radius == self.biome_blend {
+            return;
+        }
+        self.biome_blend = radius;
+        let mut all = Vec::new();
+        for (&pos, slot) in &mut self.chunks {
+            slot.version = slot.version.wrapping_add(1);
+            all.push(pos);
+        }
+        for pos in all {
+            if self.in_mesh_range(pos) {
+                self.dirty.insert(pos);
+            }
+        }
     }
 
     /// The height from which snow falls instead of rain in column `(x, z)`
@@ -1815,17 +1863,16 @@ impl World {
     }
 
     /// A chunk can be meshed once the 3x3 columns around it are fully
-    /// loaded (skylight needs complete heightmaps) and its own column's
-    /// biome colours are known.
+    /// loaded (skylight needs complete heightmaps) and their biome colours
+    /// are known (v1.2 Track 9: Biome Blend reads into the neighbours).
     fn ready_to_mesh(&self, pos: IVec3) -> bool {
-        self.columns.get(&column_of(pos)).is_some_and(|c| c.foliage.is_some())
-            && (-1..=1).all(|dz| {
-                (-1..=1).all(|dx| {
-                    self.columns
-                        .get(&IVec2::new(pos.x + dx, pos.z + dz))
-                        .is_some_and(|c| c.loaded == self.column_chunks())
-                })
+        (-1..=1).all(|dz| {
+            (-1..=1).all(|dx| {
+                self.columns
+                    .get(&IVec2::new(pos.x + dx, pos.z + dz))
+                    .is_some_and(|c| c.loaded == self.column_chunks() && c.tints.is_some())
             })
+        })
     }
 
     /// Copy geometry and authoritative light for a CPU mesh job. Resolve pending
@@ -1862,7 +1909,7 @@ impl World {
             block: std::array::from_fn(|i| slots[i].and_then(|s| s.block_light.clone())),
             sky: std::array::from_fn(|i| slots[i].and_then(|s| s.sky_light.clone())),
         };
-        let foliage = cols[4].and_then(|c| c.foliage.clone()).unwrap_or_else(|| Box::new([0; CHUNK_SIZE * CHUNK_SIZE]));
+        let tints = std::array::from_fn(|i| cols[i].and_then(|c| c.tints.clone()));
         let models =
             self.lidded_in_chunk(pos).into_iter().chain(self.shaking_bells_in_chunk(pos)).map(local_of).collect();
         Box::new(MeshInput {
@@ -1871,7 +1918,8 @@ impl World {
             light_sources: Some(Box::new(sources)),
             base_y: pos.y * CHUNK_SIZE_I,
             min_y: self.min_y(),
-            foliage,
+            tints,
+            blend: self.biome_blend,
             models,
             origin: pos * CHUNK_SIZE_I,
         })
@@ -2166,7 +2214,7 @@ impl World {
             Column {
                 heights: Arc::new([NO_HEIGHT; CHUNK_SIZE * CHUNK_SIZE]),
                 loaded: 0,
-                foliage: None,
+                tints: None,
                 snow: None,
                 biome_heights: None,
                 sky_lit: false,
@@ -2328,9 +2376,9 @@ impl World {
                         self.insert_record(pos, *record);
                     }
                 }
-                JobResult::Foliage { pos, colours, snow, biome_heights } => {
+                JobResult::Foliage { pos, tints, snow, biome_heights } => {
                     if let Some(col) = self.columns.get_mut(&pos) {
-                        col.foliage = Some(colours);
+                        col.tints = Some(tints.into());
                         col.snow = Some(snow);
                         col.biome_heights = biome_heights;
                     }
