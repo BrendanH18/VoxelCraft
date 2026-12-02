@@ -82,8 +82,10 @@ fn placement_worker() {
         assert!(inventory.get(0).is_none() && inventory.get(1).is_none());
         assert!(world.get_block(DOOR).unwrap().is_door());
         assert!(world.get_block(DOOR + IVec3::Y).unwrap().is_door_upper());
-        assert_eq!(world.get_block(FOOT), Some(Block::colored_bed(DyeColor::Cyan, false)));
-        assert_eq!(world.get_block(FOOT + IVec3::X), Some(Block::colored_bed(DyeColor::Cyan, true)));
+        // v1.2 Track 8: the placed bed keeps its facing (foot to head, east).
+        use voxelcraft::world::{bed_facing::bed, block::Facing};
+        assert_eq!(world.get_block(FOOT), Some(bed(DyeColor::Cyan, false, Facing::East)));
+        assert_eq!(world.get_block(FOOT + IVec3::X), Some(bed(DyeColor::Cyan, true, Facing::East)));
         assert_eq!(world.bed_partner(FOOT, world.get_block(FOOT).unwrap()), Some(FOOT + IVec3::X));
     }
 }

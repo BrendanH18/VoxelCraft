@@ -698,6 +698,10 @@ impl Level for Layer<'_, '_, '_> {
     fn heightmap(&mut self, kind: &str, x: i32, z: i32) -> i32 {
         self.parent.heightmap(kind, x, z)
     }
+
+    fn generation(&self) -> crate::world::terrain::Generation {
+        self.parent.generation()
+    }
 }
 
 #[cfg(test)]

@@ -2685,6 +2685,35 @@ mod tests {
                 }
             }
         }
+        // v1.2 Track 8: vines on several faces draw Java's multipart with
+        // those faces (each against glass, so it keeps them).
+        use crate::world::vines::{UP, bit, vine};
+        for (mask, label) in [
+            (bit(Facing::North) | bit(Facing::East), "north=true,east=true,south=false,west=false,up=false"),
+            (bit(Facing::South) | UP, "north=false,east=false,south=true,west=false,up=true"),
+            (
+                bit(Facing::North) | bit(Facing::East) | bit(Facing::South) | bit(Facing::West) | UP,
+                "north=true,east=true,south=true,west=true,up=true",
+            ),
+        ] {
+            let b = vine(mask).unwrap();
+            let mut blocks: Vec<([usize; 3], Block)> = Vec::new();
+            for f in Facing::ALL {
+                if mask & bit(f) != 0 {
+                    let o = f.offset();
+                    blocks.push(([(5 + o.x) as usize, 5, (5 + o.z) as usize], Block::GLASS));
+                }
+            }
+            if mask & UP != 0 {
+                blocks.push(([5, 6, 5], Block::GLASS));
+            }
+            blocks.push(([5, 5, 5], b));
+            let what = format!("vine {label}");
+            let (mesh, placed) = mesh_placed(&blocks);
+            assert_eq!(placed.last(), Some(&b), "{what}: placed as asked");
+            let drawn = check_java_faces(&mesh, &fixture["j_vine_states"][label], &what);
+            assert!(!drawn.is_empty(), "{what}");
+        }
     }
 
     /// v1.0 second gap round R6b: a rail's underside takes Java's UVs (the

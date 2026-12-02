@@ -286,6 +286,10 @@ impl World {
         self.solidify_nearby_powder(p);
         self.update_nether_vines(p);
         self.update_overworld_plants(p);
+        // v1.2 Track 8: `VineBlock.updateShape` beside the change, and
+        // `SnowyBlock.updateShape` under it.
+        self.update_vines(p);
+        self.update_snowy_below(p);
         self.update_sniffer_plants(p);
         // v1.0 Track 4: `FarmlandBlock.updateShape` and `CropBlock.canSurvive`'s light.
         self.update_farmland_below(p);

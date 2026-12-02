@@ -101,6 +101,8 @@ enum RandomRule {
     Wart,
     /// v0.16 Track H: hanging sulfur spikes grow (`SpeleothemBlock.randomTick`).
     Speleothem,
+    /// v1.2 Track 8: `VineBlock.randomTick`, every vine state.
+    Vine,
 }
 
 /// The rule for `b`: fire and lava first, then the first matching growth rule.
@@ -118,7 +120,19 @@ fn classify_random_rule(b: Block) -> RandomRule {
 fn growth_rule(b: Block) -> RandomRule {
     use super::redstone_blocks::{Component, component};
     match b {
-        Block::GRASS => RandomRule::Grass,
+        // v1.2 Track 8: a snowy grass block is still a `GrassBlock`.
+        Block::GRASS | Block::SNOWY_GRASS => RandomRule::Grass,
+        b if super::vines::is_vine(b) => RandomRule::Vine,
+        // v1.2 Track 8: kelp and cave vine heads below age 25 only
+        // (`GrowingPlantHeadBlock.isRandomlyTicking`); snowy mycelium.
+        b if super::plant_ages::head(b).is_some() => {
+            if super::plant_ages::ticks(b) {
+                RandomRule::Flora
+            } else {
+                RandomRule::None
+            }
+        }
+        super::snowy::SNOWY_MYCELIUM => RandomRule::Flora,
         b if super::farmland::is_farmland(b) => RandomRule::Farmland,
         b if b.is_sapling() => RandomRule::Sapling,
         b if super::overworld_blocks::snow_layers(b).is_some() => RandomRule::Snow,
@@ -287,7 +301,9 @@ impl World {
             return;
         }
         // A waterlogged block drops what its dry original does.
-        let block = block.canonical();
+        // v1.2 Track 8: an aged kelp or cave vine head drops as its age-0
+        // state (cave vines with berries their glow berries).
+        let block = super::plant_ages::plain(block.canonical());
         use crate::enchant::Enchantment;
         if tool.has(Enchantment::SilkTouch)
             && let Some(item) = crate::mining::silk_drop(block)
@@ -600,6 +616,7 @@ impl World {
             RandomRule::ChorusFlower => self.chorus_flower_random_tick(p),
             RandomRule::Mushroom => self.tick_mushroom(p, b),
             RandomRule::Speleothem => self.speleothem_random_tick(p, b),
+            RandomRule::Vine => self.tick_vine(p, b),
             RandomRule::NetherFlora => self.tick_nether_flora(p, b),
             RandomRule::Flora => {
                 self.utilities_random_tick(p, b);
@@ -675,7 +692,10 @@ impl World {
                 && self.spreader_stays(above)
                 && !above.is_some_and(Block::is_water)
             {
-                self.edit(q, spread, false);
+                // v1.2 Track 8: snowy under `#snow`
+                // (`setValue(SNOWY, isSnowySetting(above))`).
+                let snowy = above.is_some_and(super::snowy::snow_above);
+                self.edit(q, super::snowy::with_snowy(spread, snowy), false);
             }
         }
     }

@@ -380,11 +380,16 @@ impl Mob {
         if !b.is_bed_head() {
             return Some(owner);
         }
-        let foot = Block::colored_bed(b.bed_color()?, false);
+        // v1.2 Track 8: a bed with its facing names its foot; the
+        // original states look for a foot of their colour beside them.
+        let colour = b.bed_color()?;
+        if let Some(f) = crate::world::bed_facing::facing(b) {
+            return Some(owner - f.offset());
+        }
         let found = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z]
             .into_iter()
             .map(|d| owner + d)
-            .find(|&p| w.block(p) == Some(foot) || b == Block::BED_HEAD && w.block(p) == Some(Block::BED_FOOT));
+            .find(|&p| w.block(p).is_some_and(|n| n.bed_color() == Some(colour) && !n.is_bed_head()));
         Some(found.unwrap_or(owner))
     }
 

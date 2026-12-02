@@ -303,7 +303,7 @@ pub(super) fn cutout_model(b: Block) -> bool {
 /// v1.0 second gap round R6b: beds, drawn from Java's baked models instead
 /// of the low box (by id range: the mesher asks this of every cutout cell).
 pub(super) fn bed_model(b: Block) -> bool {
-    matches!(b.0, 98 | 99 | 592..=619 | 622..=623)
+    matches!(b.0, 98 | 99 | 592..=619 | 622..=623) || crate::world::bed_facing::owns(b.0)
 }
 
 /// Java's six-way rows (down, up, north, south, west, east) of the game's
@@ -353,11 +353,15 @@ pub(super) fn java_model(b: Block, neighbour: impl Fn(Facing) -> Block) -> Optio
         && let Some(colour) = b.bed_color()
     {
         let head = b.is_bed_head();
-        let partner = Block::colored_bed(colour, !head);
-        let facing = Facing::ALL
-            .into_iter()
-            .find(|&f| neighbour(if head { f.opposite() } else { f }) == partner)
-            .unwrap_or(Facing::North);
+        // v1.2 Track 8: a bed with its facing stored draws it; the
+        // original states face their other half.
+        let partner = |n: Block| n.bed_color() == Some(colour) && n.is_bed_head() != head;
+        let facing = crate::world::bed_facing::facing(b).unwrap_or_else(|| {
+            Facing::ALL
+                .into_iter()
+                .find(|&f| partner(neighbour(if head { f.opposite() } else { f })))
+                .unwrap_or(Facing::North)
+        });
         return Some(JModel {
             faces: J_BEDS[usize::from(head) * 4 + facing_index(facing)],
             kind: JKind::Bed { colour: colour as u8, head },
@@ -580,10 +584,14 @@ fn ux01_family(b: Block, neighbour: &impl Fn(Facing) -> Block) -> Option<JModel>
         let stage = usize::from(b.0 - crate::world::sniffer_egg::EGG.0).min(2);
         return m(J_SNIFFER_EGGS[stage], JKind::SnifferEgg);
     }
-    // A vine on one wall (the game keeps no more): Java's multipart with
-    // that side alone.
+    // A vine on one wall: Java's multipart with that side alone; on any
+    // other faces (v1.2 Track 8; R7c's ceiling vine included), with those
+    // faces (the same rows for one wall).
     if let Some(wall) = ob::vine_wall(b) {
         return m(J_VINES[facing_index(wall)], JKind::Vine);
+    }
+    if let Some(mask) = crate::world::vines::faces(b) {
+        return m(J_VINE_STATES[usize::from(mask)], JKind::Vine);
     }
     if let Some(c) = crate::world::crafter::decode(b) {
         let row = usize::from(c.orientation) * 4 + usize::from(c.triggered) * 2 + usize::from(c.crafting);

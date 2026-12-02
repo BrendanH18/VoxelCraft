@@ -49,6 +49,10 @@ impl Block {
         self.0.checked_sub(576).filter(|&i| i < 16).map(|i| DyeColor::ALL[i as usize])
     }
     pub fn bed_color(self) -> Option<DyeColor> {
+        // v1.2 Track 8: a bed half with its facing.
+        if let Some((colour, _, _)) = super::bed_facing::decode(self) {
+            return Some(colour);
+        }
         if matches!(self, Self::BED_FOOT | Self::BED_HEAD) {
             Some(DyeColor::Red)
         } else {
@@ -56,6 +60,9 @@ impl Block {
         }
     }
     pub fn is_bed_head(self) -> bool {
+        if let Some((_, head, _)) = super::bed_facing::decode(self) {
+            return head;
+        }
         self == Self::BED_HEAD || self.bed_color().is_some() && self.0 % 2 == 1
     }
     pub fn stained_glass_color(self) -> Option<DyeColor> {
@@ -284,15 +291,28 @@ pub(super) const fn definition(id: u16) -> Option<(&'static str, RenderKind, [u1
 }
 
 impl super::World {
-    /// The adjacent matching half; legacy beds have no saved facing state.
+    /// The other half of the bed half `half` at `pos`: for a bed with its
+    /// facing (v1.2 Track 8), the cell that facing gives, if it holds the
+    /// other half of the same colour; for the original states, which keep
+    /// no facing, a neighbouring other half of the same colour.
     pub fn bed_partner(&self, pos: glam::IVec3, half: Block) -> Option<glam::IVec3> {
-        let other = Block::colored_bed(half.bed_color()?, !half.is_bed_head());
-        super::block::Facing::ALL.into_iter().map(|f| pos + f.offset()).find(|&p| self.get_block(p) == Some(other))
-    }
-    pub fn place_colored_bed(&mut self, at: glam::IVec3, direction: glam::IVec3, color: DyeColor) -> bool {
-        if super::block::Facing::from_offset(direction).is_none() {
-            return false;
+        let colour = half.bed_color()?;
+        let head = half.is_bed_head();
+        let other = |p: glam::IVec3| {
+            self.get_block(p).is_some_and(|b| b.bed_color() == Some(colour) && b.is_bed_head() != head)
+        };
+        if let Some(f) = super::bed_facing::facing(half) {
+            let p = if head { pos - f.offset() } else { pos + f.offset() };
+            return other(p).then_some(p);
         }
+        super::block::Facing::ALL.into_iter().map(|f| pos + f.offset()).find(|&p| other(p))
+    }
+    /// Places a `color` bed with its foot at `at` and its head `direction`
+    /// of it, both halves keeping that facing (v1.2 Track 8).
+    pub fn place_colored_bed(&mut self, at: glam::IVec3, direction: glam::IVec3, color: DyeColor) -> bool {
+        let Some(facing) = super::block::Facing::from_offset(direction) else {
+            return false;
+        };
         let head = at + direction;
         let fits = |p| {
             self.get_block(p).is_some_and(|b| b.is_replaceable())
@@ -301,8 +321,8 @@ impl super::World {
         if !fits(at) || !fits(head) {
             return false;
         }
-        self.set_block(at, Block::colored_bed(color, false));
-        self.set_block(head, Block::colored_bed(color, true));
+        self.set_block(at, super::bed_facing::bed(color, false, facing));
+        self.set_block(head, super::bed_facing::bed(color, true, facing));
         true
     }
     /// Removes the other half of a bed broken at `pos`. With `drops` it is
@@ -310,7 +330,7 @@ impl super::World {
     /// head drops the bed, the foot nothing.
     pub fn break_bed_partner(&mut self, pos: glam::IVec3, half: Block, drops: bool) {
         let Some(other) = self.bed_partner(pos, half) else { return };
-        let partner = Block::colored_bed(half.bed_color().unwrap(), !half.is_bed_head());
+        let Some(partner) = self.get_block(other) else { return };
         if self.set_block(other, Block::AIR) {
             // v1.0 R15b (AUT-01b): `BedBlock.updateShape`'s air is
             // `updateOrDestroy`'s `destroyBlock`.

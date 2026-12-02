@@ -595,7 +595,7 @@ impl Actor<'_> {
                         audio.play_event(EventCue::BottleFill, Some(feet), Some(SoundSource::Blocks));
                     }
                 } else {
-                    let cave = matches!(block.0, 1944 | 1946);
+                    let cave = crate::world::plant_ages::is_cave_vines(block);
                     let cue = if cave { EventCue::CaveVinesPickBerries } else { EventCue::SweetBerryBushPickBerries };
                     audio.play_event(cue, Some(centre(cell)), None);
                 }

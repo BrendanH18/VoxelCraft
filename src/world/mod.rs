@@ -18,6 +18,7 @@ pub mod archaeology;
 mod automation;
 pub mod bastion;
 pub mod beacon;
+pub mod bed_facing;
 pub mod bees;
 pub mod bell;
 pub mod bell_states;
@@ -25,6 +26,8 @@ pub mod biome;
 pub mod biome_plants;
 pub mod biome_zoom;
 pub mod block;
+#[cfg(test)]
+mod block_state_tests;
 pub mod brewing;
 pub mod bubble;
 pub mod buried_treasure;
@@ -119,6 +122,7 @@ pub mod overworld_blocks;
 mod overworld_flora;
 pub mod pale_garden;
 pub mod piston;
+pub mod plant_ages;
 pub mod poplar_trees;
 pub mod portal;
 pub mod potent_sulfur;
@@ -150,6 +154,7 @@ pub mod skulls;
 pub mod slab_stair_states;
 pub mod sniffer_egg;
 pub mod sniffer_plants;
+pub mod snowy;
 pub mod spawn_finder;
 mod spawner;
 pub mod speleothem;
@@ -173,6 +178,7 @@ pub mod vibration;
 pub mod village;
 pub mod village_blocks;
 mod village_life;
+pub mod vines;
 pub mod wall_states;
 pub mod waterlog;
 pub mod wither_rose;
@@ -328,6 +334,9 @@ pub struct WorldRules {
     /// v1.0 R2: `entity_drops`: a falling block that breaks drops its item
     /// (`FallingBlockEntity.tick`).
     pub entity_drops: bool,
+    /// v1.2 Track 8: `spread_vines`: vines spread on random ticks
+    /// (`VineBlock.randomTick`).
+    pub spread_vines: bool,
 }
 
 impl Default for WorldRules {
@@ -341,6 +350,7 @@ impl Default for WorldRules {
             max_snow_accumulation_height: 1,
             spawn_wardens: true,
             entity_drops: true,
+            spread_vines: true,
         }
     }
 }

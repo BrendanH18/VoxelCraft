@@ -917,6 +917,23 @@ def baked_families(jar, baked, fixture):
         ["torch"],
         "j_redstone_wall_torches",
     )
+    # v1.2 Track 8 (appended, so the faces above keep their indices):
+    # vines on any faces, row = the game's face mask (`world::vines`:
+    # south 1, north 2, east 4, west 8, up 16); row 0 is Java's no-face
+    # state, which the game never places.
+    multipart(
+        "J_VINE_STATES",
+        "vine",
+        [
+            {
+                d: str(bool(mask & bit)).lower()
+                for d, bit in (("north", 2), ("east", 4), ("south", 1), ("west", 8), ("up", 16))
+            }
+            for mask in range(32)
+        ],
+        ["vine"],
+        "j_vine_states",
+    )
 
 
 def main():
