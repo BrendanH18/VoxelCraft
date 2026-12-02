@@ -1586,6 +1586,27 @@ textures, and R7c 4352–4383 for the dappled forest's tint.
 | 14302–14317 | — | — | R6c. Dripleaf facings (from the integrator, 2026-11-30; R6c uses 14302–14316 and R6's 14211–14213, 14317 stays free) |
 | 14318–14335 | 2077–2199 | — | Integrator |
 
+### v1.1 track reservations
+
+Reserved on 2026-12-01 when the owner approved the [v1.1 plan](roadmap.md#v11-plan-2026-12-01),
+after `examples/id_map.rs` at `15448291` showed states 31232–32767, items
+1957 up and texture layers 4357 up unregistered (4357–4383 stay R7c's).
+The rules of the reservations above apply: allocate only inside your row,
+record what you used in your verification record (the integrator copies it
+here), leave the rest unregistered; the integrator makes appended orderings
+contiguous in landing order.
+
+| Block states | Item IDs | Texture layers | Track |
+| --- | --- | --- | --- |
+| — | — | — | 1. Saves and menus |
+| 31232–31263 | — | — | 2. Movement and entity collision |
+| — | 2200–2209 | 4384–4399 | 3. Combat and effects |
+| — | 2210–2219 | 4400–4415 | 4. Mobs and animals |
+| 31264–31775 | 2220–2239 | 4416–4479 | 5. Blocks, storage and heads |
+| 31776–31839 | 2240–2249 | — | 6. Redstone and generation leftovers |
+| — | — | 4480–4799, and the new 32 × 32 page | 7. Texture budget |
+| 31840–32767 | 2250–2299 | 4800–8191 | Integrator |
+
 ## Assessment branch ID reservations
 
 The assessment inspected `main` and retained v0.7 `f5bf0d1` before allocating
