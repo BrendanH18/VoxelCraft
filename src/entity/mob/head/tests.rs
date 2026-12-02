@@ -355,8 +355,9 @@ fn merchants_look_at_their_customer() {
     let s = t.villager.as_mut().unwrap();
     s.trading = true;
     s.customer = Some(PlayerId(2));
-    t.head_goals(&w, &players, &mut rng, false);
-    t.head_goals(&w, &players, &mut rng, false);
+    // v1.2 Track 1: the trader's `LookAtTradingPlayerGoal` runs on its
+    // shared table (look slot 0).
+    assert!(t.look_slot_can_use(&w, &players, &mut rng, 0));
     assert!(matches!(t.head.running, Some((0, Running::LookAt { at: Tracked::Player(PlayerId(2)), .. }))));
 }
 
