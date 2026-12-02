@@ -1596,15 +1596,19 @@ record what you used in your verification record (the integrator copies it
 here), leave the rest unregistered; the integrator makes appended orderings
 contiguous in landing order.
 
+The tracks merged in the order 1, 7, 2, 3, 6, 4, 5 (2026-12-02), so the
+appended cues run `CrossbowHit`, Track 4's six, then `ChestLocked`. Each
+track's record names what it used, copied below.
+
 | Block states | Item IDs | Texture layers | Track |
 | --- | --- | --- | --- |
-| — | — | — | 1. Saves and menus |
-| 31232–31263 | — | — | 2. Movement and entity collision |
-| — | 2200–2209 | 4384–4399 | 3. Combat and effects |
-| — | 2210–2219 | 4400–4415 | 4. Mobs and animals |
-| 31264–31775 | 2220–2239 | 4416–4479 | 5. Blocks, storage and heads |
-| 31776–31839 | 2240–2249 | — | 6. Redstone and generation leftovers |
-| — | — | 4480–4799, and the new 32 × 32 page | 7. Texture budget |
+| — | — | — | 1. Saves and menus (used none) |
+| 31232–31263 | — | — | 2. Movement and entity collision (used none) |
+| — | 2200–2209 | 4384–4399 | 3. Combat and effects (used none; appended the `CrossbowHit` cue) |
+| — | 2210–2219 | 4400–4415 | 4. Mobs and animals (used none; appended six cues and the `EggCrack` particle kind, 35) |
+| 31264–31775 | 2220–2239 | 4416–4479 | 5. Blocks, storage and heads (used states 31264–31363: the `powered` states of the skeleton, wither skeleton, player, zombie and creeper heads; appended the `ChestLocked` cue) |
+| 31776–31839 | 2240–2249 | — | 6. Redstone and generation leftovers (used none) |
+| — | — | 4480–4799, and the new 32 × 32 page | 7. Texture budget (used layers 4480–4731 for the conduit wind's frames 1–21, the 32 × 32 page's first 26 layers for the signs, reached as layer 16384 up (`tex::BIG_BASE`), and 96 item icons appended after the rocket-loaded crossbow (`item::TRACK7_ICONS`); the old 16 × 16 sign layers 4272–4297 are no longer drawn) |
 | 31840–32767 | 2250–2299 | 4800–8191 | Integrator |
 
 ## Assessment branch ID reservations
