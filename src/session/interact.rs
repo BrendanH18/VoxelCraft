@@ -1593,8 +1593,10 @@ impl PlayerSession {
             && let Some(banner) = crate::world::colour_blocks::banner::decode(block.0)
         {
             let id = self.inventory.get(slot)?.map_id;
+            // v1.1 Track 1: `MapBanner.fromWorld` takes the banner's custom name.
+            let name = world.banner_entity(pos).map_or_else(Default::default, |e| e.name);
             if let Some(data) = id.and_then(|id| world.maps.maps.get_mut(&id))
-                && !data.toggle_banner(pos, banner.colour)
+                && !data.toggle_banner(pos, banner.colour, name)
             {
                 return None;
             }

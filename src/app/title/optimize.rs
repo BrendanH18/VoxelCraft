@@ -3,6 +3,13 @@
 //! `OptimizeWorldScreen` while [`voxelcraft::optimize`] (Java's
 //! `WorldUpgrader`) runs on its own thread, back to the world list when it
 //! finishes or is canceled.
+//!
+//! v1.1 Track 1 (#129): Java's Cancel joins the worker
+//! (`WorldUpgrader.cancel`), so its screen stays until the worker has
+//! stopped at a safe boundary. Here the render thread doesn't block: Cancel
+//! greys out, the status line says [`CANCELING`] (Java has no string for
+//! it: its frozen screen says nothing), and the screen goes back to the
+//! world list once the worker has stopped and released the world.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -25,6 +32,9 @@ const CHECKBOX_TEXT: u32 = 0xE0E0E0;
 const INFO_TEXT: u32 = 0xA0A0A0;
 /// `Checkbox.getBoxSize`: the font's line height plus 8.
 const BOX: f32 = 17.0;
+/// The status line while a canceled job finishes its current safe write
+/// boundary (original: Java's screen freezes instead).
+pub(in crate::app) const CANCELING: &str = "Canceling...";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::app) enum ConfirmId {
@@ -149,12 +159,26 @@ pub(in crate::app) struct OptimizeWorld {
     name: String,
     stale: Rc<Cell<bool>>,
     progress: Arc<Progress>,
+    /// Cancel was pressed: waiting for the worker to stop.
+    canceling: bool,
 }
 
 impl OptimizeWorld {
     fn start<H: TitleHost>(host: &H, dir: &str, name: &str, erase_cache: bool, stale: Rc<Cell<bool>>) -> Self {
         let progress = optimize::start(host.saves_dir().join(dir), erase_cache);
-        Self { name: name.to_string(), stale, progress }
+        Self::with_progress(name, stale, progress)
+    }
+
+    /// The screen for a job already started.
+    pub(in crate::app) fn with_progress(name: &str, stale: Rc<Cell<bool>>, progress: Arc<Progress>) -> Self {
+        Self { name: name.to_string(), stale, progress, canceling: false }
+    }
+
+    /// The line above the bar: the stage, or [`CANCELING`] until a
+    /// canceled job has stopped.
+    pub(in crate::app) fn status(&self) -> &'static str {
+        let stage = self.progress.stage();
+        if self.canceling && !self.progress.finished() { CANCELING } else { stage.label() }
     }
 
     /// Back to the world list: this screen and Edit World go.
@@ -165,9 +189,13 @@ impl OptimizeWorld {
 }
 
 impl Drop for OptimizeWorld {
-    /// `removed`: the upgrader stops with the screen.
+    /// `removed`: the upgrader stops with the screen, and the screen waits
+    /// for it (`WorldUpgrader.cancel` joins the thread), so closing the
+    /// game mid-job leaves the save at a safe boundary. The screen normally
+    /// goes only once the job has finished, so this doesn't wait then.
     fn drop(&mut self) {
         self.progress.cancel();
+        self.progress.wait();
     }
 }
 
@@ -179,12 +207,18 @@ impl<H: TitleHost> Screen<H> for OptimizeWorld {
     }
 
     fn widgets(&self, _: &H, (sw, sh): Size) -> Vec<Widget<()>> {
-        vec![Widget::button((), [(sw / 2.0).floor() - 100.0, (sh / 4.0).floor() + 150.0, 200.0, BUTTON_H], "Cancel")]
+        vec![
+            Widget::button((), [(sw / 2.0).floor() - 100.0, (sh / 4.0).floor() + 150.0, 200.0, BUTTON_H], "Cancel")
+                .enabled(!self.canceling),
+        ]
     }
 
+    /// `WorldUpgrader.cancel`: the job stops at its next safe boundary;
+    /// [`Screen::tick`] goes back to the list once it has.
     fn activate(&mut self, _: &mut H, _: ()) -> Step<H> {
         self.progress.cancel();
-        self.to_list()
+        self.canceling = true;
+        Step::Stay
     }
 
     /// `shouldCloseOnEsc` is false.
@@ -219,7 +253,7 @@ impl<H: TitleHost> Screen<H> for OptimizeWorld {
         let (x0, x1) = ((sw / 2.0).floor() - 150.0, (sw / 2.0).floor() + 150.0);
         let y0 = (sh / 4.0).floor() + 100.0;
         let y1 = y0 + 10.0;
-        centred(ui, y0 - LINE - 2.0, p.stage().label());
+        centred(ui, y0 - LINE - 2.0, self.status());
         let total = p.total();
         if total == 0 {
             return;

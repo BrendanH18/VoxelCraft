@@ -852,8 +852,9 @@ impl Game {
             Arrival::Portal(..) => SEARCH_RADIUS,
             Arrival::PortalAt(..) => 2,
             // v1.0 R2: a bed's stand-up search looks up to two blocks round
-            // its head, which Java loads as it goes.
-            Arrival::Respawn if self.session.spawn_bed.is_some() => 2,
+            // its head, which Java loads as it goes (v1.1 Track 1: the rule
+            // agents' respawns share, `PlayerSession::respawn_ground`).
+            Arrival::Respawn if self.session.spawn_bed.is_some() => voxelcraft::session::BED_SEARCH_REACH,
             Arrival::Respawn | Arrival::SpawnTop { .. } | Arrival::Pearl { .. } => 0,
             Arrival::Anchor(_) => 1,
             Arrival::EndSpawn { .. } => 2,
@@ -861,10 +862,7 @@ impl Game {
             Arrival::Gateway { island: None, .. } => 6,
             Arrival::Gateway { island: Some(_), .. } => 16,
         };
-        let ready = [(-r, -r), (r, -r), (-r, r), (r, r), (0, 0)]
-            .iter()
-            .all(|&(dx, dz)| self.world.column_loaded(target.x + dx, target.z + dz));
-        if !ready {
+        if !self.world.ground_loaded(target, r) {
             self.session.player.pos = target.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
             self.session.player.vel = DVec3::ZERO;
             return true;

@@ -884,6 +884,101 @@ fn optimize_world_upgrades_a_release_world_and_returns_to_the_list() {
     assert!(host.toasts.is_empty());
 }
 
+/// v1.1 Track 1 (#129): Cancel on the progress screen while a pre-1.0
+/// dimension's migration has its writes in flight. The screen stays with
+/// Cancel greyed and "Canceling..." until the job has finished that
+/// transaction and released the world, then goes back to the world list;
+/// the next dimension never begins.
+#[test]
+fn optimize_world_cancel_waits_for_the_worker_before_the_list() {
+    use std::sync::mpsc;
+    use std::sync::{Arc, Mutex};
+    use voxelcraft::optimize::{self, Checkpoint, Progress, Stage};
+    use voxelcraft::world::terrain::Dimension;
+
+    let mut host = Host::new("optimize-cancel");
+    let world_dir = host.saves.join("old");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/saves/dimensions-v0.18/world");
+    for d in ["", "nether", "end"] {
+        std::fs::create_dir_all(world_dir.join(d)).unwrap();
+        for f in ["level.txt", "chunks.bin"] {
+            if fixture.join(d).join(f).exists() {
+                std::fs::copy(fixture.join(d).join(f), world_dir.join(d).join(f)).unwrap();
+            }
+        }
+    }
+    let (seen_tx, seen) = mpsc::channel();
+    let (go, go_rx) = mpsc::channel::<()>();
+    let go_rx = Mutex::new(go_rx);
+    let progress = Arc::new(Progress::default());
+    progress.set_hook(Box::new(move |at| {
+        let _ = seen_tx.send(at);
+        if at == Checkpoint::Committing(Dimension::Nether) {
+            let _ = go_rx.lock().unwrap().recv_timeout(Duration::from_secs(60));
+        }
+    }));
+    let job = optimize::start_with(world_dir.clone(), false, progress);
+    let stale: std::rc::Rc<Cell<bool>> = Default::default();
+    let screen = super::optimize::OptimizeWorld::with_progress("old", stale.clone(), job.clone());
+    let mut stack = Stack::with_clipboard(Box::new(Memory::default()));
+    stack.open(Home);
+    stack.open(Home);
+    stack.open(screen);
+    while seen.recv_timeout(Duration::from_secs(60)).expect("the migration begins")
+        != Checkpoint::Committing(Dimension::Nether)
+    {}
+    assert_eq!(buttons(&stack, &host), [(0, true)]);
+    click(&mut stack, &mut host, 0);
+    assert!(job.canceled());
+    for _ in 0..10 {
+        assert!(stack.tick(&mut host, SIZE).is_none());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(stack.depth(), 3, "the screen waits for the worker");
+    assert_eq!(buttons(&stack, &host), [(0, false)], "Cancel greys out");
+    assert!(!stale.get());
+    assert!(Storage::new(&world_dir).locked_elsewhere(), "the job still holds the world");
+    assert!(!job.finished());
+    go.send(()).unwrap();
+    tick_until(&mut stack, &mut host, |s, _| s.depth() == 1);
+    assert!(stale.get(), "the world list reloads");
+    assert_eq!(job.stage(), Stage::Canceled);
+    assert!(!Storage::new(&world_dir).locked_elsewhere(), "the world is released first");
+    assert_eq!(seen.try_iter().collect::<Vec<_>>(), [], "the End never began");
+    assert!(world_dir.join("nether/chunks.bin_old").exists(), "the Nether's transaction finished");
+    assert!(world_dir.join("end/chunks.bin").exists());
+}
+
+/// v1.1 Track 1 (#129): the progress screen's status line while a canceled
+/// job finishes.
+#[test]
+fn optimize_world_status_says_canceling_until_the_job_stops() {
+    use std::sync::Arc;
+    use voxelcraft::optimize::{Progress, Stage};
+
+    let progress = Arc::new(Progress::default());
+    let mut screen = super::optimize::OptimizeWorld::with_progress("w", Default::default(), progress.clone());
+    let mut host = Host::new("optimize-status");
+    assert_eq!(screen.status(), "Counting chunks...");
+    assert!(matches!(Screen::<Host>::activate(&mut screen, &mut host, ()), Step::Stay));
+    assert!(progress.canceled());
+    assert_eq!(screen.status(), super::optimize::CANCELING);
+    assert!(matches!(Screen::<Host>::tick(&mut screen, &mut host), Step::Stay), "nothing has stopped yet");
+    // This job never started, so dropping the screen would wait forever.
+    std::mem::forget(screen);
+    // A real job on an empty world stops at once; once it has, the status is
+    // the stage's again and the screen goes back to the list.
+    let dir = host.world("empty", "", 0);
+    let job = voxelcraft::optimize::start(dir, false);
+    job.cancel();
+    job.wait();
+    assert!(matches!(job.stage(), Stage::Canceled | Stage::Finished), "{:?}", job.stage());
+    let mut screen = super::optimize::OptimizeWorld::with_progress("w", Default::default(), job);
+    assert!(matches!(Screen::<Host>::activate(&mut screen, &mut host, ()), Step::Stay));
+    assert_eq!(screen.status(), "Finishing up...");
+    assert!(!matches!(Screen::<Host>::tick(&mut screen, &mut host), Step::Stay), "back to the list");
+}
+
 /// v1.0 R17b (UX-03a): Create Backup and Optimize shows Java's toast for
 /// the backup, made or failed, and optimizes either way
 /// (`EditWorldScreen.conditionallyMakeBackupAndShowToast`).

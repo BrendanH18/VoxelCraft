@@ -6,7 +6,10 @@ use super::{
     terrain::{Dimension, Generator},
     village::Style,
 };
-use crate::{inventory::Stack, item::Item};
+use crate::{
+    inventory::{Stack, StackName},
+    item::Item,
+};
 use glam::{DVec3, IVec2, IVec3};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,13 +22,18 @@ pub struct Decoration {
     pub z: f64,
     /// Java Y rotation in degrees, before sixteenth-turn quantization.
     pub rotation: f32,
+    /// v1.1 Track 1 (AUT-04c): `MapDecoration.name`, drawn under the
+    /// marker: a banner marker's custom name (none for other markers).
+    pub name: StackName,
 }
 /// R15c (AUT-04c): `MapBanner`: a banner a map marks (`toggleBanner`),
-/// with its dye colour (VoxelCraft's banners carry no custom name).
+/// with its dye colour and (v1.1 Track 1) its custom name, the
+/// `BannerBlockEntity`'s, none if it has none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MapBanner {
     pub pos: IVec3,
     pub colour: u8,
+    pub name: StackName,
 }
 
 /// Java's dye colour ids, for the `banner_<colour>` decoration types.
@@ -60,6 +68,74 @@ pub const fn dye_map_color(colour: u8) -> u8 {
     IDS[colour as usize % 16]
 }
 
+/// v1.1 Track 1 (AUT-04c): where `MapRenderer.render` draws a marker's
+/// name, in map pixels, for a marker at `(x, y)` ([`MapData::decoration_view`]):
+/// the text, `Font.width` wide, scaled by `clamp(25 / width, 0, 6 / 9)`,
+/// centred on the marker with its top 4 pixels below the marker's centre,
+/// white without a shadow over Java's text background (`Integer.MIN_VALUE`,
+/// black at half opacity: [`NAME_BACKGROUND_ALPHA`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NameLayout {
+    /// The text's top left.
+    pub x: f32,
+    pub y: f32,
+    /// Map pixels per font pixel.
+    pub scale: f32,
+    /// `Font.width`, in font pixels.
+    pub width: f32,
+}
+
+/// The alpha of Java's map name background, `0x80000000`.
+pub const NAME_BACKGROUND_ALPHA: f32 = 128.0 / 255.0;
+
+impl NameLayout {
+    pub fn new(text: &str, x: f32, y: f32) -> Option<Self> {
+        let width = crate::font::width(text) as f32;
+        if width <= 0.0 {
+            return None;
+        }
+        let scale = (25.0 / width).clamp(0.0, 6.0 / 9.0);
+        Some(Self { x: x - width * scale / 2.0, y: y + 4.0, scale, width })
+    }
+
+    /// `Font.PreparedTextBuilder.markBackground`'s box: from a font pixel
+    /// left of and above the text to its full advance and 9 rows below its
+    /// top, as `[x0, y0, x1, y1]` in map pixels.
+    pub fn background(&self) -> [f32; 4] {
+        let s = self.scale;
+        [self.x - s, self.y - s, self.x + self.width * s, self.y + 9.0 * s]
+    }
+
+    /// The text's ink as rectangles `[x, y, w, h]` in map pixels, one per
+    /// run of a glyph row.
+    pub fn glyphs<'a>(&self, text: &'a str) -> impl Iterator<Item = [f32; 4]> + 'a {
+        let Self { x, y, scale, .. } = *self;
+        let mut pen = 0;
+        text.chars().flat_map(move |c| {
+            let glyph = crate::font::glyph(c);
+            let at = pen;
+            pen += glyph.advance();
+            glyph
+                .runs()
+                .map(move |(gx, gy, n)| [x + (at + gx) as f32 * scale, y + gy as f32 * scale, n as f32 * scale, scale])
+        })
+    }
+}
+
+/// v1.1 Track 1: a saved marker or banner entry with its custom name, if
+/// it has one, as a fifth element (older saves have four, and read none).
+fn named(mut entry: Value, name: StackName) -> Value {
+    if let (Some(text), Some(list)) = (name.as_str(), entry.as_array_mut()) {
+        list.push(json!(text));
+    }
+    entry
+}
+
+/// [`named`]'s fifth element: none when it's missing or not a valid name.
+fn saved_name(v: &Value) -> StackName {
+    v.as_str().and_then(StackName::new).unwrap_or_default()
+}
+
 /// The dye colour of a banner marker's decoration type.
 pub fn banner_decoration_colour(kind: &str) -> Option<u8> {
     let id = kind.strip_prefix("banner_")?;
@@ -81,18 +157,20 @@ pub struct MapData {
 }
 impl MapData {
     /// R15c (AUT-04c): `MapItemSavedData.toggleBanner`: a banner within the
-    /// map's area gains a marker (`banner_<colour>`, turned 180°), or loses
-    /// the one it has; a marker of another colour at the same block is
-    /// replaced. Refused outside the area and once more than 256 markers are
-    /// tracked. Returns whether anything changed.
-    pub fn toggle_banner(&mut self, pos: IVec3, colour: u8) -> bool {
+    /// map's area gains a marker (`banner_<colour>`, turned 180°, named with
+    /// the banner's custom name), or loses the one it has; a marker of
+    /// another colour or name at the same block is replaced (Java's
+    /// `MapBanner` record compares all three). Refused outside the area and
+    /// once more than 256 markers are tracked. Returns whether anything
+    /// changed.
+    pub fn toggle_banner(&mut self, pos: IVec3, colour: u8, name: StackName) -> bool {
         let (x, z) = (f64::from(pos.x) + 0.5, f64::from(pos.z) + 0.5);
         let scale = f64::from(1u32 << self.scale);
         let (xd, zd) = ((x - f64::from(self.center.x)) / scale, (z - f64::from(self.center.y)) / scale);
         if !(-63.0..=63.0).contains(&xd) || !(-63.0..=63.0).contains(&zd) {
             return false;
         }
-        let banner = MapBanner { pos, colour };
+        let banner = MapBanner { pos, colour, name };
         if let Some(i) = self.banners.iter().position(|&b| b == banner) {
             self.banners.remove(i);
             self.remove_banner_decoration(pos);
@@ -104,7 +182,7 @@ impl MapData {
         self.banners.retain(|b| b.pos != pos);
         self.remove_banner_decoration(pos);
         self.banners.push(banner);
-        self.decorations.push(Decoration { kind: banner_decoration(colour), x, z, rotation: 180.0 });
+        self.decorations.push(Decoration { kind: banner_decoration(colour), x, z, rotation: 180.0, name });
         true
     }
 
@@ -115,16 +193,18 @@ impl MapData {
 
     /// R15c (AUT-04c): `MapItemSavedData.checkBanners` for the columns an
     /// update sampled: a marked banner whose block no longer holds a banner
-    /// of its colour loses its marker. `banner_at` is the colour of the
-    /// banner at a block, if any.
-    pub fn check_banners(&mut self, columns: &[(i32, i32)], banner_at: impl Fn(IVec3) -> Option<u8>) {
+    /// of its colour and name (v1.1 Track 1: Java compares the whole
+    /// `MapBanner`, so renaming it drops the marker) loses its marker.
+    /// `banner_at` is the colour and custom name of the banner at a block,
+    /// if any.
+    pub fn check_banners(&mut self, columns: &[(i32, i32)], banner_at: impl Fn(IVec3) -> Option<(u8, StackName)>) {
         if self.banners.is_empty() {
             return;
         }
         let gone: Vec<IVec3> = self
             .banners
             .iter()
-            .filter(|b| columns.contains(&(b.pos.x, b.pos.z)) && banner_at(b.pos) != Some(b.colour))
+            .filter(|b| columns.contains(&(b.pos.x, b.pos.z)) && banner_at(b.pos) != Some((b.colour, b.name)))
             .map(|b| b.pos)
             .collect();
         for pos in gone {
@@ -511,7 +591,7 @@ impl MapStorage {
         self.references.insert(key)
     }
     pub fn serialize(&self) -> String {
-        let maps: Vec<_> = self.maps.iter().map(|(id,m)| json!({"id":id,"x":m.center.x,"z":m.center.y,"scale":m.scale,"dimension":m.dimension.name(),"tracking":m.tracking,"unlimited":m.unlimited,"locked":m.locked,"colors":m.colors.iter().map(|b|format!("{b:02x}")).collect::<String>(),"decorations":m.decorations.iter().map(|d|json!([d.kind,d.x,d.z,d.rotation])).collect::<Vec<_>>(),"banners":m.banners.iter().map(|b|json!([b.pos.x,b.pos.y,b.pos.z,b.colour])).collect::<Vec<_>>()})).collect();
+        let maps: Vec<_> = self.maps.iter().map(|(id,m)| json!({"id":id,"x":m.center.x,"z":m.center.y,"scale":m.scale,"dimension":m.dimension.name(),"tracking":m.tracking,"unlimited":m.unlimited,"locked":m.locked,"colors":m.colors.iter().map(|b|format!("{b:02x}")).collect::<String>(),"decorations":m.decorations.iter().map(|d|named(json!([d.kind,d.x,d.z,d.rotation]),d.name)).collect::<Vec<_>>(),"banners":m.banners.iter().map(|b|named(json!([b.pos.x,b.pos.y,b.pos.z,b.colour]),b.name)).collect::<Vec<_>>()})).collect();
         let references: Vec<_> = self.references.iter().map(|(tag, x, z)| json!([tag, x, z])).collect();
         json!({"version":1,"next":self.next_id,"time":self.game_ticks,"maps":maps,"references":references}).to_string()
     }
@@ -546,6 +626,7 @@ impl MapStorage {
                     x: d[1].as_f64()?,
                     z: d[2].as_f64()?,
                     rotation: d[3].as_f64()? as f32,
+                    name: saved_name(&d[4]),
                 });
             }
             // R15c: saves before banner markers have none.
@@ -553,7 +634,8 @@ impl MapStorage {
                 let int = |i: usize| b[i].as_i64().and_then(|v| i32::try_from(v).ok());
                 let (Some(x), Some(y), Some(z), Some(colour)) = (int(0), int(1), int(2), int(3)) else { continue };
                 if (0..16).contains(&colour) {
-                    data.banners.push(MapBanner { pos: IVec3::new(x, y, z), colour: colour as u8 });
+                    let name = saved_name(&b[4]);
+                    data.banners.push(MapBanner { pos: IVec3::new(x, y, z), colour: colour as u8, name });
                 }
             }
             out.next_id = out.next_id.max(id.checked_add(1)?);
@@ -614,7 +696,13 @@ fn explorer_data(g: &Generator, target: IVec3, item: Item) -> MapData {
         None if item == super::camp_maps::CAMP_MAP => super::camp_maps::DECORATION.to_owned(),
         None => item.name().replace(' ', "_"),
     };
-    data.decorations.push(Decoration { kind, x: target.x as f64, z: target.z as f64, rotation: 180.0 });
+    data.decorations.push(Decoration {
+        kind,
+        x: target.x as f64,
+        z: target.z as f64,
+        rotation: 180.0,
+        name: StackName::default(),
+    });
     data
 }
 
@@ -695,6 +783,7 @@ impl MapStorage {
                     x: f64::from(cell.x),
                     z: f64::from(cell.z),
                     rotation: frame_rotation(facing),
+                    name: StackName::default(),
                 })
                 .collect();
             map.decorations.retain(|d| d.kind != "frame" || want.contains(d) || !loaded(d.x as i32, d.z as i32));
@@ -773,7 +862,8 @@ impl World {
                 sample
             });
             map.check_banners(&sampled, |p| {
-                self.get_block(p).and_then(|b| super::colour_blocks::banner::decode(b.0)).map(|b| b.colour)
+                let banner = self.get_block(p).and_then(|b| super::colour_blocks::banner::decode(b.0))?;
+                Some((banner.colour, self.banner_entity(p).map_or_else(StackName::default, |e| e.name)))
             });
         }
         self.maps = storage;
@@ -1013,22 +1103,23 @@ mod tests {
     fn banners_toggle_markers_that_save_and_go_with_their_banner() {
         let mut m = MapData::fresh(0, 0, 0, Dimension::Overworld, true, false);
         let pos = IVec3::new(10, 70, -5);
-        assert!(m.toggle_banner(pos, 14));
-        let red = Decoration { kind: "banner_red".into(), x: 10.5, z: -4.5, rotation: 180.0 };
+        assert!(m.toggle_banner(pos, 14, StackName::default()));
+        let red =
+            Decoration { kind: "banner_red".into(), x: 10.5, z: -4.5, rotation: 180.0, name: StackName::default() };
         assert_eq!(m.decorations, vec![red.clone()]);
         assert_eq!(m.decoration_view(&red).map(|v| v.2), Some(8), "turned 180°");
-        assert!(m.toggle_banner(pos, 11));
-        assert_eq!(m.banners, vec![MapBanner { pos, colour: 11 }]);
+        assert!(m.toggle_banner(pos, 11, StackName::default()));
+        assert_eq!(m.banners, vec![MapBanner { pos, colour: 11, name: StackName::default() }]);
         assert_eq!(m.decorations.iter().map(|d| d.kind.as_str()).collect::<Vec<_>>(), ["banner_blue"]);
-        assert!(!m.toggle_banner(IVec3::new(200, 70, 0), 1), "outside the map");
+        assert!(!m.toggle_banner(IVec3::new(200, 70, 0), 1, StackName::default()), "outside the map");
         let mut storage = MapStorage::default();
         let stack = storage.create(m.clone(), Item::FILLED_MAP);
         let loaded = MapStorage::load(&storage.serialize()).unwrap();
         assert_eq!(loaded.maps[&stack.map_id.unwrap()], m);
-        assert!(m.toggle_banner(pos, 11), "toggled off");
+        assert!(m.toggle_banner(pos, 11, StackName::default()), "toggled off");
         assert!(m.banners.is_empty() && m.decorations.is_empty());
-        assert!(m.toggle_banner(pos, 11));
-        m.check_banners(&[(10, -5)], |_| Some(11));
+        assert!(m.toggle_banner(pos, 11, StackName::default()));
+        m.check_banners(&[(10, -5)], |_| Some((11, StackName::default())));
         assert_eq!(m.banners.len(), 1, "still there");
         m.check_banners(&[(0, 0)], |_| None);
         assert_eq!(m.banners.len(), 1, "its column wasn't sampled");
@@ -1036,12 +1127,72 @@ mod tests {
         assert!(m.banners.is_empty() && m.decorations.is_empty());
     }
 
+    /// v1.1 Track 1 (AUT-04c): a named banner's marker carries its custom
+    /// name (`MapBanner.fromWorld`), which saves with the map and the
+    /// marker; toggling a renamed banner replaces its marker, and
+    /// `checkBanners` drops the marker of a banner renamed since (Java
+    /// compares the whole `MapBanner`). Older saves have no names.
+    #[test]
+    fn banner_markers_carry_the_banners_name() {
+        let mut m = MapData::fresh(0, 0, 0, Dimension::Overworld, true, false);
+        let pos = IVec3::new(10, 70, -5);
+        let home = StackName::new("Home").unwrap();
+        assert!(m.toggle_banner(pos, 14, home));
+        assert_eq!(m.banners, vec![MapBanner { pos, colour: 14, name: home }]);
+        assert_eq!(m.decorations[0].name, home);
+        let mut storage = MapStorage::default();
+        let stack = storage.create(m.clone(), Item::FILLED_MAP);
+        let text = storage.serialize();
+        assert!(text.contains(r#"[10,70,-5,14,"Home"]"#), "{text}");
+        assert_eq!(MapStorage::load(&text).unwrap().maps[&stack.map_id.unwrap()], m);
+        // A save from before names: four elements, no name.
+        let old = text.replace(r#",14,"Home"]"#, ",14]").replace(r#",180.0,"Home"]"#, ",180.0]");
+        let old = MapStorage::load(&old).unwrap().maps[&stack.map_id.unwrap()].clone();
+        assert_eq!(old.banners[0].name, StackName::default());
+        assert_eq!(old.decorations[0].name, StackName::default());
+        // Renamed: the same colour with another name replaces the marker.
+        let away = StackName::new("Away").unwrap();
+        assert!(m.toggle_banner(pos, 14, away));
+        assert_eq!((m.banners.len(), m.decorations.len()), (1, 1));
+        assert_eq!(m.decorations[0].name, away);
+        m.check_banners(&[(10, -5)], |_| Some((14, away)));
+        assert_eq!(m.banners.len(), 1, "unchanged");
+        m.check_banners(&[(10, -5)], |_| Some((14, StackName::default())));
+        assert!(m.banners.is_empty() && m.decorations.is_empty(), "renamed since: dropped");
+    }
+
+    /// v1.1 Track 1 (AUT-04c): `MapRenderer.render`'s name placement and
+    /// `Font`'s background box.
+    #[test]
+    fn marker_names_are_placed_as_javas_map_renderer() {
+        // A short name: Java's largest scale, 6/9.
+        let w = crate::font::width("Home") as f32;
+        let l = NameLayout::new("Home", 64.0, 40.0).unwrap();
+        let s = (25.0 / w).min(6.0 / 9.0);
+        assert_eq!(l.scale, s);
+        assert_eq!((l.x, l.y), (64.0 - w * s / 2.0, 44.0));
+        assert_eq!(l.background(), [l.x - s, l.y - s, l.x + w * s, l.y + 9.0 * s]);
+        // A long name shrinks to 25 map pixels across.
+        let long = "A banner with a long name";
+        let l = NameLayout::new(long, 0.0, 0.0).unwrap();
+        assert!((l.width * l.scale - 25.0).abs() < 1e-4);
+        assert!(l.glyphs(long).all(|[x, _, w, _]| x >= -12.5 - 1e-4 && x + w <= 12.5 + 1e-4));
+        assert!(NameLayout::new("", 0.0, 0.0).is_none());
+        assert_eq!(NAME_BACKGROUND_ALPHA, 128.0 / 255.0);
+    }
+
     #[test]
     fn maps_and_stack_components_reload_and_old_stack_strings_still_load() {
         let mut storage = MapStorage::default();
         let mut map = MapData::fresh(-200, 350, 2, Dimension::Overworld, true, true);
         map.colors[8123] = 255;
-        map.decorations.push(Decoration { kind: "target_x".into(), x: -200.0, z: 350.0, rotation: 180.0 });
+        map.decorations.push(Decoration {
+            kind: "target_x".into(),
+            x: -200.0,
+            z: 350.0,
+            rotation: 180.0,
+            name: StackName::default(),
+        });
         let stack = storage.create(map, Item::JUNGLE_PYRAMID_MAP);
         let loaded = MapStorage::load(&storage.serialize()).unwrap();
         assert_eq!(loaded, storage);
@@ -1216,7 +1367,7 @@ mod storage_tests {
     #[test]
     fn player_decorations_clamp_and_use_tracking_limits() {
         let mut m = MapData::fresh(0, 0, 0, Dimension::Overworld, true, false);
-        let mut d = Decoration { kind: "player".into(), x: 0.0, z: 0.0, rotation: 90.0 };
+        let mut d = Decoration { kind: "player".into(), x: 0.0, z: 0.0, rotation: 90.0, name: StackName::default() };
         assert_eq!(m.decoration_view(&d), Some((64.0, 64.0, 4, false)));
         d.rotation = -80.0;
         assert_eq!(
@@ -1250,7 +1401,7 @@ mod frame_tests {
         let cell = IVec3::new(10, 64, -5);
         let frames = [(id, cell, IVec3::NEG_Z), (untracked.map_id.unwrap(), cell, IVec3::NEG_Z)];
         storage.sync_frames(&frames, Dimension::Overworld, |_, _| true);
-        let marker = Decoration { kind: "frame".into(), x: 10.0, z: -5.0, rotation: 180.0 };
+        let marker = Decoration { kind: "frame".into(), x: 10.0, z: -5.0, rotation: 180.0, name: StackName::default() };
         assert_eq!(storage.maps[&id].decorations, vec![marker.clone()]);
         assert!(storage.maps[&untracked.map_id.unwrap()].decorations.is_empty(), "no markers without tracking");
         // Synced again: still one marker.

@@ -146,3 +146,34 @@ fn lecterns_save_their_book_and_page() {
     other.load_workstations("l:1,2,3=junk;x|b:zz=;-|l:4,5,6");
     assert_eq!(other.workstations_to_string(), saved);
 }
+
+/// v1.1 Track 1 (AUT-04c): `LecternRenderer.extractRenderState` reads only
+/// the block state's `has_book`, so a `has_book` lectern written by a
+/// command without a book draws one, as does a lectern holding a book, and
+/// the index follows edits and chunk loads.
+#[test]
+fn a_has_book_lectern_draws_a_book_with_or_without_one() {
+    let mut w = world();
+    let drawn = |w: &World| {
+        let mut v: Vec<(IVec3, Facing)> = w.lectern_books().collect();
+        v.sort_by_key(|(p, _)| (p.x, p.y, p.z));
+        v
+    };
+    assert!(w.set_block_by_command(P, lectern_state(Facing::East, true, false)));
+    assert!(w.lectern_at(P).is_none(), "no book in it");
+    assert_eq!(drawn(&w), [(P, Facing::East)]);
+    let q = P + IVec3::new(2, 0, 0);
+    w.set_block(q, lectern_state(Facing::North, false, false));
+    assert_eq!(drawn(&w), [(P, Facing::East)], "an empty lectern draws none");
+    assert!(w.place_lectern_book(q, written(1)));
+    assert_eq!(drawn(&w), [(P, Facing::East), (q, Facing::North)]);
+    // The chunk unloads and loads again: the index is rebuilt from the states.
+    w.unload_test_column(glam::IVec2::ZERO);
+    assert_eq!(drawn(&w), []);
+    w.load_test_column(glam::IVec2::ZERO, 0);
+    assert_eq!(drawn(&w), [(P, Facing::East), (q, Facing::North)]);
+    // Written back without the book: drawn no more.
+    assert!(w.set_block_by_command(P, lectern_state(Facing::East, false, false)));
+    w.set_block(q, Block::AIR);
+    assert_eq!(drawn(&w), []);
+}

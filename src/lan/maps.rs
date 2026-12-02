@@ -86,7 +86,9 @@ fn packet(id: u32, map: &MapData, patch: Option<(u8, u8, u8, u8, Vec<u8>)>) -> M
             .decorations
             .iter()
             .take(MAX_MAP_DECORATIONS)
-            .map(|d| (d.kind.chars().take(32).collect(), d.x, d.z, d.rotation))
+            .map(|d| {
+                (d.kind.chars().take(32).collect(), d.x, d.z, d.rotation, d.name.as_str().unwrap_or("").to_owned())
+            })
             .collect(),
         patch,
     }
@@ -112,7 +114,13 @@ pub fn apply(maps: &mut BTreeMap<u32, MapData>, p: &MapPacket) {
     map.decorations = p
         .decorations
         .iter()
-        .map(|(kind, x, z, rotation)| Decoration { kind: kind.clone(), x: *x, z: *z, rotation: *rotation })
+        .map(|(kind, x, z, rotation, name)| Decoration {
+            kind: kind.clone(),
+            x: *x,
+            z: *z,
+            rotation: *rotation,
+            name: crate::inventory::StackName::new(name).unwrap_or_default(),
+        })
         .collect();
     if let Some((x, z, w, h, colors)) = &p.patch {
         map.colors.resize(16384, 0);
@@ -146,7 +154,21 @@ mod tests {
         assert!(sent.update(9, &host).is_none(), "nothing changed");
         host.colors[40 + 50 * 128] = 12;
         host.colors[42 + 51 * 128] = 18;
-        host.decorations.push(Decoration { kind: "player".into(), x: 3.0, z: -4.0, rotation: 90.0 });
+        host.decorations.push(Decoration {
+            kind: "player".into(),
+            x: 3.0,
+            z: -4.0,
+            rotation: 90.0,
+            name: Default::default(),
+        });
+        // v1.1 Track 1 (AUT-04c): a banner marker's name goes with it.
+        host.decorations.push(Decoration {
+            kind: "banner_red".into(),
+            x: 10.5,
+            z: -4.5,
+            rotation: 180.0,
+            name: crate::inventory::StackName::new("Home").unwrap(),
+        });
         let next = sent.update(9, &host).expect("a change");
         assert_eq!(next.patch.as_ref().map(|p| (p.0, p.1, p.2, p.3)), Some((40, 50, 3, 2)));
         // Through the wire format too.

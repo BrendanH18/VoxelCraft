@@ -15,6 +15,8 @@
 use glam::IVec3;
 use rustc_hash::FxHashMap;
 
+use super::chunk::{CHUNK_SIZE, ChunkData};
+
 use super::World;
 use super::block::{Block, Facing};
 use super::colour_blocks::banner;
@@ -201,6 +203,11 @@ impl World {
         if old == new {
             return;
         }
+        if matches!(lectern(new.0), Some((_, true, _))) {
+            self.book_lecterns.insert(p);
+        } else {
+            self.book_lecterns.remove(&p);
+        }
         let banner_old = banner::decode(old.0);
         let banner_new = banner::decode(new.0);
         if banner_old.is_some()
@@ -234,13 +241,39 @@ impl World {
         self.workstations.lecterns.get(&p)
     }
 
-    /// R15d (AUT-04c): every loaded lectern holding a book, with its
-    /// facing, for `LecternRenderer`'s book.
+    /// R15d (AUT-04c): every loaded lectern that draws a book, with its
+    /// facing, for `LecternRenderer`'s book. v1.1 Track 1: Java's renderer
+    /// reads only the block state's `has_book` (`extractRenderState`), so a
+    /// `has_book` lectern a command wrote without a book draws one too.
     pub fn lectern_books(&self) -> impl Iterator<Item = (IVec3, Facing)> + '_ {
-        self.workstations.lecterns.keys().filter_map(|&p| {
+        self.book_lecterns.iter().filter_map(|&p| {
             let (facing, true, _) = self.get_block(p).and_then(|b| lectern(b.0))? else { return None };
             Some((p, facing))
         })
+    }
+
+    /// v1.1 Track 1: indexes a loaded chunk's `has_book` lecterns.
+    pub(super) fn register_book_lecterns(&mut self, cpos: IVec3, data: &ChunkData) {
+        let book = |b: Block| matches!(lectern(b.0), Some((_, true, _)));
+        let may_hold = match data {
+            ChunkData::Uniform(b) => book(*b),
+            ChunkData::Bytes(_) => false,
+            ChunkData::Paletted { palette, len, .. } => palette[..*len as usize].iter().any(|&b| book(b)),
+            ChunkData::Dense(_) => true,
+        };
+        if !may_hold {
+            return;
+        }
+        let base = cpos * CHUNK_SIZE as i32;
+        for y in 0..CHUNK_SIZE {
+            for z in 0..CHUNK_SIZE {
+                for x in 0..CHUNK_SIZE {
+                    if book(data.get(x, y, z)) {
+                        self.book_lecterns.insert(base + IVec3::new(x as i32, y as i32, z as i32));
+                    }
+                }
+            }
+        }
     }
 
     /// `LecternBlock.tryPlaceBook`: an empty lectern takes one book (any

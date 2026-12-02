@@ -582,6 +582,7 @@ impl Game {
                 x: session.player.pos.x,
                 z: session.player.pos.z,
                 rotation,
+                name: Default::default(),
             });
         }
         Some(map)
