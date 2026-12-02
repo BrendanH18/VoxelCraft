@@ -82,6 +82,9 @@ pub(crate) struct MoveCtl {
     /// in ticks.
     pub last_seen: i32,
     pub charge: i32,
+    /// v1.2 Track 3: a walker's `MoveControl`, `JumpControl` and movement
+    /// state (`mob::ground`).
+    pub ground: super::ground::Ground,
 }
 
 impl MobKind {

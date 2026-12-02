@@ -343,6 +343,14 @@ impl Mob {
             self.pathing = true;
             return Some((wanted - self.pos).normalize_or_zero());
         }
+        // v1.2 Track 3: a walker's `MoveControl` turns and jumps in its
+        // Java tick (`mob::ground`), toward this wanted position.
+        if self.ground_moves(world) {
+            self.set_ground_wanted(wanted);
+            self.pathing = true;
+            let d = wanted - self.pos;
+            return Some(DVec3::new(d.x, 0.0, d.z).normalize_or(yaw_dir(self.yaw)));
+        }
         let (yaw, jump) = path::steer(world, self.pos, self.yaw, wanted, caps.step, caps.width)?;
         self.yaw = yaw;
         self.jump |= jump;

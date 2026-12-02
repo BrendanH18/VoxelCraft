@@ -37,6 +37,8 @@ pub(crate) const fn rabbit_evil() -> u8 {
 pub(crate) use eyes::baby_shape;
 mod frog;
 pub(crate) mod goals;
+// v1.2 Track 3: Java's ground movement for walkers.
+pub(crate) mod ground;
 pub(super) mod hazards;
 pub(crate) mod head;
 pub(crate) mod hostile;
@@ -3115,13 +3117,17 @@ impl Mob {
         let java = (!controlled || self.kind == MobKind::HappyGhast || super::nautilus::is_nautilus(self.kind))
             && self.riding.is_none()
             && self.java_moves(world);
+        // v1.2 Track 3: walkers move by Java's `MoveControl` and `travel`
+        // (`mob::ground`), which turns them itself.
+        let ground = !java && !controlled && self.ground_moves(world);
         // Turn toward the direction of travel: v1.0 gap Track 2c,
         // `MoveControl.tick`'s `rotlerp(yRot, wanted, 90)` a tick.
         // R12c: a strafing skeleton keeps facing its target.
+        let strafing = self.face.is_some();
         if let Some(yaw) = self.face.take() {
             self.yaw = yaw;
         } else if let Some(dir) =
-            wish.filter(|_| !controlled && !java && !matches!(self.kind, MobKind::Bee | MobKind::Allay))
+            wish.filter(|_| !controlled && !java && !ground && !matches!(self.kind, MobKind::Bee | MobKind::Allay))
         {
             let target = (dir.z as f32).atan2(dir.x as f32);
             self.yaw = turn_toward(self.yaw, target, std::f32::consts::FRAC_PI_2 * dtf / super::motion::TICK);
@@ -3136,6 +3142,7 @@ impl Mob {
         // (`LivingEntity.aiStep`'s jump, `jumpInLiquid`).
         let java_jump = java && matches!(self.kind, MobKind::Slime | MobKind::MagmaCube | MobKind::Drowned);
         if !java_jump
+            && !ground
             && std::mem::take(&mut self.jump)
             && self.on_ground
             && wish.is_some()
@@ -3180,6 +3187,13 @@ impl Mob {
             while self.move_ctl.time >= swim::TICK - 1e-9 {
                 self.move_ctl.time -= swim::TICK;
                 self.java_tick(world, wish, speed, rng);
+            }
+        } else if ground {
+            // v1.2 Track 3: whole Java ticks, as the swimmers above.
+            self.move_ctl.time += dt;
+            while self.move_ctl.time >= swim::TICK - 1e-9 {
+                self.move_ctl.time -= swim::TICK;
+                self.ground_tick(world, wish, speed, strafing);
             }
         } else {
             for _ in 0..steps {
@@ -4665,12 +4679,7 @@ impl Mob {
         // throw a falling mob back up, once it falls faster than one tick of
         // gravity (0.08 a tick).
         let below = world.block(super::item::below_pos(self.pos));
-        self.wolf_fall(from_y, hit.on_ground, below);
-        // v1.0 Track 5: every other mob's fall (mounts and wolves keep
-        // their own).
-        if self.mount.is_none() && self.wolf_armor.is_none() {
-            self.track_fall(world, from_y, hit.on_ground);
-        }
+        self.fall_bookkeeping(world, from_y, hit.on_ground, below);
         let bounce = crate::player::bounciness(below);
         if hit.on_ground && bounce > 0.0 && -falling > 0.08 * 20.0 {
             self.vel.y = -falling * bounce * BOUNCE_DRAG;
@@ -4680,6 +4689,29 @@ impl Mob {
                 self.cry_after = Some(MobSound::Event(crate::event_cues::Cue::ShelfMushroomBounce));
             }
         }
+        self.mount_landing(from_y, hit.on_ground, below);
+        self.on_ground = hit.on_ground;
+        self.blocked = hit.horizontal;
+    }
+
+    /// A move's fall: a wolf's armor tracker, or (v1.0 Track 5) every
+    /// other mob's own (mounts keep theirs in [`Mob::mount_landing`]).
+    pub(super) fn fall_bookkeeping<W: BlockSource + ?Sized>(
+        &mut self,
+        world: &W,
+        from_y: f64,
+        landed: bool,
+        below: Option<Block>,
+    ) {
+        self.wolf_fall(from_y, landed, below);
+        if self.mount.is_none() && self.wolf_armor.is_none() {
+            self.track_fall(world, from_y, landed);
+        }
+    }
+
+    /// A mount's fall after a move from `from_y`: its landing damage, the
+    /// rider's share, the horse's landing sound and farmland trampling.
+    pub(super) fn mount_landing(&mut self, from_y: f64, landed: bool, below: Option<Block>) {
         if let Some(s) = &mut self.mount {
             if self.in_water {
                 s.fall_distance = 0.;
@@ -4687,10 +4719,10 @@ impl Mob {
                 s.fall_distance += (from_y - self.pos.y).max(0.);
             }
             // `SlimeBlock.fallOn`: no fall damage on slime.
-            if hit.on_ground && below == Some(crate::world::stone_blocks::SLIME_BLOCK) {
+            if landed && below == Some(crate::world::stone_blocks::SLIME_BLOCK) {
                 s.fall_distance = 0.;
             }
-            if hit.on_ground {
+            if landed {
                 let fallen = s.fall_distance;
                 // R16: `AbstractHorse.causeFallDamage`'s landing sound.
                 if super::mounts::equine(self.kind) && fallen > 1.0 {
@@ -4722,8 +4754,6 @@ impl Mob {
                 s.fall_distance = 0.;
             }
         }
-        self.on_ground = hit.on_ground;
-        self.blocked = hit.horizontal;
     }
 
     /// Whether the obstacle ahead is a single-block ledge we can jump onto.
