@@ -1385,4 +1385,67 @@ mod tests {
         assert!(differs, "the enchanted apple is drawn with violet sparkles");
         assert!(drawn(&|x, y| texel(apple, x, y)) > 40);
     }
+
+    /// v1.1 Track 7: a review sheet of the track's art, written to
+    /// `$VC_TRACK7_SHEET` (run with `--ignored`): the 13 woods' sign and
+    /// hanging sign textures from the 32 × 32 page (4×), the wind's and the
+    /// vertical wind's 22 frames as 64 × 32 textures (2×), then the bow's
+    /// and crossbow's pulling icons and every potion's tipped arrow and
+    /// lingering potion icon (4×), on a grey checkerboard.
+    #[test]
+    #[ignore]
+    fn track7_sheet() {
+        use crate::world::conduit;
+        use voxelcraft::content::big_art;
+        let Ok(path) = std::env::var("VC_TRACK7_SHEET") else { return };
+        let (w, h) = (13 * 136 + 8, 2 * 136 + 4 * 72 + 4 * 72 + 16);
+        let mut img = vec![0u8; w * h * 4];
+        for y in 0..h {
+            for x in 0..w {
+                let c = if (x / 8 + y / 8) % 2 == 0 { 92 } else { 108 };
+                img[(y * w + x) * 4..][..4].copy_from_slice(&[c, c, c, 255]);
+            }
+        }
+        let mut put = |x0: usize, y0: usize, scale: usize, size: (usize, usize), px: &dyn Fn(usize, usize) -> Rgba| {
+            for y in 0..size.1 * scale {
+                for x in 0..size.0 * scale {
+                    let p = px(x / scale, y / scale);
+                    if p[3] == 0 {
+                        continue;
+                    }
+                    let i = ((y0 + y) * w + x0 + x) * 4;
+                    let a = u32::from(p[3]);
+                    for c in 0..3 {
+                        img[i + c] = ((u32::from(p[c]) * a + u32::from(img[i + c]) * (255 - a)) / 255) as u8;
+                    }
+                }
+            }
+        };
+        for wood in 0..13u16 {
+            for hanging in 0..2u16 {
+                let index = big_art::SIGNS + wood * 2 + hanging;
+                put(8 + wood as usize * 136, 8 + hanging as usize * 136, 4, (32, 32), &|x, y| {
+                    big_art::pixel(index, x, y)
+                });
+            }
+        }
+        for vertical in [false, true] {
+            for f in 0..conduit::WIND_FRAMES {
+                let (col, row) = (usize::from(f) % 11, usize::from(f) / 11 + if vertical { 2 } else { 0 });
+                put(8 + col * 136, 280 + row * 72, 2, (64, 32), &|x, y| {
+                    pixel(conduit::wind_layer(vertical, f, (y / 16 * 4 + x / 16) as u16), x % 16, y % 16)
+                });
+            }
+        }
+        for i in 0..crate::item::TRACK7_ICONS as usize {
+            let layer = tex::item_layer(crate::item::track7_icon_base() + i as u16);
+            let (col, row) = (i % 26, i / 26);
+            put(8 + col * 68, 568 + row * 72, 4, (16, 16), &|x, y| texel(layer, x, y));
+        }
+        let file = std::fs::File::create(path).unwrap();
+        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w as u32, h as u32);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header().unwrap().write_image_data(&img).unwrap();
+    }
 }
