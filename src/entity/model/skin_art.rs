@@ -11,12 +11,12 @@ use super::Rgb;
 use super::skins::{self, Face, Image, Rgba, TexBox, grain, hash, shade};
 
 /// Smooth value noise in 0..1 on a grid of `cell` texels.
-fn value_noise(x: f32, y: f32, cell: f32, salt: u32) -> f32 {
+fn value_noise(x: f32, y: f32, cell: f32, seed: u32) -> f32 {
     let (gx, gy) = (x / cell, y / cell);
     let (x0, y0) = (gx.floor(), gy.floor());
     let (fx, fy) = (gx - x0, gy - y0);
     let (sx, sy) = (fx * fx * (3.0 - 2.0 * fx), fy * fy * (3.0 - 2.0 * fy));
-    let h = |dx: f32, dy: f32| hash((x0 + dx) as i32, (y0 + dy) as i32, salt);
+    let h = |dx: f32, dy: f32| hash((x0 + dx) as i32, (y0 + dy) as i32, seed);
     let top = h(0.0, 0.0) + (h(1.0, 0.0) - h(0.0, 0.0)) * sx;
     let bottom = h(0.0, 1.0) + (h(1.0, 1.0) - h(0.0, 1.0)) * sx;
     top + (bottom - top) * sy

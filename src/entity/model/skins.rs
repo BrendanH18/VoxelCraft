@@ -457,10 +457,10 @@ impl Image {
     }
 }
 
-/// A deterministic value in 0..1 for a texel and a salt.
-pub fn hash(x: i32, y: i32, salt: u32) -> f32 {
+/// A deterministic value in 0..1 for a texel and a seed.
+pub fn hash(x: i32, y: i32, seed: u32) -> f32 {
     let mut h =
-        (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77) ^ salt.wrapping_mul(0xC2B2_AE3D);
+        (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77) ^ seed.wrapping_mul(0xC2B2_AE3D);
     h ^= h >> 15;
     h = h.wrapping_mul(0x2C1B_3C6D);
     h ^= h >> 12;
@@ -476,8 +476,8 @@ pub fn shade(c: Rgb, k: f32) -> Rgba {
 }
 
 /// A colour with a texel's grain: `amount` of brightness noise.
-pub fn grain(c: Rgb, x: i32, y: i32, salt: u32, amount: f32) -> Rgba {
-    shade(c, 1.0 + (hash(x, y, salt) - 0.5) * 2.0 * amount)
+pub fn grain(c: Rgb, x: i32, y: i32, seed: u32, amount: f32) -> Rgba {
+    shade(c, 1.0 + (hash(x, y, seed) - 0.5) * 2.0 * amount)
 }
 
 /// Paints one texture.
@@ -593,8 +593,8 @@ pub(super) fn paint_from_boxes(img: &mut Image, targets: &[Target], art: &[Cuboi
             }
             if let Some((_, c)) = best {
                 let base = colour(c);
-                let salt = u32::from(c.color[0]) << 16 | u32::from(c.color[1]) << 8 | u32::from(c.color[2]);
-                img.set(tx, ty, texel_grain(base, c, tx, ty, salt));
+                let seed = u32::from(c.color[0]) << 16 | u32::from(c.color[1]) << 8 | u32::from(c.color[2]);
+                img.set(tx, ty, texel_grain(base, c, tx, ty, seed));
             }
         }
     }
@@ -602,16 +602,16 @@ pub(super) fn paint_from_boxes(img: &mut Image, targets: &[Target], art: &[Cuboi
 
 /// A box colour's texel with the box's grain: its pattern's look in
 /// miniature (weave, tufts, strands, blotches) or its plain noise.
-fn texel_grain(base: Rgb, c: &Cuboid, x: i32, y: i32, salt: u32) -> Rgba {
+fn texel_grain(base: Rgb, c: &Cuboid, x: i32, y: i32, seed: u32) -> Rgba {
     use super::Pattern as P;
-    let n = |s: u32| hash(x, y, salt ^ s) - 0.5;
+    let n = |s: u32| hash(x, y, seed ^ s) - 0.5;
     let k = match P::ALL.into_iter().find(|p| *p as u8 == c.pattern) {
         Some(P::Cloth) => 1.0 + if (x + y) % 2 == 0 { 0.05 } else { -0.05 } + n(1) * 0.06,
         Some(P::Wool) => 1.04 - (((x % 3) - 1).abs() + ((y % 3) - 1).abs()) as f32 * 0.05 + n(2) * 0.05,
-        Some(P::Fur) => 0.94 + hash(x, y / 3 + x * 7, salt ^ 3) * 0.14,
-        Some(P::Hide) => 1.0 + n(4) * 0.06 - if hash(x, y, salt ^ 5) > 0.92 { 0.06 } else { 0.0 },
-        Some(P::Mottle) => [0.84, 1.0, 1.1, 0.92][(hash(x / 2, y / 2, salt ^ 6) * 3.99) as usize] + n(7) * 0.05,
-        Some(P::Rot) => 1.0 + n(8) * 0.14 - if hash(x, y, salt ^ 9) > 0.85 { 0.1 } else { 0.0 },
+        Some(P::Fur) => 0.94 + hash(x, y / 3 + x * 7, seed ^ 3) * 0.14,
+        Some(P::Hide) => 1.0 + n(4) * 0.06 - if hash(x, y, seed ^ 5) > 0.92 { 0.06 } else { 0.0 },
+        Some(P::Mottle) => [0.84, 1.0, 1.1, 0.92][(hash(x / 2, y / 2, seed ^ 6) * 3.99) as usize] + n(7) * 0.05,
+        Some(P::Rot) => 1.0 + n(8) * 0.14 - if hash(x, y, seed ^ 9) > 0.85 { 0.1 } else { 0.0 },
         Some(_) => 1.0 + n(10) * 0.1,
         None => 1.0 + n(11) * f32::from(c.noise) / 255.0 * 0.6,
     };
