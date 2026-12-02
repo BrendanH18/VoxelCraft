@@ -2131,6 +2131,10 @@ impl Game {
         self.previous_eye = self.session.player.eye();
         // A seated client takes its position from the host; the vehicle moves it.
         if self.lan.ready && self.session.player.vehicle.is_some() {
+            // v1.1 Track 2: the flight toggle runs while riding; the host
+            // takes the flight from the input's flying bit.
+            let jumpable = self.mobs.entities.rides_jumpable(self.session.id, &self.session.player);
+            self.session.player.ride_tick(movement, jumpable);
             self.lan.predictions.push_back((input, use_state));
         } else if self.lan.ready {
             self.session.player.apply_effects(&self.session.vitals.effects);

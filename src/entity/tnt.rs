@@ -39,6 +39,9 @@ pub struct PrimedTnt {
     /// arrives through a portal (not saved, as Java's isn't): its blast
     /// spares Nether portal blocks (`USED_PORTAL_DAMAGE_CALCULATOR`).
     pub used_portal: bool,
+    /// v1.1 Track 2: slid down honey this tick, for the slide's effects.
+    /// Not saved.
+    pub(crate) honey_sliding: bool,
 }
 
 impl PrimedTnt {
@@ -54,6 +57,7 @@ impl PrimedTnt {
             fall_distance: 0.0,
             portal_cooldown: 0,
             used_portal: false,
+            honey_sliding: false,
         }
     }
 
@@ -69,6 +73,7 @@ impl PrimedTnt {
             fall_distance: 0.0,
             portal_cooldown: 0,
             used_portal: false,
+            honey_sliding: false,
         }
     }
 
@@ -101,6 +106,7 @@ impl PrimedTnt {
             fall_distance: v["fall_distance"].as_f64().filter(|f| f.is_finite()).unwrap_or(0.0).max(0.0),
             portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
             used_portal: false,
+            honey_sliding: false,
         })
     }
 
@@ -147,6 +153,12 @@ impl PrimedTnt {
         let start_y = self.pos.y;
         let on_ground = physics::move_box_context(world, &mut self.pos, &mut self.vel, delta, SHAPE, context).on_ground;
         self.fall_distance = super::item::fallen(self.fall_distance, on_ground, start_y, self.pos.y);
+        // v1.1 Track 2 (PLY-02c): honey's side slows its fall.
+        if let Some(slide) = physics::honey_slide(world, self.pos, SHAPE, on_ground, self.vel / 20.0) {
+            self.vel = slide * 20.0;
+            self.fall_distance = 0.0;
+            self.honey_sliding = true;
+        }
         if on_ground {
             let k = (1.0 - dt * 8.0).max(0.0);
             self.vel.x *= k;

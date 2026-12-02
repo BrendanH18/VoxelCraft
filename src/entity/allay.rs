@@ -432,7 +432,7 @@ pub(super) fn travel<W: MobWorld + ?Sized>(m: &mut Mob, dt: f64, world: &W, wish
     let shape = m.shape();
     let hit = {
         let context = Some(m.collision_context());
-        physics::move_box_context(world, &mut m.pos, &mut dm, delta, shape, context)
+        physics::move_box_with(world, &mut m.pos, &mut dm, delta, shape, context, &m.solid_entities)
     };
     m.on_ground = hit.on_ground;
     m.blocked = hit.horizontal;

@@ -60,7 +60,8 @@ impl Entities {
         self.trader_tick(dt as f32, world, ctx);
         self.tick_decor(world);
         self.player_boxes.clear();
-        self.player_boxes.extend(ctx.players.iter().filter(|t| t.alive && !t.spectator).map(|t| t.shape.aabb(t.pos)));
+        self.player_boxes
+            .extend(ctx.players.iter().filter(|t| t.alive && !t.spectator).map(|t| (t.id, t.shape.aabb(t.pos))));
         self.village_upkeep(dt as f32, world);
         self.villager_pickup(world);
         self.populate_village_residents(world, difficulty);
@@ -133,6 +134,8 @@ impl Entities {
         if self.still.is_some() {
             self.still_ticks = self.still_ticks.saturating_add(1);
         }
+        // v1.1 Track 2 (MOB-02a): what the mobs collide with as they move.
+        let mut solids = self.mob_solids();
         let mut i = 0;
         while i < self.mobs.len() {
             let m = &self.mobs[i];
@@ -202,6 +205,7 @@ impl Entities {
                     self.particles.push(crate::particles::Request::Burst(burst));
                 }
                 let dead = self.mobs.swap_remove(i);
+                super::solid::mob_swap_removed(&mut solids, i, self.mobs.len());
                 // v1.0 final F8: a death message may still name it.
                 self.depart(&dead);
                 if dead.dying.is_some_and(|t| t >= mob::DEATH_TIME)
@@ -290,7 +294,13 @@ impl Entities {
             self.mobs[i].griefing = self.villager_griefing;
             self.mobs[i].local_difficulty = self.local_difficulty_at(self.mobs[i].pos);
             self.mobs[i].trader_night = (0.5..0.96).contains(&self.village_time);
+            super::solid::fill_mob_solids(i, &mut self.mobs[i], &solids);
             self.mobs[i].update(dt, world, ctx, &mut self.rng, &mut events);
+            self.refresh_mob_solid(i, &mut solids);
+            if self.mobs[i].honey_sliding {
+                let pos = self.mobs[i].pos;
+                self.honey_slide_effects(pos);
+            }
             // R11f: a rabbit's hop dust (entity event 1, `spawnSprintParticle`).
             if let Some((pos, vel, cell, block)) = self.mobs[i].goals.hop.dust.take() {
                 self.particles.push(crate::particles::Request::Sprint { pos, vel, cell, block });
@@ -803,6 +813,13 @@ impl Entities {
         self.tnt.retain_mut(|t| {
             !world.entity_ticking(t.pos.floor().as_ivec3()) || t.update(dt, world, &mut events, tnt_explodes, alive)
         });
+        // v1.1 Track 2: TNT sliding down honey.
+        for i in 0..self.tnt.len() {
+            if std::mem::take(&mut self.tnt[i].honey_sliding) {
+                let pos = self.tnt[i].pos;
+                self.honey_slide_effects(pos);
+            }
+        }
         self.merge_timer -= dt as f32;
         if self.merge_timer <= 0.0 {
             self.merge_timer = MERGE_INTERVAL;

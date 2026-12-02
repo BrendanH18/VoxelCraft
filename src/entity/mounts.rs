@@ -1915,6 +1915,24 @@ impl Entities {
             s.input(m.kind, player, input, inventory.get(selected).map(|s| s.item), None);
         }
     }
+    /// v1.1 Track 2 (PLY-02a): `LocalPlayer.jumpableVehicle() != null`:
+    /// `player` (`id`) controls the mob it rides and that mob `canJump` (a
+    /// saddled horse, donkey, mule, undead horse or nautilus; a camel not
+    /// sitting or changing pose). Creative flight toggles only then while
+    /// riding; never from a boat, minecart, pig, strider or happy ghast.
+    pub fn rides_jumpable(&self, id: PlayerId, player: &Player) -> bool {
+        player.vehicle.and_then(|v| self.mount(v)).is_some_and(|m| {
+            m.mount.as_ref().is_some_and(|s| {
+                s.rider == Some(id)
+                    && (equine(m.kind) || super::nautilus::is_nautilus(m.kind))
+                    // `getControllingPassenger`: saddled and tamed, as
+                    // `input` steers (a LAN client sees both replicated).
+                    && s.saddled()
+                    && s.tame
+                    && !(camel_like(m.kind) && s.refuses_to_move())
+            })
+        })
+    }
     /// Use saddle/armor/chest/food or mount an adult under the crosshair.
     /// Returns true when the interaction was handled; callers attach via mount_for_player.
     #[allow(clippy::too_many_arguments)]

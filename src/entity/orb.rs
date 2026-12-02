@@ -162,6 +162,11 @@ impl XpOrb {
         let start_y = self.pos.y;
         let hit = physics::move_box_context(world, &mut self.pos, &mut self.vel, delta, SHAPE, context);
         self.fall_distance = super::item::fallen(self.fall_distance, hit.on_ground, start_y, self.pos.y);
+        // v1.1 Track 2 (PLY-02c): honey's side slows its fall.
+        if let Some(slide) = physics::honey_slide(world, self.pos, SHAPE, hit.on_ground, self.vel / 20.0) {
+            self.vel = slide * 20.0;
+            self.fall_distance = 0.0;
+        }
         // Java's drag: 0.98 per tick, and ground friction sideways.
         let side = if hit.on_ground { 0.6f64 * 0.98 } else { 0.98 }.powf(ticks);
         self.vel *= DVec3::new(side, 0.98f64.powf(ticks), side);
