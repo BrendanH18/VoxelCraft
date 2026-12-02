@@ -2008,6 +2008,12 @@ pub(crate) fn save_mob(m: &Mob) -> Value {
     if m.vel != DVec3::ZERO && m.vel.is_finite() {
         v["motion"] = json!((m.vel / crate::knockback::TICK_RATE).to_array());
     }
+    // v1.2 Track 3: `OnGround`, which a walker's first tick reads for its
+    // friction and speed (`travelInAir`); written only while airborne, so
+    // a record without it (every older one) loads standing.
+    if !m.on_ground {
+        v["on_ground"] = false.into();
+    }
 
     // Optional additions preserve legacy records byte-for-byte when absent.
     // v0.15 Track D: a chicken's, cow's or pig's variant by registry name.
@@ -2185,6 +2191,8 @@ pub(crate) fn load_mob(v: &Value) -> Option<Mob> {
     {
         m.vel = motion * crate::knockback::TICK_RATE;
     }
+    // v1.2 Track 3: `OnGround` (absent: standing).
+    m.on_ground = v["on_ground"].as_bool().unwrap_or(true);
     super::leash::load(&mut m, &v["identity"]);
     m.uid =
         v["uid"].as_u64().and_then(|u| u32::try_from(u).ok()).filter(|u| *u < super::mounts::MOB_VEHICLE).unwrap_or(0);
@@ -3460,8 +3468,15 @@ mod tests {
         e.mobs[0].nether.as_mut().unwrap().home = Some(DVec3::new(0.5, 10.0, 0.5));
         let mut away = player(DVec3::new(60.0, 10.0, 0.5));
         away.targetable = false;
-        run(&mut e, &world, &nether(vec![away]), 8.0);
-        assert!(e.mobs[0].pos.x < 13.0, "walked home: {}", e.mobs[0].pos.x);
+        // v1.2 Track 3: walkers move at Java's ground speed, so the stroll
+        // takes longer than the game's older eased walk did.
+        let c = nether(vec![away]);
+        let mut track = Vec::new();
+        for _ in 0..30 {
+            run(&mut e, &world, &c, 1.0);
+            track.push(e.mobs[0].pos.x);
+        }
+        assert!(track.iter().any(|&x| x < 13.0), "walked home: {track:?}");
     }
 
     fn hoglin_at(e: &mut Entities, x: f64, baby: bool) -> usize {

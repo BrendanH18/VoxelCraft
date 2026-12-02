@@ -1660,7 +1660,7 @@ fn normalize(v: DVec3) -> DVec3 {
 }
 
 /// `Mth.atan2`: Java's table-driven arctangent.
-fn mth_atan2(mut y: f64, mut x: f64) -> f64 {
+pub(crate) fn mth_atan2(mut y: f64, mut x: f64) -> f64 {
     use std::sync::OnceLock;
     static TABLES: OnceLock<([f64; 257], [f64; 257])> = OnceLock::new();
     let (asin, cos) = TABLES.get_or_init(|| {

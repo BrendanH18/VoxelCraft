@@ -5725,7 +5725,9 @@ mod tests {
                 world.set(IVec3::new(2, y, z), crate::world::overworld_blocks::VINE);
             }
         }
-        let pig = walk_east(&world, Mob::new(MobKind::Pig, DVec3::new(0.5, 10.0, 0.5), 0.0), 3.0);
+        // v1.2 Track 3: Java's climb is 0.2 a tick less gravity, times 0.98
+        // (0.1176 a tick, 2.35 blocks a second), after the walk to the wall.
+        let pig = walk_east(&world, Mob::new(MobKind::Pig, DVec3::new(0.5, 10.0, 0.5), 0.0), 4.5);
         assert!(pig.pos.y > 13.0, "a pig climbs the vines: {:?}", pig.pos);
         let mut bare = Grid::flat(10);
         for y in 10..14 {
