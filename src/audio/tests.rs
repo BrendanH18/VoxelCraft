@@ -166,12 +166,13 @@ fn mixer_resamples_and_mixes_channels() {
 fn mixer_limits_and_caps_voices() {
     let buf = vec![0.9; 48_000];
     let (mut mixer, tx) = test_mixer(buf);
-    for _ in 0..100 {
+    for _ in 0..300 {
         tx.send(play(1.0, None)).unwrap();
     }
     let mut out = vec![0.0; 2 * 4096];
     mixer.render(&mut out, 2);
     assert_eq!(mixer.active_voices(), MAX_VOICES);
+    assert_eq!(MAX_VOICES, 247, "Java's static channel pool on OpenAL Soft");
     assert!(out.iter().all(|s| s.abs() <= 1.0 && s.is_finite()));
     assert!(out[out.len() - 1] > 0.8, "limited but still loud: {}", out[out.len() - 1]);
 }
@@ -929,6 +930,30 @@ fn startup_bank_memory_and_time() {
     }
 }
 
+/// v1.2 Track 7: one-shot voices and sound instances share Java's 247
+/// static channels (`Library.init`); a sound asked for while every one is
+/// busy doesn't start, and nothing already playing is cut off for it.
+#[test]
+fn voices_and_instances_share_javas_static_channels() {
+    let (mut mixer, tx) = test_mixer(vec![0.5; 48_000 * 4]);
+    for id in 0..200 {
+        tx.send(instance(id, 1.0, true, true)).unwrap();
+    }
+    let mut out = vec![0.0; 2 * 256];
+    mixer.render(&mut out, 2);
+    assert_eq!(mixer.active_instances(), 200);
+    for _ in 0..100 {
+        tx.send(play(1.0, None)).unwrap();
+    }
+    mixer.render(&mut out, 2);
+    assert_eq!(mixer.active_voices(), super::mixer::STATIC_CHANNELS - 200, "only the free channels take voices");
+    // A new instance finds no channel; the playing ones all keep theirs.
+    tx.send(instance(999, 1.0, true, true)).unwrap();
+    mixer.render(&mut out, 2);
+    assert_eq!(mixer.active_instances(), 200);
+    assert_eq!(mixer.active_voices(), super::mixer::STATIC_CHANNELS - 200);
+}
+
 /// R18: a sound instance's tick for the test mixer's sound.
 fn instance(id: u64, gain: f32, looping: bool, start: bool) -> Command {
     Command::Instance {
@@ -1020,4 +1045,30 @@ fn sound_instance_sounds_are_loops() {
     let dig = Sound::Sniffer(crate::entity::sniffer::Cue::Digging);
     assert!(!dig.is_loop());
     assert!(bank().buffers[bank().variants(dig).0].len() as f32 > 8.0 * RATE);
+}
+
+/// v1.2 Track 7 (PRO-07): the heavy core (dry and waterlogged) plays
+/// `SoundType.HEAVY_CORE`'s own five events (`block.heavy_core.*`, volume
+/// and pitch 1), each with its own recipe, by Java's call-site formulas.
+#[test]
+fn the_heavy_core_plays_its_own_sound_type() {
+    use super::block_sounds::{Family, GAIN, has_recipe, play, sound_type};
+    use voxelcraft::world::heavy_core::{HEAVY_CORE, WATERLOGGED};
+    let family = Family::from_name("heavy_core").expect("block.heavy_core.* is a family");
+    assert!(has_recipe(family));
+    for block in [HEAVY_CORE, WATERLOGGED] {
+        let (name, t) = sound_type(block).expect("the heavy core is a Java block");
+        assert_eq!((name, t.volume, t.pitch), ("HEAVY_CORE", 1.0, 1.0));
+        for (cue, volume, pitch) in [
+            (BlockCue::Break, 1.0, 0.8),
+            (BlockCue::Place, 1.0, 0.8),
+            (BlockCue::Step, 0.15, 1.0),
+            (BlockCue::Hit, 0.25, 0.5),
+            (BlockCue::Fall, 0.5, 0.75),
+        ] {
+            let (sound, gain, p) = play(block, cue).unwrap();
+            assert_eq!(sound, Sound::Block(family, cue), "{cue:?}");
+            assert!((gain - volume * GAIN[cue as usize]).abs() < 1e-6 && (p - pitch).abs() < 1e-6, "{cue:?}");
+        }
+    }
 }

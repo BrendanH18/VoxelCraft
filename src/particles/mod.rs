@@ -341,6 +341,18 @@ impl Particle {
         } else {
             self.velocity *= self.friction;
         }
+        // v1.2 Track 7: `SquidInkParticle.tick`: fading from halfway
+        // (`1 - (age - lifetime / 2) / lifetime`), and sinking 0.0074 a tick
+        // where its block is air.
+        if matches!(self.style, Kind::SquidInk | Kind::GlowSquidInk) {
+            let half = i32::from(self.lifetime / 2);
+            if i32::from(self.age) > half {
+                self.color[3] = 1.0 - (f32::from(self.age) - half as f32) / f32::from(self.lifetime.max(1));
+            }
+            if world.block(self.pos.floor().as_ivec3()).is_some_and(|b| b == Block::AIR) {
+                self.velocity.y -= 0.0074;
+            }
+        }
         if self.style == Kind::LavaDrip && world.block(self.pos.floor().as_ivec3()).is_some_and(Block::is_lava) {
             return false;
         }
@@ -377,6 +389,13 @@ pub enum Request {
     Burst(Burst),
     Tracking(Burst),
     Explosion {
+        pos: DVec3,
+        large: bool,
+    },
+    /// v1.2 Track 7: `GustSeedParticle`, a wind explosion's particle
+    /// (`gust_emitter_large` for a breeze's wind charge and Wind Burst,
+    /// `gust_emitter_small` for a player's charge, by `Explosion.isSmall`).
+    GustEmitter {
         pos: DVec3,
         large: bool,
     },
@@ -501,6 +520,7 @@ impl Request {
             Request::Particle(p) => p.pos,
             Request::Burst(b) | Request::Tracking(b) => b.pos,
             Request::Explosion { pos, .. }
+            | Request::GustEmitter { pos, .. }
             | Request::EyeBreak { pos }
             | Request::Honey { pos, .. }
             | Request::Terrain { pos, .. }
@@ -530,6 +550,7 @@ impl Request {
                 "n": b.count, "c": b.color, "f": b.forced, "i": b.important,
             }),
             Request::Explosion { pos, large } => json!({"t": "x", "p": v(*pos), "l": large}),
+            Request::GustEmitter { pos, large } => json!({"t": "ge", "p": v(*pos), "l": large}),
             Request::Break { cell, block } => json!({"t": "r", "p": c(*cell), "b": block.0}),
             Request::Hit { cell, block, face } => json!({"t": "h", "p": c(*cell), "b": block.0, "d": c(*face)}),
             Request::EyeBreak { pos } => json!({"t": "e", "p": v(*pos)}),
@@ -590,6 +611,7 @@ impl Request {
                 if t == "b" { Request::Burst(b) } else { Request::Tracking(b) }
             }
             "x" => Request::Explosion { pos: v("p")?, large: j["l"] == true },
+            "ge" => Request::GustEmitter { pos: v("p")?, large: j["l"] == true },
             "r" => Request::Break { cell: c("p")?, block: block()? },
             "h" => Request::Hit { cell: c("p")?, block: block()?, face: c("d")?.clamp(IVec3::NEG_ONE, IVec3::ONE) },
             "e" => Request::EyeBreak { pos: v("p")? },

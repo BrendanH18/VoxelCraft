@@ -842,6 +842,10 @@ cues! {
     // `Entity.playSound`'s 1, 1, in the animal's `NEUTRAL`).
     HorseArmorUnequip => "item.horse_armor.unequip", 1.0, Fixed(1.0), Neutral;
     LlamaCarpetUnequip => "item.llama_carpet.unequip", 1.0, Fixed(1.0), Neutral;
+    // v1.2 Track 7: a monster's (and a hoglin's) slow splash into water
+    // (`Monster.getSwimSplashSound`, `doWaterSplashEffect`: the move's
+    // volume, `1 ± 0.4`).
+    HostileSplash => "entity.hostile.splash", 1.0, Triangle(1.0, 0.4), Hostile;
 }
 
 impl Cue {

@@ -746,6 +746,9 @@ impl Entities {
                 _ => None,
             })
             .collect();
+        // v1.2 Track 7: the attackers whose hit on a mob landed, for their
+        // `playAttackSound`s.
+        let mut landed: Vec<(u32, u32)> = Vec::new();
         if !hits.is_empty() || !stabs.is_empty() {
             events.retain(|e| !matches!(e, EntityEvent::MobHit { .. } | EntityEvent::MobStab(_)));
             for (target, attacker, damage, knockback, melee) in hits {
@@ -778,6 +781,7 @@ impl Entities {
                 if self.mobs[i].refuses_hit(damage) {
                     continue;
                 }
+                landed.push((attacker, target));
                 let anger = self.mobs[i].provocation();
                 let before = self.mobs[i].health;
                 // v1.0 second gap round R3: `Mob.doHurtTarget`'s knockback on
@@ -836,6 +840,18 @@ impl Entities {
             }
             for stab in stabs {
                 self.finish_mob_stab(stab);
+            }
+        }
+        // v1.2 Track 7: `playAttackSound` after a hit on a mob that landed;
+        // one that didn't is silent. Hits on players are the game's to
+        // resolve (`AttackSound` with a player target goes on).
+        events.retain(|e| match *e {
+            EntityEvent::AttackSound { attacker, target: Foe::Mob(target), .. } => landed.contains(&(attacker, target)),
+            _ => true,
+        });
+        for e in events.iter_mut() {
+            if let EntityEvent::AttackSound { target: Foe::Mob(_), sound, pos, .. } = *e {
+                *e = EntityEvent::Sound { sound, pos };
             }
         }
     }

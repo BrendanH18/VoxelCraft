@@ -399,7 +399,7 @@ pub mod tex {
         ];
         // v0.15 Track D's frosted ice (layers 4000..4004) and Track F's
         // explorer maps (4056..4066) set the count.
-        const ENDS2: [u32; 10] = [
+        const ENDS2: [u32; 11] = [
             super::super::frosted_ice::TEX_END as u32,
             super::super::explorer_maps::TEX_END as u32,
             // v0.16 Track A (layers 529..541), and R8b's gateway beam (541).
@@ -418,6 +418,8 @@ pub mod tex {
             DAPPLED_END as u32,
             // v1.1 Track 7: the conduit wind's other 21 frames (4480..4732).
             super::super::conduit::WIND_FRAMES_END as u32,
+            // v1.2 Track 7: the skin's tiles for the first-person arms (4732..4748).
+            crate::entity::player_model::SKIN_TILES_END as u32,
         ];
         let mut max = 0;
         let mut i = 0;

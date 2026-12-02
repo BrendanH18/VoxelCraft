@@ -211,12 +211,19 @@ impl Actor<'_> {
                 && let Some(shot) =
                     self.session.start_offhand_draw(self.body.actions.selected, self.world, self.entities)
             {
+                self.hand.item_used(true);
                 self.present_shot(shot);
                 did = true;
             }
             // A click nothing answered raises a spyglass (`SpyglassItem.use`)
             // or a shield held in either hand.
+            // v1.2 Track 7 (UX-03c): raising a spyglass or shield is
+            // `useItem` succeeding too: that hand dips (`itemUsed`).
+            let in_main =
+                |s: &Self, item: Item| s.session.inventory.get(s.body.actions.selected).is_some_and(|h| h.item == item);
             if !did && self.session.start_scoping(self.body.actions.selected) {
+                let main = in_main(self, Item::SPYGLASS);
+                self.hand.item_used(!main);
                 // `SpyglassItem.use`: `player.playSound(SPYGLASS_USE, 1, 1)`.
                 let at = self.session.player.pos;
                 self.audio.play_event(voxelcraft::event_cues::Cue::SpyglassUse, Some(at), None);
@@ -225,6 +232,8 @@ impl Actor<'_> {
                 && self.session.consumable_in_hands(self.body.actions.selected).is_none()
                 && self.session.start_blocking(self.body.actions.selected)
             {
+                let main = in_main(self, Item::SHIELD);
+                self.hand.item_used(!main);
                 // v1.0 Track 9: raising a shield is `startUsingItem`.
                 self.session.use_vibration(self.entities, ItemUse::ItemInteractStart);
             }
@@ -439,6 +448,11 @@ impl Actor<'_> {
 
     fn start_draw(&mut self) -> bool {
         let shot = self.session.start_draw(self.body.actions.selected, self.world, self.entities);
+        // v1.2 Track 7 (UX-03c): drawing (or loosing a charged crossbow) is
+        // `useItem` succeeding, so the hand dips (`itemUsed`).
+        if shot.is_some() {
+            self.hand.item_used(false);
+        }
         shot.inspect(|s| self.present_shot(*s)).is_some()
     }
 
@@ -454,6 +468,7 @@ impl Actor<'_> {
         let ctx = UseContext { sneaking: self.sneaking, others: self.others };
         let slot = self.body.actions.selected;
         let off = self.session.inventory.offhand.map(|s| s.item);
+        let before = (self.session.inventory.get(slot), self.session.inventory.offhand);
         let Ok(Some(done)) = self.session.use_held(slot, self.world, self.entities, &ctx) else { return false };
         if done.off_hand && off.is_some_and(once_per_click) {
             self.body.used_once = true;
@@ -462,6 +477,15 @@ impl Actor<'_> {
         // v1.0 second gap round R5: `swing(InteractionHand.OFF_HAND)`.
         if done.off_hand {
             self.hand.swing_off();
+        }
+        // v1.2 Track 7 (UX-03c): `itemUsed`'s dip of the hand that used it.
+        let (before, after) = if done.off_hand {
+            (before.1, self.session.inventory.offhand)
+        } else {
+            (before.0, self.session.inventory.get(slot))
+        };
+        if done.used.dips_hand(before, after, self.session.mode.is_creative()) {
+            self.hand.item_used(done.off_hand);
         }
         if let Some(item) = done.tool_broken {
             self.tool_broke(item);

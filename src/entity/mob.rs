@@ -1276,6 +1276,28 @@ pub(super) enum Ai {
     Chase,
 }
 
+/// v1.2 Track 7 (UX-02): an invisible illusioner's four images:
+/// `clientSideIllusionTicks` and the offsets they move from and to
+/// (`clientSideIllusionOffsets`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Illusion {
+    pub ticks: u8,
+    pub offsets: [[DVec3; 4]; 2],
+}
+
+impl Illusion {
+    /// `Illusioner.getIllusionOffsets(a)`: the new offsets, or while the
+    /// images move (3 ticks) a blend weighted by `((ticks - a) / 3)^0.25`
+    /// toward the old ones.
+    pub fn offsets(&self, a: f32) -> [DVec3; 4] {
+        if self.ticks == 0 {
+            return self.offsets[1];
+        }
+        let scale = ((f64::from(self.ticks) - f64::from(a)) / 3.0).powf(0.25);
+        std::array::from_fn(|i| self.offsets[1][i] * (1.0 - scale) + self.offsets[0][i] * scale)
+    }
+}
+
 pub struct Mob {
     /// Transient activity snapshot, refreshed before every entity tick. Never saved.
     pub(crate) simulation_active: bool,
@@ -1556,6 +1578,23 @@ pub struct Mob {
     /// cry: an iron golem's `IRON_GOLEM_DAMAGE` as its cracks spread, or a
     /// conversion's level event.
     pub(super) cry_after: Option<MobSound>,
+    /// v1.2 Track 7: the move (blocks a tick) and the sound of a splash into water this
+    /// update, for its bubbles and splashes (`doWaterSplashEffect`), and
+    /// whether the mob has had its first physics step (Java's `firstTick`
+    /// makes no splash). Neither is saved.
+    pub(super) splash: Option<(DVec3, MobSound)>,
+    pub(super) splash_ready: bool,
+    /// v1.2 Track 7: a squid or glow squid was hit by a living attacker
+    /// (`Squid.spawnInk`) since the ink was last drawn. Not saved.
+    pub(super) ink: bool,
+    /// v1.2 Track 7 (PLY-03d): the cause of the last hit that took health
+    /// (`CombatTracker`'s last entry), and whether its death has been told
+    /// to its owner (`TamableAnimal.die`). Not saved.
+    pub(super) last_cause: Option<crate::simulation::damage::Cause>,
+    pub(super) death_told: bool,
+    /// v1.2 Track 7: an invisible illusioner's images (`Illusioner`'s
+    /// client-side illusion state). Not saved, as Java's isn't.
+    pub(crate) illusion: Option<Box<Illusion>>,
     /// Endermen: teleport away at the next update (an arrow, water, fire).
     pub teleport_pending: bool,
     /// v1.0 second gap round R12d: the block an enderman carries
@@ -1856,6 +1895,12 @@ impl Mob {
             sound_rng: 0,
             cry: None,
             cry_after: None,
+            splash: None,
+            splash_ready: false,
+            ink: false,
+            last_cause: None,
+            death_told: false,
+            illusion: None,
             teleport_pending: false,
             carried_block: None,
             stare: 0.0,
@@ -2476,6 +2521,8 @@ impl Mob {
         // (`getDamageAfterMagicAbsorb`); only hits from an attack or a blast
         // carry a damage type here (`entity::mob_combat`).
         let cause = self.hit_cause.take().or(attacked.then_some(super::mob_combat::ATTACK_CAUSE));
+        // v1.2 Track 7: the last hit's damage type, for a pet's death message.
+        self.last_cause = cause;
         let amount = match cause {
             Some(cause) if !bypass_wolf_armor => super::mob_combat::after_worn_armor(self, amount, cause),
             _ => amount,
@@ -2503,6 +2550,8 @@ impl Mob {
                 crate::event_cues::Cue::GlowSquidSquirt
             };
             self.cry_after = Some(self.voice_cue(cue));
+            // v1.2 Track 7: and its ink (`Entities::squid_ink`).
+            self.ink = true;
         }
         // v1.0 gap Track 3b: `AbstractHorse.hurtServer` rears one time in
         // three after a hit that hurt (`standIfPossible`).
@@ -2944,13 +2993,31 @@ impl Mob {
         // (`hurtTime == 1`) and every 1200 ticks.
         let hurt_left = self.hurt;
         self.hurt = (self.hurt - dtf).max(0.0);
-        if self.kind == MobKind::Illusioner
-            && self.alive()
-            && self.effects.has(crate::simulation::effects::Effect::Invisibility)
-            && (hurt_left > 0.05 + 1e-4 && self.hurt <= 0.05 + 1e-4 || self.tick_count.is_multiple_of(1200))
-        {
-            let sound = MobSound::Event(crate::event_cues::Cue::IllusionerMirrorMove);
-            events.push(EntityEvent::Sound { sound, pos: self.pos });
+        // v1.2 Track 7: and the images themselves (`clientSideIllusionTicks`
+        // and `clientSideIllusionOffsets`, which `IllusionerRenderer` draws).
+        if self.kind == MobKind::Illusioner && self.effects.has(crate::simulation::effects::Effect::Invisibility) {
+            let mut images = self.illusion.take().unwrap_or_default();
+            images.ticks = images.ticks.saturating_sub(1);
+            if hurt_left > 0.05 + 1e-4 && self.hurt <= 0.05 + 1e-4 || self.tick_count.is_multiple_of(1200) {
+                images.ticks = 3;
+                for i in 0..4 {
+                    images.offsets[0][i] = images.offsets[1][i];
+                    let x = (-6.0 + f64::from(self.sound_roll(13))) * 0.5;
+                    let y = (f64::from(self.sound_roll(6)) - 4.0).max(0.0);
+                    let z = (-6.0 + f64::from(self.sound_roll(13))) * 0.5;
+                    images.offsets[1][i] = DVec3::new(x, y, z);
+                }
+                if self.alive() {
+                    let sound = MobSound::Event(crate::event_cues::Cue::IllusionerMirrorMove);
+                    events.push(EntityEvent::Sound { sound, pos: self.pos });
+                }
+            } else if hurt_left > 0.45 + 1e-4 && self.hurt <= 0.45 + 1e-4 {
+                // `hurtTime == hurtDuration - 1`: the images run back in.
+                images.ticks = 3;
+                images.offsets[0] = images.offsets[1];
+                images.offsets[1] = [DVec3::ZERO; 4];
+            }
+            self.illusion = Some(images);
         }
         self.hurt_age = self.hurt_age.saturating_add(1);
         // `LivingEntity.baseTick`: the hurt cooldown counts down a tick.
@@ -3149,6 +3216,8 @@ impl Mob {
         let steps = (dt / MAX_STEP).ceil().max(1.0) as u32;
         let h = dt / steps as f64;
         let alive_before_move = self.alive();
+        // v1.2 Track 7: for `doWaterSplashEffect` below.
+        let (was_in_water, vel_before_move) = (self.in_water, self.vel);
         if self.creaking.as_ref().is_some_and(|s| !s.can_move || s.teardown > 0.0) || self.shulker.is_some() {
             self.vel = DVec3::ZERO;
         } else if self.riding.is_some() || self.animal.as_ref().is_some_and(|a| a.perched.is_some()) {
@@ -3197,6 +3266,23 @@ impl Mob {
             }
             self.levitation_tick(dt);
         }
+        // R16c: `doWaterSplashEffect` as a dolphin or axolotl enters water;
+        // v1.2 Track 7: as every mob does, whichever way it moves
+        // (`updateFluidInteraction` at the tick's start, which every
+        // movement path takes as `in_water`, and not on its first tick): its
+        // own `getSwimSplashSound` under a speed of 0.25 (at that volume,
+        // `1 ± 0.4`), above it the generic splash
+        // (`getSwimHighSpeedSplashSound`), and the bubbles and splashes
+        // `Entities` draws from [`Mob::splash`], at the motion it came in with.
+        if !was_in_water && self.in_water && self.splash_ready && self.alive() {
+            let moved = self.vel;
+            self.vel = vel_before_move;
+            // Its own slot: a burning mob's fire going out (`cry_after`)
+            // sounds as well.
+            self.splash = Some((vel_before_move / 20.0, self.splash_sound()));
+            self.vel = moved;
+        }
+        self.splash_ready = true;
         // v1.1 Track 2: whether it ended the move on a ladder or vine, for
         // `isPushable`.
         self.climbing = self.alive() && self.on_climbable(world);
@@ -4424,6 +4510,30 @@ impl Mob {
         false
     }
 
+    /// v1.2 Track 7: `Entity.doWaterSplashEffect`'s sound for this mob at
+    /// its move now: `min(1, sqrt(x² 0.2 + y² + z² 0.2) × 0.2)` per tick;
+    /// under 0.25 `getSwimSplashSound` (the dolphin's, the axolotl's, a
+    /// monster's or hoglin's `HOSTILE_SPLASH`, else `GENERIC_SPLASH`),
+    /// otherwise `getSwimHighSpeedSplashSound`, `GENERIC_SPLASH` for every
+    /// mob; pitch `1 + (r - r) × 0.4`.
+    pub(super) fn splash_sound(&mut self) -> MobSound {
+        let m = self.vel / 20.0;
+        let volume = ((m.x * m.x * 0.2 + m.y * m.y + m.z * m.z * 0.2).sqrt() * 0.2).min(1.0) as f32;
+        let spread = self.sound_roll(1000) as i32 - self.sound_roll(1000) as i32;
+        let pitch = (1000 + spread * 2 / 5) as u16;
+        let volume_k = (volume * 1000.0) as u16;
+        let hostile = super::mob_steps::monster_splash(self.kind);
+        if volume >= 0.25 {
+            return MobSound::Splash { hostile, volume: volume_k, pitch };
+        }
+        match self.kind {
+            MobKind::Dolphin => MobSound::EventWith(crate::event_cues::Cue::DolphinSplash, volume_k, pitch),
+            MobKind::Axolotl => MobSound::EventWith(crate::event_cues::Cue::AxolotlSplash, volume_k, pitch),
+            _ if hostile => MobSound::EventWith(crate::event_cues::Cue::HostileSplash, volume_k, pitch),
+            _ => MobSound::Splash { hostile, volume: volume_k, pitch },
+        }
+    }
+
     /// A witch is drinking a potion (`isDrinkingPotion`; R12d: `hostile::witch`).
     pub fn drinking_potion(&self) -> bool {
         self.drink_left > 0.0
@@ -4442,29 +4552,11 @@ impl Mob {
             return;
         }
         let shape = self.shape();
-        let was_in_water = self.in_water;
         self.in_water = if self.kind.is_aquatic() || self.kind == MobKind::Frog {
             world.block((self.pos + DVec3::Y * 0.2).floor().as_ivec3()).is_some_and(Block::holds_water)
         } else {
             physics::is_fluid_at(world, self.pos + DVec3::new(0.0, 0.3, 0.0))
         };
-        // R16c: `doWaterSplashEffect` as a dolphin or axolotl enters water:
-        // its own `getSwimSplashSound` under a speed of 0.25 (at that
-        // volume, `1 ± 0.4`), above it the generic high-speed splash.
-        if !was_in_water && self.in_water && matches!(self.kind, MobKind::Dolphin | MobKind::Axolotl) {
-            let m = self.vel / 20.0;
-            let volume = ((m.x * m.x * 0.2 + m.y * m.y + m.z * m.z * 0.2).sqrt() * 0.2).min(1.0) as f32;
-            let spread = self.sound_roll(1000) as i32 - self.sound_roll(1000) as i32;
-            let pitch = (1000 + spread * 2 / 5) as u16;
-            let sound = if volume >= 0.25 {
-                MobSound::BoatSplash
-            } else if self.kind == MobKind::Dolphin {
-                MobSound::EventWith(crate::event_cues::Cue::DolphinSplash, (volume * 1000.0) as u16, pitch)
-            } else {
-                MobSound::EventWith(crate::event_cues::Cue::AxolotlSplash, (volume * 1000.0) as u16, pitch)
-            };
-            self.cry_after = Some(sound);
-        }
         let hopping = self.kind.is_cube();
         let speed = if hopping { (0.2 + 0.1 * self.size as f64) * 10.0 * effect_speed } else { speed };
         let wish = if hopping && self.on_ground && self.hop_left > 0.0 { None } else { wish };

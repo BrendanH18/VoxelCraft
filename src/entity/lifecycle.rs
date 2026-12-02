@@ -1,6 +1,107 @@
 //! Entity tick coordination, lifetime and event collection.
 use super::*;
 impl Entities {
+    /// v1.2 Track 7: `Entity.doWaterSplashEffect`'s particles for a body
+    /// `width` across entering water at `pos` with `movement` (blocks a
+    /// tick): `1 + width × 20` `BUBBLE`s moving with it and up to 0.2 more
+    /// down, then as many `SPLASH`es moving with it, each within `width` of
+    /// it across and at the top of its feet's block (`floor(y) + 1`).
+    pub(super) fn splash_particles(&mut self, pos: DVec3, width: f64, movement: DVec3) {
+        use crate::particles::{Burst, Kind, Request};
+        // Java's `i < 1.0F + width * 20.0F`, in floats.
+        let limit = 1.0f32 + width as f32 * 20.0;
+        let count = (0..64u16).take_while(|&i| f32::from(i) < limit).count();
+        let top = pos.y.floor() + 1.0;
+        for kind in [Kind::Bubble, Kind::Splash] {
+            for _ in 0..count {
+                let xo = (self.rng.next_f64() * 2.0 - 1.0) * width;
+                let zo = (self.rng.next_f64() * 2.0 - 1.0) * width;
+                let mut velocity = movement;
+                if kind == Kind::Bubble {
+                    velocity.y -= self.rng.next_f64() * 0.2;
+                }
+                let mut b = Burst::new(kind, DVec3::new(pos.x + xo, top, pos.z + zo), 1);
+                b.velocity = velocity;
+                self.particles.push(Request::Burst(b));
+            }
+        }
+    }
+
+    /// v1.2 Track 7: `Squid.spawnInk` for every squid hit since the last
+    /// call: 30 `SQUID_INK` (`GLOW_SQUID_INK`) particles sent with a count of
+    /// 0, so each moves exactly by its offset times 0.1: from a block below
+    /// the squid along its body (`rotateVector`: turned by `xBodyRotO`, then
+    /// by `-yBodyRotO`) and half a block up, along `(r × 0.6 - 0.3, -1,
+    /// r × 0.6 - 0.3)` turned the same way and scaled by `0.3` (a baby's
+    /// `0.1`) plus `r × 2`. Both types override the particle limiter.
+    pub(super) fn squid_ink(&mut self) {
+        use crate::particles::{Burst, Kind, Request};
+        for i in 0..self.mobs.len() {
+            if !std::mem::take(&mut self.mobs[i].ink) {
+                continue;
+            }
+            let m = &self.mobs[i];
+            let kind = if m.kind == MobKind::GlowSquid { Kind::GlowSquidInk } else { Kind::SquidInk };
+            let x_rot = f64::from(m.anim.o_x_body_rot).to_radians();
+            // Java's body yaw in degrees is the game's less 90.
+            let y_rot = -(f64::from(m.body_yaw.to_degrees()) - 90.0).to_radians();
+            let rotate = |v: DVec3| {
+                // `Vec3.xRot`, then `Vec3.yRot`.
+                let (s, c) = x_rot.sin_cos();
+                let v = DVec3::new(v.x, v.y * c + v.z * s, v.z * c - v.y * s);
+                let (s, c) = y_rot.sin_cos();
+                DVec3::new(v.x * c + v.z * s, v.y, v.z * c - v.x * s)
+            };
+            let (pos, baby) = (m.pos, m.is_baby());
+            let at = rotate(DVec3::NEG_Y) + pos + DVec3::Y * 0.5;
+            for _ in 0..30 {
+                let a = f64::from(self.rng.next_f32());
+                let b = f64::from(self.rng.next_f32());
+                let dir = rotate(DVec3::new(a * 0.6 - 0.3, -1.0, b * 0.6 - 0.3));
+                let scale = if baby { 0.1 } else { 0.3 } + f64::from(self.rng.next_f32()) * 2.0;
+                let mut burst = Burst::new(kind, at, 1);
+                burst.velocity = dir * scale * 0.1;
+                burst.forced = true;
+                self.particles.push(Request::Burst(burst));
+            }
+        }
+    }
+
+    /// v1.2 Track 7 (PLY-03d): `TamableAnimal.die` for the wolves, cats,
+    /// parrots, nautiluses and zombie nautiluses with an owner that died
+    /// since the last call: their death message (`getDeathMessage`, from the
+    /// last hit's damage type) for the owner, in [`Entities::pet_deaths`].
+    pub(super) fn tell_pet_deaths(&mut self) {
+        for i in 0..self.mobs.len() {
+            let m = &self.mobs[i];
+            if m.dying.is_none() || m.death_told {
+                continue;
+            }
+            let owner = match m.kind {
+                MobKind::Wolf | MobKind::Cat | MobKind::Parrot => m.animal.as_ref().and_then(|a| a.owner),
+                MobKind::Nautilus | MobKind::ZombieNautilus => {
+                    m.mount.as_ref().filter(|s| s.tame).and_then(|s| s.owner)
+                }
+                _ => None,
+            };
+            let name = Self::attacker_of(m).name;
+            let cause = m.last_cause;
+            self.mobs[i].death_told = true;
+            let Some(owner) = owner else { continue };
+            let (death, pending) = match cause {
+                Some(cause) => {
+                    let (text, pending) =
+                        crate::simulation::death_message::CombatTracker::default().death_message(cause, None);
+                    (Some(text), pending)
+                }
+                None => (None, None),
+            };
+            if self.pet_deaths.len() < 64 {
+                self.pet_deaths.push(PetDeath { owner, name, death, pending });
+            }
+        }
+    }
+
     pub fn update<W: MobWorld + ?Sized>(&mut self, dt: f64, world: &W, ctx: &Ctx) -> Vec<EntityEvent> {
         self.update_difficulty(dt, world, ctx, crate::simulation::difficulty::Difficulty::Normal)
     }
@@ -345,6 +446,12 @@ impl Entities {
                 let mut b = crate::particles::Burst::new(crate::particles::Kind::Flame, m.pos, m.size as u16 * 8);
                 b.spread = DVec3::new(m.shape().half_width, 0.0, m.shape().half_width);
                 self.particles.push(crate::particles::Request::Burst(b));
+            }
+            // v1.2 Track 7: a splash into water's bubbles and splashes.
+            if let Some((movement, sound)) = self.mobs[i].splash.take() {
+                let (pos, width) = (self.mobs[i].pos, self.mobs[i].shape().half_width * 2.0);
+                events.push(EntityEvent::Sound { sound, pos });
+                self.splash_particles(pos, width, movement);
             }
             i += 1;
         }
@@ -879,6 +986,11 @@ impl Entities {
         events.retain(|e| !matches!(e, EntityEvent::Vibration { .. }));
         // v1.0 R15b (ENV-01a): the splashes over bubble columns.
         self.bubble_column_splashes(world, ctx);
+        // v1.2 Track 7: the dragons' cries and squids' ink from this
+        // update's hits (and the blows before it).
+        self.dragon_cries(&mut events);
+        self.squid_ink();
+        self.tell_pet_deaths();
         events
     }
 }

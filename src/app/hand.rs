@@ -75,6 +75,18 @@ impl HandAnim {
         }
     }
 
+    /// v1.2 Track 7 (UX-03c): `FirstPersonHandsAndItems.itemUsed`: the
+    /// hand (`off`: the off-hand) drops to its lowest at once and rises
+    /// again at the next ticks (its height a tick ago stays, so the drop
+    /// shows within the tick).
+    pub(super) fn item_used(&mut self, off: bool) {
+        if off {
+            self.off_height = 0.0;
+        } else {
+            self.height = 0.0;
+        }
+    }
+
     /// v1.0 second gap round R5: what the off-hand holds this frame,
     /// whether the bow or crossbow being drawn is the off-hand's, and the
     /// drawn crossbow's charge time in ticks (`CrossbowItem.getChargeDuration`).
@@ -168,9 +180,20 @@ impl HandAnim {
         held: Option<crate::inventory::Stack>,
         offhand: Option<crate::inventory::Stack>,
     ) -> crate::entity::model::PlayerAppearance {
+        // v1.2 Track 7 (UX-03c): the swing is the off-hand's when it swung
+        // last (Java keeps one `currentSwing`, which `swing(hand)` replaces).
+        let swing_off = match (self.swing, self.off_swing) {
+            (Some(main), Some(off)) => off < main,
+            (None, Some(_)) => true,
+            _ => false,
+        };
+        let swing = if swing_off { self.off_swing } else { self.swing };
+        let (aim, aim_off) = self.aims();
         crate::entity::model::PlayerAppearance {
             held: self.shown,
-            swing: self.swing.map_or(0.0, |t| t / SWING_TIME),
+            swing: swing.map_or(0.0, |t| t / SWING_TIME),
+            aim_off,
+            swing_off,
             using: eating,
             hurt: vitals.since_damage() < 0.5,
             invisible: vitals.effects.has(crate::simulation::effects::Effect::Invisibility),
@@ -188,7 +211,7 @@ impl HandAnim {
                 .and_then(|s| voxelcraft::inventory::components::dye_tint(&s)),
             held_stack: held.filter(|s| Some(s.item) == self.shown),
             off_stack: offhand,
-            aim: self.aim(),
+            aim,
             glowing: vitals.effects.glowing() && vitals.death_time().is_none(),
             elytra: worn[1].is_some_and(|s| s.item == voxelcraft::content::elytra::ELYTRA),
             burning: vitals.burning(),
@@ -204,11 +227,30 @@ impl HandAnim {
         }
     }
 
-    /// Java's `HumanoidModel.ArmPose` for the item in the hand: a drawn bow, a
-    /// crossbow being loaded, or a loaded crossbow held out.
-    fn aim(&self) -> crate::entity::model::Aim {
+    /// v1.2 Track 7 (UX-03c): the use pose and whether it is the
+    /// off-hand's (`AvatarRenderer.getArmPose` for each hand): an item the
+    /// off-hand draws poses the off arm; a charged crossbow is held out
+    /// from whichever hand holds it while nothing swings (the main hand's
+    /// first).
+    fn aims(&self) -> (crate::entity::model::Aim, bool) {
         use crate::entity::model::Aim;
-        match (self.shown, self.draw) {
+        let off_item = self.off_shown.map(|s| s.item);
+        if self.off_drawing && self.draw.is_some() {
+            return (self.aim_with(off_item), true);
+        }
+        let swinging = self.swing.is_some() || self.off_swing.is_some();
+        match self.aim_with(self.shown) {
+            Aim::CrossbowHold if swinging => (Aim::None, false),
+            Aim::None if off_item == Some(Item::CHARGED_CROSSBOW) && !swinging => (Aim::CrossbowHold, true),
+            aim => (aim, false),
+        }
+    }
+
+    /// Java's `HumanoidModel.ArmPose` for `item` in the drawing hand: a
+    /// drawn bow, a crossbow being loaded, or a loaded crossbow held out.
+    fn aim_with(&self, item: Option<Item>) -> crate::entity::model::Aim {
+        use crate::entity::model::Aim;
+        match (item, self.draw) {
             (Some(Item::BOW), Some(_)) => Aim::Bow,
             (Some(Item::CROSSBOW), Some(ticks)) => {
                 Aim::CrossbowCharge((ticks as f32 / voxelcraft::session::ranged::CROSSBOW_CHARGE_TICKS as f32).min(1.0))
@@ -263,6 +305,8 @@ impl HandAnim {
             })),
             // v1.0 R17c: set from Main Hand where the host's view is built.
             left_handed: false,
+            // v1.2 Track 7: likewise Skin Customization's sleeves.
+            hide_sleeves: [false; 2],
         }
     }
 }
@@ -383,5 +427,48 @@ mod tests {
         }
         h.update(TICK, bow, 1.0, None, false);
         assert_eq!(h.view(0.0, 1.0, 0.0).icon, None, "released");
+    }
+
+    /// v1.2 Track 7 (UX-03c): `itemUsed` drops the used hand to its lowest
+    /// at once (shown within the tick, from where it was), and it rises 0.4
+    /// a tick after; the other hand stays.
+    #[test]
+    fn an_item_use_dips_that_hand_and_it_rises_again() {
+        use voxelcraft::inventory::Stack;
+        let mut h = HandAnim::default();
+        let stick = Some(Item::STICK);
+        h.set_off(Some(Stack::new(Item::STICK, 1)), false, 25);
+        run(&mut h, 10, stick, 1.0);
+        assert_eq!((h.equip(), h.off_equip()), (0.0, 0.0));
+        h.item_used(false);
+        assert_eq!(h.height, 0.0);
+        assert_eq!(h.off_equip(), 0.0, "the off-hand stays up");
+        run(&mut h, 1, stick, 1.0);
+        assert!((h.height - 0.4).abs() < 1e-6 && h.shown == stick);
+        run(&mut h, 2, stick, 1.0);
+        assert_eq!(h.height, 1.0);
+        h.item_used(true);
+        run(&mut h, 1, stick, 1.0);
+        assert!((h.off_height - 0.4).abs() < 1e-6 && h.height == 1.0);
+    }
+
+    /// v1.2 Track 7 (UX-03c): the third-person pose follows the hand that
+    /// swung last and the hand that draws.
+    #[test]
+    fn third_person_follows_the_off_hands_swing_and_draw() {
+        use voxelcraft::inventory::Stack;
+        let mut h = HandAnim::default();
+        h.set_off(Some(Stack::new(Item::BOW, 1)), true, 25);
+        run(&mut h, 6, Some(Item::STICK), 1.0);
+        h.swing_off();
+        let vitals = crate::simulation::survival::Vitals::default();
+        let look = h.appearance(&vitals, 0.0, 1.0, [None; 4], None, Some(Stack::new(Item::BOW, 1)));
+        assert!(look.swing_off, "the off-hand swung");
+        h.update(TICK, Some(Item::STICK), 1.0, Some(3), false);
+        let look = h.appearance(&vitals, 0.0, 1.0, [None; 4], None, Some(Stack::new(Item::BOW, 1)));
+        assert_eq!((look.aim, look.aim_off), (crate::entity::model::Aim::Bow, true));
+        h.swing();
+        let look = h.appearance(&vitals, 0.0, 1.0, [None; 4], None, None);
+        assert!(!look.swing_off, "the main hand swung last");
     }
 }

@@ -573,9 +573,15 @@ impl Mob {
                     melee: true,
                 }),
             }
-            // R16c: `playAttackSound`'s `PANDA_BITE` (1, 1).
+            // R16c: `playAttackSound`'s `PANDA_BITE` (1, 1); v1.2 Track 7:
+            // once the bite lands.
             let bite = super::MobSound::Event(crate::event_cues::Cue::PandaBite);
-            events.push(super::EntityEvent::Sound { sound: bite, pos: self.pos });
+            events.push(super::EntityEvent::AttackSound {
+                attacker: self.uid,
+                target: a.foe,
+                sound: bite,
+                pos: self.pos,
+            });
         }
         let speed = self.goal_speed(f64::from(1.2_f32));
         Some((self.pursue(w, a.pos, speed, sees, true, rng), speed))

@@ -58,6 +58,9 @@ pub(super) struct AutomationState {
     hopper_phase: u64,
     /// Whether `item_cells` indexes this hopper phase's items.
     item_index: bool,
+    /// v1.2 Track 7: the item the last dispense picked
+    /// (`DispenserBlockEntity.getRandomSlot`), for its level event.
+    last_pick: Option<crate::item::Item>,
 }
 
 /// `Hopper.SUCK_AABB`'s bottom: `Block.column(16, 11, 32)`.
@@ -639,6 +642,7 @@ impl World {
     }
 
     fn dispense(&mut self, p: IVec3, facing: u8, dropper: bool) {
+        self.automation.last_pick = None;
         let Some(c) = self.chest(p) else {
             return;
         };
@@ -661,6 +665,7 @@ impl World {
         // Select a nonempty SLOT uniformly; stack sizes do not bias the choice.
         let slot = slots[(self.roll() % count as u64) as usize];
         let stack = self.container_stack(p, slot).unwrap();
+        self.automation.last_pick = Some(stack.item);
         let one = Stack { count: 1, ..stack };
         let rest = (stack.count > 1).then_some(Stack { count: stack.count.saturating_sub(1), ..stack });
         let d = r::direction(facing);
@@ -917,11 +922,13 @@ impl World {
     /// behaviour did nothing; a projectile's 1002 (`launch`); otherwise
     /// 1000 (`dispense`). A dropper feeding a container plays nothing, and
     /// a dispense that waits for the entity pass plays its sound there. A
-    /// spawn egg that can't spawn still plays 1000 (its behaviour is a
-    /// default one); with nothing changed the slot isn't known, so that is
-    /// told by every filled slot holding a spawn egg.
+    /// spawn egg that can't spawn still plays 1000: `SpawnEggItemBehavior`
+    /// is a `DefaultDispenseItemBehavior`, whose `playSound` is 1000 whatever
+    /// `execute` did (v1.2 Track 7: told by the item the dispense picked,
+    /// whatever else the dispenser holds).
     fn dispense_sound(&mut self, p: IVec3, dropper: bool, before: ([Option<Stack>; 9], usize, usize, usize)) {
         use crate::event_cues::Cue;
+        let picked = self.automation.last_pick.take();
         let (slots, output, deferred, primed) = before;
         if self.automation.deferred.len() > deferred {
             return;
@@ -943,7 +950,7 @@ impl World {
             return;
         } else if self.chest(p).is_some_and(|c| c.slots[..9] != slots)
             || self.primed_tnt.len() > primed
-            || slots.iter().flatten().all(|s| dispensing::behaviour(s.item) == Behaviour::SpawnEgg)
+            || picked.is_some_and(|item| dispensing::behaviour(item) == Behaviour::SpawnEgg)
         {
             Cue::DispenserDispense
         } else {
@@ -1845,6 +1852,39 @@ mod tests {
         w.tick_automation_entities(&mut e);
         assert!(w.primed_tnt.is_empty());
         assert_eq!(e.mobs[0].sulfur_body().map(|s| s.item), Some(Item::from_block(Block::TNT)));
+    }
+
+    /// v1.2 Track 7: `SpawnEggItemBehavior` is a default behaviour, so a
+    /// spawn egg that can't spawn (a hostile's on Peaceful) still plays
+    /// 1000 (`dispense`), while the bone meal beside it that finds nothing
+    /// to grow plays 1001 (`fail`): the sound follows the slot picked.
+    #[test]
+    fn a_stuck_spawn_egg_dispenses_by_its_own_sound_beside_other_items() {
+        use crate::event_cues::Cue;
+        let mut w = world();
+        put(&mut w, P, r::dispenser(2, false));
+        let zombie = crate::content::spawn_egg::egg(crate::entity::MobKind::Zombie).unwrap();
+        w.chest_mut(P).unwrap().slots[0] = Some(Stack::new(zombie, 1));
+        w.chest_mut(P).unwrap().slots[1] = Some(Stack::new(Item::BONE_MEAL, 1));
+        w.rules.difficulty = 0;
+        let mut seen = [false; 2];
+        for _ in 0..40 {
+            let before = w.dispense_watch(P);
+            w.dispense(P, 2, false);
+            let picked = w.automation.last_pick;
+            w.dispense_sound(P, false, before);
+            let cues: Vec<Cue> = w.take_cue_sounds().into_iter().map(|(_, c)| c).collect();
+            if picked == Some(zombie) {
+                assert_eq!(cues, [Cue::DispenserDispense], "the egg's behaviour plays 1000");
+                seen[0] = true;
+            } else {
+                assert_eq!(picked, Some(Item::BONE_MEAL));
+                assert_eq!(cues, [Cue::DispenserFail], "unused bone meal plays 1001");
+                seen[1] = true;
+            }
+        }
+        assert_eq!(seen, [true, true], "both slots were picked");
+        assert_eq!(w.chest(P).unwrap().slots[0], Some(Stack::new(zombie, 1)), "the egg stays on Peaceful");
     }
 
     #[test]

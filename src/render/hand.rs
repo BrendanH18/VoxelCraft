@@ -67,6 +67,9 @@ pub struct Hand {
     /// drawn on the left (mirrored) and the off-hand on the right, as
     /// `renderHandsWithItems` picks each hand's `HumanoidArm`.
     pub left_handed: bool,
+    /// v1.2 Track 7 (GEN-06): Skin Customization hides the right and left
+    /// sleeves (`showRightSleeve`, `showLeftSleeve`).
+    pub hide_sleeves: [bool; 2],
 }
 
 /// Minecraft draws the hand with this field of view, whatever the setting.
@@ -192,27 +195,70 @@ impl Builder<'_> {
         }
     }
 
-    /// A box from `lo` to `hi` in model space; `tex` per face (+X, -X, +Y,
-    /// -Y, +Z, -Z) and UVs from the model position like block faces.
-    fn cuboid(&mut self, m: Mat4, lo: Vec3, hi: Vec3, tex: [u16; 6]) {
-        for (face, &layer) in tex.iter().enumerate() {
-            let (d, positive) = (face / 2, face % 2 == 0);
-            let (u, v) = ((d + 1) % 3, (d + 2) % 3);
-            let corner = |a: bool, b: bool| {
-                let mut p = [0.0f32; 3];
-                p[d] = if positive { hi[d] } else { lo[d] };
-                p[u] = if a { hi[u] } else { lo[u] };
-                p[v] = if b { hi[v] } else { lo[v] };
-                Vec3::from_array(p)
-            };
-            let c = if positive {
-                [corner(false, false), corner(true, false), corner(true, true), corner(false, true)]
+    /// v1.2 Track 7 (GEN-06): a box of the skin, as Java's `ModelPart.Cube`
+    /// builds it: from `lo` to `hi` (blocks, in the model's frame) grown by
+    /// `grow` pixels each way, its UV net from (`u`, `v`) on the 64 × 64
+    /// skin (the box's own size in pixels), each face through its tile of
+    /// [`voxelcraft::entity::player_model::SKIN_TILES`]. Faces turn
+    /// outward whichever way Java winds them.
+    fn skin_box(&mut self, m: Mat4, lo: Vec3, hi: Vec3, (u, v): (f32, f32), grow: f32) {
+        let [w, h, d] = ((hi - lo) * 16.0).to_array();
+        let (lo, hi) = (lo - Vec3::splat(grow / 16.0), hi + Vec3::splat(grow / 16.0));
+        let corner = |x: bool, y: bool, z: bool| {
+            Vec3::new(if x { hi.x } else { lo.x }, if y { hi.y } else { lo.y }, if z { hi.z } else { lo.z })
+        };
+        // `t*` at min z, `l*` at max z; 0 (min x, min y), 1 (max x, min y),
+        // 2 (max x, max y), 3 (min x, max y).
+        let t = [
+            corner(false, false, false),
+            corner(true, false, false),
+            corner(true, true, false),
+            corner(false, true, false),
+        ];
+        let l = [
+            corner(false, false, true),
+            corner(true, false, true),
+            corner(true, true, true),
+            corner(false, true, true),
+        ];
+        let (u0, u1, u2, u22, u3, u4) = (u, u + d, u + d + w, u + d + w + w, u + d + w + d, u + d + w + d + w);
+        let (v0, v1, v2) = (v, v + d, v + d + h);
+        // Java's polygons (vertices; u0, v0, u1, v1; outward normal).
+        let faces = [
+            ([l[1], l[0], t[0], t[1]], [u1, v0, u2, v1], Vec3::NEG_Y),
+            ([t[2], t[3], l[3], l[2]], [u2, v1, u22, v0], Vec3::Y),
+            ([t[0], l[0], l[3], t[3]], [u0, v1, u1, v2], Vec3::NEG_X),
+            ([t[1], t[0], t[3], t[2]], [u1, v1, u2, v2], Vec3::NEG_Z),
+            ([l[1], t[1], t[2], l[2]], [u2, v1, u3, v2], Vec3::X),
+            ([l[0], l[1], l[2], l[3]], [u3, v1, u4, v2], Vec3::Z),
+        ];
+        for (corners, [a0, b0, a1, b1], out) in faces {
+            // `Polygon`: (u1, v0), (u0, v0), (u0, v1), (u1, v1).
+            let uv = [[a1, b0], [a0, b0], [a0, b1], [a1, b1]];
+            let (tx, ty) = ((a0.min(a1) / 16.0).floor(), (b0.min(b1) / 16.0).floor());
+            let layer = voxelcraft::entity::player_model::SKIN_TILES + (ty as u16).min(3) * 4 + (tx as u16).min(3);
+            let uv = uv.map(|[a, b]| [(a - tx * 16.0) / 16.0, (b - ty * 16.0) / 16.0]);
+            let n = (corners[1] - corners[0]).cross(corners[2] - corners[0]);
+            let (corners, uv) = if n.dot(out) < 0.0 {
+                ([corners[3], corners[2], corners[1], corners[0]], [uv[3], uv[2], uv[1], uv[0]])
             } else {
-                [corner(false, false), corner(false, true), corner(true, true), corner(true, false)]
+                (corners, uv)
             };
-            // Java's face UVs, as in `block_model` (v1.0 gap track 6d).
-            let uv = c.map(|p| crate::mesh::face_uv(face, p.to_array()));
-            self.quad(c.map(|p| m.transform_point3(p)), uv, layer);
+            self.quad(corners.map(|p| m.transform_point3(p)), uv, layer);
+        }
+    }
+
+    /// v1.2 Track 7 (GEN-06): an arm as `AvatarRenderer.renderHand` draws
+    /// it: the arm's box and, unless Skin Customization hides it, its
+    /// sleeve (the skin's outer layer, grown a quarter pixel), each with the
+    /// player's skin (`PlayerModel`: the right arm's net at (40, 16) and
+    /// its sleeve's at (40, 32), the left's at (32, 48) and (48, 48)).
+    fn arm(&mut self, m: Mat4, left: bool, sleeve: bool) {
+        let (pivot, lo, hi) = arm_box(left);
+        let (arm, sleeve_uv) = if left { ((32.0, 48.0), (48.0, 48.0)) } else { ((40.0, 16.0), (40.0, 32.0)) };
+        self.skin_box(m * pivot, lo, hi, arm, 0.0);
+        if sleeve {
+            self.skin_box(m * pivot, lo, hi, sleeve_uv, 0.25);
         }
     }
 
@@ -334,13 +380,9 @@ fn build(
             // Narrow views slide a one-handed map in from its side.
             let base = translate(-inv * inward, 0.0, 0.0) * translate(inv * 0.125, -0.125, 0.0);
             if !hand.invisible {
-                let (pivot, lo, hi) = arm_box(left);
-                b.cuboid(
-                    base * rot_z(inv * 10.0) * player_arm(attack, hand.equip, inv) * pivot,
-                    lo,
-                    hi,
-                    [tex::SKIN; 6],
-                );
+                // v1.2 Track 7 (GEN-06): with its skin and sleeve.
+                let sleeve = !hand.hide_sleeves[usize::from(left)];
+                b.arm(base * rot_z(inv * 10.0) * player_arm(attack, hand.equip, inv), left, sleeve);
             }
             let x_swing = (root * PI).sin();
             base * translate(inv * 0.51, -0.08 + hand.equip * -1.2, -0.75)
@@ -360,15 +402,14 @@ fn build(
                 // `renderMapHand` for the right arm, then the left.
                 for left in [false, true] {
                     let side = if left { -1.0 } else { 1.0 };
-                    let (pivot, lo, hi) = arm_box(left);
                     let arm = base
                         * rot_y(90.0)
                         * rot_y(92.0)
                         * rot_x(45.0)
                         * rot_z(side * -41.0)
-                        * translate(side * 0.3, -1.1, 0.45)
-                        * pivot;
-                    b.cuboid(arm, lo, hi, [tex::SKIN; 6]);
+                        * translate(side * 0.3, -1.1, 0.45);
+                    // v1.2 Track 7 (GEN-06): with its skin and sleeve.
+                    b.arm(arm, left, !hand.hide_sleeves[usize::from(left)]);
                 }
             }
             base * rot_x((root * PI).sin() * 20.0) * Mat4::from_scale(Vec3::splat(2.0))
@@ -580,9 +621,11 @@ fn build(
                 * rot_z(120.0)
                 * rot_x(200.0)
                 * rot_y(-135.0)
-                * translate(5.6, 0.0, 0.0)
-                * translate(ARM_PIVOT.x / 16.0, ARM_PIVOT.y / 16.0, ARM_PIVOT.z / 16.0);
-        b.cuboid(m, ARM_MIN / 16.0, ARM_MAX / 16.0, [tex::SKIN; 6]);
+                * translate(5.6, 0.0, 0.0);
+        // v1.2 Track 7 (GEN-06): `renderHand`'s arm with its skin and
+        // sleeve (a left main hand is the right arm mirrored).
+        let shown = !hand.hide_sleeves[usize::from(mirror)];
+        b.arm(m, false, shown);
         return out;
     };
 
@@ -680,9 +723,16 @@ fn build(
     if let Some(mesh) = hand.mesh.filter(|s| s.item == item).and_then(|s| {
         voxelcraft::content::item_models::mesh(&s).or_else(|| voxelcraft::content::item_models::in_hand_mesh(&s))
     }) {
-        let m = arm
-            * voxelcraft::content::item_models::Context::FirstPersonRightHand.matrix(&mesh.display)
-            * left(Vec3::splat(0.5));
+        // v1.2 Track 7 (PRO-07): the left hand takes the model's own
+        // `firstperson_lefthand` (the trident's), else the right hand's.
+        let first = voxelcraft::content::item_models::Context::FirstPersonRightHand;
+        let display = if mirror {
+            voxelcraft::content::item_display::left_hand(&mesh.display, first).matrix()
+                * Mat4::from_translation(Vec3::splat(-0.5))
+        } else {
+            first.matrix(&mesh.display)
+        };
+        let m = arm * display * left(Vec3::splat(0.5));
         for q in &mesh.quads {
             b.tint = q.tint.unwrap_or([255; 4]);
             b.quad(q.corners.map(|c| m.transform_point3(c)), q.uv, q.layer);
@@ -854,6 +904,53 @@ mod tests {
 #[cfg(test)]
 mod map_tests {
     use super::*;
+
+    /// v1.2 Track 7 (GEN-06): a layer of the skin's tiles (the arms).
+    fn skin_layer(layer: u32) -> bool {
+        use voxelcraft::entity::player_model::{SKIN_TILES, SKIN_TILES_END};
+        (u32::from(SKIN_TILES)..u32::from(SKIN_TILES_END)).contains(&layer)
+    }
+
+    /// v1.2 Track 7 (GEN-06): `AvatarRenderer.renderHand` draws each arm
+    /// holding a map with its sleeve, a quarter pixel bigger (twelve faces
+    /// an arm, in the skin's tiles), and Skin Customization takes a sleeve
+    /// away.
+    #[test]
+    fn held_map_arms_wear_their_sleeves() {
+        let data =
+            crate::world::maps::MapData::fresh(0, 0, 0, crate::world::terrain::Dimension::Overworld, true, false);
+        let arm_quads = |hand: &Hand| {
+            let v = vertices(
+                hand,
+                Vec3::NEG_Z,
+                70.0f32.to_radians(),
+                16.0 / 9.0,
+                Mat4::IDENTITY,
+                &mut SpriteMasks::default(),
+            );
+            v.iter().filter(|v| skin_layer(v.layer)).count() / 6
+        };
+        let two = Hand { map: Some(Box::new(data.clone())), sky_light: 1.0, ..Default::default() };
+        assert_eq!(arm_quads(&two), 24, "two arms, each with its sleeve");
+        let bare =
+            Hand { map: Some(Box::new(data)), hide_sleeves: [true, false], sky_light: 1.0, ..Default::default() };
+        assert_eq!(arm_quads(&bare), 18, "the right sleeve hidden");
+        // The sleeve's faces use its own net: the right sleeve's at (40, 32)
+        // lies in the skin's third tile column and third row (layer 10).
+        let sleeves = |hand: &Hand| {
+            let v = vertices(
+                hand,
+                Vec3::NEG_Z,
+                70.0f32.to_radians(),
+                16.0 / 9.0,
+                Mat4::IDENTITY,
+                &mut SpriteMasks::default(),
+            );
+            v.iter().any(|v| v.layer == u32::from(voxelcraft::entity::player_model::SKIN_TILES) + 10)
+        };
+        assert!(sleeves(&two) && !sleeves(&bare));
+    }
+
     #[test]
     fn maps_build_bounded_geometry_with_valid_reserved_palette_layers() {
         let mut data =
@@ -873,11 +970,9 @@ mod map_tests {
         assert!(geometry.len() < 1000, "uniform colours coalesce into one run per row");
         // The map's palette quads and, since R7c, Java's two arms holding it.
         assert!(
-            geometry
-                .iter()
-                .all(|v| (v.layer == 2955 || v.layer == u32::from(tex::SKIN)) && v.pos.iter().all(|p| p.is_finite()))
+            geometry.iter().all(|v| (v.layer == 2955 || skin_layer(v.layer)) && v.pos.iter().all(|p| p.is_finite()))
         );
-        assert!(geometry.iter().any(|v| v.layer == u32::from(tex::SKIN)), "both arms hold a two-handed map");
+        assert!(geometry.iter().any(|v| skin_layer(v.layer)), "both arms hold a two-handed map");
         let narrow =
             vertices(&hand, Vec3::NEG_Z, 70.0f32.to_radians(), 0.8, Mat4::IDENTITY, &mut SpriteMasks::default());
         let map = narrow.iter().filter(|v| v.layer == 2955);
@@ -941,6 +1036,6 @@ mod map_tests {
         let off = Hand { off_map: Some(Box::new(data)), sky_light: 1.0, ..Default::default() };
         let v = draw(&off, level);
         assert!(map_centre(&v, level).x < -0.3, "{}", map_centre(&v, level));
-        assert!(v.iter().any(|v| v.layer == u32::from(tex::SKIN)));
+        assert!(v.iter().any(|v| skin_layer(v.layer)));
     }
 }
