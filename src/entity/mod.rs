@@ -1781,6 +1781,12 @@ pub struct Entities {
     /// spectators at the last update (`EntitySelector.NO_SPECTATORS`), for
     /// `BeehiveBlock.angerNearbyBees`.
     bee_box_players: Vec<(PlayerId, DVec3, DVec3)>,
+    /// v1.1 Track 3: the section each player and dragon is in and when it
+    /// entered it, by its cloud dose key ([`Entities::stamp_sections`]);
+    /// mobs keep theirs. Never saved.
+    section_stamps: Vec<(u64, IVec3, u64)>,
+    /// The last section-entry stamp handed out.
+    section_clock: u64,
     /// Player hits waiting for the hurt mob's `HurtByTargetGoal.canUse`
     /// (mob uid, attacker), resolved against the next update's players.
     hurt_by: Vec<(u32, PlayerId)>,
@@ -1938,6 +1944,8 @@ impl Entities {
             nether_view: Vec::new(),
             player_spots: Vec::new(),
             bee_box_players: Vec::new(),
+            section_stamps: Vec::new(),
+            section_clock: 0,
             hurt_by: Vec::new(),
             sculk: Default::default(),
             rider_pick: None,

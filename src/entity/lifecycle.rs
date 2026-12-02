@@ -668,10 +668,15 @@ impl Entities {
         }
         events.retain(|e| !matches!(e, EntityEvent::LingeringCloud { .. }));
         self.ensure_mob_ids();
-        self.clouds.retain_mut(|cloud| {
-            !world.entity_ticking(cloud.pos.floor().as_ivec3())
-                || cloud.tick(dt, ctx, &mut self.mobs, &boss, &mut self.rng, &mut events)
-        });
+        self.stamp_sections(ctx, &boss);
+        {
+            let stamps = &self.section_stamps;
+            let (mobs, rng) = (&mut self.mobs, &mut self.rng);
+            self.clouds.retain_mut(|cloud| {
+                !world.entity_ticking(cloud.pos.floor().as_ivec3())
+                    || cloud.tick(dt, ctx, mobs, &boss, stamps, rng, &mut events)
+            });
+        }
         self.apply_dragon_hits(&mut events);
         self.update_eyes(dt, world, &mut events);
         self.apply_entity_shots(&events, ctx);

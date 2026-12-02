@@ -1368,6 +1368,10 @@ pub struct Mob {
     /// v0.16 Track C: seconds left in which a death counts as the Wither's
     /// kill (its skull or blast hurt this mob), growing a wither rose. Never saved.
     pub(crate) wither_credit: f32,
+    /// v1.1 Track 3: the chunk section it is in and when it entered it
+    /// (0 before its first update), the order of Java's section entity
+    /// lists ([`super::Entities::stamp_sections`]). Never saved.
+    pub(super) section: (glam::IVec3, u64),
     /// Witch: seconds left drinking, and the potion it is drinking.
     drink_left: f32,
     drinking: &'static str,
@@ -1758,6 +1762,7 @@ impl Mob {
             wolf_armor: (kind == MobKind::Wolf).then(Box::default),
             wither: (kind == MobKind::Wither).then(Box::default),
             wither_credit: 0.0,
+            section: (glam::IVec3::ZERO, 0),
             drink_left: 0.0,
             drinking: "",
             age: 0,
