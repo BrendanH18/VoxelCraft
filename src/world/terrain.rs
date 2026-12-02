@@ -115,13 +115,21 @@ pub enum Generation {
     /// decorated terrain, one 16 × 16 chunk at a time (Track 5, GEN-04a,
     /// `world::nether_order`). The Overworld generates as in generation 6;
     /// generation 6's output is pinned by
-    /// `generation_6_chunk_hashes_stay_identical`.
+    /// `generation_6_chunk_hashes_stay_identical`. Released with `1.0`
+    /// (with the v1.0 second gap round's Overworld changes: R7's to R10's).
     V7 = 7,
+    /// v1.1 (Track 6, GEN-02c): generation 7 with each Java chunk's cave
+    /// features (dripstone clusters, pointed dripstone, sculk, the sulfur
+    /// caves' spikes and the lush caves' vegetation) placed over that
+    /// chunk's ores, as Java's `underground_ores` step comes before them
+    /// (`world::ore::JavaChunkOres`). Generation 7's output is pinned by
+    /// `generation_7_chunk_hashes_stay_identical`.
+    V8 = 8,
 }
 
 impl Generation {
     /// What new worlds use.
-    pub const LATEST: Generation = Generation::V7;
+    pub const LATEST: Generation = Generation::V8;
     /// The `level.txt` key.
     pub const KEY: &'static str = "worldgen";
 
@@ -138,6 +146,7 @@ impl Generation {
             Some(Ok(5)) => Generation::V5,
             Some(Ok(6)) => Generation::V6,
             Some(Ok(7)) => Generation::V7,
+            Some(Ok(8)) => Generation::V8,
             Some(_) => {
                 log::warn!("unknown world generation {value:?}; using {:?}", Generation::LATEST);
                 Generation::LATEST
@@ -2631,6 +2640,7 @@ mod tests {
         assert_eq!(Generation::from_prop(Some("5")), Generation::V5);
         assert_eq!(Generation::from_prop(Some("6")), Generation::V6);
         assert_eq!(Generation::from_prop(Some("7")), Generation::V7);
+        assert_eq!(Generation::from_prop(Some("8")), Generation::V8);
         assert_eq!(Generation::from_prop(Some("99")), Generation::LATEST);
         assert_eq!(Generation::from_prop(Some(&Generation::LATEST.number().to_string())), Generation::LATEST);
         assert_eq!(Generator::new(1).generation, Generation::LATEST);

@@ -198,6 +198,20 @@ pub(super) struct Overlay<'b, 'g> {
     before: FxHashMap<IVec3, Block>,
     order: Vec<IVec3>,
     tops: FxHashMap<(i32, i32), (i32, i32)>,
+    /// v1.1 Track 6 (GEN-02c, generation 8): this Java chunk's ores, once
+    /// its cave decoration reaches Java's `underground_ores` step.
+    ores: Option<OreLayer>,
+}
+
+/// v1.1 Track 6 (GEN-02c): a Java chunk's ores under its later cave
+/// features: the veins, the blocks the features before the ores placed
+/// (what the ores replaced and judged air by), the cells worked out, and
+/// the cells features placed since (which read as placed).
+struct OreLayer {
+    ores: crate::world::ore::JavaChunkOres,
+    early: FxHashMap<IVec3, Block>,
+    known: FxHashMap<IVec3, Block>,
+    after: FxHashSet<IVec3>,
 }
 
 impl<'b, 'g> Overlay<'b, 'g> {
@@ -208,7 +222,38 @@ impl<'b, 'g> Overlay<'b, 'g> {
             before: FxHashMap::default(),
             order: Vec::new(),
             tops: FxHashMap::default(),
+            ores: None,
         }
+    }
+
+    /// v1.1 Track 6 (GEN-02c): Java's `underground_ores` step in this
+    /// chunk: from here on every block not yet placed reads as the terrain
+    /// and earlier features under `ores` (Java's later features in a chunk
+    /// see its ores).
+    fn start_ores(&mut self, ores: crate::world::ore::JavaChunkOres) {
+        self.ores =
+            Some(OreLayer { ores, early: self.now.clone(), known: FxHashMap::default(), after: FxHashSet::default() });
+    }
+
+    /// The block at `p` once this chunk's ores ran over the terrain and
+    /// the early features (`p` holds nothing a feature placed since).
+    fn ore_block(&mut self, p: IVec3) -> Block {
+        let Overlay { base, ores, .. } = self;
+        let Some(layer) = ores.as_mut() else { return base.block(p) };
+        if let Some(&b) = layer.known.get(&p) {
+            return b;
+        }
+        let early = &layer.early;
+        let mut before = |q: IVec3| early.get(&q).copied().unwrap_or_else(|| base.block(q));
+        let here = before(p);
+        let b = if layer.ores.reaches(p) {
+            let dirs = crate::world::redstone_order::DIRECTIONS;
+            layer.ores.at(p, here, || dirs.iter().any(|&d| before(p + d) == Block::AIR))
+        } else {
+            here
+        };
+        layer.known.insert(p, b);
+        b
     }
 
     fn end_stage(&mut self, stage: Stage, out: &mut Decoration) {
@@ -225,6 +270,10 @@ impl<'b, 'g> Overlay<'b, 'g> {
 
 impl Level for Overlay<'_, '_> {
     fn get(&mut self, p: IVec3) -> Block {
+        // v1.1 Track 6: under the ores until a later feature places here.
+        if self.ores.as_ref().is_some_and(|l| !l.after.contains(&p)) {
+            return self.ore_block(p);
+        }
         match self.now.get(&p) {
             Some(&b) => b,
             None => self.base.block(p),
@@ -239,6 +288,9 @@ impl Level for Overlay<'_, '_> {
             let was = self.get(p);
             self.before.insert(p, was);
             self.order.push(p);
+        }
+        if let Some(layer) = &mut self.ores {
+            layer.after.insert(p);
         }
         self.now.insert(p, b);
         if crate::world::precipitation::motion_blocking(b) {
@@ -722,6 +774,19 @@ impl Generator {
             {
                 level.end_stage(s, &mut out);
             }
+            // v1.1 Track 6 (GEN-02c, generation 8): the chunk's ores
+            // (`underground_ores`) come between the early steps and the
+            // underground decoration.
+            if group == Group::Cave
+                && self.generation >= super::Generation::V8
+                && entry.pass != Pass::Early
+                && level.ores.is_none()
+            {
+                let g = self;
+                level.start_ores(crate::world::ore::JavaChunkOres::new(self.seed, cx, cz, |x, y, z| {
+                    g.biome_at(IVec3::new(x, y, z))
+                }));
+            }
             let Some((steps, cfg)) = jf::placed_named(entry.name) else { continue };
             let biomes = biomes_of(entry.name);
             if !here.iter().any(|b| biomes.contains(b)) {
@@ -977,6 +1042,67 @@ mod tests {
             }
         }
         n
+    }
+
+    /// v1.1 Track 6 (GEN-02c): Java's `underground_ores` (step 6) runs
+    /// before a chunk's `underground_decoration` (sculk, dripstone; step 7)
+    /// and its cave biomes' vegetation (step 9), which so meet the chunk's
+    /// ores. Generation 8's cave features read each cell as the chunk's ore
+    /// layer leaves it (`JavaChunkOres`, over the terrain and the early
+    /// features): where a vein holds an ore, the first change there
+    /// replaced that ore, never the stone under it. Generation 7's features
+    /// read the stone, and in the deep dark its sculk takes ores' cells.
+    #[test]
+    fn generation_8_cave_features_see_their_chunks_ores() {
+        use crate::world::ore::JavaChunkOres;
+        use crate::world::redstone_order::DIRECTIONS;
+        let v7 = Generator::with_generation(42, Dimension::Overworld, Generation::V7);
+        let v8 = Generator::with_generation(42, Dimension::Overworld, Generation::V8);
+        let at = v8.nearest_biome(IVec2::ZERO, Biome::DeepDark, 20_000).expect("a deep dark");
+        let (cx, cz) = (at.x.div_euclid(JAVA_CELL), at.z.div_euclid(JAVA_CELL));
+        // Changes at cells a vein holds: generation 7's taking the stone,
+        // generation 8's (all taking the ore).
+        let (mut v7_over_stone, mut v8_at_ores) = (0, 0);
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                let (x, z) = (cx + dx, cz + dz);
+                let ores = JavaChunkOres::new(42, x, z, |a, b, c| v8.biome_at(IVec3::new(a, b, c)));
+                for (g, gen8) in [(&v7, false), (&v8, true)] {
+                    let dec = g.decoration(x, z, Group::Cave);
+                    let mut base = Base::new(g);
+                    let early: FxHashMap<IVec3, Block> =
+                        dec.changes(Stage::Placed(Pass::Early)).map(|c| (c.p, c.now)).collect();
+                    let mut seen = FxHashSet::default();
+                    for pass in [Pass::Underground, Pass::CaveVegetal] {
+                        for c in dec.changes(Stage::Placed(pass)) {
+                            if !seen.insert(c.p) {
+                                continue;
+                            }
+                            let pre = early.get(&c.p).copied().unwrap_or_else(|| base.block(c.p));
+                            let ore = ores.at(c.p, pre, || {
+                                DIRECTIONS.iter().any(|&d| {
+                                    early.get(&(c.p + d)).copied().unwrap_or_else(|| base.block(c.p + d)) == Block::AIR
+                                })
+                            });
+                            if ore == pre {
+                                continue;
+                            }
+                            if gen8 {
+                                assert_eq!(c.was, ore, "generation 8's {pass:?} change at {} read the ore", c.p);
+                                v8_at_ores += 1;
+                            } else if c.was == pre {
+                                v7_over_stone += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!(
+            "deep dark at {at}: generation 7 over ores' stone {v7_over_stone}, generation 8 at ores {v8_at_ores}"
+        );
+        assert!(v7_over_stone > 0, "generation 7's sculk took ores for stone");
+        assert!(v8_at_ores < v7_over_stone, "generation 8's leave the ores");
     }
 
     /// Generation 7's caves and seas hold Java's features: moss, cave vines
