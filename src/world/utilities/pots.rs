@@ -130,7 +130,41 @@ impl World {
     pub fn clear_removed_pots(&mut self) {
         self.utilities.removed_pots.clear();
     }
+
+    /// v1.2 Track 5 (BLD-05b): the records of the pots within `radius` of
+    /// `at` that aren't four bricks, for a LAN client (Java's
+    /// `DecoratedPotBlockEntity.getUpdateTag` sends each pot's `sherds`):
+    /// at most [`LAN_POTS`] nearest, as `x,y,z=sides` entries in position
+    /// order (so the text only changes when the pots do), joined by `|`.
+    pub fn pots_near(&self, at: glam::DVec3, radius: f64) -> String {
+        let mut near: Vec<_> = self
+            .utilities
+            .sherds
+            .iter()
+            .map(|(&p, d)| ((p.as_dvec3() + 0.5).distance_squared(at), p, d))
+            .filter(|(d, ..)| *d <= radius * radius)
+            .collect();
+        near.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        near.truncate(LAN_POTS);
+        near.sort_unstable_by_key(|&(_, p, _)| (p.x, p.y, p.z));
+        near.iter().map(|(_, p, d)| format!("{},{},{}={}", p.x, p.y, p.z, d.to_field())).collect::<Vec<_>>().join("|")
+    }
+
+    /// A LAN client's pot records: replaced by the host's [`World::pots_near`]
+    /// (malformed entries are skipped).
+    pub fn replace_pots(&mut self, text: &str) {
+        self.utilities.sherds.clear();
+        for entry in text.split('|') {
+            let Some((pos, field)) = entry.split_once('=') else { continue };
+            let c: Vec<i32> = pos.split(',').filter_map(|v| v.parse().ok()).collect();
+            let (&[x, y, z], Some(d)) = (&c[..], PotDecorations::from_field(field)) else { continue };
+            self.utilities.sherds.insert(IVec3::new(x, y, z), d);
+        }
+    }
 }
+
+/// v1.2 Track 5 (BLD-05b): the most pot records one LAN snapshot carries.
+pub const LAN_POTS: usize = 128;
 
 #[cfg(test)]
 mod tests {
@@ -247,6 +281,47 @@ mod tests {
         assert_eq!(w.sherd_pots().collect::<Vec<_>>(), vec![(P, Facing::South, d)]);
         w.restore_pot_item(P, &pot_item(PotDecorations::all_brick()));
         assert_eq!(w.sherd_pots().count(), 0);
+    }
+
+    /// v1.2 Track 5 (BLD-05b): a LAN guest gets the sides of the pots near
+    /// it, draws them as the host does, and loses a pot's record when the
+    /// host's pot is gone or turned to bricks.
+    #[test]
+    fn a_lan_guest_gets_the_sides_of_nearby_pots() {
+        use crate::world::block::Facing;
+        let mut host = world();
+        let far = P + IVec3::new(20, 0, 0);
+        for (p, facing) in [(P, Facing::South), (far, Facing::West)] {
+            host.set_block(p, super::super::decorated_pot(facing, false, false));
+            host.restore_pot_item(p, &pot_item(decorated()));
+        }
+        // A brick pot needs no record.
+        let brick = P + IVec3::new(1, 0, 0);
+        host.set_block(brick, super::super::decorated_pot(Facing::North, false, false));
+        host.restore_pot_item(brick, &pot_item(PotDecorations::all_brick()));
+        let here = P.as_dvec3();
+        let text = host.pots_near(here, 160.0);
+        assert_eq!(text.split('|').count(), 2, "{text}");
+        assert_eq!(host.pots_near(here + glam::DVec3::X, 160.0), text, "stable while the pots stay");
+        assert_eq!(host.pots_near(here, 10.0).split('|').count(), 1, "only within the radius");
+
+        let mut guest = world();
+        for (p, facing) in [(P, Facing::South), (far, Facing::West), (brick, Facing::North)] {
+            guest.set_block(p, super::super::decorated_pot(facing, false, false));
+        }
+        assert_eq!(guest.sherd_pots().count(), 0, "a guest knew no sides before");
+        guest.replace_pots(&text);
+        let mut drawn: Vec<_> = guest.sherd_pots().collect();
+        drawn.sort_unstable_by_key(|(p, ..)| p.x);
+        assert_eq!(drawn, vec![(P, Facing::South, decorated()), (far, Facing::West, decorated())]);
+        assert_eq!(guest.pot_decorations(brick), Some(PotDecorations::all_brick()));
+        // The host's far pot is broken: the next text drops it.
+        host.set_block(far, Block::AIR);
+        host.clear_removed_pots();
+        guest.replace_pots(&host.pots_near(here, 160.0));
+        assert_eq!(guest.sherd_pots().map(|(p, ..)| p).collect::<Vec<_>>(), vec![P]);
+        guest.replace_pots("garbage|1,2=x|");
+        assert_eq!(guest.sherd_pots().count(), 0);
     }
 
     #[test]

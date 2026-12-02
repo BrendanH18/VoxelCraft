@@ -448,6 +448,24 @@ pub enum Request {
         vel: DVec3,
         fireworks: Option<crate::inventory::components::StackPayload>,
     },
+    /// v1.2 Track 5 (UX-02): entity event 46 (`LivingEntity.handleEntityEvent`,
+    /// sent by `randomTeleport`): 128 `PORTAL` particles along `old` → `new`
+    /// (the entity's `xo` and position as the client has them), across twice
+    /// its `width` and up its `height`.
+    EntityTeleport {
+        old: DVec3,
+        new: DVec3,
+        width: f32,
+        height: f32,
+    },
+    /// v1.2 Track 5 (UX-02): level event 2017
+    /// (`LevelEventHandler.singleBlockTeleportationParticles`, sent by
+    /// `TeleportRandomlyConsumeEffect`): 128 `PORTAL` particles between the
+    /// block an entity left and the one it reached.
+    BlockTeleport {
+        from: IVec3,
+        to: IVec3,
+    },
 }
 
 /// v1.0 gap Track 2g: `LivingEntity.spawnItemParticles(stack, count)`, for
@@ -490,6 +508,8 @@ impl Request {
             | Request::Item { pos, .. }
             | Request::Sprint { pos, .. }
             | Request::Firework { pos, .. } => *pos,
+            Request::EntityTeleport { new, .. } => *new,
+            Request::BlockTeleport { from, .. } => from.as_dvec3() + DVec3::splat(0.5),
             Request::Break { cell, .. }
             | Request::Hit { cell, .. }
             | Request::Composter { cell }
@@ -525,6 +545,10 @@ impl Request {
             Request::Firework { pos, vel, fireworks } => {
                 json!({"t": "fw", "p": v(*pos), "v": v(*vel), "f": fireworks.map(|f| f.field())})
             }
+            Request::EntityTeleport { old, new, width, height } => {
+                json!({"t": "et", "o": v(*old), "p": v(*new), "w": width, "h": height})
+            }
+            Request::BlockTeleport { from, to } => json!({"t": "bt", "p": c(*from), "d": c(*to)}),
         })
     }
 
@@ -590,6 +614,13 @@ impl Request {
                 Request::Terrain { pos: v("p")?, block: block()?, count: u8::try_from(j["n"].as_u64()?).ok()?.min(64) }
             }
             "cf" => Request::Composter { cell: c("p")? },
+            "et" => Request::EntityTeleport {
+                old: v("o")?,
+                new: v("p")?,
+                width: (j["w"].as_f64()? as f32).clamp(0.0, 16.0),
+                height: (j["h"].as_f64()? as f32).clamp(0.0, 16.0),
+            },
+            "bt" => Request::BlockTeleport { from: c("p")?, to: c("d")? },
             "gr" => Request::Growth {
                 cell: c("p")?,
                 count: u8::try_from(j["n"].as_u64()?).ok()?.min(64),
@@ -764,6 +795,9 @@ mod tests {
             // R11d: the sniffer's dig spray and a bee's falling nectar.
             Request::Terrain { pos: DVec3::new(1.5, 2.0, 3.5), block: Block::DIRT, count: 30 },
             Request::Nectar { pos: DVec3::new(0.25, 1.0, 0.5) },
+            // v1.2 Track 5: a chorus fruit teleport's two events.
+            Request::EntityTeleport { old: DVec3::X, new: DVec3::new(3.5, 70.0, -2.25), width: 0.6, height: 1.8 },
+            Request::BlockTeleport { from: IVec3::new(1, 70, 0), to: IVec3::new(3, 70, -3) },
         ] {
             let back = Request::from_json(&r.to_json().unwrap()).unwrap();
             assert_eq!(format!("{back:?}"), format!("{r:?}"));

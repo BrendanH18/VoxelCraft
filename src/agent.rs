@@ -50,6 +50,9 @@ pub enum Event {
     Brushed(crate::session::Stroke),
     /// v1.0 final Track F4: blew a goat horn of this instrument from here.
     Horn(u8, DVec3),
+    /// v1.2 Track 5 (UX-02): chorus fruit teleported the player from here
+    /// to where they are (`content::chorus::teleport_effects`).
+    ChorusTeleport(DVec3),
 }
 
 /// Unheard events kept per agent (a host without audio never drains them).
@@ -841,17 +844,29 @@ impl Agent {
         if !self.session.vitals.is_dead() {
             return Err("player is alive".into());
         }
-        if let Some((target, r)) = self.session.respawn_ground(world.generator.dimension)
-            && !world.ground_loaded(target, r)
-        {
-            let player = &mut self.session.player;
-            player.pos = target.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
-            player.vel = DVec3::ZERO;
-            self.previous_pos = player.pos;
+        if self.hold_for_respawn_ground(world) {
             return Ok(false);
         }
         self.execute(Command::Respawn, world, entities, &[])?;
         Ok(true)
+    }
+
+    /// v1.2 Track 5 (PLY-03c): whether a respawn must still wait for the
+    /// ground it reads (`PlayerSession::respawn_ground`), holding the
+    /// player at the bed meanwhile so the world streams that ground in. The
+    /// one rule the host, CLI agents, controller seats and LAN guests share.
+    pub fn hold_for_respawn_ground(&mut self, world: &World) -> bool {
+        let Some((target, r)) = self.session.respawn_ground(world.generator.dimension) else {
+            return false;
+        };
+        if world.ground_loaded(target, r) {
+            return false;
+        }
+        let player = &mut self.session.player;
+        player.pos = target.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
+        player.vel = DVec3::ZERO;
+        self.previous_pos = player.pos;
+        true
     }
 
     fn craft(&mut self, item: Item, world: &World, entities: &mut Entities) -> Result<(), String> {
@@ -1501,8 +1516,10 @@ impl Agent {
             if !consumed.item.is_drink() {
                 self.emit(Event::EatParticles(consumed.item, 16));
             }
-            if consumed.item == crate::content::chorus::CHORUS_FRUIT {
-                self.session.chorus_teleport(world, entities);
+            if consumed.item == crate::content::chorus::CHORUS_FRUIT
+                && let Some(from) = self.session.chorus_teleport(world, entities)
+            {
+                self.emit(Event::ChorusTeleport(from));
             }
             self.damage(consumed.magic_damage, Cause::MAGIC);
             if self.remaining <= 1 {
@@ -2629,6 +2646,45 @@ mod tests {
         world.unload_test_column(west);
         agent.vitals.damage(100.0, "test", false);
         assert_eq!(agent.respawn_when_loaded(&mut world, &mut entities), Ok(true));
+    }
+
+    /// v1.2 Track 5 (PLY-03c): the hold controller seats' and LAN guests'
+    /// death screens share (`Game::respawn_from_screen`): while a column
+    /// round the bed is out the player is held at the bed, so the world
+    /// streams it in, and nothing else changes; once in, it lets go and
+    /// leaves the player where they were. Outside the Overworld, and
+    /// without a bed, there is nothing to wait for.
+    #[test]
+    fn a_screen_respawn_holds_at_the_bed_until_its_ground_loads() {
+        let mut world = world();
+        let (west, home) = (glam::IVec2::new(-1, 0), glam::IVec2::ZERO);
+        for c in [west, home] {
+            world.unload_test_column(c);
+            world.load_test_column(c, 148);
+        }
+        let bed = IVec3::new(1, 150, 10);
+        world.set_block(bed, Block::BED_FOOT);
+        world.set_block(bed + IVec3::X, Block::BED_HEAD);
+        let mut agent = Agent::new(DVec3::new(8.5, 150.0, 8.5));
+        agent.spawn_bed = Some(bed);
+        agent.vitals.damage(100.0, "test", false);
+        let died_at = agent.player.pos;
+
+        world.unload_test_column(west);
+        agent.player.vel = DVec3::new(0.0, -3.0, 0.0);
+        assert!(agent.hold_for_respawn_ground(&world));
+        assert_eq!(agent.player.pos, bed.as_dvec3() + DVec3::new(0.5, 0.0, 0.5), "held at the bed");
+        assert_eq!((agent.player.vel, agent.previous_pos), (DVec3::ZERO, agent.player.pos));
+        assert!(agent.vitals.is_dead() && agent.spawn_bed == Some(bed), "nothing else changes");
+
+        world.load_test_column(west, 148);
+        agent.player.pos = died_at;
+        assert!(!agent.hold_for_respawn_ground(&world), "the ground is in");
+        assert_eq!(agent.player.pos, died_at, "left where it was for the respawn to place");
+
+        world.unload_test_column(west);
+        agent.spawn_bed = None;
+        assert!(!agent.hold_for_respawn_ground(&world), "no bed: the world spawn reads no ground");
     }
 
     #[test]
