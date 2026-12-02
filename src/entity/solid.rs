@@ -48,6 +48,26 @@ impl Entities {
         }
         out
     }
+
+    /// v1.1 Track 5: whether an entity a block query collides with
+    /// (`EntitySelector.CAN_BE_COLLIDED_WITH`, `canBeCollidedWith(null)`
+    /// on the server: boats and rafts, living shulkers, adult happy ghasts
+    /// holding still) overlaps `min..max` (`getEntityCollisions` inflates
+    /// the box by 1e-7), as `level.noCollision(aabb)` sees it.
+    pub fn collidable_in(&self, min: DVec3, max: DVec3) -> bool {
+        let (lo, hi) = (min - DVec3::splat(1.0e-7), max + DVec3::splat(1.0e-7));
+        let hits = |(a, b): (DVec3, DVec3)| a.cmplt(hi).all() && b.cmpgt(lo).all();
+        self.minecarts.iter().any(|c| c.kind.boat().is_some() && hits(c.aabb()))
+            || self.mobs.iter().any(|m| {
+                m.alive()
+                    && match m.kind {
+                        MobKind::Shulker => true,
+                        MobKind::HappyGhast => !m.baby && m.happy_ghast.as_ref().is_some_and(|g| g.still()),
+                        _ => false,
+                    }
+                    && hits(m.aabb())
+            })
+    }
 }
 
 #[cfg(test)]

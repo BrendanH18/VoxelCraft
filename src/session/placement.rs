@@ -3,7 +3,7 @@ use super::PlayerSession;
 use crate::item::Item;
 use crate::{
     entity::PlayerId,
-    inventory::HOTBAR_SLOTS,
+    inventory::{HOTBAR_SLOTS, Stack},
     player::Player,
     world::{
         World,
@@ -58,6 +58,27 @@ pub enum Outcome {
 }
 
 impl PlayerSession {
+    /// v1.1 Track 5: `Abilities.mayBuild`, or for an Adventure player
+    /// `ItemStack.canPlaceOnBlockInAdventureMode` (`ItemStack.useOn`'s and
+    /// `Player.mayUseItemAt`'s test): `stack`'s `can_place_on` names the
+    /// clicked block.
+    pub fn may_use_item_on(&self, stack: Option<Stack>, clicked: Block) -> bool {
+        self.mode.can_build()
+            || (self.mode == crate::rules::GameMode::Adventure
+                && stack
+                    .and_then(|s| s.extra)
+                    .is_some_and(|e| e.can_place_on.as_ref().is_some_and(|p| p.test(clicked))))
+    }
+
+    /// v1.1 Track 5: `!Player.blockActionRestricted`: Survival and Creative
+    /// players break anything, an Adventure player what the main hand's
+    /// `can_break` names, a spectator nothing.
+    pub fn may_break_block(&self, block: Block, main_hand: Option<Stack>) -> bool {
+        self.mode.can_build()
+            || (self.mode == crate::rules::GameMode::Adventure
+                && main_hand.and_then(|s| s.extra).is_some_and(|e| e.can_break.as_ref().is_some_and(|p| p.test(block))))
+    }
+
     /// The placement context for `held` against `target`, whose default
     /// destination (after replaceable and snow rules) is `at`.
     fn place_context(&self, target: crate::world::BlockHit, clicked: Block, held: Item, at: IVec3) -> PlaceContext {
@@ -86,7 +107,12 @@ impl PlayerSession {
     /// Existing block-state conventions are retained; full shape/hinge parity
     /// is a separate registry/geometry task.
     pub fn place_held(&mut self, slot: usize, world: &mut World, others: &[DVec3]) -> Result<Outcome, &'static str> {
-        if !self.mode.can_build() || self.vitals.is_dead() || self.sleeping.is_some() {
+        // v1.1 Track 5: Adventure places only where `can_place_on` lets it
+        // (checked against the clicked block below).
+        if !(self.mode.can_build() || self.mode == crate::rules::GameMode::Adventure)
+            || self.vitals.is_dead()
+            || self.sleeping.is_some()
+        {
             return Err("player cannot place now");
         }
         if self.player.vehicle.is_some() {
@@ -125,6 +151,11 @@ impl PlayerSession {
         .ok_or("no block within reach")?;
         let (hit, normal) = (target.cell, target.normal);
         let clicked = world.get_block(hit).ok_or("target is unloaded")?;
+        // `ItemStack.useOn`: without `mayBuild`, the clicked block must
+        // match the stack's `can_place_on`.
+        if !self.may_use_item_on(Some(held), clicked) {
+            return Err("player cannot place now");
+        }
         // `SnowLayerBlock.canBeReplaced`: a snow layer item stacks onto a snow
         // block of fewer than eight layers, from its top face or in the cell
         // beside it; another face of a snow block places next to it.
@@ -443,6 +474,8 @@ impl PlayerSession {
         world.restore_shulker_box_item(cell, &held);
         world.restore_pot_item(cell, &held);
         world.name_copper_golem_statue(cell, held.name);
+        // v1.1 Track 5: names, locks and head profiles.
+        world.apply_item_components(cell, &held);
         if kind != Kind::Block
             && let Some((pos, partner)) = partner
         {

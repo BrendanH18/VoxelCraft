@@ -385,9 +385,18 @@ const WOOD_BYTES: usize = voxelcraft::lan::MAX_FRAME / 4;
 fn fit_state(mut v: Value) -> (Option<Value>, bool) {
     let fits = |v: &Value| serde_json::to_vec(v).is_ok_and(|b| b.len() < voxelcraft::lan::MAX_FRAME - 16);
     let mut shed_looks = false;
-    for shed in
-        ["recipe_book", "extras", "workstations", "copper_golem_statues", "wood", "decor", "items", "looks", "mobs"]
-    {
+    for shed in [
+        "kept",
+        "recipe_book",
+        "extras",
+        "workstations",
+        "copper_golem_statues",
+        "wood",
+        "decor",
+        "items",
+        "looks",
+        "mobs",
+    ] {
         if fits(&v) {
             return (Some(v), shed_looks);
         }
@@ -1967,6 +1976,9 @@ impl Game {
             let snapshot = json!({"sequence":peer.applied,"self":state(&bot.agent,name),"players":others,"time":self.day_time,"end_clock":self.end_clock,"rain":self.weather.raining,"rain_strength":self.weather.strength,"thunder":self.weather.thundering,"dimension":self.dimension.name(),"seed":self.world.generator.seed,"view":view,"open":peer.open,"container":container,"grid_size":peer.grid.size,"mobs":mobs,"carts":carts,"items":items,"decor":decor,"arrows":arrows,"extras":extras,"falling":falling,"sounds":sounds,"loops":loops,"effects":effects,"cracks":cracks,"wood":wood,"sign_edit":sign_edit});
             let mut snapshot = snapshot;
             snapshot["copper_golem_statues"] = json!(self.world.copper_golem_statues_near(here));
+            // v1.1 Track 5: block entities' names near the player, for the
+            // screens it opens (the host checks locks).
+            snapshot["kept"] = json!(self.world.kept_near(here, 16.0));
             // v0.15 Track B: banner patterns and lectern books near the player.
             snapshot["workstations"] = json!(self.world.workstations_near(here, 160.0));
             // v0.16 Track B: shulker box lids that are open or moving.
@@ -2296,6 +2308,9 @@ impl Game {
         }
         if let Some(text) = snapshot["copper_golem_statues"].as_str() {
             self.world.replace_copper_golem_statues(text);
+        }
+        if let Some(text) = snapshot["kept"].as_str() {
+            self.world.replace_kept(text);
         }
         if let Some(text) = snapshot["workstations"].as_str() {
             self.world.replace_workstations(text);

@@ -53,7 +53,7 @@ pub fn dimension_colour(d: Dimension) -> u32 {
 /// they are; and the projectiles `Entities::save_props` writes). They are
 /// dropped before [`state_props`] writes them, so a key a save leaves out
 /// when it has nothing to say doesn't keep its old value.
-pub const STATE_KEYS: [&str; 48] = [
+pub const STATE_KEYS: [&str; 49] = [
     "furnaces",
     "chests",
     "items",
@@ -103,6 +103,8 @@ pub const STATE_KEYS: [&str; 48] = [
     "ender_eyes",
     // R18: chunk inhabited time.
     "inhabited",
+    // v1.1 Track 5.
+    "kept",
 ];
 
 /// `UpgradeProgress`'s stages, as `UpgradeStatusTranslator` names them.
@@ -383,7 +385,7 @@ type SaveState = fn(&World) -> String;
 /// (`Game::restore_dimension`'s loads, every system).
 fn restore(world: &mut World, entities: &mut Entities, props: &BTreeMap<String, String>) {
     let get = |k: &str| props.get(k).map(String::as_str);
-    let loads: [(&str, LoadState); 23] = [
+    let loads: [(&str, LoadState); 24] = [
         ("redstone", World::load_redstone),
         ("automation", World::load_automation),
         ("falling", World::load_falling),
@@ -396,6 +398,7 @@ fn restore(world: &mut World, entities: &mut Entities, props: &BTreeMap<String, 
         ("creaking_hearts", World::load_creaking_hearts),
         ("sculk", World::load_sculk),
         ("copper_golem_statues", World::load_copper_golem_statues),
+        ("kept", World::load_kept),
         ("trial", World::load_trial),
         ("wood", World::load_wood),
         ("spawners", World::load_spawners),
@@ -429,7 +432,7 @@ fn restore(world: &mut World, entities: &mut Entities, props: &BTreeMap<String, 
 /// What `Game::dimension_props` writes for the state [`restore`] loaded.
 fn state_props(world: &World, entities: &Entities) -> BTreeMap<String, String> {
     let mut props = BTreeMap::new();
-    let saves: [(&str, SaveState); 22] = [
+    let saves: [(&str, SaveState); 23] = [
         ("redstone", World::redstone_to_string),
         ("automation", World::automation_to_string),
         ("falling", World::falling_to_string),
@@ -443,6 +446,7 @@ fn state_props(world: &World, entities: &Entities) -> BTreeMap<String, String> {
         ("creaking_hearts", World::creaking_hearts_to_string),
         ("sculk", World::sculk_to_string),
         ("copper_golem_statues", World::copper_golem_statues_to_string),
+        ("kept", World::kept_to_string),
         ("trial", World::trial_to_string),
         ("spawners", World::spawners_to_string),
         ("utilities", World::utilities_to_string),

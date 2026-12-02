@@ -441,7 +441,7 @@ impl Harness {
         mark(1, &mut times);
         let block_pushes = w.take_block_pushes();
         self.entities.apply_block_pushes(&block_pushes);
-        if !w.piston_pushes().is_empty() {
+        if w.has_entity_pushes() {
             self.entities.apply_piston_pushes(w);
         }
         w.tick_automation_entities(&mut self.entities);

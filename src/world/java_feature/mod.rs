@@ -100,6 +100,23 @@ pub fn in_tag(tag: &str, b: Block) -> bool {
     }
 }
 
+/// v1.1 Track 5: whether [`in_tag`] knows the block tag `tag`.
+pub fn knows_tag(tag: &str) -> bool {
+    let tag = tag.trim_start_matches('#').trim_start_matches("minecraft:");
+    matches!(tag, "air" | "leaves" | "logs" | "logs_that_burn") || data().tags.contains_key(tag)
+}
+
+/// v1.1 Track 5: one state of each block in the tag `tag` (cold path, for
+/// tooltips), in id order.
+pub fn tag_blocks(tag: &str) -> Vec<Block> {
+    let mut seen = rustc_hash::FxHashSet::default();
+    (0..crate::world::block::STATE_CAPACITY as u16)
+        .map(Block)
+        .filter(|&b| b.name() != "unknown" && !b.name().is_empty() && in_tag(tag, b) && !b.is_water())
+        .filter(|&b| seen.insert(norm(b)))
+        .collect()
+}
+
 /// Whether `b` is one of the blocks a `HolderSet` names: a `#tag`, an id
 /// or a list of ids.
 pub fn in_set(set: &Value, b: Block) -> bool {

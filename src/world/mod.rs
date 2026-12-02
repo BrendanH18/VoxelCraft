@@ -136,6 +136,7 @@ pub mod ruined_portal;
 mod rule_tests;
 pub use chunk_records::{CHUNK_KEYS, FLUID_TICKS_KEY, GENERATION_KEY, REGION_KEY};
 pub use inhabited::INHABITED_KEY;
+pub mod kept;
 pub mod scaffolding;
 pub mod sculk;
 pub mod sculk_spread;
@@ -429,6 +430,8 @@ pub struct World {
     /// Only named copper golem statues need block-entity data; unnamed ones
     /// are represented entirely by their block state. Retained across unload.
     copper_golem_names: FxHashMap<IVec3, crate::inventory::StackName>,
+    /// v1.1 Track 5: block entities' names, locks and head profiles.
+    kept: kept::KeptComponents,
     chest_positions: std::collections::BTreeMap<[i32; 3], u64>,
     next_chest_identity: u64,
     /// Brewing stand contents by position (see [`brewing`]).
@@ -507,6 +510,9 @@ pub struct World {
     light_mesh_changed: Vec<IVec3>,
     /// Note blocks that played this tick: position, pitch 0..=24, instrument.
     pub notes: Vec<(IVec3, u8, u8)>,
+    /// v1.1 Track 5: note blocks under player heads with a
+    /// `note_block_sound` (`NoteBlock.getCustomSoundId`): the Java event.
+    pub custom_notes: Vec<(IVec3, &'static str)>,
     pub(crate) allay_notes: Vec<IVec3>,
     /// Tripwire hook clicks and attach sounds since the last frame.
     pub trip_sounds: Vec<(IVec3, gadgets::TripSound)>,
@@ -515,6 +521,9 @@ pub struct World {
     /// centre): copper bulbs toggling, doors, trapdoors and gates that
     /// redstone opens or closes, shelves powering.
     pub event_sounds: Vec<(IVec3, &'static str)>,
+    /// v1.1 Track 5: `block.chest.locked` where a lock refused a player
+    /// (`sendChestLockedNotifications`), since the last frame.
+    pub lock_sounds: Vec<DVec3>,
     /// v1.0 Track 5: Soul Speed's `particle.soul_escape` (where, pitch),
     /// for the client to play.
     pub soul_sounds: Vec<(DVec3, f32)>,
@@ -968,6 +977,7 @@ impl World {
             creaking_night: None,
             eyeblossom_open: None,
             copper_golem_names: Default::default(),
+            kept: Default::default(),
             wood: Default::default(),
             utilities: Default::default(),
             spawners: FxHashMap::default(),
@@ -995,9 +1005,11 @@ impl World {
             light_mesh_changed: Vec::new(),
             stream_light_budget: None,
             notes: Vec::new(),
+            custom_notes: Vec::new(),
             allay_notes: Vec::new(),
             trip_sounds: Vec::new(),
             event_sounds: Vec::new(),
+            lock_sounds: Vec::new(),
             soul_sounds: Vec::new(),
             golem_heads: Vec::new(),
             wither_skulls: Vec::new(),
@@ -1573,6 +1585,7 @@ impl World {
         self.track_sculk(p, old, block);
         self.track_trial(p, old, block);
         self.track_copper_golem_statue(p, block);
+        self.track_kept(p, old, block);
         self.track_utilities(p, old, block);
         self.track_spawner(p, old, block);
         self.track_village_poi(p, block);

@@ -356,7 +356,7 @@ impl Game {
             self.world.tick_sculk();
             self.world.tick_daylight_detectors();
             self.world.tick_moving_pistons();
-            if !self.world.piston_pushes().is_empty() {
+            if self.world.has_entity_pushes() {
                 self.mobs.entities.apply_piston_pushes(&self.world);
             }
         } else {
@@ -374,6 +374,7 @@ impl Game {
     fn discard_presentation(&mut self) {
         let w = &mut self.world;
         w.notes.clear();
+        w.custom_notes.clear();
         w.records.clear();
         w.records_started.clear();
         w.page_turns.clear();
@@ -381,6 +382,7 @@ impl Game {
         w.soul_sounds.clear();
         w.trip_sounds.clear();
         w.event_sounds.clear();
+        w.lock_sounds.clear();
         w.brews_done.clear();
         w.particles.drain().for_each(drop);
         drop(w.take_sculk_sounds());

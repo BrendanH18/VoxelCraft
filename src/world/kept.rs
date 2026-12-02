@@ -1,0 +1,318 @@
+//! v1.1 Track 5: the components block entities keep from the item that
+//! placed them, beyond their slots and state (BLD-05a, PRO-06):
+//!
+//! - every `BaseContainerBlockEntity` (chests, trapped and copper chests,
+//!   barrels, shulker boxes, furnaces, smokers, blast furnaces, brewing
+//!   stands, hoppers, dispensers, droppers and the crafter) and the beacon
+//!   keep `CustomName` and `lock` (`applyImplicitComponents`);
+//! - the enchanting table keeps `CustomName`;
+//! - heads (`SkullBlockEntity`) keep `custom_name`, `profile` and
+//!   `note_block_sound`.
+//!
+//! The name titles the block's screen (`getDisplayName`); a lock keeps the
+//! screen shut for a player whose main hand doesn't match it
+//! (`LockCode.canUnlock`), who sees "… is locked!" and hears
+//! `block.chest.locked` (`sendChestLockedNotifications`). Breaking the block
+//! puts on its drop what its loot table's `copy_components` names: the
+//! custom name for every table here but the crafter's, the shulker box's
+//! lock too, and a player head's profile and note block sound.
+//!
+//! Saved in the level's `kept` entry, a JSON list of `[[x, y, z], name,
+//! components]` (the components as a stack's extra field), as the copper
+//! golem statues' names are.
+
+use glam::IVec3;
+use rustc_hash::FxHashMap;
+
+use super::World;
+use super::block::Block;
+use crate::inventory::extra::{Extra, StackExtra};
+use crate::inventory::{Stack, StackName};
+
+/// Which block entity a block has, as far as these components go.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Holder {
+    /// `BaseContainerBlockEntity`: `CustomName` and `lock`.
+    Container,
+    /// `BeaconBlockEntity`: `CustomName` and `lock`.
+    Beacon,
+    /// `EnchantingTableBlockEntity`: `CustomName`.
+    EnchantingTable,
+    /// `SkullBlockEntity`: `custom_name`, `profile`, `note_block_sound`.
+    Skull,
+}
+
+/// The block entity of `b`, if it keeps any of these components.
+pub fn holder(b: Block) -> Option<Holder> {
+    if super::chest::is_chest(b) || super::furnace::is_furnace(b) || b.is_brewing_stand() {
+        Some(Holder::Container)
+    } else if b == super::beacon::BEACON {
+        Some(Holder::Beacon)
+    } else if b == Block::ENCHANTING_TABLE {
+        Some(Holder::EnchantingTable)
+    } else if super::skulls::owns(b.0) {
+        Some(Holder::Skull)
+    } else {
+        None
+    }
+}
+
+/// Whether the block entity at a cell survives `old` becoming `new` (a
+/// change of state, not of block): a chest turning or ageing, a furnace
+/// lighting, a head turning or powering.
+fn same_block_entity(old: Block, new: Block) -> bool {
+    match (holder(old), holder(new)) {
+        (Some(a), Some(b)) if a == b => {
+            old.base() == new.base()
+                || super::copper::same_chest(old, new)
+                || (super::furnace::is_furnace(old) && super::furnace::is_furnace(new))
+                || super::skulls::decode(old).zip(super::skulls::decode(new)).is_some_and(|(a, b)| a.kind == b.kind)
+        }
+        _ => false,
+    }
+}
+
+/// What one block entity keeps.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Kept {
+    pub name: StackName,
+    /// The lock (containers, beacons) or the profile and note block sound
+    /// (heads).
+    pub extra: Option<StackExtra>,
+}
+
+impl Kept {
+    fn is_empty(&self) -> bool {
+        self.name.as_str().is_none() && self.extra.is_none()
+    }
+
+    /// `applyImplicitComponents`: what a block entity of `holder` takes
+    /// from `stack`.
+    fn from_item(holder: Holder, stack: &Stack) -> Self {
+        let extra = stack.extra.and_then(|e| {
+            let mut kept = Extra::default();
+            match holder {
+                Holder::Container | Holder::Beacon => kept.lock = e.lock.clone().filter(|l| !l.is_empty()),
+                Holder::Skull => {
+                    kept.profile = e.profile.clone();
+                    kept.note_block_sound = e.note_block_sound.clone();
+                }
+                Holder::EnchantingTable => {}
+            }
+            kept.intern()
+        });
+        Self { name: stack.name, extra }
+    }
+}
+
+/// The block entity components of the loaded world, and those of blocks
+/// just removed, for the drop that follows.
+#[derive(Default)]
+pub struct KeptComponents {
+    at: FxHashMap<IVec3, Kept>,
+    removed: FxHashMap<IVec3, (Block, Kept)>,
+}
+
+impl World {
+    /// What the block entity at `p` keeps.
+    pub fn kept(&self, p: IVec3) -> Kept {
+        self.kept.at.get(&p).copied().unwrap_or_default()
+    }
+
+    /// The block entity's custom name at `p` (`getCustomName`).
+    pub fn custom_name(&self, p: IVec3) -> Option<&'static str> {
+        self.kept.at.get(&p).and_then(|k| k.name.as_str())
+    }
+
+    /// `getDisplayName` of the menu at `p`: its custom name, else
+    /// `default`. A double chest (`ChestBlock.MENU_PROVIDER_COMBINER`)
+    /// shows the right half's name, then the left's, then "Large Chest".
+    pub fn container_display_name(&self, p: IVec3, default: &'static str) -> &'static str {
+        if let Some(q) = self.chest_partner(p) {
+            let right = |c: IVec3| {
+                self.get_block(c)
+                    .and_then(super::double_chest::state)
+                    .is_some_and(|s| s.ty == super::double_chest::ChestType::Right)
+            };
+            let (first, second) = if right(p) { (p, q) } else { (q, p) };
+            return self.custom_name(first).or_else(|| self.custom_name(second)).unwrap_or("Large Chest");
+        }
+        self.custom_name(p).unwrap_or(default)
+    }
+
+    /// `LockCode.canUnlock`: whether a player holding `main_hand` (a
+    /// spectator always) may open the block entity at `p`; for a double
+    /// chest, both halves.
+    pub fn may_unlock(&self, p: IVec3, main_hand: Option<&Stack>, spectator: bool) -> bool {
+        let opens = |c: IVec3| {
+            spectator
+                || self
+                    .kept
+                    .at
+                    .get(&c)
+                    .and_then(|k| k.extra)
+                    .and_then(|e| e.lock.clone())
+                    .is_none_or(|l| l.test(main_hand))
+        };
+        opens(p) && self.chest_partner(p).is_none_or(opens)
+    }
+
+    /// `sendChestLockedNotifications`' `block.chest.locked` (volume 1,
+    /// pitch 1, `BLOCKS`): at the cell's centre, or for a double chest
+    /// half a block from the right half's centre toward the left.
+    pub fn lock_refused(&mut self, p: IVec3) {
+        let mut at = p.as_dvec3() + glam::DVec3::splat(0.5);
+        if let Some(q) = self.chest_partner(p) {
+            let right = self
+                .get_block(p)
+                .and_then(super::double_chest::state)
+                .is_some_and(|s| s.ty == super::double_chest::ChestType::Right);
+            let first = if right { p } else { q };
+            at = first.as_dvec3() + glam::DVec3::splat(0.5) + (p + q - first - first).as_dvec3() * 0.5;
+        }
+        if self.lock_sounds.len() < 16 {
+            self.lock_sounds.push(at);
+        }
+    }
+
+    /// `applyImplicitComponents` after `stack` placed the block at `p`.
+    pub fn apply_item_components(&mut self, p: IVec3, stack: &Stack) {
+        let Some(holder) = self.get_block(p).and_then(holder) else { return };
+        let kept = Kept::from_item(holder, stack);
+        if kept.is_empty() {
+            self.kept.at.remove(&p);
+        } else {
+            self.kept.at.insert(p, kept);
+        }
+    }
+
+    /// Keeps the table in step with a block change at `p`: a block entity
+    /// replaced or removed leaves its components for the drop that follows.
+    pub(super) fn track_kept(&mut self, p: IVec3, old: Block, new: Block) {
+        if old == new || same_block_entity(old, new) {
+            return;
+        }
+        if let Some(k) = self.kept.at.remove(&p) {
+            self.kept.removed.insert(p, (old, k));
+        }
+    }
+
+    /// Forgets the components of removed blocks no drop claimed.
+    pub fn clear_removed_kept(&mut self) {
+        self.kept.removed.clear();
+    }
+
+    /// `copy_components` from the block entity: what the loot table of
+    /// `block` copies onto its own item among `drops[start..]`.
+    pub(super) fn copy_kept_components(&mut self, p: IVec3, block: Block, start: usize) {
+        let kept = match self.kept.removed.remove(&p) {
+            Some((_, k)) => k,
+            None if self.get_block(p) == Some(block) => self.kept(p),
+            None => return,
+        };
+        if kept.is_empty() {
+            return;
+        }
+        let Some(holder) = holder(block) else { return };
+        let own = block.canonical().drop();
+        // `blocks/crafter` copies nothing; every other table here copies
+        // the custom name; `blocks/*shulker_box` the lock too, and
+        // `blocks/player_head` the profile and note block sound.
+        if super::crafter::owns(block.0) {
+            return;
+        }
+        let shulker = super::shulker_box::owns(block.0);
+        let player_head = super::skulls::decode(block).is_some_and(|s| s.kind == super::skulls::Kind::Player);
+        for (_, stack) in &mut self.drops[start..] {
+            if Some(stack.item) != own {
+                continue;
+            }
+            stack.name = kept.name;
+            let Some(e) = kept.extra else { continue };
+            *stack = crate::inventory::extra::with_extra(*stack, |x| match holder {
+                Holder::Container if shulker => x.lock = e.lock.clone(),
+                Holder::Skull if player_head => {
+                    x.profile = e.profile.clone();
+                    x.note_block_sound = e.note_block_sound.clone();
+                }
+                _ => {}
+            });
+        }
+    }
+
+    /// The `kept` level entry.
+    pub fn kept_to_string(&self) -> String {
+        let mut rows: Vec<_> = self
+            .kept
+            .at
+            .iter()
+            .map(|(p, k)| serde_json::json!([p.to_array(), k.name.as_str(), k.extra.map(|e| e.field())]))
+            .collect();
+        rows.sort_unstable_by_key(|r| r[0].to_string());
+        serde_json::to_string(&rows).expect("kept components serialize")
+    }
+
+    /// Restores [`World::kept_to_string`]; malformed rows are skipped.
+    pub fn load_kept(&mut self, text: &str) {
+        let Ok(rows) = serde_json::from_str::<Vec<serde_json::Value>>(text) else { return };
+        for row in rows {
+            let Some(p) = serde_json::from_value::<[i32; 3]>(row[0].clone()).ok().map(IVec3::from_array) else {
+                continue;
+            };
+            let name = match row[1].as_str() {
+                Some(n) => match StackName::new(n) {
+                    Some(n) => n,
+                    None => continue,
+                },
+                None => StackName::default(),
+            };
+            let extra = match row[2].as_str() {
+                Some(f) => match StackExtra::from_field(f) {
+                    Some(e) => e,
+                    None => continue,
+                },
+                None => None,
+            };
+            let kept = Kept { name, extra };
+            if self.contains_y(p.y) && !kept.is_empty() {
+                // Level data is restored before the saved chunks load.
+                self.kept.at.insert(p, kept);
+            }
+        }
+    }
+
+    /// A LAN client's copy of the host's names near it, for screen titles.
+    pub fn replace_kept(&mut self, text: &str) {
+        self.kept.at.clear();
+        self.load_kept(text);
+    }
+
+    /// The host's components within `radius` of `at`, for a LAN client
+    /// (at most 128, nearest first).
+    pub fn kept_near(&self, at: glam::DVec3, radius: f64) -> String {
+        let mut near: Vec<_> = self
+            .kept
+            .at
+            .iter()
+            .map(|(p, k)| (p.as_dvec3().distance_squared(at), p, k))
+            .filter(|(d, _, _)| *d <= radius * radius)
+            .collect();
+        near.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        let rows: Vec<_> = near
+            .into_iter()
+            .take(128)
+            .map(|(_, p, k)| serde_json::json!([p.to_array(), k.name.as_str(), k.extra.map(|e| e.field())]))
+            .collect();
+        serde_json::to_string(&rows).expect("kept components serialize")
+    }
+
+    /// The note block sound of the player head at `p`
+    /// (`NoteBlock.getCustomSoundId`).
+    pub fn head_note_block_sound(&self, p: IVec3) -> Option<&'static str> {
+        self.kept.at.get(&p)?.extra?.get().note_block_sound.as_deref()
+    }
+}
+
+#[cfg(test)]
+#[path = "kept/tests.rs"]
+mod tests;

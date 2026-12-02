@@ -469,7 +469,8 @@ impl Actor<'_> {
             | Used::EditSign { .. }
             | Used::Lectern { .. }
             | Used::OpenBook { .. }
-            | Used::LecternBook { .. } => {
+            | Used::LecternBook { .. }
+            | Used::Locked { .. } => {
                 self.requests.push(Request::Open(done.used));
             }
             // R4: dyes, ink sacs and glow ink sacs on signs (`SignApplicator`:

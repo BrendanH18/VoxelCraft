@@ -1126,6 +1126,11 @@ impl Game {
                 self.pads.seats[i].open(Menu::items(Tab::Trading(id)))
             }
             Request::Open(Used::Screen { cell, .. } | Used::Bed { cell }) => self.pad_use_block(i, cell),
+            // v1.1 Track 5: "… is locked!" on the shared screen.
+            Request::Open(Used::Locked { cell }) => {
+                let name = super::hud::locked_name(&self.world, cell);
+                self.show_popup(&format!("{name} is locked!"));
+            }
             Request::Open(Used::EditSign { cell, front }) => {
                 let Some((sign, entity)) = self.world.sign_at(cell) else { return };
                 let seat = &mut self.pads.seats[i];

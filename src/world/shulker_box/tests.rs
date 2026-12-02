@@ -198,3 +198,82 @@ fn chunk_loads_index_boxes_for_the_renderer() {
     w.load_test_column(glam::IVec2::ZERO, 0);
     assert_eq!(w.shulker_boxes_near(P.as_dvec3()).count(), 1, "re-indexed from the saved chunk");
 }
+
+/// v1.1 Track 5: `ShulkerBoxBlock.getShape` follows the lid
+/// (`getBoundingBox`: the cell grown by half the progress), and an opening
+/// lid pushes what it sweeps (`moveCollidedEntities`).
+#[test]
+fn the_shape_grows_with_the_lid_and_the_lid_pushes() {
+    let mut w = world();
+    w.set_block(P, item_state(None));
+    let top = |w: &World| crate::physics::collision_top(w, P).unwrap();
+    assert_eq!(top(&w), 1.0);
+    w.set_shulker_viewers(&[P]);
+    w.tick_shulker_boxes();
+    w.tick_shulker_boxes();
+    // Two ticks: progress 0.2, the shape half that above the cell.
+    assert!((top(&w) - 1.1).abs() < 1e-6, "{}", top(&w));
+    // The second tick swept 0.1..0.2 of a block above the lid face (raw
+    // progress, as Java's `moveCollidedEntities` passes it).
+    let push = &w.shulker_pushes()[0];
+    assert!(push.shulker && push.movement == IVec3::Y);
+    assert!((push.min.y - (P.y as f64 + 1.1)).abs() < 1e-6 && (push.max.y - (P.y as f64 + 1.2)).abs() < 1e-6);
+    // A body standing on the lid is lifted by the slab and 0.01.
+    let mut pos = DVec3::new(P.x as f64 + 0.5, P.y as f64 + 1.15, P.z as f64 + 0.5);
+    let mut vel = DVec3::ZERO;
+    let shape = crate::physics::Shape::new(0.3, 1.8);
+    let pushed = crate::world::piston::push_body(
+        &w,
+        crate::world::piston::PushBody {
+            pos: &mut pos,
+            vel: &mut vel,
+            vel_per_tick: 20.0,
+            shape,
+            on_ground: Some(true),
+            noclip: false,
+            step: 0.6,
+        },
+    );
+    assert!(pushed);
+    assert!((pos.y - (P.y as f64 + 1.15 + 0.11)).abs() < 1e-6, "{}", pos.y);
+    // Open, the box reaches half a block out; a box facing east grows east.
+    for _ in 0..10 {
+        w.tick_shulker_boxes();
+    }
+    assert!(w.shulker_pushes().is_empty(), "an open lid pushes nothing");
+    assert!((top(&w) - 1.5).abs() < 1e-6);
+    let east = P + IVec3::new(0, 0, 4);
+    w.set_block(east, block(State { colour: None, facing: Dir::East }));
+    w.set_shulker_viewers(&[P, east]);
+    for _ in 0..10 {
+        w.tick_shulker_boxes();
+    }
+    // A query wholly in the east neighbour's cell finds the box's lid.
+    let mut found = Vec::new();
+    let probe = east.as_dvec3() + DVec3::new(1.2, 0.2, 0.2);
+    crate::physics::colliders(&w, probe, probe + DVec3::splat(0.1), &mut found);
+    let far = found.iter().filter(|c| c.cell == east).map(|c| c.max.x).fold(0.0f64, f64::max);
+    assert!((far - (east.x as f64 + 1.5)).abs() < 1e-6, "{found:?}");
+    assert!(!crate::physics::no_collision(&w, probe, probe + DVec3::splat(0.1)));
+}
+
+/// v1.1 Track 5: `canOpen`'s `level.noCollision` also meets boats and
+/// shulkers in the lid's way.
+#[test]
+fn boats_and_shulkers_on_the_lid_keep_it_shut() {
+    let mut w = world();
+    w.set_block(P, item_state(None));
+    let mut e = crate::entity::Entities::new(1);
+    assert!(w.shulker_box_opens_among(P, &e));
+    e.spawn(crate::entity::MobKind::Shulker, P.as_dvec3() + DVec3::new(0.5, 1.0, 0.5));
+    assert!(w.shulker_box_opens(P), "blocks alone leave room");
+    assert!(!w.shulker_box_opens_among(P, &e));
+    let mut e = crate::entity::Entities::new(1);
+    e.spawn(crate::entity::MobKind::Cow, P.as_dvec3() + DVec3::new(0.5, 1.0, 0.5));
+    assert!(w.shulker_box_opens_among(P, &e), "a cow is no obstacle");
+    e.spawn_cart(
+        crate::entity::minecart::CartKind::Boat { wood: 0, chest: false },
+        P.as_dvec3() + DVec3::new(0.5, 1.0, 0.5),
+    );
+    assert!(!w.shulker_box_opens_among(P, &e));
+}

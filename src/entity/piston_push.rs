@@ -14,7 +14,7 @@ impl super::Entities {
     /// Moves and launches mobs, items, orbs, carts and primed TNT the way
     /// the last tick's moving blocks require.
     pub fn apply_piston_pushes(&mut self, world: &World) {
-        if world.piston_pushes().is_empty() {
+        if !world.has_entity_pushes() {
             return;
         }
         let body = |pos: &mut DVec3, vel: &mut DVec3, per_tick: f64, shape, on_ground: Option<bool>| {

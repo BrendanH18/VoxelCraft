@@ -816,6 +816,9 @@ cues! {
     IllusionerMirrorMove => "entity.illusioner.mirror_move", 1.0, Fixed(1.0), Hostile;
     // The End's flash (`DirectionalSoundInstance`, `WEATHER`, 1, 1).
     WeatherEndFlash => "weather.end_flash", 1.0, Fixed(1.0), Weather;
+    // v1.1 Track 5: a lock refusing a player
+    // (`BaseContainerBlockEntity.sendChestLockedNotifications`: 1, 1).
+    ChestLocked => "block.chest.locked", 1.0, Fixed(1.0), Blocks;
 }
 
 impl Cue {

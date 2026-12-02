@@ -83,6 +83,12 @@ pub enum Used {
     },
     /// A villager with offers was targeted; its trading screen should open.
     OpenMerchant(u64),
+    /// v1.1 Track 5: the container or beacon at `cell` is locked against
+    /// what this player holds (`LockCode.canUnlock`); the adapter shows
+    /// "… is locked!" (the world queued `block.chest.locked`).
+    Locked {
+        cell: IVec3,
+    },
     /// A villager with no offers was targeted; nothing else happens.
     MerchantRefused,
     Sheep {
@@ -952,8 +958,10 @@ impl PlayerSession {
         world: &mut World,
         entities: &mut Entities,
     ) -> Result<Option<Used>, &'static str> {
-        // `mayUseItemAt` and `mayInteract`: Adventure and Spectator can't.
-        if !self.mode.can_build() {
+        // `mayUseItemAt` and `mayInteract`: Spectators can't; v1.1 Track 5:
+        // an Adventure player's egg works on a liquid its `can_place_on`
+        // names (checked below).
+        if !(self.mode.can_build() || self.mode == crate::rules::GameMode::Adventure) {
             return Ok(None);
         }
         // With a mob under the crosshair, Java's client skips `useOn`.
@@ -964,6 +972,9 @@ impl PlayerSession {
         let Some((pos, _)) = world.raycast_sources(eye, dir, self.block_reach()) else { return Ok(None) };
         // `instanceof LiquidBlock`: a water or lava source, not a waterlogged block.
         if !matches!(world.get_block(pos), Some(Block::WATER | Block::LAVA)) {
+            return Ok(None);
+        }
+        if !self.may_use_item_on(self.inventory.get(slot), world.get_block(pos).unwrap_or(Block::AIR)) {
             return Ok(None);
         }
         let at = entities.spawn_egg_spawns(world, kind, pos, false, false).ok_or(EGG_PEACEFUL)?;
@@ -1341,9 +1352,22 @@ impl PlayerSession {
                     return Ok(Some(Used::Utility { cell: pos, effect }));
                 }
                 // v0.16 Track B: `ShulkerBoxBlock.canOpen`: no room for the lid.
-                Some(b) if crate::world::shulker_box::owns(b.0) && !world.shulker_box_opens(pos) => {
+                // v1.1 Track 5: boats, shulkers and still happy ghasts in
+                // the way count too.
+                Some(b) if crate::world::shulker_box::owns(b.0) && !world.shulker_box_opens_among(pos, entities) => {
                     let effect = crate::world::utilities::interact::Effect::Consumed;
                     return Ok(Some(Used::Utility { cell: pos, effect }));
+                }
+                // v1.1 Track 5: `createMenu` refuses a hand the lock doesn't
+                // match (`BaseContainerBlockEntity`, `BeaconBlockEntity`).
+                Some(b)
+                    if matches!(
+                        crate::world::kept::holder(b),
+                        Some(crate::world::kept::Holder::Container | crate::world::kept::Holder::Beacon)
+                    ) && !world.may_unlock(pos, self.inventory.get(slot).as_ref(), false) =>
+                {
+                    world.lock_refused(pos);
+                    return Ok(Some(Used::Locked { cell: pos }));
                 }
                 Some(b)
                     if b == Block::CRAFTING_TABLE
@@ -1395,7 +1419,9 @@ impl PlayerSession {
                 _ => {}
             }
         }
-        if !can_build {
+        // v1.1 Track 5: `ItemStack.useOn`: an Adventure player's item works
+        // on a block its `can_place_on` names.
+        if !self.may_use_item_on(self.inventory.get(slot), world.get_block(pos).unwrap_or(Block::AIR)) {
             return Ok(None);
         }
         // v0.18 Track 4: `SpawnEggItem.useOn`, after the block's own use

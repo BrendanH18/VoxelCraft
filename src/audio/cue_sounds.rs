@@ -879,6 +879,14 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
             mix_at(&mut o, &w, 0.5, 0.05);
             (o, 0.5)
         }
+        ChestLocked => {
+            // A latch rattling against its catch: two dry clacks.
+            let mut o = knock(rng, 0.08, 520.0, 3600.0, 0.15);
+            let k = knock(rng, 0.07, 610.0, 4200.0, 0.12);
+            mix_at(&mut o, &k, 0.8, 0.07);
+            ring(&mut o, 0.0, 1900.0, 0.2, 0.03, 1.0);
+            (o, 0.5)
+        }
         WeatherEndFlash => {
             // A distant, hollow boom rolling away.
             let mut o = noise(rng, samples(2.4), |t| dsp::ad(t, 0.08, 0.7));

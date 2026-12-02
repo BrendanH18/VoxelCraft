@@ -7,6 +7,7 @@ use crate::item::{ArmorPiece, Item};
 
 pub mod clicks;
 pub mod components;
+pub mod extra;
 use components::{Payload, StackPayload, Trim};
 
 pub const HOTBAR_SLOTS: usize = 9;
@@ -171,6 +172,9 @@ pub struct Stack {
     pub payload: Option<StackPayload>,
     /// v1.0 second gap round R7c: Java's `item_name` ([`ItemName`]).
     pub item_name: Option<ItemName>,
+    /// v1.1 Track 5: `lock`, `can_place_on`, `can_break`, `profile` and
+    /// `note_block_sound` ([`extra`]). `None` is none of them.
+    pub extra: Option<extra::StackExtra>,
 }
 
 /// Java's `LodestoneTracker` (always `tracked`, as a lodestone makes it):
@@ -217,6 +221,7 @@ impl Stack {
             trim: None,
             payload: None,
             item_name: None,
+            extra: None,
         }
     }
 
@@ -236,6 +241,7 @@ impl Stack {
             && self.trim == other.trim
             && self.payload == other.payload
             && self.item_name == other.item_name
+            && self.extra == other.extra
     }
 
     /// This stack with `payload` interned into its payload slot (an item
@@ -307,6 +313,14 @@ impl Stack {
             && let Some(p) = self.lingering_contents()
         {
             return crate::item::lingering_name(p);
+        }
+        // v1.1 Track 5: `PlayerHeadItem.getName`, "%s's Head" for a
+        // profile with a name (before the item's `item_name`).
+        if self.name.as_str().is_none()
+            && let Some(name) = self.extra.and_then(|e| e.head_name())
+            && crate::world::skulls::kind_of_item(self.item) == Some(crate::world::skulls::Kind::Player)
+        {
+            return name;
         }
         // R7c: Java's `item_name` stands in for the item's name.
         if self.name.as_str().is_none()
@@ -736,7 +750,8 @@ pub fn stack_to_string(stack: Option<Stack>) -> String {
                 || s.hive.is_some()
                 || s.trim.is_some()
                 || s.payload.is_some()
-                || s.item_name.is_some() =>
+                || s.item_name.is_some()
+                || s.extra.is_some() =>
         {
             let mut text = format!(
                 "{}:{}:{}:{}:{}:{}:{}",
@@ -755,6 +770,7 @@ pub fn stack_to_string(stack: Option<Stack>) -> String {
                 s.trim.map(Trim::to_field),
                 s.payload.map(|p| p.field().to_owned()),
                 s.item_name.map(|n| n.key().to_owned()),
+                s.extra.map(|e| e.field().to_owned()),
             ];
             if let Some(last) = tail.iter().rposition(Option::is_some) {
                 for field in &tail[..=last] {
@@ -808,6 +824,10 @@ pub fn stack_from_str(text: &str) -> Option<Option<Stack>> {
         Some("~") | None => None,
         Some(s) => Some(ItemName::new(s)?),
     };
+    let extra = match fields.next() {
+        Some("~") | None => None,
+        Some(s) => extra::StackExtra::from_field(s)?,
+    };
     if fields.next().is_some() {
         return None;
     }
@@ -830,6 +850,7 @@ pub fn stack_from_str(text: &str) -> Option<Option<Stack>> {
         trim,
         payload,
         item_name,
+        extra,
     }))
 }
 
