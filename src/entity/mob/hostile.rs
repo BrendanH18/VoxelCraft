@@ -67,6 +67,7 @@ mod drowned;
 mod enderman;
 mod fiery;
 mod golem;
+mod sulfur;
 mod witch;
 pub(crate) use cube::CubeGoals;
 pub(crate) use drowned::DrownedGoals;
@@ -176,6 +177,8 @@ pub(crate) enum G {
     UseSpell(u8),
     /// v1.2 Track 2: the iron golem's own goal `i` ([`golem`]).
     Golem(u8),
+    /// v1.2 Track 2c: the sulfur cube's own goal `i` ([`sulfur`]).
+    Sulfur(u8),
 }
 
 /// The target goals these tables register.
@@ -544,6 +547,15 @@ const IRON_GOLEM_SPECS: [Spec; 7] = [
 const IRON_GOLEM_T: [T; 5] = [T::DefendVillage, T::HurtBy, T::AngryPlayers, T::GolemEnemies, T::ResetAnger];
 const IRON_GOLEM_T_SPECS: [Spec; 5] =
     [spec(1, TARGET), spec(2, TARGET), spec(3, TARGET), spec(3, TARGET), spec(4, TARGET)];
+// v1.2 Track 2c: `AbstractCubeMob.registerGoals`, then
+// `SulfurCube.addBehaviourGoals` (its tempt goal's flags are `LOOK` only);
+// `addTargetingGoals` registers nothing.
+const SULFUR_CUBE: [G; 5] =
+    [G::CubeFloat, G::CubeDirection, G::CubeJumping, G::Sulfur(sulfur::TEMPT), G::Sulfur(sulfur::SEARCH)];
+const SULFUR_CUBE_SPECS: [Spec; 5] =
+    [every_tick(1, JUMP | MOVE), spec(4, LOOK), spec(5, JUMP | MOVE), spec(2, LOOK), spec(3, LOOK)];
+const SULFUR_CUBE_T: [T; 0] = [];
+const SULFUR_CUBE_T_SPECS: [Spec; 0] = [];
 
 const SKELETON_T: [T; 4] = [T::HurtBy, T::Players, T::Golems, T::BabyTurtles];
 const SKELETON_T_SPECS: [Spec; 4] = [spec(1, TARGET), spec(2, TARGET), spec(3, TARGET), spec(3, TARGET)];
@@ -583,6 +595,7 @@ fn table(kind: MobKind) -> Option<(&'static [G], &'static [Spec])> {
         K::Illusioner => (&ILLUSIONER, &ILLUSIONER_SPECS),
         K::Ravager => (&RAVAGER, &RAVAGER_SPECS),
         K::IronGolem => (&IRON_GOLEM, &IRON_GOLEM_SPECS),
+        K::SulfurCube => (&SULFUR_CUBE, &SULFUR_CUBE_SPECS),
         _ => return None,
     })
 }
@@ -605,6 +618,7 @@ fn targets(kind: MobKind) -> (&'static [T], &'static [Spec]) {
         K::Pillager | K::Evoker | K::Illusioner => (&ILLAGER_T, &ILLAGER_T_SPECS),
         K::Ravager => (&RAVAGER_T, &RAVAGER_T_SPECS),
         K::IronGolem => (&IRON_GOLEM_T, &IRON_GOLEM_T_SPECS),
+        K::SulfurCube => (&SULFUR_CUBE_T, &SULFUR_CUBE_T_SPECS),
         _ => (&SKELETON_T, &SKELETON_T_SPECS),
     }
 }
@@ -947,6 +961,11 @@ impl Mob {
         events: &mut Vec<EntityEvent>,
     ) -> (Option<DVec3>, f64) {
         let Some((slots, specs)) = table(self.kind) else { return (None, 0.0) };
+        // v1.2 Track 2c: a sulfur cube holding a block has no goals
+        // (`removeAllGoals`), and its move control does nothing.
+        if self.kind == MobKind::SulfurCube && self.sulfur_has_block() {
+            return (None, 0.0);
+        }
         if self.kind == MobKind::Creeper {
             self.creeper_swell(events);
             if self.dying.is_some() {
@@ -1503,6 +1522,7 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             G::CastSpell => self.m.casting_can_use(),
             G::UseSpell(k) => self.m.spell_can_use(k, ctx),
             G::Golem(g) => self.m.golem_can_use(world, ctx, self.rng, g),
+            G::Sulfur(g) => self.m.sulfur_goal_can_use(g, ctx),
         }
     }
 
@@ -1567,6 +1587,7 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             G::CastSpell => self.m.casting_can_use(),
             G::UseSpell(k) => self.m.spell_can_continue(k, ctx),
             G::Golem(g) => self.m.golem_can_continue(ctx, g),
+            G::Sulfur(g) => self.m.sulfur_goal_can_use(g, ctx),
         }
     }
 
@@ -1613,6 +1634,7 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             G::CastSpell => self.m.stop_navigation(),
             G::UseSpell(k) => self.m.spell_start(k, self.ctx, self.events),
             G::Golem(g) => self.m.golem_start(self.world, g),
+            G::Sulfur(_) => {}
         }
         // v1.2 Track 1: `MeleeAttackGoal.start` and
         // `RangedBowAttackGoal.start`: `setAggressive(true)`.
@@ -1636,6 +1658,7 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             G::RaidVillage => self.m.stop_village_walk(),
             G::WitchRanged => self.m.witch_ranged_stop(),
             G::Golem(g) => self.m.golem_stop(g),
+            G::Sulfur(g) => self.m.sulfur_goal_stop(g),
             G::RandomStroll => {
                 self.m.path_move = false;
                 if self.m.ai == Ai::Wander {
@@ -1764,6 +1787,7 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             G::CastSpell => self.m.casting_tick(ctx),
             G::UseSpell(k) => self.m.spell_tick(k, world, ctx, self.events),
             G::Golem(g) => self.m.golem_tick(g),
+            G::Sulfur(g) => self.m.sulfur_goal_tick(g, ctx),
         }
     }
 }

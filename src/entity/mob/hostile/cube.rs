@@ -81,9 +81,14 @@ impl Mob {
         self.size <= 1
     }
 
-    /// `canDealDamage`: a slime bigger than size 1; a magma cube of any size.
+    /// `canDealDamage`: a slime bigger than size 1; a magma cube of any
+    /// size; never a sulfur cube (v1.2 Track 2c).
     pub(super) fn cube_can_deal_damage(&self) -> bool {
-        self.kind == MobKind::MagmaCube || !self.cube_tiny()
+        match self.kind {
+            MobKind::MagmaCube => true,
+            MobKind::SulfurCube => false,
+            _ => !self.cube_tiny(),
+        }
     }
 
     /// `getAttackDamage`: the `attack_damage` attribute (the size), a magma
@@ -98,14 +103,14 @@ impl Mob {
     }
 
     /// `CubeMobMoveControl.setDirection`.
-    fn cube_set_direction(&mut self, y_rot: f32, aggressive: bool) {
+    pub(super) fn cube_set_direction(&mut self, y_rot: f32, aggressive: bool) {
         let c = self.cube_mut();
         c.y_rot = y_rot;
         c.aggressive = aggressive;
     }
 
     /// `CubeMobMoveControl.setWantedMovement`.
-    fn cube_set_wanted(&mut self, modifier: f64) {
+    pub(super) fn cube_set_wanted(&mut self, modifier: f64) {
         let c = self.cube_mut();
         c.speed_modifier = modifier;
         c.move_to = true;
@@ -157,15 +162,34 @@ impl Mob {
     /// and the move control heads that way, aggressively when it can hurt.
     pub(super) fn cube_attack_tick(&mut self, ctx: &Ctx) {
         if let Some((_, v)) = self.hostile_view(ctx) {
-            let to = v.pos - self.pos;
-            if to.with_y(0.0).length_squared() > 1e-12 {
-                let want = (to.z.atan2(to.x).to_degrees() as f32) - 90.0;
-                let r = rotlerp(self.yrot(), want, 10.0);
-                self.set_yrot(r);
-            }
+            self.cube_look_at(v.pos);
         }
         let (yrot, hurts) = (self.yrot(), self.cube_can_deal_damage());
         self.cube_set_direction(yrot, hurts);
+    }
+
+    /// `Mob.lookAt(entity, 10, 10)`: `yRot` turns at most 10 degrees
+    /// toward `at`.
+    pub(super) fn cube_look_at(&mut self, at: DVec3) {
+        let to = at - self.pos;
+        if to.with_y(0.0).length_squared() > 1e-12 {
+            let want = (to.z.atan2(to.x).to_degrees() as f32) - 90.0;
+            let r = rotlerp(self.yrot(), want, 10.0);
+            self.set_yrot(r);
+        }
+    }
+
+    /// v1.2 Track 2c: `registerGoals` after `removeAllGoals` (a sulfur
+    /// cube's body changed): the goals start afresh, the move control
+    /// keeps its state.
+    pub(crate) fn cube_goals_registered(&mut self) {
+        if self.hostile_goals().is_some() {
+            let c = &mut self.hostile_goals_mut().cube;
+            c.next_randomize = 0;
+            c.chosen = 0.0;
+            c.grow_tired = 0;
+        }
+        self.goals.sel = super::Selector::default();
     }
 
     /// `CubeMobRandomDirectionGoal.canUse`: no target, and on the ground,
@@ -351,7 +375,9 @@ impl Mob {
                     .map_or(0.0, |e| 0.1 * (f64::from(e.amplifier) + 1.0));
                 let extra = if self.kind == MobKind::MagmaCube { f64::from(f32::from(self.size) * 0.1) } else { 0.0 };
                 dm.y = f64::from(0.42_f32) * self.jump_factor(world) + boost + extra;
-                self.on_ground = false;
+                // v1.2 Track 2c: `jumpFromGround` leaves `onGround` alone,
+                // so the jump tick's travel takes the ground's speed (the
+                // hop's push); the move sets it again.
                 self.cube_mut().no_jump_delay = 10;
             }
         } else {

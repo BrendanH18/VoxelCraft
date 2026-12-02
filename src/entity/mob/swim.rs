@@ -210,6 +210,9 @@ impl Mob {
             // (`hostile::cube`); R12e: in water and lava too, with
             // `travelInFluid`.
             MobKind::Slime | MobKind::MagmaCube => self.alive(),
+            // v1.2 Track 2c: a sulfur cube without a block too
+            // (`SulfurCubeMobMoveControl`); with one, its ball physics.
+            MobKind::SulfurCube => self.alive() && !self.sulfur_has_block(),
             // R12e: a drowned in water: `DrownedMoveControl` and its
             // `travelInWater` (`hostile::drowned`); a dying one still
             // travels (`LivingEntity.aiStep` only stops its AI).
@@ -437,6 +440,10 @@ impl Mob {
 
     /// `Entity.getFluidJumpThreshold`: 0.4, or 0 with eyes below 0.4.
     pub(crate) fn fluid_jump_threshold(&self) -> f64 {
+        // v1.2 Track 2c: `SulfurCube.getFluidJumpThreshold`.
+        if self.kind == MobKind::SulfurCube {
+            return self.shape().height * 0.2;
+        }
         if self.eye_height() < 0.4 { 0.0 } else { 0.4 }
     }
 
@@ -518,7 +525,7 @@ impl Mob {
             MobKind::Blaze => self.blaze_tick(world, &mut dm, wish, speed),
             MobKind::Parrot => self.parrot_fly_tick(world, &mut dm, in_water, alive),
             MobKind::Rabbit => self.rabbit_hop_tick(world, &mut dm, in_water, alive),
-            MobKind::Slime | MobKind::MagmaCube => self.cube_tick(world, &mut dm, rng),
+            MobKind::Slime | MobKind::MagmaCube | MobKind::SulfurCube => self.cube_tick(world, &mut dm, rng),
             MobKind::Drowned => self.drowned_water_tick(world, &mut dm, alive),
             _ => {}
         }
