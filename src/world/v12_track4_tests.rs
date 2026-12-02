@@ -122,19 +122,24 @@ fn a_falling_block_lands_on_a_boat_and_drops() {
 #[test]
 fn concrete_powder_hardens_in_water_beside_a_boat() {
     use crate::color::DyeColor;
-    let mut w = world(false);
-    w.edit(IVec3::new(8, 130, 8), Block::STONE, false);
-    w.set_block(IVec3::new(8, 135, 8), Block::WATER);
-    // Two blocks a tick (terminal speed): from 136.5 its next move ends at 134.5, past
-    // the water cell, with the boat's box beside it in reach.
-    w.falling.push(FallingBlock::new(Block::concrete_powder(DyeColor::Red), DVec3::new(8.0, 140.5, 8.0), 40.0));
-    let beside = vec![(DVec3::new(9.2, 133.0, 7.8), DVec3::new(10.6, 133.5625, 9.2))];
-    for _ in 0..60 {
-        w.set_falling_solids(beside.clone());
-        w.tick_falling(0.05);
+    // Two blocks a tick (terminal speed): from 136.5 its next move ends at
+    // 134.5, past the water cell, with the boat's box in reach.
+    // Beside the column, and with its edge just inside it (review round 2:
+    // then the entity-aware mover runs, and clips its move for water as
+    // Java's `FallingBlockEntity.tick` does).
+    for min_x in [9.2, 8.98] {
+        let mut w = world(false);
+        w.edit(IVec3::new(8, 130, 8), Block::STONE, false);
+        w.set_block(IVec3::new(8, 135, 8), Block::WATER);
+        w.falling.push(FallingBlock::new(Block::concrete_powder(DyeColor::Red), DVec3::new(8.0, 140.5, 8.0), 40.0));
+        let beside = vec![(DVec3::new(min_x, 133.0, 7.8), DVec3::new(min_x + 1.4, 133.5625, 9.2))];
+        for _ in 0..60 {
+            w.set_falling_solids(beside.clone());
+            w.tick_falling(0.05);
+        }
+        assert!(w.falling.is_empty());
+        assert_eq!(w.get_block(IVec3::new(8, 135, 8)), Some(Block::concrete(DyeColor::Red)), "boat from x {min_x}");
     }
-    assert!(w.falling.is_empty());
-    assert_eq!(w.get_block(IVec3::new(8, 135, 8)), Some(Block::concrete(DyeColor::Red)));
 }
 
 /// `HoneyBlock.entityInside` for a falling block: one off the grid, its box

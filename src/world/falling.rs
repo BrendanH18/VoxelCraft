@@ -670,6 +670,7 @@ impl World {
             ..crate::physics::CollisionContext::entity(feet.y, 0.0, false)
         };
         let delta = vel * dt;
+        let start = feet;
         // v1.2 Track 4 (PLY-02c): `Entity.collide` meets the boxes of the
         // entities it collides with too (boats, living shulkers, still
         // happy ghasts).
@@ -688,8 +689,20 @@ impl World {
         if f.side.length_squared() < 1.0e-10 {
             f.side = DVec3::ZERO;
         }
-        let cell = feet.floor().as_ivec3();
-        let here = self.get_block(cell);
+        let mut cell = feet.floor().as_ivec3();
+        let mut here = self.get_block(cell);
+        // `FallingBlockEntity.tick`: concrete powder moving over a block a
+        // tick clips its move (`ClipContext.Fluid.SOURCE_ONLY`) and lands
+        // in the first water it crossed (v1.2 integration, review S3).
+        if f.block.concrete_powder_color().is_some() && (vel / 20.0).length_squared() > 1.0 {
+            let steps = ((feet - start).length() * 8.0).ceil().max(1.0) as u32;
+            if let Some((c, b)) = (1..=steps)
+                .map(|i| start.lerp(feet, f64::from(i) / f64::from(steps)).floor().as_ivec3())
+                .find_map(|c| self.get_block(c).filter(|b| b.is_water()).map(|b| (c, b)))
+            {
+                (cell, here) = (c, Some(b));
+            }
+        }
         if here == Some(super::frog_blocks::FROGSPAWN) {
             self.edit(cell, Block::AIR, false);
         }
