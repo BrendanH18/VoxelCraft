@@ -1625,18 +1625,23 @@ here), leave the rest unregistered; the integrator makes appended
 orderings (sound cues, particle kinds, entity kinds) contiguous in landing
 order.
 
+The tracks merged in the order 5, 6, 4, 1, 3, 2, 10, 7, 2c, 2b, 8, 9
+(2026-12-02), so the appended cues run `HorseArmorUnequip`,
+`LlamaCarpetUnequip`, then `HostileSplash`. Each track's record names what
+it used, copied below.
+
 | Block states | Item IDs | Texture layers | Track |
 | --- | --- | --- | --- |
-| — | — | — | 1. Illager AI |
-| — | — | — | 2. Other mob AI |
-| — | — | — | 3. Ground movement |
-| — | 2200–2204 | — | 4. Collisions and physics |
-| — | — | — | 5. LAN, controller and respawn |
-| 31776–31903 | 2205–2219 | 4416–4479 | 6. Blocks, storage and villages |
-| — | 2220–2229 | 4732–4799, 32 × 32 page layers 26–41 | 7. Sounds, particles, poses and rules |
-| 31364–31775 | 2230–2239 | 4384–4415 | 8. Block states |
-| — | — | 4800–4831 | 9. Chunk mesh: Biome Blend and quarter light |
-| — | 2240–2244 | 4832–5119, 32 × 32 page layers 42–105 | 10. Textured mob renderer |
+| — | — | — | 1. Illager AI (used none) |
+| — | — | — | 2. Other mob AI, with follow-ups 2b and 2c (used none) |
+| — | — | — | 3. Ground movement (used none) |
+| — | 2200–2204 | — | 4. Collisions and physics (used none) |
+| — | — | — | 5. LAN, controller and respawn (used none) |
+| 31776–31903 | 2205–2219 | 4416–4479 | 6. Blocks, storage and villages (used states 31776–31787, hung bells: ceiling, single wall, double wall × four facings; layers 4416–4417, the conduit shell; appended the `HorseArmorUnequip` and `LlamaCarpetUnequip` cues and baked faces 4204–4271) |
+| — | 2220–2229 | 4732–4799, 32 × 32 page layers 26–41 | 7. Sounds, particles, poses and rules (used layers 4732–4747, the skin in 16 tiles; appended the `HostileSplash` cue and particle kinds `SquidInk` 36, `GlowSquidInk` 37 and `Gust` 38) |
+| 31364–31775 | 2230–2239 | 4384–4415 | 8. Block states (used states 31364–31600: vines 31364 + face mask, kelp ages 31396–31420, cave vine ages 31421–31470, snowy podzol 31471 and mycelium 31472, beds with facing 31473–31600; the `J_VINE_STATES` faces after Track 6's) |
+| — | — | 4800–4831 | 9. Chunk mesh: Biome Blend and quarter light (used none) |
+| — | 2240–2244 | 4832–5119, 32 × 32 page layers 42–105 | 10. Textured mob renderer (used none: its art is a separate 1024 × 512 mob atlas) |
 | 31232–31263, 31904–32767 | 2245–2299 | 5120–8191, 32 × 32 page layers 106 up | Integrator |
 
 ## Assessment branch ID reservations
