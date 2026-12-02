@@ -144,3 +144,39 @@ fn a_conduits_target_survives_a_reload() {
     t.load_conduits(r#"{"version":1,"conduits":[],"targets":[[8,100,8,77]]}"#);
     assert!(t.conduit(p).is_none());
 }
+
+/// v1.1 Track 7 (GEN-05e): the wind runs Java's 22 frames of 3 ticks
+/// (`wind.png.mcmeta`), frame 0 on the R8c layers and the other 21 of each
+/// wind on Track 7's 4480–4731, every frame drawn and each its own, the
+/// loop closing.
+#[test]
+fn the_wind_runs_javas_22_frames() {
+    assert_eq!((wind_frame(0), wind_frame(2), wind_frame(3), wind_frame(65), wind_frame(66)), (0, 0, 1, 21, 0));
+    assert_eq!(WIND_FRAMES_END, 4732);
+    let frame = |vertical: bool, f: u16| -> Vec<[u8; 4]> {
+        WIND_USED_TILES
+            .iter()
+            .map(|&t| wind_layer(vertical, f, t))
+            .flat_map(|l| (0..256).map(move |i| (l, i % 16, i / 16)))
+            .map(|(l, x, y)| if l >= WIND_FRAMES_TEX { wind_frame_pixel(l, x, y) } else { pixel(l, x, y) })
+            .collect()
+    };
+    let mut layers = std::collections::BTreeSet::new();
+    for vertical in [false, true] {
+        let frames: Vec<_> = (0..WIND_FRAMES).map(|f| frame(vertical, f)).collect();
+        for (f, texels) in frames.iter().enumerate() {
+            assert!(texels.iter().any(|p| p[3] >= 128), "frame {f} draws gusts");
+            assert!(frames[..f].iter().all(|g| g != texels), "frame {f} repeats an earlier one");
+        }
+        for f in 0..WIND_FRAMES {
+            for &t in &WIND_USED_TILES {
+                layers.insert(wind_layer(vertical, f, t));
+            }
+            // The unused tiles stay frame 0's, which is clear.
+            assert_eq!(wind_layer(vertical, f, 0), wind_layer(vertical, 0, 0));
+        }
+    }
+    // Every frame layer of Track 7's range is used once.
+    let new: Vec<_> = layers.iter().copied().filter(|&l| l >= WIND_FRAMES_TEX).collect();
+    assert_eq!(new, (WIND_FRAMES_TEX..WIND_FRAMES_END).collect::<Vec<_>>());
+}

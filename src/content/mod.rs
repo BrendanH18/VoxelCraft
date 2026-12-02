@@ -4,6 +4,7 @@ use crate::{item::Item, world::block::Block};
 
 pub mod advanced_tooltip;
 pub mod banner_patterns;
+pub mod big_art;
 pub mod block_item_sprites;
 pub mod books;
 pub mod bundle;

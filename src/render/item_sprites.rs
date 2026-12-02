@@ -558,6 +558,38 @@ pub fn pixel(sprite: Sprite, x: usize, y: usize) -> Rgba {
                 (k == 0 && s.abs() <= 11).then_some(tint([225, 225, 225], 0.95))
             }
         }
+        Sprite::BowPulling(stage) => {
+            // v1.1 Track 7: the bow drawn back (`bow_pulling_0` to `_2`):
+            // the limbs bend further and the string is pulled from the
+            // grip's side toward the bottom right, an arrow nocked on it
+            // along the diagonal, its head past the grip.
+            let pull = [3.0, 4.0, 5.0][usize::from(stage.min(2))];
+            let reach = 11.0 - f32::from(stage);
+            let bend = |s: f32| (7.5 + f32::from(stage) * 0.5) * (1.0 - (s / reach).powi(2));
+            let limb = |x: i32, y: i32| {
+                let (s, k) = ((x - y) as f32, (15 - (x + y)) as f32);
+                s.abs() <= reach && (k - bend(s)).abs() <= 1.0
+            };
+            let (s, k) = ((x - y) as f32, (15 - (x + y)) as f32);
+            let grip = s.abs() <= 1.0 && (k - bend(s)).abs() <= 1.0;
+            let string = s.abs() <= reach && (k + pull * (1.0 - s.abs() / reach)).abs() <= 0.5;
+            let shaft = s == 0.0 && (-pull..=10.0).contains(&k);
+            let head = (10.0..=13.0).contains(&k) && s.abs() <= (13.0 - k) / 2.0 + 0.1;
+            let fletch = s.abs() == 1.0 && (-pull..=-pull + 3.0).contains(&k);
+            if head {
+                Some(tint([160, 160, 166], if s < 0.0 { 1.1 } else { 0.9 }))
+            } else if shaft {
+                Some(tint(HANDLE, if k < 7.0 { 1.0 } else { 1.1 }))
+            } else if fletch {
+                Some(tint([235, 235, 235], if (x + y) % 2 == 0 { 1.0 } else { 0.8 }))
+            } else if grip {
+                Some(tint(HANDLE_DARK, 1.0))
+            } else if limb(x, y) {
+                shaded(&limb, x, y, HANDLE, 0.05)
+            } else {
+                string.then_some(tint([225, 225, 225], 0.95))
+            }
+        }
         Sprite::Cushion(c) => {
             // A plump square seen slightly from above: rounded corners, a
             // button in the middle and a seam round the edge.
@@ -606,7 +638,7 @@ pub fn pixel(sprite: Sprite, x: usize, y: usize) -> Rgba {
                 Some(tint([232, 188, 52], 1.0))
             }
         }
-        Sprite::Crossbow { .. } | Sprite::CrossbowFirework => {
+        Sprite::Crossbow { .. } | Sprite::CrossbowFirework | Sprite::CrossbowPulling(_) => {
             // A stock along the diagonal with a bowed limb across its top end.
             // `s` runs along the stock toward the top right, `k` across it.
             let rocket = sprite == Sprite::CrossbowFirework;
@@ -617,7 +649,12 @@ pub fn pixel(sprite: Sprite, x: usize, y: usize) -> Rgba {
                 k.abs() <= 7.0 && (s - (4.0 + 0.07 * k * k)).abs() <= 0.8
             };
             let stock = |x: i32, y: i32| (x + y - 15).abs() <= 1 && (x - y).abs() <= 9;
-            let string = if loaded {
+            let string = if let Sprite::CrossbowPulling(stage) = sprite {
+                // v1.1 Track 7: `crossbow_pulling_0` to `_2`: the string
+                // drawn back down the stock a stage at a time, unloaded.
+                let apex = [1.5, -0.5, -2.5][usize::from(stage.min(2))];
+                k.abs() <= 6.0 && (s - (apex + (4.0 - apex) / 6.0 * k.abs())).abs() <= 0.6
+            } else if loaded {
                 k.abs() <= 6.0 && (s - (-3.0 + 1.17 * k.abs())).abs() <= 0.6
             } else {
                 k.abs() <= 6.0 && (s - 3.0).abs() <= 0.5
@@ -942,6 +979,32 @@ pub fn pixel(sprite: Sprite, x: usize, y: usize) -> Rgba {
                 Some([245, 250, 255, 255])
             } else if body {
                 Some(tint(liquid, 1.15 - (py - 7.0) / 14.0))
+            } else {
+                None
+            }
+        }
+        Sprite::LingeringBottle(liquid) => {
+            // v1.1 Track 7: a squat flask under a flared lip, banded round
+            // its shoulder, the liquid (Java's tinted `potion_overlay`)
+            // filling its round body.
+            let (px, py) = centre(x, y);
+            let d = (px - 8.0).powi(2) + (py - 10.5).powi(2);
+            let body = d <= 32.0;
+            let lip = (5..=10).contains(&x) && y == 2;
+            let neck = (6..=9).contains(&x) && (3..=4).contains(&y);
+            let rim = body && d > 22.0;
+            let band = body && y == 7;
+            let glint = (5..=6).contains(&x) && (9..=11).contains(&y);
+            if lip {
+                Some(tint([196, 208, 222], if x == 5 { 1.15 } else { 0.9 }))
+            } else if neck {
+                Some(tint([210, 225, 240], if x == 6 { 1.1 } else { 0.85 }))
+            } else if rim || band {
+                Some(tint([182, 196, 214], if x + y < 15 { 1.12 } else { 0.78 }))
+            } else if body && glint {
+                Some([245, 250, 255, 255])
+            } else if body {
+                Some(tint(liquid, 1.15 - (py - 7.5) / 14.0))
             } else {
                 None
             }
@@ -1315,7 +1378,8 @@ pub fn pixel(sprite: Sprite, x: usize, y: usize) -> Rgba {
             }
         }
         Sprite::Clock => compass_face(0, 64, x, y, [236, 214, 150], [250, 196, 48]),
-        Sprite::Arrow | Sprite::TippedArrow | Sprite::SpectralArrow => {
+        // v1.1 Track 7: a tipped arrow's head takes its potion's colour.
+        Sprite::Arrow | Sprite::TintedArrow(_) | Sprite::SpectralArrow => {
             let head = |x: i32, y: i32| {
                 let (u, v) = (x + y, x - y);
                 (6..=11).contains(&v) && (u - 15).abs() <= (12 - v) / 2
@@ -1329,7 +1393,7 @@ pub fn pixel(sprite: Sprite, x: usize, y: usize) -> Rgba {
                 x,
                 y,
                 match sprite {
-                    Sprite::TippedArrow => [162, 99, 181],
+                    Sprite::TintedArrow(c) => c,
                     Sprite::SpectralArrow => [246, 206, 72],
                     _ => [160, 160, 160],
                 },

@@ -32,7 +32,8 @@ pub struct Hand {
     pub eating: f32,
     pub sky_light: f32,
     pub block_light: f32,
-    /// Compass or clock frame. Absent for every other item.
+    /// Compass or clock frame, or a drawn bow's or crossbow's pulling
+    /// sprite (v1.1 Track 7). Absent for every other item.
     pub icon: Option<u16>,
     pub tint: Option<[u8; 4]>,
     pub map: Option<Box<crate::world::maps::MapData>>,

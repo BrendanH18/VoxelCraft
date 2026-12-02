@@ -614,8 +614,8 @@ impl Game {
         // (`ItemInHandRenderer.renderHandsWithItems`), raised.
         // v1.0 second gap round R5: the off-hand's own swing, height and
         // draw, and the stack it shows until it is lowered out of view.
-        let (shown, swing, equip, draw_ticks) =
-            hand.off.take().map_or((None, 0.0, 0.0, None), |o| (o.stack, o.swing, o.equip, o.draw_ticks));
+        let (shown, swing, equip, draw_ticks, pull_icon) =
+            hand.off.take().map_or((None, 0.0, 0.0, None, None), |o| (o.stack, o.swing, o.equip, o.draw_ticks, o.icon));
         let charge_ticks = hand.charge_ticks;
         hand.off = shown.filter(|_| hand.off_map.is_none()).map(|off| {
             Box::new(crate::render::hand::Hand {
@@ -623,6 +623,8 @@ impl Game {
                 equip,
                 draw_ticks,
                 charge_ticks,
+                // v1.1 Track 7: its drawn bow's or crossbow's pulling sprite.
+                icon: pull_icon,
                 item: Some(off.item),
                 block: voxelcraft::world::copper_golem_statue::item_model(off),
                 sky_light: hand.sky_light,
@@ -645,7 +647,7 @@ impl Game {
         dial: crate::item::Dial,
         mut hand: crate::render::hand::Hand,
     ) -> crate::render::hand::Hand {
-        hand.icon = hand.item.and_then(|item| item.dial_layer(dial));
+        hand.icon = hand.item.and_then(|item| item.dial_layer(dial)).or(hand.icon);
         hand
     }
 
@@ -653,7 +655,7 @@ impl Game {
         dial: crate::item::Dial,
         mut look: crate::entity::model::PlayerAppearance,
     ) -> crate::entity::model::PlayerAppearance {
-        look.held_icon = look.held.and_then(|item| item.dial_layer(dial));
+        look.held_icon = look.held.and_then(|item| item.dial_layer(dial)).or(look.held_icon);
         look
     }
 

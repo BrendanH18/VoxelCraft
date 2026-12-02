@@ -87,24 +87,20 @@ pub const SMALL_DRIPLEAF_STEM_BOTTOM: u16 = SCAFFOLD_SIDE + 15;
 pub const PROPAGULE_HANGING: u16 = SCAFFOLD_SIDE + 16;
 /// v1.0 second gap round R6b: 26.3's sign textures (`<wood>_sign`,
 /// `<wood>_hanging_sign`) for each of the thirteen woods in
-/// `world::wood::Kind` order, standing then hanging ([`sign_layer`]), laid
-/// out as the sign models sample them (Java's are 32 × 32; these are the
-/// game's 16).
+/// `world::wood::Kind` order, standing then hanging, laid out as the sign
+/// models sample them at half of Java's 32 × 32. v1.1 Track 7 draws signs
+/// from the 32 × 32 page instead ([`super::big_art::sign_layer`]); these
+/// 26 layers are no longer drawn and stay in the array (free to reuse).
 pub const SIGNS: u16 = SCAFFOLD_SIDE + 17;
 /// v1.0 second gap round R6b: the vault's top while it ejects
 /// (`vault_top_ejecting`, `_ominous`): the game's top with its slot lit.
 pub const VAULT_TOP_EJECTING: u16 = SIGNS + 26;
 pub const TEX_END: u16 = VAULT_TOP_EJECTING + 2;
 
-/// The layer of a wood's sign (`hanging` for the hanging sign's).
-pub const fn sign_layer(wood: u8, hanging: bool) -> u16 {
-    SIGNS + wood as u16 * 2 + hanging as u16
-}
-
 /// The woods' plank and stripped-log colours, in `world::wood::Kind`
 /// order (oak, spruce, birch, jungle, acacia, dark oak, mangrove, cherry,
 /// pale oak, bamboo, crimson, warped, poplar).
-const WOOD: [([u8; 3], [u8; 3]); 13] = [
+pub(crate) const WOOD: [([u8; 3], [u8; 3]); 13] = [
     ([168, 134, 82], [178, 144, 88]),
     ([114, 84, 48], [124, 94, 56]),
     ([196, 178, 122], [204, 186, 130]),

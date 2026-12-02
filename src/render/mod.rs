@@ -645,14 +645,22 @@ fn blocks_layout_entries() -> Vec<wgpu::BindGroupLayoutEntry> {
         texture_entry(2),
     ];
     layout_entries.extend((1..tex::PAGES).map(|page| texture_entry(page as u32 + 2)));
+    // v1.1 Track 7: the 32 × 32 page.
+    layout_entries.push(texture_entry(BIG_BINDING));
     layout_entries
 }
 
-/// The block texture pages and item icons that `blocks_bg` binds.
+/// v1.1 Track 7: `blocks_bg`'s binding of the 32 × 32 page (`big` in
+/// `block_model.wgsl` and `overlay.wgsl`), after the block pages.
+const BIG_BINDING: u32 = tex::PAGES as u32 + 2;
+
+/// The block texture pages, item icons and the 32 × 32 page that
+/// `blocks_bg` binds.
 struct BlockTextures {
     layout: wgpu::BindGroupLayout,
     pages: Vec<wgpu::TextureView>,
     items: wgpu::TextureView,
+    big: wgpu::TextureView,
 }
 
 impl BlockTextures {
@@ -679,6 +687,10 @@ impl BlockTextures {
             binding: page as u32 + 2,
             resource: wgpu::BindingResource::TextureView(self.pages.get(page).unwrap_or(&self.pages[0])),
         }));
+        entries.push(wgpu::BindGroupEntry {
+            binding: BIG_BINDING,
+            resource: wgpu::BindingResource::TextureView(&self.big),
+        });
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("blocks"),
             layout: &self.layout,
@@ -828,12 +840,22 @@ impl Renderer {
             textures::item_layers(),
             textures::generate_item_mips(),
         );
+        // v1.1 Track 7: the 32 × 32 page (sign art), 26 layers.
+        let big_view = Self::create_sized_texture_array(
+            &device,
+            &queue,
+            "32 x 32 textures",
+            voxelcraft::content::big_art::SIZE as u32,
+            voxelcraft::content::big_art::LAYERS,
+            textures::generate_big_mips(),
+        );
         let layout_entries = blocks_layout_entries();
         let blocks_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("blocks layout"),
             entries: &layout_entries,
         });
-        let block_textures = BlockTextures { layout: blocks_layout.clone(), pages: block_views, items: items_view };
+        let block_textures =
+            BlockTextures { layout: blocks_layout.clone(), pages: block_views, items: items_view, big: big_view };
         let mipmap_levels = textures::MIP_LEVELS - 1;
         let blocks_bg = block_textures.bind_group(&device, mipmap_levels);
 
@@ -1589,11 +1611,23 @@ impl Renderer {
         layers: u32,
         mips: Vec<Vec<u8>>,
     ) -> wgpu::TextureView {
-        let size = textures::SIZE as u32;
+        Self::create_sized_texture_array(device, queue, label, textures::SIZE as u32, layers, mips)
+    }
+
+    /// A `size` x `size` texture array of `layers` layers with the given
+    /// mip levels (v1.1 Track 7: the 32 × 32 page is the second size).
+    fn create_sized_texture_array(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        label: &str,
+        size: u32,
+        layers: u32,
+        mips: Vec<Vec<u8>>,
+    ) -> wgpu::TextureView {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
             size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: layers },
-            mip_level_count: textures::MIP_LEVELS,
+            mip_level_count: mips.len() as u32,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
@@ -2278,6 +2312,33 @@ mod tests {
                     .unwrap_or_else(|e| panic!("{name}, paged={paged:?}: {}", e.emit_to_string(&source)));
             }
         }
+    }
+
+    /// v1.1 Track 7: the shaders that sample the 32 × 32 page bind it where
+    /// `blocks_bg` puts it and address it from `tex::BIG_BASE`, past every
+    /// item icon; the item array still fits an Apple GPU's 2048 layers.
+    #[test]
+    fn the_32_page_is_bound_and_addressed_as_the_shaders_expect() {
+        for (name, source) in [
+            ("block_model", include_str!("shaders/block_model.wgsl")),
+            ("overlay", include_str!("shaders/overlay.wgsl")),
+        ] {
+            assert!(source.contains(&format!("@group(1) @binding({BIG_BINDING}) var big:")), "{name}");
+            let base = tex::BIG_BASE;
+            assert!(
+                source.contains(&format!("const BIG_BASE: u32 = {base}u;"))
+                    || source.contains(&format!("const BIG_BASE: i32 = {base};")),
+                "{name}"
+            );
+        }
+        let entries = blocks_layout_entries();
+        assert!(entries.iter().any(|e| e.binding == BIG_BINDING));
+        assert_eq!(entries.len(), tex::PAGES + 3);
+        assert!(tex::ITEM_BASE as u32 + textures::item_layers() <= tex::BIG_BASE as u32);
+        assert!(textures::item_layers() <= 2048, "{} item layers", textures::item_layers());
+        let mips = textures::generate_big_mips();
+        assert_eq!(mips.len() as u32, voxelcraft::content::big_art::MIP_LEVELS);
+        assert_eq!(mips.iter().map(Vec::len).sum::<usize>(), voxelcraft::content::big_art::gpu_bytes());
     }
 
     /// v1.0 R17b: the UI's specialization, which writes sRGB values for
