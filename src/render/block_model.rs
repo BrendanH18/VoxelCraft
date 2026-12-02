@@ -184,7 +184,18 @@ fn model_vertices(
         if let Some((facing, ..)) = crate::world::utilities::decorated_pot_of(m.block)
             && let Some(voxelcraft::inventory::components::Payload::Pot(d)) = m.patterns.map(|p| p.get())
         {
-            quad_vertices(out, m, &crate::world::utilities::pots::sherd_quads(facing, d), min);
+            let mut quads = crate::world::utilities::pots::sherd_quads(facing, d);
+            // v1.2 Track 6: a wobbling pot's sides turn with it.
+            if m.yaw != 0.0 {
+                let (sin, cos) = m.yaw.sin_cos();
+                let turn = |p: Vec3| Vec3::new(p.x * cos - p.z * sin, p.y, p.x * sin + p.z * cos);
+                let about = Vec3::new(0.5, 0.0, 0.5);
+                for q in &mut quads {
+                    q.corners = q.corners.map(|c| about + turn(c - about));
+                    q.normal = turn(q.normal);
+                }
+            }
+            quad_vertices(out, m, &quads, min);
             return;
         }
         if let (Some(lid), Some(s)) = (m.lid, crate::world::shulker_box::decode(m.block)) {

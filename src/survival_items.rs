@@ -91,6 +91,15 @@ pub fn use_animal_target(
         }
         return true;
     }
+    // v1.2 Track 6 (FOO-04c): then `Mob.attemptToShearEquipment` on mounts.
+    if held.is_some_and(|s| s.item == Item::SHEARS)
+        && entities.shear_mount_gear(index, owner, player.sneaking, creative)
+    {
+        if !creative {
+            inventory.wear(slot, 1);
+        }
+        return true;
+    }
     if held.is_some_and(|s| entities.feed_tadpole(index, s.item, world)) {
         if !creative {
             inventory.take_one(slot);

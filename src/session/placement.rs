@@ -344,6 +344,8 @@ impl PlayerSession {
                         head.ok_or("block cannot survive here")?
                     } else if let Some(mounted) = crate::world::copper::placed(raw, &ctx, |c| world.get_block(c))
                         .or_else(|| crate::world::mount_states::placed(raw, &ctx, |c| world.get_block(c)))
+                        // v1.2 Track 6: bells' floor, ceiling and wall attachments.
+                        .or_else(|| crate::world::bell_states::placed(raw, &ctx, |c| world.get_block(c)))
                     {
                         mounted.ok_or("block cannot survive here")?
                     } else {

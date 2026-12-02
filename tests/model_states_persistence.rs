@@ -230,3 +230,68 @@ fn dripleaf_states_worker() {
         assert_eq!(model_states::small_dripleaf_of(ob::SMALL_DRIPLEAF_TOP), Some((Facing::North, true, false)));
     }
 }
+
+/// v1.2 Track 6 (BLD-05c): bells of every attachment and facing, hung in a
+/// stone frame (a ceiling above, walls beside), as they were placed.
+fn bells() -> Vec<(IVec3, Block)> {
+    use voxelcraft::world::bell_states::{Attach, state};
+    let mut out = Vec::new();
+    for (i, attach) in Attach::ALL.into_iter().enumerate() {
+        for (j, facing) in Facing::ALL.into_iter().enumerate() {
+            out.push((IVec3::new(1 + j as i32 * 3, Y, 1 + i as i32 * 3), state(attach, facing)));
+        }
+    }
+    out
+}
+
+#[test]
+fn bell_attachments_survive_a_process_restart() {
+    let path = std::env::temp_dir().join(format!(
+        "voxelcraft-bell-states-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    for phase in ["write", "read"] {
+        let result = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "bell_states_worker", "--nocapture"])
+            .env("VOXELCRAFT_BELL_STATES_DIR", &path)
+            .env("VOXELCRAFT_BELL_STATES_PHASE", phase)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{phase}: {}\n{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    std::fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn bell_states_worker() {
+    let Ok(path) = std::env::var("VOXELCRAFT_BELL_STATES_DIR") else { return };
+    let storage = Storage::new(path);
+    let _lock = storage.lock().unwrap();
+    let mut world = World::new_remote(Arc::new(Generator::new(7)), 2);
+    if std::env::var("VOXELCRAFT_BELL_STATES_PHASE").unwrap() == "write" {
+        world.receive_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)));
+        for (p, b) in bells() {
+            world.set_block(p, b);
+            assert_eq!(world.get_block(p), Some(b));
+        }
+        storage
+            .save(&LevelInfo { seed: 7, player: None, props: Default::default() }, &world.modified_chunks())
+            .unwrap();
+    } else {
+        for (pos, data) in storage.load_chunks().unwrap() {
+            world.receive_chunk(pos, data);
+        }
+        for (p, b) in bells() {
+            let got = world.get_block(p).unwrap();
+            assert_eq!(got, b, "at {p}");
+            assert_eq!(got.base(), Block::BELL);
+            assert_eq!(voxelcraft::world::bell_states::decode(got), voxelcraft::world::bell_states::decode(b));
+        }
+    }
+}

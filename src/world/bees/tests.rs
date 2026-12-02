@@ -570,3 +570,66 @@ fn a_dispenser_leaves_bees_in_at_night_and_in_rain() {
     assert_eq!(e.mobs.len(), 1);
     assert!(e.mobs[0].bee.unwrap().nectar, "BEE_RELEASED keeps the nectar");
 }
+
+/// v1.2 Track 6 (FOO-01b): `BeehiveBlock.onExplosionHit` breaks the hive,
+/// letting its bees out (`EMERGENCY`), then calls `angerNearbyBees`: every
+/// bee in the box without a target, those just let out included, takes a
+/// player in the box. The pending anger survives a save.
+#[test]
+fn an_explosion_angers_the_hives_bees() {
+    let mut w = world();
+    w.set_block(P, block(false, Facing::South, 0));
+    let mut h = HiveItem::default();
+    h.bees[0] = Some(occupant(false, 0));
+    h.bees[1] = Some(occupant(true, 0));
+    w.beehives.hives.insert(P.to_array(), h);
+    let mut e = Entities::new(31);
+    e.spawn(MobKind::Bee, P.as_dvec3() + glam::DVec3::new(3.0, 0.0, 0.0));
+    let (lo, hi) = beside();
+    e.set_bee_box_players(vec![(PlayerId::HOST, lo, hi)]);
+    w.detonate(&[P], 4.0, true, true, false);
+    assert_eq!(w.get_block(P), Some(Block::AIR));
+    assert_eq!(w.beehives.angered, [(2, P)], "after the two bees it let out");
+    // Through a save before the next tick.
+    let saved = w.beehives_to_string();
+    let mut loaded = world();
+    loaded.load_beehives(&saved);
+    assert_eq!((loaded.beehives.released.len(), loaded.beehives.angered.clone()), (2, vec![(2, P)]));
+    loaded.tick_beehives(&mut e, 0.05, &ctx());
+    assert_eq!(e.mobs.len(), 3);
+    for m in &e.mobs {
+        assert_eq!(m.bee_target_player(), Some(PlayerId::HOST), "every bee in the box");
+    }
+    assert!(loaded.beehives.angered.is_empty());
+}
+
+/// v1.2 Track 6 (FOO-01b): a wind burst's `TRIGGER_BLOCK` breaks nothing,
+/// but `onExplosionHit` still angers the bees round a hive it reaches.
+#[test]
+fn a_wind_burst_angers_bees_without_breaking_the_hive() {
+    let mut w = world();
+    let hive_block = block(true, Facing::South, 0);
+    w.set_block(P, hive_block);
+    let mut e = Entities::new(32);
+    e.spawn(MobKind::Bee, P.as_dvec3() + glam::DVec3::new(2.0, 0.0, 0.0));
+    let (lo, hi) = beside();
+    e.set_bee_box_players(vec![(PlayerId::HOST, lo, hi)]);
+    let burst = crate::entity::wind::WindBurst {
+        center: P.as_dvec3() + glam::DVec3::new(0.5, 1.2, 0.5),
+        radius: 1.2,
+        knockback: 1.22,
+        resets_fall: true,
+        owner: Some(PlayerId::HOST),
+    };
+    w.wind_trigger(&burst);
+    assert_eq!(w.get_block(P), Some(hive_block));
+    assert_eq!(w.beehives.angered, [(0, P)]);
+    w.tick_beehives(&mut e, 0.05, &ctx());
+    assert_eq!(e.mobs[0].bee_target_player(), Some(PlayerId::HOST));
+    // Nobody in the box: nothing to anger.
+    let mut e = Entities::new(33);
+    e.spawn(MobKind::Bee, P.as_dvec3() + glam::DVec3::new(2.0, 0.0, 0.0));
+    w.hive_hit_by_explosion(P);
+    w.tick_beehives(&mut e, 0.05, &ctx());
+    assert_eq!(e.mobs[0].bee_target_player(), None);
+}

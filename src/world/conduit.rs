@@ -56,6 +56,27 @@ pub const TEX_END: u16 = 1010;
 // Inside Track F's reservations: states 30848–30975, layers 989–1028.
 const _: () = assert!(FIRST >= 30848 && LAST <= 30975 && SHELL_TEX >= 989 && TEX_END <= 1029);
 
+/// v1.2 Track 6 (GEN-05e): `ConduitRenderer.SHELL_TEXTURE`
+/// (`entity/conduit/base`, 32 × 16) in Java's `createShellLayer` box
+/// layout, cut into two 16 × 16 layers row by row, on Track 6's layers
+/// 4416–4479; original art, each face the middle of [`SHELL_TEX`]'s.
+pub const SHELL_BASE_TEX: u16 = 4416;
+pub const SHELL_BASE_TEX_END: u16 = SHELL_BASE_TEX + 2;
+const _: () = assert!(SHELL_BASE_TEX >= 4416 && SHELL_BASE_TEX_END <= 4480);
+
+/// A texel of the shell's 32 × 16 texture: the six 6 × 6 faces of
+/// `addBox(-3, -3, -3, 6, 6, 6)` at `texOffs(0, 0)` (the top row's two at
+/// 6 and 12, the sides along 0..24 below them), each the middle 6 × 6 of
+/// the block art; clear elsewhere.
+pub fn shell_base_pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
+    let u = x + 16 * usize::from(layer.saturating_sub(SHELL_BASE_TEX));
+    let used = if y < 6 { (6..18).contains(&u) } else { y < 12 && u < 24 };
+    if !used {
+        return [0; 4];
+    }
+    pixel(SHELL_TEX, 5 + u % 6, 5 + y % 6)
+}
+
 /// v1.1 Track 7: Java's `wind.png` and `wind_vertical.png` are 22 frames
 /// of 64 × 32 (`wind.png.mcmeta`: `frametime` 3, `height` 32, no
 /// interpolation); frame 0 is [`WIND_TEX`] and [`WIND_VERTICAL_TEX`], and

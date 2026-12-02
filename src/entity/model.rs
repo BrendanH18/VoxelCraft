@@ -1937,8 +1937,11 @@ pub fn build(
         // Zombie villagers wear their armor on `ZombieVillagerModel`'s
         // humanoid parts (v1.0 gap Track 7e: the adult). Zombified piglins
         // wear it as piglins do (`ZOMBIFIED_PIGLIN_ARMOR`).
+        // v1.2 Track 6: wither skeletons too (`AbstractSkeletonRenderer` is a
+        // `HumanoidMobRenderer` with its armor and head layers).
         if m.kind.is_zombie()
             || m.kind.is_bow_skeleton()
+            || m.kind == MobKind::WitherSkeleton
             || m.kind == MobKind::Piglin
             || m.kind == MobKind::ZombifiedPiglin
         {
@@ -1990,6 +1993,25 @@ pub fn build(
             && let Some(stack) = captain_banner::worn_banner(m)
         {
             captain_banner::draw(out, &posed[5], stack, origin, body, scale, (light, torch));
+        }
+        // v1.2 Track 6 (PRO-06): the same `CustomHeadLayer` draws a worn
+        // head or skull on an illager's head part, and on a villager's
+        // (`VillagerRenderer.CUSTOM_HEAD_TRANSFORMS`) or wandering trader's
+        // (`Transforms.DEFAULT`), in the villager's 0.9375 scale.
+        let villager_like = matches!(m.kind, MobKind::Villager | MobKind::WanderingTrader);
+        if !m.is_baby()
+            && (villager_like
+                || matches!(m.kind, MobKind::Pillager | MobKind::Vindicator | MobKind::Evoker | MobKind::Illusioner))
+            && let Some(stack) = worn_head::worn_skull(m.equipment.get(crate::entity::equipment::Slot::Head).copied())
+        {
+            let head = if villager_like { posed[villager_outfit::HEAD] } else { posed[5] };
+            let t = if m.kind == MobKind::Villager {
+                worn_head::Transforms::VILLAGER
+            } else {
+                worn_head::Transforms::DEFAULT
+            };
+            let lit = (f32::from(light[0]) / 255.0, f32::from(torch) / 255.0);
+            worn_head::draw(out, head.pivot, head.rot, stack, origin, body, scale, lit, t);
         }
         // v1.0 gap Track 7e: `CrossedArmsItemLayer`, the shown trade held up
         // in front of the folded arms (a child's `arms` part sits at Java's

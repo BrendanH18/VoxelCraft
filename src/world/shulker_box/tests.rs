@@ -277,3 +277,27 @@ fn boats_and_shulkers_on_the_lid_keep_it_shut() {
     );
     assert!(!w.shulker_box_opens_among(P, &e));
 }
+
+/// v1.2 Track 6 (BLD-05a): an open box's outline is its `getShape`, the
+/// cell grown toward the lid by half its progress, for the crosshair and
+/// the drawn outline; shut, the cell.
+#[test]
+fn the_outline_grows_with_the_lid() {
+    let mut w = world();
+    w.set_block(P, item_state(None));
+    assert_eq!(w.outline(P), ([0.0; 3], [1.0; 3]));
+    w.set_shulker_viewers(&[P]);
+    for _ in 0..12 {
+        w.tick_shulker_boxes();
+    }
+    let (lo, hi) = w.outline(P);
+    assert_eq!(lo, [0.0; 3]);
+    assert!((hi[1] - 1.5).abs() < 1e-6 && hi[0] == 1.0 && hi[2] == 1.0, "{hi:?}");
+    // A look down the column from above meets the grown top at 1.5.
+    let eye = P.as_dvec3() + DVec3::new(0.5, 3.0, 0.5);
+    let (t, normal) = crate::physics::ray_shape(&w, P, eye, DVec3::NEG_Y).unwrap();
+    assert!((t - 1.5).abs() < 1e-6 && normal == IVec3::Y, "{t} {normal}");
+    // A ray just above the cell but under the lid's reach hits it from the side.
+    let side = P.as_dvec3() + DVec3::new(-2.0, 1.25, 0.5);
+    assert!(crate::physics::ray_shape(&w, P, side, DVec3::X).is_some());
+}

@@ -137,6 +137,12 @@ impl World {
                 triggered += usize::from(self.ring_bell(p));
                 continue;
             }
+            // v1.2 Track 6 (FOO-01b): `BeehiveBlock.onExplosionHit` angers
+            // the bees around whatever the blast's interaction.
+            if crate::world::bees::hive(b).is_some() {
+                self.hive_hit_by_explosion(p);
+                continue;
+            }
             if crate::world::colour_blocks::candle::is_lit(b) {
                 triggered += usize::from(self.extinguish_candle(p));
                 continue;

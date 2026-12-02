@@ -409,6 +409,10 @@ fn shape_with_inner(block: Block, neighbour: &dyn Fn(Facing) -> Block, below: Bl
     if super::conduit::owns(block.0) {
         return super::conduit::boxes();
     }
+    // v1.2 Track 6: a hung bell's frame bar, body and lip.
+    if let Some(boxes) = super::bell_states::model_boxes(block) {
+        return boxes;
+    }
     if super::dried_ghast::owns(block.0) {
         return super::dried_ghast::boxes();
     }
@@ -623,6 +627,10 @@ fn outline_with_inner(block: Block, neighbour: &dyn Fn(Facing) -> Block, below: 
     }
     if super::conduit::owns(block.0) {
         return super::conduit::boxes();
+    }
+    // v1.2 Track 6: a bell's `getShape` (floor and hung).
+    if let Some(boxes) = super::bell_states::shape(block) {
+        return boxes;
     }
     if super::dried_ghast::owns(block.0) {
         return super::dried_ghast::boxes();
@@ -921,6 +929,10 @@ fn collision_with_inner(block: Block, neighbour: &dyn Fn(Facing) -> Block, below
     }
     if super::conduit::owns(block.0) {
         return super::conduit::boxes();
+    }
+    // v1.2 Track 6: a bell's `getCollisionShape` (floor and hung).
+    if let Some(boxes) = super::bell_states::shape(block) {
+        return boxes;
     }
     if super::dried_ghast::owns(block.0) {
         return super::dried_ghast::boxes();

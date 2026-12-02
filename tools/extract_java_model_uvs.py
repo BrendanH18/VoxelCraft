@@ -26,7 +26,8 @@ each blockstate variant (the model turned by its `x` and `y` without
   (element rotations, rescale, uvlock, Java's facing and winding), and
   the families' rows of face indices (`J_*`); and
   `tests/fixtures/java/26.3/block_model_faces.json`, each row's baked faces
-  (direction, texture, turned, vertices and UVs) unrounded.
+  (direction, texture, turned, vertices and UVs) unrounded. v1.2 Track 6
+  appended the wall torches' rows.
 
 Usage: extract_java_model_uvs.py JAR_DIR TABLES_RS FIXTURE_JSON BAKED_FIXTURE_JSON
 Numbers only are read from the jar; no texture is opened.
@@ -903,6 +904,18 @@ def baked_families(jar, baked, fixture):
         [f"hatch={h}" for h in range(3)],
         ["north", "east", "south", "west", "top", "bottom"],
         "j_sniffer_eggs",
+    )
+    # v1.2 Track 6: wall torches (`template_torch_wall`, tilted 22.5
+    # degrees), row = facing; redstone wall torches
+    # (`template_redstone_torch_wall` and `template_torch_wall_unlit`),
+    # row = facing * 2 + lit.
+    simple("J_WALL_TORCHES", "copper_wall_torch", [f"facing={f}" for f in facings], ["torch"], "j_wall_torches")
+    simple(
+        "J_REDSTONE_WALL_TORCHES",
+        "redstone_wall_torch",
+        [f"facing={f},lit={lit}" for f in facings for lit in ("false", "true")],
+        ["torch"],
+        "j_redstone_wall_torches",
     )
 
 

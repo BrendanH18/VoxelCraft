@@ -95,13 +95,16 @@ pub fn vertices(models: &[SignModel], camera: DVec3, out: &mut Vec<BlockVertex>)
 // ---- Text ------------------------------------------------------------------
 
 /// The part of `line` a sign shows in `max` font pixels: the first line
-/// Java's renderer wraps it to (`font.split(line, maxWidth).get(0)`), or,
-/// if longer, all that fitted the pre-v0.18 font, so signs written then
-/// keep every character they showed ([`font::legacy_prefix`]).
+/// Java's renderer wraps it to (`font.split(line, maxWidth).get(0)`), or
+/// the whole line when the pre-v0.18 font fitted all of it, so signs
+/// written then keep every character they showed
+/// ([`font::legacy_prefix`]). A line longer than the old editor allowed
+/// (from a command or another tool) is Java's first line, split at the
+/// last space that fits rather than cut by character (v1.2 Track 6,
+/// BLD-01a).
 pub fn fitted(line: &str, max: i32) -> &str {
     let java = font::first_line(line, max);
-    let legacy = font::legacy_prefix(line, max);
-    if legacy.len() > java.len() { legacy } else { java }
+    if java.len() < line.len() && font::legacy_prefix(line, max).len() == line.len() { line } else { java }
 }
 
 /// Where a sign side's text sits: its centre, its right and its out-of-face
@@ -439,6 +442,28 @@ mod tests {
         assert_eq!(fitted("Hi", 60), "Hi");
         // Java wraps at the last space that fits and shows the first line.
         assert_eq!(fitted("Grüße aus Zürich und Köln", 60), "Grüße aus");
+    }
+
+    /// v1.2 Track 6 (BLD-01a): an over-long line shows Java's first line,
+    /// cut at the last space that fits (`StringSplitter.LineBreakFinder`),
+    /// or by character in a word with no space, never the old font's
+    /// character cut.
+    #[test]
+    fn over_long_lines_split_at_words() {
+        let line = "The quick brown fox jumps over the lazy dog";
+        assert!(font::legacy_prefix(line, 90).len() < line.len(), "the old editor couldn't have written it");
+        let shown = fitted(line, 90);
+        assert_eq!(shown, font::first_line(line, 90));
+        assert!(line.starts_with(shown) && line[shown.len()..].starts_with(' '), "{shown:?} ends at a word");
+        assert!(font::width(shown) <= 90 && font::width(&line[..shown.len() + 5]) > 90);
+        // Hanging signs' 60 pixels.
+        let shown = fitted(line, 60);
+        assert_eq!(shown, font::first_line(line, 60));
+        assert!(line[shown.len()..].starts_with(' '), "{shown:?}");
+        // One long word: by character.
+        let word = "Pneumonoultramicroscopicsilicovolcanoconiosis";
+        assert_eq!(fitted(word, 90), font::first_line(word, 90));
+        assert!(font::width(fitted(word, 90)) <= 90);
     }
 
     #[test]

@@ -779,6 +779,14 @@ impl Game {
                 // flag, Java's 20 × 40 flag model in the rect from (141, 8),
                 // only while there is a result; a banner with its six layers
                 // shows the error sprite over the result slot instead.
+                // v1.2 Track 6 (AUT-04c): that is Java's framing exactly:
+                // `PictureInPictureRenderer` puts the origin at the rect's
+                // bottom middle at 16 GUI pixels a unit, the renderer moves
+                // it 0.25 (4 pixels) down and `createFlagLayer(true)` hangs
+                // the 20 × 40 face 44 pixels up, so the face fills the rect,
+                // upright and unmirrored (its north face, `uv` 1..21 ×
+                // 1..41); the flag's -0.0025π tilt at phase 0 moves it under
+                // a hundredth of a pixel on screen.
                 let full = banner.is_some_and(|b| bp::patterns(&b).layers.len() >= bp::MAX_LAYERS);
                 if full {
                     loom_error(ui, px + 143.0 - 5.0, py + 57.0 - 5.0);

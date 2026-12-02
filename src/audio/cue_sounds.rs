@@ -581,7 +581,7 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
             mix_at(&mut o, &s2, 0.5, 0.03);
             (o, 0.45)
         }
-        SaddleUnequip | HappyGhastUnequip => {
+        SaddleUnequip | HappyGhastUnequip | HorseArmorUnequip | LlamaCarpetUnequip => {
             // Shears snipping a strap.
             let mut o = knock(rng, 0.06, 2800.0, 6000.0, 0.1);
             let k = knock(rng, 0.06, 3200.0, 6000.0, 0.1);

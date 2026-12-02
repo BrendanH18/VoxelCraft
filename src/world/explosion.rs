@@ -886,6 +886,11 @@ impl World {
                     add_or_append(&mut piles, stack, p);
                 }
             }
+            // v1.2 Track 6 (FOO-01b): `BeehiveBlock.onExplosionHit` angers
+            // the bees around after breaking the hive.
+            if super::bees::hive(b).is_some() {
+                self.hive_hit_by_explosion(p);
+            }
         }
         self.drops.extend(piles);
         for &p in &removed {

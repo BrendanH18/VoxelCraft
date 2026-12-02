@@ -229,22 +229,31 @@ fn blocks_claim_throwables_and_bow_use_but_full_cake_passes_to_items() {
 /// the beam above 0.8124; the click then passes on to the held item.
 #[test]
 fn bells_ring_only_for_proper_hits_and_other_clicks_pass_to_the_held_item() {
+    use voxelcraft::world::bell_states::{Attach, state};
+    use voxelcraft::world::block::Facing;
+    // v1.2 Track 6: `isProperHit` takes a floor bell's sides on its
+    // facing's axis only; this click runs east, so a bell facing south
+    // passes it to the held stone.
     let (mut w, mut s, mut e) = scene(Some(Item::from_block(Block::STONE)));
-    w.set_block(WALL, Block::BELL);
+    w.set_block(WALL, state(Attach::Floor, Facing::South));
+    assert!(matches!(use_held(&mut s, &mut w, &mut e, false), Some(Used::Placed(_))));
+    let (mut w, mut s, mut e) = scene(Some(Item::from_block(Block::STONE)));
+    let bell = state(Attach::Floor, Facing::East);
+    w.set_block(WALL, bell);
     // Level with the bell body (eye 0.62 into the cell).
     assert_eq!(use_held(&mut s, &mut w, &mut e, false), Some(Used::Redstone { cell: WALL }));
     // Eye at 0.92 of the cell: the beam, so the stone is placed instead.
     s.player.pos.y += 0.3;
     assert!(matches!(use_held(&mut s, &mut w, &mut e, false), Some(Used::Placed(_))));
-    assert_eq!(w.get_block(WALL), Some(Block::BELL));
+    assert_eq!(w.get_block(WALL), Some(bell));
     // Looking down onto the top face.
     let (mut w, mut s, mut e) = scene(Some(Item::from_block(Block::STONE)));
-    w.set_block(WALL, Block::BELL);
+    w.set_block(WALL, bell);
     s.player.pos = DVec3::new(7.5, 148., 4.5);
     s.player.pitch = -std::f32::consts::FRAC_PI_2 + 0.01;
     s.player.on_ground = true;
     assert!(matches!(use_held(&mut s, &mut w, &mut e, false), Some(Used::Placed(_))));
-    assert_eq!(w.get_block(WALL), Some(Block::BELL));
+    assert_eq!(w.get_block(WALL), Some(bell));
 }
 
 /// Entity clicks use the entity interaction range (3, or 5 in Creative), not the

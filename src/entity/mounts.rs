@@ -1933,6 +1933,69 @@ impl Entities {
             })
         })
     }
+    /// v1.2 Track 6 (FOO-04c): shears on a horse, donkey, mule, undead
+    /// horse, camel, camel husk, llama, trader llama, pig or strider
+    /// (`Entity.interact` before `mobInteract`): while nobody rides it
+    /// (`canShearEquipment`: `!isVehicle`) and the player isn't sneaking,
+    /// `Mob.attemptToShearEquipment` takes the first piece in
+    /// `EquipmentSlot.VALUES` order whose `Equippable` can be sheared (the
+    /// body's horse armor or carpet before the saddle) and that has no
+    /// Curse of Binding unless the player is in Creative: it drops at the
+    /// mob's passenger attachment (`spawnAtLocation`), plays the piece's
+    /// `shearingSound` and posts `shear` from the player. Returns whether
+    /// it took one (the caller wears the shears).
+    pub fn shear_mount_gear(&mut self, index: usize, player: PlayerId, sneaking: bool, creative: bool) -> bool {
+        use crate::event_cues::Cue;
+        let Some(m) = self.mobs.get(index) else { return false };
+        let kind = m.kind;
+        let gear_mount = equine(kind)
+            || camel_like(kind)
+            || matches!(kind, MobKind::Llama | MobKind::TraderLlama | MobKind::Pig | MobKind::Strider);
+        if sneaking || !gear_mount || !m.alive() {
+            return false;
+        }
+        let uid = m.uid;
+        let vehicle = MOB_VEHICLE | uid;
+        let ridden = self.mobs.iter().any(|r| r.riding == Some(vehicle) && r.alive());
+        let Some(s) = self.mobs[index].mount.as_ref() else { return false };
+        if ridden || s.rider.is_some() || s.passenger.is_some() {
+            return false;
+        }
+        let cursed = |st: &Stack| !creative && st.active_enchants().has(crate::enchant::Enchantment::BindingCurse);
+        // `EquipmentSlot.VALUES`: ... BODY, then SADDLE.
+        let slot = [1usize, 0].into_iter().find(|&i| s.slots[i].is_some_and(|st| !cursed(&st)));
+        let Some(slot) = slot else { return false };
+        let m = &mut self.mobs[index];
+        let stack = m.mount.as_mut().and_then(|s| s.slots[slot].take()).expect("the piece found above");
+        let cue = if slot == 0 {
+            Cue::SaddleUnequip
+        } else if matches!(kind, MobKind::Llama | MobKind::TraderLlama) {
+            Cue::LlamaCarpetUnequip
+        } else {
+            Cue::HorseArmorUnequip
+        };
+        // `getAttachments().getAverage(PASSENGER)` (`EntityTypes`'
+        // `passengerAttachments`, the box's height where none is given),
+        // scaled with a baby.
+        let scale = if m.baby { 0.5 } else { 1.0 };
+        let attachment = match kind {
+            MobKind::Horse => DVec3::new(0.0, 1.44375, 0.0) * scale,
+            MobKind::Donkey => DVec3::new(0.0, 1.1125, 0.0) * scale,
+            MobKind::Mule => DVec3::new(0.0, 1.2125, 0.0) * scale,
+            MobKind::SkeletonHorse | MobKind::ZombieHorse => DVec3::new(0.0, 1.31875, 0.0) * scale,
+            MobKind::Llama | MobKind::TraderLlama => DVec3::new(0.0, 1.37, -0.3) * scale,
+            MobKind::Pig => DVec3::new(0.0, 0.86875, 0.0) * scale,
+            // Camels and striders: the (already scaled) box's height.
+            _ => DVec3::new(0.0, m.shape().height, 0.0),
+        };
+        let pos = m.pos;
+        self.drop_copper_golem_equipment(stack, pos + attachment);
+        self.play_cue_at(cue, pos);
+        let source = crate::world::vibration::EventSource::player(player, false);
+        self.sculk.post(pos, crate::world::vibration::GameEvent::Shear, source, None);
+        true
+    }
+
     /// Use saddle/armor/chest/food or mount an adult under the crosshair.
     /// Returns true when the interaction was handled; callers attach via mount_for_player.
     #[allow(clippy::too_many_arguments)]
@@ -2853,5 +2916,71 @@ mod tests {
         assert_eq!((baby.shape().half_width * 2.0, baby.shape().height), (0.95_f32 as f64, 1.4_f32 as f64));
         baby.mount.as_mut().unwrap().sit_down();
         assert_eq!(baby.shape().height, 0.425_f32 as f64);
+    }
+
+    /// v1.2 Track 6 (FOO-04c): shears take the body's piece, then the
+    /// saddle, off a mount nobody rides, dropping it at the passenger
+    /// attachment with the piece's sound and a `shear` event; never while
+    /// ridden or sneaking, and a cursed piece only in Creative.
+    #[test]
+    fn shears_take_gear_off_mounts() {
+        use crate::event_cues::Cue;
+        let sounds = |e: &Entities| -> Vec<Cue> {
+            e.pending_sounds
+                .iter()
+                .filter_map(|ev| match ev {
+                    super::super::EntityEvent::Sound { sound: super::super::MobSound::Event(c), .. } => Some(*c),
+                    _ => None,
+                })
+                .collect()
+        };
+        let mut e = Entities::new(41);
+        let at = DVec3::new(5.5, 140.0, 5.5);
+        e.spawn(MobKind::Horse, at);
+        e.ensure_mob_ids();
+        {
+            let s = e.mobs[0].mount.as_mut().unwrap();
+            s.tame = true;
+            s.slots[0] = Some(Stack::new(Item::SADDLE, 1));
+            s.slots[1] = Some(Stack::new(Item::DIAMOND_HORSE_ARMOR, 1));
+        }
+        assert!(!e.shear_mount_gear(0, PlayerId::HOST, true, false), "not while sneaking");
+        e.mobs[0].mount.as_mut().unwrap().rider = Some(PlayerId(2));
+        assert!(!e.shear_mount_gear(0, PlayerId::HOST, false, false), "not while ridden");
+        e.mobs[0].mount.as_mut().unwrap().rider = None;
+        assert!(e.shear_mount_gear(0, PlayerId::HOST, false, false));
+        let item = e.items.last().unwrap();
+        assert_eq!(item.stack.item, Item::DIAMOND_HORSE_ARMOR, "the body before the saddle");
+        assert!((item.pos - (at + DVec3::new(0.0, 1.44375, 0.0))).length() < 1e-9, "{}", item.pos);
+        assert!(e.shear_mount_gear(0, PlayerId::HOST, false, false));
+        assert_eq!(e.items.last().unwrap().stack.item, Item::SADDLE);
+        assert!(!e.shear_mount_gear(0, PlayerId::HOST, false, false), "nothing left");
+        assert_eq!(sounds(&e), [Cue::HorseArmorUnequip, Cue::SaddleUnequip]);
+        // A llama's cursed carpet stays on but for a Creative player.
+        let mut e = Entities::new(42);
+        e.spawn(MobKind::Llama, at);
+        e.ensure_mob_ids();
+        let mut carpet =
+            Stack::new(Item::from_block(crate::world::block::Block::carpet(crate::color::DyeColor::Red)), 1);
+        carpet.enchants.set(crate::enchant::Enchantment::BindingCurse, 1);
+        e.mobs[0].mount.as_mut().unwrap().slots[1] = Some(carpet);
+        assert!(!e.shear_mount_gear(0, PlayerId::HOST, false, false));
+        assert!(e.shear_mount_gear(0, PlayerId::HOST, false, true));
+        assert_eq!(sounds(&e), [Cue::LlamaCarpetUnequip]);
+        let item = e.items.last().unwrap();
+        assert!((item.pos - (at + DVec3::new(0.0, 1.37, -0.3))).length() < 1e-9, "{}", item.pos);
+        // Pigs and striders lose their saddles.
+        for kind in [MobKind::Pig, MobKind::Strider, MobKind::Camel] {
+            let mut e = Entities::new(43);
+            e.spawn(kind, at);
+            e.ensure_mob_ids();
+            e.mobs[0].mount.as_mut().unwrap().slots[0] = Some(Stack::new(Item::SADDLE, 1));
+            assert!(e.shear_mount_gear(0, PlayerId::HOST, false, false), "{kind:?}");
+            assert!(!e.mobs[0].mount.as_ref().unwrap().saddled(), "{kind:?}");
+        }
+        // Other mobs aren't this rule's.
+        let mut e = Entities::new(44);
+        e.spawn(MobKind::Cow, at);
+        assert!(!e.shear_mount_gear(0, PlayerId::HOST, false, false));
     }
 }
