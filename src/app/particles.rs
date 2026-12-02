@@ -71,6 +71,8 @@ impl Game {
                 // R11d: the sniffer's dig spray and a bee's falling nectar,
                 // ordinary particles; R11f: a hop's sprint particle too.
                 Request::Terrain { pos, .. } | Request::Nectar { pos } | Request::Sprint { pos, .. } => (*pos, 32.0),
+                // v1.2 Track 5: a teleport's ordinary portal particles.
+                Request::EntityTeleport { .. } | Request::BlockTeleport { .. } => (request.pos(), 32.0),
             };
             centers.iter().any(|center| pos.distance_squared(*center) <= radius * radius)
         };

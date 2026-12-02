@@ -28,7 +28,7 @@ use super::{Container, Game};
 use crate::inventory::Stack;
 use crate::player::MoveInput;
 use crate::world::block::Block;
-use voxelcraft::agent::{Agent, Command};
+use voxelcraft::agent::Agent;
 
 pub(super) mod pad_books;
 
@@ -872,14 +872,12 @@ impl Game {
                 return false;
             }
             match button {
+                // v1.2 Track 5 (PLY-03c): the screen stays up while the
+                // respawn waits for the bed's ground, as Java's death screen
+                // stays until the server's respawn arrives.
                 super::pad_menu::DeathButton::Respawn => {
-                    self.pads.seats[i].menu = None;
-                    self.respawn_pad(i);
-                    if self.hardcore
-                        && let Some(bot) = self.agents.players.get_mut(name)
-                    {
-                        // Spectate World, as for the host.
-                        bot.agent.set_mode(voxelcraft::rules::GameMode::Spectator);
+                    if self.respawn_pad(i) {
+                        self.pads.seats[i].menu = None;
                     }
                 }
                 // Hardcore and the confirmation leave at once.
@@ -976,6 +974,10 @@ impl Game {
         for i in 0..self.pads.seats.len() {
             let tick = self.pads.seats[i].tick_input();
             let name = self.pads.seats[i].name.clone();
+            // v1.2 Track 5 (PLY-03c): a respawn waiting for its bed's ground.
+            if self.agents.players.get(&name).is_some_and(|b| b.screen_respawn) && self.respawn_pad(i) {
+                self.pads.seats[i].menu = None;
+            }
             let Some(bot) = self.agents.players.get_mut(&name) else { continue };
             let agent = &mut bot.agent;
             agent.hold(MoveInput::default(), false, false);
@@ -1541,37 +1543,20 @@ impl Game {
         self.pads.seats.iter().any(|s| s.name == name && s.id.is_none())
     }
 
-    /// A: back to life at their bed (if it's still there) or the world spawn.
-    /// Controller players share the host's dimension, so outside the
-    /// Overworld they come back beside the host, and their Overworld bed is
-    /// left alone rather than looked up in the wrong world.
-    fn respawn_pad(&mut self, i: usize) {
+    /// A: back to life at their bed (if it's still there) or the world spawn,
+    /// through [`Game::respawn_from_screen`]; Spectate World in Hardcore.
+    /// Returns whether they're back: a respawn waiting for the bed's ground
+    /// is asked again each tick (`drive_pads`).
+    fn respawn_pad(&mut self, i: usize) -> bool {
         let name = self.pads.seats[i].name.clone();
-        if !self.agents.players.contains_key(&name) {
-            return;
-        }
-        // Find the spawn before the respawn command does: its own lookup forgets a
-        // missing bed, so a second lookup would never report it.
-        let (at, yaw) = if self.dimension == crate::world::terrain::Dimension::Overworld {
-            let (at, yaw, missing) = self.respawn_point_of(&super::lan::PlayerRef::Agent(name.clone()));
-            if missing {
-                self.pads.seats[i].message = Some(("Your home bed was missing".into(), Instant::now()));
-            }
-            (at, yaw)
-        } else {
-            (self.beside_host(), voxelcraft::session::DEFAULT_SPAWN_YAW)
-        };
-        if let Some(bot) = self.agents.players.get_mut(&name) {
-            let _ = bot.agent.execute(Command::Respawn, &mut self.world, &mut self.mobs.entities, &[]);
-        }
+        let Some(missing) = self.respawn_from_screen(&name) else { return false };
         let seat = &mut self.pads.seats[i];
+        if missing {
+            seat.message = Some(("Your home bed was missing".into(), Instant::now()));
+        }
         seat.sneaking = false;
         seat.body = Body::default();
-        if let Some(bot) = self.agents.players.get_mut(&name) {
-            bot.agent.session.player.pos = at;
-            bot.agent.session.player.yaw = yaw;
-            bot.agent.previous_pos = at;
-        }
+        true
     }
 }
 
