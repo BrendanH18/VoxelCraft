@@ -68,6 +68,8 @@ mod enderman;
 mod fiery;
 mod golem;
 mod sulfur;
+mod guardian;
+mod vex;
 mod witch;
 pub(crate) use cube::CubeGoals;
 pub(crate) use drowned::DrownedGoals;
@@ -179,6 +181,18 @@ pub(crate) enum G {
     Golem(u8),
     /// v1.2 Track 2c: the sulfur cube's own goal `i` ([`sulfur`]).
     Sulfur(u8),
+    /// v1.2 Track 2b: look goal `i` of the kind's look table ([`head`]),
+    /// for a kind with more than two (the guardian's).
+    LookSlot(u8),
+    /// v1.2 Track 2b: the guardian's own goal `i` ([`guardian`]).
+    Guardian(u8),
+    /// v1.2 Track 2b: the vex's own goal `i` ([`vex`]).
+    Vex(u8),
+    /// v1.2 Track 2b: the shulker's own goal `i`
+    /// ([`crate::entity::shulker`]).
+    Shulker(u8),
+    /// v1.2 Track 2b: the wither's own goal `i` ([`crate::entity::wither`]).
+    Wither(u8),
 }
 
 /// The target goals these tables register.
@@ -221,6 +235,20 @@ pub(crate) enum T {
     /// v1.2 Track 2: `NearestAttackableTargetGoal<Mob>(5, mustSee false,
     /// Enemy and not a creeper)` (the iron golem's).
     GolemEnemies,
+    /// v1.2 Track 2b: `NearestAttackableTargetGoal<LivingEntity>(10,
+    /// mustSee, mustReach false, GuardianAttackSelector)`: players, squid
+    /// and axolotls more than 3 blocks away.
+    GuardianPrey,
+    /// v1.2 Track 2b: `Vex.VexCopyOwnerTargetGoal` (mustSee false).
+    VexOwner,
+    /// v1.2 Track 2b: `Shulker.ShulkerDefenseAttackGoal`
+    /// (`<LivingEntity>(10, mustSee, false, Enemy)`), which starts only for
+    /// a shulker on a scoreboard team; the game has no teams.
+    ShulkerDefense,
+    /// v1.2 Track 2b: the wither's `NearestAttackableTargetGoal
+    /// <LivingEntity>(0, mustSee false, mustReach false,
+    /// LIVING_ENTITY_SELECTOR)`.
+    WitherLiving,
 }
 
 const SKELETON: [G; 8] =
@@ -557,6 +585,61 @@ const SULFUR_CUBE_SPECS: [Spec; 5] =
 const SULFUR_CUBE_T: [T; 0] = [];
 const SULFUR_CUBE_T_SPECS: [Spec; 0] = [];
 
+// v1.2 Track 2b: `Guardian.registerGoals` (the elder guardian's too); it
+// gives its `MoveTowardsRestrictionGoal` and `RandomStrollGoal` `MOVE` and
+// `LOOK`. The looks are the guardian's look table's three entries.
+const GUARDIAN: [G; 6] = [
+    G::Guardian(guardian::ATTACK),
+    G::TowardsHome,
+    G::Guardian(guardian::STROLL),
+    G::LookSlot(0),
+    G::LookSlot(1),
+    G::LookSlot(2),
+];
+const GUARDIAN_SPECS: [Spec; 6] = [
+    every_tick(4, MOVE | LOOK),
+    spec(5, MOVE | LOOK),
+    spec(7, MOVE | LOOK),
+    spec(8, LOOK),
+    spec(8, LOOK),
+    every_tick(9, MOVE | LOOK),
+];
+const GUARDIAN_T: [T; 1] = [T::GuardianPrey];
+const GUARDIAN_T_SPECS: [Spec; 1] = [spec(1, TARGET)];
+// v1.2 Track 2b: `Vex.registerGoals` (`Monster`'s adds nothing).
+const VEX: [G; 5] = [G::Float, G::Vex(vex::CHARGE), G::Vex(vex::RANDOM_MOVE), G::Look, G::LookMob];
+const VEX_SPECS: [Spec; 5] = [every_tick(0, JUMP), every_tick(4, MOVE), spec(8, MOVE), spec(9, LOOK), spec(10, LOOK)];
+// `HurtByTargetGoal(this, Raider.class).setAlertOthers()`,
+// `VexCopyOwnerTargetGoal`, then the players.
+const VEX_T: [T; 3] = [T::HurtBy, T::VexOwner, T::Players];
+const VEX_T_SPECS: [Spec; 3] = [spec(1, TARGET), spec(2, TARGET), spec(3, TARGET)];
+// v1.2 Track 2b: `Shulker.registerGoals`. Its looks are the shulker's look
+// table (`LookAtPlayerGoal(Player, 8, 0.02, true)`, `RandomLookAroundGoal`).
+const SHULKER: [G; 4] = [
+    G::Look,
+    G::Shulker(crate::entity::shulker::ATTACK_GOAL),
+    G::Shulker(crate::entity::shulker::PEEK_GOAL),
+    G::RandomLook,
+];
+const SHULKER_SPECS: [Spec; 4] = [spec(1, LOOK), every_tick(4, MOVE | LOOK), spec(7, 0), every_tick(8, MOVE | LOOK)];
+// `HurtByTargetGoal(this, getClass()).setAlertOthers()`,
+// `ShulkerNearestAttackGoal` (`<Player>(mustSee)`, whose search box Java's
+// `getNearestPlayer` never reads), `ShulkerDefenseAttackGoal`.
+const SHULKER_T: [T; 3] = [T::HurtBy, T::Players, T::ShulkerDefense];
+const SHULKER_T_SPECS: [Spec; 3] = [spec(1, TARGET), spec(2, TARGET), spec(3, TARGET)];
+// v1.2 Track 2b: `WitherBoss.registerGoals`.
+const WITHER_BOSS: [G; 5] = [
+    G::Wither(crate::entity::wither::DO_NOTHING_GOAL),
+    G::Wither(crate::entity::wither::RANGED_GOAL),
+    G::Wither(crate::entity::wither::FLY_GOAL),
+    G::Look,
+    G::RandomLook,
+];
+const WITHER_BOSS_SPECS: [Spec; 5] =
+    [spec(0, MOVE | JUMP | LOOK), every_tick(2, MOVE | LOOK), spec(5, MOVE), spec(6, LOOK), every_tick(7, MOVE | LOOK)];
+const WITHER_BOSS_T: [T; 2] = [T::HurtBy, T::WitherLiving];
+const WITHER_BOSS_T_SPECS: [Spec; 2] = [spec(1, TARGET), spec(2, TARGET)];
+
 const SKELETON_T: [T; 4] = [T::HurtBy, T::Players, T::Golems, T::BabyTurtles];
 const SKELETON_T_SPECS: [Spec; 4] = [spec(1, TARGET), spec(2, TARGET), spec(3, TARGET), spec(3, TARGET)];
 const WITHER_T: [T; 5] = [T::Piglins, T::HurtBy, T::Players, T::Golems, T::BabyTurtles];
@@ -596,6 +679,11 @@ fn table(kind: MobKind) -> Option<(&'static [G], &'static [Spec])> {
         K::Ravager => (&RAVAGER, &RAVAGER_SPECS),
         K::IronGolem => (&IRON_GOLEM, &IRON_GOLEM_SPECS),
         K::SulfurCube => (&SULFUR_CUBE, &SULFUR_CUBE_SPECS),
+        // v1.2 Track 2b.
+        K::Guardian | K::ElderGuardian => (&GUARDIAN, &GUARDIAN_SPECS),
+        K::Vex => (&VEX, &VEX_SPECS),
+        K::Shulker => (&SHULKER, &SHULKER_SPECS),
+        K::Wither => (&WITHER_BOSS, &WITHER_BOSS_SPECS),
         _ => return None,
     })
 }
@@ -619,6 +707,10 @@ fn targets(kind: MobKind) -> (&'static [T], &'static [Spec]) {
         K::Ravager => (&RAVAGER_T, &RAVAGER_T_SPECS),
         K::IronGolem => (&IRON_GOLEM_T, &IRON_GOLEM_T_SPECS),
         K::SulfurCube => (&SULFUR_CUBE_T, &SULFUR_CUBE_T_SPECS),
+        K::Guardian | K::ElderGuardian => (&GUARDIAN_T, &GUARDIAN_T_SPECS),
+        K::Vex => (&VEX_T, &VEX_T_SPECS),
+        K::Shulker => (&SHULKER_T, &SHULKER_T_SPECS),
+        K::Wither => (&WITHER_BOSS_T, &WITHER_BOSS_T_SPECS),
         _ => (&SKELETON_T, &SKELETON_T_SPECS),
     }
 }
@@ -682,7 +774,19 @@ const BOW_RADIUS_SQR: f64 = 15.0 * 15.0;
 /// Kinds whose `HurtByTargetGoal` alerts the others of their kind
 /// (`setAlertOthers()`).
 fn alerts_others(kind: MobKind) -> bool {
-    matches!(kind, MobKind::Silverfish | MobKind::Endermite | MobKind::Blaze | MobKind::Drowned) || raider_kind(kind)
+    matches!(
+        kind,
+        MobKind::Silverfish | MobKind::Endermite | MobKind::Blaze | MobKind::Drowned | MobKind::Vex | MobKind::Shulker
+    ) || raider_kind(kind)
+}
+
+/// v1.2 Track 2b: kinds whose selectors run in their own per-tick entity
+/// pass rather than [`Entities::hostile_upkeep`] and the mob update: the
+/// shulker's (`Entities::shulker_upkeep`) and the wither's
+/// (`Entities::wither_tick`), which shoot, change blocks and post game
+/// events.
+pub(crate) fn own_pass(kind: MobKind) -> bool {
+    matches!(kind, MobKind::Shulker | MobKind::Wither)
 }
 
 /// v1.2 Track 1: the kinds whose whole tables are `Raider`'s (the witch's
@@ -696,8 +800,11 @@ pub(crate) fn raider_kind(kind: MobKind) -> bool {
 fn ignores_hurt_by(kind: MobKind, attacker: MobKind) -> bool {
     match kind {
         MobKind::Drowned => attacker == MobKind::Drowned,
-        // v1.2 Track 1: `HurtByTargetGoal(this, Raider.class)`.
-        k if k == MobKind::Witch || raider_kind(k) => crate::entity::illager::is_raider(attacker),
+        // v1.2 Track 1: `HurtByTargetGoal(this, Raider.class)`; v1.2
+        // Track 2b: the vex's too.
+        k if k == MobKind::Witch || k == MobKind::Vex || raider_kind(k) => crate::entity::illager::is_raider(attacker),
+        // v1.2 Track 2b: `HurtByTargetGoal(this, getClass())`.
+        MobKind::Shulker => attacker == MobKind::Shulker,
         _ => false,
     }
 }
@@ -859,7 +966,7 @@ impl Mob {
     }
 
     /// The target's view this tick.
-    pub(super) fn hostile_view(&self, ctx: &Ctx) -> Option<(Foe, View)> {
+    pub(crate) fn hostile_view(&self, ctx: &Ctx) -> Option<(Foe, View)> {
         let h = self.hostile_goals()?;
         match h.target? {
             Foe::Player(id) => ctx.players.iter().find(|t| t.id == id).map(|t| (Foe::Player(id), player_view(t))),
@@ -868,7 +975,7 @@ impl Mob {
     }
 
     /// `Sensing.hasLineOfSight` from the mob's eyes to the target's.
-    pub(super) fn sees_view<W: MobWorld + ?Sized>(&self, world: &W, v: &View) -> bool {
+    pub(crate) fn sees_view<W: MobWorld + ?Sized>(&self, world: &W, v: &View) -> bool {
         // v1.2 Track 1: `Ravager.hasLineOfSight`: nothing while stunned or
         // roaring.
         if self.illager.as_ref().is_some_and(|s| s.stun_tick > 0 || s.roar_tick > 0) {
@@ -884,6 +991,11 @@ impl Mob {
 
     /// R12c: `setLastHurtByMob(by)`: a fresh timestamp for the hurt-by goals.
     pub(crate) fn set_last_hurt_by(&mut self, by: Foe) {
+        // v1.2 Track 2b: `WitherBoss.hurtServer` refuses every hit while it
+        // charges up, before `setLastHurtByMob`.
+        if self.wither.as_ref().is_some_and(|s| s.invul > 0) {
+            return;
+        }
         let stamp = self.hurt_by.map_or(1, |(_, s)| s.wrapping_add(1));
         self.hurt_by = Some((by, stamp));
         self.hurt_by_mob_ticks = 0;
@@ -953,7 +1065,7 @@ impl Mob {
 
     /// The tables for one tick, after the target selector ran in the entity
     /// pass. Returns this tick's movement.
-    pub(super) fn hostile_think<W: MobWorld + ?Sized>(
+    pub(crate) fn hostile_think<W: MobWorld + ?Sized>(
         &mut self,
         world: &W,
         ctx: &Ctx,
@@ -1011,6 +1123,14 @@ impl Mob {
         sel.tick(specs, full, &mut host);
         let wish = host.wish;
         self.goals.sel = sel;
+        // v1.2 Track 2b: `ElderGuardian.customServerAiStep` after the
+        // goals, and `VexMoveControl`'s facing.
+        if matches!(self.kind, MobKind::Guardian | MobKind::ElderGuardian) {
+            self.guardian_after_goals(ctx, events);
+        }
+        if self.kind == MobKind::Vex {
+            self.vex_move_control(ctx);
+        }
         // v1.2 Track 1: `customServerAiStep`'s spell timer and the ravager's
         // `aiStep` after the goals.
         if raider {
@@ -1068,7 +1188,9 @@ impl Mob {
         {
             return self.golem_walk(world, g);
         }
-        if running(G::Stroll) || running(G::Merge) || running(G::TowardsHome) {
+        // v1.2 Track 2b: the guardian's stroll walks its path as the others.
+        if running(G::Stroll) || running(G::Merge) || running(G::TowardsHome) || running(G::Guardian(guardian::STROLL))
+        {
             let speed = self.goal_speed(stroll_modifier(self.kind));
             return (self.follow_path(world, speed, false), speed);
         }
@@ -1523,6 +1645,11 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             G::UseSpell(k) => self.m.spell_can_use(k, ctx),
             G::Golem(g) => self.m.golem_can_use(world, ctx, self.rng, g),
             G::Sulfur(g) => self.m.sulfur_goal_can_use(g, ctx),
+            G::LookSlot(i) => self.m.look_slot_can_use(world, ctx, self.rng, i),
+            G::Guardian(g) => self.m.guardian_can_use(world, ctx, self.rng, g),
+            G::Vex(g) => self.m.vex_can_use(ctx, self.rng, g),
+            G::Shulker(g) => self.m.shulker_goal_can_use(world, ctx, self.rng, g),
+            G::Wither(g) => self.m.wither_goal_can_use(world, ctx, self.rng, g),
         }
     }
 
@@ -1588,6 +1715,11 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             G::UseSpell(k) => self.m.spell_can_continue(k, ctx),
             G::Golem(g) => self.m.golem_can_continue(ctx, g),
             G::Sulfur(g) => self.m.sulfur_goal_can_use(g, ctx),
+            G::LookSlot(i) => self.m.look_slot_can_continue(ctx, i),
+            G::Guardian(g) => self.m.guardian_can_continue(ctx, g),
+            G::Vex(g) => self.m.vex_can_continue(ctx, g),
+            G::Shulker(g) => self.m.shulker_goal_can_continue(ctx, g),
+            G::Wither(g) => self.m.wither_goal_can_continue(ctx, g),
         }
     }
 
@@ -1635,6 +1767,11 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             G::UseSpell(k) => self.m.spell_start(k, self.ctx, self.events),
             G::Golem(g) => self.m.golem_start(self.world, g),
             G::Sulfur(_) => {}
+            G::LookSlot(_) => {}
+            G::Guardian(g) => self.m.guardian_start(self.world, self.ctx, g),
+            G::Vex(g) => self.m.vex_start(self.ctx, g, self.events),
+            G::Shulker(g) => self.m.shulker_goal_start(self.rng, g, self.events),
+            G::Wither(g) => self.m.wither_goal_start(self.world, g),
         }
         // v1.2 Track 1: `MeleeAttackGoal.start` and
         // `RangedBowAttackGoal.start`: `setAggressive(true)`.
@@ -1659,6 +1796,11 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             G::WitchRanged => self.m.witch_ranged_stop(),
             G::Golem(g) => self.m.golem_stop(g),
             G::Sulfur(g) => self.m.sulfur_goal_stop(g),
+            G::LookSlot(i) => self.m.look_slot_stop(i),
+            G::Guardian(g) => self.m.guardian_stop(g),
+            G::Vex(g) => self.m.vex_stop(g),
+            G::Shulker(g) => self.m.shulker_goal_stop(g, self.events),
+            G::Wither(g) => self.m.wither_goal_stop(g),
             G::RandomStroll => {
                 self.m.path_move = false;
                 if self.m.ai == Ai::Wander {
@@ -1788,6 +1930,15 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             G::UseSpell(k) => self.m.spell_tick(k, world, ctx, self.events),
             G::Golem(g) => self.m.golem_tick(g),
             G::Sulfur(g) => self.m.sulfur_goal_tick(g, ctx),
+            G::LookSlot(i) => self.m.look_slot_tick(ctx, i),
+            G::Guardian(g) => {
+                if let Some(wish) = self.m.guardian_goal_tick(world, ctx, g, self.events) {
+                    self.wish = Some(wish);
+                }
+            }
+            G::Vex(g) => self.m.vex_tick(world, ctx, self.rng, g, self.events),
+            G::Shulker(g) => self.m.shulker_goal_tick(ctx, self.rng, g),
+            G::Wither(g) => self.m.wither_goal_tick(world, ctx, self.rng, g),
         }
     }
 }
@@ -1803,6 +1954,8 @@ struct Targets<'a, W: MobWorld + ?Sized> {
     cands: &'a [Cand],
     slots: &'static [T],
     universal_anger: bool,
+    /// v1.2 Track 2b: a vex's owner's `getTarget` (`VexCopyOwnerTargetGoal`).
+    owner_target: Option<Foe>,
 }
 
 impl<W: MobWorld + ?Sized> Targets<'_, W> {
@@ -1835,6 +1988,8 @@ impl<W: MobWorld + ?Sized> Targets<'_, W> {
                             && !(raider_kind(self.m.kind) && c.kind == MobKind::Ghast)
                             // v1.2 Track 2: `IronGolem.canAttack`: no creeper.
                             && !(golem && c.kind == MobKind::Creeper)
+                            // v1.2 Track 2b: `Mob.canAttack` refuses ghasts.
+                            && !(track_2b(self.m.kind) && c.kind == MobKind::Ghast)
                     })
             }
         }
@@ -1884,6 +2039,42 @@ impl<W: MobWorld + ?Sized> Targets<'_, W> {
                 (Some(p), Some(m)) if player_d.is_some_and(|d| d <= m.view.pos.distance_squared(eye)) => Some(p),
                 (_, Some(m)) => Some(Foe::Mob(m.uid)),
                 (p, None) => p,
+            };
+        }
+        // v1.2 Track 2b: the guardian's and the wither's `LivingEntity`
+        // goals: the nearest of the players and the mobs their selectors
+        // take (`GuardianAttackSelector`: squid, glow squid and axolotls
+        // more than 3 blocks away; `LIVING_ENTITY_SELECTOR`: anything not
+        // `#wither_friends`), then the nearer.
+        if matches!(slot, T::GuardianPrey | T::WitherLiving) {
+            let pos = self.m.pos;
+            let far = |p: DVec3| slot != T::GuardianPrey || p.distance_squared(pos) > 9.0;
+            let player = self
+                .ctx
+                .players
+                .iter()
+                .filter(|t| far(t.pos))
+                .filter(|t| self.conditions(Foe::Player(t.id), Some(range), true))
+                .min_by(|a, b| a.pos.distance_squared(eye).total_cmp(&b.pos.distance_squared(eye)));
+            let mob = self
+                .cands
+                .iter()
+                .filter(|c| match slot {
+                    T::GuardianPrey => matches!(c.kind, MobKind::Squid | MobKind::GlowSquid | MobKind::Axolotl),
+                    _ => !crate::entity::wither::friend(c.kind),
+                })
+                .filter(|c| far(c.view.pos))
+                .filter(|c| {
+                    (c.view.pos - self.m.pos).abs().max_element() <= range
+                        && self.conditions(Foe::Mob(c.uid), Some(range), true)
+                })
+                .min_by(|a, b| a.view.pos.distance_squared(eye).total_cmp(&b.view.pos.distance_squared(eye)));
+            return match (player, mob) {
+                (Some(p), Some(m)) if p.pos.distance_squared(eye) <= m.view.pos.distance_squared(eye) => {
+                    Some(Foe::Player(p.id))
+                }
+                (_, Some(m)) => Some(Foe::Mob(m.uid)),
+                (p, None) => p.map(|t| Foe::Player(t.id)),
             };
         }
         // v1.2 Track 2: the golem's player goal with `isAngryAt`.
@@ -1966,6 +2157,9 @@ fn must_see(kind: MobKind, slot: T) -> bool {
         T::Villagers => matches!(kind, MobKind::Vindicator | MobKind::Ravager),
         T::Golems => !matches!(kind, MobKind::Evoker | MobKind::Illusioner),
         T::GolemEnemies | T::DefendVillage => false,
+        // v1.2 Track 2b: the vex's copy of its owner's target and the
+        // wither's `LivingEntity` goal.
+        T::VexOwner | T::WitherLiving => false,
         _ => true,
     }
 }
@@ -1981,6 +2175,11 @@ fn unseen_memory(kind: MobKind, slot: T) -> i32 {
         (MobKind::Illusioner, T::Players | T::Villagers | T::Golems) => 300,
         _ => UNSEEN_MEMORY,
     }
+}
+
+/// v1.2 Track 2b: the kinds this track moved onto these tables.
+fn track_2b(kind: MobKind) -> bool {
+    matches!(kind, MobKind::Guardian | MobKind::ElderGuardian | MobKind::Vex | MobKind::Shulker | MobKind::Wither)
 }
 
 /// v1.2 Track 1: what a Johnny vindicator may pick among mobs
@@ -2077,6 +2276,28 @@ impl<W: MobWorld + ?Sized> Host for Targets<'_, W> {
                 if !self.m.illager.as_ref().is_some_and(|s| s.johnny) {
                     return false;
                 }
+                let pick = self.nearest(slot);
+                self.m.hostile_goals_mut().found = pick;
+                pick.is_some()
+            }
+            // v1.2 Track 2b: `VexCopyOwnerTargetGoal.canUse`: the owner's
+            // target, under `forNonCombat().ignoreLineOfSight()
+            // .ignoreInvisibilityTesting()` (not itself, alive, not
+            // spectating; no range) and within its home (it has none).
+            T::VexOwner => {
+                let pick = self.owner_target.filter(|&foe| match foe {
+                    Foe::Player(id) => self.ctx.players.iter().any(|t| t.id == id && t.alive && !t.spectator),
+                    Foe::Mob(uid) => uid != self.m.uid && self.cands.iter().any(|c| c.uid == uid && c.view.alive),
+                });
+                self.m.hostile_goals_mut().found = pick;
+                pick.is_some()
+            }
+            // v1.2 Track 2b: `ShulkerDefenseAttackGoal.canUse`: only a
+            // shulker on a scoreboard team, which the game doesn't have.
+            T::ShulkerDefense => false,
+            // v1.2 Track 2b: the wither's goal has `randomInterval` 0: it
+            // searches on every full update.
+            T::WitherLiving => {
                 let pick = self.nearest(slot);
                 self.m.hostile_goals_mut().found = pick;
                 pick.is_some()
@@ -2255,191 +2476,221 @@ impl Entities {
     /// before the goal selector), with the mobs it may target sensed within
     /// its follow range; then the views of mob targets.
     pub(in crate::entity) fn hostile_upkeep<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx) {
-        if !self.mobs.iter().any(|m| registered(m.kind)) {
+        if !self.mobs.iter().any(|m| registered(m.kind) && !own_pass(m.kind)) {
             return;
         }
         self.ensure_mob_ids();
         self.mob_index.rebuild(&self.mobs);
-        let universal_anger = self.neutral_universal_anger;
         for i in 0..self.mobs.len() {
-            let m = &self.mobs[i];
-            if !registered(m.kind) || !m.alive() || !m.simulation_active || m.dying.is_some() {
-                continue;
-            }
-            // v1.2 Track 1: an immobile ravager skips `serverAiStep`, its
-            // target selector included.
-            if m.kind == MobKind::Ravager && m.illager.as_ref().is_some_and(|s| s.ravager_busy()) {
-                continue;
-            }
-            let (pos, uid, range, own) = (m.pos, m.uid, m.follow_range(), m.kind);
-            let johnny = m.illager.as_ref().is_some_and(|s| s.johnny);
-            let wanted = |k: MobKind| {
-                matches!(
-                    k,
-                    MobKind::IronGolem | MobKind::Turtle | MobKind::Piglin | MobKind::PiglinBrute | MobKind::Endermite
-                ) || own == MobKind::Drowned && (drowned::villager(k) || k == MobKind::Axolotl)
-                    || own == MobKind::IronGolem && super::snow_golem::enemy(k)
-                    || own == MobKind::Witch && crate::entity::illager::is_raider(k)
-                    // v1.2 Track 1: the raiders' `AbstractVillager` goals, and
-                    // a Johnny's `LivingEntity` one.
-                    || raider_kind(own) && (drowned::villager(k) || johnny)
-            };
-            let target_uid = match m.hostile_target() {
-                Some(Foe::Mob(u)) => Some(u),
-                _ => None,
-            };
-            let hurt_uid = match m.last_hurt_by() {
-                Some((Foe::Mob(u), _)) => Some(u),
-                _ => None,
-            };
-            let mut cands: Vec<Cand> = Vec::new();
-            let mut push = |j: usize, mobs: &[Mob], any: bool| {
-                let c = &mobs[j];
-                if c.uid == uid || !(any || wanted(c.kind)) || cands.iter().any(|k| k.uid == c.uid) {
-                    return;
-                }
-                cands.push(Cand {
-                    uid: c.uid,
-                    kind: c.kind,
-                    view: View { pos: c.pos, eye: c.eye_height(), shape: c.shape(), alive: c.alive() },
-                    baby: c.baby,
-                    in_water: c.in_water,
-                });
-            };
-            self.mob_index.visit(pos, range + 2.0, |j| push(j, &self.mobs, false));
-            for want in [target_uid, hurt_uid].into_iter().flatten() {
-                if let Some(j) = self.mobs.iter().position(|c| c.uid == want) {
-                    push(j, &self.mobs, true);
-                }
-            }
-            let full = selector::full_update(self.mobs[i].goals.ticks, uid);
-            let mut rng = own_rng(uid, self.mobs[i].goals.ticks);
-            // R12e: `Witch.aiStep` before its target selector: the heal
-            // goal's cooldown and the drinking.
-            if self.mobs[i].kind == MobKind::Witch {
-                self.mobs[i].witch_ai_step(world, ctx, &mut rng);
-            }
-            // R12e: a zombie reinforcement's `setTarget` (a drowned's).
-            if let Some(id) = self.mobs[i].reinforce_target.take() {
-                self.mobs[i].set_hostile_target(Some(Foe::Player(id)));
-            }
-            // R12d: `Enderman.aiStep`'s `updatePersistentAnger` before its
-            // target selector, and the boxes `EndermanLeaveBlockGoal` keeps
-            // clear of.
-            if self.mobs[i].kind == MobKind::Enderman {
-                let target_alive = match self.mobs[i].hostile_target() {
-                    Some(Foe::Mob(u)) => self.mobs.iter().any(|c| c.uid == u && c.alive()),
-                    _ => true,
-                };
-                let boxes = if self.mobs[i].carried_block.is_some() {
-                    let near = |p: DVec3| p.distance_squared(pos) < 16.0;
-                    let mut b: Vec<(DVec3, DVec3)> = self
-                        .mobs
-                        .iter()
-                        .filter(|c| c.uid != uid && c.alive() && near(c.pos))
-                        .map(|c| c.aabb())
-                        .collect();
-                    b.extend(self.other_entity_boxes(pos));
-                    b
-                } else {
-                    Vec::new()
-                };
-                let m = &mut self.mobs[i];
-                m.hostile_goals_mut().nearby_boxes = boxes;
-                m.enderman_update_anger(ctx, &mut rng, |_| target_alive);
-            }
-            // v1.2 Track 2: what the iron golem's goals read.
-            if self.mobs[i].kind == MobKind::IronGolem {
-                self.golem_sense(i, world, ctx, &mut rng, full);
-            }
-            // R12e: `AbstractCubeMob.push` hurts any iron golem it touches.
-            if self.mobs[i].kind.is_cube() {
-                let golems: Vec<(u32, View)> = self
-                    .mobs
-                    .iter()
-                    .filter(|c| c.kind == MobKind::IronGolem && c.alive() && c.pos.distance_squared(pos) < 64.0)
-                    .map(|c| (c.uid, View { pos: c.pos, eye: c.eye_height(), shape: c.shape(), alive: c.alive() }))
-                    .collect();
-                self.mobs[i].hostile_goals_mut().nearby_golems = golems;
-            }
-            let m = &mut self.mobs[i];
-            let (slots, specs) = targets(m.kind);
-            let mut sel = m.hostile_goals_mut().tsel;
-            let mut host = Targets { m, world, ctx, rng: &mut rng, cands: &cands, slots, universal_anger };
-            sel.tick(specs, full, &mut host);
-            self.mobs[i].hostile_goals_mut().tsel = sel;
-            // `HurtByTargetGoal.alertOthers` when it started this tick: every
-            // other one of the kind without a target in the box its follow
-            // range spans (10 up and down) from `unitCubeFromLowerCorner`
-            // of its position (R12d: the position itself, not its block's
-            // corner) takes the attacker.
-            if let Some(foe) = self.mobs[i].hostile_goals_mut().alert.take() {
-                let kind = self.mobs[i].kind;
-                let reach = DVec3::new(range, 10.0, range);
-                let (lo, hi) = (pos - reach, pos + DVec3::ONE + reach);
-                for (j, o) in self.mobs.iter_mut().enumerate() {
-                    let (a, b) = o.aabb();
-                    if j != i
-                        && o.kind == kind
-                        && o.alive()
-                        && a.cmplt(hi).all()
-                        && b.cmpgt(lo).all()
-                        && o.hostile_target().is_none()
-                        && foe != Foe::Mob(o.uid)
-                    {
-                        o.set_hostile_target(Some(foe));
-                    }
-                }
+            if !own_pass(self.mobs[i].kind) {
+                self.hostile_targets(i, world, ctx);
             }
         }
         // The views of mob targets, read by the goals.
         for i in 0..self.mobs.len() {
-            if !registered(self.mobs[i].kind) || !self.mobs[i].alive() {
-                continue;
+            if !own_pass(self.mobs[i].kind) {
+                self.hostile_target_view(i);
             }
-            let view = match self.mobs[i].hostile_target() {
-                Some(Foe::Mob(u)) => self.mobs.iter().find(|c| c.uid == u).map(|c| View {
-                    pos: c.pos,
-                    eye: c.eye_height(),
-                    shape: c.shape(),
-                    alive: c.alive(),
-                }),
-                _ => None,
-            };
-            // R12e: what the drowned and the witch read of a mob target.
-            let extra = match self.mobs[i].hostile_target() {
-                Some(Foe::Mob(u)) => self.mobs.iter().find(|c| c.uid == u).map(|c| {
-                    use crate::simulation::effects::Effect;
-                    Extra {
-                        in_water: c.in_water,
-                        vel: c.vel / crate::knockback::TICK_RATE,
-                        health: c.health,
-                        slowed: c.effects.has(Effect::Slowness),
-                        poisoned: c.effects.has(Effect::Poison),
-                        weak: c.effects.has(Effect::Weakness),
-                        raider: crate::entity::illager::is_raider(c.kind),
-                    }
-                }),
-                _ => None,
-            };
-            // v1.2 Track 1: `Raider.aiStep` reads whether a mob target is an
-            // iron golem.
-            let golem = match self.mobs[i].hostile_target() {
-                Some(Foe::Mob(u)) => self.mobs.iter().any(|c| c.uid == u && c.kind == MobKind::IronGolem),
-                _ => false,
-            };
-            if let Some(s) = self.mobs[i].illager.as_mut() {
-                s.foe_golem = golem;
+        }
+    }
+
+    /// The target selector of mob `i` on these tables for one tick, with
+    /// the mobs it may target sensed within its follow range (v1.2 Track
+    /// 2b: split out of [`Self::hostile_upkeep`] so the shulker's and the
+    /// wither's own passes run it every tick before their goals).
+    pub(in crate::entity) fn hostile_targets<W: MobWorld + ?Sized>(&mut self, i: usize, world: &W, ctx: &Ctx) {
+        let universal_anger = self.neutral_universal_anger;
+        let m = &self.mobs[i];
+        if !registered(m.kind) || !m.alive() || !m.simulation_active || m.dying.is_some() {
+            return;
+        }
+        // v1.2 Track 1: an immobile ravager skips `serverAiStep`, its
+        // target selector included.
+        if m.kind == MobKind::Ravager && m.illager.as_ref().is_some_and(|s| s.ravager_busy()) {
+            return;
+        }
+        let (pos, uid, range, own) = (m.pos, m.uid, m.follow_range(), m.kind);
+        let johnny = m.illager.as_ref().is_some_and(|s| s.johnny);
+        let wanted = |k: MobKind| {
+            matches!(
+                k,
+                MobKind::IronGolem | MobKind::Turtle | MobKind::Piglin | MobKind::PiglinBrute | MobKind::Endermite
+            ) || own == MobKind::Drowned && (drowned::villager(k) || k == MobKind::Axolotl)
+                || own == MobKind::IronGolem && super::snow_golem::enemy(k)
+                || own == MobKind::Witch && crate::entity::illager::is_raider(k)
+                // v1.2 Track 1: the raiders' `AbstractVillager` goals, and
+                // a Johnny's `LivingEntity` one.
+                || raider_kind(own) && (drowned::villager(k) || johnny)
+                // v1.2 Track 2b: `GuardianAttackSelector`'s squid and
+                // axolotls, and the wither's `LIVING_ENTITY_SELECTOR`.
+                || matches!(own, MobKind::Guardian | MobKind::ElderGuardian)
+                    && matches!(k, MobKind::Squid | MobKind::GlowSquid | MobKind::Axolotl)
+                || own == MobKind::Wither && !crate::entity::wither::friend(k)
+        };
+        // v1.2 Track 2b: a vex's owner (on its own tables) and its target,
+        // for `VexCopyOwnerTargetGoal`.
+        let owner_target = match (own, m.illager.as_ref().and_then(|s| s.owner)) {
+            (MobKind::Vex, Some(o)) => {
+                self.mobs.iter().find(|c| c.uid == o && c.alive()).and_then(|c| c.hostile_target())
             }
-            if let Some(Foe::Mob(_)) = self.mobs[i].hostile_target() {
-                match view {
-                    Some(v) => self.mobs[i].hostile_goals_mut().view = Some(v),
-                    // Gone from the world: `canAttack` fails on the next
-                    // update; nothing to aim at meanwhile.
-                    None => self.mobs[i].hostile_goals_mut().view = None,
+            _ => None,
+        };
+        let owner_uid = match owner_target {
+            Some(Foe::Mob(u)) => Some(u),
+            _ => None,
+        };
+        let target_uid = match m.hostile_target() {
+            Some(Foe::Mob(u)) => Some(u),
+            _ => None,
+        };
+        let hurt_uid = match m.last_hurt_by() {
+            Some((Foe::Mob(u), _)) => Some(u),
+            _ => None,
+        };
+        let mut cands: Vec<Cand> = Vec::new();
+        let mut push = |j: usize, mobs: &[Mob], any: bool| {
+            let c = &mobs[j];
+            if c.uid == uid || !(any || wanted(c.kind)) || cands.iter().any(|k| k.uid == c.uid) {
+                return;
+            }
+            cands.push(Cand {
+                uid: c.uid,
+                kind: c.kind,
+                view: View { pos: c.pos, eye: c.eye_height(), shape: c.shape(), alive: c.alive() },
+                baby: c.baby,
+                in_water: c.in_water,
+            });
+        };
+        self.mob_index.visit(pos, range + 2.0, |j| push(j, &self.mobs, false));
+        for want in [target_uid, hurt_uid, owner_uid].into_iter().flatten() {
+            if let Some(j) = self.mobs.iter().position(|c| c.uid == want) {
+                push(j, &self.mobs, true);
+            }
+        }
+        let full = selector::full_update(self.mobs[i].goals.ticks, uid);
+        let mut rng = own_rng(uid, self.mobs[i].goals.ticks);
+        // R12e: `Witch.aiStep` before its target selector: the heal
+        // goal's cooldown and the drinking.
+        if self.mobs[i].kind == MobKind::Witch {
+            self.mobs[i].witch_ai_step(world, ctx, &mut rng);
+        }
+        // R12e: a zombie reinforcement's `setTarget` (a drowned's).
+        if let Some(id) = self.mobs[i].reinforce_target.take() {
+            self.mobs[i].set_hostile_target(Some(Foe::Player(id)));
+        }
+        // R12d: `Enderman.aiStep`'s `updatePersistentAnger` before its
+        // target selector, and the boxes `EndermanLeaveBlockGoal` keeps
+        // clear of.
+        if self.mobs[i].kind == MobKind::Enderman {
+            let target_alive = match self.mobs[i].hostile_target() {
+                Some(Foe::Mob(u)) => self.mobs.iter().any(|c| c.uid == u && c.alive()),
+                _ => true,
+            };
+            let boxes = if self.mobs[i].carried_block.is_some() {
+                let near = |p: DVec3| p.distance_squared(pos) < 16.0;
+                let mut b: Vec<(DVec3, DVec3)> =
+                    self.mobs.iter().filter(|c| c.uid != uid && c.alive() && near(c.pos)).map(|c| c.aabb()).collect();
+                b.extend(self.other_entity_boxes(pos));
+                b
+            } else {
+                Vec::new()
+            };
+            let m = &mut self.mobs[i];
+            m.hostile_goals_mut().nearby_boxes = boxes;
+            m.enderman_update_anger(ctx, &mut rng, |_| target_alive);
+        }
+        // v1.2 Track 2: what the iron golem's goals read.
+        if self.mobs[i].kind == MobKind::IronGolem {
+            self.golem_sense(i, world, ctx, &mut rng, full);
+        }
+        // R12e: `AbstractCubeMob.push` hurts any iron golem it touches.
+        if self.mobs[i].kind.is_cube() {
+            let golems: Vec<(u32, View)> = self
+                .mobs
+                .iter()
+                .filter(|c| c.kind == MobKind::IronGolem && c.alive() && c.pos.distance_squared(pos) < 64.0)
+                .map(|c| (c.uid, View { pos: c.pos, eye: c.eye_height(), shape: c.shape(), alive: c.alive() }))
+                .collect();
+            self.mobs[i].hostile_goals_mut().nearby_golems = golems;
+        }
+        let m = &mut self.mobs[i];
+        let (slots, specs) = targets(m.kind);
+        let mut sel = m.hostile_goals_mut().tsel;
+        let mut host = Targets { m, world, ctx, rng: &mut rng, cands: &cands, slots, universal_anger, owner_target };
+        sel.tick(specs, full, &mut host);
+        self.mobs[i].hostile_goals_mut().tsel = sel;
+        // `HurtByTargetGoal.alertOthers` when it started this tick: every
+        // other one of the kind without a target in the box its follow
+        // range spans (10 up and down) from `unitCubeFromLowerCorner`
+        // of its position (R12d: the position itself, not its block's
+        // corner) takes the attacker.
+        if let Some(foe) = self.mobs[i].hostile_goals_mut().alert.take() {
+            let kind = self.mobs[i].kind;
+            let reach = DVec3::new(range, 10.0, range);
+            let (lo, hi) = (pos - reach, pos + DVec3::ONE + reach);
+            for (j, o) in self.mobs.iter_mut().enumerate() {
+                let (a, b) = o.aabb();
+                if j != i
+                    && o.kind == kind
+                    && o.alive()
+                    && a.cmplt(hi).all()
+                    && b.cmpgt(lo).all()
+                    && o.hostile_target().is_none()
+                    && foe != Foe::Mob(o.uid)
+                {
+                    o.set_hostile_target(Some(foe));
                 }
-                self.mobs[i].hostile_goals_mut().extra = extra.unwrap_or_default();
             }
+        }
+    }
+
+    /// The view of mob `i`'s mob target, which its goals read.
+    pub(in crate::entity) fn hostile_target_view(&mut self, i: usize) {
+        if !registered(self.mobs[i].kind) || !self.mobs[i].alive() {
+            return;
+        }
+        let view = match self.mobs[i].hostile_target() {
+            Some(Foe::Mob(u)) => self.mobs.iter().find(|c| c.uid == u).map(|c| View {
+                pos: c.pos,
+                eye: c.eye_height(),
+                shape: c.shape(),
+                alive: c.alive(),
+            }),
+            _ => None,
+        };
+        // R12e: what the drowned and the witch read of a mob target.
+        let extra = match self.mobs[i].hostile_target() {
+            Some(Foe::Mob(u)) => self.mobs.iter().find(|c| c.uid == u).map(|c| {
+                use crate::simulation::effects::Effect;
+                Extra {
+                    in_water: c.in_water,
+                    vel: c.vel / crate::knockback::TICK_RATE,
+                    health: c.health,
+                    slowed: c.effects.has(Effect::Slowness),
+                    poisoned: c.effects.has(Effect::Poison),
+                    weak: c.effects.has(Effect::Weakness),
+                    raider: crate::entity::illager::is_raider(c.kind),
+                }
+            }),
+            _ => None,
+        };
+        // v1.2 Track 1: `Raider.aiStep` reads whether a mob target is an
+        // iron golem.
+        let golem = match self.mobs[i].hostile_target() {
+            Some(Foe::Mob(u)) => self.mobs.iter().any(|c| c.uid == u && c.kind == MobKind::IronGolem),
+            _ => false,
+        };
+        if let Some(s) = self.mobs[i].illager.as_mut() {
+            s.foe_golem = golem;
+        }
+        if let Some(Foe::Mob(_)) = self.mobs[i].hostile_target() {
+            match view {
+                Some(v) => self.mobs[i].hostile_goals_mut().view = Some(v),
+                // Gone from the world: `canAttack` fails on the next
+                // update; nothing to aim at meanwhile.
+                None => self.mobs[i].hostile_goals_mut().view = None,
+            }
+            self.mobs[i].hostile_goals_mut().extra = extra.unwrap_or_default();
         }
     }
 }
@@ -2484,3 +2735,5 @@ mod r12e_tests;
 mod tests;
 #[cfg(test)]
 mod v12_raider_tests;
+#[cfg(test)]
+mod v12_track2b_tests;

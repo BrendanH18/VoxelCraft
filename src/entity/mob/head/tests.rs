@@ -453,8 +453,9 @@ fn villagers_hold_up_the_trades_a_players_item_pays_for() {
 
 /// v1.0 gap Track 2d: `ShulkerLookControl` turns the head in the shell's
 /// frame (a floor shulker's is the world's), never pitches it, and the
-/// shell's `yBodyRot` stays 0; its `LookAtPlayerGoal` (1) takes LOOK from
-/// a running `ShulkerAttackGoal` (4).
+/// shell's `yBodyRot` stays 0; its look table's `LookAtPlayerGoal` (1)
+/// keeps a goal of priority 4 waiting (v1.2 Track 2b: the shulker's goals
+/// run on the shared selector, so this drives its look table directly).
 #[test]
 fn shulkers_turn_their_heads_in_their_shells_frame() {
     use crate::world::end_blocks::Dir;
@@ -479,7 +480,7 @@ fn shulkers_turn_their_heads_in_their_shells_frame() {
     assert_eq!(s.table_holder(), None);
     let mut ticks = 0;
     while !matches!(s.head.running, Some((0, _))) {
-        s.head_goals(&w, &near, &mut rng, false);
+        old_look_goals(&mut s, &w, &near, &mut rng, false);
         ticks += 1;
         assert!(ticks < 5000);
     }

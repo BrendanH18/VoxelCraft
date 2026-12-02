@@ -444,8 +444,6 @@ pub(crate) struct Goals {
     pub avoiding: Option<(Foe, DVec3)>,
     /// `FollowOwnerGoal.start` zeroes the water malus until `stop`.
     pub water_free: bool,
-    /// `MoveTowardsRestrictionGoal` is running (guardians).
-    pub restricting: bool,
     /// R12: `FleeSunGoal`'s `wantedX/Y/Z`, chosen by `canUse`.
     pub hide: Option<DVec3>,
     /// R10: the shared selector for kinds with a whole registered table

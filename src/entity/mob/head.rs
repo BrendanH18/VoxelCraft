@@ -644,10 +644,6 @@ impl Mob {
     /// knows it (`GoalSelector`'s locked flags).
     pub(super) fn table_holder(&self) -> Option<(u8, bool)> {
         use super::goals::Goal as G;
-        // `ShulkerAttackGoal` (4, `MOVE` and `LOOK`).
-        if self.shulker.as_ref().is_some_and(|s| s.attacking()) {
-            return Some((4, true));
-        }
         let t = super::goals::table(self.kind);
         if let Some(i) = self.goals.running {
             let e = t[i as usize];
@@ -1084,9 +1080,7 @@ impl Mob {
             && p > priority
             && (look || needs_move)
         {
-            if let Some(s) = self.shulker.as_mut() {
-                s.look_interrupt = true;
-            } else if self.goals.running.is_some() {
+            if self.goals.running.is_some() {
                 self.stop_goal(world);
             } else if self.ai == Ai::Wander && self.path_move {
                 self.ai = Ai::Idle;

@@ -10,17 +10,22 @@
 //!
 //! A shulker never moves on its own: it sits in its block, stuck to the
 //! face `attach`, opens its lid to peek or to shoot, and is armored while
-//! shut. Shulkers come only from End city and ship `Sentry` markers
+//! shut. v1.2 Track 2b: its goals and targets run on the shared selector
+//! ([`goals`]). Shulkers come only from End city and ship `Sentry` markers
 //! ([`Entities::populate_end_cities`]), from duplication, and from commands.
 use glam::{DVec3, IVec3};
 use serde_json::{Value, json};
 
 use super::{Ctx, Entities, EntityEvent, Mob, MobKind, MobSound, MobWorld, PlayerId};
+use crate::entity::mob::goals::Foe;
+
+mod goals;
 use crate::color::DyeColor;
 use crate::simulation::damage::{Cause, DamageType};
 use crate::simulation::difficulty::Difficulty;
 use crate::world::block::Block;
 use crate::world::end_blocks::Dir;
+pub(crate) use goals::{ATTACK_GOAL, PEEK_GOAL};
 
 /// `Shulker.createAttributes`: max health 30.
 pub const MAX_HEALTH: f32 = 30.0;
@@ -71,19 +76,20 @@ pub struct State {
     pub amount_before: f32,
     /// `DATA_COLOR_ID`: a dye colour, or none (16) for the default shell.
     pub color: Option<DyeColor>,
-    /// The player it is after (`getTarget`).
-    pub target: Option<PlayerId>,
-    attacking: bool,
+    /// v1.2 Track 2b: `ShulkerAttackGoal.attackTime` and
+    /// `ShulkerPeekGoal.peekTime` (full updates).
     attack_time: i32,
-    peeking: bool,
     peek_time: i32,
+    /// v1.2 Track 2b: the lid's game events this tick
+    /// (`setRawPeekAmount`), and the bullet `ShulkerAttackGoal` fired: its
+    /// target, where it stands and its height. The entity pass posts and
+    /// spawns them.
+    lid_events: Vec<crate::world::vibration::GameEvent>,
+    shot: Option<(Foe, DVec3, f64)>,
     /// An accepted hit to react to on the next tick (`hurtServer`'s
     /// teleport and duplication).
     pub(crate) hurt: bool,
     pub(crate) bullet_hit: bool,
-    /// v1.0 gap Track 2d: its `LookAtPlayerGoal` (priority 1) took `LOOK`
-    /// from the running `ShulkerAttackGoal` (4), which stops.
-    pub(crate) look_interrupt: bool,
     carry: f64,
 }
 
@@ -95,25 +101,18 @@ impl Default for State {
             amount: 0.0,
             amount_before: 0.0,
             color: None,
-            target: None,
-            attacking: false,
             attack_time: 0,
-            peeking: false,
             peek_time: 0,
+            lid_events: Vec::new(),
+            shot: None,
             hurt: false,
             bullet_hit: false,
-            look_interrupt: false,
             carry: 0.0,
         }
     }
 }
 
 impl State {
-    /// Whether `ShulkerAttackGoal` is running (it holds `MOVE` and `LOOK`).
-    pub(crate) fn attacking(&self) -> bool {
-        self.attacking
-    }
-
     /// `isClosed`.
     pub fn closed(&self) -> bool {
         self.peek == 0
@@ -209,6 +208,9 @@ pub struct Bullet {
     /// The shooting shulker's id (never hit by its own bullet).
     owner: u32,
     target: Option<PlayerId>,
+    /// v1.2 Track 2b: a mob target (a shulker's hurt-by goal can pick
+    /// one), by uid; saved as `target_mob`.
+    target_mob: Option<u32>,
     dir: Option<Dir>,
     steps: i32,
     delta: DVec3,
@@ -232,6 +234,12 @@ const BULLET_SIZE: f64 = 0.3125;
 const BULLET_MAX_AGE: u32 = 20 * 60;
 
 impl Bullet {
+    /// Its player and mob targets (tests).
+    #[cfg(test)]
+    pub(crate) fn targets(&self) -> (Option<PlayerId>, Option<u32>) {
+        (self.target, self.target_mob)
+    }
+
     /// A LAN client's copy: drawn only.
     pub(super) fn replica(pos: DVec3, previous_pos: DVec3) -> Self {
         Self {
@@ -240,6 +248,7 @@ impl Bullet {
             vel: DVec3::ZERO,
             owner: 0,
             target: None,
+            target_mob: None,
             dir: None,
             steps: 0,
             delta: DVec3::ZERO,
@@ -255,13 +264,13 @@ impl Bullet {
         &mut self,
         w: &W,
         avoid: Option<u8>,
-        target: Option<DVec3>,
+        target: Option<(DVec3, f64)>,
         rng: &mut super::Rng,
     ) {
+        // The target's feet and height (`getBbHeight() * 0.5` up).
         let (target_cell, y_offset) = match target {
             None => (self.pos.floor().as_ivec3() - IVec3::Y, 0.5),
-            // The player's box is 1.8 high.
-            Some(t) => (DVec3::new(t.x, t.y + 0.9, t.z).floor().as_ivec3(), 0.9),
+            Some((t, height)) => (DVec3::new(t.x, t.y + height * 0.5, t.z).floor().as_ivec3(), height * 0.5),
         };
         let mut aim = DVec3::new(
             f64::from(target_cell.x) + 0.5,
@@ -318,21 +327,26 @@ impl Bullet {
     /// `new ShulkerBullet(level, owner, target, invalidStartAxis)`: from the
     /// shulker's box centre, first heading up, then turning toward the
     /// target off the shulker's own axis.
-    pub fn new<W: MobWorld + ?Sized>(
+    pub(crate) fn new<W: MobWorld + ?Sized>(
         w: &W,
         from: DVec3,
         owner: u32,
-        target: PlayerId,
-        target_pos: DVec3,
+        target: Foe,
+        target_at: (DVec3, f64),
         avoid: u8,
         rng: &mut super::Rng,
     ) -> Self {
+        let (player, mob) = match target {
+            Foe::Player(id) => (Some(id), None),
+            Foe::Mob(uid) => (None, Some(uid)),
+        };
         let mut b = Self {
             pos: from,
             previous_pos: from,
             vel: DVec3::ZERO,
             owner,
-            target: Some(target),
+            target: player,
+            target_mob: mob,
             dir: Some(Dir::Up),
             steps: 0,
             delta: DVec3::ZERO,
@@ -341,7 +355,7 @@ impl Bullet {
             portal_cooldown: 0,
             portal_bound: None,
         };
-        b.select_next(w, Some(avoid), Some(target_pos), rng);
+        b.select_next(w, Some(avoid), Some(target_at), rng);
         b
     }
 }
@@ -359,6 +373,7 @@ impl Bullet {
             "motion": v3(self.vel),
             "owner": self.owner,
             "target": self.target.map(|t| t.0),
+            "target_mob": self.target_mob,
             "dir": self.dir.and_then(|d| Dir::ALL.iter().position(|&a| a == d)),
             "steps": self.steps,
             "delta": v3(self.delta),
@@ -377,6 +392,7 @@ impl Bullet {
             vel: read_v3(&v["motion"]).unwrap_or(DVec3::ZERO),
             owner: v["owner"].as_u64().and_then(|u| u32::try_from(u).ok()).unwrap_or(0),
             target: v["target"].as_u64().and_then(|t| u32::try_from(t).ok()).map(PlayerId),
+            target_mob: v["target_mob"].as_u64().and_then(|t| u32::try_from(t).ok()),
             dir: v["dir"].as_u64().and_then(|d| Dir::ALL.get(d as usize).copied()),
             steps: v["steps"].as_i64().and_then(|s| i32::try_from(s).ok()).unwrap_or(0),
             delta: read_v3(&v["delta"]).unwrap_or(DVec3::ZERO),
@@ -436,6 +452,8 @@ impl Entities {
             return;
         }
         self.ensure_mob_ids();
+        // v1.2 Track 2b: their target selectors sense the mobs around them.
+        self.mob_index.rebuild(&self.mobs);
         let mut i = 0;
         while i < self.mobs.len() {
             if self.mobs[i].shulker.is_some() && self.mobs[i].alive() && self.mobs[i].simulation_active {
@@ -452,7 +470,9 @@ impl Entities {
         self.bullet_upkeep(dt, world, ctx, events);
     }
 
-    /// One game tick of shulker `i`.
+    /// One game tick of shulker `i`: `hurtServer`'s reactions to the last
+    /// accepted hit, its selectors (`serverAiStep`), then `Shulker.tick`'s
+    /// new face or teleport and `updatePeekAmount`.
     fn shulker_tick<W: MobWorld + ?Sized>(&mut self, i: usize, world: &W, ctx: &Ctx, events: &mut Vec<EntityEvent>) {
         let at = cell(self.mobs[i].pos);
         {
@@ -461,16 +481,6 @@ impl Entities {
             m.previous_pos = m.pos;
             m.vel = DVec3::ZERO;
             m.on_ground = true;
-        }
-        // `tick`: a shulker that can't stay finds a new face or teleports.
-        let attach = self.mobs[i].shulker.as_ref().unwrap().attach;
-        if self.mobs[i].riding.is_none() && !can_stay_at(world, at, attach) {
-            match attachable_face(world, at) {
-                Some(face) => self.mobs[i].shulker.as_mut().unwrap().attach = face,
-                None => {
-                    self.shulker_teleport(i, world, events);
-                }
-            }
         }
         // `hurtServer`'s reactions to the last accepted hit.
         let (hurt, bullet) = {
@@ -484,7 +494,39 @@ impl Entities {
                 self.hit_by_shulker_bullet(i, world, events);
             }
         }
-        self.shulker_goals(i, world, ctx, events);
+        // v1.2 Track 2b: `Mob.serverAiStep`: the target selector, then the
+        // goal selector (`mob::hostile`'s shulker tables).
+        self.hostile_targets(i, world, ctx);
+        self.hostile_target_view(i);
+        {
+            let (mobs, rng) = (&mut self.mobs, &mut self.rng);
+            mobs[i].hostile_think(world, ctx, rng, events);
+        }
+        let lid = std::mem::take(&mut self.mobs[i].shulker.as_mut().unwrap().lid_events);
+        for event in lid {
+            self.post_mob_event(i, event);
+        }
+        // `ShulkerAttackGoal.tick`'s bullet and `SHULKER_SHOOT`.
+        if let Some((foe, target_pos, height)) = self.mobs[i].take_shulker_shot() {
+            let from = self.shulker_box_centre(i);
+            let owner = self.mobs[i].uid;
+            let attach = self.mobs[i].shulker.as_ref().unwrap().attach;
+            let bullet = Bullet::new(world, from, owner, foe, (target_pos, height), axis_of(attach), &mut self.rng);
+            self.shulker_bullets.push(bullet);
+            self.sculk.shot(from, crate::world::vibration::EventSource::mob(owner));
+            events.push(EntityEvent::Sound { sound: MobSound::Shulker(Cue::Shoot), pos: from });
+        }
+        // `tick`: a shulker that can't stay finds a new face or teleports.
+        let attach = self.mobs[i].shulker.as_ref().unwrap().attach;
+        let at = cell(self.mobs[i].pos);
+        if self.mobs[i].riding.is_none() && !can_stay_at(world, at, attach) {
+            match attachable_face(world, at) {
+                Some(face) => self.mobs[i].shulker.as_mut().unwrap().attach = face,
+                None => {
+                    self.shulker_teleport(i, world, events);
+                }
+            }
+        }
         // `updatePeekAmount`.
         let s = self.mobs[i].shulker.as_mut().unwrap();
         s.amount_before = s.amount;
@@ -494,140 +536,6 @@ impl Entities {
         } else if s.amount < want {
             s.amount = (s.amount + PEEK_PER_TICK).clamp(0.0, want);
         }
-    }
-
-    /// The target selector and goal selector of shulker `i`: nearest
-    /// player, attack (shoot), peek.
-    fn shulker_goals<W: MobWorld + ?Sized>(&mut self, i: usize, world: &W, ctx: &Ctx, events: &mut Vec<EntityEvent>) {
-        let peaceful = self.difficulty == Difficulty::Peaceful;
-        let pos = self.mobs[i].pos;
-        let attach = self.mobs[i].shulker.as_ref().unwrap().attach;
-        // `TargetGoal.canContinueToUse`: a target that died, left the
-        // follow range or stopped being attackable is dropped.
-        let target = self.mobs[i].shulker.as_ref().unwrap().target;
-        let target_pos = target.and_then(|id| {
-            ctx.players
-                .iter()
-                .find(|t| t.id == id && t.targetable && t.alive && !t.spectator)
-                .map(|t| t.pos)
-                .filter(|p| p.distance_squared(pos) <= FOLLOW_RANGE * FOLLOW_RANGE)
-        });
-        if target.is_some() && (target_pos.is_none() || peaceful) {
-            self.mobs[i].shulker.as_mut().unwrap().target = None;
-        }
-        // `ShulkerNearestAttackGoal`: about once in ten ticks, the nearest
-        // attackable player it can see in its 16-block box, only 4 deep
-        // along its attach axis.
-        if self.mobs[i].shulker.as_ref().unwrap().target.is_none() && !peaceful && self.rng.next_int(10) == 0 {
-            let reach = |d: Dir, axis: u8| if axis_of(d) == axis { 4.0 } else { FOLLOW_RANGE };
-            let eye = pos + DVec3::Y * 0.5;
-            let seen = ctx
-                .players
-                .iter()
-                .filter(|t| t.targetable && t.alive && !t.spectator)
-                .filter(|t| {
-                    let d = t.pos - pos;
-                    d.x.abs() <= reach(attach, 0) + 0.5
-                        && d.y.abs() <= reach(attach, 1) + 1.0
-                        && d.z.abs() <= reach(attach, 2) + 0.5
-                })
-                .filter(|t| super::mob::line_of_sight(world, eye, t.pos + DVec3::Y * 1.62))
-                .min_by(|a, b| a.pos.distance_squared(pos).total_cmp(&b.pos.distance_squared(pos)))
-                .map(|t| t.id);
-            self.mobs[i].shulker.as_mut().unwrap().target = seen;
-        }
-        let target = self.mobs[i].shulker.as_ref().unwrap().target;
-        let target_pos = target.and_then(|id| ctx.players.iter().find(|t| t.id == id).map(|t| t.pos));
-        // `ShulkerAttackGoal`.
-        // v1.0 gap Track 2d: `LookAtPlayerGoal` (1) outranks the attack goal
-        // (4) for `LOOK`: while it runs the attack can't start, and when it
-        // starts it stops a running attack.
-        if std::mem::take(&mut self.mobs[i].shulker.as_mut().unwrap().look_interrupt)
-            && self.mobs[i].shulker.as_ref().unwrap().attacking
-        {
-            self.mobs[i].shulker.as_mut().unwrap().attacking = false;
-            self.set_peek(i, 0, events);
-        }
-        let attacking = self.mobs[i].shulker.as_ref().unwrap().attacking;
-        let allowed = self.mobs[i].idle_look_allows(4, true);
-        match (target.zip(target_pos), attacking) {
-            (Some(_), false) if !peaceful && allowed => {
-                let s = self.mobs[i].shulker.as_mut().unwrap();
-                s.attacking = true;
-                s.peeking = false;
-                s.attack_time = 20;
-                self.set_peek(i, 100, events);
-            }
-            (None, true) => {
-                self.mobs[i].shulker.as_mut().unwrap().attacking = false;
-                self.set_peek(i, 0, events);
-            }
-            _ => {}
-        }
-        if let Some((id, tp)) = target.zip(target_pos)
-            && self.mobs[i].shulker.as_ref().unwrap().attacking
-        {
-            // `getLookControl().setLookAt(target, 180, 180)`: Track 2d's
-            // `ShulkerLookControl` turns the head in the shell's own frame.
-            let eye = ctx.players.iter().find(|t| t.id == id).map_or(tp + DVec3::Y * 1.62, |t| t.eye());
-            let m = &mut self.mobs[i];
-            m.goal_look_at(eye, 180.0, 180.0);
-            let s = m.shulker.as_mut().unwrap();
-            s.attack_time -= 1;
-            if tp.distance_squared(pos) < 400.0 {
-                if s.attack_time <= 0 {
-                    s.attack_time = 20 + self.rng.next_int(10) as i32 * 20 / 2;
-                    let from = self.shulker_box_centre(i);
-                    let owner = self.mobs[i].uid;
-                    let bullet = Bullet::new(world, from, owner, id, tp, axis_of(attach), &mut self.rng);
-                    self.shulker_bullets.push(bullet);
-                    self.sculk.shot(from, crate::world::vibration::EventSource::mob(owner));
-                    events.push(EntityEvent::Sound { sound: MobSound::Shulker(Cue::Shoot), pos: from });
-                }
-            } else {
-                s.target = None;
-            }
-        }
-        // `ShulkerPeekGoal`: with no target, now and then it peeks for one
-        // to three seconds (goals run every other tick, so its one-in-20
-        // chance comes about once in 40 ticks).
-        if self.mobs[i].shulker.as_ref().unwrap().target.is_none() {
-            let peeking = self.mobs[i].shulker.as_ref().unwrap().peeking;
-            if peeking {
-                let s = self.mobs[i].shulker.as_mut().unwrap();
-                s.peek_time -= 1;
-                if s.peek_time <= 0 {
-                    s.peeking = false;
-                    self.set_peek(i, 0, events);
-                }
-            } else if self.rng.next_int(40) == 0 && can_stay_at(world, cell(pos), attach) {
-                let time = 20 * (1 + self.rng.next_int(3) as i32);
-                let s = self.mobs[i].shulker.as_mut().unwrap();
-                s.peeking = true;
-                s.peek_time = time;
-                self.set_peek(i, 30, events);
-            }
-        }
-    }
-
-    /// `setRawPeekAmount`: the armor modifier and the open or close sound.
-    fn set_peek(&mut self, i: usize, amount: u8, events: &mut Vec<EntityEvent>) {
-        let m = &mut self.mobs[i];
-        let s = m.shulker.as_mut().unwrap();
-        if s.peek == amount {
-            return;
-        }
-        s.peek = amount;
-        let cue = if amount == 0 { Cue::Close } else { Cue::Open };
-        events.push(EntityEvent::Sound { sound: MobSound::Shulker(cue), pos: m.pos + DVec3::Y * 0.5 });
-        // v1.0 Track 9: `Shulker.setRawPeekAmount` posts `container_close`
-        // when it shuts, otherwise `container_open`.
-        let event = if amount == 0 {
-            crate::world::vibration::GameEvent::ContainerClose
-        } else {
-            crate::world::vibration::GameEvent::ContainerOpen
-        };
-        self.post_mob_event(i, event);
     }
 
     /// The centre of shulker `i`'s box (where bullets start).
@@ -671,10 +579,10 @@ impl Entities {
             m.previous_pos = m.pos;
             let s = m.shulker.as_mut().unwrap();
             s.attach = face;
+            // `entityData.set(DATA_PEEK_ID, 0)` (no sound) and
+            // `setTarget(null)`; its goals stop on their next update.
             s.peek = 0;
-            s.target = None;
-            s.attacking = false;
-            s.peeking = false;
+            m.set_hostile_target(None);
             events.push(EntityEvent::Sound { sound: MobSound::Shulker(Cue::Teleport), pos: from });
             return true;
         }
@@ -755,7 +663,17 @@ impl Entities {
         // followed (a test, a LAN replica) flies on.
         self.shulker_bullets[i].portal_bound = None;
         let b = self.shulker_bullets[i].clone();
-        let target = b.target.and_then(|id| ctx.players.iter().find(|t| t.id == id && t.alive && !t.spectator));
+        // Its target's feet and height while it lives (a player or, v1.2
+        // Track 2b, a mob).
+        let target = match (b.target, b.target_mob) {
+            (Some(id), _) => {
+                ctx.players.iter().find(|t| t.id == id && t.alive && !t.spectator).map(|t| (t.pos, t.shape.height))
+            }
+            (None, Some(uid)) => {
+                self.mobs.iter().find(|m| m.uid == uid && m.alive()).map(|m| (m.pos, m.shape().height))
+            }
+            (None, None) => None,
+        };
         let mut b = b;
         b.age += 1;
         if b.age > BULLET_MAX_AGE || !world.loaded(b.pos.floor().as_ivec3()) {
@@ -764,6 +682,7 @@ impl Entities {
         match target {
             None => {
                 b.target = None;
+                b.target_mob = None;
                 b.vel.y -= BULLET_GRAVITY;
             }
             Some(_) => {
@@ -867,13 +786,13 @@ impl Entities {
                 b.steps -= 1;
                 if b.steps == 0 {
                     let avoid = b.dir.map(axis_of);
-                    b.select_next(world, avoid, Some(t.pos), &mut self.rng);
+                    b.select_next(world, avoid, Some(t), &mut self.rng);
                 }
             }
             if let Some(d) = b.dir {
                 let current = b.pos.floor().as_ivec3();
                 let axis = axis_of(d);
-                let goal = t.pos.floor().as_ivec3();
+                let goal = t.0.floor().as_ivec3();
                 let blocked = world.block(current + d.offset()).is_some_and(|bl| bl.is_solid());
                 let aligned = match axis {
                     0 => current.x == goal.x,
@@ -881,7 +800,7 @@ impl Entities {
                     _ => current.z == goal.z,
                 };
                 if blocked || aligned {
-                    b.select_next(world, Some(axis), Some(t.pos), &mut self.rng);
+                    b.select_next(world, Some(axis), Some(t), &mut self.rng);
                 }
             }
         }
@@ -984,24 +903,6 @@ impl Entities {
                     let elytra = crate::inventory::Stack::new(crate::content::elytra::ELYTRA, 1);
                     self.decor.push(super::decor::Decor::structure_frame(p, facing, elytra));
                 }
-            }
-        }
-    }
-
-    /// `Shulker`'s `HurtByTargetGoal().setAlertOthers()`: the shulker a
-    /// player hurt targets them, and so does every shulker without a target
-    /// within its 16-block follow range (10 up and down).
-    pub(super) fn shulker_hurt_by(&mut self, index: usize, player: PlayerId) {
-        let Some(pos) = self.mobs.get(index).filter(|m| m.alive()).map(|m| m.pos) else { return };
-        for (j, m) in self.mobs.iter_mut().enumerate() {
-            let d = m.pos - pos;
-            let near = d.x.abs() <= FOLLOW_RANGE && d.z.abs() <= FOLLOW_RANGE && d.y.abs() <= 10.0;
-            let alive = m.alive();
-            if let Some(s) = &mut m.shulker
-                && alive
-                && (j == index || near && s.target.is_none())
-            {
-                s.target = Some(player);
             }
         }
     }

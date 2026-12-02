@@ -1178,20 +1178,25 @@ mod tests {
     }
 
     /// `AvoidEntityGoal(Guardian, 8, 1.0, 1.0)`: a dolphin that sees a
-    /// guardian within 8 blocks swims away from it.
+    /// guardian within 8 blocks swims away from it. A random swim (a better
+    /// priority) that starts first takes it out of range, so a few worlds
+    /// are tried (v1.2 Track 2b: the guardian's goals draw from the shared
+    /// random stream too).
     #[test]
     fn dolphins_swim_away_from_guardians() {
         let w = sea(10);
-        let mut e = dolphins(&[DVec3::new(0.5, 3.0, 0.5)]);
-        e.spawn(MobKind::Guardian, DVec3::new(4.5, 3.0, 0.5));
-        e.ensure_mob_ids();
         let c = ctx(vec![]);
-        let mut avoided = false;
-        for _ in 0..200 {
-            e.update(0.05, &w, &c);
-            e.mobs[1].pos = DVec3::new(4.5, 3.0, 0.5);
-            avoided |= running(&e, 0, AVOID);
-        }
+        let avoided = (0..8u64).any(|seed| {
+            let mut e = Entities::new(seed);
+            e.spawn(MobKind::Dolphin, DVec3::new(0.5, 3.0, 0.5));
+            e.spawn(MobKind::Guardian, DVec3::new(4.5, 3.0, 0.5));
+            e.ensure_mob_ids();
+            (0..200).any(|_| {
+                e.update(0.05, &w, &c);
+                e.mobs[1].pos = DVec3::new(4.5, 3.0, 0.5);
+                running(&e, 0, AVOID)
+            })
+        });
         assert!(avoided);
     }
 
