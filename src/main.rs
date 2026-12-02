@@ -820,6 +820,18 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                     // scenes.
                     args.spawn_villager.push((args.spawn.len(), parts[4].to_owned()));
                     None
+                } else if parts.len() == 5
+                    && kind == entity::MobKind::Rabbit
+                    && matches!(
+                        parts[4],
+                        "brown" | "white" | "black" | "white_splotched" | "gold" | "salt" | "evil" | "toast"
+                    )
+                {
+                    // v1.1 Track 4: `rabbit,x,y,z,variant` (Java's variant
+                    // names, `evil` the killer bunny) or `toast` (a rabbit
+                    // named Toast), for the capture scenes.
+                    args.spawn_villager.push((args.spawn.len(), parts[4].to_owned()));
+                    None
                 } else if parts.len() == 5 && kind == entity::MobKind::Cat && matches!(parts[4], "sitting" | "lying") {
                     // R11c: `kind,x,y,z,sitting|lying`, a tame cat in its
                     // sitting or lying pose, for the capture scenes.

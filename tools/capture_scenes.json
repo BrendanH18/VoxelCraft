@@ -10498,6 +10498,85 @@
     "--camera",
     "front"
    ]
+  },
+  {
+   "name": "mobs-rabbits",
+   "group": "mobs",
+   "description": "v1.1 Track 4: the six rabbit variants in Java's id order (brown, white, black, white splotched, gold, salt), the killer bunny and a rabbit named Toast at noon, pinned with --still-mobs: coats, eyes and the killer bunny's mouth",
+   "pose": [
+    0.5,
+    152.3,
+    13.5,
+    90,
+    -20
+   ],
+   "hud": false,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -6,
+     150,
+     14,
+     7,
+     150,
+     22,
+     "grass"
+    ]
+   ],
+   "spawn": [
+    "rabbit,-5,151,18,brown",
+    "rabbit,-3,151,18,white",
+    "rabbit,-1,151,18,black",
+    "rabbit,1,151,18,white_splotched",
+    "rabbit,3,151,18,gold",
+    "rabbit,5,151,18,salt",
+    "rabbit,-1,151,16,evil",
+    "rabbit,2,151,16,toast"
+   ],
+   "args": [
+    "--still-mobs"
+   ]
+  },
+  {
+   "name": "sniffer-egg-specks",
+   "group": "mobs",
+   "description": "v1.1 Track 4: a sniffer egg placed on moss, a moment after: level event 3009's egg_crack particles (the green glint) on its faces",
+   "pose": [
+    0.5,
+    152.2,
+    15.2,
+    90,
+    -25
+   ],
+   "hud": false,
+   "wait": 0.4,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -3,
+     150,
+     15,
+     4,
+     150,
+     21,
+     "grass"
+    ]
+   ],
+   "place": [
+    "0,151,17,1907",
+    "0,152,17,15120"
+   ]
   }
  ]
 }

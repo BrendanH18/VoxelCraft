@@ -213,6 +213,20 @@ impl Game {
             {
                 mob.set_farm_variant(v);
             }
+            // v1.1 Track 4: a rabbit's variant or the name Toast, for the
+            // capture scenes.
+            if let Some((_, spec)) = villagers.iter().find(|(at, _)| *at == i)
+                && let Some(mob) = self.mobs.entities.mobs.last_mut().filter(|m| m.kind == entity::MobKind::Rabbit)
+            {
+                const NAMES: [&str; 6] = ["brown", "white", "black", "white_splotched", "gold", "salt"];
+                if spec == "toast" {
+                    mob.name = voxelcraft::inventory::StackName::new("Toast").unwrap_or_default();
+                } else if spec == "evil" {
+                    mob.set_rabbit_variant(99);
+                } else if let Some(v) = NAMES.iter().position(|n| n == spec) {
+                    mob.set_rabbit_variant(v as u8);
+                }
+            }
             // R11c: a tame cat sitting or lying, for the capture scenes.
             if let Some((_, spec)) = villagers.iter().find(|(at, _)| *at == i)
                 && matches!(spec.as_str(), "sitting" | "lying")
