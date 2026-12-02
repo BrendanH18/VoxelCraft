@@ -739,22 +739,13 @@ const TRIAL_SLOT_DROP_CHANCE: f32 = 0.0;
 /// slots keeps its own.
 fn equip(m: &mut super::Mob, table: &str, rng: &mut Rng) {
     use super::armor::ArmorKind;
-    use super::equipment::{Slot, trial_armor_enchants};
-    use crate::inventory::components::{Trim, TrimMaterial, TrimPattern};
+    use super::equipment::Slot;
     use crate::item::{ArmorPiece, Item, Tier, ToolKind};
     let set = weighted(rng, &[(ArmorKind::Chain, 4), (ArmorKind::Iron, 2), (ArmorKind::Diamond, 1)])
         .unwrap_or(ArmorKind::Chain);
-    let pattern = if set == ArmorKind::Chain { TrimPattern::Bolt } else { TrimPattern::Flow };
-    let trim = Trim { pattern, material: TrimMaterial::Copper };
     for piece in [ArmorPiece::Helmet, ArmorPiece::Chestplate] {
         if rng.next_f32() < 0.5 {
-            let slot = Slot::of_piece(piece);
-            m.equipment.wear(piece, set, trial_armor_enchants());
-            if let Some(mut stack) = m.equipment.get(slot).copied() {
-                stack.trim = Some(trim);
-                m.equipment.set(slot, Some(stack));
-            }
-            m.equipment.set_drop_chance(slot, TRIAL_SLOT_DROP_CHANCE);
+            wear_trial_piece(m, piece, set);
         }
     }
     use crate::enchant::Enchantment as E;
@@ -785,6 +776,30 @@ fn equip(m: &mut super::Mob, table: &str, rng: &mut Rng) {
     };
     m.equipment.set(Slot::MainHand, Some(weapon));
     m.equipment.set_drop_chance(Slot::MainHand, TRIAL_SLOT_DROP_CHANCE);
+}
+
+/// One piece of `equipment/trial_chamber`'s armor set `set`: enchanted,
+/// trimmed (copper bolt on chainmail, copper flow on iron and diamond)
+/// and never dropped.
+fn wear_trial_piece(m: &mut super::Mob, piece: crate::item::ArmorPiece, set: super::armor::ArmorKind) {
+    use super::equipment::{Slot, trial_armor_enchants};
+    use crate::inventory::components::{Trim, TrimMaterial, TrimPattern};
+    let pattern = if set == super::armor::ArmorKind::Chain { TrimPattern::Bolt } else { TrimPattern::Flow };
+    let slot = Slot::of_piece(piece);
+    m.equipment.wear(piece, set, trial_armor_enchants());
+    if let Some(mut stack) = m.equipment.get(slot).copied() {
+        stack.trim = Some(Trim { pattern, material: TrimMaterial::Copper });
+        m.equipment.set(slot, Some(stack));
+    }
+    m.equipment.set_drop_chance(slot, TRIAL_SLOT_DROP_CHANCE);
+}
+
+/// v1.1 Track 3, for scenes (`--spawn-trial`): the helmet and chestplate
+/// of `equipment/trial_chamber`'s set `set`, as a spawner gives them.
+pub fn wear_trial_armor(m: &mut super::Mob, set: super::armor::ArmorKind) {
+    for piece in [crate::item::ArmorPiece::Helmet, crate::item::ArmorPiece::Chestplate] {
+        wear_trial_piece(m, piece, set);
+    }
 }
 
 /// For tests and scenes: the mobs a trial spawner currently tracks.
