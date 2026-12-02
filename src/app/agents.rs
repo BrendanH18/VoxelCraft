@@ -31,6 +31,10 @@ pub(super) struct Bot {
     /// (Java's `ClientInformation.modelCustomisation` and `mainHand`): a LAN
     /// guest's own, sent with `client_info`; Java's defaults otherwise.
     pub look: (voxelcraft::entity::player_model::ModelParts, bool),
+    /// v1.1 Track 1 (PLY-03c): a respawn waits for its bed's ground to load
+    /// (as the host's does), held there meanwhile; the reply goes once it's
+    /// done.
+    pub respawning: bool,
 }
 
 impl Bot {
@@ -52,6 +56,7 @@ impl Bot {
             stride: Default::default(),
             announced,
             look: Default::default(),
+            respawning: false,
         }
     }
 
@@ -443,6 +448,7 @@ impl Game {
                             }
                             bot.agent.remaining = 0;
                             bot.agent.session.sleeping = None;
+                            bot.respawning = false;
                         }
                         // Needs the bot back in the world, as a bed in the
                         // Nether explodes on everyone nearby.
@@ -460,8 +466,12 @@ impl Game {
                         Command::Time(t) => self.day_time = t.rem_euclid(1.0),
                         Command::TimeAdd(ticks) => self.add_time_ticks(ticks),
                         Command::Weather(kind, duration) => self.apply_weather(kind, duration),
+                        // v1.1 Track 1 (PLY-03c): once the bed's ground is in.
                         Command::Respawn => {
-                            bot.agent.execute(Command::Respawn, &mut self.world, &mut self.mobs.entities, &[])?;
+                            if !bot.agent.session.vitals.is_dead() {
+                                return Err("player is alive".into());
+                            }
+                            bot.respawning = !self.agent_respawn(&mut bot)?;
                         }
                         _ => {
                             let mut others = self.agents.positions();
@@ -477,7 +487,7 @@ impl Game {
                             )?;
                         }
                     }
-                    if bot.agent.remaining > 0 && !observation {
+                    if (bot.agent.remaining > 0 || bot.respawning) && !observation {
                         bot.reply = Some(req.reply.clone());
                         Ok(None)
                     } else {
@@ -535,9 +545,14 @@ impl Game {
             if self.hardcore && !guest {
                 bot.agent.hardcore_spectate();
             } else if self.gamerules.respawns_immediately(false) && bot.agent.session.vitals.is_dead() {
-                let _ = bot.agent.execute(Command::Respawn, &mut self.world, &mut self.mobs.entities, &[]);
+                bot.respawning = true;
+            }
+            // v1.1 Track 1 (PLY-03c): a respawn waiting for its bed's ground.
+            if bot.respawning {
+                bot.respawning = bot.agent.session.vitals.is_dead() && !self.agent_respawn(bot).unwrap_or(true);
             }
             if bot.agent.remaining == 0
+                && !bot.respawning
                 && let Some(reply) = bot.reply.take()
             {
                 let _ = reply.send(self.agent_response(&bot.agent, 0));
@@ -553,6 +568,12 @@ impl Game {
             }
         }
     }
+    /// v1.1 Track 1 (PLY-03c): [`Agent::respawn_when_loaded`]; false while
+    /// the agent waits at its bed for the ground to stream in.
+    fn agent_respawn(&mut self, bot: &mut Bot) -> Result<bool, String> {
+        bot.agent.respawn_when_loaded(&mut self.world, &mut self.mobs.entities)
+    }
+
     /// This initial host keeps agents in the host's active dimension, retaining inventory across travel.
     pub(super) fn relocate_agents(&mut self) {
         for bot in self.agents.players.values_mut() {

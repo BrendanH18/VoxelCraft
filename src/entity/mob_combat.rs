@@ -50,6 +50,14 @@ impl Mob {
         self.main_hand().map(|s| s.item).or_else(|| self.held.and_then(|w| w.item()))
     }
 
+    /// v1.1 Track 3: `ProjectileUtil.getWeaponHoldingHand(mob, CROSSBOW)`
+    /// finds one: the crossbow a pillager or piglin shoots with
+    /// (`CrossbowAttackMob.performCrossbowAttack`), in either hand.
+    pub fn holds_crossbow(&self) -> bool {
+        let is = |i: Item| i == Item::CROSSBOW || i == Item::CHARGED_CROSSBOW;
+        self.weapon_item().is_some_and(is) || self.equipment.get(Slot::OffHand).is_some_and(|s| is(s.item))
+    }
+
     /// v1.0 second gap round R3: `LivingEntity.getSecondsToDisableBlocking`
     /// is above zero: the main-hand weapon has a `Weapon` component whose
     /// `disable_blocking_for_seconds` is set, which in 26.3 only the axes'

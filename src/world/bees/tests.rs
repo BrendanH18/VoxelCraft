@@ -11,6 +11,14 @@ use crate::{
 };
 use std::sync::Arc;
 const P: IVec3 = IVec3::new(12, 145, 12);
+/// A standing player's box with its feet at `at`.
+fn standing(at: glam::DVec3) -> (glam::DVec3, glam::DVec3) {
+    crate::physics::Shape::new(0.3, 1.8).aabb(at)
+}
+/// The acting player's box beside the hive.
+fn beside() -> (glam::DVec3, glam::DVec3) {
+    standing(P.as_dvec3() + glam::DVec3::new(0.5, 0.0, 3.0))
+}
 fn world() -> World {
     let mut w = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
     for y in 4..6 {
@@ -130,7 +138,7 @@ fn saved_occupants_and_silk_item_round_trip_and_replace() {
         enchants: Enchants::NONE.with(Enchantment::SilkTouch, 1),
         ..Stack::new(Item::tool(ToolKind::Axe, Tier::Iron), 1)
     };
-    assert!(loaded.mine_beehive(&mut e, P, loaded.get_block(P).unwrap(), Some(tool), PlayerId::HOST, true));
+    assert!(loaded.mine_beehive(&mut e, P, loaded.get_block(P).unwrap(), Some(tool), PlayerId::HOST, beside(), true));
     assert!(e.mobs.is_empty());
     let s = loaded.drops[0].1;
     assert_eq!(s.item, Item::from_block(NEST));
@@ -154,7 +162,7 @@ fn smoke_prevents_harvest_anger_but_unsmoked_harvest_releases_bees() {
         super::super::utilities::Campfire { soul: false, facing: Facing::South, lit: true, wet: false, signal: false };
     w.set_block(P - IVec3::Y * 3, super::super::utilities::campfire(c));
     assert!(w.hive_smoked(P));
-    assert!(w.harvest_beehive(&mut e, P, PlayerId::HOST));
+    assert!(w.harvest_beehive(&mut e, P, PlayerId::HOST, beside()));
     assert!(e.mobs.is_empty());
     assert!(w.beehive(P).unwrap().bees[0].is_some());
     w.set_block(P - IVec3::Y * 3, Block::AIR);
@@ -164,7 +172,7 @@ fn smoke_prevents_harvest_anger_but_unsmoked_harvest_releases_bees() {
     // its next update (`updatePersistentAnger`).
     let near = P.as_dvec3() + glam::DVec3::new(0.5, 0.0, 3.0);
     e.set_player_spot(PlayerId::HOST, near);
-    assert!(w.harvest_beehive(&mut e, P, PlayerId::HOST));
+    assert!(w.harvest_beehive(&mut e, P, PlayerId::HOST, beside()));
     assert_eq!(e.mobs.len(), 1);
     assert_eq!(e.mobs[0].bee_target_player(), Some(PlayerId::HOST));
     assert_eq!(e.mobs[0].bee.unwrap().cannot_enter, 0, "only a smoked hive's bees stay out");
@@ -402,16 +410,67 @@ fn empty_harvest_is_safe_but_smoke_does_not_protect_mining() {
     let mut e = Entities::new(8);
     w.set_block(P, block(false, Facing::South, 5));
     e.spawn(MobKind::Bee, P.as_dvec3() + glam::DVec3::X * 2.);
-    assert!(w.harvest_beehive(&mut e, P, PlayerId::HOST));
+    assert!(w.harvest_beehive(&mut e, P, PlayerId::HOST, beside()));
     assert_eq!(e.mobs[0].bee.unwrap().anger, 0, "empty hives do not alert bees on harvest");
     let fire =
         super::super::utilities::Campfire { soul: false, facing: Facing::South, lit: true, wet: false, signal: false };
     w.set_block(P - IVec3::Y * 3, super::super::utilities::campfire(fire));
     assert!(w.hive_smoked(P));
-    assert!(w.mine_beehive(&mut e, P, HIVE, None, PlayerId::HOST, true));
+    assert!(w.mine_beehive(&mut e, P, HIVE, None, PlayerId::HOST, beside(), true));
     // R11d: `angerNearbyBees` sets the target; the anger follows.
     let target = e.mobs[0].bee_target_player();
     assert_eq!(target, Some(PlayerId::HOST), "pinned playerDestroy always alerts nearby bees");
+}
+
+#[test]
+fn anger_nearby_bees_picks_a_random_non_spectator_player_in_the_box() {
+    // v1.1 Track 3: `BeehiveBlock.angerNearbyBees` gives each bee without a
+    // target `Util.getRandom` of the players in the hive's box grown 8, 6,
+    // 8, spectators left out, not the player who acted.
+    let guest = PlayerId(1);
+    let far = PlayerId(2);
+    let mut targets = std::collections::BTreeSet::new();
+    for seed in 0..40 {
+        let mut e = Entities::new(seed);
+        for i in 0..4 {
+            e.spawn(MobKind::Bee, P.as_dvec3() + glam::DVec3::new(2.0, 0.0, i as f64));
+        }
+        let boxed = |id: PlayerId, dx: f64| {
+            let (lo, hi) = standing(P.as_dvec3() + glam::DVec3::new(dx, 0.0, 0.0));
+            (id, lo, hi)
+        };
+        // The update leaves spectators out of these boxes.
+        e.set_bee_box_players(vec![boxed(guest, -5.0), boxed(far, 20.0)]);
+        e.anger_bees(P, PlayerId::HOST, beside());
+        for m in &e.mobs {
+            let t = m.bee_target_player().expect("every bee in the box takes a target");
+            assert_ne!(t, far, "a player outside the box is never picked");
+            targets.insert(t.0);
+        }
+    }
+    assert_eq!(targets.into_iter().collect::<Vec<_>>(), vec![PlayerId::HOST.0, guest.0]);
+    // Nobody in the box (the actor far away too): no bee is angered.
+    let mut e = Entities::new(7);
+    e.spawn(MobKind::Bee, P.as_dvec3() + glam::DVec3::new(2.0, 0.0, 0.0));
+    e.anger_bees(P, PlayerId::HOST, standing(P.as_dvec3() + glam::DVec3::new(0.0, 30.0, 0.0)));
+    assert_eq!(e.mobs[0].bee_target_player(), None);
+}
+
+#[test]
+fn spectators_are_left_out_of_the_bee_box() {
+    let mut w = world();
+    let mut e = Entities::new(8);
+    let mut c = ctx();
+    let mut spectator = c.players[0];
+    spectator.id = PlayerId(5);
+    spectator.spectator = true;
+    spectator.pos = P.as_dvec3() + glam::DVec3::new(1.0, 0.0, 1.0);
+    c.players[0].pos = P.as_dvec3() + glam::DVec3::new(40.0, 0.0, 0.0);
+    c.players.push(spectator);
+    e.update_world(0.05, &mut w, &c, crate::simulation::difficulty::Difficulty::Normal);
+    e.spawn(MobKind::Bee, P.as_dvec3() + glam::DVec3::new(2.0, 0.0, 0.0));
+    e.anger_bees(P, PlayerId::HOST, standing(c.players[0].pos));
+    assert_eq!(e.mobs[0].bee_target_player(), None, "a spectator in the box is never a target");
 }
 
 #[test]

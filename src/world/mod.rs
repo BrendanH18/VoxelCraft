@@ -136,6 +136,7 @@ pub mod ruined_portal;
 mod rule_tests;
 pub use chunk_records::{CHUNK_KEYS, FLUID_TICKS_KEY, GENERATION_KEY, REGION_KEY};
 pub use inhabited::INHABITED_KEY;
+pub mod kept;
 pub mod scaffolding;
 pub mod sculk;
 pub mod sculk_spread;
@@ -429,6 +430,8 @@ pub struct World {
     /// Only named copper golem statues need block-entity data; unnamed ones
     /// are represented entirely by their block state. Retained across unload.
     copper_golem_names: FxHashMap<IVec3, crate::inventory::StackName>,
+    /// v1.1 Track 5: block entities' names, locks and head profiles.
+    kept: kept::KeptComponents,
     chest_positions: std::collections::BTreeMap<[i32; 3], u64>,
     next_chest_identity: u64,
     /// Brewing stand contents by position (see [`brewing`]).
@@ -459,8 +462,18 @@ pub struct World {
     /// spawn, by rail cell, with their `abandoned_mineshaft` loot seeds
     /// (derived from generation like `village_residents`, never saved).
     mineshaft_carts: FxHashMap<IVec3, u64>,
+    /// v1.1 Track 6 (GEN-05h): the End cities' structure entities in
+    /// loaded chunks, registered as their chunk is installed (Java adds them
+    /// in `EndCityPiece.handleDataMarker` as the chunk generates): a
+    /// shulker's `Sentry` cell (`None`) or the ship's `Elytra` frame cell
+    /// with the way it faces out of its wall. Derived from generation, never
+    /// saved; the entities' saved `structures_populated` keeps each to once.
+    end_city_entities: FxHashMap<IVec3, Option<IVec3>>,
     /// Banners in loaded chunks (see `colour_blocks`), which draw as models.
     banners: FxHashMap<IVec3, Block>,
+    /// v1.1 Track 1 (AUT-04c): loaded lecterns whose state is `has_book`,
+    /// which draw a book whether or not they hold one (`LecternRenderer`).
+    book_lecterns: FxHashSet<IVec3>,
     /// Straw beds in use (head, where the sleeper lies), which break when left.
     straw_sleepers: Vec<(IVec3, DVec3)>,
     /// Leaves waiting to decay (seconds left) after a log near them went.
@@ -507,6 +520,9 @@ pub struct World {
     light_mesh_changed: Vec<IVec3>,
     /// Note blocks that played this tick: position, pitch 0..=24, instrument.
     pub notes: Vec<(IVec3, u8, u8)>,
+    /// v1.1 Track 5: note blocks under player heads with a
+    /// `note_block_sound` (`NoteBlock.getCustomSoundId`): the Java event.
+    pub custom_notes: Vec<(IVec3, &'static str)>,
     pub(crate) allay_notes: Vec<IVec3>,
     /// Tripwire hook clicks and attach sounds since the last frame.
     pub trip_sounds: Vec<(IVec3, gadgets::TripSound)>,
@@ -515,6 +531,9 @@ pub struct World {
     /// centre): copper bulbs toggling, doors, trapdoors and gates that
     /// redstone opens or closes, shelves powering.
     pub event_sounds: Vec<(IVec3, &'static str)>,
+    /// v1.1 Track 5: `block.chest.locked` where a lock refused a player
+    /// (`sendChestLockedNotifications`), since the last frame.
+    pub lock_sounds: Vec<DVec3>,
     /// v1.0 Track 5: Soul Speed's `particle.soul_escape` (where, pitch),
     /// for the client to play.
     pub soul_sounds: Vec<(DVec3, f32)>,
@@ -829,6 +848,8 @@ impl World {
         // The snapshot replaces the chunk's banners for the renderer.
         self.banners.retain(|p, _| chunk_of(*p) != pos);
         self.register_banners(pos, &data);
+        self.book_lecterns.retain(|p| chunk_of(*p) != pos);
+        self.register_book_lecterns(pos, &data);
         self.forget_shulker_boxes(pos);
         self.register_shulker_boxes(pos, &data);
         self.forget_campfires(pos);
@@ -968,6 +989,7 @@ impl World {
             creaking_night: None,
             eyeblossom_open: None,
             copper_golem_names: Default::default(),
+            kept: Default::default(),
             wood: Default::default(),
             utilities: Default::default(),
             spawners: FxHashMap::default(),
@@ -976,7 +998,9 @@ impl World {
             village_homes: FxHashMap::default(),
             village_residents: FxHashMap::default(),
             mineshaft_carts: FxHashMap::default(),
+            end_city_entities: FxHashMap::default(),
             banners: FxHashMap::default(),
+            book_lecterns: FxHashSet::default(),
             straw_sleepers: Vec::new(),
             leaf_decay: FxHashMap::default(),
             random_ticks: 0.0,
@@ -995,9 +1019,11 @@ impl World {
             light_mesh_changed: Vec::new(),
             stream_light_budget: None,
             notes: Vec::new(),
+            custom_notes: Vec::new(),
             allay_notes: Vec::new(),
             trip_sounds: Vec::new(),
             event_sounds: Vec::new(),
+            lock_sounds: Vec::new(),
             soul_sounds: Vec::new(),
             golem_heads: Vec::new(),
             wither_skulls: Vec::new(),
@@ -1314,6 +1340,15 @@ impl World {
         self.columns.get(&key).is_some_and(|c| c.loaded == self.column_chunks())
     }
 
+    /// Whether the columns at `target` and `r` blocks round it are loaded
+    /// (its four corners and middle: `r` is under a column's width, so they
+    /// name every column the square touches).
+    pub fn ground_loaded(&self, target: IVec3, r: i32) -> bool {
+        [(-r, -r), (r, -r), (-r, r), (r, r), (0, 0)]
+            .iter()
+            .all(|&(dx, dz)| self.column_loaded(target.x + dx, target.z + dz))
+    }
+
     pub fn is_loaded(&self, block: IVec3) -> bool {
         !self.contains_y(block.y) || self.chunks.contains_key(&chunk_of(block))
     }
@@ -1573,6 +1608,7 @@ impl World {
         self.track_sculk(p, old, block);
         self.track_trial(p, old, block);
         self.track_copper_golem_statue(p, block);
+        self.track_kept(p, old, block);
         self.track_utilities(p, old, block);
         self.track_spawner(p, old, block);
         self.track_village_poi(p, block);
@@ -2041,6 +2077,37 @@ impl World {
         }
     }
 
+    /// v1.1 Track 6 (AUT-02): Java's `getBlockState` on a chunk that isn't
+    /// loaded loads it there and then (`ServerChunkCache.getChunk(x, z,
+    /// FULL, true)` on the server thread): the chunk's record if it has
+    /// one, else the generator, run on this thread and installed as
+    /// streaming installs chunks (a streamed copy that arrives later is
+    /// dropped, and the chunk unloads with the next recentre if it lies
+    /// outside the keep range, as Java's leaves with its ticket). Returns
+    /// whether the chunk is loaded; a LAN replica loads nothing (its host
+    /// sends its chunks), nor does a row outside the dimension.
+    pub(crate) fn load_chunk_now(&mut self, pos: IVec3) -> bool {
+        if self.chunks.contains_key(&pos) {
+            return true;
+        }
+        if self.remote || !self.generator.dimension.chunk_rows().contains(&pos.y) {
+            return false;
+        }
+        if let Some(data) = self.saved.remove(&pos) {
+            self.insert_chunk(pos, data, true);
+        } else {
+            let record = self.regions.as_ref().and_then(|store| store.reader().read(pos));
+            match record {
+                Some(record) if record.blocks.is_some() => self.insert_record(pos, record),
+                record => {
+                    let chunk = GeneratedChunk::new(&self.generator, pos, self.generator.generate(pos));
+                    self.insert_generated(pos, chunk, record);
+                }
+            }
+        }
+        self.chunks.contains_key(&pos)
+    }
+
     /// v1.0 Track 3b: installs a chunk read from its region record, blocks
     /// and all. Its saved fire ticks are scheduled before the chunk's fires
     /// are scanned, so they keep their delays.
@@ -2138,7 +2205,9 @@ impl World {
             self.register_return_gateways(pos, &data);
         }
         self.register_village_life(pos, &data);
+        self.register_end_city_entities(pos);
         self.register_banners(pos, &data);
+        self.register_book_lecterns(pos, &data);
         self.register_shulker_boxes(pos, &data);
         self.register_campfires(pos, &data);
         self.register_beehives(pos, &data, modified);
@@ -2178,7 +2247,9 @@ impl World {
         self.village_homes.retain(|p, _| chunk_of(*p) != pos);
         self.village_residents.retain(|p, _| chunk_of(*p) != pos);
         self.mineshaft_carts.retain(|p, _| chunk_of(*p) != pos);
+        self.end_city_entities.retain(|p, _| chunk_of(*p) != pos);
         self.banners.retain(|p, _| chunk_of(*p) != pos);
+        self.book_lecterns.retain(|p| chunk_of(*p) != pos);
         self.forget_shulker_boxes(pos);
         self.forget_campfires(pos);
         self.unload_block_light(pos, slot.block_light.as_ref());

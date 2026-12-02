@@ -130,6 +130,10 @@ pub struct Player {
     /// that it collides with (`getEntityCollisions`; see
     /// `Entities::solid_boxes_for`), filled in by the game before each tick.
     pub solid_entities: Vec<(DVec3, DVec3)>,
+    /// v1.1 Track 2 (PLY-02a): the blocks `checkInsideBlocks` met along this
+    /// tick's movement (each cell once), which fire contact reads as well as
+    /// the box where it ended. Not saved.
+    pub(crate) swept_blocks: Vec<Block>,
     /// Ticks since gliding began (`getFallFlyingTicks`); zero on foot.
     pub fall_fly_ticks: u32,
     /// `fly_into_wall` damage the last tick's glide took from a wall.
@@ -298,6 +302,7 @@ impl Player {
             bed_facing: None,
             spin_attack: false,
             solid_entities: Vec::new(),
+            swept_blocks: Vec::new(),
             camera_eye: (EYE_HEIGHT, EYE_HEIGHT),
             eye_height_before: EYE_HEIGHT,
             motion: Default::default(),
@@ -390,14 +395,17 @@ impl Player {
         physics::touches_block(world, self.pos, self.collision_shape(), Block::is_lava)
     }
 
+    /// Fire in the box, or met on the way this tick (v1.1 Track 2:
+    /// `BaseFireBlock.entityInside` through the swept `checkInsideBlocks`).
     pub fn in_fire(&self, world: &World) -> bool {
-        physics::touches_block(world, self.pos, self.collision_shape(), Block::is_fire)
+        self.swept_blocks.iter().any(|b| b.is_fire())
+            || physics::touches_block(world, self.pos, self.collision_shape(), Block::is_fire)
     }
 
     pub fn in_soul_fire(&self, world: &World) -> bool {
-        physics::touches_block(world, self.pos, self.collision_shape(), |b| {
-            b == crate::world::nether_biome_blocks::SOUL_FIRE
-        })
+        let soul = |b: Block| b == crate::world::nether_biome_blocks::SOUL_FIRE;
+        self.swept_blocks.iter().any(|&b| soul(b))
+            || physics::touches_block(world, self.pos, self.collision_shape(), soul)
     }
 
     pub fn head_in_lava(&self, world: &World) -> bool {

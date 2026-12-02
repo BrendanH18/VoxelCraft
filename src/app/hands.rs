@@ -44,6 +44,9 @@ pub(super) enum Request {
     /// v1.0 round 2 R1: a spear jab's reach, which stabs the other players
     /// along it when PvP is on.
     Stab(voxelcraft::session::combat::JabReach),
+    /// v1.1 Track 3: a charging spear's reach this tick, whose contact
+    /// stabs the other players along it when PvP is on.
+    Charge(voxelcraft::session::combat::ChargeReach),
     /// v1.0 second gap round R3: this player's sword swept round a mob or
     /// vehicle's box (`doSweepAttack`), which reaches other players too
     /// when PvP is on: the box, the charge and the weapon.
@@ -304,6 +307,9 @@ impl Actor<'_> {
         if let Some(shot) = self.session.tick_draw(self.body.actions.selected, acting, self.world, self.entities) {
             self.present_shot(shot);
         }
+        if let Some(reach) = self.session.take_charge_reach() {
+            self.requests.push(Request::Charge(reach));
+        }
     }
 
     /// v1.0 R2: the server's delayed destroy (`ServerPlayerGameMode.tick`),
@@ -469,7 +475,8 @@ impl Actor<'_> {
             | Used::EditSign { .. }
             | Used::Lectern { .. }
             | Used::OpenBook { .. }
-            | Used::LecternBook { .. } => {
+            | Used::LecternBook { .. }
+            | Used::Locked { .. } => {
                 self.requests.push(Request::Open(done.used));
             }
             // R4: dyes, ink sacs and glow ink sacs on signs (`SignApplicator`:
@@ -639,6 +646,8 @@ impl Actor<'_> {
             }
             Used::Tilled { cell } => audio.play_event(EventCue::HoeTill, Some(centre(cell)), None),
             Used::Carved { cell } => audio.play_event(EventCue::PumpkinCarve, Some(centre(cell)), None),
+            // v1.1 Track 4: `GROWING_PLANT_CROP` (`BLOCKS`, 1, 1).
+            Used::Cropped { cell } => audio.play_event(EventCue::GrowingPlantCrop, Some(centre(cell)), None),
             // v1.0 gap Track 2h: level event 1505's sound is the world's.
             Used::BoneMeal { .. } => {}
             Used::Utility { cell, effect } => {

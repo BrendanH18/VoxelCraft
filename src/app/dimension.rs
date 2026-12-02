@@ -83,7 +83,7 @@ pub(super) fn parse_owed_portals(text: &str) -> Vec<OwedPortal> {
 }
 
 /// Level properties that belong to one dimension rather than the player.
-pub(super) const DIMENSION_KEYS: [&str; 47] = [
+pub(super) const DIMENSION_KEYS: [&str; 48] = [
     // v1.0 round 2 R1: the motion and fall of items, orbs, armor stands and
     // falling blocks.
     "falling_motion",
@@ -144,6 +144,8 @@ pub(super) const DIMENSION_KEYS: [&str; 47] = [
     "chunk_tickets",
     // R18: chunk inhabited time.
     "inhabited",
+    // v1.1 Track 5: block entities' names, locks and head profiles.
+    "kept",
 ];
 /// How far around the arrival point to look for an existing portal.
 const SEARCH_RADIUS: i32 = 16;
@@ -381,6 +383,7 @@ impl Game {
         props.insert("creaking_hearts".into(), self.world.creaking_hearts_to_string());
         props.insert("sculk".into(), self.world.sculk_to_string());
         props.insert("copper_golem_statues".into(), self.world.copper_golem_statues_to_string());
+        props.insert("kept".into(), self.world.kept_to_string());
         props.insert("trial".into(), self.world.trial_to_string());
         props.insert("spawners".to_string(), self.world.spawners_to_string());
         props.insert("utilities".to_string(), self.world.utilities_to_string());
@@ -464,6 +467,9 @@ impl Game {
         }
         if let Some(s) = props.get("copper_golem_statues") {
             self.world.load_copper_golem_statues(s);
+        }
+        if let Some(s) = props.get("kept") {
+            self.world.load_kept(s);
         }
         if let Some(s) = props.get("trial") {
             self.world.load_trial(s);
@@ -852,8 +858,9 @@ impl Game {
             Arrival::Portal(..) => SEARCH_RADIUS,
             Arrival::PortalAt(..) => 2,
             // v1.0 R2: a bed's stand-up search looks up to two blocks round
-            // its head, which Java loads as it goes.
-            Arrival::Respawn if self.session.spawn_bed.is_some() => 2,
+            // its head, which Java loads as it goes (v1.1 Track 1: the rule
+            // agents' respawns share, `PlayerSession::respawn_ground`).
+            Arrival::Respawn if self.session.spawn_bed.is_some() => voxelcraft::session::BED_SEARCH_REACH,
             Arrival::Respawn | Arrival::SpawnTop { .. } | Arrival::Pearl { .. } => 0,
             Arrival::Anchor(_) => 1,
             Arrival::EndSpawn { .. } => 2,
@@ -861,10 +868,7 @@ impl Game {
             Arrival::Gateway { island: None, .. } => 6,
             Arrival::Gateway { island: Some(_), .. } => 16,
         };
-        let ready = [(-r, -r), (r, -r), (-r, r), (r, r), (0, 0)]
-            .iter()
-            .all(|&(dx, dz)| self.world.column_loaded(target.x + dx, target.z + dz));
-        if !ready {
+        if !self.world.ground_loaded(target, r) {
             self.session.player.pos = target.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
             self.session.player.vel = DVec3::ZERO;
             return true;

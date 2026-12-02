@@ -1586,6 +1586,31 @@ textures, and R7c 4352–4383 for the dappled forest's tint.
 | 14302–14317 | — | — | R6c. Dripleaf facings (from the integrator, 2026-11-30; R6c uses 14302–14316 and R6's 14211–14213, 14317 stays free) |
 | 14318–14335 | 2077–2199 | — | Integrator |
 
+### v1.1 track reservations
+
+Reserved on 2026-12-01 when the owner approved the [v1.1 plan](roadmap.md#v11-plan-2026-12-01),
+after `examples/id_map.rs` at `15448291` showed states 31232–32767, items
+1957 up and texture layers 4357 up unregistered (4357–4383 stay R7c's).
+The rules of the reservations above apply: allocate only inside your row,
+record what you used in your verification record (the integrator copies it
+here), leave the rest unregistered; the integrator makes appended orderings
+contiguous in landing order.
+
+The tracks merged in the order 1, 7, 2, 3, 6, 4, 5 (2026-12-02), so the
+appended cues run `CrossbowHit`, Track 4's six, then `ChestLocked`. Each
+track's record names what it used, copied below.
+
+| Block states | Item IDs | Texture layers | Track |
+| --- | --- | --- | --- |
+| — | — | — | 1. Saves and menus (used none) |
+| 31232–31263 | — | — | 2. Movement and entity collision (used none) |
+| — | 2200–2209 | 4384–4399 | 3. Combat and effects (used none; appended the `CrossbowHit` cue) |
+| — | 2210–2219 | 4400–4415 | 4. Mobs and animals (used none; appended six cues and the `EggCrack` particle kind, 35) |
+| 31264–31775 | 2220–2239 | 4416–4479 | 5. Blocks, storage and heads (used states 31264–31363: the `powered` states of the skeleton, wither skeleton, player, zombie and creeper heads; appended the `ChestLocked` cue) |
+| 31776–31839 | 2240–2249 | — | 6. Redstone and generation leftovers (used none) |
+| — | — | 4480–4799, and the new 32 × 32 page | 7. Texture budget (used layers 4480–4731 for the conduit wind's frames 1–21, the 32 × 32 page's first 26 layers for the signs, reached as layer 16384 up (`tex::BIG_BASE`), and 96 item icons appended after the rocket-loaded crossbow (`item::TRACK7_ICONS`); the old 16 × 16 sign layers 4272–4297 are no longer drawn) |
+| 31840–32767 | 2250–2299 | 4800–8191 | Integrator |
+
 ## Assessment branch ID reservations
 
 The assessment inspected `main` and retained v0.7 `f5bf0d1` before allocating

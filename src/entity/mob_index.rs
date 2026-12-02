@@ -120,6 +120,9 @@ impl Separation {
                 height: shape.height,
                 pushes,
                 pushable: pushes
+                    // v1.1 Track 2 (MOB-02a): `LivingEntity.isPushable` is
+                    // false on a ladder or vine (`onClimbable`).
+                    && !m.climbing
                     && !asleep
                     && !vehicle
                     && m.riding.is_none()
@@ -128,7 +131,7 @@ impl Separation {
                     // its motion stays zero, so nothing pushes a shulker;
                     // its own `pushEntities` still pushes the others away.
                     && m.kind != super::MobKind::Shulker,
-                counted: m.alive() && m.riding.is_none() && m.kind != super::MobKind::Bat,
+                counted: m.alive() && m.riding.is_none() && m.kind != super::MobKind::Bat && !m.climbing,
             });
         }
         self.next.resize(mobs.len(), NONE);

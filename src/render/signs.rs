@@ -48,7 +48,7 @@ fn faces(sign: Sign) -> Vec<voxelcraft::mesh::JavaItemFace> {
         Mount::WallHanging { facing } => SignRow::WallHanging(facing),
     };
     let hanging = matches!(sign.mount, Mount::Hanging { .. } | Mount::WallHanging { .. });
-    voxelcraft::mesh::java_sign_faces(row, voxelcraft::content::model_art::sign_layer(sign.kind as u8, hanging))
+    voxelcraft::mesh::java_sign_faces(row, voxelcraft::content::big_art::sign_layer(sign.kind as u8, hanging))
 }
 
 fn light(world: &World, cell: IVec3) -> (f32, f32) {
@@ -472,7 +472,7 @@ mod tests {
             // sign texture.
             assert_eq!(v.len(), model.faces.len() * 6, "{mount:?}");
             let hanging = matches!(mount, Mount::Hanging { .. } | Mount::WallHanging { .. });
-            let layer = u32::from(voxelcraft::content::model_art::sign_layer(Kind::Cherry as u8, hanging));
+            let layer = u32::from(voxelcraft::content::big_art::sign_layer(Kind::Cherry as u8, hanging));
             assert!(!v.is_empty() && v.iter().all(|p| p.layer == layer), "{mount:?}");
             // A turned body may reach past its cell only by the standing
             // board's diagonal overhang.

@@ -1854,6 +1854,8 @@ impl Game {
             limited_crafting: self.gamerules.bool("limited_crafting"),
         };
         let result = f(&mut s);
+        // v1.1 Track 5 (BLD-02a): a hand edit ends the book's recipe hint.
+        s.craft.forget_stale_hint();
         let mut close = false;
         for request in std::mem::take(&mut s.requests) {
             match request {
@@ -1991,6 +1993,20 @@ impl Game {
             let hz = crate::world::gadgets::pitch_hz(pitch);
             self.audio.play(sound, Some(pos.as_dvec3() + glam::DVec3::splat(0.5)), 1.0, (hz, hz));
         }
+        // v1.1 Track 5: a player head's `note_block_sound`, at pitch 1, when
+        // the game has a sound for that Java event (Java's client plays
+        // nothing for an event it doesn't know either).
+        for (pos, id) in std::mem::take(&mut self.world.custom_notes) {
+            let event = id.strip_prefix("minecraft:").unwrap_or(id);
+            let at = Some(pos.as_dvec3() + glam::DVec3::splat(0.5));
+            if let Some(cue) = voxelcraft::event_cues::Cue::from_event(event) {
+                self.audio.play_event_at(cue, at, Some(crate::audio::SoundSource::Records), 1.0);
+            } else if let Some(sound) =
+                crate::audio::sounds::Sound::all().find(|s| s.java_event().as_deref() == Some(event))
+            {
+                self.audio.play_in(crate::audio::SoundSource::Records, sound, at, 1.0, (1.0, 1.0));
+            }
+        }
         for (pos, sound) in self.world.take_sculk_sounds() {
             use crate::audio::sounds::Sound;
             use crate::world::sculk::{SculkCue as C, SculkSound as S};
@@ -2064,6 +2080,11 @@ impl Game {
         // R4: the world's own block sounds, by Java event: the building
         // blocks' cues where there is one, the shared door sound for the
         // other doors, trapdoors and gates (pitch `0.9 + 0.1 x random`).
+        // v1.1 Track 5: locks refusing players (`block.chest.locked`).
+        for at in std::mem::take(&mut self.world.lock_sounds) {
+            let cue = voxelcraft::event_cues::Cue::ChestLocked;
+            self.audio.play_event(cue, Some(at), Some(crate::audio::SoundSource::Blocks));
+        }
         for (cell, event) in std::mem::take(&mut self.world.event_sounds) {
             let at = Some(cell.as_dvec3() + glam::DVec3::splat(0.5));
             let source = crate::audio::SoundSource::Blocks;
@@ -2108,6 +2129,11 @@ impl Game {
             Used::OpenMerchant(id) => self.open_merchant(id),
             Used::Screen { cell, block } => self.open_block_screen(cell, block),
             Used::Bed { cell } => self.use_bed(cell),
+            // v1.1 Track 5: `sendChestLockedNotifications`' overlay message.
+            Used::Locked { cell } => {
+                let name = hud::locked_name(&self.world, cell);
+                self.show_popup(&format!("{name} is locked!"));
+            }
             Used::EditSign { cell, front } => {
                 self.open_sign_editor(cell, front);
             }
@@ -2612,6 +2638,7 @@ impl Game {
                 hands::Request::StopSprint => {}
                 hands::Request::Smash(smash) => self.smash_players(crate::entity::PlayerId::HOST, &smash),
                 hands::Request::Stab(reach) => self.stab_players(crate::entity::PlayerId::HOST, &reach),
+                hands::Request::Charge(reach) => self.charge_players(&lan::PlayerRef::Host, &reach),
                 hands::Request::Popup(text) => self.show_popup(&text),
                 hands::Request::Open(used) => self.present_use(used),
                 hands::Request::MagicDamage(amount) => {
@@ -2864,7 +2891,7 @@ impl Game {
             verts,
         );
         crate::entity::model::build_beacon_beams(&self.world, camera, scene.time, draw, verts);
-        crate::entity::model::build_conduits(&self.world, camera, forward, draw, verts);
+        crate::entity::model::build_conduits(&self.world, camera, forward, scene.time, draw, verts);
         // R15d (AUT-04c): `LecternRenderer`'s book.
         crate::entity::model::build_lectern_books(&self.world, camera, draw, verts);
         crate::entity::model::build_spawner_displays(&self.world, camera, alpha, draw, verts);
@@ -2974,10 +3001,23 @@ impl Game {
             dimension: self.dimension,
             enhanced_graphics: self.settings.enhanced_graphics,
             time: scene.time,
-            highlight: self.target().filter(|_| self.mob_target().is_none()).map(|(p, _)| {
-                let (min, max) = self.world.outline(p);
-                (p, min, max)
-            }),
+            // v1.1 Track 5: `GameRenderer.shouldRenderBlockOutline`: an
+            // Adventure player sees the outline only on a block the main
+            // hand may break or be used on.
+            highlight: self
+                .target()
+                .filter(|_| self.mob_target().is_none())
+                .filter(|&(p, _)| {
+                    let block = self.world.get_block(p).unwrap_or(Block::AIR);
+                    let hand = self.session.inventory.get(self.body.actions.selected);
+                    self.session.mode != GameMode::Adventure
+                        || (hand.is_some()
+                            && (self.session.may_break_block(block, hand) || self.session.may_use_item_on(hand, block)))
+                })
+                .map(|(p, _)| {
+                    let (min, max) = self.world.outline(p);
+                    (p, min, max)
+                }),
             cracks: self.cracks_seen_from(eye),
             block_models: {
                 let mut models = self.block_models(alpha, camera, &draw);

@@ -56,11 +56,12 @@ impl Entities {
         self.spawn_phantoms(dt, world, ctx);
         self.sense_phantoms();
         self.populate_structures(dt as f32, world, ctx, difficulty);
-        self.populate_end_cities(dt as f32, world, ctx);
+        self.populate_end_cities(world);
         self.trader_tick(dt as f32, world, ctx);
         self.tick_decor(world);
         self.player_boxes.clear();
-        self.player_boxes.extend(ctx.players.iter().filter(|t| t.alive && !t.spectator).map(|t| t.shape.aabb(t.pos)));
+        self.player_boxes
+            .extend(ctx.players.iter().filter(|t| t.alive && !t.spectator).map(|t| (t.id, t.shape.aabb(t.pos))));
         self.village_upkeep(dt as f32, world);
         self.villager_pickup(world);
         self.populate_village_residents(world, difficulty);
@@ -88,6 +89,11 @@ impl Entities {
             .collect();
         self.player_spots.clear();
         self.player_spots.extend(ctx.players.iter().map(|t| (t.id, t.pos)));
+        self.bee_box_players.clear();
+        self.bee_box_players.extend(ctx.players.iter().filter(|t| !t.spectator).map(|t| {
+            let (lo, hi) = t.shape.aabb(t.pos);
+            (t.id, lo, hi)
+        }));
         self.age_departed(dt as f32);
         self.resolve_hurt_by(ctx);
         self.call_reinforcements(world, ctx);
@@ -105,6 +111,9 @@ impl Entities {
         self.parrot_upkeep();
         self.fox_upkeep(ctx);
         self.wolf_upkeep(world, ctx);
+        // v1.1 Track 4: the killer bunnies' and snow golems' target selectors.
+        self.killer_bunny_upkeep(world, ctx);
+        self.snow_golem_upkeep(world, ctx);
         // v1.0 second gap round R12c: the hostile tables' target selectors.
         self.hostile_upkeep(world, ctx);
         // v1.0 second gap round R11d: the bees' target selectors.
@@ -119,6 +128,8 @@ impl Entities {
         self.tick_leashes(dt as f32, world, ctx);
         self.tick_boat_leashes(dt as f32, world, ctx);
         self.tick_llamas(world, ctx);
+        // v1.1 Track 4: the snow golems' throws.
+        self.snow_golem_throws();
         self.tick_undead_mounts(dt, world, ctx);
         self.piglin_rides(world, ctx);
         self.sense_goals(world);
@@ -133,6 +144,8 @@ impl Entities {
         if self.still.is_some() {
             self.still_ticks = self.still_ticks.saturating_add(1);
         }
+        // v1.1 Track 2 (MOB-02a): what the mobs collide with as they move.
+        let mut solids = self.mob_solids();
         let mut i = 0;
         while i < self.mobs.len() {
             let m = &self.mobs[i];
@@ -202,6 +215,7 @@ impl Entities {
                     self.particles.push(crate::particles::Request::Burst(burst));
                 }
                 let dead = self.mobs.swap_remove(i);
+                super::solid::mob_swap_removed(&mut solids, i, self.mobs.len());
                 // v1.0 final F8: a death message may still name it.
                 self.depart(&dead);
                 if dead.dying.is_some_and(|t| t >= mob::DEATH_TIME)
@@ -290,7 +304,13 @@ impl Entities {
             self.mobs[i].griefing = self.villager_griefing;
             self.mobs[i].local_difficulty = self.local_difficulty_at(self.mobs[i].pos);
             self.mobs[i].trader_night = (0.5..0.96).contains(&self.village_time);
+            super::solid::fill_mob_solids(i, &mut self.mobs[i], &solids);
             self.mobs[i].update(dt, world, ctx, &mut self.rng, &mut events);
+            self.refresh_mob_solid(i, &mut solids);
+            if self.mobs[i].honey_sliding {
+                let pos = self.mobs[i].pos;
+                self.honey_slide_effects(pos);
+            }
             // R11f: a rabbit's hop dust (entity event 1, `spawnSprintParticle`).
             if let Some((pos, vel, cell, block)) = self.mobs[i].goals.hop.dust.take() {
                 self.particles.push(crate::particles::Request::Sprint { pos, vel, cell, block });
@@ -441,6 +461,8 @@ impl Entities {
                             .map_or(Default::default(), |s| s.enchants);
                     }
                     arrow.tipped = arrow.custom_effect.is_some();
+                    // v1.1 Track 3: a piglin's crossbow bolt hits with `CROSSBOW_HIT`.
+                    arrow.crossbow = self.mobs.iter().any(|m| m.uid == shooter && m.holds_crossbow());
                     // `Projectile.tick`'s first tick: `projectile_shoot` from its owner.
                     let source = crate::world::vibration::EventSource::mob(shooter);
                     self.sculk.post(from, crate::world::vibration::GameEvent::ProjectileShoot, source, None);
@@ -454,6 +476,8 @@ impl Entities {
                     arrow.custom_effect =
                         self.mobs.iter().find(|m| m.uid == shooter).and_then(|m| m.kind.arrow_effect());
                     arrow.tipped = arrow.custom_effect.is_some();
+                    // v1.1 Track 3: a pillager's bolt hits with `CROSSBOW_HIT`.
+                    arrow.crossbow = self.mobs.iter().any(|m| m.uid == shooter && m.holds_crossbow());
                     let source = crate::world::vibration::EventSource::mob(shooter);
                     self.sculk.post(from, crate::world::vibration::GameEvent::ProjectileShoot, source, None);
                     self.arrows.push(arrow);
@@ -531,18 +555,16 @@ impl Entities {
                     return true;
                 }
                 let before = f.pos;
+                let from = events.len();
                 let keep = f.update(dt, world, ctx, mobs, &carts, &boss, &mut events);
-                if !keep {
-                    // R15d (AUT-01b): `Context.of(this)`, a projectile of its owner.
-                    let source = match f.owner {
-                        Some(super::trident::Owner::Player(id)) => {
-                            sculk_events::Sculk::projectile_source(Some(id), None)
-                        }
-                        Some(super::trident::Owner::Mob(uid)) => {
-                            sculk_events::Sculk::projectile_source(None, Some(uid))
-                        }
-                        None => sculk_events::Sculk::projectile_source(None, None),
-                    };
+                // R15d (AUT-01b): `Context.of(this)`, a projectile of its owner.
+                let source = match f.owner {
+                    Some(super::trident::Owner::Player(id)) => sculk_events::Sculk::projectile_source(Some(id), None),
+                    Some(super::trident::Owner::Mob(uid)) => sculk_events::Sculk::projectile_source(None, Some(uid)),
+                    None => sculk_events::Sculk::projectile_source(None, None),
+                };
+                // v1.1 Track 6: an entity hit posts at its hit location.
+                if sculk.land_on_entities(&mut events, from, source) == 0 && !keep {
                     sculk.land(world, f.pos, f.pos - before, source);
                 }
                 keep
@@ -565,11 +587,14 @@ impl Entities {
                 }
                 let was_stuck = a.is_stuck();
                 let before = a.pos;
+                let from = events.len();
                 let keep = a.update(dt, world, ctx, mobs, &others, Some(&mut targets), rng, &mut events);
-                // `Projectile.onHit`: `projectile_land` on the block it stuck
-                // in, or where it hit an entity and went.
-                if !was_stuck && (a.is_stuck() || !keep) {
-                    let source = sculk_events::Sculk::projectile_source(a.owner, a.shooter);
+                // `Projectile.onHit`: `projectile_land` at each entity it hit
+                // (v1.1 Track 6: the hit location, every one a piercing
+                // arrow passes), and on the block it stuck in.
+                let source = sculk_events::Sculk::projectile_source(a.owner, a.shooter);
+                let hits = sculk.land_on_entities(&mut events, from, source);
+                if !was_stuck && (a.is_stuck() || !keep && hits == 0) {
                     let heading = if a.is_stuck() { a.dir.as_dvec3() } else { a.pos - before };
                     sculk.land(world, a.pos, heading, source);
                 }
@@ -586,10 +611,14 @@ impl Entities {
                 if !world.entity_ticking(p.pos.floor().as_ivec3()) {
                     return true;
                 }
+                let from = events.len();
                 let keep = p.update(dt, world, mobs, rng, &mut events, gateways.as_deref_mut(), &boss);
-                if !keep {
-                    sculk.land(world, p.pos, p.vel, sculk_events::Sculk::projectile_source(Some(p.owner), None));
-                } else if let Some(chunk) = p.ticket() {
+                // v1.1 Track 6 (AUT-01b): an entity hit posts at its hit location.
+                let source = sculk_events::Sculk::projectile_source(Some(p.owner), None);
+                if sculk.land_on_entities(&mut events, from, source) == 0 && !keep {
+                    sculk.land(world, p.pos, p.vel, source);
+                }
+                if keep && let Some(chunk) = p.ticket() {
                     pearl_tickets.push(chunk);
                 }
                 keep
@@ -598,10 +627,13 @@ impl Entities {
                 if !world.entity_ticking(p.pos.floor().as_ivec3()) {
                     return true;
                 }
+                let from = events.len();
                 let keep = p.update(dt, world, ctx, mobs, &boss, rng, &mut events);
-                if !keep {
-                    // R15d (AUT-01b): a witch's potion is its projectile.
-                    sculk.land(world, p.pos, p.vel, sculk_events::Sculk::projectile_source(p.owner, p.thrower));
+                // R15d (AUT-01b): a witch's potion is its projectile; v1.1
+                // Track 6: an entity hit posts at its hit location.
+                let source = sculk_events::Sculk::projectile_source(p.owner, p.thrower);
+                if sculk.land_on_entities(&mut events, from, source) == 0 && !keep {
+                    sculk.land(world, p.pos, p.vel, source);
                 }
                 keep
             });
@@ -609,9 +641,12 @@ impl Entities {
                 if !world.entity_ticking(t.pos.floor().as_ivec3()) {
                     return true;
                 }
+                let from = events.len();
                 let keep = t.update(dt, world, mobs, &self.mob_index, &ctx.players, &boss, rng, &mut events);
-                if !keep {
-                    let source = sculk_events::Sculk::projectile_source(t.owner, t.shooter);
+                // v1.1 Track 6 (AUT-01b): an entity hit posts at its hit
+                // location (llama spit at each it passes).
+                let source = sculk_events::Sculk::projectile_source(t.owner, t.shooter);
+                if sculk.land_on_entities(&mut events, from, source) == 0 && !keep {
                     sculk.land(world, t.pos, t.pos - t.previous_pos, source);
                 }
                 keep
@@ -659,10 +694,15 @@ impl Entities {
         }
         events.retain(|e| !matches!(e, EntityEvent::LingeringCloud { .. }));
         self.ensure_mob_ids();
-        self.clouds.retain_mut(|cloud| {
-            !world.entity_ticking(cloud.pos.floor().as_ivec3())
-                || cloud.tick(dt, ctx, &mut self.mobs, &boss, &mut self.rng, &mut events)
-        });
+        self.stamp_sections(ctx, &boss);
+        {
+            let stamps = &self.section_stamps;
+            let (mobs, rng) = (&mut self.mobs, &mut self.rng);
+            self.clouds.retain_mut(|cloud| {
+                !world.entity_ticking(cloud.pos.floor().as_ivec3())
+                    || cloud.tick(dt, ctx, mobs, &boss, stamps, rng, &mut events)
+            });
+        }
         self.apply_dragon_hits(&mut events);
         self.update_eyes(dt, world, &mut events);
         self.apply_entity_shots(&events, ctx);
@@ -803,6 +843,13 @@ impl Entities {
         self.tnt.retain_mut(|t| {
             !world.entity_ticking(t.pos.floor().as_ivec3()) || t.update(dt, world, &mut events, tnt_explodes, alive)
         });
+        // v1.1 Track 2: TNT sliding down honey.
+        for i in 0..self.tnt.len() {
+            if std::mem::take(&mut self.tnt[i].honey_sliding) {
+                let pos = self.tnt[i].pos;
+                self.honey_slide_effects(pos);
+            }
+        }
         self.merge_timer -= dt as f32;
         if self.merge_timer <= 0.0 {
             self.merge_timer = MERGE_INTERVAL;

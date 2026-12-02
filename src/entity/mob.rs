@@ -25,9 +25,15 @@ mod endermite;
 pub(crate) mod equine;
 mod eyes;
 pub(crate) mod feline;
+mod killer_bunny;
 pub(crate) mod llama;
 mod parrot;
 mod rabbit;
+mod snow_golem;
+/// v1.1 Track 4: `Rabbit.Variant.EVIL`'s id, for the model's colours.
+pub(crate) const fn rabbit_evil() -> u8 {
+    rabbit::EVIL
+}
 pub(crate) use eyes::baby_shape;
 mod frog;
 pub(crate) mod goals;
@@ -1057,6 +1063,9 @@ impl MobKind {
             MobKind::Illusioner => (2.0, Cause::mob("was slain by an illusioner")),
             MobKind::Nautilus => (super::nautilus::ATTACK_DAMAGE, Cause::mob("was slain by a nautilus")),
             MobKind::ZombieNautilus => (super::nautilus::ATTACK_DAMAGE, Cause::mob("was slain by a zombie nautilus")),
+            // v1.1 Track 4: `Rabbit.createAttributes`' 3 (the killer bunny
+            // adds 5, `mob::rabbit`).
+            MobKind::Rabbit => (3.0, Cause::mob("was slain by a rabbit")),
             _ => (3.0, Cause::mob("was slain by a zombie")),
         }
     }
@@ -1368,6 +1377,10 @@ pub struct Mob {
     /// v0.16 Track C: seconds left in which a death counts as the Wither's
     /// kill (its skull or blast hurt this mob), growing a wither rose. Never saved.
     pub(crate) wither_credit: f32,
+    /// v1.1 Track 3: the chunk section it is in and when it entered it
+    /// (0 before its first update), the order of Java's section entity
+    /// lists ([`super::Entities::stamp_sections`]). Never saved.
+    pub(super) section: (glam::IVec3, u64),
     /// Witch: seconds left drinking, and the potion it is drinking.
     drink_left: f32,
     drinking: &'static str,
@@ -1509,6 +1522,18 @@ pub struct Mob {
     light_timer: f32,
     /// Blocked horizontally on the last physics step.
     pub(super) blocked: bool,
+    /// v1.1 Track 2 (MOB-02a): the boxes of the entities this mob collides
+    /// with this tick (`Entity.collide`'s `getEntityCollisions`: boats,
+    /// shulkers, still happy ghasts), filled by `Entities` before its update
+    /// and read by every mover. Not saved.
+    pub(crate) solid_entities: Vec<crate::physics::EntityBox>,
+    /// v1.1 Track 2 (MOB-02a): `LivingEntity.onClimbable` after its last
+    /// move; a climbing mob isn't pushable (`LivingEntity.isPushable`). Not
+    /// saved.
+    pub(crate) climbing: bool,
+    /// v1.1 Track 2 (PLY-02c): slid down honey this tick, for the slide's
+    /// effects. Not saved.
+    pub(crate) honey_sliding: bool,
     /// Seconds left sidestepping around an obstacle while chasing, and
     /// which side (+1 / -1).
     detour: f32,
@@ -1758,6 +1783,7 @@ impl Mob {
             wolf_armor: (kind == MobKind::Wolf).then(Box::default),
             wither: (kind == MobKind::Wither).then(Box::default),
             wither_credit: 0.0,
+            section: (glam::IVec3::ZERO, 0),
             drink_left: 0.0,
             drinking: "",
             age: 0,
@@ -1818,6 +1844,9 @@ impl Mob {
             bee: (kind == MobKind::Bee).then(super::bee::State::default),
             provoked: 0.0,
             blocked: false,
+            solid_entities: Vec::new(),
+            climbing: false,
+            honey_sliding: false,
             detour: 0.0,
             detour_side: 1.0,
             ambient_time: 0,
@@ -1917,7 +1946,11 @@ impl Mob {
         let weapon = if self.kind == MobKind::ZombifiedPiglin { 0.0 } else { self.weapon_attack_bonus() };
         // v1.0 gap Track 8g: the mob is the hit's attacker, which the death
         // message names (its custom name) and the kill credit remembers.
-        ((base + strength + held + weapon - weakness).max(0.0), cause.by(Some(super::trident::Owner::Mob(self.uid))))
+        // v1.1 Track 3: the hit's weapon (`DamageSource.getWeaponItem`, the
+        // main hand) lowers the target's armor by its Breach.
+        let breach = self.main_hand().map_or(0, |s| s.active_enchants().level(crate::enchant::Enchantment::Breach));
+        let cause = cause.by(Some(super::trident::Owner::Mob(self.uid))).with_breach(breach);
+        ((base + strength + held + weapon - weakness).max(0.0), cause)
     }
 
     /// Retaliation from the armor worn by a player struck in melee.
@@ -2014,6 +2047,27 @@ impl Mob {
         crate::physics::CollisionContext::entity(self.pos.y, self.fall_distance, self.walks_on_powder_snow())
     }
 
+    /// v1.1 Track 2 (MOB-02a): `LivingEntity.onClimbable`: a climbable
+    /// block at the feet, or an open trapdoor over a ladder facing its way;
+    /// never for horses, llamas and camels (`AbstractHorse`), happy ghasts
+    /// or phantoms, which override it.
+    pub(crate) fn on_climbable<W: BlockSource + ?Sized>(&self, world: &W) -> bool {
+        if super::mounts::equine(self.kind)
+            || matches!(self.kind, MobKind::TraderLlama | MobKind::HappyGhast | MobKind::Phantom)
+        {
+            return false;
+        }
+        let at = self.pos.floor().as_ivec3();
+        let Some(b) = world.block(at) else { return false };
+        b.is_climbable()
+            || matches!(
+                crate::world::redstone_blocks::component(b),
+                Some(crate::world::redstone_blocks::Component::Trapdoor { facing, open: true, .. })
+                    if world.block(at - glam::IVec3::Y).and_then(Block::shaped)
+                        == Some(crate::world::block::Shaped::Ladder(facing))
+            )
+    }
+
     /// R14 (PRO-03): how a walker's ground speed scales on the block under
     /// it. Java multiplies the motion by the block speed factor `f` every
     /// tick after friction, so a walker that keeps `a / (1 - 0.546)` a tick
@@ -2080,15 +2134,29 @@ impl Mob {
         self.kind == MobKind::Goat && self.animal.as_ref().is_some_and(|a| a.long_jumping)
     }
 
+    /// v1.1 Track 3: `LivingEntity.travelInAir` under Levitation, once a
+    /// tick after the move with the motion the move left (a ceiling
+    /// stops it): `y += (0.05 × (amplifier + 1) - y) × 0.2`, then the 0.98
+    /// drag, in blocks a tick. It used to ease continuously before each
+    /// move, in closed form.
+    fn levitation_tick(&mut self, dt: f64) {
+        let Some(amplifier) = self.effects.levitation() else { return };
+        if self.in_water {
+            return;
+        }
+        let target = 0.05 * (f64::from(amplifier) + 1.0);
+        for _ in 0..((dt / super::motion::TICK as f64).round() as u32).max(1) {
+            let y = self.vel.y / crate::knockback::TICK_RATE;
+            self.vel.y = (y + (target - y) * 0.2) * f64::from(0.98_f32) * crate::knockback::TICK_RATE;
+        }
+    }
+
+    /// `AbstractCubeMob.setSize(size, true)`: `Mth.clamp(size, 1, 127)`
+    /// and a full `size²` health. v1.1 Track 3: any size, not only 1, 2
+    /// and 4 (a trial spawner's `Size: 2` slime is size 3).
     pub fn set_size(&mut self, size: u8) {
-        self.size = if size >= 4 {
-            4
-        } else if size >= 2 {
-            2
-        } else {
-            1
-        };
-        self.health = (self.size as f32).powi(2);
+        self.size = size.clamp(1, 127);
+        self.health = f32::from(self.size).powi(2);
     }
 
     pub fn aabb(&self) -> (DVec3, DVec3) {
@@ -2365,6 +2433,9 @@ impl Mob {
         } else if self.kind == MobKind::Wither && !bypass_wolf_armor {
             // `WitherBoss.createAttributes`: 4 armor points.
             crate::simulation::survival::armor_reduce_with(amount, super::wither::ARMOR, 0.0, self.armor_effectiveness)
+        } else if self.is_killer_bunny() && !bypass_wolf_armor {
+            // v1.1 Track 4: `setVariant(EVIL)`'s base armor of 8.
+            crate::simulation::survival::armor_reduce_with(amount, rabbit::EVIL_ARMOR, 0.0, self.armor_effectiveness)
         } else {
             amount
         };
@@ -3115,6 +3186,29 @@ impl Mob {
                 let controlled = self.mount.as_ref().is_some_and(|s| s.controlled());
                 self.physics_step(h, world, wish, speed * if controlled { 1. } else { self.speed_factor() });
             }
+            self.levitation_tick(dt);
+        }
+        // v1.1 Track 2: whether it ended the move on a ladder or vine, for
+        // `isPushable`.
+        self.climbing = self.alive() && self.on_climbable(world);
+        // v1.1 Track 2 (PLY-02c): `HoneyBlock.entityInside` slides every
+        // entity down honey's side, not only players (a vex has no
+        // physics, and riders move with their vehicle).
+        self.honey_sliding = false;
+        if self.alive()
+            && self.riding.is_none()
+            && self.kind != MobKind::Vex
+            && let Some(slide) = physics::honey_slide(world, self.pos, self.shape(), self.on_ground, self.vel / 20.0)
+        {
+            self.vel = slide * 20.0;
+            // `doSlideMovement`'s `resetFallDistance`, on whichever tracker
+            // moves this mob (a mount's, a wolf's, a frog's, a panda's or
+            // the ordinary one).
+            self.restore_fall_distance(0.0);
+            if let Some(p) = &mut self.panda {
+                p.reset_fall();
+            }
+            self.honey_sliding = true;
         }
         let wolf_fall = self.wolf_armor.as_mut().map_or(0.0, |s| std::mem::take(&mut s.pending_fall));
         if wolf_fall > 0.0 {
@@ -3394,7 +3488,7 @@ impl Mob {
             self.feline_after_goals(registered_goals.flatten(), events);
         }
         if self.kind == MobKind::Rabbit {
-            self.rabbit_after_goals(world, rng, events);
+            self.rabbit_after_goals(world, ctx, rng, events);
         }
         if self.kind == MobKind::Turtle {
             self.turtle_after_goals(dt);
@@ -4435,13 +4529,11 @@ impl Mob {
                 self.vel.x += (target.x - self.vel.x) * k;
                 self.vel.z += (target.z - self.vel.z) * k;
             }
-            self.vel.y = if let Some(amplifier) = self.effects.levitation() {
-                // v0.15 Track D: `LivingEntity.travelInAir` eases the motion
-                // toward 0.05 blocks a tick per level (0.2 of the gap a tick,
-                // then 0.98 drag) instead of falling.
-                let ticks = dt * 20.0;
-                let target = 0.05 * (f64::from(amplifier) + 1.0) * 20.0;
-                (target + (self.vel.y - target) * 0.8f64.powf(ticks)) * 0.98f64.powf(ticks)
+            self.vel.y = if self.effects.levitation().is_some() {
+                // v1.1 Track 3: a levitating mob moves with the motion its
+                // last tick left; `Mob::levitation_tick` eases it after the
+                // tick's move, as Java's `travelInAir` does.
+                self.vel.y
             } else if long_jump {
                 // v1.0 gap Track 2g: `LongJumpUtil`'s arc: Java's 0.08 a tick
                 // squared and, with friction discarded, no drag.
@@ -4545,7 +4637,7 @@ impl Mob {
         let hit = if self.on_ground {
             {
                 let context = Some(self.collision_context());
-                physics::move_box_stepping_context(
+                physics::move_box_stepping_with(
                     world,
                     &mut self.pos,
                     &mut moving,
@@ -4553,12 +4645,13 @@ impl Mob {
                     shape,
                     step_height,
                     context,
+                    &self.solid_entities,
                 )
             }
         } else {
             {
                 let context = Some(self.collision_context());
-                physics::move_box_context(world, &mut self.pos, &mut moving, delta, shape, context)
+                physics::move_box_with(world, &mut self.pos, &mut moving, delta, shape, context, &self.solid_entities)
             }
         };
         // A blocked axis stops the walking and the current alike.
@@ -4636,7 +4729,13 @@ impl Mob {
     /// Whether the obstacle ahead is a single-block ledge we can jump onto.
     fn can_step_up<W: BlockSource + ?Sized>(&self, world: &W, dir: DVec3) -> bool {
         let raised = self.pos + DVec3::new(0.0, 1.02, 0.0);
-        !physics::overlaps_solid(world, raised, self.shape())
+        // v1.1 Track 2: only a block ledge. Java's `MoveControl` jumps for
+        // the path's next node, never at an entity in the way, so a boat or
+        // shulker that blocks the walk isn't jumped onto.
+        let ledge =
+            self.solid_entities.is_empty() || physics::overlaps_solid(world, self.pos + dir * 0.4, self.shape());
+        ledge
+            && !physics::overlaps_solid(world, raised, self.shape())
             && !physics::overlaps_solid(world, raised + dir * 0.4, self.shape())
     }
 
@@ -5141,6 +5240,12 @@ impl super::Entities {
                 _ if self.mobs[index].illager.is_some() => self.illager_hurt(index, super::nether::Foe::Player(player)),
                 MobKind::Wolf | MobKind::IronGolem | MobKind::Enderman | MobKind::ZombifiedPiglin => {
                     self.neutral_hurt_by(index, player)
+                }
+                // v1.1 Track 4: the killer bunny's `HurtByTargetGoal`.
+                MobKind::Rabbit if self.mobs[index].is_killer_bunny() => {
+                    self.player_hurts = self.player_hurts.wrapping_add(1);
+                    let stamp = self.player_hurts;
+                    self.mobs[index].wolf_hurt_by(goals::Foe::Player(player), stamp);
                 }
                 _ => {}
             }

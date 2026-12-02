@@ -54,7 +54,33 @@ impl Stack {
         self.entity_data.checked_sub(1).filter(|&i| i < Potion::COUNT as u32).map(|i| Potion(i as u8))
     }
 }
+/// `PotionContents.BASE_POTION_COLOR`, `getColor`'s colour for contents
+/// with no visible effect.
+const BASE_POTION_COLOUR: [u8; 3] = [0x38, 0x5D, 0xC6];
 impl Arrow {
+    /// v1.1 Track 3: the colour of the arrow's potion contents
+    /// (`PotionContents.getColor`, which `Arrow.updateColor` takes): the
+    /// amplifier-weighted mix (`getColorOptional`) of its potion's effects
+    /// and its custom effect, a stray's, bogged's or parched's, which used
+    /// to draw a generic purple. `None` for an arrow with no contents.
+    pub fn tip_colour(&self) -> Option<[u8; 3]> {
+        if self.potion.is_none() && self.custom_effect.is_none() {
+            return None;
+        }
+        let Some((effect, amplifier, _)) = self.custom_effect else {
+            return self.potion.map(Potion::colour);
+        };
+        let (mut sum, mut weight) = ([0u32; 3], 0u32);
+        let effects = self.potion.into_iter().flat_map(|p| p.effects()).chain([(effect, amplifier, 0)]);
+        for (effect, amplifier, _) in effects {
+            let w = u32::from(amplifier) + 1;
+            weight += w;
+            for (s, c) in sum.iter_mut().zip(effect.colour()) {
+                *s += u32::from(c) * w;
+            }
+        }
+        Some(if weight == 0 { BASE_POTION_COLOUR } else { sum.map(|c| (c / weight) as u8) })
+    }
     pub fn pickup_stack(&self) -> Stack {
         if self.spectral {
             return Stack::new(Item::SPECTRAL_ARROW, 1);
@@ -228,6 +254,28 @@ mod tests {
             player_arrow.potion = Some(p);
             assert_eq!(player_arrow.effects().next().unwrap().2, p.effects().next().unwrap().2 / 8);
         }
+    }
+    /// v1.1 Track 3: a mob's custom-effect arrow takes its effect's colour
+    /// (`PotionContents.getColor`), mixed by amplifier with a potion's, and
+    /// the replicated `[id, amplifier, ticks]` reads back.
+    #[test]
+    fn custom_effect_arrows_take_java_s_contents_colour() {
+        use crate::simulation::effects::Effect;
+        let mut a = Arrow::shot(DVec3::ZERO, DVec3::X, 1., true);
+        assert_eq!(a.tip_colour(), None, "a plain arrow");
+        a.custom_effect = MobKind::Stray.arrow_effect();
+        assert_eq!(a.tip_colour(), Some(Effect::Slowness.colour()));
+        a.custom_effect = Some((Effect::Poison, 1, 100));
+        let p = Potion::from_id("swiftness").unwrap();
+        a.potion = Some(p);
+        let (speed, poison) = (Effect::Speed.colour(), Effect::Poison.colour());
+        let mixed: [u8; 3] = std::array::from_fn(|i| ((u32::from(speed[i]) + 2 * u32::from(poison[i])) / 3) as u8);
+        assert_eq!(a.tip_colour(), Some(mixed), "Speed I weighs 1, Poison II 2");
+        a.custom_effect = None;
+        assert_eq!(a.tip_colour(), Some(p.colour()));
+        let sent = serde_json::json!([Effect::Weakness.id(), 0, 160]);
+        assert_eq!(Arrow::replica_effect(&sent), Some((Effect::Weakness, 0, 160)));
+        assert_eq!(Arrow::replica_effect(&serde_json::Value::Null), None);
     }
     #[test]
     fn embedded_tipped_arrows_keep_their_payload_on_pickup() {

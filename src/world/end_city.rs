@@ -410,8 +410,8 @@ pub struct City {
 
 /// Where `handleDataMarker("Elytra")` hangs its item frame: the marker cell,
 /// facing the piece's rotation applied to south (it hangs on the block
-/// behind). The entities populate it with an item frame holding Track B's
-/// elytra when a player first comes near (`Entities::populate_end_cities`).
+/// behind). The entities hang an item frame holding Track B's elytra there
+/// once its chunk is installed (`Entities::populate_end_cities`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct ElytraFrame {
     pub cell: IVec3,
@@ -605,6 +605,43 @@ impl Cities {
             }
         }
         best.map(|(_, p)| p)
+    }
+}
+
+impl super::World {
+    /// v1.1 Track 6 (GEN-05h): the shulkers and the ship's elytra frame of
+    /// the End cities in the chunk at `pos`, registered as it is installed,
+    /// generated or read from its record alike (`EndCityPiece
+    /// .handleDataMarker` runs as Java's chunk generates; here a chunk is
+    /// generated again whenever it loads unedited, and an edited one still
+    /// holds its cities' markers). LAN replicas register none.
+    pub(super) fn register_end_city_entities(&mut self, pos: IVec3) {
+        if self.remote {
+            return;
+        }
+        let Some(end) = self.generator.end() else { return };
+        let base = pos * CHUNK_SIZE_I;
+        let chunk = Bounds { min: base, max: base + IVec3::splat(CHUNK_SIZE_I - 1) };
+        let min = IVec2::new(base.x, base.z);
+        for city in end.cities_near(min, min + IVec2::splat(CHUNK_SIZE_I - 1)) {
+            if !city.bounds.intersects(&chunk) {
+                continue;
+            }
+            for &s in city.sentries.iter().filter(|&&s| chunk.contains(s)) {
+                self.end_city_entities.insert(s, None);
+            }
+            if let Some(f) = city.elytra_frame.filter(|f| chunk.contains(f.cell)) {
+                self.end_city_entities.insert(f.cell, Some(f.facing.offset()));
+            }
+        }
+    }
+
+    /// v1.1 Track 6 (GEN-05h): the End city shulker cells (`None`) and
+    /// elytra frames (cell, facing out of the wall) of the loaded chunks.
+    pub fn visit_end_city_entities(&self, visit: &mut dyn FnMut(IVec3, Option<IVec3>)) {
+        for (&p, &frame) in &self.end_city_entities {
+            visit(p, frame);
+        }
     }
 }
 

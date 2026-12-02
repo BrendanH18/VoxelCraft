@@ -146,6 +146,12 @@ fn still_lying(lie: DVec3, pos: DVec3) -> bool {
 /// stores no angle of its own.
 pub const DEFAULT_SPAWN_YAW: f32 = std::f32::consts::FRAC_PI_2;
 
+/// v1.0 R2 / v1.1 Track 1 (PLY-03c): how far round a bed's foot
+/// [`PlayerSession::personal_spawn`]'s stand-up search reads, so the cells a
+/// respawn waits to load (`findStandUpPosition`'s offsets reach two blocks
+/// behind the head and one to either side; Java loads them as it goes).
+pub const BED_SEARCH_REACH: i32 = 2;
+
 /// Personal spawn selection; adapters supply their existing world-spawn fallback.
 pub struct PersonalSpawn {
     pub position: Option<DVec3>,
@@ -598,6 +604,17 @@ impl PlayerSession {
             (yaw.is_finite() && pitch.is_finite()).then_some([yaw, pitch.clamp(-90.0, 90.0)])
         });
         self.spawn_angle = parsed.unwrap_or([0.0; 2]);
+    }
+
+    /// v1.1 Track 1 (PLY-03c): the ground [`PlayerSession::personal_spawn`]
+    /// reads in `dimension`, which a respawn waits for: the columns at the
+    /// spawn bed's foot and [`BED_SEARCH_REACH`] blocks round it (one rule for
+    /// the host and agents), or nothing when no bed is checked there.
+    pub fn respawn_ground(&self, dimension: crate::world::terrain::Dimension) -> Option<(IVec3, i32)> {
+        if dimension != crate::world::terrain::Dimension::Overworld {
+            return None;
+        }
+        self.spawn_bed.map(|foot| (foot, BED_SEARCH_REACH))
     }
 
     /// Java's `ServerPlayer.findRespawnAndUseSpawnBlock` for a bed: the spot

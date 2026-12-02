@@ -1114,6 +1114,7 @@ impl Game {
                     self.stab_players(id, &reach);
                 }
             }
+            Request::Charge(reach) => self.charge_players(&super::lan::PlayerRef::Agent(name), &reach),
             Request::Sweep { target_box, strength, held } => {
                 self.sweep_lan_players(&super::lan::PlayerRef::Agent(name), target_box, strength, held);
             }
@@ -1126,6 +1127,11 @@ impl Game {
                 self.pads.seats[i].open(Menu::items(Tab::Trading(id)))
             }
             Request::Open(Used::Screen { cell, .. } | Used::Bed { cell }) => self.pad_use_block(i, cell),
+            // v1.1 Track 5: "… is locked!" on the shared screen.
+            Request::Open(Used::Locked { cell }) => {
+                let name = super::hud::locked_name(&self.world, cell);
+                self.show_popup(&format!("{name} is locked!"));
+            }
             Request::Open(Used::EditSign { cell, front }) => {
                 let Some((sign, entity)) = self.world.sign_at(cell) else { return };
                 let seat = &mut self.pads.seats[i];
@@ -1246,6 +1252,8 @@ impl Game {
             limited_crafting: self.gamerules.bool("limited_crafting"),
         };
         let result = f(&mut screen);
+        // v1.1 Track 5 (BLD-02a): a hand edit ends the book's recipe hint.
+        screen.craft.forget_stale_hint();
         let requests = std::mem::take(&mut screen.requests);
         Some((result, requests))
     }

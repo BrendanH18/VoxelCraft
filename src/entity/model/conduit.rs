@@ -28,6 +28,9 @@ struct TexturedBox {
     inflate: f32,
     tex: (u32, u32),
     layer: u16,
+    /// v1.1 Track 7: the wind's frame (`vertical`, frame): its tiles are
+    /// `world::conduit::wind_layer`'s rather than the layers from `layer`.
+    wind: Option<(bool, u16)>,
 }
 
 impl TexturedBox {
@@ -79,7 +82,13 @@ impl TexturedBox {
                 while tu < uhi {
                     let (a, b) = (ulo.max(tu), uhi.min(tu + 16.0));
                     let (e, f) = (vlo.max(tv), vhi.min(tv + 16.0));
-                    let layer = self.layer as u32 + (tv / 16.0) as u32 * tiles_across + (tu / 16.0) as u32;
+                    let tile = (tv / 16.0) as u32 * tiles_across + (tu / 16.0) as u32;
+                    let layer = match self.wind {
+                        Some((vertical, frame)) => {
+                            u32::from(crate::world::conduit::wind_layer(vertical, frame, tile as u16))
+                        }
+                        None => self.layer as u32 + tile,
+                    };
                     // The sub-rectangle's corners in the face's own order.
                     let (su1, su2) = if u1 < u2 { (a, b) } else { (b, a) };
                     let (sv1, sv2) = if v1 < v2 { (e, f) } else { (f, e) };
@@ -111,10 +120,12 @@ const CAGE: TexturedBox = TexturedBox {
     inflate: 0.0,
     tex: (32, 16),
     layer: crate::world::conduit::CAGE_TEX,
+    wind: None,
 };
 
-/// `createWindLayer`: `addBox(-8, -8, -8, 16, 16, 16)` on 64 × 32.
-fn wind(vertical: bool) -> TexturedBox {
+/// `createWindLayer`: `addBox(-8, -8, -8, 16, 16, 16)` on 64 × 32, in the
+/// animation's frame `frame` (v1.1 Track 7).
+fn wind(vertical: bool, frame: u16) -> TexturedBox {
     use crate::world::conduit::{WIND_TEX, WIND_VERTICAL_TEX};
     TexturedBox {
         min: Vec3::splat(-8.0),
@@ -123,6 +134,7 @@ fn wind(vertical: bool) -> TexturedBox {
         inflate: 0.0,
         tex: (64, 32),
         layer: if vertical { WIND_VERTICAL_TEX } else { WIND_TEX },
+        wind: Some((vertical, frame)),
     }
 }
 
@@ -136,6 +148,7 @@ fn eye(open: bool) -> TexturedBox {
         inflate: 0.01,
         tex: (16, 16),
         layer: if open { OPEN_EYE_TEX } else { CLOSED_EYE_TEX },
+        wind: None,
     }
 }
 
@@ -150,7 +163,9 @@ fn camera_orientation(forward: Vec3) -> Quat {
 
 /// The parts of one active conduit at `cell`, `animation` its tick count
 /// with the partial tick, `rotation` its `getActiveRotation`, `rel` the
-/// camera-relative position of the cell's corner.
+/// camera-relative position of the cell's corner, `frame` the wind's
+/// animation frame.
+#[allow(clippy::too_many_arguments)]
 fn build_active(
     out: &mut EntityMesh,
     rel: Vec3,
@@ -159,6 +174,7 @@ fn build_active(
     phase: u32,
     hunting: bool,
     forward: Vec3,
+    frame: u16,
 ) {
     let px = 1.0 / 16.0;
     let bob = (animation * 0.1).sin() / 2.0 + 0.5;
@@ -173,7 +189,7 @@ fn build_active(
         2 => Quat::from_rotation_z(FRAC_PI_2),
         _ => Quat::IDENTITY,
     };
-    let wind = wind(phase == 1);
+    let wind = wind(phase == 1, frame);
     wind.push(out, &|v| centre + turn * (v * px));
     // `rotationXYZ(PI, 0, PI)`: a half turn about y.
     let back = Quat::from_rotation_x(PI) * Quat::from_rotation_z(PI);
@@ -182,15 +198,20 @@ fn build_active(
     eye(hunting).push(out, &|v| cage_at + face * (v * px * 0.5 * (4.0 / 3.0)));
 }
 
-/// Every active conduit within Java's 64 blocks (v1.0 Track 2).
+/// Every active conduit within Java's 64 blocks (v1.0 Track 2). `time` is
+/// the client's seconds, which run the wind's animation as Java's texture
+/// ticker does (a frame every [`crate::world::conduit::WIND_FRAME_TICKS`]
+/// client ticks, the same frame on every conduit; v1.1 Track 7).
 pub fn build_conduits(
     world: &crate::world::World,
     camera: DVec3,
     forward: Vec3,
+    time: f32,
     view: impl Into<crate::entity::draw_distance::DrawDistance>,
     out: &mut EntityMesh,
 ) {
     let view = view.into();
+    let frame = crate::world::conduit::wind_frame((time.max(0.0) * 20.0) as u64);
     for (pos, c) in world.loaded_conduits() {
         if !c.active {
             continue;
@@ -202,7 +223,7 @@ pub fn build_conduits(
         let rel = (pos.as_dvec3() - camera).as_vec3();
         let animation = c.tick_count as f32;
         let phase = c.tick_count / 66 % 3;
-        build_active(out, rel, animation, c.active_rotation(0.0), phase, c.hunting, forward);
+        build_active(out, rel, animation, c.active_rotation(0.0), phase, c.hunting, forward, frame);
     }
 }
 
@@ -231,12 +252,19 @@ mod tests {
         CAGE.push(&mut out, &|v| v);
         assert_eq!(out.len(), 6 * 6, "six faces, one quad each");
         let mut out = EntityMesh::default();
-        wind(false).push(&mut out, &|v| v);
+        wind(false, 0).push(&mut out, &|v| v);
         assert_eq!(out.len(), 6 * 6);
         let layers: std::collections::BTreeSet<u16> =
             out.iter().map(|v| u16::from(v.torch[2]) | u16::from(v.torch[3]) << 8).collect();
         let w = crate::world::conduit::WIND_TEX;
         assert_eq!(layers, [w + 1, w + 2, w + 4, w + 5, w + 6, w + 7].into_iter().collect());
+        // v1.1 Track 7: a later frame's faces take that frame's six tiles.
+        let mut out = EntityMesh::default();
+        wind(true, 5).push(&mut out, &|v| v);
+        let layers: std::collections::BTreeSet<u16> =
+            out.iter().map(|v| u16::from(v.torch[2]) | u16::from(v.torch[3]) << 8).collect();
+        let first = crate::world::conduit::WIND_FRAMES_TEX + (21 + 4) * 6;
+        assert_eq!(layers, (first..first + 6).collect());
         // The shell's 6 × 6 × 6 layout on 32 × 16 crosses the tile edge at
         // u 16 with its top (12..18): two quads there.
         let shell = TexturedBox { min: Vec3::splat(-3.0), size: Vec3::splat(6.0), ..CAGE };
@@ -255,7 +283,7 @@ mod tests {
     #[test]
     fn an_active_conduit_draws_javas_parts() {
         let mut out = EntityMesh::default();
-        build_active(&mut out, Vec3::ZERO, 0.0, 0.0, 0, false, Vec3::Z);
+        build_active(&mut out, Vec3::ZERO, 0.0, 0.0, 0, false, Vec3::Z, 0);
         // Cage 6 quads, two winds 6 each, eye 2.
         assert_eq!(out.len(), (6 + 6 + 6 + 2) * 6);
         let (lo, hi) = out.iter().fold((Vec3::splat(9.0), Vec3::splat(-9.0)), |(lo, hi), v| {
@@ -265,13 +293,13 @@ mod tests {
         // A quarter turn of the cage in radians moves its corner a lot.
         let corner = |rotation: f32| {
             let mut out = EntityMesh::default();
-            build_active(&mut out, Vec3::ZERO, 0.0, rotation, 0, false, Vec3::Z);
+            build_active(&mut out, Vec3::ZERO, 0.0, rotation, 0, false, Vec3::Z, 0);
             Vec3::from(out[0].pos)
         };
         assert!(corner(0.0).distance(corner(-FRAC_PI_2)) > 0.2);
         // The eye's plane faces along the camera's line of sight.
         let mut out = EntityMesh::default();
-        build_active(&mut out, Vec3::ZERO, 0.0, 0.0, 0, true, Vec3::X);
+        build_active(&mut out, Vec3::ZERO, 0.0, 0.0, 0, true, Vec3::X, 0);
         let eye: Vec<Vec3> = out[out.len() - 12..].iter().map(|v| Vec3::from(v.pos)).collect();
         let normal = (eye[1] - eye[0]).cross(eye[2] - eye[0]).normalize();
         assert!(normal.x.abs() > 0.99, "{normal}");

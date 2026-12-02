@@ -83,6 +83,12 @@ pub enum Used {
     },
     /// A villager with offers was targeted; its trading screen should open.
     OpenMerchant(u64),
+    /// v1.1 Track 5: the container or beacon at `cell` is locked against
+    /// what this player holds (`LockCode.canUnlock`); the adapter shows
+    /// "… is locked!" (the world queued `block.chest.locked`).
+    Locked {
+        cell: IVec3,
+    },
     /// A villager with no offers was targeted; nothing else happens.
     MerchantRefused,
     Sheep {
@@ -216,6 +222,11 @@ pub enum Used {
         cell: IVec3,
     },
     Carved {
+        cell: IVec3,
+    },
+    /// v1.1 Track 4: shears stopped a growing plant's tip
+    /// (`ShearsItem.useOn`: `block.growing_plant.crop`).
+    Cropped {
         cell: IVec3,
     },
     BoneMeal {
@@ -835,7 +846,11 @@ impl PlayerSession {
             let from = if self.player.fall_flying {
                 entities.boost_firework(&stack, self.id, self.player.pos);
                 self.player.pos
-            } else if let Some(hit) = self.block_hit(world) {
+            } else if let Some(hit) = self.block_hit(world)
+                // `ItemStack.useOn`: an Adventure player launches only from
+                // a block the rocket's `can_place_on` names.
+                && self.may_use_item_on(Some(stack), world.get_block(hit.cell).unwrap_or(Block::AIR))
+            {
                 let at = hit.point + hit.normal.as_dvec3() * crate::entity::firework::PLACEMENT_OFFSET;
                 entities.launch_firework(&stack, at, Some(self.id));
                 at
@@ -952,8 +967,10 @@ impl PlayerSession {
         world: &mut World,
         entities: &mut Entities,
     ) -> Result<Option<Used>, &'static str> {
-        // `mayUseItemAt` and `mayInteract`: Adventure and Spectator can't.
-        if !self.mode.can_build() {
+        // `mayUseItemAt` and `mayInteract`: Spectators can't; v1.1 Track 5:
+        // an Adventure player's egg works on a liquid its `can_place_on`
+        // names (checked below).
+        if !(self.mode.can_build() || self.mode == crate::rules::GameMode::Adventure) {
             return Ok(None);
         }
         // With a mob under the crosshair, Java's client skips `useOn`.
@@ -964,6 +981,9 @@ impl PlayerSession {
         let Some((pos, _)) = world.raycast_sources(eye, dir, self.block_reach()) else { return Ok(None) };
         // `instanceof LiquidBlock`: a water or lava source, not a waterlogged block.
         if !matches!(world.get_block(pos), Some(Block::WATER | Block::LAVA)) {
+            return Ok(None);
+        }
+        if !self.may_use_item_on(self.inventory.get(slot), world.get_block(pos).unwrap_or(Block::AIR)) {
             return Ok(None);
         }
         let at = entities.spawn_egg_spawns(world, kind, pos, false, false).ok_or(EGG_PEACEFUL)?;
@@ -1098,7 +1118,9 @@ impl PlayerSession {
             | Used::Scraped { cell, .. }
             | Used::Tilled { cell }
             | Used::Waxed { cell }
-            | Used::SignInked { cell, .. } => (cell, E::BlockChange, source, state(world, cell)),
+            | Used::SignInked { cell, .. }
+            // v1.1 Track 4: `ShearsItem.useOn`'s `BLOCK_CHANGE` with the new state.
+            | Used::Cropped { cell } => (cell, E::BlockChange, source, state(world, cell)),
             // `PumpkinBlock.useItemOn`.
             Used::Carved { cell } => (cell, E::Shear, source, None),
             // `AbstractCandleBlock.extinguish`, `CakeBlock.useItemOn`,
@@ -1219,7 +1241,7 @@ impl PlayerSession {
             && !ctx.sneaking
             && matches!(held, Some(Item::SHEARS | Item::GLASS_BOTTLE))
             && world.get_block(pos).and_then(crate::world::bees::hive).is_some_and(|(_, _, h)| h == 5)
-            && world.harvest_beehive(entities, pos, self.id)
+            && world.harvest_beehive(entities, pos, self.id, self.player.collision_shape().aabb(self.player.pos))
         {
             // v1.0 Track 9: `BeehiveBlock.useItemOn` posts `shear` or
             // `fluid_pickup` from the player (and no `block_change`).
@@ -1341,9 +1363,22 @@ impl PlayerSession {
                     return Ok(Some(Used::Utility { cell: pos, effect }));
                 }
                 // v0.16 Track B: `ShulkerBoxBlock.canOpen`: no room for the lid.
-                Some(b) if crate::world::shulker_box::owns(b.0) && !world.shulker_box_opens(pos) => {
+                // v1.1 Track 5: boats, shulkers and still happy ghasts in
+                // the way count too.
+                Some(b) if crate::world::shulker_box::owns(b.0) && !world.shulker_box_opens_among(pos, entities) => {
                     let effect = crate::world::utilities::interact::Effect::Consumed;
                     return Ok(Some(Used::Utility { cell: pos, effect }));
+                }
+                // v1.1 Track 5: `createMenu` refuses a hand the lock doesn't
+                // match (`BaseContainerBlockEntity`, `BeaconBlockEntity`).
+                Some(b)
+                    if matches!(
+                        crate::world::kept::holder(b),
+                        Some(crate::world::kept::Holder::Container | crate::world::kept::Holder::Beacon)
+                    ) && !world.may_unlock(pos, self.inventory.get(slot).as_ref(), false) =>
+                {
+                    world.lock_refused(pos);
+                    return Ok(Some(Used::Locked { cell: pos }));
                 }
                 Some(b)
                     if b == Block::CRAFTING_TABLE
@@ -1395,7 +1430,9 @@ impl PlayerSession {
                 _ => {}
             }
         }
-        if !can_build {
+        // v1.1 Track 5: `ItemStack.useOn`: an Adventure player's item works
+        // on a block its `can_place_on` names.
+        if !self.may_use_item_on(self.inventory.get(slot), world.get_block(pos).unwrap_or(Block::AIR)) {
             return Ok(None);
         }
         // v0.18 Track 4: `SpawnEggItem.useOn`, after the block's own use
@@ -1593,8 +1630,10 @@ impl PlayerSession {
             && let Some(banner) = crate::world::colour_blocks::banner::decode(block.0)
         {
             let id = self.inventory.get(slot)?.map_id;
+            // v1.1 Track 1: `MapBanner.fromWorld` takes the banner's custom name.
+            let name = world.banner_entity(pos).map_or_else(Default::default, |e| e.name);
             if let Some(data) = id.and_then(|id| world.maps.maps.get_mut(&id))
-                && !data.toggle_banner(pos, banner.colour)
+                && !data.toggle_banner(pos, banner.colour, name)
             {
                 return None;
             }
@@ -1647,6 +1686,20 @@ impl PlayerSession {
                 return Some(Used::Tilled { cell: pos });
             }
             return None;
+        }
+        // v1.1 Track 4 (FOO-02): `ShearsItem.useOn`: a weeping or twisting
+        // vine's tip below `GrowingPlantHeadBlock.MAX_AGE` goes to it
+        // (`getMaxAgeState`), so it never grows again; one point of wear.
+        // (Kelp and cave vine heads have no age state in this engine.)
+        if item == Item::SHEARS
+            && let Some((vine, Some(age))) = crate::world::nether_biome_blocks::Vine::of(block)
+            && age < crate::world::nether_biome_blocks::VINE_MAX_AGE
+            && world.set_block(pos, vine.head(crate::world::nether_biome_blocks::VINE_MAX_AGE))
+        {
+            if survival && self.inventory.wear(slot, 1) {
+                *tool_broken = Some(item);
+            }
+            return Some(Used::Cropped { cell: pos });
         }
         if item == Item::SHEARS && block == Block::PUMPKIN {
             let facing = Facing::toward(self.player.forward());

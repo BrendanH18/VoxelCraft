@@ -270,7 +270,6 @@ pub enum Sprite {
     Powder([u8; 3]),
     Leather,
     Arrow,
-    TippedArrow,
     Seeds,
     Wheat,
     MelonSlice,
@@ -317,6 +316,18 @@ pub enum Sprite {
     /// v1.0 second gap round R3: a crossbow loaded with a firework rocket
     /// (Java's `item/crossbow_firework`).
     CrossbowFirework,
+    /// v1.1 Track 7: a bow drawn back, stage 0 to 2 (Java's
+    /// `item/bow_pulling_0` to `_2`).
+    BowPulling(u8),
+    /// v1.1 Track 7: a crossbow being loaded, stage 0 to 2 (Java's
+    /// `item/crossbow_pulling_0` to `_2`).
+    CrossbowPulling(u8),
+    /// v1.1 Track 7: a tipped arrow whose head is this potion colour (Java's
+    /// `tipped_arrow_head` layer tinted, under `tipped_arrow_base`).
+    TintedArrow([u8; 3]),
+    /// v1.1 Track 7: a lingering potion holding liquid of this colour (Java's
+    /// `potion_overlay` tinted, under the `lingering_potion` bottle).
+    LingeringBottle([u8; 3]),
     /// A plump square cushion of this colour.
     Cushion([u8; 3]),
     /// The v0.12 decorations: item frame, glow item frame, painting, armor stand.
@@ -1297,14 +1308,16 @@ impl Item {
                 sprite: Sprite::Lump([152, 34, 54]),
             };
         }
+        // v1.1 Track 7: a stack shows its potion's colour
+        // (`stack_flat_layer`); the item alone, Java's default tint.
         if self == Self::LINGERING_POTION {
-            return single("lingering potion", Sprite::SplashBottle([152, 83, 193]));
+            return single("lingering potion", Sprite::LingeringBottle(crate::potion::Potion::WATER.colour()));
         }
         if self == Self::DRAGON_BREATH {
             return item("dragon breath", Sprite::Bottle(Some([189, 94, 201])));
         }
         if self == Self::TIPPED_ARROW {
-            return item("tipped arrow", Sprite::TippedArrow);
+            return item("tipped arrow", Sprite::TintedArrow(crate::potion::Potion::WATER.colour()));
         }
         if self.is_map() {
             const NAMES: [&str; 11] = [
@@ -2483,6 +2496,48 @@ pub fn crossbow_firework_icon() -> u16 {
 /// (the rocket-loaded crossbow).
 pub const LATE_STACK_ICONS: u32 = 1;
 
+/// v1.1 Track 7: icons after the rocket-loaded crossbow: the bow's three
+/// pulling sprites, the crossbow's three, then a tipped arrow and a
+/// lingering potion for every potion in [`crate::potion::Potion`] order
+/// (Java's tinted layers, baked per potion as the potion and splash potion
+/// icons are).
+pub const TRACK7_ICONS: u32 = 6 + 2 * crate::potion::Potion::COUNT as u32;
+
+/// The first of [`TRACK7_ICONS`].
+pub fn track7_icon_base() -> u16 {
+    crossbow_firework_icon() + LATE_STACK_ICONS as u16
+}
+
+/// The sprite on item icon `index` among [`TRACK7_ICONS`].
+pub fn track7_sprite(index: u16) -> Option<Sprite> {
+    let i = index.checked_sub(track7_icon_base())?;
+    let potions = crate::potion::Potion::COUNT as u16;
+    Some(match i {
+        0..=2 => Sprite::BowPulling(i as u8),
+        3..=5 => Sprite::CrossbowPulling(i as u8 - 3),
+        _ if i < 6 + potions => Sprite::TintedArrow(crate::potion::Potion((i - 6) as u8).colour()),
+        _ if i < 6 + 2 * potions => Sprite::LingeringBottle(crate::potion::Potion((i - 6 - potions) as u8).colour()),
+        _ => return None,
+    })
+}
+
+/// v1.1 Track 7: the sprite Java's `items/bow.json` and `items/crossbow.json`
+/// draw while their holder is using the item (`minecraft:using_item`),
+/// `used` ticks in: the bow by `minecraft:use_duration` scaled by 0.05
+/// (`bow_pulling_1` from 0.65, `_2` from 0.9, `_0` below), the crossbow by
+/// `minecraft:crossbow/pull`, the use over its charge time `charge`
+/// (`crossbow_pulling_1` from 0.58, `_2` from 1.0). `None` for any other
+/// item. Worked in `f32` as Java's `RangeSelectItemModel` does.
+pub fn pulling_layer(item: Item, used: u32, charge: u32) -> Option<u16> {
+    let stage = |value: f32, one: f32, two: f32| u16::from(value >= one) + u16::from(value >= two);
+    let index = match item {
+        Item::BOW => stage(used as f32 * 0.05, 0.65, 0.9),
+        Item::CROSSBOW => 3 + stage(used as f32 / charge.max(1) as f32, 0.58, 1.0),
+        _ => return None,
+    };
+    Some(tex::item_layer(track7_icon_base() + index))
+}
+
 /// v1.0 second gap round R3: the flat layer `stack` shows: its item's
 /// [`Item::flat_layer`], except where Java's item model selects on the
 /// stack. A loaded crossbow follows `items/crossbow.json`'s `charge_type`:
@@ -2491,6 +2546,17 @@ pub const LATE_STACK_ICONS: u32 = 1;
 pub fn stack_flat_layer(stack: &crate::inventory::Stack) -> Option<u16> {
     if stack.item == Item::CHARGED_CROSSBOW && stack.entity_data == crate::session::ranged::FIREWORK_BOLT {
         return Some(tex::item_layer(crossbow_firework_icon()));
+    }
+    // v1.1 Track 7: `items/tipped_arrow.json` and `lingering_potion.json`
+    // tint their first layer by the stack's potion (`minecraft:potion`,
+    // Java's default colour, water's, without one).
+    let potions = crate::potion::Potion::COUNT as u16;
+    let potion = |p: Option<crate::potion::Potion>| u16::from(p.unwrap_or(crate::potion::Potion::WATER).0);
+    if stack.item == Item::TIPPED_ARROW {
+        return Some(tex::item_layer(track7_icon_base() + 6 + potion(stack.arrow_potion())));
+    }
+    if stack.item == Item::LINGERING_POTION {
+        return Some(tex::item_layer(track7_icon_base() + 6 + potions + potion(stack.lingering_contents())));
     }
     stack.item.flat_layer()
 }
@@ -2752,6 +2818,64 @@ mod tests {
         // Icons stay addressable by the UI's and models' 16-bit layers.
         assert!(tex::ITEM_BASE as u32 + icon_count() + animated_icons() + 32 <= u16::MAX as u32);
         assert_eq!(Item::from(Block::STONE).icon_layer(), None);
+    }
+
+    /// v1.1 Track 7 (UX-03c): a drawn bow and a loading crossbow show
+    /// Java's pulling sprites at `items/bow.json`'s and
+    /// `items/crossbow.json`'s thresholds, worked in `f32` as Java does:
+    /// the bow's `use_duration` × 0.05 reaches 0.65 at 13 ticks and 0.9 at
+    /// 18; the crossbow's pull reaches 0.58 of a 25-tick charge at 15 and
+    /// all of it at 25 (with Quick Charge III's 10 ticks, at 6 and 10).
+    #[test]
+    fn drawn_bows_and_crossbows_show_javas_pulling_sprites() {
+        let stage = |item, used, charge| {
+            pulling_layer(item, used, charge).map(|l| tex::item_index(l).unwrap() - track7_icon_base())
+        };
+        let bow: Vec<_> = [0, 12, 13, 17, 18, 72_000].iter().map(|&t| stage(Item::BOW, t, 25)).collect();
+        assert_eq!(bow, [0, 0, 1, 1, 2, 2].map(Some));
+        let crossbow: Vec<_> = [0, 14, 15, 24, 25, 40].iter().map(|&t| stage(Item::CROSSBOW, t, 25)).collect();
+        assert_eq!(crossbow, [3, 3, 4, 4, 5, 5].map(Some));
+        let quick: Vec<_> = [5, 6, 9, 10].iter().map(|&t| stage(Item::CROSSBOW, t, 10)).collect();
+        assert_eq!(quick, [3, 4, 4, 5].map(Some));
+        assert_eq!(pulling_layer(Item::CHARGED_CROSSBOW, 30, 25), None);
+        assert_eq!(pulling_layer(Item::STICK, 30, 25), None);
+        let base = track7_icon_base();
+        assert_eq!(track7_sprite(base), Some(Sprite::BowPulling(0)));
+        assert_eq!(track7_sprite(base + 2), Some(Sprite::BowPulling(2)));
+        assert_eq!(track7_sprite(base + 5), Some(Sprite::CrossbowPulling(2)));
+        assert_eq!(track7_sprite(base + TRACK7_ICONS as u16), None);
+        assert_eq!(track7_sprite(base - 1), None);
+    }
+
+    /// v1.1 Track 7 (PRO-02): `items/tipped_arrow.json` and
+    /// `items/lingering_potion.json` tint their first layer by the stack's
+    /// potion: each potion's stack shows its own icon in its colour
+    /// (`PotionContents.getColor`), and a stack without one Java's default
+    /// (water's).
+    #[test]
+    fn tipped_arrows_and_lingering_potions_take_their_potions_colour() {
+        use crate::inventory::Stack;
+        use crate::potion::Potion;
+        let sprite = |s: Stack| track7_sprite(tex::item_index(stack_flat_layer(&s).unwrap()).unwrap());
+        let mut layers = std::collections::HashSet::new();
+        for i in 0..Potion::COUNT as u8 {
+            let p = Potion(i);
+            assert_eq!(sprite(Stack::tipped_arrow(p, 1)), Some(Sprite::TintedArrow(p.colour())), "{p:?}");
+            assert_eq!(sprite(Stack::lingering_potion(p)), Some(Sprite::LingeringBottle(p.colour())), "{p:?}");
+            layers.insert(stack_flat_layer(&Stack::tipped_arrow(p, 1)));
+            layers.insert(stack_flat_layer(&Stack::lingering_potion(p)));
+        }
+        assert_eq!(layers.len(), 2 * Potion::COUNT);
+        let water = Potion::WATER.colour();
+        assert_eq!(sprite(Stack::new(Item::TIPPED_ARROW, 1)), Some(Sprite::TintedArrow(water)));
+        assert_eq!(sprite(Stack::new(Item::LINGERING_POTION, 1)), Some(Sprite::LingeringBottle(water)));
+        // The item alone (a recipe or creative slot without a stack) shows
+        // the default tint too.
+        assert_eq!(Item::TIPPED_ARROW.info().sprite, Sprite::TintedArrow(water));
+        assert_eq!(Item::LINGERING_POTION.info().sprite, Sprite::LingeringBottle(water));
+        // The potions' effects give most of them colours of their own.
+        let colours: std::collections::HashSet<_> = (0..Potion::COUNT as u8).map(|i| Potion(i).colour()).collect();
+        assert!(colours.len() > 20, "{} colours", colours.len());
     }
 
     #[test]

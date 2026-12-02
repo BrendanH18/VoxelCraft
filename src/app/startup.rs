@@ -115,6 +115,9 @@ impl Game {
         for &item in &args.wear {
             if let Some((piece, _)) = item.as_armor() {
                 inventory.armor[piece as usize] = Some(Stack::new(item, 1));
+            } else if crate::world::skulls::kind_of_item(item).is_some() {
+                // v1.1 Track 5: a head or skull goes in the head slot.
+                inventory.armor[0] = Some(Stack::new(item, 1));
             }
         }
         if !args.dyes.is_empty() {
@@ -441,6 +444,7 @@ impl Game {
                 .babies(args.spawn_baby.clone())
                 .captains(args.spawn_captain.clone())
                 .villagers(args.spawn_villager.clone())
+                .dressed(args.spawn_effects.clone(), args.spawn_trial.clone())
                 .still(args.still_mobs)
                 .burning(args.burning),
             particles: crate::particles::System::new(seed),
@@ -691,22 +695,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let storage = Storage::new(&dir);
 
-        // A new world: the latest generation (7 since the v1.0 gap Tracks 4 and 5), written as `worldgen=7`.
+        // A new world: the latest generation (8 since v1.1 Track 2), written as `worldgen=8`.
         let generation = world_generation(None);
-        assert_eq!(generation, Generation::V7);
+        assert_eq!(generation, Generation::V8);
         let generator = Generator::with_generation(7, Dimension::Overworld, generation);
         let mut props = std::collections::BTreeMap::new();
         super::super::save::record_generation(&mut props, generator.generation);
         storage.save(&LevelInfo { seed: 7, player: None, props }, &[]).unwrap();
         let text = std::fs::read_to_string(dir.join("level.txt")).unwrap();
-        assert!(text.lines().any(|line| line == "worldgen=7"), "{text}");
+        assert!(text.lines().any(|line| line == "worldgen=8"), "{text}");
 
-        // Reloaded, it stays generation 7.
+        // Reloaded, it stays generation 8.
         let saved = storage.load_level().unwrap();
-        assert_eq!(world_generation(Some(&saved)), Generation::V7);
-        assert_eq!(Generator::with_generation(saved.seed, Dimension::Overworld, Generation::V7).generation.number(), 7);
+        assert_eq!(world_generation(Some(&saved)), Generation::V8);
+        assert_eq!(Generator::with_generation(saved.seed, Dimension::Overworld, Generation::V8).generation.number(), 8);
 
-        // Older worlds keep theirs.
+        // Older worlds keep theirs: 1.0's generation 7 among them.
+        storage.set_props(&[(Generation::KEY, "7")]).unwrap();
+        assert_eq!(world_generation(Some(&storage.load_level().unwrap())), Generation::V7);
         storage.set_props(&[(Generation::KEY, "6")]).unwrap();
         assert_eq!(world_generation(Some(&storage.load_level().unwrap())), Generation::V6);
         storage.set_props(&[(Generation::KEY, "5")]).unwrap();

@@ -19,6 +19,8 @@ pub trait BlockSource {
     /// piston-moved blocks that may reach into `min..max`, with the cell
     /// each belongs to. They follow their progress, so a box can lie
     /// partly in a neighbouring cell. Only worlds have moving blocks.
+    /// v1.1 Track 5: also each shulker box whose lid is up
+    /// (`ShulkerBoxBlock.getShape`), as its own cell's box.
     fn moving_boxes(&self, _min: DVec3, _max: DVec3, _f: &mut dyn FnMut(IVec3, DVec3, DVec3)) {}
 
     /// v1.0 gap Track 2c: the dimension's `FAST_LAVA` environment
@@ -37,6 +39,7 @@ impl BlockSource for World {
 
     fn moving_boxes(&self, min: DVec3, max: DVec3, f: &mut dyn FnMut(IVec3, DVec3, DVec3)) {
         self.piston_collision_boxes(min, max, None, f);
+        self.shulker_lid_boxes(min, max, f);
     }
 
     fn fast_lava(&self) -> bool {
@@ -295,6 +298,21 @@ fn cell_boxes_general<W: BlockSource + ?Sized>(
         );
         return;
     }
+    // v1.1 Track 5: a shulker box's shape grows with its lid; a shut box is
+    // a full cube.
+    if let Some(b) = b.filter(|b| crate::world::shulker_box::owns(b.0)) {
+        let mut open = false;
+        world.moving_boxes(lo, lo + DVec3::ONE, &mut |cell, bmin, bmax| {
+            if cell == p && world.block(cell) == Some(b) {
+                open = true;
+                f(bmin, bmax);
+            }
+        });
+        if !open {
+            f(lo, lo + DVec3::ONE);
+        }
+        return;
+    }
     match b {
         None => f(lo, lo + DVec3::ONE),
         Some(crate::world::redstone_blocks::MOVING) => {
@@ -430,16 +448,50 @@ pub fn collide_context<W: BlockSource + ?Sized>(
     dir: f64,
     context: Option<CollisionContext>,
 ) -> Option<DVec3> {
+    collide_entities(world, pos, shape, axis, dir, context, &[], (DVec3::ZERO, DVec3::ZERO))
+}
+
+/// v1.1 Track 2: whether two boxes overlap with some volume
+/// (`AABB.intersects`).
+fn boxes_overlap((amin, amax): EntityBox, (bmin, bmax): EntityBox) -> bool {
+    amin.cmplt(bmax).all() && amax.cmpgt(bmin).all()
+}
+
+/// [`collide_context`] that also meets the entity boxes in `entities`
+/// (`EntityGetter.getEntityCollisions`), leaving out any the box already
+/// overlapped at `from`, its place before this axis' move: Java's
+/// `Shapes.collide` only stops a box at shapes ahead of it.
+#[allow(clippy::too_many_arguments)]
+fn collide_entities<W: BlockSource + ?Sized>(
+    world: &W,
+    pos: DVec3,
+    shape: Shape,
+    axis: usize,
+    dir: f64,
+    context: Option<CollisionContext>,
+    entities: &[EntityBox],
+    from: EntityBox,
+) -> Option<DVec3> {
     let (min, max) = shape.aabb(pos);
     let mut hit: Option<f64> = None;
-    boxes_near_context(world, min, max, context, |bmin, bmax| {
+    let mut meet = |bmin: DVec3, bmax: DVec3| {
         let edge = if dir > 0.0 { bmin[axis] } else { bmax[axis] };
         hit = Some(match hit {
             Some(h) if dir > 0.0 => h.min(edge),
             Some(h) => h.max(edge),
             None => edge,
         });
-    });
+    };
+    boxes_near_context(world, min, max, context, &mut meet);
+    // The same tolerance as the blocks': a box flush with the mover (as a
+    // collision leaves it) neither stops it nor counts as overlapped.
+    let e = DVec3::splat(EPS);
+    let (inner, start) = ((min + e, max - e), (from.0 + e, from.1 - e));
+    for &b in entities {
+        if boxes_overlap(b, inner) && !boxes_overlap(b, start) {
+            meet(b.0, b.1);
+        }
+    }
     let edge = hit?;
     let mut out = pos;
     out[axis] = match axis {
@@ -497,6 +549,49 @@ pub fn stuck_multiplier<W: BlockSource + ?Sized>(
     stuck
 }
 
+/// v1.1 Track 2 (PLY-02c): `HoneyBlock.entityInside` for any entity: the
+/// motion (blocks a tick) a honey block whose cell the box (deflated by
+/// `1.0E-5`) is in leaves an entity at `pos` sliding down its side
+/// (`isSlidingDown`: not on the ground, its feet no higher than the block's
+/// 15/16 top, falling faster than one tick of gravity from rest, its centre
+/// more than 7/16 plus half its width out from the block's), as
+/// `doSlideMovement` sets it: a fall of 0.05 before the tick's drag, and its
+/// sideways motion scaled down when it fell faster than 0.13. `None` when no
+/// honey slides it; the caller then resets its fall (`resetFallDistance`).
+/// The player has its own copy in `player::travel::honey`.
+pub fn honey_slide<W: BlockSource + ?Sized>(
+    world: &W,
+    pos: DVec3,
+    shape: Shape,
+    on_ground: bool,
+    motion: DVec3,
+) -> Option<DVec3> {
+    let old_y = motion.y / f64::from(0.98_f32) + 0.08;
+    if on_ground || old_y >= -0.08 {
+        return None;
+    }
+    let (min, max) = shape.aabb(pos);
+    let e = DVec3::splat(1.0e-5);
+    let (lo, hi) = ((min + e).floor().as_ivec3(), (max - e).floor().as_ivec3());
+    let overlap = 0.4375 + f64::from((shape.half_width * 2.0) as f32 / 2.0);
+    for y in lo.y..=hi.y {
+        for z in lo.z..=hi.z {
+            for x in lo.x..=hi.x {
+                if world.block(IVec3::new(x, y, z)) != Some(Block::HONEY_BLOCK)
+                    || pos.y > y as f64 + 0.9375 - 1.0e-7
+                    || (x as f64 + 0.5 - pos.x).abs() + 1.0e-7 <= overlap
+                        && (z as f64 + 0.5 - pos.z).abs() + 1.0e-7 <= overlap
+                {
+                    continue;
+                }
+                let scale = if old_y < -0.13 { -0.05 / old_y } else { 1.0 };
+                return Some(DVec3::new(motion.x * scale, (-0.05 - 0.08) * f64::from(0.98_f32), motion.z * scale));
+            }
+        }
+    }
+    None
+}
+
 /// [`move_box`] with an entity's collision context (v1.0 final F7: Java's
 /// `Entity.collide` passes `CollisionContext.of(entity)`, so scaffolding
 /// and powder snow treat mobs and items as they treat players).
@@ -508,6 +603,21 @@ pub fn move_box_context<W: BlockSource + ?Sized>(
     shape: Shape,
     context: Option<CollisionContext>,
 ) -> Collision {
+    move_box_with(world, pos, vel, delta, shape, context, &[])
+}
+
+/// v1.1 Track 2 (MOB-02a): [`move_box_context`] that also stops at the
+/// boxes of the entities the mover collides with (`Entity.collide`'s
+/// `getEntityCollisions`; see `Entities::mob_solid_boxes`).
+pub fn move_box_with<W: BlockSource + ?Sized>(
+    world: &W,
+    pos: &mut DVec3,
+    vel: &mut DVec3,
+    delta: DVec3,
+    shape: Shape,
+    context: Option<CollisionContext>,
+    entities: &[EntityBox],
+) -> Collision {
     let mut out = Collision::default();
     for axis in [1usize, 0, 2] {
         if delta[axis] == 0.0 {
@@ -515,7 +625,8 @@ pub fn move_box_context<W: BlockSource + ?Sized>(
         }
         let mut next = *pos;
         next[axis] += delta[axis];
-        if let Some(resolved) = collide_context(world, next, shape, axis, delta[axis], context) {
+        let from = shape.aabb(*pos);
+        if let Some(resolved) = collide_entities(world, next, shape, axis, delta[axis], context, entities, from) {
             match axis {
                 1 if delta[axis] < 0.0 => out.on_ground = true,
                 1 => out.ceiling = true,
@@ -556,17 +667,34 @@ pub fn move_box_stepping_context<W: BlockSource + ?Sized>(
     step: f64,
     context: Option<CollisionContext>,
 ) -> Collision {
+    move_box_stepping_with(world, pos, vel, delta, shape, step, context, &[])
+}
+
+/// v1.1 Track 2 (MOB-02a): [`move_box_stepping_context`] against entity
+/// boxes too, which a walker steps up onto as onto a block (`Entity.collide`
+/// gathers the step's candidates from the entity colliders as well).
+#[allow(clippy::too_many_arguments)]
+pub fn move_box_stepping_with<W: BlockSource + ?Sized>(
+    world: &W,
+    pos: &mut DVec3,
+    vel: &mut DVec3,
+    delta: DVec3,
+    shape: Shape,
+    step: f64,
+    context: Option<CollisionContext>,
+    entities: &[EntityBox],
+) -> Collision {
     let (start, start_vel) = (*pos, *vel);
-    let out = move_box_context(world, pos, vel, delta, shape, context);
+    let out = move_box_with(world, pos, vel, delta, shape, context, entities);
     if !out.horizontal || delta.y > 0.0 {
         return out;
     }
     // Retry: rise, move across, then settle back down onto whatever is there.
     let (mut p, mut v) = (start, start_vel);
-    move_box_context(world, &mut p, &mut v, DVec3::new(0.0, step, 0.0), shape, context);
-    let across = move_box_context(world, &mut p, &mut v, DVec3::new(delta.x, 0.0, delta.z), shape, context);
+    move_box_with(world, &mut p, &mut v, DVec3::new(0.0, step, 0.0), shape, context, entities);
+    let across = move_box_with(world, &mut p, &mut v, DVec3::new(delta.x, 0.0, delta.z), shape, context, entities);
     let fall = DVec3::new(0.0, start.y - p.y + delta.y.min(0.0), 0.0);
-    let down = move_box_context(world, &mut p, &mut v, fall, shape, context);
+    let down = move_box_with(world, &mut p, &mut v, fall, shape, context, entities);
     let gained = |q: DVec3| (q.x - start.x).powi(2) + (q.z - start.z).powi(2);
     if !down.on_ground || p.y <= start.y + EPS || gained(p) <= gained(*pos) + 1e-9 {
         return out;
@@ -577,6 +705,10 @@ pub fn move_box_stepping_context<W: BlockSource + ?Sized>(
     vel.y = 0.0;
     Collision { on_ground: true, horizontal: across.horizontal, ceiling: false }
 }
+
+/// An entity's collision box, `(min, max)` (Java's
+/// `Shapes.create(entity.getBoundingBox())`).
+pub type EntityBox = (DVec3, DVec3);
 
 /// Java's collision tolerance (`Shapes.EPSILON`).
 pub const JAVA_EPSILON: f64 = 1.0e-7;
@@ -704,6 +836,52 @@ pub fn collide_with(colliders: &[Collider], min: DVec3, max: DVec3, movement: DV
         }
     }
     resolved
+}
+
+/// v1.1 Track 2 (PLY-02a): the cells a box `min..max` meets as it moves by
+/// `delta` (`BlockGetter.forEachBlockIntersectedBetween`, which
+/// `Entity.checkInsideBlocks` walks): each cell of the start and end boxes'
+/// bounds whose unit cube the moving box overlaps at some point of the move,
+/// in the order the box reaches them (the start box's first). Cells reached
+/// together go in the move's direction, Y first, then the larger of X and Z
+/// (`Direction.axisStepOrder`).
+pub fn cells_swept(min: DVec3, max: DVec3, delta: DVec3) -> Vec<IVec3> {
+    let (lo, hi) = (min.min(min + delta).floor().as_ivec3(), max.max(max + delta).floor().as_ivec3());
+    // The times in [0, 1] at which [a + t d, b + t d] overlaps [c, c + 1].
+    let span = |a: f64, b: f64, d: f64, c: f64| -> Option<(f64, f64)> {
+        if d == 0.0 {
+            return (b > c && a < c + 1.0).then_some((0.0, 1.0));
+        }
+        let (t1, t2) = ((c - b) / d, (c + 1.0 - a) / d);
+        let (lo, hi) = (t1.min(t2), t1.max(t2));
+        (hi > 0.0 && lo < 1.0).then_some((lo.max(0.0), hi.min(1.0)))
+    };
+    let mut out: Vec<(f64, IVec3)> = Vec::new();
+    for y in lo.y..=hi.y {
+        for z in lo.z..=hi.z {
+            for x in lo.x..=hi.x {
+                let p = IVec3::new(x, y, z);
+                let c = p.as_dvec3();
+                let t = [
+                    span(min.x, max.x, delta.x, c.x),
+                    span(min.y, max.y, delta.y, c.y),
+                    span(min.z, max.z, delta.z, c.z),
+                ];
+                if let [Some(a), Some(b), Some(d)] = t {
+                    let enter = a.0.max(b.0).max(d.0);
+                    if enter <= a.1.min(b.1).min(d.1) {
+                        out.push((enter, p));
+                    }
+                }
+            }
+        }
+    }
+    let order = if delta.x.abs() < delta.z.abs() { [1, 2, 0] } else { [1, 0, 2] };
+    let along = |p: IVec3, axis: usize| if delta[axis] >= 0.0 { p[axis] } else { -p[axis] };
+    out.sort_by(|(ta, a), (tb, b)| {
+        ta.total_cmp(tb).then_with(|| order.map(|axis| along(*a, axis)).cmp(&order.map(|axis| along(*b, axis))))
+    });
+    out.into_iter().map(|(_, p)| p).collect()
 }
 
 /// Whether the cell containing `p` holds water or lava.
@@ -879,6 +1057,77 @@ mod tests {
         assert!(empty > 100 && plain > 100, "{empty} empty and {plain} plain states");
         assert_eq!(cell_classes()[usize::from(Block::AIR.0)], CELL_EMPTY);
         assert_eq!(cell_classes()[usize::from(Block::STONE.0)], CELL_BLOCK);
+    }
+
+    /// v1.1 Track 2 (PLY-02c): `HoneyBlock.isSlidingDown` and
+    /// `doSlideMovement` for any entity: beside a honey block, in the air,
+    /// falling faster than gravity's first tick, the motion becomes a 0.05
+    /// fall before drag, sideways scaled by `-0.05 / oldDeltaY` past 0.13.
+    #[test]
+    fn honey_slides_any_entity_down_its_side() {
+        let mut world = Grid::flat(0);
+        for y in 0..6 {
+            world.set(IVec3::new(0, y, 0), Block::HONEY_BLOCK);
+        }
+        let shape = Shape::new(0.3, 1.95);
+        let beside = DVec3::new(1.25, 3.0, 0.5);
+        let falling = DVec3::new(0.1, -0.5, 0.0);
+        let slide = honey_slide(&world, beside, shape, false, falling).expect("sliding");
+        let old_y = -0.5 / f64::from(0.98_f32) + 0.08;
+        assert!((slide.y - (-0.13 * f64::from(0.98_f32))).abs() < 1e-12);
+        assert!((slide.x - 0.1 * (-0.05 / old_y)).abs() < 1e-12);
+        // On the ground, rising, merely starting to fall, over the block's
+        // top or too far in (on top of it): no slide.
+        assert!(honey_slide(&world, beside, shape, true, falling).is_none());
+        assert!(honey_slide(&world, beside, shape, false, DVec3::new(0.0, -0.0784, 0.0)).is_none());
+        assert!(honey_slide(&world, beside + DVec3::Y * 3.0, shape, false, falling).is_none());
+        assert!(honey_slide(&world, DVec3::new(1.2, 3.0, 0.5), shape, false, falling).is_none(), "within 7/16 + half");
+        assert!(honey_slide(&world, DVec3::new(2.5, 3.0, 0.5), shape, false, falling).is_none(), "not touching it");
+    }
+
+    /// v1.1 Track 2: the swept cells come in the order the box reaches
+    /// them, the start box's first, and a cell the box never meets (a
+    /// diagonal move's corner) isn't among them.
+    #[test]
+    fn swept_cells_come_in_the_order_the_box_meets_them() {
+        let c = cells_swept(DVec3::new(0.2, 5.2, 0.2), DVec3::new(0.8, 6.8, 0.8), DVec3::new(0.0, -3.0, 0.0));
+        let ys: Vec<i32> = c.iter().map(|p| p.y).collect();
+        assert_eq!(ys, vec![6, 5, 4, 3, 2], "down, from the start box: {c:?}");
+        let c = cells_swept(DVec3::new(0.1, 0.1, 0.1), DVec3::new(0.4, 0.4, 0.4), DVec3::new(2.0, 0.0, 2.0));
+        assert!(c.contains(&IVec3::new(1, 0, 1)) && !c.contains(&IVec3::new(0, 0, 2)), "{c:?}");
+        assert_eq!(c.first(), Some(&IVec3::ZERO));
+        assert_eq!(c.last(), Some(&IVec3::new(2, 0, 2)));
+        // Standing still: the box's own cells.
+        assert_eq!(cells_swept(DVec3::new(0.2, 0.2, 0.2), DVec3::new(0.8, 1.6, 0.8), DVec3::ZERO).len(), 2);
+    }
+
+    /// v1.1 Track 2 (MOB-02a): the per-axis mover stops at entity boxes
+    /// ahead (flush, as at a block), ignores one it already overlaps, and
+    /// steps up onto one no taller than its step.
+    #[test]
+    fn the_box_mover_meets_entity_boxes() {
+        let world = Grid::flat(0);
+        let shape = Shape::new(0.3, 1.8);
+        let wall = (DVec3::new(2.0, 0.0, -1.0), DVec3::new(3.0, 1.0, 2.0));
+        let mut pos = DVec3::new(0.5, 0.0, 0.5);
+        let mut vel = DVec3::new(1.0, 0.0, 0.0);
+        // A tick's worth at a time, as the mobs' steps move.
+        let mut hit = Collision::default();
+        for _ in 0..12 {
+            hit = move_box_with(&world, &mut pos, &mut vel, DVec3::new(0.25, 0.0, 0.0), shape, None, &[wall]);
+        }
+        assert!(hit.horizontal && vel.x == 0.0);
+        assert!((pos.x + 0.3 - 2.0).abs() < 1e-4, "{}", pos.x);
+        // Already inside it: it doesn't hold the mover.
+        let mut inside = DVec3::new(2.5, 0.0, 0.5);
+        move_box_with(&world, &mut inside, &mut vel, DVec3::new(1.0, 0.0, 0.0), shape, None, &[wall]);
+        assert!((inside.x - 3.5).abs() < 1e-9);
+        // A boat-high box is stepped onto.
+        let boat = (DVec3::new(2.0, 0.0, -1.0), DVec3::new(3.0, 0.5625, 2.0));
+        let (mut p, mut v) = (DVec3::new(1.5, 0.0, 0.5), DVec3::ZERO);
+        let hit =
+            move_box_stepping_with(&world, &mut p, &mut v, DVec3::new(0.5, -0.01, 0.0), shape, 0.6, None, &[boat]);
+        assert!(hit.on_ground && (p.y - 0.5625).abs() < 1e-4, "{p}");
     }
 
     /// v1.0 round 2 R1: `makeStuckInBlock` for entities other than players:

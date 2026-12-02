@@ -715,6 +715,7 @@ impl Entities {
             let ticks = ((b.carry + 1e-9) / TICK).floor();
             b.carry -= ticks * TICK;
             let mut alive = true;
+            let from = events.len();
             for _ in 0..ticks as u32 {
                 if !self.bullet_tick(i, world, ctx, events) {
                     alive = false;
@@ -726,7 +727,10 @@ impl Entities {
             } else {
                 let b = self.shulker_bullets.swap_remove(i);
                 let source = super::sculk_events::Sculk::projectile_source(None, Some(b.owner));
-                self.sculk.land(world, b.pos, b.pos - b.previous_pos, source);
+                // v1.1 Track 6 (AUT-01b): an entity hit posts at its hit location.
+                if self.sculk.land_on_entities(events, from, source) == 0 {
+                    self.sculk.land(world, b.pos, b.pos - b.previous_pos, source);
+                }
                 // v1.0 Track 9: `ShulkerBullet.destroy` posts `entity_damage`
                 // where it is, from the bullet (named here by its owner).
                 self.sculk.post(b.pos, crate::world::vibration::GameEvent::EntityDamage, source, None);
@@ -772,13 +776,18 @@ impl Entities {
         // the way, in small steps.
         let steps = ((b.vel.length() / 0.1).ceil() as u32).max(1);
         let mut hit = None;
+        let mut land = None;
         for k in 1..=steps {
             let p = b.pos + b.vel * (f64::from(k) / f64::from(steps));
             if world.block(p.floor().as_ivec3()).is_some_and(|bl| bl.is_solid()) {
                 hit = Some(BulletHit::Block);
                 break;
             }
+            // v1.1 Track 6 (AUT-01b): an entity hit's `projectile_land` is
+            // at the hit location, where the move met the box it tests.
+            let at = |(lo, hi): (DVec3, DVec3)| super::projectile::hit_location(b.pos, b.pos + b.vel, lo, hi);
             if let Some(t) = ctx.players.iter().find(|t| t.alive && !t.spectator && t.contains(p)) {
+                land = Some(at(t.aabb()));
                 hit = Some(BulletHit::Player(t.id));
                 break;
             }
@@ -788,10 +797,15 @@ impl Entities {
                     p.cmpge(lo - DVec3::splat(0.15)).all() && p.cmple(hi + DVec3::splat(0.15)).all()
                 }
             }) {
+                let (lo, hi) = self.mobs[j].aabb();
+                land = Some(at((lo - DVec3::splat(0.15), hi + DVec3::splat(0.15))));
                 hit = Some(BulletHit::Mob(j));
                 break;
             }
             if let Some(h) = super::dragon::hit_at(self.fight.as_ref(), &self.wild_dragons, &self.crystals, p) {
+                let ray =
+                    super::dragon::raycast(self.fight.as_ref(), &self.wild_dragons, &self.crystals, b.pos, b.vel, 1.0);
+                land = Some(ray.filter(|&(r, _)| r == h).map_or(p, |(_, t)| b.pos + b.vel * t));
                 hit = Some(BulletHit::Boss(h));
                 break;
             }
@@ -825,6 +839,9 @@ impl Entities {
             1,
         )));
         if let Some(hit) = hit {
+            if let Some(at) = land {
+                events.push(super::projectile::landed(at));
+            }
             self.bullet_hit(&b, hit, events);
             return false;
         }
@@ -914,55 +931,42 @@ impl Entities {
         }
     }
 
-    /// Spawns the shulkers of End city `Sentry` markers, once each, as soon
-    /// as their cells are loaded. Java spawns them while the chunk generates
-    /// (`EndCityPieces.handleDataMarker`), so they stand on a city from the
-    /// moment its chunks exist; R9: here they come with the chunk's loading,
-    /// at any distance the world loads (the render distance's 32 chunks at
-    /// most), rather than when a player first comes within 96 blocks.
-    pub(super) fn populate_end_cities<W: MobWorld + ?Sized>(&mut self, dt: f32, w: &W, ctx: &Ctx) {
-        /// Beyond the farthest loaded chunk (32 Java chunks of 16 blocks).
-        const LOADED_REACH: i32 = 32 * 16 + 32;
-        if ctx.dimension != crate::world::terrain::Dimension::End {
-            return;
-        }
-        self.end_city_timer -= dt;
-        if self.end_city_timer > 0.0 {
-            return;
-        }
-        self.end_city_timer = 1.0;
-        let mut spawn = Vec::new();
-        for t in &ctx.players {
-            for p in w.end_city_sentries(t.pos.floor().as_ivec3(), LOADED_REACH) {
-                if !w.loaded(p) || self.structures_populated.contains(&p) {
-                    continue;
-                }
-                spawn.push(p);
+    /// v0.16 Track A: spawns each End city shulker (`Sentry` marker) and
+    /// hangs the ship's elytra frame once. v1.1 Track 6 (GEN-05h): with the
+    /// chunk that holds them, as Java's `EndCityPiece.handleDataMarker` adds
+    /// them while the chunk generates: the world registers them as their
+    /// chunk is installed ([`MobWorld::end_city_entities`]) and they come in
+    /// the next entity pass, wherever the chunk is. (Until v1.1 they came
+    /// within a second of the chunk loading; v0.16 waited for a player
+    /// within 96 blocks.) The saved `structures_populated` keeps each to
+    /// once, in old saves too.
+    pub(super) fn populate_end_cities<W: MobWorld + ?Sized>(&mut self, w: &W) {
+        let mut due = Vec::new();
+        w.end_city_entities(&mut |p, frame| {
+            if !self.structures_populated.contains(&p) {
+                due.push((p, frame));
             }
-        }
-        for p in spawn {
-            if self.structures_populated.insert(p) {
+        });
+        // In a fixed order, whatever the map's.
+        due.sort_unstable_by_key(|&(p, _)| (p.x, p.y, p.z));
+        for (p, frame) in due {
+            if !self.structures_populated.insert(p) {
+                continue;
+            }
+            match frame {
                 // `EntityTypes.SHULKER.create(level, STRUCTURE)`: its tick
                 // finds a face to cling to.
-                let mut m = Mob::new(MobKind::Shulker, centre(p), 0.0);
-                m.persistent = true;
-                self.mobs.push(m);
-            }
-        }
-        // The ship's `Elytra` marker: an item frame holding an elytra
-        // (v0.16 Track B's item), hung once.
-        let mut frames = Vec::new();
-        for t in &ctx.players {
-            for (cell, facing) in w.end_city_elytra_frames(t.pos.floor().as_ivec3(), LOADED_REACH) {
-                if w.loaded(cell) && !self.structures_populated.contains(&cell) && !frames.contains(&(cell, facing)) {
-                    frames.push((cell, facing));
+                None => {
+                    let mut m = Mob::new(MobKind::Shulker, centre(p), 0.0);
+                    m.persistent = true;
+                    self.mobs.push(m);
                 }
-            }
-        }
-        for (cell, facing) in frames {
-            if self.structures_populated.insert(cell) {
-                let elytra = crate::inventory::Stack::new(crate::content::elytra::ELYTRA, 1);
-                self.decor.push(super::decor::Decor::structure_frame(cell, facing, elytra));
+                // The ship's `Elytra` marker: an item frame holding an
+                // elytra (v0.16 Track B's item).
+                Some(facing) => {
+                    let elytra = crate::inventory::Stack::new(crate::content::elytra::ELYTRA, 1);
+                    self.decor.push(super::decor::Decor::structure_frame(p, facing, elytra));
+                }
             }
         }
     }

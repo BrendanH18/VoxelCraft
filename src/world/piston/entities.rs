@@ -41,6 +41,28 @@ pub struct PistonPush {
     pub fix_base: bool,
     /// A `moveStuckEntities` record.
     pub stuck: bool,
+    /// v1.1 Track 5: a shulker box lid's `moveCollidedEntities`: entities
+    /// in `min..max` move `delta` (the slab's thickness) plus 0.01 along
+    /// `movement`, an ordinary `Entity.move(SHULKER_BOX)`.
+    pub shulker: bool,
+}
+
+impl PistonPush {
+    /// v1.1 Track 5: an opening shulker box's sweep (see [`PistonPush::shulker`]).
+    pub fn shulker(cell: IVec3, movement: IVec3, delta: f64, min: DVec3, max: DVec3) -> Self {
+        Self {
+            cell,
+            movement,
+            delta,
+            min,
+            max,
+            boxes: 0..0,
+            bounce: false,
+            fix_base: false,
+            stuck: false,
+            shulker: true,
+        }
+    }
 }
 
 /// An entity a piston can move. Velocities are in the entity's own units;
@@ -78,6 +100,7 @@ impl BlockSource for NoClip<'_> {
 
     fn moving_boxes(&self, min: DVec3, max: DVec3, f: &mut dyn FnMut(IVec3, DVec3, DVec3)) {
         self.world.piston_collision_boxes(min, max, Some(self.dir), f);
+        self.world.shulker_lid_boxes(min, max, f);
     }
 
     fn fast_lava(&self) -> bool {
@@ -126,6 +149,12 @@ impl World {
         &self.pistons.pushes
     }
 
+    /// v1.1 Track 5: whether moving blocks or opening shulker box lids
+    /// pushed anything this tick.
+    pub fn has_entity_pushes(&self) -> bool {
+        !self.pistons.pushes.is_empty() || !self.shulker_pushes().is_empty()
+    }
+
     /// Records `moveCollidedEntities` and `moveStuckEntities` for the block
     /// at `p` advancing to `next` progress.
     pub(super) fn record_piston_pushes(&mut self, p: IVec3, m: &Moving, next: f32) {
@@ -150,6 +179,7 @@ impl World {
                 bounce: m.moved == SLIME_BLOCK,
                 fix_base: !m.extending && m.source,
                 stuck: false,
+                shulker: false,
             });
         }
         if m.moved == Block::HONEY_BLOCK && mv.y == 0 {
@@ -165,6 +195,7 @@ impl World {
                 bounce: false,
                 fix_base: false,
                 stuck: true,
+                shulker: false,
             });
         }
     }
@@ -298,17 +329,28 @@ pub fn push_body(world: &World, body: PushBody) -> bool {
 /// [`push_body`], also returning the body's `onGround` after its last
 /// push moved it (`None` when nothing moved it).
 pub fn push_body_grounded(world: &World, mut body: PushBody) -> (bool, Option<bool>) {
-    let pushes = world.piston_pushes();
-    if pushes.is_empty() {
+    if !world.has_entity_pushes() {
         return (false, None);
     }
     let mut ground = None;
     let mut limit = [0.0; 3];
     let mut acted = false;
-    for push in pushes {
+    for push in world.piston_pushes().iter().chain(world.shulker_pushes()) {
         let before = *body.pos;
         let entity = body.shape.aabb(*body.pos);
         let mv = push.movement.as_dvec3();
+        if push.shulker {
+            if intersects((push.min, push.max), entity) {
+                // `Entity.move(SHULKER_BOX)` has no piston limit.
+                let mut unlimited = [0.0; 3];
+                move_by_piston(world, &mut body, IVec3::ZERO, mv * (push.delta + PUSH_OFFSET), &mut unlimited);
+            }
+            if *body.pos != before {
+                acted = true;
+                ground = body.on_ground;
+            }
+            continue;
+        }
         if push.stuck {
             if !intersects((push.min, push.max), entity) {
                 continue;

@@ -77,6 +77,10 @@ pub struct Arrow {
     /// in blocks a tick, rounded up, instead of the older mob arrow's
     /// estimate.
     pub java_base: Option<f64>,
+    /// v1.1 Track 3: shot from a crossbow (`CrossbowItem.createProjectile`'s
+    /// `setSoundEvent(CROSSBOW_HIT)`): it hits with `item.crossbow.hit`
+    /// rather than `entity.arrow.hit`. Saved as Java's `SoundEvent`.
+    pub crossbow: bool,
     /// v1.0 final Track F2: ticks until it can use a portal again
     /// (`Entity.portalCooldown`; not saved).
     pub portal_cooldown: u16,
@@ -146,6 +150,7 @@ impl Arrow {
             pierced: Vec::new(),
             pierced_other: Vec::new(),
             java_base: None,
+            crossbow: false,
         }
     }
 
@@ -179,7 +184,30 @@ impl Arrow {
             "java_base": self.java_base,
             // R9: Java's `PortalCooldown`.
             "portal_cooldown": self.portal_cooldown,
+            // v1.1 Track 3: Java's `SoundEvent`.
+            "sound": self.hit_cue().event(),
         })
+    }
+
+    /// v1.1 Track 3: `AbstractArrow.soundEvent`, which `onHitEntity` and
+    /// (as `getHitGroundSoundEvent`) `onHitBlock` play: `CROSSBOW_HIT` for
+    /// a crossbow's arrow, else `getDefaultHitGroundSoundEvent`'s
+    /// `ARROW_HIT`.
+    pub fn hit_cue(&self) -> crate::event_cues::Cue {
+        if self.crossbow { crate::event_cues::Cue::CrossbowHit } else { crate::event_cues::Cue::ArrowHit }
+    }
+
+    /// The hit sound at `pos` (`playSound(soundEvent, 1, 1.2 / (r × 0.2 +
+    /// 0.9))`, the arrow's `NEUTRAL`).
+    fn hit_sound(&self, pos: DVec3, events: &mut Vec<EntityEvent>) {
+        events.push(EntityEvent::Sound { sound: super::MobSound::Event(self.hit_cue()), pos });
+    }
+
+    /// A saved or replicated custom effect, `[id, amplifier, ticks]`.
+    pub fn replica_effect(v: &serde_json::Value) -> Option<(crate::simulation::effects::Effect, u8, u32)> {
+        let e = v.as_array()?;
+        let effect = crate::simulation::effects::Effect::from_id(e.first()?.as_str()?)?;
+        Some((effect, u8::try_from(e.get(1)?.as_u64()?).ok()?, u32::try_from(e.get(2)?.as_u64()?).ok()?))
     }
 
     /// R9: Java's `yRot` (degrees): the eased rotation once it has flown,
@@ -195,10 +223,7 @@ impl Arrow {
         let vel = s::read_v3(&v["motion"]).unwrap_or(DVec3::ZERO);
         let dir = s::read_v3(&v["dir"]).map_or(vel.normalize_or(DVec3::X), |d| d.normalize_or(DVec3::X));
         let num = |key: &str| v[key].as_u64().and_then(|n| u32::try_from(n).ok());
-        let custom_effect = v["effect"].as_array().and_then(|e| {
-            let effect = crate::simulation::effects::Effect::from_id(e.first()?.as_str()?)?;
-            Some((effect, u8::try_from(e.get(1)?.as_u64()?).ok()?, u32::try_from(e.get(2)?.as_u64()?).ok()?))
-        });
+        let custom_effect = Self::replica_effect(&v["effect"]);
         let rot = v["rot"].as_array().and_then(|r| {
             let (y, x) = (r.first()?.as_f64()? as f32, r.get(1)?.as_f64()? as f32);
             (y.is_finite() && x.is_finite()).then_some((y, x))
@@ -230,6 +255,8 @@ impl Arrow {
             pierced: Vec::new(),
             pierced_other: Vec::new(),
             java_base: v["java_base"].as_f64().filter(|b| b.is_finite()),
+            // v1.1 Track 3: Java's `SoundEvent`; older saves have none.
+            crossbow: v["sound"].as_str() == Some(crate::event_cues::Cue::CrossbowHit.event()),
         })
     }
 
@@ -265,6 +292,7 @@ impl Arrow {
             pierced: Vec::new(),
             pierced_other: Vec::new(),
             java_base: None,
+            crossbow: false,
         }
     }
 
@@ -408,6 +436,9 @@ impl Arrow {
                         && mob.is_none_or(|(_, m)| t < m)
                         && boss_hit.as_ref().is_none_or(|(_, b)| t < *b)
                     {
+                        // v1.1 Track 6 (AUT-01b): `onHit` posts at the hit
+                        // location whatever `onHitEntity` makes of it.
+                        events.push(landed(from + step * t));
                         if o.mob_proof && self.shooter.is_some() {
                             // `hurtOrSimulate` refused: the arrow bounces back off it
                             // (`deflect(REVERSE, .., 0.2)`, a tenth of its speed), from
@@ -445,14 +476,17 @@ impl Arrow {
                             owner: if self.from_player { self.owner } else { None },
                             motion: self.vel,
                         });
+                        // v1.1 Track 3: `onHitEntity`'s `playSound(soundEvent, ..)`.
+                        self.hit_sound(from + step * t, events);
                         if pierce == 0 {
                             return false;
                         }
                         break 'hit;
                     }
-                    if let Some((hit, _)) = boss_hit.filter(|&(_, t)| mob.is_none_or(|(_, m)| t < m))
+                    if let Some((hit, t)) = boss_hit.filter(|&(_, t)| mob.is_none_or(|(_, m)| t < m))
                         && let Some(boss) = boss.as_deref_mut()
                     {
+                        events.push(landed(from + step * t));
                         let mut damage =
                             (self.vel.length() / BOW_SPEED * BOW_DAMAGE * self.power_factor()).ceil() as f32;
                         if self.critical {
@@ -473,6 +507,7 @@ impl Arrow {
                         // arrow alight for a second (`igniteForSeconds(1)`).
                         let scorched = boss.scorches(hit, blow);
                         if boss.strike(hit, blow, by) {
+                            self.hit_sound(self.pos, events);
                             return false;
                         }
                         if scorched {
@@ -486,8 +521,13 @@ impl Arrow {
                         self.pos = from;
                         return self.bounce(rng, events);
                     }
-                    if let Some((i, _)) = mob {
+                    if let Some((i, t)) = mob {
                         let mob = &mut mobs[i];
+                        // `hitTargetOrDeflectSelf`: a deflecting breeze
+                        // takes no `onHit`, so posts nothing.
+                        if mob.kind != super::MobKind::Breeze {
+                            events.push(landed(from + step * t));
+                        }
                         if self.from_player
                             && mob.allay.as_ref().is_some_and(|s| s.player == self.owner && self.owner.is_some())
                         {
@@ -553,6 +593,9 @@ impl Arrow {
                                     None => mob.player_hit(),
                                 }
                             }
+                            // v1.1 Track 3: `onHitEntity`'s `playSound(soundEvent, ..)`
+                            // once the hurt took.
+                            self.hit_sound(self.pos, events);
                             if let Some(attacker) = self.shooter {
                                 self.effects_on_mob(mob, rng);
                                 // Resolve through the shared mob-on-mob path so
@@ -635,6 +678,11 @@ impl Arrow {
                         impact: true,
                     });
                 }
+                // v1.1 Track 3: `onHitBlock` plays `getHitGroundSoundEvent`,
+                // then `setSoundEvent(ARROW_HIT)`: a crossbow's arrow that
+                // falls out and lands again hits as any arrow.
+                self.hit_sound(hit, events);
+                self.crossbow = false;
                 self.age = 0.0;
                 return true;
             }
@@ -649,6 +697,8 @@ impl Arrow {
                     && t.contains(self.pos)
                     && !(self.from_player && Some(t.id) == self.owner)
             }) {
+                let (min, max) = hit.aabb();
+                events.push(landed(hit_location(from, self.pos, min, max)));
                 let (damage, push) = if self.from_player {
                     // Another player's bow: the same damage, criticals, Punch and Flame as on mobs.
                     use crate::enchant::Enchantment;
@@ -674,6 +724,8 @@ impl Arrow {
                 if self.burning() {
                     events.push(EntityEvent::Ignite { player: hit.id, secs: 5.0 });
                 }
+                // v1.1 Track 3: `onHitEntity`'s `playSound(soundEvent, ..)`.
+                self.hit_sound(self.pos, events);
                 let punch = u32::from(self.enchants.level(crate::enchant::Enchantment::Punch));
                 events.push(EntityEvent::PlayerHit {
                     java: Some(crate::knockback::Hit::arrow(self.vel / crate::knockback::TICK_RATE, punch)),
@@ -1037,6 +1089,25 @@ pub(super) fn block_hit(
     EntityEvent::ProjectileBlockHit { cell, pos: from, normal, arrow: false, burning, mob_owned, by, impact }
 }
 
+/// v1.1 Track 6 (AUT-01b): where a projectile's move from `from` to `to`
+/// met the box `min`..`max`: `AABB.clip`'s entry point, which Java's
+/// `EntityHitResult` carries and `Projectile.onHit` posts
+/// `projectile_land` at. A move that starts inside the box (the game's
+/// point tests catch it there) or never meets it lands at `to`.
+pub(super) fn hit_location(from: DVec3, to: DVec3, min: DVec3, max: DVec3) -> DVec3 {
+    let d = to - from;
+    match crate::physics::ray_aabb(from, d, min, max) {
+        Some(t) if t > 0.0 && t <= 1.0 => from + d * t,
+        _ => to,
+    }
+}
+
+/// v1.1 Track 6 (AUT-01b): the marker an entity hit at `pos` leaves for
+/// the entity pass's `projectile_land`.
+pub(super) fn landed(pos: DVec3) -> EntityEvent {
+    EntityEvent::ProjectileLanded { pos }
+}
+
 /// v1.0 gap Track 8e: a projectile's owner from its player owner and the
 /// mob that shot it, the mob first.
 pub(super) fn owner_of(player: Option<PlayerId>, mob: Option<u32>) -> Option<super::trident::Owner> {
@@ -1178,6 +1249,79 @@ mod tests {
         assert!(e.orbs.is_empty(), "mob shots award no player kill XP");
     }
 
+    /// v1.1 Track 6 (AUT-01b): `Projectile.onHit` posts `projectile_land`
+    /// for an entity hit at `EntityHitResult.getLocation`, where the
+    /// arrow's move met the box, not where the arrow stopped; a piercing
+    /// arrow's every hit is an `onHit` of its own (`hitTargetsOrDeflectSelf`).
+    #[test]
+    fn entity_hits_land_where_the_move_met_each_box() {
+        let world = Grid::flat(0);
+        let ctx = Ctx {
+            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
+            players: vec![],
+            daylight: 1.,
+            spawning: false,
+            raining: false,
+            dimension: Dimension::Overworld,
+        };
+        let landings = |pierce: u8| {
+            let mut mobs = [
+                Mob::new(MobKind::Cow, DVec3::new(5.5, 1.0, 0.5), 0.0),
+                Mob::new(MobKind::Cow, DVec3::new(8.5, 1.0, 0.5), 0.0),
+            ];
+            (mobs[0].uid, mobs[1].uid) = (1, 2);
+            let faces: Vec<f64> = mobs.iter().map(|m| m.aabb().0.x).collect();
+            let mut arrow = Arrow::shot(DVec3::new(0.5, 1.9, 0.5), DVec3::X, 1.0, true);
+            arrow.vel = DVec3::new(60.0, 0.0, 0.0);
+            arrow.enchants = crate::enchant::Enchants::NONE.with(crate::enchant::Enchantment::Piercing, pierce);
+            let mut events = Vec::new();
+            let mut rng = Rng::new(4);
+            for _ in 0..10 {
+                if !arrow.update(0.05, &world, &ctx, &mut mobs, &[], None, &mut rng, &mut events) {
+                    break;
+                }
+            }
+            let landed: Vec<DVec3> = events
+                .iter()
+                .filter_map(|e| match *e {
+                    EntityEvent::ProjectileLanded { pos } => Some(pos),
+                    _ => None,
+                })
+                .collect();
+            (landed, faces)
+        };
+        let (landed, faces) = landings(0);
+        assert_eq!(landed.len(), 1, "{landed:?}");
+        assert!((landed[0].x - faces[0]).abs() < 1e-9, "on the near face, not inside: {landed:?} {faces:?}");
+        let (landed, faces) = landings(1);
+        assert_eq!(landed.len(), 2, "a piercing arrow lands on each: {landed:?}");
+        for (at, face) in landed.iter().zip(&faces) {
+            assert!((at.x - face).abs() < 1e-9, "{landed:?} {faces:?}");
+        }
+    }
+
+    /// v1.1 Track 6 (AUT-01b): the entity pass posts each landing marker a
+    /// projectile's update left as `projectile_land`, naming no block, and
+    /// leaves every other event.
+    #[test]
+    fn landing_markers_become_projectile_land_events() {
+        use crate::world::vibration::GameEvent;
+        let mut e = crate::entity::Entities::new(3);
+        let (a, b) = (DVec3::new(1.0, 2.0, 3.0), DVec3::new(4.0, 5.0, 6.0));
+        let mut events = vec![
+            landed(DVec3::ZERO),
+            landed(a),
+            EntityEvent::IgniteBlock { cell: IVec3::ZERO, mob_owned: false },
+            landed(b),
+        ];
+        let source = crate::entity::sculk_events::Sculk::projectile_source(Some(PlayerId::HOST), None);
+        assert_eq!(e.sculk.land_on_entities(&mut events, 1, source), 2);
+        assert_eq!(events.len(), 2, "earlier events and the others stay: {events:?}");
+        let posted: Vec<(DVec3, GameEvent)> = e.sculk.events.iter().map(|p| (p.0, p.1)).collect();
+        assert_eq!(posted, vec![(a, GameEvent::ProjectileLand), (b, GameEvent::ProjectileLand)]);
+        assert!(e.sculk.events.iter().all(|p| p.3.is_none()), "no block is named");
+    }
+
     #[test]
     fn a_clipped_block_corner_stops_the_arrow_before_a_mob_behind_it() {
         let mut world = Grid::flat(10);
@@ -1206,7 +1350,8 @@ mod tests {
         assert!(arrow.update(dt, &world, &ctx, &mut mobs, &[], None, &mut Rng::new(1), &mut events));
         assert!(arrow.is_stuck());
         assert_eq!(arrow.pos.floor().as_ivec3(), IVec3::new(0, 20, 0));
-        assert!(events.is_empty(), "{events:?}");
+        // Only the block hit's sound (v1.1 Track 3).
+        assert!(events.iter().all(|e| matches!(e, EntityEvent::Sound { .. })), "{events:?}");
         assert_eq!(mobs[0].health, MobKind::Cow.max_health());
     }
     #[test]
@@ -1342,6 +1487,61 @@ mod tests {
         assert!(mobs[0].health < MobKind::Pillager.max_health(), "the arrow hit");
         assert!(mobs[0].player_hit_left > 0.0);
         assert_eq!(mobs[0].illager.as_ref().unwrap().raider.last_player, Some(PlayerId::HOST));
+    }
+
+    /// v1.1 Track 3: `AbstractArrow.soundEvent`: a crossbow's arrow hits a
+    /// block and a mob with `item.crossbow.hit`, a bow's with
+    /// `entity.arrow.hit`, and the field survives a save and reload (older
+    /// saves, with no `sound`, load as a bow's).
+    #[test]
+    fn a_crossbow_arrow_hits_with_the_crossbow_s_sound_and_keeps_it_through_a_save() {
+        use crate::event_cues::Cue;
+        let cues = |events: &[EntityEvent]| -> Vec<Cue> {
+            events
+                .iter()
+                .filter_map(|e| match e {
+                    EntityEvent::Sound { sound: super::super::MobSound::Event(c), .. } => Some(*c),
+                    _ => None,
+                })
+                .collect()
+        };
+        for crossbow in [false, true] {
+            let expected = if crossbow { Cue::CrossbowHit } else { Cue::ArrowHit };
+            // Into the ground.
+            let world = Grid::flat(10);
+            let mut arrow = Arrow::shot(DVec3::new(0.5, 14.0, 0.5), DVec3::NEG_Y, 1.0, true);
+            arrow.crossbow = crossbow;
+            let mut events = Vec::new();
+            for _ in 0..40 {
+                if !arrow.update(0.05, &world, &sky_ctx(), &mut [], &[], None, &mut Rng::new(1), &mut events)
+                    || arrow.is_stuck()
+                {
+                    break;
+                }
+            }
+            assert!(arrow.is_stuck());
+            assert_eq!(cues(&events), vec![expected], "onHitBlock");
+            assert!(!arrow.crossbow, "`onHitBlock` resets it to `ARROW_HIT`");
+            // Into a mob.
+            let mut mobs = [Mob::new(MobKind::Zombie, DVec3::new(3.0, 10.0, 0.5), 0.0)];
+            let mut arrow = Arrow::shot(DVec3::new(0.5, 11.0, 0.5), DVec3::X, 1.0, true);
+            arrow.crossbow = crossbow;
+            let mut events = Vec::new();
+            for _ in 0..20 {
+                if !arrow.update(0.05, &world, &sky_ctx(), &mut mobs, &[], None, &mut Rng::new(1), &mut events) {
+                    break;
+                }
+            }
+            assert!(mobs[0].health < MobKind::Zombie.max_health(), "the arrow hit");
+            assert_eq!(cues(&events), vec![expected], "onHitEntity");
+            // Saved as Java's `SoundEvent`.
+            let saved = arrow.save();
+            assert_eq!(saved["sound"], expected.event());
+            assert_eq!(Arrow::load(&saved).unwrap().crossbow, crossbow);
+        }
+        let mut old = Arrow::shot(DVec3::ZERO, DVec3::X, 1.0, true).save();
+        old.as_object_mut().unwrap().remove("sound");
+        assert!(!Arrow::load(&old).unwrap().crossbow, "a save from before v1.1 loads as a bow's arrow");
     }
 
     fn sky_ctx() -> Ctx {

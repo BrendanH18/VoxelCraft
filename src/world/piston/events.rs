@@ -45,6 +45,24 @@ fn facing_of_java(value: i32) -> Option<u8> {
 }
 
 impl World {
+    /// v1.1 Track 6 (AUT-02): `PistonStructureResolver.resolve`, with the
+    /// chunk loads Java's `getBlockState` makes: when it reads a cell in an
+    /// unloaded chunk, that chunk is loaded ([`World::load_chunk_now`]) and
+    /// the structure resolved again, until every cell it read was loaded.
+    /// A push reads at most 13 cells from its start, so a few chunks at
+    /// most; where nothing can load (a LAN replica), an unloaded cell
+    /// refuses the push as before.
+    pub(super) fn piston_resolve(&mut self, resolver: &mut Resolver) -> bool {
+        for _ in 0..8 {
+            let ok = resolver.resolve(self);
+            match resolver.unloaded() {
+                Some(cell) if self.load_chunk_now(super::super::chunk::chunk_of(cell)) => continue,
+                _ => return ok,
+            }
+        }
+        resolver.resolve(self)
+    }
+
     /// `PistonBaseBlock.checkIfExtend`, from placement and neighbour changes:
     /// queues a block event for the end of the tick.
     pub(crate) fn check_piston(&mut self, p: IVec3) {
@@ -54,7 +72,7 @@ impl World {
         let java_dir = java_direction_value(dir);
         let powered = self.piston_powered(p, facing);
         if powered && !extended {
-            if Resolver::new(p, dir, true).resolve(self) {
+            if self.piston_resolve(&mut Resolver::new(p, dir, true)) {
                 self.queue_block_event(p, b, EXTEND, java_dir);
             }
         } else if !powered && extended {
@@ -116,6 +134,11 @@ impl World {
         }
         if sticky {
             let two = p + dir * 2;
+            // v1.1: the pull's `getBlockState` loads an unloaded chunk too
+            // (as `piston_resolve` does for the push).
+            if self.get_block(two).is_none() {
+                self.load_chunk_now(super::super::chunk::chunk_of(two));
+            }
             let state = self.get_block(two);
             let mut piston_piece = false;
             if state == Some(r::MOVING)
@@ -161,7 +184,7 @@ impl World {
             self.edit_exact_flags(arm, Block::AIR, flags::KNOWN);
         }
         let mut resolver = Resolver::new(p, dir, extending);
-        if !resolver.resolve(self) {
+        if !self.piston_resolve(&mut resolver) {
             return false;
         }
         let push = resolver.push_direction();
@@ -231,5 +254,72 @@ impl World {
             Some(r::MOVING) => self.moving_piston(base).is_some_and(|m| m.facing == facing),
             _ => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::world::chunk::ChunkData;
+    use crate::world::terrain::Generator;
+
+    const EAST: u8 = 2;
+
+    /// v1.1 Track 6 (AUT-02): a piston at a loaded chunk's edge pushing
+    /// into an unloaded one loads it, as Java's `getBlockState` does, and
+    /// the push goes ahead (it used to be refused). The chunk comes from the
+    /// generator (the sky over the terrain here), so the stone lands in air.
+    #[test]
+    fn a_push_into_an_unloaded_chunk_loads_it() {
+        let mut w = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
+        w.insert_chunk(IVec3::new(0, 9, 0), Arc::new(ChunkData::Uniform(Block::AIR)), true);
+        let (piston, stone, beyond) = (IVec3::new(30, 300, 8), IVec3::new(31, 300, 8), IVec3::new(32, 300, 8));
+        assert!(!w.is_loaded(beyond));
+        assert!(w.set_block(stone, Block::STONE));
+        assert!(w.set_block(piston, r::piston(EAST, false, false)));
+        assert!(w.set_block(piston - IVec3::X, r::REDSTONE_BLOCK));
+        for _ in 0..5 {
+            w.tick_redstone();
+        }
+        assert!(w.is_loaded(beyond), "the push loaded the chunk it reads");
+        assert_eq!(w.get_block(beyond), Some(Block::STONE), "and moved the stone into it");
+        assert!(matches!(w.get_block(stone).and_then(r::component), Some(Component::PistonHead { .. })));
+        // A LAN replica loads nothing: its push into an unloaded cell is refused.
+        let mut remote = World::new_remote(Arc::new(Generator::new(7)), 2);
+        remote.receive_chunk(IVec3::new(0, 9, 0), Arc::new(ChunkData::Uniform(Block::AIR)));
+        assert!(!remote.load_chunk_now(IVec3::new(1, 9, 0)));
+        let mut resolver = Resolver::new(piston, r::direction(EAST), true);
+        remote.set_block(stone, Block::STONE);
+        assert!(!remote.piston_resolve(&mut resolver), "the cell beyond isn't there");
+        assert_eq!(resolver.unloaded(), Some(beyond));
+    }
+
+    /// v1.1 review: a sticky piston's pull reads its target with
+    /// `getBlockState` too, so a target in an unloaded chunk is loaded and
+    /// pulled rather than left behind.
+    #[test]
+    fn a_sticky_pull_from_an_unloaded_chunk_loads_it() {
+        let mut saved = rustc_hash::FxHashMap::default();
+        saved.insert(IVec3::new(1, 9, 0), Arc::new(ChunkData::Uniform(Block::STONE)));
+        let mut w = World::new_headless(Arc::new(Generator::new(7)), saved, 2);
+        w.insert_chunk(IVec3::new(0, 9, 0), Arc::new(ChunkData::Uniform(Block::AIR)), true);
+        let (piston, head, target) = (IVec3::new(30, 300, 8), IVec3::new(31, 300, 8), IVec3::new(32, 300, 8));
+        let power = piston - IVec3::X;
+        assert!(w.set_block(piston, r::piston(EAST, true, false)));
+        assert!(w.set_block(power, r::REDSTONE_BLOCK));
+        for _ in 0..5 {
+            w.tick_redstone();
+        }
+        assert!(matches!(w.get_block(head).and_then(r::component), Some(Component::PistonHead { .. })));
+        assert!(!w.is_loaded(target), "extending into air read nothing beyond the head");
+        assert!(w.set_block(power, Block::AIR));
+        for _ in 0..5 {
+            w.tick_redstone();
+        }
+        assert!(w.is_loaded(target), "the pull loaded the chunk it reads");
+        assert_eq!(w.get_block(head), Some(Block::STONE), "and pulled the stone");
+        assert_eq!(w.get_block(target), Some(Block::AIR));
     }
 }

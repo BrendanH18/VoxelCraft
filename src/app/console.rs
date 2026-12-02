@@ -388,9 +388,9 @@ impl Game {
             Command::Help => {
                 return Ok(format!("{HELP} Host only: splitscreen [player|off|side|stacked]."));
             }
-            Command::Give(item, count) => {
-                let left = self.session.inventory.add(item, count);
-                return Ok(format!("Gave {} {}", count - left, item.name()));
+            Command::Give(stack, count) => {
+                let left = self.session.inventory.add_stack(voxelcraft::inventory::Stack { count, ..stack });
+                return Ok(format!("Gave {} {}", count - left, stack.display_name()));
             }
             Command::Clear => {
                 let count: u32 = self.session.inventory.take_all().into_iter().map(|stack| stack.count as u32).sum();
@@ -409,9 +409,12 @@ impl Game {
                 self.mobs.entities.summon_lightning(pos.resolve(self.session.player.pos)?, false);
                 return Ok("Summoned lightning bolt".into());
             }
-            Command::Summon(kind, pos) => {
+            Command::Summon(kind, pos, rabbit) => {
                 let at = pos.resolve(self.session.player.pos)?;
                 self.mobs.entities.spawn(kind, at);
+                if let Some(v) = rabbit {
+                    self.mobs.entities.summoned_rabbit_variant(v);
+                }
                 return Ok(format!("Summoned {} at {:.1} {:.1} {:.1}", kind.name(), at.x, at.y, at.z));
             }
             Command::Mode(mode) => self.set_mode(mode),

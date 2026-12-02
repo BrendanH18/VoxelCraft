@@ -378,6 +378,20 @@ fn draw_markers(ui: &mut Ui, data: Option<&voxelcraft::world::maps::MapData>, x:
             }
         }
     }
+    // v1.1 Track 1 (AUT-04c): the markers' names over every marker
+    // (`MapRenderer.render` submits them in a later order), white on Java's
+    // half-black text background.
+    for d in &data.decorations {
+        let Some(name) = d.name.as_str() else { continue };
+        let Some((mx, my, _, _)) = data.decoration_view(d) else { continue };
+        let Some(layout) = voxelcraft::world::maps::NameLayout::new(name, mx, my) else { continue };
+        let [x0, y0, x1, y1] = layout.background();
+        let shade = [0.0, 0.0, 0.0, voxelcraft::world::maps::NAME_BACKGROUND_ALPHA];
+        ui.rect(x + x0 * k, y + y0 * k, (x1 - x0) * k, (y1 - y0) * k, shade);
+        for [gx, gy, gw, gh] in layout.glyphs(name) {
+            ui.rect(x + gx * k, y + gy * k, gw * k, gh * k, crate::render::ui::WHITE);
+        }
+    }
 }
 
 /// Where a stack goes when shift-clicked into the open workstation:
@@ -701,7 +715,8 @@ impl Game {
         match self.body.container {
             Container::Stonecutter(_) => "Stonecutter",
             Container::Loom(_) => "Loom",
-            Container::Beacon(_) => "Beacon",
+            // v1.1 Track 5: a named beacon's name (`getDisplayName`).
+            Container::Beacon(p) => self.world.custom_name(p).unwrap_or("Beacon"),
             _ => "Cartography Table",
         }
     }

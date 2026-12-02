@@ -857,6 +857,50 @@ fn java_target(ore: Block, here: Block, y: i32) -> Option<Block> {
     }
 }
 
+/// `OreFeature.place` and `doPlace`'s shape: up to 64 spheres along a
+/// random horizontal axis (`size` of them), with the spheres inside a
+/// bigger one marked out (radius -1). Shared by generation 7's cube pass
+/// and (v1.1 Track 6) generation 8's Java chunk ores, so both draw the same
+/// veins.
+fn vein_spheres(rng: &mut Rng, origin: IVec3, size: i32) -> ([(f64, f64, f64, f64); 64], usize) {
+    let angle = rng.unit() as f32 * std::f32::consts::PI;
+    let spread = size as f32 / 8.0;
+    let (sin, cos) = (f64::from(angle.sin()), f64::from(angle.cos()));
+    let x0 = f64::from(origin.x) + sin * f64::from(spread);
+    let x1 = f64::from(origin.x) - sin * f64::from(spread);
+    let z0 = f64::from(origin.z) + cos * f64::from(spread);
+    let z1 = f64::from(origin.z) - cos * f64::from(spread);
+    let y0 = f64::from(origin.y + rng.below(3) as i32 - 2);
+    let y1 = f64::from(origin.y + rng.below(3) as i32 - 2);
+    let mut sphere = [(0.0f64, 0.0f64, 0.0f64, 0.0f64); 64];
+    let n = size.min(64) as usize;
+    for (i, s) in sphere.iter_mut().enumerate().take(n) {
+        let t = i as f32 / size as f32;
+        let radius_noise = rng.unit() * f64::from(size) / 16.0;
+        let blob = (f64::from((std::f32::consts::PI * t).sin()) + 1.0) * radius_noise + 1.0;
+        let lerp = |a: f64, b: f64| a + (b - a) * f64::from(t);
+        *s = (lerp(x0, x1), lerp(y0, y1), lerp(z0, z1), blob / 2.0);
+    }
+    for i in 0..n {
+        if sphere[i].3 <= 0.0 {
+            continue;
+        }
+        for j in (i + 1)..n {
+            if sphere[j].3 <= 0.0 {
+                continue;
+            }
+            let dx = sphere[i].0 - sphere[j].0;
+            let dy = sphere[i].1 - sphere[j].1;
+            let dz = sphere[i].2 - sphere[j].2;
+            let dr = sphere[i].3 - sphere[j].3;
+            if dr * dr > dx * dx + dy * dy + dz * dz {
+                if dr > 0.0 { sphere[j].3 = -1.0 } else { sphere[i].3 = -1.0 }
+            }
+        }
+    }
+    (sphere, n)
+}
+
 /// Generation 7's ore pass over one chunk.
 struct Java<'a> {
     seed: u64,
@@ -919,42 +963,7 @@ impl Java<'_> {
     /// is a hash of the block and the vein, so it is the same whichever
     /// chunk paints it.
     fn vein(&mut self, rng: &mut Rng, origin: IVec3, feature: &Feature, vein: u64) {
-        let size = feature.size;
-        let angle = rng.unit() as f32 * std::f32::consts::PI;
-        let spread = size as f32 / 8.0;
-        let (sin, cos) = (f64::from(angle.sin()), f64::from(angle.cos()));
-        let x0 = f64::from(origin.x) + sin * f64::from(spread);
-        let x1 = f64::from(origin.x) - sin * f64::from(spread);
-        let z0 = f64::from(origin.z) + cos * f64::from(spread);
-        let z1 = f64::from(origin.z) - cos * f64::from(spread);
-        let y0 = f64::from(origin.y + rng.below(3) as i32 - 2);
-        let y1 = f64::from(origin.y + rng.below(3) as i32 - 2);
-        let mut sphere = [(0.0f64, 0.0f64, 0.0f64, 0.0f64); 64];
-        let n = size.min(64) as usize;
-        for (i, s) in sphere.iter_mut().enumerate().take(n) {
-            let t = i as f32 / size as f32;
-            let radius_noise = rng.unit() * f64::from(size) / 16.0;
-            let blob = (f64::from((std::f32::consts::PI * t).sin()) + 1.0) * radius_noise + 1.0;
-            let lerp = |a: f64, b: f64| a + (b - a) * f64::from(t);
-            *s = (lerp(x0, x1), lerp(y0, y1), lerp(z0, z1), blob / 2.0);
-        }
-        for i in 0..n {
-            if sphere[i].3 <= 0.0 {
-                continue;
-            }
-            for j in (i + 1)..n {
-                if sphere[j].3 <= 0.0 {
-                    continue;
-                }
-                let dx = sphere[i].0 - sphere[j].0;
-                let dy = sphere[i].1 - sphere[j].1;
-                let dz = sphere[i].2 - sphere[j].2;
-                let dr = sphere[i].3 - sphere[j].3;
-                if dr * dr > dx * dx + dy * dy + dz * dz {
-                    if dr > 0.0 { sphere[j].3 = -1.0 } else { sphere[i].3 = -1.0 }
-                }
-            }
-        }
+        let (sphere, n) = vein_spheres(rng, origin, feature.size);
         self.tested.clear();
         let base = self.base;
         let top = base + IVec3::splat(CHUNK_SIZE_I - 1);
@@ -1016,6 +1025,137 @@ impl Java<'_> {
                 (self.outside)(q)
             };
             b == Block::AIR
+        })
+    }
+}
+
+/// v1.1 Track 6 (GEN-02c, generation 8): one Java 16 × 16 chunk's own ore
+/// features (`underground_ores`, Java's step 6), for that chunk's cave
+/// features (steps 7 and 9) to see, as Java's later features in a chunk
+/// see its ores. The veins are the cube pass's ([`Java`]: the same streams,
+/// shapes and discard rolls); a cell's ore is worked out when a feature
+/// first reads it ([`JavaChunkOres::at`]), from the block there before any
+/// ore and whether air touched it then, which is all `OreFeature` reads
+/// (ores neither make nor fill air).
+pub(crate) struct JavaChunkOres {
+    veins: Vec<Vein>,
+    /// The veins (indices, in order) reaching each 16-block slab of height.
+    slabs: rustc_hash::FxHashMap<i32, Vec<u32>>,
+}
+
+/// One placed vein: its feature, live spheres, the box they fill and the
+/// hash its discard rolls take.
+struct Vein {
+    feature: &'static Feature,
+    spheres: Vec<(f64, f64, f64, f64)>,
+    lo: IVec3,
+    hi: IVec3,
+    hash: u64,
+}
+
+impl JavaChunkOres {
+    /// The veins Java chunk (`cx`, `cz`) places, in Java's order
+    /// (`JAVA_ORDER`, then each feature's tries), wherever they reach;
+    /// `cave_at` is the biome at a block, cave biomes included.
+    pub(crate) fn new(seed: u64, cx: i32, cz: i32, cave_at: impl Fn(i32, i32, i32) -> Biome) -> Self {
+        let mut veins = Vec::new();
+        for &salt in JAVA_ORDER {
+            let feature = FEATURES.iter().find(|f| f.salt == salt).expect("every feature in Java's order");
+            let mut rng = Rng(hash3(cx, cz, feature.salt as i32, seed ^ feature.salt));
+            for t in 0..attempts(feature.tries, &mut rng) {
+                let mut vein_rng = Rng(rng.next_u64());
+                let x = cx * JAVA_CELL + rng.below(JAVA_CELL as u32) as i32;
+                let z = cz * JAVA_CELL + rng.below(JAVA_CELL as u32) as i32;
+                let Some(y) = sample_world_y(&mut rng, feature.band) else { continue };
+                // `BiomeFilter`, as [`Java::feature`].
+                let ok = match feature.salt {
+                    COPPER_LARGE => cave_at(x, y, z) == Biome::DripstoneCaves,
+                    COPPER_PLAIN => cave_at(x, y, z) != Biome::DripstoneCaves,
+                    _ => match feature.where_ {
+                        Where::Mountains => cave_at(x, y, z).is_mountain(),
+                        Where::Badlands => cave_at(x, y, z).is_badlands(),
+                        _ => true,
+                    },
+                };
+                if !ok {
+                    continue;
+                }
+                let hash = hash3(cx, cz, t as i32, seed ^ feature.salt ^ 0x0E7E_7007);
+                let (sphere, n) = vein_spheres(&mut vein_rng, IVec3::new(x, y, z), feature.size);
+                let spheres: Vec<_> = sphere.iter().take(n).copied().filter(|s| s.3 >= 0.0).collect();
+                let (mut lo, mut hi) = (IVec3::MAX, IVec3::MIN);
+                for &(sx, sy, sz, r) in &spheres {
+                    let a = IVec3::new((sx - r).floor() as i32, (sy - r).floor() as i32, (sz - r).floor() as i32);
+                    let b = IVec3::new((sx + r).floor() as i32, (sy + r).floor() as i32, (sz + r).floor() as i32);
+                    (lo, hi) = (lo.min(a), hi.max(b));
+                }
+                if !spheres.is_empty() {
+                    veins.push(Vein { feature, spheres, lo, hi, hash });
+                }
+            }
+        }
+        let mut slabs: rustc_hash::FxHashMap<i32, Vec<u32>> = rustc_hash::FxHashMap::default();
+        for (i, v) in veins.iter().enumerate() {
+            for slab in (v.lo.y >> 4)..=(v.hi.y >> 4) {
+                slabs.entry(slab).or_default().push(i as u32);
+            }
+        }
+        Self { veins, slabs }
+    }
+
+    /// The veins whose box holds `p`, in Java's order.
+    fn at_cell(&self, p: IVec3) -> impl Iterator<Item = &Vein> + '_ {
+        self.slabs
+            .get(&(p.y >> 4))
+            .into_iter()
+            .flatten()
+            .map(|&i| &self.veins[i as usize])
+            .filter(move |v| p.cmpge(v.lo).all() && p.cmple(v.hi).all())
+    }
+
+    /// The block at `p` once this chunk's veins have run over `here`, the
+    /// block there before any ore: each vein that reaches `p` tries it once
+    /// (`doPlace`'s `tested` bits), placing its first matching target,
+    /// unless the discard roll asks for the air check and `air_beside`
+    /// (any neighbour air before the ores) says it is exposed.
+    pub(crate) fn at(&self, p: IVec3, here: Block, mut air_beside: impl FnMut() -> bool) -> Block {
+        if !(WORLD_MIN_Y..WORLD_MAX_Y).contains(&p.y) {
+            return here;
+        }
+        let mut block = here;
+        let mut exposed = None;
+        for v in self.at_cell(p) {
+            if !v.reaches(p) {
+                continue;
+            }
+            let f = v.feature;
+            let Some(placed) = java_target(f.ore, block, p.y) else { continue };
+            let skip_air_check = f.discard <= 0.0 || (f.discard < 1.0 && hash_f(p.x, p.y, p.z, v.hash) >= f.discard);
+            if skip_air_check || !*exposed.get_or_insert_with(&mut air_beside) {
+                block = placed;
+            }
+        }
+        block
+    }
+
+    /// Whether any vein of this chunk reaches `p`.
+    pub(crate) fn reaches(&self, p: IVec3) -> bool {
+        self.at_cell(p).any(|v| v.reaches(p))
+    }
+}
+
+impl Vein {
+    /// [`Java::vein`]'s test of a cell against the spheres.
+    fn reaches(&self, p: IVec3) -> bool {
+        self.spheres.iter().any(|&(cx, cy, cz, radius)| {
+            let in_box = |v: i32, c: f64| (c - radius).floor() as i32 <= v && v <= (c + radius).floor() as i32;
+            if !(in_box(p.x, cx) && in_box(p.y, cy) && in_box(p.z, cz)) {
+                return false;
+            }
+            let dx = (f64::from(p.x) + 0.5 - cx) / radius;
+            let dy = (f64::from(p.y) + 0.5 - cy) / radius;
+            let dz = (f64::from(p.z) + 0.5 - cz) / radius;
+            dx * dx < 1.0 && dx * dx + dy * dy < 1.0 && dx * dx + dy * dy + dz * dz < 1.0
         })
     }
 }

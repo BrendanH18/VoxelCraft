@@ -154,6 +154,10 @@ pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
     if (crate::world::conduit::SHELL_TEX..crate::world::conduit::TEX_END).contains(&layer) {
         return crate::world::conduit::pixel(layer, x, y);
     }
+    // v1.1 Track 7: the conduit wind's other 21 frames.
+    if (crate::world::conduit::WIND_FRAMES_TEX..crate::world::conduit::WIND_FRAMES_END).contains(&layer) {
+        return crate::world::conduit::wind_frame_pixel(layer, x, y);
+    }
     if (crate::world::beacon::GLASS_TEX..crate::world::beacon::TEX_END).contains(&layer) {
         return crate::world::beacon::pixel(layer, x, y);
     }
@@ -1040,6 +1044,11 @@ pub fn texel(layer: u16, x: usize, y: usize) -> Rgba {
     let recovery = clock + crate::item::CLOCK_FRAMES;
     let effects = recovery + crate::item::RECOVERY_FRAMES;
     match tex::item_index(layer) {
+        // v1.1 Track 7: the pulling bows and crossbows, the tipped arrows
+        // and lingering potions by potion.
+        Some(index) if index >= crate::item::track7_icon_base() => {
+            crate::item::track7_sprite(index).map_or([0, 0, 0, 0], |s| super::item_sprites::pixel(s, x, y))
+        }
         // v1.0 second gap round R3: the rocket-loaded crossbow.
         Some(index) if index == crate::item::crossbow_firework_icon() => {
             super::item_sprites::pixel(crate::item::Sprite::CrossbowFirework, x, y)
@@ -1094,8 +1103,10 @@ pub fn generate_mips() -> Vec<Vec<u8>> {
 }
 
 /// Layers of the item icon array: every item's icon, the compass and clock
-/// frames, the status effect icons, the open bundles, then the block items
-/// drawn as sprites (v1.0 gap track 6b).
+/// frames, the status effect icons, the open bundles, the block items
+/// drawn as sprites (v1.0 gap track 6b), the rocket-loaded crossbow (R3),
+/// then the pulling bows and crossbows and the per-potion tipped arrows and
+/// lingering potions (v1.1 Track 7).
 pub fn item_layers() -> u32 {
     crate::item::icon_count()
         + crate::item::animated_icons()
@@ -1103,6 +1114,7 @@ pub fn item_layers() -> u32 {
         + crate::item::OPEN_BUNDLE_ICONS
         + voxelcraft::content::block_item_sprites::ICONS
         + crate::item::LATE_STACK_ICONS
+        + crate::item::TRACK7_ICONS
 }
 
 /// Mip levels of the item icon array (see [`generate_mips`]).
@@ -1110,19 +1122,30 @@ pub fn generate_item_mips() -> Vec<Vec<u8>> {
     mips_of(item_layers() as usize, |l, x, y| texel(tex::item_layer(l as u16), x, y))
 }
 
+/// v1.1 Track 7: mip levels of the 32 × 32 page
+/// ([`voxelcraft::content::big_art`]), built as the other arrays' are.
+pub fn generate_big_mips() -> Vec<Vec<u8>> {
+    use voxelcraft::content::big_art;
+    mips_sized(big_art::SIZE, big_art::MIP_LEVELS, big_art::LAYERS as usize, |l, x, y| big_art::pixel(l as u16, x, y))
+}
+
 fn mips_of(layers: usize, pixel: impl Fn(usize, usize, usize) -> Rgba) -> Vec<Vec<u8>> {
-    let mut level: Vec<Rgba> = Vec::with_capacity(SIZE * SIZE * layers);
+    mips_sized(SIZE, MIP_LEVELS, layers, pixel)
+}
+
+fn mips_sized(full: usize, levels: u32, layers: usize, pixel: impl Fn(usize, usize, usize) -> Rgba) -> Vec<Vec<u8>> {
+    let mut level: Vec<Rgba> = Vec::with_capacity(full * full * layers);
     for l in 0..layers {
-        for y in 0..SIZE {
-            for x in 0..SIZE {
+        for y in 0..full {
+            for x in 0..full {
                 level.push(pixel(l, x, y));
             }
         }
     }
 
     let mut mips = vec![level.concat()];
-    let mut size = SIZE;
-    for _ in 1..MIP_LEVELS {
+    let mut size = full;
+    for _ in 1..levels {
         let half = size / 2;
         let mut next = Vec::with_capacity(half * half * layers);
         for l in 0..layers {
@@ -1361,5 +1384,68 @@ mod tests {
         let differs = (0..16).any(|y| (0..16).any(|x| texel(apple, x, y) != texel(plain, x, y)));
         assert!(differs, "the enchanted apple is drawn with violet sparkles");
         assert!(drawn(&|x, y| texel(apple, x, y)) > 40);
+    }
+
+    /// v1.1 Track 7: a review sheet of the track's art, written to
+    /// `$VC_TRACK7_SHEET` (run with `--ignored`): the 13 woods' sign and
+    /// hanging sign textures from the 32 × 32 page (4×), the wind's and the
+    /// vertical wind's 22 frames as 64 × 32 textures (2×), then the bow's
+    /// and crossbow's pulling icons and every potion's tipped arrow and
+    /// lingering potion icon (4×), on a grey checkerboard.
+    #[test]
+    #[ignore]
+    fn track7_sheet() {
+        use crate::world::conduit;
+        use voxelcraft::content::big_art;
+        let Ok(path) = std::env::var("VC_TRACK7_SHEET") else { return };
+        let (w, h) = (13 * 136 + 8, 2 * 136 + 4 * 72 + 4 * 72 + 16);
+        let mut img = vec![0u8; w * h * 4];
+        for y in 0..h {
+            for x in 0..w {
+                let c = if (x / 8 + y / 8) % 2 == 0 { 92 } else { 108 };
+                img[(y * w + x) * 4..][..4].copy_from_slice(&[c, c, c, 255]);
+            }
+        }
+        let mut put = |x0: usize, y0: usize, scale: usize, size: (usize, usize), px: &dyn Fn(usize, usize) -> Rgba| {
+            for y in 0..size.1 * scale {
+                for x in 0..size.0 * scale {
+                    let p = px(x / scale, y / scale);
+                    if p[3] == 0 {
+                        continue;
+                    }
+                    let i = ((y0 + y) * w + x0 + x) * 4;
+                    let a = u32::from(p[3]);
+                    for c in 0..3 {
+                        img[i + c] = ((u32::from(p[c]) * a + u32::from(img[i + c]) * (255 - a)) / 255) as u8;
+                    }
+                }
+            }
+        };
+        for wood in 0..13u16 {
+            for hanging in 0..2u16 {
+                let index = big_art::SIGNS + wood * 2 + hanging;
+                put(8 + wood as usize * 136, 8 + hanging as usize * 136, 4, (32, 32), &|x, y| {
+                    big_art::pixel(index, x, y)
+                });
+            }
+        }
+        for vertical in [false, true] {
+            for f in 0..conduit::WIND_FRAMES {
+                let (col, row) = (usize::from(f) % 11, usize::from(f) / 11 + if vertical { 2 } else { 0 });
+                put(8 + col * 136, 280 + row * 72, 2, (64, 32), &|x, y| {
+                    pixel(conduit::wind_layer(vertical, f, (y / 16 * 4 + x / 16) as u16), x % 16, y % 16)
+                });
+            }
+        }
+        for i in 0..crate::item::TRACK7_ICONS as usize {
+            let layer = tex::item_layer(crate::item::track7_icon_base() + i as u16);
+            let (col, row) = (i % 26, i / 26);
+            put(8 + col * 68, 568 + row * 72, 4, (16, 16), &|x, y| texel(layer, x, y));
+        }
+        let file = std::fs::File::create(path).unwrap();
+        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w as u32, h as u32);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header().unwrap().write_image_data(&img).unwrap();
     }
 }

@@ -555,10 +555,28 @@ impl Game {
                 verts,
             );
             crate::entity::model::build_beacon_beams(&self.world, camera, scene.time, draw, verts);
-            crate::entity::model::build_conduits(&self.world, camera, forward, draw, verts);
+            crate::entity::model::build_conduits(&self.world, camera, forward, scene.time, draw, verts);
             crate::entity::model::build_lectern_books(&self.world, camera, draw, verts);
             crate::entity::model::build_spawner_displays(&self.world, camera, scene.alpha, draw, verts);
             if !bot.camera.first_person() {
+                let look = crate::entity::model::PlayerAppearance {
+                    view: forward,
+                    shoulders: a.shoulders.variants,
+                    ..Self::stamp_look(
+                        host_dial.at(a.player.yaw, a.player.pos.x, a.player.pos.z),
+                        bot.hand.appearance(
+                            &a.vitals,
+                            pad.map_or(a.eating(), |p| p.1),
+                            scene.alpha,
+                            a.inventory.armor,
+                            a.inventory.get(bot.agent.selected),
+                            a.inventory.offhand,
+                        ),
+                    )
+                };
+                // v1.1 Track 3: this view's own player outlines under
+                // Glowing in third person, as the host's view does.
+                let glow = verts.glow_start();
                 crate::entity::model::build_player(
                     &a.player,
                     feet,
@@ -568,23 +586,10 @@ impl Game {
                         self.world.block_light(eye.floor().as_ivec3()) as f32 / 15.0,
                     ),
                     scene.time,
-                    crate::entity::model::PlayerAppearance {
-                        view: forward,
-                        shoulders: a.shoulders.variants,
-                        ..Self::stamp_look(
-                            host_dial.at(a.player.yaw, a.player.pos.x, a.player.pos.z),
-                            bot.hand.appearance(
-                                &a.vitals,
-                                pad.map_or(a.eating(), |p| p.1),
-                                scene.alpha,
-                                a.inventory.armor,
-                                a.inventory.get(bot.agent.selected),
-                                a.inventory.offhand,
-                            ),
-                        )
-                    },
+                    look,
                     verts,
                 );
+                verts.glow_end(glow, look.glowing);
             }
             self.renderer.set_entities(verts);
             super::weather::sheets(

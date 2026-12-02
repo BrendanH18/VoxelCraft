@@ -562,7 +562,7 @@ impl Mob {
             let hit = if self.on_ground {
                 {
                     let context = Some(self.collision_context());
-                    crate::physics::move_box_stepping_context(
+                    crate::physics::move_box_stepping_with(
                         world,
                         &mut self.pos,
                         &mut self.vel,
@@ -570,12 +570,21 @@ impl Mob {
                         shape,
                         STEP_HEIGHT,
                         context,
+                        &self.solid_entities,
                     )
                 }
             } else {
                 {
                     let context = Some(self.collision_context());
-                    crate::physics::move_box_context(world, &mut self.pos, &mut self.vel, delta, shape, context)
+                    crate::physics::move_box_with(
+                        world,
+                        &mut self.pos,
+                        &mut self.vel,
+                        delta,
+                        shape,
+                        context,
+                        &self.solid_entities,
+                    )
                 }
             };
             let landed = self.pos.y <= s + 1e-9;
@@ -589,7 +598,15 @@ impl Mob {
             (
                 {
                     let context = Some(self.collision_context());
-                    crate::physics::move_box_context(world, &mut self.pos, &mut self.vel, delta, shape, context)
+                    crate::physics::move_box_with(
+                        world,
+                        &mut self.pos,
+                        &mut self.vel,
+                        delta,
+                        shape,
+                        context,
+                        &self.solid_entities,
+                    )
                 },
                 false,
             )

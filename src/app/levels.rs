@@ -273,9 +273,7 @@ impl Game {
 
     /// Whether the columns at `target` and `r` blocks around it are loaded.
     pub(super) fn ground_loaded(&self, target: IVec3, r: i32) -> bool {
-        [(-r, -r), (r, -r), (-r, r), (r, r), (0, 0)]
-            .iter()
-            .all(|&(dx, dz)| self.world.column_loaded(target.x + dx, target.z + dz))
+        self.world.ground_loaded(target, r)
     }
 
     /// The work that waits for ground in this level: portals a refused trip
@@ -342,13 +340,16 @@ impl Game {
         // v1.0 second gap round R15: falling anvils hurt mobs as stalactites do.
         self.mobs.entities.stalactite_hits(self.world.anvil_hits());
         if running {
-            self.world.tick_automation_entities(&mut self.mobs.entities);
+            self.world.tick_dispensed_entities_with(&mut self.mobs.entities, &mut []);
             self.tick_trial();
             self.tick_beacons();
             self.tick_conduits();
             self.tick_potent_sulfur();
             self.explode_anchors();
             self.update_mobs(dt);
+            // v1.1 Track 6 (AUT-02): the hoppers after the entities, before
+            // the moving blocks (Java's `tickBlockEntities`).
+            self.world.tick_hopper_entities(&mut self.mobs.entities);
             // R15c (AUT-02): the moving pistons after the entities (no
             // player is in this level); R15d (AUT-01b): the vibration
             // listeners first, with the entities' game events delivered.
@@ -356,7 +357,7 @@ impl Game {
             self.world.tick_sculk();
             self.world.tick_daylight_detectors();
             self.world.tick_moving_pistons();
-            if !self.world.piston_pushes().is_empty() {
+            if self.world.has_entity_pushes() {
                 self.mobs.entities.apply_piston_pushes(&self.world);
             }
         } else {
@@ -374,6 +375,7 @@ impl Game {
     fn discard_presentation(&mut self) {
         let w = &mut self.world;
         w.notes.clear();
+        w.custom_notes.clear();
         w.records.clear();
         w.records_started.clear();
         w.page_turns.clear();
@@ -381,6 +383,7 @@ impl Game {
         w.soul_sounds.clear();
         w.trip_sounds.clear();
         w.event_sounds.clear();
+        w.lock_sounds.clear();
         w.brews_done.clear();
         w.particles.drain().for_each(drop);
         drop(w.take_sculk_sounds());

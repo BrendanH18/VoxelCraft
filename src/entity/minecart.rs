@@ -248,6 +248,13 @@ pub struct Minecart {
     pub boat: boat::State,
     /// The controlling player's keys for this tick's boat step.
     pub boat_keys: Option<boat::Keys>,
+    /// v1.1 Track 2 (FOO-04a): the boxes a boat collides with this tick
+    /// (`AbstractBoat.canVehicleCollide`), filled by `tick_minecarts` before
+    /// it moves. Not saved.
+    pub(crate) solid_entities: Vec<crate::physics::EntityBox>,
+    /// v1.1 Track 2: slid down honey this step, for the slide's effects.
+    /// Not saved.
+    pub(crate) honey_sliding: bool,
     /// Players and mobs aboard at the last tick (boat seats depend on it).
     pub passengers: u8,
     /// v1.0 Track 6: a boat's lead (`AbstractBoat implements Leashable`),
@@ -306,6 +313,8 @@ impl Minecart {
             impact_blast: None,
             boat: boat::State::default(),
             boat_keys: None,
+            solid_entities: Vec::new(),
+            honey_sliding: false,
             passengers: 0,
             leash: None,
             leash_wait: 0,
@@ -802,6 +811,12 @@ impl Minecart {
         self.on_ground = hit.on_ground;
         if !hit.on_ground {
             self.vel *= AIR_DRAG;
+        }
+        // v1.1 Track 2 (PLY-02c): honey's side slows its fall.
+        if let Some(slide) = physics::honey_slide(world, self.pos, SHAPE, hit.on_ground, self.vel) {
+            self.vel = slide;
+            self.fall_distance = 0.0;
+            self.honey_sliding = true;
         }
         if self.pos.y < -64.0 {
             self.damage = 100.0;
@@ -1637,7 +1652,17 @@ impl super::Entities {
             self.minecarts[i].previous_pos = self.minecarts[i].pos;
             // v1.0 Track 7: a boat steers by its controlling player's keys.
             self.minecarts[i].boat_keys = passenger.map(|p| p.keys);
+            // v1.1 Track 2 (FOO-04a): what the boat collides with.
+            if self.minecarts[i].kind.boat().is_some() {
+                let mut boxes = std::mem::take(&mut self.minecarts[i].solid_entities);
+                self.boat_solids(i, &mut boxes);
+                self.minecarts[i].solid_entities = boxes;
+            }
             self.minecarts[i].step(world, passenger.map_or(DVec3::ZERO, |p| p.push), mob_passenger);
+            if std::mem::take(&mut self.minecarts[i].honey_sliding) {
+                let pos = self.minecarts[i].pos;
+                self.honey_slide_effects(pos);
+            }
             if self.minecarts[i].kind.boat().is_some() {
                 self.boat_breaks_lily_pads(world, i);
             }
@@ -1902,10 +1927,13 @@ fn boxes_meet(min: DVec3, max: DVec3, omin: DVec3, omax: DVec3) -> bool {
     min.cmplt(omax).all() && max.cmpgt(omin).all()
 }
 
-/// `LivingEntity.isPushable` for the mobs carts meet: not a bat, and not a
-/// mount carrying someone (`AbstractHorse.isPushable`).
-fn mob_pushable(m: &super::Mob) -> bool {
-    m.kind != super::MobKind::Bat && m.mount.as_ref().is_none_or(|s| s.rider.is_none() && s.passenger.is_none())
+/// `LivingEntity.isPushable` for the mobs carts meet: not a bat, not a
+/// mount carrying someone (`AbstractHorse.isPushable`) and, since v1.1
+/// Track 2, not on a ladder or vine (`onClimbable`).
+pub(super) fn mob_pushable(m: &super::Mob) -> bool {
+    m.kind != super::MobKind::Bat
+        && !m.climbing
+        && m.mount.as_ref().is_none_or(|s| s.rider.is_none() && s.passenger.is_none())
 }
 
 /// `AbstractMinecart.push`'s contact push on a cart at `cart` from

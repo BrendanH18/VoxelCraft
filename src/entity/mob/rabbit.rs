@@ -16,6 +16,7 @@
 //! | 5 | `RaidGardenGoal` (`MoveToBlockGoal(0.7, 16)`) | move, jump (every tick) |
 //! | 6 | `WaterAvoidingRandomStrollGoal(0.6)` | move |
 //! | 11 | `LookAtPlayerGoal(10)` | look |
+//! | 4 | `MeleeAttackGoal(1.4, true)`, the killer bunny's only | move, look (every tick) |
 //!
 //! `RaidGardenGoal` is ported as Java has it, including its
 //! `canContinueToUse`, which asks `isValidTarget` again: that answers no
@@ -25,8 +26,18 @@
 //!
 //! `customServerAiStep` counts `moreCarrotTicks` down by `nextInt(3)` a
 //! tick; it is saved (`MoreCarrotTicks`, here `more_carrot_ticks` in the
-//! animal state). The killer bunny (`Variant.EVIL`, with its own attack
-//! goals) has no natural spawn in 26.3 and isn't in this game.
+//! animal state).
+//!
+//! v1.1 Track 4 (MOB-03a): the killer bunny, `Variant.EVIL` (id 99). It has
+//! no natural spawn in 26.3: it comes from `RabbitType` 99 or the
+//! `rabbit/variant` component (here `/summon rabbit ~ ~ ~ {RabbitType:99}`)
+//! and from breeding, whose kits take a parent's variant. `setVariant` adds
+//! its `MeleeAttackGoal(1.4, true)` after `registerGoals` (so last, at 4;
+//! the table lists it for every rabbit and only the killer bunny's
+//! `canUse` passes), its target selector (`mob::killer_bunny`), 8 armor,
+//! 5 more attack damage and, without a custom name, the name "The Killer
+//! Bunny"; its `RabbitAvoidEntityGoal`s don't start, and
+//! `customServerAiStep` hops it at a target within 4 blocks.
 use glam::{DVec3, IVec3};
 
 use super::Mob;
@@ -53,7 +64,17 @@ pub(super) const RABBIT: &[Reg] = &[
     r(every_tick(5, MOVE | JUMP), S::Own(RAID)),
     r(spec(6, MOVE), S::Table(6)),
     r(spec(11, LOOK), S::Look(0)),
+    // v1.1 Track 4: `setVariant(EVIL)`'s `MeleeAttackGoal(this, 1.4, true)`.
+    r(every_tick(4, MOVE | LOOK), S::Melee),
 ];
+
+/// v1.1 Track 4: `Rabbit.Variant.EVIL`'s id, saved as the variant.
+pub(crate) const EVIL: u8 = 99;
+/// `Rabbit.KILLER_BUNNY`'s name (`entity.minecraft.killer_bunny`).
+pub(crate) const KILLER_BUNNY_NAME: &str = "The Killer Bunny";
+/// `EVIL_ARMOR_VALUE` and `EVIL_ATTACK_POWER_INCREMENT`.
+pub(crate) const EVIL_ARMOR: u32 = 8;
+pub(crate) const EVIL_ATTACK_BONUS: f32 = 5.0;
 
 /// `RaidGardenGoal`'s state (`MoveToBlockGoal` and its own flags).
 #[derive(Clone, Copy, Debug, Default)]
@@ -98,6 +119,9 @@ pub(crate) struct Hop {
     /// `spawnSprintParticle` (position, motion, the block's cell and the
     /// block), for the entity pass to draw.
     pub(crate) dust: Option<(DVec3, DVec3, IVec3, Block)>,
+    /// v1.1 Track 4: a killer bunny's target's feet (`getTarget`), for
+    /// `customServerAiStep`'s hop at it.
+    pub(crate) evil_target: Option<DVec3>,
 }
 
 impl Default for Hop {
@@ -118,6 +142,7 @@ impl Default for Hop {
             zza: 0.0,
             started: false,
             dust: None,
+            evil_target: None,
         }
     }
 }
@@ -208,6 +233,18 @@ impl Mob {
                     h.jumping = false;
                     // `checkLandingDelay`.
                     h.delay = if h.modifier < 2.2 { 10 } else { 3 };
+                }
+                // v1.1 Track 4: the killer bunny with a target within 4
+                // blocks faces it, wants its feet at the current modifier
+                // and hops (`wasOnGround = true`).
+                if h.delay == 0
+                    && let Some(t) = h.evil_target.filter(|t| t.distance_squared(self.pos) < 16.0)
+                {
+                    let yaw = ((t.z - self.pos.z).atan2(t.x - self.pos.x).to_degrees() as f32) - 90.0;
+                    self.set_yrot(yaw);
+                    h.set_wanted(t, h.modifier, in_water);
+                    h.start_jumping();
+                    h.was_on_ground = true;
                 }
                 if !h.want_jump && h.op == Op::MoveTo && h.delay == 0 {
                     // `facePoint` the next node (or the wanted position).
@@ -624,12 +661,36 @@ impl Mob {
     pub(super) fn rabbit_after_goals<W: MobWorld + ?Sized>(
         &mut self,
         w: &W,
+        ctx: &crate::entity::Ctx,
         rng: &mut Rng,
         events: &mut Vec<EntityEvent>,
     ) {
         events.append(&mut self.goals.raid_events);
+        // v1.1 Track 4: the killer bunny's target for the hop step.
+        self.goals.hop.evil_target = if self.is_killer_bunny() { self.bunny_target_feet(ctx) } else { None };
         self.rabbit_server_step(rng);
         // `wasInPowderSnow` for the next tick's climb goal.
         self.was_in_powder_snow = self.in_powder_snow(w);
+    }
+}
+
+impl Mob {
+    /// v1.1 Track 4: a rabbit of `Variant.EVIL`.
+    pub fn is_killer_bunny(&self) -> bool {
+        self.kind == super::MobKind::Rabbit && self.animal.as_ref().is_some_and(|a| a.variant == EVIL)
+    }
+
+    /// v1.1 Track 4: `Rabbit.setVariant`: the variant, and for the killer
+    /// bunny its name unless it has one (its goals, armor and attack follow
+    /// the variant).
+    pub fn set_rabbit_variant(&mut self, variant: u8) {
+        if self.kind != super::MobKind::Rabbit {
+            return;
+        }
+        let Some(a) = self.animal.as_mut() else { return };
+        a.variant = variant;
+        if variant == EVIL && self.name.as_str().is_none() {
+            self.name = crate::inventory::StackName::new(KILLER_BUNNY_NAME).unwrap_or_default();
+        }
     }
 }

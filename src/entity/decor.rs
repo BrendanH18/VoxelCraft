@@ -833,6 +833,12 @@ impl Entities {
             let hit = physics::move_box_context(world, &mut d.pos, &mut vel, delta, STAND_SHAPE, context);
             let fell = d.fall_distance + (start_y - d.pos.y).max(0.0);
             d.fall_distance = super::item::fallen(d.fall_distance, hit.on_ground, start_y, d.pos.y);
+            // v1.1 Track 2 (PLY-02c): honey's side slows its fall.
+            if let Some(slide) = physics::honey_slide(world, d.pos, STAND_SHAPE, hit.on_ground, DVec3::Y * d.vel_y) {
+                d.vel_y = slide.y;
+                d.fall_distance = 0.0;
+                super::honey_effects(&mut self.rng, &mut self.particles, d.pos);
+            }
             if hit.on_ground {
                 d.vel_y = 0.0;
                 // R16c: `LivingEntity.causeFallDamage`: a landing that would
@@ -1329,6 +1335,46 @@ fn build_framed_map(
         };
         push_tile(out, xf, n, quad, colour, light);
     }
+    // v1.1 Track 1 (AUT-04c): the markers' names over every marker
+    // (`MapRenderer.render` submits them in a later order): white, on Java's
+    // half-black text background, which is the map's pixels under it drawn
+    // again at half brightness (blank pixels show the wall behind, which this
+    // can't darken).
+    for d in &map.decorations {
+        let Some(name) = d.name.as_str() else { continue };
+        if hidden_on_frames(&d.kind) {
+            continue;
+        }
+        let Some((x, y, _, _)) = map.decoration_view(d) else { continue };
+        let Some(layout) = crate::world::maps::NameLayout::new(name, x, y) else { continue };
+        let [x0, y0, x1, y1] = layout.background();
+        let (x0, y0, x1, y1) = (x0.max(0.0), y0.max(0.0), x1.min(128.0), y1.min(128.0));
+        let mut py = y0.floor();
+        while py < y1 {
+            let mut px = x0.floor();
+            while px < x1 {
+                let c = map.colors[py as usize * 128 + px as usize];
+                if c / 4 != 0 {
+                    let (ax, ay, bx, by) = (px.max(x0), py.max(y0), (px + 1.0).min(x1), (py + 1.0).min(y1));
+                    let [r, g, b, _] = rgba(c);
+                    let quad = [
+                        point(ax, by, DEPTH + 0.03),
+                        point(bx, by, DEPTH + 0.03),
+                        point(bx, ay, DEPTH + 0.03),
+                        point(ax, ay, DEPTH + 0.03),
+                    ];
+                    push_tile(out, xf, n, quad, [r, g, b].map(|v| v / 2), light);
+                }
+                px += 1.0;
+            }
+            py += 1.0;
+        }
+        for [gx, gy, gw, gh] in layout.glyphs(name) {
+            let z = DEPTH + 0.04;
+            let quad = [point(gx, gy + gh, z), point(gx + gw, gy + gh, z), point(gx + gw, gy, z), point(gx, gy, z)];
+            push_tile(out, xf, n, quad, [255, 255, 255], light);
+        }
+    }
 }
 
 fn build_painting(d: &Decor, rel: Vec3, v: u8, light: Light, out: &mut EntityMesh) {
@@ -1490,6 +1536,27 @@ fn build_stand(d: &Decor, rel: Vec3, light: Light, out: &mut EntityMesh) {
     // Worn pieces as shells around the stand.
     for (piece, stack) in ArmorPiece::ALL.iter().zip(&d.armor) {
         let Some(stack) = stack else { continue };
+        // v1.1 Track 5 (PRO-06): `ArmorStandRenderer`'s `CustomHeadLayer`
+        // draws a head or skull itself, on the head part
+        // (`ArmorStandArmorModel`'s `head` at Java y 1: 23 px up).
+        if *piece == ArmorPiece::Helmet
+            && let Some(skull) = super::model::worn_head::worn_skull(Some(*stack))
+        {
+            let lit = (f32::from(light.0[0]) / 255.0, f32::from(light.1) / 255.0);
+            let t = super::model::worn_head::Transforms::DEFAULT;
+            super::model::worn_head::draw(
+                out,
+                Vec3::new(0.0, 23.0, 0.0),
+                Quat::IDENTITY,
+                skull,
+                rel,
+                rot,
+                16.0,
+                lit,
+                t,
+            );
+            continue;
+        }
         let c = stand_shell_colour(stack);
         let (min, max) = match piece {
             ArmorPiece::Helmet => ([-4.5, 23.5, -4.5], [4.5, 32.5, 4.5]),

@@ -206,7 +206,11 @@ anvils, respawn anchors, ...), extended pistons and every block-entity block
 stay put; `POPPED` blocks break and drop; glazed terracotta is `PUSH` (pushed,
 never pulled or dragged). `tests/pistons.rs` compares the class of every Java
 block VoxelCraft registers against `tests/fixtures/java/26.3/pistons.json`.
-Unloaded cells and the build limits stop a push.
+The build limits stop a push. A cell in an unloaded chunk doesn't (v1.1
+Track 6): Java's `getBlockState` loads the chunk there and then, so the
+resolver loads each unloaded chunk it reads (`World::load_chunk_now`, its
+record or the generator) and resolves again; only a LAN replica, which
+loads nothing itself, stops there.
 
 **Block events.** Piston events go on the level's Java block-event queue
 (`Level.blockEvent`; see [Signal engine](#signal-engine)): equal events merge,
@@ -297,8 +301,7 @@ a pushed falling block falls straight down its new column rather than
 colliding with the cells its box overlaps, and keeps no sideways speed
 from a slime block; item frames and paintings broken by a piston make no
 break sound; Java saves the previous progress and
-replays one step after a reload, VoxelCraft resumes exactly; Java
-loads chunks a push reaches, VoxelCraft stops at unloaded ones. Directional
+replays one step after a reload, VoxelCraft resumes exactly. Directional
 devices use the nearest look direction, including vertical placement,
 through the same host/pad/CLI placement path.
 
@@ -375,10 +378,15 @@ its players through `tick_automation_entities_with`.
 Hoppers are block entities, ticked as Java's `HopperBlockEntity.pushItemsTick`
 once per game tick after the scheduled ticks, block events and entities, in
 the order the hoppers were created (Java's block-entity ticker list). The
-game runs them in `World::tick_automation_entities`, after the dispensers'
-output, the hopper minecarts' own pickup and the record of where container
+game runs them in `World::tick_hopper_entities` after its entity pass and
+before the moving blocks (v1.1 Track 6; Java's ticker list puts a moving
+block, made by this tick's block event, after the hoppers standing then),
+after the hopper minecarts' own pickup and the record of where container
 carts are, so each hopper meets carts where they stand this tick and items
-where they lie. Callers that tick the world without entities
+where this tick's entity pass left them. The dispensers' output comes
+before the entities (`World::tick_dispensed_entities_with`), as Java's
+dispensers act in their block tick; `World::tick_automation_entities` runs
+both for callers with no entity pass between. Callers that tick the world without entities
 (`World::tick_hoppers`, run by `tick_redstone` and the headless harness)
 move what meets only blocks there and leave a move involving a cart or items
 to that tick's entity pass.

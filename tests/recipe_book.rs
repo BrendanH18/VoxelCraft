@@ -334,6 +334,45 @@ fn a_click_moves_one_set_and_again_adds_one_more() {
     assert_eq!(place::place_in_grid(planks, &mut grid, &mut inventory, 0, false, false), Outcome::Unchanged);
 }
 
+/// v1.1 Track 5 (BLD-02a): `CraftingMenu.finishPlacingRecipe` passes the
+/// placed recipe to `RecipeManager.getRecipeFor` as the hint, so after the
+/// book places `decorated_pot_simple` the grid makes the plain pot (no
+/// `pot_decorations`) rather than `DecoratedPotRecipe`'s four-brick pot,
+/// until the grid changes by hand (`slotsChanged`, no hint).
+#[test]
+fn the_book_placing_the_simple_pot_makes_the_plain_pot_until_the_grid_changes() {
+    use voxelcraft::inventory::components::PotDecorations;
+    use voxelcraft::world::utilities::{DECORATED_POT, pots::pot_item};
+    let plain = Stack::new(Item::from_block(DECORATED_POT), 1);
+    let bricks = pot_item(PotDecorations::all_brick());
+    assert_ne!(plain, bricks);
+    let mut inventory = Inventory::default();
+    inventory.slots[3] = Some(Stack::new(Item::BRICK, 8));
+    let mut grid = Grid::new(3);
+    let simple = recipe("decorated_pot_simple");
+    assert_eq!(place::place_in_grid(simple, &mut grid, &mut inventory, 0, false, false), Outcome::Filled);
+    assert!(grid.hinted());
+    assert_eq!(grid.result(), Some(plain));
+    // The same bricks laid by hand make the four-brick pot.
+    let mut by_hand = Grid::new(3);
+    by_hand.cells = grid.cells;
+    assert_eq!(by_hand.result(), Some(bricks));
+    // Taking the pot uses up a set; the grid changed, so the rest are
+    // four-brick pots (Java's `slotsChanged` after `ResultSlot.onTake`).
+    assert_eq!(place::place_in_grid(simple, &mut grid, &mut inventory, 0, false, false), Outcome::Filled);
+    assert_eq!(grid.result(), Some(plain));
+    grid.consume();
+    grid.forget_stale_hint();
+    assert!(grid.hint.is_none());
+    assert_eq!(grid.result(), Some(bricks));
+    // A change put back by hand doesn't bring the hint back.
+    let before = grid.cells;
+    grid.cells[1] = None;
+    grid.forget_stale_hint();
+    grid.cells = before;
+    assert_eq!(grid.result(), Some(bricks));
+}
+
 #[test]
 fn shaped_recipes_take_from_several_stacks_and_respect_stack_limits() {
     // Sticks: two planks stacked vertically, centred in a 3x3 grid's middle column.

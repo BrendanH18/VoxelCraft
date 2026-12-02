@@ -69,10 +69,14 @@ pub enum Kind {
     /// v1.0 R15b: `WaterCurrentDownParticle` (`current_down`), spiralling
     /// down a column over magma.
     CurrentDown,
+    /// v1.1 Track 4: `SuspendedTownParticle.EggCrackProvider`
+    /// (`egg_crack`, drawing the `glint` sprite), from a sniffer egg on
+    /// moss (level event 3009).
+    EggCrack,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 35] = [
+    pub const ALL: [Kind; 36] = [
         Kind::Smoke,
         Kind::LargeSmoke,
         Kind::Rain,
@@ -108,6 +112,7 @@ impl Kind {
         Kind::SweepAttack,
         Kind::BubbleColumnUp,
         Kind::CurrentDown,
+        Kind::EggCrack,
     ];
 
     pub fn sprite(self) -> u16 {
@@ -141,6 +146,8 @@ impl Kind {
             Self::HappyVillager => 16,
             Self::Composter => 17,
             Self::SweepAttack => 18,
+            // v1.1 Track 4: after the falling leaves' eight.
+            Self::EggCrack => 28,
         }
     }
 }
@@ -768,13 +775,14 @@ impl System {
                 p.lifetime = 4;
                 p.emissive = true;
             }
-            Kind::HappyVillager | Kind::Composter => {
+            Kind::HappyVillager | Kind::Composter | Kind::EggCrack => {
                 // v1.0 gap Track 2h: `SuspendedTownParticle`: the base
                 // random motion and the given one at a fiftieth, no
                 // collisions or gravity, 0.99 drag, 0.5 to 1.1 of the base
                 // size, white (the colour is the sprite's); a happy
                 // villager lives 20 / (0.2..1.0) ticks, a composter's
-                // particle 3 to 7 (`ComposterFillProvider`).
+                // particle 3 to 7 (`ComposterFillProvider`). v1.1 Track 4:
+                // an egg crack (`EggCrackProvider`) as a happy villager.
                 p.physics = false;
                 p.friction = 0.99;
                 p.velocity = java_velocity(rng, velocity) * 0.02;

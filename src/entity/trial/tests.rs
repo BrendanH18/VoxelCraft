@@ -244,8 +244,19 @@ fn trial_equipment_zeroes_only_the_slots_it_fills() {
             assert_eq!(m.equipment.drop_chance(slot), if worn { 0.0 } else { DEFAULT_DROP_CHANCE });
             if let Some(stack) = m.equipment.get(slot) {
                 assert_eq!(stack.enchants, trial_armor_enchants());
+                // v1.1 Track 3: the table's copper trims, bolt on chainmail,
+                // flow on iron and diamond, drawn on the mob's armor.
+                use crate::inventory::components::{TrimMaterial, TrimPattern};
+                let chain = stack.item.as_armor().is_some_and(|(_, m)| m == ArmorMaterial::Chainmail);
+                let trim = stack.trim.expect("trial armor is trimmed");
+                assert_eq!(trim.material, TrimMaterial::Copper);
+                assert_eq!(trim.pattern, if chain { TrimPattern::Bolt } else { TrimPattern::Flow });
+                assert!(m.equipment.worn()[slot.piece().unwrap() as usize].unwrap().trim.is_some());
             }
         }
+        // The trims save with the mob's equipment.
+        let chances = m.equipment.save_drop_chances().unwrap_or(serde_json::Value::Null);
+        assert_eq!(crate::entity::equipment::Equipment::load(&m.equipment.save(), &chances), m.equipment);
         let mut s = crate::entity::Mob::new(MobKind::Stray, DVec3::ZERO, 0.0);
         equip(&mut s, "minecraft:equipment/trial_chamber_ranged", &mut Rng::new(seed));
         assert_eq!(s.equipment.main_hand().map(|b| b.item), Some(Item::BOW));

@@ -59,6 +59,7 @@ const MAX_EVENTS: usize = 64;
 pub const EAT_TICKS: u32 = 32;
 
 pub mod command;
+pub mod item_argument;
 pub use command::{
     Anchor, Command, Coordinate, EffectChange, PermissionLevel, PositionSpec, TimeQuery, Turn, WeatherKind, XpChange,
     tab_complete, unknown_command,
@@ -152,6 +153,17 @@ impl Agent {
         }
     }
 
+    /// v1.1 Track 5: `LockCode.canUnlock` with the selected stack in the
+    /// main hand; a refusal plays `block.chest.locked` there.
+    fn unlock(&self, world: &mut World, pos: IVec3) -> Result<(), String> {
+        if world.may_unlock(pos, self.session.inventory.get(self.selected).as_ref(), false) {
+            Ok(())
+        } else {
+            world.lock_refused(pos);
+            Err("that container is locked".into())
+        }
+    }
+
     fn furnace_transfer(
         &mut self,
         take: bool,
@@ -163,6 +175,7 @@ impl Agent {
             return Err("furnace slot out of range".into());
         }
         let (pos, _) = self.target(world).ok_or("no furnace within reach")?;
+        self.unlock(world, pos)?;
         let f = world.furnace(pos).ok_or("target is not a furnace")?;
         let before_output = f.output.map_or(0, |s| s.count);
         let existing = [f.input, f.fuel, f.output][slot];
@@ -291,7 +304,16 @@ impl Agent {
         }
         match command {
             Command::Run(input, n, mine) => {
-                if mine && !self.session.mode.can_build() {
+                // v1.1 Track 5: Adventure breaks only what the main hand's
+                // `can_break` names (`PlayerSession::may_break_block`,
+                // checked each tick against the block in view).
+                let can_break = self
+                    .session
+                    .inventory
+                    .get(self.selected)
+                    .and_then(|s| s.extra)
+                    .is_some_and(|e| e.can_break.is_some());
+                if mine && !(self.session.mode.can_build() || (self.session.mode == GameMode::Adventure && can_break)) {
                     return Err("this game mode cannot break blocks".into());
                 }
                 self.input = input;
@@ -394,9 +416,9 @@ impl Agent {
                 let slot = &mut self.session.inventory.slots[self.selected];
                 *slot = Some(crate::enchant::command(*slot, e, level)?);
             }
-            Command::Give(item, count) => {
+            Command::Give(stack, count) => {
                 let mut inv = self.session.inventory.clone();
-                if inv.add(item, count) > 0 {
+                if inv.add_stack(Stack { count, ..stack }) > 0 {
                     return Err("inventory full".into());
                 }
                 self.session.inventory = inv;
@@ -413,8 +435,11 @@ impl Agent {
                 }
             }
             Command::SummonLightning(pos) => entities.summon_lightning(pos.resolve(self.session.player.pos)?, false),
-            Command::Summon(kind, pos) => {
+            Command::Summon(kind, pos, rabbit) => {
                 entities.spawn(kind, pos.resolve(self.session.player.pos)?);
+                if let Some(v) = rabbit {
+                    entities.summoned_rabbit_variant(v);
+                }
             }
             Command::Xp(change) => {
                 if let Some(chime) = change.apply(&mut self.session.vitals.xp) {
@@ -512,6 +537,8 @@ impl Agent {
                     // The agent protocol has no screens or beds: use its container,
                     // trade and sleep commands, or sneak to build against the block.
                     Used::Screen { .. } => return Err("that block opens a screen; use its command or sneak".into()),
+                    // v1.1 Track 5: `LockCode.canUnlock` refused the main hand.
+                    Used::Locked { .. } => return Err("that container is locked".into()),
                     Used::Bed { .. } => return Err("use the sleep command for beds".into()),
                     Used::EditSign { .. } => return Err("signs are written with: sign x y z front|back [lines]".into()),
                     Used::OpenVehicle(_) => return Err("that vehicle has storage; use chest take/put".into()),
@@ -622,16 +649,20 @@ impl Agent {
                     return Err("the chest is blocked from above".into());
                 }
                 // v0.16 Track B: a shulker box needs room for its lid, and
-                // takes no shulker box.
-                if !ender && world.get_block(pos).is_some_and(|b| crate::world::shulker_box::owns(b.0)) {
-                    if !world.shulker_box_opens(pos) {
-                        return Err("the shulker box's lid is blocked".into());
-                    }
-                    if !take
-                        && self.session.inventory.get(self.selected).is_some_and(|s| !world.container_accepts(pos, &s))
-                    {
-                        return Err("a shulker box can't hold a shulker box".into());
-                    }
+                // takes no shulker box. v1.1 Track 5: boats and shulkers in
+                // the way count, and a lock is checked after the lid.
+                let shulker = !ender && world.get_block(pos).is_some_and(|b| crate::world::shulker_box::owns(b.0));
+                if shulker && !world.shulker_box_opens_among(pos, entities) {
+                    return Err("the shulker box's lid is blocked".into());
+                }
+                if !ender {
+                    self.unlock(world, pos)?;
+                }
+                if shulker
+                    && !take
+                    && self.session.inventory.get(self.selected).is_some_and(|s| !world.container_accepts(pos, &s))
+                {
+                    return Err("a shulker box can't hold a shulker box".into());
                 }
                 let slots = if ender { crate::world::chest::SLOTS } else { world.container_slots(pos) };
                 if slot >= slots {
@@ -799,6 +830,30 @@ impl Agent {
         Ok(())
     }
 
+    /// v1.1 Track 1 (PLY-03c): [`Command::Respawn`] once the ground it reads
+    /// has loaded, the host's rule (`PlayerSession::respawn_ground`): the
+    /// spawn bed and the cells round it, so the stand-up search never counts
+    /// an unloaded neighbour as solid, nor a bed in an unloaded chunk as
+    /// missing. Until then the dead player is held at the bed, which streams
+    /// the ground in round it, and this returns false; the adapter asks again
+    /// each tick.
+    pub fn respawn_when_loaded(&mut self, world: &mut World, entities: &mut Entities) -> Result<bool, String> {
+        if !self.session.vitals.is_dead() {
+            return Err("player is alive".into());
+        }
+        if let Some((target, r)) = self.session.respawn_ground(world.generator.dimension)
+            && !world.ground_loaded(target, r)
+        {
+            let player = &mut self.session.player;
+            player.pos = target.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
+            player.vel = DVec3::ZERO;
+            self.previous_pos = player.pos;
+            return Ok(false);
+        }
+        self.execute(Command::Respawn, world, entities, &[])?;
+        Ok(true)
+    }
+
     fn craft(&mut self, item: Item, world: &World, entities: &mut Entities) -> Result<(), String> {
         let at_table = self.at_crafting_table(world);
         let (inventory, remainders, _, grid) = crafting::recipes()
@@ -905,6 +960,7 @@ impl Agent {
         world: &mut World,
     ) -> Result<(), String> {
         let pos = self.targeted(world, crate::world::beacon::BEACON, "beacon")?;
+        self.unlock(world, pos)?;
         let slot = (0..crate::inventory::SLOTS)
             .find(|&i| self.session.inventory.get(i).is_some_and(|s| crate::world::beacon::is_payment(s.item)))
             .ok_or("no iron ingot, gold ingot, emerald, diamond or netherite ingot to pay with")?;
@@ -1207,6 +1263,9 @@ impl Agent {
                 self.creative || self.session.mode.is_creative(),
             );
         } else {
+            // v1.1 Track 2: the flight toggle runs while riding.
+            let jumpable = entities.rides_jumpable(self.session.id, &self.session.player);
+            self.session.player.ride_tick(input, jumpable);
             entities.mount_input(self.session.id, &self.session.player, input, &self.session.inventory, self.selected);
             entities.seat_player(&mut self.session.player, self.session.id);
             self.session.player.refresh_riding_contact(world);
@@ -2509,6 +2568,67 @@ mod tests {
         die_and_respawn(&mut agent, &mut world);
         assert_eq!(agent.spawn_bed, None, "a broken bed is forgotten");
         assert_ne!(agent.player.pos.floor().as_ivec3(), bed);
+    }
+
+    /// v1.1 Track 1 (PLY-03c): an agent's respawn waits, held at its bed,
+    /// until the columns two blocks round the bed have loaded, as the
+    /// host's does: an unloaded neighbour isn't counted as solid, and a bed
+    /// in an unloaded chunk isn't missing.
+    #[test]
+    fn respawn_waits_for_the_beds_unloaded_neighbours() {
+        let mut world = world();
+        let mut entities = Entities::new(1);
+        let (west, home) = (glam::IVec2::new(-1, 0), glam::IVec2::ZERO);
+        // Both columns flat and whole (stone to y 148), whatever streaming
+        // had reached.
+        for c in [west, home] {
+            world.unload_test_column(c);
+            world.load_test_column(c, 148);
+        }
+        // The foot at x 1: two blocks west (x -1) is the next column; along
+        // z, both reaches stay in the bed's.
+        let bed = IVec3::new(1, 150, 10);
+        for x in -1..4 {
+            for z in 8..13 {
+                world.set_block(IVec3::new(x, 149, z), Block::STONE);
+            }
+        }
+        world.set_block(bed, Block::BED_FOOT);
+        world.set_block(bed + IVec3::X, Block::BED_HEAD);
+        let mut agent = Agent::new(DVec3::new(8.5, 150.0, 8.5));
+        agent.spawn_bed = Some(bed);
+        assert!(world.ground_loaded(bed, crate::session::BED_SEARCH_REACH));
+        let beside = DVec3::new(2.5, 150.0, 9.5);
+
+        // A neighbour's column is out: the agent waits at the bed.
+        world.unload_test_column(west);
+        assert!(!world.ground_loaded(bed, crate::session::BED_SEARCH_REACH));
+        agent.vitals.damage(100.0, "test", false);
+        assert_eq!(agent.respawn_when_loaded(&mut world, &mut entities), Ok(false));
+        assert!(agent.vitals.is_dead(), "still waiting");
+        assert_eq!(agent.player.pos, bed.as_dvec3() + DVec3::new(0.5, 0.0, 0.5), "held at the bed");
+        assert_eq!(agent.previous_pos, agent.player.pos);
+        world.load_test_column(west, 148);
+        assert_eq!(agent.respawn_when_loaded(&mut world, &mut entities), Ok(true));
+        assert!(!agent.vitals.is_dead());
+        assert_eq!(agent.player.pos, beside, "beside the head (north), as when loaded");
+        assert_eq!(agent.respawn_when_loaded(&mut world, &mut entities), Err("player is alive".into()));
+
+        // The bed's own column is out: the bed isn't forgotten as missing.
+        world.unload_test_column(home);
+        agent.vitals.damage(100.0, "test", false);
+        assert_eq!(agent.respawn_when_loaded(&mut world, &mut entities), Ok(false));
+        assert_eq!(agent.spawn_bed, Some(bed), "the bed is kept while it loads");
+        world.load_test_column(home, 148);
+        assert_eq!(agent.respawn_when_loaded(&mut world, &mut entities), Ok(true));
+        assert_eq!(agent.player.pos, beside);
+        assert_eq!(agent.spawn_bed, Some(bed));
+
+        // No bed: nothing to wait for (the world spawn reads no loaded ground).
+        agent.spawn_bed = None;
+        world.unload_test_column(west);
+        agent.vitals.damage(100.0, "test", false);
+        assert_eq!(agent.respawn_when_loaded(&mut world, &mut entities), Ok(true));
     }
 
     #[test]

@@ -110,6 +110,8 @@ pub mod tnt;
 pub mod trial;
 pub mod trident;
 pub mod undead_mounts;
+#[cfg(test)]
+mod v11_track4_tests;
 pub mod villager;
 mod villager_breeding;
 mod villager_gossip;
@@ -328,6 +330,14 @@ pub enum EntityEvent {
         pos: DVec3,
         event: crate::world::vibration::GameEvent,
         source: crate::world::vibration::EventSource,
+    },
+    /// v1.1 Track 6 (AUT-01b): a projectile hit an entity here
+    /// (`EntityHitResult.getLocation`: where its move met the entity's
+    /// box). The entity pass takes it straight after that projectile's
+    /// update and posts `projectile_land` at it (`Projectile.onHit`), with
+    /// the projectile's source; it is never returned.
+    ProjectileLanded {
+        pos: DVec3,
     },
     /// Shared block impact for target blocks, touched redstone ore and
     /// candles a burning arrow lights.
@@ -1077,16 +1087,11 @@ pub trait MobWorld: BlockSource {
     fn structures_near(&self, _p: IVec3, _r: i32) -> Vec<std::sync::Arc<crate::world::temples::Built>> {
         Vec::new()
     }
-    /// v0.16 Track A: the shulker cells (`Sentry` markers) of End cities
-    /// within `r` blocks of `p`.
-    fn end_city_sentries(&self, _p: IVec3, _r: i32) -> Vec<IVec3> {
-        Vec::new()
-    }
-    /// The End ships' elytra item frames (cell and facing out of the wall)
-    /// within `r` blocks of `p`.
-    fn end_city_elytra_frames(&self, _p: IVec3, _r: i32) -> Vec<(IVec3, IVec3)> {
-        Vec::new()
-    }
+    /// v1.1 Track 6 (GEN-05h): the End cities' structure entities in the
+    /// loaded chunks, registered with their chunks: each shulker's cell
+    /// (`Sentry` marker, `None`) and the ships' elytra item frames (cell,
+    /// `Some` facing out of the wall).
+    fn end_city_entities(&self, _visit: &mut dyn FnMut(IVec3, Option<IVec3>)) {}
     /// `findNearestMapStructure(DOLPHIN_LOCATED, p, 50, false)`: the nearest
     /// ocean ruin or shipwreck a fed dolphin leads to.
     fn dolphin_treasure(&self, _p: IVec3) -> Option<IVec3> {
@@ -1214,23 +1219,8 @@ impl MobWorld for World {
     fn structures_near(&self, p: IVec3, r: i32) -> Vec<std::sync::Arc<crate::world::temples::Built>> {
         self.generator.temples.near(&self.generator, p, r)
     }
-    fn end_city_sentries(&self, p: IVec3, r: i32) -> Vec<IVec3> {
-        let Some(end) = self.generator.end() else { return Vec::new() };
-        let (lo, hi) = (glam::IVec2::new(p.x - r, p.z - r), glam::IVec2::new(p.x + r, p.z + r));
-        end.cities_near(lo, hi)
-            .iter()
-            .flat_map(|c| c.sentries.iter().copied().filter(|s| (*s - p).abs().max_element() <= r).collect::<Vec<_>>())
-            .collect()
-    }
-    fn end_city_elytra_frames(&self, p: IVec3, r: i32) -> Vec<(IVec3, IVec3)> {
-        let Some(end) = self.generator.end() else { return Vec::new() };
-        let (lo, hi) = (glam::IVec2::new(p.x - r, p.z - r), glam::IVec2::new(p.x + r, p.z + r));
-        end.cities_near(lo, hi)
-            .iter()
-            .filter_map(|c| c.elytra_frame)
-            .filter(|f| (f.cell - p).abs().max_element() <= r)
-            .map(|f| (f.cell, f.facing.offset()))
-            .collect()
+    fn end_city_entities(&self, visit: &mut dyn FnMut(IVec3, Option<IVec3>)) {
+        self.visit_end_city_entities(visit);
     }
     fn dolphin_treasure(&self, p: IVec3) -> Option<IVec3> {
         use crate::world::temples::Kind;
@@ -1467,6 +1457,12 @@ impl Target {
         armor.map(|s| s.map_or(0, |s| s.enchants.level(crate::enchant::Enchantment::Thorns)))
     }
 
+    /// This player's collision box.
+    pub fn aabb(&self) -> (DVec3, DVec3) {
+        let (w, h) = (self.shape.half_width, self.shape.height);
+        (self.pos - DVec3::new(w, 0.0, w), self.pos + DVec3::new(w, h, w))
+    }
+
     /// Whether `p` is inside this player's collision box.
     pub fn contains(&self, p: DVec3) -> bool {
         let d = p - self.pos;
@@ -1515,6 +1511,15 @@ impl Ctx {
             .iter()
             .filter(|t| t.targetable)
             .min_by(|a, b| a.pos.distance_squared(pos).total_cmp(&b.pos.distance_squared(pos)))
+    }
+}
+
+/// [`Entities::honey_slide_effects`] on the fields it uses.
+pub(super) fn honey_effects(rng: &mut Rng, particles: &mut crate::particles::Requests, pos: DVec3) {
+    let sound = rng.next_int(5) == 0;
+    let count = if rng.next_int(5) == 0 { 5 } else { 0 };
+    if sound || count != 0 {
+        particles.push(crate::particles::Request::Honey { pos, count, sound });
     }
 }
 
@@ -1611,8 +1616,6 @@ pub struct Entities {
     /// v1.0 Track 9: the vehicle stores each player has open, one entry per
     /// viewer ([`Entities::set_vehicle_viewers`]). Not saved.
     vehicle_viewers: Vec<u32>,
-    /// Seconds until End city sentries are checked again.
-    end_city_timer: f32,
     /// Ominous item spawners over trial chamber fights (see [`trial`]).
     pub item_spawners: Vec<trial::ItemSpawner>,
     pub puffs: Vec<Puff>,
@@ -1665,8 +1668,9 @@ pub struct Entities {
     /// number `shouldRestock` compares.
     pub game_time: i64,
     /// R13: the boxes of the living, non-spectating players as of the
-    /// latest update, which a summoned golem's `isUnobstructed` reads.
-    pub(super) player_boxes: Vec<(DVec3, DVec3)>,
+    /// latest update, which a summoned golem's `isUnobstructed` reads (and,
+    /// v1.1 Track 2, a boat's collisions).
+    pub(super) player_boxes: Vec<(PlayerId, (DVec3, DVec3))>,
     /// R13: this level's dimension (set by the host), which tags villagers'
     /// POI memories through portals.
     pub dimension: Dimension,
@@ -1777,6 +1781,16 @@ pub struct Entities {
     nether_view: Vec<nether::Seen>,
     /// Players at the last update, to credit melee hits on nether mobs.
     player_spots: Vec<(PlayerId, DVec3)>,
+    /// v1.1 Track 3: the collision boxes of the players who weren't
+    /// spectators at the last update (`EntitySelector.NO_SPECTATORS`), for
+    /// `BeehiveBlock.angerNearbyBees`.
+    bee_box_players: Vec<(PlayerId, DVec3, DVec3)>,
+    /// v1.1 Track 3: the section each player and dragon is in and when it
+    /// entered it, by its cloud dose key ([`Entities::stamp_sections`]);
+    /// mobs keep theirs. Never saved.
+    section_stamps: Vec<(u64, IVec3, u64)>,
+    /// The last section-entry stamp handed out.
+    section_clock: u64,
     /// Player hits waiting for the hurt mob's `HurtByTargetGoal.canUse`
     /// (mob uid, attacker), resolved against the next update's players.
     hurt_by: Vec<(u32, PlayerId)>,
@@ -1854,7 +1868,6 @@ impl Entities {
             charged_blasts: Vec::new(),
             shulker_bullets: Vec::new(),
             vehicle_viewers: Vec::new(),
-            end_city_timer: 0.0,
             item_spawners: Vec::new(),
             puffs: Vec::new(),
             lightning: Vec::new(),
@@ -1933,6 +1946,9 @@ impl Entities {
             departed: Vec::new(),
             nether_view: Vec::new(),
             player_spots: Vec::new(),
+            bee_box_players: Vec::new(),
+            section_stamps: Vec::new(),
+            section_clock: 0,
             hurt_by: Vec::new(),
             sculk: Default::default(),
             rider_pick: None,
@@ -2899,6 +2915,14 @@ impl Entities {
     pub fn load_items(&mut self, text: &str) {
         let rng = &mut self.rng;
         self.items.extend(text.split(';').filter(|s| !s.is_empty()).filter_map(|s| ItemEntity::deserialize(s, rng)));
+    }
+
+    /// v1.1 Track 2 (PLY-02c): `HoneyBlock.maybeDoSlideEffects` for an
+    /// entity that does them (living, minecarts, primed TNT, boats) sliding
+    /// down honey at `pos`: one time in five the slide sound, and one in
+    /// five the five slide particles (entity event 53).
+    pub(super) fn honey_slide_effects(&mut self, pos: DVec3) {
+        honey_effects(&mut self.rng, &mut self.particles, pos);
     }
 
     /// Gently pushes overlapping mobs apart, and crams them (R10, MOB-02a).
@@ -4493,6 +4517,71 @@ mod tests {
         e.update(0.05, &world, &c);
         assert!((2..=4).contains(&e.mobs.len()));
         assert!(e.mobs.iter().all(|m| m.size == 2 && m.health == 4.0));
+    }
+
+    /// v1.1 Track 3: a levitating mob follows `travelInAir` tick by tick:
+    /// each tick it moves by the motion the last one left, then the motion
+    /// eases toward 0.05 a tick per level (0.2 of the gap, 0.98 drag).
+    #[test]
+    fn a_levitating_mob_rises_by_java_s_per_tick_motion() {
+        use crate::simulation::effects::Effect;
+        let world = Grid::flat(10);
+        let c = ctx(DVec3::new(40.0, 10.0, 0.5));
+        let mut e = Entities::new(3);
+        e.mobs.push(Mob::new(MobKind::Cow, DVec3::new(0.5, 10.0, 0.5), 0.0));
+        e.update(0.05, &world, &c);
+        e.mobs[0].effects.add(Effect::Levitation, 1, 400);
+        e.mobs[0].vel = DVec3::ZERO;
+        let mut y = e.mobs[0].pos.y;
+        let mut motion = 0.0;
+        for tick in 0..30 {
+            e.mobs[0].ai = mob::Ai::Idle;
+            e.update(0.05, &world, &c);
+            let m = &e.mobs[0];
+            y += motion;
+            motion = (motion + (0.1 - motion) * 0.2) * f64::from(0.98_f32);
+            assert!((m.pos.y - y).abs() < 1e-9, "tick {tick}: {} against {y}", m.pos.y);
+            assert!((m.vel.y / 20.0 - motion).abs() < 1e-12, "tick {tick}");
+        }
+        assert!(e.mobs[0].pos.y > 11.0, "it rose");
+    }
+
+    /// v1.1 Track 3: `AbstractCubeMob.setSize` takes any size from 1 to
+    /// 127, so a trial spawner's `Size: 2` slime is size 3 (9 health, a
+    /// 1.53 box, 3 damage) and splits into size-1 slimes; slimes and magma
+    /// cubes save Java's `Size` and reload at their size (they used to
+    /// reload at size 1); a record from before keeps loading at size 1.
+    #[test]
+    fn a_size_three_slime_lives_splits_and_reloads_at_its_size() {
+        let mut m = Mob::new(MobKind::Slime, DVec3::new(0.5, 10.0, 0.5), 0.0);
+        m.set_size(3);
+        assert_eq!((m.size, m.health, m.max_health()), (3, 9.0, 9.0));
+        assert!((m.shape().height - 1.53).abs() < 1e-9);
+        m.set_size(200);
+        assert_eq!(m.size, 127, "`Mth.clamp(size, 1, 127)`");
+        m.set_size(3);
+        m.health = 7.0;
+        let saved = nether::save_mob(&m);
+        assert_eq!(saved["size"], 2, "Java's `Size`, one less");
+        let back = nether::load_mob(&saved).unwrap();
+        assert_eq!((back.size, back.health, back.max_health()), (3, 7.0, 9.0));
+        let mut old = saved.clone();
+        old.as_object_mut().unwrap().remove("size");
+        assert_eq!(nether::load_mob(&old).unwrap().size, 1, "a record from before v1.1");
+        let mut cube = Mob::new(MobKind::MagmaCube, DVec3::ZERO, 0.0);
+        cube.set_size(4);
+        assert_eq!(nether::load_mob(&nether::save_mob(&cube)).unwrap().size, 4);
+        // It splits into two to four size-1 slimes.
+        let world = Grid::flat(10);
+        let c = ctx(DVec3::new(30.0, 10.0, 0.5));
+        let mut e = Entities::new(7);
+        e.mob_loot = false;
+        e.mobs.push(Mob::new(MobKind::Slime, DVec3::new(0.5, 10.0, 0.5), 0.0));
+        e.mobs[0].set_size(3);
+        e.mobs[0].dying = Some(mob::DEATH_TIME);
+        e.update(0.05, &world, &c);
+        assert!((2..=4).contains(&e.mobs.len()), "{}", e.mobs.len());
+        assert!(e.mobs.iter().all(|m| m.size == 1 && m.health == 1.0));
     }
 
     #[test]

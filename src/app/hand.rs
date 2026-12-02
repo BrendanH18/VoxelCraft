@@ -133,6 +133,19 @@ impl HandAnim {
         self.draw.map(|ticks| (ticks as f32 + self.tick_time / TICK - 1.0).max(0.0))
     }
 
+    /// v1.1 Track 7: the pulling sprite (`item::pulling_layer`) of the bow
+    /// or crossbow being drawn in the main hand (`off`: the off-hand), from
+    /// the whole ticks it has been used, as Java's item model reads
+    /// `use_duration`; `None` when that hand isn't drawing one.
+    fn pull_icon(&self, off: bool) -> Option<u16> {
+        if self.off_drawing != off {
+            return None;
+        }
+        let ticks = self.draw?;
+        let item = if off { self.off_shown.map(|s| s.item) } else { self.shown }?;
+        crate::item::pulling_layer(item, ticks, self.charge_ticks as u32)
+    }
+
     /// v1.0 second gap round R5: the off-hand's animation for
     /// [`crate::render::hand::Hand::off`]: the stack it shows, its swing,
     /// its height and a bow or crossbow it draws.
@@ -164,7 +177,9 @@ impl HandAnim {
             death: vitals.death_time(),
             alpha: alpha as f32,
             armor: crate::entity::armor::from_stacks(&worn),
-            held_icon: None,
+            // v1.1 Track 7: a drawn bow's or crossbow's pulling sprite.
+            held_icon: self.pull_icon(false),
+            off_icon: self.pull_icon(true),
             held_statue: held
                 .filter(|s| Some(s.item) == self.shown)
                 .and_then(crate::world::copper_golem_statue::item_model),
@@ -184,6 +199,8 @@ impl HandAnim {
             left_handed: false,
             // R11f: likewise the shoulder parrots.
             shoulders: [None; 2],
+            // v1.1 Track 5 (PRO-06): a worn head or skull.
+            head: worn[0].filter(|s| crate::world::skulls::kind_of_item(s.item).is_some()),
         }
     }
 
@@ -218,7 +235,9 @@ impl HandAnim {
             eating,
             sky_light,
             block_light,
-            icon: None,
+            // v1.1 Track 7: a drawn bow's or crossbow's pulling sprite (a
+            // compass or clock frame is stamped over it by `stamp_hand`).
+            icon: self.pull_icon(false),
             tint: None,
             map: None,
             off_map: None,
@@ -240,7 +259,7 @@ impl HandAnim {
             // The off-hand's animation; `Game::map_hand` dresses it.
             off: Some(Box::new({
                 let (stack, swing, equip, draw_ticks) = self.off_view();
-                Hand { stack, swing, equip, draw_ticks, ..Default::default() }
+                Hand { stack, swing, equip, draw_ticks, icon: self.pull_icon(true), ..Default::default() }
             })),
             // v1.0 R17c: set from Main Hand where the host's view is built.
             left_handed: false,
@@ -332,5 +351,37 @@ mod tests {
         assert!(h.off_view().3.is_some());
         assert!(h.view(0.0, 1.0, 0.0).draw_ticks.is_none());
         assert!(h.view(0.0, 1.0, 0.0).off.unwrap().draw_ticks.is_some());
+        // v1.1 Track 7: the off-hand's bow shows its pulling sprite, in
+        // first and third person; the main hand shows none.
+        let six = crate::item::pulling_layer(Item::BOW, 6, 25);
+        assert_eq!(h.view(0.0, 1.0, 0.0).off.unwrap().icon, six);
+        assert_eq!(h.view(0.0, 1.0, 0.0).icon, None);
+        let look = h.appearance(&Default::default(), 0.0, 1.0, [None; 4], None, Some(bow));
+        assert_eq!((look.held_icon, look.off_icon), (None, six));
+    }
+
+    /// v1.1 Track 7 (UX-03c): a bow drawn in the main hand shows Java's
+    /// pulling sprite for the whole ticks drawn, in the first-person hand
+    /// and on the third-person model, and the plain bow once released.
+    #[test]
+    fn a_drawn_bow_shows_its_pulling_sprite() {
+        let mut h = HandAnim::default();
+        let bow = Some(Item::BOW);
+        run(&mut h, 10, bow, 1.0);
+        assert_eq!(h.view(0.0, 1.0, 0.0).icon, None);
+        for (ticks, stage) in [(0, 0), (12, 0), (13, 1), (18, 2)] {
+            h.update(TICK, bow, 1.0, Some(ticks), false);
+            let want = crate::item::pulling_layer(Item::BOW, ticks, 25);
+            assert_eq!(
+                want.map(|l| voxelcraft::world::block::tex::item_index(l).unwrap() - crate::item::track7_icon_base()),
+                Some(stage)
+            );
+            assert_eq!(h.view(0.0, 1.0, 0.0).icon, want, "{ticks} ticks");
+            let stack = voxelcraft::inventory::Stack::new(Item::BOW, 1);
+            let look = h.appearance(&Default::default(), 0.0, 1.0, [None; 4], Some(stack), None);
+            assert_eq!((look.held_icon, look.off_icon), (want, None), "{ticks} ticks");
+        }
+        h.update(TICK, bow, 1.0, None, false);
+        assert_eq!(h.view(0.0, 1.0, 0.0).icon, None, "released");
     }
 }

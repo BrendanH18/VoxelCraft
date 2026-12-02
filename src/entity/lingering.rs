@@ -40,6 +40,41 @@ pub struct Cloud {
     /// (`Entity.portalCooldown`), saved as Java's `PortalCooldown`.
     pub portal_cooldown: u16,
 }
+/// v1.1 Track 3: one entity a cloud's pass may dose.
+#[derive(Clone, Copy)]
+enum Victim {
+    Player(usize),
+    Mob(usize),
+    Dragon(usize),
+}
+/// A dragon's dose key (its body, or a dragon no fight owns by its id).
+fn dragon_key(hit: super::dragon::Hit) -> u64 {
+    let key = match hit {
+        super::dragon::Hit::Wild(id, _) => u64::from(id),
+        _ => u64::from(u32::MAX),
+    };
+    (2u64 << 32) | key
+}
+/// v1.1 Track 3: the chunk section holding `pos` (`SectionPos.blockToSectionCoord`
+/// of its block).
+pub(super) fn section_of(pos: DVec3) -> glam::IVec3 {
+    pos.floor().as_ivec3() >> 4
+}
+/// v1.1 Track 3: where an entity in section `s` that entered it at `stamp`
+/// comes in `getEntitiesOfClass`: `EntitySectionStorage.forEachAccessibleNonEmptySection`
+/// walks the section columns by x, and within one by `SectionPos.asLong`
+/// order (z, then y, each as its packed unsigned bits); each section's list
+/// (`ClassInstanceMultiMap`) holds its entities in the order they entered.
+fn order_key(s: glam::IVec3, stamp: u64) -> (i32, u32, u32, u64) {
+    (s.x, (s.z as u32) & 0x3F_FFFF, (s.y as u32) & 0xF_FFFF, stamp)
+}
+fn mob_section_order(m: &Mob) -> (i32, u32, u32, u64) {
+    order_key(section_of(m.pos), m.section.1)
+}
+fn section_order(stamps: &[(u64, glam::IVec3, u64)], key: u64, pos: DVec3) -> (i32, u32, u32, u64) {
+    let stamp = stamps.iter().find(|&&(k, _, _)| k == key).map_or(u64::MAX, |&(_, _, t)| t);
+    order_key(section_of(pos), stamp)
+}
 impl Cloud {
     pub fn new(pos: DVec3, potion: Potion, owner: Option<PlayerId>) -> Self {
         Self { pos, potion, owner, radius: 3., age: 0, clock: 0., victims: Vec::new(), portal_cooldown: 0 }
@@ -63,12 +98,14 @@ impl Cloud {
         self.radius -= 0.5;
         true
     }
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn tick(
         &mut self,
         dt: f64,
         c: &Ctx,
         mobs: &mut [Mob],
         boss: &super::dragon::Boxes,
+        stamps: &[(u64, glam::IVec3, u64)],
         rng: &mut Rng,
         events: &mut Vec<EntityEvent>,
     ) -> bool {
@@ -94,111 +131,26 @@ impl Cloud {
                 self.victims.clear();
                 continue;
             }
-            for t in c.players.iter().filter(|t| t.alive && !t.spectator) {
-                let (min, max) = t.shape.aabb(t.pos);
-                if !self.contains(t.pos, min, max) || !self.dose(u64::from(t.id.0)) {
-                    continue;
-                }
-                for (effect, amplifier, ticks) in self.potion.effects() {
-                    if effect.is_instant() {
-                        let base = if effect == Effect::InstantDamage { 3. } else { -2. };
-                        events.push(EntityEvent::PlayerMagic {
-                            // v1.0 gap Track 8g: `indirectMagic(cloud, owner)`.
-                            cause: crate::simulation::damage::Cause::potion_magic(
-                                self.owner.map(super::trident::Owner::Player),
-                                true,
-                            ),
-                            player: t.id,
-                            amount: base * (1u32 << amplifier.min(20)) as f32,
-                        });
-                    } else {
-                        events.push(EntityEvent::PlayerEffect {
-                            player: t.id,
-                            effect,
-                            amplifier,
-                            ticks: (ticks / 4).max(1),
-                        });
-                    }
-                }
-                if self.radius < 0.5 {
-                    return false;
-                }
+            // v1.1 Track 3: one `getEntitiesOfClass(LivingEntity)` list in
+            // Java's order ([`section_order`]): players, mobs and dragons
+            // together, so a radius that runs out partway through stops at
+            // the same entity.
+            let mut order: Vec<((i32, u32, u32, u64), Victim)> = Vec::new();
+            for (i, t) in c.players.iter().enumerate().filter(|(_, t)| t.alive && !t.spectator) {
+                order.push((section_order(stamps, u64::from(t.id.0), t.pos), Victim::Player(i)));
             }
-            for m in mobs.iter_mut().filter(|m| m.alive()) {
-                if !self.potion.effects().any(|(e, _, _)| m.kind.accepts_potion_effect(e)) {
-                    continue;
-                }
-                let (min, max) = m.aabb();
-                if !self.contains(m.pos, min, max) || !self.dose((1u64 << 32) | u64::from(m.uid)) {
-                    continue;
-                }
-                let undead = m.kind.creature() == crate::enchant::Creature::Undead;
-                for (effect, amp, ticks) in self.potion.effects() {
-                    if !m.kind.accepts_potion_effect(effect) {
-                        continue;
-                    }
-                    if !effect.is_instant() {
-                        m.effects.add(effect, amp, (ticks / 4).max(1));
-                        if effect == Effect::Weakness {
-                            m.weakness_left = m.weakness_left.max((ticks / 4) as f32 / 20.);
-                        }
-                        continue;
-                    }
-                    let harms = (effect == Effect::InstantDamage) != undead;
-                    let amount = (if harms { 3. } else { 2. }) * (1u32 << amp.min(20)) as f32;
-                    if harms {
-                        // R13b: `indirectMagic(cloud, owner)`'s source entity.
-                        if let Some(owner) = self.owner {
-                            m.player_hit_by(owner);
-                        }
-                        // Magic bypasses wolf armor (`BYPASSES_WOLF_ARMOR`).
-                        let killed = m.damage_bypassing_wolf_armor(
-                            if m.kind == MobKind::Witch { amount * 0.15 } else { amount },
-                            None,
-                            rng,
-                        );
-                        events.push(EntityEvent::MobShot {
-                            kind: m.kind,
-                            pos: m.pos,
-                            killed,
-                            burning: m.burning,
-                            player_kill: self.owner.is_some(),
-                            owner: self.owner,
-                        });
-                    } else {
-                        m.health = (m.health + amount).min(m.max_health());
-                    }
-                }
-                if self.radius < 0.5 {
-                    return false;
-                }
+            for (i, m) in mobs.iter().enumerate().filter(|(_, m)| m.alive()) {
+                order.push((mob_section_order(m), Victim::Mob(i)));
             }
-            // v1.0 gap Track 4c: the dragons, each a `LivingEntity` whose
-            // feet must stand within the radius. Only the instant effects
-            // reach one (`EnderDragon.addEffect` refuses the rest), and only
-            // a player's cloud takes its health.
-            for &(hit, feet) in &boss.dragons {
-                if !self.potion.effects().any(|(e, _, _)| e.is_instant()) {
-                    break;
-                }
-                let (min, max) = super::dragon::WILD_SHAPE.aabb(feet);
-                let key = match hit {
-                    super::dragon::Hit::Wild(id, _) => u64::from(id),
-                    _ => u64::from(u32::MAX),
-                };
-                if !self.contains(feet, min, max) || !self.dose((2u64 << 32) | key) {
-                    continue;
-                }
-                for (effect, amp, _) in self.potion.effects() {
-                    let amount = (1u32 << amp.min(20)) as f32;
-                    match effect {
-                        Effect::InstantDamage => {
-                            let blow = super::dragon::Blow::projectile(3. * amount, self.owner.is_some());
-                            events.push(EntityEvent::DragonStruck { hit, blow, by: self.owner });
-                        }
-                        Effect::InstantHealth => events.push(EntityEvent::DragonHealed { hit, amount: 2. * amount }),
-                        _ => {}
-                    }
+            for (i, &(hit, feet)) in boss.dragons.iter().enumerate() {
+                order.push((section_order(stamps, dragon_key(hit), feet), Victim::Dragon(i)));
+            }
+            order.sort_by_key(|&(key, _)| key);
+            for (_, victim) in order {
+                match victim {
+                    Victim::Player(i) => self.dose_player(&c.players[i], events),
+                    Victim::Mob(i) => self.dose_mob(&mut mobs[i], rng, events),
+                    Victim::Dragon(i) => self.dose_dragon(boss.dragons[i], events),
                 }
                 if self.radius < 0.5 {
                     return false;
@@ -206,6 +158,102 @@ impl Cloud {
             }
         }
         true
+    }
+    /// A player in reach and not dosed within its delay takes the effects
+    /// (the instant ones as `PlayerMagic`).
+    fn dose_player(&mut self, t: &super::Target, events: &mut Vec<EntityEvent>) {
+        let (min, max) = t.shape.aabb(t.pos);
+        if !self.contains(t.pos, min, max) || !self.dose(u64::from(t.id.0)) {
+            return;
+        }
+        for (effect, amplifier, ticks) in self.potion.effects() {
+            if effect.is_instant() {
+                let base = if effect == Effect::InstantDamage { 3. } else { -2. };
+                events.push(EntityEvent::PlayerMagic {
+                    // v1.0 gap Track 8g: `indirectMagic(cloud, owner)`.
+                    cause: crate::simulation::damage::Cause::potion_magic(
+                        self.owner.map(super::trident::Owner::Player),
+                        true,
+                    ),
+                    player: t.id,
+                    amount: base * (1u32 << amplifier.min(20)) as f32,
+                });
+            } else {
+                events.push(EntityEvent::PlayerEffect { player: t.id, effect, amplifier, ticks: (ticks / 4).max(1) });
+            }
+        }
+    }
+    /// A mob that can take one of the effects, in reach and not dosed
+    /// within its delay, takes them.
+    fn dose_mob(&mut self, m: &mut Mob, rng: &mut Rng, events: &mut Vec<EntityEvent>) {
+        if !self.potion.effects().any(|(e, _, _)| m.kind.accepts_potion_effect(e)) {
+            return;
+        }
+        let (min, max) = m.aabb();
+        if !self.contains(m.pos, min, max) || !self.dose((1u64 << 32) | u64::from(m.uid)) {
+            return;
+        }
+        let undead = m.kind.creature() == crate::enchant::Creature::Undead;
+        for (effect, amp, ticks) in self.potion.effects() {
+            if !m.kind.accepts_potion_effect(effect) {
+                continue;
+            }
+            if !effect.is_instant() {
+                m.effects.add(effect, amp, (ticks / 4).max(1));
+                if effect == Effect::Weakness {
+                    m.weakness_left = m.weakness_left.max((ticks / 4) as f32 / 20.);
+                }
+                continue;
+            }
+            let harms = (effect == Effect::InstantDamage) != undead;
+            let amount = (if harms { 3. } else { 2. }) * (1u32 << amp.min(20)) as f32;
+            if harms {
+                // R13b: `indirectMagic(cloud, owner)`'s source entity.
+                if let Some(owner) = self.owner {
+                    m.player_hit_by(owner);
+                }
+                // Magic bypasses wolf armor (`BYPASSES_WOLF_ARMOR`).
+                let killed = m.damage_bypassing_wolf_armor(
+                    if m.kind == MobKind::Witch { amount * 0.15 } else { amount },
+                    None,
+                    rng,
+                );
+                events.push(EntityEvent::MobShot {
+                    kind: m.kind,
+                    pos: m.pos,
+                    killed,
+                    burning: m.burning,
+                    player_kill: self.owner.is_some(),
+                    owner: self.owner,
+                });
+            } else {
+                m.health = (m.health + amount).min(m.max_health());
+            }
+        }
+    }
+    /// v1.0 gap Track 4c: a dragon, a `LivingEntity` whose feet must stand
+    /// within the radius. Only the instant effects reach one
+    /// (`EnderDragon.addEffect` refuses the rest), and only a player's
+    /// cloud takes its health.
+    fn dose_dragon(&mut self, (hit, feet): (super::dragon::Hit, DVec3), events: &mut Vec<EntityEvent>) {
+        if !self.potion.effects().any(|(e, _, _)| e.is_instant()) {
+            return;
+        }
+        let (min, max) = super::dragon::WILD_SHAPE.aabb(feet);
+        if !self.contains(feet, min, max) || !self.dose(dragon_key(hit)) {
+            return;
+        }
+        for (effect, amp, _) in self.potion.effects() {
+            let amount = (1u32 << amp.min(20)) as f32;
+            match effect {
+                Effect::InstantDamage => {
+                    let blow = super::dragon::Blow::projectile(3. * amount, self.owner.is_some());
+                    events.push(EntityEvent::DragonStruck { hit, blow, by: self.owner });
+                }
+                Effect::InstantHealth => events.push(EntityEvent::DragonHealed { hit, amount: 2. * amount }),
+                _ => {}
+            }
+        }
     }
     pub fn save(&self) -> Value {
         json!({"pos":self.pos.to_array(),"potion":self.potion.0,"owner":self.owner.map(|p|p.0),"radius":self.radius,"age":self.age,"clock":self.clock,"victims":self.victims,"portal_cooldown":self.portal_cooldown})
@@ -234,6 +282,44 @@ impl Cloud {
     }
 }
 impl Entities {
+    /// v1.1 Track 3: Java keeps each entity in its chunk section's list
+    /// (`EntitySection`'s `ClassInstanceMultiMap`), appended when it enters
+    /// the section (spawned, loaded or moved in) and taken out when it
+    /// leaves. Each update stamps the players (whose moves Java takes from
+    /// their packets before the entities tick), then the mobs and the
+    /// dragons, that are new to their section, so the stamps order each
+    /// section's list for the clouds ([`Cloud::tick`]).
+    pub(super) fn stamp_sections(&mut self, ctx: &Ctx, boss: &super::dragon::Boxes) {
+        let mut clock = self.section_clock;
+        let old = std::mem::take(&mut self.section_stamps);
+        let mut stamp = |key: u64, pos: DVec3, out: &mut Vec<(u64, glam::IVec3, u64)>| {
+            let s = section_of(pos);
+            let t = match old.iter().find(|&&(k, _, _)| k == key) {
+                Some(&(_, at, t)) if at == s => t,
+                _ => {
+                    clock += 1;
+                    clock
+                }
+            };
+            out.push((key, s, t));
+        };
+        let mut stamps = Vec::with_capacity(old.len());
+        for t in &ctx.players {
+            stamp(u64::from(t.id.0), t.pos, &mut stamps);
+        }
+        for &(hit, feet) in &boss.dragons {
+            stamp(dragon_key(hit), feet, &mut stamps);
+        }
+        for m in &mut self.mobs {
+            let s = section_of(m.pos);
+            if m.section.1 == 0 || m.section.0 != s {
+                clock += 1;
+                m.section = (s, clock);
+            }
+        }
+        self.section_stamps = stamps;
+        self.section_clock = clock;
+    }
     pub fn collect_dragon_breath(&mut self, pos: DVec3, shape: crate::physics::Shape) -> bool {
         let (min, max) = shape.aabb(pos);
         let min = min - DVec3::splat(2.);
@@ -332,19 +418,19 @@ mod tests {
         let ctx = context();
         let mut rng = Rng::new(1);
         for _ in 0..9 {
-            assert!(c.tick(0.05, &ctx, &mut [], &Default::default(), &mut rng, &mut ev));
+            assert!(c.tick(0.05, &ctx, &mut [], &Default::default(), &[], &mut rng, &mut ev));
         }
         assert!(ev.is_empty());
-        assert!(c.tick(0.05, &ctx, &mut [], &Default::default(), &mut rng, &mut ev));
+        assert!(c.tick(0.05, &ctx, &mut [], &Default::default(), &[], &mut rng, &mut ev));
         assert!(ev.iter().any(|e| matches!(e, EntityEvent::PlayerEffect { ticks: 225, .. })));
         assert!((c.radius - 2.495).abs() < 1e-5);
         c = Cloud::load(&c.save()).unwrap();
         ev.clear();
         for _ in 0..19 {
-            c.tick(0.05, &ctx, &mut [], &Default::default(), &mut rng, &mut ev);
+            c.tick(0.05, &ctx, &mut [], &Default::default(), &[], &mut rng, &mut ev);
         }
         assert!(ev.is_empty());
-        c.tick(0.05, &ctx, &mut [], &Default::default(), &mut rng, &mut ev);
+        c.tick(0.05, &ctx, &mut [], &Default::default(), &[], &mut rng, &mut ev);
         assert!(!ev.is_empty());
         let mut e = Entities::new(3);
         e.clouds.push(c);
@@ -372,10 +458,49 @@ mod tests {
         ctx.players.clear();
         let mut mobs = [Mob::new(MobKind::Stray, DVec3::ZERO, 0.), Mob::new(MobKind::Spider, DVec3::ZERO, 0.)];
         for _ in 0..10 {
-            c.tick(0.05, &ctx, &mut mobs, &Default::default(), &mut Rng::new(4), &mut Vec::new());
+            c.tick(0.05, &ctx, &mut mobs, &Default::default(), &[], &mut Rng::new(4), &mut Vec::new());
         }
         assert!((c.radius - 2.995).abs() < 1e-5);
         assert!(mobs.iter().all(|m| !m.effects.has(Effect::Poison)));
+    }
+
+    /// v1.1 Track 3: a cloud doses one `getEntitiesOfClass` list in Java's
+    /// section order (by section x, then z and y as packed bits, then the
+    /// order each entered its section), not players before mobs: here the
+    /// radius runs out after the first dose, so only the first in that
+    /// order is dosed.
+    #[test]
+    fn a_cloud_doses_players_and_mobs_in_java_s_section_order() {
+        let dosed = |mob_at: DVec3, player_at: DVec3, mob_first: bool| {
+            let mut e = Entities::new(3);
+            let mut ctx = context();
+            ctx.players[0].pos = player_at;
+            e.mobs.push(Mob::new(MobKind::Zombie, mob_at, 0.));
+            e.mobs[0].uid = 1;
+            if mob_first {
+                let mut empty = context();
+                empty.players.clear();
+                e.stamp_sections(&empty, &Default::default());
+            }
+            e.stamp_sections(&ctx, &Default::default());
+            // One dose takes the radius below 0.5.
+            let mut c = Cloud::new((mob_at + player_at) / 2.0, Potion::from_id("weakness").unwrap(), None);
+            c.radius = 0.9;
+            c.age = 9;
+            let mut ev = Vec::new();
+            let mut mobs = std::mem::take(&mut e.mobs);
+            c.tick(0.05, &ctx, &mut mobs, &Default::default(), &e.section_stamps, &mut Rng::new(1), &mut ev);
+            let player = ev.iter().any(|e| matches!(e, EntityEvent::PlayerEffect { .. }));
+            (player, mobs[0].effects.has(Effect::Weakness))
+        };
+        let spot = DVec3::new(16.2, 64.0, 8.2);
+        // One section: whoever entered it first.
+        assert_eq!(dosed(spot, spot, false), (true, false), "the player entered first");
+        assert_eq!(dosed(spot, spot, true), (false, true), "the zombie entered first");
+        // Two sections: the lower x column first, whoever entered first.
+        assert_eq!(dosed(DVec3::new(15.9, 64.0, 8.2), DVec3::new(16.1, 64.0, 8.2), false), (false, true));
+        // One column: z before y, as packed bits (a negative z after a positive one).
+        assert_eq!(dosed(DVec3::new(16.2, 64.0, -0.1), DVec3::new(16.2, 64.0, 0.1), true), (true, false));
     }
 
     #[test]

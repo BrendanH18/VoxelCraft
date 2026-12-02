@@ -161,6 +161,12 @@ impl ItemEntity {
         let start_y = self.pos.y;
         let hit = physics::move_box_context(world, &mut self.pos, &mut self.vel, delta, SHAPE, context);
         self.fall_distance = fallen(self.fall_distance, hit.on_ground, start_y, self.pos.y);
+        // v1.1 Track 2 (PLY-02c): honey's side slows its fall
+        // (`HoneyBlock.entityInside`, every entity).
+        if let Some(slide) = physics::honey_slide(world, self.pos, SHAPE, hit.on_ground, self.vel / 20.0) {
+            self.vel = slide * 20.0;
+            self.fall_distance = 0.0;
+        }
         if hit.on_ground {
             let below = world.block(below_pos(self.pos));
             // `Entity.restituteMovementAfterCollisions`: slime blocks and beds
@@ -307,6 +313,35 @@ mod tests {
 
     fn settle(item: &mut ItemEntity, world: &Grid, secs: f64) -> bool {
         (0..(secs * 60.0) as usize).all(|_| item.update(1.0 / 60.0, world))
+    }
+
+    /// v1.1 Track 2 (PLY-02c): a dropped item falling down a honey block's
+    /// side slides (`HoneyBlock.entityInside` handles every entity): it
+    /// falls at honey's slide speed, not freely, and its fall resets.
+    #[test]
+    fn items_slide_down_honey() {
+        let mut world = Grid::flat(0);
+        for y in 0..12 {
+            world.set(IVec3::new(0, y, 0), Block::HONEY_BLOCK);
+        }
+        let drop = |x: f64| {
+            let mut item = ItemEntity::new(
+                Stack::new(Block::DIRT, 1),
+                DVec3::new(x, 11.0, 0.5),
+                DVec3::ZERO,
+                0.0,
+                &mut Rng::new(1),
+            );
+            for _ in 0..20 {
+                item.update(0.05, &world);
+            }
+            item
+        };
+        let slid = drop(1.08);
+        let free = drop(2.5);
+        assert!(slid.pos.y > free.pos.y + 3.0, "{} vs {}", slid.pos.y, free.pos.y);
+        assert!((slid.vel.y / 20.0 - (-0.13 * f64::from(0.98_f32))).abs() < 0.03, "{}", slid.vel.y / 20.0);
+        assert_eq!(slid.fall_distance, 0.0);
     }
 
     #[test]

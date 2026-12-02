@@ -150,12 +150,21 @@ impl Mob {
         let hit = if self.on_ground {
             {
                 let context = Some(self.collision_context());
-                physics::move_box_stepping_context(w, &mut self.pos, &mut dm, delta, shape, 0.6, context)
+                physics::move_box_stepping_with(
+                    w,
+                    &mut self.pos,
+                    &mut dm,
+                    delta,
+                    shape,
+                    0.6,
+                    context,
+                    &self.solid_entities,
+                )
             }
         } else {
             {
                 let context = Some(self.collision_context());
-                physics::move_box_context(w, &mut self.pos, &mut dm, delta, shape, context)
+                physics::move_box_with(w, &mut self.pos, &mut dm, delta, shape, context, &self.solid_entities)
             }
         };
         self.on_ground = hit.on_ground;

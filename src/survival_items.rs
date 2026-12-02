@@ -260,11 +260,25 @@ pub fn use_mob(
         entities.play_cue_at(crate::event_cues::Cue::ZombieVillagerCure, eye);
         return true;
     }
-    if held.item == Item::BUCKET && entities.mobs[index].kind == crate::entity::MobKind::Cow {
-        exchange(inventory, slot, Item::MILK_BUCKET, creative, entities, player);
-        // R16b: `AbstractCow.mobInteract`'s `COW_MILK`, at the player.
-        entities.play_cue_at(crate::event_cues::Cue::CowMilk, player.pos + glam::DVec3::Y);
-        return true;
+    // v1.1 Track 4: `AbstractCow.mobInteract` and `Goat.mobInteract` milk
+    // only adults (`!isBaby()`); the goat plays `getMilkingSound`, its
+    // screaming event for a screaming goat, at the player.
+    if held.item == Item::BUCKET && !entities.mobs[index].is_baby() {
+        let m = &entities.mobs[index];
+        let cue = match m.kind {
+            crate::entity::MobKind::Cow => Some(crate::event_cues::Cue::CowMilk),
+            crate::entity::MobKind::Goat if m.animal.as_ref().is_some_and(|a| a.screaming) => {
+                Some(crate::event_cues::Cue::GoatScreamingMilk)
+            }
+            crate::entity::MobKind::Goat => Some(crate::event_cues::Cue::GoatMilk),
+            _ => None,
+        };
+        if let Some(cue) = cue {
+            exchange(inventory, slot, Item::MILK_BUCKET, creative, entities, player);
+            // R16b: `AbstractCow.mobInteract`'s `COW_MILK`, at the player.
+            entities.play_cue_at(cue, player.pos + glam::DVec3::Y);
+            return true;
+        }
     }
     false
 }

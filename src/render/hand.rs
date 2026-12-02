@@ -32,7 +32,8 @@ pub struct Hand {
     pub eating: f32,
     pub sky_light: f32,
     pub block_light: f32,
-    /// Compass or clock frame. Absent for every other item.
+    /// Compass or clock frame, or a drawn bow's or crossbow's pulling
+    /// sprite (v1.1 Track 7). Absent for every other item.
     pub icon: Option<u16>,
     pub tint: Option<[u8; 4]>,
     pub map: Option<Box<crate::world::maps::MapData>>,
@@ -511,6 +512,51 @@ fn build(
                 );
             }
         }
+        // v1.1 Track 1 (AUT-04c): the markers' names over every marker
+        // (`MapRenderer.render` submits them in a later order): white, on
+        // Java's half-black text background, which is the sheet under it
+        // (map pixels, or the background where they're blank) drawn again
+        // at half brightness.
+        let tint = b.tint;
+        for d in &map.decorations {
+            let Some(name) = d.name.as_str() else { continue };
+            let Some((x, y, _, _)) = map.decoration_view(d) else { continue };
+            let Some(layout) = crate::world::maps::NameLayout::new(name, x, y) else { continue };
+            let [x0, y0, x1, y1] = layout.background();
+            let (x0, y0, x1, y1) = (x0.max(-7.0), y0.max(-7.0), x1.min(135.0), y1.min(135.0));
+            b.tint = [128, 128, 128, 255];
+            let mut py = y0.floor();
+            while py < y1 {
+                let mut px = x0.floor();
+                while px < x1 {
+                    let (ax, ay, bx, by) = (px.max(x0), py.max(y0), (px + 1.0).min(x1), (py + 1.0).min(y1));
+                    let (ix, iy) = (px as i32, py as i32);
+                    let inside = (0..128).contains(&ix) && (0..128).contains(&iy);
+                    let c = if inside { map.colors[iy as usize * 128 + ix as usize] } else { 0 };
+                    let c = if c / 4 != 0 { c } else { 0 };
+                    b.quad(
+                        [point(ax, by, 0.007), point(bx, by, 0.007), point(bx, ay, 0.007), point(ax, ay, 0.007)],
+                        palette(c),
+                        2955,
+                    );
+                    px += 1.0;
+                }
+                py += 1.0;
+            }
+            b.tint = tint;
+            for [gx, gy, gw, gh] in layout.glyphs(name) {
+                b.quad(
+                    [
+                        point(gx, gy + gh, 0.008),
+                        point(gx + gw, gy + gh, 0.008),
+                        point(gx + gw, gy, 0.008),
+                        point(gx, gy, 0.008),
+                    ],
+                    palette(8 * 4 + 2),
+                    2955,
+                );
+            }
+        }
     }
     if hand.map.is_some() {
         return out;
@@ -813,7 +859,13 @@ mod map_tests {
         let mut data =
             crate::world::maps::MapData::fresh(0, 0, 0, crate::world::terrain::Dimension::Overworld, true, false);
         data.colors.fill(12 * 4 + 1);
-        data.decorations.push(crate::world::maps::Decoration { kind: "player".into(), x: 0.0, z: 0.0, rotation: 90.0 });
+        data.decorations.push(crate::world::maps::Decoration {
+            kind: "player".into(),
+            x: 0.0,
+            z: 0.0,
+            rotation: 90.0,
+            name: Default::default(),
+        });
         let hand =
             Hand { item: Some(Item::FILLED_MAP), map: Some(Box::new(data)), sky_light: 1.0, ..Default::default() };
         let geometry =

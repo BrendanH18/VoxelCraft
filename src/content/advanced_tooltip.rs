@@ -133,6 +133,20 @@ pub fn set_components(stack: &Stack) -> Vec<&'static str> {
         Some(Payload::Pot(_)) => out.push("pot_decorations"),
         None => {}
     }
+    // v1.1 Track 5: the extra slot's components.
+    if let Some(e) = stack.extra {
+        for (set, id) in [
+            (e.can_break.is_some(), "can_break"),
+            (e.can_place_on.is_some(), "can_place_on"),
+            (e.lock.is_some(), "lock"),
+            (e.note_block_sound.is_some(), "note_block_sound"),
+            (e.profile.is_some(), "profile"),
+        ] {
+            if set {
+                out.push(id);
+            }
+        }
+    }
     out
 }
 

@@ -309,33 +309,48 @@ impl Entities {
     /// `BeehiveBlock.angerNearbyBees`: every bee in the hive's box grown 8
     /// across and 6 up and down without a target takes a random player of
     /// those in the box as its target (none in it: nothing happens); the
-    /// anger follows (`updatePersistentAnger`, R11d). The players are where
-    /// the last update saw them; before any update, `player` (who acted).
-    pub fn anger_bees(&mut self, p: IVec3, player: PlayerId) {
+    /// anger follows (`updatePersistentAnger`, R11d). The box holds the
+    /// players `getEntitiesOfClass(Player.class, box)` finds, spectators
+    /// left out (`EntitySelector.NO_SPECTATORS`): `actor`, who acted, with
+    /// its collision box now, and the others where the last update saw them
+    /// (v1.1 Track 3).
+    pub fn anger_bees(&mut self, p: IVec3, actor: PlayerId, actor_box: (DVec3, DVec3)) {
         let min = p.as_dvec3() - DVec3::new(8., 6., 8.);
         let max = (p + IVec3::ONE).as_dvec3() + DVec3::new(8., 6., 8.);
-        let inside = |at: DVec3| {
-            // A player's 0.6 by 1.8 box against the hive's.
-            let (lo, hi) = (at - DVec3::new(0.3, 0.0, 0.3), at + DVec3::new(0.3, 1.8, 0.3));
-            lo.cmplt(max).all() && hi.cmpgt(min).all()
-        };
-        let players: Vec<PlayerId> = if self.player_spots.is_empty() {
-            vec![player]
-        } else {
-            self.player_spots.iter().filter(|(_, at)| inside(*at)).map(|(id, _)| *id).collect()
-        };
+        let inside = |lo: DVec3, hi: DVec3| lo.cmplt(max).all() && hi.cmpgt(min).all();
+        // `level.getEntitiesOfClass(Bee.class, box)`: nothing to do with no bees.
+        let bees: Vec<usize> = (0..self.mobs.len())
+            .filter(|&i| {
+                let m = &self.mobs[i];
+                let (lo, hi) = m.aabb();
+                m.alive() && m.bee.is_some() && inside(lo, hi)
+            })
+            .collect();
+        if bees.is_empty() {
+            return;
+        }
+        let mut players: Vec<PlayerId> = Vec::new();
+        if inside(actor_box.0, actor_box.1) {
+            players.push(actor);
+        }
+        players.extend(
+            self.bee_box_players.iter().filter(|&&(id, lo, hi)| id != actor && inside(lo, hi)).map(|&(id, _, _)| id),
+        );
         if players.is_empty() {
             return;
         }
-        for i in 0..self.mobs.len() {
-            let m = &self.mobs[i];
-            let (lo, hi) = m.aabb();
-            if m.alive() && m.bee.is_some() && lo.cmplt(max).all() && hi.cmpgt(min).all() && m.bee_target().is_none() {
+        for i in bees {
+            if self.mobs[i].bee_target().is_none() {
                 // `Util.getRandom(players, level.getRandom())`.
                 let pick = players[self.rng.next_int(players.len() as u32) as usize];
                 self.mobs[i].set_bee_target_player(pick);
             }
         }
+    }
+    /// Tests: the players' boxes as the last update saw them.
+    #[cfg(test)]
+    pub(crate) fn set_bee_box_players(&mut self, boxes: Vec<(PlayerId, DVec3, DVec3)>) {
+        self.bee_box_players = boxes;
     }
 }
 /// Server AI counters advance independently of the movement goal.
@@ -393,7 +408,7 @@ pub(crate) fn travel<W: MobWorld + ?Sized>(m: &mut Mob, dt: f64, world: &W, wish
     let shape = m.shape();
     let hit = {
         let context = Some(m.collision_context());
-        crate::physics::move_box_context(world, &mut m.pos, &mut dm, delta, shape, context)
+        crate::physics::move_box_with(world, &mut m.pos, &mut dm, delta, shape, context, &m.solid_entities)
     };
     m.on_ground = hit.on_ground;
     m.in_water = world.block(m.pos.floor().as_ivec3()).is_some_and(Block::holds_water);

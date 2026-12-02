@@ -218,6 +218,8 @@ const FISH: &[Entry] = &[e(0, G::Panic, 1.25), avoid(2, Avoided::Player, 8.0, 1.
 // `Guardian`: its random stroll. Dolphins use the flagged selector in
 // `dolphin`.
 const GUARDIAN: &[Entry] = &[e(7, G::Stroll, 1.0)];
+// v1.1 Track 4: `SnowGolem.registerGoals`' `WaterAvoidingRandomStrollGoal(1.0)`.
+const SNOW_GOLEM: &[Entry] = &[e(2, G::Stroll, 1.0)];
 // Hoglins follow no temptation.
 const HOGLIN: &[Entry] = &[e(1, G::Breed, 1.0), e(2, G::FollowAdult, 0.6)];
 // `WanderingTrader.registerGoals`'s avoid goals.
@@ -297,6 +299,7 @@ pub(crate) fn table(kind: MobKind) -> &'static [Entry] {
         K::Axolotl => AXOLOTL,
         K::Cod | K::Salmon | K::TropicalFish | K::Pufferfish => FISH,
         K::Guardian | K::ElderGuardian => GUARDIAN,
+        K::SnowGolem => SNOW_GOLEM,
         K::Hoglin => HOGLIN,
         K::Creeper => CREEPER,
         K::Skeleton | K::Stray | K::Bogged | K::Parched | K::WitherSkeleton => SKELETON,
@@ -349,6 +352,8 @@ pub(crate) fn movement_speed(kind: MobKind) -> f64 {
         K::Dolphin => 1.2,
         K::Guardian => 0.5,
         K::ElderGuardian => 0.3,
+        // v1.1 Track 4: `SnowGolem.createAttributes`' 0.2F.
+        K::SnowGolem => f64::from(0.2_f32),
         // `Mob.createMobAttributes` leaves the 0.7 default.
         K::WanderingTrader | K::Cod | K::Salmon | K::TropicalFish | K::Pufferfish | K::Squid | K::GlowSquid => 0.7,
         // v1.0 gap Track 2e: `Villager.createAttributes` and

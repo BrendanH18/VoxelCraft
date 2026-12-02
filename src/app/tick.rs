@@ -10,7 +10,7 @@ impl Game {
         self.world.tick_sculk();
         self.world.tick_daylight_detectors();
         self.world.tick_moving_pistons();
-        if !self.world.piston_pushes().is_empty() {
+        if self.world.has_entity_pushes() {
             crate::world::piston::push_player(&self.world, &mut self.session.player);
             for bot in self.agents.players.values_mut().filter(|b| b.active) {
                 crate::world::piston::push_player(&self.world, &mut bot.agent.session.player);
@@ -136,6 +136,9 @@ impl Game {
                 );
                 self.update_portal();
             } else {
+                // v1.1 Track 2: the flight toggle runs while riding.
+                let jumpable = self.mobs.entities.rides_jumpable(crate::entity::PlayerId::HOST, &self.session.player);
+                self.session.player.ride_tick(input, jumpable);
                 self.session.player.vel = DVec3::ZERO;
                 self.session.player.on_ground = true;
                 self.session.player.refresh_riding_contact(&self.world);
@@ -507,9 +510,9 @@ impl Game {
             for bot in self.agents.players.values_mut().filter(|b| b.active) {
                 players.push(target(&mut bot.agent.session));
             }
-            self.world.tick_automation_entities_with(&mut self.mobs.entities, &mut players);
+            self.world.tick_dispensed_entities_with(&mut self.mobs.entities, &mut players);
         } else {
-            self.world.tick_automation_entities(&mut self.mobs.entities);
+            self.world.tick_dispensed_entities_with(&mut self.mobs.entities, &mut []);
         }
         self.tick_trial();
         self.tick_beacons();
@@ -522,6 +525,10 @@ impl Game {
         self.take_pearl_tickets();
         self.apply_raid_outcomes();
         self.update_items();
+        // v1.1 Track 6 (AUT-02): the hoppers' block-entity tick after the
+        // entities moved (Java's `tickBlockEntities`), before the moving
+        // blocks this tick's block events made.
+        self.world.tick_hopper_entities(&mut self.mobs.entities);
         // v0.17 Track B, R15c (AUT-02): `tickBlockEntities` after the
         // entities moved: each moving block advances and pushes and launches
         // the players and entities it meets

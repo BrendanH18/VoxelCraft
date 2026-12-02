@@ -22,11 +22,23 @@
 //! computed when a chunk loads), so Erase Cached Data finds nothing to
 //! erase. The world's session lock is held throughout, so the game can't
 //! open it meanwhile.
+//!
+//! v1.1 Track 1 (#129): Cancel is cooperative, at the safe write
+//! boundaries. Java's `WorldUpgrader.cancel` sets the flag and joins the
+//! worker, which `RegionStorageUpgrader.upgrade` checks between region
+//! files, so Java's screen leaves only once the worker has stopped. Here
+//! the flag is checked before each dimension, before a migration's first
+//! write (it then writes nothing) and between the records the check reads;
+//! a migration whose writes have begun is one transaction (its records,
+//! then its level file, then `chunks.bin` retired) and always finishes. No
+//! later dimension starts after Cancel. [`Progress::finished`] turns true
+//! only once the worker has stopped and released the session lock, and the
+//! screen waits for it.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 use crate::entity::Entities;
 use crate::world::region::{REGION_DIR, RegionStore};
@@ -53,7 +65,7 @@ pub fn dimension_colour(d: Dimension) -> u32 {
 /// they are; and the projectiles `Entities::save_props` writes). They are
 /// dropped before [`state_props`] writes them, so a key a save leaves out
 /// when it has nothing to say doesn't keep its old value.
-pub const STATE_KEYS: [&str; 48] = [
+pub const STATE_KEYS: [&str; 49] = [
     "furnaces",
     "chests",
     "items",
@@ -103,6 +115,8 @@ pub const STATE_KEYS: [&str; 48] = [
     "ender_eyes",
     // R18: chunk inhabited time.
     "inhabited",
+    // v1.1 Track 5.
+    "kept",
 ];
 
 /// `UpgradeProgress`'s stages, as `UpgradeStatusTranslator` names them.
@@ -128,10 +142,26 @@ impl Stage {
     }
 }
 
+/// Where the upgrader is, for [`Progress::set_hook`] (tests pause it there).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Checkpoint {
+    /// A dimension's work begins. None begins once Cancel is pressed.
+    Dimension(Dimension),
+    /// A dimension's migration has queued its records, and its level file
+    /// and `chunks.bin`'s retirement after them: its writes are in flight,
+    /// and it finishes them whatever Cancel says.
+    Committing(Dimension),
+}
+
+/// Called at each [`Checkpoint`], on the upgrader's thread.
+pub type Hook = Box<dyn Fn(Checkpoint) + Send + Sync>;
+
 /// What the screen shows while the upgrade runs on its own thread.
-#[derive(Debug)]
 pub struct Progress {
     stage: Mutex<Stage>,
+    /// Notified when the stage changes ([`Progress::wait`]).
+    changed: Condvar,
+    hook: Mutex<Option<Hook>>,
     error: Mutex<Option<String>>,
     cancel: AtomicBool,
     total: AtomicUsize,
@@ -146,6 +176,8 @@ impl Default for Progress {
     fn default() -> Self {
         Self {
             stage: Mutex::new(Stage::Counting),
+            changed: Condvar::new(),
+            hook: Mutex::new(None),
             error: Mutex::new(None),
             cancel: AtomicBool::new(false),
             total: AtomicUsize::new(0),
@@ -157,26 +189,62 @@ impl Default for Progress {
     }
 }
 
+impl std::fmt::Debug for Progress {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Progress")
+            .field("stage", &self.stage())
+            .field("canceled", &self.canceled())
+            .field("total", &self.total())
+            .field("converted", &self.converted())
+            .field("skipped", &self.skipped())
+            .finish_non_exhaustive()
+    }
+}
+
 impl Progress {
     pub fn stage(&self) -> Stage {
-        *self.stage.lock().unwrap()
+        *self.stage.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn set_stage(&self, stage: Stage) {
-        *self.stage.lock().unwrap() = stage;
+        *self.stage.lock().unwrap_or_else(|e| e.into_inner()) = stage;
+        self.changed.notify_all();
+    }
+
+    /// Calls `hook` at each [`Checkpoint`] from now on.
+    pub fn set_hook(&self, hook: Hook) {
+        *self.hook.lock().unwrap_or_else(|e| e.into_inner()) = Some(hook);
+    }
+
+    fn checkpoint(&self, at: Checkpoint) {
+        if let Some(hook) = self.hook.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            hook(at);
+        }
+    }
+
+    /// Blocks until a job [`start`] began has [`finished`](Self::finished):
+    /// its thread has stopped writing and released the session lock.
+    pub fn wait(&self) {
+        let mut stage = self.stage.lock().unwrap_or_else(|e| e.into_inner());
+        while !matches!(*stage, Stage::Finished | Stage::Failed | Stage::Canceled) {
+            stage = self.changed.wait(stage).unwrap_or_else(|e| e.into_inner());
+        }
     }
 
     pub fn error(&self) -> Option<String> {
-        self.error.lock().unwrap().clone()
+        self.error.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    /// `WorldUpgrader.cancel`: stops between chunks.
+    /// `WorldUpgrader.cancel`'s flag: the job stops at its next safe
+    /// boundary (the module notes). It doesn't wait; [`Progress::wait`]
+    /// does, and [`Progress::finished`] says when it has stopped.
     pub fn cancel(&self) {
-        self.cancel.store(true, Ordering::Relaxed);
+        self.cancel.store(true, Ordering::SeqCst);
     }
 
-    fn canceled(&self) -> bool {
-        self.cancel.load(Ordering::Relaxed)
+    /// Whether Cancel has been pressed.
+    pub fn canceled(&self) -> bool {
+        self.cancel.load(Ordering::SeqCst)
     }
 
     pub fn total(&self) -> usize {
@@ -206,6 +274,8 @@ impl Progress {
         if total == 0 { 0.0 } else { (self.converted() + self.skipped()) as f32 / total as f32 }
     }
 
+    /// The job's thread is done: it has stopped writing and released the
+    /// session lock (the stage is set after both).
     pub fn finished(&self) -> bool {
         matches!(self.stage(), Stage::Finished | Stage::Failed | Stage::Canceled)
     }
@@ -232,12 +302,19 @@ pub fn dimension_dir(world: &Path, d: Dimension) -> PathBuf {
 
 /// Starts optimizing the world in `dir` on a thread of its own.
 pub fn start(dir: PathBuf, erase_cache: bool) -> Arc<Progress> {
-    let progress = Arc::new(Progress::default());
+    start_with(dir, erase_cache, Arc::new(Progress::default()))
+}
+
+/// [`start`], reporting to `progress` (which may have a [`Hook`] set).
+pub fn start_with(dir: PathBuf, erase_cache: bool, progress: Arc<Progress>) -> Arc<Progress> {
     let job = progress.clone();
     std::thread::Builder::new()
         .name("World Upgrader".into())
         .spawn(move || {
-            let result = run(&dir, erase_cache, &job);
+            // Java's uncaught exception handler: a panic fails the job
+            // (so nothing waits for it forever).
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&dir, erase_cache, &job)))
+                .unwrap_or_else(|_| Err("the world upgrader stopped unexpectedly".to_string()));
             match result {
                 Ok(()) if job.canceled() => job.set_stage(Stage::Canceled),
                 Ok(()) => {
@@ -251,7 +328,7 @@ pub fn start(dir: PathBuf, erase_cache: bool) -> Arc<Progress> {
                 }
                 Err(e) => {
                     log::error!("optimizing {} failed: {e}", dir.display());
-                    *job.error.lock().unwrap() = Some(e);
+                    *job.error.lock().unwrap_or_else(|e| e.into_inner()) = Some(e);
                     job.set_stage(Stage::Failed);
                 }
             }
@@ -261,7 +338,8 @@ pub fn start(dir: PathBuf, erase_cache: bool) -> Arc<Progress> {
 }
 
 /// Optimizes the world in `dir` (see the module notes), reporting to
-/// `progress`. Blocks until it is done or canceled.
+/// `progress`. Blocks until it is done or canceled; the session lock is
+/// released when it returns.
 pub fn run(dir: &Path, erase_cache: bool, progress: &Progress) -> Result<(), String> {
     let root = Storage::new(dir);
     let _lock = root.lock().map_err(|e| format!("the world is open elsewhere: {e}"))?;
@@ -284,10 +362,20 @@ pub fn run(dir: &Path, erase_cache: bool, progress: &Progress) -> Result<(), Str
     progress.set_stage(Stage::Upgrading);
     let _ = erase_cache; // Nothing cached is saved (module notes).
     for (d, storage, legacy, mut positions) in plans {
+        // A safe boundary: no later dimension starts after Cancel.
         if progress.canceled() {
             return Ok(());
         }
-        let migrated = if legacy > 0 { migrate(&storage, d, root_level.seed, generation)? } else { Default::default() };
+        progress.checkpoint(Checkpoint::Dimension(d));
+        let migrated = if legacy > 0 {
+            match migrate(&storage, d, root_level.seed, generation, progress)? {
+                Some(moved) => moved,
+                // Canceled before its first write: nothing changed.
+                None => return Ok(()),
+            }
+        } else {
+            Default::default()
+        };
         for _ in 0..migrated.len() {
             progress.done(d, true);
         }
@@ -332,13 +420,16 @@ fn region_positions(storage: &Storage) -> Result<Vec<glam::IVec3>, String> {
 /// Moves a dimension's `chunks.bin` and its level file's chunk state into
 /// region records, as the game's first save with region storage does
 /// (`Game::save_regions`, `Game::restore_dimension`,
-/// `Game::dimension_props`). Returns the chunks it moved.
+/// `Game::dimension_props`). Returns the chunks it moved, or `None` if
+/// Cancel came before its first write (nothing is written then). Once the
+/// writes begin they are one transaction, finished whatever Cancel says.
 fn migrate(
     storage: &Storage,
     d: Dimension,
     seed: u64,
     generation: Generation,
-) -> Result<rustc_hash::FxHashSet<glam::IVec3>, String> {
+    progress: &Progress,
+) -> Result<Option<rustc_hash::FxHashSet<glam::IVec3>>, String> {
     let level = storage.load_level().map_err(|e| format!("{}: level file: {e}", d.name()))?;
     let chunks = storage.load_chunks().map_err(|e| format!("{}: chunks: {e}", d.name()))?;
     let moved: rustc_hash::FxHashSet<_> = chunks.keys().copied().collect();
@@ -354,6 +445,11 @@ fn migrate(
     world.attach_regions(store, owned, saved_generation, true);
     let mut entities = Entities::new(seed);
     restore(&mut world, &mut entities, &level.props);
+    // The last safe boundary before the transaction: everything so far only
+    // read.
+    if progress.canceled() {
+        return Ok(None);
+    }
     let stored = entities.take_stored_batches(&mut world);
     world.save_records(stored);
     // Keys this doesn't write (the player, game rules, tickets, the
@@ -368,11 +464,12 @@ fn migrate(
         writer.save_level(&saved)?;
         writer.retire_chunks_file()
     });
+    progress.checkpoint(Checkpoint::Committing(d));
     world.flush_regions().map_err(|e| format!("{}: {e}", d.name()))?;
     if let Some(e) = world.take_region_errors().first() {
         return Err(format!("{}: {e}", d.name()));
     }
-    Ok(moved)
+    Ok(Some(moved))
 }
 
 /// A system's state from its level file key, and back.
@@ -383,7 +480,7 @@ type SaveState = fn(&World) -> String;
 /// (`Game::restore_dimension`'s loads, every system).
 fn restore(world: &mut World, entities: &mut Entities, props: &BTreeMap<String, String>) {
     let get = |k: &str| props.get(k).map(String::as_str);
-    let loads: [(&str, LoadState); 23] = [
+    let loads: [(&str, LoadState); 24] = [
         ("redstone", World::load_redstone),
         ("automation", World::load_automation),
         ("falling", World::load_falling),
@@ -396,6 +493,7 @@ fn restore(world: &mut World, entities: &mut Entities, props: &BTreeMap<String, 
         ("creaking_hearts", World::load_creaking_hearts),
         ("sculk", World::load_sculk),
         ("copper_golem_statues", World::load_copper_golem_statues),
+        ("kept", World::load_kept),
         ("trial", World::load_trial),
         ("wood", World::load_wood),
         ("spawners", World::load_spawners),
@@ -429,7 +527,7 @@ fn restore(world: &mut World, entities: &mut Entities, props: &BTreeMap<String, 
 /// What `Game::dimension_props` writes for the state [`restore`] loaded.
 fn state_props(world: &World, entities: &Entities) -> BTreeMap<String, String> {
     let mut props = BTreeMap::new();
-    let saves: [(&str, SaveState); 22] = [
+    let saves: [(&str, SaveState); 23] = [
         ("redstone", World::redstone_to_string),
         ("automation", World::automation_to_string),
         ("falling", World::falling_to_string),
@@ -443,6 +541,7 @@ fn state_props(world: &World, entities: &Entities) -> BTreeMap<String, String> {
         ("creaking_hearts", World::creaking_hearts_to_string),
         ("sculk", World::sculk_to_string),
         ("copper_golem_statues", World::copper_golem_statues_to_string),
+        ("kept", World::kept_to_string),
         ("trial", World::trial_to_string),
         ("spawners", World::spawners_to_string),
         ("utilities", World::utilities_to_string),

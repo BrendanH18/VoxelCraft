@@ -1386,8 +1386,11 @@ mod tests {
     /// minecart where earlier generations place a chest.
     #[test]
     fn generation_7_mineshafts_place_chest_minecarts_on_rails() {
-        let generator = Generator::new(11);
-        assert_eq!(generator.generation, super::super::terrain::Generation::V7);
+        let generator = Generator::with_generation(
+            11,
+            crate::world::terrain::Dimension::Overworld,
+            crate::world::terrain::Generation::V7,
+        );
         let mut carts = 0;
         'search: for i in 0..2000 {
             let Some(shaft) = generator.mineshafts.get(&generator, IVec2::new(i, 2)) else { continue };

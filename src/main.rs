@@ -138,6 +138,12 @@ pub struct Args {
     /// R13b, `--spawn kind,x,y,z,captain`: spawned raiders made patrol
     /// captains with the ominous banner on their heads (by index).
     pub spawn_captain: Vec<usize>,
+    /// v1.1 Track 3, `--spawn-effect`: an effect on the `--spawn` before it
+    /// (by index), for the outline captures.
+    pub spawn_effects: Vec<(usize, voxelcraft::simulation::effects::Active)>,
+    /// v1.1 Track 3, `--spawn-trial`: trial chamber armor of a material on
+    /// the `--spawn` before it (by index), with its trims.
+    pub spawn_trial: Vec<(usize, entity::armor::ArmorKind)>,
     /// v1.0 gap Track 7e, `--spawn villager,x,y,z,type[:profession[:level]]`:
     /// a spawned villager's or zombie villager's type, job and level (by
     /// index), for the capture scenes' outfits; R11b: a farm animal's
@@ -285,7 +291,7 @@ voxelcraft [options]
                     (repeatable; e.g. --give iron_pickaxe --give coal,16)
   --drop item[,n]   throw n of an item in front of the player once loaded
                     (repeatable; like --give)
-  --wear item       put on a piece of armor at startup (repeatable)
+  --wear item       put on a piece of armor or a head at startup (repeatable)
   --offhand item    hold one of an item in the off-hand at startup
   --enchant e[,l]   enchant the first hotbar stack (or a book there) with
                     level l (default 1) of enchantment e (repeatable)
@@ -317,6 +323,10 @@ voxelcraft [options]
   --wait <secs>     with --screenshot: keep simulating this long first
   --animation-time <secs>  hold the animation clock (idle animations, clouds, water) at this time, for comparable captures
   --still-mobs      landed mobs stop moving and face the starting camera, for comparable captures
+  --spawn-effect EFFECT[,SECONDS|infinite[,AMPLIFIER[,FLAGS]]]
+                    give the mob of the --spawn before it an effect (as --effect)
+  --spawn-trial chainmail|iron|diamond
+                    dress the mob of the --spawn before it in trial chamber armor with its trims
   --gateway-age <ticks>  with --screenshot: End gateways take this age once the world settles, to show their beams
   --panorama <dir>  with --screenshot and a square --size: render the title
                     panorama's six faces (panorama_0..5.png) from the --pose
@@ -431,6 +441,8 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         spawn_held: Vec::new(),
         spawn_baby: Vec::new(),
         spawn_captain: Vec::new(),
+        spawn_effects: Vec::new(),
+        spawn_trial: Vec::new(),
         spawn_villager: Vec::new(),
         wait: 0.0,
         animation_time: None,
@@ -820,6 +832,18 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                     // scenes.
                     args.spawn_villager.push((args.spawn.len(), parts[4].to_owned()));
                     None
+                } else if parts.len() == 5
+                    && kind == entity::MobKind::Rabbit
+                    && matches!(
+                        parts[4],
+                        "brown" | "white" | "black" | "white_splotched" | "gold" | "salt" | "evil" | "toast"
+                    )
+                {
+                    // v1.1 Track 4: `rabbit,x,y,z,variant` (Java's variant
+                    // names, `evil` the killer bunny) or `toast` (a rabbit
+                    // named Toast), for the capture scenes.
+                    args.spawn_villager.push((args.spawn.len(), parts[4].to_owned()));
+                    None
                 } else if parts.len() == 5 && kind == entity::MobKind::Cat && matches!(parts[4], "sitting" | "lying") {
                     // R11c: `kind,x,y,z,sitting|lying`, a tame cat in its
                     // sitting or lying pose, for the capture scenes.
@@ -861,6 +885,26 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             }
             "--wait" => args.wait = value("--wait")?.parse().map_err(|_| "bad --wait")?,
             "--still-mobs" => args.still_mobs = true,
+            "--spawn-effect" => {
+                let last = args.spawn.len().checked_sub(1).ok_or("--spawn-effect follows a --spawn")?;
+                let active = voxelcraft::simulation::effects::Active::parse_option(&value("--spawn-effect")?)?;
+                args.spawn_effects.push((last, active));
+            }
+            "--spawn-trial" => {
+                let last = args.spawn.len().checked_sub(1).ok_or("--spawn-trial follows a --spawn")?;
+                let v = value("--spawn-trial")?;
+                let kind = entity::armor::ArmorKind::from_name(&v)
+                    .filter(|k| {
+                        matches!(
+                            k,
+                            entity::armor::ArmorKind::Chain
+                                | entity::armor::ArmorKind::Iron
+                                | entity::armor::ArmorKind::Diamond
+                        )
+                    })
+                    .ok_or(format!("--spawn-trial needs chainmail, iron or diamond (got {v})"))?;
+                args.spawn_trial.push((last, kind));
+            }
             "--gateway-age" => {
                 args.gateway_age = Some(value("--gateway-age")?.parse().map_err(|_| "bad --gateway-age")?)
             }
@@ -924,8 +968,10 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             }
             "--wear" => {
                 let v = value("--wear")?;
-                let item = item::Item::from_name(v.trim()).filter(|i| i.as_armor().is_some());
-                args.wear.push(item.ok_or(format!("--wear: not armor: {v}"))?);
+                // v1.1 Track 5: heads and skulls too (the head slot).
+                let item = item::Item::from_name(v.trim())
+                    .filter(|&i| i.as_armor().is_some() || world::skulls::kind_of_item(i).is_some());
+                args.wear.push(item.ok_or(format!("--wear: not armor or a head: {v}"))?);
             }
             "--camera" => {
                 args.camera = match value("--camera")?.as_str() {
@@ -1028,6 +1074,8 @@ impl Args {
         self.spawn_held.clear();
         self.spawn_baby.clear();
         self.spawn_captain.clear();
+        self.spawn_effects.clear();
+        self.spawn_trial.clear();
         self.spawn_villager.clear();
         self.still_mobs = false;
         self.gateway_age = None;

@@ -10498,6 +10498,111 @@
     "--camera",
     "front"
    ]
+  },
+  {
+   "name": "track7-signs-and-stacks",
+   "group": "ui",
+   "description": "v1.1 Track 7: standing signs of seven woods (oak, spruce, birch, cherry, bamboo, crimson, warped) on stone and four hanging signs (oak, cherry, pale oak, crimson) under a stone ceiling, 5.8 blocks away at noon, with a survival hotbar of an arrow, a tipped arrow, a lingering potion, spectral arrows, a bow and a crossbow: the signs' textures from the 32 x 32 page at Java's density and the tipped arrow and lingering potion in Java's default tint; before Track 7, 16 x 16 sign art and one purple tipped arrow and lingering potion",
+   "mode": "survival",
+   "pose": [
+    0.5,
+    160.4,
+    5.8,
+    270,
+    0
+   ],
+   "render_distance": 4,
+   "fill": [
+    [
+     -4,
+     158,
+     -1,
+     4,
+     158,
+     1,
+     "stone"
+    ],
+    [
+     -4,
+     162,
+     0,
+     4,
+     162,
+     0,
+     "stone"
+    ]
+   ],
+   "place": [
+    "-3,159,0,oak sign",
+    "-2,159,0,spruce sign",
+    "-1,159,0,birch sign",
+    "0,159,0,cherry sign",
+    "1,159,0,bamboo sign",
+    "2,159,0,crimson sign",
+    "3,159,0,warped sign",
+    "-3,161,0,oak hanging sign",
+    "-1,161,0,cherry hanging sign",
+    "1,161,0,pale oak hanging sign",
+    "3,161,0,crimson hanging sign"
+   ],
+   "args": [
+    "--give",
+    "arrow,16",
+    "--give",
+    "tipped_arrow,8",
+    "--give",
+    "lingering_potion",
+    "--give",
+    "spectral_arrow,4",
+    "--give",
+    "bow",
+    "--give",
+    "crossbow"
+   ]
+  },
+  {
+   "name": "mobs-rabbits",
+   "group": "mobs",
+   "description": "v1.1 Track 4: the six rabbit variants in Java's id order (brown, white, black, white splotched, gold, salt), the killer bunny and a rabbit named Toast at noon, pinned with --still-mobs: coats, eyes and the killer bunny's mouth",
+   "pose": [
+    0.5,
+    152.3,
+    13.5,
+    90,
+    -20
+   ],
+   "hud": false,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -6,
+     150,
+     14,
+     7,
+     150,
+     22,
+     "grass"
+    ]
+   ],
+   "spawn": [
+    "rabbit,-5,151,18,brown",
+    "rabbit,-3,151,18,white",
+    "rabbit,-1,151,18,black",
+    "rabbit,1,151,18,white_splotched",
+    "rabbit,3,151,18,gold",
+    "rabbit,5,151,18,salt",
+    "rabbit,-1,151,16,evil",
+    "rabbit,2,151,16,toast"
+   ],
+   "args": [
+    "--still-mobs"
+   ]
   }
  ]
 }

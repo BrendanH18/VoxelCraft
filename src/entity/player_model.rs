@@ -178,8 +178,12 @@ pub struct PlayerAppearance {
     pub alpha: f32,
     /// Helmet, chest, leggings, boots.
     pub armor: [Option<super::armor::Worn>; 4],
-    /// Animated compass or clock layer, when `held` is one of those.
+    /// Animated compass or clock layer, when `held` is one of those, or a
+    /// drawn bow's or crossbow's pulling sprite (v1.1 Track 7).
     pub held_icon: Option<u16>,
+    /// v1.1 Track 7: the off-hand's drawn bow's or crossbow's pulling
+    /// sprite.
+    pub off_icon: Option<u16>,
     /// Pose-bearing statue block model from the complete held stack.
     pub held_statue: Option<crate::world::block::Block>,
     /// The held stack's `minecraft:dye` icon tint (a dyed or leather item);
@@ -211,6 +215,9 @@ pub struct PlayerAppearance {
     /// R11f: the parrots on the left and right shoulders, by variant
     /// (`ParrotOnShoulderLayer`).
     pub shoulders: [Option<u8>; 2],
+    /// v1.1 Track 5 (PRO-06): a head or skull in the head slot, drawn by
+    /// `CustomHeadLayer` (shown on an invisible player too).
+    pub head: Option<crate::inventory::Stack>,
 }
 
 /// v1.0 R17b: Java's `PlayerModelPart` mask, the Skin Customization
@@ -701,6 +708,11 @@ pub fn build_player(
         textured_box(out, &overlay, if i == 0 { 0.5 } else { 0.25 }, origin, body, light, 1, 0, PLAYER_SCALE, UNTINTED);
     }
     draw_armor(out, &parts, &appearance.armor, origin, body, PLAYER_SCALE, light);
+    // v1.1 Track 5 (PRO-06): `AvatarRenderer`'s `CustomHeadLayer`.
+    if let Some(stack) = super::model::worn_head::worn_skull(appearance.head) {
+        let (head, t) = (&parts[0], super::model::worn_head::Transforms::DEFAULT);
+        super::model::worn_head::draw(out, head.pivot, head.rot, stack, origin, body, PLAYER_SCALE, lighting, t);
+    }
     // R18: `ArrowLayer` and `BeeStingerLayer`, drawn on an invisible player too.
     draw_stuck(out, player.stuck, &parts, origin, body, light);
     shoulder_parrots(player, position, camera, lighting, &appearance, body, out);
@@ -748,7 +760,7 @@ pub fn build_player(
             sky_light: lighting.0,
             block_light: lighting.1,
             block,
-            icon: None,
+            icon: appearance.off_icon,
             tint,
         });
     }

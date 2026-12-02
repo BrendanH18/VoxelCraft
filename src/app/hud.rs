@@ -582,6 +582,7 @@ impl Game {
                 x: session.player.pos.x,
                 z: session.player.pos.z,
                 rotation,
+                name: Default::default(),
             });
         }
         Some(map)
@@ -613,8 +614,8 @@ impl Game {
         // (`ItemInHandRenderer.renderHandsWithItems`), raised.
         // v1.0 second gap round R5: the off-hand's own swing, height and
         // draw, and the stack it shows until it is lowered out of view.
-        let (shown, swing, equip, draw_ticks) =
-            hand.off.take().map_or((None, 0.0, 0.0, None), |o| (o.stack, o.swing, o.equip, o.draw_ticks));
+        let (shown, swing, equip, draw_ticks, pull_icon) =
+            hand.off.take().map_or((None, 0.0, 0.0, None, None), |o| (o.stack, o.swing, o.equip, o.draw_ticks, o.icon));
         let charge_ticks = hand.charge_ticks;
         hand.off = shown.filter(|_| hand.off_map.is_none()).map(|off| {
             Box::new(crate::render::hand::Hand {
@@ -622,6 +623,8 @@ impl Game {
                 equip,
                 draw_ticks,
                 charge_ticks,
+                // v1.1 Track 7: its drawn bow's or crossbow's pulling sprite.
+                icon: pull_icon,
                 item: Some(off.item),
                 block: voxelcraft::world::copper_golem_statue::item_model(off),
                 sky_light: hand.sky_light,
@@ -644,7 +647,7 @@ impl Game {
         dial: crate::item::Dial,
         mut hand: crate::render::hand::Hand,
     ) -> crate::render::hand::Hand {
-        hand.icon = hand.item.and_then(|item| item.dial_layer(dial));
+        hand.icon = hand.item.and_then(|item| item.dial_layer(dial)).or(hand.icon);
         hand
     }
 
@@ -652,7 +655,7 @@ impl Game {
         dial: crate::item::Dial,
         mut look: crate::entity::model::PlayerAppearance,
     ) -> crate::entity::model::PlayerAppearance {
-        look.held_icon = look.held.and_then(|item| item.dial_layer(dial));
+        look.held_icon = look.held.and_then(|item| item.dial_layer(dial)).or(look.held_icon);
         look
     }
 
@@ -667,6 +670,23 @@ impl Game {
 /// The brewing stand's gauges: blaze fuel left under the fuel slot, the
 /// brew's progress as an arrow down beside the ingredient and rising
 /// bubbles on its other side while it brews.
+/// v1.1 Track 5: the display name a lock's "… is locked!" names
+/// (`getDisplayName`: the custom name, else the block entity's default).
+pub(super) fn locked_name(world: &crate::world::World, p: glam::IVec3) -> &'static str {
+    use crate::world::furnace::{FurnaceKind, is_furnace};
+    let default = match world.get_block(p) {
+        Some(b) if is_furnace(b) => match FurnaceKind::of(b) {
+            FurnaceKind::Normal => "Furnace",
+            FurnaceKind::Smoker => "Smoker",
+            FurnaceKind::Blast => "Blast Furnace",
+        },
+        Some(b) if b.is_brewing_stand() => "Brewing Stand",
+        Some(crate::world::beacon::BEACON) => "Beacon",
+        b => container_title(b),
+    };
+    world.container_display_name(p, default)
+}
+
 /// Java's screen title for a slot container block.
 pub(super) fn container_title(block: Option<crate::world::block::Block>) -> &'static str {
     use crate::world::redstone_blocks::{self as r, Component};
@@ -1264,13 +1284,14 @@ impl Game {
         let title = match (self.body.container, self.session.mode) {
             _ if mount_name.is_some() => mount_name.as_deref().unwrap_or_default(),
             (Container::CraftingTable, _) => "Crafting",
-            (Container::Furnace(_), _) => "Furnace",
-            (Container::Chest(p), _) if self.world.chest_partner(p).is_some() => "Large Chest",
-            (Container::Chest(p), _) => container_title(self.world.get_block(p)),
+            // v1.1 Track 5: a block entity's custom name titles its screen
+            // (`getDisplayName`; a double chest's halves in Java's order).
+            (Container::Furnace(p), _) => self.world.container_display_name(p, "Furnace"),
+            (Container::Chest(p), _) => self.world.container_display_name(p, container_title(self.world.get_block(p))),
             (Container::EnderChest(_), _) => "Ender Chest",
             (Container::Minecart(id), _) => self.mobs.entities.vehicle_title(id),
-            (Container::Brewing(_), _) => "Brewing Stand",
-            (Container::Enchanting(_), _) => "Enchant",
+            (Container::Brewing(p), _) => self.world.container_display_name(p, "Brewing Stand"),
+            (Container::Enchanting(p), _) => self.world.container_display_name(p, "Enchant"),
             // `container.repair`.
             (Container::Anvil(_), _) => "Repair & Name",
             (Container::Grindstone(_), _) => "Repair & Disenchant",
@@ -1630,16 +1651,20 @@ impl Game {
     /// v1.0 gap track 6b: the lines Java's advanced tooltips (F3+H) end a
     /// stack's tooltip with, when they are on (`content::advanced_tooltip`).
     pub(super) fn advanced_lines(&self, stack: &Stack) -> Vec<(String, Color)> {
-        if !self.settings.advanced_tooltips {
-            return Vec::new();
-        }
-        voxelcraft::content::advanced_tooltip::lines(stack)
+        // v1.1 Track 5: `can_break` and `can_place_on` come just before the
+        // advanced lines (`ItemStack.addDetailsToTooltip`), on every tooltip.
+        let mut out: Vec<(String, Color)> = voxelcraft::inventory::extra::tooltip_lines(stack)
             .into_iter()
-            .map(|(line, c)| {
-                let [r, g, b] = c.rgb().map(|v| f32::from(v) / 255.0);
-                (line, [r, g, b, 1.0])
-            })
-            .collect()
+            .map(|(line, dark)| (line, if dark { [0.33, 0.33, 0.33, 1.0] } else { [0.67, 0.67, 0.67, 1.0] }))
+            .collect();
+        if !self.settings.advanced_tooltips {
+            return out;
+        }
+        out.extend(voxelcraft::content::advanced_tooltip::lines(stack).into_iter().map(|(line, c)| {
+            let [r, g, b] = c.rgb().map(|v| f32::from(v) / 255.0);
+            (line, [r, g, b, 1.0])
+        }));
+        out
     }
 
     /// v1.0 second gap round R7b: a filled map's name with Java's grey

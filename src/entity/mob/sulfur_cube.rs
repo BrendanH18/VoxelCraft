@@ -179,7 +179,7 @@ impl Mob {
         let shape = self.shape();
         let hit = {
             let context = Some(self.collision_context());
-            physics::move_box_context(world, &mut self.pos, &mut v, before, shape, context)
+            physics::move_box_with(world, &mut self.pos, &mut v, before, shape, context, &self.solid_entities)
         };
         let moved = self.pos - start;
         let x_col = (moved.x - before.x).abs() > 1e-7;

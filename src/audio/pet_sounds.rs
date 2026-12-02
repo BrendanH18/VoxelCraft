@@ -577,7 +577,12 @@ fn wolf_armor(rng: &mut Rng, cue: Cue) -> Vec<f32> {
 /// vessel; suspicious milk has a strange glimmer in it.
 fn milking(rng: &mut Rng, cue: Cue) -> Vec<f32> {
     let mut out = vec![0.0; samples(0.7)];
-    let ring = if cue == Cue::CowMilk { 520.0 } else { 760.0 };
+    // v1.1 Track 4: a goat's pail rings between the cow's and the bowl.
+    let ring = match cue {
+        Cue::CowMilk => 520.0,
+        Cue::GoatMilk | Cue::GoatScreamingMilk => 610.0,
+        _ => 760.0,
+    };
     for i in 0..3 {
         let at = 0.05 + 0.2 * i as f32 + rng.range(0.0, 0.03);
         let mut squirt = noise(rng, samples(0.12), |t| dsp::ad(t, 0.01, 0.04));
@@ -588,6 +593,12 @@ fn milking(rng: &mut Rng, cue: Cue) -> Vec<f32> {
             samples(at),
             Mode { freq: ring * rng.range(0.98, 1.02), amp: 0.3, tau: 0.08, glide: 1.0, glide_tau: 1.0 },
         );
+    }
+    // A screaming goat's milking: a shrill wobble over the squirts.
+    if cue == Cue::GoatScreamingMilk {
+        for (at, f) in [(0.12, 1320.0), (0.38, 1460.0)] {
+            add_mode(&mut out, samples(at), Mode { freq: f, amp: 0.2, tau: 0.12, glide: 0.82, glide_tau: 0.1 });
+        }
     }
     if cue == Cue::MooshroomSuspiciousMilk {
         for f in [1180.0, 1570.0] {
@@ -835,7 +846,9 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
         | Cue::BabyNautilusEat
         | Cue::ZombieNautilusEat
         | Cue::ParrotEat => (eating(rng, cue), 0.5),
-        Cue::CowMilk | Cue::MooshroomMilk | Cue::MooshroomSuspiciousMilk => (milking(rng, cue), 0.5),
+        Cue::CowMilk | Cue::MooshroomMilk | Cue::MooshroomSuspiciousMilk | Cue::GoatMilk | Cue::GoatScreamingMilk => {
+            (milking(rng, cue), 0.5)
+        }
         Cue::MooshroomEat => (eating(rng, Cue::SnifferEat), 0.5),
         Cue::PlayerDeath => {
             let src = super::voices::render(Voice::Villager, Call::Death, rng);

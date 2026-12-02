@@ -879,6 +879,14 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
             mix_at(&mut o, &w, 0.5, 0.05);
             (o, 0.5)
         }
+        ChestLocked => {
+            // A latch rattling against its catch: two dry clacks.
+            let mut o = knock(rng, 0.08, 520.0, 3600.0, 0.15);
+            let k = knock(rng, 0.07, 610.0, 4200.0, 0.12);
+            mix_at(&mut o, &k, 0.8, 0.07);
+            ring(&mut o, 0.0, 1900.0, 0.2, 0.03, 1.0);
+            (o, 0.5)
+        }
         WeatherEndFlash => {
             // A distant, hollow boom rolling away.
             let mut o = noise(rng, samples(2.4), |t| dsp::ad(t, 0.08, 0.7));
@@ -887,6 +895,43 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
             let w = warp(rng, 1.6, 900.0, 300.0, 0.0);
             mix_at(&mut o, &w, 0.25, 0.1);
             (o, 0.55)
+        }
+        CrossbowHit => {
+            // v1.1 Track 3: a bolt's hit: the arrow's knock, tighter and
+            // brighter, with a short metallic tick.
+            let mut o = knock(rng, 0.12, 320.0, 2800.0, 0.15);
+            add_mode(&mut o, 0, Mode { freq: 170.0, amp: 0.5, tau: 0.03, glide: 0.9, glide_tau: 0.02 });
+            glint(&mut o, 0.004, 3400.0, 0.12);
+            (o, 0.5)
+        }
+        // v1.1 Track 4: the killer bunny's bite, a fox vanishing on chorus
+        // fruit, and shears nipping a plant's tip.
+        RabbitAttack => {
+            let mut o = voice(rng, "rabbit", Call::Hurt, 0.8);
+            let snap = knock(rng, 0.05, 1900.0, 4200.0, 0.06);
+            mix_at(&mut o, &snap, 0.9, 0.02);
+            let snap2 = knock(rng, 0.05, 1700.0, 3800.0, 0.06);
+            mix_at(&mut o, &snap2, 0.7, 0.13);
+            (o, 0.55)
+        }
+        FoxTeleport => {
+            let mut o = warp(rng, 0.7, 2200.0, 700.0, 1400.0);
+            let v = voice(rng, "fox", Call::Ambient, 1.3);
+            mix_at(&mut o, &v, 0.25, 0.0);
+            (o, 0.5)
+        }
+        SnowGolemShoot => {
+            // A snowball packed and flung: a crunch and a swish.
+            let mut o = scrape(rng, 0.12, 900.0, 2200.0, (3.0, 6.0));
+            let w = swish(rng, 0.25, 1400.0, 1.0);
+            mix_at(&mut o, &w, 0.8, 0.06);
+            (o, 0.45)
+        }
+        GrowingPlantCrop => {
+            let mut o = knock(rng, 0.05, 3000.0, 6500.0, 0.08);
+            let leaf = scrape(rng, 0.18, 700.0, 1500.0, (2.0, 4.0));
+            mix_at(&mut o, &leaf, 0.45, 0.03);
+            (o, 0.45)
         }
         _ => return None,
     };

@@ -446,6 +446,8 @@ impl PlayerSession {
             entities.arrows.last_mut().unwrap().potion = potion;
             entities.arrows.last_mut().unwrap().tipped = tipped;
             entities.arrows.last_mut().unwrap().spectral = spectral;
+            // v1.1 Track 3: `CrossbowItem.createProjectile`'s `CROSSBOW_HIT`.
+            entities.arrows.last_mut().unwrap().crossbow = true;
             if survival && self.inventory.wear(slot, 1) {
                 broken = Some(Item::CROSSBOW);
                 break;

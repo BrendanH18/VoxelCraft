@@ -34,6 +34,10 @@ on every load. Worlds saved before v0.13 have no key and keep
 golden chunk hashes. New worlds use **generation 2** (v0.13): density
 terrain, with caves fitted to it. Every v0.13 generation change applies to
 generation 2 only.
+Later releases added generations 3 to 7 (`world::terrain::Generation`
+lists what each changed); generation 8 (v1.1) places each Java chunk's
+cave features over that chunk's ores
+([v1.1 Track 6](verification/2026-12-01-v1.1-redstone-generation.md)).
 
 ## Shape
 

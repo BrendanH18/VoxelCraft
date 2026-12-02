@@ -378,6 +378,9 @@ pub struct Shulkers {
     removed: FxHashMap<IVec3, Chest>,
     /// Lid sounds since the game last asked.
     pub cues: Vec<Cue>,
+    /// v1.1 Track 5: what opening lids swept this tick
+    /// (`moveCollidedEntities`), for the entities and players to be pushed.
+    pushes: Vec<crate::world::piston::PistonPush>,
 }
 
 /// Whether a chunk can hold a box, without visiting every cell when its
@@ -476,16 +479,36 @@ impl World {
     }
 
     /// Moves every lid that is open or moving one tick; shut lids are
-    /// forgotten.
+    /// forgotten. v1.1 Track 5: an opening lid records the slab it swept
+    /// (`moveCollidedEntities`: `Shulker.getProgressDeltaAabb(1, facing,
+    /// progressOld, progress)`, from the box's lid face), whose entities
+    /// move out by its thickness plus 0.01 (`MoverType.SHULKER_BOX`).
     pub fn tick_shulker_boxes(&mut self) {
+        self.shulker_boxes.pushes.clear();
         if self.shulker_boxes.lids.is_empty() {
             return;
         }
+        let mut swept = Vec::new();
         let lids = &mut self.shulker_boxes.lids;
-        for lid in lids.values_mut() {
+        for (&p, lid) in lids.iter_mut() {
+            let opening = lid.status == Status::Opening;
             lid.tick();
+            if opening {
+                swept.push((p, f64::from(lid.progress_old), f64::from(lid.progress)));
+            }
         }
-        lids.retain(|_, l| l.status != Status::Closed || l.progress_old != 0.0);
+        for (p, old, new) in swept {
+            let Some(s) = self.get_block(p).and_then(decode) else { continue };
+            let (min, max) = progress_box(p, s.facing, old, new);
+            self.shulker_boxes.pushes.push(crate::world::piston::PistonPush::shulker(
+                p,
+                s.facing.offset(),
+                new - old,
+                min,
+                max,
+            ));
+        }
+        self.shulker_boxes.lids.retain(|_, l| l.status != Status::Closed || l.progress_old != 0.0);
         let gone: Vec<IVec3> = self
             .shulker_boxes
             .lids
@@ -520,22 +543,62 @@ impl World {
         std::mem::take(&mut self.shulker_boxes.cues)
     }
 
-    /// `ShulkerBoxBlock.canOpen`: a moving or open lid, or room for the lid
-    /// in the half block in front of it.
+    /// `ShulkerBoxBlock.canOpen` against blocks: a moving or open lid, or
+    /// room for the lid in the half block in front of it.
     pub fn shulker_box_opens(&self, p: IVec3) -> bool {
-        let Some(s) = self.get_block(p).and_then(decode) else { return false };
-        if self.shulker_boxes.lids.get(&p).is_some_and(|l| l.status != Status::Closed) {
-            return true;
+        match self.shulker_lid_space(p) {
+            Some(None) => true,
+            Some(Some((min, max))) => crate::physics::no_collision(self, min, max),
+            None => false,
         }
-        let d = s.facing.offset().as_dvec3();
-        let centre = p.as_dvec3() + DVec3::splat(0.5);
-        // `Shulker.getProgressDeltaAabb(1, facing, 0, 0.5)`, deflated 1e-6.
-        let face = centre + d * 0.5;
-        let far = face + d * 0.5;
-        let lateral = DVec3::ONE - d.abs();
-        let min = face.min(far) - lateral * 0.5 + DVec3::splat(1.0e-6);
-        let max = face.max(far) + lateral * 0.5 - DVec3::splat(1.0e-6);
-        crate::physics::no_collision(self, min, max)
+    }
+
+    /// v1.1 Track 5: `ShulkerBoxBlock.canOpen` in full: `level.noCollision`
+    /// also refuses entities that can be collided with (boats, living
+    /// shulkers, still happy ghasts: `EntitySelector.CAN_BE_COLLIDED_WITH`).
+    pub fn shulker_box_opens_among(&self, p: IVec3, entities: &crate::entity::Entities) -> bool {
+        match self.shulker_lid_space(p) {
+            Some(None) => true,
+            Some(Some((min, max))) => crate::physics::no_collision(self, min, max) && !entities.collidable_in(min, max),
+            None => false,
+        }
+    }
+
+    /// The space a shut lid needs (`Shulker.getProgressDeltaAabb(1, facing,
+    /// 0, 0.5)`, deflated 1e-6); `Some(None)` when the lid isn't shut,
+    /// `None` when `p` holds no box.
+    fn shulker_lid_space(&self, p: IVec3) -> Option<Option<(DVec3, DVec3)>> {
+        let s = self.get_block(p).and_then(decode)?;
+        if self.shulker_boxes.lids.get(&p).is_some_and(|l| l.status != Status::Closed) {
+            return Some(None);
+        }
+        let (min, max) = progress_box(p, s.facing, 0.0, 0.5);
+        Some(Some((min + DVec3::splat(1.0e-6), max - DVec3::splat(1.0e-6))))
+    }
+
+    /// v1.1 Track 5: the pushes opening lids made this tick.
+    pub fn shulker_pushes(&self) -> &[crate::world::piston::PistonPush] {
+        &self.shulker_boxes.pushes
+    }
+
+    /// v1.1 Track 5: `ShulkerBoxBlock.getShape` (collision and support
+    /// alike): the cell grown toward its facing by half the lid's progress
+    /// (`getBoundingBox`: `Shulker.getProgressAabb(1, facing, 0.5 *
+    /// getProgress(1))`), for each box near `min..max` whose lid is up.
+    pub(crate) fn shulker_lid_boxes(&self, min: DVec3, max: DVec3, f: &mut dyn FnMut(IVec3, DVec3, DVec3)) {
+        if self.shulker_boxes.lids.is_empty() {
+            return;
+        }
+        for (&p, lid) in &self.shulker_boxes.lids {
+            if lid.progress <= 0.0 {
+                continue;
+            }
+            let Some(s) = self.get_block(p).and_then(decode) else { continue };
+            let (a, b) = progress_box(p, s.facing, -1.0, 0.5 * f64::from(lid.progress));
+            if a.cmplt(max + DVec3::ONE).all() && b.cmpgt(min - DVec3::ONE).all() {
+                f(p, a, b);
+            }
+        }
     }
 
     /// Keeps a removed box's slots for its drop instead of spilling them.
@@ -573,7 +636,10 @@ impl World {
         if self.shulker_boxes.removed.get(&p).is_some_and(|c| c.slots.iter().any(Option::is_some))
             && let Some(stack) = self.shulker_box_drop(p, block)
         {
+            // `applyComponents(collectComponents())`: its name and lock too.
+            let start = self.drops.len();
             self.drops.push((p, stack));
+            self.copy_kept_components(p, block, start);
         }
     }
 
@@ -611,6 +677,7 @@ impl World {
             return false;
         }
         self.restore_shulker_box_item(front, stack);
+        self.apply_item_components(front, stack);
         true
     }
 
@@ -646,6 +713,26 @@ impl World {
         });
         self.replace_shulker_lids(lids.collect::<Vec<_>>());
     }
+}
+
+/// `Shulker.getProgressDeltaAabb(1, facing, from, to, atBottomCenterOf(p))`:
+/// the cell when `from` is -1 (`getProgressAabb`), grown toward `facing`
+/// to `to`; otherwise the slab between `from` and `to` past its face.
+pub fn progress_box(p: IVec3, facing: Dir, from: f64, to: f64) -> (DVec3, DVec3) {
+    let d = facing.offset().as_dvec3();
+    let (lo_move, hi_move) = (from.min(to), from.max(to));
+    let (mut min, mut max) = (p.as_dvec3(), p.as_dvec3() + DVec3::ONE);
+    for axis in 0..3 {
+        let step = d[axis];
+        if step > 0.0 {
+            max[axis] += hi_move;
+            min[axis] += 1.0 + lo_move;
+        } else if step < 0.0 {
+            min[axis] -= hi_move;
+            max[axis] -= 1.0 + lo_move;
+        }
+    }
+    (min, max)
 }
 
 #[cfg(test)]

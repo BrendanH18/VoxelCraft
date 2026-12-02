@@ -226,8 +226,18 @@ impl World {
         self.spill_loot(p, block, tool, false);
     }
 
-    /// [`World::spill_mined`]; `pickaxe` is whether the tool is one.
+    /// [`World::spill_mined`]; `pickaxe` is whether the tool is one. v1.1
+    /// Track 5: the drop takes the block entity's components its loot
+    /// table copies ([`World::copy_kept_components`]).
     fn spill_loot(&mut self, p: IVec3, block: Block, tool: crate::enchant::Enchants, pickaxe: bool) {
+        let start = self.drops.len();
+        self.spill_loot_rolled(p, block, tool, pickaxe);
+        let block =
+            if block == super::redstone_blocks::MOVING { self.moving_piston_drop(p).unwrap_or(block) } else { block };
+        self.copy_kept_components(p, block, start);
+    }
+
+    fn spill_loot_rolled(&mut self, p: IVec3, block: Block, tool: crate::enchant::Enchants, pickaxe: bool) {
         if !self.tile_drops {
             return;
         }

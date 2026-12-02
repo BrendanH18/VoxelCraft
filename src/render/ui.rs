@@ -435,8 +435,15 @@ pub fn block_item_quads(block: Block) -> Vec<voxelcraft::world::colour_blocks::b
             })
             .collect();
     }
+    // v1.1 Track 5 (PRO-06): a head item is its kind's skull model
+    // (`SkullSpecialRenderer` submits `SkullBlockRenderer.submitSkull` with
+    // no direction at yRot 180: on the floor of the block, its face toward
+    // +Z): the 8 × 8 × 8 skull, the piglin's snout, tusks and ears, the
+    // dragon's lip, nostrils, horns and jaw.
+    if let Some(s) = crate::world::skulls::decode(block.canonical()) {
+        return crate::world::skulls::item_quads(s.kind);
+    }
     let tex = block.info().tex;
-    let head = crate::world::skulls::decode(block.canonical()).is_some();
     if matches!(block.shaped(), Some(voxelcraft::world::block::Shaped::Fence)) {
         return fence_inventory_quads(tex);
     }
@@ -445,7 +452,6 @@ pub fn block_item_quads(block: Block) -> Vec<voxelcraft::world::colour_blocks::b
         // Candle wicks, the beacon's plinth and core: their own layers.
         let tex = shape::item_box_layer(block, i).map_or(tex, |l| [l; 6]);
         let (lo, hi) = (Vec3::from_array(b.min.map(f32::from)) / 16.0, Vec3::from_array(b.max.map(f32::from)) / 16.0);
-        let place = |p: Vec3| if head { Vec3::new(0.25 + p.x * 0.5, p.y * 0.5, 0.25 + p.z * 0.5) } else { p };
         for (face, &layer) in tex.iter().enumerate() {
             let (d, positive) = (face / 2, face % 2 == 0);
             let (u, v) = ((d + 1) % 3, (d + 2) % 3);
@@ -471,13 +477,7 @@ pub fn block_item_quads(block: Block) -> Vec<voxelcraft::world::colour_blocks::b
             );
             let mut normal = Vec3::ZERO;
             normal[d] = if positive { 1.0 } else { -1.0 };
-            out.push(voxelcraft::world::colour_blocks::banner::Quad {
-                corners: c.map(place),
-                uv,
-                layer,
-                normal,
-                tint: None,
-            });
+            out.push(voxelcraft::world::colour_blocks::banner::Quad { corners: c, uv, layer, normal, tint: None });
         }
     }
     out
@@ -761,6 +761,12 @@ mod item_view_tests {
         let face = skull.info().tex[4];
         let x = xs(&head, face);
         assert!(!x.is_empty() && x.iter().all(|&x| x >= 32.0 - 1e-3), "{x:?}");
+        // v1.1 Track 5: each kind's model, not one box: the piglin's has its
+        // snout, tusks and ears, the dragon's its horns and jaw.
+        use crate::world::skulls::{Kind, item_quads};
+        assert_eq!(item_quads(Kind::Zombie).len(), 6);
+        assert_eq!(item_quads(Kind::Piglin).len(), 6 * 6);
+        assert_eq!(item_quads(Kind::Dragon).len(), 7 * 6);
     }
 
     /// v1.0 gap track 6c: an enchanted 3D item glints in a slot: each face

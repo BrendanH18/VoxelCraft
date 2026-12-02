@@ -742,6 +742,7 @@ optional for 1.0 unless the owner records a deferral or fidelity exception.
 | v0.17 | Redstone and automation | M6 | Java update order, pistons with entity push and slime/honey, the crafter, remaining sensors and workstations; reference farms, clocks and sorters across save/reload. Added by the 2026-11-09 audit: the furnace minecart | Released (owner, 2026-11-23): played by the owner, tagged `v0.17` at `d5c1fee` after [#116](https://github.com/BrendanH18/VoxelCraft/pull/116) and [#117](https://github.com/BrendanH18/VoxelCraft/pull/117) and published as the latest release, without its offscreen frame-time run (owner exception above). Rows stay Implemented, unverified. Implemented (2026-11-23): scope approved by the owner; all ten tracks merged and integrated ([#115](https://github.com/BrendanH18/VoxelCraft/pull/115)), and every reference contraption matches Java. The offscreen frame-time run remains. See the [v0.17 scope](#v017-scope-redstone-and-automation) |
 | v0.18 | Polish and performance | M7: UX, §6 | Typography/contrast, material and mob art, inventory/recipe navigation, HUD/workstations, title/world identity, atmosphere and accessibility ([scope](#v020-scope-presentation-and-performance)); subtitles, asset and sound review in play (including the v0.12 blocks' own sounds), and menu fixes found since v0.11; the 120 FPS gate in every scene, including v0.8's streaming budget (PERF-03), and the performance check for the v0.8 and v0.9 rows, v0.11's menu and title frame-time run and v0.12's `materials` runs, which moved here unverified ([v0.12 profile](verification/2026-10-29-v0.12-finish.md#frame-time)). The per-frame entity model rebuild that profile found was removed on 2026-11-09 ([record](verification/2026-11-09-entity-frame-time.md)); the streaming route's main-thread terrain column rebuilds from mob biome queries were addressed in the [streaming follow-up](verification/2026-11-09-streaming-biomes-and-gen07.md); the remaining tick work and per-frame sign text are still owed, and the gate was to be measured again here (v0.14 passed it on 2026-11-16, [record](verification/2026-11-16-tag-gate-run.md)). The performance runs in this scope moved to v1.0 and were dropped by the owner on 2026-11-27 | Played by the owner (2026-11-25); to be tagged and released without its frame-time runs (owner exception above), which moved to v1.0 with v0.18's unmet exit and were dropped on 2026-11-27. The tag and the published release follow this record's merge. Rows stay Implemented, unverified or Partial. Implemented, unverified (2026-11-24): the owner approved an eleven-track plan ([v0.18 plan](#v018-plan-2026-11-23)); all eleven tracks are merged and integrated, every art round's look approved by the owner and the code reviewed; the owner's play and the frame-time runs remain. Presentation scope expanded by the owner on 2026-11-05. Each release then recorded its own frame-time run ([§6.1](#61-reference-configuration-and-frame-time-gate)), so what stayed here was the final gate (dropped with all release runs on 2026-11-27) |
 | v1.0 | Acceptance | M7 exit, §8 | Every mandatory row Verified; fresh-world and long-session playthroughs; save-compatibility policy; installer and update checks; current stable Java scope reconciled | In progress (2026-11-25): the owner approved a ten-track acceptance build ([v1.0 plan](#v10-plan-2026-11-25)); Java 26.3 is still the current stable release. Implemented, unverified (2026-11-26): all ten tracks and five follow-ups merged and integrated. Played by the owner (2026-11-27), who reported that it plays really well; the frame-time runs were dropped by the owner the same day. The owner chose to close the Partial rows first (2026-11-27); the gap-closing tracks and the final wave (2026-11-27 to 2026-11-28) closed them but BLD-05c, the version is 1.0.0 and the release notes are written ([gap plan](#v10-gap-plan-2026-11-27)). The owner approved the overnight looks and chose to close FE-05 (final Track F11) on 2026-11-28. F11 merged the same day. Played by the owner at `1d3d4b2` (2026-11-29), which verified 18 more rows (21 Verified, 103 Implemented, unverified, 1 Partial); the tag waits on the owner's call on the 103. The owner chose to close them first ([second gap round](#v10-round-2-2026-11-29), 2026-11-29): its 18 tracks and 24 follow-ups merged by 2026-11-30 and the inventory was refreshed (21 Verified, 104 Implemented, unverified, none Partial; 42 rows with nothing open, 62 with items left). Round done. The owner stopped the gap rounds on 2026-11-30: the 62 rows ship as known gaps, with their decisions after 1.0, and the looks are approved; the merge, tag and release wait on the owner's go-ahead |
+| v1.1 | Known gaps, round 1 | Post-1.0 | The known-gap items of the 62 rows `1.0` shipped with that need no owner decision, in seven tracks, and issue [#129](https://github.com/BrendanH18/VoxelCraft/issues/129); a second texture page for 32 × 32 art (decision 9, approved). See the [v1.1 plan](#v11-plan-2026-12-01) | Implemented, unverified (2026-12-02): plan approved by the owner on 2026-12-01; all seven tracks merged and integrated ([integration](#v11-plan-2026-12-01)); 8 of the 62 known-gap rows have nothing open, 54 still name items. New worlds use generation 8; LAN protocol 9. Waits for the owner's play and the looks |
 
 Notes:
 
@@ -2625,6 +2626,100 @@ gone and their records' commands render them again.
   R9's buried trail ruins and mansion foundations; R11's and R13's
   particles; R11d's nectar, sniffer spray and camel ears; R15b's End
   flash and burning armor stands; the drawn bow and crossbow poses (R5).
+
+<a id="v11-plan-2026-12-01"></a>
+
+**v1.1 plan: known gaps, round 1 (owner, 2026-12-01).** `1.0` is tagged
+and its release is a draft, which the owner publishes. The owner approved
+a seven-track build that closes the known-gap items of the 62 rows that
+need no owner decision, each against the Java 26.3 jar with tests and
+save/reload evidence where state is saved, and approved decision 9 of the
+list above: a second texture page for 32 × 32 art rather than 78 more
+16 × 16 layers. The other decisions stay open. Each track works in its own
+worktree and Boat sandbox, allocates IDs only from its row of the
+[v1.1 reservations](architecture.md#v11-track-reservations), updates the
+rows it touches in the [inventory](requirements.md) with a dated
+2026-12-01 entry and writes a record under `docs/verification/`. The
+integrator merges them into one pull request.
+
+1. **Saves and menus:** Optimize World's Cancel waits for the worker
+   ([#129](https://github.com/BrendanH18/VoxelCraft/issues/129)); a CLI
+   agent's respawn waits for unloaded neighbours (PLY-03c); banner marker
+   names on maps and a `has_book` lectern without a book (AUT-04c).
+2. **Movement and entity collision:** entity collision shapes for walking
+   mobs (MOB-02a, MOB-02c) and the boat's water-landing snap (FOO-04a);
+   swept `checkInsideBlocks`, the flight toggle while riding (PLY-02a);
+   Java's accumulated `fallDistance`, honey for every entity, powder snow
+   generation (PLY-02c).
+3. **Combat and effects:** `item.crossbow.hit` (PLY-05c); Breach against
+   players, a charging spear against LAN players (PLY-05d); trims on
+   spawned armor, slime size 3 (PRO-07); cloud dose order and custom
+   effect colours on LAN (PRO-02); mob Levitation, invisible glowing
+   outlines (PLY-03b); `angerNearbyBees` (FOO-01b).
+4. **Mobs and animals:** goat milking, the killer bunny (MOB-03a); a fox's
+   chorus teleport, the sniffer egg's specks (MOB-03e); shears stop kelp
+   and vine tips (FOO-02); the remaining kinds on Java's `GoalSelector`
+   (MOB-02d); the allay's travel (MOB-02b).
+5. **Blocks, storage and heads:** shulker box shape, pushes, `canOpen`,
+   names, locks and loot tables, container locks, skull `powered` states
+   and note block sounds (BLD-05a); named beacons and heads, worn heads
+   (PRO-06); copper doors in pathing and lightning-cleaning particles
+   (BLD-01c); the decorated pot recipe hint (BLD-02a); `can_place_on`
+   (ENV-01b).
+6. **Redstone and generation leftovers:** hoppers against moving blocks
+   and pushes into unloaded chunks (AUT-02); the crafter's edge tick
+   (AUT-03); `projectile_land` on an entity hit (AUT-01b); cave features
+   see their chunk's ores (GEN-02c); the swamp hut's ground average
+   (MOB-01c); End city shulkers placed with generation (GEN-05h).
+7. **Texture budget:** the 32 × 32 page with sign art (UX-01), the conduit
+   wind's 22 frames (GEN-05e), per-potion tipped arrow and lingering icons
+   (PRO-02), the tripwire's attached and detached textures (FOO-04b) and
+   bow pulling sprites (UX-03c).
+
+**v1.1 integration (2026-12-02).** All seven tracks merged in the order
+1, 7, 2, 3, 6, 4, 5 and were checked together on Boat; CI runs the full
+suite on the pull request. Their records:
+[Track 1](verification/2026-12-01-v1.1-track-01-saves-menus.md),
+[Track 2](verification/2026-12-01-v1.1-track-2-movement-collision.md),
+[Track 3](verification/2026-12-01-v1.1-combat-effects.md),
+[Track 4](verification/2026-12-01-v1.1-mobs-animals.md),
+[Track 5](verification/2026-12-01-v1.1-blocks-storage-heads.md),
+[Track 6](verification/2026-12-01-v1.1-redstone-generation.md) and
+[Track 7](verification/2026-12-01-v1.1-texture-budget.md).
+
+- **Generation 8.** Powder snow in groves and snowy slopes (Track 2) and
+  cave features that read their chunk's ores (Track 6) change generated
+  blocks, so both are generation 8, the generation new worlds use.
+  Generations 5 to 7 keep their pinned output. Generation 8's groves grow
+  their trees, which generation 7's never did, because Java's grove trees
+  need the snow-block top generation 8 lays.
+- **LAN protocol 9.** Map markers carry banner names, arrows their effect
+  colours and particles the egg crack, so v1.1 builds refuse 1.0 peers
+  while both are versioned 1.0.0 ([LAN](lan.md)).
+- **Closed rows.** PLY-02a, PLY-05c, PLY-05d, BLD-02a, GEN-02c, GEN-05h,
+  FOO-04a and PRO-02 have nothing open, and UX-03a's
+  [#129](https://github.com/BrendanH18/VoxelCraft/issues/129) is fixed. The
+  other rows the tracks touched list what remains and why: most of
+  MOB-02d's selectors (14 kinds), kelp and cave vine ages (block states),
+  `container_loot`, worn heads on more models, and the items found on the
+  way (controller and LAN respawn waits, explosions angering bees, the
+  bee's 0.98 flight scale, lecterns with books as job sites).
+- **Review fixes** (GPT Sol, round 1): honey resets the fall of mobs with
+  their own trackers (mounts, wolves, frogs, pandas); generation 8's
+  groves keep their snow on steep faces, as Java's grove rule has no steep
+  rule; a sticky piston's pull loads an unloaded target chunk as its push
+  does; an Adventure rocket launches only from a block its `can_place_on`
+  names. Declined: counting the landing tick's descent is Java 26.3's
+  `Entity.checkFallDamage` (it subtracts the move's `y` before the
+  `onGround` check), so it stays.
+- **The LAN headless host** keeps its combined dispenser and hopper pass,
+  as it already ticks moving pistons in the world step; the desktop game
+  and its background levels take Java's order (Track 6).
+- **Looks for the owner.** The 32 × 32 sign art, the conduit wind's
+  frames, the potion icons and bow sprites (Track 7), named map markers
+  (Track 1), rabbit coats and the killer bunny (Track 4), worn and placed
+  heads (Track 5), and trims and outlines (Track 3); each record lists its
+  captures. Nothing was played on the reference Mac.
 
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;
