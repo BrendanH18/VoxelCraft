@@ -115,6 +115,9 @@ impl Game {
         for &item in &args.wear {
             if let Some((piece, _)) = item.as_armor() {
                 inventory.armor[piece as usize] = Some(Stack::new(item, 1));
+            } else if crate::world::skulls::kind_of_item(item).is_some() {
+                // v1.1 Track 5: a head or skull goes in the head slot.
+                inventory.armor[0] = Some(Stack::new(item, 1));
             }
         }
         if !args.dyes.is_empty() {

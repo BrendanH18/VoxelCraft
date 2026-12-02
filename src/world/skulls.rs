@@ -418,18 +418,22 @@ fn parts(kind: Kind, anim: f32) -> Vec<Part> {
                 plain([-3.0, 0.0, 4.0], [-2.0, 2.0, 5.0], d),
                 // Ears hang from the top sides. Model x is mirrored from
                 // Java's (its model faces -Z), so the left ear is on -x.
+                // v1.1 Track 5: `AbstractPiglinModel.addHead`'s ears, a
+                // 1 × 5 × 4 box hanging below a pivot 4.5 out and 6 up
+                // (the boxes are relative to their pivots; they had stood
+                // 5 px out from them, above the head).
                 Part {
-                    min: [-5.5, -3.0, -2.0],
-                    max: [-4.5, 2.0, 2.0],
-                    pivot: [-5.0, 6.0, 0.0],
+                    min: [-1.0, -5.0, -2.0],
+                    max: [0.0, 0.0, 2.0],
+                    pivot: [-4.5, 6.0, 0.0],
                     pitch: 0.0,
                     roll: left,
                     tex: d,
                 },
                 Part {
-                    min: [4.5, -3.0, -2.0],
-                    max: [5.5, 2.0, 2.0],
-                    pivot: [5.0, 6.0, 0.0],
+                    min: [0.0, -5.0, -2.0],
+                    max: [1.0, 0.0, 2.0],
+                    pivot: [4.5, 6.0, 0.0],
                     pitch: 0.0,
                     roll: right,
                     tex: d,
@@ -701,6 +705,24 @@ mod tests {
         let q = quads(w, 0.0);
         assert!(q[4].normal.x > 0.99);
         assert!(q.iter().flat_map(|q| q.corners).all(|c| c.x <= 0.5 + 1e-4 && c.y >= 0.25 - 1e-4));
+    }
+
+    /// v1.1 Track 5: the piglin head's ears hang down and out from the top
+    /// sides at rest, as `PiglinHeadModel`'s do (zRot ±0.7).
+    #[test]
+    fn piglin_ears_hang_from_the_top_sides() {
+        let s = Skull { kind: Kind::Piglin, mount: Mount::Floor(8), powered: false };
+        let q = quads(s, 0.0);
+        let ear = |i: usize| q[i * 6..i * 6 + 6].iter().flat_map(|q| q.corners).collect::<Vec<_>>();
+        for (i, side) in [(4, -1.0f32), (5, 1.0)] {
+            let pts = ear(i);
+            let top = pts.iter().map(|p| p.y).fold(f32::MIN, f32::max);
+            let low = pts.iter().copied().min_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+            // The pivot is 6 px up; the ear stays below its top corner.
+            assert!(top * 16.0 < 7.0, "{top}");
+            // Its lower end swings out past the head's side (5 px).
+            assert!((low.x - 0.5) * 16.0 * side > 5.0, "{low}");
+        }
     }
 
     #[test]
