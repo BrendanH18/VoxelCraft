@@ -1611,6 +1611,33 @@ track's record names what it used, copied below.
 | — | — | 4480–4799, and the new 32 × 32 page | 7. Texture budget (used layers 4480–4731 for the conduit wind's frames 1–21, the 32 × 32 page's first 26 layers for the signs, reached as layer 16384 up (`tex::BIG_BASE`), and 96 item icons appended after the rocket-loaded crossbow (`item::TRACK7_ICONS`); the old 16 × 16 sign layers 4272–4297 are no longer drawn) |
 | 31840–32767 | 2250–2299 | 4800–8191 | Integrator |
 
+### v1.2 track reservations
+
+Reserved on 2026-12-02 when the owner approved the [v1.2 plan](roadmap.md#v12-plan-2026-12-02).
+The v1.1 tracks used block states 31264–31363 only (Track 5), no item
+IDs, texture layers 4480–4731 and the 32 × 32 page's first 26 layers
+(Track 7), so states 31232–31263 and 31364 up (to `STATE_CAPACITY`,
+32768), items 2200 up and layers 4384–4479 and 4732 up are free. The
+rules of the reservations above apply: allocate only inside your row,
+record what you used in your verification record (the integrator copies it
+here), leave the rest unregistered; the integrator makes appended
+orderings (sound cues, particle kinds, entity kinds) contiguous in landing
+order.
+
+| Block states | Item IDs | Texture layers | Track |
+| --- | --- | --- | --- |
+| — | — | — | 1. Illager AI |
+| — | — | — | 2. Other mob AI |
+| — | — | — | 3. Ground movement |
+| — | 2200–2204 | — | 4. Collisions and physics |
+| — | — | — | 5. LAN, controller and respawn |
+| 31776–31903 | 2205–2219 | 4416–4479 | 6. Blocks, storage and villages |
+| — | 2220–2229 | 4732–4799, 32 × 32 page layers 26–41 | 7. Sounds, particles, poses and rules |
+| 31364–31775 | 2230–2239 | 4384–4415 | 8. Block states |
+| — | — | 4800–4831 | 9. Chunk mesh: Biome Blend and quarter light |
+| — | 2240–2244 | 4832–5119, 32 × 32 page layers 42–105 | 10. Textured mob renderer |
+| 31232–31263, 31904–32767 | 2245–2299 | 5120–8191, 32 × 32 page layers 106 up | Integrator |
+
 ## Assessment branch ID reservations
 
 The assessment inspected `main` and retained v0.7 `f5bf0d1` before allocating

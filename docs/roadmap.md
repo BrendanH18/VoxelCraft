@@ -743,6 +743,7 @@ optional for 1.0 unless the owner records a deferral or fidelity exception.
 | v0.18 | Polish and performance | M7: UX, §6 | Typography/contrast, material and mob art, inventory/recipe navigation, HUD/workstations, title/world identity, atmosphere and accessibility ([scope](#v020-scope-presentation-and-performance)); subtitles, asset and sound review in play (including the v0.12 blocks' own sounds), and menu fixes found since v0.11; the 120 FPS gate in every scene, including v0.8's streaming budget (PERF-03), and the performance check for the v0.8 and v0.9 rows, v0.11's menu and title frame-time run and v0.12's `materials` runs, which moved here unverified ([v0.12 profile](verification/2026-10-29-v0.12-finish.md#frame-time)). The per-frame entity model rebuild that profile found was removed on 2026-11-09 ([record](verification/2026-11-09-entity-frame-time.md)); the streaming route's main-thread terrain column rebuilds from mob biome queries were addressed in the [streaming follow-up](verification/2026-11-09-streaming-biomes-and-gen07.md); the remaining tick work and per-frame sign text are still owed, and the gate was to be measured again here (v0.14 passed it on 2026-11-16, [record](verification/2026-11-16-tag-gate-run.md)). The performance runs in this scope moved to v1.0 and were dropped by the owner on 2026-11-27 | Played by the owner (2026-11-25); to be tagged and released without its frame-time runs (owner exception above), which moved to v1.0 with v0.18's unmet exit and were dropped on 2026-11-27. The tag and the published release follow this record's merge. Rows stay Implemented, unverified or Partial. Implemented, unverified (2026-11-24): the owner approved an eleven-track plan ([v0.18 plan](#v018-plan-2026-11-23)); all eleven tracks are merged and integrated, every art round's look approved by the owner and the code reviewed; the owner's play and the frame-time runs remain. Presentation scope expanded by the owner on 2026-11-05. Each release then recorded its own frame-time run ([§6.1](#61-reference-configuration-and-frame-time-gate)), so what stayed here was the final gate (dropped with all release runs on 2026-11-27) |
 | v1.0 | Acceptance | M7 exit, §8 | Every mandatory row Verified; fresh-world and long-session playthroughs; save-compatibility policy; installer and update checks; current stable Java scope reconciled | In progress (2026-11-25): the owner approved a ten-track acceptance build ([v1.0 plan](#v10-plan-2026-11-25)); Java 26.3 is still the current stable release. Implemented, unverified (2026-11-26): all ten tracks and five follow-ups merged and integrated. Played by the owner (2026-11-27), who reported that it plays really well; the frame-time runs were dropped by the owner the same day. The owner chose to close the Partial rows first (2026-11-27); the gap-closing tracks and the final wave (2026-11-27 to 2026-11-28) closed them but BLD-05c, the version is 1.0.0 and the release notes are written ([gap plan](#v10-gap-plan-2026-11-27)). The owner approved the overnight looks and chose to close FE-05 (final Track F11) on 2026-11-28. F11 merged the same day. Played by the owner at `1d3d4b2` (2026-11-29), which verified 18 more rows (21 Verified, 103 Implemented, unverified, 1 Partial); the tag waits on the owner's call on the 103. The owner chose to close them first ([second gap round](#v10-round-2-2026-11-29), 2026-11-29): its 18 tracks and 24 follow-ups merged by 2026-11-30 and the inventory was refreshed (21 Verified, 104 Implemented, unverified, none Partial; 42 rows with nothing open, 62 with items left). Round done. The owner stopped the gap rounds on 2026-11-30: the 62 rows ship as known gaps, with their decisions after 1.0, and the looks are approved; the merge, tag and release wait on the owner's go-ahead |
 | v1.1 | Known gaps, round 1 | Post-1.0 | The known-gap items of the 62 rows `1.0` shipped with that need no owner decision, in seven tracks, and issue [#129](https://github.com/BrendanH18/VoxelCraft/issues/129); a second texture page for 32 × 32 art (decision 9, approved). See the [v1.1 plan](#v11-plan-2026-12-01) | Implemented, unverified (2026-12-02): plan approved by the owner on 2026-12-01; all seven tracks merged and integrated ([integration](#v11-plan-2026-12-01)); 8 of the 62 known-gap rows have nothing open, 54 still name items. New worlds use generation 8; LAN protocol 9. Waits for the owner's play and the looks |
+| v1.2 | Known gaps, round 2 | Post-1.0 | The remaining known-gap items that need no owner decision, and four decisions the owner turned into work: block-state additions (decisions 3, 4 and 10, kelp and cave vine ages), Biome Blend (decision 12), a textured mob renderer (decision 11) and quarter-level smooth lighting (decision 8), in ten tracks. See the [v1.2 plan](#v12-plan-2026-12-02) | In progress (2026-12-02): plan approved by the owner on 2026-12-02 |
 
 Notes:
 
@@ -2720,6 +2721,82 @@ suite on the pull request. Their records:
   (Track 1), rabbit coats and the killer bunny (Track 4), worn and placed
   heads (Track 5), and trims and outlines (Track 3); each record lists its
   captures. Nothing was played on the reference Mac.
+
+<a id="v12-plan-2026-12-02"></a>
+
+**v1.2 plan: known gaps, round 2 (owner, 2026-12-02).** v1.1 waits for
+the owner's play, so v1.2 is built alongside it (§7). The owner approved a
+build that closes the known-gap items the v1.1 round left that need no
+owner decision, and turned four of the open decisions above into work:
+**block-state additions** (decisions 3, 4 and 10, with kelp and cave vine
+ages), **Biome Blend** (decision 12), **a textured mob renderer**
+(decision 11) and **quarter-level smooth lighting** (decision 8).
+Biome Blend and the quarter light levels both change the chunk mesh's quad
+format, so one track takes both. Decisions 1, 2, 5, 6, 7 and 13 to 20
+stay open. Each track works in its own worktree and Boat sandbox, checks
+its items against the Java 26.3 jar with tests and save/reload evidence
+where state is saved, allocates IDs only from its row of the
+[v1.2 reservations](architecture.md#v12-track-reservations), updates the
+rows it touches in the [inventory](requirements.md) with a dated
+2026-12-02 entry and writes a record under `docs/verification/`. A track
+whose change alters generated blocks gates it on generation 9 (new
+worlds), leaving generations 5 to 8 pinned; the integrator bumps the LAN
+protocol once if any track changes what crosses the wire. The integrator
+merges them into one pull request.
+
+1. **Illager AI:** vindicators, pillagers, evokers, illusioners, ravagers
+   and the wandering trader on Java's `GoalSelector` with their target
+   selectors (MOB-02d).
+2. **Other mob AI:** iron golems, guardians, vexes, the wither, shulkers,
+   phantoms, happy ghasts and sulfur cubes on `GoalSelector` (MOB-02d);
+   the breeze's idle stroll (PRO-07).
+3. **Ground movement:** walkers move by Java's `MoveControl` and `travel`
+   rather than the game's continuous ground movement (MOB-02a, MOB-02c,
+   PLY-05a); the bee's 0.98 flight input scale checked against Java
+   (MOB-02b).
+4. **Collisions and physics:** items, orbs, primed TNT, falling blocks and
+   armor stands against boats, shulkers and still happy ghasts, minecarts
+   against pushable entities, falling blocks and projectiles on honey
+   (PLY-02c); the falling block's 600-tick limit and crossing tick
+   (GEN-04c); the fox's chorus teleport height and collisions (MOB-03e);
+   the heavy core's fluid washing and a trident hitting its thrower
+   (PRO-07).
+5. **LAN, controller and respawn:** controller seats' and LAN guests'
+   respawn waits (PLY-03c); the lock message (BLD-05a), sherd sides
+   (BLD-05b), the minecart inside sound (FOO-04b), riding and elytra loops
+   (UX-02) and the drag preview (UX-03c) on LAN guests; the chorus fruit
+   sound at the landing point (UX-02).
+6. **Blocks, storage and villages:** `container_loot` and the open
+   shulker box's outline and support shape (BLD-05a); word-split sign
+   lines (BLD-01a); the wall torch's outline and tilt and the lone bars
+   model (BLD-01c); bells' ceiling and wall attachments (BLD-05c); the
+   active conduit's shell (GEN-05e); every lectern state as the librarian
+   POI (MOB-05a); explosions anger a hive's bees (FOO-01b); shears take
+   gear off mounts (FOO-04c); worn heads on the remaining models and
+   skulls leaving the world (PRO-06); the loom result's framing (AUT-04c);
+   the decorated pot's wobble (BLD-05b).
+7. **Sounds, particles, poses and rules:** UX-02's list (attack sound
+   timing, the dragon's hurt cry, illusioner images, squid ink, splashes
+   for every mob, the spawn egg dispenser event, the sound instance cap);
+   the heavy core's sounds and Wind Burst particles, Java's trident pose
+   (PRO-07); the third-person off-hand swing and bow pose and `itemUsed`'s
+   dip (UX-03c); the held map's sleeve layer (GEN-06); the partial rules
+   `max_entity_cramming`, `mob_griefing` and `show_death_messages`
+   (PLY-03d).
+8. **Block states (decisions 3, 4, 10):** vines on every face combination
+   with Java's spreading and the `spread_vines` rule (UX-01, GEN-02c,
+   PLY-03d); kelp and cave vine ages so shears stop their tips (FOO-02);
+   igloo beds facing as Java's (GEN-05d); snowy podzol and mycelium
+   (MOB-04 enderman placement).
+9. **Chunk mesh: Biome Blend and quarter light (decisions 8, 12):** each
+   biome's Java grass, foliage and water colours blended per block over
+   the Biome Blend radius, with the option (UX-03b) and Java's leaf tint
+   (UX-02); smooth lighting at Java's quarter light levels in a 16-byte
+   quad (ENV-05), with the headless meshing benchmark before and after.
+10. **Textured mob renderer (decision 11):** the details Java paints as
+    textures drawn as textures, starting with the nautilus cut-outs and
+    villager profession clothes (MOB-06), and rabbit coat markings
+    (MOB-03a).
 
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;
