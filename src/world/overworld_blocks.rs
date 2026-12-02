@@ -429,9 +429,10 @@ pub const fn vine(wall: Facing) -> Block {
 /// every property but its shape and support ([`Block::alias`]).
 pub const CEILING_VINE: Block = Block(14214);
 
-/// Any vine: on a wall or under a ceiling.
+/// Any vine: on a wall, under a ceiling or on several faces (v1.2 Track 8,
+/// [`super::vines`]).
 pub fn is_vine(b: Block) -> bool {
-    vine_wall(b).is_some() || b == CEILING_VINE
+    super::vines::is_vine(b)
 }
 
 /// The wall a vine hangs on.
@@ -500,7 +501,8 @@ pub const fn double_of(b: Block) -> Option<(Block, bool)> {
 /// and coral are waterlogged pairs; see `world::waterlog`.
 #[inline]
 pub const fn waterlogged(id: u16) -> bool {
-    matches!(id, 1960..=1964)
+    // v1.2 Track 8: aged kelp heads too.
+    matches!(id, 1960..=1964) || super::plant_ages::is_aged_kelp(id)
 }
 
 const fn all(t: u16) -> [u16; 6] {
@@ -809,8 +811,10 @@ pub fn sheared_drop(b: Block) -> Option<Item> {
     let b = super::model_states::dripleaf_original(b).unwrap_or(b);
     match b.0 {
         1949 | 1952 | 1953 | 1962 | 2030 | 2031 | 2054..=2057 => Some(b.base().into()),
-        // R7c's ceiling vine is Java's vine: shears keep it.
+        // R7c's ceiling vine is Java's vine: shears keep it, and one vine
+        // with several faces (v1.2 Track 8) drops one vine.
         14214 => Some(VINE.into()),
+        id if super::vines::owns(id) => Some(VINE.into()),
         1963 | 1964 => Some(SEAGRASS.into()),
         2049 | 2050 => Some(Block::FERN.into()),
         2051 | 2052 => Some(Block::TALL_GRASS.into()),
@@ -1129,6 +1133,34 @@ pub fn boxes(b: Block) -> Option<&'static [super::shape::Box16]> {
         }
         out
     };
+    // v1.2 Track 8: a vine's plates on each of its faces (`VineBlock`'s
+    // `boxZ(16, 0, 1)` turned to each face, joined), by face mask.
+    static VINE_FACES: [([B; 5], usize); 32] = {
+        let mut out = [([bx([0; 3], [0; 3]); 5], 0); 32];
+        let mut mask = 0;
+        while mask < 32 {
+            let mut n = 0;
+            let mut f = 0;
+            while f < 4 {
+                if mask & (1 << f) != 0 {
+                    out[mask].0[n] = VINES[f][0];
+                    n += 1;
+                }
+                f += 1;
+            }
+            if mask & 16 != 0 {
+                out[mask].0[n] = CEILING_VINE_BOX[0];
+                n += 1;
+            }
+            out[mask].1 = n;
+            mask += 1;
+        }
+        out
+    };
+    if super::vines::owns(b.0) {
+        let (boxes, n) = &VINE_FACES[(b.0 - super::vines::FIRST) as usize];
+        return Some(&boxes[..*n]);
+    }
     Some(match thick_bamboo(b).0 {
         2400..=2415 => &WALL_BUD_BOXES[(b.0 - WALL_BUDS) as usize],
         2054..=2057 => &VINES[(b.0 - 2054) as usize],
@@ -1162,10 +1194,12 @@ pub fn box_layer(b: Block, index: usize) -> Option<u16> {
 
 /// Collision boxes where they differ from [`boxes`]: vines are passable.
 pub fn collision(b: Block) -> Option<&'static [super::shape::Box16]> {
-    match b.0 {
-        2054..=2057 => Some(&[]),
-        _ => boxes(b),
+    // Every vine state, R7c's ceiling vine and v1.2 Track 8's included
+    // (`VineBlock` has `noCollission`).
+    if super::vines::is_vine(b) {
+        return Some(&[]);
     }
+    boxes(b)
 }
 
 /// Height (in 1/16) a low block's top sits under the cell's top.

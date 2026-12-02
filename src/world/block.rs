@@ -1359,8 +1359,19 @@ impl Block {
         // brewing stand with bottles as the empty stand (R6b), a turned
         // dripleaf as the north one (R6c).
         let c = super::model_states::alias(c.0).map_or(c, Block);
-        // A ceiling vine answers as the vine (v1.0 second gap round R7c).
-        let c = if c == super::overworld_blocks::CEILING_VINE { super::overworld_blocks::VINE } else { c };
+        // A ceiling vine answers as the vine (v1.0 second gap round R7c),
+        // and so does a vine with several faces (v1.2 Track 8).
+        let c = if c == super::overworld_blocks::CEILING_VINE || super::vines::owns(c.0) {
+            super::overworld_blocks::VINE
+        } else {
+            c
+        };
+        // v1.2 Track 8: an aged kelp or cave vine head answers as its age-0
+        // state, snowy podzol and mycelium as the plain blocks, and a bed
+        // with its facing as its colour's original half.
+        let c = super::plant_ages::original(c.0).unwrap_or(c);
+        let c = super::snowy::original(c.0).unwrap_or(c);
+        let c = super::bed_facing::original(c.0).unwrap_or(c);
         (c != self).then_some(c)
     }
 
@@ -1469,6 +1480,16 @@ impl Block {
 
     /// [`Block::base`] worked out from the block families.
     fn base_uncached(self) -> Block {
+        // v1.2 Track 8's states: as their originals.
+        if super::vines::owns(self.0) {
+            return super::overworld_blocks::VINE;
+        }
+        if let Some(o) = super::plant_ages::original(self.0)
+            .or_else(|| super::snowy::original(self.0))
+            .or_else(|| super::bed_facing::original(self.0))
+        {
+            return o.base();
+        }
         if let Some(b) = super::trial::base(self) {
             return b;
         }
@@ -2781,6 +2802,10 @@ impl Block {
 
     /// Blocks that placing another block overwrites (air, fluids, grass).
     pub fn is_replaceable(self) -> bool {
+        // v1.2 Track 8: `VineBlock.canBeReplaced`, while a face is free.
+        if super::vines::is_vine(self) {
+            return super::vines::replaceable(self);
+        }
         if let Some(c) = self.alias() {
             return c.is_replaceable();
         }
@@ -3430,6 +3455,28 @@ pub(super) const fn make(id: u16) -> RawBlockInfo {
     if id == super::overworld_blocks::CEILING_VINE.0 {
         return make(super::overworld_blocks::VINE.0);
     }
+    // v1.2 Track 8: vines with several faces are registered as the vine
+    // (their model and shape are their faces'), aged kelp and cave vine
+    // heads as their age-0 states, and beds with a facing as their
+    // colour's original half (their model reads the facing).
+    if super::vines::owns(id) {
+        return make(super::overworld_blocks::VINE.0);
+    }
+    if let Some(o) = super::plant_ages::original(id) {
+        return make(o.0);
+    }
+    if let Some(o) = super::bed_facing::original(id) {
+        return make(o.0);
+    }
+    // Snowy podzol and mycelium: Java's `grass_block_snow` model, drawn as
+    // the snowy grass block is.
+    if let Some(o) = super::snowy::original(id) {
+        let mut raw = make(o.0);
+        let tex = column(tex::SNOWY_GRASS_SIDE, tex::SNOW, tex::DIRT);
+        raw.tex = tex;
+        raw.info.tex = tex;
+        return raw;
+    }
     // A BLD-04f waterlog partner looks and collides like its original.
     let canonical = super::waterlog::canonical(id);
     if canonical != id {
@@ -4007,6 +4054,11 @@ const fn emission_of(i: usize) -> u8 {
             1600..=1687 => super::nether_biome_blocks::emission(i as u16),
             1800 => 10, // crying obsidian
             1900..=2076 | 2400..=2415 => super::overworld_blocks::emission(i as u16),
+            // v1.2 Track 8: aged cave vine heads with berries glow (14).
+            _ if super::plant_ages::owns(i as u16) => match super::plant_ages::original(i as u16) {
+                Some(o) => super::overworld_blocks::emission(o.0),
+                None => 0,
+            },
             _ if super::copper::owns(i as u16) => super::copper::emission(i as u16),
             24576..=28671 => super::colour_blocks::emission(i as u16), // candles
             28672..=29695 => super::utilities::emission(i as u16),
@@ -4264,6 +4316,10 @@ mod tests {
             // `Blocks.BEACON`: `lightLevel(state -> 15)`.
             if block == super::super::beacon::BEACON {
                 return 15;
+            }
+            // `CaveVines.emission(14)` on every age (v1.2 Track 8).
+            if super::super::plant_ages::owns(block.0) {
+                return if super::super::plant_ages::has_berries(block) { 14 } else { 0 };
             }
             // `Blocks.CONDUIT`: `lightLevel(state -> 15)`.
             if super::super::conduit::owns(block.0) {

@@ -1690,7 +1690,18 @@ impl PlayerSession {
         // v1.1 Track 4 (FOO-02): `ShearsItem.useOn`: a weeping or twisting
         // vine's tip below `GrowingPlantHeadBlock.MAX_AGE` goes to it
         // (`getMaxAgeState`), so it never grows again; one point of wear.
-        // (Kelp and cave vine heads have no age state in this engine.)
+        // v1.2 Track 8: kelp and cave vine heads too, keeping a cave vine's
+        // berries.
+        if item == Item::SHEARS
+            && let Some((kind, age)) = crate::world::plant_ages::head(block.canonical())
+            && age < crate::world::plant_ages::MAX_AGE
+            && world.set_block(pos, kind.at(crate::world::plant_ages::MAX_AGE))
+        {
+            if survival && self.inventory.wear(slot, 1) {
+                *tool_broken = Some(item);
+            }
+            return Some(Used::Cropped { cell: pos });
+        }
         if item == Item::SHEARS
             && let Some((vine, Some(age))) = crate::world::nether_biome_blocks::Vine::of(block)
             && age < crate::world::nether_biome_blocks::VINE_MAX_AGE

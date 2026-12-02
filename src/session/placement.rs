@@ -229,7 +229,15 @@ impl PlayerSession {
             {
                 return Err("bed does not fit");
             }
-            (at, Block::colored_bed(color, false), Some((head, Block::colored_bed(color, true))), Kind::Bed)
+            // v1.2 Track 8: both halves keep `BedBlock.FACING`, the way the
+            // player looks (foot to head).
+            let toward = facing.opposite();
+            (
+                at,
+                crate::world::bed_facing::bed(color, false, toward),
+                Some((head, crate::world::bed_facing::bed(color, true, toward))),
+                Kind::Bed,
+            )
         } else if held.item.places() == Some(straw_bed::ITEM_BLOCK) {
             // `AbstractBedBlock.getStateForPlacement` and `setPlacedBy`: the
             // head goes the way the player looks; beds need no support.
@@ -316,7 +324,16 @@ impl PlayerSession {
                 } else {
                     // Levers, buttons, grindstones, lanterns and redstone torches
                     // follow Java's nearest-looking-direction rules.
-                    let block = if let Some(placed) =
+                    let block = if let Some(placed) = crate::world::vines::placed(
+                        raw,
+                        at,
+                        crate::world::vines::looking_directions(ctx.look, ctx.face, at == ctx.clicked),
+                        |c| world.get_block(c),
+                    ) {
+                        // v1.2 Track 8: a vine takes the first free face
+                        // with support, on a vine already there too.
+                        placed.ok_or("block cannot survive here")?
+                    } else if let Some(placed) =
                         crate::world::cave_blocks::placed(raw, at, ctx.look, |c| world.get_block(c))
                     {
                         // Glow lichen and sculk veins take a face (`MultifaceBlock`).
@@ -456,6 +473,12 @@ impl PlayerSession {
         block = watered(world, cell, block);
         let partner = partner.map(|(at, b)| (at, watered(world, at, b)));
         block = crate::world::wall_states::reshaped(block, |d| world.get_block(cell + d).unwrap_or(Block::AIR));
+        // v1.2 Track 8: `SnowyBlock.getStateForPlacement`: grass, podzol and
+        // mycelium placed under `#snow` are snowy.
+        if crate::world::snowy::snowy_of(block).is_some() {
+            let snow = world.get_block(cell + IVec3::Y).is_some_and(crate::world::snowy::snow_above);
+            block = crate::world::snowy::with_snowy(block, snow);
+        }
         // Complete validation before rolling vine age or changing neighbor/drop rules.
         block = world.placed_vine_age(cell, block)?;
         // v1.0 second gap round R15: `RepeaterBlock.getStateForPlacement`'s lock.

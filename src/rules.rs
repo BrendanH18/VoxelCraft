@@ -251,7 +251,7 @@ pub const JAVA_RULES: [RuleDef; 59] = [
     boolean("spawn_wandering_traders", "doTraderSpawning", true, I),
     boolean("spawn_wardens", "doWardenSpawning", true, I),
     boolean("spectators_generate_chunks", "spectatorsGenerateChunks", true, M("v0.13")),
-    boolean("spread_vines", "doVinesSpread", true, M("v0.13")),
+    boolean("spread_vines", "doVinesSpread", true, I),
     boolean("tnt_explodes", "tntExplodes", true, I),
     boolean("tnt_explosion_drop_decay", "tntExplosionDropDecay", false, I),
     boolean("universal_anger", "universalAnger", false, I),
@@ -505,6 +505,7 @@ impl GameRules {
             max_snow_accumulation_height: self.int("max_snow_accumulation_height") as u8,
             spawn_wardens: self.bool("spawn_wardens"),
             entity_drops: self.bool("entity_drops"),
+            spread_vines: self.bool("spread_vines"),
         }
     }
 
@@ -1059,6 +1060,7 @@ mod tests {
         rules.set("water_source_conversion", "false").unwrap();
         rules.set("lava_source_conversion", "true").unwrap();
         rules.set("fire_spread_radius_around_player", "16").unwrap();
+        rules.set("spread_vines", "false").unwrap();
         assert_eq!(
             rules.world_rules(),
             crate::world::WorldRules {
@@ -1070,6 +1072,7 @@ mod tests {
                 max_snow_accumulation_height: 1,
                 spawn_wardens: true,
                 entity_drops: true,
+                spread_vines: false,
             }
         );
     }

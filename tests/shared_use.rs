@@ -437,3 +437,43 @@ fn shears_stop_a_vine_tip_growing() {
         assert_eq!(w.get_block(WALL), Some(vine.plant()));
     }
 }
+
+/// v1.2 Track 8 (FOO-02): `ShearsItem.useOn` on a cave vine tip below age
+/// 25 sets it to 25, keeping its berries, for one point of wear; the tip
+/// at 25 and the body aren't a shears use. A tip at 25 never random-ticks.
+#[test]
+fn shears_stop_a_cave_vine_tip_growing() {
+    use voxelcraft::world::plant_ages::{Head, MAX_AGE, ticks};
+    for berries in [false, true] {
+        let kind = Head::CaveVines { berries };
+        let (mut w, mut s, mut e) = scene(Some(Item::SHEARS));
+        w.set_block(WALL + IVec3::Y, Block::STONE);
+        w.set_block(WALL, kind.at(4));
+        assert_eq!(w.get_block(WALL), Some(kind.at(4)));
+        assert_eq!(s.block_hit(&w).map(|h| h.cell), Some(WALL), "the tip is under the crosshair");
+        // With berries, the use picks them first (`CaveVines.use` as
+        // `useWithoutItem`), keeping the tip's age.
+        let kind = if berries {
+            assert_eq!(use_held(&mut s, &mut w, &mut e, false), Some(Used::Harvested { cell: WALL }));
+            assert_eq!(w.get_block(WALL), Some(Head::CaveVines { berries: false }.at(4)));
+            Head::CaveVines { berries: false }
+        } else {
+            kind
+        };
+        assert_eq!(use_held(&mut s, &mut w, &mut e, false), Some(Used::Cropped { cell: WALL }));
+        assert_eq!(w.get_block(WALL), Some(kind.at(MAX_AGE)));
+        assert!(!ticks(kind.at(MAX_AGE)));
+        assert_eq!(s.inventory.get(0).unwrap().damage, 1);
+        let again = |s: &mut PlayerSession, w: &mut World, e: &mut Entities| {
+            s.use_held(0, w, e, &UseContext { sneaking: false, others: &[] }).ok().flatten().map(|u| u.used)
+        };
+        assert_ne!(again(&mut s, &mut w, &mut e), Some(Used::Cropped { cell: WALL }), "already grown");
+        assert_eq!(s.inventory.get(0).unwrap().damage, 1);
+        // A body, with its tip below it.
+        w.set_block(WALL - IVec3::Y, kind.at(3));
+        w.set_block(WALL, kind.body());
+        assert_eq!(w.get_block(WALL), Some(kind.body()));
+        assert_ne!(again(&mut s, &mut w, &mut e), Some(Used::Cropped { cell: WALL }), "the body");
+        assert_eq!(w.get_block(WALL), Some(kind.body()));
+    }
+}

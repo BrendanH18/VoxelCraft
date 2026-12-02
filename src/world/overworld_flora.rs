@@ -11,10 +11,6 @@ use super::overworld_blocks::{self as ob, Thickness};
 use crate::inventory::Stack;
 use crate::item::Item;
 
-/// Java's kelp and cave vine heads stop growing at age 25; this engine
-/// keeps no age, so heads stop with this chance per growth tick instead.
-const HEAD_STOP: u64 = 26;
-
 /// A live coral plant or fan, with or without water.
 pub(super) fn live_coral_plant(b: Block) -> bool {
     matches!(ob::coral_of(b.canonical()), Some((1 | 2, _, false)))
@@ -36,6 +32,13 @@ impl World {
         // their water through these changes and leaves it when they go.
         for q in [p, p - IVec3::Y, p + IVec3::Y, p + IVec3::X, p - IVec3::X, p + IVec3::Z, p - IVec3::Z] {
             let Some(b) = self.get_block(q).map(Block::canonical) else { continue };
+            // v1.2 Track 8: vines follow `VineBlock.updateShape`
+            // (`World::update_vines`); aged kelp and cave vine heads the
+            // rules of their age-0 states.
+            if super::vines::is_vine(b) {
+                continue;
+            }
+            let b = super::plant_ages::plain(b);
             let b = if super::utilities::dripleaf_of(b).is_some() { ob::BIG_DRIPLEAF } else { b };
             // A turned stem or small dripleaf by the north one's (R6c).
             let b = super::model_states::dripleaf_original(b).unwrap_or(b);
@@ -47,12 +50,14 @@ impl World {
                 && ob::bud_facing(b).is_none()
                 && super::gen5_blocks::spike_of(b).is_none()
                 && super::gen5_blocks::shelf_of(b).is_none()
-                && b != ob::CEILING_VINE
             {
                 continue;
             }
             // Ceiling plants: the whole run below drops when unsupported.
-            if let Some(false) = self.get_block(q + IVec3::Y).and_then(|above| ob::hangs_from(b, above.canonical())) {
+            if let Some(false) = self
+                .get_block(q + IVec3::Y)
+                .and_then(|above| ob::hangs_from(b, super::plant_ages::plain(above.canonical())))
+            {
                 // Stalactites fall instead (`PointedDripstoneBlock.tick`).
                 // v0.16 Track D: sulfur spikes are `SpeleothemBlock`s too.
                 if matches!(ob::dripstone_of(b), Some((true, _)))
@@ -62,8 +67,10 @@ impl World {
                     continue;
                 }
                 let mut at = q;
-                while let Some(h) =
-                    self.get_block(at).map(Block::canonical).filter(|h| ob::hangs_from(*h, Block::STONE).is_some())
+                while let Some(h) = self
+                    .get_block(at)
+                    .map(|h| super::plant_ages::plain(h.canonical()))
+                    .filter(|h| ob::hangs_from(*h, Block::STONE).is_some())
                 {
                     self.edit(at, Block::AIR, true);
                     self.spill_block(at, h);
@@ -124,19 +131,39 @@ impl World {
             self.fix_dripleaf(q);
             return;
         }
+        // v1.2 Track 8: kelp and cave vines keep their heads' ages. A head
+        // with more of its plant ahead becomes the body
+        // (`GrowingPlantHeadBlock.updateShape`, cave vines keeping their
+        // berries); a body with none ahead becomes a head of a random age
+        // below 25 (`GrowingPlantBodyBlock.updateShape`'s
+        // `getStateForPlacement(RandomSource)`).
+        let kelp = super::plant_ages::is_kelp(b);
+        if kelp || super::plant_ages::is_cave_vines(b) {
+            use super::plant_ages::{Head, MAX_AGE, head, is_cave_vines, is_kelp};
+            let Some(raw) = self.get_block(q).map(Block::canonical) else { return };
+            let (same, grows): (fn(Block) -> bool, IVec3) =
+                if kelp { (is_kelp, IVec3::Y) } else { (is_cave_vines, IVec3::NEG_Y) };
+            let continues = self.get_block(q + grows).map(Block::canonical).is_some_and(same);
+            match head(raw) {
+                Some((kind, _)) if continues => {
+                    self.edit(q, kind.body(), true);
+                }
+                None if !continues => {
+                    let kind = if kelp {
+                        Head::Kelp
+                    } else {
+                        Head::CaveVines { berries: super::plant_ages::has_berries(raw) }
+                    };
+                    let age = (self.roll() % u64::from(MAX_AGE)) as u8;
+                    self.edit(q, kind.at(age), true);
+                }
+                _ => {}
+            }
+            return;
+        }
         let (head, stem, grows) = match b {
-            ob::KELP | ob::KELP_PLANT => (ob::KELP, ob::KELP_PLANT, IVec3::Y),
             ob::PALE_HANGING_MOSS_TIP | ob::PALE_HANGING_MOSS => {
                 (ob::PALE_HANGING_MOSS_TIP, ob::PALE_HANGING_MOSS, IVec3::NEG_Y)
-            }
-            b if matches!(b.0, 1944..=1947) => {
-                let lit = matches!(b.0, 1945 | 1947);
-                let continues = self.get_block(q - IVec3::Y).is_some_and(|n| matches!(n.canonical().0, 1944..=1947));
-                let want = Block(if continues { 1946 } else { 1944 } + lit as u16);
-                if want != b {
-                    self.edit(q, want, true);
-                }
-                return;
             }
             _ => return,
         };
@@ -211,31 +238,15 @@ impl World {
     /// Random-tick growth for this module's plants. Returns whether `b`
     /// belongs here.
     pub(super) fn tick_overworld_flora(&mut self, p: IVec3, b: Block) -> bool {
+        // v1.2 Track 8: kelp and cave vine heads of every age.
+        if let Some((kind, age)) = super::plant_ages::head(b.canonical()) {
+            self.tick_growing_head(p, kind, age);
+            return true;
+        }
         let b = ob::thick_bamboo(b.canonical());
         match b.0 {
             2160..=2163 => {
                 self.edit(p, ob::hanging_propagule(ob::propagule_age(b).unwrap() + 1), true);
-            }
-            // Kelp grows up through water, 14% of ticks (Java's 0.14).
-            1960 => {
-                if self.roll() % 100 < 14
-                    && self.get_block(p + IVec3::Y) == Some(Block::WATER)
-                    && !self.one_in(HEAD_STOP)
-                {
-                    self.edit(p + IVec3::Y, ob::KELP, true);
-                    self.edit(p, ob::KELP_PLANT, true);
-                }
-            }
-            // Cave vines grow down 10% of ticks; new heads bear berries 11% of the time.
-            1944 | 1945 => {
-                if self.roll().is_multiple_of(10)
-                    && self.get_block(p - IVec3::Y) == Some(Block::AIR)
-                    && !self.one_in(HEAD_STOP)
-                {
-                    let lit = self.roll() % 100 < 11;
-                    self.edit(p - IVec3::Y, if lit { ob::CAVE_VINES_LIT } else { ob::CAVE_VINES }, true);
-                    self.edit(p, if b.0 == 1945 { ob::CAVE_VINES_PLANT_LIT } else { ob::CAVE_VINES_PLANT }, true);
-                }
             }
             // Sweet berry bushes age 20% of ticks in light 9 or more in the cell above.
             2058..=2060 => {
@@ -304,8 +315,9 @@ impl World {
                     self.edit(p, ob::coral(kind, colour, true), true);
                 }
             }
-            // Mycelium is a `SpreadingSnowyBlock` like grass.
-            1903 => self.tick_spreader(p, ob::MYCELIUM),
+            // Mycelium is a `SpreadingSnowyBlock` like grass (snowy too,
+            // v1.2 Track 8).
+            1903 | 31472 => self.tick_spreader(p, ob::MYCELIUM),
             // Java: three random-tick stages, always progressing in the
             // narrow pre-dawn window (21600..22560), otherwise 1/500.
             1976..=1979 | 2150..=2157 => {
@@ -388,6 +400,10 @@ impl World {
 
     /// Bone meal on one of this module's blocks (`None`: not ours).
     pub(super) fn overworld_bone_meal(&mut self, p: IVec3, b: Block) -> Option<bool> {
+        // v1.2 Track 8: kelp and cave vines by their ages.
+        if let Some(used) = self.growing_plant_bone_meal(p, b.canonical()) {
+            return Some(used);
+        }
         let (real, b) = (b, ob::thick_bamboo(b.canonical()));
         // A big dripleaf facing or tilted any way grows like the plain one.
         let b = if super::utilities::dripleaf_of(b).is_some() { ob::BIG_DRIPLEAF } else { b };
@@ -429,25 +445,6 @@ impl World {
                 }
                 true
             }
-            // Kelp and cave vines grow; cave vines also ripen.
-            1960 | 1961 => {
-                let mut top = p;
-                while self.get_block(top + IVec3::Y).is_some_and(|q| q == ob::KELP || q == ob::KELP_PLANT) {
-                    top += IVec3::Y;
-                }
-                if self.get_block(top + IVec3::Y) == Some(Block::WATER) {
-                    self.edit(top + IVec3::Y, ob::KELP, true);
-                    self.edit(top, ob::KELP_PLANT, true);
-                    true
-                } else {
-                    false
-                }
-            }
-            1944 | 1946 => {
-                self.edit(p, Block(b.0 + 1), true);
-                true
-            }
-            1945 | 1947 => false,
             // Seagrass becomes tall seagrass if there is water above.
             1962 => {
                 if self.get_block(p + IVec3::Y) == Some(Block::WATER) {
@@ -554,9 +551,11 @@ impl World {
                 self.edit(p, ob::berry_bush(1), true);
                 true
             }
-            1945 | 1947 => {
+            // `CaveVines.use`: the berries come off; a head keeps its age
+            // (v1.2 Track 8).
+            _ if super::plant_ages::has_berries(b) => {
                 self.pop_resource(p, Stack::new(Item::GLOW_BERRIES, 1));
-                self.edit(p, Block(b.0 - 1), true);
+                self.edit(p, super::plant_ages::with_berries(b, false).unwrap_or(b), true);
                 true
             }
             _ => false,
@@ -685,9 +684,13 @@ impl World {
     /// plants need a ceiling, wall plants a wall, waterlogged plants water.
     pub fn overworld_placement_ok(&self, at: IVec3, block: Block) -> Option<bool> {
         let block = block.canonical();
+        // v1.2 Track 8: `VineBlock.canSurvive`, a face keeping its support.
+        if let Some(mask) = super::vines::faces(block) {
+            return Some(super::vines::survives(mask, &|o| self.get_block(at + o)));
+        }
         // A turned small dripleaf places as the north one (R6c).
         let block = super::model_states::dripleaf_original(block).unwrap_or(block);
-        if !(ob::FIRST..=ob::LAST).contains(&block.0) && ob::bud_facing(block).is_none() && block != ob::CEILING_VINE {
+        if !(ob::FIRST..=ob::LAST).contains(&block.0) && ob::bud_facing(block).is_none() {
             return None;
         }
         // Kelp and seagrass need a water source (`KelpBlock`/`SeagrassBlock`

@@ -320,6 +320,10 @@ impl Level for Overlay<'_, '_> {
             None => h,
         }
     }
+
+    fn generation(&self) -> crate::world::terrain::Generation {
+        self.base.g.generation
+    }
 }
 
 /// R7c: a placed feature's run in one Java chunk's decoration: its
@@ -585,6 +589,10 @@ impl Level for Scratch<'_, '_> {
 
     fn heightmap(&mut self, kind: &str, x: i32, z: i32) -> i32 {
         self.base.heightmap(kind, x, z)
+    }
+
+    fn generation(&self) -> crate::world::terrain::Generation {
+        self.base.g.generation
     }
 }
 

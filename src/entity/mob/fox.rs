@@ -900,7 +900,9 @@ impl Mob {
             events.push(EntityEvent::DropEquipment { stack: Stack::new(Item::GLOW_BERRIES, 1), pos });
             let cue = crate::event_cues::Cue::CaveVinesPickBerries;
             events.push(EntityEvent::Sound { sound: MobSound::Event(cue), pos });
-            events.push(EntityEvent::AnimalBlock { cell, from: b, to: Block(b.0 - 1), by: Some(self.uid) });
+            // v1.2 Track 8: a head keeps its age.
+            let to = crate::world::plant_ages::with_berries(b, false).unwrap_or(b);
+            events.push(EntityEvent::AnimalBlock { cell, from: b, to, by: Some(self.uid) });
         }
     }
 
@@ -934,10 +936,10 @@ impl Mob {
     }
 }
 
-/// `CaveVines.hasGlowBerries`: the two cave vine states with berries.
+/// `CaveVines.hasGlowBerries`: the cave vine states with berries (heads
+/// of every age, v1.2 Track 8).
 fn glow_berries(b: Block) -> bool {
-    use crate::world::overworld_blocks as ob;
-    b == ob::CAVE_VINES_LIT || b == ob::CAVE_VINES_PLANT_LIT
+    crate::world::plant_ages::has_berries(b)
 }
 
 /// `FoxEatBerriesGoal.isValidTarget`: a sweet berry bush of age 2 or more,

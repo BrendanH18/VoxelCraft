@@ -1014,12 +1014,17 @@ pub const LEVEL_XP: [u16; 5] = [0, 10, 70, 150, 250];
 /// the body stretches toward the foot (Java's `SLEEPING` pose; the renderer lays the head
 /// toward the pillow). `None` if the bed's foot half cannot be found.
 fn bed_pose<W: MobWorld + ?Sized>(world: &W, head: IVec3) -> Option<(DVec3, f32)> {
-    let color = world.block(head)?.bed_color()?;
-    let foot = crate::world::block::Block::colored_bed(color, false);
-    let toward = crate::world::block::Facing::ALL
-        .into_iter()
-        .map(crate::world::block::Facing::offset)
-        .find(|o| o.y == 0 && world.block(head + *o) == Some(foot))?;
+    let half = world.block(head)?;
+    let color = half.bed_color()?;
+    // v1.2 Track 8: either foot state of the colour (facing kept or not).
+    let is_foot = |b: crate::world::block::Block| b.bed_color() == Some(color) && !b.is_bed_head();
+    let toward = match crate::world::bed_facing::facing(half) {
+        Some(f) => Some(-f.offset()).filter(|o| world.block(head + *o).is_some_and(is_foot)),
+        None => crate::world::block::Facing::ALL
+            .into_iter()
+            .map(crate::world::block::Facing::offset)
+            .find(|o| o.y == 0 && world.block(head + *o).is_some_and(is_foot)),
+    }?;
     let at = DVec3::new(
         head.x as f64 + 0.5,
         head.y as f64 + crate::world::block::Block::BED_FOOT.height(),

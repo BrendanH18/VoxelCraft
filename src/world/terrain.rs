@@ -1656,6 +1656,12 @@ impl Generator {
                     blocks[index(x, y, z)] = Block::ICE;
                 } else if b.is_opaque() || b.is_leaves() {
                     blocks[index(x, y + 1, z)] = ob::SNOW_LAYER;
+                    // `SnowAndFreezeFeature`: a block below with `snowy`
+                    // takes it (grass, podzol, mycelium; generation 9,
+                    // v1.2 Track 8).
+                    if self.generation >= Generation::V9 {
+                        blocks[index(x, y, z)] = super::snowy::with_snowy(b, true);
+                    }
                 }
             }
         }

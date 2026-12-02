@@ -409,7 +409,7 @@ pub(super) const COCOA: [&[ModelFace]; 12] = [
     // age=2,facing=west
     &[mf(2, [1, 12, 4], [9, 12, 12], 6, [12, 9], 0, 6, false), mf(3, [1, 3, 4], [9, 3, 12], 5, [12, 15], 0, 6, false), mf(0, [9, 3, 4], [9, 12, 12], 0, [4, 0], 0, 6, false), mf(1, [1, 3, 4], [1, 12, 12], 0, [4, 0], 0, 6, false), mf(5, [1, 3, 4], [9, 12, 4], 0, [1, 0], 0, 6, false), mf(4, [1, 3, 12], [9, 12, 12], 0, [7, 0], 0, 6, false), mf(4, [0, 12, 8], [4, 16, 8], 1, [0, 0], 0, 6, false), mf(5, [0, 12, 8], [4, 16, 8], 0, [0, 0], 0, 6, false)],
 ];
-pub(super) static JAVA_FACES: [JFace; 4204] = [
+pub(super) static JAVA_FACES: [JFace; 4206] = [
     jf([[512, 0, 3584], [512, 0, 512], [3584, 0, 512], [3584, 0, 3584]], [[3584, 3584], [3584, 512], [512, 512], [512, 3584]], 3, 3, 3, 0, 0),
     jf([[512, 1024, 512], [512, 1024, 3584], [3584, 1024, 3584], [3584, 1024, 512]], [[3584, 3584], [3584, 512], [512, 512], [512, 3584]], 2, 2, 6, 0, 0),
     jf([[3584, 1024, 512], [3584, 0, 512], [512, 0, 512], [512, 1024, 512]], [[512, 3072], [512, 4096], [3584, 4096], [3584, 3072]], 5, 5, 6, 0, 0),
@@ -4614,6 +4614,8 @@ pub(super) static JAVA_FACES: [JFace; 4204] = [
     jf([[256, 4096, 512], [256, 0, 512], [256, 0, 3584], [256, 4096, 3584]], [[0, 0], [0, 4096], [3072, 4096], [3072, 0]], 1, 1, 6, 3, 0),
     jf([[256, 4096, 512], [256, 4096, 3584], [3840, 4096, 3584], [3840, 4096, 512]], [[0, 0], [0, 3072], [3584, 3072], [3584, 0]], 2, 2, 2, 4, 0),
     jf([[256, 0, 3584], [256, 0, 512], [3840, 0, 512], [3840, 0, 3584]], [[0, 0], [0, 3072], [3584, 3072], [3584, 0]], 3, 3, 3, 5, 0),
+    jf([[0, 3891, 0], [0, 3891, 4096], [4096, 3891, 4096], [4096, 3891, 0]], [[4096, 0], [4096, 4096], [0, 4096], [0, 0]], 2, 2, 6, 0, 2),
+    jf([[0, 3891, 4096], [0, 3891, 0], [4096, 3891, 0], [4096, 3891, 4096]], [[0, 0], [0, 4096], [4096, 4096], [4096, 0]], 3, 2, 6, 0, 2),
 ];
 pub(super) const J_ANVILS: [&[u16]; 4] = [
     // facing=south
@@ -5806,4 +5808,70 @@ pub(super) const J_SNIFFER_EGGS: [&[u16]; 3] = [
     &[4198, 4199, 4200, 4201, 4202, 4203],
     // hatch=2
     &[4198, 4199, 4200, 4201, 4202, 4203],
+];
+pub(super) const J_VINE_STATES: [&[u16]; 32] = [
+    // north=false,east=false,south=false,west=false,up=false
+    &[3617, 3618, 3619, 3620, 3615, 3616, 3621, 3622, 4204, 4205],
+    // north=false,east=false,south=true,west=false,up=false
+    &[3615, 3616],
+    // north=true,east=false,south=false,west=false,up=false
+    &[3617, 3618],
+    // north=true,east=false,south=true,west=false,up=false
+    &[3617, 3618, 3615, 3616],
+    // north=false,east=true,south=false,west=false,up=false
+    &[3619, 3620],
+    // north=false,east=true,south=true,west=false,up=false
+    &[3619, 3620, 3615, 3616],
+    // north=true,east=true,south=false,west=false,up=false
+    &[3617, 3618, 3619, 3620],
+    // north=true,east=true,south=true,west=false,up=false
+    &[3617, 3618, 3619, 3620, 3615, 3616],
+    // north=false,east=false,south=false,west=true,up=false
+    &[3621, 3622],
+    // north=false,east=false,south=true,west=true,up=false
+    &[3615, 3616, 3621, 3622],
+    // north=true,east=false,south=false,west=true,up=false
+    &[3617, 3618, 3621, 3622],
+    // north=true,east=false,south=true,west=true,up=false
+    &[3617, 3618, 3615, 3616, 3621, 3622],
+    // north=false,east=true,south=false,west=true,up=false
+    &[3619, 3620, 3621, 3622],
+    // north=false,east=true,south=true,west=true,up=false
+    &[3619, 3620, 3615, 3616, 3621, 3622],
+    // north=true,east=true,south=false,west=true,up=false
+    &[3617, 3618, 3619, 3620, 3621, 3622],
+    // north=true,east=true,south=true,west=true,up=false
+    &[3617, 3618, 3619, 3620, 3615, 3616, 3621, 3622],
+    // north=false,east=false,south=false,west=false,up=true
+    &[4204, 4205],
+    // north=false,east=false,south=true,west=false,up=true
+    &[3615, 3616, 4204, 4205],
+    // north=true,east=false,south=false,west=false,up=true
+    &[3617, 3618, 4204, 4205],
+    // north=true,east=false,south=true,west=false,up=true
+    &[3617, 3618, 3615, 3616, 4204, 4205],
+    // north=false,east=true,south=false,west=false,up=true
+    &[3619, 3620, 4204, 4205],
+    // north=false,east=true,south=true,west=false,up=true
+    &[3619, 3620, 3615, 3616, 4204, 4205],
+    // north=true,east=true,south=false,west=false,up=true
+    &[3617, 3618, 3619, 3620, 4204, 4205],
+    // north=true,east=true,south=true,west=false,up=true
+    &[3617, 3618, 3619, 3620, 3615, 3616, 4204, 4205],
+    // north=false,east=false,south=false,west=true,up=true
+    &[3621, 3622, 4204, 4205],
+    // north=false,east=false,south=true,west=true,up=true
+    &[3615, 3616, 3621, 3622, 4204, 4205],
+    // north=true,east=false,south=false,west=true,up=true
+    &[3617, 3618, 3621, 3622, 4204, 4205],
+    // north=true,east=false,south=true,west=true,up=true
+    &[3617, 3618, 3615, 3616, 3621, 3622, 4204, 4205],
+    // north=false,east=true,south=false,west=true,up=true
+    &[3619, 3620, 3621, 3622, 4204, 4205],
+    // north=false,east=true,south=true,west=true,up=true
+    &[3619, 3620, 3615, 3616, 3621, 3622, 4204, 4205],
+    // north=true,east=true,south=false,west=true,up=true
+    &[3617, 3618, 3619, 3620, 3621, 3622, 4204, 4205],
+    // north=true,east=true,south=true,west=true,up=true
+    &[3617, 3618, 3619, 3620, 3615, 3616, 3621, 3622, 4204, 4205],
 ];

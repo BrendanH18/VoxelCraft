@@ -151,6 +151,13 @@ pub trait Level {
         let _ = kind;
         self.ground_top(x, z)
     }
+    /// v1.2 Track 8: the world generation placing the feature, for the
+    /// changes later generations make (kelp and cave vine ages and vines
+    /// on leaves from generation 9). Features placed while the game runs
+    /// (saplings, bone meal) are the latest's.
+    fn generation(&self) -> crate::world::terrain::Generation {
+        crate::world::terrain::Generation::LATEST
+    }
 }
 
 /// Java's `BlockState.isAir`.
@@ -440,7 +447,7 @@ pub fn provide(v: &Value, level: &mut dyn Level, rng: &mut Rng, p: IVec3) -> Opt
         "randomized_int" => {
             let b = provide(&v["source"], level, rng, p)?;
             let n = int(&v["values"], rng);
-            Some(with_int(b, v["property"].as_str().unwrap_or(""), n))
+            Some(with_int(b, v["property"].as_str().unwrap_or(""), n, level.generation()))
         }
         "random_block" => {
             // A random member of a tag or list.
@@ -498,14 +505,22 @@ fn fixture_tag_ids(tag: &str) -> Vec<String> {
 
 /// `b` with an integer property set (the ages and counts the providers
 /// randomise).
-fn with_int(b: Block, property: &str, n: i32) -> Block {
+fn with_int(b: Block, property: &str, n: i32, generation: crate::world::terrain::Generation) -> Block {
     match property {
         "pickles" if ob::pickle_count(b.canonical()).is_some() => {
             let wet = b.is_waterlogged();
             ob::sea_pickles(n.clamp(1, 4) as u8).with_water(wet)
         }
         "age" if ob::propagule_age(b.canonical()).is_some() => ob::hanging_propagule(n.clamp(0, 4) as u8),
-        // The kelp's and cave vines' ages only time their growth here.
+        // v1.2 Track 8: kelp's (20-23) and cave vine heads' (23-25) ages
+        // from generation 9; earlier generations keep the age-0 states
+        // (the draw is made either way).
+        "age"
+            if generation >= crate::world::terrain::Generation::V9
+                && let Some((kind, _)) = super::plant_ages::head(b.canonical()) =>
+        {
+            kind.at(n.clamp(0, i32::from(super::plant_ages::MAX_AGE)) as u8)
+        }
         _ => b,
     }
 }
@@ -580,11 +595,13 @@ pub fn survives(b: Block, level: &mut dyn Level, p: IVec3) -> bool {
     // Turned dripleaves as the north ones (R6c).
     let c = super::model_states::dripleaf_original(c).unwrap_or(c);
     let c = if super::utilities::dripleaf_of(c).is_some() { ob::BIG_DRIPLEAF } else { c };
+    // v1.2 Track 8: aged kelp and cave vine heads as their age-0 states.
+    let c = super::plant_ages::plain(c);
     let below = level.get(p - IVec3::Y);
     let above = level.get(p + IVec3::Y);
     if c == ob::CAVE_VINES || c == ob::CAVE_VINES_LIT || c == ob::CAVE_VINES_PLANT || c == ob::CAVE_VINES_PLANT_LIT {
         // `GrowingPlantHeadBlock`: hangs from a sturdy ceiling or more vine.
-        let a = above.canonical();
+        let a = super::plant_ages::plain(above.canonical());
         return sturdy(above, IVec3::NEG_Y)
             || [ob::CAVE_VINES, ob::CAVE_VINES_LIT, ob::CAVE_VINES_PLANT, ob::CAVE_VINES_PLANT_LIT].contains(&a);
     }
