@@ -138,6 +138,31 @@ impl Sculk {
         }
     }
 
+    /// v1.1 Track 6 (AUT-01b): `Projectile.onHit` for an entity hit:
+    /// `projectile_land` at the hit location, naming no block. Takes the
+    /// [`super::EntityEvent::ProjectileLanded`] markers the projectile's
+    /// update pushed from `from` on, posts each and returns how many there
+    /// were (a piercing arrow or llama spit can hit several a tick).
+    pub fn land_on_entities(
+        &mut self,
+        events: &mut Vec<super::EntityEvent>,
+        from: usize,
+        source: EventSource,
+    ) -> usize {
+        let mut landed = 0;
+        let mut i = from.min(events.len());
+        while i < events.len() {
+            if let super::EntityEvent::ProjectileLanded { pos } = events[i] {
+                events.remove(i);
+                self.post(pos, GameEvent::ProjectileLand, source, None);
+                landed += 1;
+            } else {
+                i += 1;
+            }
+        }
+        landed
+    }
+
     /// A loaded catalyst within its 8-block listener radius of `pos`.
     pub fn catalyst_near(&self, pos: DVec3) -> bool {
         let cell = pos.floor().as_ivec3();

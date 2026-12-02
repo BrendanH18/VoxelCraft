@@ -408,6 +408,9 @@ impl Arrow {
                         && mob.is_none_or(|(_, m)| t < m)
                         && boss_hit.as_ref().is_none_or(|(_, b)| t < *b)
                     {
+                        // v1.1 Track 6 (AUT-01b): `onHit` posts at the hit
+                        // location whatever `onHitEntity` makes of it.
+                        events.push(landed(from + step * t));
                         if o.mob_proof && self.shooter.is_some() {
                             // `hurtOrSimulate` refused: the arrow bounces back off it
                             // (`deflect(REVERSE, .., 0.2)`, a tenth of its speed), from
@@ -450,9 +453,10 @@ impl Arrow {
                         }
                         break 'hit;
                     }
-                    if let Some((hit, _)) = boss_hit.filter(|&(_, t)| mob.is_none_or(|(_, m)| t < m))
+                    if let Some((hit, t)) = boss_hit.filter(|&(_, t)| mob.is_none_or(|(_, m)| t < m))
                         && let Some(boss) = boss.as_deref_mut()
                     {
+                        events.push(landed(from + step * t));
                         let mut damage =
                             (self.vel.length() / BOW_SPEED * BOW_DAMAGE * self.power_factor()).ceil() as f32;
                         if self.critical {
@@ -486,8 +490,13 @@ impl Arrow {
                         self.pos = from;
                         return self.bounce(rng, events);
                     }
-                    if let Some((i, _)) = mob {
+                    if let Some((i, t)) = mob {
                         let mob = &mut mobs[i];
+                        // `hitTargetOrDeflectSelf`: a deflecting breeze
+                        // takes no `onHit`, so posts nothing.
+                        if mob.kind != super::MobKind::Breeze {
+                            events.push(landed(from + step * t));
+                        }
                         if self.from_player
                             && mob.allay.as_ref().is_some_and(|s| s.player == self.owner && self.owner.is_some())
                         {
@@ -649,6 +658,8 @@ impl Arrow {
                     && t.contains(self.pos)
                     && !(self.from_player && Some(t.id) == self.owner)
             }) {
+                let (min, max) = hit.aabb();
+                events.push(landed(hit_location(from, self.pos, min, max)));
                 let (damage, push) = if self.from_player {
                     // Another player's bow: the same damage, criticals, Punch and Flame as on mobs.
                     use crate::enchant::Enchantment;
@@ -1037,6 +1048,25 @@ pub(super) fn block_hit(
     EntityEvent::ProjectileBlockHit { cell, pos: from, normal, arrow: false, burning, mob_owned, by, impact }
 }
 
+/// v1.1 Track 6 (AUT-01b): where a projectile's move from `from` to `to`
+/// met the box `min`..`max`: `AABB.clip`'s entry point, which Java's
+/// `EntityHitResult` carries and `Projectile.onHit` posts
+/// `projectile_land` at. A move that starts inside the box (the game's
+/// point tests catch it there) or never meets it lands at `to`.
+pub(super) fn hit_location(from: DVec3, to: DVec3, min: DVec3, max: DVec3) -> DVec3 {
+    let d = to - from;
+    match crate::physics::ray_aabb(from, d, min, max) {
+        Some(t) if t > 0.0 && t <= 1.0 => from + d * t,
+        _ => to,
+    }
+}
+
+/// v1.1 Track 6 (AUT-01b): the marker an entity hit at `pos` leaves for
+/// the entity pass's `projectile_land`.
+pub(super) fn landed(pos: DVec3) -> EntityEvent {
+    EntityEvent::ProjectileLanded { pos }
+}
+
 /// v1.0 gap Track 8e: a projectile's owner from its player owner and the
 /// mob that shot it, the mob first.
 pub(super) fn owner_of(player: Option<PlayerId>, mob: Option<u32>) -> Option<super::trident::Owner> {
@@ -1176,6 +1206,79 @@ mod tests {
         assert_eq!(e.mobs[0].health, before);
         assert!(e.mobs[1].health < MobKind::Cow.max_health());
         assert!(e.orbs.is_empty(), "mob shots award no player kill XP");
+    }
+
+    /// v1.1 Track 6 (AUT-01b): `Projectile.onHit` posts `projectile_land`
+    /// for an entity hit at `EntityHitResult.getLocation`, where the
+    /// arrow's move met the box, not where the arrow stopped; a piercing
+    /// arrow's every hit is an `onHit` of its own (`hitTargetsOrDeflectSelf`).
+    #[test]
+    fn entity_hits_land_where_the_move_met_each_box() {
+        let world = Grid::flat(0);
+        let ctx = Ctx {
+            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
+            players: vec![],
+            daylight: 1.,
+            spawning: false,
+            raining: false,
+            dimension: Dimension::Overworld,
+        };
+        let landings = |pierce: u8| {
+            let mut mobs = [
+                Mob::new(MobKind::Cow, DVec3::new(5.5, 1.0, 0.5), 0.0),
+                Mob::new(MobKind::Cow, DVec3::new(8.5, 1.0, 0.5), 0.0),
+            ];
+            (mobs[0].uid, mobs[1].uid) = (1, 2);
+            let faces: Vec<f64> = mobs.iter().map(|m| m.aabb().0.x).collect();
+            let mut arrow = Arrow::shot(DVec3::new(0.5, 1.9, 0.5), DVec3::X, 1.0, true);
+            arrow.vel = DVec3::new(60.0, 0.0, 0.0);
+            arrow.enchants = crate::enchant::Enchants::NONE.with(crate::enchant::Enchantment::Piercing, pierce);
+            let mut events = Vec::new();
+            let mut rng = Rng::new(4);
+            for _ in 0..10 {
+                if !arrow.update(0.05, &world, &ctx, &mut mobs, &[], None, &mut rng, &mut events) {
+                    break;
+                }
+            }
+            let landed: Vec<DVec3> = events
+                .iter()
+                .filter_map(|e| match *e {
+                    EntityEvent::ProjectileLanded { pos } => Some(pos),
+                    _ => None,
+                })
+                .collect();
+            (landed, faces)
+        };
+        let (landed, faces) = landings(0);
+        assert_eq!(landed.len(), 1, "{landed:?}");
+        assert!((landed[0].x - faces[0]).abs() < 1e-9, "on the near face, not inside: {landed:?} {faces:?}");
+        let (landed, faces) = landings(1);
+        assert_eq!(landed.len(), 2, "a piercing arrow lands on each: {landed:?}");
+        for (at, face) in landed.iter().zip(&faces) {
+            assert!((at.x - face).abs() < 1e-9, "{landed:?} {faces:?}");
+        }
+    }
+
+    /// v1.1 Track 6 (AUT-01b): the entity pass posts each landing marker a
+    /// projectile's update left as `projectile_land`, naming no block, and
+    /// leaves every other event.
+    #[test]
+    fn landing_markers_become_projectile_land_events() {
+        use crate::world::vibration::GameEvent;
+        let mut e = crate::entity::Entities::new(3);
+        let (a, b) = (DVec3::new(1.0, 2.0, 3.0), DVec3::new(4.0, 5.0, 6.0));
+        let mut events = vec![
+            landed(DVec3::ZERO),
+            landed(a),
+            EntityEvent::IgniteBlock { cell: IVec3::ZERO, mob_owned: false },
+            landed(b),
+        ];
+        let source = crate::entity::sculk_events::Sculk::projectile_source(Some(PlayerId::HOST), None);
+        assert_eq!(e.sculk.land_on_entities(&mut events, 1, source), 2);
+        assert_eq!(events.len(), 2, "earlier events and the others stay: {events:?}");
+        let posted: Vec<(DVec3, GameEvent)> = e.sculk.events.iter().map(|p| (p.0, p.1)).collect();
+        assert_eq!(posted, vec![(a, GameEvent::ProjectileLand), (b, GameEvent::ProjectileLand)]);
+        assert!(e.sculk.events.iter().all(|p| p.3.is_none()), "no block is named");
     }
 
     #[test]

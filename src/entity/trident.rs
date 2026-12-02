@@ -406,6 +406,9 @@ impl Trident {
                 });
                 return true;
             }
+            // v1.1 Track 6 (AUT-01b): `Projectile.onHit`'s `projectile_land`
+            // at the hit location (`findHitEntity`'s point on the grown box).
+            events.push(super::projectile::landed(self.pos));
             self.hit_entity(world, target, mobs, thundering, boss, rng, events, effects);
             return true;
         }
@@ -879,7 +882,10 @@ impl super::Entities {
                 return true;
             }
             let was_in_ground = t.in_ground;
+            let from = events.len();
             let keep = t.update(dt, world, mobs, &ctx.players, pvp, thundering, boss, rng, events, &mut effects);
+            // v1.1 Track 6 (AUT-01b): an entity hit, at its hit location.
+            sculk.land_on_entities(events, from, t.event_source());
             // `Projectile.onHit`: `projectile_land` where it stuck.
             if keep && !was_in_ground && t.in_ground {
                 sculk.post(t.pos, crate::world::vibration::GameEvent::ProjectileLand, t.event_source(), None);

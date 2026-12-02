@@ -469,15 +469,22 @@ impl Thrown {
                 self.impact(self.pos, rng, events);
                 return false;
             }
+            // v1.1 Track 6 (AUT-01b): where this step began, for the hit
+            // location an entity hit posts `projectile_land` at.
+            let prev = self.pos;
+            let at = |(min, max): (DVec3, DVec3)| {
+                super::projectile::landed(super::projectile::hit_location(prev, next, min, max))
+            };
             self.pos = next;
             // A bottle breaks on any player but its thrower while it leaves them.
             // `Player.isPickable` is false only for spectators: creative
             // players stop bottles too.
             if self.kind == Kind::ExperienceBottle
-                && players.iter().any(|t| {
+                && let Some(t) = players.iter().find(|t| {
                     t.alive && !t.spectator && t.contains(next) && (self.owner != Some(t.id) || self.age >= 0.25)
                 })
             {
+                events.push(at(t.aabb()));
                 self.bottle_burst(next, -self.vel, rng, events);
                 return false;
             }
@@ -488,6 +495,7 @@ impl Thrown {
                     .iter()
                     .find(|t| t.targetable && t.contains(next) && (self.owner != Some(t.id) || self.age >= 0.25))
             {
+                events.push(at(t.aabb()));
                 if self.kind == Kind::BreezeWindCharge || self.owner != Some(t.id) {
                     events.push(EntityEvent::PlayerHit {
                         // v1.0 second gap round R3: `hurtServer`'s default push
@@ -523,6 +531,8 @@ impl Thrown {
                 && let Some(t) =
                     players.iter().find(|t| t.targetable && t.contains(next) && !self.spat_on(u32::MAX - t.id.0))
             {
+                // The spit flies on, but each entity it meets is an `onHit`.
+                events.push(at(t.aabb()));
                 self.spit_on(u32::MAX - t.id.0);
                 if self.llama_lives(mobs) {
                     events.push(EntityEvent::PlayerHit {
@@ -576,6 +586,9 @@ impl Thrown {
                 && let Some(crystal) = boss.crystal_at(next).filter(|&c| spat != Some(c))
                 && self.llama_lives(mobs)
             {
+                if let Some(b) = boss.box_of(crystal) {
+                    events.push(at(b));
+                }
                 spat = Some(crystal);
                 // v1.0 gap Track 8b: the crystal's blast names the llama
                 // (`explosion(crystal, llama)`).
@@ -590,6 +603,7 @@ impl Thrown {
                 && self.kind != Kind::LlamaSpit
                 && let Some(struck) = boss.hit_at(next, !self.kind.is_wind())
             {
+                events.push(boss.box_of(struck).map_or_else(|| super::projectile::landed(next), at));
                 self.pos = next;
                 // `ThrownExperienceBottle` has no `onHitEntity`: it only bursts.
                 if self.kind == Kind::ExperienceBottle {
@@ -620,7 +634,11 @@ impl Thrown {
             if let Some(i) = hit {
                 let mob = &mut mobs[i];
                 // `Breeze.deflection`: every projectile but wind charges
-                // turns back (`ProjectileDeflection.REVERSE`).
+                // turns back (`ProjectileDeflection.REVERSE`), with no
+                // `onHit` (so no `projectile_land`).
+                if !(mob.kind == MobKind::Breeze && !self.kind.is_wind()) {
+                    events.push(at(mob.aabb()));
+                }
                 if mob.kind == MobKind::Breeze && !self.kind.is_wind() {
                     self.vel *= -0.5;
                     self.shooter = Some(mob.uid);

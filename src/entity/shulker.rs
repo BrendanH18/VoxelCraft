@@ -726,7 +726,10 @@ impl Entities {
             } else {
                 let b = self.shulker_bullets.swap_remove(i);
                 let source = super::sculk_events::Sculk::projectile_source(None, Some(b.owner));
-                self.sculk.land(world, b.pos, b.pos - b.previous_pos, source);
+                // v1.1 Track 6 (AUT-01b): an entity hit posts at its hit location.
+                if self.sculk.land_on_entities(events, from, source) == 0 {
+                    self.sculk.land(world, b.pos, b.pos - b.previous_pos, source);
+                }
                 // v1.0 Track 9: `ShulkerBullet.destroy` posts `entity_damage`
                 // where it is, from the bullet (named here by its owner).
                 self.sculk.post(b.pos, crate::world::vibration::GameEvent::EntityDamage, source, None);
@@ -772,13 +775,18 @@ impl Entities {
         // the way, in small steps.
         let steps = ((b.vel.length() / 0.1).ceil() as u32).max(1);
         let mut hit = None;
+        let mut land = None;
         for k in 1..=steps {
             let p = b.pos + b.vel * (f64::from(k) / f64::from(steps));
             if world.block(p.floor().as_ivec3()).is_some_and(|bl| bl.is_solid()) {
                 hit = Some(BulletHit::Block);
                 break;
             }
+            // v1.1 Track 6 (AUT-01b): an entity hit's `projectile_land` is
+            // at the hit location, where the move met the box it tests.
+            let at = |(lo, hi): (DVec3, DVec3)| super::projectile::hit_location(b.pos, b.pos + b.vel, lo, hi);
             if let Some(t) = ctx.players.iter().find(|t| t.alive && !t.spectator && t.contains(p)) {
+                land = Some(at(t.aabb()));
                 hit = Some(BulletHit::Player(t.id));
                 break;
             }
@@ -788,10 +796,15 @@ impl Entities {
                     p.cmpge(lo - DVec3::splat(0.15)).all() && p.cmple(hi + DVec3::splat(0.15)).all()
                 }
             }) {
+                let (lo, hi) = self.mobs[j].aabb();
+                land = Some(at((lo - DVec3::splat(0.15), hi + DVec3::splat(0.15))));
                 hit = Some(BulletHit::Mob(j));
                 break;
             }
             if let Some(h) = super::dragon::hit_at(self.fight.as_ref(), &self.wild_dragons, &self.crystals, p) {
+                let ray =
+                    super::dragon::raycast(self.fight.as_ref(), &self.wild_dragons, &self.crystals, b.pos, b.vel, 1.0);
+                land = Some(ray.filter(|&(r, _)| r == h).map_or(p, |(_, t)| b.pos + b.vel * t));
                 hit = Some(BulletHit::Boss(h));
                 break;
             }
@@ -825,6 +838,9 @@ impl Entities {
             1,
         )));
         if let Some(hit) = hit {
+            if let Some(at) = land {
+                events.push(super::projectile::landed(at));
+            }
             self.bullet_hit(&b, hit, events);
             return false;
         }

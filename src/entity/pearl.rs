@@ -188,11 +188,18 @@ impl Pearl {
                 events.push(EntityEvent::PearlLanded { owner: self.owner, pos: self.pos });
                 return false;
             }
+            // v1.1 Track 6 (AUT-01b): an entity hit's `projectile_land`
+            // is at the hit location, where this step met the box.
+            let prev = self.pos;
+            let at = |(min, max): (DVec3, DVec3)| {
+                super::projectile::landed(super::projectile::hit_location(prev, next, min, max))
+            };
             self.pos = next;
             if let Some(mob) = mobs.iter_mut().find(|m| {
                 let (min, max) = m.aabb();
                 m.alive() && next.cmpge(min).all() && next.cmple(max).all()
             }) {
+                events.push(at(mob.aabb()));
                 // Java's pearl hit deals no damage but still knocks back.
                 let push = DVec3::new(self.vel.x, 0.0, self.vel.z).normalize_or_zero() * 2.0 + DVec3::Y * 2.0;
                 mob.damage(0.0, Some(push), rng);
@@ -204,6 +211,7 @@ impl Pearl {
             // thrower goes to where the pearl was when the tick began
             // (`ThrownEnderpearl.onHit` teleports to `oldPosition()`).
             if let Some(struck) = boss.hit_at(next, true) {
+                events.push(boss.box_of(struck).map_or_else(|| super::projectile::landed(next), at));
                 if !struck.is_dragon() {
                     let blow = super::dragon::Blow::projectile(0.0, true);
                     events.push(EntityEvent::DragonStruck { hit: struck, blow, by: Some(self.owner) });

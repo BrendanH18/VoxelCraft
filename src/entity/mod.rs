@@ -329,6 +329,14 @@ pub enum EntityEvent {
         event: crate::world::vibration::GameEvent,
         source: crate::world::vibration::EventSource,
     },
+    /// v1.1 Track 6 (AUT-01b): a projectile hit an entity here
+    /// (`EntityHitResult.getLocation`: where its move met the entity's
+    /// box). The entity pass takes it straight after that projectile's
+    /// update and posts `projectile_land` at it (`Projectile.onHit`), with
+    /// the projectile's source; it is never returned.
+    ProjectileLanded {
+        pos: DVec3,
+    },
     /// Shared block impact for target blocks, touched redstone ore and
     /// candles a burning arrow lights.
     ProjectileBlockHit {
@@ -1465,6 +1473,12 @@ impl Target {
     /// Thorns levels from worn armor.
     pub fn thorns_of(armor: &[Option<crate::inventory::Stack>; 4]) -> [u8; 4] {
         armor.map(|s| s.map_or(0, |s| s.enchants.level(crate::enchant::Enchantment::Thorns)))
+    }
+
+    /// This player's collision box.
+    pub fn aabb(&self) -> (DVec3, DVec3) {
+        let (w, h) = (self.shape.half_width, self.shape.height);
+        (self.pos - DVec3::new(w, 0.0, w), self.pos + DVec3::new(w, h, w))
     }
 
     /// Whether `p` is inside this player's collision box.
