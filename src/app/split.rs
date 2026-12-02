@@ -406,6 +406,17 @@ impl Game {
                     Event::FrameFilled(pos, opened) => super::items::frame_filled_sounds(&mut self.audio, pos, opened),
                     Event::Brushed(stroke) => super::hands::brush_sound(&mut self.audio, stroke),
                     Event::Horn(kind, from) => super::items::horn_sound(&mut self.audio, kind, from),
+                    // v1.2 Track 5 (UX-02): a CLI player's chorus teleport,
+                    // heard where they landed, with its particle events.
+                    Event::ChorusTeleport(from) => {
+                        let player = &bot.agent.session.player;
+                        let cue = voxelcraft::event_cues::Cue::ChorusFruitTeleport;
+                        self.audio.play_event(cue, Some(player.pos), None);
+                        let shape = player.collision_shape();
+                        for effect in voxelcraft::content::chorus::teleport_effects(from, player.pos, shape) {
+                            self.world.particles.push(effect);
+                        }
+                    }
                     Event::BundleThrown(out) => {
                         use voxelcraft::content::bundle::Cue;
                         super::items::bundle_sound(&mut self.audio, Cue::RemoveOne, Some(out.at));

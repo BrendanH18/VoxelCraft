@@ -83,6 +83,12 @@ pub(super) struct Peer {
     inventory: inventory::Sender,
     /// v1.0 second gap round R7 (GEN-06): the maps this client has.
     maps: maps::Sent,
+    /// v1.2 Track 5 (BLD-05a): an overlay message for the next snapshot
+    /// (Java's `sendOverlayMessage`, the "… is locked!" of a lock).
+    overlay: Option<String>,
+    /// v1.2 Track 5 (BLD-05b): the pot records this client last got
+    /// (`World::pots_near`), resent only when they change.
+    pots_sent: Option<String>,
 }
 impl Peer {
     fn can_edit_book(&self, agent: &Agent, offhand: bool) -> bool {
@@ -119,6 +125,8 @@ impl Peer {
             recipe_book_sent: None,
             inventory: inventory::Sender::default(),
             maps: maps::Sent::default(),
+            overlay: None,
+            pots_sent: None,
         }
     }
 }
@@ -391,6 +399,7 @@ fn fit_state(mut v: Value) -> (Option<Value>, bool) {
         "extras",
         "workstations",
         "copper_golem_statues",
+        "pots",
         "wood",
         "decor",
         "items",
@@ -1009,6 +1018,18 @@ impl Game {
         peer.body.container = Container::Inventory;
         peer.open = false;
     }
+    /// A guest's Respawn (or Spectate World), through
+    /// [`Game::respawn_from_screen`]. v1.2 Track 5 (PLY-03c): a respawn
+    /// waiting for its bed's ground is asked again each tick (`drive_lan`).
+    fn peer_respawn(&mut self, peer: &mut Peer, name: &str) {
+        let Some(missing) = self.respawn_from_screen(name) else { return };
+        if missing {
+            let _ = peer.connection.send(Packet::Chat("Your home bed was missing".into()));
+        }
+        peer.body = Body::default();
+        peer.open = false;
+    }
+
     fn remote_command(&mut self, peer: &mut Peer, command: &str) -> Result<(), String> {
         match command {
             "attack_down" | "attack_up" | "use_down" | "use_up" => {
@@ -1091,36 +1112,7 @@ impl Game {
             }
             "respawn" => {
                 let name = peer.profile.as_deref().unwrap().to_owned();
-                if self.agents.players[&name].agent.session.vitals.is_dead() {
-                    // Find the spawn before the respawn command does: its own lookup
-                    // forgets a missing bed, so a second lookup would never report it.
-                    let (at, yaw) = if self.dimension == Dimension::Overworld {
-                        let (at, yaw, missing) = self.respawn_point_of(&PlayerRef::Agent(name.clone()));
-                        if missing {
-                            let _ = peer.connection.send(Packet::Chat("Your home bed was missing".into()));
-                        }
-                        (at, yaw)
-                    } else {
-                        (self.beside_host(), voxelcraft::session::DEFAULT_SPAWN_YAW)
-                    };
-                    self.agents.players.get_mut(&name).unwrap().agent.execute(
-                        Command::Respawn,
-                        &mut self.world,
-                        &mut self.mobs.entities,
-                        &[],
-                    )?;
-                    let agent = &mut self.agents.players.get_mut(&name).unwrap().agent;
-                    agent.session.player.pos = at;
-                    agent.session.player.yaw = yaw;
-                    agent.previous_pos = at;
-                    // v1.0 R17c: the guest's Spectate World in Hardcore, as
-                    // the server does for `PERFORM_RESPAWN`.
-                    if self.hardcore {
-                        agent.set_mode(GameMode::Spectator);
-                    }
-                    peer.body = Body::default();
-                    peer.open = false;
-                }
+                self.peer_respawn(peer, &name);
             }
             // v0.15 Track B: the book editor and lectern buttons, through
             // the same CLI commands and session rules.
@@ -1401,6 +1393,10 @@ impl Game {
             let Some(name) = peer.profile.clone() else {
                 continue;
             };
+            // v1.2 Track 5 (PLY-03c): a respawn waiting for its bed's ground.
+            if self.agents.players.get(&name).is_some_and(|b| b.active && b.screen_respawn) {
+                self.peer_respawn(peer, &name);
+            }
             let Some(bot) = self.agents.players.get_mut(&name).filter(|b| b.active) else {
                 continue;
             };
@@ -1533,6 +1529,12 @@ impl Game {
                         }) => {
                             peer.used_at = Some(cell);
                             self.peer_open(peer, Container::EnderChest(cell));
+                        }
+                        // v1.2 Track 5 (BLD-05a): `sendChestLockedNotifications`'
+                        // overlay message, on the guest's own screen (the
+                        // world queued `block.chest.locked` for everyone).
+                        Request::Open(Used::Locked { cell }) => {
+                            peer.overlay = Some(format!("{} is locked!", super::hud::locked_name(&self.world, cell)));
                         }
                         Request::Open(_) => {}
                         Request::MagicDamage(amount) => {
@@ -1705,6 +1707,7 @@ impl Game {
                 peer.dimension = self.dimension;
                 peer.sent.clear();
                 peer.wood_sent = None;
+                peer.pots_sent = None;
                 peer.open = false;
                 let _ = peer.connection.send(Packet::Welcome {
                     seed: self.world.generator.seed,
@@ -2014,12 +2017,25 @@ impl Game {
                 snapshot["recipe_book"] = json!(bot.agent.session.recipe_book.serialize());
             }
             snapshot["limited_crafting"] = json!(self.gamerules.bool("limited_crafting"));
+            // v1.2 Track 5 (BLD-05b): the sides of decorated pots near the
+            // player, when they changed (Java's pot update tag).
+            let pots = self.world.pots_near(here, 160.0);
+            if peer.pots_sent.as_ref() != Some(&pots) {
+                snapshot["pots"] = json!(pots);
+            }
+            // v1.2 Track 5 (BLD-05a): an overlay message, once.
+            if let Some(text) = peer.overlay.take() {
+                snapshot["overlay"] = json!(text);
+            }
             let (snapshot, shed_looks) = fit_state(snapshot);
             if snapshot.as_ref().is_some_and(|v| v["wood"].is_string()) {
                 peer.wood_sent = Some((wood_version, here));
             }
             if snapshot.as_ref().is_some_and(|v| v["recipe_book"].is_string()) {
                 peer.recipe_book_sent = Some(book_revision);
+            }
+            if let Some(text) = snapshot.as_ref().and_then(|v| v["pots"].as_str()) {
+                peer.pots_sent = Some(text.to_owned());
             }
             if shed_looks {
                 // Looks dropped to fit: resend them all next tick.
@@ -2096,10 +2112,12 @@ impl Game {
     }
 
     pub(super) fn tick_lan_client(&mut self) {
-        // R18: the host's sound instances from its last snapshot.
-        let mut loops = std::mem::take(&mut self.sound_instances);
+        // R18: the host's sound instances from its last snapshot; v1.2
+        // Track 5 (FOO-04b, UX-02): with this player's own riding and
+        // gliding loops, which Java's client starts itself.
+        let mut loops = self.sound_instances.clone();
+        self.player_sound_instances(&mut loops);
         self.audio.tick_instances(&mut loops);
-        self.sound_instances = loops;
         let mut input = self.sample_lan_input();
         // v1.0 Track 9: the host simulates this player, so an auto-jump the
         // client's own move found goes to it as a jump press.
@@ -2330,6 +2348,14 @@ impl Game {
         }
         self.world.apply_emerging(&snapshot["emerging"]);
         self.world.apply_bells(&snapshot["bells"]);
+        // v1.2 Track 5 (BLD-05b): the sides of the pots near the player.
+        if let Some(text) = snapshot["pots"].as_str() {
+            self.world.replace_pots(text);
+        }
+        // v1.2 Track 5 (BLD-05a): the host's overlay message for this player.
+        if let Some(text) = snapshot["overlay"].as_str() {
+            self.show_popup(text);
+        }
         let edit = &snapshot["sign_edit"];
         if let (Some(serial), Some(p)) = (edit["serial"].as_u64(), vector(&edit["pos"]))
             && serial as u32 != self.lan.sign_serial
@@ -3704,6 +3730,13 @@ mod tests {
         assert!(serde_json::to_vec(&fitted).unwrap().len() < voxelcraft::lan::MAX_FRAME);
         let small = json!({"self": {}, "mobs": [{"uid": 1, "look": {}}]});
         assert_eq!(fit_state(small.clone()), (Some(small), false));
+        // v1.2 Track 5: pot sides go (the host resends them, as it only
+        // marks what arrived), the lock's overlay message never does.
+        let pots = "1,2,3=".to_owned() + &"y".repeat(300_000);
+        let v = json!({"self": {}, "pots": pots, "overlay": "Chest is locked!", "items": big});
+        let fitted = fit_state(v).0.unwrap();
+        assert!(fitted["pots"].is_null());
+        assert_eq!(fitted["overlay"], "Chest is locked!");
     }
     #[test]
     fn state_acknowledges_input_while_a_guest_carries_large_books() {

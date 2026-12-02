@@ -161,3 +161,43 @@ pub fn teleport_target(world: &World, from: DVec3, shape: Shape, next: &mut impl
     }
     None
 }
+
+/// v1.2 Track 5 (UX-02): what a player's chorus fruit teleport from `from`
+/// to `to` (feet) shows after `TeleportRandomlyConsumeEffect.apply` has
+/// moved them: `randomTeleport`'s entity event 46, whose `xo` → `x` the
+/// teleport's position packet has already set to the landing on the
+/// eater's client (`setValuesFromPositionPacket`), and the effect's level
+/// event 2017 from the block left to the block reached. Its sound,
+/// `CHORUS_FRUIT_TELEPORT` (`PLAYERS`, 1, 1), plays at `to` for everyone.
+pub fn teleport_effects(from: DVec3, to: DVec3, shape: Shape) -> [crate::particles::Request; 2] {
+    use crate::particles::Request;
+    [
+        Request::EntityTeleport {
+            old: to,
+            new: to,
+            width: (shape.half_width * 2.0) as f32,
+            height: shape.height as f32,
+        },
+        Request::BlockTeleport { from: from.floor().as_ivec3(), to: to.floor().as_ivec3() },
+    ]
+}
+
+#[cfg(test)]
+mod teleport_tests {
+    use super::*;
+
+    /// v1.2 Track 5 (UX-02): the eater's own events: the portal particles
+    /// round where they landed, and the trail between the two blocks.
+    #[test]
+    fn a_chorus_teleport_shows_javas_two_events_at_the_landing() {
+        use crate::particles::Request;
+        let (from, to) = (DVec3::new(0.5, 70.0, 0.5), DVec3::new(-3.2, 66.0, 5.9));
+        let [entity, block] = teleport_effects(from, to, crate::player::SHAPE);
+        let Request::EntityTeleport { old, new, width, height } = entity else { panic!("{entity:?}") };
+        assert_eq!((old, new), (to, to));
+        assert!((width - 0.6).abs() < 1e-6 && (height - 1.8).abs() < 1e-6, "{width} {height}");
+        let Request::BlockTeleport { from: a, to: b } = block else { panic!("{block:?}") };
+        assert_eq!((a, b), (glam::IVec3::new(0, 70, 0), glam::IVec3::new(-4, 66, 5)));
+        assert_eq!(entity.pos(), to);
+    }
+}

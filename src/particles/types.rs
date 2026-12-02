@@ -339,6 +339,10 @@ impl System {
                 }
             }
             Request::EyeBreak { pos } => self.eye_break(pos, setting),
+            Request::EntityTeleport { old, new, width, height } => {
+                self.entity_teleport(old, new, f64::from(width), f64::from(height), setting)
+            }
+            Request::BlockTeleport { from, to } => self.block_teleport(from, to, setting),
             // Firework bursts are spawned whatever the particle setting.
             Request::Firework { pos, vel, fireworks } => {
                 if let Some(crate::inventory::components::Payload::Fireworks(f)) = fireworks.map(|f| f.get())
@@ -436,6 +440,46 @@ impl System {
                 self.burst(b, setting);
             }
         }
+    }
+
+    /// v1.2 Track 5 (UX-02): entity event 46's portal particles
+    /// ([`Request::EntityTeleport`]), in Java's order of draws.
+    fn entity_teleport(&mut self, old: DVec3, new: DVec3, width: f64, height: f64, setting: Setting) {
+        for i in 0..128 {
+            let d = f64::from(i) / 127.0;
+            let vel = self.teleport_velocity();
+            let at = old.lerp(new, d);
+            let x = at.x + (self.rng.next_f64() - 0.5) * width * 2.0;
+            let y = at.y + self.rng.next_f64() * height;
+            let z = at.z + (self.rng.next_f64() - 0.5) * width * 2.0;
+            let mut b = Burst::new(Kind::Portal, DVec3::new(x, y, z), 1);
+            b.velocity = vel;
+            self.burst(b, setting);
+        }
+    }
+
+    /// v1.2 Track 5 (UX-02): level event 2017's portal particles
+    /// ([`Request::BlockTeleport`]): from the new block back towards the old,
+    /// each anywhere across its block and half a block below to half above.
+    fn block_teleport(&mut self, from: IVec3, to: IVec3, setting: Setting) {
+        let (from, to) = (from.as_dvec3(), to.as_dvec3());
+        for _ in 0..128 {
+            let t = self.rng.next_f64();
+            let vel = self.teleport_velocity();
+            let at = to.lerp(from, t);
+            let x = at.x + (self.rng.next_f64() - 0.5) + 0.5;
+            let y = at.y + self.rng.next_f64() - 0.5;
+            let z = at.z + (self.rng.next_f64() - 0.5) + 0.5;
+            let mut b = Burst::new(Kind::Portal, DVec3::new(x, y, z), 1);
+            b.velocity = vel;
+            self.burst(b, setting);
+        }
+    }
+
+    /// The teleport events' `(nextFloat() - 0.5) × 0.2` on each axis.
+    fn teleport_velocity(&mut self) -> DVec3 {
+        let mut f = || f64::from((self.rng.next_f32() - 0.5) * 0.2);
+        DVec3::new(f(), f(), f())
     }
 
     pub fn tick(&mut self, world: &World, setting: Setting) {

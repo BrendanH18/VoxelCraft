@@ -410,8 +410,14 @@ impl Actor<'_> {
                 && let Some(from) = self.session.chorus_teleport(self.world, self.entities)
             {
                 // `TeleportRandomlyConsumeEffect`: `CHORUS_FRUIT_TELEPORT`
-                // where the player was, `PLAYERS`, 1, 1.
-                self.audio.play_event(voxelcraft::event_cues::Cue::ChorusFruitTeleport, Some(from), None);
+                // where the player landed, `PLAYERS`, 1, 1 (v1.2 Track 5,
+                // UX-02: not where they left), and its two particle events.
+                let to = self.session.player.pos;
+                self.audio.play_event(voxelcraft::event_cues::Cue::ChorusFruitTeleport, Some(to), None);
+                let shape = self.session.player.collision_shape();
+                for effect in voxelcraft::content::chorus::teleport_effects(from, to, shape) {
+                    self.world.particles.push(effect);
+                }
             }
             self.requests.push(Request::MagicDamage(consumed.magic_damage));
         }
