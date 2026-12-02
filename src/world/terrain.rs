@@ -811,7 +811,10 @@ impl Generator {
             };
         }
         let mountain = col.biome.is_mountain() || col.biome.is_peak();
-        if steep >= 4 && (mountain || col.biome == StonyShore) {
+        // Java's grove rule has no steep face (its snowy slopes' does), so
+        // generation 8's groves keep their snow there.
+        let grove_v8 = col.biome == Grove && self.generation >= Generation::V8;
+        if steep >= 4 && (mountain || col.biome == StonyShore) && !grove_v8 {
             return if col.biome == FrozenPeaks { super::gadgets::PACKED_ICE } else { Block::STONE };
         }
         match col.biome {

@@ -846,7 +846,11 @@ impl PlayerSession {
             let from = if self.player.fall_flying {
                 entities.boost_firework(&stack, self.id, self.player.pos);
                 self.player.pos
-            } else if let Some(hit) = self.block_hit(world) {
+            } else if let Some(hit) = self.block_hit(world)
+                // `ItemStack.useOn`: an Adventure player launches only from
+                // a block the rocket's `can_place_on` names.
+                && self.may_use_item_on(Some(stack), world.get_block(hit.cell).unwrap_or(Block::AIR))
+            {
                 let at = hit.point + hit.normal.as_dvec3() * crate::entity::firework::PLACEMENT_OFFSET;
                 entities.launch_firework(&stack, at, Some(self.id));
                 at

@@ -85,6 +85,11 @@ pub struct State {
     pub(crate) look_at_nearest: bool,
 }
 impl State {
+    /// `resetFallDistance` (honey's slide).
+    pub(super) fn reset_fall(&mut self) {
+        self.fall_distance = 0.0;
+    }
+
     pub fn variant(&self) -> Gene {
         if matches!(self.main, Gene::Brown | Gene::Weak) && self.main != self.hidden { Gene::Normal } else { self.main }
     }

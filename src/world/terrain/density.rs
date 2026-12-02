@@ -1103,6 +1103,9 @@ mod tests {
                         snow += 1;
                         assert!(!surface_range, "{biome:?} {x},{z}: a snow block where powder snow goes");
                     }
+                    // Java's grove rule has no steep face: no stone tops
+                    // (v1.1 review).
+                    assert!(biome != Biome::Grove || block != Block::STONE, "a stone grove top at {x},{z}");
                     if v8.powder_snow_at(biome, x, z, true) && block != Block::WATER {
                         under += (col.get(top - 1) == crate::world::scaffolding::POWDER_SNOW) as u32;
                     }

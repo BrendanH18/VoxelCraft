@@ -2704,6 +2704,14 @@ suite on the pull request. Their records:
   `container_loot`, worn heads on more models, and the items found on the
   way (controller and LAN respawn waits, explosions angering bees, the
   bee's 0.98 flight scale, lecterns with books as job sites).
+- **Review fixes** (GPT Sol, round 1): honey resets the fall of mobs with
+  their own trackers (mounts, wolves, frogs, pandas); generation 8's
+  groves keep their snow on steep faces, as Java's grove rule has no steep
+  rule; a sticky piston's pull loads an unloaded target chunk as its push
+  does; an Adventure rocket launches only from a block its `can_place_on`
+  names. Declined: counting the landing tick's descent is Java 26.3's
+  `Entity.checkFallDamage` (it subtracts the move's `y` before the
+  `onGround` check), so it stays.
 - **The LAN headless host** keeps its combined dispenser and hopper pass,
   as it already ticks moving pistons in the world step; the desktop game
   and its background levels take Java's order (Track 6).

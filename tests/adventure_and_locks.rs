@@ -102,6 +102,18 @@ fn adventure_buckets_and_items_follow_can_place_on() {
     assert_eq!(w.get_block(WALL - IVec3::X), Some(Block::AIR));
 }
 
+/// v1.1 review: a grounded rocket launch is `ItemStack.useOn`, so an
+/// Adventure player launches only from a block its `can_place_on` names.
+#[test]
+fn adventure_rockets_launch_only_from_can_place_on_blocks() {
+    let rocket = give("firework_rocket");
+    let (mut w, mut s, mut e) = scene(GameMode::Adventure, Some(rocket));
+    assert_eq!(use_held(&mut s, &mut w, &mut e), None);
+    let rocket = give(r#"firework_rocket[can_place_on={blocks:"stone"}]"#);
+    let (mut w, mut s, mut e) = scene(GameMode::Adventure, Some(rocket));
+    assert!(matches!(use_held(&mut s, &mut w, &mut e), Some(Used::RocketLaunched { .. })));
+}
+
 #[test]
 fn locked_containers_refuse_the_wrong_hand_on_every_path() {
     let chest = give(r#"chest[custom_name="Vault",lock={items:"stick",components:{"minecraft:custom_name":"Key"}}]"#);

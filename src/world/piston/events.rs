@@ -134,6 +134,11 @@ impl World {
         }
         if sticky {
             let two = p + dir * 2;
+            // v1.1: the pull's `getBlockState` loads an unloaded chunk too
+            // (as `piston_resolve` does for the push).
+            if self.get_block(two).is_none() {
+                self.load_chunk_now(super::super::chunk::chunk_of(two));
+            }
             let state = self.get_block(two);
             let mut piston_piece = false;
             if state == Some(r::MOVING)
@@ -289,5 +294,32 @@ mod tests {
         remote.set_block(stone, Block::STONE);
         assert!(!remote.piston_resolve(&mut resolver), "the cell beyond isn't there");
         assert_eq!(resolver.unloaded(), Some(beyond));
+    }
+
+    /// v1.1 review: a sticky piston's pull reads its target with
+    /// `getBlockState` too, so a target in an unloaded chunk is loaded and
+    /// pulled rather than left behind.
+    #[test]
+    fn a_sticky_pull_from_an_unloaded_chunk_loads_it() {
+        let mut saved = rustc_hash::FxHashMap::default();
+        saved.insert(IVec3::new(1, 9, 0), Arc::new(ChunkData::Uniform(Block::STONE)));
+        let mut w = World::new_headless(Arc::new(Generator::new(7)), saved, 2);
+        w.insert_chunk(IVec3::new(0, 9, 0), Arc::new(ChunkData::Uniform(Block::AIR)), true);
+        let (piston, head, target) = (IVec3::new(30, 300, 8), IVec3::new(31, 300, 8), IVec3::new(32, 300, 8));
+        let power = piston - IVec3::X;
+        assert!(w.set_block(piston, r::piston(EAST, true, false)));
+        assert!(w.set_block(power, r::REDSTONE_BLOCK));
+        for _ in 0..5 {
+            w.tick_redstone();
+        }
+        assert!(matches!(w.get_block(head).and_then(r::component), Some(Component::PistonHead { .. })));
+        assert!(!w.is_loaded(target), "extending into air read nothing beyond the head");
+        assert!(w.set_block(power, Block::AIR));
+        for _ in 0..5 {
+            w.tick_redstone();
+        }
+        assert!(w.is_loaded(target), "the pull loaded the chunk it reads");
+        assert_eq!(w.get_block(head), Some(Block::STONE), "and pulled the stone");
+        assert_eq!(w.get_block(target), Some(Block::AIR));
     }
 }

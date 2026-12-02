@@ -3201,7 +3201,13 @@ impl Mob {
             && let Some(slide) = physics::honey_slide(world, self.pos, self.shape(), self.on_ground, self.vel / 20.0)
         {
             self.vel = slide * 20.0;
-            self.fall_distance = 0.0;
+            // `doSlideMovement`'s `resetFallDistance`, on whichever tracker
+            // moves this mob (a mount's, a wolf's, a frog's, a panda's or
+            // the ordinary one).
+            self.restore_fall_distance(0.0);
+            if let Some(p) = &mut self.panda {
+                p.reset_fall();
+            }
             self.honey_sliding = true;
         }
         let wolf_fall = self.wolf_armor.as_mut().map_or(0.0, |s| std::mem::take(&mut s.pending_fall));
