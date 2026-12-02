@@ -125,6 +125,27 @@ fn a_built_iron_golem_never_turns_on_players() {
     assert_eq!(e.mobs[0].hostile_target(), None);
 }
 
+/// v1.2 integration (review S1): an older save could hold a built golem's
+/// retaliation at a player; it loads without that grudge or target.
+#[test]
+fn a_built_golems_saved_player_anger_is_dropped_on_load() {
+    let (e, _) = golem_scene();
+    let mut saved: serde_json::Value = serde_json::from_str(&e.villagers_to_string()).unwrap();
+    let golem = saved["mobs"]
+        .as_array_mut()
+        .and_then(|a| a.iter_mut().find(|v| v["kind"] == MobKind::IronGolem.name()))
+        .expect("golem record");
+    golem["built"] = true.into();
+    golem["anger_player"] = u64::from(PlayerId::HOST.0).into();
+    golem["anger"] = 5.0.into();
+    let mut loaded = Entities::new(9);
+    loaded.load_villagers(&saved.to_string());
+    let g = loaded.mobs.iter().find(|m| m.kind == MobKind::IronGolem).expect("golem reloaded");
+    assert!(g.built);
+    assert_eq!(g.anger_target(), None);
+    assert_eq!(g.hostile_target(), None);
+}
+
 /// `NearestAttackableTargetGoal<Mob>(5, false, false, Enemy && !Creeper)`:
 /// the golem goes for a zombie it sees, never a creeper; `MeleeAttackGoal`
 /// lands the hit.

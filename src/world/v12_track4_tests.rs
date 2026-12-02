@@ -115,6 +115,28 @@ fn a_falling_block_lands_on_a_boat_and_drops() {
     }
 }
 
+/// v1.2 integration (review S3): a boat beside the column, not under it,
+/// leaves a block falling straight down on the cell-by-cell path, so fast
+/// concrete powder still hardens in a one-block water layer it would
+/// otherwise cross in one tick.
+#[test]
+fn concrete_powder_hardens_in_water_beside_a_boat() {
+    use crate::color::DyeColor;
+    let mut w = world(false);
+    w.edit(IVec3::new(8, 130, 8), Block::STONE, false);
+    w.set_block(IVec3::new(8, 135, 8), Block::WATER);
+    // Two blocks a tick (terminal speed): from 136.5 its next move ends at 134.5, past
+    // the water cell, with the boat's box beside it in reach.
+    w.falling.push(FallingBlock::new(Block::concrete_powder(DyeColor::Red), DVec3::new(8.0, 140.5, 8.0), 40.0));
+    let beside = vec![(DVec3::new(9.2, 133.0, 7.8), DVec3::new(10.6, 133.5625, 9.2))];
+    for _ in 0..60 {
+        w.set_falling_solids(beside.clone());
+        w.tick_falling(0.05);
+    }
+    assert!(w.falling.is_empty());
+    assert_eq!(w.get_block(IVec3::new(8, 135, 8)), Some(Block::concrete(DyeColor::Red)));
+}
+
 /// `HoneyBlock.entityInside` for a falling block: one off the grid, its box
 /// in the honey block's side gap and falling fast, slides at
 /// `doSlideMovement`'s speed and its fall resets.

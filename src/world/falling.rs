@@ -419,9 +419,13 @@ impl World {
             // its 0.98 box against every block shape it meets. v1.2 Track 4
             // (PLY-02c): so does one near an entity it collides with.
             let on_grid = |v: f64| (v - v.round()).abs() < 1.0e-9;
+            // Only a box in its own column can meet a block falling straight
+            // down (v1.2 integration, review S3: a boat beside it kept it off
+            // the cell-by-cell path, which is the one that finds water for
+            // concrete powder).
             let near_entity = !solids.is_empty() && {
                 let (min, max) = f.aabb();
-                let reach = DVec3::splat(f.speed * dt + 1.0);
+                let reach = DVec3::new(0.0, f.speed * dt + 1.0, 0.0);
                 solids.iter().any(|&(a, b)| a.cmplt(max + reach).all() && b.cmpgt(min - reach).all())
             };
             if f.side != DVec3::ZERO || !on_grid(f.pos.x) || !on_grid(f.pos.z) || near_entity {

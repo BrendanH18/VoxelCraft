@@ -1826,8 +1826,15 @@ impl Entities {
                     }
                     m.health = health.min(kind.max_health());
                     m.built = a["built"].as_bool().unwrap_or(false);
-                    m.angry_player =
-                        a["anger_player"].as_u64().and_then(|p| u32::try_from(p).ok()).map(super::PlayerId);
+                    // v1.2 integration: a player-built iron golem never
+                    // targets players (`IronGolem.canAttack`), so an older
+                    // save's retaliation at its builder is dropped rather
+                    // than restored as its target below.
+                    m.angry_player = a["anger_player"]
+                        .as_u64()
+                        .and_then(|p| u32::try_from(p).ok())
+                        .map(super::PlayerId)
+                        .filter(|_| !(kind == MobKind::IronGolem && m.built));
                     let anger = a["anger"].as_f64().filter(|t| t.is_finite()).unwrap_or(0.0).clamp(0.0, 60.0) as f32;
                     m.neutral_universal = kind == MobKind::IronGolem && a["anger_all"] == true;
                     // v1.2 Track 2: an iron golem's `anger` is its `NeutralMob`

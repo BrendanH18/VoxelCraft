@@ -2204,6 +2204,9 @@ pub(crate) fn load_mob(v: &Value) -> Option<Mob> {
         .and_then(|a| Some(DVec3::new(a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?)))
         && motion.is_finite()
     {
+        // `Entity.load`: a component over 10 blocks a tick loads as 0 (v1.2
+        // integration, review S7: the swept collision scan stays bounded).
+        let motion = DVec3::from_array(motion.to_array().map(|v| if v.abs() > 10.0 { 0.0 } else { v }));
         m.vel = motion * crate::knockback::TICK_RATE;
     }
     // v1.2 Track 3: `OnGround` (absent: standing).
@@ -2492,6 +2495,16 @@ mod tests {
 
     fn player(at: DVec3) -> Target {
         Target::new(PlayerId::HOST, at, true)
+    }
+
+    /// `Entity.load`: a saved motion component over 10 blocks a tick loads
+    /// as 0; the others load as saved (v1.2 integration, review S7).
+    #[test]
+    fn saved_motion_over_ten_blocks_a_tick_loads_as_zero() {
+        let mut v = save_mob(&Mob::new(MobKind::Zombie, DVec3::new(0.5, 64.0, 0.5), 0.0));
+        v["motion"] = serde_json::json!([1.0e6, 0.5, -10.0]);
+        let m = load_mob(&v).unwrap();
+        assert_eq!(m.vel / crate::knockback::TICK_RATE, DVec3::new(0.0, 0.5, -10.0));
     }
 
     #[test]
