@@ -93,6 +93,11 @@ pub struct Trident {
     /// v1.0 final Track F2: ticks until it can use a portal again
     /// (`Entity.portalCooldown`; not saved).
     pub portal_cooldown: u16,
+    /// v1.2 Track 4 (PRO-07): `Projectile.leftOwner`: it has left its
+    /// thrower's reach (`isOutsideOwnerCollisionRange`), so it can hit its
+    /// thrower (`canHitEntity`). Saved as `left_owner` (Java's
+    /// `LeftOwner`), written only once set.
+    pub(super) left_owner: bool,
 }
 
 /// Something a trident's tick asks the entity update to do afterwards.
@@ -128,6 +133,7 @@ impl Trident {
             remainder: 0.0,
             fire: 0,
             rot: None,
+            left_owner: false,
         }
     }
 
@@ -322,6 +328,11 @@ impl Trident {
             self.rot = Some(rot);
             self.dir = super::projectile::pointing(rot);
         }
+        // v1.2 Track 4 (PRO-07): `AbstractArrow.tick`'s `checkLeftOwner`
+        // before the move.
+        if !self.left_owner {
+            self.left_owner = self.outside_owner(mobs, players);
+        }
         let from = self.pos;
         if physics {
             if !self.step_move_and_hit(world, mobs, players, pvp, thundering, boss, rng, events, effects) {
@@ -334,6 +345,12 @@ impl Trident {
                     super::projectile::bubble_columns(world, from, self.pos, HALF, HEIGHT, self.vel.y, false)
             {
                 self.vel.y = dy;
+            }
+            // v1.2 Track 4 (PLY-02c): and honey's side.
+            if !self.in_ground
+                && let Some(slide) = super::projectile::honey(world, self.pos, HALF, HEIGHT, self.vel)
+            {
+                self.vel = slide;
             }
         } else {
             self.pos += self.vel;
@@ -442,7 +459,10 @@ impl Trident {
         };
         let mut best: Option<(Hit, f64)> = None;
         for (i, m) in mobs.iter().enumerate() {
-            if !m.alive() || self.owner == Some(Owner::Mob(m.uid)) || self.deflector == Some(m.uid) {
+            // v1.2 Track 4 (PRO-07): `Projectile.canHitEntity`: its thrower
+            // once it has left it (`leftOwner`).
+            let owner = self.owner == Some(Owner::Mob(m.uid)) && !self.left_owner;
+            if !m.alive() || owner || self.deflector == Some(m.uid) {
                 continue;
             }
             let (min, max) = m.aabb();
@@ -456,7 +476,11 @@ impl Trident {
         for p in players {
             // v1.0 gap Track 8d: creative players are hit too, and refuse it.
             let hittable = p.targetable || p.invulnerable && !p.spectator;
-            if !hittable || !p.alive || self.owner == Some(Owner::Player(p.id)) || (player_owned && !pvp) {
+            // v1.2 Track 4 (PRO-07): its thrower too once it has left them
+            // (`leftOwner`); a player's trident hits a player only where
+            // `canHarmPlayer` allows (the `pvp` rule, the thrower included).
+            let owner = self.owner == Some(Owner::Player(p.id)) && !self.left_owner;
+            if !hittable || !p.alive || owner || (player_owned && !pvp) {
                 continue;
             }
             let (min, max) = p.shape.aabb(p.pos);
@@ -682,7 +706,7 @@ impl Trident {
             Some(Owner::Mob(uid)) => json!({"mob": uid}),
             None => Value::Null,
         };
-        json!({
+        let mut v = json!({
             "item": crate::inventory::stack_to_string(Some(self.stack)),
             "pos": self.pos.to_array(),
             "motion": self.vel.to_array(),
@@ -700,7 +724,32 @@ impl Trident {
             "fire": self.fire,
             // R9: Java's `PortalCooldown`.
             "portal_cooldown": self.portal_cooldown,
-        })
+        });
+        // v1.2 Track 4: Java's `LeftOwner`, only once set.
+        if self.left_owner {
+            v["left_owner"] = true.into();
+        }
+        v
+    }
+
+    /// v1.2 Track 4 (PRO-07): `Projectile.isOutsideOwnerCollisionRange`: no
+    /// box of its thrower meets its own (0.5 wide) grown along its motion
+    /// this tick and by a block each way; a thrower gone from the level
+    /// counts as left (`getOwner()` is null).
+    fn outside_owner(&self, mobs: &[Mob], players: &[Target]) -> bool {
+        let half = DVec3::new(HALF, 0.0, HALF);
+        let (mut lo, mut hi) = (self.pos - half, self.pos + half + DVec3::Y * HEIGHT);
+        lo += self.vel.min(DVec3::ZERO);
+        hi += self.vel.max(DVec3::ZERO);
+        let (lo, hi) = (lo - DVec3::ONE, hi + DVec3::ONE);
+        let meets = |(a, b): (DVec3, DVec3)| a.cmplt(hi).all() && b.cmpgt(lo).all();
+        match self.owner {
+            Some(Owner::Player(id)) => {
+                players.iter().filter(|t| t.id == id && t.alive).all(|t| !meets(t.shape.aabb(t.pos)))
+            }
+            Some(Owner::Mob(uid)) => mobs.iter().filter(|m| m.uid == uid && m.alive()).all(|m| !meets(m.aabb())),
+            None => true,
+        }
     }
 
     /// R9: Java's `yRot` (degrees): the eased rotation once it has flown,
@@ -746,6 +795,7 @@ impl Trident {
         }
         t.fire = small("fire", u64::from(u16::MAX)) as u16;
         t.portal_cooldown = super::portal_travel::saved_cooldown(&v["portal_cooldown"]);
+        t.left_owner = v["left_owner"].as_bool().unwrap_or(false);
         Some(t)
     }
 

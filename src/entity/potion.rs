@@ -187,6 +187,10 @@ impl ThrownPotion {
         {
             self.vel.y = dy * 20.0;
         }
+        // v1.2 Track 4 (PLY-02c): and honey's side.
+        if let Some(slide) = super::projectile::honey(world, to, 0.125, 0.25, self.vel / 20.0) {
+            self.vel = slide * 20.0;
+        }
         // R12e: `Projectile.tick`'s `checkLeftOwner` before the move.
         if !self.left_owner {
             self.left_owner = self.outside_owner(ctx, mobs);

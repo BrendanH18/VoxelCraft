@@ -407,6 +407,9 @@ impl Game {
         let vehicles: Vec<u32> =
             host_vehicle.into_iter().chain(self.pads.open_vehicles()).chain(self.open_vehicles()).collect();
         self.mobs.entities.set_vehicle_viewers(vehicles);
+        // v1.2 Track 4 (PLY-02c): falling blocks collide with boats,
+        // shulkers and still happy ghasts.
+        self.world.set_falling_solids(self.mobs.entities.collidable_boxes());
         crate::simulation::tick_world_rules_before_entities(
             &mut self.world,
             self.session.player.pos,

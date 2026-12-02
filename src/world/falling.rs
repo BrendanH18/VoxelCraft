@@ -36,6 +36,11 @@ pub struct FallingBlock {
     /// (which has no collision, so Java's falls into it) and waits for its
     /// portal step (`onGround`; not saved).
     pub(super) resting: bool,
+    /// v1.2 Track 4 (GEN-04c): ticks since it began to fall
+    /// (`FallingBlockEntity.time`, counted at the start of each of its
+    /// ticks), saved as Java's `Time` (the fifth number of its
+    /// `falling_motion` entry, while it is above 0).
+    pub(super) time: u32,
 }
 
 impl FallingBlock {
@@ -50,6 +55,7 @@ impl FallingBlock {
             from_y: pos.y,
             portal_cooldown: 0,
             resting: false,
+            time: 0,
         }
     }
 
@@ -72,13 +78,17 @@ impl FallingBlock {
         let entry = format!("{},{},{},{},{}", self.block.0, self.pos.x, self.pos.y, self.pos.z, self.speed);
         // A stalactite's tip also keeps its damage and start height.
         let entry = if self.hurt > 0.0 { format!("{entry},{},{}", self.hurt, self.from_y) } else { entry };
-        let motion = if self.side == DVec3::ZERO && self.from_y == self.pos.y && self.portal_cooldown == 0 {
-            String::new()
-        } else if self.portal_cooldown > 0 {
-            format!("{},{},{},{}", self.side.x, self.side.z, self.from_y, self.portal_cooldown)
-        } else {
-            format!("{},{},{}", self.side.x, self.side.z, self.from_y)
-        };
+        let motion =
+            if self.side == DVec3::ZERO && self.from_y == self.pos.y && self.portal_cooldown == 0 && self.time == 0 {
+                String::new()
+            } else if self.time > 0 {
+                // v1.2 Track 4: `Time` after the cooldown (0 when none runs).
+                format!("{},{},{},{},{}", self.side.x, self.side.z, self.from_y, self.portal_cooldown, self.time)
+            } else if self.portal_cooldown > 0 {
+                format!("{},{},{},{}", self.side.x, self.side.z, self.from_y, self.portal_cooldown)
+            } else {
+                format!("{},{},{}", self.side.x, self.side.z, self.from_y)
+            };
         (entry, motion)
     }
 
@@ -111,11 +121,12 @@ impl FallingBlock {
         }
         let n: Vec<f64> = motion.split(',').filter_map(|v| v.parse().ok()).filter(|v: &f64| v.is_finite()).collect();
         if let &[sx, sz, from_y, ..] = &n[..]
-            && n.len() <= 4
+            && n.len() <= 5
         {
             f.side = DVec3::new(sx, 0.0, sz);
             f.from_y = from_y;
             f.portal_cooldown = n.get(3).map_or(0, |&c| c.clamp(0.0, f64::from(u16::MAX)) as u16);
+            f.time = n.get(4).map_or(0, |&t| t.clamp(0.0, f64::from(i32::MAX)) as u32);
         }
         Some(f)
     }
@@ -370,6 +381,14 @@ impl World {
         self.post_destroyed(below, lantern);
     }
 
+    /// v1.2 Track 4 (PLY-02c): the boxes of the entities falling blocks
+    /// collide with during the next [`World::tick_falling`]
+    /// (`Entities::collidable_boxes`: boats, living shulkers, still happy
+    /// ghasts), as they are before the world's tick.
+    pub fn set_falling_solids(&mut self, boxes: Vec<crate::physics::EntityBox>) {
+        self.falling_solids = boxes;
+    }
+
     /// Snap render interpolation when the offline game pauses.
     pub fn snapshot_falling_positions(&mut self) {
         for f in &mut self.falling {
@@ -381,24 +400,33 @@ impl World {
     pub fn tick_falling(&mut self, dt: f64) {
         let mut landed = Vec::new();
         let mut falling = std::mem::take(&mut self.falling);
+        let solids = std::mem::take(&mut self.falling_solids);
         falling.retain_mut(|f| {
             f.previous_pos = f.pos;
             if !self.is_entity_ticking(f.pos.floor().as_ivec3()) {
                 return true;
             }
+            // v1.2 Track 4 (GEN-04c): `time++` first.
+            f.time = f.time.saturating_add(1);
             f.speed = (f.speed + GRAVITY * dt).min(TERMINAL_SPEED);
             // v1.0 final F9: off the grid, or moving sideways, it moves as
             // `FallingBlockEntity.tick`'s `move(SELF, deltaMovement)` does:
-            // its 0.98 box against every block shape it meets.
+            // its 0.98 box against every block shape it meets. v1.2 Track 4
+            // (PLY-02c): so does one near an entity it collides with.
             let on_grid = |v: f64| (v - v.round()).abs() < 1.0e-9;
-            if f.side != DVec3::ZERO || !on_grid(f.pos.x) || !on_grid(f.pos.z) {
-                return match self.move_falling_box(f, dt) {
+            let near_entity = !solids.is_empty() && {
+                let (min, max) = f.aabb();
+                let reach = DVec3::splat(f.speed * dt + 1.0);
+                solids.iter().any(|&(a, b)| a.cmplt(max + reach).all() && b.cmpgt(min - reach).all())
+            };
+            if f.side != DVec3::ZERO || !on_grid(f.pos.x) || !on_grid(f.pos.z) || near_entity {
+                return match self.move_falling_box(f, dt, &solids) {
                     Some(Some(cell)) => {
                         landed.push((cell, *f));
                         false
                     }
                     Some(None) => false,
-                    None => true,
+                    None => !self.falling_expired(f),
                 };
             }
             let target = f.pos.y - f.speed * dt;
@@ -411,10 +439,10 @@ impl World {
                 let top = IVec3::new(cell.x, (target + FALLING_SHAPE.height).floor() as i32, cell.z);
                 if !self.get_block(top).is_some_and(can_fall_into) {
                     f.speed = 0.0;
-                    return true;
+                    return !self.falling_expired(f);
                 }
                 f.pos.y = target;
-                return true;
+                return !self.falling_expired(f);
             }
             // Check every cell the bottom face is in or passes into, so fast
             // blocks never tunnel through a floor, and a block falling right
@@ -449,9 +477,10 @@ impl World {
                 }
             }
             f.pos.y = target;
-            true
+            !self.falling_expired(f)
         });
         self.falling = falling;
+        self.falling_solids = solids;
         self.clear_stalactite_hits();
         for (p, fell) in landed {
             let mut block = fell.block;
@@ -521,6 +550,31 @@ impl World {
         }
     }
 
+    /// v1.2 Track 4 (GEN-04c): `FallingBlockEntity.tick`'s limit for a
+    /// block still in the air after its move (not on the ground, not a
+    /// concrete powder stuck in water): past 600 ticks, or past 100 in or
+    /// below the bottom row or above the top one (`getMinY`, `getMaxY`), it
+    /// leaves the world, dropping its block's item with `entity_drops`
+    /// (never suspicious sand or gravel, whose drop `BrushableBlock`
+    /// disables). One inside a portal it may use this tick goes through it
+    /// first (`handlePortal` comes before this check), so it stays for its
+    /// portal step. Returns whether it left.
+    fn falling_expired(&mut self, f: &FallingBlock) -> bool {
+        let cell = (f.pos + DVec3::new(0.5, 0.0, 0.5)).floor().as_ivec3();
+        let outside = cell.y <= self.min_y() || cell.y > self.max_y() - 1;
+        if !(f.time > 600 || f.time > 100 && outside) {
+            return false;
+        }
+        let (min, max) = f.aabb();
+        if f.portal_cooldown == 0 && crate::entity::portal_travel::touched_portal(&*self, min, max).is_some() {
+            return false;
+        }
+        if !super::archaeology::owns(f.block.0) {
+            self.drop_fallen(cell, f.block);
+        }
+        true
+    }
+
     /// v1.0 R2: `FallingBlockEntity`'s `spawnAtLocation(block)` for a block
     /// that couldn't settle: its own item, only with `entity_drops`.
     /// The item is the block's own (its loot, without a tool), whatever
@@ -588,7 +642,12 @@ impl World {
     /// cell's floor free (on a ledge's edge): `wouldContinueFalling`, so
     /// Java drops it as an item. It waits while the cell below it isn't
     /// loaded.
-    fn move_falling_box(&mut self, f: &mut FallingBlock, dt: f64) -> Option<Option<IVec3>> {
+    fn move_falling_box(
+        &mut self,
+        f: &mut FallingBlock,
+        dt: f64,
+        solids: &[crate::physics::EntityBox],
+    ) -> Option<Option<IVec3>> {
         let half = DVec3::new(0.5, 0.0, 0.5);
         let mut feet = f.pos + half;
         let cell = feet.floor().as_ivec3();
@@ -602,7 +661,18 @@ impl World {
             ..crate::physics::CollisionContext::entity(feet.y, 0.0, false)
         };
         let delta = vel * dt;
-        let hit = crate::physics::move_box_context(&*self, &mut feet, &mut vel, delta, FALLING_SHAPE, Some(context));
+        // v1.2 Track 4 (PLY-02c): `Entity.collide` meets the boxes of the
+        // entities it collides with too (boats, living shulkers, still
+        // happy ghasts).
+        let hit =
+            crate::physics::move_box_with(&*self, &mut feet, &mut vel, delta, FALLING_SHAPE, Some(context), solids);
+        // v1.2 Track 4 (PLY-02c): `applyEffectsFromBlocks` after the move:
+        // honey's side slows its fall (`HoneyBlock.entityInside`; a falling
+        // block plays no slide effects).
+        if let Some(slide) = crate::physics::honey_slide(&*self, feet, FALLING_SHAPE, hit.on_ground, vel / 20.0) {
+            vel = slide * 20.0;
+            f.from_y = feet.y;
+        }
         f.pos = feet - half;
         f.speed = -vel.y;
         f.side = DVec3::new(vel.x, 0.0, vel.z) * 0.98f64.powf(dt * 20.0);

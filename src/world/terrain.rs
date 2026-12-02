@@ -261,6 +261,17 @@ impl Dimension {
         }
     }
 
+    /// v1.2 Track 4 (MOB-03e): Java's `logical_height` (`dimension_type`):
+    /// 384 in the Overworld, 128 in the Nether (whose roof is at 128), 256
+    /// in the End. Chorus fruit teleports stay below `min_y` plus this.
+    pub const fn logical_height(self) -> i32 {
+        match self {
+            Dimension::Overworld => 384,
+            Dimension::Nether => 128,
+            Dimension::End => 256,
+        }
+    }
+
     /// Chunk rows of a column, bottom to top.
     pub const fn chunk_rows(self) -> std::ops::Range<i32> {
         (self.min_y() >> super::chunk::CHUNK_BITS)..(self.max_y() >> super::chunk::CHUNK_BITS)

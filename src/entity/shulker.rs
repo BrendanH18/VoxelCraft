@@ -218,8 +218,10 @@ pub struct Bullet {
     /// (`Entity.portalCooldown`), saved as Java's `PortalCooldown`.
     pub portal_cooldown: u16,
     /// v1.0 second gap round R8c: its move ended inside a portal it may
-    /// use, so it waits for its portal step (not saved).
-    pub(super) portal_bound: bool,
+    /// use. v1.2 Track 4 (GEN-04c): the portal and its entry cell, which
+    /// the game takes it through later in the same tick
+    /// ([`Entities::bound_bullet_departures`]); not saved.
+    pub(super) portal_bound: Option<(crate::world::portal::PortalKind, IVec3)>,
 }
 
 /// `EntityTypes.SHULKER_BULLET`: 0.3125 square (v1.0 second gap round R8c).
@@ -244,7 +246,7 @@ impl Bullet {
             carry: 0.0,
             age: 0,
             portal_cooldown: 0,
-            portal_bound: false,
+            portal_bound: None,
         }
     }
 
@@ -337,7 +339,7 @@ impl Bullet {
             carry: 0.0,
             age: 0,
             portal_cooldown: 0,
-            portal_bound: false,
+            portal_bound: None,
         };
         b.select_next(w, Some(avoid), Some(target_pos), rng);
         b
@@ -381,7 +383,7 @@ impl Bullet {
             carry: 0.0,
             age: v["age"].as_u64().and_then(|a| u32::try_from(a).ok()).unwrap_or(0),
             portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
-            portal_bound: false,
+            portal_bound: None,
         })
     }
 }
@@ -749,12 +751,9 @@ impl Entities {
         if self.difficulty == Difficulty::Peaceful {
             return false;
         }
-        // R8c: bound for a portal, it waits for its portal step (Java's
-        // goes in the tick it enters); one that stays (a gateway cooling
-        // down, a refused trip) flies on from the next tick.
-        if std::mem::take(&mut self.shulker_bullets[i].portal_bound) {
-            return true;
-        }
+        // v1.2 Track 4: a bullet left bound by a tick no portal pass
+        // followed (a test, a LAN replica) flies on.
+        self.shulker_bullets[i].portal_bound = None;
         let b = self.shulker_bullets[i].clone();
         let target = b.target.and_then(|id| ctx.players.iter().find(|t| t.id == id && t.alive && !t.spectator));
         let mut b = b;
@@ -810,28 +809,46 @@ impl Entities {
                 break;
             }
         }
+        // R8c, v1.2 Track 4 (GEN-04c): `ShulkerBullet.tick` moves, then
+        // `applyEffectsFromBlocks` marks the portal it is inside
+        // (`setAsInsidePortal`: on its cooldown that restarts the cooldown;
+        // a gateway cooling down lets it by) and `handlePortal` takes it
+        // through at once (`isInsidePortalThisTick`): one that goes is gone
+        // before its hit (`hitTargetOrDeflectSelf` only while alive), in
+        // this tick. A refused Nether trip leaves it here on its cooldown,
+        // and it hits.
+        let moved = b.pos + b.vel;
+        let r = BULLET_SIZE / 2.0;
+        let (lo, hi) = (moved - DVec3::new(r, 0.0, r), moved + DVec3::new(r, BULLET_SIZE, r));
+        if let Some((kind, cell)) = super::portal_travel::touched_portal(world, lo, hi)
+            && (kind != crate::world::portal::PortalKind::Gateway || self.gateway_lets_in(cell))
+        {
+            if b.portal_cooldown > 0 {
+                b.portal_cooldown = super::portal_travel::ENTITY_PORTAL_COOLDOWN;
+            } else if kind == crate::world::portal::PortalKind::Nether && !self.nether_trips {
+                b.portal_cooldown = super::portal_travel::ENTITY_PORTAL_COOLDOWN;
+                self.refused_trips.push(super::portal_travel::Refused { entry: cell, pos: moved });
+            } else {
+                b.pos = moved;
+                b.portal_cooldown = super::portal_travel::ENTITY_PORTAL_COOLDOWN;
+                b.portal_bound = Some((kind, cell));
+                self.shulker_bullets[i] = b;
+                return true;
+            }
+        }
         if hit.is_none() {
             // v1.0 R15b (ENV-01a): `ShulkerBullet.tick`'s
             // `applyEffectsFromBlocks` after the move: `Projectile`'s
             // bubble column pushes.
             let from = b.pos;
-            b.pos += b.vel;
+            b.pos = moved;
             if let Some(dy) = super::projectile::bubble_columns(world, from, b.pos, 0.15625, 0.3125, b.vel.y, false) {
                 b.vel.y = dy;
             }
-        } else if b.portal_cooldown == 0 && {
-            // R8c: `ShulkerBullet.tick` moves, then `handlePortal` if it
-            // is inside a portal this tick: one that goes is gone before
-            // its hit (`hitTargetOrDeflectSelf` only while alive).
-            let moved = b.pos + b.vel;
-            let r = BULLET_SIZE / 2.0;
-            let (lo, hi) = (moved - DVec3::new(r, 0.0, r), moved + DVec3::new(r, BULLET_SIZE, r));
-            super::portal_travel::touched_portal(world, lo, hi).is_some()
-        } {
-            b.pos += b.vel;
-            b.portal_bound = true;
-            self.shulker_bullets[i] = b;
-            return true;
+            // v1.2 Track 4 (PLY-02c): and honey's side.
+            if let Some(slide) = super::projectile::honey(world, b.pos, 0.15625, 0.3125, b.vel) {
+                b.vel = slide;
+            }
         }
         self.particles.push(crate::particles::Request::Burst(crate::particles::Burst::new(
             crate::particles::Kind::EndRod,

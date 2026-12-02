@@ -323,6 +323,27 @@ impl Game {
         }
     }
 
+    /// v1.2 Track 4 (GEN-04c): right after the entities' tick, the shulker
+    /// bullets that took a portal inside their own tick
+    /// ([`crate::entity::Entities::bound_bullet_departures`]) go, in the
+    /// tick they entered it, and Nether trips refused there owe the Nether
+    /// its exit portal as [`Game::entity_portals`]' do.
+    pub(super) fn bullet_portals(&mut self) {
+        // As [`Game::entity_portals`]: no trips while the host arrives or
+        // watches the credits (a bullet left bound flies on).
+        if self.lan.client.is_some() || (!self.unattended && (self.arrival.is_some() || self.credits.is_some())) {
+            return;
+        }
+        let (departures, refused) = self.mobs.entities.bound_bullet_departures();
+        for r in refused {
+            let trip = self.nether_trip(Dimension::Nether, r.entry, r.pos, DVec3::ZERO, (0.0, 0.0));
+            self.owe_portal(OwedPortal { target: trip.target, along_x: trip.along_x });
+        }
+        for d in departures {
+            self.send_through(d);
+        }
+    }
+
     /// Sends a departed entity on: through a gateway at once, or to wait
     /// for its dimension.
     fn send_through(&mut self, d: Departure) {

@@ -134,6 +134,8 @@ pub mod relics;
 pub mod ruined_portal;
 #[cfg(test)]
 mod rule_tests;
+#[cfg(test)]
+mod v12_track4_tests;
 pub use chunk_records::{CHUNK_KEYS, FLUID_TICKS_KEY, GENERATION_KEY, REGION_KEY};
 pub use inhabited::INHABITED_KEY;
 pub mod kept;
@@ -419,6 +421,10 @@ pub struct World {
     /// Falling blocks of unloaded chunks, held until their chunk loads again
     /// (Java stores falling block entities with the chunk's other entities).
     stored_falling: FxHashMap<IVec3, Vec<falling::FallingBlock>>,
+    /// v1.2 Track 4 (PLY-02c): the entity boxes falling blocks collide with
+    /// this tick (boats, living shulkers, still happy ghasts), set by the
+    /// game before the world's tick ([`World::set_falling_solids`]).
+    falling_solids: Vec<crate::physics::EntityBox>,
     /// Chunks installed since the entity simulation last asked: their stored
     /// entities come back. Unloaded chunks leave the set, so it stays within
     /// the loaded chunk count even when nothing drains it.
@@ -974,6 +980,7 @@ impl World {
             pistons: Default::default(),
             falling: Vec::new(),
             stored_falling: FxHashMap::default(),
+            falling_solids: Vec::new(),
             entity_loads: FxHashSet::default(),
             furnaces: FxHashMap::default(),
             chests: FxHashMap::default(),

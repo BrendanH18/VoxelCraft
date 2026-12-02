@@ -123,6 +123,23 @@ impl Entities {
         }
     }
 
+    /// v1.2 Track 4 (PLY-02c): the boxes every entity that isn't a happy
+    /// ghast collides with in its own move (`Entity.collide`'s
+    /// `getEntityCollisions` with `canCollideWith`, which asks
+    /// `canBeCollidedWith(mover)` on the server): boats and rafts
+    /// (`AbstractBoat`, always), living shulkers (`Shulker.isAlive()`) and
+    /// adult happy ghasts holding still (`isOnStillTimeout`; carrying a
+    /// passenger only counts for another ghast). Dropped items, orbs,
+    /// primed TNT, falling blocks and armor stands move against these.
+    pub fn collidable_boxes(&self) -> Vec<EntityBox> {
+        let mut out: Vec<EntityBox> =
+            self.minecarts.iter().filter(|c| c.kind.boat().is_some()).map(|c| c.aabb()).collect();
+        out.extend(
+            self.mobs.iter().enumerate().filter_map(|(i, m)| mob_solid(i, m)).filter(|s| s.always).map(|s| s.bounds),
+        );
+        out
+    }
+
     /// v1.1 Track 5: whether an entity a block query collides with
     /// (`EntitySelector.CAN_BE_COLLIDED_WITH`, `canBeCollidedWith(null)`
     /// on the server: boats and rafts, living shulkers, adult happy ghasts
@@ -145,7 +162,8 @@ impl Entities {
 }
 
 impl Entities {
-    /// v1.1 Track 2 (FOO-04a): the boxes boat `i` collides with
+    /// v1.1 Track 2 (FOO-04a): the boxes boat `i` collides with (v1.2
+    /// Track 4, PLY-02c: or minecart `i`, `AbstractMinecart.canCollideWith`)
     /// (`AbstractBoat.canVehicleCollide`: anything that collides or is
     /// pushable and isn't aboard it): other boats, minecarts (not
     /// cushions), living shulkers, still adult happy ghasts, pushable mobs

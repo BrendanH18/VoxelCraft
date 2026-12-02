@@ -52,8 +52,15 @@ impl PlayerSession {
         if self.player.vehicle.take().is_some() {
             entities.dismount(world, self.id);
         }
+        // v1.2 Track 4: boats, shulkers and still happy ghasts block a spot.
+        let solids = entities.collidable_boxes();
+        let blocked = |min: glam::DVec3, max: glam::DVec3| {
+            let (lo, hi) = (min - glam::DVec3::splat(1.0e-7), max + glam::DVec3::splat(1.0e-7));
+            solids.iter().any(|&(a, b)| a.cmplt(hi).all() && b.cmpgt(lo).all())
+        };
         let mut next = || f64::from(entities.roll());
-        let to = crate::content::chorus::teleport_target(world, self.player.pos, crate::player::SHAPE, &mut next)?;
+        let to =
+            crate::content::chorus::teleport_target(world, self.player.pos, crate::player::SHAPE, &mut next, &blocked)?;
         let from = self.player.pos;
         self.player.pos = to;
         self.player.vel = glam::DVec3::ZERO;

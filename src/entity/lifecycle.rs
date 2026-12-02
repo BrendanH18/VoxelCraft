@@ -805,11 +805,15 @@ impl Entities {
             )
         });
         let mut destroyed = Vec::new();
+        // v1.2 Track 4 (PLY-02c): items, orbs and primed TNT collide with
+        // boats, living shulkers and still happy ghasts, as they are after
+        // the mobs' and carts' moves.
+        let solids = self.collidable_boxes();
         self.items.retain_mut(|item| {
             if !world.entity_ticking(item.pos.floor().as_ivec3()) {
                 return true;
             }
-            let alive = item.update(dt, world);
+            let alive = item.update_among(dt, world, &solids);
             // Burnt, not despawned: a bundle spills what it holds.
             if !alive && item.age < item::LIFETIME {
                 destroyed.push(*item);
@@ -819,7 +823,9 @@ impl Entities {
         for item in destroyed {
             self.spill_destroyed(&item);
         }
-        self.orbs.retain_mut(|orb| !world.entity_ticking(orb.pos.floor().as_ivec3()) || orb.update(dt, world, ctx));
+        self.orbs.retain_mut(|orb| {
+            !world.entity_ticking(orb.pos.floor().as_ivec3()) || orb.update_among(dt, world, ctx, &solids)
+        });
         // v1.0 R15b (AUT-04a): `ExperienceOrb.tick`'s `scanForMerges` on
         // each ticking orb's own schedule (`tickCount % 20 == 1`), with
         // `canMerge`'s ids; orbs without one (loaded, made outside
@@ -841,7 +847,8 @@ impl Entities {
         let mobs = &self.mobs;
         let alive = |uid| mobs.iter().find(|m| m.uid == uid && m.alive()).map(|m| m.kind);
         self.tnt.retain_mut(|t| {
-            !world.entity_ticking(t.pos.floor().as_ivec3()) || t.update(dt, world, &mut events, tnt_explodes, alive)
+            !world.entity_ticking(t.pos.floor().as_ivec3())
+                || t.update(dt, world, &mut events, tnt_explodes, alive, &solids)
         });
         // v1.1 Track 2: TNT sliding down honey.
         for i in 0..self.tnt.len() {

@@ -498,3 +498,32 @@ fn a_fox_eating_chorus_fruit_teleports() {
         assert!(to.distance(from) > 1e-6);
     }
 }
+
+/// v1.2 Track 4 (MOB-03e): `LivingEntity.randomTeleport` looks down only to
+/// the level's own bottom (`getMinY`: the End's 0, so never onto the floor
+/// under its void), and `level.noCollision(aabb)` refuses a spot a boat,
+/// shulker or still happy ghast fills (`canBeCollidedWith(null)`).
+#[test]
+fn the_chorus_teleport_keeps_to_its_dimension_and_avoids_entities() {
+    use crate::world::terrain::Dimension;
+    let shape = crate::physics::Shape::new(0.35, 0.7);
+    // Open air down to a floor at -60, as under the End's void.
+    let void = Grid::flat(-60);
+    let target = DVec3::new(0.5, 4.0, 0.5);
+    assert!(random_teleport(&void, target, shape, Dimension::End.min_y(), &[]).is_none(), "nothing under the End");
+    let landed = random_teleport(&void, target, shape, Dimension::Overworld.min_y(), &[]);
+    assert!(landed.is_some_and(|p| (p.y + 60.0).abs() < 1e-9), "{landed:?}");
+    // On ground, a boat's box where it would stand refuses the spot.
+    let ground = Grid::flat(10);
+    let at = DVec3::new(0.5, 10.3, 0.5);
+    assert_eq!(random_teleport(&ground, at, shape, 0, &[]), Some(at));
+    let boat = (DVec3::new(0.0, 10.0, 0.0), DVec3::new(1.375, 10.5625, 1.375));
+    assert_eq!(random_teleport(&ground, at, shape, 0, &[boat]), None);
+    let away = (DVec3::new(3.0, 10.0, 3.0), DVec3::new(4.375, 10.5625, 4.375));
+    assert!(random_teleport(&ground, at, shape, 0, &[away]).is_some());
+    assert_eq!(
+        [Dimension::Overworld, Dimension::Nether, Dimension::End].map(Dimension::logical_height),
+        [384, 128, 256],
+        "`dimension_type` logical heights"
+    );
+}
