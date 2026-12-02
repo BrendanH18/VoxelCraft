@@ -10542,41 +10542,6 @@
    "args": [
     "--still-mobs"
    ]
-  },
-  {
-   "name": "sniffer-egg-specks",
-   "group": "mobs",
-   "description": "v1.1 Track 4: a sniffer egg placed on moss, a moment after: level event 3009's egg_crack particles (the green glint) on its faces",
-   "pose": [
-    0.5,
-    152.2,
-    15.2,
-    90,
-    -25
-   ],
-   "hud": false,
-   "wait": 0.4,
-   "time": 0.25,
-   "gamerules": [
-    "advance_time=false",
-    "advance_weather=false",
-    "spawn_mobs=false"
-   ],
-   "fill": [
-    [
-     -3,
-     150,
-     15,
-     4,
-     150,
-     21,
-     "grass"
-    ]
-   ],
-   "place": [
-    "0,151,17,1907",
-    "0,152,17,15120"
-   ]
   }
  ]
 }
