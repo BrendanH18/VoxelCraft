@@ -1,7 +1,8 @@
 //! GEN-07 (v0.16): golden block IDs and structure features of
-//! [`Generation::V5`], and (v1.0 gap Track 5) of [`Generation::V6`]. Every
-//! later world change goes in a new generation, so these pins fail when one
-//! leaks into generation 5 or 6 worlds.
+//! [`Generation::V5`], and (v1.0 gap Track 5) of [`Generation::V6`] and
+//! (v1.1 Track 6) of [`Generation::V7`]. Every later world change goes in a
+//! new generation, so these pins fail when one leaks into generation 5, 6
+//! or 7 worlds.
 //!
 //! On two seeds (the M3 corpus's, whose structure positions the corpus
 //! table pins), each dimension hashes its chunks' block IDs and, as their
@@ -145,7 +146,8 @@ fn missing(dimension: Dimension, blocks: &HashSet<Block>, features: &[Feature]) 
             ),
             ("outpost chest", has(&|f| matches!(f, Feature::TempleChest(_, LootTable::Outpost)))),
             ("dungeon chest", has(&|f| matches!(f, Feature::DungeonChest(_)))),
-            ("mineshaft chest", has(&|f| matches!(f, Feature::MineshaftChest(_)))),
+            // Generation 7's mineshafts hold chest minecarts (v1.0 final F5).
+            ("mineshaft chest", has(&|f| matches!(f, Feature::MineshaftChest(_) | Feature::MineshaftCart(_)))),
             ("ancient city chest", has(&|f| matches!(f, Feature::AncientCityChest(..)))),
             ("trial spawner", has(&|f| matches!(f, Feature::TrialSpawner(_)))),
             ("stronghold chest", has(&|f| matches!(f, Feature::StrongholdChest(_)))),
@@ -276,5 +278,26 @@ fn generation_6_chunk_hashes_stay_identical() {
     ];
     for (got, expected) in got.iter().zip(expected) {
         assert_eq!(*got, expected, "generation 6 changed: {got:#x?}");
+    }
+}
+
+/// Generation 7 (`1.0`) must never change either (v1.1 Track 6, which put
+/// its cave change in generation 8): the same sets, pinned on Track 6's
+/// branch from `d356a018` (`1.0`'s generator), whose generation 7 path it
+/// leaves as it was.
+#[test]
+fn generation_7_chunk_hashes_stay_identical() {
+    let (got, failures) = hashes(Generation::V7);
+    assert!(failures.is_empty(), "the pinned set lacks content:\n{}", failures.join("\n"));
+    let expected: [(u64, &str, u64, u64); 6] = [
+        (12345, "overworld", 0xf361_4820_dcfb_cdb8, 0xb8a0_bf37_1df2_d2a2),
+        (12345, "nether", 0xf009_3116_573e_f475, 0x64bd_9c43_5afa_d8ba),
+        (12345, "end", 0x5d6f_8847_1517_27d2, 0x22a4_b41c_4f48_7407),
+        (42, "overworld", 0x1b7f_2c57_d589_b0ef, 0x2125_0295_af32_efe0),
+        (42, "nether", 0x3f03_03ef_05d9_de29, 0x77b2_fbea_3edb_0a6f),
+        (42, "end", 0x3b07_ee1e_4e28_aea5, 0xcd61_374f_9d8e_ba09),
+    ];
+    for (got, expected) in got.iter().zip(expected) {
+        assert_eq!(*got, expected, "generation 7 changed: {got:#x?}");
     }
 }

@@ -159,15 +159,24 @@ impl Fireball {
                 self.impact(None, events);
                 return false;
             }
+            // v1.1 Track 6 (AUT-01b): an entity hit's `projectile_land`
+            // is at the hit location, where this step met the box.
+            let prev = self.pos;
+            let at = |(min, max): (DVec3, DVec3)| {
+                super::projectile::landed(super::projectile::hit_location(prev, next, min, max))
+            };
             self.pos = next;
             if let Some(hit) = ctx.players.iter().find(|t| t.targetable && t.contains(next)) {
+                events.push(at(hit.aabb()));
                 self.impact(Some(hit), events);
                 return false;
             }
             // v1.0 gap Track 8d: a creative player is hit too and refuses it
             // (`SmallFireball.onHitEntity` puts their fire back); the
             // fireball is spent all the same, and a ghast's bursts there.
-            if ctx.players.iter().any(|t| t.invulnerable && t.alive && !t.spectator && t.contains(next)) {
+            if let Some(t) = ctx.players.iter().find(|t| t.invulnerable && t.alive && !t.spectator && t.contains(next))
+            {
+                events.push(at(t.aabb()));
                 if self.large {
                     self.impact(None, events);
                 }
@@ -177,8 +186,10 @@ impl Fireball {
             // deals its 5 damage (`SmallFireball.onHitEntity`), which breaks a
             // cart or boat and primes a TNT cart (`MinecartTNT.destroy`); a
             // ghast's explodes against it.
-            if let Some(&(id, ..)) = carts.iter().find(|(_, min, max)| next.cmpge(*min).all() && next.cmple(*max).all())
+            if let Some(&(id, min, max)) =
+                carts.iter().find(|(_, min, max)| next.cmpge(*min).all() && next.cmple(*max).all())
             {
+                events.push(at((min, max)));
                 if self.large {
                     self.impact(None, events);
                 } else {
@@ -200,14 +211,15 @@ impl Fireball {
             // (and the blast hurts the dragon and breaks the crystal), a
             // blaze's is simply gone (`SmallFireball` sets no block alight
             // when it hits an entity).
-            if boss.hit_at(next, true).is_some() {
+            if let Some(struck) = boss.hit_at(next, true) {
+                events.push(boss.box_of(struck).map_or_else(|| super::projectile::landed(next), at));
                 if self.large {
                     self.impact(None, events);
                 }
                 return false;
             }
             if self.large
-                && mobs.iter().any(|m| {
+                && let Some(m) = mobs.iter().find(|m| {
                     if !m.alive() {
                         return false;
                     }
@@ -215,6 +227,7 @@ impl Fireball {
                     next.cmpge(min).all() && next.cmple(max).all()
                 })
             {
+                events.push(at(m.aabb()));
                 self.impact(None, events);
                 return false;
             }
@@ -381,6 +394,11 @@ mod tests {
             let mut events = Vec::new();
             while f.update(0.05, &world, &ctx(vec![creative]), &[], &[], &Default::default(), &mut events) {}
             assert!(f.pos.x < 21.0, "stopped at the player");
+            // v1.1 Track 6 (AUT-01b): the hit lands on the player's box.
+            assert!(
+                matches!(events.first(), Some(EntityEvent::ProjectileLanded { pos }) if (pos.x - 20.2).abs() < 1e-6)
+            );
+            events.remove(0);
             if large {
                 assert!(matches!(events.as_slice(), [EntityEvent::Explosion { .. }]), "{events:?}");
             } else {
@@ -399,6 +417,8 @@ mod tests {
             let mut events = Vec::new();
             while f.update(0.05, &world, &ctx(vec![]), &[], &[cart], &Default::default(), &mut events) {}
             assert!(f.pos.x < 10.6, "stopped at the cart");
+            // v1.1 Track 6 (AUT-01b): the hit lands on the cart's near face.
+            assert_eq!(events.remove(0), EntityEvent::ProjectileLanded { pos: DVec3::new(9.5, 11.0, 0.5) });
             if large {
                 assert!(matches!(events.as_slice(), [EntityEvent::Explosion { .. }]), "{events:?}");
             } else {

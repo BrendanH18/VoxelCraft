@@ -250,18 +250,50 @@ fn special_recipe_types_are_all_accounted_for() {
     assert_eq!(ejected(&mut w), vec![want]);
 }
 
+/// v1.1 Track 6 (AUT-03): an edge made inside a tick reaches the crafter
+/// in that tick, as Java's: a redstone block set between ticks behind a
+/// one-delay repeater schedules the repeater for two ticks on
+/// (`DiodeBlock.checkTickOnNeighbor`); its tick turns it on and updates the
+/// crafter in front (`DiodeBlock.onPlace` → `updateNeighborsInFront` →
+/// `CrafterBlock.neighborChanged`), which sets `triggered` in that tick and
+/// schedules the craft `CRAFTING_TICK_DELAY` later: triggered on the second
+/// tick, crafted on the sixth.
+#[test]
+fn an_edge_from_a_repeater_reaches_the_crafter_in_the_repeaters_tick() {
+    let mut w = world();
+    w.set_block(P, crafter_facing(IVec3::X));
+    fill(&mut w, P, &[(0, planks(2)), (3, planks(1))]);
+    w.set_block(P - IVec3::X - IVec3::Y, Block::STONE);
+    w.set_block(P - IVec3::X, r::repeater(Facing::East, 1, false));
+    ticks(&mut w, 1);
+    w.set_block(P - IVec3::X * 2, r::REDSTONE_BLOCK);
+    let mut triggered_at = None;
+    let mut crafted_at = None;
+    for tick in 1..=10 {
+        ticks(&mut w, 1);
+        if triggered_at.is_none() && state(&w, P).triggered {
+            triggered_at = Some(tick);
+        }
+        if crafted_at.is_none() && w.chest_slot(P, 0) == planks(1) {
+            crafted_at = Some(tick);
+        }
+    }
+    assert_eq!(triggered_at, Some(2), "the repeater's tick triggers the crafter");
+    assert_eq!(crafted_at, Some(2 + crafter::CRAFTING_TICK_DELAY as usize));
+    assert_eq!(ejected(&mut w), vec![Stack::new(Item::STICK, 4)]);
+}
+
 #[test]
 fn a_rising_edge_crafts_four_ticks_later_and_crafting_lasts_six_ticks() {
     let mut w = world();
     w.set_block(P, crafter_facing(IVec3::X));
     fill(&mut w, P, &[(0, planks(2)), (3, planks(1))]);
     w.set_block(P - IVec3::X, r::REDSTONE_BLOCK);
-    let mut seen = 0;
-    while !state(&w, P).triggered {
-        ticks(&mut w, 1);
-        seen += 1;
-        assert!(seen < 4, "the neighbour update arrives on the next tick");
-    }
+    // v1.1 Track 6 (AUT-03): `neighborChanged` runs in the edit that
+    // powers it (Java's `NeighborUpdater`, as a player's packet does before
+    // the next tick), so `triggered` is set at once and the craft is due
+    // four ticks on.
+    assert!(state(&w, P).triggered, "the edge arrives with the edit");
     for _ in 1..crafter::CRAFTING_TICK_DELAY {
         ticks(&mut w, 1);
         assert_eq!(w.chest_slot(P, 0), planks(2), "nothing crafts before the delay");

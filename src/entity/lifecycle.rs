@@ -56,7 +56,7 @@ impl Entities {
         self.spawn_phantoms(dt, world, ctx);
         self.sense_phantoms();
         self.populate_structures(dt as f32, world, ctx, difficulty);
-        self.populate_end_cities(dt as f32, world, ctx);
+        self.populate_end_cities(world);
         self.trader_tick(dt as f32, world, ctx);
         self.tick_decor(world);
         self.player_boxes.clear();
@@ -550,18 +550,16 @@ impl Entities {
                     return true;
                 }
                 let before = f.pos;
+                let from = events.len();
                 let keep = f.update(dt, world, ctx, mobs, &carts, &boss, &mut events);
-                if !keep {
-                    // R15d (AUT-01b): `Context.of(this)`, a projectile of its owner.
-                    let source = match f.owner {
-                        Some(super::trident::Owner::Player(id)) => {
-                            sculk_events::Sculk::projectile_source(Some(id), None)
-                        }
-                        Some(super::trident::Owner::Mob(uid)) => {
-                            sculk_events::Sculk::projectile_source(None, Some(uid))
-                        }
-                        None => sculk_events::Sculk::projectile_source(None, None),
-                    };
+                // R15d (AUT-01b): `Context.of(this)`, a projectile of its owner.
+                let source = match f.owner {
+                    Some(super::trident::Owner::Player(id)) => sculk_events::Sculk::projectile_source(Some(id), None),
+                    Some(super::trident::Owner::Mob(uid)) => sculk_events::Sculk::projectile_source(None, Some(uid)),
+                    None => sculk_events::Sculk::projectile_source(None, None),
+                };
+                // v1.1 Track 6: an entity hit posts at its hit location.
+                if sculk.land_on_entities(&mut events, from, source) == 0 && !keep {
                     sculk.land(world, f.pos, f.pos - before, source);
                 }
                 keep
@@ -584,11 +582,14 @@ impl Entities {
                 }
                 let was_stuck = a.is_stuck();
                 let before = a.pos;
+                let from = events.len();
                 let keep = a.update(dt, world, ctx, mobs, &others, Some(&mut targets), rng, &mut events);
-                // `Projectile.onHit`: `projectile_land` on the block it stuck
-                // in, or where it hit an entity and went.
-                if !was_stuck && (a.is_stuck() || !keep) {
-                    let source = sculk_events::Sculk::projectile_source(a.owner, a.shooter);
+                // `Projectile.onHit`: `projectile_land` at each entity it hit
+                // (v1.1 Track 6: the hit location, every one a piercing
+                // arrow passes), and on the block it stuck in.
+                let source = sculk_events::Sculk::projectile_source(a.owner, a.shooter);
+                let hits = sculk.land_on_entities(&mut events, from, source);
+                if !was_stuck && (a.is_stuck() || !keep && hits == 0) {
                     let heading = if a.is_stuck() { a.dir.as_dvec3() } else { a.pos - before };
                     sculk.land(world, a.pos, heading, source);
                 }
@@ -605,10 +606,14 @@ impl Entities {
                 if !world.entity_ticking(p.pos.floor().as_ivec3()) {
                     return true;
                 }
+                let from = events.len();
                 let keep = p.update(dt, world, mobs, rng, &mut events, gateways.as_deref_mut(), &boss);
-                if !keep {
-                    sculk.land(world, p.pos, p.vel, sculk_events::Sculk::projectile_source(Some(p.owner), None));
-                } else if let Some(chunk) = p.ticket() {
+                // v1.1 Track 6 (AUT-01b): an entity hit posts at its hit location.
+                let source = sculk_events::Sculk::projectile_source(Some(p.owner), None);
+                if sculk.land_on_entities(&mut events, from, source) == 0 && !keep {
+                    sculk.land(world, p.pos, p.vel, source);
+                }
+                if keep && let Some(chunk) = p.ticket() {
                     pearl_tickets.push(chunk);
                 }
                 keep
@@ -617,10 +622,13 @@ impl Entities {
                 if !world.entity_ticking(p.pos.floor().as_ivec3()) {
                     return true;
                 }
+                let from = events.len();
                 let keep = p.update(dt, world, ctx, mobs, &boss, rng, &mut events);
-                if !keep {
-                    // R15d (AUT-01b): a witch's potion is its projectile.
-                    sculk.land(world, p.pos, p.vel, sculk_events::Sculk::projectile_source(p.owner, p.thrower));
+                // R15d (AUT-01b): a witch's potion is its projectile; v1.1
+                // Track 6: an entity hit posts at its hit location.
+                let source = sculk_events::Sculk::projectile_source(p.owner, p.thrower);
+                if sculk.land_on_entities(&mut events, from, source) == 0 && !keep {
+                    sculk.land(world, p.pos, p.vel, source);
                 }
                 keep
             });
@@ -628,9 +636,12 @@ impl Entities {
                 if !world.entity_ticking(t.pos.floor().as_ivec3()) {
                     return true;
                 }
+                let from = events.len();
                 let keep = t.update(dt, world, mobs, &self.mob_index, &ctx.players, &boss, rng, &mut events);
-                if !keep {
-                    let source = sculk_events::Sculk::projectile_source(t.owner, t.shooter);
+                // v1.1 Track 6 (AUT-01b): an entity hit posts at its hit
+                // location (llama spit at each it passes).
+                let source = sculk_events::Sculk::projectile_source(t.owner, t.shooter);
+                if sculk.land_on_entities(&mut events, from, source) == 0 && !keep {
                     sculk.land(world, t.pos, t.pos - t.previous_pos, source);
                 }
                 keep

@@ -213,10 +213,17 @@ impl ThrownPotion {
                 self.shatter(ctx, mobs, boss, rng, events);
                 return false;
             }
+            // v1.1 Track 6 (AUT-01b): an entity hit's `projectile_land`
+            // is at the hit location, where this step met the box.
+            let prev = self.pos;
+            let at = |(min, max): (DVec3, DVec3)| {
+                super::projectile::landed(super::projectile::hit_location(prev, next, min, max))
+            };
             self.pos = next;
             // v1.0 gap Track 4c: an End crystal or a dragon part stops it
             // too (it has no `onHitEntity`: a crystal survives).
-            if boss.hit_at(next, true).is_some() {
+            if let Some(struck) = boss.hit_at(next, true) {
+                events.push(boss.box_of(struck).map_or_else(|| super::projectile::landed(next), at));
                 self.shatter(ctx, mobs, boss, rng, events);
                 return false;
             }
@@ -230,6 +237,15 @@ impl ThrownPotion {
                 m.alive() && (left || self.thrower != Some(m.uid)) && next.cmpge(min).all() && next.cmple(max).all()
             });
             if hit_player || hit_mob.is_some() {
+                let hit_box = match hit_mob {
+                    Some(i) => Some(mobs[i].aabb()),
+                    None => ctx
+                        .players
+                        .iter()
+                        .find(|t| t.alive && t.contains(next) && (left || self.owner != Some(t.id)))
+                        .map(|t| t.aabb()),
+                };
+                events.push(hit_box.map_or_else(|| super::projectile::landed(next), at));
                 if self.lingering {
                     if let Some(i) = hit_mob {
                         self.pos = mobs[i].pos;

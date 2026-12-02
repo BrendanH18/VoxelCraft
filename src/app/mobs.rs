@@ -1399,7 +1399,9 @@ impl Game {
                 // Applied by the entities within their tick.
                 | EntityEvent::DragonStruck { .. }
                 | EntityEvent::DragonHealed { .. }
-                | EntityEvent::Vibration { .. } => {}
+                | EntityEvent::Vibration { .. }
+                // v1.1 Track 6: taken by the entity pass, never returned.
+                | EntityEvent::ProjectileLanded { .. } => {}
                 EntityEvent::MobTrample { cell, fall, width, height } => {
                     let griefing = self.gamerules.bool("mob_griefing");
                     let none = crate::world::vibration::EventSource::NONE;

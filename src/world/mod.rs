@@ -459,6 +459,13 @@ pub struct World {
     /// spawn, by rail cell, with their `abandoned_mineshaft` loot seeds
     /// (derived from generation like `village_residents`, never saved).
     mineshaft_carts: FxHashMap<IVec3, u64>,
+    /// v1.1 Track 6 (GEN-05h): the End cities' structure entities in
+    /// loaded chunks, registered as their chunk is installed (Java adds them
+    /// in `EndCityPiece.handleDataMarker` as the chunk generates): a
+    /// shulker's `Sentry` cell (`None`) or the ship's `Elytra` frame cell
+    /// with the way it faces out of its wall. Derived from generation, never
+    /// saved; the entities' saved `structures_populated` keeps each to once.
+    end_city_entities: FxHashMap<IVec3, Option<IVec3>>,
     /// Banners in loaded chunks (see `colour_blocks`), which draw as models.
     banners: FxHashMap<IVec3, Block>,
     /// v1.1 Track 1 (AUT-04c): loaded lecterns whose state is `has_book`,
@@ -981,6 +988,7 @@ impl World {
             village_homes: FxHashMap::default(),
             village_residents: FxHashMap::default(),
             mineshaft_carts: FxHashMap::default(),
+            end_city_entities: FxHashMap::default(),
             banners: FxHashMap::default(),
             book_lecterns: FxHashSet::default(),
             straw_sleepers: Vec::new(),
@@ -2056,6 +2064,37 @@ impl World {
         }
     }
 
+    /// v1.1 Track 6 (AUT-02): Java's `getBlockState` on a chunk that isn't
+    /// loaded loads it there and then (`ServerChunkCache.getChunk(x, z,
+    /// FULL, true)` on the server thread): the chunk's record if it has
+    /// one, else the generator, run on this thread and installed as
+    /// streaming installs chunks (a streamed copy that arrives later is
+    /// dropped, and the chunk unloads with the next recentre if it lies
+    /// outside the keep range, as Java's leaves with its ticket). Returns
+    /// whether the chunk is loaded; a LAN replica loads nothing (its host
+    /// sends its chunks), nor does a row outside the dimension.
+    pub(crate) fn load_chunk_now(&mut self, pos: IVec3) -> bool {
+        if self.chunks.contains_key(&pos) {
+            return true;
+        }
+        if self.remote || !self.generator.dimension.chunk_rows().contains(&pos.y) {
+            return false;
+        }
+        if let Some(data) = self.saved.remove(&pos) {
+            self.insert_chunk(pos, data, true);
+        } else {
+            let record = self.regions.as_ref().and_then(|store| store.reader().read(pos));
+            match record {
+                Some(record) if record.blocks.is_some() => self.insert_record(pos, record),
+                record => {
+                    let chunk = GeneratedChunk::new(&self.generator, pos, self.generator.generate(pos));
+                    self.insert_generated(pos, chunk, record);
+                }
+            }
+        }
+        self.chunks.contains_key(&pos)
+    }
+
     /// v1.0 Track 3b: installs a chunk read from its region record, blocks
     /// and all. Its saved fire ticks are scheduled before the chunk's fires
     /// are scanned, so they keep their delays.
@@ -2153,6 +2192,7 @@ impl World {
             self.register_return_gateways(pos, &data);
         }
         self.register_village_life(pos, &data);
+        self.register_end_city_entities(pos);
         self.register_banners(pos, &data);
         self.register_book_lecterns(pos, &data);
         self.register_shulker_boxes(pos, &data);
@@ -2194,6 +2234,7 @@ impl World {
         self.village_homes.retain(|p, _| chunk_of(*p) != pos);
         self.village_residents.retain(|p, _| chunk_of(*p) != pos);
         self.mineshaft_carts.retain(|p, _| chunk_of(*p) != pos);
+        self.end_city_entities.retain(|p, _| chunk_of(*p) != pos);
         self.banners.retain(|p, _| chunk_of(*p) != pos);
         self.book_lecterns.retain(|p| chunk_of(*p) != pos);
         self.forget_shulker_boxes(pos);

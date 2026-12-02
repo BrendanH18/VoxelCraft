@@ -773,6 +773,38 @@ mod tests {
         }
     }
 
+    /// v1.1 Track 6 (MOB-01c): `SwampHutStructure.generatePieces` starts
+    /// `SwampHutPiece` at its start chunk's minimum corner, and
+    /// `StructurePiece.makeBoundingBox` lays its 7 × 9 box out from there
+    /// in every orientation, so the box lies inside the start chunk. Java's
+    /// `updateAverageGroundHeight` counts the footprint's columns inside the
+    /// chunk whose `postProcess` places the piece first, and the only chunk
+    /// that meets the piece is the start chunk: its average is the whole
+    /// footprint's, which `average_ground` takes. (The jungle temple's
+    /// 12 × 15 box, also at the corner, is the same.)
+    #[test]
+    fn scattered_piece_boxes_lie_in_their_start_chunks() {
+        let g = generator(12345);
+        for start in [IVec2::new(0, 0), IVec2::new(-7, 3), IVec2::new(5, -11)] {
+            let corner = start * 16;
+            for orient in Facing::ALL {
+                let built = swamp_hut(&g, start, orient);
+                let (lo, hi) = (built.spawns.min, built.spawns.max);
+                assert!(lo.x >= corner.x && lo.y >= corner.y, "{orient:?}: {lo}");
+                assert!(hi.x < corner.x + 16 && hi.z < corner.y + 16, "{orient:?}: {hi}");
+                let (dx, dz) = if matches!(orient, Facing::North | Facing::South) { (7, 9) } else { (9, 7) };
+                assert_eq!((hi.x - lo.x + 1, hi.z - lo.z + 1), (dx, dz), "{orient:?}");
+                let floor = average_ground(&g, corner, orient, 7, 9);
+                assert_eq!(lo.y, floor, "{orient:?}: the piece stands on the footprint's average");
+                let probe = Builder::scattered(IVec3::new(corner.x, 0, corner.y), orient, 12, 15);
+                for (x, z) in [(0, 0), (11, 0), (0, 14), (11, 14)] {
+                    let p = probe.world(x, 0, z);
+                    assert!((corner.x..corner.x + 16).contains(&p.x) && (corner.y..corner.y + 16).contains(&p.z));
+                }
+            }
+        }
+    }
+
     /// Trees don't root inside a generation 7 hut (Java's vegetation comes
     /// after its structures): its footprint is covered, the ground beside it
     /// isn't, and no leaves or trunks stand on the hut's floor.

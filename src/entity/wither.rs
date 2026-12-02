@@ -794,7 +794,27 @@ impl Entities {
                 Some(hit) => {
                     let source = super::sculk_events::Sculk::projectile_source(None, k.owner);
                     let heading = k.pos - k.previous_pos;
-                    self.sculk.land(world, k.pos, heading, source);
+                    // v1.1 Track 6 (AUT-01b): an entity hit posts at the hit
+                    // location, where the skull's path met the box it tests
+                    // (the body's grown by the skull's half width).
+                    const R: f64 = 0.15625;
+                    let grown = |(lo, hi): (DVec3, DVec3)| (lo - DVec3::splat(R), hi + DVec3::splat(R));
+                    let hit_box = match hit {
+                        Hit::Block => None,
+                        Hit::Player(id) => ctx.players.iter().find(|t| t.id == id).map(|t| grown(t.shape.aabb(t.pos))),
+                        Hit::Mob(j) => self.mobs.get(j).map(|m| grown(m.aabb())),
+                        Hit::Boss(struck) => boss.box_of(struck),
+                    };
+                    match hit_box {
+                        Some((lo, hi)) => {
+                            let at = super::projectile::hit_location(k.previous_pos, k.pos, lo, hi);
+                            self.sculk.post(at, crate::world::vibration::GameEvent::ProjectileLand, source, None);
+                        }
+                        None if hit != Hit::Block => {
+                            self.sculk.post(k.pos, crate::world::vibration::GameEvent::ProjectileLand, source, None)
+                        }
+                        None => self.sculk.land(world, k.pos, heading, source),
+                    }
                     self.wither_skull_hit(k, hit, difficulty, events);
                     events.push(EntityEvent::WitherBlast {
                         center: k.pos,

@@ -1372,6 +1372,11 @@ impl Boxes {
         self.list.is_empty() && self.dragons.is_empty()
     }
 
+    /// v1.1 Track 6 (AUT-01b): the box of `hit` as these boxes hold it.
+    pub fn box_of(&self, hit: Hit) -> Option<(DVec3, DVec3)> {
+        self.list.iter().find(|&&(h, ..)| h == hit).map(|&(_, min, max)| (min, max))
+    }
+
     /// The crystal (unless `crystals` is false) or dragon part `p` is in.
     pub fn hit_at(&self, p: DVec3, crystals: bool) -> Option<Hit> {
         self.list
