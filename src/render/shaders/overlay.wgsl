@@ -72,6 +72,10 @@ fn sample_block_level(uv: vec2<f32>, layer_in: u32) -> vec4<f32> {
 
 // Item icons, addressed as layers from 8192 on (see `tex::ITEM_BASE`).
 @group(1) @binding(2) var items: texture_2d_array<f32>;
+// v1.1 Track 7: the 32 × 32 page (the signs' textures), addressed as
+// layers from 16384 on (see `tex::BIG_BASE`).
+@group(1) @binding(10) var big: texture_2d_array<f32>;
+const BIG_BASE: i32 = 16384;
 @group(2) @binding(0) var font: texture_2d<f32>;
 // v0.18 Track 7: the UI image atlas (wordmark, world icons).
 @group(2) @binding(1) var ui_images: texture_2d<f32>;
@@ -174,13 +178,16 @@ fn ui_target(c: vec4<f32>) -> vec4<f32> {
 @fragment
 fn fs_ui(in: UiOut) -> @location(0) vec4<f32> {
     // layer -3: UI image, -2: font glyph, -1: flat colour, >= 0: tinted block texture,
-    // >= 8192: tinted item icon. A negative alpha fills the texture's shape
-    // with the colour instead (the enchantment glint). Vertex colours are
-    // sRGB values with Java's alpha.
+    // >= 8192: tinted item icon, >= 16384: the 32 × 32 page (v1.1 Track 7).
+    // A negative alpha fills the texture's shape with the colour instead
+    // (the enchantment glint). Vertex colours are sRGB values with Java's
+    // alpha.
     if in.layer >= 0.0 && in.color.a < 0.0 {
         let layer = i32(in.layer + 0.5);
         var a = 0.0;
-        if layer >= 8192 {
+        if layer >= BIG_BASE {
+            a = textureSampleLevel(big, blocks_sampler, in.uv, layer - BIG_BASE, 0.0).a;
+        } else if layer >= 8192 {
             a = textureSampleLevel(items, blocks_sampler, in.uv, layer - 8192, 0.0).a;
         } else {
             a = sample_block_level(in.uv, u32(layer)).a;
@@ -198,6 +205,9 @@ fn fs_ui(in: UiOut) -> @location(0) vec4<f32> {
         return ui_target(in.color);
     }
     let layer = i32(in.layer + 0.5);
+    if layer >= BIG_BASE {
+        return ui_target(texel(textureSampleLevel(big, blocks_sampler, in.uv, layer - BIG_BASE, 0.0)) * in.color);
+    }
     if layer >= 8192 {
         return ui_target(texel(textureSampleLevel(items, blocks_sampler, in.uv, layer - 8192, 0.0)) * in.color);
     }

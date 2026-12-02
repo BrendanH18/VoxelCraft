@@ -178,6 +178,10 @@ fn sample_block(uv: vec2<f32>, layer_in: u32) -> vec4<f32> {
 // Item icons, addressed as layers from 8192 on (see `tex::ITEM_BASE`; v1.0
 // second gap round R6 moved it from 4096 for block layers 4096 and up).
 @group(1) @binding(2) var items: texture_2d_array<f32>;
+// v1.1 Track 7: the 32 × 32 page (the signs' textures), addressed as
+// layers from 16384 on (see `tex::BIG_BASE`).
+@group(1) @binding(10) var big: texture_2d_array<f32>;
+const BIG_BASE: u32 = 16384u;
 
 struct VsOut {
     @builtin(position) clip: vec4<f32>,
@@ -299,10 +303,11 @@ fn shade_fragment(in: VsOut) -> Shaded {
     }
     let normal = select(face_normal, -face_normal, dot(face_normal, -in.rel) < 0.0);
     let layer = in.layer & ~GLINT_FLAG;
-    // Both arrays are sampled so derivatives stay in uniform control flow.
+    // Every array is sampled so derivatives stay in uniform control flow.
     let block = sample_block(in.uv, min(layer, 8191u));
     let icon = textureSample(items, blocks_sampler, in.uv, max(layer, 8192u) - 8192u);
-    let tex = select(block, icon, layer >= 8192u);
+    let big_texel = textureSample(big, blocks_sampler, in.uv, max(layer, BIG_BASE) - BIG_BASE);
+    let tex = select(select(block, icon, layer >= 8192u), big_texel, layer >= BIG_BASE);
     // v1.0 R15b: the lightmap at the model's light (block.vsh's
     // `sample_lightmap`), converted once for the sRGB target, times the
     // face shade and the sun-facing tint.

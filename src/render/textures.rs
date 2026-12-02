@@ -1110,19 +1110,30 @@ pub fn generate_item_mips() -> Vec<Vec<u8>> {
     mips_of(item_layers() as usize, |l, x, y| texel(tex::item_layer(l as u16), x, y))
 }
 
+/// v1.1 Track 7: mip levels of the 32 × 32 page
+/// ([`voxelcraft::content::big_art`]), built as the other arrays' are.
+pub fn generate_big_mips() -> Vec<Vec<u8>> {
+    use voxelcraft::content::big_art;
+    mips_sized(big_art::SIZE, big_art::MIP_LEVELS, big_art::LAYERS as usize, |l, x, y| big_art::pixel(l as u16, x, y))
+}
+
 fn mips_of(layers: usize, pixel: impl Fn(usize, usize, usize) -> Rgba) -> Vec<Vec<u8>> {
-    let mut level: Vec<Rgba> = Vec::with_capacity(SIZE * SIZE * layers);
+    mips_sized(SIZE, MIP_LEVELS, layers, pixel)
+}
+
+fn mips_sized(full: usize, levels: u32, layers: usize, pixel: impl Fn(usize, usize, usize) -> Rgba) -> Vec<Vec<u8>> {
+    let mut level: Vec<Rgba> = Vec::with_capacity(full * full * layers);
     for l in 0..layers {
-        for y in 0..SIZE {
-            for x in 0..SIZE {
+        for y in 0..full {
+            for x in 0..full {
                 level.push(pixel(l, x, y));
             }
         }
     }
 
     let mut mips = vec![level.concat()];
-    let mut size = SIZE;
-    for _ in 1..MIP_LEVELS {
+    let mut size = full;
+    for _ in 1..levels {
         let half = size / 2;
         let mut next = Vec::with_capacity(half * half * layers);
         for l in 0..layers {

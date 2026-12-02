@@ -250,8 +250,9 @@ pub enum SignRow {
 }
 
 /// v1.0 second gap round R6b: the baked faces of a sign's block model,
-/// every face in `layer` (the wood's sign texture, `content::model_art`'s
-/// [`sign_layer`](crate::content::model_art::sign_layer)).
+/// every face in `layer` (the wood's sign texture, `content::big_art`'s
+/// [`sign_layer`](crate::content::big_art::sign_layer), on the 32 × 32
+/// page since v1.1 Track 7).
 pub fn java_sign_faces(row: SignRow, layer: u16) -> Vec<JavaItemFace> {
     java_uv::sign_row(row)
         .iter()

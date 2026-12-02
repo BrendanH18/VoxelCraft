@@ -26,7 +26,8 @@ pub(super) struct SignEdit {
     /// a standing one its post too (26).
     wall: bool,
     /// The board's texture: the wood's sign texture (v1.0 second gap
-    /// round R6b, `content::model_art::sign_layer`).
+    /// round R6b; on the 32 × 32 page since v1.1 Track 7,
+    /// `content::big_art::sign_layer`).
     board: u16,
     lines: [TextField; 4],
 }
@@ -202,7 +203,7 @@ impl Game {
         let side = entity.side(front);
         // v1.0 R17b: the board in the wood's sign texture (R6b), the text
         // in the side's dye colour (`DyeColor.getTextColor`).
-        let board = voxelcraft::content::model_art::sign_layer(sign.kind as u8, sign.hanging());
+        let board = voxelcraft::content::big_art::sign_layer(sign.kind as u8, sign.hanging());
         let colour = crate::world::wood::entities::text_color(side.color).map(|c| f32::from(c) / 255.0);
         let colour = [colour[0], colour[1], colour[2], 1.0];
         let width = sign.max_line_width() as i32;

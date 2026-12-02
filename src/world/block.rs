@@ -483,7 +483,23 @@ pub mod tex {
 
     /// The item icon index drawn on `layer`, if it holds one.
     pub fn item_index(layer: u16) -> Option<u16> {
-        layer.checked_sub(ITEM_BASE)
+        layer.checked_sub(ITEM_BASE).filter(|_| layer < BIG_BASE)
+    }
+
+    /// v1.1 Track 7 (owner decision 9): the 32 × 32 texture page
+    /// ([`crate::content::big_art`]), a third array beside the block
+    /// layers and the item icons: renderers address its layer `index` as
+    /// `BIG_BASE + index`, past every item icon. The block model pass and
+    /// the UI sample it; chunk quads don't reach it.
+    pub const BIG_BASE: u16 = 16384;
+
+    pub const fn big_layer(index: u16) -> u16 {
+        BIG_BASE + index
+    }
+
+    /// The 32 × 32 page's layer drawn on `layer`, if it is one.
+    pub fn big_index(layer: u16) -> Option<u16> {
+        layer.checked_sub(BIG_BASE)
     }
 
     /// The layer to draw `layer` with in a column of foliage `group`:
