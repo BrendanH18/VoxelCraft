@@ -1864,8 +1864,13 @@ impl World {
             sky: std::array::from_fn(|i| slots[i].and_then(|s| s.sky_light.clone())),
         };
         let foliage = cols[4].and_then(|c| c.foliage.clone()).unwrap_or_else(|| Box::new([0; CHUNK_SIZE * CHUNK_SIZE]));
-        let models =
-            self.lidded_in_chunk(pos).into_iter().chain(self.shaking_bells_in_chunk(pos)).map(local_of).collect();
+        let models = self
+            .lidded_in_chunk(pos)
+            .into_iter()
+            .chain(self.shaking_bells_in_chunk(pos))
+            .chain(self.wobbling_pots_in_chunk(pos))
+            .map(local_of)
+            .collect();
         Box::new(MeshInput {
             neighbors,
             light: Box::new([0; REGION_VOLUME]),
@@ -2460,6 +2465,18 @@ impl World {
         // v1.2 Track 6: the wall torch's half-pixel box.
         if let Some((min, max)) = offset::wall_torch_outline(b) {
             return ((min.as_vec3() + o).to_array(), (max.as_vec3() + o).to_array());
+        }
+        // v1.2 Track 6 (BLD-05a): an open shulker box's grown box.
+        if shulker_box::owns(b.0) {
+            let mut grown = None;
+            self.shulker_lid_boxes(p.as_dvec3(), p.as_dvec3() + DVec3::ONE, &mut |at, a, c| {
+                if at == p {
+                    grown = Some((a - p.as_dvec3(), c - p.as_dvec3()));
+                }
+            });
+            if let Some((a, c)) = grown {
+                return (a.as_vec3().to_array(), c.as_vec3().to_array());
+            }
         }
         let neighbour = |f: block::Facing| self.get_block(p + f.offset()).unwrap_or(Block::AIR);
         let below = self.get_block(p - IVec3::Y).unwrap_or(Block::AIR);

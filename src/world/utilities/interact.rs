@@ -124,6 +124,8 @@ pub fn use_block(
             && world.decorated_pot_insert(pos, Stack { count: 1, ..stack })
         {
             take(inventory);
+            // v1.2 Track 6 (BLD-05b): `wobble(POSITIVE)`.
+            world.wobble_pot(pos, super::pots::WOBBLE_POSITIVE);
             let bend = world
                 .decorated_pot_item(pos)
                 .map_or(0, |s| (u32::from(s.count) * 100 / u32::from(s.item.max_stack().max(1))) as u8);
@@ -131,6 +133,8 @@ pub fn use_block(
         }
         // R16c: `useWithoutItem`'s `DECORATED_POT_INSERT_FAIL` (1, 1).
         world.block_cue_sound(pos, crate::event_cues::Cue::DecoratedPotInsertFail);
+        // v1.2 Track 6 (BLD-05b): `wobble(NEGATIVE)`.
+        world.wobble_pot(pos, super::pots::WOBBLE_NEGATIVE);
         return Some(Effect::Consumed);
     }
     if let Some(contents) = cauldron_of(b) {

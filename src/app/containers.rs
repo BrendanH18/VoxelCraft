@@ -85,6 +85,35 @@ impl Game {
         })
     }
 
+    /// v1.2 Track 6 (BLD-05b): the pots wobbling now, drawn turned about
+    /// their vertical centre line (`DecoratedPotRenderer`; their chunk mesh
+    /// leaves them out). The model's yaw turns the other way to Java's
+    /// `Axis.YP`.
+    pub(super) fn pot_wobble_models(&self, alpha: f64) -> impl Iterator<Item = crate::render::BlockModel> + '_ {
+        self.world.pot_wobbles().filter_map(move |(cell, wobble)| {
+            let block = self.world.get_block(cell)?;
+            let centre = cell.as_dvec3() + DVec3::splat(0.5);
+            Some(crate::render::BlockModel {
+                min: cell.as_dvec3(),
+                size: 1.0,
+                block,
+                sky_light: crate::entity::sky_light(&self.world, centre),
+                block_light: self.torch_light(centre),
+                yaw: -wobble.turn(alpha as f32),
+                icon: None,
+                orient: None,
+                tint: [255; 4],
+                glint: false,
+                translucent: false,
+                mesh: None,
+                transform: None,
+                patterns: None,
+                lid: None,
+                swing: None,
+            })
+        })
+    }
+
     /// v0.18 Track 9: the containers in use or with a lid still moving,
     /// drawn as block-entity models (their chunk mesh leaves them out).
     pub(super) fn lid_models(&self, alpha: f64) -> impl Iterator<Item = crate::render::BlockModel> + '_ {

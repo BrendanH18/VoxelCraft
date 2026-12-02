@@ -3229,10 +3229,11 @@ impl Game {
                 },
             ))
             .chain(self.item_models(alpha, camera))
-            .chain(self.banner_models(camera))
+            .chain(self.banner_models(camera, alpha))
             .chain(self.shulker_models(camera, alpha))
             .chain(self.lid_models(alpha))
             .chain(self.bell_models(alpha))
+            .chain(self.pot_wobble_models(alpha))
             .chain(self.decor_models(camera, view))
             .collect()
     }

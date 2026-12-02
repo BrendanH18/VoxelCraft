@@ -150,6 +150,7 @@ fn world_rules(
     world.tick_shulker_boxes();
     world.tick_lids();
     world.tick_bells();
+    world.tick_pot_wobbles();
     // `ServerLevel.tick`: scheduled block ticks, fluid ticks, then the
     // chunk tick (random ticks), then block events; entities and block
     // entities follow in the caller (docs/redstone.md "Tick phases").
@@ -239,6 +240,7 @@ fn unattended_world_rules(world: &mut World, fire_tick: bool, random_tick_speed:
         world.tick_shulker_boxes();
         world.tick_lids();
         world.tick_bells();
+        world.tick_pot_wobbles();
     }
     world.tick_block_ticks();
     world.tick_fluids(TICK_SECONDS);
