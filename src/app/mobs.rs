@@ -489,6 +489,27 @@ impl Game {
         // v1.2 Track 4 (GEN-04c): bullets take portals inside their tick.
         self.mobs.entities.nether_trips = self.gamerules.portal_allows_trip_from(self.dimension);
         let mut events = self.mobs.entities.update_world(dt, &mut self.world, &ctx, self.difficulty);
+        // v1.3 Track 2 (MOB-05c): `TradeWithPlayerGoal.stop` calls
+        // `setTradingPlayer(null)`, closing the owning player's trade screen
+        // (host, split-screen seat, or LAN guest) when the trader stops trading.
+        if attended {
+            let stopped: Vec<u64> = self
+                .mobs
+                .entities
+                .mobs
+                .iter()
+                .filter_map(|m| m.villager.as_deref())
+                .filter(|v| v.wandering && !v.trading)
+                .map(|v| v.id)
+                .collect();
+            for id in stopped {
+                if self.inventory_open && self.body.container == super::Container::Trading(id) {
+                    self.toggle_inventory();
+                }
+                self.close_pad_trading(id);
+                self.close_lan_trading(id);
+            }
+        }
         self.bullet_portals();
         // v1.0 second gap round R11f: each player's shoulder parrots
         // (`entity::shoulder`): landings, the shoulder ambient and releases.
@@ -515,10 +536,9 @@ impl Game {
                 }
                 let line = voxelcraft::simulation::death_message::line(&d.name, death.as_deref());
                 log::info!("{line}");
-                // Java sends it to the owner alone: this screen's player.
-                if d.owner == PlayerId::HOST {
-                    self.chat_line(&line);
-                }
+                // v1.3 Track 3 (PLY-03d): Java sends it to the owner alone
+                // (host, split-screen seat, or the owning LAN peer).
+                self.send_chat_to(d.owner, &line);
             }
         }
         // v1.0 second gap round R12c: the players a living attacker hit this
@@ -1408,6 +1428,38 @@ impl Game {
                         }
                         // R16: `getSoundVolume` and `getVoicePitch`
                         // (`(r - r) × 0.2 + 1`, a baby's + 0.5).
+                        MobSound::KillerBunny { baby, cry } => {
+                            if let Some(cry) = cry {
+                                use voxelcraft::entity::Cry;
+                                let call = match cry {
+                                    Cry::Ambient => Call::Ambient,
+                                    Cry::Hurt => Call::Hurt,
+                                    Cry::Death => Call::Death,
+                                };
+                                let base = if call == Call::Ambient { 0.7 } else { 0.9 };
+                                let v = if baby { baby_voice(MobKind::Rabbit) } else { voice(MobKind::Rabbit) };
+                                let pitch = voice_pitch(MobKind::Rabbit, baby) + (self.audio.spread(0.2) - 1.0);
+                                let gain = base * mob_volume(MobKind::Rabbit, baby);
+                                self.audio.play_in(
+                                    SoundSource::Hostile,
+                                    Sound::Mob(v, call),
+                                    Some(pos),
+                                    gain,
+                                    (pitch, pitch),
+                                );
+                            } else {
+                                let cue = voxelcraft::event_cues::Cue::RabbitJump;
+                                let p = self.audio.spread(0.2) * 0.8;
+                                self.audio.play_in(
+                                    SoundSource::Hostile,
+                                    Sound::Event(cue),
+                                    Some(pos),
+                                    cue.volume(),
+                                    (p, p),
+                                );
+                            }
+                            continue;
+                        }
                         MobSound::Ambient(kind) | MobSound::Hurt(kind) | MobSound::Death(kind) | MobSound::Baby(kind, _) => {
                             use voxelcraft::entity::Cry;
                             let (baby, cry) = match sound {
@@ -1681,6 +1733,7 @@ fn mob_sound_source(sound: MobSound) -> Option<SoundSource> {
         // Skeletons and pillagers shoot as hostile mobs, not as the player.
         MobSound::Bow => Some(SoundSource::Hostile),
         MobSound::Shulker(_) => Some(SoundSource::Hostile),
+        MobSound::KillerBunny { .. } => Some(SoundSource::Hostile),
         _ => None,
     }
 }
@@ -2026,10 +2079,14 @@ impl Game {
             let drops = self.gamerules.bool("block_drops");
             // R4: beds and respawn anchors blow up with no source entity
             // (`level.explode(null, ...)`), which snow's loot needs.
+            // v1.3 Track 3 (FOO-01b): `BeehiveBlock.getDrops` releases bees
+            // only for TNT, creeper, Wither skull, Wither and TNT minecart
+            // blasts (Wither and Wither skulls go through `wither.rs`).
             if cause.kind == voxelcraft::simulation::damage::Cause::BAD_RESPAWN_POINT.kind {
                 self.world.detonate_sourceless(&cells, power, drops, blast.drop_decay, fire);
             } else {
-                self.world.detonate(&cells, power, drops, blast.drop_decay, fire);
+                let releases_bees = cause.tnt || cause.text == Cause::CREEPER.text;
+                self.world.detonate_with_bee_release(&cells, power, drops, blast.drop_decay, fire, releases_bees);
             }
         }
         // TNT caught in the blast goes off soon after, lit by whoever was

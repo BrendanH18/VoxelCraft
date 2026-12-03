@@ -65,14 +65,33 @@ pub const RABBIT_EVIL: Tex = RABBIT_TOAST + 1;
 pub const NAUTILUS: Tex = RABBIT_EVIL + 1;
 pub const ZOMBIE_NAUTILUS: Tex = NAUTILUS + 1;
 pub const ZOMBIE_NAUTILUS_CORAL: Tex = ZOMBIE_NAUTILUS + 1;
+// v1.3 Track 1: textured mobs round 2 (wandering trader, villager & zombie
+// villager babies, baby rabbits, baby nautilus).
+pub const WANDERING_TRADER: Tex = ZOMBIE_NAUTILUS_CORAL + 1;
+pub const VILLAGER_BABY: Tex = WANDERING_TRADER + 1;
+pub const ZOMBIE_VILLAGER_BABY: Tex = VILLAGER_BABY + 1;
+pub const VILLAGER_BABY_TYPE: Tex = ZOMBIE_VILLAGER_BABY + 1;
+pub const ZOMBIE_VILLAGER_BABY_TYPE: Tex = VILLAGER_BABY_TYPE + 7;
+pub const NAUTILUS_BABY: Tex = ZOMBIE_VILLAGER_BABY_TYPE + 7;
+pub const RABBIT_BABY: Tex = NAUTILUS_BABY + 1;
+pub const RABBIT_TOAST_BABY: Tex = RABBIT_BABY + 6;
+pub const RABBIT_EVIL_BABY: Tex = RABBIT_TOAST_BABY + 1;
 /// How many textures the atlas holds.
-pub const COUNT: usize = ZOMBIE_NAUTILUS_CORAL as usize + 1;
+pub const COUNT: usize = RABBIT_EVIL_BABY as usize + 1;
 
 /// Each texture's size: its `LayerDefinition`'s (`VillagerModel`,
-/// `ZombieVillagerModel` and `AdultRabbitModel` are 64 × 64,
-/// `NautilusModel` and `ZombieNautilusCoralModel` 128 × 128).
+/// `ZombieVillagerModel`, `BabyVillagerModel`, `BabyZombieVillagerModel`,
+/// `AdultRabbitModel` and `NautilusModel.createBabyBodyLayer` are 64 × 64,
+/// `NautilusModel` and `ZombieNautilusCoralModel` 128 × 128,
+/// `BabyRabbitModel` 32 × 32).
 pub const fn size(t: Tex) -> [usize; 2] {
-    if t >= NAUTILUS { [128, 128] } else { [64, 64] }
+    if t >= NAUTILUS && t <= ZOMBIE_NAUTILUS_CORAL {
+        [128, 128]
+    } else if t >= RABBIT_BABY {
+        [32, 32]
+    } else {
+        [64, 64]
+    }
 }
 
 /// Java's resource path of the texture each index stands for (this game's
@@ -103,22 +122,34 @@ pub fn java_path(t: Tex) -> String {
         RABBIT_EVIL => "rabbit/rabbit_caerbannog".into(),
         NAUTILUS => "nautilus/nautilus".into(),
         ZOMBIE_NAUTILUS => "nautilus/zombie_nautilus".into(),
-        _ => "nautilus/zombie_nautilus_coral".into(),
+        ZOMBIE_NAUTILUS_CORAL => "nautilus/zombie_nautilus_coral".into(),
+        WANDERING_TRADER => "wandering_trader/wandering_trader".into(),
+        VILLAGER_BABY => "villager/villager_baby".into(),
+        ZOMBIE_VILLAGER_BABY => "zombie_villager/zombie_villager_baby".into(),
+        t if t < ZOMBIE_VILLAGER_BABY_TYPE => {
+            format!("villager/baby/{}", TYPES[usize::from(t - VILLAGER_BABY_TYPE)])
+        }
+        t if t < NAUTILUS_BABY => {
+            format!("zombie_villager/baby/{}", TYPES[usize::from(t - ZOMBIE_VILLAGER_BABY_TYPE)])
+        }
+        NAUTILUS_BABY => "nautilus/nautilus_baby".into(),
+        t if t < RABBIT_TOAST_BABY => format!("rabbit/rabbit_{}_baby", RABBITS[usize::from(t - RABBIT_BABY)]),
+        RABBIT_TOAST_BABY => "rabbit/rabbit_toast_baby".into(),
+        _ => "rabbit/rabbit_caerbannog_baby".into(),
     }
 }
 
-/// Shelf packing, tallest first (the 128 × 128 nautiluses lead, so they
-/// come first in index order already sorted by height): left to right,
+/// Shelf packing, tallest first (128, then 64, then 32): left to right,
 /// a new shelf when a row is full. Computed at compile time.
 pub const fn pack() -> [[u16; 2]; COUNT] {
     let mut out = [[0u16; 2]; COUNT];
-    // Tallest first: the 128-high textures, then the 64-high ones.
     let mut x = 0;
     let mut y = 0;
     let mut shelf = 0;
+    let heights = [128usize, 64, 32];
     let mut pass = 0;
-    while pass < 2 {
-        let height = if pass == 0 { 128 } else { 64 };
+    while pass < heights.len() {
+        let height = heights[pass];
         let mut i = 0;
         while i < COUNT {
             let [w, h] = size(i as Tex);
@@ -483,12 +514,18 @@ pub fn grain(c: Rgb, x: i32, y: i32, seed: u32, amount: f32) -> Rgba {
 /// Paints one texture.
 fn paint(t: Tex) -> Image {
     let mut img = Image::new(size(t));
-    if t < RABBIT {
+    if t < RABBIT || t == WANDERING_TRADER {
         super::villager_outfit::paint(t, &mut img);
     } else if t < NAUTILUS {
         super::skin_art::rabbit(t, &mut img);
-    } else {
+    } else if t <= ZOMBIE_NAUTILUS_CORAL {
         super::skin_art::nautilus(t, &mut img);
+    } else if t < NAUTILUS_BABY {
+        super::villager_outfit::paint_baby(t, &mut img);
+    } else if t == NAUTILUS_BABY {
+        super::skin_art::nautilus_baby(&mut img);
+    } else {
+        super::skin_art::rabbit_baby(t, &mut img);
     }
     img
 }

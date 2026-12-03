@@ -547,21 +547,59 @@ fn smooth_blend(n: [(u32, u32); 3], c: (u32, u32)) -> (u32, u32) {
     })
 }
 
-/// Java 26.3's smooth lighting and ambient occlusion
-/// (`BlockModelLighter.prepareQuadAmbientOcclusion`, square faces) for the
-/// four corners (-u-v, +u-v, +u+v, -u+v) of a face pointing along `sd`
-/// (face `face`). A *cubic* face lies on its cell's edge: `base` is the
-/// cell in front of it, which is also the centre. Otherwise `base` is the
-/// block's own cell, and the centre light is the next cell's (its own when
-/// that is solid-render). Each corner blends the two side cells, the
-/// diagonal (skipped for Java's first side cell when neither side's cell
-/// beyond is light-permeable) and the centre: its light by
-/// [`smooth_blend`], its shade by the cells at 0.2. Returns word 1's AO
-/// bits, word 2's whole light levels and word 3's quarter levels and
-/// darkest-AO bits.
+/// `LightCoordsUtil.smoothWeightedBlend`: bilinearly blends the four cell
+/// corners' `smooth_blend` sums (in sixteenths of a level: `quarter * 4`,
+/// `0..=240`) with vertex weights `w` (`(-u,-v), (+u,-v), (+u,+v), (-u,+v)`),
+/// returning `(sky_sixteenths, block_sixteenths)` in `0..=240`.
+#[inline(always)]
+fn smooth_weighted_blend(c: [(u32, u32); 4], w: [f32; 4]) -> (u32, u32) {
+    let sky = ((c[0].0 * 4) as f32 * w[0]
+        + (c[1].0 * 4) as f32 * w[1]
+        + (c[2].0 * 4) as f32 * w[2]
+        + (c[3].0 * 4) as f32 * w[3]) as u32;
+    let blk = ((c[0].1 * 4) as f32 * w[0]
+        + (c[1].1 * 4) as f32 * w[1]
+        + (c[2].1 * 4) as f32 * w[2]
+        + (c[3].1 * 4) as f32 * w[3]) as u32;
+    (sky.min(240), blk.min(240))
+}
+
+/// Bilinear weights for a point `(fu, fv)` in `[0, 1]²` over the four cell
+/// corners `(-u,-v), (+u,-v), (+u,+v), (-u,+v)`.
+#[inline(always)]
+fn corner_weights(fu: f32, fv: f32) -> [f32; 4] {
+    let u0 = (1.0 - fu).clamp(0.0, 1.0);
+    let u1 = fu.clamp(0.0, 1.0);
+    let v0 = (1.0 - fv).clamp(0.0, 1.0);
+    let v1 = fv.clamp(0.0, 1.0);
+    [u0 * v0, u1 * v0, u1 * v1, u0 * v1]
+}
+
+/// Packs four corners' quarter-level `(sky, block)` sums (`0..=60`) and
+/// 5-step shades (`0..=4`) into word 1's AO bits, word 2's whole light
+/// levels and word 3's quarter levels and darkest-AO bits.
+#[inline(always)]
+fn pack_corners(lights: [(u32, u32); 4], shades: [u32; 4]) -> (u64, u64, u64) {
+    let (mut ao, mut lit, mut extra) = (0u64, 0u64, 0u64);
+    for c in 0..4 {
+        let (s, bl) = lights[c];
+        let shade = shades[c];
+        ao |= u64::from(shade.saturating_sub(1)) << (c * 2);
+        lit |= u64::from(s >> 2 | (bl >> 2) << 4) << (c * 8);
+        extra |= u64::from((s & 3) | (bl & 3) << 2) << (c * 4) | u64::from(shade == 0) << (28 + c);
+    }
+    (ao, lit, extra)
+}
+
+/// Java 26.3's raw smooth lighting and ambient occlusion
+/// (`BlockModelLighter.prepareQuadAmbientOcclusion`) for the four cell
+/// corners `(-u,-v), (+u,-v), (+u,+v), (-u,+v)` of a face pointing along
+/// `sd` (face `face`). Returns the four corners' `smooth_blend` quarter
+/// sums `(sky, block)` (`0..=60`) and 5-step shades (`0..=4`, where `0` is
+/// Java's 0.2 and `4` is 1.0).
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-fn shade_corners(
+fn shade_corners_raw(
     blocks: &[Block],
     sky: &[u8],
     blk: &[u8],
@@ -571,7 +609,7 @@ fn shade_corners(
     sv: isize,
     face: usize,
     cubic: bool,
-) -> (u64, u64, u64) {
+) -> ([(u32, u32); 4], [u32; 4]) {
     let classes = light_classes();
     let class = |i: isize| classes[usize::from(blocks[i as usize].0)];
     let light = |i: isize| cell_light(blocks, sky, blk, i as usize);
@@ -588,7 +626,8 @@ fn shade_corners(
     let side = sides.map(|i| (light(i), dark(i), class(i + sd) & PERMEABLE != 0));
     let (along_v, positive) = SIDE0[face];
     let first = side[usize::from(along_v) * 2 + usize::from(positive)];
-    let (mut ao, mut lit, mut extra) = (0u64, 0u64, 0u64);
+    let mut lights = [(0u32, 0u32); 4];
+    let mut shades = [0u32; 4];
     for (c, (ku, kv)) in [(0, 2), (1, 2), (1, 3), (0, 3)].into_iter().enumerate() {
         let (a, b) = (side[ku], side[kv]);
         let (diag_light, diag_dark) = if a.2 || b.2 {
@@ -597,13 +636,65 @@ fn shade_corners(
         } else {
             (first.0, first.1)
         };
-        let (s, bl) = smooth_blend([a.0, b.0, diag_light], centre_light);
-        let shade = 4 - (a.1 + b.1 + diag_dark + centre_dark);
-        ao |= u64::from(shade.saturating_sub(1)) << (c * 2);
-        lit |= u64::from(s >> 2 | (bl >> 2) << 4) << (c * 8);
-        extra |= u64::from((s & 3) | (bl & 3) << 2) << (c * 4) | u64::from(shade == 0) << (28 + c);
+        lights[c] = smooth_blend([a.0, b.0, diag_light], centre_light);
+        shades[c] = 4 - (a.1 + b.1 + diag_dark + centre_dark);
     }
-    (ao, lit, extra)
+    (lights, shades)
+}
+
+/// Java 26.3's smooth lighting and ambient occlusion
+/// (`BlockModelLighter.prepareQuadAmbientOcclusion`, square faces) for the
+/// four corners (-u-v, +u-v, +u+v, -u+v) of a face pointing along `sd`
+/// (face `face`).
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn shade_corners(
+    blocks: &[Block],
+    sky: &[u8],
+    blk: &[u8],
+    base: isize,
+    sd: isize,
+    su: isize,
+    sv: isize,
+    face: usize,
+    cubic: bool,
+) -> (u64, u64, u64) {
+    let (lights, shades) = shade_corners_raw(blocks, sky, blk, base, sd, su, sv, face, cubic);
+    pack_corners(lights, shades)
+}
+
+/// v1.3 Track 4 (ENV-05): Java 26.3's weighted smooth lighting and ambient
+/// occlusion (`BlockModelLighter.prepareQuadAmbientOcclusion`, partial
+/// faces) for four vertices at normalized face coordinates `verts` (`[u, v]`
+/// in `[0, 1]²`). Computes `LightCoordsUtil.smoothWeightedBlend` in
+/// sixteenths of a level and weighted shade, then packs to the 16-byte
+/// quad's quarter-level and 5-step AO slots.
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn shade_partial_verts(
+    blocks: &[Block],
+    sky: &[u8],
+    blk: &[u8],
+    base: isize,
+    sd: isize,
+    su: isize,
+    sv: isize,
+    face: usize,
+    cubic: bool,
+    verts: [[f32; 2]; 4],
+) -> (u64, u64, u64) {
+    let (corners, shades) = shade_corners_raw(blocks, sky, blk, base, sd, su, sv, face, cubic);
+    let mut out_lights = [(0u32, 0u32); 4];
+    let mut out_shades = [0u32; 4];
+    for (k, [fu, fv]) in verts.into_iter().enumerate() {
+        let w = corner_weights(fu, fv);
+        let (s16, b16) = smooth_weighted_blend(corners, w);
+        // Round sixteenths to nearest quarter level (0..=60).
+        out_lights[k] = (((s16 + 2) >> 2).min(60), ((b16 + 2) >> 2).min(60));
+        let sh = shades[0] as f32 * w[0] + shades[1] as f32 * w[1] + shades[2] as f32 * w[2] + shades[3] as f32 * w[3];
+        out_shades[k] = (sh.round() as u32).min(4);
+    }
+    pack_corners(out_lights, out_shades)
 }
 
 /// Brightness proxy per corner for picking the triangulation diagonal:
@@ -821,6 +912,11 @@ fn shaped_boxes(blocks: &[Block], i: usize, b: Block) -> Boxes {
     let neighbour = |f: Facing| at(f.offset());
     let below = i.checked_sub(D * D).map(|j| blocks[j]).unwrap_or(Block::AIR);
     let mut boxes = shape::shape_with(b, neighbour, below, shape::Above::read(b, at));
+    if let Some((facing, head)) = crate::world::colour_blocks::straw_bed::decode(b.0) {
+        for bx in crate::world::colour_blocks::straw_bed::strand_boxes(facing, head).as_slice() {
+            boxes.push(*bx);
+        }
+    }
     // v1.0 gap Track 7: planes that are drawn but never collide: a leafy
     // bamboo's crossed leaves and the potted bamboo's leaf.
     let canonical = b.canonical();
@@ -952,25 +1048,13 @@ fn push_java_faces(
             let d = dir / 2;
             let (u, v) = ((d + 1) % 3, (d + 2) % 3);
             let sd = if dir % 2 == 0 { strides[d] } else { -strides[d] };
+            // v1.3 Track 4 (ENV-05): Java's weighted blend at each vertex's
+            // (u, v) position in the cell, instead of snapping to the nearest
+            // corner.
+            let verts = f.pos.map(|p| [f32::from(p[u]) / java_uv::J_UNIT, f32::from(p[v]) / java_uv::J_UNIT]);
             let (ao, light, extra) =
-                shade_corners(blocks, sky, blk, front as isize, sd, strides[u], strides[v], dir, edge);
-            // Each vertex takes the corner of the face it lies toward.
-            let centre = [0, 1, 2].map(|a| f.pos.iter().map(|p| i32::from(p[a])).sum::<i32>());
-            let (mut vao, mut vlight, mut vextra) = (0u32, 0u32, 0u32);
-            for (k, p) in f.pos.iter().enumerate() {
-                let hi_u = i32::from(p[u]) * 4 > centre[u];
-                let hi_v = i32::from(p[v]) * 4 > centre[v];
-                let c = match (hi_u, hi_v) {
-                    (false, false) => 0,
-                    (true, false) => 1,
-                    (true, true) => 2,
-                    (false, true) => 3,
-                };
-                vao |= ((ao >> (c * 2)) as u32 & 3) << (k * 2);
-                vlight |= ((light >> (c * 8)) as u32 & 255) << (k * 8);
-                vextra |= ((extra >> (c * 4)) as u32 & 15) << (k * 4) | ((extra >> (28 + c)) as u32 & 1) << (28 + k);
-            }
-            (vao, vlight, vextra)
+                shade_partial_verts(blocks, sky, blk, front as isize, sd, strides[u], strides[v], dir, edge, verts);
+            (ao as u32, light as u32, extra as u32)
         };
         let pass = if f.turned() {
             CROSS
@@ -1417,7 +1501,21 @@ fn mesh_region(r: &Region, tinter: &mut Tinter, origin: glam::IVec3) -> MeshData
                 if let Some((front, plane, r)) = stalk {
                     let cubic = front != i as isize;
                     let base = if cubic { front } else { i as isize };
-                    let (ao, light, extra) = shade_corners(blocks, sky, blk, base, sd, su, sv, face, cubic);
+                    let fine_f = |c: u32| match c {
+                        FINE_0 => 0.0,
+                        FINE_0_8 => 0.8 / 16.0,
+                        FINE_6_5 => 6.5 / 16.0,
+                        FINE_7 => 7.0 / 16.0,
+                        FINE_8 => 8.0 / 16.0,
+                        FINE_9 => 9.0 / 16.0,
+                        FINE_9_5 => 9.5 / 16.0,
+                        FINE_15_2 => 15.2 / 16.0,
+                        _ => 1.0,
+                    };
+                    let (u0, u1, v0, v1) = (fine_f(r[0]), fine_f(r[1]), fine_f(r[2]), fine_f(r[3]));
+                    let verts = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
+                    let (ao, light, extra) =
+                        shade_partial_verts(blocks, sky, blk, base, sd, su, sv, face, cubic, verts);
                     let (ao, light, extra) = (ao as u32, light as u32, extra as u32);
                     // v1.0 gap track 6d: Java's stalk model for the cell, in
                     // word 0 bits 29-30 (its texture column).
@@ -1542,11 +1640,31 @@ fn mesh_region(r: &Region, tinter: &mut Tinter, origin: glam::IVec3) -> MeshData
                 // cell's own light.
                 let (ao, light, extra) = if portal {
                     (0xFF, u64::from(sky[i] | blk[i] << 4) * 0x0101_0101, 0)
-                } else {
+                } else if r == [0, 16, 0, 16] {
                     // v1.2 Track 9: Java's smooth lighting, cubic on the
                     // cell's edge (the cell in front), otherwise read from
                     // the block's own cell.
                     shade_corners(blocks, sky, blk, front, sd, su, sv, face, on_edge)
+                } else {
+                    // v1.3 Track 4 (ENV-05): partial face weighted blend.
+                    let (u0, u1, v0, v1) = (
+                        f32::from(r[0]) / 16.0,
+                        f32::from(r[1]) / 16.0,
+                        f32::from(r[2]) / 16.0,
+                        f32::from(r[3]) / 16.0,
+                    );
+                    shade_partial_verts(
+                        blocks,
+                        sky,
+                        blk,
+                        front,
+                        sd,
+                        su,
+                        sv,
+                        face,
+                        on_edge,
+                        [[u0, v0], [u1, v0], [u1, v1], [u0, v1]],
+                    )
                 };
                 let (ao, light, extra) = (ao as u32, light as u32, extra as u32);
                 let extra = extra | tinter.bits(b, layer, x, z);
@@ -2048,6 +2166,97 @@ mod tests {
         }
         let m = mesh_blocks(&blocks);
         assert!(m.quads.iter().any(|q| q[3] & 0xFFFF != 0), "some corner has a quarter level");
+    }
+
+    /// v1.3 Track 4 (ENV-05): `smooth_weighted_blend` computes Java 26.3's
+    /// `LightCoordsUtil.smoothWeightedBlend` in sixteenths of a level.
+    #[test]
+    fn smooth_weighted_blend_matches_java_formula() {
+        let corners = [(60, 0), (0, 60), (30, 30), (15, 45)];
+        // At each corner, the result is exactly `corner * 4` sixteenths.
+        for (i, (s, b)) in corners.into_iter().enumerate() {
+            let mut w = [0.0; 4];
+            w[i] = 1.0;
+            assert_eq!(smooth_weighted_blend(corners, w), (s * 4, b * 4));
+        }
+        // Centre `(0.5, 0.5)`: equal 0.25 weights -> exact average in sixteenths.
+        let (s, b) = smooth_weighted_blend(corners, corner_weights(0.5, 0.5));
+        assert_eq!(s, (240 + 120 + 60) / 4);
+        assert_eq!(b, (240 + 120 + 180) / 4);
+        // Half-height slab top edge `(0.0, 0.5)` blends corners 0 and 3.
+        let (s, b) = smooth_weighted_blend(corners, corner_weights(0.0, 0.5));
+        assert_eq!(s, (240 + 60) / 2);
+        assert_eq!(b, 180 / 2);
+    }
+
+    /// v1.3 Track 4 (ENV-05): a partial face's vertices get the bilinear
+    /// weighted blend of the four cell corners rather than snapping to a
+    /// corner.
+    #[test]
+    fn partial_face_blends_between_corners_instead_of_snapping() {
+        let blocks = vec![Block::AIR; REGION_VOLUME];
+        let mut sky = vec![0u8; REGION_VOLUME];
+        let blk = vec![0u8; REGION_VOLUME];
+        let centre = ridx(8, 8, 8) as isize;
+        let strides = [1isize, (D * D) as isize, D as isize];
+        // Face +Y (face 2, d=1, u=2 (+Z), v=0 (+X)): brighten -X side, darken +X side.
+        let base = centre + strides[1];
+        for dz in -1..=1isize {
+            for dx in -1..=1isize {
+                let i = (base + dx * strides[0] + dz * strides[2]) as usize;
+                sky[i] = if dx < 0 {
+                    15
+                } else if dx == 0 {
+                    8
+                } else {
+                    0
+                };
+            }
+        }
+        let (full_ao, full_light, full_extra) =
+            shade_corners(&blocks, &sky, &blk, base, strides[1], strides[2], strides[0], 2, true);
+        let corner_sky = |light: u64, extra: u64, c: usize| -> u32 {
+            ((light >> (c * 8)) & 15) as u32 * 4 + ((extra >> (c * 4)) & 3) as u32
+        };
+        let c0 = corner_sky(full_light, full_extra, 0);
+        let c3 = corner_sky(full_light, full_extra, 3);
+        assert!(c0 > c3 + 8, "setup gradient should be steep: {c0} vs {c3}");
+        // A partial face covering `[0, 1] x [0, 0.5]` along `(u, v)`:
+        // vertex 3 is at `(0.0, 0.5)`, halfway between corner 0 and corner 3.
+        let (_, part_light, part_extra) = shade_partial_verts(
+            &blocks,
+            &sky,
+            &blk,
+            base,
+            strides[1],
+            strides[2],
+            strides[0],
+            2,
+            true,
+            [[0.0, 0.0], [1.0, 0.0], [1.0, 0.5], [0.0, 0.5]],
+        );
+        let mid = corner_sky(part_light, part_extra, 3);
+        let expected = (c0 + c3).div_ceil(2);
+        assert!(
+            mid.abs_diff(expected) <= 1 && mid != c0 && mid != c3,
+            "midpoint {mid} should blend between {c0} and {c3} (expected ~{expected})"
+        );
+        let _ = full_ao;
+    }
+
+    /// v1.3 Track 4 (BLD-01d): straw beds mesh visual loose straw strands
+    /// above the mattress while keeping `StrawBedBlock.getShape` unchanged.
+    #[test]
+    fn straw_bed_meshes_loose_straw_strands_without_changing_collision() {
+        use crate::world::colour_blocks::straw_bed;
+        let foot = straw_bed::half(Facing::South, false);
+        let head = straw_bed::half(Facing::South, true);
+        assert_eq!(crate::world::shape::collision(foot, |_| Block::AIR, Block::AIR).as_slice().len(), 1);
+        assert_eq!(crate::world::shape::collision(head, |_| Block::AIR, Block::AIR).as_slice().len(), 2);
+        let m = mesh_blocks(&[([4, 4, 4], foot), ([4, 4, 5], head)]);
+        // Base mattress + pillow without strands would have <= 18 faces;
+        // 8 strand boxes add visible faces above the mattress.
+        assert!(m.quads.len() > 24, "expected loose straw strand quads, got {}", m.quads.len());
     }
 
     #[test]

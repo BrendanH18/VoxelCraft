@@ -512,3 +512,77 @@ fn spawn_eggs_spawn_their_mob_in_front() {
     assert!(e.mobs.is_empty(), "Peaceful: no creeper");
     assert_eq!(held(&w).map(|s| s.count), Some(1), "and the egg stays");
 }
+
+#[test]
+fn dispensed_boats_face_the_dispenser() {
+    use std::f32::consts::{FRAC_PI_2, PI};
+    // Facing codes: 0 = +Z (south), 1 = -Z (north), 2 = +X (east), 3 = -X (west).
+    for (facing, step, want_yaw) in
+        [(2u8, IVec3::X, 0.0f32), (0u8, IVec3::Z, FRAC_PI_2), (3u8, IVec3::NEG_X, PI), (1u8, IVec3::NEG_Z, -FRAC_PI_2)]
+    {
+        let mut w = world();
+        let mut e = Entities::new(1);
+        w.set_block(P, r::dispenser(facing, false));
+        w.set_block(P + step, Block::WATER);
+        w.chest_mut(P).unwrap().slots[0] = Some(Stack::new(Item::boat(0, false), 1));
+        w.set_block(P - IVec3::Y, r::REDSTONE_BLOCK);
+        for _ in 0..5 {
+            w.tick_redstone();
+            w.tick_automation_entities(&mut e);
+        }
+        assert_eq!(e.minecarts.len(), 1, "facing {facing}");
+        assert!(
+            (e.minecarts[0].yaw - want_yaw).abs() < 1e-5,
+            "facing {facing}: got yaw {}, want {want_yaw}",
+            e.minecarts[0].yaw
+        );
+    }
+}
+
+#[test]
+fn dispensed_shears_shear_snow_golem_and_save() {
+    let mut w = world();
+    let mut e = Entities::new(1);
+    e.spawn(MobKind::SnowGolem, centre(FRONT));
+    assert!(!e.mobs[0].sheared);
+    fire(&mut w, &mut e, Stack::new(Item::SHEARS, 1), &mut []);
+    assert!(e.mobs[0].sheared, "snow golem sheared by dispenser");
+    assert_eq!(held(&w).map(|s| s.damage), Some(1), "shears took 1 wear");
+    assert!(
+        e.items.iter().any(|it| it.stack.item == Item::from_block(Block::CARVED_PUMPKIN)),
+        "dropped a carved pumpkin"
+    );
+    // Second dispense does nothing.
+    e.items.clear();
+    fire(&mut w, &mut e, Stack::new(Item::SHEARS, 1), &mut []);
+    assert_eq!(held(&w).map(|s| s.damage), Some(0));
+    assert!(e.items.is_empty());
+    // Save / reload preserves the sheared snow golem state.
+    let mut props = BTreeMap::new();
+    e.save_props(&mut props);
+    let mut loaded = Entities::new(1);
+    loaded.load_props(&props);
+    assert_eq!(loaded.mobs.len(), 1);
+    assert_eq!(loaded.mobs[0].kind, MobKind::SnowGolem);
+    assert!(loaded.mobs[0].sheared, "sheared snow golem persists across save/reload");
+}
+
+#[test]
+fn dispenser_emits_smoke_on_success_not_fail() {
+    // Empty dispenser: fail sound, no smoke burst.
+    let mut w = world();
+    let mut e = Entities::new(1);
+    w.set_block(P, r::dispenser(EAST, false));
+    w.set_block(P - IVec3::Y, r::REDSTONE_BLOCK);
+    for _ in 0..5 {
+        w.tick_redstone();
+        w.tick_automation_entities(&mut e);
+    }
+    assert!(w.particles.pop().is_none(), "empty dispenser emits no smoke");
+
+    // Successful dispense: emits smoke burst (level event 2000).
+    let mut w = world();
+    let mut e = Entities::new(1);
+    fire(&mut w, &mut e, Stack::new(Item::STICK, 1), &mut []);
+    assert!(w.particles.pop().is_some(), "successful dispense emits smoke burst");
+}

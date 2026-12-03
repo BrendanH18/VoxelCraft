@@ -322,6 +322,9 @@ pub enum Payload {
     Explosion(crate::content::fireworks::Explosion),
     /// v1.0 second gap round R5: `pot_decorations` on a decorated pot.
     Pot(Box<PotDecorations>),
+    /// v1.3 Track 1 (MOB-03a): Java's `rabbit/variant` data component
+    /// (`Rabbit.Variant` id: 0..=5 or 99 for the killer bunny).
+    RabbitVariant(u8),
 }
 
 /// v1.0 second gap round R5: Java's `PotDecorations`, the stack each side
@@ -433,6 +436,7 @@ impl Payload {
             Payload::Fireworks(f) => f.is_default(),
             Payload::Explosion(_) => false,
             Payload::Pot(d) => **d == PotDecorations::EMPTY,
+            Payload::RabbitVariant(_) => false,
         }
     }
 
@@ -456,6 +460,7 @@ impl Payload {
             Payload::Fireworks(f) => f.is_valid(),
             Payload::Explosion(e) => e.is_valid(),
             Payload::Pot(d) => d.sides.iter().flatten().all(|s| s.count == 1),
+            Payload::RabbitVariant(v) => rabbit_variant_name(*v).is_some(),
         }
     }
 
@@ -508,6 +513,7 @@ impl Payload {
                 .iter()
                 .map(|s| s.as_ref().map_or(Value::Null, stack_json))
                 .collect::<Vec<_>>()}),
+            Payload::RabbitVariant(v) => json!({"rabbit/variant": rabbit_variant_name(*v).unwrap_or("brown")}),
         }
     }
 
@@ -570,6 +576,7 @@ impl Payload {
                 }
                 Payload::Pot(Box::new(d))
             }
+            "rabbit/variant" => Payload::RabbitVariant(rabbit_variant_from_name(body.as_str()?)?),
             _ => return None,
         };
         payload.is_valid().then_some(payload)
@@ -716,6 +723,50 @@ pub fn dyed_color(stack: &Stack) -> Option<[u8; 3]> {
 /// Sets (or with `None` removes) a dyeable stack's `dyed_color`.
 pub fn with_dyed_color(mut stack: Stack, rgb: Option<[u8; 3]>) -> Stack {
     stack.entity_data = rgb.map_or(0, |c| DYED | (u32::from(c[0]) << 16) | (u32::from(c[1]) << 8) | u32::from(c[2]));
+    stack
+}
+
+/// v1.3 Track 1 (MOB-03a): Java's `Rabbit.Variant.getSerializedName` for an
+/// id (0..=5 or 99 for `EVIL`).
+pub fn rabbit_variant_name(id: u8) -> Option<&'static str> {
+    match id {
+        0 => Some("brown"),
+        1 => Some("white"),
+        2 => Some("black"),
+        3 => Some("white_splotched"),
+        4 => Some("gold"),
+        5 => Some("salt"),
+        99 => Some("evil"),
+        _ => None,
+    }
+}
+
+/// Parses a `Rabbit.Variant` serialized name (`"brown"`, ..., `"evil"`).
+pub fn rabbit_variant_from_name(name: &str) -> Option<u8> {
+    match name {
+        "brown" => Some(0),
+        "white" => Some(1),
+        "black" => Some(2),
+        "white_splotched" => Some(3),
+        "gold" => Some(4),
+        "salt" => Some(5),
+        "evil" => Some(99),
+        _ => None,
+    }
+}
+
+/// A stack's `rabbit/variant` data component (`DataComponents.RABBIT_VARIANT`).
+pub fn rabbit_variant(stack: &Stack) -> Option<u8> {
+    match stack.payload() {
+        Some(Payload::RabbitVariant(v)) => Some(*v),
+        _ => None,
+    }
+}
+
+/// Sets (or with `None` removes) a stack's `rabbit/variant` data component.
+pub fn with_rabbit_variant(mut stack: Stack, variant: Option<u8>) -> Stack {
+    stack.payload =
+        variant.filter(|&v| rabbit_variant_name(v).is_some()).and_then(|v| Payload::RabbitVariant(v).intern());
     stack
 }
 

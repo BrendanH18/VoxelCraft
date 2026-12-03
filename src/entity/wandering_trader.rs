@@ -23,6 +23,10 @@ pub struct Trader {
     /// milk); which `UseItemGoal` started it (not saved: a saved drink is
     /// the potion while the trader is visible).
     pub potion: bool,
+    /// v1.3 Track 2 (MOB-05c): `UseItemGoal.stop` finishing sound
+    /// (`Some(true)` = disappeared, `Some(false)` = reappeared), drained on
+    /// the tick the goal stops. Not saved.
+    pub finish_sound: Option<bool>,
     pub leader: u64,
     /// The trader's `wanderTarget` (`WanderToPositionGoal` walks to it and
     /// clears it within 2 blocks, R13), or a llama's merchant.
@@ -76,6 +80,7 @@ impl Trader {
             hide_left: 0.0,
             drink: 0.0,
             potion: false,
+            finish_sound: None,
             leader: 0,
             destination: Some(pos),
             home: None,
@@ -305,18 +310,19 @@ impl Entities {
     }
 }
 impl Mob {
-    /// Returns `Some(vanished)` when a drink finishes: Java's `UseItemGoal` sound.
-    /// v1.2 Track 1: the trader's `UseItemGoal`s ([`super::mob`]'s
-    /// `trader_goals`) start a drink; this is the item's use, which goes on
-    /// while it trades too.
-    pub(super) fn update_trader(&mut self, dt: f32, _night: bool) -> Option<bool> {
-        let t = self.trader.as_mut()?;
+    /// v1.2 Track 1 + v1.3 Track 2: the trader's `UseItemGoal`s
+    /// ([`super::mob`]'s `trader_goals`) start a drink (holding the potion or
+    /// milk bucket in hand) and play `UseItemGoal.stop`'s finishing sound when
+    /// the goal stops; this is the item's 32-tick use, which goes on while it
+    /// trades too.
+    pub(super) fn update_trader(&mut self, dt: f32, _night: bool) {
+        let Some(t) = self.trader.as_mut() else { return };
         let trading = self.villager.as_ref().is_some_and(|v| v.trading);
         if !trading {
             t.despawn = (t.despawn - dt).max(0.0);
         }
         if self.kind != MobKind::WanderingTrader {
-            return None;
+            return;
         }
         // The potion's effect runs out on its own; milk clears it early.
         if t.invisible {
@@ -326,7 +332,6 @@ impl Mob {
             t.invisible = false;
             t.hide_left = 0.0;
         }
-        let mut drank = None;
         let mut drink_sound = None;
         let night = t.potion;
         if t.drink > 0.0 {
@@ -348,7 +353,15 @@ impl Mob {
             if t.drink == 0.0 {
                 t.invisible = night;
                 t.hide_left = if night { HIDE_TIME } else { 0.0 };
-                drank = Some(night);
+                // v1.3 (MOB-05c): a save loaded mid-drink restores `drink` and
+                // `MainHand` without restoring the running `UseItemGoal`, so
+                // finish the same cleanup here when the goal isn't running.
+                if !self.trader_drinking_goal_running() {
+                    if let Some(t) = self.trader.as_mut() {
+                        t.finish_sound = Some(night);
+                    }
+                    self.equipment.set(crate::entity::equipment::Slot::MainHand, None);
+                }
             }
         }
         // v1.2 Track 1: `WanderToPositionGoal` walks to the wander target
@@ -359,7 +372,6 @@ impl Mob {
         if let Some(cue) = drink_sound {
             self.cry_after = Some(super::MobSound::Event(cue));
         }
-        drank
     }
 }
 /// Every Java item name the wandering trader's trades use.
@@ -481,23 +493,28 @@ mod tests {
             t.drink = DRINK_TIME;
             t.potion = potion;
         };
-        assert_eq!(m.update_trader(0.05, true), None, "nothing drinks on its own");
+        m.update_trader(0.05, true);
+        assert!(!m.trader.as_ref().unwrap().invisible, "nothing drinks on its own");
         drink(m, true);
-        let drank: Vec<_> = (0..33).filter_map(|_| m.update_trader(0.05, true)).collect();
-        assert_eq!(drank, [true], "one Invisibility drink, announced once");
+        for _ in 0..33 {
+            m.update_trader(0.05, true);
+        }
         assert!(m.trader.as_ref().unwrap().invisible);
         // 3600 ticks later the effect lapses.
-        assert_eq!(m.update_trader(179.0, true), None);
+        m.update_trader(179.0, true);
         assert!(m.trader.as_ref().unwrap().invisible);
-        assert_eq!(m.update_trader(1.0, true), None);
+        m.update_trader(1.0, true);
         assert!(!m.trader.as_ref().unwrap().invisible);
         drink(m, true);
-        let again: Vec<_> = (0..33).filter_map(|_| m.update_trader(0.05, true)).collect();
-        assert_eq!(again, [true]);
-        // Milk clears it early and announces the reappearance.
+        for _ in 0..33 {
+            m.update_trader(0.05, true);
+        }
+        assert!(m.trader.as_ref().unwrap().invisible);
+        // Milk clears it early.
         drink(m, false);
-        let milk: Vec<_> = (0..33).filter_map(|_| m.update_trader(0.05, false)).collect();
-        assert_eq!(milk, [false]);
+        for _ in 0..33 {
+            m.update_trader(0.05, false);
+        }
         assert!(!m.trader.as_ref().unwrap().invisible);
         // The remaining time survives a save.
         drink(m, true);

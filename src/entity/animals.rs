@@ -659,6 +659,17 @@ impl Entities {
     /// Creates a species-appropriate baby; mounts can reuse this and then
     /// apply their own attribute/variant inheritance. Does not feed parents.
     pub fn animal_child(&mut self, first: usize, second: usize) -> Mob {
+        self.animal_child_in_biome(first, second, None)
+    }
+
+    /// `AgeableMob.getBreedOffspring` with the breeding cell's `biome` (when
+    /// available, for `Rabbit.getBreedOffspring`'s 1-in-20 biome roll).
+    pub fn animal_child_in_biome(
+        &mut self,
+        first: usize,
+        second: usize,
+        biome: Option<crate::world::terrain::Biome>,
+    ) -> Mob {
         let (a, b) = (&self.mobs[first], &self.mobs[second]);
         let kind = if a.kind == b.kind { a.kind } else { MobKind::Mule };
         let mut child = Mob::new(kind, a.pos, self.rng.range(0.0, std::f32::consts::TAU));
@@ -712,11 +723,20 @@ impl Entities {
             c.tame = true;
             c.owner = p.owner;
         }
-        // v1.1 Track 4: `Rabbit.getBreedOffspring` `setVariant`s the kit:
-        // a killer bunny's kit is one, named as one.
-        if child.kind == MobKind::Rabbit
-            && let Some(v) = child.animal.as_ref().map(|c| c.variant)
-        {
+        // v1.1 Track 4 + v1.3 Track 1: `Rabbit.getBreedOffspring` rolls
+        // `getRandomRabbitVariant(level, blockPosition)` and uses it 1 in 20
+        // times (`random.nextInt(20) == 0`), otherwise inherits one of the
+        // parents' variants (50/50), then calls `setVariant` (so a killer
+        // bunny's kit is named as one).
+        if child.kind == MobKind::Rabbit {
+            let biome_variant = biome.map(|b| rabbit_variant_for(b, self.rng.next_int(100)));
+            let v = if let Some(bv) = biome_variant
+                && self.rng.next_int(20) == 0
+            {
+                bv
+            } else {
+                child.animal.as_ref().map_or(0, |c| c.variant)
+            };
             child.set_rabbit_variant(v);
         }
         super::mooshroom::inherit(&mut child, a, b, &mut self.rng);
@@ -794,7 +814,16 @@ impl Entities {
     /// ticks and lose their love, a baby appears (turtles get pregnant
     /// instead; sniffers drop an egg item with `SNIFFER_EGG_PLOP`), and 1–7
     /// experience drops.
+    #[cfg(test)]
     pub(super) fn resolve_breeding(&mut self) {
+        self.resolve_breeding_with(|_| None);
+    }
+
+    pub(super) fn resolve_breeding_in<W: MobWorld + ?Sized>(&mut self, world: &W) {
+        self.resolve_breeding_with(|pos| Some(world.cave_biome(pos.floor().as_ivec3())));
+    }
+
+    fn resolve_breeding_with(&mut self, mut biome_of: impl FnMut(DVec3) -> Option<crate::world::terrain::Biome>) {
         for i in 0..self.mobs.len() {
             let Some(uid) = self.mobs[i].animal.as_mut().and_then(|a| a.breed_now.take()) else { continue };
             let Some(j) = self.mobs.iter().position(|b| b.uid == uid) else { continue };
@@ -803,7 +832,8 @@ impl Entities {
             }
             let turtle = matches!(self.mobs[i].kind, MobKind::Turtle | MobKind::Frog);
             let sniffer = self.mobs[i].kind == MobKind::Sniffer;
-            let child = (!turtle && !sniffer).then(|| self.animal_child(i, j));
+            let biome = biome_of(self.mobs[i].pos);
+            let child = (!turtle && !sniffer).then(|| self.animal_child_in_biome(i, j, biome));
             if sniffer {
                 self.items.push(super::ItemEntity::new(
                     Stack::new(Item::SNIFFER_EGG, 1),
@@ -978,6 +1008,16 @@ impl Mob {
     /// babies of pigs and chickens keep the classic baby sounds).
     pub(crate) fn voiced(&self, sound: super::MobSound) -> super::MobSound {
         use super::MobSound as S;
+        // v1.3 Track 1 (MOB-03a): `Rabbit.getSoundSource` returns `HOSTILE`
+        // for `Variant.EVIL` (ambient, hurt and death).
+        if self.is_killer_bunny() {
+            return match sound {
+                S::Ambient(MobKind::Rabbit) => S::KillerBunny { baby: self.is_baby(), cry: Some(super::Cry::Ambient) },
+                S::Hurt(MobKind::Rabbit) => S::KillerBunny { baby: self.is_baby(), cry: Some(super::Cry::Hurt) },
+                S::Death(MobKind::Rabbit) => S::KillerBunny { baby: self.is_baby(), cry: Some(super::Cry::Death) },
+                other => other,
+            };
+        }
         // R16b: wolves' and cats' variants play their own events.
         if matches!(self.kind, MobKind::Wolf | MobKind::Cat) {
             return self.pet_voiced(sound);

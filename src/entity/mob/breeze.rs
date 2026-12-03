@@ -115,12 +115,15 @@ impl Mob {
         }
         let s = self.breeze.as_mut().unwrap();
         s.whirl -= 1;
+        if s.pose == Pose::Sliding && s.walk_target.is_none() {
+            s.pose = Pose::Standing;
+        }
         // v1.2 Track 2 (PRO-07): the idle activity's `SlideToTargetSink(20,
         // 40)` (priority 2) walks `WALK_TARGET`, whether the fight's `Slide`
         // or the idle stroll set it; the fight activity needs it absent, so
         // a running slide holds the breeze in its idle activity.
         if s.walk_target.is_some()
-            && s.pose == Pose::Standing
+            && matches!(s.pose, Pose::Standing | Pose::Sliding)
             && let Some(wish) = self.breeze_slide_sink(w, target.is_some(), rng)
         {
             return wish;
@@ -325,18 +328,21 @@ impl Mob {
     }
 
     /// `WALK_TARGET` for the slide sink, which runs `min..=max` ticks.
-    /// R16c: `SlideToTargetSink.start`'s `BREEZE_SLIDE` (1, 1).
+    /// R16c: `SlideToTargetSink.start`'s `BREEZE_SLIDE` (1, 1); v1.3 Track 3:
+    /// sets `Pose.SLIDING`.
     fn breeze_start_slide(&mut self, goal: DVec3, rng: &mut Rng, events: &mut Vec<EntityEvent>) {
         let pos = self.pos;
         let s = self.breeze.as_mut().unwrap();
         s.walk_target = Some(goal);
         s.walk_left = b::SLIDE_MIN + rng.next_int(b::SLIDE_MAX - b::SLIDE_MIN + 1);
+        s.pose = Pose::Sliding;
         events.push(EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::BreezeSlide), pos });
     }
 
     /// One tick of the running slide (`SlideToTargetSink`): `Some` while it
-    /// walks; at its end it erases the walk target and, with an attack
-    /// target, remembers `BREEZE_SHOOT` for 60 ticks (`stop`).
+    /// walks; at its end it erases the walk target, clears `Pose.SLIDING` back
+    /// to `Pose.STANDING` and, with an attack target, remembers `BREEZE_SHOOT`
+    /// for 60 ticks (`stop`).
     fn breeze_slide_sink<W: MobWorld + ?Sized>(
         &mut self,
         w: &W,
@@ -350,6 +356,9 @@ impl Mob {
         let arrived = (goal - pos).with_y(0.0).length_squared() <= 1.0;
         if arrived || s.walk_left == 0 || !on_ground {
             s.walk_target = None;
+            if s.pose == Pose::Sliding {
+                s.pose = Pose::Standing;
+            }
             if fighting {
                 s.shoot = b::SHOOT_AFTER_SLIDE;
             }

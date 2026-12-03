@@ -131,6 +131,7 @@ pub fn set_components(stack: &Stack) -> Vec<&'static str> {
         Some(Payload::Fireworks(_)) => out.push("fireworks"),
         Some(Payload::Explosion(_)) => out.push("firework_explosion"),
         Some(Payload::Pot(_)) => out.push("pot_decorations"),
+        Some(Payload::RabbitVariant(_)) => out.push("rabbit/variant"),
         None => {}
     }
     // v1.1 Track 5: the extra slot's components.

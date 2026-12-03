@@ -157,7 +157,7 @@ impl World {
                 // R16c: the dispense's level event, from what it did.
                 let before = self.dispense_watch(p);
                 self.dispense(p, facing, dropper);
-                self.dispense_sound(p, dropper, before);
+                self.dispense_sound(p, facing, dropper, before);
             }
             // Hoppers tick as block entities (`tick_hoppers`); a scheduled
             // tick from an older save only enrols the hopper.
@@ -926,7 +926,26 @@ impl World {
     /// is a `DefaultDispenseItemBehavior`, whose `playSound` is 1000 whatever
     /// `execute` did (v1.2 Track 7: told by the item the dispense picked,
     /// whatever else the dispenser holds).
-    fn dispense_sound(&mut self, p: IVec3, dropper: bool, before: ([Option<Stack>; 9], usize, usize, usize)) {
+    /// v1.3 Track 4 (AUT-03): level event 2000 (`PARTICLES_SHOOT_SMOKE`),
+    /// ten smoke puffs out of the dispenser's nozzle on a successful dispense.
+    pub(super) fn dispense_smoke(&mut self, p: IVec3, facing: u8) {
+        let front = r::direction(facing);
+        let centre = p.as_dvec3() + DVec3::splat(0.5) + front.as_dvec3() * 0.7;
+        let across = DVec3::ONE - front.abs().as_dvec3();
+        let mut b = crate::particles::Burst::new(crate::particles::Kind::Smoke, centre, 10);
+        b.spread = across * 0.15;
+        b.velocity = front.as_dvec3() * 0.12;
+        b.velocity_spread = DVec3::splat(0.02) + front.abs().as_dvec3() * 0.06;
+        self.particles.push(crate::particles::Request::Burst(b));
+    }
+
+    fn dispense_sound(
+        &mut self,
+        p: IVec3,
+        facing: u8,
+        dropper: bool,
+        before: ([Option<Stack>; 9], usize, usize, usize),
+    ) {
         use crate::event_cues::Cue;
         let picked = self.automation.last_pick.take();
         let (slots, output, deferred, primed) = before;
@@ -937,6 +956,7 @@ impl World {
         let cue = if slots.iter().all(Option::is_none) {
             Cue::DispenserFail
         } else if let Some(&(_, _, kind, stack)) = out {
+            self.dispense_smoke(p, facing);
             match kind {
                 Output::Shot => match dispensing::projectile(stack.item).map(|c| c.event) {
                     Some(1002) => Cue::DispenserLaunch,
@@ -952,8 +972,10 @@ impl World {
             || self.primed_tnt.len() > primed
             || picked.is_some_and(|item| dispensing::behaviour(item) == Behaviour::SpawnEgg)
         {
+            self.dispense_smoke(p, facing);
             Cue::DispenserDispense
         } else {
+            self.dispense_smoke(p, facing);
             Cue::DispenserFail
         };
         self.block_cue_sound(p, cue);
@@ -1093,7 +1115,19 @@ impl World {
                     };
                     match (pos, crate::entity::minecart::CartKind::from_item(stack.item)) {
                         (Some(pos), Some(cart)) => {
-                            entities.spawn_cart(cart, pos);
+                            let id = entities.spawn_cart(cart, pos);
+                            if kind == Output::Boat
+                                && let Some(boat) = entities.cart_mut(id)
+                            {
+                                // v1.3 Track 4 (AUT-03): Java `BoatDispenseItemBehavior`
+                                // turns the boat along `direction.toYRot()`.
+                                boat.yaw = match (step.x, step.z) {
+                                    (0, 1) => std::f32::consts::FRAC_PI_2,
+                                    (-1, 0) => std::f32::consts::PI,
+                                    (0, -1) => -std::f32::consts::FRAC_PI_2,
+                                    _ => 0.0,
+                                };
+                            }
                         }
                         _ => entities.dispense_item(stack, p, step),
                     }
@@ -1101,7 +1135,7 @@ impl World {
                 Output::Stand => entities.dispense_armor_stand(p + step, step),
                 Output::Egg => {
                     if let Some(spawns) = crate::content::spawn_egg::spawns(stack.item) {
-                        entities.spawn_egg_spawns(self, spawns, p + step, step != IVec3::Y, false);
+                        entities.spawn_egg_spawns_stack(self, spawns, Some(&stack), p + step, step != IVec3::Y, false);
                     }
                 }
                 _ => entities.dispense_item(stack, p, step),
@@ -1872,7 +1906,7 @@ mod tests {
             let before = w.dispense_watch(P);
             w.dispense(P, 2, false);
             let picked = w.automation.last_pick;
-            w.dispense_sound(P, false, before);
+            w.dispense_sound(P, 2, false, before);
             let cues: Vec<Cue> = w.take_cue_sounds().into_iter().map(|(_, c)| c).collect();
             if picked == Some(zombie) {
                 assert_eq!(cues, [Cue::DispenserDispense], "the egg's behaviour plays 1000");

@@ -53,8 +53,8 @@ pub fn pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
     if layer < BOOK_TOP {
         let i = (layer - PATTERN_TEX) as usize;
         let Some(p) = BannerPattern::all().nth(i / 2) else { return [0; 4] };
-        let on = crate::content::banner_patterns::texel(p, (i % 2) as u8, x, y, 16);
-        return if on { [255, 255, 255, 255] } else { [0, 0, 0, 0] };
+        let alpha = crate::content::banner_patterns::texel_alpha(p, (i % 2) as u8, x, y, 16);
+        return if alpha > 0 { [255, 255, 255, alpha] } else { [0, 0, 0, 0] };
     }
     // The lectern's open book (`BOOK_TOP`) is drawn by the client's
     // `render::material_textures` (v0.18 Track 3).

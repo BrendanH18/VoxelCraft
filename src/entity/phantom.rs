@@ -514,12 +514,19 @@ impl<W: MobWorld + ?Sized> Host for Goals<'_, W> {
         }
         match GOALS[goal] {
             // The anchor climbs to 10 to 29 above the `MOTION_BLOCKING`
-            // heightmap at its column.
+            // heightmap at its column (falling back to the world's bottom in
+            // an unloaded or empty column, as `Level.getHeightmapPos` does).
             Goal::Strategy => {
                 let a = self.s.anchor.floor().as_ivec3();
-                if let Some(top) = super::happy_ghast::surface_height(self.w, a.x, a.z, a.y) {
-                    self.s.anchor.y = f64::from(top + 10 + self.rng.next_int(20) as i32);
-                }
+                let surface = self.w.surface(a.x, a.z).map(|y| y + 1);
+                let scan = super::happy_ghast::surface_height(self.w, a.x, a.z, a.y);
+                let top = match (surface, scan) {
+                    (Some(s), Some(h)) => s.max(h),
+                    (Some(s), None) => s,
+                    (None, Some(h)) => h,
+                    (None, None) => crate::world::chunk::WORLD_MIN_Y,
+                };
+                self.s.anchor.y = f64::from(top + 10 + self.rng.next_int(20) as i32);
             }
             Goal::Sweep => {
                 self.s.target = None;

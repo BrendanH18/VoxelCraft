@@ -367,22 +367,103 @@ fn invisible_illusioners_show_their_images() {
         assert!((*image - o).abs().max_element() <= 0.025 + 1e-9);
     }
     // Moving: three ticks from the old offsets to the new.
-    let moving = mob::Illusion { ticks: 3, offsets: [[DVec3::ZERO; 4], [DVec3::X * 2.0; 4]] };
+    let moving = mob::Illusion { ticks: 3, offsets: [[DVec3::ZERO; 4], [DVec3::X * 2.0; 4]], shuffled: false };
     assert_eq!(moving.offsets(0.0)[0], DVec3::ZERO);
     assert!((moving.offsets(1.0)[0].x - 2.0 * (1.0 - (2.0f64 / 3.0).powf(0.25))).abs() < 1e-9);
 }
 
-/// PRO-07: the trident's left hand is its models' own `*_lefthand`
-/// (`trident_in_hand`, `trident_throwing`), not the right hand's mirror;
-/// a model without one (a sword's here) keeps the right hand's.
+/// v1.3 Track 3 (UX-02): shuffling an invisible illusioner emits 16 cloud
+/// (`Poof`) particles (`Illusioner.aiStep`).
+#[test]
+fn illusioner_shuffle_emits_sixteen_cloud_particles() {
+    let w = crate::physics::test_util::Grid::flat(0);
+    let mut e = Entities::new(47);
+    e.spawn(MobKind::Illusioner, DVec3::new(0.5, 2.0, 0.5));
+    e.mobs[0].effects.add(crate::simulation::effects::Effect::Invisibility, 0, 200);
+    e.mobs[0].hurt = 0.06;
+    while e.particles.pop().is_some() {}
+    e.update(0.05, &w, &no_players());
+    let clouds: usize = std::iter::from_fn(|| e.particles.pop())
+        .filter_map(|r| match r {
+            crate::particles::Request::Burst(b) if b.kind == crate::particles::Kind::Poof => Some(usize::from(b.count)),
+            _ => None,
+        })
+        .sum();
+    assert_eq!(clouds, 16);
+}
+
+/// v1.3 Track 3 (UX-02): flying mobs with custom movement (phantoms, vexes,
+/// withers) also update `in_water` and emit splash sound & particles when
+/// entering water.
+#[test]
+fn flying_mobs_splash_when_entering_water() {
+    for kind in [MobKind::Phantom, MobKind::Vex, MobKind::Wither] {
+        let mut w = crate::physics::test_util::Grid::flat(0);
+        for x in -2..=2 {
+            for z in -2..=2 {
+                w.set(IVec3::new(x, 2, z), Block::WATER);
+            }
+        }
+        let mut e = Entities::new(50);
+        e.spawn(kind, DVec3::new(0.5, 5.0, 0.5));
+        // First tick arms `splash_ready` in air.
+        e.update(0.05, &w, &no_players());
+        assert!(!e.mobs[0].in_water, "{kind:?} starts dry");
+        while e.particles.pop().is_some() {}
+        // Move into water on the next tick.
+        e.mobs[0].pos = DVec3::new(0.5, 2.2, 0.5);
+        e.mobs[0].vel = DVec3::new(0.0, -4.0, 0.0);
+        let events = e.update(0.05, &w, &no_players());
+        assert!(e.mobs[0].in_water, "{kind:?} is now in water");
+        assert!(
+            events.iter().any(|ev| matches!(
+                ev,
+                EntityEvent::Sound { sound: MobSound::Splash { .. } | MobSound::EventWith(Cue::HostileSplash, ..), .. }
+            )),
+            "{kind:?} splash sound"
+        );
+        assert!(
+            std::iter::from_fn(|| e.particles.pop())
+                .any(|r| matches!(r, crate::particles::Request::Burst(b) if b.kind == crate::particles::Kind::Splash)),
+            "{kind:?} splash particles"
+        );
+    }
+}
+
+/// PRO-07 & UX-03c: every Java 26.3 model with its own `*_lefthand` display
+/// (`trident_in_hand`, `trident_throwing`, `handheld`, `handheld_rod`,
+/// `handheld_mace`, `bow`, `crossbow`, `shield`, `goat_horn`, `brush`,
+/// `spear_in_hand`, and the block models) uses it; models without one
+/// (`generated`) fall back to the right hand's.
 #[test]
 fn the_tridents_left_hand_uses_its_own_display() {
-    use crate::content::item_display::{Context, HANDHELD, TRIDENT_IN_HAND, TRIDENT_THROWING, Transform, left_hand};
+    use crate::content::item_display::{
+        BLOCK, BOW, BRUSH, CROSSBOW, Context, GENERATED, GOAT_HORN, HANDHELD, MACE, ROD, SHIELD, SPEAR_IN_HAND, STAIRS,
+        TRIDENT_IN_HAND, TRIDENT_THROWING, Transform, left_hand,
+    };
     let (first, third) = (Context::FirstPersonRightHand, Context::ThirdPersonRightHand);
-    let t = |r: [f32; 3], p: [f32; 3]| Transform::new(r, p, 1.0);
-    assert_eq!(left_hand(&TRIDENT_IN_HAND, third), t([0.0, 60.0, 0.0], [3.0, 17.0, 12.0]));
-    assert_eq!(left_hand(&TRIDENT_IN_HAND, first), t([0.0, 90.0, -25.0], [13.0, 17.0, 1.0]));
-    assert_eq!(left_hand(&TRIDENT_THROWING, third), t([0.0, 90.0, 180.0], [8.0, -17.0, -7.0]));
-    assert_eq!(left_hand(&TRIDENT_THROWING, first), t([0.0, 90.0, -25.0], [13.0, 17.0, 1.0]));
-    assert_eq!(left_hand(&HANDHELD, third), HANDHELD.transform(third));
+    let t = |r: [f32; 3], p: [f32; 3], s: f32| Transform::new(r, p, s);
+    assert_eq!(left_hand(&TRIDENT_IN_HAND, third), t([0.0, 60.0, 0.0], [3.0, 17.0, 12.0], 1.0));
+    assert_eq!(left_hand(&TRIDENT_IN_HAND, first), t([0.0, 90.0, -25.0], [13.0, 17.0, 1.0], 1.0));
+    assert_eq!(left_hand(&TRIDENT_THROWING, third), t([0.0, 90.0, 180.0], [8.0, -17.0, -7.0], 1.0));
+    assert_eq!(left_hand(&TRIDENT_THROWING, first), t([0.0, 90.0, -25.0], [13.0, 17.0, 1.0], 1.0));
+    assert_eq!(left_hand(&HANDHELD, first), t([0.0, 90.0, -25.0], [1.13, 3.2, 1.13], 0.68));
+    assert_eq!(left_hand(&HANDHELD, third), t([0.0, 90.0, -55.0], [0.0, 4.0, 0.5], 0.85));
+    assert_eq!(left_hand(&ROD, third), t([0.0, -90.0, -55.0], [0.0, 4.0, 2.5], 0.85));
+    assert_eq!(left_hand(&MACE, third), t([0.0, 90.0, -55.0], [0.0, 4.0, 1.0], 1.0));
+    assert_eq!(left_hand(&BOW, third), t([-80.0, -280.0, 40.0], [-1.0, -2.0, 2.5], 0.9));
+    assert_eq!(left_hand(&CROSSBOW, first), t([-90.0, 0.0, 35.0], [1.13, 3.2, 1.13], 0.68));
+    assert_eq!(left_hand(&CROSSBOW, third), t([-90.0, 0.0, 30.0], [2.0, 0.1, -3.0], 0.9));
+    assert_eq!(left_hand(&SHIELD, first), t([0.0, 180.0, 5.0], [10.0, 0.0, -10.0], 1.25));
+    assert_eq!(left_hand(&SHIELD, third), t([0.0, 90.0, 0.0], [10.0, 6.0, 12.0], 1.0));
+    assert_eq!(left_hand(&GOAT_HORN, third), t([0.0, 0.0, 0.0], [0.0, 3.0, 1.0], 0.55));
+    assert_eq!(left_hand(&BRUSH, first), t([55.0, -85.0, 0.0], [8.0, 0.5, -5.5], 1.0));
+    assert_eq!(left_hand(&BRUSH, third), t([0.0, 0.0, -45.0], [0.0, 4.0, 0.0], 0.9));
+    assert_eq!(left_hand(&SPEAR_IN_HAND, first), t([-20.0, -90.0, 35.0], [3.13, 2.0, 0.13], 1.36));
+    assert_eq!(left_hand(&SPEAR_IN_HAND, third), t([5.0, -270.0, 40.0], [0.0, 2.0, 2.0], 1.7));
+    assert_eq!(left_hand(&BLOCK, first), t([0.0, 225.0, 0.0], [0.0, 0.0, 0.0], 0.4));
+    assert_eq!(left_hand(&BLOCK, third), BLOCK.transform(third));
+    assert_eq!(left_hand(&STAIRS, third), t([75.0, -135.0, 0.0], [0.0, 2.5, 0.0], 0.375));
+    assert_eq!(left_hand(&GENERATED, third), GENERATED.transform(third));
+    assert_eq!(left_hand(&GENERATED, first), GENERATED.transform(first));
 }

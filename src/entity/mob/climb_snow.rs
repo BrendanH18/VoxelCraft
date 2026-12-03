@@ -25,6 +25,7 @@ pub(crate) fn climbs(kind: MobKind) -> bool {
 struct Jumps<'a, W: MobWorld + ?Sized> {
     m: &'a mut Mob,
     world: &'a W,
+    rng: &'a mut super::Rng,
 }
 
 impl<W: MobWorld + ?Sized> Host for Jumps<'_, W> {
@@ -40,8 +41,11 @@ impl<W: MobWorld + ?Sized> Host for Jumps<'_, W> {
     fn start(&mut self, _goal: usize) {}
     fn stop(&mut self, _goal: usize) {}
     fn tick(&mut self, goal: usize) {
-        // The float's jump is the mob's buoyancy in water and lava.
-        if goal == CLIMB {
+        if goal == FLOAT {
+            if self.rng.next_f32() < 0.8 {
+                self.m.jump = true;
+            }
+        } else if goal == CLIMB {
             self.m.jump = true;
         }
     }
@@ -65,10 +69,10 @@ impl Mob {
 
     /// One tick of the jump goals (before the mob's other goals, on the
     /// selector's full update `full`), then `wasInPowderSnow` for the next.
-    pub(super) fn climb_snow_tick<W: MobWorld + ?Sized>(&mut self, world: &W) {
+    pub(super) fn climb_snow_tick<W: MobWorld + ?Sized>(&mut self, world: &W, rng: &mut super::Rng) {
         let full = self.goals.full(self.uid);
         let mut sel = self.goals.sel;
-        sel.tick(&SPECS, full, &mut Jumps { m: self, world });
+        sel.tick(&SPECS, full, &mut Jumps { m: self, world, rng });
         self.goals.sel = sel;
         self.was_in_powder_snow = self.in_powder_snow(world);
     }
@@ -92,16 +96,17 @@ mod tests {
             world.set(IVec3::new(0, y, 0), snow);
         }
         for kind in [MobKind::Silverfish, MobKind::Endermite] {
+            let mut rng = crate::entity::Rng::new(1);
             let mut m = Mob::new(kind, DVec3::new(0.5, 0.0, 0.5), 0.0);
-            m.climb_snow_tick(&world);
+            m.climb_snow_tick(&world, &mut rng);
             assert!(m.goals.sel.running(CLIMB) && m.jump, "{kind:?} buried: climbs");
             assert_eq!(m.goals.sel.holder(JUMP), Some(CLIMB));
             m.jump = false;
             // On top of the snow (feet on the top block's surface).
             m.pos = DVec3::new(0.5, 2.0, 0.5);
             m.was_in_powder_snow = false;
-            m.climb_snow_tick(&world);
-            m.climb_snow_tick(&world);
+            m.climb_snow_tick(&world, &mut rng);
+            m.climb_snow_tick(&world, &mut rng);
             assert!(!m.goals.sel.running(CLIMB) && !m.jump, "{kind:?} on top: no");
         }
         assert!(!climbs(MobKind::Zombie) && climbs(MobKind::Silverfish));

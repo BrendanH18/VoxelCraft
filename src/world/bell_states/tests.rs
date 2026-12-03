@@ -62,11 +62,43 @@ fn shapes_are_javas() {
         [b([4, 0, 0], [12, 16, 16])]
     );
     // The model: the bar first (Java's baked frame stands in for it), then
-    // the body and lip, which swing.
+    // the body (y 6–13) and lip (y 4–6), which swing.
     let m = shape::item_boxes(state(Attach::Ceiling, Facing::South));
     assert_eq!(m.as_slice()[0], b([7, 13, 7], [9, 16, 9]));
+    assert_eq!(m.as_slice()[1], b([5, 6, 5], [11, 13, 11]));
+    assert_eq!(m.as_slice()[2], b([4, 4, 4], [12, 6, 12]));
     let body: Vec<bool> = m.as_slice().iter().map(|x| crate::world::bell::is_body(x.min, x.max)).collect();
     assert_eq!(body, [false, true, true]);
+    let floor_m = shape::item_boxes(Block::BELL);
+    assert!(floor_m.as_slice().contains(&b([5, 6, 5], [11, 13, 11])));
+    assert!(floor_m.as_slice().contains(&b([4, 4, 4], [12, 6, 12])));
+    let floor_body: Vec<bool> = floor_m.as_slice().iter().map(|x| crate::world::bell::is_body(x.min, x.max)).collect();
+    assert_eq!(floor_body, [false, false, false, true, true]);
+}
+
+/// v1.3 Track 3 (BLD-05c): `FenceGateBlock.getShape` lowers the selection
+/// outline to y 0–13 when beside a wall (`SHAPES_WALL`), while collision stays
+/// 0–24 (`SHAPE_COLLISION`).
+#[test]
+fn fence_gates_lower_their_outline_when_in_a_wall() {
+    let b = |min: [u8; 3], max: [u8; 3]| Box16 { min, max };
+    let gate_s = Block::from_name("oak fence gate").unwrap();
+    let gate_e = gate_s.with_facing(Facing::East);
+    let wall = Block::from_name("cobblestone wall").unwrap();
+    let none = |_: Facing| Block::AIR;
+    assert_eq!(shape::outline(gate_s, none, Block::AIR).as_slice(), [b([0, 0, 6], [16, 16, 10])]);
+    assert_eq!(
+        shape::outline(gate_s, |f| if f == Facing::East { wall } else { Block::AIR }, Block::AIR).as_slice(),
+        [b([0, 0, 6], [16, 13, 10])]
+    );
+    assert_eq!(
+        shape::outline(gate_e, |f| if f == Facing::North { wall } else { Block::AIR }, Block::AIR).as_slice(),
+        [b([6, 0, 0], [10, 13, 16])]
+    );
+    assert_eq!(
+        shape::collision(gate_s, |f| if f == Facing::East { wall } else { Block::AIR }, Block::AIR).as_slice(),
+        [b([0, 0, 6], [16, 24, 10])]
+    );
 }
 
 fn ctx(at: IVec3, face: IVec3, facing: Facing) -> PlaceContext {

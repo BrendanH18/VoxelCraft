@@ -223,3 +223,130 @@ fn snow_golems_throw_at_enemies_on_their_goal_table() {
         }
     }
 }
+
+/// v1.3 Track 1 (MOB-03a): killer bunny's ambient, hurt, death and jump
+/// sounds emit `MobSound::KillerBunny` (which plays in `SoundSource::Hostile`),
+/// while plain rabbits emit the normal `NEUTRAL` events.
+#[test]
+fn killer_bunny_calls_use_hostile_sound_variant() {
+    let mut evil = Mob::new(MobKind::Rabbit, DVec3::ZERO, 0.0);
+    evil.set_rabbit_variant(mob::rabbit_evil());
+    assert_eq!(
+        evil.voiced(MobSound::Ambient(MobKind::Rabbit)),
+        MobSound::KillerBunny { baby: false, cry: Some(super::Cry::Ambient) }
+    );
+    assert_eq!(
+        evil.voiced(MobSound::Hurt(MobKind::Rabbit)),
+        MobSound::KillerBunny { baby: false, cry: Some(super::Cry::Hurt) }
+    );
+    assert_eq!(
+        evil.voiced(MobSound::Death(MobKind::Rabbit)),
+        MobSound::KillerBunny { baby: false, cry: Some(super::Cry::Death) }
+    );
+    let plain = Mob::new(MobKind::Rabbit, DVec3::ZERO, 0.0);
+    assert_eq!(plain.voiced(MobSound::Ambient(MobKind::Rabbit)), MobSound::Ambient(MobKind::Rabbit));
+}
+
+/// v1.3 Track 1 (MOB-03a): `Rabbit.getBreedOffspring` rolls a biome variant
+/// 1 in 20 times, otherwise inherits one of the parents' variants.
+#[test]
+fn rabbit_kit_has_one_in_twenty_biome_roll() {
+    use crate::world::terrain::Biome;
+    let mut e = Entities::new(42);
+    e.spawn(MobKind::Rabbit, DVec3::new(0.5, 64.0, 0.5));
+    e.spawn(MobKind::Rabbit, DVec3::new(1.5, 64.0, 0.5));
+    e.mobs[0].set_rabbit_variant(2); // black
+    e.mobs[1].set_rabbit_variant(2); // black
+    let mut gold = 0;
+    let mut black = 0;
+    for _ in 0..400 {
+        let kit = e.animal_child_in_biome(0, 1, Some(Biome::Desert));
+        match kit.animal.as_ref().unwrap().variant {
+            4 => gold += 1,
+            2 => black += 1,
+            other => panic!("unexpected variant {other}"),
+        }
+    }
+    // Expect ~20 gold (5%) and ~380 black (95%).
+    assert!((5..=50).contains(&gold), "gold={gold}, black={black}");
+    assert_eq!(gold + black, 400);
+}
+
+/// v1.3 Track 1 (MOB-03a): spawn eggs pick a rabbit's variant by biome
+/// (`Rabbit.finalizeSpawn`), and `rabbit/variant` on the egg overrides it
+/// (for both block spawns and baby offspring) and survives save/reload.
+#[test]
+fn rabbit_spawn_egg_uses_biome_and_rabbit_variant_component_persists() {
+    use crate::inventory::{Stack, components, stack_from_str, stack_to_string};
+    use crate::world::terrain::Biome;
+    struct BiomeGrid(Biome);
+    impl crate::physics::BlockSource for BiomeGrid {
+        fn block(&self, p: glam::IVec3) -> Option<crate::world::block::Block> {
+            Some(if p.y < 0 { crate::world::block::Block::STONE } else { crate::world::block::Block::AIR })
+        }
+        fn block_biome(&self, _p: glam::IVec3) -> Option<Biome> {
+            Some(self.0)
+        }
+    }
+    let egg_item = crate::content::spawn_egg::egg(MobKind::Rabbit).unwrap();
+    // Biome roll: Desert -> always gold (4); SnowyPlains -> white (1) or white_splotched (3).
+    let mut e = Entities::new(7);
+    let desert = BiomeGrid(Biome::Desert);
+    let idx = e.spawn_from_egg(&desert, MobKind::Rabbit, glam::IVec3::ZERO, true, false).unwrap();
+    assert_eq!(e.mobs[idx].animal.as_ref().unwrap().variant, 4);
+    let snowy = BiomeGrid(Biome::SnowyPlains);
+    for _ in 0..20 {
+        let idx = e.spawn_from_egg(&snowy, MobKind::Rabbit, glam::IVec3::ZERO, true, false).unwrap();
+        assert!(matches!(e.mobs[idx].animal.as_ref().unwrap().variant, 1 | 3));
+    }
+    // `rabbit/variant` component round-trips through stack save/reload.
+    for v in [0u8, 1, 2, 3, 4, 5, 99] {
+        let egg = components::with_rabbit_variant(Stack::new(egg_item, 1), Some(v));
+        assert_eq!(components::rabbit_variant(&egg), Some(v));
+        let saved = stack_to_string(Some(egg));
+        let reloaded = stack_from_str(&saved).unwrap().unwrap();
+        assert_eq!(components::rabbit_variant(&reloaded), Some(v));
+        assert_eq!(reloaded, egg);
+    }
+    // Spawn egg with `rabbit/variant = evil` overrides Desert's gold roll.
+    let evil_egg = components::with_rabbit_variant(Stack::new(egg_item, 1), Some(mob::rabbit_evil()));
+    let idx =
+        e.spawn_from_egg_stack(&desert, MobKind::Rabbit, Some(&evil_egg), glam::IVec3::ZERO, true, false).unwrap();
+    assert!(e.mobs[idx].is_killer_bunny());
+    assert_eq!(e.mobs[idx].name.as_str(), Some("The Killer Bunny"));
+    // Using a `gold` egg on a brown rabbit spawns a gold kit.
+    let mut e2 = Entities::new(9);
+    e2.spawn(MobKind::Rabbit, DVec3::new(0.5, 0.0, 0.5));
+    e2.mobs[0].set_rabbit_variant(0);
+    let gold_egg = components::with_rabbit_variant(Stack::new(egg_item, 1), Some(4));
+    let kit = e2.spawn_baby_from_egg_in(0, &gold_egg, Some(Biome::Plains)).unwrap();
+    assert!(e2.mobs[kit].is_baby());
+    assert_eq!(e2.mobs[kit].animal.as_ref().unwrap().variant, 4);
+}
+
+/// v1.3 Track 1 (PRO-06): worn skulls on baby mobs, copper golems and sulfur
+/// cubes survive entity save/reload.
+#[test]
+fn worn_heads_on_babies_golems_and_sulfur_cubes_survive_reload() {
+    use crate::entity::equipment::Slot;
+    use crate::inventory::Stack;
+    let skull = Stack::new(crate::world::skulls::item(crate::world::skulls::Kind::Skeleton), 1);
+    let mut e = Entities::new(13);
+    e.spawn(MobKind::Zombie, DVec3::new(1.5, 64.0, 1.5));
+    e.mobs[0].baby = true;
+    e.mobs[0].age = super::animals::BABY_AGE;
+    e.mobs[0].equipment.set(Slot::Head, Some(skull));
+    e.spawn(MobKind::CopperGolem, DVec3::new(3.5, 64.0, 1.5));
+    e.mobs[1].equipment.set(Slot::Head, Some(skull));
+    e.spawn(MobKind::SulfurCube, DVec3::new(5.5, 64.0, 1.5));
+    e.mobs[2].equipment.set(Slot::Body, Some(skull));
+    let mut props = std::collections::BTreeMap::new();
+    e.save_props(&mut props);
+    let mut back = Entities::new(0);
+    back.load_props(&props);
+    assert_eq!(back.mobs.len(), 3);
+    assert!(back.mobs[0].is_baby());
+    assert_eq!(back.mobs[0].equipment.get(Slot::Head).map(|s| s.item), Some(skull.item));
+    assert_eq!(back.mobs[1].equipment.get(Slot::Head).map(|s| s.item), Some(skull.item));
+    assert_eq!(back.mobs[2].equipment.get(Slot::Body).map(|s| s.item), Some(skull.item));
+}

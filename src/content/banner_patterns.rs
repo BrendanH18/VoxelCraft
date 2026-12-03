@@ -627,10 +627,25 @@ pub fn dither(x: usize, y: usize) -> f32 {
 /// Whether texel (`tx`, `ty`) of a `size`×`size` image of the flag's top
 /// (`half` 0) or bottom (`half` 1) square shows pattern `p`.
 pub fn texel(p: BannerPattern, half: u8, tx: usize, ty: usize, size: usize) -> bool {
+    texel_alpha(p, half, tx, ty, size) >= 128
+}
+
+/// v1.3 Track 4 (BLD-01d): 8-bit smooth alpha coverage (0..=255) for texel
+/// (`tx`, `ty`) of a `size`×`size` image of the flag's top (`half` 0) or
+/// bottom (`half` 1) square, using 2×2 supersampling so gradients are smooth
+/// (no Bayer dithering) and diagonal/curved charges have crisp edges.
+pub fn texel_alpha(p: BannerPattern, half: u8, tx: usize, ty: usize, size: usize) -> u8 {
     let scale = FLAG_W / size as f32;
-    let x = (tx as f32 + 0.5) * scale;
-    let y = (ty as f32 + 0.5) * scale + f32::from(half) * FLAG_W;
-    mask(p, x, y) > dither(tx, ty)
+    let y_off = f32::from(half) * FLAG_W;
+    let mut sum = 0.0f32;
+    for sy in [0.25f32, 0.75] {
+        for sx in [0.25f32, 0.75] {
+            let x = (tx as f32 + sx) * scale;
+            let y = (ty as f32 + sy) * scale + y_off;
+            sum += mask(p, x, y).clamp(0.0, 1.0);
+        }
+    }
+    ((sum * 0.25) * 255.0).round() as u8
 }
 
 #[cfg(test)]
@@ -730,5 +745,20 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn gradient_pattern_uses_smooth_alpha_without_dithering() {
+        let g = pattern("gradient");
+        let gu = pattern("gradient_up");
+        let top_a = texel_alpha(g, 0, 8, 0, 16);
+        let mid_a = texel_alpha(g, 0, 8, 12, 16);
+        let bot_a = texel_alpha(g, 1, 8, 15, 16);
+        assert!(top_a > mid_a && mid_a > bot_a, "gradient should decrease smoothly: {top_a}, {mid_a}, {bot_a}");
+        assert!(mid_a > 0 && mid_a < 255, "mid gradient alpha should be smooth, not binary: {mid_a}");
+        // Same row across x should have identical alpha (no Bayer dither noise).
+        assert_eq!(texel_alpha(g, 0, 0, 8, 16), texel_alpha(g, 0, 1, 8, 16));
+        assert_eq!(texel_alpha(gu, 1, 0, 8, 16), texel_alpha(gu, 1, 1, 8, 16));
+        assert!(texel_alpha(gu, 1, 8, 15, 16) > texel_alpha(gu, 0, 8, 0, 16));
     }
 }

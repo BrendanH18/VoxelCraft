@@ -23,36 +23,49 @@ pub fn worn_skull(stack: Option<crate::inventory::Stack>) -> Option<crate::inven
     stack.filter(|s| crate::world::skulls::kind_of_item(s.item).is_some())
 }
 
-/// `CustomHeadLayer.Transforms`' `skullYOffset` (blocks, Java's y down)
-/// and `horizontalScale`.
+/// `CustomHeadLayer.Transforms`' `skullYOffset` (blocks, Java's y down),
+/// `horizontalScale`, `verticalScale`, plus any extra scale applied by
+/// `HeadedModel.translateToHead` (such as `CopperGolemModel`'s 1.0625).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Transforms {
     pub skull_y_offset: f32,
     pub horizontal_scale: f32,
+    pub vertical_scale: f32,
+    pub head_scale: f32,
 }
 
 impl Transforms {
-    pub const DEFAULT: Self = Self { skull_y_offset: 0.0, horizontal_scale: 1.0 };
+    pub const DEFAULT: Self = Self { skull_y_offset: 0.0, horizontal_scale: 1.0, vertical_scale: 1.0, head_scale: 1.0 };
     /// `PiglinRenderer.PIGLIN_CUSTOM_HEAD_TRANSFORMS`.
-    pub const PIGLIN: Self = Self { skull_y_offset: 0.0, horizontal_scale: 1.001_953_1 };
+    pub const PIGLIN: Self =
+        Self { skull_y_offset: 0.0, horizontal_scale: 1.001_953_1, vertical_scale: 1.0, head_scale: 1.0 };
     /// v1.2 Track 6: `VillagerRenderer.CUSTOM_HEAD_TRANSFORMS` (its
     /// `yOffset` moves only non-skull head items).
-    pub const VILLAGER: Self = Self { skull_y_offset: -0.074_218_75, horizontal_scale: 1.0 };
+    pub const VILLAGER: Self =
+        Self { skull_y_offset: -0.074_218_75, horizontal_scale: 1.0, vertical_scale: 1.0, head_scale: 1.0 };
+    /// v1.3 Track 1: `CopperGolemModel.translateToHead` (`translate(0, 0.125, 0)`
+    /// and `scale(1.0625)` after the body and head).
+    pub const COPPER_GOLEM: Self =
+        Self { skull_y_offset: 0.125, horizontal_scale: 1.0, vertical_scale: 1.0, head_scale: 1.0625 };
+    /// v1.3 Track 1: `SulfurCubeRenderer.CUSTOM_HEAD_TRANSFORMS`
+    /// (`skullYOffset = 0.625`, `COUNTER_SKULL_SCALE = 0.84210527` both ways).
+    pub const SULFUR_CUBE: Self =
+        Self { skull_y_offset: 0.625, horizontal_scale: 0.842_105_27, vertical_scale: 0.842_105_27, head_scale: 1.0 };
 }
 
 /// The item-space-to-camera transform of a skull worn on a head part at
 /// `pivot` turned by `rot` (model pixels, y up, the face toward +z).
 pub fn transform(pivot: Vec3, rot: Quat, origin: Vec3, body: Quat, scale: f32, t: Transforms) -> Mat4 {
-    let h = t.horizontal_scale;
+    let (h, v) = (t.horizontal_scale, t.vertical_scale);
     Mat4::from_translation(origin)
         * Mat4::from_quat(body)
         * Mat4::from_scale(Vec3::splat(scale / 16.0))
-        * Mat4::from_scale(Vec3::new(h, 1.0, h))
+        * Mat4::from_scale(Vec3::new(h, v, h))
         * Mat4::from_translation(pivot)
         * Mat4::from_quat(rot)
         // Java's `translate(0, skullYOffset, 0)` in blocks with y down.
         * Mat4::from_translation(Vec3::new(0.0, -t.skull_y_offset * 16.0, 0.0))
-        * Mat4::from_scale(Vec3::splat(SKULL_SCALE * 16.0))
+        * Mat4::from_scale(Vec3::splat(t.head_scale * SKULL_SCALE * 16.0))
         * Mat4::from_translation(Vec3::new(-0.5, 0.0, -0.5))
 }
 
@@ -112,6 +125,28 @@ mod tests {
             Transforms::VILLAGER,
         );
         assert!((v.transform_point3(Vec3::new(0.5, 0.0, 0.5)).y - 25.1875).abs() < 1e-3);
+        // Copper golem: 2 px down (`skull_y_offset = 0.125`) and 1.0625 scale.
+        let cg = transform(
+            Vec3::new(0.0, 10.0, 0.0),
+            Quat::IDENTITY,
+            Vec3::ZERO,
+            Quat::IDENTITY,
+            16.0,
+            Transforms::COPPER_GOLEM,
+        );
+        assert!((cg.transform_point3(Vec3::new(0.5, 0.0, 0.5)).y - 8.0).abs() < 1e-3);
+        assert!((cg.transform_point3(Vec3::new(0.5, 0.5, 0.5)).y - (8.0 + 8.0 * SKULL_SCALE * 1.0625)).abs() < 1e-3);
+        // Sulfur cube: `COUNTER_SKULL_SCALE` cancels `SKULL_SCALE` (net 1.0 = 8 px).
+        let sc = transform(
+            Vec3::new(0.0, 10.0, 0.0),
+            Quat::IDENTITY,
+            Vec3::ZERO,
+            Quat::IDENTITY,
+            16.0,
+            Transforms::SULFUR_CUBE,
+        );
+        let sc_h = sc.transform_point3(Vec3::new(0.5, 0.5, 0.5)).y - sc.transform_point3(Vec3::new(0.5, 0.0, 0.5)).y;
+        assert!((sc_h - 8.0).abs() < 1e-3, "{sc_h}");
         assert!(
             worn_skull(Some(crate::inventory::Stack::new(
                 crate::world::skulls::item(crate::world::skulls::Kind::Creeper),

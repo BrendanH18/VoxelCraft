@@ -193,13 +193,14 @@ const CHILD_SKIN: Rgb = [177, 131, 101];
 /// type's colours (`villager_outfit::colour`).
 const CHILD_ROBE: Rgb = super::villager_outfit::ROBE;
 /// `BabyVillagerModel`: an 8 x 8 x 7 head with the nose, a 4 x 5 x 3 body
-/// in a robe, arms folded in front and 3-pixel legs.
-const CHILD_BODY: &[Cuboid] = &[
+/// in a robe, arms folded in front and 3-pixel legs. Box art rasterised onto
+/// `BabyVillagerModel`'s 64 × 64 nets by `villager_outfit::paint_baby`.
+pub(in crate::entity::model) const CHILD_BODY: &[Cuboid] = &[
     cube([-2.2, 2.0, -1.7], [2.2, 8.0, 1.7], CHILD_ROBE, 30).with(Pattern::Cloth),
     cube([-2.25, 2.0, -1.75], [2.25, 2.6, 1.75], super::villager_outfit::TRIM, 12),
     cube([-2.22, 5.0, -1.72], [2.22, 5.5, 1.72], super::villager_outfit::BELT, 10),
 ];
-const CHILD_HEAD: &[Cuboid] = &[
+pub(in crate::entity::model) const CHILD_HEAD: &[Cuboid] = &[
     cube([-4.0, 0.0, -3.5], [4.0, 8.0, 3.5], CHILD_SKIN, 24).with(Pattern::Hide),
     cube([-1.0, 0.0, 3.5], [1.0, 2.0, 4.5], [162, 117, 86], 22).with(Pattern::Hide),
     cube([-3.0, 3.0, 3.5], [-2.0, 4.5, 3.55], [236, 232, 224], 0),
@@ -209,16 +210,64 @@ const CHILD_HEAD: &[Cuboid] = &[
     cube([-3.0, 5.0, 3.5], [3.0, 5.6, 3.6], [62, 43, 28], 0),
 ];
 /// The folded arms: two forearms and the bar of the sleeves across them.
-const CHILD_HANDS: &[Cuboid] = &[
+pub(in crate::entity::model) const CHILD_HANDS: &[Cuboid] = &[
     cube([-1.0, -1.5, -0.15], [1.0, 2.5, 1.85], CHILD_ROBE, 28).with(Pattern::Cloth),
     cube([5.0, -1.5, -0.15], [7.0, 2.5, 1.85], CHILD_ROBE, 28).with(Pattern::Cloth),
 ];
-const CHILD_ARM_BAR: &[Cuboid] = &[
+pub(in crate::entity::model) const CHILD_ARM_BAR: &[Cuboid] = &[
     cube([-2.0, -1.0, -1.0], [2.0, 1.0, 1.0], CHILD_ROBE, 28).with(Pattern::Cloth),
     cube([-1.0, -1.0, 1.0], [1.0, 0.6, 1.05], CHILD_SKIN, 24),
 ];
-const CHILD_LEG: &[Cuboid] =
+pub(in crate::entity::model) const CHILD_LEG: &[Cuboid] =
     &[cube([-1.0, -2.5, -1.0], [1.0, 0.5, 1.0], super::villager_outfit::LEGS, 28).with(Pattern::Cloth)];
+
+/// v1.3 Track 1: `BabyVillagerModel.createBodyModel`'s boxes with their
+/// `texOffs` (64 × 64).
+pub(in crate::entity::model) const BV_BODY: &[Cuboid] =
+    &[super::rig::jtex([-2.0, -2.75, -1.5], [4.0, 5.0, 3.0], [0, 15])];
+pub(in crate::entity::model) const BV_ROBE: &[Cuboid] =
+    &[super::rig::jtexg([-2.5, -8.0, -1.5], [4.0, 6.0, 3.0], 0.2, [16, 21])];
+pub(in crate::entity::model) const BV_RIGHT_LEG: &[Cuboid] =
+    &[super::rig::jtex([-1.0, -0.5, -1.0], [2.0, 3.0, 2.0], [8, 23])];
+pub(in crate::entity::model) const BV_LEFT_LEG: &[Cuboid] =
+    &[super::rig::jtex([-1.0, -0.5, -1.0], [2.0, 3.0, 2.0], [0, 23])];
+pub(in crate::entity::model) const BV_HEAD: &[Cuboid] =
+    &[super::rig::jtex([-4.0, -8.0, -3.5], [8.0, 8.0, 7.0], [0, 0])];
+pub(in crate::entity::model) const BV_NOSE: &[Cuboid] =
+    &[super::rig::jtex([-1.0, 0.0, -0.5], [2.0, 2.0, 1.0], [23, 0])];
+pub(in crate::entity::model) const BV_HAT: &[Cuboid] =
+    &[super::rig::jtexg([-4.0, -4.0, -3.5], [8.0, 8.0, 7.0], 0.3, [0, 30])];
+pub(in crate::entity::model) const BV_RIM: &[Cuboid] =
+    &[super::rig::jtex([-7.0, -0.5, -6.0], [14.0, 1.0, 12.0], [0, 45])];
+pub(in crate::entity::model) const BV_HANDS: &[Cuboid] = &[
+    super::rig::jtex([-1.0, -2.4925, -1.8401], [2.0, 4.0, 2.0], [36, 15]),
+    super::rig::jtex([5.0, -2.4925, -1.8401], [2.0, 4.0, 2.0], [16, 15]),
+];
+pub(in crate::entity::model) const BV_ARM_BAR: &[Cuboid] =
+    &[super::rig::jtex([-2.0, -0.9924, -0.9825], [4.0, 2.0, 2.0], [24, 17])];
+
+/// The head part index in [`BABY_VILLAGER_BONES`] (kept at 3).
+pub(super) const CHILD_HEAD_PART: usize = 3;
+const BV_RIGHT_LEG_PART: usize = 1;
+const BV_LEFT_LEG_PART: usize = 2;
+const BV_ARMS_PART: usize = 4;
+const BV_NOSE_PART: usize = 8;
+const BV_HAT_PART: usize = 9;
+const BV_RIM_PART: usize = 10;
+
+static BABY_VILLAGER_BONES: &[super::rig::Bone] = &[
+    super::rig::bone(BV_BODY, super::rig::ROOT, [0.0, 18.75, 0.0], [0.0; 3]),
+    super::rig::bone(BV_RIGHT_LEG, super::rig::ROOT, [-1.0, 21.5, 0.0], [0.0; 3]),
+    super::rig::bone(BV_LEFT_LEG, super::rig::ROOT, [1.0, 21.5, 0.0], [0.0; 3]),
+    super::rig::bone(BV_HEAD, super::rig::ROOT, [0.0, 16.0, 0.0], [0.0; 3]),
+    super::rig::bone(&[], super::rig::ROOT, [0.0, 17.5, 0.0], [0.0; 3]),
+    super::rig::bone(BV_HANDS, BV_ARMS_PART as u8, [-3.0, 1.4025, -0.9599], [-std::f32::consts::FRAC_PI_3, 0.0, 0.0]),
+    super::rig::bone(BV_ARM_BAR, BV_ARMS_PART as u8, [0.0, 0.9024, -1.8175], [-std::f32::consts::FRAC_PI_3, 0.0, 0.0]),
+    super::rig::bone(BV_ROBE, super::rig::ROOT, [0.5, 24.0, 0.0], [0.0; 3]),
+    super::rig::bone(BV_NOSE, CHILD_HEAD_PART as u8, [0.0, -2.0, -4.0], [0.0; 3]),
+    super::rig::bone(BV_HAT, CHILD_HEAD_PART as u8, [0.0, -4.0, 0.0], [0.0; 3]),
+    super::rig::bone(BV_RIM, CHILD_HEAD_PART as u8, [0.0, -4.5, 0.0], [0.0; 3]),
+];
 
 // ---------------------------------------------------------------- baby zombie
 
@@ -382,24 +431,20 @@ pub(super) fn pose(m: &Mob, time: f32, alpha: f32, head: Quat) -> Option<Parts> 
             p
         }
         MobKind::Villager => {
-            // `VillagerModel`: legs at half stride; the arms stay folded.
-            let mut p = parts![
-                part(CHILD_BODY, [0.0; 3], Quat::IDENTITY),
-                part(CHILD_LEG, [-1.0, 2.5, 0.0], rx(-swing * 0.5)),
-                part(CHILD_LEG, [1.0, 2.5, 0.0], rx(swing * 0.5)),
-                // v1.0 gap Track 7f: the look, or the unhappy shake.
-                part(
-                    CHILD_HEAD,
-                    [0.0, 8.0, 0.0],
-                    super::rig::java_quat(super::villager_outfit::head_rotation(m, time))
-                ),
-                part(CHILD_HANDS, [-3.0, 5.1, 0.96], rx(-std::f32::consts::FRAC_PI_3)),
-                part(CHILD_ARM_BAR, [0.0, 5.6, 1.82], rx(-std::f32::consts::FRAC_PI_3)),
-            ];
-            p.java_side(1..3);
-            // v1.0 gap Track 7e: the type's baby outfit (`baby/<type>`).
-            let head = p[3];
-            super::villager_outfit::dress_baby(m, &mut p, head);
+            // v1.3 Track 1: textured `BabyVillagerModel`: legs at half stride;
+            // the arms stay folded; the head looks or shakes while unhappy.
+            let mut r = super::rig::Rig::new(BABY_VILLAGER_BONES);
+            r.rot[CHILD_HEAD_PART] = super::villager_outfit::head_rotation(m, time);
+            r.x_rot(BV_RIGHT_LEG_PART, swing * 0.5);
+            r.x_rot(BV_LEFT_LEG_PART, -swing * 0.5);
+            let mut p = r.parts();
+            let (head_skin, skin) = super::villager_outfit::skins_for_baby(m, false);
+            p.skin_all(skin);
+            for i in [CHILD_HEAD_PART, BV_NOSE_PART, BV_HAT_PART, BV_RIM_PART] {
+                p.data[i].skin = head_skin;
+            }
+            let head = p[CHILD_HEAD_PART];
+            super::villager_outfit::dress_baby_standoff(m, &mut p, head);
             p
         }
         _ => {
@@ -781,5 +826,83 @@ mod tests {
         build(std::slice::from_ref(m), DVec3::new(0.0, 64.0, 0.0), Vec3::X, 100.0, 1.0, &mut out);
         let n = out.iter().count();
         (bounds(m), n)
+    }
+
+    /// v1.3 Track 1: `BabyRabbitModel` (32 × 32) and
+    /// `NautilusModel.createBabyBodyLayer` (64 × 64) draw from the mob atlas
+    /// with Java's `texOffs`, white splotched / Toast coat markings on kits,
+    /// and cut-outs on the baby nautilus.
+    #[test]
+    fn baby_rabbit_and_nautilus_are_textured_models() {
+        use super::skins::{self, Face, TexBox};
+        // BabyRabbitModel nets.
+        let r_java: [([f32; 3], [i16; 2]); 9] = [
+            ([4.0, 3.0, 6.0], [0, 8]),
+            ([3.0, 3.0, 3.0], [0, 21]),
+            ([5.0, 4.0, 4.0], [0, 0]),
+            ([2.0, 4.0, 1.0], [24, 0]),
+            ([2.0, 4.0, 1.0], [18, 0]),
+            ([1.0, 3.0, 1.0], [14, 8]),
+            ([1.0, 3.0, 1.0], [18, 8]),
+            ([2.0, 1.0, 3.0], [0, 17]),
+            ([2.0, 1.0, 3.0], [10, 17]),
+        ];
+        for (i, (s, uv)) in r_java.iter().enumerate() {
+            assert_eq!(super::baby_rigs::rabbit::NETS[i], TexBox { uv: *uv, size: *s, mirror: false }, "rabbit {i}");
+        }
+        let mut kit = Mob::new(MobKind::Rabbit, DVec3::new(3.0, 64.0, 0.0), 0.0);
+        kit.baby = true;
+        kit.age = crate::entity::animals::BABY_AGE;
+        for v in 0..6u8 {
+            kit.set_rabbit_variant(v);
+            assert_eq!(super::baby_rigs::rabbit::texture(&kit), skins::RABBIT_BABY + u16::from(v));
+        }
+        kit.set_rabbit_variant(crate::entity::mob::rabbit_evil());
+        assert_eq!(super::baby_rigs::rabbit::texture(&kit), skins::RABBIT_EVIL_BABY);
+        kit.name = crate::inventory::StackName::new("Toast").unwrap();
+        assert_eq!(super::baby_rigs::rabbit::texture(&kit), skins::RABBIT_TOAST_BABY);
+        kit.name = crate::inventory::StackName::default();
+        let mut out = EntityMesh::flat();
+        build(std::slice::from_ref(&kit), DVec3::new(0.0, 64.0, 0.0), Vec3::X, 100.0, 1.0, &mut out);
+        assert!(!out.is_empty() && out.iter().all(|v| v.torch[1] == skins::SKIN_MATERIAL));
+        // White splotched kit has dark patches; Toast kit has both black and white.
+        let all = skins::textures();
+        let splotched = &all[usize::from(skins::RABBIT_BABY + 3)];
+        let plain_white = &all[usize::from(skins::RABBIT_BABY + 1)];
+        let dark = |img: &skins::Image| img.px.iter().filter(|p| p[3] != 0 && p[0] < 80).count();
+        assert!(dark(splotched) > dark(plain_white) + 10, "splotched kit has dark patches");
+        let toast = &all[usize::from(skins::RABBIT_TOAST_BABY)];
+        assert!(toast.px.iter().any(|p| p[3] != 0 && p[0] > 200) && toast.px.iter().any(|p| p[3] != 0 && p[0] < 60));
+
+        // Baby nautilus nets and cut-outs.
+        let n_java: [([f32; 3], [i16; 2]); 8] = [
+            ([7.0, 4.0, 7.0], [0, 0]),
+            ([7.0, 4.0, 9.0], [0, 11]),
+            ([7.0, 4.0, 0.0], [23, 11]),
+            ([5.0, 4.0, 7.0], [0, 24]),
+            ([5.0, 4.0, 0.0], [0, 35]),
+            ([5.0, 2.0, 2.0], [24, 24]),
+            ([3.0, 2.0, 2.0], [24, 32]),
+            ([5.0, 2.0, 2.0], [24, 28]),
+        ];
+        for (i, (s, uv)) in n_java.iter().enumerate() {
+            assert_eq!(super::baby_rigs::nautilus::NETS[i], TexBox { uv: *uv, size: *s, mirror: false }, "naut {i}");
+        }
+        let mut bn = Mob::new(MobKind::Nautilus, DVec3::new(3.0, 64.0, 0.0), 0.0);
+        bn.baby = true;
+        bn.age = crate::entity::animals::BABY_AGE;
+        let mut out = EntityMesh::flat();
+        build(std::slice::from_ref(&bn), DVec3::new(0.0, 64.0, 0.0), Vec3::X, 100.0, 1.0, &mut out);
+        assert!(!out.is_empty() && out.iter().all(|v| v.torch[1] == skins::SKIN_MATERIAL));
+        let nb_img = &all[usize::from(skins::NAUTILUS_BABY)];
+        let frac = |net: usize, face: Face| {
+            let [x, y, w, h] = skins::rect(face, &super::baby_rigs::nautilus::NETS[net]).map(|v| v as i32);
+            let n =
+                (0..h).flat_map(|dy| (0..w).map(move |dx| nb_img.get(x + dx, y + dy)[3] != 0)).filter(|&b| b).count();
+            n as f32 / (w * h).max(1) as f32
+        };
+        assert_eq!(frac(1, Face::Down), 0.0, "lower shell open on top");
+        assert_eq!(frac(1, Face::South), 0.0, "lower shell open behind");
+        assert_eq!(frac(3, Face::North), 0.0, "body open at ends");
     }
 }

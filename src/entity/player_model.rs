@@ -103,8 +103,22 @@ fn spear_progress(time: f32, start: f32, end: f32) -> f32 {
 /// held `time` ticks, from the head's Java angles; `low` while gliding or
 /// swimming. `UseParams.fromKineticWeapon` with `Ease`'s curves.
 pub fn spear_arm(head_x: f32, head_y: f32, low: bool, time: f32, k: crate::weapons::spear::Kinetic) -> [f32; 3] {
+    spear_arm_for(true, head_x, head_y, low, time, k)
+}
+
+/// v1.3 Track 3 (UX-03c): `SpearAnimations.thirdPersonHandUse` for either
+/// `HumanoidArm` (`right_arm` true for `RIGHT`, false for `LEFT`).
+pub fn spear_arm_for(
+    right_arm: bool,
+    head_x: f32,
+    head_y: f32,
+    low: bool,
+    time: f32,
+    k: crate::weapons::spear::Kinetic,
+) -> [f32; 3] {
     let deg = PI / 180.0;
-    let mut y = -0.1 + head_y;
+    let sign = if right_arm { 1.0 } else { -1.0 };
+    let mut y = -0.1 * sign + head_y;
     let mut x = -FRAC_PI_2 + head_x + 0.8;
     if low {
         x -= 0.9599311;
@@ -127,8 +141,8 @@ pub fn spear_arm(head_x: f32, head_y: f32, low: bool, time: f32, k: crate::weapo
         let mth = |a: f32| crate::knockback::mth_sin(f64::from(a));
         let slow = mth(time * 19.0 * deg) * intensity;
         let fast = mth(time * 30.0 * deg) * intensity;
-        y += -fast * deg * intensity;
-        z += -slow * deg * intensity * 0.5;
+        y += -sign * fast * deg * intensity;
+        z += -sign * slow * deg * intensity * 0.5;
         x += deg * (-40.0 * start + 30.0 * middle - 20.0 * end + 20.0 * lower + 10.0 * back + 0.6 * slow * intensity);
     }
     [x, y, z]
@@ -402,7 +416,7 @@ pub(super) fn pose(player: &Player, appearance: &PlayerAppearance, time: f32) ->
     // with its Y rotations negated for this model's flipped axes.
     let head_yaw = angle(player.animation.body_yaw - player.yaw) * if lh { -1.0 } else { 1.0 };
     let (mut main_yaw, mut other_yaw) = (None, None);
-    let mut spear_z = 0.0;
+    let (mut main_spear_z, mut off_spear_z) = (0.0, 0.0);
     // v1.2 Track 7: an off-hand use pose is `poseLeftArm`'s for a
     // right-handed player (each mirrored with the arms for a left-handed one).
     match off_aim {
@@ -423,8 +437,16 @@ pub(super) fn pose(player: &Player, appearance: &PlayerAppearance, time: f32) ->
             other = other_walk * 0.5 - PI;
             other_yaw = Some(0.0);
         }
-        // An off-hand spear keeps its `ITEM` arm here (see the record).
-        Aim::Spear(..) | Aim::None => {}
+        // v1.3 Track 3 (UX-03c): `SpearAnimations.thirdPersonHandUse` for the
+        // off-hand (`HumanoidArm.LEFT` when right-handed, mirrored when left).
+        Aim::Spear(time, kinetic) => {
+            let low = player.fall_flying || player.swim_amount > 0.0;
+            let [x, y, z] = spear_arm_for(false, -player.pitch, -head_yaw, low, time, kinetic);
+            other = x;
+            other_yaw = Some(-y);
+            off_spear_z = -z;
+        }
+        Aim::None => {}
     }
     match main_aim {
         Aim::None => {}
@@ -455,14 +477,14 @@ pub(super) fn pose(player: &Player, appearance: &PlayerAppearance, time: f32) ->
             let [x, y, z] = spear_arm(-player.pitch, -head_yaw, low, time, kinetic);
             main = x;
             main_yaw = Some(-y);
-            spear_z = -z;
+            main_spear_z = -z;
         }
     }
     let mirror = |yaw: Option<f32>| if lh { yaw.map(|y| -y) } else { yaw };
     let (mut right_arm, mut left_arm, right_yaw, left_yaw, right_z, left_z) = if lh {
-        (other, main, mirror(other_yaw), mirror(main_yaw), 0.0, -spear_z)
+        (other, main, mirror(other_yaw), mirror(main_yaw), -off_spear_z, -main_spear_z)
     } else {
-        (main, other, main_yaw, other_yaw, spear_z, 0.0)
+        (main, other, main_yaw, other_yaw, main_spear_z, off_spear_z)
     };
     // `setupAttackAnimation` on the attack arm (`currentSwing`'s hand: the
     // main one, or v1.2 Track 7 the off-hand's when it swung): the body
@@ -1444,5 +1466,26 @@ mod spear_pose_tests {
         // The clamps: no more than 60 degrees aside or 120 up.
         let [x, y, _] = spear_arm(-3.0, 3.0, false, 0.0, k);
         assert!((y - 60.0_f32.to_radians()).abs() < 1e-5 && (x + 120.0_f32.to_radians()).abs() < 1e-5);
+    }
+
+    /// v1.3 Track 3 (UX-03c): an off-hand spear uses `SpearAnimations.thirdPersonHandUse`
+    /// with `HumanoidArm.LEFT` (mirrored for a left-handed player).
+    #[test]
+    fn an_off_hand_spear_charges_the_off_arm() {
+        let k = crate::weapons::spear::kinetic(crate::item::Tier::Iron);
+        let right = spear_arm_for(true, 0.0, 0.0, false, 15.0, k);
+        let left = spear_arm_for(false, 0.0, 0.0, false, 15.0, k);
+        assert!((right[0] - left[0]).abs() < 1e-6, "same pitch");
+        assert!((right[1] + left[1]).abs() < 1e-6, "mirrored yaw");
+        assert!((right[2] + left[2]).abs() < 1e-6, "mirrored roll");
+
+        let p = Player::new(DVec3::ZERO);
+        let parts_main = pose(&p, &PlayerAppearance { aim: Aim::Spear(15.0, k), ..Default::default() }, 0.0);
+        let parts_off =
+            pose(&p, &PlayerAppearance { aim: Aim::Spear(15.0, k), aim_off: true, ..Default::default() }, 0.0);
+        // Right arm is parts[2], left arm is parts[3].
+        assert!((parts_main[2].rot.x - parts_off[3].rot.x).abs() < 1e-6, "off-hand arm pitch matches");
+        assert!((parts_main[2].rot.y + parts_off[3].rot.y).abs() < 1e-6, "off-hand arm yaw mirrors");
+        assert!((parts_main[2].rot.z + parts_off[3].rot.z).abs() < 1e-6, "off-hand arm roll mirrors");
     }
 }

@@ -77,19 +77,23 @@ impl Mob {
         self.cube_set_wanted(0.0);
     }
 
-    /// The goals' `tick`. The tempt goal within a block of the player stops
-    /// (`setWantedMovement(0.0)`), else turns toward it (`lookAt(player, 10,
-    /// 10)`) and heads that way aggressively; the item search turns toward
-    /// its item and heads that way aggressively.
+    /// The goals' `tick`. The tempt goal asks the look control to turn the
+    /// head toward the player (`setLookAt(player, maxHeadYRot + 20,
+    /// maxHeadXRot)`), stops within a block (`setWantedMovement(0.0)`), else
+    /// turns toward it (`lookAt(player, 10, 10)`) and heads that way
+    /// aggressively; the item search turns toward its item and heads that way
+    /// aggressively.
     pub(super) fn sulfur_goal_tick(&mut self, g: u8, ctx: &Ctx) {
         let Some(s) = self.sulfur_cube.as_deref() else { return };
         let at = if g == TEMPT {
             let Some(p) = ctx.players.iter().find(|p| Some(p.id) == self.goals.tempt_player) else { return };
+            let eye = p.eye();
+            self.set_look_at(eye, self.max_head_y_rot() + 20.0, self.max_head_x_rot());
             if self.pos.distance_squared(p.pos) < TEMPT_STOP * TEMPT_STOP {
                 self.cube_set_wanted(0.0);
                 return;
             }
-            p.eye()
+            eye
         } else {
             let Some(item) = s.item else { return };
             item

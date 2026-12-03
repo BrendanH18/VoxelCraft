@@ -270,6 +270,10 @@ pub struct Minecart {
     /// v1.0 final Track F2: ticks until it can use a portal again
     /// (`Entity.portalCooldown`; not saved).
     pub portal_cooldown: u16,
+    /// v1.3 Track 4 (BLD-01d): sampled world skylight and block light (0..1)
+    /// for cushions (`CushionRenderer`), instead of fixed vehicle light.
+    pub sky_light: f32,
+    pub block_light: f32,
 }
 
 impl Minecart {
@@ -282,9 +286,20 @@ impl Minecart {
         physics::CollisionContext::entity(self.pos.y, self.fall_distance, false)
     }
 
+    /// Sample world sky and block light for a cushion at its seat probe.
+    pub fn sample_light(&mut self, world: &World) {
+        if self.kind.cushion().is_some() {
+            let probe = self.pos + DVec3::Y * 0.125;
+            self.sky_light = super::sky_light(world, probe);
+            self.block_light = world.block_light(probe.floor().as_ivec3()) as f32 / 15.0;
+        }
+    }
+
     pub fn new(id: u32, kind: CartKind, pos: DVec3) -> Self {
         Self {
             portal_cooldown: 0,
+            sky_light: 1.0,
+            block_light: 0.0,
             id,
             kind,
             pos,
@@ -1645,6 +1660,7 @@ impl super::Entities {
         for i in 0..n {
             self.minecarts[i].previous_pos = self.minecarts[i].pos;
             if !world.is_entity_ticking(self.minecarts[i].pos.floor().as_ivec3()) {
+                self.minecarts[i].sample_light(world);
                 continue;
             }
             let passenger = self.minecarts[i].rider.and_then(|id| wish.iter().find(|w| w.0 == id).map(|w| w.1));
@@ -1662,6 +1678,7 @@ impl super::Entities {
                 self.minecarts[i].solid_entities = boxes;
             }
             self.minecarts[i].step(world, passenger.map_or(DVec3::ZERO, |p| p.push), mob_passenger);
+            self.minecarts[i].sample_light(world);
             if std::mem::take(&mut self.minecarts[i].honey_sliding) {
                 let pos = self.minecarts[i].pos;
                 self.honey_slide_effects(pos);
@@ -1912,6 +1929,14 @@ impl super::Entities {
                 self.next_cart = self.next_cart.max(cart.id.saturating_add(1));
                 self.minecarts.push(cart);
             }
+        }
+    }
+
+    /// Refresh world sky/block light for every loaded cushion (called after
+    /// save reload before the first mesh build).
+    pub fn sample_cushion_lights(&mut self, world: &World) {
+        for cart in &mut self.minecarts {
+            cart.sample_light(world);
         }
     }
 
@@ -2807,5 +2832,44 @@ mod tests {
         t.fuse = Some(30);
         t.step(&w, DVec3::ZERO, false);
         assert_eq!(t.fuse, Some(30));
+    }
+
+    #[test]
+    fn cushion_samples_world_light_instead_of_fixed_vehicle_light() {
+        let mut w = world();
+        for cx in -1..=1 {
+            for cz in -1..=1 {
+                for cy in -2..=9 {
+                    if cx != 0 || cy != 4 || cz != 0 {
+                        w.insert_chunk(IVec3::new(cx, cy, cz), Arc::new(ChunkData::Uniform(Block::AIR)), false);
+                    }
+                }
+            }
+        }
+        let floor = IVec3::new(8, 140, 8);
+        // Build an enclosed dark stone room around the cushion.
+        for dx in -2i32..=2 {
+            for dy in 0i32..=4 {
+                for dz in -2i32..=2 {
+                    let shell = dx.abs() == 2 || dz.abs() == 2 || dy == 0 || dy == 4;
+                    w.set_block(floor + IVec3::new(dx, dy, dz), if shell { Block::STONE } else { Block::AIR });
+                }
+            }
+        }
+        w.settle_light_for_ticks();
+        let mut entities = crate::entity::Entities::new(1);
+        let id = entities
+            .place_cushion(0, (floor + IVec3::Y).as_dvec3() + DVec3::new(0.5, 0.0, 0.5), 0.0)
+            .expect("cushion placed");
+        entities.tick_minecarts(&mut w, &[]);
+        let c = entities.cart(id).unwrap();
+        assert!(c.sky_light < 0.2, "enclosed cushion should be dark, got sky_light={}", c.sky_light);
+        assert!(c.block_light < 0.1, "unlit cushion should have no block light, got {}", c.block_light);
+        // Place a torch beside it and confirm block_light rises.
+        w.set_block(floor + IVec3::new(1, 1, 0), Block::TORCH);
+        w.settle_light_for_ticks();
+        entities.tick_minecarts(&mut w, &[]);
+        let c = entities.cart(id).unwrap();
+        assert!(c.block_light > 0.7, "torch beside cushion should light it, got block_light={}", c.block_light);
     }
 }

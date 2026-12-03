@@ -121,6 +121,22 @@ impl Entities {
         }
         true
     }
+
+    /// v1.3 Track 4 (AUT-03): `SnowGolem.shear`: removes the carved pumpkin
+    /// (`m.sheared = true`, persisted via `look`) and drops one carved
+    /// pumpkin at head height.
+    pub fn shear_snow_golem(&mut self, index: usize, item: Item) -> bool {
+        let Some(m) = self.mobs.get_mut(index) else {
+            return false;
+        };
+        if m.kind != MobKind::SnowGolem || !m.alive() || m.sheared || item != Item::SHEARS {
+            return false;
+        }
+        m.sheared = true;
+        let pos = m.pos + glam::DVec3::Y * 1.7;
+        self.scatter(Stack::new(crate::world::block::Block::CARVED_PUMPKIN, 1), pos);
+        true
+    }
 }
 
 impl Entities {

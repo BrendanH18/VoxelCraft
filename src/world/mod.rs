@@ -508,6 +508,10 @@ pub struct World {
     /// R4: the blast breaking blocks now has no source entity
     /// ([`World::detonate_sourceless`]).
     blast_without_entity: bool,
+    /// v1.3 Track 3 (FOO-01b): `BeehiveBlock.getDrops` lets bees out of a
+    /// broken hive only for TNT, creeper, Wither skull, Wither and TNT
+    /// minecart blasts; other blasts suppress the release.
+    blast_suppresses_bee_release: bool,
     /// The world-shaping gamerules, refreshed by the game each tick.
     pub rules: WorldRules,
     /// Items the world let go of (mined blocks, container contents, plants
@@ -1030,6 +1034,7 @@ impl World {
             rng,
             tile_drops: true,
             blast_without_entity: false,
+            blast_suppresses_bee_release: false,
             rules: WorldRules::default(),
             drops: Vec::new(),
             generated_gateways: Vec::new(),

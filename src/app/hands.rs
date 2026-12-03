@@ -391,6 +391,11 @@ impl Actor<'_> {
             self.body.actions.eat_timer = 0.0;
             return;
         };
+        // v1.3 Track 3 (UX-03c): `Minecraft.startUseItem` calls `itemUsed`
+        // when eating or drinking starts, dipping that hand.
+        if before == 0.0 && (step.progress > 0.0 || step.completed.is_some()) {
+            self.hand.item_used(self.session.consuming_offhand());
+        }
         // This field is presentation only; progress belongs to the session.
         self.body.actions.eat_timer = f64::from(step.progress) * EAT_TIME;
         // v1.0 gap Track 2h: on Java's rhythm (`shouldEmitParticlesAndSounds`).

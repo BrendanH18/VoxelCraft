@@ -47,12 +47,16 @@ const MIN_SPEED_SQR: f64 = 2.500_000_3e-7_f32 as f64;
 /// `LivingEntity.noJumpDelay` after a jump.
 const JUMP_DELAY: u8 = 10;
 
-/// `MoveControl.Operation` (`STRAFE` is the skeletons' own steering).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// `MoveControl.Operation`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) enum Operation {
     #[default]
     Wait,
     MoveTo,
+    Strafe {
+        forwards: f32,
+        right: f32,
+    },
     Jumping,
 }
 
@@ -118,14 +122,15 @@ impl MobKind {
 }
 
 impl Mob {
-    /// Whether this tick moves by [`Mob::ground_tick`]: a walker out of
-    /// water and lava, or a strider in lava it stands on.
-    pub(crate) fn ground_moves<W: BlockSource + ?Sized>(&self, world: &W) -> bool {
-        self.kind.walks_on_ground()
-            && self.riding.is_none()
-            && !self.mount.as_ref().is_some_and(|s| s.controlled())
-            && !self.touching_water(world)
-            && (self.kind == MobKind::Strider || !self.touching_lava(world))
+    /// Whether this tick moves by [`Mob::ground_tick`]: any walker that
+    /// isn't riding or steered by a passenger (in air, water and lava).
+    pub(crate) fn ground_moves<W: BlockSource + ?Sized>(&self, _world: &W) -> bool {
+        self.kind.walks_on_ground() && self.riding.is_none() && !self.mount.as_ref().is_some_and(|s| s.controlled())
+    }
+
+    /// `MoveControl.strafe(forwards, right)` for a strafing walker.
+    pub(crate) fn set_ground_strafe(&mut self, forwards: f32, right: f32) {
+        self.move_ctl.ground.op = Operation::Strafe { forwards, right };
     }
 
     /// `PathNavigation.tick`'s `setWantedPosition` for a walker.
@@ -178,14 +183,27 @@ impl Mob {
         speed: f64,
         strafe: bool,
     ) {
-        // A current carried out of water joins the motion.
-        if self.current != DVec3::ZERO {
-            let _ = self.fluid_current_flow(world, swim::TICK);
-        }
+        let in_water = self.touching_water(world);
+        let in_lava = self.touching_lava(world);
+        let pushed = self.pushed_by_fluid(false);
+        let contact = if in_water || in_lava { Some(self.fluid_contact(world, pushed)) } else { None };
         let from_y = self.pos.y;
         let alive = self.alive();
-        self.in_water = false;
+        self.in_water = in_water;
+        if in_water {
+            self.restore_fall_distance(0.0);
+        }
         let mut dm = self.vel * swim::TICK;
+        // Fold any carried current from a non-ground step, then add this
+        // tick's `Entity.updateFluidInteraction` push.
+        if self.current != DVec3::ZERO {
+            dm += std::mem::take(&mut self.current);
+        }
+        if let Some(c) = &contact
+            && pushed
+        {
+            dm += c.entity_current_impulse(dm, self.fast_lava);
+        }
         let mut yrot = self.java_yrot();
         let mut g = std::mem::take(&mut self.move_ctl.ground);
         g.no_jump_delay = g.no_jump_delay.saturating_sub(1);
@@ -197,21 +215,51 @@ impl Mob {
         // `serverAiStep`: the move control, then `JumpControl.tick`.
         let speed = self.ground_speed_attribute(speed);
         let mut xxa = 0.0_f32;
-        let (zza, move_jump) = match wish.filter(|_| alive && strafe) {
-            Some(dir) => {
-                // `STRAFE`: no turn; forward is (-sin, cos), left (cos, sin).
+        let (zza, move_jump) = match g.op {
+            Operation::Strafe { forwards, right } if alive => {
+                // `MoveControl.tick` (`STRAFE`): quarter movement speed,
+                // `isWalkable` fallback to `(1, 0)` when the side step is
+                // blocked or drops off.
                 g.op = Operation::Wait;
                 g.fresh = false;
-                g.speed = speed;
+                let base = super::goals::movement_speed(self.kind);
+                let soul = if base > 0.0 { (base + f64::from(self.soul.speed_add())) / base } else { 1.0 };
+                let speed_mod = (0.25 * base * self.effects.speed_factor() * self.speed_factor() * soul) as f32;
+                let mut f = forwards;
+                let mut r = right;
+                let mut len = (f * f + r * r).sqrt();
+                if len < 1.0 {
+                    len = 1.0;
+                }
+                let scale = speed_mod / len;
                 let radians = f64::from(yrot * crate::knockback::DEGREES_TO_RADIANS);
-                let (sin, cos) =
-                    (f64::from(crate::knockback::mth_sin(radians)), f64::from(crate::knockback::mth_cos(radians)));
-                let flat = DVec3::new(dir.x, 0.0, dir.z).normalize_or_zero();
-                xxa = (flat.x * cos + flat.z * sin) as f32;
-                ((flat.z * cos - flat.x * sin) as f32, false)
+                let (sin, cos) = (crate::knockback::mth_sin(radians), crate::knockback::mth_cos(radians));
+                let dx = (f * scale) * cos - (r * scale) * sin;
+                let dz = (r * scale) * cos + (f * scale) * sin;
+                if !self.strafe_walkable(world, f64::from(dx), f64::from(dz)) {
+                    f = 1.0;
+                    r = 0.0;
+                }
+                g.speed = speed_mod;
+                xxa = r;
+                (f, false)
             }
-            None if alive => self.ground_move_control(world, &mut g, &mut yrot, wish, speed),
-            None => (0.0, false),
+            _ => match wish.filter(|_| alive && strafe) {
+                Some(dir) => {
+                    // Fallback strafe when `face` was set without `set_ground_strafe`.
+                    g.op = Operation::Wait;
+                    g.fresh = false;
+                    g.speed = speed;
+                    let radians = f64::from(yrot * crate::knockback::DEGREES_TO_RADIANS);
+                    let (sin, cos) =
+                        (f64::from(crate::knockback::mth_sin(radians)), f64::from(crate::knockback::mth_cos(radians)));
+                    let flat = DVec3::new(dir.x, 0.0, dir.z).normalize_or_zero();
+                    xxa = (flat.x * cos + flat.z * sin) as f32;
+                    ((flat.z * cos - flat.x * sin) as f32, false)
+                }
+                None if alive => self.ground_move_control(world, &mut g, &mut yrot, wish, speed, in_water || in_lava),
+                None => (0.0, false),
+            },
         };
         let input = DVec3::new(f64::from(xxa), 0.0, f64::from(zza));
         let jumping = alive && (std::mem::take(&mut self.jump) || move_jump);
@@ -219,26 +267,42 @@ impl Mob {
             g.op = Operation::Wait;
             self.jump = false;
         }
-        // `aiStep`'s jump.
+        // `aiStep`'s jump (`jumpInLiquid` in deep water/lava or off ground,
+        // else `jumpFromGround`).
         if jumping {
-            let lava = self.touching_lava(world);
-            let shallow = !lava || self.fluid_contact(world, false).lava_height <= self.fluid_jump_threshold();
-            if lava && !(self.on_ground && shallow) {
+            let threshold = self.fluid_jump_threshold();
+            let water_h = contact.as_ref().map_or(0.0, |c| c.water_height);
+            let lava_h = contact.as_ref().map_or(0.0, |c| c.lava_height);
+            if (in_water && (!self.on_ground || water_h > threshold))
+                || (in_lava && (!self.on_ground || lava_h > threshold))
+            {
                 dm.y += f64::from(0.04_f32);
-            } else if self.on_ground && g.no_jump_delay == 0 {
+            } else if (self.on_ground || (in_water && water_h <= threshold)) && g.no_jump_delay == 0 {
                 self.jump_from_ground(world, &g, &mut dm);
                 g.no_jump_delay = JUMP_DELAY;
             }
         } else {
             g.no_jump_delay = 0;
         }
-        // `travel`.
+        // `travel`: `travelInFluid` in water or lava (except a strider on
+        // lava, which `canStandOnFluid` keeps in `travelInAir`).
         let effects_reset =
             self.effects.has(crate::simulation::effects::Effect::SlowFalling) || self.effects.levitation().is_some();
         if effects_reset {
             self.restore_fall_distance(0.0);
         }
-        let landed = self.ground_travel(world, &mut g, yrot, input, jumping, &mut dm);
+        let stand_on_lava = self.kind == MobKind::Strider && !in_water;
+        let landed = match contact.as_ref().filter(|_| !stand_on_lava) {
+            Some(c) => self.ground_travel_in_fluid(world, &mut g, yrot, input, c, &mut dm),
+            None => self.ground_travel(world, &mut g, yrot, input, jumping, &mut dm),
+        };
+        if in_water {
+            let (min, max) = self.shape().aabb(self.pos);
+            if let Some(dy) = crate::world::bubble::apply(|p| world.block(p), min, max, dm.y) {
+                dm.y = dy;
+                self.restore_fall_distance(0.0);
+            }
+        }
         // `applyEffectsFromBlocks`: `SlimeBlock.stepOn`.
         if self.on_ground
             && world.block((self.pos - DVec3::Y * 0.2).floor().as_ivec3())
@@ -256,7 +320,100 @@ impl Mob {
             dm.y *= 0.6;
         }
         // `Strider.tick`'s `floatStrider` after the entity tick.
-        if self.kind == MobKind::Strider && self.touching_lava(world) {
+        if self.kind == MobKind::Strider && in_lava {
+            let cell = self.pos.floor().as_ivec3();
+            let lava_above = world.block(cell + IVec3::Y).is_some_and(Block::is_lava);
+            if self.pos.y > cell.y as f64 + 0.5 - f64::from(1.0e-5_f32) && !lava_above {
+                self.on_ground = true;
+            } else {
+                dm = dm * 0.5 + DVec3::new(0.0, 0.05, 0.0);
+            }
+        }
+        self.move_ctl.ground = g;
+        self.put_java_yrot(yrot);
+        self.vel = dm / swim::TICK;
+        let below = world.block(super::super::item::below_pos(self.pos));
+        self.fall_bookkeeping(world, from_y, landed, below);
+        self.mount_landing(from_y, landed, below);
+        self.on_ground = landed || self.on_ground;
+    }
+
+    /// One Java tick of a steered strider (`Strider.tickRidden`,
+    /// `getRiddenInput = (0, 0, 1)`, `getRiddenSpeed`, `travelRidden`,
+    /// `floatStrider`), on land, lava and in water.
+    pub(crate) fn strider_ridden_tick<W: MobWorld + ?Sized>(&mut self, world: &W) {
+        let in_water = self.touching_water(world);
+        let in_lava = self.touching_lava(world);
+        let pushed = self.pushed_by_fluid(false);
+        let contact = if in_water || in_lava { Some(self.fluid_contact(world, pushed)) } else { None };
+        let from_y = self.pos.y;
+        self.in_water = in_water;
+        if in_water {
+            self.restore_fall_distance(0.0);
+        }
+        let mut dm = self.vel * swim::TICK;
+        if self.current != DVec3::ZERO {
+            dm += std::mem::take(&mut self.current);
+        }
+        if let Some(c) = &contact
+            && pushed
+        {
+            dm += c.entity_current_impulse(dm, self.fast_lava);
+        }
+        let mut g = std::mem::take(&mut self.move_ctl.ground);
+        g.no_jump_delay = g.no_jump_delay.saturating_sub(1);
+        for v in [&mut dm.x, &mut dm.y, &mut dm.z] {
+            if v.abs() < 0.003 {
+                *v = 0.0;
+            }
+        }
+        let yrot = self.yrot();
+        let cold = self.nether.as_ref().is_some_and(|n| n.cold);
+        let boost = self.mount.as_ref().map_or(1.0, |s| {
+            if s.boost_total > 0 {
+                1.0 + 1.15 * (std::f64::consts::PI * s.boost_ticks as f64 / s.boost_total as f64).sin()
+            } else {
+                1.0
+            }
+        });
+        // `Strider.getRiddenSpeed`: `MOVEMENT_SPEED` (0.175, with cold
+        // modifier 0.66, effects and Soul Speed) × (cold ? 0.66 : 1) × boost.
+        let base = super::goals::movement_speed(MobKind::Strider);
+        let soul = if base > 0.0 { (base + f64::from(self.soul.speed_add())) / base } else { 1.0 };
+        let attr = base * self.effects.speed_factor() * self.speed_factor() * soul;
+        g.speed = (attr * if cold { 0.66 } else { 1.0 } * boost) as f32;
+        g.op = Operation::Wait;
+        g.fresh = false;
+        self.jump = false;
+        let input = if self.alive() { DVec3::new(0.0, 0.0, 1.0) } else { DVec3::ZERO };
+        let effects_reset =
+            self.effects.has(crate::simulation::effects::Effect::SlowFalling) || self.effects.levitation().is_some();
+        if effects_reset {
+            self.restore_fall_distance(0.0);
+        }
+        let landed = match contact.as_ref().filter(|_| in_water) {
+            Some(c) => self.ground_travel_in_fluid(world, &mut g, yrot, input, c, &mut dm),
+            None => self.ground_travel(world, &mut g, yrot, input, false, &mut dm),
+        };
+        if in_water {
+            let (min, max) = self.shape().aabb(self.pos);
+            if let Some(dy) = crate::world::bubble::apply(|p| world.block(p), min, max, dm.y) {
+                dm.y = dy;
+                self.restore_fall_distance(0.0);
+            }
+        }
+        if self.on_ground
+            && world.block((self.pos - DVec3::Y * 0.2).floor().as_ivec3())
+                == Some(crate::world::stone_blocks::SLIME_BLOCK)
+        {
+            let y = dm.y.abs();
+            if y < 0.1 {
+                let factor = 0.4 + y * 0.2;
+                dm.x *= factor;
+                dm.z *= factor;
+            }
+        }
+        if in_lava {
             let cell = self.pos.floor().as_ivec3();
             let lava_above = world.block(cell + IVec3::Y).is_some_and(Block::is_lava);
             if self.pos.y > cell.y as f64 + 0.5 - f64::from(1.0e-5_f32) && !lava_above {
@@ -283,6 +440,7 @@ impl Mob {
         yrot: &mut f32,
         wish: Option<DVec3>,
         speed: f32,
+        in_liquid: bool,
     ) -> (f32, bool) {
         let mut steered = None;
         match wish {
@@ -337,18 +495,37 @@ impl Mob {
                 (g.speed, jump)
             }
             Operation::Jumping => {
-                if self.on_ground || self.touching_lava(world) {
+                if self.on_ground || in_liquid {
                     g.op = Operation::Wait;
                 }
                 (if wish.is_some() { g.speed } else { 0.0 }, false)
             }
-            Operation::Wait => (0.0, false),
+            Operation::Wait | Operation::Strafe { .. } => (0.0, false),
         }
     }
 
-    /// `maxUpStep` for a walker (`STEP_HEIGHT`).
+    /// `MoveControl.isWalkable(dx, dz)`: the target cell is passable and
+    /// stands on solid ground.
+    fn strafe_walkable<W: BlockSource + ?Sized>(&self, world: &W, dx: f64, dz: f64) -> bool {
+        let cell =
+            IVec3::new((self.pos.x + dx).floor() as i32, self.pos.y.floor() as i32, (self.pos.z + dz).floor() as i32);
+        let passable = |p: IVec3| {
+            world
+                .block(p)
+                .is_some_and(|b| !b.is_lava() && !b.holds_water() && physics::collision_top(world, p).is_none())
+        };
+        passable(cell) && passable(cell + IVec3::Y) && physics::collision_top(world, cell - IVec3::Y).is_some()
+    }
+
+    /// `maxUpStep` for a walker (`STEP_HEIGHT`; 1.0 while steered by a rider).
     fn ground_step_height(&self) -> f64 {
-        if matches!(self.kind, MobKind::CopperGolem | MobKind::Ravager) { 1.0 } else { self.step_height() }
+        if matches!(self.kind, MobKind::CopperGolem | MobKind::Ravager)
+            || self.mount.as_ref().is_some_and(|s| s.controlled())
+        {
+            1.0
+        } else {
+            self.step_height()
+        }
     }
 
     /// `LivingEntity.jumpFromGround`.
@@ -399,6 +576,61 @@ impl Mob {
         } else {
             crate::player::travel::speed_factor(world.block(self.on_pos(world, g, 0.500001)))
         }
+    }
+
+    /// `LivingEntity.travelInFluid`: water drag (`getWaterSlowDown` across,
+    /// 0.8 vertically, `getFluidFallingAdjustedMovement`) and lava drag (0.5
+    /// across, 0.8 vertically in shallow lava else 0.5, gravity / 4), then
+    /// `jumpOutOfFluid`. Returns whether the move landed.
+    fn ground_travel_in_fluid<W: BlockSource + ?Sized>(
+        &mut self,
+        world: &W,
+        g: &mut Ground,
+        yrot: f32,
+        input: DVec3,
+        contact: &crate::player::fluid::FluidContact,
+        dm: &mut DVec3,
+    ) -> bool {
+        let falling = dm.y <= 0.0;
+        let old_y = self.pos.y;
+        let gravity = self.effective_gravity(*dm);
+        let spider = matches!(self.kind, MobKind::Spider | MobKind::CaveSpider);
+        let climbing = g.horizontal_collision;
+        let landed = if contact.in_water() {
+            let slow_down = self.water_slow_down();
+            move_relative(dm, 0.02_f32, input, yrot);
+            let landed = self.ground_move(world, g, dm);
+            let mut movement = *dm;
+            if g.horizontal_collision && if spider { climbing } else { self.on_climbable(world) } {
+                movement.y = 0.2;
+            }
+            movement *= DVec3::new(slow_down, f64::from(0.8_f32), slow_down);
+            *dm = fluid_falling_adjusted(gravity, falling, movement);
+            landed
+        } else {
+            move_relative(dm, 0.02_f32, input, yrot);
+            let landed = self.ground_move(world, g, dm);
+            if contact.lava_height <= self.fluid_jump_threshold() {
+                *dm *= DVec3::new(0.5, f64::from(0.8_f32), 0.5);
+                *dm = fluid_falling_adjusted(gravity, falling, *dm);
+            } else {
+                *dm *= 0.5;
+            }
+            if gravity != 0.0 {
+                dm.y -= gravity / 4.0;
+            }
+            landed
+        };
+        // `LivingEntity.jumpOutOfFluid`: against a wall, 0.3 up when the box
+        // is free (no block or liquid) 0.6 above where the tick started.
+        let at = self.pos + DVec3::new(dm.x, dm.y + f64::from(0.6_f32) - self.pos.y + old_y, dm.z);
+        if g.horizontal_collision
+            && !physics::overlaps_solid(world, at, self.shape())
+            && !physics::touches_block(world, at, self.shape(), |b| b.holds_water() || b.is_lava())
+        {
+            dm.y = f64::from(0.3_f32);
+        }
+        landed
     }
 
     /// `LivingEntity.travel` → `travelInAir`. Returns whether the move
@@ -684,6 +916,19 @@ impl Mob {
         g.colliders = colliders;
         result
     }
+}
+
+/// `LivingEntity.getFluidFallingAdjustedMovement`.
+fn fluid_falling_adjusted(gravity: f64, falling: bool, movement: DVec3) -> DVec3 {
+    if gravity == 0.0 {
+        return movement;
+    }
+    let y = if falling && (movement.y - 0.005).abs() >= 0.003 && (movement.y - gravity / 16.0).abs() < 0.003 {
+        -0.003
+    } else {
+        movement.y - gravity / 16.0
+    };
+    movement.with_y(y)
 }
 
 fn expand_towards(min: DVec3, max: DVec3, v: DVec3) -> (DVec3, DVec3) {

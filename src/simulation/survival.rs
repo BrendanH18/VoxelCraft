@@ -406,10 +406,11 @@ pub struct Vitals {
     pub infested_hits: u8,
     /// v1.0 Track 9: totems of undying used, for the game event. Not saved.
     pub totems_used: u32,
-    /// v1.0 R2: `Player.actuallyHurt`'s `DAMAGE_TAKEN` and `DAMAGE_ABSORBED`
-    /// awards (tenths, rounded per hit) not yet added to the session's
-    /// statistics ([`crate::session::PlayerSession::settle_effect_hooks`]).
-    pub damage_stats: [u32; 2],
+    /// v1.0 R2 / v1.3 Track 4 (PLY-03a): `DAMAGE_TAKEN`, `DAMAGE_ABSORBED`
+    /// and `DAMAGE_RESISTED` awards (tenths, rounded per hit) not yet added
+    /// to the session's statistics
+    /// ([`crate::session::PlayerSession::settle_effect_hooks`]).
+    pub damage_stats: [u32; 3],
 }
 
 impl Default for Vitals {
@@ -453,7 +454,7 @@ impl Default for Vitals {
             freeze_tick: 0,
             infested_hits: 0,
             totems_used: 0,
-            damage_stats: [0; 2],
+            damage_stats: [0; 3],
         }
     }
 }
@@ -657,13 +658,16 @@ impl Vitals {
         } else {
             reduced * self.effects.resistance_factor()
         };
+        let resisted = (reduced - taken).max(0.0);
         // Java's `Player.actuallyHurt`: absorption soaks up the hit before
         // health, and a hit it absorbs entirely costs no exhaustion. The hit
         // still lands (immunity, knockback, armor wear), so `taken` stays the
         // damage dealt before absorption.
         let lost = self.effects.absorb(taken);
-        // v1.0 R2: `awardStat(DAMAGE_ABSORBED)` and `DAMAGE_TAKEN`, in tenths.
+        // v1.0 R2 / v1.3 Track 4 (PLY-03a): `awardStat(DAMAGE_RESISTED)`,
+        // `DAMAGE_ABSORBED` and `DAMAGE_TAKEN`, in tenths.
         let tenths = |v: f32| if v > 0.0 && v < f32::MAX { (v * 10.0).round() as u32 } else { 0 };
+        self.damage_stats[2] = self.damage_stats[2].saturating_add(tenths(resisted));
         self.damage_stats[1] = self.damage_stats[1].saturating_add(tenths(taken - lost));
         self.damage_stats[0] = self.damage_stats[0].saturating_add(tenths(lost));
         if lost > 0.0 {
@@ -1878,8 +1882,13 @@ mod tests {
         let mut v = Vitals::default();
         v.apply_effect(Effect::Absorption, 0, 2400);
         v.damage(5.25, "test", false);
-        assert_eq!(v.damage_stats, [13, 40]);
-        assert_eq!(v.health, 18.75);
+        assert_eq!(v.damage_stats, [13, 40, 0]);
+        // Resistance I reduces a 10.0 hit by 20% (2.0 = 20 tenths resisted).
+        v.since_damage = INVULNERABLE;
+        v.effects.add(super::super::effects::Effect::Resistance, 0, 200);
+        v.hurt(10.0, crate::simulation::damage::Cause::mob("slain"), false, |d| d);
+        assert_eq!(v.damage_stats, [13 + 80, 40, 20]);
+        assert_eq!(v.health, 10.75);
     }
 
     /// v1.0 R2: `hurtServer` runs `onMobHurt` after every hit that landed,

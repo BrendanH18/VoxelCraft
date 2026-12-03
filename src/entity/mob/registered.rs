@@ -566,10 +566,15 @@ impl<W: MobWorld + ?Sized> Host for Animal<'_, W> {
 
     fn tick(&mut self, goal: usize) {
         match self.table[goal].slot {
-            // The float jump is the mob's buoyancy in water and lava; the
-            // panic, stroll, melee and eating run in their own code.
+            S::Float => {
+                // `FloatGoal.tick`: jump 4 ticks in 5 (`getRandom().nextFloat() < 0.8F`).
+                if self.rng.next_f32() < 0.8 {
+                    self.m.jump = true;
+                }
+            }
+            // The panic, stroll, melee and eating run in their own code.
             // The polar bear's chase and bite run in `polar_think`.
-            S::Float | S::EatGrass | S::Sit | S::Melee | S::Leap | S::Stand | S::PolarMelee | S::Spit => {}
+            S::EatGrass | S::Sit | S::Melee | S::Leap | S::Stand | S::PolarMelee | S::Spit => {}
             S::Caravan => self.m.caravan_tick(self.world),
             S::RunAround => self.m.run_around_tick(self.rng),
             S::Own(i) => self.m.own_tick(self.world, self.ctx, self.rng, i),
@@ -827,7 +832,7 @@ impl Mob {
             MobKind::Cat | MobKind::Ocelot => self.feline_tick(w, ctx, i),
             MobKind::Rabbit => self.rabbit_tick(w, i),
             MobKind::Parrot => self.parrot_tick(w, i),
-            MobKind::Fox => self.fox_own_tick(i),
+            MobKind::Fox => self.fox_own_tick(rng, i),
             MobKind::Turtle => self.turtle_goal_tick(w, ctx, rng, i),
             MobKind::Panda => self.panda_goal_tick(i),
             k if k.is_fish() || matches!(k, MobKind::Squid | MobKind::GlowSquid) => self.fish_goal_tick(w, ctx, rng, i),

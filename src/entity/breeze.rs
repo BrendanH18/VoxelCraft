@@ -33,7 +33,7 @@ pub const SLIDE_MAX: u32 = 40;
 /// `Breeze.getFiringYPosition`: half the 1.77 height plus 0.3.
 pub const HEIGHT: f64 = 1.77;
 
-/// `Pose`s the breeze uses.
+/// `Pose`s the breeze uses (append-only for saves).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Pose {
     #[default]
@@ -41,6 +41,8 @@ pub enum Pose {
     Inhaling,
     LongJumping,
     Shooting,
+    /// v1.3 Track 3 (PRO-07): `Pose.SLIDING` while `SlideToTargetSink` runs.
+    Sliding,
 }
 
 impl Pose {
@@ -52,6 +54,7 @@ impl Pose {
             1 => Pose::Inhaling,
             2 => Pose::LongJumping,
             3 => Pose::Shooting,
+            4 => Pose::Sliding,
             _ => Pose::Standing,
         }
     }
@@ -249,5 +252,18 @@ mod tests {
         assert!((MAX_JUMP_SPEED - 1.4).abs() < 1e-4);
         assert_eq!((SHOOT_CHARGE, SHOOT_RECOVER, SHOOT_COOLDOWN, INHALE), (15, 4, 10, 10));
         assert_eq!(JUMP_ANGLES, [40, 55, 60, 75, 80]);
+    }
+
+    /// v1.3 Track 3 (PRO-07): `Pose::Sliding` keeps append-only index 4 and
+    /// round-trips through saves.
+    #[test]
+    fn sliding_pose_saves_and_reloads() {
+        assert_eq!(Pose::Sliding.index(), 4);
+        assert_eq!(Pose::from_index(4), Pose::Sliding);
+        let mut m = Mob::new(MobKind::Breeze, DVec3::new(0.5, 70.0, 0.5), 0.0);
+        m.breeze.as_mut().unwrap().pose = Pose::Sliding;
+        let saved = crate::entity::nether::save_mob(&m);
+        let back = crate::entity::nether::load_mob(&saved).unwrap();
+        assert_eq!(back.breeze.as_ref().unwrap().pose, Pose::Sliding);
     }
 }

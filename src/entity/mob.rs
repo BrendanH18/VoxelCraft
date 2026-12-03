@@ -1283,6 +1283,9 @@ pub(super) enum Ai {
 pub struct Illusion {
     pub ticks: u8,
     pub offsets: [[DVec3; 4]; 2],
+    /// v1.3 Track 3 (UX-02): set when the images shuffle, drained into 16
+    /// cloud/poof particles (`Illusioner.aiStep`).
+    pub shuffled: bool,
 }
 
 impl Illusion {
@@ -1591,10 +1594,13 @@ pub struct Mob {
     /// (`CombatTracker`'s last entry), and whether its death has been told
     /// to its owner (`TamableAnimal.die`). Not saved.
     pub(super) last_cause: Option<crate::simulation::damage::Cause>,
+    /// v1.3 (PLY-03a): damage removed by Resistance on the last landed hit,
+    /// for `DAMAGE_DEALT_RESISTED` (not saved).
+    pub last_resisted: f32,
     pub(super) death_told: bool,
     /// v1.2 Track 7: an invisible illusioner's images (`Illusioner`'s
     /// client-side illusion state). Not saved, as Java's isn't.
-    pub(crate) illusion: Option<Box<Illusion>>,
+    pub illusion: Option<Box<Illusion>>,
     /// Endermen: teleport away at the next update (an arrow, water, fire).
     pub teleport_pending: bool,
     /// v1.0 second gap round R12d: the block an enderman carries
@@ -1899,6 +1905,7 @@ impl Mob {
             splash_ready: false,
             ink: false,
             last_cause: None,
+            last_resisted: 0.0,
             death_told: false,
             illusion: None,
             teleport_pending: false,
@@ -2408,6 +2415,7 @@ impl Mob {
     }
 
     fn take_damage(&mut self, amount: f32, attacked: bool, bypass_wolf_armor: bool, rng: &mut Rng) -> bool {
+        self.last_resisted = 0.0;
         // R13b: this hit's player source, if a player is behind it.
         let source = self.hit_player.take();
         // A trap's `setInvulnerableTime(60)` sets `Entity.invulnerableTime`
@@ -2527,7 +2535,9 @@ impl Mob {
             Some(cause) if !bypass_wolf_armor => super::mob_combat::after_worn_armor(self, amount, cause),
             _ => amount,
         };
+        let before_resist = amount;
         let amount = amount * self.effects.resistance_factor();
+        self.last_resisted = (before_resist - amount).max(0.0);
         let amount = match cause {
             Some(cause) if !bypass_wolf_armor => crate::enchant::protect(amount, &self.worn_stacks(), cause),
             _ => amount,
@@ -2913,6 +2923,13 @@ impl Mob {
                 MobSound::Death(MobKind::SulfurCube) if self.is_baby() => {
                     self.voice_cue(crate::event_cues::Cue::SmallSulfurCubeDeath)
                 }
+                // v1.3 Track 1: the killer bunny's cries play in `HOSTILE`.
+                MobSound::Hurt(MobKind::Rabbit) if self.is_killer_bunny() => {
+                    MobSound::KillerBunny { baby: self.is_baby(), cry: Some(super::Cry::Hurt) }
+                }
+                MobSound::Death(MobKind::Rabbit) if self.is_killer_bunny() => {
+                    MobSound::KillerBunny { baby: self.is_baby(), cry: Some(super::Cry::Death) }
+                }
                 // R16: babies cry at their own pitch, in their own sound set.
                 MobSound::Hurt(kind) if self.is_baby() => MobSound::Baby(kind, super::Cry::Hurt),
                 MobSound::Death(kind) if self.is_baby() => MobSound::Baby(kind, super::Cry::Death),
@@ -2988,10 +3005,8 @@ impl Mob {
             };
             events.push(EntityEvent::Sound { sound, pos: self.pos + DVec3::Y * (self.shape().height * 0.8) });
         }
-        if self.alive()
-            && let Some(vanished) = self.update_trader(dtf, self.trader_night)
-        {
-            events.push(EntityEvent::Sound { sound: MobSound::TraderDrink(vanished), pos: self.pos + DVec3::Y });
+        if self.alive() {
+            self.update_trader(dtf, self.trader_night);
         }
         // R16c: `Illusioner.aiStep`: while invisible, its images shuffle with
         // `ILLUSIONER_MIRROR_MOVE` (1, 1) on the last tick of a hurt
@@ -3015,6 +3030,7 @@ impl Mob {
                 if self.alive() {
                     let sound = MobSound::Event(crate::event_cues::Cue::IllusionerMirrorMove);
                     events.push(EntityEvent::Sound { sound, pos: self.pos });
+                    images.shuffled = true;
                 }
             } else if hurt_left > 0.45 + 1e-4 && self.hurt <= 0.45 + 1e-4 {
                 // `hurtTime == hurtDuration - 1`: the images run back in.
@@ -3161,6 +3177,11 @@ impl Mob {
             }
         }
 
+        // v1.3 Track 2 (MOB-05c): `UseItemGoal.stop`'s finishing sound plays
+        // when the goal stops on the selector's full update.
+        if let Some(vanished) = self.trader.as_mut().and_then(|t| t.finish_sound.take()) {
+            events.push(EntityEvent::Sound { sound: MobSound::TraderDrink(vanished), pos: self.pos + DVec3::Y });
+        }
         // Don't walk off tall drops; wanderers pick another direction.
         let controlled = self.mount.as_ref().is_some_and(|s| s.controlled());
         let pathing = self.pathing;
@@ -3240,13 +3261,18 @@ impl Mob {
             super::bee::travel(self, dt, world, wish, speed);
         } else if self.kind == MobKind::Phantom {
             // PhantomMoveControl already moved this flying body.
+            // v1.3 Track 3 (UX-02): update `in_water` so entering water splashes.
+            self.in_water = self.touching_water(world);
         } else if self.kind == MobKind::Wither {
             self.wither_motion(dt, world);
+            self.in_water = self.touching_water(world);
         } else if self.kind == MobKind::Vex {
             // `Vex.tick` sets `noPhysics`: it flies through blocks.
             super::illager::vex_travel(self, dt);
+            self.in_water = self.touching_water(world);
         } else if self.sulfur_has_block() {
             self.sulfur_travel(dt, world);
+            self.in_water = self.touching_water(world);
         } else if controlled && equine::java_ridden(self.kind) {
             // v1.0 Track 7: a steered horse rides Java's `travelRidden`, in
             // water and lava as well since v1.0 gap Track 3, as do camels.
@@ -3254,6 +3280,15 @@ impl Mob {
             while self.move_ctl.time >= equine::TICK - 1e-9 {
                 self.move_ctl.time -= equine::TICK;
                 self.equine_ridden_tick(world);
+            }
+        } else if controlled && self.kind == MobKind::Strider {
+            // v1.3 Track 2 (MOB-02c): a steered strider rides Java's
+            // `travelRidden` (`travelInAir` + `floatStrider` on land/lava,
+            // `travelInFluid` in water) a whole Java tick at a time.
+            self.move_ctl.time += dt;
+            while self.move_ctl.time >= swim::TICK - 1e-9 {
+                self.move_ctl.time -= swim::TICK;
+                self.strider_ridden_tick(world);
             }
         } else if java {
             // Whole Java ticks of simulated time; the fixed 20 Hz step runs one.
@@ -3264,10 +3299,25 @@ impl Mob {
                 self.java_tick(world, wish, speed, rng);
             }
         } else if ground {
-            // v1.2 Track 3: whole Java ticks, as the swimmers above.
+            // v1.2 Track 3 + v1.3 Track 2: whole Java ticks in air, water and
+            // lava. Brain-based walkers with Java's `Swim(0.8F)` behaviour
+            // request their float jump here.
+            let brain_swim = matches!(
+                self.kind,
+                MobKind::Villager
+                    | MobKind::Armadillo
+                    | MobKind::Sniffer
+                    | MobKind::Goat
+                    | MobKind::Camel
+                    | MobKind::CamelHusk
+                    | MobKind::Warden
+            );
             self.move_ctl.time += dt;
             while self.move_ctl.time >= swim::TICK - 1e-9 {
                 self.move_ctl.time -= swim::TICK;
+                if brain_swim && self.alive() && self.float_can_use(world) && rng.next_f32() < 0.8 {
+                    self.jump = true;
+                }
                 self.ground_tick(world, wish, speed, strafing);
             }
         } else {
@@ -3525,7 +3575,7 @@ impl Mob {
         }
         // R12b: their `FloatGoal` and `ClimbOnTopOfPowderSnowGoal` (1, `JUMP`).
         if climb_snow::climbs(self.kind) {
-            self.climb_snow_tick(world);
+            self.climb_snow_tick(world, rng);
         }
         if self.endermite.is_some()
             && let Some(wish) = self.endermite_think(dt, world, ctx, rng, events)

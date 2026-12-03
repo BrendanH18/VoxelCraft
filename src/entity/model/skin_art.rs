@@ -42,6 +42,15 @@ struct Coat {
 }
 
 fn coat(t: skins::Tex) -> Coat {
+    let t = if t == skins::RABBIT_TOAST_BABY {
+        skins::RABBIT_TOAST
+    } else if t == skins::RABBIT_EVIL_BABY {
+        skins::RABBIT_EVIL
+    } else if t >= skins::RABBIT_BABY {
+        skins::RABBIT + (t - skins::RABBIT_BABY)
+    } else {
+        t
+    };
     let plain = |fur: Rgb, belly: Rgb, tail: Rgb, eye: Rgb| Coat {
         fur,
         belly,
@@ -100,12 +109,33 @@ pub(super) fn rabbit(t: skins::Tex, img: &mut Image) {
     let c = coat(t);
     let parts = [Body, Tail, Head, LeftEar, RightEar, RightFrontLeg, LeftFrontLeg, RightHaunch, LeftHaunch];
     for (part, net) in parts.into_iter().zip(super::rigged::rabbit::NETS) {
-        img.paint_box(&net, |face, x, y, w, h| Some(rabbit_texel(&c, part, &net, face, x, y, w, h)));
+        img.paint_box(&net, |face, x, y, w, h| Some(rabbit_texel(&c, part, &net, face, x, y, w, h, false)));
+    }
+}
+
+/// v1.3 Track 1: `BabyRabbitModel`'s 32 × 32 coat textures (each variant,
+/// Toast and the killer bunny), in the same coats and markings as adults.
+pub(super) fn rabbit_baby(t: skins::Tex, img: &mut Image) {
+    use RabbitPart::*;
+    let c = coat(t);
+    let parts = [Body, Tail, Head, LeftEar, RightEar, RightFrontLeg, LeftFrontLeg, RightHaunch, LeftHaunch];
+    for (part, net) in parts.into_iter().zip(super::baby_rigs::rabbit::NETS) {
+        img.paint_box(&net, |face, x, y, w, h| Some(rabbit_texel(&c, part, &net, face, x, y, w, h, true)));
     }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn rabbit_texel(c: &Coat, part: RabbitPart, net: &TexBox, face: Face, x: i32, y: i32, w: i32, h: i32) -> Rgba {
+fn rabbit_texel(
+    c: &Coat,
+    part: RabbitPart,
+    net: &TexBox,
+    face: Face,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    baby: bool,
+) -> Rgba {
     use RabbitPart::*;
     // Where the texel is in the texture, for its grain and markings.
     let [rx, ry, ..] = skins::rect(face, net);
@@ -119,8 +149,8 @@ fn rabbit_texel(c: &Coat, part: RabbitPart, net: &TexBox, face: Face, x: i32, y:
     let under = match (part, face) {
         (_, Face::Up) => true,
         (Body, Face::West | Face::East) => y >= h - 1,
-        (Body, Face::North) => y >= h - 2,
-        (Head, Face::North) => y >= 3,
+        (Body, Face::North) => y >= (h - 2).max(1),
+        (Head, Face::North) => y >= h - 2,
         _ => false,
     };
     if under {
@@ -131,9 +161,10 @@ fn rabbit_texel(c: &Coat, part: RabbitPart, net: &TexBox, face: Face, x: i32, y:
     }
     // Markings.
     if let Some(dark) = c.patches {
+        let cell = if baby { 2.0 } else { 3.0 };
         let marked = matches!(part, Body | Head | LeftEar | RightEar | RightHaunch | LeftHaunch)
             && !under
-            && value_noise(tx as f32, ty as f32, 3.0, 31) > 0.58;
+            && value_noise(tx as f32, ty as f32, cell, 31) > 0.58;
         if marked {
             colour = dark;
         }
@@ -145,11 +176,11 @@ fn rabbit_texel(c: &Coat, part: RabbitPart, net: &TexBox, face: Face, x: i32, y:
         // A white blaze up the face, a white muzzle and chest, white
         // forepaws.
         let white = match (part, face) {
-            (Head, Face::North) => x == 2 || y >= 3,
-            (Head, Face::Down) => (2..=2).contains(&x) && y >= h - 3,
-            (Body, Face::North) => y >= 2,
+            (Head, Face::North) => x == w / 2 || y >= h - 2,
+            (Head, Face::Down) => x == w / 2 && y >= (h - 3).max(0),
+            (Body, Face::North) => y >= (h - 2).max(1),
             (Body, Face::Up) => true,
-            (RightFrontLeg | LeftFrontLeg, _) => y >= h - 2 || face == Face::Up,
+            (RightFrontLeg | LeftFrontLeg, _) => y >= (h - 2).max(0) || face == Face::Up,
             (Tail, _) => true,
             _ => false,
         };
@@ -163,13 +194,13 @@ fn rabbit_texel(c: &Coat, part: RabbitPart, net: &TexBox, face: Face, x: i32, y:
             if y == 1 && (x == 0 || x == w - 1) {
                 px = shade(c.eye, 1.0);
             }
-            if y == 2 && x == 2 {
+            if y == 2 && x == w / 2 {
                 px = shade(c.nose, 1.0);
             }
-            if y == 3 && x == 2 {
+            if y == 3 && x == w / 2 {
                 px = shade(if c.bloody { [176, 30, 32] } else { [120, 90, 84] }, 1.0);
             }
-            if c.bloody && y == 4 && (1..=3).contains(&x) {
+            if c.bloody && y == h - 1 && (1..w - 1).contains(&x) {
                 px = shade([196, 46, 44], 0.9 + hash(tx, ty, 5) * 0.2);
             }
         }
@@ -278,6 +309,141 @@ pub(super) fn nautilus(t: skins::Tex, img: &mut Image) {
             continue;
         }
         img.paint_box(&net, |face, x, y, w, h| nautilus_texel(&s, part, &net, face, x, y, w, h));
+    }
+}
+
+/// v1.3 Track 1: `NautilusModel.createBabyBodyLayer`'s 64 × 64 texture
+/// (`nautilus/nautilus_baby`), with the same shell bands, aperture cut-outs,
+/// soft body eyes and tentacle strands scaled to the baby's nets.
+pub(super) fn nautilus_baby(img: &mut Image) {
+    use NautilusPart::*;
+    let s = shell_colours(skins::NAUTILUS);
+    let parts = [UpperShell, LowerShell, ShellPlane, Body, BodyPlane, UpperMouth, InnerMouth, LowerMouth];
+    for (part, net) in parts.into_iter().zip(super::baby_rigs::nautilus::NETS) {
+        img.paint_box(&net, |face, x, y, w, h| nautilus_baby_texel(&s, part, &net, face, x, y, w, h));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn nautilus_baby_texel(
+    s: &Shell,
+    part: NautilusPart,
+    net: &TexBox,
+    face: Face,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> Option<Rgba> {
+    use NautilusPart::*;
+    let [rx, ry, ..] = skins::rect(face, net);
+    let (tx, ty) = (rx as i32 + x, ry as i32 + y);
+    let (xc, yc) = (x as f32 + 0.5, y as f32 + 0.5);
+    match part {
+        UpperShell => match face {
+            Face::Up if y < h - 2 => None,
+            Face::West => Some(spiral(s, (w as f32 - xc) * 2.0 - 4.0, (yc - h as f32) * 2.0, tx, ty)),
+            Face::East => Some(spiral(s, xc * 2.0 - 4.0, (yc - h as f32) * 2.0, tx, ty)),
+            Face::Down => {
+                let band = (yc + (x as f32 * 0.9).sin() * 0.5).rem_euclid(3.0) < 1.1;
+                Some(weathered(s, if band { s.stripe } else { s.shell }, tx, ty))
+            }
+            Face::North | Face::South => {
+                let (dx, dy) = (xc - w as f32 / 2.0, yc - h as f32);
+                let ring = (dx * dx + dy * dy).sqrt().rem_euclid(2.5) < 0.9;
+                Some(weathered(s, if ring { s.stripe } else { s.shell }, tx, ty))
+            }
+            Face::Up => Some(darker(weathered(s, s.shell, tx, ty), 0.85)),
+        },
+        LowerShell => match face {
+            Face::Down | Face::South => None,
+            Face::West | Face::East => {
+                let z = if face == Face::West { w as f32 - xc } else { xc };
+                if z > w as f32 - 2.0 && yc < h as f32 - 1.0 {
+                    return None;
+                }
+                Some(spiral(s, z * 2.0 - 4.0, yc * 2.0, tx, ty))
+            }
+            Face::Up => {
+                if y >= h - 2 && (x == 0 || x == w - 1) {
+                    return None;
+                }
+                Some(darker(weathered(s, s.shell, tx, ty), 0.9))
+            }
+            Face::North => {
+                let (dx, dy) = (xc - w as f32 / 2.0, yc);
+                let ring = (dx * dx + dy * dy).sqrt().rem_euclid(2.5) < 0.9;
+                Some(weathered(s, if ring { s.stripe } else { s.shell }, tx, ty))
+            }
+        },
+        ShellPlane => (face == Face::North).then(|| {
+            let edge = x == 0 || x == w - 1 || y == h - 1;
+            grain(if edge { s.stripe } else { s.inner }, tx, ty, 13, 0.08)
+        }),
+        Body => match face {
+            Face::North | Face::South => None,
+            Face::West | Face::East => {
+                let z = if face == Face::West { w as f32 - xc } else { xc };
+                if z > w as f32 - 1.5 && y % 2 == 1 {
+                    return None;
+                }
+                if (z - (w as f32 - 2.5)).abs() < 0.6 && y == 1 {
+                    return Some(shade(s.eye, 1.0));
+                }
+                if (z - (w as f32 - 2.5)).abs() < 0.6 && y == 0 {
+                    return Some(shade([230, 228, 220], 0.9));
+                }
+                Some(grain(if y % 2 == 1 { s.mouth } else { s.soft }, tx, ty, 17, 0.07))
+            }
+            Face::Down | Face::Up => {
+                let z = h as f32 - yc;
+                if z > h as f32 - 1.5 && (x % 2 == 1 || face == Face::Up) {
+                    return None;
+                }
+                Some(grain(if x % 2 == 1 { s.mouth } else { s.soft }, tx, ty, 19, 0.07))
+            }
+        },
+        BodyPlane => (face == Face::North).then(|| {
+            let (dx, dy) = (xc - w as f32 / 2.0, yc - h as f32 / 2.0);
+            let d = (dx * dx / 3.0 + dy * dy / 2.0).sqrt();
+            let c = if d < 0.9 {
+                s.inner
+            } else if d < 1.4 {
+                s.mouth
+            } else {
+                s.soft
+            };
+            grain(c, tx, ty, 23, 0.06)
+        }),
+        UpperMouth | LowerMouth => {
+            let lower = part == LowerMouth;
+            match face {
+                Face::North | Face::South => None,
+                Face::Down if lower => None,
+                Face::Up if !lower => None,
+                Face::West | Face::East => {
+                    let tip = if face == Face::West { x } else { w - 1 - x };
+                    if tip == 0 && y == if lower { h - 1 } else { 0 } {
+                        return None;
+                    }
+                    Some(grain(if y % 2 == 0 { s.soft } else { s.mouth }, tx, ty, 29, 0.08))
+                }
+                _ => {
+                    if y == 0 && x % 2 == 1 {
+                        return None;
+                    }
+                    Some(grain(if x % 2 == 0 { s.soft } else { s.mouth }, tx, ty, 31, 0.08))
+                }
+            }
+        }
+        InnerMouth => match face {
+            Face::North | Face::South => None,
+            _ => {
+                let tip = matches!(face, Face::West) && x == 0 || matches!(face, Face::East) && x == w - 1;
+                Some(grain(if tip { [196, 186, 160] } else { s.inner }, tx, ty, 37, 0.08))
+            }
+        },
+        _ => None,
     }
 }
 

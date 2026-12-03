@@ -1225,6 +1225,7 @@ impl Entities {
             {
                 s.raider.raid = None;
                 s.raider.raid_active = false;
+                s.raider.raid_lost = false;
                 s.raider.celebrating = false;
             }
         }
@@ -1745,7 +1746,7 @@ impl Entities {
             let raid = s.raider.raid.and_then(|id| self.raids.raids.iter().find(|r| r.id == id));
             let r = &mut s.raider;
             r.raid_active = raid.is_some_and(|r| r.active);
-            r.celebrating = raid.is_some_and(|r| r.is_loss());
+            r.raid_lost = raid.is_some_and(|r| r.is_loss());
             r.raid_center = raid.filter(|r| r.active && !r.is_over()).map(|r| r.center);
             r.in_village = in_village;
             r.raided = self.raids.raid_at(pos).is_some();

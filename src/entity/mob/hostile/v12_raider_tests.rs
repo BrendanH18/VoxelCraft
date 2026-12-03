@@ -58,10 +58,10 @@ type Row = (G, u8, u8, bool);
 
 /// `PatrollingMonster` and `Raider`'s goals, registered before each kind's.
 const RAIDER: [Row; 5] = [
-    (G::Patrol, 4, MOVE, true),
-    (G::RaidBanner, 1, MOVE, true),
-    (G::RaidPathfind, 3, MOVE, true),
-    (G::RaidVillage, 4, MOVE, true),
+    (G::Patrol, 4, MOVE, false),
+    (G::RaidBanner, 1, MOVE, false),
+    (G::RaidPathfind, 3, MOVE, false),
+    (G::RaidVillage, 4, MOVE, false),
     (G::Celebrate, 5, MOVE, false),
 ];
 
