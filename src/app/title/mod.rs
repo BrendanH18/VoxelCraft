@@ -544,7 +544,7 @@ impl Title {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(p) => (p.y / 30.0) as f32,
                 };
-                self.with_menus(|stack, title, size| stack.wheel(title, lines, size));
+                self.with_menus(|stack, title, size| stack.wheel(title, (0.0, lines), size));
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 let key = Key::from_event(&event, self.modifiers)?;

@@ -90,6 +90,14 @@ pub struct Args {
     pub inventory_search: Option<String>,
     /// Start with the pause menu or options screen open (screenshots).
     pub open_menu: Option<String>,
+    /// v1.4 Track 3, `--advancement`: advancements the player starts with,
+    /// and how many of their requirements are met (captures).
+    pub advancements: Vec<(voxelcraft::advancement::AdvancementId, usize)>,
+    /// `--advancement-view`: open the advancement screen on this tab, or on
+    /// this advancement's card (captures).
+    pub advancement_view: Option<String>,
+    /// `--toast`: advancement toasts that stay on screen (captures).
+    pub toasts: Vec<voxelcraft::advancement::AdvancementId>,
     /// Starting time of day, 0..1 (0 sunrise, 0.25 noon, 0.75 midnight).
     pub time: Option<f64>,
     /// `--weather`: start raining (true) or clear (false).
@@ -287,6 +295,11 @@ voxelcraft [options]
                     with flags ambient, hideparticles, hideicon (repeatable)
   --orbs <points>   spawn experience orbs worth that many points in front of
                     the player once loaded (repeatable)
+  --advancement id[,n]  start with an advancement, or n of its requirements
+                    (repeatable; e.g. --advancement story/mine_stone)
+  --advancement-view id  open the advancement screen on a tab (nether) or an
+                    advancement's card (nether/find_fortress)
+  --toast id        keep an advancement's toast on screen (repeatable)
   --give item[,n]   add n (default 1) of an item to the inventory at startup
                     (repeatable; e.g. --give iron_pickaxe --give coal,16)
   --drop item[,n]   throw n of an item in front of the player once loaded
@@ -420,6 +433,9 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         pad_player: None,
         inventory_search: None,
         open_menu: None,
+        advancements: Vec::new(),
+        advancement_view: None,
+        toasts: Vec::new(),
         time: None,
         weather: None,
         thunder: false,
@@ -616,6 +632,17 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                     return Err(format!("--open-menu: expected one of {}, got {m}", MENUS.join(", ")));
                 }
                 args.open_menu = Some(m);
+            }
+            "--advancement" => {
+                let v = value("--advancement")?;
+                let (key, n) = v.split_once(',').map_or((v.as_str(), Some(usize::MAX)), |(k, n)| (k, n.parse().ok()));
+                let id = voxelcraft::advancement::by_key(key);
+                args.advancements.push(id.zip(n).ok_or(format!("--advancement needs id[,n] (got {v})"))?);
+            }
+            "--advancement-view" => args.advancement_view = Some(value("--advancement-view")?),
+            "--toast" => {
+                let v = value("--toast")?;
+                args.toasts.push(voxelcraft::advancement::by_key(&v).ok_or(format!("--toast: no advancement {v}"))?);
             }
             "--creative" => args.mode = Some(app::GameMode::Creative),
             "--survival" => args.mode = Some(app::GameMode::Survival),
@@ -1056,6 +1083,9 @@ impl Args {
         self.inventory_search = None;
         self.open_console = false;
         self.open_menu = None;
+        self.advancements.clear();
+        self.advancement_view = None;
+        self.toasts.clear();
         self.time = None;
         self.weather = None;
         self.thunder = false;

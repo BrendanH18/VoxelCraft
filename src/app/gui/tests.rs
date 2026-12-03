@@ -399,9 +399,9 @@ fn lists_scroll_to_keep_focus_in_view_and_hide_rows_outside() {
     let s = shape(&stack, &host);
     assert!(s.slots[14].shown && !s.slots[5].shown, "scrolled to the last row");
     // A hidden row can't be clicked through.
-    stack.wheel(&mut host, 100.0, SIZE);
+    stack.wheel(&mut host, (0.0, 100.0), SIZE);
     assert_eq!(stack.entries.last().unwrap().scroll, 0.0, "clamped at the top");
-    stack.wheel(&mut host, -100.0, SIZE);
+    stack.wheel(&mut host, (0.0, -100.0), SIZE);
     assert_eq!(stack.entries.last().unwrap().scroll, s.max_scroll, "clamped at the bottom");
     stack.mouse_moved(&mut host, (20.0, 105.0), SIZE);
     stack.mouse_button(&mut host, MouseButton::Left, true, SIZE);
